@@ -37,6 +37,7 @@ import {
 	type SkillWorkspaceUsage,
 } from "../../utils/workspace-skills.js";
 import {
+	cn,
 	DropdownMenu,
 	DropdownMenuActionItem,
 	DropdownMenuContent,
@@ -123,6 +124,25 @@ function fileIcon(name: string, isDir: boolean, isOpen = false) {
 const SkillPdfPreview = lazy(() => import("../office/PdfPreview.js"));
 const SKILL_HTML_SCRIPT_HINT_RE = /<script\b|\bon[a-z]+\s*=|javascript:/i;
 
+const SD_ICON_BTN =
+	"sd-icon-btn inline-flex items-center justify-center w-8 h-8 border border-transparent rounded-full bg-transparent text-[var(--sd-ink-muted)] cursor-pointer transition-[background-color,color] duration-[140ms] ease-[ease] hover:bg-[var(--sd-control-hover-bg)] hover:text-[var(--sd-ink)] focus-visible:outline-2 focus-visible:outline-inno-accent focus-visible:outline-offset-2";
+
+const SD_SHEET_BTN =
+	"sd-sheet-btn inline-flex items-center justify-center gap-[5px] h-7 px-3 rounded-full border border-transparent bg-transparent text-[var(--sd-ink-muted)] text-inno-caption font-medium cursor-pointer transition-[background-color,border-color,color] duration-[140ms] ease-[ease] hover:enabled:bg-[var(--sd-control-hover-bg)] hover:enabled:text-[var(--sd-ink)] disabled:opacity-50 disabled:cursor-default focus-visible:outline-2 focus-visible:outline-inno-accent focus-visible:outline-offset-2";
+
+const SD_SHEET_BTN_OUTLINED = cn(
+	SD_SHEET_BTN,
+	"sd-sheet-btn--outlined border-[var(--sd-control-border)] bg-[var(--sd-control-bg)] shadow-[var(--sd-control-shadow)] text-[var(--sd-ink-body)] hover:enabled:border-inno-border-strong hover:enabled:text-[var(--sd-ink)]",
+);
+
+const SD_SHEET_BTN_PRIMARY = cn(
+	SD_SHEET_BTN,
+	"sd-sheet-btn--primary bg-[var(--sd-cta-bg)] text-[var(--sd-cta-fg)] hover:enabled:bg-[var(--sd-cta-bg-hover)] hover:enabled:text-[var(--sd-cta-fg)]",
+);
+
+const SD_VIEWPORT = "sd-viewport h-[calc(100vh-280px)] min-h-[440px]";
+const SD_LOADING = "sd-loading flex flex-col items-center justify-center gap-2.5 min-h-[280px] text-inno-caption text-[var(--sd-ink-subtle)]";
+
 function SkillHtmlPreview({ file }: { file: WorkspaceFileDetail }) {
 	const { t } = useTranslation();
 	const raw = file.content ?? "";
@@ -147,7 +167,7 @@ function SkillHtmlPreview({ file }: { file: WorkspaceFileDetail }) {
 					</span>
 					<button
 						type="button"
-						className="sd-sheet-btn sd-sheet-btn--outlined"
+						className={SD_SHEET_BTN_OUTLINED}
 						onClick={() => setInteractivePath(interactive ? null : currentKey)}
 					>
 						{interactive
@@ -183,7 +203,7 @@ function SkillTreeNodes({
 	onSelectFile: (path: string) => void;
 }) {
 	return (
-		<div className="sd-tree-group">
+		<div className="sd-tree-group flex flex-col gap-0.5">
 			{nodes.map((node) => {
 				const isDir = node.type === "directory";
 				const isOpen = isDir && openDirs.has(node.path);
@@ -193,22 +213,40 @@ function SkillTreeNodes({
 					<div key={node.path}>
 						<button
 							type="button"
-							className="sd-tree-row"
+							className={cn(
+								"sd-tree-row flex items-center gap-[7px] w-full min-w-0 h-8 pr-[9px] border rounded-[9px] text-inno-caption font-normal text-left cursor-pointer select-none transition-[background-color,color,border-color,box-shadow] duration-[120ms] ease-[ease] focus-visible:outline-2 focus-visible:outline-inno-accent focus-visible:outline-offset-2",
+								isSelected
+									? "border-[var(--sd-nav-active-border)] bg-[var(--sd-nav-active-bg)] shadow-[var(--sd-nav-active-shadow)] text-[var(--sd-ink)]"
+									: "border-transparent bg-transparent text-[var(--sd-ink-muted)] hover:bg-[var(--sd-nav-hover-bg)] hover:text-[var(--sd-ink)]",
+							)}
 							data-selected={isSelected ? "true" : "false"}
 							style={{ paddingLeft }}
 							onClick={() => (isDir ? onToggleDir(node.path) : onSelectFile(node.path))}
 						>
 							{isDir ? (
-								<span className="sd-tree-chevron" data-open={isOpen ? "true" : "false"} aria-hidden="true">
+								<span
+									className={cn(
+										"sd-tree-chevron inline-flex items-center justify-center w-[14px] h-[14px] shrink-0 text-[var(--sd-ink-subtle)] transition-transform duration-[150ms] ease-[ease]",
+										isOpen && "[transform:rotate(90deg)]",
+									)}
+									data-open={isOpen ? "true" : "false"}
+									aria-hidden="true"
+								>
 									<ChevronRight size={12} />
 								</span>
 							) : null}
-							<span className="sd-tree-icon" aria-hidden="true">
+							<span
+								className={cn(
+									"sd-tree-icon inline-flex items-center justify-center w-[15px] h-[15px] shrink-0",
+									isSelected ? "text-[var(--sd-ink)]" : "text-[var(--sd-ink-subtle)]",
+								)}
+								aria-hidden="true"
+							>
 								{fileIcon(node.name, isDir, isOpen)}
 							</span>
 							<FileName name={node.name} title={node.name} className="min-w-0 flex-1" />
 							{!isDir && node.size !== undefined ? (
-								<span className="sd-tree-size">{formatSize(node.size)}</span>
+								<span className="sd-tree-size shrink-0 whitespace-nowrap text-inno-micro text-[var(--sd-ink-subtle)]">{formatSize(node.size)}</span>
 							) : null}
 						</button>
 						{isDir && isOpen && node.children?.length ? (
@@ -252,7 +290,7 @@ function SkillFileBody({
 
 	if (isLoading) {
 		return (
-			<div className="sd-loading">
+			<div className={SD_LOADING}>
 				<WorkingLogo />
 				<span>{t("preview.loadingFile", "加载中…")}</span>
 			</div>
@@ -263,7 +301,7 @@ function SkillFileBody({
 		const raw = file.content ?? "";
 		const displayContent = file.name.toLowerCase() === "skill.md" ? stripSkillFrontmatter(raw) : raw;
 		return (
-			<div className="sd-prose">
+			<div className="sd-prose px-6 pt-7 pb-10 min-h-[280px] max-[821px]:px-4 max-[821px]:pt-5 max-[821px]:pb-7">
 				<MarkdownArtifact content={displayContent} relativeLinks={relativeLinks} />
 			</div>
 		);
@@ -271,7 +309,7 @@ function SkillFileBody({
 
 	if (file.kind === "html") {
 		return (
-			<div className="sd-viewport">
+			<div className={SD_VIEWPORT}>
 				<SkillHtmlPreview file={file} />
 			</div>
 		);
@@ -280,8 +318,8 @@ function SkillFileBody({
 	if (file.kind === "pdf") {
 		const pdfUrl = file.url ?? skillRawUrl(skillName, file.path);
 		return (
-			<div className="sd-viewport">
-				<Suspense fallback={<div className="sd-loading">{t("preview.loadingFile", "正在加载文件…")}</div>}>
+			<div className={SD_VIEWPORT}>
+				<Suspense fallback={<div className={SD_LOADING}>{t("preview.loadingFile", "正在加载文件…")}</div>}>
 					<SkillPdfPreview url={pdfUrl} name={file.name} />
 				</Suspense>
 			</div>
@@ -290,7 +328,7 @@ function SkillFileBody({
 
 	if (file.kind === "image") {
 		return (
-			<div className="sd-viewport flex items-center justify-center bg-[var(--inno-surface-muted)] p-6">
+			<div className={cn(SD_VIEWPORT, "flex items-center justify-center bg-[var(--inno-surface-muted)] p-6")}>
 				<img className="max-h-full max-w-full rounded-lg object-contain" src={file.url ?? skillRawUrl(skillName, file.path)} alt={file.name} />
 			</div>
 		);
@@ -298,10 +336,10 @@ function SkillFileBody({
 
 	if (file.kind === "binary") {
 		return (
-			<div className="sd-loading">
+			<div className={SD_LOADING}>
 				<div className="text-sm font-medium text-[var(--sd-ink)]">{file.name}</div>
 				<div>{t("preview.binaryFile", "二进制文件")} · {formatSize(file.size)}</div>
-				<button type="button" className="sd-sheet-btn sd-sheet-btn--outlined mt-1" onClick={() => void useSkillsStore.getState().openAsText()}>
+				<button type="button" className={cn(SD_SHEET_BTN_OUTLINED, "mt-1")} onClick={() => void useSkillsStore.getState().openAsText()}>
 					<FileCode2 size={13} />
 					{t("preview.openAsText", "以文本打开")}
 				</button>
@@ -310,7 +348,7 @@ function SkillFileBody({
 	}
 
 	return (
-		<div className="sd-viewport">
+		<div className={SD_VIEWPORT}>
 			<LazyCodeEditor value={file.content ?? ""} lang={langFromName(file.name)} readOnly />
 		</div>
 	);
@@ -462,17 +500,21 @@ export function SkillDetailView({
 	const breadcrumbDir = breadcrumbSegments.length > 1 ? breadcrumbSegments.slice(0, -1).join(" / ") : "";
 
 	return (
-		<div className="inno-skill-detail-canvas sd-canvas inno-stable-scroll">
+		<div className="inno-skill-detail-canvas sd-canvas inno-stable-scroll relative h-full w-full overflow-y-auto bg-[var(--sd-bg)] text-[var(--sd-ink)]">
 			{/* Sticky minimal navigation bar */}
-			<header className="sd-topbar">
-				<div className="sd-topbar-inner">
-					<button type="button" className="sd-back-btn" onClick={onBack}>
+			<header className="sd-topbar sticky top-0 z-20 bg-[var(--sd-topbar-bg)] backdrop-blur-[12px]">
+				<div className="sd-topbar-inner flex items-center justify-between gap-3 h-[52px] max-w-[1080px] mx-auto px-6 max-[821px]:px-4">
+					<button
+						type="button"
+						className="sd-back-btn inline-flex items-center gap-1.5 h-8 -ml-2 pl-2 pr-3 border-0 rounded-full bg-transparent text-[var(--sd-ink-muted)] text-inno-caption font-medium cursor-pointer transition-[background-color,color] duration-[140ms] ease-[ease] hover:bg-[var(--sd-control-hover-bg)] hover:text-[var(--sd-ink)] focus-visible:outline-2 focus-visible:outline-inno-accent focus-visible:outline-offset-2"
+						onClick={onBack}
+					>
 						<ArrowLeft size={15} />
 						<span>{t("skills.backToWarehouse", "技能仓库")}</span>
 					</button>
 
-					<div className="sd-topbar-actions">
-						<label className="sd-switch-label">
+					<div className="sd-topbar-actions flex items-center gap-2.5">
+						<label className="sd-switch-label inline-flex items-center gap-2 mr-0.5 text-inno-caption text-[var(--sd-ink-muted)] cursor-pointer select-none">
 							<span>{skill.enabled ? t("common.enabled", "已启用") : t("common.disabled", "已停用")}</span>
 							<Switch
 								checked={skill.enabled}
@@ -484,7 +526,7 @@ export function SkillDetailView({
 						{hasUpdate && onUpdate ? (
 							<button
 								type="button"
-								className="sd-sheet-btn sd-sheet-btn--outlined"
+								className={SD_SHEET_BTN_OUTLINED}
 								disabled={isUpdating}
 								onClick={onUpdate}
 							>
@@ -493,7 +535,11 @@ export function SkillDetailView({
 							</button>
 						) : null}
 
-						<button type="button" className="sd-primary-btn" onClick={onUse}>
+						<button
+							type="button"
+							className="sd-primary-btn inline-flex items-center justify-center gap-1.5 h-8 px-[15px] border border-transparent rounded-full bg-[var(--sd-cta-bg)] text-[var(--sd-cta-fg)] text-inno-caption font-medium shadow-[inset_0_1px_0_rgba(255,255,255,0.12),0_1px_2px_rgba(0,0,0,0.12)] cursor-pointer transition-[background-color,transform,opacity] duration-[140ms] ease-[ease] hover:enabled:bg-[var(--sd-cta-bg-hover)] active:enabled:[transform:translateY(0.5px)] disabled:opacity-55 disabled:cursor-default focus-visible:outline-2 focus-visible:outline-inno-accent focus-visible:outline-offset-2"
+							onClick={onUse}
+						>
 							<Sparkles size={13} />
 							<span>{t("skills.useSkill", "使用")}</span>
 						</button>
@@ -502,7 +548,7 @@ export function SkillDetailView({
 							<DropdownMenuTrigger asChild>
 								<button
 									type="button"
-									className="sd-icon-btn"
+									className={SD_ICON_BTN}
 									aria-label={t("common.more", "更多")}
 								>
 									<MoreHorizontal size={16} />
@@ -528,34 +574,34 @@ export function SkillDetailView({
 			</header>
 
 			{/* Centered Editorial Content Shell */}
-			<div className="sd-container">
+			<div className="sd-container max-w-[1080px] mx-auto px-6 pt-2 pb-12 max-[821px]:px-4">
 				{/* Hero Skill Identity */}
-				<section className="sd-hero">
-					<div className="sd-hero-icon" aria-hidden="true">
+				<section className="sd-hero flex items-start gap-4 pt-2 pb-6">
+					<div className="sd-hero-icon flex items-center justify-center w-[52px] h-[52px] shrink-0 rounded-[14px] border border-[var(--sd-hero-icon-border)] [background:var(--sd-hero-icon-bg)] shadow-[var(--sd-hero-icon-shadow)] max-[821px]:w-11 max-[821px]:h-11 max-[821px]:rounded-xl" aria-hidden="true">
 						<SkillGlyph name={skill.name} category={category} size={26} />
 					</div>
-					<div className="sd-hero-body">
-						<div className="sd-hero-title-row">
-							<h1 className="sd-hero-title" title={skill.name}>{friendlyName}</h1>
+					<div className="sd-hero-body min-w-0 flex-1">
+						<div className="sd-hero-title-row flex flex-wrap items-center gap-2">
+							<h1 className="sd-hero-title m-0 text-[length:calc(var(--inno-ui-font-size)+8px)] font-semibold leading-[1.28] tracking-[-0.02em] text-[var(--sd-ink)] max-[821px]:text-[length:calc(var(--inno-ui-font-size)+5px)]" title={skill.name}>{friendlyName}</h1>
 							{category ? (
-								<span className="sd-hero-chip">{t(`categories.${category}`, category)}</span>
+								<span className="sd-hero-chip inline-flex items-center h-[22px] px-2 rounded-full bg-[var(--sd-chip-bg)] text-[var(--sd-ink-muted)] text-[length:var(--inno-font-size-body-xs)] font-medium">{t(`categories.${category}`, category)}</span>
 							) : null}
 							{version ? (
-								<span className="sd-hero-chip">{version.startsWith("v") ? version : `v${version}`}</span>
+								<span className="sd-hero-chip inline-flex items-center h-[22px] px-2 rounded-full bg-[var(--sd-chip-bg)] text-[var(--sd-ink-muted)] text-[length:var(--inno-font-size-body-xs)] font-medium">{version.startsWith("v") ? version : `v${version}`}</span>
 							) : null}
 						</div>
-						<p className="sd-hero-desc">{friendlyDescription}</p>
-						<div className="sd-hero-meta">
+						<p className="sd-hero-desc mt-1.5 mb-0 max-w-[66ch] text-[length:var(--inno-font-size-body-sm)] leading-[1.62] text-[var(--sd-ink-muted)]">{friendlyDescription}</p>
+						<div className="sd-hero-meta flex flex-wrap items-center gap-2 mt-2.5 text-[length:var(--inno-font-size-body-xs)] text-[var(--sd-ink-subtle)]">
 							{fileCount > 0 ? (
 								<span>{t("skills.fileCount", { count: fileCount, defaultValue: `${fileCount} 个文件` })}</span>
 							) : null}
-							{fileCount > 0 && updatedLabel ? <span className="sd-hero-meta-dot" aria-hidden="true">·</span> : null}
+							{fileCount > 0 && updatedLabel ? <span className="sd-hero-meta-dot opacity-55" aria-hidden="true">·</span> : null}
 							{updatedLabel ? (
 								<span>{t("skills.updatedAtLabel", { date: updatedLabel, defaultValue: `更新于 ${updatedLabel}` })}</span>
 							) : null}
 							{onManageWorkspaces ? (
 								<>
-									{fileCount > 0 || updatedLabel ? <span className="sd-hero-meta-dot" aria-hidden="true">·</span> : null}
+									{fileCount > 0 || updatedLabel ? <span className="sd-hero-meta-dot opacity-55" aria-hidden="true">·</span> : null}
 									<button
 										type="button"
 										onClick={onManageWorkspaces}
@@ -572,24 +618,40 @@ export function SkillDetailView({
 
 				{/* Adaptive Document Workspace */}
 				<div
-					className={`sd-body${isMultiFile ? " sd-body--multi" : ""}`}
+					className={cn(
+						"sd-body grid items-start",
+						!isMultiFile && "grid-cols-[minmax(0,1fr)] gap-0",
+						isMultiFile && "sd-body--multi transition-[grid-template-columns,gap] duration-[220ms] ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none",
+						isMultiFile && showNav && "grid-cols-[236px_minmax(0,1fr)] gap-6 max-[821px]:grid-cols-[minmax(0,1fr)] max-[821px]:gap-[14px]",
+						isMultiFile && !showNav && "grid-cols-[0px_minmax(0,1fr)] gap-0 max-[821px]:grid-cols-[minmax(0,1fr)] max-[821px]:gap-0",
+					)}
 					data-nav-open={showNav ? "true" : "false"}
 				>
 					{isMultiFile ? (
 						<aside
-							className="sd-nav"
+							className={cn(
+								"sd-nav sticky top-[66px] max-h-[calc(100vh-110px)] min-w-0 overflow-hidden max-[821px]:static max-[821px]:rounded-xl max-[821px]:bg-[var(--sd-sheet-bg)] max-[821px]:transition-[max-height,opacity] max-[821px]:duration-[220ms] max-[821px]:ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none",
+								showNav
+									? "max-[821px]:max-h-[240px] max-[821px]:border max-[821px]:border-[var(--sd-sheet-border)] max-[821px]:p-1.5 max-[821px]:opacity-100"
+									: "max-[821px]:max-h-0 max-[821px]:border-0 max-[821px]:px-1.5 max-[821px]:py-0 max-[821px]:opacity-0",
+							)}
 							aria-label={t("skills.filesTitle", "技能文件")}
 							aria-hidden={!showNav}
 						>
-							<div className="sd-nav-inner">
-								<div className="sd-nav-head">
-									<span className="sd-nav-title">
+							<div
+								className={cn(
+									"sd-nav-inner flex flex-col w-[236px] max-h-[calc(100vh-110px)] transition-[opacity,transform] duration-[220ms] ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none max-[821px]:w-full max-[821px]:max-h-[226px]",
+									showNav ? "opacity-100 [transform:translateX(0)]" : "opacity-0 [transform:translateX(-10px)] pointer-events-none",
+								)}
+							>
+								<div className="sd-nav-head flex items-center justify-between gap-2 px-2 pt-1 pb-2.5">
+									<span className="sd-nav-title inline-flex items-center gap-1.5 text-[length:var(--inno-font-size-body-xs)] font-medium tracking-[0.01em] text-[var(--sd-ink-subtle)]">
 										<span>{t("skills.filesTitle", "技能文件")}</span>
-										{fileCount > 0 ? <span className="sd-nav-count">{fileCount}</span> : null}
+										{fileCount > 0 ? <span className="sd-nav-count inline-flex items-center justify-center min-w-[18px] h-[18px] px-[5px] rounded-full bg-[var(--sd-chip-bg)] text-inno-micro font-medium text-[var(--sd-ink-muted)]">{fileCount}</span> : null}
 									</span>
 									<button
 										type="button"
-										className="sd-icon-btn !h-7 !w-7"
+										className={cn(SD_ICON_BTN, "h-7 w-7")}
 										tabIndex={showNav ? 0 : -1}
 										aria-label={t("common.collapseSidebar", "折叠侧边栏")}
 										onClick={() => setNavOverride(false)}
@@ -597,9 +659,9 @@ export function SkillDetailView({
 										<PanelLeftClose size={14} />
 									</button>
 								</div>
-								<div className="sd-nav-list inno-stable-scroll">
+								<div className="sd-nav-list inno-stable-scroll overflow-y-auto overflow-x-hidden px-0.5 pb-3">
 									{state.isLoadingTree && !state.skillTree?.length ? (
-										<div className="sd-loading !min-h-[140px]">
+										<div className={cn(SD_LOADING, "min-h-[140px]")}>
 											<WorkingLogo />
 										</div>
 									) : !state.skillTree?.length ? (
@@ -620,13 +682,13 @@ export function SkillDetailView({
 					) : null}
 
 					{/* Elevated White Document Sheet */}
-					<section className="sd-sheet">
-						<div className="sd-sheet-head">
-							<div className="sd-sheet-head-left">
+					<section className="sd-sheet min-w-0 border border-[var(--sd-sheet-border)] rounded-[16px] bg-[var(--sd-sheet-bg)] shadow-[var(--sd-sheet-shadow)] overflow-hidden">
+						<div className="sd-sheet-head flex items-center justify-between gap-3 min-h-[48px] px-6 py-2.5 border-b border-[var(--sd-hairline)] max-[821px]:px-4 max-[821px]:py-2">
+							<div className="sd-sheet-head-left flex min-w-0 flex-1 items-center gap-2">
 								{isMultiFile && !showNav ? (
 									<button
 										type="button"
-										className="sd-sheet-btn sd-sheet-btn--outlined !h-7 !px-2.5"
+										className={cn(SD_SHEET_BTN_OUTLINED, "h-7 px-2.5")}
 										aria-label={t("common.expandSidebar", "展开侧边栏")}
 										onClick={() => setNavOverride(true)}
 									>
@@ -635,15 +697,15 @@ export function SkillDetailView({
 									</button>
 								) : null}
 								{state.file ? (
-									<div className="sd-breadcrumb">
-										<span className="sd-tree-icon" aria-hidden="true">
+									<div className="sd-breadcrumb flex min-w-0 items-center gap-1.5 text-inno-caption">
+										<span className="sd-tree-icon inline-flex items-center justify-center w-[15px] h-[15px] shrink-0 text-[var(--sd-ink-subtle)]" aria-hidden="true">
 											{fileIcon(state.file.name, false)}
 										</span>
 										{breadcrumbDir ? (
-											<span className="sd-breadcrumb-dir">{breadcrumbDir} /</span>
+											<span className="sd-breadcrumb-dir overflow-hidden text-ellipsis whitespace-nowrap text-[var(--sd-ink-subtle)]">{breadcrumbDir} /</span>
 										) : null}
-										<FileName name={state.file.name} title={state.file.path} className="sd-breadcrumb-name" />
-										<span className="sd-breadcrumb-size">· {formatSize(state.file.size)}</span>
+										<FileName name={state.file.name} title={state.file.path} className="sd-breadcrumb-name min-w-0 font-medium text-[var(--sd-ink)]" />
+										<span className="sd-breadcrumb-size shrink-0 whitespace-nowrap text-[length:var(--inno-font-size-body-xs)] text-[var(--sd-ink-subtle)]">· {formatSize(state.file.size)}</span>
 									</div>
 								) : (
 									<span className="text-xs text-[var(--sd-ink-subtle)]">
@@ -651,16 +713,16 @@ export function SkillDetailView({
 									</span>
 								)}
 								{state.isEditing ? (
-									<span className="sd-editing-pill">{t("files.editing", "编辑中")}</span>
+									<span className="sd-editing-pill inline-flex items-center h-5 px-2 rounded-full bg-[var(--sd-chip-bg)] text-inno-micro font-medium text-[var(--sd-ink-muted)] shrink-0">{t("files.editing", "编辑中")}</span>
 								) : null}
 							</div>
 
-							<div className="sd-sheet-head-actions">
+							<div className="sd-sheet-head-actions flex shrink-0 items-center gap-1.5">
 								{state.isEditing && state.file ? (
 									<>
 										<button
 											type="button"
-											className="sd-sheet-btn"
+											className={SD_SHEET_BTN}
 											disabled={state.isSaving}
 											onClick={() => useSkillsStore.getState().cancelEditing()}
 										>
@@ -669,7 +731,7 @@ export function SkillDetailView({
 										</button>
 										<button
 											type="button"
-											className="sd-sheet-btn sd-sheet-btn--primary"
+											className={SD_SHEET_BTN_PRIMARY}
 											disabled={state.isSaving}
 											onClick={() => void useSkillsStore.getState().saveFile()}
 										>
@@ -680,7 +742,7 @@ export function SkillDetailView({
 								) : (
 									<>
 										{canCopy ? (
-											<button type="button" className="sd-sheet-btn" onClick={handleCopy}>
+											<button type="button" className={SD_SHEET_BTN} onClick={handleCopy}>
 												{copied ? <Check size={13} className="text-[var(--sd-dot-on)]" /> : <Copy size={13} />}
 												<span>{copied ? t("common.copied", "已复制") : t("common.copy", "复制")}</span>
 											</button>
@@ -688,7 +750,7 @@ export function SkillDetailView({
 										{canEdit ? (
 											<button
 												type="button"
-												className="sd-sheet-btn sd-sheet-btn--outlined"
+												className={SD_SHEET_BTN_OUTLINED}
 												onClick={() => useSkillsStore.getState().startEditing()}
 											>
 												<Pencil size={12} />
@@ -701,7 +763,7 @@ export function SkillDetailView({
 						</div>
 
 						{state.isEditing && state.file ? (
-							<div className="sd-viewport">
+							<div className={SD_VIEWPORT}>
 								{state.file.kind === "markdown" ? (
 									<LazyMarkdownEditor value={state.editBuffer} onChange={(v) => useSkillsStore.getState().updateEditBuffer(v)} />
 								) : (
@@ -720,7 +782,7 @@ export function SkillDetailView({
 								isLoading={state.isLoadingFile}
 							/>
 						) : (
-							<div className="sd-loading">
+							<div className={SD_LOADING}>
 								{state.isLoadingTree ? <WorkingLogo /> : <span>{t("preview.noPreview", "暂无可预览内容")}</span>}
 							</div>
 						)}

@@ -126,13 +126,17 @@ function TerminalCwdChip({ cwd }: { cwd: string }) {
 
 	return (
 		<Tooltip label={copied ? t("terminal.copiedPath") : `${cwd} · ${t("terminal.copyPath")}`}>
-			<button type="button" className="inno-terminal-cwd" onClick={copy}>
+			<button
+				type="button"
+				className="inno-terminal-cwd group/cwd inline-flex items-center gap-[5px] flex-[0_1_auto] min-w-0 max-w-full px-1.5 py-0.5 -ml-1.5 rounded-[5px] border-0 bg-transparent text-inno-text-subtle font-[ui-monospace,'SF_Mono',Menlo,Monaco,Consolas,monospace] text-inno-micro cursor-pointer transition-[background-color,color] duration-[var(--inno-dur-fast)] ease-inno-out hover:bg-[var(--inno-terminal-tab-hover-bg)] hover:text-inno-text"
+				onClick={copy}
+			>
 				<Folder size={12} className="shrink-0 opacity-70" />
 				<span className="truncate">{formatCompactCwd(cwd)}</span>
 				{copied ? (
 					<Check size={11} className="shrink-0 text-[var(--inno-success)]" />
 				) : (
-					<Copy size={11} className="inno-terminal-cwd-copy shrink-0" />
+					<Copy size={11} className="inno-terminal-cwd-copy shrink-0 opacity-0 transition-opacity duration-[var(--inno-dur-fast)] ease-inno-out group-hover/cwd:opacity-70" />
 				)}
 			</button>
 		</Tooltip>
@@ -148,7 +152,7 @@ function TerminalStatusFooter({
 }) {
 	if (!tab || (!tab.cwd && !tab.error)) return null;
 	return (
-		<div className="inno-terminal-footer">
+		<div className="inno-terminal-footer flex items-center gap-2.5 h-[26px] min-h-[26px] px-3 bg-[var(--inno-terminal-bg)] border-t border-[var(--inno-terminal-divider)] text-inno-micro text-inno-text-subtle select-none">
 			{tab.cwd ? <TerminalCwdChip cwd={tab.cwd} /> : <span />}
 			<div className="ml-auto flex shrink-0 items-center gap-2">
 				{tab.error ? (
@@ -344,10 +348,10 @@ export function TerminalDrawer() {
 			open={term.isOpen}
 			duration="modal"
 			className="shrink-0"
-			innerClassName="inno-terminal-shell"
+			innerClassName="inno-terminal-shell flex flex-col min-h-0 bg-[var(--inno-terminal-bg)] text-inno-text"
 		>
 			<div
-				className="inno-terminal-resize-handle"
+				className="inno-terminal-resize-handle relative h-1.5 shrink-0 cursor-row-resize z-[5] touch-none after:content-[''] after:absolute after:inset-x-0 after:top-0 after:h-px after:bg-inno-border after:transition-[background-color,height] after:duration-[var(--inno-dur-fast)] after:ease-inno-out hover:after:h-[2px] hover:after:[background:linear-gradient(90deg,transparent_0%,var(--inno-accent)_18%,var(--inno-accent)_82%,transparent_100%)] data-[dragging=true]:after:h-[2px] data-[dragging=true]:after:[background:linear-gradient(90deg,transparent_0%,var(--inno-accent)_18%,var(--inno-accent)_82%,transparent_100%)]"
 				role="separator"
 				aria-orientation="horizontal"
 				aria-label={t("terminal.resize")}
@@ -355,7 +359,7 @@ export function TerminalDrawer() {
 				onPointerDown={onResizePointerDown}
 				onDoubleClick={toggleExpandHeight}
 			/>
-			<div className="inno-terminal-header">
+			<div className="inno-terminal-header flex items-center gap-2 h-9 min-h-[36px] pl-3 pr-2.5 bg-[var(--inno-terminal-header-bg)] border-b border-[var(--inno-terminal-divider)] text-[length:var(--inno-font-size-body-xs)] text-inno-text-muted select-none">
 				{showHistory ? (
 					<>
 						<IconButton
@@ -370,7 +374,7 @@ export function TerminalDrawer() {
 					</>
 				) : (
 					<>
-						<div className="inno-terminal-tabs" role="tablist" aria-label={t("terminal.title")}>
+						<div className="inno-terminal-tabs flex items-center gap-0.5 min-w-0 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden" role="tablist" aria-label={t("terminal.title")}>
 							{term.tabs.map((tab) => {
 								const isActive = tab.id === activeTab?.id;
 								const label = formatTerminalTabTitle(tab, term.totalTabCount, t);
@@ -380,7 +384,11 @@ export function TerminalDrawer() {
 										role="tab"
 										tabIndex={isActive ? 0 : -1}
 										aria-selected={isActive}
-										className={`inno-terminal-tab ${isActive ? "is-active" : ""}`}
+										className={`inno-terminal-tab group/tab inline-flex items-center gap-1.5 shrink-0 h-[26px] max-w-[156px] pl-[9px] pr-1.5 rounded-[6px] border text-[length:var(--inno-font-size-body-xs)] font-medium whitespace-nowrap cursor-pointer transition-[background-color,color,border-color,box-shadow] duration-[var(--inno-dur-fast)] ease-inno-out ${
+											isActive
+												? "is-active bg-[var(--inno-terminal-tab-active-bg)] border-inno-border-strong text-inno-text shadow-[0_1px_2px_rgba(15,23,42,0.06)]"
+												: "border-transparent bg-transparent text-inno-text-subtle hover:bg-[var(--inno-terminal-tab-hover-bg)] hover:text-inno-text"
+										}`}
 										onClick={() => useTerminalStore.getState().selectTab(tab.id)}
 										onKeyDown={(e) => {
 											if (e.key === "Enter" || e.key === " ") {
@@ -398,7 +406,7 @@ export function TerminalDrawer() {
 										<span className="truncate">{label}</span>
 										<button
 											type="button"
-											className="inno-terminal-tab-close"
+											className={`inno-terminal-tab-close inline-flex items-center justify-center w-4 h-4 rounded-[4px] text-inno-text-subtle transition-[opacity,background-color,color] duration-[var(--inno-dur-fast)] ease-inno-out hover:opacity-100! hover:bg-[var(--inno-terminal-tab-hover-bg)] hover:text-inno-text ${isActive ? "opacity-75" : "opacity-0 group-hover/tab:opacity-75"}`}
 											aria-label={t("terminal.closeTab", { name: label })}
 											onClick={(e) => {
 												e.stopPropagation();
@@ -561,8 +569,8 @@ export function TerminalDockedPanel() {
 	}, [activeTab]);
 
 	return (
-		<div className="inno-terminal-shell h-full w-full">
-			<div className="inno-terminal-header">
+		<div className="inno-terminal-shell flex flex-col min-h-0 bg-[var(--inno-terminal-bg)] text-inno-text h-full w-full">
+			<div className="inno-terminal-header flex items-center gap-2 h-9 min-h-[36px] pl-3 pr-2.5 bg-[var(--inno-terminal-header-bg)] border-b border-[var(--inno-terminal-divider)] text-[length:var(--inno-font-size-body-xs)] text-inno-text-muted select-none">
 				{showHistory ? (
 					<>
 						<IconButton

@@ -380,7 +380,7 @@ const PptxPreview = memo(function PptxPreview({ file }: { file: WorkspaceFileDet
 	if (usePdfMode && file.pdfPreviewUrl) {
 		return (
 			<div className="flex h-full min-h-0 flex-col">
-				{!hostedInFileBar ? <div className="inno-doc-standalone-bar">{leadingControl}</div> : null}
+				{!hostedInFileBar ? <div className="inno-doc-standalone-bar flex items-center justify-start px-3 py-1.5 border-b border-inno-border bg-inno-surface">{leadingControl}</div> : null}
 				<div className="min-h-0 flex-1">
 					<PptxPdfPreview
 						file={file}
@@ -393,18 +393,18 @@ const PptxPreview = memo(function PptxPreview({ file }: { file: WorkspaceFileDet
 	}
 
 	return (
-		<section className="inno-pdf-preview" aria-label={file.name} onKeyDownCapture={handleKeyDown}>
-			{!hostedInFileBar ? <div className="inno-doc-standalone-bar">{leadingControl}</div> : null}
-			<div className="inno-pdf-body">
-				<div className="inno-pdf-main">
+		<section className="inno-pdf-preview @container relative flex flex-col h-full min-h-0 text-inno-text bg-inno-workspace" aria-label={file.name} onKeyDownCapture={handleKeyDown}>
+			{!hostedInFileBar ? <div className="inno-doc-standalone-bar flex items-center justify-start px-3 py-1.5 border-b border-inno-border bg-inno-surface">{leadingControl}</div> : null}
+			<div className="inno-pdf-body relative flex flex-1 min-h-0">
+				<div className="inno-pdf-main relative flex-1 min-w-0">
 					{fastViewMode === "scroll" ? (
-						<div key="scroll" ref={scrollHostRef} className="inno-ooxml-host workspace-scroll" tabIndex={0} aria-label={t("preview.documentPages")} />
+						<div key="scroll" ref={scrollHostRef} className="inno-ooxml-host workspace-scroll absolute inset-0 overflow-hidden focus-visible:outline-2 focus-visible:outline-inno-accent focus-visible:-outline-offset-2" tabIndex={0} aria-label={t("preview.documentPages")} />
 					) : (
-						<div key="single" ref={singleHostRef} className="inno-ooxml-single-stage workspace-scroll" tabIndex={0} aria-label={t("preview.documentPages")} />
+						<div key="single" ref={singleHostRef} className="inno-ooxml-single-stage workspace-scroll absolute inset-0 flex items-center justify-center overflow-auto px-4 pt-4 pb-[68px] overscroll-contain focus-visible:outline-2 focus-visible:outline-inno-accent focus-visible:-outline-offset-2 [&_canvas]:block [&_canvas]:max-w-full [&_canvas]:shadow-inno-soft" tabIndex={0} aria-label={t("preview.documentPages")} />
 					)}
 					{ready && !error ? (
-						<div className="inno-pdf-toolbar" role="group" aria-label={t("preview.pdfControls")}>
-							<div className="inno-pdf-control-group">
+						<div className="inno-pdf-toolbar absolute bottom-4 left-1/2 -translate-x-1/2 z-20 inline-flex flex-nowrap items-center gap-1 max-w-[calc(100%-24px)] px-2 py-1 rounded-full border border-inno-border-strong bg-[color-mix(in_srgb,var(--inno-surface)_84%,transparent)] backdrop-blur-[16px] backdrop-saturate-150 shadow-[var(--inno-shadow-panel,var(--inno-shadow-soft))] text-xs @max-[461px]:px-1.5 @max-[461px]:py-[3px] @max-[461px]:gap-0.5" role="group" aria-label={t("preview.pdfControls")}>
+							<div className="inno-pdf-control-group flex items-center gap-0.5">
 								<IconButton
 									size="xs"
 									shape="pill"
@@ -417,7 +417,7 @@ const PptxPreview = memo(function PptxPreview({ file }: { file: WorkspaceFileDet
 								</IconButton>
 								<Input
 									size="sm"
-									className="inno-pdf-page-input"
+									className="inno-pdf-page-input w-[40px] h-[24px] px-1 text-center tabular-nums rounded-full @max-[461px]:w-[34px]"
 									aria-label={t("preview.currentPage")}
 									inputMode="numeric"
 									value={slideInput}
@@ -429,7 +429,7 @@ const PptxPreview = memo(function PptxPreview({ file }: { file: WorkspaceFileDet
 										if (event.key === "Escape") setSlideInput(String(slide));
 									}}
 								/>
-								<span className="inno-pdf-page-count" aria-live="polite">/ {slideCount || "—"}</span>
+								<span className="inno-pdf-page-count min-w-[24px] text-inno-text-subtle tabular-nums text-xs @max-[461px]:min-w-[22px]" aria-live="polite">/ {slideCount || "—"}</span>
 								<IconButton
 									size="xs"
 									shape="pill"
@@ -441,8 +441,8 @@ const PptxPreview = memo(function PptxPreview({ file }: { file: WorkspaceFileDet
 									<ChevronDown size={15} />
 								</IconButton>
 							</div>
-							<div className="inno-pdf-toolbar-divider" aria-hidden="true" />
-							<div className="inno-pdf-control-group">
+							<div className="inno-pdf-toolbar-divider w-px h-[14px] mx-0.5 bg-inno-border-strong shrink-0" aria-hidden="true" />
+							<div className="inno-pdf-control-group flex items-center gap-0.5">
 								<IconButton
 									size="xs"
 									shape="pill"
@@ -458,7 +458,7 @@ const PptxPreview = memo(function PptxPreview({ file }: { file: WorkspaceFileDet
 									variant="ghost"
 									size="xs"
 									shape="pill"
-									className="inno-pdf-zoom"
+									className="inno-pdf-zoom min-w-[44px] text-center text-inno-text-muted tabular-nums @max-[461px]:min-w-[38px]"
 									aria-label={t("preview.resetZoom")}
 									title={`${t("preview.resetZoom")} (Ctrl/⌘ 0)`}
 									aria-keyshortcuts="Control+0 Meta+0"
@@ -501,13 +501,13 @@ const PptxPreview = memo(function PptxPreview({ file }: { file: WorkspaceFileDet
 						</div>
 					) : null}
 					{!ready && !error ? (
-						<div role="status" className="inno-pdf-status">
+						<div role="status" className="inno-pdf-status absolute inset-0 flex items-center justify-center flex-wrap gap-2 p-6 bg-inno-workspace text-inno-text-muted text-sm">
 							<Spinner size={16} />
 							{t("preview.pptxLoading", "Rendering slides...")}
 						</div>
 					) : null}
 					{error ? (
-						<div role="alert" className="inno-pdf-status flex-col text-center">
+						<div role="alert" className="inno-pdf-status absolute inset-0 flex items-center justify-center flex-wrap gap-2 p-6 bg-inno-workspace text-inno-text-muted text-sm flex-col text-center">
 							<div className="font-medium text-[var(--inno-text)]">{file.name}</div>
 							<div className="text-xs text-[var(--inno-danger)]">
 								{error === "PPTX_FAILED" ? t("preview.pptxFailed", "Failed to render presentation") : error}

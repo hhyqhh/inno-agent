@@ -187,8 +187,11 @@ export function TerminalView({ tabId, innoSessionId, workspaceId, className }: T
 	}, [tabId, innoSessionId, workspaceId]);
 
 	return (
-		<div className={`inno-terminal-canvas-wrap ${className ?? ""}`}>
-			<div ref={hostRef} className="inno-terminal-host" />
+		<div className={`inno-terminal-canvas-wrap relative flex-1 min-h-0 pt-2 px-3.5 pb-3 bg-[var(--inno-terminal-bg)] overflow-hidden ${className ?? ""}`}>
+			<div
+				ref={hostRef}
+				className="inno-terminal-host w-full h-full overflow-hidden [&_.xterm]:h-full [&_.xterm]:p-0 [&_.xterm-viewport]:bg-transparent! [&_.xterm-viewport]:[scrollbar-width:thin] [&_.xterm-viewport]:[scrollbar-color:var(--inno-scrollbar-thumb)_transparent] [&_.xterm-viewport::-webkit-scrollbar]:w-1.5 [&_.xterm-viewport::-webkit-scrollbar]:h-1.5 [&_.xterm-viewport::-webkit-scrollbar-track]:bg-transparent [&_.xterm-viewport::-webkit-scrollbar-thumb]:bg-[var(--inno-scrollbar-thumb)] [&_.xterm-viewport::-webkit-scrollbar-thumb]:rounded-full [&_.xterm-viewport::-webkit-scrollbar-thumb:hover]:bg-[var(--inno-scrollbar-thumb-hover)]"
+			/>
 		</div>
 	);
 }

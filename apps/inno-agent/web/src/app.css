@@ -20,11 +20,7 @@
 @import "./styles/ui-overlays.css";
 @import "./styles/workspace.css";
 @import "./styles/session-sidebar.css";
-@import "./styles/terminal.css";
 @import "./styles/smart-input.css";
-@import "./styles/search.css";
-@import "./styles/agent-command-bubbles.css";
-@import "./styles/context-usage.css";
 @import "./styles/home.css";
 @import "./styles/office-preview.css";
 @import "./styles/skill-detail.css";

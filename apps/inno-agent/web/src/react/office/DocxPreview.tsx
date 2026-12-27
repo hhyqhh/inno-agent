@@ -171,7 +171,7 @@ export default function DocxPreview({ file }: { file: WorkspaceFileDetail }) {
 	if (usePdfMode) {
 		return (
 			<div className="flex h-full min-h-0 flex-col">
-				{!hostedInFileBar && leadingControl ? <div className="inno-doc-standalone-bar">{leadingControl}</div> : null}
+				{!hostedInFileBar && leadingControl ? <div className="inno-doc-standalone-bar flex items-center justify-start px-3 py-1.5 border-b border-inno-border bg-inno-surface">{leadingControl}</div> : null}
 				<div className="min-h-0 flex-1">
 					<WordPdfPreview
 						file={file}
@@ -185,7 +185,7 @@ export default function DocxPreview({ file }: { file: WorkspaceFileDetail }) {
 	}
 	return (
 		<div className="flex h-full min-h-0 flex-col">
-			{!hostedInFileBar && leadingControl ? <div className="inno-doc-standalone-bar">{leadingControl}</div> : null}
+			{!hostedInFileBar && leadingControl ? <div className="inno-doc-standalone-bar flex items-center justify-start px-3 py-1.5 border-b border-inno-border bg-inno-surface">{leadingControl}</div> : null}
 			<div className="min-h-0 flex-1">
 				<OoxmlDocxPreview
 					file={file}
@@ -335,13 +335,13 @@ function OoxmlDocxPreview({
 	};
 
 	return (
-		<section className="inno-pdf-preview" aria-label={file.name} onKeyDownCapture={handleKeyDown}>
-			<div className="inno-pdf-body">
-				<div className="inno-pdf-main">
-					<div ref={hostRef} className="inno-ooxml-host workspace-scroll" tabIndex={0} aria-label={t("preview.documentPages")} />
+		<section className="inno-pdf-preview @container relative flex flex-col h-full min-h-0 text-inno-text bg-inno-workspace" aria-label={file.name} onKeyDownCapture={handleKeyDown}>
+			<div className="inno-pdf-body relative flex flex-1 min-h-0">
+				<div className="inno-pdf-main relative flex-1 min-w-0">
+					<div ref={hostRef} className="inno-ooxml-host workspace-scroll absolute inset-0 overflow-hidden focus-visible:outline-2 focus-visible:outline-inno-accent focus-visible:-outline-offset-2" tabIndex={0} aria-label={t("preview.documentPages")} />
 					{ready && !error ? (
-						<div className="inno-pdf-toolbar" role="group" aria-label={t("preview.pdfControls")}>
-							<div className="inno-pdf-control-group">
+						<div className="inno-pdf-toolbar absolute bottom-4 left-1/2 -translate-x-1/2 z-20 inline-flex flex-nowrap items-center gap-1 max-w-[calc(100%-24px)] px-2 py-1 rounded-full border border-inno-border-strong bg-[color-mix(in_srgb,var(--inno-surface)_84%,transparent)] backdrop-blur-[16px] backdrop-saturate-150 shadow-[var(--inno-shadow-panel,var(--inno-shadow-soft))] text-xs @max-[461px]:px-1.5 @max-[461px]:py-[3px] @max-[461px]:gap-0.5" role="group" aria-label={t("preview.pdfControls")}>
+							<div className="inno-pdf-control-group flex items-center gap-0.5">
 								<IconButton
 									size="xs"
 									shape="pill"
@@ -354,7 +354,7 @@ function OoxmlDocxPreview({
 								</IconButton>
 								<Input
 									size="sm"
-									className="inno-pdf-page-input"
+									className="inno-pdf-page-input w-[40px] h-[24px] px-1 text-center tabular-nums rounded-full @max-[461px]:w-[34px]"
 									aria-label={t("preview.currentPage")}
 									inputMode="numeric"
 									value={pageInput}
@@ -366,7 +366,7 @@ function OoxmlDocxPreview({
 										if (event.key === "Escape") setPageInput(String(page));
 									}}
 								/>
-								<span className="inno-pdf-page-count" aria-live="polite">/ {pageCount || "—"}</span>
+								<span className="inno-pdf-page-count min-w-[24px] text-inno-text-subtle tabular-nums text-xs @max-[461px]:min-w-[22px]" aria-live="polite">/ {pageCount || "—"}</span>
 								<IconButton
 									size="xs"
 									shape="pill"
@@ -378,8 +378,8 @@ function OoxmlDocxPreview({
 									<ChevronDown size={15} />
 								</IconButton>
 							</div>
-							<div className="inno-pdf-toolbar-divider" aria-hidden="true" />
-							<div className="inno-pdf-control-group">
+							<div className="inno-pdf-toolbar-divider w-px h-[14px] mx-0.5 bg-inno-border-strong shrink-0" aria-hidden="true" />
+							<div className="inno-pdf-control-group flex items-center gap-0.5">
 								<IconButton
 									size="xs"
 									shape="pill"
@@ -395,7 +395,7 @@ function OoxmlDocxPreview({
 									variant="ghost"
 									size="xs"
 									shape="pill"
-									className="inno-pdf-zoom"
+									className="inno-pdf-zoom min-w-[44px] text-center text-inno-text-muted tabular-nums @max-[461px]:min-w-[38px]"
 									aria-label={t("preview.resetZoom")}
 									title={`${t("preview.resetZoom")} (Ctrl/⌘ 0)`}
 									aria-keyshortcuts="Control+0 Meta+0"
@@ -427,13 +427,13 @@ function OoxmlDocxPreview({
 						</div>
 					) : null}
 					{!ready && !error ? (
-						<div role="status" className="inno-pdf-status">
+						<div role="status" className="inno-pdf-status absolute inset-0 flex items-center justify-center flex-wrap gap-2 p-6 bg-inno-workspace text-inno-text-muted text-sm">
 							<Spinner size={16} />
 							{t("preview.wordOpening")}
 						</div>
 					) : null}
 					{error ? (
-						<div role="alert" className="inno-pdf-status flex-col text-center">
+						<div role="alert" className="inno-pdf-status absolute inset-0 flex items-center justify-center flex-wrap gap-2 p-6 bg-inno-workspace text-inno-text-muted text-sm flex-col text-center">
 							<div className="font-medium text-[var(--inno-text)]">{file.name}</div>
 							<div>{t("preview.docxFailed")}</div>
 							<div className="flex flex-wrap justify-center gap-2">

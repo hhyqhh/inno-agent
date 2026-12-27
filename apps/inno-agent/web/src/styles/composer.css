@@ -977,3 +977,109 @@
 	font-weight: 600;
 }
 
+/* Relocated from retired search.css (will migrate with composer.css in Wave 3).
+   Fit controls to the chat column, not the window. Keep the normal single
+   row at the 560px chat minimum; forcing full-width groups there added an
+   unnecessary second row. Long model names yield space before controls wrap. */
+.inno-composer--conversation .inno-composer-toolbar > div:first-child {
+	flex-shrink: 0;
+}
+
+.inno-composer--conversation .inno-composer-toolbar > div:last-child {
+	min-width: 0;
+	flex-shrink: 1;
+}
+
+.inno-composer--conversation .inno-composer-model-trigger {
+	min-width: 0;
+	max-width: 100%;
+	flex-shrink: 1;
+}
+
+/* Keep the welcome subrow on a single line across narrow desktop widths by
+   tightening spacing and letting workspace/model labels shrink with ellipsis
+   before falling back to wrapping in very tight split panes. */
+@container (max-width: 560px) {
+	.inno-composer-subrow {
+		gap: 6px;
+	}
+
+	.inno-composer-subrow .inno-composer-subrow-control {
+		padding: 0 10px;
+	}
+
+	.inno-composer-subrow > .flex-1 {
+		min-width: 0;
+	}
+
+	.inno-composer-subrow > .inno-workspace-switcher,
+	.inno-composer-subrow > .inno-composer-model-trigger {
+		min-width: 0;
+		flex-shrink: 1;
+	}
+
+	.inno-composer-subrow > .inno-workspace-switcher .inno-workspace-switcher-trigger {
+		max-width: 100%;
+	}
+}
+
+/* Compact composer widths (e.g. 480px desktop window -> ~396px composer):
+   collapse the permission trigger to an icon-only button so the toolbar and
+   welcome subrow stay on a single row with room for the model name. */
+@container (max-width: 460px) {
+	.inno-composer--conversation .inno-composer-toolbar > div:first-child {
+		gap: 4px;
+	}
+
+	.inno-composer--conversation .inno-composer-permission-inline {
+		width: 32px;
+		justify-content: center;
+		gap: 0;
+		padding: 0;
+	}
+
+	.inno-composer--conversation .inno-composer-permission-inline .inno-composer-permission-label {
+		display: none;
+	}
+
+	.inno-composer-subrow .inno-composer-subpill {
+		width: 32px;
+		gap: 0;
+		padding: 0;
+	}
+
+	.inno-composer-subrow .inno-composer-subpill .inno-composer-permission-label,
+	.inno-composer-subrow .inno-composer-subpill .inno-composer-permission-chevron {
+		display: none;
+	}
+}
+
+@container (max-width: 320px) {
+	.inno-composer--conversation .inno-composer-toolbar {
+		flex-wrap: wrap;
+	}
+
+	.inno-composer--conversation .inno-composer-toolbar > div {
+		width: 100%;
+		min-width: 0;
+		justify-content: flex-start;
+		gap: 8px;
+	}
+
+	.inno-composer--conversation .inno-composer-toolbar > div:last-child {
+		justify-content: flex-end;
+	}
+
+	.inno-composer-subrow {
+		flex-wrap: wrap;
+	}
+
+	.inno-composer-subrow > .flex-1 {
+		display: none;
+	}
+
+	.inno-composer-subrow > .inno-composer-model-trigger {
+		max-width: 100%;
+	}
+}
+

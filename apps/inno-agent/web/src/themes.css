@@ -81,7 +81,23 @@
 	--inno-send-fg: #ffffff;
 	--inno-send-bg-hover: #000000;
 	--inno-shadow-composer: 0 1px 2px rgba(15, 23, 42, 0.05);
+	--inno-terminal-bg: #f8fafc;
+	--inno-terminal-header-bg: #f8fafc;
+	--inno-terminal-tab-active-bg: #ffffff;
+	--inno-terminal-tab-hover-bg: rgba(15, 23, 42, 0.045);
+	--inno-terminal-divider: rgba(15, 23, 42, 0.07);
 	color-scheme: light;
+}
+
+/* Fallback light terminal + inline smart-bubble tokens when data-theme is unset. */
+:root {
+	--inno-terminal-bg: #f8fafc;
+	--inno-terminal-header-bg: #f8fafc;
+	--inno-terminal-tab-active-bg: #ffffff;
+	--inno-terminal-tab-hover-bg: rgba(15, 23, 42, 0.045);
+	--inno-terminal-divider: rgba(15, 23, 42, 0.07);
+	--inno-smart-agent-bc: #8b5cf6;
+	--inno-smart-session-bc: var(--smart-type-session, #0ea5e9);
 }
 
 /* ─── Dark ─── */
@@ -161,6 +177,11 @@
 	--inno-send-bg: #e8eaed;
 	--inno-send-fg: #1d2024;
 	--inno-send-bg-hover: #ffffff;
+	--inno-terminal-bg: #171717;
+	--inno-terminal-header-bg: #171717;
+	--inno-terminal-tab-active-bg: #262626;
+	--inno-terminal-tab-hover-bg: rgba(255, 255, 255, 0.06);
+	--inno-terminal-divider: rgba(255, 255, 255, 0.08);
 	color-scheme: dark;
 }
 

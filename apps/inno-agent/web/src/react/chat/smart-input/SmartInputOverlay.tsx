@@ -77,7 +77,7 @@ function SkillNameMarquee({ name, titleState }: { name: string; titleState: Skil
 		<Tooltip label={name}>
 		<span
 			ref={titleViewportRef}
-			className={`inno-smart-agent-skill-title${titleOverflowing ? (marqueeActive ? " inno-sidebar-title-fade--marquee" : " inno-sidebar-title-fade") : ""}`}
+			className={`inno-smart-agent-skill-title relative min-w-0 flex-[1_1_52%] overflow-hidden${titleOverflowing ? (marqueeActive ? " inno-sidebar-title-fade--marquee" : " inno-sidebar-title-fade") : ""}`}
 		>
 			<span
 				className={`${marqueeActive ? "inno-sidebar-title-marquee" : "block overflow-hidden whitespace-nowrap"} text-[length:var(--inno-font-size-caption)] leading-[18px] font-medium text-[var(--inno-text)]`}
@@ -111,7 +111,7 @@ function AgentSkillOption({ command, onSelect }: { command: SlashCommandItem; on
 		>
 			<Zap size={14} className="shrink-0 text-[var(--inno-accent)]" aria-hidden="true" />
 			<SkillNameMarquee name={skillName} titleState={titleState} />
-			{command.description ? <Tooltip label={command.description}><span className="inno-smart-agent-description">{command.description}</span></Tooltip> : null}
+			{command.description ? <Tooltip label={command.description}><span className="inno-smart-agent-description min-w-0 flex-[0_1_48%] overflow-hidden text-ellipsis whitespace-nowrap text-inno-micro text-inno-text-subtle">{command.description}</span></Tooltip> : null}
 		</MenuOption>
 	);
 }
@@ -352,7 +352,7 @@ export function SmartInputOverlay({ engine, panel, onClose, onOpenPanel, workspa
 		return (
 			<PopoverSurface
 				ref={panelRef}
-				className={`inno-smart-panel inno-smart-panel--agent${closingClass}`}
+				className={`inno-smart-panel inno-smart-panel--agent box-border w-[min(440px,calc(100vw-32px))] p-2${closingClass}`}
 				onMouseEnter={cancelClose}
 				onMouseLeave={scheduleClose}
 			>
@@ -364,7 +364,7 @@ export function SmartInputOverlay({ engine, panel, onClose, onOpenPanel, workspa
 				{skills.length === 0 ? (
 					<div className="inno-smart-panel-empty">{t("chat.smartInput.chooseSkillEmpty", "暂无已加载的技能")}</div>
 				) : (
-					<div className="inno-smart-panel-list inno-smart-agent-list">
+					<div className="inno-smart-panel-list inno-smart-agent-list max-h-[212px]">
 						{skills.map((command) => (
 							<AgentSkillOption
 								key={command.name}

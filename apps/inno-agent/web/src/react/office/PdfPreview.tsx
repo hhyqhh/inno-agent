@@ -167,31 +167,31 @@ export default function PdfPreview({ url, name }: { url: string; name: string })
 		event.preventDefault();
 		event.stopPropagation();
 	};
-	return <section className="inno-pdf-preview" aria-label={name} onKeyDownCapture={handleKeyDown}>
-		<div className="inno-pdf-body">
+	return <section className="inno-pdf-preview @container relative flex flex-col h-full min-h-0 text-inno-text bg-inno-workspace" aria-label={name} onKeyDownCapture={handleKeyDown}>
+		<div className="inno-pdf-body relative flex flex-1 min-h-0">
 			{navigationOpen && pdfDocument ? <PdfNavigation document={pdfDocument} outline={outline} page={page} navigate={goToPage} close={() => setNavigationOpen(false)} navigateOutline={(item) => { if (item.dest) void linkRef.current?.goToDestination(item.dest).catch(() => undefined); }} /> : null}
-			<div className="inno-pdf-main">
-				<div ref={containerRef} className="inno-pdf-scroll workspace-scroll" tabIndex={0} aria-label={t("preview.documentPages")}>
+			<div className="inno-pdf-main relative flex-1 min-w-0">
+				<div ref={containerRef} className="inno-pdf-scroll workspace-scroll absolute inset-0 overflow-auto overscroll-contain pb-16 focus-visible:outline-2 focus-visible:outline-inno-accent focus-visible:-outline-offset-2" tabIndex={0} aria-label={t("preview.documentPages")}>
 					<div ref={pagesRef} className="pdfViewer" />
 				</div>
 				{!failed ? (
-					<div className="inno-pdf-toolbar" role="group" aria-label={t("preview.pdfControls")}>
-						<div className="inno-pdf-control-group">
+					<div className="inno-pdf-toolbar absolute bottom-4 left-1/2 -translate-x-1/2 z-20 inline-flex flex-nowrap items-center gap-1 max-w-[calc(100%-24px)] px-2 py-1 rounded-full border border-inno-border-strong bg-[color-mix(in_srgb,var(--inno-surface)_84%,transparent)] backdrop-blur-[16px] backdrop-saturate-150 shadow-[var(--inno-shadow-panel,var(--inno-shadow-soft))] text-xs @max-[461px]:px-1.5 @max-[461px]:py-[3px] @max-[461px]:gap-0.5" role="group" aria-label={t("preview.pdfControls")}>
+						<div className="inno-pdf-control-group flex items-center gap-0.5">
 							<IconButton size="xs" shape="pill" aria-label={t("preview.documentNavigation")} title={t("preview.documentNavigation")} aria-expanded={navigationOpen} disabled={!ready || failed} onClick={() => setNavigationOpen(!navigationOpen)}><ListTree size={15} /></IconButton>
 						</div>
-						<div className="inno-pdf-toolbar-divider" aria-hidden="true" />
-						<div className="inno-pdf-control-group">
+						<div className="inno-pdf-toolbar-divider w-px h-[14px] mx-0.5 bg-inno-border-strong shrink-0" aria-hidden="true" />
+						<div className="inno-pdf-control-group flex items-center gap-0.5">
 							<IconButton size="xs" shape="pill" aria-label={t("preview.previousPage")} title={t("preview.previousPage")} disabled={!ready || failed || page <= 1} onClick={() => goToPage(page - 1)}><ChevronUp size={15} /></IconButton>
-							<Input size="sm" className="inno-pdf-page-input" aria-label={t("preview.currentPage")} inputMode="numeric" value={pageInput} disabled={!ready || failed}
+							<Input size="sm" className="inno-pdf-page-input w-[40px] h-[24px] px-1 text-center tabular-nums rounded-full @max-[461px]:w-[34px]" aria-label={t("preview.currentPage")} inputMode="numeric" value={pageInput} disabled={!ready || failed}
 								onChange={(event) => setPageInput(event.target.value)} onFocus={(event) => event.target.select()} onBlur={() => goToPage(Number(pageInput))}
 								onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); goToPage(Number(pageInput)); } if (event.key === "Escape") setPageInput(String(page)); }} />
-							<span className="inno-pdf-page-count" aria-live="polite">/ {pageCount || "—"}</span>
+							<span className="inno-pdf-page-count min-w-[24px] text-inno-text-subtle tabular-nums text-xs @max-[461px]:min-w-[22px]" aria-live="polite">/ {pageCount || "—"}</span>
 							<IconButton size="xs" shape="pill" aria-label={t("preview.nextPage")} title={t("preview.nextPage")} disabled={!ready || failed || page >= pageCount} onClick={() => goToPage(page + 1)}><ChevronDown size={15} /></IconButton>
 						</div>
-						<div className="inno-pdf-toolbar-divider" aria-hidden="true" />
-						<div className="inno-pdf-control-group">
+						<div className="inno-pdf-toolbar-divider w-px h-[14px] mx-0.5 bg-inno-border-strong shrink-0" aria-hidden="true" />
+						<div className="inno-pdf-control-group flex items-center gap-0.5">
 							<IconButton size="xs" shape="pill" aria-label={t("preview.zoomOut")} title={`${t("preview.zoomOut")} (Ctrl/⌘ −)`} aria-keyshortcuts="Control+- Meta+-" disabled={!ready || failed || scale <= 0.25} onClick={() => zoom(1 / 1.2)}><Minus size={14} /></IconButton>
-							<Button variant="ghost" size="xs" shape="pill" className="inno-pdf-zoom" aria-label={t("preview.resetZoom")} title={`${t("preview.resetZoom")} (Ctrl/⌘ 0)`} aria-keyshortcuts="Control+0 Meta+0" disabled={!ready || failed} onClick={resetZoom}>{ready ? `${Math.round(scale * 100)}%` : "—"}</Button>
+							<Button variant="ghost" size="xs" shape="pill" className="inno-pdf-zoom min-w-[44px] text-center text-inno-text-muted tabular-nums @max-[461px]:min-w-[38px]" aria-label={t("preview.resetZoom")} title={`${t("preview.resetZoom")} (Ctrl/⌘ 0)`} aria-keyshortcuts="Control+0 Meta+0" disabled={!ready || failed} onClick={resetZoom}>{ready ? `${Math.round(scale * 100)}%` : "—"}</Button>
 							<IconButton size="xs" shape="pill" aria-label={t("preview.zoomIn")} title={`${t("preview.zoomIn")} (Ctrl/⌘ +)`} aria-keyshortcuts="Control+= Meta+=" disabled={!ready || failed || scale >= 4} onClick={() => zoom(1.2)}><Plus size={14} /></IconButton>
 							<IconButton size="xs" shape="pill" aria-label={t("preview.fitWidth")} title={t("preview.fitWidth")} aria-pressed={fitWidth} disabled={!ready || failed} onClick={() => { if (viewerRef.current) viewerRef.current.currentScaleValue = "page-width"; }}>
 								<Maximize size={14} />
@@ -199,8 +199,8 @@ export default function PdfPreview({ url, name }: { url: string; name: string })
 						</div>
 					</div>
 				) : null}
-				{!ready && !failed ? <div role="status" className="inno-pdf-status"><Spinner size={16} />{t("preview.wordOpening")}</div> : null}
-				{failed ? <div role="alert" className="inno-pdf-status"><span>{t("preview.docxFailed")}</span><Button size="xs" shape="pill" onClick={() => setAttempt((value) => value + 1)}><RotateCcw size={14} />{t("preview.wordRetry")}</Button></div> : null}
+				{!ready && !failed ? <div role="status" className="inno-pdf-status absolute inset-0 flex items-center justify-center flex-wrap gap-2 p-6 bg-inno-workspace text-inno-text-muted text-sm"><Spinner size={16} />{t("preview.wordOpening")}</div> : null}
+				{failed ? <div role="alert" className="inno-pdf-status absolute inset-0 flex items-center justify-center flex-wrap gap-2 p-6 bg-inno-workspace text-inno-text-muted text-sm"><span>{t("preview.docxFailed")}</span><Button size="xs" shape="pill" onClick={() => setAttempt((value) => value + 1)}><RotateCcw size={14} />{t("preview.wordRetry")}</Button></div> : null}
 			</div>
 		</div>
 	</section>;

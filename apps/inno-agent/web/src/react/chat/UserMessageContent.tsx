@@ -17,7 +17,7 @@ export type AttachmentOpenHandler = (file: AttachmentRef) => void;
 function AgentCommandIcon({ command }: { command: string }) {
 	if (command.startsWith("skill:")) {
 		return (
-			<svg className="inno-smart-agent-mark" viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+			<svg className="inno-smart-agent-mark shrink-0 text-inno-2xs leading-none block" viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
 				<path d="m13 2-10 12h9l-1 8 10-12h-9z" />
 			</svg>
 		);
@@ -48,27 +48,27 @@ function AgentCommandBubbleChip({ command, onOpenSkill }: { command: string; onO
 				: "";
 
 	const skillName = command.startsWith("skill:") ? command.slice("skill:".length) : "";
-	const bubbleClassName = "inno-smart-ref-word inno-smart-agent-ref-bubble inno-smart-agent-surface";
+	const bubbleClassName = "inno-smart-ref-word inno-smart-agent-ref-bubble inno-smart-agent-surface inline-flex items-center align-middle mx-px box-border h-5 gap-[3px] pl-1.5 pr-[7px] rounded-full border border-[color-mix(in_srgb,var(--smart-bc,var(--inno-smart-agent-bc,#8b5cf6))_60%,transparent)] bg-[color-mix(in_srgb,var(--smart-bc,var(--inno-smart-agent-bc,#8b5cf6))_12%,var(--inno-surface))] text-inno-micro font-medium leading-[18px] whitespace-nowrap text-[color-mix(in_srgb,var(--smart-bc,var(--inno-smart-agent-bc,#8b5cf6))_78%,var(--inno-text))] shadow-[0_1px_2px_color-mix(in_srgb,var(--inno-text)_8%,transparent)] max-w-[min(100%,38rem)] transition-[background,border-color] duration-[var(--inno-dur-fast)] ease-inno-out [&>svg]:shrink-0 [&>svg]:w-[11px] [&>svg]:h-[11px] hover:bg-[color-mix(in_srgb,var(--smart-bc,var(--inno-smart-agent-bc,#8b5cf6))_18%,var(--inno-surface))] hover:border-[var(--smart-bc,var(--inno-smart-agent-bc,#8b5cf6))]";
 	const chipContent = (
 		<>
 			<AgentCommandIcon command={command} />
-			<span className="inno-smart-agent-ref-name">{displayName}</span>
+			<span className="inno-smart-agent-ref-name min-w-0 max-w-full overflow-hidden text-ellipsis [overflow-wrap:anywhere]">{displayName}</span>
 		</>
 	);
 
 	if (skillName && onOpenSkill) {
 		return (
-			<button type="button" className={bubbleClassName} onClick={() => onOpenSkill(skillName)}>
+			<button type="button" className={`${bubbleClassName} cursor-pointer font-[inherit] text-left`} onClick={() => onOpenSkill(skillName)}>
 				{chipContent}
 			</button>
 		);
 	}
 	if (skillName) {
-		return <span className={bubbleClassName}>{chipContent}</span>;
+		return <span className={`${bubbleClassName} cursor-default`}>{chipContent}</span>;
 	}
 	return (
 		<Tooltip label={hint || displayName} tier="passive">
-			<span className={bubbleClassName}>{chipContent}</span>
+			<span className={`${bubbleClassName} cursor-default`}>{chipContent}</span>
 		</Tooltip>
 	);
 }
@@ -87,11 +87,11 @@ function SessionRefBubble({
 }) {
 	const fullName = sessionRef.name.trim() || sessionRef.word;
 	const displayName = truncateSessionBubbleLabel(fullName);
-	const bubbleClassName = "inno-smart-ref-word inno-smart-session-ref-bubble inno-smart-session-surface";
+	const bubbleClassName = "inno-smart-ref-word inno-smart-session-ref-bubble inno-smart-session-surface inline-flex items-center align-middle mx-px box-border h-5 gap-[3px] pl-1.5 pr-[7px] rounded-full border border-[color-mix(in_srgb,var(--inno-smart-session-bc,#0ea5e9)_60%,transparent)] bg-[color-mix(in_srgb,var(--inno-smart-session-bc,#0ea5e9)_12%,var(--inno-surface))] text-inno-micro font-medium leading-[18px] whitespace-nowrap text-[color-mix(in_srgb,var(--inno-smart-session-bc,#0ea5e9)_78%,var(--inno-text))] shadow-[0_1px_2px_color-mix(in_srgb,var(--inno-text)_8%,transparent)] max-w-[min(100%,24rem)] transition-[background,border-color] duration-[var(--inno-dur-fast)] ease-inno-out [&>svg]:shrink-0 [&>svg]:w-[11px] [&>svg]:h-[11px] hover:bg-[color-mix(in_srgb,var(--inno-smart-session-bc,#0ea5e9)_18%,var(--inno-surface))] hover:border-[var(--inno-smart-session-bc,#0ea5e9)]";
 	const inner = (
 		<>
 			<MessageSquare size={11} strokeWidth={1.85} aria-hidden="true" />
-			<span className="inno-smart-session-ref-name">{displayName}</span>
+			<span className="inno-smart-session-ref-name overflow-hidden text-ellipsis">{displayName}</span>
 		</>
 	);
 
@@ -100,7 +100,7 @@ function SessionRefBubble({
 			<Tooltip label={fullName} tier="passive">
 				<button
 					type="button"
-					className={bubbleClassName}
+					className={`${bubbleClassName} cursor-pointer font-[inherit] text-left`}
 					aria-label={fullName}
 					onClick={() => onOpenSession(sessionRef.sessionId)}
 				>
@@ -111,7 +111,7 @@ function SessionRefBubble({
 	}
 	return (
 		<Tooltip label={fullName} tier="passive">
-			<span className={bubbleClassName} aria-label={fullName}>
+			<span className={`${bubbleClassName} cursor-default`} aria-label={fullName}>
 				{inner}
 			</span>
 		</Tooltip>
@@ -307,9 +307,9 @@ export function UserMessageContent({
 	if (isPureLeadingAgentCommand && parsed.segments[0]?.kind === "agent") {
 		const args = parsed.segments[1]?.kind === "text" ? parsed.segments[1].text.trim() : "";
 		return (
-			<span className="inno-smart-ref-inline inno-smart-agent-ref-content">
+			<span className="inno-smart-ref-inline inno-smart-agent-ref-content inline-flex max-w-full items-center gap-1.5 flex-wrap align-middle whitespace-normal">
 				<AgentCommandBubbleChip command={parsed.segments[0].command} onOpenSkill={onOpenSkill} />
-				{args ? <span className="inno-smart-agent-ref-args">{args}</span> : null}
+				{args ? <span className="inno-smart-agent-ref-args min-w-0 max-w-full [overflow-wrap:anywhere] whitespace-pre-wrap">{args}</span> : null}
 			</span>
 		);
 	}
@@ -317,11 +317,11 @@ export function UserMessageContent({
 	const renderBinding = (binding: AttachmentBinding) => (
 		<span
 			key={`binding-${binding.word}-${binding.wordIndex}`}
-			className="inno-smart-ref-inline"
+			className="inno-smart-ref-inline group/ref inline whitespace-normal"
 			onMouseEnter={(event) => showBinding(binding, event)}
 			onMouseLeave={scheduleHide}
 		>
-			<span className="inno-smart-ref-word inno-smart-file-ref-bubble">
+			<span className="inno-smart-ref-word inno-smart-file-ref-bubble inline-flex items-center gap-1 align-middle [transform:translateY(-1px)] px-1.5 mx-px rounded-full border border-[color-mix(in_srgb,currentColor_22%,transparent)] bg-[color-mix(in_srgb,var(--inno-accent-soft)_82%,var(--inno-surface))] font-medium text-inno-micro leading-[18px] transition-[background,border-color] duration-[var(--inno-dur-fast)] ease-inno-out cursor-default group-hover/ref:bg-[color-mix(in_srgb,var(--inno-accent-soft)_100%,var(--inno-surface))] group-hover/ref:border-[color-mix(in_srgb,currentColor_40%,transparent)]">
 				<FileTypeIcon kind={binding.files[0]?.kind ?? "file"} size={13} />
 				{binding.word}
 			</span>
@@ -338,7 +338,7 @@ export function UserMessageContent({
 		<div className="mt-1.5 flex flex-wrap gap-1.5">
 			{parsed.unplacedBindings.map(renderBinding)}
 			{parsed.unplacedSessionRefs.map((sessionRef) => (
-				<span key={`session-${sessionRef.sessionId}-${sessionRef.wordIndex}`} className="inno-smart-ref-inline">
+				<span key={`session-${sessionRef.sessionId}-${sessionRef.wordIndex}`} className="inno-smart-ref-inline inline whitespace-normal">
 					<SessionRefBubble sessionRef={sessionRef} onOpenSession={onOpenSession} />
 				</span>
 			))}
@@ -352,13 +352,13 @@ export function UserMessageContent({
 				if (segment.kind === "binding") return renderBinding(segment.binding);
 				if (segment.kind === "sessionRef") {
 					return (
-						<span key={`session-${segment.sessionRef.sessionId}-${index}`} className="inno-smart-ref-inline">
+						<span key={`session-${segment.sessionRef.sessionId}-${index}`} className="inno-smart-ref-inline inline whitespace-normal">
 							<SessionRefBubble sessionRef={segment.sessionRef} onOpenSession={onOpenSession} />
 						</span>
 					);
 				}
 				return (
-					<span key={`agent-${segment.command}-${index}`} className="inno-smart-ref-inline">
+					<span key={`agent-${segment.command}-${index}`} className="inno-smart-ref-inline inline whitespace-normal">
 						<AgentCommandBubbleChip command={segment.command} onOpenSkill={onOpenSkill} />
 					</span>
 				);

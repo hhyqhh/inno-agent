@@ -3,7 +3,7 @@ import { BookOpen, File, Folder, LoaderCircle, MessageSquareText, Search, X } fr
 import { useTranslation } from "react-i18next";
 import type { SearchCategory, SearchResponse, SearchResult, SearchResultCategory } from "../../../src/shared/search.js";
 import { searchInnoAgent } from "../api/search.js";
-import { Button, Dialog, getTabTriggerId, IconButton, Input, MenuOption, TabPanel, Tabs } from "./ui/index.js";
+import { Button, cn, Dialog, getTabTriggerId, IconButton, Input, MenuOption, TabPanel, Tabs } from "./ui/index.js";
 
 const SEARCH_CATEGORIES: SearchCategory[] = ["all", "conversation", "workspace", "file", "knowledge"];
 const EMPTY_RESULTS: SearchResponse = { results: [], total: 0, counts: {} };
@@ -186,13 +186,18 @@ export function SearchPanel({ standalone = false, macTitlebarInset = false, onCl
 	let resultIndex = -1;
 	const surface = (
 		<div
-			className={`inno-search-surface${standalone ? " inno-search-surface--window" : " inno-search-surface--overlay"}`}
+			className={cn(
+				"inno-search-surface box-border flex flex-col min-w-0 min-h-0 text-inno-text overflow-hidden",
+				standalone
+					? "inno-search-surface--window w-full h-full border-0 rounded-none bg-transparent shadow-none"
+					: "inno-search-surface--overlay bg-inno-surface border border-inno-border rounded-xl shadow-inno-soft w-[min(800px,100%)] h-[min(640px,calc(100dvh-48px))] max-h-[min(640px,calc(100dvh-48px))] p-4 max-[641px]:w-full max-[641px]:h-full max-[641px]:max-h-full max-[641px]:p-3 max-[641px]:rounded-xl",
+			)}
 			role={standalone ? "region" : undefined}
 			aria-label={standalone ? t("globalSearch.open") : undefined}
 			onKeyDown={onKeyDown}
 		>
-			<div className="inno-search-header">
-				<div className="inno-search-input-wrap">
+			<div className="inno-search-header flex items-center gap-2 min-w-0 min-h-[36px] shrink-0">
+				<div className="inno-search-input-wrap relative flex items-center gap-2 min-w-0 flex-1 min-h-[36px] px-3 border border-inno-border rounded-lg bg-inno-surface text-inno-text-subtle [-webkit-app-region:no-drag] focus-within:border-inno-border-strong [&>svg]:shrink-0">
 					<Search size={16} aria-hidden="true" />
 					<Input
 						ref={inputRef}
@@ -224,25 +229,25 @@ export function SearchPanel({ standalone = false, macTitlebarInset = false, onCl
 
 			<Tabs id={id} value={category} onValueChange={setCategory}
 				items={SEARCH_CATEGORIES.map((item) => ({ value: item, label: categoryNames[item] }))}
-				ariaLabel={t("globalSearch.open")} className="inno-search-tabs" />
+				ariaLabel={t("globalSearch.open")} className="inno-search-tabs mt-2 shrink-0 border-b border-inno-border" />
 
-			<TabPanel ref={listRef} id={id} labelledBy={getTabTriggerId(id, category)} className="inno-search-results">
+			<TabPanel ref={listRef} id={id} labelledBy={getTabTriggerId(id, category)} className="inno-search-results relative flex-1 min-h-0 overflow-auto overscroll-contain py-4">
 			<div id={`${id}-results`} role="listbox" aria-label={categoryNames[category]} aria-busy={loading}>
 				{!query.trim() ? (
-					<div className="inno-search-empty">
+					<div className="inno-search-empty flex flex-col items-center justify-center gap-2 min-h-[150px] text-sm absolute inset-0 text-inno-text-subtle [&_p]:m-0 [&_p]:text-inno-text-subtle">
 						<Search size={32} strokeWidth={1.7} aria-hidden="true" />
 						<p>{t("globalSearch.emptyPrompt")}</p>
 					</div>
 				) : loading && results.length === 0 ? (
-					<div className="inno-search-status"><LoaderCircle className="animate-spin" size={18} />{t("globalSearch.loading")}</div>
+					<div className="inno-search-status flex items-center justify-center gap-2 min-h-[150px] text-inno-text-muted text-sm"><LoaderCircle className="animate-spin" size={18} />{t("globalSearch.loading")}</div>
 				) : error && results.length === 0 ? (
-					<div className="inno-search-status" role="alert">{error}</div>
+					<div className="inno-search-status flex items-center justify-center gap-2 min-h-[150px] text-inno-text-muted text-sm" role="alert">{error}</div>
 				) : results.length === 0 ? (
-					<div className="inno-search-status">{t("globalSearch.noResults")}</div>
+					<div className="inno-search-status flex items-center justify-center gap-2 min-h-[150px] text-inno-text-muted text-sm">{t("globalSearch.noResults")}</div>
 				) : resultGroups.map((group) => (
-					<section key={group.category} role="group" className="inno-search-group" aria-label={categoryNames[group.category]}>
-						<div className="inno-search-group-heading">
-							<h2 className="inno-search-group-title">{categoryNames[group.category]} <span>({counts?.[group.category] ?? group.results.length})</span></h2>
+					<section key={group.category} role="group" className="inno-search-group [&+.inno-search-group]:mt-6" aria-label={categoryNames[group.category]}>
+						<div className="inno-search-group-heading flex items-center justify-between gap-2 min-h-[28px] px-2">
+							<h2 className="inno-search-group-title m-0 text-inno-text-subtle text-xs font-medium leading-[18px] [html[data-ui-scale=compact]_&]:leading-[16px]">{categoryNames[group.category]} <span className="ml-1 font-normal tabular-nums">({counts?.[group.category] ?? group.results.length})</span></h2>
 							{category === "all" && (counts?.[group.category] ?? 0) > group.results.length ? (
 								<Button variant="ghost" size="xs" onClick={() => { setCategory(group.category); inputRef.current?.focus(); }}>
 									{t("globalSearch.viewAll")}
@@ -257,7 +262,7 @@ export function SearchPanel({ standalone = false, macTitlebarInset = false, onCl
 								<MenuOption
 									key={result.id}
 									id={`${id}-result-${index}`}
-									className="inno-search-result"
+									className="inno-search-result items-center w-full min-w-0 min-h-[60px] [html[data-ui-scale=compact]_&]:min-h-[56px] p-2 text-left"
 									type="button"
 									role="option"
 									aria-selected={active}
@@ -267,18 +272,18 @@ export function SearchPanel({ standalone = false, macTitlebarInset = false, onCl
 									onPointerMove={() => setKeyboardActive(false)}
 									onClick={() => void onNavigate(result.category === "conversation" ? { ...result, query: query.trim() } : result)}
 								>
-									<span className="inno-search-result-icon" aria-hidden="true">{resultIcon(result.category)}</span>
-									<span className="inno-search-result-copy">
-										<span className="inno-search-result-heading">
-										<span className="inno-search-result-title">{result.title}</span>
-											{result.archived ? <span className="inno-search-result-badge">{t("globalSearch.archived")}</span> : null}
+									<span className="inno-search-result-icon inline-flex items-center justify-center w-7 h-7 shrink-0 rounded-lg bg-inno-surface-muted text-inno-text-subtle" aria-hidden="true">{resultIcon(result.category)}</span>
+									<span className="inno-search-result-copy flex flex-1 flex-col gap-1 min-w-0">
+										<span className="inno-search-result-heading flex items-center gap-2 min-w-0">
+										<span className="inno-search-result-title min-w-0 overflow-hidden text-ellipsis whitespace-nowrap text-sm leading-[22px] [html[data-ui-scale=compact]_&]:leading-[20px] font-medium">{result.title}</span>
+											{result.archived ? <span className="inno-search-result-badge shrink-0 px-1.5 py-0.5 rounded-full bg-inno-surface-muted text-inno-text-subtle text-xs leading-none font-normal">{t("globalSearch.archived")}</span> : null}
 											{result.category === "conversation" && !Number.isNaN(Date.parse(result.subtitle)) ? (
-												<time className="inno-search-result-time" dateTime={result.subtitle}>{dateFormatter.format(new Date(result.subtitle))}</time>
+												<time className="inno-search-result-time overflow-hidden text-xs leading-[18px] [html[data-ui-scale=compact]_&]:leading-[16px] text-ellipsis whitespace-nowrap shrink-0 ml-auto text-inno-text-subtle tabular-nums max-[641px]:hidden" dateTime={result.subtitle}>{dateFormatter.format(new Date(result.subtitle))}</time>
 											) : null}
 										</span>
 										{result.category === "file" || result.category === "workspace" ? (
-											<span className="inno-search-result-subtitle">{result.subtitle}</span>
-										) : result.snippet ? <span className="inno-search-result-snippet">{result.snippet}</span> : null}
+											<span className="inno-search-result-subtitle overflow-hidden text-inno-text-muted text-xs leading-[18px] [html[data-ui-scale=compact]_&]:leading-[16px] text-ellipsis whitespace-nowrap">{result.subtitle}</span>
+										) : result.snippet ? <span className="inno-search-result-snippet overflow-hidden text-inno-text-muted text-xs leading-[18px] [html[data-ui-scale=compact]_&]:leading-[16px] text-ellipsis whitespace-nowrap">{result.snippet}</span> : null}
 									</span>
 								</MenuOption>
 							);
@@ -286,15 +291,18 @@ export function SearchPanel({ standalone = false, macTitlebarInset = false, onCl
 					</section>
 				))}
 			</div>
-			{results.length > 0 && error ? <div className="inno-search-page-error" role="alert">{error}</div> : null}
-			{nextOffset !== undefined ? <div className="inno-search-more">
+			{results.length > 0 && error ? <div className="inno-search-page-error p-2 text-inno-danger text-xs leading-[18px] [html[data-ui-scale=compact]_&]:leading-[16px]" role="alert">{error}</div> : null}
+			{nextOffset !== undefined ? <div className="inno-search-more flex justify-center pt-3 pb-1">
 				<Button variant="ghost" size="xs" disabled={loadingMore} onClick={() => void loadMore()}>
 					{loadingMore ? t("globalSearch.loading") : t("globalSearch.loadMore")}
 				</Button>
 			</div> : null}
 			</TabPanel>
 
-			<footer className="inno-search-footer">
+			<footer className={cn(
+				"inno-search-footer flex flex-wrap items-center gap-y-2 gap-x-4 px-2 pt-[5px] border-t border-inno-border text-inno-text-subtle text-xs leading-[18px] [html[data-ui-scale=compact]_&]:leading-[16px]",
+				standalone ? "min-h-[37px] pb-2" : "min-h-[36px] pb-0",
+			)}>
 				<span>{t("globalSearch.shortcuts.move")}</span>
 				<span>{t("globalSearch.shortcuts.open")}</span>
 				<span>{t("globalSearch.shortcuts.switch")}</span>
@@ -304,13 +312,16 @@ export function SearchPanel({ standalone = false, macTitlebarInset = false, onCl
 	);
 
 	if (standalone) return (
-		<div className={`inno-search-window-root${macTitlebarInset ? " inno-search-window-root--mac-titlebar" : ""}`}>
-			{macTitlebarInset ? <div className="inno-search-window-drag-region" aria-hidden="true" /> : null}
+		<div className={cn(
+			"inno-search-window-root box-border w-full h-[100dvh] min-h-0 px-4 pt-2 pb-0 text-inno-text bg-inno-chat",
+			macTitlebarInset && "inno-search-window-root--mac-titlebar relative pt-8",
+		)}>
+			{macTitlebarInset ? <div className="inno-search-window-drag-region absolute top-0 right-0 left-[76px] h-8 [-webkit-app-region:drag]" aria-hidden="true" /> : null}
 			{surface}
 		</div>
 	);
 	return (
-		<Dialog className="inno-search-overlay" label={t("globalSearch.open")} onClose={onClose}>
+		<Dialog className="inno-search-overlay flex items-center justify-center m-0 p-0 border-0 bg-transparent outline-none max-[641px]:items-stretch max-[641px]:p-2" label={t("globalSearch.open")} onClose={onClose}>
 			{surface}
 		</Dialog>
 	);

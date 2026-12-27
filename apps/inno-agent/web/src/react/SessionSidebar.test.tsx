@@ -1454,7 +1454,7 @@ describe("Sidebar & Search typography and hover-height regression guards", () =>
 
 	it("keeps double-row hover height locked, avoids compact overflow, and preserves AA subtitle ink", () => {
 		const sidebarCss = readFileSync(path.resolve(process.cwd(), "apps/inno-agent/web/src/styles/session-sidebar.css"), "utf8");
-		const searchCss = readFileSync(path.resolve(process.cwd(), "apps/inno-agent/web/src/styles/search.css"), "utf8");
+		const searchPanelTsx = readFileSync(path.resolve(process.cwd(), "apps/inno-agent/web/src/react/SearchPanel.tsx"), "utf8");
 
 		// S1: timestamp, subrow, and double-row actions share exact 18px (comfy) / 16px (compact) line boxes.
 		expect(sidebarCss).toMatch(/\.inno-session-time\s*\{[^}]*line-height:\s*18px;/);
@@ -1516,12 +1516,10 @@ describe("Sidebar & Search typography and hover-height regression guards", () =>
 		expect(sidebarCss).toMatch(/:root\[data-ui-scale="compact"\]\s*\.inno-session-view\[data-sidebar-row-mode="single"\]\s*:is\(\.inno-sidebar-nav-button,\s*\.inno-sidebar-workspace-title,\s*\.inno-sidebar-session-card\s*\.inno-sidebar-title\)\s*\{[^}]*line-height:\s*18px;/);
 
 		// SearchPanel: explicit line-heights and exact 2-line min-heights (60px comfy / 56px compact).
-		expect(searchCss).toMatch(/\.inno-search-group-title\s*\{[^}]*line-height:\s*18px;/);
-		expect(searchCss).toMatch(/\.inno-search-result\s*\{[^}]*min-height:\s*60px;/);
-		expect(searchCss).toMatch(/:root\[data-ui-scale="compact"\]\s*\.inno-search-result\s*\{[^}]*min-height:\s*56px;/);
-		expect(searchCss).toMatch(/\.inno-search-result-title\s*\{[^}]*line-height:\s*22px;/);
-		expect(searchCss).toMatch(/:root\[data-ui-scale="compact"\]\s*\.inno-search-result-title\s*\{[^}]*line-height:\s*20px;/);
-		expect(searchCss).toMatch(/\.inno-search-footer\s*\{[^}]*line-height:\s*18px;/);
+		expect(searchPanelTsx).toMatch(/inno-search-group-title[^"]*leading-\[18px\][^"]*\[html\[data-ui-scale=compact\]_&\]:leading-\[16px\]/);
+		expect(searchPanelTsx).toMatch(/inno-search-result\s[^"]*min-h-\[60px\][^"]*\[html\[data-ui-scale=compact\]_&\]:min-h-\[56px\]/);
+		expect(searchPanelTsx).toMatch(/inno-search-result-title[^"]*leading-\[22px\][^"]*\[html\[data-ui-scale=compact\]_&\]:leading-\[20px\]/);
+		expect(searchPanelTsx).toMatch(/inno-search-footer[^"]*leading-\[18px\][^"]*\[html\[data-ui-scale=compact\]_&\]:leading-\[16px\]/);
 	});
 
 	it("keeps steady font-normal on active and resting titles, standard QueueMarker weight 600, and aligned sidebar classes", () => {

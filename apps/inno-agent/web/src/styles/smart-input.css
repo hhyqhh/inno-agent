@@ -38,30 +38,6 @@
 }
 
 /* ── Sent message: inline binding bubbles + ref-chips ── */
-.inno-smart-ref-inline {
-	display: inline;
-	white-space: normal;
-}
-.inno-smart-ref-word {
-	display: inline-flex;
-	align-items: center;
-	gap: 4px;
-	vertical-align: baseline;
-	padding: 0 6px;
-	margin: 0 1px;
-	border-radius: 9999px;
-	border: 1px solid color-mix(in srgb, currentColor 22%, transparent);
-	background: color-mix(in srgb, var(--inno-accent-soft) 82%, var(--inno-surface));
-	font-weight: 500;
-	font-size: var(--inno-font-size-micro);
-	line-height: 18px;
-	transition: background var(--inno-dur-fast) var(--inno-ease-out), border-color var(--inno-dur-fast) var(--inno-ease-out);
-	cursor: default;
-}
-.inno-smart-ref-inline:hover .inno-smart-ref-word {
-	background: color-mix(in srgb, var(--inno-accent-soft) 100%, var(--inno-surface));
-	border-color: color-mix(in srgb, currentColor 40%, transparent);
-}
 .inno-smart-ref-chip {
 	display: inline-flex;
 	align-items: center;
@@ -115,29 +91,6 @@ button.inno-smart-ref-chip:hover {
 }
 .inno-smart-panel--status.is-single-column {
 	width: min(280px, calc(100vw - 16px));
-}
-.inno-smart-panel--agent {
-	box-sizing: border-box;
-	width: min(420px, calc(100vw - 16px));
-}
-.inno-smart-agent-list {
-	max-height: 260px;
-}
-.inno-smart-agent-skill-title {
-	display: block;
-	flex: 1 1 auto;
-	min-width: 0;
-	overflow: hidden;
-	position: relative;
-}
-.inno-smart-agent-description {
-	min-width: 0;
-	max-width: 55%;
-	overflow: hidden;
-	text-overflow: ellipsis;
-	white-space: nowrap;
-	font-size: var(--inno-font-size-micro);
-	color: var(--inno-text-subtle);
 }
 .inno-smart-panel--status .inno-smart-panel-list {
 	max-height: 180px;
@@ -451,9 +404,14 @@ button.inno-smart-ref-chip:hover {
 .inno-smart-chip.is-session {
 	gap: 3px;
 	padding: 0 7px 0 6px;
+	white-space: nowrap;
 	border-color: color-mix(in srgb, var(--smart-bc, var(--smart-type-agent, var(--inno-accent))) 60%, transparent);
 	background: color-mix(in srgb, var(--smart-bc, var(--smart-type-agent, var(--inno-accent))) 12%, var(--inno-surface));
 	color: color-mix(in srgb, var(--smart-bc, var(--smart-type-agent, var(--inno-accent))) 78%, var(--inno-text));
+}
+.inno-smart-chip.is-agent:hover {
+	background: color-mix(in srgb, var(--smart-bc, var(--inno-smart-agent-bc)) 18%, var(--inno-surface));
+	border-color: var(--smart-bc, var(--inno-smart-agent-bc));
 }
 .inno-smart-chip.is-agent .inno-smart-chip-word,
 .inno-smart-chip.is-session .inno-smart-chip-word {

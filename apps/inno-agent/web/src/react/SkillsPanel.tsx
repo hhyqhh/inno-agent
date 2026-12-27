@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { RefreshCw, Upload, ChevronRight, X, Search, Puzzle, WandSparkles, ChevronDown, ArrowUpDown, Plus, EyeOff } from "lucide-react";
+import { ChevronRight, Puzzle } from "lucide-react";
 import { useShallow } from "zustand/react/shallow";
 import { useSkillsStore } from "../stores/skills-store.js";
 import { useWorkspacesStore } from "../stores/workspaces-store.js";
@@ -20,81 +20,33 @@ import { groupByCategory, matchesQuery } from "../utils/category-grouping.js";
 import { getFriendlySkillDescription, getFriendlySkillName } from "../i18n/skill-descriptions.js";
 import {
 	Button,
-	Dialog,
-	DropdownMenu,
-	DropdownMenuContent,
-	DropdownMenuItem,
-	DropdownMenuTrigger,
 	hasOpenModalDialog,
-	IconButton,
-	Input,
 	pushNotice,
 	SkillsBodySkeleton,
 	TabPanel,
-	WORKBENCH_PAGE_ACTIONS_CLASS,
 	WORKBENCH_PAGE_CONTAINER_CLASS,
 	WORKBENCH_PAGE_SCROLL_CLASS,
-	WORKBENCH_PAGE_SEARCH_CLASS,
-	WORKBENCH_PAGE_TOPBAR_CLASS,
-	workbenchPageTabClass,
-	WorkbenchPageTabCount,
 } from "./ui/index.js";
 import { InstalledSkillRow, LibrarySkillRow } from "./skills/SkillRow.js";
-import { FeaturedSkillsShowcase } from "./skills/FeaturedSkillsShowcase.js";
+import { FEATURED_COUNT, FeaturedSkillsShowcase, pickFeaturedNames } from "./skills/FeaturedSkillsShowcase.js";
 import { SkillDetailModal } from "./skills/SkillDetailModal.js";
 import { SkillDetailView } from "./skills/SkillDetailView.js";
 import { SkillScenarioModal } from "./skills/SkillScenarioModal.js";
+import {
+	SkillBatchUpdateDialog,
+	SkillDeleteConfirmDialog,
+	SkillOverwriteUpdateDialog,
+} from "./skills/SkillsPanelDialogs.js";
+import {
+	SkillsPanelFilterBar,
+	SkillsPanelTopBar,
+	type LibrarySort,
+	type SkillsTab,
+} from "./skills/SkillsPanelHeader.js";
 
 /* ---------- Main SkillsPanel ---------- */
 
-type SkillsTab = "mine" | "library";
-type LibrarySort = "default" | "name";
-
 const ALL_VIEW_GROUP_LIMIT = 6;
-const FEATURED_COUNT = 3;
-
-function shuffleArray<T>(items: T[]): T[] {
-	const copy = [...items];
-	for (let i = copy.length - 1; i > 0; i--) {
-		const j = Math.floor(Math.random() * (i + 1));
-		[copy[i], copy[j]] = [copy[j], copy[i]];
-	}
-	return copy;
-}
-
-/**
- * Picks 3 featured skill names, preferring items from distinct categories
- * and avoiding the previous batch when shuffling.
- */
-function pickFeaturedNames(library: SkillLibraryItem[], exclude: Set<string>, randomize: boolean): string[] {
-	if (library.length < 6) return [];
-	const candidates = library.filter((item) => !exclude.has(item.name));
-	const primaryPool = randomize ? shuffleArray(candidates) : candidates;
-	const fallbackPool = randomize ? shuffleArray(library) : library;
-
-	const picked: SkillLibraryItem[] = [];
-	const usedNames = new Set<string>();
-	const usedCategories = new Set<string>();
-
-	const takePass = (pool: SkillLibraryItem[], requireDistinctCategory: boolean) => {
-		for (const item of pool) {
-			if (picked.length >= FEATURED_COUNT) return;
-			if (usedNames.has(item.name)) continue;
-			const cat = item.category?.trim() ?? "";
-			if (requireDistinctCategory && usedCategories.has(cat)) continue;
-			picked.push(item);
-			usedNames.add(item.name);
-			usedCategories.add(cat);
-		}
-	};
-
-	takePass(primaryPool, true);
-	takePass(primaryPool, false);
-	takePass(fallbackPool, true);
-	takePass(fallbackPool, false);
-
-	return picked.map((item) => item.name);
-}
 
 export function SkillsPanel() {
 	const { t, i18n } = useTranslation();
@@ -164,6 +116,7 @@ export function SkillsPanel() {
 	const [scenarioSkillName, setScenarioSkillName] = useState<string | null>(null);
 	const [managingWorkspacesSkillName, setManagingWorkspacesSkillName] = useState<string | null>(null);
 	const [pendingUpdateSkillName, setPendingUpdateSkillName] = useState<string | null>(null);
+	const [pendingBatchUpdateOpen, setPendingBatchUpdateOpen] = useState(false);
 	const [pendingDeleteName, setPendingDeleteName] = useState<string | null>(null);
 
 	useEffect(() => {
@@ -268,22 +221,38 @@ export function SkillsPanel() {
 		useAppStore.getState().setPage("chat");
 	}
 
-	const activeSkill = state.selectedSkill ? state.skills.find((s) => s.name === state.selectedSkill) : null;
+	const installedNames = useMemo(() => new Set(state.skills.map((s) => s.name)), [state.skills]);
+	const libraryByName = useMemo(() => new Map(state.library.map((item) => [item.name, item])), [state.library]);
+	const resolveSkillWithCategory = useCallback((skill: SkillInfo | null | undefined): SkillInfo | null => {
+		if (!skill) return null;
+		if (skill.category?.trim()) return skill;
+		const libCat = libraryByName.get(skill.name)?.category?.trim();
+		return libCat ? { ...skill, category: libCat } : skill;
+	}, [libraryByName]);
+
+	const activeSkill = resolveSkillWithCategory(
+		state.selectedSkill ? state.skills.find((s) => s.name === state.selectedSkill) : null,
+	);
 	// Prefer the locally installed skill when opening an already-installed item
 	// from the Library tab so SKILL.md loads from disk instead of re-fetching remotely.
 	const previewTargetName = previewLibraryName ?? state.previewSkill;
-	const previewInstalledSkill = previewTargetName
-		? state.skills.find((s) => s.name === previewTargetName) ?? null
-		: null;
+	const previewInstalledSkill = resolveSkillWithCategory(
+		previewTargetName ? state.skills.find((s) => s.name === previewTargetName) ?? null : null,
+	);
 	const previewLibraryItem = previewTargetName && !previewInstalledSkill
 		? state.library.find((s) => s.name === previewTargetName) ?? null
 		: null;
 	const scenarioSkill = scenarioSkillName ? state.skills.find((s) => s.name === scenarioSkillName) ?? null : null;
 	const pendingDeleteSkill = pendingDeleteName ? state.skills.find((s) => s.name === pendingDeleteName) ?? null : null;
 
-	const installedNames = useMemo(() => new Set(state.skills.map((s) => s.name)), [state.skills]);
-	const libraryByName = useMemo(() => new Map(state.library.map((item) => [item.name, item])), [state.library]);
 	const hasInstalledInLibrary = useMemo(() => state.library.some((item) => item.installed), [state.library]);
+	const updatableItems = useMemo(() => state.library.filter((item) => item.installed && item.hasUpdate), [state.library]);
+	const updatableSafeItems = useMemo(() => updatableItems.filter((item) => !item.localModified), [updatableItems]);
+	const updatableModifiedItems = useMemo(() => updatableItems.filter((item) => item.localModified), [updatableItems]);
+	const isBatchUpdating = useMemo(
+		() => updatableItems.some((item) => state.importing.has(item.name)),
+		[updatableItems, state.importing],
+	);
 	const pendingUpdateSkill = pendingUpdateSkillName ? state.skills.find((s) => s.name === pendingUpdateSkillName) ?? null : null;
 
 	const requestSkillUpdate = useCallback((skillName: string) => {
@@ -294,6 +263,54 @@ export function SkillsPanel() {
 		}
 		void useSkillsStore.getState().importFromLibrary(skillName);
 	}, [libraryByName]);
+
+	const runBatchUpdate = useCallback(async (names: string[]) => {
+		if (names.length === 0) return;
+		const result = await useSkillsStore.getState().updateSkillsBatch(names);
+		if (result.updated.length > 0 && result.failed.length === 0) {
+			pushNotice({
+				id: "skills-batch-update:done",
+				tone: "success",
+				title: t("skills.batchUpdateDone", {
+					count: result.updated.length,
+					defaultValue: `已更新 ${result.updated.length} 个技能`,
+				}),
+				duration: 3500,
+			});
+		} else if (result.updated.length > 0 && result.failed.length > 0) {
+			const sep = i18n.language.toLowerCase().startsWith("zh") ? "、" : ", ";
+			pushNotice({
+				id: "skills-batch-update:partial",
+				tone: "warning",
+				title: t("skills.batchUpdatePartial", {
+					updated: result.updated.length,
+					failed: result.failed.length,
+					defaultValue: `已更新 ${result.updated.length} 个技能，${result.failed.length} 个更新失败`,
+				}),
+				description: result.failed
+					.map((item) => getFriendlySkillName(item.name, i18n.language, state.displayCopies[item.name]))
+					.join(sep),
+				duration: 5000,
+			});
+		} else if (result.failed.length > 0) {
+			pushNotice({
+				id: "skills-batch-update:error",
+				tone: "danger",
+				title: t("skills.batchUpdateFailed", "批量更新失败"),
+				description: result.failed[0]?.error,
+				duration: 5000,
+			});
+		}
+	}, [i18n.language, state.displayCopies, t]);
+
+	const handleRequestBatchUpdate = useCallback(() => {
+		if (updatableItems.length === 0 || isBatchUpdating) return;
+		if (updatableModifiedItems.length > 0) {
+			setPendingBatchUpdateOpen(true);
+			return;
+		}
+		void runBatchUpdate(updatableItems.map((item) => item.name));
+	}, [updatableItems, updatableModifiedItems.length, isBatchUpdating, runBatchUpdate]);
 
 	useEffect(() => {
 		if (state.library.length < 6) {
@@ -343,8 +360,9 @@ export function SkillsPanel() {
 			}
 			return filtered;
 		}
-		return state.skills;
-	}, [tab, state.skills, state.library, librarySort, hideInstalled, i18n.language, state.displayCopies]);
+		// Fall back to the library's category when an older local SKILL.md lacks frontmatter category.
+		return state.skills.map((skill) => resolveSkillWithCategory(skill) ?? skill);
+	}, [tab, state.skills, state.library, librarySort, hideInstalled, i18n.language, state.displayCopies, resolveSkillWithCategory]);
 
 	const groups = useMemo(
 		() => groupByCategory(
@@ -400,76 +418,43 @@ export function SkillsPanel() {
 				onClose={() => setManagingWorkspacesSkillName(null)}
 			/>
 
-			{pendingUpdateSkill ? (
-				<Dialog
-					label={t("skills.updateConfirmTitle", "覆盖更新技能")}
-					onClose={() => setPendingUpdateSkillName(null)}
-					className="m-auto w-[min(420px,calc(100vw-32px))] overflow-hidden rounded-xl border border-[var(--inno-border)] bg-[var(--inno-surface)] p-6 text-[var(--inno-text)] shadow-[var(--inno-shadow-panel)]"
-				>
-					<h3 className="text-base font-semibold text-[var(--inno-text)]">
-						{t("skills.updateConfirmTitle", "覆盖更新技能")}
-					</h3>
-					<p className="mt-2 text-sm leading-relaxed text-[var(--inno-text-muted)]">
-						{t("skills.updateConfirmDesc", {
-							name: getFriendlySkillName(pendingUpdateSkill.name, i18n.language, state.displayCopies[pendingUpdateSkill.name]),
-							defaultValue: `检测到「${getFriendlySkillName(pendingUpdateSkill.name, i18n.language, state.displayCopies[pendingUpdateSkill.name])}」的本地文件可能已被修改，更新为上游版本将会覆盖本地改动，确定继续吗？`,
-						})}
-					</p>
-					<div className="mt-5 flex items-center justify-end gap-2">
-						<Button variant="secondary" size="sm" shape="pill" onClick={() => setPendingUpdateSkillName(null)}>
-							{t("common.cancel", "取消")}
-						</Button>
-						<Button
-							variant="primary"
-							size="sm"
-							shape="pill"
-							onClick={() => {
-								const name = pendingUpdateSkill.name;
-								setPendingUpdateSkillName(null);
-								void useSkillsStore.getState().importFromLibrary(name);
-							}}
-						>
-							{t("skills.confirmUpdate", "覆盖更新")}
-						</Button>
-					</div>
-				</Dialog>
-			) : null}
+			<SkillOverwriteUpdateDialog
+				skill={pendingUpdateSkill}
+				displayCopy={pendingUpdateSkill ? state.displayCopies[pendingUpdateSkill.name] : undefined}
+				onClose={() => setPendingUpdateSkillName(null)}
+				onConfirm={(name) => {
+					setPendingUpdateSkillName(null);
+					void useSkillsStore.getState().importFromLibrary(name);
+				}}
+			/>
 
-			{pendingDeleteSkill ? (
-				<Dialog
-					label={t("skills.deleteConfirmTitle", "删除技能")}
-					onClose={() => setPendingDeleteName(null)}
-					className="m-auto w-[min(420px,calc(100vw-32px))] overflow-hidden rounded-xl border border-[var(--inno-border)] bg-[var(--inno-surface)] p-6 text-[var(--inno-text)] shadow-[var(--inno-shadow-panel)]"
-				>
-					<h3 className="text-base font-semibold text-[var(--inno-text)]">
-						{t("skills.deleteConfirmTitle", "删除技能")}
-					</h3>
-					<p className="mt-2 text-sm leading-relaxed text-[var(--inno-text-muted)]">
-						{t("skills.deleteConfirmDesc", {
-							name: getFriendlySkillName(pendingDeleteSkill.name, i18n.language, state.displayCopies[pendingDeleteSkill.name]),
-							defaultValue: `确定要删除「${getFriendlySkillName(pendingDeleteSkill.name, i18n.language, state.displayCopies[pendingDeleteSkill.name])}」吗？删除后将移除本地技能文件且无法撤销。`,
-						})}
-					</p>
-					<div className="mt-5 flex items-center justify-end gap-2">
-						<Button variant="secondary" size="sm" shape="pill" onClick={() => setPendingDeleteName(null)}>
-							{t("common.cancel", "取消")}
-						</Button>
-						<Button
-							variant="danger"
-							size="sm"
-							shape="pill"
-							onClick={() => {
-								const name = pendingDeleteSkill.name;
-								setPendingDeleteName(null);
-								void useSkillsStore.getState().remove(name);
-								if (activeSkill?.name === name) useSkillsStore.getState().deselectSkill();
-							}}
-						>
-							{t("common.delete", "删除")}
-						</Button>
-					</div>
-				</Dialog>
-			) : null}
+			<SkillBatchUpdateDialog
+				open={pendingBatchUpdateOpen}
+				allItems={updatableItems}
+				safeItems={updatableSafeItems}
+				modifiedItems={updatableModifiedItems}
+				displayCopies={state.displayCopies}
+				onClose={() => setPendingBatchUpdateOpen(false)}
+				onConfirmSafeOnly={() => {
+					setPendingBatchUpdateOpen(false);
+					void runBatchUpdate(updatableSafeItems.map((item) => item.name));
+				}}
+				onConfirmAll={() => {
+					setPendingBatchUpdateOpen(false);
+					void runBatchUpdate(updatableItems.map((item) => item.name));
+				}}
+			/>
+
+			<SkillDeleteConfirmDialog
+				skill={pendingDeleteSkill}
+				displayCopy={pendingDeleteSkill ? state.displayCopies[pendingDeleteSkill.name] : undefined}
+				onClose={() => setPendingDeleteName(null)}
+				onConfirm={(name) => {
+					setPendingDeleteName(null);
+					void useSkillsStore.getState().remove(name);
+					if (activeSkill?.name === name) useSkillsStore.getState().deselectSkill();
+				}}
+			/>
 		</>
 	);
 
@@ -504,215 +489,43 @@ export function SkillsPanel() {
 		<div className={`skills-panel-scroll ${WORKBENCH_PAGE_SCROLL_CLASS}`}>
 			<div className={WORKBENCH_PAGE_CONTAINER_CLASS}>
 				{/* Top Bar: Tabs + right actions (Refresh -> Search -> + Add menu) */}
-				<div className={WORKBENCH_PAGE_TOPBAR_CLASS}>
-					<div
-						role="tablist"
-						aria-label={t("skills.tabs.label")}
-						className="flex items-center gap-6"
-					>
-						{(["library", "mine"] as SkillsTab[]).map((key) => {
-							const active = tab === key;
-							const showMineCount = key === "mine" && state.skills.length > 0;
-							return (
-								<button
-									key={key}
-									id={`skills-source-tab-${key}`}
-									type="button"
-									role="tab"
-									aria-selected={active}
-									aria-controls="skills-source-panel"
-									onClick={() => switchTab(key)}
-									className={workbenchPageTabClass(active)}
-								>
-									<span>{t(`skills.tabs.${key}`)}</span>
-									{showMineCount ? <WorkbenchPageTabCount count={state.skills.length} /> : null}
-								</button>
-							);
-						})}
-					</div>
-
-					<div className={WORKBENCH_PAGE_ACTIONS_CLASS}>
-						<div className="flex items-center">
-							<div
-								className={`${WORKBENCH_PAGE_SEARCH_CLASS} mr-0 w-[220px] transition-colors duration-[var(--inno-dur-ui)] focus-within:border-[var(--inno-border-strong)] ${
-									searchOpen ? "flex" : "hidden sm:flex"
-								}`}
-							>
-								<Search size={13} className="shrink-0 text-[var(--inno-text-subtle)]" aria-hidden="true" />
-								<Input
-									ref={searchInputRef}
-									type="text"
-									variant="bare"
-									size="sm"
-									value={query}
-									onChange={(e) => setQuery(e.target.value)}
-									onKeyDown={(e) => {
-										if (e.key === "Escape") {
-											if (query) setQuery("");
-											else {
-												setSearchOpen(false);
-												searchInputRef.current?.blur();
-											}
-										}
-									}}
-									placeholder={t("skills.searchPlaceholder")}
-									aria-label={t("skills.searchPlaceholder", "搜索技能")}
-									className="h-full min-w-0 flex-1 text-xs"
-								/>
-								{query ? (
-									<IconButton
-										size="compact"
-										aria-label={t("common.clear", "Clear")}
-										title={t("common.clear", "Clear")}
-										onClick={() => setQuery("")}
-									>
-										<X size={12} />
-									</IconButton>
-								) : (
-									<kbd className="hidden shrink-0 rounded border border-[var(--inno-border)] bg-[var(--inno-surface-muted)] px-1.5 py-0.5 font-sans text-xs leading-none text-[var(--inno-text-subtle)] sm:inline">
-										/
-									</kbd>
-								)}
-							</div>
-							{!searchOpen ? (
-								<span className="sm:hidden">
-									<IconButton
-										size="sm"
-										shape="pill"
-										aria-label={t("skills.searchPlaceholder", "搜索技能")}
-										title={t("skills.searchPlaceholder", "搜索技能")}
-										onClick={() => setSearchOpen(true)}
-									>
-										<Search size={15} />
-									</IconButton>
-								</span>
-							) : null}
-						</div>
-
-						<IconButton
-							size="sm"
-							shape="pill"
-							aria-label={isLibraryTab ? t("skills.reload") : t("preview.refresh", "刷新")}
-							title={isLibraryTab ? t("skills.reload") : t("preview.refresh", "刷新")}
-							onClick={() => void (isLibraryTab ? useSkillsStore.getState().loadLibrary(true) : useSkillsStore.getState().reload())}
-						>
-							<RefreshCw size={15} />
-						</IconButton>
-
-						<input ref={uploadRef} type="file" className="hidden" accept=".zip,application/zip,.md,text/markdown,text/plain" onChange={handleUpload} />
-
-						<DropdownMenu>
-							<DropdownMenuTrigger asChild>
-								<Button variant="primary" size="sm" shape="pill" className="shrink-0">
-									<Plus size={14} />
-									<span>{t("skills.add", "添加")}</span>
-									<ChevronDown size={13} />
-								</Button>
-							</DropdownMenuTrigger>
-							<DropdownMenuContent align="end" className="w-64 p-1.5">
-								<DropdownMenuItem
-									disabled={isStartingGenerator}
-									onSelect={() => void startSkillGenerator()}
-									className="items-start gap-3 rounded-lg px-3 py-2.5"
-								>
-									<WandSparkles size={15} className="mt-0.5 shrink-0 text-[var(--inno-text)]" />
-									<div className="min-w-0 flex-1">
-										<div className="text-sm font-medium text-[var(--inno-text)]">
-											{isStartingGenerator ? t("skills.generating") : t("skills.createViaChat", "通过对话创建")}
-										</div>
-										<div className="mt-0.5 truncate text-xs text-[var(--inno-text-subtle)]">
-											{t("skills.createViaChatDesc", "创建个性化技能，将保存在本地")}
-										</div>
-									</div>
-								</DropdownMenuItem>
-								<DropdownMenuItem
-									disabled={state.isUploading}
-									onSelect={() => uploadRef.current?.click()}
-									className="items-start gap-3 rounded-lg px-3 py-2.5"
-								>
-									<Upload size={15} className="mt-0.5 shrink-0 text-[var(--inno-text)]" />
-									<div className="min-w-0 flex-1">
-										<div className="text-sm font-medium text-[var(--inno-text)]">
-											{state.isUploading ? t("skills.uploading") : t("skills.uploadSkill", "上传技能")}
-										</div>
-										<div className="mt-0.5 truncate text-xs text-[var(--inno-text-subtle)]">
-											{t("skills.uploadSkillDesc", "导入技能文件，仅本地化安装")}
-										</div>
-									</div>
-								</DropdownMenuItem>
-							</DropdownMenuContent>
-						</DropdownMenu>
-					</div>
-				</div>
+				<SkillsPanelTopBar
+					tab={tab}
+					skillsCount={state.skills.length}
+					query={query}
+					searchOpen={searchOpen}
+					searchInputRef={searchInputRef}
+					uploadRef={uploadRef}
+					isStartingGenerator={isStartingGenerator}
+					isUploading={state.isUploading}
+					onSwitchTab={switchTab}
+					onQueryChange={setQuery}
+					onSearchOpenChange={setSearchOpen}
+					onReload={() => void (isLibraryTab ? useSkillsStore.getState().loadLibrary(true) : useSkillsStore.getState().reload())}
+					onUpload={handleUpload}
+					onStartGenerator={() => void startSkillGenerator()}
+				/>
 
 				<TabPanel
 					id="skills-source-panel"
 					labelledBy={`skills-source-tab-${tab}`}
 				>
-					{/* Category filter pills + right filter/sort controls */}
-					{groups.length > 1 || categoryFilter || (isLibraryTab && hasInstalledInLibrary) ? (
-						<div className="mb-5 flex flex-wrap items-center justify-between gap-2 py-1">
-							<div className="flex flex-wrap items-center gap-1.5">
-								{groups.length > 1 || categoryFilter ? (
-									<>
-										<Button
-											variant={categoryFilter === null ? "secondary" : "ghost"}
-											size="xs"
-											shape="pill"
-											className={`shrink-0 ${categoryFilter === null ? "text-[var(--inno-text)]" : "text-[var(--inno-text-subtle)] hover:text-[var(--inno-text)]"}`}
-											aria-pressed={categoryFilter === null}
-											onClick={() => setCategoryFilter(null)}
-										>
-											<span>{t("skills.filterAll")}</span>
-											<span className="text-xs font-normal tabular-nums text-[var(--inno-text-subtle)]">{totalMatched}</span>
-										</Button>
-										{groups.map(([cat, catItems]) => (
-											<Button
-												key={cat}
-												variant={categoryFilter === cat ? "secondary" : "ghost"}
-												size="xs"
-												shape="pill"
-												className={`shrink-0 ${categoryFilter === cat ? "text-[var(--inno-text)]" : "text-[var(--inno-text-subtle)] hover:text-[var(--inno-text)]"}`}
-												aria-pressed={categoryFilter === cat}
-												onClick={() => setCategoryFilter(cat)}
-											>
-												<span>{cat === uncategorizedLabel ? cat : t(`categories.${cat}`, cat)}</span>
-												<span className="text-xs font-normal tabular-nums text-[var(--inno-text-subtle)]">{catItems.length}</span>
-											</Button>
-										))}
-									</>
-								) : null}
-							</div>
-
-							{isLibraryTab ? (
-								<div className="flex shrink-0 items-center gap-1.5">
-									{hasInstalledInLibrary ? (
-										<Button
-											variant={hideInstalled ? "secondary" : "ghost"}
-											size="xs"
-											shape="pill"
-											className={`shrink-0 ${hideInstalled ? "text-[var(--inno-text)]" : "text-[var(--inno-text-subtle)] hover:text-[var(--inno-text)]"}`}
-											aria-pressed={hideInstalled}
-											onClick={() => setHideInstalled((prev) => !prev)}
-										>
-											<EyeOff size={12} />
-											<span>{t("skills.hideInstalled", "隐藏已安装")}</span>
-										</Button>
-									) : null}
-									<Button
-										variant="secondary"
-										size="xs"
-										shape="pill"
-										className="shrink-0"
-										onClick={() => setLibrarySort((prev) => (prev === "default" ? "name" : "default"))}
-									>
-										<ArrowUpDown size={12} />
-										<span>{librarySort === "default" ? t("skills.sortDefault", "默认") : t("skills.sortName", "名称")}</span>
-									</Button>
-								</div>
-							) : null}
-						</div>
-					) : null}
+					<SkillsPanelFilterBar
+						groups={groups}
+						totalMatched={totalMatched}
+						categoryFilter={categoryFilter}
+						uncategorizedLabel={uncategorizedLabel}
+						isLibraryTab={isLibraryTab}
+						hasInstalledInLibrary={hasInstalledInLibrary}
+						updatableCount={updatableItems.length}
+						isBatchUpdating={isBatchUpdating}
+						hideInstalled={hideInstalled}
+						librarySort={librarySort}
+						onCategoryFilterChange={setCategoryFilter}
+						onRequestBatchUpdate={handleRequestBatchUpdate}
+						onToggleHideInstalled={() => setHideInstalled((prev) => !prev)}
+						onToggleLibrarySort={() => setLibrarySort((prev) => (prev === "default" ? "name" : "default"))}
+					/>
 
 					{(isLibraryTab ? state.libraryError : state.error) ? (
 						<div className="mb-3 rounded-lg bg-[var(--inno-danger-bg)] px-3 py-2 text-xs text-[var(--inno-danger)]">
@@ -724,7 +537,7 @@ export function SkillsPanel() {
 					{(isLibraryTab ? state.isLoadingLibrary : state.isLoading) ? (
 						<SkillsBodySkeleton
 							variant={isLibraryTab ? "library" : "mine"}
-							showFilters={!(groups.length > 1 || Boolean(categoryFilter) || (isLibraryTab && hasInstalledInLibrary))}
+							showFilters={!(groups.length > 1 || Boolean(categoryFilter) || updatableItems.length > 0 || (isLibraryTab && hasInstalledInLibrary))}
 						/>
 					) : isEmptySource ? (
 						tab === "mine" ? (
@@ -795,6 +608,7 @@ export function SkillsPanel() {
 															onManageWorkspaces={installedNames.has(item.name) ? () => setManagingWorkspacesSkillName(item.name) : undefined}
 															onOpen={() => setPreviewLibraryName(item.name)}
 															onImport={() => void useSkillsStore.getState().importFromLibrary(item.name)}
+															onUpdate={item.installed && (item.hasUpdate || state.importing.has(item.name)) ? () => requestSkillUpdate(item.name) : undefined}
 															onUse={installedNames.has(item.name) ? () => setScenarioSkillName(item.name) : undefined}
 														/>
 													))
@@ -805,9 +619,11 @@ export function SkillsPanel() {
 															displayCopy={state.displayCopies[skill.name]}
 															category={category}
 															hasUpdate={Boolean(libraryByName.get(skill.name)?.hasUpdate)}
+															isUpdating={state.importing.has(skill.name)}
 															workspaceUsages={getSkillWorkspaceUsages(skill.name, workspaces)}
 															onManageWorkspaces={() => setManagingWorkspacesSkillName(skill.name)}
 															onOpen={() => void useSkillsStore.getState().selectSkill(skill.name)}
+															onUpdate={libraryByName.get(skill.name)?.hasUpdate || state.importing.has(skill.name) ? () => requestSkillUpdate(skill.name) : undefined}
 															onUse={() => setScenarioSkillName(skill.name)}
 															onRemove={() => setPendingDeleteName(skill.name)}
 														/>

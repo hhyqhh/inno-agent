@@ -4,6 +4,11 @@ import type { SkillDisplayCopies, SkillInfo, SkillLibraryItem } from "../types/s
 import { getFriendlySkillDescription } from "../i18n/skill-descriptions.js";
 import type { WorkspaceTreeNode, WorkspaceFileDetail } from "../types/workspace.js";
 
+interface BatchSkillUpdateResult {
+	updated: string[];
+	failed: Array<{ name: string; error: string }>;
+}
+
 export interface SkillsState {
 	skills: SkillInfo[];
 	/** AI-polished metadata for skills added after the bundled initial copy. */
@@ -41,6 +46,7 @@ export interface SkillsState {
 	reload: () => Promise<void>;
 	loadLibrary: (forceRefresh?: boolean) => Promise<void>;
 	importFromLibrary: (name: string) => Promise<SkillInfo | undefined>;
+	updateSkillsBatch: (names: string[]) => Promise<BatchSkillUpdateResult>;
 	openSkillPreview: (name: string) => void;
 	clearSkillPreview: () => void;
 	selectSkill: (name: string) => Promise<void>;
@@ -94,6 +100,53 @@ export function createSkillsStore() {
 				noticeTimer = null;
 				set({ notice: null });
 			}, 3000);
+		};
+
+		const runImportFromLibrary = async (
+			name: string,
+			opts?: { silentNotice?: boolean; suppressErrorBanner?: boolean },
+		): Promise<SkillInfo | undefined> => {
+			if (get().importing.has(name)) return undefined;
+			set((state) => ({
+				importing: new Set([...state.importing, name]),
+				...(opts?.suppressErrorBanner ? {} : { libraryError: null }),
+			}));
+			try {
+				const skill = await importSkillFromLibrary(name);
+				set((state) => ({
+					skills: [skill, ...state.skills.filter((item) => item.name !== skill.name)]
+						.sort((a, b) => a.name.localeCompare(b.name)),
+					library: state.library.map((item) =>
+						item.name === name
+							? {
+								...item,
+								installed: true,
+								hasUpdate: false,
+								localModified: false,
+								localVersion: item.remoteVersion ?? item.localVersion,
+							}
+							: item,
+					),
+				}));
+				ensureDisplayCopies([skill]);
+				if (!opts?.silentNotice) showNotice(skill.name);
+				if (get().selectedSkill === skill.name) {
+					void get().refreshTree();
+				}
+				return skill;
+			} catch (err) {
+				if (!opts?.suppressErrorBanner) {
+					set({ libraryError: err instanceof Error ? err.message : "Failed to import skill" });
+					return undefined;
+				}
+				throw err;
+			} finally {
+				set((state) => {
+					const next = new Set(state.importing);
+					next.delete(name);
+					return { importing: next };
+				});
+			}
 		};
 
 		return {
@@ -219,43 +272,40 @@ export function createSkillsStore() {
 			},
 
 			async importFromLibrary(name: string) {
-				if (get().importing.has(name)) return;
-				set((state) => ({
-					importing: new Set([...state.importing, name]),
-					libraryError: null,
-				}));
-				try {
-					const skill = await importSkillFromLibrary(name);
-					set((state) => ({
-						skills: [skill, ...state.skills.filter((item) => item.name !== skill.name)]
-							.sort((a, b) => a.name.localeCompare(b.name)),
-						library: state.library.map((item) =>
-							item.name === name
-								? {
-									...item,
-									installed: true,
-									hasUpdate: false,
-									localModified: false,
-									localVersion: item.remoteVersion ?? item.localVersion,
-								}
-								: item,
-						),
-					}));
-					ensureDisplayCopies([skill]);
-					showNotice(skill.name);
-					if (get().selectedSkill === skill.name) {
-						void get().refreshTree();
-					}
-					return skill;
-				} catch (err) {
-					set({ libraryError: err instanceof Error ? err.message : "Failed to import skill" });
-				} finally {
-					set((state) => {
-						const next = new Set(state.importing);
-						next.delete(name);
-						return { importing: next };
-					});
+				return runImportFromLibrary(name);
+			},
+
+			async updateSkillsBatch(names: string[]) {
+				const pending = Array.from(new Set(names)).filter((name) => !get().importing.has(name));
+				if (pending.length === 0) return { updated: [], failed: [] };
+				set({ libraryError: null });
+				const updated: string[] = [];
+				const failed: Array<{ name: string; error: string }> = [];
+				let nextIndex = 0;
+				const concurrency = Math.min(3, pending.length);
+				await Promise.all(
+					Array.from({ length: concurrency }, async () => {
+						while (nextIndex < pending.length) {
+							const name = pending[nextIndex++];
+							try {
+								const skill = await runImportFromLibrary(name, {
+									silentNotice: true,
+									suppressErrorBanner: true,
+								});
+								if (skill) updated.push(name);
+							} catch (err) {
+								failed.push({
+									name,
+									error: err instanceof Error ? err.message : "Failed to update skill",
+								});
+							}
+						}
+					}),
+				);
+				if (updated.length === 0 && failed.length > 0) {
+					set({ libraryError: failed[0].error });
 				}
+				return { updated, failed };
 			},
 
 			/* --- File browsing --- */

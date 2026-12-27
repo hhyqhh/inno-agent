@@ -1,0 +1,333 @@
+import type { ChangeEvent, RefObject } from "react";
+import { useTranslation } from "react-i18next";
+import {
+	ArrowUpCircle,
+	ArrowUpDown,
+	ChevronDown,
+	EyeOff,
+	Plus,
+	RefreshCw,
+	Search,
+	Upload,
+	WandSparkles,
+	X,
+} from "lucide-react";
+import {
+	Button,
+	DropdownMenu,
+	DropdownMenuContent,
+	DropdownMenuItem,
+	DropdownMenuTrigger,
+	IconButton,
+	Input,
+	Spinner,
+	WORKBENCH_PAGE_ACTIONS_CLASS,
+	WORKBENCH_PAGE_SEARCH_CLASS,
+	WORKBENCH_PAGE_TOPBAR_CLASS,
+	workbenchPageTabClass,
+	WorkbenchPageTabCount,
+} from "../ui/index.js";
+
+export type SkillsTab = "mine" | "library";
+export type LibrarySort = "default" | "name";
+
+export function SkillsPanelTopBar({
+	tab,
+	skillsCount,
+	query,
+	searchOpen,
+	searchInputRef,
+	uploadRef,
+	isStartingGenerator,
+	isUploading,
+	onSwitchTab,
+	onQueryChange,
+	onSearchOpenChange,
+	onReload,
+	onUpload,
+	onStartGenerator,
+}: {
+	tab: SkillsTab;
+	skillsCount: number;
+	query: string;
+	searchOpen: boolean;
+	searchInputRef: RefObject<HTMLInputElement | null>;
+	uploadRef: RefObject<HTMLInputElement | null>;
+	isStartingGenerator: boolean;
+	isUploading: boolean;
+	onSwitchTab: (next: SkillsTab) => void;
+	onQueryChange: (next: string) => void;
+	onSearchOpenChange: (open: boolean) => void;
+	onReload: () => void;
+	onUpload: (event: ChangeEvent<HTMLInputElement>) => void;
+	onStartGenerator: () => void;
+}) {
+	const { t } = useTranslation();
+	const isLibraryTab = tab === "library";
+
+	return (
+		<div className={WORKBENCH_PAGE_TOPBAR_CLASS}>
+			<div
+				role="tablist"
+				aria-label={t("skills.tabs.label")}
+				className="flex items-center gap-6"
+			>
+				{(["library", "mine"] as SkillsTab[]).map((key) => {
+					const active = tab === key;
+					const showMineCount = key === "mine" && skillsCount > 0;
+					return (
+						<button
+							key={key}
+							id={`skills-source-tab-${key}`}
+							type="button"
+							role="tab"
+							aria-selected={active}
+							aria-controls="skills-source-panel"
+							onClick={() => onSwitchTab(key)}
+							className={workbenchPageTabClass(active)}
+						>
+							<span>{t(`skills.tabs.${key}`)}</span>
+							{showMineCount ? <WorkbenchPageTabCount count={skillsCount} /> : null}
+						</button>
+					);
+				})}
+			</div>
+
+			<div className={WORKBENCH_PAGE_ACTIONS_CLASS}>
+				<div className="flex items-center">
+					<div
+						className={`${WORKBENCH_PAGE_SEARCH_CLASS} mr-0 w-[220px] transition-colors duration-[var(--inno-dur-ui)] focus-within:border-[var(--inno-border-strong)] ${
+							searchOpen ? "flex" : "hidden sm:flex"
+						}`}
+					>
+						<Search size={13} className="shrink-0 text-[var(--inno-text-subtle)]" aria-hidden="true" />
+						<Input
+							ref={searchInputRef}
+							type="text"
+							variant="bare"
+							size="sm"
+							value={query}
+							onChange={(e) => onQueryChange(e.target.value)}
+							onKeyDown={(e) => {
+								if (e.key === "Escape") {
+									if (query) onQueryChange("");
+									else {
+										onSearchOpenChange(false);
+										searchInputRef.current?.blur();
+									}
+								}
+							}}
+							placeholder={t("skills.searchPlaceholder")}
+							aria-label={t("skills.searchPlaceholder", "搜索技能")}
+							className="h-full min-w-0 flex-1 text-xs"
+						/>
+						{query ? (
+							<IconButton
+								size="compact"
+								aria-label={t("common.clear", "Clear")}
+								title={t("common.clear", "Clear")}
+								onClick={() => onQueryChange("")}
+							>
+								<X size={12} />
+							</IconButton>
+						) : (
+							<kbd className="hidden shrink-0 rounded border border-[var(--inno-border)] bg-[var(--inno-surface-muted)] px-1.5 py-0.5 font-sans text-xs leading-none text-[var(--inno-text-subtle)] sm:inline">
+								/
+							</kbd>
+						)}
+					</div>
+					{!searchOpen ? (
+						<span className="sm:hidden">
+							<IconButton
+								size="sm"
+								shape="pill"
+								aria-label={t("skills.searchPlaceholder", "搜索技能")}
+								title={t("skills.searchPlaceholder", "搜索技能")}
+								onClick={() => onSearchOpenChange(true)}
+							>
+								<Search size={15} />
+							</IconButton>
+						</span>
+					) : null}
+				</div>
+
+				<IconButton
+					size="sm"
+					shape="pill"
+					aria-label={isLibraryTab ? t("skills.reload") : t("preview.refresh", "刷新")}
+					title={isLibraryTab ? t("skills.reload") : t("preview.refresh", "刷新")}
+					onClick={onReload}
+				>
+					<RefreshCw size={15} />
+				</IconButton>
+
+				<input ref={uploadRef} type="file" className="hidden" accept=".zip,application/zip,.md,text/markdown,text/plain" onChange={onUpload} />
+
+				<DropdownMenu>
+					<DropdownMenuTrigger asChild>
+						<Button variant="primary" size="sm" shape="pill" className="shrink-0">
+							<Plus size={14} />
+							<span>{t("skills.add", "添加")}</span>
+							<ChevronDown size={13} />
+						</Button>
+					</DropdownMenuTrigger>
+					<DropdownMenuContent align="end" className="w-64 p-1.5">
+						<DropdownMenuItem
+							disabled={isStartingGenerator}
+							onSelect={onStartGenerator}
+							className="items-start gap-3 rounded-lg px-3 py-2.5"
+						>
+							<WandSparkles size={15} className="mt-0.5 shrink-0 text-[var(--inno-text)]" />
+							<div className="min-w-0 flex-1">
+								<div className="text-sm font-medium text-[var(--inno-text)]">
+									{isStartingGenerator ? t("skills.generating") : t("skills.createViaChat", "通过对话创建")}
+								</div>
+								<div className="mt-0.5 truncate text-xs text-[var(--inno-text-subtle)]">
+									{t("skills.createViaChatDesc", "创建个性化技能，将保存在本地")}
+								</div>
+							</div>
+						</DropdownMenuItem>
+						<DropdownMenuItem
+							disabled={isUploading}
+							onSelect={() => uploadRef.current?.click()}
+							className="items-start gap-3 rounded-lg px-3 py-2.5"
+						>
+							<Upload size={15} className="mt-0.5 shrink-0 text-[var(--inno-text)]" />
+							<div className="min-w-0 flex-1">
+								<div className="text-sm font-medium text-[var(--inno-text)]">
+									{isUploading ? t("skills.uploading") : t("skills.uploadSkill", "上传技能")}
+								</div>
+								<div className="mt-0.5 truncate text-xs text-[var(--inno-text-subtle)]">
+									{t("skills.uploadSkillDesc", "导入技能文件，仅本地化安装")}
+								</div>
+							</div>
+						</DropdownMenuItem>
+					</DropdownMenuContent>
+				</DropdownMenu>
+			</div>
+		</div>
+	);
+}
+
+export function SkillsPanelFilterBar<T>({
+	groups,
+	totalMatched,
+	categoryFilter,
+	uncategorizedLabel,
+	isLibraryTab,
+	hasInstalledInLibrary,
+	updatableCount,
+	isBatchUpdating,
+	hideInstalled,
+	librarySort,
+	onCategoryFilterChange,
+	onRequestBatchUpdate,
+	onToggleHideInstalled,
+	onToggleLibrarySort,
+}: {
+	groups: Array<[string, T[]]>;
+	totalMatched: number;
+	categoryFilter: string | null;
+	uncategorizedLabel: string;
+	isLibraryTab: boolean;
+	hasInstalledInLibrary: boolean;
+	updatableCount: number;
+	isBatchUpdating: boolean;
+	hideInstalled: boolean;
+	librarySort: LibrarySort;
+	onCategoryFilterChange: (next: string | null) => void;
+	onRequestBatchUpdate: () => void;
+	onToggleHideInstalled: () => void;
+	onToggleLibrarySort: () => void;
+}) {
+	const { t } = useTranslation();
+	if (!(groups.length > 1 || categoryFilter || updatableCount > 0 || (isLibraryTab && hasInstalledInLibrary))) {
+		return null;
+	}
+
+	return (
+		<div className="mb-5 flex flex-wrap items-center justify-between gap-2 py-1">
+			<div className="flex flex-wrap items-center gap-1.5">
+				{groups.length > 1 || categoryFilter ? (
+					<>
+						<Button
+							variant={categoryFilter === null ? "secondary" : "ghost"}
+							size="xs"
+							shape="pill"
+							className={`shrink-0 ${categoryFilter === null ? "text-[var(--inno-text)]" : "text-[var(--inno-text-subtle)] hover:text-[var(--inno-text)]"}`}
+							aria-pressed={categoryFilter === null}
+							onClick={() => onCategoryFilterChange(null)}
+						>
+							<span>{t("skills.filterAll")}</span>
+							<span className="text-xs font-normal tabular-nums text-[var(--inno-text-subtle)]">{totalMatched}</span>
+						</Button>
+						{groups.map(([cat, catItems]) => (
+							<Button
+								key={cat}
+								variant={categoryFilter === cat ? "secondary" : "ghost"}
+								size="xs"
+								shape="pill"
+								className={`shrink-0 ${categoryFilter === cat ? "text-[var(--inno-text)]" : "text-[var(--inno-text-subtle)] hover:text-[var(--inno-text)]"}`}
+								aria-pressed={categoryFilter === cat}
+								onClick={() => onCategoryFilterChange(cat)}
+							>
+								<span>{cat === uncategorizedLabel ? cat : t(`categories.${cat}`, cat)}</span>
+								<span className="text-xs font-normal tabular-nums text-[var(--inno-text-subtle)]">{catItems.length}</span>
+							</Button>
+						))}
+					</>
+				) : null}
+			</div>
+
+			{updatableCount > 0 || isLibraryTab ? (
+				<div className="flex shrink-0 items-center gap-1.5">
+					{updatableCount > 0 ? (
+						<Button
+							variant="secondary"
+							size="xs"
+							shape="pill"
+							className="shrink-0"
+							disabled={isBatchUpdating}
+							onClick={onRequestBatchUpdate}
+						>
+							{isBatchUpdating ? <Spinner size={12} /> : <ArrowUpCircle size={13} />}
+							<span>
+								{isBatchUpdating
+									? t("skills.updating", "更新中…")
+									: t("skills.updateAll", {
+											count: updatableCount,
+											defaultValue: `一键更新 (${updatableCount})`,
+										})}
+							</span>
+						</Button>
+					) : null}
+					{isLibraryTab && hasInstalledInLibrary ? (
+						<Button
+							variant={hideInstalled ? "secondary" : "ghost"}
+							size="xs"
+							shape="pill"
+							className={`shrink-0 ${hideInstalled ? "text-[var(--inno-text)]" : "text-[var(--inno-text-subtle)] hover:text-[var(--inno-text)]"}`}
+							aria-pressed={hideInstalled}
+							onClick={onToggleHideInstalled}
+						>
+							<EyeOff size={12} />
+							<span>{t("skills.hideInstalled", "隐藏已安装")}</span>
+						</Button>
+					) : null}
+					{isLibraryTab ? (
+						<Button
+							variant="secondary"
+							size="xs"
+							shape="pill"
+							className="shrink-0"
+							onClick={onToggleLibrarySort}
+						>
+							<ArrowUpDown size={12} />
+							<span>{librarySort === "default" ? t("skills.sortDefault", "默认") : t("skills.sortName", "名称")}</span>
+						</Button>
+					) : null}
+				</div>
+			) : null}
+		</div>
+	);
+}

@@ -12,6 +12,51 @@ export interface FeaturedSkillEntry {
 	categoryLabel: string;
 }
 
+export const FEATURED_COUNT = 3;
+
+function shuffleArray<T>(items: T[]): T[] {
+	const copy = [...items];
+	for (let i = copy.length - 1; i > 0; i--) {
+		const j = Math.floor(Math.random() * (i + 1));
+		[copy[i], copy[j]] = [copy[j], copy[i]];
+	}
+	return copy;
+}
+
+/**
+ * Picks 3 featured skill names, preferring items from distinct categories
+ * and avoiding the previous batch when shuffling.
+ */
+export function pickFeaturedNames(library: SkillLibraryItem[], exclude: Set<string>, randomize: boolean): string[] {
+	if (library.length < 6) return [];
+	const candidates = library.filter((item) => !exclude.has(item.name));
+	const primaryPool = randomize ? shuffleArray(candidates) : candidates;
+	const fallbackPool = randomize ? shuffleArray(library) : library;
+
+	const picked: SkillLibraryItem[] = [];
+	const usedNames = new Set<string>();
+	const usedCategories = new Set<string>();
+
+	const takePass = (pool: SkillLibraryItem[], requireDistinctCategory: boolean) => {
+		for (const item of pool) {
+			if (picked.length >= FEATURED_COUNT) return;
+			if (usedNames.has(item.name)) continue;
+			const cat = item.category?.trim() ?? "";
+			if (requireDistinctCategory && usedCategories.has(cat)) continue;
+			picked.push(item);
+			usedNames.add(item.name);
+			usedCategories.add(cat);
+		}
+	};
+
+	takePass(primaryPool, true);
+	takePass(primaryPool, false);
+	takePass(fallbackPool, true);
+	takePass(fallbackPool, false);
+
+	return picked.map((item) => item.name);
+}
+
 function SpotlightLeadCard({
 	entry,
 	displayCopies,
@@ -32,7 +77,7 @@ function SpotlightLeadCard({
 	const displayCopy = displayCopies[item.name];
 	const friendlyName = getFriendlySkillName(item.name, i18n.language, displayCopy);
 	const friendlyDescription = getFriendlySkillDescription(item.name, i18n.language, displayCopy) || t("skills.noDescription");
-	const { phase, progress, barFading, reduced } = useInstallTransition(item.installed, isImporting);
+	const { phase, progress, barFading, reduced, wasUpdate } = useInstallTransition(item.installed, isImporting);
 	const isJustInstalled = phase === "success";
 	const showSteadyInstalled = item.installed && !isJustInstalled;
 
@@ -88,10 +133,15 @@ function SpotlightLeadCard({
 					{isJustInstalled ? (
 						<span className="inline-flex h-8 items-center gap-1 rounded-full bg-[var(--inno-success-bg)] px-3 text-xs font-medium text-[var(--inno-success)]">
 							<Check size={13} strokeWidth={2.2} />
-							<span>{t("skills.justInstalled", "安装成功")}</span>
+							<span>{wasUpdate ? t("skills.justUpdated", "已更新") : t("skills.justInstalled", "安装成功")}</span>
 						</span>
 					) : item.installed ? (
-						onUse ? (
+						isImporting ? (
+							<Button size="sm" variant="secondary" shape="pill" disabled>
+								<Spinner size={13} />
+								<span>{t("skills.updating", "更新中…")}</span>
+							</Button>
+						) : onUse ? (
 							<Button size="sm" variant="secondary" shape="pill" className={SKILL_USE_BUTTON_CLASS} onClick={onUse}>
 								<MessageSquarePlus size={14} />
 								<span>{t("skills.useSkill", "使用")}</span>
@@ -138,7 +188,7 @@ function SpotlightSecondaryRow({
 	const displayCopy = displayCopies[item.name];
 	const friendlyName = getFriendlySkillName(item.name, i18n.language, displayCopy);
 	const friendlyDescription = getFriendlySkillDescription(item.name, i18n.language, displayCopy) || t("skills.noDescription");
-	const { phase, progress, barFading, reduced } = useInstallTransition(item.installed, isImporting);
+	const { phase, progress, barFading, reduced, wasUpdate } = useInstallTransition(item.installed, isImporting);
 	const isJustInstalled = phase === "success";
 	const showSteadyInstalled = item.installed && !isJustInstalled;
 
@@ -188,10 +238,15 @@ function SpotlightSecondaryRow({
 				{isJustInstalled ? (
 					<span className="inline-flex h-7 items-center gap-1 whitespace-nowrap rounded-full bg-[var(--inno-success-bg)] px-2.5 text-xs font-medium text-[var(--inno-success)]">
 						<Check size={13} strokeWidth={2.2} />
-						<span>{t("skills.justInstalled", "安装成功")}</span>
+						<span>{wasUpdate ? t("skills.justUpdated", "已更新") : t("skills.justInstalled", "安装成功")}</span>
 					</span>
 				) : item.installed ? (
-					onUse ? (
+					isImporting ? (
+						<Button size="xs" variant="secondary" shape="pill" className="whitespace-nowrap" disabled>
+							<Spinner size={12} />
+							<span>{t("skills.updating", "更新中…")}</span>
+						</Button>
+					) : onUse ? (
 						<Button size="xs" variant="secondary" shape="pill" className={`whitespace-nowrap ${SKILL_USE_BUTTON_CLASS}`} onClick={onUse}>
 							<MessageSquarePlus size={13} />
 							<span>{t("skills.useSkill", "使用")}</span>

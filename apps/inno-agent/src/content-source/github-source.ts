@@ -1,11 +1,11 @@
-import { writeFileSync } from "node:fs";
+import { mkdir, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import type { InnoContentHubConfig } from "../config.js";
-import { ensureDir } from "../storage/file-store.js";
 import { logger } from "../logger.js";
 import {
 	CATEGORY_MARKER,
 	isSafeItemName,
+	mapWithConcurrency,
 	type ContentCategory,
 	type ListOpts,
 	type RemoteContentSource,
@@ -181,17 +181,17 @@ export class GitHubContentSource implements RemoteContentSource {
 		if (blobs.length === 0) {
 			throw new Error(`"${name}" not found in the ${category} library`);
 		}
-		ensureDir(targetDir);
-		for (const blob of blobs) {
+		await mkdir(targetDir, { recursive: true });
+		await mapWithConcurrency(blobs, 6, async (blob) => {
 			const rel = blob.path.slice(dirPrefix.length);
-			if (!rel || rel.includes("..")) continue;
+			if (!rel || rel.includes("..")) return;
 			const localPath = join(targetDir, rel);
 			const res = await this.fetchWithRetry(this.rawUrl(blob.path), this.rawHeaders());
 			if (!res.ok) throw new Error(`Failed to download ${blob.path} (${res.status})`);
 			const buf = Buffer.from(await res.arrayBuffer());
-			ensureDir(dirname(localPath));
-			writeFileSync(localPath, buf);
-		}
+			await mkdir(dirname(localPath), { recursive: true });
+			await writeFile(localPath, buf);
+		});
 	}
 
 	invalidate(): void {

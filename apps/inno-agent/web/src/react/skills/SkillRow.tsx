@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { useReducedMotion } from "motion/react";
-import { Check, Folder, MessageSquarePlus, Plus, Trash2 } from "lucide-react";
+import { ArrowUpCircle, Check, Folder, MessageSquarePlus, Plus, Trash2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import type { SkillDisplayCopy, SkillInfo, SkillLibraryItem } from "../../types/skills.js";
 import { getFriendlySkillDescription, getFriendlySkillName } from "../../i18n/skill-descriptions.js";
@@ -20,10 +20,14 @@ export function useInstallTransition(installed: boolean, isImporting: boolean) {
 	const [phase, setPhase] = useState<InstallPhase>(() => (isImporting ? "installing" : "idle"));
 	const [progress, setProgress] = useState(() => (isImporting ? 16 : 0));
 	const [barFading, setBarFading] = useState(false);
+	const [wasUpdate, setWasUpdate] = useState(() => installed && isImporting);
 	const wasImportingRef = useRef(isImporting);
 
 	useEffect(() => {
 		if (isImporting) {
+			if (!wasImportingRef.current) {
+				setWasUpdate(installed);
+			}
 			wasImportingRef.current = true;
 			setPhase("installing");
 			setBarFading(false);
@@ -67,7 +71,7 @@ export function useInstallTransition(installed: boolean, isImporting: boolean) {
 		setBarFading(false);
 	}, [isImporting, installed, reduced]);
 
-	return { phase, progress, barFading, reduced };
+	return { phase, progress, barFading, reduced, wasUpdate };
 }
 
 export function InstallProgressBar({
@@ -160,9 +164,11 @@ export function InstalledSkillRow({
 	displayCopy,
 	category,
 	hasUpdate,
+	isUpdating,
 	workspaceUsages,
 	onManageWorkspaces,
 	onOpen,
+	onUpdate,
 	onUse,
 	onRemove,
 }: {
@@ -170,15 +176,19 @@ export function InstalledSkillRow({
 	displayCopy?: SkillDisplayCopy;
 	category: string;
 	hasUpdate?: boolean;
+	isUpdating?: boolean;
 	workspaceUsages?: SkillWorkspaceUsage[];
 	onManageWorkspaces?: () => void;
 	onOpen: () => void;
+	onUpdate?: () => void;
 	onUse: () => void;
 	onRemove: () => void;
 }) {
 	const { t, i18n } = useTranslation();
 	const friendlyName = getFriendlySkillName(skill.name, i18n.language, displayCopy);
 	const friendlyDescription = getFriendlySkillDescription(skill.name, i18n.language, displayCopy) || t("skills.noDescription");
+	const { phase, progress, barFading, reduced } = useInstallTransition(true, Boolean(isUpdating));
+	const isJustUpdated = phase === "success";
 
 	return (
 		<div
@@ -191,7 +201,11 @@ export function InstalledSkillRow({
 					onOpen();
 				}
 			}}
-			className={`${SKILL_CARD_BASE} border-[var(--inno-border)] hover:border-[var(--inno-border-strong)] hover:bg-[var(--inno-surface-raised)]${!skill.enabled ? " opacity-75" : ""}`}
+			className={`${SKILL_CARD_BASE} ${
+				isJustUpdated
+					? "border-[var(--inno-success-border)] bg-[color-mix(in_srgb,var(--inno-success)_4%,var(--inno-surface))]"
+					: "border-[var(--inno-border)] hover:border-[var(--inno-border-strong)] hover:bg-[var(--inno-surface-raised)]"
+			}${!skill.enabled ? " opacity-75" : ""}`}
 		>
 			<SkillBadge name={skill.name} category={category} size="md" />
 
@@ -200,7 +214,7 @@ export function InstalledSkillRow({
 					<span className="truncate text-sm font-semibold text-[var(--inno-text)]" title={skill.name}>
 						{friendlyName}
 					</span>
-					{hasUpdate ? (
+					{hasUpdate && !isJustUpdated ? (
 						<span className="shrink-0 rounded-full bg-[var(--inno-accent-soft)] px-2 py-0.5 text-xs font-medium text-[var(--inno-accent)]">
 							{t("skills.updateAvailable", "可更新")}
 						</span>
@@ -218,7 +232,7 @@ export function InstalledSkillRow({
 				</p>
 			</div>
 
-			<div className="flex shrink-0 items-center gap-1 self-center" onClick={(e) => e.stopPropagation()}>
+			<div className="flex shrink-0 items-center gap-1.5 self-center" onClick={(e) => e.stopPropagation()}>
 				<IconButton
 					size="xs"
 					variant="ghost"
@@ -230,6 +244,24 @@ export function InstalledSkillRow({
 				>
 					<Trash2 size={14} />
 				</IconButton>
+				{isJustUpdated ? (
+					<span className="inline-flex h-7 items-center gap-1 whitespace-nowrap rounded-full bg-[var(--inno-success-bg)] px-2.5 text-xs font-medium text-[var(--inno-success)]">
+						<Check size={13} strokeWidth={2.2} />
+						<span>{t("skills.justUpdated", "已更新")}</span>
+					</span>
+				) : (hasUpdate || isUpdating) && onUpdate ? (
+					<Button
+						size="xs"
+						variant="secondary"
+						shape="pill"
+						className="shrink-0 whitespace-nowrap"
+						disabled={Boolean(isUpdating)}
+						onClick={onUpdate}
+					>
+						{isUpdating ? <Spinner size={12} /> : <ArrowUpCircle size={13} />}
+						<span>{isUpdating ? t("skills.updating", "更新中…") : t("skills.updateSkill", "更新")}</span>
+					</Button>
+				) : null}
 				<Button
 					size="xs"
 					variant="secondary"
@@ -241,6 +273,8 @@ export function InstalledSkillRow({
 					<span>{t("skills.useSkill", "使用")}</span>
 				</Button>
 			</div>
+
+			<InstallProgressBar phase={phase} progress={progress} barFading={barFading} reduced={reduced} />
 		</div>
 	);
 }
@@ -254,6 +288,7 @@ export function LibrarySkillRow({
 	onManageWorkspaces,
 	onOpen,
 	onImport,
+	onUpdate,
 	onUse,
 }: {
 	item: SkillLibraryItem;
@@ -264,12 +299,13 @@ export function LibrarySkillRow({
 	onManageWorkspaces?: () => void;
 	onOpen: () => void;
 	onImport: () => void;
+	onUpdate?: () => void;
 	onUse?: () => void;
 }) {
 	const { t, i18n } = useTranslation();
 	const friendlyName = getFriendlySkillName(item.name, i18n.language, displayCopy);
 	const friendlyDescription = getFriendlySkillDescription(item.name, i18n.language, displayCopy) || t("skills.noDescription");
-	const { phase, progress, barFading, reduced } = useInstallTransition(item.installed, isImporting);
+	const { phase, progress, barFading, reduced, wasUpdate } = useInstallTransition(item.installed, isImporting);
 	const isJustInstalled = phase === "success";
 	const showSteadyInstalled = item.installed && !isJustInstalled;
 
@@ -318,25 +354,40 @@ export function LibrarySkillRow({
 			</div>
 
 			{/* Fixed-width action slot prevents button label transitions from reflowing card text. */}
-			<div className="flex min-w-[88px] shrink-0 items-center justify-end self-center" onClick={(e) => e.stopPropagation()}>
+			<div className="flex min-w-[88px] shrink-0 items-center justify-end gap-1.5 self-center" onClick={(e) => e.stopPropagation()}>
 				{isJustInstalled ? (
 					<span className="inline-flex h-7 items-center gap-1 whitespace-nowrap rounded-full bg-[var(--inno-success-bg)] px-2.5 text-xs font-medium text-[var(--inno-success)]">
 						<Check size={13} strokeWidth={2.2} />
-						<span>{t("skills.justInstalled", "安装成功")}</span>
+						<span>{wasUpdate ? t("skills.justUpdated", "已更新") : t("skills.justInstalled", "安装成功")}</span>
 					</span>
 				) : item.installed ? (
-					onUse ? (
-						<Button
-							size="xs"
-							variant="secondary"
-							shape="pill"
-							className={`whitespace-nowrap ${SKILL_USE_BUTTON_CLASS}`}
-							onClick={onUse}
-						>
-							<MessageSquarePlus size={13} />
-							<span>{t("skills.useSkill", "使用")}</span>
-						</Button>
-					) : null
+					<>
+						{(item.hasUpdate && onUpdate) || isImporting ? (
+							<Button
+								size="xs"
+								variant="secondary"
+								shape="pill"
+								className="whitespace-nowrap"
+								disabled={isImporting || !onUpdate}
+								onClick={onUpdate}
+							>
+								{isImporting ? <Spinner size={12} /> : <ArrowUpCircle size={13} />}
+								<span>{isImporting ? t("skills.updating", "更新中…") : t("skills.updateSkill", "更新")}</span>
+							</Button>
+						) : null}
+						{onUse ? (
+							<Button
+								size="xs"
+								variant="secondary"
+								shape="pill"
+								className={`whitespace-nowrap ${SKILL_USE_BUTTON_CLASS}`}
+								onClick={onUse}
+							>
+								<MessageSquarePlus size={13} />
+								<span>{t("skills.useSkill", "使用")}</span>
+							</Button>
+						) : null}
+					</>
 				) : (
 					<Button
 						size="xs"

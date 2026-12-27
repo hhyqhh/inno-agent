@@ -7,6 +7,7 @@ const mocks = vi.hoisted(() => ({
 	deleteSkill: vi.fn(),
 	listSkills: vi.fn(),
 	polishSkills: vi.fn(),
+	importSkillFromLibrary: vi.fn(),
 }));
 
 vi.mock("../api/skills.js", () => ({
@@ -21,7 +22,7 @@ vi.mock("../api/skills.js", () => ({
 	uploadSkill: vi.fn(),
 	saveSkillFile: vi.fn(),
 	listSkillLibrary: vi.fn(),
-	importSkillFromLibrary: vi.fn(),
+	importSkillFromLibrary: mocks.importSkillFromLibrary,
 }));
 
 import { createSkillsStore } from "./skills-store.js";
@@ -178,5 +179,45 @@ describe("SkillsStore AI display copy", () => {
 		await vi.waitFor(() => expect(mocks.polishSkills).toHaveBeenCalled());
 		expect(store.getState().skills).toHaveLength(1);
 		expect(store.getState().error).toBeNull();
+	});
+});
+
+describe("SkillsStore batch updates", () => {
+	beforeEach(() => {
+		mocks.importSkillFromLibrary.mockReset();
+	});
+
+	it("updates multiple skills, clears hasUpdate flags, suppresses per-item notices, and reports partial failures", async () => {
+		mocks.importSkillFromLibrary.mockImplementation(async (name: string) => {
+			if (name === "bad-skill") throw new Error("network timeout");
+			return { ...skill(name), category: "内容创作" };
+		});
+
+		const store = createSkillsStore();
+		store.setState({
+			skills: [skill("canvas-design"), skill("bad-skill")],
+			library: [
+				{ name: "canvas-design", description: "d1", installed: true, hasUpdate: true, localModified: false, remoteVersion: "1.2.0" },
+				{ name: "bad-skill", description: "d2", installed: true, hasUpdate: true, localModified: false },
+			],
+		});
+
+		const result = await store.getState().updateSkillsBatch(["canvas-design", "bad-skill", "canvas-design"]);
+
+		expect(result).toEqual({
+			updated: ["canvas-design"],
+			failed: [{ name: "bad-skill", error: "network timeout" }],
+		});
+		expect(mocks.importSkillFromLibrary).toHaveBeenCalledTimes(2);
+		expect(store.getState().notice).toBeNull();
+		expect(store.getState().importing.size).toBe(0);
+		expect(store.getState().library.find((item) => item.name === "canvas-design")).toMatchObject({
+			installed: true,
+			hasUpdate: false,
+			localModified: false,
+			localVersion: "1.2.0",
+		});
+		expect(store.getState().library.find((item) => item.name === "bad-skill")?.hasUpdate).toBe(true);
+		expect(store.getState().skills.find((item) => item.name === "canvas-design")?.category).toBe("内容创作");
 	});
 });

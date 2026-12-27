@@ -41,6 +41,10 @@ vi.mock("react-i18next", () => ({
 				"skills.importing": "导入中…",
 				"skills.installed": "已安装",
 				"skills.justInstalled": "安装成功",
+				"skills.justUpdated": "已更新",
+				"skills.updateAvailable": "可更新",
+				"skills.updateSkill": "更新",
+				"skills.updating": "更新中…",
 				"skills.mineEmpty": "暂无技能",
 				"skills.mineEmptyDesc": "生成或上传技能",
 				"skills.upload": "上传",
@@ -418,5 +422,193 @@ describe("SkillsPanel detail preview, relative links, and modal entry", () => {
 		} finally {
 			useAppStore.getState().setPage(previousPage, "none");
 		}
+	});
+});
+
+describe("SkillsPanel updates, category fallback, and button alignment", () => {
+	it("falls back to the library category in My Skills when local SKILL.md lacks a category", () => {
+		useSkillsStore.setState({
+			load: vi.fn(async () => undefined),
+			loadLibrary: vi.fn(async () => undefined),
+			skills: [
+				{
+					name: "canvas-design",
+					description: "poster",
+					enabled: true,
+					loaded: true,
+					filePath: "/skills/canvas-design/SKILL.md",
+					size: 1024,
+					updatedAt: "2026-01-01T00:00:00.000Z",
+					diagnostics: [],
+				},
+			],
+			library: [
+				{ name: "canvas-design", description: "poster", installed: true, category: "内容创作", hasUpdate: true },
+			],
+			selectedSkill: null,
+			isLoading: false,
+			isLoadingLibrary: false,
+		});
+
+		const { getByRole, getByText, queryByText } = render(<SkillsPanel />);
+		fireEvent.click(getByRole("tab", { name: /我的技能/ }));
+
+		expect(getByText("内容创作")).toBeTruthy();
+		expect(queryByText("未分类")).toBeNull();
+		expect(getByText("可更新")).toBeTruthy();
+	});
+
+	it("shows 更新中… and progress bar on installed cards while updating and lets cards update directly", () => {
+		const importFromLibrary = vi.fn(async () => undefined);
+		useSkillsStore.setState({
+			load: vi.fn(async () => undefined),
+			loadLibrary: vi.fn(async () => undefined),
+			importFromLibrary,
+			skills: [
+				{
+					name: "canvas-design",
+					description: "poster",
+					enabled: true,
+					loaded: true,
+					filePath: "/skills/canvas-design/SKILL.md",
+					size: 1024,
+					updatedAt: "2026-01-01T00:00:00.000Z",
+					diagnostics: [],
+					category: "内容创作",
+				},
+				{
+					name: "docx",
+					description: "docx",
+					enabled: true,
+					loaded: true,
+					filePath: "/skills/docx/SKILL.md",
+					size: 1024,
+					updatedAt: "2026-01-01T00:00:00.000Z",
+					diagnostics: [],
+					category: "文档处理",
+				},
+			],
+			library: [
+				{ name: "canvas-design", description: "poster", installed: true, category: "内容创作", hasUpdate: true, localModified: false },
+				{ name: "docx", description: "docx", installed: true, category: "文档处理", hasUpdate: true, localModified: false },
+			],
+			importing: new Set(["canvas-design"]),
+			selectedSkill: null,
+			isLoading: false,
+			isLoadingLibrary: false,
+		});
+
+		const { getByRole, getAllByRole } = render(<SkillsPanel />);
+		expect(getByRole("progressbar")).toBeTruthy();
+		const libraryUpdatingBtns = getAllByRole("button", { name: "更新中…" });
+		expect(libraryUpdatingBtns).toHaveLength(2);
+		expect(libraryUpdatingBtns.every((btn) => btn.hasAttribute("disabled"))).toBe(true);
+
+		fireEvent.click(getByRole("button", { name: "更新" }));
+		expect(importFromLibrary).toHaveBeenCalledWith("docx");
+
+		fireEvent.click(getByRole("tab", { name: /我的技能/ }));
+		expect(getByRole("progressbar")).toBeTruthy();
+		const mineUpdatingBtns = getAllByRole("button", { name: "更新中…" });
+		expect(mineUpdatingBtns).toHaveLength(2);
+		expect(mineUpdatingBtns.every((btn) => btn.hasAttribute("disabled"))).toBe(true);
+	});
+
+	it("supports one-click batch update directly when unmodified and prompts when localModified exists", async () => {
+		const updateSkillsBatch = vi.fn(async (names: string[]) => ({ updated: names, failed: [] }));
+		useSkillsStore.setState({
+			load: vi.fn(async () => undefined),
+			loadLibrary: vi.fn(async () => undefined),
+			updateSkillsBatch,
+			skills: [],
+			library: [
+				{ name: "docx", description: "docx", installed: true, category: "文档处理", hasUpdate: true, localModified: false },
+				{ name: "pdf", description: "pdf", installed: true, category: "文档处理", hasUpdate: true, localModified: false },
+			],
+			selectedSkill: null,
+			isLoading: false,
+			isLoadingLibrary: false,
+		});
+
+		const { getByRole, findByRole, rerender } = render(<SkillsPanel />);
+		fireEvent.click(getByRole("button", { name: /一键更新 \(2\)/ }));
+		await waitFor(() => expect(updateSkillsBatch).toHaveBeenCalledWith(["docx", "pdf"]));
+
+		updateSkillsBatch.mockClear();
+		useSkillsStore.setState({
+			library: [
+				{ name: "docx", description: "docx", installed: true, category: "文档处理", hasUpdate: true, localModified: false },
+				{ name: "canvas-design", description: "poster", installed: true, category: "内容创作", hasUpdate: true, localModified: true },
+			],
+		});
+		rerender(<SkillsPanel />);
+
+		fireEvent.click(getByRole("button", { name: /一键更新 \(2\)/ }));
+		const safeOnlyBtn = await findByRole("button", { name: /仅更新未修改 \(1\)/ });
+		fireEvent.click(safeOnlyBtn);
+		await waitFor(() => expect(updateSkillsBatch).toHaveBeenCalledWith(["docx"]));
+
+		updateSkillsBatch.mockClear();
+		fireEvent.click(getByRole("button", { name: /一键更新 \(2\)/ }));
+		const overwriteAllBtn = await findByRole("button", { name: /全部覆盖更新 \(2\)/ });
+		fireEvent.click(overwriteAllBtn);
+		await waitFor(() => expect(updateSkillsBatch).toHaveBeenCalledWith(["docx", "canvas-design"]));
+	});
+
+	it("renders the SkillDetailView topbar update button with the same height class as the Use button", () => {
+		vi.stubGlobal("ResizeObserver", class {
+			observe() {}
+			disconnect() {}
+		});
+		vi.stubGlobal("matchMedia", vi.fn(() => ({
+			matches: false,
+			addEventListener: vi.fn(),
+			removeEventListener: vi.fn(),
+		})));
+
+		useSkillsStore.setState({
+			load: vi.fn(async () => undefined),
+			loadLibrary: vi.fn(async () => undefined),
+			selectSkill: vi.fn(async () => undefined),
+			skills: [
+				{
+					name: "canvas-design",
+					description: "poster",
+					enabled: true,
+					loaded: true,
+					filePath: "/skills/canvas-design/SKILL.md",
+					size: 1024,
+					updatedAt: "2026-01-01T00:00:00.000Z",
+					diagnostics: [],
+					category: "内容创作",
+				},
+			],
+			library: [
+				{ name: "canvas-design", description: "poster", installed: true, category: "内容创作", hasUpdate: true },
+			],
+			selectedSkill: "canvas-design",
+			skillTree: [{ name: "SKILL.md", path: "SKILL.md", type: "file", size: 1024 }],
+			currentFile: {
+				path: "SKILL.md",
+				name: "SKILL.md",
+				kind: "markdown",
+				mimeType: "text/markdown",
+				size: 1024,
+				updatedAt: "2026-01-01T00:00:00.000Z",
+				content: "# canvas-design",
+			},
+			isLoading: false,
+			isLoadingTree: false,
+			isLoadingFile: false,
+		});
+
+		const { getByRole } = render(<SkillsPanel />);
+		const updateBtn = getByRole("button", { name: "更新" });
+		const useBtn = getByRole("button", { name: "使用" });
+
+		expect(updateBtn.className).toContain("h-8");
+		expect(useBtn.className).toContain("h-8");
+		expect(updateBtn.className).toContain("px-[15px]");
+		expect(useBtn.className).toContain("px-[15px]");
 	});
 });

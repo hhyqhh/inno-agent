@@ -43,6 +43,7 @@ import {
 	DropdownMenuContent,
 	DropdownMenuSeparator,
 	DropdownMenuTrigger,
+	Spinner,
 	Switch,
 	WorkingLogo,
 } from "../ui/index.js";
@@ -139,6 +140,9 @@ const SD_SHEET_BTN_PRIMARY = cn(
 	SD_SHEET_BTN,
 	"sd-sheet-btn--primary bg-[var(--sd-cta-bg)] text-[var(--sd-cta-fg)] hover:enabled:bg-[var(--sd-cta-bg-hover)] hover:enabled:text-[var(--sd-cta-fg)]",
 );
+
+const SD_TOPBAR_OUTLINED_BTN =
+	"inline-flex items-center justify-center gap-1.5 h-8 px-[15px] rounded-full border border-[var(--sd-control-border)] bg-[var(--sd-control-bg)] shadow-[var(--sd-control-shadow)] text-[var(--sd-ink-body)] text-inno-caption font-medium cursor-pointer transition-[background-color,border-color,color,opacity] duration-[140ms] ease-[ease] hover:enabled:border-inno-border-strong hover:enabled:bg-[var(--sd-control-hover-bg)] hover:enabled:text-[var(--sd-ink)] disabled:opacity-55 disabled:cursor-default focus-visible:outline-2 focus-visible:outline-inno-accent focus-visible:outline-offset-2";
 
 const SD_VIEWPORT = "sd-viewport h-[calc(100vh-280px)] min-h-[440px]";
 const SD_LOADING = "sd-loading flex flex-col items-center justify-center gap-2.5 min-h-[280px] text-inno-caption text-[var(--sd-ink-subtle)]";
@@ -526,11 +530,11 @@ export function SkillDetailView({
 						{hasUpdate && onUpdate ? (
 							<button
 								type="button"
-								className={SD_SHEET_BTN_OUTLINED}
+								className={SD_TOPBAR_OUTLINED_BTN}
 								disabled={isUpdating}
 								onClick={onUpdate}
 							>
-								<ArrowUpCircle size={13} />
+								{isUpdating ? <Spinner size={13} /> : <ArrowUpCircle size={13} />}
 								<span>{formatSkillUpdateLabel(isUpdating, remoteVersion, t)}</span>
 							</button>
 						) : null}

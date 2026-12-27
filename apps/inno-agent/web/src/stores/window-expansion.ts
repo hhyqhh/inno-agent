@@ -151,10 +151,11 @@ export async function ensureWindowForPanel(
 	);
 	// In desktop mode the merged workspace panel sits inside the chat shell
 	// (right: 3px), so its actual width is effectiveWorkspaceWidth - 3px.
-	// Subtracting the same 3px inset when expanding for the right panel avoids
-	// over-expanding the window and shifting the centered chat slightly right
-	// once data-window-expanding="right" is cleared.
-	const desktopWorkspaceInset = isDesktop && side === "right" ? 3 : 0;
+	// Subtracting the same 3px inset whenever a desktop workspace panel is open
+	// or opening (left or right expansion) matches fitPanelLayout and avoids
+	// over-expanding the window by 3px and shifting the chat content leftward
+	// once data-window-expanding is cleared.
+	const desktopWorkspaceInset = isDesktop ? 3 : 0;
 	const rightWidth = currentWorkspaceMode === "collapsed" && side !== "right"
 		? 0
 		: Math.max(0, getEffectiveWorkspaceWidth(workspaceWidth, workspaceMode === "collapsed" ? "half" : workspaceMode) - desktopWorkspaceInset);

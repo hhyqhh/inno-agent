@@ -551,7 +551,7 @@ inno-app-shell {
 	inset: 0 auto 0 var(--sidebar-rail-w, 52px);
 	z-index: 1;
 	box-sizing: border-box;
-	width: var(--sidebar-content-w, 320px);
+	width: var(--sidebar-content-w, 264px);
 	/* Keep outer overflow visible so the outward-offset ResizeHandle stays hittable
 	   without overlapping the sidebar scrollbar; .inno-sidebar-scope clips content. */
 	overflow: visible;
@@ -579,9 +579,9 @@ inno-app-shell {
 	box-sizing: border-box;
 	border-radius: inherit;
 	background: var(--inno-sidebar-panel-bg, var(--inno-sidebar-bg));
-	flex: 0 0 calc(var(--sidebar-content-w, 320px) - 2px);
-	width: calc(var(--sidebar-content-w, 320px) - 2px);
-	min-width: calc(var(--sidebar-content-w, 320px) - 2px);
+	flex: 0 0 calc(var(--sidebar-content-w, 264px) - 2px);
+	width: calc(var(--sidebar-content-w, 264px) - 2px);
+	min-width: calc(var(--sidebar-content-w, 264px) - 2px);
 	transition: background-color 180ms ease, border-color 180ms ease, color 180ms ease;
 }
 
@@ -600,7 +600,7 @@ inno-app-shell {
 	top: calc(var(--inno-windows-titlebar-height, 0px) + var(--inno-window-chrome-height) + 3px);
 	bottom: 3px;
 	left: calc(var(--sidebar-rail-w, 52px) + 1px);
-	width: var(--sidebar-content-w, 320px);
+	width: var(--sidebar-content-w, 264px);
 	border-color: transparent var(--inno-desktop-card-border, var(--inno-border)) transparent transparent;
 	border-width: 1px;
 	border-bottom-color: var(--inno-desktop-card-border, var(--inno-border));
@@ -997,7 +997,7 @@ inno-app-shell {
 	pointer-events: none;
 }
 .app-layout--desktop.app-layout--chat[data-window-expanding="left"] .inno-desktop-sidebar-panel.is-pinned {
-	width: var(--sidebar-content-w, 320px);
+	width: var(--sidebar-content-w, 264px);
 	overflow: hidden;
 	transition: none !important;
 }

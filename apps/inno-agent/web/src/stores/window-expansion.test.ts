@@ -4,7 +4,7 @@ const mocks = vi.hoisted(() => ({
 	appStore: {
 		sidebarCollapsed: false,
 		sidebarWidth: 246,
-		workspaceMode: "collapsed" as const,
+		workspaceMode: "collapsed" as "collapsed" | "quarter" | "half" | "full",
 		workspaceWidth: 520,
 	},
 }));
@@ -39,6 +39,27 @@ import { ensureWindowForPanel } from "./window-expansion.js";
 		vi.stubGlobal("window", windowMock);
 		await expect(ensureWindowForPanel("left")).resolves.toBe("ready");
 		expect(windowMock.innoDesktop.expandWindowWidth).toHaveBeenCalledWith("right", 52);
+	});
+
+	it("subtracts the 3px merged workspace inset when expanding the sidebar beside an open workspace", async () => {
+		mocks.appStore.sidebarCollapsed = true;
+		mocks.appStore.sidebarWidth = 256;
+		mocks.appStore.workspaceMode = "half";
+		mocks.appStore.workspaceWidth = 520;
+		// Matches opening the right panel from the 480px minimum desktop window (480 + 517 = 997).
+		const windowMock = {
+			innerWidth: 997,
+			innoDesktop: {
+				expandWindowWidth: vi.fn(async (_side: string, width: number) => {
+					windowMock.innerWidth += width;
+					return true;
+				}),
+			},
+		};
+		vi.stubGlobal("window", windowMock);
+		await expect(ensureWindowForPanel("left")).resolves.toBe("ready");
+		expect(windowMock.innoDesktop.expandWindowWidth).toHaveBeenCalledWith("right", 256);
+		expect(windowMock.innerWidth).toBe(1253);
 	});
 
 	it("grows the minimum desktop window by the requested file-preview width", async () => {

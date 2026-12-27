@@ -91,7 +91,7 @@ export function BtwComposer({
 								<Tooltip label={t("btw.stop", "停止生成")}>
 									<button
 										type="button"
-										className="inno-composer-stop flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-white transition-colors"
+										className="inno-composer-stop flex h-8 w-8 shrink-0 items-center justify-center rounded-full border-0 bg-inno-danger text-white shadow-inno-soft transition-colors enabled:hover:bg-inno-danger active:enabled:scale-[0.97]"
 										aria-label={t("btw.stop", "停止生成")}
 										onClick={() => { if (sessionId && activeTab) useBtwStore.getState().stopGeneration(sessionId, activeTab.id); }}
 									>
@@ -102,7 +102,7 @@ export function BtwComposer({
 								<Tooltip label={t("btw.send")}>
 									<button
 										type="button"
-										className="inno-composer-send flex h-8 w-8 shrink-0 items-center justify-center rounded-full transition-colors disabled:opacity-35"
+										className="inno-composer-send flex h-8 w-8 shrink-0 items-center justify-center rounded-full border-0 bg-[var(--inno-send-bg)] text-[var(--inno-send-fg)] shadow-none transition-colors enabled:hover:bg-[var(--inno-send-bg-hover)] enabled:hover:shadow-[0_1px_2px_rgba(15,23,42,0.1)] active:enabled:scale-[0.97] disabled:cursor-not-allowed disabled:bg-inno-surface-muted disabled:text-inno-text-muted disabled:opacity-35 disabled:shadow-none"
 										aria-label={t("btw.send")}
 										disabled={!activeTab.draft.trim()}
 										title={!activeTab.draft.trim() ? t("btw.send") : undefined}
@@ -130,7 +130,7 @@ export function BtwComposer({
 						<Tooltip label={t("btw.stop", "停止生成")}>
 							<button
 								type="button"
-								className="inno-composer-stop flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-white transition-colors"
+								className="inno-composer-stop flex h-7 w-7 shrink-0 items-center justify-center rounded-full border-0 bg-inno-danger text-white shadow-inno-soft transition-colors enabled:hover:bg-inno-danger active:enabled:scale-[0.97]"
 								aria-label={t("btw.stop", "停止生成")}
 								onClick={() => { if (sessionId && activeTab) useBtwStore.getState().stopGeneration(sessionId, activeTab.id); }}
 							>
@@ -141,7 +141,7 @@ export function BtwComposer({
 						<Tooltip label={t("btw.send")}>
 							<button
 								type="button"
-								className="inno-composer-send flex h-7 w-7 shrink-0 items-center justify-center rounded-full transition-colors disabled:opacity-35"
+								className="inno-composer-send flex h-7 w-7 shrink-0 items-center justify-center rounded-full border-0 bg-[var(--inno-send-bg)] text-[var(--inno-send-fg)] shadow-none transition-colors enabled:hover:bg-[var(--inno-send-bg-hover)] enabled:hover:shadow-[0_1px_2px_rgba(15,23,42,0.1)] active:enabled:scale-[0.97] disabled:cursor-not-allowed disabled:bg-inno-surface-muted disabled:text-inno-text-muted disabled:opacity-35 disabled:shadow-none"
 								aria-label={t("btw.send")}
 								disabled={!activeTab.draft.trim()}
 								title={!activeTab.draft.trim() ? t("btw.send") : undefined}

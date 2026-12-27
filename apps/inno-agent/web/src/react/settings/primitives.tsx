@@ -150,7 +150,7 @@ export function SettingsCollapsibleCard({
 			<button
 				type="button"
 				aria-expanded={open}
-				className="inno-settings-card-toggle flex w-full min-w-0 items-start gap-3.5 px-5 py-4 text-left transition-colors hover:bg-[var(--inno-settings-card-hover)]"
+				className="inno-settings-card-toggle flex w-full min-w-0 items-start gap-3.5 whitespace-normal px-5 py-4 text-left transition-colors hover:bg-[var(--inno-settings-card-hover)]"
 				onClick={onToggle}
 			>
 				<span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-[var(--inno-settings-control-bg)] text-[var(--inno-text)] shadow-[var(--inno-settings-control-shadow)]">

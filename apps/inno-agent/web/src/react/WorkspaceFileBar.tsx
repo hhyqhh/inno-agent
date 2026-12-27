@@ -51,7 +51,7 @@ export function WorkspaceFileBar({ name, showName = false, leading, onToggleSide
 }) {
 	const { t } = useTranslation();
 	return (
-		<div className="inno-workspace-content-toolbar inno-workspace-filebar flex h-11 shrink-0 items-center justify-between gap-2 border-b border-[var(--inno-border)] bg-[var(--inno-surface)] px-3.5">
+		<div className="inno-workspace-content-toolbar inno-workspace-filebar flex h-11 shrink-0 items-center justify-between gap-2 border-b border-[var(--inno-border)] bg-[var(--inno-surface)] px-3.5 [&_.inno-ui-icon-button]:leading-[0]">
 			<div className="flex min-w-0 flex-1 items-center gap-2">
 				{onToggleSidebar ? <IconButton
 					size="xs"

@@ -610,6 +610,7 @@ export function WorkspaceBrowser({ onPreviewFile, variant = "workspace" }: { onP
 				variant="ghost"
 				size="xs"
 				disabled={busy}
+				className={isSidebar ? "aria-[pressed=true]:bg-inno-sidebar-active aria-[pressed=true]:text-inno-text aria-[pressed=true]:enabled:hover:bg-inno-sidebar-active aria-[pressed=true]:enabled:hover:text-inno-text" : undefined}
 				title={multiSelectMode ? t("files.exitMultiSelect", "Exit multi-select") : t("files.multiSelect", "Select multiple files")}
 				aria-label={multiSelectMode ? t("files.exitMultiSelect", "Exit multi-select") : t("files.multiSelect", "Select multiple files")}
 				aria-pressed={multiSelectMode}
@@ -627,10 +628,10 @@ export function WorkspaceBrowser({ onPreviewFile, variant = "workspace" }: { onP
 	);
 
 	return (
-		<div ref={rootRef} className={isSidebar ? "inno-workspace-browser inno-workspace-browser--sidebar" : isPreview ? "inno-workspace-browser inno-workspace-browser--single-pane relative grid h-full min-h-0 grid-cols-[minmax(0,1fr)] bg-transparent" : `inno-workspace-browser relative grid h-full min-h-0 gap-3 bg-transparent p-3 transition-[grid-template-columns] duration-200 motion-reduce:transition-none max-md:grid-cols-[minmax(0,1fr)] ${compactTree ? "grid-cols-[minmax(0,1fr)]" : sidebarOpen ? "grid-cols-[260px_minmax(150px,1fr)]" : "grid-cols-[0px_minmax(0,1fr)]"}`}>
+		<div ref={rootRef} className={isSidebar ? "inno-workspace-browser inno-workspace-browser--sidebar grid h-full min-h-0 grid-cols-[minmax(0,1fr)] bg-[var(--inno-sidebar-panel-bg,var(--inno-sidebar-bg))]" : isPreview ? "inno-workspace-browser inno-workspace-browser--single-pane relative grid h-full min-h-0 grid-cols-[minmax(0,1fr)] bg-transparent" : `inno-workspace-browser relative grid h-full min-h-0 gap-3 bg-transparent p-3 transition-[grid-template-columns] duration-200 motion-reduce:transition-none max-md:grid-cols-[minmax(0,1fr)] ${compactTree ? "grid-cols-[minmax(0,1fr)]" : sidebarOpen ? "grid-cols-[260px_minmax(150px,1fr)]" : "grid-cols-[0px_minmax(0,1fr)]"}`}>
 			{/* --- Tree pane — absolute overlay on phones --- */}
 			{!isPreview ? <aside
-				className={isSidebar ? "inno-workspace-tree-pane relative flex min-h-0 flex-col overflow-hidden" : `inno-workspace-card inno-workspace-pane inno-workspace-tree-pane relative flex min-h-0 flex-col overflow-hidden rounded-xl transition-opacity duration-200 ${compactTree ? "absolute inset-3 z-20 bg-[var(--inno-surface)]" : "max-md:absolute max-md:inset-3 max-md:z-20 max-md:bg-[var(--inno-surface)]"} ${isDragOver ? "border-[var(--inno-accent)] bg-[var(--inno-accent-soft)]" : ""} ${sidebarOpen ? "opacity-100" : "pointer-events-none opacity-0 max-md:hidden"}`}
+				className={isSidebar ? "inno-workspace-tree-pane relative flex min-h-0 flex-col overflow-hidden" : `inno-workspace-card inno-workspace-pane inno-workspace-tree-pane relative flex min-h-0 flex-col overflow-hidden rounded-[10px] border border-inno-border bg-inno-surface shadow-[0_1px_2px_rgba(31,35,40,0.035)] transition-opacity duration-200 ${compactTree ? "absolute inset-3 z-20 bg-[var(--inno-surface)]" : "max-md:absolute max-md:inset-3 max-md:z-20 max-md:bg-[var(--inno-surface)]"} ${isDragOver ? "border-[var(--inno-accent)] bg-[var(--inno-accent-soft)]" : ""} ${sidebarOpen ? "opacity-100" : "pointer-events-none opacity-0 max-md:hidden"}`}
 				inert={isSidebar ? undefined : !sidebarOpen}
 				onKeyDown={(event) => {
 					if (
@@ -662,7 +663,7 @@ export function WorkspaceBrowser({ onPreviewFile, variant = "workspace" }: { onP
 					</div>
 				) : null}
 				{/* Workspace name row (sidebar) / Tree toolbar (split/compact pane) */}
-				<div className="inno-workspace-subheader inno-workspace-tree-toolbar flex h-10 items-center gap-1 border-b border-[var(--inno-border)] bg-[var(--inno-surface)] px-2.5">
+				<div className={`inno-workspace-subheader inno-workspace-tree-toolbar flex shrink-0 items-center gap-1 [&_.inno-ui-icon-button]:leading-[0] ${isSidebar ? "h-auto min-h-[26px] border-0 bg-transparent px-3 pt-0.5 pb-1" : "h-10 border-b border-[var(--inno-border)] bg-[var(--inno-surface)] px-2.5"}`}>
 					{!isSidebar ? <IconButton
 						size="xs"
 						className={compactTree ? undefined : "hidden max-md:inline-flex"}
@@ -683,7 +684,7 @@ export function WorkspaceBrowser({ onPreviewFile, variant = "workspace" }: { onP
 				</div>
 
 				{isSidebar ? (
-					<div className="inno-sidebar-file-search relative">
+					<div className="inno-sidebar-file-search relative mx-3 mt-1.5 flex-none">
 						<Search size={14} className="inno-ui-input-leading-adornment pointer-events-none absolute left-2 top-1/2 z-[1] -translate-y-1/2 text-inno-text-subtle" aria-hidden="true" />
 						<Input
 							size="sm"
@@ -711,7 +712,7 @@ export function WorkspaceBrowser({ onPreviewFile, variant = "workspace" }: { onP
 				) : null}
 
 				{/* Lightweight type filter pills aligned with NotebookSidebar (secondary active, ghost idle). */}
-				<div className="inno-workspace-filter-bar flex shrink-0 flex-wrap gap-1 border-b border-[var(--inno-border)] px-2.5 py-2">
+				<div className={`inno-workspace-filter-bar flex shrink-0 flex-wrap gap-1 ${isSidebar ? "border-0 px-3 pt-2 pb-1.5" : "border-b border-[var(--inno-border)] px-2.5 py-2"}`}>
 					{FILTER_ORDER.map((filter) => {
 						const active = typeFilter === filter;
 						return (
@@ -738,7 +739,7 @@ export function WorkspaceBrowser({ onPreviewFile, variant = "workspace" }: { onP
 
 				{/* Tree (unfiltered) or flat type-filtered file list */}
 				{showFlatList ? (
-					<div className={`workspace-scroll min-h-0 flex-1 overflow-y-auto px-1.5 py-1.5${isSidebar ? " inno-scroll-bottom-fade" : ""}`}>
+					<div className={`workspace-scroll min-h-0 flex-1 overflow-y-auto px-1.5 py-1.5${isSidebar ? " inno-scroll-bottom-fade mx-1.5 pt-1 pb-[var(--inno-scroll-bottom-fade-size)]" : ""}`}>
 						{filteredFiles.length === 0 ? (
 							<div className="inno-sidebar-files-empty p-3 text-xs text-[var(--inno-text-muted)]">{t(searchQuery.trim() ? "files.noResults" : "preview.empty")}</div>
 						) : (
@@ -770,9 +771,11 @@ export function WorkspaceBrowser({ onPreviewFile, variant = "workspace" }: { onP
 											if (multiSelectMode && !checked) addSelectedFile(node.path);
 											setCtxMenu({ x, y, nodePath: node.path, workspaceId: state.activeWorkspaceId, isDir: false });
 										})}
-										className={isSidebar ? "inno-sidebar-file-result" : `flex w-full items-center gap-2.5 rounded-lg px-2 py-1.5 text-left transition-colors ${
-											selected ? "bg-[var(--inno-accent-soft)]" : "hover:bg-[var(--inno-surface-muted)]"
-										}`}
+										className={isSidebar
+											? "inno-sidebar-file-result h-auto min-h-[52px] w-full justify-start gap-2 text-left enabled:hover:bg-inno-surface-muted enabled:hover:text-inno-text aria-[pressed=true]:bg-inno-sidebar-active aria-[pressed=true]:text-inno-text [&>span:last-child]:text-left"
+											: `flex w-full items-center gap-2.5 rounded-lg px-2 py-1.5 text-left transition-colors ${
+												selected ? "bg-[var(--inno-accent-soft)]" : "hover:bg-[var(--inno-surface-muted)]"
+											}`}
 									>
 										{multiSelectMode ? (
 											<span
@@ -781,7 +784,7 @@ export function WorkspaceBrowser({ onPreviewFile, variant = "workspace" }: { onP
 												aria-hidden="true"
 											/>
 										) : null}
-										<span className="inno-workspace-file-icon flex h-8 w-8 shrink-0 items-center justify-center rounded-lg" style={isSidebar ? undefined : { background: tone.bg, color: tone.fg }}>
+										<span className={`inno-workspace-file-icon flex h-8 w-8 shrink-0 items-center justify-center rounded-lg${isSidebar ? " text-inno-text-subtle [&>svg]:h-4 [&>svg]:w-4" : ""}`} style={isSidebar ? undefined : { background: tone.bg, color: tone.fg }}>
 											{artifactIcon(node.name)}
 										</span>
 										<span className="min-w-0 flex-1">
@@ -797,7 +800,7 @@ export function WorkspaceBrowser({ onPreviewFile, variant = "workspace" }: { onP
 				<div
 					ref={treeContainerRef}
 					onKeyDownCapture={openFileMenuWithKeyboard}
-					className={`workspace-scroll relative min-h-0 flex-1 overflow-hidden${isSidebar ? " inno-scroll-bottom-fade" : ""}`}
+					className={`workspace-scroll relative min-h-0 flex-1 overflow-hidden${isSidebar ? " inno-scroll-bottom-fade mx-1.5 pt-1" : ""}`}
 					onContextMenu={(e) => {
 						// Right-click on empty space → create at workspace root.
 						e.preventDefault();
@@ -849,7 +852,7 @@ export function WorkspaceBrowser({ onPreviewFile, variant = "workspace" }: { onP
 				)}
 
 				{isSidebar || multiSelectMode ? (
-					<div className="inno-sidebar-files-footer text-xs">
+					<div className="inno-sidebar-files-footer flex h-9 flex-none items-center justify-between gap-2 border-t border-inno-border px-3 text-xs text-inno-text-subtle">
 						{multiSelectMode ? (
 							<>
 								<button
@@ -857,7 +860,7 @@ export function WorkspaceBrowser({ onPreviewFile, variant = "workspace" }: { onP
 									disabled={selectablePaths.length === 0 || busy}
 									aria-label={allSelectableSelected ? t("files.deselectAll", "Deselect all") : t("files.selectAll", "Select all")}
 									onClick={toggleSelectAllFiles}
-									className="inno-sidebar-files-select-all flex min-w-0 flex-1 items-center gap-1.5 rounded-md py-1 text-left transition-colors disabled:cursor-not-allowed disabled:opacity-50"
+									className="inno-sidebar-files-select-all flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 rounded-md border-0 bg-transparent py-1 text-left transition-colors enabled:hover:[&>span:last-child]:text-inno-text focus-visible:outline-none focus-visible:shadow-inno-ring disabled:cursor-not-allowed disabled:opacity-50"
 								>
 									<span
 										className="inno-ui-checkbox pointer-events-none"
@@ -917,7 +920,7 @@ export function WorkspaceBrowser({ onPreviewFile, variant = "workspace" }: { onP
 
 			{/* --- Preview / Edit pane --- */}
 			{!isSidebar ? (
-				<section className="inno-workspace-card inno-workspace-pane inno-workspace-preview-pane flex min-w-0 min-h-0 flex-col overflow-hidden rounded-xl">
+				<section className="inno-workspace-card inno-workspace-pane inno-workspace-preview-pane flex min-w-0 min-h-0 flex-col overflow-hidden rounded-[10px] border border-inno-border bg-inno-surface shadow-[0_1px_2px_rgba(31,35,40,0.035)]">
 					<div className="relative flex min-h-0 flex-1 flex-col">
 						<FileContentPane
 							onToggleSidebar={isPreview ? undefined : toggleSidebar}
@@ -969,9 +972,9 @@ export function WorkspaceBrowser({ onPreviewFile, variant = "workspace" }: { onP
 						    of the whole window; it sits outside the hidden editor layer so
 						    it stays visible when the editor tab is backgrounded. */}
 						{wordLeaveConfirm ? (
-							<Dialog scoped label={t("wordEditor.closeTitle")} className="inno-word-confirm-dialog" onClose={() => { if (!wordSaving) setWordLeaveConfirm(null); }}>
+							<Dialog scoped label={t("wordEditor.closeTitle")} className="inno-word-confirm-dialog p-0" onClose={() => { if (!wordSaving) setWordLeaveConfirm(null); }}>
 								<ConfirmCard
-									className="inno-word-confirm-card"
+									className="inno-word-confirm-card w-[min(480px,calc(100%-32px))]"
 									icon={<AlertTriangle size={20} className="shrink-0 text-[var(--inno-warning,var(--inno-accent))]" />}
 									title={t("wordEditor.closeTitle")}
 									description={t("wordEditor.closeMessage")}

@@ -175,15 +175,15 @@ export function WorkspaceSwitcher({
 	];
 
 	const createContent = creating ? (
-		<div className="inno-workspace-create-form">
-			<div className="inno-workspace-menu-heading">{t("workspace.newWorkspace")}</div>
-			<div className="inno-workspace-create-row">
+		<div className="inno-workspace-create-form flex min-h-0 flex-col gap-2 overflow-y-auto px-0.5 pt-[3px] pb-px">
+			<div className="inno-workspace-menu-heading px-1.5 text-inno-caption font-medium text-inno-text">{t("workspace.newWorkspace")}</div>
+			<div className="inno-workspace-create-row flex items-center gap-1.5">
 				<Input
 					size="sm"
 					ref={createInputRef}
 					value={draftName}
 					placeholder={t("workspace.newWorkspacePlaceholder")}
-					className="inno-workspace-search-input"
+					className="inno-workspace-search-input h-8 min-w-0 flex-1 px-[9px] text-xs focus:border-inno-border-strong focus:shadow-none"
 					onChange={(event) => setDraftName(event.target.value)}
 					onKeyDown={(event) => {
 						if (event.key === "Enter") {
@@ -198,7 +198,7 @@ export function WorkspaceSwitcher({
 				/>
 				<button
 					type="button"
-					className="inno-workspace-create-submit"
+					className="inno-workspace-create-submit inline-flex h-8 w-8 flex-none cursor-pointer items-center justify-center rounded-lg border-0 bg-inno-primary p-0 text-inno-primary-fg disabled:cursor-not-allowed disabled:bg-inno-surface-muted disabled:text-inno-text-subtle"
 					disabled={!draftName.trim()}
 					onClick={submitNewWorkspace}
 				>
@@ -207,7 +207,7 @@ export function WorkspaceSwitcher({
 			</div>
 			<button
 				type="button"
-				className="inno-workspace-menu-back"
+				className="inno-workspace-menu-back inline-flex w-fit cursor-pointer items-center gap-[5px] rounded-md border-0 bg-transparent px-1.5 py-0.5 text-inno-micro text-inno-text-subtle hover:bg-inno-surface-muted hover:text-inno-text"
 				onClick={() => {
 					setCreating(false);
 					setDraftName("");
@@ -225,13 +225,13 @@ export function WorkspaceSwitcher({
 				trigger={(
 					<button
 						type="button"
-						className="inno-workspace-switcher-trigger inno-composer-subrow-control"
+						className="inno-workspace-switcher-trigger inno-composer-subrow-control inline-flex max-w-[min(100%,320px)] cursor-pointer items-center gap-1.5 rounded-[15px] border border-inno-border bg-inno-surface px-[13px] py-[5px] text-left text-xs font-medium text-inno-text-muted shadow-[0_1px_2px_color-mix(in_srgb,var(--inno-text)_8%,transparent)] transition-[background-color,border-color,color] duration-[var(--inno-dur-ui)] ease-inno-out enabled:hover:border-inno-border-strong enabled:hover:bg-inno-surface-muted enabled:hover:text-inno-text aria-[expanded=true]:border-inno-border-strong aria-[expanded=true]:bg-inno-surface-muted aria-[expanded=true]:text-inno-text disabled:cursor-wait disabled:opacity-[0.62] [.inno-conversation-header_&]:rounded-lg [.inno-conversation-header_&]:border-transparent [.inno-conversation-header_&]:bg-transparent [.inno-conversation-header_&]:shadow-none [.inno-conversation-header_&]:enabled:hover:border-transparent [.inno-conversation-header_&]:enabled:hover:bg-inno-surface-muted [.inno-conversation-header_&]:enabled:hover:text-inno-text [.inno-conversation-header_&]:aria-[expanded=true]:border-transparent [.inno-conversation-header_&]:aria-[expanded=true]:bg-inno-surface-muted [.inno-conversation-header_&]:aria-[expanded=true]:text-inno-text"
 						aria-label={triggerLabel}
 						disabled={disabled || busy}
 					>
-						<span className="inno-workspace-switcher-folder" aria-hidden="true"><Folder size={15} /></span>
-						<span className="inno-workspace-switcher-label">{triggerLabel}</span>
-						{busy ? <LoaderCircle size={13} className="inno-workspace-switcher-spinner" aria-hidden="true" /> : (
+						<span className="inno-workspace-switcher-folder inline-flex flex-none items-center justify-center text-inno-text-subtle [&>svg]:h-4 [&>svg]:w-4" aria-hidden="true"><Folder size={15} /></span>
+						<span className="inno-workspace-switcher-label min-w-0 overflow-hidden text-ellipsis whitespace-nowrap">{triggerLabel}</span>
+						{busy ? <LoaderCircle size={13} className="inno-workspace-switcher-spinner flex-none animate-[spin_0.8s_linear_infinite] motion-reduce:animate-none" aria-hidden="true" /> : (
 							<motion.span
 								className="inno-workspace-switcher-chevron inline-flex shrink-0"
 								animate={{ rotate: open ? 180 : 0 }}
@@ -254,14 +254,14 @@ export function WorkspaceSwitcher({
 					else choose({ kind: "workspace", workspaceId });
 				}}
 				searchPlaceholder={t("workspace.searchPlaceholder")}
-				searchClassName="inno-workspace-switcher-search"
+				searchClassName="inno-workspace-switcher-search h-9 -mx-[7px] -mt-[7px] mb-0 rounded-none border-0 border-b border-inno-border bg-transparent px-[11px] focus-within:border-transparent focus-within:border-b-inno-border-strong focus-within:shadow-none"
 				clearSearchLabel={t("common.clearSearch", "清除搜索")}
 				emptyMessage={t("workspace.noResults")}
 				ariaLabel={t("workspace.title")}
 				actions={actions}
 				customContent={createContent}
 				initialFocusRef={creating ? createInputRef : undefined}
-				contentClassName="inno-workspace-switcher-menu"
+				contentClassName="inno-workspace-switcher-menu w-[min(288px,calc(100vw-16px))] min-w-[min(260px,calc(100vw-16px))]"
 				maxListHeight={180}
 				side="top"
 				sideOffset={8}

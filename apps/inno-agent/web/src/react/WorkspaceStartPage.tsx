@@ -645,7 +645,7 @@ export function WorkspaceStartPage({ onToggleTree, treeOpen }: { onToggleTree?: 
 								<DropdownMenuTrigger asChild>
 									<button
 										type="button"
-										className="inno-workspace-start-title -ml-2 inline-flex min-w-0 max-w-full items-center gap-1.5 rounded-lg px-2 py-1 font-semibold tracking-tight text-[var(--inno-text)] transition-colors hover:bg-[var(--inno-surface-muted)]"
+										className="inno-workspace-start-title -ml-2 inline-flex min-w-0 max-w-full items-center gap-1.5 rounded-lg px-2 py-1 text-[length:var(--inno-font-size-body-lg)] font-semibold leading-[1.3] tracking-tight text-[var(--inno-text)] transition-colors hover:bg-[var(--inno-surface-muted)]"
 									>
 										<span className="truncate">{workspaceName(state.workspaceId)}</span>
 										<ChevronDown size={18} className="shrink-0 text-[var(--inno-text-subtle)]" aria-hidden="true" />

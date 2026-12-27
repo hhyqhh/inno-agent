@@ -81,7 +81,7 @@ const MarkdownStreamSnapshot = memo(function MarkdownStreamSnapshot({ content, s
 	return (
 		<div className="px-4 py-3 text-[length:var(--inno-font-size-caption)] leading-relaxed text-[var(--inno-text)] [overflow-wrap:anywhere]">
 			<MarkdownArtifact content={content} streaming={showCursor} />
-			{showCursor ? <span className="inno-stream-cursor" aria-hidden="true" /> : null}
+			{showCursor ? <span className="inno-stream-cursor ml-0.5 inline-block h-[1.1em] w-[7px] align-[-0.18em] bg-inno-accent [animation:inno-stream-caret_1s_steps(1,end)_infinite] motion-reduce:animate-none" aria-hidden="true" /> : null}
 		</div>
 	);
 });
@@ -395,7 +395,7 @@ export function StreamingPreviewPane({ preview, onToggleSidebar, sidebarOpen }: 
 
 	return (
 		<div className="flex h-full flex-col">
-			<div className="inno-workspace-content-toolbar flex h-10 items-center justify-between border-b border-[var(--inno-border)] bg-[var(--inno-surface)] px-3">
+			<div className="inno-workspace-content-toolbar flex h-10 shrink-0 items-center justify-between border-b border-[var(--inno-border)] bg-[var(--inno-surface)] px-3 [&_.inno-ui-icon-button]:leading-[0]">
 				<div className="flex min-w-0 flex-1 items-center gap-2">
 					{onToggleSidebar ? <IconButton
 						size="xs"
@@ -406,7 +406,7 @@ export function StreamingPreviewPane({ preview, onToggleSidebar, sidebarOpen }: 
 					>
 						{sidebarOpen ? <PanelLeftClose size={16} /> : <PanelLeftOpen size={16} />}
 					</IconButton> : null}
-					<span className={`inno-stream-status-dot ${isStreaming ? "is-streaming" : ""}`} />
+					<span className={`inno-stream-status-dot inline-block h-[7px] w-[7px] rounded-full bg-inno-success shadow-[0_0_0_3px_var(--inno-success-bg)] ${isStreaming ? "is-streaming [animation:inno-stream-pulse_1.2s_ease-in-out_infinite] motion-reduce:animate-none" : ""}`} />
 					<div className="min-w-0">
 						<div className="truncate text-sm font-medium">{preview.title}</div>
 						<div className="truncate text-[length:var(--inno-font-size-micro)] text-[var(--inno-text-muted)]">
@@ -453,7 +453,7 @@ export function StreamingPreviewPane({ preview, onToggleSidebar, sidebarOpen }: 
 					) : (
 						<pre className="min-h-full whitespace-pre-wrap break-words px-4 py-3 font-mono text-xs leading-relaxed text-[var(--inno-text)] [overflow-wrap:anywhere]">
 							{visibleContent}
-							{isStreaming ? <span className="inno-stream-cursor" aria-hidden="true" /> : null}
+							{isStreaming ? <span className="inno-stream-cursor ml-0.5 inline-block h-[1.1em] w-[7px] align-[-0.18em] bg-inno-accent [animation:inno-stream-caret_1s_steps(1,end)_infinite] motion-reduce:animate-none" aria-hidden="true" /> : null}
 						</pre>
 					)
 				) : (

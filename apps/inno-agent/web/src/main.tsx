@@ -46,7 +46,7 @@ class AppErrorBoundary extends Component<{ children: ReactNode }, AppErrorBounda
 					</pre>
 					<button
 						type="button"
-						className="inno-primary-button mt-4 rounded-md px-3 py-1.5 text-sm text-white"
+						className="inno-primary-button mt-4 rounded-md bg-inno-primary px-3 py-1.5 text-sm font-medium text-inno-primary-fg shadow-inno-soft transition-colors hover:bg-inno-primary-hover"
 						onClick={() => window.location.reload()}
 					>
 						刷新页面

@@ -26,13 +26,7 @@
 	box-shadow: 0 0 0 3px color-mix(in srgb, var(--inno-success) 12%, transparent);
 }
 
-/* Workspace tree drag/highlight hooks (stay unlayered until workspace.css migrates). */
-.inno-smart-ws-drag-row {
-	cursor: pointer;
-}
-.inno-smart-ws-drag-row:active {
-	cursor: grabbing;
-}
+/* Imperative workspace-tree highlight hook toggled via classList during smart-input drags. */
 .inno-smart-ws-hl {
 	background: color-mix(in srgb, var(--inno-accent) 12%, transparent) !important;
 	outline: 1px solid color-mix(in srgb, var(--inno-accent) 35%, transparent);

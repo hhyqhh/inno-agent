@@ -534,7 +534,7 @@ function WordPdfPreview({
 								variant="primary"
 								size="xs"
 								shape="pill"
-								className="inno-filebar-edit-pill"
+								className="inno-filebar-edit-pill border-transparent bg-inno-text px-3 text-inno-surface enabled:hover:bg-inno-text enabled:hover:text-inno-surface enabled:hover:opacity-[0.88]"
 								onClick={jumpToOfficeEngineInstall}
 							>
 								{t("preview.wordInstallEngine", "前往安装 LibreOffice")}

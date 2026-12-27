@@ -404,11 +404,12 @@ describe("Tailwind v4 cascade-layer guard for migrated UI primitives", () => {
 			const body = css.match(selector)?.[1] ?? "";
 			expect(body).not.toMatch(/\bcursor:\s*pointer\b/);
 		}
-		// Hover feedback on legacy-styled inputs and settings card controls; sidebar-more
-		// and smart-input controls migrated to Tailwind so unlayered CSS must not shadow them.
+		// Hover feedback on legacy-styled controls; sidebar-more, smart-input, and
+		// workspace controls migrated to Tailwind so unlayered CSS must not shadow them.
 		const workspaceGroupListTsx = await readFile(new URL("./react/sidebar/WorkspaceGroupList.tsx", import.meta.url), "utf8");
 		const smartInputSettingsTsx = await readFile(new URL("./react/settings/SmartInputSettings.tsx", import.meta.url), "utf8");
-		expect(css).toContain(".inno-workspace-search-input:hover:not(:disabled)");
+		const buttonTsx = await readFile(new URL("./react/ui/Button.tsx", import.meta.url), "utf8");
+		expect(css).not.toMatch(/\.inno-workspace-search-input\s*\{/);
 		expect(css).not.toMatch(/\.inno-smart-panel-pick\s*\{/);
 		expect(css).not.toMatch(/\.inno-smart-set-(?:keyword|ext)-input\s*\{/);
 		expect(smartInputSettingsTsx).toContain("inno-smart-set-keyword-input");
@@ -417,8 +418,9 @@ describe("Tailwind v4 cascade-layer guard for migrated UI primitives", () => {
 		expect(workspaceGroupListTsx).toMatch(/inno-sidebar-more[^"]*text-inno-text-subtle[^"]*enabled:hover:text-inno-text/);
 		expect(css).toContain(".inno-settings-dialog .inno-settings-card .inno-ui-input:not(.inno-ui-input--bare):hover:not(:disabled)");
 		// Resting `box-shadow: none` must not swallow keyboard `:focus-visible` rings.
-		expect(css).toContain(".inno-danger-button.inno-ui-icon-button:not(:focus-visible)");
-		expect(css).toContain(".inno-composer .inno-composer-action:not(:focus-visible)");
+		expect(css).not.toMatch(/\.inno-danger-button\.inno-ui-icon-button\s*\{/);
+		expect(css).not.toMatch(/\.inno-composer\s+\.inno-composer-action\s*\{/);
+		expect(buttonTsx).toContain('variant === "danger" && "bg-transparent shadow-none enabled:hover:bg-inno-danger-bg enabled:hover:text-inno-danger"');
 		expect(css).toContain(".inno-question-card-header .inno-question-collapse-icon:not(:focus-visible)");
 		expect(css).toContain(
 			':root:not([data-inno-input-modality="pointer"]) .inno-settings-dialog .inno-settings-card :is(.inno-ui-select-trigger, .inno-secondary-button):focus-visible',

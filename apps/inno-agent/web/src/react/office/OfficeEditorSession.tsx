@@ -155,14 +155,14 @@ export const OfficeEditorSession = memo(forwardRef<OfficeSessionHandle, {
                         <Button variant="ghost" size="xs" shape="pill" aria-label={t("wordEditor.back")} title={t("wordEditor.back")} disabled={saving} onClick={() => requestLeave("preview")}>
                             <ArrowLeft size={14} /><span className="inno-filebar-action-label">{t("wordEditor.back")}</span>
                         </Button>
-                        <span className="inno-filebar-divider" aria-hidden="true" />
-                        <span role="status" className={`inno-word-save-state${dirty && !saving ? " is-dirty" : ""}`}>
+                        <span className="inno-filebar-divider h-3.5 w-px shrink-0 bg-inno-border-strong" aria-hidden="true" />
+                        <span role="status" className={`inno-word-save-state inline-flex shrink-0 items-center gap-1.5 text-xs font-medium ${dirty && !saving ? "is-dirty text-inno-warning" : "text-inno-text-subtle"}`}>
                             {saving ? (
                                 <><Spinner size={13} />{t("wordEditor.saving")}</>
                             ) : dirty ? (
-                                <><span className="inno-word-save-dot" aria-hidden="true" />{t("wordEditor.unsaved")}</>
+                                <><span className="inno-word-save-dot h-1.5 w-1.5 shrink-0 rounded-full bg-inno-warning" aria-hidden="true" />{t("wordEditor.unsaved")}</>
                             ) : downloadPath ? (
-                                <><span className="inno-word-save-dot" aria-hidden="true" />{t(copyPath ? "officeEditor.copySaved" : "wordEditor.saved")}</>
+                                <><span className="inno-word-save-dot h-1.5 w-1.5 shrink-0 rounded-full bg-inno-success" aria-hidden="true" />{t(copyPath ? "officeEditor.copySaved" : "wordEditor.saved")}</>
                             ) : null}
                         </span>
                     </>
@@ -172,7 +172,7 @@ export const OfficeEditorSession = memo(forwardRef<OfficeSessionHandle, {
                     variant={dirty ? "primary" : "secondary"}
                     size="xs"
                     shape="pill"
-                    className={`inno-filebar-save-pill${justSaved && !dirty ? " is-saved" : ""}`}
+                    className={`inno-filebar-save-pill${justSaved && !dirty ? " is-saved border-transparent bg-[color-mix(in_srgb,var(--inno-success)_13%,transparent)] text-inno-success" : ""}`}
                     aria-label={t("wordEditor.save")}
                     disabled={!ready || saving || (file.format === "pptx" && !dirty)}
                     onClick={() => void save()}
@@ -209,9 +209,9 @@ export const OfficeEditorSession = memo(forwardRef<OfficeSessionHandle, {
             </Suspense>
         </div>
         {leave ? (
-            <Dialog scoped label={t("wordEditor.closeTitle")} className="inno-word-confirm-dialog" onClose={() => { if (!saving) setLeave(null); }}>
+            <Dialog scoped label={t("wordEditor.closeTitle")} className="inno-word-confirm-dialog p-0" onClose={() => { if (!saving) setLeave(null); }}>
                 <ConfirmCard
-                    className="inno-word-confirm-card"
+                    className="inno-word-confirm-card w-[min(480px,calc(100%-32px))]"
                     icon={<AlertTriangle size={20} className="shrink-0 text-[var(--inno-warning,var(--inno-accent))]" />}
                     title={t("wordEditor.closeTitle")}
                     description={t("wordEditor.closeMessage")}

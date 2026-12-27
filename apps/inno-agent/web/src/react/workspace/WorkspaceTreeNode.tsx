@@ -135,11 +135,13 @@ export function WorkspaceTreeNode({ node, style, dragHandle }: NodeRendererProps
 			style={style}
 			data-ws-path={node.data.path}
 			data-selected={selected}
-			className={isSidebar ? `inno-sidebar-file-row group text-sm${isFileDragSource ? " inno-smart-ws-drag-row" : ""}` : `group flex items-center gap-1.5 rounded-md px-2 py-1 text-xs cursor-pointer select-none ${
-				selected
-					? "bg-[var(--inno-accent-soft)] text-[var(--inno-accent)]"
-					: "text-[var(--inno-text-muted)] hover:bg-[var(--inno-surface-muted)] hover:text-[var(--inno-text)]"
-			} ${isFileDragSource ? "inno-smart-ws-drag-row" : ""}`}
+			className={isSidebar
+				? `inno-sidebar-file-row group flex h-full cursor-pointer select-none items-center gap-1.5 rounded-md px-2 text-sm text-inno-text-muted transition-[background-color,color] duration-[var(--inno-dur-ui)] ease-inno-out motion-reduce:transition-none hover:bg-inno-surface-muted hover:text-inno-text data-[selected=true]:bg-inno-sidebar-active data-[selected=true]:text-inno-text${isFileDragSource ? " inno-smart-ws-drag-row active:cursor-grabbing" : ""}`
+				: `group flex items-center gap-1.5 rounded-md px-2 py-1 text-xs cursor-pointer select-none ${
+					selected
+						? "bg-[var(--inno-accent-soft)] text-[var(--inno-accent)]"
+						: "text-[var(--inno-text-muted)] hover:bg-[var(--inno-surface-muted)] hover:text-[var(--inno-text)]"
+				} ${isFileDragSource ? "inno-smart-ws-drag-row active:cursor-grabbing" : ""}`}
 			onDragStart={(event) => {
 				if (!isFileDragSource) return;
 				event.stopPropagation();
@@ -229,9 +231,9 @@ export function WorkspaceTreeNode({ node, style, dragHandle }: NodeRendererProps
 				// Share one fixed 15px leading slot between folder chevrons and
 				// file checkboxes so toggling multi-select never shifts file icons
 				// or filenames horizontally relative to sibling folders.
-				<span className="inno-sidebar-file-leading" aria-hidden={isDir || !multiSelect.enabled ? "true" : undefined}>
+				<span className="inno-sidebar-file-leading inline-flex h-[15px] w-[15px] flex-[0_0_15px] items-center justify-center" aria-hidden={isDir || !multiSelect.enabled ? "true" : undefined}>
 					{isDir ? (
-						<ChevronRight size={12} className={`inno-sidebar-file-chevron${node.isOpen ? " is-open" : ""}`} aria-hidden="true" />
+						<ChevronRight size={12} className={`inno-sidebar-file-chevron flex-none text-inno-text-subtle transition-transform duration-[var(--inno-dur-ui)] ease-inno-out motion-reduce:transition-none${node.isOpen ? " is-open rotate-90" : ""}`} aria-hidden="true" />
 					) : multiSelect.enabled ? (
 						<span
 							className="inno-ui-checkbox pointer-events-none"
@@ -249,7 +251,7 @@ export function WorkspaceTreeNode({ node, style, dragHandle }: NodeRendererProps
 					aria-label={node.data.name}
 				/>
 			) : null}
-			<span className="inno-workspace-file-icon flex h-4 w-4 shrink-0 items-center justify-center text-[var(--inno-text-subtle)]">
+			<span className={`inno-workspace-file-icon flex h-4 w-4 shrink-0 items-center justify-center text-[var(--inno-text-subtle)]${isSidebar ? " [&>svg]:h-4 [&>svg]:w-4" : ""}`}>
 				{nodeIcon(node.data.name, isDir, node.isOpen)}
 			</span>
 			{node.isEditing ? (
@@ -272,7 +274,7 @@ export function WorkspaceTreeNode({ node, style, dragHandle }: NodeRendererProps
 			) : (
 				<>
 					<FileName name={node.data.name} className="min-w-0 flex-1" />
-					{node.isLeaf && <span className={isSidebar ? "inno-sidebar-file-size text-xs" : "text-[length:var(--inno-font-size-micro)] text-[var(--inno-text-subtle)]"}>{formatSize(node.data.size)}</span>}
+					{node.isLeaf && <span className={isSidebar ? "inno-sidebar-file-size flex-none text-xs tabular-nums text-inno-text-subtle" : "text-[length:var(--inno-font-size-micro)] text-[var(--inno-text-subtle)]"}>{formatSize(node.data.size)}</span>}
 				</>
 			)}
 		</div>

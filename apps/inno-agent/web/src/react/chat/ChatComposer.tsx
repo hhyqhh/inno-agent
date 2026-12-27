@@ -253,7 +253,7 @@ export function ChatComposer({
 		return (
 			<div
 				key={block.id}
-				className="inno-paste-card"
+				className="inno-paste-card flex min-h-[30px] w-[min(100%,240px)] cursor-pointer items-center gap-[5px] rounded-xl border-0 bg-inno-surface-muted px-1.5 py-1 shadow-none transition-[background,box-shadow] duration-[var(--inno-dur-fast)] ease-inno-out hover:bg-inno-surface-raised hover:shadow-[0_3px_10px_rgba(31,35,40,0.1)] focus-visible:bg-inno-surface-raised focus-visible:shadow-[0_3px_10px_rgba(31,35,40,0.1)] focus-visible:outline-none"
 				role="button"
 				tabIndex={0}
 				aria-label={`${preview}${hasMoreText ? "…" : ""} · ${t("common.pasteCardCharCount", "{{count}} 字", { count: block.text.length })}`}
@@ -264,20 +264,20 @@ export function ChatComposer({
 						activate();
 					}
 				}}
-				>
-					<span className="inno-paste-card-icon" aria-hidden="true">
-						<ScrollText size={14} />
+			>
+				<span className="inno-paste-card-icon inline-flex h-5 w-5 flex-none items-center justify-center rounded-[5px] bg-transparent text-inno-accent" aria-hidden="true">
+					<ScrollText size={14} />
 				</span>
 				<Tooltip label={compactText}>
-					<div className="inno-paste-card-copy">
-						<span className="inno-paste-card-preview">{preview}{hasMoreText ? "…" : ""}</span>
-						<span className="inno-paste-card-count">· {t("common.pasteCardCharCount", "{{count}} 字", { count: block.text.length })}</span>
+					<div className="inno-paste-card-copy flex min-w-0 flex-1 items-baseline gap-1 text-inno-micro leading-[1.2]">
+						<span className="inno-paste-card-preview min-w-0 overflow-hidden text-ellipsis whitespace-nowrap text-inno-text">{preview}{hasMoreText ? "…" : ""}</span>
+						<span className="inno-paste-card-count flex-none text-inno-text-subtle">· {t("common.pasteCardCharCount", "{{count}} 字", { count: block.text.length })}</span>
 					</div>
 				</Tooltip>
 				<Tooltip label={t("common.pasteCardRemove")}>
 					<button
 						type="button"
-						className="inno-paste-card-remove"
+						className="inno-paste-card-remove inline-flex h-[18px] w-[18px] flex-none cursor-pointer items-center justify-center rounded-full border-0 bg-transparent p-0 text-inno-text-muted hover:bg-inno-surface-muted hover:text-inno-text"
 						aria-label={t("common.pasteCardRemove")}
 						onClick={(event) => {
 							event.stopPropagation();
@@ -427,7 +427,7 @@ export function ChatComposer({
 										variant="primary"
 										size="sm"
 										shape="pill"
-										className="inno-composer-send"
+										className="inno-composer-send border-0 bg-[var(--inno-send-bg)] text-[var(--inno-send-fg)] shadow-none enabled:hover:bg-[var(--inno-send-bg-hover)] enabled:hover:text-[var(--inno-send-fg)] enabled:hover:shadow-[0_1px_2px_rgba(15,23,42,0.1)] active:enabled:scale-[0.97] disabled:cursor-not-allowed disabled:bg-inno-surface-muted disabled:text-inno-text-muted disabled:shadow-none"
 										title={interactionBehavior === "steer"
 											? t("chat.followUp.steerNowNoShortcut", "立即插话转向")
 											: t("chat.followUp.enqueue", "加入追问队列")}
@@ -443,7 +443,7 @@ export function ChatComposer({
 									variant="danger"
 									size="md"
 									shape="pill"
-									className="inno-composer-stop text-white"
+									className="inno-composer-stop border-0 bg-inno-danger text-white shadow-inno-soft enabled:hover:bg-inno-danger enabled:hover:text-white enabled:hover:shadow-inno-soft active:enabled:scale-[0.97]"
 									title={t("chat.stopGeneration")}
 									aria-label={t("chat.stopGeneration")}
 									onClick={onStop}
@@ -456,7 +456,7 @@ export function ChatComposer({
 								variant="primary"
 								size="sm"
 								shape="pill"
-								className={`inno-composer-send ${sendDisabled ? "is-disabled" : ""}`}
+								className={`inno-composer-send border-0 bg-[var(--inno-send-bg)] text-[var(--inno-send-fg)] shadow-none enabled:hover:bg-[var(--inno-send-bg-hover)] enabled:hover:text-[var(--inno-send-fg)] enabled:hover:shadow-[0_1px_2px_rgba(15,23,42,0.1)] active:enabled:scale-[0.97] disabled:cursor-not-allowed disabled:bg-inno-surface-muted disabled:text-inno-text-muted disabled:shadow-none ${sendDisabled ? "is-disabled" : ""}`}
 								title={t("chat.send")}
 								aria-label={t("chat.send")}
 								disabled={sendDisabled}

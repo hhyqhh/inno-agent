@@ -213,7 +213,7 @@ export const WordEditor = memo(forwardRef<WordEditorHandle, WordEditorProps>(fun
 	};
 	const savedTime = savedAt ? savedAt.toLocaleTimeString(i18n.language, { hour: "2-digit", minute: "2-digit" }) : "";
 
-	return <section className="inno-word-editor" data-color-mode={theme}>
+	return <section className="inno-word-editor relative flex h-full min-h-0 flex-col overflow-hidden bg-inno-workspace font-[inherit] text-inno-text" data-color-mode={theme}>
 			<WorkspaceFileBar
 				name={file.name}
 				path={file.path}
@@ -222,14 +222,14 @@ export const WordEditor = memo(forwardRef<WordEditorHandle, WordEditorProps>(fun
 						<Button variant="ghost" size="xs" shape="pill" aria-label={t("wordEditor.back")} title={t("wordEditor.back")} disabled={saving} onClick={requestClose}>
 							<ArrowLeft size={14} /><span className="inno-filebar-action-label">{t("wordEditor.back")}</span>
 						</Button>
-						<span className="inno-filebar-divider" aria-hidden="true" />
-						<span role="status" className={`inno-word-save-state${dirty && !saving ? " is-dirty" : ""}`}>
+						<span className="inno-filebar-divider h-3.5 w-px shrink-0 bg-inno-border-strong" aria-hidden="true" />
+						<span role="status" className={`inno-word-save-state inline-flex shrink-0 items-center gap-1.5 text-xs font-medium ${dirty && !saving ? "is-dirty text-inno-warning" : "text-inno-text-subtle"}`}>
 							{saving ? (
 								<><Spinner size={13} />{t("wordEditor.saving")}</>
 							) : dirty ? (
-								<><span className="inno-word-save-dot" aria-hidden="true" />{t("wordEditor.unsaved")}</>
+								<><span className="inno-word-save-dot h-1.5 w-1.5 shrink-0 rounded-full bg-inno-warning" aria-hidden="true" />{t("wordEditor.unsaved")}</>
 							) : ready ? (
-								<><span className="inno-word-save-dot" aria-hidden="true" />{savedTime ? t("wordEditor.lastSaved", { time: savedTime }) : t("wordEditor.saved")}</>
+								<><span className="inno-word-save-dot h-1.5 w-1.5 shrink-0 rounded-full bg-inno-success" aria-hidden="true" />{savedTime ? t("wordEditor.lastSaved", { time: savedTime }) : t("wordEditor.saved")}</>
 							) : null}
 						</span>
 					</>
@@ -239,7 +239,7 @@ export const WordEditor = memo(forwardRef<WordEditorHandle, WordEditorProps>(fun
 					variant={dirty ? "primary" : "secondary"}
 					size="xs"
 					shape="pill"
-					className={`inno-filebar-save-pill${justSaved && !dirty ? " is-saved" : ""}`}
+					className={`inno-filebar-save-pill${justSaved && !dirty ? " is-saved border-transparent bg-[color-mix(in_srgb,var(--inno-success)_13%,transparent)] text-inno-success" : ""}`}
 					aria-label={t("wordEditor.save")}
 					title={t("wordEditor.saveShortcut")}
 					disabled={!ready || saving}
@@ -264,9 +264,9 @@ export const WordEditor = memo(forwardRef<WordEditorHandle, WordEditorProps>(fun
 					</DropdownMenuContent>
 				</DropdownMenu>
 			</WorkspaceFileBar>
-			{error ? <div role="alert" className="inno-word-notice"><span>{error}</span>{!documentBytes ? <Button size="xs" shape="pill" onClick={() => setAttempt((value) => value + 1)}>{t("wordEditor.retry")}</Button> : null}</div> : null}
-			{fontWarning ? <div role="status" className="inno-word-notice" data-font-error-code={fontFailureCode} data-font-error-detail={fontFailureDetail}>{t("wordEditor.fontWarning")}</div> : null}
-			<div className="inno-word-stage" aria-busy={loading}>
+			{error ? <div role="alert" className="inno-word-notice flex shrink-0 items-center justify-between gap-3 border-b border-inno-border bg-inno-surface-muted px-5 py-2 text-sm text-inno-text-muted"><span>{error}</span>{!documentBytes ? <Button size="xs" shape="pill" onClick={() => setAttempt((value) => value + 1)}>{t("wordEditor.retry")}</Button> : null}</div> : null}
+			{fontWarning ? <div role="status" className="inno-word-notice flex shrink-0 items-center justify-between gap-3 border-b border-inno-border bg-inno-surface-muted px-5 py-2 text-sm text-inno-text-muted" data-font-error-code={fontFailureCode} data-font-error-detail={fontFailureDetail}>{t("wordEditor.fontWarning")}</div> : null}
+			<div className="inno-word-stage relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden" aria-busy={loading}>
 			{/* Loading must overlay the engine: a flex sibling consumed half the
 			    pane while onReady was pending and pushed its toolbar downward. */}
 			{documentBytes ? <DocxEditor
@@ -284,12 +284,12 @@ export const WordEditor = memo(forwardRef<WordEditorHandle, WordEditorProps>(fun
 				onChange={markDirty}
 				onFontError={onFontError}
 			/> : null}
-			{loading && !error ? <div role="status" className="inno-word-loading"><Spinner size={18} />{t("wordEditor.loading")}</div> : null}
+			{loading && !error ? <div role="status" className="inno-word-loading absolute inset-0 z-[51] flex items-center justify-center gap-2 bg-inno-workspace text-sm text-inno-text-muted"><Spinner size={18} />{t("wordEditor.loading")}</div> : null}
 			</div>
 			{confirmClose ? (
-				<Dialog scoped label={t("wordEditor.closeTitle")} className="inno-word-confirm-dialog" onClose={() => setConfirmClose(false)}>
+				<Dialog scoped label={t("wordEditor.closeTitle")} className="inno-word-confirm-dialog p-0" onClose={() => setConfirmClose(false)}>
 					<ConfirmCard
-						className="inno-word-confirm-card"
+						className="inno-word-confirm-card w-[min(480px,calc(100%-32px))]"
 						icon={<AlertTriangle size={20} className="shrink-0 text-[var(--inno-warning,var(--inno-accent))]" />}
 						title={t("wordEditor.closeTitle")}
 						description={t("wordEditor.closeMessage")}

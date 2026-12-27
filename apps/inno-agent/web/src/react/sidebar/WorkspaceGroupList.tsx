@@ -269,7 +269,7 @@ export function WorkspaceGroupList(props: WorkspaceGroupListProps) {
 					<SidebarIcon name="sort" />
 				</IconButton>
 			</DropdownMenuTrigger>
-			<DropdownMenuContent align="end" side="bottom" sideOffset={4} aria-label={t("sidebar.sortWorkspaces")} className="inno-workspace-sort-menu">
+			<DropdownMenuContent align="end" side="bottom" sideOffset={4} aria-label={t("sidebar.sortWorkspaces")} className="inno-workspace-sort-menu min-w-[180px]">
 				<DropdownMenuRadioGroup
 					value={workspaceSort}
 					onValueChange={(value) => {
@@ -283,13 +283,13 @@ export function WorkspaceGroupList(props: WorkspaceGroupListProps) {
 						["nameAsc", t("sidebar.sortNameAsc")],
 						["nameDesc", t("sidebar.sortNameDesc")],
 					] as const).map(([sort, label]) => (
-						<DropdownMenuOptionItem key={sort} value={sort} label={label} className="inno-workspace-sort-option" />
+						<DropdownMenuOptionItem key={sort} value={sort} label={label} className="inno-workspace-sort-option min-h-8" />
 					))}
 					<DropdownMenuSeparator />
 					<DropdownMenuOptionItem
 						value="custom"
 						label={t("sidebar.sortCustom")}
-						className="inno-workspace-sort-option"
+						className="inno-workspace-sort-option min-h-8"
 						disabled={workspaceFiltering}
 						title={workspaceFiltering ? t("sidebar.sortCustomClearFilter") : undefined}
 					/>
@@ -450,7 +450,7 @@ export function WorkspaceGroupList(props: WorkspaceGroupListProps) {
 						</Fragment>
 					))}
 				{allWorkspaceGroups.length === 0 && recentSessions.length === 0 ? (
-					<div className="inno-sidebar-text px-2 py-8 text-center text-[var(--inno-text-subtle)]">
+					<div className="inno-sidebar-text px-2 py-8 text-center text-inno-micro leading-[1.35] text-[var(--inno-text-subtle)]">
 						{workspaceFiltering ? t("sidebar.noMatch") : t("sidebar.noSessions")}
 					</div>
 				) : null}
@@ -458,7 +458,7 @@ export function WorkspaceGroupList(props: WorkspaceGroupListProps) {
 			{hasOpenedFlatSessions ? (
 				<div data-sidebar-list-view="sessions" hidden={sidebarListMode !== "sessions"}>
 					{flatSessions.length === 0 && !groups.some((group) => group.section === "archived") ? (
-						<div className="inno-sidebar-text px-2 py-8 text-center text-[var(--inno-text-subtle)]">
+						<div className="inno-sidebar-text px-2 py-8 text-center text-inno-micro leading-[1.35] text-[var(--inno-text-subtle)]">
 							{workspaceFiltering ? t("sidebar.noMatch") : t("sidebar.noSessions")}
 						</div>
 					) : (

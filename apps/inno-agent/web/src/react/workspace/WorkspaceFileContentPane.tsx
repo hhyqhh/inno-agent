@@ -222,11 +222,11 @@ export const FileContentPane = memo(function FileContentPane({
 						if (state.activePreviewPath) useWorkspaceStore.getState().activatePreview(state.activePreviewPath);
 					}}
 				/> : null}
-				{state.file?.format === "docx" && officeEditorPlugins.wordEnabled ? <Button variant="primary" size="xs" shape="pill" className="inno-filebar-edit-pill" aria-label={t("common.edit", "Edit")} title={t("common.edit", "Edit")} disabled={state.isLoadingFile} onClick={() => onEditWord(state.file!, state.fileWorkspaceId)}>
+				{state.file?.format === "docx" && officeEditorPlugins.wordEnabled ? <Button variant="primary" size="xs" shape="pill" className="inno-filebar-edit-pill border-transparent bg-inno-text px-3 text-inno-surface enabled:hover:bg-inno-text enabled:hover:text-inno-surface enabled:hover:opacity-[0.88]" aria-label={t("common.edit", "Edit")} title={t("common.edit", "Edit")} disabled={state.isLoadingFile} onClick={() => onEditWord(state.file!, state.fileWorkspaceId)}>
 					<Pencil size={12} /><span className="inno-filebar-action-label">{t("common.edit", "Edit")}</span>
 				</Button> : null}
 				{(state.file?.format === "pptx" && officeEditorPlugins.pptxEnabled) || (state.file?.format === "xlsx" && officeEditorPlugins.xlsxEnabled) ? (
-					<Button variant="primary" size="xs" shape="pill" className="inno-filebar-edit-pill" aria-label={t("common.edit", "Edit")} title={t("common.edit", "Edit")} disabled={state.isLoadingFile} onClick={() => onEditOffice(state.file!, state.fileWorkspaceId)}>
+					<Button variant="primary" size="xs" shape="pill" className="inno-filebar-edit-pill border-transparent bg-inno-text px-3 text-inno-surface enabled:hover:bg-inno-text enabled:hover:text-inno-surface enabled:hover:opacity-[0.88]" aria-label={t("common.edit", "Edit")} title={t("common.edit", "Edit")} disabled={state.isLoadingFile} onClick={() => onEditOffice(state.file!, state.fileWorkspaceId)}>
 						<Pencil size={12} /><span className="inno-filebar-action-label">{t("common.edit", "Edit")}</span>
 					</Button>
 				) : null}
@@ -235,7 +235,7 @@ export const FileContentPane = memo(function FileContentPane({
 						variant="primary"
 						size="xs"
 						shape="pill"
-						className="inno-filebar-edit-pill"
+						className="inno-filebar-edit-pill border-transparent bg-inno-text px-3 text-inno-surface enabled:hover:bg-inno-text enabled:hover:text-inno-surface enabled:hover:opacity-[0.88]"
 						onClick={() => useWorkspaceStore.getState().startEditing()}
 					>
 						<Pencil size={12} />

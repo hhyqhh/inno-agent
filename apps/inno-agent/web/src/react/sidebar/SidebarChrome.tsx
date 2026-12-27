@@ -346,12 +346,12 @@ export function SidebarUserMenu({ compact = false }: { compact?: boolean }) {
 					</> : null}
 				</Button>
 			</DropdownMenuTrigger>
-			<DropdownMenuContent side={compact ? "right" : "top"} align={compact ? "end" : "start"} sideOffset={6} aria-label={t("nav.settings")} className="inno-sidebar-user-menu">
-				<div className="inno-sidebar-user-menu-header">
-					<span className="inno-sidebar-user-menu-avatar" aria-hidden="true">IA</span>
-					<div className="inno-sidebar-user-menu-meta">
-						<span className="inno-sidebar-user-menu-name">Inno Agent</span>
-						<span className="inno-sidebar-user-menu-version">v{packageJson.version}</span>
+			<DropdownMenuContent side={compact ? "right" : "top"} align={compact ? "end" : "start"} sideOffset={6} aria-label={t("nav.settings")} className="inno-sidebar-user-menu z-[100] w-[min(244px,calc(100vw-16px))] p-1.5 max-[580px]:w-[min(196px,calc(100vw-16px))]">
+				<div className="inno-sidebar-user-menu-header flex items-center gap-2.5 px-2 pt-1.5 pb-2">
+					<span className="inno-sidebar-user-menu-avatar flex h-[34px] w-[34px] flex-none select-none items-center justify-center rounded-full border border-inno-border bg-inno-surface-muted text-inno-micro font-medium text-inno-text" aria-hidden="true">IA</span>
+					<div className="inno-sidebar-user-menu-meta flex min-w-0 flex-1 flex-col gap-px">
+						<span className="inno-sidebar-user-menu-name overflow-hidden text-ellipsis whitespace-nowrap text-inno-caption font-medium leading-[1.35] text-inno-text">Inno Agent</span>
+						<span className="inno-sidebar-user-menu-version text-inno-micro leading-[1.3] text-inno-text-subtle">v{packageJson.version}</span>
 					</div>
 				</div>
 				<DropdownMenuSeparator />
@@ -361,13 +361,14 @@ export function SidebarUserMenu({ compact = false }: { compact?: boolean }) {
 							<DropdownMenuSubItem
 								icon={<Palette size={15} />}
 								label={t("nav.preferences")}
-								className="inno-sidebar-user-menu-option"
+								className="inno-sidebar-user-menu-option min-h-9 px-2.5 py-1.5 text-inno-caption font-normal [&_.inno-ui-menu-item-icon]:text-inno-text"
 								onPointerEnter={onPointerEnter}
 								onPointerLeave={onPointerLeave}
 								onKeyDown={onKeyDown}
 							/>
 							<DropdownMenuSubContent
-								className="inno-sidebar-user-submenu"
+								className="inno-sidebar-user-submenu w-[min(228px,var(--radix-dropdown-menu-content-available-width,calc(100vw-16px)))] max-w-[var(--radix-dropdown-menu-content-available-width,calc(100vw-16px))] p-1.5 max-[580px]:w-[min(204px,var(--radix-dropdown-menu-content-available-width,calc(100vw-16px)))]"
+								style={{ zIndex: 101 }}
 								sideOffset={isNarrowViewport ? 4 : 8}
 								alignOffset={-4}
 							>
@@ -379,13 +380,14 @@ export function SidebarUserMenu({ compact = false }: { compact?: boolean }) {
 													icon={section.icon}
 													label={section.label}
 													value={section.value}
-													className="inno-sidebar-user-menu-option"
+													className="inno-sidebar-user-menu-option min-h-9 px-2.5 py-1.5 text-inno-caption font-normal [&_.inno-ui-menu-item-icon]:text-inno-text"
 													onPointerEnter={subHandlers.onPointerEnter}
 													onPointerLeave={subHandlers.onPointerLeave}
 													onKeyDown={subHandlers.onKeyDown}
 												/>
 												<DropdownMenuSubContent
-													className="inno-sidebar-user-sub-options"
+													className="inno-sidebar-user-sub-options min-w-[156px] max-w-[var(--radix-dropdown-menu-content-available-width,calc(100vw-16px))] p-1.5 shadow-[var(--inno-shadow-medium,var(--inno-shadow-soft))]"
+													style={{ zIndex: 102 }}
 													sideOffset={isNarrowViewport ? 4 : 8}
 													alignOffset={-4}
 												>
@@ -397,7 +399,7 @@ export function SidebarUserMenu({ compact = false }: { compact?: boolean }) {
 																icon={opt.icon}
 																disabled={opt.disabled}
 																label={opt.label}
-																className="inno-sidebar-user-menu-option"
+																className="inno-sidebar-user-menu-option min-h-9 px-2.5 py-1.5 text-inno-caption font-normal [&_.inno-ui-menu-item-icon]:text-inno-text"
 																onSelect={(event) => event.preventDefault()}
 															/>
 														))}
@@ -414,7 +416,7 @@ export function SidebarUserMenu({ compact = false }: { compact?: boolean }) {
 				<DropdownMenuActionItem
 					icon={<SettingsIcon size={15} />}
 					label={t("nav.settings")}
-					className="inno-sidebar-user-menu-option"
+					className="inno-sidebar-user-menu-option min-h-9 px-2.5 py-1.5 text-inno-caption font-normal [&_.inno-ui-menu-item-icon]:text-inno-text"
 					onSelect={() => useAppStore.getState().openSettings("general")}
 				/>
 				<DropdownMenuSeparator />
@@ -422,13 +424,13 @@ export function SidebarUserMenu({ compact = false }: { compact?: boolean }) {
 					icon={<ArrowUpCircle size={15} />}
 					label={t("nav.checkUpdates")}
 					disabled={isCheckingUpdate}
-					className="inno-sidebar-user-menu-option"
+					className="inno-sidebar-user-menu-option min-h-9 px-2.5 py-1.5 text-inno-caption font-normal [&_.inno-ui-menu-item-icon]:text-inno-text"
 					onSelect={() => void handleCheckUpdates()}
 				/>
 				<DropdownMenuActionItem
 					icon={<Info size={15} />}
 					label={t("nav.about")}
-					className="inno-sidebar-user-menu-option"
+					className="inno-sidebar-user-menu-option min-h-9 px-2.5 py-1.5 text-inno-caption font-normal [&_.inno-ui-menu-item-icon]:text-inno-text"
 					onSelect={() => useAppStore.getState().openSettings("about")}
 				/>
 			</DropdownMenuContent>

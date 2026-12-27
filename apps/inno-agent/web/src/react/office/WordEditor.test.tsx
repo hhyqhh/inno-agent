@@ -76,7 +76,7 @@ describe("EigenPal inline Word editor", () => {
 		const view = render(<WordEditor file={file} workspaceId="owner" onClose={vi.fn()} />);
 		const editor = await screen.findByLabelText("New DOCX engine");
 		const stage = editor.parentElement!;
-		expect(stage.className).toBe("inno-word-stage");
+		expect(stage.classList.contains("inno-word-stage")).toBe(true);
 		expect(stage.getAttribute("aria-busy")).toBe("true");
 		expect(stage.querySelector(".inno-word-loading")?.textContent).toContain("wordEditor.loading");
 		expect(view.container.querySelectorAll(".inno-word-loading")).toHaveLength(1);

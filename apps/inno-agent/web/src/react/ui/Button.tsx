@@ -107,6 +107,8 @@ export const IconButton = forwardRef<HTMLButtonElement, IconButtonProps>(functio
 			className={cn(
 				"inno-ui-icon-button flex-none p-0",
 				iconButtonSizeClasses[size],
+				// Danger icon buttons stay quiet/transparent at rest and tint on hover (without clearing focus-visible ring).
+				variant === "danger" && "bg-transparent shadow-none enabled:hover:bg-inno-danger-bg enabled:hover:text-inno-danger",
 				"aria-[pressed=true]:bg-inno-accent-soft aria-[pressed=true]:text-inno-accent",
 				"aria-[pressed=true]:enabled:hover:bg-inno-accent-soft aria-[pressed=true]:enabled:hover:text-inno-accent",
 				"[&[aria-expanded=true]:not([aria-pressed=true])]:bg-inno-surface-muted [&[aria-expanded=true]:not([aria-pressed=true])]:text-inno-text",

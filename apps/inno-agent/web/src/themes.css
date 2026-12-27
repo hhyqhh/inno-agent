@@ -98,6 +98,29 @@
 	--inno-terminal-divider: rgba(15, 23, 42, 0.07);
 	--inno-smart-agent-bc: #8b5cf6;
 	--inno-smart-session-bc: var(--smart-type-session, #0ea5e9);
+
+	/* Fallback shadcn/Streamdown semantic CSS variables mapped to Inno tokens
+	   so portals and utilities outside `.inno-markdown` still resolve cleanly. */
+	--background: var(--inno-surface);
+	--foreground: var(--inno-text);
+	--card: var(--inno-surface-raised);
+	--card-foreground: var(--inno-text);
+	--popover: var(--inno-surface-raised);
+	--popover-foreground: var(--inno-text);
+	--muted: var(--inno-surface-muted);
+	--muted-foreground: var(--inno-text-muted);
+	--sidebar: var(--inno-sidebar-muted, var(--inno-sidebar-bg));
+	--sidebar-foreground: var(--inno-text);
+	--border: var(--inno-border);
+	--input: var(--inno-border);
+	--primary: var(--inno-accent);
+	--primary-foreground: var(--inno-surface);
+	--secondary: var(--inno-surface-muted);
+	--secondary-foreground: var(--inno-text);
+	--accent: var(--inno-accent-soft);
+	--accent-foreground: var(--inno-text);
+	--destructive: var(--inno-danger);
+	--radius: 0.55rem;
 }
 
 /* ─── Dark ─── */
@@ -264,4 +287,25 @@
 	--text-inno-caption: var(--inno-font-size-caption);
 	--ease-inno-out: var(--inno-ease-out);
 	--ease-inno-in-out: var(--inno-ease-in-out);
+
+	/* Tailwind v4 semantic utilities consumed by Streamdown and markdown code blocks. */
+	--color-background: var(--background);
+	--color-foreground: var(--foreground);
+	--color-card: var(--card);
+	--color-card-foreground: var(--card-foreground);
+	--color-popover: var(--popover);
+	--color-popover-foreground: var(--popover-foreground);
+	--color-muted: var(--muted);
+	--color-muted-foreground: var(--muted-foreground);
+	--color-sidebar: var(--sidebar);
+	--color-sidebar-foreground: var(--sidebar-foreground);
+	--color-border: var(--border);
+	--color-input: var(--input);
+	--color-primary: var(--primary);
+	--color-primary-foreground: var(--primary-foreground);
+	--color-secondary: var(--secondary);
+	--color-secondary-foreground: var(--secondary-foreground);
+	--color-accent: var(--accent);
+	--color-accent-foreground: var(--accent-foreground);
+	--color-destructive: var(--destructive);
 }

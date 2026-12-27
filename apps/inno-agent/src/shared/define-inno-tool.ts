@@ -16,6 +16,26 @@ import { createLogger } from "../logger.js";
 
 const toolLogger = createLogger("tools");
 
+export interface InnoToolAnnotations {
+	/** Tool only reads state and never mutates workspace files, stores, or external systems. */
+	readOnly: boolean;
+	/** Repeated invocations with identical arguments produce the same outcome without duplicate side effects. */
+	idempotent: boolean;
+	/** Tool can overwrite, delete, or irreversibly alter local or external state. */
+	destructive?: boolean;
+	/** Tool communicates with external network APIs or messaging platforms. */
+	external?: boolean;
+}
+
+export type NormalizedInnoToolAnnotations = Required<InnoToolAnnotations>;
+
+const toolAnnotationsRegistry = new WeakMap<ToolDefinition, NormalizedInnoToolAnnotations>();
+
+/** Read structured safety/idempotency annotations attached via `defineInnoTool`. */
+export function getInnoToolAnnotations(tool: ToolDefinition): NormalizedInnoToolAnnotations | undefined {
+	return toolAnnotationsRegistry.get(tool);
+}
+
 type InnoToolDefinition<
 	TParams extends Schema,
 	TDetails = unknown,
@@ -25,6 +45,7 @@ type InnoToolDefinition<
 	"parameters" | "prepareArguments" | "execute" | "renderCall" | "renderResult"
 > & {
 	parameters: TParams;
+	annotations?: InnoToolAnnotations;
 	prepareArguments?: (args: unknown) => Static<TParams>;
 	execute(
 		toolCallId: string,
@@ -62,26 +83,46 @@ export function defineInnoTool<
 	TDetails = unknown,
 	TState = any,
 >(tool: InnoToolDefinition<TParams, TDetails, TState>): ToolDefinition {
-	const originalExecute = tool.execute;
+	const { annotations, ...definition } = tool;
+	const normalizedAnnotations: NormalizedInnoToolAnnotations | undefined = annotations
+		? {
+			readOnly: annotations.readOnly,
+			idempotent: annotations.idempotent,
+			destructive: annotations.destructive ?? false,
+			external: annotations.external ?? false,
+		}
+		: undefined;
+	const originalExecute = definition.execute;
 	const wrapped: InnoToolDefinition<TParams, TDetails, TState> = {
-		...tool,
+		...definition,
 		async execute(toolCallId, params, signal, onUpdate, ctx) {
 			const startedAt = performance.now();
 			try {
 				const result = await originalExecute.call(this, toolCallId, params, signal, onUpdate, ctx);
 				toolLogger.debug(
-					{ tool: tool.name, toolCallId, durationMs: Math.round(performance.now() - startedAt) },
+					{
+						tool: definition.name,
+						toolCallId,
+						durationMs: Math.round(performance.now() - startedAt),
+						...(normalizedAnnotations
+							? { readOnly: normalizedAnnotations.readOnly, idempotent: normalizedAnnotations.idempotent }
+							: {}),
+					},
 					"tool executed",
 				);
 				return result;
 			} catch (err) {
 				toolLogger.warn(
-					{ err, tool: tool.name, toolCallId, durationMs: Math.round(performance.now() - startedAt) },
+					{ err, tool: definition.name, toolCallId, durationMs: Math.round(performance.now() - startedAt) },
 					"tool execution failed",
 				);
 				throw err;
 			}
 		},
 	};
-	return wrapped as unknown as ToolDefinition;
+	const registered = wrapped as unknown as ToolDefinition;
+	if (normalizedAnnotations) {
+		toolAnnotationsRegistry.set(registered, normalizedAnnotations);
+	}
+	return registered;
 }

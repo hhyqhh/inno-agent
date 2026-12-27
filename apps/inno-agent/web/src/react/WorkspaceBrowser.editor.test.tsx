@@ -6,10 +6,8 @@ import { getActivePreviewTab, useWorkspaceStore, type WorkspacePreviewTab } from
 import { useWorkspacesStore } from "../stores/workspaces-store.js";
 import { useSessionsStore } from "../stores/sessions-store.js";
 import { WorkspaceBrowser } from "./WorkspaceBrowser.js";
-import { InnoDndProvider } from "./ui/dnd-backend.js";
 import { renderWithTooltipProvider as render } from "./test-utils.js";
 
-vi.mock("@earendil-works/pi-web-ui", () => ({}));
 vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: (key: string, fallback?: string) => fallback ?? key }) }));
 
 function Browser() {
@@ -59,7 +57,7 @@ describe("Workspace preview editor isolation", () => {
 
 	it.each(["light", "dark"])("does not undo into another file's content in the %s theme", async (theme) => {
 		document.documentElement.dataset.theme = theme;
-		const { container } = render(<InnoDndProvider><Browser /></InnoDndProvider>);
+		const { container } = render(<Browser />);
 		const editor = () => EditorView.findFromDOM(container.querySelector(".cm-editor")! as HTMLElement)!;
 		await waitFor(() => expect(container.querySelector(".cm-editor")).toBeTruthy());
 		await waitFor(() => expect(editor().state.doc.toString()).toBe("draft a.ts"));

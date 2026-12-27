@@ -55,4 +55,24 @@ describe("LabSettings", () => {
 		expect(saveCodemode).toHaveBeenCalledWith(true);
 		expect(await screen.findByText("settings.codemode.restartHint")).toBeTruthy();
 	});
+
+	it("shows session-reload hints instead of restart hints in worker-pool mode", async () => {
+		setupSettings();
+		useSettingsStore.setState({
+			settings: {
+				...useSettingsStore.getState().settings!,
+				executionMode: "worker-pool",
+			},
+			saveComputerUse: vi.fn(async () => undefined),
+			saveCodemode: vi.fn(async () => undefined),
+		});
+
+		render(<LabSettings />);
+
+		fireEvent.click(screen.getByRole("switch", { name: "settings.computerUse.title" }));
+		expect(await screen.findByText("settings.computerUse.sessionReloadHint")).toBeTruthy();
+
+		fireEvent.click(screen.getByRole("switch", { name: "settings.codemode.title" }));
+		expect(await screen.findByText("settings.codemode.sessionReloadHint")).toBeTruthy();
+	});
 });

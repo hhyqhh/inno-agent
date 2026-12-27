@@ -57,6 +57,17 @@ describe("MemorySettings", () => {
 		expect(await screen.findByText("settings.smartCompact.restartHint")).toBeTruthy();
 	});
 
+	it("shows the session-reload hint when toggling Smart Compact in worker-pool mode", async () => {
+		const settings = { ...makeSettings(), executionMode: "worker-pool" as const };
+		const save = vi.fn(async () => undefined);
+		useSettingsStore.setState({ settings, saveSmartCompact: save });
+		render(<MemorySettings settings={settings} />);
+
+		fireEvent.click(screen.getByRole("switch", { name: "settings.smartCompact.title" }));
+		expect(save).toHaveBeenCalledWith({ enabled: false });
+		expect(await screen.findByText("settings.smartCompact.sessionReloadHint")).toBeTruthy();
+	});
+
 	it("disables the threshold selector while Smart Compact is off and preserves custom display", () => {
 		const settings = makeSettings({ enabled: false, preset: "custom" });
 		useSettingsStore.setState({ settings });

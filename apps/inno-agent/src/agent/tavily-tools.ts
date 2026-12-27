@@ -40,10 +40,86 @@ function formatResults(resp: TavilySearchResponse): string {
 	return parts.join("\n\n") || "未找到相关结果。";
 }
 
+export interface TavilySearchParams {
+	query: string;
+	searchDepth?: "basic" | "advanced";
+	maxResults?: number;
+	topic?: "general" | "news" | "finance";
+	includeAnswer?: boolean;
+}
+
+export interface TavilySearchDeps {
+	apiKey?: string;
+	clientFactory?: typeof tavily;
+}
+
+/** Pure async domain kernel for `web_search`, decoupled from ConfigHolder and PI wrappers. */
+export async function executeTavilySearch(
+	params: TavilySearchParams,
+	deps: TavilySearchDeps,
+) {
+	const query = String(params.query ?? "").trim();
+	if (!query) {
+		return {
+			content: [{ type: "text" as const, text: "请提供 query（搜索查询词）。" }],
+			details: { error: "missing_query" } as Record<string, unknown>,
+		};
+	}
+
+	const apiKey = deps.apiKey?.trim();
+	if (!apiKey) {
+		return {
+			content: [{
+				type: "text" as const,
+				text: "尚未配置 Tavily API Key。请在设置面板的「联网搜索 (Tavily)」卡片填入 API Key 后重试。",
+			}],
+			details: { error: "tavily_not_configured" } as Record<string, unknown>,
+		};
+	}
+
+	const maxResults = Math.min(
+		Math.max(Math.floor(params.maxResults ?? DEFAULT_MAX_RESULTS), 1),
+		MAX_RESULTS_LIMIT,
+	);
+
+	try {
+		const client = (deps.clientFactory ?? tavily)({ apiKey });
+		const resp = await client.search(query, {
+			searchDepth: params.searchDepth ?? "basic",
+			topic: params.topic ?? "general",
+			maxResults,
+			includeAnswer: params.includeAnswer ?? true,
+			timeout: REQUEST_TIMEOUT_S,
+		});
+
+		return {
+			content: [{ type: "text" as const, text: formatResults(resp) }],
+			details: {
+				query: resp.query,
+				responseTime: resp.responseTime,
+				resultCount: resp.results?.length ?? 0,
+				results: (resp.results ?? []).map((r) => ({
+					title: r.title,
+					url: r.url,
+					score: r.score,
+				})),
+			} as Record<string, unknown>,
+		};
+	} catch (err) {
+		logger.warn({ err, query }, "web_search: tavily search failed");
+		const msg = err instanceof Error ? err.message : String(err);
+		return {
+			content: [{ type: "text" as const, text: `联网搜索失败：${msg}` }],
+			details: { error: "search_failed", query, message: msg } as Record<string, unknown>,
+		};
+	}
+}
+
 export function createTavilyTools(configHolder: ConfigHolder): ToolDefinition[] {
 	const tool = defineInnoTool({
 		name: "web_search",
 		label: "联网搜索 (Tavily)",
+		annotations: { readOnly: true, idempotent: true, external: true },
 		description:
 			"通过 Tavily 搜索引擎联网检索最新信息，返回结果标题、URL、内容摘要和可选的综合答案。" +
 			"当用户的问题涉及时事、最新资讯、超出知识截止日期的事实，或明确要求联网查询时使用。" +
@@ -68,61 +144,7 @@ export function createTavilyTools(configHolder: ConfigHolder): ToolDefinition[] 
 			),
 		}),
 		async execute(_toolCallId, params) {
-			const query = String(params.query ?? "").trim();
-			if (!query) {
-				return {
-					content: [{ type: "text" as const, text: "请提供 query（搜索查询词）。" }],
-					details: { error: "missing_query" } as Record<string, unknown>,
-				};
-			}
-
-			const apiKey = resolveApiKey(configHolder);
-			if (!apiKey) {
-				return {
-					content: [{
-						type: "text" as const,
-						text: "尚未配置 Tavily API Key。请在设置面板的「联网搜索 (Tavily)」卡片填入 API Key 后重试。",
-					}],
-					details: { error: "tavily_not_configured" } as Record<string, unknown>,
-				};
-			}
-
-			const maxResults = Math.min(
-				Math.max(Math.floor(params.maxResults ?? DEFAULT_MAX_RESULTS), 1),
-				MAX_RESULTS_LIMIT,
-			);
-
-			try {
-				const client = tavily({ apiKey });
-				const resp = await client.search(query, {
-					searchDepth: params.searchDepth ?? "basic",
-					topic: params.topic ?? "general",
-					maxResults,
-					includeAnswer: params.includeAnswer ?? true,
-					timeout: REQUEST_TIMEOUT_S,
-				});
-
-				return {
-					content: [{ type: "text" as const, text: formatResults(resp) }],
-					details: {
-						query: resp.query,
-						responseTime: resp.responseTime,
-						resultCount: resp.results?.length ?? 0,
-						results: (resp.results ?? []).map((r) => ({
-							title: r.title,
-							url: r.url,
-							score: r.score,
-						})),
-					} as Record<string, unknown>,
-				};
-			} catch (err) {
-				logger.warn({ err, query }, "web_search: tavily search failed");
-				const msg = err instanceof Error ? err.message : String(err);
-				return {
-					content: [{ type: "text" as const, text: `联网搜索失败：${msg}` }],
-					details: { error: "search_failed", query, message: msg } as Record<string, unknown>,
-				};
-			}
+			return executeTavilySearch(params, { apiKey: resolveApiKey(configHolder) });
 		},
 	});
 

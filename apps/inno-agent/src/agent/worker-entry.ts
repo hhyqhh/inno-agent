@@ -10,6 +10,8 @@ import "source-map-support/register.js";
 import { randomUUID } from "node:crypto";
 import type { ImageContent } from "@earendil-works/pi-ai";
 import { sanitizeDisplayPiEvent } from "../utils/display-sanitize.js";
+import { setConfiguredLibreOfficePath, setManagedLibreOfficeDir } from "../office/engine-locator.js";
+import { getManagedLibreOfficeRoot } from "../office/libreoffice-installer.js";
 import { closeStateDb } from "../storage/state-db.js";
 import { logger, runWithLogContext } from "../logger.js";
 import { installFetchLogger } from "../utils/fetch-logger.js";
@@ -166,6 +168,8 @@ async function handleMasterMessage(msg: MasterToWorkerMessage): Promise<void> {
 			workerDataDir = msg.paths.dataDir;
 			try {
 				applyProviderProxyBypass(msg.config);
+				setManagedLibreOfficeDir(getManagedLibreOfficeRoot(msg.paths.dataDir));
+				setConfiguredLibreOfficePath(msg.config.plugins?.officeEngine?.path);
 				const hostTools = msg.remoteTools?.length
 					? createRemoteHostTools(msg.remoteTools, rpcClient, "host_tool")
 					: [];
@@ -372,6 +376,7 @@ async function handleMasterMessage(msg: MasterToWorkerMessage): Promise<void> {
 
 		case "config:sync": {
 			applyProviderProxyBypass(msg.config);
+			setConfiguredLibreOfficePath(msg.config.plugins?.officeEngine?.path);
 			syncConfig(msg.config);
 			if (msg.refreshProviders) {
 				await refreshConfiguredProviders(msg.config);

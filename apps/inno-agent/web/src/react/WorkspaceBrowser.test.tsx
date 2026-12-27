@@ -7,10 +7,8 @@ import type { WorkspaceFileDetail } from "../types/workspace.js";
 import { useWorkspacesStore } from "../stores/workspaces-store.js";
 import { useSessionsStore } from "../stores/sessions-store.js";
 import { WorkspaceBrowser } from "./WorkspaceBrowser.js";
-import { InnoDndProvider } from "./ui/dnd-backend.js";
 import { renderWithTooltipProvider as render } from "./test-utils.js";
 
-vi.mock("@earendil-works/pi-web-ui", () => ({}));
 vi.mock("./office/DocxPreview.js", () => ({ default: () => <div>Word preview</div> }));
 vi.mock("./office/XlsxPreview.js", () => ({ default: () => <div>Workbook preview</div> }));
 vi.mock("./office/PptxPreview.js", () => ({ default: () => <div>Presentation preview</div> }));
@@ -90,7 +88,7 @@ describe("Sidebar workspace browser", () => {
 			name: "report.txt", path: "report.txt", kind: "text", mimeType: "text/plain",
 			size: 100, updatedAt: "2026-10-24T00:00:00.000Z", content: "Preview remains visible",
 		});
-		const { container } = render(<InnoDndProvider><Browser variant="preview" /></InnoDndProvider>);
+		const { container } = render(<Browser variant="preview" />);
 		expect(screen.getByText("Preview remains visible")).toBeTruthy();
 		expect(screen.getByRole("button", { name: "Edit" })).toBeTruthy();
 		expect(container.querySelector(".inno-workspace-tree-pane")).toBeNull();
@@ -111,7 +109,7 @@ describe("Sidebar workspace browser", () => {
 			// Use the store's canonical tab key, including its workspace delimiter.
 			activePreviewPath: previewTabKey(tab),
 		});
-		render(<InnoDndProvider><Browser variant="preview" /></InnoDndProvider>);
+		render(<Browser variant="preview" />);
 		const open = screen.getByRole("button", { name: "使用其他应用打开" });
 		expect(open.compareDocumentPosition(screen.getByRole("button", { name: "Edit" })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 		fireEvent.keyDown(open, { key: "Enter" });
@@ -123,14 +121,14 @@ describe("Sidebar workspace browser", () => {
 	it.each(["doc", "docx", "xlsx", "pptx"] as const)("offers external opening for %s previews while preserving current editing", (format) => {
 		vi.stubGlobal("innoDesktop", { openWorkspaceFile: vi.fn(async () => true) });
 		setActiveTestFile({ name: `report.${format}`, path: `report.${format}`, kind: "office", format, mimeType: "application/octet-stream", size: 1, updatedAt: "now", url: "/file" });
-		render(<InnoDndProvider><Browser variant="preview" /></InnoDndProvider>);
+		render(<Browser variant="preview" />);
 		expect(screen.getByRole("button", { name: "使用其他应用打开" })).toBeTruthy();
 		expect(!!screen.queryByRole("button", { name: "Edit" })).toBe(format !== "doc");
 	});
 	it("shows opening failures without replacing the preview", async () => {
 		vi.stubGlobal("innoDesktop", { openWorkspaceFile: vi.fn(async () => false) });
 		setActiveTestFile({ name: "a.txt", path: "a.txt", kind: "text", mimeType: "text/plain", size: 1, updatedAt: "now", content: "Still visible" });
-		render(<InnoDndProvider><Browser variant="preview" /></InnoDndProvider>);
+		render(<Browser variant="preview" />);
 		fireEvent.keyDown(screen.getByRole("button", { name: "使用其他应用打开" }), { key: "Enter" });
 		fireEvent.click(await screen.findByRole("menuitem", { name: "系统默认应用" }));
 		expect(await screen.findByRole("alert")).toBeTruthy();
@@ -151,7 +149,7 @@ describe("Sidebar workspace browser", () => {
 			previewTabs: tabs,
 			activePreviewPath: previewTabKey(tabs[0]),
 		});
-		render(<InnoDndProvider><Browser variant="preview" /></InnoDndProvider>);
+		render(<Browser variant="preview" />);
 		for (const tab of tabs) {
 			act(() => useWorkspaceStore.getState().activatePreview(previewTabKey(tab)));
 			const trigger = screen.getByRole("button", { name: "打开方式" });
@@ -167,7 +165,7 @@ describe("Sidebar workspace browser", () => {
 		vi.stubGlobal("innoDesktop", undefined);
 		useWorkspaceStore.setState({ activeWorkspaceId: "filtered-owner" });
 		const onPreviewFile = vi.fn();
-		render(<InnoDndProvider><Browser onPreviewFile={onPreviewFile} /></InnoDndProvider>);
+		render(<Browser onPreviewFile={onPreviewFile} />);
 		fireEvent.click(screen.getByRole("button", { name: "workspace.filters.images" }));
 		const row = screen.getByRole("button", { name: /photo.png/ });
 		row.focus();
@@ -189,7 +187,7 @@ describe("Sidebar workspace browser", () => {
 			name: "report.txt", path: "report.txt", kind: "text", mimeType: "text/plain",
 			size: 100, updatedAt: "2026-10-24T00:00:00.000Z", content: "Compact preview",
 		});
-		const { container } = render(<InnoDndProvider><Browser variant="workspace" /></InnoDndProvider>);
+		const { container } = render(<Browser variant="workspace" />);
 		const preview = screen.getByText("Compact preview");
 		const tree = container.querySelector(".inno-workspace-tree-pane")!;
 		expect(tree.hasAttribute("inert")).toBe(true);
@@ -209,7 +207,7 @@ describe("Sidebar workspace browser", () => {
 		useWorkspaceStore.setState({ saveFile: save });
 		const confirmSpy = vi.spyOn(window, "confirm").mockReturnValue(true);
 		try {
-			render(<InnoDndProvider><Browser variant="preview" /></InnoDndProvider>);
+			render(<Browser variant="preview" />);
 			fireEvent.click(screen.getByRole("button", { name: "Edit" }));
 			expect((screen.getByRole("textbox", { name: "File editor" }) as HTMLTextAreaElement).value).toBe("Original content");
 			fireEvent.change(screen.getByRole("textbox", { name: "File editor" }), { target: { value: "Edited content" } });
@@ -231,7 +229,7 @@ describe("Sidebar workspace browser", () => {
 				status: "streaming", source: "assistant", createdAt: 1, updatedAt: 1,
 			},
 		});
-		const { container } = render(<InnoDndProvider><Browser variant="preview" /></InnoDndProvider>);
+		const { container } = render(<Browser variant="preview" />);
 		expect(screen.getByText("Generated result")).toBeTruthy();
 		expect(screen.getByText("Generating result content")).toBeTruthy();
 		expect(container.querySelector(".inno-workspace-tree-pane")).toBeNull();
@@ -240,7 +238,7 @@ describe("Sidebar workspace browser", () => {
 
 	it("searches nested files, combines type filters, and opens files through the shared store", () => {
 		const onPreviewFile = vi.fn();
-		const { container } = render(<InnoDndProvider><Browser onPreviewFile={onPreviewFile} /></InnoDndProvider>);
+		const { container } = render(<Browser onPreviewFile={onPreviewFile} />);
 		expect(container.querySelector(".workspace-scroll.inno-scroll-bottom-fade")).toBeTruthy();
 		fireEvent.change(screen.getByRole("textbox", { name: "files.searchFiles" }), { target: { value: "report" } });
 		expect(container.querySelector(".workspace-scroll.overflow-y-auto.inno-scroll-bottom-fade")).toBeTruthy();
@@ -260,7 +258,7 @@ describe("Sidebar workspace browser", () => {
 
 	it("keeps the sidebar as a file list even when there is room for a full content pane", () => {
 		vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue({ width: 900, height: 700 } as DOMRect);
-		const { container } = render(<InnoDndProvider><Browser /></InnoDndProvider>);
+		const { container } = render(<Browser />);
 		expect(container.querySelector(".inno-workspace-preview-pane")).toBeNull();
 		expect(container.querySelector(".inno-workspace-selection-card")).toBeNull();
 		expect(useWorkspaceStore.getState().loadTree).not.toHaveBeenCalled();
@@ -268,7 +266,7 @@ describe("Sidebar workspace browser", () => {
 
 	it.each(["light", "dark"])("omits the attachment drag hint on file hover in %s", async (theme) => {
 		document.documentElement.dataset.theme = theme;
-		const { container } = render(<InnoDndProvider><Browser /><Browser variant="workspace" /></InnoDndProvider>);
+		const { container } = render(<><Browser /><Browser variant="workspace" /></>);
 		for (const row of container.querySelectorAll('[data-ws-path="report.md"]')) {
 			fireEvent.pointerMove(row, { pointerType: "mouse" });
 			await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
@@ -279,7 +277,7 @@ describe("Sidebar workspace browser", () => {
 	});
 
 	it.each(["sidebar", "workspace"] as const)("retains file attachment dragging in the %s browser", (variant) => {
-		const { container } = render(<InnoDndProvider><Browser variant={variant} /></InnoDndProvider>);
+		const { container } = render(<Browser variant={variant} />);
 		const row = container.querySelector<HTMLDivElement>('[data-ws-path="report.md"]')!;
 		const transfer = { setData: vi.fn(), setDragImage: vi.fn(), effectAllowed: "" };
 		const dispatch = vi.spyOn(window, "dispatchEvent");
@@ -297,12 +295,12 @@ describe("Sidebar workspace browser", () => {
 
 	it("opens only one context menu when sidebar and right-panel browsers coexist and portals the anchor to body", () => {
 		const { container } = render(
-			<InnoDndProvider>
+			<>
 				<div className="inno-desktop-sidebar-panel">
 					<Browser />
 				</div>
 				<Browser variant="workspace" />
-			</InnoDndProvider>,
+			</>,
 		);
 		const row = container.querySelector('[data-ws-path="report.md"]')!;
 		fireEvent.contextMenu(row, { clientX: 124, clientY: 186 });
@@ -321,7 +319,7 @@ describe("Sidebar workspace browser", () => {
 	});
 
 	it("places sidebar actions in the title row, uses lightweight filter pills, and keeps file rows aligned in multi-select", () => {
-		const { container } = render(<InnoDndProvider><Browser /></InnoDndProvider>);
+		const { container } = render(<Browser />);
 		const header = container.querySelector<HTMLElement>(".inno-sidebar-header")!;
 		const subheader = container.querySelector<HTMLElement>(".inno-workspace-tree-toolbar")!;
 		expect(within(header).getByRole("button", { name: "Select multiple files" })).toBeTruthy();
@@ -382,7 +380,7 @@ describe("Sidebar workspace browser", () => {
 		// cropped away. The confirm must be a body-portaled dialog instead.
 		const deleteItem = vi.fn(async () => undefined);
 		useWorkspaceStore.setState({ deleteItem });
-		const { container } = render(<InnoDndProvider><Browser /></InnoDndProvider>);
+		const { container } = render(<Browser />);
 		fireEvent.contextMenu(container.querySelector('[data-ws-path="report.md"]')!, { clientX: 100, clientY: 120 });
 		fireEvent.click(await screen.findByRole("menuitem", { name: "Delete" }));
 		const dialog = await screen.findByRole("dialog", { name: "Delete?" });
@@ -397,7 +395,7 @@ describe("Sidebar workspace browser", () => {
 	it("cancels file deletion without touching the store", async () => {
 		const deleteItem = vi.fn(async () => undefined);
 		useWorkspaceStore.setState({ deleteItem });
-		const { container } = render(<InnoDndProvider><Browser /></InnoDndProvider>);
+		const { container } = render(<Browser />);
 		fireEvent.contextMenu(container.querySelector('[data-ws-path="photo.png"]')!, { clientX: 80, clientY: 90 });
 		fireEvent.click(await screen.findByRole("menuitem", { name: "Delete" }));
 		const dialog = await screen.findByRole("dialog", { name: "Delete?" });
@@ -413,7 +411,7 @@ describe("Sidebar workspace browser", () => {
 	});
 
 	it("renders the arborist tree with width 100% so sidebar dragging updates filename truncation live", () => {
-		const { container } = render(<InnoDndProvider><Browser /></InnoDndProvider>);
+		const { container } = render(<Browser />);
 		const tree = container.querySelector<HTMLElement>('[role="tree"]');
 		expect(tree?.style.width).toBe("100%");
 		const list = tree?.firstElementChild as HTMLElement | null;

@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { normalizeMarkdownMath, normalizeMarkdownMathForStreamdown } from "./markdown-math.js";
 
-describe("normalizeMarkdownMath (mini-lit path)", () => {
-	it("preserves LaTeX delimiters so mini-lit keeps inline vs display semantics", () => {
+describe("normalizeMarkdownMath (delimiter-preserving path)", () => {
+	it("preserves LaTeX delimiters to keep inline vs display semantics", () => {
 		expect(normalizeMarkdownMath("求 \\(x^2=4\\) 的解")).toBe("求 \\(x^2=4\\) 的解");
 		expect(normalizeMarkdownMath("\\[ E = mc^2 \\]")).toBe("\\[ E = mc^2 \\]");
 	});

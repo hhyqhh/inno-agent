@@ -147,6 +147,7 @@ export function createChannelTools(deps: ChannelToolsDeps): ToolDefinition[] {
 	const sendFileTool = defineInnoTool({
 		name: "send_file_to_channel",
 		label: "发送文件到渠道",
+		annotations: { readOnly: false, idempotent: true, external: true },
 		description:
 			"把工作区里的某个文件发送到聊天渠道（如飞书）。" +
 			"当用户说「把 xxx 文件发给我」「发送到飞书/微信」「整理好后推给我」时调用。" +

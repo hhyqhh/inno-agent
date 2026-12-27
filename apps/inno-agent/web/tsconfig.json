@@ -11,9 +11,7 @@
 		"resolveJsonModule": true,
 		"isolatedModules": true,
 		"noEmit": true,
-		"jsx": "react-jsx",
-		"experimentalDecorators": true,
-		"useDefineForClassFields": false
+		"jsx": "react-jsx"
 	},
 	"include": ["src"]
 }

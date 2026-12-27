@@ -17,9 +17,11 @@ function AgentCapabilitiesCard() {
 			isSavingComputerUse: s.isSavingComputerUse,
 			codemodeEnabled: s.settings?.codemode?.enabled === true,
 			isSavingCodemode: s.isSavingCodemode,
+			executionMode: s.settings?.executionMode,
 			isReady: s.settings !== null,
 		})),
 	);
+	const isWorkerPool = state.executionMode === "worker-pool";
 
 	function handleComputerUseChange(enabled: boolean) {
 		useSettingsStore
@@ -42,8 +44,12 @@ function AgentCapabilitiesCard() {
 			<SettingsRow
 				label={t("settings.computerUse.title")}
 				description={t("settings.computerUse.description")}
-				hint={computerUseChanged ? t("settings.computerUse.restartHint") : undefined}
-				hintTone="warning"
+				hint={
+					computerUseChanged
+						? t(isWorkerPool ? "settings.computerUse.sessionReloadHint" : "settings.computerUse.restartHint")
+						: undefined
+				}
+				hintTone={isWorkerPool ? "muted" : "warning"}
 				control={
 					<Switch
 						checked={state.computerUseEnabled}
@@ -56,8 +62,12 @@ function AgentCapabilitiesCard() {
 			<SettingsRow
 				label={t("settings.codemode.title")}
 				description={t("settings.codemode.description")}
-				hint={codemodeChanged ? t("settings.codemode.restartHint") : undefined}
-				hintTone="warning"
+				hint={
+					codemodeChanged
+						? t(isWorkerPool ? "settings.codemode.sessionReloadHint" : "settings.codemode.restartHint")
+						: undefined
+				}
+				hintTone={isWorkerPool ? "muted" : "warning"}
 				control={
 					<Switch
 						checked={state.codemodeEnabled}

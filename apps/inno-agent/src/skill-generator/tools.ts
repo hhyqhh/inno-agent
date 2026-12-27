@@ -49,6 +49,7 @@ export function createSkillGeneratorTools(deps: SkillGeneratorToolDeps): ToolDef
 	const inspectTool = defineInnoTool({
 		name: "skill_generator_inspect",
 		label: "检查技能生成器与现有技能",
+		annotations: { readOnly: true, idempotent: true },
 		description: "技能生成器入口。无 name 时列出四种生成方法和已有技能；提供 name 时读取原 SKILL.md 与生成元数据，供 evolution 修订。",
 		parameters: toolObj({
 			name: opt(str({ description: "现有技能的小写连字符名称；不填则列出方法和使用方式。" })),
@@ -84,6 +85,7 @@ export function createSkillGeneratorTools(deps: SkillGeneratorToolDeps): ToolDef
 	const traceTool = defineInnoTool({
 		name: "skill_trace_extract",
 		label: "提取人机交互轨迹",
+		annotations: { readOnly: true, idempotent: true },
 		description: "从当前会话或 L3 历史会话提取脱敏的用户意图、工具调用、结果和纠错，用于 Trace-to-Skill。不要用于回答普通历史问题。",
 		parameters: toolObj({
 			query: opt(str({ description: "历史轨迹检索关键词；不提供时分析当前会话。" })),
@@ -125,6 +127,7 @@ export function createSkillGeneratorTools(deps: SkillGeneratorToolDeps): ToolDef
 	const saveTool = defineInnoTool({
 		name: "skill_generator_save",
 		label: "确认后保存生成技能",
+		annotations: { readOnly: false, idempotent: false, destructive: true },
 		description: "把经用户确认的 SKILL.md 写入现有全局/工作区技能体系。修订会自动备份旧版本；禁止未经确认调用。",
 		parameters: toolObj({
 			name: str({ description: "技能目录名，也是 frontmatter name；小写字母/数字/连字符。" }),

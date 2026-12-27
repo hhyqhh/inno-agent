@@ -18,7 +18,6 @@ import { useWorkspaceStore } from "../stores/workspace-store.js";
 import { ensureWorkspaceOpenSurface, reconcileWorkspaceAfterTabRemoved } from "../stores/workspace-surface.js";
 import { useNotebookStore } from "../stores/notebook-store.js";
 import type { SearchResult } from "../../../src/shared/search.js";
-import { InnoDndProvider } from "./ui/dnd-backend.js";
 import { ChatCenter } from "./ChatCenter.js";
 import { ScheduledRunBanner } from "./chat/ScheduledRunBanner.js";
 import type { ConversationSearchTarget } from "./chat/chat-scroll.js";
@@ -746,9 +745,8 @@ function MainApp() {
 	return (
 		<LayoutGroup id="inno-workbench">
 			<DesktopWindowResizeHandles disabled={isMacFullScreen} />
-			<InnoDndProvider>
-				{isWindowsDesktop ? <WindowsTitleBar onNewChat={startNewChat} /> : null}
-				<div
+			{isWindowsDesktop ? <WindowsTitleBar onNewChat={startNewChat} /> : null}
+			<div
 					ref={appLayoutRef}
 					data-window-expanding={windowExpanding?.side}
 					data-workspace-conversation={browserConversation || undefined}
@@ -833,7 +831,6 @@ function MainApp() {
 						/>
 					) : null}
 				</div>
-			</InnoDndProvider>
 			{app.settingsOpen ? <Suspense fallback={null}><SettingsOverlay /></Suspense> : null}
 			{searchOpen ? <Suspense fallback={null}><SearchPanel onClose={() => setSearchOpen(false)} onNavigate={navigateFromSearch} /></Suspense> : null}
 			<DesktopCloseConfirmModal />

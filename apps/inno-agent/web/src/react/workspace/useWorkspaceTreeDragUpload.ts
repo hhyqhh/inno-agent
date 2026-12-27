@@ -58,7 +58,7 @@ export function useWorkspaceTreeDragUpload({ t, selectedParentPath }: UseWorkspa
 		}
 	}, [filterUploadFiles]);
 
-	/** Only true when dragging files from OS (not internal react-dnd tree drags). */
+	/** Only true when dragging files from OS (not internal tree drags). */
 	const isExternalFileDrag = useCallback((e: DragEvent) => {
 		return Array.from(e.dataTransfer?.types ?? []).includes("Files")
 			|| Array.from(e.dataTransfer?.items ?? []).some((item) => item.kind === "file");

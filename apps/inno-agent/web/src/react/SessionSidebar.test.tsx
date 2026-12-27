@@ -19,7 +19,6 @@ import {
 	syncComposerDraftState,
 } from "./chat/composer/composer-runtime.js";
 import { renderWithTooltipProvider as render } from "./test-utils.js";
-import { InnoDndProvider } from "./ui/dnd-backend.js";
 import { PromptHost } from "./ui/index.js";
 import { SIDEBAR_PREVIEW_CLOSE_DELAY } from "./use-sidebar-preview.js";
 
@@ -43,9 +42,9 @@ vi.mock("./notebook/NotebookSidebar.js", () => ({
 function Layout({ onPreviewFile = vi.fn(), onResizingChange, previewOpenDelay = 0 }: { onPreviewFile?: (width: number) => void; onResizingChange?: (resizing: boolean) => void; previewOpenDelay?: number }) {
 	const collapsed = useAppStore((s) => s.sidebarCollapsed);
 	return (
-		<InnoDndProvider>
+		
 			<SessionSidebar onResizingChange={onResizingChange} collapsed={collapsed} isDesktopWindow onOpenSearch={vi.fn()} onPreviewFile={onPreviewFile} previewOpenDelay={previewOpenDelay} chatContent={<div>Chat</div>} />
-		</InnoDndProvider>
+		
 	);
 }
 
@@ -1402,7 +1401,7 @@ describe("Web sidebar message and file navigation", () => {
 			const collapsed = useAppStore((s) => s.sidebarCollapsed);
 			return <SessionSidebar collapsed={collapsed} isDesktopWindow={false} workbenchSidebar onExpandSidebar={expand} onOpenSearch={search} onPreviewFile={vi.fn()} previewOpenDelay={0} />;
 		}
-		const { container } = render(<InnoDndProvider><BrowserSidebar /></InnoDndProvider>);
+		const { container } = render(<BrowserSidebar />);
 		const panel = container.querySelector("#session-sidebar-panel")!;
 		const files = screen.getByRole("radio", { name: "nav.files" });
 		fireEvent.pointerEnter(files);
@@ -1425,7 +1424,7 @@ describe("Web sidebar message and file navigation", () => {
 		useAppStore.setState({ sidebarCollapsed: false });
 		const search = vi.fn();
 		const openFile = vi.fn();
-		render(<InnoDndProvider><SessionSidebar collapsed={false} isDesktopWindow={false} onOpenSearch={search} onPreviewFile={openFile} /></InnoDndProvider>);
+		render(<SessionSidebar collapsed={false} isDesktopWindow={false} onOpenSearch={search} onPreviewFile={openFile} />);
 		expect(screen.queryByRole("article", { name: "Sidebar files" })).toBeNull();
 		fireEvent.click(screen.getByRole("radio", { name: "nav.files" }));
 		fireEvent.click(await screen.findByRole("button", { name: "Open file" }));
@@ -1535,9 +1534,9 @@ describe("Sidebar & Search typography and hover-height regression guards", () =>
 		});
 
 		const { container } = render(
-			<InnoDndProvider>
+			
 				<SessionSidebar collapsed={false} isDesktopWindow={false} onOpenSearch={vi.fn()} onPreviewFile={vi.fn()} />
-			</InnoDndProvider>,
+			,
 		);
 
 		expect(container.querySelector("h1.inno-sidebar-app-title")).toBeTruthy();
@@ -1583,10 +1582,10 @@ describe("Sidebar & Search typography and hover-height regression guards", () =>
 		}
 
 		const { container, rerender } = render(
-			<InnoDndProvider>
+			<>
 				<SessionSidebar collapsed isDesktopWindow onOpenSearch={vi.fn()} onPreviewFile={vi.fn()} />
 				<PromptHost />
-			</InnoDndProvider>,
+			</>,
 		);
 
 		try {
@@ -1626,10 +1625,10 @@ describe("Sidebar & Search typography and hover-height regression guards", () =>
 				useSessionsStore.getState().beginNewSession();
 			});
 			rerender(
-				<InnoDndProvider>
+				<>
 					<SessionSidebar collapsed isDesktopWindow onOpenSearch={vi.fn()} onPreviewFile={vi.fn()} />
 					<PromptHost />
-				</InnoDndProvider>,
+				</>,
 			);
 			expect(container.querySelector(".inno-desktop-sidebar-segment")?.getAttribute("data-has-welcome-draft")).toBeNull();
 			expect(container.querySelector(".inno-rail-draft-dot")).toBeNull();

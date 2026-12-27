@@ -35,16 +35,5 @@
 	background-clip: padding-box;
 }
 
-/* External PPTX SVG & docx-preview DOM overrides (consolidated from chat-stage.css). */
+/* External PPTX SVG DOM overrides (consolidated from chat-stage.css). */
 .pptx-slide svg { display: block; width: 100%; height: 100%; }
-.docx-host { container-type: inline-size; }
-@container (max-width: 640px) {
-	.docx-host .docx-wrapper > section.docx { padding-inline: 24px !important; }
-}
-.docx-host .docx-wrapper { width: 100%; max-width: 100%; padding: 0; background: transparent; }
-.docx-host .docx-wrapper > section.docx {
-	width: 100% !important;
-	max-width: 100%;
-	margin: 0 auto 1rem;
-	box-shadow: 0 1px 4px rgba(0, 0, 0, 0.12);
-}

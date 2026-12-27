@@ -84,6 +84,7 @@ export function createL2Tools(
 	const archiveTool = defineInnoTool({
 		name: "l2_archive",
 		label: "归档到 L2 Wiki",
+		annotations: { readOnly: false, idempotent: true },
 		description:
 			"将学习资料归档到 L2 Wiki 知识库。用户说「归档」「保存到知识库」「帮我记下来」或上传资料要求学习/总结时调用。" +
 			"支持文本(text)、Markdown(markdown)、对话片段(conversation)、PDF(pdf)、Word 文档(word)、图片(image)。" +
@@ -467,6 +468,7 @@ export function createL2Tools(
 	const queryTool = defineInnoTool({
 		name: "l2_query",
 		label: "查询 L2 Wiki",
+		annotations: { readOnly: true, idempotent: true },
 		description:
 			"查询 L2 Wiki 知识库。当需要回答与已归档学习资料相关的问题时调用。" +
 			"先读取索引，再定位和读取相关页面，综合回答。" +
@@ -497,6 +499,7 @@ export function createL2Tools(
 	const lintTool = defineInnoTool({
 		name: "l2_lint",
 		label: "检查 L2 Wiki",
+		annotations: { readOnly: true, idempotent: true },
 		description: "只读检查 L2 Wiki 的 frontmatter、双链、来源追溯、manifest 和 index 一致性。不会修改或自动修复文件。",
 		parameters: toolObj({}),
 		async execute() {

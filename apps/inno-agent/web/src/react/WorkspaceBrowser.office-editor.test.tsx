@@ -3,12 +3,10 @@ import { act, cleanup, fireEvent, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { renderWithTooltipProvider as render } from "./test-utils.js";
 import { WorkspaceBrowser } from "./WorkspaceBrowser.js";
-import { InnoDndProvider } from "./ui/dnd-backend.js";
 import { previewTabKey, useWorkspaceStore } from "../stores/workspace-store.js";
 import { useSessionsStore } from "../stores/sessions-store.js";
 import type { WorkspaceFileDetail } from "../types/workspace.js";
 const officeEditorRenders = vi.hoisted(() => ({ count: 0 }));
-vi.mock("@earendil-works/pi-web-ui", () => ({}));
 vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: (key: string, fallback?: string) => fallback || key }) }));
 vi.mock("./office/OfficeEditorSession.js", () => ({ OfficeEditorSession: memo(forwardRef(function Fake({ file, active }: any, ref) {
 	officeEditorRenders.count += 1;
@@ -38,7 +36,7 @@ it("keeps distinct mounted drafts when editing a second file and switching back"
 		activePreviewPath: keys[0],
 		loadTree: vi.fn(async () => undefined),
 	});
-	render(<InnoDndProvider><Browser /></InnoDndProvider>);
+	render(<Browser />);
 	fireEvent.click(screen.getByRole("button", { name: "Edit" }));
 	fireEvent.change(screen.getByLabelText("first.xlsx"), { target: { value: "retained first draft" } });
 	act(() => useWorkspaceStore.getState().activatePreview(keys[1]));
@@ -63,7 +61,7 @@ it("does not re-render mounted preview-pane editors on session switches or file-
 		activePreviewPath: previewTabKey(tab),
 		loadTree: vi.fn(async () => undefined),
 	});
-	render(<InnoDndProvider><Browser /></InnoDndProvider>);
+	render(<Browser />);
 	fireEvent.click(screen.getByRole("button", { name: "Edit" }));
 	expect(screen.getByLabelText("budget.xlsx")).toBeTruthy();
 

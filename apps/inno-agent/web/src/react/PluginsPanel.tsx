@@ -118,6 +118,11 @@ export function PluginsPanel() {
 					tone: "neutral",
 					title: t("plugins.restartToast", "已保存，重启后生效"),
 				});
+			} else if (updated?.activation === "session-reload") {
+				pushNotice({
+					tone: "neutral",
+					title: t("plugins.sessionReloadToast", "已保存，新对话将自动生效"),
+				});
 			}
 		} catch (err) {
 			pushNotice({

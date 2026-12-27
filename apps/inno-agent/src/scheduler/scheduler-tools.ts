@@ -59,6 +59,7 @@ export function createSchedulerTools(jobStore: JobStore, channelRegistry?: Chann
 	const createJobTool = defineInnoTool({
 		name: "create_scheduled_job",
 		label: "Create Scheduled Job",
+		annotations: { readOnly: false, idempotent: false },
 		description:
 			"创建一个定时任务。用户说「每天晚上9点提醒我复习」「每天提醒我打卡」或「设置一个每周总结」时调用。check_in_reminder 会在用户当天已完成全部学习计划后自动跳过提醒，学习打卡本身由今日学习任务的成功执行自动完成。cron 表达式示例：'0 21 * * *' 表示每天21:00，'0 9 * * 1' 表示每周一9:00。",
 		parameters: toolObj({
@@ -126,6 +127,7 @@ export function createSchedulerTools(jobStore: JobStore, channelRegistry?: Chann
 	const listJobsTool = defineInnoTool({
 		name: "list_scheduled_jobs",
 		label: "List Scheduled Jobs",
+		annotations: { readOnly: true, idempotent: true },
 		description: "列出所有定时任务。用户问「我有哪些定时任务」或「查看定时任务」时调用。",
 		parameters: toolObj({}),
 		async execute() {
@@ -151,6 +153,7 @@ export function createSchedulerTools(jobStore: JobStore, channelRegistry?: Chann
 	const updateJobTool = defineInnoTool({
 		name: "update_scheduled_job",
 		label: "Update Scheduled Job",
+		annotations: { readOnly: false, idempotent: true },
 		description: "更新或禁用一个定时任务。可以修改名称、cron、启用状态、提示词等。",
 		parameters: toolObj({
 			id: str({ description: "任务 ID" }),
@@ -193,6 +196,7 @@ export function createSchedulerTools(jobStore: JobStore, channelRegistry?: Chann
 	const deleteJobTool = defineInnoTool({
 		name: "delete_scheduled_job",
 		label: "Delete Scheduled Job",
+		annotations: { readOnly: false, idempotent: true, destructive: true },
 		description: "删除一个定时任务。",
 		parameters: toolObj({
 			id: str({ description: "要删除的任务 ID" }),
@@ -213,6 +217,7 @@ export function createSchedulerTools(jobStore: JobStore, channelRegistry?: Chann
 	const runJobTool = defineInnoTool({
 		name: "run_scheduled_job",
 		label: "Run Scheduled Job",
+		annotations: { readOnly: false, idempotent: false, external: true },
 		description:
 			"立即执行一个定时任务。当用户说「执行那个复习任务」或「现在就运行每日总结」时调用。执行 job 中定义的 prompt 并返回结果。",
 		parameters: toolObj({

@@ -16,17 +16,26 @@ function McpMasterCard({ settings }: { settings: InnoSettings }) {
 	const isSavingMcp = useSettingsStore((s) => s.isSavingMcp);
 	const adapterLoaded = useMcpStore((s) => s.overview?.adapterLoaded ?? false);
 	const enabled = settings.mcp?.enabled === true;
-	// Config and runtime disagree → the toggle was flipped after boot and the
-	// extension set only changes on restart.
-	const restartPending = enabled !== adapterLoaded;
+	const isWorkerPool = settings.executionMode === "worker-pool";
+	// Config and runtime disagree → the toggle is either waiting for Master
+	// McpHub/worker hot-reload (`worker-pool`) or restart (`in-process`).
+	const reloadPending = enabled !== adapterLoaded;
 
 	return (
 		<SettingsCard>
 			<SettingsRow
 				label={t("settings.mcp.masterTitle")}
-				description={enabled ? t("settings.mcp.masterOnDesc") : t("settings.mcp.masterOffDesc")}
-				hint={restartPending ? t("settings.mcp.restartHint") : undefined}
-				hintTone="warning"
+				description={
+					enabled
+						? t("settings.mcp.masterOnDesc")
+						: t(isWorkerPool ? "settings.mcp.masterOffSessionReloadDesc" : "settings.mcp.masterOffDesc")
+				}
+				hint={
+					reloadPending
+						? t(isWorkerPool ? "settings.mcp.sessionReloadHint" : "settings.mcp.restartHint")
+						: undefined
+				}
+				hintTone={isWorkerPool ? "muted" : "warning"}
 				control={<Switch checked={enabled} onChange={(v) => void useSettingsStore.getState().saveMcp(v)} disabled={isSavingMcp} />}
 			/>
 		</SettingsCard>

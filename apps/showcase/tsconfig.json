@@ -16,8 +16,5 @@
 			"@inno-web/*": ["../inno-agent/web/src/*"]
 		}
 	},
-	"include": ["src", "../inno-agent/web/src/custom-elements.d.ts"]
-	// Note: files under ../inno-agent/web/src are pulled in transitively via the
-	// @inno-web/* paths mapping and type-checked as part of the program — no
-	// need to include that whole tree here.
+	"include": ["src"]
 }

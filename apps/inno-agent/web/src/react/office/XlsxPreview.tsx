@@ -12,8 +12,7 @@ const MAX_ROWS = 2000;
 
 /**
  * Render a .xlsx workbook as HTML tables (client-side via SheetJS, no
- * LibreOffice). Multiple sheets get a tab strip. Mirrors pi-web-ui's
- * ExcelArtifact styling.
+ * LibreOffice). Multiple sheets get a tab strip.
  */
 export default function XlsxPreview({ file }: { file: WorkspaceFileDetail }) {
 	const { t } = useTranslation();

@@ -102,6 +102,7 @@ export function createOfficeTools(getWorkspaceDir: () => string, unoCaller?: Uno
 	const engineStatus = defineInnoTool({
 		name: "office_engine_status",
 		label: "Office 引擎状态",
+		annotations: { readOnly: true, idempotent: true },
 		description:
 			"检查 LibreOffice 文档引擎是否可用（随包内置或系统安装），返回版本与来源。" +
 			"在处理 Word/Excel/PPT 文档前可先调用以确认能力；不可用时会给出安装指引。",
@@ -136,6 +137,7 @@ export function createOfficeTools(getWorkspaceDir: () => string, unoCaller?: Uno
 	const createDocument = defineInnoTool({
 		name: "office_create_document",
 		label: "生成 Office 文档",
+		annotations: { readOnly: false, idempotent: true, destructive: true },
 		description:
 			"从零生成一份新的 Word/PPT/Excel 文档到工作区。模型只写受限中间格式，OOXML 由引擎生成：\n" +
 			DOCX_HTML_CONTRACT + "\n" + PPTX_DSL_CONTRACT + "\n" +
@@ -191,6 +193,7 @@ export function createOfficeTools(getWorkspaceDir: () => string, unoCaller?: Uno
 	const openDocument = defineInnoTool({
 		name: "office_open_document",
 		label: "打开 Office 文档",
+		annotations: { readOnly: true, idempotent: false },
 		description:
 			"用 LibreOffice 引擎打开工作区内的 docx/xlsx/pptx（也支持 odt/ods/odp）文档，" +
 			"返回 docId、文档类型和结构大纲（段落列表 / 工作表列表 / 幻灯片列表）。" +
@@ -227,6 +230,7 @@ export function createOfficeTools(getWorkspaceDir: () => string, unoCaller?: Uno
 	const editDocument = defineInnoTool({
 		name: "office_edit_document",
 		label: "编辑 Office 文档",
+		annotations: { readOnly: false, idempotent: false, destructive: true },
 		description:
 			"对已打开的文档执行一批原子编辑操作（按顺序执行，单个失败不中断后续），" +
 			"可选择保存。先用 office_open_document 拿到 docId 和结构大纲再编辑。\n" +
@@ -288,6 +292,7 @@ export function createOfficeTools(getWorkspaceDir: () => string, unoCaller?: Uno
 	const renderDocument = defineInnoTool({
 		name: "office_render_document",
 		label: "渲染 Office 文档",
+		annotations: { readOnly: false, idempotent: true },
 		description:
 			"生成或编辑 Office 文档后检查排版。默认 mode=check：在系统临时目录渲染，直接返回页面图片供模型检查，" +
 			"返回后自动清理 PDF/PNG，不在工作区留下预览文件，也无需 read。按 nextPage 分批检查到末页。" +
@@ -363,6 +368,7 @@ export function createOfficeTools(getWorkspaceDir: () => string, unoCaller?: Uno
 	const closeDocument = defineInnoTool({
 		name: "office_close_document",
 		label: "关闭 Office 文档",
+		annotations: { readOnly: false, idempotent: true },
 		description:
 			"关闭 office_open_document 打开的文档句柄，释放 LibreOffice 内存。" +
 			"编辑任务结束后调用；未保存的修改会丢失（需要保存请用 office_edit_document 的 save/saveAs）。",

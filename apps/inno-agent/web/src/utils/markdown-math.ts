@@ -36,8 +36,8 @@ function findClosingDollar(source: string, start: number): number {
 
 interface DelimitedMathOptions {
 	/**
-	 * "preserve" keeps the model-friendly `\(...\)` / `\[...\]` delimiters for
-	 * renderers that understand them (mini-lit MarkdownBlock / pi-web-ui).
+	 * "preserve" keeps the model-friendly `\(...\)` / `\[...\]` delimiters unchanged
+	 * for callers that expect raw LaTeX delimiters to pass through.
 	 * "streamdown" translates them to remark-math's canonical dollar form:
 	 * inline `\(...\)` becomes single-line `$$...$$` (parsed as inline math even
 	 * when ambiguous single-dollar math is disabled), display `\[...\]` becomes
@@ -190,9 +190,8 @@ function normalizeOutsideFencedCode(content: string, options: DelimitedMathOptio
 }
 
 /**
- * Normalizes math for the mini-lit / pi-web-ui renderers, which parse
- * `$...$`, `\(...\)` (inline) and `$$...$$`, `\[...\]` (display) natively.
- * Delimiters are preserved; only the expressions inside are normalized.
+ * Normalizes math expressions while preserving `$...$`, `\(...\)` (inline),
+ * and `$$...$$`, `\[...\]` (display) delimiters untouched.
  */
 export function normalizeMarkdownMath(content: string): string {
 	if (!content || !/[<&$\\]/.test(content)) return content;

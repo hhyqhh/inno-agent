@@ -120,7 +120,7 @@
 	--inno-font-weight-bold: 700;
 
 	/* Route Tailwind font, weight, mono CJK fallback, and text utilities through
-	   unlayered :root so they beat pi-web-ui's unlayered defaults and @layer theme. */
+	   unlayered :root so they beat Tailwind's @layer theme defaults. */
 	--font-sans: var(--inno-font-family-body);
 	--default-font-family: var(--inno-font-family-body);
 	--font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", "PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans CJK SC", monospace;

@@ -16,10 +16,8 @@ import {
 	getCurrentSessionId,
 	getLoadedSkills,
 	getSessionIfInitialized,
-	reloadResources,
 	setPromptEventObserver,
 	setWorkspaceCwdResolver,
-	syncConfig,
 } from "./agent/pi-runner.js";
 import { getAgentExecutor, InProcessAgentExecutor, setAgentExecutor } from "./agent/executor.js";
 import type { WorkerPoolExecutor } from "./agent/worker-pool.js";
@@ -67,6 +65,7 @@ import { fileExistsAsync } from "./server/chat-helpers.js";
 import type { JobsRouteContext } from "./server/routes/jobs.js";
 import { buildSafeSettings } from "./server/routes/settings.js";
 import { capturePluginRuntimeBaseline } from "./server/routes/plugins.js";
+import { createSkillsReloadScheduler, createWorkerConfigSyncTracker } from "./server/worker-config-sync.js";
 import { setConfiguredLibreOfficePath, setManagedLibreOfficeDir } from "./office/engine-locator.js";
 import { getManagedLibreOfficeRoot } from "./office/libreoffice-installer.js";
 import type { WorkspacesRouteContext } from "./server/routes/workspaces.js";
@@ -182,25 +181,13 @@ export function createServerApp(options: ServerAppOptions): ServerApp {
 
 	let mcpHub: McpHub | null = null;
 	let ownedWorkerPool: WorkerPoolExecutor | null = null;
-	let lastMcpEnabled: boolean | undefined;
+	const workerConfigSync = createWorkerConfigSyncTracker({
+		getMcpHub: () => mcpHub,
+		getWorkerPool: () => ownedWorkerPool,
+	});
 
 	const configStore = createFileConfigStore(paths.configPath, {
-		onSync: (next) => {
-			syncConfig(next);
-			const executor = getAgentExecutor();
-			if (executor.mode === "worker-pool") executor.syncConfig(next);
-			const nextMcpEnabled = next.mcp?.enabled === true;
-			if (mcpHub && ownedWorkerPool && lastMcpEnabled !== undefined && nextMcpEnabled !== lastMcpEnabled) {
-				lastMcpEnabled = nextMcpEnabled;
-				const hub = mcpHub;
-				const pool = ownedWorkerPool;
-				void hub.reload().then((changed) => {
-					if (changed && ownedWorkerPool === pool) pool.markWorkersStale();
-				}).catch((err) => {
-					logger.warn({ err }, "[inno-server] Master McpHub config-sync reload failed");
-				});
-			}
-		},
+		onSync: (next) => workerConfigSync.onConfigSync(next),
 	});
 
 	function sessionRevision(filePath: string): string {
@@ -308,27 +295,12 @@ export function createServerApp(options: ServerAppOptions): ServerApp {
 	let turnLedgerAdapter: TurnLedgerAdapter | null = null;
 	let interruptedOnBootCount = 0;
 
-	function scheduleSkillsReload(): void {
-		void ensureAgentReady().then(async () => {
-			if (ownedWorkerPool) {
-				await reloadResources().catch((err) => {
-					logger.warn({ err }, "[inno-server] standalone skills reload failed");
-				});
-				if (mcpHub) {
-					const toolsChanged = await mcpHub.reload().catch((err) => {
-						logger.warn({ err }, "[inno-server] Master McpHub reload failed");
-						return false;
-					});
-					if (toolsChanged) {
-						ownedWorkerPool.markWorkersStale();
-					}
-				}
-			}
-			await getAgentExecutor().reloadResources();
-		}).catch((err) => {
-			logger.warn({ err }, "[inno-server] skills reload failed");
-		});
-	}
+	const skillsReloader = createSkillsReloadScheduler({
+		ensureAgentReady,
+		getMcpHub: () => mcpHub,
+		getWorkerPool: () => ownedWorkerPool,
+	});
+	const scheduleSkillsReload = () => skillsReloader.schedule();
 
 	/**
 	 * One-shot lazy bootstrap. Idempotent — concurrent requests while the first
@@ -484,19 +456,25 @@ export function createServerApp(options: ServerAppOptions): ServerApp {
 				sessionFileFromId,
 				onHandlesChanged: (handles) => {
 					if ("mcpHub" in handles) mcpHub = handles.mcpHub ?? null;
-					if ("lastMcpEnabled" in handles) lastMcpEnabled = handles.lastMcpEnabled;
-					if ("ownedWorkerPool" in handles) ownedWorkerPool = handles.ownedWorkerPool ?? null;
+					if ("lastMcpEnabled" in handles) workerConfigSync.setMcpEnabledBaseline(handles.lastMcpEnabled);
+					if ("ownedWorkerPool" in handles) {
+						ownedWorkerPool = handles.ownedWorkerPool ?? null;
+						workerConfigSync.setPoolExtensionBaseline(configStore.get(), Boolean(ownedWorkerPool));
+					}
 				},
 			});
 			mcpHub = runtime.mcpHub;
-			lastMcpEnabled = runtime.lastMcpEnabled;
 			ownedWorkerPool = runtime.ownedWorkerPool;
+			workerConfigSync.setMcpEnabledBaseline(runtime.lastMcpEnabled);
+			if (ownedWorkerPool) {
+				workerConfigSync.setPoolExtensionBaseline(configStore.get(), true);
+			}
 			scheduler = runtime.scheduler;
 			agentReady = true;
 		})().catch((err) => {
 			mcpHub = null;
 			ownedWorkerPool = null;
-			lastMcpEnabled = undefined;
+			workerConfigSync.reset();
 			const rawMsg = err instanceof Error ? err.message : String(err);
 			agentError = sanitizeHomePath(rawMsg.split("\n", 1)[0]).slice(0, 200);
 			agentReadyPromise = null;
@@ -702,7 +680,12 @@ export function createServerApp(options: ServerAppOptions): ServerApp {
 					get workspaceRegistry() { return workspaceRegistry; },
 				},
 				jobs: jobsCtx,
-				plugins: { paths, configStore, scheduleSkillsReload },
+				plugins: {
+					paths,
+					configStore,
+					scheduleSkillsReload,
+					getExecutionMode: () => getAgentExecutor().mode,
+				},
 				btw: btwCtx,
 				chat: chatCtx,
 				skills: skillsCtx,
@@ -790,6 +773,7 @@ export function createServerApp(options: ServerAppOptions): ServerApp {
 	permissionBridge.setPersistence(createPermissionBridgePersistence(() => stateDb));
 
 	function cleanupSync(): void {
+		skillsReloader.cancel();
 		eventLoopMonitor.stop();
 		setWorkspaceCwdResolver(null);
 		setPromptEventObserver(null);
@@ -806,7 +790,7 @@ export function createServerApp(options: ServerAppOptions): ServerApp {
 	async function cleanupAsync(): Promise<void> {
 		const activeHub = mcpHub;
 		mcpHub = null;
-		lastMcpEnabled = undefined;
+		workerConfigSync.reset();
 		const poolToReset = ownedWorkerPool;
 		ownedWorkerPool = null;
 

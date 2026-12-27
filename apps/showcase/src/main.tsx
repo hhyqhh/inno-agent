@@ -3,7 +3,7 @@
 import { installMockFetch } from "./mock/runtime.js";
 installMockFetch();
 
-// Full product stylesheet (pi-web-ui css + tailwind + themes + chat styles).
+// Full product stylesheet (tailwind + katex + themes + chat styles).
 import "@inno-web/app.css";
 import "./i18n.js";
 import "./showcase.css";

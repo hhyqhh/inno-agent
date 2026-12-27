@@ -8,7 +8,6 @@ import { ChatCenter } from "@inno-web/react/ChatCenter.js";
 import { FeaturePage } from "@inno-web/react/FeaturePage.js";
 import { SessionSidebar } from "@inno-web/react/SessionSidebar.js";
 import { WorkspacePanel } from "@inno-web/react/WorkspacePanel.js";
-import { InnoDndProvider } from "@inno-web/react/ui/dnd-backend.js";
 import { fetchCaseIndex } from "./cases.js";
 import { mockBackend } from "./mock/runtime.js";
 import { ReplayTransport } from "./replay/Transport.js";
@@ -131,9 +130,8 @@ export function App() {
 	const layoutWorkspaceMode = chatVisible ? app.workspaceMode : "collapsed";
 
 	return (
-		<InnoDndProvider>
-			<div
-				className={`relative app-layout app-layout--sidebar-${app.sidebarCollapsed ? "collapsed" : "expanded"} app-layout--workspace-${layoutWorkspaceMode}`}
+		<div
+			className={`relative app-layout app-layout--sidebar-${app.sidebarCollapsed ? "collapsed" : "expanded"} app-layout--workspace-${layoutWorkspaceMode}`}
 				style={{ "--inno-workspace-width": `${app.workspaceWidth}px` } as React.CSSProperties}
 			>
 				<SessionSidebar
@@ -158,8 +156,7 @@ export function App() {
 				) : (
 					<FeaturePage page={app.page as Exclude<AppPage, "chat">} isDesktopWindow={false} />
 				)}
-				<ReplayTransport />
-			</div>
-		</InnoDndProvider>
+			<ReplayTransport />
+		</div>
 	);
 }

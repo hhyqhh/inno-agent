@@ -104,12 +104,14 @@ function ContextManagementCard({ settings }: { settings: InnoSettings }) {
 		void useSettingsStore.getState().saveSmartCompact({ preset: value as SmartCompactPreset }).catch(() => undefined);
 	}
 
+	const isWorkerPool = (useSettingsStore((s) => s.settings?.executionMode) ?? settings.executionMode) === "worker-pool";
+
 	const toggleHint = !state.runtimeSupported
 		? t("settings.smartCompact.unsupported")
 		: changed
-			? t("settings.smartCompact.restartHint")
+			? t(isWorkerPool ? "settings.smartCompact.sessionReloadHint" : "settings.smartCompact.restartHint")
 			: undefined;
-	const toggleHintTone = !state.runtimeSupported || changed ? "warning" : "muted";
+	const toggleHintTone = !state.runtimeSupported || (changed && !isWorkerPool) ? "warning" : "muted";
 	const thresholdDisabled = !state.isReady || state.isSaving || !state.enabled || !state.runtimeSupported || state.settingsError;
 
 	return (

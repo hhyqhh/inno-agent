@@ -13,5 +13,5 @@
 		"isolatedModules": true,
 		"noEmit": true
 	},
-	"include": ["vite.config.ts", "vite-shared-plugins.ts"]
+	"include": ["vite.config.ts"]
 }

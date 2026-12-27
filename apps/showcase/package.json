@@ -10,7 +10,6 @@
 		"preview": "vite preview"
 	},
 	"dependencies": {
-		"@earendil-works/pi-web-ui": "^0.75.3",
 		"i18next": "^27.2.10",
 		"lucide-react": "^1.85.0",
 		"motion": "^14.14.0",

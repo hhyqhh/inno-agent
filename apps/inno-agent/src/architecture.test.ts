@@ -32,63 +32,113 @@ function extractRelativeImports(filePath: string): string[] {
 	return imports;
 }
 
-describe("backend module dependency boundaries", () => {
+interface ArchitectureRule {
+	id: string;
+	description: string;
+	from: (relPath: string) => boolean;
+	forbidTarget?: (targetRelPath: string) => boolean;
+	allowOnlyTarget?: (targetRelPath: string) => boolean;
+	allowedExceptions?: ReadonlySet<string>;
+}
+
+const DOMAIN_LAYER_RE = /^(?:memory|agent|channels|scheduler|checkins|office|terminal|workspace|presets|content-source|mcp|skill-generator)\//;
+const SERVER_LAYER_RE = /^server\/|^server(?:-app)?\.ts$/;
+
+const BACKEND_ARCHITECTURE_POLICY: readonly ArchitectureRule[] = [
+	{
+		id: "storage-leaf",
+		description: "keeps storage/ leaf-level with zero sibling or parent module dependencies",
+		from: (rel) => rel.startsWith("storage/"),
+		forbidTarget: (target) => !target.startsWith("storage/"),
+	},
+	{
+		id: "telemetry-leaf",
+		description: "keeps telemetry/ leaf-level (only logger.ts and sibling telemetry files allowed)",
+		from: (rel) => rel.startsWith("telemetry/"),
+		allowOnlyTarget: (target) => target.startsWith("telemetry/") || target === "logger.ts",
+	},
+	{
+		id: "shared-foundation",
+		description: "keeps shared/ restricted to shared/, storage/, telemetry/, and logger.ts",
+		from: (rel) => rel.startsWith("shared/"),
+		allowOnlyTarget: (target) =>
+			target.startsWith("shared/")
+			|| target.startsWith("storage/")
+			|| target.startsWith("telemetry/")
+			|| target === "logger.ts",
+	},
+	{
+		id: "utils-foundation",
+		description: "forbids utils/ from importing higher-level domain or server modules",
+		from: (rel) => rel.startsWith("utils/"),
+		forbidTarget: (target) => DOMAIN_LAYER_RE.test(target) || SERVER_LAYER_RE.test(target),
+	},
+	{
+		id: "domain-never-imports-server",
+		description: "forbids domain modules from importing server/, server-app.ts, or server.ts",
+		from: (rel) => DOMAIN_LAYER_RE.test(rel),
+		forbidTarget: (target) => SERVER_LAYER_RE.test(target),
+	},
+	{
+		id: "config-never-imports-scheduler",
+		description: "forbids config modules from importing scheduler/",
+		from: (rel) => rel === "config.ts" || rel.startsWith("config-"),
+		forbidTarget: (target) => target.startsWith("scheduler/"),
+	},
+	{
+		id: "runtime-never-imports-office",
+		description: "forbids runtime.ts from importing office/",
+		from: (rel) => rel === "runtime.ts",
+		forbidTarget: (target) => target.startsWith("office/"),
+	},
+	{
+		id: "agent-scheduler-acyclic",
+		description: "forbids agent/ from importing scheduler/",
+		from: (rel) => rel.startsWith("agent/"),
+		forbidTarget: (target) => target.startsWith("scheduler/"),
+	},
+	{
+		id: "scheduler-checkins-acyclic",
+		description: "forbids scheduler/ from importing checkins/",
+		from: (rel) => rel.startsWith("scheduler/"),
+		forbidTarget: (target) => target.startsWith("checkins/"),
+	},
+	{
+		id: "content-source-presets-acyclic",
+		description: "forbids content-source/ from importing presets/",
+		from: (rel) => rel.startsWith("content-source/"),
+		forbidTarget: (target) => target.startsWith("presets/"),
+	},
+];
+
+describe("backend declarative architecture policy", () => {
 	const files = collectTsFiles(SRC_DIR);
 
-	function violationsFor(
-		sourceMatch: (relPath: string) => boolean,
-		forbiddenTarget: (targetRelPath: string) => boolean,
-	): string[] {
+	function violationsFor(rule: ArchitectureRule): string[] {
 		const violations: string[] = [];
 		for (const file of files) {
 			const rel = relative(SRC_DIR, file).replaceAll("\\", "/");
-			if (!sourceMatch(rel)) continue;
+			if (!rule.from(rel)) continue;
 			for (const target of extractRelativeImports(file)) {
-				if (forbiddenTarget(target)) {
-					violations.push(`${rel} -> ${target}`);
+				const edge = `${rel} -> ${target}`;
+				if (rule.allowedExceptions?.has(edge)) continue;
+				const violated = rule.allowOnlyTarget
+					? !rule.allowOnlyTarget(target)
+					: Boolean(rule.forbidTarget?.(target));
+				if (violated) {
+					violations.push(edge);
 				}
 			}
 		}
 		return violations;
 	}
 
-	it("keeps storage/ leaf-level with zero sibling or parent module dependencies", () => {
-		expect(violationsFor(
-			(rel) => rel.startsWith("storage/"),
-			(target) => !target.startsWith("storage/"),
-		)).toEqual([]);
+	it("defines unique policy rule ids", () => {
+		const ids = BACKEND_ARCHITECTURE_POLICY.map((rule) => rule.id);
+		expect(new Set(ids).size).toBe(ids.length);
 	});
 
-	it("forbids domain modules (memory, agent, channels, scheduler) from importing server/", () => {
-		expect(violationsFor(
-			(rel) => /^(memory|agent|channels|scheduler)\//.test(rel),
-			(target) => target.startsWith("server/") || target === "server.ts",
-		)).toEqual([]);
-	});
-
-	it("forbids reverse edges config -> scheduler and runtime -> office", () => {
-		expect(violationsFor(
-			(rel) => rel === "config.ts",
-			(target) => target.startsWith("scheduler/"),
-		)).toEqual([]);
-		expect(violationsFor(
-			(rel) => rel === "runtime.ts",
-			(target) => target.startsWith("office/"),
-		)).toEqual([]);
-	});
-
-	it("keeps agent/scheduler, checkins/scheduler, and presets/content-source acyclic", () => {
-		expect(violationsFor(
-			(rel) => rel.startsWith("agent/"),
-			(target) => target.startsWith("scheduler/"),
-		)).toEqual([]);
-		expect(violationsFor(
-			(rel) => rel.startsWith("scheduler/"),
-			(target) => target.startsWith("checkins/"),
-		)).toEqual([]);
-		expect(violationsFor(
-			(rel) => rel.startsWith("content-source/"),
-			(target) => target.startsWith("presets/"),
-		)).toEqual([]);
+	it.each(BACKEND_ARCHITECTURE_POLICY)("$id: $description", (rule) => {
+		expect(violationsFor(rule)).toEqual([]);
 	});
 });

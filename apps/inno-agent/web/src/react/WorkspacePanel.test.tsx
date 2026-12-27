@@ -2,7 +2,6 @@ import { useCallback, useState } from "react";
 import { act, cleanup, fireEvent, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { renderWithTooltipProvider as render } from "./test-utils.js";
-import { InnoDndProvider } from "./ui/dnd-backend.js";
 import { IconButton } from "./ui/index.js";
 import { useTerminalStore } from "../stores/terminal-store.js";
 import { useSessionsStore } from "../stores/sessions-store.js";
@@ -33,7 +32,7 @@ function Layout({ desktop = true, workbench = desktop, terminal = false }: { des
 	const [mode, setMode] = useState<WorkspaceMode>("collapsed");
 	const terminalOpen = useTerminalStore((s) => s.drawerOpen);
 	return (
-		<InnoDndProvider>
+		<>
 			<DesktopWindowChrome
 				showWorkspaceControl
 				showSidebarControl={workbench}
@@ -88,7 +87,7 @@ function Layout({ desktop = true, workbench = desktop, terminal = false }: { des
 				onWidthChange={vi.fn()}
 				onPreviewFile={vi.fn()}
 			/>
-		</InnoDndProvider>
+		</>
 	);
 }
 
@@ -334,8 +333,8 @@ describe("Workspace drag to fullscreen", () => {
 		document.documentElement.setAttribute("data-theme", theme);
 		const onModeChange = vi.fn();
 		const onWidthChange = vi.fn();
-		const view = render(<div className="app-layout"><InnoDndProvider><WorkspacePanel mode={mode} width={520}
-			onModeChange={onModeChange} onWidthChange={onWidthChange} onPreviewFile={vi.fn()} /></InnoDndProvider></div>);
+		const view = render(<div className="app-layout"><WorkspacePanel mode={mode} width={520}
+			onModeChange={onModeChange} onWidthChange={onWidthChange} onPreviewFile={vi.fn()} /></div>);
 		const handle = screen.getByRole("separator", { name: "workspace.resize" });
 		vi.spyOn(handle.closest("aside")!, "getBoundingClientRect").mockReturnValue(new DOMRect(800, 48, renderedWidth, 700));
 		const max = Number(handle.getAttribute("aria-valuemax"));
@@ -399,8 +398,8 @@ describe("Workspace drag to fullscreen", () => {
 	});
 
 	it("keeps hover and drag hints on the same side aligned with the content top", async () => {
-		render(<InnoDndProvider><WorkspacePanel mode="half" width={520}
-			onModeChange={vi.fn()} onWidthChange={vi.fn()} onPreviewFile={vi.fn()} /></InnoDndProvider>);
+		render(<WorkspacePanel mode="half" width={520}
+			onModeChange={vi.fn()} onWidthChange={vi.fn()} onPreviewFile={vi.fn()} />);
 		const handle = screen.getByRole("separator", { name: "workspace.resize" });
 		fireEvent.pointerMove(handle, { pointerType: "mouse" });
 		const hoverHint = await screen.findByRole("tooltip");
@@ -624,9 +623,9 @@ describe("Workspace resize render and persistence cost", () => {
 		const width = useAppStore((s) => s.workspaceWidth);
 		const commit = useCallback((next: number) => useAppStore.getState().setWorkspaceWidth(next), []);
 		const mode = useCallback((next: WorkspaceMode) => useAppStore.getState().setWorkspaceMode(next), []);
-		return <div className="app-layout" data-width={width}><InnoDndProvider><WorkspacePanel
+		return <div className="app-layout" data-width={width}><WorkspacePanel
 			mode="half" width={width} onModeChange={mode} onWidthChange={commit} onPreviewFile={vi.fn()}
-		/></InnoDndProvider></div>;
+		/></div>;
 	}
 
 	it.each(["light", "dark"])("keeps repeated moves out of app renders, editor renders and storage (%s)", async (theme) => {
@@ -803,8 +802,8 @@ describe("Workspace deferred resize handoff", () => {
 			setWidth(Math.min(nextWidth, getMaximumWorkspaceWidth(window.innerWidth, true, "half", true)));
 			onCommit(nextWidth);
 		}, [onCommit]);
-		return <div className="app-layout" data-width={width}><InnoDndProvider><WorkspacePanel mode="half" width={width}
-			onModeChange={changeMode} onWidthChange={commit} onResizingChange={onResizingChange} onPreviewFile={vi.fn()} /></InnoDndProvider></div>;
+		return <div className="app-layout" data-width={width}><WorkspacePanel mode="half" width={width}
+			onModeChange={changeMode} onWidthChange={commit} onResizingChange={onResizingChange} onPreviewFile={vi.fn()} /></div>;
 	}
 
 	function startHandoff(onCommit = vi.fn()) {
@@ -921,7 +920,7 @@ describe("Workspace deferred resize handoff", () => {
 		useWorkspaceStore.getState().setActiveSurface("conversation");
 
 		const { container } = render(
-			<InnoDndProvider>
+			
 				<WorkspacePanel
 					mode="full"
 					width={640}
@@ -931,7 +930,7 @@ describe("Workspace deferred resize handoff", () => {
 					onWidthChange={vi.fn()}
 					onPreviewFile={vi.fn()}
 				/>
-			</InnoDndProvider>,
+			,
 		);
 		const aside = container.querySelector("#workspace-preview");
 		expect(aside?.hasAttribute("inert")).toBe(false);
@@ -944,7 +943,7 @@ describe("Workspace deferred resize handoff", () => {
 		useWorkspaceStore.getState().openStartPage();
 
 		render(
-			<InnoDndProvider>
+			
 				<WorkspacePanel
 					mode="half"
 					width={520}
@@ -954,7 +953,7 @@ describe("Workspace deferred resize handoff", () => {
 					onWidthChange={vi.fn()}
 					onPreviewFile={vi.fn()}
 				/>
-			</InnoDndProvider>,
+			,
 		);
 
 		expect(await screen.findByText("workspacePanel.loadFailed")).toBeTruthy();
@@ -980,7 +979,7 @@ describe("Workspace deferred resize handoff", () => {
 			previewRenders.mockClear();
 
 			const { container } = render(
-				<InnoDndProvider>
+				
 					<WorkspacePanel
 						mode="full"
 						width={640}
@@ -990,7 +989,7 @@ describe("Workspace deferred resize handoff", () => {
 						onWidthChange={vi.fn()}
 						onPreviewFile={vi.fn()}
 					/>
-				</InnoDndProvider>,
+				,
 			);
 			if (surface === "btw") {
 				expect(screen.getByTestId("btw-docked")).toBeTruthy();
@@ -1019,7 +1018,7 @@ describe("Workspace deferred resize handoff", () => {
 		try {
 			useWorkspaceStore.getState().setActiveSurface("preview");
 			const { container } = render(
-				<InnoDndProvider>
+				
 					<WorkspacePanel
 						mode="half"
 						width={520}
@@ -1029,7 +1028,7 @@ describe("Workspace deferred resize handoff", () => {
 						onWidthChange={vi.fn()}
 						onPreviewFile={vi.fn()}
 					/>
-				</InnoDndProvider>,
+				,
 			);
 			expect(await screen.findByLabelText("File preview")).toBeTruthy();
 

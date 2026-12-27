@@ -121,6 +121,43 @@ describe("plugins routes", () => {
 		expect(onRes.body.plugin.restartRequired).toBe(false);
 	});
 
+	it("reports session-reload activation and never sets restartRequired in worker-pool mode", async () => {
+		const initial = { providers: {}, plugins: { officeEngine: { enabled: true }, codemode: { enabled: false } } } as InnoConfig;
+		capturePluginRuntimeBaseline(initial);
+		const configStore = createMemoryConfigStore(initial);
+		const app = routeTestApp((router) => registerPluginsRoutes(router, {
+			paths: { configPath: "/test/config.json", configDir: "/test" } as RuntimePaths,
+			configStore,
+			scheduleSkillsReload: vi.fn(),
+			getExecutionMode: () => "worker-pool",
+		}));
+
+		const listRes = await app.request("/api/plugins");
+		expect(listRes.status).toBe(200);
+		const listed = (await listRes.json()) as { plugins: Array<{ id: string; activation: string; restartRequired: boolean }> };
+		expect(listed.plugins.find((p) => p.id === "codemode")).toMatchObject({
+			activation: "session-reload",
+			restartRequired: false,
+		});
+		expect(listed.plugins.find((p) => p.id === "word-editor")).toMatchObject({
+			activation: "immediate",
+			restartRequired: false,
+		});
+
+		const toggled = await requestJson<{ plugin: { activation: string; restartRequired: boolean; enabled: boolean } }>(
+			app,
+			"PUT",
+			"/api/plugins/codemode",
+			{ enabled: true },
+		);
+		expect(toggled.status).toBe(200);
+		expect(toggled.body.plugin).toMatchObject({
+			enabled: true,
+			activation: "session-reload",
+			restartRequired: false,
+		});
+	});
+
 	it("preserves concurrent config mutations while office-engine inspection is in flight", async () => {
 		const configStore = createMemoryConfigStore({
 			providers: {},

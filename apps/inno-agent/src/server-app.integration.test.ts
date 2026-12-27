@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { WebSocket, WebSocketServer } from "ws";
 import { getAgentExecutor } from "./agent/executor.js";
+import type { WorkerPoolExecutor } from "./agent/worker-pool.js";
 import { getSessionIfInitialized } from "./agent/pi-runner.js";
 import { resolveRuntimePaths } from "./runtime.js";
 import { closeWebSocketServer, createServerApp, type ServerApp } from "./server-app.js";
@@ -528,6 +529,43 @@ describe("createServerApp HTTP integration (probes, diagnostics, auth, streaming
 			expect(diag.readiness).toMatchObject({ ready: true, agentReady: true, executionMode: "worker-pool" });
 			expect(diag.workerPool).toMatchObject({ maxWorkers: expect.any(Number), warmWorkers: 0 });
 			expect(diag.mcpHub).toMatchObject({ enabled: false, started: false, toolCount: 0 });
+
+			const pool = getAgentExecutor() as WorkerPoolExecutor;
+			const staleSpy = vi.spyOn(pool, "markWorkersStale");
+
+			const codemodeRes = await fetch(`${baseUrl}/api/plugins/codemode`, {
+				method: "PUT",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({ enabled: true }),
+			});
+			expect(codemodeRes.status).toBe(200);
+			const codemodeBody = await codemodeRes.json() as { plugin: { activation: string; restartRequired: boolean; enabled: boolean } };
+			expect(codemodeBody.plugin).toMatchObject({ enabled: true, activation: "session-reload", restartRequired: false });
+			expect(staleSpy).toHaveBeenCalledTimes(1);
+
+			const litRes = await fetch(`${baseUrl}/api/settings/literature-review`, {
+				method: "PUT",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({ enabled: true }),
+			});
+			expect(litRes.status).toBe(200);
+			expect(staleSpy).toHaveBeenCalledTimes(2);
+
+			// UI-only built-in editors stay immediate and do not recycle agent workers.
+			const editorRes = await fetch(`${baseUrl}/api/plugins/word-editor`, {
+				method: "PUT",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({ enabled: false }),
+			});
+			expect(editorRes.status).toBe(200);
+			const editorBody = await editorRes.json() as { plugin: { activation: string; restartRequired: boolean } };
+			expect(editorBody.plugin).toMatchObject({ activation: "immediate", restartRequired: false });
+			expect(staleSpy).toHaveBeenCalledTimes(2);
+
+			const settingsRes = await fetch(`${baseUrl}/api/settings`);
+			expect(settingsRes.status).toBe(200);
+			const settingsBody = await settingsRes.json() as { executionMode?: string };
+			expect(settingsBody.executionMode).toBe("worker-pool");
 
 			await app.close();
 			expect(getAgentExecutor().mode).toBe("in-process");

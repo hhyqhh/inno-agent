@@ -51,6 +51,7 @@ function parseSelection(value: string): { provider: string; model: string } {
 export function LiteratureReviewSettingsCard({ settings }: { settings: InnoSettings }) {
 	const { t } = useTranslation();
 	const saved = settings.literatureReview ?? EMPTY_SETTINGS;
+	const isWorkerPool = settings.executionMode === "worker-pool";
 	const [open, setOpen] = useState(false);
 	const [advancedOpen, setAdvancedOpen] = useState(false);
 	const [data, setData] = useState<LiteratureReviewSettings>(saved);
@@ -185,7 +186,11 @@ export function LiteratureReviewSettingsCard({ settings }: { settings: InnoSetti
 			<div className="grid gap-4">
 				<SettingsRow
 					label={t("settings.literatureReview.enable")}
-					description={t("settings.literatureReview.enableDesc")}
+					description={t(
+						isWorkerPool
+							? "settings.literatureReview.enableSessionReloadDesc"
+							: "settings.literatureReview.enableDesc",
+					)}
 					hint={!saved.runtimeSupported ? t("settings.literatureReview.unsupported") : undefined}
 					hintTone="danger"
 					control={
@@ -360,7 +365,11 @@ export function LiteratureReviewSettingsCard({ settings }: { settings: InnoSetti
 						</p>
 						{savedVisible ? (
 							<p className="text-xs text-[var(--inno-text-muted)]">
-								{t("settings.literatureReview.restartHint")}
+								{t(
+									isWorkerPool
+										? "settings.literatureReview.sessionReloadHint"
+										: "settings.literatureReview.restartHint",
+								)}
 							</p>
 						) : null}
 					</div>

@@ -1,5 +1,5 @@
 export type PluginCategory = "office" | "agent";
-export type PluginActivation = "immediate" | "restart";
+export type PluginActivation = "immediate" | "session-reload" | "restart";
 export type PluginRuntimeKind = "local-engine" | "builtin-editor" | "agent-extension";
 
 export type PluginId =

@@ -3,6 +3,7 @@ import {
 	isComputerUseEnabled,
 	type InnoConfig,
 } from "../../config.js";
+import { getAgentExecutor, type ExecutionMode } from "../../agent/executor.js";
 import type { ConfigStore } from "../config-store.js";
 import {
 	inspectOfficeEngine,
@@ -26,7 +27,7 @@ import { openSse } from "../sse.js";
 import { HttpError } from "../http-helpers.js";
 
 export type PluginCategory = "office" | "agent";
-export type PluginActivation = "immediate" | "restart";
+export type PluginActivation = "immediate" | "session-reload" | "restart";
 export type PluginRuntimeKind = "local-engine" | "builtin-editor" | "agent-extension";
 
 export type PluginId =
@@ -55,7 +56,7 @@ export interface PluginDescriptor {
 	category: PluginCategory;
 	runtimeKind: PluginRuntimeKind;
 	enabled: boolean;
-	/** True only when a restart-scoped plugin's persisted state differs from the running process baseline. */
+	/** True when a restart-scoped plugin requires a full process restart (`in-process` mode). */
 	restartRequired: boolean;
 	activation: PluginActivation;
 	tools: string[];
@@ -80,6 +81,7 @@ export interface PluginsRouteContext {
 	paths: RuntimePaths;
 	configStore: ConfigStore;
 	scheduleSkillsReload: () => void;
+	getExecutionMode?: () => ExecutionMode;
 }
 
 const VALID_PLUGIN_IDS = new Set<PluginId>([
@@ -121,12 +123,20 @@ export function resetPluginRuntimeBaselineForTest(): void {
 	runtimeBaseline = null;
 }
 
-export async function buildPluginsOverview(config: InnoConfig): Promise<PluginsOverviewResponse> {
+export async function buildPluginsOverview(
+	config: InnoConfig,
+	options?: { executionMode?: ExecutionMode },
+): Promise<PluginsOverviewResponse> {
 	const officeInspection = await inspectOfficeEngine();
 	if (!runtimeBaseline) {
 		runtimeBaseline = resolveRestartScopedStates(config);
 	}
 	const currentRestartStates = resolveRestartScopedStates(config);
+	const executionMode = options?.executionMode ?? getAgentExecutor().mode;
+	const usesWorkerPoolReload = executionMode === "worker-pool";
+	const extensionActivation: PluginActivation = usesWorkerPoolReload ? "session-reload" : "restart";
+	const needsRestart = (id: RestartScopedPluginId): boolean =>
+		usesWorkerPoolReload ? false : currentRestartStates[id] !== runtimeBaseline![id];
 
 	const plugins: PluginDescriptor[] = [
 		{
@@ -134,8 +144,8 @@ export async function buildPluginsOverview(config: InnoConfig): Promise<PluginsO
 			category: "office",
 			runtimeKind: "local-engine",
 			enabled: currentRestartStates["office-engine"],
-			restartRequired: currentRestartStates["office-engine"] !== runtimeBaseline["office-engine"],
-			activation: "restart",
+			restartRequired: needsRestart("office-engine"),
+			activation: extensionActivation,
 			tools: [
 				"office_engine_status",
 				"office_create_document",
@@ -214,8 +224,8 @@ export async function buildPluginsOverview(config: InnoConfig): Promise<PluginsO
 			category: "agent",
 			runtimeKind: "agent-extension",
 			enabled: currentRestartStates["computer-use"],
-			restartRequired: currentRestartStates["computer-use"] !== runtimeBaseline["computer-use"],
-			activation: "restart",
+			restartRequired: needsRestart("computer-use"),
+			activation: extensionActivation,
 			tools: ["find_roots", "observe_ui", "search_ui", "act_ui"],
 			surfaces: [],
 			source: {
@@ -235,8 +245,8 @@ export async function buildPluginsOverview(config: InnoConfig): Promise<PluginsO
 			category: "agent",
 			runtimeKind: "agent-extension",
 			enabled: currentRestartStates.codemode,
-			restartRequired: currentRestartStates.codemode !== runtimeBaseline.codemode,
-			activation: "restart",
+			restartRequired: needsRestart("codemode"),
+			activation: extensionActivation,
 			tools: ["codemode"],
 			surfaces: [],
 			source: {
@@ -262,12 +272,13 @@ export async function buildPluginsOverview(config: InnoConfig): Promise<PluginsO
  */
 export function registerPluginsRoutes(app: HttpApp, ctx: PluginsRouteContext) {
 	const { paths, configStore } = ctx;
+	const resolveMode = (): ExecutionMode => ctx.getExecutionMode?.() ?? getAgentExecutor().mode;
 	const applyConfigUpdate = (
 		updater: (current: InnoConfig) => InnoConfig | void,
 	): Promise<InnoConfig> => configStore.mutate(updater);
 
 	app.get("/api/plugins", async (c) => {
-		return honoJson(c, 200, await buildPluginsOverview(configStore.get()));
+		return honoJson(c, 200, await buildPluginsOverview(configStore.get(), { executionMode: resolveMode() }));
 	});
 
 	app.post("/api/plugins/office-engine/check", async (c) => {
@@ -299,7 +310,7 @@ export function registerPluginsRoutes(app: HttpApp, ctx: PluginsRouteContext) {
 		const complete = async (progress: LibreOfficeInstallProgress) => {
 			let overview: PluginsOverviewResponse | undefined;
 			try {
-				overview = await buildPluginsOverview(configStore.get());
+				overview = await buildPluginsOverview(configStore.get(), { executionMode: resolveMode() });
 			} catch {
 				// The installer result remains useful even if engine inspection fails.
 			}
@@ -323,7 +334,9 @@ export function registerPluginsRoutes(app: HttpApp, ctx: PluginsRouteContext) {
 
 	app.delete("/api/plugins/office-engine/managed", async (c) => {
 		await uninstallManagedLibreOffice(paths.dataDir);
-		return honoJson(c, 200, { overview: await buildPluginsOverview(configStore.get()) });
+		return honoJson(c, 200, {
+			overview: await buildPluginsOverview(configStore.get(), { executionMode: resolveMode() }),
+		});
 	});
 
 	app.put("/api/plugins/:id", async (c) => {
@@ -397,7 +410,7 @@ export function registerPluginsRoutes(app: HttpApp, ctx: PluginsRouteContext) {
 			else if (officePathUpdate?.kind === "set") setConfiguredLibreOfficePath(officePathUpdate.path);
 		}
 
-		const overview = await buildPluginsOverview(latestConfig);
+		const overview = await buildPluginsOverview(latestConfig, { executionMode: resolveMode() });
 		const updated = overview.plugins.find((p) => p.id === id);
 		return honoJson(c, 200, { plugin: updated, overview });
 	});

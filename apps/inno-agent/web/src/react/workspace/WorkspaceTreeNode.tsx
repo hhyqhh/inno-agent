@@ -124,9 +124,8 @@ export function WorkspaceTreeNode({ node, style, dragHandle }: NodeRendererProps
 
 	const row = (
 		<div
-			// Files use the native file-binding drag source below. Keeping the
-			// arborist drag handle on the same element makes react-dnd treat the
-			// file drag as a tree move and prevents the composer from receiving it.
+			// Files use the native file-binding drag source below, so attach react-arborist's
+			// @dnd-kit dragHandle only on directories to keep file drags clean for composer drops.
 			ref={(element) => {
 				rowRef.current = element;
 				if (!isFileDragSource) dragHandle?.(element);

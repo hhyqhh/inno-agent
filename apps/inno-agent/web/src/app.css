@@ -4,7 +4,6 @@
  * imported here in explicit cascade order (with ./themes.css as the sole global
  * theme token sheet). Do not co-locate CSS files inside ./react/.
  */
-@import "@earendil-works/pi-web-ui/app.css";
 @import "streamdown/styles.css";
 @import "katex/dist/katex.min.css";
 @import "remark-github-blockquote-alert/alert.css";

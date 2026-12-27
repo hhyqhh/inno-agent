@@ -2,6 +2,7 @@ import { getSupportedThinkingLevels } from "@earendil-works/pi-ai";
 import type { Model, ModelThinkingLevel } from "@earendil-works/pi-ai";
 import { honoJson, type HttpApp, parseHonoValidatedBody } from "../hono-helpers.js";
 import { JsonObjectSchema } from "../route-schemas.js";
+import { getAgentExecutor } from "../../agent/executor.js";
 import { getAvailableModels, getSessionIfInitialized } from "../../agent/pi-runner.js";
 import { writePermissionPolicyConfigAsync } from "../../agent/permission-system-config.js";
 import {
@@ -202,6 +203,7 @@ export async function buildSafeSettings(config: InnoConfig) {
 		// Overrides the raw config block so embedding/Semantic Scholar secrets
 		// are never exposed by the top-level spread above.
 		literatureReview: getLiteratureReviewSettingsView(config),
+		executionMode: getAgentExecutor().mode,
 	};
 }
 
@@ -446,8 +448,8 @@ export function registerSettingsRoutes(app: HttpApp, ctx: SettingsRouteContext) 
 		return honoJson(c, 200, await buildSafeSettings(updatedConfig));
 	});
 
-	// --- Literature review settings. Extension registration is restart-scoped;
-	// model and embedding changes therefore take effect on the next restart. ---
+	// --- Literature review settings. Extension registration reloads on new
+	// worker sessions in `worker-pool` mode or after restart in `in-process` mode. ---
 	app.post("/api/settings/literature-review/test", async (c) => {
 		const body = await parseHonoValidatedBody(c, JsonObjectSchema) as LiteratureReviewSettingsPatch;
 		try {

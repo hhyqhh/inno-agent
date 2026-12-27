@@ -2,7 +2,6 @@ import { Component, lazy, memo, Suspense, useCallback, useEffect, useLayoutEffec
 import { createPortal, flushSync } from "react-dom";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
-import { useDragDropManager } from "react-dnd";
 import { Maximize2, Minimize2, Terminal as TerminalIcon } from "lucide-react";
 import { getDesktopBridge, isDesktopApp } from "../platform/desktop-bridge.js";
 import { getEffectiveWorkspaceWidth, getMaximumWorkspaceWidth, getSidebarLayoutWidth, hasWorkbenchSidebar, WORKSPACE_MAX_WIDTH, WORKSPACE_MIN_WIDTH, WORKSPACE_QUARTER_MIN_WIDTH } from "../stores/app-layout.js";
@@ -207,7 +206,6 @@ function WorkspaceContentFallback() {
 
 function WorkspacePanelContent({ mode, width, onModeChange, onWidthChange, onResizingChange, onPreviewFile, showFileTree = true, merged = false, showTerminalToggle = true, conversationVisible = false }: WorkspacePanelProps) {
 	const { t } = useTranslation();
-	const dndManager = useDragDropManager();
 	const resolvedWidth = width ?? useAppStore.getState().workspaceWidth;
 	const [isResizing, setIsResizing] = useState(false);
 	const [settledWidth, setSettledWidth] = useState<number | string | null>(null);
@@ -740,11 +738,6 @@ function WorkspacePanelContent({ mode, width, onModeChange, onWidthChange, onRes
 			</div>, document.body,
 		)
 		: null;
-	useEffect(() => () => {
-		if (dndManager.getMonitor().isDragging()) {
-			dndManager.getActions().endDrag();
-		}
-	}, [dndManager]);
 
 	const animateWidth = settledWidth !== null && !collapsed && !isResizing;
 	// Sync the PPT instant-width flag onto .app-layout only when the active

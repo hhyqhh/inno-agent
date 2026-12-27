@@ -217,11 +217,12 @@ export interface InnoSettings {
 		smartCompact?: { enabled?: boolean };
 		literatureReview?: { enabled?: boolean };
 	};
+	/** Active backend agent execution mode (`worker-pool` hot-reloads extensions between sessions). */
+	executionMode?: "in-process" | "worker-pool";
 	/** Effective computer-use state from the backend (resolves the
 	 *  INNO_DESKTOP default; `explicit` is the user's override, null = unset). */
 	computerUse?: { enabled: boolean; explicit: boolean | null; isDesktop: boolean };
-	/** Effective codemode state from the backend; restart-required like
-	 *  computer use (extension registers at session init). */
+	/** Effective codemode state from the backend (`worker-pool` reloads workers; `in-process` requires restart). */
 	codemode?: { enabled: boolean };
 	/** Effective Smart Compact state. Presets map to roughly 153K/297K/504K
 	 * tokens on large windows; smaller windows use the same percentages. */

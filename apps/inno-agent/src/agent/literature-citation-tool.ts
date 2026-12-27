@@ -26,6 +26,7 @@ export function createLiteratureCitationTool(deps: LiteratureCitationDeps): Tool
 	return defineInnoTool({
 		name: LITERATURE_CITATIONS_TOOL,
 		label: "Literature Citations",
+		annotations: { readOnly: false, idempotent: true, external: true },
 		description:
 			"Follow citation links from exact DOI/arXiv seed papers through OpenAlex: references (back), works citing them (forward), or both. " +
 			"Use for citation chasing and related-work discovery after a literature search. Requires a topical query because found papers pass the same relevance gates as search results. " +

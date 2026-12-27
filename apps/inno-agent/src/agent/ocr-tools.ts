@@ -44,7 +44,7 @@ const REQUEST_TIMEOUT_MS = 60_000;
 /** Hard cap on local image bytes buffered before multipart upload to OCR API. */
 export const MAX_OCR_IMAGE_BYTES = 25 * 1024 * 1024;
 
-interface OcrApiConfig {
+export interface OcrApiConfig {
 	token: string;
 	model: string;
 	baseUrl: string;
@@ -278,6 +278,109 @@ function sleep(ms: number, signal: AbortSignal): Promise<void> {
 	});
 }
 
+export interface OcrImageParams {
+	filePath: string;
+}
+
+export interface OcrImageDeps {
+	ocrConfig?: OcrApiConfig;
+	workspaceDir: string;
+	allowedReadDirs?: readonly string[];
+}
+
+/** Pure async domain kernel for `ocr_image`, decoupled from ConfigHolder and PI tool context. */
+export async function executeOcrImage(params: OcrImageParams, deps: OcrImageDeps) {
+	const filePath = String(params.filePath ?? "").trim();
+	if (!filePath) {
+		return {
+			content: [{ type: "text" as const, text: "请提供 filePath（图片路径或 URL）。" }],
+			details: { error: "missing_file_path" } as Record<string, unknown>,
+		};
+	}
+
+	const cfg = deps.ocrConfig;
+	if (!cfg) {
+		return {
+			content: [{
+				type: "text" as const,
+				text: "尚未配置 OCR API token。请在设置面板的「OCR API」卡片填入 token 后重试。",
+			}],
+			details: { error: "ocr_not_configured" } as Record<string, unknown>,
+		};
+	}
+
+	const controller = new AbortController();
+	const totalTimer = setTimeout(() => controller.abort(), MAX_TOTAL_TIMEOUT_MS);
+	const signal = controller.signal;
+
+	try {
+		let jobId: string;
+		const logTarget = isHttpUrl(filePath) ? "remote_url" : basename(filePath);
+		try {
+			jobId = await submitJob(cfg, filePath, [deps.workspaceDir, ...(deps.allowedReadDirs ?? [])], AbortSignal.timeout(REQUEST_TIMEOUT_MS));
+		} catch (err) {
+			logger.warn({ err, target: logTarget }, "ocr_image: submit failed");
+			const msg = err instanceof Error ? err.message : String(err);
+			return {
+				content: [{ type: "text" as const, text: `OCR 任务提交失败：${msg}` }],
+				details: { error: "submit_failed", message: msg } as Record<string, unknown>,
+			};
+		}
+		logger.info({ jobId, target: logTarget }, "ocr_image: job submitted");
+
+		let status: JobStatus;
+		while (true) {
+			await sleep(POLL_INTERVAL_MS, signal).catch(() => {
+				throw new Error("OCR 轮询被中断（超时或取消）");
+			});
+			status = await pollJob(cfg, jobId, AbortSignal.timeout(REQUEST_TIMEOUT_MS));
+			if (status.state === "done") break;
+			if (status.state === "failed") {
+				const msg = status.errorMsg || "OCR 任务失败（未提供错误详情）";
+				return {
+					content: [{ type: "text" as const, text: `OCR 任务失败：${msg}` }],
+					details: { error: "job_failed", jobId, message: msg } as Record<string, unknown>,
+				};
+			}
+		}
+
+		const jsonUrl = status.resultUrl?.jsonUrl;
+		if (!jsonUrl) {
+			return {
+				content: [{ type: "text" as const, text: "OCR 任务完成但未返回结果 URL。" }],
+				details: { error: "missing_result_url", jobId } as Record<string, unknown>,
+			};
+		}
+		assertSafeRemoteHttpUrl(jsonUrl, "OCR 结果");
+
+		const markdown = await fetchResult(jsonUrl, AbortSignal.timeout(REQUEST_TIMEOUT_MS));
+		if (!markdown.trim()) {
+			return {
+				content: [{ type: "text" as const, text: "OCR 完成，但未从图片中提取到任何文字。" }],
+				details: { jobId, pages: 0 } as Record<string, unknown>,
+			};
+		}
+
+		return {
+			content: [{ type: "text" as const, text: markdown }],
+			details: {
+				jobId,
+				pages: (markdown.match(/^---$/gm) || []).length + 1,
+				textLength: markdown.length,
+			} as Record<string, unknown>,
+		};
+	} catch (err) {
+		logger.warn({ err }, "ocr_image: overall failed");
+		const msg = err instanceof Error ? err.message : String(err);
+		return {
+			content: [{ type: "text" as const, text: `OCR 处理失败：${msg}` }],
+			details: { error: "ocr_failed", message: msg } as Record<string, unknown>,
+		};
+	} finally {
+		clearTimeout(totalTimer);
+	}
+}
+
 /**
  * Create the OCR tool. Reads the API credentials live from configHolder so
  * settings changes take effect without a restart.
@@ -289,6 +392,7 @@ export function createOcrTools(
 	const tool = defineInnoTool({
 		name: "ocr_image",
 		label: "图片文字识别 (OCR)",
+		annotations: { readOnly: true, idempotent: true, external: true },
 		description:
 			"调用百度 vl-ocr（PaddleOCR-VL）API 提取图片中的文字，返回 markdown 文本。" +
 			"当当前接入的模型不支持图片识别，或图片识别失败时调用。" +
@@ -300,99 +404,13 @@ export function createOcrTools(
 			}),
 		}),
 		async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
-			const filePath = String(params.filePath ?? "").trim();
-			if (!filePath) {
-				return {
-					content: [{ type: "text" as const, text: "请提供 filePath（图片路径或 URL）。" }],
-					details: { error: "missing_file_path" } as Record<string, unknown>,
-				};
-			}
-
-			const cfg = resolveOcrConfig(configHolder);
-			if (!cfg) {
-				return {
-					content: [{
-						type: "text" as const,
-						text: "尚未配置 OCR API token。请在设置面板的「OCR API」卡片填入 token 后重试。",
-					}],
-					details: { error: "ocr_not_configured" } as Record<string, unknown>,
-				};
-			}
-
-			const controller = new AbortController();
-			const totalTimer = setTimeout(() => controller.abort(), MAX_TOTAL_TIMEOUT_MS);
-			const signal = controller.signal;
-
-			try {
-				let jobId: string;
-				const logTarget = isHttpUrl(filePath) ? "remote_url" : basename(filePath);
-				try {
-					const workspaceDir = ctx.cwd || process.env.INNO_WORKSPACE_DIR || process.cwd();
-					const extraDirs = getAllowedReadDirs ? await getAllowedReadDirs() : [];
-					jobId = await submitJob(cfg, filePath, [workspaceDir, ...extraDirs], AbortSignal.timeout(REQUEST_TIMEOUT_MS));
-				} catch (err) {
-					logger.warn({ err, target: logTarget }, "ocr_image: submit failed");
-					const msg = err instanceof Error ? err.message : String(err);
-					return {
-						content: [{ type: "text" as const, text: `OCR 任务提交失败：${msg}` }],
-						details: { error: "submit_failed", message: msg } as Record<string, unknown>,
-					};
-				}
-				logger.info({ jobId, target: logTarget }, "ocr_image: job submitted");
-
-				// Poll until terminal state.
-				let status: JobStatus;
-				while (true) {
-					await sleep(POLL_INTERVAL_MS, signal).catch(() => {
-						throw new Error("OCR 轮询被中断（超时或取消）");
-					});
-					status = await pollJob(cfg, jobId, AbortSignal.timeout(REQUEST_TIMEOUT_MS));
-					if (status.state === "done") break;
-					if (status.state === "failed") {
-						const msg = status.errorMsg || "OCR 任务失败（未提供错误详情）";
-						return {
-							content: [{ type: "text" as const, text: `OCR 任务失败：${msg}` }],
-							details: { error: "job_failed", jobId, message: msg } as Record<string, unknown>,
-						};
-					}
-					// pending / running — keep polling
-				}
-
-				const jsonUrl = status.resultUrl?.jsonUrl;
-				if (!jsonUrl) {
-					return {
-						content: [{ type: "text" as const, text: "OCR 任务完成但未返回结果 URL。" }],
-						details: { error: "missing_result_url", jobId } as Record<string, unknown>,
-					};
-				}
-				assertSafeRemoteHttpUrl(jsonUrl, "OCR 结果");
-
-				const markdown = await fetchResult(jsonUrl, AbortSignal.timeout(REQUEST_TIMEOUT_MS));
-				if (!markdown.trim()) {
-					return {
-						content: [{ type: "text" as const, text: "OCR 完成，但未从图片中提取到任何文字。" }],
-						details: { jobId, pages: 0 } as Record<string, unknown>,
-					};
-				}
-
-				return {
-					content: [{ type: "text" as const, text: markdown }],
-					details: {
-						jobId,
-						pages: (markdown.match(/^---$/gm) || []).length + 1,
-						textLength: markdown.length,
-					} as Record<string, unknown>,
-				};
-			} catch (err) {
-				logger.warn({ err }, "ocr_image: overall failed");
-				const msg = err instanceof Error ? err.message : String(err);
-				return {
-					content: [{ type: "text" as const, text: `OCR 处理失败：${msg}` }],
-					details: { error: "ocr_failed", message: msg } as Record<string, unknown>,
-				};
-			} finally {
-				clearTimeout(totalTimer);
-			}
+			const workspaceDir = ctx.cwd || process.env.INNO_WORKSPACE_DIR || process.cwd();
+			const extraDirs = getAllowedReadDirs ? await getAllowedReadDirs() : [];
+			return executeOcrImage(params, {
+				ocrConfig: resolveOcrConfig(configHolder),
+				workspaceDir,
+				allowedReadDirs: extraDirs,
+			});
 		},
 	});
 

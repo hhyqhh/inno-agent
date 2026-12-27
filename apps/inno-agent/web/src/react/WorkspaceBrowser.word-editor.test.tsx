@@ -7,7 +7,6 @@ import { useWorkspacesStore } from "../stores/workspaces-store.js";
 import { useSessionsStore } from "../stores/sessions-store.js";
 import type { WorkspaceFileDetail } from "../types/workspace.js";
 import { WorkspaceBrowser } from "./WorkspaceBrowser.js";
-import { InnoDndProvider } from "./ui/dnd-backend.js";
 import { renderWithTooltipProvider as render } from "./test-utils.js";
 
 const lifecycle = vi.hoisted(() => ({
@@ -18,7 +17,6 @@ const lifecycle = vi.hoisted(() => ({
 	// verify a close flow saves the confirmed file, never a sibling tab's editor.
 	save: vi.fn((_instanceId?: string) => Promise.resolve(true)),
 }));
-vi.mock("@earendil-works/pi-web-ui", () => ({}));
 // Interpolation options are objects, not fallback strings. Returning them as
 // children hid an uncaught React error when save-and-close opened StartPage.
 vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: (key: string, fallback?: unknown) => typeof fallback === "string" ? fallback : key }) }));
@@ -78,7 +76,7 @@ describe("Inline Word editor workspace ownership", () => {
 	});
 
 	it("opens the editor inside the preview pane instead of a fullscreen dialog", async () => {
-		const { container } = render(<InnoDndProvider><Browser /></InnoDndProvider>);
+		const { container } = render(<Browser />);
 		fireEvent.click(screen.getByRole("button", { name: "Edit" }));
 		await screen.findByLabelText("Word editor");
 		const pane = container.querySelector(".inno-workspace-preview-pane");
@@ -89,7 +87,7 @@ describe("Inline Word editor workspace ownership", () => {
 	});
 
 	it("offers the DOCX edit entry as a primary pill button with the shared tooltip", async () => {
-		render(<InnoDndProvider><Browser /></InnoDndProvider>);
+		render(<Browser />);
 		const edit = screen.getByRole("button", { name: "Edit" });
 		expect(edit.className).toContain("inno-ui-button");
 		expect(edit.className).toContain("inno-filebar-edit-pill");
@@ -103,7 +101,7 @@ describe("Inline Word editor workspace ownership", () => {
 			width = 900;
 			lifecycle.mount.mockClear(); lifecycle.unmount.mockClear();
 			document.documentElement.dataset.theme = theme;
-			const { container } = render(<InnoDndProvider><Browser /></InnoDndProvider>);
+			const { container } = render(<Browser />);
 			fireEvent.click(screen.getByRole("button", { name: "Edit" }));
 			await screen.findByLabelText("Word editor");
 			act(() => {
@@ -131,7 +129,7 @@ describe("Inline Word editor workspace ownership", () => {
 	});
 
 	it("asks before closing the session tab with unsaved work, then completes the close", async () => {
-		render(<InnoDndProvider><Browser /></InnoDndProvider>);
+		render(<Browser />);
 		fireEvent.click(screen.getByRole("button", { name: "Edit" }));
 		await screen.findByLabelText("Word editor");
 		lifecycle.isDirty.mockReturnValue(true);
@@ -152,7 +150,7 @@ describe("Inline Word editor workspace ownership", () => {
 	});
 
 	it("ends a clean session when its tab closes, without a confirmation", async () => {
-		render(<InnoDndProvider><Browser /></InnoDndProvider>);
+		render(<Browser />);
 		fireEvent.click(screen.getByRole("button", { name: "Edit" }));
 		await screen.findByLabelText("Word editor");
 		lifecycle.isDirty.mockReturnValue(false);
@@ -163,7 +161,7 @@ describe("Inline Word editor workspace ownership", () => {
 	});
 
 	it("opens a second document as a parallel session and keeps the dirty draft", async () => {
-		render(<InnoDndProvider><Browser /></InnoDndProvider>);
+		render(<Browser />);
 		fireEvent.click(screen.getByRole("button", { name: "Edit" }));
 		await screen.findByLabelText("Word editor");
 		lifecycle.isDirty.mockReturnValue(true);
@@ -183,7 +181,7 @@ describe("Inline Word editor workspace ownership", () => {
 	});
 
 	it("saves the draft before completing the guarded tab close", async () => {
-		render(<InnoDndProvider><Browser /></InnoDndProvider>);
+		render(<Browser />);
 		fireEvent.click(screen.getByRole("button", { name: "Edit" }));
 		await screen.findByLabelText("Word editor");
 		lifecycle.isDirty.mockReturnValue(true);
@@ -206,7 +204,7 @@ describe("Inline Word editor workspace ownership", () => {
 				previewTabs: [{ path: file.path, name: file.name, workspaceId: "owner", file, isLoading: false, isEditing: false, editBuffer: "", isSaving: false, error: "", requestId: 1 }],
 				activePreviewPath: previewTabKey({ path: file.path, workspaceId: "owner" }),
 			});
-			render(<InnoDndProvider><Browser /></InnoDndProvider>);
+			render(<Browser />);
 			fireEvent.click(screen.getByRole("button", { name: "Edit" }));
 			await screen.findByLabelText("Word editor");
 			lifecycle.isDirty.mockReturnValue(true);
@@ -230,7 +228,7 @@ describe("Inline Word editor workspace ownership", () => {
 	};
 
 	it("keeps both sessions mounted and restores visibility across repeated tab switches", async () => {
-		render(<InnoDndProvider><Browser /></InnoDndProvider>);
+		render(<Browser />);
 		await openEditorFor("report.docx", "owner");
 		await openEditorFor("other.docx", "other");
 		expect(lifecycle.mount).toHaveBeenCalledTimes(2);
@@ -257,7 +255,7 @@ describe("Inline Word editor workspace ownership", () => {
 			previewTabs: [tab, { ...tab, workspaceId: "other" }],
 			activePreviewPath: previewTabKey(tab),
 		});
-		render(<InnoDndProvider><Browser /></InnoDndProvider>);
+		render(<Browser />);
 		await openEditorFor("report.docx", "owner");
 		await openEditorFor("report.docx", "other");
 		const editors = screen.getAllByLabelText("Word editor");
@@ -267,7 +265,7 @@ describe("Inline Word editor workspace ownership", () => {
 	});
 
 	it("closing one dirty document confirms only that file and leaves the other session running", async () => {
-		render(<InnoDndProvider><Browser /></InnoDndProvider>);
+		render(<Browser />);
 		await openEditorFor("report.docx", "owner");
 		await openEditorFor("other.docx", "other");
 		lifecycle.isDirty.mockReturnValue(true);
@@ -284,7 +282,7 @@ describe("Inline Word editor workspace ownership", () => {
 	});
 
 	it("a close-time save that settles after switching tabs still saves and closes its own file", async () => {
-		render(<InnoDndProvider><Browser /></InnoDndProvider>);
+		render(<Browser />);
 		await openEditorFor("report.docx", "owner");
 		await openEditorFor("other.docx", "other");
 		lifecycle.isDirty.mockReturnValue(true);
@@ -303,7 +301,7 @@ describe("Inline Word editor workspace ownership", () => {
 	});
 
 	it("keeps both sessions when a close-time save fails", async () => {
-		render(<InnoDndProvider><Browser /></InnoDndProvider>);
+		render(<Browser />);
 		await openEditorFor("report.docx", "owner");
 		await openEditorFor("other.docx", "other");
 		lifecycle.isDirty.mockReturnValue(true);
@@ -319,11 +317,11 @@ describe("Inline Word editor workspace ownership", () => {
 		function PreviewOnly() { return <WorkspaceBrowser variant="preview" />; }
 		function SidebarOnly() { return <WorkspaceBrowser variant="sidebar" />; }
 
-		render(<InnoDndProvider><PreviewOnly /></InnoDndProvider>);
+		render(<PreviewOnly />);
 		await openEditorFor("report.docx", "owner");
 		lifecycle.isDirty.mockReturnValue(true);
 
-		const sidebarRender = render(<InnoDndProvider><SidebarOnly /></InnoDndProvider>);
+		const sidebarRender = render(<SidebarOnly />);
 		sidebarRender.unmount();
 
 		act(() => { useWorkspaceStore.getState().closePreview(previewTabKey({ path: "report.docx", workspaceId: "owner" })); });

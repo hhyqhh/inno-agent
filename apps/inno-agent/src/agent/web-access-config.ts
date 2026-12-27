@@ -257,13 +257,12 @@ export async function updateWebAccessSettingsAsync(
  * subpath) to the copy in inno-agent's own dependency tree.
  *
  * Why: this monorepo's root node_modules hoists pi-ai 0.75.x (pinned by
- * pi-web-ui, used by the web frontend and showcase app), while the backend
- * runs on pi-ai 0.84.x. pi-web-access is hoisted to the root, so its bare
- * `@earendil-works/pi-ai/compat` import would resolve to the 0.75.x copy —
- * whose exports map has no `./compat` — and fail to load. jiti's alias does
- * literal path mapping (it does not consult the target package's exports
- * map), so both the package root and the `./compat` subpath are aliased to
- * their resolved dist files.
+ * pi-web-access, pi-computer-use, pi-literature-review, and rpiv-todo), while
+ * the backend runs on pi-ai 1.7.x. Because pi-web-access is hoisted to the
+ * root, its bare `@earendil-works/pi-ai/compat` import would otherwise resolve
+ * to the 0.75.x copy — whose exports map has no `./compat` — and fail to load.
+ * `@earendil-works/pi-ai/compat` import would fail to load without aliasing
+ * both the package root and `./compat` subpath to their resolved dist files.
  *
  * Walks up from the extension module so it works from both `src/` (tsx) and
  * compiled `dist/`. Returns undefined when no suitable copy is found; the

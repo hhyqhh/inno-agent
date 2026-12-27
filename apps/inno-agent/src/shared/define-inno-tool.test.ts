@@ -1,7 +1,7 @@
 import { StringEnum, validateToolArguments, type Tool } from "@earendil-works/pi-ai";
 import { arr, bool, int, map, num, opt, str, unknown } from "@earendil-works/pi-schema";
 import { describe, expect, it } from "vitest";
-import { defineInnoTool, toolObj } from "./define-inno-tool.js";
+import { defineInnoTool, getInnoToolAnnotations, toolObj } from "./define-inno-tool.js";
 
 describe("defineInnoTool and toolObj", () => {
 	it("builds open JSON Schema objects matching TypeBox object semantics", () => {
@@ -129,5 +129,36 @@ describe("defineInnoTool and toolObj", () => {
 		await expect(
 			failingTool.execute("call_err", {} as never, undefined, undefined, {} as never),
 		).rejects.toBe(boom);
+	});
+
+	it("stores normalized safety/idempotency annotations without polluting ToolDefinition shape", () => {
+		const plain = defineInnoTool({
+			name: "plain_tool",
+			label: "Plain",
+			description: "No annotations",
+			parameters: toolObj({}),
+			async execute() {
+				return { content: [{ type: "text", text: "ok" }], details: {} };
+			},
+		});
+		expect(getInnoToolAnnotations(plain)).toBeUndefined();
+
+		const readOnlyTool = defineInnoTool({
+			name: "ro_tool",
+			label: "ReadOnly",
+			description: "Annotated tool",
+			annotations: { readOnly: true, idempotent: true },
+			parameters: toolObj({}),
+			async execute() {
+				return { content: [{ type: "text", text: "ok" }], details: {} };
+			},
+		});
+		expect(getInnoToolAnnotations(readOnlyTool)).toEqual({
+			readOnly: true,
+			idempotent: true,
+			destructive: false,
+			external: false,
+		});
+		expect(Object.keys(readOnlyTool)).not.toContain("annotations");
 	});
 });

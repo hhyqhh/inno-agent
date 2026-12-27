@@ -220,7 +220,7 @@ export function WorkspaceSwitcher({
 	) : undefined;
 
 	return (
-		<div className={`inno-workspace-switcher ${className}`}>
+		<div className={`inno-workspace-switcher relative min-w-0 ${className}`}>
 			<SearchableSelect
 				trigger={(
 					<button

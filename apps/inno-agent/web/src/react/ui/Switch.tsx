@@ -1,4 +1,8 @@
-interface SwitchProps {
+import * as SwitchPrimitive from "@radix-ui/react-switch";
+import { forwardRef, type ComponentRef } from "react";
+import { cn } from "./cn.js";
+
+export interface SwitchProps {
 	checked: boolean;
 	onChange: (value: boolean) => void;
 	disabled?: boolean;
@@ -7,28 +11,30 @@ interface SwitchProps {
 }
 
 /**
- * Controlled toggle switch. Routes through --inno-* theme vars so all 4 themes
- * render correctly (the old inline version used a hardcoded slate color for OFF).
- * Press feedback uses scale(0.97) + custom ease-out per Emil's principles.
+ * Controlled toggle switch backed by `@radix-ui/react-switch`.
+ * Routes through `--inno-switch-*` tokens so light and dark themes stay synced.
  */
-export function Switch({ checked, onChange, disabled, "aria-label": ariaLabel, className = "" }: SwitchProps) {
+export const Switch = forwardRef<ComponentRef<typeof SwitchPrimitive.Root>, SwitchProps>(function Switch(
+	{ checked, onChange, disabled, "aria-label": ariaLabel, className },
+	ref,
+) {
 	return (
-		<button
-			type="button"
-			role="switch"
-			aria-checked={checked}
-			aria-label={ariaLabel}
+		<SwitchPrimitive.Root
+			ref={ref}
+			checked={checked}
+			onCheckedChange={onChange}
 			disabled={disabled}
-			onClick={() => onChange(!checked)}
-			className={`relative inline-flex h-[22px] w-[40px] flex-shrink-0 items-center rounded-full transition-colors disabled:cursor-not-allowed disabled:opacity-45 active:scale-[0.97] ${
-				checked ? "bg-[var(--inno-switch-on)]" : "bg-[var(--inno-switch-off)]"
-			} ${className}`}
-			style={{ transitionTimingFunction: "var(--inno-ease-out)", transitionDuration: "var(--inno-dur-ui)" }}
+			aria-label={ariaLabel}
+			className={cn(
+				"relative inline-flex h-[22px] w-[40px] shrink-0 items-center rounded-full transition-colors duration-[var(--inno-dur-ui)] ease-inno-out",
+				"data-[state=checked]:bg-inno-switch-on data-[state=unchecked]:bg-inno-switch-off",
+				"disabled:cursor-not-allowed disabled:opacity-45 active:scale-[0.97]",
+				className,
+			)}
 		>
-			<span
-				className={`inline-block h-[18px] w-[18px] transform rounded-full bg-white shadow-[0_1px_2px_rgba(0,0,0,0.18)] transition-transform ${checked ? "translate-x-[20px]" : "translate-x-[2px]"}`}
-				style={{ transitionTimingFunction: "var(--inno-ease-out)", transitionDuration: "var(--inno-dur-ui)" }}
+			<SwitchPrimitive.Thumb
+				className="block h-[18px] w-[18px] rounded-full bg-white shadow-[0_1px_2px_rgba(0,0,0,0.18)] transition-transform duration-[var(--inno-dur-ui)] ease-inno-out data-[state=checked]:translate-x-[20px] data-[state=unchecked]:translate-x-[2px]"
 			/>
-		</button>
+		</SwitchPrimitive.Root>
 	);
-}
+});

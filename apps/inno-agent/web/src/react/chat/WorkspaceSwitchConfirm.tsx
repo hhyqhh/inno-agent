@@ -80,12 +80,12 @@ export function WorkspaceSwitchConfirm({
 	return (
 		<Dialog
 			label={title}
-			className="inno-confirm-dialog inno-ws-switch-dialog"
+			className="inno-confirm-dialog inno-ws-switch-dialog flex flex-col w-[min(560px,calc(100vw-24px))] max-h-[min(680px,85dvh)] p-0 overflow-hidden border border-inno-border rounded-2xl bg-inno-surface text-inno-text shadow-inno-panel"
 			onClose={() => {
 				if (!executing) onCancel();
 			}}
 		>
-			<header className="inno-ws-switch-dialog__header">
+			<header className="inno-ws-switch-dialog__header flex flex-none items-start justify-between gap-4 px-6 pt-5">
 				<div className="min-w-0 flex-1">
 					<h2 className="text-base font-semibold leading-snug text-[var(--inno-text)]">{title}</h2>
 					{preview ? (
@@ -119,19 +119,19 @@ export function WorkspaceSwitchConfirm({
 				</div>
 			) : (
 				<>
-					<div className="inno-ws-switch-dialog__body">
+					<div className="inno-ws-switch-dialog__body flex flex-auto flex-col gap-3.5 min-h-0 px-6 pt-3 pb-1 overflow-y-auto [scrollbar-gutter:stable]">
 						{error ? (
-							<div role="alert" className="inno-ws-switch-dialog__error text-xs leading-relaxed">
+							<div role="alert" className="inno-ws-switch-dialog__error rounded-[10px] bg-[color-mix(in_srgb,var(--inno-danger)_8%,transparent)] px-3 py-2.5 text-xs leading-relaxed text-inno-danger">
 								{error}
 							</div>
 						) : null}
 
-						<p className="inno-ws-switch-dialog__notice">
+						<p className="inno-ws-switch-dialog__notice text-xs leading-[1.6] text-inno-text-subtle">
 							{t("chat.workspaceSwitch.warning", "会话历史会保留，但相同的相对路径可能指向新工作区中的不同文件，可能导致 AI 的上下文或记忆判断错误。此次不会迁移会话历史或记忆。")}
 						</p>
 
-						<section className="inno-ws-switch-dialog__table">
-							<div className="inno-ws-switch-dialog__table-head">
+						<section className="inno-ws-switch-dialog__table overflow-hidden border border-inno-border rounded-xl bg-inno-surface">
+							<div className="inno-ws-switch-dialog__table-head flex flex-wrap items-center justify-between gap-x-3 gap-y-2 px-3.5 py-2 border-b border-inno-border bg-[color-mix(in_srgb,var(--inno-surface-muted)_65%,transparent)]">
 								<h3 className="text-xs font-medium text-[var(--inno-text-muted)]">
 									{t("chat.workspaceSwitch.filesTitle", "本会话访问过的文件")}
 								</h3>
@@ -153,9 +153,9 @@ export function WorkspaceSwitchConfirm({
 									preview.files.map((file) => (
 										<div
 											key={file.path}
-											className={`inno-ws-switch-dialog__row${file.selectable ? "" : " inno-ws-switch-dialog__row--disabled"}`}
+											className={`inno-ws-switch-dialog__row flex flex-wrap items-center justify-between gap-x-3 gap-y-2 px-3.5 py-2.5 border-b border-inno-border last:border-b-0${file.selectable ? "" : " inno-ws-switch-dialog__row--disabled opacity-55"}`}
 										>
-											<div className="inno-ws-switch-dialog__file-meta">
+											<div className="inno-ws-switch-dialog__file-meta flex items-center gap-2 min-w-0 flex-[1_1_200px]">
 												<Tooltip label={file.path}>
 													<span className="min-w-0 truncate text-xs text-[var(--inno-text)]">
 														{file.path}
@@ -191,14 +191,14 @@ export function WorkspaceSwitchConfirm({
 							</div>
 
 							{preview.trackingIncomplete ? (
-								<div className="inno-ws-switch-dialog__table-foot">
+								<div className="inno-ws-switch-dialog__table-foot px-3.5 py-2 border-t border-inno-border bg-[color-mix(in_srgb,var(--inno-surface-muted)_40%,transparent)] text-xs leading-normal text-inno-text-subtle">
 									{t("chat.workspaceSwitch.trackingIncomplete", "部分历史文件访问无法可靠还原，文件统计可能不完整。")}
 								</div>
 							) : null}
 						</section>
 
 						{result ? (
-							<div className="inno-ws-switch-dialog__result text-xs">
+							<div className="inno-ws-switch-dialog__result border border-inno-border rounded-xl bg-[color-mix(in_srgb,var(--inno-surface-muted)_55%,transparent)] px-3.5 py-3 text-xs">
 								<div className="flex items-center gap-2 text-sm font-medium text-[var(--inno-text)]">
 									<Check size={15} className="shrink-0 text-[var(--inno-success)]" aria-hidden="true" />
 									<span>{t("chat.workspaceSwitch.resultTitle", "工作区已切换")}</span>
@@ -242,7 +242,7 @@ export function WorkspaceSwitchConfirm({
 						) : null}
 					</div>
 
-					<footer className="inno-ws-switch-dialog__footer">
+					<footer className="inno-ws-switch-dialog__footer flex flex-none items-center justify-end gap-2 px-6 pt-4 pb-5">
 						<Button variant="secondary" size="sm" shape="pill" disabled={executing} onClick={onCancel}>
 							{finished ? t("common.close", "关闭") : t("common.cancel", "取消")}
 						</Button>

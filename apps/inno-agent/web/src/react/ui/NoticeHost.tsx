@@ -1,10 +1,11 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import * as Toast from "@radix-ui/react-toast";
 import { motion } from "motion/react";
 import { AlertTriangle, Bell, CalendarCheck, Check, CircleAlert, Info, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { isLiveLayoutResizing } from "../hooks.js";
+import { cn } from "./cn.js";
 import { useUITransition } from "./motion.js";
 import { PopoverSurface } from "./PopoverSurface.js";
 import { ProgressRing } from "./ProgressRing.js";
@@ -347,11 +348,30 @@ export function clearNotices(): void {
 	emit();
 }
 
-function NoticeToneIcon({ tone, countdown }: { tone: NoticeTone; countdown: boolean }) {
+const NOTICE_TONE_ICON_CLASS: Record<NoticeTone, string> = {
+	neutral: "",
+	accent: "",
+	success: "text-inno-success",
+	warning: "text-inno-warning",
+	danger: "text-inno-danger",
+};
+
+function NoticeToneIcon({ tone, countdown, banner }: { tone: NoticeTone; countdown: boolean; banner: boolean }) {
 	const Icon = countdown ? CalendarCheck : {
 		accent: Bell, neutral: Info, success: Check, warning: AlertTriangle, danger: CircleAlert,
 	}[tone];
-	return <Icon className="inno-notice-icon" size={20} strokeWidth={tone === "success" ? 2.3 : 1.75} aria-hidden="true" />;
+	return (
+		<Icon
+			className={cn(
+				"inno-notice-icon flex-none",
+				banner ? "text-inno-text self-start mt-0.5" : "text-inno-text-muted",
+				NOTICE_TONE_ICON_CLASS[tone],
+			)}
+			size={16}
+			strokeWidth={tone === "success" ? 2.25 : 1.75}
+			aria-hidden="true"
+		/>
+	);
 }
 
 function NoticeCountdown({ item }: { item: NoticeItem }) {
@@ -359,7 +379,10 @@ function NoticeCountdown({ item }: { item: NoticeItem }) {
 	// origin across its upserts, including reminders mounted partway through.
 	const [initialRemaining] = useState(() => item.remaining);
 	return (
-		<span className="inno-notice-countdown" role="timer">
+		<span
+			className="inno-notice-countdown flex flex-none items-center gap-[5px] max-w-[46%] text-xs leading-[20px] text-inno-text-muted tabular-nums whitespace-nowrap @max-[320px]:order-1 @max-[320px]:basis-full @max-[320px]:max-w-full @max-[320px]:whitespace-normal"
+			role="timer"
+		>
 			<ProgressRing
 				active
 				ratio={Math.min(1, item.remaining / item.duration)}
@@ -377,13 +400,14 @@ function NoticeCountdown({ item }: { item: NoticeItem }) {
 function NoticeCard({ item, order }: { item: NoticeItem; order: number }) {
 	const { t } = useTranslation();
 	const banner = item.kind === "banner";
+	const brief = !banner && !item.description;
 	const countdown = banner && item.deadlineMs !== undefined && item.duration > 0 && Number.isFinite(item.duration);
 	const transition = useUITransition(item.leaving ? "ui" : "modal");
 	const isMorphing = item.morphSeq > 0;
 	// A banner receipt must keep the same slot, even when another banner is
 	// present. Moving it into Radix's portal would change both focus and order.
 	const inline = banner || item.bannerReceipt;
-	const icon = <NoticeToneIcon tone={item.tone} countdown={countdown} />;
+	const icon = <NoticeToneIcon tone={item.tone} countdown={countdown} banner={banner} />;
 
 	function close() {
 		if (!item.dismissible || item.leaving) return;
@@ -392,12 +416,21 @@ function NoticeCard({ item, order }: { item: NoticeItem; order: number }) {
 	}
 
 	function actionButton(action: NoticeAction, secondary = false) {
+		const variant = action.variant ?? (secondary ? "ghost" : banner ? "primary" : "secondary");
 		return (
 			<Button
-				size="sm"
+				size="xs"
 				shape="pill"
-				variant={action.variant ?? (secondary ? "ghost" : banner ? "primary" : "secondary")}
+				variant={variant}
 				disabled={action.disabled}
+				className={cn(
+					"whitespace-normal [overflow-wrap:anywhere] leading-[1.4]",
+					variant === "ghost" ? "px-2" : "px-[11px]",
+					!banner && variant === "secondary" && [
+						"bg-[color-mix(in_srgb,var(--inno-text)_6%,transparent)] border-transparent text-inno-accent",
+						"enabled:hover:bg-[color-mix(in_srgb,var(--inno-accent)_14%,transparent)] enabled:hover:border-transparent enabled:hover:text-inno-accent",
+					],
+				)}
 				onClick={() => {
 					if (action.dismissOnClick ?? !banner) dismissNotice(item.uid);
 					action.onClick?.(item.uid);
@@ -412,17 +445,18 @@ function NoticeCard({ item, order }: { item: NoticeItem; order: number }) {
 		<IconButton
 			size="xs"
 			shape="pill"
+			className={banner ? "self-start -mt-1 -mr-1 -mb-1 ml-0" : undefined}
 			aria-label={t("common.close", "关闭")}
 			onClick={inline ? close : undefined}
 		>
-			<X size={15} />
+			<X size={14} />
 		</IconButton>
 	) : null;
 
 	const card = (
 		<motion.div
 			key={item.morphSeq}
-			className="inno-notice-slot-inner"
+			className="inno-notice-slot-inner min-h-0 min-w-0"
 			initial={transition.duration && (item.entering || isMorphing)
 				? { opacity: 0, y: isMorphing ? -4 : -10, scale: 0.98 }
 				: false}
@@ -431,7 +465,15 @@ function NoticeCard({ item, order }: { item: NoticeItem; order: number }) {
 			onAnimationComplete={() => { item.entering = false; }}
 		>
 			<PopoverSurface
-				className={`inno-notice ${banner ? "is-banner" : "is-toast"}`}
+				className={cn(
+					"inno-notice pointer-events-auto flex items-center gap-2.5 min-h-[44px] py-2.5 pr-2.5 pl-3.5",
+					"rounded-xl border-[color-mix(in_srgb,var(--inno-text)_10%,transparent)] bg-inno-surface-raised shadow-inno-soft [overflow-wrap:anywhere]",
+					"@max-[320px]:px-3 @max-[320px]:py-2.5 @max-[320px]:gap-2",
+					banner ? "is-banner px-3.5 pt-3 pb-[11px]" : "is-toast gap-2",
+					brief && "min-h-9 py-1.5 pr-2 pl-3 @max-[320px]:py-1.5 @max-[320px]:pr-2 @max-[320px]:pl-2.5 @max-[320px]:gap-1.5",
+					!banner && item.action && "@max-[320px]:flex-wrap",
+					item.leaving && "pointer-events-none",
+				)}
 				data-tone={item.tone}
 				role={inline ? (item.tone === "danger" ? "alert" : "status") : undefined}
 				onMouseEnter={() => {
@@ -446,33 +488,45 @@ function NoticeCard({ item, order }: { item: NoticeItem; order: number }) {
 				}}
 			>
 				{!banner && icon}
-				<div className="inno-notice-content">
-					<div className="inno-notice-title-row">
+				<div className={cn("inno-notice-content flex-1 min-w-0", !banner && item.action && "@max-[320px]:basis-1/2")}>
+					<div className={cn("inno-notice-title-row flex items-center gap-2", banner && "items-start @max-[320px]:flex-wrap")}>
 						{banner && icon}
 						{inline ? (
-							<span className="inno-notice-title">{item.title}</span>
+							<span className={cn("inno-notice-title flex-1 min-w-0 text-balance text-inno-caption font-semibold leading-[18px]", banner && "text-sm leading-[20px]", brief && "font-medium")}>{item.title}</span>
 						) : (
-							<Toast.Title className="inno-notice-title">{item.title}</Toast.Title>
+							<Toast.Title className={cn("inno-notice-title flex-1 min-w-0 text-balance text-inno-caption font-semibold leading-[18px]", brief && "font-medium")}>{item.title}</Toast.Title>
 						)}
-						{item.count > 1 && <span key={item.bumpSeq} className="inno-notice-count">×{item.count}</span>}
+						{item.count > 1 && (
+							<span key={item.bumpSeq} className="inno-notice-count text-inno-micro font-medium px-1.5 leading-[18px] rounded-full bg-inno-surface-muted text-inno-text-muted animate-[inno-notice-bump_var(--inno-dur-modal)_var(--inno-ease-out)] motion-reduce:animate-none">
+								×{item.count}
+							</span>
+						)}
 						{countdown && <NoticeCountdown key={item.deadlineMs} item={item} />}
 						{banner && closeButton}
 					</div>
 					{!countdown && item.description && (inline ? (
-						<div className="inno-notice-desc">{item.description}</div>
+						<div className={cn("inno-notice-desc text-xs leading-[18px] text-inno-text-muted mt-0.5", banner && "text-inno-caption mt-1 ms-6 @max-[320px]:ms-0")}>{item.description}</div>
 					) : (
-						<Toast.Description className="inno-notice-desc">{item.description}</Toast.Description>
+						<Toast.Description className="inno-notice-desc text-xs leading-[18px] text-inno-text-muted mt-0.5">{item.description}</Toast.Description>
 					))}
-					{banner && item.meta && <div className="inno-notice-meta">{item.meta}</div>}
-					{banner && (item.secondaryAction || item.action) && (
-						<div className="inno-notice-actions">
-							{item.secondaryAction && actionButton(item.secondaryAction, true)}
-							{item.action && actionButton(item.action)}
+					{banner && (item.meta || item.secondaryAction || item.action) && (
+						<div className="inno-notice-footer flex items-center flex-wrap gap-x-3 gap-y-1.5 mt-2 ms-6 @max-[320px]:ms-0">
+							{item.meta && (
+								<div className={cn("inno-notice-meta flex-auto min-w-0 max-w-full mt-0 text-xs leading-[18px]", !countdown && item.description ? "text-inno-text-subtle" : "text-inno-text-muted")}>
+									{item.meta}
+								</div>
+							)}
+							{(item.secondaryAction || item.action) && (
+								<div className="inno-notice-actions flex flex-none items-center justify-end flex-wrap max-w-full gap-1.5 ml-auto">
+									{item.secondaryAction && actionButton(item.secondaryAction, true)}
+									{item.action && actionButton(item.action)}
+								</div>
+							)}
 						</div>
 					)}
 				</div>
 				{!banner && (item.action || closeButton) && (
-					<div className="inno-notice-actions">
+					<div className="inno-notice-actions flex items-center justify-end flex-wrap max-w-full gap-1.5 @max-[320px]:ml-auto">
 						{item.action && actionButton(item.action)}
 						{inline ? closeButton : closeButton && <Toast.Close asChild>{closeButton}</Toast.Close>}
 					</div>
@@ -484,12 +538,15 @@ function NoticeCard({ item, order }: { item: NoticeItem; order: number }) {
 	// Radix appends portals in mount order. Keep the host's ordering for new
 	// toasts and for receipts that replace a banner at its original position.
 	const slotProps = {
-		className: [
-			"inno-notice-slot",
-			banner ? "is-banner-slot" : !item.description ? "is-brief" : "",
-			item.action ? "has-action" : "",
-			item.leaving ? "is-collapsing" : "",
-		].filter(Boolean).join(" "),
+		className: cn(
+			"inno-notice-slot grid grid-rows-[1fr] w-[min(100%,340px)] mb-[10px]",
+			"[transition:grid-template-rows_var(--inno-dur-modal)_var(--inno-ease-out)_var(--inno-dur-ui),margin-bottom_var(--inno-dur-modal)_var(--inno-ease-out)_var(--inno-dur-ui)] motion-reduce:transition-none",
+			"focus-visible:outline-none [&:focus-visible_.inno-notice]:outline-2 [&:focus-visible_.inno-notice]:outline-inno-accent [&:focus-visible_.inno-notice]:outline-offset-2",
+			"data-[swipe=move]:[transform:translateX(var(--radix-toast-swipe-move-x))] data-[swipe=end]:[transform:translateX(var(--radix-toast-swipe-end-x))]",
+			banner ? "is-banner-slot w-[min(100%,400px)]" : brief ? "is-brief w-max max-w-[min(100%,400px)]" : undefined,
+			item.action && "has-action",
+			item.leaving && "is-collapsing grid-rows-[0fr] mb-0",
+		),
 		"data-notice-uid": item.uid,
 	};
 	if (inline) return <div {...slotProps}>{card}</div>;
@@ -585,7 +642,7 @@ function nodeTouchesAnchor(node: Node): boolean {
 	return el.firstElementChild !== null && el.querySelector(ANCHOR_WATCH_SELECTOR) !== null;
 }
 
-function measureScopeAnchorBox(el: HTMLElement | null): AnchorBox | null {
+function measureScopeAnchorBox(el: HTMLElement | null, reuseNestedTop?: number): AnchorBox | null {
 	if (!el) return null;
 	const rect = el.getBoundingClientRect();
 	// Compute the exact left edge for the centered host instead of passing the
@@ -594,6 +651,10 @@ function measureScopeAnchorBox(el: HTMLElement | null): AnchorBox | null {
 	// shifted notices into the right half of the window.
 	const maxWidth = Math.min(560, Math.max(220, Math.round(rect.width - 24)));
 	const left = Math.round(rect.left + (rect.width - maxWidth) / 2);
+
+	if (reuseNestedTop !== undefined && (el.id === "workspace-preview" || el.classList.contains("inno-btw-window"))) {
+		return { left, top: reuseNestedTop, maxWidth };
+	}
 
 	let topEdge = rect.top;
 	if (el.id === "workspace-preview") {
@@ -624,19 +685,88 @@ function measureScopeAnchorBox(el: HTMLElement | null): AnchorBox | null {
 	};
 }
 
-function NoticeScopeHost({ scope, scopeItems, hotkey }: { scope: NoticeScope; scopeItems: NoticeItem[]; hotkey: boolean }) {
+function applyHostAnchorBox(host: HTMLDivElement | null, box: AnchorBox | null): void {
+	if (!host) return;
+	if (!box) {
+		host.style.left = "";
+		host.style.right = "";
+		host.style.marginInline = "";
+		host.style.top = "";
+		host.style.width = "";
+		return;
+	}
+	host.style.left = `${box.left}px`;
+	host.style.right = "auto";
+	host.style.marginInline = "0";
+	host.style.top = `${box.top}px`;
+	host.style.width = `${box.maxWidth}px`;
+}
+
+type AnchorSlot = "primary" | "workspace" | "btw";
+
+function resolveAnchorSlot(scope: NoticeScope): AnchorSlot {
+	if (typeof document === "undefined") return "primary";
+	const target = resolveScopeAnchorElement(scope);
+	if (!target) return "primary";
+	if (scope === "btw" && target.classList.contains("inno-btw-window")) return "btw";
+	if ((scope === "workspace" || scope === "btw") && target.id === "workspace-preview") {
+		// Merge into "primary" when primary (auto/window) resolves to the same
+		// #workspace-preview pane (e.g. fullscreen workspace with chat hidden).
+		if (resolveScopeAnchorElement("auto") !== target) return "workspace";
+	}
+	return "primary";
+}
+
+function NoticeScopeHost({
+	scope,
+	dataScope,
+	scopeItems,
+	hotkey,
+}: {
+	scope: NoticeScope;
+	dataScope: NoticeScope;
+	scopeItems: NoticeItem[];
+	hotkey: boolean;
+}) {
 	const { t } = useTranslation();
-	const [anchorStyle, setAnchorStyle] = useState<AnchorBox | null>(null);
+	const hostRef = useRef<HTMLDivElement | null>(null);
+	const anchorRef = useRef<AnchorBox | null>(null);
 
 	useEffect(() => {
 		if (typeof document === "undefined" || typeof window === "undefined") {
-			setAnchorStyle(null);
+			anchorRef.current = null;
+			applyHostAnchorBox(hostRef.current, null);
 			return;
 		}
 		let rafId: number | null = null;
 		let deferTimer: number | null = null;
 		let observedEl: HTMLElement | null = null;
-		const observer = typeof ResizeObserver !== "undefined" ? new ResizeObserver(scheduleMeasure) : null;
+		function applyAnchor(next: AnchorBox | null) {
+			const prev = anchorRef.current;
+			if (
+				prev === next || (
+					prev !== null && next !== null
+					&& prev.left === next.left
+					&& prev.top === next.top
+					&& prev.maxWidth === next.maxWidth
+				)
+			) {
+				return;
+			}
+			anchorRef.current = next;
+			applyHostAnchorBox(hostRef.current, next);
+		}
+		function schedulePostDragReconcile() {
+			if (rafId !== null && typeof window.cancelAnimationFrame === "function") {
+				window.cancelAnimationFrame(rafId);
+				rafId = null;
+			}
+			if (deferTimer !== null) window.clearTimeout(deferTimer);
+			deferTimer = window.setTimeout(() => {
+				deferTimer = null;
+				scheduleMeasure();
+			}, 150);
+		}
 		function measure() {
 			rafId = null;
 			const nextEl = resolveScopeAnchorElement(scope);
@@ -647,31 +777,28 @@ function NoticeScopeHost({ scope, scopeItems, hotkey }: { scope: NoticeScope; sc
 				observedEl = nextEl;
 				if (observedEl && observer) observer.observe(observedEl);
 			}
-			const next = measureScopeAnchorBox(nextEl);
-			setAnchorStyle((prev) => (
-				prev === next || (
-					prev !== null && next !== null
-					&& prev.left === next.left
-					&& prev.top === next.top
-					&& prev.maxWidth === next.maxWidth
-				)
-					? prev
-					: next
-			));
+			applyAnchor(measureScopeAnchorBox(nextEl));
 		}
-		function scheduleMeasure() {
-			// Defer anchor layout reads (getComputedStyle/getBoundingClientRect)
-			// while dragging a splitter or resizing the window.
+		// During splitter drags (sidebar/workspace) or window resizes, keep the host
+		// centered live via a single post-layout rect read + direct DOM style write
+		// (zero React re-renders, zero repeated querySelector/getComputedStyle), then
+		// run a full anchor check after the drag settles.
+		function handleObservedResize() {
 			if (isLiveLayoutResizing()) {
-				if (rafId !== null && typeof window.cancelAnimationFrame === "function") {
-					window.cancelAnimationFrame(rafId);
-					rafId = null;
+				if (observedEl?.isConnected) {
+					applyAnchor(measureScopeAnchorBox(observedEl, anchorRef.current?.top));
 				}
-				if (deferTimer !== null) window.clearTimeout(deferTimer);
-				deferTimer = window.setTimeout(() => {
-					deferTimer = null;
-					scheduleMeasure();
-				}, 150);
+				schedulePostDragReconcile();
+				return;
+			}
+			scheduleMeasure();
+		}
+		const observer = typeof ResizeObserver !== "undefined" ? new ResizeObserver(handleObservedResize) : null;
+		function scheduleMeasure() {
+			// Defer full anchor scans (querySelector/getComputedStyle) while dragging
+			// a splitter or resizing the window; live position tracks via handleObservedResize.
+			if (isLiveLayoutResizing()) {
+				schedulePostDragReconcile();
 				return;
 			}
 			if (deferTimer !== null) {
@@ -753,15 +880,9 @@ function NoticeScopeHost({ scope, scopeItems, hotkey }: { scope: NoticeScope; sc
 
 	return (
 		<div
-			className="inno-notice-host"
-			data-notice-scope={scope}
-			style={anchorStyle ? {
-				left: `${anchorStyle.left}px`,
-				right: "auto",
-				marginInline: 0,
-				top: `${anchorStyle.top}px`,
-				width: `${anchorStyle.maxWidth}px`,
-			} : undefined}
+			ref={hostRef}
+			className="inno-notice-host @container fixed top-[calc(var(--inno-window-chrome-height,0px)+12px)] inset-x-0 mx-auto z-[110] w-[min(94vw,560px)] flex flex-col items-center pointer-events-none [&>[role=region]]:w-full"
+			data-notice-scope={dataScope}
 		>
 			{/* NoticeHost alone owns expiry, including dedupe resets and server deadlines. */}
 			<Toast.Provider duration={Infinity} label={t("notice.label", "通知")}>
@@ -771,7 +892,7 @@ function NoticeScopeHost({ scope, scopeItems, hotkey }: { scope: NoticeScope; sc
 				{/* Radix intercepts Tab inside its viewport. Banner actions must stay
 				    outside it to remain keyboard reachable alongside ordinary toasts. */}
 				<Toast.Viewport
-					className="inno-notice-stack"
+					className="inno-notice-stack w-full empty:hidden list-none m-0 p-0 flex flex-col items-center focus-visible:outline-none [&:focus-visible_.inno-notice]:outline-2 [&:focus-visible_.inno-notice]:outline-inno-accent [&:focus-visible_.inno-notice]:outline-offset-2"
 					label={t("notice.label", "通知")}
 					hotkey={hotkey ? ["F8"] : []}
 				/>
@@ -779,7 +900,7 @@ function NoticeScopeHost({ scope, scopeItems, hotkey }: { scope: NoticeScope; sc
 			{hiddenCount > 0 ? (
 				<button
 					type="button"
-					className="inno-notice-overflow"
+					className="inno-notice-overflow pointer-events-auto inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-inno-surface border border-inno-border shadow-inno-soft text-xs text-inno-text-muted cursor-pointer transition-[color,border-color] duration-[140ms] ease-in-out hover:text-inno-text hover:border-inno-border-strong"
 					onClick={() => {
 						expandOverflow = true;
 						emit();
@@ -818,19 +939,37 @@ export function NoticeHost() {
 
 	if (items.length === 0 || typeof document === "undefined") return null;
 
-	const hotkeyScope = items.find((item) => item.kind === "toast" && !item.bannerReceipt && !item.leaving)?.scope;
-	const grouped = new Map<NoticeScope, NoticeItem[]>();
+	// Group by resolved anchor slot rather than raw scope string so notices
+	// targeting the same pane (e.g. an "auto" scheduled banner and a "chat"
+	// copy toast) stack vertically in one host instead of overlapping.
+	const grouped = new Map<AnchorSlot, NoticeItem[]>();
 	for (const item of items) {
-		const bucket = grouped.get(item.scope);
+		const slot = resolveAnchorSlot(item.scope);
+		const bucket = grouped.get(slot);
 		if (bucket) bucket.push(item);
-		else grouped.set(item.scope, [item]);
+		else grouped.set(slot, [item]);
 	}
+	const hotkeyItem = items.find((item) => item.kind === "toast" && !item.bannerReceipt && !item.leaving);
+	const hotkeySlot = hotkeyItem ? resolveAnchorSlot(hotkeyItem.scope) : undefined;
 
 	return createPortal(
 		<>
-			{Array.from(grouped.entries()).map(([scope, scopeItems]) => (
-				<NoticeScopeHost key={scope} scope={scope} scopeItems={scopeItems} hotkey={scope === hotkeyScope} />
-			))}
+			{Array.from(grouped.entries()).map(([slot, scopeItems]) => {
+				const anchorScope: NoticeScope = slot === "workspace" || slot === "btw"
+					? slot
+					: scopeItems.every((item) => item.scope === "chat") ? "chat" : "auto";
+				const firstScope = scopeItems[0].scope;
+				const dataScope = scopeItems.every((item) => item.scope === firstScope) ? firstScope : anchorScope;
+				return (
+					<NoticeScopeHost
+						key={slot}
+						scope={anchorScope}
+						dataScope={dataScope}
+						scopeItems={scopeItems}
+						hotkey={slot === hotkeySlot}
+					/>
+				);
+			})}
 		</>,
 		document.body,
 	);

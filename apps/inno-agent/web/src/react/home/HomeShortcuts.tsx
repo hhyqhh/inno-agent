@@ -487,7 +487,7 @@ export function HomeShortcuts({ workspaces, workspacesLoading = false, selectedI
 				</header>
 				<div className="inno-home-picker-search">
 					<div className="relative">
-						<Search size={14} className="inno-ui-input-leading-adornment" aria-hidden="true" />
+						<Search size={14} className="inno-ui-input-leading-adornment pointer-events-none absolute left-2 top-1/2 z-[1] -translate-y-1/2 text-inno-text-subtle" aria-hidden="true" />
 						<Input
 							className="inno-home-picker-search-input"
 							hasLeadingAdornment

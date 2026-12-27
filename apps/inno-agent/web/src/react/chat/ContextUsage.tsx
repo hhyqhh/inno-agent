@@ -212,7 +212,7 @@ export function ContextUsage({ sessionId, streaming, revision, modelKey, activat
 					strokeWidth="2.5" strokeLinecap="round" pathLength="100" strokeDasharray={`${fill} 100`} transform="rotate(-90 12 12)" opacity={fill ? 1 : 0} />
 			</svg>
 		</button>
-		{(open || hint) && createPortal(open ? <div ref={panel} id={id} role="dialog" aria-labelledby={`${id}-title`} className="inno-popover-surface inno-context-panel inno-stable-scroll" data-side={side} style={position}>
+		{(open || hint) && createPortal(open ? <div ref={panel} id={id} role="dialog" aria-labelledby={`${id}-title`} className="inno-popover-surface border border-inno-border rounded-xl bg-inno-bg shadow-inno-soft text-inno-text inno-context-panel inno-stable-scroll" data-side={side} style={position}>
 			<div className="inno-context-header"><h3 id={`${id}-title`}>{t("contextUsage.title")}</h3>
 				<button ref={closeButton} type="button" className="inno-context-close" aria-label={t("contextUsage.close")} onClick={close}><X size={18} /></button>
 			</div>

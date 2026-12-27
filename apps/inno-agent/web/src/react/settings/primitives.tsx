@@ -65,7 +65,11 @@ export function SettingsCard({ children, divided = false, padded = true, classNa
 	padded?: boolean;
 	className?: string;
 }) {
-	const layoutCls = divided ? "inno-settings-card-divided" : padded ? "p-5" : "";
+	const layoutCls = divided
+		? "inno-settings-card-divided [&>*]:relative [&>*]:py-4 [&>*]:px-[clamp(16px,2.6vw,20px)] [&>*+*]:before:content-[''] [&>*+*]:before:absolute [&>*+*]:before:top-0 [&>*+*]:before:left-[clamp(16px,2.6vw,20px)] [&>*+*]:before:right-[clamp(16px,2.6vw,20px)] [&>*+*]:before:h-px [&>*+*]:before:bg-inno-settings-divider [&>*+*]:before:pointer-events-none"
+		: padded
+			? "p-5"
+			: "";
 	return (
 		<div className={`inno-settings-card rounded-2xl bg-[var(--inno-settings-card-bg)] ${layoutCls} ${className}`}>
 			{children}

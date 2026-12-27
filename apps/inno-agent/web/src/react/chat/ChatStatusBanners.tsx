@@ -17,7 +17,7 @@ export function QuestionHint({
 }) {
 	const { t } = useTranslation();
 	return (
-		<div className="inno-dock-bar">
+		<div className="inno-dock-bar flex items-center gap-2.5 px-3.5 py-2.5 mb-2 rounded-2xl border border-inno-border bg-inno-surface-raised text-xs text-inno-text-muted shadow-inno-soft">
 			<span className="h-2 w-2 shrink-0 animate-pulse rounded-full bg-[var(--inno-warning)]" aria-hidden="true" />
 			<span className="min-w-0 flex-1 text-[var(--inno-text)]">{t("common.questionPending")}</span>
 			<div className="flex shrink-0 items-center gap-1.5">
@@ -55,7 +55,7 @@ export function BusyBlocker({
 	const { t } = useTranslation();
 	if (!busyBlocker) return null;
 	return (
-		<div className="inno-dock-bar">
+		<div className="inno-dock-bar flex items-center gap-2.5 px-3.5 py-2.5 mb-2 rounded-2xl border border-inno-border bg-inno-surface-raised text-xs text-inno-text-muted shadow-inno-soft">
 			<span className="h-2 w-2 shrink-0 animate-pulse rounded-full bg-[var(--inno-warning)]" aria-hidden="true" />
 			<span className="min-w-0 flex-1 text-[var(--inno-text)]">
 				{t(busyBlocker.questionPending ? "common.sessionBusyQuestion" : "common.sessionBusy")}

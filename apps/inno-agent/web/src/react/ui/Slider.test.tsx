@@ -223,4 +223,25 @@ describe("Slider", () => {
 		expect(document.querySelector(".inno-ui-slider__arrow-lane")).toBeNull();
 		expect(document.querySelector(".inno-ui-slider__sparkle")).toBeNull();
 	});
+
+	it("keeps keyframe-animated MAX layers on CSS transform instead of standalone translate/scale utilities", () => {
+		render(
+			<Slider
+				aria-label="Thinking level"
+				options={options}
+				value="high"
+				onValueChange={() => undefined}
+				onValueCommit={() => undefined}
+			/>,
+		);
+		const fillMax = document.querySelector(".inno-ui-slider__fill-max")!;
+		const seatCharge = document.querySelector(".inno-ui-slider__seat-charge")!;
+		const corePeak = document.querySelector(".inno-ui-slider__core-peak")!;
+		// Standalone `translate-*` / `scale-*` in Tailwind v4 compose multiplicatively with
+		// `@keyframes` `transform:` rules and shift/squish the MAX aurora and cap charge.
+		expect(fillMax.className).not.toMatch(/(?:^|\s)-?translate-/);
+		expect(fillMax.className).toContain("[transform:translate3d(-50%,0,0)]");
+		expect(seatCharge.className).not.toMatch(/(?:^|\s)scale-/);
+		expect(corePeak.className).not.toMatch(/(?:^|\s)scale-/);
+	});
 });

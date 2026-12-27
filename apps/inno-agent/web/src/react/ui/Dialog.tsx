@@ -1,5 +1,6 @@
 import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { useLayoutEffect, useRef, type ReactNode } from "react";
+import { cn } from "./cn.js";
 import { focusWithoutTooltip, suppressTooltipForFocusRestoration } from "./Tooltip.js";
 
 /**
@@ -55,12 +56,20 @@ function GlobalDialog({ children, label, className, onClose, role }: {
 	const contentRef = useRef<HTMLDivElement>(null);
 	const backdropPointerDownRef = useRef(false);
 	const classTokens = className ? className.split(/\s+/) : [];
-	const overlayClassName = [
-		"inno-dialog-overlay",
-		classTokens.includes("inno-prompt-dialog") ? "inno-dialog-overlay--prompt" : "",
-		classTokens.includes("inno-search-overlay") ? "inno-dialog-overlay--search" : "",
-	].filter(Boolean).join(" ");
-	const contentClassName = ["inno-dialog", className ?? ""].filter(Boolean).join(" ");
+	const isPromptDialog = classTokens.includes("inno-prompt-dialog");
+	const isSearchOverlay = classTokens.includes("inno-search-overlay");
+	const isConfirmDialog = classTokens.includes("inno-confirm-dialog");
+	const overlayClassName = cn(
+		"inno-dialog-overlay fixed inset-0 z-[80] flex items-center justify-center p-4 bg-black/40",
+		isPromptDialog && "inno-dialog-overlay--prompt z-[90]",
+		isSearchOverlay && "inno-dialog-overlay--search z-[250] p-6 bg-[color-mix(in_srgb,var(--inno-background)_65%,transparent)] backdrop-blur-[3px]",
+	);
+	const contentClassName = cn(
+		"inno-dialog max-w-[calc(100vw-32px)] max-h-[calc(100dvh-32px)] outline-none",
+		isPromptDialog && "m-0 p-0 border-0 bg-transparent",
+		isConfirmDialog && "m-0",
+		className,
+	);
 
 	return (
 		<DialogPrimitive.Root open onOpenChange={(nextOpen) => { if (!nextOpen) onClose(); }}>
@@ -170,7 +179,11 @@ function ScopedDialog({ children, label, className, onClose, role }: {
 		};
 	}, []);
 	const backdropPointerDownRef = useRef(false);
-	const dialogClassName = ["inno-dialog", "inno-dialog--scoped", className ?? ""].filter(Boolean).join(" ");
+	const dialogClassName = cn(
+		"inno-dialog inno-dialog--scoped absolute inset-0 z-[60] flex items-center justify-center",
+		"w-full h-full max-w-none max-h-none m-0 p-4 border-0 bg-black/40 text-inno-text [&:not([open])]:hidden",
+		className,
+	);
 	return (
 		<dialog
 			ref={ref}

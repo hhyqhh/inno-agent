@@ -226,12 +226,12 @@ export function SettingsOverlay() {
 				<div className="flex min-w-0 flex-1 flex-col bg-[var(--inno-settings-bg)]">
 					<header
 						data-scrolled={isScrolled ? "true" : "false"}
-						className="inno-settings-sticky-bar relative flex h-14 shrink-0 items-center px-[clamp(14px,3.5vw,32px)] max-[440px]:hidden"
+						className="inno-settings-sticky-bar relative flex h-14 shrink-0 items-center border-b border-transparent bg-inno-settings-bg px-[clamp(14px,3.5vw,32px)] transition-[border-color] duration-[var(--inno-dur-ui)] ease-inno-out data-[scrolled=true]:border-b-inno-settings-divider motion-reduce:transition-none max-[440px]:hidden"
 					>
 						<div className="mx-auto flex w-full max-w-[680px] items-center pr-8">
 							<span
 								aria-hidden={!isScrolled}
-								className={`inno-settings-sticky-title truncate text-sm font-semibold text-[var(--inno-text)] ${
+								className={`inno-settings-sticky-title truncate text-sm font-semibold text-[var(--inno-text)] transition-[opacity,transform,translate] duration-[var(--inno-dur-ui)] ease-inno-out motion-reduce:transition-none ${
 									isScrolled
 										? "translate-y-0 opacity-100"
 										: "pointer-events-none translate-y-1 opacity-0"

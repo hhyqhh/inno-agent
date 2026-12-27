@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { useReducedMotion } from "motion/react";
+import { cn } from "./cn.js";
 
 export type RollingLabelDirection = "up" | "down";
 
@@ -56,25 +57,31 @@ export function RollingLabel({
 
 	return (
 		<span
-			className={`inno-ui-rolling-label${className ? ` ${className}` : ""}`}
+			className={cn(
+				"inno-ui-rolling-label relative inline-grid min-w-0 h-[1.3em] items-center justify-items-end overflow-hidden leading-[1.25]",
+				className,
+			)}
 			data-direction={track.direction}
 			title={label}
 		>
 			{track.previous && previousId !== null ? (
 				<span
 					key={`prev-${previousId}`}
-					className="inno-ui-rolling-label__item is-leaving"
+					className="inno-ui-rolling-label__item is-leaving [grid-area:1/1] inline-block whitespace-nowrap pointer-events-none"
 					aria-hidden="true"
 					onAnimationEnd={() => clearPrevious(previousId)}
 				>
-					<span className="inno-ui-rolling-label__text">{track.previous.text}</span>
+					<span className="inno-ui-rolling-label__text inline-block whitespace-nowrap">{track.previous.text}</span>
 				</span>
 			) : null}
 			<span
 				key={`curr-${track.current.id}`}
-				className={`inno-ui-rolling-label__item${!reduced && track.current.id > 0 ? " is-entering" : ""}`}
+				className={cn(
+					"inno-ui-rolling-label__item [grid-area:1/1] inline-block whitespace-nowrap",
+					!reduced && track.current.id > 0 && "is-entering",
+				)}
 			>
-				<span className="inno-ui-rolling-label__text">{track.current.text}</span>
+				<span className="inno-ui-rolling-label__text inline-block whitespace-nowrap">{track.current.text}</span>
 			</span>
 		</span>
 	);

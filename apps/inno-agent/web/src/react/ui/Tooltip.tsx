@@ -1,6 +1,7 @@
 import * as TooltipPrimitive from "@radix-ui/react-tooltip";
 import { cloneElement, createContext, useCallback, useContext, useEffect, useRef, useState, type ComponentPropsWithoutRef, type ReactElement, type ReactNode } from "react";
 import { isLiveLayoutResizing } from "../hooks.js";
+import { cn } from "./cn.js";
 
 export type TooltipTier = "action" | "info" | "passive";
 
@@ -284,17 +285,26 @@ export function Tooltip({
 			<TooltipPrimitive.Trigger asChild ref={setTrigger}>{trigger}</TooltipPrimitive.Trigger>
 			<TooltipPrimitive.Portal container={portalContainer ?? undefined}>
 				<TooltipPrimitive.Content
-					className={`inno-tooltip-content${contentClassName ? ` ${contentClassName}` : ""}`}
+					className={cn(
+						"inno-tooltip-content relative z-[110] flex max-w-[min(320px,calc(100vw-16px))] items-center gap-3",
+						"px-2.5 py-2 border border-inno-border rounded-lg bg-inno-surface-raised shadow-inno-soft",
+						"text-inno-text text-xs leading-[1.45]",
+						contentClassName,
+					)}
 					side={side}
 					align={align}
 					sideOffset={sideOffset}
 					collisionPadding={8}
 				>
-					<div className="inno-tooltip-content__copy">
-						<div className="inno-tooltip-content__label">{label}</div>
-						{description ? <div className="inno-tooltip-content__description">{description}</div> : null}
+					<div className="inno-tooltip-content__copy min-w-0 [overflow-wrap:anywhere]">
+						<div className="inno-tooltip-content__label font-medium">{label}</div>
+						{description ? <div className="inno-tooltip-content__description mt-0.5 text-inno-text-muted">{description}</div> : null}
 					</div>
-					{shortcut ? <kbd className="inno-tooltip-content__shortcut">{shortcut}</kbd> : null}
+					{shortcut ? (
+						<kbd className="inno-tooltip-content__shortcut flex-none px-[5px] py-px border border-inno-border rounded bg-inno-surface-muted text-inno-text-muted [font:inherit] text-inno-2xs whitespace-nowrap">
+							{shortcut}
+						</kbd>
+					) : null}
 				</TooltipPrimitive.Content>
 			</TooltipPrimitive.Portal>
 		</TooltipPrimitive.Root>

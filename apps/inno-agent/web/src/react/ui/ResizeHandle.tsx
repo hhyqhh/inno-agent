@@ -132,7 +132,16 @@ export function ResizeHandle(props: ResizeHandleProps) {
 			decorative={false}
 			orientation={axis === "y" ? "horizontal" : "vertical"}
 			tabIndex={0}
-			className="inno-ui-resize-handle"
+			className={[
+				"inno-ui-resize-handle absolute z-[3] touch-none select-none [-webkit-app-region:no-drag] bg-transparent",
+				"data-[orientation=vertical]:top-0 data-[orientation=vertical]:-right-[6px] data-[orientation=vertical]:bottom-0 data-[orientation=vertical]:w-[7px] data-[orientation=vertical]:outline-none data-[orientation=vertical]:cursor-col-resize",
+				"data-[orientation=horizontal]:inset-x-3 data-[orientation=horizontal]:bottom-0 data-[orientation=horizontal]:top-auto data-[orientation=horizontal]:w-auto data-[orientation=horizontal]:h-3 data-[orientation=horizontal]:cursor-row-resize",
+				"data-[orientation=horizontal]:before:content-[''] data-[orientation=horizontal]:before:absolute data-[orientation=horizontal]:before:inset-x-0 data-[orientation=horizontal]:before:bottom-1 data-[orientation=horizontal]:before:w-6 data-[orientation=horizontal]:before:h-0.5 data-[orientation=horizontal]:before:mx-auto data-[orientation=horizontal]:before:rounded-full data-[orientation=horizontal]:before:bg-inno-border-strong",
+				"after:content-[''] after:absolute after:top-0 after:left-0 after:bottom-0 after:w-px after:opacity-0 after:transition-opacity after:duration-[var(--inno-dur-fast)] after:ease-inno-out motion-reduce:after:transition-none",
+				"data-[orientation=horizontal]:after:inset-x-0 data-[orientation=horizontal]:after:bottom-0 data-[orientation=horizontal]:after:top-auto data-[orientation=horizontal]:after:w-auto data-[orientation=horizontal]:after:h-px data-[orientation=horizontal]:after:bg-[linear-gradient(to_right,transparent,var(--inno-accent),transparent)]",
+				"hover:after:opacity-100 hover:after:delay-[140ms]",
+				"data-[resizing]:after:opacity-100 data-[resizing]:after:delay-0",
+			].join(" ")}
 			aria-label={props["aria-label"]}
 			aria-controls={props["aria-controls"]}
 			aria-valuemin={props.min}

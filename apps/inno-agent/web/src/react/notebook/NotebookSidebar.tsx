@@ -201,7 +201,7 @@ export function NotebookSidebar({
 					<Search
 						size={14}
 						aria-hidden="true"
-						className="inno-ui-input-leading-adornment"
+						className="inno-ui-input-leading-adornment pointer-events-none absolute left-2 top-1/2 z-[1] -translate-y-1/2 text-inno-text-subtle"
 					/>
 					<Input
 						size="sm"

@@ -117,7 +117,7 @@ export function PermissionModeControl({ variant = "icon" }: { variant?: "icon" |
 				sideOffset={8}
 				collisionPadding={8}
 				aria-label={t("settings.permissions.title")}
-				className="inno-permission-menu"
+				className="inno-permission-menu w-[256px] p-1.5"
 			>
 				<DropdownMenuRadioGroup
 					value={state.mode}
@@ -130,7 +130,11 @@ export function PermissionModeControl({ variant = "icon" }: { variant?: "icon" |
 								key={mode}
 								value={mode}
 								disabled={state.isSaving}
-								className={mode === "yolo" ? "is-perm-full" : undefined}
+								className={
+									mode === "yolo"
+										? "is-perm-full text-inno-danger data-[state=checked]:text-inno-danger [&[data-highlighted]:not([data-disabled])]:text-inno-danger [&_.inno-ui-menu-choice-icon]:text-inno-danger [&_.inno-ui-menu-item-indicator]:text-inno-danger"
+										: undefined
+								}
 								icon={<Icon size={15} />}
 								label={t(`settings.permissions.modes.${mode}`)}
 								description={t(`settings.permissions.modeDesc.${mode}`)}
@@ -139,7 +143,7 @@ export function PermissionModeControl({ variant = "icon" }: { variant?: "icon" |
 					})}
 				</DropdownMenuRadioGroup>
 				<DropdownMenuSeparator />
-				<p className="inno-permission-menu-note">{t("settings.permissions.denyFloorNote")}</p>
+				<p className="inno-permission-menu-note mx-0.5 mt-[5px] mb-px text-inno-text-subtle text-inno-micro leading-[1.45]">{t("settings.permissions.denyFloorNote")}</p>
 			</DropdownMenuContent>
 			{riskOpen && typeof document !== "undefined" ? (
 				<Dialog

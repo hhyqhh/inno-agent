@@ -193,8 +193,12 @@
 	--inno-qq-scarf: #f67878;
 }
 
+/* Tailwind v4 dark-mode custom variant bound to InnoAgent's [data-theme="dark"]. */
+@custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
+
 /* Tailwind v4 semantic token bridge: lets JSX use bg-inno-surface, text-inno-text,
-   border-inno-border, etc. while automatically tracking light/dark [data-theme]. */
+   border-inno-border, shadow-inno-soft, text-inno-caption, etc. while automatically
+   tracking light/dark [data-theme] and comfortable/compact [data-ui-scale]. */
 @theme inline {
 	--color-inno-bg: var(--inno-background);
 	--color-inno-surface: var(--inno-surface);
@@ -212,10 +216,31 @@
 	--color-inno-accent: var(--inno-accent);
 	--color-inno-accent-soft: var(--inno-accent-soft);
 	--color-inno-success: var(--inno-success);
+	--color-inno-success-bg: var(--inno-success-bg);
 	--color-inno-warning: var(--inno-warning);
+	--color-inno-warning-bg: var(--inno-warning-bg);
 	--color-inno-danger: var(--inno-danger);
+	--color-inno-danger-bg: var(--inno-danger-bg);
+	--color-inno-danger-border: var(--inno-danger-border);
 	--color-inno-card: var(--inno-card-bg);
 	--color-inno-chip: var(--inno-chip-bg);
 	--color-inno-primary: var(--inno-primary-bg);
 	--color-inno-primary-fg: var(--inno-primary-fg);
+	--color-inno-primary-hover: var(--inno-primary-bg-hover);
+	--color-inno-switch-on: var(--inno-switch-on);
+	--color-inno-switch-off: var(--inno-switch-off);
+	--color-inno-settings-bg: var(--inno-settings-bg);
+	--color-inno-settings-card: var(--inno-settings-card-bg);
+	--color-inno-settings-card-hover: var(--inno-settings-card-hover);
+	--color-inno-settings-control: var(--inno-settings-control-bg);
+	--color-inno-settings-divider: var(--inno-settings-divider);
+	--shadow-inno-soft: var(--inno-shadow-soft);
+	--shadow-inno-panel: var(--inno-shadow-panel);
+	--shadow-inno-ring: var(--inno-ring);
+	--shadow-inno-settings-control: var(--inno-settings-control-shadow);
+	--text-inno-2xs: var(--inno-font-size-2xs);
+	--text-inno-micro: var(--inno-font-size-micro);
+	--text-inno-caption: var(--inno-font-size-caption);
+	--ease-inno-out: var(--inno-ease-out);
+	--ease-inno-in-out: var(--inno-ease-in-out);
 }

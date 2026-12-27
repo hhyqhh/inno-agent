@@ -1,5 +1,5 @@
 {
-	"maxTotalLines": 16325,
+	"maxTotalLines": 13499,
 	"ratchetReminderDelta": 200,
 	"allowedFiles": [
 		"app.css",
@@ -11,7 +11,6 @@
 		"styles/home.css",
 		"styles/layout.css",
 		"styles/markdown.css",
-		"styles/notices.css",
 		"styles/office-preview.css",
 		"styles/search.css",
 		"styles/session-sidebar.css",

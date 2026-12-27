@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent } from "react";
 import { useReducedMotion } from "motion/react";
+import { cn } from "./cn.js";
 
 export interface SliderOption<Value extends string> {
 	value: Value;
@@ -169,7 +170,13 @@ export function Slider<Value extends string>({
 
 	return (
 		<div
-			className={`inno-ui-slider${dragging ? " is-dragging" : ""}${className ? ` ${className}` : ""}`}
+			className={cn(
+				"inno-ui-slider group/slider relative w-full h-[28px] [contain:layout_style] select-none",
+				"[--inno-slider-cycle:1.8s] [--inno-slider-detent-ease:cubic-bezier(0.18,1.2,0.32,1)]",
+				"data-[disabled=true]:opacity-50",
+				dragging && "is-dragging",
+				className,
+			)}
 			data-disabled={disabled || undefined}
 			data-max={atMax && !disabled ? "true" : undefined}
 			data-tier={disabled ? "off" : tier}
@@ -178,19 +185,41 @@ export function Slider<Value extends string>({
 		>
 			{/* Keep the visual layer mounted across stop-list changes so switching models
 			    glides smoothly between positions instead of remounting and replaying from 0. */}
-			<div className="inno-ui-slider__visual" aria-hidden="true">
-				<div className="inno-ui-slider__track">
+			<div className="inno-ui-slider__visual absolute inset-0 pointer-events-none" aria-hidden="true">
+				<div
+					className={cn(
+						"inno-ui-slider__track absolute inset-y-[3px] inset-x-0 overflow-hidden [contain:layout_style_paint] rounded-[7px] bg-[var(--inno-slider-track-bg)]",
+						"shadow-[inset_0_1.5px_2.5px_color-mix(in_srgb,var(--inno-text)_8%,transparent),inset_0_0_0_1px_color-mix(in_srgb,var(--inno-text)_9%,transparent)]",
+						"dark:shadow-[inset_0_1.5px_2.5px_rgba(0,0,0,0.62),inset_0_0_0_1px_rgba(255,255,255,0.08),0_1px_0_rgba(255,255,255,0.045)]",
+						"group-data-[max=true]/slider:shadow-[inset_0_0_0_1px_color-mix(in_srgb,var(--inno-slider-fill-max)_26%,transparent)]",
+						"transition-shadow duration-[var(--inno-dur-modal)] ease-inno-out motion-reduce:transition-none",
+					)}
+				>
 					{/* Shift a full-width fill via GPU-composited translate3d so sliding never triggers layout;
 					    translate fully out at the leftmost stop and flush to 0 at the top stop. */}
 					<div
-						className="inno-ui-slider__fill"
+						className={cn(
+							"inno-ui-slider__fill absolute inset-0 overflow-hidden rounded-[inherit]",
+							"bg-[linear-gradient(90deg,var(--inno-slider-fill-low-start)_0%,var(--inno-slider-fill-low-end)_100%)]",
+							"shadow-[inset_0_1px_0_rgba(255,255,255,0.24)] will-change-[transform,opacity]",
+							"transition-[transform,opacity] duration-[195ms] ease-[var(--inno-slider-detent-ease)]",
+							"data-[empty=true]:opacity-0 motion-reduce:transition-none",
+						)}
 						data-empty={atMin || undefined}
 						data-max={atMax || undefined}
 						style={{ transform: fillTransform }}
 					>
-						<div className="inno-ui-slider__fill-mid" />
-						<div className="inno-ui-slider__fill-max-wrap">
-							<div className={`inno-ui-slider__fill-max${showMaxMotion ? " is-flowing" : ""}`} />
+						<div className="inno-ui-slider__fill-mid absolute inset-0 opacity-0 bg-[linear-gradient(90deg,var(--inno-slider-fill-mid-start)_0%,var(--inno-slider-fill-mid-end)_100%)] shadow-[inset_0_1px_0_rgba(255,255,255,0.24)] transition-opacity duration-[var(--inno-dur-modal)] ease-inno-out group-data-[tier=mid]/slider:opacity-100 motion-reduce:transition-none" />
+						<div className="inno-ui-slider__fill-max-wrap absolute inset-0 overflow-hidden opacity-0 transition-opacity duration-[var(--inno-dur-modal)] ease-inno-out group-data-[max=true]/slider:opacity-100 motion-reduce:transition-none after:content-[''] after:absolute after:inset-0 after:shadow-[inset_0_1px_0_rgba(255,255,255,0.26)] after:pointer-events-none">
+							<div
+								className={cn(
+									// Keep initial offset on `transform` (not Tailwind `-translate-x-1/2`, which uses
+									// standalone CSS `translate:` and stacks on top of `@keyframes` `transform: translate3d`).
+									"inno-ui-slider__fill-max absolute top-0 bottom-0 left-0 w-[200%] will-change-transform [transform:translate3d(-50%,0,0)]",
+									"bg-[linear-gradient(90deg,var(--inno-slider-fill)_0%,var(--inno-slider-fill-max)_25%,var(--inno-slider-fill)_50%,var(--inno-slider-fill-max)_75%,var(--inno-slider-fill)_100%)]",
+									showMaxMotion && "is-flowing",
+								)}
+							/>
 						</div>
 					</div>
 					{showMaxMotion ? (
@@ -199,11 +228,11 @@ export function Slider<Value extends string>({
 						// same frame; otherwise newly added stop keys would start sparkles at t=0
 						// while the reused arrow stays mid-cycle (causing orphaned sparkles with no arrow).
 						<>
-							<div key={`conduit-${optionsKey}`} className="inno-ui-slider__conduit" />
-							<div key={`arrow-${optionsKey}`} className="inno-ui-slider__arrow-lane">
-								<div className="inno-ui-slider__arrow-carrier">
-									<div className="inno-ui-slider__arrow-body">
-										<svg className="inno-ui-slider__arrow-svg" viewBox="0 0 72 11" fill="none" aria-hidden="true">
+							<div key={`conduit-${optionsKey}`} className="inno-ui-slider__conduit absolute left-[11px] right-[11px] top-1/2 h-px [transform:translateY(-50%)] bg-[linear-gradient(90deg,rgba(255,255,255,0.14)_0%,rgba(255,255,255,0.28)_55%,rgba(255,255,255,0.36)_100%)]" />
+							<div key={`arrow-${optionsKey}`} className="inno-ui-slider__arrow-lane absolute inset-y-0 inset-x-[11px] motion-reduce:hidden">
+								<div className="inno-ui-slider__arrow-carrier absolute inset-0 w-full will-change-transform">
+									<div className="inno-ui-slider__arrow-body absolute top-1/2 left-0 w-[72px] h-[11px] -mt-[5.5px] -ml-[72px] origin-right will-change-[transform,opacity]">
+										<svg className="inno-ui-slider__arrow-svg w-[72px] h-[11px] block overflow-visible" viewBox="0 0 72 11" fill="none" aria-hidden="true">
 											<defs>
 												<linearGradient id={arrowGradId} x1="0%" y1="50%" x2="100%" y2="50%">
 													<stop offset="0%" stopColor="#ffffff" stopOpacity="0" />
@@ -219,7 +248,7 @@ export function Slider<Value extends string>({
 							</div>
 						</>
 					) : null}
-					<div className="inno-ui-slider__stops">
+					<div className="inno-ui-slider__stops absolute inset-y-0 inset-x-[11px] flex items-center justify-between">
 						{options.map((option, optionIndex) => {
 							const filled = !atMin && optionIndex <= index;
 							const active = optionIndex === index;
@@ -230,7 +259,7 @@ export function Slider<Value extends string>({
 							return (
 								<span
 									key={option.value}
-									className="inno-ui-slider__stop"
+									className="inno-ui-slider__stop group/stop relative w-[2px] h-[13px] flex-none flex items-center justify-center"
 									data-filled={filled ? "true" : undefined}
 									data-active={active ? "true" : undefined}
 									data-hovered={hovered === optionIndex || undefined}
@@ -239,9 +268,19 @@ export function Slider<Value extends string>({
 										"--inno-slider-hit-delay": hitDelay,
 									} as CSSProperties}
 								>
-									<span className="inno-ui-slider__pin" />
+									<span
+										className={cn(
+											"inno-ui-slider__pin relative z-[2] w-[2px] h-full rounded-full origin-center",
+											"bg-[color-mix(in_srgb,var(--inno-text)_24%,transparent)] [transform:scaleY(var(--inno-slider-rest-scale,0.5))]",
+											"transition-[transform,background-color,opacity] duration-[var(--inno-dur-ui)] ease-inno-out motion-reduce:transition-none",
+											"group-data-[filled=true]/stop:bg-[color-mix(in_srgb,var(--inno-slider-thumb)_56%,transparent)]",
+											"group-data-[hovered=true]/stop:[transform:scaleY(0.9)] group-data-[hovered=true]/stop:bg-[color-mix(in_srgb,var(--inno-text)_68%,transparent)]",
+											"group-data-[filled=true]/stop:group-data-[hovered=true]/stop:bg-[var(--inno-slider-thumb)]",
+											"group-data-[active=true]/stop:opacity-0",
+										)}
+									/>
 									{showMaxMotion && filled && !active ? (
-										<svg key={`sparkle-${optionsKey}`} className="inno-ui-slider__sparkle" viewBox="0 0 24 26" aria-hidden="true">
+										<svg key={`sparkle-${optionsKey}`} className="inno-ui-slider__sparkle absolute z-[4] w-[14px] h-[16px] text-[var(--inno-slider-thumb)] opacity-0 origin-center will-change-[transform,opacity] motion-reduce:hidden" viewBox="0 0 24 26" aria-hidden="true">
 											<path fill="currentColor" d={SPARKLE_PATH} />
 										</svg>
 									) : null}
@@ -251,21 +290,40 @@ export function Slider<Value extends string>({
 					</div>
 				</div>
 				<div
-					className="inno-ui-slider__thumb-lane"
+					className="inno-ui-slider__thumb-lane absolute top-[5px] right-[20px] bottom-[5px] left-[2px] will-change-transform transition-transform duration-[195ms] ease-[var(--inno-slider-detent-ease)] motion-reduce:transition-none"
 					style={{ transform: `translate3d(${progress}%, 0, 0)` }}
 				>
-					<span className="inno-ui-slider__thumb">
-						<span className="inno-ui-slider__seat">
-							{showMaxMotion ? <span key={`seat-${optionsKey}`} className="inno-ui-slider__seat-charge" /> : null}
-							<span key={showMaxMotion ? `core-${optionsKey}` : "core"} className="inno-ui-slider__core" />
-							{showMaxMotion ? <span key={`peak-${optionsKey}`} className="inno-ui-slider__core-peak" /> : null}
+					<span
+						className={cn(
+							"inno-ui-slider__thumb relative w-[18px] h-[18px] rounded-[5px] flex items-center justify-center origin-center",
+							"bg-[linear-gradient(180deg,var(--inno-slider-thumb)_0%,var(--inno-slider-thumb-end)_100%)]",
+							"shadow-[0_2px_5px_rgba(15,23,42,0.16),0_1px_1.5px_rgba(15,23,42,0.09),inset_0_1px_0_var(--inno-slider-thumb),inset_0_0_0_1px_rgba(15,23,42,0.12)]",
+							"dark:shadow-[0_3px_9px_rgba(0,0,0,0.52),0_1px_2px_rgba(0,0,0,0.36),inset_0_1px_0_var(--inno-slider-thumb),inset_0_0_0_1px_rgba(255,255,255,0.45)]",
+							"group-data-[max=true]/slider:shadow-[0_2px_6px_rgba(15,23,42,0.16),0_1px_1.5px_rgba(15,23,42,0.09),inset_0_1px_0_var(--inno-slider-thumb),inset_0_0_0_1px_color-mix(in_srgb,var(--inno-slider-fill-max)_34%,transparent)]",
+							"dark:group-data-[max=true]/slider:shadow-[0_3px_9px_rgba(0,0,0,0.52),0_1px_2px_rgba(0,0,0,0.36),inset_0_1px_0_var(--inno-slider-thumb),inset_0_0_0_1px_color-mix(in_srgb,var(--inno-slider-fill-max)_48%,var(--inno-slider-thumb))]",
+							"transition-[transform,box-shadow] duration-[var(--inno-dur-fast)] ease-inno-out motion-reduce:transition-none",
+						)}
+					>
+						<span className="inno-ui-slider__seat relative w-[7px] h-[12px] rounded-[2.5px] overflow-hidden flex items-center justify-center bg-[rgba(25,29,38,0.055)] shadow-[inset_0_1px_1.5px_rgba(25,29,38,0.09)] dark:bg-[rgba(25,29,38,0.085)] dark:shadow-[inset_0_1px_1.5px_rgba(25,29,38,0.15)]">
+							{showMaxMotion ? <span key={`seat-${optionsKey}`} className="inno-ui-slider__seat-charge absolute inset-0 rounded-[inherit] bg-[radial-gradient(ellipse_80%_72%_at_50%_50%,var(--inno-slider-seat-glow)_0%,transparent_100%)] opacity-0 [transform:scaleY(0.35)] will-change-[transform,opacity] motion-reduce:hidden" /> : null}
+							<span
+								key={showMaxMotion ? `core-${optionsKey}` : "core"}
+								className={cn(
+									"inno-ui-slider__core relative z-[2] w-[2px] h-[8.5px] rounded-full bg-[rgba(25,29,38,0.26)] origin-center",
+									"transition-[background,transform] duration-[var(--inno-dur-modal)] ease-inno-out motion-reduce:transition-none",
+									"group-data-[tier=low]/slider:bg-[var(--inno-slider-fill-low-end)]",
+									"group-data-[tier=mid]/slider:bg-[var(--inno-slider-fill-mid-end)]",
+									"group-data-[tier=max]/slider:bg-[linear-gradient(180deg,var(--inno-slider-fill)_0%,var(--inno-slider-fill-max)_100%)]",
+								)}
+							/>
+							{showMaxMotion ? <span key={`peak-${optionsKey}`} className="inno-ui-slider__core-peak absolute z-[3] w-[2.2px] h-[10px] rounded-full bg-[linear-gradient(180deg,var(--inno-slider-core-peak)_0%,var(--inno-slider-thumb)_50%,var(--inno-slider-core-peak)_100%)] opacity-0 [transform:scaleY(0.25)] origin-center will-change-[transform,opacity] motion-reduce:hidden" /> : null}
 						</span>
 					</span>
 				</div>
 			</div>
 			<input
 				type="range"
-				className="inno-ui-slider__range"
+				className="inno-ui-slider__range absolute inset-0 w-full h-[28px] m-0 appearance-none bg-transparent cursor-pointer outline-none aria-[disabled=true]:cursor-default"
 				min={0}
 				max={Math.max(0, count - 1)}
 				step={1}

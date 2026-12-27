@@ -15,7 +15,7 @@ export function ChoiceSearch({ value, onChange, label }: {
 	const input = useRef<HTMLInputElement>(null);
 	return (
 		<div className="inno-ws-search-wrap">
-			<Search size={15} className="inno-ui-input-leading-adornment" aria-hidden="true" />
+			<Search size={15} className="inno-ui-input-leading-adornment pointer-events-none absolute left-2 top-1/2 z-[1] -translate-y-1/2 text-inno-text-subtle" aria-hidden="true" />
 			<Input ref={input} hasLeadingAdornment hasTrailingAdornment={!!value} placeholder={label} aria-label={label}
 				value={value} onChange={(event) => onChange(event.target.value)}
 				onKeyDown={(event) => { if (event.key === "Enter") event.preventDefault(); }} />

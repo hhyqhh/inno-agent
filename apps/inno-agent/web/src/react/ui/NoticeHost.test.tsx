@@ -592,4 +592,148 @@ describe("NoticeHost", () => {
 		});
 		expect(screen.queryByText("晚间未打卡提醒")).toBeNull();
 	});
+
+	it("places banner meta and compact xs actions in one shared footer row", () => {
+		render(<NoticeHost />);
+		act(() => {
+			upsertNotice("scheduled:occ-footer", {
+				kind: "banner",
+				tone: "accent",
+				title: "每日学习复习",
+				description: "45 秒后收起",
+				meta: "如未处理，15 分钟后再次提醒",
+				deadlineMs: Date.now() + 45_000,
+				duration: 60_000,
+				action: { label: "立即执行", variant: "primary" },
+				secondaryAction: { label: "跳过", variant: "ghost" },
+			});
+		});
+
+		const meta = screen.getByText("如未处理，15 分钟后再次提醒");
+		const footer = meta.closest(".inno-notice-footer");
+		const runBtn = screen.getByRole("button", { name: "立即执行" });
+		const skipBtn = screen.getByRole("button", { name: "跳过" });
+		expect(footer).toBeTruthy();
+		expect(runBtn.closest(".inno-notice-footer")).toBe(footer);
+		expect(skipBtn.closest(".inno-notice-footer")).toBe(footer);
+		expect(runBtn.className).toContain("inno-ui-button--xs");
+		expect(skipBtn.className).toContain("inno-ui-button--xs");
+	});
+
+	it("tracks anchor geometry live while dragging the sidebar splitter", () => {
+		const originalResizeObserver = globalThis.ResizeObserver;
+		const observerState: { callback: ResizeObserverCallback | null } = { callback: null };
+		const observedElements = new Set<Element>();
+		class FakeResizeObserver {
+			constructor(cb: ResizeObserverCallback) {
+				observerState.callback = cb;
+			}
+			observe(target: Element) {
+				observedElements.add(target);
+			}
+			unobserve(target: Element) {
+				observedElements.delete(target);
+			}
+			disconnect() {
+				observedElements.clear();
+			}
+		}
+		globalThis.ResizeObserver = FakeResizeObserver as unknown as typeof ResizeObserver;
+
+		let paneRect = { left: 260, top: 40, width: 940, height: 800 };
+		const chatPane = document.createElement("main");
+		chatPane.className = "inno-desktop-chat-content";
+		chatPane.getBoundingClientRect = () => ({
+			...paneRect,
+			right: paneRect.left + paneRect.width,
+			bottom: paneRect.top + paneRect.height,
+			x: paneRect.left,
+			y: paneRect.top,
+			toJSON: () => ({}),
+		});
+		document.body.append(chatPane);
+
+		try {
+			render(<NoticeHost />);
+			act(() => {
+				upsertNotice("scheduled:occ-drag", {
+					kind: "banner",
+					tone: "accent",
+					title: "每日学习复习",
+					description: "45 秒后收起",
+					meta: "如未处理，15 分钟后再次提醒",
+					deadlineMs: Date.now() + 45_000,
+					duration: 60_000,
+				});
+			});
+
+			const host = document.querySelector<HTMLElement>('.inno-notice-host[data-notice-scope="auto"]');
+			// Initial: left=260 + (940-560)/2 = 450
+			expect(host?.style.left).toBe("450px");
+			expect(observedElements.has(chatPane)).toBe(true);
+
+			// Simulate active left-sidebar drag (isLiveLayoutResizing() === true).
+			document.body.classList.add("inno-ui-resizing-columns");
+			paneRect = { left: 400, top: 40, width: 800, height: 800 };
+			observerState.callback?.([] as ResizeObserverEntry[], {} as ResizeObserver);
+
+			// Must follow immediately without waiting for drag end or 150ms debounce:
+			// left=400 + (800-560)/2 = 520
+			expect(host?.style.left).toBe("520px");
+			expect(host?.style.width).toBe("560px");
+
+			// Dragging further narrows below 560+24 => width and left both track live.
+			paneRect = { left: 720, top: 40, width: 480, height: 800 };
+			observerState.callback?.([] as ResizeObserverEntry[], {} as ResizeObserver);
+			// maxWidth=480-24=456, left=720+(480-456)/2=732
+			expect(host?.style.width).toBe("456px");
+			expect(host?.style.left).toBe("732px");
+		} finally {
+			document.body.classList.remove("inno-ui-resizing-columns");
+			chatPane.remove();
+			globalThis.ResizeObserver = originalResizeObserver;
+		}
+	});
+
+	it("merges auto banners and chat/window toasts targeting the same pane into one host without overlapping", () => {
+		const chatPane = document.createElement("main");
+		chatPane.className = "inno-desktop-chat-content";
+		chatPane.getBoundingClientRect = () => ({
+			left: 260,
+			top: 40,
+			right: 1200,
+			bottom: 840,
+			width: 940,
+			height: 800,
+			x: 260,
+			y: 40,
+			toJSON: () => ({}),
+		});
+		document.body.append(chatPane);
+
+		try {
+			render(<NoticeHost />);
+			act(() => {
+				upsertNotice("scheduled:occ-merge", {
+					kind: "banner",
+					tone: "accent",
+					title: "每日学习复习",
+					description: "40 秒后收起",
+					meta: "如未处理，15 分钟后再次提醒",
+					deadlineMs: Date.now() + 40_000,
+					duration: 60_000,
+				});
+				pushNotice({ scope: "chat", tone: "success", title: "已复制到剪贴板" });
+				pushNotice({ scope: "window", tone: "neutral", title: "发送后将重新生成后续对话" });
+			});
+
+			const hosts = document.querySelectorAll<HTMLElement>(".inno-notice-host");
+			expect(hosts).toHaveLength(1);
+			expect(hosts[0].contains(screen.getByText("每日学习复习"))).toBe(true);
+			expect(hosts[0].contains(screen.getByText("已复制到剪贴板"))).toBe(true);
+			expect(hosts[0].contains(screen.getByText("发送后将重新生成后续对话"))).toBe(true);
+		} finally {
+			chatPane.remove();
+		}
+	});
 });

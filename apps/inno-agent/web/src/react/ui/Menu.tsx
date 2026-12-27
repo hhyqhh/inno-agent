@@ -1,7 +1,32 @@
 import * as DropdownMenuPrimitive from "@radix-ui/react-dropdown-menu";
 import { Check, ChevronRight } from "lucide-react";
 import { forwardRef, type ComponentPropsWithoutRef, type ComponentRef, type ReactNode } from "react";
+import { cn } from "./cn.js";
+import { POPOVER_SURFACE_CLASS } from "./PopoverSurface.js";
 import { Tooltip, suppressTooltipForFocusRestoration } from "./Tooltip.js";
+
+const MENU_OPTION_BASE = [
+	"inno-menu-option flex w-full min-w-0 items-center gap-2 border-0 rounded-lg bg-transparent text-inno-text text-left cursor-pointer",
+	"transition-[background-color,color] duration-[var(--inno-dur-ui)] ease-inno-out",
+	"[&[data-highlighted]:not([data-disabled])]:bg-inno-surface-muted",
+	"[&.is-selected]:bg-inno-accent-soft [&.is-selected]:text-inno-accent",
+	"aria-[checked=true]:bg-inno-accent-soft aria-[checked=true]:text-inno-accent",
+	"data-[state=checked]:bg-inno-accent-soft data-[state=checked]:text-inno-accent",
+	"data-[selected=true]:bg-inno-accent-soft data-[selected=true]:text-inno-accent",
+];
+
+const MENU_ITEM_BASE = [
+	...MENU_OPTION_BASE,
+	"inno-ui-menu-item relative min-h-[32px] px-2 py-1.5 text-inno-caption leading-[1.4] select-none",
+	"focus:outline-none focus:shadow-none",
+	"[&:hover:not([data-highlighted])]:bg-transparent",
+];
+
+const MENU_CONTENT_BASE = [
+	POPOVER_SURFACE_CLASS,
+	"inno-ui-menu-content z-[100] min-w-[160px] max-h-[min(var(--radix-dropdown-menu-content-available-height,420px),calc(100dvh-16px))]",
+	"overflow-y-auto p-1 outline-none [transform-origin:var(--radix-dropdown-menu-content-transform-origin,center)]",
+];
 
 export function DropdownMenu(props: Omit<ComponentPropsWithoutRef<typeof DropdownMenuPrimitive.Root>, "modal">) {
 	// Match the shared Popover: an outside click dismisses the menu and still
@@ -26,7 +51,7 @@ type MenuOptionProps = ComponentPropsWithoutRef<"button">;
 
 /** Plain button row for caller-controlled candidate and option lists. */
 export const MenuOption = forwardRef<HTMLButtonElement, MenuOptionProps>(function MenuOption(
-	{ className = "", type = "button", title, ...props },
+	{ className, type = "button", title, ...props },
 	ref,
 ) {
 	const disabled = Boolean(props.disabled || props["aria-disabled"] === true || props["aria-disabled"] === "true");
@@ -34,7 +59,7 @@ export const MenuOption = forwardRef<HTMLButtonElement, MenuOptionProps>(functio
 		<button
 			ref={ref}
 			type={type}
-			className={`inno-menu-option${className ? ` ${className}` : ""}`}
+			className={cn(MENU_OPTION_BASE, className)}
 			title={disabled ? title : undefined}
 			{...props}
 		/>
@@ -45,17 +70,17 @@ export const MenuOption = forwardRef<HTMLButtonElement, MenuOptionProps>(functio
 type DropdownMenuSubTriggerProps = ComponentPropsWithoutRef<typeof DropdownMenuPrimitive.SubTrigger>;
 
 export const DropdownMenuSubTrigger = forwardRef<ComponentRef<typeof DropdownMenuPrimitive.SubTrigger>, DropdownMenuSubTriggerProps>(
-	function DropdownMenuSubTrigger({ className = "", children, title, ...props }, ref) {
+	function DropdownMenuSubTrigger({ className, children, title, ...props }, ref) {
 		const disabled = Boolean(props.disabled || props["aria-disabled"] === true || props["aria-disabled"] === "true");
 		const trigger = (
 			<DropdownMenuPrimitive.SubTrigger
 				ref={ref}
-				className={`inno-menu-option inno-ui-menu-item inno-ui-menu-subtrigger${className ? ` ${className}` : ""}`}
+				className={cn(MENU_ITEM_BASE, "inno-ui-menu-subtrigger justify-start data-[state=open]:bg-inno-surface-muted", className)}
 				{...props}
 				title={disabled ? title : undefined}
 			>
 				{children}
-				<ChevronRight className="inno-ui-menu-subtrigger-icon" size={14} aria-hidden="true" />
+				<ChevronRight className="inno-ui-menu-subtrigger-icon ml-auto flex-none text-inno-text-subtle [.inno-ui-menu-subtrigger-value+&]:ml-0.5" size={14} aria-hidden="true" />
 			</DropdownMenuPrimitive.SubTrigger>
 		);
 		return title && !disabled ? <Tooltip label={title} tier="info">{trigger}</Tooltip> : trigger;
@@ -65,12 +90,12 @@ export const DropdownMenuSubTrigger = forwardRef<ComponentRef<typeof DropdownMen
 type DropdownMenuContentProps = ComponentPropsWithoutRef<typeof DropdownMenuPrimitive.Content>;
 
 export const DropdownMenuContent = forwardRef<ComponentRef<typeof DropdownMenuPrimitive.Content>, DropdownMenuContentProps>(
-	function DropdownMenuContent({ className = "", collisionPadding = 8, sideOffset = 4, loop = true, onCloseAutoFocus, ...props }, ref) {
+	function DropdownMenuContent({ className, collisionPadding = 8, sideOffset = 4, loop = true, onCloseAutoFocus, ...props }, ref) {
 		return (
 			<DropdownMenuPrimitive.Portal>
 				<DropdownMenuPrimitive.Content
 					ref={ref}
-					className={`inno-popover-surface inno-ui-menu-content${className ? ` ${className}` : ""}`}
+					className={cn(MENU_CONTENT_BASE, className)}
 					collisionPadding={collisionPadding}
 					sideOffset={sideOffset}
 					loop={loop}
@@ -90,12 +115,21 @@ type DropdownMenuItemProps = ComponentPropsWithoutRef<typeof DropdownMenuPrimiti
 };
 
 export const DropdownMenuItem = forwardRef<ComponentRef<typeof DropdownMenuPrimitive.Item>, DropdownMenuItemProps>(
-	function DropdownMenuItem({ className = "", variant = "default", title, ...props }, ref) {
+	function DropdownMenuItem({ className, variant = "default", title, ...props }, ref) {
 		const disabled = Boolean(props.disabled || props["aria-disabled"] === true || props["aria-disabled"] === "true");
 		const item = (
 			<DropdownMenuPrimitive.Item
 				ref={ref}
-				className={`inno-menu-option inno-ui-menu-item${variant === "danger" ? " is-danger" : ""}${className ? ` ${className}` : ""}`}
+				className={cn(
+					MENU_ITEM_BASE,
+					variant === "danger" && [
+						"is-danger text-inno-danger [&_.inno-ui-menu-item-icon]:text-inno-danger",
+						"[&:hover:not(:disabled):not([data-disabled])]:bg-inno-danger-bg [&:hover:not(:disabled):not([data-disabled])]:text-inno-danger",
+						"[&[data-highlighted]:not([data-disabled])]:bg-inno-danger-bg [&[data-highlighted]:not([data-disabled])]:text-inno-danger",
+					],
+					"[&[data-tone=danger]]:text-inno-danger [&[data-tone=danger]_.inno-ui-menu-item-icon]:text-inno-danger [&[data-tone=danger][data-highlighted]:not([data-disabled])]:bg-inno-danger-bg [&[data-tone=danger][data-highlighted]:not([data-disabled])]:text-inno-danger",
+					className,
+				)}
 				title={disabled ? title : undefined}
 				{...props}
 			/>
@@ -107,17 +141,17 @@ export const DropdownMenuItem = forwardRef<ComponentRef<typeof DropdownMenuPrimi
 type DropdownMenuCheckboxItemProps = ComponentPropsWithoutRef<typeof DropdownMenuPrimitive.CheckboxItem>;
 
 export const DropdownMenuCheckboxItem = forwardRef<ComponentRef<typeof DropdownMenuPrimitive.CheckboxItem>, DropdownMenuCheckboxItemProps>(
-	function DropdownMenuCheckboxItem({ className = "", children, title, ...props }, ref) {
+	function DropdownMenuCheckboxItem({ className, children, title, ...props }, ref) {
 		const disabled = Boolean(props.disabled || props["aria-disabled"] === true || props["aria-disabled"] === "true");
 		const item = (
 			<DropdownMenuPrimitive.CheckboxItem
 				ref={ref}
-				className={`inno-menu-option inno-ui-menu-item inno-ui-menu-item--checkable${className ? ` ${className}` : ""}`}
+				className={cn(MENU_ITEM_BASE, "inno-ui-menu-item--checkable pl-[30px]", className)}
 				title={disabled ? title : undefined}
 				{...props}
 			>
 				{children}
-				<DropdownMenuPrimitive.ItemIndicator className="inno-ui-menu-item-indicator" aria-hidden="true">
+				<DropdownMenuPrimitive.ItemIndicator className="inno-ui-menu-item-indicator absolute left-2 inline-flex w-[14px] h-[14px] items-center justify-center text-inno-accent" aria-hidden="true">
 					<Check size={14} />
 				</DropdownMenuPrimitive.ItemIndicator>
 			</DropdownMenuPrimitive.CheckboxItem>
@@ -129,17 +163,27 @@ export const DropdownMenuCheckboxItem = forwardRef<ComponentRef<typeof DropdownM
 type DropdownMenuRadioItemProps = ComponentPropsWithoutRef<typeof DropdownMenuPrimitive.RadioItem>;
 
 export const DropdownMenuRadioItem = forwardRef<ComponentRef<typeof DropdownMenuPrimitive.RadioItem>, DropdownMenuRadioItemProps>(
-	function DropdownMenuRadioItem({ className = "", children, title, ...props }, ref) {
+	function DropdownMenuRadioItem({ className, children, title, ...props }, ref) {
 		const disabled = Boolean(props.disabled || props["aria-disabled"] === true || props["aria-disabled"] === "true");
 		const item = (
 			<DropdownMenuPrimitive.RadioItem
 				ref={ref}
-				className={`inno-menu-option inno-ui-menu-item inno-ui-menu-item--checkable inno-ui-menu-radio-item${className ? ` ${className}` : ""}`}
+				className={cn(
+					MENU_ITEM_BASE,
+					"inno-ui-menu-item--checkable inno-ui-menu-radio-item group/radio pl-[30px]",
+					"aria-[checked=true]:bg-transparent aria-[checked=true]:text-inno-text",
+					"data-[state=checked]:bg-transparent data-[state=checked]:text-inno-text",
+					"[&[data-highlighted]:not([data-disabled])]:bg-inno-surface-muted [&[data-highlighted]:not([data-disabled])]:text-inno-text",
+					className,
+				)}
 				title={disabled ? title : undefined}
 				{...props}
 			>
 				{children}
-				<DropdownMenuPrimitive.ItemIndicator className="inno-ui-menu-item-indicator" aria-hidden="true">
+				<DropdownMenuPrimitive.ItemIndicator
+					className="inno-ui-menu-item-indicator absolute left-2 inline-flex w-[14px] h-[14px] items-center justify-center text-inno-accent group-data-[state=checked]/radio:text-inno-text-muted"
+					aria-hidden="true"
+				>
 					<Check size={14} />
 				</DropdownMenuPrimitive.ItemIndicator>
 			</DropdownMenuPrimitive.RadioItem>
@@ -155,16 +199,20 @@ type DropdownMenuChoiceItemProps = Omit<DropdownMenuRadioItemProps, "children"> 
 };
 
 /** Complete, data-shaped radio row for settings and workspace menus. */
-export function DropdownMenuChoiceItem({ icon, label, description, className = "", ...props }: DropdownMenuChoiceItemProps) {
+export function DropdownMenuChoiceItem({ icon, label, description, className, ...props }: DropdownMenuChoiceItemProps) {
 	return (
 		<DropdownMenuRadioItem
-			className={`inno-ui-menu-choice${className ? ` ${className}` : ""}`}
+			className={cn(
+				"inno-ui-menu-choice min-h-[46px] items-center gap-[9px] px-2.5 py-1.5",
+				"[&_.inno-ui-menu-item-indicator]:static [&_.inno-ui-menu-item-indicator]:ml-auto [&_.inno-ui-menu-item-indicator]:flex-none",
+				className,
+			)}
 			{...props}
 		>
-			{icon ? <span className="inno-ui-menu-choice-icon" aria-hidden="true">{icon}</span> : null}
-			<span className="inno-ui-menu-choice-copy">
-				<span className="inno-ui-menu-choice-label">{label}</span>
-				{description ? <span className="inno-ui-menu-choice-description">{description}</span> : null}
+			{icon ? <span className="inno-ui-menu-choice-icon inline-flex w-4 h-[18px] flex-none items-center justify-center text-inno-text-subtle" aria-hidden="true">{icon}</span> : null}
+			<span className="inno-ui-menu-choice-copy flex min-w-0 flex-auto flex-col gap-0.5">
+				<span className="inno-ui-menu-choice-label text-inno-caption font-normal leading-[1.4]">{label}</span>
+				{description ? <span className="inno-ui-menu-choice-description text-inno-text-subtle text-inno-micro leading-[1.45]">{description}</span> : null}
 			</span>
 		</DropdownMenuRadioItem>
 	);
@@ -176,14 +224,18 @@ type DropdownMenuOptionItemProps = Omit<DropdownMenuRadioItemProps, "children"> 
 };
 
 /** Compact single-line radio row for model, theme, and other short options. */
-export function DropdownMenuOptionItem({ icon, label, className = "", ...props }: DropdownMenuOptionItemProps) {
+export function DropdownMenuOptionItem({ icon, label, className, ...props }: DropdownMenuOptionItemProps) {
 	return (
 		<DropdownMenuRadioItem
-			className={`inno-ui-menu-option-row${className ? ` ${className}` : ""}`}
+			className={cn(
+				"inno-ui-menu-option-row min-h-[32px] items-center gap-2 px-2 py-1.5",
+				"[&_.inno-ui-menu-item-indicator]:static [&_.inno-ui-menu-item-indicator]:ml-auto [&_.inno-ui-menu-item-indicator]:flex-none",
+				className,
+			)}
 			{...props}
 		>
-			{icon ? <span className="inno-ui-menu-choice-icon" aria-hidden="true">{icon}</span> : null}
-			<span className="inno-ui-menu-option-row-label">{label}</span>
+			{icon ? <span className="inno-ui-menu-choice-icon inline-flex w-4 h-4 mt-0 flex-none items-center justify-center text-inno-text-subtle" aria-hidden="true">{icon}</span> : null}
+			<span className="inno-ui-menu-option-row-label min-w-0 flex-auto overflow-hidden text-ellipsis whitespace-nowrap">{label}</span>
 		</DropdownMenuRadioItem>
 	);
 }
@@ -198,9 +250,9 @@ type DropdownMenuSubItemProps = Omit<DropdownMenuSubTriggerProps, "children"> & 
 export function DropdownMenuSubItem({ icon, label, value, ...props }: DropdownMenuSubItemProps) {
 	return (
 		<DropdownMenuSubTrigger {...props}>
-			{icon ? <span className="inno-ui-menu-item-icon" aria-hidden="true">{icon}</span> : null}
-			<span className="inno-ui-menu-item-label">{label}</span>
-			{value ? <span className="inno-ui-menu-subtrigger-value">{value}</span> : null}
+			{icon ? <span className="inno-ui-menu-item-icon inline-flex w-4 flex-none items-center justify-center text-inno-text-subtle" aria-hidden="true">{icon}</span> : null}
+			<span className="inno-ui-menu-item-label min-w-0 flex-auto">{label}</span>
+			{value ? <span className="inno-ui-menu-subtrigger-value flex-none ml-auto text-inno-text-subtle text-xs whitespace-nowrap">{value}</span> : null}
 		</DropdownMenuSubTrigger>
 	);
 }
@@ -215,9 +267,9 @@ type DropdownMenuActionItemProps = Omit<DropdownMenuItemProps, "children"> & {
 export function DropdownMenuActionItem({ icon, label, shortcut, ...props }: DropdownMenuActionItemProps) {
 	return (
 		<DropdownMenuItem {...props}>
-			{icon ? <span className="inno-ui-menu-item-icon" aria-hidden="true">{icon}</span> : null}
-			<span className="inno-ui-menu-item-label">{label}</span>
-			{shortcut ? <span className="inno-ui-menu-shortcut">{shortcut}</span> : null}
+			{icon ? <span className="inno-ui-menu-item-icon inline-flex w-4 flex-none items-center justify-center text-inno-text-subtle" aria-hidden="true">{icon}</span> : null}
+			<span className="inno-ui-menu-item-label min-w-0 flex-auto">{label}</span>
+			{shortcut ? <span className="inno-ui-menu-shortcut ml-auto text-inno-text-subtle text-inno-micro">{shortcut}</span> : null}
 		</DropdownMenuItem>
 	);
 }
@@ -225,28 +277,28 @@ export function DropdownMenuActionItem({ icon, label, shortcut, ...props }: Drop
 type DropdownMenuLabelProps = ComponentPropsWithoutRef<typeof DropdownMenuPrimitive.Label>;
 
 export const DropdownMenuLabel = forwardRef<ComponentRef<typeof DropdownMenuPrimitive.Label>, DropdownMenuLabelProps>(
-	function DropdownMenuLabel({ className = "", ...props }, ref) {
-		return <DropdownMenuPrimitive.Label ref={ref} className={`inno-ui-menu-label${className ? ` ${className}` : ""}`} {...props} />;
+	function DropdownMenuLabel({ className, ...props }, ref) {
+		return <DropdownMenuPrimitive.Label ref={ref} className={cn("inno-ui-menu-label block px-2 py-[5px] text-inno-text-subtle text-inno-micro font-medium", className)} {...props} />;
 	},
 );
 
 type DropdownMenuSeparatorProps = ComponentPropsWithoutRef<typeof DropdownMenuPrimitive.Separator>;
 
 export const DropdownMenuSeparator = forwardRef<ComponentRef<typeof DropdownMenuPrimitive.Separator>, DropdownMenuSeparatorProps>(
-	function DropdownMenuSeparator({ className = "", ...props }, ref) {
-		return <DropdownMenuPrimitive.Separator ref={ref} className={`inno-ui-menu-separator${className ? ` ${className}` : ""}`} {...props} />;
+	function DropdownMenuSeparator({ className, ...props }, ref) {
+		return <DropdownMenuPrimitive.Separator ref={ref} className={cn("inno-ui-menu-separator h-px mx-0.5 my-1 border-0 bg-inno-border", className)} {...props} />;
 	},
 );
 
 type DropdownMenuSubContentProps = ComponentPropsWithoutRef<typeof DropdownMenuPrimitive.SubContent>;
 
 export const DropdownMenuSubContent = forwardRef<ComponentRef<typeof DropdownMenuPrimitive.SubContent>, DropdownMenuSubContentProps>(
-	function DropdownMenuSubContent({ className = "", collisionPadding = 8, sideOffset = 4, ...props }, ref) {
+	function DropdownMenuSubContent({ className, collisionPadding = 8, sideOffset = 4, ...props }, ref) {
 		return (
 			<DropdownMenuPrimitive.Portal>
 				<DropdownMenuPrimitive.SubContent
 					ref={ref}
-					className={`inno-popover-surface inno-ui-menu-content${className ? ` ${className}` : ""}`}
+					className={cn(MENU_CONTENT_BASE, className)}
 					collisionPadding={collisionPadding}
 					sideOffset={sideOffset}
 					{...props}

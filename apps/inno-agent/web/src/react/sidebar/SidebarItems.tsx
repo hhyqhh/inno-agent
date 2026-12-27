@@ -300,7 +300,7 @@ export function GroupHeader({
 						<div className="relative z-[1] flex items-center gap-0.5">
 							<IconButton
 								size="compact"
-								className="inno-sidebar-workspace-move"
+								className="inno-sidebar-workspace-move text-inno-text-subtle enabled:hover:bg-inno-surface-muted enabled:hover:text-inno-text disabled:opacity-25"
 								aria-label={t("sidebar.moveWorkspaceUp")}
 								disabled={!canMoveUp}
 								title={t("sidebar.moveWorkspaceUp")}
@@ -310,7 +310,7 @@ export function GroupHeader({
 							</IconButton>
 							<IconButton
 								size="compact"
-								className="inno-sidebar-workspace-move"
+								className="inno-sidebar-workspace-move text-inno-text-subtle enabled:hover:bg-inno-surface-muted enabled:hover:text-inno-text disabled:opacity-25"
 								aria-label={t("sidebar.moveWorkspaceDown")}
 								disabled={!canMoveDown}
 								title={t("sidebar.moveWorkspaceDown")}

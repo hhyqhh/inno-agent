@@ -1,10 +1,15 @@
 import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ArrowUpRight, Info } from "lucide-react";
-import type { KnowledgeState, LearningGoal, Misconception } from "../../types/learner.js";
+import type {
+	KnowledgeState,
+	LearnerReviewQueueItem,
+	LearningGoal,
+	Misconception,
+} from "../../types/learner.js";
 import { Button, Spinner, Tooltip } from "../ui/index.js";
 import { startConceptReviewInChat } from "./learner-chat-actions.js";
-import { formatDomainLabel, isReviewDue, toneBadgeClass } from "./profile-utils.js";
+import { formatDomainLabel, isReviewDue, reviewActionTone, toneBadgeClass } from "./profile-utils.js";
 
 export type LearnerKpiAction = "knowledge" | "review" | "goals" | "misconceptions";
 
@@ -14,11 +19,13 @@ export type LearnerKpiAction = "knowledge" | "review" | "goals" | "misconception
  */
 export function LearnerKpiStrip({
 	knowledge,
+	reviewQueue,
 	goals,
 	misconceptions,
 	onAction,
 }: {
 	knowledge: KnowledgeState[];
+	reviewQueue?: LearnerReviewQueueItem[] | null;
 	goals: LearningGoal[];
 	misconceptions: Misconception[];
 	onAction?: (action: LearnerKpiAction) => void;
@@ -32,8 +39,8 @@ export function LearnerKpiStrip({
 	}, [knowledge]);
 
 	const dueCount = useMemo(
-		() => knowledge.filter((k) => isReviewDue(k.review_due_at)).length,
-		[knowledge],
+		() => (reviewQueue ? reviewQueue.length : knowledge.filter((k) => isReviewDue(k.review_due_at)).length),
+		[knowledge, reviewQueue],
 	);
 	const activeGoalsCount = useMemo(
 		() => goals.filter((g) => g.status === "active").length,
@@ -119,9 +126,11 @@ export function LearnerKpiStrip({
  */
 export function TodayFocusCard({
 	knowledge,
+	reviewQueue,
 	onInspectConcept,
 }: {
 	knowledge: KnowledgeState[];
+	reviewQueue?: LearnerReviewQueueItem[] | null;
 	onInspectConcept: (conceptId: string) => void;
 }) {
 	const { t, i18n } = useTranslation();
@@ -134,6 +143,42 @@ export function TodayFocusCard({
 				.sort((a, b) => a.mastery - b.mastery),
 		[knowledge],
 	);
+
+	const focusEntries = useMemo(() => {
+		if (reviewQueue !== undefined && reviewQueue !== null) {
+			return reviewQueue.map((item) => {
+				const existing = knowledge.find((k) => k.concept_id === item.concept_id);
+				const concept: KnowledgeState = existing ?? {
+					concept_id: item.concept_id,
+					concept_name: item.concept_name,
+					domain: item.domain,
+					mastery: item.mastery,
+					confidence: item.estimate_confidence,
+					stability: Math.min(1, item.stability_days / 7),
+					retrievability: item.retrievability,
+					state_label: item.state_label,
+					review_due_at: item.next_review_at,
+					evidence_ids: [],
+					diagnosis: item.diagnosis,
+					next_actions: item.next_actions,
+				};
+				return {
+					concept,
+					tagLabel: t(`profile.reviewActions.${item.action}`, { defaultValue: item.action }),
+					tagTone: reviewActionTone(item.action),
+					reason: item.reason,
+					retrievability: item.retrievability,
+				};
+			});
+		}
+		return dueConcepts.map((concept) => ({
+			concept,
+			tagLabel: t("profile.overview.reviewTag"),
+			tagTone: "warning" as const,
+			reason: concept.diagnosis,
+			retrievability: concept.retrievability,
+		}));
+	}, [dueConcepts, knowledge, reviewQueue, t]);
 
 	async function handleLaunch(concept: KnowledgeState) {
 		if (launchingId) return;
@@ -155,23 +200,27 @@ export function TodayFocusCard({
 					<h2 className="text-sm font-semibold text-[var(--inno-text)]">
 						{t("profile.overview.todayFocus")}
 					</h2>
-					{dueConcepts.length > 0 ? (
+					{focusEntries.length > 0 ? (
 						<span className="text-xs tabular-nums text-[var(--inno-text-subtle)]">
-							{t("profile.overview.focusCount", { count: dueConcepts.length })}
+							{t("profile.overview.focusCount", { count: focusEntries.length })}
 						</span>
 					) : null}
 				</div>
 			</div>
 
-			{dueConcepts.length === 0 ? (
+			{focusEntries.length === 0 ? (
 				<div className="rounded-xl bg-[var(--inno-surface-muted)]/55 px-4 py-3.5 text-xs text-[var(--inno-text-muted)]">
 					{t("profile.overview.focusEmpty")}
 				</div>
 			) : (
 				<div className="divide-y divide-[var(--inno-border)]/80">
-					{dueConcepts.map((concept) => {
+					{focusEntries.map((entry) => {
+						const { concept } = entry;
 						const busy = launchingId === concept.concept_id;
 						const pct = Math.round(concept.mastery * 100);
+						const recallPct = typeof entry.retrievability === "number"
+							? Math.round(entry.retrievability * 100)
+							: undefined;
 						const domainLabel = concept.domain
 							? formatDomainLabel(concept.domain, i18n.language)
 							: "";
@@ -186,9 +235,9 @@ export function TodayFocusCard({
 									className="flex min-w-0 flex-1 items-center gap-2.5 text-left"
 								>
 									<span
-										className={`shrink-0 rounded-md px-1.5 py-0.5 text-xs font-medium ${toneBadgeClass("warning")}`}
+										className={`shrink-0 rounded-md px-1.5 py-0.5 text-xs font-medium ${toneBadgeClass(entry.tagTone)}`}
 									>
-										{t("profile.overview.reviewTag")}
+										{entry.tagLabel}
 									</span>
 									<div className="min-w-0 flex-1 space-y-0.5">
 										<div className="line-clamp-2 text-sm font-medium leading-snug text-[var(--inno-text)]">
@@ -196,7 +245,10 @@ export function TodayFocusCard({
 										</div>
 										<div className="text-xs text-[var(--inno-text-subtle)]">
 											{domainLabel ? `${domainLabel} · ${pct}%` : `${pct}%`}
-											{concept.diagnosis ? ` · ${concept.diagnosis}` : ""}
+											{recallPct !== undefined
+												? ` · ${t("profile.knowledge.recallReadiness")} ${recallPct}%`
+												: ""}
+											{entry.reason ? ` · ${entry.reason}` : ""}
 										</div>
 									</div>
 								</button>

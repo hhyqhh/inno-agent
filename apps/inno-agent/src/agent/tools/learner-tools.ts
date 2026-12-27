@@ -2,21 +2,12 @@ import { StringEnum } from "@earendil-works/pi-ai";
 import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { arr, bool, int, map, num, opt, str, unknown } from "@earendil-works/pi-schema";
 import { defineInnoTool, toolObj } from "../../shared/define-inno-tool.js";
-import {
-	loadEventsAsync,
-	loadProfileAsync,
-	recordEventAndUpdateProfileAsync,
-	updateProfileLockedAsync,
-} from "../../memory/learner/profile-store.js";
+import { loadEventsAsync, loadProfileAsync, recordEventAndUpdateProfileAsync } from "../../memory/learner/profile-store.js";
 import { buildContextPack } from "../../memory/learner/context-pack.js";
 import { patchProfileAsync, updateProfileAsync } from "../../memory/learner/profile-updater.js";
 import { createLearningEvent } from "../../memory/learner/types.js";
-import { createLearningEvidenceEvent } from "../../memory/learner/evidence.js";
-import {
-	applyDerivedKnowledgeState,
-	applyEvidenceToLinkedMisconception,
-	projectLearnerKnowledge,
-} from "../../memory/learner/state-engine.js";
+import { recordEvidenceAndProjectAsync } from "../../memory/learner/projection-store.js";
+import { projectLearnerKnowledge } from "../../memory/learner/state-engine.js";
 import { loadPrerequisiteEdges } from "../../memory/learner/prerequisite-store.js";
 import { evaluateTeachingEntry, formatTeachingEntryDecision } from "../../memory/learner/teaching-entry-gate.js";
 import { logger } from "../../logger.js";
@@ -107,6 +98,7 @@ export function createLearnerTools(
 	const getLearnerContextTool = defineInnoTool({
 		name: "get_learner_context",
 		label: "Get Learner Context",
+		annotations: { readOnly: true, idempotent: true },
 		description:
 			"读取当前学习者上下文包，包含活跃目标、相关概念掌握度、活跃误区和教学提示。在开始新对话或需要了解学习者状态时调用。",
 		parameters: toolObj({}),
@@ -124,6 +116,7 @@ export function createLearnerTools(
 	const recordLearningEventTool = defineInnoTool({
 		name: "record_learning_event",
 		label: "Record Learning Event",
+		annotations: { readOnly: false, idempotent: false },
 		description:
 			"记录一个结构化的学习事件，并自动把确定性信号合入 L1 学习者画像。当观察到学习者声明/停止/切换目标、完成练习、接受讲解、自我评估、表达偏好、接收反馈或达到里程碑时调用。",
 		parameters: toolObj({
@@ -183,6 +176,7 @@ export function createLearnerTools(
 	const recordLearningEvidenceTool = defineInnoTool({
 		name: "record_learning_evidence",
 		label: "Record Learning Evidence",
+		annotations: { readOnly: false, idempotent: false },
 		description:
 			"记录学生实际表现形成的结构化证据。用于诊断题、独立回忆、应用或迁移后的结果；讲解完成本身只能记录 exposure，不能当作掌握。不要用它猜测学生会不会。",
 		parameters: toolObj({
@@ -215,37 +209,26 @@ export function createLearnerTools(
 		async execute(_toolCallId, params) {
 			try {
 				if (isEnabled && !isEnabled()) return disabledResult();
-				if (params.dedupe_key) {
-					const duplicate = (await loadEventsAsync(dataDir)).find((event) => event.dedupe_key === params.dedupe_key);
-					if (duplicate) {
-						return {
-							content: [{ type: "text" as const, text: `学习证据已存在，跳过重复写入: ${duplicate.event_id}` }],
-							details: { event_id: duplicate.event_id, duplicate: true },
-						};
-					}
-				}
-				const event = createLearningEvidenceEvent(learnerId, {
+				const result = await recordEvidenceAndProjectAsync(dataDir, learnerId, {
 					...params,
 					hint_level: (params.hint_level ?? 0) as 0 | 1 | 2 | 3,
 				});
-				await recordEventAndUpdateProfileAsync(dataDir, event);
-				const events = await loadEventsAsync(dataDir);
-				let state: ReturnType<typeof projectLearnerKnowledge>[number] | undefined;
-				await updateProfileLockedAsync(dataDir, (profile) => {
-					let profileChanged = event.evidence
-						? applyEvidenceToLinkedMisconception(profile, event.evidence)
-						: false;
-					state = projectLearnerKnowledge(profile, events)
-						.find((item) => item.concept_id === params.concept_id);
-					if (state) profileChanged = applyDerivedKnowledgeState(profile, state) || profileChanged;
-					return profileChanged ? profile : null;
-				});
+				if (result.duplicate) {
+					return {
+						content: [{ type: "text" as const, text: `学习证据已存在，跳过重复写入: ${result.event.event_id}` }],
+						details: { event_id: result.event.event_id, duplicate: true },
+					};
+				}
 				return {
 					content: [{
 						type: "text" as const,
-						text: `学习证据已记录: ${event.evidence?.evidence_id}；当前状态 ${state?.state_label ?? "unknown"}。`,
+						text: `学习证据已记录: ${result.evidence?.evidence_id}；当前状态 ${result.state?.state_label ?? "unknown"}。`,
 					}],
-					details: { event_id: event.event_id, evidence_id: event.evidence?.evidence_id, state },
+					details: {
+						event_id: result.event.event_id,
+						evidence_id: result.evidence?.evidence_id,
+						state: result.state,
+					},
 				};
 			} catch (err) {
 				logger.warn({ err, params }, "record_learning_evidence tool failed");
@@ -257,6 +240,7 @@ export function createLearnerTools(
 	const assessLearningPrerequisitesTool = defineInnoTool({
 		name: "assess_learning_prerequisites",
 		label: "Assess Learning Prerequisites",
+		annotations: { readOnly: true, idempotent: true },
 		description:
 			"在正式讲解学习问题前评估必要前置知识。先识别当前任务所需的最小前置集合；L2 显式关系会自动读取，缺失时可提交少量低置信模型推断。若目标已是基础原子概念，设置 is_atomic=true 并直接教学。",
 		parameters: toolObj({
@@ -317,14 +301,14 @@ export function createLearnerTools(
 	const patchLearnerProfileTool = defineInnoTool({
 		name: "patch_learner_profile",
 		label: "Patch Learner Profile",
+		annotations: { readOnly: false, idempotent: false },
 		description:
-			"低成本局部更新 L1 学习者画像。用于在一次学习互动后调整某个概念的掌握度/诊断/复习时间，追加偏好或画像摘要；不需要提交完整知识状态对象。",
+			"局部更新 L1 学习者画像的非派生字段、偏好、摘要，或执行用户明确要求的手动掌握度修正（会记录为 manual_override 审计事件）。禁止用此工具推测每次互动后的掌握度变化。",
 		parameters: toolObj({
 			concept_id: opt(str({ description: "Concept ID to create or patch, e.g. rust.ownership" })),
 			concept_name: opt(str({ description: "Human-readable concept name" })),
 			domain: opt(str({ description: "Knowledge domain, e.g. programming.rust" })),
-			mastery_delta: opt(num({ description: "Small mastery adjustment, e.g. 0.03 or -0.02" })),
-			mastery: opt(num({ description: "Absolute mastery 0-1", minimum: 0, maximum: 1 })),
+			mastery: opt(num({ description: "Explicit user-requested mastery override 0-1 (creates manual_override audit event)", minimum: 0, maximum: 1 })),
 			confidence: opt(num({ description: "Confidence 0-1", minimum: 0, maximum: 1 })),
 			stability_delta: opt(num({ description: "Knowledge stability adjustment" })),
 			diagnosis: opt(str({ description: "Updated diagnosis for this concept" })),
@@ -358,6 +342,7 @@ export function createLearnerTools(
 	const updateLearnerProfileTool = defineInnoTool({
 		name: "update_learner_profile",
 		label: "Update Learner Profile",
+		annotations: { readOnly: false, idempotent: true },
 		description:
 			"更新学习者画像的特定字段。可以更新目标、知识状态、误区、偏好和画像摘要。数组字段按 ID 合并（已存在则替换，不存在则新增）。",
 		parameters: toolObj({
@@ -390,6 +375,7 @@ export function createLearnerTools(
 	const reviewLearnerProfileTool = defineInnoTool({
 		name: "review_learner_profile",
 		label: "Review Learner Profile",
+		annotations: { readOnly: true, idempotent: true },
 		description:
 			"展示完整的学习者画像，供用户查看、修正或删除。当用户请求查看自己的学习状态时调用。",
 		parameters: toolObj({}),

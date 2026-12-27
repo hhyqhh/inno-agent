@@ -2,8 +2,9 @@ import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ArrowUpRight, Check, Pencil, Search, X } from "lucide-react";
 import { useLearnerStore } from "../../stores/learner-store.js";
-import type { KnowledgeState } from "../../types/learner.js";
+import type { DerivedKnowledgeStateView, KnowledgeState } from "../../types/learner.js";
 import { Button, Input, Spinner, Textarea, Tooltip } from "../ui/index.js";
+import { ConceptEvidenceSection } from "./ConceptEvidenceSection.js";
 import { startConceptReviewInChat } from "./learner-chat-actions.js";
 import {
 	closestMasteryTier,
@@ -12,6 +13,7 @@ import {
 	isReviewDue,
 	MASTERY_LEVELS,
 	masteryBarColor,
+	stateLabelTone,
 	toneBadgeClass,
 	type MasteryTier,
 } from "./profile-utils.js";
@@ -27,12 +29,14 @@ type KnowledgeFilter = "all" | "due" | "weak";
  */
 export function KnowledgeCard({
 	knowledge,
+	dynamicStates,
 	selectedDomain,
 	onSelectDomain,
 	expandedId,
 	onToggleExpand,
 }: {
 	knowledge: KnowledgeState[];
+	dynamicStates?: Record<string, DerivedKnowledgeStateView>;
 	selectedDomain: string | null;
 	onSelectDomain: (domain: string | null) => void;
 	expandedId: string | null;
@@ -243,8 +247,10 @@ export function KnowledgeCard({
 						<div className="inno-stable-scroll min-h-0 flex-1 divide-y divide-[var(--inno-border)]/70 overflow-y-auto">
 							{filtered.map((item) => {
 								const selected = activeConcept?.concept_id === item.concept_id;
+								const derived = dynamicStates?.[item.concept_id];
+								const stateLabel = derived?.state_label ?? item.state_label;
 								const pct = Math.round(item.mastery * 100);
-								const due = isReviewDue(item.review_due_at);
+								const due = stateLabel === "review_due" || isReviewDue(derived?.next_review_at ?? item.review_due_at);
 								const domainLabel = item.domain ? formatDomainLabel(item.domain, i18n.language) : "";
 								return (
 									<button
@@ -266,10 +272,15 @@ export function KnowledgeCard({
 												>
 													{item.concept_name}
 												</span>
+												{stateLabel ? (
+													<span className={`shrink-0 rounded-md px-1.5 py-0.5 text-[11px] font-medium ${toneBadgeClass(stateLabelTone(stateLabel))}`}>
+														{t(`profile.stateLabels.${stateLabel}`, { defaultValue: stateLabel })}
+													</span>
+												) : null}
 											</div>
 											<div className="flex items-center gap-2 text-xs text-[var(--inno-text-subtle)]">
 												{domainLabel ? <span className="truncate">{domainLabel}</span> : null}
-												{due ? (
+												{due && stateLabel !== "review_due" ? (
 													<>
 														{domainLabel ? <span>·</span> : null}
 														<span className="shrink-0 font-medium text-[var(--inno-warning)]">
@@ -301,7 +312,10 @@ export function KnowledgeCard({
 				{/* Right 7-col: Concept insight canvas */}
 				<div className="flex min-h-0 flex-col lg:col-span-7">
 					{activeConcept ? (
-						<ConceptDetailCanvas item={activeConcept} />
+						<ConceptDetailCanvas
+							item={activeConcept}
+							derived={dynamicStates?.[activeConcept.concept_id]}
+						/>
 					) : (
 						<div className="flex flex-1 items-center justify-center p-8 text-center text-xs text-[var(--inno-text-subtle)]">
 							{t("profile.knowledge.emptyFiltered")}
@@ -313,7 +327,13 @@ export function KnowledgeCard({
 	);
 }
 
-function ConceptDetailCanvas({ item }: { item: KnowledgeState }) {
+function ConceptDetailCanvas({
+	item,
+	derived,
+}: {
+	item: KnowledgeState;
+	derived?: DerivedKnowledgeStateView;
+}) {
 	const { t, i18n } = useTranslation();
 	const [editingNotes, setEditingNotes] = useState(false);
 	const [diagnosis, setDiagnosis] = useState(item.diagnosis);
@@ -327,8 +347,10 @@ function ConceptDetailCanvas({ item }: { item: KnowledgeState }) {
 		setNextActions(item.next_actions.join("\n"));
 	}, [item.concept_id, item.diagnosis, item.next_actions]);
 
+	const stateLabel = derived?.state_label ?? item.state_label;
+	const dueAt = derived?.next_review_at ?? item.review_due_at;
 	const pct = Math.round(item.mastery * 100);
-	const due = isReviewDue(item.review_due_at);
+	const due = stateLabel === "review_due" || isReviewDue(dueAt);
 	const curTier = closestMasteryTier(item.mastery);
 	const curTierIndex = Math.max(
 		0,
@@ -386,13 +408,18 @@ function ConceptDetailCanvas({ item }: { item: KnowledgeState }) {
 									{domainLabel}
 								</span>
 							) : null}
-							{due ? (
+							{stateLabel ? (
+								<span className={`inline-flex items-center rounded-md px-2 py-0.5 text-xs font-medium ${toneBadgeClass(stateLabelTone(stateLabel))}`}>
+									{t(`profile.stateLabels.${stateLabel}`, { defaultValue: stateLabel })}
+								</span>
+							) : null}
+							{due && stateLabel !== "review_due" ? (
 								<span className={`inline-flex items-center rounded-md px-2 py-0.5 text-xs font-medium ${toneBadgeClass("warning")}`}>
 									{t("profile.knowledge.dueNow")}
 								</span>
-							) : item.review_due_at ? (
+							) : dueAt ? (
 								<span className="text-xs text-[var(--inno-text-subtle)]">
-									下次复习 {formatDate(item.review_due_at)}
+									下次复习 {formatDate(dueAt)}
 								</span>
 							) : null}
 						</div>
@@ -514,6 +541,8 @@ function ConceptDetailCanvas({ item }: { item: KnowledgeState }) {
 								</ol>
 							</div>
 						) : null}
+
+						<ConceptEvidenceSection item={item} derived={derived} />
 					</>
 				) : (
 					<div className="space-y-3.5">

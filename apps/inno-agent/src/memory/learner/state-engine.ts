@@ -141,6 +141,15 @@ export function projectKnowledgeState(
 		const observed = resultValue(item);
 		const weight = evidenceWeight(item);
 		const isLegacy = item.metadata?.legacy === true;
+		if (item.kind === "manual_override") {
+			const overrideScore = typeof item.score === "number" ? clamp(item.score, 0, 1) : observed;
+			if (overrideScore !== undefined) {
+				mastery = overrideScore;
+				estimateConfidence = Math.max(estimateConfidence, 0.45);
+				lastResult = item.result;
+			}
+			continue;
+		}
 		if (observed === undefined || weight === 0 || isLegacy) {
 			continue;
 		}
@@ -209,6 +218,38 @@ export function projectKnowledgeState(
 	projected.diagnosis = description.diagnosis;
 	projected.next_actions = description.nextActions;
 	return projected;
+}
+
+/**
+ * Create a missing concept shell when needed and fold a derived evidence
+ * snapshot into `profile.knowledge_states`.
+ */
+export function upsertDerivedKnowledgeState(
+	profile: LearnerProfile,
+	state: DerivedKnowledgeState,
+	meta?: { conceptName?: string; domain?: string },
+): boolean {
+	let target = profile.knowledge_states.find((item) => item.concept_id === state.concept_id);
+	let created = false;
+	if (!target) {
+		target = {
+			concept_id: state.concept_id,
+			concept_name: meta?.conceptName?.trim() || state.concept_name || state.concept_id,
+			domain: meta?.domain?.trim() || state.domain || "general",
+			mastery: state.mastery,
+			confidence: state.estimate_confidence,
+			stability: clamp(state.stability_days / 7, 0, 1),
+			evidence_ids: [],
+			diagnosis: state.diagnosis,
+			next_actions: [...state.next_actions],
+		};
+		profile.knowledge_states.push(target);
+		created = true;
+	} else {
+		if (meta?.conceptName?.trim()) target.concept_name = meta.conceptName.trim();
+		if (meta?.domain?.trim()) target.domain = meta.domain.trim();
+	}
+	return applyDerivedKnowledgeState(profile, state) || created;
 }
 
 /**

@@ -4,10 +4,19 @@ import { randomUUID } from "node:crypto";
 // Learner Profile Types
 // ============================================================================
 
+export interface LearnerStateProjectionMeta {
+	schema_version: 2;
+	model_version: string;
+	projected_at: string;
+	last_event_id?: string;
+	last_event_count?: number;
+}
+
 export interface LearnerProfile {
 	learner_id: string;
 	version: number;
 	updated_at: string;
+	projection?: LearnerStateProjectionMeta;
 	goals: LearningGoal[];
 	knowledge_states: KnowledgeState[];
 	misconceptions: Misconception[];
@@ -158,6 +167,26 @@ export interface DerivedKnowledgeState {
 	next_actions: string[];
 }
 
+export type ReviewQueueAction = "diagnose" | "retrieve" | "repair" | "teach" | "transfer";
+
+export interface LearnerReviewQueueItem {
+	concept_id: string;
+	concept_name: string;
+	domain: string;
+	state_label: KnowledgeStateLabel;
+	action: ReviewQueueAction;
+	reason: string;
+	priority_score: number;
+	mastery: number;
+	retrievability?: number;
+	estimate_confidence: number;
+	stability_days: number;
+	next_review_at?: string;
+	active_misconception_ids: string[];
+	diagnosis: string;
+	next_actions: string[];
+}
+
 export interface LearningEvent {
 	schema_version?: 1 | 2;
 	event_id: string;
@@ -173,6 +202,7 @@ export interface LearningEvent {
 	dedupe_key?: string;
 	evidence?: LearningEvidence;
 	derived_signals?: {
+		/** @deprecated Legacy v1 field. Emit structured learning_evidence or manual_override instead. */
 		mastery_delta?: number;
 		misconception_candidates?: string[];
 		affect?: string;

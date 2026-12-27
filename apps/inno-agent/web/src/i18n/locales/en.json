@@ -871,7 +871,25 @@
 		"actions": {
 			"startReview": "Start review",
 			"reviewShort": "Review",
-			"startRepair": "Fix now"
+			"startRepair": "Fix now",
+			"rebuild": "Rebuild state projection",
+			"rebuilding": "Rebuilding…",
+			"rebuildDone": "State projection rebuilt from events"
+		},
+		"stateLabels": {
+			"unknown": "Needs diagnosis",
+			"learning": "Learning",
+			"fragile": "Fragile",
+			"review_due": "Ready for recall",
+			"stable": "Stable",
+			"misconception": "Misconception"
+		},
+		"reviewActions": {
+			"diagnose": "Diagnose",
+			"retrieve": "Recall",
+			"repair": "Repair",
+			"teach": "Teach",
+			"transfer": "Transfer"
 		},
 		"resetPanelOrder": "Restore default order",
 		"resizePanel": "Resize the {{name}} panel",
@@ -990,6 +1008,32 @@
 				"mastered": "Mastered",
 				"consolidating": "Consolidating",
 				"needsReview": "Needs review"
+			},
+			"recallReadiness": "Recall readiness",
+			"recallNotTested": "Pending recall",
+			"stabilityDays": "Stability",
+			"estimateConfidence": "Estimate confidence",
+			"evidenceTitle": "Why this state (evidence timeline)",
+			"evidenceEmpty": "No structured learning evidence yet",
+			"evidenceLoading": "Loading evidence timeline…",
+			"evidenceCount": "{{count}} items",
+			"prerequisitesTitle": "Prerequisites",
+			"hintLevel": "Hint level {{level}}",
+			"evidenceKinds": {
+				"exposure": "Exposure",
+				"recognition": "Recognition",
+				"guided_recall": "Guided recall",
+				"free_recall": "Free recall",
+				"application": "Application",
+				"transfer": "Transfer",
+				"self_report": "Self report",
+				"manual_override": "Manual override"
+			},
+			"evidenceResults": {
+				"correct": "Correct",
+				"partial": "Partial",
+				"incorrect": "Incorrect",
+				"unknown": "Unverified"
 			}
 		},
 		"misconceptions": {
@@ -1238,6 +1282,7 @@
 		"disabled": "Disabled",
 		"restartHint": "Changes saved. Restart the server or reopen the app to take effect.",
 		"restartToast": "Saved. Takes effect after restart.",
+		"sessionReloadToast": "Saved. Applies to new sessions automatically.",
 		"emptySearch": "No matching plugins",
 		"emptyEnabled": "No enabled plugins",
 		"categories": {
@@ -1251,6 +1296,7 @@
 		},
 		"activation": {
 			"immediate": "Immediate",
+			"session-reload": "Next session",
 			"restart": "Restart required"
 		},
 		"status": {
@@ -1420,6 +1466,7 @@
 		"viewAllInCategory": "View all {{count}}",
 		"viewDetailHint": "View details",
 		"justInstalled": "Installed",
+		"justUpdated": "Updated",
 		"mineEmpty": "No local skills yet",
 		"mineEmptyDesc": "Click “Add” above to create or upload a skill, or import one from the “Library”.",
 		"backToList": "Back",
@@ -1462,6 +1509,14 @@
 		"updateSkill": "Update",
 		"updateToVersion": "Update to {{version}}",
 		"updating": "Updating…",
+		"updateAll": "Update all ({{count}})",
+		"batchUpdateConfirmTitle": "Update all skills",
+		"batchUpdateConfirmDesc": "{{total}} skills have updates available. {{modified}} of them may have local changes or lack source tracking, and updating will overwrite their local files.",
+		"batchUpdateSafeOnly": "Update unmodified ({{count}})",
+		"batchUpdateAllOverwrite": "Overwrite all ({{count}})",
+		"batchUpdateDone": "Updated {{count}} skills",
+		"batchUpdatePartial": "Updated {{updated}} skills, {{failed}} failed",
+		"batchUpdateFailed": "Batch update failed",
 		"updateConfirmTitle": "Overwrite local skill?",
 		"updateConfirmDesc": "Local files for “{{name}}” may have been modified. Updating from the library will overwrite local changes. Continue?",
 		"confirmUpdate": "Overwrite & update"
@@ -1737,17 +1792,20 @@
 		"computerUse": {
 			"title": "Computer use",
 			"description": "Let the agent see and control this machine's screen (clicking, typing, browser control). On macOS, first use requires granting Accessibility and Screen Recording to pi-computer-use.app in System Settings.",
-			"restartHint": "Changes take effect after restart."
+			"restartHint": "Changes take effect after restart.",
+			"sessionReloadHint": "Saved. Applies to new sessions automatically."
 		},
 		"codemode": {
 			"title": "Codemode",
 			"description": "Let the agent write JavaScript scripts that batch-call tools, so only the script output consumes context — useful for bulk file and document work. Note: the chat trace timeline shows a codemode call as a single step; nested calls are only visible in logs.",
-			"restartHint": "Changes take effect after restart."
+			"restartHint": "Changes take effect after restart.",
+			"sessionReloadHint": "Saved. Applies to new sessions automatically."
 		},
 		"smartCompact": {
 			"title": "Smart context compaction",
 			"description": "Automatically organize and compact long conversations to reduce token usage; when disabled, Pi native compaction remains available. Use /compact-now in the composer to compact manually at any time.",
 			"restartHint": "Toggle changes take effect after restart.",
+			"sessionReloadHint": "Toggle saved. Applies to new sessions automatically.",
 			"unsupported": "This Node.js version does not support Smart Compact; native compaction will be used.",
 			"thresholdTitle": "Automatic compaction threshold",
 			"thresholdDescription": "Compaction runs at an idle point around 90%; smaller model windows use the same percentage of their actual window. Preset changes apply immediately.",
@@ -1890,7 +1948,9 @@
 			"masterTitle": "Enable MCP (Model Context Protocol)",
 			"masterOnDesc": "The agent can discover and call MCP server tools on demand via the mcp proxy tool, plus multi-call mcpScript.",
 			"masterOffDesc": "Turn on to tap the MCP ecosystem (databases, browsers, APIs) and extend the agent. Toggling requires a restart.",
+			"masterOffSessionReloadDesc": "Turn on to tap the MCP ecosystem (databases, browsers, APIs) and extend the agent. Changes apply to new sessions automatically.",
 			"restartHint": "Master switch changed — takes effect after a server restart",
+			"sessionReloadHint": "Master switch updated — reloading MCP tools for new sessions",
 			"serversTitle": "MCP servers",
 			"serversDesc": "Server definitions live in the managed config file below; standard locations like workspace .mcp.json and ~/.config/mcp/mcp.json are also merged (external sources are read-only).",
 			"addServer": "Add server",
@@ -1945,6 +2005,7 @@
 			"searchOnly": "Enabled · no embeddings configured; search and downloads only",
 			"enable": "Enable literature tools",
 			"enableDesc": "Register paper search, open-access downloads and synthesis tools; restart after saving.",
+			"enableSessionReloadDesc": "Register paper search, open-access downloads and synthesis tools; changes apply to new sessions automatically.",
 			"unsupported": "This extension requires Node.js 22.19 or newer on the server.",
 			"chatModel": "Paper Q&A and synthesis model",
 			"followCurrent": "Follow the active chat model",
@@ -1962,6 +2023,7 @@
 			"privacy": "Queries go to scholarly data sources; PDF Q&A sends relevant excerpts to the selected chat and embedding providers.",
 			"saved": "Saved",
 			"restartHint": "Restart the server to apply",
+			"sessionReloadHint": "Saved. Applies to new sessions automatically.",
 			"test": "Test connections",
 			"testing": "Testing…",
 			"probe": {

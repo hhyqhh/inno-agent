@@ -1,4 +1,9 @@
-import type { GoalType } from "../../types/learner.js";
+import type {
+	EvidenceResult,
+	GoalType,
+	KnowledgeStateLabel,
+	ReviewQueueAction,
+} from "../../types/learner.js";
 
 export const GOAL_TYPES: GoalType[] = ["skill", "concept", "project", "exam", "habit"];
 
@@ -328,5 +333,48 @@ export function toneBadgeClass(tone: BadgeTone): string {
 			return "bg-[color-mix(in_srgb,var(--inno-danger)_11%,transparent)] text-[color-mix(in_srgb,var(--inno-danger)_84%,var(--inno-text))]";
 		default:
 			return "bg-[var(--inno-surface-muted)] text-[var(--inno-text-muted)]";
+	}
+}
+
+export function stateLabelTone(label?: KnowledgeStateLabel): BadgeTone {
+	switch (label) {
+		case "misconception":
+			return "danger";
+		case "review_due":
+			return "warning";
+		case "fragile":
+			return "accent";
+		case "stable":
+			return "success";
+		default:
+			return "neutral";
+	}
+}
+
+export function reviewActionTone(action: ReviewQueueAction): BadgeTone {
+	switch (action) {
+		case "repair":
+			return "danger";
+		case "retrieve":
+			return "warning";
+		case "transfer":
+			return "success";
+		case "diagnose":
+			return "accent";
+		default:
+			return "neutral";
+	}
+}
+
+export function evidenceResultTone(result: EvidenceResult): BadgeTone {
+	switch (result) {
+		case "correct":
+			return "success";
+		case "partial":
+			return "warning";
+		case "incorrect":
+			return "danger";
+		default:
+			return "neutral";
 	}
 }

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { History, Plus, RefreshCw } from "lucide-react";
+import { History, Plus, RefreshCw, RotateCcw } from "lucide-react";
 import { useShallow } from "zustand/react/shallow";
 import { useLearnerStore } from "../stores/learner-store.js";
 import type { GoalType } from "../types/learner.js";
@@ -29,8 +29,12 @@ export function LearnerProfilePanel() {
 	const state = useLearnerStore(
 		useShallow((s) => ({
 			profile: s.profile,
+			reviewQueue: s.reviewQueue,
+			dynamicStates: s.dynamicStates,
+			projectionStale: s.projectionStale,
 			isLoading: s.isLoading,
 			isSaving: s.isSaving,
+			isRebuilding: s.isRebuilding,
 			error: s.error,
 		})),
 	);
@@ -55,12 +59,14 @@ export function LearnerProfilePanel() {
 
 	const todayTaskCount = useMemo(() => {
 		if (!profile) return 0;
-		const due = profile.knowledge_states.filter((k) => isReviewDue(k.review_due_at)).length;
+		const due = state.reviewQueue
+			? state.reviewQueue.length
+			: profile.knowledge_states.filter((k) => isReviewDue(k.review_due_at)).length;
 		const pitfalls = profile.misconceptions.filter(
 			(m) => m.status === "active" || m.status === "repairing",
 		).length;
 		return due + pitfalls;
-	}, [profile]);
+	}, [profile, state.reviewQueue]);
 
 	function scrollToSelector(selector: string) {
 		requestAnimationFrame(() => {
@@ -154,6 +160,16 @@ export function LearnerProfilePanel() {
 						<IconButton
 							size="sm"
 							shape="pill"
+							aria-label={t("profile.actions.rebuild")}
+							title={t("profile.actions.rebuild")}
+							disabled={state.isRebuilding}
+							onClick={() => void useLearnerStore.getState().rebuild()}
+						>
+							<RotateCcw size={15} className={state.isRebuilding ? "animate-spin" : undefined} />
+						</IconButton>
+						<IconButton
+							size="sm"
+							shape="pill"
 							aria-label={t("profile.refresh")}
 							title={t("profile.refresh")}
 							onClick={() => void useLearnerStore.getState().load()}
@@ -204,6 +220,7 @@ export function LearnerProfilePanel() {
 						>
 							<LearnerKpiStrip
 								knowledge={profile.knowledge_states}
+								reviewQueue={state.reviewQueue}
 								goals={profile.goals}
 								misconceptions={profile.misconceptions}
 								onAction={handleKpiAction}
@@ -213,6 +230,7 @@ export function LearnerProfilePanel() {
 								<div className="space-y-5 lg:col-span-7">
 									<TodayFocusCard
 										knowledge={profile.knowledge_states}
+										reviewQueue={state.reviewQueue}
 										onInspectConcept={handleInspectConcept}
 									/>
 									<MisconceptionsCard
@@ -241,6 +259,7 @@ export function LearnerProfilePanel() {
 						>
 							<KnowledgeCard
 								knowledge={profile.knowledge_states}
+								dynamicStates={state.dynamicStates}
 								selectedDomain={selectedDomain}
 								onSelectDomain={setSelectedDomain}
 								expandedId={expandedConceptId}

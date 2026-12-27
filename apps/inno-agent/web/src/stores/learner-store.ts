@@ -1,7 +1,10 @@
 import { create } from "zustand";
 import {
 	getLearnerProfile,
+	getLearnerReviewQueue,
+	getLearnerState,
 	patchLearnerProfile,
+	rebuildLearnerState as apiRebuildLearnerState,
 	createGoal as apiCreateGoal,
 	updateGoal as apiUpdateGoal,
 	deleteGoal as apiDeleteGoal,
@@ -9,20 +12,27 @@ import {
 	updateMisconception as apiUpdateMisconception,
 } from "../api/learner.js";
 import type {
+	DerivedKnowledgeStateView,
 	LearnerProfile,
 	LearningGoal,
 	KnowledgeState,
 	Misconception,
 	LearnerPreferences,
+	LearnerReviewQueueItem,
 } from "../types/learner.js";
 
 export interface LearnerState {
 	profile: LearnerProfile | null;
+	reviewQueue: LearnerReviewQueueItem[] | null;
+	dynamicStates: Record<string, DerivedKnowledgeStateView>;
+	projectionStale: boolean;
 	isLoading: boolean;
 	hasLoaded: boolean;
 	isSaving: boolean;
+	isRebuilding: boolean;
 	error: string | null;
 	load: () => Promise<void>;
+	rebuild: () => Promise<void>;
 	patchSummary: (summary: string) => Promise<void>;
 	patchPreferences: (prefs: LearnerPreferences) => Promise<void>;
 	addGoal: (input: Partial<LearningGoal>) => Promise<LearningGoal>;
@@ -34,11 +44,41 @@ export interface LearnerState {
 
 let loadPromise: Promise<void> | null = null;
 
+function indexDerivedStates(states: DerivedKnowledgeStateView[]): Record<string, DerivedKnowledgeStateView> {
+	const map: Record<string, DerivedKnowledgeStateView> = {};
+	for (const item of states) {
+		map[item.concept_id] = item;
+	}
+	return map;
+}
+
+async function fetchV2Overlay() {
+	const [stateRes, queueRes] = await Promise.allSettled([
+		getLearnerState(),
+		getLearnerReviewQueue({ limit: 25 }),
+	]);
+	return {
+		dynamicStates:
+			stateRes.status === "fulfilled" && Array.isArray(stateRes.value?.states)
+				? indexDerivedStates(stateRes.value.states)
+				: null,
+		projectionStale: stateRes.status === "fulfilled" ? Boolean(stateRes.value?.stale) : false,
+		reviewQueue:
+			queueRes.status === "fulfilled" && Array.isArray(queueRes.value?.items)
+				? queueRes.value.items
+				: null,
+	};
+}
+
 export const useLearnerStore = create<LearnerState>()((set, get) => ({
 	profile: null,
+	reviewQueue: null,
+	dynamicStates: {},
+	projectionStale: false,
 	isLoading: false,
 	hasLoaded: false,
 	isSaving: false,
+	isRebuilding: false,
 	error: null,
 
 	async load(): Promise<void> {
@@ -49,8 +89,15 @@ export const useLearnerStore = create<LearnerState>()((set, get) => ({
 		}
 		loadPromise = (async () => {
 			try {
-				const profile = await getLearnerProfile();
-				set({ profile, error: null, hasLoaded: true });
+				const [profile, overlay] = await Promise.all([getLearnerProfile(), fetchV2Overlay()]);
+				set({
+					profile,
+					...(overlay.dynamicStates ? { dynamicStates: overlay.dynamicStates } : {}),
+					...(overlay.reviewQueue ? { reviewQueue: overlay.reviewQueue } : {}),
+					projectionStale: overlay.projectionStale,
+					error: null,
+					hasLoaded: true,
+				});
 			} catch (err) {
 				if (!get().hasLoaded) {
 					set({ error: err instanceof Error ? err.message : String(err) });
@@ -61,6 +108,22 @@ export const useLearnerStore = create<LearnerState>()((set, get) => ({
 			}
 		})();
 		return loadPromise;
+	},
+
+	async rebuild(): Promise<void> {
+		set({ isRebuilding: true, error: null });
+		try {
+			const res = await apiRebuildLearnerState();
+			const queueRes = await getLearnerReviewQueue({ limit: 25 }).catch(() => null);
+			set({
+				profile: res.profile,
+				dynamicStates: indexDerivedStates(res.states),
+				...(queueRes ? { reviewQueue: queueRes.items } : {}),
+				projectionStale: false,
+			});
+		} finally {
+			set({ isRebuilding: false });
+		}
 	},
 
 	async patchSummary(summary: string): Promise<void> {
@@ -105,6 +168,7 @@ export const useLearnerStore = create<LearnerState>()((set, get) => ({
 
 	async patchKnowledge(conceptId: string, patch: Partial<KnowledgeState>): Promise<void> {
 		const updated = await apiUpdateKnowledge(conceptId, patch);
+		const overlay = await fetchV2Overlay();
 		set((state) => (state.profile
 			? {
 				profile: {
@@ -113,12 +177,16 @@ export const useLearnerStore = create<LearnerState>()((set, get) => ({
 						k.concept_id === conceptId ? updated : k,
 					),
 				},
+				...(overlay.dynamicStates ? { dynamicStates: overlay.dynamicStates } : {}),
+				...(overlay.reviewQueue ? { reviewQueue: overlay.reviewQueue } : {}),
+				projectionStale: overlay.projectionStale,
 			}
 			: state));
 	},
 
 	async patchMisconception(miscId: string, patch: Partial<Misconception>): Promise<void> {
 		const updated = await apiUpdateMisconception(miscId, patch);
+		const overlay = await fetchV2Overlay();
 		set((state) => (state.profile
 			? {
 				profile: {
@@ -127,6 +195,9 @@ export const useLearnerStore = create<LearnerState>()((set, get) => ({
 						m.misconception_id === miscId ? updated : m,
 					),
 				},
+				...(overlay.dynamicStates ? { dynamicStates: overlay.dynamicStates } : {}),
+				...(overlay.reviewQueue ? { reviewQueue: overlay.reviewQueue } : {}),
+				projectionStale: overlay.projectionStale,
 			}
 			: state));
 	},

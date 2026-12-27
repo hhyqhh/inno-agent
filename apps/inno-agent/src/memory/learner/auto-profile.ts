@@ -155,12 +155,12 @@ function archiveMatchingKnowledge(profile: LearnerProfile, targetText: string): 
 	return changed;
 }
 
-function titleFromConceptId(conceptId: string): string {
+export function titleFromConceptId(conceptId: string): string {
 	const last = conceptId.split(/[._/]/).filter(Boolean).at(-1) ?? conceptId;
 	return last.replace(/[_-]+/g, " ");
 }
 
-function inferDomain(conceptId: string): string {
+export function inferDomain(conceptId: string): string {
 	const parts = conceptId.split(".");
 	return parts.length > 1 ? parts.slice(0, -1).join(".") : "general";
 }
@@ -243,21 +243,41 @@ function ensureKnowledgeState(profile: LearnerProfile, conceptId: string): Knowl
  * `stability` in the profile should be read as relative ordering signals
  * ("which concept needs review first"), never as probabilities.
  */
+/**
+ * @deprecated Legacy fixed mastery increments per event type, kept only for v1 replay compat.
+ */
 export const MASTERY_DELTAS: Partial<Record<LearningEvent["event_type"], number>> = {
 	exercise_attempt: 0.03,
 	milestone_reached: 0.02,
 	self_assessed: 0.01,
 };
 
-function updateKnowledgeFromEvent(profile: LearnerProfile, event: LearningEvent): boolean {
+function updateKnowledgeFromEvent(
+	profile: LearnerProfile,
+	event: LearningEvent,
+	allowLegacyMastery: boolean = true,
+): boolean {
 	const conceptIds = event.context.concept_ids ?? [];
 	if (conceptIds.length === 0) return false;
 
+	// Structured v2 evidence and manual_override events are projected authoritatively
+	// by state-engine.ts; auto-profile only guarantees concept shells exist.
+	if (event.event_type === "learning_evidence" || event.evidence?.kind === "manual_override") {
+		let created = false;
+		for (const conceptId of conceptIds) {
+			const beforeLen = profile.knowledge_states.length;
+			ensureKnowledgeState(profile, conceptId);
+			if (profile.knowledge_states.length !== beforeLen) created = true;
+		}
+		return created;
+	}
+
 	// Being shown an explanation is exposure, not evidence that the learner can
 	// retrieve or apply the concept. Keep accepting mastery_delta on legacy
-	// events for compatibility, but never let concept_explained promote mastery.
+	// events for compatibility when allowLegacyMastery is enabled, but never
+	// let concept_explained promote mastery.
 	const delta =
-		event.event_type === "concept_explained"
+		!allowLegacyMastery || event.event_type === "concept_explained"
 			? 0
 			: typeof event.derived_signals?.mastery_delta === "number"
 				? event.derived_signals.mastery_delta
@@ -444,6 +464,7 @@ function appendSummary(profile: LearnerProfile, event: LearningEvent): boolean {
 
 export interface ApplyLearningEventOptions {
 	updateSummary?: boolean;
+	allowLegacyMastery?: boolean;
 }
 
 export function applyLearningEventToProfile(
@@ -453,7 +474,7 @@ export function applyLearningEventToProfile(
 ): boolean {
 	let changed = false;
 	changed = updateGoalFromEvent(profile, event) || changed;
-	changed = updateKnowledgeFromEvent(profile, event) || changed;
+	changed = updateKnowledgeFromEvent(profile, event, options.allowLegacyMastery ?? true) || changed;
 	changed = updatePreferencesFromEvent(profile, event) || changed;
 	changed = updateMisconceptionsFromEvent(profile, event) || changed;
 	if (options.updateSummary ?? true) {

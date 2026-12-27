@@ -871,7 +871,25 @@
 		"actions": {
 			"startReview": "开始复习",
 			"reviewShort": "去复习",
-			"startRepair": "去纠正"
+			"startRepair": "去纠正",
+			"rebuild": "重算画像投影",
+			"rebuilding": "重算中…",
+			"rebuildDone": "投影已按最新事件重建"
+		},
+		"stateLabels": {
+			"unknown": "待诊断",
+			"learning": "学习中",
+			"fragile": "初步掌握",
+			"review_due": "待唤醒",
+			"stable": "稳定掌握",
+			"misconception": "存在误区"
+		},
+		"reviewActions": {
+			"diagnose": "诊断",
+			"retrieve": "唤醒",
+			"repair": "纠错",
+			"teach": "补讲",
+			"transfer": "迁移"
 		},
 		"resetPanelOrder": "恢复默认排序",
 		"resizePanel": "调整{{name}}面板的高度",
@@ -990,6 +1008,32 @@
 				"mastered": "已掌握",
 				"consolidating": "巩固中",
 				"needsReview": "待复习"
+			},
+			"recallReadiness": "当前唤醒度",
+			"recallNotTested": "待提取验证",
+			"stabilityDays": "稳定周期",
+			"estimateConfidence": "评估置信度",
+			"evidenceTitle": "判断依据与证据时间线",
+			"evidenceEmpty": "暂无结构化学习证据",
+			"evidenceLoading": "正在加载证据时间线…",
+			"evidenceCount": "{{count}} 条",
+			"prerequisitesTitle": "前置知识要求",
+			"hintLevel": "提示等级 {{level}}",
+			"evidenceKinds": {
+				"exposure": "讲解接触",
+				"recognition": "识别作答",
+				"guided_recall": "引导回忆",
+				"free_recall": "独立回忆",
+				"application": "实际应用",
+				"transfer": "迁移检验",
+				"self_report": "自我评估",
+				"manual_override": "手动校准"
+			},
+			"evidenceResults": {
+				"correct": "正确",
+				"partial": "部分正确",
+				"incorrect": "错误",
+				"unknown": "待验证"
 			}
 		},
 		"misconceptions": {
@@ -1238,6 +1282,7 @@
 		"disabled": "已停用",
 		"restartHint": "启用状态已保存，重启服务或重新打开应用后生效。",
 		"restartToast": "已保存，重启后生效",
+		"sessionReloadToast": "已保存，新对话将自动生效",
 		"emptySearch": "没有匹配的插件",
 		"emptyEnabled": "当前没有已启用的插件",
 		"categories": {
@@ -1251,6 +1296,7 @@
 		},
 		"activation": {
 			"immediate": "立即生效",
+			"session-reload": "新对话生效",
 			"restart": "重启后生效"
 		},
 		"status": {
@@ -1420,6 +1466,7 @@
 		"viewAllInCategory": "查看全部 {{count}} 项",
 		"viewDetailHint": "查看详情",
 		"justInstalled": "安装成功",
+		"justUpdated": "已更新",
 		"mineEmpty": "还没有本地技能",
 		"mineEmptyDesc": "点击右上角「添加」创建或上传技能，或从「技能库」导入。",
 		"backToList": "返回",
@@ -1462,6 +1509,14 @@
 		"updateSkill": "更新",
 		"updateToVersion": "更新到 {{version}}",
 		"updating": "更新中…",
+		"updateAll": "一键更新 ({{count}})",
+		"batchUpdateConfirmTitle": "一键更新技能",
+		"batchUpdateConfirmDesc": "共有 {{total}} 个可更新技能，其中 {{modified}} 个存在本地改动或缺少来源记录，更新为上游版本将会覆盖本地文件。",
+		"batchUpdateSafeOnly": "仅更新未修改 ({{count}})",
+		"batchUpdateAllOverwrite": "全部覆盖更新 ({{count}})",
+		"batchUpdateDone": "已更新 {{count}} 个技能",
+		"batchUpdatePartial": "已更新 {{updated}} 个技能，{{failed}} 个更新失败",
+		"batchUpdateFailed": "批量更新失败",
 		"updateConfirmTitle": "覆盖更新技能",
 		"updateConfirmDesc": "检测到「{{name}}」的本地文件可能已被修改，更新为上游版本将会覆盖本地改动，确定继续吗？",
 		"confirmUpdate": "覆盖更新"
@@ -1737,17 +1792,20 @@
 		"computerUse": {
 			"title": "电脑控制",
 			"description": "允许 Agent 查看并操作本机屏幕（点击、输入、浏览器控制）。macOS 首次使用需在系统设置中为 pi-computer-use.app 授予「辅助功能」与「屏幕录制」权限。",
-			"restartHint": "更改将在重启后生效。"
+			"restartHint": "更改将在重启后生效。",
+			"sessionReloadHint": "已保存，新对话将自动生效。"
 		},
 		"codemode": {
 			"title": "代码模式 (Codemode)",
 			"description": "允许 Agent 编写 JavaScript 脚本批量调用工具，只有脚本输出占用上下文，适合批量处理文件与资料。注意：聊天 trace 时间线只显示一次 codemode 调用，脚本内的子调用仅在日志中可见。",
-			"restartHint": "更改将在重启后生效。"
+			"restartHint": "更改将在重启后生效。",
+			"sessionReloadHint": "已保存，新对话将自动生效。"
 		},
 		"smartCompact": {
 			"title": "智能上下文压缩",
 			"description": "自动整理并压缩长对话，降低 token 消耗；关闭后回退到 Pi 原生压缩。也可以随时在对话框使用 /compact-now 手动压缩。",
 			"restartHint": "开关更改将在重启后生效。",
+			"sessionReloadHint": "开关更改已保存，新对话将自动生效。",
 			"unsupported": "当前 Node.js 版本不支持 Smart Compact，将继续使用原生压缩。",
 			"thresholdTitle": "自动压缩阈值",
 			"thresholdDescription": "达到约 90% 时在空闲阶段压缩；窗口较小的模型按实际窗口的相同比例触发。档位更改立即生效。",
@@ -1890,7 +1948,9 @@
 			"masterTitle": "启用 MCP (Model Context Protocol)",
 			"masterOnDesc": "Agent 可通过 mcp 代理工具按需发现并调用 MCP 服务器的能力，也支持多步调用的 mcpScript 工具。",
 			"masterOffDesc": "开启后可接入 MCP 生态（数据库、浏览器、各类 API）扩展 Agent 能力。总开关变更需重启后生效。",
+			"masterOffSessionReloadDesc": "开启后可接入 MCP 生态（数据库、浏览器、各类 API）扩展 Agent 能力。变更将在新对话自动生效。",
 			"restartHint": "总开关已修改，将在重启服务后生效",
+			"sessionReloadHint": "总开关已修改，正在为新对话热重载 MCP 工具",
 			"serversTitle": "MCP 服务器",
 			"serversDesc": "服务器定义保存在下方托管配置文件中；也会合并工作区 .mcp.json 与 ~/.config/mcp/mcp.json 等标准位置（外部来源只读）。",
 			"addServer": "添加服务器",
@@ -1945,6 +2005,7 @@
 			"searchOnly": "已启用 · 未配置 Embedding，仅检索与下载可用",
 			"enable": "启用文献工具",
 			"enableDesc": "注册文献检索、开放获取下载与论文综述工具；保存后重启生效。",
+			"enableSessionReloadDesc": "注册文献检索、开放获取下载与论文综述工具；保存后新对话自动生效。",
 			"unsupported": "当前 Node.js 版本不支持此扩展，需要 Node.js 22.19 或更高版本。",
 			"chatModel": "论文问答与综述模型",
 			"followCurrent": "跟随当前对话模型",
@@ -1962,6 +2023,7 @@
 			"privacy": "检索词会发送给学术数据源；PDF 问答会把相关论文片段发送给所选聊天与 Embedding 服务。",
 			"saved": "已保存",
 			"restartHint": "重启服务后生效",
+			"sessionReloadHint": "已保存，新对话将自动生效。",
 			"test": "测试连接",
 			"testing": "测试中…",
 			"probe": {

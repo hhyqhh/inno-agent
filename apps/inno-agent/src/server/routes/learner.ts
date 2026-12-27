@@ -1,6 +1,25 @@
 import { randomUUID } from "node:crypto";
-import { loadProfileAsync, updateProfileLockedAsync } from "../../memory/learner/profile-store.js";
+import { createFixedLearnerClock, parseAsOfTimestamp, systemLearnerClock } from "../../memory/learner/clock.js";
+import { loadPrerequisiteEdges } from "../../memory/learner/prerequisite-store.js";
+import {
+	loadEventsAsync,
+	loadProfileAsync,
+	updateProfileLockedAsync,
+} from "../../memory/learner/profile-store.js";
+import {
+	isProjectionStale,
+	LEARNER_MODEL_VERSION,
+	rebuildLearnerProfileFromEventsAsync,
+	recordEvidenceAndProjectAsync,
+	recordManualMasteryOverrideAsync,
+} from "../../memory/learner/projection-store.js";
+import { buildLearnerReviewQueue, summarizeConceptEvidence } from "../../memory/learner/review-policy.js";
+import { projectLearnerKnowledge } from "../../memory/learner/state-engine.js";
+import { evaluateTeachingEntry } from "../../memory/learner/teaching-entry-gate.js";
 import type {
+	EvidenceEvaluator,
+	EvidenceKind,
+	EvidenceResult,
 	KnowledgeState,
 	LearnerPreferences,
 	LearnerProfile,
@@ -30,6 +49,33 @@ function clamp01(n: number): number {
 	if (n < 0) return 0;
 	if (n > 1) return 1;
 	return n;
+}
+
+const VALID_EVIDENCE_KINDS = new Set<EvidenceKind>([
+	"exposure",
+	"recognition",
+	"guided_recall",
+	"free_recall",
+	"application",
+	"transfer",
+	"self_report",
+	"manual_override",
+]);
+const VALID_EVIDENCE_RESULTS = new Set<EvidenceResult>(["correct", "partial", "incorrect", "unknown"]);
+const VALID_EVIDENCE_EVALUATORS = new Set<EvidenceEvaluator>([
+	"deterministic",
+	"rubric",
+	"model",
+	"teacher",
+	"self",
+]);
+const VALID_TEACHING_MODES = new Set(["learning", "direct_task", "urgent"]);
+
+function parsePositiveLimit(raw: string | undefined, defaultValue: number, max: number): number | null {
+	if (raw === undefined || raw.trim() === "") return defaultValue;
+	const num = Number(raw);
+	if (!Number.isInteger(num) || num <= 0) return null;
+	return Math.min(max, num);
 }
 
 function normalizePreferences(input: Partial<LearnerPreferences>): LearnerPreferences {
@@ -220,28 +266,332 @@ export function registerLearnerRoutes(app: HttpApp, ctx: LearnerRouteContext) {
 	app.patch("/api/learner/profile/knowledge/:conceptId", async (c) => {
 		const conceptId = c.req.param("conceptId");
 		const body = await parseHonoValidatedBody(c, JsonObjectSchema) as Partial<KnowledgeState>;
+		const existingProfile = await loadProfileAsync(paths.learnerDataDir);
+		const existingKnowledge = existingProfile.knowledge_states.find((k) => k.concept_id === conceptId);
+		if (!existingKnowledge) {
+			return honoJson(c, 404, { error: "Concept not found" });
+		}
+
+		const nextDiagnosis = typeof body.diagnosis === "string" ? body.diagnosis : undefined;
+		const nextActions = Array.isArray(body.next_actions)
+			? body.next_actions.filter((s): s is string => typeof s === "string")
+			: undefined;
+
+		if (typeof body.mastery === "number" && Number.isFinite(body.mastery)) {
+			await recordManualMasteryOverrideAsync(paths.learnerDataDir, {
+				learnerId: existingProfile.learner_id || "default",
+				conceptId,
+				conceptName: typeof body.concept_name === "string" ? body.concept_name : existingKnowledge.concept_name,
+				domain: typeof body.domain === "string" ? body.domain : existingKnowledge.domain,
+				mastery: clamp01(body.mastery),
+				diagnosis: nextDiagnosis,
+				nextActions,
+				reason: "manual_profile_edit",
+				source: "ui",
+			});
+		}
+
 		let updatedKnowledge: KnowledgeState | undefined;
-		await updateProfileLockedAsync(paths.learnerDataDir, (profile) => {
-			const index = profile.knowledge_states.findIndex((k) => k.concept_id === conceptId);
-			if (index < 0) return null;
-			const current = profile.knowledge_states[index];
-			updatedKnowledge = {
-				...current,
-				mastery: typeof body.mastery === "number" ? clamp01(body.mastery) : current.mastery,
-				confidence: typeof body.confidence === "number" ? clamp01(body.confidence) : current.confidence,
-				stability: typeof body.stability === "number" ? clamp01(body.stability) : current.stability,
-				diagnosis: typeof body.diagnosis === "string" ? body.diagnosis : current.diagnosis,
-				next_actions: Array.isArray(body.next_actions)
-					? body.next_actions.filter((s) => typeof s === "string")
-					: current.next_actions,
-			};
-			profile.knowledge_states[index] = updatedKnowledge;
-			return profile;
-		});
+		const needsDirectFieldUpdate =
+			typeof body.mastery !== "number"
+			|| typeof body.confidence === "number"
+			|| typeof body.stability === "number";
+
+		if (needsDirectFieldUpdate) {
+			await updateProfileLockedAsync(paths.learnerDataDir, (profile) => {
+				const index = profile.knowledge_states.findIndex((k) => k.concept_id === conceptId);
+				if (index < 0) return null;
+				const current = profile.knowledge_states[index];
+				updatedKnowledge = {
+					...current,
+					concept_name: typeof body.concept_name === "string" && body.concept_name.trim()
+						? body.concept_name.trim()
+						: current.concept_name,
+					domain: typeof body.domain === "string" && body.domain.trim()
+						? body.domain.trim()
+						: current.domain,
+					confidence: typeof body.confidence === "number" ? clamp01(body.confidence) : current.confidence,
+					stability: typeof body.stability === "number" ? clamp01(body.stability) : current.stability,
+					diagnosis: nextDiagnosis ?? current.diagnosis,
+					next_actions: nextActions ?? current.next_actions,
+				};
+				profile.knowledge_states[index] = updatedKnowledge;
+				return profile;
+			});
+		} else {
+			const refreshed = await loadProfileAsync(paths.learnerDataDir);
+			updatedKnowledge = refreshed.knowledge_states.find((k) => k.concept_id === conceptId);
+		}
+
 		if (!updatedKnowledge) {
 			return honoJson(c, 404, { error: "Concept not found" });
 		}
 		return honoJson(c, 200, updatedKnowledge);
+	});
+
+	app.get("/api/learner/state", async (c) => {
+		const parsedAsOf = parseAsOfTimestamp(c.req.query("asOf"));
+		if (parsedAsOf === null) {
+			return honoJson(c, 400, { error: "Invalid asOf timestamp" });
+		}
+		const asOf = parsedAsOf ?? systemLearnerClock.now();
+		const [profile, events] = await Promise.all([
+			loadProfileAsync(paths.learnerDataDir),
+			loadEventsAsync(paths.learnerDataDir),
+		]);
+		const states = projectLearnerKnowledge(profile, events, asOf);
+		const reviewQueue = buildLearnerReviewQueue(profile, events, { asOf, limit: 100 });
+		return honoJson(c, 200, {
+			learner_id: profile.learner_id,
+			version: profile.version,
+			as_of: asOf.toISOString(),
+			model_version: LEARNER_MODEL_VERSION,
+			stale: isProjectionStale(profile, events),
+			projection: profile.projection ?? null,
+			states,
+			review_due_count: reviewQueue.length,
+			active_misconceptions: profile.misconceptions.filter(
+				(m) => m.status === "active" || m.status === "repairing",
+			),
+		});
+	});
+
+	app.get("/api/learner/review-queue", async (c) => {
+		const parsedAsOf = parseAsOfTimestamp(c.req.query("asOf"));
+		if (parsedAsOf === null) {
+			return honoJson(c, 400, { error: "Invalid asOf timestamp" });
+		}
+		const limit = parsePositiveLimit(c.req.query("limit"), 20, 100);
+		if (limit === null) {
+			return honoJson(c, 400, { error: "limit must be a positive integer" });
+		}
+		const asOf = parsedAsOf ?? systemLearnerClock.now();
+		const [profile, events] = await Promise.all([
+			loadProfileAsync(paths.learnerDataDir),
+			loadEventsAsync(paths.learnerDataDir),
+		]);
+		const items = buildLearnerReviewQueue(profile, events, { asOf, limit });
+		return honoJson(c, 200, {
+			as_of: asOf.toISOString(),
+			model_version: LEARNER_MODEL_VERSION,
+			total: items.length,
+			items,
+		});
+	});
+
+	app.get("/api/learner/concepts/:id/evidence", async (c) => {
+		const conceptId = c.req.param("id");
+		const limit = parsePositiveLimit(c.req.query("limit"), 50, 200);
+		if (limit === null) {
+			return honoJson(c, 400, { error: "limit must be a positive integer" });
+		}
+		const [profile, events] = await Promise.all([
+			loadProfileAsync(paths.learnerDataDir),
+			loadEventsAsync(paths.learnerDataDir),
+		]);
+		const items = summarizeConceptEvidence(events, conceptId, { limit });
+		const knowledge = profile.knowledge_states.find((k) => k.concept_id === conceptId);
+		const hasMisc = profile.misconceptions.some((m) => m.concept_id === conceptId);
+		if (!knowledge && items.length === 0 && !hasMisc) {
+			return honoJson(c, 404, { error: "Concept not found" });
+		}
+		const state = projectLearnerKnowledge(profile, events, systemLearnerClock.now()).find(
+			(s) => s.concept_id === conceptId,
+		);
+		return honoJson(c, 200, {
+			concept_id: conceptId,
+			concept_name: knowledge?.concept_name ?? state?.concept_name ?? conceptId,
+			state: state ?? null,
+			items,
+		});
+	});
+
+	app.post("/api/learner/evidence", async (c) => {
+		const body = await parseHonoValidatedBody(c, JsonObjectSchema);
+		const conceptId = typeof body.concept_id === "string" ? body.concept_id.trim() : "";
+		if (!conceptId) {
+			return honoJson(c, 400, { error: "concept_id is required" });
+		}
+		const kind = body.kind as EvidenceKind;
+		if (!VALID_EVIDENCE_KINDS.has(kind)) {
+			return honoJson(c, 400, { error: "Invalid evidence kind" });
+		}
+		const result = body.result as EvidenceResult;
+		if (!VALID_EVIDENCE_RESULTS.has(result)) {
+			return honoJson(c, 400, { error: "Invalid evidence result" });
+		}
+		const evaluator = body.evaluator as EvidenceEvaluator;
+		if (!VALID_EVIDENCE_EVALUATORS.has(evaluator)) {
+			return honoJson(c, 400, { error: "Invalid evaluator" });
+		}
+		if (
+			typeof body.evaluator_confidence !== "number"
+			|| !Number.isFinite(body.evaluator_confidence)
+			|| body.evaluator_confidence < 0
+			|| body.evaluator_confidence > 1
+		) {
+			return honoJson(c, 400, { error: "evaluator_confidence must be between 0 and 1" });
+		}
+		const parsedAsOf = parseAsOfTimestamp(typeof body.asOf === "string" ? body.asOf : undefined);
+		if (parsedAsOf === null) {
+			return honoJson(c, 400, { error: "Invalid asOf timestamp" });
+		}
+		let hintLevel: 0 | 1 | 2 | 3 = 0;
+		if (body.hint_level !== undefined) {
+			if (
+				typeof body.hint_level !== "number"
+				|| !Number.isInteger(body.hint_level)
+				|| body.hint_level < 0
+				|| body.hint_level > 3
+			) {
+				return honoJson(c, 400, { error: "hint_level must be an integer between 0 and 3" });
+			}
+			hintLevel = body.hint_level as 0 | 1 | 2 | 3;
+		}
+		if (body.score !== undefined && (typeof body.score !== "number" || !Number.isFinite(body.score) || body.score < 0 || body.score > 1)) {
+			return honoJson(c, 400, { error: "score must be between 0 and 1" });
+		}
+		if (body.delay_seconds !== undefined && (typeof body.delay_seconds !== "number" || !Number.isFinite(body.delay_seconds) || body.delay_seconds < 0)) {
+			return honoJson(c, 400, { error: "delay_seconds must be a non-negative number" });
+		}
+
+		const profile = await loadProfileAsync(paths.learnerDataDir);
+		const recordResult = await recordEvidenceAndProjectAsync(
+			paths.learnerDataDir,
+			profile.learner_id || "default",
+			{
+				concept_id: conceptId,
+				kind,
+				result,
+				score: typeof body.score === "number" ? body.score : undefined,
+				hint_level: hintLevel,
+				delay_seconds: typeof body.delay_seconds === "number" ? body.delay_seconds : undefined,
+				transfer_distance: typeof body.transfer_distance === "number" ? clamp01(body.transfer_distance) : undefined,
+				learner_confidence: typeof body.learner_confidence === "number" ? clamp01(body.learner_confidence) : undefined,
+				evaluator,
+				evaluator_confidence: body.evaluator_confidence,
+				session_id: typeof body.session_id === "string" ? body.session_id : undefined,
+				misconception_id: typeof body.misconception_id === "string" ? body.misconception_id : undefined,
+				dedupe_key: typeof body.dedupe_key === "string" && body.dedupe_key.trim() ? body.dedupe_key.trim() : undefined,
+				metadata: body.metadata && typeof body.metadata === "object" && !Array.isArray(body.metadata)
+					? body.metadata as Record<string, unknown>
+					: undefined,
+			},
+			{
+				clock: parsedAsOf ? createFixedLearnerClock(parsedAsOf) : undefined,
+				conceptName: typeof body.concept_name === "string" ? body.concept_name : undefined,
+				domain: typeof body.domain === "string" ? body.domain : undefined,
+			},
+		);
+
+		return honoJson(c, recordResult.duplicate ? 200 : 201, {
+			recorded: recordResult.recorded,
+			duplicate: recordResult.duplicate,
+			event_id: recordResult.event.event_id,
+			evidence: recordResult.evidence ?? null,
+			state: recordResult.state ?? null,
+			projection: recordResult.profile.projection ?? null,
+		});
+	});
+
+	app.get("/api/learner/prerequisites/:id", async (c) => {
+		const targetConceptId = c.req.param("id");
+		const scope = c.req.query("scope")?.trim() || undefined;
+		const edges = loadPrerequisiteEdges(paths.l2DataDir, targetConceptId, { scope });
+		const [profile, events] = await Promise.all([
+			loadProfileAsync(paths.learnerDataDir),
+			loadEventsAsync(paths.learnerDataDir),
+		]);
+		const states = projectLearnerKnowledge(profile, events, systemLearnerClock.now());
+		const decision = evaluateTeachingEntry(
+			{
+				target_concept_id: targetConceptId,
+				task_scope: scope,
+				mode: "learning",
+				is_atomic: edges.length === 0,
+				prerequisites: edges,
+			},
+			states,
+		);
+		return honoJson(c, 200, {
+			target_concept_id: targetConceptId,
+			scope: scope ?? null,
+			edges,
+			decision,
+		});
+	});
+
+	app.post("/api/learner/prerequisite-assessment", async (c) => {
+		const body = await parseHonoValidatedBody(c, JsonObjectSchema);
+		const targetConceptId = typeof body.target_concept_id === "string" ? body.target_concept_id.trim() : "";
+		if (!targetConceptId) {
+			return honoJson(c, 400, { error: "target_concept_id is required" });
+		}
+		const mode = typeof body.mode === "string" ? body.mode : "learning";
+		if (!VALID_TEACHING_MODES.has(mode)) {
+			return honoJson(c, 400, { error: "Invalid teaching mode" });
+		}
+		const parsedAsOf = parseAsOfTimestamp(typeof body.asOf === "string" ? body.asOf : undefined);
+		if (parsedAsOf === null) {
+			return honoJson(c, 400, { error: "Invalid asOf timestamp" });
+		}
+		const asOf = parsedAsOf ?? systemLearnerClock.now();
+		const taskScope = typeof body.task_scope === "string" ? body.task_scope.trim() || undefined : undefined;
+		const stored = loadPrerequisiteEdges(paths.l2DataDir, targetConceptId, { scope: taskScope });
+		const inferredRaw = Array.isArray(body.prerequisites) ? body.prerequisites : [];
+		const inferred = inferredRaw
+			.filter((item): item is Record<string, unknown> => Boolean(item) && typeof item === "object" && typeof (item as { concept_id?: unknown }).concept_id === "string")
+			.map((item) => ({
+				target_concept_id: targetConceptId,
+				prerequisite_concept_id: String(item.concept_id),
+				relation: item.relation === "supporting" ? ("supporting" as const) : ("required" as const),
+				required_level: typeof item.required_level === "number" ? clamp01(item.required_level) : 0.65,
+				importance: typeof item.importance === "number" ? clamp01(item.importance) : 0.8,
+				source: (
+					item.source === "curated" || item.source === "teacher" || item.source === "imported" || item.source === "model_inferred"
+						? item.source
+						: "model_inferred"
+				) as "curated" | "teacher" | "imported" | "model_inferred",
+				source_confidence: typeof item.source_confidence === "number" ? clamp01(item.source_confidence) : 0.45,
+				rationale: typeof item.rationale === "string" && item.rationale.trim()
+					? item.rationale
+					: "请求中附带的候选前置知识。",
+				scope: typeof item.scope === "string" ? item.scope : taskScope,
+			}));
+
+		const [profile, events] = await Promise.all([
+			loadProfileAsync(paths.learnerDataDir),
+			loadEventsAsync(paths.learnerDataDir),
+		]);
+		const states = projectLearnerKnowledge(profile, events, asOf);
+		const decision = evaluateTeachingEntry(
+			{
+				target_concept_id: targetConceptId,
+				task_scope: taskScope,
+				mode: mode as "learning" | "direct_task" | "urgent",
+				is_atomic: body.is_atomic === true,
+				skip_diagnosis: body.skip_diagnosis === true,
+				prerequisites: [...stored, ...inferred],
+			},
+			states,
+		);
+		return honoJson(c, 200, {
+			as_of: asOf.toISOString(),
+			decision,
+		});
+	});
+
+	app.post("/api/learner/rebuild", async (c) => {
+		const body = await parseHonoValidatedBody(c, JsonObjectSchema);
+		const parsedAsOf = parseAsOfTimestamp(typeof body.asOf === "string" ? body.asOf : undefined);
+		if (parsedAsOf === null) {
+			return honoJson(c, 400, { error: "Invalid asOf timestamp" });
+		}
+		const result = await rebuildLearnerProfileFromEventsAsync(paths.learnerDataDir, {
+			clock: parsedAsOf ? createFixedLearnerClock(parsedAsOf) : undefined,
+			resetNonDerivedFromEvents: body.resetNonDerivedFromEvents === true,
+		});
+		return honoJson(c, 200, result);
 	});
 
 	app.patch("/api/learner/profile/misconceptions/:miscId", async (c) => {

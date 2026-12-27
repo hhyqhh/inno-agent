@@ -5,7 +5,9 @@ import type {
 	Misconception,
 	LearnerPreferences,
 } from "./types.js";
-import { updateProfileLockedAsync } from "./profile-store.js";
+import { logger } from "../../logger.js";
+import { loadProfileAsync, updateProfileLockedAsync } from "./profile-store.js";
+import { recordManualMasteryOverrideAsync } from "./projection-store.js";
 
 /**
  * Describes a partial update to the learner profile.
@@ -23,6 +25,7 @@ export interface ProfilePatch {
 	concept_id?: string;
 	concept_name?: string;
 	domain?: string;
+	/** @deprecated Legacy v1 field. Converted to an audited manual_override event with a warning. */
 	mastery_delta?: number;
 	mastery?: number;
 	confidence?: number;
@@ -134,8 +137,6 @@ function applyProfilePatch(profile: LearnerProfile, patch: ProfilePatch): Learne
 
 		if (patch.concept_name) state.concept_name = patch.concept_name;
 		if (patch.domain) state.domain = patch.domain;
-		if (typeof patch.mastery === "number") state.mastery = clamp01(patch.mastery);
-		if (typeof patch.mastery_delta === "number") state.mastery = clamp01(state.mastery + patch.mastery_delta);
 		if (typeof patch.confidence === "number") state.confidence = clamp01(patch.confidence);
 		if (typeof patch.stability_delta === "number") state.stability = clamp01(state.stability + patch.stability_delta);
 		if (patch.diagnosis) state.diagnosis = patch.diagnosis;
@@ -179,5 +180,58 @@ function applyProfilePatch(profile: LearnerProfile, patch: ProfilePatch): Learne
 }
 
 export async function patchProfileAsync(dataDir: string, patch: ProfilePatch): Promise<LearnerProfile> {
+	const hasMasteryOverride =
+		Boolean(patch.concept_id)
+		&& (typeof patch.mastery === "number" || typeof patch.mastery_delta === "number");
+
+	if (hasMasteryOverride && patch.concept_id) {
+		const current = await loadProfileAsync(dataDir);
+		const existing = current.knowledge_states.find((ks) => ks.concept_id === patch.concept_id);
+		const baseMastery = existing?.mastery ?? 0.05;
+		let targetMastery: number;
+		let reason = "manual_override";
+		if (typeof patch.mastery === "number") {
+			targetMastery = clamp01(patch.mastery);
+		} else {
+			logger.warn(
+				{ conceptId: patch.concept_id },
+				"Deprecated mastery_delta passed to patchProfileAsync; converting to manual_override event",
+			);
+			targetMastery = clamp01(baseMastery + (patch.mastery_delta ?? 0));
+			reason = "legacy_mastery_delta_patch";
+		}
+
+		const overrideResult = await recordManualMasteryOverrideAsync(dataDir, {
+			learnerId: current.learner_id || "default",
+			conceptId: patch.concept_id,
+			conceptName: patch.concept_name,
+			domain: patch.domain,
+			mastery: targetMastery,
+			diagnosis: patch.diagnosis,
+			reason,
+			source: "tool",
+		});
+
+		const remainingPatch: ProfilePatch = {
+			...patch,
+			mastery: undefined,
+			mastery_delta: undefined,
+		};
+		const hasRemaining = Boolean(
+			typeof remainingPatch.confidence === "number"
+			|| typeof remainingPatch.stability_delta === "number"
+			|| remainingPatch.next_actions_append?.length
+			|| remainingPatch.evidence_ids_append?.length
+			|| remainingPatch.last_practiced_at
+			|| remainingPatch.review_due_at
+			|| remainingPatch.preferences_append
+			|| remainingPatch.profile_summary_append?.trim(),
+		);
+		if (!hasRemaining) {
+			return overrideResult.profile;
+		}
+		return updateProfileLockedAsync(dataDir, (profile) => applyProfilePatch(profile, remainingPatch));
+	}
+
 	return updateProfileLockedAsync(dataDir, (profile) => applyProfilePatch(profile, patch));
 }

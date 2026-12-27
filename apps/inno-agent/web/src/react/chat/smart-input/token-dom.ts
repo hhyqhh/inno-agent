@@ -378,8 +378,12 @@ export function computeTokenLayout(
 	// NBSPs are internal caret padding only. TOKEN_RE deliberately excludes
 	// ordinary spaces, so a user-entered space after the bubble stays outside
 	// the token and cannot stretch it.
-	const iconWidth = (slot.bubbleType === "agent" || slot.bubbleType === "session") ? 16 : 0;
-	const chipWidth = Math.max(36, probeTextWidth(hitLayer, chipText, true) + iconWidth);
+	const isAgentOrSession = slot.bubbleType === "agent" || slot.bubbleType === "session";
+	// File bubbles reserve a fixed 14px right circular slot (+ / count / hover ×)
+	// so binding or unbinding files never widens the chip or shifts trailing text.
+	const adornmentWidth = 16;
+	const minChipWidth = isAgentOrSession ? 36 : 44;
+	const chipWidth = Math.max(minChipWidth, probeTextWidth(hitLayer, chipText, true) + adornmentWidth);
 	const targetWidth = chipWidth + seamPx * 2;
 	const coreWidth = probeTextWidth(hitLayer, core, false);
 	const spaceWidth = probeTextWidth(hitLayer, "\u00A0", false) || 4.6;

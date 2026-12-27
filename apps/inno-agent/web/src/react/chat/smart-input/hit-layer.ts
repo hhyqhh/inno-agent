@@ -231,6 +231,35 @@ export function buildKwHitButton(host: HitLayerHost, spans: HTMLElement[], kw: K
 	return button;
 }
 
+const CLOSE_ICON_SVG = '<svg viewBox="0 0 12 12" width="8" height="8" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M3 3l6 6M9 3l-6 6"/></svg>';
+const PLUS_ICON_SVG = '<svg viewBox="0 0 12 12" width="8" height="8" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" aria-hidden="true"><path d="M6 2.5v7M2.5 6h7"/></svg>';
+
+function bindChipRemoveButton(remove: HTMLButtonElement, chip: HTMLElement, slot: Slot, host: HitLayerHost, removeLabel: string): void {
+	remove.type = "button";
+	remove.setAttribute("aria-label", removeLabel);
+	const cancelBubbleHover = (event: Event) => {
+		event.stopPropagation();
+		host.onBubbleClose?.(slot, chip);
+	};
+	remove.addEventListener("pointerenter", () => host.onBubbleClose?.(slot, chip));
+	remove.addEventListener("pointerdown", cancelBubbleHover);
+	remove.addEventListener("click", (event) => {
+		event.stopPropagation();
+		if (chip.classList.contains("is-despawning")) return;
+		const reduceMotion = typeof window.matchMedia === "function"
+			&& window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+		if (reduceMotion) {
+			host.removeSlot(slot);
+			return;
+		}
+		chip.classList.add("is-despawning");
+		window.setTimeout(() => {
+			if (host.isDetached() || !host.getSlots().some((entry) => entry.id === slot.id)) return;
+			host.removeSlot(slot);
+		}, 120);
+	});
+}
+
 /** Build one interactive inline bubble chip aligned to its mirror token span. */
 export function buildSlotChipElement(host: HitLayerHost, span: HTMLElement, slot: Slot, selected: boolean, premeasured?: SlotChipGeometry): HTMLElement {
 	const chip = document.createElement("div");
@@ -244,7 +273,7 @@ export function buildSlotChipElement(host: HitLayerHost, span: HTMLElement, slot
 	const labels = host.getLabels();
 	const agentHint = isAgent ? agentBubbleHint(slot.agentCommand ?? slot.word, labels) : "";
 	const count = slot.files.length;
-	chip.className = `inno-smart-chip ${isAgent ? "is-agent is-filled inno-smart-agent-surface" : isSession ? "is-session is-filled" : count ? "is-filled" : "is-empty"}`;
+	chip.className = `inno-smart-chip ${isAgent ? "is-agent is-filled inno-smart-agent-surface" : isSession ? "is-session is-filled" : `is-file-slot ${count ? "is-filled" : "is-empty"}`}`;
 	if (selected) chip.classList.add("is-selected");
 	if (slot._spawn) {
 		chip.classList.add("is-spawn");
@@ -255,6 +284,7 @@ export function buildSlotChipElement(host: HitLayerHost, span: HTMLElement, slot
 	chip.tabIndex = 0;
 	chip.addEventListener("keydown", (event) => {
 		if (event.key === "Enter" || event.key === " ") {
+			if (event.target !== chip) return;
 			event.preventDefault();
 			chip.click();
 			return;
@@ -286,7 +316,7 @@ export function buildSlotChipElement(host: HitLayerHost, span: HTMLElement, slot
 		? `${agentIconMarkup(slot.agentCommand ?? slot.word)}<span class="inno-smart-chip-word">${escapeHtml(displayWord)}</span>`
 		: isSession
 			? `${sessionIconMarkup()}<span class="inno-smart-chip-word">${escapeHtml(displayWord)}</span>`
-			: `<span class="inno-smart-chip-word">${escapeHtml(slot.word)}</span>`;
+			: `<span class="inno-smart-chip-word flex-1 text-center">${escapeHtml(slot.word)}</span>`;
 	if (isAgent) {
 		if (agentHint) host.tooltip.bind(chip, agentHint);
 		chip.setAttribute("aria-label", agentHint ? `${displayWord}：${agentHint}` : displayWord);
@@ -298,57 +328,57 @@ export function buildSlotChipElement(host: HitLayerHost, span: HTMLElement, slot
 
 	chip.addEventListener("pointerdown", (event) => host.beginBubblePointerDrag(slot, event));
 
-	const remove = document.createElement("button");
-	remove.type = "button";
-	remove.className = "inno-smart-chip-x";
-	remove.innerHTML = '<svg viewBox="0 0 12 12" width="8" height="8" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M3 3l6 6M9 3l-6 6"/></svg>';
-	remove.setAttribute("aria-label", labels.removeBubble);
-	const cancelBubbleHover = (event: Event) => {
-		event.stopPropagation();
-		host.onBubbleClose?.(slot, chip);
-	};
-	remove.addEventListener("pointerenter", () => host.onBubbleClose?.(slot, chip));
-	remove.addEventListener("pointerdown", cancelBubbleHover);
-	remove.addEventListener("click", (event) => {
-		event.stopPropagation();
-		if (chip.classList.contains("is-despawning")) return;
-		const reduceMotion = typeof window.matchMedia === "function"
-			&& window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-		if (reduceMotion) {
-			host.removeSlot(slot);
-			return;
-		}
-		chip.classList.add("is-despawning");
-		window.setTimeout(() => {
-			if (host.isDetached() || !host.getSlots().some((entry) => entry.id === slot.id)) return;
-			host.removeSlot(slot);
-		}, 120);
-	});
-	chip.appendChild(remove);
 	chip.addEventListener("contextmenu", (event) => {
 		event.preventDefault();
 		event.stopPropagation();
 		host.onBubbleContextMenu(event, slot, chip);
 	});
 
-	if (isAgent) {
-		chip.addEventListener("click", (event) => {
-			if (host.consumeSuppressedBubbleClick(slot.id, event)) return;
-			host.onAgentBubbleClick?.(slot, chip);
-		});
+	if (isAgent || isSession) {
+		const remove = document.createElement("button");
+		remove.className = "inno-smart-chip-x";
+		remove.innerHTML = CLOSE_ICON_SVG;
+		bindChipRemoveButton(remove, chip, slot, host, labels.removeBubble);
+		chip.appendChild(remove);
+		if (isAgent) {
+			chip.addEventListener("click", (event) => {
+				if (host.consumeSuppressedBubbleClick(slot.id, event)) return;
+				host.onAgentBubbleClick?.(slot, chip);
+			});
+		}
 		return chip;
 	}
-	if (isSession) return chip;
 
+	// File bubbles place `+`/count and the hover-revealed `×` inside the same
+	// fixed 14px circular slot so hovering the word preserves count readability.
+	const slotCap = document.createElement("button");
+	const slotStateClass = count > 0
+		? "is-filled border-transparent bg-[color-mix(in_srgb,var(--smart-bc,var(--inno-accent))_18%,transparent)] text-[color-mix(in_srgb,var(--smart-bc,var(--inno-accent))_52%,var(--inno-text))]"
+		: "is-empty border-dashed border-[color-mix(in_srgb,var(--smart-bc,var(--inno-accent))_45%,transparent)] bg-transparent text-[color-mix(in_srgb,var(--smart-bc,var(--inno-accent))_56%,var(--inno-text-muted))]";
+	slotCap.className = `inno-smart-slot-cap group/cap relative inline-flex flex-none items-center justify-center w-3.5 h-3.5 p-0 rounded-full border cursor-pointer transition-[background,border-color,color] duration-[var(--inno-dur-fast)] ease-inno-out motion-reduce:transition-none [@media(hover:none)]:pointer-events-none [@media(pointer:coarse)]:pointer-events-none before:content-[''] before:absolute before:-inset-[3px] before:rounded-full hover:bg-inno-danger-bg hover:border-solid hover:border-[color-mix(in_srgb,var(--inno-danger)_42%,transparent)] hover:text-inno-danger focus-visible:bg-inno-danger-bg focus-visible:border-solid focus-visible:border-[color-mix(in_srgb,var(--inno-danger)_42%,transparent)] focus-visible:text-inno-danger ${slotStateClass}`;
+	const val = document.createElement("span");
+	val.className = "inno-smart-slot-val absolute inset-0 inline-flex items-center justify-center text-inno-2xs font-semibold leading-none tabular-nums opacity-100 scale-100 transition-[opacity,transform] duration-[var(--inno-dur-fast)] ease-inno-out motion-reduce:transition-none group-hover/cap:opacity-0 group-hover/cap:scale-[0.62] group-focus-visible/cap:opacity-0 group-focus-visible/cap:scale-[0.62]";
+	val.setAttribute("aria-hidden", "true");
 	if (count > 0) {
-		const badge = document.createElement("span");
-		badge.className = "inno-smart-badge";
-		badge.textContent = String(count);
+		val.textContent = count > 9 ? "9+" : String(count);
 		if (slot._bc !== count) {
-			badge.classList.add("is-pop");
+			val.classList.add("is-pop");
 			slot._bc = count;
 		}
-		chip.appendChild(badge);
+	} else {
+		val.innerHTML = PLUS_ICON_SVG;
+		slot._bc = 0;
+	}
+	const closeMark = document.createElement("span");
+	closeMark.className = "inno-smart-slot-x absolute inset-0 inline-flex items-center justify-center opacity-0 scale-[0.62] transition-[opacity,transform] duration-[var(--inno-dur-fast)] ease-inno-out motion-reduce:transition-none group-hover/cap:opacity-100 group-hover/cap:scale-100 group-focus-visible/cap:opacity-100 group-focus-visible/cap:scale-100";
+	closeMark.setAttribute("aria-hidden", "true");
+	closeMark.innerHTML = CLOSE_ICON_SVG;
+	slotCap.append(val, closeMark);
+	bindChipRemoveButton(slotCap, chip, slot, host, labels.removeBubble);
+	host.tooltip.bind(slotCap, labels.removeBubble);
+	chip.appendChild(slotCap);
+
+	if (count > 0) {
 		chip.addEventListener("click", (event) => {
 			if (host.consumeSuppressedBubbleClick(slot.id, event)) return;
 			host.onOpenStatusPanel(slot, chip);

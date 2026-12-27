@@ -42,7 +42,7 @@ export class BubblePointerReorderController {
 		// is an inline editing operation and must remain available independently.
 		if ((event.pointerType === "mouse" && event.button !== 0) || event.button > 0) return;
 		const target = event.target as HTMLElement | null;
-		if (target?.closest?.(".inno-smart-badge, .inno-smart-chip-x")) return;
+		if (target?.closest?.(".inno-smart-chip-x, .inno-smart-slot-cap")) return;
 		this.suppressedClickSlotId = null;
 		this.clear();
 		this.drag = {

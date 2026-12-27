@@ -1111,4 +1111,102 @@ describe("SmartInputEngine token editing", () => {
 			hitLayer.remove();
 		}
 	});
+
+	it("renders a fixed inline right slot (+/-count and hover close) on file chips without external badges", () => {
+		const textarea = document.createElement("textarea");
+		const mirror = document.createElement("div");
+		const hitLayer = document.createElement("div");
+		const onOpenStatusPanel = vi.fn();
+		const onOpenFillMenu = vi.fn();
+		const returned: string[] = [];
+		document.body.append(textarea, mirror, hitLayer);
+
+		const makePdfFile = (uid: number) => ({
+			uid,
+			name: `file-${uid}.pdf`,
+			path: `/ws/file-${uid}.pdf`,
+			source: "workspace" as const,
+			state: "workspace" as const,
+			pct: 100,
+		});
+		const emptySlot: Slot = { id: 1, word: "pdf", rule: makeRule("pdf"), files: [] };
+		const singleSlot: Slot = { id: 2, word: "pdf", rule: makeRule("pdf"), files: [makePdfFile(1)] };
+		const overflowSlot: Slot = {
+			id: 3,
+			word: "pdf",
+			rule: makeRule("pdf"),
+			files: Array.from({ length: 11 }, (_, index) => makePdfFile(index + 10)),
+		};
+		textarea.value = `{${slotChar(1)}}\u00A0 {${slotChar(2)}}\u00A0 {${slotChar(3)}}\u00A0`;
+
+		const engine = new SmartInputEngine({
+			textarea,
+			mirror,
+			hitLayer,
+			labels: () => ({ removeBubble: "删除气泡", emptyBubbleTitle: "拖入文件，或点击选择" }),
+			data: {
+				getSettings: () => ({ enabled: true, allowDrag: true, allowRightClick: false, allowAgentCommands: false }),
+				getRules: () => [makeRule("pdf")],
+				takeAttachment: () => undefined,
+				returnAttachment: (item) => { returned.push(item.path); },
+			},
+			callbacks: {
+				onChange: () => undefined,
+				onSlotsSnapshot: () => undefined,
+				onOpenStatusPanel,
+				onOpenFillMenu,
+				onBubbleContextMenu: () => undefined,
+				onWorkspaceHighlight: () => undefined,
+			},
+		});
+
+		try {
+			engine.adoptSlots([emptySlot, singleSlot, overflowSlot]);
+			engine.attach();
+
+			expect(hitLayer.querySelector(".inno-smart-badge")).toBeNull();
+
+			const emptyChip = hitLayer.querySelector<HTMLElement>('.inno-smart-chip.is-file-slot[data-slot-id="1"]');
+			const singleChip = hitLayer.querySelector<HTMLElement>('.inno-smart-chip.is-file-slot[data-slot-id="2"]');
+			const overflowChip = hitLayer.querySelector<HTMLElement>('.inno-smart-chip.is-file-slot[data-slot-id="3"]');
+
+			const emptyCap = emptyChip?.querySelector<HTMLButtonElement>(".inno-smart-slot-cap");
+			const singleCap = singleChip?.querySelector<HTMLButtonElement>(".inno-smart-slot-cap");
+			const overflowCap = overflowChip?.querySelector<HTMLButtonElement>(".inno-smart-slot-cap");
+
+			expect(emptyCap?.classList.contains("is-empty")).toBe(true);
+			expect(emptyCap?.querySelector(".inno-smart-slot-val svg")).not.toBeNull();
+			expect(emptyCap?.querySelector(".inno-smart-slot-x svg")).not.toBeNull();
+
+			expect(singleCap?.classList.contains("is-filled")).toBe(true);
+			expect(singleCap?.querySelector(".inno-smart-slot-val")?.textContent).toBe("1");
+
+			expect(overflowCap?.querySelector(".inno-smart-slot-val")?.textContent).toBe("9+");
+			expect(overflowChip?.getAttribute("aria-label")).toContain("file-10.pdf");
+
+			// Pressing Enter on the slot button removes the chip directly without opening the fill menu.
+			emptyCap!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+			emptyCap!.click();
+			expect(onOpenFillMenu).not.toHaveBeenCalled();
+
+			// Pointerdown on the slot cap must not initiate chip reordering.
+			const pointerDown = new MouseEvent("pointerdown", { bubbles: true, cancelable: true, button: 0 });
+			Object.defineProperty(pointerDown, "pointerType", { value: "mouse" });
+			singleCap!.dispatchEvent(pointerDown);
+			expect(document.body.classList.contains("inno-smart-bubble-dragging")).toBe(false);
+
+			// Clicking the slot cap removes the bound slot and returns its file without opening status panel.
+			vi.stubGlobal("matchMedia", () => ({ matches: true }));
+			singleCap!.click();
+			expect(onOpenStatusPanel).not.toHaveBeenCalled();
+			expect(returned).toEqual(["/ws/file-1.pdf"]);
+			expect(hitLayer.querySelector('.inno-smart-chip[data-slot-id="2"]')).toBeNull();
+		} finally {
+			vi.unstubAllGlobals();
+			engine.detach();
+			textarea.remove();
+			mirror.remove();
+			hitLayer.remove();
+		}
+	});
 });

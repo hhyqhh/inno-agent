@@ -9,13 +9,15 @@ import { ChatJobStreamAdapter } from "./chat-job-stream-adapter.js";
 import { createChatQueueSlice } from "./chat-queue-slice.js";
 import { createChatStreamController } from "./chat-stream-controller.js";
 import { createChatStreamEventHandler } from "./chat-stream-events.js";
-import type {
-	ChatState,
-	ChatStateFields,
-	ChatStoreRuntimeContext,
-	FollowUpItem,
-	PendingBlockedSend,
-	SessionsStoreBridge,
+import { setLruMap, touchLruMap } from "../utils/bounded-cache.js";
+import {
+	CHAT_RETRY_INPUT_CACHE_LIMIT,
+	type ChatState,
+	type ChatStateFields,
+	type ChatStoreRuntimeContext,
+	type FollowUpItem,
+	type PendingBlockedSend,
+	type SessionsStoreBridge,
 } from "./chat-store-types.js";
 
 export type { ChatState, FollowUpItem, SessionsStoreBridge };
@@ -324,12 +326,27 @@ export function createChatStore() {
 				set({ messages: [] });
 			},
 
+			forgetSession: (sessionId) => {
+				if (!sessionId) return;
+				if (streamController.getActiveOwner()?.sessionId === sessionId) return;
+				retryInputBySession.delete(sessionId);
+				seenCompletedTurns.delete(sessionId);
+				pendingSendBySession.delete(sessionId);
+				followUpSlice.actions.clearFollowUps(sessionId);
+				const prevCompleted = get().backgroundCompletedSessionIds;
+				if (prevCompleted.has(sessionId)) {
+					const nextCompleted = new Set(prevCompleted);
+					nextCompleted.delete(sessionId);
+					set({ backgroundCompletedSessionIds: nextCompleted });
+				}
+			},
+
 			loadHistory: (messages, sessionId) => {
 				const baseMessages = withTraceMessages(messages);
 				const pendingBlocked = sessionId ? pendingSendBySession.get(sessionId) : undefined;
 				const nextMessages = pendingBlocked ? [...baseMessages, pendingBlocked.message] : baseMessages;
 				setCurrentSessionContext(sessionId ?? null);
-				const retryInput = sessionId ? retryInputBySession.get(sessionId) : undefined;
+				const retryInput = sessionId ? touchLruMap(retryInputBySession, sessionId) : undefined;
 				let nextLastUserPrompt: string | null;
 				let nextLastImages: InlineImage[] | undefined;
 				if (retryInput) {
@@ -342,7 +359,7 @@ export function createChatStore() {
 					nextLastUserPrompt = lastUserMessage?.content ?? null;
 					nextLastImages = undefined;
 					if (sessionId && lastUserMessage) {
-						retryInputBySession.set(sessionId, { prompt: lastUserMessage.content });
+						setLruMap(retryInputBySession, sessionId, { prompt: lastUserMessage.content }, CHAT_RETRY_INPUT_CACHE_LIMIT);
 					}
 				}
 				resetTransientStreamState();

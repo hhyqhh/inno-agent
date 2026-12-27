@@ -17,10 +17,10 @@ import { BusyBlocker, QuestionHint, QueuePanel } from "./chat/ChatStatusBanners.
 import { ChatWelcome } from "./chat/ChatWelcome.js";
 import {
 	ChatComposerSection,
-	composerScopeKey,
 	getComposerRuntime,
 	type ChatComposerSectionHandle,
 } from "./chat/ChatComposerSection.js";
+import { activateComposerScope, composerScopeKey, releaseComposerScope } from "./chat/composer/composer-runtime.js";
 import { useChatScroll } from "./chat/useChatScroll.js";
 import { rememberWsChoice, useChatWorkspace } from "./chat/useChatWorkspace.js";
 import { WorkspaceSwitchConfirm } from "./chat/WorkspaceSwitchConfirm.js";
@@ -105,6 +105,10 @@ export const ChatCenter = memo(function ChatCenter({
 	const isWelcome = sessions.isWelcome;
 	const composerKey = composerScopeKey(isWelcome, sessions.currentSessionId);
 	const composerRuntime = getComposerRuntime(composerKey);
+	useEffect(() => {
+		activateComposerScope(composerKey);
+		return () => releaseComposerScope(composerKey);
+	}, [composerKey]);
 	useEffect(() => {
 		if (isWelcome) void useChatStore.getState().refreshQueue();
 	}, [isWelcome]);

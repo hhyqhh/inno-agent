@@ -3,6 +3,7 @@ import { abortChat, getChatStatus, streamChat, streamSessionEvents, type InlineI
 import { getSession } from "../api/sessions.js";
 import type { ChatAttachments, ChatStreamEvent, StreamEventEnvelope } from "../types/chat.js";
 import { delay } from "../utils/chat-tool-stream.js";
+import { setLruMap, touchLruMap } from "../utils/bounded-cache.js";
 import {
 	attachLiveTraceToCanonicalHistory,
 	buildOptimisticUserMessage,
@@ -13,11 +14,12 @@ import {
 	mergeCanonicalMessages,
 	withTraceMessages,
 } from "./chat-history-helpers.js";
-import type {
-	ActiveStreamOwner,
-	ChatState,
-	ChatStoreRuntimeContext,
-	TerminalChatStreamEvent,
+import {
+	CHAT_RETRY_INPUT_CACHE_LIMIT,
+	type ActiveStreamOwner,
+	type ChatState,
+	type ChatStoreRuntimeContext,
+	type TerminalChatStreamEvent,
 } from "./chat-store-types.js";
 import { useNotebookStore } from "./notebook-store.js";
 import { useSettingsStore } from "./settings-store.js";
@@ -289,7 +291,7 @@ export function createChatStreamController(host: ChatStreamControllerHost): {
 
 			host.setCurrentSessionContext(targetSessionId);
 			runtime.pendingSendBySession.delete(targetSessionId);
-			host.retryInputBySession.set(targetSessionId, { prompt, images, attachments });
+			setLruMap(host.retryInputBySession, targetSessionId, { prompt, images, attachments }, CHAT_RETRY_INPUT_CACHE_LIMIT);
 			const clientRequestId = createClientRequestId();
 			const prevMessages = runtime.read("messages");
 			const nextMessages = [
@@ -500,7 +502,7 @@ export function createChatStreamController(host: ChatStreamControllerHost): {
 		retry: async () => {
 			const sessionId = runtime.getCurrentSessionContext();
 			if (runtime.get().isSending || !sessionId) return;
-			const input = host.retryInputBySession.get(sessionId);
+			const input = touchLruMap(host.retryInputBySession, sessionId);
 			if (!input) return;
 			await runtime.get().send(input.prompt, input.images, undefined, input.attachments);
 		},

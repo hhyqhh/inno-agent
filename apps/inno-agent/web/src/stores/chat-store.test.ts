@@ -56,6 +56,7 @@ vi.mock("./workspace-store.js", () => {
 });
 
 import { createChatStore, registerSessionsStoreBridge } from "./chat-store.js";
+import { CHAT_RETRY_INPUT_CACHE_LIMIT } from "./chat-store-types.js";
 
 registerSessionsStoreBridge({
 	currentSessionId: "session.jsonl",
@@ -1091,5 +1092,29 @@ describe("ChatStore stream ownership", () => {
 		} finally {
 			nowSpy.mockRestore();
 		}
+	});
+
+	it("LRU-caps retryInputBySession and clears per-session transient state on forgetSession", () => {
+		const store = createChatStore();
+		for (let i = 0; i < CHAT_RETRY_INPUT_CACHE_LIMIT + 2; i++) {
+			store.getState().loadHistory([
+				{ role: "user", content: `prompt-${i}`, timestamp: i + 1 },
+			], `s-${i}`);
+		}
+		// Load s-0 with empty messages: if its retry input was evicted, lastUserPrompt falls back to null.
+		store.getState().loadHistory([], "s-0");
+		expect(store.getState().lastUserPrompt).toBeNull();
+		// Most recent session still has its cached retry input.
+		const newest = `s-${CHAT_RETRY_INPUT_CACHE_LIMIT + 1}`;
+		store.getState().loadHistory([], newest);
+		expect(store.getState().lastUserPrompt).toBe(`prompt-${CHAT_RETRY_INPUT_CACHE_LIMIT + 1}`);
+
+		store.getState().enqueueFollowUp(newest, { prompt: "follow up" });
+		store.setState({ backgroundCompletedSessionIds: new Set([newest]) });
+		store.getState().forgetSession(newest);
+		expect(store.getState().getFollowUps(newest)).toEqual([]);
+		expect(store.getState().backgroundCompletedSessionIds.has(newest)).toBe(false);
+		store.getState().loadHistory([], newest);
+		expect(store.getState().lastUserPrompt).toBeNull();
 	});
 });

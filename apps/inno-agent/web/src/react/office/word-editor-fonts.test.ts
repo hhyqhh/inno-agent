@@ -97,4 +97,37 @@ describe("Word editor font resolution", () => {
 		expect(result.sources).toEqual([]);
 		expect(result.substitutions).toEqual([]);
 	});
+
+	it("evicts oldest cached local font faces once MAX_CACHED_FONT_FACES is exceeded", async () => {
+		const fetchedIds: string[] = [];
+		const catalog = Array.from({ length: 18 }, (_, i) => ({
+			family: `Font${i}`,
+			aliases: [],
+			weight: 400,
+			style: "normal" as const,
+			id: `f-${i}`,
+			faceIndex: 0,
+		}));
+		vi.mocked(fetch).mockImplementation(async (input) => {
+			const url = String(input);
+			if (url === "/api/settings/fonts") {
+				return { ok: true, json: async () => ({ faces: catalog }) } as Response;
+			}
+			if (url.startsWith("/api/settings/fonts/")) {
+				fetchedIds.push(url.split("/").pop()!);
+			}
+			return { ok: true, arrayBuffer: async () => new ArrayBuffer(16) } as Response;
+		});
+		const { loadWordEditorFonts, MAX_CACHED_FONT_FACES } = await import("./word-editor-fonts.js");
+		expect(MAX_CACHED_FONT_FACES).toBe(16);
+		const fonts = await loadWordEditorFonts();
+		for (let i = 0; i < 17; i++) {
+			await fonts.configuration({ families: [`Font${i}`], defaultFamily: `Font${i}` });
+		}
+		// Refresh f-0? No — f-0 was oldest and should have been evicted when f-16 loaded.
+		await fonts.configuration({ families: ["Font0"], defaultFamily: "Font0" });
+		await fonts.configuration({ families: ["Font16"], defaultFamily: "Font16" });
+		expect(fetchedIds.filter(id => id === "f-0")).toHaveLength(2);
+		expect(fetchedIds.filter(id => id === "f-16")).toHaveLength(1);
+	});
 });

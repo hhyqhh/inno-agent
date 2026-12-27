@@ -11,10 +11,12 @@ const mocks = vi.hoisted(() => ({
 	abortChat: vi.fn(),
 	chatDetach: vi.fn(),
 	chatClear: vi.fn(),
+	chatForgetSession: vi.fn(),
 	chatLoadHistory: vi.fn(),
 	chatSetLoadingHistory: vi.fn(),
 	chatShowError: vi.fn(),
 	chatRestorePendingQuestion: vi.fn(),
+	btwForgetSession: vi.fn(),
 }));
 
 vi.mock("../api/sessions.js", () => ({
@@ -39,6 +41,7 @@ vi.mock("./chat-store.js", () => {
 		acknowledgeSessionCompletion: vi.fn(),
 		detach: mocks.chatDetach,
 		clear: mocks.chatClear,
+		forgetSession: mocks.chatForgetSession,
 		loadHistory: mocks.chatLoadHistory,
 		setLoadingHistory: mocks.chatSetLoadingHistory,
 		showError: mocks.chatShowError,
@@ -47,6 +50,9 @@ vi.mock("./chat-store.js", () => {
 	};
 	return { useChatStore: { getState: () => chatState } };
 });
+vi.mock("./btw-store.js", () => ({
+	useBtwStore: { getState: () => ({ forgetSession: mocks.btwForgetSession }) },
+}));
 vi.mock("./workspace-store.js", () => ({ useWorkspaceStore: { getState: () => ({ setActiveWorkspace: vi.fn() }) } }));
 vi.mock("./workspaces-store.js", () => {
 	const load = vi.fn();
@@ -58,7 +64,12 @@ vi.mock("../utils/mermaid-runtime.js", () => ({
 	preloadMermaidMarkdownRuntime: mocks.preloadMermaidMarkdownRuntime,
 }));
 
-import { createSessionsStore } from "./sessions-store.js";
+import {
+	createSessionsStore,
+	MAX_PENDING_QUESTION_CACHE_ENTRIES,
+	MAX_SESSION_MESSAGE_CACHE_ENTRIES,
+} from "./sessions-store.js";
+import { onSessionDeleted } from "../utils/session-lifecycle.js";
 import { useChatStore } from "./chat-store.js";
 import { ApiError } from "../api/client.js";
 
@@ -371,5 +382,79 @@ describe("SessionsStore navigation", () => {
 		expect(new URL(window.location.href).searchParams.get("session")).toBeNull();
 		expect(mocks.chatDetach).toHaveBeenCalled();
 		expect(mocks.chatLoadHistory).toHaveBeenLastCalledWith([]);
+		expect(mocks.chatForgetSession).toHaveBeenCalledWith("active.jsonl");
+		expect(mocks.btwForgetSession).toHaveBeenCalledWith("active.jsonl");
+	});
+
+	it("bounds messageCache and pendingQuestionCache with LRU eviction and notifies session delete listeners", async () => {
+		const deleted: string[] = [];
+		const off = onSessionDeleted((id) => deleted.push(id));
+		try {
+			mocks.getSession.mockImplementation(async (id: string) => ({
+				...session(id),
+				messages: [{ role: "user", content: `msg-${id}`, timestamp: 1 }],
+			}));
+			const store = createSessionsStore();
+			// Fill messageCache via openSession -> createSessionWith (keeps prevSessionId cached when not sending).
+			mocks.createSession.mockImplementation(async () => ({ id: "next.jsonl", active: false, workspaceId: "workspace-1" }));
+			for (let i = 0; i < MAX_SESSION_MESSAGE_CACHE_ENTRIES + 2; i++) {
+				const id = `m-${i}.jsonl`;
+				await store.getState().openSession(id, { historyMode: "none" });
+				await store.getState().createSessionWith({ workspaceId: "workspace-1" });
+			}
+			// Reopening m-0 (evicted) hits loading-history=true before fresh fetch; newest m-21 hits cache immediately.
+			mocks.chatSetLoadingHistory.mockClear();
+			await store.getState().openSession("m-0.jsonl", { historyMode: "none" });
+			expect(mocks.chatSetLoadingHistory).toHaveBeenCalledWith(true);
+			mocks.chatSetLoadingHistory.mockClear();
+			await store.getState().openSession(`m-${MAX_SESSION_MESSAGE_CACHE_ENTRIES + 1}.jsonl`, { historyMode: "none" });
+			expect(mocks.chatSetLoadingHistory).not.toHaveBeenCalledWith(true);
+
+			// Fill pendingQuestionCache past MAX_PENDING_QUESTION_CACHE_ENTRIES.
+			for (let i = 0; i < MAX_PENDING_QUESTION_CACHE_ENTRIES + 2; i++) {
+				const id = `q-${i}.jsonl`;
+				await store.getState().openSession(id, { historyMode: "none" });
+				(useChatStore.getState() as { pendingQuestion: unknown }).pendingQuestion = {
+					questionId: `qid-${i}`,
+					params: { questions: [{ id: `cached-${i}` }] },
+					sessionId: id,
+				};
+			}
+			// Opening one more session flushes the last question into the cache, evicting q-0 (keeping q-2..q-33 = 32 entries).
+			await store.getState().openSession("q-sentinel.jsonl", { historyMode: "none" });
+			(useChatStore.getState() as { pendingQuestion: unknown }).pendingQuestion = null;
+			// Reopening evicted q-0 falls back to server params; newest cached q-33 uses cached params.
+			mocks.getSession.mockResolvedValueOnce({
+				...session("q-0.jsonl"),
+				messages: [],
+				pendingQuestion: { questionId: "qid-0", params: { questions: [{ id: "server-0" }] }, sessionId: "q-0.jsonl", turnId: "t-0", createdAt: "2026-01-01" },
+			});
+			await store.getState().openSession("q-0.jsonl", { historyMode: "none" });
+			expect(mocks.chatRestorePendingQuestion).toHaveBeenLastCalledWith(expect.objectContaining({
+				questionId: "qid-0",
+				params: { questions: [{ id: "server-0" }] },
+				restored: true,
+			}));
+			const newestQ = MAX_PENDING_QUESTION_CACHE_ENTRIES + 1;
+			mocks.getSession.mockResolvedValueOnce({
+				...session(`q-${newestQ}.jsonl`),
+				messages: [],
+				pendingQuestion: { questionId: `qid-${newestQ}`, params: { questions: [{ id: "server-new" }] }, sessionId: `q-${newestQ}.jsonl`, turnId: "t-n", createdAt: "2026-01-01" },
+			});
+			await store.getState().openSession(`q-${newestQ}.jsonl`, { historyMode: "none" });
+			expect(mocks.chatRestorePendingQuestion).toHaveBeenLastCalledWith(expect.objectContaining({
+				questionId: `qid-${newestQ}`,
+				params: { questions: [{ id: `cached-${newestQ}` }] },
+				restored: true,
+			}));
+
+			// Delete triggers external lifecycle notification (e.g. composer runtime cleanup).
+			mocks.deleteSession.mockResolvedValueOnce({ id: "q-0.jsonl", deleted: true, newActiveId: null });
+			await store.getState().deleteSession("q-0.jsonl");
+			expect(deleted).toEqual(["q-0.jsonl"]);
+		} finally {
+			(useChatStore.getState() as { pendingQuestion: unknown }).pendingQuestion = null;
+			off();
+		}
 	});
 });

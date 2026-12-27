@@ -1,7 +1,9 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+	MAX_INACTIVE_COMPOSER_RUNTIMES,
 	WELCOME_COMPOSER_SCOPE,
+	activateComposerScope,
 	cacheSlashCommands,
 	clearAllComposerRuntimes,
 	useComposerDraftStore,
@@ -11,8 +13,10 @@ import {
 	getComposerRuntime,
 	hasComposerDraft,
 	notifyRuntime,
+	releaseComposerScope,
 	syncComposerDraftState,
 } from "./composer-runtime.js";
+import { notifySessionDeleted } from "../../../utils/session-lifecycle.js";
 
 afterEach(() => {
 	clearAllComposerRuntimes();
@@ -142,5 +146,45 @@ describe("composer-runtime isolation", () => {
 		cacheSlashCommands(items);
 		expect(existing.slashCommands).toEqual(items);
 		expect(getComposerRuntime("session:future").slashCommands).toEqual(items);
+	});
+
+	it("evicts idle runtimes on release, LRU-caps inactive drafts, pins active/welcome/uploading, and cleans up on session delete", () => {
+		const welcome = getComposerRuntime(WELCOME_COMPOSER_SCOPE);
+		welcome.draftRef.current = "home";
+		syncComposerDraftState(welcome);
+
+		activateComposerScope("session:empty");
+		const empty = getComposerRuntime("session:empty");
+		empty.editTargetRef.current = { sessionId: "empty", entryId: "e1" };
+		releaseComposerScope("session:empty");
+		expect(getComposerRuntime("session:empty").editTargetRef.current).toBeNull();
+
+		const uploading = getComposerRuntime("session:uploading");
+		uploading.isUploading = true;
+		uploading.draftRef.current = "uploading";
+		syncComposerDraftState(uploading);
+
+		activateComposerScope("session:active");
+		const active = getComposerRuntime("session:active");
+		active.draftRef.current = "active";
+		syncComposerDraftState(active);
+
+		// Create MAX_INACTIVE_COMPOSER_RUNTIMES + 2 inactive non-empty runtimes.
+		for (let i = 0; i < MAX_INACTIVE_COMPOSER_RUNTIMES + 2; i++) {
+			const rt = getComposerRuntime(`session:s-${i}`);
+			rt.draftRef.current = `draft-${i}`;
+			syncComposerDraftState(rt);
+		}
+		expect(useComposerDraftStore.getState().hasDraft(WELCOME_COMPOSER_SCOPE)).toBe(true);
+		expect(useComposerDraftStore.getState().hasDraft("session:active")).toBe(true);
+		expect(useComposerDraftStore.getState().hasDraft("session:uploading")).toBe(true);
+		// Oldest inactive draft (s-0, s-1, s-2 since uploading occupies 1 slot) should be evicted.
+		expect(useComposerDraftStore.getState().hasDraft("session:s-0")).toBe(false);
+		expect(useComposerDraftStore.getState().hasDraft("session:s-1")).toBe(false);
+		expect(useComposerDraftStore.getState().hasDraft("session:s-2")).toBe(false);
+		expect(useComposerDraftStore.getState().hasDraft(`session:s-${MAX_INACTIVE_COMPOSER_RUNTIMES + 1}`)).toBe(true);
+
+		notifySessionDeleted(`s-${MAX_INACTIVE_COMPOSER_RUNTIMES + 1}`);
+		expect(useComposerDraftStore.getState().hasDraft(`session:s-${MAX_INACTIVE_COMPOSER_RUNTIMES + 1}`)).toBe(false);
 	});
 });

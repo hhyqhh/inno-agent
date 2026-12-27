@@ -16,7 +16,7 @@ vi.mock("../api/btw.js", () => ({
 	saveBtwState: mocks.saveBtwState,
 }));
 
-import { createBtwStore } from "./btw-store.js";
+import { createBtwStore, GLOBAL_BTW_SESSION_ID, MAX_CACHED_BTW_SESSIONS } from "./btw-store.js";
 import { useSettingsStore } from "./settings-store.js";
 
 describe("BtwStore", () => {
@@ -447,5 +447,37 @@ describe("BtwStore", () => {
 		} finally {
 			useSettingsStore.setState({ settings: previousSettings });
 		}
+	});
+
+	it("evicts oldest inactive cached sessions beyond MAX_CACHED_BTW_SESSIONS while keeping global, active, and in-flight entries", async () => {
+		await store.getState().hydrateSession(GLOBAL_BTW_SESSION_ID);
+		await store.getState().setMainSession("s-keep-active");
+		for (let i = 0; i < MAX_CACHED_BTW_SESSIONS + 3; i++) {
+			await store.getState().hydrateSession(`s-${i}`);
+		}
+		const callsAfterFill = mocks.getBtwState.mock.calls.length;
+		// Global and active sessions remain cached (no extra GET).
+		await store.getState().hydrateSession(GLOBAL_BTW_SESSION_ID);
+		await store.getState().hydrateSession("s-keep-active");
+		expect(mocks.getBtwState).toHaveBeenCalledTimes(callsAfterFill);
+		// Oldest inactive session (s-0) was evicted and re-hydrates on revisit.
+		await store.getState().hydrateSession("s-0");
+		expect(mocks.getBtwState).toHaveBeenCalledTimes(callsAfterFill + 1);
+		expect(mocks.getBtwState).toHaveBeenLastCalledWith("s-0");
+	});
+
+	it("forgets deleted sessions and ignores stale in-flight hydration responses", async () => {
+		let resolveHydrate!: (value: unknown) => void;
+		mocks.getBtwState.mockImplementationOnce(() => new Promise((resolve) => { resolveHydrate = resolve; }));
+		const pending = store.getState().hydrateSession("s-del");
+		store.getState().forgetSession("s-del");
+		resolveHydrate({
+			session: { nextTabNumber: 2, activeTabId: "t1", tabs: [{ id: "t1", number: 1, draft: "stale", scrollTop: 0, exchanges: [] }] },
+			window: { x: 0, y: 0, width: 520, height: 420 },
+			windowInitialized: false,
+			minimized: false,
+		});
+		await pending;
+		expect(store.getState().tabsFor("s-del")).toEqual([]);
 	});
 });

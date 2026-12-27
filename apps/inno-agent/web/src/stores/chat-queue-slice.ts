@@ -1,6 +1,7 @@
 import { abortChat, getChatQueue, getChatStatus } from "../api/chat.js";
 import { delay } from "../utils/chat-tool-stream.js";
-import type { ChatState, ChatStoreRuntimeContext } from "./chat-store-types.js";
+import { setLruMap } from "../utils/bounded-cache.js";
+import { CHAT_SEEN_COMPLETED_TURNS_LIMIT, type ChatState, type ChatStoreRuntimeContext } from "./chat-store-types.js";
 
 type QueueActions = Pick<
 	ChatState,
@@ -38,7 +39,7 @@ export function createChatQueueSlice(ctx: ChatStoreRuntimeContext): QueueActions
 		hasPendingBlockedSend: (sessionId) => ctx.pendingSendBySession.has(sessionId),
 
 		acknowledgeSessionCompletion: (sessionId, turnId = latestCompletedTurns.get(sessionId)) => {
-			if (turnId) ctx.seenCompletedTurns.set(sessionId, turnId);
+			if (turnId) setLruMap(ctx.seenCompletedTurns, sessionId, turnId, CHAT_SEEN_COMPLETED_TURNS_LIMIT);
 			const prev = ctx.get().backgroundCompletedSessionIds;
 			if (!prev.has(sessionId)) return;
 			const remaining = new Set(prev);
@@ -73,7 +74,7 @@ export function createChatQueueSlice(ctx: ChatStoreRuntimeContext): QueueActions
 				for (const { sessionId } of active) completed.delete(sessionId);
 				const currentBridgeSessionId = ctx.getSessionsBridge()?.currentSessionId;
 				for (const [sessionId, turnId] of latestCompletedTurns) {
-					if (sessionId === currentBridgeSessionId) ctx.seenCompletedTurns.set(sessionId, turnId);
+					if (sessionId === currentBridgeSessionId) setLruMap(ctx.seenCompletedTurns, sessionId, turnId, CHAT_SEEN_COMPLETED_TURNS_LIMIT);
 					if (ctx.seenCompletedTurns.get(sessionId) === turnId) completed.delete(sessionId);
 					else completed.add(sessionId);
 				}

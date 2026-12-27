@@ -3,6 +3,7 @@ import { packagedFonts } from "@docx-editor.dev/fonts";
 import { cjkFonts } from "@docx-editor.dev/fonts-cjk/browser";
 import type { FontSource } from "@docx-editor.dev/core/contracts/editor";
 import { apiRawFetch } from "../../api/client.js";
+import { createByteBudgetLruCache } from "../../utils/bounded-cache.js";
 
 export interface LocalFontFace {
 	family: string;
@@ -13,16 +14,30 @@ export interface LocalFontFace {
 	faceIndex: number;
 }
 
+export const MAX_CACHED_FONT_BYTES = 128 * 1024 * 1024;
+export const MAX_CACHED_FONT_FACES = 16;
+
 const normalize = (name: string) => name.trim().toLowerCase();
-const faceBytes = new Map<string, Promise<Uint8Array>>();
+// Bound raw local font binaries (CJK TTCs can be 18+ MiB each) so opening
+// many documents does not pin installed fonts in renderer RAM indefinitely.
+const faceBytes = createByteBudgetLruCache<Promise<Uint8Array>>({
+	maxBytes: MAX_CACHED_FONT_BYTES,
+	maxEntries: MAX_CACHED_FONT_FACES,
+});
 function readFace(face: LocalFontFace): Promise<Uint8Array> {
 	let pending = faceBytes.get(face.id);
 	if (!pending) {
-		pending = apiRawFetch(`/api/settings/fonts/${encodeURIComponent(face.id)}`).then(async response => {
+		const request = apiRawFetch(`/api/settings/fonts/${encodeURIComponent(face.id)}`).then(async response => {
 			if (!response.ok) throw new Error("Local font unavailable");
-			return new Uint8Array(await response.arrayBuffer());
-		}).catch(error => { faceBytes.delete(face.id); throw error; });
-		faceBytes.set(face.id, pending);
+			const bytes = new Uint8Array(await response.arrayBuffer());
+			faceBytes.updateBytes(face.id, request, bytes.byteLength);
+			return bytes;
+		}).catch(error => {
+			faceBytes.deleteValue(face.id, request);
+			throw error;
+		});
+		pending = request;
+		faceBytes.set(face.id, request, 0);
 	}
 	return pending;
 }

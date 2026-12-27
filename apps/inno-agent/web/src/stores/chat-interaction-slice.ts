@@ -1,7 +1,8 @@
 import { submitChatPermission, submitChatQuestion } from "../api/chat.js";
 import { ApiError } from "../api/client.js";
 import { restoredQuestionPrompt } from "../utils/questionnaire.js";
-import type { ChatState, ChatStateFields, ChatStoreRuntimeContext } from "./chat-store-types.js";
+import { addBoundedSet } from "../utils/bounded-cache.js";
+import { CHAT_ANSWERED_IDS_LIMIT, type ChatState, type ChatStateFields, type ChatStoreRuntimeContext } from "./chat-store-types.js";
 
 type InteractionActions = Pick<
 	ChatState,
@@ -27,7 +28,7 @@ export function createChatInteractionSlice(ctx: ChatStoreRuntimeContext): Intera
 			const sessionId = activeOwner?.sessionId ?? pending.sessionId;
 			const turnId = activeOwner?.turnId ?? pending.turnId;
 			if (!sessionId || !turnId) return;
-			ctx.answeredQuestionIds.add(questionId);
+			addBoundedSet(ctx.answeredQuestionIds, questionId, CHAT_ANSWERED_IDS_LIMIT);
 			const currentActiveTools = ctx.read("activeTools");
 			const activeQuestionTool = currentActiveTools.find((tool) => tool.toolName === "ask_user_question");
 			const optimisticToolCallId = !result.cancelled ? activeQuestionTool?.toolCallId : undefined;
@@ -149,7 +150,7 @@ export function createChatInteractionSlice(ctx: ChatStoreRuntimeContext): Intera
 			const stillOwnsSubmitScope = () =>
 				ctx.getCurrentSessionContext() === sessionAtSubmit
 				&& (!ctx.getActiveOwner() || (ownerAtSubmit !== null && ctx.owns(ownerAtSubmit)));
-			ctx.answeredPermissionIds.add(requestId);
+			addBoundedSet(ctx.answeredPermissionIds, requestId, CHAT_ANSWERED_IDS_LIMIT);
 			ctx.commit({ pendingPermission: null });
 			try {
 				await submitChatPermission(sessionId, turnId, requestId, decision, reason);

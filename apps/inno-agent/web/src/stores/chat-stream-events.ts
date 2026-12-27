@@ -1,8 +1,9 @@
 import type { ChatStreamEvent, ChatToolRecord } from "../types/chat.js";
 import { applyChatTraceEvent } from "../utils/chat-trace.js";
 import { compactToolPayload, mutatesWiki } from "../utils/chat-tool-stream.js";
+import { setLruMap } from "../utils/bounded-cache.js";
 import type { ChatFilePreviewCoordinator } from "./chat-file-preview-coordinator.js";
-import type { ActiveStreamOwner, ChatStoreRuntimeContext } from "./chat-store-types.js";
+import { CHAT_SEEN_COMPLETED_TURNS_LIMIT, type ActiveStreamOwner, type ChatStoreRuntimeContext } from "./chat-store-types.js";
 
 export interface ChatStreamEventsHost {
 	runtime: ChatStoreRuntimeContext;
@@ -75,7 +76,7 @@ export function createChatStreamEventHandler(host: ChatStreamEventsHost) {
 			runtime.stage({ streamingStartedAt: occurredAt ?? runtime.read("streamingStartedAt") ?? new Date().toISOString() });
 		}
 		if (["done", "error", "aborted"].includes(event.type)) {
-			if (event.type === "done" && owner.turnId) runtime.seenCompletedTurns.set(owner.sessionId, owner.turnId);
+			if (event.type === "done" && owner.turnId) setLruMap(runtime.seenCompletedTurns, owner.sessionId, owner.turnId, CHAT_SEEN_COMPLETED_TURNS_LIMIT);
 			runtime.stage({
 				streamingFinishedAt: occurredAt ?? new Date().toISOString(),
 				chatQueue: runtime.read("chatQueue").filter((item) =>

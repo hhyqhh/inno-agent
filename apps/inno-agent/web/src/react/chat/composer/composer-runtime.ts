@@ -9,8 +9,11 @@ import {
 	type PreparedInlineImage,
 } from "../composer-utils.js";
 import type { SmartInputEngine } from "../smart-input/engine.js";
+import { pruneLruMap, touchLruMap } from "../../../utils/bounded-cache.js";
+import { onSessionDeleted } from "../../../utils/session-lifecycle.js";
 
 export const WELCOME_COMPOSER_SCOPE = "welcome";
+export const MAX_INACTIVE_COMPOSER_RUNTIMES = 24;
 
 export function composerScopeKey(isWelcome: boolean, sessionId: string | null): string {
 	return isWelcome || !sessionId ? WELCOME_COMPOSER_SCOPE : `session:${sessionId}`;
@@ -43,6 +46,25 @@ export interface ComposerRuntime {
 
 const runtimes = new Map<string, ComposerRuntime>();
 let cachedSlashCommands: SlashCommandItem[] | null = null;
+let activeScopeKey: string | null = null;
+
+function isPinnedRuntime(scopeKey: string, runtime: ComposerRuntime): boolean {
+	return scopeKey === WELCOME_COMPOSER_SCOPE
+		|| scopeKey === activeScopeKey
+		|| runtime.listeners.size > 0
+		|| runtime.isUploading;
+}
+
+function pruneComposerRuntimes(): void {
+	const evicted = pruneLruMap(
+		runtimes,
+		MAX_INACTIVE_COMPOSER_RUNTIMES + (activeScopeKey && activeScopeKey !== WELCOME_COMPOSER_SCOPE && runtimes.has(activeScopeKey) ? 1 : 0) + (runtimes.has(WELCOME_COMPOSER_SCOPE) ? 1 : 0),
+		(key, runtime) => !isPinnedRuntime(key, runtime),
+	);
+	for (const key of evicted) {
+		useComposerDraftStore.getState().remove(key);
+	}
+}
 
 export function hasComposerDraft(runtime: ComposerRuntime): boolean {
 	if (runtime.draftRef.current.trim().length > 0) return true;
@@ -118,14 +140,36 @@ export function createComposerRuntime(scopeKey = WELCOME_COMPOSER_SCOPE): Compos
 }
 
 export function getComposerRuntime(scopeKey: string): ComposerRuntime {
-	let runtime = runtimes.get(scopeKey);
+	let runtime = touchLruMap(runtimes, scopeKey);
 	if (!runtime) {
 		runtime = createComposerRuntime(scopeKey);
 		runtimes.set(scopeKey, runtime);
+		pruneComposerRuntimes();
 	} else if (runtime.slashCommands === null && cachedSlashCommands !== null) {
 		runtime.slashCommands = cachedSlashCommands;
 	}
 	return runtime;
+}
+
+export function evictComposerRuntimeIfIdle(scopeKey: string): boolean {
+	const runtime = runtimes.get(scopeKey);
+	if (!runtime || isPinnedRuntime(scopeKey, runtime) || hasComposerDraft(runtime)) return false;
+	runtimes.delete(scopeKey);
+	useComposerDraftStore.getState().remove(scopeKey);
+	return true;
+}
+
+export function activateComposerScope(scopeKey: string): void {
+	const previous = activeScopeKey;
+	activeScopeKey = scopeKey;
+	touchLruMap(runtimes, scopeKey);
+	if (previous && previous !== scopeKey) evictComposerRuntimeIfIdle(previous);
+	pruneComposerRuntimes();
+}
+
+export function releaseComposerScope(scopeKey: string): void {
+	if (activeScopeKey === scopeKey) activeScopeKey = null;
+	evictComposerRuntimeIfIdle(scopeKey);
 }
 
 export function cacheSlashCommands(items: SlashCommandItem[]): void {
@@ -149,6 +193,7 @@ export function deleteComposerRuntime(scopeKey: string): void {
 }
 
 export function clearAllComposerRuntimes(): void {
+	activeScopeKey = null;
 	runtimes.clear();
 	useComposerDraftStore.getState().clear();
 }
@@ -157,3 +202,7 @@ export function notifyRuntime(runtime: ComposerRuntime): void {
 	syncComposerDraftState(runtime);
 	for (const listener of runtime.listeners) listener();
 }
+
+onSessionDeleted((sessionId) => {
+	deleteComposerRuntime(composerScopeKey(false, sessionId));
+});

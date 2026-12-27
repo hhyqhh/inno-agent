@@ -2,155 +2,34 @@ import { create } from "zustand";
 import { useSettingsStore } from "./settings-store.js";
 import { askBtwStream, bringBackBtw, getBtwState, saveBtwState, type BtwAskOptions, type BtwStreamEvent } from "../api/btw.js";
 import { diffModelConfigs, resolveEffectiveModelConfig } from "../utils/model-switch.js";
-import type {
-	BtwExchange,
-	BtwSessionState,
-	BtwStateResponse,
-	BtwTabState,
-	BtwThreadTurn,
-	BtwWindowGeometry,
-} from "../types/btw.js";
-import type { InnoThinkingLevel } from "../types/settings.js";
-import { BTW_DEFAULT_HEIGHT, BTW_DEFAULT_WIDTH } from "../utils/btw-window.js";
+import { pruneLruMap, touchLruMap } from "../utils/bounded-cache.js";
+import type { BtwExchange, BtwSessionState, BtwStateResponse, BtwTabState, BtwThreadTurn } from "../types/btw.js";
+import {
+	asThread,
+	type BtwStoreState,
+	cloneExchange,
+	cloneSession,
+	compactTabNumbers,
+	createBtwId as createId,
+	defaultWindowGeometry,
+	EMPTY_EXCHANGES,
+	EMPTY_SESSION,
+	EMPTY_TABS,
+	normalizeSession,
+} from "./btw-store-helpers.js";
+
+export type { BtwStoreState };
 
 export const GLOBAL_BTW_SESSION_ID = "__global__";
+export const MAX_CACHED_BTW_SESSIONS = 24;
 
 export function resolveBtwSessionId(sessionId: string | null | undefined, isWelcomeView = false): string {
 	return sessionId && !isWelcomeView ? sessionId : GLOBAL_BTW_SESSION_ID;
 }
 
-const INTERRUPTED_ERROR = "回答在应用关闭时中断，请重试";
 const STOPPED_ERROR = "已停止生成";
 const BTW_STREAM_EMIT_MS = 40;
 const BTW_SCROLL_PERSIST_MS = 1200;
-const EMPTY_TABS: BtwTabState[] = [];
-const EMPTY_EXCHANGES: BtwExchange[] = [];
-const EMPTY_SESSION: BtwSessionState = { nextTabNumber: 1, activeTabId: null, tabs: EMPTY_TABS };
-let nextId = 1;
-
-function createId(prefix: string): string {
-	try {
-		if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
-			return `${prefix}-${crypto.randomUUID()}`;
-		}
-	} catch {
-		// Fall back for older webviews and test environments without crypto.randomUUID.
-	}
-	return `${prefix}-${Date.now()}-${nextId++}`;
-}
-
-function defaultWindowGeometry(): BtwWindowGeometry {
-	return { x: 0, y: 0, width: BTW_DEFAULT_WIDTH, height: BTW_DEFAULT_HEIGHT };
-}
-
-function cloneExchange(exchange: BtwExchange): BtwExchange {
-	return {
-		...exchange,
-		...(exchange.modelConfig ? { modelConfig: { ...exchange.modelConfig } } : {}),
-		...(exchange.modelSwitch ? { modelSwitch: { ...exchange.modelSwitch } } : {}),
-	};
-}
-
-function cloneTab(tab: BtwTabState): BtwTabState {
-	return { ...tab, exchanges: tab.exchanges.map(cloneExchange) };
-}
-
-function cloneSession(session: BtwSessionState): BtwSessionState {
-	return { ...session, tabs: session.tabs.map(cloneTab) };
-}
-
-function compactTabNumbers(tabs: BtwTabState[]): BtwTabState[] {
-	// Keep surviving tabs sequentially numbered 1..N so closing earlier tabs
-	// does not leave inflated numbers like "随便问问 5" on a lone tab.
-	return tabs.map((tab, index) => {
-		const number = index + 1;
-		return tab.number === number ? tab : { ...tab, number };
-	});
-}
-
-function normalizeSession(raw: BtwSessionState | undefined): BtwSessionState {
-	if (!raw || !Array.isArray(raw.tabs)) return cloneSession(EMPTY_SESSION);
-	const tabs = compactTabNumbers(
-		raw.tabs
-			.filter((tab) => Boolean(tab) && typeof tab.id === "string" && tab.id.length > 0)
-			.map((tab) => ({
-				...cloneTab(tab),
-				number: Math.max(1, Math.floor(Number(tab.number) || 1)),
-				draft: typeof tab.draft === "string" ? tab.draft : "",
-				scrollTop: Math.max(0, Number.isFinite(tab.scrollTop) ? tab.scrollTop : 0),
-				exchanges: tab.exchanges
-					.filter((exchange) => Boolean(exchange) && typeof exchange.id === "string")
-					.map((exchange) => exchange.status === "pending"
-						? { ...cloneExchange(exchange), status: "error" as const, error: INTERRUPTED_ERROR }
-						: cloneExchange(exchange)),
-			})),
-	);
-	const activeTabId = tabs.some((tab) => tab.id === raw.activeTabId) ? raw.activeTabId : (tabs[0]?.id ?? null);
-	return {
-		nextTabNumber: tabs.length + 1,
-		activeTabId,
-		tabs,
-	};
-}
-
-function asThread(tab: BtwTabState): BtwThreadTurn[] {
-	return tab.exchanges
-		.filter((exchange) => exchange.status === "done")
-		.map((exchange) => ({ question: exchange.question, answer: exchange.answer }));
-}
-
-export interface BtwStoreState {
-	/** Monotonic version incremented on every visible state change (40ms throttled during streaming). */
-	revision: number;
-	panelOpen: boolean;
-	minimized: boolean;
-	docked: boolean;
-	/** At most one btw tab floats at a time; popping another tab out returns the previous one to the right workspace tabs. */
-	floatingTabId: string | null;
-	windowGeometry: BtwWindowGeometry;
-	windowInitialized: boolean;
-	activeSessionId: string | null;
-	/** True when the floating draggable btw window should be visible. */
-	isVisible: boolean;
-	draft: string;
-	floatingTabFor: (sessionId: string | null | undefined) => BtwTabState | null;
-	dockedTabsFor: (sessionId: string | null | undefined) => BtwTabState[];
-	sessionFor: (sessionId: string | null | undefined) => BtwSessionState;
-	tabsFor: (sessionId: string | null | undefined) => BtwTabState[];
-	activeTabFor: (sessionId: string | null | undefined) => BtwTabState | null;
-	tabFor: (sessionId: string | null | undefined, tabId: string | null | undefined) => BtwTabState | null;
-	hydrationErrorFor: (sessionId: string | null | undefined) => string | null;
-	threadFor: (sessionId: string | null | undefined) => BtwExchange[];
-	setMainSession: (sessionId: string | null) => Promise<void>;
-	hydrateSession: (sessionId: string) => Promise<void>;
-	openOrRestore: (sessionId: string | null) => Promise<void>;
-	openFloating: (sessionId: string | null) => Promise<void>;
-	openInWorkspace: (sessionId: string | null) => Promise<void>;
-	togglePanel: (open?: boolean, sessionId?: string | null) => void;
-	createTab: (sessionId: string, options?: { scope?: "session" | "global"; investigate?: boolean }) => string | null;
-	openGlobalQuestion: (
-		sessionId: string,
-		question: string,
-		options?: { investigate?: boolean; activeWorkspaceId?: string | null },
-	) => Promise<string | null>;
-	setTabInvestigate: (sessionId: string, tabId: string, investigate: boolean) => void;
-	setTabModelOverride: (sessionId: string, tabId: string, modelOverride: { provider: string; id: string } | null) => void;
-	setTabThinkingLevelOverride: (sessionId: string, tabId: string, thinkingLevelOverride: InnoThinkingLevel | null) => void;
-	selectTab: (sessionId: string, tabId: string) => void;
-	setDraft: (sessionId: string, tabId: string, text: string) => void;
-	setScrollTop: (sessionId: string, tabId: string, scrollTop: number) => void;
-	setWindowGeometry: (geometry: BtwWindowGeometry) => void;
-	minimizePanel: () => void;
-	setDocked: (docked: boolean, sessionId?: string | null) => void;
-	floatTab: (tabId: string, sessionId?: string | null) => void;
-	dockFloatingTab: (sessionId?: string | null) => string | null;
-	ask: (sessionId: string, tabIdOrQuestion: string, maybeQuestion?: string, activeWorkspaceId?: string | null) => Promise<void>;
-	retry: (sessionId: string, tabIdOrExchangeId: string, maybeExchangeId?: string) => Promise<void>;
-	stopGeneration: (sessionId: string, tabId?: string | null) => void;
-	bringBack: (sessionId: string, tabIdOrExchangeId: string, maybeExchangeId?: string) => Promise<void>;
-	closeTab: (sessionId: string, tabId: string) => void;
-	flushPersistence: (sessionId?: string | null) => void;
-}
 
 export function createBtwStore() {
 	const sessions = new Map<string, BtwSessionState>();
@@ -223,6 +102,35 @@ export function createBtwStore() {
 	const computeIsVisible = (): boolean => {
 		const targetId = floatingTabId ?? (!docked ? activeTabFor(activeSessionId)?.id ?? null : null);
 		return Boolean(targetId && panelOpen && !minimized && tabFor(activeSessionId, targetId));
+	};
+
+	const hasActiveExchange = (session: BtwSessionState): boolean =>
+		session.tabs.some((tab) => tab.exchanges.some((exchange) => requestControllers.has(exchange.id)));
+
+	const canEvictSession = (sessionId: string, session: BtwSessionState): boolean =>
+		sessionId !== GLOBAL_BTW_SESSION_ID
+		&& sessionId !== activeSessionId
+		&& !hydrationRequests.has(sessionId)
+		&& !persistTimers.has(sessionId)
+		&& !hasActiveExchange(session);
+
+	const evictInactiveSessions = (): void => {
+		const evicted = pruneLruMap(sessions, MAX_CACHED_BTW_SESSIONS, canEvictSession);
+		for (const id of evicted) {
+			hydratedSessions.delete(id);
+			hydrationFailures.delete(id);
+		}
+		pruneLruMap(
+			hydrationFailures,
+			MAX_CACHED_BTW_SESSIONS,
+			(id) => id !== GLOBAL_BTW_SESSION_ID && id !== activeSessionId && !hydrationRequests.has(id),
+		);
+	};
+
+	const setSession = (sessionId: string, next: BtwSessionState): void => {
+		sessions.delete(sessionId);
+		sessions.set(sessionId, next);
+		evictInactiveSessions();
 	};
 
 	const persistNow = (sessionId: string): void => {
@@ -318,6 +226,7 @@ export function createBtwStore() {
 			// historical exchange references stay stable for React.memo during typing
 			// (setDraft) and streaming; every updateTab caller constructs new objects.
 			const tabs = current.tabs.map((tab, tabIndex) => tabIndex === index ? update({ ...tab }) : tab);
+			sessions.delete(sessionId);
 			sessions.set(sessionId, { ...current, tabs });
 			if (emit) publish();
 			schedulePersist(sessionId);
@@ -461,11 +370,16 @@ export function createBtwStore() {
 		};
 
 		const hydrateSession = async (sessionId: string): Promise<void> => {
-			if (!sessionId || hydratedSessions.has(sessionId)) return;
+			if (!sessionId) return;
+			if (hydratedSessions.has(sessionId)) {
+				touchLruMap(sessions, sessionId);
+				return;
+			}
 			const existing = hydrationRequests.get(sessionId);
 			if (existing) return existing;
 
-			const request = (async () => {
+			let request!: Promise<void>;
+			request = (async () => {
 				if (!bootInitialized) {
 					bootInitialized = true;
 					// Persisted tabs are restored silently; the learner explicitly restores
@@ -475,7 +389,8 @@ export function createBtwStore() {
 				}
 				try {
 					const remote = await getBtwState(sessionId);
-					sessions.set(sessionId, normalizeSession(remote.session));
+					if (hydrationRequests.get(sessionId) !== request) return;
+					setSession(sessionId, normalizeSession(remote.session));
 					if (remote.windowInitialized && !windowInitialized) {
 						windowGeometry = { ...remote.window };
 						windowInitialized = true;
@@ -486,17 +401,23 @@ export function createBtwStore() {
 					hydrationFailures.delete(sessionId);
 					hydratedSessions.add(sessionId);
 				} catch (err) {
+					if (hydrationRequests.get(sessionId) !== request) return;
 					// A failed GET says nothing about whether the server holds history.
 					// Record the failure and leave the session unloaded (retryable via
 					// hydrateSession/openOrRestore) instead of fabricating an empty
 					// state that a later full-session PUT would persist over the real
 					// tabs, drafts and exchanges.
 					hydrationFailures.set(sessionId, err instanceof Error ? err.message : "Failed to load");
+					evictInactiveSessions();
 				}
-				hydrationRequests.delete(sessionId);
+				if (hydrationRequests.get(sessionId) === request) {
+					hydrationRequests.delete(sessionId);
+				}
 				publish();
 			})().catch((err) => {
-				hydrationRequests.delete(sessionId);
+				if (hydrationRequests.get(sessionId) === request) {
+					hydrationRequests.delete(sessionId);
+				}
 				throw err;
 			});
 			hydrationRequests.set(sessionId, request);
@@ -519,8 +440,8 @@ export function createBtwStore() {
 			current.tabs = [...existingTabs, tab];
 			current.nextTabNumber = current.tabs.length + 1;
 			current.activeTabId = tab.id;
-			sessions.set(sessionId, current);
 			activeSessionId = sessionId;
+			setSession(sessionId, current);
 			panelOpen = true;
 			minimized = false;
 			publish();
@@ -635,6 +556,7 @@ export function createBtwStore() {
 			setMainSession: async (sessionId) => {
 				if (!sessionId) return;
 				activeSessionId = sessionId;
+				touchLruMap(sessions, sessionId);
 				await hydrateSession(sessionId);
 				if (activeSessionId !== sessionId) return;
 				publish();
@@ -912,6 +834,33 @@ export function createBtwStore() {
 				}
 				publish();
 				flushPersistence(sessionId);
+			},
+
+			forgetSession: (sessionId) => {
+				if (!sessionId || sessionId === GLOBAL_BTW_SESSION_ID) return;
+				const timer = persistTimers.get(sessionId);
+				if (timer) clearTimeout(timer);
+				persistTimers.delete(sessionId);
+				const current = sessions.get(sessionId);
+				if (current) {
+					for (const tab of current.tabs) {
+						for (const exchange of tab.exchanges) {
+							requestControllers.get(exchange.id)?.abort();
+							userStoppedExchanges.delete(exchange.id);
+						}
+					}
+				}
+				sessions.delete(sessionId);
+				hydratedSessions.delete(sessionId);
+				hydrationFailures.delete(sessionId);
+				hydrationRequests.delete(sessionId);
+				if (activeSessionId === sessionId) {
+					activeSessionId = null;
+					floatingTabId = null;
+					panelOpen = false;
+					minimized = false;
+					publish();
+				}
 			},
 
 			flushPersistence,

@@ -52,19 +52,11 @@ import type { KwRange } from "./smart-input/rules.js";
 import { SmartInputOverlay, type SmartPanelState } from "./smart-input/SmartInputOverlay.js";
 import { useSmartInput } from "./smart-input/useSmartInput.js";
 import type { WsMode } from "./useChatWorkspace.js";
-import {
-	cacheSlashCommands,
-	composerScopeKey,
-	createComposerRuntime,
-	getComposerRuntime,
-	notifyRuntime,
-	syncComposerDraftState,
-	type ComposerRuntime,
-} from "./composer/composer-runtime.js";
+import { cacheSlashCommands, createComposerRuntime, evictComposerRuntimeIfIdle, getComposerRuntime, notifyRuntime, syncComposerDraftState, type ComposerRuntime } from "./composer/composer-runtime.js";
 import { useComposerMenus } from "./composer/useComposerMenus.js";
 import { useComposerSubmission } from "./composer/useComposerSubmission.js";
 
-export { composerScopeKey, createComposerRuntime, getComposerRuntime, type ComposerRuntime };
+export { createComposerRuntime, getComposerRuntime, type ComposerRuntime };
 
 const SMART_HOVER_OPEN_MS = 250;
 // Stable fallback so useSettingsStore(useShallow(...)) does not allocate a fresh
@@ -603,6 +595,7 @@ export const ChatComposerSection = forwardRef<ChatComposerSectionHandle, ChatCom
 			syncFromRuntime();
 			return () => {
 				runtime.listeners.delete(syncFromRuntime);
+				evictComposerRuntimeIfIdle(runtime.scopeKey);
 			};
 		}, [runtime, resizeInput]);
 

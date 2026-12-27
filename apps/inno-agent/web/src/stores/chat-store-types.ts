@@ -119,6 +119,10 @@ export interface ChatStateFields {
 	followUpPausedSessions: ReadonlySet<string>;
 }
 
+export const CHAT_RETRY_INPUT_CACHE_LIMIT = 24;
+export const CHAT_SEEN_COMPLETED_TURNS_LIMIT = 100;
+export const CHAT_ANSWERED_IDS_LIMIT = 512;
+
 export interface ChatState extends ChatStateFields {
 	isCurrentTurnQueued: () => boolean;
 	getFollowUps: (sessionId: string | null | undefined) => FollowUpItem[];
@@ -165,6 +169,7 @@ export interface ChatState extends ChatStateFields {
 	dismissQuestion: (questionId: string) => Promise<void>;
 	submitPermissionResponse: (requestId: string, decision: PermissionDecisionKind, reason?: string) => Promise<void>;
 	clear: () => void;
+	forgetSession: (sessionId: string) => void;
 	loadHistory: (messages: ChatMessage[], sessionId?: string) => void;
 	branchBefore: (entryId: string) => boolean;
 	showError: (message: string) => void;

@@ -17,14 +17,20 @@ import { abortChat, getChatStatus } from "../api/chat.js";
 import { createWebLogger } from "../utils/logger.js";
 import { ApiError, withTimeout } from "../api/client.js";
 import { useChatStore } from "./chat-store.js";
+import { useBtwStore } from "./btw-store.js";
 import type { ChatMessage, PendingQuestion } from "../types/chat.js";
 import { useWorkspaceStore } from "./workspace-store.js";
 import { useWorkspacesStore } from "./workspaces-store.js";
 import { useTerminalStore } from "./terminal-store.js";
+import { setLruMap, touchLruMap } from "../utils/bounded-cache.js";
 import { hasMermaidFence, preloadMermaidMarkdownRuntime } from "../utils/mermaid-runtime.js";
+import { notifySessionDeleted } from "../utils/session-lifecycle.js";
 import { syncNavigationHistory } from "./navigation-history.js";
 
 const sessionsLogger = createWebLogger("sessions");
+
+export const MAX_SESSION_MESSAGE_CACHE_ENTRIES = 20;
+export const MAX_PENDING_QUESTION_CACHE_ENTRIES = 32;
 
 export type HistoryMode = "push" | "replace" | "none";
 
@@ -231,7 +237,7 @@ export function createSessionsStore() {
 				// restored-but-unanswered cards alike.
 				const currentPendingQuestion = useChatStore.getState().pendingQuestion;
 				if (currentPendingQuestion) {
-					pendingQuestionCache.set(prevSessionId, currentPendingQuestion);
+					setLruMap(pendingQuestionCache, prevSessionId, currentPendingQuestion, MAX_PENDING_QUESTION_CACHE_ENTRIES);
 				} else {
 					pendingQuestionCache.delete(prevSessionId);
 				}
@@ -250,7 +256,7 @@ export function createSessionsStore() {
 			// Drop any terminal bound to the previous session.
 			void useTerminalStore.getState().disconnect();
 
-			const cached = messageCache.get(id);
+			const cached = touchLruMap(messageCache, id);
 			if (cached) {
 				// Mermaid history must not paint before its runtime chunk arrives, or
 				// the trace rows render first and the diagram pops in a frame later.
@@ -295,7 +301,7 @@ export function createSessionsStore() {
 					useChatStore.getState().acknowledgeSessionCompletion(id, chatStatus.stream.turnId);
 				}
 
-				messageCache.set(id, session.messages);
+				setLruMap(messageCache, id, session.messages, MAX_SESSION_MESSAGE_CACHE_ENTRIES);
 				const isLiveStream = Boolean(chatStatus.stream && ["queued", "running"].includes(chatStatus.stream.status));
 				if (!isLiveStream) {
 					useChatStore.getState().loadHistory(session.messages, id);
@@ -326,7 +332,7 @@ export function createSessionsStore() {
 					// Otherwise drop any stale local cache so an already-aborted card
 					// never resurrects as a dead "ghost" card.
 					if (session.pendingQuestion) {
-						const cachedQuestion = pendingQuestionCache.get(id);
+						const cachedQuestion = touchLruMap(pendingQuestionCache, id);
 						if (cachedQuestion && cachedQuestion.questionId === session.pendingQuestion.questionId) {
 							useChatStore.getState().restorePendingQuestion({
 								...cachedQuestion,
@@ -399,7 +405,7 @@ export function createSessionsStore() {
 				messageCache.delete(prevSessionId);
 				const prevPending = useChatStore.getState().pendingQuestion;
 				if (prevPending) {
-					pendingQuestionCache.set(prevSessionId, prevPending);
+					setLruMap(pendingQuestionCache, prevSessionId, prevPending, MAX_PENDING_QUESTION_CACHE_ENTRIES);
 				} else {
 					pendingQuestionCache.delete(prevSessionId);
 				}
@@ -442,7 +448,7 @@ export function createSessionsStore() {
 				const chatState = useChatStore.getState();
 				if (chatState.isSending) messageCache.delete(prevSessionId);
 				if (chatState.pendingQuestion) {
-					pendingQuestionCache.set(prevSessionId, chatState.pendingQuestion);
+					setLruMap(pendingQuestionCache, prevSessionId, chatState.pendingQuestion, MAX_PENDING_QUESTION_CACHE_ENTRIES);
 				} else {
 					pendingQuestionCache.delete(prevSessionId);
 				}
@@ -581,6 +587,9 @@ export function createSessionsStore() {
 			messageCache.delete(id);
 			pendingQuestionCache.delete(id);
 			useChatStore.getState().acknowledgeSessionCompletion?.(id);
+			useChatStore.getState().forgetSession?.(id);
+			useBtwStore.getState().forgetSession?.(id);
+			notifySessionDeleted(id);
 			const wasCurrent = get().currentSessionId === id;
 			set((state) => ({
 				sessions: state.sessions.filter((session) => session.id !== id),

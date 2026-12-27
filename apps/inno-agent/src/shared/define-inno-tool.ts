@@ -12,6 +12,9 @@ import {
 	type Static,
 	type StaticObject,
 } from "@earendil-works/pi-schema";
+import { createLogger } from "../logger.js";
+
+const toolLogger = createLogger("tools");
 
 type InnoToolDefinition<
 	TParams extends Schema,
@@ -59,5 +62,26 @@ export function defineInnoTool<
 	TDetails = unknown,
 	TState = any,
 >(tool: InnoToolDefinition<TParams, TDetails, TState>): ToolDefinition {
-	return tool as unknown as ToolDefinition;
+	const originalExecute = tool.execute;
+	const wrapped: InnoToolDefinition<TParams, TDetails, TState> = {
+		...tool,
+		async execute(toolCallId, params, signal, onUpdate, ctx) {
+			const startedAt = performance.now();
+			try {
+				const result = await originalExecute.call(this, toolCallId, params, signal, onUpdate, ctx);
+				toolLogger.debug(
+					{ tool: tool.name, toolCallId, durationMs: Math.round(performance.now() - startedAt) },
+					"tool executed",
+				);
+				return result;
+			} catch (err) {
+				toolLogger.warn(
+					{ err, tool: tool.name, toolCallId, durationMs: Math.round(performance.now() - startedAt) },
+					"tool execution failed",
+				);
+				throw err;
+			}
+		},
+	};
+	return wrapped as unknown as ToolDefinition;
 }

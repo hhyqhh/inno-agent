@@ -113,4 +113,21 @@ describe("defineInnoTool and toolObj", () => {
 			}),
 		).toThrow();
 	});
+
+	it("rethrows tool execution errors unchanged after automatic logging", async () => {
+		const boom = new Error("tool failure");
+		const failingTool = defineInnoTool({
+			name: "failing_tool",
+			label: "Failing Tool",
+			description: "Throws to test error propagation",
+			parameters: toolObj({}),
+			async execute() {
+				throw boom;
+			},
+		});
+
+		await expect(
+			failingTool.execute("call_err", {} as never, undefined, undefined, {} as never),
+		).rejects.toBe(boom);
+	});
 });

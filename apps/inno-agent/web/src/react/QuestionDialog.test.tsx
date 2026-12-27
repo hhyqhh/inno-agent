@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, screen } from "@testing-library/react";
+import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { renderWithTooltipProvider as render } from "./test-utils.js";
 import { QuestionDialog } from "./QuestionDialog.js";
 import { AnsweredQuestionCard, CancelledQuestionCard } from "./chat/AnsweredQuestionCard.js";
@@ -29,7 +29,7 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
-it("uses a labelled multiline answer and keyboard-accessible question tabs", () => {
+it("uses a labelled multiline answer and keyboard-accessible question tabs", async () => {
 	render(<QuestionDialog pending={pending} />);
 	const prompt = document.querySelector(".inno-question-prompt");
 	expect(prompt?.classList.contains("inno-markdown")).toBe(true);
@@ -45,9 +45,9 @@ it("uses a labelled multiline answer and keyboard-accessible question tabs", () 
 	expect((screen.getByRole("button", { name: "question.submitNext" }) as HTMLButtonElement).disabled).toBe(true);
 	fireEvent.change(input, { target: { value: "保持两页，并增加一道计算题" } });
 	fireEvent.keyDown(screen.getByRole("tab", { name: "页数取舍" }), { key: "ArrowRight" });
-	expect(screen.getByRole("tab", { name: "配套材料" }).getAttribute("aria-selected")).toBe("true");
+	await waitFor(() => expect(screen.getByRole("tab", { name: "配套材料" }).getAttribute("aria-selected")).toBe("true"));
 	fireEvent.keyDown(screen.getByRole("tab", { name: "配套材料" }), { key: "ArrowLeft" });
-	expect((screen.getByRole("textbox") as HTMLTextAreaElement).value).toBe("保持两页，并增加一道计算题");
+	await waitFor(() => expect((screen.getByRole("textbox") as HTMLTextAreaElement).value).toBe("保持两页，并增加一道计算题"));
 	fireEvent.change(screen.getByRole("textbox"), { target: { value: " " } });
 	expect((screen.getByRole("button", { name: "question.submitNext" }) as HTMLButtonElement).disabled).toBe(true);
 });
@@ -145,7 +145,7 @@ it("keeps historical answers visible and read-only", () => {
 	expect(option.disabled).toBe(true);
 });
 
-it("keeps archived questions in switchable tabs with each question's saved selection", () => {
+it("keeps archived questions in switchable tabs with each question's saved selection", async () => {
 	render(<AnsweredQuestionCard questionnaire={{ questions: pending.params.questions, result: {
 		cancelled: false, answers: [
 			{ questionIndex: 0, question: "希望如何处理页数？", kind: "option", answer: "保留三页" },
@@ -158,7 +158,7 @@ it("keeps archived questions in switchable tabs with each question's saved selec
 	expect(screen.queryByRole("radio")).toBeNull();
 	expect(screen.getAllByRole("checkbox").every((option) => (option as HTMLInputElement).checked && (option as HTMLInputElement).disabled)).toBe(true);
 	fireEvent.keyDown(screen.getByRole("tab", { name: "配套材料" }), { key: "ArrowLeft" });
-	expect((screen.getByRole("radio", { name: "保留三页" }) as HTMLInputElement).checked).toBe(true);
+	await waitFor(() => expect((screen.getByRole("radio", { name: "保留三页" }) as HTMLInputElement).checked).toBe(true));
 	expect(screen.queryByRole("textbox")).toBeNull();
 	expect(screen.queryByRole("button", { name: "question.submit" })).toBeNull();
 });

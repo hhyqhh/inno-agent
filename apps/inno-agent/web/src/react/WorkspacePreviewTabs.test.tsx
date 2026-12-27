@@ -54,7 +54,7 @@ describe("Workspace preview tab activation", () => {
 		expect(useWorkspaceStore.getState().selectFile).not.toHaveBeenCalled();
 	});
 
-	it("adds the live conversation only in fullscreen and switches surfaces without losing file drafts", () => {
+	it("adds the live conversation only in fullscreen and switches surfaces without losing file drafts", async () => {
 		vi.stubGlobal("innerWidth", 1600);
 		useAppStore.setState({ workspaceMode: "full" });
 		useSessionsStore.setState({
@@ -74,7 +74,7 @@ describe("Workspace preview tab activation", () => {
 		expect(useWorkspaceStore.getState().activePreviewPath).toBe("a.ts");
 		expect(conversation.getAttribute("aria-selected")).toBe("true");
 		fireEvent.keyDown(conversation, { key: "ArrowRight" });
-		expect(useWorkspaceStore.getState().activeSurface).toBe("preview");
+		await waitFor(() => expect(useWorkspaceStore.getState().activeSurface).toBe("preview"));
 		expect(screen.getByRole("tab", { name: "a.ts" }).getAttribute("aria-selected")).toBe("true");
 		expect(useWorkspaceStore.getState().previewTabs[0].editBuffer).toBe("unsaved draft");
 		fireEvent.click(conversation);

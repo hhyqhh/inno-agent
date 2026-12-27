@@ -19,6 +19,7 @@ export * from "./Select.js";
 export * from "./Separator.js";
 export * from "./ResizeHandle.js";
 export * from "./RollingLabel.js";
+export * from "./SegmentedControl.js";
 export * from "./Skeleton.js";
 export * from "./Slider.js";
 export * from "./Spinner.js";

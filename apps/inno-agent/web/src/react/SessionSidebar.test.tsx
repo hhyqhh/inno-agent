@@ -366,7 +366,7 @@ describe("Desktop sidebar message/file navigation", () => {
 		expect(document.activeElement).toBe(files);
 		expect(files.getAttribute("aria-checked")).toBe("true");
 		fireEvent.keyDown(files, { key: "Home" });
-		expect(document.activeElement).toBe(messages);
+		await waitFor(() => expect(document.activeElement).toBe(messages));
 		expect(messages.getAttribute("aria-checked")).toBe("true");
 	});
 

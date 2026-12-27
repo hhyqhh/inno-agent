@@ -36,6 +36,7 @@ import {
 	type HostRpcDispatchFn,
 } from "./worker-host-rpc.js";
 import { SessionContextUsageCache } from "./worker-pool-context-usage.js";
+import { resolveEffectiveMaxWorkers, WorkerRestartGuard } from "./worker-restart-guard.js";
 import {
 	executePoolTurn,
 	sendDirectWorkerSessionOp,
@@ -95,6 +96,7 @@ export class WorkerPoolExecutor implements AgentExecutor {
 	private readonly onPromptEvent?: (event: AgentSessionEvent, sessionPath: string) => void;
 	private readonly onTurnFinished?: (sessionId: string, sessionPath: string) => void | Promise<void>;
 	private readonly contextUsageCache: SessionContextUsageCache;
+	private readonly restartGuard = new WorkerRestartGuard();
 	private readonly qBridge: QuestionBridge;
 	private readonly pBridge: PermissionBridge;
 	private readonly hostRpc: HostRpcDispatchFn;
@@ -137,10 +139,7 @@ export class WorkerPoolExecutor implements AgentExecutor {
 		this.onRefreshMasterProviders = options.onRefreshMasterProviders;
 		this.onPromptEvent = options.onPromptEvent;
 		this.onTurnFinished = options.onTurnFinished;
-		this.contextUsageCache = new SessionContextUsageCache(
-			options.onContextUsageUpdated,
-			options.onContextUsageInvalidated,
-		);
+		this.contextUsageCache = new SessionContextUsageCache(options.onContextUsageUpdated, options.onContextUsageInvalidated);
 		this.qBridge = options.questionBridge ?? defaultQuestionBridge;
 		this.pBridge = options.permissionBridge ?? defaultPermissionBridge;
 		this.hostRpc = options.hostRpcDispatcher ?? createMasterHostRpcDispatcher(options.hostRpcDeps);
@@ -209,6 +208,10 @@ export class WorkerPoolExecutor implements AgentExecutor {
 		}
 	}
 
+	private effectiveMaxWorkers(): number {
+		return resolveEffectiveMaxWorkers(this.maxWorkers);
+	}
+
 	private busyWorkerCount(): number {
 		let count = 0;
 		for (const w of this.workers.values()) {
@@ -241,14 +244,14 @@ export class WorkerPoolExecutor implements AgentExecutor {
 	inspectSessionContextUsage(
 		sessionId: string,
 		sessionPath: string,
-		opts?: { signal?: AbortSignal },
+		opts?: { signal?: AbortSignal; allowSpawn?: boolean },
 	): Promise<SessionContextUsage | null> {
 		return this.contextUsageCache.inspect(sessionId, sessionPath, {
 			isShuttingDown: () => this.shuttingDown,
 			isSessionQuiesced: (sid) => this.quiescedSessions.has(sid),
 			hasSessionInFlight: (sid) => this.inFlightBySession.has(sid),
 			hasActiveTurnForSession: (sid) => [...this.workers.values()].some((w) => w.activeTurn?.sessionId === sid),
-			pickImmediateWorkerForInspect: (sid) => this.pickImmediateWorkerForInspect(sid),
+			pickImmediateWorkerForInspect: (sid, allowSpawn) => this.pickImmediateWorkerForInspect(sid, allowSpawn),
 			markBusy: (worker, sid) => this.markBusy(worker, sid),
 			releaseWorker: (worker) => this.releaseWorker(worker),
 			resolveTargetModelForSession: (sid) => this.resolveTargetModelForSession(sid),
@@ -256,15 +259,16 @@ export class WorkerPoolExecutor implements AgentExecutor {
 		}, opts);
 	}
 
-	private pickImmediateWorkerForInspect(sessionId: string): WorkerRecord | null {
-		if (this.busyWorkerCount() >= this.maxWorkers) return null;
+	private pickImmediateWorkerForInspect(sessionId: string, allowSpawn = true): WorkerRecord | null {
+		const cap = this.effectiveMaxWorkers();
+		if (this.busyWorkerCount() >= cap) return null;
 		for (const w of this.workers.values()) {
 			if (!w.busy && !w.exited && !w.stale && w.lastSessionId === sessionId) return w;
 		}
 		for (const w of this.workers.values()) {
 			if (!w.busy && !w.exited && !w.stale) return w;
 		}
-		return this.workers.size < this.maxWorkers ? this.spawnWorker() : null;
+		return allowSpawn && this.workers.size < cap ? this.spawnWorker() : null;
 	}
 
 	/**
@@ -336,6 +340,7 @@ export class WorkerPoolExecutor implements AgentExecutor {
 				onPromptEvent: this.onPromptEvent,
 				onTurnFinished: this.onTurnFinished,
 				onActiveTurnCompleted: (turnId) => { this.activeTurnToWorker.delete(turnId); },
+				onHealthyTurnCompleted: () => { this.restartGuard.reset(); },
 				cacheSessionContextUsage: (sessionId, usage, modelKey) => {
 					this.contextUsageCache.cache(sessionId, usage, modelKey, true);
 				},
@@ -348,9 +353,14 @@ export class WorkerPoolExecutor implements AgentExecutor {
 				removeWorker: (workerId) => { this.workers.delete(workerId); },
 				removeActiveTurn: (turnId) => { this.activeTurnToWorker.delete(turnId); },
 				recordUnexpectedExit: () => { this.unexpectedExits += 1; },
-				onAfterUnexpectedExit: () => {
+				onAfterUnexpectedExit: (ready, uptimeMs, isUnexpected) => {
 					this.dispatchWaiters();
-					this.ensureWarmPool();
+					if (!ready || (isUnexpected && this.restartGuard.isRapidFailure(ready, uptimeMs))) {
+						this.restartGuard.scheduleFailureRetry(() => this.ensureWarmPool());
+					} else {
+						this.restartGuard.reset();
+						this.ensureWarmPool();
+					}
 				},
 			},
 		});
@@ -361,7 +371,8 @@ export class WorkerPoolExecutor implements AgentExecutor {
 
 		let chosen: WorkerRecord | null = null;
 		// Respect dynamic maxWorkers shrink: never assign another worker if busy already meets cap.
-		if (this.busyWorkerCount() < this.maxWorkers) {
+		const cap = this.effectiveMaxWorkers();
+		if (this.busyWorkerCount() < cap) {
 			// 1. Prefer an idle non-stale worker that last served this session (affinity).
 			for (const w of this.workers.values()) {
 				if (!w.busy && !w.exited && !w.stale && w.lastSessionId === sessionId) {
@@ -379,7 +390,7 @@ export class WorkerPoolExecutor implements AgentExecutor {
 				}
 			}
 			// 3. Otherwise spawn a fresh worker if below capacity.
-			if (!chosen && this.workers.size < this.maxWorkers) {
+			if (!chosen && this.workers.size < cap) {
 				chosen = this.spawnWorker();
 			}
 		}
@@ -422,7 +433,7 @@ export class WorkerPoolExecutor implements AgentExecutor {
 		}
 
 		// Reclaim excess workers after a dynamic maxWorkers shrink.
-		if (this.workers.size > this.maxWorkers) {
+		if (this.workers.size > this.effectiveMaxWorkers()) {
 			this.terminateWorker(worker, "max_workers_reduced");
 			this.dispatchWaiters();
 			return;
@@ -434,8 +445,9 @@ export class WorkerPoolExecutor implements AgentExecutor {
 
 	private dispatchWaiters(): boolean {
 		let dispatched = false;
+		const cap = this.effectiveMaxWorkers();
 		while (this.waiters.length > 0 && !this.shuttingDown) {
-			if (this.busyWorkerCount() >= this.maxWorkers) break;
+			if (this.busyWorkerCount() >= cap) break;
 			// 1. Prefer pairing an idle non-stale worker with a waiter sharing its lastSessionId.
 			let matchedWorker: WorkerRecord | null = null;
 			let matchedWaiterIndex = -1;
@@ -458,7 +470,7 @@ export class WorkerPoolExecutor implements AgentExecutor {
 					}
 				}
 			}
-			if (!matchedWorker && this.workers.size < this.maxWorkers) {
+			if (!matchedWorker && this.workers.size < cap) {
 				matchedWorker = this.spawnWorker();
 				matchedWaiterIndex = 0;
 			}
@@ -488,12 +500,13 @@ export class WorkerPoolExecutor implements AgentExecutor {
 	}
 
 	private ensureWarmPool(): void {
-		if (this.shuttingDown) return;
+		if (this.shuttingDown || this.restartGuard.isBlocked()) return;
+		const cap = this.effectiveMaxWorkers();
 		let idleCount = 0;
 		for (const w of this.workers.values()) {
 			if (!w.busy && !w.exited) idleCount += 1;
 		}
-		while (idleCount < this.warmWorkers && this.workers.size < this.maxWorkers) {
+		while (idleCount < this.warmWorkers && this.workers.size < cap) {
 			const w = this.spawnWorker();
 			this.scheduleIdleEviction(w);
 			idleCount += 1;
@@ -556,17 +569,7 @@ export class WorkerPoolExecutor implements AgentExecutor {
 		attachmentContext?: string,
 		cwdOverride?: string,
 	): Promise<string> {
-		return this.runTurn(
-			"prompt",
-			sessionPath,
-			prompt,
-			() => {},
-			images,
-			undefined,
-			cwdOverride,
-			imageFallbackPrompt,
-			attachmentContext,
-		);
+		return this.runTurn("prompt", sessionPath, prompt, () => {}, images, undefined, cwdOverride, imageFallbackPrompt, attachmentContext);
 	}
 
 	runPromptStreamingInSession(
@@ -579,17 +582,7 @@ export class WorkerPoolExecutor implements AgentExecutor {
 		imageFallbackPrompt?: string,
 		attachmentContext?: string,
 	): Promise<string> {
-		return this.runTurn(
-			"prompt",
-			sessionPath,
-			prompt,
-			onEvent,
-			images,
-			lifecycle,
-			cwdOverride,
-			imageFallbackPrompt,
-			attachmentContext,
-		);
+		return this.runTurn("prompt", sessionPath, prompt, onEvent, images, lifecycle, cwdOverride, imageFallbackPrompt, attachmentContext);
 	}
 
 	runManualCompactionInSession(
@@ -733,38 +726,30 @@ export class WorkerPoolExecutor implements AgentExecutor {
 	}
 
 	syncConfig(config: InnoConfig): void {
+		this.restartGuard.reset();
 		for (const worker of this.workers.values()) {
 			if (worker.exited) continue;
-			if (worker.busy) {
-				worker.stale = true;
-			} else {
-				this.send(worker, { type: "config:sync", config, refreshProviders: false });
-			}
+			if (worker.busy) worker.stale = true;
+			else this.send(worker, { type: "config:sync", config, refreshProviders: false });
 		}
 	}
 
 	async refreshConfiguredProviders(config: InnoConfig): Promise<void> {
-		if (this.onRefreshMasterProviders) {
-			await this.onRefreshMasterProviders(config);
-		}
+		this.restartGuard.reset();
+		if (this.onRefreshMasterProviders) await this.onRefreshMasterProviders(config);
 		for (const worker of this.workers.values()) {
 			if (worker.exited) continue;
-			if (worker.busy) {
-				worker.stale = true;
-			} else {
-				this.send(worker, { type: "config:sync", config, refreshProviders: true });
-			}
+			if (worker.busy) worker.stale = true;
+			else this.send(worker, { type: "config:sync", config, refreshProviders: true });
 		}
 	}
 
 	async reloadResources(): Promise<void> {
+		this.restartGuard.reset();
 		for (const worker of this.workers.values()) {
 			if (worker.exited) continue;
-			if (worker.busy) {
-				worker.stale = true;
-			} else {
-				this.send(worker, { type: "session:op", reqId: randomUUID(), op: "reload" });
-			}
+			if (worker.busy) worker.stale = true;
+			else this.send(worker, { type: "session:op", reqId: randomUUID(), op: "reload" });
 		}
 	}
 
@@ -787,6 +772,7 @@ export class WorkerPoolExecutor implements AgentExecutor {
 	async shutdown(): Promise<void> {
 		if (this.shuttingDown) return;
 		this.shuttingDown = true;
+		this.restartGuard.dispose();
 
 		while (this.waiters.length > 0) {
 			this.waiters.shift()!.reject(new Error("WorkerPoolExecutor shut down"));

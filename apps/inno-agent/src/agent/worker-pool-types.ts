@@ -96,6 +96,7 @@ export interface WorkerRecord {
 	stale: boolean;
 	lastSessionId: string | null;
 	lastUsedAt: number;
+	spawnedAt?: number;
 	idleTimer: ReturnType<typeof setTimeout> | null;
 	activeTurn: ActiveTurnHandle | null;
 	pendingOps: Map<string, PendingOpHandle>;

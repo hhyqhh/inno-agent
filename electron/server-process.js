@@ -74,6 +74,7 @@ export function createServerProcessManager({
   execPath = process.execPath,
   resourcesPath = process.resourcesPath,
   workspaceDir = join(homedir(), "Documents"),
+  platform = process.platform,
 }) {
   let serverProcess = null;
   let serverPort = defaultPort;
@@ -119,7 +120,7 @@ export function createServerProcessManager({
   function forceKillProcessTree(proc) {
     if (!proc || proc.exitCode !== null) return;
     if (typeof proc.pid === "number" && proc.pid > 0) {
-      if (process.platform === "win32") {
+      if (platform === "win32") {
         try {
           const killer = spawnImpl("taskkill", ["/T", "/F", "/PID", String(proc.pid)], {
             stdio: "ignore",
@@ -144,6 +145,28 @@ export function createServerProcessManager({
     try {
       proc.kill("SIGKILL");
     } catch { /* process already exited */ }
+  }
+
+  function requestGracefulStop(proc) {
+    let sentViaStdin = false;
+    if (proc.stdin && !proc.stdin.destroyed && proc.stdin.writable) {
+      try {
+        proc.stdin.end("shutdown\n");
+        sentViaStdin = true;
+      } catch {
+        // Fall back to proc.kill() below.
+      }
+    }
+    // On Windows proc.kill() terminates abruptly without running SIGTERM
+    // handlers; rely on INNO_STDIN_SHUTDOWN when writable, with forceKillTimer
+    // escalating to `taskkill /T /F` if the backend hangs.
+    if (platform === "win32" && sentViaStdin) return true;
+    try {
+      if (!proc.killed) proc.kill();
+      return true;
+    } catch {
+      return sentViaStdin;
+    }
   }
 
   async function start(onReady) {
@@ -190,6 +213,9 @@ export function createServerProcessManager({
       INNO_DESKTOP: "1",
       // Let the detached backend self-terminate if Electron crashes or is SIGKILLed.
       INNO_PARENT_PID: String(process.pid),
+      // Gate stdin-based graceful shutdown explicitly (primarily for Windows where
+      // proc.kill() skips Node signal handlers) so ignore-stdin callers stay unaffected.
+      INNO_STDIN_SHUTDOWN: "1",
       INNO_EAGER_BOOT: "1",
       // Enable multi-process worker-pool concurrency by default on desktop
       // while keeping conservative memory bounds (overridable via env).
@@ -207,10 +233,11 @@ export function createServerProcessManager({
       env: childEnv,
       // On POSIX, spawn in its own process group so force-kill can reap the
       // entire worker-pool / PTY subtree via process.kill(-pid, "SIGKILL").
-      ...(process.platform !== "win32" ? { detached: true } : {}),
-      stdio: ["ignore", "pipe", "pipe"],
+      ...(platform !== "win32" ? { detached: true } : {}),
+      stdio: ["pipe", "pipe", "pipe"],
     });
     serverProcess = proc;
+    proc.stdin?.on?.("error", () => {});
 
     proc.stdout?.on("data", (d) => {
       appendServerOutput(d);
@@ -254,9 +281,7 @@ export function createServerProcessManager({
       elapsed += pollIntervalMs;
       if (elapsed >= readyTimeoutMs) {
         const proc = serverProcess;
-        try {
-          proc?.kill();
-        } catch { /* ignore kill errors */ }
+        if (proc) requestGracefulStop(proc);
         if (proc && proc.exitCode === null) {
           clearStartupKillTimer();
           startupKillTimer = setTimeout(() => {
@@ -327,9 +352,7 @@ export function createServerProcessManager({
     forceKillTimer.unref?.();
 
     proc.once("exit", finishQuit);
-    try {
-      if (!proc.killed) proc.kill();
-    } catch {
+    if (!requestGracefulStop(proc)) {
       finishQuit();
     }
     return true;

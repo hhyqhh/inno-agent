@@ -49,7 +49,7 @@ export interface AgentExecutor {
 	inspectSessionContextUsage?(
 		sessionId: string,
 		sessionPath: string,
-		opts?: { signal?: AbortSignal },
+		opts?: { signal?: AbortSignal; allowSpawn?: boolean },
 	): Promise<SessionContextUsage | null>;
 	clearSessionContextUsage?(sessionId: string): void;
 	runPromptInSession(

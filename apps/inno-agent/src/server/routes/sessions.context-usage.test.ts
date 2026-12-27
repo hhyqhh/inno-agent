@@ -91,7 +91,11 @@ describe("GET session context usage", () => {
 		inspect.mockResolvedValueOnce(inspectedPayload);
 		const fromWorker = await request("s1.jsonl");
 		expect(fromWorker.body).toEqual(inspectedPayload);
-		expect(inspect).toHaveBeenCalledWith("s1.jsonl", join(dir, "sessions", "s1.jsonl"), expect.any(Object));
+		expect(inspect).toHaveBeenCalledWith(
+			"s1.jsonl",
+			join(dir, "sessions", "s1.jsonl"),
+			expect.objectContaining({ allowSpawn: false }),
+		);
 
 		// 3. When all three miss (e.g. worker pool busy), falls back to inactive.
 		inspect.mockResolvedValueOnce(null);

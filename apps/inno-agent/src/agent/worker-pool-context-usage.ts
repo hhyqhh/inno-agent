@@ -9,7 +9,7 @@ export interface ContextUsageInspectHost {
 	isSessionQuiesced: (sessionId: string) => boolean;
 	hasSessionInFlight: (sessionId: string) => boolean;
 	hasActiveTurnForSession: (sessionId: string) => boolean;
-	pickImmediateWorkerForInspect: (sessionId: string) => WorkerRecord | null;
+	pickImmediateWorkerForInspect: (sessionId: string, allowSpawn: boolean) => WorkerRecord | null;
 	markBusy: (worker: WorkerRecord, sessionId: string) => void;
 	releaseWorker: (worker: WorkerRecord) => void;
 	resolveTargetModelForSession: (sessionId: string) => TurnTargetModel | undefined;
@@ -81,7 +81,7 @@ export class SessionContextUsageCache {
 		sessionId: string,
 		sessionPath: string,
 		host: ContextUsageInspectHost,
-		opts?: { signal?: AbortSignal },
+		opts?: { signal?: AbortSignal; allowSpawn?: boolean },
 	): Promise<SessionContextUsage | null> {
 		if (host.isShuttingDown() || host.isSessionQuiesced(sessionId) || opts?.signal?.aborted) {
 			return Promise.resolve(null);
@@ -99,7 +99,7 @@ export class SessionContextUsageCache {
 			return Promise.resolve(null);
 		}
 
-		const worker = host.pickImmediateWorkerForInspect(sessionId);
+		const worker = host.pickImmediateWorkerForInspect(sessionId, opts?.allowSpawn !== false);
 		if (!worker) return Promise.resolve(null);
 
 		host.markBusy(worker, sessionId);

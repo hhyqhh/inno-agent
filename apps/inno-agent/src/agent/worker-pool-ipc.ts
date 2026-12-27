@@ -36,6 +36,7 @@ export interface WorkerMessageHost {
 	onPromptEvent?: (event: AgentSessionEvent, sessionPath: string) => void;
 	onTurnFinished?: (sessionId: string, sessionPath: string) => void | Promise<void>;
 	onActiveTurnCompleted: (turnId: string) => void;
+	onHealthyTurnCompleted?: () => void;
 	cacheSessionContextUsage: (sessionId: string, usage: SessionContextUsage, modelKey?: string) => void;
 	qBridge: QuestionBridge;
 	pBridge: PermissionBridge;
@@ -47,7 +48,7 @@ export interface WorkerExitHost {
 	removeWorker: (workerId: string) => void;
 	removeActiveTurn: (turnId: string) => void;
 	recordUnexpectedExit: () => void;
-	onAfterUnexpectedExit: () => void;
+	onAfterUnexpectedExit: (ready: boolean, uptimeMs: number, isUnexpected: boolean) => void;
 }
 
 export interface SpawnWorkerParams {
@@ -156,6 +157,9 @@ export function dispatchWorkerMessage(
 				errorMessage: msg.errorMessage,
 				reason: msg.reason,
 			});
+			if (msg.status === "completed") {
+				host.onHealthyTurnCompleted?.();
+			}
 			if (host.onTurnFinished && msg.status === "completed") {
 				void Promise.resolve(host.onTurnFinished(msg.sessionId, msg.sessionPath)).catch((err) => {
 					logger.warn({ err, sessionId: msg.sessionId }, "onTurnFinished callback failed");
@@ -270,11 +274,13 @@ export function cleanupExitedWorker(
 	}
 
 	if (!host.isShuttingDown()) {
-		if (!worker.stale && (code !== 0 || signal !== null)) {
+		const isUnexpected = !worker.stale && (code !== 0 || signal !== null);
+		if (isUnexpected) {
 			host.recordUnexpectedExit();
 		}
-		logger.warn({ workerId: worker.id, code, signal }, "agent worker exited; draining waiters");
-		host.onAfterUnexpectedExit();
+		const uptimeMs = worker.spawnedAt ? Math.max(0, Date.now() - worker.spawnedAt) : Number.POSITIVE_INFINITY;
+		logger.warn({ workerId: worker.id, code, signal, ready: worker.ready, uptimeMs }, "agent worker exited; draining waiters");
+		host.onAfterUnexpectedExit(worker.ready, uptimeMs, isUnexpected);
 	}
 }
 
@@ -315,6 +321,7 @@ export function spawnWorkerProcess(params: SpawnWorkerParams): WorkerRecord {
 		stale: false,
 		lastSessionId: null,
 		lastUsedAt: Date.now(),
+		spawnedAt: Date.now(),
 		idleTimer: null,
 		activeTurn: null,
 		pendingOps: new Map(),

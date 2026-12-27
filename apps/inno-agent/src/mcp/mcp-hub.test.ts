@@ -187,4 +187,30 @@ describe("PiMcpAdapterHub (Master shared MCP hub)", () => {
 		}
 		expect(hub.getDiagnostics().started).toBe(false);
 	});
+
+	it("bounds hung session_shutdown handlers below the desktop exit deadline", async () => {
+		const paths = await createTestPaths();
+		const config: InnoConfig = {
+			defaultProvider: "test",
+			defaultModel: "test-model",
+			providers: {},
+			mcp: { enabled: true },
+		};
+		const hub = new PiMcpAdapterHub({
+			getConfig: () => config,
+			paths,
+			publishGlobalStatus: false,
+			adapterFactoryLoader: async () => (pi: ExtensionAPI) => {
+				pi.on("session_shutdown", () => new Promise<void>(() => {}));
+			},
+		});
+
+		await hub.start();
+		const startedAt = Date.now();
+		await hub.shutdown();
+		const elapsedMs = Date.now() - startedAt;
+		expect(elapsedMs).toBeGreaterThanOrEqual(1_300);
+		expect(elapsedMs).toBeLessThan(2_200);
+		expect(hub.getDiagnostics().started).toBe(false);
+	});
 });

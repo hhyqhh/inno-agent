@@ -433,9 +433,7 @@ export function registerSessionsRoutes(app: HttpApp, ctx: SessionsRouteContext) 
 				c.req.raw.signal.addEventListener("abort", onAbort, { once: true });
 				outgoing?.once("close", onAbort);
 				try {
-					const inspected = await executor.inspectSessionContextUsage(id, sessionPath, {
-						signal: controller.signal,
-					});
+					const inspected = await executor.inspectSessionContextUsage(id, sessionPath, { signal: controller.signal, allowSpawn: false });
 					if (outgoing?.writableEnded || outgoing?.destroyed || controller.signal.aborted) {
 						return RESPONSE_ALREADY_SENT;
 					}

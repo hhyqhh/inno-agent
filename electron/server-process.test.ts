@@ -2,8 +2,19 @@ import { EventEmitter } from "node:events";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createServerProcessManager, SERVER_READY_POLL_MS, selectServerPort } from "./server-process.js";
 
-function createFakeChildProcess() {
+function createFakeChildProcess(opts?: { withStdin?: boolean }) {
+	const stdin = opts?.withStdin
+		? Object.assign(new EventEmitter(), {
+				destroyed: false,
+				writable: true,
+				end: vi.fn(function (this: any) {
+					this.writable = false;
+				}),
+			})
+		: undefined;
 	const proc = Object.assign(new EventEmitter(), {
+		pid: 4242,
+		stdin,
 		stdout: new EventEmitter(),
 		stderr: new EventEmitter(),
 		exitCode: null as number | null,
@@ -68,7 +79,9 @@ describe("electron/server-process", () => {
 				env: expect.objectContaining({
 					INNO_DESKTOP: "1",
 					INNO_PARENT_PID: String(process.pid),
+					INNO_STDIN_SHUTDOWN: "1",
 				}),
+				stdio: ["pipe", "pipe", "pipe"],
 			}),
 		);
 		expect(manager.getPort()).toBe(3123);
@@ -277,5 +290,39 @@ describe("electron/server-process", () => {
 		child.emit("exit", 1, null);
 		expect(manager.isReady()).toBe(false);
 		expect(manager.getProcess()).toBeNull();
+	});
+
+	it("sends stdin shutdown on Windows before-quit without abrupt proc.kill(), escalating to taskkill if hung", async () => {
+		vi.useFakeTimers();
+		const child = createFakeChildProcess({ withStdin: true });
+		const killer = Object.assign(new EventEmitter(), { unref: vi.fn() });
+		const spawnImpl = vi.fn((cmd: string) => (cmd === "taskkill" ? killer : child)) as any;
+		const appQuit = vi.fn();
+		let quitting = false;
+
+		const manager = createServerProcessManager({
+			app: { isPackaged: false, quit: appQuit, exit: vi.fn() },
+			dialog: { showErrorBox: vi.fn() },
+			serverScript: "/app/dist/server.js",
+			innoHome: "/tmp/.inno-agent",
+			configDir: "/tmp/.inno-agent/config",
+			configPath: "/tmp/.inno-agent/config/config.json",
+			isQuitting: () => quitting,
+			spawnImpl,
+			fetchImpl: vi.fn().mockResolvedValue({ ok: true }) as any,
+			selectPortImpl: async () => 3000,
+			envTarget: {},
+			platform: "win32",
+		});
+
+		await manager.start(vi.fn());
+		quitting = true;
+		expect(manager.handleBeforeQuit({ preventDefault: vi.fn() })).toBe(true);
+		expect(child.stdin?.end).toHaveBeenCalledExactlyOnceWith("shutdown\n");
+		expect(child.kill).not.toHaveBeenCalled();
+
+		await vi.advanceTimersByTimeAsync(4500);
+		expect(spawnImpl).toHaveBeenCalledWith("taskkill", ["/T", "/F", "/PID", "4242"], expect.any(Object));
+		expect(appQuit).toHaveBeenCalledOnce();
 	});
 });

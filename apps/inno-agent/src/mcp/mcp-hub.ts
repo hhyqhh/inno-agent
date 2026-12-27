@@ -31,7 +31,9 @@ import { incCounter, timedAsync } from "../telemetry/local-telemetry.js";
 
 const hubLogger = logger.child({ module: "mcp-hub" });
 
-const HUB_SHUTDOWN_TIMEOUT_MS = 5_000;
+// Keep strictly below server.ts desktop exitDeadlineMs (2.2s) so cleanupAsync()
+// settles before the forced process.exit() deadline.
+const HUB_SHUTDOWN_TIMEOUT_MS = 1_400;
 
 export interface McpHubToolDescriptor {
 	name: string;

@@ -35,13 +35,13 @@ describe("graceful shutdown handler", () => {
 		expect(vi.getTimerCount()).toBe(2);
 	});
 
-	it("exits immediately on a second call without repeating cleanup", () => {
+	it("ignores a second call while shutdown is already in progress", () => {
 		const { clients, server, wss, exit, shutdown } = setup();
 
 		shutdown();
 		shutdown();
 
-		expect(exit).toHaveBeenCalledExactlyOnceWith(0);
+		expect(exit).not.toHaveBeenCalled();
 		for (const ws of clients) expect(ws.close).toHaveBeenCalledTimes(1);
 		expect(server.close).toHaveBeenCalledTimes(1);
 		expect(wss.close).toHaveBeenCalledTimes(1);
@@ -100,12 +100,12 @@ describe("graceful shutdown handler", () => {
 		expect(exit).toHaveBeenCalledExactlyOnceWith(0);
 	});
 
-	it("exits without cleanup when the shared shutdown state is already claimed", () => {
+	it("does not repeat cleanup or invoke exit when the shared shutdown state is already claimed", () => {
 		const { clients, server, wss, exit, shutdown } = setup(true);
 
 		shutdown();
 
-		expect(exit).toHaveBeenCalledExactlyOnceWith(0);
+		expect(exit).not.toHaveBeenCalled();
 		for (const ws of clients) expect(ws.close).not.toHaveBeenCalled();
 		expect(server.close).not.toHaveBeenCalled();
 		expect(wss.close).not.toHaveBeenCalled();

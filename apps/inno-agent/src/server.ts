@@ -46,6 +46,8 @@ const app = createServerApp({
 
 installProcessFallbacks({
 	onFatal: () => {
+		clearParentWatchdog();
+		try { app.cleanupSync(); } catch { /* best effort */ }
 		try { app.server.close(); } catch { /* best effort */ }
 		try { app.wss.close(); } catch { /* best effort */ }
 	},
@@ -103,6 +105,26 @@ if (parentPid !== null) {
 		gracefulShutdown();
 	}, 2_000);
 	parentWatchTimer.unref();
+}
+
+if (isDesktopShutdown && process.env.INNO_STDIN_SHUTDOWN === "1") {
+	let stdinBuf = "";
+	const onStdinData = (chunk: Buffer | string) => {
+		stdinBuf = `${stdinBuf}${chunk.toString()}`.slice(-64);
+		if (/(?:^|\r?\n)shutdown(?:\r?\n|$)/.test(stdinBuf)) {
+			clearParentWatchdog();
+			gracefulShutdown();
+		}
+	};
+	const onStdinEnd = () => {
+		clearParentWatchdog();
+		gracefulShutdown();
+	};
+	process.stdin.on("data", onStdinData);
+	process.stdin.once("end", onStdinEnd);
+	process.stdin.on("error", () => {});
+	process.stdin.resume();
+	(process.stdin as NodeJS.ReadStream & { unref?: () => void }).unref?.();
 }
 
 process.once("exit", () => {

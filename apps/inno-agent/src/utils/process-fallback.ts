@@ -45,7 +45,8 @@ export function createGracefulShutdownHandler(
 ): () => void {
 	return () => {
 		if (state.shuttingDown) {
-			options.exit(0);
+			// A duplicate signal while HTTP/WS drain or cleanupAsync() is still
+			// running must not invoke exit() a second time and cut off worker/MCP reaping.
 			return;
 		}
 		state.shuttingDown = true;

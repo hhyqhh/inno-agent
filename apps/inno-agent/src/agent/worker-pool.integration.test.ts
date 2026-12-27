@@ -771,4 +771,57 @@ describe("WorkerPoolExecutor (multi-process concurrency)", () => {
 		expect(pool.stats().queuedWaiters).toBe(0);
 		await busyTurn;
 	});
+
+	it("returns null without spawning when inspectSessionContextUsage has allowSpawn=false and no idle worker", async () => {
+		const workerEntryPath = createFakeWorkerPath();
+		const pool = new WorkerPoolExecutor({
+			getConfig: () => minimalConfig,
+			paths: minimalPaths,
+			maxWorkers: 2,
+			warmWorkers: 0,
+			workerEntryPath,
+		});
+		cleanups.push(() => pool.shutdown());
+
+		const result = await pool.inspectSessionContextUsage("cold.jsonl", "/tmp/cold.jsonl", { allowSpawn: false });
+		expect(result).toBeNull();
+		expect(pool.stats().total).toBe(0);
+	});
+
+	it("backs off warm-worker respawn instead of tight-looping when worker:fatal repeats", async () => {
+		const dir = mkdtempSync(join(tmpdir(), "inno-fatal-worker-"));
+		const spawnCountFile = join(dir, "spawns.txt");
+		const fatalWorkerPath = join(dir, "fatal-worker.mjs");
+		writeFileSync(
+			fatalWorkerPath,
+			`import { appendFileSync } from "node:fs";
+process.on("message", (msg) => {
+  if (msg && msg.type === "worker:init") {
+    appendFileSync(${JSON.stringify(spawnCountFile)}, "1\\n");
+    process.send({ type: "worker:fatal", workerId: msg.workerId, message: "boom" });
+    process.exit(1);
+  }
+});
+`,
+			"utf-8",
+		);
+		const pool = new WorkerPoolExecutor({
+			getConfig: () => minimalConfig,
+			paths: minimalPaths,
+			maxWorkers: 1,
+			warmWorkers: 1,
+			workerEntryPath: fatalWorkerPath,
+		});
+		cleanups.push(async () => {
+			await pool.shutdown();
+			rmSync(dir, { recursive: true, force: true });
+		});
+
+		pool.warmUp();
+		await new Promise((resolve) => setTimeout(resolve, 350));
+		const { readFileSync } = await import("node:fs");
+		const lines = readFileSync(spawnCountFile, "utf-8").trim().split("\n").filter(Boolean);
+		// With 500ms initial exponential backoff, only the initial attempt fires inside 350ms.
+		expect(lines).toHaveLength(1);
+	});
 });

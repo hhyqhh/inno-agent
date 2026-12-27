@@ -204,7 +204,7 @@ export function ChatUploadChips({ uploads, onRemove, onRetry, onInsertAsBubble, 
 									<Tooltip label={t("chat.smartInput.retryUpload", "重试上传（随下次发送）")}>
 										<button
 											type="button"
-											className="inno-smart-retry-btn"
+											className="inno-smart-retry-btn inline-flex h-5 w-5 items-center justify-center rounded text-inno-danger transition-[background,transform] duration-[var(--inno-dur-fast)] ease-inno-out hover:bg-inno-danger-bg active:scale-[0.94]"
 											onClick={() => onRetry(index)}
 										>
 											<RotateCcw size={12} />

@@ -32,7 +32,7 @@ export function ContextMenu({ x, y, items, triggerRef, onClose }: ContextMenuPro
 					type="button"
 					aria-hidden="true"
 					tabIndex={-1}
-					className="inno-context-menu-anchor"
+					className="inno-context-menu-anchor pointer-events-none fixed h-px w-px border-0 p-0 opacity-0"
 					style={{ left: x, top: y }}
 				/>
 			</DropdownMenuTrigger>
@@ -41,7 +41,7 @@ export function ContextMenu({ x, y, items, triggerRef, onClose }: ContextMenuPro
 				side="bottom"
 				sideOffset={0}
 				collisionPadding={8}
-				className="inno-smart-menu"
+				className="inno-smart-menu min-w-[180px]"
 				onCloseAutoFocus={(event) => event.preventDefault()}
 				onInteractOutside={(event) => {
 					if (triggerRef?.current && event.target instanceof Node && triggerRef.current.contains(event.target)) {
@@ -56,7 +56,7 @@ export function ContextMenu({ x, y, items, triggerRef, onClose }: ContextMenuPro
 							icon={item.icon}
 							label={item.label}
 							variant={item.danger ? "danger" : "default"}
-							className="inno-smart-menu-item"
+							className="inno-smart-menu-item min-h-8 px-2.5 py-1.5 text-xs"
 							onSelect={item.onSelect}
 						/>
 					</Fragment>

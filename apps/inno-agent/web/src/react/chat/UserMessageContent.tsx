@@ -130,12 +130,13 @@ function AttachmentFileChip({ file, resolveUrl, onOpenFile }: {
 			<FileName name={file.path} className="min-w-0 flex-1" />
 		</>
 	);
-	const className = "inno-smart-ref-chip";
+	const className = "inno-smart-ref-chip inline-flex items-center gap-[5px] align-baseline max-w-[180px] px-2 py-px mx-px rounded-full border border-inno-border bg-inno-surface-muted text-inno-micro leading-[18px] text-inno-text no-underline transition-[border-color,background] duration-[var(--inno-dur-fast)] ease-inno-out";
+	const interactiveClassName = `${className} cursor-pointer hover:border-[color-mix(in_srgb,var(--inno-accent)_45%,transparent)] hover:bg-inno-surface`;
 	if (onOpenFile) {
-		return <Tooltip label={file.path} tier="passive"><button type="button" className={className} onClick={() => onOpenFile(file)}>{inner}</button></Tooltip>;
+		return <Tooltip label={file.path} tier="passive"><button type="button" className={`${interactiveClassName} font-[inherit] text-left`} onClick={() => onOpenFile(file)}>{inner}</button></Tooltip>;
 	}
 	return url
-		? <Tooltip label={file.path} tier="passive"><a className={className} href={url} target="_blank" rel="noreferrer">{inner}</a></Tooltip>
+		? <Tooltip label={file.path} tier="passive"><a className={interactiveClassName} href={url} target="_blank" rel="noreferrer">{inner}</a></Tooltip>
 		: <Tooltip label={file.path} tier="passive"><span className={className}>{inner}</span></Tooltip>;
 }
 
@@ -198,7 +199,7 @@ function SentBindingPanel({ binding, anchor, onOpenFile }: { binding: Attachment
 	return createPortal(
 		<PopoverSurface
 			ref={panelRef}
-			className="inno-smart-panel inno-smart-panel--readonly"
+			className="inno-smart-panel inno-smart-panel--readonly fixed z-[60] p-2 transition-[opacity,translate] duration-[var(--inno-dur-fast)] ease-inno-out motion-reduce:transition-none"
 			style={{
 				left: initialPos.left,
 				top: initialPos.top,
@@ -206,26 +207,27 @@ function SentBindingPanel({ binding, anchor, onOpenFile }: { binding: Attachment
 			}}
 			role="tooltip"
 		>
-			<div className="inno-smart-panel-title">
+			<div className="inno-smart-panel-title px-1 pt-0.5 pb-1.5 text-xs font-semibold text-inno-text">
 				{t("chat.smartInput.boundFilesTitle", "「{{word}}」绑定的文件（{{count}}）", { word: binding.word, count: binding.files.length })}
 			</div>
-			<div className="inno-smart-panel-list">
+			<div className="inno-smart-panel-list grid max-h-[212px] gap-0.5 overflow-y-auto overscroll-contain">
 				{binding.files.map((file) => {
 					const row = (
 						<>
 							<FileTypeIcon kind={file.kind} size={14} />
-							<FileName name={file.path} className="inno-smart-panel-name" title={file.path} />
-							<span className="inno-smart-src-tag">
+							<FileName name={file.path} className="inno-smart-panel-name min-w-0 flex-1 overflow-hidden whitespace-nowrap text-ellipsis" title={file.path} />
+							<span className="inno-smart-src-tag shrink-0 rounded bg-[color-mix(in_srgb,var(--inno-text-subtle)_12%,transparent)] px-1 text-inno-micro text-inno-text-muted">
 								{file.source === "workspace" ? t("chat.smartInput.sourceWorkspace", "工作区") : t("chat.smartInput.sourceUpload", "本地")}
 							</span>
 						</>
 					);
+					const rowClass = "inno-smart-panel-row flex min-w-0 items-center gap-1.5 rounded-md bg-inno-surface-muted px-1.5 py-1 text-xs text-inno-text hover:bg-[color-mix(in_srgb,var(--inno-accent-soft)_60%,var(--inno-surface-muted))]";
 					return onOpenFile
-						? <button key={file.path} type="button" className="inno-smart-panel-row w-full text-left" onClick={() => onOpenFile(file)}>{row}</button>
-						: <div key={file.path} className="inno-smart-panel-row">{row}</div>;
+						? <button key={file.path} type="button" className={`${rowClass} w-full text-left`} onClick={() => onOpenFile(file)}>{row}</button>
+						: <div key={file.path} className={rowClass}>{row}</div>;
 				})}
 			</div>
-			<div className="inno-smart-panel-caption">
+			<div className="inno-smart-panel-caption mt-1.5 px-1 text-inno-micro leading-[1.45] text-inno-text-subtle [overflow-wrap:anywhere]">
 				{t("chat.smartInput.kindLabel", "类型")}: {t(KIND_LABEL_KEYS[binding.files[0]?.kind ?? "file"])}
 				{" · "}
 				{t("chat.smartInput.sentReadonly", "已随消息发送 · 只读")}

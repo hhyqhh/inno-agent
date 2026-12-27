@@ -97,7 +97,7 @@ export class SmartTooltipController {
 	private show(target: HTMLElement, text: string): void {
 		const doc = target.ownerDocument;
 		const tip = doc.createElement("div");
-		tip.className = "inno-tooltip-content inno-smart-tooltip flex max-w-[min(320px,calc(100vw-16px))] items-center gap-3 px-2.5 py-2 border border-inno-border rounded-lg bg-inno-surface-raised shadow-inno-soft text-inno-text text-xs leading-[1.45]";
+		tip.className = "inno-tooltip-content inno-smart-tooltip fixed pointer-events-none whitespace-pre-line flex max-w-[min(320px,calc(100vw-16px))] items-center gap-3 px-2.5 py-2 border border-inno-border rounded-lg bg-inno-surface-raised shadow-inno-soft text-inno-text text-xs leading-[1.45] transition-opacity duration-[var(--inno-dur-fast)] ease-inno-out motion-reduce:transition-none [&.is-leaving]:opacity-0";
 		tip.setAttribute("role", "tooltip");
 		tip.dataset.state = "delayed-open";
 

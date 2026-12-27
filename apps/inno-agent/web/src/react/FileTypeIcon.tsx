@@ -24,7 +24,7 @@ export function FileTypeIcon({ kind, color, className, style, ...props }: FileTy
 		<Icon
 			{...props}
 			aria-hidden="true"
-			className={`inno-file-type-icon${className ? ` ${className}` : ""}`}
+			className={`inno-file-type-icon shrink-0${className ? ` ${className}` : ""}`}
 			style={{ color: color ?? KIND_COLORS[kind], ...style }}
 		/>
 	);

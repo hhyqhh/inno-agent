@@ -397,7 +397,7 @@ export function ChatComposer({
 							variant="ghost"
 							size="md"
 							shape="pill"
-							className="inno-composer-newline inno-composer-action"
+							className="inno-composer-newline inno-composer-action hidden [@media(pointer:coarse)]:inline-flex"
 							title={t("chat.insertNewline")}
 							aria-label={t("chat.insertNewline")}
 							disabled={isUploading || hasPendingQuestion}

@@ -1,8 +1,9 @@
 /* ═══════════════════════════════════════════════════════════════════════════
-   Smart input (便捷输入) — keyword bubbles + structured file bindings.
-   Ported from prototypes/smart-input-bubble.html (v76) and re-skinned onto
-   --inno-* tokens. Fixed type-color hues blend into each theme via
-   color-mix; no dark-theme hardcoding.
+   Smart input (便捷输入) — theme variables, three-layer mirror/textarea/hit
+   metrics, imperative DOM chip/keyword/dwell state machine, and keyframes.
+   Static UI surfaces (panels, settings rule manager, ref-chips, context menu,
+   retry buttons, drag follower) live as Tailwind v4 utilities in their
+   owning React/TS modules.
    ═══════════════════════════════════════════════════════════════════════════ */
 
 .inno-smart {
@@ -19,171 +20,23 @@
 	--smart-kw-strong: color-mix(in srgb, var(--inno-danger) 85%, var(--inno-text));
 }
 
-.inno-smart-tooltip {
-	position: fixed;
-	/* Inherit `.inno-tooltip-content` z-index (110) from ui-overlays.css so smart
-	   tooltips sit above `.inno-smart-panel` (60) without covering drag/search layers. */
-	pointer-events: none;
-	white-space: pre-line;
-	animation: inno-smart-fade-in var(--inno-dur-fast) var(--inno-ease-out);
-	transition: opacity var(--inno-dur-fast) var(--inno-ease-out);
-}
-.inno-smart-tooltip.is-leaving {
-	opacity: 0;
-}
-
-/* ── Format icon (shared by chips, pills, panels, settings previews) ── */
-.inno-file-type-icon {
-	flex-shrink: 0;
-}
-
-/* ── Sent message: inline binding bubbles + ref-chips ── */
-.inno-smart-ref-chip {
-	display: inline-flex;
-	align-items: center;
-	gap: 5px;
-	vertical-align: baseline;
-	max-width: 180px;
-	padding: 1px 8px;
-	margin: 0 1px;
-	border-radius: 9999px;
-	border: 1px solid var(--inno-border);
-	background: var(--inno-surface-muted);
-	font-size: var(--inno-font-size-micro);
-	line-height: 18px;
-	color: var(--inno-text);
-	text-decoration: none;
-	transition: border-color var(--inno-dur-fast) var(--inno-ease-out), background var(--inno-dur-fast) var(--inno-ease-out);
-}
-a.inno-smart-ref-chip:hover {
-	border-color: color-mix(in srgb, var(--inno-accent) 45%, transparent);
-	background: var(--inno-surface);
-}
-button.inno-smart-ref-chip {
-	cursor: pointer;
-	font: inherit;
-	text-align: left;
-}
-button.inno-smart-ref-chip:hover {
-	border-color: color-mix(in srgb, var(--inno-accent) 45%, transparent);
-	background: var(--inno-surface);
-}
-
-/* ── Floating panels (read-only binding panel + composer status/fill menus) ── */
-.inno-smart-panel {
-	position: fixed;
-	z-index: 60;
-	padding: 8px;
-	animation: inno-smart-panel-in 140ms var(--inno-ease-out);
-	transition: opacity var(--inno-dur-fast) var(--inno-ease-out), transform var(--inno-dur-fast) var(--inno-ease-out);
-}
-.inno-smart-panel.is-closing {
-	opacity: 0;
-	transform: translateY(4px);
-	pointer-events: none;
-}
-.inno-smart-panel[data-side="top"].is-closing {
-	transform: translateY(-4px);
-}
-.inno-smart-panel--status {
-	box-sizing: border-box;
-	width: min(360px, calc(100vw - 16px));
-}
-.inno-smart-panel--status.is-single-column {
-	width: min(280px, calc(100vw - 16px));
-}
-.inno-smart-panel--status .inno-smart-panel-list {
-	max-height: 180px;
-}
-.inno-smart-panel-title {
-	font-size: var(--text-xs, 12px);
-	font-weight: 600;
-	color: var(--inno-text);
-	padding: 2px 4px 6px;
-}
-.inno-smart-panel-list {
-	display: grid;
-	gap: 2px;
-	max-height: 212px;
-	overflow-y: auto;
-	overscroll-behavior: contain;
-}
-.inno-smart-panel-row {
-	display: flex;
-	align-items: center;
-	gap: 6px;
-	min-width: 0;
-	padding: 4px 6px;
-	border-radius: 6px;
-	font-size: var(--text-xs, 12px);
-	background: var(--inno-surface-muted);
-	color: var(--inno-text);
-}
-.inno-smart-panel-row:hover {
-	background: color-mix(in srgb, var(--inno-accent-soft) 60%, var(--inno-surface-muted));
-}
-.inno-smart-panel-name {
-	min-width: 0;
-	flex: 1;
-	overflow: hidden;
-	text-overflow: ellipsis;
-	white-space: nowrap;
-}
-.inno-smart-src-tag {
-	flex-shrink: 0;
-	font-size: var(--inno-font-size-micro);
-	padding: 0 4px;
-	border-radius: 4px;
-	background: color-mix(in srgb, var(--inno-text-subtle) 12%, transparent);
-	color: var(--inno-text-muted);
-}
-.inno-smart-panel-caption {
-	margin-top: 6px;
-	padding: 0 4px;
-	font-size: var(--inno-font-size-micro);
-	line-height: 1.45;
-	overflow-wrap: anywhere;
-	color: var(--inno-text-subtle);
-}
-
-/* ── Composer attachment menu (📎 workspace + local files) ── */
-.inno-smart-attach-menu {
-	width: min(240px, calc(100vw - 16px));
-	max-height: 264px;
-	overflow-y: auto;
-	/* Keep the menu's content box stable when the scrollbar is first used. */
-	scrollbar-gutter: stable;
-}
-.inno-smart-attach-menu-caption {
-	padding: 6px 10px 4px;
-	font-size: var(--inno-font-size-micro);
-	font-weight: 500;
-	color: var(--inno-text-subtle);
-	text-transform: none;
-}
-
-/* ── OS-file drag-over affordance on the composer ── */
+/* OS-file drag-over affordance on the composer (stays unlayered until composer.css migrates). */
 .inno-composer-card.is-osfile-over {
 	border-color: color-mix(in srgb, var(--inno-success) 45%, transparent);
 	box-shadow: 0 0 0 3px color-mix(in srgb, var(--inno-success) 12%, transparent);
 }
 
-/* ── Retry affordance for failed uploads ── */
-.inno-smart-retry-btn {
-	display: inline-flex;
-	align-items: center;
-	justify-content: center;
-	width: 20px;
-	height: 20px;
-	border-radius: 4px;
-	color: var(--inno-danger);
-	transition: background var(--inno-dur-fast) var(--inno-ease-out), transform var(--inno-dur-fast) var(--inno-ease-out);
+/* Workspace tree drag/highlight hooks (stay unlayered until workspace.css migrates). */
+.inno-smart-ws-drag-row {
+	cursor: pointer;
 }
-.inno-smart-retry-btn:hover {
-	background: var(--inno-danger-bg);
+.inno-smart-ws-drag-row:active {
+	cursor: grabbing;
 }
-.inno-smart-retry-btn:active {
-	transform: scale(0.94);
+.inno-smart-ws-hl {
+	background: color-mix(in srgb, var(--inno-accent) 12%, transparent) !important;
+	outline: 1px solid color-mix(in srgb, var(--inno-accent) 35%, transparent);
+	outline-offset: -1px;
 }
 
 /* ── Three-layer composer (mirror / textarea / hit) ── */
@@ -316,7 +169,7 @@ button.inno-smart-ref-chip:hover {
 	border: 1px solid transparent;
 }
 
-/* ── Keyword underline ── */
+/* ── Keyword underline & imperative hit overlay ── */
 .inno-smart-kw {
 	text-decoration-line: underline;
 	text-decoration-style: dashed;
@@ -347,7 +200,6 @@ button.inno-smart-ref-chip:hover {
 	border: 0;
 	padding: 0;
 	cursor: pointer;
-	/* invisible until hover */
 	transition: background var(--inno-dur-fast) var(--inno-ease-out);
 }
 .inno-smart-kw-hit:hover {
@@ -362,7 +214,7 @@ button.inno-smart-ref-chip:hover {
 	outline-offset: 1px;
 }
 
-/* ── In-text bubble chip ── */
+/* ── In-text bubble chip (imperatively positioned & state-toggled by hit-layer.ts) ── */
 .inno-smart-chip {
 	position: absolute;
 	display: flex;
@@ -551,11 +403,7 @@ button.inno-smart-ref-chip:hover {
 }
 
 /* Keep drag hit zones aligned with the visible bubble and keyword. */
-body.inno-smart-dragging .inno-smart-chip::before {
-	content: "";
-	position: absolute;
-	inset: 0;
-}
+body.inno-smart-dragging .inno-smart-chip::before,
 body.inno-smart-dragging .inno-smart-kw-hit::before {
 	content: "";
 	position: absolute;
@@ -579,10 +427,6 @@ body.inno-smart-dragging .inno-smart-kw-hit::before {
 		0 0 12px color-mix(in srgb, var(--inno-accent) 16%, transparent);
 	pointer-events: none;
 }
-.inno-drag-follower-ext.is-hidden-by-dwell {
-	display: none;
-}
-
 .inno-smart-dwell-follower.is-inline {
 	position: static;
 	flex: 0 0 auto;
@@ -590,168 +434,6 @@ body.inno-smart-dragging .inno-smart-kw-hit::before {
 	height: 16px;
 }
 
-.inno-smart-dwell-follower i {
-	display: none;
-}
-
-.inno-drag-follower {
-	position: fixed;
-	z-index: 220;
-	display: flex;
-	flex-direction: column;
-	gap: 4px;
-	box-sizing: border-box;
-	max-width: 260px;
-	padding: 5px 8px;
-	border: 1px solid var(--inno-border);
-	border-radius: 12px;
-	background: var(--inno-surface-muted);
-	box-shadow: 0 6px 18px rgba(31, 35, 40, 0.16);
-	color: var(--inno-text);
-	font-size: var(--inno-font-size-body-xs);
-	line-height: 18px;
-	pointer-events: none;
-}
-
-.inno-drag-follower-files {
-	display: flex;
-	flex-direction: column;
-	gap: 2px;
-	min-width: 0;
-}
-
-.inno-drag-follower-file {
-	display: flex;
-	align-items: center;
-	gap: 6px;
-	min-width: 0;
-	max-width: 240px;
-	white-space: nowrap;
-}
-
-.inno-drag-follower-ext {
-	display: inline-flex;
-	align-items: center;
-	justify-content: center;
-	flex: 0 0 auto;
-	min-width: 26px;
-	height: 16px;
-	padding: 0 4px;
-	border: 1px solid var(--inno-border);
-	border-radius: 4px;
-	background: var(--inno-surface);
-	color: var(--inno-text-subtle);
-	font-size: var(--inno-font-size-2xs);
-	font-weight: 600;
-	letter-spacing: 0.03em;
-}
-
-.inno-drag-follower-name {
-	min-width: 0;
-	overflow: hidden;
-	text-overflow: ellipsis;
-}
-
-.inno-drag-follower-count {
-	display: inline-flex;
-	align-items: center;
-	justify-content: center;
-	flex: 0 0 auto;
-	margin-left: auto;
-	min-width: 24px;
-	height: 16px;
-	padding: 0 6px;
-	border-radius: 999px;
-	background: var(--inno-accent-soft);
-	color: var(--inno-accent);
-	font-size: var(--inno-font-size-2xs);
-	font-weight: 600;
-	line-height: 1;
-}
-
-/* Stacked-sheet hint behind a multi-file drag panel. */
-.inno-drag-follower.is-multi {
-	box-shadow:
-		3px 3px 0 -1px var(--inno-surface-muted),
-		3px 3px 0 0 var(--inno-border),
-		6px 6px 0 -1px var(--inno-surface-muted),
-		6px 6px 0 0 var(--inno-border),
-		0 6px 18px rgba(31, 35, 40, 0.16);
-}
-
-.inno-drag-follower-more {
-	color: var(--inno-text-subtle);
-	font-size: var(--inno-font-size-2xs);
-}
-
-.inno-drag-follower-status {
-	display: inline-flex;
-	align-items: center;
-	gap: 6px;
-	min-height: 22px;
-	padding: 2px 6px;
-	border-radius: 8px;
-	font-size: var(--inno-font-size-micro);
-	font-weight: 600;
-	white-space: nowrap;
-}
-
-.inno-drag-follower.has-status .inno-drag-follower-status {
-	border-top: 1px solid var(--inno-border);
-	padding-top: 5px;
-	margin-top: 1px;
-}
-
-.inno-drag-follower-status.is-match {
-	color: var(--inno-success);
-}
-.inno-drag-follower-status.is-mismatch {
-	color: var(--inno-danger);
-}
-.inno-drag-follower-status.is-partial {
-	color: var(--inno-warning);
-}
-
-.inno-drag-follower-icon {
-	display: inline-flex;
-	align-items: center;
-	justify-content: center;
-	flex: 0 0 auto;
-	width: 16px;
-	height: 16px;
-	font-size: var(--inno-font-size-body-xs);
-	line-height: 1;
-}
-.inno-drag-follower-icon > svg {
-	width: 14px;
-	height: 14px;
-}
-.inno-drag-follower-icon .is-positive {
-	color: var(--inno-success);
-}
-.inno-drag-follower-icon .is-negative {
-	color: var(--inno-danger);
-}
-
-.inno-drag-follower-word {
-	min-width: 0;
-	overflow: hidden;
-	text-overflow: ellipsis;
-}
-
-.inno-drag-follower-label {
-	color: var(--inno-text-subtle);
-	font-weight: 500;
-}
-
-@keyframes inno-smart-fade-in {
-	from { opacity: 0; }
-	to { opacity: 1; }
-}
-@keyframes inno-smart-panel-in {
-	from { opacity: 0; transform: translateY(3px); }
-	to { opacity: 1; transform: translateY(0); }
-}
 @keyframes inno-smart-materialize {
 	from { transform: scale(0.88); opacity: 0; }
 	to { transform: scale(1); opacity: 1; }
@@ -775,518 +457,8 @@ body.inno-smart-dragging .inno-smart-kw-hit::before {
 	100% { transform: scale(1); }
 }
 
-/* ── Fill menu / menu extras ── */
-.inno-smart-panel--fill {
-	box-sizing: border-box;
-	width: min(440px, calc(100vw - 32px));
-	padding: 8px;
-}
-.inno-smart-panel--fill.is-single-column,
-.inno-smart-panel--fill.is-empty {
-	width: min(320px, calc(100vw - 32px));
-}
-.inno-smart-fill-head {
-	display: flex;
-	align-items: center;
-	justify-content: space-between;
-	gap: 8px;
-	padding: 0 2px;
-	margin-bottom: 9px;
-}
-.inno-smart-fill-head .inno-smart-panel-title {
-	/* Match the 22px control height exactly so the title's line box and the
-	   buttons share one center line; padding would offset the glyphs. */
-	padding: 0;
-	line-height: 22px;
-}
-.inno-smart-fill-plus {
-	display: inline-flex;
-	align-items: center;
-	justify-content: center;
-	width: 22px;
-	height: 22px;
-	border-radius: 6px;
-	border: 1px solid var(--inno-border);
-	background: var(--inno-surface);
-	color: var(--inno-text-muted);
-	transition: all var(--inno-dur-fast) var(--inno-ease-out);
-}
-.inno-smart-fill-plus:hover,
-.inno-smart-fill-plus.is-on {
-	border-color: color-mix(in srgb, var(--inno-accent) 45%, transparent);
-	background: var(--inno-accent-soft);
-	color: var(--inno-accent);
-}
-.inno-smart-fill-actions {
-	display: inline-flex;
-	align-items: center;
-	gap: 4px;
-	flex: 0 0 auto;
-}
-.inno-smart-panel-grid {
-	display: grid;
-	grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
-	gap: 2px;
-}
-.inno-smart-panel-grid.is-single-column {
-	grid-template-columns: minmax(0, 1fr) !important;
-}
-.inno-smart-panel-pick {
-	box-sizing: border-box;
-	border: 1px solid transparent;
-	background: transparent;
-	width: 100%;
-	min-width: 0;
-	height: 30px;
-	min-height: 30px;
-	overflow: hidden;
-	text-align: left;
-}
-.inno-smart-panel-pick:hover:not(:disabled) {
-	background: var(--inno-surface-muted);
-}
-.inno-smart-panel-pick.is-on {
-	border-color: color-mix(in srgb, var(--inno-accent) 45%, transparent);
-	background: var(--inno-accent-soft);
-}
-.inno-smart-panel-empty {
-	padding: 8px 10px;
-	font-size: var(--text-xs, 12px);
-	color: var(--inno-text-subtle);
-}
-.inno-smart-panel-empty.is-loading {
-	color: var(--inno-text-muted);
-}
-.inno-smart-fill-btn {
-	box-sizing: border-box;
-	display: inline-flex;
-	align-items: center;
-	justify-content: center;
-	gap: 3px;
-	height: 22px;
-	padding: 0 8px;
-	border-radius: 6px;
-	border: 1px solid var(--inno-border);
-	background: var(--inno-surface);
-	font-size: var(--inno-font-size-micro);
-	line-height: 1;
-	white-space: nowrap;
-	color: var(--inno-text);
-	transition: all var(--inno-dur-fast) var(--inno-ease-out);
-}
-.inno-smart-fill-btn:hover:not(:disabled) {
-	border-color: color-mix(in srgb, var(--inno-accent) 40%, transparent);
-}
-.inno-smart-fill-btn:disabled {
-	opacity: 0.45;
-	cursor: not-allowed;
-}
-.inno-smart-fill-btn.is-primary {
-	min-width: 34px;
-	background: var(--inno-primary-bg);
-	border-color: transparent;
-	color: var(--inno-primary-fg);
-}
-.inno-smart-fill-btn.is-primary:hover:not(:disabled) {
-	opacity: 0.9;
-}
-.inno-smart-panel-remove {
-	display: inline-flex;
-	align-items: center;
-	justify-content: center;
-	width: 20px;
-	height: 20px;
-	border-radius: 4px;
-	border: 0;
-	background: transparent;
-	color: var(--inno-text-subtle);
-	cursor: pointer;
-	transition: all var(--inno-dur-fast) var(--inno-ease-out);
-}
-.inno-smart-panel-remove:hover {
-	color: var(--inno-danger);
-	background: var(--inno-danger-bg);
-}
-/* ── Context menu ── */
-.inno-smart-menu {
-	min-width: 180px;
-}
-.inno-smart-menu-item {
-	padding: 6px 10px;
-	min-height: 32px;
-	font-size: var(--inno-font-size-body-xs);
-}
-
-.inno-context-menu-anchor {
-	position: fixed;
-	width: 1px;
-	height: 1px;
-	padding: 0;
-	border: 0;
-	opacity: 0;
-	pointer-events: none;
-}
-
-/* File rows open on click, so hover uses a pointer; native whole-row dragging stays enabled. */
-.inno-smart-ws-drag-row {
-	cursor: pointer;
-}
-.inno-smart-ws-drag-row:active {
-	cursor: grabbing;
-}
-.inno-smart-ws-hl {
-	background: color-mix(in srgb, var(--inno-accent) 12%, transparent) !important;
-	outline: 1px solid color-mix(in srgb, var(--inno-accent) 35%, transparent);
-	outline-offset: -1px;
-}
-
-/* ── Settings: smart input rule manager (aligned with --inno-settings-* hierarchy) ── */
-.inno-smart-set-card {
-	padding: 20px;
-}
-.inno-smart-set-card-head {
-	display: flex;
-	align-items: center;
-	justify-content: space-between;
-	gap: 12px;
-	margin-bottom: 12px;
-}
-.inno-smart-set-count {
-	display: inline-flex;
-	align-items: center;
-	min-height: 20px;
-	padding: 2px 8px;
-	border-radius: 9999px;
-	background: var(--inno-settings-control-bg);
-	color: var(--inno-text-muted);
-	font-size: var(--inno-font-size-body-xs);
-	line-height: 16px;
-}
-.inno-smart-set-list {
-	display: grid;
-	gap: 10px;
-}
-.inno-smart-set-row {
-	display: grid;
-	min-width: 0;
-	gap: 10px;
-	padding: 12px 14px;
-	border-radius: 12px;
-	border: 1px solid var(--inno-settings-divider);
-	background: var(--inno-settings-control-bg);
-	box-shadow: var(--inno-settings-control-shadow);
-	transition: border-color var(--inno-dur-fast) var(--inno-ease-out), background var(--inno-dur-fast) var(--inno-ease-out);
-}
-.inno-smart-set-row:hover {
-	border-color: var(--inno-border-strong);
-}
-.inno-smart-set-row.is-new {
-	border-color: color-mix(in srgb, var(--inno-accent) 35%, transparent);
-	background: color-mix(in srgb, var(--inno-accent-soft) 36%, var(--inno-surface));
-}
-.inno-smart-set-row.is-off {
-	opacity: 0.72;
-}
-.inno-smart-set-row-head {
-	display: flex;
-	min-width: 0;
-	align-items: center;
-	justify-content: space-between;
-	gap: 10px;
-}
-.inno-smart-set-identity {
-	display: flex;
-	min-width: 0;
-	align-items: center;
-	gap: 8px;
-}
-.inno-smart-set-pill {
-	display: inline-flex;
-	align-items: center;
-	gap: 5px;
-	box-sizing: border-box;
-	height: 28px;
-	max-width: min(220px, 45vw);
-	padding: 3px 10px;
-	overflow: hidden;
-	min-width: 56px;
-	justify-content: center;
-	border-radius: 9999px;
-	border: 1px solid color-mix(in srgb, currentColor 24%, transparent);
-	background: color-mix(in srgb, var(--inno-accent-soft) 78%, var(--inno-surface));
-	font-size: var(--inno-font-size-body-xs);
-	font-weight: 600;
-	line-height: 20px;
-	color: var(--inno-text);
-	text-overflow: ellipsis;
-	white-space: nowrap;
-	cursor: text;
-	transition: all var(--inno-dur-fast) var(--inno-ease-out);
-}
-.inno-smart-set-pill:hover {
-	border-color: color-mix(in srgb, var(--inno-accent) 45%, transparent);
-}
-.inno-smart-set-pill.is-off {
-	border-style: dashed;
-	color: var(--inno-text-muted);
-}
-.inno-smart-set-keyword-input {
-	width: min(150px, 42vw);
-	box-sizing: border-box;
-	height: 28px;
-	border-radius: 9999px;
-	border: 1px solid var(--inno-border);
-	background: var(--inno-surface);
-	padding: 3px 10px;
-	font-size: var(--inno-font-size-body-xs);
-	font-weight: 600;
-	line-height: 20px;
-	color: var(--inno-text);
-	outline: none;
-	box-shadow: none;
-}
-.inno-smart-set-keyword-input.is-primary {
-	flex: 0 1 150px;
-	box-shadow: none;
-	border-color: var(--inno-border);
-}
-.inno-smart-set-keyword-input:hover:not(:disabled),
-.inno-smart-set-keyword-input.is-primary:hover:not(:disabled) {
-	border-color: var(--inno-border-strong);
-}
-.inno-smart-set-mode {
-	display: inline-flex;
-	max-width: 180px;
-	padding: 2px 8px;
-	overflow: hidden;
-	border-radius: 6px;
-	background: var(--inno-settings-card-bg);
-	color: var(--inno-text-subtle);
-	font-size: var(--inno-font-size-body-xs);
-	line-height: 16px;
-	text-overflow: ellipsis;
-	white-space: nowrap;
-}
-.inno-smart-set-new-hint {
-	min-width: 0;
-	flex: 1 1 auto;
-	color: var(--inno-text-subtle);
-	font-size: var(--inno-font-size-body-xs);
-	line-height: 18px;
-}
-.inno-smart-set-format-grid {
-	display: grid;
-	grid-template-columns: minmax(0, 1.35fr) minmax(190px, 0.85fr);
-	gap: 10px;
-	min-width: 0;
-	padding-top: 10px;
-	border-top: 1px solid var(--inno-settings-divider);
-}
-.inno-smart-set-format-block {
-	min-width: 0;
-	padding: 8px 10px;
-	border: 1px solid var(--inno-settings-divider);
-	border-radius: 8px;
-	background: var(--inno-settings-card-bg);
-}
-.inno-smart-set-format-block.is-exclude {
-	border-style: dashed;
-	background: var(--inno-settings-card-bg);
-}
-.inno-smart-set-format-head {
-	display: inline-flex;
-	align-items: center;
-	gap: 10px;
-	min-width: 0;
-}
-
-.inno-smart-set-format-count.is-empty {
-	color: var(--inno-text-subtle);
-}
-
-.inno-smart-set-format-label {
-	display: flex;
-	align-items: center;
-	justify-content: space-between;
-	gap: 8px;
-	margin-bottom: 6px;
-	color: var(--inno-text-muted);
-	font-size: var(--inno-font-size-body-xs);
-	font-weight: 500;
-	line-height: 16px;
-}
-.inno-smart-set-format-count {
-	flex: 0 0 auto;
-	color: var(--inno-text-subtle);
-	font-size: var(--inno-font-size-micro);
-	font-weight: 400;
-}
-.inno-smart-set-format-values {
-	display: flex;
-	min-width: 0;
-	min-height: 23px;
-	align-items: center;
-	flex-wrap: wrap;
-	gap: 4px;
-}
-.inno-smart-set-exts {
-	display: inline-flex;
-	align-items: center;
-	flex-wrap: wrap;
-	gap: 4px;
-	min-width: 0;
-	flex: 1 1 auto;
-}
-.inno-smart-set-empty {
-	color: var(--inno-text-subtle);
-	font-size: var(--inno-font-size-micro);
-	line-height: 20px;
-}
-.inno-smart-set-ext {
-	display: inline-flex;
-	align-items: center;
-	gap: 2px;
-	border-radius: 6px;
-	background: var(--inno-surface-muted);
-	border: 1px solid transparent;
-	padding: 1px 4px 1px 6px;
-	font-size: var(--inno-font-size-micro);
-	line-height: 16px;
-	color: var(--inno-text-muted);
-	font-variant-ligatures: none;
-}
-.inno-smart-set-ext:hover {
-	border-color: var(--inno-border);
-}
-.inno-smart-set-ext-x {
-	display: inline-flex;
-	align-items: center;
-	justify-content: center;
-	border: 0;
-	background: transparent;
-	padding: 0;
-	width: 16px;
-	height: 16px;
-	border-radius: 4px;
-	color: var(--inno-text-subtle);
-	font-size: var(--inno-font-size-body-xs);
-	line-height: 14px;
-	cursor: pointer;
-	opacity: 0;
-	transition: all var(--inno-dur-fast) var(--inno-ease-out);
-}
-.inno-smart-set-ext:hover .inno-smart-set-ext-x,
-.inno-smart-set-ext:focus-within .inno-smart-set-ext-x,
-.inno-smart-set-row.is-new .inno-smart-set-ext-x {
-	opacity: 1;
-}
-.inno-smart-set-ext-x:hover {
-	color: var(--inno-danger);
-}
-.inno-smart-set-ext-add {
-	display: inline-flex;
-	align-items: center;
-	justify-content: center;
-	width: 20px;
-	height: 20px;
-	border-radius: 6px;
-	border: 1px dashed var(--inno-border);
-	background: transparent;
-	color: var(--inno-text-subtle);
-	cursor: pointer;
-	transition: all var(--inno-dur-fast) var(--inno-ease-out);
-}
-.inno-smart-set-ext-add:hover {
-	border-color: color-mix(in srgb, var(--inno-accent) 45%, transparent);
-	border-style: solid;
-	background: var(--inno-accent-soft);
-	color: var(--inno-accent);
-}
-.inno-smart-set-ext-input {
-	width: 76px;
-	border-radius: 6px;
-	border: 1px solid var(--inno-border);
-	background: var(--inno-surface);
-	padding: 1px 6px;
-	font-size: var(--inno-font-size-micro);
-	line-height: 16px;
-	outline: none;
-}
-.inno-smart-set-ext-input:hover:not(:disabled) {
-	border-color: var(--inno-border-strong);
-}
-.inno-smart-set-all-row {
-	display: inline-flex;
-	align-items: center;
-	gap: 8px;
-	min-height: 23px;
-}
-
-.inno-smart-set-all-text {
-	font-size: var(--inno-font-size-micro);
-	color: var(--inno-text-muted);
-}
-
-.inno-smart-set-all-hint {
-	display: inline-flex;
-	align-items: center;
-	margin-left: 8px;
-	font-size: var(--inno-font-size-micro);
-	color: var(--inno-text-subtle);
-}
-.inno-smart-set-delete {
-	display: inline-flex;
-	align-items: center;
-	justify-content: center;
-	width: 24px;
-	height: 24px;
-	border-radius: 6px;
-	border: 0;
-	background: transparent;
-	color: var(--inno-text-subtle);
-	cursor: pointer;
-	transition: all var(--inno-dur-fast) var(--inno-ease-out);
-}
-.inno-smart-set-delete:hover {
-	color: var(--inno-danger);
-	background: var(--inno-danger-bg);
-}
-.inno-smart-set-error {
-	margin: 4px 2px 8px;
-	font-size: var(--inno-font-size-micro);
-	color: var(--inno-danger);
-	animation: inno-smart-shake 400ms var(--inno-ease-out);
-}
-
-@media (max-width: 640px) {
-	.inno-smart-set-card-head,
-	.inno-smart-set-row-head {
-		align-items: flex-start;
-	}
-	.inno-smart-set-card-head {
-		flex-wrap: wrap;
-	}
-	.inno-smart-set-row-head {
-		flex-wrap: wrap;
-	}
-	.inno-smart-set-format-grid {
-		grid-template-columns: minmax(0, 1fr);
-	}
-	.inno-smart-set-new-hint {
-		order: 3;
-		flex-basis: 100%;
-	}
-}
-
-@media (max-width: 480px) {
-	.inno-smart-panel-grid {
-		grid-template-columns: minmax(0, 1fr) !important;
-	}
-}
-
 @media (hover: none), (pointer: coarse) {
-	.inno-smart-chip-x,
-	.inno-smart-set-ext-x {
+	.inno-smart-chip-x {
 		opacity: 1;
 	}
 }
@@ -1298,10 +470,7 @@ body.inno-smart-dragging .inno-smart-kw-hit::before {
 	.inno-smart-chip.is-drag-match,
 	.inno-smart-chip.is-drop-bad,
 	.inno-smart-badge,
-	.inno-smart-badge.is-pop,
-	.inno-smart-panel,
-	.inno-smart-tooltip,
-	.inno-smart-set-error {
+	.inno-smart-badge.is-pop {
 		animation: none;
 		transition: none;
 	}
@@ -1311,16 +480,3 @@ body.inno-smart-dragging .inno-smart-kw-hit::before {
 		transform: none;
 	}
 }
-
-/* Soft keyboards have no Shift+Enter; the composer's newline button only
-   makes sense on touch devices. */
-.inno-composer-newline {
-	display: none;
-}
-
-@media (pointer: coarse) {
-	.inno-composer-newline {
-		display: inline-flex;
-	}
-}
-

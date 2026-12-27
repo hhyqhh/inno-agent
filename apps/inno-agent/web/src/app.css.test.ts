@@ -405,11 +405,14 @@ describe("Tailwind v4 cascade-layer guard for migrated UI primitives", () => {
 			expect(body).not.toMatch(/\bcursor:\s*pointer\b/);
 		}
 		// Hover feedback on legacy-styled inputs and settings card controls; sidebar-more
-		// migrated to Tailwind so unlayered CSS must not shadow Button's hover text color.
+		// and smart-input controls migrated to Tailwind so unlayered CSS must not shadow them.
 		const workspaceGroupListTsx = await readFile(new URL("./react/sidebar/WorkspaceGroupList.tsx", import.meta.url), "utf8");
+		const smartInputSettingsTsx = await readFile(new URL("./react/settings/SmartInputSettings.tsx", import.meta.url), "utf8");
 		expect(css).toContain(".inno-workspace-search-input:hover:not(:disabled)");
-		expect(css).toContain(".inno-smart-set-keyword-input:hover:not(:disabled)");
-		expect(css).toContain(".inno-smart-set-ext-input:hover:not(:disabled)");
+		expect(css).not.toMatch(/\.inno-smart-panel-pick\s*\{/);
+		expect(css).not.toMatch(/\.inno-smart-set-(?:keyword|ext)-input\s*\{/);
+		expect(smartInputSettingsTsx).toContain("inno-smart-set-keyword-input");
+		expect(smartInputSettingsTsx).toContain("inno-smart-set-ext-input");
 		expect(css).not.toMatch(/button\.inno-sidebar-more\s*\{[^}]*\bcolor\s*:/);
 		expect(workspaceGroupListTsx).toMatch(/inno-sidebar-more[^"]*text-inno-text-subtle[^"]*enabled:hover:text-inno-text/);
 		expect(css).toContain(".inno-settings-dialog .inno-settings-card .inno-ui-input:not(.inno-ui-input--bare):hover:not(:disabled)");

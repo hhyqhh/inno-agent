@@ -37,6 +37,7 @@ export function ResizeHandle(props: ResizeHandleProps) {
 		if (!resizing) return;
 		let frame = 0;
 		let latestCoordinate = 0;
+		const bodyClass = axis === "y" ? "inno-ui-resizing-rows" : "inno-ui-resizing-columns";
 		const coordinate = (point: ResizePoint) => axis === "y" ? point.clientY : point.clientX;
 		const applyMove = (position: number) => {
 			frame = 0;
@@ -47,6 +48,9 @@ export function ResizeHandle(props: ResizeHandleProps) {
 				const initial = start.current;
 				start.current = null;
 				if (initial.element.hasPointerCapture?.(initial.pointerId)) initial.element.releasePointerCapture(initial.pointerId);
+				// Remove the body resize class BEFORE triggering onCollapse so CSS
+				// collapse transitions are not swallowed by `transition: none !important`.
+				document.body.classList.remove(bodyClass);
 				// Keep the panel at its clamped minimum width while collapsing so it
 				// does not flash back to its pre-drag width during the exit transition;
 				// the owner restores the saved width once collapsed or on reopen.
@@ -119,7 +123,6 @@ export function ResizeHandle(props: ResizeHandleProps) {
 		const key = (event: KeyboardEvent) => {
 			if (event.key === "Escape") { event.preventDefault(); finish(true, null); }
 		};
-		const bodyClass = axis === "y" ? "inno-ui-resizing-rows" : "inno-ui-resizing-columns";
 		document.body.classList.add(bodyClass);
 		window.addEventListener("pointermove", move);
 		window.addEventListener("pointerup", up);

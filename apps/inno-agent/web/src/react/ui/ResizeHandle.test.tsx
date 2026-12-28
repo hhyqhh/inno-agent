@@ -158,6 +158,24 @@ describe("ResizeHandle", () => {
 		expect(onChange).not.toHaveBeenCalled();
 	});
 
+	it("removes the body resizing class synchronously before invoking onCollapse so exit transitions run", async () => {
+		let resizingClassDuringCollapse: boolean | null = null;
+		const onCollapse = vi.fn(() => {
+			resizingClassDuringCollapse = document.body.classList.contains("inno-ui-resizing-columns");
+		});
+		function CollapsibleSplitter() {
+			const [value, setValue] = useState(300);
+			return <ResizeHandle aria-label="Collapsible" value={value} min={220} max={480} onValueChange={setValue} onCollapse={onCollapse} />;
+		}
+		render(<CollapsibleSplitter />);
+		pointer(screen.getByRole("separator", { name: "Collapsible" }), "pointerdown", 300);
+		expect(document.body.classList.contains("inno-ui-resizing-columns")).toBe(true);
+		pointer(window, "pointermove", 120);
+		await flushFrame();
+		expect(onCollapse).toHaveBeenCalledTimes(1);
+		expect(resizingClassDuringCollapse).toBe(false);
+	});
+
 	it("evaluates functional max getters dynamically during resize and End key", () => {
 		let maxBound = 320;
 		function DynamicSplitter() {

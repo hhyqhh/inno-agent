@@ -278,9 +278,17 @@ export class MockBackend {
 		// Fixture assets (e.g. the paper PDF) are served as static files, so
 		// they keep their direct asset URL.
 		if (kind === "pdf" || kind === "image" || kind === "office") {
-			detail.url = state.asset
-				? `${import.meta.env.BASE_URL}${state.asset}`
-				: `/api/workspace/raw?path=${encodeURIComponent(path)}`;
+			if (state.asset) {
+				detail.url = `${import.meta.env.BASE_URL}${state.asset}`;
+			} else if (kind === "image" && state.content !== undefined) {
+				// <img> loads file.url natively without going through window.fetch, so
+				// inline text assets (e.g. generated SVGs) must avoid dead /api/workspace/raw URLs.
+				detail.url = state.content.startsWith("data:")
+					? state.content
+					: `data:${detail.mimeType};charset=utf-8,${encodeURIComponent(state.content)}`;
+			} else {
+				detail.url = `/api/workspace/raw?path=${encodeURIComponent(path)}`;
+			}
 			if (detail.format === "pptx") {
 				detail.previewUrl = `/api/workspace/pptx-preview?path=${encodeURIComponent(path)}`;
 			}

@@ -1,6 +1,7 @@
 import { useAppStore } from "@inno-web/stores/app-store.js";
 import { useChatStore } from "@inno-web/stores/chat-store.js";
 import { useLearnerStore } from "@inno-web/stores/learner-store.js";
+import { useNotebookStore } from "@inno-web/stores/notebook-store.js";
 import { useSessionsStore } from "@inno-web/stores/sessions-store.js";
 import type { CaseDoc } from "../cases.js";
 import { fetchCase } from "../cases.js";
@@ -38,8 +39,8 @@ const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve,
  *
  * The driver only orchestrates: turn sequencing, pause/speed (via the shared
  * replayControl the SSE producer reads), seek (detach + canonical prefix),
- * and one-time right-panel tab reveals for the notebook/profile panels —
- * the preview panel reveals itself through the store's file-tool machinery.
+ * and background refreshes for notebook/learner stores — the preview panel
+ * reveals itself through the store's file-tool machinery while keeping ChatCenter mounted.
  */
 export class ReplayDriver {
 	caseId: string | null = null;
@@ -51,7 +52,6 @@ export class ReplayDriver {
 	private attachRequestId = 0;
 	private lastWikiCount = 0;
 	private lastProfileVisible = false;
-	private autoOpenedTabs = new Set<string>();
 	private listeners = new Set<() => void>();
 	private snapshot: ReplaySnapshot = {
 		caseId: null,
@@ -114,8 +114,8 @@ export class ReplayDriver {
 		this.doc = null;
 		this.lastWikiCount = 0;
 		this.lastProfileVisible = false;
-		this.autoOpenedTabs.clear();
 		this.caseId = caseId;
+		useAppStore.getState().setPage("chat", "none");
 		useChatStore.getState().detach();
 		mockBackend.setCurrent(caseId, 0);
 		this.notify();
@@ -185,32 +185,19 @@ export class ReplayDriver {
 		}
 	}
 
-	/** One-time right-panel reveals for the panels that don't open themselves:
-	 *  the preview panel opens via the store's file-tool machinery; the wiki
-	 *  list refresh is triggered by the store on l2_archive completion — the
-	 *  driver only switches the tab so the viewer notices. */
+	/** Refresh background notebook/learner stores without interrupting ChatCenter
+	 *  during streaming playback; viewers who open those pages see live data. */
 	private syncPanels(): void {
 		const wikiCount = mockBackend.wikiVisibleCount();
-		if (wikiCount > this.lastWikiCount) {
+		if (wikiCount !== this.lastWikiCount) {
 			this.lastWikiCount = wikiCount;
-			this.autoOpenPanel("notebook");
+			if (wikiCount > 0) void useNotebookStore.getState().loadAll({ force: true });
 		}
 		const profileVisible = mockBackend.profileVisible();
 		if (profileVisible !== this.lastProfileVisible) {
 			this.lastProfileVisible = profileVisible;
-			if (profileVisible) {
-				void useLearnerStore.getState().load();
-				this.autoOpenPanel("profile");
-			}
+			if (profileVisible) void useLearnerStore.getState().load();
 		}
-	}
-
-	private autoOpenPanel(tab: "notebook" | "profile"): void {
-		if (this.autoOpenedTabs.has(tab)) return;
-		this.autoOpenedTabs.add(tab);
-		// Notebook and learner profile graduated from right-panel tabs to top-level pages.
-		// Pass "none" so replay page switches don't pollute browser history or overwrite #/case/<id>.
-		useAppStore.getState().setPage(tab === "profile" ? "learner" : "notebook", "none");
 	}
 
 	play(): void {
@@ -247,7 +234,7 @@ export class ReplayDriver {
 	}
 
 	restart(): void {
-		this.autoOpenedTabs.clear();
+		useAppStore.getState().setPage("chat", "none");
 		this.resetTo(0);
 		this.play();
 	}

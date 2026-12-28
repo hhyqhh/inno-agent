@@ -4,8 +4,10 @@
 
 ## 新建会话欢迎页与 Composer
 
-- **欢迎页视觉布局**：使用中性页面底色，输入区垂直居中于主聊天区，问候文案位于输入区上方；Electron 客户端隐藏 IA 标识并将问候文案上移，Web 版保留标识与位置。输入区下方通过 `HomeShortcuts` 展示用户固定的工作区与提醒快捷卡片（可拖拽排序与增删），不展示强制预设模板画廊，不在输入区后叠加背景光晕或大面积品牌渐变。
-- **Composer 组合表面**：聚焦时只加深外层边界，不加外发光或焦点环；保留静止轻阴影。内部集成 `SmartInput` 令牌层、与 `SlashCommandPalette` 共用 `Popover`/`PopoverAnchor` 的 `ComposerActionMenu`、附件卡片 `ChatUploadChips` 和 `ContextUsage` 上下文环（数据契约见 [context-usage.md](./context-usage.md)）。
+- **欢迎页视觉布局**：在 `themes.css` 双主题语义令牌驱动下呈现三层环境光晕、细指针桌面悬浮跟随辉光（尊重 `prefers-reduced-motion`）与渐变细边欢迎输入卡；顶部居中展示内联 `IA` 矢量标识、问候语（`welcome.greeting`）与笔刷下划线（含首屏分步入场编排，交互即提前收敛）。
+- **输入区与常用技能栏**：`ChatComposer` 欢迎态将工作区选择、权限开关与 `ModelPicker` 内联嵌入工具栏；输入卡下方由 `SkillQuickBar` 展示最多 4 个工作区可见真实技能及可搜索的「更多」面板，点击后插入 `$skill` 气泡（兼容关闭气泡时降级文本）与对应预设提示词。
+- **可折叠概览面板与快捷区管理**：分隔栏下方通过 `#brief` 展示双栏概览（支持折叠并持久化到 `inno.homeBriefCollapsed`）：左侧 `RecentConversationsCard` 展示最近 3 条未归档对话（点击直达会话、支持 inline 搜索 `AllConversationsView` 与重命名）；右上 `ShortcutShelf` 每页展示 3 张快捷卡片（支持 `workspace:` / `skill:` / `chat:` / `reminder:` / `reminders`）；右下 `ReminderStackCard` 展示堆叠日历提醒卡片，支持一键完成（一次性 `runAt` 停用，周期 `cron` 按方案 A 仅标记当前周期完成并推演下一周期）与撤销，`ReminderTimelineDialog` 按天分组展示全部待办。点击「管理」可在同页舞台切入 `HomeShortcutsOrganizer`（`@dnd-kit/react` 拖拽排序、实时 3 格预览与撤销提示）及多选 `ShortcutLibraryDialog`。
+- **Composer 组合表面与纯展示边界**：`ChatWelcome` 与 `ChatComposer` 保持纯 props 驱动，不直接依赖 store。聚焦时只加深外层边界，不加额外外发光；内部集成 `SmartInput` 令牌层、`ComposerActionMenu`、`ChatUploadChips` 与 `ContextUsage`。
 - **窄列响应**：输入区按容器宽度响应；会话工具栏优先保持单行（附件与权限靠左，模型与发送靠右，模型名优先省略），窄列下允许换行。
 
 ## 聊天时间线与过程展示

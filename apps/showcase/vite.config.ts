@@ -1,11 +1,65 @@
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
-import { resolve } from "node:path";
+import { cpSync, existsSync, readFileSync, statSync } from "node:fs";
+import { extname, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
-import { defineConfig } from "vite";
+import { defineConfig, type Plugin } from "vite";
 
 const __dirname = fileURLToPath(new URL(".", import.meta.url));
 const webSrc = resolve(__dirname, "../inno-agent/web/src");
+const webPublicDir = resolve(__dirname, "../inno-agent/web/public");
+const SHARED_ICON_DIRS = ["provider-icons", "plugin-icons", "skill-icons"] as const;
+const ICON_MIME_BY_EXT: Record<string, string> = {
+	".svg": "image/svg+xml; charset=utf-8",
+	".png": "image/png",
+	".webp": "image/webp",
+	".jpg": "image/jpeg",
+	".jpeg": "image/jpeg",
+};
+
+function shareProductIconsPlugin(): Plugin {
+	let outDir = resolve(__dirname, "dist");
+	return {
+		name: "showcase-share-product-icons",
+		configResolved(config) {
+			outDir = resolve(config.root, config.build.outDir);
+		},
+		configureServer(server) {
+			server.middlewares.use((req, res, next) => {
+				const rawUrl = req.url?.split("?")[0] ?? "";
+				const match = rawUrl.match(/^\/(provider-icons|plugin-icons|skill-icons)\/(.+)$/);
+				if (!match) {
+					next();
+					return;
+				}
+				const [, dirName, rawSubpath] = match;
+				const dirRoot = resolve(webPublicDir, dirName);
+				let decodedSubpath: string;
+				try {
+					decodedSubpath = decodeURIComponent(rawSubpath);
+				} catch {
+					next();
+					return;
+				}
+				const targetFile = resolve(dirRoot, decodedSubpath);
+				if (!targetFile.startsWith(`${dirRoot}${sep}`) || !existsSync(targetFile) || !statSync(targetFile).isFile()) {
+					next();
+					return;
+				}
+				const contentType = ICON_MIME_BY_EXT[extname(targetFile).toLowerCase()];
+				if (contentType) res.setHeader("Content-Type", contentType);
+				res.end(readFileSync(targetFile));
+			});
+		},
+		closeBundle() {
+			for (const dirName of SHARED_ICON_DIRS) {
+				const srcDir = resolve(webPublicDir, dirName);
+				if (!existsSync(srcDir)) continue;
+				cpSync(srcDir, resolve(outDir, dirName), { recursive: true });
+			}
+		},
+	};
+}
 
 export default defineConfig({
 	// Relative base so the site works under any sub-path (GitHub Pages project
@@ -24,6 +78,7 @@ export default defineConfig({
 	plugins: [
 		react(),
 		tailwindcss(),
+		shareProductIconsPlugin(),
 	],
 	server: {
 		port: 5174,

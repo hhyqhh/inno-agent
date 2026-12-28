@@ -8,8 +8,9 @@
   - **流式段（stream segments)**:每条 assistant 消息保留原始 content block 顺序（thinking/text/toolCall）与时间戳，作为回放的事件脚本；
   - **面板关键帧**:workspace 文件（从 `write`/`edit` 工具调用重建，edit 未跟踪的文件用磁盘现状做底）、wiki 页面（`l2_archive`)、画像事件（`record_learning_event`)+ 脱敏 profile 快照，关键帧带 `toolCallId`，在对应 tool_end 流出的瞬间可见。
 - **渲染**：不复制任何 UI——`App.tsx` 直接组合主应用（`inno-agent-web`）源码里的 `SessionSidebar` / `ChatCenter` / `WorkspacePanel` 真实组件（经 Vite alias `@inno-web` 指向 `apps/inno-agent/web/src`)，样式表整个复用。主应用前端更新后，重新 build 本站即同步。
-- **流式 mock 后端**:`src/mock/runtime.ts` 在 `main.tsx` 最前面 shim 掉 `globalThis.fetch`。REST(`/api/sessions`、workspace tree/file、wiki、learner profile 等）按回放指针 + 已流出工具集合作答；**`POST /api/chat/stream` 返回 SSE 流**(`src/mock/streaming.ts`)，按流式段合成与真实后端完全相同的 `text_delta`/`thinking_delta`/`tool_call_delta`/`tool_start`/`tool_end`/`workspace_change`/`done` 协议，节奏来自录制时间戳（钳制）+ 逐块打字，`ask_user_question` 会弹出真实的提问对话框并自动回答。回放驱动只是逐个回合调用真实的 `chatStore.send()`——打字、工具卡片、"正在生成内容"文件预览、面板自动打开、wiki 自动刷新、done 后的 canonical 历史置换，全部是未修改的产品代码路径。
-- **回放驱动**:`src/replay/driver.ts` 负责回合编排（真实时间间隔钳制 0.8s–4s)、播放/暂停（暂停 = SSE 生产器停在原地，像网络卡顿）、1×/2×/4× 倍速、拖拽/跳转（detach + canonical 前缀）、以及笔记本/画像 tab 的首次自动切换（预览面板由 store 的文件工具机制自己打开）。
+- **流式 mock 后端**:`src/mock/runtime.ts` 在 `main.tsx` 最前面 shim 掉 `globalThis.fetch`。REST(`/api/sessions`、workspace tree/file、wiki、learner profile 等）按回放指针 + 已流出工具集合作答（内联 SVG 等有文本内容的图片预览直接生成 `data:` URL，避免裸静态站请求 `/api/workspace/raw`）；**`POST /api/chat/stream` 返回 SSE 流**(`src/mock/streaming.ts`)，按流式段合成与真实后端完全相同的 `text_delta`/`thinking_delta`/`tool_call_delta`/`tool_start`/`tool_end`/`workspace_change`/`done` 协议，节奏来自录制时间戳（钳制）+ 逐块打字，`ask_user_question` 会弹出真实的提问对话框并自动回答。回放驱动只是逐个回合调用真实的 `chatStore.send()`——打字、工具卡片、"正在生成内容"文件预览、wiki/画像后台刷新、done 后的 canonical 历史置换，全部是未修改的产品代码路径。
+- **回放驱动**:`src/replay/driver.ts` 负责回合编排（真实时间间隔钳制 0.8s–4s)、播放/暂停（暂停 = SSE 生产器停在原地，像网络卡顿）、1×/2×/4× 倍速、拖拽/跳转（detach + canonical 前缀）。`attach()` / `restart()` 会重置到对话页（`setPage("chat", "none")`），流式回放期间保持 `ChatCenter` 挂载而不强制切走页面；`syncPanels()` 在后台静默刷新 `useNotebookStore.getState().loadAll()` 与 `useLearnerStore.getState().load()`，手动切换侧栏标签即可看到实时产出（文件预览面板仍由 store 的文件工具机制自己打开）。
+- **静态图标共享**:`vite.config.ts` 通过开发服务器中间件与构建期复制插件直接复用 `apps/inno-agent/web/public/{provider-icons,plugin-icons,skill-icons}` 到 dev 服务与 `dist/`，无需在仓库中重复提交 SVG 文件。
 
 ## 常用命令（仓库根目录执行）
 
@@ -47,7 +48,7 @@ npm run showcase:export -- --session <文件名子串> --title 标题 --tags 标
 
 ## 维护约束
 
-- 主应用 `web/src/react/chat/` 下的组件必须保持纯 props 驱动，**不得 import store 或 api 层**——这是 showcase 能复用的前提。
+- 主应用 `web/src/react/chat/` 分为**纯 props 驱动的展示原语**（如 `MessageBubble`、`AgentTraceTimeline`、`FollowUpQueueBar` 等，由 `web-boundaries.test.ts` 的 `chat-presentational-pure` 规则禁止运行时 `import` `stores/` 或 `api/`，仅允许 `import type`）与 **connected chat 容器/hooks**（如 `ChatConversation`、`ChatComposerSection`、`ActiveAssistantTurn` 等）——前者保持纯展示是组件独立复用与单测隔离的前提。
 - showcase 复用的是真实 store + 组件，因此主应用 store 的**公开方法签名**(`send` / `loadHistory` / `detach` / `openSession` 等）、**SSE 事件协议**(`ChatStreamEvent`,`web/src/types/chat.ts`）和 `/api/*` 的**响应结构**若发生 breaking change，需同步调整 driver / streaming.ts / mock 后端。
 - 若 `ChatMessage` / `ChatToolRecord` 类型发生 breaking change，需同步调整导出脚本。
 - **headless 验证注意**：默认 800×600 视口会触发真实 App 的窄屏媒体查询把右侧面板强制收起，验证面板联动必须 `--window-size=1440,900`;`--virtual-time-budget` 会冻结 WAAPI/motion 动画（气泡停在 opacity:0)，截图里消息"消失"是伪影，要看 DOM；同一 Chromium 二进制的多次 headless 运行共享 profile,localStorage 会恢复上次案例，验证特定案例务必带 `#/case/<id>`。

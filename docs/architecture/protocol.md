@@ -87,7 +87,7 @@
 | **Master → Worker** | `config:sync` / `host_rpc:result` / `worker:shutdown` | 广播最新配置（更新模型/代理/LibreOffice 路径；扩展注册类配置变更则由 Master `markWorkersStale()` 淘汰空闲 worker 并标记忙碌 worker 为 `stale`，下个会话自动生效）、回传 HostRpc 结果、优雅退出信号 |
 | **Worker → Master** | `worker:ready` / `worker:fatal` | 报告子进程就绪耗时或不可恢复异常 |
 | **Worker → Master** | `turn:event` / `turn:done` | 转发归一化事件；`turn:done` 附带 `status`、`ProtocolErrorCode` 与最新 `contextUsage` 快照 |
-| **Worker → Master** | `turn:steer_result` / `turn:cancel_steer_result` / `session:op_result` | 返回异步控制操作结果 |
+| **Worker → Master** | `turn:steer_result` / `turn:cancel_steer_result` / `session:op_result` / `config:sync_result` | 返回异步控制及带 `reqId` 的 `config:sync`（`ok` / `error`）操作结果 |
 | **Worker → Master** | `bridge:question_ask` / `bridge:permission_ask` | 请求 Master 向对应 `(sessionId, turnId)` 推送提问或审批卡片 |
 | **Worker → Master** | `host_rpc:call` | 代理调用 Master 共享服务：`uno`、`channel`、`host_tool`、`mcp`、`config`、`skills`、`l3`、`mcp_status` |
 

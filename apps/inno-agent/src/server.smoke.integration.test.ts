@@ -226,23 +226,22 @@ describe("server smoke", () => {
 			});
 			expect(model.status).toBe(200);
 
-			let commandsFinished = false;
-			const commands = api("/api/commands").then((res) => { commandsFinished = true; return res; });
-			await new Promise((resolveWait) => setTimeout(resolveWait, 100));
-			expect(commandsFinished).toBe(false);
+			// In worker-pool mode, Master serves /api/commands from standalone metadata
+			// without blocking on a worker's slow session_start hook.
+			const commands = await api("/api/commands");
+			expect(commands.status).toBe(200);
 			startupReleased = true;
 			startupResponse!.end("ready");
-			expect((await commands).status).toBe(200);
 			const settings = await (await api("/api/settings")).json() as { defaultProvider: string; defaultModel: string };
 			expect(settings).toMatchObject({ defaultProvider: "startup-provider", defaultModel: "startup-model" });
-			// Restore the provider fixture used by the remaining smoke scenarios.
-			await fetch(`http://127.0.0.1:${port}/api/settings/model`, {
-				method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ provider: "dummy", model: "dummy-model" }),
-			});
-			await fetch(`http://127.0.0.1:${port}/api/settings/providers/startup-provider`, { method: "DELETE" });
 		} finally {
 			startupReleased = true;
 			startupResponse?.end("ready");
+			// Restore the provider fixture used by the remaining smoke scenarios.
+			await fetch(`http://127.0.0.1:${port}/api/settings/model`, {
+				method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ provider: "dummy", model: "dummy-model" }),
+			}).catch(() => {});
+			await fetch(`http://127.0.0.1:${port}/api/settings/providers/startup-provider`, { method: "DELETE" }).catch(() => {});
 		}
 	}, 30_000);
 

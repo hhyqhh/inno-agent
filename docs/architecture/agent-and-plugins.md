@@ -1,15 +1,15 @@
 # Agent Core & Plugin Architecture
 
-Inno Agent builds on `@earendil-works/pi-coding-agent` without modifying the upstream SDK kernel. All learning behavior, domain tools, and runtime policies are wired through modular extensions (`apps/inno-agent/src/agent/extensions/`) and orchestrated by `TurnOrchestrator` across two execution modes (`in-process` and `worker-pool`). Communication contracts live in [protocol.md](./protocol.md).
+Inno Agent builds on `@earendil-works/pi-coding-agent` without modifying the upstream SDK kernel. All learning behavior, domain tools, and runtime policies are wired through modular extensions (`apps/inno-agent/src/agent/extensions/`) and orchestrated by `TurnOrchestrator` over the multi-process `worker-pool` executor. Communication contracts live in [protocol.md](./protocol.md).
 
 ## Execution Modes, Orchestration & Extensions
 
-- **`apps/inno-agent/src/agent/executor.ts`**: Unified `AgentExecutor` facade switching between `InProcessAgentExecutor` (default when `INNO_EXECUTION_MODE` is unset) and `WorkerPoolExecutor` (`INNO_EXECUTION_MODE=worker-pool`, injected by default in Electron via `electron/server-process.js`).
+- **`apps/inno-agent/src/agent/executor.ts`**: Unified `AgentExecutor` facade backed by `WorkerPoolExecutor` in production (with a lightweight `createIdleAgentExecutor()` placeholder prior to bootstrap or after shutdown).
 - **`apps/inno-agent/src/agent/turn-orchestrator.ts`**: Shared turn orchestration and `StreamRegistry` lifecycle used across Web SSE, IM channels (`PersonalChannelDispatcher`), and `CronScheduler`.
 - **`apps/inno-agent/src/agent/worker-pool.ts`, `worker-entry.ts`, `worker-protocol.ts`, `worker-host-rpc.ts`**: Master-side per-session FIFO queues, `quiesceSession`/`resumeSession`, warm worker pooling, affinity reuse, and `HostRpc` proxy (`uno`, `channel`, `host_tool`, `mcp`, `config`, `skills`, `l3`, `mcp_status`) over Node IPC.
-- **`apps/inno-agent/src/agent/pi-session-runtime.ts` & `session-file-ops.ts`**: Instantiated per-runtime wrapper around PI `AgentSession` APIs (replaces the old global singleton pattern for workers) plus stateless JSONL branch/session helpers.
-- **`apps/inno-agent/src/agent/extensions/`**: Modular extension slices (`session-extensions.ts`, `workspace-context.ts`, `workspace-guard.ts`, `domain-tools.ts`, `bundled-plugins.ts`, `hook-context-isolation.ts`, `compaction-cache-policy.ts`) loaded via the shared `jiti` loader (`agent/plugin-loader.ts`).
-- **Frozen `in-process` compatibility layer (`agent/pi-runner.ts`, `agent/inno-extension.ts`, `agent/observability-extension.ts`, `agent/mcp-extension.ts`)**: Thin compatibility facade kept for CLI TUI and `in-process` server mode (see [migration-roadmap.md](../guidelines/migration-roadmap.md)).
+- **`apps/inno-agent/src/agent/pi-session-runtime.ts` & `session-file-ops.ts`**: Instantiated per-runtime wrapper around PI `AgentSession` APIs (used inside Worker subprocesses and standalone Master model/skill lookup) plus stateless JSONL branch/session helpers.
+- **`apps/inno-agent/src/agent/extensions/`**: Modular extension slices (`session-extensions.ts`, `workspace-context.ts`, `workspace-guard.ts`, `domain-tools.ts`, `bundled-plugins.ts`, `hook-context-isolation.ts`, `compaction-cache-policy.ts`) composed by `agent/inno-extension.ts`.
+- **Runtime facades (`agent/pi-runner.ts`, `agent/inno-extension.ts`, `agent/observability-extension.ts`, `agent/mcp-extension.ts`)**: Thin delegates over `PiSessionRuntime` for Worker subprocesses, Master standalone helpers, and CLI TUI.
 - **`apps/inno-agent/src/agent/capabilities.ts` & `side-completion.ts`**: `AgentCapabilityBundle` factory plus session-less side-channel completions (`completePromptOnce`, BTW, topic generation).
 - **`apps/inno-agent/src/agent/system-prompt.ts` & `provider-sync.ts`**: `INNO_SYSTEM_PROMPT` and runtime provider/subagent credential sync.
 - **`apps/inno-agent/src/agent/workspace-path-guard.ts`**: Path containment guard ensuring agent file operations stay within active workspace boundaries.
@@ -24,7 +24,7 @@ Inno Agent builds on `@earendil-works/pi-coding-agent` without modifying the ups
 
 ## Bundled Plugins & Jiti Integration
 
-Bundled TS-only plugins (`@juicesharp/rpiv-todo`, `pi-web-access`, `@injaneity/pi-computer-use`, `pi-subagents`, `pi-mcp-adapter`) load at runtime via `jiti`.
+Compiled plugins (`pi-smart-compact`, `pi-web-access`, `pi-subagents`) load via native ESM, while remaining TS-only plugins (`@juicesharp/rpiv-todo`, `@gotgenes/pi-permission-system`, `@injaneity/pi-computer-use`, `pi-mcp-adapter`, `pi-sandbox`, `pi-literature-review`) load at runtime via the shared `jiti` loader (`agent/plugin-loader.ts`).
 
 ### Permission System (`agent/permission-bridge.ts`, `agent/permission-system-config.ts`)
 
@@ -32,11 +32,9 @@ Bundled TS-only plugins (`@juicesharp/rpiv-todo`, `pi-web-access`, `@injaneity/p
 - Writes default policy template to `<configDir>/extensions/pi-permission-system/config.json` on first run (`"*": allow` fallback for Inno tools, bash `ask` with read-only allowlist, computer-use side effects gated to `ask`, destructive commands & sensitive paths hard-denied).
 - Modes (`plugins.permissionSystem.mode`): `default` / `auto` / `yolo`. Updating via `PUT /api/settings/permissions` writes the policy file asynchronously and triggers a resource reload (`config:sync` in `worker-pool`). See [permissions-and-sandbox.md](../features/permissions-and-sandbox.md).
 
-### Extension Lifecycle by Execution Mode (`in-process` vs `worker-pool`)
+### Extension Lifecycle (`worker-pool`)
 
-- Via `GET /api/plugins` (`server/routes/plugins.ts`), `office-engine`, `computer-use`, and `codemode` adapt `activation` and `restartRequired` to the active executor (`getAgentExecutor().mode`):
-  - **`worker-pool` mode (Electron default)**: `activation` is `"session-reload"` and `restartRequired` stays `false`. `server-app.ts` tracks a worker extension fingerprint (`officeEngine`, `computerUse`, `codemode`, `smartCompact`, `literatureReview`, `todo`, `webAccess`, `permissionSystem`, `subagents`) inside `configStore.onSync` and invokes `WorkerPoolExecutor.markWorkersStale()`, immediately recycling idle workers and retiring busy workers after their active turn; `worker-entry.ts` also syncs LibreOffice configured paths on init/`config:sync`, while `McpHub.reload()` already handles `mcp.enabled` changes.
-  - **`in-process` mode (CLI / standalone default)**: `activation` remains `"restart"`, and `restartRequired: true` is reported relative to the boot-time baseline (since extensions register once at `AgentSession` initialization).
+- Via `GET /api/plugins` (`server/routes/plugins.ts`), `office-engine`, `computer-use`, and `codemode` report `activation: "session-reload"` and `restartRequired: false`. `server-app.ts` tracks a worker extension fingerprint (`officeEngine`, `computerUse`, `codemode`, `smartCompact`, `literatureReview`, `todo`, `webAccess`, `permissionSystem`, `subagents`) inside `configStore.onSync` and invokes `WorkerPoolExecutor.markWorkersStale()`, immediately recycling idle workers and retiring busy workers after their active turn; `worker-entry.ts` also syncs LibreOffice configured paths on init/`config:sync`, while `McpHub.reload()` already handles `mcp.enabled` changes.
 
 ### Computer Use (`@injaneity/pi-computer-use`)
 

@@ -78,8 +78,6 @@ async function startChatStream(c: HttpContext, ctx: ChatRouteContext) {
 		workspaceRegistry,
 		dataDir,
 		sessionFileFromId,
-		releaseQueueFromQuestionBlockedTurn,
-		getQueueBlocker,
 		updateSessionQuestionMetadata,
 		recordCurrentSessionChannel,
 		maybeAutoGenerateTopic,
@@ -106,13 +104,6 @@ async function startChatStream(c: HttpContext, ctx: ChatRouteContext) {
 	}
 	if (streamRegistry.hasActiveSessionWork(requestedSessionId)) {
 		return honoJson(c, 409, { error: "Session already has an active chat turn" });
-	}
-	const blocker = getQueueBlocker?.() ?? null;
-	const isBlockedByOtherSession = Boolean(blocker && blocker.sessionId !== requestedSessionId);
-	// An unanswered question keeps its slot. Accept normal submissions into
-	// the same queue so they survive navigation and run in submission order.
-	if (isBlockedByOtherSession && blocker?.questionPending && body.takeover === true) {
-		releaseQueueFromQuestionBlockedTurn(requestedSessionId);
 	}
 	const targetSessionPath = await sessionFileFromId(join(dataDir, "sessions"), requestedSessionId);
 	if (!targetSessionPath || !(await fileExistsAsync(targetSessionPath))) {
@@ -224,10 +215,7 @@ async function startChatStream(c: HttpContext, ctx: ChatRouteContext) {
 			attachments: streamAttachments,
 		});
 	}
-	orchestrator.announceQueued(
-		state,
-		isBlockedByOtherSession && blocker && !blocker.questionPending ? { blocking: blocker } : undefined,
-	);
+	orchestrator.announceQueued(state);
 
 	// A queued turn belongs to the orchestrator. Detaching this view must not
 	// stop persistence, workspace tracking or a later replay of its events.

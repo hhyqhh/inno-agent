@@ -1,8 +1,7 @@
 import type { Stats } from "node:fs";
 import { access, readdir, readFile, stat } from "node:fs/promises";
 import { extname, join } from "node:path";
-import { queueBusyResponse, type runQueueOpWithTimeout } from "../queue-guard.js";
-import { applyWorkspaceCwd, completePromptOnce, getCurrentSessionId, getLoadedSkills } from "../../agent/pi-runner.js";
+import { completePromptOnce, getLoadedSkills } from "../../agent/pi-runner.js";
 import { streamRegistry } from "../../chat/stream-registry.js";
 import type { SkillLibraryItem } from "../../content-source/types.js";
 import { logger } from "../../logger.js";
@@ -68,8 +67,6 @@ export interface WorkspacesRouteContext {
 	listSkillLibrary: () => Promise<SkillLibraryItem[]>;
 	scheduleSkillsReload: () => void;
 	sessionFileFromId: (sessionDir: string, id: string) => string | null | Promise<string | null>;
-	releaseQueueFromQuestionBlockedTurn: (sessionId: string) => void;
-	runQueueOpWithTimeout: typeof runQueueOpWithTimeout;
 }
 
 // ---------------------------------------------------------------------------
@@ -120,8 +117,6 @@ export function registerWorkspacesRoutes(app: HttpApp, ctx: WorkspacesRouteConte
 		importWorkspaceZip,
 		scheduleSkillsReload,
 		sessionFileFromId,
-		releaseQueueFromQuestionBlockedTurn,
-		runQueueOpWithTimeout,
 	} = ctx;
 	const resolveWorkspaceRoot = (id: string) => ctx.workspaceRegistry.resolveWorkspaceDirByIdAsync(id);
 	const safeWorkspacePath = async (workspaceId: string | null | undefined, userPath: string) => {
@@ -222,19 +217,6 @@ export function registerWorkspacesRoutes(app: HttpApp, ctx: WorkspacesRouteConte
 		};
 	};
 
-	const refreshActiveSessionCwdIfBound = async (workspaceId: string, clientSignal: AbortSignal): Promise<boolean> => {
-		const activeSessionId = getCurrentSessionId();
-		if (!activeSessionId) return true;
-		const boundWorkspaceId = await ctx.workspaceRegistry.getSessionWorkspaceIdAsync(activeSessionId);
-		if (boundWorkspaceId !== workspaceId) return true;
-		// applyWorkspaceCwd expects the session JSONL file path (not a workspace directory).
-		const sessionPath = await sessionFileFromId(join(dataDir, "sessions"), activeSessionId);
-		if (!sessionPath) return true;
-		releaseQueueFromQuestionBlockedTurn(activeSessionId);
-		const applied = await runQueueOpWithTimeout(clientSignal, (signal) => applyWorkspaceCwd(sessionPath, { signal }));
-		return applied !== null;
-	};
-
 	app.get("/api/workspace/activity", async (c) => {
 		const workspaceId = c.req.query("workspaceId")?.trim() || TEMP_WORKSPACE_ID;
 		const workspaces = await ctx.workspaceRegistry.listWorkspacesAsync();
@@ -307,8 +289,6 @@ export function registerWorkspacesRoutes(app: HttpApp, ctx: WorkspacesRouteConte
 			if (body.externalPath === null) {
 				const updated = await ctx.workspaceRegistry.updateWorkspaceLocationAsync(id, null);
 				if (!updated) return honoJson(c, 404, { error: "Workspace not found" });
-				const refreshed = await refreshActiveSessionCwdIfBound(id, c.req.raw.signal);
-				if (!refreshed) return queueBusyResponse(c);
 				return honoJson(c, 200, { workspace: updated });
 			}
 			const validation = await validateExternalWorkspaceDirAsync(body.externalPath, await collectForbiddenRootsAsync());
@@ -328,8 +308,6 @@ export function registerWorkspacesRoutes(app: HttpApp, ctx: WorkspacesRouteConte
 			}
 			const updated = await ctx.workspaceRegistry.updateWorkspaceLocationAsync(id, validation.realPath);
 			if (!updated) return honoJson(c, 404, { error: "Workspace not found" });
-			const refreshed = await refreshActiveSessionCwdIfBound(id, c.req.raw.signal);
-			if (!refreshed) return queueBusyResponse(c);
 			return honoJson(c, 200, { workspace: updated, ...(migration ? { migration } : {}) });
 		} catch (err) {
 			logger.error({ err, workspaceId: id }, "failed to update workspace location");
@@ -531,23 +509,6 @@ export function registerWorkspacesRoutes(app: HttpApp, ctx: WorkspacesRouteConte
 		if (!ctx.workspaceRegistry.bindSession(sessionId, targetWorkspaceId)) {
 			return honoJson(c, 404, { error: "Target workspace not found" });
 		}
-		if (getCurrentSessionId() === sessionId) {
-			releaseQueueFromQuestionBlockedTurn(sessionId);
-			try {
-				const applied = await runQueueOpWithTimeout(c.req.raw.signal, async (signal) => {
-					const currentPath = await sessionFileFromId(join(dataDir, "sessions"), sessionId);
-					if (!currentPath) throw new Error("Session not found");
-					return applyWorkspaceCwd(currentPath, { signal });
-				});
-				if (applied === null) {
-					ctx.workspaceRegistry.bindSession(sessionId, sourceWorkspaceId);
-					return queueBusyResponse(c);
-				}
-			} catch (err) {
-				ctx.workspaceRegistry.bindSession(sessionId, sourceWorkspaceId);
-				return honoJson(c, 500, { error: err instanceof Error ? err.message : "Failed to bind target workspace" });
-			}
-		}
 
 		const files = await transferWorkspaceFiles({ preview, sourceRoot, targetRoot, fileActions });
 		return honoJson(c, 200, {
@@ -578,15 +539,6 @@ export function registerWorkspacesRoutes(app: HttpApp, ctx: WorkspacesRouteConte
 		if (!workspaceId) return honoJson(c, 400, { error: "Missing workspaceId" });
 		const ok = ctx.workspaceRegistry.bindSession(sessionId, workspaceId);
 		if (!ok) return honoJson(c, 404, { error: "Workspace not found" });
-		// If the rebinding affects the currently active session, refresh agent cwd.
-		if (getCurrentSessionId() === sessionId) {
-			const sessionPath = await sessionFileFromId(join(dataDir, "sessions"), sessionId);
-			if (sessionPath) {
-				releaseQueueFromQuestionBlockedTurn(sessionId);
-				const applied = await runQueueOpWithTimeout(c.req.raw.signal, (signal) => applyWorkspaceCwd(sessionPath, { signal }));
-				if (applied === null) return queueBusyResponse(c);
-			}
-		}
 		return honoJson(c, 200, { sessionId, workspaceId });
 	});
 }

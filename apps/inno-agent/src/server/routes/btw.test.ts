@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { getAgentExecutor, InProcessAgentExecutor, setAgentExecutor, type AgentExecutor } from "../../agent/executor.js";
+import { createIdleAgentExecutor, getAgentExecutor, setAgentExecutor, type AgentExecutor } from "../../agent/executor.js";
 import { routeTestApp } from "../http-test-helpers.js";
 import { buildBtwContextDigest, registerBtwRoutes, type BtwRouteContext } from "./btw.js";
 import { flushAllJsonWrites } from "../../storage/file-store.js";
@@ -317,25 +317,43 @@ describe("registerBtwRoutes /api/btw/ask/stream", () => {
 
 describe("registerBtwRoutes /api/btw/bring-back", () => {
 	it("appends the confirmed Q/A as a session notification", async () => {
-		mockedAppend.mockResolvedValue(undefined);
-		const res = await reqJson("POST", "/api/btw/bring-back", {
-			sessionId: "sess-1",
-			question: "什么是闭包？",
-			answer: "闭包是…",
+		const prevExecutor = getAgentExecutor();
+		setAgentExecutor({
+			...createIdleAgentExecutor(),
+			appendAssistantNotificationInSession: mockedAppend,
 		});
-		expect(res.status).toBe(200);
-		expect(await res.body()).toEqual({ ok: true });
-		const [path, text] = mockedAppend.mock.calls[0];
-		expect(path).toBe(sessionFile);
-		expect(text).toContain("📌 旁注问答");
-		expect(text).toContain("Q: 什么是闭包？");
-		expect(text).toContain("A: 闭包是…");
+		try {
+			mockedAppend.mockResolvedValue(undefined);
+			const res = await reqJson("POST", "/api/btw/bring-back", {
+				sessionId: "sess-1",
+				question: "什么是闭包？",
+				answer: "闭包是…",
+			});
+			expect(res.status).toBe(200);
+			expect(await res.body()).toEqual({ ok: true });
+			const [path, text] = mockedAppend.mock.calls[0];
+			expect(path).toBe(sessionFile);
+			expect(text).toContain("📌 旁注问答");
+			expect(text).toContain("Q: 什么是闭包？");
+			expect(text).toContain("A: 闭包是…");
+		} finally {
+			setAgentExecutor(prevExecutor);
+		}
 	});
 
 	it("returns 500 when the append fails", async () => {
-		mockedAppend.mockRejectedValue(new Error("queue busy"));
-		const res = await reqJson("POST", "/api/btw/bring-back", { sessionId: "sess-1", question: "q", answer: "a" });
-		expect(res.status).toBe(500);
+		const prevExecutor = getAgentExecutor();
+		setAgentExecutor({
+			...createIdleAgentExecutor(),
+			appendAssistantNotificationInSession: mockedAppend,
+		});
+		try {
+			mockedAppend.mockRejectedValue(new Error("queue busy"));
+			const res = await reqJson("POST", "/api/btw/bring-back", { sessionId: "sess-1", question: "q", answer: "a" });
+			expect(res.status).toBe(500);
+		} finally {
+			setAgentExecutor(prevExecutor);
+		}
 	});
 
 	it("uses session-scoped investigation prompt and anchorEntryId on /api/btw/ask", async () => {
@@ -367,7 +385,7 @@ describe("registerBtwRoutes /api/btw/bring-back", () => {
 		const appendViaExecutor = vi.fn(async () => {});
 		const prevExecutor = getAgentExecutor();
 		const fakeWorkerExecutor = {
-			...new InProcessAgentExecutor(),
+			...createIdleAgentExecutor(),
 			mode: "worker-pool" as const,
 			appendAssistantNotificationInSession: appendViaExecutor,
 		} as unknown as AgentExecutor;

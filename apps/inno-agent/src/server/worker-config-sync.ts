@@ -56,8 +56,7 @@ export function createWorkerConfigSyncTracker(deps: {
 		},
 		onConfigSync(next: InnoConfig): void {
 			syncConfig(next);
-			const executor = getAgentExecutor();
-			if (executor.mode === "worker-pool") executor.syncConfig(next);
+			getAgentExecutor().syncConfig(next);
 
 			const pool = deps.getWorkerPool();
 			const hub = deps.getMcpHub();

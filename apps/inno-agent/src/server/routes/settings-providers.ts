@@ -36,18 +36,12 @@ export interface SettingsProvidersDeps {
 }
 
 async function syncProviderRuntime(updatedConfig: InnoConfig): Promise<void> {
-	const session = getSessionIfInitialized();
-	const executor = getAgentExecutor();
-	// In worker-pool mode, executor.refreshConfiguredProviders() only broadcasts
-	// to child workers. Also refresh the host ModelRegistry when the host session
-	// is initialized so GET /api/settings (availableModels) and switchModel stay
-	// in sync with config.json.
-	if (session && executor.mode === "worker-pool") {
+	// Refresh the Master standalone ModelRegistry (if initialized) and broadcast
+	// provider updates to worker processes.
+	if (getSessionIfInitialized()) {
 		await refreshConfiguredProviders(updatedConfig);
 	}
-	if (session || executor.mode === "worker-pool") {
-		await executor.refreshConfiguredProviders(updatedConfig);
-	}
+	await getAgentExecutor().refreshConfiguredProviders(updatedConfig);
 }
 
 function parseModelConfig(value: unknown): InnoModelConfig {

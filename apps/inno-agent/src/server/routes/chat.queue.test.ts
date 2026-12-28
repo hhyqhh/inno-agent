@@ -3,8 +3,8 @@ import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { expect, it, vi } from "vitest";
-import { getAgentExecutor, setAgentExecutor, type AgentExecutor } from "../../agent/executor.js";
-import { createEmptySessionFile, runPromptStreamingInSession } from "../../agent/pi-runner.js";
+import { createIdleAgentExecutor, getAgentExecutor, setAgentExecutor, type AgentExecutor } from "../../agent/executor.js";
+import { createEmptySessionFile } from "../../agent/pi-runner.js";
 import { streamRegistry, type SessionStreamState } from "../../chat/stream-registry.js";
 import { readText } from "../../storage/file-store.js";
 import { TEMP_WORKSPACE_ID } from "../../workspace/workspace-registry.js";
@@ -13,11 +13,6 @@ import { parseSessionContent } from "../../shared/session-parser.js";
 import { registerChatRoutes, type ChatRouteContext } from "./chat.js";
 import { registerChatStreamRoutes } from "./chat-stream.js";
 import { registerSessionsRoutes, type SessionsRouteContext } from "./sessions.js";
-
-vi.mock("../../agent/pi-runner.js", async (importOriginal) => ({
-	...await importOriginal<typeof import("../../agent/pi-runner.js")>(),
-	runPromptStreamingInSession: vi.fn(),
-}));
 
 it("archives a cold question once and attaches it only to its original history entry", async () => {
 	const pending = {
@@ -66,14 +61,25 @@ it("keeps separate queued sessions in the listing while an older session waits f
 		baselineSessionRevision: "initial",
 	});
 	streamRegistry.publishStreamEvent(parked, { type: "stream_state", status: "running" });
+	streamRegistry.publishStreamEvent(parked, {
+		type: "question",
+		turnId: parked.turnId,
+		questionId: "q-parked",
+		params: { questions: [{ question: "Proceed?" }] },
+	});
 	let releaseQueuedRequests!: (result: string) => void;
 	const queueGate = new Promise<string>((resolve) => { releaseQueuedRequests = resolve; });
-	const runner = vi.mocked(runPromptStreamingInSession).mockReturnValue(queueGate);
+	const runner = vi.fn().mockReturnValue(queueGate);
+	const prevExecutor = getAgentExecutor();
+	setAgentExecutor({
+		...createIdleAgentExecutor(),
+		getStats: () => ({ total: 1, busy: 1, idle: 0, queuedWaiters: 2, maxWorkers: 1, warmWorkers: 0, unexpectedExits: 0 }),
+		runPromptStreamingInSession: runner,
+	});
 	const channelMetadata: SessionChannelMetadata = {
 		[parkedSessionId]: { channels: ["web"], origin: "web", updatedAt: parked.createdAt },
 	};
 	const queuedSessionIds: string[] = [];
-	const releaseQueueFromQuestionBlockedTurn = vi.fn();
 	const ctx = {
 		workspaceRegistry: {
 			getSessionWorkspaceId: () => TEMP_WORKSPACE_ID,
@@ -89,8 +95,6 @@ it("keeps separate queued sessions in the listing while an older session waits f
 		readSessionChannelMetadata: () => channelMetadata,
 		readSessionTopicMetadata: () => ({}),
 		readSessionQuestionMetadata: async () => ({}),
-		getQueueBlocker: () => ({ sessionId: parked.sessionId, turnId: parked.turnId, questionPending: true }),
-		releaseQueueFromQuestionBlockedTurn,
 	} as unknown as ChatRouteContext & SessionsRouteContext;
 	const streamApp = routeTestApp((router) => registerChatStreamRoutes(router, ctx));
 	try {
@@ -110,7 +114,6 @@ it("keeps separate queued sessions in the listing while an older session waits f
 			await reader.cancel();
 		}
 
-		expect(releaseQueueFromQuestionBlockedTurn).not.toHaveBeenCalled();
 		expect(streamRegistry.getActiveForSession(parked.sessionId)?.status).toBe("running");
 		await vi.waitFor(() => expect(runner.mock.calls.map(([file, prompt]) => [basename(file), prompt])).toEqual([
 			[queuedSessionIds[0], "请你"],
@@ -135,6 +138,7 @@ it("keeps separate queued sessions in the listing while an older session waits f
 			expect.objectContaining({ id: queuedSessionIds[1], name: "另一个会话", preview: "另一个会话" }),
 		]));
 	} finally {
+		setAgentExecutor(prevExecutor);
 		releaseQueuedRequests("");
 		await Promise.resolve();
 		const turns = queuedSessionIds.map((id) => streamRegistry.getActiveForSession(id)).filter((state): state is SessionStreamState => Boolean(state));

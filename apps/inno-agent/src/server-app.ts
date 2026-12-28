@@ -13,13 +13,10 @@ import { closeStateDb, openStateDb, type StateDb } from "./storage/state-db.js";
 import { closeL2Memory } from "./memory/l2/l2-memory.js";
 import {
 	completePromptOnce,
-	getCurrentSessionId,
 	getLoadedSkills,
 	getSessionIfInitialized,
-	setPromptEventObserver,
-	setWorkspaceCwdResolver,
 } from "./agent/pi-runner.js";
-import { getAgentExecutor, InProcessAgentExecutor, setAgentExecutor } from "./agent/executor.js";
+import { getAgentExecutor, resetAgentExecutor } from "./agent/executor.js";
 import type { WorkerPoolExecutor } from "./agent/worker-pool.js";
 import { permissionBridge } from "./agent/permission-bridge.js";
 import { questionBridge } from "./agent/question-bridge.js";
@@ -57,7 +54,6 @@ import {
 } from "./server/archive-importer.js";
 import { createChannelLifecycle } from "./server/channel-lifecycle.js";
 import { createFileConfigStore } from "./server/config-store.js";
-import { getQueueBlocker, releaseQueueFromQuestionBlockedTurn, runQueueOpWithTimeout } from "./server/queue-guard.js";
 import { createSessionMetadataStore } from "./server/session-metadata-store.js";
 import { createSkillRegistry } from "./server/skill-registry.js";
 import { attachTerminalWebSocket } from "./server/terminal-ws.js";
@@ -81,7 +77,6 @@ import {
 	type ParsedSession,
 } from "./shared/session-parser.js";
 import { mergeSessionAgentCommands } from "./shared/agent-command-store.js";
-import { recordToolWorkspaceActivity } from "./server/workspace-activity-store.js";
 import { flushAllLoggers, getLogContext, logger, runWithLogContext, sanitizeHomePath } from "./logger.js";
 import type { RuntimePaths } from "./runtime.js";
 import { DEFAULT_WORKSPACE_ID, WorkspaceRegistry } from "./workspace/workspace-registry.js";
@@ -377,28 +372,6 @@ export function createServerApp(options: ServerAppOptions): ServerApp {
 			runRecordStore = new RunRecordStore(join(dataDir, "runs"));
 			terminalManager = new TerminalSessionManager(workspaceRegistry, runRecordStore);
 
-			setWorkspaceCwdResolver((sessionPath: string) => {
-				const id = basename(sessionPath);
-				const workspaceId = workspaceRegistry.getSessionWorkspaceId(id);
-				return workspaceRegistry.resolveWorkspaceDir(workspaceId);
-			});
-			setPromptEventObserver((event, sessionPath) => {
-				if (event.type !== "tool_execution_start" && event.type !== "tool_execution_update") return;
-				if (event.type === "tool_execution_update" && event.args === undefined) return;
-				const sessionId = sessionPath ? basename(sessionPath) : getCurrentSessionId();
-				if (!sessionId) return;
-				const workspaceId = workspaceRegistry.getSessionWorkspaceId(sessionId);
-				const workspaceRoot = workspaceRegistry.resolveWorkspaceDir(workspaceId);
-				if (!workspaceRoot) return;
-				recordToolWorkspaceActivity(dataDir, {
-					sessionId,
-					workspaceId,
-					workspaceRoot,
-					toolName: event.toolName,
-					args: event.args,
-				});
-			});
-
 			await skillRegistry.migrateLegacyPiSkills();
 			channelLifecycle.initializeFromConfig();
 
@@ -529,8 +502,6 @@ export function createServerApp(options: ServerAppOptions): ServerApp {
 		installSkillZip, installSkillMarkdown, scheduleSkillsReload, importWorkspaceZip,
 		listSkillLibrary: (forceRefresh?: boolean) => contentHubCatalog.listSkillLibrary(forceRefresh),
 		sessionFileFromId: sessionFileFromIdAsync,
-		releaseQueueFromQuestionBlockedTurn,
-		runQueueOpWithTimeout,
 	};
 	const jobsCtx: JobsRouteContext = {
 		get jobStore() { return jobStore; },
@@ -557,7 +528,7 @@ export function createServerApp(options: ServerAppOptions): ServerApp {
 	const chatCtx: ChatRouteContext = {
 		get workspaceRegistry() { return workspaceRegistry; },
 		dataDir, paths,
-		sessionFileFromId: sessionFileFromIdAsync, releaseQueueFromQuestionBlockedTurn, getQueueBlocker,
+		sessionFileFromId: sessionFileFromIdAsync,
 		updateSessionQuestionMetadata: sessionMetaStore.updateSessionQuestionMetadata,
 		recordCurrentSessionChannel: sessionMetaStore.recordCurrentSessionChannel,
 		maybeAutoGenerateTopic: sessionMetaStore.maybeAutoGenerateTopic,
@@ -651,8 +622,6 @@ export function createServerApp(options: ServerAppOptions): ServerApp {
 					recordCurrentSessionChannel: sessionMetaStore.recordCurrentSessionChannel,
 					generateSessionTopic: sessionMetaStore.generateSessionTopic,
 					sessionFileFromId: sessionFileFromIdAsync,
-					releaseQueueFromQuestionBlockedTurn,
-					runQueueOpWithTimeout,
 				},
 				workspaces: workspaceRoutes,
 				practice: {
@@ -775,8 +744,6 @@ export function createServerApp(options: ServerAppOptions): ServerApp {
 	function cleanupSync(): void {
 		skillsReloader.cancel();
 		eventLoopMonitor.stop();
-		setWorkspaceCwdResolver(null);
-		setPromptEventObserver(null);
 		questionBridge.setPersistence(null);
 		permissionBridge.setPersistence(null);
 		try { scheduler?.stop(); } catch { /* best effort */ }
@@ -801,7 +768,7 @@ export function createServerApp(options: ServerAppOptions): ServerApp {
 			...channelLifecycle.stopRealtimeChannels(),
 		];
 		await Promise.allSettled(asyncCleanups);
-		if (poolToReset && getAgentExecutor() === poolToReset) setAgentExecutor(new InProcessAgentExecutor());
+		if (poolToReset && getAgentExecutor() === poolToReset) resetAgentExecutor();
 		// Detach the turn ledger only after executor shutdown finishes so
 		// gracefully aborted turns can still record their terminal state.
 		streamRegistry.clearLedgerIf(turnLedgerAdapter);

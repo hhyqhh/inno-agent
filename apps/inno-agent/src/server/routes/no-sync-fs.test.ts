@@ -48,7 +48,6 @@ describe("request-path sync I/O guard", () => {
 	const checkedFiles = [
 		...routeFiles,
 		join(SERVER_DIR, "http-app.ts"),
-		join(SERVER_DIR, "queue-guard.ts"),
 		join(SERVER_DIR, "http-helpers.ts"),
 		join(SERVER_DIR, "hono-helpers.ts"),
 		join(SERVER_DIR, "sse.ts"),

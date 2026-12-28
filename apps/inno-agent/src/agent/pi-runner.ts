@@ -6,7 +6,7 @@
  * `PiSessionRuntime` instance (and its attached `ModelRuntimeProvider`).
  */
 import type { ImageContent, Model } from "@earendil-works/pi-ai";
-import type { AgentSession, AgentSessionEvent } from "@earendil-works/pi-coding-agent";
+import type { AgentSession } from "@earendil-works/pi-coding-agent";
 import type { ChannelRegistry } from "../channels/channel.js";
 import type { InnoConfig } from "../config.js";
 import type { RuntimePaths } from "../runtime.js";
@@ -83,16 +83,6 @@ export const completeSideQuestion = defaultPiRuntime.completeSideQuestion;
 export const completeSideQuestionDetailed = defaultPiRuntime.completeSideQuestionDetailed;
 export const streamSideQuestion = defaultPiRuntime.streamSideQuestion;
 
-export function setWorkspaceCwdResolver(fn: ((sessionPath: string) => string | null) | null): void {
-	defaultPiRuntime.setWorkspaceCwdResolver(fn);
-}
-
-export function setPromptEventObserver(
-	observer: ((event: AgentSessionEvent, sessionPath: string | null) => void) | null,
-): void {
-	defaultPiRuntime.setPromptEventObserver(observer);
-}
-
 export function initStandaloneRuntime(config: InnoConfig, paths: RuntimePaths): Promise<void> {
 	return defaultPiRuntime.initStandalone(config, paths);
 }
@@ -126,10 +116,6 @@ export function listSlashCommands(): SlashCommandItem[] {
 	return defaultPiRuntime.listSlashCommands();
 }
 
-export function abortCurrentPrompt(): Promise<void> {
-	return defaultPiRuntime.abortCurrentPrompt();
-}
-
 export function abortPromptForTurnToken(token: string): Promise<boolean> {
 	return defaultPiRuntime.abortPromptForTurnToken(token);
 }
@@ -146,10 +132,6 @@ export function steerPromptForTurnToken(
 
 export function cancelSteerForTurnToken(token: string, steerId: string): Promise<boolean> {
 	return defaultPiRuntime.cancelSteerForTurnToken(token, steerId);
-}
-
-export function abortJobPromptInSession(sessionPath: string): Promise<boolean> {
-	return defaultPiRuntime.abortJobPromptInSession(sessionPath);
 }
 
 export function getCurrentSessionId(): string {
@@ -170,10 +152,6 @@ export function applyChatThinkingLevel(provider: string, modelId: string): void 
 
 export function getCurrentSessionChannelHint(): RuntimeChannelHint {
 	return defaultPiRuntime.getCurrentSessionChannelHint();
-}
-
-export function appendAssistantNotification(text: string, model = "scheduler"): void {
-	defaultPiRuntime.appendAssistantNotification(text, model);
 }
 
 export function appendAssistantNotificationInSession(
@@ -223,37 +201,16 @@ export function branchSessionBeforeUserMessage(
 	return defaultPiRuntime.branchSessionBeforeUserMessage(sessionPath, entryId, opts);
 }
 
-export function applyWorkspaceCwd(sessionPath: string, opts?: { signal?: AbortSignal }): Promise<void> {
-	return defaultPiRuntime.applyWorkspaceCwd(sessionPath, opts);
-}
-
 export function createNewSession(opts?: { signal?: AbortSignal }): Promise<string> {
 	return defaultPiRuntime.createNewSession(opts);
-}
-
-export function detachActiveSession(opts?: { signal?: AbortSignal }): Promise<void> {
-	return defaultPiRuntime.detachActiveSession(opts);
 }
 
 export function createEmptySessionFile(opts?: { cwd?: string; sessionDir?: string }): Promise<string> {
 	return defaultPiRuntime.createEmptySessionFile(opts);
 }
 
-export function getActivePromptToken(): string | null {
-	return defaultPiRuntime.getActivePromptToken();
-}
-
 export function getLoadedSkills() {
 	return defaultPiRuntime.getLoadedSkills();
-}
-
-export function runPrompt(
-	prompt: string,
-	images?: ImageContent[],
-	imageFallbackPrompt?: string,
-	attachmentContext?: string,
-): Promise<string> {
-	return defaultPiRuntime.runPrompt(prompt, images, imageFallbackPrompt, attachmentContext);
 }
 
 export function runPromptSerialized(
@@ -263,25 +220,6 @@ export function runPromptSerialized(
 	attachmentContext?: string,
 ): Promise<string> {
 	return defaultPiRuntime.runPromptSerialized(prompt, images, imageFallbackPrompt, attachmentContext);
-}
-
-export function runPromptInSession(
-	sessionPath: string,
-	prompt: string,
-	images?: ImageContent[],
-	imageFallbackPrompt?: string,
-	attachmentContext?: string,
-): Promise<string> {
-	return defaultPiRuntime.runPromptInSession(sessionPath, prompt, images, imageFallbackPrompt, attachmentContext);
-}
-
-export function runPromptStreaming(
-	prompt: string,
-	onEvent: StreamEventCallback,
-	images?: ImageContent[],
-	imageFallbackPrompt?: string,
-): Promise<string> {
-	return defaultPiRuntime.runPromptStreaming(prompt, onEvent, images, imageFallbackPrompt);
 }
 
 export function runPromptStreamingInSession(

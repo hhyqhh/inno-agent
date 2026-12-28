@@ -3,17 +3,12 @@ import { readdir, rm, stat } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { honoJson, type HttpApp, parseHonoJsonBody, parseHonoValidatedBody, requireAgent } from "../hono-helpers.js";
 import { HttpError } from "../http-helpers.js";
-import { queueBusyResponse, type runQueueOpWithTimeout } from "../queue-guard.js";
-import { buildContextUsage, unavailableContextUsage } from "../../agent/context-usage.js";
+import { unavailableContextUsage } from "../../agent/context-usage.js";
 import { getAgentExecutor } from "../../agent/executor.js";
 import {
 	createEmptySessionFile,
-	detachActiveSession,
-	getActivePromptToken,
 	getCurrentSessionId,
-	getSession,
 	SessionEditError,
-	switchSessionFile,
 } from "../../agent/pi-runner.js";
 import { streamRegistry } from "../../chat/stream-registry.js";
 import type { RemoteContentSource } from "../../content-source/index.js";
@@ -104,8 +99,6 @@ export interface SessionsRouteContext {
 	recordCurrentSessionChannel: (channel: SessionChannel, explicitSessionId?: string, options?: { setOriginIfEmpty?: boolean }) => void;
 	generateSessionTopic: (summary: SessionSummary, messages: SessionMessageSummary[]) => Promise<string>;
 	sessionFileFromId: (sessionDir: string, id: string) => string | null | Promise<string | null>;
-	releaseQueueFromQuestionBlockedTurn: (sessionId: string) => void;
-	runQueueOpWithTimeout: typeof runQueueOpWithTimeout;
 }
 
 // ---------------------------------------------------------------------------
@@ -377,8 +370,6 @@ export function registerSessionsRoutes(app: HttpApp, ctx: SessionsRouteContext) 
 		recordCurrentSessionChannel,
 		generateSessionTopic,
 		sessionFileFromId,
-		releaseQueueFromQuestionBlockedTurn,
-		runQueueOpWithTimeout,
 	} = ctx;
 
 	const resolveParsedSession = (filePath: string) =>
@@ -404,53 +395,47 @@ export function registerSessionsRoutes(app: HttpApp, ctx: SessionsRouteContext) 
 			return honoJson(c, 404, { error: "Session not found" });
 		}
 		const executor = getAgentExecutor();
-		if (executor.mode === "worker-pool") {
-			// 1. Hot path: in-memory worker-pool cache (already model-key checked).
-			const cached = executor.getSessionContextUsage?.(id);
-			if (cached && cached.status === "ready") {
-				return honoJson(c, 200, cached);
+		// 1. Hot path: in-memory worker-pool cache (already model-key checked).
+		const cached = executor.getSessionContextUsage?.(id);
+		if (cached && cached.status === "ready") {
+			return honoJson(c, 200, cached);
+		}
+		// 2. Durable snapshot in state.db: survives restarts without waking a worker.
+		//    Skip legacy "pending" post-compaction snapshots so they recompute into
+		//    an immediate local estimate on demand.
+		const currentModelKey = getCurrentModelKey?.();
+		const persisted = readSessionContextUsage?.(id, currentModelKey);
+		if (persisted && persisted.status === "ready") {
+			executor.seedSessionContextUsage?.(id, persisted, currentModelKey);
+			return honoJson(c, 200, persisted);
+		}
+		// 3. On-demand fallback for legacy sessions, post-model-switch, or post-branch:
+		//    uses only an immediately available worker and persists the computed snapshot.
+		if (executor.inspectSessionContextUsage) {
+			const controller = new AbortController();
+			const outgoing = c.env?.outgoing;
+			const onAbort = () => {
+				if (!outgoing?.writableEnded) controller.abort();
+			};
+			if (c.req.raw.signal.aborted || outgoing?.destroyed) {
+				return RESPONSE_ALREADY_SENT;
 			}
-			// 2. Durable snapshot in state.db: survives restarts without waking a worker.
-			//    Skip legacy "pending" post-compaction snapshots so they recompute into
-			//    an immediate local estimate on demand.
-			const currentModelKey = getCurrentModelKey?.();
-			const persisted = readSessionContextUsage?.(id, currentModelKey);
-			if (persisted && persisted.status === "ready") {
-				executor.seedSessionContextUsage?.(id, persisted, currentModelKey);
-				return honoJson(c, 200, persisted);
-			}
-			// 3. On-demand fallback for legacy sessions, post-model-switch, or post-branch:
-			//    uses only an immediately available worker and persists the computed snapshot.
-			if (executor.inspectSessionContextUsage) {
-				const controller = new AbortController();
-				const outgoing = c.env?.outgoing;
-				const onAbort = () => {
-					if (!outgoing?.writableEnded) controller.abort();
-				};
-				if (c.req.raw.signal.aborted || outgoing?.destroyed) {
+			c.req.raw.signal.addEventListener("abort", onAbort, { once: true });
+			outgoing?.once("close", onAbort);
+			try {
+				const inspected = await executor.inspectSessionContextUsage(id, sessionPath, { signal: controller.signal, allowSpawn: false });
+				if (outgoing?.writableEnded || outgoing?.destroyed || controller.signal.aborted) {
 					return RESPONSE_ALREADY_SENT;
 				}
-				c.req.raw.signal.addEventListener("abort", onAbort, { once: true });
-				outgoing?.once("close", onAbort);
-				try {
-					const inspected = await executor.inspectSessionContextUsage(id, sessionPath, { signal: controller.signal, allowSpawn: false });
-					if (outgoing?.writableEnded || outgoing?.destroyed || controller.signal.aborted) {
-						return RESPONSE_ALREADY_SENT;
-					}
-					if (inspected) {
-						return honoJson(c, 200, inspected);
-					}
-				} finally {
-					c.req.raw.signal.removeEventListener("abort", onAbort);
-					outgoing?.off("close", onAbort);
+				if (inspected) {
+					return honoJson(c, 200, inspected);
 				}
+			} finally {
+				c.req.raw.signal.removeEventListener("abort", onAbort);
+				outgoing?.off("close", onAbort);
 			}
-			return honoJson(c, 200, unavailableContextUsage(id, "inactive"));
 		}
-		if (getCurrentSessionId() !== id) {
-			return honoJson(c, 200, unavailableContextUsage(id, "inactive"));
-		}
-		return honoJson(c, 200, buildContextUsage(id, getSession()));
+		return honoJson(c, 200, unavailableContextUsage(id, "inactive"));
 	});
 
 	// --- Sessions API ---
@@ -683,22 +668,18 @@ export function registerSessionsRoutes(app: HttpApp, ctx: SessionsRouteContext) 
 			return honoJson(c, 404, { error: "Message entry not found", code: "entry_not_found" });
 		}
 
-		// An abandoned branch may own a restored question card. Release it before
-		// queueing the branch operation. Its persisted UI metadata is removed only
-		// after the session branch succeeds.
-		releaseQueueFromQuestionBlockedTurn(sessionId);
-
 		try {
-			const branched = await runQueueOpWithTimeout(
-				c.req.raw.signal,
-				(signal) => getAgentExecutor().branchSessionBeforeUserMessage(sessionPath, entryId, { signal }),
+			const branched = await getAgentExecutor().branchSessionBeforeUserMessage(
+				sessionPath,
+				entryId,
+				{ signal: AbortSignal.any([c.req.raw.signal, AbortSignal.timeout(8_000)]) },
 			);
-			if (branched === null) return queueBusyResponse(c);
 			await updateSessionQuestionMetadata((questions) => questions[sessionId]?.pending
 				? withoutPendingSessionQuestion(questions, sessionId)
 				: questions);
 			return honoJson(c, 200, { sessionId, ...branched, sessionRevision: await resolveSessionRevision(sessionPath) });
 		} catch (err) {
+			if (c.req.raw.signal.aborted) return RESPONSE_ALREADY_SENT;
 			if (err instanceof SessionEditError) {
 				const status = err.code === "entry_not_found" ? 404 : 409;
 				return honoJson(c, status, { error: err.message, code: err.code });
@@ -735,15 +716,7 @@ export function registerSessionsRoutes(app: HttpApp, ctx: SessionsRouteContext) 
 		if (!sessionPath || !(await fileExistsAsync(sessionPath))) {
 			return honoJson(c, 404, { error: "Session not found" });
 		}
-		// Viewing a historical session must never abort another session's parked
-		// question card or wait in the shared prompt queue when another turn is
-		// active. Only switch the singleton runtime eagerly if the queue is idle.
-		if (getActivePromptToken()) {
-			return honoJson(c, 200, { id: basename(sessionPath), active: getCurrentSessionId() === basename(sessionPath), busy: true });
-		}
-		const switched = await runQueueOpWithTimeout(c.req.raw.signal, (signal) => switchSessionFile(sessionPath, { signal }));
-		if (switched === null) return queueBusyResponse(c);
-		return honoJson(c, 200, { id: basename(sessionPath), active: getCurrentSessionId() === basename(sessionPath) });
+		return honoJson(c, 200, { id: basename(sessionPath), active: false });
 	});
 
 	app.post("/api/sessions", requireAgent, async (c) => {
@@ -845,17 +818,6 @@ export function registerSessionsRoutes(app: HttpApp, ctx: SessionsRouteContext) 
 		const sessionId = basename(sessionPath);
 		const executor = getAgentExecutor();
 		await executor.quiesceSession(sessionId);
-		// If deleting the currently active session, detach the runtime to a lazy
-		// unmaterialized session first so the agent doesn't keep referencing the
-		// deleted file, without creating an empty .jsonl on disk.
-		if (executor.mode === "in-process" && getCurrentSessionId() === sessionId) {
-			releaseQueueFromQuestionBlockedTurn("");
-			const detached = await runQueueOpWithTimeout(c.req.raw.signal, (signal) => detachActiveSession({ signal }));
-			if (detached === null) {
-				executor.resumeSession(sessionId);
-				return queueBusyResponse(c);
-			}
-		}
 
 		// If this session is the sole owner of a temp workspace, remove the
 		// workspace folder + registry entry as well.

@@ -1,19 +1,13 @@
 import { routeTestApp, requestJson } from "../http-test-helpers.js";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { getCurrentSessionId } from "../../agent/pi-runner.js";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { RuntimePaths } from "../../runtime.js";
 import { streamRegistry } from "../../chat/stream-registry.js";
 import { WorkspaceRegistry } from "../../workspace/workspace-registry.js";
 import { flushAllJsonWrites } from "../../storage/file-store.js";
 import { recordWorkspaceFileAccess, resetWorkspaceActivityStoreForTests } from "../workspace-activity-store.js";
 import { registerWorkspacesRoutes, type WorkspacesRouteContext } from "./workspaces.js";
-
-vi.mock("../../agent/pi-runner.js", async (importOriginal) => {
-	const original = await importOriginal<typeof import("../../agent/pi-runner.js")>();
-	return { ...original, getCurrentSessionId: vi.fn(() => "other-session.jsonl") };
-});
 
 let dir: string;
 let dataDir: string;
@@ -50,8 +44,6 @@ beforeEach(() => {
 		listSkillLibrary: async () => [],
 		scheduleSkillsReload: () => undefined,
 		sessionFileFromId: (_sessionDir, id) => id === sessionId ? sessionPath : null,
-		releaseQueueFromQuestionBlockedTurn: () => undefined,
-		runQueueOpWithTimeout: async () => null,
 	};
 });
 
@@ -104,17 +96,6 @@ describe("session workspace switch routes", () => {
 		expect(() => readFileSync(`${sourceRoot}/move.md`, "utf8")).toThrow();
 		expect(readFileSync(`${registry.resolveWorkspaceDir(targetId)}/notes.md`, "utf8")).toBe("keep me");
 		expect(readFileSync(`${registry.resolveWorkspaceDir(targetId)}/move.md`, "utf8")).toBe("move me");
-	});
-
-	it("restores the original binding before returning 409 when a queued switch times out", async () => {
-		vi.mocked(getCurrentSessionId).mockReturnValueOnce(sessionId);
-		const sourceId = registry.getSessionWorkspaceId(sessionId);
-		const app = routeTestApp((router) => registerWorkspacesRoutes(router, ctx));
-		const result = await requestJson(app, "POST", "/api/sessions/" + sessionId + "/workspace/switch", {
-			targetWorkspaceId: targetId, fileActions: {},
-		});
-		expect(result).toEqual({ status: 409, body: { error: "session_busy" } });
-		expect(registry.getSessionWorkspaceId(sessionId)).toBe(sourceId);
 	});
 
 	it("rejects active sessions before preview or file mutation", async () => {

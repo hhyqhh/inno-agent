@@ -217,9 +217,6 @@ export function createServerProcessManager({
       // proc.kill() skips Node signal handlers) so ignore-stdin callers stay unaffected.
       INNO_STDIN_SHUTDOWN: "1",
       INNO_EAGER_BOOT: "1",
-      // Enable multi-process worker-pool concurrency by default on desktop
-      // while keeping conservative memory bounds (overridable via env).
-      INNO_EXECUTION_MODE: envTarget.INNO_EXECUTION_MODE ?? "worker-pool",
       ...(envTarget.INNO_MAX_WORKERS ? { INNO_MAX_WORKERS: envTarget.INNO_MAX_WORKERS } : {}),
       INNO_WARM_WORKERS: envTarget.INNO_WARM_WORKERS ?? "1",
       ...(app.isPackaged ? { INNO_BUNDLED_TOOLS_DIR: resourcesPath } : {}),

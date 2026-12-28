@@ -2,33 +2,16 @@
  * Unified AgentExecutor facade.
  *
  * Abstracts session execution, cancellation, branching, resource reload, and
- * per-session quiesce/resume semantics behind one contract so Master routes,
- * channels, and scheduler can switch cleanly between `"in-process"` (Milestone 1)
- * and `"worker-pool"` (Milestone 2) via `INNO_EXECUTION_MODE`.
+ * per-session quiesce/resume semantics behind one contract backed by
+ * `WorkerPoolExecutor` in production.
  */
 import type { ImageContent } from "@earendil-works/pi-ai";
 import type { InnoConfig } from "../config.js";
 import type { SessionContextUsage } from "../shared/context-usage.js";
+import type { StreamEventCallback } from "./pi-session-runtime.js";
 import type { PromptRunLifecycle } from "./prompt-queue.js";
-import {
-	abortJobPromptInSession,
-	abortPromptForTurnToken,
-	appendAssistantNotificationInSession,
-	branchSessionBeforeUserMessage,
-	cancelSteerForTurnToken,
-	persistCancelledQueuedTurn,
-	persistPendingUserTurn,
-	refreshConfiguredProviders,
-	reloadResources,
-	runManualCompactionInSession,
-	runPromptInSession,
-	runPromptStreamingInSession,
-	steerPromptForTurnToken,
-	syncConfig,
-	type StreamEventCallback,
-} from "./pi-runner.js";
 
-export type ExecutionMode = "in-process" | "worker-pool";
+export type ExecutionMode = "worker-pool";
 
 export interface AgentExecutorStats {
 	total: number;
@@ -105,110 +88,63 @@ export interface AgentExecutor {
 	shutdown(): Promise<void>;
 }
 
-export class InProcessAgentExecutor implements AgentExecutor {
-	readonly mode: ExecutionMode = "in-process";
+class IdleAgentExecutor implements AgentExecutor {
+	readonly mode: ExecutionMode = "worker-pool";
 	private readonly quiescedSessions = new Set<string>();
 
-	private assertNotQuiesced(sessionPath: string): void {
-		const sessionId = sessionPath.split(/[\\/]/).pop() ?? sessionPath;
-		if (this.quiescedSessions.has(sessionId) || this.quiescedSessions.has(sessionPath)) {
-			throw new Error(`Session is currently quiesced: ${sessionId}`);
-		}
+	private notInitialized(): never {
+		throw new Error("Agent executor is not initialized");
 	}
 
-	runPromptInSession(
-		sessionPath: string,
-		prompt: string,
-		images?: ImageContent[],
-		imageFallbackPrompt?: string,
-		attachmentContext?: string,
-	): Promise<string> {
-		this.assertNotQuiesced(sessionPath);
-		return runPromptInSession(sessionPath, prompt, images, imageFallbackPrompt, attachmentContext);
+	runPromptInSession(): Promise<string> {
+		this.notInitialized();
 	}
 
-	runPromptStreamingInSession(
-		sessionPath: string,
-		prompt: string,
-		onEvent: StreamEventCallback,
-		images?: ImageContent[],
-		lifecycle?: PromptRunLifecycle,
-		cwdOverride?: string,
-		imageFallbackPrompt?: string,
-		attachmentContext?: string,
-	): Promise<string> {
-		this.assertNotQuiesced(sessionPath);
-		return runPromptStreamingInSession(
-			sessionPath,
-			prompt,
-			onEvent,
-			images,
-			lifecycle,
-			cwdOverride,
-			imageFallbackPrompt,
-			attachmentContext,
-		);
+	runPromptStreamingInSession(): Promise<string> {
+		this.notInitialized();
 	}
 
-	runManualCompactionInSession(
-		sessionPath: string,
-		prompt: string,
-		onEvent: StreamEventCallback,
-		images?: ImageContent[],
-		lifecycle?: PromptRunLifecycle,
-		cwdOverride?: string,
-	): Promise<string> {
-		this.assertNotQuiesced(sessionPath);
-		return runManualCompactionInSession(sessionPath, prompt, onEvent, images, lifecycle, cwdOverride);
+	runManualCompactionInSession(): Promise<string> {
+		this.notInitialized();
 	}
 
-	abortPromptForTurnToken(token: string): Promise<boolean> {
-		return abortPromptForTurnToken(token);
+	async abortPromptForTurnToken(): Promise<boolean> {
+		return false;
 	}
 
-	steerPromptForTurnToken(token: string, prompt: string, images?: ImageContent[], attachmentContext?: string, steerId?: string): Promise<boolean> {
-		return steerPromptForTurnToken(token, prompt, images, attachmentContext, steerId);
+	async steerPromptForTurnToken(): Promise<boolean> {
+		return false;
 	}
 
-	cancelSteerForTurnToken(token: string, steerId: string): Promise<boolean> {
-		return cancelSteerForTurnToken(token, steerId);
+	async cancelSteerForTurnToken(): Promise<boolean> {
+		return false;
 	}
 
-	abortJobPromptInSession(sessionPath: string): Promise<boolean> {
-		return abortJobPromptInSession(sessionPath);
+	async abortJobPromptInSession(): Promise<boolean> {
+		return false;
 	}
 
-	branchSessionBeforeUserMessage(
-		sessionPath: string,
-		entryId: string,
-		opts?: { signal?: AbortSignal },
-	): Promise<{ replacedEntryId: string; branchMarkerId: string }> {
-		return branchSessionBeforeUserMessage(sessionPath, entryId, opts);
+	branchSessionBeforeUserMessage(): Promise<{ replacedEntryId: string; branchMarkerId: string }> {
+		this.notInitialized();
 	}
 
-	appendAssistantNotificationInSession(sessionPath: string, text: string, model?: string): Promise<void> {
-		return appendAssistantNotificationInSession(sessionPath, text, model);
+	appendAssistantNotificationInSession(): Promise<void> {
+		this.notInitialized();
 	}
 
-	persistPendingUserTurn(expectedSessionId?: string, _sessionPath?: string): boolean {
-		return persistPendingUserTurn(expectedSessionId);
+	persistPendingUserTurn(): boolean {
+		return false;
 	}
 
-	persistCancelledQueuedTurn(prompt: string, expectedSessionId: string, images?: ImageContent[], _sessionPath?: string): boolean {
-		return persistCancelledQueuedTurn(prompt, expectedSessionId, images);
+	persistCancelledQueuedTurn(): boolean {
+		return false;
 	}
 
-	syncConfig(config: InnoConfig): void {
-		syncConfig(config);
-	}
+	syncConfig(): void {}
 
-	refreshConfiguredProviders(config: InnoConfig): Promise<void> {
-		return refreshConfiguredProviders(config);
-	}
+	async refreshConfiguredProviders(): Promise<void> {}
 
-	reloadResources(): Promise<void> {
-		return reloadResources();
-	}
+	async reloadResources(): Promise<void> {}
 
 	async quiesceSession(sessionId: string): Promise<void> {
 		this.quiescedSessions.add(sessionId);
@@ -227,7 +163,11 @@ export class InProcessAgentExecutor implements AgentExecutor {
 	}
 }
 
-let activeExecutor: AgentExecutor = new InProcessAgentExecutor();
+export function createIdleAgentExecutor(): AgentExecutor {
+	return new IdleAgentExecutor();
+}
+
+let activeExecutor: AgentExecutor = createIdleAgentExecutor();
 
 export function getAgentExecutor(): AgentExecutor {
 	return activeExecutor;
@@ -237,8 +177,6 @@ export function setAgentExecutor(executor: AgentExecutor): void {
 	activeExecutor = executor;
 }
 
-export function resolveExecutionMode(env: NodeJS.ProcessEnv = process.env): ExecutionMode {
-	const raw = env.INNO_EXECUTION_MODE?.trim().toLowerCase();
-	if (raw === "worker-pool") return "worker-pool";
-	return "in-process";
+export function resetAgentExecutor(): void {
+	activeExecutor = createIdleAgentExecutor();
 }

@@ -11,7 +11,7 @@ function makeSnapshot(): DiagnosticsSnapshot {
 		pid: 1234,
 		nodeVersion: "v22.19.0",
 		uptimeSec: 42,
-		readiness: { ready: true, bootstrapped: true, agentReady: true, eagerBoot: true, executionMode: "in-process" },
+		readiness: { ready: true, bootstrapped: true, agentReady: true, eagerBoot: true, executionMode: "worker-pool" },
 		memory: { rssBytes: 1, heapUsedBytes: 1, heapTotalBytes: 1, externalBytes: 0 },
 		eventLoopDelayMs: { min: 0, mean: 0, p50: 0, p95: 0, p99: 0, max: 0 },
 		streams: { activeCount: 0, completedCount: 0, activeSessions: [] },

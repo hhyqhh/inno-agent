@@ -57,8 +57,6 @@ export interface ChatRouteContext {
 	dataDir: string;
 	paths: RuntimePaths;
 	sessionFileFromId: (sessionDir: string, id: string) => string | null | Promise<string | null>;
-	releaseQueueFromQuestionBlockedTurn: (sessionId: string) => void;
-	getQueueBlocker?: () => { sessionId: string; turnId: string; questionPending: boolean } | null;
 	updateSessionQuestionMetadata: UpdateSessionQuestionMetadata;
 	recordCurrentSessionChannel: (channel: SessionChannel, explicitSessionId?: string, options?: { setOriginIfEmpty?: boolean }) => void;
 	maybeAutoGenerateTopic: (sessionId: string) => void;
@@ -78,7 +76,6 @@ export function registerChatRoutes(app: HttpApp, ctx: ChatRouteContext) {
 		dataDir,
 		paths,
 		sessionFileFromId,
-		getQueueBlocker,
 		updateSessionQuestionMetadata,
 		recordCurrentSessionChannel,
 		maybeAutoGenerateTopic,
@@ -216,11 +213,8 @@ export function registerChatRoutes(app: HttpApp, ctx: ChatRouteContext) {
 
 	app.get("/api/chat/queue", (c) => {
 		streamRegistry.cleanupExpiredTurns();
-		const blocker = getQueueBlocker?.() ?? null;
 		const executor = getAgentExecutor();
-		const maxWorkers = executor.mode === "worker-pool"
-			? (executor.getStats?.().maxWorkers ?? 3)
-			: 1;
+		const maxWorkers = executor.getStats?.().maxWorkers ?? 3;
 		const activeStates = streamRegistry.listActive();
 		const active = activeStates.map((state, index) => {
 			// Turns start in streamRegistry with status="queued" while a worker
@@ -235,9 +229,7 @@ export function registerChatRoutes(app: HttpApp, ctx: ChatRouteContext) {
 				sessionId: state.sessionId,
 				turnId: state.turnId,
 				status: (isActuallyQueued ? "queued" : "running") as "queued" | "running",
-				questionPending: blocker?.turnId === state.turnId
-					? blocker.questionPending
-					: Boolean(state.pendingQuestion),
+				questionPending: Boolean(state.pendingQuestion),
 				promptPreview: state.inputSnapshot.prompt.trim().slice(0, 80),
 				createdAt: state.createdAt,
 			};

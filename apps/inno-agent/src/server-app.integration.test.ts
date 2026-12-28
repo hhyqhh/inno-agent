@@ -136,7 +136,7 @@ describe("createServerApp HTTP integration (probes, diagnostics, auth, streaming
 			ready: false,
 			bootstrapped: false,
 			agentReady: false,
-			executionMode: "in-process",
+			executionMode: "worker-pool",
 		});
 		expect(diagBody.memory.rssBytes).toBeGreaterThan(0);
 		expect(typeof diagBody.eventLoopDelayMs.p50).toBe("number");
@@ -472,9 +472,7 @@ describe("createServerApp HTTP integration (probes, diagnostics, auth, streaming
 	});
 
 	it("skips Master initSession in worker-pool mode while serving /api/commands, /api/skills, and /api/diagnostics", async () => {
-		const prevMode = process.env.INNO_EXECUTION_MODE;
 		const prevWarm = process.env.INNO_WARM_WORKERS;
-		process.env.INNO_EXECUTION_MODE = "worker-pool";
 		process.env.INNO_WARM_WORKERS = "0";
 		try {
 			const root = await mkdtemp(join(tmpdir(), "inno-server-wp-"));
@@ -568,10 +566,8 @@ describe("createServerApp HTTP integration (probes, diagnostics, auth, streaming
 			expect(settingsBody.executionMode).toBe("worker-pool");
 
 			await app.close();
-			expect(getAgentExecutor().mode).toBe("in-process");
+			expect(getAgentExecutor()).not.toBe(pool);
 		} finally {
-			if (prevMode === undefined) delete process.env.INNO_EXECUTION_MODE;
-			else process.env.INNO_EXECUTION_MODE = prevMode;
 			if (prevWarm === undefined) delete process.env.INNO_WARM_WORKERS;
 			else process.env.INNO_WARM_WORKERS = prevWarm;
 		}

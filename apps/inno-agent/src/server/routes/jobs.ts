@@ -15,7 +15,6 @@ import { questionBridge } from "../../agent/question-bridge.js";
 import { permissionBridge } from "../../agent/permission-bridge.js";
 import { streamRegistry } from "../../chat/stream-registry.js";
 import { cancelDeferredRun, cancelDeferredRunsForJob, isDeferredExecuting } from "../../scheduler/deferred-runs.js";
-import { getAgentExecutor } from "../../agent/executor.js";
 
 type JobRunStreamEvent =
 	| { type: "job_state"; status: "queued" | "running" }
@@ -363,7 +362,6 @@ export function registerJobsRoutes(app: HttpApp, ctx: JobsRouteContext) {
 			// supersede and cancel a currently active chat turn's pending card.
 			const bindInteractiveBridges = () => {
 				if (!send({ type: "job_state", status: "running" })) return;
-				const concurrentTurn = getAgentExecutor().mode === "worker-pool";
 				questionBridge.bindTurn({
 					sessionId,
 					turnId: runTurnId,
@@ -372,7 +370,7 @@ export function registerJobsRoutes(app: HttpApp, ctx: JobsRouteContext) {
 						const forwarded = event.type === "question" ? { ...event, turnId: runTurnId } : event;
 						send(forwarded as JobRunStreamEvent);
 					},
-				}, { concurrent: concurrentTurn });
+				}, { concurrent: true });
 				permissionBridge.bindTurn({
 					sessionId,
 					turnId: runTurnId,
@@ -381,7 +379,7 @@ export function registerJobsRoutes(app: HttpApp, ctx: JobsRouteContext) {
 						const forwarded = event.type === "permission_request" ? { ...event, turnId: runTurnId } : event;
 						send(forwarded as JobRunStreamEvent);
 					},
-				}, { concurrent: concurrentTurn });
+				}, { concurrent: true });
 			};
 			const unbindInteractiveBridges = (reason: string) => {
 				questionBridge.unbindTurn({ sessionId, turnId: runTurnId, reason });

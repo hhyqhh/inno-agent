@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { normalizePiEvent, piEventToChannelStreamEvent } from "./turn-events.js";
-import { InProcessAgentExecutor, resolveExecutionMode } from "./executor.js";
+import { createIdleAgentExecutor } from "./executor.js";
 
 describe("turn-events", () => {
 	it("normalizes PI text and tool events into canonical turn events", () => {
@@ -42,16 +42,12 @@ describe("turn-events", () => {
 });
 
 describe("AgentExecutor", () => {
-	it("defaults to in-process mode and honors INNO_EXECUTION_MODE=worker-pool", () => {
-		expect(resolveExecutionMode({})).toBe("in-process");
-		expect(resolveExecutionMode({ INNO_EXECUTION_MODE: "worker-pool" })).toBe("worker-pool");
-	});
-
-	it("blocks execution on quiesced sessions until resumed", async () => {
-		const executor = new InProcessAgentExecutor();
+	it("exposes worker-pool mode and tracks quiesced sessions on the idle placeholder", async () => {
+		const executor = createIdleAgentExecutor();
+		expect(executor.mode).toBe("worker-pool");
 		await executor.quiesceSession("s1.jsonl");
 		expect(executor.isSessionQuiesced("s1.jsonl")).toBe(true);
-		expect(() => executor.runPromptInSession("/tmp/s1.jsonl", "hi")).toThrow(/quiesced/i);
+		expect(() => executor.runPromptInSession("/tmp/s1.jsonl", "hi")).toThrow(/not initialized/i);
 		executor.resumeSession("s1.jsonl");
 		expect(executor.isSessionQuiesced("s1.jsonl")).toBe(false);
 	});

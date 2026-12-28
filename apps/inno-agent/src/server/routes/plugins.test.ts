@@ -104,7 +104,7 @@ describe("plugins routes", () => {
 		expect(res.status).toBe(404);
 	});
 
-	it("clears restartRequired when a restart-scoped plugin is toggled back to its boot state", async () => {
+	it("keeps restartRequired false when toggling worker-reloaded plugins", async () => {
 		const initial = { providers: {}, plugins: { officeEngine: { enabled: true } } } as InnoConfig;
 		capturePluginRuntimeBaseline(initial);
 		const configStore = createMemoryConfigStore(initial);
@@ -114,11 +114,11 @@ describe("plugins routes", () => {
 			scheduleSkillsReload: vi.fn(),
 		}));
 
-		const offRes = await requestJson<{ plugin: { restartRequired: boolean } }>(app, "PUT", "/api/plugins/office-engine", { enabled: false });
-		expect(offRes.body.plugin.restartRequired).toBe(true);
+		const offRes = await requestJson<{ plugin: { enabled: boolean; activation: string; restartRequired: boolean } }>(app, "PUT", "/api/plugins/office-engine", { enabled: false });
+		expect(offRes.body.plugin).toMatchObject({ enabled: false, activation: "session-reload", restartRequired: false });
 
-		const onRes = await requestJson<{ plugin: { restartRequired: boolean } }>(app, "PUT", "/api/plugins/office-engine", { enabled: true });
-		expect(onRes.body.plugin.restartRequired).toBe(false);
+		const onRes = await requestJson<{ plugin: { enabled: boolean; activation: string; restartRequired: boolean } }>(app, "PUT", "/api/plugins/office-engine", { enabled: true });
+		expect(onRes.body.plugin).toMatchObject({ enabled: true, activation: "session-reload", restartRequired: false });
 	});
 
 	it("reports session-reload activation and never sets restartRequired in worker-pool mode", async () => {

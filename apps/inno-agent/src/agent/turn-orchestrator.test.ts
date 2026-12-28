@@ -9,7 +9,7 @@ import { TurnConflictError, TurnOrchestrator } from "./turn-orchestrator.js";
 
 function createFakeExecutor(overrides: Partial<AgentExecutor> = {}): AgentExecutor {
 	return {
-		mode: "in-process",
+		mode: "worker-pool",
 		runPromptInSession: vi.fn(async () => "non-stream-ok"),
 		runPromptStreamingInSession: vi.fn(async (_sessionPath, _prompt, onEvent, _images, lifecycle) => {
 			if (lifecycle?.shouldStart && !(await lifecycle.shouldStart())) {

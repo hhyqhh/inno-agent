@@ -285,7 +285,7 @@ describe("real SIGKILL crash recovery", () => {
 		const firstServer = await spawnInnoServer({
 			home,
 			workspace,
-			env: { INNO_EXECUTION_MODE: "in-process" },
+			env: { INNO_WARM_WORKERS: "0" },
 		});
 		servers.push(firstServer);
 
@@ -331,7 +331,7 @@ describe("real SIGKILL crash recovery", () => {
 		const restarted = await spawnInnoServer({
 			home,
 			workspace,
-			env: { INNO_EXECUTION_MODE: "in-process" },
+			env: { INNO_WARM_WORKERS: "0" },
 		});
 		servers.push(restarted);
 
@@ -388,7 +388,6 @@ describe("real SIGKILL crash recovery", () => {
 			home,
 			workspace,
 			env: {
-				INNO_EXECUTION_MODE: "worker-pool",
 				INNO_WARM_WORKERS: "0",
 			},
 		});

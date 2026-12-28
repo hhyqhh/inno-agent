@@ -340,7 +340,7 @@ export class TurnOrchestrator {
 		};
 
 		const executor = this.getExecutor();
-		const concurrentTurn = executor.mode === "worker-pool";
+		const concurrentTurn = true;
 		const runTurnFn = manualCompaction
 			? executor.runManualCompactionInSession.bind(executor)
 			: executor.runPromptStreamingInSession.bind(executor);

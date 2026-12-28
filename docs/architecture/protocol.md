@@ -27,7 +27,7 @@
 
 | 端点 | 用途 | 关键语义 |
 | --- | --- | --- |
-| `POST /api/chat/stream` | 发起一轮流式对话或 `/compact-now` | 必填 `prompt`、`sessionId`、`clientRequestId`；若该会话已有活跃 turn 返回 `409`；`in-process` 模式下传 `takeover: true` 可抢占被提问卡阻塞的全局队列 |
+| `POST /api/chat/stream` | 发起一轮流式对话或 `/compact-now` | 必填 `prompt`、`sessionId`、`clientRequestId`；若该会话已有活跃 turn 返回 `409` |
 | `GET /api/chat/events/:id` | 订阅或断线重连 SSE 流 | 查询参数 `turnId` 与非负整数 `after`；按 `after` 重放 `StreamRegistry` 内存环形历史并接续实时推送，在 `done` / `error` / `aborted` 后结束连接 |
 | `POST /api/chat` | 非流式同步问答 | 无头调用；遇到 `ask` 权限或提问卡按 fail-closed 策略处理 |
 
@@ -41,7 +41,7 @@
 
 其中 `event.type` 由 `pi-sse-mapper.ts`（`piEventToSseEvent`）与 `TurnOrchestrator` 归一化产生：
 
-- **队列与状态**：`stream_state`（`queued` | `running`，在 `in-process` 被跨会话阻塞时附带 `blocking`）
+- **队列与状态**：`stream_state`（`queued` | `running`）
 - **生成流**：`text_start` / `text_delta` / `text_end`、`thinking_start` / `thinking_delta` / `thinking_end`
 - **工具参数流**：`tool_call_start` / `tool_call_delta` / `tool_call_end`
 - **工具执行**：`tool_start` / `tool_update` / `tool_end`（输出经 `sanitizeDisplayToolResult` 处理）
@@ -64,7 +64,7 @@
 
 `QuestionBridge`（`question-bridge.ts`）与 `PermissionBridge`（`permission-bridge.ts`）：
 
-- **双模式槽位**：`worker-pool` 模式传入 `multiTurn: true`，以 `Map<turnId, TurnBinding>` 与 `Map<id, Pending>` 支持多会话并发挂起；`in-process` 模式退化为单槽兼容行为。
+- **多槽并发**：统一传入 `concurrent: true`，以 `Map<turnId, TurnBinding>` 与 `Map<id, Pending>` 支持多会话并发挂起。
 - **应答端点**：`POST /api/chat/question-response` 与 `POST /api/chat/permission-response` 校验 `sessionId`、`turnId` 与 `questionId`/`requestId` 归属。
 - **权限决策策略（Fail-Closed）**：
   - 决策枚举：`allow_once` | `allow_session` | `deny`；
@@ -75,7 +75,7 @@
 
 ## 4. Master ↔ Agent Worker IPC 协议
 
-在 `INNO_EXECUTION_MODE=worker-pool` 时，Master（`WorkerPoolExecutor`）与子进程（`worker-entry.ts`）通过 Node `child_process.fork()` 原生 IPC 通道交换强类型标签联合消息（`worker-protocol.ts`）：
+Master（`WorkerPoolExecutor`）与子进程（`worker-entry.ts`）通过 Node `child_process.fork()` 原生 IPC 通道交换强类型标签联合消息（`worker-protocol.ts`）：
 
 | 方向 | 消息类型 | 职责 |
 | --- | --- | --- |

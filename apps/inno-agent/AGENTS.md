@@ -11,7 +11,7 @@
 | 类别 | 当前选型 | 约束说明 |
 | --- | --- | --- |
 | 运行时与编译 | Node.js >= 22.19.0 + TypeScript（`Node16` ESM） | `strict: true`、`noUnusedLocals: true`，产物输出至 `dist/` |
-| Agent SDK | `@earendil-works/pi-ai` / `pi-coding-agent` / `pi-schema` / `pi-telemetry`（`^1.7.0`） | 查类型看 `apps/inno-agent/node_modules/`；根 `node_modules/` 因 `pi-web-access` 等上游扩展依赖仍提升 `0.75.x`，切勿混看 |
+| Agent SDK | `@earendil-works/pi-ai` / `pi-coding-agent` / `pi-schema` / `pi-telemetry`（`^1.12.0`） | 全仓与上游扩展已统一解析到单一 `pi-ai@1.x` 版本，不修改 `@earendil-works/pi-*` 内核源码 |
 | HTTP 与校验 | `hono` + `@hono/node-server` + `@earendil-works/pi-schema` | 请求体校验统一在 `src/server/route-schemas.ts`（`openObj`），不直接引入 `typebox` |
 | 本地状态库 | `node:sqlite`（`src/storage/state-db.ts`、`src/memory/l3/sqlite-store.ts`） | 仅 Node 内置 SQLite；`L3` 使用 WAL，且在 `worker-pool` 下收敛到 Master 写入 |
 | 文件存储 | `src/storage/file-store.ts` | 唯一 JSON/JSONL 原子读写与跨进程锁入口；热路径仅用 `*Async` API |

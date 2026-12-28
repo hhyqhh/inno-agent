@@ -36,6 +36,7 @@ describe("Smart Compact settings", () => {
 	beforeEach(() => {
 		home = mkdtempSync(join(tmpdir(), "inno-smart-compact-"));
 		vi.stubEnv("HOME", home);
+		vi.stubEnv("PI_CODING_AGENT_DIR", "");
 	});
 
 	afterEach(() => {
@@ -122,6 +123,21 @@ describe("Smart Compact settings", () => {
 		expect(settings.smartCompact.maxContextTokens * settings.smartCompact.minContextPercent / 100).toBe(504_000);
 	});
 
+	it("honors PI_CODING_AGENT_DIR (including tilde expansion) and falls back to ~/.pi/agent", () => {
+		const customDir = join(home, "custom-config");
+		vi.stubEnv("PI_CODING_AGENT_DIR", customDir);
+		expect(getSmartCompactSettingsPath()).toBe(join(customDir, "settings.json"));
+		syncSmartCompactDefaults();
+		expect(existsSync(join(customDir, "settings.json"))).toBe(true);
+		expect(existsSync(join(home, ".pi", "agent", "settings.json"))).toBe(false);
+
+		vi.stubEnv("PI_CODING_AGENT_DIR", "~/inno-agent-config");
+		expect(getSmartCompactSettingsPath()).toBe(join(home, "inno-agent-config", "settings.json"));
+
+		vi.stubEnv("PI_CODING_AGENT_DIR", "~");
+		expect(getSmartCompactSettingsPath()).toBe(join(home, "settings.json"));
+	});
+
 	it("rejects invalid preset names and never repairs corrupt global JSON", () => {
 		expect(isSmartCompactPreset("150k")).toBe(true);
 		expect(isSmartCompactPreset("custom")).toBe(false);
@@ -141,6 +157,7 @@ describe("Smart Compact loading", () => {
 	beforeEach(() => {
 		home = mkdtempSync(join(tmpdir(), "inno-smart-compact-load-"));
 		vi.stubEnv("HOME", home);
+		vi.stubEnv("PI_CODING_AGENT_DIR", "");
 	});
 
 	afterEach(() => {

@@ -8,7 +8,6 @@ import {
 	hasLiteratureReviewEmbedding,
 	isLiteratureReviewRuntimeSupported,
 } from "./literature-review-config.js";
-import { resolvePiAiJitiAliases } from "./web-access-config.js";
 import { getSharedPluginLoader } from "./plugin-loader.js";
 import { loadLiteratureCitationTool } from "./literature-citation-tool.js";
 
@@ -177,7 +176,7 @@ export async function loadLiteratureReviewExtension(
 ): Promise<boolean> {
 	if (!isLiteratureReviewEnabled(config) || !isLiteratureReviewRuntimeSupported()) return false;
 	prepareLiteratureReviewEnvironment(config, paths);
-	const jiti = await getSharedPluginLoader({ alias: resolvePiAiJitiAliases(import.meta.url) });
+	const jiti = await getSharedPluginLoader();
 	const load = async (subpath: string): Promise<LiteratureModule> => {
 		const module = await jiti.import(`pi-literature-review/${subpath}`, { default: true }) as unknown;
 		if (typeof module !== "function") throw new Error(`Invalid pi-literature-review module: ${subpath}`);

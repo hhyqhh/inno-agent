@@ -24,8 +24,7 @@
 
 import { readFileSync } from "node:fs";
 import { stat } from "node:fs/promises";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { join } from "node:path";
 import { logger } from "../logger.js";
 import { readJsonAsync, readTextAsync, updateJsonLockedAsync, withFileLockAsync, writeJson, writeTextAsync } from "../storage/file-store.js";
 
@@ -250,45 +249,4 @@ export async function updateWebAccessSettingsAsync(
 		{ mode: 0o600 },
 	);
 	return buildWebAccessSettingsView(persisted);
-}
-
-/**
- * Build jiti aliases that pin `@earendil-works/pi-ai` (and its `./compat`
- * subpath) to the copy in inno-agent's own dependency tree.
- *
- * Why: this monorepo's root node_modules hoists pi-ai 0.75.x (pinned by
- * pi-web-access, pi-computer-use, pi-literature-review, and rpiv-todo), while
- * the backend runs on pi-ai 1.7.x. Because pi-web-access is hoisted to the
- * root, its bare `@earendil-works/pi-ai/compat` import would otherwise resolve
- * to the 0.75.x copy — whose exports map has no `./compat` — and fail to load.
- * `@earendil-works/pi-ai/compat` import would fail to load without aliasing
- * both the package root and `./compat` subpath to their resolved dist files.
- *
- * Walks up from the extension module so it works from both `src/` (tsx) and
- * compiled `dist/`. Returns undefined when no suitable copy is found; the
- * caller then loads without aliases and lets the import fail loudly.
- */
-export function resolvePiAiJitiAliases(fromModuleUrl: string): Record<string, string> | undefined {
-	let dir = dirname(fileURLToPath(fromModuleUrl));
-	for (;;) {
-		const pkgDir = join(dir, "node_modules", "@earendil-works", "pi-ai");
-		try {
-			const pkg = JSON.parse(readFileSync(join(pkgDir, "package.json"), "utf-8")) as {
-				exports?: Record<string, { import?: unknown }>;
-			};
-			const compat = pkg.exports?.["./compat"]?.import;
-			const main = pkg.exports?.["."]?.import;
-			if (typeof compat === "string" && typeof main === "string") {
-				return {
-					"@earendil-works/pi-ai/compat": join(pkgDir, compat),
-					"@earendil-works/pi-ai": join(pkgDir, main),
-				};
-			}
-		} catch {
-			// No pi-ai here — keep walking up.
-		}
-		const parent = dirname(dir);
-		if (parent === dir) return undefined;
-		dir = parent;
-	}
 }

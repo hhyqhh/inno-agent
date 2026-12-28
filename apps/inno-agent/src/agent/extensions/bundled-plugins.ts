@@ -188,8 +188,7 @@ export async function registerBundledPlugins(
 	if (config.subagents?.enabled) {
 		try {
 			await syncProvidersForSubagentsAsync(config);
-			const subagentModulePath = ["pi-subagents", "src", "extension", "index.ts"].join("/");
-			const mod = await importTsPlugin<unknown>(subagentModulePath, { default: true });
+			const mod = (await import("pi-subagents")).default as unknown;
 			if (typeof mod === "function") {
 				(mod as (pi: ExtensionAPI) => void)(pi);
 			}
@@ -218,7 +217,8 @@ export async function registerBundledPlugins(
 	if (config.plugins?.webAccess?.enabled !== false) {
 		try {
 			await ensureWebAccessConfigAsync(paths.configDir);
-			const mod = await importTsPlugin<unknown>("pi-web-access/index.ts", { default: true });
+			const webAccessEntry = "pi-web-access/dist/index.js";
+			const mod = ((await import(webAccessEntry)) as { default?: unknown }).default;
 			if (typeof mod === "function") {
 				(mod as (pi: ExtensionAPI) => void)(pi);
 			}

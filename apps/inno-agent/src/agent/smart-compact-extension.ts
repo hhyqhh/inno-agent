@@ -14,8 +14,8 @@ import { logger } from "../logger.js";
  * request compaction at the next idle boundary around 297K. Smaller windows
  * use the same percentages of their real window. Existing user settings always
  * win; disabling the plugin only skips loading it and never rewrites this block.
- * Unlike Inno's other PI settings, this block lives in ~/.pi/agent/settings.json
- * because that is the only configuration file the plugin reads.
+ * Upstream pi-smart-compact v11+ honors PI_CODING_AGENT_DIR (falling back to
+ * ~/.pi/agent/settings.json when unset).
  */
 export const SMART_COMPACT_PRESETS = {
 	"150k": { maxContextTokens: 170_000, minContextPercent: 90, prepareContextPercent: 80 },
@@ -30,9 +30,7 @@ export const SMART_COMPACT_DEFAULTS = {
 	autoTriggerStrategy: "settled",
 	...SMART_COMPACT_PRESETS["300k"],
 	contextHygieneEnabled: true,
-	contextPressureOnly: true,
 	artifactOffloadEnabled: true,
-	zeroCallEnabled: true,
 	// /compact-now is the user's explicit authorization. Headless sessions have
 	// no result-approval UI, so leaving this enabled cancels every Web request.
 	// Agent tools stay disabled, so this cannot authorize plugin memory writes.
@@ -57,13 +55,21 @@ export interface SmartCompactSettingsView {
 let smartCompactLoaded = false;
 
 /**
- * Smart Compact intentionally reads only Pi's global settings file; it does
- * not honor PI_CODING_AGENT_DIR. Keep this path resolution identical to the
- * plugin (including HOME overrides used by isolated tests). Other PI settings
- * remain in Inno's own configDir.
+ * Resolve Smart Compact's settings file using the exact same precedence as
+ * upstream pi-smart-compact v11+: `PI_CODING_AGENT_DIR` (with `~` expansion)
+ * when set, otherwise `~/.pi/agent/settings.json`.
  */
 export function getSmartCompactSettingsPath(): string {
 	const home = process.env.HOME?.trim() || process.env.USERPROFILE?.trim() || homedir();
+	const agentDir = process.env.PI_CODING_AGENT_DIR?.trim();
+	if (agentDir) {
+		const resolvedDir = agentDir === "~"
+			? home
+			: agentDir.startsWith("~/")
+				? join(home, agentDir.slice(2))
+				: agentDir;
+		return join(resolvedDir, "settings.json");
+	}
 	return join(home, ".pi", "agent", "settings.json");
 }
 

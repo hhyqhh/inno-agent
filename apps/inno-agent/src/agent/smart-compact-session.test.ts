@@ -32,15 +32,14 @@ describe("Smart Compact through a real headless AgentSession", () => {
 		const workspaceDir = join(root, "workspace");
 		mkdirSync(configDir, { recursive: true });
 		mkdirSync(workspaceDir, { recursive: true });
+		vi.stubEnv("PI_CODING_AGENT_DIR", configDir);
 		const config = { plugins: { smartCompact: { enabled: true } } } as InnoConfig;
 		const extension = await loadSmartCompactExtension(config);
 		expect(extension).not.toBeNull();
 		// Keep the fixture small while still leaving Pi enough history to compact.
 		const settingsPath = getSmartCompactSettingsPath();
+		expect(settingsPath).toBe(join(configDir, "settings.json"));
 		const settings = JSON.parse(readFileSync(settingsPath, "utf8"));
-		// Project memory is outside this test's scope; its singleton SQLite handle
-		// otherwise remains open and prevents temp-dir cleanup on Windows.
-		settings.smartCompact.contextGraphEnabled = false;
 		settings.compaction = { enabled: true, reserveTokens: 1_000, keepRecentTokens: 100 };
 		settings.smartCompact.profiles = {
 			aggressive: {
@@ -53,9 +52,6 @@ describe("Smart Compact through a real headless AgentSession", () => {
 			},
 		};
 		writeFileSync(settingsPath, JSON.stringify(settings));
-		writeFileSync(join(configDir, "settings.json"), JSON.stringify({
-			compaction: { enabled: true, reserveTokens: 1_000, keepRecentTokens: 100 },
-		}));
 		const settingsManager = SettingsManager.create(workspaceDir, configDir);
 
 		const provider = fauxProvider({

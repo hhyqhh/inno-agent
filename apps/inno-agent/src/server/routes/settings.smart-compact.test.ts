@@ -25,6 +25,7 @@ describe("Smart Compact settings routes", () => {
 	beforeEach(() => {
 		home = mkdtempSync(join(tmpdir(), "inno-smart-compact-route-"));
 		vi.stubEnv("HOME", home);
+		vi.stubEnv("PI_CODING_AGENT_DIR", "");
 		onSync = vi.fn<(config: InnoConfig) => void>();
 		configStore = createMemoryConfigStore({
 			defaultProvider: "test",

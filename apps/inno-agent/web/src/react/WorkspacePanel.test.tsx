@@ -443,6 +443,32 @@ describe("Workspace drag to fullscreen", () => {
 		expect(onModeChange).not.toHaveBeenCalled();
 	});
 
+	it.each([
+		["half", 320],
+		["quarter", 240],
+	] as const)("collapses immediately when dragged 100px past %s minimum width without overwriting saved width", async (mode, minWidth) => {
+		const { layout, onModeChange, onWidthChange } = startDrag("light", mode);
+		const minEdgeX = 800 + (520 - minWidth);
+		resizePointer(window, "pointermove", minEdgeX + 99);
+		await flushFrame();
+		expect(onModeChange).not.toHaveBeenCalled();
+		expect(document.body.classList.contains("workspace-resizing")).toBe(true);
+		expect(screen.getByRole("separator", { name: "workspace.resize" }).getAttribute("aria-valuenow")).toBe(String(minWidth));
+
+		resizePointer(window, "pointermove", minEdgeX + 100);
+		await flushFrame();
+		expect(onModeChange).toHaveBeenCalledExactlyOnceWith("collapsed");
+		expect(onWidthChange).not.toHaveBeenCalled();
+		expect(document.body.classList.contains("workspace-resizing")).toBe(false);
+		expect(layout.style.getPropertyValue("--inno-workspace-live-width")).toBe("");
+		expect(layout.style.getPropertyValue("--inno-workspace-drag-left")).toBe("");
+
+		// Releasing after immediate collapse must not commit the clamped width.
+		resizePointer(window, "pointerup", minEdgeX + 120);
+		expect(onWidthChange).not.toHaveBeenCalled();
+		expect(onModeChange).toHaveBeenCalledTimes(1);
+	});
+
 	it.each([0, 23])("keeps split view when released %spx beyond the maximum", async (overshoot) => {
 		const { edge, max, onModeChange, onWidthChange } = startDrag();
 		resizePointer(window, "pointermove", edge - overshoot);

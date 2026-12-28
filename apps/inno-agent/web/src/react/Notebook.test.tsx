@@ -1,7 +1,8 @@
 import type { CytoscapeOptions } from "cytoscape";
-import { cleanup, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import "../i18n/index.js";
+import { useAppStore } from "../stores/app-store.js";
 import { useNotebookStore } from "../stores/notebook-store.js";
 import { Notebook } from "./Notebook.js";
 import { renderWithTooltipProvider } from "./test-utils.js";
@@ -99,5 +100,79 @@ describe("Notebook topbar layout", () => {
 		expect(headerActions.contains(statsText)).toBe(true);
 		expect(statsText?.className).toContain("@[980px]:flex");
 		expect(statsText?.className).not.toContain("lg:flex");
+	});
+
+	it("previews standalone sidebar width via CSS variables without re-rendering Notebook during drag", async () => {
+		vi.stubGlobal("innerWidth", 1440);
+		useAppStore.setState({ sidebarWidth: 264 });
+		let renders = 0;
+		function TrackedNotebook() {
+			renders += 1;
+			return <Notebook />;
+		}
+		const { container } = renderWithTooltipProvider(<TrackedNotebook />);
+		const grid = container.firstElementChild as HTMLElement;
+		const handle = screen.getByRole("separator");
+		expect(grid.style.getPropertyValue("--notebook-sidebar-w")).toBe("264px");
+		expect(handle.getAttribute("aria-valuenow")).toBe("264");
+
+		const rendersAfterMount = renders;
+		const pointer = (target: HTMLElement | Window, type: string, clientX: number) => {
+			const event = new MouseEvent(type, { bubbles: true, cancelable: true, button: 0, clientX, clientY: 100 });
+			Object.defineProperty(event, "pointerId", { value: 1 });
+			fireEvent(target, event);
+		};
+
+		pointer(handle, "pointerdown", 264);
+		pointer(window, "pointermove", 340);
+		await act(async () => {
+			await new Promise((resolve) => requestAnimationFrame(() => resolve(undefined)));
+		});
+		expect(grid.style.getPropertyValue("--notebook-sidebar-w")).toBe("340px");
+		expect(useAppStore.getState().sidebarWidth).toBe(264);
+
+		pointer(window, "pointerup", 340);
+		expect(useAppStore.getState().sidebarWidth).toBe(340);
+		expect(handle.getAttribute("aria-valuenow")).toBe("340");
+		expect(grid.style.getPropertyValue("--notebook-sidebar-w")).toBe("340px");
+
+		// Subsequent drag starts from the newly committed 340px width and external updates sync CSS var.
+		pointer(handle, "pointerdown", 340);
+		pointer(window, "pointermove", 380);
+		pointer(window, "pointerup", 380);
+		expect(useAppStore.getState().sidebarWidth).toBe(380);
+		expect(handle.getAttribute("aria-valuenow")).toBe("380");
+
+		act(() => useAppStore.getState().setSidebarWidth(300));
+		expect(grid.style.getPropertyValue("--notebook-sidebar-w")).toBe("300px");
+		expect(handle.getAttribute("aria-valuenow")).toBe("300");
+
+		// Only the initial drag start/end resizing flag changes re-rendered Notebook;
+		// external setSidebarWidth and consecutive handle value syncs never re-render it.
+		expect(renders - rendersAfterMount).toBeLessThanOrEqual(4);
+		useAppStore.setState(useAppStore.getInitialState(), true);
+	});
+
+	it("collapses the standalone notebook sidebar immediately when dragged 100px past minimum width", async () => {
+		vi.stubGlobal("innerWidth", 1440);
+		useAppStore.setState({ sidebarWidth: 300 });
+		const { container } = renderWithTooltipProvider(<Notebook />);
+		const grid = container.firstElementChild as HTMLElement;
+		const handle = screen.getByRole("separator");
+		const pointer = (target: HTMLElement | Window, type: string, clientX: number) => {
+			const event = new MouseEvent(type, { bubbles: true, cancelable: true, button: 0, clientX, clientY: 100 });
+			Object.defineProperty(event, "pointerId", { value: 1 });
+			fireEvent(target, event);
+		};
+
+		pointer(handle, "pointerdown", 300);
+		pointer(window, "pointermove", 120);
+		await act(async () => {
+			await new Promise((resolve) => requestAnimationFrame(() => resolve(undefined)));
+		});
+		expect(screen.queryByRole("separator")).toBeNull();
+		expect(useAppStore.getState().sidebarWidth).toBe(300);
+		expect(grid.style.getPropertyValue("--notebook-sidebar-w")).toBe("300px");
+		useAppStore.setState(useAppStore.getInitialState(), true);
 	});
 });

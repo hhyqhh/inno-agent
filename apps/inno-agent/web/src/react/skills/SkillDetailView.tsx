@@ -580,9 +580,9 @@ export function SkillDetailView({
 			{/* Centered Editorial Content Shell */}
 			<div className="sd-container max-w-[1080px] mx-auto px-6 pt-2 pb-12 max-[821px]:px-4">
 				{/* Hero Skill Identity */}
-				<section className="sd-hero flex items-start gap-4 pt-2 pb-6">
-					<div className="sd-hero-icon flex items-center justify-center w-[52px] h-[52px] shrink-0 rounded-[14px] border border-[var(--sd-hero-icon-border)] [background:var(--sd-hero-icon-bg)] shadow-[var(--sd-hero-icon-shadow)] max-[821px]:w-11 max-[821px]:h-11 max-[821px]:rounded-xl" aria-hidden="true">
-						<SkillGlyph name={skill.name} category={category} size={26} />
+				<section className="sd-hero flex items-start gap-4 pt-3 pb-7">
+					<div className="sd-hero-icon mt-0.5 flex h-12 w-12 shrink-0 items-center justify-center max-[821px]:h-11 max-[821px]:w-11" aria-hidden="true">
+						<SkillGlyph name={skill.name} category={category} size={44} fallbackSize={34} />
 					</div>
 					<div className="sd-hero-body min-w-0 flex-1">
 						<div className="sd-hero-title-row flex flex-wrap items-center gap-2">

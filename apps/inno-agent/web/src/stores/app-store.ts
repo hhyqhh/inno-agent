@@ -100,7 +100,7 @@ export interface AppStoreState {
 	setSettingsTab: (tab: SettingsTab) => void;
 	setRightPanelTab: (tab: RightPanelTab) => void;
 	toggleSidebar: () => void;
-	setSidebarWidth: (width: number) => void;
+	setSidebarWidth: (width: number, persist?: boolean) => void;
 	setSidebarCollapsed: (collapsed: boolean, viewportWidth?: number) => void;
 	setWorkspaceMode: (mode: WorkspaceMode, viewportWidth?: number) => void;
 	setWorkspaceWidth: (width: number, viewportWidth?: number, persist?: boolean) => void;
@@ -108,7 +108,41 @@ export interface AppStoreState {
 }
 
 export function createAppStore() {
+	let sidebarWidthSaveTimer: ReturnType<typeof setTimeout> | null = null;
 	let workspaceWidthSaveTimer: ReturnType<typeof setTimeout> | null = null;
+
+	const persistWidthPreference = (
+		storageKey: "inno.sidebarWidth" | "inno.workspaceWidth",
+		width: number,
+		persist: boolean,
+		getTimer: () => ReturnType<typeof setTimeout> | null,
+		setTimer: (timer: ReturnType<typeof setTimeout> | null) => void,
+	): void => {
+		if (typeof window === "undefined") return;
+		const existingTimer = getTimer();
+		if (existingTimer !== null) {
+			clearTimeout(existingTimer);
+			setTimer(null);
+		}
+		const persistedWidth = String(width);
+		const writeWidth = () => {
+			try {
+				window.localStorage.setItem(storageKey, persistedWidth);
+			} catch {
+				// Keep resizing usable when browser storage is unavailable.
+			}
+		};
+		if (persist) {
+			writeWidth();
+		} else {
+			// Resize previews pass persist=false so pointermove/resize frames never
+			// perform synchronous localStorage writes on every animation frame.
+			setTimer(setTimeout(() => {
+				setTimer(null);
+				writeWidth();
+			}, 200));
+		}
+	};
 
 	return create<AppStoreState>()((set, get) => ({
 		page: getInitialPage(),
@@ -156,15 +190,22 @@ export function createAppStore() {
 			get().setSidebarCollapsed(!get().sidebarCollapsed);
 		},
 
-		setSidebarWidth: (width) => {
+		setSidebarWidth: (width, persist = true) => {
+			if (!Number.isFinite(width)) return;
 			const nextWidth = getEffectiveSidebarWidth(width);
-			if (get().sidebarWidth === nextWidth) return;
-			try {
-				if (typeof window !== "undefined") window.localStorage.setItem("inno.sidebarWidth", String(nextWidth));
-			} catch {
-				// Keep resizing usable when browser storage is unavailable.
-			}
-			set({ sidebarWidth: nextWidth });
+			const widthChanged = get().sidebarWidth !== nextWidth;
+			// Flush when committing a drag (persist=true) at the same width as the last debounced preview.
+			if (!widthChanged && (!persist || sidebarWidthSaveTimer === null)) return;
+			if (widthChanged) set({ sidebarWidth: nextWidth });
+			persistWidthPreference(
+				"inno.sidebarWidth",
+				nextWidth,
+				persist,
+				() => sidebarWidthSaveTimer,
+				(timer) => {
+					sidebarWidthSaveTimer = timer;
+				},
+			);
 		},
 
 		setSidebarCollapsed: (collapsed, viewportWidth) => {
@@ -272,31 +313,15 @@ export function createAppStore() {
 				workspaceMode: nextWorkspaceMode,
 				workspaceWidth: nextWorkspaceWidth,
 			});
-			if (typeof window !== "undefined") {
-				if (workspaceWidthSaveTimer !== null) {
-					clearTimeout(workspaceWidthSaveTimer);
-					workspaceWidthSaveTimer = null;
-				}
-				const persistedWidth = String(nextWorkspaceWidth);
-				if (persist) {
-					try {
-						window.localStorage.setItem("inno.workspaceWidth", persistedWidth);
-					} catch {
-						// Keep resizing usable when browser storage is unavailable.
-					}
-				} else {
-					// Window-resize clamping calls pass persist=false so shrinking never
-					// performs synchronous localStorage writes on every animation frame.
-					workspaceWidthSaveTimer = setTimeout(() => {
-						workspaceWidthSaveTimer = null;
-						try {
-							window.localStorage.setItem("inno.workspaceWidth", persistedWidth);
-						} catch {
-							// Keep resizing usable when browser storage is unavailable.
-						}
-					}, 200);
-				}
-			}
+			persistWidthPreference(
+				"inno.workspaceWidth",
+				nextWorkspaceWidth,
+				persist,
+				() => workspaceWidthSaveTimer,
+				(timer) => {
+					workspaceWidthSaveTimer = timer;
+				},
+			);
 		},
 
 		toggleWorkspace: () => {

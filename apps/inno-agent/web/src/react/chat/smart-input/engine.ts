@@ -1,7 +1,6 @@
 import type { SmartInputRule } from "../../../types/settings.js";
 import type { AttachmentBinding, AttachmentRef, SessionReference } from "../../../types/chat.js";
 import type { SlashCommandItem } from "../../../api/commands.js";
-import { isLiveLayoutResizing } from "../../hooks.js";
 import { activeRules, nameMatchesRule, sameRuleFormat } from "./kinds.js";
 import {
 	analyzeKeywords,
@@ -16,14 +15,11 @@ import { SmartClipboardHandler } from "./clipboard-handler.js";
 import { DragFollowerController } from "./drag-follower.js";
 import {
 	agentDisplayName,
-	buildKwHitButton,
-	buildSlotChipElement,
-	measureKwHitGeometry,
-	measureSlotChipGeometry,
+	reconcileHitLayer,
+	repositionHitElements,
 	sessionDisplayName,
+	syncHitChipSelection,
 	type HitLayerHost,
-	type KwHitGeometry,
-	type SlotChipGeometry,
 } from "./hit-layer.js";
 import { BubblePointerReorderController } from "./pointer-reorder.js";
 import { SlotBindingsController } from "./slot-bindings.js";
@@ -32,8 +28,10 @@ import {
 	buildMirrorHtml,
 	computeTokenLayout,
 	paintSelectionRects,
+	rebuildTokensInTextarea,
 	repairBrokenTokensIn,
 	selectionBoundsOf,
+	tokenMetricKey,
 } from "./token-dom.js";
 import { SmartTooltipController } from "./tooltip-helper.js";
 import type { BoundFile, EngineAttachmentItem, Slot } from "./types.js";
@@ -116,6 +114,7 @@ export class SmartInputEngine {
 	private lastLayerWidth: number | null = null;
 	private lastScrollbarGutter: number | null = null;
 	private lastScrollTop: number | null = null;
+	private lastTokenMetricKey: string | null = null;
 	private lastSelection: { start: number; end: number } | null | undefined = undefined;
 	private plainTextNode: Text | null = null;
 	private mirrorIsPlainText = false;
@@ -125,6 +124,7 @@ export class SmartInputEngine {
 	private syncFrame: number | null = null;
 	private resizeFrame: number | null = null;
 	private resizeDeferTimer: ReturnType<typeof setTimeout> | null = null;
+	private resizeObserver: ResizeObserver | null = null;
 	private composing = false;
 	private detached = false;
 	private readonly tooltip: SmartTooltipController;
@@ -225,6 +225,15 @@ export class SmartInputEngine {
 		ta.addEventListener("scroll", this.handleScroll);
 		document.addEventListener("selectionchange", this.handleDocumentSelectionChange);
 		window.addEventListener("resize", this.handleWindowResize);
+		if (typeof ResizeObserver === "function") {
+			this.resizeObserver = new ResizeObserver((entries) => {
+				const width = entries[0]?.contentRect.width;
+				if (width !== undefined && width === this.lastLayerWidth) return;
+				this.scheduleLayoutReposition();
+			});
+			this.resizeObserver.observe(ta);
+		}
+		this.lastTokenMetricKey = tokenMetricKey(ta);
 		this.sync();
 	}
 
@@ -252,47 +261,34 @@ export class SmartInputEngine {
 	}
 
 	private cancelPendingSync(): void {
-		if (this.syncFrame !== null) {
-			cancelAnimationFrame(this.syncFrame);
-			this.syncFrame = null;
-		}
-		if (this.resizeFrame !== null) {
-			cancelAnimationFrame(this.resizeFrame);
-			this.resizeFrame = null;
-		}
-		if (this.resizeDeferTimer !== null) {
-			clearTimeout(this.resizeDeferTimer);
-			this.resizeDeferTimer = null;
-		}
+		if (this.syncFrame !== null) { cancelAnimationFrame(this.syncFrame); this.syncFrame = null; }
+		if (this.resizeFrame !== null) { cancelAnimationFrame(this.resizeFrame); this.resizeFrame = null; }
+		if (this.resizeDeferTimer !== null) { clearTimeout(this.resizeDeferTimer); this.resizeDeferTimer = null; }
 	}
+
+	private scheduleLayoutReposition(): void {
+		if (this.detached || this.resizeFrame !== null) return;
+		const run = () => { this.resizeFrame = null; if (!this.detached) this.syncLayerLayout(); };
+		if (typeof requestAnimationFrame === "function") this.resizeFrame = requestAnimationFrame(run);
+		else run();
+	}
+
+	private runResizeSync = (): void => {
+		const nextKey = tokenMetricKey(this.ta);
+		if (nextKey !== this.lastTokenMetricKey) {
+			this.lastTokenMetricKey = nextKey;
+			if (!this.composing) rebuildTokensInTextarea(this.ta, this.slots, (slot) => this.buildToken(slot));
+			this.sync();
+			return;
+		}
+		this.syncLayerLayout();
+	};
 
 	private handleWindowResize = (): void => {
 		if (this.detached) return;
-		if (isLiveLayoutResizing()) {
-			if (this.resizeFrame !== null) {
-				cancelAnimationFrame(this.resizeFrame);
-				this.resizeFrame = null;
-			}
-			if (this.resizeDeferTimer !== null) clearTimeout(this.resizeDeferTimer);
-			this.resizeDeferTimer = setTimeout(() => {
-				this.resizeDeferTimer = null;
-				this.sync();
-			}, 150);
-			return;
-		}
-		if (this.resizeDeferTimer !== null) {
-			clearTimeout(this.resizeDeferTimer);
-			this.resizeDeferTimer = null;
-		}
-		if (this.resizeFrame !== null) return;
-		if (typeof requestAnimationFrame === "function") {
-			this.resizeFrame = requestAnimationFrame(() => {
-				this.resizeFrame = null;
-				this.sync();
-			});
-		} else {
-			this.sync();
-		}
+		this.scheduleLayoutReposition();
+		if (this.resizeDeferTimer !== null) clearTimeout(this.resizeDeferTimer);
+		this.resizeDeferTimer = setTimeout(() => { this.resizeDeferTimer = null; this.runResizeSync(); }, 150);
 	};
 
 	private scheduleFrameSync(): void {
@@ -365,6 +361,8 @@ export class SmartInputEngine {
 		this.ta.removeEventListener("scroll", this.handleScroll);
 		document.removeEventListener("selectionchange", this.handleDocumentSelectionChange);
 		window.removeEventListener("resize", this.handleWindowResize);
+		this.resizeObserver?.disconnect();
+		this.resizeObserver = null;
 		this.mirror.innerHTML = "";
 		this.hit.innerHTML = "";
 		this.plainTextNode = null;
@@ -373,6 +371,7 @@ export class SmartInputEngine {
 		this.lastSelection = undefined;
 		this.lastScrollbarGutter = null;
 		this.lastScrollTop = null;
+		this.lastTokenMetricKey = null;
 		this.lastSlotSnapshot = null;
 		this.renderedKeywords = [];
 		this.renderedSlots = [];
@@ -473,6 +472,7 @@ export class SmartInputEngine {
 
 	private handleDocumentSelectionChange = (): void => {
 		if (this.detached || document.activeElement !== this.ta) return;
+		if (!this.composing) this.atomicity.snapCaretOut();
 		this.renderSelectionState();
 	};
 
@@ -491,7 +491,7 @@ export class SmartInputEngine {
 		if (immediate) {
 			this.selectionRenderScheduled = false;
 			this.renderMirror(this.ta.value, this.renderedKeywords, this.renderedSlots);
-			this.syncChipSelection();
+			syncHitChipSelection(this.hit, this.renderedSlots, this.selectionBounds(this.ta.value));
 			return;
 		}
 		if (this.selectionRenderScheduled) return;
@@ -500,7 +500,7 @@ export class SmartInputEngine {
 			this.selectionRenderScheduled = false;
 			if (this.detached) return;
 			this.renderMirror(this.ta.value, this.renderedKeywords, this.renderedSlots);
-			this.syncChipSelection();
+			syncHitChipSelection(this.hit, this.renderedSlots, this.selectionBounds(this.ta.value));
 		};
 		if (typeof window.requestAnimationFrame === "function") window.requestAnimationFrame(run);
 		else run();
@@ -532,7 +532,9 @@ export class SmartInputEngine {
 	private syncLayerLayout(): void {
 		if (!this.applyScrollOffset()) return;
 		if (this.renderedKeywords.length === 0 && this.renderedSlots.length === 0) return;
-		this.renderHitLayer(this.renderedKeywords, this.renderedSlots);
+		const updated = repositionHitElements(this.mirror, this.hit, this.renderedKeywords, this.renderedSlots);
+		if (updated) this.tokRects = updated;
+		else this.renderHitLayer(this.renderedKeywords, this.renderedSlots);
 	}
 
 	private restoreScrollTop(scrollTop: number): void {
@@ -634,83 +636,13 @@ export class SmartInputEngine {
 	}
 
 	private renderHitLayer(kws: KwRange[], slots: Array<{ start: number; end: number; slotId: number }>): void {
-		if (kws.length === 0 && slots.length === 0) {
-			this.tokRects = [];
-			if (this.hit.childElementCount > 0) {
-				this.tooltip.hide();
-				this.hit.textContent = "";
-			}
-			return;
-		}
-		// Read-all then write-all: measure every mirror span BEFORE mutating
-		// this.hit, then build off-DOM in a DocumentFragment and commit once so
-		// multiple keywords/bubbles never interleave layout reads and writes.
-		const kwSpansByRange = new Map<string, HTMLElement[]>();
-		for (const span of Array.from(this.mirror.querySelectorAll<HTMLElement>("span.inno-smart-kw"))) {
-			const key = `${span.dataset.smartKwStart ?? ""}:${span.dataset.smartKwEnd ?? ""}`;
-			const list = kwSpansByRange.get(key);
-			if (list) list.push(span);
-			else kwSpansByRange.set(key, [span]);
-		}
-		const slotSpanById = new Map<number, HTMLElement>();
-		for (const span of Array.from(this.mirror.querySelectorAll<HTMLElement>("span.inno-smart-slot-tok"))) {
-			slotSpanById.set(Number(span.dataset.slotId), span);
-		}
-
-		const measuredKws: Array<{ kw: KwRange; spans: HTMLElement[]; geom: KwHitGeometry }> = [];
-		for (const kw of kws) {
-			const spans = kwSpansByRange.get(`${kw.start}:${kw.end}`);
-			if (spans && spans.length > 0) {
-				measuredKws.push({ kw, spans, geom: measureKwHitGeometry(spans) });
-			}
-		}
-
-		const selection = this.selectionBounds(this.ta.value);
-		const measuredSlots: Array<{
-			range: { start: number; end: number; slotId: number };
-			span: HTMLElement;
-			slot: Slot;
-			geom: SlotChipGeometry;
-			selected: boolean;
-		}> = [];
-		for (const slotRange of slots) {
-			const span = slotSpanById.get(slotRange.slotId);
-			const slot = this.slots.find((entry) => entry.id === slotRange.slotId);
-			if (!span || !slot) continue;
-			const geom = measureSlotChipGeometry(span);
-			const selected = selection !== null && selection.start < slotRange.end && selection.end > slotRange.start;
-			measuredSlots.push({ range: slotRange, span, slot, geom, selected });
-		}
-
-		const fragment = this.hit.ownerDocument.createDocumentFragment();
-		const host = this.hitLayerHost();
-		for (const entry of measuredKws) {
-			fragment.appendChild(this.makeKwHit(entry.spans, entry.kw, entry.geom, host));
-		}
-		this.tokRects = [];
-		for (const entry of measuredSlots) {
-			fragment.appendChild(this.makeSlotChip(entry.span, entry.slot, entry.selected, entry.geom, host));
-			this.tokRects.push({
-				start: entry.range.start,
-				end: entry.range.end,
-				x0: entry.geom.offsetLeft,
-				x1: entry.geom.offsetLeft + entry.geom.spanWidth,
-			});
-		}
-
-		this.tooltip.hide();
-		this.hit.replaceChildren(fragment);
-	}
-
-	private syncChipSelection(): void {
-		if (this.renderedSlots.length === 0) return;
-		const ranges = new Map(this.renderedSlots.map((entry) => [entry.slotId, entry]));
-		const selection = this.selectionBounds(this.ta.value);
-		for (const chip of this.hit.querySelectorAll<HTMLElement>(".inno-smart-chip[data-slot-id]")) {
-			const range = ranges.get(Number(chip.dataset.slotId));
-			const selected = range && selection !== null && selection.start < range.end && selection.end > range.start;
-			chip.classList.toggle("is-selected", Boolean(selected));
-		}
+		this.tokRects = reconcileHitLayer(
+			this.hitLayerHost(),
+			kws,
+			slots,
+			this.slots,
+			this.selectionBounds(this.ta.value),
+		);
 	}
 
 	// ── token construction (DOM-probe measurement) ──────────────────────────
@@ -762,10 +694,6 @@ export class SmartInputEngine {
 		};
 	}
 
-	private makeKwHit(spans: HTMLElement[], kw: KwRange, premeasured?: KwHitGeometry, host?: HitLayerHost): HTMLElement {
-		return buildKwHitButton(host ?? this.hitLayerHost(), spans, kw, premeasured);
-	}
-
 	stopDwellFollower(): void {
 		this.dragFollowerCtrl.stopDwellFollower();
 	}
@@ -800,10 +728,6 @@ export class SmartInputEngine {
 	private ruleForAttachment(name: string): SmartInputRule | undefined {
 		const matches = this.activeRules().filter((rule) => this.ruleAccepts(rule, name));
 		return matches.find((rule) => rule.isPreset === true) ?? matches[0];
-	}
-
-	private makeSlotChip(span: HTMLElement, slot: Slot, selected: boolean, premeasured?: SlotChipGeometry, host?: HitLayerHost): HTMLElement {
-		return buildSlotChipElement(host ?? this.hitLayerHost(), span, slot, selected, premeasured);
 	}
 
 	// ── slot operations ─────────────────────────────────────────────────────

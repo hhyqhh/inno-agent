@@ -30,8 +30,10 @@
    - 严禁在 `react/` 中直接访问 `window.innoDesktop`，桌面桥接统一经 `src/platform/desktop-bridge.ts`。
    - 严禁在 `react/ui/` 中引用 `stores/`、`api/` 或业务组件，也禁止回引已退役旧包（`pi-web-ui` / `mini-lit` / `docx-preview` / `react-dnd`）。
 2. **`Showcase` 复用约束（极其重要）**：
-   - `apps/showcase/` 通过 Vite `@inno-web` 别名直接加载本目录的真实聊天组件与 Store；
-   - 因此 **`src/react/chat/` 下的展示组件必须保持纯 props 驱动，禁止直接 `import` store 或 `api/`**；
+   - `apps/showcase/`（v3）通过 Vite `@inno-web` 别名直接挂载 `ChatCenter`、`SessionSidebar`、`WorkspacePanel`、`FeaturePage` 与真实 Zustand Store，并以 `globalThis.fetch` mock shim 驱动流式回放；
+   - `src/react/chat/` 明确拆分为两层：
+     - **纯 props 驱动的展示原语（`chat-presentational-pure`）**：如 `MessageBubble`、`AgentTraceTimeline`、`AnsweredQuestionCard`、`ModelSwitchDivider`、`UserMessageContent`、`TraceTimelinePrimitives`、`TraceDetails`、`FollowUpQueueBar`、`WorkspaceSwitchConfirm`、`QuestionCard`、`OfficeDocumentCards`、`SlashCommandPalette`、`TodoWidget`、`ModelPicker`、`ComposerActionMenu`、`ChatWelcome`、`ContextUsage`、`ModelProviderIcon`，由 `web-boundaries.test.ts` 强制禁止运行时 `stores/` 与 `api/` import（仅允许 `import type`），保证单测与独立渲染复用；
+     - **Connected chat 容器与 hooks**：如 `ChatConversation`、`ChatComposerSection`、`ActiveAssistantTurn`、`JobStreamBubbles` 等，负责订阅 Store 并向展示原语传入 props 与回调；
    - 改动 Store 公开方法签名或 `src/types/chat.ts`（`ChatMessage`、`ChatToolRecord`、`ChatStreamEvent`）时，必须同步验证并更新 `apps/showcase/` 与 `scripts/export-showcase-cases.ts`（详见 [apps/showcase/README.md](../../showcase/README.md)）。
 
 ---

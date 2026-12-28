@@ -260,6 +260,16 @@ describe("scrollbar corner feathering", () => {
 	});
 });
 
+describe("global default scrollbar styling", () => {
+	it("applies themed thin transparent-track scrollbars in @layer base so utilities and overrides still win", async () => {
+		const css = await readAppCss();
+		expect(css).toMatch(/@layer base\s*\{[\s\S]*?\*\s*\{[^}]*scrollbar-width:\s*thin;[^}]*scrollbar-color:\s*var\(--inno-scrollbar-thumb\)\s+transparent;/);
+		expect(css).toMatch(/\*::-webkit-scrollbar\s*\{[^}]*width:\s*8px;[^}]*height:\s*8px;/);
+		expect(css).toMatch(/\*::-webkit-scrollbar-track,\s*\*::-webkit-scrollbar-corner\s*\{[^}]*background:\s*transparent;/);
+		expect(css).toMatch(/\*::-webkit-scrollbar-thumb\s*\{[^}]*background:\s*var\(--inno-scrollbar-thumb\);/);
+	});
+});
+
 describe("office preview scrollbar alignment", () => {
 	it("uses symmetric both-edges scrollbar guttering and themed scrollbars on preview containers", async () => {
 		const css = await readAppCss();
@@ -527,5 +537,31 @@ describe("desktop sidebar divider", () => {
 		const pinnedSidebarRule = css.match(/\.app-layout--desktop\.app-layout--notebook\.app-layout--sidebar-expanded\s+\.inno-desktop-sidebar-panel\.is-pinned,\s*\.app-layout--desktop\.app-layout--chat\.app-layout--sidebar-expanded\s+\.inno-desktop-sidebar-panel\.is-pinned\s*\{([^}]*)\}/)?.[1] ?? "";
 		expect(pinnedSidebarRule).toContain("border-color: transparent var(--inno-desktop-card-border, var(--inno-border)) transparent transparent;");
 		expect(css).not.toMatch(/\.app-layout--desktop\.app-layout--chat\.app-layout--sidebar-expanded\s+\.inno-desktop-sidebar-panel\.is-pinned\s*\{[^}]*border-right-color:\s*transparent/);
+	});
+});
+
+describe("trace title sweep shimmer", () => {
+	it("drives left-to-right text shimmer purely with GPU-composited translateX pairs and reduced-motion fallbacks", async () => {
+		const css = await readAppCss();
+		const primitivesTsx = await readFile(new URL("./react/chat/TraceTimelinePrimitives.tsx", import.meta.url), "utf8");
+		const sweepKeyframes = css.match(/@keyframes\s+inno-trace-shimmer\s*\{([\s\S]*?)\n\}/)?.[1] ?? "";
+		const counterKeyframes = css.match(/@keyframes\s+inno-trace-shimmer-counter\s*\{([\s\S]*?)\n\}/)?.[1] ?? "";
+		const reducedMotion = [...css.matchAll(/@media\s*\(prefers-reduced-motion:\s*reduce\)\s*\{([\s\S]*?)\n\}/g)]
+			.map((match) => match[1])
+			.join("\n");
+
+		expect(sweepKeyframes).toContain("translateX(-100%)");
+		expect(sweepKeyframes).toContain("translateX(100%)");
+		expect(sweepKeyframes).not.toContain("background-position");
+		expect(sweepKeyframes).not.toContain("opacity");
+		expect(counterKeyframes).toContain("translateX(100%)");
+		expect(counterKeyframes).toContain("translateX(-100%)");
+		expect(reducedMotion).toContain(".inno-trace-title-shimmer-mask");
+		expect(reducedMotion).toContain(".inno-trace-title-shimmer-text");
+		expect(reducedMotion).toMatch(/\.inno-trace-title-shimmer\s*\{[^}]*opacity:\s*0/);
+		expect(primitivesTsx).toContain("[mask-image:linear-gradient(105deg,");
+		expect(primitivesTsx).toContain("will-change-transform");
+		expect(primitivesTsx).toContain("[animation:inno-trace-shimmer_2.2s_linear_infinite]");
+		expect(primitivesTsx).toContain("[animation:inno-trace-shimmer-counter_2.2s_linear_infinite]");
 	});
 });

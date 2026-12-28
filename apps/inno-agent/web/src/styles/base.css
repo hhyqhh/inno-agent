@@ -419,9 +419,42 @@ select:focus-visible {
 	color: var(--inno-surface);
 }
 
+/* Default thin transparent-track scrollbars across all scrollable surfaces
+   (including textareas, popovers, code blocks, and third-party virtual lists)
+   so "always show scrollbars" systems never fall back to chrome-bordered
+   native tracks. Keep these rules in @layer base so Tailwind utilities such as
+   [scrollbar-width:none] / [&::-webkit-scrollbar]:hidden and unlayered classes
+   (.sidebar-scroll, .inno-ooxml-host) can override cleanly. */
+@layer base {
+	* {
+		scrollbar-width: thin;
+		scrollbar-color: var(--inno-scrollbar-thumb) transparent;
+	}
+
+	*::-webkit-scrollbar {
+		width: 8px;
+		height: 8px;
+	}
+
+	*::-webkit-scrollbar-track,
+	*::-webkit-scrollbar-corner {
+		background: transparent;
+	}
+
+	*::-webkit-scrollbar-thumb {
+		border: 2px solid transparent;
+		border-radius: 999px;
+		background: var(--inno-scrollbar-thumb);
+		background-clip: padding-box;
+	}
+
+	*::-webkit-scrollbar-thumb:hover {
+		background: var(--inno-scrollbar-thumb-hover);
+		background-clip: padding-box;
+	}
+}
+
 .chat-scroll {
-	scrollbar-width: thin;
-	scrollbar-color: var(--inno-scrollbar-thumb) transparent;
 	scrollbar-gutter: stable both-edges;
 	overflow-anchor: none;
 	padding-bottom: calc(var(--inno-conversation-composer-height, 0px) + var(--inno-conversation-composer-bottom) + 8px);
@@ -429,15 +462,11 @@ select:focus-visible {
 
 .skills-panel-scroll,
 .inno-centered-scroll {
-	scrollbar-width: thin;
-	scrollbar-color: var(--inno-scrollbar-thumb) transparent;
 	scrollbar-gutter: stable both-edges;
 }
 
 .workspace-scroll,
 .inno-stable-scroll {
-	scrollbar-width: thin;
-	scrollbar-color: var(--inno-scrollbar-thumb) transparent;
 	scrollbar-gutter: stable;
 }
 
@@ -451,25 +480,13 @@ select:focus-visible {
 	scrollbar-color: var(--inno-scrollbar-thumb) transparent;
 }
 
-:is(.chat-scroll, .workspace-scroll, .skills-panel-scroll, .inno-centered-scroll, .inno-stable-scroll)::-webkit-scrollbar {
-	width: 8px;
-	height: 8px;
-}
-
 .sidebar-scroll::-webkit-scrollbar {
 	width: 6px;
 	height: 6px;
 }
 
-:is(.chat-scroll, .workspace-scroll, .sidebar-scroll, .skills-panel-scroll, .inno-centered-scroll, .inno-stable-scroll)::-webkit-scrollbar-track {
+.sidebar-scroll::-webkit-scrollbar-track {
 	background: transparent;
-}
-
-:is(.chat-scroll, .workspace-scroll, .skills-panel-scroll, .inno-centered-scroll, .inno-stable-scroll)::-webkit-scrollbar-thumb {
-	border: 2px solid transparent;
-	border-radius: 999px;
-	background: var(--inno-scrollbar-thumb);
-	background-clip: padding-box;
 }
 
 .sidebar-scroll::-webkit-scrollbar-thumb {
@@ -484,7 +501,6 @@ select:focus-visible {
 	background-clip: padding-box;
 }
 
-:is(.chat-scroll, .workspace-scroll, .skills-panel-scroll, .inno-centered-scroll, .inno-stable-scroll):hover::-webkit-scrollbar-thumb,
 .sidebar-scroll::-webkit-scrollbar-thumb:hover {
 	background: var(--inno-scrollbar-thumb-hover);
 	background-clip: padding-box;

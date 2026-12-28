@@ -7,6 +7,7 @@ export * from "./ConfirmCard.js";
 export * from "./DatePicker.js";
 export * from "./Dialog.js";
 export * from "./FormControls.js";
+export * from "./IconBadge.js";
 export * from "./Menu.js";
 export * from "./NoticeHost.js";
 export * from "./PageSkeletons.js";

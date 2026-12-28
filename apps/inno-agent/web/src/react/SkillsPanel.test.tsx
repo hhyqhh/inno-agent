@@ -611,4 +611,72 @@ describe("SkillsPanel updates, category fallback, and button alignment", () => {
 		expect(updateBtn.className).toContain("px-[15px]");
 		expect(useBtn.className).toContain("px-[15px]");
 	});
+
+	it("keeps the SkillDetailView hero icon bounded at 44px and falls back to 34px on custom or failed icons", () => {
+		vi.stubGlobal("ResizeObserver", class {
+			observe() {}
+			disconnect() {}
+		});
+		vi.stubGlobal("matchMedia", vi.fn(() => ({
+			matches: false,
+			addEventListener: vi.fn(),
+			removeEventListener: vi.fn(),
+		})));
+
+		useSkillsStore.setState({
+			load: vi.fn(async () => undefined),
+			loadLibrary: vi.fn(async () => undefined),
+			selectSkill: vi.fn(async () => undefined),
+			skills: [
+				{
+					name: "docx",
+					description: "docx",
+					enabled: true,
+					loaded: true,
+					filePath: "/skills/docx/SKILL.md",
+					size: 1024,
+					updatedAt: "2026-01-01T00:00:00.000Z",
+					diagnostics: [],
+					category: "文档处理",
+				},
+				{
+					name: "my-custom-skill",
+					description: "custom",
+					enabled: true,
+					loaded: true,
+					filePath: "/skills/my-custom-skill/SKILL.md",
+					size: 512,
+					updatedAt: "2026-01-01T00:00:00.000Z",
+					diagnostics: [],
+					category: "开发工具",
+				},
+			],
+			library: [],
+			selectedSkill: "docx",
+			skillTree: [],
+			currentFile: null,
+			isLoading: false,
+			isLoadingTree: false,
+			isLoadingFile: false,
+		});
+
+		const { container, rerender } = render(<SkillsPanel />);
+		const heroSlot = container.querySelector<HTMLElement>(".sd-hero-icon");
+		expect(heroSlot?.className).toContain("max-[821px]:h-11");
+		expect(heroSlot?.className).toContain("max-[821px]:w-11");
+		const heroImg = heroSlot?.querySelector("img");
+		expect(heroImg?.getAttribute("src")).toBe("/skill-icons/docx.svg");
+		expect(heroImg?.getAttribute("width")).toBe("44");
+
+		fireEvent.error(heroImg!);
+		const brokenFallback = heroSlot?.querySelector("svg");
+		expect(heroSlot?.querySelector("img")).toBeNull();
+		expect(brokenFallback?.getAttribute("width")).toBe("34");
+
+		useSkillsStore.setState({ selectedSkill: "my-custom-skill" });
+		rerender(<SkillsPanel />);
+		const customHeroSlot = container.querySelector<HTMLElement>(".sd-hero-icon");
+		expect(customHeroSlot?.querySelector("img")).toBeNull();
+		expect(customHeroSlot?.querySelector("svg")?.getAttribute("width")).toBe("34");
+	});
 });

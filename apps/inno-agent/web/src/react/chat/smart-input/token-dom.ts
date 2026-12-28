@@ -43,8 +43,9 @@ export function repairBrokenTokensIn(ta: HTMLTextAreaElement, slots: Slot[]): st
 		let start = markerIndex;
 		let end = markerIndex + 1;
 		if (start > 0 && original[start - 1] === "{") start -= 1;
+		if (start > 0 && original[start - 1] === "\u200B") start -= 1;
 		if (original[end] === "}") end += 1;
-		while (original[end] === "\u00A0") end += 1;
+		while (original[end] === "\u00A0" || original[end] === "\u200B") end += 1;
 		return { start, end };
 	};
 
@@ -121,7 +122,7 @@ export function buildMirrorHtml(
 	value: string,
 	kws: KwRange[],
 	slots: Array<{ start: number; end: number; slotId: number }>,
-	allSlots: Slot[],
+	_allSlots: Slot[],
 	selection: { start: number; end: number } | null,
 ): string {
 	const appendRange = (start: number, end: number, className?: string, attributes = ""): string => {
@@ -158,12 +159,12 @@ export function buildMirrorHtml(
 				` data-smart-kw-start="${range.start}" data-smart-kw-end="${range.end}"`,
 			);
 		} else {
-			const slot = allSlots.find((entry) => entry.id === range.slotId);
-			// _w is measured once at buildToken; probing here would force a
-			// synchronous reflow for every slot on every keystroke.
-			const width = slot?._w ?? 48;
 			const selected = selection !== null && selection.start < range.end && selection.end > range.start;
-			html += `<span class="inno-smart-slot-tok${selected ? " is-selected" : ""}" data-slot-id="${range.slotId ?? ""}" style="width:${width}px">${escapeHtml(value.slice(range.start, range.end))}</span>`;
+			// Let the mirror span size naturally from the exact `{PUA}\u00A0*`
+			// token text instead of pinning a cached pixel width. Pinning a
+			// Canvas-measured width diverges from native textarea layout under
+			// page zoom or PUA fallback glyphs, shifting line wraps and caret.
+			html += `<span class="inno-smart-slot-tok${selected ? " is-selected" : ""}" data-slot-id="${range.slotId ?? ""}">${escapeHtml(value.slice(range.start, range.end))}</span>`;
 		}
 		pos = range.end;
 	}
@@ -277,12 +278,14 @@ const probeCaches = new WeakMap<HTMLElement, HitLayerProbeCache>();
 let measureCanvasCtx: CanvasRenderingContext2D | null | undefined;
 
 function getHitLayerProbeCache(hitLayer: HTMLElement): HitLayerProbeCache {
-	// Key cached metrics on uiScale (matching composer-utils.ts) so toggling
-	// comfortable <-> compact refreshes chip and textarea measurements in place.
+	// Key cached metrics on uiScale + devicePixelRatio so toggling
+	// comfortable <-> compact or browser/Electron zoom refreshes measurements.
 	const uiScale = typeof document !== "undefined" ? (document.documentElement.dataset.uiScale ?? "") : "";
+	const dpr = typeof window !== "undefined" && Number.isFinite(window.devicePixelRatio) ? window.devicePixelRatio : 1;
+	const cacheKey = `${uiScale}@${dpr}`;
 	const existing = probeCaches.get(hitLayer);
-	if (existing && existing.uiScale === uiScale) return existing;
-	const fresh: HitLayerProbeCache = { uiScale, widths: new Map() };
+	if (existing && existing.uiScale === cacheKey) return existing;
+	const fresh: HitLayerProbeCache = { uiScale: cacheKey, widths: new Map() };
 	probeCaches.set(hitLayer, fresh);
 	return fresh;
 }
@@ -349,8 +352,11 @@ export function probeTextWidth(hitLayer: HTMLElement, text: string, chip: boolea
 	if (cached !== undefined) return cached;
 
 	const metrics = getProbeStyleMetrics(hitLayer, chip);
+	// Only PUA markers require a DOM probe (for fallback glyph width); NBSP
+	// and chip labels use Canvas when available to avoid per-bubble reflows.
+	const needsDomProbe = !chip && /[\uE000-\uF8FF]/.test(text);
 	let width: number;
-	if (metrics.canUseCanvas) {
+	if (metrics.canUseCanvas && !needsDomProbe) {
 		const ctx = getMeasureCanvasContext()!;
 		ctx.font = metrics.font;
 		width = ctx.measureText(text).width + metrics.chrome;
@@ -379,18 +385,68 @@ export function computeTokenLayout(
 	// ordinary spaces, so a user-entered space after the bubble stays outside
 	// the token and cannot stretch it.
 	const isAgentOrSession = slot.bubbleType === "agent" || slot.bubbleType === "session";
-	// File bubbles reserve a fixed 14px right circular slot (+ / count / hover ×)
-	// so binding or unbinding files never widens the chip or shifts trailing text.
-	const adornmentWidth = 16;
+	// Reserve room for the chip's icon/circular slot cap plus gap/padding delta
+	// over `.inno-smart-chip-probe` so the rendered chip never overflows its
+	// right seam into the caret.
+	const adornmentWidth = isAgentOrSession ? 18 : 16;
 	const minChipWidth = isAgentOrSession ? 36 : 44;
 	const chipWidth = Math.max(minChipWidth, probeTextWidth(hitLayer, chipText, true) + adornmentWidth);
 	const targetWidth = chipWidth + seamPx * 2;
 	const coreWidth = probeTextWidth(hitLayer, core, false);
 	const spaceWidth = probeTextWidth(hitLayer, "\u00A0", false) || 4.6;
 	const padding = Math.max(0, Math.ceil((targetWidth - coreWidth) / spaceWidth));
-	const token = core + "\u00A0".repeat(padding);
-	// The textarea caret follows this real text width, not the CSS width of
-	// the mirror span. Use the measured token width for both sides so the
-	// caret seam is symmetric even when NBSP width rounds differently.
-	return { token, width: probeTextWidth(hitLayer, token, false) };
+	// Wrap with zero-width spaces so adjacent bubbles always have valid line-break
+	// boundaries and never get split mid-bubble or overlap when wrapping.
+	const token = `\u200B${core}${"\u00A0".repeat(padding)}\u200B`;
+	// Derive width from cached core + NBSP metrics without another DOM reflow.
+	return { token, width: coreWidth + padding * spaceWidth };
+}
+
+export function tokenMetricKey(ta: HTMLTextAreaElement): string {
+	const uiScale = typeof document !== "undefined" ? (document.documentElement.dataset.uiScale ?? "") : "";
+	const dpr = typeof window !== "undefined" && Number.isFinite(window.devicePixelRatio) ? window.devicePixelRatio : 1;
+	const fontSize = typeof window !== "undefined" && typeof window.getComputedStyle === "function"
+		? (window.getComputedStyle(ta).fontSize || "")
+		: "";
+	return `${uiScale}@${dpr}@${fontSize}`;
+}
+
+export function rebuildTokensInTextarea(
+	ta: HTMLTextAreaElement,
+	slots: Slot[],
+	buildToken: (slot: Slot) => { token: string },
+): void {
+	if (slots.length === 0) return;
+	let value = ta.value;
+	let selectionStart = ta.selectionStart ?? value.length;
+	let selectionEnd = ta.selectionEnd ?? selectionStart;
+	let changed = false;
+	for (const slot of slots) {
+		const match = tokenRegexFor(slot.id).exec(value);
+		if (!match) continue;
+		const start = match.index;
+		const oldEnd = start + match[0].length;
+		const { token } = buildToken(slot);
+		if (token === match[0]) continue;
+		changed = true;
+		const delta = token.length - match[0].length;
+		value = value.slice(0, start) + token + value.slice(oldEnd);
+		const mapPosition = (position: number): number => {
+			if (position <= start) return position;
+			if (position >= oldEnd) return position + delta;
+			return start + token.length;
+		};
+		selectionStart = mapPosition(selectionStart);
+		selectionEnd = mapPosition(selectionEnd);
+	}
+	if (!changed) return;
+	const previousScrollTop = ta.scrollTop;
+	ta.value = value;
+	if (document.activeElement === ta) {
+		ta.setSelectionRange(
+			Math.max(0, Math.min(value.length, selectionStart)),
+			Math.max(0, Math.min(value.length, selectionEnd)),
+		);
+	}
+	ta.scrollTop = previousScrollTop;
 }

@@ -1,7 +1,9 @@
-import { memo, useMemo, useRef } from "react";
+import { memo, useCallback, useMemo, useRef } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { useChatStore } from "../../stores/chat-store.js";
+import { useSettingsStore } from "../../stores/settings-store.js";
 import type { CancelledQuestion, ChatMessage, ChatToolRecord, ChatTraceStep, PendingPermission, PendingQuestion } from "../../types/chat.js";
+import type { TaskProcessDisplay } from "../../types/settings.js";
 import type { OfficeDeliverable } from "../../utils/office-deliverables.js";
 import { answeredQuestionnaireFromTool, type AnsweredQuestionnaireView } from "../../utils/questionnaire.js";
 import { PermissionDialog } from "../PermissionDialog.js";
@@ -36,6 +38,8 @@ export interface ActiveAssistantTurnProps {
 	onOpenAttachment?: AttachmentOpenHandler;
 	onOpenSkill?: (skillName: string) => void;
 	onOpenSession?: (sessionId: string) => void;
+	taskProcessDisplay?: TaskProcessDisplay;
+	onCancelPendingSteer?: (steerId: string) => Promise<boolean> | boolean;
 	showRetry?: boolean;
 	showActions?: boolean;
 	resumedQuestionTurn?: boolean;
@@ -76,6 +80,8 @@ export const ActiveAssistantTurn = memo(function ActiveAssistantTurn({
 	onOpenAttachment,
 	onOpenSkill,
 	onOpenSession,
+	taskProcessDisplay,
+	onCancelPendingSteer,
 	showRetry = false,
 	showActions = false,
 	resumedQuestionTurn,
@@ -92,6 +98,14 @@ export const ActiveAssistantTurn = memo(function ActiveAssistantTurn({
 	livePrependedTraceSteps,
 	liveAnsweredQuestionnaires,
 }: ActiveAssistantTurnProps) {
+	const resolvedTaskProcessDisplay = useSettingsStore(
+		(s) => taskProcessDisplay ?? s.settings?.ui?.taskProcessDisplay ?? "summary",
+	);
+	const defaultCancelPendingSteer = useCallback(
+		(steerId: string) => useChatStore.getState().cancelPendingSteer(steerId),
+		[],
+	);
+	const resolvedCancelPendingSteer = onCancelPendingSteer ?? defaultCancelPendingSteer;
 	const stream = useChatStore(
 		useShallow((s) =>
 			isLive
@@ -212,6 +226,8 @@ export const ActiveAssistantTurn = memo(function ActiveAssistantTurn({
 				onOpenAttachment={onOpenAttachment}
 				onOpenSkill={onOpenSkill}
 				onOpenSession={onOpenSession}
+				taskProcessDisplay={resolvedTaskProcessDisplay}
+				onCancelPendingSteer={resolvedCancelPendingSteer}
 				showRetry={!isLive && showRetry}
 				showActions={!isLive && showActions}
 				restoredQuestionContext={!isLive && Boolean(cancelledQuestions?.length)}

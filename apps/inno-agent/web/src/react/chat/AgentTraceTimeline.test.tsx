@@ -12,13 +12,14 @@ vi.mock("react-i18next", () => ({
 }));
 
 import { AgentTraceTimeline } from "./AgentTraceTimeline.js";
-import { useSettingsStore } from "../../stores/settings-store.js";
+import { clearNotices, NoticeHost } from "../ui/NoticeHost.js";
 
 beforeEach(() => {
 	vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
 });
 afterEach(() => {
 	cleanup();
+	clearNotices();
 	vi.restoreAllMocks();
 	vi.unstubAllGlobals();
 });
@@ -435,9 +436,12 @@ describe("AgentTraceTimeline", () => {
 		);
 
 		const title = document.querySelector(".inno-trace-row-title.is-shimmering");
+		const shimmer = title?.querySelector(".inno-trace-title-shimmer");
 		expect(title?.textContent).toContain("思考");
-		expect(title?.querySelector(".inno-trace-title-shimmer")?.textContent).toBe("思考中");
-		expect(title?.querySelector(".inno-trace-title-shimmer")?.getAttribute("aria-hidden")).toBe("true");
+		expect(shimmer?.textContent).toBe("思考中");
+		expect(shimmer?.getAttribute("aria-hidden")).toBe("true");
+		expect(shimmer?.querySelector(".inno-trace-title-shimmer-mask")).not.toBeNull();
+		expect(shimmer?.querySelector(".inno-trace-title-shimmer-text")?.textContent).toBe("思考中");
 		expect(document.querySelector(".inno-trace-row-details")).toBeNull();
 	});
 
@@ -1032,37 +1036,28 @@ describe("AgentTraceTimeline", () => {
 	});
 
 	it("keeps settled timeline expanded without auto-collapsing when taskProcessDisplay is expanded, while still allowing manual collapse", () => {
-		const previousSettings = useSettingsStore.getState().settings;
-		useSettingsStore.setState({
-			settings: {
-				ui: { theme: "light", closeBehavior: "ask", mathSingleDollar: false, taskProcessDisplay: "expanded" },
-			} as typeof previousSettings,
-		});
-		try {
-			render(
-				<AgentTraceTimeline
-					showText
-					steps={[
-						{ ...thinking, status: "completed", text: "详细思考正文" },
-						{ ...officeTool, status: "completed" },
-						{ id: "answer:done", kind: "answer", status: "completed", title: "回复", text: "最终答复" },
-					]}
-					startedAt="2026-04-06T00:00:00.000Z"
-					finishedAt="2026-04-06T00:00:05.000Z"
-				/>,
-			);
-			const toggle = screen.getByRole("button", { name: /收起工作过程/ });
-			expect(toggle.getAttribute("aria-expanded")).toBe("true");
-			// Process rows are visible, while individual step details stay collapsed on demand.
-			expect(screen.queryByText("详细思考正文")).toBeNull();
-			expect(document.querySelector(".inno-trace-run")).not.toBeNull();
+		render(
+			<AgentTraceTimeline
+				showText
+				taskProcessDisplay="expanded"
+				steps={[
+					{ ...thinking, status: "completed", text: "详细思考正文" },
+					{ ...officeTool, status: "completed" },
+					{ id: "answer:done", kind: "answer", status: "completed", title: "回复", text: "最终答复" },
+				]}
+				startedAt="2026-04-06T00:00:00.000Z"
+				finishedAt="2026-04-06T00:00:05.000Z"
+			/>,
+		);
+		const toggle = screen.getByRole("button", { name: /收起工作过程/ });
+		expect(toggle.getAttribute("aria-expanded")).toBe("true");
+		// Process rows are visible, while individual step details stay collapsed on demand.
+		expect(screen.queryByText("详细思考正文")).toBeNull();
+		expect(document.querySelector(".inno-trace-run")).not.toBeNull();
 
-			// User can still manually collapse the settled timeline.
-			fireEvent.click(toggle);
-			expect(screen.getByRole("button", { name: /展开工作过程/ }).getAttribute("aria-expanded")).toBe("false");
-		} finally {
-			useSettingsStore.setState({ settings: previousSettings });
-		}
+		// User can still manually collapse the settled timeline.
+		fireEvent.click(toggle);
+		expect(screen.getByRole("button", { name: /展开工作过程/ }).getAttribute("aria-expanded")).toBe("false");
 	});
 
 	it("keeps multiple steer bubbles spaced for hover actions and tagged with matching FLIP ids across collapse/expand", () => {
@@ -1220,5 +1215,31 @@ describe("AgentTraceTimeline", () => {
 			/>,
 		);
 		expect(container.querySelectorAll(".inno-steer-message-actions")).toHaveLength(2);
+	});
+
+	it("omits pending steer withdraw buttons when onCancelPendingSteer is not provided and shows a notice when withdrawal returns false", async () => {
+		const steps: ChatTraceStep[] = [
+			{ id: "steer:0", steerId: "s-1", kind: "steer", status: "waiting", title: "待撤回", text: "待撤回", startedAt: Date.now() },
+		];
+		const onCancel = vi.fn().mockResolvedValue(false);
+		const { rerender } = render(
+			<>
+				<NoticeHost />
+				<AgentTraceTimeline showText isSending steps={steps} />
+			</>,
+		);
+
+		expect(screen.queryByLabelText("撤回未生效插话")).toBeNull();
+
+		rerender(
+			<>
+				<NoticeHost />
+				<AgentTraceTimeline showText isSending steps={steps} onCancelPendingSteer={onCancel} />
+			</>,
+		);
+		const cancelBtn = screen.getByLabelText("撤回未生效插话");
+		fireEvent.click(cancelBtn);
+		expect(onCancel).toHaveBeenCalledWith("s-1");
+		await waitFor(() => expect(screen.getByText("该指令已进入当前步骤，无法撤回")).toBeTruthy());
 	});
 });

@@ -1,271 +1,318 @@
-import { useLayoutEffect, useState } from "react";
+import { Check, FileEdit, Folder, Globe, LayoutGrid, List, Search, SlidersHorizontal, X } from "lucide-react";
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Check, FolderClosed, Search, SlidersHorizontal, X } from "lucide-react";
-import type { WorkspaceTreeNode } from "../../types/workspace.js";
-import {
-	Button,
-	IconButton,
-	MenuOption,
-	Popover,
-	PopoverContent,
-	PopoverTrigger,
-	SegmentedControl,
-	Separator,
-} from "../ui/index.js";
+import { IconButton, Popover, PopoverContent, PopoverTrigger, Tooltip } from "../ui/index.js";
 import { FILE_FILTERS, type FileFilter } from "./start-page-utils.js";
 
 export interface StartPageFilterBarProps {
-	query: string;
-	onQueryChange: (value: string) => void;
 	scope: "current" | "all";
 	onScopeChange: (scope: "current" | "all") => void;
+	folderFilter: string | null;
+	folders: string[];
+	onFolderFilterChange: (folder: string | null) => void;
+	draftsOnly: boolean;
+	onDraftsOnlyChange: (draftsOnly: boolean) => void;
+	searchOpen: boolean;
+	onSearchOpenChange: (open: boolean) => void;
+	query: string;
+	onQueryChange: (query: string) => void;
 	kind: FileFilter;
 	onKindChange: (kind: FileFilter) => void;
-	folderFilter: string | null;
-	onFolderFilterChange: (folder: string | null) => void;
-	topFolders: WorkspaceTreeNode[];
+	viewMode: "list" | "grid";
+	onViewModeChange: (mode: "list" | "grid") => void;
+	onReset: () => void;
 }
 
+/**
+ * Start Page v2 "最近文件" toolbar: inline heading + expandable search + scope/folder/drafts
+ * popover + list/thumbnail grid toggle + single-row type filter pills.
+ */
 export function StartPageFilterBar({
-	query,
-	onQueryChange,
 	scope,
 	onScopeChange,
+	folderFilter,
+	folders,
+	onFolderFilterChange,
+	draftsOnly,
+	onDraftsOnlyChange,
+	searchOpen,
+	onSearchOpenChange,
+	query,
+	onQueryChange,
 	kind,
 	onKindChange,
-	folderFilter,
-	onFolderFilterChange,
-	topFolders,
+	viewMode,
+	onViewModeChange,
+	onReset,
 }: StartPageFilterBarProps) {
 	const { t } = useTranslation();
 	const [filterOpen, setFilterOpen] = useState(false);
-	const [lockedFilterSide, setLockedFilterSide] = useState<"top" | "bottom" | null>(null);
-	// Track the portaled popover element via state because Radix Portal renders null on its
-	// initial pass before its own useLayoutEffect sets mounted=true; a plain ref stays null
-	// when the parent useLayoutEffect first runs, so the observer would never attach.
-	const [filterPopoverNode, setFilterPopoverNode] = useState<HTMLDivElement | null>(null);
 
-	useLayoutEffect(() => {
-		if (!filterOpen || lockedFilterSide !== null || !filterPopoverNode) return;
-		const wrapper = filterPopoverNode.parentElement;
-		if (!wrapper) return;
+	const filterLabel = (filter: FileFilter): string => t(`workspaceStart.types.${filter}`);
 
-		// Radix Popover omits Popper's onPlaced from its public TS type, so observe the
-		// wrapper leaving its pre-placement offscreen transform ("translate(0, -200%)")
-		// and lock the initial placed data-side for the lifetime of this open popover.
-		const lockIfPlaced = (): boolean => {
-			const transform = wrapper.style.transform;
-			if (!transform || /translate\(\s*0(?:px)?\s*,\s*-200%\s*\)/.test(transform)) return false;
-			const placedSide = filterPopoverNode.getAttribute("data-side");
-			if (placedSide === "top" || placedSide === "bottom") {
-				setLockedFilterSide(placedSide);
-				return true;
-			}
-			return false;
-		};
-
-		if (lockIfPlaced()) return;
-		const observer = new MutationObserver(() => {
-			if (lockIfPlaced()) observer.disconnect();
-		});
-		observer.observe(wrapper, { attributes: true, attributeFilter: ["style"] });
-		observer.observe(filterPopoverNode, { attributes: true, attributeFilter: ["data-side"] });
-		return () => observer.disconnect();
-	}, [filterOpen, lockedFilterSide, filterPopoverNode]);
-
-	const activeFilterCount = (scope === "all" ? 1 : 0) + (kind !== "all" ? 1 : 0) + (folderFilter ? 1 : 0);
+	const hasScopeBadge = scope === "all" || Boolean(folderFilter) || draftsOnly;
+	const hasAnyFilter = hasScopeBadge || kind !== "all" || Boolean(query.trim());
+	const activeFilterCount = (scope === "all" ? 1 : 0) + (folderFilter ? 1 : 0) + (draftsOnly ? 1 : 0);
 
 	return (
-		<div className="flex flex-col gap-2">
-			<div className="flex items-center gap-2">
-				<div className="flex h-9 min-w-0 flex-1 items-center gap-2 rounded-lg border border-[var(--inno-border)] bg-[var(--inno-surface)] px-3 transition-colors focus-within:border-[var(--inno-border-strong)]">
-					<Search size={14} className="shrink-0 text-[var(--inno-text-subtle)]" aria-hidden="true" />
+		<div className="flex flex-col gap-2.5">
+			<div className="flex h-[30px] items-center justify-between gap-2">
+				<h2 className="text-base font-semibold tracking-[0.01em] text-inno-text">
+					{hasAnyFilter ? t("workspaceStart.filteredFilesHeading", "文件") : t("workspaceStart.recent")}
+				</h2>
+
+				<div className="flex items-center gap-0.5">
+					<Tooltip label={searchOpen ? t("workspaceStart.closeSearch", "关闭搜索") : t("workspaceStart.search")}>
+						<IconButton
+							size="xs"
+							shape="pill"
+							aria-label={searchOpen ? t("workspaceStart.closeSearch", "关闭搜索") : t("workspaceStart.search")}
+							aria-expanded={searchOpen}
+							onClick={() => {
+								if (searchOpen) {
+									onQueryChange("");
+									onSearchOpenChange(false);
+								} else {
+									onSearchOpenChange(true);
+								}
+							}}
+							className={searchOpen ? "bg-inno-accent-soft text-inno-accent" : ""}
+						>
+							{searchOpen ? <X size={15} /> : <Search size={15} />}
+						</IconButton>
+					</Tooltip>
+
+					<Popover open={filterOpen} onOpenChange={setFilterOpen}>
+						<Tooltip label={t("workspaceStart.filter")}>
+							<PopoverTrigger asChild>
+								<IconButton
+									size="xs"
+									shape="pill"
+									aria-label={t("workspaceStart.filter")}
+									aria-expanded={filterOpen}
+									className={activeFilterCount > 0 ? "bg-inno-accent-soft text-inno-accent" : ""}
+								>
+									<SlidersHorizontal size={15} />
+								</IconButton>
+							</PopoverTrigger>
+						</Tooltip>
+						<PopoverContent
+							align="end"
+							role="dialog"
+							aria-label={t("workspaceStart.filter")}
+							className="w-[min(252px,86vw)] rounded-xl border border-inno-border bg-inno-surface p-2 text-inno-text shadow-inno-panel"
+						>
+							<div className="flex flex-col gap-0.5">
+								<button
+									type="button"
+									aria-pressed={scope === "current"}
+									onClick={() => {
+										onScopeChange("current");
+										setFilterOpen(false);
+									}}
+									className={`flex cursor-pointer items-center justify-between rounded-lg border-0 px-2.5 py-2 text-start text-inno-caption transition-colors ${
+										scope === "current"
+											? "bg-inno-accent-soft font-medium text-inno-accent"
+											: "bg-transparent text-inno-text hover:bg-inno-surface-muted"
+									}`}
+								>
+									<span className="inline-flex items-center gap-2">
+										<Folder size={14} aria-hidden="true" />
+										<span>{t("workspaceStart.scopeCurrent")}</span>
+									</span>
+									{scope === "current" ? <Check size={14} aria-hidden="true" /> : null}
+								</button>
+
+								<button
+									type="button"
+									aria-pressed={scope === "all"}
+									onClick={() => {
+										onScopeChange("all");
+										onFolderFilterChange(null);
+										setFilterOpen(false);
+									}}
+									className={`flex cursor-pointer items-center justify-between rounded-lg border-0 px-2.5 py-2 text-start text-inno-caption transition-colors ${
+										scope === "all"
+											? "bg-inno-accent-soft font-medium text-inno-accent"
+											: "bg-transparent text-inno-text hover:bg-inno-surface-muted"
+									}`}
+								>
+									<span className="inline-flex items-center gap-2">
+										<Globe size={14} aria-hidden="true" />
+										<span>{t("workspaceStart.scopeAll")}</span>
+									</span>
+									{scope === "all" ? <Check size={14} aria-hidden="true" /> : null}
+								</button>
+
+								<button
+									type="button"
+									aria-pressed={draftsOnly}
+									onClick={() => {
+										onDraftsOnlyChange(!draftsOnly);
+										setFilterOpen(false);
+									}}
+									className={`flex cursor-pointer items-center justify-between rounded-lg border-0 px-2.5 py-2 text-start text-inno-caption transition-colors ${
+										draftsOnly
+											? "bg-inno-accent-soft font-medium text-inno-accent"
+											: "bg-transparent text-inno-text hover:bg-inno-surface-muted"
+									}`}
+								>
+									<span className="inline-flex items-center gap-2">
+										<FileEdit size={14} aria-hidden="true" />
+										<span>{t("workspaceStart.draftsOnly", "只看草稿")}</span>
+									</span>
+									{draftsOnly ? <Check size={14} aria-hidden="true" /> : null}
+								</button>
+
+								<hr className="my-1 border-inno-border" />
+
+								<div className="max-h-44 overflow-y-auto pr-0.5">
+									<button
+										type="button"
+										aria-pressed={!folderFilter}
+										onClick={() => {
+											onFolderFilterChange(null);
+											setFilterOpen(false);
+										}}
+										className={`flex w-full cursor-pointer items-center justify-between rounded-lg border-0 px-2.5 py-1.5 text-start text-inno-caption transition-colors ${
+											!folderFilter
+												? "bg-inno-accent-soft font-medium text-inno-accent"
+												: "bg-transparent text-inno-text hover:bg-inno-surface-muted"
+										}`}
+									>
+										<span>{t("workspaceStart.allFolders")}</span>
+										{!folderFilter ? <Check size={14} aria-hidden="true" /> : null}
+									</button>
+									{folders.map((folder) => {
+										const active = folderFilter === folder;
+										return (
+											<button
+												key={folder}
+												type="button"
+												aria-pressed={active}
+												onClick={() => {
+													onScopeChange("current");
+													onFolderFilterChange(folder);
+													setFilterOpen(false);
+												}}
+												className={`flex w-full cursor-pointer items-center justify-between rounded-lg border-0 px-2.5 py-1.5 text-start text-inno-caption transition-colors ${
+													active
+														? "bg-inno-accent-soft font-medium text-inno-accent"
+														: "bg-transparent text-inno-text hover:bg-inno-surface-muted"
+												}`}
+											>
+												<span className="truncate">{folder}</span>
+												{active ? <Check size={14} aria-hidden="true" /> : null}
+											</button>
+										);
+									})}
+								</div>
+
+								{hasAnyFilter ? (
+									<>
+										<hr className="my-1 border-inno-border" />
+										<button
+											type="button"
+											onClick={() => {
+												onReset();
+												setFilterOpen(false);
+											}}
+											className="flex cursor-pointer items-center justify-center rounded-lg border-0 bg-transparent py-1.5 text-xs font-medium text-inno-accent hover:bg-inno-surface-muted"
+										>
+											{t("workspaceStart.resetFilter")}
+										</button>
+									</>
+								) : null}
+							</div>
+						</PopoverContent>
+					</Popover>
+
+					<Tooltip label={viewMode === "grid" ? t("workspaceStart.listView", "列表视图") : t("workspaceStart.gridView", "缩略图视图")}>
+						<IconButton
+							size="xs"
+							shape="pill"
+							aria-label={viewMode === "grid" ? t("workspaceStart.listView", "列表视图") : t("workspaceStart.gridView", "缩略图视图")}
+							aria-pressed={viewMode === "grid"}
+							onClick={() => onViewModeChange(viewMode === "grid" ? "list" : "grid")}
+							className={viewMode === "grid" ? "bg-inno-accent-soft text-inno-accent" : ""}
+						>
+							{viewMode === "grid" ? <List size={15} /> : <LayoutGrid size={15} />}
+						</IconButton>
+					</Tooltip>
+				</div>
+			</div>
+
+			{searchOpen || query.length > 0 ? (
+				<label className="flex items-center gap-[9px] rounded-full border border-inno-border bg-inno-surface px-3 py-[7px] text-inno-text-subtle focus-within:border-inno-border-strong">
+					<Search size={15} aria-hidden="true" />
 					<input
 						type="text"
 						value={query}
+						autoFocus={searchOpen}
 						onChange={(event) => onQueryChange(event.target.value)}
+						onKeyDown={(event) => {
+							if (event.key === "Escape") {
+								onQueryChange("");
+								onSearchOpenChange(false);
+							}
+						}}
+						placeholder={t("workspaceStart.searchPlaceholder", "搜索文件名、目录或工作区…")}
 						aria-label={t("workspaceStart.search")}
-						placeholder="搜索文件…"
-						className="min-w-0 flex-1 bg-transparent text-sm text-[var(--inno-text)] outline-none placeholder:text-[var(--inno-text-subtle)]"
+						className="min-w-0 flex-1 bg-transparent text-inno-caption text-inno-text outline-none placeholder:text-inno-text-subtle"
 					/>
 					{query ? (
-						<IconButton
-							size="compact"
-							variant="ghost"
-							aria-label="清空搜索"
+						<button
+							type="button"
+							aria-label={t("home.clearSearch")}
 							onClick={() => onQueryChange("")}
+							className="inline-flex cursor-pointer border-0 bg-transparent text-inno-text-subtle hover:text-inno-text"
 						>
-							<X size={13} aria-hidden="true" />
-						</IconButton>
+							<X size={14} aria-hidden="true" />
+						</button>
 					) : null}
-				</div>
+				</label>
+			) : null}
 
-				<Popover
-					open={filterOpen}
-					onOpenChange={(open) => {
-						// Reset only on reopen so close transitions keep the locked side;
-						// keep Popover controlled so the reset batches with the open render
-						// instead of firing in Radix's uncontrolled post-commit effect.
-						if (open) setLockedFilterSide(null);
-						setFilterOpen(open);
-					}}
-				>
-					<PopoverTrigger asChild>
-						<Button
-							variant="secondary"
-							size="sm"
-							shape="pill"
-							aria-label={t("workspaceStart.filter", "筛选")}
-							className={activeFilterCount > 0 ? "bg-[var(--inno-surface-muted)] border-[var(--inno-border-strong)]" : ""}
+			<div className="inno-ws-type-list flex flex-wrap items-center gap-[5px]">
+				{FILE_FILTERS.map((filter) => {
+					const active = kind === filter;
+					return (
+						<button
+							key={filter}
+							type="button"
+							aria-pressed={active}
+							onClick={() => onKindChange(filter)}
+							className={`h-7 cursor-pointer rounded-full border-0 px-2.5 text-xs transition-colors ${
+								active
+									? "bg-inno-accent-soft font-medium text-inno-accent"
+									: "bg-transparent text-inno-text-subtle hover:bg-inno-surface-muted hover:text-inno-text"
+							}`}
 						>
-							<SlidersHorizontal size={13} className="shrink-0" aria-hidden="true" />
-							<span>{t("workspaceStart.filter", "筛选")}</span>
-							{activeFilterCount > 0 ? (
-								<span className="tabular-nums text-[var(--inno-text-subtle)]">{activeFilterCount}</span>
-							) : null}
-						</Button>
-					</PopoverTrigger>
-					<PopoverContent
-						ref={setFilterPopoverNode}
-						align="end"
-						side={lockedFilterSide ?? undefined}
-						avoidCollisions={lockedFilterSide === null}
-						sideOffset={6}
-						aria-label={t("workspaceStart.filter", "筛选")}
-						className="inno-stable-scroll flex w-[280px] max-h-[min(420px,var(--radix-popover-content-available-height))] flex-col gap-2.5 overflow-y-auto p-3"
-					>
-						<div className="flex items-center justify-between">
-							<span className="text-xs font-medium text-[var(--inno-text-subtle)]">{t("workspaceStart.filter", "筛选")}</span>
-							{activeFilterCount > 0 ? (
-								<Button
-									variant="ghost"
-									size="compact"
-									onClick={() => {
-										onScopeChange("current");
-										onKindChange("all");
-										onFolderFilterChange(null);
-									}}
-								>
-									{t("workspaceStart.resetFilter", "重置")}
-								</Button>
-							) : null}
-						</div>
-
-						<div className="flex flex-col gap-1.5">
-							<span className="text-xs font-medium text-[var(--inno-text-subtle)]">{t("workspaceStart.filterScope", "范围")}</span>
-							<SegmentedControl<"current" | "all">
-								size="compact"
-								shape="pill"
-								fullWidth
-								value={scope}
-								ariaLabel={t("workspaceStart.scope")}
-								items={[
-									{ value: "current", label: t("workspaceStart.scopeCurrent") },
-									{ value: "all", label: t("workspaceStart.scopeAll") },
-								]}
-								onValueChange={(nextScope) => {
-									onScopeChange(nextScope);
-									if (nextScope === "all") onFolderFilterChange(null);
-								}}
-							/>
-						</div>
-
-						<div className="flex flex-col gap-1.5">
-							<span className="text-xs font-medium text-[var(--inno-text-subtle)]">{t("workspaceStart.filterType", "类型")}</span>
-							<div role="group" aria-label={t("workspaceStart.fileType")} className="grid grid-cols-3 gap-1.5">
-								{FILE_FILTERS.map((value) => {
-									const selected = kind === value;
-									return (
-										<Button
-											key={value}
-											variant={selected ? "primary" : "secondary"}
-											size="xs"
-											shape="pill"
-											aria-pressed={selected}
-											className="w-full px-2"
-											onClick={() => onKindChange(value)}
-										>
-											<span className="truncate">
-												{t(`workspaceStart.types.${value}`, value === "code" ? "代码" : value)}
-											</span>
-										</Button>
-									);
-								})}
-							</div>
-						</div>
-
-						{scope === "current" && topFolders.length > 0 ? (
-							<>
-								<Separator />
-								<div className="flex min-h-0 flex-col gap-1.5">
-									<span className="text-xs font-medium text-[var(--inno-text-subtle)]">{t("workspaceStart.folder", "目录")}</span>
-									<div role="group" aria-label={t("workspaceStart.folder", "目录")} className="inno-stable-scroll flex max-h-[144px] min-h-0 flex-col gap-0.5 overflow-y-auto">
-										<MenuOption
-											aria-pressed={folderFilter === null}
-											className={`min-h-7 rounded-lg px-2 py-1 text-xs ${folderFilter === null ? "font-medium text-[var(--inno-text)]" : "text-[var(--inno-text-muted)]"}`}
-											onClick={() => onFolderFilterChange(null)}
-										>
-											<span className="min-w-0 flex-1 truncate">{t("workspaceStart.allFolders", "全部目录")}</span>
-											{folderFilter === null ? <Check size={13} className="shrink-0" aria-hidden="true" /> : null}
-										</MenuOption>
-										{topFolders.map((dir) => {
-											const selected = folderFilter === dir.path;
-											return (
-												<MenuOption
-													key={dir.path}
-													aria-pressed={selected}
-													className={`min-h-7 rounded-lg px-2 py-1 text-xs ${selected ? "font-medium text-[var(--inno-text)]" : "text-[var(--inno-text-muted)]"}`}
-													onClick={() => onFolderFilterChange(folderFilter === dir.path ? null : dir.path)}
-												>
-													<FolderClosed size={13} className="shrink-0 text-[var(--inno-text-subtle)]" aria-hidden="true" />
-													<span className="min-w-0 flex-1 truncate">{dir.name}</span>
-													{selected ? <Check size={13} className="shrink-0" aria-hidden="true" /> : null}
-												</MenuOption>
-											);
-										})}
-									</div>
-								</div>
-							</>
-						) : null}
-					</PopoverContent>
-				</Popover>
+							{filterLabel(filter)}
+						</button>
+					);
+				})}
 			</div>
 
-			{activeFilterCount > 0 ? (
-				<div className="flex flex-wrap items-center gap-2 text-xs text-[var(--inno-text-muted)]">
-					{scope === "all" ? (
-						<Button
-							variant="ghost"
-							size="compact"
-							shape="pill"
-							onClick={() => onScopeChange("current")}
-						>
-							<span>{t("workspaceStart.scopeAll")}</span>
-							<X size={11} aria-hidden="true" />
-						</Button>
-					) : null}
-					{kind !== "all" ? (
-						<Button
-							variant="ghost"
-							size="compact"
-							shape="pill"
-							onClick={() => onKindChange("all")}
-						>
-							<span>{t(`workspaceStart.types.${kind}`, kind === "code" ? "代码" : kind)}</span>
-							<X size={11} aria-hidden="true" />
-						</Button>
-					) : null}
-					{folderFilter ? (
-						<Button
-							variant="ghost"
-							size="compact"
-							shape="pill"
-							onClick={() => onFolderFilterChange(null)}
-						>
-							<span>{folderFilter}/</span>
-							<X size={11} aria-hidden="true" />
-						</Button>
-					) : null}
+			{hasScopeBadge ? (
+				<div className="flex flex-wrap items-center">
+					<button
+						type="button"
+						onClick={onReset}
+						aria-label={t("workspaceStart.resetFilter")}
+						className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-full border-0 bg-inno-accent-soft px-3 text-xs font-medium text-inno-accent transition-opacity hover:opacity-85"
+					>
+						<span>
+							{[
+								scope === "all" ? t("workspaceStart.scopeAll") : "",
+								folderFilter ?? "",
+								draftsOnly ? t("workspaceStart.draftsOnly", "只看草稿") : "",
+							]
+								.filter(Boolean)
+								.join(" · ")}
+						</span>
+						<X size={13} aria-hidden="true" />
+					</button>
 				</div>
 			) : null}
 		</div>

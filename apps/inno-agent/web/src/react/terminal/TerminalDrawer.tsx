@@ -24,7 +24,7 @@ import { useWorkspaceStore } from "../../stores/workspace-store.js";
 import { reconcileWorkspaceAfterTabRemoved } from "../../stores/workspace-surface.js";
 import { useAppStore } from "../../stores/app-store.js";
 import { useSettingsStore } from "../../stores/settings-store.js";
-import { WORKSPACE_DEFAULT_WIDTH } from "../../stores/app-layout.js";
+import { WORKSPACE_MIN_WIDTH } from "../../stores/app-layout.js";
 import { ensureWindowForPanel } from "../../stores/window-expansion.js";
 import { Collapsible, IconButton, Tooltip } from "../ui/index.js";
 
@@ -314,7 +314,7 @@ export function TerminalDrawer() {
 		setShowHistory(false);
 		void (async () => {
 			if (useAppStore.getState().workspaceMode === "collapsed") {
-				const requestedWidth = Math.max(useAppStore.getState().workspaceWidth, WORKSPACE_DEFAULT_WIDTH);
+				const requestedWidth = Math.max(useAppStore.getState().workspaceWidth, WORKSPACE_MIN_WIDTH);
 				const result = await ensureWindowForPanel("right", requestedWidth, "half");
 				if (result === "busy") return;
 				if (useAppStore.getState().workspaceWidth < requestedWidth) useAppStore.getState().setWorkspaceWidth(requestedWidth);

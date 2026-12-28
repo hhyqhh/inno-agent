@@ -6,6 +6,9 @@ const mocks = vi.hoisted(() => ({
 	getChatStatus: vi.fn(),
 	streamSessionEvents: vi.fn(),
 	submitChatQuestion: vi.fn(),
+	submitChatPermission: vi.fn(),
+	steerChat: vi.fn(),
+	cancelSteerChat: vi.fn(),
 	getSession: vi.fn(),
 	refresh: vi.fn(),
 	refreshUntilTopic: vi.fn(),
@@ -26,6 +29,9 @@ vi.mock("../api/chat.js", () => ({
 	getChatQueue: vi.fn().mockResolvedValue({ active: [] }),
 	streamSessionEvents: mocks.streamSessionEvents,
 	submitChatQuestion: mocks.submitChatQuestion,
+	submitChatPermission: mocks.submitChatPermission,
+	steerChat: mocks.steerChat,
+	cancelSteerChat: mocks.cancelSteerChat,
 }));
 
 vi.mock("../api/sessions.js", () => ({ getSession: mocks.getSession }));
@@ -55,6 +61,7 @@ vi.mock("./workspace-store.js", () => {
 	return { useWorkspaceStore: { getState: () => workspaceState } };
 });
 
+import { ApiError } from "../api/client.js";
 import { createChatStore, registerSessionsStoreBridge } from "./chat-store.js";
 import { CHAT_RETRY_INPUT_CACHE_LIMIT } from "./chat-store-types.js";
 
@@ -106,6 +113,9 @@ describe("ChatStore stream ownership", () => {
 		vi.spyOn(globalThis.crypto, "randomUUID").mockReturnValue(CLIENT_REQUEST_ID);
 		mocks.abortChat.mockResolvedValue(undefined);
 		mocks.submitChatQuestion.mockResolvedValue({ accepted: true });
+		mocks.submitChatPermission.mockResolvedValue({ accepted: true });
+		mocks.steerChat.mockResolvedValue({ queued: true, steerId: "steer-1" });
+		mocks.cancelSteerChat.mockResolvedValue(true);
 		mocks.getChatStatus.mockResolvedValue(activeSnapshot());
 		mocks.getSession.mockResolvedValue({ messages: [], messageCount: 0, sessionRevision: "0:0" });
 		mocks.ensureWindowForPanel.mockResolvedValue("unavailable");
@@ -1116,5 +1126,235 @@ describe("ChatStore stream ownership", () => {
 		expect(store.getState().backgroundCompletedSessionIds.has(newest)).toBe(false);
 		store.getState().loadHistory([], newest);
 		expect(store.getState().lastUserPrompt).toBeNull();
+	});
+
+	it("releases isSending when cancel() runs after reconnect exhaustion", async () => {
+		mocks.streamChat.mockImplementationOnce(async function* () {
+			yield envelope(1, { type: "stream_state", status: "running" });
+			yield envelope(2, { type: "text_delta", delta: "partial" });
+			throw new Error("network lost");
+		});
+		mocks.streamSessionEvents.mockImplementation(async function* () {
+			throw new Error("still offline");
+		});
+
+		const store = createChatStore();
+		await store.getState().send("hello");
+		expect(store.getState().isSending).toBe(true);
+		expect(store.getState().canReconnect).toBe(true);
+
+		store.getState().cancel();
+		await vi.waitFor(() => expect(store.getState().isSending).toBe(false));
+		expect(mocks.abortChat).toHaveBeenCalledWith("session.jsonl", "turn-1");
+		expect(store.getState().canReconnect).toBe(false);
+		expect(store.getState().messages.at(-1)).toMatchObject({ role: "assistant", content: "partial", transient: true });
+	});
+
+	it("recovers canonical history and clears isSending when abortChat returns 404", async () => {
+		mocks.streamChat.mockImplementationOnce(async function* (_p: unknown, _s: unknown, _c: unknown, signal?: AbortSignal) {
+			yield envelope(1, { type: "stream_state", status: "running" });
+			await new Promise<void>((resolve) => {
+				if (signal?.aborted) resolve();
+				else signal?.addEventListener("abort", () => resolve(), { once: true });
+			});
+		});
+		mocks.abortChat.mockRejectedValueOnce(new ApiError(404, "Turn not found"));
+		mocks.getChatStatus.mockResolvedValueOnce({ found: false, stream: null });
+		mocks.getSession.mockResolvedValueOnce({
+			messages: [
+				{ role: "user", content: "hello", timestamp: 1, entryId: "u-1" },
+				{ role: "assistant", content: "completed before cancel", timestamp: 2, entryId: "a-1" },
+			],
+			messageCount: 2,
+			sessionRevision: "2:2",
+		});
+
+		const store = createChatStore();
+		const sending = store.getState().send("hello");
+		await vi.waitFor(() => expect(store.getState().isSending).toBe(true));
+		store.getState().cancel();
+
+		await sending;
+		expect(store.getState().isSending).toBe(false);
+		expect(store.getState().canReconnect).toBe(false);
+		expect(store.getState().messages.at(-1)).toMatchObject({ role: "assistant", content: "completed before cancel", entryId: "a-1" });
+	});
+
+	it("recovers persisted canonical history when reconnect hits terminal or 404 stream", async () => {
+		mocks.streamChat.mockImplementationOnce(async function* () {
+			yield envelope(1, { type: "stream_state", status: "running" });
+			throw new Error("socket dropped");
+		});
+		mocks.getChatStatus.mockResolvedValue({
+			found: true,
+			stream: {
+				...activeSnapshot().stream,
+				status: "completed",
+				persisted: true,
+				finalMessageCount: 2,
+				finalSessionRevision: "2:2",
+			},
+		});
+		mocks.streamSessionEvents.mockImplementationOnce(async function* () {
+			throw new ApiError(404, "Stream closed");
+		});
+		mocks.getSession.mockResolvedValueOnce({
+			messages: [
+				{ role: "user", content: "hello", timestamp: 1, entryId: "u-1" },
+				{ role: "assistant", content: "recovered answer", timestamp: 2, entryId: "a-1" },
+			],
+			messageCount: 2,
+			sessionRevision: "2:2",
+		});
+
+		const store = createChatStore();
+		await store.getState().send("hello");
+		expect(store.getState().isSending).toBe(false);
+		expect(store.getState().canReconnect).toBe(false);
+		expect(store.getState().messages.at(-1)).toMatchObject({ role: "assistant", content: "recovered answer", entryId: "a-1" });
+	});
+
+	it("flushes 40ms buffered trace deltas before cancelling a steer", async () => {
+		vi.useFakeTimers();
+		try {
+			let markBuffered!: () => void;
+			const buffered = new Promise<void>((resolve) => { markBuffered = resolve; });
+			let releaseFirst!: () => void;
+			const firstGate = new Promise<void>((resolve) => { releaseFirst = resolve; });
+			mocks.streamChat.mockImplementationOnce(async function* (_p: unknown, _s: unknown, _c: unknown, signal?: AbortSignal) {
+				yield envelope(1, { type: "stream_state", status: "running" });
+				yield envelope(2, { type: "turn_steered", steerId: "steer-1", prompt: "adjust plan" });
+				yield envelope(3, { type: "text_delta", delta: "buffered text" });
+				markBuffered();
+				await new Promise<void>((resolve) => {
+					firstGate.then(resolve);
+					signal?.addEventListener("abort", () => resolve(), { once: true });
+				});
+				if (!signal?.aborted) {
+					yield envelope(4, { type: "aborted", message: "Stopped", persisted: false });
+				}
+			});
+
+			const store = createChatStore();
+			const firstSend = store.getState().send("hello");
+			await buffered;
+
+			// Before the 40ms throttle fires, streamingText is still buffered; cancelPendingSteer
+			// must flush the pending patch & delta first so the later timer cannot clobber it.
+			const ok = await store.getState().cancelPendingSteer("steer-1");
+			expect(ok).toBe(true);
+			expect(store.getState().streamingTrace.some((step) => step.kind === "steer" && step.steerId === "steer-1")).toBe(false);
+			expect(store.getState().streamingText).toBe("buffered text");
+
+			await vi.advanceTimersByTimeAsync(100);
+			expect(store.getState().streamingTrace.some((step) => step.kind === "steer" && step.steerId === "steer-1")).toBe(false);
+			expect(store.getState().streamingText).toBe("buffered text");
+
+			releaseFirst();
+			await firstSend;
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it("ignores cancelPendingSteer result if stream ownership changed while request was in flight", async () => {
+		let resolveCancelSteer!: (value: boolean) => void;
+		mocks.cancelSteerChat.mockImplementationOnce(() => new Promise<boolean>((resolve) => { resolveCancelSteer = resolve; }));
+		let markSteerA!: () => void;
+		const steerAReady = new Promise<void>((resolve) => { markSteerA = resolve; });
+		let markSteerB!: () => void;
+		const steerBReady = new Promise<void>((resolve) => { markSteerB = resolve; });
+		let releaseOwnerA!: () => void;
+		let releaseOwnerB!: () => void;
+		mocks.streamChat
+			.mockImplementationOnce(async function* (_p: unknown, _s: unknown, _c: unknown, signal?: AbortSignal) {
+				yield envelope(1, { type: "stream_state", status: "running" });
+				yield envelope(2, { type: "turn_steered", steerId: "steer-shared", prompt: "session A steer" });
+				markSteerA();
+				await new Promise<void>((resolve) => {
+					releaseOwnerA = resolve;
+					signal?.addEventListener("abort", () => resolve(), { once: true });
+				});
+			})
+			.mockImplementationOnce(async function* (_p: unknown, _s: unknown, _c: unknown, signal?: AbortSignal) {
+				yield { ...envelope(1, { type: "stream_state", status: "running" }), sessionId: "session-2.jsonl", turnId: "turn-2" };
+				yield { ...envelope(2, { type: "turn_steered", steerId: "steer-shared", prompt: "session B steer" }), sessionId: "session-2.jsonl", turnId: "turn-2" };
+				markSteerB();
+				await new Promise<void>((resolve) => {
+					releaseOwnerB = resolve;
+					signal?.addEventListener("abort", () => resolve(), { once: true });
+				});
+			});
+
+		const store = createChatStore();
+		const sendA = store.getState().send("a", undefined, "session.jsonl");
+		await steerAReady;
+		const pendingCancel = store.getState().cancelPendingSteer("steer-shared");
+
+		store.getState().detach();
+		const sendB = store.getState().send("b", undefined, "session-2.jsonl");
+		await steerBReady;
+		await vi.waitFor(() => expect(store.getState().streamingTrace.some((step) => step.kind === "steer" && step.steerId === "steer-shared")).toBe(true));
+
+		resolveCancelSteer(true);
+		expect(await pendingCancel).toBe(false);
+		expect(store.getState().streamingTrace.some((step) => step.kind === "steer" && step.steerId === "steer-shared")).toBe(true);
+
+		releaseOwnerA?.();
+		releaseOwnerB?.();
+		store.getState().detach();
+		await Promise.all([sendA, sendB]);
+	});
+
+	it("preserves answeredQuestionIds and answeredPermissionIds across clear() when returning to an active session", async () => {
+		let releaseFirst!: () => void;
+		let releaseResume!: () => void;
+		const params = { questions: [{ question: "Proceed?", header: "Confirm", options: [] }] };
+		mocks.streamChat.mockImplementationOnce(async function* (_p: unknown, _s: unknown, _c: unknown, signal?: AbortSignal) {
+			yield envelope(1, { type: "stream_state", status: "running" });
+			yield envelope(2, { type: "question", questionId: "q-persist-1", params });
+			yield envelope(3, { type: "permission_request", requestId: "perm-persist-1", source: "bash", toolName: "bash", command: "ls" });
+			await new Promise<void>((resolve) => {
+				releaseFirst = resolve;
+				signal?.addEventListener("abort", () => resolve(), { once: true });
+			});
+		});
+
+		const store = createChatStore();
+		const sending = store.getState().send("hello");
+		await vi.waitFor(() => expect(store.getState().pendingQuestion?.questionId).toBe("q-persist-1"));
+		await vi.waitFor(() => expect(store.getState().pendingPermission?.requestId).toBe("perm-persist-1"));
+
+		await store.getState().submitQuestionResponse("q-persist-1", {
+			answers: [{ questionIndex: 0, question: "Proceed?", kind: "custom", answer: "yes" }],
+			cancelled: false,
+		});
+		await store.getState().submitPermissionResponse("perm-persist-1", "allow_once");
+
+		// Leaving the session calls clear(); returning calls resumeStream on the same session.
+		store.getState().clear();
+		releaseFirst?.();
+		await sending;
+
+		mocks.streamSessionEvents.mockImplementationOnce(async function* () {
+			yield envelope(1, { type: "stream_state", status: "running" });
+			yield envelope(2, { type: "question", questionId: "q-persist-1", params });
+			yield envelope(3, { type: "permission_request", requestId: "perm-persist-1", source: "bash", toolName: "bash", command: "ls" });
+			yield envelope(4, { type: "tool_start", toolCallId: "probe-tool", toolName: "bash" });
+			await new Promise<void>((resolve) => { releaseResume = resolve; });
+			yield envelope(5, { type: "aborted", message: "Stopped", persisted: false });
+		});
+
+		const resuming = store.getState().resumeStream("session.jsonl", {
+			...activeSnapshot().stream,
+			lastEventId: 0,
+			pendingQuestion: { questionId: "q-persist-1", params, sessionId: "session.jsonl", turnId: "turn-1" },
+		}, []);
+		await vi.waitFor(() => expect(store.getState().activeTools.some((tool) => tool.toolCallId === "probe-tool")).toBe(true));
+		expect(store.getState().pendingQuestion).toBeNull();
+		expect(store.getState().pendingPermission).toBeNull();
+
+		releaseResume();
+		await resuming;
 	});
 });

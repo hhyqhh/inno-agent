@@ -108,4 +108,24 @@ describe("SearchableSelect", () => {
 		fireEvent.click(screen.getByRole("button", { name: "New workspace" }));
 		expect(onCreate).toHaveBeenCalledOnce();
 	});
+
+	it("applies the shared thin scrollbar class to the option list", () => {
+		// DESIGN.md forbids bare overflow-y-auto: only the shared class carries both the
+		// reserved gutter and the thin scrollbar, so an inline [scrollbar-gutter:stable]
+		// silently falls back to the native scrollbar on "always show" systems.
+		render(
+			<SearchableSelect
+				trigger={<button type="button">Choose workspace</button>}
+				sections={SECTIONS}
+				onValueChange={vi.fn()}
+				searchPlaceholder="Search workspaces…"
+				emptyMessage="No workspaces found"
+				ariaLabel="Workspaces"
+			/>,
+		);
+
+		fireEvent.click(screen.getByRole("button", { name: "Choose workspace" }));
+		const list = document.querySelector(".inno-ui-searchable-select-list") as HTMLElement;
+		expect(list.classList.contains("inno-stable-scroll")).toBe(true);
+	});
 });

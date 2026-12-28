@@ -139,6 +139,7 @@ export function createChatStore() {
 			read,
 			stage,
 			commit,
+			flushStreamChange: () => flushStreamChange(),
 			getActiveOwner: () => streamController.getActiveOwner(),
 			owns: (owner) => streamController.owns(owner),
 			getOwnerGeneration: () => streamController.getOwnerGeneration(),
@@ -320,8 +321,8 @@ export function createChatStore() {
 
 			clear: () => {
 				get().detach();
-				answeredQuestionIds.clear();
-				answeredPermissionIds.clear();
+				// Preserve answered question/permission IDs across session switches so
+				// resuming an in-flight turn does not re-mount already-submitted cards.
 				optimisticQuestionToolIds.clear();
 				set({ messages: [] });
 			},

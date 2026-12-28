@@ -17,6 +17,7 @@ const workspacePanelLogger = createWebLogger("workspace-panel");
 import {
 	Button,
 	IconButton,
+	RESIZE_COLLAPSE_THRESHOLD,
 	Tooltip,
 	TabPanel,
 	WorkspacePanelSkeleton,
@@ -425,6 +426,42 @@ function WorkspacePanelContent({ mode, width, onModeChange, onWidthChange, onRes
 				frame = 0;
 			}
 		};
+		const finishResize = (commit: boolean, collapse = false) => {
+			cancelPendingMove();
+			const start = resizeStartRef.current;
+			if (!start) return;
+			if (collapse && resizeHandleRef.current?.hasPointerCapture?.(start.pointerId)) {
+				resizeHandleRef.current.releasePointerCapture(start.pointerId);
+			}
+			const deferredWidth = commit ? resizePreviewWidthRef.current : null;
+			const nextWidth = resizeLiveWidthRef.current ?? start.width;
+			const fullscreen = commit && resizeRequestedWidthRef.current !== null
+				&& resizeRequestedWidthRef.current >= resizeMaxWidthRef.current + RESIZE_FULLSCREEN_THRESHOLD;
+			resizeStartRef.current = null;
+			resizeRequestedWidthRef.current = null;
+			resizeMaxWidthRef.current = WORKSPACE_MAX_WIDTH;
+			resizeFullscreenReadyRef.current = false;
+			setResizeFullscreenReady(false);
+			if (!fullscreen && deferredWidth !== null) {
+				// The gesture ended, but its geometry stays until commitResize has
+				// handed it to the real panel. Further pointer moves are ignored.
+				void commitResize(deferredWidth);
+			} else {
+				// Clear .workspace-resizing (which sets transition: none) BEFORE
+				// committing the final width so any post-release transition is not
+				// swallowed.
+				resizePreviewWidthRef.current = null;
+				resizeLiveWidthRef.current = null;
+				clearDragGeometry();
+				if (collapse) {
+					flushSync(() => { setSettledWidth(null); onModeChange("collapsed"); setIsResizing(false); });
+					return;
+				}
+				if (commit) commitWorkspaceWidth(nextWidth, fullscreen, false);
+				else setSettledWidth(null);
+				setIsResizing(false);
+			}
+		};
 		// Pointer events arrive at the input device's rate, faster than frames;
 		// apply at most one local layout update per frame. The release lands on the pointer's
 		// final position synchronously.
@@ -433,9 +470,11 @@ function WorkspacePanelContent({ mode, width, onModeChange, onWidthChange, onRes
 			const start = resizeStartRef.current;
 			if (!start) return;
 			const maxWidth = resizeMaxWidthRef.current;
-			// Clamping discards the overshoot; retain the pointer's requested width
-			// so crossing the split-view limit only enters fullscreen on release.
+			const minWidth = mode === "quarter" ? WORKSPACE_QUARTER_MIN_WIDTH : WORKSPACE_MIN_WIDTH;
+			// Clamping discards the overshoot; retain requested width for fullscreen
+			// on release, while over-dragging past minWidth collapses immediately.
 			const requestedWidth = start.width + start.clientX - clientX;
+			if (requestedWidth <= minWidth - RESIZE_COLLAPSE_THRESHOLD) { finishResize(false, true); return; }
 			resizeRequestedWidthRef.current = requestedWidth;
 			const nextFullscreenReady = requestedWidth >= maxWidth + RESIZE_FULLSCREEN_THRESHOLD;
 			if (resizeFullscreenReadyRef.current !== nextFullscreenReady) {
@@ -466,38 +505,6 @@ function WorkspacePanelContent({ mode, width, onModeChange, onWidthChange, onRes
 			event.preventDefault();
 			latestClientX = event.clientX;
 			if (frame === 0) frame = requestAnimationFrame(() => applyMove(latestClientX));
-		};
-		const finishResize = (commit: boolean) => {
-			cancelPendingMove();
-			const start = resizeStartRef.current;
-			if (!start) return;
-			const deferredWidth = commit ? resizePreviewWidthRef.current : null;
-			const nextWidth = resizeLiveWidthRef.current ?? start.width;
-			const fullscreen = commit && resizeRequestedWidthRef.current !== null
-				&& resizeRequestedWidthRef.current >= resizeMaxWidthRef.current + RESIZE_FULLSCREEN_THRESHOLD;
-			resizeStartRef.current = null;
-			resizeRequestedWidthRef.current = null;
-			resizeMaxWidthRef.current = WORKSPACE_MAX_WIDTH;
-			resizeFullscreenReadyRef.current = false;
-			setResizeFullscreenReady(false);
-			if (!fullscreen && deferredWidth !== null) {
-				// The gesture ended, but its geometry stays until commitResize has
-				// handed it to the real panel. Further pointer moves are ignored.
-				void commitResize(deferredWidth);
-			} else {
-				// Clear .workspace-resizing (which sets transition: none) BEFORE
-				// committing the final width so any post-release transition is not
-				// swallowed.
-				resizePreviewWidthRef.current = null;
-				resizeLiveWidthRef.current = null;
-				clearDragGeometry();
-				if (commit) {
-					commitWorkspaceWidth(nextWidth, fullscreen, false);
-				} else {
-					setSettledWidth(null);
-				}
-				setIsResizing(false);
-			}
 		};
 		const handlePointerUp = (event: PointerEvent) => {
 			if (resizeStartRef.current?.pointerId !== event.pointerId) return;
@@ -551,7 +558,7 @@ function WorkspacePanelContent({ mode, width, onModeChange, onWidthChange, onRes
 			window.removeEventListener("keydown", handleKeyDown);
 			window.removeEventListener("resize", handleWindowResize);
 		};
-	}, [clearDragGeometry, commitResize, commitWorkspaceWidth, isResizing, mode, writeDragGeometry]);
+	}, [clearDragGeometry, commitResize, commitWorkspaceWidth, isResizing, mode, onModeChange, writeDragGeometry]);
 
 	// Keep the workspace browser mounted after its first open. Collapsing the
 	// panel should hide it, not restart its tree/preview lifecycle on reopen.

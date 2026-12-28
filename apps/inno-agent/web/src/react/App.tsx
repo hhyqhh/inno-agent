@@ -22,6 +22,7 @@ import { ChatCenter } from "./ChatCenter.js";
 import { ScheduledRunBanner } from "./chat/ScheduledRunBanner.js";
 import type { ConversationSearchTarget } from "./chat/chat-scroll.js";
 import { SessionSidebar, startNewChat } from "./SessionSidebar.js";
+import { formatSidebarContentWidth, subscribeSidebarContentWidth } from "./sidebar/SidebarChrome.js";
 import { WorkspacePanel } from "./WorkspacePanel.js";
 import { WorkspacePreviewTabs } from "./WorkspacePreviewTabs.js";
 import { DesktopWindowChrome } from "./DesktopWindowChrome.js";
@@ -40,6 +41,7 @@ import {
 	getEffectiveWorkspaceWidth,
 	getSidebarLayoutWidth,
 	WORKSPACE_DEFAULT_WIDTH,
+	WORKSPACE_MIN_WIDTH,
 } from "../stores/app-layout.js";
 import { ensureWindowForPanel, isProgrammaticWindowExpanding, type WindowExpansionSide } from "../stores/window-expansion.js";
 import {
@@ -101,24 +103,19 @@ function MainApp() {
 			duration: 2800,
 		});
 	}, [t]);
-	const app = useAppStore(
-		useShallow((s) => ({
-			page: s.page,
-			settingsOpen: s.settingsOpen,
-			sidebarCollapsed: s.sidebarCollapsed,
-			sidebarWidth: s.sidebarWidth,
-			workspaceMode: s.workspaceMode,
-		})),
-	);
+	const app = useAppStore(useShallow((s) => ({
+		page: s.page, settingsOpen: s.settingsOpen, sidebarCollapsed: s.sidebarCollapsed, workspaceMode: s.workspaceMode,
+	})));
 	const appLayoutRef = useRef<HTMLDivElement | null>(null);
 	useEffect(() => {
 		let prevWidth = useAppStore.getState().workspaceWidth;
-		return useAppStore.subscribe((state) => {
-			const nextWidth = state.workspaceWidth;
-			if (nextWidth === prevWidth) return;
-			prevWidth = nextWidth;
-			appLayoutRef.current?.style.setProperty("--inno-workspace-width", `${nextWidth}px`);
+		const unsubWorkspace = useAppStore.subscribe((state) => {
+			if (state.workspaceWidth === prevWidth) return;
+			prevWidth = state.workspaceWidth;
+			appLayoutRef.current?.style.setProperty("--inno-workspace-width", `${prevWidth}px`);
 		});
+		const unsubSidebar = subscribeSidebarContentWidth(() => appLayoutRef.current);
+		return () => { unsubWorkspace(); unsubSidebar(); };
 	}, []);
 	const narrowWindowPanelMode = useSettingsStore(
 		(s) => s.settings?.ui?.narrowWindowPanelMode ?? "expand",
@@ -647,7 +644,7 @@ function MainApp() {
 		}
 		if (isDirectNarrowMode) {
 			setSidebarOverlayOpen(false);
-			const requestedWidth = Math.max(useAppStore.getState().workspaceWidth, WORKSPACE_DEFAULT_WIDTH);
+			const requestedWidth = Math.max(useAppStore.getState().workspaceWidth, WORKSPACE_MIN_WIDTH);
 			if (useAppStore.getState().workspaceWidth < requestedWidth) useAppStore.getState().setWorkspaceWidth(requestedWidth);
 			ensureWorkspaceOpenSurface();
 			useAppStore.getState().setWorkspaceMode(mode);
@@ -658,10 +655,10 @@ function MainApp() {
 			return;
 		}
 		void (async () => {
-			// Opening the file area is a deliberate transition into the split
-			// workspace view. Restore the reference width when an older saved
-			// value is only wide enough for the narrow single-pane fallback.
-			const requestedWidth = Math.max(useAppStore.getState().workspaceWidth, WORKSPACE_DEFAULT_WIDTH);
+			// Respect the user's saved narrower width instead of snapping back to
+			// WORKSPACE_DEFAULT_WIDTH; only enforce the half-mode floor when the
+			// previous width came from a narrow quarter-mode fallback.
+			const requestedWidth = Math.max(useAppStore.getState().workspaceWidth, WORKSPACE_MIN_WIDTH);
 			let revealedDuringExpansion = false;
 			const result = await ensureWindowForPanel("right", requestedWidth, "half", {
 				onExpansionStart: isDesktopWindow
@@ -754,7 +751,7 @@ function MainApp() {
 					style={{
 						"--inno-workspace-width": `${useAppStore.getState().workspaceWidth}px`,
 						"--sidebar-rail-w": `${DESKTOP_SIDEBAR_RAIL_WIDTH}px`,
-						"--sidebar-content-w": `min(${app.sidebarWidth}px, calc(100vw - ${DESKTOP_SIDEBAR_RAIL_WIDTH + 8}px))`,
+						"--sidebar-content-w": formatSidebarContentWidth(useAppStore.getState().sidebarWidth),
 						...(windowExpanding?.chatWidth !== undefined ? { "--inno-expanding-chat-w": `${windowExpanding.chatWidth}px` } : {}),
 						...(windowExpanding?.splitLeft !== undefined ? { "--inno-expanding-split-left": `${windowExpanding.splitLeft}px` } : {}),
 						...(windowExpanding?.shellMainWidth !== undefined ? { "--inno-expanding-shell-main-w": `${windowExpanding.shellMainWidth}px` } : {}),

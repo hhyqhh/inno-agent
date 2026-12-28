@@ -94,7 +94,9 @@ export interface SlotChipGeometry {
 	top: number;
 	width: number;
 	offsetLeft: number;
+	offsetTop: number;
 	spanWidth: number;
+	spanHeight: number;
 }
 
 export function measureKwHitGeometry(spans: HTMLElement[]): KwHitGeometry {
@@ -118,15 +120,293 @@ export function measureKwHitGeometry(spans: HTMLElement[]): KwHitGeometry {
 	};
 }
 
-export function measureSlotChipGeometry(span: HTMLElement): SlotChipGeometry {
+function applyChipPosition(el: HTMLElement, left: number, top: number, width: number): void {
+	// Use independent CSS `translate` instead of left/top so repositioning
+	// dozens of chips during window resize skips layout and stays on compositor
+	// without colliding with `transform: scale(...)` drop/merge animations.
+	const nextTranslate = `${left}px ${top}px`;
+	const nextWidth = `${width}px`;
+	if (el.style.translate !== nextTranslate) el.style.translate = nextTranslate;
+	if (el.style.width !== nextWidth) el.style.width = nextWidth;
+}
+
+function applyBoxStyle(el: HTMLElement, left: number, top: number, width: number, height?: number): void {
+	const nextLeft = `${left}px`;
+	const nextTop = `${top}px`;
+	const nextWidth = `${width}px`;
+	if (el.style.left !== nextLeft) el.style.left = nextLeft;
+	if (el.style.top !== nextTop) el.style.top = nextTop;
+	if (el.style.width !== nextWidth) el.style.width = nextWidth;
+	if (height !== undefined) {
+		const nextHeight = `${height}px`;
+		if (el.style.height !== nextHeight) el.style.height = nextHeight;
+	}
+}
+
+export function slotChipSignature(slot: Slot, agentCommandLabel?: (command: string) => string): string {
+	const kind = slot.bubbleType ?? "file";
+	const label = kind === "agent"
+		? agentDisplayName(slot, agentCommandLabel)
+		: kind === "session"
+			? sessionDisplayName(slot)
+			: slot.word;
+	const filesKey = slot.files.length === 0
+		? "0"
+		: `${slot.files.length}:${slot.files.map((f) => `${f.uid}:${f.name}`).join(",")}`;
+	return `${kind}|${label}|${slot.agentCommand ?? ""}|${slot.rule.id}|${filesKey}`;
+}
+
+export function reconcileHitLayer(
+	host: HitLayerHost,
+	kws: KwRange[],
+	slots: Array<{ start: number; end: number; slotId: number }>,
+	allSlots: Slot[],
+	selection: { start: number; end: number } | null,
+): Array<{ start: number; end: number; x0: number; x1: number; y0: number; y1: number }> {
+	const { mirror, hitLayer } = host;
+	if (kws.length === 0 && slots.length === 0) {
+		if (hitLayer.childElementCount > 0) {
+			host.tooltip.hide();
+			hitLayer.textContent = "";
+		}
+		return [];
+	}
+
+	// Single read pass over mirror spans before mutating hitLayer.
+	const kwSpansByRange = new Map<string, HTMLElement[]>();
+	if (kws.length > 0) {
+		for (const span of Array.from(mirror.querySelectorAll<HTMLElement>("span.inno-smart-kw"))) {
+			const key = `${span.dataset.smartKwStart ?? ""}:${span.dataset.smartKwEnd ?? ""}`;
+			const list = kwSpansByRange.get(key);
+			if (list) list.push(span);
+			else kwSpansByRange.set(key, [span]);
+		}
+	}
+	const slotSpanById = new Map<number, HTMLElement>();
+	if (slots.length > 0) {
+		for (const span of Array.from(mirror.querySelectorAll<HTMLElement>("span.inno-smart-slot-tok"))) {
+			slotSpanById.set(Number(span.dataset.slotId), span);
+		}
+	}
+
+	const measuredKws: Array<{ kw: KwRange; spans: HTMLElement[]; geom: KwHitGeometry }> = [];
+	for (const kw of kws) {
+		const spans = kwSpansByRange.get(`${kw.start}:${kw.end}`);
+		if (spans && spans.length > 0) {
+			measuredKws.push({ kw, spans, geom: measureKwHitGeometry(spans) });
+		}
+	}
+
+	const slotById = new Map(allSlots.map((entry) => [entry.id, entry]));
+	const mirrorRect = mirror.getBoundingClientRect();
+	const measuredSlots: Array<{
+		range: { start: number; end: number; slotId: number };
+		span: HTMLElement;
+		slot: Slot;
+		geom: SlotChipGeometry;
+		selected: boolean;
+		sig: string;
+	}> = [];
+	for (const slotRange of slots) {
+		const span = slotSpanById.get(slotRange.slotId);
+		const slot = slotById.get(slotRange.slotId);
+		if (!span || !slot) continue;
+		const geom = measureSlotChipGeometry(span, mirror, mirrorRect);
+		const selected = selection !== null && selection.start < slotRange.end && selection.end > slotRange.start;
+		measuredSlots.push({
+			range: slotRange,
+			span,
+			slot,
+			geom,
+			selected,
+			sig: slotChipSignature(slot, host.agentCommandLabel),
+		});
+	}
+
+	// Keyed reuse of existing chip DOM nodes so typing with 50+ bubbles never
+	// tears down and recreates unchanged chips or rebinds their event listeners.
+	const existingChips = new Map<number, HTMLElement>();
+	for (const child of Array.from(hitLayer.children) as HTMLElement[]) {
+		if (child.classList.contains("inno-smart-chip") && child.dataset.slotId) {
+			existingChips.set(Number(child.dataset.slotId), child);
+		} else {
+			child.remove();
+		}
+	}
+
+	const aliveChipIds = new Set<number>();
+	const toAppend = hitLayer.ownerDocument.createDocumentFragment();
+	for (const entry of measuredKws) {
+		toAppend.appendChild(buildKwHitButton(host, entry.spans, entry.kw, entry.geom));
+	}
+
+	const tokRects: Array<{ start: number; end: number; x0: number; x1: number; y0: number; y1: number }> = [];
+	let structuralChange = measuredKws.length > 0;
+	for (const entry of measuredSlots) {
+		aliveChipIds.add(entry.slot.id);
+		const existing = existingChips.get(entry.slot.id);
+		if (existing && existing.dataset.slotSig === entry.sig && !entry.slot._spawn) {
+			applyChipPosition(existing, entry.geom.left, entry.geom.top, entry.geom.width);
+			existing.classList.toggle("is-selected", entry.selected);
+		} else {
+			const chip = buildSlotChipElement(host, entry.span, entry.slot, entry.selected, entry.geom);
+			chip.dataset.slotSig = entry.sig;
+			if (existing) existing.replaceWith(chip);
+			else toAppend.appendChild(chip);
+			structuralChange = true;
+		}
+		tokRects.push({
+			start: entry.range.start,
+			end: entry.range.end,
+			x0: entry.geom.offsetLeft,
+			x1: entry.geom.offsetLeft + entry.geom.spanWidth,
+			y0: entry.geom.offsetTop,
+			y1: entry.geom.offsetTop + entry.geom.spanHeight,
+		});
+	}
+
+	for (const [id, el] of existingChips) {
+		if (!aliveChipIds.has(id)) {
+			el.remove();
+			structuralChange = true;
+		}
+	}
+	if (toAppend.childNodes.length > 0) hitLayer.appendChild(toAppend);
+	if (structuralChange) host.tooltip.hide();
+	return tokRects;
+}
+
+export function syncHitChipSelection(
+	hitLayer: HTMLElement,
+	renderedSlots: Array<{ start: number; end: number; slotId: number }>,
+	selection: { start: number; end: number } | null,
+): void {
+	if (renderedSlots.length === 0) return;
+	const ranges = new Map(renderedSlots.map((entry) => [entry.slotId, entry]));
+	for (const chip of hitLayer.querySelectorAll<HTMLElement>(".inno-smart-chip[data-slot-id]")) {
+		const range = ranges.get(Number(chip.dataset.slotId));
+		const selected = range && selection !== null && selection.start < range.end && selection.end > range.start;
+		chip.classList.toggle("is-selected", Boolean(selected));
+	}
+}
+
+/**
+ * In-place geometry update for existing hit-layer chips and keyword hit-zones
+ * during resize/scroll: single read pass followed by a single write pass with
+ * zero DOM teardown/recreation or event rebinding.
+ */
+export function repositionHitElements(
+	mirror: HTMLElement,
+	hitLayer: HTMLElement,
+	kws: KwRange[],
+	slots: Array<{ start: number; end: number; slotId: number }>,
+): Array<{ start: number; end: number; x0: number; x1: number; y0: number; y1: number }> | null {
+	const mirrorRect = mirror.getBoundingClientRect();
+	const kwUpdates: Array<{ el: HTMLElement; geom: KwHitGeometry }> = [];
+	if (kws.length > 0) {
+		const kwSpansByRange = new Map<string, HTMLElement[]>();
+		for (const span of Array.from(mirror.querySelectorAll<HTMLElement>("span.inno-smart-kw"))) {
+			const key = `${span.dataset.smartKwStart ?? ""}:${span.dataset.smartKwEnd ?? ""}`;
+			const list = kwSpansByRange.get(key);
+			if (list) list.push(span);
+			else kwSpansByRange.set(key, [span]);
+		}
+		const kwHitByRange = new Map<string, HTMLElement>();
+		for (const el of Array.from(hitLayer.querySelectorAll<HTMLElement>(".inno-smart-kw-hit"))) {
+			kwHitByRange.set(`${el.dataset.smartKwStart ?? ""}:${el.dataset.smartKwEnd ?? ""}`, el);
+		}
+		for (const kw of kws) {
+			const key = `${kw.start}:${kw.end}`;
+			const spans = kwSpansByRange.get(key);
+			const el = kwHitByRange.get(key);
+			if (!spans || spans.length === 0 || !el) return null;
+			kwUpdates.push({ el, geom: measureKwHitGeometry(spans) });
+		}
+	}
+
+	const slotUpdates: Array<{
+		el: HTMLElement;
+		range: { start: number; end: number; slotId: number };
+		geom: SlotChipGeometry;
+	}> = [];
+	if (slots.length > 0) {
+		const slotSpanById = new Map<number, HTMLElement>();
+		const mirrorChildren = mirror.children;
+		for (let i = 0; i < mirrorChildren.length; i += 1) {
+			const el = mirrorChildren[i] as HTMLElement;
+			if (el.dataset.slotId) slotSpanById.set(Number(el.dataset.slotId), el);
+		}
+		const chipById = new Map<number, HTMLElement>();
+		const hitChildren = hitLayer.children;
+		for (let i = 0; i < hitChildren.length; i += 1) {
+			const el = hitChildren[i] as HTMLElement;
+			if (el.dataset.slotId) chipById.set(Number(el.dataset.slotId), el);
+		}
+		for (const range of slots) {
+			const span = slotSpanById.get(range.slotId);
+			const el = chipById.get(range.slotId);
+			if (!span || !el) return null;
+			slotUpdates.push({ el, range, geom: measureSlotChipGeometry(span, mirror, mirrorRect) });
+		}
+	}
+
+	for (const { el, geom } of kwUpdates) {
+		applyBoxStyle(el, geom.left, geom.top, geom.width, geom.height);
+	}
+	const tokRects: Array<{ start: number; end: number; x0: number; x1: number; y0: number; y1: number }> = [];
+	for (const { el, range, geom } of slotUpdates) {
+		applyChipPosition(el, geom.left, geom.top, geom.width);
+		tokRects.push({
+			start: range.start,
+			end: range.end,
+			x0: geom.offsetLeft,
+			x1: geom.offsetLeft + geom.spanWidth,
+			y0: geom.offsetTop,
+			y1: geom.offsetTop + geom.spanHeight,
+		});
+	}
+	return tokRects;
+}
+
+export function measureSlotChipGeometry(span: HTMLElement, mirror?: HTMLElement, premeasuredMirrorRect?: DOMRect): SlotChipGeometry {
+	const mirrorRect = premeasuredMirrorRect ?? mirror?.getBoundingClientRect();
+	if (mirrorRect && mirrorRect.width > 0 && typeof span.getClientRects === "function") {
+		const rects = span.getClientRects();
+		let primary: DOMRect | null = null;
+		for (let i = 0; i < rects.length; i += 1) {
+			const rect = rects[i]!;
+			if ((rect.width > 0 || rect.height > 0) && (!primary || rect.width > primary.width)) {
+				primary = rect;
+			}
+		}
+		if (primary) {
+			const offsetLeft = primary.left - mirrorRect.left;
+			const offsetTop = primary.top - mirrorRect.top;
+			const spanWidth = primary.width;
+			const spanHeight = primary.height || 20;
+			return {
+				left: offsetLeft + BUBBLE_SEAM_PX,
+				top: offsetTop + (spanHeight - 20) / 2,
+				width: Math.max(0, spanWidth - BUBBLE_SEAM_PX * 2),
+				offsetLeft,
+				offsetTop,
+				spanWidth,
+				spanHeight,
+			};
+		}
+	}
 	const spanRect = span.getBoundingClientRect();
 	const offsetLeft = span.offsetLeft;
+	const offsetTop = span.offsetTop;
+	const spanHeight = spanRect.height || span.offsetHeight || 20;
 	return {
 		left: offsetLeft + BUBBLE_SEAM_PX,
-		top: span.offsetTop + (span.offsetHeight - 20) / 2,
+		top: offsetTop + (spanHeight - 20) / 2,
 		width: Math.max(0, spanRect.width - BUBBLE_SEAM_PX * 2),
 		offsetLeft,
+		offsetTop,
 		spanWidth: spanRect.width,
+		spanHeight,
 	};
 }
 
@@ -308,10 +588,8 @@ export function buildSlotChipElement(host: HitLayerHost, span: HTMLElement, slot
 		"--smart-bc",
 		isAgent ? "var(--smart-type-agent, var(--inno-accent))" : isSession ? "var(--smart-type-session, #0ea5e9)" : KIND_COLORS[kindFromRule(slot.rule)],
 	);
-	const geom = premeasured ?? measureSlotChipGeometry(span);
-	chip.style.left = `${geom.left}px`;
-	chip.style.top = `${geom.top}px`;
-	chip.style.width = `${geom.width}px`;
+	const geom = premeasured ?? measureSlotChipGeometry(span, host.mirror);
+	applyChipPosition(chip, geom.left, geom.top, geom.width);
 	chip.innerHTML = isAgent
 		? `${agentIconMarkup(slot.agentCommand ?? slot.word)}<span class="inno-smart-chip-word">${escapeHtml(displayWord)}</span>`
 		: isSession

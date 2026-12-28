@@ -3,7 +3,7 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createChatFollowUpSlice } from "../../stores/chat-followup-slice.js";
 import { createChatStore, type FollowUpItem } from "../../stores/chat-store.js";
-import type { ChatState } from "../../stores/chat-store-types.js";
+import type { ActiveStreamOwner, ChatState, ChatStateFields, ChatStoreRuntimeContext } from "../../stores/chat-store-types.js";
 import { applyChatTraceEvent } from "../../utils/chat-trace.js";
 import { TooltipProvider } from "../ui/index.js";
 import { FollowUpQueueBar } from "./FollowUpQueueBar.js";
@@ -234,30 +234,56 @@ describe("createChatStore follow-up queue", () => {
 	});
 
 	it("withdraws a pending steer via DELETE and keeps trace intact when already consumed (409)", async () => {
-		let state = {
+		let state: ChatState = {
+			...createChatStore().getState(),
 			isSending: true,
-			followUpQueues: new Map<string, FollowUpItem[]>(),
-			followUpPausedSessions: new Set<string>(),
 			streamingTrace: [
 				{ id: "steer:0", steerId: "st-1", kind: "steer" as const, status: "waiting" as const, title: "第一条", text: "第一条", startedAt: 1 },
 				{ id: "steer:1", steerId: "st-2", kind: "steer" as const, status: "waiting" as const, title: "第二条", text: "第二条", startedAt: 2 },
 			],
-		} as unknown as ChatState;
-
-		const slice = createChatFollowUpSlice({
+		};
+		let pendingPatch: Partial<ChatStateFields> = {};
+		const owner: ActiveStreamOwner = {
+			sessionId: "s1",
+			clientRequestId: "req-1",
+			turnId: "turn-1",
+			generation: 1,
+			controller: new AbortController(),
+			lastAppliedEventId: 0,
+			cancellationRequested: false,
+			phase: "streaming",
+		};
+		const commit = (extra?: Partial<ChatStateFields>): void => {
+			const merged = { ...pendingPatch, ...extra };
+			pendingPatch = {};
+			if (Object.keys(merged).length > 0) {
+				state = { ...state, ...merged };
+			}
+		};
+		const runtime: ChatStoreRuntimeContext = {
 			get: () => state,
-			set: (patch: Partial<ChatState> | ((curr: ChatState) => Partial<ChatState>)) => {
-				const next = typeof patch === "function" ? patch(state) : patch;
-				state = { ...state, ...next };
+			set: (partial) => {
+				state = { ...state, ...partial };
 			},
-			getActiveOwner: () => ({
-				sessionId: "s1",
-				turnId: "turn-1",
-				generation: 1,
-				controller: new AbortController(),
-			}),
+			read: <K extends keyof ChatStateFields>(key: K): ChatStateFields[K] =>
+				(key in pendingPatch ? pendingPatch[key] as ChatStateFields[K] : state[key]),
+			stage: (patch) => {
+				Object.assign(pendingPatch, patch);
+			},
+			commit,
+			flushStreamChange: () => commit(),
+			getActiveOwner: () => owner,
+			owns: (candidate) => candidate === owner && candidate.generation === owner.generation,
+			getOwnerGeneration: () => owner.generation,
 			getCurrentSessionContext: () => "s1",
-		} as unknown as Parameters<typeof createChatFollowUpSlice>[0]);
+			getSessionsBridge: () => null,
+			pendingSendBySession: new Map(),
+			seenCompletedTurns: new Map(),
+			answeredQuestionIds: new Set(),
+			answeredPermissionIds: new Set(),
+			optimisticQuestionToolIds: new Set(),
+		};
+		const slice = createChatFollowUpSlice(runtime);
 
 		const fetchSpy = vi.spyOn(globalThis, "fetch")
 			.mockResolvedValueOnce(new Response(JSON.stringify({ ok: true, cancelled: true }), { status: 200 }))

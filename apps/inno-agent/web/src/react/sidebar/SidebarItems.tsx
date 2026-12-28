@@ -758,7 +758,7 @@ export const SessionCard = memo(function SessionCard({
 				hoverable
 				disabled={editing || !!menu || opening}
 				label={<SessionPreview session={session} workspace={workspaceBadge} channel={channel} status={liveStatus} waitingRestored={waitingRestored} queueIndex={queueIndex} />}
-				contentClassName="inno-session-preview [--sidebar-icon-cutout:var(--inno-surface)] block w-[292px] max-h-[var(--radix-tooltip-content-available-height)] overflow-y-auto [scrollbar-gutter:stable] rounded-[15px] bg-inno-surface p-4 tabular-nums select-text"
+				contentClassName="inno-session-preview inno-stable-scroll [--sidebar-icon-cutout:var(--inno-surface)] block w-[292px] max-h-[var(--radix-tooltip-content-available-height)] overflow-y-auto rounded-[15px] bg-inno-surface p-4 tabular-nums select-text"
 				side="right"
 				sideOffset={12}
 				delayDuration={270}

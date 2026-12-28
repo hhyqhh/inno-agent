@@ -1209,4 +1209,200 @@ describe("SmartInputEngine token editing", () => {
 			hitLayer.remove();
 		}
 	});
+
+	it("lets mirror slot tokens size naturally without pinning a stale pixel width", () => {
+		const currentSlot: Slot = { ...slot(1), _w: 123 };
+		const token = `{${slotChar(currentSlot.id)}}\u00A0\u00A0\u00A0`;
+		const { engine, textarea, mirror, hitLayer } = makeEngine(`${token} 文本`, currentSlot);
+		try {
+			engine.attach();
+			const span = mirror.querySelector<HTMLElement>('.inno-smart-slot-tok[data-slot-id="1"]');
+			expect(span).not.toBeNull();
+			expect(span?.style.width).toBe("");
+			expect(span?.textContent).toBe(token);
+		} finally {
+			engine.detach();
+			textarea.remove();
+			mirror.remove();
+			hitLayer.remove();
+		}
+	});
+
+	it("ignores seam clicks on a different line from the bubble token", () => {
+		const currentSlot = slot(1);
+		const token = `{${slotChar(currentSlot.id)}}\u00A0\u00A0\u00A0`;
+		const value = `${token} 第一行\n第二行测试文本`;
+		const { engine, textarea, mirror, hitLayer } = makeEngine(value, currentSlot);
+		const raf = vi.spyOn(window, "requestAnimationFrame").mockImplementation((cb) => {
+			cb(0);
+			return 1;
+		});
+		try {
+			engine.attach();
+			const span = mirror.querySelector<HTMLElement>('.inno-smart-slot-tok[data-slot-id="1"]')!;
+			Object.defineProperty(span, "offsetLeft", { value: 10, configurable: true });
+			Object.defineProperty(span, "offsetTop", { value: 8, configurable: true });
+			Object.defineProperty(span, "offsetHeight", { value: 20, configurable: true });
+			vi.spyOn(span, "getBoundingClientRect").mockReturnValue({
+				left: 10,
+				top: 8,
+				right: 70,
+				bottom: 28,
+				width: 60,
+				height: 20,
+				x: 10,
+				y: 8,
+				toJSON: () => ({}),
+			});
+			vi.spyOn(mirror, "getBoundingClientRect").mockReturnValue({
+				left: 0,
+				top: 0,
+				right: 300,
+				bottom: 100,
+				width: 300,
+				height: 100,
+				x: 0,
+				y: 0,
+				toJSON: () => ({}),
+			});
+			engine.syncNow();
+
+			// Place caret on line 2, then click near the token's x-seam (x = 72) on line 2 (y = 40).
+			textarea.setSelectionRange(value.length, value.length);
+			textarea.dispatchEvent(new MouseEvent("mousedown", { clientX: 72, clientY: 40, bubbles: true }));
+			expect(textarea.selectionStart).toBe(value.length);
+
+			// Clicking the same x-seam on line 1 (y = 16) snaps to token end.
+			textarea.dispatchEvent(new MouseEvent("mousedown", { clientX: 72, clientY: 16, bubbles: true }));
+			expect(textarea.selectionStart).toBe(token.length);
+		} finally {
+			raf.mockRestore();
+			engine.detach();
+			textarea.remove();
+			mirror.remove();
+			hitLayer.remove();
+		}
+	});
+
+	it("snaps caret out of a token when selectionchange lands inside it", () => {
+		const currentSlot = slot(1);
+		const token = `{${slotChar(currentSlot.id)}}\u00A0\u00A0\u00A0\u00A0`;
+		const { engine, textarea, mirror, hitLayer } = makeEngine(`${token} 文本`, currentSlot);
+		try {
+			engine.attach();
+			textarea.focus();
+			// Land inside the trailing half of the token (simulating ArrowUp/ArrowDown).
+			textarea.setSelectionRange(token.length - 1, token.length - 1);
+			document.dispatchEvent(new Event("selectionchange"));
+			expect(textarea.selectionStart).toBe(token.length);
+			expect(textarea.selectionEnd).toBe(token.length);
+		} finally {
+			engine.detach();
+			textarea.remove();
+			mirror.remove();
+			hitLayer.remove();
+		}
+	});
+
+	it("extends Shift+ArrowLeft and Shift+ArrowRight atomically across a token", () => {
+		const currentSlot = slot(1);
+		const token = `{${slotChar(currentSlot.id)}}\u00A0\u00A0\u00A0`;
+		const value = `前${token}后`;
+		const { engine, textarea, mirror, hitLayer } = makeEngine(value, currentSlot);
+		try {
+			engine.attach();
+			// Start right before the token and Shift+ArrowRight across it.
+			textarea.setSelectionRange(1, 1);
+			textarea.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", shiftKey: true, bubbles: true, cancelable: true }));
+			expect(textarea.selectionStart).toBe(1);
+			expect(textarea.selectionEnd).toBe(1 + token.length);
+
+			// Start right after the token and Shift+ArrowLeft across it.
+			textarea.setSelectionRange(1 + token.length, 1 + token.length);
+			textarea.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft", shiftKey: true, bubbles: true, cancelable: true }));
+			expect(textarea.selectionStart).toBe(1);
+			expect(textarea.selectionEnd).toBe(1 + token.length);
+		} finally {
+			engine.detach();
+			textarea.remove();
+			mirror.remove();
+			hitLayer.remove();
+		}
+	});
+
+	it("preserves non-collapsed drag selection started near a token seam", () => {
+		const currentSlot = slot(1);
+		const token = `{${slotChar(currentSlot.id)}}\u00A0\u00A0\u00A0`;
+		const value = `${token} 文本`;
+		const { engine, textarea, mirror, hitLayer } = makeEngine(value, currentSlot);
+		const pendingFrames: FrameRequestCallback[] = [];
+		const raf = vi.spyOn(window, "requestAnimationFrame").mockImplementation((cb) => {
+			pendingFrames.push(cb);
+			return pendingFrames.length;
+		});
+		try {
+			engine.attach();
+			const span = mirror.querySelector<HTMLElement>('.inno-smart-slot-tok[data-slot-id="1"]')!;
+			vi.spyOn(span, "getClientRects").mockReturnValue([
+				{ left: 10.5, top: 8, right: 70.5, bottom: 28, width: 60, height: 20, x: 10.5, y: 8, toJSON: () => ({}) } as DOMRect,
+			] as unknown as DOMRectList);
+			vi.spyOn(mirror, "getBoundingClientRect").mockReturnValue({
+				left: 0,
+				top: 0,
+				right: 300,
+				bottom: 100,
+				width: 300,
+				height: 100,
+				x: 0,
+				y: 0,
+				toJSON: () => ({}),
+			});
+			engine.syncNow();
+
+			// Verify chip uses subpixel mirror-relative geometry via CSS translate.
+			const chip = hitLayer.querySelector<HTMLElement>('.inno-smart-chip[data-slot-id="1"]')!;
+			expect(chip.style.translate).toBe("13.5px 8px");
+			expect(chip.style.width).toBe("54px");
+
+			// Mousedown near seam, then drag to create a selection before rAF fires.
+			textarea.dispatchEvent(new MouseEvent("mousedown", { clientX: 72, clientY: 16, bubbles: true }));
+			textarea.setSelectionRange(token.length, value.length);
+			for (const cb of pendingFrames) cb(0);
+			expect(textarea.selectionStart).toBe(token.length);
+			expect(textarea.selectionEnd).toBe(value.length);
+		} finally {
+			raf.mockRestore();
+			engine.detach();
+			textarea.remove();
+			mirror.remove();
+			hitLayer.remove();
+		}
+	});
+
+	it("wraps built tokens with zero-width break boundaries and reuses unchanged chip DOM nodes", () => {
+		const currentSlot = slot(1);
+		const { engine, textarea, mirror, hitLayer } = makeEngine("", currentSlot);
+		try {
+			const { token, re } = engine.buildToken(currentSlot);
+			expect(token.startsWith("\u200B")).toBe(true);
+			expect(token.endsWith("\u200B")).toBe(true);
+			expect(re.test(token)).toBe(true);
+
+			textarea.value = `${token}a`;
+			engine.attach();
+			const chipBefore = hitLayer.querySelector<HTMLElement>('.inno-smart-chip[data-slot-id="1"]');
+			expect(chipBefore).not.toBeNull();
+
+			// Typing after the bubble should reuse the exact same chip DOM element.
+			textarea.value = `${token}abc`;
+			engine.syncNow();
+			const chipAfter = hitLayer.querySelector<HTMLElement>('.inno-smart-chip[data-slot-id="1"]');
+			expect(chipAfter).toBe(chipBefore);
+		} finally {
+			engine.detach();
+			textarea.remove();
+			mirror.remove();
+			hitLayer.remove();
+		}
+	});
 });

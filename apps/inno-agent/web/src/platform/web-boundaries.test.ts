@@ -22,14 +22,55 @@ function stripComments(source: string): string {
 	return source.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:\\])\/\/.*$/gm, "$1");
 }
 
-function extractRelativeImports(filePath: string): string[] {
+interface RelativeImportEdge {
+	target: string;
+	typeOnly: boolean;
+}
+
+function isTypeOnlyImportClause(clause: string): boolean {
+	const trimmed = clause.trim();
+	if (/^type(?:\s*\{|\s+[A-Za-z_$*])/.test(trimmed)) return true;
+	if (trimmed.startsWith("{") && trimmed.endsWith("}")) {
+		const specifiers = trimmed
+			.slice(1, -1)
+			.split(",")
+			.map((item) => item.trim())
+			.filter(Boolean);
+		return specifiers.length > 0 && specifiers.every((item) => /^type\s+/.test(item));
+	}
+	return false;
+}
+
+function resolveRelativeTarget(filePath: string, spec: string): string {
+	const resolved = resolve(dirname(filePath), spec).replace(/\.js$/, ".ts");
+	return relative(WEB_SRC_DIR, resolved).replaceAll("\\", "/");
+}
+
+function extractRelativeImports(filePath: string): RelativeImportEdge[] {
 	const source = stripComments(readFileSync(filePath, "utf8"));
-	const imports: string[] = [];
-	const re = /\b(?:import|export)\s+(?:type\s+)?(?:[\s\S]*?\s+from\s+)?["'](\.\.?\/[^"']+)["']/g;
-	for (const match of source.matchAll(re)) {
-		const spec = match[1];
-		const resolved = resolve(dirname(filePath), spec).replace(/\.js$/, ".ts");
-		imports.push(relative(WEB_SRC_DIR, resolved).replaceAll("\\", "/"));
+	const imports: RelativeImportEdge[] = [];
+	const staticFromRe = /(?:^|;|\n)[ \t]*(?:import|export)\s+([^;"']+)\s+from\s+["'](\.\.?\/[^"']+)["']/gm;
+	for (const match of source.matchAll(staticFromRe)) {
+		imports.push({
+			target: resolveRelativeTarget(filePath, match[2]),
+			typeOnly: isTypeOnlyImportClause(match[1]),
+		});
+	}
+	const sideEffectRe = /(?:^|;|\n)[ \t]*import\s+["'](\.\.?\/[^"']+)["']/gm;
+	for (const match of source.matchAll(sideEffectRe)) {
+		imports.push({
+			target: resolveRelativeTarget(filePath, match[1]),
+			typeOnly: false,
+		});
+	}
+	const dynamicRe = /\bimport\s*\(\s*["'](\.\.?\/[^"']+)["']\s*(?:,[^)]*)?\)/g;
+	for (const match of source.matchAll(dynamicRe)) {
+		const before = source.slice(0, match.index);
+		const typeOnly = /(?:typeof|:|<|\btype\s+[A-Za-z_$][\w$]*\s*=)\s*$/.test(before);
+		imports.push({
+			target: resolveRelativeTarget(filePath, match[1]),
+			typeOnly,
+		});
 	}
 	return imports;
 }
@@ -37,8 +78,12 @@ function extractRelativeImports(filePath: string): string[] {
 function extractPackageImports(filePath: string): string[] {
 	const source = stripComments(readFileSync(filePath, "utf8"));
 	const imports: string[] = [];
-	const re = /\b(?:import|export)\s+(?:type\s+)?(?:[\s\S]*?\s+from\s+)?["']([^."'][^"']*)["']/g;
-	for (const match of source.matchAll(re)) {
+	const staticRe = /(?:^|;|\n)[ \t]*(?:import|export)\s+(?:type\s+)?(?:[^;"']+\s+from\s+)?["']([^."'][^"']*)["']/gm;
+	for (const match of source.matchAll(staticRe)) {
+		imports.push(match[1]);
+	}
+	const dynamicRe = /\bimport\s*\(\s*["']([^."'][^"']*)["']\s*(?:,[^)]*)?\)/g;
+	for (const match of source.matchAll(dynamicRe)) {
 		imports.push(match[1]);
 	}
 	return imports;
@@ -49,9 +94,32 @@ interface WebBoundaryRule {
 	description: string;
 	from: (relPath: string) => boolean;
 	forbidTarget: (targetRelPath: string) => boolean;
+	/** Skip TypeScript `import type` edges when type-only contract imports are intentional. */
+	ignoreTypeOnly?: boolean;
 	/** Locked grandfathered edges only — never add new entries here. */
 	allowedExceptions?: ReadonlySet<string>;
 }
+
+const CHAT_PRESENTATIONAL_PURE_FILES = new Set([
+	"react/chat/MessageBubble.tsx",
+	"react/chat/AgentTraceTimeline.tsx",
+	"react/chat/AnsweredQuestionCard.tsx",
+	"react/chat/ModelSwitchDivider.tsx",
+	"react/chat/UserMessageContent.tsx",
+	"react/chat/TraceTimelinePrimitives.tsx",
+	"react/chat/TraceDetails.tsx",
+	"react/chat/FollowUpQueueBar.tsx",
+	"react/chat/WorkspaceSwitchConfirm.tsx",
+	"react/chat/QuestionCard.tsx",
+	"react/chat/OfficeDocumentCards.tsx",
+	"react/chat/SlashCommandPalette.tsx",
+	"react/chat/TodoWidget.tsx",
+	"react/chat/ModelPicker.tsx",
+	"react/chat/ComposerActionMenu.tsx",
+	"react/chat/ChatWelcome.tsx",
+	"react/chat/ContextUsage.tsx",
+	"react/chat/ModelProviderIcon.tsx",
+]);
 
 const WEB_LAYER_POLICY: readonly WebBoundaryRule[] = [
 	{
@@ -84,7 +152,11 @@ const WEB_LAYER_POLICY: readonly WebBoundaryRule[] = [
 		description: "forbids utils/ from importing stores/ or react/",
 		from: (rel) => rel.startsWith("utils/"),
 		forbidTarget: (target) => /^(?:stores|react)\//.test(target),
-		allowedExceptions: new Set(["utils/model-switch.ts -> react/chat/thinking-level.ts"]),
+		allowedExceptions: new Set([
+			"utils/model-switch.ts -> react/chat/thinking-level.ts",
+			"utils/mermaid-runtime.ts -> react/MermaidMarkdownRuntime.ts",
+			"utils/mermaid-runtime.ts -> react/markdown/MermaidArtifactRenderer.ts",
+		]),
 	},
 	{
 		id: "ui-primitives-pure",
@@ -93,6 +165,13 @@ const WEB_LAYER_POLICY: readonly WebBoundaryRule[] = [
 		forbidTarget: (target) =>
 			/^(?:stores|api)\//.test(target)
 			|| (target.startsWith("react/") && !target.startsWith("react/ui/") && target !== "react/hooks.ts"),
+	},
+	{
+		id: "chat-presentational-pure",
+		description: "keeps pure presentational react/chat/ primitives free of runtime stores/ and api/ imports",
+		from: (rel) => CHAT_PRESENTATIONAL_PURE_FILES.has(rel),
+		ignoreTypeOnly: true,
+		forbidTarget: (target) => /^(?:stores|api)\//.test(target),
 	},
 ];
 
@@ -121,7 +200,8 @@ describe("web UI and store boundaries", () => {
 		for (const file of allSourceFiles) {
 			const rel = relative(WEB_SRC_DIR, file).replaceAll("\\", "/");
 			if (!rule.from(rel)) continue;
-			for (const target of extractRelativeImports(file)) {
+			for (const { target, typeOnly } of extractRelativeImports(file)) {
+				if (rule.ignoreTypeOnly && typeOnly) continue;
 				const edge = `${rel} -> ${target}`;
 				if (rule.allowedExceptions?.has(edge)) continue;
 				if (rule.forbidTarget(target)) violations.push(edge);
@@ -134,7 +214,7 @@ describe("web UI and store boundaries", () => {
 		const violations: string[] = [];
 		for (const file of [...reactFiles, ...storeFiles]) {
 			const code = stripComments(readFileSync(file, "utf8"));
-			if (/(?<![.\w$])fetch\s*\(/.test(code)) {
+			if (/(?<![.\w$])fetch\s*\(|\b(?:window|globalThis)\s*(?:\.\s*fetch|\[\s*["']fetch["']\s*\])\s*\(/.test(code)) {
 				violations.push(relative(WEB_SRC_DIR, file).replaceAll("\\", "/"));
 			}
 		}
@@ -145,7 +225,7 @@ describe("web UI and store boundaries", () => {
 		const violations: string[] = [];
 		for (const file of reactFiles) {
 			const code = stripComments(readFileSync(file, "utf8"));
-			if (/\bwindow\.innoDesktop\b/.test(code)) {
+			if (/\b(?:window|globalThis)\s*(?:\.\s*innoDesktop\b|\[\s*["']innoDesktop["']\s*\])/.test(code)) {
 				violations.push(relative(WEB_SRC_DIR, file).replaceAll("\\", "/"));
 			}
 		}

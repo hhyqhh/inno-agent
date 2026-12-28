@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { getDesktopBridge } from "../../platform/desktop-bridge.js";
 import {
@@ -16,6 +16,7 @@ import { checkAppVersion } from "../../api/settings.js";
 import { setLocale } from "../../i18n/index.js";
 import { useShallow } from "zustand/react/shallow";
 import { useAppStore } from "../../stores/app-store.js";
+import { DESKTOP_SIDEBAR_RAIL_WIDTH } from "../../stores/app-layout.js";
 import { useSettingsStore } from "../../stores/settings-store.js";
 import { useThemeStore } from "../../stores/theme-store.js";
 import type { UiScale } from "../../types/settings.js";
@@ -33,9 +34,48 @@ import {
 	DropdownMenuSubContent,
 	DropdownMenuSubItem,
 	DropdownMenuTrigger,
+	ResizeHandle,
 	morphNotice,
 	upsertNotice,
 } from "../ui/index.js";
+
+/** Formats the clamped `--sidebar-content-w` CSS length for a sidebar width. */
+export function formatSidebarContentWidth(width: number): string {
+	return `min(${width}px, calc(100vw - ${DESKTOP_SIDEBAR_RAIL_WIDTH + 8}px))`;
+}
+
+/** Applies `--sidebar-content-w` imperatively to an `.app-layout` container. */
+export function applySidebarContentWidth(layoutEl: HTMLElement | null | undefined, width: number): void {
+	layoutEl?.style.setProperty("--sidebar-content-w", formatSidebarContentWidth(width));
+}
+
+/** Subscribes `.app-layout` `--sidebar-content-w` directly to `appStore.sidebarWidth`. */
+export function subscribeSidebarContentWidth(getLayoutEl: () => HTMLElement | null): () => void {
+	let prevWidth = useAppStore.getState().sidebarWidth;
+	return useAppStore.subscribe((state) => {
+		if (state.sidebarWidth === prevWidth) return;
+		prevWidth = state.sidebarWidth;
+		applySidebarContentWidth(getLayoutEl(), prevWidth);
+	});
+}
+
+/**
+ * ResizeHandle synced imperatively to `appStore.sidebarWidth` so dragging or
+ * committing a sidebar width only updates this leaf control without triggering
+ * React re-renders in App, SessionSidebar, or Notebook.
+ */
+export function SidebarWidthResizeHandle(
+	props: Omit<ComponentProps<typeof ResizeHandle>, "value">,
+) {
+	const [sidebarWidth, setSidebarWidth] = useState(() => useAppStore.getState().sidebarWidth);
+	useEffect(() => {
+		setSidebarWidth(useAppStore.getState().sidebarWidth);
+		return useAppStore.subscribe((state) => {
+			setSidebarWidth((prev) => (prev === state.sidebarWidth ? prev : state.sidebarWidth));
+		});
+	}, []);
+	return <ResizeHandle {...props} value={sidebarWidth} />;
+}
 
 export function NavItem({
 	icon,

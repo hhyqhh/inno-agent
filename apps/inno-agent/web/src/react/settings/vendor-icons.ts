@@ -13,7 +13,9 @@ export interface VendorIcon {
 	darkSrc?: string;
 }
 
-const dir = "/provider-icons";
+const base = import.meta.env?.BASE_URL || "/";
+const prefix = base.endsWith("/") ? base : `${base}/`;
+const dir = `${prefix}provider-icons`;
 
 /** LobeHub marks drawn in `currentColor` (or whose main shape is). */
 const THEMED: ReadonlyArray<string> = ["kimi", "xiaomimimo", "openai", "grok", "zhipu", "stepfun", "longcat"];

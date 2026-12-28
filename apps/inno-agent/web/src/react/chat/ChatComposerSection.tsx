@@ -55,6 +55,7 @@ import type { WsMode } from "./useChatWorkspace.js";
 import { cacheSlashCommands, createComposerRuntime, evictComposerRuntimeIfIdle, getComposerRuntime, notifyRuntime, syncComposerDraftState, type ComposerRuntime } from "./composer/composer-runtime.js";
 import { useComposerMenus } from "./composer/useComposerMenus.js";
 import { useComposerSubmission } from "./composer/useComposerSubmission.js";
+import { useSkillQuickPrompt } from "./composer/useSkillQuickPrompt.js";
 
 export { createComposerRuntime, getComposerRuntime, type ComposerRuntime };
 
@@ -67,6 +68,8 @@ export interface ChatComposerSectionHandle {
 	focusInput: () => void;
 	loadMessageForEdit: (message: ChatMessage) => void;
 	clearEditTarget: () => void;
+	insertSkillPrompt: (skillName: string, promptText: string) => void;
+	fillPrompt: (promptText: string) => void;
 }
 
 export interface ChatComposerSectionProps {
@@ -654,27 +657,22 @@ export const ChatComposerSection = forwardRef<ChatComposerSectionHandle, ChatCom
 			showSmartToast,
 		});
 
-		const pendingComposerDraft = useChatStore((s) => s.pendingComposerDraft);
-
-		useEffect(() => {
-			if (pendingComposerDraft === null) return;
-			const draft = useChatStore.getState().consumePendingComposerDraft();
-			if (draft === null) return;
-			setComposerText(draft);
-			setDraftHasContent(Boolean(draft.trim()));
-			requestAnimationFrame(() => {
-				const el = inputRef.current;
-				if (!el) return;
-				el.focus({ preventScroll: true });
-				el.setSelectionRange(draft.length, draft.length);
-			});
-		}, [pendingComposerDraft, setComposerText]);
+		const { insertSkillPrompt, fillPrompt } = useSkillQuickPrompt({
+			inputRef,
+			engineRef,
+			smartInputEnabled,
+			allowAgentCommands: smartSettings?.allowAgentCommands !== false,
+			setComposerText,
+			setDraftHasContent,
+		});
 
 		useImperativeHandle(ref, () => ({
 			focusInput: () => inputRef.current?.focus(),
 			loadMessageForEdit,
 			clearEditTarget: () => { editTargetRef.current = null; },
-		}), [editTargetRef, loadMessageForEdit]);
+			insertSkillPrompt,
+			fillPrompt,
+		}), [editTargetRef, fillPrompt, insertSkillPrompt, loadMessageForEdit]);
 
 		const pickWorkspaceFiles = useCallback((paths: string[]) => {
 			const uniquePaths = [...new Set(paths.filter(Boolean))];

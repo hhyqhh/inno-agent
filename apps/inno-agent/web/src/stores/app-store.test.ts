@@ -136,4 +136,48 @@ describe("sidebar navigation state", () => {
 			useAppStore.getState().setPage("chat", "none");
 		}
 	});
+
+	it("debounces localStorage writes on preview setSidebarWidth calls and flushes on commit", () => {
+		const previousWidth = useAppStore.getState().sidebarWidth;
+		const previousCollapsed = useAppStore.getState().sidebarCollapsed;
+		const setItem = vi.fn();
+		vi.stubGlobal("window", { innerWidth: 1800, localStorage: { setItem } });
+		vi.useFakeTimers();
+		try {
+			useAppStore.getState().setSidebarWidth(264, true);
+			setItem.mockClear();
+
+			useAppStore.getState().setSidebarWidth(310, false);
+			useAppStore.getState().setSidebarWidth(340, false);
+			expect(useAppStore.getState().sidebarWidth).toBe(340);
+			expect(setItem).not.toHaveBeenCalled();
+
+			vi.advanceTimersByTime(199);
+			expect(setItem).not.toHaveBeenCalled();
+			vi.advanceTimersByTime(1);
+			expect(setItem).toHaveBeenCalledTimes(1);
+			expect(setItem).toHaveBeenLastCalledWith("inno.sidebarWidth", "340");
+
+			setItem.mockClear();
+			useAppStore.getState().setSidebarWidth(380, false);
+			expect(useAppStore.getState().sidebarWidth).toBe(380);
+			expect(setItem).not.toHaveBeenCalled();
+
+			// Committing at the same width as the last debounced preview still persists immediately.
+			useAppStore.getState().setSidebarWidth(380, true);
+			expect(setItem).toHaveBeenCalledTimes(1);
+			expect(setItem).toHaveBeenLastCalledWith("inno.sidebarWidth", "380");
+
+			vi.advanceTimersByTime(500);
+			expect(setItem).toHaveBeenCalledTimes(1);
+
+			useAppStore.getState().setSidebarWidth(Number.NaN, true);
+			expect(useAppStore.getState().sidebarWidth).toBe(380);
+			expect(setItem).toHaveBeenCalledTimes(1);
+		} finally {
+			vi.useRealTimers();
+			useAppStore.setState({ sidebarWidth: previousWidth, sidebarCollapsed: previousCollapsed });
+			vi.unstubAllGlobals();
+		}
+	});
 });

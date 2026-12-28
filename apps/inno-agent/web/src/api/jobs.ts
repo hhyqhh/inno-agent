@@ -1,5 +1,5 @@
 import { apiFetch, streamSSE } from "./client.js";
-import type { CreateJobInput, InAppReminder, JobRunRecord, JobRunResult, JobRunStreamEvent, ScheduledJob, UpdateJobInput } from "../types/jobs.js";
+import type { CompleteReminderResult, CreateJobInput, InAppReminder, JobRunRecord, JobRunResult, JobRunStreamEvent, ReminderCompleteSnapshot, ScheduledJob, UpdateJobInput } from "../types/jobs.js";
 
 export async function listJobs(): Promise<ScheduledJob[]> {
 	return apiFetch<ScheduledJob[]>("/api/jobs");
@@ -20,6 +20,20 @@ export async function updateJob(id: string, patch: UpdateJobInput): Promise<Sche
 	return apiFetch<ScheduledJob>(`/api/jobs/${encodeURIComponent(id)}`, {
 		method: "PATCH",
 		body: JSON.stringify(patch),
+	});
+}
+
+export async function completeReminder(id: string): Promise<CompleteReminderResult> {
+	return apiFetch<CompleteReminderResult>(`/api/jobs/${encodeURIComponent(id)}/complete`, {
+		method: "POST",
+		body: JSON.stringify({}),
+	});
+}
+
+export async function undoCompleteReminder(id: string, snapshot: ReminderCompleteSnapshot): Promise<{ job: ScheduledJob }> {
+	return apiFetch<{ job: ScheduledJob }>(`/api/jobs/${encodeURIComponent(id)}/undo-complete`, {
+		method: "POST",
+		body: JSON.stringify(snapshot),
 	});
 }
 

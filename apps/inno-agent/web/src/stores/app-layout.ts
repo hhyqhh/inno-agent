@@ -13,9 +13,9 @@ export const DESKTOP_SIDEBAR_MAX_WIDTH = 480;
 export const DESKTOP_SIDEBAR_WIDTH = DESKTOP_SIDEBAR_RAIL_WIDTH + DESKTOP_SIDEBAR_CONTENT_WIDTH;
 export const WORKSPACE_QUARTER_MIN_WIDTH = 240;
 export const WORKSPACE_MIN_WIDTH = 320;
-// Keep the split view close to the reference proportions: a 260px file tree
-// plus a useful preview column without taking over the conversation.
-export const WORKSPACE_DEFAULT_WIDTH = 520;
+// Keep the split view compact by default so the conversation stays primary
+// while leaving enough room for the workspace tabs and preview column.
+export const WORKSPACE_DEFAULT_WIDTH = 420;
 export const WORKSPACE_MAX_WIDTH = 920;
 
 /** At and below this viewport width the chat is the only column; other panels become overlays. */

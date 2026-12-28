@@ -1,6 +1,8 @@
 import type { ReactNode } from "react";
+import { ASSET_ICON_SIZE, AssetIcon, FALLBACK_GLYPH_SIZE, IconBadgeFrame, type IconBadgeSize } from "../ui/index.js";
+import { resolveSkillIconSrc } from "./skill-icons.js";
 
-export type SkillGlyphKind =
+type SkillGlyphKind =
 	| "cube"
 	| "axis"
 	| "exam"
@@ -21,7 +23,7 @@ export type SkillGlyphKind =
 	| "mail"
 	| "book";
 
-export type SkillGlyphAccent = "accent" | "success" | "warning" | "violet" | "neutral";
+type SkillGlyphAccent = "accent" | "success" | "warning" | "violet" | "neutral";
 
 interface GlyphSpec {
 	kind: SkillGlyphKind;
@@ -36,7 +38,7 @@ const ACCENT_COLOR: Record<SkillGlyphAccent, string> = {
 	neutral: "var(--inno-text-muted)",
 };
 
-export function resolveSkillGlyph(name?: string, category?: string): GlyphSpec {
+function resolveSkillGlyph(name?: string, category?: string): GlyphSpec {
 	const id = (name ?? "").toLowerCase();
 
 	if (id) {
@@ -302,7 +304,7 @@ function renderGlyphPaths(kind: SkillGlyphKind): ReactNode {
 	}
 }
 
-export function SkillGlyph({
+function FallbackSkillGlyph({
 	name,
 	category,
 	size = 18,
@@ -330,21 +332,34 @@ export function SkillGlyph({
 	);
 }
 
-const BADGE_SIZE_CLASS = {
-	sm: "h-8 w-8 rounded-lg",
-	md: "h-9 w-9 rounded-lg",
-	lg: "h-11 w-11 rounded-lg",
-} as const;
+/** Returns whether a curated color SVG icon exists for the given skill name. */
+export function hasSkillIcon(name?: string): boolean {
+	return Boolean(resolveSkillIconSrc(name));
+}
 
-const GLYPH_SIZE = {
-	sm: 16,
-	md: 18,
-	lg: 22,
-} as const;
+export function SkillGlyph({
+	name,
+	category,
+	size = 18,
+	fallbackSize,
+}: {
+	name?: string;
+	category?: string;
+	size?: number;
+	fallbackSize?: number;
+}) {
+	return (
+		<AssetIcon
+			src={resolveSkillIconSrc(name)}
+			size={size}
+			fallback={<FallbackSkillGlyph name={name} category={category} size={fallbackSize ?? size} />}
+		/>
+	);
+}
 
 /**
- * Neutral paper-like icon badge with a duotone geometric glyph inside.
- * Keeps the overall page calm and editorial across both light and dark themes.
+ * Borderless icon slot displaying the skill's bundled SVG icon,
+ * falling back to a duotone geometric glyph for custom or unrecognized skills.
  */
 export function SkillBadge({
 	name,
@@ -354,14 +369,17 @@ export function SkillBadge({
 }: {
 	name?: string;
 	category?: string;
-	size?: "sm" | "md" | "lg";
+	size?: IconBadgeSize;
 	className?: string;
 }) {
+	const src = resolveSkillIconSrc(name);
 	return (
-		<span
-			className={`flex shrink-0 items-center justify-center border border-[var(--inno-border)] bg-[var(--inno-surface-muted)] ${BADGE_SIZE_CLASS[size]}${className ? ` ${className}` : ""}`}
-		>
-			<SkillGlyph name={name} category={category} size={GLYPH_SIZE[size]} />
-		</span>
+		<IconBadgeFrame size={size} className={className}>
+			<AssetIcon
+				src={src}
+				size={ASSET_ICON_SIZE[size]}
+				fallback={<FallbackSkillGlyph name={name} category={category} size={FALLBACK_GLYPH_SIZE[size]} />}
+			/>
+		</IconBadgeFrame>
 	);
 }

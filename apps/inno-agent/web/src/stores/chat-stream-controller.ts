@@ -1,7 +1,7 @@
 import { ApiError } from "../api/client.js";
 import { abortChat, getChatStatus, streamChat, streamSessionEvents, type InlineImage } from "../api/chat.js";
 import { getSession } from "../api/sessions.js";
-import type { ChatAttachments, ChatStreamEvent, StreamEventEnvelope } from "../types/chat.js";
+import type { ChatAttachments, ChatStreamEvent, StreamEventEnvelope, StreamSnapshot } from "../types/chat.js";
 import { delay } from "../utils/chat-tool-stream.js";
 import { setLruMap, touchLruMap } from "../utils/bounded-cache.js";
 import {
@@ -62,7 +62,9 @@ export function createChatStreamController(host: ChatStreamControllerHost): {
 	const { runtime } = host;
 
 	let activeOwner: ActiveStreamOwner | null = null;
+	let liveStreamOwner: ActiveStreamOwner | null = null;
 	let reconnectingOwner: ActiveStreamOwner | null = null;
+	let cancellingOwner: ActiveStreamOwner | null = null;
 	let ownerGeneration = 0;
 	let suppressStreamEmits = false;
 	/** Last time any stream envelope was applied; a stale value after a page
@@ -80,6 +82,7 @@ export function createChatStreamController(host: ChatStreamControllerHost): {
 				const status = await getChatStatus(owner.sessionId);
 				if (status.stream?.clientRequestId === owner.clientRequestId) {
 					owner.turnId = status.stream.turnId;
+					owner.baselineMessageCount = status.stream.baselineMessageCount;
 					return true;
 				}
 			} catch {
@@ -150,6 +153,70 @@ export function createChatStreamController(host: ChatStreamControllerHost): {
 		host.onTurnFinalized(owner);
 	};
 
+	const applyCanonicalSessionHistory = (
+		sessionMessages: Awaited<ReturnType<typeof getSession>>["messages"],
+	): void => {
+		const history = attachLiveTraceToCanonicalHistory(withTraceMessages(sessionMessages), {
+			steps: runtime.read("streamingTrace"),
+			startedAt: runtime.read("streamingStartedAt"),
+			finishedAt: runtime.read("streamingFinishedAt"),
+		});
+		runtime.commit({ messages: mergeCanonicalMessages(runtime.read("messages"), history) });
+	};
+
+	const terminalFromSnapshot = (stream: StreamSnapshot): TerminalChatStreamEvent | null => {
+		if (stream.status === "completed") {
+			if (
+				stream.persisted === true
+				&& typeof stream.finalMessageCount === "number"
+				&& typeof stream.finalSessionRevision === "string"
+			) {
+				return {
+					type: "done",
+					fullText: "",
+					persisted: true,
+					finalMessageCount: stream.finalMessageCount,
+					finalSessionRevision: stream.finalSessionRevision,
+				};
+			}
+			return {
+				type: "error",
+				message: "最终记录尚未确认",
+				persisted: false,
+				finalMessageCount: stream.finalMessageCount,
+				finalSessionRevision: stream.finalSessionRevision,
+			};
+		}
+		if (stream.status === "aborted") {
+			return {
+				type: "aborted",
+				message: "任务已停止",
+				persisted: stream.persisted,
+				finalMessageCount: stream.finalMessageCount,
+				finalSessionRevision: stream.finalSessionRevision,
+			};
+		}
+		if (stream.status === "error") {
+			return {
+				type: "error",
+				message: "任务执行失败",
+				persisted: stream.persisted,
+				finalMessageCount: stream.finalMessageCount,
+				finalSessionRevision: stream.finalSessionRevision,
+			};
+		}
+		return null;
+	};
+
+	const hasPersistedTurnInSession = (
+		owner: ActiveStreamOwner,
+		session: Awaited<ReturnType<typeof getSession>>,
+	): boolean => {
+		const baseline = owner.baselineMessageCount ?? 0;
+		if (session.messageCount >= baseline + 2) return true;
+		return session.messages.slice(baseline).some((message) => message.role === "assistant");
+	};
+
 	const reloadCanonicalHistory = async (
 		owner: ActiveStreamOwner,
 		finalMessageCount?: number,
@@ -162,12 +229,7 @@ export function createChatStreamController(host: ChatStreamControllerHost): {
 				const countMatches = finalMessageCount !== undefined && session.messageCount >= finalMessageCount;
 				const revisionMatches = Boolean(finalRevision) && session.sessionRevision === finalRevision;
 				if (countMatches || revisionMatches) {
-					const history = attachLiveTraceToCanonicalHistory(withTraceMessages(session.messages), {
-						steps: runtime.read("streamingTrace"),
-						startedAt: runtime.read("streamingStartedAt"),
-						finishedAt: runtime.read("streamingFinishedAt"),
-					});
-					runtime.commit({ messages: mergeCanonicalMessages(runtime.read("messages"), history) });
+					applyCanonicalSessionHistory(session.messages);
 					return true;
 				}
 			} catch {
@@ -176,6 +238,54 @@ export function createChatStreamController(host: ChatStreamControllerHost): {
 			if (attempt < RECONNECT_DELAYS_MS.length - 1) await delay(RECONNECT_DELAYS_MS[attempt]);
 		}
 		return false;
+	};
+
+	const recoverAndFinalizeOwner = async (owner: ActiveStreamOwner, fallbackMessage: string): Promise<void> => {
+		if (!owns(owner)) return;
+		owner.controller.abort();
+		try {
+			const status = await getChatStatus(owner.sessionId);
+			if (!owns(owner)) return;
+			if (status.stream?.turnId === owner.turnId && status.stream?.clientRequestId === owner.clientRequestId) {
+				owner.baselineMessageCount = status.stream.baselineMessageCount;
+				const snapshotTerminal = terminalFromSnapshot(status.stream);
+				if (snapshotTerminal) {
+					if (snapshotTerminal.persisted) {
+						const loaded = await reloadCanonicalHistory(
+							owner,
+							snapshotTerminal.finalMessageCount,
+							snapshotTerminal.finalSessionRevision,
+						);
+						if (!owns(owner)) return;
+						if (loaded) {
+							finalizeOwner(owner);
+							return;
+						}
+					} else {
+						materializeTransientTurn(owner, fallbackMessage);
+						finalizeOwner(owner);
+						return;
+					}
+				}
+			}
+		} catch {
+			// Fall back to canonical session inspection or transient finalization below.
+		}
+		if (!owns(owner)) return;
+		try {
+			const session = await getSession(owner.sessionId);
+			if (!owns(owner)) return;
+			if (hasPersistedTurnInSession(owner, session)) {
+				applyCanonicalSessionHistory(session.messages);
+				finalizeOwner(owner);
+				return;
+			}
+		} catch {
+			// Keep transient assistant state if canonical history cannot be read right now.
+		}
+		if (!owns(owner)) return;
+		materializeTransientTurn(owner, fallbackMessage);
+		finalizeOwner(owner);
 	};
 
 	const handleTerminal = async (owner: ActiveStreamOwner, terminal: TerminalChatStreamEvent): Promise<void> => {
@@ -221,6 +331,9 @@ export function createChatStreamController(host: ChatStreamControllerHost): {
 		await handleTerminal(owner, envelope.event as TerminalChatStreamEvent);
 	};
 
+	const hasActiveStreamOrReconnect = (owner: ActiveStreamOwner): boolean =>
+		liveStreamOwner === owner || reconnectingOwner === owner;
+
 	const reconnectOwner = async (owner: ActiveStreamOwner, cause: unknown): Promise<void> => {
 		if (!owns(owner) || owner.terminalEvent || reconnectingOwner === owner) return;
 		reconnectingOwner = owner;
@@ -237,24 +350,59 @@ export function createChatStreamController(host: ChatStreamControllerHost): {
 				if (attempt > 0) await delay(RECONNECT_DELAYS_MS[attempt - 1]);
 				let attemptController: AbortController | null = null;
 				try {
-					if (!owner.turnId && !(await bindOwnerFromStatus(owner))) continue;
+					if (!owner.turnId && !(await bindOwnerFromStatus(owner))) {
+						await recoverAndFinalizeOwner(
+							owner,
+							owner.cancellationRequested ? "任务已停止" : "服务端任务状态已不可用",
+						);
+						return;
+					}
 					if (!owner.turnId || !owns(owner)) return;
 					const status = await getChatStatus(owner.sessionId);
+					if (!owns(owner) || owner.terminalEvent) return;
 					if (!status.stream || status.stream.turnId !== owner.turnId || status.stream.clientRequestId !== owner.clientRequestId) {
-						throw new Error("服务端任务状态已不可用");
+						// Once a turnId was known, a missing or superseded stream means this turn
+						// already ended on the server; recover history instead of wedging isSending.
+						await recoverAndFinalizeOwner(
+							owner,
+							owner.cancellationRequested ? "任务已停止" : "服务端任务已结束",
+						);
+						return;
 					}
+					owner.baselineMessageCount = status.stream.baselineMessageCount;
+					const snapshotTerminal = terminalFromSnapshot(status.stream);
 					attemptController = new AbortController();
 					owner.controller.abort();
 					owner.controller = attemptController;
-					for await (const envelope of streamSessionEvents(owner.sessionId, owner.turnId, owner.lastAppliedEventId, attemptController.signal)) {
-						await handleStreamEnvelope(owner, envelope);
+					try {
+						liveStreamOwner = owner;
+						for await (const envelope of streamSessionEvents(owner.sessionId, owner.turnId, owner.lastAppliedEventId, attemptController.signal)) {
+							await handleStreamEnvelope(owner, envelope);
+						}
+					} finally {
+						if (liveStreamOwner === owner) liveStreamOwner = null;
 					}
 					if (!owns(owner) || owner.terminalEvent) return;
+					if (snapshotTerminal) {
+						await handleTerminal(owner, snapshotTerminal);
+						return;
+					}
 					lastError = new Error("重连后事件流提前结束");
 				} catch (error) {
 					if (!owns(owner) || attemptController?.signal.aborted) return;
+					if (error instanceof ApiError && error.status === 404) {
+						await recoverAndFinalizeOwner(
+							owner,
+							owner.cancellationRequested ? "任务已停止" : "服务端任务已结束",
+						);
+						return;
+					}
 					lastError = error;
 				}
+			}
+			if (owner.cancellationRequested) {
+				await recoverAndFinalizeOwner(owner, "任务已停止");
+				return;
 			}
 			failRecovery(owner, lastError, "实时连接恢复失败，请重新连接");
 		} finally {
@@ -263,21 +411,52 @@ export function createChatStreamController(host: ChatStreamControllerHost): {
 	};
 
 	const cancelOwnedTurn = async (owner: ActiveStreamOwner): Promise<void> => {
+		if (!owns(owner) || cancellingOwner === owner) return;
+		cancellingOwner = owner;
 		try {
+			if (owner.terminalEvent) {
+				await recoverAndFinalizeOwner(
+					owner,
+					owner.terminalEvent.type === "done"
+						? "任务已完成"
+						: (owner.terminalEvent.message ?? "任务已停止"),
+				);
+				return;
+			}
 			if (!owner.turnId) await bindOwnerFromStatus(owner);
 			if (!owns(owner)) return;
-			if (!owner.turnId) throw new Error("尚未确认服务端任务，请重试停止操作");
+			if (!owner.turnId) {
+				await recoverAndFinalizeOwner(owner, "任务已停止");
+				return;
+			}
 			await abortChat(owner.sessionId, owner.turnId);
 			if (!owns(owner)) return;
+			if (!hasActiveStreamOrReconnect(owner)) {
+				// Reconnect already gave up so no SSE listener remains to deliver `aborted`.
+				await recoverAndFinalizeOwner(owner, "任务已停止");
+				return;
+			}
 			host.setStreamingActivity("正在等待任务停止");
 			runtime.commit();
 		} catch (err) {
-			if (owns(owner)) {
-				runtime.commit({
-					canReconnect: true,
-					streamingError: err instanceof Error ? err.message : "无法停止该任务",
-				});
+			if (!owns(owner)) return;
+			if ((err instanceof ApiError && err.status === 404) || !hasActiveStreamOrReconnect(owner)) {
+				await recoverAndFinalizeOwner(
+					owner,
+					err instanceof ApiError && err.status === 404
+						? "任务已停止"
+						: err instanceof Error
+							? err.message
+							: "无法停止该任务",
+				);
+				return;
 			}
+			runtime.commit({
+				canReconnect: true,
+				streamingError: err instanceof Error ? err.message : "无法停止该任务",
+			});
+		} finally {
+			if (cancellingOwner === owner) cancellingOwner = null;
 		}
 	};
 
@@ -313,6 +492,7 @@ export function createChatStreamController(host: ChatStreamControllerHost): {
 				clientRequestId,
 				turnId: null,
 				generation: ++ownerGeneration,
+				baselineMessageCount: prevMessages.filter((message) => !message.transient).length,
 				controller,
 				lastAppliedEventId: 0,
 				cancellationRequested: false,
@@ -336,8 +516,13 @@ export function createChatStreamController(host: ChatStreamControllerHost): {
 				const stream = options?.takeover
 					? streamChat(prompt, targetSessionId, owner.clientRequestId, controller.signal, images, attachments, options)
 					: streamChat(prompt, targetSessionId, owner.clientRequestId, controller.signal, images, attachments);
-				for await (const envelope of stream) {
-					await handleStreamEnvelope(owner, envelope);
+				liveStreamOwner = owner;
+				try {
+					for await (const envelope of stream) {
+						await handleStreamEnvelope(owner, envelope);
+					}
+				} finally {
+					if (liveStreamOwner === owner) liveStreamOwner = null;
 				}
 				if (owns(owner) && !owner.terminalEvent) {
 					await reconnectOwner(owner, new Error("实时连接提前结束"));
@@ -417,6 +602,7 @@ export function createChatStreamController(host: ChatStreamControllerHost): {
 				clientRequestId: stream.clientRequestId,
 				turnId: stream.turnId,
 				generation: ++ownerGeneration,
+				baselineMessageCount: stream.baselineMessageCount,
 				controller,
 				lastAppliedEventId: 0,
 				replayUntilEventId: stream.lastEventId > 0 ? stream.lastEventId : undefined,
@@ -451,8 +637,13 @@ export function createChatStreamController(host: ChatStreamControllerHost): {
 			});
 
 			try {
-				for await (const envelope of streamSessionEvents(sessionId, stream.turnId, 0, controller.signal)) {
-					await handleStreamEnvelope(owner, envelope);
+				liveStreamOwner = owner;
+				try {
+					for await (const envelope of streamSessionEvents(sessionId, stream.turnId, 0, controller.signal)) {
+						await handleStreamEnvelope(owner, envelope);
+					}
+				} finally {
+					if (liveStreamOwner === owner) liveStreamOwner = null;
 				}
 				if (owns(owner) && !owner.terminalEvent) {
 					await reconnectOwner(owner, new Error("恢复连接提前结束"));

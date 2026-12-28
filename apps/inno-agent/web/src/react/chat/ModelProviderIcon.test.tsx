@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, render } from "@testing-library/react";
+import { cleanup, fireEvent, render } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import { ModelProviderIcon } from "./ModelProviderIcon.js";
 
@@ -70,5 +70,20 @@ describe("ModelProviderIcon", () => {
 	it("falls back to the robot when there is no model id", () => {
 		const { container } = render(<ModelProviderIcon provider="my-endpoint" />);
 		expect(container.querySelector("svg.inno-vendor-icon-fallback")).not.toBeNull();
+	});
+
+	it("hides cleanly when the provider SVG fails to load and recovers when the icon changes", () => {
+		const { rerender } = render(<ModelProviderIcon provider="deepseek" modelId="deepseek-chat" />);
+		const img = document.querySelector("img.inno-vendor-icon");
+		expect(img?.getAttribute("src")).toBe("/provider-icons/deepseek.svg");
+
+		fireEvent.error(img!);
+		expect(icons()).toEqual([]);
+
+		rerender(<ModelProviderIcon provider="kimi" modelId="kimi-k3.1-pro" />);
+		expect(icons()).toEqual([
+			"/provider-icons/kimi.svg",
+			"/provider-icons/kimi-dark.svg",
+		]);
 	});
 });

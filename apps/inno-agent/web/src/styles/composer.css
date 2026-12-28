@@ -183,99 +183,50 @@
 	.inno-steer-message-actions { transform: none; }
 }
 
-/* ── Welcome subrow shared pill skin & composer @container responsive rules ── */
-.inno-composer-subrow-control {
-	user-select: none;
+/* ── Welcome inline subrow skin, gradient card & @container rules ── */
+.inno-composer--welcome .inno-composer-card--welcome {
+	background: linear-gradient(var(--inno-surface), var(--inno-surface)) padding-box, var(--inno-composer-accent-line) border-box;
 }
-
+.inno-composer--welcome .inno-composer-card--welcome:focus-within { background: var(--inno-surface); border-color: var(--inno-border-strong); }
+.inno-composer--welcome .inno-composer-action { border: 1px solid var(--inno-border); color: var(--inno-text); width: 32px; height: 32px; min-width: 32px; min-height: 32px; }
+.inno-composer-subrow-control { user-select: none; }
 .inno-composer-subrow .inno-composer-subrow-control {
-	display: inline-flex;
-	height: 32px;
-	align-items: center;
-	justify-content: center;
-	gap: 6px;
-	border: 1px solid var(--inno-border);
-	border-radius: 999px;
-	background: var(--inno-surface);
-	padding: 0 12px;
-	font-size: var(--inno-font-size-caption);
-	font-weight: var(--inno-font-weight-regular);
-	line-height: 18px;
-	text-align: left;
-	color: var(--inno-text);
-	box-shadow: 0 1px 2px color-mix(in srgb, var(--inno-text) 5%, transparent);
-	cursor: pointer;
-	transition: background-color var(--inno-dur-ui) var(--inno-ease-out), border-color var(--inno-dur-ui) var(--inno-ease-out), color var(--inno-dur-ui) var(--inno-ease-out);
+	display: inline-flex; height: 32px; align-items: center; justify-content: center; gap: 6px;
+	border: 0; border-radius: 8px; background: transparent; padding: 0 8px;
+	font-size: var(--inno-font-size-caption); font-weight: var(--inno-font-weight-regular); line-height: 18px;
+	text-align: left; color: var(--inno-text-muted); box-shadow: none; cursor: pointer;
+	transition: background-color var(--inno-dur-ui) var(--inno-ease-out), color var(--inno-dur-ui) var(--inno-ease-out);
 }
-
 .inno-composer-subrow .inno-composer-subrow-control:hover:not(:disabled),
-.inno-composer-subrow .inno-composer-subrow-control[aria-expanded="true"] {
-	background: var(--inno-surface-muted);
-	border-color: var(--inno-border-strong);
-	color: var(--inno-text);
-}
-
-.inno-composer-subrow .inno-composer-subrow-control:disabled {
-	cursor: not-allowed;
-	opacity: 0.56;
-}
-
-.inno-composer-subrow .inno-workspace-switcher-trigger:disabled {
-	cursor: wait;
-	opacity: 0.62;
-}
-
-.inno-composer-subrow .inno-composer-subrow-control.is-perm-full {
-	background: var(--inno-surface);
-	border-color: var(--inno-border);
-	color: var(--inno-danger);
-}
-
+.inno-composer-subrow .inno-composer-subrow-control[aria-expanded="true"] { background: var(--inno-surface-muted); color: var(--inno-text); }
+.inno-composer-subrow .inno-composer-subrow-control:disabled { cursor: not-allowed; opacity: 0.56; }
+.inno-composer-subrow .inno-workspace-switcher-trigger:disabled { cursor: wait; opacity: 0.62; }
+.inno-composer-subrow .inno-composer-subrow-control.is-perm-full { color: var(--inno-danger); }
 .inno-composer-subrow .inno-composer-subrow-control.is-perm-full:hover:not(:disabled),
-.inno-composer-subrow .inno-composer-subrow-control.is-perm-full[aria-expanded="true"] {
-	border-color: var(--inno-border-strong);
-	background: var(--inno-surface-muted);
-	color: var(--inno-danger);
-}
-
+.inno-composer-subrow .inno-composer-subrow-control.is-perm-full[aria-expanded="true"] { background: var(--inno-danger-bg); color: var(--inno-danger); }
 /* Conversation toolbar flex shrink priorities before @container collapse. */
 .inno-composer--conversation .inno-composer-toolbar > div:first-child { flex-shrink: 0; }
 .inno-composer--conversation .inno-composer-toolbar > div:last-child { min-width: 0; flex-shrink: 1; }
 .inno-composer--conversation .inno-composer-model-trigger { min-width: 0; max-width: 100%; flex-shrink: 1; }
-
 @container (max-width: 560px) {
-	.inno-composer-subrow { gap: 6px; }
-	.inno-composer-subrow .inno-composer-subrow-control { padding: 0 10px; }
+	.inno-composer-subrow { gap: 2px; }
+	.inno-composer-subrow .inno-composer-subrow-control { padding: 0 5px; font-size: var(--inno-font-size-body-xs); gap: 4px; }
 	.inno-composer-subrow > .flex-1 { min-width: 0; }
-	.inno-composer-subrow > .inno-workspace-switcher,
-	.inno-composer-subrow > .inno-composer-model-trigger { min-width: 0; flex-shrink: 1; }
+	.inno-composer-subrow > .inno-workspace-switcher, .inno-composer-subrow > .inno-composer-model-trigger { min-width: 0; flex-shrink: 1; }
 	.inno-composer-subrow > .inno-workspace-switcher .inno-workspace-switcher-trigger { max-width: 100%; }
 }
-
 @container (max-width: 460px) {
 	.inno-composer--conversation .inno-composer-toolbar > div:first-child { gap: 4px; }
-	.inno-composer--conversation .inno-composer-permission-inline {
-		width: 32px;
-		justify-content: center;
-		gap: 0;
-		padding: 0;
-	}
+	.inno-composer--conversation .inno-composer-permission-inline { width: 32px; justify-content: center; gap: 0; padding: 0; }
 	.inno-composer--conversation .inno-composer-permission-inline .inno-composer-permission-label { display: none; }
 	.inno-composer-subrow .inno-composer-subpill { width: 32px; gap: 0; padding: 0; }
 	.inno-composer-subrow .inno-composer-subpill .inno-composer-permission-label,
 	.inno-composer-subrow .inno-composer-subpill .inno-composer-permission-chevron { display: none; }
 }
-
 @container (max-width: 320px) {
 	.inno-composer--conversation .inno-composer-toolbar { flex-wrap: wrap; }
-	.inno-composer--conversation .inno-composer-toolbar > div {
-		width: 100%;
-		min-width: 0;
-		justify-content: flex-start;
-		gap: 8px;
-	}
+	.inno-composer--conversation .inno-composer-toolbar > div { width: 100%; min-width: 0; justify-content: flex-start; gap: 8px; }
 	.inno-composer--conversation .inno-composer-toolbar > div:last-child { justify-content: flex-end; }
-	.inno-composer-subrow { flex-wrap: wrap; }
 	.inno-composer-subrow > .flex-1 { display: none; }
 	.inno-composer-subrow > .inno-composer-model-trigger { max-width: 100%; }
 }

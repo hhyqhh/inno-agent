@@ -4,8 +4,7 @@ import { useReducedMotion } from "motion/react";
 import { ChevronRight } from "lucide-react";
 import type { ChatTraceStep } from "../../types/chat.js";
 import type { AnsweredQuestionnaireView } from "../../utils/questionnaire.js";
-import { useChatStore } from "../../stores/chat-store.js";
-import { useSettingsStore } from "../../stores/settings-store.js";
+import type { TaskProcessDisplay } from "../../types/settings.js";
 import { pushNotice } from "../ui/index.js";
 import { AnsweredQuestionCard } from "./AnsweredQuestionCard.js";
 import type { AttachmentOpenHandler, AttachmentUrlResolver } from "./UserMessageContent.js";
@@ -76,7 +75,9 @@ export interface AgentTraceTimelineProps {
 	 *  card — the gate parks before the tool row exists, so there is nothing
 	 *  to anchor to). */
 	trailingCard?: ReactNode;
-	/** Optional override for cancelling an unconsumed pending steer (defaults to `useChatStore`). */
+	/** Controls whether settled process timelines default to summary collapse or stay expanded. */
+	taskProcessDisplay?: TaskProcessDisplay;
+	/** Optional callback for cancelling an unconsumed pending steer. */
 	onCancelPendingSteer?: (steerId: string) => Promise<boolean> | boolean;
 }
 
@@ -118,14 +119,12 @@ export const AgentTraceTimeline = memo(function AgentTraceTimeline({
 	answeredQuestionnaires = EMPTY_QUESTIONNAIRES,
 	pendingQuestion,
 	trailingCard,
+	taskProcessDisplay = "summary",
 	onCancelPendingSteer,
 }: AgentTraceTimelineProps) {
 	const reducedMotion = useReducedMotion();
 	const { t, i18n } = useTranslation();
 	const locale = i18n?.language;
-	const taskProcessDisplay = useSettingsStore(
-		(s) => s.settings?.ui?.taskProcessDisplay ?? "summary",
-	);
 	const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
 	const [cancellingSteerIds, setCancellingSteerIds] = useState<Set<string>>(() => new Set());
 	const [processExpansionOverride, setProcessExpansionOverride] = useState<boolean | null>(null);
@@ -146,16 +145,14 @@ export const AgentTraceTimeline = memo(function AgentTraceTimeline({
 	}, []);
 
 	const handleCancelPendingSteer = useCallback((steerId: string) => {
-		if (!steerId || cancellingSteerIds.has(steerId)) return;
+		if (!steerId || !onCancelPendingSteer || cancellingSteerIds.has(steerId)) return;
 		setCancellingSteerIds((current) => {
 			const next = new Set(current);
 			next.add(steerId);
 			return next;
 		});
-		const run = onCancelPendingSteer
-			? Promise.resolve(onCancelPendingSteer(steerId))
-			: useChatStore.getState().cancelPendingSteer(steerId);
-		void run
+		void Promise.resolve(onCancelPendingSteer(steerId))
+			.catch(() => false)
 			.then((ok) => {
 				if (!ok) {
 					pushNotice({
@@ -428,7 +425,7 @@ export const AgentTraceTimeline = memo(function AgentTraceTimeline({
 						isLastPending={isLastPending}
 						isCancelling={Boolean(step.steerId && cancellingSteerIds.has(step.steerId))}
 						reducedMotion={Boolean(reducedMotion)}
-						onCancel={isSending ? handleCancelPendingSteer : undefined}
+						onCancel={isSending && onCancelPendingSteer ? handleCancelPendingSteer : undefined}
 					/>
 				</TraceCollapsible>
 			</div>

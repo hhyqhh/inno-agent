@@ -95,6 +95,7 @@ export function WorkspaceBrowser({ onPreviewFile, variant = "workspace" }: { onP
 		}),
 	);
 	const wsList = useWorkspacesStore((s) => (isPreview ? EMPTY_WORKSPACES : s.workspaces));
+	const wsHasLoaded = useWorkspacesStore((s) => (isPreview ? false : s.hasLoaded));
 	const wsState = { list: wsList };
 	const currentSessionId = useSessionsStore((s) => (isPreview ? null : s.currentSessionId));
 	const sessState = { currentSessionId };
@@ -279,6 +280,14 @@ export function WorkspaceBrowser({ onPreviewFile, variant = "workspace" }: { onP
 			void useWorkspaceStore.getState().setActiveWorkspace(boundWorkspaceId);
 		}
 	}, [boundWorkspaceId, state.activeWorkspaceId]);
+
+	// Recover from a deleted or stale activeWorkspaceId once the registry has loaded.
+	useEffect(() => {
+		if (isPreview || !wsHasLoaded || wsList.length === 0 || !state.activeWorkspaceId) return;
+		if (wsList.some((w) => w.id === state.activeWorkspaceId)) return;
+		const tempWorkspaceId = wsList.find((w) => w.isTemp)?.id ?? null;
+		void useWorkspaceStore.getState().setActiveWorkspace(tempWorkspaceId);
+	}, [isPreview, wsHasLoaded, wsList, state.activeWorkspaceId]);
 
 	// The session is fixed to one workspace; show its name (no switcher).
 	// When no workspace is explicitly selected on cold start, the server serves the temp workspace.

@@ -6,7 +6,7 @@ import { Ring } from "ldrs/react";
 import "ldrs/react/Ring.css";
 import { useTranslation } from "react-i18next";
 import type { AttachmentRef, CancelledQuestion, ChatMessage, ChatToolRecord, ChatTraceStep, PendingQuestion } from "../../types/chat.js";
-import type { InnoModelInfo } from "../../types/settings.js";
+import type { InnoModelInfo, TaskProcessDisplay } from "../../types/settings.js";
 import { workspaceFileUrl } from "../../api/workspace.js";
 import { useShallow } from "zustand/react/shallow";
 import { useChatStore } from "../../stores/chat-store.js";
@@ -215,37 +215,18 @@ function LiveTodoWidget({
 }
 
 const SettledMessageRow = memo(function SettledMessageRow({
-	turnIndex,
-	message,
-	collapseUserToFirstLine,
-	availableModels,
-	animateEntry,
-	liveBodies,
-	renderSettledSteers,
-	showChannel,
-	resolveAttachmentUrl,
-	onOpenAttachment,
-	onOpenSkill,
-	onOpenSession,
-	onEdit,
-	showRetry,
-	showActions,
-	followedByRestoredAnswer,
-	resumedQuestionTurn,
-	hidePreloadedSkills,
-	interruptedAt,
-	prependedTraceSteps,
-	cancelledQuestions,
-	answeredQuestionnaires,
-	pendingQuestion,
-	documents,
-	onOpenDocument,
-	onRetry,
+	turnIndex, message, collapseUserToFirstLine, availableModels, taskProcessDisplay, onCancelPendingSteer,
+	animateEntry, liveBodies, renderSettledSteers, showChannel, resolveAttachmentUrl, onOpenAttachment,
+	onOpenSkill, onOpenSession, onEdit, showRetry, showActions, followedByRestoredAnswer, resumedQuestionTurn,
+	hidePreloadedSkills, interruptedAt, prependedTraceSteps, cancelledQuestions, answeredQuestionnaires,
+	pendingQuestion, documents, onOpenDocument, onRetry,
 }: {
 	turnIndex?: number;
 	message: ChatMessage;
 	collapseUserToFirstLine: boolean;
 	availableModels?: readonly InnoModelInfo[];
+	taskProcessDisplay: TaskProcessDisplay;
+	onCancelPendingSteer: (steerId: string) => Promise<boolean> | boolean;
 	animateEntry: boolean;
 	liveBodies: boolean;
 	renderSettledSteers?: boolean;
@@ -282,30 +263,15 @@ const SettledMessageRow = memo(function SettledMessageRow({
 	return (
 		<div className="inno-history-message-row [contain:layout_style]" data-conversation-turn={turnIndex} data-entry-id={message.entryId}>
 			<MessageBubble
-				message={message}
-				collapseUserToFirstLine={collapseUserToFirstLine}
-				availableModels={availableModels}
-				animateEntry={animateEntry}
-				liveBodies={liveBodies}
-				renderSettledSteers={renderSettledSteers}
-				showChannel={showChannel}
-				resolveAttachmentUrl={resolveAttachmentUrl}
-				onOpenAttachment={onOpenAttachment}
-				onOpenSkill={onOpenSkill}
-				onOpenSession={onOpenSession}
-				onEdit={onEdit}
-				showRetry={showRetry}
-				showActions={showActions}
+				message={message} collapseUserToFirstLine={collapseUserToFirstLine} availableModels={availableModels}
+				taskProcessDisplay={taskProcessDisplay} onCancelPendingSteer={onCancelPendingSteer}
+				animateEntry={animateEntry} liveBodies={liveBodies} renderSettledSteers={renderSettledSteers}
+				showChannel={showChannel} resolveAttachmentUrl={resolveAttachmentUrl} onOpenAttachment={onOpenAttachment}
+				onOpenSkill={onOpenSkill} onOpenSession={onOpenSession} onEdit={onEdit} showRetry={showRetry} showActions={showActions}
 				restoredQuestionContext={followedByRestoredAnswer || Boolean(cancelledQuestions?.length)}
-				resumedQuestionTurn={resumedQuestionTurn}
-				hidePreloadedSkills={hidePreloadedSkills}
-				interruptedAt={interruptedAt}
-				prependedTraceSteps={prependedTraceSteps}
-				cancelledQuestions={cancelledQuestions}
-				answeredQuestionnaires={answeredQuestionnaires}
-				pendingQuestion={questionPayload}
-				resultContent={resultContent}
-				onRetry={onRetry}
+				resumedQuestionTurn={resumedQuestionTurn} hidePreloadedSkills={hidePreloadedSkills}
+				interruptedAt={interruptedAt} prependedTraceSteps={prependedTraceSteps} cancelledQuestions={cancelledQuestions}
+				answeredQuestionnaires={answeredQuestionnaires} pendingQuestion={questionPayload} resultContent={resultContent} onRetry={onRetry}
 			/>
 		</div>
 	);
@@ -777,9 +743,13 @@ export const ChatConversation = memo(function ChatConversation({
 		return false;
 	}, [chat.messages]);
 	const activeWorkspaceId = useWorkspaceStore((s) => s.activeWorkspaceId);
-	const availableModels = useSettingsStore(
-		(s) => s.settings?.availableModels ?? s.settings?.configuredModels ?? EMPTY_MODELS,
+	const { availableModels, taskProcessDisplay } = useSettingsStore(
+		useShallow((s) => ({
+			availableModels: s.settings?.availableModels ?? s.settings?.configuredModels ?? EMPTY_MODELS,
+			taskProcessDisplay: s.settings?.ui?.taskProcessDisplay ?? "summary",
+		})),
 	);
+	const cancelPendingSteer = useCallback((steerId: string) => useChatStore.getState().cancelPendingSteer(steerId), []);
 	const documentsByOwner = useMemo(() => {
 		const result = new Map<number, OfficeDeliverable[]>();
 		for (const turn of conversationTurns) {
@@ -906,6 +876,8 @@ export const ChatConversation = memo(function ChatConversation({
 											onOpenAttachment={onOpenAttachment}
 											onOpenSkill={onOpenSkill}
 											onOpenSession={onOpenSession}
+											taskProcessDisplay={taskProcessDisplay}
+											onCancelPendingSteer={cancelPendingSteer}
 											showRetry={canRetry && index === retryOwnerIndex}
 											showActions={showActions}
 											resumedQuestionTurn={traceTurnPresentation.continuationIndexes.has(index)}
@@ -933,6 +905,8 @@ export const ChatConversation = memo(function ChatConversation({
 										message={message}
 										collapseUserToFirstLine={collapseUserMessages}
 										availableModels={availableModels}
+										taskProcessDisplay={taskProcessDisplay}
+										onCancelPendingSteer={cancelPendingSteer}
 										animateEntry
 										liveBodies={false}
 										showChannel={multiChannel}
@@ -974,6 +948,8 @@ export const ChatConversation = memo(function ChatConversation({
 										onOpenAttachment={onOpenAttachment}
 										onOpenSkill={onOpenSkill}
 										onOpenSession={onOpenSession}
+										taskProcessDisplay={taskProcessDisplay}
+										onCancelPendingSteer={cancelPendingSteer}
 									/>,
 								);
 							}

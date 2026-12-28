@@ -216,15 +216,22 @@ export function createChatFollowUpSlice(ctx: ChatStoreRuntimeContext): {
 
 		cancelPendingSteer: async (steerId) => {
 			const owner = ctx.getActiveOwner();
-			if (!owner || !owner.turnId || !ctx.get().isSending || !steerId) return false;
-			const ok = await cancelSteerChat(owner.sessionId, owner.turnId, steerId);
-			if (!ok) return false;
-			ctx.set({
-				streamingTrace: applyChatTraceEvent(ctx.get().streamingTrace, {
+			if (!owner || !owner.turnId || !ctx.read("isSending") || !steerId) return false;
+			const turnId = owner.turnId;
+			const ok = await cancelSteerChat(owner.sessionId, turnId, steerId);
+			if (!ok || !ctx.owns(owner) || ctx.getActiveOwner()?.turnId !== turnId || !ctx.read("isSending")) {
+				return false;
+			}
+			// Drain buffered 40ms trace deltas and pendingPatch before updating
+			// streamingTrace so a pending timer commit cannot overwrite turn_steer_cancelled.
+			ctx.flushStreamChange();
+			ctx.stage({
+				streamingTrace: applyChatTraceEvent(ctx.read("streamingTrace"), {
 					type: "turn_steer_cancelled",
 					steerId,
 				}),
 			});
+			ctx.commit();
 			return true;
 		},
 	};

@@ -111,8 +111,8 @@ export function SkillDetailModal({
 		>
 			<div className="flex max-h-[82vh] flex-col">
 				{/* Header */}
-				<div className="flex items-start justify-between gap-3 px-6 pb-3 pt-5">
-					<div className="flex min-w-0 items-center gap-3">
+				<div className="flex items-start justify-between gap-3 px-6 pb-3.5 pt-5">
+					<div className="flex min-w-0 items-center gap-3.5">
 						<SkillBadge name={target.name} category={category} size="md" />
 						<div className="min-w-0">
 							<h3 className="truncate text-base font-semibold leading-snug text-[var(--inno-text)]" title={target.name}>
@@ -125,19 +125,6 @@ export function SkillDetailModal({
 										<span>{item}</span>
 									</span>
 								))}
-								{skill && onManageWorkspaces ? (
-									<span className="inline-flex items-center gap-1.5">
-										<span aria-hidden="true">·</span>
-										<button
-											type="button"
-											onClick={onManageWorkspaces}
-											className="inline-flex cursor-pointer items-center gap-1 rounded px-1 py-0.5 text-xs text-[var(--inno-text-muted)] transition-colors duration-[var(--inno-dur-fast)] hover:bg-[var(--inno-surface-muted)] hover:text-[var(--inno-text)]"
-										>
-											<Folder size={11} className="shrink-0" aria-hidden="true" />
-											<span>{formatSkillWorkspaceUsageLabel(workspaceUsages, i18n.language, t)}</span>
-										</button>
-									</span>
-								) : null}
 							</div>
 						</div>
 					</div>
@@ -214,24 +201,32 @@ export function SkillDetailModal({
 				</div>
 
 				{/* Footer */}
-				<div className="flex items-center justify-end gap-2 px-6 pb-5 pt-3">
-					{skill && hasUpdate && onUpdate ? (
-						<Button variant="secondary" size="sm" shape="pill" disabled={isUpdating} onClick={onUpdate}>
-							<ArrowUpCircle size={14} />
-							{formatSkillUpdateLabel(isUpdating, remoteVersion, t)}
+				<div className="flex items-center justify-between gap-2 px-6 pb-5 pt-3">
+					{skill && onManageWorkspaces ? (
+						<Button variant="ghost" size="sm" shape="pill" onClick={onManageWorkspaces}>
+							<Folder size={14} aria-hidden="true" />
+							<span>{formatSkillWorkspaceUsageLabel(workspaceUsages, i18n.language, t)}</span>
 						</Button>
 					) : null}
-					{skill && onUse ? (
-						<Button variant="primary" size="sm" shape="pill" onClick={onUse}>
-							<MessageSquarePlus size={14} />
-							{t("skills.useSkill", "使用")}
-						</Button>
-					) : libraryItem && !libraryItem.installed && onImport ? (
-						<Button variant="primary" size="sm" shape="pill" disabled={isImporting} onClick={onImport}>
-							<Plus size={14} />
-							{isImporting ? t("skills.importing", "导入中...") : t("skills.import", "导入")}
-						</Button>
-					) : null}
+					<div className="ml-auto flex items-center gap-2">
+						{skill && hasUpdate && onUpdate ? (
+							<Button variant="secondary" size="sm" shape="pill" disabled={isUpdating} onClick={onUpdate}>
+								<ArrowUpCircle size={14} />
+								{formatSkillUpdateLabel(isUpdating, remoteVersion, t)}
+							</Button>
+						) : null}
+						{skill && onUse ? (
+							<Button variant="primary" size="sm" shape="pill" onClick={onUse}>
+								<MessageSquarePlus size={14} />
+								{t("skills.useSkill", "使用")}
+							</Button>
+						) : libraryItem && !libraryItem.installed && onImport ? (
+							<Button variant="primary" size="sm" shape="pill" disabled={isImporting} onClick={onImport}>
+								<Plus size={14} />
+								{isImporting ? t("skills.importing", "导入中...") : t("skills.import", "导入")}
+							</Button>
+						) : null}
+					</div>
 				</div>
 			</div>
 		</Dialog>

@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useState, type CSSProperties } from "react";
+import { lazy, Suspense, useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
 import { useTranslation } from "react-i18next";
 import { PanelLeftClose, PanelLeftOpen } from "lucide-react";
 import { useShallow } from "zustand/react/shallow";
@@ -8,12 +8,12 @@ import { useNotebookStore, type NotebookView } from "../stores/notebook-store.js
 import {
 	IconButton,
 	promptConfirm,
-	ResizeHandle,
 	TabPanel,
 	Tooltip,
 	workbenchPageTabClass,
 	WorkbenchPageTabCount,
 } from "./ui/index.js";
+import { SidebarWidthResizeHandle } from "./sidebar/SidebarChrome.js";
 import { NotebookSidebar } from "./notebook/NotebookSidebar.js";
 import { PageView } from "./notebook/PageView.js";
 import { ReviewView } from "./notebook/ReviewView.js";
@@ -36,14 +36,36 @@ export function Notebook({ desktopManagedSidebar = false }: NotebookProps = {}) 
 	);
 	const [sidebarResizing, setSidebarResizing] = useState(false);
 	const [headerActionsHost, setHeaderActionsHost] = useState<HTMLDivElement | null>(null);
-	const sidebarState = useAppStore(
-		useShallow((s) => ({
-			sidebarWidth: s.sidebarWidth,
-			sidebarCollapsed: s.sidebarCollapsed,
-		})),
+	const gridRef = useRef<HTMLDivElement | null>(null);
+	const notebookSidebarWidthRef = useRef(useAppStore.getState().sidebarWidth);
+	const desktopSidebarCollapsed = useAppStore((s) => (desktopManagedSidebar ? s.sidebarCollapsed : false));
+	const isSidebarCollapsed = desktopManagedSidebar ? desktopSidebarCollapsed : !sidebarOpen;
+
+	useEffect(() => {
+		if (desktopManagedSidebar) return;
+		let prevWidth = useAppStore.getState().sidebarWidth;
+		notebookSidebarWidthRef.current = prevWidth;
+		gridRef.current?.style.setProperty("--notebook-sidebar-w", `${prevWidth}px`);
+		return useAppStore.subscribe((state) => {
+			if (state.sidebarWidth === prevWidth) return;
+			prevWidth = state.sidebarWidth;
+			notebookSidebarWidthRef.current = prevWidth;
+			gridRef.current?.style.setProperty("--notebook-sidebar-w", `${prevWidth}px`);
+		});
+	}, [desktopManagedSidebar]);
+
+	const previewNotebookSidebarWidth = useCallback((width: number) => {
+		notebookSidebarWidthRef.current = width;
+		gridRef.current?.style.setProperty("--notebook-sidebar-w", `${width}px`);
+	}, []);
+	const commitNotebookSidebarWidth = useCallback((width: number) => {
+		notebookSidebarWidthRef.current = width;
+		useAppStore.getState().setSidebarWidth(width);
+	}, []);
+	const getMaxNotebookSidebarWidth = useCallback(
+		() => getMaximumSidebarWidth(typeof window === "undefined" ? 1440 : window.innerWidth, 0, false),
+		[],
 	);
-	const { sidebarWidth } = sidebarState;
-	const isSidebarCollapsed = desktopManagedSidebar ? sidebarState.sidebarCollapsed : !sidebarOpen;
 	const state = useNotebookStore(
 		useShallow((s) => ({
 			view: s.view,
@@ -194,13 +216,13 @@ export function Notebook({ desktopManagedSidebar = false }: NotebookProps = {}) 
 		return mainSection;
 	}
 
-	const maxSidebarWidth = getMaximumSidebarWidth(typeof window === "undefined" ? 1440 : window.innerWidth, 0, false);
-
 	return (
 		<div
+			ref={gridRef}
 			className={`relative grid h-full min-h-0 overflow-hidden max-md:grid-cols-[minmax(0,1fr)] ${sidebarResizing ? "" : "transition-[grid-template-columns] duration-[220ms] ease-[cubic-bezier(0.4,0,0.2,1)]"}`}
 			style={{
-				gridTemplateColumns: sidebarOpen ? `${sidebarWidth}px minmax(0, 1fr)` : "0px minmax(0, 1fr)",
+				"--notebook-sidebar-w": `${notebookSidebarWidthRef.current}px`,
+				gridTemplateColumns: sidebarOpen ? "var(--notebook-sidebar-w) minmax(0, 1fr)" : "0px minmax(0, 1fr)",
 			} as CSSProperties}
 		>
 			<aside
@@ -210,7 +232,7 @@ export function Notebook({ desktopManagedSidebar = false }: NotebookProps = {}) 
 			>
 				<div
 					className="h-full min-h-0 overflow-hidden"
-					style={{ width: `${sidebarWidth}px`, minWidth: `${sidebarWidth}px` }}
+					style={{ width: "var(--notebook-sidebar-w)", minWidth: "var(--notebook-sidebar-w)" }}
 				>
 					<NotebookSidebar
 						showCollapseButton
@@ -225,11 +247,15 @@ export function Notebook({ desktopManagedSidebar = false }: NotebookProps = {}) 
 				</div>
 				{sidebarOpen ? (
 					<div className="max-md:hidden">
-						<ResizeHandle
-							value={sidebarWidth}
+						<SidebarWidthResizeHandle
 							min={DESKTOP_SIDEBAR_MIN_WIDTH}
-							max={maxSidebarWidth}
-							onValueChange={(width) => useAppStore.getState().setSidebarWidth(width)}
+							max={getMaxNotebookSidebarWidth}
+							onValueChange={previewNotebookSidebarWidth}
+							onValueCommit={commitNotebookSidebarWidth}
+							onCollapse={() => {
+								setSidebarOpen(false);
+								previewNotebookSidebarWidth(useAppStore.getState().sidebarWidth);
+							}}
 							onResizeStart={() => setSidebarResizing(true)}
 							onResizeEnd={() => setSidebarResizing(false)}
 							aria-label={t("sidebar.resize")}

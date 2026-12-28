@@ -417,9 +417,17 @@ button.inno-trace-row-toggle {
 	to { transform: rotate(360deg); }
 }
 
+/* Compositor-only text sweep: translate a statically masked window across the
+   highlight text while counter-translating the inner text in lockstep so the
+   glyphs stay stationary and Chromium avoids per-frame background-clip repaints. */
 @keyframes inno-trace-shimmer {
-	0%, 100% { opacity: 0.14; }
-	50% { opacity: 0.92; }
+	0% { transform: translateX(-100%); }
+	68%, 100% { transform: translateX(100%); }
+}
+
+@keyframes inno-trace-shimmer-counter {
+	0% { transform: translateX(100%); }
+	68%, 100% { transform: translateX(-100%); }
 }
 
 @keyframes inno-mermaid-loading-spin {
@@ -441,12 +449,15 @@ button.inno-trace-row-toggle {
 	}
 	.inno-trace-spinner,
 	.inno-trace-title-shimmer,
+	.inno-trace-title-shimmer-mask,
+	.inno-trace-title-shimmer-text,
 	.inno-steer-live-enter,
 	.inno-mermaid-suspense-placeholder::before,
 	.inno-mermaid-suspense-placeholder::after {
 		animation: none;
 	}
-	.inno-trace-row-title.is-shimmering {
+	.inno-trace-row-title.is-shimmering,
+	.inno-trace-live-label.is-shimmering {
 		color: var(--inno-accent);
 	}
 	.inno-trace-title-shimmer {

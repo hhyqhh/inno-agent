@@ -5,7 +5,7 @@ import { formatDuration, localizedRequestError } from "./trace-format.js";
 import type { TFunction } from "i18next";
 import { AlertTriangle, ChevronRight, FileCode2, Check, Copy, MessageCircleQuestion, Pencil, RotateCcw } from "lucide-react";
 import type { CancelledQuestion, ChatMessage, ChatTraceStep } from "../../types/chat.js";
-import type { InnoModelInfo } from "../../types/settings.js";
+import type { InnoModelInfo, TaskProcessDisplay } from "../../types/settings.js";
 import { answeredQuestionnaireFromTool, buildAnsweredQuestionnaireTimeline, readRestoredQuestionPrompt } from "../../utils/questionnaire.js";
 import type { AnsweredQuestionnaireView } from "../../utils/questionnaire.js";
 import { hasAnyAttachments } from "../../utils/user-message-segments.js";
@@ -289,7 +289,7 @@ const AssistantTimelineContent = memo(function AssistantTimelineContent({ conten
 	);
 });
 
-export const MessageBubble = memo(function MessageBubble({ message, showChannel, collapseUserToFirstLine = false, availableModels, resolveAttachmentUrl, onOpenAttachment, onOpenSkill, onOpenSession, onEdit, showRetry, showActions = true, restoredQuestionContext = false, resumedQuestionTurn = false, hidePreloadedSkills = false, interruptedAt, prependedTraceSteps, cancelledQuestions, answeredQuestionnaires: suppliedQuestionnaires, animateEntry = true, animateStreamingText = true, liveBodies = false, animateSettleOnMount = false, renderSettledSteers = false, isStreaming = false, isQueued = false, pendingQuestion, trailingCard, resultContent, onRetry }: {
+export const MessageBubble = memo(function MessageBubble({ message, showChannel, collapseUserToFirstLine = false, availableModels, taskProcessDisplay, onCancelPendingSteer, resolveAttachmentUrl, onOpenAttachment, onOpenSkill, onOpenSession, onEdit, showRetry, showActions = true, restoredQuestionContext = false, resumedQuestionTurn = false, hidePreloadedSkills = false, interruptedAt, prependedTraceSteps, cancelledQuestions, answeredQuestionnaires: suppliedQuestionnaires, animateEntry = true, animateStreamingText = true, liveBodies = false, animateSettleOnMount = false, renderSettledSteers = false, isStreaming = false, isQueued = false, pendingQuestion, trailingCard, resultContent, onRetry }: {
 	message: ChatMessage;
 	showChannel?: boolean;
 	/** Render user messages as their first line only (job-prompt turns in
@@ -298,6 +298,10 @@ export const MessageBubble = memo(function MessageBubble({ message, showChannel,
 	/** Configured model list used to resolve display names and thinking labels
 	 *  for persisted modelSwitch dividers without coupling this module to stores. */
 	availableModels?: readonly InnoModelInfo[];
+	/** Controls whether settled process timelines default to summary collapse or stay expanded. */
+	taskProcessDisplay?: TaskProcessDisplay;
+	/** Callback for withdrawing an unconsumed mid-turn steer bubble. */
+	onCancelPendingSteer?: (steerId: string) => Promise<boolean> | boolean;
 	/** Optional URL resolver for attachment chips (workspace raw link). Kept as
 	 *  a prop so this module stays store/api-free for showcase replay. */
 	resolveAttachmentUrl?: AttachmentUrlResolver;
@@ -621,6 +625,8 @@ export const MessageBubble = memo(function MessageBubble({ message, showChannel,
 							onOpenAttachment={onOpenAttachment}
 							onOpenSkill={onOpenSkill}
 							onOpenSession={onOpenSession}
+							taskProcessDisplay={taskProcessDisplay}
+							onCancelPendingSteer={onCancelPendingSteer}
 						/>
 					</div>
 				) : (

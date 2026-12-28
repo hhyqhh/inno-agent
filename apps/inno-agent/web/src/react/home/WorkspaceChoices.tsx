@@ -49,7 +49,7 @@ export function SkillChoice({ name, label, description, category, status, recomm
 			: recommendation === "alternative" ? t("home.alternativeSkill") : null;
 	const isRowItem = Boolean(onToggle);
 	const body = <>
-		{status === "private" ? <Lock size={18} className="shrink-0" /> : <SkillBadge name={name} category={category} size="sm" />}
+		{status === "private" ? <span className="flex h-7 w-7 shrink-0 items-center justify-center text-[var(--inno-text-muted)]" aria-hidden="true"><Lock size={18} /></span> : <SkillBadge name={name} category={category} size="sm" />}
 		<span className="inno-ws-choice-copy flex flex-col min-w-0 flex-1 gap-[3px] text-inno-text">
 			<span className={cn("flex min-w-0 items-center gap-2", isRowItem && "max-[641px]:flex-wrap max-[641px]:gap-1")}>
 				<Tooltip label={label} onlyWhenTruncated><span className="truncate text-sm font-medium">{label}</span></Tooltip>

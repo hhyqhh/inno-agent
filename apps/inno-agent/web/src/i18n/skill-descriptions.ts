@@ -348,6 +348,50 @@ export function getFriendlySkillName(name: string, language: string, generated?:
 	return names[name as keyof typeof ZH_CN_SKILL_NAMES] ?? generated?.displayName[localeKey(language)] ?? name;
 }
 
+const EN_SKILL_SHORT_NAMES: Partial<Record<string, string>> = {
+	"k12-lesson-planning": "Lesson Prep",
+	"k12-lesson-differentiation": "Differentiation",
+	"paper-lookup": "Paper Search",
+	"frontend-design": "Frontend",
+	"frontend-slides": "Web Slides",
+	"homework-grader": "Grader",
+	"math-tutor": "Math Tutor",
+	"socratic-tutor": "Code Tutor",
+	"storm-research": "Deep Research",
+	"tavily-search": "Web Search",
+	"web-artifacts-builder": "Web Builder",
+	"docx": "Word",
+	"pptx": "Slides",
+	"xlsx": "Sheets",
+	"pdf": "PDF",
+};
+
+const ZH_CN_SKILL_SHORT_NAMES: Partial<Record<string, string>> = {
+	"k12-lesson-planning": "备课助手",
+	"paper-lookup": "文献检索",
+	"frontend-design": "前端设计",
+	"homework-grader": "作业批改",
+	"storm-research": "深度调研",
+	"tavily-search": "联网搜索",
+};
+
+/** Compact label for single-row quick-skill pills; full name remains in tooltips. */
+export function getShortSkillName(name: string, language: string, generated?: SkillDisplayCopy): string {
+	const lang = localeKey(language);
+	const table = lang === "zh" ? ZH_CN_SKILL_SHORT_NAMES : EN_SKILL_SHORT_NAMES;
+	const explicit = table[name];
+	if (explicit) return explicit;
+	const full = getFriendlySkillName(name, language, generated);
+	if (lang === "en" && full.length > 16) {
+		const words = full.split(/\s+/).filter(Boolean);
+		if (words.length >= 2) {
+			const two = `${words[0]} ${words[1]}`;
+			return two.length <= 16 ? two : words[0];
+		}
+	}
+	return full;
+}
+
 /** Returns an empty string only when a skill has not been polished yet. */
 export function getFriendlySkillDescription(name: string, language: string, generated?: SkillDisplayCopy): string {
 	const descriptions = localeKey(language) === "zh"

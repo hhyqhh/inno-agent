@@ -1,76 +1,86 @@
-import { useEffect, useId, useMemo, useRef, useState, type DragEvent } from "react";
+import { Folder } from "lucide-react";
+import { useEffect, useMemo, useRef, useState, type ChangeEvent, type DragEvent } from "react";
 import { useTranslation } from "react-i18next";
-import {
-	Check,
-	ChevronDown,
-	ChevronUp,
-	Code2,
-	FolderClosed,
-	PanelLeftClose,
-	PanelLeftOpen,
-	Pin,
-	RefreshCw,
-	X,
-} from "lucide-react";
 import { useShallow } from "zustand/react/shallow";
 import { resolveBtwSessionId, useBtwStore } from "../stores/btw-store.js";
 import { useSessionsStore } from "../stores/sessions-store.js";
 import { useTerminalStore } from "../stores/terminal-store.js";
 import { previewTabKey, useWorkspaceStore } from "../stores/workspace-store.js";
 import { useWorkspacesStore } from "../stores/workspaces-store.js";
-import { FileTypeIcon } from "./FileTypeIcon.js";
-import { kindFromName } from "./chat/smart-input/kinds.js";
+import { Button, pushNotice } from "./ui/index.js";
 import {
-	Button,
-	DropdownMenu,
-	DropdownMenuContent,
-	DropdownMenuItem,
-	DropdownMenuSeparator,
-	DropdownMenuTrigger,
-	IconButton,
-	MenuOption,
-	Tooltip,
-	pushNotice,
-} from "./ui/index.js";
+	RenameWorkspaceFileDialog,
+	StartPageFileGridCard,
+	StartPageFileRow,
+} from "./workspace/StartPageFileItems.js";
 import { StartPageFilterBar } from "./workspace/StartPageFilterBar.js";
-import { CreateFolderDialog, StartPageLaunchpad } from "./workspace/StartPageLaunchpad.js";
+import { CreateFolderDialog, StartPageHeader, StartPageLaunchpad } from "./workspace/StartPageLaunchpad.js";
+import {
+	DraftsNoticeBar,
+	StartPagePinnedGrid,
+	type StartPinnedFileItem,
+} from "./workspace/StartPagePinnedGrid.js";
 import {
 	COLLAPSED_COUNT,
 	collectFiles,
-	formatFileSize,
-	isCodeFile,
+	formatStartPageDate,
+	groupRecentFilesByDay,
+	isBackupFile,
+	matchesStartFileFilter,
+	mergeRecentWorkspaceFiles,
 	readPins,
 	writePins,
-	type FileEvent,
 	type FileFilter,
 	type RecentFile,
 	type StartFile,
 } from "./workspace/start-page-utils.js";
 
+const VIEW_MODE_KEY = "inno.workspaceStartViewMode";
+
+function readInitialViewMode(): "list" | "grid" {
+	try {
+		return window.localStorage.getItem(VIEW_MODE_KEY) === "grid" ? "grid" : "list";
+	} catch {
+		return "list";
+	}
+}
+
+function writeViewMode(mode: "list" | "grid"): void {
+	try {
+		window.localStorage.setItem(VIEW_MODE_KEY, mode);
+	} catch {
+		// Preference stays in memory when storage is blocked.
+	}
+}
+
 /**
- * Workspace start page ("起始页"):
- * - Minimal workspace switcher + refresh header
- * - Standalone "随便问问" composer card
- * - "打开" launchpad rows (Terminal / Auxiliary Chat / Upload / New)
- * - "最近文件" with subdued drafts/pins, search, directory dropdown & single-row type filters
+ * Workspace start page ("起始页" v2):
+ * - Top header with layered WorkspaceFolderIcon switcher, refresh, upload & `+ 新建 ▾` menu
+ * - Compact gradient 47px "随便问问" inline launchpad with read-only investigation toggle
+ * - Subdued unsaved drafts bar & collapsible 2-col "置顶文件" real-data cover grid
+ * - "最近文件" with toggleable search, scope/folder/drafts filter popover, list/grid toggle & single-row type pills
  */
 export function WorkspaceStartPage({ onToggleTree, treeOpen }: { onToggleTree?: () => void; treeOpen?: boolean } = {}) {
 	const { t, i18n } = useTranslation();
-	const listId = useId();
 	const uploadInputRef = useRef<HTMLInputElement | null>(null);
 	const [query, setQuery] = useState("");
+	const [searchOpen, setSearchOpen] = useState(false);
 	const [scope, setScope] = useState<"current" | "all">("current");
 	const [kind, setKind] = useState<FileFilter>("all");
 	const [folderFilter, setFolderFilter] = useState<string | null>(null);
+	const [draftsOnly, setDraftsOnly] = useState(false);
+	const [viewMode, setViewMode] = useState<"list" | "grid">(readInitialViewMode);
+	const [pinsExpanded, setPinsExpanded] = useState(true);
 	const [expanded, setExpanded] = useState(false);
 	const [btwDraft, setBtwDraft] = useState("");
+	const [btwSubmitting, setBtwSubmitting] = useState(false);
 	const [btwInvestigate, setBtwInvestigate] = useState(true);
 	const [dragOver, setDragOver] = useState(false);
 	const [createDirOpen, setCreateDirOpen] = useState(false);
 	const [newDirName, setNewDirName] = useState("");
-	const [creatingDir, setCreatingDir] = useState(false);
 	const [createDirError, setCreateDirError] = useState("");
-	const [pins, setPins] = useState<string[]>(() => readPins(useWorkspaceStore.getState().activeWorkspaceId));
+	const [creatingDir, setCreatingDir] = useState(false);
+	const [renameTarget, setRenameTarget] = useState<RecentFile | null>(null);
 
 	const state = useWorkspaceStore(
 		useShallow((s) => ({
@@ -93,28 +103,43 @@ export function WorkspaceStartPage({ onToggleTree, treeOpen }: { onToggleTree?: 
 		})),
 	);
 	const btwSessionId = resolveBtwSessionId(sessionSnapshot.currentId, sessionSnapshot.isWelcome);
-	const recentBtwTab = useBtwStore((s) => {
-		const tabs = s.tabsFor(btwSessionId);
-		return tabs.length > 0 ? tabs[tabs.length - 1] : null;
-	});
-	const terminalTabs = useTerminalStore((s) => s.tabs);
+	const btwTabs = useBtwStore(useShallow((s) => s.tabsFor(btwSessionId)));
+	const recentBtwTab = useMemo(
+		() => [...btwTabs].reverse().find((tab) => tab.exchanges.length > 0) ?? btwTabs[btwTabs.length - 1] ?? null,
+		[btwTabs],
+	);
+
+	const [pins, setPins] = useState<string[]>(() => readPins(state.workspaceId));
 
 	useEffect(() => {
-		const workspace = useWorkspaceStore.getState();
-		if (!workspace.tree && !workspace.isLoadingTree) {
-			void workspace.loadTree();
-		}
+		setPins(readPins(state.workspaceId));
 	}, [state.workspaceId]);
+
+	useEffect(() => {
+		if (!state.tree && !state.loading) void useWorkspaceStore.getState().loadTree();
+	}, [state.loading, state.tree]);
+
 	useEffect(() => {
 		void useWorkspaceStore.getState().loadActivity();
-	}, [state.workspaceId, state.tree]);
-	useEffect(() => {
-		setPins(readPins(state.workspaceId));
-		setFolderFilter(null);
 	}, [state.workspaceId]);
+
+	useEffect(() => {
+		setFolderFilter(null);
+		setExpanded(false);
+	}, [state.workspaceId]);
+
 	useEffect(() => {
 		setExpanded(false);
-	}, [state.workspaceId, query, scope, kind, folderFilter]);
+	}, [query, scope, kind, folderFilter, draftsOnly]);
+
+	const currentWorkspace = useMemo(
+		() => workspaces.find((ws) => ws.id === state.workspaceId) ?? null,
+		[state.workspaceId, workspaces],
+	);
+	const visibleWorkspaces = useMemo(
+		() => workspaces.filter((ws) => !ws.isTemp && !ws.id.startsWith("channel-")),
+		[workspaces],
+	);
 
 	const workspaceName = (id: string | null) =>
 		id === null
@@ -130,12 +155,13 @@ export function WorkspaceStartPage({ onToggleTree, treeOpen }: { onToggleTree?: 
 
 	const topFolders = useMemo(
 		() => (state.tree?.children ?? []).filter(
-			// Exclude hidden dot-folders (.skills, .inno-previews, .chat-images, etc.)
+			// Exclude hidden dot-folders (.skills, .inno-previews, .chat-images)
 			// and internal synthetic tree nodes such as __REACT_ARBORIST_INTERNAL_ROOT__.
 			(node) => node.type === "directory" && !node.name.startsWith(".") && !node.name.startsWith("__"),
 		),
 		[state.tree],
 	);
+
 	const treeFiles = useMemo(() => collectFiles(state.tree?.children ?? []), [state.tree]);
 	const treeByPath = useMemo(() => new Map(treeFiles.map((file) => [file.path, file])), [treeFiles]);
 	const aiByPath = useMemo(
@@ -148,22 +174,17 @@ export function WorkspaceStartPage({ onToggleTree, treeOpen }: { onToggleTree?: 
 	);
 
 	const matches = (file: StartFile) => {
-		const fileKind = kindFromName(file.name);
-		const isCode = isCodeFile(file.name);
-		const normalizedQuery = query.trim().toLocaleLowerCase();
 		const activityEntry = file.workspaceId === state.workspaceId ? aiByPath.get(file.path) : undefined;
 		const sessionLabel = activityEntry?.sessionId ? (sessionTitleById.get(activityEntry.sessionId) ?? "") : "";
-		return !file.path.split("/").includes(".office-backups")
-			&& !/\.backup-\d{13}-[a-f0-9-]{36}\.(xlsx|pptx)$/i.test(file.name)
-			&& (scope === "all" || file.workspaceId === state.workspaceId)
-			&& (!folderFilter || file.path.startsWith(`${folderFilter}/`))
-			&& (
-				kind === "all"
-				|| (kind === "code" ? isCode : fileKind === kind || (kind === "doc" && fileKind === "pdf"))
-			)
-			&& `${file.name} ${file.path} ${workspaceName(file.workspaceId)} ${sessionLabel}`
-				.toLocaleLowerCase()
-				.includes(normalizedQuery);
+		return matchesStartFileFilter(file, {
+			query,
+			scope,
+			currentWorkspaceId: state.workspaceId,
+			folderFilter,
+			kind,
+			workspaceLabel: workspaceName(file.workspaceId),
+			sessionLabel,
+		});
 	};
 
 	const allDrafts = state.tabs
@@ -172,83 +193,150 @@ export function WorkspaceStartPage({ onToggleTree, treeOpen }: { onToggleTree?: 
 	const drafts = allDrafts.filter(matches);
 	const draftKeys = new Set(allDrafts.map(previewTabKey));
 
-	const files = new Map<string, RecentFile>();
-	const add = (file: StartFile, value: string | number, event: FileEvent, extra?: { size?: number; sessionId?: string }) => {
-		const occurredAt = typeof value === "number" ? value : Date.parse(value);
-		if (!Number.isFinite(new Date(occurredAt).getTime())) return;
-		const key = previewTabKey(file);
-		const previous = files.get(key);
-		if (!previous || occurredAt > previous.occurredAt) {
-			files.set(key, {
-				...file,
-				occurredAt,
-				event,
-				size: extra?.size ?? previous?.size,
-				sessionId: extra?.sessionId ?? previous?.sessionId,
+	const previewTextByPath = useMemo(() => {
+		const map = new Map<string, string>();
+		for (const tab of state.tabs) {
+			if ((tab.workspaceId ?? null) !== state.workspaceId) continue;
+			const content = tab.isEditing ? tab.editBuffer : tab.file?.content;
+			if (content) map.set(tab.path, content);
+		}
+		return map;
+	}, [state.tabs, state.workspaceId]);
+
+	const files = useMemo(
+		() => mergeRecentWorkspaceFiles({
+			recentEntries: state.recent,
+			treeFiles,
+			currentWorkspaceId: state.workspaceId,
+			treeByPath,
+			aiByPath,
+			knownWorkspaceIds: new Set(workspaces.map((ws) => ws.id)),
+			keyFor: previewTabKey,
+		}),
+		[aiByPath, state.recent, state.workspaceId, treeByPath, treeFiles, workspaces],
+	);
+
+	const pinnedPathSet = useMemo(() => {
+		const set = new Set<string>();
+		for (const key of pins) {
+			if (key.startsWith("file:")) set.add(key.slice(5));
+		}
+		return set;
+	}, [pins]);
+
+	const pinnedFiles = useMemo<StartPinnedFileItem[]>(() => {
+		const list: StartPinnedFileItem[] = [];
+		for (const path of pinnedPathSet) {
+			const node = treeByPath.get(path);
+			if (!node || isBackupFile({ name: node.name, path: node.path })) continue;
+			const act = aiByPath.get(path);
+			const sessionTitle = act?.sessionId ? (sessionTitleById.get(act.sessionId) ?? undefined) : undefined;
+			list.push({
+				name: node.name,
+				path: node.path,
+				workspaceId: state.workspaceId,
+				size: node.size,
+				sourceSessionTitle: sessionTitle,
 			});
-		} else if (extra?.sessionId && !previous.sessionId) {
-			files.set(key, { ...previous, sessionId: extra.sessionId });
 		}
-	};
+		return list;
+	}, [aiByPath, pinnedPathSet, sessionTitleById, state.workspaceId, treeByPath]);
 
-	for (const file of state.recent) {
-		if (
-			!file.workspaceId?.startsWith("channel-")
-			&& (file.workspaceId === state.workspaceId || file.workspaceId === null || workspaces.some((ws) => ws.id === file.workspaceId))
-		) {
-			const node = file.workspaceId === state.workspaceId ? treeByPath.get(file.path) : undefined;
-			const act = file.workspaceId === state.workspaceId ? aiByPath.get(file.path) : undefined;
-			add(file, file.openedAt, "opened", { size: node?.size, sessionId: act?.sessionId });
+	const managePinCandidates = useMemo<StartPinnedFileItem[]>(() => {
+		const result: StartPinnedFileItem[] = [];
+		for (const node of treeFiles) {
+			if (isBackupFile({ name: node.name, path: node.path })) continue;
+			if (draftKeys.has(previewTabKey({ path: node.path, workspaceId: state.workspaceId }))) continue;
+			const act = aiByPath.get(node.path);
+			result.push({
+				name: node.name,
+				path: node.path,
+				workspaceId: state.workspaceId,
+				size: node.size,
+				sourceSessionTitle: act?.sessionId ? (sessionTitleById.get(act.sessionId) ?? undefined) : undefined,
+			});
 		}
-	}
-	for (const file of treeFiles) {
-		const owned = { name: file.name, path: file.path, workspaceId: state.workspaceId };
-		const act = aiByPath.get(file.path);
-		if (file.updatedAt) add(owned, file.updatedAt, "modified", { size: file.size, sessionId: act?.sessionId });
-		if (act?.lastSeenAt) add(owned, act.lastSeenAt, "aiUpdated", { size: file.size, sessionId: act.sessionId });
-	}
+		return result;
+	}, [aiByPath, draftKeys, sessionTitleById, state.workspaceId, treeFiles]);
 
-	const recent = [...files.values()]
-		.filter((file) => !draftKeys.has(previewTabKey(file)) && matches(file))
-		.sort((a, b) => b.occurredAt - a.occurredAt || previewTabKey(a).localeCompare(previewTabKey(b)));
+	const hasActiveFilter = scope === "all" || Boolean(folderFilter) || draftsOnly || kind !== "all" || Boolean(query.trim());
+
+	const recent = useMemo(() => {
+		if (draftsOnly) {
+			return drafts
+				.map<RecentFile>((tab) => ({
+					name: tab.name,
+					path: tab.path,
+					workspaceId: tab.workspaceId,
+					occurredAt: Date.now(),
+					event: "modified",
+					size: tab.file?.size,
+				}))
+				.sort((a, b) => a.name.localeCompare(b.name));
+		}
+		return [...files.values()]
+			.filter((file) => {
+				if (draftKeys.has(previewTabKey(file)) || !matches(file)) return false;
+				if (!hasActiveFilter && pinsExpanded && pinnedFiles.length > 0 && file.workspaceId === state.workspaceId && pinnedPathSet.has(file.path)) {
+					return false;
+				}
+				return true;
+			})
+			.sort((a, b) => b.occurredAt - a.occurredAt || previewTabKey(a).localeCompare(previewTabKey(b)));
+	// eslint-disable-next-line react-hooks/exhaustive-deps
+	}, [draftKeys, drafts, draftsOnly, files, hasActiveFilter, pinnedFiles.length, pinnedPathSet, pinsExpanded, state.workspaceId]);
+
 	const visible = expanded ? recent : recent.slice(0, COLLAPSED_COUNT);
+	const grouped = groupRecentFilesByDay(visible);
+	const formatDate = (value: number) => formatStartPageDate(
+		value,
+		i18n?.language || "zh-CN",
+		(time) => t("workspaceStart.yesterdayAt", { time, defaultValue: `昨天 ${time}` }),
+	);
 
-	const now = new Date();
-	const yesterday = new Date(now);
-	yesterday.setDate(yesterday.getDate() - 1);
-	const group = (value: number) => {
-		const day = new Date(value).toDateString();
-		return day === now.toDateString() ? "today" : day === yesterday.toDateString() ? "yesterday" : "earlier";
-	};
-	const formatDate = (value: number) => {
-		const parsed = new Date(value);
-		const text = new Intl.DateTimeFormat(
-			i18n?.language || "zh-CN",
-			group(value) === "today"
-				? { hour: "2-digit", minute: "2-digit" }
-				: { year: parsed.getFullYear() === now.getFullYear() ? undefined : "numeric", month: "short", day: "numeric" },
-		).format(parsed);
-		return <time dateTime={parsed.toISOString()}>{text}</time>;
-	};
-
-	const togglePin = (pinKey: string) => {
-		setPins((prev) => {
-			const next = prev.includes(pinKey) ? prev.filter((item) => item !== pinKey) : [pinKey, ...prev].slice(0, 12);
-			writePins(state.workspaceId, next);
-			return next;
+	const togglePin = (path: string) => {
+		const pinKey = `file:${path}`;
+		const already = pins.includes(pinKey);
+		const next = already ? pins.filter((entry) => entry !== pinKey) : [pinKey, ...pins];
+		writePins(state.workspaceId, next);
+		setPins(next);
+		pushNotice({
+			id: "start-pin",
+			scope: "workspace",
+			tone: "neutral",
+			title: already
+				? t("workspaceStart.unpinnedNotice", { name: path.split("/").pop() ?? path, defaultValue: "已取消置顶" })
+				: t("workspaceStart.pinnedNotice", { name: path.split("/").pop() ?? path, defaultValue: "已置顶到起始页" }),
+			duration: 2000,
 		});
 	};
 
-	const submitStartBtw = async (overrideQuestion?: string) => {
-		const question = (overrideQuestion ?? btwDraft).trim();
-		if (!question) return;
-		if (overrideQuestion === undefined) setBtwDraft("");
-		const tabId = await useBtwStore.getState().openGlobalQuestion(btwSessionId, question, {
-			investigate: btwInvestigate,
-			activeWorkspaceId: state.workspaceId,
-		});
-		if (tabId) {
-			useWorkspaceStore.getState().setActiveSurface("btw");
+	const resetFilters = () => {
+		setQuery("");
+		setSearchOpen(false);
+		setScope("current");
+		setFolderFilter(null);
+		setDraftsOnly(false);
+		setKind("all");
+	};
+
+	const openWorkspaceFile = (file: StartFile) => {
+		void useWorkspaceStore.getState().selectFile(file.path, undefined, file.workspaceId, { replaceStartTab: true });
+	};
+
+	const submitStartBtw = async () => {
+		const question = btwDraft.trim();
+		if (!question || btwSubmitting) return;
+		setBtwSubmitting(true);
+		try {
+			setBtwDraft("");
+			const tabId = await useBtwStore.getState().openGlobalQuestion(btwSessionId, question, {
+				investigate: btwInvestigate,
+				activeWorkspaceId: state.workspaceId,
+			});
+			if (tabId) useWorkspaceStore.getState().setActiveSurface("btw");
+		} finally {
+			setBtwSubmitting(false);
 		}
 	};
 
@@ -265,11 +353,6 @@ export function WorkspaceStartPage({ onToggleTree, treeOpen }: { onToggleTree?: 
 	};
 
 	const openWorkspaceTerminal = () => {
-		useTerminalStore.getState().openInWorkspace();
-		useWorkspaceStore.getState().setActiveSurface("terminal");
-	};
-
-	const openNewTerminalTab = () => {
 		const created = useTerminalStore.getState().createTab("docked");
 		if (!created) useTerminalStore.getState().openInWorkspace();
 		useWorkspaceStore.getState().setActiveSurface("terminal");
@@ -282,7 +365,7 @@ export function WorkspaceStartPage({ onToggleTree, treeOpen }: { onToggleTree?: 
 			setCreateDirOpen(true);
 			return;
 		}
-		const suffix = Date.now().toString().slice(-4);
+		const suffix = new Date().toISOString().slice(11, 19).replace(/:/g, "");
 		const name = mode === "md" ? `笔记-${suffix}.md` : `script_${suffix}.py`;
 		const parentPath = scope === "current" && folderFilter ? folderFilter : "";
 		const targetPath = parentPath ? `${parentPath}/${name}` : name;
@@ -290,18 +373,22 @@ export function WorkspaceStartPage({ onToggleTree, treeOpen }: { onToggleTree?: 
 			await useWorkspaceStore.getState().createItem(parentPath, name, "file");
 			await useWorkspaceStore.getState().selectFile(targetPath, undefined, state.workspaceId, { replaceStartTab: true });
 		} catch (err) {
-			pushNotice({ id: "start-create-err", scope: "workspace", tone: "danger", title: t("workspaceStart.createFailed", "创建失败"), description: err instanceof Error ? err.message : undefined, duration: 3200 });
+			pushNotice({
+				id: "start-create-err",
+				scope: "workspace",
+				tone: "danger",
+				title: t("workspaceStart.createFailed", "创建失败"),
+				description: err instanceof Error ? err.message : undefined,
+				duration: 3200,
+			});
 		}
 	};
 
-	const handleConfirmCreateDir = async () => {
+	const submitCreateDir = async () => {
 		const trimmed = newDirName.trim();
-		if (!trimmed) {
-			setCreateDirError(t("workspaceStart.folderNameRequired", "请输入文件夹名称"));
-			return;
-		}
+		if (!trimmed || creatingDir) return;
 		if (trimmed.includes("/") || trimmed.includes("\\") || trimmed === "." || trimmed === "..") {
-			setCreateDirError(t("workspaceStart.folderNameInvalid", "文件夹名称不能包含斜杠或特殊路径符号"));
+			setCreateDirError(t("workspaceStart.invalidFolderName", "文件夹名称不能包含路径分隔符"));
 			return;
 		}
 		setCreatingDir(true);
@@ -309,13 +396,15 @@ export function WorkspaceStartPage({ onToggleTree, treeOpen }: { onToggleTree?: 
 		try {
 			await useWorkspaceStore.getState().createItem("", trimmed, "directory");
 			setCreateDirOpen(false);
-			setNewDirName("");
-			// Automatically open the newly created folder view below.
-			setScope("current");
-			setKind("all");
 			setQuery("");
 			setFolderFilter(trimmed);
-			pushNotice({ id: "start-mkdir", scope: "workspace", tone: "success", title: t("workspaceStart.folderCreated", "已创建文件夹 {{name}}", { name: trimmed }), duration: 2400 });
+			pushNotice({
+				id: "start-mkdir",
+				scope: "workspace",
+				tone: "success",
+				title: t("workspaceStart.folderCreated", "已创建文件夹 {{name}}", { name: trimmed }),
+				duration: 2400,
+			});
 		} catch (err) {
 			setCreateDirError(err instanceof Error ? err.message : t("workspaceStart.createRetry", "创建失败，请重试"));
 		} finally {
@@ -339,8 +428,20 @@ export function WorkspaceStartPage({ onToggleTree, treeOpen }: { onToggleTree?: 
 				duration: 2400,
 			});
 		} catch (err) {
-			pushNotice({ id: "start-upload-err", scope: "workspace", tone: "danger", title: t("workspaceStart.uploadFailed", "上传失败"), description: err instanceof Error ? err.message : undefined, duration: 3200 });
+			pushNotice({
+				id: "start-upload-err",
+				scope: "workspace",
+				tone: "danger",
+				title: t("workspaceStart.uploadFailed", "上传失败"),
+				description: err instanceof Error ? err.message : undefined,
+				duration: 3200,
+			});
 		}
+	};
+
+	const handleUploadInput = (event: ChangeEvent<HTMLInputElement>) => {
+		if (event.target.files?.length) void handleUploadFiles(event.target.files);
+		event.target.value = "";
 	};
 
 	const handleDrop = (event: DragEvent<HTMLDivElement>) => {
@@ -354,118 +455,40 @@ export function WorkspaceStartPage({ onToggleTree, treeOpen }: { onToggleTree?: 
 		const internalPath = event.dataTransfer.getData("application/x-inno-start-file");
 		if (internalPath && targetDir && !internalPath.startsWith(`${targetDir}/`)) {
 			void useWorkspaceStore.getState().moveItem(internalPath, targetDir).then(() => {
-				pushNotice({ id: "start-move", scope: "workspace", tone: "success", title: t("workspaceStart.movedToDir", "已移动到 {{dir}}/", { dir: targetDir }), duration: 2200 });
+				pushNotice({
+					id: "start-move",
+					scope: "workspace",
+					tone: "success",
+					title: t("workspaceStart.movedToDir", "已移动到 {{dir}}/", { dir: targetDir }),
+					duration: 2200,
+				});
 			});
 		}
 	};
 
-	const pinnedEntries = useMemo(() => {
-		const result: Array<{ key: string; type: "dir" | "file"; label: string; path: string }> = [];
-		for (const key of pins) {
-			if (key.startsWith("dir:")) {
-				const path = key.slice(4);
-				if (topFolders.some((dir) => dir.path === path)) {
-					result.push({ key, type: "dir", label: `${path}/`, path });
-				}
-			} else if (key.startsWith("file:")) {
-				const path = key.slice(5);
-				const node = treeByPath.get(path);
-				const label = node?.name ?? path.split("/").pop() ?? path;
-				if (label) result.push({ key, type: "file", label, path });
-			}
-		}
-		return result;
-	}, [pins, topFolders, treeByPath]);
-
-	const renderFileRow = (file: RecentFile) => {
+	const fileItemProps = (file: RecentFile) => {
 		const rowKey = previewTabKey(file);
-		const directory = file.path.includes("/") ? file.path.slice(0, file.path.lastIndexOf("/")) : "";
-		const location = [scope === "all" ? workspaceName(file.workspaceId) : "", directory].filter(Boolean).join(" / ");
-		const sizeText = formatFileSize(file.size);
-		const sessionName = file.sessionId ? sessionTitleById.get(file.sessionId) : undefined;
-		const pinKey = `file:${file.path}`;
-		const isPinned = file.workspaceId === state.workspaceId && pins.includes(pinKey);
-		const isCode = isCodeFile(file.name);
-
-		return (
-			<div
-				key={rowKey}
-				draggable={file.workspaceId === state.workspaceId}
-				onDragStart={(event) => {
-					if (file.workspaceId !== state.workspaceId) return;
-					event.dataTransfer.setData("application/x-inno-start-file", file.path);
-					event.dataTransfer.effectAllowed = "move";
-				}}
-				className="group relative -mx-2 flex items-center rounded-lg transition-colors"
-			>
-				<MenuOption
-					onClick={() => void useWorkspaceStore.getState().selectFile(file.path, undefined, file.workspaceId, { replaceStartTab: true })}
-					title={`${workspaceName(file.workspaceId)} / ${file.path}`}
-					className="min-h-12 flex-1 gap-3 px-2 py-2"
-				>
-					<span className="flex h-5 w-5 shrink-0 items-center justify-center">
-						{isCode ? <Code2 size={16} className="text-[var(--inno-text-muted)]" aria-hidden="true" /> : <FileTypeIcon kind={kindFromName(file.name)} size={16} />}
-					</span>
-					<span className="min-w-0 flex-1">
-						<span className="flex items-baseline gap-2 min-w-0">
-							<span className="truncate text-sm font-medium text-[var(--inno-text)]">{file.name}</span>
-							{location ? <span className="truncate text-xs text-[var(--inno-text-subtle)]">{location}</span> : null}
-						</span>
-						{sizeText || sessionName ? (
-							<span className="mt-0.5 flex min-w-0 items-center gap-1.5 text-xs text-[var(--inno-text-subtle)]">
-								{sizeText ? <span className="shrink-0 tabular-nums">{sizeText}</span> : null}
-								{sizeText && sessionName ? <span aria-hidden="true">·</span> : null}
-								{sessionName && file.sessionId ? (
-									<span
-										role="link"
-										tabIndex={0}
-										className="truncate text-[var(--inno-text-muted)] hover:underline"
-										onClick={(event) => {
-											event.stopPropagation();
-											void useSessionsStore.getState().openSession(file.sessionId!);
-										}}
-										onKeyDown={(event) => {
-											if (event.key === "Enter" || event.key === " ") {
-												event.preventDefault();
-												event.stopPropagation();
-												void useSessionsStore.getState().openSession(file.sessionId!);
-											}
-										}}
-									>
-										{sessionName} ↗
-									</span>
-								) : null}
-							</span>
-						) : null}
-					</span>
-					<span className="shrink-0 text-right text-xs tabular-nums text-[var(--inno-text-subtle)] transition-opacity group-hover:opacity-0">
-						{formatDate(file.occurredAt)}
-					</span>
-				</MenuOption>
-				{file.workspaceId === state.workspaceId ? (
-					<div className="pointer-events-none absolute right-2 flex items-center gap-1 opacity-0 transition-opacity group-hover:pointer-events-auto group-hover:opacity-100">
-						<IconButton
-							size="compact"
-							variant="ghost"
-							aria-label={isPinned ? "取消置顶" : "置顶"}
-							title={isPinned ? "取消置顶" : "置顶"}
-							className="h-7 w-7"
-							onClick={(event) => {
-								event.stopPropagation();
-								togglePin(pinKey);
-							}}
-						>
-							<Pin size={13} className={isPinned ? "fill-current" : ""} aria-hidden="true" />
-						</IconButton>
-					</div>
-				) : null}
-			</div>
-		);
+		return {
+			file,
+			currentWorkspaceId: state.workspaceId,
+			isPinned: file.workspaceId === state.workspaceId && pins.includes(`file:${file.path}`),
+			isDraft: draftKeys.has(rowKey),
+			sessionName: file.sessionId ? (sessionTitleById.get(file.sessionId) || t("sidebar.untitled")) : undefined,
+			onOpenFile: openWorkspaceFile,
+			onTogglePin: togglePin,
+			onRequestRename: setRenameTarget,
+		};
 	};
+
+	const sectionGroups = [
+		["today", t("workspaceStart.groupToday", "今天")],
+		["yesterday", t("workspaceStart.groupYesterday", "昨天")],
+		["earlier", t("workspaceStart.groupEarlier", "更早")],
+	] as const;
 
 	return (
 		<div
-			className="inno-workspace-start inno-centered-scroll relative h-full overflow-y-auto bg-[var(--inno-background)] text-[var(--inno-text)]"
+			className="inno-workspace-start inno-ws-start-page inno-centered-scroll relative h-full overflow-y-auto bg-[var(--inno-background)] text-[var(--inno-text)]"
 			onDragOver={(event) => {
 				if (event.dataTransfer.types.includes("Files") || event.dataTransfer.types.includes("application/x-inno-start-file")) {
 					event.preventDefault();
@@ -473,222 +496,206 @@ export function WorkspaceStartPage({ onToggleTree, treeOpen }: { onToggleTree?: 
 				}
 			}}
 			onDragLeave={(event) => {
-				if (event.currentTarget === event.target) {
+				if (event.currentTarget === event.target || !event.currentTarget.contains(event.relatedTarget as Node | null)) {
 					setDragOver(false);
 				}
 			}}
 			onDrop={handleDrop}
 		>
-			<input
-				ref={uploadInputRef}
-				type="file"
-				multiple
-				className="hidden"
-				onChange={(event) => {
-					if (event.target.files?.length) void handleUploadFiles(event.target.files);
-					event.target.value = "";
-				}}
-			/>
+			<input ref={uploadInputRef} type="file" multiple className="hidden" onChange={handleUploadInput} />
 
 			{dragOver ? (
-				<div className="pointer-events-none absolute inset-3 z-20 flex items-center justify-center rounded-xl border-2 border-dashed border-[var(--inno-accent)] bg-[var(--inno-accent-soft)]/70 backdrop-blur-[1px]">
-					<span className="rounded-lg bg-[var(--inno-surface)] px-4 py-2 text-sm font-medium text-[var(--inno-text)] shadow-sm">
-						{scope === "current" && folderFilter
-							? t("workspaceStart.dropIntoFolder", "松手放入当前文件夹「{{folder}}/」", { folder: folderFilter })
-							: t("workspaceStart.dropIntoWorkspace", "松手上传到「{{workspace}}」", { workspace: workspaceName(state.workspaceId) })}
+				<div className="pointer-events-none absolute inset-2.5 z-10 grid place-items-center rounded-[14px] border border-dashed border-inno-accent bg-inno-accent-soft text-inno-caption font-medium text-inno-accent">
+					<span>
+						{folderFilter
+							? t("workspaceStart.dropToUploadDir", "释放鼠标即可上传到 {{dir}}/", { dir: folderFilter })
+							: t("workspaceStart.dropToUploadRoot", "释放鼠标即可上传文件到当前工作区")}
 					</span>
 				</div>
 			) : null}
 
-			<CreateFolderDialog
-				open={createDirOpen}
-				name={newDirName}
-				error={createDirError}
-				creating={creatingDir}
-				onNameChange={(value) => {
-					setNewDirName(value);
-					if (createDirError) setCreateDirError("");
-				}}
-				onClose={() => setCreateDirOpen(false)}
-				onConfirm={() => { void handleConfirmCreateDir(); }}
-			/>
-
-			{/* Fixed padding avoids a 4px vertical/horizontal jump when expanding a narrow desktop window across the 640px (sm:) viewport breakpoint. */}
-			<div className="mx-auto flex w-full max-w-3xl flex-col gap-6 px-6 py-6">
-				<div className="flex min-w-0 flex-1 flex-col gap-6">
-					{/* Top Header: Workspace switcher + minimal icon actions */}
-					<header className="flex items-center justify-between gap-2">
-						<div className="min-w-0 flex-1">
-							<DropdownMenu>
-								<DropdownMenuTrigger asChild>
-									<button
-										type="button"
-										className="inno-workspace-start-title -ml-2 inline-flex min-w-0 max-w-full items-center gap-1.5 rounded-lg px-2 py-1 text-[length:var(--inno-font-size-body-lg)] font-semibold leading-[1.3] tracking-tight text-[var(--inno-text)] transition-colors hover:bg-[var(--inno-surface-muted)]"
-									>
-										<span className="truncate">{workspaceName(state.workspaceId)}</span>
-										<ChevronDown size={18} className="shrink-0 text-[var(--inno-text-subtle)]" aria-hidden="true" />
-									</button>
-								</DropdownMenuTrigger>
-								<DropdownMenuContent align="start" sideOffset={4} className="min-w-[200px]">
-									<DropdownMenuItem onSelect={() => void useWorkspaceStore.getState().setActiveWorkspace(null)}>
-										<span className="flex-1 truncate">{t("workspace.tempWorkspaceLabel")}</span>
-										{state.workspaceId === null ? <Check size={14} className="shrink-0" /> : null}
-									</DropdownMenuItem>
-									{workspaces.length > 0 ? <DropdownMenuSeparator /> : null}
-									{workspaces.map((ws) => (
-										<DropdownMenuItem key={ws.id} onSelect={() => void useWorkspaceStore.getState().setActiveWorkspace(ws.id)}>
-											<span className="flex-1 truncate">{ws.name}</span>
-											{state.workspaceId === ws.id ? <Check size={14} className="shrink-0" /> : null}
-										</DropdownMenuItem>
-									))}
-								</DropdownMenuContent>
-							</DropdownMenu>
-						</div>
-
-						<div className="flex shrink-0 items-center gap-1">
-							{onToggleTree ? (
-								<IconButton size="xs" aria-label={t("nav.files")} title={t("nav.files")} aria-expanded={treeOpen} onClick={onToggleTree}>
-									{treeOpen ? <PanelLeftClose size={15} /> : <PanelLeftOpen size={15} />}
-								</IconButton>
-							) : null}
-
-							<IconButton
-								size="xs"
-								aria-label={t("workspaceStart.refresh")}
-								title={t("workspaceStart.refresh")}
-								disabled={state.loading}
-								onClick={() => {
-									void useWorkspaceStore.getState().loadTree();
-									void useWorkspaceStore.getState().loadActivity();
-								}}
-							>
-								<RefreshCw size={14} className={state.loading ? "animate-spin" : ""} />
-							</IconButton>
-						</div>
-					</header>
+			<div className="mx-auto max-w-[960px] px-[clamp(16px,4.65cqw,32px)] pt-6 pb-7">
+				<div className="flex flex-col gap-5">
+					<StartPageHeader
+						currentWorkspace={currentWorkspace}
+						activeWorkspaceId={state.workspaceId}
+						visibleWorkspaces={visibleWorkspaces}
+						workspaceLabel={workspaceName(state.workspaceId)}
+						loading={state.loading}
+						treeOpen={treeOpen}
+						onToggleTree={onToggleTree}
+						onSelectWorkspace={(wsId) => { void useWorkspaceStore.getState().setActiveWorkspace(wsId); }}
+						onRefresh={() => {
+							void useWorkspaceStore.getState().loadTree();
+							void useWorkspaceStore.getState().loadActivity();
+						}}
+						onUploadClick={() => uploadInputRef.current?.click()}
+						onCreateQuickItem={(mode) => { void handleCreateQuickItem(mode); }}
+						onOpenBtw={openDockedBtw}
+						onOpenTerminal={openWorkspaceTerminal}
+					/>
 
 					<StartPageLaunchpad
 						btwDraft={btwDraft}
 						onBtwDraftChange={setBtwDraft}
+						btwSubmitting={btwSubmitting}
 						btwInvestigate={btwInvestigate}
-						onToggleBtwInvestigate={() => setBtwInvestigate((prev) => !prev)}
-						recentBtwQuestion={recentBtwTab?.exchanges[0]?.question}
+						onBtwInvestigateChange={setBtwInvestigate}
+						recentBtwTitle={recentBtwTab?.exchanges[0]?.question ?? (recentBtwTab ? t("workspaceStart.openRecentAsk", "继续辅助对话") : null)}
+						onOpenRecentBtw={openDockedBtw}
 						onSubmitBtw={() => { void submitStartBtw(); }}
-						onOpenDockedBtw={openDockedBtw}
-						terminalCount={terminalTabs.length}
-						onOpenTerminal={openWorkspaceTerminal}
-						onTriggerUpload={() => uploadInputRef.current?.click()}
-						onCreateQuickItem={(mode) => { void handleCreateQuickItem(mode); }}
-						onOpenNewTerminalTab={openNewTerminalTab}
 					/>
 
-					{/* Section 2: "最近文件" — Minimal search + single unified filter dropdown */}
-					<div className="flex flex-col gap-3 border-t border-[var(--inno-border)] pt-5">
-						<div className="flex items-baseline gap-2">
-							<h3 className="text-sm font-semibold text-[var(--inno-text)]">最近文件</h3>
-							<span className="text-xs tabular-nums text-[var(--inno-text-subtle)]">
-								{t("workspaceStart.fileCount", { count: recent.length })}
-							</span>
+					{state.error ? (
+						<div role="alert" className="rounded-lg bg-[var(--inno-danger-bg)] px-3 py-2 text-xs text-[var(--inno-danger)]">
+							{t("workspaceStart.loadFailed")}
 						</div>
+					) : null}
 
-						{drafts.length > 0 || pinnedEntries.length > 0 ? (
-							<div role="region" aria-label={t("workspaceStart.unsaved")} className="flex flex-wrap items-center gap-1.5">
-								{drafts.map((file) => (
-									<Tooltip key={previewTabKey(file)} label={`${workspaceName(file.workspaceId)} / ${file.path}`} tier="info">
-										<button
-											type="button"
-											className="inline-flex h-7 max-w-full items-center gap-1.5 rounded-md bg-[var(--inno-surface-muted)] px-2.5 text-xs text-[var(--inno-text)] transition-colors hover:bg-[var(--inno-sidebar-active)]"
-											onClick={() => useWorkspaceStore.getState().activatePreview(previewTabKey(file))}
-										>
-											<span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--inno-warning)]" aria-hidden="true" />
-											<span className="truncate">{file.name}</span>
-											<span className="shrink-0 text-[var(--inno-text-subtle)]">{t("workspaceStart.unsavedBadge")}</span>
-										</button>
-									</Tooltip>
-								))}
-								{pinnedEntries.map((entry) => (
-									<span
-										key={entry.key}
-										className="group inline-flex h-7 max-w-full items-center gap-1 rounded-md bg-[var(--inno-surface-muted)] pl-2.5 pr-1.5 text-xs text-[var(--inno-text-muted)] transition-colors hover:bg-[var(--inno-sidebar-active)] hover:text-[var(--inno-text)]"
-									>
-										<button
-											type="button"
-											className="truncate"
-											onClick={() => {
-												if (entry.type === "dir") {
-													setFolderFilter((prev) => (prev === entry.path ? null : entry.path));
-												} else {
-													void useWorkspaceStore.getState().selectFile(entry.path, undefined, state.workspaceId, { replaceStartTab: true });
-												}
-											}}
-										>
-											{entry.label}
-										</button>
-										<button
-											type="button"
-											aria-label={`取消置顶 ${entry.label}`}
-											className="flex h-4 w-4 items-center justify-center rounded opacity-50 transition-opacity hover:opacity-100"
-											onClick={() => togglePin(entry.key)}
-										>
-											<X size={11} aria-hidden="true" />
-										</button>
-									</span>
-								))}
+					<DraftsNoticeBar
+						drafts={drafts}
+						workspaceName={workspaceName}
+						onOpenDraft={(file) => {
+							void useWorkspaceStore.getState().selectFile(file.path, undefined, file.workspaceId);
+						}}
+					/>
+
+					{!hasActiveFilter ? (
+						<StartPagePinnedGrid
+							pinnedFiles={pinnedFiles}
+							manageCandidates={managePinCandidates}
+							pinnedPathSet={pinnedPathSet}
+							previewTextByPath={previewTextByPath}
+							expanded={pinsExpanded}
+							onToggleExpanded={() => setPinsExpanded((prev) => !prev)}
+							onOpenFile={openWorkspaceFile}
+							onTogglePin={togglePin}
+						/>
+					) : null}
+
+					<section aria-label={t("workspaceStart.recent")} className="flex flex-col gap-3 pt-0.5">
+						<StartPageFilterBar
+							scope={scope}
+							onScopeChange={setScope}
+							folderFilter={folderFilter}
+							folders={topFolders.map((dir) => dir.name)}
+							onFolderFilterChange={setFolderFilter}
+							draftsOnly={draftsOnly}
+							onDraftsOnlyChange={setDraftsOnly}
+							searchOpen={searchOpen}
+							onSearchOpenChange={setSearchOpen}
+							query={query}
+							onQueryChange={setQuery}
+							kind={kind}
+							onKindChange={setKind}
+							viewMode={viewMode}
+							onViewModeChange={(mode) => {
+								setViewMode(mode);
+								writeViewMode(mode);
+							}}
+							onReset={resetFilters}
+						/>
+
+						{recent.length > 0 ? (
+							viewMode === "grid" ? (
+								<div className="inno-ws-recent-grid grid grid-cols-2 gap-[13px]">
+									{visible.map((file) => (
+										<StartPageFileGridCard
+											key={previewTabKey(file)}
+											{...fileItemProps(file)}
+											previewText={file.workspaceId === state.workspaceId ? previewTextByPath.get(file.path) : undefined}
+										/>
+									))}
+								</div>
+							) : (
+								<div className="flex flex-col">
+									{sectionGroups.map(([bucket, label]) => {
+										const list = grouped[bucket];
+										if (list.length === 0) return null;
+										return (
+											<section key={bucket} className="mt-2 first:mt-0">
+												<h3 className="mt-3 mb-1 text-xs font-medium text-inno-text-subtle">{label}</h3>
+												<div className="flex flex-col">
+													{list.map((file) => (
+														<StartPageFileRow
+															key={previewTabKey(file)}
+															{...fileItemProps(file)}
+															scope={scope}
+															workspaceName={workspaceName(file.workspaceId)}
+															timeText={formatDate(file.occurredAt)}
+														/>
+													))}
+												</div>
+											</section>
+										);
+									})}
+								</div>
+							)
+						) : hasActiveFilter ? (
+							<div role="status" className="py-10 text-center text-inno-caption text-inno-text-subtle">
+								{t("workspaceStart.noMatches")}
+							</div>
+						) : drafts.length === 0 ? (
+							<div className="flex flex-col items-center justify-center gap-2.5 py-12 text-center text-inno-text-subtle">
+								<Folder size={28} strokeWidth={1.5} className="text-inno-accent" aria-hidden="true" />
+								<p className="text-inno-caption">{t("workspaceStart.emptyWorkspaceHint", "这个工作区还没有文件")}</p>
+								<div className="flex items-center gap-2">
+									<Button type="button" variant="secondary" size="sm" shape="pill" onClick={() => { void handleCreateQuickItem("md"); }}>
+										{t("workspaceStart.createMarkdown", "Markdown 文档")}
+									</Button>
+									<Button type="button" variant="secondary" size="sm" shape="pill" onClick={() => uploadInputRef.current?.click()}>
+										{t("workspaceStart.uploadAction", "上传")}
+									</Button>
+								</div>
 							</div>
 						) : null}
 
-						<StartPageFilterBar
-							query={query}
-							onQueryChange={setQuery}
-							scope={scope}
-							onScopeChange={setScope}
-							kind={kind}
-							onKindChange={setKind}
-							folderFilter={folderFilter}
-							onFolderFilterChange={setFolderFilter}
-							topFolders={topFolders}
-						/>
+						{recent.length > COLLAPSED_COUNT ? (
+							<button
+								type="button"
+								aria-expanded={expanded}
+								onClick={() => setExpanded((prev) => !prev)}
+								className="mx-auto my-2 cursor-pointer border-0 bg-transparent text-inno-caption font-medium text-inno-accent hover:underline"
+							>
+								{expanded
+									? t("workspaceStart.showLess")
+									: t("workspaceStart.showMore", { count: recent.length - COLLAPSED_COUNT })}
+							</button>
+						) : null}
+					</section>
 
-						{state.error ? <p role="alert" className="text-sm text-[var(--inno-danger)]">{t("workspaceStart.loadFailed")}</p> : null}
-
-						<section aria-label={t("workspaceStart.recent")}>
-							<div id={listId}>
-								{(["today", "yesterday", "earlier"] as const).map((key) => {
-									const entries = visible.filter((file) => group(file.occurredAt) === key);
-									return entries.length ? (
-										<div key={key} role="group" aria-label={t(`workspaceStart.${key}`)} className="mt-2 first:mt-0">
-											<h4 className="py-1 text-xs text-[var(--inno-text-subtle)]">{t(`workspaceStart.${key}`)}</h4>
-											{entries.map((file) => renderFileRow(file))}
-										</div>
-									) : null;
-								})}
-							</div>
-							{recent.length > COLLAPSED_COUNT ? (
-								<div className="mt-2 flex justify-center">
-									<Button variant="ghost" size="sm" shape="pill" aria-expanded={expanded} aria-controls={listId} onClick={() => setExpanded(!expanded)}>
-										{expanded ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
-										{t(expanded ? "workspaceStart.showLess" : "workspaceStart.showMore", { count: recent.length - COLLAPSED_COUNT })}
-									</Button>
-								</div>
-							) : null}
-							{!recent.length && !drafts.length ? (
-								<div className="flex flex-col items-center gap-3 py-10 text-center text-sm text-[var(--inno-text-muted)]">
-									<FolderClosed size={26} strokeWidth={1.5} className="text-[var(--inno-text-subtle)]" />
-									<p role="status">
-										{state.loading
-											? t("workspaceStart.loading")
-											: folderFilter && !query.trim() && kind === "all"
-												? `文件夹「${folderFilter}/」暂无文件，可直接拖入文件到此页面或点击上方「上传文件」`
-												: t(query.trim() || kind !== "all" || folderFilter ? "workspaceStart.noMatches" : "workspaceStart.empty")}
-									</p>
-								</div>
-							) : null}
-						</section>
-					</div>
-
-					{state.activityError ? <p className="text-xs text-[var(--inno-text-subtle)]">{t("workspaceStart.activityFailed")}</p> : null}
+					{state.activityError ? (
+						<p className="text-xs text-inno-text-subtle">{t("workspaceStart.activityFailed")}</p>
+					) : null}
 				</div>
 			</div>
+
+			<CreateFolderDialog
+				open={createDirOpen}
+				folderName={newDirName}
+				error={createDirError}
+				creating={creatingDir}
+				onFolderNameChange={setNewDirName}
+				onClose={() => setCreateDirOpen(false)}
+				onSubmit={() => { void submitCreateDir(); }}
+			/>
+
+			{renameTarget ? (
+				<RenameWorkspaceFileDialog
+					key={renameTarget.path}
+					file={renameTarget}
+					onClose={() => setRenameTarget(null)}
+					onRenamed={(oldPath, nextName) => {
+						const slash = oldPath.lastIndexOf("/");
+						const nextPath = slash >= 0 ? `${oldPath.slice(0, slash + 1)}${nextName}` : nextName;
+						if (pins.includes(`file:${oldPath}`)) {
+							const nextPins = pins.map((entry) => (entry === `file:${oldPath}` ? `file:${nextPath}` : entry));
+							writePins(state.workspaceId, nextPins);
+							setPins(nextPins);
+						}
+					}}
+				/>
+			) : null}
 		</div>
 	);
 }

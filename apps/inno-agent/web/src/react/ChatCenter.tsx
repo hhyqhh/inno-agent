@@ -25,7 +25,10 @@ import { useChatScroll } from "./chat/useChatScroll.js";
 import { rememberWsChoice, useChatWorkspace } from "./chat/useChatWorkspace.js";
 import { WorkspaceSwitchConfirm } from "./chat/WorkspaceSwitchConfirm.js";
 import type { ConversationSearchTarget } from "./chat/chat-scroll.js";
-import { HomeShortcuts } from "./home/HomeShortcuts.js";
+import type { RefObject } from "react";
+import type { WorkspaceMeta } from "../api/workspaces.js";
+import { useHomeDashboard } from "./home/HomeShortcuts.js";
+import { SkillQuickBar } from "./home/SkillQuickBar.js";
 import { WorkspaceConfigurationDialog } from "./home/WorkspaceConfigurationDialog.js";
 import { WorkspaceSwitcher } from "./WorkspaceSwitcher.js";
 import { Tooltip } from "./ui/index.js";
@@ -221,7 +224,7 @@ export const ChatCenter = memo(function ChatCenter({
 			workspaces={workspaces.list}
 			selectedWorkspaceId={selectedWorkspaceId}
 			selectedKind={selectedKind}
-			onCreate={() => setConfigurationWorkspace("new")}
+			onCreate={(initialName) => setConfigurationWorkspace({ kind: "new", initialName })}
 			onEdit={setConfigurationWorkspace}
 			busy={isSwitchingWorkspace}
 			disabled={isUploading || Boolean(chat.pendingQuestion) || Boolean(chat.pendingPermission)}
@@ -347,40 +350,38 @@ export const ChatCenter = memo(function ChatCenter({
 	);
 
 	if (isWelcome) {
+		const selectedWorkspace = workspaces.list.find((ws) => ws.id === selectedWorkspaceId);
+		const welcomeDisabled = isUploading || Boolean(chat.pendingQuestion) || Boolean(chat.pendingPermission);
 		return (
 			<>
-				<ChatWelcome
+				<WelcomeChatStage
+					workspaces={workspaces.list}
+					workspacesLoading={!workspaces.hasLoaded}
+					selectedWorkspace={selectedWorkspace}
+					selectedWorkspaceId={selectedWorkspaceId}
+					disabled={welcomeDisabled}
+					composerRef={composerRef}
 					topOverlay={queuePanel}
 					questionHint={questionHint}
 					busyBlocker={busyBlocker}
 					composer={renderComposer(t("chat.welcomePlaceholder"))}
 					wsError={wsError}
-					shortcuts={(
-						<HomeShortcuts
-							workspaces={workspaces.list}
-							workspacesLoading={!workspaces.hasLoaded}
-							selectedId={selectedWorkspaceId}
-							disabled={isUploading || Boolean(chat.pendingQuestion) || Boolean(chat.pendingPermission)}
-							onSelect={(workspaceId) => {
-								void handleWorkspaceChange({ kind: "workspace", workspaceId });
-								composerRef.current?.focusInput();
-							}}
-							onOpenSession={(sessionId) => {
-								void useSessionsStore.getState().openSession(sessionId);
-							}}
-							onCreate={() => setConfigurationWorkspace("new")}
-							onEdit={setConfigurationWorkspace}
-						/>
-					)}
+					onSelectWorkspace={(workspaceId) => {
+						void handleWorkspaceChange({ kind: "workspace", workspaceId });
+						composerRef.current?.focusInput();
+					}}
+					onCreateWorkspace={() => setConfigurationWorkspace({ kind: "new" })}
+					onEditWorkspace={setConfigurationWorkspace}
 				/>
 				{configurationWorkspace ? (
 					<WorkspaceConfigurationDialog
-						workspace={configurationWorkspace === "new" ? undefined : configurationWorkspace}
+						workspace={"kind" in configurationWorkspace ? undefined : configurationWorkspace}
+						initialName={"kind" in configurationWorkspace ? configurationWorkspace.initialName : undefined}
 						workspaces={workspaces.list}
 						onClose={() => setConfigurationWorkspace(null)}
 						onSaved={(workspace, pin) => {
 							if (pin) useHomeShortcutsStore.getState().add(`workspace:${workspace.id}`);
-							if (configurationWorkspace === "new") {
+							if ("kind" in configurationWorkspace) {
 								void handleWorkspaceChange({ kind: "workspace", workspaceId: workspace.id });
 								rememberWsChoice("existing", workspace.id);
 							}
@@ -433,3 +434,80 @@ export const ChatCenter = memo(function ChatCenter({
 		</>
 	);
 });
+
+function WelcomeChatStage({
+	workspaces,
+	workspacesLoading,
+	selectedWorkspace,
+	selectedWorkspaceId,
+	disabled,
+	composerRef,
+	topOverlay,
+	questionHint,
+	busyBlocker,
+	composer,
+	wsError,
+	onSelectWorkspace,
+	onCreateWorkspace,
+	onEditWorkspace,
+}: {
+	workspaces: WorkspaceMeta[];
+	workspacesLoading: boolean;
+	selectedWorkspace: WorkspaceMeta | undefined;
+	selectedWorkspaceId: string | null;
+	disabled: boolean;
+	composerRef: RefObject<ChatComposerSectionHandle | null>;
+	topOverlay: ReactNode;
+	questionHint: ReactNode;
+	busyBlocker: ReactNode;
+	composer: ReactNode;
+	wsError: string;
+	onSelectWorkspace: (workspaceId: string) => void;
+	onCreateWorkspace: () => void;
+	onEditWorkspace: (workspace: WorkspaceMeta) => void;
+}) {
+	const dashboard = useHomeDashboard({
+		workspaces,
+		workspacesLoading,
+		selectedId: selectedWorkspaceId,
+		disabled,
+		onSelect: onSelectWorkspace,
+		onOpenSession: (sessionId) => {
+			void useSessionsStore.getState().openSession(sessionId);
+		},
+		onPickSkill: (skillName, starterPrompt) => {
+			composerRef.current?.insertSkillPrompt(skillName, starterPrompt);
+		},
+		onUsePrompt: (promptText, workspaceId) => {
+			if (workspaceId) onSelectWorkspace(workspaceId);
+			composerRef.current?.fillPrompt(promptText);
+		},
+		onCreate: onCreateWorkspace,
+		onEdit: onEditWorkspace,
+	});
+
+	return (
+		<>
+			<ChatWelcome
+				topOverlay={topOverlay}
+				questionHint={questionHint}
+				busyBlocker={busyBlocker}
+				composer={composer}
+				skillBar={(
+					<SkillQuickBar
+						workspace={selectedWorkspace}
+						disabled={disabled}
+						onPickSkill={(skillName, prompt) => composerRef.current?.insertSkillPrompt(skillName, prompt)}
+						onOpenSkillsPage={() => useAppStore.getState().setPage("skills")}
+					/>
+				)}
+				compactHome={dashboard.briefCollapsed}
+				organizerOpen={dashboard.organizerOpen}
+				organizer={dashboard.organizer}
+				shortcuts={dashboard.brief}
+				wsError={wsError}
+			/>
+			{dashboard.dialogs}
+		</>
+	);
+}

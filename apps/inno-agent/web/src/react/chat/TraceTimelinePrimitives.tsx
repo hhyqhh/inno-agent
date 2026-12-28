@@ -110,14 +110,22 @@ function useLiveTickNow(enabled: boolean): number {
 function ShimmerText({ text, fullLine = false }: { text: string; fullLine?: boolean }) {
 	return (
 		<span
-			className={`inno-trace-title-shimmer-target relative ${fullLine ? "is-full-line block max-w-full overflow-hidden text-ellipsis [white-space:inherit] [overflow-wrap:inherit] [word-break:inherit]" : "inline-block align-top"}`}
+			className={`inno-trace-title-shimmer-target relative ${fullLine ? "is-full-line block max-w-full overflow-hidden text-ellipsis [white-space:inherit] [overflow-wrap:inherit] [word-break:inherit]" : "inline-block max-w-full align-top"}`}
 		>
 			{text}
 			<span
-				className="inno-trace-title-shimmer block absolute inset-0 overflow-hidden text-ellipsis pointer-events-none text-[color-mix(in_srgb,var(--inno-background)_78%,transparent)] dark:text-[color-mix(in_srgb,var(--inno-text)_85%,transparent)] [font:inherit] [line-height:inherit] [white-space:inherit] [overflow-wrap:inherit] [word-break:inherit] will-change-[opacity] [animation:inno-trace-shimmer_1.8s_ease-in-out_infinite]"
+				className="inno-trace-title-shimmer block absolute inset-0 overflow-hidden pointer-events-none select-none [font:inherit] [line-height:inherit] [white-space:inherit] [overflow-wrap:inherit] [word-break:inherit]"
 				aria-hidden="true"
 			>
-				{text}
+				<span
+					className="inno-trace-title-shimmer-mask block w-full h-full will-change-transform [mask-image:linear-gradient(105deg,transparent_18%,rgba(0,0,0,0.45)_36%,black_50%,rgba(0,0,0,0.45)_64%,transparent_82%)] [mask-size:100%_100%] [mask-repeat:no-repeat] [animation:inno-trace-shimmer_2.2s_linear_infinite]"
+				>
+					<span
+						className="inno-trace-title-shimmer-text block w-full h-full overflow-hidden text-ellipsis text-[color-mix(in_srgb,var(--inno-background)_78%,transparent)] dark:text-[color-mix(in_srgb,var(--inno-text)_85%,transparent)] [font:inherit] [line-height:inherit] [white-space:inherit] [overflow-wrap:inherit] [word-break:inherit] will-change-transform [animation:inno-trace-shimmer-counter_2.2s_linear_infinite]"
+					>
+						{text}
+					</span>
+				</span>
 			</span>
 		</span>
 	);
@@ -172,7 +180,7 @@ function TraceRowSummaryContent({
 				{iconFor(step)}
 			</span>
 			<span
-				className={`inno-trace-row-title relative min-w-0 overflow-hidden text-ellipsis whitespace-nowrap [overflow-wrap:normal] break-normal ${inPreview ? "max-w-[520px]" : ""} ${isShimmering ? "is-shimmering text-inno-text-muted [-webkit-text-fill-color:currentColor]" : ""} ${streamingThinkingSummary ? "is-fixed-label flex-none" : "flex-[0_1_auto]"}`}
+				className={`inno-trace-row-title relative min-w-0 overflow-hidden text-ellipsis whitespace-nowrap [overflow-wrap:normal] break-normal ${inPreview ? "max-w-[520px]" : ""} ${isShimmering ? "is-shimmering text-inno-text-muted" : ""} ${streamingThinkingSummary ? "is-fixed-label flex-none" : "flex-[0_1_auto]"}`}
 			>
 				{isFullLineShimmer ? (
 					<ShimmerText text={summary} fullLine />
@@ -429,7 +437,7 @@ export const TraceRunRow = memo(function TraceRunRow({
 				) : (
 					<>
 						<span className="inno-trace-icon inline-flex items-center justify-center flex-none w-3.5 text-current"><TraceIcon kind={icon} /></span>
-						<span className={`inno-trace-row-title relative flex-[0_1_auto] min-w-0 max-w-[520px] overflow-hidden text-ellipsis whitespace-nowrap [overflow-wrap:normal] break-normal ${isLiveTail && !hasActiveMember ? "is-shimmering text-inno-text-muted [-webkit-text-fill-color:currentColor]" : ""}`}>
+						<span className={`inno-trace-row-title relative flex-[0_1_auto] min-w-0 max-w-[520px] overflow-hidden text-ellipsis whitespace-nowrap [overflow-wrap:normal] break-normal ${isLiveTail && !hasActiveMember ? "is-shimmering text-inno-text-muted" : ""}`}>
 							{isLiveTail && !hasActiveMember ? <ShimmerText text={text} fullLine /> : text}
 						</span>
 					</>
@@ -475,7 +483,7 @@ export const TraceLiveFooter = memo(function TraceLiveFooter({
 			transition={transition}
 		>
 			<WorkingLogo />
-			<span className="inno-trace-live-label is-shimmering inline-flex items-center min-w-0 leading-5 whitespace-nowrap text-inno-text-muted [-webkit-text-fill-color:currentColor]">
+			<span className="inno-trace-live-label is-shimmering inline-flex items-center min-w-0 leading-5 whitespace-nowrap text-inno-text-muted">
 				<ShimmerText text={label} />
 			</span>
 			{durationMs !== undefined ? (

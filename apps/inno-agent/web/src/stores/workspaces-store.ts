@@ -12,6 +12,7 @@ import {
 	type WorkspaceMeta,
 	type WorkspaceMigrationResult,
 } from "../api/workspaces.js";
+import { useWorkspaceStore } from "./workspace-store.js";
 
 export interface WorkspacesState {
 	workspaces: WorkspaceMeta[];
@@ -97,5 +98,10 @@ export const useWorkspacesStore = create<WorkspacesState>()((set, get) => ({
 	async remove(id: string, removeFiles = false): Promise<void> {
 		await deleteWorkspace(id, removeFiles);
 		set((state) => ({ workspaces: state.workspaces.filter((w) => w.id !== id) }));
+		if (useWorkspaceStore.getState().activeWorkspaceId === id) {
+			// Never leave the file panel pointing at a deleted workspace ID.
+			const tempWorkspaceId = get().workspaces.find((w) => w.isTemp)?.id ?? null;
+			void useWorkspaceStore.getState().setActiveWorkspace(tempWorkspaceId);
+		}
 	},
 }));

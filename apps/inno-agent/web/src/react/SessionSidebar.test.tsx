@@ -356,6 +356,57 @@ describe("Desktop sidebar message/file navigation", () => {
 		expect(useAppStore.getState().sidebarCollapsed).toBe(false);
 	});
 
+	it("collapses the pinned sidebar immediately when dragged 100px past minimum width without flashing pre-drag width", () => {
+		vi.useFakeTimers();
+		useAppStore.setState({ sidebarWidth: 300, sidebarCollapsed: false });
+		const onResizingChange = vi.fn();
+		const { container } = render(<div className="app-layout"><Layout onResizingChange={onResizingChange} /></div>);
+		const layoutEl = container.querySelector(".app-layout") as HTMLElement;
+		const panel = container.querySelector("#session-sidebar-panel") as HTMLElement;
+		const chatTrack = container.querySelector(".inno-desktop-chat-shell") as HTMLElement;
+		const handle = screen.getByRole("separator", { name: "sidebar.resize" });
+		pointer(handle, "pointerdown", 352);
+		// 300 - (352 - 173) = 121px (> 220 - 100 = 120): clamped to 220, not collapsed.
+		pointer(window, "pointermove", 173);
+		act(() => vi.advanceTimersByTime(32));
+		expect(useAppStore.getState().sidebarCollapsed).toBe(false);
+		expect(layoutEl.style.getPropertyValue("--sidebar-content-w")).toContain("220px");
+
+		// 300 - (352 - 172) = 120px (<= 220 - 100): collapses immediately, keeping 220px during exit transition.
+		pointer(window, "pointermove", 172);
+		act(() => vi.advanceTimersByTime(32));
+		expect(useAppStore.getState().sidebarCollapsed).toBe(true);
+		expect(useAppStore.getState().sidebarWidth).toBe(300);
+		expect(layoutEl.style.getPropertyValue("--sidebar-content-w")).toContain("220px");
+		expect(document.body.classList.contains("inno-ui-resizing-columns")).toBe(false);
+		expect(onResizingChange.mock.calls).toEqual([[true], [false]]);
+
+		// Once exit transitions finish, --sidebar-content-w silently restores to 300px while hidden.
+		fireEvent.transitionEnd(panel, { propertyName: "clip-path" });
+		fireEvent.transitionEnd(chatTrack, { propertyName: "grid-template-columns" });
+		expect(layoutEl.style.getPropertyValue("--sidebar-content-w")).toContain("300px");
+
+		// Subsequent pointerup does not overwrite width.
+		pointer(window, "pointerup", 150);
+		expect(useAppStore.getState().sidebarWidth).toBe(300);
+	});
+
+	it("closes a hover preview sidebar immediately when dragged 100px past minimum width", () => {
+		vi.useFakeTimers();
+		useAppStore.setState({ page: "skills", sidebarWidth: 300, sidebarCollapsed: false });
+		const { container } = render(<Layout />);
+		fireEvent.pointerEnter(screen.getByRole("radio", { name: "nav.chat" }));
+		const panel = container.querySelector("#session-sidebar-panel") as HTMLElement;
+		expect(panel.getAttribute("aria-hidden")).toBe("false");
+		const handle = screen.getByRole("separator", { name: "sidebar.resize" });
+		pointer(handle, "pointerdown", 352);
+		pointer(window, "pointermove", 172);
+		act(() => vi.advanceTimersByTime(32));
+		expect(panel.getAttribute("aria-hidden")).toBe("true");
+		expect(useAppStore.getState().sidebarWidth).toBe(300);
+		expect(useAppStore.getState().sidebarCollapsed).toBe(false);
+	});
+
 	it("supports vertical keyboard selection", async () => {
 		render(<Layout />);
 		const messages = screen.getByRole("radio", { name: "nav.chat" });
@@ -1487,6 +1538,14 @@ describe("Sidebar & Search typography and hover-height regression guards", () =>
 		expect(sidebarCss).toMatch(new RegExp(String.raw`\.inno-session-view \[data-sidebar-list-view="workspaces"\] \.inno-sidebar-group-sessions \.inno-sidebar-session-card\[data-row-mode="single"\]:has\(\.inno-sidebar-session-actions\):is\(:hover, :focus-within, \[data-menu-open\], \[data-state\$="-open"\]\) \.inno-session-head > ${activeLiveSelector}\s*\{\s*opacity:\s*1;\s*pointer-events:\s*auto;\s*\}`));
 		const touchBlock = sidebarCss.slice(sidebarCss.indexOf("@media (hover: none), (pointer: coarse)"));
 		expect(touchBlock).toMatch(new RegExp(String.raw`\.inno-session-view \.inno-sidebar-session-card\[data-row-mode="single"\]:has\(\.inno-sidebar-session-actions\):is\(:hover, :focus-within, \[data-menu-open\], \[data-state\$="-open"\]\) \.inno-session-head > ${activeLiveSelector}\s*\{\s*opacity:\s*1;\s*pointer-events:\s*auto;\s*\}`));
+		// Double-row hover flows actions into the subrow. Tailwind v4 emits `-translate-y-1/2`
+		// as the standalone `translate` property driven by `--tw-translate-y`, so `transform: none`
+		// alone leaves hovered actions shifted up half their height onto the title line. The reset
+		// must target the variable: lightningcss drops a static `translate: none` at build time.
+		expect(sidebarCss).toMatch(new RegExp(String.raw`\.inno-sidebar-session-card\[data-row-mode="double"\]:is\(:hover, :focus-within, \[data-menu-open\], \[data-state\$="-open"\]\) \.inno-sidebar-session-actions\s*\{[^}]*position:\s*static;[^}]*transform:\s*none;[^}]*--tw-translate-y:\s*0;[^}]*margin-right:\s*-4px;`));
+		// Coarse pointers re-center actions absolutely; the Tailwind translate variable must be
+		// zeroed there so it cannot stack with `transform: translateY(-50%)`.
+		expect(touchBlock).toMatch(/\.inno-sidebar-session-card \.inno-sidebar-session-actions,\s*\.inno-sidebar-session-card\[data-row-mode="double"\]:is\(:hover, :focus-within, \[data-menu-open\], \[data-state\$="-open"\]\) \.inno-sidebar-session-actions\s*\{[^}]*top:\s*50%;\s*--tw-translate-y:\s*0;\s*transform:\s*translateY\(-50%\);/);
 		// Session opening no longer swaps actions/spinner in place via [aria-busy].
 		expect(sidebarCss).not.toContain("[aria-busy]");
 		// Preview card clamps long copy to 4 lines and wraps unbroken tokens.

@@ -196,7 +196,7 @@ export function SearchableSelect({
 						</div>
 						<Command.List
 							aria-label={ariaLabel}
-							className="inno-ui-searchable-select-list flex min-h-0 flex-auto flex-col gap-0.5 overflow-x-hidden overflow-y-auto [scrollbar-gutter:stable] [&>div]:w-full [&>div]:min-w-0"
+							className="inno-ui-searchable-select-list inno-stable-scroll flex min-h-0 flex-auto flex-col gap-0.5 overflow-x-hidden overflow-y-auto [&>div]:w-full [&>div]:min-w-0"
 							style={{ maxHeight: maxListHeight }}
 						>
 							<Command.Empty className="inno-ui-searchable-select-empty px-2 py-[18px] text-inno-text-subtle text-xs text-center">{emptyMessage}</Command.Empty>

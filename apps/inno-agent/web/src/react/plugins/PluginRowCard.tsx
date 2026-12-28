@@ -6,7 +6,7 @@ import { isProgressActive, StatusPill } from "./plugin-helpers.js";
 import { PluginBadge } from "./PluginGlyph.js";
 
 const CARD_BASE =
-	"group relative overflow-hidden flex h-full min-w-0 w-full cursor-pointer items-center gap-3.5 rounded-lg border border-[var(--inno-border)] bg-[var(--inno-surface)] px-3.5 py-3 text-left transition-[background-color,border-color] duration-[var(--inno-dur-ui)] ease-[var(--inno-ease-out)] hover:border-[var(--inno-border-strong)] hover:bg-[var(--inno-surface-raised)] focus-visible:outline-none focus-visible:border-[var(--inno-border-strong)]";
+	"group relative overflow-hidden flex h-full min-w-0 w-full cursor-pointer items-center gap-3.5 rounded-lg border border-[var(--inno-border)] bg-[var(--inno-surface)] px-4 py-3.5 text-left transition-[background-color,border-color] duration-[var(--inno-dur-ui)] ease-[var(--inno-ease-out)] hover:border-[var(--inno-border-strong)] hover:bg-[var(--inno-surface-raised)] focus-visible:outline-none focus-visible:border-[var(--inno-border-strong)]";
 
 const ENABLE_BUTTON_CLASS =
 	"!border-[color-mix(in_srgb,var(--inno-accent)_22%,transparent)] !bg-[var(--inno-accent-soft)] !text-[var(--inno-accent)] hover:!border-[color-mix(in_srgb,var(--inno-accent)_36%,transparent)] hover:!bg-[color-mix(in_srgb,var(--inno-accent)_16%,var(--inno-surface))]";

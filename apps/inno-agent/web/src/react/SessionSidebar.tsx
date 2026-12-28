@@ -10,7 +10,6 @@ import {
 	DropdownMenuSeparator,
 	DropdownMenuTrigger,
 	SegmentedControl,
-	ResizeHandle,
 	Tooltip,
 	promptAlert,
 	promptConfirm,
@@ -36,7 +35,7 @@ import {
 } from "lucide-react";
 import { useShallow } from "zustand/react/shallow";
 import { useAppStore, type AppPage } from "../stores/app-store.js";
-import { CHAT_ONLY_BP, DESKTOP_SIDEBAR_MIN_WIDTH, DESKTOP_SIDEBAR_RAIL_WIDTH, getEffectiveWorkspaceWidth, getMaximumSidebarWidth } from "../stores/app-layout.js";
+import { CHAT_ONLY_BP, DESKTOP_SIDEBAR_MIN_WIDTH, getEffectiveWorkspaceWidth, getMaximumSidebarWidth } from "../stores/app-layout.js";
 import { useChatStore } from "../stores/chat-store.js";
 import { filterSessions, useSessionsStore } from "../stores/sessions-store.js";
 import { useSkillsStore } from "../stores/skills-store.js";
@@ -54,7 +53,7 @@ import {
 } from "./sidebar/sidebar-prefs.js";
 import { SidebarIcon } from "./sidebar/SidebarIcon.js";
 import { DesktopSidebarPreview, SessionCard } from "./sidebar/SidebarItems.js";
-import { NavItem, SidebarUserMenu } from "./sidebar/SidebarChrome.js";
+import { applySidebarContentWidth, NavItem, SidebarUserMenu, SidebarWidthResizeHandle } from "./sidebar/SidebarChrome.js";
 import { SidebarDialogs } from "./sidebar/SidebarDialogs.js";
 import { SidebarRail, type SidebarView } from "./sidebar/SidebarRail.js";
 import { useSidebarGroups } from "./sidebar/useSidebarGroups.js";
@@ -161,7 +160,6 @@ export function SessionSidebar({ collapsed, overlayOpen = false, onDismissOverla
 	const layout = useAppStore(
 		useShallow((s) => ({
 			page: s.page,
-			sidebarWidth: s.sidebarWidth,
 			workspaceMode: s.workspaceMode,
 		})),
 	);
@@ -183,6 +181,7 @@ export function SessionSidebar({ collapsed, overlayOpen = false, onDismissOverla
 	const desktopPanelRef = useRef<HTMLElement>(null);
 	const notebookPanelRef = useRef<HTMLElement>(null);
 	const sidebarResizingRef = useRef(false);
+	const needsSidebarWidthRestoreRef = useRef(false);
 	const previousCollapsed = useRef(collapsed);
 	const previousPage = useRef(page);
 	const previousWorkspaceMode = useRef(layout.workspaceMode);
@@ -317,28 +316,25 @@ export function SessionSidebar({ collapsed, overlayOpen = false, onDismissOverla
 		});
 		if (!containsPointer) preview.schedulePointerClose();
 	}, [onResizingChange, preview.schedulePointerClose]);
-	const previewSidebarWidth = useCallback((width: number) => {
-		const layoutEl = (desktopPanelRef.current ?? notebookPanelRef.current ?? desktopRailRef.current)?.closest<HTMLElement>(".app-layout");
-		if (layoutEl) {
-			layoutEl.style.setProperty("--sidebar-content-w", `min(${width}px, calc(100vw - ${DESKTOP_SIDEBAR_RAIL_WIDTH + 8}px))`);
-		}
-	}, []);
-	const commitSidebarWidth = useCallback((width: number) => {
-		useAppStore.getState().setSidebarWidth(width);
-	}, []);
+	const previewSidebarWidth = useCallback((width: number) => { applySidebarContentWidth((desktopPanelRef.current ?? notebookPanelRef.current ?? desktopRailRef.current)?.closest<HTMLElement>(".app-layout"), width); }, []);
+	const commitSidebarWidth = useCallback((width: number) => { useAppStore.getState().setSidebarWidth(width); }, []);
+	const collapseSidebarFromResize = useCallback((isPreviewPanel: boolean) => {
+		needsSidebarWidthRestoreRef.current = true;
+		if (overlayOpen) onDismissOverlay?.(); else if (isPreviewPanel) preview.closePreview(); else useAppStore.getState().setSidebarCollapsed(true);
+	}, [onDismissOverlay, overlayOpen, preview.closePreview]);
 	const handleExpandAnimationEnd = useCallback(() => {
-		if (expandTimerRef.current !== null) {
-			window.clearTimeout(expandTimerRef.current);
-			expandTimerRef.current = null;
-		}
+		if (expandTimerRef.current !== null) { window.clearTimeout(expandTimerRef.current); expandTimerRef.current = null; }
 		setIsExpanding(false);
 	}, []);
 	const handleCollapseTransitionEnd = useCallback((part: "panel" | "chatTrack") => {
 		if (!collapsed || !isCollapsing || !hasPinnedSidebar) return;
 		const ended = { ...collapseTransitionEndsRef.current, [part]: true };
 		collapseTransitionEndsRef.current = ended;
-		if (ended.panel && ended.chatTrack) setIsCollapsing(false);
-	}, [collapsed, hasPinnedSidebar, isCollapsing]);
+		if (ended.panel && ended.chatTrack) {
+			setIsCollapsing(false);
+			if (needsSidebarWidthRestoreRef.current) { needsSidebarWidthRestoreRef.current = false; previewSidebarWidth(useAppStore.getState().sidebarWidth); }
+		}
+	}, [collapsed, hasPinnedSidebar, isCollapsing, previewSidebarWidth]);
 
 	useLayoutEffect(() => {
 		const wasCollapsed = previousCollapsed.current;
@@ -413,8 +409,9 @@ export function SessionSidebar({ collapsed, overlayOpen = false, onDismissOverla
 				setIsExpanding(false);
 			}
 			if (!collapsed || !hasPinnedSidebar) setSuppressSidebarFade(false);
+			if (needsSidebarWidthRestoreRef.current) { needsSidebarWidthRestoreRef.current = false; previewSidebarWidth(useAppStore.getState().sidebarWidth); }
 		}
-	}, [collapsed, hasPinnedSidebar, layout.workspaceMode, page, preview.previewOpen, workbenchSidebar]);
+	}, [collapsed, hasPinnedSidebar, layout.workspaceMode, page, preview.previewOpen, previewSidebarWidth, workbenchSidebar]);
 
 	useEffect(() => {
 		if (preview.previewOpen) setSuppressSidebarFade(false);
@@ -799,7 +796,7 @@ export function SessionSidebar({ collapsed, overlayOpen = false, onDismissOverla
 				) : null}
 				<div
 					ref={sessionListScrollRef}
-					className="h-full overflow-y-auto pl-2 pr-1.5 pb-[var(--inno-scroll-bottom-fade-size)] sidebar-scroll inno-scroll-bottom-fade"
+					className="h-full overflow-y-auto pt-1 pl-2 pr-1.5 pb-[var(--inno-scroll-bottom-fade-size)] sidebar-scroll inno-scroll-bottom-fade"
 					onScroll={(event) => setSessionListScrolled(event.currentTarget.scrollTop > 0)}
 				>
 					<WorkspaceGroupList
@@ -923,12 +920,12 @@ export function SessionSidebar({ collapsed, overlayOpen = false, onDismissOverla
 					onPointerLeave={schedulePreviewPointerClose}
 					onFocusLeave={preview.scheduleClose}
 					resizeHandle={chatPanelVisible && !(isCollapsing && page === "chat") ? (
-						<ResizeHandle
-							value={layout.sidebarWidth}
+						<SidebarWidthResizeHandle
 							min={DESKTOP_SIDEBAR_MIN_WIDTH}
 							max={getMaximumChatSidebarWidth}
 							onValueChange={previewSidebarWidth}
 							onValueCommit={commitSidebarWidth}
+							onCollapse={() => collapseSidebarFromResize(chatPanelPreview)}
 							onResizeStart={startSidebarResize}
 							onResizeEnd={finishSidebarResize}
 							aria-label={t("sidebar.resize")}
@@ -962,12 +959,12 @@ export function SessionSidebar({ collapsed, overlayOpen = false, onDismissOverla
 						onPointerLeave={schedulePreviewPointerClose}
 						onFocusLeave={preview.scheduleClose}
 						resizeHandle={notebookPanelVisible && !(isCollapsing && page === "notebook") ? (
-							<ResizeHandle
-								value={layout.sidebarWidth}
+							<SidebarWidthResizeHandle
 								min={DESKTOP_SIDEBAR_MIN_WIDTH}
 								max={maximumNotebookSidebarWidth}
 								onValueChange={previewSidebarWidth}
 								onValueCommit={commitSidebarWidth}
+								onCollapse={() => collapseSidebarFromResize(notebookPanelPreview)}
 								onResizeStart={startSidebarResize}
 								onResizeEnd={finishSidebarResize}
 								aria-label={t("sidebar.resize")}

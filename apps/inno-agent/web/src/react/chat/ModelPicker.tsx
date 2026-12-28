@@ -114,7 +114,7 @@ function ThinkingLevelSection({
 
 	const maxBadgeActive = isMaxThinking && !locked;
 	const valueToneClass = maxBadgeActive
-		? "border-[color-mix(in_srgb,var(--inno-slider-fill-max)_22%,transparent)] bg-[color-mix(in_srgb,var(--inno-slider-fill-max)_10%,var(--inno-surface))] text-inno-text-subtle"
+		? "border-[color-mix(in_srgb,var(--inno-slider-fill-max)_28%,transparent)] bg-[linear-gradient(100deg,color-mix(in_srgb,var(--inno-slider-fill)_12%,var(--inno-surface))_0%,color-mix(in_srgb,var(--inno-slider-fill-max)_16%,var(--inno-surface))_100%)] shadow-[0_1px_6px_-1px_color-mix(in_srgb,var(--inno-slider-fill-max)_26%,transparent),inset_0_1px_0_rgba(255,255,255,0.45)] text-inno-text-subtle"
 		: displayTier === "low" || displayTier === "mid"
 			? "border-transparent bg-inno-accent-soft text-inno-accent"
 			: "border-transparent bg-inno-surface-muted text-inno-text-subtle";
@@ -128,11 +128,11 @@ function ThinkingLevelSection({
 			transition={sectionTransition}
 		>
 			<Separator decorative={false} className="inno-composer-model-separator mx-2 mt-1.5 mb-0 data-[orientation=horizontal]:w-auto" />
-			<div className="inno-composer-thinking px-2 pt-[9px] pb-1" data-testid="composer-thinking">
+			<div className="inno-composer-thinking px-2.5 pt-[9px] pb-1" data-testid="composer-thinking">
 				<div className="inno-composer-thinking-heading mb-[7px] flex min-h-[22px] items-center justify-between gap-2">
-					<span className="inno-composer-thinking-title text-inno-caption font-medium text-inno-text">{t("chat.thinkingLevel")}</span>
+					<span className="inno-composer-thinking-title text-inno-caption font-semibold leading-[1.35] text-inno-text">{t("chat.thinkingLevel")}</span>
 					<span
-						className={`inno-composer-thinking-value inline-grid h-[22px] min-w-[40px] place-items-center rounded-md border px-2 text-xs font-medium transition-[background-color,color,border-color] duration-[var(--inno-dur-ui)] ease-inno-out ${valueToneClass}`}
+						className={`inno-composer-thinking-value inline-grid h-[22px] min-w-[48px] place-items-center overflow-hidden rounded-full border px-2.5 text-xs font-medium transition-[background-color,color,border-color,box-shadow] duration-[var(--inno-dur-ui)] ease-inno-out ${valueToneClass}`}
 						data-testid="composer-thinking-value"
 						data-tier={displayTier}
 						data-max={maxBadgeActive ? "true" : undefined}
@@ -141,7 +141,7 @@ function ThinkingLevelSection({
 							label={thinkingLevelText(t, displayLevel, currentModel.thinkingLabels)}
 							direction={rollState.direction}
 							className="justify-items-center"
-							textClassName={maxBadgeActive ? "bg-[linear-gradient(90deg,var(--inno-slider-fill)_0%,var(--inno-slider-fill-max)_100%)] bg-clip-text text-transparent [-webkit-text-fill-color:transparent]" : undefined}
+							textClassName={maxBadgeActive ? "font-semibold bg-[linear-gradient(90deg,var(--inno-slider-fill)_0%,var(--inno-slider-fill-max)_100%)] bg-clip-text text-transparent [-webkit-text-fill-color:transparent]" : undefined}
 						/>
 					</span>
 				</div>
@@ -217,8 +217,8 @@ export function ModelPicker({
 				</button>
 			</PopoverTrigger>
 			{/* Reserve top collision padding so the upward popover clears the macOS titlebar/traffic-light inset. */}
-			<PopoverContent align="end" side="top" sideOffset={8} collisionPadding={{ top: 40, right: 8, bottom: 8, left: 8 }} aria-labelledby={headingId} className="inno-composer-model-menu flex w-[min(304px,calc(100vw-24px))] max-h-[min(440px,var(--radix-popover-content-available-height,440px),calc(100dvh-24px))] flex-col overflow-hidden rounded-[14px] p-2">
-				<header className="inno-composer-model-header mb-1 flex h-[30px] flex-none items-center justify-between gap-2 pr-0.5 pl-[9px]">
+			<PopoverContent align="end" side="top" sideOffset={10} collisionPadding={{ top: 40, right: 8, bottom: 8, left: 8 }} aria-labelledby={headingId} className="inno-composer-model-menu flex w-[min(304px,calc(100vw-24px))] max-h-[min(440px,var(--radix-popover-content-available-height,440px),calc(100dvh-24px))] flex-col overflow-hidden rounded-[15px] p-2 shadow-[0_12px_34px_-9px_rgba(32,52,97,0.14),0_2px_6px_rgba(38,56,87,0.03)]">
+				<header className="inno-composer-model-header mb-1 flex h-[30px] flex-none items-center justify-between gap-2 pr-0.5 pl-2.5">
 					<h2 id={headingId} className="inno-composer-model-title m-0 text-inno-caption font-semibold leading-[1.35] text-inno-text">{t("chat.selectModel")}</h2>
 					<button type="button" className="inno-composer-model-manage inline-flex h-[26px] flex-none cursor-pointer items-center gap-1 rounded-[7px] border-0 bg-transparent px-[7px] font-normal text-xs text-inno-text-subtle transition-[background-color,color] duration-[var(--inno-dur-fast)] ease-inno-out hover:bg-inno-surface-muted hover:text-inno-text" onClick={onOpenSettings}>
 						<Settings2 size={13} aria-hidden="true" />
@@ -235,7 +235,7 @@ export function ModelPicker({
 								role="option"
 								aria-selected={selected}
 								aria-disabled={locked || undefined}
-								className={`inno-composer-model-option min-h-9 gap-[9px] rounded-[9px] px-2.5 py-[5px] text-inno-caption leading-[1.4] ${selected ? "bg-inno-accent-soft font-medium text-inno-accent [&:hover:not(:disabled):not([data-disabled='']):not([data-disabled='true']):not([aria-disabled='true'])]:bg-inno-accent-soft" : "font-normal"}`}
+								className="inno-composer-model-option min-h-9 gap-[9px] rounded-[9px] px-2.5 py-[5px] text-inno-caption font-normal leading-[1.4] text-inno-text"
 								onClick={() => {
 									if (isSavingModel || locked) return;
 									onSelect(model);
@@ -248,7 +248,7 @@ export function ModelPicker({
 										<Star size={11} fill="currentColor" strokeWidth={1.5} className="inno-composer-model-option-custom-star flex-none text-[var(--inno-art-gold)]" aria-hidden="true" />
 									) : null}
 								</span>
-								{selected ? <Check size={15} strokeWidth={2.2} className="inno-composer-model-option-check flex-none text-inno-accent" aria-hidden="true" /> : null}
+								{selected ? <Check size={15} strokeWidth={2.2} className="inno-composer-model-option-check flex-none text-inno-text" aria-hidden="true" /> : null}
 							</MenuOption>
 						);
 					})}

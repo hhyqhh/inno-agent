@@ -3,10 +3,9 @@ import { useTranslation } from "react-i18next";
 import { Plus, RefreshCw, Search, X } from "lucide-react";
 import { useShallow } from "zustand/react/shallow";
 import { useJobsStore } from "../stores/jobs-store.js";
-import { useWorkspaceStore } from "../stores/workspace-store.js";
 import { useWorkspacesStore } from "../stores/workspaces-store.js";
 import { listJobRuns, runJob } from "../api/jobs.js";
-import { requiresCheckIn, type CreateJobInput, type JobRunRecord, type ScheduledJob } from "../types/jobs.js";
+import { requiresCheckIn, type JobRunRecord, type ScheduledJob } from "../types/jobs.js";
 import type { CheckInStatus } from "../../../src/shared/checkin-contract.js";
 import {
 	Button,
@@ -27,28 +26,18 @@ import {
 import { CheckInCard } from "./jobs/CheckInCard.js";
 import { JobListItem } from "./jobs/JobListItem.js";
 import { JobRunHistoryList } from "./jobs/JobRunHistoryList.js";
-import { JobFormDialog, type JobFormState } from "./jobs/JobFormDialog.js";
+import { JobFormDialog } from "./jobs/JobFormDialog.js";
+import { localJobDate, useJobFormDialog, useJobScheduleI18n } from "./jobs/useJobFormDialog.js";
 import { runJobInConversation } from "./jobs/runJobInConversation.js";
 import { refreshInAppReminders } from "./chat/ScheduledRunBanner.js";
 import {
-	DEFAULT_SCHEDULE,
 	cronToSchedule,
 	humanizeCron,
 	humanizeSchedule,
-	scheduleToCron,
 } from "../utils/schedule.js";
 
 type JobsTab = "jobs" | "history";
 type JobFilter = "all" | "learning" | "reminder" | "paused";
-
-const defaultForm: JobFormState = {
-	name: "",
-	schedule: { ...DEFAULT_SCHEDULE },
-	taskType: "custom_prompt",
-	workspaceId: "",
-	prompt: "",
-	enabled: true,
-};
 
 const FILTER_OPTIONS: Array<{ value: JobFilter; label: string }> = [
 	{ value: "all", label: "全部" },
@@ -56,12 +45,6 @@ const FILTER_OPTIONS: Array<{ value: JobFilter; label: string }> = [
 	{ value: "reminder", label: "提醒推送" },
 	{ value: "paused", label: "已暂停" },
 ];
-
-function localJobDate(value: string, timeZone: string): string {
-	const parts = new Intl.DateTimeFormat("en", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" })
-		.formatToParts(new Date(value));
-	return ["year", "month", "day"].map((key) => parts.find((part) => part.type === key)?.value).join("-");
-}
 
 export function JobsPanel() {
 	const { t } = useTranslation();
@@ -71,12 +54,8 @@ export function JobsPanel() {
 	const [query, setQuery] = useState("");
 	const searchInputRef = useRef<HTMLInputElement>(null);
 
-	const [showForm, setShowForm] = useState(false);
-	const [newReminder, setNewReminder] = useState(false);
-	const [editingJob, setEditingJob] = useState<ScheduledJob | null>(null);
-	const [form, setForm] = useState<JobFormState>(defaultForm);
-	const [formError, setFormError] = useState<string | null>(null);
-	const [isSaving, setIsSaving] = useState(false);
+	const jobForm = useJobFormDialog();
+	const humanI18n = useJobScheduleI18n();
 
 	const [checkInStatus, setCheckInStatus] = useState<CheckInStatus | null>(null);
 	const [runs, setRuns] = useState<JobRunRecord[]>([]);
@@ -99,19 +78,6 @@ export function JobsPanel() {
 		[workspaces],
 	);
 
-	const humanI18n = useMemo(
-		() => ({
-			daily: (time: string) => t("jobs.humanCron.daily", { time }),
-			weekday: (time: string) => t("jobs.humanCron.weekday", { time }),
-			weekly: (days: string, time: string) => t("jobs.humanCron.weekly", { days, time }),
-			monthly: (day: string, time: string) => t("jobs.humanCron.monthly", { day, time }),
-			monthlyLast: (time: string) => t("jobs.humanCron.monthlyLast", { time }),
-			once: (date: string, time: string) => t("jobs.humanCron.once", { date, time }),
-			weekdayName: (idx: number) => t(`jobs.weekdays.${idx}`),
-		}),
-		[t],
-	);
-
 	const loadRuns = useCallback(async () => {
 		setIsLoadingRuns(true);
 		try {
@@ -128,116 +94,11 @@ export function JobsPanel() {
 		void useJobsStore.getState().load();
 		if (!useWorkspacesStore.getState().hasLoaded) void useWorkspacesStore.getState().load();
 		void loadRuns();
-		const intent = useJobsStore.getState().takeReminderEditor();
-		if (!intent) return;
-		if (intent.id === null) openNewForm(true);
-		else {
-			const job = useJobsStore.getState().jobs.find((item) => item.id === intent.id);
-			if (job) openEditForm(job);
-		}
 	}, [loadRuns]);
 
 	useEffect(() => {
 		if (searchOpen) searchInputRef.current?.focus();
 	}, [searchOpen]);
-
-	function openNewForm(reminder = false) {
-		setEditingJob(null);
-		setNewReminder(reminder);
-		const activeWsId = useWorkspaceStore.getState().activeWorkspaceId ?? "";
-		const defaultWorkspaceId = !reminder && useWorkspacesStore.getState().getNonTemp().some((ws) => ws.id === activeWsId)
-			? activeWsId
-			: "";
-		setForm(
-			reminder
-				? { ...defaultForm, taskType: "push_reminder", workspaceId: "" }
-				: { ...defaultForm, workspaceId: defaultWorkspaceId },
-		);
-		setFormError(null);
-		setShowForm(true);
-	}
-
-	function openEditForm(job: ScheduledJob) {
-		setEditingJob(job);
-		setNewReminder(false);
-		setForm({
-			name: job.name,
-			schedule: job.runAt
-				? { ...cronToSchedule(job.cron), date: localJobDate(job.runAt, job.timezone) }
-				: cronToSchedule(job.cron),
-			taskType: job.taskType,
-			workspaceId: job.workspaceId ?? "",
-			prompt: job.prompt,
-			enabled: job.enabled,
-		});
-		setFormError(null);
-		setShowForm(true);
-	}
-
-	async function saveForm() {
-		if (!form.name.trim()) {
-			setFormError(t("jobs.errors.nameRequired"));
-			return;
-		}
-		const cron = scheduleToCron(form.schedule).trim();
-		if (!cron) {
-			setFormError(t("jobs.errors.cronRequired"));
-			return;
-		}
-		if (cron.split(/\s+/).length !== 5) {
-			setFormError(t("jobs.errors.cronInvalid"));
-			return;
-		}
-		if (form.schedule.frequency === "weekly" && form.schedule.weekdays.length === 0) {
-			setFormError(t("jobs.errors.weekdayRequired"));
-			return;
-		}
-		if (form.schedule.frequency === "once" && !form.schedule.date) {
-			setFormError(t("jobs.errors.dateRequired"));
-			return;
-		}
-		const isReminder = !requiresCheckIn(form.taskType);
-		const scheduledDate = isReminder && form.schedule.frequency === "once" ? form.schedule.date : undefined;
-		const workspaceId = isReminder ? "" : form.workspaceId.trim();
-		if (workspaceId && !workspaces.some((ws) => ws.id === workspaceId)) {
-			setFormError("原绑定工作区已不存在，请重新选择工作区后再保存。");
-			return;
-		}
-		setFormError(null);
-		setIsSaving(true);
-		try {
-			if (editingJob) {
-				await useJobsStore.getState().update(editingJob.id, {
-					name: form.name,
-					cron,
-					taskType: form.taskType,
-					workspaceId: workspaceId || null,
-					prompt: form.prompt || (isReminder ? form.name : ""),
-					enabled: form.enabled,
-					...(scheduledDate !== undefined || editingJob.runAt ? { scheduledDate: scheduledDate ?? null } : {}),
-				});
-			} else {
-				const input: CreateJobInput = {
-					name: form.name,
-					cron,
-					timezone: newReminder ? Intl.DateTimeFormat().resolvedOptions().timeZone : "Asia/Shanghai",
-					...(newReminder && isReminder ? { delivery: "in_app" as const } : {}),
-					...(workspaceId ? { workspaceId } : {}),
-					scheduledDate,
-					taskType: form.taskType,
-					prompt: form.prompt || (isReminder ? form.name : ""),
-					enabled: form.enabled,
-				};
-				await useJobsStore.getState().create(input);
-			}
-			setShowForm(false);
-		} catch (err) {
-			const message = err instanceof Error ? err.message : String(err);
-			setFormError(t("jobs.errors.saveFailed", { message }));
-		} finally {
-			setIsSaving(false);
-		}
-	}
 
 	async function handleRunJob(job: ScheduledJob): Promise<void> {
 		if (!requiresCheckIn(job.taskType)) {
@@ -306,8 +167,6 @@ export function JobsPanel() {
 		if (!q) return runs;
 		return runs.filter((run) => run.jobName.toLowerCase().includes(q));
 	}, [query, runs]);
-
-	const previewLabel = humanizeSchedule(form.schedule, humanI18n);
 
 	return (
 		<div className={WORKBENCH_PAGE_SCROLL_CLASS}>
@@ -396,7 +255,7 @@ export function JobsPanel() {
 							</IconButton>
 						</div>
 
-						<Button variant="primary" size="sm" shape="pill" onClick={() => openNewForm()}>
+						<Button variant="primary" size="sm" shape="pill" onClick={() => jobForm.openNew()}>
 							<Plus size={14} />
 							<span>{t("jobs.newJob")}</span>
 						</Button>
@@ -456,7 +315,7 @@ export function JobsPanel() {
 												todayPlanJob={todayPlanJob}
 												isRunning={state.runningJobId === job.id}
 												onRun={(target) => void handleRunJob(target)}
-												onEdit={openEditForm}
+												onEdit={jobForm.openEdit}
 												onToggle={(target, enabled) => void useJobsStore.getState().update(target.id, { enabled })}
 												onDelete={(target) => void handleDeleteJob(target)}
 											/>
@@ -470,18 +329,7 @@ export function JobsPanel() {
 					)}
 				</TabPanel>
 
-				<JobFormDialog
-					open={showForm}
-					editingJob={editingJob}
-					form={form}
-					workspaces={workspaces}
-					previewLabel={previewLabel}
-					formError={formError}
-					isSaving={isSaving}
-					onChange={setForm}
-					onClose={() => setShowForm(false)}
-					onSave={() => void saveForm()}
-				/>
+				<JobFormDialog {...jobForm.dialogProps} />
 			</div>
 		</div>
 	);

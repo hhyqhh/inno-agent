@@ -2,6 +2,7 @@ import { useRef } from "react";
 import { motion } from "motion/react";
 import { useShallow } from "zustand/react/shallow";
 import { useChatStore } from "../../stores/chat-store.js";
+import { useSettingsStore } from "../../stores/settings-store.js";
 import { QuestionDialog } from "../QuestionDialog.js";
 import { PermissionDialog } from "../PermissionDialog.js";
 import { AgentTraceTimeline } from "./AgentTraceTimeline.js";
@@ -11,6 +12,7 @@ import { AgentTraceTimeline } from "./AgentTraceTimeline.js";
  *  the job-run SSE namespace so the composer never locks (isSending stays
  *  false) and an active chat stream is never disturbed. */
 export function JobStreamBubbles({ holdCompleted = false }: { holdCompleted?: boolean }) {
+	const taskProcessDisplay = useSettingsStore((s) => s.settings?.ui?.taskProcessDisplay ?? "summary");
 	const stream = useChatStore(
 		useShallow((s) => ({
 			active: s.jobStreaming,
@@ -57,6 +59,7 @@ export function JobStreamBubbles({ holdCompleted = false }: { holdCompleted?: bo
 					fallbackText={effective.text}
 					pendingQuestion={pendingQuestion}
 					trailingCard={permissionCard}
+					taskProcessDisplay={taskProcessDisplay}
 				/>
 			</div>
 		</motion.div>

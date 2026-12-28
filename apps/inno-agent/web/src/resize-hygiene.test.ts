@@ -64,14 +64,14 @@ function extractAppStoreHookCalls(content: string): string[] {
 }
 
 describe("window resize render and reflow hygiene", () => {
-	it("never subscribes production React components to appStore.workspaceWidth via useAppStore", async () => {
+	it("never subscribes production React components to appStore.workspaceWidth or appStore.sidebarWidth via useAppStore", async () => {
 		const files = await listProductionReactFiles(REACT_ROOT);
 		const offenders: string[] = [];
 
 		for (const file of files) {
 			const content = await readFile(file, "utf8");
 			for (const call of extractAppStoreHookCalls(content)) {
-				if (/^useAppStore\s*\(\s*\)$/.test(call) || /\bworkspaceWidth\b/.test(call)) {
+				if (/^useAppStore\s*\(\s*\)$/.test(call) || /\b(?:workspaceWidth|sidebarWidth)\b/.test(call)) {
 					offenders.push(relative(REACT_ROOT, file));
 				}
 			}

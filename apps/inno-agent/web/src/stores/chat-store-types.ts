@@ -22,6 +22,7 @@ export interface ActiveStreamOwner {
 	clientRequestId: string;
 	turnId: string | null;
 	generation: number;
+	baselineMessageCount?: number;
 	controller: AbortController;
 	lastAppliedEventId: number;
 	/** Suppress per-event React notifications while catching up through
@@ -188,6 +189,7 @@ export interface ChatStoreRuntimeContext {
 	read: <K extends keyof ChatStateFields>(key: K) => ChatStateFields[K];
 	stage: (patch: Partial<ChatStateFields>) => void;
 	commit: (extra?: Partial<ChatStateFields>) => void;
+	flushStreamChange: () => void;
 	getActiveOwner: () => ActiveStreamOwner | null;
 	owns: (owner: ActiveStreamOwner) => boolean;
 	getOwnerGeneration: () => number;

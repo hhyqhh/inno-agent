@@ -1,17 +1,17 @@
 import { create } from "zustand";
-import { listJobs, createJob, updateJob, deleteJob, streamJobRun } from "../api/jobs.js";
-import type { CreateJobInput, JobRunResult, JobRunStreamEvent, ScheduledJob, UpdateJobInput } from "../types/jobs.js";
+import { listJobs, createJob, updateJob, deleteJob, streamJobRun, completeReminder, undoCompleteReminder } from "../api/jobs.js";
+import type { CompleteReminderResult, CreateJobInput, JobRunResult, JobRunStreamEvent, ReminderCompleteSnapshot, ScheduledJob, UpdateJobInput } from "../types/jobs.js";
 
 export interface JobsState {
 	jobs: ScheduledJob[];
 	isLoading: boolean;
 	hasLoaded: boolean;
 	runningJobId: string | null;
-	requestReminderEditor: (id?: string | null) => void;
-	takeReminderEditor: () => { id: string | null } | undefined;
 	load: () => Promise<void>;
 	create: (input: CreateJobInput) => Promise<ScheduledJob>;
-	update: (id: string, patch: UpdateJobInput) => Promise<void>;
+	update: (id: string, patch: UpdateJobInput) => Promise<ScheduledJob>;
+	completeReminder: (id: string) => Promise<CompleteReminderResult>;
+	undoCompleteReminder: (id: string, snapshot: ReminderCompleteSnapshot) => Promise<ScheduledJob>;
 	remove: (id: string) => Promise<void>;
 	runStreaming: (
 		id: string,
@@ -22,23 +22,11 @@ export interface JobsState {
 	) => Promise<JobRunResult>;
 }
 
-let reminderEditor: { id: string | null } | undefined;
-
 export const useJobsStore = create<JobsState>()((set, get) => ({
 	jobs: [],
 	isLoading: false,
 	hasLoaded: false,
 	runningJobId: null,
-
-	requestReminderEditor(id?: string | null) {
-		reminderEditor = id === undefined ? undefined : { id };
-	},
-
-	takeReminderEditor() {
-		const intent = reminderEditor;
-		reminderEditor = undefined;
-		return intent;
-	},
 
 	async load(): Promise<void> {
 		if (get().isLoading) return;
@@ -59,9 +47,22 @@ export const useJobsStore = create<JobsState>()((set, get) => ({
 		return job;
 	},
 
-	async update(id: string, patch: UpdateJobInput): Promise<void> {
+	async update(id: string, patch: UpdateJobInput): Promise<ScheduledJob> {
 		const updated = await updateJob(id, patch);
 		set((state) => ({ jobs: state.jobs.map((j) => (j.id === id ? updated : j)) }));
+		return updated;
+	},
+
+	async completeReminder(id: string): Promise<CompleteReminderResult> {
+		const result = await completeReminder(id);
+		set((state) => ({ jobs: state.jobs.map((j) => (j.id === id ? result.job : j)) }));
+		return result;
+	},
+
+	async undoCompleteReminder(id: string, snapshot: ReminderCompleteSnapshot): Promise<ScheduledJob> {
+		const { job } = await undoCompleteReminder(id, snapshot);
+		set((state) => ({ jobs: state.jobs.map((j) => (j.id === id ? job : j)) }));
+		return job;
 	},
 
 	async remove(id: string): Promise<void> {

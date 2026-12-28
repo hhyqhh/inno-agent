@@ -427,4 +427,26 @@ describe("Sidebar workspace browser", () => {
 		expect(nodes[0]?.name).toBe("docs");
 		expect(nodes[0]?.children?.map((child) => child.name)).toEqual(["readme.md"]);
 	});
+
+	it("recovers to the temporary workspace when activeWorkspaceId is missing from the loaded registry", async () => {
+		const setActiveWorkspace = vi.fn(async () => undefined);
+		useWorkspaceStore.setState({ activeWorkspaceId: "workspace-a58920be", setActiveWorkspace });
+		useWorkspacesStore.setState({
+			hasLoaded: true,
+			workspaces: [
+				{
+					id: "tmp",
+					name: "临时工作区",
+					relPath: ".tmp",
+					createdAt: "2026-11-28T00:00:00Z",
+					updatedAt: "2026-11-28T00:00:00Z",
+					isTemp: true,
+				},
+			],
+		});
+
+		render(<Browser />);
+
+		await waitFor(() => expect(setActiveWorkspace).toHaveBeenCalledWith("tmp"));
+	});
 });

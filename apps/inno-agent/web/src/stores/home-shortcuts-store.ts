@@ -1,7 +1,7 @@
 import { create } from "zustand";
 import { saveHomeShortcuts } from "../api/settings.js";
 
-export type ShortcutKey = `workspace:${string}` | `reminder:${string}` | "reminders";
+export type ShortcutKey = `workspace:${string}` | `reminder:${string}` | `skill:${string}` | `chat:${string}` | "reminders";
 export interface ShortcutCard {
 	key: ShortcutKey;
 	size: "standard" | "wide";
@@ -13,7 +13,7 @@ function sanitizeCards(data: unknown): ShortcutCard[] {
 	if (!Array.isArray(data)) return [];
 	const keys = new Set<string>();
 	return data.filter((item): item is ShortcutCard => {
-		if (typeof item?.key !== "string" || !/^(reminders|(?:workspace|reminder):.+)$/.test(item.key)
+		if (typeof item?.key !== "string" || !/^(reminders|(?:workspace|reminder|skill|chat):.+)$/.test(item.key)
 			|| (item.size !== "standard" && item.size !== "wide") || keys.has(item.key)) return false;
 		keys.add(item.key);
 		return true;

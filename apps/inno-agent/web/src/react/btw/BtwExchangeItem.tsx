@@ -2,18 +2,20 @@ import { memo, useMemo } from "react";
 import { Check, Copy, CornerUpLeft, FileText, Loader2, RotateCcw } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { useSessionsStore } from "../../stores/sessions-store.js";
+import { useSettingsStore } from "../../stores/settings-store.js";
 import { useWorkspaceStore } from "../../stores/workspace-store.js";
 import { MarkdownArtifact } from "../MarkdownArtifact.js";
 import { AgentTraceTimeline } from "../chat/AgentTraceTimeline.js";
 import { ModelSwitchDivider } from "../chat/ModelSwitchDivider.js";
 import { Button, IconButton } from "../ui/index.js";
 import type { BtwExchange } from "../../types/btw.js";
-import type { InnoModelInfo } from "../../types/settings.js";
+import type { InnoModelInfo, TaskProcessDisplay } from "../../types/settings.js";
 import { buildBtwTraceSteps, formatExchangeTime } from "./btw-helpers.js";
 
 export interface BtwExchangeItemProps {
 	exchange: BtwExchange;
 	availableModels?: readonly InnoModelInfo[];
+	taskProcessDisplay?: TaskProcessDisplay;
 	isDocked: boolean;
 	pending: boolean;
 	copiedQuestion: boolean;
@@ -32,6 +34,7 @@ export interface BtwExchangeItemProps {
 export const BtwExchangeItem = memo(function BtwExchangeItem({
 	exchange,
 	availableModels,
+	taskProcessDisplay,
 	isDocked,
 	pending,
 	copiedQuestion,
@@ -47,6 +50,9 @@ export const BtwExchangeItem = memo(function BtwExchangeItem({
 	onSaveAsNote,
 }: BtwExchangeItemProps) {
 	const { t } = useTranslation();
+	const resolvedTaskProcessDisplay = useSettingsStore(
+		(s) => taskProcessDisplay ?? s.settings?.ui?.taskProcessDisplay ?? "summary",
+	);
 	// Cache derived trace steps per exchange reference so completed turns do not
 	// allocate fresh step arrays and re-diff AgentTraceTimeline during streaming.
 	const traceSteps = useMemo(() => buildBtwTraceSteps(exchange), [exchange]);
@@ -90,6 +96,7 @@ export const BtwExchangeItem = memo(function BtwExchangeItem({
 							startedAt={exchange.startedAt}
 							showText
 							animateStreamingText
+							taskProcessDisplay={resolvedTaskProcessDisplay}
 						/>
 					</div>
 				) : exchange.status === "error" ? (
@@ -116,6 +123,7 @@ export const BtwExchangeItem = memo(function BtwExchangeItem({
 									finishedAt={exchange.finishedAt}
 									showText
 									fallbackText={exchange.answer}
+									taskProcessDisplay={resolvedTaskProcessDisplay}
 								/>
 							</div>
 						) : (

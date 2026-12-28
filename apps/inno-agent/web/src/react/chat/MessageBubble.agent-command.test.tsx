@@ -179,4 +179,45 @@ describe("sent Agent command bubbles", () => {
 		expect(document.querySelector('[data-trace-kind="steer"] .inno-smart-ref-chip')?.textContent).toContain("spec.md");
 		expect(document.querySelector('[data-trace-kind="steer"] .inno-steer-message-actions button')).not.toBeNull();
 	});
+
+	it("forwards taskProcessDisplay and onCancelPendingSteer props to AgentTraceTimeline", () => {
+		const onCancelPendingSteer = vi.fn().mockResolvedValue(true);
+		render(
+			<MessageBubble
+				isStreaming
+				taskProcessDisplay="expanded"
+				onCancelPendingSteer={onCancelPendingSteer}
+				message={{
+					role: "assistant",
+					content: "完成",
+					timestamp: Date.now(),
+					trace: [
+						{ id: "tool:0", kind: "tool", status: "completed", title: "读取", toolName: "read" },
+						{ id: "steer:1", steerId: "st-9", kind: "steer", status: "waiting", title: "补充一句", text: "补充一句", startedAt: Date.now() },
+						{ id: "ans:2", kind: "answer", status: "completed", title: "回复", text: "完成" },
+					],
+				}}
+			/>,
+		);
+
+		fireEvent.click(screen.getByLabelText("撤回未生效插话"));
+		expect(onCancelPendingSteer).toHaveBeenCalledWith("st-9");
+
+		cleanup();
+		render(
+			<MessageBubble
+				taskProcessDisplay="expanded"
+				message={{
+					role: "assistant",
+					content: "已结束",
+					timestamp: Date.now(),
+					trace: [
+						{ id: "tool:0", kind: "tool", status: "completed", title: "读取", toolName: "read" },
+						{ id: "ans:1", kind: "answer", status: "completed", title: "回复", text: "已结束" },
+					],
+				}}
+			/>,
+		);
+		expect(screen.getByRole("button", { name: /收起工作过程/ }).getAttribute("aria-expanded")).toBe("true");
+	});
 });

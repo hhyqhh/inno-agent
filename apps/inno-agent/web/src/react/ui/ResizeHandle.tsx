@@ -4,6 +4,9 @@ import { Separator } from "./Separator.js";
 
 export interface ResizePoint { clientX: number; clientY: number }
 
+/** Over-drag distance past a panel's minimum size that immediately collapses it. */
+export const RESIZE_COLLAPSE_THRESHOLD = 100;
+
 interface ResizeHandleProps {
 	axis?: "x" | "y";
 	value: number;
@@ -11,6 +14,8 @@ interface ResizeHandleProps {
 	max: number | (() => number);
 	onValueChange: (value: number) => void;
 	onValueCommit?: (value: number) => void;
+	collapseThreshold?: number;
+	onCollapse?: () => void;
 	onResizeStart?: () => void;
 	onResizeEnd?: (point: ResizePoint | null) => void;
 	"aria-label": string;
@@ -36,7 +41,21 @@ export function ResizeHandle(props: ResizeHandleProps) {
 		const applyMove = (position: number) => {
 			frame = 0;
 			if (!start.current) return;
-			const value = clamp(start.current.value + position - start.current.coordinate);
+			const rawValue = start.current.value + position - start.current.coordinate;
+			const collapseThreshold = current.current.collapseThreshold ?? RESIZE_COLLAPSE_THRESHOLD;
+			if (current.current.onCollapse && rawValue <= current.current.min - collapseThreshold) {
+				const initial = start.current;
+				start.current = null;
+				if (initial.element.hasPointerCapture?.(initial.pointerId)) initial.element.releasePointerCapture(initial.pointerId);
+				// Keep the panel at its clamped minimum width while collapsing so it
+				// does not flash back to its pre-drag width during the exit transition;
+				// the owner restores the saved width once collapsed or on reopen.
+				setResizing(false);
+				current.current.onResizeEnd?.(null);
+				current.current.onCollapse();
+				return;
+			}
+			const value = clamp(rawValue);
 			start.current.lastValue = value;
 			current.current.onValueChange(value);
 		};

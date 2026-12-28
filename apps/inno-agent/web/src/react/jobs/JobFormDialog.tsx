@@ -98,7 +98,7 @@ export interface JobFormState {
 	enabled: boolean;
 }
 
-interface JobFormDialogProps {
+export interface JobFormDialogProps {
 	open: boolean;
 	editingJob: ScheduledJob | null;
 	form: JobFormState;

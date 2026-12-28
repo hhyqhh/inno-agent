@@ -26,8 +26,8 @@ export interface SlotRange {
 
 export const PUA_BASE = 0xE000;
 
-/** `{PUA char}` plus invisible NBSP caret padding — the atomic bubble token. */
-export const TOKEN_RE = /\{([\uE000-\uF8FF])\}\u00A0*/g;
+/** `{PUA char}` plus invisible NBSP caret padding and optional ZWSP break guards. */
+export const TOKEN_RE = /\u200B?\{([\uE000-\uF8FF])\}\u00A0*\u200B?/g;
 
 export function slotChar(id: number): string {
 	return String.fromCharCode(PUA_BASE + id);
@@ -69,7 +69,7 @@ const tokenRegexCache = new Map<number, RegExp>();
 export function tokenRegexFor(id: number): RegExp {
 	let re = tokenRegexCache.get(id);
 	if (!re) {
-		re = new RegExp(`\\{${slotChar(id)}\\}\\u00A0*`);
+		re = new RegExp(`\\u200B?\\{${slotChar(id)}\\}\\u00A0*\\u200B?`);
 		tokenRegexCache.set(id, re);
 	}
 	return re;

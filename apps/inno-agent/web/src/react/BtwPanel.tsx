@@ -4,7 +4,7 @@ import { AlertTriangle, MessageCircleQuestion, Minimize2, MoreHorizontal, PanelR
 import { useTranslation } from "react-i18next";
 import { useShallow } from "zustand/react/shallow";
 import { useAppStore } from "../stores/app-store.js";
-import { WORKSPACE_DEFAULT_WIDTH } from "../stores/app-layout.js";
+import { WORKSPACE_MIN_WIDTH } from "../stores/app-layout.js";
 import { GLOBAL_BTW_SESSION_ID, resolveBtwSessionId, useBtwStore } from "../stores/btw-store.js";
 import { useChatStore } from "../stores/chat-store.js";
 import { useSessionsStore } from "../stores/sessions-store.js";
@@ -238,7 +238,7 @@ function BtwPanelContent({ mode }: { mode: "floating" | "docked" }) {
 		setExitIntent("dock");
 		void (async () => {
 			if (useAppStore.getState().workspaceMode === "collapsed") {
-				const requestedWidth = Math.max(useAppStore.getState().workspaceWidth, WORKSPACE_DEFAULT_WIDTH);
+				const requestedWidth = Math.max(useAppStore.getState().workspaceWidth, WORKSPACE_MIN_WIDTH);
 				const result = await ensureWindowForPanel("right", requestedWidth, "half");
 				if (result === "busy") return;
 				if (useAppStore.getState().workspaceWidth < requestedWidth) useAppStore.getState().setWorkspaceWidth(requestedWidth);

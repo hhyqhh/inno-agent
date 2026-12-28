@@ -57,9 +57,9 @@ export function PluginDetailView({
 				</div>
 
 				{/* Header */}
-				<div className="flex flex-wrap items-start justify-between gap-4 border-b border-[var(--inno-border)] pb-5">
+				<div className="flex flex-wrap items-start justify-between gap-4 border-b border-[var(--inno-border)] pb-6">
 					<div className="flex min-w-0 items-start gap-4">
-						<PluginBadge id={plugin.id} size="lg" />
+						<PluginBadge id={plugin.id} size="lg" className="mt-0.5" />
 						<div className="min-w-0 space-y-1.5">
 							<div className="flex flex-wrap items-center gap-2">
 								<h2 className="text-lg font-semibold text-[var(--inno-text)]">{title}</h2>

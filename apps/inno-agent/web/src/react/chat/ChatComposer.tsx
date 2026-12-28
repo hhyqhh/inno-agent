@@ -354,7 +354,7 @@ export function ChatComposer({
 	};
 	return (
 		<div
-			className={`inno-composer relative flex min-w-0 flex-col gap-2.5 [container-type:inline-size] ${conversationMode ? "inno-composer--conversation" : ""}`}
+			className={`inno-composer relative flex min-w-0 flex-col gap-2.5 [container-type:inline-size] ${conversationMode ? "inno-composer--conversation" : "inno-composer--welcome"}`}
 			onDragOverCapture={handleComposerDragOver}
 			onDragOver={handleComposerDragOver}
 			onDragLeave={(event) => {
@@ -365,7 +365,7 @@ export function ChatComposer({
 		>
 			<Popover open={Boolean(slashPalette || actionMenu)}>
 			<PopoverAnchor asChild>
-			<div className={`inno-composer-card relative flex flex-col rounded-[24px] border bg-inno-surface px-2.5 py-2 transition-[border-color,box-shadow] duration-[var(--inno-dur-ui)] ease-inno-out ${osFileDragOver ? "is-osfile-over border-[color-mix(in_srgb,var(--inno-success)_45%,transparent)] shadow-[0_0_0_3px_color-mix(in_srgb,var(--inno-success)_12%,transparent)]" : "border-inno-border shadow-[var(--inno-shadow-composer)] focus-within:border-inno-border-strong focus-within:shadow-[var(--inno-shadow-composer)]"}`}>
+			<div className={`inno-composer-card relative flex flex-col rounded-[24px] border bg-inno-surface transition-[border-color,box-shadow] duration-[var(--inno-dur-ui)] ease-inno-out ${conversationMode ? "px-2.5 py-2" : "inno-composer-card--welcome px-3.5 pt-[13px] pb-3"} ${osFileDragOver ? "is-osfile-over border-[color-mix(in_srgb,var(--inno-success)_45%,transparent)] shadow-[0_0_0_3px_color-mix(in_srgb,var(--inno-success)_12%,transparent)]" : conversationMode ? "border-inno-border shadow-[var(--inno-shadow-composer)] focus-within:border-inno-border-strong focus-within:shadow-[var(--inno-shadow-composer)]" : "border-transparent shadow-[0_6px_26px_rgba(67,92,149,0.07),0_2px_5px_rgba(70,99,163,0.04)] dark:shadow-[0_6px_26px_rgba(0,0,0,0.28)] focus-within:border-inno-border-strong"}`}>
 				<input ref={fileInputRef} id="file-input" type="file" className="hidden" multiple onChange={onFiles} />
 				<input ref={imageInputRef} id="image-input" type="file" className="hidden" multiple accept="image/*" onChange={onImageFiles} />
 				{renderComposerAttachments()}
@@ -375,7 +375,7 @@ export function ChatComposer({
 						ref={inputRef}
 						id="chat-input"
 						defaultValue={defaultValue}
-						className="inno-composer-textarea block min-h-16 max-h-none w-full flex-none resize-none overflow-hidden rounded-none border-0 bg-transparent px-2 py-2 align-top text-sm leading-5 text-[var(--inno-text)] shadow-none outline-none placeholder:text-[var(--inno-text-subtle)] focus:border-0 focus:shadow-none focus:outline-none focus-visible:border-0 focus-visible:shadow-none focus-visible:outline-none disabled:opacity-60"
+						className={`inno-composer-textarea block max-h-none w-full flex-none resize-none overflow-hidden rounded-none border-0 bg-transparent align-top text-[var(--inno-text)] shadow-none outline-none placeholder:text-[var(--inno-text-subtle)] focus:border-0 focus:shadow-none focus:outline-none focus-visible:border-0 focus-visible:shadow-none focus-visible:outline-none disabled:opacity-60 ${conversationMode ? "min-h-16 px-2 py-2 text-sm leading-5" : "min-h-[clamp(64px,10.4vh,94px)] px-1.5 py-1.5 text-base leading-[1.6] max-[620px]:text-sm"}`}
 						placeholder={placeholder}
 						rows={2}
 						onKeyDown={onKeyDown}
@@ -388,9 +388,17 @@ export function ChatComposer({
 					{smartInputEnabled ? <div ref={hitRef} className="inno-smart-hit" /> : null}
 				</div>
 				<div className="inno-composer-toolbar flex min-h-9 shrink-0 select-none items-center justify-between gap-2">
-					<div className="flex min-w-0 items-center gap-2">
+					<div className="flex min-w-0 flex-1 items-center gap-1.5">
 						{renderAttachMenu()}
-						{conversationMode ? permissionControl : null}
+						{conversationMode ? permissionControl : (
+							<div className="inno-composer-subrow flex min-w-0 flex-1 items-center gap-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+								<span className="inno-composer-subrow-divider mx-0.5 h-[15px] w-px shrink-0 bg-inno-border [@container(max-width:460px)]:hidden" aria-hidden="true" />
+								{workspaceControl}
+								{permissionControl}
+								<span className="min-w-0 flex-1" aria-hidden="true" />
+								{renderModelPicker()}
+							</div>
+						)}
 					</div>
 					<div className="flex shrink-0 items-center gap-1">
 						<IconButton
@@ -454,15 +462,15 @@ export function ChatComposer({
 						) : (
 							<IconButton
 								variant="primary"
-								size="sm"
+								size={conversationMode ? "sm" : "md"}
 								shape="pill"
-								className={`inno-composer-send border-0 bg-[var(--inno-send-bg)] text-[var(--inno-send-fg)] shadow-none enabled:hover:bg-[var(--inno-send-bg-hover)] enabled:hover:text-[var(--inno-send-fg)] enabled:hover:shadow-[0_1px_2px_rgba(15,23,42,0.1)] active:enabled:scale-[0.97] disabled:cursor-not-allowed disabled:bg-inno-surface-muted disabled:text-inno-text-muted disabled:shadow-none ${sendDisabled ? "is-disabled" : ""}`}
+								className={`inno-composer-send border-0 shadow-none active:enabled:scale-[0.97] disabled:cursor-not-allowed disabled:shadow-none ${conversationMode ? "bg-[var(--inno-send-bg)] text-[var(--inno-send-fg)] enabled:hover:bg-[var(--inno-send-bg-hover)] enabled:hover:text-[var(--inno-send-fg)] enabled:hover:shadow-[0_1px_2px_rgba(15,23,42,0.1)] disabled:bg-inno-surface-muted disabled:text-inno-text-muted" : "bg-[var(--inno-welcome-send-bg)] text-[var(--inno-welcome-send-fg)] enabled:hover:bg-[var(--inno-welcome-send-bg-hover)] enabled:hover:text-[var(--inno-welcome-send-fg)] disabled:bg-[var(--inno-welcome-send-bg)] disabled:text-[var(--inno-welcome-send-fg)] disabled:opacity-45"} ${sendDisabled ? "is-disabled" : ""}`}
 								title={t("chat.send")}
 								aria-label={t("chat.send")}
 								disabled={sendDisabled}
 								onClick={onSend}
 							>
-								<ArrowUp size={16} strokeWidth={2} />
+								<ArrowUp size={conversationMode ? 16 : 18} strokeWidth={2} />
 							</IconButton>
 						)}
 					</div>
@@ -471,14 +479,6 @@ export function ChatComposer({
 			</PopoverAnchor>
 			{slashPalette ?? actionMenu}
 			</Popover>
-			{conversationMode ? null : (
-				<div className="inno-composer-subrow flex select-none items-center gap-2 px-1">
-					{workspaceControl}
-					{permissionControl}
-					<span className="flex-1" aria-hidden="true" />
-					{renderModelPicker()}
-				</div>
-			)}
 		</div>
 	);
 }

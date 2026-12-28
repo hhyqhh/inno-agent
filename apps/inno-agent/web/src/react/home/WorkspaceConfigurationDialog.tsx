@@ -60,9 +60,9 @@ const starters = [
 	{ key: "starterCoding", icon: Terminal },
 ] as const;
 
-function initialForm(workspace?: WorkspaceMeta) {
+function initialForm(workspace?: WorkspaceMeta, initialName?: string) {
 	return {
-		name: workspace?.name ?? "",
+		name: workspace?.name ?? initialName?.trim() ?? "",
 		purpose: workspace?.purpose ?? "",
 		skillNames: workspace?.skillNames ?? [],
 		skillScope: workspace ? resolveEffectiveWorkspaceSkillScope(workspace) : "all" as WorkspaceSkillScope,
@@ -80,8 +80,8 @@ function initialForm(workspace?: WorkspaceMeta) {
 type Form = ReturnType<typeof initialForm>;
 type Drafts = { active: "manual" | "generated"; manual: Form; generated: Form; prompt: string };
 
-function initialDrafts(workspace?: WorkspaceMeta): Drafts {
-	return { active: "manual", manual: initialForm(workspace), generated: initialForm(), prompt: "" };
+function initialDrafts(workspace?: WorkspaceMeta, initialName?: string): Drafts {
+	return { active: "manual", manual: initialForm(workspace, initialName), generated: initialForm(), prompt: "" };
 }
 
 function folderBaseName(dirPath: string): string {
@@ -90,8 +90,8 @@ function folderBaseName(dirPath: string): string {
 	return parts[parts.length - 1] ?? "";
 }
 
-export function WorkspaceConfigurationDialog({ workspace, workspaces, onClose, onSaved }: {
-	workspace?: WorkspaceMeta;
+export function WorkspaceConfigurationDialog({ workspace, initialName, workspaces, onClose, onSaved }: {
+	workspace?: WorkspaceMeta; initialName?: string;
 	workspaces: WorkspaceMeta[];
 	onClose: () => void;
 	onSaved: (workspace: WorkspaceMeta, pin: boolean) => void;
@@ -100,12 +100,12 @@ export function WorkspaceConfigurationDialog({ workspace, workspaces, onClose, o
 	const language = i18n?.language ?? "zh-CN";
 	const [displayCopies, setDisplayCopies] = useState<SkillDisplayCopies>(() => useSkillsStore.getState?.()?.displayCopies ?? {});
 
-	// Create mode starts on AI one-line description by default; edit mode opens directly on General.
-	const [section, setSection] = useState<NavSection>(workspace ? "general" : "ai");
+	// Create mode starts on AI one-line description by default; edit mode or a prefilled name opens directly on General.
+	const [section, setSection] = useState<NavSection>(workspace || initialName?.trim() ? "general" : "ai");
 	const [isGenerating, setIsGenerating] = useState(false);
 	const [description, setDescription] = useState("");
 	// Keep manual choices independent of AI suggestions, including the native folder grant.
-	const [drafts, setDrafts] = useState(() => initialDrafts(workspace));
+	const [drafts, setDrafts] = useState(() => initialDrafts(workspace, initialName));
 	const [undo, setUndo] = useState<{ drafts: Drafts; description: string; section: NavSection }>();
 	const { name, purpose, skillNames, skillScope, links, pin, locationMode, pickedDirectory,
 		suggestedSkills, alternativeSkillNames, skillFilter, query } = drafts[drafts.active];
@@ -785,7 +785,7 @@ export function WorkspaceConfigurationDialog({ workspace, workspaces, onClose, o
 											</Button>
 										</div>
 
-										<div className="inno-ws-skill-detail-head flex items-center gap-3 min-w-0">
+										<div className="inno-ws-skill-detail-head flex items-center gap-3.5 min-w-0">
 											<SkillBadge name={detailSkillName} category={detailSkill?.category} size="lg" />
 											<div className="min-w-0 flex-1">
 												<div className="flex flex-wrap items-center gap-2">
@@ -999,9 +999,8 @@ export function WorkspaceConfigurationDialog({ workspace, workspaces, onClose, o
 			</form>
 
 			{workspace && pendingLocationChange ? (
-				<Dialog
-					label={t("workspace.locationChangeTitle")}
-					className="inno-confirm-dialog"
+				<Dialog role="alertdialog" label={t("workspace.locationChangeTitle")}
+					className="inno-confirm-dialog w-[min(460px,calc(100vw-32px))] overflow-hidden rounded-2xl border border-inno-border bg-inno-surface text-inno-text shadow-inno-panel"
 					onClose={() => { if (!changingLocation) setPendingLocationChange(null); }}
 				>
 					<div className="flex flex-col gap-3 p-5">

@@ -237,3 +237,23 @@
 @container (max-width: 380px) {
 	.inno-workspace-filebar .inno-word-save-state { display: none; }
 }
+.inno-ws-start-page { container-type: inline-size; container-name: ws-files; }
+.inno-ws-ask-line { background: var(--inno-ask-gradient) padding-box, var(--inno-ask-border-gradient) border-box; }
+.inno-ws-cover-slide::before {
+	content: ""; position: absolute; inset: 0; pointer-events: none;
+	background-image: linear-gradient(to right, rgba(101, 155, 233, 0.1) 1px, transparent 1px), linear-gradient(to bottom, rgba(101, 155, 233, 0.1) 1px, transparent 1px);
+	background-size: 6.3cqw 6.3cqw;
+}
+@container ws-files (min-width: 750px) {
+	.inno-ws-pin-grid { gap: 18px; }
+	.inno-ws-recent-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+	.inno-ws-pin-foot { padding: 13px 16px; }
+}
+@container ws-files (max-width: 455px) {
+	.inno-ws-refresh-btn { display: none; }
+	.inno-ws-pin-grid { gap: 9px; }
+	.inno-ws-pin-foot { padding: 8px; gap: 6px; }
+}
+@container ws-files (max-width: 390px) {
+	.inno-ws-outline-label, .inno-ws-row-time, .inno-ws-draft-badge { display: none; }
+}

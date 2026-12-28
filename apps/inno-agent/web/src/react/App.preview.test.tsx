@@ -513,3 +513,16 @@ describe("narrow-window direct panel mode on desktop", () => {
 		}
 	});
 });
+
+it("preserves a user-narrowed workspace width instead of snapping back to the default when reopened", async () => {
+	vi.stubGlobal("innerWidth", 1200);
+	mocks.ensure.mockResolvedValue("ready");
+	useAppStore.setState({ workspaceMode: "collapsed", workspaceWidth: 360 });
+	render(<App />);
+	fireEvent.click(screen.getByRole("button", { name: "Toggle workspace" }));
+	await waitFor(() => {
+		expect(useAppStore.getState().workspaceMode).toBe("half");
+	});
+	expect(mocks.ensure).toHaveBeenCalledWith("right", 360, "half", expect.anything());
+	expect(useAppStore.getState().workspaceWidth).toBe(360);
+});

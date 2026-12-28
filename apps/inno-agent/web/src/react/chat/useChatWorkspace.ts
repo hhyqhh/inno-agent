@@ -16,6 +16,7 @@ import { pushNotice } from "../ui/index.js";
 import type { WorkspaceChoice } from "../WorkspaceSwitcher.js";
 
 export type WsMode = "temp" | "existing";
+export type WorkspaceConfigurationTarget = WorkspaceMeta | { kind: "new"; initialName?: string };
 
 const LAST_WS_MODE_KEY = "inno.lastWorkspaceMode";
 const LAST_WS_ID_KEY = "inno.lastWorkspaceId";
@@ -35,6 +36,7 @@ export function rememberWsChoice(mode: WsMode, existingId: string): void {
 	if (typeof window === "undefined") return;
 	window.localStorage.setItem(LAST_WS_MODE_KEY, mode === "existing" ? "existing" : "temp");
 	if (mode === "existing" && existingId) window.localStorage.setItem(LAST_WS_ID_KEY, existingId);
+	else window.localStorage.removeItem(LAST_WS_ID_KEY);
 }
 
 export interface UseChatWorkspaceParams {
@@ -62,7 +64,7 @@ export function useChatWorkspace({
 }: UseChatWorkspaceParams) {
 	const { t } = useTranslation();
 	const [wsMode, setWsMode] = useState<WsMode>(() => readLastWsMode());
-	const [configurationWorkspace, setConfigurationWorkspace] = useState<WorkspaceMeta | "new" | null>(null);
+	const [configurationWorkspace, setConfigurationWorkspace] = useState<WorkspaceConfigurationTarget | null>(null);
 	const [wsExistingId, setWsExistingId] = useState(() => readLastWsId());
 	const [wsError, setWsError] = useState("");
 	const [isSwitchingWorkspace, setIsSwitchingWorkspace] = useState(false);
@@ -95,6 +97,7 @@ export function useChatWorkspace({
 			if (!selectableWorkspaces.some((workspace) => workspace.id === wsExistingId)) {
 				setWsMode("temp");
 				setWsExistingId("");
+				rememberWsChoice("temp", "");
 			}
 		}
 	}, [wsMode, wsExistingId, workspaces.length, selectableWorkspaces]);
@@ -106,10 +109,15 @@ export function useChatWorkspace({
 	}, [preselectedWorkspaceId]);
 
 	useEffect(() => {
-		if (isWelcome && wsMode === "existing" && wsExistingId) {
+		if (!isWelcome) return;
+		if (wsMode === "existing" && wsExistingId) {
 			void useWorkspaceStore.getState().setActiveWorkspace(wsExistingId);
+		} else if (wsMode === "temp") {
+			// Returning to the welcome page or falling back from a deleted workspace
+			// must also sync the file panel back to the shared temporary workspace.
+			void useWorkspaceStore.getState().setActiveWorkspace(tempWorkspaceId ?? null);
 		}
-	}, [isWelcome, wsMode, wsExistingId]);
+	}, [isWelcome, wsMode, wsExistingId, tempWorkspaceId]);
 
 	const handleWorkspaceChange = useCallback(async (choice: WorkspaceChoice) => {
 		setWsError("");
@@ -124,7 +132,7 @@ export function useChatWorkspace({
 				setWsMode("existing");
 				setWsExistingId(choice.workspaceId);
 			} else {
-				setConfigurationWorkspace("new");
+				setConfigurationWorkspace({ kind: "new", initialName: choice.name });
 			}
 			return;
 		}

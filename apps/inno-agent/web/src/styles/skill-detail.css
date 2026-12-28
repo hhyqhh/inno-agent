@@ -34,9 +34,6 @@
 	--sd-nav-active-shadow: none;
 	--sd-nav-hover-bg: rgba(15, 23, 42, 0.035);
 	--sd-chip-bg: rgba(15, 23, 42, 0.05);
-	--sd-hero-icon-bg: linear-gradient(180deg, #ffffff 0%, #f5f6f8 100%);
-	--sd-hero-icon-border: rgba(15, 23, 42, 0.085);
-	--sd-hero-icon-shadow: 0 1px 2px rgba(15, 23, 42, 0.04), 0 6px 14px -8px rgba(15, 23, 42, 0.1);
 	--sd-dot-on: #10b981;
 }
 
@@ -63,9 +60,6 @@
 	--sd-nav-active-shadow: none;
 	--sd-nav-hover-bg: rgba(255, 255, 255, 0.045);
 	--sd-chip-bg: rgba(255, 255, 255, 0.07);
-	--sd-hero-icon-bg: linear-gradient(180deg, #25272e 0%, #1c1e24 100%);
-	--sd-hero-icon-border: rgba(255, 255, 255, 0.09);
-	--sd-hero-icon-shadow: 0 1px 2px rgba(0, 0, 0, 0.28), 0 8px 18px -10px rgba(0, 0, 0, 0.5);
 	--sd-dot-on: #34d399;
 }
 

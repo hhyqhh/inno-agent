@@ -119,7 +119,7 @@ export function WorkspaceSwitchConfirm({
 				</div>
 			) : (
 				<>
-					<div className="inno-ws-switch-dialog__body flex flex-auto flex-col gap-3.5 min-h-0 px-6 pt-3 pb-1 overflow-y-auto [scrollbar-gutter:stable]">
+					<div className="inno-ws-switch-dialog__body inno-stable-scroll flex flex-auto flex-col gap-3.5 min-h-0 px-6 pt-3 pb-1 overflow-y-auto">
 						{error ? (
 							<div role="alert" className="inno-ws-switch-dialog__error rounded-[10px] bg-[color-mix(in_srgb,var(--inno-danger)_8%,transparent)] px-3 py-2.5 text-xs leading-relaxed text-inno-danger">
 								{error}

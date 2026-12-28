@@ -109,9 +109,15 @@
 	opacity: 0;
 }
 
+/* Tailwind v4 compiles `-translate-y-1/2` to the standalone `translate` property,
+   not `transform`, so `transform: none` alone leaves hovered actions shifted up by
+   half their height onto the title line. Reset the utility's variable rather than
+   writing `translate: none`: lightningcss folds a static `translate` into `transform`
+   at build time and drops the declaration, while the var()-driven utility survives. */
 .inno-sidebar-session-card[data-row-mode="double"]:is(:hover, :focus-within, [data-menu-open], [data-state$="-open"]) .inno-sidebar-session-actions {
 	position: static;
 	transform: none;
+	--tw-translate-y: 0;
 	margin-right: -4px;
 }
 
@@ -245,9 +251,11 @@
 	.inno-sidebar-count { display: none; }
 	.inno-session-time { position: static; }
 	.inno-sidebar-session-card .inno-sidebar-session-quick-action { display: none; }
+	/* Zero the Tailwind translate variable so it cannot stack with the
+	   `transform: translateY(-50%)` re-centering and push actions a full height above center. */
 	.inno-sidebar-session-card .inno-sidebar-session-actions,
 	.inno-sidebar-session-card[data-row-mode="double"]:is(:hover, :focus-within, [data-menu-open], [data-state$="-open"]) .inno-sidebar-session-actions {
-		position: absolute; right: 0; top: 50%; transform: translateY(-50%); height: auto; margin-right: 0; opacity: 1; pointer-events: auto;
+		position: absolute; right: 0; top: 50%; --tw-translate-y: 0; transform: translateY(-50%); height: auto; margin-right: 0; opacity: 1; pointer-events: auto;
 	}
 	.inno-session-view .inno-sidebar-session-card .inno-session-time > span,
 	.inno-session-view .inno-sidebar-session-card[data-row-mode="double"]:is(:hover, :focus-within, [data-menu-open], [data-state$="-open"]) .inno-session-time > span {

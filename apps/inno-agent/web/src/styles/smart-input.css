@@ -36,6 +36,10 @@
 	   would make the empty composer grow by one line-height step. */
 	--inno-smart-font-size: var(--inno-ui-font-size);
 	--inno-smart-line-height: 20px;
+	--inno-smart-padding: 8px 8px;
+}
+.inno-composer--welcome .inno-smart-wrap {
+	--inno-smart-padding: 6px 6px;
 }
 /* Keep the editable source, painted mirror and measurement probes on the
    same mobile metrics. A generic textarea rule is not enough: the active
@@ -48,14 +52,24 @@
 	}
 }
 .inno-smart-wrap .inno-composer-textarea {
+	box-sizing: border-box;
+	padding: var(--inno-smart-padding, 8px 8px);
 	font-size: var(--inno-smart-font-size);
 	line-height: var(--inno-smart-line-height);
+	font-family: inherit;
+	font-weight: inherit;
+	font-variant-numeric: inherit;
+	font-kerning: inherit;
+	letter-spacing: inherit;
+	word-spacing: inherit;
+	tab-size: inherit;
+	text-indent: 0;
 	position: relative;
 	z-index: 2;
 	background: transparent;
 	/* Keep the transparent source control's line breaking identical to the
-	   mirror, including long strings without spaces after a bubble. */
-	overflow-wrap: anywhere;
+	   mirror while keeping NBSP-padded tokens atomic unless wider than a line. */
+	overflow-wrap: break-word;
 	word-break: normal;
 }
 .inno-smart-wrap.is-active textarea.inno-composer-textarea {
@@ -78,18 +92,23 @@
 	   translateY(scrollTop) mirror can still expose the final lines. */
 	overflow: visible;
 	white-space: pre-wrap;
-	/* `break-word` keeps an unbroken word's min-content width, so a long
-	   string after a bubble gets pushed to the next line as a whole. `anywhere`
-	   allows it to start in the remaining space and wrap naturally there. */
-	overflow-wrap: anywhere;
+	/* Match textarea wrapping: `break-word` keeps `{PUA}\u00A0*` tokens whole
+	   across line breaks instead of splitting them mid-bubble during resize. */
+	overflow-wrap: break-word;
 	word-break: normal;
 	/* Must mirror .inno-composer-textarea metrics exactly. */
-	padding: 8px 8px;
+	box-sizing: border-box;
+	padding: var(--inno-smart-padding, 8px 8px);
 	font-size: var(--inno-smart-font-size, 14px);
 	line-height: var(--inno-smart-line-height, 20px);
 	font-family: inherit;
 	font-weight: inherit;
+	font-variant-numeric: inherit;
+	font-kerning: inherit;
 	letter-spacing: inherit;
+	word-spacing: inherit;
+	tab-size: inherit;
+	text-indent: 0;
 }
 /* Paint selection with an opaque theme-blended fill plus vertical inline
    padding (fallback when rect-layer geometry is unavailable). When the
@@ -117,11 +136,11 @@
 	background: color-mix(in srgb, var(--inno-accent) 26%, var(--inno-surface));
 }
 /* Slot tokens reserve the textarea width for the overlaid bubble, but must
-   not be painted as raw token text beneath it. */
+   not be painted as raw token text beneath it. Keep display: inline so the
+   mirror shares the exact same inline text run, baseline, subpixel advances,
+   and line-breaking geometry as the underlying textarea. */
 .inno-smart-slot-tok {
-	display: inline-block;
-	vertical-align: baseline;
-	white-space: pre;
+	display: inline;
 	color: transparent;
 }
 .inno-smart-hit {
@@ -205,6 +224,9 @@
 /* ── In-text bubble chip (imperatively positioned & state-toggled by hit-layer.ts) ── */
 .inno-smart-chip {
 	position: absolute;
+	left: 0;
+	top: 0;
+	contain: layout style;
 	display: flex;
 	align-items: center;
 	justify-content: center;
@@ -346,6 +368,13 @@ body.inno-smart-bubble-dragging .inno-smart-slot-cap {
 	opacity: 0.9;
 	left: 0;
 	top: 0;
+}
+
+/* Suspend per-chip shadow rasterization and transitions during active window
+   or splitter drags so 50+ chips reposition at 60fps. */
+:is([data-window-resizing], [data-window-layout-resizing]) .inno-smart-chip {
+	box-shadow: none;
+	transition: none;
 }
 
 /* Fixed-width inline right circular slot animations/focus reset; static styling lives in hit-layer.ts via Tailwind v4. */

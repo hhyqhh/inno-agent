@@ -96,5 +96,16 @@ export type JobRunStreamEvent =
 	| { type: "job_result"; result: JobRunResult }
 	| { type: "error"; message: string };
 
+export interface ReminderCompleteSnapshot {
+	previousEnabled: boolean;
+	previousNextRunAt: string | null;
+	previousLastRunAt: string | null;
+}
+
+export interface CompleteReminderResult {
+	job: ScheduledJob;
+	snapshot: ReminderCompleteSnapshot;
+}
+
 export type CreateJobInput = Omit<ScheduledJob, "id" | "createdAt" | "updatedAt" | "lastRunAt" | "nextRunAt" | "runAt"> & { scheduledDate?: string };
 export type UpdateJobInput = Partial<Omit<ScheduledJob, "runAt">> & { scheduledDate?: string | null };

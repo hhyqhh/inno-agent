@@ -23,10 +23,13 @@ const EXPECTED_AGENT_ROUTES = [
 	"POST /api/chat/stream",
 	"POST /api/jobs/:id/run",
 	"POST /api/jobs/:id/run/stream",
+	"POST /api/learner/profile/goals/suggest-criteria",
+	"POST /api/learner/profile/summary/generate",
 	"POST /api/sessions",
 	"POST /api/sessions/:id/activate",
 	"POST /api/sessions/:id/branch-before-message",
 	"POST /api/sessions/:id/generate-topic",
+	"POST /api/workspaces/draft",
 ].sort();
 
 interface RecordedRegistration {
@@ -210,7 +213,9 @@ describe("Route registration invariants", () => {
 			"chat.ts",
 			"commands.ts",
 			"jobs.ts",
+			"learner.ts",
 			"sessions.ts",
+			"workspaces.ts",
 		]);
 	});
 });

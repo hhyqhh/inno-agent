@@ -79,6 +79,34 @@ describe("registerLearnerRoutes summary generation", () => {
 		expect(completePromptOnce).toHaveBeenCalledTimes(1);
 	});
 
+	it("waits for requireAgent before generating summaries or goal criteria", async () => {
+		const paths = createPaths();
+		const profile = createDefaultProfile("u1");
+		profile.goals.push({
+			goal_id: "g1",
+			title: "掌握 TypeScript",
+			type: "skill",
+			priority: 0.9,
+			status: "active",
+			success_criteria: [],
+			source: "user_declared",
+			updated_at: "2026-12-01T00:00:00.000Z",
+		});
+		saveProfile(paths.learnerDataDir, profile);
+
+		const completePromptOnce = vi.fn().mockResolvedValue("ok");
+		const ensureAgentReady = vi.fn().mockRejectedValue(new Error("agent init failed"));
+		const app = routeTestApp(
+			(router) => registerLearnerRoutes(router, { paths, completePromptOnce }),
+			{ ensureAgentReady },
+		);
+
+		expect((await requestJson(app, "POST", "/api/learner/profile/summary/generate")).status).toBe(500);
+		expect((await requestJson(app, "POST", "/api/learner/profile/goals/suggest-criteria", { title: "掌握 TypeScript" })).status).toBe(500);
+		expect(ensureAgentReady).toHaveBeenCalledTimes(2);
+		expect(completePromptOnce).not.toHaveBeenCalled();
+	});
+
 	it("records structured evidence, serves dynamic state / review queue / evidence timeline, and enforces 400/404 validation", async () => {
 		const paths = createPaths();
 		saveProfile(paths.learnerDataDir, createDefaultProfile("u1"));

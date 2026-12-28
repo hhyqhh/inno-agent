@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { getConfigFileRevision, loadConfig, readConfiguredServerHost, saveConfig, updateConfigAsync } from "./config.js";
+import { normalizeHomeShortcuts } from "./config-normalize.js";
 
 describe("config multi-process persistence", () => {
 	let dir: string;
@@ -66,5 +67,27 @@ describe("config multi-process persistence", () => {
 
 		writeFileSync(configPath, "{not-json");
 		expect(readConfiguredServerHost(configPath)).toBeUndefined();
+	});
+
+	it("normalizes homeShortcuts across workspace, skill, chat, reminder, and overview cards", () => {
+		const normalized = normalizeHomeShortcuts([
+			{ key: "workspace:ws-1", size: "standard" },
+			{ key: "skill:pptx", size: "standard" },
+			{ key: "chat:sess-1", size: "standard" },
+			{ key: "reminder:job-1", size: "wide" },
+			{ key: "reminders", size: "wide" },
+			{ key: "workspace:ws-1", size: "wide" },
+			{ key: "unknown:foo", size: "standard" },
+			{ key: "skill:", size: "standard" },
+			{ key: "skill:valid", size: "invalid" },
+			null,
+		]);
+		expect(normalized).toEqual([
+			{ key: "workspace:ws-1", size: "standard" },
+			{ key: "skill:pptx", size: "standard" },
+			{ key: "chat:sess-1", size: "standard" },
+			{ key: "reminder:job-1", size: "wide" },
+			{ key: "reminders", size: "wide" },
+		]);
 	});
 });

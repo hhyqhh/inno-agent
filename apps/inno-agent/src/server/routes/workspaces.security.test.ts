@@ -2,7 +2,7 @@ import { getRequestListener } from "@hono/node-server";
 import { once } from "node:events";
 import { createServer } from "node:http";
 import { routeTestApp, requestJson } from "../http-test-helpers.js";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -130,6 +130,91 @@ describe("workspaces security routes", () => {
 			const res = await requestJson(app, "POST", "/api/workspace/move", { workspaceId: "owner", sourcePath: badSource, targetDir: "sub" });
 			expect(res.status).toBe(400);
 			expect(existsSync(wsDir)).toBe(true);
+		}
+	});
+
+	it("validates POST /api/workspace/upload JSON schema items, writes contained files, and blocks symlink escapes", async () => {
+		const app = routeTestApp((router) => registerWorkspacesRoutes(router, context));
+
+		// Malformed `files` array elements must return 400 rather than 500 TypeError.
+		for (const files of [[null], ["not-an-object"], [{ path: 123, dataBase64: "YQ==" }]]) {
+			const bad = await requestJson(app, "POST", "/api/workspace/upload", { workspaceId: "owner", files });
+			expect(bad.status).toBe(400);
+		}
+
+		// Normal JSON upload writes inside the workspace via containment-checked handles.
+		const okJson = await requestJson<{ uploaded: Array<{ path: string; size: number }> }>(
+			app,
+			"POST",
+			"/api/workspace/upload",
+			{
+				workspaceId: "owner",
+				files: [{ path: "nested/hello.txt", dataBase64: Buffer.from("hello-upload", "utf-8").toString("base64") }],
+			},
+		);
+		expect(okJson.status).toBe(201);
+		expect(okJson.body.uploaded).toHaveLength(1);
+		expect(okJson.body.uploaded[0]).toMatchObject({ path: "nested/hello.txt", size: 12 });
+		expect(readFileSync(join(wsDir, "nested", "hello.txt"), "utf-8")).toBe("hello-upload");
+
+		// Normal binary upload writes inside the workspace.
+		const binRes = await app.request("/api/workspace/upload?workspaceId=owner&path=nested%2Fbin.dat", {
+			method: "POST",
+			headers: { "content-type": "application/octet-stream" },
+			body: Buffer.from([1, 2, 3, 4]),
+		});
+		expect(binRes.status).toBe(201);
+		expect(readFileSync(join(wsDir, "nested", "bin.dat"))).toEqual(Buffer.from([1, 2, 3, 4]));
+
+		// Symlink directory and file escapes must never create or overwrite external targets.
+		const outsideDir = join(root, "outside-secret");
+		mkdirSync(outsideDir, { recursive: true });
+		writeFileSync(join(outsideDir, "target.txt"), "untouched", "utf-8");
+		let symlinksReady = true;
+		try {
+			symlinkSync(outsideDir, join(wsDir, "outside"));
+			symlinkSync(join(outsideDir, "target.txt"), join(wsDir, "target-link.txt"));
+			symlinkSync(join(outsideDir, "dangling.txt"), join(wsDir, "dangling-link.txt"));
+		} catch (err) {
+			if (process.platform === "win32" && (err as NodeJS.ErrnoException).code === "EPERM") {
+				symlinksReady = false;
+			} else {
+				throw err;
+			}
+		}
+		if (symlinksReady) {
+			const binEscapeDir = await app.request("/api/workspace/upload?workspaceId=owner&path=outside%2Fpwn.txt", {
+				method: "POST",
+				headers: { "content-type": "application/octet-stream" },
+				body: Buffer.from("pwned"),
+			});
+			expect(binEscapeDir.status).toBe(403);
+			expect(existsSync(join(outsideDir, "pwn.txt"))).toBe(false);
+
+			const binEscapeFile = await app.request("/api/workspace/upload?workspaceId=owner&path=target-link.txt", {
+				method: "POST",
+				headers: { "content-type": "application/octet-stream" },
+				body: Buffer.from("overwritten"),
+			});
+			expect(binEscapeFile.status).toBe(403);
+			expect(readFileSync(join(outsideDir, "target.txt"), "utf-8")).toBe("untouched");
+
+			const jsonEscape = await requestJson<{ uploaded: unknown[] }>(
+				app,
+				"POST",
+				"/api/workspace/upload",
+				{
+					workspaceId: "owner",
+					files: [
+						{ path: "outside/pwn.txt", dataBase64: Buffer.from("pwned").toString("base64") },
+						{ path: "dangling-link.txt", dataBase64: Buffer.from("pwned").toString("base64") },
+					],
+				},
+			);
+			expect(jsonEscape.status).toBe(201);
+			expect(jsonEscape.body.uploaded).toEqual([]);
+			expect(existsSync(join(outsideDir, "pwn.txt"))).toBe(false);
+			expect(existsSync(join(outsideDir, "dangling.txt"))).toBe(false);
 		}
 	});
 });

@@ -136,6 +136,7 @@ export type MasterToWorkerMessage =
 	  }
 	| {
 			type: "config:sync";
+			reqId?: string;
 			config: InnoConfig;
 			refreshProviders?: boolean;
 	  }
@@ -197,6 +198,12 @@ export type WorkerToMasterMessage =
 			data?: unknown;
 			error?: string;
 			errorCode?: string;
+	  }
+	| {
+			type: "config:sync_result";
+			reqId: string;
+			ok: boolean;
+			error?: string;
 	  }
 	| {
 			type: "bridge:question_ask";

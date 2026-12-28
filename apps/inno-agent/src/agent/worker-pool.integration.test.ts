@@ -253,6 +253,9 @@ process.on("message", async (msg) => {
       method: "config_synced",
       params: { pid: process.pid, defaultModel: msg.config?.defaultModel },
     });
+    if (msg.reqId) {
+      process.send({ type: "config:sync_result", reqId: msg.reqId, ok: true });
+    }
     return;
   }
   if (msg.type === "session:op") {

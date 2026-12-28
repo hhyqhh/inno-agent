@@ -89,8 +89,8 @@ export interface AgentExecutor {
 		opts?: { signal?: AbortSignal },
 	): Promise<{ replacedEntryId: string; branchMarkerId: string }>;
 	appendAssistantNotificationInSession(sessionPath: string, text: string, model?: string): Promise<void>;
-	persistPendingUserTurn(expectedSessionId?: string): boolean;
-	persistCancelledQueuedTurn(prompt: string, expectedSessionId: string, images?: ImageContent[]): boolean;
+	persistPendingUserTurn(expectedSessionId?: string, sessionPath?: string): Promise<boolean> | boolean;
+	persistCancelledQueuedTurn(prompt: string, expectedSessionId: string, images?: ImageContent[], sessionPath?: string): Promise<boolean> | boolean;
 	syncConfig(config: InnoConfig): void;
 	refreshConfiguredProviders(config: InnoConfig): Promise<void>;
 	reloadResources(): Promise<void>;
@@ -190,11 +190,11 @@ export class InProcessAgentExecutor implements AgentExecutor {
 		return appendAssistantNotificationInSession(sessionPath, text, model);
 	}
 
-	persistPendingUserTurn(expectedSessionId?: string): boolean {
+	persistPendingUserTurn(expectedSessionId?: string, _sessionPath?: string): boolean {
 		return persistPendingUserTurn(expectedSessionId);
 	}
 
-	persistCancelledQueuedTurn(prompt: string, expectedSessionId: string, images?: ImageContent[]): boolean {
+	persistCancelledQueuedTurn(prompt: string, expectedSessionId: string, images?: ImageContent[], _sessionPath?: string): boolean {
 		return persistCancelledQueuedTurn(prompt, expectedSessionId, images);
 	}
 

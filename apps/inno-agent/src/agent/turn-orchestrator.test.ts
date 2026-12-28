@@ -336,4 +336,96 @@ describe("TurnOrchestrator", () => {
 		expect(registry.hasActiveSessionWork("q.jsonl")).toBe(false);
 		expect(registry.getLatest("q.jsonl")?.status).toBe("aborted");
 	});
+
+	it("awaits async rescue persistence with sessionPath before confirmPersistence runs", async () => {
+		const registry = new StreamRegistry();
+		const callOrder: string[] = [];
+		let releaseRescue!: () => void;
+		const rescueGate = new Promise<void>((resolve) => { releaseRescue = resolve; });
+
+		const executor = createFakeExecutor({
+			persistCancelledQueuedTurn: vi.fn(async (_prompt, _sid, _images, sessionPath) => {
+				callOrder.push(`rescue-cancel:start:${sessionPath}`);
+				await rescueGate;
+				callOrder.push("rescue-cancel:end");
+				return true;
+			}),
+			persistPendingUserTurn: vi.fn(async (_sid, sessionPath) => {
+				callOrder.push(`rescue-pending:${sessionPath}`);
+				return true;
+			}),
+		});
+
+		const orchestrator = new TurnOrchestrator({
+			getExecutor: () => executor,
+			streamRegistry: registry,
+			questionBridge: new QuestionBridge(),
+			permissionBridge: new PermissionBridge(),
+		});
+
+		const stateCancelled = orchestrator.prepareTurn({
+			sessionId: "cancel-order.jsonl",
+			clientRequestId: "r-cancel",
+			workspaceId: "ws",
+			workspaceRoot: "/tmp",
+			inputSnapshot: { prompt: "queued", submittedAt: new Date().toISOString(), images: [] },
+			baselineMessageCount: 0,
+			baselineSessionRevision: "rev",
+		});
+		registry.requestCancel(stateCancelled);
+
+		const runPromise = orchestrator.executeTrackedTurn(stateCancelled, {
+			source: "web",
+			sessionPath: "/tmp/sessions/cancel-order.jsonl",
+			prompt: "queued",
+			hooks: {
+				confirmPersistence: () => {
+					callOrder.push("confirm:cancel");
+					return { persistence: { persisted: false } };
+				},
+			},
+		});
+
+		await vi.waitFor(() => {
+			expect(callOrder).toContain("rescue-cancel:start:/tmp/sessions/cancel-order.jsonl");
+		});
+		expect(callOrder).not.toContain("confirm:cancel");
+		releaseRescue();
+		await runPromise;
+		expect(callOrder).toEqual([
+			"rescue-cancel:start:/tmp/sessions/cancel-order.jsonl",
+			"rescue-cancel:end",
+			"confirm:cancel",
+		]);
+
+		const statePending = orchestrator.prepareTurn({
+			sessionId: "crash-order.jsonl",
+			clientRequestId: "r-crash",
+			workspaceId: "ws",
+			workspaceRoot: "/tmp",
+			inputSnapshot: { prompt: "hi", submittedAt: new Date().toISOString(), images: [] },
+			baselineMessageCount: 0,
+			baselineSessionRevision: "rev",
+		});
+		vi.mocked(executor.runPromptStreamingInSession).mockImplementationOnce(async (_path, _prompt, _onEvent, _images, lifecycle) => {
+			await lifecycle?.onStart?.();
+			await lifecycle?.onFinish?.({ type: "error", error: new Error("worker crashed"), fullText: "" });
+			throw new Error("worker crashed");
+		});
+		await orchestrator.executeTrackedTurn(statePending, {
+			source: "web",
+			sessionPath: "/tmp/sessions/crash-order.jsonl",
+			prompt: "hi",
+			hooks: {
+				confirmPersistence: () => {
+					callOrder.push("confirm:pending");
+					return { persistence: { persisted: false } };
+				},
+			},
+		});
+		expect(callOrder.slice(-2)).toEqual([
+			"rescue-pending:/tmp/sessions/crash-order.jsonl",
+			"confirm:pending",
+		]);
+	});
 });

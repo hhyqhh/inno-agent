@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { getAgentExecutor, setAgentExecutor } from "../../agent/executor.js";
 import { questionBridge } from "../../agent/question-bridge.js";
 import { permissionBridge } from "../../agent/permission-bridge.js";
 import { streamRegistry } from "../../chat/stream-registry.js";
@@ -73,7 +74,10 @@ describe("jobStreamEventFromAgent", () => {
 });
 
 describe("POST /api/jobs/:id/run/stream lifecycle & bridge safety", () => {
+	const originalExecutor = getAgentExecutor();
+
 	afterEach(() => {
+		setAgentExecutor(originalExecutor);
 		vi.clearAllMocks();
 	});
 
@@ -186,6 +190,112 @@ describe("POST /api/jobs/:id/run/stream lifecycle & bridge safety", () => {
 		await drain;
 		expect(streamRegistry.hasActiveSessionWork(jobSessionId)).toBe(false);
 		expect(output).toContain('"type":"job_result"');
+		expect(output).toContain("data: [DONE]");
+	});
+
+	it("binds question and permission bridges concurrently in worker-pool mode without superseding active chat turns", async () => {
+		setAgentExecutor({ ...originalExecutor, mode: "worker-pool" });
+		const chatSessionId = "active-chat-worker.jsonl";
+		const jobSessionId = "job-worker.jsonl";
+		const chatTurnId = "chat-turn-worker";
+
+		questionBridge.bindTurn({
+			sessionId: chatSessionId,
+			turnId: chatTurnId,
+			timeoutMs: 60_000,
+			emit: () => {},
+		}, { concurrent: true });
+		permissionBridge.bindTurn({
+			sessionId: chatSessionId,
+			turnId: chatTurnId,
+			timeoutMs: 60_000,
+			emit: () => {},
+		}, { concurrent: true });
+
+		let chatQuestionSettled = false;
+		let chatPermissionSettled = false;
+		const pendingChatQuestion = questionBridge.askForTurn(
+			{ sessionId: chatSessionId, turnId: chatTurnId },
+			{ title: "Chat still open?" },
+		).then((r) => {
+			chatQuestionSettled = true;
+			return r;
+		});
+		const pendingChatPermission = permissionBridge.authorizeForTurn(
+			{ sessionId: chatSessionId, turnId: chatTurnId },
+			{ toolName: "bash", command: "ls", surface: "bash", value: "ls" },
+		).then((r) => {
+			chatPermissionSettled = true;
+			return r;
+		});
+
+		let capturedOpts: JobExecutionOptions | undefined;
+		let finishJob!: (result: JobRunResult) => void;
+		vi.mocked(executeJob).mockImplementation((_job, _store, _channels, _trigger, _checkIn, opts) => {
+			capturedOpts = opts;
+			return new Promise<JobRunResult>((resolve) => {
+				finishJob = resolve;
+			});
+		});
+
+		const app = routeTestApp((router) => registerJobsRoutes(router, {
+			jobStore: { getAsync: async () => ({ id: "job-worker", name: "Worker", cron: "0 9 * * *", prompt: "run", enabled: true }) } as unknown as JobStore,
+			channelRegistry: {} as ChannelRegistry,
+			resolveSessionPath: () => `/tmp/${jobSessionId}`,
+		}));
+		const res = await app.request("/api/jobs/job-worker/run/stream", {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({ sessionId: jobSessionId }),
+		});
+		expect(res.status).toBe(200);
+		const reader = res.body!.getReader();
+		const decoder = new TextDecoder();
+		let output = "";
+		const drain = (async () => {
+			for (;;) {
+				const { done, value } = await reader.read();
+				if (done) break;
+				output += decoder.decode(value, { stream: true });
+			}
+			output += decoder.decode();
+		})();
+
+		await vi.waitFor(() => expect(capturedOpts).toBeDefined());
+		capturedOpts!.onStart?.();
+		await vi.waitFor(() => expect(output).toContain('"status":"running"'));
+
+		// Active chat question & permission cards must remain bound concurrently.
+		expect(chatQuestionSettled).toBe(false);
+		expect(chatPermissionSettled).toBe(false);
+
+		const jobQuestion = questionBridge.askForTurn(
+			{ sessionId: jobSessionId, turnId: capturedOpts!.turnToken! },
+			{ title: "Job concurrent question?" },
+		);
+		const jobPermission = permissionBridge.authorizeForTurn(
+			{ sessionId: jobSessionId, turnId: capturedOpts!.turnToken! },
+			{ toolName: "bash", command: "pwd", surface: "bash", value: "pwd" },
+		);
+		await vi.waitFor(() => {
+			expect(output).toContain('"type":"question"');
+			expect(output).toContain('"type":"permission_request"');
+		});
+
+		capturedOpts!.onFinish?.();
+		expect((await jobQuestion).cancelled).toBe(true);
+		expect((await jobPermission).kind).toBe("deny");
+
+		// Clean up the still-live chat turn after the job finished.
+		expect(chatQuestionSettled).toBe(false);
+		expect(chatPermissionSettled).toBe(false);
+		questionBridge.unbindTurn({ sessionId: chatSessionId, turnId: chatTurnId, reason: "finished" });
+		permissionBridge.unbindTurn({ sessionId: chatSessionId, turnId: chatTurnId, reason: "finished" });
+		expect((await pendingChatQuestion).error).toBe("finished");
+		expect((await pendingChatPermission).kind).toBe("deny");
+
+		finishJob({ runId: "run-worker", jobId: "job-worker", success: true, output: "done" });
+		await drain;
 		expect(output).toContain("data: [DONE]");
 	});
 });

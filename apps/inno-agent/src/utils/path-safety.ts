@@ -93,8 +93,10 @@ export function resolveContainedPath(baseDir: string, userPath: string): string 
 	try {
 		const resolvedBase = resolve(baseDir);
 		const resolvedPath = resolve(resolvedBase, userPath);
-		// Fast lexical reject before touching the filesystem.
-		if (!isWithin(resolvedBase, resolvedPath)) return null;
+		// Fast lexical reject for relative paths before touching the filesystem.
+		// Absolute paths may differ lexically from `baseDir` when a root ancestor
+		// is a symlink (e.g. macOS `/tmp` -> `/private/tmp`), so verify after canonicalization.
+		if (!isAbsolute(userPath) && !isWithin(resolvedBase, resolvedPath)) return null;
 
 		// The base may not exist yet (e.g. the L2 dir before the first wiki
 		// page is written); canonicalize it through its own existing ancestor
@@ -132,7 +134,7 @@ export async function resolveContainedPathAsync(baseDir: string, userPath: strin
 	};
 	const base = resolve(baseDir);
 	const target = resolve(base, userPath);
-	if (!isWithin(base, target)) return null;
+	if (!isAbsolute(userPath) && !isWithin(base, target)) return null;
 	const [canonicalBase, canonicalTarget] = await Promise.all([canonicalize(base), canonicalize(target)]);
 	return canonicalBase && canonicalTarget && isWithin(canonicalBase, canonicalTarget) ? target : null;
 }

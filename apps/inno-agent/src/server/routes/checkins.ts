@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { CheckInStore } from "../../checkins/check-in-store.js";
 import type { JobStore } from "../../scheduler/job-store.js";
 import { computeNextRunAt } from "../../scheduler/cron-utils.js";
-import { cancelDeferredRun, listDeferredRuns } from "../../scheduler/deferred-runs.js";
+import { cancelDeferredRun, isDeferredExecuting, listDeferredRuns } from "../../scheduler/deferred-runs.js";
 import { resolveSlotReferenceDate } from "../../shared/checkin-contract.js";
 import { honoJson, parseHonoValidatedBody, type HttpApp, type HttpContext } from "../hono-helpers.js";
 import { CheckInClaimSchema, CheckInSkipSchema } from "../route-schemas.js";
@@ -77,6 +77,9 @@ export function registerCheckInsRoutes(app: HttpApp, ctx: CheckInsRouteContext) 
 		if (!occurrenceId) {
 			return honoJson(c, 400, { error: "occurrenceId is required" });
 		}
+		if (isDeferredExecuting(occurrenceId)) {
+			return honoJson(c, 409, { error: "This slot's auto-execution already started." });
+		}
 		const cancelled = cancelDeferredRun(occurrenceId);
 		let targetJobId = cancelled?.jobId;
 		let targetScheduledAt = cancelled?.scheduledAt;
@@ -98,47 +101,76 @@ export function registerCheckInsRoutes(app: HttpApp, ctx: CheckInsRouteContext) 
 				return honoJson(c, 409, { error: "This slot is no longer pending." });
 			}
 		}
-		if (ctx.checkInStore.releaseOccurrenceClaimAsync) await ctx.checkInStore.releaseOccurrenceClaimAsync(occurrenceId);
-		else ctx.checkInStore.releaseOccurrenceClaim(occurrenceId);
-		const finishedAt = new Date().toISOString();
-		const runId = `skip_${randomUUID().slice(0, 8)}`;
-		await ctx.checkInStore.recordOccurrenceAsync({
-			occurrenceId,
-			jobId: targetJobId!,
-			scheduledAt: targetScheduledAt!,
-			status: "skipped",
-			runId,
-			finishedAt,
-		});
-		if (ctx.jobStore) {
-			const liveJob = await ctx.jobStore.getAsync(targetJobId!);
-			if (liveJob) {
-				const nextRunAt = computeNextRunAt(liveJob.cron, liveJob.timezone, new Date(targetScheduledAt!));
-				ctx.jobStore.appendRun({
-					id: runId,
-					jobId: liveJob.id,
-					jobName: liveJob.name,
-					occurrenceId,
-					scheduledAt: targetScheduledAt!,
-					status: "skipped",
-					startedAt: finishedAt,
-					finishedAt,
-					durationMs: 0,
-					outputPreview: "用户已跳过本次学习计划时段。",
-					trigger: "api",
-				});
-				await ctx.jobStore.mutate(liveJob.id, (current) => {
-					const currentLast = current.lastRunAt ? +new Date(current.lastRunAt) : 0;
-					const slotTime = +new Date(targetScheduledAt!);
-					return {
-						lastRunAt: currentLast >= slotTime ? current.lastRunAt : targetScheduledAt!,
-						lastStatus: "skipped",
-						lastError: undefined,
-						...(nextRunAt ? { nextRunAt } : {}),
-					};
-				});
+
+		// Acquire the slot claim instead of blindly releasing an active runner's
+		// claim; release in `finally` only if this skip fails before recording.
+		let claimed = false;
+		let recorded = false;
+		try {
+			claimed = ctx.checkInStore.claimOccurrenceAsync
+				? await ctx.checkInStore.claimOccurrenceAsync(occurrenceId)
+				: ctx.checkInStore.claimOccurrence(occurrenceId);
+			if (!claimed) {
+				const latest = await ctx.checkInStore.getOccurrenceByIdAsync(occurrenceId, resolveSlotReferenceDate(occurrenceId));
+				if (latest?.status === "skipped") {
+					return honoJson(c, 200, { skipped: true, alreadySkipped: true });
+				}
+				return honoJson(c, 409, { error: "This slot is already being handled." });
+			}
+			const latest = await ctx.checkInStore.getOccurrenceByIdAsync(occurrenceId, resolveSlotReferenceDate(occurrenceId));
+			if (latest?.status === "skipped") {
+				return honoJson(c, 200, { skipped: true, alreadySkipped: true });
+			}
+			if (latest?.status === "success") {
+				return honoJson(c, 409, { error: "This slot is no longer pending." });
+			}
+
+			const finishedAt = new Date().toISOString();
+			const runId = `skip_${randomUUID().slice(0, 8)}`;
+			await ctx.checkInStore.recordOccurrenceAsync({
+				occurrenceId,
+				jobId: targetJobId!,
+				scheduledAt: targetScheduledAt!,
+				status: "skipped",
+				runId,
+				finishedAt,
+			});
+			recorded = true;
+			if (ctx.jobStore) {
+				const liveJob = await ctx.jobStore.getAsync(targetJobId!);
+				if (liveJob) {
+					const nextRunAt = computeNextRunAt(liveJob.cron, liveJob.timezone, new Date(targetScheduledAt!));
+					ctx.jobStore.appendRun({
+						id: runId,
+						jobId: liveJob.id,
+						jobName: liveJob.name,
+						occurrenceId,
+						scheduledAt: targetScheduledAt!,
+						status: "skipped",
+						startedAt: finishedAt,
+						finishedAt,
+						durationMs: 0,
+						outputPreview: "用户已跳过本次学习计划时段。",
+						trigger: "api",
+					});
+					await ctx.jobStore.mutate(liveJob.id, (current) => {
+						const currentLast = current.lastRunAt ? +new Date(current.lastRunAt) : 0;
+						const slotTime = +new Date(targetScheduledAt!);
+						return {
+							lastRunAt: currentLast >= slotTime ? current.lastRunAt : targetScheduledAt!,
+							lastStatus: "skipped",
+							lastError: undefined,
+							...(nextRunAt ? { nextRunAt } : {}),
+						};
+					});
+				}
+			}
+			return honoJson(c, 200, { skipped: true });
+		} finally {
+			if (claimed && !recorded) {
+				if (ctx.checkInStore.releaseOccurrenceClaimAsync) await ctx.checkInStore.releaseOccurrenceClaimAsync(occurrenceId);
+				else ctx.checkInStore.releaseOccurrenceClaim(occurrenceId);
 			}
 		}
-		return honoJson(c, 200, { skipped: true });
 	});
 }

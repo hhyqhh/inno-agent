@@ -4,7 +4,7 @@ import type { ChannelRegistry } from "../../channels/channel.js";
 import type { JobStore } from "../../scheduler/job-store.js";
 import type { ScheduledJob } from "../../scheduler/types.js";
 import { executeJob, type JobRunResult } from "../../scheduler/job-runner.js";
-import { resolveReminderRunAt, validateCron } from "../../scheduler/cron-utils.js";
+import { computeNextRunAt, resolveReminderRunAt, validateCron } from "../../scheduler/cron-utils.js";
 import { honoJson, type HttpApp, parseHonoValidatedBody, requireAgent } from "../hono-helpers.js";
 import { JsonObjectSchema } from "../route-schemas.js";
 import { openSse, type SseStream } from "../sse.js";
@@ -15,6 +15,7 @@ import { questionBridge } from "../../agent/question-bridge.js";
 import { permissionBridge } from "../../agent/permission-bridge.js";
 import { streamRegistry } from "../../chat/stream-registry.js";
 import { cancelDeferredRun, cancelDeferredRunsForJob, isDeferredExecuting } from "../../scheduler/deferred-runs.js";
+import { getAgentExecutor } from "../../agent/executor.js";
 
 type JobRunStreamEvent =
 	| { type: "job_state"; status: "queued" | "running" }
@@ -362,6 +363,7 @@ export function registerJobsRoutes(app: HttpApp, ctx: JobsRouteContext) {
 			// supersede and cancel a currently active chat turn's pending card.
 			const bindInteractiveBridges = () => {
 				if (!send({ type: "job_state", status: "running" })) return;
+				const concurrentTurn = getAgentExecutor().mode === "worker-pool";
 				questionBridge.bindTurn({
 					sessionId,
 					turnId: runTurnId,
@@ -370,7 +372,7 @@ export function registerJobsRoutes(app: HttpApp, ctx: JobsRouteContext) {
 						const forwarded = event.type === "question" ? { ...event, turnId: runTurnId } : event;
 						send(forwarded as JobRunStreamEvent);
 					},
-				});
+				}, { concurrent: concurrentTurn });
 				permissionBridge.bindTurn({
 					sessionId,
 					turnId: runTurnId,
@@ -379,7 +381,7 @@ export function registerJobsRoutes(app: HttpApp, ctx: JobsRouteContext) {
 						const forwarded = event.type === "permission_request" ? { ...event, turnId: runTurnId } : event;
 						send(forwarded as JobRunStreamEvent);
 					},
-				});
+				}, { concurrent: concurrentTurn });
 			};
 			const unbindInteractiveBridges = (reason: string) => {
 				questionBridge.unbindTurn({ sessionId, turnId: runTurnId, reason });
@@ -476,6 +478,75 @@ export function registerJobsRoutes(app: HttpApp, ctx: JobsRouteContext) {
 			cancelDeferredRunsForJob(id);
 		}
 		return honoJson(c, 200, updated);
+	});
+
+	app.post("/api/jobs/:id/complete", async (c) => {
+		const { jobStore } = ctx;
+		const id = c.req.param("id");
+		const current = await jobStore.getAsync(id);
+		if (!current) return honoJson(c, 404, { error: "Job not found" });
+		if (current.taskType !== "push_reminder" && current.taskType !== "check_in_reminder") {
+			return honoJson(c, 400, { error: "Only reminders can be completed directly" });
+		}
+		const snapshot = {
+			previousEnabled: current.enabled,
+			previousNextRunAt: current.nextRunAt ?? null,
+			previousLastRunAt: current.lastRunAt ?? null,
+		};
+		const updated = await jobStore.mutate(id, (fresh) => {
+			if (fresh.runAt) {
+				return { enabled: false };
+			}
+			const now = new Date();
+			const anchor = fresh.nextRunAt ? new Date(fresh.nextRunAt) : now;
+			const base = Number.isFinite(+anchor) && +anchor > +now ? anchor : now;
+			const skippedIso = base.toISOString();
+			const nextRunAt = computeNextRunAt(fresh.cron, fresh.timezone, base);
+			const currentLast = fresh.lastRunAt ? +new Date(fresh.lastRunAt) : 0;
+			return {
+				lastRunAt: currentLast >= +base ? fresh.lastRunAt : skippedIso,
+				nextRunAt,
+			};
+		});
+		if (!updated) return honoJson(c, 404, { error: "Job not found" });
+		cancelDeferredRunsForJob(id);
+		await jobStore.inAppReminders.dismissForJobAsync(id);
+		return honoJson(c, 200, { job: updated, snapshot });
+	});
+
+	app.post("/api/jobs/:id/undo-complete", async (c) => {
+		const { jobStore } = ctx;
+		const id = c.req.param("id");
+		const body = await parseHonoValidatedBody(c, JsonObjectSchema);
+		const current = await jobStore.getAsync(id);
+		if (!current) return honoJson(c, 404, { error: "Job not found" });
+		if (current.taskType !== "push_reminder" && current.taskType !== "check_in_reminder") {
+			return honoJson(c, 400, { error: "Only reminders can undo completion" });
+		}
+		const previousEnabled = typeof body.previousEnabled === "boolean" ? body.previousEnabled : true;
+		const previousNextRunAt = typeof body.previousNextRunAt === "string" && body.previousNextRunAt.trim()
+			? body.previousNextRunAt
+			: undefined;
+		const previousLastRunAt = typeof body.previousLastRunAt === "string" && body.previousLastRunAt.trim()
+			? body.previousLastRunAt
+			: undefined;
+		const updated = await jobStore.mutate(id, (fresh) => {
+			if (fresh.runAt) {
+				return {
+					enabled: previousEnabled,
+					...(previousEnabled ? { nextRunAt: previousNextRunAt ?? fresh.runAt } : {}),
+				};
+			}
+			return {
+				enabled: previousEnabled,
+				lastRunAt: previousLastRunAt,
+				nextRunAt: previousEnabled
+					? (previousNextRunAt ?? computeNextRunAt(fresh.cron, fresh.timezone))
+					: undefined,
+			};
+		});
+		if (!updated) return honoJson(c, 404, { error: "Job not found" });
+		return honoJson(c, 200, { job: updated });
 	});
 
 	app.delete("/api/jobs/:id", async (c) => {

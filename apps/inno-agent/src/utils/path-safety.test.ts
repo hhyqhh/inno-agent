@@ -6,6 +6,8 @@ import {
 	ContainedFileEscapeError,
 	openContainedFileAsync,
 	readContainedFileAsync,
+	resolveAllowedReadPathAsync,
+	resolveContainedPath,
 	resolveContainedPathAsync,
 	writeContainedFileAsync,
 } from "./path-safety.js";
@@ -70,5 +72,35 @@ describe("async path containment", () => {
 		await expect(openContainedFileAsync(root, "../secret.txt", "readwrite")).rejects.toBeInstanceOf(ContainedFileEscapeError);
 
 		expect(readFileSync(outsideFile, "utf-8")).toBe("do-not-touch");
+	});
+
+	it("accepts canonicalized absolute paths under a symlinked root (and vice versa) while rejecting escapes", async () => {
+		const aliasRoot = join(dir, "alias-root");
+		symlinkSync(root, aliasRoot, "dir");
+		const targetFile = join(root, "doc.pdf");
+		writeFileSync(targetFile, "pdf-bytes");
+		const outsideFile = join(dir, "outside.pdf");
+		writeFileSync(outsideFile, "nope");
+
+		// Canonical absolute path checked against symlinked base (e.g. macOS /var -> /private/var)
+		expect(resolveContainedPath(aliasRoot, targetFile)).toBe(targetFile);
+		expect(await resolveContainedPathAsync(aliasRoot, targetFile)).toBe(targetFile);
+		expect(await resolveAllowedReadPathAsync(targetFile, [aliasRoot])).toBe(targetFile);
+
+		// Symlinked absolute path checked against canonical base
+		const aliasedFile = join(aliasRoot, "doc.pdf");
+		expect(resolveContainedPath(root, aliasedFile)).toBe(aliasedFile);
+		expect(await resolveContainedPathAsync(root, aliasedFile)).toBe(aliasedFile);
+		expect(await resolveAllowedReadPathAsync(aliasedFile, [root])).toBe(aliasedFile);
+
+		// Non-existent nested file under canonical path with symlinked base
+		const missingNested = join(root, "sub", "page-1.png");
+		expect(resolveContainedPath(aliasRoot, missingNested)).toBe(missingNested);
+		expect(await resolveContainedPathAsync(aliasRoot, missingNested)).toBe(missingNested);
+
+		// Absolute outside path still fails closed
+		expect(resolveContainedPath(aliasRoot, outsideFile)).toBeNull();
+		expect(await resolveContainedPathAsync(aliasRoot, outsideFile)).toBeNull();
+		expect(await resolveAllowedReadPathAsync(outsideFile, [aliasRoot])).toBeNull();
 	});
 });

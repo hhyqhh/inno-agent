@@ -48,7 +48,7 @@ export interface WorkerExitHost {
 	removeWorker: (workerId: string) => void;
 	removeActiveTurn: (turnId: string) => void;
 	recordUnexpectedExit: () => void;
-	onAfterUnexpectedExit: (ready: boolean, uptimeMs: number, isUnexpected: boolean) => void;
+	onAfterUnexpectedExit: (ready: boolean, uptimeMs: number, isUnexpected: boolean, wasStale: boolean) => void;
 }
 
 export interface SpawnWorkerParams {
@@ -76,18 +76,17 @@ export function sendWorkerMessage(worker: WorkerRecord, msg: MasterToWorkerMessa
 	}
 }
 
-export function sendDirectWorkerSessionOp<T>(
+function sendTrackedWorkerOp<T>(
 	worker: WorkerRecord,
-	op: SessionOpKind,
-	payload?: Record<string, unknown>,
-	timeoutMs = 30_000,
-	sessionPath?: string,
+	reqId: string,
+	msg: MasterToWorkerMessage,
+	label: string,
+	timeoutMs: number,
 ): Promise<T> {
-	const reqId = randomUUID();
 	return new Promise<T>((resolve, reject) => {
 		const timer = setTimeout(() => {
 			if (worker.pendingOps.delete(reqId)) {
-				reject(new Error(`Worker session op "${op}" timed out after ${timeoutMs}ms`));
+				reject(new Error(`Worker ${label} timed out after ${timeoutMs}ms`));
 			}
 		}, timeoutMs);
 		timer.unref?.();
@@ -101,13 +100,46 @@ export function sendDirectWorkerSessionOp<T>(
 				reject(err);
 			},
 		});
-		const sent = sendWorkerMessage(worker, { type: "session:op", reqId, op, sessionPath, payload });
+		const sent = sendWorkerMessage(worker, msg);
 		if (!sent) {
 			clearTimeout(timer);
 			worker.pendingOps.delete(reqId);
-			reject(new Error(`Worker disconnected before session op "${op}" dispatch`));
+			reject(new Error(`Worker disconnected before ${label} dispatch`));
 		}
 	});
+}
+
+export function sendDirectWorkerSessionOp<T>(
+	worker: WorkerRecord,
+	op: SessionOpKind,
+	payload?: Record<string, unknown>,
+	timeoutMs = 30_000,
+	sessionPath?: string,
+): Promise<T> {
+	const reqId = randomUUID();
+	return sendTrackedWorkerOp<T>(
+		worker,
+		reqId,
+		{ type: "session:op", reqId, op, sessionPath, payload },
+		`session op "${op}"`,
+		timeoutMs,
+	);
+}
+
+export function sendWorkerConfigSync(
+	worker: WorkerRecord,
+	config: InnoConfig,
+	refreshProviders: boolean,
+	timeoutMs = 15_000,
+): Promise<void> {
+	const reqId = randomUUID();
+	return sendTrackedWorkerOp<void>(
+		worker,
+		reqId,
+		{ type: "config:sync", reqId, config, refreshProviders },
+		"config:sync",
+		timeoutMs,
+	);
 }
 
 export function dispatchWorkerMessage(
@@ -191,6 +223,14 @@ export function dispatchWorkerMessage(
 			} else {
 				op.reject(new Error(msg.error || "Worker session op failed"));
 			}
+			return;
+		}
+		case "config:sync_result": {
+			const op = worker.pendingOps.get(msg.reqId);
+			if (!op) return;
+			worker.pendingOps.delete(msg.reqId);
+			if (msg.ok) op.resolve(undefined);
+			else op.reject(new Error(msg.error || "Worker config:sync failed"));
 			return;
 		}
 		case "bridge:question_ask": {
@@ -285,7 +325,7 @@ export function cleanupExitedWorker(
 		}
 		const uptimeMs = worker.spawnedAt ? Math.max(0, Date.now() - worker.spawnedAt) : Number.POSITIVE_INFINITY;
 		logger.warn({ workerId: worker.id, code, signal, ready: worker.ready, uptimeMs }, "agent worker exited; draining waiters");
-		host.onAfterUnexpectedExit(worker.ready, uptimeMs, isUnexpected);
+		host.onAfterUnexpectedExit(worker.ready, uptimeMs, isUnexpected, worker.stale);
 	}
 }
 

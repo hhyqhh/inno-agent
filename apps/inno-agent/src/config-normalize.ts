@@ -222,7 +222,7 @@ export function normalizeHomeShortcuts(raw: unknown): InnoHomeShortcutCard[] {
 		const size = rec.size;
 		if (
 			typeof key !== "string"
-			|| !/^(reminders|(?:workspace|reminder):.+)$/.test(key)
+			|| !/^(reminders|(?:workspace|reminder|skill|chat):.+)$/.test(key)
 			|| (size !== "standard" && size !== "wide")
 			|| keys.has(key)
 		) continue;

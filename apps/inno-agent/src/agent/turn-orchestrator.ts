@@ -392,9 +392,9 @@ export class TurnOrchestrator {
 					onFinish: async (outcome) => {
 						if (rescueInterruptedTurn && !manualCompaction) {
 							if (outcome.type === "aborted" && outcome.reason === "cancelled_before_start") {
-								executor.persistCancelledQueuedTurn(prompt, state.sessionId, images);
+								await executor.persistCancelledQueuedTurn(prompt, state.sessionId, images, sessionPath);
 							} else if (outcome.type !== "completed") {
-								executor.persistPendingUserTurn(state.sessionId);
+								await executor.persistPendingUserTurn(state.sessionId, sessionPath);
 							}
 						}
 

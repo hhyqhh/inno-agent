@@ -27,7 +27,7 @@ import type {
 	Misconception,
 } from "../../memory/learner/types.js";
 import type { RuntimePaths } from "../../runtime.js";
-import { honoJson, parseHonoValidatedBody, type HttpApp } from "../hono-helpers.js";
+import { honoJson, parseHonoValidatedBody, requireAgent, type HttpApp } from "../hono-helpers.js";
 import { JsonObjectSchema } from "../route-schemas.js";
 
 export interface LearnerRouteContext {
@@ -114,7 +114,7 @@ export function registerLearnerRoutes(app: HttpApp, ctx: LearnerRouteContext) {
 		return honoJson(c, 200, profile);
 	});
 
-	app.post("/api/learner/profile/summary/generate", async (c) => {
+	app.post("/api/learner/profile/summary/generate", requireAgent, async (c) => {
 		if (!ctx.completePromptOnce) {
 			return honoJson(c, 503, { error: "AI 辅助生成暂不可用" });
 		}
@@ -169,7 +169,7 @@ export function registerLearnerRoutes(app: HttpApp, ctx: LearnerRouteContext) {
 		}
 	});
 
-	app.post("/api/learner/profile/goals/suggest-criteria", async (c) => {
+	app.post("/api/learner/profile/goals/suggest-criteria", requireAgent, async (c) => {
 		const body = await parseHonoValidatedBody(c, JsonObjectSchema);
 		const title = typeof body.title === "string" ? body.title.trim() : "";
 		if (!title) {

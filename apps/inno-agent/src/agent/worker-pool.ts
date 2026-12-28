@@ -9,7 +9,7 @@
  * - Master-side multi-slot Question/Permission routing & HostRpc dispatch
  * - Electron-safe `ELECTRON_RUN_AS_NODE=1` propagation & bounded 2s shutdown reaping
  */
-import { randomUUID } from "node:crypto";
+import { AsyncLocalStorage } from "node:async_hooks";
 import type { ImageContent } from "@earendil-works/pi-ai";
 import type { AgentSessionEvent } from "@earendil-works/pi-coding-agent";
 import { resolveMaxWorkersLimit, type InnoConfig } from "../config.js";
@@ -41,12 +41,17 @@ import {
 	cancelWorkerSteer,
 	executePoolTurn,
 	sendDirectWorkerSessionOp,
+	sendWorkerConfigSync,
 	sendWorkerMessage,
 	shutdownWorkerRecords,
 	spawnWorkerProcess,
 	steerWorkerTurn,
 	terminateWorkerProcess,
 } from "./worker-pool-ipc.js";
+import {
+	dispatchPoolMaintenance,
+	executeWorkerRescueOp,
+} from "./worker-pool-maintenance.js";
 import {
 	DEFAULT_STEER_TIMEOUT_MS,
 	defaultTargetModelFromConfig,
@@ -107,6 +112,7 @@ export class WorkerPoolExecutor implements AgentExecutor {
 	private readonly activeTurnToWorker = new Map<string, WorkerRecord>();
 	private readonly inFlightBySession = new Map<string, Set<Promise<unknown>>>();
 	private readonly quiescedSessions = new Set<string>();
+	private readonly activeQueueSession = new AsyncLocalStorage<string>();
 	private readonly waiters: Array<{
 		sessionId: string;
 		turnId?: string;
@@ -354,9 +360,9 @@ export class WorkerPoolExecutor implements AgentExecutor {
 				removeWorker: (workerId) => { this.workers.delete(workerId); },
 				removeActiveTurn: (turnId) => { this.activeTurnToWorker.delete(turnId); },
 				recordUnexpectedExit: () => { this.unexpectedExits += 1; },
-				onAfterUnexpectedExit: (ready, uptimeMs, isUnexpected) => {
+				onAfterUnexpectedExit: (ready, uptimeMs, isUnexpected, wasStale) => {
 					this.dispatchWaiters();
-					if (!ready || (isUnexpected && this.restartGuard.isRapidFailure(ready, uptimeMs))) {
+					if (!wasStale && (!ready || (isUnexpected && this.restartGuard.isRapidFailure(ready, uptimeMs)))) {
 						this.restartGuard.scheduleFailureRetry(() => this.ensureWarmPool());
 					} else {
 						this.restartGuard.reset();
@@ -410,13 +416,15 @@ export class WorkerPoolExecutor implements AgentExecutor {
 		return waited;
 	}
 
-	private markBusy(worker: WorkerRecord, sessionId: string): void {
+	private markBusy(worker: WorkerRecord, sessionId?: string): void {
 		if (worker.idleTimer) {
 			clearTimeout(worker.idleTimer);
 			worker.idleTimer = null;
 		}
 		worker.busy = true;
-		worker.lastSessionId = sessionId;
+		if (sessionId !== undefined) {
+			worker.lastSessionId = sessionId;
+		}
 		worker.lastUsedAt = Date.now();
 	}
 
@@ -539,7 +547,7 @@ export class WorkerPoolExecutor implements AgentExecutor {
 		this.assertSessionWritable(sessionId);
 		const queue = this.getSessionQueue(sessionId);
 
-		const taskPromise = queue.enqueue(() => executePoolTurn({
+		const taskPromise = queue.enqueue(() => this.activeQueueSession.run(sessionId, () => executePoolTurn({
 			mode,
 			sessionId,
 			sessionPath,
@@ -557,7 +565,7 @@ export class WorkerPoolExecutor implements AgentExecutor {
 			resolveTargetModel: (sid) => this.resolveTargetModelForSession(sid),
 			registerActiveTurn: (id, rec) => { this.activeTurnToWorker.set(id, rec); },
 			unregisterActiveTurn: (id) => { this.activeTurnToWorker.delete(id); },
-		}));
+		})));
 
 		return this.trackSessionFlight(sessionId, taskPromise);
 	}
@@ -681,83 +689,79 @@ export class WorkerPoolExecutor implements AgentExecutor {
 		await this.runSessionOp(sessionPath, "append_notification", { text, model });
 	}
 
-	persistPendingUserTurn(expectedSessionId?: string): boolean {
-		// Only dispatch to an idle worker matching the session (acquired under the
-		// session queue) so we never race with an active turn on a busy worker.
-		const candidate = [...this.workers.values()].find(
-			(w) => (!expectedSessionId || w.lastSessionId === expectedSessionId) && !w.exited && w.child.connected,
+	private runRescueOp(
+		expectedSessionId: string | undefined,
+		sessionPath: string | undefined,
+		op: "persist_pending" | "persist_cancelled",
+		payload: Record<string, unknown>,
+	): Promise<boolean> {
+		return executeWorkerRescueOp(
+			{
+				workers: this.workers.values(),
+				isShuttingDown: () => this.shuttingDown,
+				isInsideSessionQueue: (sid) => this.activeQueueSession.getStore() === sid,
+				acquireWorker: (sid) => this.acquireWorker(sid),
+				releaseWorker: (worker) => this.releaseWorker(worker),
+				markBusy: (worker, sid) => this.markBusy(worker, sid),
+				runSessionOp: (path, opKind, opPayload) => this.runSessionOp(path, opKind, opPayload),
+				enqueueSessionTask: (sid, fn) => this.trackSessionFlight(sid, this.getSessionQueue(sid).enqueue(fn)),
+			},
+			expectedSessionId,
+			sessionPath,
+			op,
+			payload,
 		);
-		if (!candidate) return false;
-		const sessionId = expectedSessionId ?? candidate.lastSessionId ?? "__global__";
-		const queue = this.getSessionQueue(sessionId);
-		const task = queue.enqueue(async () => {
-			const target = [...this.workers.values()].find(
-				(w) => (!expectedSessionId || w.lastSessionId === expectedSessionId) && !w.busy && !w.exited && w.child.connected,
-			);
-			if (!target) return;
-			this.markBusy(target, sessionId);
-			try {
-				await sendDirectWorkerSessionOp(target, "persist_pending", { expectedSessionId }, 5_000);
-			} finally {
-				this.releaseWorker(target);
-			}
-		}).catch((err) => {
-			logger.debug({ err, sessionId }, "worker persist_pending failed (best effort)");
-		});
-		this.trackSessionFlight(sessionId, task);
-		return true;
 	}
 
-	persistCancelledQueuedTurn(prompt: string, expectedSessionId: string, images?: ImageContent[]): boolean {
-		const candidate = [...this.workers.values()].find(
-			(w) => w.lastSessionId === expectedSessionId && !w.exited && w.child.connected,
-		);
-		if (!candidate) return false;
-		const queue = this.getSessionQueue(expectedSessionId);
-		const task = queue.enqueue(async () => {
-			const target = [...this.workers.values()].find(
-				(w) => w.lastSessionId === expectedSessionId && !w.busy && !w.exited && w.child.connected,
-			);
-			if (!target) return;
-			this.markBusy(target, expectedSessionId);
-			try {
-				await sendDirectWorkerSessionOp(target, "persist_cancelled", { prompt, expectedSessionId, images }, 5_000);
-			} finally {
-				this.releaseWorker(target);
-			}
-		}).catch((err) => {
-			logger.debug({ err, sessionId: expectedSessionId }, "worker persist_cancelled failed (best effort)");
-		});
-		this.trackSessionFlight(expectedSessionId, task);
-		return true;
+	persistPendingUserTurn(expectedSessionId?: string, sessionPath?: string): Promise<boolean> {
+		return this.runRescueOp(expectedSessionId, sessionPath, "persist_pending", { expectedSessionId });
+	}
+
+	persistCancelledQueuedTurn(prompt: string, expectedSessionId: string, images?: ImageContent[], sessionPath?: string): Promise<boolean> {
+		return this.runRescueOp(expectedSessionId, sessionPath, "persist_cancelled", { prompt, expectedSessionId, images });
+	}
+
+	private maintenanceHost() {
+		return {
+			markBusy: (worker: WorkerRecord) => this.markBusy(worker),
+			releaseWorker: (worker: WorkerRecord) => this.releaseWorker(worker),
+			terminateWorker: (worker: WorkerRecord, reason: string) => this.terminateWorker(worker, reason),
+		};
 	}
 
 	syncConfig(config: InnoConfig): void {
 		this.restartGuard.reset();
-		for (const worker of this.workers.values()) {
-			if (worker.exited) continue;
-			if (worker.busy) worker.stale = true;
-			else this.send(worker, { type: "config:sync", config, refreshProviders: false });
-		}
+		dispatchPoolMaintenance(
+			this.workers.values(),
+			this.maintenanceHost(),
+			(worker) => sendWorkerConfigSync(worker, config, false, 15_000),
+			"config:sync",
+		);
 	}
 
 	async refreshConfiguredProviders(config: InnoConfig): Promise<void> {
 		this.restartGuard.reset();
 		if (this.onRefreshMasterProviders) await this.onRefreshMasterProviders(config);
-		for (const worker of this.workers.values()) {
-			if (worker.exited) continue;
-			if (worker.busy) worker.stale = true;
-			else this.send(worker, { type: "config:sync", config, refreshProviders: true });
-		}
+		await Promise.allSettled(
+			dispatchPoolMaintenance(
+				this.workers.values(),
+				this.maintenanceHost(),
+				(worker) => sendWorkerConfigSync(worker, config, true, 30_000),
+				"refreshConfiguredProviders",
+			),
+		);
 	}
 
 	async reloadResources(): Promise<void> {
 		this.restartGuard.reset();
-		for (const worker of this.workers.values()) {
-			if (worker.exited) continue;
-			if (worker.busy) worker.stale = true;
-			else this.send(worker, { type: "session:op", reqId: randomUUID(), op: "reload" });
-		}
+		await Promise.allSettled(
+			dispatchPoolMaintenance(
+				this.workers.values(),
+				this.maintenanceHost(),
+				(worker) => sendDirectWorkerSessionOp(worker, "reload", undefined, 30_000),
+				"reloadResources",
+			),
+		);
 	}
 
 	async quiesceSession(sessionId: string): Promise<void> {

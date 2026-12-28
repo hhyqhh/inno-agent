@@ -2,12 +2,25 @@ import { routeTestApp, requestJson } from "../http-test-helpers.js";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CheckInStore } from "../../checkins/check-in-store.js";
 import { ChannelRegistry } from "../../channels/channel.js";
-import { cancelDeferredRunsForJob, configureDeferredRuns, deferScheduledRun } from "../../scheduler/deferred-runs.js";
+import {
+	cancelDeferredRunsForJob,
+	configureDeferredRuns,
+	deferScheduledRun,
+	isDeferredExecuting,
+} from "../../scheduler/deferred-runs.js";
 import { JobStore } from "../../scheduler/job-store.js";
 import { registerCheckInsRoutes } from "./checkins.js";
+
+vi.mock("../../scheduler/deferred-runs.js", async (importOriginal) => {
+	const actual = await importOriginal<typeof import("../../scheduler/deferred-runs.js")>();
+	return {
+		...actual,
+		isDeferredExecuting: vi.fn(actual.isDeferredExecuting),
+	};
+});
 
 let dir: string;
 let jobStore: JobStore;
@@ -20,6 +33,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+	vi.restoreAllMocks();
 	rmSync(dir, { recursive: true, force: true });
 });
 
@@ -148,5 +162,66 @@ describe("check-ins skip/claim idempotency", () => {
 		expect(res.body).toEqual({ skipped: true });
 		expect(checkInStore.getOccurrence(job.id, occurrence.occurrenceId)?.status).toBe("skipped");
 		expect(jobStore.listRuns(job.id)[0]?.outputPreview).toContain("用户已跳过");
+
+		// Idempotent repeat stays 200 alreadySkipped even though the skip kept the claim.
+		const repeat = await requestJson(app, "POST", "/api/checkins/skip", { occurrenceId: occurrence.occurrenceId, manual: true });
+		expect(repeat.status).toBe(200);
+		expect(repeat.body).toEqual({ skipped: true, alreadySkipped: true });
+	});
+
+	it("allows manual skip of an error slot when unclaimed", async () => {
+		const { job, occurrence } = plannedOccurrence();
+		await checkInStore.recordOccurrenceAsync({
+			occurrenceId: occurrence.occurrenceId,
+			jobId: job.id,
+			scheduledAt: occurrence.scheduledAt,
+			status: "error",
+			runId: "err_1",
+			finishedAt: new Date().toISOString(),
+			error: "failed earlier",
+		});
+
+		const app = routeTestApp((router) => registerCheckInsRoutes(router, { checkInStore, jobStore }));
+		const res = await requestJson(app, "POST", "/api/checkins/skip", { occurrenceId: occurrence.occurrenceId, manual: true });
+
+		expect(res.status).toBe(200);
+		expect(res.body).toEqual({ skipped: true });
+		expect(checkInStore.getOccurrence(job.id, occurrence.occurrenceId)?.status).toBe("skipped");
+	});
+
+	it("rejects skip with 409 without releasing an active runner's claim", async () => {
+		const { job, occurrence } = plannedOccurrence();
+		expect(await checkInStore.claimOccurrenceAsync(occurrence.occurrenceId)).toBe(true);
+
+		const app = routeTestApp((router) => registerCheckInsRoutes(router, { checkInStore, jobStore }));
+		const res = await requestJson(app, "POST", "/api/checkins/skip", { occurrenceId: occurrence.occurrenceId, manual: true });
+
+		expect(res.status).toBe(409);
+		expect(await checkInStore.isOccurrenceClaimedAsync(occurrence.occurrenceId)).toBe(true);
+		expect(checkInStore.getOccurrence(job.id, occurrence.occurrenceId)?.status).toBe("pending");
+	});
+
+	it("rejects skip with 409 when deferred auto-execution already started", async () => {
+		const { occurrence } = plannedOccurrence();
+		vi.mocked(isDeferredExecuting).mockReturnValueOnce(true);
+
+		const app = routeTestApp((router) => registerCheckInsRoutes(router, { checkInStore, jobStore }));
+		const res = await requestJson(app, "POST", "/api/checkins/skip", { occurrenceId: occurrence.occurrenceId, manual: true });
+
+		expect(res.status).toBe(409);
+	});
+
+	it("releases the skip claim if recording the skipped occurrence fails", async () => {
+		const { occurrence } = plannedOccurrence();
+		vi.spyOn(checkInStore, "recordOccurrenceAsync").mockRejectedValueOnce(new Error("disk full"));
+
+		const app = routeTestApp((router) => registerCheckInsRoutes(router, { checkInStore, jobStore }));
+		const failed = await requestJson(app, "POST", "/api/checkins/skip", { occurrenceId: occurrence.occurrenceId, manual: true });
+		expect(failed.status).toBe(500);
+		expect(await checkInStore.isOccurrenceClaimedAsync(occurrence.occurrenceId)).toBe(false);
+
+		const retry = await requestJson(app, "POST", "/api/checkins/skip", { occurrenceId: occurrence.occurrenceId, manual: true });
+		expect(retry.status).toBe(200);
+		expect(retry.body).toEqual({ skipped: true });
 	});
 });

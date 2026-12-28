@@ -121,6 +121,16 @@ export const WorkspaceMoveItemSchema = openObj({
 	targetDir: opt(str()),
 });
 
+export const WorkspaceUploadFileSchema = openObj({
+	path: opt(str()),
+	dataBase64: opt(str()),
+});
+
+export const WorkspaceUploadRequestSchema = openObj({
+	workspaceId: opt(nullable(str())),
+	files: opt(arr(WorkspaceUploadFileSchema)),
+});
+
 export const WorkspaceDraftRequestSchema = openObj({
 	description: opt(str()),
 	workspaceId: opt(nullable(str())),

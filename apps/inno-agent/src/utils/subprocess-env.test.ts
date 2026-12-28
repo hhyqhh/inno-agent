@@ -13,6 +13,14 @@ describe("sanitizeSubprocessEnv", () => {
 				INNO_PORT: "3000",
 				ELECTRON_RUN_AS_NODE: "1",
 				PI_CODING_AGENT_DIR: "/tmp/inno/config",
+				PI_LITERATURE_REVIEW_HOME: "/tmp/inno/data/literature-review",
+				PI_LITERATURE_REVIEW_PDF_FOLDERS: "/tmp/inno/workspace",
+				PI_LITERATURE_REVIEW_MAILTO: "research@example.com",
+				PI_LITERATURE_REVIEW_LLM_API: "openai",
+				PI_LITERATURE_REVIEW_LLM_URL: "https://embed.example.com",
+				PI_LITERATURE_REVIEW_EMBED_API: "openai",
+				PI_LITERATURE_REVIEW_EMBED_URL: "https://embed.example.com",
+				PI_LITERATURE_REVIEW_EMBED_MODEL: "embed-v1",
 				OPENAI_API_KEY: "sk-test",
 			},
 			{ mode: "off" },
@@ -25,6 +33,14 @@ describe("sanitizeSubprocessEnv", () => {
 		expect(env.INNO_PORT).toBeUndefined();
 		expect(env.ELECTRON_RUN_AS_NODE).toBeUndefined();
 		expect(env.PI_CODING_AGENT_DIR).toBeUndefined();
+		expect(env.PI_LITERATURE_REVIEW_HOME).toBeUndefined();
+		expect(env.PI_LITERATURE_REVIEW_PDF_FOLDERS).toBeUndefined();
+		expect(env.PI_LITERATURE_REVIEW_MAILTO).toBeUndefined();
+		expect(env.PI_LITERATURE_REVIEW_LLM_API).toBeUndefined();
+		expect(env.PI_LITERATURE_REVIEW_LLM_URL).toBeUndefined();
+		expect(env.PI_LITERATURE_REVIEW_EMBED_API).toBeUndefined();
+		expect(env.PI_LITERATURE_REVIEW_EMBED_URL).toBeUndefined();
+		expect(env.PI_LITERATURE_REVIEW_EMBED_MODEL).toBeUndefined();
 		expect(env.OPENAI_API_KEY).toBe("sk-test");
 		expect(removed).toContain("INNO_API_TOKEN");
 	});
@@ -37,6 +53,8 @@ describe("sanitizeSubprocessEnv", () => {
 				OPENAI_API_KEY: "sk-open",
 				FEISHU_APP_SECRET: "fs-sec",
 				TAVILY_API_KEY: "tvly-1",
+				PI_LITERATURE_REVIEW_S2_API_KEY: "s2-secret",
+				PI_LITERATURE_REVIEW_LLM_API_KEY: "lit-embed-secret",
 				GITHUB_TOKEN: "ghp_user",
 				NPM_TOKEN: "npm_user",
 			},
@@ -46,6 +64,8 @@ describe("sanitizeSubprocessEnv", () => {
 		expect(env.OPENAI_API_KEY).toBeUndefined();
 		expect(env.FEISHU_APP_SECRET).toBeUndefined();
 		expect(env.TAVILY_API_KEY).toBeUndefined();
+		expect(env.PI_LITERATURE_REVIEW_S2_API_KEY).toBeUndefined();
+		expect(env.PI_LITERATURE_REVIEW_LLM_API_KEY).toBeUndefined();
 		expect(env.GITHUB_TOKEN).toBe("ghp_user");
 		expect(env.NPM_TOKEN).toBe("npm_user");
 	});

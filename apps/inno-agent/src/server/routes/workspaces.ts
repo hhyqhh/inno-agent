@@ -47,6 +47,7 @@ import {
 	isBinaryUpload,
 	parseHonoValidatedBody,
 	rejectEarlyUpload,
+	requireAgent,
 	type HttpApp,
 } from "../hono-helpers.js";
 import { registerWorkspaceFileRoutes } from "./workspace-files.js";
@@ -336,7 +337,7 @@ export function registerWorkspacesRoutes(app: HttpApp, ctx: WorkspacesRouteConte
 		}
 	});
 
-	app.post("/api/workspaces/draft", async (c) => {
+	app.post("/api/workspaces/draft", requireAgent, async (c) => {
 		const body = await parseHonoValidatedBody(c, WorkspaceDraftRequestSchema);
 		if (!body.description || !body.description.trim() || body.description.length > 4000) {
 			return honoJson(c, 400, { error: "A description of 1–4000 characters is required" });

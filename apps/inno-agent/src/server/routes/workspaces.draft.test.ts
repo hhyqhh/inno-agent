@@ -34,4 +34,18 @@ describe("workspace draft recommendations", () => {
 			alternativeSkills: [{ ...localAlternative, installed: true }, libraryAlternative],
 		});
 	});
+
+	it("waits for requireAgent before invoking workspace draft LLM generation", async () => {
+		mocks.completePromptOnce.mockClear();
+		const ensureAgentReady = vi.fn().mockRejectedValue(new Error("agent unavailable"));
+		const context = {
+			workspaceRegistry: { listWorkspacesAsync: async () => [] },
+			listSkillLibrary: async () => [],
+		} as unknown as WorkspacesRouteContext;
+		const app = routeTestApp((router) => registerWorkspacesRoutes(router, context), { ensureAgentReady });
+		const res = await requestJson(app, "POST", "/api/workspaces/draft", { description: "数学备课" });
+		expect(res.status).toBe(500);
+		expect(ensureAgentReady).toHaveBeenCalledTimes(1);
+		expect(mocks.completePromptOnce).not.toHaveBeenCalled();
+	});
 });

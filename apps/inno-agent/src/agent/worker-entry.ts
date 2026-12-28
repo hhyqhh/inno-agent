@@ -375,23 +375,38 @@ async function handleMasterMessage(msg: MasterToWorkerMessage): Promise<void> {
 		}
 
 		case "config:sync": {
-			applyProviderProxyBypass(msg.config);
-			setConfiguredLibreOfficePath(msg.config.plugins?.officeEngine?.path);
-			syncConfig(msg.config);
-			if (msg.refreshProviders) {
-				await refreshConfiguredProviders(msg.config);
-			}
-			if (msg.config.defaultProvider && msg.config.defaultModel) {
-				try {
-					await alignWorkerModel({
-						provider: msg.config.defaultProvider,
-						modelId: msg.config.defaultModel,
+			try {
+				applyProviderProxyBypass(msg.config);
+				setConfiguredLibreOfficePath(msg.config.plugins?.officeEngine?.path);
+				syncConfig(msg.config);
+				if (msg.refreshProviders) {
+					await refreshConfiguredProviders(msg.config);
+				}
+				if (msg.config.defaultProvider && msg.config.defaultModel) {
+					try {
+						await alignWorkerModel({
+							provider: msg.config.defaultProvider,
+							modelId: msg.config.defaultModel,
+						});
+					} catch (err) {
+						logger.warn(
+							{ err, workerId, provider: msg.config.defaultProvider, model: msg.config.defaultModel },
+							"worker config:sync failed to align default model",
+						);
+					}
+				}
+				if (msg.reqId) {
+					sendToMaster({ type: "config:sync_result", reqId: msg.reqId, ok: true });
+				}
+			} catch (err) {
+				logger.warn({ err, workerId }, "worker config:sync failed");
+				if (msg.reqId) {
+					sendToMaster({
+						type: "config:sync_result",
+						reqId: msg.reqId,
+						ok: false,
+						error: err instanceof Error ? err.message : String(err),
 					});
-				} catch (err) {
-					logger.warn(
-						{ err, workerId, provider: msg.config.defaultProvider, model: msg.config.defaultModel },
-						"worker config:sync failed to align default model",
-					);
 				}
 			}
 			return;
@@ -408,11 +423,17 @@ async function handleMasterMessage(msg: MasterToWorkerMessage): Promise<void> {
 					const model = typeof msg.payload?.model === "string" ? msg.payload.model : undefined;
 					await appendAssistantNotificationInSession(msg.sessionPath ?? "", text, model);
 				} else if (msg.op === "persist_pending") {
+					if (msg.sessionPath) {
+						await switchSessionFile(msg.sessionPath);
+					}
 					const expectedSessionId = typeof msg.payload?.expectedSessionId === "string"
 						? msg.payload.expectedSessionId
 						: undefined;
 					data = persistPendingUserTurn(expectedSessionId);
 				} else if (msg.op === "persist_cancelled") {
+					if (msg.sessionPath) {
+						await switchSessionFile(msg.sessionPath);
+					}
 					const prompt = String(msg.payload?.prompt ?? "");
 					const expectedSessionId = String(msg.payload?.expectedSessionId ?? "");
 					const images = msg.payload?.images as ImageContent[] | undefined;

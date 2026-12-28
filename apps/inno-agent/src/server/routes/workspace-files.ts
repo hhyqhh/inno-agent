@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { createReadStream, constants as fsConstants } from "node:fs";
-import { copyFile, mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, readFile, rename, rm, stat, type FileHandle } from "node:fs/promises";
 import { basename, dirname, extname, resolve } from "node:path";
 import {
 	requestBodyStream,
@@ -39,7 +39,52 @@ import {
 	WorkspaceDeleteItemSchema,
 	WorkspaceMoveItemSchema,
 	WorkspaceRenameItemSchema,
+	WorkspaceUploadRequestSchema,
 } from "../route-schemas.js";
+
+async function writeBufferToFileHandle(handle: FileHandle, data: Uint8Array): Promise<number> {
+	let offset = 0;
+	while (offset < data.length) {
+		const res = await handle.write(data, offset, data.length - offset, offset);
+		offset += res.bytesWritten;
+	}
+	return offset;
+}
+
+async function writeStreamToFileHandle(handle: FileHandle, sourcePath: string): Promise<number> {
+	let offset = 0;
+	for await (const chunk of createReadStream(sourcePath)) {
+		const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+		let written = 0;
+		while (written < buf.length) {
+			const res = await handle.write(buf, written, buf.length - written, offset);
+			written += res.bytesWritten;
+			offset += res.bytesWritten;
+		}
+	}
+	return offset;
+}
+
+async function writeUploadedContainedFile(
+	root: string,
+	fullPath: string,
+	normalizedPath: string,
+	writeToHandle: (handle: FileHandle) => Promise<number>,
+): Promise<{ size: number; updatedAt: string }> {
+	let result!: { size: number; updatedAt: string };
+	await serializeFileSave(fullPath, async () => {
+		const opened = await openContainedFileAsync(root, normalizedPath, "write", { createParents: true });
+		try {
+			const totalBytes = await writeToHandle(opened.handle);
+			await opened.handle.truncate(totalBytes);
+			const fileStat = await opened.handle.stat();
+			result = { size: fileStat.size, updatedAt: fileStat.mtime.toISOString() };
+		} finally {
+			await opened.handle.close();
+		}
+	});
+	return result;
+}
 
 export interface WorkspaceFilesRouteContext {
 	workspaceRegistry: WorkspaceRegistry;
@@ -184,22 +229,13 @@ export function registerWorkspaceFileRoutes(app: HttpApp, ctx: WorkspaceFilesRou
 					}
 					let savedHash: string | undefined;
 					if (streamed) {
-						let offset = 0;
-						for await (const chunk of createReadStream(streamed.tempPath)) {
-							const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
-							let written = 0;
-							while (written < buf.length) {
-								const resWrite = await output.write(buf, written, buf.length - written, offset);
-								written += resWrite.bytesWritten;
-								offset += resWrite.bytesWritten;
-							}
-						}
-						await output.truncate(offset);
+						const totalWritten = await writeStreamToFileHandle(output, streamed.tempPath);
+						await output.truncate(totalWritten);
 						savedHash = streamed.sha256;
 					} else {
 						const bytes = contentBase64 !== null ? Buffer.from(contentBase64, "base64") : Buffer.from(content, "utf-8");
-						await output.writeFile(bytes);
-						await output.truncate(bytes.length);
+						const totalWritten = await writeBufferToFileHandle(output, bytes);
+						await output.truncate(totalWritten);
 						if (contentBase64 !== null) {
 							savedHash = createHash("sha256").update(bytes).digest("hex");
 						}
@@ -232,10 +268,12 @@ export function registerWorkspaceFileRoutes(app: HttpApp, ctx: WorkspaceFilesRou
 			if (!root) return rejectEarlyUpload(c, 404, { error: "Workspace not found" });
 			const filePath = (c.req.query("path") ?? "").trim();
 			if (!filePath) return rejectEarlyUpload(c, 400, { error: "Missing path" });
+			const normalizedPath = normalizeWorkspaceRelativePath(filePath);
+			if (!normalizedPath || normalizedPath === ".") return rejectEarlyUpload(c, 400, { error: "Invalid path" });
 			const fullPath = await safeWorkspacePath(wsId, filePath);
 			if (!fullPath) return rejectEarlyUpload(c, 403, { error: "Path outside workspace" });
-			const ext = extname(filePath).toLowerCase();
-			if (filePath.split("/").includes(WORKSPACE_PRIVATE_SKILLS_DIR) && (ext === ".zip" || ext === ".md")) {
+			const ext = extname(normalizedPath).toLowerCase();
+			if (normalizedPath.split("/").includes(WORKSPACE_PRIVATE_SKILLS_DIR) && (ext === ".zip" || ext === ".md")) {
 				const skillsRoot = await safeWorkspacePath(wsId, WORKSPACE_PRIVATE_SKILLS_DIR);
 				if (!skillsRoot) return rejectEarlyUpload(c, 400, { error: "Invalid skills directory" });
 				const streamed = await streamBodyToTempFile(requestBodyStream(c), {
@@ -256,52 +294,62 @@ export function registerWorkspaceFileRoutes(app: HttpApp, ctx: WorkspaceFilesRou
 					await streamed.cleanup();
 				}
 			}
-			const targetDir = dirname(fullPath);
-			await mkdir(targetDir, { recursive: true });
 			const streamed = await streamBodyToTempFile(requestBodyStream(c), {
 				maxBytes: UPLOAD_MAX_BINARY_BYTES,
-				dir: targetDir,
-				prefix: ".upload-",
+				prefix: "inno-upload-",
 			});
 			try {
-				await rename(streamed.tempPath, fullPath);
+				const written = await writeUploadedContainedFile(
+					root,
+					fullPath,
+					normalizedPath,
+					(handle) => writeStreamToFileHandle(handle, streamed.tempPath),
+				);
+				return honoJson(c, 201, {
+					uploaded: [{
+						name: basename(fullPath),
+						path: workspaceRelativePath(root, fullPath),
+						type: "file",
+						size: written.size,
+						updatedAt: written.updatedAt,
+					}],
+				});
 			} catch (err) {
-				await streamed.cleanup();
+				if (err instanceof ContainedFileEscapeError) {
+					return honoJson(c, 403, { error: "Path outside workspace" });
+				}
+				const code = (err as NodeJS.ErrnoException).code;
+				if (code === "EISDIR" || code === "ENOTDIR") {
+					return honoJson(c, 400, { error: "Target path is not a regular file" });
+				}
 				throw err;
+			} finally {
+				await streamed.cleanup();
 			}
-			const fileStat = await stat(fullPath);
-			return honoJson(c, 201, {
-				uploaded: [{
-					name: basename(fullPath),
-					path: workspaceRelativePath(root, fullPath),
-					type: "file",
-					size: fileStat.size,
-					updatedAt: fileStat.mtime.toISOString(),
-				}],
-			});
 		}
 
-		const body = await parseHonoValidatedBody(c, JsonObjectSchema);
+		const body = await parseHonoValidatedBody(c, WorkspaceUploadRequestSchema);
 		const wsId = workspaceIdFromBody(body);
 		const root = await resolveWorkspaceRoot(wsId);
 		if (!root) return honoJson(c, 404, { error: "Workspace not found" });
-		const files = Array.isArray(body.files) ? body.files : [];
+		const files = body.files ?? [];
 		if (!files.length) return honoJson(c, 400, { error: "No files provided" });
 		const uploaded: Array<{ name: string; path: string; type: string; size: number; updatedAt: string }> = [];
 		let installedSkill = false;
 		for (const entry of files) {
 			const filePath = typeof entry.path === "string" ? entry.path.trim() : "";
 			const dataBase64 = typeof entry.dataBase64 === "string" ? entry.dataBase64 : "";
-			if (!filePath || !dataBase64) continue;
+			const normalizedPath = normalizeWorkspaceRelativePath(filePath);
+			if (!normalizedPath || normalizedPath === "." || !dataBase64) continue;
 			const fullPath = await safeWorkspacePath(wsId, filePath);
 			if (!fullPath) continue;
 			if (!isValidBase64(dataBase64)) return honoJson(c, 400, { error: "Invalid base64 content" });
 			const data = Buffer.from(dataBase64, "base64");
-			const ext = extname(filePath).toLowerCase();
+			const ext = extname(normalizedPath).toLowerCase();
 
 			// A .zip or .md dropped into the workspace's private skills dir is
 			// installed as a skill (zip is extracted) rather than written raw.
-			if (filePath.split("/").includes(WORKSPACE_PRIVATE_SKILLS_DIR) && (ext === ".zip" || ext === ".md")) {
+			if (normalizedPath.split("/").includes(WORKSPACE_PRIVATE_SKILLS_DIR) && (ext === ".zip" || ext === ".md")) {
 				const maxSkillBytes = skillUploadMaxBytes(filePath);
 				if (data.length > maxSkillBytes) {
 					return honoJson(c, 413, { error: `Skill package too large (limit ${maxSkillBytes} bytes)` });
@@ -324,16 +372,32 @@ export function registerWorkspaceFileRoutes(app: HttpApp, ctx: WorkspaceFilesRou
 				}
 			}
 
-			await mkdir(dirname(fullPath), { recursive: true });
-			await writeFile(fullPath, data);
-			const fileStat = await stat(fullPath);
-			uploaded.push({
-				name: basename(fullPath),
-				path: workspaceRelativePath(root, fullPath),
-				type: "file",
-				size: fileStat.size,
-				updatedAt: fileStat.mtime.toISOString(),
-			});
+			try {
+				const written = await writeUploadedContainedFile(
+					root,
+					fullPath,
+					normalizedPath,
+					(handle) => writeBufferToFileHandle(handle, data),
+				);
+				uploaded.push({
+					name: basename(fullPath),
+					path: workspaceRelativePath(root, fullPath),
+					type: "file",
+					size: written.size,
+					updatedAt: written.updatedAt,
+				});
+			} catch (err) {
+				if (err instanceof ContainedFileEscapeError) {
+					// Symlink target disappeared/swapped between safeWorkspacePath and open:
+					// fail closed for this entry without leaking or creating outside targets.
+					continue;
+				}
+				const code = (err as NodeJS.ErrnoException).code;
+				if (code === "EISDIR" || code === "ENOTDIR") {
+					return honoJson(c, 400, { error: "Target path is not a regular file" });
+				}
+				throw err;
+			}
 		}
 		if (installedSkill) scheduleSkillsReload();
 		return honoJson(c, 201, { uploaded });

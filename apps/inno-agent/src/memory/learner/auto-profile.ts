@@ -7,10 +7,6 @@ import type {
 	Misconception,
 } from "./types.js";
 
-function clamp01(value: number): number {
-	return Math.max(0, Math.min(1, value));
-}
-
 function uniqueStrings(values: string[]): string[] {
 	return Array.from(new Set(values.map((v) => v.trim()).filter(Boolean)));
 }
@@ -234,28 +230,9 @@ function ensureKnowledgeState(profile: LearnerProfile, conceptId: string): Knowl
 	return state;
 }
 
-/**
- * Fixed mastery increments per event type, applied only when an event carries
- * no explicit `derived_signals.mastery_delta`.
- *
- * HONESTY NOTE: these are hand-tuned heuristics, not a calibrated model
- * (no forgetting curve, no item difficulty). `mastery` / `confidence` /
- * `stability` in the profile should be read as relative ordering signals
- * ("which concept needs review first"), never as probabilities.
- */
-/**
- * @deprecated Legacy fixed mastery increments per event type, kept only for v1 replay compat.
- */
-export const MASTERY_DELTAS: Partial<Record<LearningEvent["event_type"], number>> = {
-	exercise_attempt: 0.03,
-	milestone_reached: 0.02,
-	self_assessed: 0.01,
-};
-
 function updateKnowledgeFromEvent(
 	profile: LearnerProfile,
 	event: LearningEvent,
-	allowLegacyMastery: boolean = true,
 ): boolean {
 	const conceptIds = event.context.concept_ids ?? [];
 	if (conceptIds.length === 0) return false;
@@ -272,32 +249,13 @@ function updateKnowledgeFromEvent(
 		return created;
 	}
 
-	// Being shown an explanation is exposure, not evidence that the learner can
-	// retrieve or apply the concept. Keep accepting mastery_delta on legacy
-	// events for compatibility when allowLegacyMastery is enabled, but never
-	// let concept_explained promote mastery.
-	const delta =
-		!allowLegacyMastery || event.event_type === "concept_explained"
-			? 0
-			: typeof event.derived_signals?.mastery_delta === "number"
-				? event.derived_signals.mastery_delta
-				: (MASTERY_DELTAS[event.event_type] ?? 0);
-
 	let changed = false;
 	for (const conceptId of conceptIds) {
 		const state = ensureKnowledgeState(profile, conceptId);
-		const hasSeenEvidence = state.evidence_ids.includes(event.event_id);
 		const eventIsNewer =
 			!state.last_practiced_at || Date.parse(event.timestamp) >= Date.parse(state.last_practiced_at);
 		if (!state.evidence_ids.includes(event.event_id)) {
 			state.evidence_ids.push(event.event_id);
-			changed = true;
-		}
-
-		if (delta !== 0 && !hasSeenEvidence) {
-			state.mastery = clamp01(state.mastery + delta);
-			state.confidence = clamp01(Math.max(state.confidence, 0.45) + Math.abs(delta) * 0.2);
-			state.stability = clamp01(state.stability + Math.max(0, delta) * 0.15);
 			changed = true;
 		}
 
@@ -464,7 +422,6 @@ function appendSummary(profile: LearnerProfile, event: LearningEvent): boolean {
 
 export interface ApplyLearningEventOptions {
 	updateSummary?: boolean;
-	allowLegacyMastery?: boolean;
 }
 
 export function applyLearningEventToProfile(
@@ -474,7 +431,7 @@ export function applyLearningEventToProfile(
 ): boolean {
 	let changed = false;
 	changed = updateGoalFromEvent(profile, event) || changed;
-	changed = updateKnowledgeFromEvent(profile, event, options.allowLegacyMastery ?? true) || changed;
+	changed = updateKnowledgeFromEvent(profile, event) || changed;
 	changed = updatePreferencesFromEvent(profile, event) || changed;
 	changed = updateMisconceptionsFromEvent(profile, event) || changed;
 	if (options.updateSummary ?? true) {

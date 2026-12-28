@@ -16,12 +16,14 @@
 
 ## 2. 后端存量与收敛台账（`apps/inno-agent/`）
 
+> 已归档完成项：
+> - **B3 旧版 L1 增量入口**：全面切换至 `record_learning_evidence` + `state-engine.ts` + `projection-store.ts` + `manual_override` 审计，已彻底移除 `ProfilePatch.mastery_delta`、`derived_signals.mastery_delta` 与 `MASTERY_DELTAS`。
+> - **`pi-smart-compact` 全局路径怪癖**：已升级至 `pi-smart-compact@^11.2.0`，配置路径切回 `PI_CODING_AGENT_DIR/settings.json` 并移除 v10 废弃默认键。
+> - **`in-process` 单队列路径**：已退役 `InProcessAgentExecutor`、`resolveExecutionMode()`、`server/queue-guard.ts` 及服务端单槽分支，统一收敛至 `WorkerPoolExecutor` + `TurnOrchestrator`。
+
 | 存量模块 / 机制 | 当前状态说明 | 目标方向 | 迁移方式 | 台账状态 | 完成判据 |
 | --- | --- | --- | --- | --- | --- |
-| `in-process` 单队列路径（`agent/executor.ts` `InProcessAgentExecutor`、`server/queue-guard.ts`、服务端单槽桥接） | 已退役 `InProcessAgentExecutor`、`resolveExecutionMode()`、`server/queue-guard.ts`、路由层 `in-process` 单槽分支及 `pi-runner.ts` 中 11 个无引用单槽桥接导出；服务端统一走 `initStandaloneRuntime` + `WorkerPoolExecutor` + `TurnOrchestrator` | 随下轮清理归档；`pi-runner.ts` 仅保留 Master standalone 与 Worker 内核委托 | 专项 B | `已完成` | 服务端与测试全面收敛至 `worker-pool` 且 `queue-guard.ts` 已删除 |
-| 旧版 L1 增量入口（`patch_learner_profile` / `ProfilePatch.mastery_delta`、`auto-profile.ts` 旧规则） | `patch_learner_profile` 与 `record_learning_event` 已移除 `mastery_delta`；`projection-store.ts`、`review-policy.ts`、`manual_override` 审计事件、`POST /api/learner/rebuild` 及前端 v2 面板已上线，`ProfilePatch.mastery_delta` 与 `MASTERY_DELTAS` 标为 `@deprecated` 兼容保留 | 统一走 `record_learning_evidence` + `state-engine.ts` + `projection-store.ts` + `teaching-entry-gate.ts` | B3 专项（见 [learner-state-v2-rfc.md](../architecture/learner-state-v2-rfc.md)） | `已完成（兼容层受控）` | `ProfilePatch.mastery_delta` 与 `MASTERY_DELTAS` 下个清理周期视历史日志归档情况彻底移除 |
 | `jiti` 加载 TS-only 上游插件（`pi-mcp-adapter`、`pi-sandbox`、`@injaneity/pi-computer-use`、`pi-literature-review`、`@gotgenes/pi-permission-system`、`@juicesharp/rpiv-*`） | 上游均已兼容 `@earendil-works/pi-ai@1.x`，已彻底移除 `resolvePiAiJitiAliases` 别名补丁；`pi-web-access`（`./dist/index.js`）与 `pi-subagents`（`./bundle/index.js`）已切原生 ESM 加载；剩余 TS-only 插件仍经 `plugin-loader.ts` 转译 | 推动剩余上游插件提供编译产物，随后下线 `jiti` | 独立专项 / 跟进上游 | `冻结受控` | 剩余上游插件均发布编译产物后下线 `jiti` 与 `plugin-loader.ts` |
-| `pi-smart-compact` 全局路径怪癖 | 已升级至 `pi-smart-compact@^11.2.0`，上游原生支持 `PI_CODING_AGENT_DIR`；`smart-compact-extension.ts` 已切回 `<configDir>/settings.json`（未设环境变量时回退 `~/.pi/agent/settings.json`）并移除 v10 废弃默认键 | 已完成切换，随下轮清理归档 | 已完成 | `已完成` | 配置落盘到 `PI_CODING_AGENT_DIR/settings.json` 且不再污染全局 `~/.pi/agent/settings.json` |
 | 文件行数超标豁免项（`scripts/file-size-budget.json`） | 受 `npm run check:file-size` 棘轮门禁锁定（`maxLines: 800`） | 只减不增，随功能拆分逐步降至 ≤ 800 行并退出豁免表 | 顺手渐进 | `棘轮锁定` | 文件 ≤ 800 行后跑 `node scripts/check-file-size.mjs --update` 移除豁免 |
 
 ---

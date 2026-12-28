@@ -2,97 +2,35 @@ import { existsSync, mkdirSync, rmSync, statSync } from "node:fs";
 import { mkdir as mkdirAsync, realpath as realpathAsync, rm as rmAsync, stat as statAsync } from "node:fs/promises";
 import { isAbsolute, join, relative, resolve } from "node:path";
 import { resolveContainedPathAsync } from "../utils/path-safety.js";
-import { randomUUID } from "node:crypto";
 import { ensureDir, getFileRevision, getFileRevisionAsync, hasPendingJsonWrite, readJson, readJsonAsync, scheduleJsonUpdate } from "../storage/file-store.js";
+import {
+	CHANNEL_WORKSPACE_NAMES,
+	DEFAULT_WORKSPACE_ID,
+	DEFAULT_WORKSPACE_REL_PATH,
+	shortHash,
+	slugify,
+	TEMP_WORKSPACE_ID,
+	TEMP_WORKSPACE_REL_PATH,
+	type LinkedWorkspaceContext,
+	type RegistryFile,
+	type SessionWorkspaceContext,
+	type SessionWorkspaceMap,
+	type WorkspaceConfiguration,
+	type WorkspaceMeta,
+	type WorkspaceSkillScope,
+	type WorkspaceWithSessions,
+} from "./workspace-registry-types.js";
 
-// ---------------------------------------------------------------------------
-// Types
-// ---------------------------------------------------------------------------
-
-export type WorkspaceSkillScope = "all" | "selected";
-
-export interface WorkspaceConfiguration {
-	purpose?: string;
-	skillNames?: string[];
-	/**
-	 * Controls whether global skills are inherited in full ("all") or strictly
-	 * filtered to `skillNames` ("selected"). When omitted, legacy workspaces
-	 * infer "selected" if `skillNames` is non-empty or the workspace has private
-	 * `.skills/`, and "all" otherwise.
-	 */
-	skillScope?: WorkspaceSkillScope;
-	linkedWorkspaceIds?: string[];
-}
-
-export interface WorkspaceMeta extends WorkspaceConfiguration {
-	id: string;
-	name: string;
-	relPath: string;       // relative to workspaceDir; "" for default or external-bound workspaces
-	/** Optional user-authorized absolute local directory bound directly as the workspace root. */
-	externalPath?: string;
-	createdAt: string;
-	updatedAt: string;
-	isTemp: boolean;
-}
-
-interface RegistryFile {
-	workspaces: WorkspaceMeta[];
-	/** One-time flag: legacy unbound sessions have been bound to the default workspace. */
-	migratedUnboundToDefault?: boolean;
-}
-
-type SessionWorkspaceMap = Record<string, string>;
-
-export interface WorkspaceWithSessions extends WorkspaceMeta {
-	sessionIds: string[];
-}
-
-export interface LinkedWorkspaceContext {
-	id: string;
-	name: string;
-	purpose?: string;
-	absDir: string;
-}
-
-export interface SessionWorkspaceContext {
-	workspace: WorkspaceMeta;
-	linkedWorkspaces: LinkedWorkspaceContext[];
-	/** Session IDs belonging to the active workspace or its linked workspaces (excluding the queried session). */
-	relatedSessionIds: string[];
-}
-
-export const DEFAULT_WORKSPACE_ID = "default";
-export const TEMP_WORKSPACE_ID = "tmp";
-const DEFAULT_WORKSPACE_REL_PATH = ".pub";
-const TEMP_WORKSPACE_REL_PATH = ".tmp";
-
-/** Human-readable names for channel-backed workspaces. */
-const CHANNEL_WORKSPACE_NAMES: Record<string, string> = {
-	feishu: "飞书",
-	wechat: "微信",
-	qq: "QQ",
-	cli: "CLI",
+export {
+	DEFAULT_WORKSPACE_ID,
+	TEMP_WORKSPACE_ID,
+	type LinkedWorkspaceContext,
+	type SessionWorkspaceContext,
+	type WorkspaceConfiguration,
+	type WorkspaceMeta,
+	type WorkspaceSkillScope,
+	type WorkspaceWithSessions,
 };
-
-// ---------------------------------------------------------------------------
-// Slug helpers
-// ---------------------------------------------------------------------------
-
-function slugify(value: string): string {
-	const slug = value
-		.toLowerCase()
-		.normalize("NFKD")
-		.replace(/[\u0300-\u036f]/g, "")
-		.replace(/[^a-z0-9]+/g, "-")
-		.replace(/-+/g, "-")
-		.replace(/^-|-$/g, "")
-		.slice(0, 32);
-	return slug;
-}
-
-function shortHash(): string {
-	return randomUUID().replace(/-/g, "").slice(0, 8);
-}
 
 // ---------------------------------------------------------------------------
 // Registry

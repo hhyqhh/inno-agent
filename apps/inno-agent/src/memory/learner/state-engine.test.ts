@@ -30,13 +30,12 @@ describe("learner state engine", () => {
 		expect(state.state_label).toBe("learning");
 	});
 
-	it("does not let an explanation smuggle in a mastery delta", () => {
+	it("keeps explanation events at baseline mastery without promoting mastery", () => {
 		const event = createLearningEvent(
 			"student",
 			"concept_explained",
 			{ concept_ids: [conceptId] },
 			{ topic: "力的分解" },
-			{ mastery_delta: 0.8 },
 		);
 		event.timestamp = "2026-08-09T00:00:00.000Z";
 

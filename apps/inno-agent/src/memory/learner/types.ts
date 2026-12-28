@@ -40,9 +40,7 @@ export interface KnowledgeState {
 	concept_name: string;
 	domain: string;
 	/**
-	 * Heuristic score in [0,1] accumulated from fixed per-event increments
-	 * (see MASTERY_DELTAS in auto-profile.ts). NOT a calibrated probability —
-	 * use for relative ordering (what to review first), not absolute claims.
+	 * Evidence-projected mastery score in [0,1] computed by state-engine.ts.
 	 */
 	mastery: number;
 	/** Heuristic: how much evidence backs the mastery score. Not statistical confidence. */
@@ -202,8 +200,6 @@ export interface LearningEvent {
 	dedupe_key?: string;
 	evidence?: LearningEvidence;
 	derived_signals?: {
-		/** @deprecated Legacy v1 field. Emit structured learning_evidence or manual_override instead. */
-		mastery_delta?: number;
 		misconception_candidates?: string[];
 		affect?: string;
 		preference_candidates?: string[];

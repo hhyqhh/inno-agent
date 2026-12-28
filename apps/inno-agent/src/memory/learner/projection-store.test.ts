@@ -141,7 +141,6 @@ describe("learner projection store", () => {
 			"concept_explained",
 			{ concept_ids: ["math.derivative"] },
 			{ topic: "导数定义" },
-			{ mastery_delta: 0.7 },
 		);
 		explained.timestamp = "2026-09-01T09:00:00.000Z";
 		await recordEventAsync(dir, explained);
@@ -174,12 +173,12 @@ describe("learner projection store", () => {
 		expect(isProjectionStale(rebuilt.profile, await loadEventsAsync(dir))).toBe(false);
 	});
 
-	it("converts deprecated mastery_delta in patchProfileAsync into an audited manual_override event", async () => {
+	it("converts explicit mastery in patchProfileAsync into an audited manual_override event", async () => {
 		const dir = makeTempDir();
 		await patchProfileAsync(dir, {
 			concept_id: "algorithms.binary_search",
 			concept_name: "二分查找",
-			mastery_delta: 0.4,
+			mastery: 0.45,
 		});
 
 		const profile = await loadProfileAsync(dir);

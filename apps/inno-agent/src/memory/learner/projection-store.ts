@@ -131,7 +131,7 @@ export async function recordEvidenceAndProjectAsync(
 	const updatedProfile = await updateProfileLockedAsync(dataDir, async (profile) => {
 		const events = await loadEventsAsync(dataDir);
 		const existingState = profile.knowledge_states.find((item) => item.concept_id === input.concept_id);
-		applyLearningEventToProfile(profile, event, { allowLegacyMastery: false });
+		applyLearningEventToProfile(profile, event);
 		if (event.evidence) {
 			applyEvidenceToLinkedMisconception(profile, event.evidence);
 		}
@@ -308,7 +308,7 @@ export async function rebuildLearnerProfileFromEventsAsync(
 			}));
 		} else {
 			for (const event of events) {
-				applyLearningEventToProfile(rebuilt, event, { allowLegacyMastery: false, updateSummary: true });
+				applyLearningEventToProfile(rebuilt, event, { updateSummary: true });
 			}
 			// Do not seed knowledge_states from applyLearningEventToProfile — replay evidence purely below.
 			rebuilt.knowledge_states = [];

@@ -1504,7 +1504,10 @@ describe("Sidebar & Search typography and hover-height regression guards", () =>
 
 	it("keeps double-row hover height locked, avoids compact overflow, and preserves AA subtitle ink", () => {
 		const sidebarCss = readFileSync(path.resolve(process.cwd(), "apps/inno-agent/web/src/styles/session-sidebar.css"), "utf8");
-		const sidebarItemsTsx = readFileSync(path.resolve(process.cwd(), "apps/inno-agent/web/src/react/sidebar/SidebarItems.tsx"), "utf8");
+		const sidebarItemsTsx = [
+			readFileSync(path.resolve(process.cwd(), "apps/inno-agent/web/src/react/sidebar/SidebarItems.tsx"), "utf8"),
+			readFileSync(path.resolve(process.cwd(), "apps/inno-agent/web/src/react/sidebar/SessionTitleOverflowText.tsx"), "utf8"),
+		].join("\n");
 		const sidebarChromeTsx = readFileSync(path.resolve(process.cwd(), "apps/inno-agent/web/src/react/sidebar/SidebarChrome.tsx"), "utf8");
 		const sessionSidebarTsx = readFileSync(path.resolve(process.cwd(), "apps/inno-agent/web/src/react/SessionSidebar.tsx"), "utf8");
 		const workspaceGroupListTsx = readFileSync(path.resolve(process.cwd(), "apps/inno-agent/web/src/react/sidebar/WorkspaceGroupList.tsx"), "utf8");

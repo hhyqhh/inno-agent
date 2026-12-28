@@ -5,7 +5,6 @@ import type {
 	Misconception,
 	LearnerPreferences,
 } from "./types.js";
-import { logger } from "../../logger.js";
 import { loadProfileAsync, updateProfileLockedAsync } from "./profile-store.js";
 import { recordManualMasteryOverrideAsync } from "./projection-store.js";
 
@@ -25,8 +24,6 @@ export interface ProfilePatch {
 	concept_id?: string;
 	concept_name?: string;
 	domain?: string;
-	/** @deprecated Legacy v1 field. Converted to an audited manual_override event with a warning. */
-	mastery_delta?: number;
 	mastery?: number;
 	confidence?: number;
 	stability_delta?: number;
@@ -180,26 +177,11 @@ function applyProfilePatch(profile: LearnerProfile, patch: ProfilePatch): Learne
 }
 
 export async function patchProfileAsync(dataDir: string, patch: ProfilePatch): Promise<LearnerProfile> {
-	const hasMasteryOverride =
-		Boolean(patch.concept_id)
-		&& (typeof patch.mastery === "number" || typeof patch.mastery_delta === "number");
+	const hasMasteryOverride = Boolean(patch.concept_id) && typeof patch.mastery === "number";
 
-	if (hasMasteryOverride && patch.concept_id) {
+	if (hasMasteryOverride && patch.concept_id && typeof patch.mastery === "number") {
 		const current = await loadProfileAsync(dataDir);
-		const existing = current.knowledge_states.find((ks) => ks.concept_id === patch.concept_id);
-		const baseMastery = existing?.mastery ?? 0.05;
-		let targetMastery: number;
-		let reason = "manual_override";
-		if (typeof patch.mastery === "number") {
-			targetMastery = clamp01(patch.mastery);
-		} else {
-			logger.warn(
-				{ conceptId: patch.concept_id },
-				"Deprecated mastery_delta passed to patchProfileAsync; converting to manual_override event",
-			);
-			targetMastery = clamp01(baseMastery + (patch.mastery_delta ?? 0));
-			reason = "legacy_mastery_delta_patch";
-		}
+		const targetMastery = clamp01(patch.mastery);
 
 		const overrideResult = await recordManualMasteryOverrideAsync(dataDir, {
 			learnerId: current.learner_id || "default",
@@ -208,14 +190,13 @@ export async function patchProfileAsync(dataDir: string, patch: ProfilePatch): P
 			domain: patch.domain,
 			mastery: targetMastery,
 			diagnosis: patch.diagnosis,
-			reason,
+			reason: "manual_override",
 			source: "tool",
 		});
 
 		const remainingPatch: ProfilePatch = {
 			...patch,
 			mastery: undefined,
-			mastery_delta: undefined,
 		};
 		const hasRemaining = Boolean(
 			typeof remainingPatch.confidence === "number"

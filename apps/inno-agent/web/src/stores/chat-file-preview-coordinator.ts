@@ -9,6 +9,7 @@ import {
 	pickOpenableWorkspaceChange,
 } from "../utils/chat-tool-stream.js";
 import { isOfficePreviewAsset, officeFileType } from "../utils/office-deliverables.js";
+import { WORKSPACE_PREVIEW_DEFAULT_WIDTH } from "./app-layout.js";
 import { useAppStore } from "./app-store.js";
 import { ensureWindowForPanel } from "./window-expansion.js";
 import { useWorkspaceStore, type StreamingWorkspacePreview } from "./workspace-store.js";
@@ -29,14 +30,18 @@ async function revealWorkspacePreview(): Promise<void> {
 	const currentMode = useAppStore.getState().workspaceMode;
 	const opensSplitPanel = currentMode !== "full";
 	const targetMode = currentMode === "collapsed" || currentMode === "quarter" ? "half" : currentMode;
-	const targetWidth = useAppStore.getState().workspaceWidth < 560 ? 640 : useAppStore.getState().workspaceWidth;
+	const currentWidth = useAppStore.getState().workspaceWidth;
+	const targetWidth = currentWidth < WORKSPACE_PREVIEW_DEFAULT_WIDTH ? WORKSPACE_PREVIEW_DEFAULT_WIDTH : currentWidth;
 
 	if (opensSplitPanel) {
 		await ensureWindowForPanel("right", targetWidth, targetMode);
 	}
 
 	useAppStore.getState().setRightPanelTab("preview");
-	if (useAppStore.getState().workspaceWidth < 560) useAppStore.getState().setWorkspaceWidth(640);
+	// Auto-opening a generated file preview must not overwrite the user's saved manual resize preference.
+	if (useAppStore.getState().workspaceWidth < WORKSPACE_PREVIEW_DEFAULT_WIDTH) {
+		useAppStore.getState().setWorkspaceWidth(WORKSPACE_PREVIEW_DEFAULT_WIDTH, undefined, "none");
+	}
 	if (useAppStore.getState().workspaceMode === "collapsed" || useAppStore.getState().workspaceMode === "quarter") {
 		useAppStore.getState().setWorkspaceMode("half");
 	}
@@ -105,9 +110,15 @@ export class ChatFilePreviewCoordinator {
 	maybePrepare(toolCallId: string, toolName: string, args: unknown, argsDelta?: string): void {
 		if (!isFileWritingTool(toolName)) return;
 		const rawArgsText = this.updateToolArgText(toolCallId, argsDelta);
-		const filePath = extractToolFilePath(args) ?? extractToolFilePath(rawArgsText);
-		if (filePath) this.fileToolPaths.set(toolCallId, filePath);
-		const resolvedPath = this.fileToolPaths.get(toolCallId);
+		// Skip rescanning rawArgsText with path regexes once the target path is known.
+		let resolvedPath = this.fileToolPaths.get(toolCallId);
+		if (!resolvedPath) {
+			const filePath = extractToolFilePath(args) ?? extractToolFilePath(rawArgsText);
+			if (filePath) {
+				this.fileToolPaths.set(toolCallId, filePath);
+				resolvedPath = filePath;
+			}
+		}
 		// Office writes used to steal focus before completion (and render output
 		// opened a second PDF tab). Deliver them as chat cards after the turn.
 		if (resolvedPath && (officeFileType(resolvedPath) || isOfficePreviewAsset(resolvedPath))) return;

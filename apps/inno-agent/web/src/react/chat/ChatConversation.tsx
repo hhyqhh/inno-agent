@@ -32,7 +32,7 @@ import type { AnsweredQuestionnaireView } from "../../utils/questionnaire.js";
 import { finalizeTraceSteps, traceStepsFromEvents, traceStepsFromLegacy } from "../../utils/chat-trace.js";
 import { formatInterruptTime } from "./trace-format.js";
 import { TerminalDrawer } from "../terminal/TerminalDrawer.js";
-import { officeDeliverables, type OfficeDeliverable } from "../../utils/office-deliverables.js";
+import { turnDeliverables, type OfficeDeliverable } from "../../utils/office-deliverables.js";
 import { OfficeDocumentCards } from "./OfficeDocumentCards.js";
 
 function traceContainsAssistantText(message: ChatMessage): boolean {
@@ -770,7 +770,7 @@ export const ChatConversation = memo(function ChatConversation({
 			}
 			if (owner !== undefined) {
 				const messages = chat.messages.slice(turn.startMessageIndex, turn.endMessageIndex + 1);
-				const files = officeDeliverables(messages, activeWorkspaceId);
+				const files = turnDeliverables(messages, activeWorkspaceId);
 				// Omit empty arrays so rows fall back to the shared EMPTY_DOCUMENTS
 				// constant and keep React.memo intact when new turns are appended.
 				if (files.length > 0) result.set(owner, files);
@@ -783,7 +783,7 @@ export const ChatConversation = memo(function ChatConversation({
 		[activeWorkspaceId],
 	);
 	const conversationHeader = (
-		<header className={`inno-conversation-header relative z-[5] flex h-12 shrink-0 items-center gap-2.5 border-b border-[var(--inno-border)] bg-[color-mix(in_srgb,var(--inno-chat-bg)_85%,transparent)] pr-4 backdrop-blur-md ${workspaceCollapsed ? "pr-14" : ""} ${sidebarCollapsed ? "inno-conversation-header--sidebar-collapsed" : "pl-4"}`}>
+		<header className={`inno-conversation-header relative z-[5] flex h-12 shrink-0 items-center gap-2.5 border-b border-[var(--inno-border)] bg-[var(--inno-chat-bg)] pr-4 ${workspaceCollapsed ? "pr-14" : ""} ${sidebarCollapsed ? "inno-conversation-header--sidebar-collapsed" : "pl-4"}`}>
 			<div className="inno-conversation-heading flex min-w-0 items-center gap-2.5">
 				{!titleIsTab ? <Tooltip label={visibleSessionTitle} tier="passive" onlyWhenTruncated>
 					<motion.span layout={desktopHeaderHost ? "position" : false} layoutId={desktopHeaderHost ? "inno-conversation-title" : undefined} layoutDependency={mode} transition={transition} className="inno-conversation-title min-w-0 truncate text-[length:calc(var(--inno-ui-font-size)+1px)] font-semibold text-[var(--inno-text)]">{visibleSessionTitle}</motion.span>
@@ -999,7 +999,20 @@ export const ChatConversation = memo(function ChatConversation({
 					</div>
 				</div>
 				<ConversationMinimap turns={conversationTurns} firstVisibleTurn={firstVisibleTurn} scrollContainerRef={scrollRef} onNavigateStart={onPauseAutoScroll} />
-				<div className="inno-conversation-composer-layer pointer-events-none absolute inset-x-0 bottom-[var(--inno-conversation-composer-bottom)] z-10">
+				<div className="inno-conversation-composer-layer group/composer-layer pointer-events-none absolute inset-x-0 bottom-[var(--inno-conversation-composer-bottom)] z-10">
+					{/* Full-width bottom backdrop (leaving 10px on the right for the scrollbar)
+					    so scrolled card borders and outer drop shadows cannot leak around the
+					    dock bar, todo pill, or composer corners while keeping top arcs clear. */}
+					<div
+						className={`inno-conversation-composer-backdrop pointer-events-none absolute left-0 right-2.5 -bottom-[var(--inno-conversation-composer-bottom)] z-0 ${
+							busyBlocker
+								? "top-0 [background:linear-gradient(to_bottom,transparent_0,transparent_16px,var(--inno-chat-bg)_28px)]"
+								: wsError
+									? "top-0 [background:linear-gradient(to_bottom,transparent_0,var(--inno-chat-bg)_20px)]"
+									: "top-1/2 [background:linear-gradient(to_bottom,transparent,var(--inno-chat-bg)_32%)] group-has-[.inno-todo-widget]/composer-layer:top-0 group-has-[.inno-todo-widget]/composer-layer:[background:linear-gradient(to_bottom,transparent_0,transparent_12px,var(--inno-chat-bg)_34px)]"
+						}`}
+						aria-hidden="true"
+					/>
 					{showLatestButton ? (
 						<div className="inno-latest-row absolute inset-x-0 bottom-[calc(100%+12px)] z-[4] flex justify-center pointer-events-none">
 							<button
@@ -1018,7 +1031,7 @@ export const ChatConversation = memo(function ChatConversation({
 							</button>
 						</div>
 					) : null}
-					<div className="inno-conversation-composer-content pointer-events-none mx-auto w-[calc(100%-2rem)] max-w-[780px] [&>*]:pointer-events-auto has-[>.inno-conversation-status]:[background:linear-gradient(to_bottom,transparent_0,transparent_16px,var(--inno-chat-bg)_28px)]">
+					<div className="inno-conversation-composer-content relative z-[1] pointer-events-none mx-auto w-[calc(100%-2rem)] max-w-[780px] [&>*]:pointer-events-auto">
 						{busyBlocker ? (
 							<div className="inno-conversation-status flow-root">
 								{busyBlocker}
@@ -1027,7 +1040,6 @@ export const ChatConversation = memo(function ChatConversation({
 						<LiveTodoWidget messages={chat.messages} activeTools={chat.activeTools} completedTools={chat.completedTools} />
 						{wsError ? <p className="mb-2 text-xs text-[var(--inno-danger)]">{wsError}</p> : null}
 						<div className="inno-conversation-composer-wrap relative isolate [&>.inno-composer]:relative [&>.inno-composer]:z-[1]">
-							<div className="inno-conversation-composer-mask pointer-events-none absolute -inset-x-0.5 top-1/2 -bottom-3 z-0 [background:linear-gradient(to_bottom,transparent,var(--inno-chat-bg)_32%)]" aria-hidden="true" />
 							{composer}
 						</div>
 					</div>

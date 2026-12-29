@@ -1,8 +1,9 @@
 import { Check, FileEdit, Folder, Globe, LayoutGrid, List, Search, SlidersHorizontal, X } from "lucide-react";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { IconButton, Popover, PopoverContent, PopoverTrigger, Tooltip } from "../ui/index.js";
+import { IconButton, Input, Popover, PopoverContent, PopoverTrigger, Separator, Tooltip } from "../ui/index.js";
 import { FILE_FILTERS, type FileFilter } from "./start-page-utils.js";
+import { AdaptiveFilterBar, START_PAGE_FILTER_ICONS, type AdaptiveFilterItem } from "./WorkspaceFilterBar.js";
 
 export interface StartPageFilterBarProps {
 	scope: "current" | "all";
@@ -48,7 +49,14 @@ export function StartPageFilterBar({
 	const { t } = useTranslation();
 	const [filterOpen, setFilterOpen] = useState(false);
 
-	const filterLabel = (filter: FileFilter): string => t(`workspaceStart.types.${filter}`);
+	const typeFilterItems = useMemo<AdaptiveFilterItem<FileFilter>[]>(
+		() => FILE_FILTERS.map((filter) => ({
+			id: filter,
+			label: t(`workspaceStart.types.${filter}`),
+			iconSrc: START_PAGE_FILTER_ICONS[filter],
+		})),
+		[t],
+	);
 
 	const hasScopeBadge = scope === "all" || Boolean(folderFilter) || draftsOnly;
 	const hasAnyFilter = hasScopeBadge || kind !== "all" || Boolean(query.trim());
@@ -110,17 +118,13 @@ export function StartPageFilterBar({
 										onScopeChange("current");
 										setFilterOpen(false);
 									}}
-									className={`flex cursor-pointer items-center justify-between rounded-lg border-0 px-2.5 py-2 text-start text-inno-caption transition-colors ${
-										scope === "current"
-											? "bg-inno-accent-soft font-medium text-inno-accent"
-											: "bg-transparent text-inno-text hover:bg-inno-surface-muted"
-									}`}
+									className="flex cursor-pointer items-center justify-between rounded-lg border-0 bg-transparent px-2.5 py-2 text-start text-inno-caption font-normal text-inno-text transition-colors hover:bg-inno-surface-muted"
 								>
 									<span className="inline-flex items-center gap-2">
-										<Folder size={14} aria-hidden="true" />
+										<Folder size={14} className="shrink-0 text-inno-text-subtle" aria-hidden="true" />
 										<span>{t("workspaceStart.scopeCurrent")}</span>
 									</span>
-									{scope === "current" ? <Check size={14} aria-hidden="true" /> : null}
+									{scope === "current" ? <Check size={14} className="shrink-0 text-inno-text" aria-hidden="true" /> : null}
 								</button>
 
 								<button
@@ -131,17 +135,13 @@ export function StartPageFilterBar({
 										onFolderFilterChange(null);
 										setFilterOpen(false);
 									}}
-									className={`flex cursor-pointer items-center justify-between rounded-lg border-0 px-2.5 py-2 text-start text-inno-caption transition-colors ${
-										scope === "all"
-											? "bg-inno-accent-soft font-medium text-inno-accent"
-											: "bg-transparent text-inno-text hover:bg-inno-surface-muted"
-									}`}
+									className="flex cursor-pointer items-center justify-between rounded-lg border-0 bg-transparent px-2.5 py-2 text-start text-inno-caption font-normal text-inno-text transition-colors hover:bg-inno-surface-muted"
 								>
 									<span className="inline-flex items-center gap-2">
-										<Globe size={14} aria-hidden="true" />
+										<Globe size={14} className="shrink-0 text-inno-text-subtle" aria-hidden="true" />
 										<span>{t("workspaceStart.scopeAll")}</span>
 									</span>
-									{scope === "all" ? <Check size={14} aria-hidden="true" /> : null}
+									{scope === "all" ? <Check size={14} className="shrink-0 text-inno-text" aria-hidden="true" /> : null}
 								</button>
 
 								<button
@@ -151,20 +151,16 @@ export function StartPageFilterBar({
 										onDraftsOnlyChange(!draftsOnly);
 										setFilterOpen(false);
 									}}
-									className={`flex cursor-pointer items-center justify-between rounded-lg border-0 px-2.5 py-2 text-start text-inno-caption transition-colors ${
-										draftsOnly
-											? "bg-inno-accent-soft font-medium text-inno-accent"
-											: "bg-transparent text-inno-text hover:bg-inno-surface-muted"
-									}`}
+									className="flex cursor-pointer items-center justify-between rounded-lg border-0 bg-transparent px-2.5 py-2 text-start text-inno-caption font-normal text-inno-text transition-colors hover:bg-inno-surface-muted"
 								>
 									<span className="inline-flex items-center gap-2">
-										<FileEdit size={14} aria-hidden="true" />
+										<FileEdit size={14} className="shrink-0 text-inno-text-subtle" aria-hidden="true" />
 										<span>{t("workspaceStart.draftsOnly", "只看草稿")}</span>
 									</span>
-									{draftsOnly ? <Check size={14} aria-hidden="true" /> : null}
+									{draftsOnly ? <Check size={14} className="shrink-0 text-inno-text" aria-hidden="true" /> : null}
 								</button>
 
-								<hr className="my-1 border-inno-border" />
+								<Separator className="my-1" />
 
 								<div className="max-h-44 overflow-y-auto pr-0.5">
 									<button
@@ -174,14 +170,10 @@ export function StartPageFilterBar({
 											onFolderFilterChange(null);
 											setFilterOpen(false);
 										}}
-										className={`flex w-full cursor-pointer items-center justify-between rounded-lg border-0 px-2.5 py-1.5 text-start text-inno-caption transition-colors ${
-											!folderFilter
-												? "bg-inno-accent-soft font-medium text-inno-accent"
-												: "bg-transparent text-inno-text hover:bg-inno-surface-muted"
-										}`}
+										className="flex w-full cursor-pointer items-center justify-between rounded-lg border-0 bg-transparent px-2.5 py-1.5 text-start text-inno-caption font-normal text-inno-text transition-colors hover:bg-inno-surface-muted"
 									>
 										<span>{t("workspaceStart.allFolders")}</span>
-										{!folderFilter ? <Check size={14} aria-hidden="true" /> : null}
+										{!folderFilter ? <Check size={14} className="shrink-0 text-inno-text" aria-hidden="true" /> : null}
 									</button>
 									{folders.map((folder) => {
 										const active = folderFilter === folder;
@@ -195,14 +187,10 @@ export function StartPageFilterBar({
 													onFolderFilterChange(folder);
 													setFilterOpen(false);
 												}}
-												className={`flex w-full cursor-pointer items-center justify-between rounded-lg border-0 px-2.5 py-1.5 text-start text-inno-caption transition-colors ${
-													active
-														? "bg-inno-accent-soft font-medium text-inno-accent"
-														: "bg-transparent text-inno-text hover:bg-inno-surface-muted"
-												}`}
+												className="flex w-full cursor-pointer items-center justify-between rounded-lg border-0 bg-transparent px-2.5 py-1.5 text-start text-inno-caption font-normal text-inno-text transition-colors hover:bg-inno-surface-muted"
 											>
 												<span className="truncate">{folder}</span>
-												{active ? <Check size={14} aria-hidden="true" /> : null}
+												{active ? <Check size={14} className="shrink-0 text-inno-text" aria-hidden="true" /> : null}
 											</button>
 										);
 									})}
@@ -210,7 +198,7 @@ export function StartPageFilterBar({
 
 								{hasAnyFilter ? (
 									<>
-										<hr className="my-1 border-inno-border" />
+										<Separator className="my-1" />
 										<button
 											type="button"
 											onClick={() => {
@@ -245,7 +233,8 @@ export function StartPageFilterBar({
 			{searchOpen || query.length > 0 ? (
 				<label className="flex items-center gap-[9px] rounded-full border border-inno-border bg-inno-surface px-3 py-[7px] text-inno-text-subtle focus-within:border-inno-border-strong">
 					<Search size={15} aria-hidden="true" />
-					<input
+					<Input
+						variant="bare"
 						type="text"
 						value={query}
 						autoFocus={searchOpen}
@@ -258,41 +247,28 @@ export function StartPageFilterBar({
 						}}
 						placeholder={t("workspaceStart.searchPlaceholder", "搜索文件名、目录或工作区…")}
 						aria-label={t("workspaceStart.search")}
-						className="min-w-0 flex-1 bg-transparent text-inno-caption text-inno-text outline-none placeholder:text-inno-text-subtle"
+						className="min-w-0 flex-1 text-inno-caption"
 					/>
 					{query ? (
-						<button
-							type="button"
+						<IconButton
+							size="compact"
+							shape="pill"
 							aria-label={t("home.clearSearch")}
 							onClick={() => onQueryChange("")}
-							className="inline-flex cursor-pointer border-0 bg-transparent text-inno-text-subtle hover:text-inno-text"
+							className="text-inno-text-subtle"
 						>
 							<X size={14} aria-hidden="true" />
-						</button>
+						</IconButton>
 					) : null}
 				</label>
 			) : null}
 
-			<div className="inno-ws-type-list flex flex-wrap items-center gap-[5px]">
-				{FILE_FILTERS.map((filter) => {
-					const active = kind === filter;
-					return (
-						<button
-							key={filter}
-							type="button"
-							aria-pressed={active}
-							onClick={() => onKindChange(filter)}
-							className={`h-7 cursor-pointer rounded-full border-0 px-2.5 text-xs transition-colors ${
-								active
-									? "bg-inno-accent-soft font-medium text-inno-accent"
-									: "bg-transparent text-inno-text-subtle hover:bg-inno-surface-muted hover:text-inno-text"
-							}`}
-						>
-							{filterLabel(filter)}
-						</button>
-					);
-				})}
-			</div>
+			<AdaptiveFilterBar
+				items={typeFilterItems}
+				value={kind}
+				onChange={onKindChange}
+				className="inno-ws-type-list"
+			/>
 
 			{hasScopeBadge ? (
 				<div className="flex flex-wrap items-center">

@@ -9,20 +9,27 @@ export interface SkillWorkspaceUsage {
 
 /**
  * Mirrors backend `resolveEffectiveSkillScope` in `agent/extensions/workspace-context.ts`:
- * - Explicit `skillScope` always wins.
+ * - Temporary (`isTemp` / `tmp`) and `channel-*` workspaces always keep `"all"`.
+ * - Explicit `skillScope` always wins on normal/preset workspaces.
  * - Legacy workspaces without `skillScope`:
  *   - non-empty `skillNames` -> "selected"
- *   - private `.skills/` present -> "selected"
+ *   - preset workspaces (`preset-*`) with private `.skills/` -> "selected"
  *   - otherwise -> "all"
  */
 export function resolveEffectiveWorkspaceSkillScope(
-	workspace: Pick<WorkspaceMeta, "skillScope" | "skillNames" | "privateSkillNames"> | null | undefined,
+	workspace: Pick<WorkspaceMeta, "id" | "isTemp" | "skillScope" | "skillNames" | "privateSkillNames"> | null | undefined,
 ): WorkspaceSkillScope {
-	if (workspace?.skillScope === "all" || workspace?.skillScope === "selected") {
+	if (!workspace) return "all";
+	if (workspace.isTemp || workspace.id === "tmp" || workspace.id.startsWith("channel-")) {
+		return "all";
+	}
+	if (workspace.skillScope === "all" || workspace.skillScope === "selected") {
 		return workspace.skillScope;
 	}
-	if ((workspace?.skillNames?.length ?? 0) > 0) return "selected";
-	if ((workspace?.privateSkillNames?.length ?? 0) > 0) return "selected";
+	if ((workspace.skillNames?.length ?? 0) > 0) return "selected";
+	if ((workspace.privateSkillNames?.length ?? 0) > 0 && workspace.id.startsWith("preset-")) {
+		return "selected";
+	}
 	return "all";
 }
 
@@ -53,6 +60,61 @@ export function getWorkspaceVisibleSkillNames(
 		}
 	}
 	return visible;
+}
+
+/**
+ * Return the set of private skill names accessible to `workspace` — its own
+ * `<workspace>/.skills/` plus private skills from any linked workspaces.
+ */
+export function getWorkspacePrivateSkillNames(
+	workspace: WorkspaceMeta | null | undefined,
+	allWorkspaces: readonly WorkspaceMeta[],
+): Set<string> {
+	const names = new Set<string>();
+	if (!workspace || workspace.isTemp) return names;
+	for (const name of workspace.privateSkillNames ?? []) {
+		names.add(name);
+	}
+	if (workspace.linkedWorkspaceIds?.length) {
+		const byId = new Map(allWorkspaces.map((item) => [item.id, item]));
+		for (const linkedId of workspace.linkedWorkspaceIds) {
+			const linked = byId.get(linkedId);
+			if (!linked || linked.isTemp || linked.id.startsWith("channel-")) continue;
+			for (const name of linked.privateSkillNames ?? []) {
+				names.add(name);
+			}
+		}
+	}
+	return names;
+}
+
+/**
+ * Determine whether `skillName` is usable in `workspace` (either as an own/linked
+ * private skill, or as a visible enabled global skill). Pass `enabledGlobalSkillNames`
+ * as `null` when global skills have not loaded yet so global skills are not dropped
+ * prematurely.
+ */
+export function isSkillAvailableInWorkspace(
+	skillName: string,
+	options: {
+		workspace: WorkspaceMeta | null | undefined;
+		allWorkspaces: readonly WorkspaceMeta[];
+		enabledGlobalSkillNames?: ReadonlySet<string> | null;
+	},
+): boolean {
+	const { workspace, allWorkspaces, enabledGlobalSkillNames } = options;
+	const privateNames = getWorkspacePrivateSkillNames(workspace, allWorkspaces);
+	if (privateNames.has(skillName)) return true;
+
+	const visibleNames = getWorkspaceVisibleSkillNames(workspace, allWorkspaces);
+	if (visibleNames !== null) {
+		if (!visibleNames.has(skillName)) return false;
+		return !enabledGlobalSkillNames || enabledGlobalSkillNames.has(skillName);
+	}
+	if (enabledGlobalSkillNames) {
+		return enabledGlobalSkillNames.has(skillName);
+	}
+	return true;
 }
 
 /**

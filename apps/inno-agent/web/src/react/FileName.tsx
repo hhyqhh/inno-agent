@@ -5,7 +5,7 @@ interface FileNameProps extends Omit<HTMLAttributes<HTMLSpanElement>, "children"
 	name: string;
 }
 
-function splitFileName(name: string): { stem: string; extension: string } {
+export function splitFileName(name: string): { stem: string; extension: string } {
 	const slash = Math.max(name.lastIndexOf("/"), name.lastIndexOf("\\"));
 	const base = slash >= 0 ? name.slice(slash + 1) : name;
 	const dot = base.lastIndexOf(".");

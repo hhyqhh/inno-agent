@@ -8,7 +8,7 @@ import { useSettingsStore } from "../../stores/settings-store.js";
 import { WorkspaceStartPage } from "../WorkspaceStartPage.js";
 import { RunButton } from "../terminal/RunButton.js";
 import type { WorkspaceFileDetail } from "../../types/workspace.js";
-import { Button, pushNotice, WorkingLogo } from "../ui/index.js";
+import { Button, promptConfirm, pushNotice, WorkingLogo } from "../ui/index.js";
 import { WorkspaceOpenWithMenu } from "../WorkspaceOpenWithMenu.js";
 import { WorkspaceFileBar, WorkspaceFileBarLeadingContext, type WorkspaceFileBarLeadingEntry } from "../WorkspaceFileBar.js";
 import type { WordEditorHandle } from "../office/WordEditor.js";
@@ -120,11 +120,14 @@ export const FileContentPane = memo(function FileContentPane({
 		return () => window.removeEventListener("beforeunload", onBeforeUnload);
 	}, [state.hasUnsavedTextEdits]);
 
-	const handleCancelEditing = useCallback(() => {
-		if (isTextDirty && typeof window !== "undefined" && typeof window.confirm === "function") {
-			const confirmed = window.confirm(
-				t("workspace.discardUnsavedChanges", "当前文件有未保存的修改，确定放弃并返回预览吗？"),
-			);
+	const handleCancelEditing = useCallback(async () => {
+		if (isTextDirty) {
+			const confirmed = await promptConfirm({
+				message: t("workspace.discardUnsavedChanges", "当前文件有未保存的修改，确定放弃并返回预览吗？"),
+				confirmLabel: t("common.confirm", "确定"),
+				cancelLabel: t("common.cancel", "取消"),
+				danger: true,
+			});
 			if (!confirmed) return;
 		}
 		useWorkspaceStore.getState().cancelEditing();
@@ -157,7 +160,7 @@ export const FileContentPane = memo(function FileContentPane({
 							shape="pill"
 							aria-label={t("wordEditor.back", "返回预览")}
 							disabled={state.isSaving}
-							onClick={handleCancelEditing}
+							onClick={() => { void handleCancelEditing(); }}
 						>
 							<ArrowLeft size={14} />
 							<span className="inno-filebar-action-label">{t("wordEditor.back", "返回预览")}</span>

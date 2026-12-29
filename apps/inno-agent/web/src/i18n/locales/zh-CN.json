@@ -902,7 +902,9 @@
 		"streamingLines": "行",
 		"streamingHint": "长内容正在右侧生成，聊天区只保留摘要。",
 		"streamingWaiting": "等待模型开始输出…",
-		"streamingClose": "关闭生成预览"
+		"streamingClose": "关闭生成预览",
+		"expandMoreFiles": "展开其余 {{count}} 个文件",
+		"collapseMoreFiles": "收起多余文件"
 	},
 	"wordEditor": {
 		"title": "文档编辑",
@@ -3457,11 +3459,23 @@
 		"openTabs": "打开的标签页",
 		"searchPlaceholder": "搜索打开的标签页…",
 		"filterLabel": "筛选标签",
+		"clearSearch": "清空搜索",
+		"opened": "已打开",
+		"searchResults": "搜索结果",
+		"sortLabel": "排序方式",
+		"sortOrder": "标签顺序",
+		"sortRecent": "最近使用",
+		"sortGroup": "按类型分组",
+		"listLabel": "标签列表",
 		"conversation": "会话",
 		"filesAndPages": "文件与页面",
 		"noMatchingTabs": "没有匹配的标签页",
+		"newSection": "新建",
 		"newBtw": "新建随便问问",
-		"newStartPage": "新建起始页"
+		"newStartPage": "新建起始页",
+		"quickAsk": "随便问问",
+		"quickTerminal": "终端",
+		"quickStart": "起始页"
 	},
 	"workspacePanel": {
 		"loadFailed": "面板加载失败",

@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 import type { TreeApi, CreateHandler, RenameHandler, DeleteHandler, MoveHandler } from "react-arborist";
 import { useShallow } from "zustand/react/shallow";
 import { getDesktopBridge } from "../platform/desktop-bridge.js";
-import { getActivePreviewTab, previewTabKey, useWorkspaceStore, workspacePinBucketKey, type WorkspacePreviewTab } from "../stores/workspace-store.js";
+import { getActivePreviewTab, previewTabKey, useWorkspaceStore, workspacePinBucketKey } from "../stores/workspace-store.js";
 import { useWorkspacesStore } from "../stores/workspaces-store.js";
 import { useSessionsStore } from "../stores/sessions-store.js";
 import { useAppStore } from "../stores/app-store.js";
@@ -11,15 +11,16 @@ import { getSessionWorkspace, type WorkspaceMeta } from "../api/workspaces.js";
 
 const EMPTY_WORKSPACES: WorkspaceMeta[] = [];
 const EMPTY_ACTIVITY: WorkspaceActivity = { files: [], trackingIncomplete: false };
-const EMPTY_PREVIEW_TABS: WorkspacePreviewTab[] = [];
 const EMPTY_PINS_MAP: Record<string, string[]> = {};
 import { ARBORIST_INTERNAL_ROOT_ID, type ArboristNode, type WorkspaceActivity, toArboristNodes } from "../types/workspace.js";
 import { focusWithoutTooltip } from "./ui/index.js";
 import {
 	collectFilesByExtension,
 	countFilesAndFolders,
+	EMPTY_DIRTY_PATHS,
 	FILTER_EXTS,
 	filterArboristTree,
+	selectStableDirtyPaths,
 	sortArboristNodes,
 	type ArtifactFilter,
 	type WorkspaceTreeSortMode,
@@ -88,7 +89,6 @@ export function WorkspaceBrowser({
 				return {
 					tree: null,
 					activity: EMPTY_ACTIVITY,
-					previewTabs: EMPTY_PREVIEW_TABS,
 					pinnedKeysByWorkspace: EMPTY_PINS_MAP,
 					currentFilePath: null,
 					currentFile: null,
@@ -103,7 +103,6 @@ export function WorkspaceBrowser({
 			return {
 				tree: s.tree,
 				activity: s.activity,
-				previewTabs: s.previewTabs,
 				pinnedKeysByWorkspace: s.pinnedKeysByWorkspace,
 				currentFilePath: activeTab?.file?.path ?? null,
 				currentFile: activeTab?.file ?? null,
@@ -115,6 +114,13 @@ export function WorkspaceBrowser({
 			};
 		}),
 	);
+	const dirtyPathsRef = useRef<ReadonlySet<string>>(EMPTY_DIRTY_PATHS);
+	const dirtyPaths = useWorkspaceStore((s) => {
+		if (isPreview) return EMPTY_DIRTY_PATHS;
+		const next = selectStableDirtyPaths(s.previewTabs, s.activeWorkspaceId, dirtyPathsRef.current);
+		dirtyPathsRef.current = next;
+		return next;
+	});
 	const wsList = useWorkspacesStore((s) => (isPreview ? EMPTY_WORKSPACES : s.workspaces));
 	const wsHasLoaded = useWorkspacesStore((s) => (isPreview ? false : s.hasLoaded));
 	const wsState = { list: wsList };
@@ -340,10 +346,11 @@ export function WorkspaceBrowser({
 		}
 	}, [isSidebar, state.activeWorkspaceId]);
 
+	const reloadWorkspaceTree = useCallback(() => useWorkspaceStore.getState().loadTree(), []);
 	const privateSkillsState = useWorkspacePrivateSkills(
 		state.activeWorkspaceId,
 		isSidebar,
-		() => useWorkspaceStore.getState().loadTree(),
+		reloadWorkspaceTree,
 	);
 
 	const arboristData = useMemo(() => {
@@ -362,16 +369,6 @@ export function WorkspaceBrowser({
 			&& (!query || file.path.toLocaleLowerCase().includes(query))
 		));
 	}, [typeFilter, allFiles, isSidebar, deferredSearchQuery]);
-
-	const dirtyPaths = useMemo(() => {
-		const set = new Set<string>();
-		for (const tab of state.previewTabs) {
-			if ((tab.workspaceId ?? null) === state.activeWorkspaceId && tab.isEditing && tab.file && tab.editBuffer !== (tab.file.content ?? "")) {
-				set.add(tab.path);
-			}
-		}
-		return set;
-	}, [state.activeWorkspaceId, state.previewTabs]);
 
 	const sourceSessionByPath = useMemo(() => {
 		const map = new Map<string, string>();
@@ -394,7 +391,7 @@ export function WorkspaceBrowser({
 		if (onPreviewFile) void openTreePreview(DEFAULT_PREVIEW_PANEL_WIDTH);
 		else {
 			if (useAppStore.getState().workspaceWidth < CONTENT_REVEAL_WIDTH) {
-				useAppStore.getState().setWorkspaceWidth(DEFAULT_PREVIEW_PANEL_WIDTH);
+				useAppStore.getState().setWorkspaceWidth(DEFAULT_PREVIEW_PANEL_WIDTH, undefined, "none");
 			}
 			if (useAppStore.getState().workspaceMode === "quarter") {
 				useAppStore.getState().setWorkspaceMode("half");
@@ -560,6 +557,7 @@ export function WorkspaceBrowser({
 		handleDrop,
 	} = useWorkspaceTreeDragUpload({ t, selectedParentPath });
 
+	const clearCtxMenu = useCallback(() => setCtxMenu(null), []);
 	const {
 		handleSelectWorkspace,
 		handleAttachFilesToChat,
@@ -576,7 +574,7 @@ export function WorkspaceBrowser({
 		setMultiSelectMode,
 		setSelectedFileIds,
 		setPrivateSkillDialog,
-		setCtxMenuNull: () => setCtxMenu(null),
+		setCtxMenuNull: clearCtxMenu,
 	});
 
 	/* --- Toolbar button helpers --- */

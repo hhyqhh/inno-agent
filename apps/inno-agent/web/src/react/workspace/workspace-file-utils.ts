@@ -85,6 +85,8 @@ export const FILTER_EXTS: Record<Exclude<ArtifactFilter, "all">, string[]> = {
 export type WorkspaceTreeSortMode = "default" | "recent" | "name";
 
 const BACKUP_FILE_RE = /\.backup-\d{13}-[a-f0-9-]{36}\.(xlsx|pptx)$/i;
+const ZH_COLLATOR = new Intl.Collator("zh-CN");
+const folderFileCountCache = new WeakMap<ArboristNode, number>();
 
 export function isSystemTreeNode(node: Pick<ArboristNode, "name">): boolean {
 	return node.name.startsWith(".") || node.name.startsWith("__");
@@ -113,14 +115,14 @@ export function sortArboristNodes(
 		if (sortMode === "default") {
 			const dirDiff = Number(a.isLeaf) - Number(b.isLeaf);
 			if (dirDiff !== 0) return dirDiff;
-			return a.name.localeCompare(b.name, "zh-CN");
+			return ZH_COLLATOR.compare(a.name, b.name);
 		}
 		if (sortMode === "recent") {
 			const timeDiff = parseNodeTimestamp(b.updatedAt) - parseNodeTimestamp(a.updatedAt);
 			if (timeDiff !== 0) return timeDiff;
-			return a.name.localeCompare(b.name, "zh-CN");
+			return ZH_COLLATOR.compare(a.name, b.name);
 		}
-		return a.name.localeCompare(b.name, "zh-CN");
+		return ZH_COLLATOR.compare(a.name, b.name);
 	});
 	return sorted.map((node) => (
 		node.children ? { ...node, children: sortArboristNodes(node.children, sortMode) } : node
@@ -149,11 +151,14 @@ export function filterArboristTree(
 
 export function countFilesRecursive(node: ArboristNode): number {
 	if (node.isLeaf) return 1;
+	const cached = folderFileCountCache.get(node);
+	if (cached !== undefined) return cached;
 	if (!node.children) return 0;
 	let total = 0;
 	for (const child of node.children) {
 		total += countFilesRecursive(child);
 	}
+	folderFileCountCache.set(node, total);
 	return total;
 }
 
@@ -195,6 +200,54 @@ export function collectFilesByExtension(nodes: ArboristNode[], exts?: string[], 
 		}
 	}
 	return out;
+}
+
+export const EMPTY_DIRTY_PATHS: ReadonlySet<string> = new Set();
+
+export interface DirtyPathTabInput {
+	path: string;
+	workspaceId?: string | null;
+	isEditing: boolean;
+	editBuffer: string;
+	file: { content?: string } | null;
+}
+
+/**
+ * Derive dirty file paths for a workspace while reusing the previous Set
+ * reference whenever membership is unchanged (so editor keystrokes do not
+ * broadcast new Context values to every WorkspaceTreeNode).
+ */
+export function selectStableDirtyPaths(
+	tabs: readonly DirtyPathTabInput[],
+	activeWorkspaceId: string | null,
+	prev: ReadonlySet<string>,
+): ReadonlySet<string> {
+	let count = 0;
+	for (const tab of tabs) {
+		if ((tab.workspaceId ?? null) === activeWorkspaceId && tab.isEditing && tab.file && tab.editBuffer !== (tab.file.content ?? "")) {
+			count += 1;
+		}
+	}
+	if (count === 0) return EMPTY_DIRTY_PATHS;
+	if (prev.size === count) {
+		let same = true;
+		for (const tab of tabs) {
+			if ((tab.workspaceId ?? null) === activeWorkspaceId && tab.isEditing && tab.file && tab.editBuffer !== (tab.file.content ?? "")) {
+				if (!prev.has(tab.path)) {
+					same = false;
+					break;
+				}
+			}
+		}
+		if (same) return prev;
+	}
+	const next = new Set<string>();
+	for (const tab of tabs) {
+		if ((tab.workspaceId ?? null) === activeWorkspaceId && tab.isEditing && tab.file && tab.editBuffer !== (tab.file.content ?? "")) {
+			next.add(tab.path);
+		}
+	}
+	return next;
 }
 
 export function artifactToneForName(name: string): { bg: string; fg: string } {

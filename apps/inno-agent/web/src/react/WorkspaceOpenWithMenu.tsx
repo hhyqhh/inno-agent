@@ -140,7 +140,7 @@ export function WorkspaceOpenWithMenu({ path, workspaceId, disabled = false, all
 					{allowDownload ? <DropdownMenuActionItem disabled={busy} icon={<Download size={16} />} label={t("preview.downloadCopy", "下载副本")} onSelect={() => triggerDownload(workspaceFileUrl(path, workspaceId ?? undefined, true))} /> : null}
 				</DropdownMenuContent>
 			</DropdownMenu>
-			{compact ? <Button variant="secondary" size="xs" shape="pill" disabled={disabled || busy} aria-label={t("common.open", "打开")} onClick={openPreferred}>
+			{compact ? <Button variant="ghost" size="xs" shape="pill" disabled={disabled || busy} aria-label={t("common.open", "打开")} onClick={openPreferred}>
 				{t("common.open", "打开")}
 			</Button> : null}
 		</div>

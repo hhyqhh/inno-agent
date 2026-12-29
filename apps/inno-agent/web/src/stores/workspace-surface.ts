@@ -11,7 +11,14 @@ import {
 	terminalTabIdFromKey,
 	terminalTabKey,
 	useWorkspaceStore,
+	WORKSPACE_CONVERSATION_TAB,
 } from "./workspace-store.js";
+
+export const WORKSPACE_STREAM_TAB = "__generated-preview__";
+
+let tabActivationSeq = 0;
+let lastActiveTabKey: string | null = null;
+const tabActivatedSeq = new Map<string, number>();
 
 function getWorkspaceSurfaceAvailability(sessionId: string | null = useSessionsStore.getState().currentSessionId) {
 	const workspace = useWorkspaceStore.getState();
@@ -40,16 +47,81 @@ export function getOrderedWorkspaceTabKeys(sessionId: string | null = useSession
 	return workspace.syncTabOrder(liveKeys);
 }
 
-// Keep tabOrder synchronized immediately when any participating store mutates
-// so cross-store creation sequences preserve exact creation order even before
-// React re-renders.
+function resolveActiveWorkspaceTabKey(
+	sessionId: string | null = useSessionsStore.getState().currentSessionId,
+): string | null {
+	const workspace = useWorkspaceStore.getState();
+	const welcome = useSessionsStore.getState().isWelcomeView();
+	const hasConversation = Boolean(sessionId) && !welcome;
+	if (useAppStore.getState().workspaceMode === "full" && hasConversation && workspace.activeSurface === "conversation") {
+		return WORKSPACE_CONVERSATION_TAB;
+	}
+	const btw = useBtwStore.getState();
+	const btwSessionId = resolveBtwSessionId(sessionId, welcome);
+	const dockedBtw = btw.docked ? btw.dockedTabsFor(btwSessionId) : [];
+	if (workspace.activeSurface === "btw" && dockedBtw.length > 0) {
+		const activeId = btw.activeTabFor(btwSessionId)?.id;
+		const resolved = dockedBtw.some((tab) => tab.id === activeId) ? activeId : dockedBtw[0]?.id;
+		return resolved ? btwTabKey(resolved) : null;
+	}
+	const dockedTerminal = useTerminalStore.getState().dockedTabs;
+	if (workspace.activeSurface === "terminal" && dockedTerminal.length > 0) {
+		const activeTerminalId = useTerminalStore.getState().activeDockedTab?.id ?? dockedTerminal[0]?.id;
+		return activeTerminalId ? terminalTabKey(activeTerminalId) : null;
+	}
+	if (workspace.streamingPreview) return WORKSPACE_STREAM_TAB;
+	return workspace.activePreviewPath;
+}
+
+function syncTabRecency(
+	liveKeys: readonly string[],
+	sessionId: string | null = useSessionsStore.getState().currentSessionId,
+): void {
+	const workspace = useWorkspaceStore.getState();
+	const welcome = useSessionsStore.getState().isWelcomeView();
+	const liveSet = new Set(liveKeys);
+	if (useAppStore.getState().workspaceMode === "full" && Boolean(sessionId) && !welcome) {
+		liveSet.add(WORKSPACE_CONVERSATION_TAB);
+	}
+	if (workspace.streamingPreview) liveSet.add(WORKSPACE_STREAM_TAB);
+	for (const key of tabActivatedSeq.keys()) {
+		if (!liveSet.has(key)) tabActivatedSeq.delete(key);
+	}
+	const activeKey = resolveActiveWorkspaceTabKey(sessionId);
+	if (activeKey && liveSet.has(activeKey)) {
+		if (activeKey !== lastActiveTabKey || !tabActivatedSeq.has(activeKey)) {
+			tabActivatedSeq.set(activeKey, ++tabActivationSeq);
+		}
+		lastActiveTabKey = activeKey;
+	} else {
+		lastActiveTabKey = null;
+	}
+}
+
+/** Return the non-emitting MRU activation sequence map across all live workspace tabs. */
+export function getWorkspaceTabRecency(
+	sessionId: string | null = useSessionsStore.getState().currentSessionId,
+): ReadonlyMap<string, number> {
+	const liveKeys = getOrderedWorkspaceTabKeys(sessionId);
+	syncTabRecency(liveKeys, sessionId);
+	return tabActivatedSeq;
+}
+
+// Keep tabOrder and MRU activation sequence synchronized immediately when any
+// participating store mutates so cross-store creation and switching preserve
+// exact ordering even before React re-renders.
 const syncOrderFromCurrentSession = () => {
-	getOrderedWorkspaceTabKeys(useSessionsStore.getState().currentSessionId);
+	const sessionId = useSessionsStore.getState().currentSessionId;
+	const liveKeys = getOrderedWorkspaceTabKeys(sessionId);
+	syncTabRecency(liveKeys, sessionId);
 };
 useWorkspaceStore.subscribe(syncOrderFromCurrentSession);
 useBtwStore.subscribe(syncOrderFromCurrentSession);
 useTerminalStore.subscribe(syncOrderFromCurrentSession);
 useSessionsStore.subscribe(syncOrderFromCurrentSession);
+useAppStore.subscribe((state, prevState) => {
+	if (state.workspaceMode !== prevState.workspaceMode) syncOrderFromCurrentSession();
+});
 
 /** Pick the visual neighbor (right first, else left) for a closing tab key. */
 export function pickNeighborWorkspaceTabKey(orderedKeys: readonly string[], closingKey: string): string | null {

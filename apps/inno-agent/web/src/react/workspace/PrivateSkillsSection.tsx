@@ -15,8 +15,6 @@ import {
 	WandSparkles,
 } from "lucide-react";
 import type { WorkspacePrivateSkill } from "../../types/workspace.js";
-import { resolveSkillDisplayLabel } from "../../i18n/skill-descriptions.js";
-import { useSkillsStore } from "../../stores/skills-store.js";
 import {
 	Collapsible,
 	ContextMenu,
@@ -56,10 +54,9 @@ export function PrivateSkillsSection({
 	onDropSkillFile: (file: File) => void;
 	onUseSkill: (skill: WorkspacePrivateSkill) => void;
 }) {
-	const { t, i18n } = useTranslation();
-	const displayCopies = useSkillsStore((s) => s.displayCopies);
-	const lang = i18n?.language ?? "zh-CN";
-	const labelOf = (skill: WorkspacePrivateSkill) => resolveSkillDisplayLabel(skill.key, skill.displayName, lang, displayCopies[skill.key]);
+	const { t } = useTranslation();
+	// Private skills belong to the workspace; do not fall back to built-in skill display copy.
+	const labelOf = (skill: WorkspacePrivateSkill) => skill.displayName.trim() || skill.key;
 	const [showAll, setShowAll] = useState(false);
 	const [dragOver, setDragOver] = useState(false);
 	const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number; skill: WorkspacePrivateSkill } | null>(null);
@@ -195,14 +192,18 @@ export function PrivateSkillsSection({
 				</DropdownMenu>
 			</div>
 
-			<Collapsible open={expanded} duration="ui">
-				<p className="mt-0.5 mb-2 ml-1.5 text-[length:var(--inno-font-size-micro)] text-inno-text-subtle">
+			<Collapsible
+				open={expanded}
+				duration="ui"
+				className="!opacity-100 [transition:grid-template-rows_var(--inno-dur-ui)_var(--inno-ease-out)]"
+			>
+				<p className="mt-0.5 mb-2 ml-1.5 text-[length:var(--inno-font-size-micro)] leading-[16px] text-inno-text-subtle">
 					{t("files.privateSkills.scopeHint", "仅在此工作区可用")}
 				</p>
 
 				<div className="grid gap-0.5">
 					{isLoading && skills.length === 0 ? (
-						<div className="px-2 py-2 text-xs text-inno-text-subtle">
+						<div className="px-2 py-2 text-xs leading-[16px] text-inno-text-subtle">
 							{t("preview.loading", "Loading...")}
 						</div>
 					) : visible.map((skill) => {
@@ -211,7 +212,7 @@ export function PrivateSkillsSection({
 						return (
 							<div
 								key={skill.key}
-								className="group/skill flex min-h-[37px] items-center gap-1 rounded-[9px] py-0.5 pr-1 pl-0.5 transition-colors hover:bg-[color-mix(in_srgb,var(--inno-surface)_88%,transparent)] focus-within:bg-[color-mix(in_srgb,var(--inno-surface)_88%,transparent)]"
+								className="group/skill flex min-h-[38px] items-center gap-1 rounded-[9px] py-0.5 pr-1 pl-0.5 transition-colors hover:bg-[color-mix(in_srgb,var(--inno-surface)_88%,transparent)] focus-within:bg-[color-mix(in_srgb,var(--inno-surface)_88%,transparent)]"
 								onContextMenu={(event) => {
 									event.preventDefault();
 									event.stopPropagation();
@@ -223,7 +224,7 @@ export function PrivateSkillsSection({
 										type="button"
 										aria-label={t("files.privateSkills.changeIconNamed", { name: label, defaultValue: `更换图标 · ${label}` })}
 										onClick={() => onOpenDialog({ mode: "icons", skill })}
-										className="flex h-[31px] w-[31px] shrink-0 cursor-pointer items-center justify-center rounded-full border-0 bg-transparent p-0 transition-colors hover:bg-[var(--inno-private-skill-soft)] focus-visible:outline-none focus-visible:shadow-inno-ring"
+										className="flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-full border-0 bg-transparent p-0 transition-colors hover:bg-[var(--inno-private-skill-soft)] focus-visible:outline-none focus-visible:shadow-inno-ring"
 									>
 										<img
 											src={preset.src}

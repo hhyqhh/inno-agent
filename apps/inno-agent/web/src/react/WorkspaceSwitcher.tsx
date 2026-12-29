@@ -1,5 +1,7 @@
 import {
 	useUITransition,
+	IconButton,
+	Input,
 	Popover,
 	PopoverContent,
 	PopoverTrigger,
@@ -73,8 +75,8 @@ interface WorkspaceSwitcherProps {
 	disabled?: boolean;
 	/** Active-conversation mode: only choose an existing workspace; no create/import/edit actions. */
 	conversationMode?: boolean;
-	/** Visual appearance: compact pill by default, borderless row inside the left file sidebar. */
-	appearance?: "default" | "sidebar";
+	/** Visual appearance: compact pill by default, borderless row in sidebar, or heading trigger in start page header. */
+	appearance?: "default" | "sidebar" | "header";
 	className?: string;
 	onChange: (choice: WorkspaceChoice) => void;
 	onCreate?: (initialName?: string) => void;
@@ -264,15 +266,17 @@ export function WorkspaceSwitcher({
 	const tempSelected = resolvedKind === "temp";
 
 	return (
-		<div className={`inno-workspace-switcher relative min-w-0 ${className}`}>
+		<div className={`inno-workspace-switcher relative min-w-0${appearance === "header" ? " -ml-1" : ""} ${className}`}>
 			<Popover open={open} onOpenChange={handleOpenChange}>
 				<PopoverTrigger asChild>
 					<button
 						type="button"
-						className={`inno-workspace-switcher-trigger inline-flex cursor-pointer items-center gap-1.5 text-left transition-[background-color,border-color,color] duration-[var(--inno-dur-ui)] ease-inno-out disabled:cursor-wait disabled:opacity-[0.62] ${
-							appearance === "sidebar"
-								? "max-w-full rounded-full border-0 bg-transparent px-2 py-1 text-sm font-medium text-inno-text enabled:hover:bg-inno-surface-muted aria-[expanded=true]:bg-inno-surface-muted"
-								: "inno-composer-subrow-control max-w-[min(100%,320px)] rounded-[15px] border border-inno-border bg-inno-surface px-[11px] py-[5px] text-xs font-medium text-inno-text-muted shadow-[0_1px_2px_color-mix(in_srgb,var(--inno-text)_8%,transparent)] enabled:hover:border-inno-border-strong enabled:hover:bg-inno-surface-muted enabled:hover:text-inno-text aria-[expanded=true]:border-inno-border-strong aria-[expanded=true]:bg-inno-surface-muted aria-[expanded=true]:text-inno-text [.inno-conversation-header_&]:rounded-lg [.inno-conversation-header_&]:border-transparent [.inno-conversation-header_&]:bg-transparent [.inno-conversation-header_&]:shadow-none [.inno-conversation-header_&]:enabled:hover:border-transparent [.inno-conversation-header_&]:enabled:hover:bg-inno-surface-muted [.inno-conversation-header_&]:enabled:hover:text-inno-text [.inno-conversation-header_&]:aria-[expanded=true]:border-transparent [.inno-conversation-header_&]:aria-[expanded=true]:bg-inno-surface-muted [.inno-conversation-header_&]:aria-[expanded=true]:text-inno-text"
+						className={`inno-workspace-switcher-trigger inline-flex cursor-pointer items-center text-left transition-[background-color,border-color,color] duration-[var(--inno-dur-ui)] ease-inno-out disabled:cursor-wait disabled:opacity-[0.62] ${
+							appearance === "header"
+								? "max-w-full gap-2 rounded-full border-0 bg-transparent px-1.5 py-0.5 text-[clamp(14px,3.2cqw,16px)] font-semibold tracking-[0.01em] text-inno-text enabled:hover:bg-inno-surface-muted aria-[expanded=true]:bg-inno-surface-muted"
+								: appearance === "sidebar"
+									? "max-w-full gap-1.5 rounded-full border-0 bg-transparent px-2 py-1 text-sm font-medium text-inno-text enabled:hover:bg-inno-surface-muted aria-[expanded=true]:bg-inno-surface-muted"
+									: "inno-composer-subrow-control max-w-[min(100%,320px)] gap-1.5 rounded-[15px] border border-inno-border bg-inno-surface px-[11px] py-[5px] text-xs font-medium text-inno-text-muted shadow-[0_1px_2px_color-mix(in_srgb,var(--inno-text)_8%,transparent)] enabled:hover:border-inno-border-strong enabled:hover:bg-inno-surface-muted enabled:hover:text-inno-text aria-[expanded=true]:border-inno-border-strong aria-[expanded=true]:bg-inno-surface-muted aria-[expanded=true]:text-inno-text [.inno-conversation-header_&]:rounded-lg [.inno-conversation-header_&]:border-transparent [.inno-conversation-header_&]:bg-transparent [.inno-conversation-header_&]:shadow-none [.inno-conversation-header_&]:enabled:hover:border-transparent [.inno-conversation-header_&]:enabled:hover:bg-inno-surface-muted [.inno-conversation-header_&]:enabled:hover:text-inno-text [.inno-conversation-header_&]:aria-[expanded=true]:border-transparent [.inno-conversation-header_&]:aria-[expanded=true]:bg-inno-surface-muted [.inno-conversation-header_&]:aria-[expanded=true]:text-inno-text"
 						}`}
 						aria-label={triggerLabel}
 						disabled={disabled || busy}
@@ -281,14 +285,14 @@ export function WorkspaceSwitcher({
 							{resolvedKind === "workspace" && selectedWorkspace ? (
 								<WorkspaceFolderIcon
 									variant="layered"
-									size={18}
+									size={appearance === "header" ? 26 : 18}
 									icon={selectedWorkspace.icon}
 									toneKey={selectedWorkspace.id}
 									label={selectedWorkspace.name}
-									skills={selectedWorkspace.skillNames}
+									skills={[...(selectedWorkspace.skillNames ?? []), ...(selectedWorkspace.privateSkillNames ?? [])]}
 								/>
 							) : resolvedKind === "temp" ? (
-								<WorkspaceFolderIcon variant="layered" size={18} isTemp />
+								<WorkspaceFolderIcon variant="layered" size={appearance === "header" ? 26 : 18} isTemp />
 							) : (
 								<Folder size={15} />
 							)}
@@ -298,11 +302,11 @@ export function WorkspaceSwitcher({
 							<LoaderCircle size={13} className="inno-workspace-switcher-spinner flex-none animate-[spin_0.8s_linear_infinite] motion-reduce:animate-none" aria-hidden="true" />
 						) : (
 							<motion.span
-								className="inno-workspace-switcher-chevron inline-flex shrink-0"
+								className={`inno-workspace-switcher-chevron inline-flex shrink-0${appearance === "header" ? " text-inno-text-subtle" : ""}`}
 								animate={{ rotate: open ? 180 : 0 }}
 								transition={uiTransition}
 							>
-								<ChevronDown size={13} aria-hidden="true" />
+								<ChevronDown size={appearance === "header" ? 14 : 13} aria-hidden="true" />
 							</motion.span>
 						)}
 					</button>
@@ -323,8 +327,9 @@ export function WorkspaceSwitcher({
 					{/* Search bar */}
 					<div className="inno-workspace-finder mx-2.5 mt-2.5 mb-[5px] flex h-[34px] shrink-0 items-center gap-2 rounded-[10px] bg-inno-surface-muted px-2.5 text-[13px] text-inno-text-subtle">
 						<Search size={15} className="shrink-0" aria-hidden="true" />
-						<input
+						<Input
 							ref={searchInputRef}
+							variant="bare"
 							type="text"
 							role="combobox"
 							aria-controls={`${uid}-options`}
@@ -339,11 +344,11 @@ export function WorkspaceSwitcher({
 							}}
 							onKeyDown={handleSearchKeyDown}
 							placeholder={t("workspace.searchPlaceholder")}
-							className="min-w-0 flex-1 border-0 bg-transparent text-[13px] text-inno-text outline-none placeholder:text-inno-text-subtle"
+							className="min-w-0 flex-1 text-[13px]"
 						/>
 						{query ? (
-							<button
-								type="button"
+							<IconButton
+								size="compact"
 								aria-label={t("common.clearSearch", "清除搜索")}
 								onClick={() => {
 									setQuery("");
@@ -351,10 +356,10 @@ export function WorkspaceSwitcher({
 									if (listRef.current) listRef.current.scrollTop = 0;
 									searchInputRef.current?.focus();
 								}}
-								className="inline-flex h-5 w-5 shrink-0 cursor-pointer items-center justify-center rounded-md border-0 bg-transparent p-0 text-inno-text-subtle transition-colors hover:bg-inno-surface hover:text-inno-text"
+								className="rounded-md text-inno-text-subtle enabled:hover:bg-inno-surface"
 							>
 								<X size={14} />
-							</button>
+							</IconButton>
 						) : (
 							<kbd className="shrink-0 rounded-[5px] border border-inno-border bg-inno-surface px-[5px] font-sans text-[11px] leading-[18px] text-inno-text-subtle">
 								Esc
@@ -454,7 +459,7 @@ export function WorkspaceSwitcher({
 													icon={workspace.icon}
 													toneKey={workspace.id}
 													label={workspace.name}
-													skills={workspace.skillNames}
+													skills={[...(workspace.skillNames ?? []), ...(workspace.privateSkillNames ?? [])]}
 													className="shrink-0"
 												/>
 												<span className="flex min-w-0 flex-1 flex-col">

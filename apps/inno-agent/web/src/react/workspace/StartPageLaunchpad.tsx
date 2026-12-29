@@ -4,7 +4,6 @@ import {
 	Code2,
 	Compass,
 	FilePlus,
-	Folder,
 	FolderPlus,
 	MessageSquare,
 	PanelLeft,
@@ -17,7 +16,7 @@ import {
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import type { WorkspaceMeta } from "../../api/workspaces.js";
-import { WorkspaceFolderIcon } from "../home/WorkspaceFolderIcon.js";
+import { WorkspaceSwitcher } from "../WorkspaceSwitcher.js";
 import {
 	Button,
 	Dialog,
@@ -32,10 +31,8 @@ import {
 } from "../ui/index.js";
 
 export function StartPageHeader({
-	currentWorkspace,
 	activeWorkspaceId,
-	visibleWorkspaces,
-	workspaceLabel,
+	workspaces,
 	loading,
 	treeOpen,
 	onToggleTree,
@@ -46,10 +43,8 @@ export function StartPageHeader({
 	onOpenBtw,
 	onOpenTerminal,
 }: {
-	currentWorkspace: WorkspaceMeta | null;
 	activeWorkspaceId: string | null;
-	visibleWorkspaces: WorkspaceMeta[];
-	workspaceLabel: string;
+	workspaces: WorkspaceMeta[];
 	loading: boolean;
 	treeOpen?: boolean;
 	onToggleTree?: () => void;
@@ -64,45 +59,20 @@ export function StartPageHeader({
 
 	return (
 		<header className="flex min-w-0 items-center gap-2">
-			<DropdownMenu>
-				<Tooltip label={t("workspaceStart.switchWorkspace", "切换工作区")}>
-					<DropdownMenuTrigger asChild>
-						<button
-							type="button"
-							className="-ml-1 flex min-w-0 cursor-pointer items-center gap-2 rounded-full border-0 bg-transparent px-1.5 py-0.5 text-left transition-colors hover:bg-inno-surface-muted"
-						>
-							<WorkspaceFolderIcon
-								variant="layered"
-								size={26}
-								icon={currentWorkspace?.icon}
-								isTemp={!currentWorkspace || currentWorkspace.isTemp}
-								toneKey={currentWorkspace?.id ?? "temp"}
-								label={workspaceLabel}
-								skills={[...(currentWorkspace?.skillNames ?? []), ...(currentWorkspace?.privateSkillNames ?? [])]}
-							/>
-							<b className="truncate text-[clamp(14px,3.2cqw,16px)] font-semibold tracking-[0.01em] text-inno-text">
-								{currentWorkspace?.name ?? t("workspaceStart.workspaceFallback", "工作区")}
-							</b>
-							<ChevronDown size={14} className="shrink-0 text-inno-text-subtle" aria-hidden="true" />
-						</button>
-					</DropdownMenuTrigger>
-				</Tooltip>
-				<DropdownMenuContent align="start" sideOffset={6} className="max-h-72 min-w-[200px] overflow-y-auto">
-					{visibleWorkspaces.map((ws) => (
-						<DropdownMenuItem key={ws.id} onSelect={() => onSelectWorkspace(ws.id)}>
-							<Folder size={14} aria-hidden="true" />
-							<span className="flex-1 truncate">{ws.name}</span>
-							{ws.id === activeWorkspaceId ? <span className="text-xs text-inno-accent">✓</span> : null}
-						</DropdownMenuItem>
-					))}
-					<DropdownMenuSeparator />
-					<DropdownMenuItem onSelect={() => onSelectWorkspace(null)}>
-						<Folder size={14} aria-hidden="true" />
-						<span className="flex-1 truncate">{t("workspace.tempWorkspaceLabel")}</span>
-						{activeWorkspaceId === null ? <span className="text-xs text-inno-accent">✓</span> : null}
-					</DropdownMenuItem>
-				</DropdownMenuContent>
-			</DropdownMenu>
+			<WorkspaceSwitcher
+				appearance="header"
+				conversationMode
+				workspaces={workspaces}
+				selectedWorkspaceId={activeWorkspaceId}
+				selectedKind={activeWorkspaceId ? "workspace" : "temp"}
+				onChange={(choice) => {
+					if (choice.kind === "new") return;
+					const nextId = choice.kind === "temp"
+						? (workspaces.find((ws) => ws.isTemp)?.id ?? null)
+						: choice.workspaceId;
+					onSelectWorkspace(nextId);
+				}}
+			/>
 
 			<div className="ml-auto flex shrink-0 items-center gap-1.5">
 				{onToggleTree ? (
@@ -207,13 +177,14 @@ export function StartPageLaunchpad({
 				}}
 			>
 				<Sparkles size={18} className="shrink-0 text-[var(--inno-brand-2)]" aria-hidden="true" />
-				<input
+				<Input
+					variant="bare"
 					type="text"
 					value={btwDraft}
 					onChange={(event) => onBtwDraftChange(event.target.value)}
 					placeholder={t("workspaceStart.askPlaceholder", "随便问问，查找文件或梳理内容…")}
 					aria-label={t("workspaceStart.askTitle")}
-					className="min-w-0 flex-1 bg-transparent text-inno-caption text-inno-text outline-none placeholder:text-inno-text-subtle"
+					className="min-w-0 flex-1 text-inno-caption"
 				/>
 				<Tooltip
 					label={

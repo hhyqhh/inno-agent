@@ -140,7 +140,7 @@ export interface WorkspaceStoreState {
 	togglePinnedFile: (workspaceId: string | null, path: string) => boolean;
 	renamePinnedFile: (workspaceId: string | null, oldPath: string, newPath: string) => void;
 	activatePreview: (path: string) => void;
-	closePreview: (path: string, options?: { skipDirtyConfirm?: boolean }) => void;
+	closePreview: (path: string) => void;
 	closeOtherPreviews: (path: string) => void;
 	closePreviewsToRight: (path: string) => void;
 	closeAllPreviews: () => void;
@@ -366,17 +366,8 @@ export function createWorkspaceStore() {
 			return tab.editBuffer !== (tab.file.content ?? "");
 		};
 
-		const closePreview = (path: string, options?: { skipDirtyConfirm?: boolean }): void => {
+		const closePreview = (path: string): void => {
 			if (wordEditCloseGuard?.(path)) return;
-			if (
-				!options?.skipDirtyConfirm
-				&& isTabTextDirty(path)
-				&& typeof window !== "undefined"
-				&& typeof window.confirm === "function"
-				&& !window.confirm("当前文件有未保存的修改，确定关闭该标签页吗？")
-			) {
-				return;
-			}
 			const state = get();
 			const index = state.previewTabs.findIndex((tab) => previewTabKey(tab) === path);
 			if (index < 0) return;

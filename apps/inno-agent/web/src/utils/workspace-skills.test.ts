@@ -21,9 +21,12 @@ describe("workspace-skills helpers", () => {
 	it("resolves effective skillScope matching backend rules", () => {
 		expect(resolveEffectiveWorkspaceSkillScope(null)).toBe("all");
 		expect(resolveEffectiveWorkspaceSkillScope(makeWorkspace({ id: "w1", name: "Legacy" }))).toBe("all");
-		expect(resolveEffectiveWorkspaceSkillScope(makeWorkspace({ id: "w2", name: "Preset", privateSkillNames: ["priv"] }))).toBe("selected");
+		expect(resolveEffectiveWorkspaceSkillScope(makeWorkspace({ id: "w2", name: "NormalWithPrivate", privateSkillNames: ["priv"] }))).toBe("all");
+		expect(resolveEffectiveWorkspaceSkillScope(makeWorkspace({ id: "preset-demo", name: "Preset", privateSkillNames: ["priv"] }))).toBe("selected");
+		expect(resolveEffectiveWorkspaceSkillScope(makeWorkspace({ id: "tmp", name: "Temp", isTemp: true, privateSkillNames: ["priv"] }))).toBe("all");
+		expect(resolveEffectiveWorkspaceSkillScope(makeWorkspace({ id: "channel-feishu", name: "Feishu", privateSkillNames: ["priv"] }))).toBe("all");
 		expect(resolveEffectiveWorkspaceSkillScope(makeWorkspace({ id: "w3", name: "Picked", skillNames: ["docx"] }))).toBe("selected");
-		expect(resolveEffectiveWorkspaceSkillScope(makeWorkspace({ id: "w4", name: "ExplicitAll", skillScope: "all", privateSkillNames: ["priv"] }))).toBe("all");
+		expect(resolveEffectiveWorkspaceSkillScope(makeWorkspace({ id: "preset-all", name: "ExplicitAll", skillScope: "all", privateSkillNames: ["priv"] }))).toBe("all");
 		expect(resolveEffectiveWorkspaceSkillScope(makeWorkspace({ id: "w5", name: "StrictEmpty", skillScope: "selected", skillNames: [] }))).toBe("selected");
 	});
 

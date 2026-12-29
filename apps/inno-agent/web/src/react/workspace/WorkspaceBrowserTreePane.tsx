@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ChangeEvent, type DragEvent, type KeyboardEvent, type ReactNode, type RefObject } from "react";
+import { memo, useEffect, useMemo, useRef, useState, type ChangeEvent, type DragEvent, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import { useTranslation } from "react-i18next";
 import {
 	Tree,
@@ -41,6 +41,7 @@ import { getLongPressHandlers } from "../ui/long-press.js";
 import { isCodeFile } from "./start-page-utils.js";
 import { PrivateSkillsSection } from "./PrivateSkillsSection.js";
 import type { PrivateSkillDialogState } from "./PrivateSkillDialogs.js";
+import { useVirtualListWindow } from "./useVirtualListWindow.js";
 import type { CtxMenuState } from "./WorkspaceDialogs.js";
 import {
 	artifactIcon,
@@ -55,13 +56,13 @@ import {
 	artifactToneForName,
 	collectFolders,
 	countFilesRecursive,
-	FILTER_ORDER,
 	formatParentDir,
 	formatSize,
 	isSystemTreeNode,
 	type ArtifactFilter,
 	type WorkspaceTreeSortMode,
 } from "./workspace-file-utils.js";
+import { WorkspaceFilterBar } from "./WorkspaceFilterBar.js";
 
 export interface WorkspaceBrowserTreePaneProps {
 	isSidebar: boolean;
@@ -154,7 +155,9 @@ function useIsCompactUiScale(): boolean {
 	return compact;
 }
 
-export function WorkspaceBrowserTreePane({
+const disableDirectorySelect = (node: ArboristNode) => !node.isLeaf;
+
+export const WorkspaceBrowserTreePane = memo(function WorkspaceBrowserTreePane({
 	isSidebar,
 	compactTree,
 	sidebarOpen,
@@ -257,6 +260,17 @@ export function WorkspaceBrowserTreePane({
 		pendingRevealFolderRef.current = path;
 		onSearchQueryChange("");
 	};
+
+	const flatTotal = showFlatList ? filteredFolders.length + filteredFiles.length : 0;
+	const flatWin = useVirtualListWindow(flatTotal, 52, 10, 60);
+	const visibleFolders = filteredFolders.slice(
+		Math.min(filteredFolders.length, flatWin.startIndex),
+		Math.min(filteredFolders.length, flatWin.endIndex),
+	);
+	const visibleFiles = filteredFiles.slice(
+		Math.max(0, flatWin.startIndex - filteredFolders.length),
+		Math.max(0, flatWin.endIndex - filteredFolders.length),
+	);
 
 	return (
 		<aside
@@ -372,9 +386,10 @@ export function WorkspaceBrowserTreePane({
 
 			{uploadError ? <div className="border-b border-[var(--inno-border)] bg-[var(--inno-danger-bg)] px-3 py-2 text-xs text-[var(--inno-danger)]" role="alert">{uploadError}</div> : null}
 
-			{/* Private skills card (sidebar only) */}
+			{/* Private skills card (sidebar only). Omit scrollbar-gutter: stable on the outer
+			    wrapper so the card stays flush with the search input above when collapsed or short. */}
 			{isSidebar && onTogglePrivateSkillsCollapsed && onOpenPrivateSkillDialog && onDropSkillFile && onUsePrivateSkill ? (
-				<div className="inno-stable-scroll max-h-[45%] shrink-0 overflow-y-auto">
+				<div className="max-h-[45%] shrink-0 overflow-y-auto">
 					<PrivateSkillsSection
 						skills={privateSkills}
 						query={searchQuery}
@@ -443,40 +458,29 @@ export function WorkspaceBrowserTreePane({
 				</div>
 			) : null}
 
-			{/* 6 type filter pills (natural wrap, max 2 lines in narrow sidebar) */}
-			<div className={`inno-workspace-filter-bar flex shrink-0 flex-wrap gap-1 ${isSidebar ? "border-0 px-2.5 pt-0.5 pb-1.5" : "border-b border-[var(--inno-border)] px-2.5 py-2"}`}>
-				{FILTER_ORDER.map((filter) => {
-					const active = typeFilter === filter;
-					return (
-						<Button
-							key={filter}
-							variant={active ? "secondary" : "ghost"}
-							size="compact"
-							shape="pill"
-							className={`inno-filter-button h-6 shrink-0 !px-2 text-xs ${
-								active
-									? "text-[var(--inno-text)]"
-									: "text-[var(--inno-text-subtle)] hover:text-[var(--inno-text)]"
-							}`}
-							aria-pressed={active}
-							onClick={() => onTypeFilterChange(filter)}
-						>
-							{t(`workspace.filters.${filter}`)}
-						</Button>
-					);
-				})}
-			</div>
+			{/* 6 type filter pills (single row; shrinks padding then switches to icons when narrow) */}
+			<WorkspaceFilterBar
+				isSidebar={isSidebar}
+				value={typeFilter}
+				onChange={onTypeFilterChange}
+			/>
 
 			{/* Tree (unfiltered) or flat type-filtered / search result list */}
 			{showFlatList ? (
-				<div className={`workspace-scroll min-h-0 flex-1 overflow-y-auto px-1.5 py-1${isSidebar ? " inno-scroll-bottom-fade mx-1 pb-[var(--inno-scroll-bottom-fade-size)]" : ""}`}>
+				<div
+					ref={flatWin.scrollRef}
+					className={isSidebar
+						? "sidebar-scroll inno-scroll-bottom-fade min-h-0 flex-1 overflow-y-auto pl-1.5 pr-1 pt-1 pb-[var(--inno-scroll-bottom-fade-size)]"
+						: "workspace-scroll min-h-0 flex-1 overflow-y-auto px-1.5 py-1"}
+				>
 					{filteredFolders.length === 0 && filteredFiles.length === 0 ? (
 						<div className="inno-sidebar-files-empty p-3 text-xs text-[var(--inno-text-muted)]">
 							{t(hasQuery ? "files.noResults" : "preview.empty")}
 						</div>
 					) : (
 						<>
-							{filteredFolders.map((folder) => {
+							{flatWin.topSpacerPx > 0 ? <div aria-hidden="true" style={{ height: flatWin.topSpacerPx }} /> : null}
+							{visibleFolders.map((folder) => {
 								const parentDir = formatParentDir(folder.path);
 								const totalFiles = countFilesRecursive(folder);
 								const isMutedSystem = isSystemTreeNode(folder);
@@ -534,7 +538,7 @@ export function WorkspaceBrowserTreePane({
 									</div>
 								);
 							})}
-							{filteredFiles.map((node) => {
+							{visibleFiles.map((node) => {
 							const tone = artifactToneForName(node.name);
 							const checked = multiSelectMode && selectedFileIdSet.has(node.path);
 							const isDirty = Boolean(treeNodeContext.dirtyPaths?.has(node.path));
@@ -643,14 +647,17 @@ export function WorkspaceBrowserTreePane({
 								</div>
 							);
 						})}
+							{flatWin.bottomSpacerPx > 0 ? <div aria-hidden="true" style={{ height: flatWin.bottomSpacerPx }} /> : null}
 						</>
 					)}
 				</div>
 			) : (
+				/* Inner react-arborist list owns scrolling; keep scrollbar-gutter off this
+				   overflow-hidden wrapper so it never reserves an empty right-edge lane. */
 				<div
 					ref={treeContainerRef}
 					onKeyDownCapture={onOpenFileMenuWithKeyboard}
-					className={`workspace-scroll relative min-h-0 flex-1 overflow-hidden${isSidebar ? " inno-scroll-bottom-fade mx-1.5 pt-0.5" : ""}`}
+					className={`relative min-h-0 flex-1 overflow-hidden${isSidebar ? " inno-scroll-bottom-fade pt-0.5" : ""}`}
 					onContextMenu={(e) => {
 						e.preventDefault();
 						onOpenCtxMenu({ x: e.clientX, y: e.clientY, nodePath: "", workspaceId: activeWorkspaceId, isDir: true, isRoot: true });
@@ -666,13 +673,15 @@ export function WorkspaceBrowserTreePane({
 									<Tree<ArboristNode>
 										ref={treeRef}
 										data={arboristData}
+										className={isSidebar ? "sidebar-scroll" : "workspace-scroll"}
+										rowClassName={isSidebar ? "pl-1.5 pr-1" : undefined}
 										width="100%"
 										height={treeHeight}
 										indent={16}
 										rowHeight={isSidebar ? (compactUi ? 34 : 38) : 28}
 										paddingBottom={isSidebar ? 24 : undefined}
 										openByDefault={false}
-										disableSelect={(node) => !node.isLeaf}
+										disableSelect={disableDirectorySelect}
 										disableDrag={busy}
 										disableDrop={busy}
 										onCreate={onCreate}
@@ -782,4 +791,4 @@ export function WorkspaceBrowserTreePane({
 			)}
 		</aside>
 	);
-}
+});

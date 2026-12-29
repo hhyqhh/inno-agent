@@ -8,6 +8,7 @@ import { useWorkspacesStore } from "../stores/workspaces-store.js";
 import { useSessionsStore } from "../stores/sessions-store.js";
 import { WorkspaceBrowser } from "./WorkspaceBrowser.js";
 import { renderWithTooltipProvider as render } from "./test-utils.js";
+import { PromptHost } from "./ui/index.js";
 
 vi.mock("./office/DocxPreview.js", () => ({ default: () => <div>Word preview</div> }));
 vi.mock("./office/XlsxPreview.js", () => ({ default: () => <div>Workbook preview</div> }));
@@ -198,7 +199,7 @@ describe("Sidebar workspace browser", () => {
 		expect(screen.getByText("Compact preview")).toBe(preview);
 	});
 
-	it("keeps editing and saving available in the desktop preview", () => {
+	it("keeps editing and saving available in the desktop preview", async () => {
 		setActiveTestFile({
 			name: "report.txt", path: "report.txt", kind: "text", mimeType: "text/plain",
 			size: 100, updatedAt: "2026-10-24T00:00:00.000Z", content: "Original content",
@@ -207,7 +208,7 @@ describe("Sidebar workspace browser", () => {
 		useWorkspaceStore.setState({ saveFile: save });
 		const confirmSpy = vi.spyOn(window, "confirm").mockReturnValue(true);
 		try {
-			render(<Browser variant="preview" />);
+			render(<><PromptHost /><Browser variant="preview" /></>);
 			fireEvent.click(screen.getByRole("button", { name: "Edit" }));
 			expect((screen.getByRole("textbox", { name: "File editor" }) as HTMLTextAreaElement).value).toBe("Original content");
 			fireEvent.change(screen.getByRole("textbox", { name: "File editor" }), { target: { value: "Edited content" } });
@@ -215,8 +216,11 @@ describe("Sidebar workspace browser", () => {
 			fireEvent.click(screen.getByRole("button", { name: "Save" }));
 			expect(save).toHaveBeenCalledOnce();
 			fireEvent.click(screen.getByRole("button", { name: "返回预览" }));
-			expect(confirmSpy).toHaveBeenCalledOnce();
-			expect(screen.getByText("Original content")).toBeTruthy();
+			const dialog = await screen.findByRole("alertdialog");
+			expect(confirmSpy).not.toHaveBeenCalled();
+			const buttons = dialog.querySelectorAll("button");
+			fireEvent.click(buttons[buttons.length - 1]!);
+			await waitFor(() => expect(screen.getByText("Original content")).toBeTruthy());
 		} finally {
 			confirmSpy.mockRestore();
 		}
@@ -239,12 +243,26 @@ describe("Sidebar workspace browser", () => {
 	it("searches nested files, combines type filters, and opens files through the shared store", () => {
 		const onPreviewFile = vi.fn();
 		const { container } = render(<Browser onPreviewFile={onPreviewFile} />);
-		expect(container.querySelector(".workspace-scroll.inno-scroll-bottom-fade")).toBeTruthy();
+		const initialTreeContainer = container.querySelector<HTMLElement>(".inno-scroll-bottom-fade")!;
+		expect(initialTreeContainer).toBeTruthy();
+		// Regression: the overflow-hidden wrapper must not reserve a phantom
+		// scrollbar gutter; react-arborist's inner list owns `.sidebar-scroll`.
+		expect(initialTreeContainer.classList.contains("workspace-scroll")).toBe(false);
+		expect(initialTreeContainer.classList.contains("mx-1.5")).toBe(false);
+		expect(container.querySelector('[role="tree"] > div.sidebar-scroll')).toBeTruthy();
+		const firstTreeRow = container.querySelector<HTMLElement>('[role="treeitem"]')!;
+		expect(firstTreeRow.classList.contains("pl-1.5")).toBe(true);
+		expect(firstTreeRow.classList.contains("pr-1")).toBe(true);
+		const privateSkillsWrap = container.querySelector('section[aria-label="私有技能"]')?.parentElement;
+		expect(privateSkillsWrap?.classList.contains("inno-stable-scroll")).toBe(false);
+
 		fireEvent.change(screen.getByRole("textbox", { name: "files.searchFiles" }), { target: { value: "report" } });
-		expect(container.querySelector(".workspace-scroll.overflow-y-auto.inno-scroll-bottom-fade")).toBeTruthy();
+		const flatList = container.querySelector<HTMLElement>(".sidebar-scroll.overflow-y-auto.inno-scroll-bottom-fade");
+		expect(flatList).toBeTruthy();
+		expect(flatList?.classList.contains("mx-1")).toBe(false);
 		expect(container.querySelectorAll("[data-ws-path]")).toHaveLength(2);
 		fireEvent.click(container.querySelector('[data-ws-path="docs/report.pdf"]')!);
-		expect(onPreviewFile).toHaveBeenCalledWith(560);
+		expect(onPreviewFile).toHaveBeenCalledWith(480);
 		expect(useWorkspaceStore.getState().selectFile).toHaveBeenCalledWith("docs/report.pdf", undefined, null);
 		fireEvent.click(screen.getByRole("button", { name: "workspace.filters.images" }));
 		expect(screen.getByText("files.noResults")).toBeTruthy();
@@ -252,8 +270,15 @@ describe("Sidebar workspace browser", () => {
 		expect(container.querySelectorAll("[data-ws-path]")).toHaveLength(1);
 		expect(container.querySelector('[data-ws-path="photo.png"]')).toBeTruthy();
 		fireEvent.click(screen.getByRole("button", { name: "workspace.filters.all" }));
-		const tree = container.querySelector(".workspace-scroll");
-		expect(observed).toContain(tree);
+		const treeContainer = container.querySelector(".inno-scroll-bottom-fade");
+		expect(observed).toContain(treeContainer);
+	});
+
+	it("keeps workspace-scroll on the real inner arborist list in split workspace mode", () => {
+		const { container } = render(<Browser variant="workspace" />);
+		const tree = container.querySelector<HTMLElement>('[role="tree"]');
+		expect(tree?.parentElement?.classList.contains("workspace-scroll")).toBe(false);
+		expect(container.querySelector('[role="tree"] > div.workspace-scroll')).toBeTruthy();
 	});
 
 	it("keeps the sidebar as a file list even when there is room for a full content pane", () => {
@@ -334,8 +359,11 @@ describe("Sidebar workspace browser", () => {
 		const pptFilter = screen.getByRole("button", { name: "workspace.filters.ppt" });
 		const codeFilter = screen.getByRole("button", { name: "workspace.filters.code" });
 		const imagesFilter = screen.getByRole("button", { name: "workspace.filters.images" });
-		expect(allFilter.classList.contains("inno-secondary-button")).toBe(true);
+		expect(allFilter.getAttribute("aria-pressed")).toBe("true");
+		expect(allFilter.className).toContain("bg-inno-accent-soft");
+		expect(allFilter.className).toContain("text-inno-accent");
 		expect(allFilter.classList.contains("inno-primary-button")).toBe(false);
+		expect(allFilter.classList.contains("inno-secondary-button")).toBe(false);
 		expect(pptFilter.classList.contains("inno-ghost-button")).toBe(true);
 		expect(codeFilter.classList.contains("inno-ghost-button")).toBe(true);
 		expect(imagesFilter.classList.contains("inno-ghost-button")).toBe(true);
@@ -354,8 +382,10 @@ describe("Sidebar workspace browser", () => {
 		const dirRowBefore = container.querySelector<HTMLElement>('[data-ws-path="docs"]')!;
 		expect(fileRowBefore.querySelectorAll(".inno-sidebar-file-leading")).toHaveLength(1);
 		expect(dirRowBefore.querySelectorAll(".inno-sidebar-file-leading")).toHaveLength(1);
-		// Folded badge icon renders in tree rows at >= 24px.
-		expect(fileRowBefore.querySelector("svg.inno-file-type-icon")?.getAttribute("height")).toBe("26");
+		// Gradient file icon renders in tree rows at >= 24px.
+		const fileIcon = fileRowBefore.querySelector<HTMLImageElement>("img.inno-file-type-icon");
+		expect(fileIcon?.getAttribute("height")).toBe("26");
+		expect(fileIcon?.getAttribute("src")).toBe("/tab-icons/md.svg");
 
 		fireEvent.click(within(sectionHead).getByRole("button", { name: "Select multiple files" }));
 		const fileRowAfter = container.querySelector<HTMLElement>('[data-ws-path="report.md"]')!;

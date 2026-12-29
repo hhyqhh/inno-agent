@@ -1,5 +1,5 @@
 import { Folder } from "lucide-react";
-import { useEffect, useMemo, useRef, useState, type ChangeEvent, type DragEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type DragEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { useShallow } from "zustand/react/shallow";
 import { resolveBtwSessionId, useBtwStore } from "../stores/btw-store.js";
@@ -102,11 +102,13 @@ export function WorkspaceStartPage({ onToggleTree, treeOpen }: { onToggleTree?: 
 		})),
 	);
 	const btwSessionId = resolveBtwSessionId(sessionSnapshot.currentId, sessionSnapshot.isWelcome);
-	const btwTabs = useBtwStore(useShallow((s) => s.tabsFor(btwSessionId)));
-	const recentBtwTab = useMemo(
-		() => [...btwTabs].reverse().find((tab) => tab.exchanges.length > 0) ?? btwTabs[btwTabs.length - 1] ?? null,
-		[btwTabs],
-	);
+	const recentBtwTab = useBtwStore((s) => {
+		const tabs = s.tabsFor(btwSessionId);
+		for (let i = tabs.length - 1; i >= 0; i -= 1) {
+			if (tabs[i].exchanges.length > 0) return tabs[i];
+		}
+		return tabs[tabs.length - 1] ?? null;
+	});
 
 	const pinBucket = workspacePinBucketKey(state.workspaceId);
 	const pins = useWorkspaceStore((s) => s.pinnedKeysByWorkspace[pinBucket]) ?? EMPTY_PINS;
@@ -138,21 +140,15 @@ export function WorkspaceStartPage({ onToggleTree, treeOpen }: { onToggleTree?: 
 		setExpanded(false);
 	}, [query, scope, kind, folderFilter, draftsOnly]);
 
-	const currentWorkspace = useMemo(
-		() => workspaces.find((ws) => ws.id === state.workspaceId) ?? null,
-		[state.workspaceId, workspaces],
+	const workspaceName = useCallback(
+		(id: string | null) =>
+			id === null
+				? t("workspace.tempWorkspaceLabel")
+				: workspaces.find((item) => item.id === id)?.name
+					|| (id === state.workspaceId ? state.tree?.name : null)
+					|| t("workspaceStart.currentWorkspace"),
+		[state.tree?.name, state.workspaceId, t, workspaces],
 	);
-	const visibleWorkspaces = useMemo(
-		() => workspaces.filter((ws) => !ws.isTemp && !ws.id.startsWith("channel-")),
-		[workspaces],
-	);
-
-	const workspaceName = (id: string | null) =>
-		id === null
-			? t("workspace.tempWorkspaceLabel")
-			: workspaces.find((item) => item.id === id)?.name
-				|| (id === state.workspaceId ? state.tree?.name : null)
-				|| t("workspaceStart.currentWorkspace");
 
 	const sessionTitleById = useMemo(
 		() => new Map(sessionSnapshot.sessions.map((item) => [item.id, item.name])),
@@ -179,7 +175,7 @@ export function WorkspaceStartPage({ onToggleTree, treeOpen }: { onToggleTree?: 
 		[state.activity.files, treeByPath],
 	);
 
-	const matches = (file: StartFile) => {
+	const matches = useCallback((file: StartFile) => {
 		const activityEntry = file.workspaceId === state.workspaceId ? aiByPath.get(file.path) : undefined;
 		const sessionLabel = activityEntry?.sessionId ? (sessionTitleById.get(activityEntry.sessionId) ?? "") : "";
 		return matchesStartFileFilter(file, {
@@ -191,13 +187,16 @@ export function WorkspaceStartPage({ onToggleTree, treeOpen }: { onToggleTree?: 
 			workspaceLabel: workspaceName(file.workspaceId),
 			sessionLabel,
 		});
-	};
+	}, [aiByPath, folderFilter, kind, query, scope, sessionTitleById, state.workspaceId, workspaceName]);
 
-	const allDrafts = state.tabs
-		.filter((tab) => tab.file && tab.isEditing && tab.editBuffer !== (tab.file.content ?? ""))
-		.map((tab) => ({ ...tab, workspaceId: tab.workspaceId ?? null }));
-	const drafts = allDrafts.filter(matches);
-	const draftKeys = new Set(allDrafts.map(previewTabKey));
+	const allDrafts = useMemo(
+		() => state.tabs
+			.filter((tab) => tab.file && tab.isEditing && tab.editBuffer !== (tab.file.content ?? ""))
+			.map((tab) => ({ ...tab, workspaceId: tab.workspaceId ?? null })),
+		[state.tabs],
+	);
+	const drafts = useMemo(() => allDrafts.filter(matches), [allDrafts, matches]);
+	const draftKeys = useMemo(() => new Set(allDrafts.map(previewTabKey)), [allDrafts]);
 
 	const previewTextByPath = useMemo(() => {
 		const map = new Map<string, string>();
@@ -289,8 +288,7 @@ export function WorkspaceStartPage({ onToggleTree, treeOpen }: { onToggleTree?: 
 				return true;
 			})
 			.sort((a, b) => b.occurredAt - a.occurredAt || previewTabKey(a).localeCompare(previewTabKey(b)));
-	// eslint-disable-next-line react-hooks/exhaustive-deps
-	}, [draftKeys, drafts, draftsOnly, files, hasActiveFilter, pinnedFiles.length, pinnedPathSet, pinsExpanded, state.workspaceId]);
+	}, [draftKeys, drafts, draftsOnly, files, hasActiveFilter, matches, pinnedFiles.length, pinnedPathSet, pinsExpanded, state.workspaceId]);
 
 	const visible = expanded ? recent : recent.slice(0, COLLAPSED_COUNT);
 	const grouped = groupRecentFilesByDay(visible);
@@ -519,10 +517,8 @@ export function WorkspaceStartPage({ onToggleTree, treeOpen }: { onToggleTree?: 
 			<div className="mx-auto max-w-[960px] px-[clamp(16px,4.65cqw,32px)] pt-6 pb-7">
 				<div className="flex flex-col gap-5">
 					<StartPageHeader
-						currentWorkspace={currentWorkspace}
 						activeWorkspaceId={state.workspaceId}
-						visibleWorkspaces={visibleWorkspaces}
-						workspaceLabel={workspaceName(state.workspaceId)}
+						workspaces={workspaces}
 						loading={state.loading}
 						treeOpen={treeOpen}
 						onToggleTree={onToggleTree}
@@ -653,16 +649,18 @@ export function WorkspaceStartPage({ onToggleTree, treeOpen }: { onToggleTree?: 
 						) : null}
 
 						{recent.length > COLLAPSED_COUNT ? (
-							<button
+							<Button
 								type="button"
+								variant="link"
+								size="sm"
 								aria-expanded={expanded}
 								onClick={() => setExpanded((prev) => !prev)}
-								className="mx-auto my-2 cursor-pointer border-0 bg-transparent text-inno-caption font-medium text-inno-accent hover:underline"
+								className="mx-auto my-2"
 							>
 								{expanded
 									? t("workspaceStart.showLess")
 									: t("workspaceStart.showMore", { count: recent.length - COLLAPSED_COUNT })}
-							</button>
+							</Button>
 						) : null}
 					</section>
 

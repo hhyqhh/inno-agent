@@ -123,6 +123,10 @@ describe("WorkspaceStartPage v2", () => {
 		const filterTrigger = screen.getByRole("button", { name: "workspaceStart.filter" });
 		fireEvent.click(filterTrigger);
 		const panel = screen.getByRole("dialog", { name: "workspaceStart.filter" });
+		const currentScopeOption = within(panel).getByRole("button", { name: "workspaceStart.scopeCurrent" });
+		expect(currentScopeOption.getAttribute("aria-pressed")).toBe("true");
+		expect(currentScopeOption.className).not.toContain("bg-inno-accent-soft");
+		expect(currentScopeOption.className).not.toContain("text-inno-accent");
 		expect(within(panel).queryByRole("button", { name: ".skills" })).toBeNull();
 		expect(within(panel).queryByRole("button", { name: "__REACT_ARBORIST_INTERNAL_ROOT__" })).toBeNull();
 		const docsButton = within(panel).getByRole("button", { name: "docs" });
@@ -408,5 +412,37 @@ describe("WorkspaceStartPage v2", () => {
 		});
 		await new Promise((resolve) => setTimeout(resolve, 20));
 		expect(loadTree).toHaveBeenCalledTimes(1);
+	});
+
+	it("reuses the searchable WorkspaceSwitcher with layered folder icons in the start page header", () => {
+		const setActiveWorkspace = vi.fn(async () => undefined);
+		useWorkspacesStore.setState({
+			workspaces: [
+				{ id: "temp-ws", name: "临时工作区", relPath: "temp", createdAt: "2026-01-01", updatedAt: "2026-01-01", isTemp: true },
+				{ id: "current", name: "Current project", relPath: "current", icon: "leaf", createdAt: "2026-01-01", updatedAt: "2026-01-02", isTemp: false },
+				{ id: "other", name: "Other project", relPath: "other", icon: "orbit", createdAt: "2026-01-01", updatedAt: "2026-01-03", isTemp: false },
+			],
+		});
+		useWorkspaceStore.setState({ setActiveWorkspace });
+
+		render(<WorkspaceStartPage />);
+		const trigger = screen.getByRole("button", { name: "Current project" });
+		// Regression: negative left margin must sit on the outer wrapper, never on
+		// the `max-w-full` trigger button, or shrink-to-fit steals 4px and truncates short labels.
+		expect(trigger.className).not.toContain("-ml-1");
+		expect(trigger.closest(".inno-workspace-switcher")?.className).toContain("-ml-1");
+		expect(trigger.querySelector("img")?.getAttribute("src")).toBe("/workspace-icons/leaf.svg");
+
+		fireEvent.click(trigger);
+		const listbox = screen.getByRole("listbox", { name: "workspace.title" });
+		expect(screen.getByRole("combobox", { name: "workspace.searchPlaceholder" })).toBeTruthy();
+
+		const tempOption = within(listbox).getByRole("option", { name: "临时工作区" });
+		expect(tempOption.querySelector("img")?.getAttribute("src")).toBe("/workspace-icons/temp.svg");
+		const otherOption = within(listbox).getByRole("option", { name: /Other project/ });
+		expect(otherOption.querySelector("img")?.getAttribute("src")).toBe("/workspace-icons/orbit.svg");
+
+		fireEvent.click(otherOption);
+		expect(setActiveWorkspace).toHaveBeenCalledWith("other");
 	});
 });

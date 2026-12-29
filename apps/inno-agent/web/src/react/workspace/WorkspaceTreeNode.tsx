@@ -1,8 +1,9 @@
-import { createContext, useContext, useRef } from "react";
+import { createContext, memo, useContext, useRef } from "react";
 import type { NodeRendererProps, TreeApi } from "react-arborist";
 import { ChevronRight, Ellipsis, File, FileSpreadsheet, FileText, FileType, Folder, FolderOpen, Globe, Presentation } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { useWorkspaceStore } from "../../stores/workspace-store.js";
+import { WORKSPACE_PREVIEW_DEFAULT_WIDTH } from "../../stores/app-layout.js";
 import { useAppStore } from "../../stores/app-store.js";
 import type { ArboristNode, WorkspaceFileKind } from "../../types/workspace.js";
 import { extensionOf, kindFromName } from "../chat/smart-input/kinds.js";
@@ -26,7 +27,7 @@ export const CONTENT_REVEAL_WIDTH = TREE_PANE_WIDTH
 	+ PREVIEW_MIN_WIDTH
 	+ WORKSPACE_BROWSER_GAP
 	+ WORKSPACE_BROWSER_PADDING * 2;
-export const DEFAULT_PREVIEW_PANEL_WIDTH = 560;
+export const DEFAULT_PREVIEW_PANEL_WIDTH = WORKSPACE_PREVIEW_DEFAULT_WIDTH;
 
 export function SidebarFolderArt({ open, muted = false }: { open: boolean; muted?: boolean }) {
 	const color = muted
@@ -133,7 +134,7 @@ function createWorkspaceDragImage(items: ReadonlyArray<WorkspaceDragItem>): HTML
 	return buildDragFilePanel(items, true);
 }
 
-export function WorkspaceTreeNode({ node, style, dragHandle }: NodeRendererProps<ArboristNode>) {
+export const WorkspaceTreeNode = memo(function WorkspaceTreeNode({ node, style, dragHandle }: NodeRendererProps<ArboristNode>) {
 	const { t } = useTranslation();
 	const { isSidebar, onPreviewFile, dirtyPaths, activeFilePath } = useContext(WorkspaceTreeNodeContext);
 	const rowRef = useRef<HTMLDivElement>(null);
@@ -231,7 +232,7 @@ export function WorkspaceTreeNode({ node, style, dragHandle }: NodeRendererProps
 					if (onPreviewFile) void onPreviewFile(DEFAULT_PREVIEW_PANEL_WIDTH);
 					else {
 						if (useAppStore.getState().workspaceWidth < CONTENT_REVEAL_WIDTH) {
-							useAppStore.getState().setWorkspaceWidth(DEFAULT_PREVIEW_PANEL_WIDTH);
+							useAppStore.getState().setWorkspaceWidth(DEFAULT_PREVIEW_PANEL_WIDTH, undefined, "none");
 						}
 						if (useAppStore.getState().workspaceMode === "quarter") {
 							useAppStore.getState().setWorkspaceMode("half");
@@ -364,4 +365,4 @@ export function WorkspaceTreeNode({ node, style, dragHandle }: NodeRendererProps
 			)}
 		</div>
 	);
-}
+});

@@ -163,20 +163,36 @@ describe("PrivateSkillsSection", () => {
 		expect(onTriggerImport).toHaveBeenCalledOnce();
 	});
 
-	it("falls back to friendly localized skill names when displayName equals key and supports searching by it", () => {
-		render(
+	it("keeps the private skill name/key instead of falling back to built-in localized skill names", () => {
+		const skill = {
+			key: "class-exam-review",
+			displayName: "class-exam-review",
+			description: "分析试卷",
+			icon: "layers" as const,
+			format: "dir" as const,
+			path: ".skills/class-exam-review/SKILL.md",
+			updatedAt: "2026-12-01T00:00:00Z",
+		};
+		const { rerender } = render(
 			<PrivateSkillsSection
-				skills={[
-					{
-						key: "class-exam-review",
-						displayName: "class-exam-review",
-						description: "分析试卷",
-						icon: "layers",
-						format: "dir",
-						path: ".skills/class-exam-review/SKILL.md",
-						updatedAt: "2026-12-01T00:00:00Z",
-					},
-				]}
+				skills={[skill]}
+				query="class-exam"
+				isLoading={false}
+				busy={false}
+				collapsed={false}
+				onToggleCollapsed={vi.fn()}
+				onOpenDialog={vi.fn()}
+				onTriggerImport={vi.fn()}
+				onDropSkillFile={vi.fn()}
+				onUseSkill={vi.fn()}
+			/>,
+		);
+		expect(screen.getByText("class-exam-review")).toBeTruthy();
+		expect(screen.queryByText("班级试卷讲评")).toBeNull();
+
+		rerender(
+			<PrivateSkillsSection
+				skills={[skill]}
 				query="讲评"
 				isLoading={false}
 				busy={false}
@@ -188,6 +204,7 @@ describe("PrivateSkillsSection", () => {
 				onUseSkill={vi.fn()}
 			/>,
 		);
-		expect(screen.getByText("班级试卷讲评")).toBeTruthy();
+		expect(screen.getByText("没有匹配的私有技能")).toBeTruthy();
+		expect(screen.queryByText("班级试卷讲评")).toBeNull();
 	});
 });

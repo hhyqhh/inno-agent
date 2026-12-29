@@ -7,9 +7,9 @@ import { useTerminalStore } from "../stores/terminal-store.js";
 import { useSessionsStore } from "../stores/sessions-store.js";
 import { isStartTabKey, useWorkspaceStore } from "../stores/workspace-store.js";
 import { ensureWorkspaceOpenSurface } from "../stores/workspace-surface.js";
-import { useAppStore, type WorkspaceMode } from "../stores/app-store.js";
+import { useAppStore, WORKSPACE_WIDTH_STORAGE_KEY, type WorkspaceMode } from "../stores/app-store.js";
 import { useSettingsStore } from "../stores/settings-store.js";
-import { getSidebarLayoutWidth, getEffectiveWorkspaceWidth, getMaximumWorkspaceWidth } from "../stores/app-layout.js";
+import { DESKTOP_SPLIT_BORDER_WIDTH, getSidebarLayoutWidth, getEffectiveWorkspaceWidth, getMaximumWorkspaceWidth } from "../stores/app-layout.js";
 import { DesktopWindowChrome } from "./DesktopWindowChrome.js";
 import { WorkspacePanel } from "./WorkspacePanel.js";
 import { WorkspacePreviewTabs } from "./WorkspacePreviewTabs.js";
@@ -171,9 +171,9 @@ describe("Workspace header controls", () => {
 		fireEvent.click(screen.getByRole("button", { name: "workspace.openWorkspace" }));
 		const tabPanel = document.querySelector<HTMLElement>("#workspace-preview .inno-ui-tab-panel")!;
 		// The pin lands in the open commit itself: the engine never lays out at
-		// width 0 or an intermediate slide width, and the content stays visible
-		// (clipped) instead of leaving a white pane during the slide.
-		const expected = Math.max(0, getEffectiveWorkspaceWidth(useAppStore.getState().workspaceWidth, "half") - 3);
+		// width 0 or an intermediate slide width, and it matches the settled
+		// inner TabPanel width (workspaceWidth - 1px border-left) with 0px shift.
+		const expected = Math.max(0, getEffectiveWorkspaceWidth(useAppStore.getState().workspaceWidth, "half") - DESKTOP_SPLIT_BORDER_WIDTH);
 		expect(tabPanel.style.width).toBe(`${expected}px`);
 		expect(tabPanel.classList.contains("hidden")).toBe(false);
 		await act(async () => { await new Promise((resolve) => setTimeout(resolve, 320)); });
@@ -342,8 +342,8 @@ describe("Workspace drag to fullscreen", () => {
 		return { layout: view.container.firstElementChild as HTMLElement, onModeChange, onWidthChange, edge: 800 - (max - 520), max };
 	}
 
-	it.each(["light", "dark"])("arms at 24px beyond the limit and enters fullscreen only on release (%s)", async (theme) => {
-		const { edge, max, onModeChange, onWidthChange } = startDrag(theme);
+	it.each(["light", "dark"])("arms at 24px beyond the limit and enters fullscreen on release without overwriting saved width (%s)", async (theme) => {
+		const { edge, onModeChange, onWidthChange } = startDrag(theme);
 		resizePointer(window, "pointermove", edge - 23);
 		await flushFrame();
 		expect(screen.queryByText("workspace.releaseToFullscreen")).toBeNull();
@@ -354,7 +354,7 @@ describe("Workspace drag to fullscreen", () => {
 		expect(onModeChange).not.toHaveBeenCalled();
 		expect(onWidthChange).not.toHaveBeenCalled();
 		resizePointer(window, "pointerup", edge - 24);
-		expect(onWidthChange).toHaveBeenCalledExactlyOnceWith(max);
+		expect(onWidthChange).not.toHaveBeenCalled();
 		expect(onModeChange).toHaveBeenCalledExactlyOnceWith("full");
 		expect(screen.queryByText("workspace.releaseToFullscreen")).toBeNull();
 		expect(document.body.classList.contains("workspace-resizing")).toBe(false);
@@ -503,7 +503,7 @@ describe("Workspace drag to fullscreen", () => {
 	it("measures the threshold against the desktop's left-side expansion capacity", async () => {
 		vi.stubGlobal("innerWidth", 1265);
 		vi.stubGlobal("innoDesktop", { getWindowWidthCapacity: vi.fn().mockResolvedValue(100) });
-		const { edge, max, onModeChange, layout } = startDrag();
+		const { edge, max, onModeChange, onWidthChange, layout } = startDrag();
 		await act(async () => { await Promise.resolve(); });
 		resizePointer(window, "pointermove", edge - 24);
 		await flushFrame();
@@ -518,6 +518,7 @@ describe("Workspace drag to fullscreen", () => {
 		expect(screen.getByText("workspace.releaseToFullscreen")).toBeTruthy();
 		expect(layout.style.getPropertyValue("--inno-workspace-drag-left")).toBe(`${expandedEdge}px`);
 		resizePointer(window, "pointerup", expandedEdge - 24);
+		expect(onWidthChange).not.toHaveBeenCalled();
 		expect(onModeChange).toHaveBeenCalledExactlyOnceWith("full");
 	});
 
@@ -682,7 +683,7 @@ describe("Workspace resize render and persistence cost", () => {
 			resizePointer(window, "pointerup", 700);
 			expect(layout.getAttribute("data-width")).toBe("620");
 			expect(notify).toHaveBeenCalledTimes(1);
-			expect(storage).toHaveBeenCalledExactlyOnceWith("inno.workspaceWidth", "620");
+			expect(storage).toHaveBeenCalledExactlyOnceWith(WORKSPACE_WIDTH_STORAGE_KEY, "620");
 			expect(layout.style.getPropertyValue("--inno-workspace-live-width")).toBe("");
 		} finally { unsubscribe(); }
 	});
@@ -812,7 +813,7 @@ describe("Workspace deferred resize handoff", () => {
 	const savedSidebar = useAppStore.getState().sidebarCollapsed;
 	beforeEach(() => {
 		useAppStore.setState({ sidebarCollapsed: true });
-		vi.stubGlobal("innerWidth", 1065);
+		vi.stubGlobal("innerWidth", 1068);
 		vi.stubGlobal("matchMedia", vi.fn(() => ({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() })));
 	});
 	afterEach(() => {
@@ -840,7 +841,7 @@ describe("Workspace deferred resize handoff", () => {
 		const view = render(<HandoffLayout onCommit={onCommit} onResizingChange={onResizingChange} />);
 		const layout = view.container.firstElementChild as HTMLElement;
 		const handle = screen.getByRole("separator", { name: "workspace.resize" });
-		vi.spyOn(handle.closest("aside")!, "getBoundingClientRect").mockReturnValue(new DOMRect(612, 48, 585, 700));
+		vi.spyOn(handle.closest("aside")!, "getBoundingClientRect").mockReturnValue(new DOMRect(612, 48, 588, 700));
 		resizePointer(handle, "pointerdown", 612);
 		return { layout, expand, onCommit, onResizingChange, resolveExpansion: (value: boolean) => resolveExpansion(value), unmount: view.unmount };
 	}
@@ -863,15 +864,15 @@ describe("Workspace deferred resize handoff", () => {
 			expect(layout.hasAttribute("data-workspace-resize-overlay")).toBe(true);
 			// Native left growth changes renderer-local X, while screen-space X
 			// stays at release. The body uses each newly available increment.
-			vi.stubGlobal("innerWidth", 1155);
+			vi.stubGlobal("innerWidth", 1158);
 			fireEvent.resize(window);
 			expect(layout.style.getPropertyValue("--inno-workspace-drag-left")).toBe("522px");
 			expect(layout.getAttribute("data-width")).toBe("588");
-			expect(layout.style.getPropertyValue("--inno-workspace-live-width")).toBe("675px");
-			vi.stubGlobal("innerWidth", 1245);
+			expect(layout.style.getPropertyValue("--inno-workspace-live-width")).toBe("678px");
+			vi.stubGlobal("innerWidth", 1248);
 			fireEvent.resize(window);
 			expect(layout.getAttribute("data-width")).toBe("588");
-			expect(layout.style.getPropertyValue("--inno-workspace-live-width")).toBe("765px");
+			expect(layout.style.getPropertyValue("--inno-workspace-live-width")).toBe("768px");
 			expect(onCommit).not.toHaveBeenCalled();
 			expect(layout.style.getPropertyValue("--inno-workspace-drag-left")).toBe("612px");
 			expect(document.body.classList.contains("workspace-resizing")).toBe(true);
@@ -879,7 +880,7 @@ describe("Workspace deferred resize handoff", () => {
 			await flushFrame();
 			await flushFrame();
 			expect(onCommit).toHaveBeenCalledExactlyOnceWith(768);
-			expect(layout.getAttribute("data-width")).toBe("765");
+			expect(layout.getAttribute("data-width")).toBe("768");
 			expect(document.querySelector(".workspace-resize-preview")).toBeNull();
 			expect(layout.style.getPropertyValue("--inno-workspace-drag-left")).toBe("");
 			expect(document.body.classList.contains("workspace-resizing")).toBe(false);
@@ -897,7 +898,7 @@ describe("Workspace deferred resize handoff", () => {
 		await act(async () => { resolveExpansion(false); });
 		await flushFrame();
 		await flushFrame();
-		expect(layout.getAttribute("data-width")).toBe("585");
+		expect(layout.getAttribute("data-width")).toBe("588");
 		expect(document.querySelector(".workspace-resize-preview")).toBeNull();
 		expect(layout.hasAttribute("data-workspace-resize-overlay")).toBe(false);
 	});
@@ -909,7 +910,7 @@ describe("Workspace deferred resize handoff", () => {
 		resizePointer(window, "pointerup", 432);
 		await flushFrame();
 		expect(onResizingChange).toHaveBeenLastCalledWith(true);
-		vi.stubGlobal("innerWidth", 1245);
+		vi.stubGlobal("innerWidth", 1248);
 		fireEvent.resize(window);
 		expect(onResizingChange).toHaveBeenLastCalledWith(true);
 		await act(async () => { resolveExpansion(true); });
@@ -933,7 +934,7 @@ describe("Workspace deferred resize handoff", () => {
 		resizePointer(window, "pointerup", 432);
 		await flushFrame();
 		unmount();
-		vi.stubGlobal("innerWidth", 1245);
+		vi.stubGlobal("innerWidth", 1248);
 		await act(async () => { resolveExpansion(true); });
 		await flushFrame();
 		await flushFrame();

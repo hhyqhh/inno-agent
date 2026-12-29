@@ -12,6 +12,7 @@ import { LazyMarkdownEditor } from "../LazyMarkdownEditor.js";
 import { MarkdownArtifact } from "../MarkdownArtifact.js";
 import { Button, IconButton, WorkingLogo } from "../ui/index.js";
 import { formatSize, isCsvName, langFromName, officeFormatFromName, parseDelimited } from "./workspace-file-utils.js";
+import { useVirtualListWindow } from "./useVirtualListWindow.js";
 
 const PptxPreview = lazy(() => import("../office/PptxPreview.js"));
 const DocxPreview = lazy(() => import("../office/DocxPreview.js"));
@@ -86,19 +87,32 @@ const MarkdownStreamSnapshot = memo(function MarkdownStreamSnapshot({ content, s
 	);
 });
 
+const MAX_CSV_COLS = 100;
+const CSV_ROW_HEIGHT_PX = 28;
+
 export function CsvPreview({ name, content }: { name: string; content: string }) {
 	const { t } = useTranslation();
 	const rows = useMemo(() => {
 		const delimiter = name.toLowerCase().endsWith(".tsv") ? "\t" : ",";
 		return parseDelimited(content, delimiter);
 	}, [name, content]);
+	const bodyCount = Math.max(0, rows.length - 1);
+	const win = useVirtualListWindow(bodyCount, CSV_ROW_HEIGHT_PX, 12, 80);
 
 	if (!rows.length) {
 		return <div className="flex h-full items-center justify-center text-sm text-[var(--inno-text-muted)]">{t("preview.emptyTable", "Empty table")}</div>;
 	}
-	const [header, ...body] = rows;
+	const [rawHeader, ...body] = rows;
+	const colsTruncated = rawHeader.length > MAX_CSV_COLS;
+	const header = colsTruncated ? rawHeader.slice(0, MAX_CSV_COLS) : rawHeader;
+	const visibleBody = body.slice(win.startIndex, win.endIndex);
 	return (
-		<div className="workspace-scroll h-full overflow-auto bg-[var(--inno-surface)] p-3">
+		<div ref={win.scrollRef} className="workspace-scroll h-full overflow-auto bg-[var(--inno-surface)] p-3">
+			{colsTruncated ? (
+				<div className="mb-2 rounded-md bg-[var(--inno-warning-bg)] px-2.5 py-1 text-xs text-[var(--inno-warning)]">
+					{t("preview.csvColumnsTruncated", "列数过多，仅展示前 {{count}} 列", { count: MAX_CSV_COLS })}
+				</div>
+			) : null}
 			<table className="w-full border-collapse text-xs">
 				<thead className="sticky top-0 z-10">
 					<tr>
@@ -110,15 +124,28 @@ export function CsvPreview({ name, content }: { name: string; content: string })
 					</tr>
 				</thead>
 				<tbody>
-					{body.map((r, ri) => (
-						<tr key={ri} className="odd:bg-[var(--inno-surface)] even:bg-[var(--inno-surface-muted)]">
-							{header.map((_, ci) => (
-								<td key={ci} className="border border-[var(--inno-border)] px-2 py-1 align-top text-[var(--inno-text-muted)]">
-									{r[ci] ?? ""}
-								</td>
-							))}
+					{win.topSpacerPx > 0 ? (
+						<tr aria-hidden="true">
+							<td colSpan={header.length} style={{ height: win.topSpacerPx, padding: 0, border: 0 }} />
 						</tr>
-					))}
+					) : null}
+					{visibleBody.map((r, offset) => {
+						const ri = win.startIndex + offset;
+						return (
+							<tr key={ri} className={ri % 2 === 0 ? "bg-[var(--inno-surface)]" : "bg-[var(--inno-surface-muted)]"}>
+								{header.map((_, ci) => (
+									<td key={ci} className="border border-[var(--inno-border)] px-2 py-1 align-top text-[var(--inno-text-muted)]">
+										{r[ci] ?? ""}
+									</td>
+								))}
+							</tr>
+						);
+					})}
+					{win.bottomSpacerPx > 0 ? (
+						<tr aria-hidden="true">
+							<td colSpan={header.length} style={{ height: win.bottomSpacerPx, padding: 0, border: 0 }} />
+						</tr>
+					) : null}
 				</tbody>
 			</table>
 			<div className="mt-2 text-[length:var(--inno-font-size-micro)] text-[var(--inno-text-subtle)]">{t("preview.tableRows", "{{count}} rows", { count: body.length })}</div>

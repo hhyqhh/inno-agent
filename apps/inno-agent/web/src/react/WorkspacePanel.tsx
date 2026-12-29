@@ -4,7 +4,7 @@ import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import { Maximize2, Minimize2, Terminal as TerminalIcon } from "lucide-react";
 import { getDesktopBridge, isDesktopApp } from "../platform/desktop-bridge.js";
-import { getEffectiveWorkspaceWidth, getMaximumWorkspaceWidth, getSidebarLayoutWidth, hasWorkbenchSidebar, WORKSPACE_MAX_WIDTH, WORKSPACE_MIN_WIDTH, WORKSPACE_QUARTER_MIN_WIDTH } from "../stores/app-layout.js";
+import { DESKTOP_SPLIT_BORDER_WIDTH, getEffectiveWorkspaceWidth, getMaximumWorkspaceWidth, getSidebarLayoutWidth, hasWorkbenchSidebar, WORKSPACE_MAX_WIDTH, WORKSPACE_MIN_WIDTH, WORKSPACE_QUARTER_MIN_WIDTH } from "../stores/app-layout.js";
 import { useAppStore, type WorkspaceMode } from "../stores/app-store.js";
 import { useSettingsStore } from "../stores/settings-store.js";
 import { useSessionsStore } from "../stores/sessions-store.js";
@@ -364,18 +364,24 @@ function WorkspacePanelContent({ mode, width, onModeChange, onWidthChange, onRes
 	const commitWorkspaceWidth = useCallback((nextWidth: number, fullscreen = false, animatePptxLanding = false) => {
 		const panel = panelRef.current;
 		flushSync(() => {
-			if (!fullscreen && animatePptxLanding && panel && !isReducedMotionPreferred()) {
+			if (fullscreen) {
+				// Drag-to-fullscreen is a mode gesture (matching drag-to-collapse):
+				// preserve the pre-drag split width so restoring from fullscreen or
+				// cold-starting later never inherits the clamped max width.
+				onModeChange("full");
+				return;
+			}
+			if (animatePptxLanding && panel && !isReducedMotionPreferred()) {
 				// Keep the PPT canvas pinned while the panel slides into its
 				// post-expansion width so PPTist resizes once on landing.
-				const inset = panel.clientLeft + (merged ? 3 : 0);
+				const inset = panel.clientLeft || (merged ? DESKTOP_SPLIT_BORDER_WIDTH : 0);
 				setSettledWidth(`max(${panel.clientWidth}px, calc(var(--workspace-w) - ${inset}px))`);
-			} else if (!fullscreen) {
+			} else {
 				// Direct safe-area release: the panel is already at nextWidth,
 				// so release any drag-time PPT pin immediately to adapt once.
 				setSettledWidth(null);
 			}
 			onWidthChange(nextWidth);
-			if (fullscreen) onModeChange("full");
 		});
 	}, [merged, onModeChange, onWidthChange]);
 
@@ -580,7 +586,7 @@ function WorkspacePanelContent({ mode, width, onModeChange, onWidthChange, onRes
 		const animatingPptx = hasPptx && settledWidth !== null && Boolean(bounds?.width);
 		// A second drag grabs the visible edge while the previous release is
 		// still animating. Starting at the saved target would jump on press.
-		const renderedWidth = animatingPptx && bounds ? bounds.width + (merged ? 3 : 0) : (width ?? useAppStore.getState().workspaceWidth);
+		const renderedWidth = animatingPptx && bounds ? bounds.width : (width ?? useAppStore.getState().workspaceWidth);
 		const layoutMaxWidth = getMaximumSplitWidth(mode);
 		const liveWidth = resizeLiveWidthRef.current ?? renderedWidth;
 		const startWidth = clampResizeWidth(liveWidth, mode, Math.max(liveWidth, layoutMaxWidth));
@@ -599,7 +605,7 @@ function WorkspacePanelContent({ mode, width, onModeChange, onWidthChange, onRes
 		// chat column resize live at 60fps while the PPT SVG/iframe avoids
 		// per-frame reflows and re-rasterization.
 		if (hasPptx) {
-			const inset = (panel?.clientLeft ?? 0) + (merged ? 3 : 0);
+			const inset = panel?.clientLeft ?? 0;
 			const pinnedPx = panel?.clientWidth && panel.clientWidth > 0
 				? panel.clientWidth
 				: Math.max(1, startWidth - inset);
@@ -669,7 +675,9 @@ function WorkspacePanelContent({ mode, width, onModeChange, onWidthChange, onRes
 		previousModeRef.current = mode;
 		const panel = panelRef.current;
 		if (previousMode === "collapsed") {
-			const inset = merged && mode !== "full" ? 3 : 0;
+			// `.workspace-panel--merged` is full-bleed with a 1px border-left, so its
+			// settled inner TabPanel width is `workspaceWidth - DESKTOP_SPLIT_BORDER_WIDTH`.
+			const inset = merged && mode !== "full" ? DESKTOP_SPLIT_BORDER_WIDTH : 0;
 			const appState = useAppStore.getState();
 			if (mode === "full") {
 				const openWidth = merged
@@ -685,7 +693,7 @@ function WorkspacePanelContent({ mode, width, onModeChange, onWidthChange, onRes
 			// a black edge plus a burst of work. Keep its last positive viewport
 			// while the owner clips/hides it, including rapid close/open reversals.
 			const currentWidth = panelRef.current?.querySelector<HTMLElement>(".inno-ui-tab-panel")?.getBoundingClientRect().width;
-			setSettledWidth(currentWidth && currentWidth > 0 ? currentWidth : settledWidth ?? Math.max(1, resolvedWidth - (merged ? 3 : 0)));
+			setSettledWidth(currentWidth && currentWidth > 0 ? currentWidth : settledWidth ?? Math.max(1, resolvedWidth - (merged ? DESKTOP_SPLIT_BORDER_WIDTH : 0)));
 		} else if (mode === "full" || previousMode === "full") {
 			if (panel?.querySelector(ACTIVE_PPTX_VIEWPORT) && !isReducedMotionPreferred()) {
 				// PPTist resizes its canvas for each iframe width change. Keep the

@@ -20,8 +20,6 @@ import type {
 	WorkspacePrivateSkill,
 	WorkspaceTreeNode,
 } from "../../types/workspace.js";
-import { resolveSkillDisplayLabel } from "../../i18n/skill-descriptions.js";
-import { useSkillsStore } from "../../stores/skills-store.js";
 import { extractSkillVersion, stripSkillFrontmatter } from "../../utils/skill-markdown.js";
 import { LazyMarkdownEditor } from "../LazyMarkdownEditor.js";
 import { MarkdownArtifact } from "../MarkdownArtifact.js";
@@ -144,8 +142,8 @@ export function PrivateSkillDetailModal({
 	onContentSaved?: () => Promise<void> | void;
 }) {
 	const { t, i18n } = useTranslation();
-	const displayCopies = useSkillsStore((s) => s.displayCopies);
-	const displayLabel = resolveSkillDisplayLabel(skill.key, skill.displayName, i18n?.language ?? "zh-CN", displayCopies[skill.key]);
+	// Private skills belong to the workspace; do not fall back to built-in skill display copy.
+	const displayLabel = skill.displayName.trim() || skill.key;
 	const [tab, setTab] = useState<DetailTab>(initialTab);
 	const [rawMarkdown, setRawMarkdown] = useState("");
 	const [editorBuffer, setEditorBuffer] = useState("");

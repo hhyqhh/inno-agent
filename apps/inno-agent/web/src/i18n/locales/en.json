@@ -902,7 +902,9 @@
 		"streamingLines": "lines",
 		"streamingHint": "Long output is rendering on the right; chat keeps a summary.",
 		"streamingWaiting": "Waiting for output…",
-		"streamingClose": "Close generation preview"
+		"streamingClose": "Close generation preview",
+		"expandMoreFiles": "Show {{count}} more files",
+		"collapseMoreFiles": "Show fewer files"
 	},
 	"wordEditor": {
 		"title": "Document editor",
@@ -3459,11 +3461,23 @@
 		"openTabs": "Open tabs",
 		"searchPlaceholder": "Search open tabs…",
 		"filterLabel": "Filter tabs",
+		"clearSearch": "Clear search",
+		"opened": "Open",
+		"searchResults": "Results",
+		"sortLabel": "Sort order",
+		"sortOrder": "Tab order",
+		"sortRecent": "Recently used",
+		"sortGroup": "By type",
+		"listLabel": "Tab list",
 		"conversation": "Conversation",
 		"filesAndPages": "Files & pages",
 		"noMatchingTabs": "No matching tabs",
+		"newSection": "New",
 		"newBtw": "New Quick Ask",
-		"newStartPage": "New Start page"
+		"newStartPage": "New Start page",
+		"quickAsk": "Quick Ask",
+		"quickTerminal": "Terminal",
+		"quickStart": "Start"
 	},
 	"workspacePanel": {
 		"loadFailed": "Panel failed to load",

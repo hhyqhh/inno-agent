@@ -3,9 +3,11 @@ import {
 	collectFolders,
 	countFilesAndFolders,
 	countFilesRecursive,
+	EMPTY_DIRTY_PATHS,
 	filterArboristTree,
 	formatParentDir,
 	parseDelimited,
+	selectStableDirtyPaths,
 	sortArboristNodes,
 } from "./workspace-file-utils.js";
 
@@ -73,5 +75,28 @@ describe("workspace sidebar tree helpers", () => {
 	it("formats parent directory labels", () => {
 		expect(formatParentDir("notes.md")).toBe("");
 		expect(formatParentDir("docs/sub/b.docx")).toBe("docs/sub");
+	});
+
+	it("keeps dirty path Set reference stable while editing the same file", () => {
+		const initial = selectStableDirtyPaths(
+			[{ path: "notes.md", workspaceId: "ws-1", isEditing: true, editBuffer: "a", file: { content: "" } }],
+			"ws-1",
+			EMPTY_DIRTY_PATHS,
+		);
+		expect(Array.from(initial)).toEqual(["notes.md"]);
+
+		const afterKeystroke = selectStableDirtyPaths(
+			[{ path: "notes.md", workspaceId: "ws-1", isEditing: true, editBuffer: "ab", file: { content: "" } }],
+			"ws-1",
+			initial,
+		);
+		expect(afterKeystroke).toBe(initial);
+
+		const afterSave = selectStableDirtyPaths(
+			[{ path: "notes.md", workspaceId: "ws-1", isEditing: false, editBuffer: "ab", file: { content: "ab" } }],
+			"ws-1",
+			afterKeystroke,
+		);
+		expect(afterSave).toBe(EMPTY_DIRTY_PATHS);
 	});
 });

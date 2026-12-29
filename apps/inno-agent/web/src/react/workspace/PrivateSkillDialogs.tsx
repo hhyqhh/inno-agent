@@ -7,8 +7,6 @@ import {
 	X,
 } from "lucide-react";
 import type { PrivateSkillIconId, WorkspacePrivateSkill } from "../../types/workspace.js";
-import { resolveSkillDisplayLabel } from "../../i18n/skill-descriptions.js";
-import { useSkillsStore } from "../../stores/skills-store.js";
 import {
 	Button,
 	ConfirmCard,
@@ -75,12 +73,10 @@ export function PrivateSkillDialogHost({
 	onDelete: (key: string) => Promise<unknown>;
 	onContentSaved?: () => Promise<void> | void;
 }) {
-	const { t, i18n } = useTranslation();
-	const displayCopies = useSkillsStore((s) => s.displayCopies);
-	const lang = i18n?.language ?? "zh-CN";
+	const { t } = useTranslation();
 
 	if (dialog.mode === "delete") {
-		const displayLabel = resolveSkillDisplayLabel(dialog.skill.key, dialog.skill.displayName, lang, displayCopies[dialog.skill.key]);
+		const displayLabel = dialog.skill.displayName.trim() || dialog.skill.key;
 		return (
 			<Dialog
 				label={t("files.privateSkills.deleteTitle", "删除私有技能")}
@@ -175,9 +171,8 @@ function PrivateSkillIconDialog({
 	onClose: () => void;
 	onSave: (icon: PrivateSkillIconId) => void;
 }) {
-	const { t, i18n } = useTranslation();
-	const displayCopies = useSkillsStore((s) => s.displayCopies);
-	const displayLabel = resolveSkillDisplayLabel(skill.key, skill.displayName, i18n?.language ?? "zh-CN", displayCopies[skill.key]);
+	const { t } = useTranslation();
+	const displayLabel = skill.displayName.trim() || skill.key;
 	const initial = resolvePrivateSkillIcon(skill.icon, skill.key).id;
 	const [selected, setSelected] = useState<PrivateSkillIconId>(initial);
 	const preset = PRIVATE_SKILL_ICON_PRESETS[selected];

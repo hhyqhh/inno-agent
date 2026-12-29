@@ -11,7 +11,7 @@ import { useTerminalStore } from "../stores/terminal-store.js";
 import { useChatStore } from "../stores/chat-store.js";
 import { WorkspacePreviewTabs } from "./WorkspacePreviewTabs.js";
 import { renderWithTooltipProvider as render } from "./test-utils.js";
-import { Tooltip } from "./ui/index.js";
+import { PromptHost, Tooltip } from "./ui/index.js";
 
 vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
 
@@ -259,6 +259,7 @@ describe("Workspace preview tab activation", () => {
 
 			useAppStore.setState({ workspaceMode: "half" });
 			rerender(<WorkspacePreviewTabs />);
+			// Close and reopen because the popover stays mounted under Radix control.
 			fireEvent.click(screen.getByRole("button", { name: "workspaceTabs.expandAll" }));
 			const halfDialog = screen.getByRole("dialog", { name: "workspaceTabs.openTabs" });
 			expect(halfDialog.querySelector(".inno-workspace-vertical-count")?.textContent).toBe("2");
@@ -266,6 +267,148 @@ describe("Workspace preview tab activation", () => {
 		} finally {
 			useSessionsStore.setState({ currentSessionId: null, sessions: [] });
 		}
+	});
+
+	it("auto-groups only when opened with >= 7 tabs, freezes while open, and locks manual sort choices", async () => {
+		const makeFileTab = (name: string) => ({
+			path: name,
+			name,
+			isLoading: false,
+			isEditing: false,
+			isSaving: false,
+			editBuffer: "",
+			error: "",
+			requestId: 1,
+			file: { path: name, name, kind: "text" as const, mimeType: "text/plain", size: 1, updatedAt: "now", content: name },
+		});
+		useWorkspaceStore.setState({
+			previewTabs: ["a.ts", "b.ts", "c.ts", "d.ts", "e.ts", "f.ts"].map(makeFileTab),
+			activePreviewPath: "a.ts",
+		});
+
+		const { rerender } = render(<WorkspacePreviewTabs />);
+		fireEvent.click(screen.getByRole("button", { name: "workspaceTabs.expandAll" }));
+		let dialog = screen.getByRole("dialog", { name: "workspaceTabs.openTabs" });
+		// 6 tabs -> flat tab order without group headers.
+		expect(dialog.querySelectorAll(".inno-workspace-vertical-group-label")).toHaveLength(0);
+		expect(screen.getByRole("button", { name: "workspaceTabs.sortLabel" }).textContent).toContain("workspaceTabs.sortOrder");
+		fireEvent.keyDown(dialog, { key: "Escape" });
+
+		// 7 tabs -> auto-grouped by type when opened.
+		act(() => {
+			useWorkspaceStore.setState({
+				previewTabs: ["a.ts", "b.ts", "c.ts", "d.ts", "e.ts", "f.ts", "g.docx"].map(makeFileTab),
+			});
+		});
+		rerender(<WorkspacePreviewTabs />);
+		fireEvent.click(screen.getByRole("button", { name: "workspaceTabs.expandAll" }));
+		dialog = screen.getByRole("dialog", { name: "workspaceTabs.openTabs" });
+		expect(dialog.querySelectorAll(".inno-workspace-vertical-group-label")).toHaveLength(1);
+		expect(screen.getByRole("button", { name: "workspaceTabs.sortLabel" }).textContent).toContain("workspaceTabs.sortGroup");
+
+		// Closing down from 7 -> 6 while open keeps group headers stable until reopened.
+		const closeButtons = dialog.querySelectorAll<HTMLButtonElement>(".inno-workspace-vertical-close");
+		fireEvent.click(closeButtons[closeButtons.length - 1]);
+		expect(dialog.querySelectorAll(".inno-workspace-vertical-item")).toHaveLength(6);
+		expect(dialog.querySelectorAll(".inno-workspace-vertical-group-label")).toHaveLength(1);
+
+		// Reopen with 6 tabs -> auto returns to tab order.
+		fireEvent.keyDown(dialog, { key: "Escape" });
+		fireEvent.click(screen.getByRole("button", { name: "workspaceTabs.expandAll" }));
+		dialog = screen.getByRole("dialog", { name: "workspaceTabs.openTabs" });
+		expect(dialog.querySelectorAll(".inno-workspace-vertical-group-label")).toHaveLength(0);
+
+		// Manually switch to "最近使用" -> locks preference even when reopening with 7 tabs.
+		fireEvent.pointerDown(screen.getByRole("button", { name: "workspaceTabs.sortLabel" }), { button: 0, ctrlKey: false });
+		const recentOption = await screen.findByRole("menuitemradio", { name: "workspaceTabs.sortRecent" });
+		fireEvent.click(recentOption);
+		await waitFor(() => {
+			expect(screen.getByRole("button", { name: "workspaceTabs.sortLabel" }).textContent).toContain("workspaceTabs.sortRecent");
+		});
+
+		fireEvent.keyDown(dialog, { key: "Escape" });
+		act(() => {
+			useWorkspaceStore.setState({
+				previewTabs: ["a.ts", "b.ts", "c.ts", "d.ts", "e.ts", "f.ts", "g.docx"].map(makeFileTab),
+			});
+		});
+		rerender(<WorkspacePreviewTabs />);
+		fireEvent.click(screen.getByRole("button", { name: "workspaceTabs.expandAll" }));
+		expect(screen.getByRole("button", { name: "workspaceTabs.sortLabel" }).textContent).toContain("workspaceTabs.sortRecent");
+	});
+
+	it("supports combobox arrow navigation, layered Escape, guarded Delete, and MRU ordering", async () => {
+		render(<WorkspacePreviewTabs />);
+		// Switch a.ts -> b.ts -> a.ts so b.ts is second most recent.
+		fireEvent.click(screen.getByRole("tab", { name: "b.ts" }));
+		fireEvent.click(screen.getByRole("tab", { name: "a.ts" }));
+
+		fireEvent.click(screen.getByRole("button", { name: "workspaceTabs.expandAll" }));
+		const input = screen.getByRole("combobox", { name: "workspaceTabs.filterLabel" }) as HTMLInputElement;
+		expect(input.getAttribute("aria-expanded")).toBe("true");
+
+		fireEvent.keyDown(input, { key: "ArrowDown" });
+		const firstId = input.getAttribute("aria-activedescendant");
+		expect(firstId).toBeTruthy();
+		fireEvent.keyDown(input, { key: "ArrowDown" });
+		expect(input.getAttribute("aria-activedescendant")).not.toBe(firstId);
+
+		// Enter activates the highlighted second row (b.ts) and closes the dialog.
+		fireEvent.keyDown(input, { key: "Enter" });
+		expect(useWorkspaceStore.getState().activePreviewPath).toBe("b.ts");
+		await waitFor(() => expect(screen.queryByRole("dialog", { name: "workspaceTabs.openTabs" })).toBeNull());
+
+		// Reopen, type a query, verify Escape clears query first instead of closing.
+		fireEvent.click(screen.getByRole("button", { name: "workspaceTabs.expandAll" }));
+		const search = screen.getByRole("combobox", { name: "workspaceTabs.filterLabel" }) as HTMLInputElement;
+		fireEvent.change(search, { target: { value: "zzz-no-match" } });
+		expect(screen.getByText("workspaceTabs.noMatchingTabs")).toBeTruthy();
+		fireEvent.keyDown(search, { key: "Escape" });
+		expect(search.value).toBe("");
+		expect(screen.getByRole("dialog", { name: "workspaceTabs.openTabs" })).toBeTruthy();
+
+		// Guarded Delete: mid-string cursor does NOT close the highlighted tab.
+		fireEvent.change(search, { target: { value: "a.ts" } });
+		fireEvent.keyDown(search, { key: "ArrowDown" });
+		search.setSelectionRange(1, 1);
+		fireEvent.keyDown(search, { key: "Delete" });
+		expect(useWorkspaceStore.getState().previewTabs).toHaveLength(2);
+
+		// Cursor at end DOES close the highlighted tab.
+		search.setSelectionRange(search.value.length, search.value.length);
+		fireEvent.keyDown(search, { key: "Delete" });
+		expect(useWorkspaceStore.getState().previewTabs.map((tab) => tab.path)).toEqual(["b.ts"]);
+	});
+
+	it("renders path/workspace subtitles for duplicates and highlights matches", () => {
+		useWorkspacesStore.setState({
+			workspaces: [
+				{ id: "ws-1", name: "Alpha" },
+				{ id: "ws-2", name: "Beta" },
+			] as ReturnType<typeof useWorkspacesStore.getState>["workspaces"],
+		});
+		const base = useWorkspaceStore.getState().previewTabs[0];
+		const tabs = [
+			{ ...base, workspaceId: "ws-1", path: "docs/report.docx", name: "report.docx" },
+			{ ...base, workspaceId: "ws-2", path: "notes/report.docx", name: "report.docx" },
+		];
+		useWorkspaceStore.setState({ previewTabs: tabs, activePreviewPath: previewTabKey(tabs[0]) });
+		render(<WorkspacePreviewTabs />);
+		fireEvent.click(screen.getByRole("button", { name: "workspaceTabs.expandAll" }));
+
+		const dialog = screen.getByRole("dialog", { name: "workspaceTabs.openTabs" });
+		const activeRow = dialog.querySelector<HTMLElement>('[role="option"][aria-selected="true"]');
+		expect(activeRow).toBeTruthy();
+		expect(activeRow?.className).not.toContain("bg-inno-accent-soft");
+		expect(activeRow?.className).not.toContain("text-inno-accent");
+		expect(activeRow?.querySelector("svg")).toBeTruthy();
+		expect(dialog.textContent).toContain("Alpha / docs");
+		expect(dialog.textContent).toContain("Beta / notes");
+
+		const search = screen.getByRole("combobox", { name: "workspaceTabs.filterLabel" });
+		fireEvent.change(search, { target: { value: "Beta" } });
+		expect(dialog.querySelectorAll(".inno-workspace-vertical-item")).toHaveLength(1);
+		expect(dialog.querySelector("mark")?.textContent).toBe("Beta");
 	});
 });
 
@@ -379,7 +522,7 @@ describe("Workspace preview tab context menu", () => {
 		}
 	});
 
-	it("prompts once when batch-closing multiple dirty tabs and preserves all tabs on cancel", () => {
+	it("prompts once via PromptHost when batch-closing multiple dirty tabs and preserves all tabs on cancel", async () => {
 		const tabs = useWorkspaceStore.getState().previewTabs;
 		useWorkspaceStore.setState({
 			previewTabs: [
@@ -388,18 +531,27 @@ describe("Workspace preview tab context menu", () => {
 				tabs[2],
 			],
 		});
-		const confirmSpy = vi.spyOn(window, "confirm").mockReturnValueOnce(false).mockReturnValueOnce(true);
+		const confirmSpy = vi.spyOn(window, "confirm").mockReturnValue(false);
+		try {
+			render(<><PromptHost /><WorkspacePreviewTabs /></>);
+			fireEvent.contextMenu(screen.getByRole("tab", { name: "a.ts" }));
+			fireEvent.click(screen.getByRole("menuitem", { name: "files.closeAllTabs" }));
+			const cancelDialog = await screen.findByRole("alertdialog");
+			expect(confirmSpy).not.toHaveBeenCalled();
+			fireEvent.click(cancelDialog.querySelector("button")!);
+			await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+			expect(useWorkspaceStore.getState().previewTabs).toHaveLength(3);
 
-		render(<WorkspacePreviewTabs />);
-		fireEvent.contextMenu(screen.getByRole("tab", { name: "a.ts" }));
-		fireEvent.click(screen.getByRole("menuitem", { name: "files.closeAllTabs" }));
-		expect(confirmSpy).toHaveBeenCalledTimes(1);
-		expect(useWorkspaceStore.getState().previewTabs).toHaveLength(3);
-
-		fireEvent.contextMenu(screen.getByRole("tab", { name: "a.ts" }));
-		fireEvent.click(screen.getByRole("menuitem", { name: "files.closeAllTabs" }));
-		expect(confirmSpy).toHaveBeenCalledTimes(2);
-		expect(useWorkspaceStore.getState().previewTabs).toEqual([]);
+			fireEvent.contextMenu(screen.getByRole("tab", { name: "a.ts" }));
+			fireEvent.click(screen.getByRole("menuitem", { name: "files.closeAllTabs" }));
+			const confirmDialog = await screen.findByRole("alertdialog");
+			const buttons = confirmDialog.querySelectorAll("button");
+			fireEvent.click(buttons[buttons.length - 1]!);
+			await waitFor(() => expect(useWorkspaceStore.getState().previewTabs).toEqual([]));
+			expect(confirmSpy).not.toHaveBeenCalled();
+		} finally {
+			confirmSpy.mockRestore();
+		}
 	});
 
 	it("omits numeric suffixes for a single btw or terminal tab and compacts numbers when tabs close", async () => {
@@ -457,5 +609,47 @@ describe("Workspace preview tab context menu", () => {
 		});
 		rerender(<WorkspacePreviewTabs />);
 		expect(screen.getAllByRole("tab").map((tab) => tab.textContent)).toEqual(["btw.title", "terminal.title"]);
+	});
+
+	it("does not tear down ResizeObserver on streaming content chunks or repeated editBuffer keystrokes", () => {
+		const observeSpy = vi.fn();
+		const disconnectSpy = vi.fn();
+		class MockResizeObserver {
+			observe = observeSpy;
+			disconnect = disconnectSpy;
+			unobserve = vi.fn();
+		}
+		vi.stubGlobal("ResizeObserver", MockResizeObserver);
+
+		useWorkspaceStore.getState().startStreamingPreview({
+			id: "tool-stream-1",
+			title: "Writing report.md",
+			path: "report.md",
+			language: "markdown",
+			content: "chunk 1",
+			stage: "streaming",
+			source: "tool",
+		});
+		render(<WorkspacePreviewTabs />);
+		expect(observeSpy).toHaveBeenCalledTimes(1);
+		expect(disconnectSpy).not.toHaveBeenCalled();
+
+		// 40ms streaming content updates must not recreate the tab strip ResizeObserver.
+		act(() => {
+			useWorkspaceStore.getState().updateStreamingPreview("tool-stream-1", { content: "chunk 1\nchunk 2" });
+			useWorkspaceStore.getState().updateStreamingPreview("tool-stream-1", { content: "chunk 1\nchunk 2\nchunk 3" });
+		});
+		expect(observeSpy).toHaveBeenCalledTimes(1);
+		expect(disconnectSpy).not.toHaveBeenCalled();
+
+		// Repeated editBuffer keystrokes once dirty must not re-run tab strip observer setup either.
+		act(() => {
+			useWorkspaceStore.getState().startEditing();
+			useWorkspaceStore.getState().updateEditBuffer("x");
+			useWorkspaceStore.getState().updateEditBuffer("xy");
+			useWorkspaceStore.getState().updateEditBuffer("xyz");
+		});
+		expect(observeSpy).toHaveBeenCalledTimes(1);
+		expect(disconnectSpy).not.toHaveBeenCalled();
 	});
 });

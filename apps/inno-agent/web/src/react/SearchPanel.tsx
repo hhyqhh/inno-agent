@@ -1,9 +1,9 @@
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
-import { BookOpen, File, Folder, LoaderCircle, MessageSquareText, Search, X } from "lucide-react";
+import { BookOpen, File, Folder, MessageSquareText, Search, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import type { SearchCategory, SearchResponse, SearchResult, SearchResultCategory } from "../../../src/shared/search.js";
 import { searchInnoAgent } from "../api/search.js";
-import { Button, cn, Dialog, getTabTriggerId, IconButton, Input, MenuOption, TabPanel, Tabs } from "./ui/index.js";
+import { Button, cn, Dialog, getTabTriggerId, IconButton, Input, MenuOption, TabPanel, Tabs, WorkingLogo } from "./ui/index.js";
 
 const SEARCH_CATEGORIES: SearchCategory[] = ["all", "conversation", "workspace", "file", "knowledge"];
 const EMPTY_RESULTS: SearchResponse = { results: [], total: 0, counts: {} };
@@ -190,7 +190,7 @@ export function SearchPanel({ standalone = false, macTitlebarInset = false, onCl
 				"inno-search-surface box-border flex flex-col min-w-0 min-h-0 text-inno-text overflow-hidden",
 				standalone
 					? "inno-search-surface--window w-full h-full border-0 rounded-none bg-transparent shadow-none"
-					: "inno-search-surface--overlay bg-inno-surface border border-inno-border rounded-xl shadow-inno-soft w-[min(800px,100%)] h-[min(640px,calc(100dvh-48px))] max-h-[min(640px,calc(100dvh-48px))] p-4 max-[641px]:w-full max-[641px]:h-full max-[641px]:max-h-full max-[641px]:p-3 max-[641px]:rounded-xl",
+					: "inno-search-surface--overlay bg-inno-surface border border-inno-border rounded-xl shadow-inno-soft w-[min(800px,100%)] h-[min(640px,100%)] max-h-full p-4 max-[641px]:w-full max-[641px]:h-full max-[641px]:max-h-full max-[641px]:p-3 max-[641px]:rounded-xl",
 			)}
 			role={standalone ? "region" : undefined}
 			aria-label={standalone ? t("globalSearch.open") : undefined}
@@ -239,7 +239,7 @@ export function SearchPanel({ standalone = false, macTitlebarInset = false, onCl
 						<p>{t("globalSearch.emptyPrompt")}</p>
 					</div>
 				) : loading && results.length === 0 ? (
-					<div className="inno-search-status flex items-center justify-center gap-2 min-h-[150px] text-inno-text-muted text-sm"><LoaderCircle className="animate-spin" size={18} />{t("globalSearch.loading")}</div>
+					<div role="status" className="inno-search-status flex items-center justify-center gap-2 min-h-[150px] text-inno-text-muted text-sm"><WorkingLogo />{t("globalSearch.loading")}</div>
 				) : error && results.length === 0 ? (
 					<div className="inno-search-status flex items-center justify-center gap-2 min-h-[150px] text-inno-text-muted text-sm" role="alert">{error}</div>
 				) : results.length === 0 ? (

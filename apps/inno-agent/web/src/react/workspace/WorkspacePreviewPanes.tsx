@@ -10,7 +10,7 @@ import { injectRestrictedHead, INTERACTIVE_PREVIEW_CSP, RESTRICTED_PREVIEW_CSP }
 import { LazyCodeEditor } from "../LazyCodeEditor.js";
 import { LazyMarkdownEditor } from "../LazyMarkdownEditor.js";
 import { MarkdownArtifact } from "../MarkdownArtifact.js";
-import { Button, IconButton } from "../ui/index.js";
+import { Button, IconButton, WorkingLogo } from "../ui/index.js";
 import { formatSize, isCsvName, langFromName, officeFormatFromName, parseDelimited } from "./workspace-file-utils.js";
 
 const PptxPreview = lazy(() => import("../office/PptxPreview.js"));
@@ -273,7 +273,14 @@ export function HtmlPreview({ file }: { file: WorkspaceFileDetail }) {
 
 export const Preview = memo(function Preview({ file, isLoading }: { file: WorkspaceFileDetail; isLoading: boolean }) {
 	const { t } = useTranslation();
-	if (isLoading) return <div className="flex h-full items-center justify-center text-sm text-[var(--inno-text-muted)]">{t("preview.loadingFile")}</div>;
+	if (isLoading) {
+		return (
+			<div role="status" className="flex h-full items-center justify-center gap-2 text-sm text-[var(--inno-text-muted)]">
+				<WorkingLogo />
+				{t("preview.loadingFile")}
+			</div>
+		);
+	}
 	if (file.kind === "markdown") {
 		return (
 			<div className="workspace-scroll h-full overflow-y-auto px-6 py-5">
@@ -288,7 +295,8 @@ export const Preview = memo(function Preview({ file, isLoading }: { file: Worksp
 			return <div className="flex h-full items-center justify-center text-sm text-[var(--inno-text-muted)]">{t("preview.docxFailed")}</div>;
 		}
 		const fallback = (
-			<div className="flex h-full items-center justify-center text-sm text-[var(--inno-text-muted)]">
+			<div role="status" className="flex h-full items-center justify-center gap-2 text-sm text-[var(--inno-text-muted)]">
+				<WorkingLogo />
 				{t("preview.loadingFile")}
 			</div>
 		);
@@ -304,7 +312,8 @@ export const Preview = memo(function Preview({ file, isLoading }: { file: Worksp
 	if (file.kind === "office") {
 		const fmt = file.format ?? officeFormatFromName(file.name);
 		const fallback = (
-			<div className="flex h-full items-center justify-center text-sm text-[var(--inno-text-muted)]">
+			<div role="status" className="flex h-full items-center justify-center gap-2 text-sm text-[var(--inno-text-muted)]">
+				<WorkingLogo />
 				{t("preview.loadingFile")}
 			</div>
 		);
@@ -406,7 +415,6 @@ export function StreamingPreviewPane({ preview, onToggleSidebar, sidebarOpen }: 
 					>
 						{sidebarOpen ? <PanelLeftClose size={16} /> : <PanelLeftOpen size={16} />}
 					</IconButton> : null}
-					<span className={`inno-stream-status-dot inline-block h-[7px] w-[7px] rounded-full bg-inno-success shadow-[0_0_0_3px_var(--inno-success-bg)] ${isStreaming ? "is-streaming [animation:inno-stream-pulse_1.2s_ease-in-out_infinite] motion-reduce:animate-none" : ""}`} />
 					<div className="min-w-0">
 						<div className="truncate text-sm font-medium">{preview.title}</div>
 						<div className="truncate text-[length:var(--inno-font-size-micro)] text-[var(--inno-text-muted)]">

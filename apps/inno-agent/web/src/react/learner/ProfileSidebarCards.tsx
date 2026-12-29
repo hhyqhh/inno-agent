@@ -288,14 +288,14 @@ export function MisconceptionsCard({
 						const conceptLabel =
 							conceptNameById.get(m.concept_id) || formatDomainLabel(m.concept_id, i18n.language);
 						const isOpen = m.status === "active" || m.status === "repairing";
-						const statusMeta =
+						const statusTone =
 							m.status === "active"
-								? { dot: "bg-[var(--inno-danger)]", tone: "danger" as const }
+								? ("danger" as const)
 								: m.status === "repairing"
-									? { dot: "bg-[var(--inno-warning)]", tone: "warning" as const }
+									? ("warning" as const)
 									: m.status === "resolved"
-										? { dot: "bg-[var(--inno-success)]", tone: "success" as const }
-										: { dot: "bg-[var(--inno-text-subtle)]", tone: "neutral" as const };
+										? ("success" as const)
+										: ("neutral" as const);
 						return (
 							<div
 								key={m.misconception_id}
@@ -312,9 +312,8 @@ export function MisconceptionsCard({
 												<button
 													type="button"
 													aria-label={t("profile.misconceptions.status")}
-													className={`inline-flex h-6 items-center gap-1.5 rounded-full px-2 text-xs font-medium transition-opacity hover:opacity-85 ${toneBadgeClass(statusMeta.tone)}`}
+													className={`inline-flex h-6 items-center gap-1.5 rounded-full px-2 text-xs font-medium transition-opacity hover:opacity-85 ${toneBadgeClass(statusTone)}`}
 												>
-													<span className={`h-1.5 w-1.5 rounded-full ${statusMeta.dot}`} aria-hidden="true" />
 													<span>{t(`profile.misconceptions.statusOptions.${m.status}`)}</span>
 													<ChevronDown size={11} className="opacity-70" aria-hidden="true" />
 												</button>

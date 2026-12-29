@@ -8,7 +8,7 @@ import { useSettingsStore } from "../../stores/settings-store.js";
 import { WorkspaceStartPage } from "../WorkspaceStartPage.js";
 import { RunButton } from "../terminal/RunButton.js";
 import type { WorkspaceFileDetail } from "../../types/workspace.js";
-import { Button, pushNotice, Spinner } from "../ui/index.js";
+import { Button, pushNotice, WorkingLogo } from "../ui/index.js";
 import { WorkspaceOpenWithMenu } from "../WorkspaceOpenWithMenu.js";
 import { WorkspaceFileBar, WorkspaceFileBarLeadingContext, type WorkspaceFileBarLeadingEntry } from "../WorkspaceFileBar.js";
 import type { WordEditorHandle } from "../office/WordEditor.js";
@@ -249,7 +249,7 @@ export const FileContentPane = memo(function FileContentPane({
 				<WorkspaceFileBarLeadingContext.Provider value={setPreviewLeading}>
 					{state.error ? <div className="p-4 text-sm text-[var(--inno-danger)]">{state.error}</div> : null}
 					{!state.error && state.file ? <Preview file={state.file} isLoading={state.isLoadingFile} /> : null}
-					{!state.error && !state.file ? <div className="flex h-full items-center justify-center text-sm text-[var(--inno-text-muted)]">{state.isLoadingFile ? <Spinner size={18} /> : t("preview.noPreview", "Nothing to preview")}</div> : null}
+					{!state.error && !state.file ? <div className="flex h-full items-center justify-center text-sm text-[var(--inno-text-muted)]">{state.isLoadingFile ? <WorkingLogo className="w-[42px] h-8" /> : t("preview.noPreview", "Nothing to preview")}</div> : null}
 				</WorkspaceFileBarLeadingContext.Provider>
 			</div>
 		</div>
@@ -279,7 +279,7 @@ export const MountedWordEditorLayer = memo(function MountedWordEditorLayer({
 	}, [onCloseKey, tabKey]);
 	return (
 		<div className={`inno-editor-layer [contain:layout_style_paint] absolute inset-0 flex flex-col ${active ? "" : "invisible"}`} inert={!active || undefined} aria-hidden={!active || undefined}>
-			<Suspense fallback={<div role="status" className="flex flex-1 items-center justify-center text-sm text-[var(--inno-text-muted)]">{loadingLabel}</div>}>
+			<Suspense fallback={<div role="status" className="flex flex-1 items-center justify-center gap-2 text-sm text-[var(--inno-text-muted)]"><WorkingLogo />{loadingLabel}</div>}>
 				<WordEditor
 					ref={handleRef}
 					file={session.file}

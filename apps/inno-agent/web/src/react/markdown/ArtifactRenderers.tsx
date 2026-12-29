@@ -334,7 +334,7 @@ function ArtifactShell({ code, language, isIncomplete, title, extension, mimeTyp
 			<div data-inno-artifact={language} data-inno-content-block="artifact" className="inno-markdown-content-block inno-markdown-content-block--artifact">
 				<div className="inno-markdown-content-header">
 					<span className="inno-markdown-content-title">{title}</span>
-					{isIncomplete ? <span className="inno-markdown-content-status"><span className="inno-markdown-content-status-dot" />{t("markdown.generating", "生成中")}</span> : null}
+					{isIncomplete ? <span className="inno-markdown-content-status">{t("markdown.generating", "生成中")}</span> : null}
 					{toolbar}
 				</div>
 				{content(false)}

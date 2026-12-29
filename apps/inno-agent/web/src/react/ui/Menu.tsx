@@ -2,7 +2,7 @@ import * as DropdownMenuPrimitive from "@radix-ui/react-dropdown-menu";
 import { Check, ChevronRight } from "lucide-react";
 import { forwardRef, type ComponentPropsWithoutRef, type ComponentRef, type ReactNode } from "react";
 import { cn } from "./cn.js";
-import { POPOVER_SURFACE_CLASS } from "./PopoverSurface.js";
+import { POPOVER_SURFACE_CLASS, withMacTopCollisionPadding } from "./PopoverSurface.js";
 import { Tooltip, suppressTooltipForFocusRestoration } from "./Tooltip.js";
 
 const MENU_OPTION_BASE = [
@@ -109,7 +109,7 @@ export const DropdownMenuContent = forwardRef<ComponentRef<typeof DropdownMenuPr
 				<DropdownMenuPrimitive.Content
 					ref={ref}
 					className={cn(MENU_CONTENT_BASE, className)}
-					collisionPadding={collisionPadding}
+					collisionPadding={withMacTopCollisionPadding(collisionPadding)}
 					sideOffset={sideOffset}
 					loop={loop}
 					onCloseAutoFocus={(event) => {
@@ -312,7 +312,7 @@ export const DropdownMenuSubContent = forwardRef<ComponentRef<typeof DropdownMen
 				<DropdownMenuPrimitive.SubContent
 					ref={ref}
 					className={cn(MENU_CONTENT_BASE, className)}
-					collisionPadding={collisionPadding}
+					collisionPadding={withMacTopCollisionPadding(collisionPadding)}
 					sideOffset={sideOffset}
 					{...props}
 				/>

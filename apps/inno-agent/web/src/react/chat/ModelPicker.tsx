@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState } from "react";
-import { Check, ChevronDown, Settings2, Star } from "lucide-react";
+import { Check, ChevronDown, Cpu, Settings2, Star } from "lucide-react";
 import { AnimatePresence, motion, type Transition } from "motion/react";
 import { useTranslation } from "react-i18next";
 import type { InnoModelInfo, InnoThinkingLevel } from "../../types/settings.js";
@@ -205,13 +205,13 @@ export function ModelPicker({
 			<PopoverTrigger asChild>
 				<button
 					type="button"
-					className="inno-composer-model-trigger inno-composer-subrow-control flex h-8 shrink-0 items-center gap-1.5 rounded-full border-0 bg-transparent px-2 text-inno-caption text-inno-text-muted transition-[background-color,color] duration-[var(--inno-dur-ui)] ease-inno-out enabled:hover:bg-inno-surface-muted enabled:hover:text-inno-text aria-[expanded=true]:bg-inno-surface-muted aria-[expanded=true]:text-inno-text disabled:cursor-not-allowed disabled:opacity-60"
-					aria-label={t("chat.selectModel")}
+					className="inno-composer-model-trigger inno-composer-subrow-control flex h-8 shrink-0 items-center gap-1.5 rounded-lg border-0 bg-transparent px-2 text-inno-caption text-inno-text-muted transition-[background-color,color] duration-[var(--inno-dur-ui)] ease-inno-out enabled:hover:bg-inno-surface-muted enabled:hover:text-inno-text aria-[expanded=true]:bg-inno-surface-muted aria-[expanded=true]:text-inno-text disabled:cursor-not-allowed disabled:opacity-60"
+					aria-label={`${t("chat.selectModel")} · ${triggerLabel}`}
 					disabled={triggerDisabled}
 				>
-					{currentModel ? <ModelProviderIcon provider={currentModel.provider} modelId={currentModel.id} /> : null}
-					<span className="min-w-0 truncate whitespace-nowrap">{triggerLabel}</span>
-					<motion.span className="inline-flex shrink-0" animate={{ rotate: open ? 180 : 0 }} transition={uiTransition}>
+					{currentModel ? <ModelProviderIcon provider={currentModel.provider} modelId={currentModel.id} /> : <Cpu size={15} aria-hidden="true" />}
+					<span className="inno-composer-model-label min-w-0 truncate whitespace-nowrap">{triggerLabel}</span>
+					<motion.span className="inno-composer-model-chevron inline-flex shrink-0" animate={{ rotate: open ? 180 : 0 }} transition={uiTransition}>
 						<ChevronDown size={13} aria-hidden="true" />
 					</motion.span>
 				</button>

@@ -17,7 +17,8 @@ const buttonVariants = cva(
 	[
 		"inno-ui-button inline-flex min-w-0 items-center justify-center gap-1.5 border border-transparent rounded-lg",
 		"font-medium leading-none whitespace-nowrap cursor-pointer",
-		"transition-[background-color,border-color,color,box-shadow] duration-[var(--inno-dur-ui)] ease-inno-out",
+		"transition-[background-color,border-color,color,box-shadow,transform] duration-[var(--inno-dur-ui)] ease-inno-out",
+		"active:enabled:scale-[0.97] motion-reduce:active:scale-100",
 		"disabled:cursor-not-allowed disabled:opacity-[0.56]",
 		"focus-visible:outline-none focus-visible:shadow-inno-ring",
 	],

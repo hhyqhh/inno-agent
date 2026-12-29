@@ -477,7 +477,7 @@ export function EnhancedCodeRenderer({ code, language, isIncomplete }: CustomRen
 					{/* The fullscreen dialog already owns the language and tools header. */}
 					{!isFullscreen ? <div data-streamdown="code-block-header" data-language={language || "text"} className="inno-markdown-content-header">
 						<span className="inno-markdown-content-title">{language || "text"}</span>
-						{isIncomplete ? <span className="inno-markdown-content-status"><span className="inno-markdown-content-status-dot" />{t("markdown.generating", "生成中")}</span> : null}
+						{isIncomplete ? <span className="inno-markdown-content-status">{t("markdown.generating", "生成中")}</span> : null}
 						{renderToolbar(moreId)}
 					</div> : null}
 					<StableCodeBlockBody code={source} language={language || "text"} isIncomplete={isIncomplete} onOverflowChange={isFullscreen ? undefined : setCodeOverflowing} />

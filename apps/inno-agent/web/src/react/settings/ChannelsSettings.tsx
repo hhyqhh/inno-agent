@@ -228,7 +228,7 @@ function FeishuChannel({ settings, state, onStateChange }: {
 			title={t("settings.channels.feishu.title")}
 			desc={t("settings.channels.feishu.desc")}
 			badge={
-				<SettingsStatusBadge tone={configured ? "success" : "neutral"} dot={configured}>
+				<SettingsStatusBadge tone={configured ? "success" : "neutral"}>
 					{configured ? t("settings.channels.feishu.configured", "已配置") : t("settings.channels.feishu.notConfigured", "未配置")}
 				</SettingsStatusBadge>
 			}
@@ -370,7 +370,7 @@ function WechatChannel({ state, onStateChange }: {
 			title={t("settings.channels.wechat.title")}
 			desc={t("settings.channels.wechat.desc")}
 			badge={
-				<SettingsStatusBadge tone={connected ? "success" : "neutral"} dot={connected}>
+				<SettingsStatusBadge tone={connected ? "success" : "neutral"}>
 					{connected ? t("settings.channels.wechat.connected") : t("settings.channels.wechat.disconnected")}
 				</SettingsStatusBadge>
 			}

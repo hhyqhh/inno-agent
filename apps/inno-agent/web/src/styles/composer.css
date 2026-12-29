@@ -14,28 +14,37 @@
 	right: 0;
 	display: flex;
 	align-items: center;
-	gap: 4px;
+	gap: 0;
 	/* Date + time (e.g. "9月3日 22:53") must stay on a single line. */
 	white-space: nowrap;
 	min-height: 28px;
-	color: var(--inno-text-muted);
 	font-size: var(--inno-font-size-body-xs);
 	line-height: 18px;
 	font-variant-numeric: tabular-nums;
-	opacity: 0;
+	/* Reveal via color instead of opacity/transform so entering an assistant
+	   message never promotes/demotes a GPU layer and flashes sibling prose. */
+	color: transparent;
 	/* Keep the transparent row hit-testable, so moving onto its line keeps the
 	   parent hovered and reveals the controls. */
 	visibility: visible;
 	pointer-events: auto;
-	transform: translateY(-2px);
-	transition: opacity var(--inno-dur-fast) var(--inno-ease-out), transform var(--inno-dur-fast) var(--inno-ease-out);
+	transition: color var(--inno-dur-ui) ease;
 	transition-delay: 180ms;
 }
 
-/* Give sent user bubbles a little breathing room below the bubble while
-   keeping the hover action row inside the 28px inter-message clearance. */
+.inno-message-actions > time:first-child:not(:last-child) {
+	margin-right: 4px;
+}
+
+.inno-message-actions > time:last-child:not(:first-child) {
+	margin-left: 4px;
+}
+
+/* Give sent user bubbles a little breathing room below the bubble via a
+   transparent hit bridge so crossing into the row never drops :hover. */
 .inno-message-wrap .inno-message-actions {
-	top: calc(100% + 2px);
+	top: 100%;
+	padding-top: 2px;
 }
 
 /* Reveal the row for keyboard navigation to its own controls. Focus left on
@@ -43,9 +52,8 @@
 .inno-message-wrap:hover .inno-message-actions,
 .inno-assistant-message:hover .inno-message-actions,
 .inno-message-actions:has(:focus-visible) {
-	opacity: 1;
+	color: var(--inno-text-muted);
 	visibility: visible;
-	transform: translateY(0);
 	transition-delay: 0s;
 }
 
@@ -137,12 +145,15 @@
 	background: transparent;
 	color: inherit;
 	touch-action: manipulation;
-	transition: color var(--inno-dur-fast) var(--inno-ease-out), background-color var(--inno-dur-fast) var(--inno-ease-out);
+	/* Inherit parent color directly without a competing color transition so
+	   icons stay in lockstep with the row fade and avoid brightness jumps
+	   when sweeping across adjacent buttons. */
+	transition: background-color var(--inno-dur-ui) ease;
 }
 
 .inno-message-action:hover:not(:disabled) {
 	background: var(--inno-surface-muted);
-	color: var(--inno-text);
+	color: inherit;
 }
 
 .inno-message-action:focus-visible {
@@ -164,8 +175,7 @@
 		min-height: 32px;
 		/* No hover on touch: keep the actions visible instead of relying on
 		   the first-tap-fires-hover quirk. */
-		opacity: 1;
-		transform: none;
+		color: var(--inno-text-muted);
 		transition-delay: 0s;
 	}
 	.inno-message-action { width: 32px; height: 32px; }
@@ -216,11 +226,20 @@
 }
 @container (max-width: 460px) {
 	.inno-composer--conversation .inno-composer-toolbar > div:first-child { gap: 4px; }
-	.inno-composer--conversation .inno-composer-permission-inline { width: 32px; justify-content: center; gap: 0; padding: 0; }
-	.inno-composer--conversation .inno-composer-permission-inline .inno-composer-permission-label { display: none; }
-	.inno-composer-subrow .inno-composer-subpill { width: 32px; gap: 0; padding: 0; }
+	.inno-composer--conversation .inno-composer-permission-inline,
+	.inno-composer--conversation .inno-composer-model-trigger,
+	.inno-composer-subrow .inno-composer-subpill,
+	.inno-composer-subrow .inno-workspace-switcher-trigger,
+	.inno-composer-subrow .inno-composer-model-trigger { width: 32px; justify-content: center; gap: 0; padding: 0; }
+	.inno-composer--conversation .inno-composer-permission-inline .inno-composer-permission-label,
+	.inno-composer--conversation .inno-composer-model-label,
+	.inno-composer--conversation .inno-composer-model-chevron,
 	.inno-composer-subrow .inno-composer-subpill .inno-composer-permission-label,
-	.inno-composer-subrow .inno-composer-subpill .inno-composer-permission-chevron { display: none; }
+	.inno-composer-subrow .inno-composer-subpill .inno-composer-permission-chevron,
+	.inno-composer-subrow .inno-workspace-switcher-label,
+	.inno-composer-subrow .inno-workspace-switcher-chevron,
+	.inno-composer-subrow .inno-composer-model-label,
+	.inno-composer-subrow .inno-composer-model-chevron { display: none; }
 }
 @container (max-width: 320px) {
 	.inno-composer--conversation .inno-composer-toolbar { flex-wrap: wrap; }

@@ -131,7 +131,7 @@ describe("MessageBubble edit and resend", () => {
 		expect(onRetry).toHaveBeenCalledTimes(1);
 	});
 
-	it("renders compaction notifications as a centered pill with elapsed duration even when legacy traces are present", () => {
+	it("renders compaction notifications as a centered divider with elapsed duration even when legacy traces are present", () => {
 		const { container } = render(
 			<MessageBubble
 				message={{
@@ -154,6 +154,8 @@ describe("MessageBubble edit and resend", () => {
 		expect(status).not.toBeNull();
 		expect(status?.textContent).toContain("上下文压缩完成：约 121,208 → 37,327 tokens");
 		expect(status?.textContent).toContain("chat.trace.durationSeconds");
+		expect(status?.querySelector(".inno-compaction-pill")).toBeNull();
+		expect(status?.querySelector("[aria-hidden='true']")).toBeNull();
 		expect(screen.queryByRole("button", { name: "common.copy" })).toBeNull();
 		expect(screen.queryByRole("button", { name: "chat.retryLast" })).toBeNull();
 	});
@@ -200,5 +202,7 @@ describe("MessageBubble edit and resend", () => {
 		const divider = container.querySelector(".inno-compaction-divider[role='status']");
 		expect(divider).not.toBeNull();
 		expect(divider?.textContent).toContain("→");
+		expect(divider?.querySelector(".inno-compaction-pill")).toBeNull();
+		expect(divider?.querySelector("[aria-hidden='true']")).toBeNull();
 	});
 });

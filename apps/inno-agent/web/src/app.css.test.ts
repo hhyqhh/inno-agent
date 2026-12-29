@@ -9,8 +9,16 @@ describe("message actions", () => {
 
 		expect(revealRule?.[1]).toContain(".inno-message-wrap:hover .inno-message-actions");
 		expect(revealRule?.[1]).toContain(".inno-assistant-message:hover .inno-message-actions");
-		expect(revealRule?.[2]).toMatch(/opacity:\s*1\s*;/);
+		expect(revealRule?.[2]).toMatch(/color:\s*var\(--inno-text-muted\)\s*;/);
 		expect(css).not.toMatch(/\.(?:inno-message-wrap|inno-assistant-message):focus-within\s+\.inno-message-actions/);
+		const userActionsRule = css.match(/\.inno-message-wrap\s+\.inno-message-actions\s*\{([^}]*)\}/)?.[1] ?? "";
+		expect(userActionsRule).toMatch(/top:\s*100%\s*;/);
+		expect(userActionsRule).toMatch(/padding-top:\s*2px\s*;/);
+		const actionButtonRule = css.match(/\.inno-message-action\s*\{([^}]*)\}/)?.[1] ?? "";
+		const actionHoverRule = css.match(/\.inno-message-action:hover:not\(:disabled\)\s*\{([^}]*)\}/)?.[1] ?? "";
+		expect(actionButtonRule).toMatch(/transition:\s*background-color\s+/);
+		expect(actionButtonRule).not.toMatch(/transition:[^;]*(?<![-\w])color\b/);
+		expect(actionHoverRule).toMatch(/color:\s*inherit\s*;/);
 	});
 
 	it("lifts mid-turn steer bubbles on hover and reveals their floating action row without a pill border or fill", async () => {
@@ -355,10 +363,13 @@ describe("markdown and modal animation layout-stability guards", () => {
 
 	it("disables Streamdown's 200px content-visibility placeholder for all code blocks and preserves RTL block spacing", async () => {
 		const css = await readAppCss();
+		expect(css).toMatch(/\.inno-markdown\s+\[data-streamdown="mermaid-block"\]\s*\{[^}]*overflow:\s*hidden;/);
+		expect(css).toMatch(/\.inno-markdown-content-block,\s*\.inno-markdown\s+\[data-streamdown="code-block"\]\s*\{[^}]*overflow:\s*hidden;/);
 		expect(css).toMatch(/\.inno-markdown\s+\[data-streamdown="code-block"\]\s*\{[^}]*content-visibility:\s*visible\s*!important;[^}]*contain-intrinsic-size:\s*none\s*!important/);
-		expect(css).toMatch(/:where\(\.inno-markdown\s*>\s*div\[dir\]:not\(:last-child\)\s*>\s*:last-child\)\s*\{[^}]*margin-block-end:\s*1rem/);
-		expect(css).toMatch(/\.inno-markdown\s*>\s*div\[dir\]:first-child\s*>\s*:first-child\s*\{[^}]*margin-top:\s*0/);
-		expect(css).toMatch(/\.inno-markdown\s*>\s*div\[dir\]:last-child\s*>\s*:last-child\s*\{[^}]*margin-bottom:\s*0/);
+		expect(css).toMatch(/:where\(\.inno-markdown\s*>\s*div\[dir\]:not\(\[data-streamdown="code-block"\]\):not\(:last-child\)\s*>\s*:last-child\)\s*\{[^}]*margin-block-end:\s*1rem/);
+		expect(css).toMatch(/\.inno-markdown\s*>\s*div\[dir\]:not\(\[data-streamdown="code-block"\]\):first-child\s*>\s*:first-child\s*\{[^}]*margin-top:\s*0/);
+		expect(css).toMatch(/\.inno-markdown\s*>\s*div\[dir\]:not\(\[data-streamdown="code-block"\]\):last-child\s*>\s*:last-child\s*\{[^}]*margin-bottom:\s*0/);
+		expect(css).toMatch(/\.inno-markdown\s+\[data-streamdown="code-block-actions"\]\s*\{[^}]*-webkit-backdrop-filter:\s*none;[^}]*backdrop-filter:\s*none;/);
 	});
 
 	it("never hides global Radix Dialog classes with legacy native :not([open]) selectors", async () => {
@@ -563,5 +574,33 @@ describe("trace title sweep shimmer", () => {
 		expect(primitivesTsx).toContain("will-change-transform");
 		expect(primitivesTsx).toContain("[animation:inno-trace-shimmer_2.2s_linear_infinite]");
 		expect(primitivesTsx).toContain("[animation:inno-trace-shimmer-counter_2.2s_linear_infinite]");
+	});
+});
+
+describe("desktop narrow-window workspace width", () => {
+	it("keeps --workspace-w aligned with JS panel fitting instead of overriding it with vw breakpoints", async () => {
+		const css = await readAppCss();
+		// Opening a default 420px workspace from the 480px desktop floor expands to 897px (<= 960px).
+		// Any vw @media override splits --workspace-w from DesktopWorkbench's --inno-chat-reserved-width.
+		const narrowHalfOverrides = [...css.matchAll(/@media\s*\(max-width:\s*(?:820|960)px\)\s*\{([\s\S]*?)\n\}/g)]
+			.map((match) => match[1])
+			.join("\n");
+		expect(narrowHalfOverrides).not.toMatch(/\.app-layout--workspace-half\s*\{[^}]*--workspace-w:/);
+	});
+});
+
+describe("composer narrow-width icon collapse", () => {
+	it("collapses workspace and model triggers to 32px icon buttons alongside permission at <=460px", async () => {
+		const css = await readAppCss();
+		const block = css.match(/@container\s*\(max-width:\s*460px\)\s*\{([\s\S]*?)\n\}/)?.[1] ?? "";
+		expect(block).toContain(".inno-composer-subrow .inno-workspace-switcher-trigger");
+		expect(block).toContain(".inno-composer-subrow .inno-composer-model-trigger");
+		expect(block).toContain(".inno-composer--conversation .inno-composer-model-trigger");
+		expect(block).toContain(".inno-composer-subrow .inno-workspace-switcher-label");
+		expect(block).toContain(".inno-composer-subrow .inno-workspace-switcher-chevron");
+		expect(block).toContain(".inno-composer-subrow .inno-composer-model-label");
+		expect(block).toContain(".inno-composer-subrow .inno-composer-model-chevron");
+		expect(block).toContain(".inno-composer--conversation .inno-composer-model-label");
+		expect(block).toContain(".inno-composer--conversation .inno-composer-model-chevron");
 	});
 });

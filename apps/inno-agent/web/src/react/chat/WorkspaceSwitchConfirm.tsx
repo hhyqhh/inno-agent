@@ -8,7 +8,7 @@ import type {
 	WorkspaceSwitchPreview,
 	WorkspaceSwitchResult,
 } from "../../api/workspaces.js";
-import { Button, Dialog, IconButton, SegmentedControl, Spinner, Tooltip } from "../ui/index.js";
+import { Button, Dialog, IconButton, SegmentedControl, Spinner, Tooltip, WorkingLogo } from "../ui/index.js";
 
 export interface WorkspaceSwitchConfirmProps {
 	preview?: WorkspaceSwitchPreview | null;
@@ -80,7 +80,7 @@ export function WorkspaceSwitchConfirm({
 	return (
 		<Dialog
 			label={title}
-			className="inno-confirm-dialog inno-ws-switch-dialog flex flex-col w-[min(560px,calc(100vw-24px))] max-h-[min(680px,85dvh)] p-0 overflow-hidden border border-inno-border rounded-2xl bg-inno-surface text-inno-text shadow-inno-panel"
+			className="inno-confirm-dialog inno-ws-switch-dialog flex flex-col w-[min(560px,calc(100vw-24px))] max-h-[min(680px,85dvh,100%)] p-0 overflow-hidden border border-inno-border rounded-2xl bg-inno-surface text-inno-text shadow-inno-panel"
 			onClose={() => {
 				if (!executing) onCancel();
 			}}
@@ -114,7 +114,7 @@ export function WorkspaceSwitchConfirm({
 
 			{loading || !preview ? (
 				<div className="flex min-h-40 items-center justify-center gap-2.5 px-6 py-10 text-sm text-[var(--inno-text-muted)]" role="status">
-					<Spinner size={16} />
+					<WorkingLogo />
 					<span>{t("chat.workspaceSwitch.loading", "正在检查可迁移文件…")}</span>
 				</div>
 			) : (

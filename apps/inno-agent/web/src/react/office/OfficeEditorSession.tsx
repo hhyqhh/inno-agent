@@ -19,6 +19,7 @@ import {
 	PromptButton,
 	pushNotice,
 	Spinner,
+	WorkingLogo,
 } from "../ui/index.js";
 import { hashOfficeBytes, type OfficeEditorHandle } from "./office-editor-handle.js";
 
@@ -162,7 +163,7 @@ export const OfficeEditorSession = memo(forwardRef<OfficeSessionHandle, {
                             ) : dirty ? (
                                 <><span className="inno-word-save-dot h-1.5 w-1.5 shrink-0 rounded-full bg-inno-warning" aria-hidden="true" />{t("wordEditor.unsaved")}</>
                             ) : downloadPath ? (
-                                <><span className="inno-word-save-dot h-1.5 w-1.5 shrink-0 rounded-full bg-inno-success" aria-hidden="true" />{t(copyPath ? "officeEditor.copySaved" : "wordEditor.saved")}</>
+                                t(copyPath ? "officeEditor.copySaved" : "wordEditor.saved")
                             ) : null}
                         </span>
                     </>
@@ -204,7 +205,7 @@ export const OfficeEditorSession = memo(forwardRef<OfficeSessionHandle, {
             </WorkspaceFileBar>
             {copyPath ? <div role="note" className="border-b border-[var(--inno-border)] px-3 py-2 text-xs text-[var(--inno-text-muted)]">{t("officeEditor.copyPath")} {copyPath}</div> : null}
             {error && !leave ? <div role="alert" className="px-3 py-2 text-xs text-[var(--inno-danger)]">{error}</div> : null}
-            <Suspense fallback={<div role="status">{t("preview.loadingFile")}</div>}>
+            <Suspense fallback={<div role="status" className="flex flex-1 items-center justify-center gap-2 text-sm text-[var(--inno-text-muted)]"><WorkingLogo />{t("preview.loadingFile")}</div>}>
                 {file.format === "pptx" ? <PptxEditor ref={editor} onSaveRequest={() => void save()} file={file} onReadyChange={setReady} onInteract={markDirty} /> : <XlsxEditor ref={editor} file={file} onReadyChange={setReady} onInteract={markDirty} />}
             </Suspense>
         </div>

@@ -1,382 +1,476 @@
-import { memo, useEffect, useRef } from "react";
+import { memo, useEffect, useId, useRef } from "react";
 import { useReducedMotion } from "motion/react";
 import { cn } from "./cn.js";
 
-const CYCLE_DURATION_MS = 4400;
-const VIEW_X = 96;
-const VIEW_Y = 43;
-const VIEW_W = 126;
-const VIEW_H = 96;
-const CSS_WIDTH = 21;
-const CSS_HEIGHT = 16;
+const CYCLE_DURATION_MS = 5200;
+const TAU = 2 * Math.PI;
+const STROKE_WIDTH = 8.55;
+const BAND_SAMPLES = 40;
+const CURVE_SAMPLES_PER_SEG = 40;
 
-interface Particle {
-	x: number;
-	y: number;
-	xm: number;
-	ym: number;
-	xe: number;
-	ye: number;
-	r0: number;
-	r1: number;
-	r2: number;
-	er: number;
-	t1: number;
-	t2: number;
-	t3: number;
-	t4: number;
+type Point2D = readonly [number, number];
+type CubicSegment = readonly [Point2D, Point2D, Point2D, Point2D];
+
+interface WorkingLogoPathFrame {
+	d: string;
+	o: number;
 }
 
-type QuadCurve = readonly [number, number, number, number, number, number];
-type SampledQuadCurve = readonly [number, number, number, number, number, number, number];
-
-function mulberry32(seed: number): () => number {
-	let state = seed;
-	return () => {
-		state += 0x6d2b79f5;
-		let t = Math.imul(state ^ (state >>> 15), state | 1);
-		t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-		return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-	};
-}
-
-/** Sample particles directly along a quadratic Bezier stroke so erosion and
- *  particle liftoff align cleanly with the curved ribbon paths. */
-function sampleQuadCurve(
-	[x0, y0, cx, cy, x1, y1, count]: SampledQuadCurve,
-	rand: () => number,
-	baseDelay: number,
-	spreadDelay: number,
-): Particle[] {
-	const list: Particle[] = [];
-	for (let i = 0; i < count; i++) {
-		const u = count === 1 ? 0.5 : i / (count - 1);
-		const inv = 1 - u;
-		const bx = inv * inv * x0 + 2 * inv * u * cx + u * u * x1;
-		const by = inv * inv * y0 + 2 * inv * u * cy + u * u * y1;
-		const x = bx + (rand() - 0.5) * 3.2;
-		const y = by + (rand() - 0.5) * 3.2;
-		const wave = (bx - 108) / 98;
-		const t1 = Math.max(0.01, Math.min(0.92, baseDelay + wave * spreadDelay + (rand() - 0.5) * 0.02));
-		const angle = (rand() - 0.5) * 0.9;
-		const dist = 5 + rand() * 8;
-		const dx = Math.cos(angle) * dist;
-		const dy = Math.sin(angle) * dist;
-		const roll = rand();
-		const r = roll < 0.45 ? 1.3 + rand() * 0.6 : roll < 0.82 ? 2.1 + rand() * 0.7 : 2.9 + rand() * 0.8;
-		list.push({
-			x,
-			y,
-			xm: x + dx * 0.62,
-			ym: y + dy * 0.62,
-			xe: x + dx,
-			ye: y + dy,
-			r0: r * 0.35,
-			r1: r,
-			r2: r * 0.6,
-			er: 11.5 + r * 1.4,
-			t1,
-			t2: t1 + 0.06,
-			t3: t1 + 0.14,
-			t4: t1 + 0.2,
-		});
-	}
-	return list;
-}
-
-function createStardust(): Particle[] {
-	const rand = mulberry32(67);
-	const iaCurves: ReadonlyArray<SampledQuadCurve> = [
-		[144, 58, 128, 92, 111, 124, 8],
-		[170, 58, 154, 92, 137, 124, 7],
-		[170, 58, 188, 90, 201, 124, 7],
-		[153, 105, 171, 96, 188, 105, 4],
-	];
-	const aiCurves: ReadonlyArray<SampledQuadCurve> = [
-		[148, 58, 131, 94, 114, 124, 7],
-		[148, 58, 166, 90, 179, 124, 7],
-		[131, 105, 149, 96, 166, 105, 4],
-		[199, 58, 195, 92, 199, 124, 8],
-	];
-	return [
-		...iaCurves.flatMap((curve) => sampleQuadCurve(curve, rand, 0.02, 0.13)),
-		...aiCurves.flatMap((curve) => sampleQuadCurve(curve, rand, 0.52, 0.13)),
-	];
-}
-
-const PARTICLES = createStardust();
-
-const MAIN_STROKES: ReadonlyArray<readonly [QuadCurve, QuadCurve]> = [
-	[[144, 58, 128, 92, 111, 124], [148, 58, 131, 94, 114, 124]],
-	[[170, 58, 154, 92, 137, 124], [148, 58, 166, 90, 179, 124]],
-	[[170, 58, 188, 90, 201, 124], [199, 58, 195, 92, 199, 124]],
+const LETTER_SEGMENTS: readonly CubicSegment[] = [
+	[[32, 11], [28.7, 18], [25.3, 25], [22, 32]],
+	[[22, 32], [18.7, 39], [15.3, 46], [12, 53]],
+	[[31.5, 53], [37.1, 41.1], [43.9, 26.7], [49, 15.6]],
+	[[49, 15.6], [50, 13.4], [50.7, 12.3], [51.5, 12.3]],
+	[[51.5, 12.3], [52.3, 12.3], [53, 13.4], [54, 15.6]],
+	[[54, 15.6], [59.1, 26.7], [65.9, 41.1], [71.5, 53]],
 ];
-const BAR_IA: QuadCurve = [153, 105, 171, 96, 188, 105];
-const BAR_MID: QuadCurve = [160, 104, 160, 104, 160, 104];
-const BAR_AI: QuadCurve = [131, 105, 149, 96, 166, 105];
 
-/** Exact 1D cubic-bezier evaluator (4 Newton iterations) matching SMIL keySplines. */
-function makeCubicBezier(x1: number, y1: number, x2: number, y2: number): (t: number) => number {
-	const cx = 3 * x1;
-	const bx = 3 * (x2 - x1) - cx;
-	const ax = 1 - cx - bx;
-	const cy = 3 * y1;
-	const by = 3 * (y2 - y1) - cy;
-	const ay = 1 - cy - by;
-	return (x: number): number => {
-		if (x <= 0) return 0;
-		if (x >= 1) return 1;
-		let t = x;
-		for (let i = 0; i < 4; i++) {
-			const dx = ((ax * t + bx) * t + cx) * t - x;
-			const d = (3 * ax * t + 2 * bx) * t + cx;
-			if (Math.abs(d) < 1e-6) break;
-			t -= dx / d;
+const FACET_SEGMENTS: readonly CubicSegment[] = [
+	[[-2, -6], [-1, -8], [1, -8], [2, -6]],
+	[[2, -6], [4, -2], [6, 2], [8, 6]],
+	[[8, 6], [8.9, 7.8], [8.1, 9], [6.1, 9]],
+	[[6.1, 9], [2, 9], [-2, 9], [-6.1, 9]],
+	[[-6.1, 9], [-8.1, 9], [-8.9, 7.8], [-8, 6]],
+	[[-8, 6], [-6, 2], [-4, -2], [-2, -6]],
+];
+
+const GEM_RADIUS = 4.18;
+const GEM_K = (4 / 3) * Math.tan(Math.PI / 12);
+const ARC_SIGNS = [0, 1, -1, 0] as const;
+
+function gemArcPoint(theta: number, s: number): Point2D {
+	return [
+		GEM_RADIUS * (Math.cos(theta) - s * GEM_K * Math.sin(theta)),
+		GEM_RADIUS * (Math.sin(theta) + s * GEM_K * Math.cos(theta)),
+	];
+}
+
+const ROUNDED_GEM_SEGMENTS: readonly CubicSegment[] = FACET_SEGMENTS.map(
+	(_, i) => [
+		gemArcPoint((i - 2) * (Math.PI / 3), ARC_SIGNS[0]),
+		gemArcPoint((i - 2) * (Math.PI / 3), ARC_SIGNS[1]),
+		gemArcPoint((i - 1) * (Math.PI / 3), ARC_SIGNS[2]),
+		gemArcPoint((i - 1) * (Math.PI / 3), ARC_SIGNS[3]),
+	],
+);
+
+function lerp(a: number, b: number, k: number): number {
+	return a + (b - a) * k;
+}
+
+function blend(a: Point2D, b: Point2D, k: number): Point2D {
+	return [lerp(a[0], b[0], k), lerp(a[1], b[1], k)];
+}
+
+function fmt(x: number): number {
+	return +x.toFixed(2);
+}
+
+function pt(p: Point2D): string {
+	return `${fmt(p[0])} ${fmt(p[1])}`;
+}
+
+function cubic(c: CubicSegment): string {
+	return `C${pt(c[1])} ${pt(c[2])} ${pt(c[3])}`;
+}
+
+function pathOf(segs: readonly CubicSegment[]): string {
+	return `M${pt(segs[0]![0])}${segs.map(cubic).join("")}`;
+}
+
+function splitCubic([a, b, c, d]: CubicSegment, k: number): readonly [CubicSegment, CubicSegment] {
+	const e = blend(a, b, k);
+	const f = blend(b, c, k);
+	const g = blend(c, d, k);
+	const h = blend(e, f, k);
+	const i = blend(f, g, k);
+	const j = blend(h, i, k);
+	return [
+		[a, e, h, j],
+		[j, i, g, d],
+	];
+}
+
+function smootherstep(t: number, a: number, b: number): number {
+	const u = Math.min(1, Math.max(0, (t - a) / (b - a)));
+	return u * u * u * (10 + u * (6 * u - 15));
+}
+
+function fadeWindow(t: number, a: number, b: number, c: number, d: number): number {
+	return smootherstep(t, a, b) - smootherstep(t, c, d);
+}
+
+/** Integrals of cosine ramps keep the velocity and acceleration continuous. */
+function glide(at: number): number {
+	const x = at - 0.222;
+	const duration = 0.48;
+	const ramp = 0.123;
+	const run = duration - ramp;
+	const rampIn = (u: number) => (u - (ramp * Math.sin((Math.PI * u) / ramp)) / Math.PI) / (2 * run);
+	if (x <= 0) return 0;
+	if (x >= duration) return 1;
+	if (x < ramp) return rampIn(x);
+	if (x > run) return 1 - rampIn(duration - x);
+	return (x - ramp / 2) / run;
+}
+
+function handlePoint(origin: Point2D, point: Point2D): Point2D {
+	const x = point[0] - origin[0];
+	const y = point[1] - origin[1];
+	const scale = 14 / (Math.hypot(x, y) || 1);
+	return [origin[0] + x * scale, origin[1] + y * scale];
+}
+
+function sampleCurve(segments: readonly CubicSegment[]): { at: (k: number) => Point2D; length: number } {
+	let length = 0;
+	const points: Point2D[] = [segments[0]![0]];
+	const lengths: number[] = [0];
+	for (const seg of segments) {
+		for (let j = 1; j <= CURVE_SAMPLES_PER_SEG; j++) {
+			const q = splitCubic(seg, j / CURVE_SAMPLES_PER_SEG)[0][3];
+			const last = points[points.length - 1]!;
+			length += Math.hypot(q[0] - last[0], q[1] - last[1]);
+			lengths.push(length);
+			points.push(q);
 		}
-		t = Math.max(0, Math.min(1, t));
-		return ((ay * t + by) * t + cy) * t;
+	}
+	const at = (k: number): Point2D => {
+		const d = Math.max(0, Math.min(1, k)) * length;
+		let l = 0;
+		let h = points.length - 1;
+		while (h > l + 1) {
+			const m = (l + h) >> 1;
+			if (lengths[m]! < d) l = m;
+			else h = m;
+		}
+		const span = lengths[h]! - lengths[l]!;
+		return blend(points[l]!, points[h]!, span > 0 ? (d - lengths[l]!) / span : 0);
 	};
+	return { at, length };
 }
 
-const EASE_STANDARD = makeCubicBezier(0.4, 0, 0.2, 1);
-const EASE_LIFTOFF = makeCubicBezier(0.22, 1, 0.36, 1);
-
-function lerp(a: number, b: number, t: number): number {
-	return a + (b - a) * t;
+function movePoint(x: Point2D, n: Point2D, k: number): Point2D {
+	return [x[0] + n[0] * k, x[1] + n[1] * k];
 }
 
-function drawQuad(ctx: CanvasRenderingContext2D, a: QuadCurve, b: QuadCurve, t: number): void {
-	ctx.beginPath();
-	ctx.moveTo(lerp(a[0], b[0], t), lerp(a[1], b[1], t));
-	ctx.quadraticCurveTo(
-		lerp(a[2], b[2], t),
-		lerp(a[3], b[3], t),
-		lerp(a[4], b[4], t),
-		lerp(a[5], b[5], t),
+function computeSatinPose(t: number): readonly WorkingLogoPathFrame[] {
+	const wave = fadeWindow(t, 0.086, 0.307, 0.705, 0.923);
+	const p = (TAU * (t - 0.29)) / 0.417;
+	const shift = wave * Math.sin(p);
+	const tilt = 0.082 * wave * Math.cos(p - 0.52);
+	const cosTilt = Math.cos(tilt);
+	const sinTilt = Math.sin(tilt);
+	const turn = ([x, y]: Point2D): Point2D => [
+		42 + (x - 42) * cosTilt - (y - 32) * sinTilt,
+		32 + (x - 42) * sinTilt + (y - 32) * cosTilt,
+	];
+
+	const lo = 15.8 + 2.35 * shift;
+	const hi = 15.8 - 2.35 * shift;
+	const ll = 23 + 1.1 * shift;
+	const rr = 61 + 1.1 * shift;
+	const left = 9.8 - 0.8 * shift;
+	const right = 74.2 - 0.8 * shift;
+
+	const a: Point2D = [ll, 32 - lo];
+	const b: Point2D = [left, 32];
+	const c: Point2D = [ll, 32 + lo];
+	const d: Point2D = [rr, 32 - hi];
+	const e: Point2D = [right, 32];
+	const f: Point2D = [rr, 32 + hi];
+	const across: CubicSegment = [c, [ll + 14, c[1]], [rr - 14, d[1]], d];
+	const [acrossA, acrossB] = splitCubic(across, 0.66);
+
+	const rawRibbon: readonly CubicSegment[] = [
+		[a, [ll - 8.2, a[1]], [left, 32 - lo * 0.58], b],
+		[b, [left, 32 + lo * 0.58], [ll - 8.2, c[1]], c],
+		acrossA,
+		acrossB,
+		[d, [rr + 8.2, d[1]], [right, 32 - hi * 0.58], e],
+		[e, [right, 32 + hi * 0.58], [rr + 8.2, f[1]], f],
+	];
+	const ribbon: readonly CubicSegment[] = rawRibbon.map(
+		(seg) => [turn(seg[0]), turn(seg[1]), turn(seg[2]), turn(seg[3])],
 	);
-	ctx.stroke();
+
+	// One shared timing value at each junction keeps the handles tangent.
+	const gate = [
+		fadeWindow(t, 0.009, 0.203, 0.755, 0.932),
+		fadeWindow(t, 0.018, 0.217, 0.757, 0.946),
+		fadeWindow(t, 0.034, 0.221, 0.765, 0.955),
+		fadeWindow(t, 0.046, 0.222, 0.768, 0.965),
+		fadeWindow(t, 0.052, 0.23, 0.77, 0.983),
+		fadeWindow(t, 0.06, 0.24, 0.773, 0.984),
+		fadeWindow(t, 0.068, 0.242, 0.776, 0.99),
+	] as const;
+
+	const lean = Math.sin(TAU * t) * Math.cos(TAU * t) * 1.8;
+	const morph: readonly CubicSegment[] = LETTER_SEGMENTS.map((seg, i) => {
+		const target = ribbon[i]!;
+		const morphPoint = (point: Point2D, j: number): Point2D => {
+			const s = gate[i + (j > 1 ? 1 : 0)]!;
+			const [x, y] = point;
+			return blend(
+				[x + (lean * (32 - y)) / 24, y + 0.85 * Math.sin(TAU * (2 * t - (x - 12) / 165))],
+				target[j]!,
+				s,
+			);
+		};
+		return [
+			morphPoint(seg[0], 0),
+			morphPoint(seg[1], 1),
+			morphPoint(seg[2], 2),
+			morphPoint(seg[3], 3),
+		];
+	});
+
+	const start = morph[5]![3];
+	const end = morph[0]![0];
+	const soft = fadeWindow(t, 0.07, 0.187, 0.794, 0.925);
+	const center = blend(
+		[51.5, 47.6 + 0.85 * Math.sin(TAU * (2 * t - 0.24))],
+		start,
+		fadeWindow(t, 0.103, 0.222, 0.781, 0.893),
+	);
+	const gem: readonly CubicSegment[] = FACET_SEGMENTS.map((seg, i) => {
+		const rounded = ROUNDED_GEM_SEGMENTS[i]!;
+		const gemPoint = (j: 0 | 1 | 2 | 3): Point2D => {
+			const p2 = blend(seg[j], rounded[j], soft);
+			return [center[0] + p2[0], center[1] + p2[1]];
+		};
+		return [gemPoint(0), gemPoint(1), gemPoint(2), gemPoint(3)];
+	});
+
+	const visible = fadeWindow(t, 0.138, 0.182, 0.824, 0.871);
+	const rest = 1 - fadeWindow(t, 0.179, 0.211, 0.794, 0.83);
+	const gemOpacity = 1 - fadeWindow(t, 0.187, 0.236, 0.746, 0.813);
+
+	const basePaths: readonly [WorkingLogoPathFrame, WorkingLogoPathFrame, WorkingLogoPathFrame] = [
+		{ d: pathOf(morph.slice(0, 2)), o: fmt(rest) },
+		{ d: pathOf(morph.slice(2)), o: fmt(rest) },
+		{ d: `${pathOf(gem)}Z`, o: fmt(gemOpacity) },
+	];
+
+	if (visible <= 0) {
+		return [
+			...basePaths,
+			{ d: "", o: 0 },
+			{ d: "", o: 0 },
+			{ d: "", o: 0 },
+			{ d: "", o: 0 },
+			{ d: "", o: 0 },
+			{ d: "", o: 0 },
+		];
+	}
+
+	// Two caps follow the actual endpoint tangents. The gap closes at almost zero speed.
+	const outgoing = blend(start, morph[5]![2], -1);
+	const incoming = blend(end, morph[0]![1], -1);
+	const seam: CubicSegment = [start, handlePoint(start, outgoing), handlePoint(end, incoming), end];
+
+	const g = fadeWindow(t, 0.188, 0.382, 0.624, 0.85);
+	const travel = glide(t);
+	const span = fadeWindow(t, 0.222, 0.352, 0.591, 0.702);
+
+	const one = sampleCurve(morph.slice(0, 2));
+	const two = sampleCurve(morph.slice(2));
+	const three = sampleCurve([seam]);
+	const total = one.length + two.length + three.length;
+	const b1 = one.length / total;
+	const b2 = (one.length + two.length) / total;
+	const onLoop = (s: number): Point2D => {
+		const k = s - Math.floor(s);
+		if (k <= b1) return one.at(k / b1);
+		if (k < b2) return two.at((k - b1) / (b2 - b1));
+		return three.at((k - b2) / (1 - b2));
+	};
+
+	const q = (0.036 + 0.003 * Math.sin(TAU * travel)) * span;
+	const center1 = b1 + travel;
+	const begin1 = glide(t - 0.07);
+	const end1 = center1 - q;
+	const begin2 = center1 + q;
+	const end2 = b2 + travel - q;
+
+	const buildBand = (which: 0 | 1, from: number, to: number): readonly [string, string] => {
+		const centers: Point2D[] = [];
+		const normals: Point2D[] = [];
+		const radii: number[] = [];
+		const roll: number[] = [];
+
+		for (let j = 0; j <= BAND_SAMPLES; j++) {
+			const s = j / BAND_SAMPLES;
+			const where = lerp(from, to, s);
+			let pos: Point2D;
+			if (travel === 0 || travel === 1) {
+				if (which) pos = two.at(s);
+				else if (begin1 === travel) pos = one.at(s);
+				else pos = onLoop(where);
+			} else {
+				pos = onLoop(where);
+			}
+			centers.push(pos);
+			const spin = TAU * (s * 0.6 - travel * 1.1 + which * 0.44 - 0.1);
+			const angle = 1.08 * Math.sin(spin) * g;
+			const side = Math.sin(angle);
+			radii.push(4.275 + g * (1.05 - 2.56 * side * side + 0.32 * Math.cos(s * TAU)));
+			roll.push(side);
+		}
+
+		for (let j = 0; j <= BAND_SAMPLES; j++) {
+			const prev = centers[Math.max(j - 1, 0)]!;
+			const next = centers[Math.min(BAND_SAMPLES, j + 1)]!;
+			const dx = next[0] - prev[0];
+			const dy = next[1] - prev[1];
+			const n = Math.hypot(dx, dy) || 1;
+			normals.push([-dy / n, dx / n]);
+		}
+
+		const buildStrip = (face: boolean): string => {
+			const high: Point2D[] = [];
+			const low: Point2D[] = [];
+			const halfWidths: number[] = [];
+			const axis: Point2D[] = [];
+
+			for (let i = 0; i <= BAND_SAMPLES; i++) {
+				const twist = roll[i]!;
+				const wide = radii[i]!;
+				const offset = face ? wide * (0.33 * twist) : 0;
+				const size = face ? wide * (0.88 - 0.32 * Math.sqrt(twist * twist + 0.003)) : wide;
+				const mid = movePoint(centers[i]!, normals[i]!, offset);
+				high.push(movePoint(mid, normals[i]!, size));
+				low.push(movePoint(mid, normals[i]!, -size));
+				halfWidths.push(size);
+				axis.push(mid);
+			}
+
+			const traceSide = (arr: readonly Point2D[]): string => {
+				let result = "";
+				for (let i = 1; i < BAND_SAMPLES; i++) {
+					result += `Q${pt(arr[i]!)} ${pt(blend(arr[i]!, arr[i + 1]!, 0.5))}`;
+				}
+				return `${result}L${pt(arr[BAND_SAMPLES]!)}`;
+			};
+
+			const buildCap = (j: number, dir: 1 | -1, fromPt: Point2D, toPt: Point2D): string => {
+				const n = normals[j]!;
+				const u: Point2D = [n[1] * dir, -n[0] * dir];
+				const radius = halfWidths[j]!;
+				const mid = movePoint(axis[j]!, u, radius);
+				const k = 0.55228 * radius;
+				return (
+					cubic([fromPt, movePoint(fromPt, u, k), movePoint(mid, n, k * dir), mid]) +
+					cubic([mid, movePoint(mid, n, -k * dir), movePoint(toPt, u, k), toPt])
+				);
+			};
+
+			return (
+				`M${pt(high[0]!)}` +
+				traceSide(high) +
+				buildCap(BAND_SAMPLES, 1, high[BAND_SAMPLES]!, low[BAND_SAMPLES]!) +
+				traceSide(low.slice().reverse()) +
+				buildCap(0, -1, low[0]!, high[0]!) +
+				"Z"
+			);
+		};
+
+		return [buildStrip(false), buildStrip(true)];
+	};
+
+	const first = buildBand(0, begin1, end1);
+	const second = buildBand(1, begin2, end2);
+	const phase = ((b2 + 1) * 0.5 - center1 + 3) % 1;
+	const lift = Math.max(0, Math.min(1, 0.5 - Math.sin(TAU * phase) * 5));
+	const front = lift * lift * (3 - 2 * lift);
+	const facing = 0.87 * fadeWindow(t, 0.155, 0.295, 0.698, 0.86);
+
+	return [
+		...basePaths,
+		{ d: first[0], o: fmt(visible) },
+		{ d: first[1], o: fmt(visible * facing) },
+		{ d: second[0], o: fmt(visible) },
+		{ d: second[1], o: fmt(visible * facing) },
+		{ d: first[0], o: fmt(front * visible) },
+		{ d: first[1], o: fmt(front * visible * facing) },
+	];
 }
 
-function drawFrame(
-	ctx: CanvasRenderingContext2D,
-	progress: number,
-	color: string,
-	scaleX: number,
-	scaleY: number,
-	animate: boolean,
-): void {
-	ctx.setTransform(1, 0, 0, 1, 0, 0);
-	ctx.clearRect(0, 0, ctx.canvas.width, ctx.canvas.height);
-	ctx.setTransform(scaleX, 0, 0, scaleY, -VIEW_X * scaleX, -VIEW_Y * scaleY);
-
-	let morph = 0;
-	if (animate) {
-		if (progress < 0.34) morph = 0;
-		else if (progress < 0.48) morph = EASE_STANDARD((progress - 0.34) / 0.14);
-		else if (progress < 0.84) morph = 1;
-		else if (progress < 0.98) morph = 1 - EASE_STANDARD((progress - 0.84) / 0.14);
-		else morph = 0;
-	}
-
-	// 1. Draw /A <-> AI ribbon strokes directly onto the small offscreen canvas.
-	ctx.globalCompositeOperation = "source-over";
-	ctx.globalAlpha = 1;
-	ctx.strokeStyle = color;
-	ctx.fillStyle = color;
-	ctx.lineCap = "round";
-	ctx.lineJoin = "round";
-	ctx.lineWidth = 11;
-
-	for (const [ia, ai] of MAIN_STROKES) {
-		drawQuad(ctx, ia, ai, morph);
-	}
-
-	// Crossbar morphs through center collapse with matching opacity fade.
-	let barFrom = BAR_IA;
-	let barTo = BAR_IA;
-	let barT = 0;
-	let barOpacity = 1;
-	if (animate) {
-		if (progress < 0.34) {
-			barFrom = BAR_IA; barTo = BAR_IA; barT = 0; barOpacity = 1;
-		} else if (progress < 0.41) {
-			const u = (progress - 0.34) / 0.07;
-			barFrom = BAR_IA; barTo = BAR_MID; barT = EASE_STANDARD(u); barOpacity = 1 - u;
-		} else if (progress < 0.48) {
-			const u = (progress - 0.41) / 0.07;
-			barFrom = BAR_MID; barTo = BAR_AI; barT = EASE_STANDARD(u); barOpacity = u;
-		} else if (progress < 0.84) {
-			barFrom = BAR_AI; barTo = BAR_AI; barT = 0; barOpacity = 1;
-		} else if (progress < 0.91) {
-			const u = (progress - 0.84) / 0.07;
-			barFrom = BAR_AI; barTo = BAR_MID; barT = EASE_STANDARD(u); barOpacity = 1 - u;
-		} else if (progress < 0.98) {
-			const u = (progress - 0.91) / 0.07;
-			barFrom = BAR_MID; barTo = BAR_IA; barT = EASE_STANDARD(u); barOpacity = u;
-		}
-	}
-	if (barOpacity > 0.01) {
-		ctx.lineWidth = 8;
-		ctx.globalAlpha = barOpacity;
-		drawQuad(ctx, barFrom, barTo, barT);
-	}
-
-	if (!animate) return;
-
-	// 2. Carve dissolve erosion wave using destination-out (replaces nested SVG <mask>).
-	let hasActiveParticles = false;
-	ctx.globalCompositeOperation = "destination-out";
-	ctx.globalAlpha = 1;
-	ctx.beginPath();
-	for (let i = 0; i < PARTICLES.length; i++) {
-		const p = PARTICLES[i]!;
-		if (progress <= p.t1 || progress >= p.t4) continue;
-		hasActiveParticles = true;
-		let er = 0;
-		if (progress < p.t2) er = p.er * EASE_STANDARD((progress - p.t1) / (p.t2 - p.t1));
-		else if (progress < p.t3) er = p.er;
-		else er = p.er * (1 - EASE_STANDARD((progress - p.t3) / (p.t4 - p.t3)));
-		if (er > 0.2) {
-			ctx.moveTo(p.x + er, p.y);
-			ctx.arc(p.x, p.y, er, 0, Math.PI * 2);
-		}
-	}
-	if (hasActiveParticles) ctx.fill();
-
-	// 3. Draw active stardust particles on top.
-	if (!hasActiveParticles) return;
-	ctx.globalCompositeOperation = "source-over";
-	for (let i = 0; i < PARTICLES.length; i++) {
-		const p = PARTICLES[i]!;
-		if (progress <= p.t1 || progress >= p.t4) continue;
-		let px: number;
-		let py: number;
-		let opacity: number;
-		let radius: number;
-		if (progress < p.t2) {
-			const u = (progress - p.t1) / (p.t2 - p.t1);
-			const posU = EASE_LIFTOFF(u);
-			const stdU = EASE_STANDARD(u);
-			px = lerp(p.x, p.xm, posU);
-			py = lerp(p.y, p.ym, posU);
-			opacity = 0.95 * stdU;
-			radius = lerp(p.r0, p.r1, stdU);
-		} else if (progress < p.t3) {
-			const u = EASE_STANDARD((progress - p.t2) / (p.t3 - p.t2));
-			px = lerp(p.xm, p.xe, u);
-			py = lerp(p.ym, p.ye, u);
-			opacity = lerp(0.95, 0.55, u);
-			radius = lerp(p.r1, p.r2, u);
-		} else {
-			const u = EASE_STANDARD((progress - p.t3) / (p.t4 - p.t3));
-			px = lerp(p.xe, p.x, u);
-			py = lerp(p.ye, p.y, u);
-			opacity = lerp(0.55, 0, u);
-			radius = lerp(p.r2, p.r0, u);
-		}
-		if (opacity <= 0.01 || radius <= 0.1) continue;
-		ctx.globalAlpha = opacity;
-		ctx.beginPath();
-		ctx.arc(px, py, radius, 0, Math.PI * 2);
-		ctx.fill();
-	}
-}
+const INITIAL_FRAME = computeSatinPose(0);
 
 /**
- * Animated curved-ribbon /A <-> AI morphing mark with stardust dissolve,
- * rendered on a tiny HiDPI 2D canvas in one rAF loop instead of 265 SMIL
- * <animate> elements and nested SVG <mask> layers.
+ * Animated satin ribbon `/A <-> ∞` working mark, updating 9 SVG `<path>`
+ * elements directly inside one rAF loop without React re-renders.
  */
 export const WorkingLogo = memo(function WorkingLogo({ className = "" }: { className?: string }) {
 	const reduceMotion = useReducedMotion();
-	const canvasRef = useRef<HTMLCanvasElement | null>(null);
+	const rawId = useId();
+	const gradientPrefix = `inno-satin-${rawId.replace(/:/g, "")}`;
+	const oceanId = `${gradientPrefix}-ocean`;
+	const topAId = `${gradientPrefix}-topA`;
+	const topBId = `${gradientPrefix}-topB`;
+	const svgRef = useRef<SVGSVGElement | null>(null);
 
 	useEffect(() => {
-		const canvas = canvasRef.current;
-		if (!canvas) return;
-		let ctx: CanvasRenderingContext2D | null = null;
-		try {
-			ctx = canvas.getContext("2d");
-		} catch {
-			return;
-		}
-		if (!ctx) return;
+		const svg = svgRef.current;
+		if (!svg) return;
+		const pathNodes = Array.from(svg.querySelectorAll("path"));
+		if (pathNodes.length !== INITIAL_FRAME.length) return;
 
-		const dpr = Math.min(3, Math.max(1, typeof window !== "undefined" ? (window.devicePixelRatio || 1) : 1));
-		const cssW = canvas.clientWidth || CSS_WIDTH;
-		const cssH = canvas.clientHeight || CSS_HEIGHT;
-		const pixelW = Math.round(cssW * dpr);
-		const pixelH = Math.round(cssH * dpr);
-		if (canvas.width !== pixelW) canvas.width = pixelW;
-		if (canvas.height !== pixelH) canvas.height = pixelH;
-		const scaleX = pixelW / VIEW_W;
-		const scaleY = pixelH / VIEW_H;
-
-		let color = "#111827";
-		const readColor = () => {
-			if (typeof window === "undefined" || typeof window.getComputedStyle !== "function") return;
-			const resolved = window.getComputedStyle(canvas).color;
-			if (resolved) color = resolved;
+		const applyFrame = (frame: readonly WorkingLogoPathFrame[]) => {
+			for (let i = 0; i < pathNodes.length; i++) {
+				const node = pathNodes[i]!;
+				const next = frame[i]!;
+				if (next.o > 0 && next.d) {
+					node.setAttribute("d", next.d);
+				}
+				node.setAttribute("opacity", String(next.o));
+			}
 		};
-		readColor();
-
-		const renderAt = (now: number) => {
-			const progress = reduceMotion ? 0 : ((now % CYCLE_DURATION_MS) + CYCLE_DURATION_MS) % CYCLE_DURATION_MS / CYCLE_DURATION_MS;
-			drawFrame(ctx!, progress, color, scaleX, scaleY, !reduceMotion);
-		};
-
-		// Keep theme color synchronized when light/dark theme toggles without
-		// calling getComputedStyle on every animation frame.
-		const themeObserver = typeof MutationObserver !== "undefined"
-			? new MutationObserver(() => {
-				readColor();
-				if (reduceMotion) renderAt(0);
-			})
-			: null;
-		if (themeObserver && typeof document !== "undefined") {
-			themeObserver.observe(document.documentElement, {
-				attributes: true,
-				attributeFilter: ["data-theme", "class", "style"],
-			});
-		}
 
 		if (reduceMotion || typeof requestAnimationFrame !== "function") {
-			renderAt(0);
-			return () => {
-				themeObserver?.disconnect();
-			};
+			applyFrame(INITIAL_FRAME);
+			return;
 		}
 
+		let elapsed = 0;
+		let last = typeof performance !== "undefined" ? performance.now() : 0;
 		let frameId: number | null = null;
+
 		const tick = (now: number) => {
 			frameId = null;
 			if (typeof document !== "undefined" && document.hidden) return;
-			renderAt(now);
+			elapsed += Math.max(0, now - last);
+			last = now;
+			applyFrame(computeSatinPose((elapsed % CYCLE_DURATION_MS) / CYCLE_DURATION_MS));
 			frameId = requestAnimationFrame(tick);
 		};
+
 		const start = () => {
 			if (frameId !== null) return;
 			if (typeof document !== "undefined" && document.hidden) return;
+			last = typeof performance !== "undefined" ? performance.now() : 0;
 			frameId = requestAnimationFrame(tick);
 		};
+
 		const stop = () => {
 			if (frameId !== null) {
 				cancelAnimationFrame(frameId);
 				frameId = null;
 			}
 		};
+
 		const onVisibilityChange = () => {
 			if (document.hidden) stop();
 			else start();
 		};
-		renderAt(typeof performance !== "undefined" ? performance.now() : 0);
+
+		applyFrame(INITIAL_FRAME);
 		start();
 		if (typeof document !== "undefined") {
 			document.addEventListener("visibilitychange", onVisibilityChange);
 		}
 		return () => {
 			stop();
-			themeObserver?.disconnect();
 			if (typeof document !== "undefined") {
 				document.removeEventListener("visibilitychange", onVisibilityChange);
 			}
@@ -384,16 +478,61 @@ export const WorkingLogo = memo(function WorkingLogo({ className = "" }: { class
 	}, [reduceMotion]);
 
 	return (
-		<canvas
-			ref={canvasRef}
-			width={CSS_WIDTH * 2}
-			height={CSS_HEIGHT * 2}
+		<svg
+			ref={svgRef}
+			xmlns="http://www.w3.org/2000/svg"
+			viewBox="0 0 84 64"
 			aria-hidden="true"
 			className={cn(
-				"inno-trace-working-logo block flex-none w-[21px] h-4 text-inno-text [contain:layout_style_paint] [transform:translateZ(0)]",
+				"inno-trace-working-logo block flex-none w-[21px] h-4 [contain:layout_style_paint] [transform:translateZ(0)]",
 				className,
 			)}
-		/>
+		>
+			<defs>
+				<linearGradient id={oceanId} x1="8" y1="15" x2="75" y2="46" gradientUnits="userSpaceOnUse">
+					<stop stopColor="#489af9" />
+					<stop offset="0.49" stopColor="#466ffc" />
+					<stop offset="1" stopColor="#7465ec" />
+				</linearGradient>
+				<linearGradient id={topAId} x1="22" y1="12" x2="54" y2="52" gradientUnits="userSpaceOnUse">
+					<stop stopColor="#7bdbff" />
+					<stop offset="0.34" stopColor="#42aeff" />
+					<stop offset="0.73" stopColor="#437afa" />
+					<stop offset="1" stopColor="#6876ff" />
+				</linearGradient>
+				<linearGradient id={topBId} x1="13" y1="51" x2="64" y2="13" gradientUnits="userSpaceOnUse">
+					<stop stopColor="#559fff" />
+					<stop offset="0.49" stopColor="#6367f8" />
+					<stop offset="0.8" stopColor="#816bff" />
+					<stop offset="1" stopColor="#af96ff" />
+				</linearGradient>
+			</defs>
+			<path
+				d={INITIAL_FRAME[0]!.d}
+				opacity={INITIAL_FRAME[0]!.o}
+				fill="none"
+				stroke={`url(#${oceanId})`}
+				strokeWidth={STROKE_WIDTH}
+				strokeLinecap="round"
+				strokeLinejoin="round"
+			/>
+			<path
+				d={INITIAL_FRAME[1]!.d}
+				opacity={INITIAL_FRAME[1]!.o}
+				fill="none"
+				stroke={`url(#${oceanId})`}
+				strokeWidth={STROKE_WIDTH}
+				strokeLinecap="round"
+				strokeLinejoin="round"
+			/>
+			<path d={INITIAL_FRAME[2]!.d} opacity={INITIAL_FRAME[2]!.o} fill={`url(#${oceanId})`} />
+			<path d={INITIAL_FRAME[3]!.d} opacity={INITIAL_FRAME[3]!.o} fill={`url(#${oceanId})`} />
+			<path d={INITIAL_FRAME[4]!.d} opacity={INITIAL_FRAME[4]!.o} fill={`url(#${topAId})`} />
+			<path d={INITIAL_FRAME[5]!.d} opacity={INITIAL_FRAME[5]!.o} fill={`url(#${oceanId})`} />
+			<path d={INITIAL_FRAME[6]!.d} opacity={INITIAL_FRAME[6]!.o} fill={`url(#${topBId})`} />
+			<path d={INITIAL_FRAME[7]!.d} opacity={INITIAL_FRAME[7]!.o} fill={`url(#${oceanId})`} />
+			<path d={INITIAL_FRAME[8]!.d} opacity={INITIAL_FRAME[8]!.o} fill={`url(#${topAId})`} />
+		</svg>
 	);
 });
 

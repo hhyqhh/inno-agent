@@ -18,9 +18,9 @@ import { buildConversationTurns, ConversationMinimap } from "../ConversationMini
 import type { ConversationSearchTarget } from "./chat-scroll.js";
 import {
 	Button,
-	Spinner,
 	Tooltip,
 	useUITransition,
+	WorkingLogo,
 } from "../ui/index.js";
 import { ActiveAssistantTurn } from "./ActiveAssistantTurn.js";
 import { QuestionDialog } from "../QuestionDialog.js";
@@ -815,7 +815,7 @@ export const ChatConversation = memo(function ChatConversation({
 					<div ref={historyContentRef} data-conversation-content data-edit-disabled={chat.isSending || chat.pendingQuestion ? "true" : undefined} className="mx-auto flex min-w-0 max-w-[780px] flex-col gap-3">
 						{showHistoryLoading && chat.isLoadingHistory && chat.messages.length === 0 ? (
 							<div className="flex h-full flex-col items-center justify-center pt-20 text-[var(--inno-text-muted)]">
-								<Spinner size={20} className="mb-3 text-[var(--inno-border-strong)]" />
+								<WorkingLogo className="mb-3 w-[42px] h-8" />
 								<p className="text-sm">{t("chat.loadingSession")}</p>
 							</div>
 						) : null}

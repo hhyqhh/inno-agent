@@ -2,7 +2,7 @@ import * as SelectPrimitive from "@radix-ui/react-select";
 import { Check, ChevronDown, ChevronUp } from "lucide-react";
 import { forwardRef, type ComponentPropsWithoutRef, type ComponentRef, type ReactNode } from "react";
 import { cn } from "./cn.js";
-import { POPOVER_SURFACE_CLASS } from "./PopoverSurface.js";
+import { POPOVER_SURFACE_CLASS, withMacTopCollisionPadding } from "./PopoverSurface.js";
 import { Tooltip, suppressTooltipForFocusRestoration } from "./Tooltip.js";
 
 export const Select = SelectPrimitive.Root;
@@ -56,7 +56,7 @@ export const SelectContent = forwardRef<ComponentRef<typeof SelectPrimitive.Cont
 						"overflow-hidden p-1 outline-none [transform-origin:var(--radix-select-content-transform-origin,center)]",
 						className,
 					)}
-					collisionPadding={collisionPadding}
+					collisionPadding={withMacTopCollisionPadding(collisionPadding)}
 					position={position}
 					sideOffset={sideOffset}
 					onCloseAutoFocus={(event) => {

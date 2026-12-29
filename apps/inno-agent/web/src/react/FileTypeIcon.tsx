@@ -114,16 +114,16 @@ export function FileTypeIcon({
 				<path fill={fill} opacity=".15" d="M10 2H24L33 11V32Q33 37 28 37H10Q6 37 6 33V6Q6 2 10 2Z" />
 				<path d="M24 2V9Q24 11 26 11H33" fill={fill} opacity=".45" />
 				<path d="M14 16H27M14 21H27M14 26H27M14 31H25" stroke={fill} opacity=".45" strokeWidth="1.6" />
-				<rect x="1" y="12" width={isWideTag ? 25 : 21} height="21" rx="4.5" fill={fill} />
+				<rect x="1" y="11" width={isWideTag ? 27 : 22} height="22" rx="4.5" fill={fill} />
 				{spec.isImage ? (
-					<path d="M4 28L9 21 12 25 15 20 20 28Z" fill="#ffffff" />
+					<path d="M4.5 28L9.5 20.5 13 25 16 19.5 20.5 28Z" fill="#ffffff" />
 				) : (
 					<text
 						fill="#ffffff"
 						fontWeight="600"
-						fontSize={isWideTag ? "8.5" : "12.5"}
-						x={isWideTag ? 13.5 : 11.5}
-						y="26.5"
+						fontSize={isWideTag ? "9.5" : "13.5"}
+						x={isWideTag ? 14.5 : 12}
+						y="26.8"
 						textAnchor="middle"
 					>
 						{spec.tag}

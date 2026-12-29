@@ -6,6 +6,7 @@ import type { WorkspaceFileDetail } from "../../types/workspace.js";
 import { apiRawFetch } from "../../api/client.js";
 import { triggerDownload } from "../../api/workspace.js";
 import { sanitizeTableHtml } from "../../utils/sanitize-markup.js";
+import { WorkingLogo } from "../ui/index.js";
 
 /** Cap rendered rows per sheet to avoid blowing up the DOM on huge sheets. */
 const MAX_ROWS = 2000;
@@ -95,7 +96,12 @@ export default function XlsxPreview({ file }: { file: WorkspaceFileDetail }) {
 	};
 
 	if (loading) {
-		return <div className="flex h-full items-center justify-center text-sm text-[var(--inno-text-muted)]">{t("preview.xlsxLoading", "Rendering spreadsheet...")}</div>;
+		return (
+			<div role="status" className="flex h-full items-center justify-center gap-2 text-sm text-[var(--inno-text-muted)]">
+				<WorkingLogo />
+				{t("preview.xlsxLoading", "Rendering spreadsheet...")}
+			</div>
+		);
 	}
 	if (error) {
 		return (

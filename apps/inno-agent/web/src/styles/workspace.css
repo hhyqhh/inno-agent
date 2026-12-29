@@ -20,11 +20,6 @@
 }
 
 /* Streaming preview keyframes consumed by WorkspacePreviewPanes.tsx. */
-@keyframes inno-stream-pulse {
-	0%, 100% { opacity: 0.45; }
-	50% { opacity: 1; }
-}
-
 @keyframes inno-stream-caret {
 	0%, 49% { opacity: 1; }
 	50%, 100% { opacity: 0; }
@@ -161,18 +156,6 @@
 
 .workspace-resize-preview-active .workspace-resize-handle::after {
 	opacity: 0;
-}
-
-@media (max-width: 960px) {
-	.app-layout--workspace-half {
-		--workspace-w: clamp(280px, 42vw, var(--inno-workspace-width));
-	}
-}
-
-@media (max-width: 820px) {
-	.app-layout--workspace-half {
-		--workspace-w: clamp(220px, 38vw, var(--inno-workspace-width));
-	}
 }
 
 /* Re-sync @uiw/react-md-editor's invisible <textarea> and syntax-highlighted <pre>

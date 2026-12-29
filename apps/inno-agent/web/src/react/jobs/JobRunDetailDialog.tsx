@@ -81,9 +81,9 @@ export function JobRunDetailDialog({ run, onClose }: JobRunDetailDialogProps) {
 		<Dialog
 			label={run.jobName}
 			onClose={onClose}
-			className="m-auto w-[min(580px,calc(100vw-32px))] overflow-hidden rounded-2xl border border-[var(--inno-border)] bg-[var(--inno-background)] p-0 text-[var(--inno-text)] shadow-[var(--inno-shadow-panel)]"
+			className="m-auto flex max-h-[min(82vh,100%)] w-[min(580px,calc(100vw-32px))] flex-col overflow-hidden rounded-2xl border border-[var(--inno-border)] bg-[var(--inno-background)] p-0 text-[var(--inno-text)] shadow-[var(--inno-shadow-panel)]"
 		>
-			<div className="flex max-h-[82vh] flex-col">
+			<div className="flex min-h-0 flex-1 flex-col">
 				{/* Header */}
 				<div className="flex items-center justify-between gap-3 px-6 pb-2 pt-5">
 					<div className="flex min-w-0 items-center gap-2">

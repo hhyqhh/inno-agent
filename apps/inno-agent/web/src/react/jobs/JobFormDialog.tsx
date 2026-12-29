@@ -139,10 +139,10 @@ export function JobFormDialog({
 	return (
 		<Dialog
 			label={title}
-			className="inno-confirm-dialog w-[min(480px,calc(100vw-32px))] overflow-hidden rounded-2xl border border-[var(--inno-border)] bg-[var(--inno-background)] p-0 text-[var(--inno-text)] shadow-[var(--inno-shadow-panel)]"
+			className="inno-confirm-dialog flex max-h-[min(88vh,100%)] w-[min(480px,calc(100vw-32px))] flex-col overflow-hidden rounded-2xl border border-[var(--inno-border)] bg-[var(--inno-background)] p-0 text-[var(--inno-text)] shadow-[var(--inno-shadow-panel)]"
 			onClose={onClose}
 		>
-			<div ref={setDialogContainer} className="flex max-h-[88vh] w-full flex-col overflow-hidden">
+			<div ref={setDialogContainer} className="flex min-h-0 w-full flex-1 flex-col overflow-hidden">
 				<div className="flex shrink-0 items-center justify-between px-6 pb-2 pt-5">
 					<h3 className="text-lg font-semibold tracking-tight text-[var(--inno-text)]">
 						{title}

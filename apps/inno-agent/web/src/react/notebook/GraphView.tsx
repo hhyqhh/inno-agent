@@ -15,8 +15,8 @@ import {
 	PopoverContent,
 	PopoverTrigger,
 	SegmentedControl,
-	Spinner,
 	Tooltip,
+	WorkingLogo,
 } from "../ui/index.js";
 import {
 	ALL_GRAPH_CATEGORIES,
@@ -1055,7 +1055,7 @@ export function GraphView({ active = true, headerActionsHost = null }: GraphView
 
 			{state.isLoading ? (
 				<div className="absolute inset-0 z-30 flex items-center justify-center bg-[color-mix(in_srgb,var(--inno-chat-bg)_55%,transparent)] text-sm text-[var(--inno-text-muted)]">
-					<Spinner size={16} className="mr-2" />
+					<WorkingLogo className="mr-2" />
 					{t("common.loading")}
 				</div>
 			) : null}

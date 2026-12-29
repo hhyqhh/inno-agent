@@ -45,7 +45,6 @@ export function DraftsNoticeBar({
 						title={`${workspaceName(file.workspaceId)} / ${file.path}`}
 						className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-inno-border bg-inno-surface px-2.5 py-1 text-xs font-medium text-inno-text transition-colors hover:border-inno-accent hover:text-inno-accent"
 					>
-						<span className="h-1.5 w-1.5 rounded-full bg-inno-warning" aria-hidden="true" />
 						<span className="max-w-[160px] truncate">{file.name}</span>
 					</button>
 				))}

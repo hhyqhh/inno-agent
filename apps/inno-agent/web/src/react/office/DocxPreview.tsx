@@ -19,6 +19,7 @@ import {
 	IconButton,
 	Input,
 	Spinner,
+	WorkingLogo,
 } from "../ui/index.js";
 import { useWorkspaceFileBarLeading } from "../WorkspaceFileBar.js";
 import { createOoxmlFontSources, normalizeDocxForOoxmlPreview } from "./ooxml-preview-utils.js";
@@ -428,7 +429,7 @@ function OoxmlDocxPreview({
 					) : null}
 					{!ready && !error ? (
 						<div role="status" className="inno-pdf-status absolute inset-0 flex items-center justify-center flex-wrap gap-2 p-6 bg-inno-workspace text-inno-text-muted text-sm">
-							<Spinner size={16} />
+							<WorkingLogo />
 							{t("preview.wordOpening")}
 						</div>
 					) : null}
@@ -501,7 +502,7 @@ function WordPdfPreview({
 	if (result.key !== key) {
 		return (
 			<div role="status" className="flex h-full items-center justify-center gap-2 text-sm text-[var(--inno-text-muted)]">
-				<Spinner size={16} />
+				<WorkingLogo />
 				{t("preview.wordOpening")}
 			</div>
 		);

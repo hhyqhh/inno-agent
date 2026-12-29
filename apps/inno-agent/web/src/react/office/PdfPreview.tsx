@@ -5,7 +5,7 @@ import { ChevronDown, ChevronUp, ListTree, Maximize, Minus, Plus, RotateCcw } fr
 import { getDocument, GlobalWorkerOptions, type PDFDocumentProxy } from "pdfjs-dist";
 import { EventBus, PDFLinkService, PDFViewer } from "pdfjs-dist/web/pdf_viewer.mjs";
 import workerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
-import { Button, IconButton, Input, Spinner } from "../ui/index.js";
+import { Button, IconButton, Input, WorkingLogo } from "../ui/index.js";
 import PdfNavigation, { type PdfOutlineItem } from "./PdfNavigation.js";
 import "pdfjs-dist/web/pdf_viewer.css";
 
@@ -199,7 +199,7 @@ export default function PdfPreview({ url, name }: { url: string; name: string })
 						</div>
 					</div>
 				) : null}
-				{!ready && !failed ? <div role="status" className="inno-pdf-status absolute inset-0 flex items-center justify-center flex-wrap gap-2 p-6 bg-inno-workspace text-inno-text-muted text-sm"><Spinner size={16} />{t("preview.wordOpening")}</div> : null}
+				{!ready && !failed ? <div role="status" className="inno-pdf-status absolute inset-0 flex items-center justify-center flex-wrap gap-2 p-6 bg-inno-workspace text-inno-text-muted text-sm"><WorkingLogo />{t("preview.wordOpening")}</div> : null}
 				{failed ? <div role="alert" className="inno-pdf-status absolute inset-0 flex items-center justify-center flex-wrap gap-2 p-6 bg-inno-workspace text-inno-text-muted text-sm"><span>{t("preview.docxFailed")}</span><Button size="xs" shape="pill" onClick={() => setAttempt((value) => value + 1)}><RotateCcw size={14} />{t("preview.wordRetry")}</Button></div> : null}
 			</div>
 		</div>

@@ -25,6 +25,7 @@ import {
 	PromptButton,
 	pushNotice,
 	Spinner,
+	WorkingLogo,
 } from "../ui/index.js";
 import { WorkspaceFileBar } from "../WorkspaceFileBar.js";
 
@@ -229,7 +230,7 @@ export const WordEditor = memo(forwardRef<WordEditorHandle, WordEditorProps>(fun
 							) : dirty ? (
 								<><span className="inno-word-save-dot h-1.5 w-1.5 shrink-0 rounded-full bg-inno-warning" aria-hidden="true" />{t("wordEditor.unsaved")}</>
 							) : ready ? (
-								<><span className="inno-word-save-dot h-1.5 w-1.5 shrink-0 rounded-full bg-inno-success" aria-hidden="true" />{savedTime ? t("wordEditor.lastSaved", { time: savedTime }) : t("wordEditor.saved")}</>
+								savedTime ? t("wordEditor.lastSaved", { time: savedTime }) : t("wordEditor.saved")
 							) : null}
 						</span>
 					</>
@@ -284,7 +285,7 @@ export const WordEditor = memo(forwardRef<WordEditorHandle, WordEditorProps>(fun
 				onChange={markDirty}
 				onFontError={onFontError}
 			/> : null}
-			{loading && !error ? <div role="status" className="inno-word-loading absolute inset-0 z-[51] flex items-center justify-center gap-2 bg-inno-workspace text-sm text-inno-text-muted"><Spinner size={18} />{t("wordEditor.loading")}</div> : null}
+			{loading && !error ? <div role="status" className="inno-word-loading absolute inset-0 z-[51] flex items-center justify-center gap-2 bg-inno-workspace text-sm text-inno-text-muted"><WorkingLogo />{t("wordEditor.loading")}</div> : null}
 			</div>
 			{confirmClose ? (
 				<Dialog scoped label={t("wordEditor.closeTitle")} className="inno-word-confirm-dialog p-0" onClose={() => setConfirmClose(false)}>

@@ -17,6 +17,22 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); vi.clearAllMocks(); });
 describe("Dialog", () => {
+ it("reserves macOS Electron titlebar clearance on the overlay and clamps content with max-h-full", () => {
+  const originalPlatform = Object.getOwnPropertyDescriptor(window.navigator, "platform");
+  Object.defineProperty(window.navigator, "platform", { configurable: true, value: "MacIntel" });
+  vi.stubGlobal("innoDesktop", {});
+  try {
+   const { unmount } = render(<Dialog label="Tall modal" onClose={vi.fn()}>Content</Dialog>);
+   const overlay = document.querySelector(".inno-dialog-overlay") as HTMLElement;
+   const dialog = screen.getByRole("dialog", { name: "Tall modal" });
+   expect(overlay.className).toContain("pt-[var(--inno-window-chrome-height)]");
+   expect(dialog.className).toContain("max-h-full");
+   unmount();
+  } finally {
+   vi.unstubAllGlobals();
+   if (originalPlatform) Object.defineProperty(window.navigator, "platform", originalPlatform);
+  }
+ });
  it("opens through Radix Dialog with accessible role, label, and overlay", () => {
   render(<Dialog label="Modal" onClose={vi.fn()}>Content</Dialog>);
   expect(showModal).not.toHaveBeenCalled();

@@ -272,7 +272,7 @@ export function AboutSettings() {
 							<span className="rounded-full bg-[var(--inno-settings-control-bg)] px-2 py-0.5 font-mono text-xs font-medium text-[var(--inno-text-muted)] shadow-[var(--inno-settings-control-shadow)]">
 								v{packageJson.version}
 							</span>
-							<SettingsStatusBadge tone={healthOk ? "success" : "danger"} dot>
+							<SettingsStatusBadge tone={healthOk ? "success" : "danger"}>
 								{healthOk ? t("settings.stats.healthy") : t("settings.stats.offline")}
 							</SettingsStatusBadge>
 						</div>
@@ -299,7 +299,7 @@ export function AboutSettings() {
 											v{updateState.latestVersion}
 										</SettingsStatusBadge>
 									) : updateState.status === "downloaded" ? (
-										<SettingsStatusBadge tone="success" dot>
+										<SettingsStatusBadge tone="success">
 											{t("settings.update.readyBadge", "已就绪")}
 										</SettingsStatusBadge>
 									) : null}

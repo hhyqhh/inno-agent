@@ -1,5 +1,6 @@
 import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { useLayoutEffect, useRef, type ReactNode } from "react";
+import { isMacDesktop } from "../../platform/desktop-bridge.js";
 import { cn } from "./cn.js";
 import { focusWithoutTooltip, suppressTooltipForFocusRestoration } from "./Tooltip.js";
 
@@ -59,13 +60,17 @@ function GlobalDialog({ children, label, className, onClose, role }: {
 	const isPromptDialog = classTokens.includes("inno-prompt-dialog");
 	const isSearchOverlay = classTokens.includes("inno-search-overlay");
 	const isConfirmDialog = classTokens.includes("inno-confirm-dialog");
+	// Reserve macOS Electron hidden-titlebar clearance so tall modals never sit beneath the native traffic lights.
+	const hasMacWindowControls = isMacDesktop();
 	const overlayClassName = cn(
 		"inno-dialog-overlay fixed inset-0 z-[80] flex items-center justify-center p-4 bg-black/40",
+		hasMacWindowControls && "pt-[var(--inno-window-chrome-height)]",
 		isPromptDialog && "inno-dialog-overlay--prompt z-[90]",
 		isSearchOverlay && "inno-dialog-overlay--search z-[250] p-6 bg-[color-mix(in_srgb,var(--inno-background)_65%,transparent)] backdrop-blur-[3px]",
+		isSearchOverlay && hasMacWindowControls && "pt-[var(--inno-window-chrome-height)]",
 	);
 	const contentClassName = cn(
-		"inno-dialog max-w-[calc(100vw-32px)] max-h-[calc(100dvh-32px)] outline-none",
+		"inno-dialog max-w-full max-h-full outline-none",
 		isPromptDialog && "m-0 p-0 border-0 bg-transparent",
 		isConfirmDialog && "m-0",
 		className,

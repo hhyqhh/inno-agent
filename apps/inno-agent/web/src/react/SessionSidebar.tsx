@@ -765,11 +765,12 @@ export function SessionSidebar({ collapsed, overlayOpen = false, onDismissOverla
 			</div>
 
 			<nav className={`space-y-0.5 pl-2 pr-3 ${compactNewChatSectionSpacing ? "pt-1 pb-1" : "py-1.5"}`}>
+				{/* Keep the new-chat row flat on press instead of inheriting Button's active scale bounce. */}
 				<NavItem
 					icon={<SquarePen size={16} strokeWidth={1.65} />}
 					label={t("nav.newChat")}
 					active={false}
-					className="inno-sidebar-new-chat-button text-[var(--inno-sidebar-title-active)] enabled:hover:text-[var(--inno-sidebar-title-active)] [&>span:first-child]:text-current"
+					className="inno-sidebar-new-chat-button text-[var(--inno-sidebar-title-active)] enabled:hover:text-[var(--inno-sidebar-title-active)] [&>span:first-child]:text-current active:enabled:scale-100"
 					trailing={hasWelcomeDraft ? (
 						<Tooltip label={t("sidebar.statusDraft")} side="right">
 							<span className="inno-sidebar-draft-badge ml-auto inline-flex h-4 w-4 flex-none items-center justify-center text-[var(--inno-session-draft)]" data-live="draft">

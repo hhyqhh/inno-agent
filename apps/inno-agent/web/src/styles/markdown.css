@@ -10,18 +10,21 @@
 /* When RTL auto-direction wraps each streaming block in a display:contents div,
  * margin on the wrapper itself is ignored by CSS layout. Put the .space-y-4
  * forwarding rule in @layer utilities at zero specificity so Tailwind utilities
- * like heading `mb-2` keep winning just as they do in static mode. */
+ * like heading `mb-2` keep winning just as they do in static mode. Exclude
+ * Streamdown's stock code block container (`dir="ltr"` directly under
+ * `.inno-markdown` for bare/unknown fences); otherwise forwarding 1rem onto
+ * `code-block-body` inside its flex column exposes the container background. */
 @layer utilities {
-	:where(.inno-markdown > div[dir]:not(:last-child) > :last-child) {
+	:where(.inno-markdown > div[dir]:not([data-streamdown="code-block"]):not(:last-child) > :last-child) {
 		margin-block-end: 1rem;
 	}
 }
 
-.inno-markdown > div[dir]:first-child > :first-child {
+.inno-markdown > div[dir]:not([data-streamdown="code-block"]):first-child > :first-child {
 	margin-top: 0;
 }
 
-.inno-markdown > div[dir]:last-child > :last-child {
+.inno-markdown > div[dir]:not([data-streamdown="code-block"]):last-child > :last-child {
 	margin-bottom: 0;
 }
 
@@ -79,6 +82,7 @@
    the chat renderer uses the shared custom surface below. */
 .inno-markdown [data-streamdown="mermaid-block"] {
 	margin-block: 0.75rem;
+	overflow: hidden;
 	border: 1px solid var(--inno-border);
 	border-radius: 0.72rem;
 	background: var(--inno-surface-muted);
@@ -227,6 +231,9 @@
 .inno-markdown-content-block,
 .inno-markdown [data-streamdown="code-block"] {
 	box-sizing: border-box;
+	/* Clip square header/body backgrounds to the rounded outer border;
+	   ToolbarMenu DropdownMenuContent portals to document.body. */
+	overflow: hidden;
 	border: 1px solid var(--inno-content-border);
 	border-radius: var(--inno-content-radius);
 	background: var(--inno-content-muted-surface);
@@ -236,7 +243,6 @@
 .inno-markdown-content-block {
 	min-width: 0;
 	margin-block: 0.75rem;
-	overflow: hidden;
 }
 
 .inno-markdown-content-block--artifact {
@@ -311,14 +317,6 @@
 	gap: 0.3rem;
 	color: var(--inno-text-muted);
 	font-size: var(--inno-font-size-micro);
-}
-
-.inno-markdown-content-status-dot {
-	width: 0.375rem;
-	height: 0.375rem;
-	border-radius: 999px;
-	background: var(--inno-accent);
-	animation: inno-markdown-content-pulse 1.4s ease-in-out infinite;
 }
 
 .inno-markdown-toolbar,
@@ -447,6 +445,10 @@
 	border: 0;
 	background: transparent;
 	box-shadow: none;
+	/* Clear Streamdown's supports-[backdrop-filter]:backdrop-blur so the 1px
+	   header divider is not blurred upward behind the copy button. */
+	-webkit-backdrop-filter: none;
+	backdrop-filter: none;
 }
 
 .inno-markdown [data-streamdown="code-block-download-button"] {
@@ -1038,7 +1040,6 @@
 }
 
 :root[data-effective-motion="reduce"] {
-	.inno-markdown-content-status-dot,
 	.inno-mermaid-spinner {
 		animation-duration: 0.001ms;
 		animation-iteration-count: 1;

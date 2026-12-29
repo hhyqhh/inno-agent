@@ -151,4 +151,22 @@ describe("Tooltip sensitivity tiers and truncation", () => {
 		);
 		expect(screen.queryByRole("tooltip")).toBeNull();
 	});
+
+	it("keeps non-hoverable tooltips pointer-transparent while hoverable tooltips remain interactive", async () => {
+		const { rerender } = render(
+			<Tooltip label="Copy">
+				<button type="button">Copy</button>
+			</Tooltip>,
+		);
+		fireEvent.keyDown(document, { key: "Tab" });
+		act(() => screen.getByRole("button", { name: "Copy" }).focus());
+		expect((await screen.findByRole("tooltip")).className).toContain("pointer-events-none");
+
+		rerender(
+			<Tooltip label="Preview" hoverable>
+				<button type="button">Copy</button>
+			</Tooltip>,
+		);
+		expect((await screen.findByRole("tooltip")).className).not.toContain("pointer-events-none");
+	});
 });

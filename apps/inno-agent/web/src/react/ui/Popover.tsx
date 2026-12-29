@@ -1,7 +1,7 @@
 import * as PopoverPrimitive from "@radix-ui/react-popover";
 import { forwardRef, type ComponentPropsWithoutRef, type ComponentRef } from "react";
 import { cn } from "./cn.js";
-import { POPOVER_SURFACE_CLASS } from "./PopoverSurface.js";
+import { POPOVER_SURFACE_CLASS, withMacTopCollisionPadding } from "./PopoverSurface.js";
 import { Tooltip, suppressTooltipForFocusRestoration } from "./Tooltip.js";
 
 export const Popover = PopoverPrimitive.Root;
@@ -33,7 +33,7 @@ export const PopoverContent = forwardRef<ComponentRef<typeof PopoverPrimitive.Co
 						"inno-ui-popover-content z-[100] max-w-[min(480px,calc(100vw-16px))] [transform-origin:var(--radix-popover-content-transform-origin,center)]",
 						className,
 					)}
-					collisionPadding={collisionPadding}
+					collisionPadding={withMacTopCollisionPadding(collisionPadding)}
 					sideOffset={sideOffset}
 					onCloseAutoFocus={(event) => {
 						suppressTooltipForFocusRestoration();

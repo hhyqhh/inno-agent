@@ -11,6 +11,8 @@ const COLLAPSE_FALLBACK_MS = {
 export interface CollapsibleProps {
 	open: boolean;
 	keepMounted?: boolean;
+	/** Start from the closed track on initial mount and expand smoothly when `open` is true. */
+	animateOnMount?: boolean;
 	id?: string;
 	duration?: "ui" | "modal";
 	className?: string;
@@ -28,6 +30,7 @@ export interface CollapsibleProps {
 export const Collapsible = memo(function Collapsible({
 	open,
 	keepMounted = false,
+	animateOnMount = false,
 	id,
 	duration = "modal",
 	className,
@@ -37,8 +40,8 @@ export const Collapsible = memo(function Collapsible({
 	const reduced = useReducedMotion();
 	const rootRef = useRef<HTMLDivElement | null>(null);
 	const [mounted, setMounted] = useState(open);
-	const [state, setState] = useState<"open" | "closed">(open ? "open" : "closed");
-	const [settled, setSettled] = useState(open);
+	const [state, setState] = useState<"open" | "closed">(open && !animateOnMount ? "open" : "closed");
+	const [settled, setSettled] = useState(open && !animateOnMount);
 
 	// Synchronously mount on open so the first frame paints at 0fr before
 	// transitioning to 1fr on the next animation frame.

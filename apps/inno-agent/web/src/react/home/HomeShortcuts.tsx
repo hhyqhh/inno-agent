@@ -11,7 +11,7 @@ import { useSkillsStore } from "../../stores/skills-store.js";
 import type { ScheduledJob } from "../../types/jobs.js";
 import { JobFormDialog } from "../jobs/JobFormDialog.js";
 import { useJobFormDialog } from "../jobs/useJobFormDialog.js";
-import { pushNotice } from "../ui/index.js";
+import { Button, pushNotice } from "../ui/index.js";
 import {
 	HOME_BRIEF_DISPLAY_MODE_CHANGED_EVENT,
 	type HomeBriefDisplayMode,
@@ -82,7 +82,7 @@ export function useHomeDashboard({
 	const [shelfPage, setShelfPage] = useState(0);
 	const [previewPage, setPreviewPage] = useState(0);
 	const [focusedReminderId, setFocusedReminderId] = useState<string | null>(null);
-	const [deckTransition, setDeckTransition] = useState<DeckTransition>("rise");
+	const [deckTransition, setDeckTransition] = useState<DeckTransition>("none");
 	const [completingId, setCompletingId] = useState<string | null>(null);
 	const [quickActionReminder, setQuickActionReminder] = useState<ScheduledJob | null>(null);
 	const [lastUndo, setLastUndo] = useState<CompletedReminderUndo | null>(null);
@@ -110,8 +110,10 @@ export function useHomeDashboard({
 			if (detail === "hidden") {
 				setOrganizerOpen(false);
 				setAllConversationsOpen(false);
+				setDeckTransition("none");
 			} else if (nextCollapsed) {
 				setAllConversationsOpen(false);
+				setDeckTransition("none");
 			}
 		};
 		window.addEventListener(HOME_BRIEF_DISPLAY_MODE_CHANGED_EVENT, onModeChanged);
@@ -124,7 +126,10 @@ export function useHomeDashboard({
 		if (briefDisplayMode === "remember") {
 			writeHomeBriefCollapsed(next);
 		}
-		if (next) setAllConversationsOpen(false);
+		if (next) {
+			setAllConversationsOpen(false);
+			setDeckTransition("none");
+		}
 	}, [briefDisplayMode]);
 
 	const workspaceById = useMemo(
@@ -402,13 +407,16 @@ export function useHomeDashboard({
 
 	const brief = briefVisible ? (
 		<>
-			<div className="inno-home-divider mb-[15px] mt-[30px] flex flex-none items-center justify-center gap-3.5 text-inno-text-subtle before:h-px before:flex-1 before:bg-[linear-gradient(to_right,transparent,var(--inno-border))] after:h-px after:flex-1 after:bg-[linear-gradient(to_left,transparent,var(--inno-border))] @max-[680px]/welcome:mt-[20px] @max-[680px]/welcome:mb-2.5">
-				<button
+			<div className="inno-home-divider mb-[15px] mt-[30px] flex flex-none items-center justify-center gap-3.5 text-inno-text-subtle before:h-px before:flex-1 before:bg-[linear-gradient(to_right,transparent,var(--inno-border))] after:h-px after:flex-1 after:bg-[linear-gradient(to_left,transparent,var(--inno-border))] @max-[640px]/welcome:mt-[20px] @max-[640px]/welcome:mb-2.5">
+				<Button
 					type="button"
+					variant="ghost"
+					size="xs"
+					shape="pill"
 					aria-expanded={!briefCollapsed}
 					aria-controls="home-brief"
 					onClick={() => setBriefCollapsed(!briefCollapsed)}
-					className="inline-flex cursor-pointer items-center gap-1 rounded-full border-0 bg-transparent px-2.5 py-[3px] text-xs text-inno-text-subtle transition-colors hover:bg-inno-surface-muted hover:text-inno-text"
+					className="min-h-0 gap-1 px-2.5 py-[3px] font-normal text-inno-text-subtle"
 				>
 					{briefCollapsed ? <ChevronDown size={13} aria-hidden="true" /> : <ChevronUp size={13} aria-hidden="true" />}
 					<span>
@@ -416,7 +424,7 @@ export function useHomeDashboard({
 							? t("home.expandOverview", "显示最近对话与快捷区")
 							: t("home.collapseOverview", "收起最近对话与快捷区")}
 					</span>
-				</button>
+				</Button>
 			</div>
 
 			<div
@@ -432,15 +440,18 @@ export function useHomeDashboard({
 						onSelectWorkspace={onSelect}
 					/>
 				) : (
-					<div className="grid grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)] gap-7 @max-[680px]/welcome:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)] @max-[680px]/welcome:gap-4 @max-[540px]/welcome:flex @max-[540px]/welcome:flex-col @max-[540px]/welcome:gap-5">
+					<div className="grid grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)] gap-7 @max-[640px]/welcome:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)] @max-[640px]/welcome:gap-4 @max-[540px]/welcome:flex @max-[540px]/welcome:flex-col @max-[540px]/welcome:gap-5">
 						<RecentConversationsCard
 							rows={conversationRows}
 							onOpenSession={onOpenSession}
 							onSelectWorkspace={onSelect}
-							onShowAll={() => setAllConversationsOpen(true)}
+							onShowAll={() => {
+								setDeckTransition("none");
+								setAllConversationsOpen(true);
+							}}
 						/>
 
-						<div className="inno-home-brief-right grid min-w-0 grid-rows-[auto_1fr] gap-[19px] @max-[680px]/welcome:gap-3.5 @max-[540px]/welcome:flex @max-[540px]/welcome:flex-col">
+						<div className="inno-home-brief-right grid min-w-0 grid-rows-[auto_1fr] gap-[19px] @max-[640px]/welcome:gap-3.5 @max-[540px]/welcome:flex @max-[540px]/welcome:flex-col">
 							<ShortcutShelf
 								items={pinnedItems}
 								page={safeShelfPage}
@@ -450,6 +461,7 @@ export function useHomeDashboard({
 								disabled={disabled}
 								onTurnPage={turnShelfPage}
 								onOpenOrganizer={() => {
+									setDeckTransition("none");
 									setPreviewPage(safeShelfPage);
 									setOrganizerOpen(true);
 								}}
@@ -466,6 +478,7 @@ export function useHomeDashboard({
 								onCompleteReminder={(job) => { void handleCompleteReminder(job); }}
 								onOpenTimeline={() => setTimelineOpen(true)}
 								onCreateReminder={() => openJobNew(true)}
+								onTransitionEnd={() => setDeckTransition("none")}
 							/>
 						</div>
 					</div>

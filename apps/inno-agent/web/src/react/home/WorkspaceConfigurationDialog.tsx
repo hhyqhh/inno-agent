@@ -184,9 +184,13 @@ export function WorkspaceConfigurationDialog({ workspace, initialName, workspace
 	const activeFilter: SkillFilter = skillFilter === "recommended" && !hasRecommendations ? "all" : skillFilter;
 
 	useEffect(() => {
-		const syncCopies = () => setDisplayCopies({ ...(useSkillsStore.getState?.()?.displayCopies ?? {}) });
-		syncCopies();
-		const unsubscribe = typeof useSkillsStore.subscribe === "function" ? useSkillsStore.subscribe(syncCopies) : undefined;
+		const initial = useSkillsStore.getState?.()?.displayCopies;
+		if (initial) setDisplayCopies((prev) => (prev === initial ? prev : initial));
+		const unsubscribe = typeof useSkillsStore.subscribe === "function"
+			? useSkillsStore.subscribe((next, prev) => {
+				if (next.displayCopies !== prev.displayCopies) setDisplayCopies(next.displayCopies);
+			})
+			: undefined;
 		const currentSkills = useSkillsStore.getState?.();
 		if (typeof currentSkills?.load === "function" && Object.keys(currentSkills.displayCopies ?? {}).length === 0) {
 			void currentSkills.load();

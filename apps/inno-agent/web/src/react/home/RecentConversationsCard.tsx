@@ -6,12 +6,13 @@ import type { WorkspaceMeta } from "../../api/workspaces.js";
 import { useSessionsStore } from "../../stores/sessions-store.js";
 import { RenameDialog } from "../RenameDialog.js";
 import {
+	Button,
 	DropdownMenu,
 	DropdownMenuContent,
 	DropdownMenuItem,
 	DropdownMenuTrigger,
 	IconButton,
-	Tooltip,
+	Input,
 } from "../ui/index.js";
 import { ConversationArt, conversationArtIndex } from "./HomeArtwork.js";
 
@@ -80,25 +81,25 @@ function ConversationRow({
 	const [menuOpen, setMenuOpen] = useState(false);
 
 	return (
-		<article className="inno-rec-row group/rec relative flex h-[71px] items-center gap-1 rounded-xl transition-colors duration-150 first:before:hidden before:pointer-events-none before:absolute before:inset-x-3 before:-top-px before:left-[63px] before:h-px before:bg-[color-mix(in_srgb,var(--inno-border)_66%,transparent)] hover:bg-[var(--inno-surface-muted)] focus-within:bg-[var(--inno-surface-muted)] @max-[745px]/welcome:h-[65px] @max-[730px]/welcome:h-[62px] @max-[560px]/welcome:h-[58px]">
+		<article className="inno-rec-row group/rec relative flex h-[71px] items-center gap-1 rounded-xl transition-colors duration-150 first:before:hidden before:pointer-events-none before:absolute before:inset-x-3 before:-top-px before:left-[63px] before:h-px before:bg-[color-mix(in_srgb,var(--inno-border)_66%,transparent)] hover:bg-[var(--inno-surface-muted)] focus-within:bg-[var(--inno-surface-muted)] @max-[640px]/welcome:h-[62px] @max-[540px]/welcome:h-[58px]">
 			<button
 				type="button"
 				onClick={() => onOpenSession(row.session.id)}
 				title={row.title}
-				className="flex h-full min-w-0 flex-1 cursor-pointer items-center gap-[13px] rounded-xl border-0 bg-transparent px-3 pr-2.5 text-start transition-colors @max-[862px]/welcome:gap-2.5 @max-[830px]/welcome:gap-2 @max-[830px]/welcome:px-2 @max-[510px]/welcome:px-1.5"
+				className="flex h-full min-w-0 flex-1 cursor-pointer items-center gap-[13px] rounded-xl border-0 bg-transparent px-3 pr-2.5 text-start transition-colors @max-[640px]/welcome:gap-2 @max-[640px]/welcome:px-2 @max-[510px]/welcome:px-1.5"
 			>
-				<ConversationArt variant={row.artVariant} size={38} className="@max-[862px]/welcome:h-[33px] @max-[862px]/welcome:w-[33px] @max-[510px]/welcome:h-[30px] @max-[510px]/welcome:w-[30px]" />
-				<span className="grid min-w-0 flex-1 gap-[3px] @max-[560px]/welcome:gap-0">
-					<strong className="truncate text-sm font-medium leading-[1.55] text-inno-text @max-[830px]/welcome:text-inno-caption @max-[510px]/welcome:text-inno-caption">
+				<ConversationArt variant={row.artVariant} size={38} className="@max-[640px]/welcome:h-[33px] @max-[640px]/welcome:w-[33px] @max-[510px]/welcome:h-[30px] @max-[510px]/welcome:w-[30px]" />
+				<span className="grid min-w-0 flex-1 gap-[3px] @max-[540px]/welcome:gap-0">
+					<strong className="truncate text-sm font-medium leading-[1.55] text-inno-text @max-[640px]/welcome:text-inno-caption">
 						{row.title}
 					</strong>
-					<small className="truncate text-xs font-normal leading-[1.5] text-inno-text-subtle @max-[830px]/welcome:text-inno-micro">
+					<small className="truncate text-xs font-normal leading-[1.5] text-inno-text-subtle @max-[640px]/welcome:text-inno-micro">
 						{row.workspace?.name ?? t("workspace.tempWorkspaceLabel")}
 					</small>
 				</span>
 				<time
 					dateTime={row.session.updatedAt}
-					className={`ml-auto shrink-0 text-xs font-normal tabular-nums text-inno-text-subtle transition-opacity duration-150 group-hover/rec:opacity-0 group-focus-within/rec:opacity-0 [@media(pointer:coarse)]:opacity-100 @max-[652px]/welcome:hidden @max-[560px]/welcome:block @max-[510px]/welcome:text-inno-micro ${menuOpen ? "opacity-0" : ""}`}
+					className={`ml-auto shrink-0 text-xs font-normal tabular-nums text-inno-text-subtle transition-opacity duration-150 group-hover/rec:opacity-0 group-focus-within/rec:opacity-0 [@media(pointer:coarse)]:opacity-100 @max-[640px]/welcome:hidden @max-[540px]/welcome:block @max-[510px]/welcome:text-inno-micro ${menuOpen ? "opacity-0" : ""}`}
 				>
 					{row.timeLabel}
 				</time>
@@ -160,18 +161,21 @@ export function RecentConversationsCard({
 
 	return (
 		<section className="inno-home-recents min-w-0">
-			<div className="mb-2.5 flex h-[30px] items-center justify-between @max-[680px]/welcome:mb-1.5">
+			<div className="mb-2.5 flex h-[30px] items-center justify-between @max-[640px]/welcome:mb-1.5">
 				<h2 className="text-base font-semibold tracking-[0.01em] text-inno-text @max-[600px]/welcome:text-sm">
 					{t("home.recentConversations", "最近对话")}
 				</h2>
-				<button
+				<Button
 					type="button"
+					variant="ghost"
+					size="xs"
+					shape="pill"
 					onClick={onShowAll}
-					className="-mr-1 inline-flex cursor-pointer items-center gap-0.5 rounded-full border-0 bg-transparent px-2 py-[5px] text-xs text-inno-text-subtle transition-colors hover:bg-inno-surface-muted hover:text-inno-text @max-[600px]/welcome:text-inno-micro"
+					className="-mr-1 min-h-0 gap-0.5 py-[5px] font-normal text-inno-text-subtle @max-[600px]/welcome:text-inno-micro"
 				>
 					<span>{t("home.allConversations", "全部对话")}</span>
 					<ChevronRight size={14} aria-hidden="true" />
-				</button>
+				</Button>
 			</div>
 
 			<div className="inno-home-card rounded-[17px] border border-inno-border bg-inno-surface px-1 py-0.5 shadow-[0_3px_9px_rgba(44,62,107,0.03)]">
@@ -235,31 +239,40 @@ export function AllConversationsView({
 	return (
 		<div className="flex min-h-0 flex-col gap-2.5">
 			<div className="flex h-[34px] flex-none items-center justify-between gap-2">
-				<button
+				<Button
 					type="button"
+					variant="ghost"
+					size="xs"
+					shape="pill"
 					onClick={onBack}
-					className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border-0 bg-transparent px-2.5 py-1 text-sm text-inno-text-muted transition-colors hover:bg-inno-surface-muted hover:text-inno-text"
+					className="-ml-2 text-inno-text-muted"
 				>
 					<ArrowLeft size={15} aria-hidden="true" />
 					<span>{t("home.backToOverview", "返回概览")}</span>
-				</button>
+				</Button>
 
 				<label className="flex items-center gap-1.5 rounded-full bg-inno-surface-muted px-3 py-1.5 text-inno-caption text-inno-text-subtle focus-within:ring-1 focus-within:ring-inno-border-strong">
 					<Search size={14} aria-hidden="true" />
-					<input
+					<Input
+						variant="bare"
 						type="text"
 						value={query}
 						onChange={(event) => setQuery(event.target.value)}
 						placeholder={t("home.searchConversations", "搜索对话或工作区…")}
 						aria-label={t("home.searchConversations", "搜索对话或工作区…")}
-						className="w-[180px] bg-transparent text-inno-caption text-inno-text outline-none placeholder:text-inno-text-subtle @max-[510px]/welcome:w-[126px]"
+						className="w-[180px] text-inno-caption @max-[510px]/welcome:w-[126px]"
 					/>
 					{query ? (
-						<Tooltip label={t("home.clearSearch")}>
-							<button type="button" onClick={() => setQuery("")} className="inline-flex cursor-pointer text-inno-text-subtle hover:text-inno-text" aria-label={t("home.clearSearch")}>
-								<X size={13} />
-							</button>
-						</Tooltip>
+						<IconButton
+							size="compact"
+							shape="pill"
+							onClick={() => setQuery("")}
+							title={t("home.clearSearch")}
+							aria-label={t("home.clearSearch")}
+							className="text-inno-text-subtle"
+						>
+							<X size={13} />
+						</IconButton>
 					) : null}
 				</label>
 			</div>

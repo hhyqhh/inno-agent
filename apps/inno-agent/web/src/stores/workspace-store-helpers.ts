@@ -11,6 +11,15 @@ export const RECENT_FILES_KEY = "inno.recentWorkspaceFiles";
 
 const privateSkillLabelsByWorkspace = new Map<string, Map<string, string>>();
 const transientComposerSkillLabels = new Map<string, string>();
+const privateSkillsListeners = new Set<() => void>();
+
+/** Subscribe to workspace private-skill metadata updates triggered by the sidebar browser. */
+export function subscribeWorkspacePrivateSkillsChanged(listener: () => void): () => void {
+	privateSkillsListeners.add(listener);
+	return () => {
+		privateSkillsListeners.delete(listener);
+	};
+}
 
 /** Cache workspace private skill display names so SmartInput bubbles can show custom labels. */
 export function setWorkspacePrivateSkillLabels(
@@ -23,7 +32,14 @@ export function setWorkspacePrivateSkillLabels(
 		const trimmed = skill.displayName?.trim();
 		if (trimmed && trimmed !== skill.key) next.set(skill.key, trimmed);
 	}
+	const prev = privateSkillLabelsByWorkspace.get(bucket);
+	const changed = !prev
+		|| prev.size !== next.size
+		|| [...next.entries()].some(([k, v]) => prev.get(k) !== v);
 	privateSkillLabelsByWorkspace.set(bucket, next);
+	if (changed) {
+		for (const listener of privateSkillsListeners) listener();
+	}
 }
 
 /** Remember a label for a skill clicked from an independently switched workspace sidebar. */
@@ -31,6 +47,11 @@ export function rememberComposerSkillLabel(key: string, displayName: string | un
 	const trimmed = displayName?.trim();
 	if (trimmed && trimmed !== key) transientComposerSkillLabels.set(key, trimmed);
 	else transientComposerSkillLabels.delete(key);
+}
+
+/** Drop a transient skill label once the corresponding skill is removed on workspace switch. */
+export function clearTransientComposerSkillLabel(key: string): void {
+	transientComposerSkillLabels.delete(key);
 }
 
 export function getWorkspacePrivateSkillLabel(workspaceId: string | null, key: string): string | undefined {

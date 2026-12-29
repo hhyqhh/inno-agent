@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { getConfigFileRevision, loadConfig, readConfiguredServerHost, saveConfig, updateConfigAsync, upsertProvider } from "./config.js";
-import { normalizeHomeShortcuts } from "./config-normalize.js";
+import { normalizeHomeQuickSkills, normalizeHomeShortcuts, normalizeUiConfig } from "./config-normalize.js";
 
 describe("config multi-process persistence", () => {
 	let dir: string;
@@ -89,6 +89,20 @@ describe("config multi-process persistence", () => {
 			{ key: "reminder:job-1", size: "wide" },
 			{ key: "reminders", size: "wide" },
 		]);
+	});
+
+	it("normalizes homeQuickSkills per workspace, capping at 4 and preserving explicit empty arrays", () => {
+		const raw = JSON.parse(
+			'{"ws-1":[" pptx ","xlsx","pptx","docx","pdf","extra"],"__temp__":[]," ":"bad","constructor":["pptx"],"ws-bad":"not-array"}',
+		);
+		expect(normalizeHomeQuickSkills(raw)).toEqual({
+			"ws-1": ["pptx", "xlsx", "docx", "pdf"],
+			__temp__: [],
+		});
+		expect(normalizeHomeQuickSkills({})).toBeUndefined();
+		expect(normalizeUiConfig({ homeQuickSkills: { "ws-1": ["pptx"] } }).homeQuickSkills).toEqual({
+			"ws-1": ["pptx"],
+		});
 	});
 
 	it("preserves masked provider headers on update/rename and removes cleared headers", () => {

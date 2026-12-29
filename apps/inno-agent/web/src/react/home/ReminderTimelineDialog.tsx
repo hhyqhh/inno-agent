@@ -207,13 +207,15 @@ export function ReminderTimelineDialog({
 									: t("home.reminderCompletedNotice", { name: lastUndo.name, defaultValue: `已完成「${lastUndo.name}」` })}
 							</span>
 						</div>
-						<button
+						<Button
 							type="button"
+							variant="link"
+							size="sm"
 							onClick={() => onUndoComplete(lastUndo)}
-							className="shrink-0 cursor-pointer border-0 bg-transparent text-inno-caption font-medium text-inno-accent hover:underline"
+							className="shrink-0"
 						>
 							{t("common.undo", "撤销")}
-						</button>
+						</Button>
 					</div>
 				) : null}
 

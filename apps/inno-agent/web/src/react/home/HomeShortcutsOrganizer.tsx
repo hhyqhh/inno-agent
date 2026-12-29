@@ -4,7 +4,7 @@ import { ArrowDown, ArrowLeft, ArrowUp, FolderPlus, Pencil, Plus, Trash2 } from 
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { ShortcutKey } from "../../stores/home-shortcuts-store.js";
-import { Button, Tooltip } from "../ui/index.js";
+import { Button, IconButton } from "../ui/index.js";
 import { PanelDragHandle, panelDragSensors } from "../ui/PanelDrag.js";
 import { type ShortcutCatalogItem, ShortcutShelf, ShortcutTurners } from "./ShortcutShelf.js";
 
@@ -94,52 +94,53 @@ function SortableOrganizerRow({
 			</button>
 
 			<div className="flex shrink-0 items-center gap-0.5 max-[890px]:gap-0" data-no-panel-drag="">
-				<Tooltip label={t("home.moveUp", "上移")}>
-					<button
-						type="button"
-						disabled={disabled || index === 0}
-						aria-label={t("home.moveCardUpAria", { label: item.label, defaultValue: `上移 ${item.label}` })}
-						onClick={() => onMove(item.key, index - 1)}
-						className="inline-flex h-[29px] w-[29px] cursor-pointer items-center justify-center rounded-full border-0 bg-transparent text-inno-text-subtle transition-colors enabled:hover:bg-inno-surface-muted enabled:hover:text-inno-text disabled:cursor-default disabled:opacity-30 max-[890px]:w-[23px]"
-					>
-						<ArrowUp size={15} aria-hidden="true" />
-					</button>
-				</Tooltip>
-				<Tooltip label={t("home.moveDown", "下移")}>
-					<button
-						type="button"
-						disabled={disabled || index === total - 1}
-						aria-label={t("home.moveCardDownAria", { label: item.label, defaultValue: `下移 ${item.label}` })}
-						onClick={() => onMove(item.key, index + 1)}
-						className="inline-flex h-[29px] w-[29px] cursor-pointer items-center justify-center rounded-full border-0 bg-transparent text-inno-text-subtle transition-colors enabled:hover:bg-inno-surface-muted enabled:hover:text-inno-text disabled:cursor-default disabled:opacity-30 max-[890px]:w-[23px]"
-					>
-						<ArrowDown size={15} aria-hidden="true" />
-					</button>
-				</Tooltip>
+				<IconButton
+					size="xs"
+					shape="pill"
+					disabled={disabled || index === 0}
+					title={t("home.moveUp", "上移")}
+					aria-label={t("home.moveCardUpAria", { label: item.label, defaultValue: `上移 ${item.label}` })}
+					onClick={() => onMove(item.key, index - 1)}
+					className="text-inno-text-subtle disabled:opacity-30 max-[890px]:w-[23px]"
+				>
+					<ArrowUp size={15} aria-hidden="true" />
+				</IconButton>
+				<IconButton
+					size="xs"
+					shape="pill"
+					disabled={disabled || index === total - 1}
+					title={t("home.moveDown", "下移")}
+					aria-label={t("home.moveCardDownAria", { label: item.label, defaultValue: `下移 ${item.label}` })}
+					onClick={() => onMove(item.key, index + 1)}
+					className="text-inno-text-subtle disabled:opacity-30 max-[890px]:w-[23px]"
+				>
+					<ArrowDown size={15} aria-hidden="true" />
+				</IconButton>
 				{canEdit && onEdit ? (
-					<Tooltip label={t("home.editCard", "编辑")}>
-						<button
-							type="button"
-							disabled={disabled}
-							aria-label={t("home.editCardAria", { label: item.label, defaultValue: `编辑 ${item.label}` })}
-							onClick={() => onEdit(item)}
-							className="inline-flex h-[29px] w-[29px] cursor-pointer items-center justify-center rounded-full border-0 bg-transparent text-inno-text-subtle transition-colors enabled:hover:bg-inno-surface-muted enabled:hover:text-inno-text disabled:cursor-default disabled:opacity-30 max-[890px]:w-[23px]"
-						>
-							<Pencil size={14} aria-hidden="true" />
-						</button>
-					</Tooltip>
-				) : null}
-				<Tooltip label={t("home.removeFromShelf", "从快捷区移除")}>
-					<button
-						type="button"
+					<IconButton
+						size="xs"
+						shape="pill"
 						disabled={disabled}
-						aria-label={t("home.removeCardAria", { label: item.label, defaultValue: `移除 ${item.label}` })}
-						onClick={() => onRemove(item, index)}
-						className="ml-1 inline-flex h-[29px] w-[29px] cursor-pointer items-center justify-center rounded-full border-0 bg-transparent text-inno-text-subtle transition-colors enabled:hover:bg-inno-danger-bg enabled:hover:text-inno-danger disabled:cursor-default disabled:opacity-30 max-[890px]:w-[23px]"
+						title={t("home.editCard", "编辑")}
+						aria-label={t("home.editCardAria", { label: item.label, defaultValue: `编辑 ${item.label}` })}
+						onClick={() => onEdit(item)}
+						className="text-inno-text-subtle disabled:opacity-30 max-[890px]:w-[23px]"
 					>
-						<Trash2 size={15} aria-hidden="true" />
-					</button>
-				</Tooltip>
+						<Pencil size={14} aria-hidden="true" />
+					</IconButton>
+				) : null}
+				<IconButton
+					variant="danger"
+					size="xs"
+					shape="pill"
+					disabled={disabled}
+					title={t("home.removeFromShelf", "从快捷区移除")}
+					aria-label={t("home.removeCardAria", { label: item.label, defaultValue: `移除 ${item.label}` })}
+					onClick={() => onRemove(item, index)}
+					className="ml-1 text-inno-text-subtle disabled:opacity-30 max-[890px]:w-[23px]"
+				>
+					<Trash2 size={15} aria-hidden="true" />
+				</IconButton>
 			</div>
 		</div>
 	);
@@ -172,14 +173,17 @@ export function HomeShortcutsOrganizer({
 
 	return (
 		<div className="relative mx-auto w-[min(856px,100%-32px)] pt-[clamp(26px,6vh,68px)] pb-10 max-[890px]:w-[calc(100%-16px)] max-[740px]:pt-[18px]">
-			<button
+			<Button
 				type="button"
+				variant="ghost"
+				size="xs"
+				shape="pill"
 				onClick={onBack}
-				className="inline-flex cursor-pointer items-center gap-1.5 border-0 bg-transparent p-0 text-inno-caption text-inno-text-subtle transition-colors hover:text-inno-accent"
+				className="-ml-2 text-inno-text-subtle"
 			>
 				<ArrowLeft size={16} aria-hidden="true" />
 				<span>{t("home.backToHome", "返回首页")}</span>
-			</button>
+			</Button>
 
 			<div className="mt-[25px] mb-[33px] flex flex-wrap items-center justify-between gap-3 max-[740px]:mt-3.5 max-[740px]:mb-5">
 				<h1 className="text-2xl font-semibold tracking-tight text-inno-text max-[740px]:text-xl">

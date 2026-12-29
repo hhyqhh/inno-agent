@@ -1,19 +1,32 @@
 import { useCallback, useEffect, useRef, type RefObject } from "react";
+import { useTranslation } from "react-i18next";
+import type { WorkspaceMeta } from "../../../api/workspaces.js";
+import { resolveSkillDisplayLabel } from "../../../i18n/skill-descriptions.js";
 import { useChatStore } from "../../../stores/chat-store.js";
-import { rememberComposerSkillLabel } from "../../../stores/workspace-store-helpers.js";
+import { useSkillsStore } from "../../../stores/skills-store.js";
+import {
+	clearTransientComposerSkillLabel,
+	getWorkspacePrivateSkillLabel,
+	rememberComposerSkillLabel,
+} from "../../../stores/workspace-store-helpers.js";
+import { isSkillAvailableInWorkspace } from "../../../utils/workspace-skills.js";
+import { pushNotice } from "../../ui/index.js";
 import type { SmartInputEngine } from "../smart-input/engine.js";
 import { tokenRegexFor } from "../smart-input/rules.js";
 
-const LEADING_RAW_SKILL_RE = /^\/skill:[^\s]+\s*/;
+const LEADING_RAW_SKILL_RE = /^\/skill:([^\s]+)\s*/;
 
 /**
- * Syncs external pending drafts and inserts `$skill` SmartInput bubbles + optional starter prompts.
+ * Syncs external pending drafts, inserts `$skill` SmartInput bubbles + optional
+ * starter prompts, and reconciles composer skills when switching workspaces.
  */
 export function useSkillQuickPrompt({
 	inputRef,
 	engineRef,
 	smartInputEnabled,
 	allowAgentCommands,
+	workspaceId,
+	workspacesList,
 	setComposerText,
 	setDraftHasContent,
 	onPickWorkspaceFiles,
@@ -22,11 +35,16 @@ export function useSkillQuickPrompt({
 	engineRef: RefObject<SmartInputEngine | null>;
 	smartInputEnabled: boolean;
 	allowAgentCommands: boolean;
+	/** Active target workspace id (`null` for temp workspace; `undefined` disables switch cleanup). */
+	workspaceId?: string | null;
+	workspacesList?: readonly WorkspaceMeta[];
 	setComposerText: (value: string) => void;
 	setDraftHasContent: (has: boolean) => void;
 	onPickWorkspaceFiles?: (paths: string[]) => void;
 }) {
-	const lastQuickStarterRef = useRef<{ value: string; slotId: number | null } | null>(null);
+	const { t, i18n } = useTranslation();
+	const lastQuickStarterRef = useRef<{ value: string; slotId: number | null; skillName: string } | null>(null);
+	const prevWorkspaceIdRef = useRef<string | null | undefined>(workspaceId);
 	const pendingComposerDraft = useChatStore((s) => s.pendingComposerDraft);
 	const pendingComposerSkill = useChatStore((s) => s.pendingComposerSkill);
 	const pendingComposerFiles = useChatStore((s) => s.pendingComposerFiles);
@@ -97,7 +115,7 @@ export function useSkillQuickPrompt({
 							el.value = nextText;
 							setComposerText(nextText);
 							setDraftHasContent(Boolean(nextText.trim()));
-							lastQuickStarterRef.current = { value: nextText, slotId: replaced.id };
+							lastQuickStarterRef.current = { value: nextText, slotId: replaced.id, skillName };
 							requestAnimationFrame(() => {
 								const target = inputRef.current;
 								if (!target) return;
@@ -147,7 +165,7 @@ export function useSkillQuickPrompt({
 				const nextCaret = trimmedPrompt ? caret + pad.length + trimmedPrompt.length : caret + pad.length;
 				setComposerText(nextText);
 				setDraftHasContent(Boolean(nextText.trim()));
-				lastQuickStarterRef.current = { value: nextText, slotId: slot.id };
+				lastQuickStarterRef.current = { value: nextText, slotId: slot.id, skillName };
 				requestAnimationFrame(() => {
 					const target = inputRef.current;
 					if (!target) return;
@@ -165,7 +183,7 @@ export function useSkillQuickPrompt({
 			: currentValue + sep + insertion;
 		setComposerText(nextText);
 		setDraftHasContent(Boolean(nextText.trim()));
-		lastQuickStarterRef.current = { value: nextText, slotId: null };
+		lastQuickStarterRef.current = { value: nextText, slotId: null, skillName };
 		requestAnimationFrame(() => {
 			const target = inputRef.current;
 			if (!target) return;
@@ -205,6 +223,129 @@ export function useSkillQuickPrompt({
 			if (rafId !== null) cancelAnimationFrame(rafId);
 		};
 	}, [allowAgentCommands, engineRef, inputRef, insertSkillPrompt, pendingComposerSkill, smartInputEnabled]);
+
+	// Reconcile composer skills when switching to a workspace that does not include them:
+	// - Unmodified quick-skill starter draft -> clear both bubble and starter prompt cleanly.
+	// - User-edited draft -> remove only unavailable skill bubbles/commands, keep user text, and notify.
+	useEffect(() => {
+		if (workspaceId === undefined) return;
+		const prevWorkspaceId = prevWorkspaceIdRef.current;
+		if (prevWorkspaceId === undefined) {
+			prevWorkspaceIdRef.current = workspaceId;
+			return;
+		}
+		if (prevWorkspaceId === workspaceId) return;
+
+		const allWorkspaces = workspacesList ?? [];
+		const targetWorkspace = workspaceId === null
+			? null
+			: allWorkspaces.find((ws) => ws.id === workspaceId);
+		// Wait until target workspace metadata is loaded before evaluating visibility.
+		if (workspaceId !== null && !targetWorkspace) return;
+		prevWorkspaceIdRef.current = workspaceId;
+
+		const el = inputRef.current;
+		if (!el) return;
+
+		const skillsStore = useSkillsStore.getState();
+		const enabledGlobalSkillNames = skillsStore.hasLoaded
+			? new Set(skillsStore.skills.filter((skill) => skill.enabled).map((skill) => skill.name))
+			: null;
+		const isAvailable = (skillName: string) => isSkillAvailableInWorkspace(skillName, {
+			workspace: targetWorkspace,
+			allWorkspaces,
+			enabledGlobalSkillNames,
+		});
+		const labelFor = (skillName: string) => {
+			const privateLabel = getWorkspacePrivateSkillLabel(prevWorkspaceId, skillName);
+			return resolveSkillDisplayLabel(
+				skillName,
+				privateLabel,
+				i18n?.language ?? "zh-CN",
+				skillsStore.displayCopies[skillName],
+			);
+		};
+
+		const engine = engineRef.current;
+		const starter = lastQuickStarterRef.current;
+		if (starter && el.value === starter.value && !isAvailable(starter.skillName)) {
+			if (engine) {
+				const staleSlots = engine.slots.filter((slot) => {
+					if (starter.slotId !== null && slot.id === starter.slotId) return true;
+					if (slot.bubbleType !== "agent" || !slot.agentCommand?.startsWith("skill:")) return false;
+					return !isAvailable(slot.agentCommand.slice("skill:".length));
+				});
+				for (const slot of staleSlots) engine.removeSlot(slot);
+			}
+			clearTransientComposerSkillLabel(starter.skillName);
+			el.value = "";
+			setComposerText("");
+			setDraftHasContent(false);
+			lastQuickStarterRef.current = null;
+			engine?.syncNow();
+			return;
+		}
+
+		const removedSlugs: string[] = [];
+		const removedLabels: string[] = [];
+		let removedAtStart = false;
+
+		if (engine) {
+			const staleSlots = engine.slots.filter((slot) => {
+				if (slot.bubbleType !== "agent" || !slot.agentCommand?.startsWith("skill:")) return false;
+				return !isAvailable(slot.agentCommand.slice("skill:".length));
+			});
+			for (const slot of staleSlots) {
+				const slug = slot.agentCommand!.slice("skill:".length);
+				const match = tokenRegexFor(slot.id).exec(el.value);
+				if (match?.index === 0) removedAtStart = true;
+				removedSlugs.push(slug);
+				removedLabels.push(labelFor(slug));
+				engine.removeSlot(slot);
+			}
+		}
+
+		const rawMatch = LEADING_RAW_SKILL_RE.exec(el.value);
+		if (rawMatch && !isAvailable(rawMatch[1])) {
+			const slug = rawMatch[1];
+			removedAtStart = true;
+			removedSlugs.push(slug);
+			removedLabels.push(labelFor(slug));
+			el.value = el.value.slice(rawMatch[0].length);
+		}
+
+		if (removedSlugs.length === 0) return;
+
+		for (const slug of removedSlugs) clearTransientComposerSkillLabel(slug);
+		let nextValue = el.value;
+		// Strip one leftover separator space after removing a leading skill bubble.
+		if (removedAtStart && nextValue.startsWith(" ")) {
+			nextValue = nextValue.slice(1);
+			el.value = nextValue;
+		}
+		setComposerText(nextValue);
+		setDraftHasContent(Boolean(nextValue.trim()));
+		lastQuickStarterRef.current = null;
+		engine?.syncNow();
+
+		const uniqueLabels = [...new Set(removedLabels)];
+		const sep = (i18n?.language ?? "zh-CN").toLowerCase().startsWith("zh") ? "、" : ", ";
+		pushNotice({
+			id: "composer-unavailable-skills-removed",
+			scope: "chat",
+			tone: "neutral",
+			title: uniqueLabels.length === 1
+				? t("chat.unavailableSkillRemovedNotice", {
+					name: uniqueLabels[0],
+					defaultValue: `已移除当前工作区不可用的技能「${uniqueLabels[0]}」`,
+				})
+				: t("chat.unavailableSkillsRemovedNotice", {
+					names: uniqueLabels.join(sep),
+					defaultValue: `已移除当前工作区不可用的技能：${uniqueLabels.join(sep)}`,
+				}),
+			duration: 3600,
+		});
+	}, [engineRef, i18n?.language, inputRef, setComposerText, setDraftHasContent, t, workspaceId, workspacesList]);
 
 	const fillPrompt = useCallback((promptText: string) => {
 		const el = inputRef.current;

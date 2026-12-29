@@ -2,7 +2,7 @@ import { Check, LayoutGrid, Plus, Search, X } from "lucide-react";
 import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { ShortcutKey } from "../../stores/home-shortcuts-store.js";
-import { Button, Dialog, IconButton } from "../ui/index.js";
+import { Button, Dialog, IconButton, Input } from "../ui/index.js";
 import type { ShortcutCatalogItem, ShortcutCatalogKind } from "./ShortcutShelf.js";
 
 type LibraryFilter = "all" | ShortcutCatalogKind;
@@ -119,23 +119,25 @@ function ShortcutLibraryDialogInner({
 
 					<label className="flex h-[35px] items-center gap-2 rounded-full border border-inno-border bg-inno-surface px-3 text-inno-caption text-inno-text-subtle focus-within:border-inno-text-subtle max-[740px]:flex-1">
 						<Search size={15} aria-hidden="true" />
-						<input
+						<Input
+							variant="bare"
 							type="text"
 							value={query}
 							onChange={(event) => setQuery(event.target.value)}
 							placeholder={t("home.searchCardsPlaceholder", "搜索卡片…")}
 							aria-label={t("home.searchCardsAria", "搜索卡片")}
-							className="w-[150px] flex-auto bg-transparent text-inno-caption text-inno-text outline-none placeholder:text-inno-text-subtle"
+							className="w-[150px] flex-auto text-inno-caption"
 						/>
 						{query ? (
-							<button
-								type="button"
+							<IconButton
+								size="compact"
+								shape="pill"
 								aria-label={t("home.clearSearch")}
 								onClick={() => setQuery("")}
-								className="grid cursor-pointer place-items-center text-inno-text-subtle hover:text-inno-text"
+								className="text-inno-text-subtle"
 							>
 								<X size={14} aria-hidden="true" />
-							</button>
+							</IconButton>
 						) : null}
 					</label>
 				</div>
@@ -196,16 +198,17 @@ function ShortcutLibraryDialogInner({
 						<div className="flex h-[90%] flex-col items-center justify-center gap-2.5 text-sm text-inno-text-subtle">
 							<Search size={24} aria-hidden="true" />
 							<span>{t("home.noMatchingCards", "没有找到匹配的卡片")}</span>
-							<button
+							<Button
 								type="button"
+								variant="link"
+								size="sm"
 								onClick={() => {
 									setFilter("all");
 									setQuery("");
 								}}
-								className="cursor-pointer border-0 bg-transparent text-inno-caption font-medium text-inno-accent hover:underline"
 							>
 								{t("home.showAllCards", "显示所有卡片")}
-							</button>
+							</Button>
 						</div>
 					)}
 				</div>
@@ -232,13 +235,15 @@ function ShortcutLibraryDialogInner({
 									})}
 								</div>
 								<span>{t("home.selectedCardsCount", { count: selectedKeys.length, defaultValue: `已选 ${selectedKeys.length} 张` })}</span>
-								<button
+								<Button
 									type="button"
+									variant="link"
+									size="xs"
 									onClick={() => setSelectedKeys([])}
-									className="cursor-pointer border-0 bg-transparent text-xs text-inno-accent hover:underline"
+									className="font-normal"
 								>
 									{t("home.clearSelected", "清空")}
-								</button>
+								</Button>
 							</>
 						) : (
 							<span>{t("home.multiSelectCardsHint", "可一次选择多张卡片")}</span>

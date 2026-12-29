@@ -247,6 +247,7 @@ export interface InnoSettings {
 		sendKeyBehavior?: SendKeyBehavior;
 		skipUpdateCheck?: boolean;
 		homeShortcuts?: Array<{ key: string; size: "standard" | "wide" }>;
+		homeQuickSkills?: Record<string, string[]>;
 		recentFiles?: Array<{ workspaceId: string | null; path: string; name: string; openedAt: number }>;
 		sidebarState?: {
 			collapsedGroups?: string[];

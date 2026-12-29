@@ -55,22 +55,41 @@ describe("ChatWelcome time-based greeting", () => {
 		vi.useFakeTimers();
 		vi.setSystemTime(new Date(2026, 11, 28, hour, 15, 0));
 
-		render(<ChatWelcome questionHint={null} busyBlocker={null} composer={null} wsError="" />);
+		render(<ChatWelcome busyBlocker={null} composer={null} wsError="" />);
 
 		const heading = screen.getByRole("heading", { level: 1 });
 		expect(heading.textContent).toBe(expected);
 		expect(heading.querySelector(".inno-welcome-accent")?.textContent).toBe("探索");
-		// Follow the welcome container width rather than the native window viewport
-		// so opening the right workspace from a narrow window does not jump title size.
-		expect(heading.className).toContain("@max-[510px]/welcome:text-[22px]");
-		expect(heading.className).not.toMatch(/(?<![@/])max-\[510px\]:text-\[22px\]/);
+		// Follow the welcome container width continuously via cqi (no viewport or 510px step jumps).
+		expect(heading.className).toContain("text-[length:clamp(22px,calc(12px_+_3.4cqi),34px)]");
+		expect(heading.className).toContain("[:lang(en)_&]:text-[length:clamp(15px,4.2cqi,30px)]");
+		expect(heading.className).not.toMatch(/max-\[\d+px\]/);
+	});
+
+	it("locks the dashboard heading slot height and bottom margin so horizontal sidebar drags do not shift the composer vertically", () => {
+		const { container } = render(
+			<ChatWelcome
+				busyBlocker={null}
+				composer={<div data-testid="composer" />}
+				shortcuts={<div data-testid="shortcuts" />}
+				wsError=""
+			/>,
+		);
+		const headingWrap = container.querySelector(".inno-chat-welcome-heading");
+		const heading = screen.getByRole("heading", { level: 1 });
+		const titleSlot = heading.parentElement;
+
+		expect(headingWrap?.className).toContain("mb-[29px]");
+		expect(headingWrap?.className).not.toMatch(/@max-\[\d+px\]\/welcome:mb-/);
+		expect(titleSlot?.className).toContain("h-[49px]");
+		expect(titleSlot?.className).toContain("items-end");
 	});
 
 	it("updates greeting when time crosses into the next period", () => {
 		vi.useFakeTimers();
 		vi.setSystemTime(new Date(2026, 11, 28, 10, 59, 30));
 
-		render(<ChatWelcome questionHint={null} busyBlocker={null} composer={null} wsError="" />);
+		render(<ChatWelcome busyBlocker={null} composer={null} wsError="" />);
 		expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("早上好，想探索什么？");
 
 		act(() => {
@@ -98,7 +117,7 @@ describe("ChatWelcome intro animation gating", () => {
 
 		try {
 			const { container, rerender } = render(
-				<ChatWelcome questionHint={null} busyBlocker={null} composer={null} wsError="" introReady={false} />,
+				<ChatWelcome busyBlocker={null} composer={null} wsError="" introReady={false} />,
 			);
 			const section = container.querySelector("section.inno-chat-welcome-section");
 			expect(section?.hasAttribute("data-intro")).toBe(false);
@@ -109,7 +128,7 @@ describe("ChatWelcome intro animation gating", () => {
 			});
 			expect(section?.hasAttribute("data-intro")).toBe(false);
 
-			rerender(<ChatWelcome questionHint={null} busyBlocker={null} composer={null} wsError="" introReady />);
+			rerender(<ChatWelcome busyBlocker={null} composer={null} wsError="" introReady />);
 			expect(section?.hasAttribute("data-intro")).toBe(true);
 
 			act(() => {
@@ -125,7 +144,7 @@ describe("ChatWelcome intro animation gating", () => {
 describe("ChatWelcome organizer container", () => {
 	it("defines the welcome inline-size container so ShortcutShelf container queries resolve inside organizer mode", () => {
 		const { container } = render(
-			<ChatWelcome questionHint={null} busyBlocker={null} composer={null} wsError="" organizerOpen organizer={<div data-testid="organizer" />} />,
+			<ChatWelcome busyBlocker={null} composer={null} wsError="" organizerOpen organizer={<div data-testid="organizer" />} />,
 		);
 		const organizerWrapper = container.querySelector(".inno-stable-scroll");
 		expect(organizerWrapper?.className).toContain("[container-type:inline-size]");

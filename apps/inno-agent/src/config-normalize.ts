@@ -232,6 +232,39 @@ export function normalizeHomeShortcuts(raw: unknown): InnoHomeShortcutCard[] {
 	return result;
 }
 
+export const MAX_HOME_QUICK_SKILLS = 4;
+
+const UNSAFE_RECORD_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+
+export function normalizeHomeQuickSkillList(raw: unknown): string[] {
+	if (!Array.isArray(raw)) return [];
+	const seen = new Set<string>();
+	const result: string[] = [];
+	for (const entry of raw) {
+		if (typeof entry !== "string") continue;
+		const trimmed = entry.trim();
+		if (!trimmed || seen.has(trimmed)) continue;
+		seen.add(trimmed);
+		result.push(trimmed);
+		if (result.length >= MAX_HOME_QUICK_SKILLS) break;
+	}
+	return result;
+}
+
+export function normalizeHomeQuickSkills(raw: unknown): Record<string, string[]> | undefined {
+	if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+	const out: Record<string, string[]> = {};
+	let count = 0;
+	for (const [rawKey, rawValue] of Object.entries(raw as Record<string, unknown>)) {
+		const key = rawKey.trim();
+		if (!key || UNSAFE_RECORD_KEYS.has(key) || !Array.isArray(rawValue)) continue;
+		out[key] = normalizeHomeQuickSkillList(rawValue);
+		count += 1;
+		if (count >= 200) break;
+	}
+	return count > 0 ? out : undefined;
+}
+
 export function normalizeRecentFiles(raw: unknown): InnoRecentWorkspaceFile[] {
 	if (!Array.isArray(raw)) return [];
 	const seen = new Set<string>();
@@ -310,6 +343,10 @@ export function normalizeUiConfig(ui: Partial<InnoUiConfig> | undefined): InnoUi
 	};
 	if (Array.isArray(ui?.homeShortcuts)) {
 		normalized.homeShortcuts = normalizeHomeShortcuts(ui.homeShortcuts);
+	}
+	const homeQuickSkills = normalizeHomeQuickSkills(ui?.homeQuickSkills);
+	if (homeQuickSkills) {
+		normalized.homeQuickSkills = homeQuickSkills;
 	}
 	if (Array.isArray(ui?.recentFiles)) {
 		normalized.recentFiles = normalizeRecentFiles(ui.recentFiles);

@@ -12,7 +12,7 @@ import {
 } from "./ReminderTimelineDialog.js";
 import { ShortcutTurners } from "./ShortcutShelf.js";
 
-export type DeckTransition = "rise" | "prev" | "next";
+export type DeckTransition = "none" | "rise" | "prev" | "next";
 
 function getCalendarTearLabel(date: Date, language: string): { month: string; day: number } {
 	const day = date.getDate();
@@ -152,6 +152,7 @@ export interface ReminderStackCardProps {
 	onCompleteReminder: (job: ScheduledJob) => void;
 	onOpenTimeline: () => void;
 	onCreateReminder: () => void;
+	onTransitionEnd?: () => void;
 }
 
 /** Stacked tear-off calendar reminder card (`data-depth="0..3"`) inside the welcome brief. */
@@ -165,6 +166,7 @@ export function ReminderStackCard({
 	onCompleteReminder,
 	onOpenTimeline,
 	onCreateReminder,
+	onTransitionEnd,
 }: ReminderStackCardProps) {
 	const { t, i18n } = useTranslation();
 
@@ -187,7 +189,9 @@ export function ReminderStackCard({
 		? "inno-task-card--prev"
 		: transition === "next"
 			? "inno-task-card--next"
-			: "inno-task-card--rise";
+			: transition === "rise"
+				? "inno-task-card--rise"
+				: "";
 
 	return (
 		<section
@@ -200,13 +204,13 @@ export function ReminderStackCard({
 				}
 			}}
 		>
-			<div className="mb-2 flex h-[30px] items-center justify-between @max-[680px]/welcome:mb-1.5">
+			<div className="mb-2 flex h-[30px] items-center justify-between @max-[640px]/welcome:mb-1.5">
 				<h2 className="text-base font-semibold tracking-[0.01em] text-inno-text @max-[600px]/welcome:text-sm @max-[460px]/welcome:text-inno-caption">
 					{t("home.reminders")}
 				</h2>
 				<div className="flex items-center gap-[3px]">
 					{total > 1 ? (
-						<div className="mr-1 border-r border-inno-border pr-2 @max-[680px]/welcome:pr-1">
+						<div className="mr-1 border-r border-inno-border pr-2 @max-[640px]/welcome:pr-1">
 							<ShortcutTurners
 								page={currentIndex}
 								totalPages={total}
@@ -216,24 +220,27 @@ export function ReminderStackCard({
 							/>
 						</div>
 					) : null}
-					<Tooltip label={t("home.createReminder", "新建提醒")}>
-						<button
-							type="button"
-							aria-label={t("home.createReminder", "新建提醒")}
-							onClick={onCreateReminder}
-							className="inline-flex h-[26px] w-[26px] cursor-pointer items-center justify-center rounded-full border-0 bg-transparent text-xs text-inno-text-subtle transition-colors hover:bg-inno-surface-muted hover:text-inno-text"
-						>
-							<Plus size={16} aria-hidden="true" />
-						</button>
-					</Tooltip>
-					<button
+					<IconButton
+						size="xs"
+						shape="pill"
+						title={t("home.createReminder", "新建提醒")}
+						aria-label={t("home.createReminder", "新建提醒")}
+						onClick={onCreateReminder}
+						className="h-[26px] w-[26px] min-h-0 text-inno-text-subtle"
+					>
+						<Plus size={16} aria-hidden="true" />
+					</IconButton>
+					<Button
 						type="button"
+						variant="ghost"
+						size="xs"
+						shape="pill"
 						onClick={onOpenTimeline}
-						className="-mr-1 inline-flex cursor-pointer items-center gap-0.5 rounded-full border-0 bg-transparent px-2 py-[5px] text-xs text-inno-text-subtle transition-colors hover:bg-inno-surface-muted hover:text-inno-text @max-[600px]/welcome:text-inno-micro"
+						className="-mr-1 min-h-0 gap-0.5 py-[5px] font-normal text-inno-text-subtle @max-[600px]/welcome:text-inno-micro"
 					>
 						<span>{t("home.allReminders", "全部提醒")}</span>
 						<ChevronRight size={14} className="@max-[520px]/welcome:hidden" aria-hidden="true" />
-					</button>
+					</Button>
 				</div>
 			</div>
 
@@ -245,7 +252,15 @@ export function ReminderStackCard({
 			>
 				<div
 					key={current?.id ?? "empty"}
-					className={`relative z-[1] flex min-h-[76px] min-w-0 flex-1 items-center overflow-hidden rounded-[15px] border border-[var(--inno-reminder-border)] bg-[linear-gradient(103deg,var(--inno-reminder-bg-start),var(--inno-reminder-bg-end))] before:pointer-events-none before:absolute before:inset-0 before:rounded-[inherit] before:bg-[var(--inno-reminder-check-hover)] before:opacity-0 before:transition-opacity hover:before:opacity-100 @max-[745px]/welcome:min-h-[73px] ${total > 1 ? "shadow-[0_3px_6px_rgba(151,96,26,0.04)]" : ""} ${cardAnimationClass}`}
+					onAnimationEnd={(event) => {
+						if (
+							event.target === event.currentTarget
+							&& (event.animationName === "innoTaskDeckRise" || event.animationName === "innoTaskTurn")
+						) {
+							onTransitionEnd?.();
+						}
+					}}
+					className={`relative z-[1] flex min-h-[76px] min-w-0 flex-1 items-center overflow-hidden rounded-[15px] border border-[var(--inno-reminder-border)] bg-[linear-gradient(103deg,var(--inno-reminder-bg-start),var(--inno-reminder-bg-end))] before:pointer-events-none before:absolute before:inset-0 before:rounded-[inherit] before:bg-[var(--inno-reminder-check-hover)] before:opacity-0 before:transition-opacity hover:before:opacity-100 @max-[640px]/welcome:min-h-[73px] ${total > 1 ? "shadow-[0_3px_6px_rgba(151,96,26,0.04)]" : ""}${cardAnimationClass ? ` ${cardAnimationClass}` : ""}`}
 				>
 					{current ? (
 						<>

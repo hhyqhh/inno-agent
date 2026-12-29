@@ -2,6 +2,7 @@ import { readFile } from "node:fs/promises";
 import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { TooltipProvider, clearNotices, NoticeHost } from "../ui/index.js";
+import { useHomeQuickSkillsStore } from "../../stores/home-quick-skills-store.js";
 import { useHomeShortcutsStore } from "../../stores/home-shortcuts-store.js";
 import { useJobsStore } from "../../stores/jobs-store.js";
 import { useSessionsStore } from "../../stores/sessions-store.js";
@@ -25,6 +26,8 @@ const mockCreateJob = vi.fn();
 const mockCompleteReminder = vi.fn();
 const mockUndoCompleteReminder = vi.fn();
 const mockUpdateSessionName = vi.fn();
+const mockListWorkspacePrivateSkills = vi.fn(async (..._args: unknown[]) => []);
+const mockSaveHomeQuickSkills = vi.fn(async (..._args: unknown[]) => ({}));
 
 vi.mock("react-i18next", () => ({
 	useTranslation: () => ({ t: (key: string) => key, i18n: { language: "zh-CN" } }),
@@ -46,6 +49,21 @@ vi.mock("../../api/sessions.js", async (importOriginal) => {
 		updateSessionName: (...args: unknown[]) => mockUpdateSessionName(...args),
 	};
 });
+vi.mock("../../api/workspace.js", async (importOriginal) => {
+	const actual = await importOriginal<typeof import("../../api/workspace.js")>();
+	return {
+		...actual,
+		listWorkspacePrivateSkills: (...args: unknown[]) => mockListWorkspacePrivateSkills(...args),
+	};
+});
+vi.mock("../../api/settings.js", async (importOriginal) => {
+	const actual = await importOriginal<typeof import("../../api/settings.js")>();
+	return {
+		...actual,
+		saveHomeQuickSkills: (...args: unknown[]) => mockSaveHomeQuickSkills(...args),
+		syncHomeQuickSkillsMap: vi.fn(async () => ({})),
+	};
+});
 
 beforeAll(() => {
 	if (!HTMLDialogElement.prototype.showModal) {
@@ -61,6 +79,7 @@ afterEach(() => {
 	window.localStorage.clear();
 	delete document.documentElement.dataset.theme;
 	useHomeShortcutsStore.getState().update([]);
+	useHomeQuickSkillsStore.setState({ byWorkspace: {} });
 	useSessionsStore.setState(useSessionsStore.getInitialState(), true);
 	useJobsStore.setState(useJobsStore.getInitialState(), true);
 	useSkillsStore.setState(useSkillsStore.getInitialState(), true);
@@ -143,8 +162,8 @@ describe("SkillQuickBar", () => {
 
 		const bar = screen.getByRole("region", { name: "home.quickSkills" });
 		const pills = within(bar).getAllByRole("button");
-		// 4 quick pills + 1 More button
-		expect(pills).toHaveLength(5);
+		// 4 quick pills + split capsule (More + Manage)
+		expect(pills).toHaveLength(6);
 
 		fireEvent.click(pills[0]!);
 		expect(onPickSkill).toHaveBeenCalledTimes(1);
@@ -157,6 +176,130 @@ describe("SkillQuickBar", () => {
 		expect(screen.queryByText(/storm/i)).toBeNull();
 		fireEvent.click(screen.getByRole("button", { name: "home.browseSkills" }));
 		expect(onOpenSkillsPage).toHaveBeenCalledOnce();
+	});
+
+	it("manages per-workspace quick skills: replace, swap, save empty (keeping split pill), restore, and unsaved guard", () => {
+		useSkillsStore.setState({
+			hasLoaded: true,
+			skills: [
+				{ name: "k12-lesson-planning", description: "Lesson plan", category: "教学辅导", enabled: true },
+				{ name: "pptx", description: "Slides", category: "文档处理", enabled: true },
+				{ name: "xlsx", description: "Sheets", category: "文档处理", enabled: true },
+				{ name: "storm-research", description: "Research", category: "研究检索", enabled: true },
+				{ name: "pdf", description: "PDF", category: "文档处理", enabled: true },
+			] as never,
+		});
+		const ws: WorkspaceMeta = {
+			...SAMPLE_WORKSPACES[0]!,
+			skillScope: "all",
+		};
+
+		render(
+			<TooltipProvider>
+				<NoticeHost />
+				<SkillQuickBar
+					workspace={ws}
+					onPickSkill={vi.fn()}
+					onOpenSkillsPage={vi.fn()}
+				/>
+			</TooltipProvider>,
+		);
+
+		// Open manage dialog via the split pill settings button.
+		fireEvent.click(screen.getByRole("button", { name: "home.manageQuickSkills" }));
+		const dialog = screen.getByRole("dialog", { name: "home.manageQuickSkills" });
+
+		// Full (4/4): pick an unpinned skill (pdf) to enter incoming-replace mode, then click slot 1.
+		const pdfCatalogBtn = within(dialog).getByRole("button", { name: /pdf/i });
+		fireEvent.click(pdfCatalogBtn);
+		expect(pdfCatalogBtn.getAttribute("data-replace")).toBe("true");
+		const slotButtons = within(dialog).getAllByRole("button", { name: "home.quickSkillSlotAria" });
+		fireEvent.click(slotButtons[0]!);
+		expect(within(dialog).getByRole("button", { name: /pdf/i }).getAttribute("data-picked")).toBe("true");
+
+		// Unsaved close triggers confirmation card; continue editing keeps dialog open.
+		fireEvent.click(within(dialog).getByRole("button", { name: "common.cancel" }));
+		const alertDialog = within(dialog).getByRole("alertdialog");
+		fireEvent.click(within(alertDialog).getByRole("button", { name: "home.continueEditing" }));
+		expect(within(dialog).queryByRole("alertdialog")).toBeNull();
+
+		// Remove all 4 slots and save empty list -> home keeps only the split More | Manage capsule.
+		for (let i = 0; i < 4; i++) {
+			const removeButtons = within(dialog).getAllByRole("button", { name: "home.removeQuickSkillAria" });
+			fireEvent.click(removeButtons[0]!);
+		}
+		fireEvent.click(within(dialog).getByRole("button", { name: "common.save" }));
+
+		expect(useHomeQuickSkillsStore.getState().byWorkspace[ws.id]).toEqual([]);
+		expect(mockSaveHomeQuickSkills).toHaveBeenCalledWith(ws.id, []);
+
+		const bar = screen.getByRole("region", { name: "home.quickSkills" });
+		expect(within(bar).getAllByRole("button")).toHaveLength(2);
+		expect(within(bar).getByRole("button", { name: "home.moreSkills" })).toBeTruthy();
+		expect(within(bar).getByRole("button", { name: "home.manageQuickSkills" })).toBeTruthy();
+
+		// Re-open, restore recommended, and save -> persists null and restores 4 pills.
+		fireEvent.click(within(bar).getByRole("button", { name: "home.manageQuickSkills" }));
+		const reopened = screen.getByRole("dialog", { name: "home.manageQuickSkills" });
+		fireEvent.click(within(reopened).getByRole("button", { name: "home.restoreRecommended" }));
+		fireEvent.click(within(reopened).getByRole("button", { name: "common.save" }));
+
+		expect(useHomeQuickSkillsStore.getState().byWorkspace[ws.id]).toBeUndefined();
+		expect(mockSaveHomeQuickSkills).toHaveBeenLastCalledWith(ws.id, null);
+		expect(within(bar).getAllByRole("button")).toHaveLength(6);
+	});
+
+	it("merges workspace private skills into quick pills and manage catalog", async () => {
+		useSkillsStore.setState({
+			hasLoaded: true,
+			skills: [
+				{ name: "pptx", description: "Slides", category: "文档处理", enabled: true },
+			] as never,
+		});
+		mockListWorkspacePrivateSkills.mockResolvedValueOnce([
+			{
+				key: "custom-math-helper",
+				displayName: "数学私有助手",
+				description: "针对本班分数的私有技能",
+				icon: "spark",
+				format: "dir",
+				path: ".skills/custom-math-helper/SKILL.md",
+				updatedAt: "2026-10-02T00:00:00Z",
+			},
+		] as never);
+		const onPickSkill = vi.fn();
+		const ws: WorkspaceMeta = {
+			...SAMPLE_WORKSPACES[0]!,
+			skillNames: ["pptx"],
+			privateSkillNames: ["custom-math-helper"],
+			skillScope: "selected",
+		};
+
+		render(
+			<TooltipProvider>
+				<SkillQuickBar
+					workspace={ws}
+					onPickSkill={onPickSkill}
+					onOpenSkillsPage={vi.fn()}
+				/>
+			</TooltipProvider>,
+		);
+
+		await waitFor(() => {
+			expect(screen.getByRole("button", { name: "数学私有助手" })).toBeTruthy();
+		});
+
+		fireEvent.click(screen.getByRole("button", { name: "数学私有助手" }));
+		expect(onPickSkill).toHaveBeenCalledWith(
+			"custom-math-helper",
+			expect.stringContaining("数学私有助手"),
+		);
+		expect(getWorkspacePrivateSkillLabel(ws.id, "custom-math-helper")).toBe("数学私有助手");
+
+		// Private category tab appears in the manager dialog.
+		fireEvent.click(screen.getByRole("button", { name: "home.manageQuickSkills" }));
+		const dialog = screen.getByRole("dialog", { name: "home.manageQuickSkills" });
+		expect(within(dialog).getByRole("button", { name: "home.quickSkillsPrivateCategory" })).toBeTruthy();
 	});
 });
 
@@ -496,7 +639,7 @@ describe("HomeShortcuts v2 brief dashboard, reminders, and organizer", () => {
 		const createDialog = screen.getByRole("dialog", { name: "jobs.form.newTitle" });
 		const nameInput = within(createDialog).getByPlaceholderText("jobs.form.namePlaceholder");
 		fireEvent.change(nameInput, { target: { value: "午休拉伸提醒" } });
-		fireEvent.click(within(createDialog).getByRole("button", { name: "common.save" }));
+		fireEvent.click(within(createDialog).getByRole("button", { name: "jobs.form.createTask" }));
 
 		await waitFor(() => {
 			expect(mockCreateJob).toHaveBeenCalledWith(
@@ -515,6 +658,70 @@ describe("HomeShortcuts v2 brief dashboard, reminders, and organizer", () => {
 		fireEvent.click(screen.getByRole("button", { name: "home.editReminder" }));
 		const editDialog = screen.getByRole("dialog", { name: "jobs.form.editTitle" });
 		expect((within(editDialog).getByPlaceholderText("jobs.form.namePlaceholder") as HTMLInputElement).value).toBe("午休拉伸提醒");
+	});
+
+	it("does not replay reminder card animation on mount or when returning from organizer, all conversations, or collapse", () => {
+		window.localStorage.setItem(HOME_BRIEF_DISPLAY_MODE_STORAGE_KEY, "expanded");
+		useJobsStore.setState({
+			hasLoaded: true,
+			jobs: [
+				makeReminderJob({ id: "job-1", name: "提醒一" }),
+				makeReminderJob({ id: "job-2", name: "提醒二", nextRunAt: new Date(Date.now() + 2 * 86_400_000).toISOString() }),
+			],
+		});
+		useSkillsStore.setState({ hasLoaded: true, skills: [] });
+
+		render(
+			<TooltipProvider>
+				<HomeShortcuts
+					workspaces={SAMPLE_WORKSPACES}
+					workspacesLoading={false}
+					selectedId={null}
+					onSelect={vi.fn()}
+					onOpenSession={vi.fn()}
+					onCreate={vi.fn()}
+					onEdit={vi.fn()}
+				/>
+			</TooltipProvider>,
+		);
+
+		const getReminderCard = () => document.querySelector(".inno-task-stack > div");
+		const hasAnimClass = (el: Element | null) => Boolean(
+			el?.classList.contains("inno-task-card--rise")
+			|| el?.classList.contains("inno-task-card--prev")
+			|| el?.classList.contains("inno-task-card--next"),
+		);
+
+		expect(hasAnimClass(getReminderCard())).toBe(false);
+
+		// Turning reminders plays the transition class and clears it on animation end.
+		fireEvent.click(screen.getByRole("button", { name: "home.nextReminder" }));
+		expect(getReminderCard()?.classList.contains("inno-task-card--next")).toBe(true);
+		// React binds onAnimationEnd to webkitAnimationEnd in jsdom because window.AnimationEvent is absent.
+		const animationEndType = "AnimationEvent" in window ? "animationend" : "webkitAnimationEnd";
+		const unrelatedEnd = Object.assign(new Event(animationEndType, { bubbles: true }), { animationName: "other" });
+		fireEvent(getReminderCard()!, unrelatedEnd);
+		expect(getReminderCard()?.classList.contains("inno-task-card--next")).toBe(true);
+		const animEnd = Object.assign(new Event(animationEndType, { bubbles: true }), { animationName: "innoTaskTurn" });
+		fireEvent(getReminderCard()!, animEnd);
+		expect(hasAnimClass(getReminderCard())).toBe(false);
+
+		// Leaving mid-transition and returning must clear the stale transition class.
+		fireEvent.click(screen.getByRole("button", { name: "home.nextReminder" }));
+		expect(getReminderCard()?.classList.contains("inno-task-card--next")).toBe(true);
+		fireEvent.click(screen.getByRole("button", { name: "home.manage" }));
+		fireEvent.click(screen.getByRole("button", { name: "home.backToHome" }));
+		expect(hasAnimClass(getReminderCard())).toBe(false);
+
+		fireEvent.click(screen.getByRole("button", { name: "home.nextReminder" }));
+		fireEvent.click(screen.getByRole("button", { name: "home.allConversations" }));
+		fireEvent.click(screen.getByRole("button", { name: "home.backToOverview" }));
+		expect(hasAnimClass(getReminderCard())).toBe(false);
+
+		fireEvent.click(screen.getByRole("button", { name: "home.nextReminder" }));
+		fireEvent.click(screen.getByRole("button", { name: "home.collapseOverview" }));
+		fireEvent.click(screen.getByRole("button", { name: "home.expandOverview" }));
+		expect(hasAnimClass(getReminderCard())).toBe(false);
 	});
 });
 
@@ -664,5 +871,117 @@ describe("useSkillQuickPrompt $skill bubble and starter prompt insertion", () =>
 		expect(resolveSkillDisplayLabel("class-exam-review", getWorkspacePrivateSkillLabel("ws-label-a", "class-exam-review"), "zh-CN")).toBe("期中讲评助手");
 		expect(resolveSkillDisplayLabel("custom-slug", "自定义技能", "zh-CN")).toBe("自定义技能");
 		setWorkspacePrivateSkillLabels("ws-label-a", []);
+	});
+
+	it("clears unmodified quick-skill starters and strips only unavailable bubbles from edited drafts on workspace switch", () => {
+		useSkillsStore.setState({
+			hasLoaded: true,
+			skills: [
+				{ name: "pptx", description: "Slides", category: "文档处理", enabled: true },
+			] as never,
+		});
+		const wsClass: WorkspaceMeta = {
+			...SAMPLE_WORKSPACES[0]!,
+			id: "ws-classroom",
+			name: "课堂互动",
+			skillScope: "selected",
+			skillNames: ["pptx"],
+			privateSkillNames: ["classroom-web-gen"],
+		};
+		const wsLean: WorkspaceMeta = {
+			...SAMPLE_WORKSPACES[1]!,
+			id: "ws-lean",
+			name: "AI4Math Lean 形式化",
+			skillScope: "selected",
+			skillNames: ["pptx"],
+			privateSkillNames: ["lean4-interactive"],
+		};
+		const workspacesList = [wsClass, wsLean];
+		setWorkspacePrivateSkillLabels(wsClass.id, [{ key: "classroom-web-gen", displayName: "课堂网页生成器" }]);
+
+		const textarea = document.createElement("textarea");
+		const slots: Array<{ id: number; bubbleType: string; agentCommand: string; word: string }> = [];
+		let nextId = 1;
+		const insertAgentCommandAsBubble = vi.fn((commandName: string, start = 0, end = textarea.value.length) => {
+			const slot = { id: nextId++, bubbleType: "agent", agentCommand: commandName, word: `/${commandName}` };
+			slots.push(slot);
+			const token = `{${slotChar(slot.id)}}`;
+			textarea.value = textarea.value.slice(0, start) + token + textarea.value.slice(end);
+			textarea.setSelectionRange(start + token.length, start + token.length);
+			return slot;
+		});
+		const removeSlot = vi.fn((slot: { id: number }) => {
+			const idx = slots.findIndex((s) => s.id === slot.id);
+			if (idx >= 0) slots.splice(idx, 1);
+			textarea.value = textarea.value.replace(`{${slotChar(slot.id)}}`, "");
+		});
+		const engine = {
+			slots,
+			insertAgentCommandAsBubble,
+			removeSlot,
+			syncNow: vi.fn(),
+		};
+		const engineRef = { current: engine } as unknown as Parameters<typeof useSkillQuickPrompt>[0]["engineRef"];
+		const inputRef = { current: textarea };
+		const setComposerText = vi.fn((next: string) => { textarea.value = next; });
+		const setDraftHasContent = vi.fn();
+
+		render(<NoticeHost />);
+
+		const { result, rerender } = renderHook(
+			({ workspaceId }: { workspaceId: string | null }) =>
+				useSkillQuickPrompt({
+					inputRef,
+					engineRef,
+					smartInputEnabled: true,
+					allowAgentCommands: true,
+					workspaceId,
+					workspacesList,
+					setComposerText,
+					setDraftHasContent,
+				}),
+			{ initialProps: { workspaceId: wsClass.id as string | null } },
+		);
+
+		// 1. Unmodified quick-skill starter for a private skill -> switching to a workspace without it clears both bubble & text.
+		rememberComposerSkillLabel("classroom-web-gen", "课堂网页生成器");
+		act(() => {
+			result.current.insertSkillPrompt("classroom-web-gen", "请使用「课堂网页生成器」帮我完成以下任务：");
+		});
+		expect(slots).toHaveLength(1);
+		expect(textarea.value).toContain("课堂网页生成器");
+
+		rerender({ workspaceId: wsLean.id });
+		expect(slots).toHaveLength(0);
+		expect(textarea.value).toBe("");
+		expect(setDraftHasContent).toHaveBeenLastCalledWith(false);
+		expect(screen.queryByText("chat.unavailableSkillRemovedNotice")).toBeNull();
+
+		// 2. Shared skill (pptx in both ws-lean & ws-classroom) -> switching preserves both bubble and text.
+		act(() => {
+			result.current.insertSkillPrompt("pptx", "制作 10 页教学课件");
+		});
+		expect(slots).toHaveLength(1);
+		rerender({ workspaceId: wsClass.id });
+		expect(slots).toHaveLength(1);
+		expect(textarea.value).toContain("制作 10 页教学课件");
+
+		// 3. User-edited draft with an unavailable private skill -> switching strips only the bubble, keeps user text, and notifies.
+		textarea.value = "";
+		slots.length = 0;
+		rememberComposerSkillLabel("classroom-web-gen", "课堂网页生成器");
+		act(() => {
+			result.current.insertSkillPrompt("classroom-web-gen", "请使用「课堂网页生成器」帮我完成以下任务：");
+		});
+		const activeSlotId = slots[0]!.id;
+		textarea.value = `{${slotChar(activeSlotId)}} 帮我做一个分数互动游戏`;
+
+		rerender({ workspaceId: null }); // Temp workspace has no private skills from ws-classroom.
+		expect(slots).toHaveLength(0);
+		expect(textarea.value).toBe("帮我做一个分数互动游戏");
+		expect(setDraftHasContent).toHaveBeenLastCalledWith(true);
+		expect(screen.getByText("chat.unavailableSkillRemovedNotice")).toBeTruthy();
+
+		setWorkspacePrivateSkillLabels(wsClass.id, []);
 	});
 });

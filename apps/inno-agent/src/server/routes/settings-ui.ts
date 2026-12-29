@@ -1,5 +1,7 @@
 import { getAgentExecutor } from "../../agent/executor.js";
 import {
+	normalizeHomeQuickSkillList,
+	normalizeHomeQuickSkills,
 	normalizeHomeShortcuts,
 	normalizeRecentFiles,
 	normalizeSidebarState,
@@ -181,6 +183,50 @@ export function registerSettingsUiRoutes(app: HttpApp, deps: SettingsUiDeps) {
 			ui: { ...normalizeUiConfig(current.ui), homeShortcuts: cards },
 		}));
 		return honoJson(c, 200, await buildSafeSettings(updatedConfig));
+	});
+
+	// PUT /api/settings/home-quick-skills — persist per-workspace pinned welcome quick skills (or null to restore auto)
+	app.put("/api/settings/home-quick-skills", async (c) => {
+		const body = await parseHonoValidatedBody(c, JsonObjectSchema);
+		if ("workspaceKey" in body) {
+			const workspaceKey = typeof body.workspaceKey === "string" ? body.workspaceKey.trim() : "";
+			if (!workspaceKey || workspaceKey === "__proto__" || workspaceKey === "constructor" || workspaceKey === "prototype") {
+				return honoJson(c, 400, { error: "workspaceKey must be a non-empty string" });
+			}
+			if (body.skills !== null && !Array.isArray(body.skills)) {
+				return honoJson(c, 400, { error: "skills must be a string array or null" });
+			}
+			const nextSkills = body.skills === null ? null : normalizeHomeQuickSkillList(body.skills);
+			const updatedConfig = await configStore.mutate((current) => {
+				const currentUi = normalizeUiConfig(current.ui);
+				const nextMap = { ...(currentUi.homeQuickSkills ?? {}) };
+				if (nextSkills === null) {
+					delete nextMap[workspaceKey];
+				} else {
+					nextMap[workspaceKey] = nextSkills;
+				}
+				const normalizedMap = normalizeHomeQuickSkills(nextMap);
+				const { homeQuickSkills: _removed, ...restUi } = currentUi;
+				return {
+					...current,
+					ui: normalizedMap ? { ...restUi, homeQuickSkills: normalizedMap } : restUi,
+				};
+			});
+			return honoJson(c, 200, await buildSafeSettings(updatedConfig));
+		}
+		if (body.homeQuickSkills && typeof body.homeQuickSkills === "object" && !Array.isArray(body.homeQuickSkills)) {
+			const normalizedMap = normalizeHomeQuickSkills(body.homeQuickSkills);
+			const updatedConfig = await configStore.mutate((current) => {
+				const currentUi = normalizeUiConfig(current.ui);
+				const { homeQuickSkills: _removed, ...restUi } = currentUi;
+				return {
+					...current,
+					ui: normalizedMap ? { ...restUi, homeQuickSkills: normalizedMap } : restUi,
+				};
+			});
+			return honoJson(c, 200, await buildSafeSettings(updatedConfig));
+		}
+		return honoJson(c, 400, { error: "Provide workspaceKey + skills (array or null), or homeQuickSkills map" });
 	});
 
 	// PUT /api/settings/recent-files — persist workspace start-page recent file history

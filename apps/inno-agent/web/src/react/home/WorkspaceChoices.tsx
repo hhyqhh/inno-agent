@@ -140,27 +140,28 @@ export function LinkedWorkspacesSummary({ workspaces, selected, disabled, onTogg
 		<div className="flex min-w-0 items-center gap-2.5 text-xs text-inno-text-subtle">
 			<div className="flex items-center max-[641px]:hidden">
 				{linkedWorkspaces.slice(0, 3).map((item, index) => (
-					<Tooltip key={item.id} label={t("home.deselectCard", { label: item.name })}>
-						<button
-							type="button"
-							disabled={disabled}
-							aria-label={t("home.deselectCard", { label: item.name })}
-							onClick={() => onToggle(item.id)}
-							className={cn(
-								"grid h-7 w-7 cursor-pointer place-items-center rounded-lg bg-inno-surface shadow-[var(--inno-settings-control-shadow)] ring-2 ring-inno-bg transition-transform duration-[var(--inno-dur-fast)] hover:-translate-y-px disabled:cursor-not-allowed disabled:opacity-60",
-								index > 0 && "-ml-1.5",
-							)}
-						>
-							<WorkspaceFolderIcon
-								variant="layered"
-								size={15}
-								icon={item.icon}
-								toneKey={item.id}
-								label={item.name}
-								skills={[...(item.skillNames ?? []), ...(item.privateSkillNames ?? [])]}
-							/>
-						</button>
-					</Tooltip>
+					<IconButton
+						key={item.id}
+						variant="secondary"
+						size="xs"
+						disabled={disabled}
+						title={t("home.deselectCard", { label: item.name })}
+						aria-label={t("home.deselectCard", { label: item.name })}
+						onClick={() => onToggle(item.id)}
+						className={cn(
+							"h-7 w-7 min-h-0 border-0 bg-inno-surface shadow-[var(--inno-settings-control-shadow)] ring-2 ring-inno-bg transition-[background-color,transform] duration-[var(--inno-dur-fast)] enabled:hover:bg-inno-surface enabled:hover:-translate-y-px disabled:opacity-60",
+							index > 0 && "-ml-1.5",
+						)}
+					>
+						<WorkspaceFolderIcon
+							variant="layered"
+							size={15}
+							icon={item.icon}
+							toneKey={item.id}
+							label={item.name}
+							skills={[...(item.skillNames ?? []), ...(item.privateSkillNames ?? [])]}
+						/>
+					</IconButton>
 				))}
 			</div>
 			<span className="truncate font-medium text-inno-text-muted">{t("home.linkCount", { count: linkedWorkspaces.length })}</span>

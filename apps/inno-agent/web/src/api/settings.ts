@@ -303,6 +303,25 @@ export async function saveHomeShortcuts(cards: Array<{ key: string; size: "stand
 	});
 }
 
+export async function saveHomeQuickSkills(
+	workspaceKey: string,
+	skills: string[] | null,
+): Promise<InnoSettings> {
+	return apiFetch<InnoSettings>("/api/settings/home-quick-skills", {
+		method: "PUT",
+		body: JSON.stringify({ workspaceKey, skills }),
+	});
+}
+
+export async function syncHomeQuickSkillsMap(
+	homeQuickSkills: Record<string, string[]>,
+): Promise<InnoSettings> {
+	return apiFetch<InnoSettings>("/api/settings/home-quick-skills", {
+		method: "PUT",
+		body: JSON.stringify({ homeQuickSkills }),
+	});
+}
+
 export async function saveRecentFiles(
 	recentFiles: Array<{ workspaceId: string | null; path: string; name: string; openedAt: number }>,
 ): Promise<InnoSettings> {

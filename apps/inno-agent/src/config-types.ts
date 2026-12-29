@@ -197,6 +197,8 @@ export interface InnoUiConfig {
 	/** Developer toggle: skip automatic and manual remote update checks. */
 	skipUpdateCheck?: boolean;
 	homeShortcuts?: InnoHomeShortcutCard[];
+	/** Per-workspace pinned home quick-skill names (max 4; key is workspaceId or "__temp__"). Missing key uses recommendations; empty array hides pills. */
+	homeQuickSkills?: Record<string, string[]>;
 	recentFiles?: InnoRecentWorkspaceFile[];
 	sidebarState?: InnoSidebarState;
 	/** Ordered `"providerId:modelId"` keys for cross-provider model ordering in settings and pickers. */

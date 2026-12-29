@@ -11,6 +11,7 @@ const ALLOWED_RESIZE_LISTENER_FILES = new Set([
 	"WorkspacePanel.tsx",
 	"WorkspacePreviewTabs.tsx",
 	"chat/ContextUsage.tsx",
+	"chat/QuestionPrimitives.tsx",
 	"chat/UserMessageContent.tsx",
 	"chat/smart-input/SmartInputOverlay.tsx",
 	"chat/smart-input/engine.ts",

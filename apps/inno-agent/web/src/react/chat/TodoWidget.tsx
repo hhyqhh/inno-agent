@@ -1,9 +1,9 @@
 import { useEffect, useId, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { AnimatePresence, motion } from "motion/react";
-import { CheckCircle2, ChevronUp, Circle, Link2, Loader2 } from "lucide-react";
+import { CheckCircle2, ChevronUp, Circle, Link2 } from "lucide-react";
 import type { ChatMessage, ChatToolRecord } from "../../types/chat.js";
-import { ProgressRing, useUITransition } from "../ui/index.js";
+import { ProgressRing, Spinner, useUITransition } from "../ui/index.js";
 
 /* ---------- todo state extraction (from rpiv-todo tool result details) ---------- */
 
@@ -80,7 +80,7 @@ export function extractTodoTasks(chat: {
 
 function TaskStatusIcon({ task }: { task: TodoTaskItem }) {
 	if (task.status === "completed") return <CheckCircle2 size={15} className="shrink-0 text-[var(--inno-success)]" />;
-	if (task.status === "in_progress") return <Loader2 size={15} className="shrink-0 animate-spin text-[var(--inno-accent)]" />;
+	if (task.status === "in_progress") return <Spinner size={15} className="shrink-0 text-[var(--inno-accent)]" />;
 	return <Circle size={15} className="shrink-0 text-[var(--inno-text-subtle)]" />;
 }
 
@@ -111,7 +111,7 @@ export function TodoWidget({ tasks }: { tasks: TodoTaskItem[] }) {
 	const currentStep = inProgressIndex >= 0 ? inProgressIndex + 1 : Math.min(completed + 1, total);
 
 	return (
-		<div className="relative mb-2 flex justify-center">
+		<div className="inno-todo-widget relative mb-2 flex justify-center">
 			<AnimatePresence initial={false}>
 				{expanded ? (
 					<motion.div

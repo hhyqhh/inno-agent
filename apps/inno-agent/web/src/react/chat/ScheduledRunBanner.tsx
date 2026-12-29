@@ -37,6 +37,43 @@ function formatReminderTimestamp(iso: string): string {
 	return `${month}月${day}日 ${hours}:${minutes}`;
 }
 
+function pendingRunsEqual(a: readonly PendingRun[], b: readonly PendingRun[]): boolean {
+	if (a.length !== b.length) return false;
+	for (let i = 0; i < a.length; i += 1) {
+		const x = a[i];
+		const y = b[i];
+		if (
+			x.occurrenceId !== y.occurrenceId
+			|| x.jobId !== y.jobId
+			|| x.jobName !== y.jobName
+			|| x.deadline !== y.deadline
+			|| (x.followUpCount ?? 0) !== (y.followUpCount ?? 0)
+			|| Boolean(x.isFinalReminder) !== Boolean(y.isFinalReminder)
+		) {
+			return false;
+		}
+	}
+	return true;
+}
+
+function inAppRemindersEqual(a: readonly InAppReminder[], b: readonly InAppReminder[]): boolean {
+	if (a.length !== b.length) return false;
+	for (let i = 0; i < a.length; i += 1) {
+		const x = a[i];
+		const y = b[i];
+		if (
+			x.id !== y.id
+			|| x.jobName !== y.jobName
+			|| x.body !== y.body
+			|| x.taskType !== y.taskType
+			|| x.createdAt !== y.createdAt
+		) {
+			return false;
+		}
+	}
+	return true;
+}
+
 /**
  * Headless controller that syncs fired interactive scheduled reminders into the
  * unified top-center `NoticeHost` as countdown Action Banners.
@@ -133,39 +170,73 @@ export function ScheduledRunBanner() {
 
 	useEffect(() => {
 		let disposed = false;
+		let pollInFlight = false;
 		const pollReminders = async (): Promise<void> => {
 			try {
 				const list = await listInAppReminders();
 				if (disposed || !Array.isArray(list)) return;
-				setInAppReminders(list.filter((item) => !dismissedInAppIdsRef.current.has(item.id)));
+				const filtered = list.filter((item) => !dismissedInAppIdsRef.current.has(item.id));
+				setInAppReminders((prev) => (inAppRemindersEqual(prev, filtered) ? prev : filtered));
 			} catch {
 				// transient — retry on the next tick
 			}
 		};
-		const poll = async (): Promise<void> => {
-			const pendingTask = (async () => {
-				try {
-					const now = Date.now();
-					// Filter out expired deadlines instead of adding them to handledRef so
-					// subsequent repeat reminders for the same occurrenceId can reappear.
-					const next = (await getPendingRuns()).filter(
-						(run) => !handledRef.current.has(run.occurrenceId) && Date.parse(run.deadline) > now,
-					);
-					if (disposed) return;
-					const nextIds = new Set(next.map((run) => run.occurrenceId));
-					const vanished = runsRef.current.some((run) => !nextIds.has(run.occurrenceId) && !handledRef.current.has(run.occurrenceId));
-					if (vanished) void useSessionsStore.getState().refresh();
-					setRuns(next);
-				} catch {
-					// transient — retry on the next tick
-				}
-			})();
-			await Promise.all([pendingTask, pollReminders()]);
+		const poll = async (force = false): Promise<void> => {
+			if (pollInFlight) return;
+			if (!force && typeof document !== "undefined" && document.hidden) return;
+			pollInFlight = true;
+			try {
+				const pendingTask = (async () => {
+					try {
+						// Read `Date.now()` after the async fetch resolves so an in-flight
+						// poll can never resurrect a reminder whose deadline just passed.
+						const fetched = await getPendingRuns();
+						if (disposed) return;
+						const now = Date.now();
+						// Filter out expired deadlines instead of adding them to handledRef so
+						// subsequent repeat reminders for the same occurrenceId can reappear.
+						const next = fetched.filter(
+							(run) => !handledRef.current.has(run.occurrenceId) && Date.parse(run.deadline) > now,
+						);
+						const nextIds = new Set(next.map((run) => run.occurrenceId));
+						const vanished = runsRef.current.some((run) => !nextIds.has(run.occurrenceId) && !handledRef.current.has(run.occurrenceId));
+						if (vanished) void useSessionsStore.getState().refresh();
+						setRuns((prev) => (pendingRunsEqual(prev, next) ? prev : next));
+					} catch {
+						// transient — retry on the next tick
+					}
+				})();
+				await Promise.all([pendingTask, pollReminders()]);
+			} finally {
+				pollInFlight = false;
+			}
 		};
 		const refreshListener = () => { void pollReminders(); };
+		const onVisibilityChange = () => {
+			if (typeof document !== "undefined" && !document.hidden) {
+				void poll(true);
+			}
+		};
 		inAppReminderRefreshListeners.add(refreshListener);
-		void poll();
-		const pollTimer = setInterval(poll, 2_000);
+		if (typeof document !== "undefined") {
+			document.addEventListener("visibilitychange", onVisibilityChange);
+		}
+		void poll(true);
+		const pollTimer = setInterval(() => { void poll(false); }, 2_000);
+		return () => {
+			disposed = true;
+			inAppReminderRefreshListeners.delete(refreshListener);
+			if (typeof document !== "undefined") {
+				document.removeEventListener("visibilitychange", onVisibilityChange);
+			}
+			clearInterval(pollTimer);
+		};
+	}, []);
+
+	// Only run the 500ms countdown ticker while at least one pending reminder is active.
+	const hasActiveRuns = runs.length > 0;
+	useEffect(() => {
+		if (!hasActiveRuns) return;
 		const tickTimer = setInterval(() => {
 			const now = Date.now();
 			const hasExpired = runsRef.current.some(
@@ -178,13 +249,8 @@ export function ScheduledRunBanner() {
 			}
 			setTick((value) => value + 1);
 		}, 500);
-		return () => {
-			disposed = true;
-			inAppReminderRefreshListeners.delete(refreshListener);
-			clearInterval(pollTimer);
-			clearInterval(tickTimer);
-		};
-	}, []);
+		return () => clearInterval(tickTimer);
+	}, [hasActiveRuns]);
 
 	// Sync active pending reminders into NoticeHost
 	useEffect(() => {

@@ -28,16 +28,32 @@ import {
 	TabPanel,
 } from "./ui/index.js";
 import { getSession } from "../api/sessions.js";
-import type { BtwExchange, BtwTabState } from "../types/btw.js";
+import type { BtwExchange, BtwTabState, BtwWindowGeometry } from "../types/btw.js";
 import type { InnoModelInfo } from "../types/settings.js";
 import { formatBtwTabTitle, RESIZE_HANDLES } from "./btw/btw-helpers.js";
 import { BtwComposer } from "./btw/BtwComposer.js";
 import { BtwExchangeItem } from "./btw/BtwExchangeItem.js";
 import { useBtwWindowGeometry } from "./btw/useBtwWindowGeometry.js";
 
-// Stable fallback so useSettingsStore(useShallow(...)) does not allocate a fresh
-// array reference while settings === null on cold boot (avoids React #185 loop).
+// Stable fallbacks so selectors do not allocate fresh objects/arrays while hidden
+// or while settings === null on cold boot (avoids React #185 loop & hidden BTW churn).
 const EMPTY_MODELS: InnoModelInfo[] = [];
+const EMPTY_BTW_TABS: BtwTabState[] = [];
+const HIDDEN_WINDOW_GEOMETRY: BtwWindowGeometry = { x: 0, y: 0, width: 0, height: 0 };
+const HIDDEN_BTW_SLICE = {
+	visible: false,
+	loadError: null as string | null,
+	tabs: EMPTY_BTW_TABS,
+	activeTab: null as BtwTabState | null,
+	geometry: HIDDEN_WINDOW_GEOMETRY,
+	windowInitialized: false,
+};
+const HIDDEN_MODEL_STATE = {
+	models: EMPTY_MODELS,
+	defaultProvider: "",
+	defaultModel: "",
+	activeThinkingLevel: undefined,
+};
 
 /**
  * A floating side-question window. Its contents are deliberately rendered
@@ -66,6 +82,16 @@ function BtwPanelContent({ mode }: { mode: "floating" | "docked" }) {
 	const sessionId = resolveBtwSessionId(mainSession.id, mainSession.welcome);
 	const btw = useBtwStore(
 		useShallow((s) => {
+			const boundToCurrent = s.activeSessionId === sessionId;
+			const modeOpen = isDocked ? s.docked : s.isVisible;
+			const loadError = boundToCurrent && (isDocked ? s.docked : (s.panelOpen && !s.minimized))
+				? s.hydrationErrorFor(sessionId)
+				: null;
+			// Short-circuit while this panel mode is hidden so typing or 40ms
+			// streaming in docked BTW never re-renders the hidden floating panel.
+			if (!boundToCurrent || (!modeOpen && !loadError)) {
+				return HIDDEN_BTW_SLICE;
+			}
 			const session = s.sessionFor(sessionId);
 			const dockedTabs = s.dockedTabsFor(sessionId);
 			const activeTab = isDocked
@@ -73,16 +99,15 @@ function BtwPanelContent({ mode }: { mode: "floating" | "docked" }) {
 					?? dockedTabs[0]
 					?? null)
 				: s.floatingTabFor(sessionId);
-			const boundToCurrent = s.activeSessionId === sessionId;
+			const visible = modeOpen && Boolean(activeTab);
+			if (!visible && !loadError) {
+				return HIDDEN_BTW_SLICE;
+			}
 			return {
-				visible: isDocked
-					? (s.docked && boundToCurrent && Boolean(activeTab))
-					: (s.isVisible && boundToCurrent && Boolean(activeTab)),
+				visible,
 				// Initial state load failed: show a recovery card instead of tabs so a
 				// fabricated empty state can never overwrite the persisted history.
-				loadError: boundToCurrent && (isDocked ? s.docked : (s.panelOpen && !s.minimized))
-					? s.hydrationErrorFor(sessionId)
-					: null,
+				loadError,
 				tabs: session.tabs,
 				activeTab,
 				geometry: s.windowGeometry,
@@ -90,8 +115,10 @@ function BtwPanelContent({ mode }: { mode: "floating" | "docked" }) {
 			};
 		}),
 	);
+	const panelActive = btw.visible || Boolean(btw.loadError);
 	const modelState = useSettingsStore(
 		useShallow((s) => {
+			if (!panelActive) return HIDDEN_MODEL_STATE;
 			const settings = s.settings;
 			const models = settings?.availableModels ?? settings?.configuredModels ?? EMPTY_MODELS;
 			return {
@@ -241,7 +268,7 @@ function BtwPanelContent({ mode }: { mode: "floating" | "docked" }) {
 				const requestedWidth = Math.max(useAppStore.getState().workspaceWidth, WORKSPACE_MIN_WIDTH);
 				const result = await ensureWindowForPanel("right", requestedWidth, "half");
 				if (result === "busy") return;
-				if (useAppStore.getState().workspaceWidth < requestedWidth) useAppStore.getState().setWorkspaceWidth(requestedWidth);
+				if (useAppStore.getState().workspaceWidth < requestedWidth) useAppStore.getState().setWorkspaceWidth(requestedWidth, undefined, "none");
 				useBtwStore.getState().dockFloatingTab(sessionId);
 				useWorkspaceStore.getState().setActiveSurface("btw");
 				useAppStore.getState().setWorkspaceMode("half");
@@ -337,11 +364,18 @@ function BtwPanelContent({ mode }: { mode: "floating" | "docked" }) {
 						},
 					} : {}),
 				});
-				if (useChatStore.getState().isSending) return;
+				const canReloadIntoCurrentChat = () => {
+					const sess = useSessionsStore.getState();
+					return sess.currentSessionId === sessionId
+						&& !sess.openingSessionId
+						&& !useChatStore.getState().isSending;
+				};
+				if (!canReloadIntoCurrentChat()) return;
 				const session = await getSession(sessionId);
+				if (!canReloadIntoCurrentChat()) return;
 				useChatStore.getState().loadHistory(session.messages, sessionId);
 				requestAnimationFrame(() => {
-					const scrollEl = document.querySelector<HTMLElement>(".inno-chat-messages, .inno-chat-scroll");
+					const scrollEl = document.querySelector<HTMLElement>(".chat-scroll");
 					if (scrollEl) scrollEl.scrollTo({ top: scrollEl.scrollHeight, behavior: "smooth" });
 				});
 			})
@@ -472,7 +506,7 @@ function BtwPanelContent({ mode }: { mode: "floating" | "docked" }) {
 				id={isDocked ? "btw-docked-tabs-panel" : "btw-tabs-panel"}
 				labelledBy={isDocked ? undefined : getTabTriggerId("btw-tabs", activeTab.id)}
 				ref={listRef}
-				className={`inno-btw-thread-list inno-stable-scroll flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain ${isDocked ? "px-6 pb-6 pt-8" : "px-4 py-4"}`}
+				className={`inno-btw-thread-list @container/btw-thread inno-stable-scroll flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain ${isDocked ? "px-6 pb-6 pt-8" : "px-4 py-4"}`}
 				onScroll={(event) => {
 					const list = event.currentTarget;
 					nearBottomRef.current = list.scrollHeight - list.scrollTop - list.clientHeight < 48;

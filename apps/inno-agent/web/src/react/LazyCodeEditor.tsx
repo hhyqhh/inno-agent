@@ -16,7 +16,10 @@ const languageCache = new Map<string, Promise<Extension[]>>();
 async function loadLanguage(lang: string): Promise<Extension[]> {
 	const cached = languageCache.get(lang);
 	if (cached) return cached;
-	const promise = loadLanguageUncached(lang);
+	const promise = loadLanguageUncached(lang).catch((err) => {
+		languageCache.delete(lang);
+		throw err;
+	});
 	languageCache.set(lang, promise);
 	return promise;
 }
@@ -81,9 +84,13 @@ export function LazyCodeEditor({ value, lang, readOnly = false, onChange }: Lazy
 
 	useEffect(() => {
 		let cancelled = false;
-		void loadLanguage(lang).then((loaded) => {
-			if (!cancelled) setExtensions(loaded);
-		});
+		void loadLanguage(lang)
+			.then((loaded) => {
+				if (!cancelled) setExtensions(loaded);
+			})
+			.catch(() => {
+				if (!cancelled) setExtensions([]);
+			});
 		return () => {
 			cancelled = true;
 		};

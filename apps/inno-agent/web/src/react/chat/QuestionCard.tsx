@@ -4,6 +4,7 @@ import { motion, useReducedMotion } from "motion/react";
 import { Check, ChevronDown, ChevronRight, Code2, FileText } from "lucide-react";
 import type { QuestionData } from "../../types/chat.js";
 import { Button, cn, Collapsible, IconButton, Tabs, TabPanel, Tooltip } from "../ui/index.js";
+import { DISCLOSURE_ANIM_END_EVENT, DISCLOSURE_ANIM_START_EVENT } from "./chat-scroll.js";
 import { cloneCardGhost, DrawnCheck, MOTION_EASE, MOTION_LEAF_EASE, MOTION_SHEET_EASE_CSS, QUESTION_THEME_VARS, QuestionMeter, resolveQuestionHeader } from "./QuestionPrimitives.js";
 
 interface CardHeightSnapshot {
@@ -230,6 +231,12 @@ export function QuestionCard({
 			[{ height: `${priorHeight}px` }, { height: `${targetHeight}px` }],
 			{ duration: SHEET_HEIGHT_MS, easing: MOTION_SHEET_EASE_CSS },
 		);
+		cardEl.dispatchEvent(
+			new CustomEvent(DISCLOSURE_ANIM_START_EVENT, {
+				bubbles: true,
+				detail: { collapsing: isCollapsing },
+			}),
+		);
 
 		let ghost: HTMLElement | null = null;
 		let ghostAnim: Animation | null = null;
@@ -278,6 +285,7 @@ export function QuestionCard({
 			if (settled) return;
 			settled = true;
 			ghost?.remove();
+			cardEl.dispatchEvent(new Event(DISCLOSURE_ANIM_END_EVENT, { bubbles: true }));
 			if (activeAnimsRef.current === controller) {
 				activeAnimsRef.current = null;
 			}

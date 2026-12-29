@@ -229,4 +229,62 @@ describe("observeConversationLayout", () => {
 
 		stop();
 	});
+
+	it("lets onRevealDisclosure handle expand-down overflow even while data-disclosure-animating is set", () => {
+		const callbacks = createMockResizeObserver();
+		const scroll = document.createElement("div");
+		const content = document.createElement("div");
+		scroll.appendChild(content);
+		Object.defineProperty(scroll, "clientWidth", { value: 600, configurable: true });
+		Object.defineProperty(scroll, "clientHeight", { value: 400, configurable: true });
+		scroll.dataset.disclosureAnimating = "true";
+
+		const onReveal = vi.fn(() => true);
+		const stop = observeConversationLayout(scroll, content, () => false, vi.fn(), onReveal);
+
+		callbacks[0]!([], {} as ResizeObserver);
+		expect(onReveal).toHaveBeenCalledTimes(1);
+
+		stop();
+	});
+
+	it("throttles rapid burst scroll captures and binary-searches large child lists (P7)", async () => {
+		vi.useFakeTimers();
+		try {
+			createMockResizeObserver();
+			const scroll = document.createElement("div");
+			const content = document.createElement("div");
+			const childSpies: Array<ReturnType<typeof vi.spyOn>> = [];
+			for (let i = 0; i < 64; i += 1) {
+				const row = document.createElement("div");
+				childSpies.push(
+					vi.spyOn(row, "getBoundingClientRect").mockReturnValue(new DOMRect(0, i * 100 - 2000, 600, 100)),
+				);
+				content.appendChild(row);
+			}
+			scroll.appendChild(content);
+			document.body.appendChild(scroll);
+			Object.defineProperty(scroll, "clientWidth", { value: 600, configurable: true });
+			Object.defineProperty(scroll, "clientHeight", { value: 400, configurable: true });
+			vi.spyOn(scroll, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 600, 400));
+			const contentRectSpy = vi.spyOn(content, "getBoundingClientRect").mockReturnValue(new DOMRect(0, -2000, 600, 6400));
+
+			const stop = observeConversationLayout(scroll, content, () => false, vi.fn());
+			// Initial capture uses O(log N) binary search (far fewer than 64 child rect reads).
+			const initialChildReads = childSpies.reduce((sum, spy) => sum + spy.mock.calls.length, 0);
+			expect(initialChildReads).toBeLessThan(15);
+
+			contentRectSpy.mockClear();
+			// Burst of 10 scroll events inside 80ms -> leading edge runs once; trailing fires after 80ms.
+			for (let i = 0; i < 10; i += 1) {
+				scroll.dispatchEvent(new Event("scroll"));
+			}
+			expect(contentRectSpy).toHaveBeenCalledTimes(1);
+			await vi.advanceTimersByTimeAsync(100);
+			expect(contentRectSpy).toHaveBeenCalledTimes(2);
+			stop();
+		} finally {
+			vi.useRealTimers();
+		}
+	});
 });

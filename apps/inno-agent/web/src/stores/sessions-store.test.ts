@@ -457,4 +457,45 @@ describe("SessionsStore navigation", () => {
 			off();
 		}
 	});
+
+	it("ignores stale refresh responses that resolve after deleteSession mutates the list", async () => {
+		let resolveRefresh!: (list: ReturnType<typeof session>[]) => void;
+		mocks.listSessions.mockImplementationOnce(() => new Promise((resolve) => { resolveRefresh = resolve; }));
+		mocks.deleteSession.mockResolvedValueOnce({ id: "a.jsonl", deleted: true, newActiveId: null });
+
+		const store = createSessionsStore();
+		store.setState({ sessions: [session("a.jsonl"), session("b.jsonl")] });
+
+		const staleRefresh = store.getState().refresh();
+		await store.getState().deleteSession("a.jsonl");
+		expect(store.getState().sessions.map((s) => s.id)).toEqual(["b.jsonl"]);
+
+		// Late stale refresh containing the deleted session must be discarded.
+		resolveRefresh([session("a.jsonl"), session("b.jsonl")]);
+		await staleRefresh;
+		expect(store.getState().sessions.map((s) => s.id)).toEqual(["b.jsonl"]);
+	});
+
+	it("deduplicates concurrent refreshUntilTopic loops for the same session", async () => {
+		vi.useFakeTimers();
+		try {
+			const pending = { ...session("dup.jsonl"), hasTopic: false };
+			const ready = { ...session("dup.jsonl"), hasTopic: true, topicPendingUpgrade: false };
+			mocks.listSessions
+				.mockResolvedValueOnce([pending])
+				.mockResolvedValueOnce([pending])
+				.mockResolvedValueOnce([ready]);
+
+			const store = createSessionsStore();
+			const firstLoop = store.getState().refreshUntilTopic("dup.jsonl");
+			const secondLoop = store.getState().refreshUntilTopic("dup.jsonl");
+
+			await vi.advanceTimersByTimeAsync(2_500);
+			await Promise.all([firstLoop, secondLoop]);
+			// First loop was superseded by secondLoop instead of running a parallel polling chain.
+			expect(mocks.listSessions).toHaveBeenCalledTimes(3);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
 });

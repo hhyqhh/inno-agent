@@ -119,8 +119,8 @@ describe("useTerminalStore code-block runs", () => {
 	});
 
 	// Regression: React StrictMode mounts TerminalView twice, firing two
-	// connect() calls that interleave. The superseded attempt must clean up
-	// its server-side session and never touch shared state afterwards.
+	// connect() calls that interleave. Generation is reserved BEFORE teardown,
+	// so the superseded first attempt exits before creating a duplicate PTY.
 	it("survives a StrictMode-style double connect with the queue intact", async () => {
 		useTerminalStore.getState().runCommand("python -c \"print(1)\"");
 		await Promise.all([
@@ -128,13 +128,55 @@ describe("useTerminalStore code-block runs", () => {
 			useTerminalStore.getState().connect("session-1", "workspace-1"),
 		]);
 
-		// Exactly one live socket; the superseded session was closed server-side.
+		// Exactly one live socket and one server session (no wasted duplicate PTY).
 		expect(sockets.length).toBe(1);
-		expect(apiMocks.close).toHaveBeenCalledTimes(1);
+		expect(apiMocks.create).toHaveBeenCalledTimes(1);
+		expect(apiMocks.close).not.toHaveBeenCalled();
 		expect(statusOf()).toBe("connecting");
 
 		currentSocket.onmessage?.({ data: JSON.stringify({ type: "ready", cwd: "/workspace" }) });
 		expect(sent.map((value) => JSON.parse(value).command)).toEqual(["python -c \"print(1)\""]);
+	});
+
+	it("closes an orphaned PTY when superseded mid-createTerminalSession", async () => {
+		let resolveFirst!: (val: { id: string; workspaceId: string; cwd: string }) => void;
+		apiMocks.create
+			.mockImplementationOnce(() => new Promise((resolve) => { resolveFirst = resolve; }))
+			.mockResolvedValueOnce({ id: "terminal-2", workspaceId: "workspace-2", cwd: "/workspace-2" });
+
+		const first = useTerminalStore.getState().connect("session-1", "workspace-1");
+		await vi.waitFor(() => expect(apiMocks.create).toHaveBeenCalledTimes(1));
+
+		const second = useTerminalStore.getState().connect("session-2", "workspace-2");
+		await second;
+		resolveFirst({ id: "terminal-1", workspaceId: "workspace-1", cwd: "/workspace-1" });
+		await first;
+
+		expect(apiMocks.close).toHaveBeenCalledWith("terminal-1");
+		expect(sockets.length).toBe(1);
+		expect(useTerminalStore.getState().primaryTab?.innoSessionId).toBe("session-2");
+	});
+
+	it("does not let a slow teardown superseding connectTab clobber a newer session", async () => {
+		apiMocks.create.mockResolvedValueOnce({ id: "term-old", workspaceId: "workspace-0", cwd: "/old" });
+		await useTerminalStore.getState().connect("session-0", "workspace-0");
+		currentSocket.onmessage?.({ data: JSON.stringify({ type: "ready", cwd: "/old" }) });
+
+		let resolveClose!: () => void;
+		apiMocks.close.mockImplementationOnce(() => new Promise<undefined>((resolve) => { resolveClose = () => resolve(undefined); }));
+		apiMocks.create.mockResolvedValueOnce({ id: "term-new", workspaceId: "workspace-2", cwd: "/new" });
+
+		const staleConnect = useTerminalStore.getState().connect("session-1", "workspace-1");
+		await vi.waitFor(() => expect(apiMocks.close).toHaveBeenCalledWith("term-old"));
+
+		// A newer connect arrives while staleConnect is still awaiting closeTerminalSession("term-old").
+		const winnerConnect = useTerminalStore.getState().connect("session-2", "workspace-2");
+		await winnerConnect;
+		resolveClose();
+		await staleConnect;
+
+		expect(useTerminalStore.getState().primaryTab?.innoSessionId).toBe("session-2");
+		expect(apiMocks.create).toHaveBeenCalledTimes(2);
 	});
 
 	// Regression: a replaced socket's error event used to set status "error"
@@ -300,5 +342,17 @@ describe("useTerminalStore multi-tab & per-tab docking", () => {
 			{ id: tab3, number: 2 },
 			{ id: tab4, number: 3 },
 		]);
+	});
+
+	it("preserves dockedTabs and drawerTabs array references across unrelated placement updates", () => {
+		const initialDocked = useTerminalStore.getState().dockedTabs;
+		useTerminalStore.getState().createTab("drawer");
+		// Creating a drawer tab must not allocate a fresh empty dockedTabs array.
+		expect(useTerminalStore.getState().dockedTabs).toBe(initialDocked);
+
+		const drawerTabsAfterCreate = useTerminalStore.getState().drawerTabs;
+		useTerminalStore.getState().createTab("docked");
+		// Creating a docked tab must keep unchanged drawerTabs and snapshots identical.
+		expect(useTerminalStore.getState().drawerTabs).toBe(drawerTabsAfterCreate);
 	});
 });

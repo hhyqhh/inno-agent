@@ -1,5 +1,5 @@
 import { memo, useMemo } from "react";
-import { Check, Copy, CornerUpLeft, FileText, Loader2, RotateCcw } from "lucide-react";
+import { Check, Copy, CornerUpLeft, FileText, RotateCcw } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { useSessionsStore } from "../../stores/sessions-store.js";
 import { useSettingsStore } from "../../stores/settings-store.js";
@@ -7,7 +7,7 @@ import { useWorkspaceStore } from "../../stores/workspace-store.js";
 import { MarkdownArtifact } from "../MarkdownArtifact.js";
 import { AgentTraceTimeline } from "../chat/AgentTraceTimeline.js";
 import { ModelSwitchDivider } from "../chat/ModelSwitchDivider.js";
-import { Button, IconButton } from "../ui/index.js";
+import { Button, IconButton, Spinner } from "../ui/index.js";
 import type { BtwExchange } from "../../types/btw.js";
 import type { InnoModelInfo, TaskProcessDisplay } from "../../types/settings.js";
 import { buildBtwTraceSteps, formatExchangeTime } from "./btw-helpers.js";
@@ -67,7 +67,7 @@ export const BtwExchangeItem = memo(function BtwExchangeItem({
 				<ModelSwitchDivider notice={exchange.modelSwitch} models={availableModels} />
 			) : null}
 			<div className="flex justify-end">
-				<div className={`inno-message-wrap group relative w-fit ${isDocked ? "max-w-[min(70%,38rem)] max-md:max-w-[88%]" : "max-w-[85%]"}`}>
+				<div className={`inno-message-wrap group relative w-fit ${isDocked ? "max-w-[min(70%,38rem)] @max-[42rem]/btw-thread:max-w-[88%]" : "max-w-[85%]"}`}>
 					<div className={`inno-message inno-user-message whitespace-pre-wrap break-words bg-[var(--inno-user-bubble-bg)] text-[var(--inno-text)] shadow-none ${isDocked ? "rounded-[20px_20px_6px_20px] px-[17px] py-[11px] text-sm leading-[1.64]" : "rounded-2xl rounded-tr-sm px-3.5 py-2 text-[length:var(--inno-font-size-caption)] leading-[1.62]"}`}>
 						{exchange.question}
 					</div>
@@ -192,7 +192,7 @@ export const BtwExchangeItem = memo(function BtwExchangeItem({
 										title={t("btw.bringBackHint")}
 										onClick={() => onBringBack(exchange)}
 									>
-										{isBringingBack ? <Loader2 size={12} className="animate-spin" aria-hidden="true" /> : <CornerUpLeft size={13} aria-hidden="true" />}
+										{isBringingBack ? <Spinner size={12} /> : <CornerUpLeft size={13} aria-hidden="true" />}
 										{t("btw.bringBack")}
 									</Button>
 								)
@@ -204,7 +204,7 @@ export const BtwExchangeItem = memo(function BtwExchangeItem({
 								disabled={savingNoteBusy}
 								onClick={() => onSaveAsNote(exchange)}
 							>
-								{isSavingNote ? <Loader2 size={12} className="animate-spin" aria-hidden="true" /> : <FileText size={12} aria-hidden="true" />}
+								{isSavingNote ? <Spinner size={12} /> : <FileText size={12} aria-hidden="true" />}
 								<span>{t("btw.saveAsNote", "存为笔记")}</span>
 							</Button>
 						</div>

@@ -1,3 +1,4 @@
+import type { BtwStreamEvent } from "../api/btw.js";
 import type { BtwExchange, BtwSessionState, BtwTabState, BtwThreadTurn, BtwWindowGeometry } from "../types/btw.js";
 import type { InnoThinkingLevel } from "../types/settings.js";
 import { BTW_DEFAULT_HEIGHT, BTW_DEFAULT_WIDTH } from "../utils/btw-window.js";
@@ -132,4 +133,27 @@ export function asThread(tab: BtwTabState): BtwThreadTurn[] {
 	return tab.exchanges
 		.filter((exchange) => exchange.status === "done")
 		.map((exchange) => ({ question: exchange.question, answer: exchange.answer }));
+}
+
+export function applyBtwStreamEvent(
+	ex: BtwExchange,
+	event: BtwStreamEvent,
+): { next: BtwExchange; throttle: boolean } | null {
+	switch (event.type) {
+		case "start":
+			return { next: { ...ex, startedAt: event.startedAt }, throttle: false };
+		case "trace_step":
+			return {
+				next: { ...ex, traceSteps: [...(ex.traceSteps ?? []).filter((step) => step.id !== event.step.id), event.step] },
+				throttle: false,
+			};
+		case "refs":
+			return { next: { ...ex, refs: event.refs }, throttle: false };
+		case "thinking_delta":
+			return { next: { ...ex, thinking: `${ex.thinking ?? ""}${event.delta}` }, throttle: true };
+		case "text_delta":
+			return { next: { ...ex, answer: `${ex.answer}${event.delta}` }, throttle: true };
+		default:
+			return null;
+	}
 }

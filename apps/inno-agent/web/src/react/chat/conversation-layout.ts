@@ -1,3 +1,21 @@
+const SCROLL_ANCHOR_THROTTLE_MS = 80;
+
+function findFirstVisibleChild(children: HTMLCollection, probeY: number): Element | undefined {
+	let lo = 0;
+	let hi = children.length - 1;
+	let found = -1;
+	while (lo <= hi) {
+		const mid = (lo + hi) >>> 1;
+		if (children[mid]!.getBoundingClientRect().bottom > probeY) {
+			found = mid;
+			hi = mid - 1;
+		} else {
+			lo = mid + 1;
+		}
+	}
+	return found >= 0 ? children[found] : undefined;
+}
+
 /** Keep the visible text anchored when the chat lane rewraps. No React state or
  * synthetic scroll input is needed; the browser's layout supplies the geometry. */
 export function observeConversationLayout(
@@ -13,6 +31,15 @@ export function observeConversationLayout(
 	// Tracks the last scrollTop written by compensateAnchor so its async scroll
 	// event does not re-capture an anchor mid-expand or mid-resize.
 	let programmaticScrollTop: number | null = null;
+	let lastScrollCaptureAt = Number.NEGATIVE_INFINITY;
+	let scrollCaptureTimer: ReturnType<typeof setTimeout> | null = null;
+
+	const clearPendingScrollCapture = () => {
+		if (scrollCaptureTimer !== null) {
+			clearTimeout(scrollCaptureTimer);
+			scrollCaptureTimer = null;
+		}
+	};
 
 	const captureAnchor = () => {
 		const viewport = scroll.getBoundingClientRect();
@@ -33,7 +60,8 @@ export function observeConversationLayout(
 			}
 		}
 		// Images, empty lines and non-text messages may not expose a caret.
-		const message = Array.from(content.children).find((child) => child.getBoundingClientRect().bottom > y);
+		// Binary-search children in O(log N) instead of allocating & scanning all rows.
+		const message = findFirstVisibleChild(content.children, y);
 		anchor = message ? { node: message, rect: () => message.getBoundingClientRect(), top: message.getBoundingClientRect().top - viewport.top } : null;
 	};
 
@@ -69,6 +97,8 @@ export function observeConversationLayout(
 		// expanding above the 100px probe line must not latch onto prose below
 		// and shove its header off-screen after ceiling clamping releases pinning.
 		if (shouldFollow() || scroll.dataset.disclosureAnimating === "true") {
+			clearPendingScrollCapture();
+			lastScrollCaptureAt = Number.NEGATIVE_INFINITY;
 			anchor = null;
 			programmaticScrollTop = null;
 			return;
@@ -82,9 +112,29 @@ export function observeConversationLayout(
 		}
 		// A resize can emit scroll before ResizeObserver; keep the pre-resize
 		// anchor until the new geometry has been reconciled.
-		if (width === scroll.clientWidth && height === scroll.clientHeight) captureAnchor();
+		if (width !== scroll.clientWidth || height !== scroll.clientHeight) return;
+		const now = typeof performance !== "undefined" ? performance.now() : Date.now();
+		if (now - lastScrollCaptureAt >= SCROLL_ANCHOR_THROTTLE_MS) {
+			clearPendingScrollCapture();
+			lastScrollCaptureAt = now;
+			captureAnchor();
+			return;
+		}
+		if (scrollCaptureTimer === null) {
+			const remaining = Math.max(16, SCROLL_ANCHOR_THROTTLE_MS - (now - lastScrollCaptureAt));
+			scrollCaptureTimer = setTimeout(() => {
+				scrollCaptureTimer = null;
+				if (shouldFollow() || scroll.dataset.disclosureAnimating === "true") return;
+				if (width === scroll.clientWidth && height === scroll.clientHeight) {
+					lastScrollCaptureAt = typeof performance !== "undefined" ? performance.now() : Date.now();
+					captureAnchor();
+				}
+			}, remaining);
+		}
 	};
 	const observer = new ResizeObserver(() => {
+		clearPendingScrollCapture();
+		lastScrollCaptureAt = Number.NEGATIVE_INFINITY;
 		const viewportChanged = scroll.clientWidth !== width || scroll.clientHeight !== height;
 		width = scroll.clientWidth;
 		height = scroll.clientHeight;
@@ -100,18 +150,18 @@ export function observeConversationLayout(
 			programmaticScrollTop = null;
 			return;
 		}
-		// After ceiling clamping exits bottom-pinning (or while unpinned),
-		// let an active disclosure expand downward instead of compensating
-		// against a 100px-below-top prose anchor that pushes the clicked
-		// header off the top edge of the viewport.
-		if (!viewportChanged && scroll.dataset.disclosureAnimating === "true") {
+		// Let an active expand-down disclosure (e.g. QuestionCard) scroll only by
+		// bottom overflow instead of compensating against prose above or below it.
+		if (!viewportChanged && onRevealDisclosure?.()) {
 			anchor = null;
 			programmaticScrollTop = null;
 			return;
 		}
-		// Let an active expand-down disclosure (e.g. QuestionCard) scroll only by
-		// bottom overflow instead of compensating against prose above or below it.
-		if (!viewportChanged && onRevealDisclosure?.()) {
+		// After ceiling clamping exits bottom-pinning (or while unpinned during a
+		// trace/question collapse or expand), suppress anchor compensation so
+		// shrinking/growing below a header cannot latch onto prose below and pull
+		// the header above it downward or off-screen.
+		if (!viewportChanged && scroll.dataset.disclosureAnimating === "true") {
 			anchor = null;
 			programmaticScrollTop = null;
 			return;
@@ -123,6 +173,7 @@ export function observeConversationLayout(
 	observer.observe(content);
 	scroll.addEventListener("scroll", onScroll, { passive: true });
 	return () => {
+		clearPendingScrollCapture();
 		observer.disconnect();
 		scroll.removeEventListener("scroll", onScroll);
 	};

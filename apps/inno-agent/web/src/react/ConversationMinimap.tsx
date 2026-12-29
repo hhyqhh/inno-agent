@@ -149,7 +149,13 @@ export function buildConversationTurns(messages: ChatMessage[]): ConversationTur
 	return turns;
 }
 
+const PLAIN_PREVIEW_CACHE_MAX = 400;
+const plainPreviewCache = new Map<string, string>();
+
 function plainPreview(content: string, maxLength: number): string {
+	const cacheKey = `${maxLength}\u0000${content}`;
+	const cached = plainPreviewCache.get(cacheKey);
+	if (cached !== undefined) return cached;
 	const restored = readRestoredQuestionPrompt(content);
 	const normalized = (restored?.questionnaire.questions[0]?.question ?? content)
 		.replace(/```[\s\S]*?```/g, " 代码片段 ")
@@ -159,8 +165,15 @@ function plainPreview(content: string, maxLength: number): string {
 		.replace(/[#>*_`~|]+/g, " ")
 		.replace(/\s+/g, " ")
 		.trim();
-	if (normalized.length <= maxLength) return normalized;
-	return `${normalized.slice(0, Math.max(0, maxLength - 1)).trimEnd()}…`;
+	const result = normalized.length <= maxLength
+		? normalized
+		: `${normalized.slice(0, Math.max(0, maxLength - 1)).trimEnd()}…`;
+	if (plainPreviewCache.size >= PLAIN_PREVIEW_CACHE_MAX) {
+		const oldest = plainPreviewCache.keys().next().value;
+		if (oldest !== undefined) plainPreviewCache.delete(oldest);
+	}
+	plainPreviewCache.set(cacheKey, result);
+	return result;
 }
 
 function collectFileNames(tools: ChatToolRecord[]): string[] {
@@ -221,9 +234,14 @@ export const ConversationMinimap = memo(function ConversationMinimap({
 	const scrollFrameRef = useRef<number | null>(null);
 	const hideTimerRef = useRef<number | null>(null);
 	const wheelDeltaRef = useRef(0);
+	const activeIndexRef = useRef(0);
+	const resizeObserverRef = useRef<ResizeObserver | null>(null);
+	const observedAnchorsRef = useRef<WeakSet<HTMLElement>>(new WeakSet());
+	const backfillMeasureTimerRef = useRef<number | null>(null);
 	const [trackHeight, setTrackHeight] = useState(0);
 	const [hasOverflow, setHasOverflow] = useState(false);
 	const [activeIndex, setActiveIndex] = useState(0);
+	activeIndexRef.current = activeIndex;
 	const [hoveredIndex, setHoveredIndex] = useState<number | null>(null);
 	const [wheelFocusOffset, setWheelFocusOffset] = useState<number | null>(null);
 	const turns = useMemo(() => allTurns.slice(firstVisibleTurn), [allTurns, firstVisibleTurn]);
@@ -309,6 +327,11 @@ export const ConversationMinimap = memo(function ConversationMinimap({
 		});
 	}, [measure]);
 
+	const scheduleMeasureRef = useRef(scheduleMeasure);
+	scheduleMeasureRef.current = scheduleMeasure;
+	const updateActiveTurnRef = useRef(updateActiveTurn);
+	updateActiveTurnRef.current = updateActiveTurn;
+
 	useEffect(() => {
 		const scrollElement = scrollContainerRef.current;
 		const trackElement = trackRef.current;
@@ -321,7 +344,7 @@ export const ConversationMinimap = memo(function ConversationMinimap({
 			if (resizeDebounceTimer !== null) window.clearTimeout(resizeDebounceTimer);
 			resizeDebounceTimer = window.setTimeout(() => {
 				resizeDebounceTimer = null;
-				scheduleMeasure();
+				scheduleMeasureRef.current();
 			}, 120);
 		};
 		const handleScroll = () => {
@@ -340,40 +363,63 @@ export const ConversationMinimap = memo(function ConversationMinimap({
 			wheelDeltaRef.current = 0;
 			if (scrollFrameRef.current !== null) return;
 			if (typeof requestAnimationFrame !== "function") {
-				updateActiveTurn();
+				updateActiveTurnRef.current();
 				return;
 			}
 			scrollFrameRef.current = requestAnimationFrame(() => {
 				scrollFrameRef.current = null;
-				updateActiveTurn();
+				updateActiveTurnRef.current();
 			});
 		};
 		const resizeObserver = new ResizeObserver(scheduleResizeMeasure);
+		resizeObserverRef.current = resizeObserver;
+		observedAnchorsRef.current = new WeakSet();
 		resizeObserver.observe(scrollElement);
 		resizeObserver.observe(trackElement);
-		// Observe each turn anchor, NOT the whole content container: while a
-		// reply streams, the container grows every frame (forcing a full
-		// getBoundingClientRect pass over all turns each time), but the anchors
-		// themselves don't move — the streaming bubble isn't a turn. Turn
-		// additions re-run this effect via `turns.length`, and content edits
-		// (expand/collapse, image loads) resize the affected anchor directly.
-		for (const anchor of scrollElement.querySelectorAll<HTMLElement>("[data-conversation-turn]")) {
-			resizeObserver.observe(anchor);
-		}
 		scrollElement.addEventListener("scroll", handleScroll, { passive: true });
-		scheduleMeasure();
 
 		return () => {
 			scrollElement.removeEventListener("scroll", handleScroll);
 			resizeObserver.disconnect();
+			resizeObserverRef.current = null;
 			if (resizeDebounceTimer !== null) window.clearTimeout(resizeDebounceTimer);
+			if (backfillMeasureTimerRef.current !== null) {
+				window.clearTimeout(backfillMeasureTimerRef.current);
+				backfillMeasureTimerRef.current = null;
+			}
 			if (frameRef.current !== null) cancelAnimationFrame(frameRef.current);
 			if (scrollFrameRef.current !== null) {
 				cancelAnimationFrame(scrollFrameRef.current);
 				scrollFrameRef.current = null;
 			}
 		};
-	}, [scrollContainerRef, scheduleMeasure, turns.length, updateActiveTurn]);
+	}, [scrollContainerRef]);
+
+	// Incrementally observe newly mounted turn anchors without tearing down the
+	// persistent ResizeObserver, and debounce measurements during rapid backfill.
+	useEffect(() => {
+		const scrollElement = scrollContainerRef.current;
+		const resizeObserver = resizeObserverRef.current;
+		if (!scrollElement || !resizeObserver) return;
+		const observed = observedAnchorsRef.current;
+		for (const anchor of scrollElement.querySelectorAll<HTMLElement>("[data-conversation-turn]")) {
+			if (!observed.has(anchor)) {
+				observed.add(anchor);
+				resizeObserver.observe(anchor);
+			}
+		}
+		if (positionsRef.current.length === 0) {
+			scheduleMeasure();
+			return;
+		}
+		if (backfillMeasureTimerRef.current !== null) {
+			window.clearTimeout(backfillMeasureTimerRef.current);
+		}
+		backfillMeasureTimerRef.current = window.setTimeout(() => {
+			backfillMeasureTimerRef.current = null;
+			scheduleMeasure();
+		}, 80);
+	}, [scrollContainerRef, scheduleMeasure, turns.length]);
 
 	useEffect(() => () => {
 		if (hideTimerRef.current !== null) window.clearTimeout(hideTimerRef.current);
@@ -398,7 +444,7 @@ export const ConversationMinimap = memo(function ConversationMinimap({
 
 			const bounds = getWindowCenterBounds(turns.length, maxVisibleSlots);
 			setWheelFocusOffset((previous) => {
-				const base = previous ?? Math.max(bounds.min, Math.min(bounds.max, activeIndex - firstVisibleTurn));
+				const base = previous ?? Math.max(bounds.min, Math.min(bounds.max, activeIndexRef.current - firstVisibleTurn));
 				return Math.max(bounds.min, Math.min(bounds.max, base + steps));
 			});
 			setHoveredIndex(null);
@@ -408,7 +454,7 @@ export const ConversationMinimap = memo(function ConversationMinimap({
 		return () => {
 			trackElement.removeEventListener("wheel", handleWheel);
 		};
-	}, [activeIndex, firstVisibleTurn, maxVisibleSlots, turns.length]);
+	}, [firstVisibleTurn, maxVisibleSlots, turns.length]);
 
 	const keepPreviewOpen = useCallback(() => {
 		if (hideTimerRef.current !== null) window.clearTimeout(hideTimerRef.current);

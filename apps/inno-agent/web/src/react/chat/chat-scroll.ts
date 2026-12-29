@@ -1,6 +1,8 @@
 export const STICK_TO_BOTTOM_THRESHOLD_PX = 96;
 export const DISCLOSURE_TOP_GUTTER_PX = 16;
 export const USER_SCROLL_GESTURE_WINDOW_MS = 1200;
+export const DISCLOSURE_ANIM_START_EVENT = "inno:disclosure-anim-start";
+export const DISCLOSURE_ANIM_END_EVENT = "inno:disclosure-anim-end";
 
 /**
  * True while a user-initiated scroll gesture is still active. Gestures that

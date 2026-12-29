@@ -196,6 +196,7 @@ export function createSettingsStore() {
 			set({ [flag]: true, error: null } as Partial<SettingsState>);
 			try {
 				const settings = await work();
+				loadRequestId += 1;
 				set({ settings });
 				if (reload) await get().load();
 			} catch (err) {
@@ -205,6 +206,8 @@ export function createSettingsStore() {
 				set({ [flag]: false } as Partial<SettingsState>);
 			}
 		}
+
+		let loadRequestId = 0;
 
 		return {
 			settings: null,
@@ -238,9 +241,11 @@ export function createSettingsStore() {
 			error: null,
 
 			async load(): Promise<void> {
+				const requestId = ++loadRequestId;
 				set({ isLoading: true, error: null });
 				try {
 					const settings = await getSettings();
+					if (requestId !== loadRequestId) return;
 					set({ settings });
 					applyUiScale(settings?.ui?.uiScale);
 					applyReduceMotion(settings?.ui?.reduceMotion);
@@ -248,12 +253,14 @@ export function createSettingsStore() {
 					useWorkspaceStore.getState().hydrateRecentFiles(settings?.ui?.recentFiles);
 					hydrateSidebarState(settings?.ui?.sidebarState);
 				} catch (err) {
+					if (requestId !== loadRequestId) return;
+					// Keep any previously loaded settings on transient network errors so
+					// background refreshes never wipe global UI/model configuration.
 					set({
-						settings: null,
 						error: err instanceof Error ? err.message : "Failed to load settings",
 					});
 				} finally {
-					set({ isLoading: false });
+					if (requestId === loadRequestId) set({ isLoading: false });
 				}
 			},
 

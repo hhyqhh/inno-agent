@@ -2,7 +2,7 @@ import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { ArrowUpDown, Gauge, Timer, X, Zap } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import { Tooltip, useTooltipDelay } from "../ui/index.js";
+import { IconButton, Tooltip, useTooltipDelay } from "../ui/index.js";
 import { useContextUsage } from "./useContextUsage.js";
 
 export function formatContextTokens(value: number): string {
@@ -236,7 +236,7 @@ export function ContextUsage({ sessionId, streaming, revision, modelKey, activat
 		{(open || hint) && createPortal(open ? <div ref={panel} id={id} role="dialog" aria-labelledby={`${id}-title`} className="inno-popover-surface border border-inno-border rounded-xl bg-inno-bg shadow-inno-soft text-inno-text inno-context-panel inno-stable-scroll fixed z-[180] box-border overflow-auto p-[18px] origin-bottom data-[side=bottom]:origin-top" data-side={side} style={position}>
 			<div className="inno-context-header flex items-center justify-between gap-3 mb-3">
 				<h3 id={`${id}-title`} className="m-0 text-sm font-medium text-inno-text">{t("contextUsage.title")}</h3>
-				<button ref={closeButton} type="button" className="inno-context-close inline-flex items-center justify-center shrink-0 w-7 h-7 -mr-1.5 border-0 rounded-full bg-transparent text-inno-text-muted cursor-pointer transition-[background-color,color] duration-[120ms] ease-out motion-reduce:transition-none focus-visible:outline-2 focus-visible:outline-inno-accent focus-visible:outline-offset-2 active:bg-inno-surface-muted [@media(hover:hover)_and_(pointer:fine)]:hover:bg-inno-surface-muted [@media(hover:hover)_and_(pointer:fine)]:hover:text-inno-text" aria-label={t("contextUsage.close")} onClick={close}><X size={18} /></button>
+				<IconButton ref={closeButton} size="xs" shape="pill" className="inno-context-close -mr-1.5" aria-label={t("contextUsage.close")} onClick={close}><X size={18} /></IconButton>
 			</div>
 			<div className="inno-context-total flex flex-wrap items-baseline gap-2.5 tabular-nums">
 				<strong className="text-[calc(var(--inno-ui-font-size)*2+2px)] leading-[1.2] font-semibold tracking-[-1px]">{percentage}</strong>

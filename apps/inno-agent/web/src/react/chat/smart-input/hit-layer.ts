@@ -496,6 +496,10 @@ export function buildKwHitButton(host: HitLayerHost, spans: HTMLElement[], kw: K
 		setHot(true);
 		host.startDwellFollower(KIND_COLORS[kindFromRule(kw.rule)]);
 		dwellTimer = window.setTimeout(() => {
+			if (!button.isConnected || host.isDetached()) {
+				clearDwell();
+				return;
+			}
 			clearDwell();
 			autoConvert();
 		}, DWELL_MS);

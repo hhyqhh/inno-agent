@@ -11,8 +11,10 @@ import type { PendingUpload } from "../composer-utils.js";
 import { FileName } from "../../FileName.js";
 import { FileTypeIcon } from "../../FileTypeIcon.js";
 import {
+	Button,
 	ContextMenu,
 	type ContextMenuItem,
+	IconButton,
 	MenuOption,
 	PopoverSurface,
 	Tooltip,
@@ -102,7 +104,7 @@ const PANEL_BASE_CLASS =
 const PANEL_HEAD_CLASS = "inno-smart-fill-head mb-[9px] flex items-center justify-between gap-2 px-0.5";
 const PANEL_TITLE_CLASS = "inno-smart-panel-title p-0 text-xs font-semibold leading-[22px] text-inno-text";
 const PANEL_PLUS_BTN_CLASS =
-	"inno-smart-fill-plus inline-flex h-[22px] w-[22px] items-center justify-center rounded-md border border-inno-border bg-inno-surface text-inno-text-muted transition-all duration-[var(--inno-dur-fast)] ease-inno-out hover:border-[color-mix(in_srgb,var(--inno-accent)_45%,transparent)] hover:bg-inno-accent-soft hover:text-inno-accent";
+	"inno-smart-fill-plus h-[22px] w-[22px] min-h-[22px] [html[data-ui-scale=compact]_&]:min-h-[22px] rounded-md border-inno-border bg-inno-surface text-inno-text-muted enabled:hover:border-[color-mix(in_srgb,var(--inno-accent)_45%,transparent)] enabled:hover:bg-inno-accent-soft enabled:hover:text-inno-accent";
 const PANEL_PICK_CLASS =
 	"inno-smart-panel-row inno-smart-panel-pick box-border flex h-[30px] min-h-[30px] w-full min-w-0 items-center gap-1.5 overflow-hidden rounded-md border border-transparent bg-transparent px-1.5 py-1 text-left text-xs text-inno-text";
 
@@ -211,6 +213,9 @@ export function SmartInputOverlay({ engine, panel, onClose, onOpenPanel, workspa
 		: null;
 	const boundFileCount = slot?.files.length ?? 0;
 
+	const onCloseRef = useRef(onClose);
+	onCloseRef.current = onClose;
+
 	const cancelClose = useCallback(() => {
 		if (closeTimer.current !== null) window.clearTimeout(closeTimer.current);
 		closeTimer.current = null;
@@ -218,19 +223,19 @@ export function SmartInputOverlay({ engine, panel, onClose, onOpenPanel, workspa
 
 	const scheduleClose = useCallback(() => {
 		cancelClose();
+		if (pinned.current) return;
 		closeTimer.current = window.setTimeout(() => {
-			if (pinned.current) {
-				scheduleClose();
-				return;
-			}
+			closeTimer.current = null;
+			if (pinned.current) return;
 			const el = panelRef.current;
+			// Do not loop a 260ms timer while still hovered — onMouseLeave re-arms
+			// scheduleClose once the pointer actually exits the panel or chip.
 			if (el && (el.matches(":hover") || document.querySelector(".inno-smart-chip:hover"))) {
-				scheduleClose();
 				return;
 			}
-			onClose();
+			onCloseRef.current();
 		}, AUTO_CLOSE_MS);
-	}, [cancelClose, onClose]);
+	}, [cancelClose]);
 
 	const pin = useCallback((event: { clientX: number; clientY: number }) => {
 		pinned.current = true;
@@ -303,17 +308,17 @@ export function SmartInputOverlay({ engine, panel, onClose, onOpenPanel, workspa
 			if (target.isConnected === false) return;
 			if (panelRef.current?.contains(target)) return;
 			if ((target as HTMLElement).closest?.(".inno-smart-chip, .inno-smart-kw-hit")) return;
-			onClose();
+			onCloseRef.current();
 		};
 		const onScroll = (event: Event) => {
 			// Scrolling the file list is an in-panel interaction. Only scrolling
 			// the surrounding page should dismiss the floating panel.
 			if (panelRef.current?.contains(event.target as Node)) return;
-			onClose();
+			onCloseRef.current();
 		};
 		const onKey = (event: KeyboardEvent) => {
 			if (event.key === "Escape") {
-				onClose();
+				onCloseRef.current();
 				return;
 			}
 			if ((event.key === "ArrowDown" || event.key === "ArrowUp") && panelRef.current) {
@@ -346,7 +351,7 @@ export function SmartInputOverlay({ engine, panel, onClose, onOpenPanel, workspa
 			window.removeEventListener("keydown", onKey);
 			document.removeEventListener("mousemove", onMouseMove);
 		};
-	}, [panel, onClose, scheduleClose]);
+	}, [panel, scheduleClose]);
 
 	useEffect(() => () => {
 		if (closeTimer.current !== null) window.clearTimeout(closeTimer.current);
@@ -466,11 +471,16 @@ export function SmartInputOverlay({ engine, panel, onClose, onOpenPanel, workspa
 	const renderProgress = (file: SlotFile) => {
 		if (file.state !== "failed") return null;
 		return (
-			<Tooltip label={t("chat.smartInput.retryUpload", "重试上传")}>
-				<button type="button" className="inno-smart-retry-btn inline-flex h-5 w-5 items-center justify-center rounded text-inno-danger transition-[background,transform] duration-[var(--inno-dur-fast)] ease-inno-out hover:bg-inno-danger-bg active:scale-[0.94]" onClick={(event) => { pin(event); engine.retryUpload(file.uid); }}>
-					<RotateCcw size={12} />
-				</button>
-			</Tooltip>
+			<IconButton
+				variant="danger"
+				size="compact"
+				title={t("chat.smartInput.retryUpload", "重试上传")}
+				aria-label={t("chat.smartInput.retryUpload", "重试上传")}
+				className="inno-smart-retry-btn h-5 rounded text-inno-danger"
+				onClick={(event) => { pin(event); engine.retryUpload(file.uid); }}
+			>
+				<RotateCcw size={12} />
+			</IconButton>
 		);
 	};
 
@@ -486,19 +496,19 @@ export function SmartInputOverlay({ engine, panel, onClose, onOpenPanel, workspa
 					{t("chat.smartInput.boundFilesTitle", "「{{word}}」绑定的文件（{{count}}）", { word: slot.word, count: slot.files.length })}
 				</div>
 				{fillCandidates.length > 0 && !workspaceFilesLoading ? (
-					<Tooltip label={t("chat.smartInput.addBinding", "继续添加文件")}>
-						<button
-							type="button"
-							className={PANEL_PLUS_BTN_CLASS}
-							aria-label={t("chat.smartInput.addBinding", "继续添加文件")}
-							onClick={(event) => {
-								pin(event);
-								openFill();
-							}}
-						>
-							<Plus size={12} />
-						</button>
-					</Tooltip>
+					<IconButton
+						variant="secondary"
+						size="compact"
+						className={PANEL_PLUS_BTN_CLASS}
+						title={t("chat.smartInput.addBinding", "继续添加文件")}
+						aria-label={t("chat.smartInput.addBinding", "继续添加文件")}
+						onClick={(event) => {
+							pin(event);
+							openFill();
+						}}
+					>
+						<Plus size={12} />
+					</IconButton>
 				) : null}
 			</div>
 			<div
@@ -522,23 +532,24 @@ export function SmartInputOverlay({ engine, panel, onClose, onOpenPanel, workspa
 						<FileName name={file.name} className="inno-smart-panel-name min-w-0 flex-1 overflow-hidden whitespace-nowrap text-ellipsis" title={file.path} />
 						<span className="inno-smart-src-tag shrink-0 rounded bg-[color-mix(in_srgb,var(--inno-text-subtle)_12%,transparent)] px-1 text-inno-micro text-inno-text-muted">{sourceLabel(file)}</span>
 						{renderProgress(file)}
-						<Tooltip label={t("chat.smartInput.removeBinding", "移除绑定")}>
-							<button
-								type="button"
-								className="inno-smart-panel-remove inline-flex h-5 w-5 cursor-pointer items-center justify-center rounded border-0 bg-transparent text-inno-text-subtle transition-all duration-[var(--inno-dur-fast)] ease-inno-out hover:bg-inno-danger-bg hover:text-inno-danger"
-								onClick={(event) => {
-									pin(event);
-									const wasLast = slot.files.length <= 1;
-									engine.removeBinding(slot, file.uid);
-									if (wasLast) {
-										onClose();
-										openFill();
-									}
-								}}
-							>
-								<X size={12} />
-							</button>
-						</Tooltip>
+						<IconButton
+							variant="danger"
+							size="compact"
+							className="inno-smart-panel-remove h-5 rounded text-inno-text-subtle"
+							title={t("chat.smartInput.removeBinding", "移除绑定")}
+							aria-label={t("chat.smartInput.removeBinding", "移除绑定")}
+							onClick={(event) => {
+								pin(event);
+								const wasLast = slot.files.length <= 1;
+								engine.removeBinding(slot, file.uid);
+								if (wasLast) {
+									onClose();
+									openFill();
+								}
+							}}
+						>
+							<X size={12} />
+						</IconButton>
 					</div>
 				))}
 			</div>
@@ -558,19 +569,19 @@ export function SmartInputOverlay({ engine, panel, onClose, onOpenPanel, workspa
 			<div className={PANEL_HEAD_CLASS}>
 				<div className="flex min-w-0 items-center gap-1.5">
 					{slot.files.length > 0 ? (
-						<Tooltip label={t("chat.smartInput.backToBound", "返回绑定列表")}>
-							<button
-								type="button"
-								className={PANEL_PLUS_BTN_CLASS}
-								aria-label={t("chat.smartInput.backToBound", "返回绑定列表")}
-								onClick={(event) => {
-									pin(event);
-									openStatus();
-								}}
-							>
-								<ArrowLeft size={14} aria-hidden="true" />
-							</button>
-						</Tooltip>
+						<IconButton
+							variant="secondary"
+							size="compact"
+							className={PANEL_PLUS_BTN_CLASS}
+							title={t("chat.smartInput.backToBound", "返回绑定列表")}
+							aria-label={t("chat.smartInput.backToBound", "返回绑定列表")}
+							onClick={(event) => {
+								pin(event);
+								openStatus();
+							}}
+						>
+							<ArrowLeft size={14} aria-hidden="true" />
+						</IconButton>
 					) : null}
 					<div className={PANEL_TITLE_CLASS}>
 						{pickFileTitle}
@@ -579,19 +590,23 @@ export function SmartInputOverlay({ engine, panel, onClose, onOpenPanel, workspa
 				{fillCandidates.length > 0 ? (
 					multiSelect ? (
 						<div className="inno-smart-fill-actions inline-flex flex-none items-center gap-1">
-							<button
+							<Button
 								type="button"
-								className="inno-smart-fill-btn box-border inline-flex h-[22px] items-center justify-center gap-[3px] rounded-md border border-inno-border bg-inno-surface px-2 text-inno-micro leading-none whitespace-nowrap text-inno-text transition-all duration-[var(--inno-dur-fast)] ease-inno-out enabled:hover:border-[color-mix(in_srgb,var(--inno-accent)_40%,transparent)] disabled:cursor-not-allowed disabled:opacity-45"
+								variant="secondary"
+								size="compact"
+								className="inno-smart-fill-btn h-[22px] min-h-[22px] gap-[3px] rounded-md px-2 text-inno-micro text-inno-text enabled:hover:border-[color-mix(in_srgb,var(--inno-accent)_40%,transparent)]"
 								onClick={() => {
 									setMultiSelect(false);
 									setPicked(new Map());
 								}}
 							>
 								{t("common.cancel", "取消")}
-							</button>
-							<button
+							</Button>
+							<Button
 								type="button"
-								className="inno-smart-fill-btn is-primary box-border inline-flex h-[22px] min-w-[34px] items-center justify-center gap-[3px] rounded-md border border-transparent bg-inno-primary px-2 text-inno-micro leading-none whitespace-nowrap text-inno-primary-fg transition-all duration-[var(--inno-dur-fast)] ease-inno-out enabled:hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-45"
+								variant="primary"
+								size="compact"
+								className="inno-smart-fill-btn is-primary h-[22px] min-h-[22px] min-w-[34px] gap-[3px] rounded-md px-2 text-inno-micro"
 								disabled={picked.size === 0}
 								onClick={() => {
 									for (const [path, source] of picked) {
@@ -609,22 +624,22 @@ export function SmartInputOverlay({ engine, panel, onClose, onOpenPanel, workspa
 							>
 								<Check size={12} aria-hidden="true" />
 								{picked.size}
-							</button>
+							</Button>
 						</div>
 					) : (
-						<Tooltip label={t("chat.smartInput.batchAdd", "批量添加")}>
-							<button
-								type="button"
-								className={PANEL_PLUS_BTN_CLASS}
-								aria-label={t("chat.smartInput.batchAdd", "批量添加")}
-								onClick={() => {
-									setMultiSelect(true);
-									setPicked(new Map());
-								}}
-							>
-								<ListChecks size={14} aria-hidden="true" />
-							</button>
-						</Tooltip>
+						<IconButton
+							variant="secondary"
+							size="compact"
+							className={PANEL_PLUS_BTN_CLASS}
+							title={t("chat.smartInput.batchAdd", "批量添加")}
+							aria-label={t("chat.smartInput.batchAdd", "批量添加")}
+							onClick={() => {
+								setMultiSelect(true);
+								setPicked(new Map());
+							}}
+						>
+							<ListChecks size={14} aria-hidden="true" />
+						</IconButton>
 					)
 				) : null}
 			</div>

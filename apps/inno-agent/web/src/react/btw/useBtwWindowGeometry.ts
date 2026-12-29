@@ -153,13 +153,16 @@ export function useBtwWindowGeometry({
 		useBtwStore.getState().flushPersistence(sessionId);
 	};
 
+	const finishHandlersRef = useRef({ finishDrag, finishResize });
+	finishHandlersRef.current = { finishDrag, finishResize };
+
 	// Always terminate drag/resize if pointer is released outside the chat pane
 	// or window (prevents stale drag state from "re-attaching" on re-entry).
 	useEffect(() => {
-		if (isDocked) return;
+		if (isDocked || !visible) return;
 		const onGlobalEnd = () => {
-			if (dragRef.current) finishDrag();
-			if (resizeRef.current) finishResize();
+			if (dragRef.current) finishHandlersRef.current.finishDrag();
+			if (resizeRef.current) finishHandlersRef.current.finishResize();
 		};
 		window.addEventListener("pointerup", onGlobalEnd, true);
 		window.addEventListener("pointercancel", onGlobalEnd, true);
@@ -169,7 +172,7 @@ export function useBtwWindowGeometry({
 			window.removeEventListener("pointercancel", onGlobalEnd, true);
 			window.removeEventListener("blur", onGlobalEnd);
 		};
-	});
+	}, [isDocked, visible]);
 
 	const beginDrag = (event: ReactPointerEvent<HTMLDivElement>) => {
 		if (isDocked) return;

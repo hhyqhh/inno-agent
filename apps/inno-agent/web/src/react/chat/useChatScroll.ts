@@ -3,6 +3,8 @@ import { useChatStore } from "../../stores/chat-store.js";
 import type { PendingQuestion } from "../../types/chat.js";
 import { isReducedMotionPreferred } from "../../utils/reduce-motion.js";
 import {
+	DISCLOSURE_ANIM_END_EVENT,
+	DISCLOSURE_ANIM_START_EVENT,
 	DISCLOSURE_TOP_GUTTER_PX,
 	STICK_TO_BOTTOM_THRESHOLD_PX,
 	clampPinToDisclosureAnchor,
@@ -239,6 +241,26 @@ export function useChatScroll({
 			if (!activeDisclosureTransitionsRef.current.delete(event.target)) return;
 			syncDisclosureAnimating();
 		};
+		const onDisclosureAnimStart = (event: Event) => {
+			if (!(event.target instanceof Element)) return;
+			activeDisclosureTransitionsRef.current.add(event.target);
+			armDisclosureAnimating();
+			const collapsing = (event as CustomEvent<{ collapsing?: boolean }>).detail?.collapsing === true;
+			if (collapsing) {
+				clearDisclosureAnchor();
+				// If the user is slightly above the bottom (within the 96px stick
+				// threshold), release bottom-pinning before the shrink starts so
+				// ResizeObserver does not snap scrollTop downward on frame 1.
+				if (distanceFromScrollBottom(el) > 1) {
+					shouldStickToBottomRef.current = false;
+				}
+			}
+		};
+		const onDisclosureAnimEnd = (event: Event) => {
+			if (!(event.target instanceof Element)) return;
+			if (!activeDisclosureTransitionsRef.current.delete(event.target)) return;
+			syncDisclosureAnimating();
+		};
 		const mark = () => {
 			lastUserScrollGestureRef.current = performance.now();
 			disclosureGestureCutoffRef.current = 0;
@@ -262,8 +284,31 @@ export function useChatScroll({
 				const traceToggle = event.target.closest(
 					".inno-trace-process-toggle[aria-expanded], .inno-trace-row-toggle[aria-expanded]",
 				);
-				if (traceToggle && !isReducedMotionPreferred()) {
+				const questionToggle = !event.target.closest("[data-pending-question]")
+					? event.target.closest(
+						'.inno-question-card button[aria-expanded], .inno-question-card .inno-question-card-header--collapsible',
+					)
+					: null;
+				const isQuestionHeaderTab = Boolean(
+					questionToggle?.classList.contains("inno-question-card-header--collapsible")
+					&& event.target.closest('[role="tab"]'),
+				);
+				const activeQuestionToggle = isQuestionHeaderTab ? null : questionToggle;
+				if ((traceToggle || activeQuestionToggle) && !isReducedMotionPreferred()) {
 					armDisclosureAnimating();
+				}
+				const isCollapsingToggle = Boolean(
+					(traceToggle?.getAttribute("aria-expanded") === "true")
+					|| (activeQuestionToggle && (
+						activeQuestionToggle.getAttribute("aria-expanded") === "true"
+						|| activeQuestionToggle.classList.contains("inno-question-card-header--collapsible")
+					)),
+				);
+				if (isCollapsingToggle) {
+					clearDisclosureAnchor();
+					if (distanceFromScrollBottom(el) > 1) {
+						shouldStickToBottomRef.current = false;
+					}
 				}
 			}
 			const anchorEl = findConversationDisclosureAnchorTarget(event.target);
@@ -331,6 +376,8 @@ export function useChatScroll({
 		el.addEventListener("transitionrun", onTransitionRun);
 		el.addEventListener("transitionend", onTransitionFinish);
 		el.addEventListener("transitioncancel", onTransitionFinish);
+		el.addEventListener(DISCLOSURE_ANIM_START_EVENT, onDisclosureAnimStart);
+		el.addEventListener(DISCLOSURE_ANIM_END_EVENT, onDisclosureAnimEnd);
 		window.addEventListener("pointerup", onPointerUp);
 		return () => {
 			clearDisclosureAnchor();
@@ -344,6 +391,8 @@ export function useChatScroll({
 			el.removeEventListener("transitionrun", onTransitionRun);
 			el.removeEventListener("transitionend", onTransitionFinish);
 			el.removeEventListener("transitioncancel", onTransitionFinish);
+			el.removeEventListener(DISCLOSURE_ANIM_START_EVENT, onDisclosureAnimStart);
+			el.removeEventListener(DISCLOSURE_ANIM_END_EVENT, onDisclosureAnimEnd);
 			window.removeEventListener("pointerup", onPointerUp);
 		};
 	}, [currentSessionId, isWelcome, clearDisclosureAnchor, clearDisclosureAnimating]);

@@ -26,6 +26,7 @@ export type { AttachmentOpenHandler, AttachmentUrlResolver };
 
 const LONG_ASSISTANT_CHARS = 6000;
 const LONG_ASSISTANT_LINES = 140;
+const UNKNOWN_TERMINAL_STATE = { status: "unknown" } as const;
 
 function parseBtwBroughtBackContent(content: string): { question: string; answer: string } | null {
 	if (!content.startsWith("📌 旁注问答")) return null;
@@ -413,7 +414,7 @@ export const MessageBubble = memo(function MessageBubble({ message, showChannel,
 				animate={{ opacity: 1 }}
 				transition={{ duration: 0.25, ease: "easeOut" }}
 			>
-				<div className="inno-message-wrap group relative w-fit max-w-[min(70%,38rem)] max-md:max-w-[88%]">
+				<div className="inno-message-wrap group relative w-fit max-w-[min(70%,38rem)] @max-[42rem]/conversation-stage:max-w-[88%]">
 					<div className="inno-message inno-user-message whitespace-pre-wrap break-words rounded-[20px_20px_6px_20px] bg-[var(--inno-user-bubble-bg)] px-[17px] py-[11px] text-sm leading-[1.65] text-[var(--inno-text)] shadow-none">
 						{showChannel && message.channel ? (
 							<div className="mb-1 flex justify-end"><ChannelBadge channel={message.channel} /></div>
@@ -507,7 +508,7 @@ export const MessageBubble = memo(function MessageBubble({ message, showChannel,
 		&& !restoredQuestionContext;
 	const isInterruptedToolTurn = isUnfinishedToolUseTurn && !hasCancelledQuestions;
 	const effectiveTerminalState = isUnfinishedToolUseTurn
-		? ({ status: "unknown" } as const)
+		? UNKNOWN_TERMINAL_STATE
 		: terminalState;
 	const effectiveInterruptedAt = interruptedAt
 		?? (pendingQuestion?.restored || isInterruptedToolTurn ? (message.traceFinishedAt ?? message.timestamp) : undefined);
@@ -591,7 +592,7 @@ export const MessageBubble = memo(function MessageBubble({ message, showChannel,
 			animate={{ opacity: 1 }}
 			transition={{ duration: 0.25, ease: "easeOut" }}
 		>
-			<div className={`inno-message inno-assistant-message group relative min-w-0 ${useTraceRenderer ? "inno-trace-assistant-message w-full max-w-none! p-0!" : "w-full max-w-full"} max-md:max-w-full ${reserveAssistantActions ? "" : "inno-assistant-message--no-actions"} overflow-visible px-0 py-0 text-sm leading-[1.64] text-[var(--inno-text)]`}>
+			<div className={`inno-message inno-assistant-message group relative min-w-0 ${useTraceRenderer ? "inno-trace-assistant-message w-full max-w-none! p-0!" : "w-full max-w-full"} ${reserveAssistantActions ? "" : "inno-assistant-message--no-actions"} overflow-visible px-0 py-0 text-sm leading-[1.64] text-[var(--inno-text)]`}>
 				{showChannel && message.channel ? (
 					<div className="mb-1"><ChannelBadge channel={message.channel} /></div>
 				) : null}

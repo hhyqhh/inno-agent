@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { DISCLOSURE_ANIM_END_EVENT, DISCLOSURE_ANIM_START_EVENT } from "./chat-scroll.js";
 import { useChatScroll } from "./useChatScroll.js";
 
 vi.mock("../../stores/chat-store.js", () => ({
@@ -36,7 +37,13 @@ function TestHarness({ sessionId = "s1" }: { sessionId?: string }) {
 					<button type="button" aria-expanded="false" data-testid="question-toggle">
 						反馈方式
 					</button>
+					<div className="inno-question-card-header inno-question-card-header--collapsible" data-testid="question-header">
+						<button type="button" aria-expanded="true" data-testid="question-collapse">
+							收起问卷
+						</button>
+					</div>
 				</div>
+				<div data-testid="below-prose">Reply body below card</div>
 			</div>
 		</div>
 	);
@@ -224,6 +231,136 @@ describe("useChatScroll disclosure animation tracking and ceiling skip", () => {
 				roCallbacks[0]!([], {} as ResizeObserver);
 			});
 			expect(scrollTop).toBe(660);
+		} finally {
+			if (origScrollHeight) Object.defineProperty(HTMLElement.prototype, "scrollHeight", origScrollHeight);
+			if (origClientHeight) Object.defineProperty(HTMLElement.prototype, "clientHeight", origClientHeight);
+			if (origScrollTop) Object.defineProperty(HTMLElement.prototype, "scrollTop", origScrollTop);
+		}
+	});
+
+	it("keeps header above a collapsing question card stationary (no anchor pull or premature bottom snap) and tracks overlapping animations", () => {
+		let scrollHeight = 1400;
+		let scrollTop = 400;
+		const origScrollHeight = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "scrollHeight");
+		const origClientHeight = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "clientHeight");
+		const origScrollTop = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "scrollTop");
+		Object.defineProperty(HTMLElement.prototype, "scrollHeight", {
+			configurable: true,
+			get() { return this.dataset?.testid === "scroll" ? scrollHeight : 0; },
+		});
+		Object.defineProperty(HTMLElement.prototype, "clientHeight", {
+			configurable: true,
+			get() { return this.dataset?.testid === "scroll" ? 500 : 0; },
+		});
+		Object.defineProperty(HTMLElement.prototype, "scrollTop", {
+			configurable: true,
+			get() { return this.dataset?.testid === "scroll" ? scrollTop : 0; },
+			set(value: number) {
+				if (this.dataset?.testid === "scroll") scrollTop = Math.max(0, Math.min(value, scrollHeight - 500));
+			},
+		});
+		try {
+			const view = render(<TestHarness />);
+			const scroll = view.getByTestId("scroll");
+			const card = view.getByTestId("question-card");
+			const collapsible = view.getByTestId("collapsible");
+			const questionToggle = view.getByTestId("question-toggle");
+			const questionCollapse = view.getByTestId("question-collapse");
+			const belowProse = view.getByTestId("below-prose");
+
+			let proseLayoutTop = 500;
+			vi.spyOn(scroll, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 600, 500));
+			vi.spyOn(scroll.firstElementChild!, "getBoundingClientRect").mockReturnValue(new DOMRect(0, -scrollTop, 600, scrollHeight));
+			// Keep card ending above the 100px anchor probe so captureAnchor locks onto belowProse.
+			vi.spyOn(card, "getBoundingClientRect").mockImplementation(() => new DOMRect(0, 10, 448, 80));
+			vi.spyOn(belowProse, "getBoundingClientRect").mockImplementation(() => new DOMRect(0, proseLayoutTop - scrollTop, 600, 400));
+
+			// Move away from bottom after initial mount snap so anchor compensation is active.
+			scrollTop = 400;
+			fireEvent.scroll(scroll);
+
+			// Expand card first (releases bottom-pinning, arms expand-down anchor).
+			fireEvent.click(questionToggle);
+			expect(scroll.getAttribute("data-disclosure-animating")).toBe("true");
+			act(() => {
+				vi.advanceTimersByTime(450);
+			});
+			expect(scroll.hasAttribute("data-disclosure-animating")).toBe(false);
+
+			// Re-capture anchor on belowProse before collapsing the card above it.
+			fireEvent.scroll(scroll);
+
+			// User clicks collapse on the expanded question card while prose sits below:
+			// scrollTop must stay fixed at 400 so the "已完成" header above never moves down.
+			fireEvent.click(questionCollapse);
+			expect(scroll.getAttribute("data-disclosure-animating")).toBe("true");
+			card.dispatchEvent(new CustomEvent(DISCLOSURE_ANIM_START_EVENT, { bubbles: true, detail: { collapsing: true } }));
+
+			scrollHeight = 1220;
+			proseLayoutTop = 320; // Shifted upward by 180px as the card shrinks above it.
+			act(() => {
+				roCallbacks[0]!([], {} as ResizeObserver);
+			});
+			expect(scrollTop).toBe(400);
+
+			// Overlapping trace collapsible finishing earlier must NOT clear the flag while QuestionCard is still animating.
+			dispatchTransitionEvent(collapsible, "transitionrun", "grid-template-rows");
+			dispatchTransitionEvent(collapsible, "transitionend", "grid-template-rows");
+			expect(scroll.getAttribute("data-disclosure-animating")).toBe("true");
+
+			card.dispatchEvent(new Event(DISCLOSURE_ANIM_END_EVENT, { bubbles: true }));
+			expect(scroll.hasAttribute("data-disclosure-animating")).toBe(false);
+		} finally {
+			if (origScrollHeight) Object.defineProperty(HTMLElement.prototype, "scrollHeight", origScrollHeight);
+			if (origClientHeight) Object.defineProperty(HTMLElement.prototype, "clientHeight", origClientHeight);
+			if (origScrollTop) Object.defineProperty(HTMLElement.prototype, "scrollTop", origScrollTop);
+		}
+	});
+
+	it("releases near-bottom pinning when a question card auto-collapses so frame 1 does not snap downward", () => {
+		let scrollHeight = 1000;
+		// 40px above bottom (inside 96px stick threshold) while pinned.
+		let scrollTop = 460;
+		const origScrollHeight = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "scrollHeight");
+		const origClientHeight = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "clientHeight");
+		const origScrollTop = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "scrollTop");
+		Object.defineProperty(HTMLElement.prototype, "scrollHeight", {
+			configurable: true,
+			get() { return this.dataset?.testid === "scroll" ? scrollHeight : 0; },
+		});
+		Object.defineProperty(HTMLElement.prototype, "clientHeight", {
+			configurable: true,
+			get() { return this.dataset?.testid === "scroll" ? 500 : 0; },
+		});
+		Object.defineProperty(HTMLElement.prototype, "scrollTop", {
+			configurable: true,
+			get() { return this.dataset?.testid === "scroll" ? scrollTop : 0; },
+			set(value: number) {
+				if (this.dataset?.testid === "scroll") scrollTop = Math.max(0, Math.min(value, scrollHeight - 500));
+			},
+		});
+		try {
+			const view = render(<TestHarness />);
+			const scroll = view.getByTestId("scroll");
+			const card = view.getByTestId("question-card");
+
+			// Position 40px above bottom (inside 96px stick threshold) while still pinned.
+			scrollTop = 460;
+			fireEvent.scroll(scroll);
+
+			// Simulate auto-collapse (no click) dispatching DISCLOSURE_ANIM_START_EVENT.
+			card.dispatchEvent(new CustomEvent(DISCLOSURE_ANIM_START_EVENT, { bubbles: true, detail: { collapsing: true } }));
+			expect(scroll.getAttribute("data-disclosure-animating")).toBe("true");
+
+			// Shrink by 20px: still above bottom (scrollHeight 980, maxScroll 480 > 460), must NOT snap to 480.
+			scrollHeight = 980;
+			act(() => {
+				roCallbacks[0]!([], {} as ResizeObserver);
+			});
+			expect(scrollTop).toBe(460);
+
+			card.dispatchEvent(new Event(DISCLOSURE_ANIM_END_EVENT, { bubbles: true }));
+			expect(scroll.hasAttribute("data-disclosure-animating")).toBe(false);
 		} finally {
 			if (origScrollHeight) Object.defineProperty(HTMLElement.prototype, "scrollHeight", origScrollHeight);
 			if (origClientHeight) Object.defineProperty(HTMLElement.prototype, "clientHeight", origClientHeight);

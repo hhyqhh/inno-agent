@@ -5,6 +5,7 @@ import { diffModelConfigs, resolveEffectiveModelConfig } from "../utils/model-sw
 import { pruneLruMap, touchLruMap } from "../utils/bounded-cache.js";
 import type { BtwExchange, BtwSessionState, BtwStateResponse, BtwTabState, BtwThreadTurn } from "../types/btw.js";
 import {
+	applyBtwStreamEvent,
 	asThread,
 	type BtwStoreState,
 	cloneExchange,
@@ -133,8 +134,13 @@ export function createBtwStore() {
 		evictInactiveSessions();
 	};
 
+	const sessionGenerations = new Map<string, number>();
+	const exchangeWorkspaceIds = new Map<string, string | null | undefined>();
+	let dockedInitialized = false;
+
 	const persistNow = (sessionId: string): void => {
-		if (hydrationFailures.has(sessionId)) return;
+		if (hydrationFailures.has(sessionId) || !sessions.has(sessionId)) return;
+		const expectedGen = sessionGenerations.get(sessionId) ?? 0;
 		const payload: BtwStateResponse = {
 			session: cloneSession(sessionFor(sessionId)),
 			window: { ...windowGeometry },
@@ -144,7 +150,11 @@ export function createBtwStore() {
 		};
 		persistQueue = persistQueue
 			.catch(() => undefined)
-			.then(() => saveBtwState(sessionId, payload))
+			.then(() => {
+				// Skip writing back if this session was forgotten/deleted while queued.
+				if ((sessionGenerations.get(sessionId) ?? 0) !== expectedGen || !sessions.has(sessionId)) return;
+				return saveBtwState(sessionId, payload);
+			})
 			.then(() => undefined)
 			.catch(() => undefined);
 	};
@@ -298,41 +308,12 @@ export function createBtwStore() {
 			askOptions?: BtwAskOptions,
 		): Promise<void> => {
 			const onEvent = (event: BtwStreamEvent) => {
-				if (controller.signal.aborted || !exchangeFor(sessionId, tabId, exchangeId)) return;
-				switch (event.type) {
-					case "start":
-						updateExchangeTransient(sessionId, tabId, exchangeId, (ex) => ({
-							...ex,
-							startedAt: event.startedAt,
-						}));
-						break;
-					case "trace_step":
-						updateExchangeTransient(sessionId, tabId, exchangeId, (ex) => ({
-							...ex,
-							traceSteps: [...(ex.traceSteps ?? []).filter((step) => step.id !== event.step.id), event.step],
-						}));
-						break;
-					case "refs":
-						updateExchangeTransient(sessionId, tabId, exchangeId, (ex) => ({
-							...ex,
-							refs: event.refs,
-						}));
-						break;
-					case "thinking_delta":
-						updateExchangeTransient(sessionId, tabId, exchangeId, (ex) => ({
-							...ex,
-							thinking: `${ex.thinking ?? ""}${event.delta}`,
-						}), true);
-						break;
-					case "text_delta":
-						updateExchangeTransient(sessionId, tabId, exchangeId, (ex) => ({
-							...ex,
-							answer: `${ex.answer}${event.delta}`,
-						}), true);
-						break;
-					default:
-						break;
-				}
+				if (controller.signal.aborted) return;
+				const current = exchangeFor(sessionId, tabId, exchangeId);
+				if (!current) return;
+				const applied = applyBtwStreamEvent(current, event);
+				if (!applied) return;
+				updateExchangeTransient(sessionId, tabId, exchangeId, (ex) => applyBtwStreamEvent(ex, event)?.next ?? ex, applied.throttle);
 			};
 
 			try {
@@ -395,8 +376,11 @@ export function createBtwStore() {
 						windowGeometry = { ...remote.window };
 						windowInitialized = true;
 					}
-					if (typeof remote.docked === "boolean") {
+					// Only initialize the global dock preference once so hydrating
+					// another session never overrides the user's current dock state.
+					if (typeof remote.docked === "boolean" && !dockedInitialized) {
 						docked = remote.docked;
+						dockedInitialized = true;
 					}
 					hydrationFailures.delete(sessionId);
 					hydratedSessions.add(sessionId);
@@ -520,6 +504,7 @@ export function createBtwStore() {
 
 			const controller = new AbortController();
 			requestControllers.set(exchange.id, controller);
+			if (activeWorkspaceId !== undefined) exchangeWorkspaceIds.set(exchange.id, activeWorkspaceId);
 			const hasAskOptions = Boolean(tab.investigate || tab.modelOverride || tab.thinkingLevelOverride || activeWorkspaceId !== undefined);
 			const askOptions: BtwAskOptions | undefined = hasAskOptions
 				? {
@@ -599,6 +584,7 @@ export function createBtwStore() {
 				}
 				if (tabsFor(sessionId).length === 0) createTab(sessionId);
 				docked = true;
+				dockedInitialized = true;
 				if (dockedTabsFor(sessionId).length === 0) {
 					// If the only existing tab was floating, dock it into the workspace.
 					floatingTabId = null;
@@ -629,6 +615,8 @@ export function createBtwStore() {
 				if (!trimmed) return null;
 				activeSessionId = targetSessionId;
 				await hydrateSession(targetSessionId);
+				// Bail out if the user switched sessions while hydrating.
+				if (activeSessionId !== targetSessionId) return null;
 				if (hydrationFailures.has(targetSessionId)) {
 					// Still allow starting a fresh local tab if hydration failed only on global key.
 					if (targetSessionId !== GLOBAL_BTW_SESSION_ID) return null;
@@ -640,6 +628,7 @@ export function createBtwStore() {
 				});
 				if (!tabId) return null;
 				docked = true;
+				dockedInitialized = true;
 				publish();
 				schedulePersist(targetSessionId, 0);
 				void ask(targetSessionId, tabId, trimmed, options?.activeWorkspaceId);
@@ -700,6 +689,7 @@ export function createBtwStore() {
 			minimizePanel,
 
 			setDocked: (nextDocked, sessionId = activeSessionId) => {
+				dockedInitialized = true;
 				if (nextDocked) {
 					docked = true;
 					floatingTabId = null;
@@ -770,10 +760,12 @@ export function createBtwStore() {
 				});
 				const controller = new AbortController();
 				requestControllers.set(exchangeId, controller);
-				const hasRetryOptions = Boolean(tab.investigate || tab.modelOverride || tab.thinkingLevelOverride);
+				const savedWorkspaceId = exchangeWorkspaceIds.get(exchangeId);
+				const hasRetryOptions = Boolean(tab.investigate || tab.modelOverride || tab.thinkingLevelOverride || savedWorkspaceId !== undefined);
 				const askOptions: BtwAskOptions | undefined = hasRetryOptions
 					? {
 						investigate: tab.investigate === true,
+						...(savedWorkspaceId !== undefined ? { activeWorkspaceId: savedWorkspaceId } : {}),
 						modelOverride: tab.modelOverride ?? undefined,
 						thinkingLevelOverride: tab.thinkingLevelOverride ?? undefined,
 					}
@@ -838,6 +830,7 @@ export function createBtwStore() {
 
 			forgetSession: (sessionId) => {
 				if (!sessionId || sessionId === GLOBAL_BTW_SESSION_ID) return;
+				sessionGenerations.set(sessionId, (sessionGenerations.get(sessionId) ?? 0) + 1);
 				const timer = persistTimers.get(sessionId);
 				if (timer) clearTimeout(timer);
 				persistTimers.delete(sessionId);
@@ -847,6 +840,7 @@ export function createBtwStore() {
 						for (const exchange of tab.exchanges) {
 							requestControllers.get(exchange.id)?.abort();
 							userStoppedExchanges.delete(exchange.id);
+							exchangeWorkspaceIds.delete(exchange.id);
 						}
 					}
 				}

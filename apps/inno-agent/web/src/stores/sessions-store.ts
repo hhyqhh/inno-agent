@@ -121,8 +121,10 @@ export interface SessionsState {
 
 export function createSessionsStore() {
 	let openRequestId = 0;
+	let listRequestId = 0;
 	let activationController: AbortController | null = null;
 	let lastCreateInput: CreateSessionInput | null = null;
+	const topicPollGeneration = new Map<string, number>();
 	const messageCache = new Map<string, Awaited<ReturnType<typeof getSession>>["messages"]>();
 	/** Caches an unanswered question card across session switches so it can be
 	 *  restored instantly when switching back (the backend replay/persistence
@@ -153,24 +155,29 @@ export function createSessionsStore() {
 		},
 
 		async load(): Promise<void> {
+			const seq = ++listRequestId;
 			set({ isLoading: true });
 			try {
 				const sessions = await listSessions();
+				if (seq !== listRequestId) return;
 				set({ sessions });
 				const currentId = get().currentSessionId;
 				if (currentId && sessions.some((session) => session.id === currentId && session.lastUnfinishedTurn)) {
 					useChatStore.getState().acknowledgeSessionCompletion?.(currentId);
 				}
 			} catch {
-				set({ sessions: [] });
+				if (seq !== listRequestId) return;
+				if (get().sessions.length === 0) set({ sessions: [] });
 			} finally {
-				set({ isLoading: false });
+				if (seq === listRequestId) set({ isLoading: false });
 			}
 		},
 
 		async refresh(): Promise<void> {
+			const seq = ++listRequestId;
 			try {
 				const sessions = await listSessions();
+				if (seq !== listRequestId) return;
 				set({ sessions });
 				const currentId = get().currentSessionId;
 				if (currentId && sessions.some((session) => session.id === currentId && session.lastUnfinishedTurn)) {
@@ -185,6 +192,8 @@ export function createSessionsStore() {
 		showPendingSession(sessionId: string | null, latestMessage: string): void {
 			const preview = latestMessage.trim();
 			if (!sessionId || !preview) return;
+			// Supersede any in-flight list fetch started before this optimistic row.
+			listRequestId += 1;
 			const existing = get().sessions.find((session) => session.id === sessionId);
 			const hasStableTitle = existing?.hasTopic === true || (existing !== undefined && existing.messageCount > 0);
 			const name = hasStableTitle && existing ? existing.name : (preview.length > 48 ? `${preview.slice(0, 45)}...` : preview);
@@ -216,12 +225,22 @@ export function createSessionsStore() {
 		 * for the richer summary after the conversation reaches six messages.
 		 */
 		async refreshUntilTopic(sessionId: string): Promise<void> {
-			await get().refresh();
-			for (const delayMs of TOPIC_REFRESH_DELAYS_MS) {
-				const entry = get().sessions.find((session) => session.id === sessionId);
-				if (!entry || (entry.hasTopic && entry.topicPendingUpgrade !== true)) return;
-				await new Promise((resolve) => setTimeout(resolve, delayMs));
+			const gen = (topicPollGeneration.get(sessionId) ?? 0) + 1;
+			topicPollGeneration.set(sessionId, gen);
+			try {
 				await get().refresh();
+				for (const delayMs of TOPIC_REFRESH_DELAYS_MS) {
+					if (topicPollGeneration.get(sessionId) !== gen) return;
+					const entry = get().sessions.find((session) => session.id === sessionId);
+					if (!entry || (entry.hasTopic && entry.topicPendingUpgrade !== true)) return;
+					await new Promise((resolve) => setTimeout(resolve, delayMs));
+					if (topicPollGeneration.get(sessionId) !== gen) return;
+					await get().refresh();
+				}
+			} finally {
+				if (topicPollGeneration.get(sessionId) === gen) {
+					topicPollGeneration.delete(sessionId);
+				}
 			}
 		},
 
@@ -564,6 +583,7 @@ export function createSessionsStore() {
 
 		async renameSession(id: string, name: string, generated = false): Promise<void> {
 			const updated = await updateSessionName(id, name, generated);
+			listRequestId += 1;
 			set((state) => ({
 				sessions: state.sessions.map((session) => (session.id === id ? updated : session)),
 			}));
@@ -571,6 +591,7 @@ export function createSessionsStore() {
 
 		async generateSessionName(id: string): Promise<void> {
 			const updated = await generateSessionName(id);
+			listRequestId += 1;
 			set((state) => ({
 				sessions: state.sessions.map((session) => (session.id === id ? updated : session)),
 			}));
@@ -578,6 +599,7 @@ export function createSessionsStore() {
 
 		async archiveSession(id: string): Promise<void> {
 			await apiArchiveSession(id);
+			listRequestId += 1;
 			set((state) => ({
 				sessions: state.sessions.map((s) => (s.id === id ? { ...s, archived: true } : s)),
 			}));
@@ -585,6 +607,7 @@ export function createSessionsStore() {
 
 		async unarchiveSession(id: string): Promise<void> {
 			await apiUnarchiveSession(id);
+			listRequestId += 1;
 			set((state) => ({
 				sessions: state.sessions.map((s) => (s.id === id ? { ...s, archived: false } : s)),
 			}));
@@ -592,6 +615,8 @@ export function createSessionsStore() {
 
 		async deleteSession(id: string): Promise<void> {
 			await deleteSession(id);
+			listRequestId += 1;
+			topicPollGeneration.delete(id);
 			messageCache.delete(id);
 			pendingQuestionCache.delete(id);
 			useChatStore.getState().acknowledgeSessionCompletion?.(id);

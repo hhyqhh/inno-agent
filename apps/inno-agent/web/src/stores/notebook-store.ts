@@ -294,15 +294,18 @@ export function createNotebookStore() {
 			set({ isSavingPage: true, pageError: null });
 			try {
 				await updateWikiPage(currentPage.path, editBuffer);
-				set((state) => ({
-					currentPage: state.currentPage ? { ...state.currentPage, content: editBuffer } : null,
-					isEditing: false,
-				}));
+				set((state) => (
+					state.currentPage?.path === currentPage.path
+						? { currentPage: { ...state.currentPage, content: editBuffer }, isEditing: false }
+						: {}
+				));
 				await Promise.all([get().loadPages(), get().loadGraph()]);
 				return true;
 			} catch (err) {
 				notebookLogger.error("Failed to save wiki page", err);
-				set({ pageError: err instanceof Error ? err.message : String(err) });
+				if (get().currentPage?.path === currentPage.path) {
+					set({ pageError: err instanceof Error ? err.message : String(err) });
+				}
 				return false;
 			} finally {
 				set({ isSavingPage: false });

@@ -38,12 +38,41 @@ export interface TerminalTabClearEvent {
 /** Keep up to 256 KB of raw PTY output per tab so switching tabs or docking/undocking never blanks the terminal. */
 const MAX_TAB_BUFFER_CHARS = 256 * 1024;
 const MAX_TABS = 8;
+const EMPTY_TERMINAL_TABS: TerminalTabSnapshot[] = [];
 
 interface TerminalTabRecord extends TerminalTabSnapshot {
 	ws: WebSocket | null;
 	pendingRuns: Array<{ command: string; sourceFile?: string; content?: string }>;
 	connectGeneration: number;
 	outputBuffer: string;
+}
+
+function isSameSnapshot(prev: TerminalTabSnapshot | undefined, tab: TerminalTabRecord): prev is TerminalTabSnapshot {
+	return Boolean(
+		prev
+		&& prev.id === tab.id
+		&& prev.number === tab.number
+		&& prev.placement === tab.placement
+		&& prev.terminalId === tab.terminalId
+		&& prev.innoSessionId === tab.innoSessionId
+		&& prev.workspaceId === tab.workspaceId
+		&& prev.cwd === tab.cwd
+		&& prev.status === tab.status
+		&& prev.error === tab.error
+		&& prev.activeRunId === tab.activeRunId
+		&& prev.lastCommand === tab.lastCommand,
+	);
+}
+
+function reuseTabArray(
+	prev: TerminalTabSnapshot[],
+	next: TerminalTabSnapshot[],
+): TerminalTabSnapshot[] {
+	if (next.length === 0) return EMPTY_TERMINAL_TABS;
+	if (prev.length === next.length && prev.every((item, idx) => item === next[idx])) {
+		return prev;
+	}
+	return next;
 }
 
 function toSnapshot(tab: TerminalTabRecord): TerminalTabSnapshot {
@@ -180,10 +209,21 @@ export function createTerminalStore() {
 	};
 
 	return create<TerminalStoreState>()((set, get) => {
+		let snapshotCache = new Map<string, TerminalTabSnapshot>();
+
 		const publish = () => {
-			const nextTabs = tabRecords.map(toSnapshot);
-			const nextDrawerTabs = nextTabs.filter((tab) => tab.placement === "drawer");
-			const nextDockedTabs = nextTabs.filter((tab) => tab.placement === "docked");
+			const prev = get();
+			const nextCache = new Map<string, TerminalTabSnapshot>();
+			const rawTabs = tabRecords.map((tab) => {
+				const cached = snapshotCache.get(tab.id);
+				const snap = isSameSnapshot(cached, tab) ? cached : toSnapshot(tab);
+				nextCache.set(tab.id, snap);
+				return snap;
+			});
+			snapshotCache = nextCache;
+			const nextTabs = reuseTabArray(prev.tabs, rawTabs);
+			const nextDrawerTabs = reuseTabArray(prev.drawerTabs, rawTabs.filter((tab) => tab.placement === "drawer"));
+			const nextDockedTabs = reuseTabArray(prev.dockedTabs, rawTabs.filter((tab) => tab.placement === "docked"));
 			const nextActiveDrawerTab =
 				(activeDrawerTabId ? nextDrawerTabs.find((tab) => tab.id === activeDrawerTabId) : undefined)
 				?? nextDrawerTabs[0]
@@ -193,6 +233,19 @@ export function createTerminalStore() {
 				?? nextDockedTabs[0]
 				?? null;
 			const nextPrimaryTab = nextActiveDrawerTab ?? nextActiveDockedTab ?? nextTabs[0] ?? null;
+			if (
+				prev.drawerOpen === drawerOpen
+				&& prev.activeDrawerTabId === activeDrawerTabId
+				&& prev.activeDockedTabId === activeDockedTabId
+				&& prev.tabs === nextTabs
+				&& prev.drawerTabs === nextDrawerTabs
+				&& prev.dockedTabs === nextDockedTabs
+				&& prev.activeDrawerTab === nextActiveDrawerTab
+				&& prev.activeDockedTab === nextActiveDockedTab
+				&& prev.primaryTab === nextPrimaryTab
+			) {
+				return;
+			}
 			set({
 				drawerOpen,
 				activeDrawerTabId,
@@ -208,10 +261,15 @@ export function createTerminalStore() {
 
 		const teardownRecord = async (
 			record: TerminalTabRecord,
-			{ preserveQueue, emitChange }: { preserveQueue: boolean; emitChange: boolean },
+			{ preserveQueue, emitChange, preserveGeneration = false }: {
+				preserveQueue: boolean;
+				emitChange: boolean;
+				preserveGeneration?: boolean;
+			},
 		): Promise<void> => {
-			// Invalidate any in-flight connectTab() still waiting on an await.
-			record.connectGeneration += 1;
+			// Invalidate any in-flight connectTab() still waiting on an await unless
+			// the caller already reserved the next generation before teardown.
+			if (!preserveGeneration) record.connectGeneration += 1;
 			const id = record.terminalId;
 			const ws = record.ws;
 			record.ws = null;
@@ -245,11 +303,14 @@ export function createTerminalStore() {
 			// A handshake for this same session is already in flight (StrictMode
 			// mounts the terminal view twice) — a second attempt would tear it down.
 			if (record.innoSessionId === innoSessionId && record.status === "connecting") return;
+			// Reserve generation before awaiting teardownRecord so a newer connectTab
+			// during slow session close supersedes this attempt deterministically.
+			const generation = ++record.connectGeneration;
 			// A code-block Run action opens the terminal first; the view then creates
 			// its terminal connection. The queue is preserved across this teardown so
 			// queued commands are delivered with the server's `ready` event.
-			await teardownRecord(record, { preserveQueue: true, emitChange: false });
-			const generation = ++record.connectGeneration;
+			await teardownRecord(record, { preserveQueue: true, emitChange: false, preserveGeneration: true });
+			if (generation !== record.connectGeneration || !findRecord(record.id)) return;
 
 			record.innoSessionId = innoSessionId;
 			record.status = "connecting";

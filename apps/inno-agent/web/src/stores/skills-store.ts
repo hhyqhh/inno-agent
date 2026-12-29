@@ -438,7 +438,12 @@ export function createSkillsStore() {
 				set({ isSaving: true });
 				try {
 					await saveSkillFile(selectedSkill, currentFile.path, editBuffer);
-					set({ currentFile: { ...currentFile, content: editBuffer }, isEditing: false });
+					// Only update active editor state if the user is still viewing the same skill file.
+					set((state) => (
+						state.selectedSkill === selectedSkill && state.currentFile?.path === currentFile.path
+							? { currentFile: { ...state.currentFile, content: editBuffer }, isEditing: false }
+							: {}
+					));
 				} finally {
 					set({ isSaving: false });
 				}

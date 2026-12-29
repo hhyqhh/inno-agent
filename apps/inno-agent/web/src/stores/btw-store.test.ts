@@ -480,4 +480,80 @@ describe("BtwStore", () => {
 		await pending;
 		expect(store.getState().tabsFor("s-del")).toEqual([]);
 	});
+
+	it("cancels queued persistence when a session is forgotten before the write executes", async () => {
+		let releaseFirstSave!: () => void;
+		const savedTargetSessions: string[] = [];
+		mocks.saveBtwState.mockImplementation((sessionId: string) => {
+			if (sessionId === "s-blocker") {
+				savedTargetSessions.push(sessionId);
+				return new Promise<void>((resolve) => { releaseFirstSave = resolve; });
+			}
+			if (sessionId === "s-delete-me") {
+				savedTargetSessions.push(sessionId);
+			}
+			return Promise.resolve(undefined);
+		});
+
+		await store.getState().hydrateSession("s-blocker");
+		await store.getState().hydrateSession("s-delete-me");
+		store.getState().createTab("s-blocker");
+		store.getState().flushPersistence("s-blocker");
+		await vi.waitFor(() => expect(savedTargetSessions).toEqual(["s-blocker"]));
+
+		store.getState().createTab("s-delete-me");
+		store.getState().flushPersistence("s-delete-me");
+		// Forget while s-delete-me's saveBtwState is still queued behind s-blocker.
+		store.getState().forgetSession("s-delete-me");
+
+		releaseFirstSave();
+		await new Promise((r) => setTimeout(r, 10));
+		expect(savedTargetSessions).toEqual(["s-blocker"]);
+	});
+
+	it("does not let hydrating a second session override the user's current docked preference", async () => {
+		mocks.getBtwState
+			.mockResolvedValueOnce({
+				session: { nextTabNumber: 1, activeTabId: null, tabs: [] },
+				window: { x: 0, y: 0, width: 520, height: 420 },
+				windowInitialized: false,
+				minimized: false,
+				docked: false,
+			})
+			.mockResolvedValueOnce({
+				session: { nextTabNumber: 1, activeTabId: null, tabs: [] },
+				window: { x: 0, y: 0, width: 520, height: 420 },
+				windowInitialized: false,
+				minimized: false,
+				docked: false,
+			});
+
+		await store.getState().hydrateSession("s1");
+		store.getState().setDocked(true, "s1");
+		expect(store.getState().docked).toBe(true);
+
+		await store.getState().hydrateSession("s2");
+		expect(store.getState().docked).toBe(true);
+	});
+
+	it("preserves activeWorkspaceId context when retrying a failed exchange", async () => {
+		mocks.askBtwStream
+			.mockRejectedValueOnce(new Error("transient network error"))
+			.mockResolvedValueOnce({ answer: "recovered" });
+
+		const tabId = store.getState().createTab("s1", { scope: "global", investigate: true })!;
+		await store.getState().ask("s1", tabId, "帮我看看工作区", "ws-42");
+		const failedId = store.getState().tabFor("s1", tabId)!.exchanges[0].id;
+		expect(store.getState().tabFor("s1", tabId)!.exchanges[0].status).toBe("error");
+
+		await store.getState().retry("s1", tabId, failedId);
+		expect(mocks.askBtwStream).toHaveBeenLastCalledWith(
+			"s1",
+			"帮我看看工作区",
+			[],
+			expect.any(Function),
+			expect.any(AbortSignal),
+			expect.objectContaining({ activeWorkspaceId: "ws-42", investigate: true }),
+		);
+	});
 });

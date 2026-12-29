@@ -256,4 +256,28 @@ describe("ScheduledRunBanner", () => {
 		});
 		expect(jobsApi.dismissInAppReminder).toHaveBeenCalledWith("rem_checkin_1");
 	});
+
+	it("does not spin countdown ticks or re-render when idle with no pending runs", async () => {
+		vi.mocked(checkinsApi.getPendingRuns).mockResolvedValue([]);
+		vi.mocked(jobsApi.listInAppReminders).mockResolvedValue([]);
+
+		let renderCount = 0;
+		function TrackedBanner() {
+			renderCount += 1;
+			return <ScheduledRunBanner />;
+		}
+		render(<TrackedBanner />);
+		await flushAsync();
+		const settledRenders = renderCount;
+
+		// Advance 10 seconds while idle: empty poll arrays bail out and no 500ms ticker runs.
+		for (let i = 0; i < 5; i += 1) {
+			await act(async () => {
+				vi.advanceTimersByTime(2_000);
+			});
+			await flushAsync();
+		}
+		expect(renderCount).toBe(settledRenders);
+		expect(uiModule.upsertNotice).not.toHaveBeenCalled();
+	});
 });

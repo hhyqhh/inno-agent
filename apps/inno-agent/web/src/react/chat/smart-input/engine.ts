@@ -344,6 +344,7 @@ export class SmartInputEngine {
 		this.cancelPendingSync();
 		this.dragFollowerCtrl.stopDwellFollower();
 		this.dragFollowerCtrl.stopDropStatusFollower();
+		document.body.classList.remove("inno-smart-dragging", "inno-smart-drag-consumed");
 		this.pointerReorder.cancel();
 		this.tooltip.destroy();
 		this.ta.removeEventListener("input", this.handleInput);
@@ -372,9 +373,7 @@ export class SmartInputEngine {
 		this.lastScrollbarGutter = null;
 		this.lastScrollTop = null;
 		this.lastTokenMetricKey = null;
-		this.lastSlotSnapshot = null;
-		this.renderedKeywords = [];
-		this.renderedSlots = [];
+		this.lastSlotSnapshot = null; this.renderedKeywords = []; this.renderedSlots = [];
 		this.opts.callbacks.onWorkspaceHighlight(null);
 	}
 

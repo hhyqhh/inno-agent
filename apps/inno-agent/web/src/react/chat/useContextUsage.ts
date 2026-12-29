@@ -68,6 +68,53 @@ function writeCachedSummary(cacheKey: string, data: SessionContextUsage) {
 	}
 }
 
+function isSameContextUsage(a: SessionContextUsage, b: SessionContextUsage): boolean {
+	if (
+		a.sessionId !== b.sessionId
+		|| a.status !== b.status
+		|| a.source !== b.source
+		|| a.postCompaction !== b.postCompaction
+		|| a.tokens !== b.tokens
+		|| a.contextWindow !== b.contextWindow
+		|| a.percent !== b.percent
+		|| a.breakdown.length !== b.breakdown.length
+	) {
+		return false;
+	}
+	for (let i = 0; i < a.breakdown.length; i += 1) {
+		const left = a.breakdown[i];
+		const right = b.breakdown[i];
+		if (!right || left.id !== right.id || left.tokens !== right.tokens || left.percent !== right.percent) return false;
+	}
+	const ac = a.cache;
+	const bc = b.cache;
+	if (ac !== bc) {
+		if (!ac || !bc) return false;
+		if (
+			ac.hitPercent !== bc.hitPercent
+			|| ac.latestHitPercent !== bc.latestHitPercent
+			|| ac.readTokens !== bc.readTokens
+			|| ac.writeTokens !== bc.writeTokens
+			|| ac.inputTokens !== bc.inputTokens
+			|| ac.outputTokens !== bc.outputTokens
+			|| ac.turns !== bc.turns
+		) return false;
+	}
+	const as = a.speed;
+	const bs = b.speed;
+	if (as !== bs) {
+		if (!as || !bs) return false;
+		if (
+			as.latestTokensPerSec !== bs.latestTokensPerSec
+			|| as.avgTokensPerSec !== bs.avgTokensPerSec
+			|| as.latestTtftMs !== bs.latestTtftMs
+			|| as.avgTtftMs !== bs.avgTtftMs
+			|| as.samples !== bs.samples
+		) return false;
+	}
+	return true;
+}
+
 export function useContextUsage(sessionId: string, streaming: boolean, revision: string, modelKey?: string, activating = false) {
 	const cacheKey = cacheKeyFor(sessionId, modelKey);
 	const [state, setState] = useState<{ data: SessionContextUsage | null; loading: boolean; failed: boolean; detailsLoaded: boolean }>(() => {
@@ -107,12 +154,26 @@ export function useContextUsage(sessionId: string, streaming: boolean, revision:
 					const data = await fetchSessionContextUsage(sessionId, controller.signal);
 					if (data.sessionId !== sessionId) throw new Error("Context session mismatch");
 					if (!disposed) {
-						setState((previous) => data.status === "inactive" && previous.data?.status === "ready"
-							// A switch briefly reports the old runtime as inactive. Keep the
-							// last summary visible until the target runtime is ready, rather
-							// than flashing the control back to an unknown state.
-							? { ...previous, loading: false, failed: false, detailsLoaded: false }
-							: { data, loading: false, failed: false, detailsLoaded: data.status === "ready" });
+						setState((previous) => {
+							if (data.status === "inactive" && previous.data?.status === "ready") {
+								if (!previous.loading && !previous.failed && !previous.detailsLoaded) return previous;
+								// A switch briefly reports the old runtime as inactive. Keep the
+								// last summary visible until the target runtime is ready, rather
+								// than flashing the control back to an unknown state.
+								return { ...previous, loading: false, failed: false, detailsLoaded: false };
+							}
+							const nextDetailsLoaded = data.status === "ready";
+							if (
+								previous.data
+								&& !previous.loading
+								&& !previous.failed
+								&& previous.detailsLoaded === nextDetailsLoaded
+								&& isSameContextUsage(previous.data, data)
+							) {
+								return previous;
+							}
+							return { data, loading: false, failed: false, detailsLoaded: nextDetailsLoaded };
+						});
 						writeCachedSummary(cacheKey, data);
 						if (data.status === "inactive") scheduleInactiveRetry();
 						else inactiveRetries = 0;

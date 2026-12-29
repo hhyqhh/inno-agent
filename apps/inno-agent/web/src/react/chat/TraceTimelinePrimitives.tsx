@@ -26,11 +26,14 @@ import {
 	type LucideIcon,
 } from "lucide-react";
 import type { ChatTraceStep } from "../../types/chat.js";
+import { FileTypeIcon } from "../FileTypeIcon.js";
 import { MarkdownArtifact } from "../MarkdownArtifact.js";
 import { IconButton, Tooltip, useUITransition, WorkingLogo } from "../ui/index.js";
+import { extensionOf, kindFromName } from "./smart-input/kinds.js";
 import { UserMessageContent, type AttachmentOpenHandler, type AttachmentUrlResolver } from "./UserMessageContent.js";
 import { TraceDetails } from "./TraceDetails.js";
 import {
+	describeTraceRow,
 	formatInterruptTime,
 	liveDuration,
 	rowSummary,
@@ -48,7 +51,7 @@ import {
 import { isOpenStatus } from "../../utils/chat-trace.js";
 import {
 	formatCompactDuration,
-	summarizeTraceRun,
+	summarizeExpandedTraceRun,
 	traceIconKind,
 	type IndexedTraceStep,
 	type TraceIconKind,
@@ -70,14 +73,14 @@ const TRACE_ICONS: Record<TraceIconKind, LucideIcon> = {
 
 function TraceIcon({ kind }: { kind: TraceIconKind }) {
 	const Icon = TRACE_ICONS[kind];
-	return <Icon size={14} strokeWidth={1.7} aria-hidden="true" />;
+	return <Icon size={16} strokeWidth={1.65} aria-hidden="true" />;
 }
 
 function iconFor(step: ChatTraceStep) {
-	if (step.kind === "system") return <Settings2 size={14} strokeWidth={1.7} aria-hidden="true" />;
-	if (step.kind === "error") return <CircleAlert size={14} strokeWidth={1.7} aria-hidden="true" />;
+	if (step.kind === "system") return <Settings2 size={16} strokeWidth={1.65} aria-hidden="true" />;
+	if (step.kind === "error") return <CircleAlert size={16} strokeWidth={1.65} aria-hidden="true" />;
 	if (step.kind === "thinking" || step.kind === "tool" || step.kind === "skill") return <TraceIcon kind={traceIconKind(step)} />;
-	return <FileText size={14} strokeWidth={1.7} aria-hidden="true" />;
+	return <FileText size={16} strokeWidth={1.65} aria-hidden="true" />;
 }
 
 /**
@@ -153,16 +156,14 @@ function TraceRowSummaryContent({
 	// Collapsed live thinking omits live duration ticks and shows the rolling
 	// streaming line instead (matching ZCode's ReasoningTrigger).
 	const durationMs = isThinking && isLive && !expanded ? undefined : stepDuration(step, now);
-	const summary = rowSummary(step, durationMs, t);
+	const display = describeTraceRow(step, durationMs, t);
 	const streamingThinkingSummary = isThinking && isLive && !expanded
 		? resolveThinkingStreamingSummary(step.text)
 		: null;
 	const shimmerTitle = isCurrentLiveStep || inPreview
-		? (step.kind === "tool" ? summary : shimmerTitleFor(step, t) ?? (inPreview ? summary : undefined))
+		? (shimmerTitleFor(step, t) ?? (inPreview ? display.verb : undefined))
 		: undefined;
-	const shimmerStart = shimmerTitle ? summary.indexOf(shimmerTitle) : -1;
-	const isShimmering = shimmerStart >= 0;
-	const isFullLineShimmer = isShimmering && (step.kind === "tool" || (inPreview && !isThinking));
+	const isShimmering = Boolean(shimmerTitle);
 	const iconStatus = statusIcon(step);
 	const isError = step.kind === "error" || step.status === "error" || step.isError;
 	const statusToneClass = isError
@@ -174,23 +175,49 @@ function TraceRowSummaryContent({
 	return (
 		<>
 			<span
-				className={`inno-trace-icon inline-flex items-center justify-center flex-none w-3.5 ${isError ? "text-inno-danger" : "text-current"}`}
+				className={`inno-trace-icon inline-flex items-center justify-center flex-none w-4 ${isError ? "text-inno-danger" : "text-current"}`}
 				data-trace-leading-icon="true"
 			>
 				{iconFor(step)}
 			</span>
 			<span
-				className={`inno-trace-row-title relative min-w-0 overflow-hidden text-ellipsis whitespace-nowrap [overflow-wrap:normal] break-normal ${inPreview ? "max-w-[520px]" : ""} ${isShimmering ? "is-shimmering text-inno-text-muted" : ""} ${streamingThinkingSummary ? "is-fixed-label flex-none" : "flex-[0_1_auto]"}`}
+				className={`inno-trace-row-title relative inline-flex items-center gap-2 min-w-0 overflow-hidden whitespace-nowrap [overflow-wrap:normal] break-normal ${inPreview ? "max-w-[520px]" : ""} ${isShimmering ? "is-shimmering text-inno-text-muted" : ""} ${streamingThinkingSummary ? "is-fixed-label flex-none" : "flex-[0_1_auto]"}`}
 			>
-				{isFullLineShimmer ? (
-					<ShimmerText text={summary} fullLine />
-				) : isShimmering ? (
-					<>
-						{summary.slice(0, shimmerStart)}
-						<ShimmerText text={shimmerTitle!} />
-						{summary.slice(shimmerStart + shimmerTitle!.length)}
-					</>
-				) : summary}
+				<span
+					className={`inno-trace-row-verb flex-none transition-colors duration-[var(--inno-dur-fast)] ${
+						isError
+							? "text-inno-danger"
+							: isThinking && isLive
+								? "text-inno-text"
+								: "text-inno-text-subtle group-hover/trace-row:text-inno-text"
+					}`}
+				>
+					{isShimmering ? <ShimmerText text={display.verb} /> : display.verb}
+				</span>
+				{display.target ? (
+					<span
+						className={`inno-trace-row-target inline-flex items-center gap-1.5 min-w-0 overflow-hidden text-ellipsis whitespace-nowrap ${
+							display.emphasizeTarget
+								? "text-inno-text"
+								: "text-inno-text-faint"
+						}`}
+					>
+						{display.fileTarget ? (
+							<FileTypeIcon
+								variant="badge"
+								kind={kindFromName(display.fileTarget)}
+								ext={extensionOf(display.fileTarget)}
+								size={15}
+							/>
+						) : null}
+						<span className="min-w-0 overflow-hidden text-ellipsis whitespace-nowrap">{display.target}</span>
+					</span>
+				) : null}
+				{display.liveOutput ? (
+					<span className="inno-trace-row-live-output min-w-0 overflow-hidden text-ellipsis whitespace-nowrap text-inno-text-faint">
+						{display.liveOutput}
+					</span>
+				) : null}
 			</span>
 			{streamingThinkingSummary ? (
 				<StreamingSummaryLine
@@ -257,7 +284,7 @@ export const TraceRow = memo(function TraceRow({
 		>
 			<button
 				type="button"
-				className="inno-trace-row-toggle"
+				className="inno-trace-row-toggle group/trace-row"
 				aria-expanded={expanded}
 				aria-controls={detailsId}
 				aria-label={expanded
@@ -271,7 +298,7 @@ export const TraceRow = memo(function TraceRow({
 					expanded={expanded}
 					t={t}
 				/>
-				<ChevronRight size={12} className={`inno-trace-chevron inline-flex items-center justify-center flex-none text-inno-text-subtle transition-transform duration-[var(--inno-dur-fast)] ease-inno-out ${expanded ? "is-open rotate-90" : ""}`} aria-hidden="true" />
+				<ChevronRight size={14} className={`inno-trace-chevron inline-flex items-center justify-center flex-none text-inno-text-faint transition-transform duration-[var(--inno-dur-fast)] ease-inno-out ${expanded ? "is-open rotate-90" : ""}`} aria-hidden="true" />
 			</button>
 			<TraceCollapsible open={expanded} id={detailsId}>
 				<div className="inno-trace-row-details">
@@ -387,17 +414,25 @@ export const TraceRunRow = memo(function TraceRunRow({
 	t: TFunction;
 	children: ReactNode;
 }) {
-	const { text, icon } = useMemo(
-		() => summarizeTraceRun(members.map((member) => member.step), t),
-		[members, t],
-	);
+	const memberSteps = useMemo(() => members.map((member) => member.step), [members]);
 	const contentId = useId();
 	const activeMember = useMemo(
 		() => [...members].reverse().find((member) => isOpenStatus(member.step.status)) ?? members.at(-1)!,
 		[members],
 	);
 	const hasActiveMember = isOpenStatus(activeMember.step.status);
+	// A run whose structural tail was broken (e.g. by a permission row or steer
+	// bubble) can still hold an in-flight tool such as an approved bash command.
+	// Keep ongoing tense until every member settles, and shimmer when collapsed
+	// if its active member is the turn's current live step.
+	const isRunClosed = !isLiveTail && !hasActiveMember;
+	const { text, icon } = useMemo(
+		() => summarizeExpandedTraceRun(memberSteps, t, { closed: isRunClosed }),
+		[isRunClosed, memberSteps, t],
+	);
 	const showLivePreview = isLiveTail && !expanded;
+	const shimmerSummary = (isLiveTail && !hasActiveMember)
+		|| (!expanded && hasActiveMember && activeMember.step === currentLiveStep);
 	// Only auto-scroll to the bottom for an active trailing group; settled runs open at the top.
 	const scroll = useBottomFollowingScroll(
 		expanded,
@@ -407,52 +442,54 @@ export const TraceRunRow = memo(function TraceRunRow({
 
 	return (
 		<div className="inno-trace-run flow-root min-w-0 py-px" data-run-live={isLiveTail ? "true" : "false"}>
-			<button
-				type="button"
-				className="inno-trace-row-toggle"
-				aria-expanded={expanded}
-				aria-controls={contentId}
-				aria-label={expanded
-					? t("chat.trace.row.collapse", "收起{{summary}}", { summary: text })
-					: t("chat.trace.row.expand", "展开{{summary}}", { summary: text })}
-				onClick={() => onToggleId(runId)}
-			>
-				{showLivePreview ? (
-					<QueuedSummaryRoll
-						contentKey={`run-preview:${activeMember.index}:${activeMember.step.id}`}
-						refreshVersion={activeMember.step}
-						enabled={isLiveTail}
-						className="inno-trace-run-preview flex-[0_1_auto] min-w-0"
-					>
-						<span className="inno-trace-run-preview-line inline-flex items-center gap-2 h-[var(--inno-trace-row-line-height,20px)] min-w-0 max-w-full">
-							<TraceRowSummaryContent
-								step={activeMember.step}
-								isCurrentLiveStep={activeMember.step === currentLiveStep || isLiveTail}
-								expanded={false}
-								inPreview
-								t={t}
-							/>
-						</span>
-					</QueuedSummaryRoll>
-				) : (
-					<>
-						<span className="inno-trace-icon inline-flex items-center justify-center flex-none w-3.5 text-current"><TraceIcon kind={icon} /></span>
-						<span className={`inno-trace-row-title relative flex-[0_1_auto] min-w-0 max-w-[520px] overflow-hidden text-ellipsis whitespace-nowrap [overflow-wrap:normal] break-normal ${isLiveTail && !hasActiveMember ? "is-shimmering text-inno-text-muted" : ""}`}>
-							{isLiveTail && !hasActiveMember ? <ShimmerText text={text} fullLine /> : text}
-						</span>
-					</>
-				)}
-				<ChevronRight size={12} className={`inno-trace-chevron inline-flex items-center justify-center flex-none text-inno-text-subtle transition-transform duration-[var(--inno-dur-fast)] ease-inno-out ${expanded ? "is-open rotate-90" : ""}`} aria-hidden="true" />
-			</button>
+			<Tooltip label={text} tier="passive" disabled={showLivePreview}>
+				<button
+					type="button"
+					className="inno-trace-row-toggle group/trace-row"
+					aria-expanded={expanded}
+					aria-controls={contentId}
+					aria-label={expanded
+						? t("chat.trace.row.collapse", "收起{{summary}}", { summary: text })
+						: t("chat.trace.row.expand", "展开{{summary}}", { summary: text })}
+					onClick={() => onToggleId(runId)}
+				>
+					{showLivePreview ? (
+						<QueuedSummaryRoll
+							contentKey={`run-preview:${activeMember.index}:${activeMember.step.id}`}
+							refreshVersion={activeMember.step}
+							enabled={isLiveTail}
+							className="inno-trace-run-preview flex-[0_1_auto] min-w-0"
+						>
+							<span className="inno-trace-run-preview-line inline-flex items-center gap-2 h-[var(--inno-trace-row-line-height,22px)] min-w-0 max-w-full">
+								<TraceRowSummaryContent
+									step={activeMember.step}
+									isCurrentLiveStep={activeMember.step === currentLiveStep || isLiveTail}
+									expanded={false}
+									inPreview
+									t={t}
+								/>
+							</span>
+						</QueuedSummaryRoll>
+					) : (
+						<>
+							<span className="inno-trace-icon inline-flex items-center justify-center flex-none w-4 text-current"><TraceIcon kind={icon} /></span>
+							<span className={`inno-trace-row-title relative flex-[0_1_auto] min-w-0 max-w-[520px] overflow-hidden text-ellipsis whitespace-nowrap [overflow-wrap:normal] break-normal ${shimmerSummary ? "is-shimmering text-inno-text-muted" : ""}`}>
+								{shimmerSummary ? <ShimmerText text={text} fullLine /> : text}
+							</span>
+						</>
+					)}
+					<ChevronRight size={14} className={`inno-trace-chevron inline-flex items-center justify-center flex-none text-inno-text-faint transition-transform duration-[var(--inno-dur-fast)] ease-inno-out ${expanded ? "is-open rotate-90" : ""}`} aria-hidden="true" />
+				</button>
+			</Tooltip>
 			<TraceCollapsible open={expanded} id={contentId}>
 				<div
 					ref={scroll.scrollRef}
-					className="inno-trace-run-scroll max-h-[280px] overflow-y-auto min-w-0 pt-1"
+					className="inno-trace-run-scroll sidebar-scroll max-h-[min(360px,48dvh)] overflow-y-auto min-w-0 pt-1.5 pr-2"
 					data-scroll-mask={scroll.maskData}
 					onScroll={scroll.onScroll}
 					style={scroll.maskStyle}
 				>
-					<div ref={scroll.contentRef} className="inno-trace-run-members relative flex flex-col gap-0.5 min-w-0 ml-[7px] pt-0.5 pb-1 pl-3.5 before:content-[''] before:absolute before:inset-y-0.5 before:left-0 before:border-l before:border-inno-border">
+					<div ref={scroll.contentRef} className="inno-trace-run-members relative flex flex-col gap-1.5 min-w-0 ml-2 pt-0.5 pb-1 pl-4 before:content-[''] before:absolute before:inset-y-0.5 before:left-0 before:border-l before:border-inno-border">
 						{children}
 					</div>
 				</div>
@@ -476,14 +513,14 @@ export const TraceLiveFooter = memo(function TraceLiveFooter({
 	const durationMs = liveDuration(startedAtMs, undefined, now);
 	return (
 		<motion.div
-			className="inno-trace-live-footer flex w-fit items-center gap-1.5 min-w-0 mt-2 py-[3px] text-inno-text-subtle text-sm leading-5 tabular-nums"
+			className="inno-trace-live-footer flex w-fit items-center gap-2 min-w-0 mt-2 py-[3px] text-inno-text-subtle text-sm leading-[var(--inno-trace-row-line-height,22px)] tabular-nums"
 			role="status"
 			initial={{ opacity: 0 }}
 			animate={{ opacity: 1 }}
 			transition={transition}
 		>
 			<WorkingLogo />
-			<span className="inno-trace-live-label is-shimmering inline-flex items-center min-w-0 leading-5 whitespace-nowrap text-inno-text-muted">
+			<span className="inno-trace-live-label is-shimmering inline-flex items-center min-w-0 leading-[var(--inno-trace-row-line-height,22px)] whitespace-nowrap text-inno-text dark:text-inno-text-muted">
 				<ShimmerText text={label} />
 			</span>
 			{durationMs !== undefined ? (
@@ -540,7 +577,7 @@ export const SteerBubbleCard = memo(function SteerBubbleCard({
 	const steerTime = formatInterruptTime(step.startedAt);
 
 	return (
-		<div className={`${isPending ? "" : "inno-steer-message-wrap "}group relative w-fit max-w-[min(70%,38rem)] max-md:max-w-[88%]`}>
+		<div className={`${isPending ? "" : "inno-steer-message-wrap "}group relative w-fit max-w-[min(70%,38rem)] @max-[42rem]/conversation-stage:max-w-[88%]`}>
 			<div className="inno-message inno-user-message whitespace-pre-wrap break-words rounded-[20px_20px_6px_20px] bg-[var(--inno-user-bubble-bg)] px-[17px] py-[11px] text-sm leading-[1.65] text-[var(--inno-text)] shadow-none">
 				<UserMessageContent
 					content={content}

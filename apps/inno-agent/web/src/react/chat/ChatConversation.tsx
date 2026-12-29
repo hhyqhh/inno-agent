@@ -34,6 +34,7 @@ import { formatInterruptTime } from "./trace-format.js";
 import { TerminalDrawer } from "../terminal/TerminalDrawer.js";
 import { turnDeliverables, type OfficeDeliverable } from "../../utils/office-deliverables.js";
 import { OfficeDocumentCards } from "./OfficeDocumentCards.js";
+import { createTraceTurnArrayCache, shallowEqualRecord, stabilizeOwnerArrayMap, stabilizeTraceTurnArrays } from "./turn-presentation-cache.js";
 
 function traceContainsAssistantText(message: ChatMessage): boolean {
 	if (message.trace?.some((step) => (step.kind === "progress" || step.kind === "answer") && Boolean(step.text?.trim()))) return true;
@@ -473,6 +474,8 @@ export const ChatConversation = memo(function ChatConversation({
 	const liveJobTurn = chat.jobStreaming && chat.jobStreamInCurrentSession;
 	const showLatestActivityRing = liveChatTurn || liveJobTurn || Boolean(chat.pendingQuestion) || Boolean(chat.pendingPermission);
 	const settledLiveJobTurn = useDeferredValue(liveJobTurn);
+	const prevTraceArraysRef = useRef(createTraceTurnArrayCache());
+	const prevDocumentsRef = useRef(new Map<number, OfficeDeliverable[]>());
 	const traceTurnPresentation = useMemo(() => {
 		const coveredAssistantIndexes = new Set<number>();
 		const coveredUserIndexes = new Set<number>();
@@ -619,6 +622,9 @@ export const ChatConversation = memo(function ChatConversation({
 				steeredAnchorStartByTurnStart.set(turn.startMessageIndex, ownerMsg.traceBaselineIndex);
 			}
 		}
+		prevTraceArraysRef.current = stabilizeTraceTurnArrays(prevTraceArraysRef.current, {
+			cancelled: cancelledQuestionsByOwner, questionnaires: questionnairesByOwner, prepended: prependedStepsByOwner,
+		});
 		return {
 			coveredAssistantIndexes,
 			coveredUserIndexes,
@@ -776,6 +782,7 @@ export const ChatConversation = memo(function ChatConversation({
 				if (files.length > 0) result.set(owner, files);
 			}
 		}
+		prevDocumentsRef.current = stabilizeOwnerArrayMap(prevDocumentsRef.current, result, shallowEqualRecord);
 		return result;
 	}, [chat.messages, conversationTurns, activeWorkspaceId, traceTurnPresentation, lastAssistantMessageIndexes]);
 	const resolveAttachmentUrl = useCallback(

@@ -33,12 +33,22 @@ export interface ChatStreamEventsHost {
 export function createChatStreamEventHandler(host: ChatStreamEventsHost) {
 	const { runtime, filePreview } = host;
 
-	let pendingTraceDelta: {
-		type: "text_delta" | "thinking_delta";
-		delta: string;
-		contentIndex?: number;
-		occurredAt?: string;
-	} | null = null;
+	let pendingTraceDelta:
+		| {
+			type: "text_delta" | "thinking_delta";
+			delta: string;
+			contentIndex?: number;
+			occurredAt?: string;
+		}
+		| {
+			type: "tool_call_delta";
+			toolCallId: string;
+			toolName: string;
+			args?: unknown;
+			argsDelta: string;
+			occurredAt?: string;
+		}
+		| null = null;
 
 	const hasPendingTraceDelta = (): boolean => pendingTraceDelta !== null;
 
@@ -50,6 +60,28 @@ export function createChatStreamEventHandler(host: ChatStreamEventsHost) {
 		const pending = pendingTraceDelta;
 		if (!pending) return;
 		pendingTraceDelta = null;
+		if (pending.type === "tool_call_delta") {
+			runtime.stage({
+				streamingTrace: applyChatTraceEvent(
+					runtime.read("streamingTrace"),
+					{
+						type: "tool_call_delta",
+						toolCallId: pending.toolCallId,
+						toolName: pending.toolName,
+						...(pending.args !== undefined ? { args: pending.args } : {}),
+						...(pending.argsDelta ? { argsDelta: pending.argsDelta } : {}),
+					},
+					pending.occurredAt,
+				),
+			});
+			filePreview.maybePrepare(
+				pending.toolCallId,
+				pending.toolName,
+				pending.args,
+				pending.argsDelta || undefined,
+			);
+			return;
+		}
 		runtime.stage({
 			streamingTrace: applyChatTraceEvent(
 				runtime.read("streamingTrace"),
@@ -62,8 +94,9 @@ export function createChatStreamEventHandler(host: ChatStreamEventsHost) {
 	};
 
 	const handleStreamEvent = (event: ChatStreamEvent, owner: ActiveStreamOwner, occurredAt?: string): void => {
-		// Coalesce high-frequency text/thinking deltas before cloning/reclassifying
-		// streamingTrace; non-delta events and 40ms flushes drain the buffer first.
+		// Coalesce high-frequency text/thinking/tool_call deltas before cloning
+		// streamingTrace or parsing partial tool args; non-delta events and 40ms
+		// flushes drain the buffer first.
 		if (event.type === "text_delta" || event.type === "thinking_delta") {
 			const contentIndex = "contentIndex" in event ? event.contentIndex : undefined;
 			if (
@@ -76,6 +109,28 @@ export function createChatStreamEventHandler(host: ChatStreamEventsHost) {
 			} else {
 				flushPendingTraceDelta();
 				pendingTraceDelta = { type: event.type, delta: event.delta, contentIndex, occurredAt };
+			}
+		} else if (event.type === "tool_call_delta") {
+			const argsDelta = event.argsDelta ?? "";
+			if (
+				pendingTraceDelta
+				&& pendingTraceDelta.type === "tool_call_delta"
+				&& pendingTraceDelta.toolCallId === event.toolCallId
+				&& pendingTraceDelta.toolName === event.toolName
+				&& event.args === undefined
+			) {
+				pendingTraceDelta.argsDelta += argsDelta;
+				if (occurredAt) pendingTraceDelta.occurredAt = occurredAt;
+			} else {
+				flushPendingTraceDelta();
+				pendingTraceDelta = {
+					type: "tool_call_delta",
+					toolCallId: event.toolCallId,
+					toolName: event.toolName,
+					args: event.args,
+					argsDelta,
+					occurredAt,
+				};
 			}
 		} else {
 			flushPendingTraceDelta();
@@ -128,17 +183,19 @@ export function createChatStreamEventHandler(host: ChatStreamEventsHost) {
 				runtime.stage({ streamingThinking: runtime.read("streamingThinking") + event.delta });
 				host.scheduleStreamChange();
 				break;
-			case "tool_call_start":
 			case "tool_call_delta":
+				// Buffered in pendingTraceDelta and fed to filePreview.maybePrepare once
+				// per 40ms flush (or before any non-delta event) to avoid O(L^2) parsing.
+				host.scheduleStreamChange();
+				break;
+			case "tool_call_start":
 			case "tool_call_end":
 				filePreview.maybePrepare(
 					event.toolCallId,
 					event.toolName,
 					event.args,
-					"argsDelta" in event ? event.argsDelta : undefined,
 				);
-				if (event.type === "tool_call_delta") host.scheduleStreamChange();
-				else host.flushStreamChange();
+				host.flushStreamChange();
 				break;
 			case "tool_start":
 				host.flushStreamChange();

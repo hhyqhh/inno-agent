@@ -11,4 +11,9 @@ describe("extractToolContent", () => {
 		// Force fallback decode path via an invalid escape sequence (\q) alongside literal \\n.
 		expect(extractToolContent('{"content":"\\\\n\\n\\q')).toBe("\\n\n\\q");
 	});
+
+	it("handles escaped quotes and backslash-escaped closing quotes inside partial JSON", () => {
+		expect(extractToolContent('{"path":"demo.ts","content":"say \\"hi\\"\\\\"')).toBe('say "hi"\\');
+		expect(extractToolContent('{"path":"demo.ts","content":"line 1\\n\\"quoted')).toBe('line 1\n"quoted');
+	});
 });

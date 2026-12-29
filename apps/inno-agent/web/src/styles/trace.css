@@ -47,15 +47,16 @@
 }
 
 /* PI process timeline: lock single-line row line-height to even integer px so
-   14px/12px icons stay centered without subpixel drift across live updates. */
+   16px/14px icons stay centered without subpixel drift across live updates. */
 .inno-trace-timeline {
 	position: relative;
-	--inno-trace-row-line-height: 20px;
+	--inno-trace-row-line-height: 22px;
+	--inno-trace-step-gap: 3px;
 	width: 100%;
 	min-width: 0;
 	margin: 4px 0 8px;
 	color: var(--inno-text-muted);
-	font-size: var(--inno-font-size-caption);
+	font-size: var(--inno-font-size-body-sm);
 }
 
 /* Keep top margin constant for timelines with collapsible steers so toggling
@@ -66,7 +67,8 @@
 }
 
 :root[data-ui-scale="compact"] .inno-trace-timeline {
-	--inno-trace-row-line-height: 18px;
+	--inno-trace-row-line-height: 20px;
+	--inno-trace-step-gap: 1px;
 }
 
 /* Sweep the settled divider left-to-right on GPU-composited transform: scaleX
@@ -74,7 +76,7 @@
 .inno-trace-settled-header {
 	position: relative;
 	padding-bottom: 8px;
-	margin-bottom: 8px;
+	margin-bottom: calc(var(--inno-trace-step-gap, 3px) + 7px);
 }
 
 .inno-trace-settled-header::after {
@@ -260,7 +262,7 @@
 	position: relative;
 	display: inline-flex;
 	align-items: center;
-	height: var(--inno-trace-row-line-height, 20px);
+	height: var(--inno-trace-row-line-height, 22px);
 	min-width: 0;
 	max-width: 100%;
 	overflow: hidden;
@@ -270,12 +272,11 @@
 	display: flex;
 	align-items: center;
 	flex: 1 1 0%;
-	height: var(--inno-trace-row-line-height, 20px);
+	height: var(--inno-trace-row-line-height, 22px);
 	min-width: 0;
 	overflow: hidden;
 	white-space: nowrap;
-	color: var(--inno-text-subtle);
-	opacity: 0.9;
+	color: var(--inno-text-faint);
 }
 
 .inno-trace-streaming-line > :is(.inno-trace-roll, .inno-trace-roll-static) {
@@ -289,21 +290,6 @@
 	max-width: none;
 }
 
-.inno-trace-row.is-system {
-	--inno-trace-row-line-height: 18px;
-	color: var(--inno-text-subtle);
-	font-size: var(--inno-font-size-body-xs);
-}
-
-:root[data-ui-scale="compact"] .inno-trace-row.is-system {
-	--inno-trace-row-line-height: 16px;
-}
-
-.inno-trace-row.is-system .inno-trace-icon svg {
-	width: 13px;
-	height: 13px;
-}
-
 .inno-trace-row-toggle {
 	display: flex;
 	align-items: center;
@@ -311,14 +297,14 @@
 	width: fit-content;
 	max-width: 100%;
 	min-width: 0;
-	height: calc(var(--inno-trace-row-line-height, 20px) + 6px);
+	height: calc(var(--inno-trace-row-line-height, 22px) + 6px);
 	box-sizing: border-box;
 	padding: 3px 0;
 	border: 0;
 	background: transparent;
 	color: var(--inno-text-subtle);
 	font: inherit;
-	line-height: var(--inno-trace-row-line-height, 20px);
+	line-height: var(--inno-trace-row-line-height, 22px);
 	text-align: left;
 }
 
@@ -353,13 +339,16 @@ button.inno-trace-row-toggle {
 	}
 }
 
+/* Outer timeline steps get ZCode-style breathing space while grouped members stay compact. */
+:is(.inno-trace-flow, .inno-trace-list, .inno-trace-collapsible-inner) > :is(.inno-trace-row, .inno-trace-run) + :is(.inno-trace-row, .inno-trace-run) { margin-top: var(--inno-trace-step-gap, 3px); }
+
 /* Trace detail containers & integer pixel line-height contracts so wrapped
    lines inside Collapsible never snap on the final animation frame. */
 .inno-trace-row-details {
 	display: block;
 	min-width: 0;
-	margin: 0 0 12px 7px;
-	padding: 4px 0 4px 14px;
+	margin: 0 0 12px 8px;
+	padding: 10px 0 2px 16px;
 	border-left: 1px solid var(--inno-border);
 	color: var(--inno-text-muted);
 	font-size: var(--text-xs);
@@ -368,19 +357,18 @@ button.inno-trace-row-toggle {
 }
 
 .inno-trace-run-members .inno-trace-row-details {
-	margin: 2px 0 8px 7px;
-	padding: 2px 0 2px 14px;
+	margin: 2px 0 8px 8px;
+	padding: 4px 0 2px 16px;
 }
 
-.inno-trace-row-details .inno-markdown {
-	font-size: inherit;
-	line-height: inherit;
-	color: inherit;
-}
-
-.inno-trace-row-details .inno-markdown :where(h1, h2, h3, h4, h5, h6, .katex) {
-	font-size: inherit;
-}
+/* Grouped thinking inherits the shared run guide rail; thinking prose stays 14/22px (13/20px compact) in soft gray. */
+.inno-trace-run-members .inno-trace-row[data-trace-kind="thinking"] [data-trace-leading-icon="true"] { display: none; }
+.inno-trace-run-members .inno-trace-row[data-trace-kind="thinking"] .inno-trace-row-details { margin: 0 0 6px; padding: 4px 0 2px; border-left: 0; }
+.inno-trace-thinking { font-size: var(--inno-font-size-body-sm); line-height: var(--inno-trace-row-line-height, 22px); color: var(--inno-text-faint); }
+.inno-trace-row-details .inno-markdown { font-size: inherit; line-height: inherit; color: inherit; }
+.inno-trace-thinking .inno-markdown :where(h1, h2, h3, h4, h5, h6, strong, b) { color: var(--inno-text-subtle); }
+.inno-trace-thinking .inno-markdown :where(:not(pre) > code, [data-streamdown="inline-code"]) { color: inherit; background: transparent; border-color: color-mix(in srgb, var(--inno-border) 75%, transparent); }
+.inno-trace-row-details .inno-markdown :where(h1, h2, h3, h4, h5, h6, .katex) { font-size: inherit; }
 
 .inno-trace-error-details,
 .inno-trace-payload {

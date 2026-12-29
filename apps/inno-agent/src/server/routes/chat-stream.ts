@@ -29,6 +29,7 @@ import {
 	explicitSkillEvents,
 	fileExistsAsync,
 	loadedSkillsForTraceAsync,
+	matchSkillReadEvent,
 	persistInlineImagesAsync,
 	prependImagePathsHint,
 	readSessionBaselineAsync,
@@ -233,6 +234,8 @@ async function startChatStream(c: HttpContext, ctx: ChatRouteContext) {
 	// stop persistence, workspace tracking or a later replay of its events.
 	const stream = subscribeToTurn(c, state, 0);
 	let workspaceChangeMonitor: ReturnType<typeof createWorkspaceChangeMonitor> = null;
+	let activeTraceSkills = streamLoadedSkills;
+	const detectedSkillToolCalls = new Set<string>();
 	const closeWorkspaceChangeMonitor = () => {
 		try {
 			workspaceChangeMonitor?.close();
@@ -258,6 +261,13 @@ async function startChatStream(c: HttpContext, ctx: ChatRouteContext) {
 			onPiEvent: (event) => {
 				if (event.type === "tool_execution_start") {
 					workspaceChangeMonitor?.noteToolStart?.();
+					if (!manualCompaction && !state.terminalEventPublished && state.status === "running" && !detectedSkillToolCalls.has(event.toolCallId)) {
+						const skillEvent = matchSkillReadEvent(event.toolName, event.args, activeTraceSkills, streamWorkspaceRoot, event.toolCallId);
+						if (skillEvent) {
+							detectedSkillToolCalls.add(event.toolCallId);
+							streamRegistry.publishStreamEvent(state, skillEvent);
+						}
+					}
 				} else if (event.type === "tool_execution_end") {
 					workspaceChangeMonitor?.noteToolEnd(event.toolCallId, event.toolName);
 				}
@@ -287,6 +297,7 @@ async function startChatStream(c: HttpContext, ctx: ChatRouteContext) {
 					const traceSkills = streamLoadedSkills.length > 0
 						? streamLoadedSkills
 						: await loadedSkillsForTraceAsync(streamWorkspaceRoot);
+					activeTraceSkills = traceSkills;
 					if (runningState.baselineMessageCount === 0) {
 						streamRegistry.publishStreamEvent(runningState, {
 							type: "skill_loaded",

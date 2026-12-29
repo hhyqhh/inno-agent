@@ -136,35 +136,374 @@ export function localizedStepTitle(step: ChatTraceStep, t: TFunction): string {
 	return step.titleKey ? t(step.titleKey, step.title, step.titleParams ?? {}) : step.title;
 }
 
-export function toolSummary(step: ChatTraceStep, t: TFunction): string {
-	const toolName = step.toolName?.trim() || localizedStepTitle(step, t);
-	const officeActions: Record<string, string> = {
-		office_create_document: t("chat.trace.tools.officeCreate", "创建文档"),
-		office_open_document: t("chat.trace.tools.officeOpen", "打开文档"),
-		office_edit_document: t("chat.trace.tools.officeEdit", "编辑文档"),
-		office_render_document: t("chat.trace.tools.officeRender", "检查文档排版"),
-		office_close_document: t("chat.trace.tools.officeClose", "关闭文档"),
-		office_engine_status: t("chat.trace.tools.officeStatus", "检查文档引擎"),
-	};
-	const target = firstTarget(step.args) ?? firstTarget(step.argsText);
+export interface TraceRowDisplay {
+	verb: string;
+	target?: string;
+	liveOutput?: string;
+	/** Raw file path/name when this row targets a file so UI can render a FileTypeIcon badge. */
+	fileTarget?: string;
+	/** Emphasize target in primary text ink (files & skill names) instead of faint ink. */
+	emphasizeTarget?: boolean;
+	fullText: string;
+}
+
+interface ToolVerbSpec {
+	runningKey: string;
+	runningFallback: string;
+	completedKey: string;
+	completedFallback: string;
+	failedKey: string;
+	failedFallback: string;
+	targetKeys: readonly string[];
+	isFile?: boolean;
+	emphasizeTarget?: boolean;
+}
+
+const FILE_PATH_KEYS = ["path", "file_path", "filePath", "file", "filename", "fileName", "targetPath", "target_path"] as const;
+
+const TOOL_VERB_SPECS: Record<string, ToolVerbSpec> = {
+	read: {
+		runningKey: "chat.trace.tools.read.running", runningFallback: "正在读取",
+		completedKey: "chat.trace.tools.read.completed", completedFallback: "已读取",
+		failedKey: "chat.trace.tools.read.failed", failedFallback: "读取失败",
+		targetKeys: FILE_PATH_KEYS, isFile: true, emphasizeTarget: true,
+	},
+	read_file: {
+		runningKey: "chat.trace.tools.read.running", runningFallback: "正在读取",
+		completedKey: "chat.trace.tools.read.completed", completedFallback: "已读取",
+		failedKey: "chat.trace.tools.read.failed", failedFallback: "读取失败",
+		targetKeys: FILE_PATH_KEYS, isFile: true, emphasizeTarget: true,
+	},
+	parse_document: {
+		runningKey: "chat.trace.tools.read.running", runningFallback: "正在读取",
+		completedKey: "chat.trace.tools.read.completed", completedFallback: "已读取",
+		failedKey: "chat.trace.tools.read.failed", failedFallback: "读取失败",
+		targetKeys: FILE_PATH_KEYS, isFile: true, emphasizeTarget: true,
+	},
+	ocr_image: {
+		runningKey: "chat.trace.tools.read.running", runningFallback: "正在读取",
+		completedKey: "chat.trace.tools.read.completed", completedFallback: "已读取",
+		failedKey: "chat.trace.tools.read.failed", failedFallback: "读取失败",
+		targetKeys: FILE_PATH_KEYS, isFile: true, emphasizeTarget: true,
+	},
+	edit: {
+		runningKey: "chat.trace.tools.edit.running", runningFallback: "正在修改",
+		completedKey: "chat.trace.tools.edit.completed", completedFallback: "已修改",
+		failedKey: "chat.trace.tools.edit.failed", failedFallback: "修改失败",
+		targetKeys: FILE_PATH_KEYS, isFile: true, emphasizeTarget: true,
+	},
+	write: {
+		runningKey: "chat.trace.tools.write.running", runningFallback: "正在写入",
+		completedKey: "chat.trace.tools.write.completed", completedFallback: "已写入",
+		failedKey: "chat.trace.tools.write.failed", failedFallback: "写入失败",
+		targetKeys: FILE_PATH_KEYS, isFile: true, emphasizeTarget: true,
+	},
+	bash: {
+		runningKey: "chat.trace.tools.bash.running", runningFallback: "正在执行",
+		completedKey: "chat.trace.tools.bash.completed", completedFallback: "已执行",
+		failedKey: "chat.trace.tools.bash.failed", failedFallback: "执行失败",
+		targetKeys: ["description", "command", "cmd"],
+	},
+	ls: {
+		runningKey: "chat.trace.tools.ls.running", runningFallback: "正在查看目录",
+		completedKey: "chat.trace.tools.ls.completed", completedFallback: "已查看目录",
+		failedKey: "chat.trace.tools.ls.failed", failedFallback: "查看目录失败",
+		targetKeys: ["path", "directory", "dir"],
+	},
+	find: {
+		runningKey: "chat.trace.tools.find.running", runningFallback: "正在查找文件",
+		completedKey: "chat.trace.tools.find.completed", completedFallback: "已查找文件",
+		failedKey: "chat.trace.tools.find.failed", failedFallback: "查找文件失败",
+		targetKeys: ["pattern", "query", "path"],
+	},
+	grep: {
+		runningKey: "chat.trace.tools.grep.running", runningFallback: "正在搜索",
+		completedKey: "chat.trace.tools.grep.completed", completedFallback: "已搜索",
+		failedKey: "chat.trace.tools.grep.failed", failedFallback: "搜索失败",
+		targetKeys: ["pattern", "query", "path"],
+	},
+	web_search: {
+		runningKey: "chat.trace.tools.webSearch.running", runningFallback: "正在搜索网页",
+		completedKey: "chat.trace.tools.webSearch.completed", completedFallback: "已搜索网页",
+		failedKey: "chat.trace.tools.webSearch.failed", failedFallback: "搜索网页失败",
+		targetKeys: ["query"],
+	},
+	web_research: {
+		runningKey: "chat.trace.tools.webSearch.running", runningFallback: "正在搜索网页",
+		completedKey: "chat.trace.tools.webSearch.completed", completedFallback: "已搜索网页",
+		failedKey: "chat.trace.tools.webSearch.failed", failedFallback: "搜索网页失败",
+		targetKeys: ["query"],
+	},
+	fetch_content: {
+		runningKey: "chat.trace.tools.webFetch.running", runningFallback: "正在读取网页",
+		completedKey: "chat.trace.tools.webFetch.completed", completedFallback: "已读取网页",
+		failedKey: "chat.trace.tools.webFetch.failed", failedFallback: "读取网页失败",
+		targetKeys: ["url", "query"],
+	},
+	get_search_content: {
+		runningKey: "chat.trace.tools.webFetch.running", runningFallback: "正在读取网页",
+		completedKey: "chat.trace.tools.webFetch.completed", completedFallback: "已读取网页",
+		failedKey: "chat.trace.tools.webFetch.failed", failedFallback: "读取网页失败",
+		targetKeys: ["url", "query"],
+	},
+	l3_recall: {
+		runningKey: "chat.trace.tools.recall.running", runningFallback: "正在回顾对话",
+		completedKey: "chat.trace.tools.recall.completed", completedFallback: "已回顾对话",
+		failedKey: "chat.trace.tools.recall.failed", failedFallback: "回顾对话失败",
+		targetKeys: ["query"],
+	},
+	l2_query: {
+		runningKey: "chat.trace.tools.wikiQuery.running", runningFallback: "正在检索知识库",
+		completedKey: "chat.trace.tools.wikiQuery.completed", completedFallback: "已检索知识库",
+		failedKey: "chat.trace.tools.wikiQuery.failed", failedFallback: "检索知识库失败",
+		targetKeys: ["query", "question"],
+	},
+	l2_archive: {
+		runningKey: "chat.trace.tools.wikiArchive.running", runningFallback: "正在归档知识库",
+		completedKey: "chat.trace.tools.wikiArchive.completed", completedFallback: "已归档知识库",
+		failedKey: "chat.trace.tools.wikiArchive.failed", failedFallback: "归档知识库失败",
+		targetKeys: ["title", "path", "source"],
+	},
+	l2_lint: {
+		runningKey: "chat.trace.tools.wikiLint.running", runningFallback: "正在检查知识库",
+		completedKey: "chat.trace.tools.wikiLint.completed", completedFallback: "已检查知识库",
+		failedKey: "chat.trace.tools.wikiLint.failed", failedFallback: "检查知识库失败",
+		targetKeys: [],
+	},
+	assess_learning_prerequisites: {
+		runningKey: "chat.trace.tools.assess.running", runningFallback: "正在评估前置知识",
+		completedKey: "chat.trace.tools.assess.completed", completedFallback: "已评估前置知识",
+		failedKey: "chat.trace.tools.assess.failed", failedFallback: "评估前置知识失败",
+		targetKeys: ["topic", "concept"],
+	},
+	record_learning_event: {
+		runningKey: "chat.trace.tools.record.running", runningFallback: "正在记录学习进展",
+		completedKey: "chat.trace.tools.record.completed", completedFallback: "已记录学习进展",
+		failedKey: "chat.trace.tools.record.failed", failedFallback: "记录学习进展失败",
+		targetKeys: ["topic", "title"],
+	},
+	record_learning_evidence: {
+		runningKey: "chat.trace.tools.record.running", runningFallback: "正在记录学习进展",
+		completedKey: "chat.trace.tools.record.completed", completedFallback: "已记录学习进展",
+		failedKey: "chat.trace.tools.record.failed", failedFallback: "记录学习进展失败",
+		targetKeys: ["topic", "title"],
+	},
+	create_practice_lab: {
+		runningKey: "chat.trace.tools.practice.running", runningFallback: "正在创建练习",
+		completedKey: "chat.trace.tools.practice.completed", completedFallback: "已创建练习",
+		failedKey: "chat.trace.tools.practice.failed", failedFallback: "创建练习失败",
+		targetKeys: ["title"],
+	},
+	todo: {
+		runningKey: "chat.trace.tools.todo.running", runningFallback: "正在更新任务清单",
+		completedKey: "chat.trace.tools.todo.completed", completedFallback: "已更新任务清单",
+		failedKey: "chat.trace.tools.todo.failed", failedFallback: "更新任务清单失败",
+		targetKeys: [],
+	},
+	subagent: {
+		runningKey: "chat.trace.tools.subagent.running", runningFallback: "正在委派子任务",
+		completedKey: "chat.trace.tools.subagent.completed", completedFallback: "已委派子任务",
+		failedKey: "chat.trace.tools.subagent.failed", failedFallback: "子任务失败",
+		targetKeys: ["description", "task", "agent"],
+	},
+	ask_user_question: {
+		runningKey: "chat.trace.tools.askQuestion.running", runningFallback: "正在向你提问",
+		completedKey: "chat.trace.tools.askQuestion.completed", completedFallback: "已向你提问",
+		failedKey: "chat.trace.tools.askQuestion.failed", failedFallback: "提问失败",
+		targetKeys: ["header", "question"],
+	},
+	office_create_document: {
+		runningKey: "chat.trace.tools.officeCreateRunning", runningFallback: "正在创建文档",
+		completedKey: "chat.trace.tools.officeCreate", completedFallback: "创建文档",
+		failedKey: "chat.trace.tools.officeCreateFailed", failedFallback: "创建文档失败",
+		targetKeys: FILE_PATH_KEYS, isFile: true, emphasizeTarget: true,
+	},
+	office_open_document: {
+		runningKey: "chat.trace.tools.officeOpenRunning", runningFallback: "正在打开文档",
+		completedKey: "chat.trace.tools.officeOpen", completedFallback: "打开文档",
+		failedKey: "chat.trace.tools.officeOpenFailed", failedFallback: "打开文档失败",
+		targetKeys: FILE_PATH_KEYS, isFile: true, emphasizeTarget: true,
+	},
+	office_edit_document: {
+		runningKey: "chat.trace.tools.officeEditRunning", runningFallback: "正在编辑文档",
+		completedKey: "chat.trace.tools.officeEdit", completedFallback: "编辑文档",
+		failedKey: "chat.trace.tools.officeEditFailed", failedFallback: "编辑文档失败",
+		targetKeys: FILE_PATH_KEYS, isFile: true, emphasizeTarget: true,
+	},
+	office_render_document: {
+		runningKey: "chat.trace.tools.officeRenderRunning", runningFallback: "正在检查文档排版",
+		completedKey: "chat.trace.tools.officeRender", completedFallback: "检查文档排版",
+		failedKey: "chat.trace.tools.officeRenderFailed", failedFallback: "检查文档排版失败",
+		targetKeys: FILE_PATH_KEYS, isFile: true, emphasizeTarget: true,
+	},
+	office_close_document: {
+		runningKey: "chat.trace.tools.officeCloseRunning", runningFallback: "正在关闭文档",
+		completedKey: "chat.trace.tools.officeClose", completedFallback: "关闭文档",
+		failedKey: "chat.trace.tools.officeCloseFailed", failedFallback: "关闭文档失败",
+		targetKeys: FILE_PATH_KEYS, isFile: true, emphasizeTarget: true,
+	},
+	office_engine_status: {
+		runningKey: "chat.trace.tools.officeStatusRunning", runningFallback: "正在检查文档引擎",
+		completedKey: "chat.trace.tools.officeStatus", completedFallback: "检查文档引擎",
+		failedKey: "chat.trace.tools.officeStatusFailed", failedFallback: "检查文档引擎失败",
+		targetKeys: [],
+	},
+};
+
+function parseToolArgsRecord(step: ChatTraceStep): Record<string, unknown> | undefined {
+	if (step.args && typeof step.args === "object" && !Array.isArray(step.args)) {
+		return step.args as Record<string, unknown>;
+	}
+	if (step.argsText?.trimEnd().endsWith("}")) {
+		try {
+			const parsed = JSON.parse(step.argsText);
+			if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+				return parsed as Record<string, unknown>;
+			}
+		} catch {
+			return undefined;
+		}
+	}
+	return undefined;
+}
+
+function targetFromKeys(record: Record<string, unknown> | undefined, keys: readonly string[]): string | undefined {
+	if (!record || !keys.length) return undefined;
+	for (const key of keys) {
+		const value = record[key];
+		if (typeof value === "string" && value.trim()) return value.trim();
+	}
+	if (Array.isArray(record.questions)) {
+		for (const item of record.questions) {
+			if (!item || typeof item !== "object" || Array.isArray(item)) continue;
+			const nested = targetFromKeys(item as Record<string, unknown>, keys);
+			if (nested) return nested;
+		}
+	}
+	return undefined;
+}
+
+function displayBasename(rawPath: string): string {
+	const cleaned = rawPath.trim().replace(/[\\/]+$/, "");
+	if (!cleaned) return rawPath.trim();
+	const parts = cleaned.split(/[\\/]/).filter(Boolean);
+	return parts.at(-1) ?? cleaned;
+}
+
+function joinFullText(parts: Array<string | undefined>): string {
+	return parts.filter((part): part is string => Boolean(part && part.trim())).join(" ");
+}
+
+function describeToolStep(step: ChatTraceStep, t: TFunction): TraceRowDisplay {
+	if (step.id.startsWith("permission:")) {
+		const verb = localizedStepTitle(step, t);
+		const target = step.summary ? compactText(step.summary, 120) : undefined;
+		return { verb, target, fullText: joinFullText([verb, target]) };
+	}
+	if (step.status === "waiting") {
+		const verb = t("chat.trace.status.waiting", "等待你的回答");
+		return { verb, fullText: verb };
+	}
+	const rawToolName = step.toolName?.trim() || localizedStepTitle(step, t);
+	const spec = TOOL_VERB_SPECS[rawToolName.toLowerCase()];
+	const isFailed = step.status === "error" || step.isError;
+	const isLive = step.status === "preparing" || step.status === "running" || step.status === "active";
 	const live = step.status === "running" ? liveToolText(step.partialResult) : undefined;
-	return [
-		officeActions[toolName] ?? toolName,
-		target ? compactText(target, 120) : undefined,
-		live && live !== target ? live : undefined,
-	].filter(Boolean).join(" · ") || t("chat.trace.tool", "工具");
+
+	if (spec) {
+		const verb = isFailed
+			? t(spec.failedKey, spec.failedFallback)
+			: isLive
+				? t(spec.runningKey, spec.runningFallback)
+				: t(spec.completedKey, spec.completedFallback);
+		const argsRecord = parseToolArgsRecord(step);
+		const rawTarget = targetFromKeys(argsRecord, spec.targetKeys);
+		const target = rawTarget
+			? (spec.isFile ? compactText(displayBasename(rawTarget), 120) : compactText(rawTarget, 120))
+			: undefined;
+		const liveOutput = live && live !== target ? live : undefined;
+		return {
+			verb,
+			target,
+			liveOutput,
+			fileTarget: spec.isFile && rawTarget ? rawTarget : undefined,
+			emphasizeTarget: Boolean(spec.emphasizeTarget),
+			fullText: joinFullText([verb, target, liveOutput]),
+		};
+	}
+
+	const fallbackTarget = firstTarget(step.args) ?? firstTarget(step.argsText);
+	const compactFallbackTarget = fallbackTarget ? compactText(fallbackTarget, 120) : undefined;
+	const liveOutput = live && live !== compactFallbackTarget ? live : undefined;
+	const verb = isFailed
+		? t("chat.trace.status.error", "失败")
+		: isLive
+			? t("chat.trace.status.running", "执行中")
+			: rawToolName || t("chat.trace.tool", "工具");
+	const target = isFailed || isLive
+		? [rawToolName, compactFallbackTarget].filter(Boolean).join(" ")
+		: compactFallbackTarget;
+	return {
+		verb,
+		target,
+		liveOutput,
+		fullText: joinFullText([verb, target, liveOutput]),
+	};
+}
+
+export function toolSummary(step: ChatTraceStep, t: TFunction): string {
+	return describeToolStep(step, t).fullText;
 }
 
 export function thinkingSummary(step: ChatTraceStep, durationMs: number | undefined, t: TFunction): string {
-	if (step.status === "completed") {
-		return durationMs !== undefined
-			? `${t("chat.trace.thinking.completed", "思考完成")} · ${t("chat.trace.duration", "持续了 {{duration}}", { duration: formatDuration(durationMs, t) })}`
-			: t("chat.trace.thinking.completed", "思考完成");
+	const duration = durationMs !== undefined
+		? t("chat.trace.duration", "持续了 {{duration}}", { duration: formatDuration(durationMs, t) })
+		: undefined;
+	const verb = step.status === "completed"
+		? t("chat.trace.thinking.completed", "思考")
+		: t("chat.trace.thinking.inProgress", "正在思考");
+	return joinFullText([verb, duration]);
+}
+
+export function describeTraceRow(step: ChatTraceStep, durationMs: number | undefined, t: TFunction): TraceRowDisplay {
+	if (step.kind === "thinking") {
+		const duration = durationMs !== undefined
+			? t("chat.trace.duration", "持续了 {{duration}}", { duration: formatDuration(durationMs, t) })
+			: undefined;
+		const verb = step.status === "completed"
+			? t("chat.trace.thinking.completed", "思考")
+			: t("chat.trace.thinking.inProgress", "正在思考");
+		return {
+			verb,
+			target: duration,
+			emphasizeTarget: false,
+			fullText: joinFullText([verb, duration]),
+		};
 	}
-	return [
-		t("chat.trace.thinking.inProgress", "思考中"),
-		durationMs !== undefined ? t("chat.trace.duration", "持续了 {{duration}}", { duration: formatDuration(durationMs, t) }) : undefined,
-	].filter(Boolean).join(" · ");
+	if (step.kind === "skill" && step.skillName) {
+		const isFailed = step.status === "error" || step.isError;
+		const isLive = step.status === "preparing" || step.status === "running" || step.status === "active";
+		const verb = isFailed
+			? t("chat.trace.skills.failed", "调用技能失败")
+			: isLive
+				? t("chat.trace.skills.invoking", "正在调用技能")
+				: t("chat.trace.skills.invoked", "已调用技能");
+		return {
+			verb,
+			target: step.skillName,
+			emphasizeTarget: true,
+			fullText: joinFullText([verb, step.skillName]),
+		};
+	}
+	if (step.kind === "tool") {
+		return describeToolStep(step, t);
+	}
+	if (step.kind === "progress") {
+		const verb = compactText(step.text ?? localizedStepTitle(step, t)) || t("chat.trace.steps.progress", "进度");
+		return { verb, fullText: verb };
+	}
+	const verb = localizedStepTitle(step, t);
+	return { verb, fullText: verb };
 }
 
 export function statusLabel(status: ChatTraceStepStatus, t: TFunction): string {
@@ -247,23 +586,16 @@ export function workStatusText(
 }
 
 export function rowSummary(step: ChatTraceStep, durationMs: number | undefined, t: TFunction): string {
-	const title = localizedStepTitle(step, t);
-	if (step.kind === "thinking") return thinkingSummary(step, durationMs, t);
-	if (step.kind === "progress") return compactText(step.text ?? title) || t("chat.trace.steps.progress", "进度");
-	if (step.kind === "tool") {
-		const summary = toolSummary(step, t);
-		if (step.status === "error") return `${t("chat.trace.status.error", "失败")} · ${summary}`;
-		if (step.status === "preparing" || step.status === "running") return `${t("chat.trace.status.running", "执行中")} · ${summary}`;
-		if (step.status === "waiting") return t("chat.trace.status.waiting", "等待你的回答");
-		return summary;
-	}
-	return title;
+	return describeTraceRow(step, durationMs, t).fullText;
 }
 
 export function shimmerTitleFor(step: ChatTraceStep, t: TFunction): string | undefined {
-	if (step.kind === "thinking" && step.status === "active") return t("chat.trace.thinking.inProgress", "思考中");
-	if (step.kind === "tool" && (step.status === "active" || step.status === "preparing" || step.status === "running" || step.status === "waiting")) {
-		return step.toolName?.trim() || localizedStepTitle(step, t);
+	if (step.kind === "thinking" && step.status === "active") return t("chat.trace.thinking.inProgress", "正在思考");
+	if (
+		(step.kind === "tool" || step.kind === "skill")
+		&& (step.status === "active" || step.status === "preparing" || step.status === "running" || step.status === "waiting")
+	) {
+		return describeTraceRow(step, undefined, t).verb;
 	}
 	return undefined;
 }

@@ -610,6 +610,7 @@ export function createChatStreamController(host: ChatStreamControllerHost): {
 				phase: "reconnecting",
 			};
 			activeOwner = owner;
+			lastStreamActivityAt = Date.now();
 			const resumedMessages = buildResumedMessages(history, stream);
 			// The status snapshot can already be parked on a question. Publishing
 			// its prompt before replay mounts a processing row, then shifts the

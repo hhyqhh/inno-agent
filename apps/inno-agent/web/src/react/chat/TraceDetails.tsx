@@ -73,14 +73,14 @@ function ThinkingTraceDetails({ step, expanded, t }: { step: ChatTraceStep; expa
 	return (
 		<div
 			ref={scroll.scrollRef}
-			className="inno-trace-thinking-scroll max-h-[240px] overflow-y-auto min-w-0"
+			className="inno-trace-thinking-scroll sidebar-scroll max-h-[240px] overflow-y-auto min-w-0 pr-2"
 			data-scroll-mask={scroll.maskData}
 			onScroll={scroll.onScroll}
 			style={scroll.maskStyle}
 		>
 			<div
 				ref={scroll.contentRef}
-				className={`inno-trace-readable inno-trace-thinking text-inno-text-muted [&_pre]:overflow-x-auto [&_pre]:p-2 [&_pre]:rounded-[var(--inno-content-radius)] [&_pre]:bg-[var(--inno-content-code-surface)] ${isLive ? "is-live-plain whitespace-pre-wrap [overflow-wrap:anywhere]" : "whitespace-normal"}`}
+				className={`inno-trace-readable inno-trace-thinking text-inno-text-faint [&_pre]:overflow-x-auto [&_pre]:p-2 [&_pre]:rounded-[var(--inno-content-radius)] [&_pre]:bg-[var(--inno-content-code-surface)] ${isLive ? "is-live-plain whitespace-pre-wrap [overflow-wrap:anywhere]" : "whitespace-normal"}`}
 			>
 				{isLive ? text : <MarkdownArtifact content={text} compact plainCode />}
 			</div>
@@ -189,21 +189,28 @@ export const TraceDetails = memo(function TraceDetails({
 		return <ToolTraceDetails step={step} t={t} />;
 	}
 	if (step.kind === "skill") {
+		const isError = step.isError || step.status === "error";
+		const errorText = isError
+			? (textFromToolPayload(step.result) ?? (step.result != null ? safeJson(step.result) : undefined))
+			: undefined;
 		return (
 			<div className="inno-trace-skill-details grid gap-1">
 				{step.skillName ? <div><span className="inno-trace-detail-label inline-block mr-2 text-xs text-inno-text-subtle">{t("chat.trace.details.skill", "技能")}</span>{step.skillName}</div> : null}
 				{step.skillSource ? <div><span className="inno-trace-detail-label inline-block mr-2 text-xs text-inno-text-subtle">{t("chat.trace.details.source", "来源")}</span>{step.skillSource}</div> : null}
 				{step.skillPath ? <div className="break-all"><span className="inno-trace-detail-label inline-block mr-2 text-xs text-inno-text-subtle">{t("chat.trace.details.path", "路径")}</span>{step.skillPath}</div> : null}
 				{step.skillDescription ? <div><span className="inno-trace-detail-label inline-block mr-2 text-xs text-inno-text-subtle">{t("chat.trace.details.description", "说明")}</span>{step.skillDescription}</div> : null}
+				{errorText ? <TraceTextPreview text={errorText} isError t={t} /> : null}
 				{step.skillArgs ? <DetailPayload label={t("chat.trace.details.arguments", "参数")} value={step.skillArgs} /> : null}
 				{step.skillName && onOpenSkill ? (
-					<button
-						type="button"
-						className="inno-trace-open-skill justify-self-start mt-1.5 px-[7px] py-[3px] border border-inno-border rounded bg-transparent text-inno-accent text-inno-micro cursor-pointer hover:bg-inno-accent-soft"
+					<Button
+						variant="secondary"
+						size="compact"
+						shape="pill"
+						className="inno-trace-open-skill justify-self-start mt-1.5 px-2.5 text-inno-accent enabled:hover:border-inno-accent/35 enabled:hover:bg-inno-accent-soft enabled:hover:text-inno-accent"
 						onClick={() => onOpenSkill(step.skillName!)}
 					>
 						{t("chat.trace.details.openSkillsPanel", "打开 Skills 面板")}
-					</button>
+					</Button>
 				) : null}
 				{step.skillState === "loaded" && step.eventDetail ? <DetailPayload label={t("chat.trace.details.preloadedSkills", "已预载技能")} value={step.eventDetail} /> : null}
 			</div>

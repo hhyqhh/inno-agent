@@ -367,7 +367,7 @@ describe("ChatStore stream ownership", () => {
 	});
 
 	it("keeps opening the streaming preview when native window expansion is unavailable", async () => {
-		mocks.appStore.workspaceWidth = 520;
+		mocks.appStore.workspaceWidth = 420;
 		mocks.appStore.workspaceMode = "collapsed";
 		mocks.streamChat.mockImplementation(async function* () {
 			yield envelope(1, { type: "stream_state", status: "running" });
@@ -382,9 +382,31 @@ describe("ChatStore stream ownership", () => {
 
 		const store = createChatStore();
 		await store.getState().send("generate notes");
-		await vi.waitFor(() => expect(mocks.ensureWindowForPanel).toHaveBeenCalledWith("right", 640, "half"));
+		await vi.waitFor(() => expect(mocks.ensureWindowForPanel).toHaveBeenCalledWith("right", 480, "half"));
 		await vi.waitFor(() => expect(mocks.appStore.setRightPanelTab).toHaveBeenCalledWith("preview"));
-		expect(mocks.appStore.setWorkspaceWidth).toHaveBeenCalledWith(640);
+		expect(mocks.appStore.setWorkspaceWidth).toHaveBeenCalledWith(480, undefined, "none");
+		expect(mocks.appStore.setWorkspaceMode).toHaveBeenCalledWith("half");
+	});
+
+	it("preserves a wider workspace width when auto-opening a streaming preview", async () => {
+		mocks.appStore.workspaceWidth = 600;
+		mocks.appStore.workspaceMode = "collapsed";
+		mocks.streamChat.mockImplementation(async function* () {
+			yield envelope(1, { type: "stream_state", status: "running" });
+			yield envelope(2, {
+				type: "tool_start",
+				toolCallId: "write-1",
+				toolName: "write",
+				args: { path: "notes.md", content: "# Generated notes" },
+			});
+			yield envelope(3, { type: "aborted", message: "Stopped", persisted: false });
+		});
+
+		const store = createChatStore();
+		await store.getState().send("generate notes");
+		await vi.waitFor(() => expect(mocks.ensureWindowForPanel).toHaveBeenCalledWith("right", 600, "half"));
+		await vi.waitFor(() => expect(mocks.appStore.setRightPanelTab).toHaveBeenCalledWith("preview"));
+		expect(mocks.appStore.setWorkspaceWidth).not.toHaveBeenCalled();
 		expect(mocks.appStore.setWorkspaceMode).toHaveBeenCalledWith("half");
 	});
 
@@ -1356,5 +1378,40 @@ describe("ChatStore stream ownership", () => {
 
 		releaseResume();
 		await resuming;
+	});
+
+	it("coalesces bursts of tool_call_delta events before flushing trace and streaming file preview", async () => {
+		mocks.streamChat.mockImplementationOnce(async function* () {
+			yield envelope(1, { type: "stream_state", status: "running" });
+			yield envelope(2, { type: "tool_call_start", toolCallId: "tc-write-1", toolName: "write" });
+			yield envelope(3, { type: "tool_call_delta", toolCallId: "tc-write-1", toolName: "write", argsDelta: '{"path":"notes.md",' });
+			yield envelope(4, { type: "tool_call_delta", toolCallId: "tc-write-1", toolName: "write", argsDelta: '"content":"hello ' });
+			yield envelope(5, { type: "tool_call_delta", toolCallId: "tc-write-1", toolName: "write", argsDelta: 'world ' });
+			yield envelope(6, { type: "tool_call_delta", toolCallId: "tc-write-1", toolName: "write", argsDelta: 'from burst"}' });
+			yield envelope(7, { type: "tool_call_end", toolCallId: "tc-write-1", toolName: "write", args: { path: "notes.md", content: "hello world from burst" } });
+			yield envelope(8, { type: "done", fullText: "done", persisted: true, finalMessageCount: 1, finalSessionRevision: "1:1" });
+		});
+		mocks.getSession.mockResolvedValue({ messages: [{ role: "assistant", content: "done" }], messageCount: 1, sessionRevision: "1:1" });
+
+		const store = createChatStore();
+		const wsMock = useWorkspaceStore.getState();
+		const traceStepsSeen: string[] = [];
+		const unsub = store.subscribe((state) => {
+			const step = state.streamingTrace.find((item) => item.toolCallId === "tc-write-1");
+			if (step?.argsText) traceStepsSeen.push(step.argsText);
+		});
+
+		await store.getState().send("write notes.md");
+		unsub();
+
+		// All 4 rapid tool_call_delta events were buffered and flushed together right before
+		// tool_call_end, so the first preview call already received the full coalesced text
+		// instead of invoking startStreamingPreview 4 separate times per delta.
+		expect(wsMock.startStreamingPreview).toHaveBeenCalledTimes(2);
+		expect(wsMock.startStreamingPreview).toHaveBeenNthCalledWith(1, expect.objectContaining({
+			path: "notes.md",
+			content: "hello world from burst",
+		}));
+		expect(traceStepsSeen.length).toBeGreaterThanOrEqual(1);
 	});
 });

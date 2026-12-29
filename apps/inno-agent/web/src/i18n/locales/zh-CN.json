@@ -2760,23 +2760,152 @@
 					"mcpCall": "调用 MCP",
 					"skill": "加载技能",
 					"run": "执行"
+				},
+				"expanded": {
+					"separator": ", ",
+					"running": {
+						"explore": "查阅 {{count}} 项",
+						"command": "执行 {{count}} 命令",
+						"modify": "修改 {{count}} 文件",
+						"record": "记录 {{count}} 项",
+						"other": "处理 {{count}} 项"
+					},
+					"closed": {
+						"explore": "已查阅 {{count}} 项",
+						"command": "已执行 {{count}} 命令",
+						"modify": "已修改 {{count}} 文件",
+						"record": "已记录 {{count}} 项",
+						"other": "已处理 {{count}} 项"
+					}
 				}
 			},
 			"row": {
 				"expand": "展开{{summary}}",
 				"collapse": "收起{{summary}}"
 			},
+			"skills": {
+				"invoking": "正在调用技能",
+				"invoked": "已调用技能",
+				"failed": "调用技能失败"
+			},
 			"tools": {
+				"read": {
+					"running": "正在读取",
+					"completed": "已读取",
+					"failed": "读取失败"
+				},
+				"edit": {
+					"running": "正在修改",
+					"completed": "已修改",
+					"failed": "修改失败"
+				},
+				"write": {
+					"running": "正在写入",
+					"completed": "已写入",
+					"failed": "写入失败"
+				},
+				"bash": {
+					"running": "正在执行",
+					"completed": "已执行",
+					"failed": "执行失败"
+				},
+				"ls": {
+					"running": "正在查看目录",
+					"completed": "已查看目录",
+					"failed": "查看目录失败"
+				},
+				"find": {
+					"running": "正在查找文件",
+					"completed": "已查找文件",
+					"failed": "查找文件失败"
+				},
+				"grep": {
+					"running": "正在搜索",
+					"completed": "已搜索",
+					"failed": "搜索失败"
+				},
+				"webSearch": {
+					"running": "正在搜索网页",
+					"completed": "已搜索网页",
+					"failed": "搜索网页失败"
+				},
+				"webFetch": {
+					"running": "正在读取网页",
+					"completed": "已读取网页",
+					"failed": "读取网页失败"
+				},
+				"recall": {
+					"running": "正在回顾对话",
+					"completed": "已回顾对话",
+					"failed": "回顾对话失败"
+				},
+				"wikiQuery": {
+					"running": "正在检索知识库",
+					"completed": "已检索知识库",
+					"failed": "检索知识库失败"
+				},
+				"wikiArchive": {
+					"running": "正在归档知识库",
+					"completed": "已归档知识库",
+					"failed": "归档知识库失败"
+				},
+				"wikiLint": {
+					"running": "正在检查知识库",
+					"completed": "已检查知识库",
+					"failed": "检查知识库失败"
+				},
+				"assess": {
+					"running": "正在评估前置知识",
+					"completed": "已评估前置知识",
+					"failed": "评估前置知识失败"
+				},
+				"record": {
+					"running": "正在记录学习进展",
+					"completed": "已记录学习进展",
+					"failed": "记录学习进展失败"
+				},
+				"practice": {
+					"running": "正在创建练习",
+					"completed": "已创建练习",
+					"failed": "创建练习失败"
+				},
+				"todo": {
+					"running": "正在更新任务清单",
+					"completed": "已更新任务清单",
+					"failed": "更新任务清单失败"
+				},
+				"subagent": {
+					"running": "正在委派子任务",
+					"completed": "已委派子任务",
+					"failed": "子任务失败"
+				},
+				"askQuestion": {
+					"running": "正在向你提问",
+					"completed": "已向你提问",
+					"failed": "提问失败"
+				},
+				"officeCreateRunning": "正在创建文档",
 				"officeCreate": "创建文档",
+				"officeCreateFailed": "创建文档失败",
+				"officeOpenRunning": "正在打开文档",
 				"officeOpen": "打开文档",
+				"officeOpenFailed": "打开文档失败",
+				"officeEditRunning": "正在编辑文档",
 				"officeEdit": "编辑文档",
+				"officeEditFailed": "编辑文档失败",
+				"officeRenderRunning": "正在检查文档排版",
 				"officeRender": "检查文档排版",
+				"officeRenderFailed": "检查文档排版失败",
+				"officeCloseRunning": "正在关闭文档",
 				"officeClose": "关闭文档",
-				"officeStatus": "检查文档引擎"
+				"officeCloseFailed": "关闭文档失败",
+				"officeStatusRunning": "正在检查文档引擎",
+				"officeStatus": "检查文档引擎",
+				"officeStatusFailed": "检查文档引擎失败"
 			},
 			"thinking": {
-				"inProgress": "思考中",
-				"completed": "思考完成"
+				"inProgress": "正在思考",
+				"completed": "思考"
 			},
 			"status": {
 				"preparing": "准备调用",
@@ -2805,6 +2934,7 @@
 				"interruptedAndResumed": "{{interruptedAt}} 会话中断 · {{resumedAt}} 恢复续接",
 				"continueExecution": "继续执行",
 				"skillsPreloaded": "已预载 {{count}} 个技能",
+				"skillInvoked": "已调用技能 · {{skillName}}",
 				"skillLoaded": "已载入技能 · {{skillName}}",
 				"skillExpanded": "已展开技能 · {{skillName}}",
 				"requestFailed": "请求失败",

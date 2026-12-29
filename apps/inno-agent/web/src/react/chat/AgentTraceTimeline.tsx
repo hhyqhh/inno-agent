@@ -568,7 +568,7 @@ export const AgentTraceTimeline = memo(function AgentTraceTimeline({
 					runId={itemKey}
 					members={item.members}
 					isLiveTail={item.isLiveTail}
-					currentLiveStep={currentLiveStep}
+					currentLiveStep={hasBlockingInteraction ? undefined : currentLiveStep}
 					expanded={expanded.has(itemKey)}
 					onToggleId={toggle}
 					t={t}
@@ -663,7 +663,7 @@ export const AgentTraceTimeline = memo(function AgentTraceTimeline({
 							onClick={handleToggleProcessExpanded}
 						>
 							{workStatusContent}
-							<ChevronRight size={12} className={`inno-trace-chevron inline-flex items-center justify-center flex-none -ml-0.5 text-current transition-transform duration-[var(--inno-dur-fast)] ease-inno-out ${processExpanded ? "is-open rotate-90" : ""}`} aria-hidden="true" />
+							<ChevronRight size={14} className={`inno-trace-chevron inline-flex items-center justify-center flex-none -ml-0.5 text-inno-text-faint transition-transform duration-[var(--inno-dur-fast)] ease-inno-out ${processExpanded ? "is-open rotate-90" : ""}`} aria-hidden="true" />
 						</button>
 						{headerActions}
 					</div>

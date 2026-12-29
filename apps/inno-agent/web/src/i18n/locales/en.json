@@ -2760,23 +2760,162 @@
 					"mcpCall": "Call MCP",
 					"skill": "Load skill",
 					"run": "Run"
+				},
+				"expanded": {
+					"separator": ", ",
+					"running": {
+						"explore_one": "Explore {{count}} item",
+						"explore_other": "Explore {{count}} items",
+						"command_one": "Run {{count}} command",
+						"command_other": "Run {{count}} commands",
+						"modify_one": "Change {{count}} file",
+						"modify_other": "Change {{count}} files",
+						"record_one": "Record {{count}} item",
+						"record_other": "Record {{count}} items",
+						"other_one": "Handle {{count}} item",
+						"other_other": "Handle {{count}} items"
+					},
+					"closed": {
+						"explore_one": "Explored {{count}} item",
+						"explore_other": "Explored {{count}} items",
+						"command_one": "Ran {{count}} command",
+						"command_other": "Ran {{count}} commands",
+						"modify_one": "Changed {{count}} file",
+						"modify_other": "Changed {{count}} files",
+						"record_one": "Recorded {{count}} item",
+						"record_other": "Recorded {{count}} items",
+						"other_one": "Handled {{count}} item",
+						"other_other": "Handled {{count}} items"
+					}
 				}
 			},
 			"row": {
 				"expand": "Expand {{summary}}",
 				"collapse": "Collapse {{summary}}"
 			},
+			"skills": {
+				"invoking": "Invoking skill",
+				"invoked": "Invoked skill",
+				"failed": "Failed to invoke skill"
+			},
 			"tools": {
+				"read": {
+					"running": "Reading",
+					"completed": "Read",
+					"failed": "Failed to read"
+				},
+				"edit": {
+					"running": "Editing",
+					"completed": "Edited",
+					"failed": "Failed to edit"
+				},
+				"write": {
+					"running": "Writing",
+					"completed": "Wrote",
+					"failed": "Failed to write"
+				},
+				"bash": {
+					"running": "Running",
+					"completed": "Ran",
+					"failed": "Failed to run"
+				},
+				"ls": {
+					"running": "Listing",
+					"completed": "Listed",
+					"failed": "Failed to list"
+				},
+				"find": {
+					"running": "Finding files",
+					"completed": "Found files",
+					"failed": "Failed to find files"
+				},
+				"grep": {
+					"running": "Searching",
+					"completed": "Searched",
+					"failed": "Search failed"
+				},
+				"webSearch": {
+					"running": "Searching web",
+					"completed": "Searched web",
+					"failed": "Web search failed"
+				},
+				"webFetch": {
+					"running": "Fetching page",
+					"completed": "Fetched page",
+					"failed": "Failed to fetch"
+				},
+				"recall": {
+					"running": "Recalling chats",
+					"completed": "Recalled chats",
+					"failed": "Recall failed"
+				},
+				"wikiQuery": {
+					"running": "Querying wiki",
+					"completed": "Queried wiki",
+					"failed": "Wiki query failed"
+				},
+				"wikiArchive": {
+					"running": "Archiving to wiki",
+					"completed": "Archived to wiki",
+					"failed": "Archive failed"
+				},
+				"wikiLint": {
+					"running": "Checking wiki",
+					"completed": "Checked wiki",
+					"failed": "Wiki check failed"
+				},
+				"assess": {
+					"running": "Assessing prerequisites",
+					"completed": "Assessed prerequisites",
+					"failed": "Assessment failed"
+				},
+				"record": {
+					"running": "Recording progress",
+					"completed": "Recorded progress",
+					"failed": "Failed to record"
+				},
+				"practice": {
+					"running": "Creating practice",
+					"completed": "Created practice",
+					"failed": "Failed to create practice"
+				},
+				"todo": {
+					"running": "Updating tasks",
+					"completed": "Updated tasks",
+					"failed": "Failed to update tasks"
+				},
+				"subagent": {
+					"running": "Delegating task",
+					"completed": "Delegated task",
+					"failed": "Subtask failed"
+				},
+				"askQuestion": {
+					"running": "Asking you",
+					"completed": "Asked you",
+					"failed": "Question failed"
+				},
+				"officeCreateRunning": "Creating document",
 				"officeCreate": "Create document",
+				"officeCreateFailed": "Failed to create document",
+				"officeOpenRunning": "Opening document",
 				"officeOpen": "Open document",
+				"officeOpenFailed": "Failed to open document",
+				"officeEditRunning": "Editing document",
 				"officeEdit": "Edit document",
+				"officeEditFailed": "Failed to edit document",
+				"officeRenderRunning": "Checking document layout",
 				"officeRender": "Check document layout",
+				"officeRenderFailed": "Layout check failed",
+				"officeCloseRunning": "Closing document",
 				"officeClose": "Close document",
-				"officeStatus": "Check document engine"
+				"officeCloseFailed": "Failed to close document",
+				"officeStatusRunning": "Checking document engine",
+				"officeStatus": "Check document engine",
+				"officeStatusFailed": "Engine check failed"
 			},
 			"thinking": {
 				"inProgress": "Thinking",
-				"completed": "Thinking complete"
+				"completed": "Thought"
 			},
 			"status": {
 				"preparing": "Preparing call",
@@ -2805,6 +2944,7 @@
 				"interruptedAndResumed": "Interrupted at {{interruptedAt}} · Resumed at {{resumedAt}}",
 				"continueExecution": "Continuing",
 				"skillsPreloaded": "{{count}} skill(s) preloaded",
+				"skillInvoked": "Invoked skill · {{skillName}}",
 				"skillLoaded": "Skill loaded · {{skillName}}",
 				"skillExpanded": "Skill expanded · {{skillName}}",
 				"requestFailed": "Request failed",

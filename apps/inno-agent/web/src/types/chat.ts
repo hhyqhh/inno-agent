@@ -288,7 +288,7 @@ export type ChatStreamEvent = (
 	| { type: "permission_request"; requestId: string; source?: string; surface?: string | null; value?: string | null; toolName?: string | null; command?: string | null; path?: string | null; agentName?: string | null; forwardedFrom?: string | null; preview?: string | null; turnId?: string }
 	| { type: "permission_resolved"; requestId: string; decision?: string; allowed?: boolean }
 	| { type: "skill_loaded"; count: number; skills?: Array<{ name: string; description?: string; path?: string; source?: string }> }
-	| { type: "skill_invoked"; skillName: string; args?: string; source?: string; path?: string; description?: string }
+	| { type: "skill_invoked"; skillName: string; args?: string; source?: string; path?: string; description?: string; toolCallId?: string }
 	| { type: "system_event"; eventType: string; phase?: "start" | "update" | "end"; summary?: string; detail?: unknown; attempt?: number; success?: boolean }
 	| { type: "turn_steered"; steerId?: string; prompt: string; imageCount?: number; attachments?: ChatAttachments }
 	| { type: "turn_steer_cancelled"; steerId: string }

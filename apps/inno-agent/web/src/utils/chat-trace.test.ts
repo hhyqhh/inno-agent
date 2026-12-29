@@ -5,6 +5,7 @@ import {
 	finalizeTraceSteps,
 	hasVisibleTraceSteps,
 	traceStepsFromEvents,
+	traceStepsFromLegacy,
 	traceTerminalState,
 	visibleTraceSteps,
 } from "./chat-trace.js";
@@ -201,6 +202,39 @@ describe("PI chat trace reducer", () => {
 		expect(traceTerminalState(records)).toEqual({ status: "aborted", reason: "Stopped by user" });
 	});
 
+	it("hides out-of-order message_start 'Request was aborted' once an explicit terminal aborted/error step exists", () => {
+		const steps = apply([
+			[{ type: "tool_start", toolCallId: "t1", toolName: "l2_query", args: { query: "Python" } }, 0],
+			[{ type: "tool_end", toolCallId: "t1", toolName: "l2_query", result: "none", isError: false }, 1],
+			[{ type: "system_event", eventType: "message_start", phase: "start" }, 2],
+			[{ type: "thinking_start", contentIndex: 0 }, 3],
+			[{ type: "thinking_delta", contentIndex: 0, delta: "L" }, 4],
+			[{ type: "system_event", eventType: "message_end", phase: "end", summary: "Request was aborted", detail: { stopReason: "aborted", errorMessage: "Request was aborted" } }, 5],
+			[{ type: "aborted", message: "Stopped by user", persisted: false }, 6],
+		]);
+
+		const visible = visibleTraceSteps(steps);
+		expect(visible.map((step) => step.kind)).toEqual(["tool", "thinking", "error"]);
+		expect(visible.some((step) => step.title === "Request was aborted")).toBe(false);
+		expect(visible[2]).toMatchObject({ kind: "error", title: "已停止", text: "Stopped by user" });
+	});
+
+	it("also hides internal 'Request was aborted' when a watchdog error terminates the turn, while keeping auto_retry rows", () => {
+		const steps = apply([
+			[{ type: "system_event", eventType: "auto_retry_start", phase: "start", attempt: 1, summary: "500 Internal Server Error" }, 0],
+			[{ type: "system_event", eventType: "auto_retry_end", phase: "end", attempt: 1, success: true }, 1],
+			[{ type: "system_event", eventType: "message_start", phase: "start" }, 2],
+			[{ type: "thinking_delta", contentIndex: 0, delta: "L" }, 3],
+			[{ type: "system_event", eventType: "message_end", phase: "end", summary: "Request was aborted", detail: { stopReason: "aborted" } }, 4],
+			[{ type: "error", message: "模型响应流中断：收到部分输出后超过 90 秒无新内容，已自动停止，请重试。", persisted: false }, 5],
+		]);
+
+		const visible = visibleTraceSteps(steps);
+		expect(visible.some((step) => step.eventType === "auto_retry_start")).toBe(true);
+		expect(visible.some((step) => step.title === "Request was aborted")).toBe(false);
+		expect(visible.at(-1)).toMatchObject({ kind: "error", title: "请求失败" });
+	});
+
 	it("keeps content when native boundaries are missing without inventing its duration", () => {
 		const steps = finalizeTraceSteps(traceStepsFromEvents([
 			{ eventId: 1, occurredAt: at(0), event: { type: "thinking_delta", delta: "fallback" } },
@@ -250,6 +284,86 @@ describe("PI chat trace reducer", () => {
 		])).toMatchObject({ status: "error" });
 		expect(traceTerminalState(undefined, "stop")).toEqual({ status: "completed" });
 		expect(traceTerminalState(undefined, "length")).toMatchObject({ status: "error" });
+	});
+
+	it("merges backend tool-linked skill_invoked with read events into one standalone skill step without duplicating read SKILL.md", () => {
+		const steps = finalizeTraceSteps(apply([
+			[{ type: "text_start", contentIndex: 0 }, 0],
+			[{ type: "text_delta", contentIndex: 0, delta: "我先加载 docx 技能。" }, 1],
+			[{ type: "text_end", contentIndex: 0 }, 2],
+			[{ type: "tool_call_start", toolCallId: "read-skill", toolName: "read" }, 3],
+			[{ type: "tool_call_end", toolCallId: "read-skill", toolName: "read", args: { path: "/runtime/skills/docx/SKILL.md" } }, 4],
+			[{ type: "skill_invoked", skillName: "docx", source: "global", path: "/runtime/skills/docx/SKILL.md", description: "Generate docx files", toolCallId: "read-skill" }, 5],
+			[{ type: "tool_start", toolCallId: "read-skill", toolName: "read", args: { path: "/runtime/skills/docx/SKILL.md" } }, 6],
+			[{ type: "tool_end", toolCallId: "read-skill", toolName: "read", result: "# docx", isError: false }, 7],
+			[{ type: "tool_start", toolCallId: "read-ref", toolName: "read", args: { path: "/runtime/skills/docx/references/create.md" } }, 8],
+			[{ type: "tool_end", toolCallId: "read-ref", toolName: "read", result: "# create", isError: false }, 9],
+			[{ type: "text_start", contentIndex: 1 }, 10],
+			[{ type: "text_delta", contentIndex: 1, delta: "已完成文档。" }, 11],
+		]));
+
+		expect(steps.filter((step) => step.toolCallId === "read-skill")).toHaveLength(1);
+		expect(steps.find((step) => step.toolCallId === "read-skill")).toMatchObject({
+			kind: "skill",
+			skillName: "docx",
+			skillSource: "global",
+			skillDescription: "Generate docx files",
+			status: "completed",
+			durationMs: 1_000,
+		});
+		// Reference docs under the skill stay ordinary tool rows.
+		expect(steps.find((step) => step.toolCallId === "read-ref")).toMatchObject({
+			kind: "tool",
+			toolName: "read",
+		});
+		// Text before the promoted skill read stays progress, text after is final answer.
+		expect(steps[0]?.kind).toBe("progress");
+		expect(steps.at(-1)?.kind).toBe("answer");
+	});
+
+	it("promotes historical read .../SKILL.md records and legacy tool arrays without a backend skill_invoked event", () => {
+		const historical = finalizeTraceSteps(apply([
+			[{ type: "tool_start", toolCallId: "h1", toolName: "read", args: { path: "/Users/me/.inno/skills/docx/SKILL.md" } }, 0],
+			[{ type: "tool_end", toolCallId: "h1", toolName: "read", result: "# docx", isError: false }, 1],
+			[{ type: "tool_start", toolCallId: "h2", toolName: "read", args: { path: ".skills/private-helper/SKILL.md" } }, 2],
+			[{ type: "tool_end", toolCallId: "h2", toolName: "read", result: "# helper", isError: false }, 3],
+			[{ type: "tool_start", toolCallId: "h3", toolName: "read", args: { path: "/Users/me/notes/SKILL.md" } }, 4],
+			[{ type: "tool_end", toolCallId: "h3", toolName: "read", result: "plain note", isError: false }, 5],
+		]));
+		expect(historical[0]).toMatchObject({ kind: "skill", skillName: "docx", skillSource: "global" });
+		expect(historical[1]).toMatchObject({ kind: "skill", skillName: "private-helper", skillSource: "workspace" });
+		// Arbitrary SKILL.md outside skills/.skills stays a normal read tool.
+		expect(historical[2]).toMatchObject({ kind: "tool", toolName: "read" });
+
+		const legacy = traceStepsFromLegacy("done", undefined, [
+			{ toolCallId: "l1", toolName: "read", args: { path: "/runtime/skills/docx/SKILL.md" }, result: "ok" },
+			{ toolCallId: "l2", toolName: "read", args: { path: "/runtime/skills/docx/references/create.md" }, result: "ok" },
+		]);
+		expect(legacy[0]).toMatchObject({ kind: "skill", skillName: "docx" });
+		expect(legacy[1]).toMatchObject({ kind: "tool", toolName: "read" });
+	});
+
+	it("closes an earlier auto_retry_start in place even after intervening lifecycle and tool steps", () => {
+		const steps = apply([
+			[{ type: "system_event", eventType: "auto_retry_start", phase: "start", attempt: 1, summary: "Connection error." }, 0],
+			[{ type: "system_event", eventType: "agent_start", phase: "start" }, 1],
+			[{ type: "system_event", eventType: "turn_start", phase: "start" }, 2],
+			[{ type: "thinking_start", contentIndex: 0 }, 3],
+			[{ type: "thinking_delta", contentIndex: 0, delta: "Retrying" }, 4],
+			[{ type: "thinking_end", contentIndex: 0 }, 5],
+			[{ type: "tool_start", toolCallId: "t1", toolName: "bash", args: { command: "pwd" } }, 6],
+			[{ type: "tool_end", toolCallId: "t1", toolName: "bash", result: "ok", isError: false }, 7],
+			[{ type: "system_event", eventType: "auto_retry_end", phase: "end", attempt: 1, success: true }, 8],
+		]);
+
+		const retries = steps.filter((step) => step.kind === "system" && step.eventType?.startsWith("auto_retry"));
+		expect(retries).toHaveLength(1);
+		expect(retries[0]).toMatchObject({
+			status: "completed",
+			eventPhase: "end",
+			attempt: 1,
+			durationMs: 8_000,
+		});
 	});
 
 });

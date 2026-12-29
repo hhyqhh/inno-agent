@@ -7,6 +7,11 @@ import type {
 	ChatTraceStepStatus,
 	WorkspaceFileChange,
 } from "../types/chat.js";
+import {
+	applySkillInvokedEvent,
+	legacyStepFromToolRecord,
+	maybePromoteReadStep,
+} from "./trace-skill-detection.js";
 
 type TraceTime = number | undefined;
 
@@ -49,6 +54,20 @@ export function isOpenStatus(status: ChatTraceStepStatus): boolean {
 }
 
 const ACTIONABLE_SYSTEM_EVENTS = new Set(["auto_retry_start", "auto_retry_end", "session_interrupted_resumed"]);
+const VISIBLE_SYSTEM_RE = /(abort|aborted|cancel|cancelled|canceled|fail|failed|error|错误|失败|中断|取消|停止)/i;
+const systemVisibilityCache = new WeakMap<ChatTraceStep, boolean>();
+
+function computeSystemStepVisibility(step: ChatTraceStep): boolean {
+	const eventType = step.eventType?.toLowerCase();
+	if (eventType === "agent_settled") return false;
+	if ((eventType === "compaction_start" || eventType === "compaction_end") && step.status !== "error") {
+		const detail = step.eventDetail && typeof step.eventDetail === "object" ? step.eventDetail as Record<string, unknown> : null;
+		if (detail?.aborted !== true && !detail?.errorMessage) return false;
+	}
+	if (step.workspaceChanges?.length || step.status === "error" || (eventType && ACTIONABLE_SYSTEM_EVENTS.has(eventType))) return true;
+	if (VISIBLE_SYSTEM_RE.test(`${step.title ?? ""} ${step.summary ?? ""} ${step.text ?? ""} ${step.eventType ?? ""}`)) return true;
+	return Boolean(step.eventDetail && VISIBLE_SYSTEM_RE.test(safeJson(step.eventDetail)));
+}
 
 /**
  * PI emits a useful event stream for recovery and debugging, but most of its
@@ -58,34 +77,47 @@ const ACTIONABLE_SYSTEM_EVENTS = new Set(["auto_retry_start", "auto_retry_end", 
  */
 export function isTraceStepVisible(step: ChatTraceStep): boolean {
 	if (step.kind !== "system") return true;
+	const cached = systemVisibilityCache.get(step);
+	if (cached !== undefined) return cached;
+	const visible = computeSystemStepVisibility(step);
+	systemVisibilityCache.set(step, visible);
+	return visible;
+}
+
+const REDUNDANT_ABORT_SYSTEM_FAMILIES = new Set(["message", "turn", "agent"]);
+
+/**
+ * Detect internal PI message/turn/agent lifecycle rows that turned visible only
+ * because aborting an active stream mutated the earlier `message_start` row to
+ * "Request was aborted". When an explicit terminal `aborted`/`error` step is
+ * already present in the trace, showing this out-of-order bookkeeping row above
+ * the interrupted thinking/tool block duplicates the termination notice.
+ */
+function isRedundantLifecycleAbortStep(step: ChatTraceStep): boolean {
+	if (step.kind !== "system") return false;
 	const eventType = step.eventType?.toLowerCase();
-	// Settlement and successful compaction_start/compaction_end are internal bookkeeping, not chat cards.
-	if (eventType === "agent_settled") return false;
-	if ((eventType === "compaction_start" || eventType === "compaction_end") && step.status !== "error") {
-		const detail = step.eventDetail && typeof step.eventDetail === "object"
-			? step.eventDetail as Record<string, unknown>
-			: null;
-		if (detail?.aborted !== true && !detail?.errorMessage) return false;
-	}
-	if (step.workspaceChanges?.length) return true;
-	if (step.status === "error") return true;
-	if (eventType && ACTIONABLE_SYSTEM_EVENTS.has(eventType)) return true;
-	const searchable = [
-		step.title,
-		step.summary,
-		step.text,
-		step.eventType,
-		step.eventDetail ? safeJson(step.eventDetail) : "",
-	].filter(Boolean).join(" ");
-	return /(abort|aborted|cancel|cancelled|canceled|fail|failed|error|错误|失败|中断|取消|停止)/i.test(searchable);
+	if (!eventType || !REDUNDANT_ABORT_SYSTEM_FAMILIES.has(systemFamily(eventType))) return false;
+	if (step.workspaceChanges?.length) return false;
+	const detail = step.eventDetail && typeof step.eventDetail === "object"
+		? step.eventDetail as Record<string, unknown>
+		: null;
+	const stopReason = typeof detail?.stopReason === "string" ? detail.stopReason.toLowerCase() : "";
+	if (ABORTED_STOP_REASONS.has(stopReason)) return true;
+	const searchable = [step.title, step.summary, step.text].filter(Boolean).join(" ");
+	return /(request was aborted|this operation was aborted|prompt aborted|stopped by user)/i.test(searchable);
 }
 
 export function visibleTraceSteps(steps: ChatTraceStep[]): ChatTraceStep[] {
-	return steps.filter(isTraceStepVisible);
+	const hasExplicitTerminalError = steps.some((step) => step.kind === "error");
+	return steps.filter((step) => {
+		if (!isTraceStepVisible(step)) return false;
+		if (hasExplicitTerminalError && isRedundantLifecycleAbortStep(step)) return false;
+		return true;
+	});
 }
 
 export function hasVisibleTraceSteps(steps: ChatTraceStep[]): boolean {
-	return steps.some((step) => step.kind !== "answer" && isTraceStepVisible(step));
+	return visibleTraceSteps(steps).some((step) => step.kind !== "answer");
 }
 
 function nextContentId(kind: "thinking" | "progress", steps: ChatTraceStep[]): string {
@@ -112,7 +144,7 @@ function findContentStepIndex(
 function reclassifyTextSteps(steps: ChatTraceStep[]): ChatTraceStep[] {
 	let lastToolIndex = -1;
 	for (let index = steps.length - 1; index >= 0; index -= 1) {
-		if (steps[index]?.kind === "tool") {
+		if (steps[index]?.kind === "tool" || Boolean(steps[index]?.toolCallId)) {
 			lastToolIndex = index;
 			break;
 		}
@@ -226,7 +258,8 @@ function finishOpenThinking(steps: ChatTraceStep[], at?: TraceTime): ChatTraceSt
 
 function findToolIndex(steps: ChatTraceStep[], toolCallId: string): number {
 	for (let index = steps.length - 1; index >= 0; index -= 1) {
-		if (steps[index]?.kind === "tool" && steps[index]?.toolCallId === toolCallId) return index;
+		const step = steps[index];
+		if ((step?.kind === "tool" || step?.kind === "skill") && step.toolCallId === toolCallId) return index;
 	}
 	return -1;
 }
@@ -261,7 +294,7 @@ function ensureTool(
 		return { steps: next, index: existingIndex };
 	}
 	const previousAttempts = steps
-		.filter((step) => step.kind === "tool" && step.toolCallId === toolCallId)
+		.filter((step) => (step.kind === "tool" || step.kind === "skill") && step.toolCallId === toolCallId)
 		.map((step) => step.attempt ?? 1);
 	const attempt = previousAttempts.length > 0 ? Math.max(...previousAttempts) + 1 : undefined;
 	const step: ChatTraceStep = {
@@ -309,7 +342,7 @@ function updateToolArgs(
 		...(argsText !== undefined ? { argsText } : {}),
 		...(parsedArgs !== undefined ? { args: parsedArgs } : {}),
 	};
-	return next;
+	return maybePromoteReadStep(next, ensured.index);
 }
 
 function updateToolExecution(
@@ -327,7 +360,7 @@ function updateToolExecution(
 		...(event.args !== undefined ? { args: event.args, argsText: safeJson(event.args) } : {}),
 		...(at !== undefined ? { startedAt: at } : {}),
 	};
-	return next;
+	return maybePromoteReadStep(next, ensured.index);
 }
 
 function updateToolPartial(
@@ -350,7 +383,7 @@ function updateToolPartial(
 		...(event.partialResult !== undefined ? { partialResult: event.partialResult } : {}),
 		...(current.startedAt === undefined && at !== undefined ? { startedAt: at } : {}),
 	};
-	return next;
+	return maybePromoteReadStep(next, ensured.index);
 }
 
 function finishTool(
@@ -371,7 +404,7 @@ function finishTool(
 			? { durationMs: durationFor(current.startedAt, at) }
 			: {}),
 	};
-	return next;
+	return maybePromoteReadStep(next, ensured.index);
 }
 
 function addWorkspaceChanges(steps: ChatTraceStep[], changes: WorkspaceFileChange[], toolCallId?: string): ChatTraceStep[] {
@@ -451,19 +484,31 @@ function appendSystemEvent(
 	at?: TraceTime,
 ): ChatTraceStep[] {
 	const family = systemFamily(event.eventType);
+	const ended = event.phase === "end";
 	let existingIndex = -1;
+	// Closing events (e.g. auto_retry_end emitted on retried message_end) can be
+	// separated from their start row by intervening tool/lifecycle steps; scan full trace.
 	for (let index = steps.length - 1; index >= 0; index -= 1) {
 		const current = steps[index];
 		if (current?.kind !== "system" || !isOpenStatus(current.status)) continue;
-		if (current.eventType && systemFamily(current.eventType) === family && current.attempt === event.attempt) {
+		if (current.eventType && systemFamily(current.eventType) === family
+			&& (current.attempt === event.attempt || (ended && event.attempt === undefined))) {
 			existingIndex = index;
 			break;
 		}
-		if (index < steps.length - 4) break;
+		if (!ended && index < steps.length - 4) break;
 	}
-	const ended = event.phase === "end";
 	const status: ChatTraceStepStatus = event.success === false ? "error" : ended ? "completed" : "active";
 	const next = steps.slice();
+	if (family === "auto_retry") {
+		for (let index = 0; index < next.length; index += 1) {
+			if (index === existingIndex) continue;
+			const prior = next[index];
+			if (prior?.kind === "system" && isOpenStatus(prior.status) && prior.eventType && systemFamily(prior.eventType) === "auto_retry") {
+				next[index] = { ...prior, status: "completed", eventPhase: "end", ...(at !== undefined ? { endedAt: at } : {}) };
+			}
+		}
+	}
 	const current = existingIndex >= 0 ? next[existingIndex]! : undefined;
 	const step: ChatTraceStep = {
 		...(current ?? {
@@ -474,11 +519,11 @@ function appendSystemEvent(
 		}),
 		status,
 		title: systemTitle(event.eventType, event.summary) || current?.title || event.eventType,
-		titleKey: current?.titleKey ?? SYSTEM_TITLE_KEYS[event.eventType],
+		titleKey: SYSTEM_TITLE_KEYS[event.eventType] ?? current?.titleKey,
 		summary: event.summary ?? current?.summary,
 		eventType: current?.eventType ?? event.eventType,
 		eventPhase: event.phase,
-		eventDetail: event.detail,
+		eventDetail: event.detail ?? current?.eventDetail,
 		...(event.attempt !== undefined ? { attempt: event.attempt } : {}),
 		...(current?.startedAt === undefined && at !== undefined ? { startedAt: at } : {}),
 		...(ended && at !== undefined ? { endedAt: at } : {}),
@@ -646,23 +691,7 @@ export function applyChatTraceEvent(
 				},
 			];
 		case "skill_invoked":
-			return [
-				...steps,
-				{
-					id: `skill:${event.skillName}:${steps.length}`,
-					kind: "skill",
-					status: "completed",
-					title: `已载入技能 · ${event.skillName}`,
-					titleKey: "chat.trace.steps.skillLoaded",
-					titleParams: { skillName: event.skillName },
-					skillName: event.skillName,
-					skillArgs: event.args,
-					skillSource: event.source,
-					skillPath: event.path,
-					skillDescription: event.description,
-					skillState: "expanded",
-				},
-			];
+			return applySkillInvokedEvent(steps, event, at);
 		case "system_event":
 			return appendSystemEvent(steps, event, at);
 		case "error":
@@ -852,18 +881,7 @@ export function traceStepsFromLegacy(
 		});
 	}
 	for (const tool of tools ?? []) {
-		steps.push({
-			id: `legacy:tool:${tool.toolCallId}`,
-			kind: "tool",
-			status: tool.isError ? "error" : "completed",
-			title: tool.toolName,
-			toolCallId: tool.toolCallId,
-			toolName: tool.toolName,
-				args: tool.args,
-				partialResult: tool.partialResult,
-				result: tool.result,
-			isError: tool.isError,
-		});
+		steps.push(legacyStepFromToolRecord(tool));
 	}
 	if (content.trim()) {
 		steps.push({

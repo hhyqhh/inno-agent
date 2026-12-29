@@ -45,6 +45,7 @@ export class ChatJobStreamAdapter {
 
 	begin(sessionId: string): void {
 		if (!sessionId || this.host.getCurrentSessionId() !== sessionId) return;
+		this.controller?.abort();
 		this.streaming = true;
 		this.sessionId = sessionId;
 		this.controller = new AbortController();
@@ -132,6 +133,8 @@ export class ChatJobStreamAdapter {
 
 	discard(): void {
 		this.host.flushStreamChange();
+		this.controller?.abort();
+		this.controller = null;
 		this.streaming = false;
 		const messageId = this.userMessageId;
 		const sessionId = this.sessionId;

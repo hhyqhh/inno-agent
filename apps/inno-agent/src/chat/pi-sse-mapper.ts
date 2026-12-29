@@ -55,12 +55,22 @@ export function systemEventFromPi(event: any, eventType = typeof event?.type ===
 export function toolCallStreamEventFromAssistantEvent(ev: any): unknown | null {
 	const content = Array.isArray(ev.partial?.content) ? ev.partial.content : [];
 	const block = typeof ev.contentIndex === "number" ? content[ev.contentIndex] : undefined;
-	if (!block || typeof block !== "object" || block.type !== "toolCall") return null;
-	const toolCallId = typeof block.id === "string" && block.id ? block.id : `content-${ev.contentIndex}`;
-	const toolName = typeof block.name === "string" ? block.name : "";
+	const hasPartialToolCall = Boolean(block && typeof block === "object" && block.type === "toolCall");
+	const hasDirectToolCall = Boolean(
+		typeof ev.toolName === "string"
+		|| (ev.toolCall && typeof ev.toolCall === "object"),
+	);
+	if (!hasPartialToolCall && !hasDirectToolCall) return null;
+	const toolCallId = (typeof ev.toolCallId === "string" && ev.toolCallId)
+		|| (typeof block?.id === "string" && block.id)
+		|| (typeof ev.toolCall?.id === "string" && ev.toolCall.id)
+		|| `content-${ev.contentIndex}`;
+	const toolName = (typeof ev.toolName === "string" && ev.toolName)
+		|| (typeof block?.name === "string" && block.name)
+		|| (typeof ev.toolCall?.name === "string" ? ev.toolCall.name : "");
 	if (!toolName) return null;
 	const args = ev.type === "toolcall_end"
-		? ev.toolCall?.arguments ?? block.arguments
+		? ev.toolCall?.arguments ?? block?.arguments
 		: undefined;
 	return {
 		type: ev.type === "toolcall_start" ? "tool_call_start" : ev.type === "toolcall_end" ? "tool_call_end" : "tool_call_delta",

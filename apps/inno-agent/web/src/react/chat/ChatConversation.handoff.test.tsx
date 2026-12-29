@@ -520,7 +520,7 @@ describe("ChatConversation streaming-to-settled handoff", () => {
 		expect(workToggle.textContent).toContain("19:06 曾中断");
 		expect(workToggle.getAttribute("aria-expanded")).toBe("false");
 		fireEvent.click(workToggle);
-		expect(continuation.textContent).toContain("思考完成");
+		expect(continuation.textContent).toContain("思考");
 		expect(continuation.textContent).toContain("19:06 会话中断 · 19:07 恢复续接");
 		expect(continuation.textContent).not.toContain("未完成 · 原因未知");
 

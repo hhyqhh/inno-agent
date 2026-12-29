@@ -1,5 +1,5 @@
 import { mkdir, stat, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { loadSkillsFromDir } from "@earendil-works/pi-coding-agent";
 import { expandInnoSlashCommand } from "../agent/inno-extension.js";
 import { getLoadedSkills, type PromptRunOutcome } from "../agent/pi-runner.js";
@@ -181,6 +181,75 @@ export function explicitSkillEvents(prompt: string, skills: TraceSkillInfo[]): A
 			description: loaded?.description,
 		};
 	});
+}
+
+const SKILL_MD_PATH_RE = /(?:^|\/)(\.?skills|skill-library)\/([^/]+)\/SKILL\.md$/i;
+
+function normalizePathKey(filePath: string): string {
+	const normalized = filePath.replace(/\\/g, "/").replace(/\/+/g, "/");
+	return process.platform === "win32" ? normalized.toLowerCase() : normalized;
+}
+
+function readToolPathArg(args: unknown): string | undefined {
+	if (!args || typeof args !== "object" || Array.isArray(args)) return undefined;
+	const record = args as Record<string, unknown>;
+	for (const key of ["path", "file_path", "filePath", "file"]) {
+		const value = record[key];
+		if (typeof value === "string" && value.trim()) return value.trim();
+	}
+	return undefined;
+}
+
+/**
+ * Detect when the agent autonomously activates a skill by calling `read` on its
+ * `SKILL.md` file (per PI SDK's `<available_skills>` instructions), and build
+ * the corresponding `skill_invoked` trace event linked to `toolCallId`.
+ */
+export function matchSkillReadEvent(
+	toolName: string,
+	args: unknown,
+	skills: readonly TraceSkillInfo[],
+	workspaceRoot: string,
+	toolCallId?: string,
+): { type: "skill_invoked"; skillName: string; source?: string; path?: string; description?: string; toolCallId?: string } | null {
+	const normalizedTool = toolName.trim().toLowerCase();
+	if (normalizedTool !== "read" && normalizedTool !== "read_file") return null;
+	const rawPath = readToolPathArg(args);
+	if (!rawPath) return null;
+
+	const resolvedTarget = normalizePathKey(resolve(workspaceRoot, rawPath));
+	const rawNormalized = normalizePathKey(rawPath);
+
+	const byPath = skills.find((skill) => {
+		if (!skill.path) return false;
+		const skillKey = normalizePathKey(resolve(workspaceRoot, skill.path));
+		return skillKey === resolvedTarget || normalizePathKey(skill.path) === rawNormalized;
+	});
+	if (byPath) {
+		return {
+			type: "skill_invoked",
+			skillName: byPath.name,
+			source: byPath.source,
+			path: byPath.path ?? rawPath,
+			description: byPath.description,
+			...(toolCallId ? { toolCallId } : {}),
+		};
+	}
+
+	const patternMatch = SKILL_MD_PATH_RE.exec(resolvedTarget) ?? SKILL_MD_PATH_RE.exec(rawNormalized);
+	if (!patternMatch) return null;
+	const container = patternMatch[1] ?? "";
+	const skillName = patternMatch[2]?.trim();
+	if (!skillName) return null;
+	const byName = skills.find((skill) => skill.name === skillName);
+	return {
+		type: "skill_invoked",
+		skillName,
+		source: byName?.source ?? (container === ".skills" ? "workspace" : "global"),
+		path: byName?.path ?? rawPath,
+		description: byName?.description,
+		...(toolCallId ? { toolCallId } : {}),
+	};
 }
 
 export async function readSessionBaselineAsync(

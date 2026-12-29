@@ -27,7 +27,7 @@
 
 ### 颜色与表面
 
-使用语义变量，**不在普通业务组件中新增裸色值**（终端主题、品牌 Logo、Presets 元数据，以及问答卡片 `public/answer-keys/*.svg` 的 3D 渐变 `A–Z` 字母标局部例外除外）：
+使用语义变量，**不在普通业务组件中新增裸色值**（终端主题、品牌 Logo、Presets 元数据，以及问答卡片 `public/answer-keys/*.svg` 的 3D 渐变 `A–Z` 字母标、工作区标签与文件图标 `public/tab-icons/*.svg` 的彩色渐变图标、内容卡片头 `public/content-card-icons/*.svg` 的彩色渐变类型图标、笔记本待审阅 `public/review-icons/*.svg` 的彩色渐变审阅类型徽章、定时任务 `public/job-icons/*.svg` 的彩色渐变任务图标与 Hero 日历插画和学习者画像 `public/learner-themes/*.svg` 学科主题插画及 `ConceptTile` / 偏好分类渐变徽标局部例外除外）：
 
 | 语义 | 变量 | 用途 |
 | --- | --- | --- |
@@ -37,7 +37,7 @@
 | 浮起表面 | `--inno-surface-raised` | 抬起卡片、标签、提示条 |
 | 结构区域 | `--inno-sidebar-bg` / `expanded-bg` / `preview-bg` / `rail-bg` / `active`、`--inno-window-chrome-bg`、`--inno-chat-bg`、`--inno-workspace-bg` / `chrome` | 对应布局区域与状态，禁止跨语义泛用 |
 | 边界与文本 | `--inno-border`、`--inno-border-strong`、`--inno-text`、`--inno-text-muted`、`--inno-text-subtle` | 细边界与三层文字对比 |
-| 品牌与主动作 | `--inno-accent`、`--inno-accent-soft`、`--inno-brand-1` / `2`、`--inno-primary-bg`/`fg`/`bg-hover`、`--inno-send-bg`/`fg`/`bg-hover` | 强调、焦点选中；主按钮与发送按钮采用中性高对比色（局部例外：新建工作区入口 CTA `.inno-ws-generate-btn` 以 `color-mix` 柔和蓝呼应插画；问答卡片依 `Inno-Questions-Motion.html` 基线采用蓝白渐变主操作按钮、`21px` 固定卡片圆角、书签分叶凹角淡蓝紫托盘与 `public/answer-keys/*.svg` 3D 字母标） |
+| 品牌与主动作 | `--inno-accent`、`--inno-accent-soft`、`--inno-brand-1` / `2`、`--inno-primary-bg`/`fg`/`bg-hover`、`--inno-send-bg`/`fg`/`bg-hover` | 强调、焦点选中；主按钮与发送按钮采用中性高对比色（局部例外：新建工作区入口 CTA `.inno-ws-generate-btn` 以 `color-mix` 柔和蓝呼应插画；问答卡片依 `Inno-Questions-Motion.html` 基线采用蓝白渐变主操作按钮、`21px` 固定卡片圆角、书签分叶凹角淡蓝紫托盘与 `public/answer-keys/*.svg` 3D 字母标；Markdown 内容卡片依 `Inno-Content-Cards.html` 基线采用蓝紫渐变胶囊主按钮 `运行`/`应用`、`rounded-full` 胶囊工具栏控件与 `public/content-card-icons/*.svg` 渐变类型图标；笔记本待审阅流依 `Inno-Review.html` 基线采用单焦点手风琴高亮渐变卡、蓝紫渐变胶囊主动作按钮与 `public/review-icons/*.svg` 渐变审阅徽章） |
 | 滑杆与开关 | `--inno-slider-fill` / `fill-max` / `thumb`、`--inno-switch-on` / `off` | 离散滑杆与 `Switch` 轨道 |
 | 设置面板层级 | `--inno-settings-bg` / `card-bg` / `card-hover` / `control-bg` / `control-shadow` / `divider` / `nav-active` / `nav-hover` | 设置弹窗专用纯白/深灰画布与无边框卡片层级 |
 | 状态色 | `--inno-success`、`--inno-warning`、`--inno-danger`（及自动派生的 `*-bg`、`*-border`） | 仅用于真实状态，不作装饰色 |
@@ -84,16 +84,35 @@
 
 ---
 
+## 页面 Banner
+
+页面顶部用于概览、打卡或精选推荐的横幅共用 [PageBanner.ts](./apps/inno-agent/web/src/react/ui/PageBanner.ts)。业务组件从 `react/ui/index.ts` 引入 `PAGE_BANNER`，按下表选择布局。加载骨架与内容复用同一个布局。状态通知、对话消息、弹窗标题和普通列表卡片沿用各自的控件规范。
+
+| 布局 | 使用位置 | 最小高度 | 内容边距与插画 |
+| --- | --- | --- | --- |
+| `overview` | 学习者画像 | 184px | 左右 24px、上下 20px。容器达到 840px 时左右增至 32px。简介默认两行，展开后自然增高，方向标签超宽时合并为 `+N` |
+| `checkIn` | 定时任务 | 184px | 上下 20px、右侧 24px。容器达到 760px 时左侧显示日历插画，占宽 22%，最高 140px |
+| `spotlight` | 插件市场精选 | 184px | 文字起点与画像对齐，右侧为插画预留 36%。容器不足 480px 时隐藏插画 |
+| `pack` | 技能仓库专题 | 144px | 四周 16px，容器达到 920px 时增至 20px。同排等高，插画靠右下，标题和副标题各至多两行 |
+| `settings` | 模型、外部服务、MCP | 144px | 左右 24px、上下 20px。容器不足 480px 时四周 16px 并隐藏插画 |
+
+- **外框**统一为 1px 实线 `--inno-border`、16px 圆角（`rounded-2xl`），默认无投影。整块可点击时用外置焦点轮廓，交互时保持边框宽度和内容位置不变。
+- **尺寸**随所在内容列铺满。按容器宽度响应，前三种常规横幅在不足 620px 时最小高度降至 160px、上下和文字起始侧留白降至 16px。打卡周历换到下一行，画像隐藏插画。长文案、英文和换行控件可撑高横幅。
+- **配色**以浅色或深色主题表面为底，渐变方向统一为 115°。概览与打卡使用 `PAGE_BANNER_WASH`，专题与精选用 `PAGE_BANNER_TONE`，设置页用设置专属表面。正文使用语义文本色，状态色仅表达实际状态。
+- **文字**主标题使用 `text-xl`，宽容器可升至 `text-2xl`。专题、设置与打卡的区块标题使用 `text-base` 或 `text-lg`，主计数使用 `text-2xl`。辅助文案随界面密度缩放，图文分区，操作优先于装饰。
+
+---
+
 ## 共享控件族契约（`react/ui/`）
 
 | 语义场景 | 强制复用组件 | 核心规则 |
 | --- | --- | --- |
-| 按钮 / 图标按钮 | `Button` / `IconButton` | 使用 `primary` / `secondary` / `ghost` / `danger`、`compact` / `xs` / `sm` / `md` 与可选 `shape="pill"`；筛选项用 `primary` 表示已选 + `aria-pressed`；`IconButton` 必传 `aria-label`；按下仅变色不默认缩放；键盘保留焦点环、程序化恢复聚焦不显焦点环 |
+| 按钮 / 图标按钮 | `Button` / `IconButton` | 使用 `primary` / `secondary` / `ghost` / `danger` / `link`、`compact` / `xs` / `sm` / `md` 与可选 `shape="pill"`；筛选与选项胶囊统一用 `variant="ghost"` + `shape="pill"` + `filterPillClass(active)`（无边框浅蓝底 `bg-inno-accent-soft text-inno-accent` + `aria-pressed`）；`IconButton` 必传 `aria-label`；按下仅变色不默认缩放；键盘保留焦点环、程序化恢复聚焦不显焦点环 |
 | 悬停提示 | `Tooltip` | 统一替代触发器原生 `title`（`Button`/`IconButton`/菜单等自动接入；iframe/禁用控件保留原生 `title`）；延迟分 `action`(220ms) / `info`(380ms) / `passive`(520ms)；截断文本用 `onlyWhenTruncated`；只做透明度淡入淡出 |
 | 页签 / 单选分段 | `Tabs` / `SegmentedControl` | `Tabs` 支持 `underline` / `pill` / `browser` / `steps`；可关闭页签支持 Delete 关闭与焦点回退。`SegmentedControl` 为互斥单选组（`aria-checked`），支持 `default` / `toolbar` / `rail` 变体与滑动 `.inno-ui-segmented-control__thumb` |
 | 输入、日期与开关 | `Input` / `Textarea` / `Switch` / `Checkbox` / `Radio` / `DatePicker` / `TimePicker` | 聚焦用中性加深边界（不用蓝框/外发光）；外层已有输入面时内层用 `variant="bare"`，禁用双层焦点环；带图标用 `hasLeadingAdornment` / `hasTrailingAdornment`；设置表单包裹 `react/settings/primitives.tsx` 的 `SettingsFieldTile`；操作区右对齐「左次右主」 |
 | 离散档位滑杆 | `Slider` + `RollingLabel` | 用于随模型变化或有强度的命名档位；拖动预览、松手提交；22px 内凹圆角方槽（7px 圆角）+ 每档 1 根垂直刻度柱 + 18×18px 方帽推块（28px 命中区）；`RollingLabel` 支持升/降双向滚动；最高档采用纯双色右向极光、中轴细弦、一箭穿星与推块竖线充能（全部仅动画 `transform`/`opacity`，按需挂载并在 `prefers-reduced-motion` 下关闭） |
-| 菜单与选择器 | `DropdownMenu*` / `ContextMenu` / `MenuOption` / `SearchableSelect` / `Select` / `Popover` | 菜单与 `Popover` 非模态，外部点击同时关闭并触发目标；常规菜单当前选中保持正文色 + 右侧中性勾选标记（局部例外：`ModelPicker` 模型面板采用顶部标题+管理入口、`--inno-accent-soft` 轻强调选中行与独立思考强度胶囊）；含滑杆等复杂交互面板用 `Popover`；禁止业务代码自建 portal / outside-click / 原生 `<select>` |
+| 菜单与选择器 | `DropdownMenu*` / `ContextMenu` / `MenuOption` / `SearchableSelect` / `Select` / `Popover` | 菜单与 `Popover` 非模态，外部点击同时关闭并触发目标；**所有下拉菜单与弹出列表选择器的已选中行禁止给底色、禁止改强调字色或切换字重，仅保留默认正文色 + 中性勾选标记 `✓`（`text-inno-text` / `text-inno-text-muted`）**，底色仅用于鼠标 hover 或键盘定位高亮的中性 `--inno-surface-muted`（本条专指菜单与弹出列表，不约束侧栏激活行、筛选胶囊、分段控件与触发按钮展开态）；含滑杆等复杂交互面板用 `Popover`（如 `ModelPicker` 顶部标题+管理入口与独立思考强度区）；禁止业务代码自建 portal / outside-click / 原生 `<select>` |
 | 页面与弹层容器 | `WorkbenchPage` / `PageSkeletons` / `Dialog` / `ConfirmCard` / `NoticeHost` | 功能页复用 `WorkbenchPage`（`max-w-[1080px]`）；模态框用 `Dialog`（原生 `showModal()` + `rgba(0,0,0,0.4)` 遮罩，局部用 `scoped` + `inert`，要求 `pointerdown` 落在遮罩才关闭）；二次确认用 `ConfirmCard`；提示用 `pushNotice`（`toast` ≤ 3 条，`banner` 支持倒计时），禁止业务自建悬浮 toast |
 
 ---

@@ -186,6 +186,142 @@ const FORBIDDEN_LEGACY_PACKAGES = new Set([
 	"react-dnd-touch-backend",
 ]);
 
+/**
+ * Ratchet baseline for raw `<button>` occurrences outside `react/ui/`.
+ * Only lower or delete entries when migrating to `Button` / `IconButton`
+ * from `react/ui/index.ts`; never add new files or increase ceilings.
+ */
+const RAW_BUTTON_CEILING: Readonly<Record<string, number>> = {
+	"react/App.tsx": 1,
+	"react/btw/BtwComposer.tsx": 4,
+	"react/btw/BtwExchangeItem.tsx": 1,
+	"react/chat/AgentTraceTimeline.tsx": 1,
+	"react/chat/AnsweredQuestionCard.tsx": 1,
+	"react/chat/CancelledQuestionCard.tsx": 1,
+	"react/chat/ChatComposer.tsx": 2,
+	"react/chat/ChatConversation.tsx": 1,
+	"react/chat/ContextUsage.tsx": 1,
+	"react/chat/MessageBubble.tsx": 2,
+	"react/chat/ModelPicker.tsx": 2,
+	"react/chat/PermissionModeControl.tsx": 2,
+	"react/chat/TodoWidget.tsx": 1,
+	"react/chat/TraceTimelinePrimitives.tsx": 2,
+	"react/chat/UserMessageContent.tsx": 4,
+	"react/ChatCenter.tsx": 1,
+	"react/DesktopWindowChrome.tsx": 5,
+	"react/home/HomeShortcutsOrganizer.tsx": 3,
+	"react/home/RecentConversationsCard.tsx": 1,
+	"react/home/ReminderStackCard.tsx": 3,
+	"react/home/ReminderTimelineDialog.tsx": 2,
+	"react/home/ShortcutLibraryDialog.tsx": 3,
+	"react/home/ShortcutShelf.tsx": 2,
+	"react/home/WorkspaceIconPicker.tsx": 2,
+	"react/jobs/CheckInHeatmap.tsx": 4,
+	"react/JobsPanel.tsx": 2,
+	"react/markdown/ArtifactRenderers.tsx": 1,
+	"react/markdown/shared.tsx": 1,
+	"react/Notebook.tsx": 1,
+	"react/notebook/GraphView.tsx": 3,
+	"react/notebook/NotebookSidebar.tsx": 1,
+	"react/notebook/PageView.tsx": 2,
+	"react/office/XlsxPreview.tsx": 2,
+	"react/plugins/PluginRowCard.tsx": 1,
+	"react/plugins/PluginSpotlight.tsx": 2,
+	"react/PluginsPanel.tsx": 1,
+	"react/settings/ConnectionSettingsPanel.tsx": 1,
+	"react/settings/IntegrationsSettings.tsx": 5,
+	"react/settings/ModelFacetRow.tsx": 1,
+	"react/settings/ModelListCards.tsx": 2,
+	"react/settings/ModelsSettings.tsx": 1,
+	"react/settings/primitives.tsx": 1,
+	"react/settings/ProviderWizardViews.tsx": 5,
+	"react/settings/SettingsOverlay.tsx": 1,
+	"react/settings/SmartInputSettings.tsx": 4,
+	"react/sidebar/SidebarDialogs.tsx": 2,
+	"react/sidebar/SidebarItems.tsx": 1,
+	"react/sidebar/SidebarRail.tsx": 1,
+	"react/sidebar/WorkspaceGroupList.tsx": 4,
+	"react/skills/FeaturedSkillsShowcase.tsx": 1,
+	"react/skills/SkillDetailView.tsx": 1,
+	"react/skills/SkillRow.tsx": 1,
+	"react/skills/SkillScenarioModal.tsx": 1,
+	"react/skills/SkillsPanelHeader.tsx": 1,
+	"react/terminal/RunButton.tsx": 1,
+	"react/terminal/RunsPanel.tsx": 1,
+	"react/terminal/TerminalDrawer.tsx": 3,
+	"react/workspace/PrivateSkillDetailModal.tsx": 3,
+	"react/workspace/PrivateSkillsSection.tsx": 6,
+	"react/workspace/StartPageFileItems.tsx": 2,
+	"react/workspace/StartPageFilterBar.tsx": 7,
+	"react/workspace/StartPageLaunchpad.tsx": 3,
+	"react/workspace/StartPagePinnedGrid.tsx": 4,
+	"react/workspace/WorkspaceBrowserTreePane.tsx": 1,
+	"react/WorkspacePanel.tsx": 1,
+	"react/WorkspaceSwitcher.tsx": 8,
+};
+
+/** Ratchet baseline for non-semantic `role="button"` elements outside `react/ui/`. */
+const RAW_ROLE_BUTTON_CEILING: Readonly<Record<string, number>> = {
+	"react/chat/ChatComposer.tsx": 1,
+	"react/sidebar/SidebarItems.tsx": 1,
+	"react/skills/SkillRow.tsx": 4,
+};
+
+/** Ratchet baseline for raw `<textarea>` elements outside `react/ui/`. */
+const RAW_TEXTAREA_CEILING: Readonly<Record<string, number>> = {
+	"react/btw/BtwComposer.tsx": 2,
+	"react/chat/ChatComposer.tsx": 1,
+	"react/markdown/EnhancedCodeRenderer.tsx": 2,
+};
+
+const FORBIDDEN_RAW_UI_PATTERNS: readonly { label: string; pattern: RegExp; hint: string }[] = [
+	{
+		label: "raw <input> (non-file/hidden)",
+		pattern: /<input\b(?![^>]*type=["'](?:file|hidden)["'])/g,
+		hint: "use Input, Checkbox, Slider, DatePicker, or TimePicker from react/ui/index.ts",
+	},
+	{ label: "raw <select>", pattern: /<select\b/g, hint: "use Select or SearchableSelect from react/ui/index.ts" },
+	{ label: "raw <dialog>", pattern: /<dialog\b/g, hint: "use Dialog from react/ui/index.ts" },
+	{ label: "raw <progress>", pattern: /<progress\b/g, hint: "use ProgressRing or progress bar component" },
+	{ label: "raw <hr>", pattern: /<hr\b/g, hint: "use Separator from react/ui/index.ts" },
+	{ label: 'JSX role="switch"', pattern: /<[A-Za-z][^>]*\brole=["']switch["']/g, hint: "use Switch from react/ui/index.ts" },
+	{ label: 'JSX role="menu"', pattern: /<[A-Za-z][^>]*\brole=["']menu["']/g, hint: "use DropdownMenu or ContextMenu from react/ui/index.ts" },
+	{ label: "<Loader2 animate-spin>", pattern: /<Loader2\b[^>]*\banimate-spin\b/g, hint: "use Spinner from react/ui/index.ts" },
+];
+
+function collectRatchetIssues(
+	files: readonly string[],
+	pattern: RegExp,
+	ceilingMap: Readonly<Record<string, number>>,
+	name: string,
+	hint: string,
+): string[] {
+	const actual = new Map<string, number>();
+	for (const file of files) {
+		const rel = relative(WEB_SRC_DIR, file).replaceAll("\\", "/");
+		if (rel.startsWith("react/ui/")) continue;
+		const code = stripComments(readFileSync(file, "utf8"));
+		const count = code.match(pattern)?.length ?? 0;
+		if (count > 0) actual.set(rel, count);
+	}
+	const issues: string[] = [];
+	for (const [rel, count] of [...actual.entries()].sort(([a], [b]) => a.localeCompare(b))) {
+		const ceiling = ceilingMap[rel];
+		if (ceiling === undefined) {
+			issues.push(`${rel}: ${count} new ${name} (${hint})`);
+		} else if (count > ceiling) {
+			issues.push(`${rel}: ${count} ${name} exceeds ceiling ${ceiling}`);
+		}
+	}
+	for (const [rel, ceiling] of Object.entries(ceilingMap)) {
+		const count = actual.get(rel) ?? 0;
+		if (count < ceiling) {
+			issues.push(`${rel}: ${count} < ceiling ${ceiling} (tighten or remove ceiling entry)`);
+		}
+	}
+	return issues;
+}
+
 describe("web UI and store boundaries", () => {
 	const allSourceFiles = collectSourceFiles(WEB_SRC_DIR);
 	const reactFiles = collectSourceFiles(join(WEB_SRC_DIR, "react"));
@@ -244,6 +380,72 @@ describe("web UI and store boundaries", () => {
 				if (FORBIDDEN_LEGACY_PACKAGES.has(pkg) || FORBIDDEN_LEGACY_PACKAGES.has(rootPkg)) {
 					violations.push(`${rel} -> ${pkg}`);
 				}
+			}
+		}
+		expect(violations).toEqual([]);
+	});
+
+	it("ratchets raw <button> usage in react/ outside react/ui/ (use Button/IconButton from react/ui/index.ts)", () => {
+		expect(
+			collectRatchetIssues(reactFiles, /<button\b/g, RAW_BUTTON_CEILING, "raw <button>", "use Button/IconButton from react/ui/index.ts"),
+		).toEqual([]);
+	});
+
+	it('ratchets raw role="button" and <textarea> usage in react/ outside react/ui/', () => {
+		expect(
+			collectRatchetIssues(reactFiles, /<[A-Za-z][^>]*\brole=["']button["']/g, RAW_ROLE_BUTTON_CEILING, 'role="button"', "use Button/IconButton or refactor nested action"),
+		).toEqual([]);
+		expect(
+			collectRatchetIssues(reactFiles, /<textarea\b/g, RAW_TEXTAREA_CEILING, "raw <textarea>", "use Textarea from react/ui/index.ts"),
+		).toEqual([]);
+	});
+
+	it("forbids zero-stock raw UI primitives outside react/ui/", () => {
+		const violations: string[] = [];
+		for (const file of reactFiles) {
+			const rel = relative(WEB_SRC_DIR, file).replaceAll("\\", "/");
+			if (rel.startsWith("react/ui/")) continue;
+			const code = stripComments(readFileSync(file, "utf8"));
+			for (const rule of FORBIDDEN_RAW_UI_PATTERNS) {
+				const count = code.match(rule.pattern)?.length ?? 0;
+				if (count > 0) violations.push(`${rel}: ${count} ${rule.label} (${rule.hint})`);
+			}
+		}
+		expect(violations).toEqual([]);
+	});
+
+	it("forbids direct window.confirm/alert/prompt calls outside react/ui/PromptHost.tsx", () => {
+		const violations: string[] = [];
+		for (const file of allSourceFiles) {
+			const rel = relative(WEB_SRC_DIR, file).replaceAll("\\", "/");
+			if (rel === "react/ui/PromptHost.tsx") continue;
+			const code = stripComments(readFileSync(file, "utf8"));
+			if (/\b(?:window|globalThis)\s*(?:\.\s*(?:confirm|alert|prompt)|\[\s*["'](?:confirm|alert|prompt)["']\s*\])\s*\(/.test(code)) {
+				violations.push(rel);
+			}
+		}
+		expect(violations).toEqual([]);
+	});
+
+	it("forbids Tailwind viewport breakpoints inside split-pane chat/btw/workspace modules (use @container queries instead)", () => {
+		const isSplitPaneModule = (rel: string) =>
+			rel.startsWith("react/chat/")
+			|| rel.startsWith("react/btw/")
+			|| rel === "react/BtwPanel.tsx"
+			|| rel === "react/WorkspaceStartPage.tsx"
+			|| rel === "react/WorkspacePanel.tsx";
+		// Match Tailwind viewport variants (`sm:`, `md:`, `max-md:`, etc.) while
+		// allowing container queries (`@md:`, `@max-md:`, `@max-[42rem]/...`) and
+		// plain TS object keys followed by whitespace (`{ md: ... }`).
+		const viewportVariantPattern = /(?<![@\w-])(?:max-)?(?:sm|md|lg|xl|2xl):(?=[A-Za-z0-9_\[!-])/g;
+		const violations: string[] = [];
+		for (const file of reactFiles) {
+			const rel = relative(WEB_SRC_DIR, file).replaceAll("\\", "/");
+			if (!isSplitPaneModule(rel)) continue;
+			const code = stripComments(readFileSync(file, "utf8"));
+			const matches = code.match(viewportVariantPattern);
+			if (matches?.length) {
+				violations.push(`${rel}: ${[...new Set(matches)].join(", ")} (use @container/* queries so window expansion never re-wraps narrow panes)`);
 			}
 		}
 		expect(violations).toEqual([]);

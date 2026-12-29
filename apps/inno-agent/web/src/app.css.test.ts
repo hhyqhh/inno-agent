@@ -39,10 +39,14 @@ describe("message actions", () => {
 });
 
 describe("conversation footer", () => {
-	it("leaves the dock bar upper arc transparent while masking the status-to-composer gap with the themed chat background", async () => {
+	it("masks the full footer width behind the dock bar, todo pill, and composer while keeping top arcs transparent and avoiding the scrollbar", async () => {
 		const conversationTsx = await readFile(new URL("./react/chat/ChatConversation.tsx", import.meta.url), "utf8");
+		expect(conversationTsx).toContain("inno-conversation-composer-backdrop pointer-events-none absolute left-0 right-2.5 -bottom-[var(--inno-conversation-composer-bottom)] z-0");
 		expect(conversationTsx).toContain(
-			"has-[>.inno-conversation-status]:[background:linear-gradient(to_bottom,transparent_0,transparent_16px,var(--inno-chat-bg)_28px)]",
+			"top-0 [background:linear-gradient(to_bottom,transparent_0,transparent_16px,var(--inno-chat-bg)_28px)]",
+		);
+		expect(conversationTsx).toContain(
+			"group-has-[.inno-todo-widget]/composer-layer:top-0 group-has-[.inno-todo-widget]/composer-layer:[background:linear-gradient(to_bottom,transparent_0,transparent_12px,var(--inno-chat-bg)_34px)]",
 		);
 		expect(conversationTsx).not.toMatch(/inno-conversation-composer-content[^"]*rounded-/);
 	});
@@ -125,7 +129,7 @@ describe("fullscreen preview toolbar layout", () => {
 		// drag it must read the same pointer-rate width or its edge trails the
 		// strip and drag line by a frame.
 		const chatContent = appCss.match(/\.workspace-resizing \.app-layout--desktop\.app-layout--chat \.inno-desktop-workbench > \.inno-desktop-chat-content\s*\{([^}]*)\}/)?.[1] ?? "";
-		expect(chatContent).toContain("width: max(0px, calc(100% - var(--workspace-w) + 3px))");
+		expect(chatContent).toContain("width: max(0px, calc(100% - var(--workspace-w)))");
 	});
 
 	it("moves the toolbar and body directly while dragging the sidebar", async () => {
@@ -244,7 +248,10 @@ describe("window resize paint and clip-path guards", () => {
 	it("suppresses expensive masks and card shadows during window resize and avoids default chat clip-path", async () => {
 		const css = await readAppCss();
 		expect(css).toMatch(/:is\(\[data-window-resizing\],\s*\[data-window-layout-resizing\]\)\s+\.inno-scroll-bottom-fade\s*\{[^}]*mask-image:\s*none/);
-		expect(css).toMatch(/:is\(\[data-window-resizing\],\s*\[data-window-layout-resizing\]\)\s+\.inno-scroll-edge-fade\s*\{[^}]*mask-image:\s*none/);
+		expect(css).toMatch(/\.inno-scroll-edge-fade:focus-visible,\s*\.inno-scroll-edge-fade:has\(:focus-visible\),\s*:is\(\[data-window-resizing\],\s*\[data-window-layout-resizing\]\)\s+\.inno-scroll-edge-fade\s*\{[^}]*mask-image:\s*none/);
+		expect(css).toMatch(/\.inno-scroll-edge-fade\[data-scroll-fade-top="true"\]\s*\{[^}]*--inno-scroll-fade-top:\s*var\(--inno-scroll-fade-top-size,\s*var\(--inno-scroll-fade-size\)\)/);
+		expect(css).toMatch(/\.inno-scroll-edge-fade\[data-scroll-fade-bottom="true"\]\s*\{[^}]*--inno-scroll-fade-bottom:\s*var\(--inno-scroll-fade-bottom-size,\s*var\(--inno-scroll-fade-size\)\)/);
+		expect(css).toMatch(/\.inno-scroll-edge-fade:is\(\[data-scroll-fade-top="true"\],\s*\[data-scroll-fade-bottom="true"\]\)\s*\{[^}]*mask-image:\s*linear-gradient\(/);
 		expect(css).toMatch(/:is\(\[data-window-resizing\],\s*\[data-window-layout-resizing\]\)\s+\.inno-scroll-corner-fade\s*\{[^}]*mask-image:\s*none/);
 		expect(css).toMatch(/:is\(\[data-window-resizing\],\s*\[data-window-layout-resizing\]\)\s+\.inno-home-card\s*\{[^}]*box-shadow:\s*none;[^}]*transition:\s*none/);
 		expect(css).toMatch(/\.app-layout--desktop\.app-layout--workspace-collapsed\s+\.inno-desktop-chat-content[\s\S]*?clip-path:\s*none/);
@@ -265,6 +272,9 @@ describe("scrollbar corner feathering", () => {
 		expect(cornerRule).toContain("mask-position: 0 0, 100% 0;");
 		expect(cornerRule).toContain("mask-repeat: no-repeat, no-repeat;");
 		expect(css).toMatch(/\.inno-scroll-corner-fade\[data-disclosure-animating="true"\]\s*\{[^}]*-webkit-mask-image:\s*none;[^}]*mask-image:\s*none;/);
+		expect(css).toMatch(/:is\(\.chat-scroll,\s*\.inno-feature-page-scroll\)\.inno-scroll-corner-fade,\s*\.inno-settings-dialog\s+\.inno-scroll-corner-fade\s*\{[^}]*--inno-scroll-corner-fade-top:\s*0px;/);
+		expect(css).toMatch(/:is\(\.app-layout--workspace-half,\s*\.app-layout--workspace-quarter\)\s+\.chat-scroll\.inno-scroll-corner-fade[\s\S]*?mask-image:\s*none;/);
+		expect(css).toMatch(/\.inno-settings-dialog\s+\.inno-scroll-corner-fade:has\(\+\s*:not\(:empty\)\)[\s\S]*?mask-image:\s*none;/);
 	});
 });
 
@@ -299,15 +309,17 @@ describe("agent trace timeline row alignment and height stability", () => {
 		const rowToggleRule = css.match(/\.inno-trace-row-toggle\s*\{([^}]*)\}/)?.[1] ?? "";
 
 		expect(rollRule).not.toContain("vertical-align: middle");
-		expect(rollRule).toContain("height: var(--inno-trace-row-line-height, 20px)");
+		expect(rollRule).toContain("height: var(--inno-trace-row-line-height, 22px)");
 		expect(streamingLineRule).toContain("display: flex");
 		expect(streamingLineRule).toContain("align-items: center");
-		expect(streamingLineRule).toContain("height: var(--inno-trace-row-line-height, 20px)");
+		expect(streamingLineRule).toContain("height: var(--inno-trace-row-line-height, 22px)");
 		expect(streamingRollRule).toContain("flex: 0 0 auto");
 		expect(streamingRollRule).toContain("max-width: none");
-		expect(rowToggleRule).toContain("height: calc(var(--inno-trace-row-line-height, 20px) + 6px)");
-		expect(rowToggleRule).toContain("line-height: var(--inno-trace-row-line-height, 20px)");
-		expect(css).toMatch(/:root\[data-ui-scale="compact"\]\s+\.inno-trace-timeline\s*\{[^}]*--inno-trace-row-line-height:\s*18px/);
+		expect(rowToggleRule).toContain("height: calc(var(--inno-trace-row-line-height, 22px) + 6px)");
+		expect(rowToggleRule).toContain("line-height: var(--inno-trace-row-line-height, 22px)");
+		expect(css).toMatch(/:root\[data-ui-scale="compact"\]\s+\.inno-trace-timeline\s*\{[^}]*--inno-trace-row-line-height:\s*20px/);
+		expect(css).toMatch(/\.inno-trace-thinking\s*\{[^}]*font-size:\s*var\(--inno-font-size-body-sm\)[^}]*line-height:\s*var\(--inno-trace-row-line-height,\s*22px\)[^}]*color:\s*var\(--inno-text-faint\)/);
+		expect(css).toMatch(/\.inno-trace-run-members\s+\.inno-trace-row\[data-trace-kind="thinking"\]\s+\[data-trace-leading-icon="true"\]\s*\{[^}]*display:\s*none/);
 	});
 
 	it("keeps trace detail and error pre line-heights on integer pixel tokens so wrapped lines do not snap on collapsible settle", async () => {
@@ -370,6 +382,11 @@ describe("markdown and modal animation layout-stability guards", () => {
 		expect(css).toMatch(/\.inno-markdown\s*>\s*div\[dir\]:not\(\[data-streamdown="code-block"\]\):first-child\s*>\s*:first-child\s*\{[^}]*margin-top:\s*0/);
 		expect(css).toMatch(/\.inno-markdown\s*>\s*div\[dir\]:not\(\[data-streamdown="code-block"\]\):last-child\s*>\s*:last-child\s*\{[^}]*margin-bottom:\s*0/);
 		expect(css).toMatch(/\.inno-markdown\s+\[data-streamdown="code-block-actions"\]\s*\{[^}]*-webkit-backdrop-filter:\s*none;[^}]*backdrop-filter:\s*none;/);
+		expect(css).toMatch(/\.inno-markdown,\s*\.inno-markdown-fullscreen\s*\{[^}]*--inno-content-control-size:/);
+		const svgFrameTsx = await readFile(new URL("./react/markdown/SvgPreviewFrame.tsx", import.meta.url), "utf8");
+		const svgFrameCode = svgFrameTsx.replace(/\/\/.*$/gm, "").replace(/\/\*[\s\S]*?\*\//g, "");
+		expect(svgFrameCode).not.toContain("backdrop-blur");
+		expect(svgFrameCode).toContain("will-change-[opacity,transform]");
 	});
 
 	it("never hides global Radix Dialog classes with legacy native :not([open]) selectors", async () => {
@@ -543,11 +560,33 @@ describe("typography scale, weights, mono fallback, and contrast tokens", () => 
 });
 
 describe("desktop sidebar divider", () => {
-	it("keeps the expanded chat sidebar right divider visible since the chat pane has no border-left", async () => {
+	it("places the single moving 1px divider on the main pane edge, keeps hover-to-pin morph transitions, and unifies titlebar + rail chrome", async () => {
 		const css = await readAppCss();
+		const themesCss = await readFile(new URL("./themes.css", import.meta.url), "utf8");
 		const pinnedSidebarRule = css.match(/\.app-layout--desktop\.app-layout--notebook\.app-layout--sidebar-expanded\s+\.inno-desktop-sidebar-panel\.is-pinned,\s*\.app-layout--desktop\.app-layout--chat\.app-layout--sidebar-expanded\s+\.inno-desktop-sidebar-panel\.is-pinned\s*\{([^}]*)\}/)?.[1] ?? "";
-		expect(pinnedSidebarRule).toContain("border-color: transparent var(--inno-desktop-card-border, var(--inno-border)) transparent transparent;");
-		expect(css).not.toMatch(/\.app-layout--desktop\.app-layout--chat\.app-layout--sidebar-expanded\s+\.inno-desktop-sidebar-panel\.is-pinned\s*\{[^}]*border-right-color:\s*transparent/);
+		const mainDividerRule = css.match(/\.app-layout--desktop\.app-layout--chat\s+\.inno-desktop-workbench,\s*\.app-layout--desktop\.app-layout--notebook\s+\.inno-desktop-notebook-content\s*\{([^}]*)\}/)?.[1] ?? "";
+		expect(pinnedSidebarRule).toContain("border: 1px solid transparent;");
+		expect(pinnedSidebarRule).toContain("border-radius: 0;");
+		expect(pinnedSidebarRule).toContain("top var(--inno-dur-modal) cubic-bezier(0.22, 1, 0.36, 1)");
+		expect(pinnedSidebarRule).toContain("border-radius var(--inno-dur-modal) cubic-bezier(0.22, 1, 0.36, 1)");
+		expect(pinnedSidebarRule).toContain("box-shadow var(--inno-dur-modal) cubic-bezier(0.22, 1, 0.36, 1)");
+		expect(mainDividerRule).toContain("border-left: 1px solid var(--inno-border);");
+		expect(css).toMatch(/\.inno-desktop-chat-shell\.is-collapsed:not\(\.is-sidebar-grid-transitioning\)\s+\.inno-desktop-workbench[\s\S]*?border-left-color:\s*transparent/);
+		expect(css).toMatch(/\.inno-desktop-sidebar-rail\s*\{[^}]*border-right:\s*1px solid var\(--inno-border\)/);
+		expect(css).toMatch(/\.app-layout--desktop\.app-layout--chat\s+\.inno-window-chrome-chat-header\s*\{[^}]*inset:\s*0 0 auto 0;[^}]*border-bottom:\s*1px solid var\(--inno-border\)/);
+		expect(css).toMatch(/\.inno-window-chrome-page-header\s*\{[^}]*inset:\s*0 0 auto 0;[^}]*border-bottom:\s*1px solid var\(--inno-border\)/);
+		expect(themesCss).toContain("--inno-sidebar-rail-bg: var(--inno-window-chrome-bg);");
+	});
+
+	it("anchors .inno-desktop-sidebar below the toolbar with height: auto across all desktop pages so the bottom rail account icon is never clipped", async () => {
+		const css = await readAppCss();
+		const unifiedRailRule = css.match(/\.app-layout--desktop\s*>\s*\.inno-desktop-sidebar\s*\{([^}]*)\}/)?.[1] ?? "";
+		expect(unifiedRailRule).toContain("position: absolute;");
+		expect(unifiedRailRule).toContain("top: var(--inno-window-chrome-height);");
+		expect(unifiedRailRule).toContain("bottom: 0;");
+		expect(unifiedRailRule).toContain("height: auto;");
+		expect(unifiedRailRule).toContain("width: var(--sidebar-rail-w);");
+		expect(css).not.toMatch(/\.app-layout--desktop:not\(\.app-layout--chat\):not\(\.app-layout--notebook\)\s*>\s*\.inno-desktop-sidebar\s*\{/);
 	});
 });
 
@@ -593,12 +632,29 @@ describe("welcome vertical positioning", () => {
 describe("desktop narrow-window workspace width", () => {
 	it("keeps --workspace-w aligned with JS panel fitting instead of overriding it with vw breakpoints", async () => {
 		const css = await readAppCss();
-		// Opening a default 420px workspace from the 480px desktop floor expands to 897px (<= 960px).
+		// Opening a default 420px workspace from the 480px desktop floor expands to 900px (<= 960px).
 		// Any vw @media override splits --workspace-w from DesktopWorkbench's --inno-chat-reserved-width.
 		const narrowHalfOverrides = [...css.matchAll(/@media\s*\(max-width:\s*(?:820|960)px\)\s*\{([\s\S]*?)\n\}/g)]
 			.map((match) => match[1])
 			.join("\n");
 		expect(narrowHalfOverrides).not.toMatch(/\.app-layout--workspace-half\s*\{[^}]*--workspace-w:/);
+	});
+
+	it("keeps right window-expansion geometry pixel-aligned with the post-expansion full-bleed split pane", async () => {
+		const css = await readAppCss();
+		const tabPanelRule = css.match(/\.app-layout--desktop\.app-layout--chat\[data-window-expanding="right"\]\s+\.workspace-panel--merged\s*>\s*\.inno-ui-tab-panel\s*\{([^}]*)\}/)?.[1] ?? "";
+		const terminalRule = css.match(/\.app-layout--desktop\.app-layout--chat\[data-window-expanding="right"\]\s+\.inno-window-chrome-preview-terminal\s*\{([^}]*)\}/)?.[1] ?? "";
+		const tabsRule = css.match(/\.app-layout--desktop\.app-layout--chat\[data-window-expanding="right"\]\s+\.inno-window-chrome-preview-tabs\s*\{([^}]*)\}/)?.[1] ?? "";
+		const actionsRule = css.match(/\.app-layout--desktop\.app-layout--chat\[data-window-expanding="right"\]\s+\.inno-conversation-header-actions\s*\{([^}]*)\}/)?.[1] ?? "";
+		const headerRule = css.match(/\.app-layout--desktop\.app-layout--chat\[data-window-expanding="right"\]\s+\.inno-window-chrome-chat-header\s*>\s*\.inno-conversation-header\s*\{([^}]*)\}/)?.[1] ?? "";
+
+		// Subtract the 1px left border of .workspace-panel--merged so the tab panel
+		// keeps the exact same inner content width before, during, and after expansion.
+		expect(tabPanelRule).toContain("min-width: max(0px, calc(var(--workspace-w) - 1px));");
+		expect(terminalRule).toContain("right: calc(100% - var(--inno-expanding-split-left) + 8px);");
+		expect(tabsRule).toContain("left: calc(var(--inno-expanding-split-left) + 11px);");
+		expect(actionsRule).toContain("right: calc(100% - var(--inno-expanding-split-left) + var(--inno-window-chrome-control-size) + 16px);");
+		expect(headerRule).toContain("padding-right: calc(100% - var(--inno-expanding-split-left) + var(--inno-window-chrome-control-size) + var(--inno-chat-action-width) + 24px);");
 	});
 });
 

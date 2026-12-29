@@ -29,6 +29,7 @@
    - 严禁在 `react/` 或 `stores/` 中直接调用 `fetch()`，所有 HTTP/SSE 请求收敛到 `src/api/`（`client.ts`）。
    - 严禁在 `react/` 中直接访问 `window.innoDesktop`，桌面桥接统一经 `src/platform/desktop-bridge.ts`。
    - 严禁在 `react/ui/` 中引用 `stores/`、`api/` 或业务组件，也禁止回引已退役旧包（`pi-web-ui` / `mini-lit` / `docx-preview` / `react-dnd`）。
+   - `react/ui/` 之外的业务组件新增标准/图标按钮必须复用 `react/ui/index.ts` 的 `Button` / `IconButton`（存量原生 `<button>`、`role="button"`、`<textarea>` 受 `web-boundaries.test.ts` 双向棘轮约束；非 `file`/`hidden` 原生 `<input>`、`<select>`、`<dialog>`、`<progress>`、`<hr>`、`role="switch"`、`role="menu"`、`<Loader2 animate-spin>` 以及 `PromptHost.tsx` 之外的 `window.confirm/alert/prompt` 已锁定为 0）。
 2. **`Showcase` 复用约束（极其重要）**：
    - `apps/showcase/`（v3）通过 Vite `@inno-web` 别名直接挂载 `ChatCenter`、`SessionSidebar`、`WorkspacePanel`、`FeaturePage` 与真实 Zustand Store，并以 `globalThis.fetch` mock shim 驱动流式回放；
    - `src/react/chat/` 明确拆分为两层：
@@ -43,4 +44,5 @@
 - **高频几何尺寸禁入 Zustand**：窗口缩放与分栏拖拽尺寸（`--inno-workspace-width`、`--inno-chat-reserved-width`、`--sidebar-content-w`）直接写入 DOM CSS 变量，**禁止**接入高频 React `use*Store` selector 触发全树重渲染，也**禁止**在拖动过程中逐像素同步写 `localStorage`（仅在防抖/结束时持久化）。
 - **避免同步布局回流**：业务组件禁止新增会在 `window` `resize` 中同步读取 `getComputedStyle` / `getBoundingClientRect` / `scrollWidth` / `scrollHeight` 的监听器；统一使用布局后 `ResizeObserver`，并在 `isLiveLayoutResizing()` 或 `[data-window-expanding]` 期间防抖或推迟状态更新。
 - **Hooks 与依赖检查**：修改组件与自定义 Hook 后运行 `npm run lint`（Biome），逐项核查 `useExhaustiveDependencies` / Hook 调用规则；不要靠无脑塞入整个不稳定对象或禁用规则过关。
+- **分栏容器查询与几何单一真源**：分栏内部组件（`react/chat/`、`react/btw/`、`BtwPanel.tsx`、`WorkspaceStartPage.tsx`、`WorkspacePanel.tsx`）的响应式布局须使用 `@container/*` 容器查询（如 `@container/conversation-stage`、`@container/btw-thread`、`ws-files`），**禁止**使用 Tailwind 视口断点（`sm:`/`md:`/`max-md:` 等），防止原生扩窗跨越视口断点导致窄栏内容突变换行（由 `web-boundaries.test.ts` 自动守卫）；桌面分栏边框与扩窗锁定偏移统一消费 `stores/app-layout.ts` 的 `DESKTOP_SPLIT_BORDER_WIDTH`，并与 `styles/layout.css` 稳态公式保持 0px 偏差（由 `app.css.test.ts`、`App.preview.test.tsx`、`WorkspacePanel.test.tsx` 守卫）。
 - **双主题与字号**：所有新增表面与交互必须在 `light` / `dark` 两套主题与舒适/高效两档密度下自检，遵循 [DESIGN.md](../../../DESIGN.md) 语义 Token，不新增裸色值与一次性字号。

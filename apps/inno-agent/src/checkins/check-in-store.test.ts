@@ -350,4 +350,89 @@ describe("CheckInStore daily plan", () => {
 		expect(checkInStore.isOccurrenceClaimed("occ-5")).toBe(true);
 		expect(checkInStore.isOccurrenceClaimed("occ-2004")).toBe(true);
 	});
+
+	it("keeps check-in streaks intact across no-task days (e.g. weekends for weekday-only jobs) and all-skipped days", () => {
+		const job = createJob({
+			name: "weekday review",
+			cron: "0 9 * * 1-5",
+			createdAt: "2026-09-01T00:00:00.000Z",
+		} as Partial<Parameters<JobStore["create"]>[0]>);
+		// Ensure createdAt predates the simulated Friday/Monday window.
+		writeJson(join(dir, "jobs", "jobs.json"), [{ ...job, createdAt: "2026-09-01T00:00:00.000Z" }]);
+
+		const friday = new Date("2026-09-11T02:00:00.000Z"); // Fri
+		const sunday = new Date("2026-09-13T02:00:00.000Z"); // Sun
+		const monday = new Date("2026-09-14T02:00:00.000Z"); // Mon
+
+		const [friOcc] = checkInStore.getTodayPlan(friday).jobs[0].occurrences;
+		checkInStore.recordOccurrence({
+			occurrenceId: friOcc.occurrenceId,
+			jobId: friOcc.jobId,
+			scheduledAt: friOcc.scheduledAt,
+			status: "success",
+			runId: "r-fri",
+			finishedAt: friday.toISOString(),
+		});
+
+		expect(checkInStore.status(sunday).currentStreak).toBe(1);
+		expect(checkInStore.status(monday).currentStreak).toBe(1);
+
+		const [monOcc] = checkInStore.getTodayPlan(monday).jobs[0].occurrences;
+		checkInStore.recordOccurrence({
+			occurrenceId: monOcc.occurrenceId,
+			jobId: monOcc.jobId,
+			scheduledAt: monOcc.scheduledAt,
+			status: "success",
+			runId: "r-mon",
+			finishedAt: monday.toISOString(),
+		});
+		expect(checkInStore.status(monday).currentStreak).toBe(2);
+		expect(checkInStore.status(monday).longestStreak).toBe(2);
+
+		// Missing Tuesday breaks the streak on Wednesday.
+		const wednesday = new Date("2026-09-16T02:00:00.000Z"); // Wed
+		expect(checkInStore.status(wednesday).currentStreak).toBe(0);
+		expect(checkInStore.status(wednesday).longestStreak).toBe(2);
+
+		// Skipping all slots on Tuesday restores continuity across Tuesday.
+		const tuesday = new Date("2026-09-15T02:00:00.000Z"); // Tue
+		const [tueOcc] = checkInStore.getTodayPlan(tuesday).jobs[0].occurrences;
+		checkInStore.recordOccurrence({
+			occurrenceId: tueOcc.occurrenceId,
+			jobId: tueOcc.jobId,
+			scheduledAt: tueOcc.scheduledAt,
+			status: "skipped",
+			runId: "s-tue",
+			finishedAt: tuesday.toISOString(),
+		});
+		expect(checkInStore.status(wednesday).currentStreak).toBe(2);
+	});
+
+	it("respects runAt year for one-shot learning jobs and preserves today's check-in after auto-disable", () => {
+		const nextYearJob = createJob({
+			name: "next year once",
+			cron: "0 12 10 9 *",
+			runAt: "2027-09-10T04:00:00.000Z",
+		});
+		expect(checkInStore.getTodayPlan(TODAY).jobs.some((j) => j.jobId === nextYearJob.id)).toBe(false);
+
+		const todayOnce = createJob({
+			name: "today once",
+			cron: "0 11 10 9 *",
+			runAt: "2026-09-10T03:00:00.000Z",
+		});
+		const [occ] = checkInStore.getTodayPlan(TODAY).jobs.find((j) => j.jobId === todayOnce.id)!.occurrences;
+		completeOccurrence(occ, "r-once");
+		// Simulate job-runner disabling the completed one-shot job.
+		jobStore.update(todayOnce.id, { enabled: false });
+
+		const status = checkInStore.status(TODAY);
+		expect(status.todayCheckedIn).toBe(true);
+		expect(status.completedCount).toBe(1);
+		expect(status.jobs.some((j) => j.jobId === todayOnce.id)).toBe(true);
+
+		// On the following day, the completed one-shot job is no longer in the plan.
+		const tomorrow = new Date("2026-09-11T02:00:00.000Z");
+		expect(checkInStore.getTodayPlan(tomorrow).jobs).toHaveLength(0);
+	});
 });

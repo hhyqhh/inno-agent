@@ -1408,6 +1408,60 @@
 		"subtitle": "自动复习、推送提醒等周期任务",
 		"searchPlaceholder": "搜索定时任务…",
 		"searchLabel": "搜索定时任务",
+		"emptyFiltered": "没有符合条件的定时任务",
+		"workspaceMissingShort": "工作区已删除",
+		"defaultWorkspaceLabel": "默认工作区",
+		"tabs": {
+			"jobs": "任务安排",
+			"history": "执行记录"
+		},
+		"filters": {
+			"all": "全部任务",
+			"learning": "学习打卡",
+			"reminder": "提醒推送",
+			"paused": "已暂停"
+		},
+		"sort": {
+			"byTime": "按执行时间",
+			"byName": "按名称"
+		},
+		"groups": {
+			"enabled": "已启用"
+		},
+		"relativeDay": {
+			"today": "今天",
+			"tomorrow": "明天",
+			"yesterday": "昨天"
+		},
+		"status": {
+			"enabled": "已启用",
+			"paused": "已暂停",
+			"ended": "已结束",
+			"pending": "待执行",
+			"next": "下一项",
+			"sent": "已发送",
+			"lastFailed": "上次失败",
+			"lastShort": "上次"
+		},
+		"detail": {
+			"title": "任务详情",
+			"checkInYes": "计入学习打卡",
+			"checkInNo": "仅提醒",
+			"nextRun": "下次执行",
+			"delivery": "送达方式",
+			"channelDelivery": "渠道推送：{{channel}}",
+			"lastRun": "最近执行",
+			"promptHeading": "任务指令",
+			"reminderHeading": "提醒内容",
+			"viewHistory": "查看执行记录"
+		},
+		"confirm": {
+			"skipMessage": "「{{name}}」今天 {{time}} 的时段将不计入打卡要求，以后的计划保持不变。",
+			"deleteMessage": "确定删除定时任务「{{name}}」吗？删除后将不再按计划触发，已产生的执行记录会保留。"
+		},
+		"notices": {
+			"deleted": "已删除「{{name}}」"
+		},
 		"todayCompleted": "今日已完成",
 		"todayProgress": "今日完成 {{completed}}/{{total}}",
 		"todayFailed": "今日有失败项",
@@ -1417,6 +1471,11 @@
 		},
 		"runs": {
 			"empty": "还没有执行记录",
+			"searchPlaceholder": "搜索执行记录…",
+			"filterAll": "全部记录",
+			"filteredByJob": "任务：{{name}}",
+			"loadMore": "加载更多",
+			"detailTitle": "执行详情",
 			"statusSuccess": "成功",
 			"statusError": "失败",
 			"statusRunning": "运行中",
@@ -1427,6 +1486,7 @@
 			"durationLabel": "耗时",
 			"channelLabel": "推送渠道",
 			"pushSkipped": "未推送（{{reason}}）",
+			"pushSkippedShort": "未推送",
 			"inApp": "应用内",
 			"startedAtLabel": "开始时间",
 			"finishedAtLabel": "结束时间",
@@ -1436,7 +1496,7 @@
 			"copyOutput": "复制内容"
 		},
 		"checkIn": {
-			"title": "今日学习打卡",
+			"title": "今日打卡",
 			"cardTitle": "学习打卡",
 			"subtitle": "完成今日计划中的学习任务后自动打卡",
 			"progress": "今日完成 {{completed}}/{{total}} 个计划时段",
@@ -1468,6 +1528,22 @@
 			"currentStreak": "当前连续",
 			"total": "累计天数",
 			"longestStreak": "最长连续",
+			"calendarTitle": "打卡日历",
+			"onlyCheckedIn": "仅看已打卡",
+			"last7Days": "近 7 天",
+			"streakBadge": "连续 {{days}} 天",
+			"allDone": "已全部完成",
+			"itemsDone": "项已完成",
+			"tooltipCheckedIn": "已打卡 · 完成 {{done}}/{{total}} 项",
+			"tooltipProgress": "已完成 {{done}}/{{total}} 项",
+			"tooltipEmpty": "无必做任务",
+			"dayCheckedIn": "已打卡",
+			"dayProgress": "已完成 {{completed}} / {{total}} 项学习任务",
+			"showAll": "查看全部",
+			"onlyLearning": "只看学习",
+			"historyCheckedInEmpty": "当日已完成学习打卡",
+			"historyEmpty": "当日无学习任务执行记录",
+			"dayFooterHint": "学习任务全部完成后自动打卡。提醒推送、无任务日和已跳过时段不计入要求，也不会中断连续打卡。",
 			"error": "操作失败：{{message}}"
 		},
 		"newJob": "新建",
@@ -1478,10 +1554,17 @@
 		"actions": {
 			"run": "立即运行",
 			"running": "运行中…",
+			"stop": "停止",
+			"skip": "跳过",
+			"skipToday": "跳过本次",
+			"more": "更多操作",
 			"edit": "编辑",
+			"editJob": "编辑任务",
 			"delete": "删除",
+			"deleteJob": "删除任务",
 			"enable": "启用",
-			"disable": "停用"
+			"disable": "停用",
+			"clearFilters": "清空筛选"
 		},
 		"chat": {
 			"completed": "定时任务「{{name}}」已完成。\n\n{{output}}",
@@ -1518,7 +1601,17 @@
 			"workspace": "执行工作区",
 			"defaultWorkspace": "跟随当前 / 默认工作区",
 			"missingWorkspaceError": "原绑定工作区已不存在，请重新选择工作区后再保存。",
-			"workspaceHint": "定时自动执行和手动运行都会在该工作区的新对话中进行。"
+			"workspaceHint": "定时自动执行和手动运行都会在该工作区的新对话中进行。",
+			"reminderPlaceholder": "填写要提醒自己的内容…",
+			"pausedPreview": "任务已暂停，启用后按计划执行。",
+			"customPreview": "Cron：{{cron}} · {{tz}}",
+			"invalidPreview": "暂无有效的执行时间",
+			"nextPreviewWithTz": "下次执行：{{day}} {{time}} · {{tz}}",
+			"localTime": "本地时间",
+			"presetOverwriteConfirm": "应用预设将覆盖当前已填写的名称与内容（保留已选工作区），是否继续？",
+			"applyPreset": "应用预设",
+			"saveChanges": "保存修改",
+			"createTask": "创建任务"
 		},
 		"presets": {
 			"dailyReview": {
@@ -1576,6 +1669,7 @@
 			"timeRequired": "请选择时间",
 			"weekdayRequired": "请至少选择一个星期",
 			"dateRequired": "请选择执行日期",
+			"futureTimeRequired": "请选择未来的执行时间",
 			"saveFailed": "保存失败：{{message}}",
 			"sessionCreateFailed": "无法创建用于显示任务结果的对话",
 			"sessionUnavailable": "当前对话暂时不可用，请稍后重试",

@@ -1,7 +1,7 @@
 import type { JobStore } from "./job-store.js";
 import type { ChannelRegistry } from "../channels/channel.js";
 import { executeJob } from "./job-runner.js";
-import { computeNextRunAt, getCronDueAt } from "./cron-utils.js";
+import { computeNextRunAt, getCronDueAt, isOneShotCron } from "./cron-utils.js";
 import { deferScheduledRun } from "./deferred-runs.js";
 import { isLearningJob, occurrenceIdFor, type CheckInStorePort } from "../shared/checkin-contract.js";
 import { logger } from "../logger.js";
@@ -93,12 +93,14 @@ export class CronScheduler {
 						// appending a duplicate "skipped" run record.
 						const slot = this.checkInStore.getOccurrence(job.id, occurrenceId, now);
 						if (slot && (slot.status === "success" || slot.status === "skipped")) {
-							const nextRunAt = computeNextRunAt(job.cron, job.timezone, new Date(scheduledAt));
+							const oneShot = Boolean(job.runAt) || isOneShotCron(job.cron);
+							const nextRunAt = oneShot ? undefined : computeNextRunAt(job.cron, job.timezone, new Date(scheduledAt));
 							await this.jobStore.mutate(job.id, (current) => {
 								const currentLast = current.lastRunAt ? +new Date(current.lastRunAt) : 0;
 								const slotTime = +new Date(scheduledAt);
 								return {
 									lastRunAt: currentLast >= slotTime ? current.lastRunAt : scheduledAt,
+									...(oneShot && current.runAt === job.runAt && current.cron === job.cron ? { enabled: false } : {}),
 									...(nextRunAt ? { nextRunAt } : {}),
 								};
 							});

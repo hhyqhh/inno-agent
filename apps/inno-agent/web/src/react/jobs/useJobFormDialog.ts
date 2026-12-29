@@ -10,6 +10,7 @@ import {
 	humanizeSchedule,
 	scheduleToCron,
 } from "../../utils/schedule.js";
+import { computeLocalNextRunPreview, getBrowserTimezone } from "./job-meta.js";
 import type { JobFormDialogProps, JobFormState } from "./JobFormDialog.js";
 
 const DEFAULT_JOB_FORM: JobFormState = {
@@ -106,8 +107,14 @@ export function useJobFormDialog(options: UseJobFormDialogOptions = {}) {
 		setOpen(false);
 	}, []);
 
+	const handleChange = useCallback((next: JobFormState) => {
+		setForm(next);
+		setFormError(null);
+	}, []);
+
 	const save = useCallback(async () => {
-		if (!form.name.trim()) {
+		const trimmedName = form.name.trim();
+		if (!trimmedName) {
 			setFormError(t("jobs.errors.nameRequired"));
 			return;
 		}
@@ -128,38 +135,66 @@ export function useJobFormDialog(options: UseJobFormDialogOptions = {}) {
 			setFormError(t("jobs.errors.dateRequired"));
 			return;
 		}
+
 		const isReminder = !requiresCheckIn(form.taskType);
-		const scheduledDate = isReminder && form.schedule.frequency === "once" ? form.schedule.date : undefined;
+		const isOnce = form.schedule.frequency === "once";
+		const editingRunAtDate = editingJob?.runAt ? localJobDate(editingJob.runAt, editingJob.timezone) : undefined;
+		const unchangedPastOnce = Boolean(
+			editingJob?.runAt
+			&& isOnce
+			&& form.schedule.date === editingRunAtDate
+			&& cron === editingJob.cron
+			&& form.taskType === editingJob.taskType
+			&& !(form.enabled && !editingJob.enabled),
+		);
+
+		if (isOnce && !unchangedPastOnce) {
+			const preview = computeLocalNextRunPreview(form.schedule);
+			if (!preview || preview.getTime() <= Date.now()) {
+				setFormError(t("jobs.errors.futureTimeRequired", "请选择未来的执行时间"));
+				return;
+			}
+		}
+
+		// Preserve true one-time semantics for both learning tasks and reminders.
+		// Omit scheduledDate when editing only name/prompt/workspace of an unchanged past once job.
+		const scheduledDatePatch: { scheduledDate?: string | null } = editingJob
+			? (isOnce
+				? (unchangedPastOnce ? {} : { scheduledDate: form.schedule.date })
+				: (editingJob.runAt ? { scheduledDate: null } : {}))
+			: (isOnce ? { scheduledDate: form.schedule.date } : {});
+
 		const workspaceId = isReminder ? "" : form.workspaceId.trim();
 		if (workspaceId && !workspaces.some((ws) => ws.id === workspaceId)) {
-			setFormError("原绑定工作区已不存在，请重新选择工作区后再保存。");
+			setFormError(t("jobs.form.missingWorkspaceError", "原绑定工作区已不存在，请重新选择工作区后再保存。"));
 			return;
 		}
+
 		setFormError(null);
 		setIsSaving(true);
 		try {
 			if (editingJob) {
 				const updated = await useJobsStore.getState().update(editingJob.id, {
-					name: form.name,
+					name: trimmedName,
 					cron,
 					taskType: form.taskType,
 					workspaceId: workspaceId || null,
-					prompt: form.prompt || (isReminder ? form.name : ""),
+					prompt: form.prompt || (isReminder ? trimmedName : ""),
 					enabled: form.enabled,
-					...(scheduledDate !== undefined || editingJob.runAt ? { scheduledDate: scheduledDate ?? null } : {}),
+					...scheduledDatePatch,
 				});
 				setOpen(false);
 				onSaved?.(updated, "edit");
 			} else {
 				const input: CreateJobInput = {
-					name: form.name,
+					name: trimmedName,
 					cron,
-					timezone: newReminder ? Intl.DateTimeFormat().resolvedOptions().timeZone : "Asia/Shanghai",
+					timezone: getBrowserTimezone(),
 					...(newReminder && isReminder ? { delivery: "in_app" as const } : {}),
 					...(workspaceId ? { workspaceId } : {}),
-					scheduledDate,
+					...(isOnce ? { scheduledDate: form.schedule.date } : {}),
 					taskType: form.taskType,
-					prompt: form.prompt || (isReminder ? form.name : ""),
+					prompt: form.prompt || (isReminder ? trimmedName : ""),
 					enabled: form.enabled,
 				};
 				const created = await useJobsStore.getState().create(input);
@@ -175,6 +210,7 @@ export function useJobFormDialog(options: UseJobFormDialogOptions = {}) {
 	}, [editingJob, form, newReminder, onSaved, t, workspaces]);
 
 	const previewLabel = humanizeSchedule(form.schedule, humanI18n);
+	const effectiveTimezone = editingJob?.timezone || getBrowserTimezone();
 
 	const dialogProps: JobFormDialogProps = {
 		open,
@@ -182,9 +218,10 @@ export function useJobFormDialog(options: UseJobFormDialogOptions = {}) {
 		form,
 		workspaces,
 		previewLabel,
+		effectiveTimezone,
 		formError,
 		isSaving,
-		onChange: setForm,
+		onChange: handleChange,
 		onClose: close,
 		onSave: () => {
 			void save();

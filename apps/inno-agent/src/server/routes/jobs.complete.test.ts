@@ -138,4 +138,44 @@ describe("POST /api/jobs/:id/complete and /undo-complete", () => {
 		});
 		expect(undoWrongType.status).toBe(400);
 	});
+
+	it("persists runAt for one-shot learning jobs, allows renaming past once jobs, and clears runAt when switching to repeating", async () => {
+		const app = createTestApp();
+		const tomorrow = new Date(Date.now() + 2 * 86_400_000);
+		const y = tomorrow.getUTCFullYear();
+		const m = String(tomorrow.getUTCMonth() + 1).padStart(2, "0");
+		const d = String(tomorrow.getUTCDate()).padStart(2, "0");
+		const dateStr = `${y}-${m}-${d}`;
+		const cron = `30 10 ${tomorrow.getUTCDate()} ${tomorrow.getUTCMonth() + 1} *`;
+
+		const createRes = await app.request("/api/jobs", {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({
+				name: "一次复习",
+				cron,
+				scheduledDate: dateStr,
+				timezone: "UTC",
+				enabled: true,
+				taskType: "daily_review",
+				prompt: "复习第一章",
+			}),
+		});
+		expect(createRes.status).toBe(201);
+		const created = await createRes.json() as { id: string; runAt?: string; nextRunAt?: string };
+		expect(created.runAt).toBe(`${dateStr}T10:30:00.000Z`);
+		expect(created.nextRunAt).toBe(created.runAt);
+
+		const switchRes = await app.request(`/api/jobs/${created.id}`, {
+			method: "PATCH",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({
+				cron: "30 10 * * *",
+				scheduledDate: null,
+			}),
+		});
+		expect(switchRes.status).toBe(200);
+		const switched = await switchRes.json() as { runAt?: string | null };
+		expect(switched.runAt).toBeNull();
+	});
 });

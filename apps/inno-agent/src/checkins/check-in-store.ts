@@ -5,8 +5,14 @@ import type { JobRunRecord, ScheduledJob } from "../scheduler/types.js";
 import {
 	dateKeyForTimeZone,
 	DEFAULT_SCHEDULER_TIMEZONE,
-	getCronOccurrencesForDate,
+	isOneShotCron,
 } from "../scheduler/cron-utils.js";
+import {
+	calculateCurrentStreak,
+	calculateLongestStreak,
+	createNeutralGapDayChecker,
+	scheduledOccurrencesForDate,
+} from "./streak-utils.js";
 
 import {
 	isLearningJob,
@@ -190,10 +196,21 @@ export class CheckInStore implements CheckInStorePort {
 		const today = dateKeyForTimeZone(now, this.timezone);
 		const occurrenceRecords = new Map(occurrenceRecordsList.map((record) => [record.occurrenceId, record]));
 		const jobs = allJobs
-			.filter((job) => job.enabled && isLearningJob(job))
+			.filter((job) => isLearningJob(job))
 			.map((job): CheckInJobStatus | null => {
-				const scheduledAt = getCronOccurrencesForDate(job.cron, job.timezone, today, this.timezone);
+				const isOneShot = Boolean(job.runAt) || isOneShotCron(job.cron);
+				const scheduledAt = scheduledOccurrencesForDate(job, today, this.timezone);
 				if (scheduledAt.length === 0) return null;
+				// A settled one-shot learning job auto-disables so it will not repeat
+				// next year; keep it visible in today's plan so today's check-in stays intact.
+				if (!job.enabled) {
+					if (!isOneShot) return null;
+					const hasSettled = scheduledAt.some((at) => {
+						const status = occurrenceRecords.get(occurrenceIdFor(job.id, at))?.status;
+						return status === "success" || status === "skipped";
+					});
+					if (!hasSettled) return null;
+				}
 				return {
 					jobId: job.id,
 					jobName: job.name,
@@ -298,6 +315,8 @@ export class CheckInStore implements CheckInStorePort {
 	private buildCheckInStatus(
 		plan: TodayLearningPlan,
 		reconciled: ReturnType<CheckInStore["reconcileCheckInRecords"]>,
+		allJobs: ScheduledJob[],
+		occurrenceRecordsList: OccurrenceRecord[],
 	): CheckInStatus {
 		const validDates = reconciled.records
 			.filter((record) => record.date <= plan.today)
@@ -305,6 +324,7 @@ export class CheckInStore implements CheckInStorePort {
 			.map((record) => record.date)
 			.sort()
 			.reverse();
+		const isNeutralGapDay = createNeutralGapDayChecker(allJobs, occurrenceRecordsList, this.timezone);
 
 		return {
 			today: plan.today,
@@ -317,28 +337,34 @@ export class CheckInStore implements CheckInStorePort {
 			remainingCount: reconciled.remainingCount,
 			failedCount: reconciled.failedCount,
 			skippedCount: reconciled.skippedCount,
-			currentStreak: calculateCurrentStreak(validDates, plan.today),
-			longestStreak: calculateLongestStreak(validDates),
+			currentStreak: calculateCurrentStreak(validDates, plan.today, isNeutralGapDay),
+			longestStreak: calculateLongestStreak(validDates, isNeutralGapDay),
 			totalCount: validDates.length,
 			jobs: plan.jobs,
 		};
 	}
 
 	status(now: Date = new Date()): CheckInStatus {
-		const plan = this.getTodayPlan(now);
+		const occurrenceRecordsList = this.listOccurrenceRecords();
+		const allJobs = this.jobStore.list();
+		const plan = this.buildTodayPlan(now, occurrenceRecordsList, allJobs);
 		const reconciled = this.reconcileCheckInRecords(now, plan, this.list());
 		if (reconciled.changed) {
 			writeJson(this.filePath, reconciled.records);
 		}
-		return this.buildCheckInStatus(plan, reconciled);
+		return this.buildCheckInStatus(plan, reconciled, allJobs, occurrenceRecordsList);
 	}
 
 	async statusAsync(now: Date = new Date()): Promise<CheckInStatus> {
-		const plan = await this.getTodayPlanAsync(now);
-		const currentRecords = await this.listAsync();
+		const [occurrenceRecordsList, allJobs, currentRecords] = await Promise.all([
+			this.listOccurrenceRecordsAsync(),
+			this.jobStore.listAsync(),
+			this.listAsync(),
+		]);
+		const plan = this.buildTodayPlan(now, occurrenceRecordsList, allJobs);
 		const preview = this.reconcileCheckInRecords(now, plan, currentRecords);
 		if (!preview.changed) {
-			return this.buildCheckInStatus(plan, preview);
+			return this.buildCheckInStatus(plan, preview, allJobs, occurrenceRecordsList);
 		}
 		let finalResult!: ReturnType<CheckInStore["reconcileCheckInRecords"]>;
 		await updateJsonLockedAsync<unknown>(this.filePath, [], (diskRaw) => {
@@ -348,7 +374,7 @@ export class CheckInStore implements CheckInStorePort {
 			finalResult = this.reconcileCheckInRecords(now, plan, diskRecords);
 			return finalResult.records;
 		});
-		return this.buildCheckInStatus(plan, finalResult);
+		return this.buildCheckInStatus(plan, finalResult, allJobs, occurrenceRecordsList);
 	}
 
 	isCheckedInToday(now: Date = new Date()): boolean {
@@ -677,43 +703,4 @@ function areSameStrings(a: string[], b: string[]): boolean {
 	const left = [...a].sort();
 	const right = [...b].sort();
 	return left.every((value, index) => value === right[index]);
-}
-
-function previousDateKey(date: string): string {
-	const [year, month, day] = date.split("-").map(Number);
-	const previous = new Date(Date.UTC(year, month - 1, day - 1));
-	return [previous.getUTCFullYear(), previous.getUTCMonth() + 1, previous.getUTCDate()]
-		.map((part) => String(part).padStart(2, "0"))
-		.join("-");
-}
-
-function calculateCurrentStreak(dates: string[], today: string): number {
-	if (dates.length === 0) return 0;
-	const start = dates[0] === today || dates[0] === previousDateKey(today) ? dates[0] : "";
-	if (!start) return 0;
-
-	let streak = 1;
-	let expectedPrevious = previousDateKey(start);
-	for (const date of dates.slice(1)) {
-		if (date !== expectedPrevious) break;
-		streak++;
-		expectedPrevious = previousDateKey(date);
-	}
-	return streak;
-}
-
-function calculateLongestStreak(datesDescending: string[]): number {
-	if (datesDescending.length === 0) return 0;
-	const dates = [...datesDescending].reverse();
-	let longest = 1;
-	let current = 1;
-	for (let i = 1; i < dates.length; i++) {
-		if (dates[i - 1] === previousDateKey(dates[i])) {
-			current++;
-			longest = Math.max(longest, current);
-		} else {
-			current = 1;
-		}
-	}
-	return longest;
 }

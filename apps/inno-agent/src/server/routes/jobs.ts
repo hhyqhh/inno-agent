@@ -137,8 +137,8 @@ export interface JobsRouteContext {
  * originally at two sites in the giant handler; relative order within the
  * domain is preserved) — behavior unchanged.
  */
-function reminderRunAt(value: unknown, job: Pick<ScheduledJob, "cron" | "timezone" | "taskType">, fallbackTimezone: string): string | undefined {
-	if (typeof value !== "string" || (job.taskType !== "push_reminder" && job.taskType !== "check_in_reminder")) return undefined;
+function resolveScheduledRunAt(value: unknown, job: Pick<ScheduledJob, "cron" | "timezone">, fallbackTimezone: string): string | undefined {
+	if (typeof value !== "string") return undefined;
 	const runAt = resolveReminderRunAt(value, job.cron, job.timezone || fallbackTimezone);
 	return runAt && +new Date(runAt) > Date.now() ? runAt : undefined;
 }
@@ -167,9 +167,9 @@ export function registerJobsRoutes(app: HttpApp, ctx: JobsRouteContext) {
 		if (normalizedWorkspaceId && ctx.workspaceExists && !await ctx.workspaceExists(normalizedWorkspaceId)) {
 			return honoJson(c, 400, { error: "指定的工作区不存在，请重新选择工作区。" });
 		}
-		const runAt = reminderRunAt(scheduledDate, body, jobStore.defaultTimezone);
+		const runAt = resolveScheduledRunAt(scheduledDate, body, jobStore.defaultTimezone);
 		if (scheduledDate != null && !runAt) {
-			return honoJson(c, 400, { error: "A future date matching the reminder schedule is required" });
+			return honoJson(c, 400, { error: "A future date matching the schedule is required" });
 		}
 		const job = await jobStore.createAsync({ ...body, workspaceId: normalizedWorkspaceId || undefined, runAt });
 		return honoJson(c, 201, job);
@@ -445,9 +445,9 @@ export function registerJobsRoutes(app: HttpApp, ctx: JobsRouteContext) {
 		const current = await jobStore.getAsync(id);
 		if (!current) return honoJson(c, 404, { error: "Job not found" });
 		if (scheduledDate !== undefined) {
-			const runAt = reminderRunAt(scheduledDate, { ...current, ...body }, jobStore.defaultTimezone);
+			const runAt = resolveScheduledRunAt(scheduledDate, { ...current, ...body }, jobStore.defaultTimezone);
 			if (scheduledDate !== null && !runAt) {
-				return honoJson(c, 400, { error: "A future date matching the reminder schedule is required" });
+				return honoJson(c, 400, { error: "A future date matching the schedule is required" });
 			}
 			patch.runAt = runAt ?? null;
 		} else if (current.runAt && ((body.cron !== undefined && body.cron !== current.cron)
@@ -472,7 +472,7 @@ export function registerJobsRoutes(app: HttpApp, ctx: JobsRouteContext) {
 		}
 		const updated = await jobStore.mutate(id, () => patch);
 		if (!updated) return honoJson(c, 404, { error: "Job not found" });
-		if (!updated.enabled || patch.cron !== undefined || patch.timezone !== undefined || patch.taskType !== undefined) {
+		if (!updated.enabled || patch.cron !== undefined || patch.timezone !== undefined || patch.taskType !== undefined || patch.runAt !== undefined) {
 			cancelDeferredRunsForJob(id);
 		}
 		return honoJson(c, 200, updated);

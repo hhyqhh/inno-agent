@@ -1408,6 +1408,60 @@
 		"subtitle": "Recurring automations and reminders",
 		"searchPlaceholder": "Search scheduled jobs…",
 		"searchLabel": "Search scheduled jobs",
+		"emptyFiltered": "No matching scheduled jobs",
+		"workspaceMissingShort": "Workspace deleted",
+		"defaultWorkspaceLabel": "Default workspace",
+		"tabs": {
+			"jobs": "Schedule",
+			"history": "Run history"
+		},
+		"filters": {
+			"all": "All jobs",
+			"learning": "Check-in tasks",
+			"reminder": "Reminders",
+			"paused": "Paused"
+		},
+		"sort": {
+			"byTime": "By next run",
+			"byName": "By name"
+		},
+		"groups": {
+			"enabled": "Enabled"
+		},
+		"relativeDay": {
+			"today": "Today",
+			"tomorrow": "Tomorrow",
+			"yesterday": "Yesterday"
+		},
+		"status": {
+			"enabled": "Enabled",
+			"paused": "Paused",
+			"ended": "Ended",
+			"pending": "Pending",
+			"next": "Next up",
+			"sent": "Sent",
+			"lastFailed": "Last failed",
+			"lastShort": "Last"
+		},
+		"detail": {
+			"title": "Job details",
+			"checkInYes": "Counts toward check-in",
+			"checkInNo": "Reminder only",
+			"nextRun": "Next run",
+			"delivery": "Delivery",
+			"channelDelivery": "Channel: {{channel}}",
+			"lastRun": "Last run",
+			"promptHeading": "Prompt",
+			"reminderHeading": "Reminder message",
+			"viewHistory": "View run history"
+		},
+		"confirm": {
+			"skipMessage": "The {{time}} slot for \"{{name}}\" today will not count toward check-in. Future occurrences remain unchanged.",
+			"deleteMessage": "Delete scheduled job \"{{name}}\"? It will no longer trigger on schedule, and past run records will be kept."
+		},
+		"notices": {
+			"deleted": "Deleted \"{{name}}\""
+		},
 		"todayCompleted": "Completed today",
 		"todayProgress": "Today {{completed}}/{{total}}",
 		"todayFailed": "Failed today",
@@ -1417,6 +1471,11 @@
 		},
 		"runs": {
 			"empty": "No execution records yet",
+			"searchPlaceholder": "Search run history…",
+			"filterAll": "All records",
+			"filteredByJob": "Job: {{name}}",
+			"loadMore": "Load more",
+			"detailTitle": "Run details",
 			"statusSuccess": "Succeeded",
 			"statusError": "Failed",
 			"statusRunning": "Running",
@@ -1427,6 +1486,7 @@
 			"durationLabel": "Duration",
 			"channelLabel": "Delivery channel",
 			"pushSkipped": "Not sent ({{reason}})",
+			"pushSkippedShort": "Not sent",
 			"inApp": "In-app",
 			"startedAtLabel": "Started at",
 			"finishedAtLabel": "Finished at",
@@ -1436,7 +1496,7 @@
 			"copyOutput": "Copy output"
 		},
 		"checkIn": {
-			"title": "Today's learning check-in",
+			"title": "Today's check-in",
 			"cardTitle": "Learning check-in",
 			"subtitle": "Complete today's planned learning tasks to check in automatically",
 			"progress": "{{completed}}/{{total}} planned slots completed today",
@@ -1468,6 +1528,22 @@
 			"currentStreak": "Current streak",
 			"total": "Total days",
 			"longestStreak": "Longest streak",
+			"calendarTitle": "Check-in calendar",
+			"onlyCheckedIn": "Checked-in only",
+			"last7Days": "Last 7 days",
+			"streakBadge": "{{days}}-day streak",
+			"allDone": "All completed",
+			"itemsDone": "completed",
+			"tooltipCheckedIn": "Checked in · {{done}}/{{total}} done",
+			"tooltipProgress": "{{done}}/{{total}} completed",
+			"tooltipEmpty": "No required tasks",
+			"dayCheckedIn": "Checked in",
+			"dayProgress": "{{completed}} / {{total}} learning tasks completed",
+			"showAll": "Show all",
+			"onlyLearning": "Learning only",
+			"historyCheckedInEmpty": "Study check-in completed on this day",
+			"historyEmpty": "No learning task runs on this day",
+			"dayFooterHint": "Check-in completes automatically once all learning tasks succeed. Reminders, days with no tasks, and skipped slots do not block or break your streak.",
 			"error": "Action failed: {{message}}"
 		},
 		"newJob": "New",
@@ -1478,10 +1554,17 @@
 		"actions": {
 			"run": "Run now",
 			"running": "Running…",
+			"stop": "Stop",
+			"skip": "Skip",
+			"skipToday": "Skip slot",
+			"more": "More actions",
 			"edit": "Edit",
+			"editJob": "Edit job",
 			"delete": "Delete",
+			"deleteJob": "Delete job",
 			"enable": "Enable",
-			"disable": "Disable"
+			"disable": "Disable",
+			"clearFilters": "Clear filters"
 		},
 		"chat": {
 			"completed": "Scheduled job \"{{name}}\" completed.\n\n{{output}}",
@@ -1518,7 +1601,17 @@
 			"workspace": "Workspace",
 			"defaultWorkspace": "Follow current / default workspace",
 			"missingWorkspaceError": "The previously bound workspace no longer exists. Please choose another workspace before saving.",
-			"workspaceHint": "Both scheduled runs and manual runs execute in a new conversation inside this workspace."
+			"workspaceHint": "Both scheduled runs and manual runs execute in a new conversation inside this workspace.",
+			"reminderPlaceholder": "What should we remind you about?",
+			"pausedPreview": "Paused. Enable to resume on schedule.",
+			"customPreview": "Cron: {{cron}} · {{tz}}",
+			"invalidPreview": "No valid next run time",
+			"nextPreviewWithTz": "Next run: {{day}} {{time}} · {{tz}}",
+			"localTime": "local time",
+			"presetOverwriteConfirm": "Applying this preset will overwrite the current name and prompt (your selected workspace will be kept). Continue?",
+			"applyPreset": "Apply preset",
+			"saveChanges": "Save changes",
+			"createTask": "Create job"
 		},
 		"presets": {
 			"dailyReview": {
@@ -1576,6 +1669,7 @@
 			"timeRequired": "Pick a time",
 			"weekdayRequired": "Pick at least one weekday",
 			"dateRequired": "Pick a date",
+			"futureTimeRequired": "Choose a future run time",
 			"saveFailed": "Failed to save: {{message}}",
 			"sessionCreateFailed": "Could not create a conversation to show the job result",
 			"sessionUnavailable": "The conversation is temporarily unavailable; try again later",

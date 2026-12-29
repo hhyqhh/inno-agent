@@ -1,4 +1,4 @@
-import { act, cleanup, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { CheckInHistoryDay, CheckInStatus } from "../../../../src/shared/checkin-contract.js";
 import { renderWithTooltipProvider as render } from "../test-utils.js";
@@ -35,7 +35,7 @@ function makeStatus(overrides: Partial<CheckInStatus> = {}): CheckInStatus {
 	};
 }
 
-describe("CheckInCard SWR cache and skeleton delay", () => {
+describe("CheckInCard hero SWR cache, skeleton delay, and dialogs", () => {
 	beforeEach(() => {
 		resetCheckInCardCache();
 		api.getCheckInStatus.mockReset();
@@ -47,7 +47,7 @@ describe("CheckInCard SWR cache and skeleton delay", () => {
 		vi.useRealTimers();
 	});
 
-	it("delays shimmer skeletons on cold start, shows neutral dashes instead of 0, and reuses cached data on remount", async () => {
+	it("delays shimmer skeletons on cold start, reuses cached hero data on remount, and exposes full stats in the calendar dialog", async () => {
 		vi.useFakeTimers();
 		let resolveStatus!: (value: CheckInStatus) => void;
 		api.getCheckInStatus.mockImplementationOnce(() => new Promise((resolve) => {
@@ -57,9 +57,7 @@ describe("CheckInCard SWR cache and skeleton delay", () => {
 
 		const { container, unmount } = render(<CheckInCard />);
 		expect(container.querySelectorAll(".inno-skeleton[data-skeleton='true']")).toHaveLength(0);
-		expect(screen.getAllByText("—")).toHaveLength(3);
 
-		// After 150ms without data, subtle shimmer placeholders appear.
 		act(() => {
 			vi.advanceTimersByTime(150);
 		});
@@ -70,9 +68,7 @@ describe("CheckInCard SWR cache and skeleton delay", () => {
 			await Promise.resolve();
 			await Promise.resolve();
 		});
-		expect(screen.getByText("3")).toBeTruthy();
-		expect(screen.getByText("12")).toBeTruthy();
-		expect(screen.getByText("7")).toBeTruthy();
+		expect(screen.getByText("连续 3 天")).toBeTruthy();
 
 		// Remounting while a background refresh is pending must show cached values with no skeleton.
 		unmount();
@@ -80,8 +76,13 @@ describe("CheckInCard SWR cache and skeleton delay", () => {
 		api.getCheckInHistory.mockImplementationOnce(() => new Promise(() => {}));
 		const remounted = render(<CheckInCard />);
 		expect(remounted.container.querySelector("[role='status'][aria-busy='true']")).toBeNull();
+		expect(screen.getByText("连续 3 天")).toBeTruthy();
+
+		// Opening the calendar dialog reveals full streak totals and defaults to the 1y heatmap.
+		fireEvent.click(screen.getByRole("button", { name: /打卡日历/ }));
 		expect(screen.getByText("3")).toBeTruthy();
-		expect(screen.getByText("12")).toBeTruthy();
 		expect(screen.getByText("7")).toBeTruthy();
+		expect(screen.getByText("12")).toBeTruthy();
+		expect(screen.getByRole("radio", { name: "1 年" }).getAttribute("aria-checked")).toBe("true");
 	});
 });

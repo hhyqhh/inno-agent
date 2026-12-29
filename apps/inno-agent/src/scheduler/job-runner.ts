@@ -70,7 +70,10 @@ export async function executeJob(
 	const startedAt = new Date();
 	const isCheckInReminder = job.taskType === "check_in_reminder";
 	const isReminderJob = job.taskType === "push_reminder" || isCheckInReminder;
-	const oneShot = isReminderJob && (Boolean(job.runAt) || isOneShotCron(job.cron));
+	// One-shot semantics cover both reminders and learning tasks; failed learning
+	// jobs stay enabled so the user can retry today, while settled runs disable.
+	const oneShot = Boolean(job.runAt) || isOneShotCron(job.cron);
+	const disableOnFailure = oneShot && isReminderJob;
 	const requestedOccurrenceId = options?.occurrenceId
 		?? (options?.scheduledAt ? occurrenceIdFor(job.id, options.scheduledAt) : undefined);
 	// Post-midnight follow-up reminders execute under the original day's slot ID;
@@ -326,7 +329,7 @@ export async function executeJob(
 		// after that slot rather than after the wall-clock completion time.
 		// This keeps a daily 21:00 task from showing 21:00 today after an
 		// early manual completion at (for example) 16:52.
-		const nextRunAt = checkInOccurrence
+		const nextRunAt = !oneShot && checkInOccurrence
 			? computeNextRunAt(job.cron, job.timezone, new Date(checkInOccurrence.scheduledAt))
 			: undefined;
 		await jobStore.mutate(job.id, (current) => ({
@@ -392,7 +395,7 @@ export async function executeJob(
 			lastRunAt: finishedAt.toISOString(),
 			lastStatus: "error",
 			lastError: error,
-			enabled: oneShot && current.runAt === job.runAt && current.cron === job.cron ? false : current.enabled,
+			enabled: disableOnFailure && current.runAt === job.runAt && current.cron === job.cron ? false : current.enabled,
 			runCount: current.runCount + 1,
 			failureCount: current.failureCount + 1,
 		}));
@@ -417,7 +420,8 @@ async function skipCompletedScheduledOccurrence(
 	const startedAt = new Date();
 	const finishedAt = new Date();
 	const output = "计划时段已完成，跳过重复执行。";
-	const nextRunAt = computeNextRunAt(job.cron, job.timezone, new Date(occurrence.scheduledAt));
+	const oneShot = Boolean(job.runAt) || isOneShotCron(job.cron);
+	const nextRunAt = oneShot ? undefined : computeNextRunAt(job.cron, job.timezone, new Date(occurrence.scheduledAt));
 	jobStore.appendRun({
 		id: runId,
 		jobId: job.id,
@@ -434,6 +438,7 @@ async function skipCompletedScheduledOccurrence(
 		lastRunAt: finishedAt.toISOString(),
 		lastStatus: "skipped",
 		lastError: undefined,
+		enabled: oneShot && current.runAt === job.runAt && current.cron === job.cron ? false : current.enabled,
 		runCount: current.runCount + 1,
 		...(nextRunAt ? { nextRunAt } : {}),
 	}));

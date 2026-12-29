@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { CheckInStore } from "../../checkins/check-in-store.js";
 import type { JobStore } from "../../scheduler/job-store.js";
-import { computeNextRunAt } from "../../scheduler/cron-utils.js";
+import { computeNextRunAt, isOneShotCron } from "../../scheduler/cron-utils.js";
 import { cancelDeferredRun, isDeferredExecuting, listDeferredRuns } from "../../scheduler/deferred-runs.js";
 import { resolveSlotReferenceDate } from "../../shared/checkin-contract.js";
 import { honoJson, parseHonoValidatedBody, type HttpApp, type HttpContext } from "../hono-helpers.js";
@@ -139,7 +139,8 @@ export function registerCheckInsRoutes(app: HttpApp, ctx: CheckInsRouteContext) 
 			if (ctx.jobStore) {
 				const liveJob = await ctx.jobStore.getAsync(targetJobId!);
 				if (liveJob) {
-					const nextRunAt = computeNextRunAt(liveJob.cron, liveJob.timezone, new Date(targetScheduledAt!));
+					const oneShot = Boolean(liveJob.runAt) || isOneShotCron(liveJob.cron);
+					const nextRunAt = oneShot ? undefined : computeNextRunAt(liveJob.cron, liveJob.timezone, new Date(targetScheduledAt!));
 					ctx.jobStore.appendRun({
 						id: runId,
 						jobId: liveJob.id,
@@ -160,6 +161,7 @@ export function registerCheckInsRoutes(app: HttpApp, ctx: CheckInsRouteContext) 
 							lastRunAt: currentLast >= slotTime ? current.lastRunAt : targetScheduledAt!,
 							lastStatus: "skipped",
 							lastError: undefined,
+							...(oneShot && current.runAt === liveJob.runAt && current.cron === liveJob.cron ? { enabled: false } : {}),
 							...(nextRunAt ? { nextRunAt } : {}),
 						};
 					});

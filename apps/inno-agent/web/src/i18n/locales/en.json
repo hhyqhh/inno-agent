@@ -1832,6 +1832,14 @@
 				"compact": "Compact"
 			}
 		},
+		"reduceMotion": {
+			"title": "Motion",
+			"options": {
+				"system": "Follow system",
+				"on": "Reduce motion",
+				"off": "Full motion"
+			}
+		},
 		"sidebarRowMode": {
 			"title": "Chat list display"
 		},
@@ -2023,6 +2031,7 @@
 				"closeBehaviorDesc": "Choose what happens when you click the window close button. The dialog's “Remember my choice” option saves it here across platforms.",
 				"narrowWindowPanelModeDesc": "Choose how the left session sidebar and right workspace open in a narrow desktop window. In direct mode, the sidebar opens as an overlay and the workspace opens full width.",
 				"uiScaleDesc": "Adjust the base typography size and density used across the interface.",
+				"reduceMotionDesc": "Follow your system preference, or explicitly reduce or keep UI animations and transitions.",
 				"sidebarRowModeDesc": "Show sidebar conversations in single-line or two-line rows.",
 				"taskProcessDisplayDesc": "Choose how task execution steps appear in chat. \"Show full process\" keeps the thinking and tool timeline expanded after completion.",
 				"interactionBehaviorDesc": "When a conversation is running, queue follow-up messages or steer the next step after tool calls.",

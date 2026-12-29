@@ -213,7 +213,7 @@
 	transform: translate(50%, -50%);
 }
 
-@media (prefers-reduced-motion: no-preference) {
+:root[data-effective-motion="full"] {
 	[data-sidebar-icon="running"] circle { animation: inno-session-typing 1.26s ease-in-out infinite; }
 	[data-sidebar-icon="running"] circle:nth-child(2) { animation-delay: 150ms; }
 	[data-sidebar-icon="running"] circle:nth-child(3) { animation-delay: 300ms; }

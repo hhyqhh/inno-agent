@@ -1,5 +1,5 @@
 import { apiFetch } from "./client.js";
-import type { AppUpdateState, InnoSettings, InnoThinkingLevel, SmartInputSettings, UpsertProviderRequest, ChannelsSettingsPayload, WindowCloseBehavior, NarrowWindowPanelMode, UiScale, TaskProcessDisplay, InteractionBehavior, MaxConcurrentSessions, WebAccessSettings, WebAccessSettingsPayload, PermissionPolicyMode, SmartCompactSettingsPatch, LiteratureReviewSettings, LiteratureReviewSettingsPatch, LiteratureReviewProbeResult } from "../types/settings.js";
+import type { AppUpdateState, InnoSettings, InnoThinkingLevel, SmartInputSettings, UpsertProviderRequest, ChannelsSettingsPayload, WindowCloseBehavior, NarrowWindowPanelMode, UiScale, ReduceMotionPreference, TaskProcessDisplay, InteractionBehavior, MaxConcurrentSessions, WebAccessSettings, WebAccessSettingsPayload, PermissionPolicyMode, SmartCompactSettingsPatch, LiteratureReviewSettings, LiteratureReviewSettingsPatch, LiteratureReviewProbeResult } from "../types/settings.js";
 
 export async function getSettings(): Promise<InnoSettings> {
 	return apiFetch<InnoSettings>("/api/settings");
@@ -216,6 +216,13 @@ export async function saveUiScale(uiScale: UiScale): Promise<InnoSettings> {
 	return apiFetch<InnoSettings>("/api/settings/ui-scale", {
 		method: "PUT",
 		body: JSON.stringify({ uiScale }),
+	});
+}
+
+export async function saveReduceMotion(reduceMotion: ReduceMotionPreference): Promise<InnoSettings> {
+	return apiFetch<InnoSettings>("/api/settings/reduce-motion", {
+		method: "PUT",
+		body: JSON.stringify({ reduceMotion }),
 	});
 }
 

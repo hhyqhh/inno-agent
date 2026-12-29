@@ -13,9 +13,7 @@
 	--inno-home-folder-bot: var(--inno-accent);
 }
 .inno-ui-tabs--steps .inno-ui-tabs__trigger[aria-selected="true"] .inno-ws-step-art { transform: translateY(-2px) rotate(5deg); }
-@media (prefers-reduced-motion: no-preference) {
-	.inno-ui-tabs--steps .inno-ui-tabs__trigger:hover:not([aria-selected="true"]):not(:disabled) .inno-ws-step-art { transform: translateY(-2px) rotate(-6deg); }
-}
+:root[data-effective-motion="full"] .inno-ui-tabs--steps .inno-ui-tabs__trigger:hover:not([aria-selected="true"]):not(:disabled) .inno-ws-step-art { transform: translateY(-2px) rotate(-6deg); }
 @media (max-width: 640px) {
 	.inno-ws-dialog .inno-ui-tabs--steps .inno-ui-tabs__label { flex-direction: column; gap: 4px; }
 }
@@ -43,51 +41,47 @@
 	border-radius: 15px; background: var(--inno-reminder-stack-1-bg); pointer-events: none;
 }
 .inno-task-stack[data-depth="3"]::before { inset: 18px 21px -10px; background: var(--inno-reminder-stack-2-bg); border-color: var(--inno-reminder-stack-2-border); }
-@media (any-hover: hover) and (any-pointer: fine) and (prefers-reduced-motion: no-preference) {
-	.inno-chat-welcome-section::after {
+@media (any-hover: hover) and (any-pointer: fine) {
+	:root[data-effective-motion="full"] .inno-chat-welcome-section::after {
 		content: ""; position: absolute; z-index: 0; left: 0; top: 0; width: clamp(360px, 46vw, 610px); height: 355px; pointer-events: none; opacity: 0;
 		background: radial-gradient(ellipse 45% 48% at 40% 49%, var(--inno-welcome-glide-1), transparent 99%), radial-gradient(ellipse 39% 47% at 63% 49%, var(--inno-welcome-glide-2), transparent 99%);
 		transform: translate(-50%, -50%) translate3d(var(--mx, 0px), var(--my, 0px), 0); transition: opacity 380ms ease-out;
 	}
-	.inno-chat-welcome-section[data-glide]::after { opacity: .62; transition-duration: 230ms; }
-	.inno-chat-welcome-section:has(.inno-composer-card:focus-within)::after { opacity: .1 !important; }
-	.inno-composer-card--welcome::after {
+	:root[data-effective-motion="full"] .inno-chat-welcome-section[data-glide]::after { opacity: .62; transition-duration: 230ms; }
+	:root[data-effective-motion="full"] .inno-chat-welcome-section:has(.inno-composer-card:focus-within)::after { opacity: .1 !important; }
+	:root[data-effective-motion="full"] .inno-composer-card--welcome::after {
 		content: ""; position: absolute; pointer-events: none; inset: -1px; border-radius: inherit; padding: 1.5px;
 		background: radial-gradient(ellipse 174px 135px at var(--rim-x, 50%) var(--rim-y, 50%), var(--inno-composer-rim-start), var(--inno-composer-rim-mid) 40%, var(--inno-composer-rim-end) 68%, transparent);
 		mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0); mask-composite: exclude; opacity: 0; transition: opacity .26s ease-out;
 	}
-	.inno-chat-welcome-section[data-glide] .inno-composer-card--welcome:not(:focus-within)::after { opacity: .61; }
-	.inno-chat-welcome-section:not([data-intro]) .inno-welcome-title:hover svg path:last-of-type { transform-box: fill-box; transform-origin: center; animation: innoWelcomeTwinkle .56s cubic-bezier(.22, .7, .35, 1); }
-	.inno-chat-welcome-section:not([data-intro]) .inno-welcome-title:hover .inno-welcome-accent::after { transform-origin: center left; animation: innoWelcomeFlourish .55s ease-out; }
+	:root[data-effective-motion="full"] .inno-chat-welcome-section[data-glide] .inno-composer-card--welcome:not(:focus-within)::after { opacity: .61; }
+	:root[data-effective-motion="full"] .inno-chat-welcome-section:not([data-intro]) .inno-welcome-title:hover svg path:last-of-type { transform-box: fill-box; transform-origin: center; animation: innoWelcomeTwinkle .56s cubic-bezier(.22, .7, .35, 1); }
+	:root[data-effective-motion="full"] .inno-chat-welcome-section:not([data-intro]) .inno-welcome-title:hover .inno-welcome-accent::after { transform-origin: center left; animation: innoWelcomeFlourish .55s ease-out; }
 }
-@media (prefers-reduced-motion: no-preference) {
-	@keyframes innoWelcomeRise { from { opacity: 0; transform: translateY(var(--rise, 8px)); } to { opacity: 1; transform: translateY(0); } }
-	@keyframes innoWelcomeInk { from { opacity: 0; stroke-dashoffset: 64; } 18% { opacity: 1; } to { opacity: 1; stroke-dashoffset: 0; } }
-	@keyframes innoWelcomeSpark { 0% { opacity: 0; transform: scale(.25) rotate(-25deg); } 58% { opacity: 1; transform: scale(1.13) rotate(4deg); } 100% { opacity: 1; transform: scale(1) rotate(0deg); } }
-	@keyframes innoWelcomeLine { from { opacity: 0; transform: scaleX(.05); } to { opacity: .85; transform: scaleX(1); } }
-	@keyframes innoWelcomeTwinkle { 0% { transform: rotate(0) scale(1); } 30% { transform: rotate(24deg) scale(1.28); } 100% { transform: rotate(90deg) scale(1); } }
-	@keyframes innoWelcomeFlourish { 0%, 100% { transform: scaleX(1); } 32% { transform: scaleX(.85); } 67% { transform: scaleX(1.04); } }
-	@keyframes innoTaskDeckRise { from { opacity: .36; transform: translateY(7px) scale(.97); } to { opacity: 1; transform: none; } }
-	@keyframes innoTaskTurn { from { opacity: .36; transform: translateX(var(--offset, 9px)); } to { opacity: 1; transform: none; } }
-	[data-intro] .inno-welcome-title svg path:first-of-type { stroke-dasharray: 64 64; animation: innoWelcomeInk 410ms cubic-bezier(.32, .55, .19, 1) backwards; }
-	[data-intro] .inno-welcome-title svg path:nth-of-type(2) { --rise: 2px; animation: innoWelcomeRise 255ms cubic-bezier(.21, .82, .26, 1) 146ms backwards; }
-	[data-intro] .inno-welcome-title svg path:last-of-type { transform-box: fill-box; transform-origin: center; animation: innoWelcomeSpark 410ms ease-out 235ms backwards; }
-	[data-intro] .inno-welcome-title > span { --rise: 6px; animation: innoWelcomeRise 430ms cubic-bezier(.21, .82, .26, 1) 38ms backwards; }
-	[data-intro] .inno-welcome-accent::after { transform-origin: left center; animation: innoWelcomeLine 425ms cubic-bezier(.21, .82, .26, 1) 220ms backwards; }
-	[data-intro] .inno-chat-welcome-stage > .inno-composer { --rise: 10px; animation: innoWelcomeRise 455ms cubic-bezier(.21, .82, .26, 1) 110ms backwards; }
-	[data-intro] .inno-skill-pill { --rise: 6px; animation: innoWelcomeRise 345ms cubic-bezier(.21, .82, .26, 1) 205ms backwards; }
-	[data-intro] .inno-skill-pill:nth-child(2) { animation-delay: 230ms; }
-	[data-intro] .inno-skill-pill:nth-child(3) { animation-delay: 255ms; }
-	[data-intro] .inno-skill-pill:nth-child(4) { animation-delay: 280ms; }
-	[data-intro] .inno-skill-pill:nth-child(5) { animation-delay: 305ms; }
-	[data-intro] .inno-home-divider { --rise: 0px; animation: innoWelcomeRise 300ms ease-out 278ms backwards; }
-	[data-intro] .inno-home-recents { --rise: 8px; animation: innoWelcomeRise 410ms cubic-bezier(.21, .82, .26, 1) 316ms backwards; }
-	[data-intro] .inno-home-brief-right { --rise: 8px; animation: innoWelcomeRise 410ms cubic-bezier(.21, .82, .26, 1) 354ms backwards; }
-	.inno-task-card--rise { animation: innoTaskDeckRise .24s cubic-bezier(.2, .76, .2, 1); }
-	.inno-task-card--prev { --offset: -9px; animation: innoTaskTurn .19s ease-out; }
-	.inno-task-card--next { --offset: 9px; animation: innoTaskTurn .19s ease-out; }
-}
-@media (prefers-reduced-motion: reduce) {
-	.inno-chat-welcome-viewport::before, .inno-chat-welcome-stage--brief { transition: none; }
-}
+@keyframes innoWelcomeRise { from { opacity: 0; transform: translateY(var(--rise, 8px)); } to { opacity: 1; transform: translateY(0); } }
+@keyframes innoWelcomeInk { from { opacity: 0; stroke-dashoffset: 64; } 18% { opacity: 1; } to { opacity: 1; stroke-dashoffset: 0; } }
+@keyframes innoWelcomeSpark { 0% { opacity: 0; transform: scale(.25) rotate(-25deg); } 58% { opacity: 1; transform: scale(1.13) rotate(4deg); } 100% { opacity: 1; transform: scale(1) rotate(0deg); } }
+@keyframes innoWelcomeLine { from { opacity: 0; transform: scaleX(.05); } to { opacity: .85; transform: scaleX(1); } }
+@keyframes innoWelcomeTwinkle { 0% { transform: rotate(0) scale(1); } 30% { transform: rotate(24deg) scale(1.28); } 100% { transform: rotate(90deg) scale(1); } }
+@keyframes innoWelcomeFlourish { 0%, 100% { transform: scaleX(1); } 32% { transform: scaleX(.85); } 67% { transform: scaleX(1.04); } }
+@keyframes innoTaskDeckRise { from { opacity: .36; transform: translateY(7px) scale(.97); } to { opacity: 1; transform: none; } }
+@keyframes innoTaskTurn { from { opacity: .36; transform: translateX(var(--offset, 9px)); } to { opacity: 1; transform: none; } }
+:root[data-effective-motion="full"] [data-intro] .inno-welcome-title svg path:first-of-type { stroke-dasharray: 64 64; animation: innoWelcomeInk 410ms cubic-bezier(.32, .55, .19, 1) backwards; }
+:root[data-effective-motion="full"] [data-intro] .inno-welcome-title svg path:nth-of-type(2) { --rise: 2px; animation: innoWelcomeRise 255ms cubic-bezier(.21, .82, .26, 1) 146ms backwards; }
+:root[data-effective-motion="full"] [data-intro] .inno-welcome-title svg path:last-of-type { transform-box: fill-box; transform-origin: center; animation: innoWelcomeSpark 410ms ease-out 235ms backwards; }
+:root[data-effective-motion="full"] [data-intro] .inno-welcome-title > span { --rise: 6px; animation: innoWelcomeRise 430ms cubic-bezier(.21, .82, .26, 1) 38ms backwards; }
+:root[data-effective-motion="full"] [data-intro] .inno-welcome-accent::after { transform-origin: left center; animation: innoWelcomeLine 425ms cubic-bezier(.21, .82, .26, 1) 220ms backwards; }
+:root[data-effective-motion="full"] [data-intro] .inno-chat-welcome-stage > .inno-composer { --rise: 10px; animation: innoWelcomeRise 455ms cubic-bezier(.21, .82, .26, 1) 110ms backwards; }
+:root[data-effective-motion="full"] [data-intro] .inno-skill-pill { --rise: 6px; animation: innoWelcomeRise 345ms cubic-bezier(.21, .82, .26, 1) 205ms backwards; }
+:root[data-effective-motion="full"] [data-intro] .inno-skill-pill:nth-child(2) { animation-delay: 230ms; }
+:root[data-effective-motion="full"] [data-intro] .inno-skill-pill:nth-child(3) { animation-delay: 255ms; }
+:root[data-effective-motion="full"] [data-intro] .inno-skill-pill:nth-child(4) { animation-delay: 280ms; }
+:root[data-effective-motion="full"] [data-intro] .inno-skill-pill:nth-child(5) { animation-delay: 305ms; }
+:root[data-effective-motion="full"] [data-intro] .inno-home-divider { --rise: 0px; animation: innoWelcomeRise 300ms ease-out 278ms backwards; }
+:root[data-effective-motion="full"] [data-intro] .inno-home-recents { --rise: 8px; animation: innoWelcomeRise 410ms cubic-bezier(.21, .82, .26, 1) 316ms backwards; }
+:root[data-effective-motion="full"] [data-intro] .inno-home-brief-right { --rise: 8px; animation: innoWelcomeRise 410ms cubic-bezier(.21, .82, .26, 1) 354ms backwards; }
+:root[data-effective-motion="full"] .inno-task-card--rise { animation: innoTaskDeckRise .24s cubic-bezier(.2, .76, .2, 1); }
+:root[data-effective-motion="full"] .inno-task-card--prev { --offset: -9px; animation: innoTaskTurn .19s ease-out; }
+:root[data-effective-motion="full"] .inno-task-card--next { --offset: 9px; animation: innoTaskTurn .19s ease-out; }
+:root[data-effective-motion="reduce"] :is(.inno-chat-welcome-viewport::before, .inno-chat-welcome-stage--brief) { transition: none; }
 :is([data-window-resizing], [data-window-layout-resizing]) .inno-home-card { box-shadow: none; transition: none; }

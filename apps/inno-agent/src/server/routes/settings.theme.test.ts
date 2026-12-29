@@ -83,4 +83,26 @@ describe("theme settings", () => {
 
 		expect((await send({ interactionBehavior: "invalid" })).status).toBe(400);
 	});
+
+	it("persists reduceMotion on/off, resets system back to default, and rejects invalid values", async () => {
+		const configStore = createMemoryConfigStore({ providers: {}, ui: { theme: "light", closeBehavior: "ask", mathSingleDollar: false } } as InnoConfig);
+		const app = routeTestApp((router) => registerSettingsUiRoutes(router, { configStore, buildSafeSettings }));
+		const send = (payload: unknown) => requestJson<SafeSettings>(app, "PUT", "/api/settings/reduce-motion", payload);
+
+		const on = await send({ reduceMotion: "on" });
+		expect(on.status).toBe(200);
+		expect(configStore.get().ui?.reduceMotion).toBe("on");
+		expect(on.body.ui?.reduceMotion).toBe("on");
+
+		const off = await send({ reduceMotion: "off" });
+		expect(off.status).toBe(200);
+		expect(configStore.get().ui?.reduceMotion).toBe("off");
+		expect(off.body.ui?.reduceMotion).toBe("off");
+
+		const system = await send({ reduceMotion: "system" });
+		expect(system.status).toBe(200);
+		expect(configStore.get().ui?.reduceMotion).toBeUndefined();
+
+		expect((await send({ reduceMotion: "always" })).status).toBe(400);
+	});
 });

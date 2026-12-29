@@ -12,6 +12,7 @@ import { useTerminalStore } from "../stores/terminal-store.js";
 import { useWorkspaceStore } from "../stores/workspace-store.js";
 import { ensureWindowForPanel } from "../stores/window-expansion.js";
 import { createWebLogger } from "../utils/logger.js";
+import { isReducedMotionPreferred } from "../utils/reduce-motion.js";
 
 const workspacePanelLogger = createWebLogger("workspace-panel");
 import {
@@ -363,8 +364,7 @@ function WorkspacePanelContent({ mode, width, onModeChange, onWidthChange, onRes
 	const commitWorkspaceWidth = useCallback((nextWidth: number, fullscreen = false, animatePptxLanding = false) => {
 		const panel = panelRef.current;
 		flushSync(() => {
-			if (!fullscreen && animatePptxLanding && panel
-				&& !window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) {
+			if (!fullscreen && animatePptxLanding && panel && !isReducedMotionPreferred()) {
 				// Keep the PPT canvas pinned while the panel slides into its
 				// post-expansion width so PPTist resizes once on landing.
 				const inset = panel.clientLeft + (merged ? 3 : 0);
@@ -687,7 +687,7 @@ function WorkspacePanelContent({ mode, width, onModeChange, onWidthChange, onRes
 			const currentWidth = panelRef.current?.querySelector<HTMLElement>(".inno-ui-tab-panel")?.getBoundingClientRect().width;
 			setSettledWidth(currentWidth && currentWidth > 0 ? currentWidth : settledWidth ?? Math.max(1, resolvedWidth - (merged ? 3 : 0)));
 		} else if (mode === "full" || previousMode === "full") {
-			if (panel?.querySelector(ACTIVE_PPTX_VIEWPORT) && !window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) {
+			if (panel?.querySelector(ACTIVE_PPTX_VIEWPORT) && !isReducedMotionPreferred()) {
 				// PPTist resizes its canvas for each iframe width change. Keep the
 				// fullscreen content width while the workbench clips the moving panel.
 				const fullWidth = (merged ? panel?.parentElement?.getBoundingClientRect().width ?? 0

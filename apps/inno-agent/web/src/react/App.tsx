@@ -70,6 +70,10 @@ function initializeApp(): Promise<void> {
 function MainApp() {
 	const { t } = useTranslation();
 	const isDesktopWindow = isDesktopApp();
+	const [startupRevealed, setStartupRevealed] = useState(() => !(
+		document.documentElement.dataset.innoElectronOverlay === "1"
+		&& typeof getDesktopBridge()?.onStartupReveal === "function"
+	));
 	const [workbenchLayout, setWorkbenchLayout] = useState(() => hasWorkbenchSidebar(window.innerWidth, isDesktopWindow));
 	const isWindowsDesktop = isDesktopWindow && /Win/i.test(window.navigator.platform);
 	const [isMacFullScreen, setIsMacFullScreen] = useState(false);
@@ -178,6 +182,19 @@ function MainApp() {
 		let notified = false;
 		let frameId = 0;
 		let cancelIdlePreload: (() => void) | null = null;
+		let revealFallbackTimer = 0;
+		let unsubscribeReveal: (() => void) | undefined;
+		const revealListener = getDesktopBridge()?.onStartupReveal;
+		if (document.documentElement.dataset.innoElectronOverlay === "1" && typeof revealListener === "function") {
+			const markRevealed = () => {
+				if (cancelled) return;
+				delete document.documentElement.dataset.innoElectronOverlay;
+				setStartupRevealed(true);
+			};
+			unsubscribeReveal = revealListener(markRevealed);
+			// Safety fallback in case the overlay is torn down without emitting reveal.
+			revealFallbackTimer = window.setTimeout(markRevealed, 5000);
+		}
 		const notifyReady = () => {
 			if (cancelled || notified) return;
 			notified = true;
@@ -207,6 +224,8 @@ function MainApp() {
 		return () => {
 			cancelled = true;
 			window.clearTimeout(fallbackTimer);
+			if (revealFallbackTimer) window.clearTimeout(revealFallbackTimer);
+			unsubscribeReveal?.();
 			if (frameId) window.cancelAnimationFrame(frameId);
 			cancelIdlePreload?.();
 			window.removeEventListener(NAVIGATION_HISTORY_CHANGE_EVENT, updateNavigation);
@@ -718,9 +737,9 @@ function MainApp() {
 	const browserFullscreen = !workbenchLayout && layoutWorkspaceMode === "full";
 	const chatElement = useMemo(() => (
 		chatVisible
-			? <ChatCenter onPreviewFile={openFilePreview} desktopHeaderHost={workbenchLayout ? desktopHeaderHost : undefined} searchTarget={searchTarget} onSearchTargetHandled={clearSearchTarget} />
+			? <ChatCenter onPreviewFile={openFilePreview} desktopHeaderHost={workbenchLayout ? desktopHeaderHost : undefined} searchTarget={searchTarget} onSearchTargetHandled={clearSearchTarget} introReady={startupRevealed} />
 			: undefined
-	), [chatVisible, openFilePreview, workbenchLayout, desktopHeaderHost, searchTarget, clearSearchTarget]);
+	), [chatVisible, openFilePreview, workbenchLayout, desktopHeaderHost, searchTarget, clearSearchTarget, startupRevealed]);
 	const workspaceTabsElement = useMemo(() => (
 		workbenchLayout ? <WorkspacePreviewTabs resizing={workspaceResizing || sidebarResizing} /> : undefined
 	), [workbenchLayout, workspaceResizing, sidebarResizing]);

@@ -11,7 +11,7 @@ import {
 	writeSidebarRowMode,
 	type SidebarRowMode,
 } from "../sidebar/sidebar-prefs.js";
-import type { InteractionBehavior, MaxConcurrentSessions, NarrowWindowPanelMode, TaskProcessDisplay, UiScale, WindowCloseBehavior } from "../../types/settings.js";
+import type { InteractionBehavior, MaxConcurrentSessions, NarrowWindowPanelMode, ReduceMotionPreference, TaskProcessDisplay, UiScale, WindowCloseBehavior } from "../../types/settings.js";
 import { SettingsSection, SettingsGroup, SettingsCard, SettingsRow } from "./primitives.js";
 import { Select, SelectContent, SelectOption, SelectTrigger, SelectValue, Switch, Button } from "../ui/index.js";
 
@@ -156,6 +156,37 @@ function UiScaleSelect() {
 			<SelectContent align="end">
 				<SelectOption value="comfortable" label={t("settings.uiScale.options.comfortable")} />
 				<SelectOption value="compact" label={t("settings.uiScale.options.compact")} />
+			</SelectContent>
+		</Select>
+	);
+}
+
+function ReduceMotionSelect() {
+	const { t } = useTranslation();
+	const state = useSettingsStore(
+		useShallow((s) => ({
+			preference: s.settings?.ui?.reduceMotion ?? "system",
+			isSaving: s.isSavingReduceMotion,
+			isReady: s.settings !== null,
+		})),
+	);
+
+	function handleChange(value: string) {
+		if (value !== "system" && value !== "on" && value !== "off") return;
+		void useSettingsStore.getState().saveReduceMotion(value as ReduceMotionPreference).catch(() => undefined);
+	}
+
+	return (
+		<Select
+			value={state.preference}
+			disabled={!state.isReady || state.isSaving}
+			onValueChange={handleChange}
+		>
+			<SelectTrigger className="min-w-28 text-xs" aria-label={t("settings.reduceMotion.title")}><SelectValue /></SelectTrigger>
+			<SelectContent align="end">
+				<SelectOption value="system" label={t("settings.reduceMotion.options.system")} />
+				<SelectOption value="on" label={t("settings.reduceMotion.options.on")} />
+				<SelectOption value="off" label={t("settings.reduceMotion.options.off")} />
 			</SelectContent>
 		</Select>
 	);
@@ -340,6 +371,11 @@ export function GeneralSettings() {
 						label={t("settings.uiScale.title")}
 						description={t("settings.sections.general.uiScaleDesc", "调整页面使用的基础字号和元素尺寸")}
 						control={<UiScaleSelect />}
+					/>
+					<SettingsRow
+						label={t("settings.reduceMotion.title")}
+						description={t("settings.sections.general.reduceMotionDesc")}
+						control={<ReduceMotionSelect />}
 					/>
 					<SettingsRow
 						label={t("settings.sidebarRowMode.title", "会话列表显示")}

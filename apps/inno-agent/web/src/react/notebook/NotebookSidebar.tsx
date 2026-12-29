@@ -6,6 +6,7 @@ import { filterNotebookPages, useNotebookStore, type NotebookView } from "../../
 import type { WikiPageSummary, WikiPageType } from "../../types/wiki.js";
 import { Button, IconButton, Input, promptConfirm, Spinner } from "../ui/index.js";
 import { getTypeBadgeStyle, getTypeColor, graphCategory, SIDEBAR_FILTER_TYPES } from "./wiki-type-meta.js";
+import { isReducedMotionPreferred } from "../../utils/reduce-motion.js";
 
 const HIDDEN_SIDEBAR_STATE = {
 	allPages: [] as WikiPageSummary[],
@@ -110,10 +111,7 @@ export function NotebookSidebar({
 				&& targetRect.bottom <= containerRect.bottom;
 			if (comfortablyVisible) return;
 
-			const reducedMotion = typeof window !== "undefined"
-				&& typeof window.matchMedia === "function"
-				&& window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-			const behavior: ScrollBehavior = reducedMotion ? "auto" : "smooth";
+			const behavior: ScrollBehavior = isReducedMotionPreferred() ? "auto" : "smooth";
 
 			// Mirror SessionSidebar: center the selected row in the sidebar viewport,
 			// clamping cleanly to the scroll bounds.

@@ -5,6 +5,7 @@ import { useTranslation } from "react-i18next";
 import type { SessionMeta } from "../../api/sessions.js";
 import type { WorkspaceMeta } from "../../api/workspaces.js";
 import { DEFAULT_FLAT_SESSION_ROW_HEIGHT, measureFlatSessionRow } from "./VirtualFlatSessionList.js";
+import { isReducedMotionPreferred } from "../../utils/reduce-motion.js";
 import {
 	escapeAttrValue,
 	PINNED_SESSIONS_STORAGE_KEY,
@@ -461,10 +462,7 @@ export function useSidebarGroups({
 				&& targetRect.bottom <= containerRect.bottom - bottomMargin;
 			if (comfortablyVisible) return;
 
-			const reducedMotion = typeof window !== "undefined"
-				&& typeof window.matchMedia === "function"
-				&& window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-			const behavior: ScrollBehavior = reducedMotion ? "auto" : "smooth";
+			const behavior: ScrollBehavior = isReducedMotionPreferred() ? "auto" : "smooth";
 
 			if (containerRect.height > 0 && targetRect.height > 0 && typeof container.scrollTo === "function") {
 				const maxScrollTop = Math.max(0, container.scrollHeight - container.clientHeight);

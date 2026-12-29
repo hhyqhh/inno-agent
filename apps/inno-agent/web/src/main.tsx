@@ -5,6 +5,7 @@ import "./stores/theme-store.js";
 import { Component, StrictMode, useEffect, type ErrorInfo, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "./react/App.js";
+import { ReduceMotionProvider } from "./react/ReduceMotionProvider.js";
 import { TooltipProvider } from "./react/ui/index.js";
 import { recoverFromDynamicImportError } from "./utils/dynamic-import-recovery.js";
 import { webLogger } from "./utils/logger.js";
@@ -64,9 +65,11 @@ createRoot(rootEl).render(
 	<StrictMode>
 		<AppErrorBoundary>
 			<StartupReadyNotifier />
-			<TooltipProvider delayDuration={220} skipDelayDuration={0}>
-				<App />
-			</TooltipProvider>
+			<ReduceMotionProvider>
+				<TooltipProvider delayDuration={220} skipDelayDuration={0}>
+					<App />
+				</TooltipProvider>
+			</ReduceMotionProvider>
 		</AppErrorBoundary>
 	</StrictMode>,
 );

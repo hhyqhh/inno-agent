@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useChatStore } from "../../stores/chat-store.js";
 import type { PendingQuestion } from "../../types/chat.js";
+import { isReducedMotionPreferred } from "../../utils/reduce-motion.js";
 import {
 	DISCLOSURE_TOP_GUTTER_PX,
 	STICK_TO_BOTTOM_THRESHOLD_PX,
@@ -235,9 +236,7 @@ export function useChatScroll({
 				const traceToggle = event.target.closest(
 					".inno-trace-process-toggle[aria-expanded], .inno-trace-row-toggle[aria-expanded]",
 				);
-				const reducedMotion = typeof window.matchMedia === "function"
-					&& window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-				if (traceToggle && !reducedMotion) {
+				if (traceToggle && !isReducedMotionPreferred()) {
 					armDisclosureAnimating();
 				}
 			}

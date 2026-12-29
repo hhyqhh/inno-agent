@@ -20,6 +20,7 @@ import {
 	saveCloseBehavior,
 	saveNarrowWindowPanelMode,
 	saveUiScale,
+	saveReduceMotion,
 	saveTaskProcessDisplay,
 	saveInteractionBehavior,
 	saveMaxConcurrentSessions,
@@ -32,11 +33,13 @@ import {
 	type ContentHubPayload,
 	type OcrSettingsPayload,
 } from "../api/settings.js";
+import { applyReduceMotion, readCachedReduceMotion, syncEffectiveMotion } from "../utils/reduce-motion.js";
 import type {
 	InnoThinkingLevel,
 	WindowCloseBehavior,
 	NarrowWindowPanelMode,
 	UiScale,
+	ReduceMotionPreference,
 	TaskProcessDisplay,
 	InteractionBehavior,
 	MaxConcurrentSessions,
@@ -71,6 +74,11 @@ try {
 		if (cached === "comfortable" || cached === "compact") {
 			document.documentElement.dataset.uiScale = cached;
 		}
+		const cachedMotion = readCachedReduceMotion();
+		if (cachedMotion === "on" || cachedMotion === "off") {
+			document.documentElement.dataset.reduceMotion = cachedMotion;
+		}
+		syncEffectiveMotion();
 	}
 } catch {
 	// Ignore storage read failures.
@@ -94,6 +102,7 @@ type SettingsSavingFlag =
 	| "isSavingCloseBehavior"
 	| "isSavingNarrowWindowPanelMode"
 	| "isSavingUiScale"
+	| "isSavingReduceMotion"
 	| "isSavingTaskProcessDisplay"
 	| "isSavingInteractionBehavior"
 	| "isSavingMaxConcurrentSessions"
@@ -120,6 +129,7 @@ export interface SettingsState {
 	isSavingCloseBehavior: boolean;
 	isSavingNarrowWindowPanelMode: boolean;
 	isSavingUiScale: boolean;
+	isSavingReduceMotion: boolean;
 	isSavingTaskProcessDisplay: boolean;
 	isSavingInteractionBehavior: boolean;
 	isSavingMaxConcurrentSessions: boolean;
@@ -144,6 +154,7 @@ export interface SettingsState {
 	saveCloseBehavior: (closeBehavior: WindowCloseBehavior) => Promise<void>;
 	saveNarrowWindowPanelMode: (mode: NarrowWindowPanelMode) => Promise<void>;
 	saveUiScale: (scale: UiScale) => Promise<void>;
+	saveReduceMotion: (preference: ReduceMotionPreference) => Promise<void>;
 	saveTaskProcessDisplay: (mode: TaskProcessDisplay) => Promise<void>;
 	saveInteractionBehavior: (behavior: InteractionBehavior) => Promise<void>;
 	saveMaxConcurrentSessions: (limit: MaxConcurrentSessions) => Promise<void>;
@@ -196,6 +207,7 @@ export function createSettingsStore() {
 			isSavingCloseBehavior: false,
 			isSavingNarrowWindowPanelMode: false,
 			isSavingUiScale: false,
+			isSavingReduceMotion: false,
 			isSavingTaskProcessDisplay: false,
 			isSavingInteractionBehavior: false,
 			isSavingMaxConcurrentSessions: false,
@@ -209,6 +221,7 @@ export function createSettingsStore() {
 					const settings = await getSettings();
 					set({ settings });
 					applyUiScale(settings?.ui?.uiScale);
+					applyReduceMotion(settings?.ui?.reduceMotion);
 					useHomeShortcutsStore.getState().hydrate(settings?.ui?.homeShortcuts);
 					useWorkspaceStore.getState().hydrateRecentFiles(settings?.ui?.recentFiles);
 					hydrateSidebarState(settings?.ui?.sidebarState);
@@ -322,6 +335,22 @@ export function createSettingsStore() {
 					throw err;
 				} finally {
 					set({ isSavingUiScale: false });
+				}
+			},
+
+			async saveReduceMotion(preference: ReduceMotionPreference): Promise<void> {
+				set({ isSavingReduceMotion: true, error: null });
+				applyReduceMotion(preference);
+				try {
+					const settings = await saveReduceMotion(preference);
+					set({ settings });
+					applyReduceMotion(settings?.ui?.reduceMotion);
+				} catch (err) {
+					applyReduceMotion(get().settings?.ui?.reduceMotion);
+					set({ error: err instanceof Error ? err.message : "Failed to save reduce motion preference" });
+					throw err;
+				} finally {
+					set({ isSavingReduceMotion: false });
 				}
 			},
 

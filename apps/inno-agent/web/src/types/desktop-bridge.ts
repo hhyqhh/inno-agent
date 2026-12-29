@@ -52,6 +52,7 @@ export type DesktopBridge = {
 	onCloseRequest?(callback: () => void): () => void;
 	respondCloseRequest?(action: "hide" | "quit" | "cancel", remember: boolean): Promise<void> | void;
 	notifyStartupReady?(): void;
+	onStartupReveal?(callback: () => void): () => void;
 	getUpdateState?(): Promise<AppUpdateState | null>;
 	checkForUpdates?(options?: { skipUpdateCheck?: boolean }): Promise<AppUpdateState | null>;
 	downloadUpdate?(): Promise<AppUpdateState | null>;

@@ -288,6 +288,7 @@ export function normalizeUiConfig(ui: Partial<InnoUiConfig> | undefined): InnoUi
 		mathSingleDollar: ui?.mathSingleDollar === true,
 		...(ui?.narrowWindowPanelMode === "direct" ? { narrowWindowPanelMode: "direct" } : {}),
 		...(ui?.uiScale === "compact" ? { uiScale: "compact" } : {}),
+		...(ui?.reduceMotion === "on" || ui?.reduceMotion === "off" ? { reduceMotion: ui.reduceMotion } : {}),
 		...(ui?.taskProcessDisplay === "expanded" ? { taskProcessDisplay: "expanded" } : {}),
 		...(ui?.interactionBehavior === "steer" ? { interactionBehavior: "steer" } : {}),
 		...(ui?.skipUpdateCheck === true ? { skipUpdateCheck: true } : {}),

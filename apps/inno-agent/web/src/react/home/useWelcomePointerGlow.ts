@@ -1,4 +1,5 @@
 import { useEffect, type RefObject } from "react";
+import { isReducedMotionPreferred, subscribeReducedMotionChange } from "../../utils/reduce-motion.js";
 
 /**
  * Tracks pointer position over the welcome stage on fine-pointer desktop devices
@@ -7,7 +8,7 @@ import { useEffect, type RefObject } from "react";
 export function useWelcomePointerGlow(stageRef: RefObject<HTMLElement | null>, active = true): void {
 	useEffect(() => {
 		if (!active || typeof window === "undefined" || typeof window.matchMedia !== "function") return;
-		const media = window.matchMedia("(any-hover: hover) and (any-pointer: fine) and (prefers-reduced-motion: no-preference)");
+		const media = window.matchMedia("(any-hover: hover) and (any-pointer: fine)");
 		const stage = stageRef.current;
 		if (!stage) return;
 
@@ -76,7 +77,7 @@ export function useWelcomePointerGlow(stageRef: RefObject<HTMLElement | null>, a
 		};
 
 		const onPointerMove = (event: PointerEvent) => {
-			if (!media.matches || event.pointerType === "touch" || event.buttons) {
+			if (!media.matches || isReducedMotionPreferred() || event.pointerType === "touch" || event.buttons) {
 				end();
 				return;
 			}
@@ -118,6 +119,9 @@ export function useWelcomePointerGlow(stageRef: RefObject<HTMLElement | null>, a
 		}
 		window.addEventListener("blur", end);
 		media.addEventListener?.("change", end);
+		const unsubscribeMotion = subscribeReducedMotionChange(() => {
+			if (isReducedMotionPreferred()) end();
+		});
 
 		return () => {
 			end();
@@ -132,6 +136,7 @@ export function useWelcomePointerGlow(stageRef: RefObject<HTMLElement | null>, a
 			}
 			window.removeEventListener("blur", end);
 			media.removeEventListener?.("change", end);
+			unsubscribeMotion();
 		};
 	}, [active, stageRef]);
 }

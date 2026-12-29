@@ -175,13 +175,12 @@
 	}
 }
 
-@media (prefers-reduced-motion: reduce) {
-	.inno-steer-message-wrap .inno-user-message,
-	.inno-steer-message-actions { transition: none; }
+:root[data-effective-motion="reduce"] :is(.inno-steer-message-wrap .inno-user-message, .inno-steer-message-actions) { transition: none; }
+:root[data-effective-motion="reduce"] :is(
 	.inno-steer-message-wrap:hover .inno-user-message,
 	.inno-steer-message-wrap:has(> .inno-steer-message-actions:has(:focus-visible)) .inno-user-message,
-	.inno-steer-message-actions { transform: none; }
-}
+	.inno-steer-message-actions
+) { transform: none; }
 
 /* ── Welcome inline subrow skin, gradient card & @container rules ── */
 .inno-composer--welcome .inno-composer-card--welcome {

@@ -76,3 +76,44 @@ describe("ChatWelcome time-based greeting", () => {
 		expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("中午好，想探索什么？");
 	});
 });
+
+describe("ChatWelcome intro animation gating", () => {
+	it("waits for introReady before enabling data-intro and finishing the intro window", () => {
+		vi.useFakeTimers();
+		const originalMatchMedia = window.matchMedia;
+		window.matchMedia = vi.fn().mockImplementation((query: string) => ({
+			matches: false,
+			media: query,
+			onchange: null,
+			addListener: vi.fn(),
+			removeListener: vi.fn(),
+			addEventListener: vi.fn(),
+			removeEventListener: vi.fn(),
+			dispatchEvent: vi.fn(),
+		}));
+
+		try {
+			const { container, rerender } = render(
+				<ChatWelcome questionHint={null} busyBlocker={null} composer={null} wsError="" introReady={false} />,
+			);
+			const section = container.querySelector("section.inno-chat-welcome-section");
+			expect(section?.hasAttribute("data-intro")).toBe(false);
+
+			// Waiting behind a startup overlay must not consume the 1500ms intro timer.
+			act(() => {
+				vi.advanceTimersByTime(2000);
+			});
+			expect(section?.hasAttribute("data-intro")).toBe(false);
+
+			rerender(<ChatWelcome questionHint={null} busyBlocker={null} composer={null} wsError="" introReady />);
+			expect(section?.hasAttribute("data-intro")).toBe(true);
+
+			act(() => {
+				vi.advanceTimersByTime(1500);
+			});
+			expect(section?.hasAttribute("data-intro")).toBe(false);
+		} finally {
+			window.matchMedia = originalMatchMedia;
+		}
+	});
+});

@@ -39,7 +39,7 @@
 	outline-offset: -2px;
 }
 
-@media (prefers-reduced-motion: reduce) {
+:root[data-effective-motion="reduce"] {
 	.inno-sidebar-view { animation: none; }
 }
 
@@ -175,7 +175,7 @@
 	background: transparent;
 }
 
-@media (prefers-reduced-motion: reduce) {
+:root[data-effective-motion="reduce"] {
 	.inno-ui-slider__fill-max.is-flowing,
 	.inno-ui-slider__conduit,
 	.inno-ui-slider[data-tier="max"] .inno-ui-slider__core {
@@ -220,7 +220,7 @@
 	to { transform: translateY(0.75em); opacity: 0; }
 }
 
-@media (prefers-reduced-motion: reduce) {
+:root[data-effective-motion="reduce"] {
 	.inno-ui-rolling-label__item.is-entering,
 	.inno-ui-rolling-label__item.is-leaving {
 		animation: none;

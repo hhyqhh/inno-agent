@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { useWelcomePointerGlow } from "../home/useWelcomePointerGlow.js";
 import { TerminalDrawer } from "../terminal/TerminalDrawer.js";
+import { isReducedMotionPreferred } from "../../utils/reduce-motion.js";
 
 export type WelcomeGreetingPeriod = "morning" | "noon" | "afternoon" | "evening" | "lateNight";
 
@@ -26,6 +27,8 @@ interface ChatWelcomeProps {
 	wsError: string;
 	/** Floating notice rendered over the welcome area. */
 	topOverlay?: ReactNode;
+	/** Delays the one-shot intro animation until any startup overlay begins exiting. */
+	introReady?: boolean;
 }
 
 export function ChatWelcome({
@@ -39,15 +42,13 @@ export function ChatWelcome({
 	compactHome = false,
 	wsError,
 	topOverlay,
+	introReady = true,
 }: ChatWelcomeProps) {
 	const { t } = useTranslation();
 	const iaGradId = useId();
 	const sectionRef = useRef<HTMLElement | null>(null);
-	const [introActive, setIntroActive] = useState(() =>
-		typeof window !== "undefined"
-		&& typeof window.matchMedia === "function"
-		&& !window.matchMedia("(prefers-reduced-motion: reduce)").matches,
-	);
+	const [introDone, setIntroDone] = useState(() => isReducedMotionPreferred());
+	const introActive = introReady && !introDone;
 	const [greetingPeriod, setGreetingPeriod] = useState<WelcomeGreetingPeriod>(() =>
 		getWelcomeGreetingPeriod(),
 	);
@@ -80,7 +81,7 @@ export function ChatWelcome({
 		if (!section) return;
 		const controller = new AbortController();
 		const done = () => {
-			setIntroActive(false);
+			setIntroDone(true);
 			controller.abort();
 		};
 		const timer = window.setTimeout(done, 1500);

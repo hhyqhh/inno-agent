@@ -187,7 +187,7 @@
 }
 
 /* Global reduced-motion kill switch + marquee mask fallback. */
-@media (prefers-reduced-motion: reduce) {
+:root[data-effective-motion="reduce"] {
 	.inno-composer-model-menu,
 	.inno-sidebar-title-marquee {
 		animation: none;
@@ -196,10 +196,10 @@
 		-webkit-mask-image: linear-gradient(to right, #000 0%, #000 calc(100% - 8px), rgba(0, 0, 0, 0.78) calc(100% - 3px), transparent 100%);
 		mask-image: linear-gradient(to right, #000 0%, #000 calc(100% - 8px), rgba(0, 0, 0, 0.78) calc(100% - 3px), transparent 100%);
 	}
-	*, *::before, *::after {
-		animation-duration: 0.01ms !important;
+	&, *, *::before, *::after {
+		animation-duration: 0.001ms !important;
 		animation-iteration-count: 1 !important;
-		transition-duration: 0.01ms !important;
+		transition-duration: 0.001ms !important;
 		scroll-behavior: auto !important;
 	}
 }

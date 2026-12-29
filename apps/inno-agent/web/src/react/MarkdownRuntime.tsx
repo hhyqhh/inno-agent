@@ -15,6 +15,7 @@ import {
 import { ResilientCodeRenderer, SPECIAL_CODE_RENDERERS } from "./markdown/special-renderers.js";
 import { EnhancedTable } from "./markdown/EnhancedTable.js";
 import { createWebLogger } from "../utils/logger.js";
+import { isReducedMotionPreferred } from "../utils/reduce-motion.js";
 
 const runtimeLogger = createWebLogger("markdown-runtime");
 import { EnhancedLink } from "./markdown/EnhancedLink.js";
@@ -212,9 +213,7 @@ const STREAM_ANIMATION_SETTLE_MS = 360;
 const RTL_CHAR_RE = /[\u0591-\u07FF\uFB1D-\uFDFD\uFE70-\uFEFC]/;
 
 function prefersReducedMotion(): boolean {
-	return typeof window !== "undefined"
-		&& typeof window.matchMedia === "function"
-		&& window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+	return isReducedMotionPreferred();
 }
 
 export const MarkdownRuntime = memo(function MarkdownRuntime({ content, streaming = false, animate, compact = false, plainCode = false, className, mermaidPlugin }: MarkdownRuntimeProps) {

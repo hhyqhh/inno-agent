@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { observeSharedResize } from "../hooks.js";
+import { isReducedMotionPreferred, subscribeReducedMotionChange } from "../../utils/reduce-motion.js";
 
 // Reference ZCode's TaskTitleOverflowText: 24px right-edge fade when idle,
 // 1s hover dwell before scrolling, seamless duplicate-track loop at 40px/s
@@ -78,9 +79,6 @@ export function SessionTitleOverflowText({ text, weightClass }: { text: string; 
 			return;
 		}
 
-		const reducedMotionQuery = typeof window.matchMedia === "function"
-			? window.matchMedia("(prefers-reduced-motion: reduce)")
-			: null;
 		const hoverTarget = textElement.closest<HTMLElement>("[data-session-id]") ?? textElement;
 		let animations: Animation[] = [];
 		let startTimer: number | null = null;
@@ -95,7 +93,7 @@ export function SessionTitleOverflowText({ text, weightClass }: { text: string; 
 			setIsMarqueeActive(false);
 		};
 		const startMarquee = () => {
-			if (reducedMotionQuery?.matches) return;
+			if (isReducedMotionPreferred()) return;
 			stopMarquee();
 			const totalDuration = duration + TITLE_MARQUEE_PAUSE_SECONDS;
 			const movementEndOffset = duration / totalDuration;
@@ -133,24 +131,24 @@ export function SessionTitleOverflowText({ text, weightClass }: { text: string; 
 			setIsMarqueeActive(true);
 		};
 		const scheduleMarquee = () => {
-			if (reducedMotionQuery?.matches) return;
+			if (isReducedMotionPreferred()) return;
 			stopMarquee();
 			startTimer = window.setTimeout(() => {
 				startTimer = null;
 				startMarquee();
 			}, TITLE_MARQUEE_HOVER_DELAY_MS);
 		};
-		const handleMotionPreferenceChange = (event: MediaQueryListEvent) => {
-			if (event.matches) stopMarquee();
+		const handleMotionPreferenceChange = () => {
+			if (isReducedMotionPreferred()) stopMarquee();
 		};
 
 		hoverTarget.addEventListener("mouseenter", scheduleMarquee);
 		hoverTarget.addEventListener("mouseleave", stopMarquee);
-		reducedMotionQuery?.addEventListener?.("change", handleMotionPreferenceChange);
+		const unsubscribeMotion = subscribeReducedMotionChange(handleMotionPreferenceChange);
 		return () => {
 			hoverTarget.removeEventListener("mouseenter", scheduleMarquee);
 			hoverTarget.removeEventListener("mouseleave", stopMarquee);
-			reducedMotionQuery?.removeEventListener?.("change", handleMotionPreferenceChange);
+			unsubscribeMotion();
 			stopMarquee();
 		};
 	}, [distance, duration, isOverflowing]);

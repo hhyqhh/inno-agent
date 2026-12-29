@@ -187,9 +187,9 @@ function syncWindowBackgrounds() {
   // forces WindowServer to blur and alpha-composite the entire window every
   // frame even though the renderer paints opaque surfaces edge-to-edge.
   if (mainWindow && !mainWindow.isDestroyed()) {
-    mainWindow.setBackgroundColor(nativeTheme.shouldUseDarkColors ? "#202020" : "#f8fafd");
+    mainWindow.setBackgroundColor(nativeTheme.shouldUseDarkColors ? "#1c1c1c" : "#fcfdff");
     if (process.platform === "win32") mainWindow.setTitleBarOverlay({
-      color: nativeTheme.shouldUseDarkColors ? "#171717" : "#f8fafd",
+      color: nativeTheme.shouldUseDarkColors ? "#171717" : "#fcfdff",
       symbolColor: nativeTheme.shouldUseDarkColors ? "#f4f4f4" : "#20242b",
       height: 36,
     });
@@ -569,6 +569,11 @@ const loadingOverlay = createLoadingOverlayController({
   getStartupTheme,
   isQuitting: () => isQuitting,
   blockUntrustedNavigation,
+  onExitStart: () => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send("inno-startup-reveal");
+    }
+  },
 });
 
 const serverProcessManager = createServerProcessManager({
@@ -731,14 +736,14 @@ function openMainWindow({ showLoadingOverlay = false, deferShow = false } = {}) 
       ? {
           titleBarStyle: "hidden",
           trafficLightPosition: { x: 16, y: 18 },
-          backgroundColor: nativeTheme.shouldUseDarkColors ? "#202020" : "#f8fafd",
+          backgroundColor: nativeTheme.shouldUseDarkColors ? "#1c1c1c" : "#fcfdff",
         }
       : {
-          backgroundColor: nativeTheme.shouldUseDarkColors ? "#202020" : "#f8fafd",
+          backgroundColor: nativeTheme.shouldUseDarkColors ? "#1c1c1c" : "#fcfdff",
           ...(process.platform === "win32" ? {
             icon: join(__dirname, "assets", "app-icon.png"),
             titleBarStyle: "hidden",
-            titleBarOverlay: { color: nativeTheme.shouldUseDarkColors ? "#171717" : "#f8fafd", symbolColor: nativeTheme.shouldUseDarkColors ? "#f4f4f4" : "#20242b", height: 36 },
+            titleBarOverlay: { color: nativeTheme.shouldUseDarkColors ? "#171717" : "#fcfdff", symbolColor: nativeTheme.shouldUseDarkColors ? "#f4f4f4" : "#20242b", height: 36 },
             autoHideMenuBar: true,
           } : {}),
         }),

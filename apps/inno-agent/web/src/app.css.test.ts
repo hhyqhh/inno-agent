@@ -546,7 +546,7 @@ describe("trace title sweep shimmer", () => {
 		const primitivesTsx = await readFile(new URL("./react/chat/TraceTimelinePrimitives.tsx", import.meta.url), "utf8");
 		const sweepKeyframes = css.match(/@keyframes\s+inno-trace-shimmer\s*\{([\s\S]*?)\n\}/)?.[1] ?? "";
 		const counterKeyframes = css.match(/@keyframes\s+inno-trace-shimmer-counter\s*\{([\s\S]*?)\n\}/)?.[1] ?? "";
-		const reducedMotion = [...css.matchAll(/@media\s*\(prefers-reduced-motion:\s*reduce\)\s*\{([\s\S]*?)\n\}/g)]
+		const reducedMotion = [...css.matchAll(/:root\[data-effective-motion="reduce"\]\s*\{([\s\S]*?)\n\}/g)]
 			.map((match) => match[1])
 			.join("\n");
 

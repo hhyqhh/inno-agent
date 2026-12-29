@@ -8,6 +8,8 @@
 @import "katex/dist/katex.min.css";
 @import "remark-github-blockquote-alert/alert.css";
 @import "tailwindcss";
+@custom-variant motion-reduce (&:where([data-effective-motion="reduce"], [data-effective-motion="reduce"] *));
+@custom-variant motion-safe (&:where([data-effective-motion="full"], [data-effective-motion="full"] *));
 @import "./themes.css";
 @import "./styles/base.css";
 @import "./styles/markdown.css";

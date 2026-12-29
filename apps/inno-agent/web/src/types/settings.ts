@@ -116,6 +116,7 @@ export interface AppUpdateState {
 export type WindowCloseBehavior = "ask" | "hide" | "quit";
 export type NarrowWindowPanelMode = "expand" | "direct";
 export type UiScale = "comfortable" | "compact";
+export type ReduceMotionPreference = "system" | "on" | "off";
 export type TaskProcessDisplay = "summary" | "expanded";
 export type InteractionBehavior = "queue" | "steer";
 export type MaxConcurrentSessions = 1 | 3 | 5 | "unlimited";
@@ -237,6 +238,7 @@ export interface InnoSettings {
 		mathSingleDollar: boolean;
 		narrowWindowPanelMode?: NarrowWindowPanelMode;
 		uiScale?: UiScale;
+		reduceMotion?: ReduceMotionPreference;
 		taskProcessDisplay?: TaskProcessDisplay;
 		interactionBehavior?: InteractionBehavior;
 		skipUpdateCheck?: boolean;

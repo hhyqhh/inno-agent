@@ -1,7 +1,7 @@
 /* ═══════════════════════════════════════════════════════════════════════════
    Shared chat message base, grid-collapsible transition engine, trace row
    subpixel height/alignment contracts, questionnaire Markdown overrides,
-   keyframes, and prefers-reduced-motion rules.
+   keyframes, and reduced-motion rules.
    Component-local trace/question/latest-button surfaces live as Tailwind v4
    utilities in AgentTraceTimeline, TraceDetails, trace-motion, QuestionCard,
    AnsweredQuestionCard, ChatConversation, MessageBubble, and BrandLogo.
@@ -439,7 +439,7 @@ button.inno-trace-row-toggle {
 	88%, 100% { background-position: -140% 0; }
 }
 
-@media (prefers-reduced-motion: reduce) {
+:root[data-effective-motion="reduce"] {
 	.inno-ui-collapsible,
 	.inno-ui-collapsible--ui,
 	.inno-trace-collapsible,

@@ -110,4 +110,20 @@ describe("GeneralSettings", () => {
 		});
 		expect(trigger.textContent).toContain("sidebar.doubleLine");
 	});
+
+	it("renders three-state reduceMotion select and persists selection", async () => {
+		const saveReduceMotion = vi.fn(async () => undefined);
+		useSettingsStore.setState({
+			settings: {
+				ui: { theme: "light", closeBehavior: "ask", mathSingleDollar: false, reduceMotion: "on" },
+			} as ReturnType<typeof useSettingsStore.getState>["settings"],
+			saveReduceMotion,
+		});
+		render(<GeneralSettings />);
+		const trigger = screen.getByRole("combobox", { name: "settings.reduceMotion.title" });
+		expect(trigger.textContent).toContain("settings.reduceMotion.options.on");
+		fireEvent.click(trigger);
+		fireEvent.click(await screen.findByRole("option", { name: "settings.reduceMotion.options.off" }));
+		expect(saveReduceMotion).toHaveBeenCalledWith("off");
+	});
 });

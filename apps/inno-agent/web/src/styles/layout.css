@@ -255,16 +255,16 @@ inno-app-shell {
    palette across every page (chat, notebook, skills, learner, jobs). */
 :root:not([data-theme="dark"]) .app-layout--desktop .inno-desktop-sidebar,
 :root:not([data-theme="dark"]) .app-layout--desktop .inno-desktop-chat-history {
-	--inno-sidebar-bg: #f8fafd;
-	--inno-sidebar-expanded-bg: #f8fafd;
-	--inno-sidebar-preview-bg: #f8fafd;
-	--inno-sidebar-active: #eaeff7;
+	--inno-sidebar-bg: #fcfdff;
+	--inno-sidebar-expanded-bg: #fcfdff;
+	--inno-sidebar-preview-bg: #fcfdff;
+	--inno-sidebar-active: #f0f4f9;
 	--inno-surface: #ffffff;
-	--inno-surface-muted: #eef2f8;
+	--inno-surface-muted: #f4f6fa;
 	--inno-surface-raised: #ffffff;
-	--inno-chip-bg: #eef2f8;
+	--inno-chip-bg: #f4f6fa;
 	--inno-border: #e5e9f0;
-	--inno-desktop-rail-bg: #f8fafd;
+	--inno-desktop-rail-bg: #fcfdff;
 }
 
 .app-layout--desktop.app-layout--notebook .inno-desktop-sidebar-panel,
@@ -1552,7 +1552,7 @@ inno-app-shell {
 	transition: opacity var(--inno-dur-fast) ease, visibility 0s linear var(--inno-dur-fast);
 }
 
-@media (prefers-reduced-motion: reduce) {
+:root[data-effective-motion="reduce"] {
 	.app-layout--browser .inno-desktop-chat-content,
 	.app-layout--browser > .workspace-panel,
 	.app-layout--browser .inno-workspace-panel-header {

@@ -9,7 +9,7 @@ const STORAGE_KEY = "inno.theme";
 
 /** Preview swatch colors for the theme picker UI. */
 export const THEME_PREVIEW_COLORS: Record<ThemeId, string> = {
-	light: "#f8fafd",
+	light: "#fcfdff",
 	dark: "#171717",
 };
 

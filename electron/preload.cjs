@@ -31,6 +31,11 @@ function isSearchResult(value) {
   return typeof result.path === "string";
 }
 
+let startupRevealed = false;
+ipcRenderer.on("inno-startup-reveal", () => {
+  startupRevealed = true;
+});
+
 contextBridge.exposeInMainWorld("innoDesktop", {
   setDesktopMenuCopy(copy) { ipcRenderer.send("inno-desktop-menu-copy", copy); },
   openDesktopMenu(id, x, y) {
@@ -154,6 +159,16 @@ contextBridge.exposeInMainWorld("innoDesktop", {
   },
   notifyStartupReady() {
     ipcRenderer.send("inno-startup-ready");
+  },
+  onStartupReveal(callback) {
+    if (typeof callback !== "function") return () => {};
+    if (startupRevealed) {
+      callback();
+      return () => {};
+    }
+    const listener = () => callback();
+    ipcRenderer.on("inno-startup-reveal", listener);
+    return () => ipcRenderer.removeListener("inno-startup-reveal", listener);
   },
   getUpdateState() {
     return ipcRenderer.invoke("inno-update-get-state");

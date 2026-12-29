@@ -80,6 +80,20 @@ export function registerSettingsUiRoutes(app: HttpApp, deps: SettingsUiDeps) {
 		return honoJson(c, 200, await buildSafeSettings(updatedConfig));
 	});
 
+	// PUT /api/settings/reduce-motion — persist three-state motion preference (system | on | off)
+	app.put("/api/settings/reduce-motion", async (c) => {
+		const body = await parseHonoValidatedBody(c, JsonObjectSchema);
+		const reduceMotion = body.reduceMotion;
+		if (reduceMotion !== "system" && reduceMotion !== "on" && reduceMotion !== "off") {
+			return honoJson(c, 400, { error: "reduceMotion must be one of system, on, off" });
+		}
+		const updatedConfig = await configStore.mutate((current) => ({
+			...current,
+			ui: normalizeUiConfig({ ...normalizeUiConfig(current.ui), reduceMotion }),
+		}));
+		return honoJson(c, 200, await buildSafeSettings(updatedConfig));
+	});
+
 	// PUT /api/settings/task-process-display — persist chat task process timeline expansion preference
 	app.put("/api/settings/task-process-display", async (c) => {
 		const body = await parseHonoValidatedBody(c, JsonObjectSchema);

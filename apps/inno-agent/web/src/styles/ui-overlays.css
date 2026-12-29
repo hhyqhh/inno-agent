@@ -121,7 +121,7 @@ dialog.inno-dialog--scoped[open] > *,
 	animation: inno-modal-panel-in var(--inno-dur-modal) var(--inno-ease-out) backwards;
 }
 
-@media (prefers-reduced-motion: reduce) {
+:root[data-effective-motion="reduce"] {
 	.inno-popover-surface,
 	.inno-tooltip-content,
 	.inno-dialog-overlay,
@@ -202,7 +202,7 @@ dialog.inno-dialog--scoped[open] > *,
 	from { transform: scale(1.12); }
 }
 
-@media (prefers-reduced-motion: no-preference) {
+:root[data-effective-motion="full"] {
 	.inno-notice-countdown circle:last-child {
 		animation-name: inno-notice-countdown;
 		animation-timing-function: linear;

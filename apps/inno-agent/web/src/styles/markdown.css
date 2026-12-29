@@ -989,7 +989,7 @@
 	resize: none;
 }
 
-@media (prefers-reduced-motion: reduce) {
+:root[data-effective-motion="reduce"] {
 	.inno-markdown-fullscreen-backdrop,
 	.inno-markdown-fullscreen {
 		animation: none;
@@ -1037,7 +1037,7 @@
 	}
 }
 
-@media (prefers-reduced-motion: reduce) {
+:root[data-effective-motion="reduce"] {
 	.inno-markdown-content-status-dot,
 	.inno-mermaid-spinner {
 		animation-duration: 0.001ms;

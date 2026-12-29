@@ -477,7 +477,7 @@ body.inno-smart-dragging .inno-smart-kw-hit::before {
 	}
 }
 
-@media (prefers-reduced-motion: reduce) {
+:root[data-effective-motion="reduce"] {
 	.inno-smart-chip,
 	.inno-smart-chip.is-spawn,
 	.inno-smart-chip.is-despawning,

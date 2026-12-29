@@ -1832,6 +1832,14 @@
 				"compact": "高效"
 			}
 		},
+		"reduceMotion": {
+			"title": "动效",
+			"options": {
+				"system": "跟随系统",
+				"on": "减少动效",
+				"off": "完整动效"
+			}
+		},
 		"sidebarRowMode": {
 			"title": "会话列表显示"
 		},
@@ -2023,6 +2031,7 @@
 				"closeBehaviorDesc": "设置点击窗口关闭按钮时的处理方式；确认框中的“记住我的选择”会保存到这里，所有平台通用。",
 				"narrowWindowPanelModeDesc": "设置桌面窄窗口中打开左侧会话列表或右侧工作区的方式；选择“直接打开”时，左侧栏以浮层展开、右侧工作区以全宽打开。",
 				"uiScaleDesc": "调整页面使用的基础字号和元素尺寸",
+				"reduceMotionDesc": "选择跟随系统，或手动减少或保留界面动画与过渡效果。",
 				"sidebarRowModeDesc": "选择侧边栏会话以单行或双行显示",
 				"taskProcessDisplayDesc": "选择对话中展示的任务执行信息；“展示全部过程”完成后不自动收起思考与工具时间线。",
 				"interactionBehaviorDesc": "在对话运行时将后续消息加入队列，或引导至下一轮工具调用后运行。",

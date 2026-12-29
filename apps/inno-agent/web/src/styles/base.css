@@ -168,16 +168,16 @@
 	--inno-surface: #ffffff;
 	--inno-surface-muted: #f1f4f9;
 	--inno-surface-raised: #fbfcfe;
-	--inno-sidebar-bg: #f8fafd;
-	--inno-sidebar-expanded-bg: #f8fafd;
-	--inno-sidebar-preview-bg: #f5f7fa;
-	--inno-sidebar-active: #dde3ea;
+	--inno-sidebar-bg: #fcfdff;
+	--inno-sidebar-expanded-bg: #fcfdff;
+	--inno-sidebar-preview-bg: #fafbfe;
+	--inno-sidebar-active: #f0f4f9;
 	--inno-sidebar-title-rest: #34373a;
 	--inno-sidebar-title-active: #000000;
 	--inno-chat-bg: #fdfdfe;
-	--inno-window-chrome-bg: #f8fafd;
-	--inno-workspace-bg: #f8fafd;
-	--inno-workspace-chrome: #f1f4f9;
+	--inno-window-chrome-bg: #fcfdff;
+	--inno-workspace-bg: #fcfdff;
+	--inno-workspace-chrome: #f4f6fa;
 	--inno-border: #e5e9f0;
 	--inno-border-strong: #d5dae2;
 	--inno-text: #1f1f1f;
@@ -395,10 +395,7 @@ select:focus-visible {
 
 :root[data-ui-scale="compact"] .inno-markdown {
 	line-height: 21px;
-}
-
-
-/* Provider brand marks. Marks that follow the text color ship a dark-theme
+}/* Provider brand marks. Marks that follow the text color ship a dark-theme
    twin; show the one matching the theme. Colored marks have no twin. */
 .inno-vendor-icon-dark {
 	display: none;

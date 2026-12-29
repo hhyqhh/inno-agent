@@ -1,4 +1,5 @@
 import type { SmartInputRule } from "../../../types/settings.js";
+import { isReducedMotionPreferred } from "../../../utils/reduce-motion.js";
 import { KIND_COLORS, kindFromRule, nameMatchesRule } from "./kinds.js";
 import { normalizeAgentCommand, type KwRange } from "./rules.js";
 import { dropMatchState as dropMatchStatePure, parseAttachmentTransfer, type DropMatchState } from "./drag-utils.js";
@@ -526,9 +527,7 @@ function bindChipRemoveButton(remove: HTMLButtonElement, chip: HTMLElement, slot
 	remove.addEventListener("click", (event) => {
 		event.stopPropagation();
 		if (chip.classList.contains("is-despawning")) return;
-		const reduceMotion = typeof window.matchMedia === "function"
-			&& window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-		if (reduceMotion) {
+		if (isReducedMotionPreferred()) {
 			host.removeSlot(slot);
 			return;
 		}

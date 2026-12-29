@@ -1,13 +1,15 @@
+import { memo } from "react";
 import { useTranslation } from "react-i18next";
 import { Puzzle } from "lucide-react";
-import type { LibreOfficeInstallProgress, PluginDescriptor } from "../../types/plugins.js";
+import { usePluginsStore } from "../../stores/plugins-store.js";
+import type { LibreOfficeInstallProgress, PluginDescriptor, PluginId } from "../../types/plugins.js";
 import { AssetIcon, Button, Spinner, Switch } from "../ui/index.js";
 import { isProgressActive, StatusPill } from "./plugin-helpers.js";
 import { PLUGIN_FALLBACK_ACCENT, PLUGIN_ICONS } from "./PluginGlyph.js";
 
 const ROW_ICON_SIZE = 49;
 
-export function PluginRowCard({
+export const PluginRowCard = memo(function PluginRowCard({
 	plugin,
 	isSaving,
 	needsRestart,
@@ -19,10 +21,16 @@ export function PluginRowCard({
 	isSaving: boolean;
 	needsRestart: boolean;
 	installProgress?: LibreOfficeInstallProgress | null;
-	onOpen: () => void;
-	onToggle: (enabled: boolean) => void;
+	onOpen: (id: PluginId) => void;
+	onToggle: (plugin: PluginDescriptor, enabled: boolean) => void;
 }) {
 	const { t } = useTranslation();
+	// Subscribe to LibreOffice install progress only on the office-engine card so
+	// download ticks never re-render PluginsPanel or sibling plugin cards.
+	const subscribedProgress = usePluginsStore((s) =>
+		installProgress === undefined && plugin.id === "office-engine" ? s.officeInstallProgress : null,
+	);
+	const resolvedProgress = installProgress === undefined ? subscribedProgress : installProgress;
 	const name = t(`plugins.items.${plugin.id}.name`, plugin.id);
 	const desc = t(`plugins.items.${plugin.id}.desc`, "");
 	const officeInspection = plugin.config?.officeEngine;
@@ -30,14 +38,14 @@ export function PluginRowCard({
 		plugin.id === "office-engine" && officeInspection && officeInspection.status !== "available"
 			? officeInspection.status
 			: null;
-	const installing = isProgressActive(installProgress);
-	const showDoneBar = installProgress?.stage === "done";
+	const installing = isProgressActive(resolvedProgress);
+	const showDoneBar = resolvedProgress?.stage === "done";
 
 	return (
 		<article className="group relative isolate flex min-w-0 items-center gap-5 border-b border-[var(--inno-border)] py-[19px] before:pointer-events-none before:absolute before:inset-x-[-11px] before:inset-y-[5px] before:-z-10 before:rounded-[13px] before:bg-[color-mix(in_srgb,var(--inno-surface-muted)_68%,transparent)] before:opacity-0 before:transition-opacity before:duration-[var(--inno-dur-ui)] hover:before:opacity-100 focus-within:before:opacity-100">
 			<button
 				type="button"
-				onClick={onOpen}
+				onClick={() => onOpen(plugin.id)}
 				className="flex min-w-0 flex-1 items-start gap-[13px] text-left focus-visible:outline-none"
 			>
 				<span
@@ -80,17 +88,17 @@ export function PluginRowCard({
 			</button>
 
 			<div className="flex shrink-0 items-center gap-2">
-				{installing && installProgress ? (
-					<Button variant="secondary" size="xs" shape="pill" onClick={onOpen}>
+				{installing && resolvedProgress ? (
+					<Button variant="secondary" size="xs" shape="pill" onClick={() => onOpen(plugin.id)}>
 						<Spinner size={12} />
-						<span className="tabular-nums">{Math.round(installProgress.percent)}%</span>
+						<span className="tabular-nums">{Math.round(resolvedProgress.percent)}%</span>
 					</Button>
 				) : null}
 				<Switch
 					checked={plugin.enabled}
 					disabled={isSaving}
 					aria-label={name}
-					onChange={onToggle}
+					onChange={(enabled) => onToggle(plugin, enabled)}
 				/>
 			</div>
 
@@ -99,13 +107,13 @@ export function PluginRowCard({
 					role="progressbar"
 					aria-valuemin={0}
 					aria-valuemax={100}
-					aria-valuenow={Math.round(installProgress?.percent ?? 0)}
+					aria-valuenow={Math.round(resolvedProgress?.percent ?? 0)}
 					className="pointer-events-none absolute inset-x-0 bottom-0 h-[3px] overflow-hidden bg-[var(--inno-surface-muted)]"
 				>
 					<div
 						className="h-full rounded-r-full transition-[width,background-color] duration-[var(--inno-dur-modal)] ease-[var(--inno-ease-out)]"
 						style={{
-							width: `${Math.max(4, Math.min(100, installProgress?.percent ?? 0))}%`,
+							width: `${Math.max(4, Math.min(100, resolvedProgress?.percent ?? 0))}%`,
 							background: showDoneBar ? "var(--inno-success)" : "var(--inno-accent)",
 						}}
 					/>
@@ -113,4 +121,4 @@ export function PluginRowCard({
 			) : null}
 		</article>
 	);
-}
+});

@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
-import { pageFromSearch, useAppStore } from "./app-store.js";
-import { fitPanelLayout } from "./app-layout.js";
+import { getInitialWorkspaceWidth, pageFromSearch, useAppStore, WORKSPACE_WIDTH_STORAGE_KEY } from "./app-store.js";
+import { fitPanelLayout, WORKSPACE_DEFAULT_WIDTH, WORKSPACE_RESTORE_MAX_WIDTH } from "./app-layout.js";
 
 describe("desktop window shrinking", () => {
 	it.each([1, 7, 48])("never maximizes the preview during repeated %ipx native resize steps", (step) => {
@@ -46,12 +46,12 @@ it("reserves the Web sidebar rail and pinned width when fitting a preview", () =
 	try {
 		useAppStore.setState({ sidebarWidth: 246, sidebarCollapsed: false, workspaceMode: "half" });
 		useAppStore.getState().setWorkspaceWidth(600);
-		expect(useAppStore.getState().workspaceWidth).toBe(477);
+		expect(useAppStore.getState().workspaceWidth).toBe(474);
 		expect(useAppStore.getState().sidebarCollapsed).toBe(false);
 
 		viewport.innerWidth = 961;
 		useAppStore.getState().setWorkspaceWidth(600);
-		expect(useAppStore.getState().workspaceWidth).toBe(484);
+		expect(useAppStore.getState().workspaceWidth).toBe(481);
 		expect(useAppStore.getState().sidebarCollapsed).toBe(true);
 	} finally {
 		useAppStore.setState(previous);
@@ -177,6 +177,57 @@ describe("sidebar navigation state", () => {
 		} finally {
 			vi.useRealTimers();
 			useAppStore.setState({ sidebarWidth: previousWidth, sidebarCollapsed: previousCollapsed });
+			vi.unstubAllGlobals();
+		}
+	});
+
+	it('skips localStorage persistence when setWorkspaceWidth receives persist="none" while keeping manual commit persistence', () => {
+		const prev = useAppStore.getState();
+		const previous = {
+			workspaceWidth: prev.workspaceWidth,
+			workspaceMode: prev.workspaceMode,
+			sidebarCollapsed: prev.sidebarCollapsed,
+		};
+		const setItem = vi.fn();
+		vi.stubGlobal("window", { innerWidth: 1600, localStorage: { setItem } });
+		vi.useFakeTimers();
+		try {
+			useAppStore.setState({ workspaceWidth: 420, workspaceMode: "half", sidebarCollapsed: true });
+			useAppStore.getState().setWorkspaceWidth(480, undefined, "none");
+			expect(useAppStore.getState().workspaceWidth).toBe(480);
+			vi.advanceTimersByTime(500);
+			expect(setItem).not.toHaveBeenCalled();
+
+			useAppStore.getState().setWorkspaceWidth(540);
+			expect(useAppStore.getState().workspaceWidth).toBe(540);
+			expect(setItem).toHaveBeenCalledExactlyOnceWith(WORKSPACE_WIDTH_STORAGE_KEY, "540");
+		} finally {
+			vi.useRealTimers();
+			useAppStore.setState(previous);
+			vi.unstubAllGlobals();
+		}
+	});
+
+	it("ignores legacy inno.workspaceWidth on cold start and caps oversized saved widths", () => {
+		const storage = new Map<string, string>();
+		vi.stubGlobal("window", {
+			localStorage: {
+				getItem: (key: string) => storage.get(key) ?? null,
+			},
+		});
+		try {
+			// Legacy polluted key must be ignored so cold starts return to the compact default.
+			storage.set("inno.workspaceWidth", "916");
+			expect(getInitialWorkspaceWidth()).toBe(WORKSPACE_DEFAULT_WIDTH);
+
+			// Valid narrower manual width restores verbatim.
+			storage.set(WORKSPACE_WIDTH_STORAGE_KEY, "380");
+			expect(getInitialWorkspaceWidth()).toBe(380);
+
+			// One-off wide drags are capped on cold start so the 1200x800 window never over-expands.
+			storage.set(WORKSPACE_WIDTH_STORAGE_KEY, "920");
+			expect(getInitialWorkspaceWidth()).toBe(WORKSPACE_RESTORE_MAX_WIDTH);
+		} finally {
 			vi.unstubAllGlobals();
 		}
 	});

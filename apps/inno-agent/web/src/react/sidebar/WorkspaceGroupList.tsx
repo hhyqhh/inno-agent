@@ -326,114 +326,133 @@ export function WorkspaceGroupList(props: WorkspaceGroupListProps) {
 		</section>
 	);
 
+	const workspaceSections: Array<{ id: string; node: ReactNode }> = [];
+	if (pinnedGroups.length > 0) {
+		workspaceSections.push({
+			id: "pinned",
+			node: (
+				<section aria-label={t("sidebar.pinnedProjects")}>
+					<div className="inno-sidebar-section-header flex h-7 min-h-7 items-center justify-between pl-2 pr-0 text-xs font-medium text-[var(--inno-text-subtle)] [&_.text-xs]:font-medium [&_.text-xs]:leading-[18px] [html[data-ui-scale=compact]_&_.text-xs]:leading-[16px]">
+						<button
+							type="button"
+							className="flex min-w-0 items-center gap-1 text-left text-xs font-medium text-[var(--inno-text-subtle)] transition-colors hover:text-[var(--inno-text-muted)]"
+							aria-expanded={!pinnedSectionCollapsed}
+							onClick={onTogglePinnedSection}
+						>
+							<span className="text-xs">{t("sidebar.pinnedProjects")}</span>
+							<motion.span
+								className="inline-flex shrink-0"
+								animate={{ rotate: pinnedSectionCollapsed ? -90 : 0 }}
+								transition={uiTransition}
+							>
+								<SidebarIcon name="arrow" size={12} />
+							</motion.span>
+						</button>
+					</div>
+					<Collapsible open={!pinnedSectionCollapsed} duration="modal">
+						{pinnedGroupsSortable ? (
+							<DragDropProvider sensors={panelDragSensors} onDragStart={onBeginPinnedWorkspaceDrag} onDragEnd={(event) => onFinishWorkspaceGroupDrag(event, pinnedGroups, true)}>
+								<div className="mt-0.5 flex flex-col gap-0.5">
+									{pinnedGroups.map((group, index) => renderWorkspaceGroup(group, true, "mt-0", false, index))}
+								</div>
+							</DragDropProvider>
+						) : (
+							<div className="mt-0.5 flex flex-col gap-0.5">
+								{pinnedGroups.map((group) => renderWorkspaceGroup(group, true, "mt-0", false))}
+							</div>
+						)}
+					</Collapsible>
+				</section>
+			),
+		});
+	}
+	workspaceSections.push({ id: "projects", node: projectSection });
+	workspaceSections.push({
+		id: "recent",
+		node: (
+			<section aria-label={t("sidebar.recent")}>
+				<div className="inno-sidebar-section-header flex h-7 min-h-7 items-center justify-between pl-2 pr-0 text-xs font-medium text-[var(--inno-text-subtle)] [&_.text-xs]:font-medium [&_.text-xs]:leading-[18px] [html[data-ui-scale=compact]_&_.text-xs]:leading-[16px]">
+					{recentSessions.length > 0 ? (
+						<button
+							type="button"
+							className="flex min-w-0 items-center gap-1 text-left text-xs font-medium text-[var(--inno-text-subtle)] transition-colors hover:text-[var(--inno-text-muted)]"
+							aria-expanded={!recentSectionCollapsed}
+							onClick={onToggleRecentSection}
+						>
+							<span className="text-xs">{t("sidebar.recent")}</span>
+							<motion.span
+								className="inline-flex shrink-0"
+								animate={{ rotate: recentSectionCollapsed ? -90 : 0 }}
+								transition={uiTransition}
+							>
+								<SidebarIcon name="arrow" size={12} />
+							</motion.span>
+						</button>
+					) : <span className="text-xs">{t("sidebar.recent")}</span>}
+					<IconButton
+						size="xs"
+						title={t("sidebar.newTemporaryChat")}
+						aria-label={t("sidebar.newTemporaryChat")}
+						onClick={() => onNewChatIn(null)}
+					>
+						<SidebarIcon name="addChat" />
+					</IconButton>
+				</div>
+				<Collapsible open={!recentSectionCollapsed} duration="modal">
+					<div className="mt-0.5">{recentVisibleSessions.map((session) => renderSession(session))}</div>
+					{recentSessions.length > recentVisibleCount ? (
+						<button
+							type="button"
+							className="inno-sidebar-recent-more mb-1 py-1 pl-2 pr-3 text-left text-xs font-normal leading-[18px] text-[var(--inno-text-subtle)] transition-colors hover:text-[var(--inno-text)] [html[data-ui-scale=compact]_&]:leading-[16px]"
+							onClick={onShowMoreRecent}
+						>
+							{t("sidebar.showMore")}
+						</button>
+					) : null}
+				</Collapsible>
+			</section>
+		),
+	});
+	if (groups.some((group) => group.section === "channels")) {
+		workspaceSections.push({
+			id: "channels",
+			node: (
+				<section aria-label={t("sidebar.channels")}>
+					<div className="inno-sidebar-section-header flex h-7 min-h-7 items-center justify-between pl-2 pr-0 text-xs font-medium text-[var(--inno-text-subtle)] [&_.text-xs]:font-medium [&_.text-xs]:leading-[18px] [html[data-ui-scale=compact]_&_.text-xs]:leading-[16px]">
+						<span className="text-xs">{t("sidebar.channels")}</span>
+					</div>
+					<div className="mt-0.5 flex flex-col gap-0.5">
+						{groups.filter((group) => group.section === "channels").map((group) => renderWorkspaceGroup(group, false, "mt-0"))}
+					</div>
+				</section>
+			),
+		});
+	}
+	if (groups.some((group) => group.section === "archived")) {
+		workspaceSections.push({
+			id: "archived",
+			node: (
+				<>
+					{groups.filter((group) => group.section === "archived").map((group) => renderWorkspaceGroup(group, false, "mt-0"))}
+				</>
+			),
+		});
+	}
+
 	return (
 		<>
 			<div data-sidebar-list-view="workspaces" hidden={sidebarListMode !== "workspaces"}>
-				{([
-					pinnedGroups.length > 0 ? (
-						<section key="pinned" aria-label={t("sidebar.pinnedProjects")}>
-							<div className="inno-sidebar-section-header flex h-7 min-h-7 items-center justify-between pl-2 pr-0 text-xs font-medium text-[var(--inno-text-subtle)] [&_.text-xs]:font-medium [&_.text-xs]:leading-[18px] [html[data-ui-scale=compact]_&_.text-xs]:leading-[16px]">
-								<button
-									type="button"
-									className="flex min-w-0 items-center gap-1 text-left text-xs font-medium text-[var(--inno-text-subtle)] transition-colors hover:text-[var(--inno-text-muted)]"
-									aria-expanded={!pinnedSectionCollapsed}
-									onClick={onTogglePinnedSection}
-								>
-									<span className="text-xs">{t("sidebar.pinnedProjects")}</span>
-									<motion.span
-										className="inline-flex shrink-0"
-										animate={{ rotate: pinnedSectionCollapsed ? -90 : 0 }}
-										transition={uiTransition}
-									>
-										<SidebarIcon name="arrow" size={12} />
-									</motion.span>
-								</button>
-							</div>
-							<Collapsible open={!pinnedSectionCollapsed} duration="modal">
-								{pinnedGroupsSortable ? (
-									<DragDropProvider sensors={panelDragSensors} onDragStart={onBeginPinnedWorkspaceDrag} onDragEnd={(event) => onFinishWorkspaceGroupDrag(event, pinnedGroups, true)}>
-										<div className="mt-0.5 flex flex-col gap-0.5">
-											{pinnedGroups.map((group, index) => renderWorkspaceGroup(group, true, "mt-0", false, index))}
-										</div>
-									</DragDropProvider>
-								) : (
-									<div className="mt-0.5 flex flex-col gap-0.5">
-										{pinnedGroups.map((group) => renderWorkspaceGroup(group, true, "mt-0", false))}
-									</div>
-								)}
-							</Collapsible>
-						</section>
-					) : null,
-					<Fragment key="projects">{projectSection}</Fragment>,
-					<section key="recent" aria-label={t("sidebar.recent")}>
-						<div className="inno-sidebar-section-header flex h-7 min-h-7 items-center justify-between pl-2 pr-0 text-xs font-medium text-[var(--inno-text-subtle)] [&_.text-xs]:font-medium [&_.text-xs]:leading-[18px] [html[data-ui-scale=compact]_&_.text-xs]:leading-[16px]">
-							{recentSessions.length > 0 ? (
-								<button
-									type="button"
-									className="flex min-w-0 items-center gap-1 text-left text-xs font-medium text-[var(--inno-text-subtle)] transition-colors hover:text-[var(--inno-text-muted)]"
-									aria-expanded={!recentSectionCollapsed}
-									onClick={onToggleRecentSection}
-								>
-									<span className="text-xs">{t("sidebar.recent")}</span>
-									<motion.span
-										className="inline-flex shrink-0"
-										animate={{ rotate: recentSectionCollapsed ? -90 : 0 }}
-										transition={uiTransition}
-									>
-										<SidebarIcon name="arrow" size={12} />
-									</motion.span>
-								</button>
-							) : <span className="text-xs">{t("sidebar.recent")}</span>}
-							<IconButton
-								size="xs"
-								title={t("sidebar.newTemporaryChat")}
-								aria-label={t("sidebar.newTemporaryChat")}
-								onClick={() => onNewChatIn(null)}
-							>
-								<SidebarIcon name="addChat" />
-							</IconButton>
-						</div>
-						<Collapsible open={!recentSectionCollapsed} duration="modal">
-							<div className="mt-0.5">{recentVisibleSessions.map((session) => renderSession(session))}</div>
-							{recentSessions.length > recentVisibleCount ? (
-								<button
-									type="button"
-									className="inno-sidebar-recent-more mb-1 py-1 pl-2 pr-3 text-left text-xs font-normal leading-[18px] text-[var(--inno-text-subtle)] transition-colors hover:text-[var(--inno-text)] [html[data-ui-scale=compact]_&]:leading-[16px]"
-									onClick={onShowMoreRecent}
-								>
-									{t("sidebar.showMore")}
-								</button>
-							) : null}
-						</Collapsible>
-					</section>,
-					groups.some((group) => group.section === "channels") ? (
-						<section key="channels" aria-label={t("sidebar.channels")}>
-							<div className="inno-sidebar-section-header flex h-7 min-h-7 items-center justify-between pl-2 pr-0 text-xs font-medium text-[var(--inno-text-subtle)] [&_.text-xs]:font-medium [&_.text-xs]:leading-[18px] [html[data-ui-scale=compact]_&_.text-xs]:leading-[16px]">
-								<span className="text-xs">{t("sidebar.channels")}</span>
-							</div>
-							<div className="mt-0.5 flex flex-col gap-0.5">
-								{groups.filter((group) => group.section === "channels").map((group) => renderWorkspaceGroup(group, false, "mt-0"))}
-							</div>
-						</section>
-					) : null,
-					groups.some((group) => group.section === "archived") ? (
-						<Fragment key="archived">
-							{groups.filter((group) => group.section === "archived").map((group) => renderWorkspaceGroup(group, false, "mt-0"))}
-						</Fragment>
-					) : null,
-				] as ReactNode[])
-					.filter(Boolean)
-					.map((section, index) => (
-						<Fragment key={index}>
-							{index > 0 ? (
-								<div
-									aria-hidden="true"
-									className="mx-2 my-2 h-px bg-[var(--inno-border)]/70"
-								/>
-							) : null}
-							{section}
-						</Fragment>
-					))}
+				{workspaceSections.map((section, index) => (
+					<Fragment key={section.id}>
+						{index > 0 ? (
+							<div
+								aria-hidden="true"
+								className="mx-2 my-2 h-px bg-[var(--inno-border)]/70"
+							/>
+						) : null}
+						{section.node}
+					</Fragment>
+				))}
 				{allWorkspaceGroups.length === 0 && recentSessions.length === 0 ? (
 					<div className="inno-sidebar-text px-2 py-8 text-center text-inno-micro leading-[1.35] text-[var(--inno-text-subtle)]">
 						{workspaceFiltering ? t("sidebar.noMatch") : t("sidebar.noSessions")}

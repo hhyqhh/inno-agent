@@ -132,4 +132,48 @@ describe("Collapsible modal fallback timer", () => {
 		});
 		expect(el.getAttribute("data-settled")).toBe("true");
 	});
+
+	it("keeps keepMounted panels clipped while opening until transitionend or fallbackMs", () => {
+		vi.useFakeTimers();
+		stubAnimationFrames();
+
+		const { container, rerender } = render(
+			<Collapsible open={false} keepMounted duration="modal" fallbackMs={430}>
+				<div>content</div>
+			</Collapsible>,
+		);
+
+		const el = container.querySelector<HTMLElement>(".inno-ui-collapsible")!;
+		expect(el.getAttribute("data-state")).toBe("closed");
+		expect(el.getAttribute("data-settled")).toBeNull();
+
+		rerender(
+			<Collapsible open keepMounted duration="modal" fallbackMs={430}>
+				<div>content</div>
+			</Collapsible>,
+		);
+
+		// Pre-mounted panels open in the same commit but must not release overflow clipping early.
+		expect(el.getAttribute("data-state")).toBe("open");
+		expect(el.getAttribute("data-settled")).toBeNull();
+
+		act(() => {
+			vi.advanceTimersByTime(330);
+		});
+		expect(el.getAttribute("data-settled")).toBeNull();
+
+		act(() => {
+			vi.advanceTimersByTime(100);
+		});
+		expect(el.getAttribute("data-settled")).toBe("true");
+
+		// Closing immediately re-engages overflow clipping without unmounting.
+		rerender(
+			<Collapsible open={false} keepMounted duration="modal" fallbackMs={430}>
+				<div>content</div>
+			</Collapsible>,
+		);
+		expect(el.getAttribute("data-state")).toBe("closed");
+		expect(el.getAttribute("data-settled")).toBeNull();
+	});
 });

@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, memo, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { Terminal as TerminalIcon } from "lucide-react";
 import { LayoutGroup } from "motion/react";
@@ -21,7 +21,7 @@ import type { SearchResult } from "../../../src/shared/search.js";
 import { ChatCenter } from "./ChatCenter.js";
 import { ScheduledRunBanner } from "./chat/ScheduledRunBanner.js";
 import type { ConversationSearchTarget } from "./chat/chat-scroll.js";
-import { SessionSidebar, startNewChat } from "./SessionSidebar.js";
+import { SessionSidebar, startNewChat, type SidebarView } from "./SessionSidebar.js";
 import { formatSidebarContentWidth, subscribeSidebarContentWidth } from "./sidebar/SidebarChrome.js";
 import { WorkspacePanel } from "./WorkspacePanel.js";
 import { WorkspacePreviewTabs } from "./WorkspacePreviewTabs.js";
@@ -34,6 +34,7 @@ import {
 	CHAT_ONLY_BP,
 	CHAT_BASELINE_WIDTH,
 	DESKTOP_SIDEBAR_RAIL_WIDTH,
+	DESKTOP_SPLIT_BORDER_WIDTH,
 	canPinDesktopSidebar,
 	fitPanelLayout,
 	getMaximumSidebarWidth,
@@ -66,6 +67,33 @@ function initializeApp(): Promise<void> {
 	})();
 	return initializationPromise;
 }
+
+// Self-subscribing terminal toggle so terminal/surface updates do not re-render MainApp.
+const DesktopTerminalControl = memo(function DesktopTerminalControl() {
+	const { t } = useTranslation();
+	const terminalUi = useTerminalStore(useShallow((s) => ({ drawerOpen: s.drawerOpen, dockedCount: s.dockedTabs.length })));
+	const surface = useWorkspaceStore((s) => s.activeSurface);
+	const workspaceOpen = useAppStore((s) => s.workspaceMode !== "collapsed");
+	const open = terminalUi.drawerOpen || (workspaceOpen && surface === "terminal" && terminalUi.dockedCount > 0);
+	const label = t(open ? "terminal.collapse" : "terminal.expand");
+	const onToggle = () => {
+		const terminal = useTerminalStore.getState();
+		if (useAppStore.getState().workspaceMode === "collapsed") {
+			if (terminal.drawerOpen) terminal.setOpen(false);
+			else terminal.openInDrawer();
+		} else {
+			terminal.openInWorkspace();
+			useWorkspaceStore.getState().setActiveSurface("terminal");
+		}
+	};
+	return (
+		<Tooltip label={label} side="bottom">
+			<button type="button" className={`inno-window-chrome-button inno-window-chrome-terminal-button ${open ? "is-active" : ""}`} aria-label={label ?? ""} aria-pressed={open} onClick={onToggle}>
+				<TerminalIcon size={15} strokeWidth={1.8} />
+			</button>
+		</Tooltip>
+	);
+});
 
 function MainApp() {
 	const { t } = useTranslation();
@@ -126,6 +154,7 @@ function MainApp() {
 	);
 	const isDirectNarrowMode = isDesktopWindow && narrowWindowPanelMode === "direct";
 	const [sidebarOverlayOpen, setSidebarOverlayOpen] = useState(false);
+	const [sidebarView, setSidebarView] = useState<SidebarView>("messages");
 	const currentSessionId = useSessionsStore((s) => s.currentSessionId);
 	const [searchTarget, setSearchTarget] = useState<ConversationSearchTarget | null>(null);
 	const searchRequestIdRef = useRef(0);
@@ -144,39 +173,16 @@ function MainApp() {
 		if (workspaceMode === "full" && useWorkspaceStore.getState().activeSurface === "conversation" && hasOpenConversation) return;
 		reconcileWorkspaceAfterTabRemoved(hasOpenConversation ? currentSessionId : null);
 	}, [currentSessionId, hasOpenConversation]);
-	const showNewChatControl = workbenchLayout && app.page === "chat" && app.sidebarCollapsed && !sidebarOverlayOpen && currentSessionId !== null;
-	const terminalUi = useTerminalStore(
-		useShallow((s) => ({
-			drawerOpen: s.drawerOpen,
-			dockedCount: s.dockedTabs.length,
-		})),
+	// Surface the chrome new-chat action whenever the messages sidebar (which hosts
+	// its own new-chat row) is not visible — both when collapsed and on the files tab.
+	const showNewChatControl = workbenchLayout && app.page === "chat" && currentSessionId !== null && ((app.sidebarCollapsed && !sidebarOverlayOpen) || sidebarView === "files");
+	const desktopTerminalControl = useMemo(
+		() => (workbenchLayout && app.page === "chat" ? <DesktopTerminalControl /> : undefined),
+		[workbenchLayout, app.page],
 	);
-	const terminalWorkspaceSurface = useWorkspaceStore((s) => s.activeSurface);
-	const terminalOpen = terminalUi.drawerOpen || (app.workspaceMode !== "collapsed" && terminalWorkspaceSurface === "terminal" && terminalUi.dockedCount > 0);
-	// The terminal toggle belongs beside "随便问问" in the chat title row,
-	// mirroring "随便问问": drawer when workspace is collapsed, docked tab when workspace is open.
-	const desktopTerminalControl = workbenchLayout && app.page === "chat" ? (
-		<Tooltip label={t(terminalOpen ? "terminal.collapse" : "terminal.expand")} side="bottom">
-			<button
-				type="button"
-				className={`inno-window-chrome-button inno-window-chrome-terminal-button ${terminalOpen ? "is-active" : ""}`}
-				aria-label={t(terminalOpen ? "terminal.collapse" : "terminal.expand") ?? ""}
-				aria-pressed={terminalOpen}
-				onClick={() => {
-					const terminal = useTerminalStore.getState();
-					if (useAppStore.getState().workspaceMode === "collapsed") {
-						if (terminal.drawerOpen) terminal.setOpen(false);
-						else terminal.openInDrawer();
-					} else {
-						terminal.openInWorkspace();
-						useWorkspaceStore.getState().setActiveSurface("terminal");
-					}
-				}}
-			>
-				<TerminalIcon size={15} strokeWidth={1.8} />
-			</button>
-		</Tooltip>
-	) : undefined;
+	const dismissSidebarOverlay = useCallback(() => setSidebarOverlayOpen(false), []);
+	const navigateBack = useCallback(() => window.history.back(), []);
+	const navigateForward = useCallback(() => window.history.forward(), []);
 	useEffect(() => {
 		let cancelled = false;
 		let notified = false;
@@ -392,7 +398,7 @@ function MainApp() {
 		const nextWorkspaceWidth = Math.max(appState.workspaceWidth, requestedWidth);
 		const effectiveMode = targetMode === "full" ? "half" : targetMode;
 		const effectiveWorkspaceWidth = getEffectiveWorkspaceWidth(nextWorkspaceWidth, effectiveMode);
-		const reservedWidth = Math.max(0, effectiveWorkspaceWidth - 3);
+		const reservedWidth = Math.max(0, effectiveWorkspaceWidth);
 		// Only reveal during native window expansion when the expansion covers
 		// the full workspace panel. For intermediate window widths, switching to
 		// split mode before expansion finishes would squeeze chat into a narrow
@@ -400,17 +406,18 @@ function MainApp() {
 		if (additionalWidth < reservedWidth) return false;
 		const workbench = document.querySelector<HTMLElement>(".inno-desktop-workbench");
 		const fallbackLeft = getSidebarLayoutWidth(appState.sidebarCollapsed, true, appState.sidebarWidth);
-		const workbenchRect = workbench && workbench.clientWidth > 0 ? workbench.getBoundingClientRect() : null;
-		const chatWidth = workbenchRect
-			? workbenchRect.width
-			: Math.max(0, window.innerWidth - fallbackLeft - 3);
-		// Match the post-expansion divider line (100% - var(--workspace-w) - 1px
-		// for chat-shell's 1px right border) so top toolbar controls align pixel-
-		// for-pixel with the splitter below and never shift when expansion ends.
-		const splitLeft = Math.max(0, targetViewportWidth - effectiveWorkspaceWidth - 1);
+		// Lock to `.inno-desktop-workbench`'s content box (`clientWidth`, excluding
+		// its 1px border-left) so releasing `data-window-expanding` lands on the
+		// exact `calc(100% - var(--inno-chat-reserved-width))` width with 0px shift.
+		const chatWidth = workbench && workbench.clientWidth > 0
+			? workbench.clientWidth
+			: Math.max(0, window.innerWidth - fallbackLeft - DESKTOP_SPLIT_BORDER_WIDTH);
+		// Match the post-expansion divider line (`100% - var(--workspace-w)`) so
+		// top toolbar controls align pixel-for-pixel with the splitter below.
+		const splitLeft = Math.max(0, targetViewportWidth - effectiveWorkspaceWidth);
 		flushSync(() => {
 			if (useAppStore.getState().workspaceWidth < requestedWidth) {
-				useAppStore.getState().setWorkspaceWidth(requestedWidth, targetViewportWidth);
+				useAppStore.getState().setWorkspaceWidth(requestedWidth, targetViewportWidth, "none");
 			}
 			// Only open a start page when the user explicitly opens an empty workspace.
 			if (ensureOpenSurface) ensureWorkspaceOpenSurface();
@@ -424,7 +431,7 @@ function MainApp() {
 		const shell = document.querySelector<HTMLElement>(".inno-desktop-chat-shell");
 		const shellMainWidth = shell && shell.clientWidth > 0
 			? Math.round(shell.clientWidth)
-			: Math.max(0, Math.round(window.innerWidth - DESKTOP_SIDEBAR_RAIL_WIDTH - 3));
+			: Math.max(0, Math.round(window.innerWidth - DESKTOP_SIDEBAR_RAIL_WIDTH));
 		// Only lock the main track width when native expansion covers the full
 		// sidebar width. For intermediate window widths (0 < additionalWidth <
 		// sidebarWidth), locking the old main width causes a two-stage jump when
@@ -504,9 +511,8 @@ function MainApp() {
 			if (result === "ready") return;
 		}
 		if (result === "busy") return;
-		// Do not force the sidebar closed here: setWorkspaceWidth/setWorkspaceMode
-		// below already collapse it if (and only if) that is what makes the panel fit.
-		useAppStore.getState().setWorkspaceWidth(previewWidth);
+		// Programmatic preview opens should not overwrite the user's saved manual drag width.
+		useAppStore.getState().setWorkspaceWidth(previewWidth, undefined, "none");
 		useAppStore.getState().setWorkspaceMode("half");
 		// Native shrinking must not maximize a split, but an explicit file-open
 		// still needs a reading surface when the display cannot fit any split.
@@ -664,7 +670,7 @@ function MainApp() {
 		if (isDirectNarrowMode) {
 			setSidebarOverlayOpen(false);
 			const requestedWidth = Math.max(useAppStore.getState().workspaceWidth, WORKSPACE_MIN_WIDTH);
-			if (useAppStore.getState().workspaceWidth < requestedWidth) useAppStore.getState().setWorkspaceWidth(requestedWidth);
+			if (useAppStore.getState().workspaceWidth < requestedWidth) useAppStore.getState().setWorkspaceWidth(requestedWidth, undefined, "none");
 			ensureWorkspaceOpenSurface();
 			useAppStore.getState().setWorkspaceMode(mode);
 			// In direct narrow-window mode, open the workspace full-width when a split cannot fit.
@@ -694,7 +700,7 @@ function MainApp() {
 			// Do not force the sidebar closed here: setWorkspaceMode below already
 			// collapses it if (and only if) that is what makes the panel fit, and
 			// otherwise leaves the layout untouched instead of collapsing for nothing.
-			if (useAppStore.getState().workspaceWidth < requestedWidth) useAppStore.getState().setWorkspaceWidth(requestedWidth);
+			if (useAppStore.getState().workspaceWidth < requestedWidth) useAppStore.getState().setWorkspaceWidth(requestedWidth, undefined, "none");
 			// Only open a start page when the workspace has no open tabs of any kind;
 			// otherwise restore the existing files/btw/terminal tabs directly.
 			ensureWorkspaceOpenSurface();
@@ -766,7 +772,7 @@ function MainApp() {
 					ref={appLayoutRef}
 					data-window-expanding={windowExpanding?.side}
 					data-workspace-conversation={browserConversation || undefined}
-					className={`app-layout app-layout--${workbenchLayout ? "desktop" : "browser"}${!isDesktopWindow && workbenchLayout ? " app-layout--browser-workbench" : ""}${isWindowsDesktop ? " app-layout--windows" : ""}${isMacFullScreen ? " app-layout--macos-fullscreen" : ""}${chatVisible ? " app-layout--chat" : ""}${notebookVisible ? " app-layout--notebook" : ""} app-layout--sidebar-${app.sidebarCollapsed ? "collapsed" : "expanded"} app-layout--workspace-${layoutWorkspaceMode}`}
+					className={`app-layout app-layout--${workbenchLayout ? "desktop" : "browser"}${!isDesktopWindow && workbenchLayout ? " app-layout--browser-workbench" : ""}${isWindowsDesktop ? " app-layout--windows" : ""}${isDesktopWindow && /Mac/i.test(window.navigator.platform) ? " app-layout--macos" : ""}${isMacFullScreen ? " app-layout--macos-fullscreen" : ""}${chatVisible ? " app-layout--chat" : ""}${notebookVisible ? " app-layout--notebook" : ""} app-layout--sidebar-${app.sidebarCollapsed ? "collapsed" : "expanded"} app-layout--workspace-${layoutWorkspaceMode}`}
 					style={{
 						"--inno-workspace-width": `${useAppStore.getState().workspaceWidth}px`,
 						"--sidebar-rail-w": `${DESKTOP_SIDEBAR_RAIL_WIDTH}px`,
@@ -778,10 +784,11 @@ function MainApp() {
 				>
 					<SessionSidebar
 						onResizingChange={setSidebarResizing}
+						onSidebarViewChange={setSidebarView}
 						onPreviewFile={openFilePreview}
 						collapsed={app.sidebarCollapsed}
 						overlayOpen={sidebarOverlayOpen}
-						onDismissOverlay={() => setSidebarOverlayOpen(false)}
+						onDismissOverlay={dismissSidebarOverlay}
 						isDesktopWindow={isDesktopWindow}
 						workbenchSidebar={workbenchLayout}
 						onExpandSidebar={openSidebar}
@@ -801,7 +808,7 @@ function MainApp() {
 						workbenchLayout={workbenchLayout}
 						showNewChatControl={showNewChatControl}
 						showChatHeader={chatVisible}
-						showPageDragHeader={workbenchLayout && notebookVisible}
+						showPageDragHeader={workbenchLayout && !chatVisible}
 						pageTitle={workbenchLayout && notebookVisible ? t("notebook.title") : undefined}
 						pageTitleCount={workbenchLayout && notebookVisible && notebookPageCount > 0 ? notebookPageCount : undefined}
 						hasOpenConversation={hasOpenConversation}
@@ -825,8 +832,8 @@ function MainApp() {
 						onHeaderHostChange={setDesktopHeaderHostRef}
 						onToggleSidebar={toggleSidebar}
 						onNewChat={startNewChat}
-						onNavigateBack={() => window.history.back()}
-						onNavigateForward={() => window.history.forward()}
+						onNavigateBack={navigateBack}
+						onNavigateForward={navigateForward}
 						onToggleWorkspace={toggleWorkspace}
 					/>
 					{/* Only browser drawers need a dismiss scrim. Electron keeps its
@@ -841,7 +848,7 @@ function MainApp() {
 					) : null}
 					{isDesktopWindow && sidebarOverlayOpen ? (
 						<div
-							className="app-layout-desktop-sidebar-scrim fixed top-[calc(var(--inno-windows-titlebar-height,0px)+var(--inno-window-chrome-height)+2px)] right-[3px] bottom-[3px] left-[var(--sidebar-rail-w,52px)] z-[5] rounded-[var(--inno-desktop-panel-radius,16px)] bg-[rgba(15,23,42,0.16)] dark:bg-[rgba(2,6,23,0.36)]"
+							className="app-layout-desktop-sidebar-scrim fixed top-[calc(var(--inno-windows-titlebar-height,0px)+var(--inno-window-chrome-height))] right-0 bottom-0 left-[var(--sidebar-rail-w,52px)] z-[5] rounded-none bg-[rgba(15,23,42,0.16)] dark:bg-[rgba(2,6,23,0.36)]"
 							aria-hidden="true"
 							onClick={() => setSidebarOverlayOpen(false)}
 						/>

@@ -2,7 +2,7 @@ import { forwardRef, type ButtonHTMLAttributes, type ReactNode } from "react";
 import { cn, cva } from "./cn.js";
 import { Tooltip, type TooltipTier } from "./Tooltip.js";
 
-export type ButtonVariant = "primary" | "secondary" | "ghost" | "danger";
+export type ButtonVariant = "primary" | "secondary" | "ghost" | "danger" | "link";
 export type ButtonSize = "compact" | "xs" | "sm" | "md";
 export type ButtonShape = "default" | "pill";
 
@@ -17,8 +17,7 @@ const buttonVariants = cva(
 	[
 		"inno-ui-button inline-flex min-w-0 items-center justify-center gap-1.5 border border-transparent rounded-lg",
 		"font-medium leading-none whitespace-nowrap cursor-pointer",
-		"transition-[background-color,border-color,color,box-shadow,transform] duration-[var(--inno-dur-ui)] ease-inno-out",
-		"active:enabled:scale-[0.97] motion-reduce:active:scale-100",
+		"transition-[background-color,border-color,color,box-shadow] duration-[var(--inno-dur-ui)] ease-inno-out",
 		"disabled:cursor-not-allowed disabled:opacity-[0.56]",
 		"focus-visible:outline-none focus-visible:shadow-inno-ring",
 	],
@@ -41,6 +40,10 @@ const buttonVariants = cva(
 					"inno-danger-button bg-inno-danger-bg text-inno-danger",
 					"enabled:hover:bg-[color-mix(in_srgb,var(--inno-danger)_12%,var(--inno-surface))] enabled:hover:text-inno-danger",
 				],
+				link: [
+					"inno-link-button border-0 bg-transparent text-inno-accent",
+					"enabled:hover:underline enabled:hover:text-inno-accent",
+				],
 			},
 			size: {
 				xs: "inno-ui-button--xs min-h-[28px] px-2 text-xs",
@@ -55,6 +58,9 @@ const buttonVariants = cva(
 				pill: "inno-ui-button--pill rounded-full",
 			},
 		},
+		compoundVariants: [
+			{ variant: "link", className: "h-auto min-h-0 p-0 rounded-sm [html[data-ui-scale=compact]_&]:min-h-0" },
+		],
 		defaultVariants: {
 			variant: "secondary",
 			size: "sm",
@@ -69,6 +75,13 @@ const iconButtonSizeClasses: Record<ButtonSize, string> = {
 	sm: "w-[32px]",
 	md: "w-[36px]",
 };
+
+/** Shared soft-accent pill classes for filter & choice toggle buttons (`variant="ghost"` + `shape="pill"`). */
+export function filterPillClass(active: boolean): string {
+	return active
+		? "bg-inno-accent-soft font-medium text-inno-accent enabled:hover:bg-inno-accent-soft enabled:hover:text-inno-accent"
+		: "bg-transparent font-normal text-inno-text-subtle enabled:hover:bg-inno-surface-muted enabled:hover:text-inno-text";
+}
 
 /** Standard action button. Product behavior and icon/text content stay with the caller. */
 export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button(

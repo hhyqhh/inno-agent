@@ -21,7 +21,7 @@ import {
 import type { InteractionBehavior, MaxConcurrentSessions, NarrowWindowPanelMode, PermissionPolicyMode, ReduceMotionPreference, SendKeyBehavior, TaskProcessDisplay, UiScale, WindowCloseBehavior } from "../../types/settings.js";
 import { PermissionRiskDialog } from "../chat/PermissionModeShared.js";
 import { SettingsSection, SettingsGroup, SettingsCard, SettingsRow } from "./primitives.js";
-import { Select, SelectContent, SelectOption, SelectTrigger, SelectValue, Switch, Button } from "../ui/index.js";
+import { Select, SelectContent, SelectOption, SelectTrigger, SelectValue, Switch, Button, filterPillClass } from "../ui/index.js";
 
 function ThemePicker() {
 	const { t } = useTranslation();
@@ -33,12 +33,13 @@ function ThemePicker() {
 				return (
 					<Button
 						key={id}
-						variant={active ? "primary" : "secondary"}
+						variant="ghost"
 						size="xs"
 						shape="pill"
 						aria-label={t(`settings.themeOptions.${id}`)}
 						aria-pressed={active}
 						disabled={state.preference === "system"}
+						className={filterPillClass(active)}
 						onClick={() => void useThemeStore.getState().save(id)}
 					>
 						<span className="h-3.5 w-3.5 rounded-full border border-[var(--inno-border-strong)]" style={{ backgroundColor: THEME_PREVIEW_COLORS[id] }} />

@@ -10,6 +10,7 @@ import {
 	Button,
 	IconButton,
 	Input,
+	PAGE_BANNER,
 	SegmentedControl,
 	Select,
 	SelectContent,
@@ -578,8 +579,8 @@ export function McpSettings({
 			</div>
 
 			{/* Cover card with master switch & static SVG illustration */}
-			<div className="relative flex min-h-[136px] flex-col justify-center overflow-hidden rounded-2xl bg-[linear-gradient(115deg,color-mix(in_srgb,var(--inno-accent-soft)_65%,var(--inno-settings-card-bg)),var(--inno-settings-card-bg)_72%)] px-6 py-5">
-				<div className="pointer-events-none absolute inset-y-0 right-0 hidden w-[36%] items-center justify-center @[460px]:flex" aria-hidden="true">
+			<div className={PAGE_BANNER.settings}>
+				<div className="pointer-events-none absolute inset-y-0 right-0 hidden w-[36%] items-center justify-center @[480px]:flex" aria-hidden="true">
 					<span className="h-28 w-28 rounded-full border border-[var(--inno-settings-divider)]" />
 					<img
 						src={settingsIconUrl("mcp")}
@@ -589,7 +590,7 @@ export function McpSettings({
 					/>
 				</div>
 
-				<div className="relative z-[1] grid gap-3 @[460px]:max-w-[65%]">
+				<div className="relative z-[1] grid gap-3 @[480px]:max-w-[65%]">
 					<div className="grid gap-1">
 						<h3 className="text-base font-semibold tracking-tight text-[var(--inno-text)]">
 							{t("settings.mcp.masterTitle")}

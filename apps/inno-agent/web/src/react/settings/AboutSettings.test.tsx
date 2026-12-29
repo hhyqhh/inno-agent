@@ -52,6 +52,8 @@ describe("AboutSettings", () => {
 		useSettingsStore.setState({ settings: makeSettings(false) });
 
 		render(<AboutSettings />);
+		expect(screen.getByTestId("app-logo")).toBeTruthy();
+		expect(screen.queryByText("IA")).toBeNull();
 		fireEvent.click(screen.getByRole("button", { name: "检查更新" }));
 
 		await waitFor(() => {

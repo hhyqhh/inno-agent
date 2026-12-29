@@ -75,7 +75,10 @@ describe("NotebookSidebar", () => {
 		const onSelectPage = vi.fn();
 		render(<NotebookSidebar onSelectPage={onSelectPage} />);
 
-		expect(screen.getByText("讲评优先级分档")).toBeTruthy();
+		const titleEl = screen.getByText("讲评优先级分档");
+		expect(titleEl.className).toContain("text-inno-caption");
+		expect(titleEl.className).toContain("font-medium");
+		expect(screen.getByText("2026-10-11").className).toContain("text-inno-micro");
 		expect(screen.getByText("城市交通词汇辨析")).toBeTruthy();
 
 		// Filter by concept
@@ -113,5 +116,33 @@ describe("NotebookSidebar", () => {
 		});
 		expect(scrollIntoView).toHaveBeenCalledWith({ block: "center", behavior: "smooth" });
 		rafSpy.mockRestore();
+	});
+
+	it("feathers top and bottom page list edges on scroll instead of rendering a top border divider", () => {
+		const { container } = render(<NotebookSidebar />);
+		const scrollEl = container.querySelector<HTMLElement>(".sidebar-scroll.inno-scroll-edge-fade")!;
+		expect(scrollEl).toBeTruthy();
+		expect(scrollEl.className).toContain("[--inno-scroll-fade-top-size:16px]");
+
+		let scrollTop = 0;
+		Object.defineProperty(scrollEl, "scrollTop", { configurable: true, get: () => scrollTop, set: (v: number) => { scrollTop = v; } });
+		Object.defineProperty(scrollEl, "clientHeight", { configurable: true, value: 200 });
+		Object.defineProperty(scrollEl, "scrollHeight", { configurable: true, value: 520 });
+
+		fireEvent.scroll(scrollEl);
+		expect(scrollEl.getAttribute("data-scroll-fade-top")).toBeNull();
+		expect(scrollEl.getAttribute("data-scroll-fade-bottom")).toBe("true");
+		expect(container.querySelector(".h-px.bg-\\[var\\(--inno-border\\)\\]")).toBeNull();
+
+		scrollTop = 48;
+		fireEvent.scroll(scrollEl);
+		expect(scrollEl.getAttribute("data-scroll-fade-top")).toBe("true");
+		expect(scrollEl.getAttribute("data-scroll-fade-bottom")).toBe("true");
+		expect(container.querySelector(".h-px.bg-\\[var\\(--inno-border\\)\\]")).toBeNull();
+
+		scrollTop = 320;
+		fireEvent.scroll(scrollEl);
+		expect(scrollEl.getAttribute("data-scroll-fade-top")).toBe("true");
+		expect(scrollEl.getAttribute("data-scroll-fade-bottom")).toBeNull();
 	});
 });

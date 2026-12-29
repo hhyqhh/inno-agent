@@ -26,7 +26,7 @@ import { useAppStore } from "../../stores/app-store.js";
 import { useSettingsStore } from "../../stores/settings-store.js";
 import { WORKSPACE_MIN_WIDTH } from "../../stores/app-layout.js";
 import { ensureWindowForPanel } from "../../stores/window-expansion.js";
-import { Collapsible, IconButton, Tooltip } from "../ui/index.js";
+import { Collapsible, IconButton, PanelErrorBoundary, Tooltip } from "../ui/index.js";
 
 const TerminalView = lazy(() => import("./TerminalView.js").then((module) => ({ default: module.TerminalView })));
 
@@ -317,7 +317,7 @@ export function TerminalDrawer() {
 				const requestedWidth = Math.max(useAppStore.getState().workspaceWidth, WORKSPACE_MIN_WIDTH);
 				const result = await ensureWindowForPanel("right", requestedWidth, "half");
 				if (result === "busy") return;
-				if (useAppStore.getState().workspaceWidth < requestedWidth) useAppStore.getState().setWorkspaceWidth(requestedWidth);
+				if (useAppStore.getState().workspaceWidth < requestedWidth) useAppStore.getState().setWorkspaceWidth(requestedWidth, undefined, "none");
 				useTerminalStore.getState().dockTab(tabId);
 				useWorkspaceStore.getState().setActiveSurface("terminal");
 				useAppStore.getState().setWorkspaceMode("half");
@@ -348,10 +348,10 @@ export function TerminalDrawer() {
 			open={term.isOpen}
 			duration="modal"
 			className="shrink-0"
-			innerClassName="inno-terminal-shell flex flex-col min-h-0 bg-[var(--inno-terminal-bg)] text-inno-text"
+			innerClassName="inno-terminal-shell relative flex flex-col min-h-0 bg-[var(--inno-terminal-bg)] text-inno-text"
 		>
 			<div
-				className="inno-terminal-resize-handle relative h-1.5 shrink-0 cursor-row-resize z-[5] touch-none after:content-[''] after:absolute after:inset-x-0 after:top-0 after:h-px after:bg-inno-border after:transition-[background-color,height] after:duration-[var(--inno-dur-fast)] after:ease-inno-out hover:after:h-[2px] hover:after:[background:linear-gradient(90deg,transparent_0%,var(--inno-accent)_18%,var(--inno-accent)_82%,transparent_100%)] data-[dragging=true]:after:h-[2px] data-[dragging=true]:after:[background:linear-gradient(90deg,transparent_0%,var(--inno-accent)_18%,var(--inno-accent)_82%,transparent_100%)]"
+				className="inno-terminal-resize-handle absolute inset-x-0 -top-[3px] h-[7px] cursor-row-resize z-[5] touch-none after:content-[''] after:absolute after:inset-x-0 after:top-[3px] after:h-px after:bg-inno-border after:transition-[background-color,height] after:duration-[var(--inno-dur-fast)] after:ease-inno-out hover:after:h-[2px] hover:after:[background:linear-gradient(90deg,transparent_0%,var(--inno-accent)_18%,var(--inno-accent)_82%,transparent_100%)] data-[dragging=true]:after:h-[2px] data-[dragging=true]:after:[background:linear-gradient(90deg,transparent_0%,var(--inno-accent)_18%,var(--inno-accent)_82%,transparent_100%)]"
 				role="separator"
 				aria-orientation="horizontal"
 				aria-label={t("terminal.resize")}
@@ -499,14 +499,16 @@ export function TerminalDrawer() {
 				) : activeTab ? (
 					<div className="flex min-h-0 flex-1 flex-col">
 						<TouchKeyBar tabId={activeTab.id} />
-						<Suspense fallback={<div className="flex-1 bg-[var(--inno-terminal-bg)]" aria-busy="true" />}>
-							<TerminalView
-								key={`${activeTab.id}:${effectiveSessionId}:${ws.activeWorkspaceId ?? "default"}`}
-								tabId={activeTab.id}
-								innoSessionId={effectiveSessionId}
-								workspaceId={ws.activeWorkspaceId ?? undefined}
-							/>
-						</Suspense>
+						<PanelErrorBoundary resetKey={`${activeTab.id}:${effectiveSessionId}`}>
+							<Suspense fallback={<div className="flex-1 bg-[var(--inno-terminal-bg)]" aria-busy="true" />}>
+								<TerminalView
+									key={`${activeTab.id}:${effectiveSessionId}:${ws.activeWorkspaceId ?? "default"}`}
+									tabId={activeTab.id}
+									innoSessionId={effectiveSessionId}
+									workspaceId={ws.activeWorkspaceId ?? undefined}
+								/>
+							</Suspense>
+						</PanelErrorBoundary>
 						<TerminalStatusFooter tab={activeTab} statusLabel={STATUS_LABEL[activeTab.status]} />
 					</div>
 				) : null}

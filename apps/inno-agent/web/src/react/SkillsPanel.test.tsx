@@ -259,7 +259,12 @@ describe("SkillsPanel library enhancements", () => {
 		expect(getByText("skill-7")).toBeTruthy();
 
 		// Batch 1 -> Batch 2 -> Batch 3 via Shuffle ("换一批").
-		expect(getByRole("button", { name: /备好一堂课/ })).toBeTruthy();
+		// The shared banner frame is stable across hover and keyboard focus.
+		const lessonPrepCard = getByRole("button", { name: /备好一堂课/ });
+		expect([...lessonPrepCard.classList]).toEqual(
+			expect.arrayContaining(["rounded-2xl", "border", "border-inno-border", "min-h-[144px]"]),
+		);
+		expect(lessonPrepCard.className).not.toMatch(/(?:hover|focus-visible):border/);
 		fireEvent.click(getByRole("button", { name: /换一批/ }));
 		expect(getByRole("button", { name: /数据与统计/ })).toBeTruthy();
 		expect(getByRole("button", { name: /质性与问卷/ })).toBeTruthy();

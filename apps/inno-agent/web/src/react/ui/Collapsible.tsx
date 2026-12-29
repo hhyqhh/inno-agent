@@ -15,6 +15,8 @@ export interface CollapsibleProps {
 	animateOnMount?: boolean;
 	id?: string;
 	duration?: "ui" | "modal";
+	/** Override the transitionend fallback timeout (ms) when a caller customizes transition-duration. */
+	fallbackMs?: number;
 	className?: string;
 	innerClassName?: string;
 	children: ReactNode;
@@ -33,10 +35,12 @@ export const Collapsible = memo(function Collapsible({
 	animateOnMount = false,
 	id,
 	duration = "modal",
+	fallbackMs,
 	className,
 	innerClassName,
 	children,
 }: CollapsibleProps) {
+	const resolvedFallbackMs = fallbackMs ?? COLLAPSE_FALLBACK_MS[duration];
 	const reduced = useReducedMotion();
 	const rootRef = useRef<HTMLDivElement | null>(null);
 	const [mounted, setMounted] = useState(open);
@@ -63,7 +67,7 @@ export const Collapsible = memo(function Collapsible({
 		}
 
 		if (open) {
-			if (keepMounted || typeof window === "undefined" || typeof window.requestAnimationFrame !== "function") {
+			if (typeof window === "undefined" || typeof window.requestAnimationFrame !== "function") {
 				setState("open");
 				setSettled(true);
 				return;
@@ -72,9 +76,6 @@ export const Collapsible = memo(function Collapsible({
 			if (state === "open" && settled) {
 				return;
 			}
-			// Double rAF guarantees the browser commits and paints at least one frame
-			// at 0fr before flipping to 1fr; a single rAF often fires before first
-			// paint of a newly mounted element and snaps to 1fr without transitioning.
 			let innerFrame = 0;
 			let finished = false;
 			let fallbackTimer = 0;
@@ -91,12 +92,27 @@ export const Collapsible = memo(function Collapsible({
 					finishOpen();
 				}
 			};
+			if (keepMounted) {
+				// Pre-mounted panels flip `data-state="open"` in the same commit via `visible`;
+				// keep overflow clipped until `grid-template-rows` finishes settling.
+				setState("open");
+				el?.addEventListener("transitionend", onOpenEnd);
+				fallbackTimer = window.setTimeout(finishOpen, resolvedFallbackMs);
+				return () => {
+					finished = true;
+					el?.removeEventListener("transitionend", onOpenEnd);
+					if (fallbackTimer) window.clearTimeout(fallbackTimer);
+				};
+			}
+			// Double rAF guarantees the browser commits and paints at least one frame
+			// at 0fr before flipping to 1fr; a single rAF often fires before first
+			// paint of a newly mounted element and snaps to 1fr without transitioning.
 			const outerFrame = window.requestAnimationFrame(() => {
 				void rootRef.current?.offsetHeight;
 				innerFrame = window.requestAnimationFrame(() => {
 					setState("open");
 					el?.addEventListener("transitionend", onOpenEnd);
-					fallbackTimer = window.setTimeout(finishOpen, COLLAPSE_FALLBACK_MS[duration]);
+					fallbackTimer = window.setTimeout(finishOpen, resolvedFallbackMs);
 				});
 			});
 			return () => {
@@ -112,7 +128,7 @@ export const Collapsible = memo(function Collapsible({
 		// then unmount after the CSS transition finishes.
 		setState("closed");
 		setSettled(false);
-		if (!mounted) return;
+		if (!mounted || keepMounted) return;
 		const el = rootRef.current;
 		let finished = false;
 		const finish = () => {
@@ -128,13 +144,13 @@ export const Collapsible = memo(function Collapsible({
 			}
 		};
 		el?.addEventListener("transitionend", onEnd);
-		const timer = window.setTimeout(finish, COLLAPSE_FALLBACK_MS[duration]);
+		const timer = window.setTimeout(finish, resolvedFallbackMs);
 		return () => {
 			finished = true;
 			el?.removeEventListener("transitionend", onEnd);
 			window.clearTimeout(timer);
 		};
-	}, [open, keepMounted, mounted, reduced, duration]);
+	}, [open, keepMounted, mounted, reduced, resolvedFallbackMs]);
 
 	if (!mounted && !keepMounted) return null;
 

@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { renderWithTooltipProvider as render } from "./test-utils.js";
-import { useAppStore } from "../stores/app-store.js";
+import { useAppStore, WORKSPACE_WIDTH_STORAGE_KEY } from "../stores/app-store.js";
 import { useSessionsStore } from "../stores/sessions-store.js";
 import { useWorkspacesStore } from "../stores/workspaces-store.js";
 import { getActivePreviewTab, previewTabKey, useWorkspaceStore } from "../stores/workspace-store.js";
@@ -41,8 +41,8 @@ vi.mock("./WorkspacePreviewTabs.js", async (importOriginal) => ({
 	WorkspacePreviewTabs: ({ resizing }: { resizing: boolean }) => <output data-testid="tabs-resizing">{String(resizing)}</output>,
 }));
 vi.mock("./DesktopWindowChrome.js", () => ({
-	DesktopWindowChrome: ({ onToggleSidebar, onToggleWorkspace, sidebarCollapsed, workspaceTabs }: { onToggleSidebar: () => void; onToggleWorkspace: () => void; sidebarCollapsed: boolean; workspaceTabs: import("react").ReactNode }) =>
-		<><button onClick={onToggleSidebar} aria-expanded={!sidebarCollapsed}>Toggle sidebar</button><button onClick={onToggleWorkspace}>Toggle workspace</button>{workspaceTabs}</>,
+	DesktopWindowChrome: ({ onToggleSidebar, onToggleWorkspace, onNewChat, showNewChatControl, sidebarCollapsed, workspaceTabs }: { onToggleSidebar: () => void; onToggleWorkspace: () => void; onNewChat: () => void; showNewChatControl: boolean; sidebarCollapsed: boolean; workspaceTabs: import("react").ReactNode }) =>
+		<><button onClick={onToggleSidebar} aria-expanded={!sidebarCollapsed}>Toggle sidebar</button>{showNewChatControl ? <button onClick={onNewChat}>New chat</button> : null}<button onClick={onToggleWorkspace}>Toggle workspace</button>{workspaceTabs}</>,
 }));
 vi.mock("./SearchPanel.js", () => ({
 	SearchPanel: ({ onNavigate }: { onNavigate: (result: SearchResult) => Promise<void> }) => (
@@ -56,12 +56,14 @@ vi.mock("./SearchPanel.js", () => ({
 }));
 vi.mock("./SessionSidebar.js", () => ({
 	startNewChat: vi.fn(),
-	SessionSidebar: ({ chatContent, workspaceContent, overlayOpen, onDismissOverlay, onPreviewFile, onResizingChange }: import("react").ComponentProps<typeof import("./SessionSidebar.js").SessionSidebar>) => {
+	SessionSidebar: ({ chatContent, workspaceContent, overlayOpen, onDismissOverlay, onPreviewFile, onResizingChange, onSidebarViewChange }: import("react").ComponentProps<typeof import("./SessionSidebar.js").SessionSidebar>) => {
 		const mode = useAppStore((s) => s.workspaceMode);
 		const surface = useWorkspaceStore((s) => s.activeSurface);
 		return <>
 			<output data-testid="sidebar-overlay-open">{String(Boolean(overlayOpen))}</output>
 			<button onClick={() => onDismissOverlay?.()}>Dismiss sidebar overlay</button>
+			<button onClick={() => onSidebarViewChange?.("files")}>Show sidebar files</button>
+			<button onClick={() => onSidebarViewChange?.("messages")}>Show sidebar messages</button>
 			<button onClick={() => void onPreviewFile(560)}>Open file</button>
 			<button onClick={() => onResizingChange?.(true)}>Start sidebar drag</button>
 			<button onClick={() => onResizingChange?.(false)}>End sidebar drag</button>
@@ -191,8 +193,9 @@ it("suspends tab animations for the entire sidebar drag", () => {
 });
 
 describe("opening a file from a minimum-width window", () => {
-	it("expands Electron before opening a split preview", async () => {
+	it("expands Electron before opening a split preview without persisting the auto-open width", async () => {
 		vi.stubGlobal("innoDesktop", { onSearchNavigation: () => () => {} });
+		const setItemSpy = vi.spyOn(Storage.prototype, "setItem");
 		mocks.ensure.mockImplementation(async () => { vi.stubGlobal("innerWidth", 1172); return "ready"; });
 		render(<App />);
 		fireEvent.click(screen.getByRole("button", { name: "Open file" }));
@@ -204,15 +207,23 @@ describe("opening a file from a minimum-width window", () => {
 			expect.objectContaining({ onExpansionStart: expect.any(Function) }),
 		);
 		expect(useAppStore.getState().workspaceWidth).toBe(560);
+		expect(setItemSpy).not.toHaveBeenCalledWith(WORKSPACE_WIDTH_STORAGE_KEY, expect.anything());
 	});
 
-	it("locks chat width during native right expansion and keeps the collapse animation on close", async () => {
+	it("locks chat width to workbench content-box during native right expansion with zero post-expansion shift", async () => {
 		vi.stubGlobal("innoDesktop", { onSearchNavigation: () => () => {} });
 		let releaseExpansion!: (value: "ready") => void;
-		const captured: { layout: HTMLElement | null } = { layout: null };
+		const captured: { layout: HTMLElement | null; chatWidth: string; splitLeft: string } = {
+			layout: null,
+			chatWidth: "",
+			splitLeft: "",
+		};
 		mocks.ensure.mockImplementation((_side, _width, _mode, options?: { onExpansionStart?: (plan: { side: "right"; additionalWidth: number; targetViewportWidth: number }) => void }) => {
 			options?.onExpansionStart?.({ side: "right", additionalWidth: 560, targetViewportWidth: 1172 });
-			captured.layout = document.querySelector<HTMLElement>(".app-layout");
+			const layout = document.querySelector<HTMLElement>(".app-layout");
+			captured.layout = layout;
+			captured.chatWidth = layout?.style.getPropertyValue("--inno-expanding-chat-w") ?? "";
+			captured.splitLeft = layout?.style.getPropertyValue("--inno-expanding-split-left") ?? "";
 			return new Promise((resolve) => {
 				releaseExpansion = (val) => {
 					vi.stubGlobal("innerWidth", 1172);
@@ -221,12 +232,34 @@ describe("opening a file from a minimum-width window", () => {
 			});
 		});
 		const { container } = render(<App />);
+		const workbench = container.querySelector<HTMLElement>(".inno-desktop-workbench")!;
+		// Simulate border-box (428px) vs content-box excluding 1px border-left (427px).
+		vi.spyOn(workbench, "getBoundingClientRect").mockReturnValue(new DOMRect(52, 44, 428, 756));
+		vi.spyOn(workbench, "clientWidth", "get").mockReturnValue(427);
 		fireEvent.click(screen.getByRole("button", { name: "Open file" }));
 		await waitFor(() => expect(captured.layout?.getAttribute("data-window-expanding")).toBe("right"));
 		expect(useAppStore.getState().workspaceMode).toBe("half");
+		expect(captured.chatWidth).toBe("427px");
+		expect(captured.splitLeft).toBe("612px");
 
 		act(() => releaseExpansion("ready"));
 		await waitFor(() => expect(container.querySelector(".app-layout")?.hasAttribute("data-window-expanding")).toBe(false));
+	});
+
+	it("skips right-expansion lock when native growth is narrower than the full workspace width", async () => {
+		vi.stubGlobal("innoDesktop", { onSearchNavigation: () => () => {} });
+		const captured: { expandingAttr: string | null } = { expandingAttr: null };
+		mocks.ensure.mockImplementation((_side, _width, _mode, options?: { onExpansionStart?: (plan: { side: "right"; additionalWidth: number; targetViewportWidth: number }) => void }) => {
+			// Even 1px short of the full 560px workspace must not lock chat to a wider width.
+			options?.onExpansionStart?.({ side: "right", additionalWidth: 559, targetViewportWidth: 1172 });
+			captured.expandingAttr = document.querySelector<HTMLElement>(".app-layout")?.getAttribute("data-window-expanding") ?? null;
+			vi.stubGlobal("innerWidth", 1172);
+			return Promise.resolve("ready" as const);
+		});
+		render(<App />);
+		fireEvent.click(screen.getByRole("button", { name: "Open file" }));
+		await waitFor(() => expect(useAppStore.getState().workspaceMode).toBe("half"));
+		expect(captured.expandingAttr).toBeNull();
 	});
 
 	it("still opens a readable overlay if Electron cannot expand", async () => {
@@ -393,14 +426,14 @@ describe("fitting an existing preview while the desktop window shrinks", () => {
 			useAppStore.setState({ workspaceMode: "half" });
 			render(<App />);
 			for (const [width, mode, previewWidth] of [
-				[828, "half", 351], [800, "half", 323], [768, "quarter", 291],
-				[726, "quarter", 249], [725, "quarter", 248], [717, "quarter", 240],
+				[831, "half", 351], [803, "half", 323], [771, "quarter", 291],
+				[729, "quarter", 249], [728, "quarter", 248], [720, "quarter", 240],
 			] as const) {
 				act(() => { vi.stubGlobal("innerWidth", width); fireEvent.resize(window); });
 				expect(useAppStore.getState().workspaceMode).toBe(mode);
 				expect(useAppStore.getState().workspaceWidth).toBe(previewWidth);
 			}
-			act(() => { vi.stubGlobal("innerWidth", 716); fireEvent.resize(window); });
+			act(() => { vi.stubGlobal("innerWidth", 719); fireEvent.resize(window); });
 			expect(useAppStore.getState().workspaceMode).toBe("collapsed");
 		} finally {
 			if (previousTheme === null) document.documentElement.removeAttribute("data-theme");
@@ -423,10 +456,10 @@ describe("fitting an existing preview while the desktop window shrinks", () => {
 			setItemSpy.mockClear();
 
 			for (const [width, expectedCssWidth] of [
-				[900, "423px"],
-				[860, "383px"],
-				[828, "351px"],
-				[800, "323px"],
+				[903, "423px"],
+				[863, "383px"],
+				[831, "351px"],
+				[803, "323px"],
 			] as const) {
 				act(() => {
 					vi.stubGlobal("innerWidth", width);
@@ -441,14 +474,14 @@ describe("fitting an existing preview while the desktop window shrinks", () => {
 
 			// Crossing from half -> quarter updates mode once; subsequent quarter shrinks keep 0 re-renders.
 			act(() => {
-				vi.stubGlobal("innerWidth", 780);
+				vi.stubGlobal("innerWidth", 783);
 				fireEvent.resize(window);
 			});
 			expect(useAppStore.getState().workspaceMode).toBe("quarter");
 			const quarterStartWsRenders = mocks.wsRenders.mock.calls.length;
 			for (const [width, expectedCssWidth] of [
-				[760, "283px"],
-				[725, "248px"],
+				[763, "283px"],
+				[728, "248px"],
 			] as const) {
 				act(() => {
 					vi.stubGlobal("innerWidth", width);
@@ -464,7 +497,7 @@ describe("fitting an existing preview while the desktop window shrinks", () => {
 				vi.advanceTimersByTime(220);
 			});
 			expect(setItemSpy).toHaveBeenCalledTimes(1);
-			expect(setItemSpy).toHaveBeenCalledWith("inno.workspaceWidth", "248");
+			expect(setItemSpy).toHaveBeenCalledWith(WORKSPACE_WIDTH_STORAGE_KEY, "248");
 		} finally {
 			vi.useRealTimers();
 		}
@@ -525,4 +558,29 @@ it("preserves a user-narrowed workspace width instead of snapping back to the de
 	});
 	expect(mocks.ensure).toHaveBeenCalledWith("right", 360, "half", expect.anything());
 	expect(useAppStore.getState().workspaceWidth).toBe(360);
+});
+
+it("shows the chrome new-chat button as soon as the expanded sidebar switches to the files view", () => {
+	vi.stubGlobal("innerWidth", 1200);
+	useAppStore.setState({ page: "chat", sidebarCollapsed: false });
+	useSessionsStore.setState({ currentSessionId: "session-1.jsonl" });
+
+	render(<App />);
+	// Expanded messages sidebar already displays its own new-chat row.
+	expect(screen.queryByRole("button", { name: "New chat" })).toBeNull();
+
+	// Switching to the files view surfaces the toolbar new-chat button before collapse.
+	fireEvent.click(screen.getByRole("button", { name: "Show sidebar files" }));
+	expect(screen.getByRole("button", { name: "New chat" })).toBeTruthy();
+
+	// Returning to messages hides it again while expanded.
+	fireEvent.click(screen.getByRole("button", { name: "Show sidebar messages" }));
+	expect(screen.queryByRole("button", { name: "New chat" })).toBeNull();
+
+	// On the welcome screen (no active session), the files view still omits it.
+	act(() => {
+		useSessionsStore.setState({ currentSessionId: null });
+	});
+	fireEvent.click(screen.getByRole("button", { name: "Show sidebar files" }));
+	expect(screen.queryByRole("button", { name: "New chat" })).toBeNull();
 });

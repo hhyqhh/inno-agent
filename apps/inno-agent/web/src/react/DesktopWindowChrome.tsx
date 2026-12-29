@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { memo, type ReactNode } from "react";
 import { ArrowLeft, ArrowRight, Maximize2, Minimize2, PanelLeftClose, PanelLeftOpen, PanelRightClose, PanelRightOpen, SquarePen } from "lucide-react";
 import { IconButton, Tooltip } from "./ui/index.js";
 import type { WorkspaceMode } from "../stores/app-store.js";
@@ -45,7 +45,7 @@ interface DesktopWindowChromeProps {
  * this toolbar. The wide Web workbench uses the same toolbar and the narrow
  * drawer layout keeps its local chat header.
  */
-export function DesktopWindowChrome({
+export const DesktopWindowChrome = memo(function DesktopWindowChrome({
 	showWorkspaceControl,
 	showSidebarControl,
 	showNewChatControl,
@@ -196,4 +196,4 @@ export function DesktopWindowChrome({
 			) : null}
 		</div>
 	);
-}
+});

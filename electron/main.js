@@ -187,9 +187,9 @@ function syncWindowBackgrounds() {
   // forces WindowServer to blur and alpha-composite the entire window every
   // frame even though the renderer paints opaque surfaces edge-to-edge.
   if (mainWindow && !mainWindow.isDestroyed()) {
-    mainWindow.setBackgroundColor(nativeTheme.shouldUseDarkColors ? "#1c1c1c" : "#fcfdff");
+    mainWindow.setBackgroundColor(nativeTheme.shouldUseDarkColors ? "#222222" : "#fafbfd");
     if (process.platform === "win32") mainWindow.setTitleBarOverlay({
-      color: nativeTheme.shouldUseDarkColors ? "#171717" : "#fcfdff",
+      color: nativeTheme.shouldUseDarkColors ? "#222222" : "#fafbfd",
       symbolColor: nativeTheme.shouldUseDarkColors ? "#f4f4f4" : "#20242b",
       height: 36,
     });
@@ -735,15 +735,15 @@ function openMainWindow({ showLoadingOverlay = false, deferShow = false } = {}) 
     ...(process.platform === "darwin"
       ? {
           titleBarStyle: "hidden",
-          trafficLightPosition: { x: 16, y: 18 },
-          backgroundColor: nativeTheme.shouldUseDarkColors ? "#1c1c1c" : "#fcfdff",
+          trafficLightPosition: { x: 16, y: 15 },
+          backgroundColor: nativeTheme.shouldUseDarkColors ? "#222222" : "#fafbfd",
         }
       : {
-          backgroundColor: nativeTheme.shouldUseDarkColors ? "#1c1c1c" : "#fcfdff",
+          backgroundColor: nativeTheme.shouldUseDarkColors ? "#222222" : "#fafbfd",
           ...(process.platform === "win32" ? {
             icon: join(__dirname, "assets", "app-icon.png"),
             titleBarStyle: "hidden",
-            titleBarOverlay: { color: nativeTheme.shouldUseDarkColors ? "#171717" : "#fcfdff", symbolColor: nativeTheme.shouldUseDarkColors ? "#f4f4f4" : "#20242b", height: 36 },
+            titleBarOverlay: { color: nativeTheme.shouldUseDarkColors ? "#222222" : "#fafbfd", symbolColor: nativeTheme.shouldUseDarkColors ? "#f4f4f4" : "#20242b", height: 36 },
             autoHideMenuBar: true,
           } : {}),
         }),

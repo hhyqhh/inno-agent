@@ -19,6 +19,7 @@ describe("WorkbenchPageTabCount", () => {
 		for (const token of WORKBENCH_PAGE_TAB_COUNT_CLASS.split(" ")) {
 			expect(label?.className).toContain(token);
 		}
+		expect(WORKBENCH_PAGE_TAB_COUNT_CLASS).not.toContain("translate-y-");
 	});
 
 	it("hides zero, negative, and missing counts", () => {

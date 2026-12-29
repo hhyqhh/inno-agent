@@ -39,11 +39,11 @@ vi.mock("./notebook/NotebookSidebar.js", () => ({
 	),
 }));
 
-function Layout({ onPreviewFile = vi.fn(), onResizingChange, previewOpenDelay = 0 }: { onPreviewFile?: (width: number) => void; onResizingChange?: (resizing: boolean) => void; previewOpenDelay?: number }) {
+function Layout({ onPreviewFile = vi.fn(), onResizingChange, onSidebarViewChange, previewOpenDelay = 0 }: { onPreviewFile?: (width: number) => void; onResizingChange?: (resizing: boolean) => void; onSidebarViewChange?: (view: "messages" | "files") => void; previewOpenDelay?: number }) {
 	const collapsed = useAppStore((s) => s.sidebarCollapsed);
 	return (
 		
-			<SessionSidebar onResizingChange={onResizingChange} collapsed={collapsed} isDesktopWindow onOpenSearch={vi.fn()} onPreviewFile={onPreviewFile} previewOpenDelay={previewOpenDelay} chatContent={<div>Chat</div>} />
+			<SessionSidebar onResizingChange={onResizingChange} onSidebarViewChange={onSidebarViewChange} collapsed={collapsed} isDesktopWindow onOpenSearch={vi.fn()} onPreviewFile={onPreviewFile} previewOpenDelay={previewOpenDelay} chatContent={<div>Chat</div>} />
 		
 	);
 }
@@ -80,17 +80,22 @@ describe("Desktop sidebar message/file navigation", () => {
 	});
 
 	it("switches content inside the same pinned panel and collapses the segment on other pages", async () => {
-		const { container } = render(<Layout />);
+		const onSidebarViewChange = vi.fn();
+		const { container } = render(<Layout onSidebarViewChange={onSidebarViewChange} />);
 		const panel = container.querySelector("#session-sidebar-panel")!;
-		expect(panel.querySelector(".sidebar-scroll.inno-scroll-bottom-fade")).toBeTruthy();
+		const scrollEl = panel.querySelector<HTMLElement>(".sidebar-scroll.inno-scroll-edge-fade")!;
+		expect(scrollEl).toBeTruthy();
+		expect(scrollEl.className).toContain("[--inno-scroll-fade-top-size:16px]");
 		const messages = screen.getByRole("radio", { name: "nav.chat" });
 		fireEvent.click(screen.getByRole("radio", { name: "nav.files" }));
+		expect(onSidebarViewChange).toHaveBeenLastCalledWith("files");
 		expect((await screen.findByRole("article", { name: "Sidebar files" })).getAttribute("data-variant")).toBe("sidebar");
 		expect(panel.getAttribute("aria-label")).toBe("nav.files");
 		expect(panel.classList.contains("is-pinned")).toBe(true);
 		fireEvent.pointerEnter(messages);
 		expect(panel.getAttribute("aria-label")).toBe("nav.files");
 		fireEvent.click(messages);
+		expect(onSidebarViewChange).toHaveBeenLastCalledWith("messages");
 		expect(panel.getAttribute("aria-label")).toBe("nav.chat");
 		expect(container.querySelector("#session-sidebar-panel")).toBe(panel);
 		expect(screen.queryByRole("article", { name: "Sidebar files" })).toBeNull();
@@ -1944,5 +1949,37 @@ describe("Sidebar & Search typography and hover-height regression guards", () =>
 			useSessionsStore.setState(useSessionsStore.getInitialState(), true);
 			vi.useRealTimers();
 		}
+	});
+
+	it("feathers top and bottom session list edges on scroll instead of rendering a top border divider", () => {
+		const { container } = render(<Layout />);
+		const panel = container.querySelector("#session-sidebar-panel")!;
+		const scrollEl = panel.querySelector<HTMLElement>(".sidebar-scroll.inno-scroll-edge-fade")!;
+		expect(scrollEl).toBeTruthy();
+		expect(scrollEl.className).toContain("[--inno-scroll-fade-top-size:16px]");
+
+		let scrollTop = 0;
+		Object.defineProperty(scrollEl, "scrollTop", { configurable: true, get: () => scrollTop, set: (v: number) => { scrollTop = v; } });
+		Object.defineProperty(scrollEl, "clientHeight", { configurable: true, value: 240 });
+		Object.defineProperty(scrollEl, "scrollHeight", { configurable: true, value: 600 });
+
+		// At top: only bottom fades, no top fade or 1px divider.
+		fireEvent.scroll(scrollEl);
+		expect(scrollEl.getAttribute("data-scroll-fade-top")).toBeNull();
+		expect(scrollEl.getAttribute("data-scroll-fade-bottom")).toBe("true");
+		expect(panel.querySelector(".h-px.bg-\\[var\\(--inno-border\\)\\]")).toBeNull();
+
+		// Scrolled into middle: both edges fade, still no 1px top divider.
+		scrollTop = 40;
+		fireEvent.scroll(scrollEl);
+		expect(scrollEl.getAttribute("data-scroll-fade-top")).toBe("true");
+		expect(scrollEl.getAttribute("data-scroll-fade-bottom")).toBe("true");
+		expect(panel.querySelector(".h-px.bg-\\[var\\(--inno-border\\)\\]")).toBeNull();
+
+		// Scrolled to bottom: only top fades.
+		scrollTop = 360;
+		fireEvent.scroll(scrollEl);
+		expect(scrollEl.getAttribute("data-scroll-fade-top")).toBe("true");
+		expect(scrollEl.getAttribute("data-scroll-fade-bottom")).toBeNull();
 	});
 });

@@ -1,10 +1,11 @@
 import { useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
-import { ArrowLeft, Check, RotateCcw } from "lucide-react";
+import { Check, RotateCcw } from "lucide-react";
 import type { InnoThinkingLabel, InnoThinkingLevel } from "../../types/settings.js";
 import { Button, Checkbox, Input } from "../ui/index.js";
 import { ModelFacetToggleRow, ThinkingDefaultMenu } from "./ModelFacetRow.js";
+import { SettingsSubpageBack } from "./primitives.js";
 import { validateModelLimits } from "./shared.js";
 
 export interface ModelParamDraft {
@@ -130,14 +131,7 @@ export function ModelParamPanel({
 		<div className={padded ? "flex min-h-0 flex-1 flex-col" : "flex flex-col"}>
 			<div className={`${padded ? "inno-stable-scroll min-h-0 flex-1 overflow-y-auto " : ""}${outerPad}`}>
 				<div className="grid gap-5">
-					<button
-						type="button"
-						onClick={onCancel}
-						className="inline-flex w-fit items-center gap-1.5 rounded-lg text-xs text-[var(--inno-text-subtle)] transition-colors hover:text-[var(--inno-text)]"
-					>
-						<ArrowLeft size={14} aria-hidden="true" />
-						<span>{backLabel}</span>
-					</button>
+					<SettingsSubpageBack label={backLabel} onClick={onCancel} />
 
 					<div className="flex items-center gap-3">
 						{icon ? (

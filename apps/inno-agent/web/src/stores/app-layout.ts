@@ -11,11 +11,19 @@ export const DESKTOP_SIDEBAR_CONTENT_WIDTH = 264;
 export const DESKTOP_SIDEBAR_MIN_WIDTH = 220;
 export const DESKTOP_SIDEBAR_MAX_WIDTH = 480;
 export const DESKTOP_SIDEBAR_WIDTH = DESKTOP_SIDEBAR_RAIL_WIDTH + DESKTOP_SIDEBAR_CONTENT_WIDTH;
+/** Single 1px hairline border separating adjacent panes in the full-bleed desktop split shell. */
+export const DESKTOP_SPLIT_BORDER_WIDTH = 1;
 export const WORKSPACE_QUARTER_MIN_WIDTH = 240;
 export const WORKSPACE_MIN_WIDTH = 320;
 // Keep the split view compact by default so the conversation stays primary
 // while leaving enough room for the workspace tabs and preview column.
 export const WORKSPACE_DEFAULT_WIDTH = 420;
+// Unified target width when automatically opening a file preview split pane.
+// Stays compact while remaining above the 455px start-page header & 446px tree-reveal thresholds.
+export const WORKSPACE_PREVIEW_DEFAULT_WIDTH = 480;
+// Cold-start ceiling for restoring a saved split width so a one-off wide drag
+// in an earlier session never forces the 1200x800 default window to over-expand.
+export const WORKSPACE_RESTORE_MAX_WIDTH = WORKSPACE_PREVIEW_DEFAULT_WIDTH;
 export const WORKSPACE_MAX_WIDTH = 920;
 
 /** At and below this viewport width the chat is the only column; other panels become overlays. */
@@ -100,15 +108,11 @@ export function fitPanelLayout(
 	}
 
 	let nextSidebarCollapsed = sidebarCollapsed;
-	// Desktop merged workspace panels sit inside the chat shell (right: 3px),
-	// so their rendered width is workspaceWidth - 3px. Accounting for that 3px
-	// inset prevents fitPanelLayout from clamping workspaceWidth down by 3px
-	// right after window expansion finishes.
-	const desktopInset = workbenchSidebar ? 3 : 0;
+	// Full-bleed split-pane desktop shells have zero outer gutter, so rendered
+	// panel widths match workspaceWidth directly without a 3px inset offset.
 	let availableWorkspaceWidth = viewportWidth
 		- CHAT_BASELINE_WIDTH
-		- getSidebarLayoutWidth(nextSidebarCollapsed, workbenchSidebar, sidebarWidth)
-		+ desktopInset;
+		- getSidebarLayoutWidth(nextSidebarCollapsed, workbenchSidebar, sidebarWidth);
 
 	// If the requested workspace would squeeze the chat, hide the optional
 	// left column first. This is used by direct workspace-opening call sites
@@ -117,8 +121,7 @@ export function fitPanelLayout(
 		nextSidebarCollapsed = true;
 		availableWorkspaceWidth = viewportWidth
 			- CHAT_BASELINE_WIDTH
-			- getSidebarLayoutWidth(true, workbenchSidebar, sidebarWidth)
-			+ desktopInset;
+			- getSidebarLayoutWidth(true, workbenchSidebar, sidebarWidth);
 	}
 
 	let nextWorkspaceMode = workspaceMode;

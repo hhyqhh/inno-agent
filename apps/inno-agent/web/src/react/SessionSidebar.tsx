@@ -1,5 +1,6 @@
 import { isDesktopApp } from "../platform/desktop-bridge.js";
 import {
+	BrandLogo,
 	Spinner,
 	IconButton,
 	DropdownMenu,
@@ -14,9 +15,10 @@ import {
 	hasOpenModalDialog,
 	promptAlert,
 	promptConfirm,
+	useScrollEdgeFade,
 	type ResizePoint,
 } from "./ui/index.js";
-import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { lazy, memo, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import {
 	Home,
@@ -57,6 +59,7 @@ import { DesktopSidebarPreview, SessionCard } from "./sidebar/SidebarItems.js";
 import { applySidebarContentWidth, NavItem, SidebarUserMenu, SidebarWidthResizeHandle } from "./sidebar/SidebarChrome.js";
 import { SidebarDialogs, type SidebarRenameTarget } from "./sidebar/SidebarDialogs.js";
 import { SidebarRail, type SidebarView } from "./sidebar/SidebarRail.js";
+export type { SidebarView };
 import { useSidebarGroups } from "./sidebar/useSidebarGroups.js";
 import { WorkspaceGroupList } from "./sidebar/WorkspaceGroupList.js";
 import {
@@ -93,6 +96,7 @@ interface SessionSidebarProps {
 	onOpenSearch: () => void;
 	onPreviewFile: (minimumWidth: number) => void | Promise<void>;
 	onResizingChange?: (resizing: boolean) => void;
+	onSidebarViewChange?: (view: SidebarView) => void;
 	chatContent?: ReactNode;
 	workspaceContent?: ReactNode;
 	notebookContent?: ReactNode;
@@ -101,9 +105,13 @@ interface SessionSidebarProps {
 
 /* ── Main sidebar ── */
 
-export function SessionSidebar({ collapsed, overlayOpen = false, onDismissOverlay, isDesktopWindow, workbenchSidebar = isDesktopWindow, onExpandSidebar, onOpenSearch, onPreviewFile, onResizingChange, chatContent, workspaceContent, notebookContent, previewOpenDelay }: SessionSidebarProps) {
+export const SessionSidebar = memo(function SessionSidebar({ collapsed, overlayOpen = false, onDismissOverlay, isDesktopWindow, workbenchSidebar = isDesktopWindow, onExpandSidebar, onOpenSearch, onPreviewFile, onResizingChange, onSidebarViewChange, chatContent, workspaceContent, notebookContent, previewOpenDelay }: SessionSidebarProps) {
 	const { t } = useTranslation();
 	const [sidebarView, setSidebarView] = useState<SidebarView>("messages");
+	const updateSidebarView = useCallback((view: SidebarView) => {
+		setSidebarView(view);
+		onSidebarViewChange?.(view);
+	}, [onSidebarViewChange]);
 	const [previewView, setPreviewView] = useState<SidebarView>("messages");
 	const [previewSource, setPreviewSource] = useState<PreviewSource>("chat");
 	const [hasOpenedFiles, setHasOpenedFiles] = useState(false);
@@ -112,8 +120,7 @@ export function SessionSidebar({ collapsed, overlayOpen = false, onDismissOverla
 	const [renameTarget, setRenameTarget] = useState<SidebarRenameTarget | null>(null);
 	const [generatingId, setGeneratingId] = useState<string | null>(null);
 	const [configuringWorkspace, setConfiguringWorkspace] = useState<WorkspaceMeta | null>(null);
-	const [sessionListScrolled, setSessionListScrolled] = useState(false);
-	const sessionListScrollRef = useRef<HTMLDivElement | null>(null);
+	const sessionListScrollRef = useScrollEdgeFade<HTMLDivElement>();
 
 	const state = useSessionsStore(
 		useShallow((s) => ({
@@ -185,6 +192,8 @@ export function SessionSidebar({ collapsed, overlayOpen = false, onDismissOverla
 	const previousCollapsed = useRef(collapsed);
 	const previousPage = useRef(page);
 	const previousWorkspaceMode = useRef(layout.workspaceMode);
+	const previousPreviewOpenRef = useRef(false);
+	const lastPreviewOpenAtRef = useRef(0);
 	const immediateDismissFrameRef = useRef<number | null>(null);
 	const sidebarGridTimerRef = useRef<number | null>(null);
 	const collapseTransitionEndsRef = useRef({ panel: false, chatTrack: false });
@@ -201,9 +210,6 @@ export function SessionSidebar({ collapsed, overlayOpen = false, onDismissOverla
 	const [suppressSidebarFade, setSuppressSidebarFade] = useState(false);
 	const [isImmediateSidebarDismiss, setIsImmediateSidebarDismiss] = useState(false);
 
-	useLayoutEffect(() => {
-		if (collapsed && !workbenchSidebar) setSessionListScrolled(false);
-	}, [collapsed, workbenchSidebar]);
 	useEffect(() => {
 		if (page === "notebook") setHasOpenedNotebook(true);
 		if (page === "chat") setHoldRailExpanded(false);
@@ -343,9 +349,12 @@ export function SessionSidebar({ collapsed, overlayOpen = false, onDismissOverla
 		const samePinnedPage = wasPinnedPage && previousPage.current === page;
 		const prevWorkspaceMode = previousWorkspaceMode.current;
 		const enteringPinnedPage = !wasPinnedPage && hasPinnedSidebar;
+		const wasPreviewOpen = previousPreviewOpenRef.current || (performance.now() - lastPreviewOpenAtRef.current < 260);
 		previousCollapsed.current = collapsed;
 		previousPage.current = page;
 		previousWorkspaceMode.current = layout.workspaceMode;
+		previousPreviewOpenRef.current = preview.previewOpen;
+		if (preview.previewOpen) lastPreviewOpenAtRef.current = performance.now();
 		if (workbenchSidebar && samePinnedPage && collapsed !== wasCollapsed && layout.workspaceMode === prevWorkspaceMode) {
 			if (sidebarGridTimerRef.current !== null) {
 				window.clearTimeout(sidebarGridTimerRef.current);
@@ -395,14 +404,14 @@ export function SessionSidebar({ collapsed, overlayOpen = false, onDismissOverla
 		} else {
 			collapseTransitionEndsRef.current = { panel: false, chatTrack: false };
 			setIsCollapsing(false);
-			if (!collapsed && wasCollapsed && samePinnedPage && workbenchSidebar) {
+			if (!collapsed && wasCollapsed && samePinnedPage && workbenchSidebar && !wasPreviewOpen) {
 				if (expandTimerRef.current !== null) window.clearTimeout(expandTimerRef.current);
 				setIsExpanding(true);
 				expandTimerRef.current = window.setTimeout(() => {
 					expandTimerRef.current = null;
 					setIsExpanding(false);
 				}, 260);
-			} else if (collapsed || !hasPinnedSidebar) {
+			} else if (collapsed || !hasPinnedSidebar || wasPreviewOpen) {
 				if (expandTimerRef.current !== null) {
 					window.clearTimeout(expandTimerRef.current);
 					expandTimerRef.current = null;
@@ -442,7 +451,7 @@ export function SessionSidebar({ collapsed, overlayOpen = false, onDismissOverla
 		if (!workbenchSidebar) useAppStore.getState().setSidebarCollapsed(true);
 	}, [workbenchSidebar, preview.closePreview, railExpanded, page, onDismissOverlay]);
 	const selectSidebarView = useCallback((view: SidebarView) => {
-		setSidebarView(view);
+		updateSidebarView(view);
 		setPreviewView(view);
 		setPreviewSource("chat");
 		if (view === "files") setHasOpenedFiles(true);
@@ -450,15 +459,15 @@ export function SessionSidebar({ collapsed, overlayOpen = false, onDismissOverla
 		if (!collapsed || !isDesktopWindow) preview.closePreview();
 		navigateTo("chat");
 		if (!isDesktopWindow && collapsed) onExpandSidebar?.();
-	}, [collapsed, isDesktopWindow, workbenchSidebar, navigateTo, onExpandSidebar, preview.closePreview]);
+	}, [collapsed, isDesktopWindow, workbenchSidebar, navigateTo, onExpandSidebar, preview.closePreview, updateSidebarView]);
 	const forceReturnHome = useCallback(() => {
-		setSidebarView("messages");
+		updateSidebarView("messages");
 		setPreviewView("messages");
 		setPreviewSource("chat");
 		preview.closePreview();
 		onDismissOverlay?.();
 		startNewChat();
-	}, [onDismissOverlay, preview.closePreview]);
+	}, [onDismissOverlay, preview.closePreview, updateSidebarView]);
 	const previewSidebarView = useCallback((view: SidebarView) => {
 		setPreviewView(view);
 		setPreviewSource("chat");
@@ -474,11 +483,11 @@ export function SessionSidebar({ collapsed, overlayOpen = false, onDismissOverla
 		onDismissOverlay?.();
 	}, [collapsed, onDismissOverlay, page, preview.closePreview]);
 	const openSidebarFile = useCallback((minimumWidth: number) => {
-		setSidebarView("files");
+		updateSidebarView("files");
 		navigateTo("chat");
 		onDismissOverlay?.();
 		return onPreviewFile(minimumWidth);
-	}, [navigateTo, onDismissOverlay, onPreviewFile]);
+	}, [navigateTo, onDismissOverlay, onPreviewFile, updateSidebarView]);
 
 	const newChatIn = useCallback((workspaceId: string | null) => {
 		useAppStore.getState().setPage("chat");
@@ -569,11 +578,20 @@ export function SessionSidebar({ collapsed, overlayOpen = false, onDismissOverla
 		})();
 	}, [groupState.pinnedWorkspaceIds, groupState.togglePinnedWorkspace, t]);
 
+	const queueBySessionId = useMemo(() => {
+		const map = new Map<string, { item: (typeof chatLive.chatQueue)[number]; queuedRank: number }>();
+		let rank = 0;
+		for (const item of chatLive.chatQueue) {
+			const queuedRank = item.status === "queued" ? ++rank : 0;
+			if (!map.has(item.sessionId)) map.set(item.sessionId, { item, queuedRank });
+		}
+		return map;
+	}, [chatLive.chatQueue]);
+
 	const renderSession = (session: SessionMeta, showWorkspaceBadge = false) => {
-		const queueItem = chatLive.chatQueue.find((item) => item.sessionId === session.id);
-		const queuedRank = queueItem?.status === "queued"
-			? chatLive.chatQueue.filter((item) => item.status === "queued").findIndex((item) => item.sessionId === session.id) + 1
-			: 0;
+		const queueEntry = queueBySessionId.get(session.id);
+		const queueItem = queueEntry?.item;
+		const queuedRank = queueEntry?.queuedRank ?? 0;
 		const isCurrent = state.currentSessionId === session.id;
 		const isOpening = state.openingSessionId === session.id;
 		const isCompleted = !isCurrent && chatLive.completedSessions.has(session.id);
@@ -707,11 +725,7 @@ export function SessionSidebar({ collapsed, overlayOpen = false, onDismissOverla
 			<div className={`inno-sidebar-header pl-4 pr-3 pt-2.5 ${compactNewChatSectionSpacing ? "pb-1" : "pb-2.5"}`}>
 				<div className="flex items-center justify-between gap-2">
 					<div className="flex items-center gap-2 min-w-0">
-						{!workbenchSidebar ? (
-							<div className="flex h-7 w-7 shrink-0 select-none items-center justify-center rounded-lg border border-[var(--inno-border)] bg-[var(--inno-surface)] text-[length:var(--inno-font-size-2xs)] font-semibold text-[var(--inno-text)] shadow-sm">
-								IA
-							</div>
-						) : null}
+						{!workbenchSidebar ? <BrandLogo className="h-7 w-7 rounded-lg" /> : null}
 						<div className="min-w-0">
 							<h1 className="inno-sidebar-app-title truncate text-[length:calc(var(--inno-ui-font-size)+2px)] font-semibold leading-[22px] tracking-[-0.025em] text-[var(--inno-text)] [html[data-ui-scale=compact]_&]:leading-[20px]">
 								Inno Agent
@@ -781,76 +795,70 @@ export function SessionSidebar({ collapsed, overlayOpen = false, onDismissOverla
 				</> : null}
 			</nav>
 
-			<div className="relative flex-1 min-h-0">
-				{sessionListScrolled ? (
-					<div aria-hidden="true" className="pointer-events-none absolute inset-x-0 top-0 z-20 h-px bg-[var(--inno-border)]" />
-				) : null}
-				<div
-					ref={sessionListScrollRef}
-					className="h-full overflow-y-auto pt-1 pl-2 pr-1.5 pb-[var(--inno-scroll-bottom-fade-size)] sidebar-scroll inno-scroll-bottom-fade"
-					onScroll={(event) => setSessionListScrolled(event.currentTarget.scrollTop > 0)}
-				>
-					<WorkspaceGroupList
-						page={page}
-						isLoading={state.isLoading}
-						sidebarListMode={groupState.sidebarListMode}
-						rowMode={groupState.rowMode}
-						hasOpenedFlatSessions={groupState.hasOpenedFlatSessions}
-						sidebarDndVisible={sidebarDndVisible}
-						workspaceFiltering={groupState.workspaceFiltering}
-						workspaces={wsState.list}
-						pinnedGroups={groupState.pinnedGroups}
-						groups={groupState.groups}
-						allWorkspaceGroups={groupState.allWorkspaceGroups}
-						recentSessions={groupState.recentSessions}
-						recentVisibleSessions={groupState.recentVisibleSessions}
-						recentVisibleCount={groupState.recentVisibleCount}
-						flatSessions={groupState.flatSessions}
-						flatCollapsed={groupState.flatCollapsed}
-						onToggleFlat={() => groupState.setFlatCollapsed((value) => !value)}
-						flatSortByName={groupState.flatSortByName}
-						onFlatSortChange={groupState.setFlatSortByName}
-						scrollContainerRef={sessionListScrollRef}
-						collapsedGroups={groupState.collapsedGroups}
-						visibleSessionCounts={groupState.visibleSessionCounts}
-						pinnedSectionCollapsed={groupState.pinnedSectionCollapsed}
-						projectSectionCollapsed={groupState.projectSectionCollapsed}
-						recentSectionCollapsed={groupState.recentSectionCollapsed}
-						workspaceSort={groupState.workspaceSort}
-						sortMenuOpen={groupState.sortMenuOpen}
-						isCustomSorting={groupState.isCustomSorting}
-						isDraggingPinned={groupState.isDraggingPinned}
-						customOrderDraft={groupState.customOrderDraft}
-						pinnedWorkspaceIds={groupState.pinnedWorkspaceIds}
-						renderSession={renderSession}
-						onToggleGroup={groupState.toggleGroup}
-						onNewChatIn={newChatIn}
-						onTogglePinnedWorkspace={groupState.togglePinnedWorkspace}
-						onRenameWorkspace={startWorkspaceRename}
-						onConfigureWorkspace={setConfiguringWorkspace}
-						onDeleteWorkspace={handleDeleteWorkspace}
-						onMovePinnedWorkspace={groupState.movePinnedWorkspace}
-						onMoveCustomWorkspace={groupState.moveCustomWorkspace}
-						onBeginPinnedWorkspaceDrag={groupState.beginPinnedWorkspaceDrag}
-						onFinishWorkspaceGroupDrag={groupState.finishWorkspaceGroupDrag}
-						onShowMoreGroupSessions={(groupId, nextCount) => groupState.setVisibleSessionCounts((current) => ({ ...current, [groupId]: nextCount }))}
-						onTogglePinnedSection={() => groupState.setPinnedSectionCollapsed((value) => !value)}
-						onToggleProjectSection={() => groupState.setProjectSectionCollapsed((value) => !value)}
-						onToggleRecentSection={() => {
-							groupState.setRecentSectionCollapsed((currentCollapsed) => {
-								const nextCollapsed = !currentCollapsed;
-								if (nextCollapsed) groupState.setRecentVisibleCount(SESSIONS_PAGE_SIZE);
-								return nextCollapsed;
-							});
-						}}
-						onShowMoreRecent={() => groupState.setRecentVisibleCount((count) => Math.min(groupState.recentSessions.length, count + SESSIONS_PAGE_SIZE))}
-						onSortMenuOpenChange={groupState.setSortMenuOpen}
-						onChooseWorkspaceSort={groupState.chooseWorkspaceSort}
-						onBeginCustomSort={groupState.beginCustomSort}
-						onFinishCustomSort={groupState.finishCustomSort}
-						onCancelCustomSort={groupState.cancelCustomSort}
-					/>
-				</div>
+			<div
+				ref={sessionListScrollRef}
+				className="min-h-0 flex-1 overflow-y-auto pt-1 pl-2 pr-1.5 pb-[var(--inno-scroll-bottom-fade-size)] sidebar-scroll inno-scroll-edge-fade [--inno-scroll-fade-top-size:16px]"
+			>
+				<WorkspaceGroupList
+					page={page}
+					isLoading={state.isLoading}
+					sidebarListMode={groupState.sidebarListMode}
+					rowMode={groupState.rowMode}
+					hasOpenedFlatSessions={groupState.hasOpenedFlatSessions}
+					sidebarDndVisible={sidebarDndVisible}
+					workspaceFiltering={groupState.workspaceFiltering}
+					workspaces={wsState.list}
+					pinnedGroups={groupState.pinnedGroups}
+					groups={groupState.groups}
+					allWorkspaceGroups={groupState.allWorkspaceGroups}
+					recentSessions={groupState.recentSessions}
+					recentVisibleSessions={groupState.recentVisibleSessions}
+					recentVisibleCount={groupState.recentVisibleCount}
+					flatSessions={groupState.flatSessions}
+					flatCollapsed={groupState.flatCollapsed}
+					onToggleFlat={() => groupState.setFlatCollapsed((value) => !value)}
+					flatSortByName={groupState.flatSortByName}
+					onFlatSortChange={groupState.setFlatSortByName}
+					scrollContainerRef={sessionListScrollRef}
+					collapsedGroups={groupState.collapsedGroups}
+					visibleSessionCounts={groupState.visibleSessionCounts}
+					pinnedSectionCollapsed={groupState.pinnedSectionCollapsed}
+					projectSectionCollapsed={groupState.projectSectionCollapsed}
+					recentSectionCollapsed={groupState.recentSectionCollapsed}
+					workspaceSort={groupState.workspaceSort}
+					sortMenuOpen={groupState.sortMenuOpen}
+					isCustomSorting={groupState.isCustomSorting}
+					isDraggingPinned={groupState.isDraggingPinned}
+					customOrderDraft={groupState.customOrderDraft}
+					pinnedWorkspaceIds={groupState.pinnedWorkspaceIds}
+					renderSession={renderSession}
+					onToggleGroup={groupState.toggleGroup}
+					onNewChatIn={newChatIn}
+					onTogglePinnedWorkspace={groupState.togglePinnedWorkspace}
+					onRenameWorkspace={startWorkspaceRename}
+					onConfigureWorkspace={setConfiguringWorkspace}
+					onDeleteWorkspace={handleDeleteWorkspace}
+					onMovePinnedWorkspace={groupState.movePinnedWorkspace}
+					onMoveCustomWorkspace={groupState.moveCustomWorkspace}
+					onBeginPinnedWorkspaceDrag={groupState.beginPinnedWorkspaceDrag}
+					onFinishWorkspaceGroupDrag={groupState.finishWorkspaceGroupDrag}
+					onShowMoreGroupSessions={(groupId, nextCount) => groupState.setVisibleSessionCounts((current) => ({ ...current, [groupId]: nextCount }))}
+					onTogglePinnedSection={() => groupState.setPinnedSectionCollapsed((value) => !value)}
+					onToggleProjectSection={() => groupState.setProjectSectionCollapsed((value) => !value)}
+					onToggleRecentSection={() => {
+						groupState.setRecentSectionCollapsed((currentCollapsed) => {
+							const nextCollapsed = !currentCollapsed;
+							if (nextCollapsed) groupState.setRecentVisibleCount(SESSIONS_PAGE_SIZE);
+							return nextCollapsed;
+						});
+					}}
+					onShowMoreRecent={() => groupState.setRecentVisibleCount((count) => Math.min(groupState.recentSessions.length, count + SESSIONS_PAGE_SIZE))}
+					onSortMenuOpenChange={groupState.setSortMenuOpen}
+					onChooseWorkspaceSort={groupState.chooseWorkspaceSort}
+					onBeginCustomSort={groupState.beginCustomSort}
+					onFinishCustomSort={groupState.finishCustomSort}
+					onCancelCustomSort={groupState.cancelCustomSort}
+				/>
 			</div>
 
 			{!workbenchSidebar ? (
@@ -1039,4 +1047,4 @@ export function SessionSidebar({ collapsed, overlayOpen = false, onDismissOverla
 			{workbenchContent}
 		</>
 	);
-}
+});

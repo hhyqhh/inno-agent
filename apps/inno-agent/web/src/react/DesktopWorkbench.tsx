@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { memo, useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { useAppStore, type WorkspaceMode } from "../stores/app-store.js";
 import { getEffectiveWorkspaceWidth } from "../stores/app-layout.js";
 import { WORKSPACE_CONVERSATION_TAB } from "../stores/workspace-store.js";
@@ -14,10 +14,10 @@ interface DesktopWorkbenchProps {
 }
 
 function computeReservedWidth(chatMode: Exclude<WorkspaceMode, "full">, full: boolean, chatExpanded: boolean, workspaceWidth: number): number {
-	return chatMode === "collapsed" || (full && chatExpanded) ? 0 : Math.max(0, getEffectiveWorkspaceWidth(workspaceWidth, chatMode) - 3);
+	return chatMode === "collapsed" || (full && chatExpanded) ? 0 : Math.max(0, getEffectiveWorkspaceWidth(workspaceWidth, chatMode));
 }
 
-export function DesktopWorkbench({ mode, workspaceWidth, chatContent, workspaceContent, conversationActive = false }: DesktopWorkbenchProps) {
+export const DesktopWorkbench = memo(function DesktopWorkbench({ mode, workspaceWidth, chatContent, workspaceContent, conversationActive = false }: DesktopWorkbenchProps) {
 	const [chatMode, setChatMode] = useState<Exclude<WorkspaceMode, "full">>(mode === "full" ? "half" : mode);
 	if (mode !== "full" && mode !== chatMode) setChatMode(mode);
 	const full = mode === "full";
@@ -48,4 +48,4 @@ export function DesktopWorkbench({ mode, workspaceWidth, chatContent, workspaceC
 			{workspaceContent}
 		</div>
 	);
-}
+});

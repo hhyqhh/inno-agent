@@ -58,11 +58,24 @@ describe("SidebarUserMenu", () => {
 		document.documentElement.setAttribute("data-theme", theme);
 		openRootMenu();
 
+		expect(screen.queryByText("IA")).toBeNull();
+		expect(screen.getAllByTestId("app-logo")).toHaveLength(1);
+		expect(document.querySelector(".inno-sidebar-user-menu-avatar svg.inno-brand-mark")).toBeTruthy();
 		expect(screen.getByText(`v${packageJson.version}`)).toBeTruthy();
 		expect(screen.getByRole("menuitem", { name: "nav.preferences" })).toBeTruthy();
 		expect(screen.getByRole("menuitem", { name: "nav.settings" })).toBeTruthy();
 		expect(screen.getByRole("menuitem", { name: "nav.checkUpdates" })).toBeTruthy();
 		expect(screen.getByRole("menuitem", { name: "nav.about" })).toBeTruthy();
+	});
+
+	it("renders a settings icon on the compact rail trigger and the welcome gradient BrandMark inside the menu header", () => {
+		openRootMenu(true);
+
+		const trigger = screen.getByRole("button", { name: "nav.settings" });
+		expect(trigger.querySelector("svg.inno-brand-mark")).toBeNull();
+		expect(trigger.querySelector("svg")).toBeTruthy();
+		expect(document.querySelector(".inno-sidebar-user-menu-avatar svg.inno-brand-mark")).toBeTruthy();
+		expect(screen.queryByText("IA")).toBeNull();
 	});
 
 	it("opens general settings and about settings from top-level items", () => {

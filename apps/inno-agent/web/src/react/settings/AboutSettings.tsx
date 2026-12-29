@@ -10,7 +10,7 @@ import { useSettingsStore } from "../../stores/settings-store.js";
 import type { WikiStats } from "../../types/wiki.js";
 import type { AppUpdateState } from "../../types/settings.js";
 import { getRecentClientLogs } from "../../utils/logger.js";
-import { Button, pushNotice, Switch } from "../ui/index.js";
+import { BrandLogo, Button, pushNotice, Switch } from "../ui/index.js";
 import { SettingsSection, SettingsGroup, SettingsCard, SettingsRow, SettingsStatusBadge } from "./primitives.js";
 import { formatBytes } from "./shared.js";
 import packageJson from "../../../package.json";
@@ -263,9 +263,7 @@ export function AboutSettings() {
 		>
 			<SettingsCard className="flex flex-wrap items-center justify-between gap-4">
 				<div className="flex min-w-0 items-center gap-3.5">
-					<span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-[var(--inno-settings-control-bg)] text-sm font-bold tracking-tight text-[var(--inno-text)] shadow-[var(--inno-settings-control-shadow)]">
-						IA
-					</span>
+					<BrandLogo className="h-11 w-11 rounded-xl" />
 					<div className="min-w-0">
 						<div className="flex flex-wrap items-center gap-2">
 							<span className="text-base font-semibold tracking-tight text-[var(--inno-text)]">Inno Agent</span>

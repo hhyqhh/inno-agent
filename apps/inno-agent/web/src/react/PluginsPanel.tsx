@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Search, X } from "lucide-react";
 import { useShallow } from "zustand/react/shallow";
@@ -19,9 +19,11 @@ import {
 	pushNotice,
 	WORKBENCH_PAGE_ACTIONS_CLASS,
 	WORKBENCH_PAGE_SCROLL_CLASS,
-	WORKBENCH_PAGE_TOPBAR_CLASS,
+	WORKBENCH_PAGE_STICKY_CONTAINER_CLASS,
+	WORKBENCH_PAGE_STICKY_TOPBAR_CLASS,
 	workbenchPageTabClass,
 	WorkbenchPageTabCount,
+	WorkbenchPageTopBarFade,
 } from "./ui/index.js";
 
 type PluginsTab = "all" | "enabled";
@@ -46,11 +48,15 @@ export function PluginsPanel() {
 			hasLoaded: s.hasLoaded,
 			error: s.error,
 			isCheckingOffice: s.isCheckingOffice,
-			officeInstallProgress: s.officeInstallProgress,
 			pendingFocusPluginId: s.pendingFocusPluginId,
 			pendingAutoInstallOffice: s.pendingAutoInstallOffice,
 			savingIds: s.savingIds,
 		})),
+	);
+	// Subscribe to LibreOffice install progress only while its detail view is open;
+	// list-view progress is isolated inside the office-engine PluginRowCard.
+	const detailOfficeProgress = usePluginsStore((s) =>
+		selectedId === "office-engine" ? s.officeInstallProgress : null,
 	);
 
 	useEffect(() => {
@@ -133,7 +139,7 @@ export function PluginsPanel() {
 		[enableConfirmId, state.plugins],
 	);
 
-	async function handleToggle(plugin: PluginDescriptor, enabled: boolean) {
+	const handleToggle = useCallback(async (plugin: PluginDescriptor, enabled: boolean) => {
 		try {
 			const updated = await usePluginsStore.getState().update(plugin.id, { enabled });
 			if (updated?.restartRequired) {
@@ -153,15 +159,15 @@ export function PluginsPanel() {
 				title: err instanceof Error ? err.message : t("common.error", "保存失败"),
 			});
 		}
-	}
+	}, [t]);
 
-	function handleSwitchToggle(plugin: PluginDescriptor, enabled: boolean) {
+	const handleSwitchToggle = useCallback((plugin: PluginDescriptor, enabled: boolean) => {
 		if (enabled && (plugin.id === "office-engine" || plugin.id === "computer-use")) {
 			setEnableConfirmId(plugin.id);
 			return;
 		}
 		void handleToggle(plugin, enabled);
-	}
+	}, [handleToggle]);
 
 	function handleResetView() {
 		setTab("all");
@@ -250,7 +256,7 @@ export function PluginsPanel() {
 					platform={state.platform}
 					isSaving={usePluginsStore.getState().isSaving(selectedPlugin.id)}
 					isCheckingOffice={state.isCheckingOffice}
-					officeInstallProgress={state.officeInstallProgress}
+					officeInstallProgress={detailOfficeProgress}
 					needsRestart={selectedPlugin.restartRequired}
 					onBack={() => setSelectedId(null)}
 					onToggle={(enabled) => handleToggle(selectedPlugin, enabled)}
@@ -274,10 +280,9 @@ export function PluginsPanel() {
 
 	return (
 		<div className={WORKBENCH_PAGE_SCROLL_CLASS}>
-			<div className="@container mx-auto flex w-full max-w-[1080px] flex-col gap-5 px-6 pb-12">
-				{/* Sticky Top Bar: omit container pt-4 (Tailwind v4 orders .pt-4 after .pt-0)
-				    so pt-4 lives only on the sticky bar and tabs stay aligned at top: 16px. */}
-				<div className={`${WORKBENCH_PAGE_TOPBAR_CLASS} sticky top-0 z-10 -mx-6 -mb-2 bg-[var(--inno-chat-bg)] px-6 pb-2 pt-4`}>
+			<div className={`@container ${WORKBENCH_PAGE_STICKY_CONTAINER_CLASS}`}>
+				{/* Sticky top bar unified with Skills / Learner / Jobs, with Notebook-style feathering */}
+				<div className={WORKBENCH_PAGE_STICKY_TOPBAR_CLASS}>
 					<div role="tablist" aria-label={t("plugins.tabs.label", "插件筛选")} className="flex items-center gap-6">
 						{(["all", "enabled"] as PluginsTab[]).map((key) => {
 							const active = tab === key;
@@ -334,6 +339,7 @@ export function PluginsPanel() {
 							)}
 						</div>
 					</div>
+					<WorkbenchPageTopBarFade />
 				</div>
 
 				{/* Error banner */}
@@ -388,11 +394,10 @@ export function PluginsPanel() {
 										<PluginRowCard
 											key={plugin.id}
 											plugin={plugin}
-											isSaving={usePluginsStore.getState().isSaving(plugin.id)}
+											isSaving={state.savingIds.has(plugin.id)}
 											needsRestart={plugin.restartRequired}
-											installProgress={plugin.id === "office-engine" ? state.officeInstallProgress : null}
-											onOpen={() => setSelectedId(plugin.id)}
-											onToggle={(enabled) => handleSwitchToggle(plugin, enabled)}
+											onOpen={setSelectedId}
+											onToggle={handleSwitchToggle}
 										/>
 									))}
 								</div>

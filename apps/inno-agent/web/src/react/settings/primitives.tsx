@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { ArrowLeft, ChevronDown } from "lucide-react";
-import { Collapsible } from "../ui/index.js";
+import { Button, Collapsible } from "../ui/index.js";
 
 /**
  * Shared layout primitives for the settings overlay. Each settings category
@@ -233,14 +233,17 @@ export function SettingsSubpageBack({
 	onClick: () => void;
 }) {
 	return (
-		<button
+		<Button
 			type="button"
+			variant="ghost"
+			size="xs"
+			shape="pill"
 			onClick={onClick}
-			className="inline-flex w-fit items-center gap-1.5 rounded-lg text-xs text-[var(--inno-text-subtle)] transition-colors hover:text-[var(--inno-text)]"
+			className="-ml-2 w-fit text-inno-text-subtle"
 		>
 			<ArrowLeft size={14} aria-hidden="true" />
 			<span>{label}</span>
-		</button>
+		</Button>
 	);
 }
 

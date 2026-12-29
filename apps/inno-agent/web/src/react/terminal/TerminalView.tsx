@@ -66,11 +66,15 @@ const TERMINAL_THEMES: Record<ThemeId, ITheme> = {
 };
 
 /** Resolve live CSS theme tokens for xterm surface/foreground/cursor so terminal stays synced with themes.css. */
-function resolveTerminalTheme(themeId: ThemeId): ITheme {
+export function resolveTerminalTheme(themeId: ThemeId): ITheme {
 	const base = TERMINAL_THEMES[themeId];
 	if (typeof window === "undefined" || typeof document === "undefined") return base;
 	const styles = getComputedStyle(document.documentElement);
-	const cssBg = styles.getPropertyValue("--inno-workspace-bg").trim() || styles.getPropertyValue("--inno-background").trim();
+	// Prefer `--inno-terminal-bg` so xterm's canvas matches `.inno-terminal-canvas-wrap`
+	// and never paints a mismatched rectangle inside the padded terminal container.
+	const cssBg = styles.getPropertyValue("--inno-terminal-bg").trim()
+		|| styles.getPropertyValue("--inno-workspace-bg").trim()
+		|| styles.getPropertyValue("--inno-background").trim();
 	const cssFg = styles.getPropertyValue("--inno-text").trim();
 	const cssAccent = styles.getPropertyValue("--inno-accent").trim();
 	return {

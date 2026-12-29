@@ -23,14 +23,16 @@ import {
 	DropdownMenuRadioItem,
 	DropdownMenuSeparator,
 	DropdownMenuTrigger,
+	filterPillClass,
 	IconButton,
 	Input,
 	Spinner,
 	WORKBENCH_PAGE_ACTIONS_CLASS,
 	WORKBENCH_PAGE_SEARCH_CLASS,
-	WORKBENCH_PAGE_TOPBAR_CLASS,
+	WORKBENCH_PAGE_STICKY_TOPBAR_CLASS,
 	workbenchPageTabClass,
 	WorkbenchPageTabCount,
+	WorkbenchPageTopBarFade,
 } from "../ui/index.js";
 
 export type SkillsTab = "mine" | "library";
@@ -72,7 +74,7 @@ export function SkillsPanelTopBar({
 	const isLibraryTab = tab === "library";
 
 	return (
-		<div className={WORKBENCH_PAGE_TOPBAR_CLASS}>
+		<div className={WORKBENCH_PAGE_STICKY_TOPBAR_CLASS}>
 			<div
 				role="tablist"
 				aria-label={t("skills.tabs.label")}
@@ -211,6 +213,7 @@ export function SkillsPanelTopBar({
 					</DropdownMenuContent>
 				</DropdownMenu>
 			</div>
+			<WorkbenchPageTopBarFade />
 		</div>
 	);
 }
@@ -270,11 +273,13 @@ export function SkillsToolbarActions({
 				<DropdownMenuTrigger asChild>
 					<IconButton
 						size="xs"
-						variant={hasActiveFilterOrSort ? "secondary" : "ghost"}
+						variant="ghost"
 						shape="pill"
 						aria-label={t("skills.filterAndSort", "筛选与排序")}
 						title={t("skills.filterAndSort", "筛选与排序")}
-						className={hasActiveFilterOrSort ? "text-[var(--inno-accent)]" : "text-[var(--inno-text-subtle)]"}
+						className={hasActiveFilterOrSort
+							? "bg-inno-accent-soft text-inno-accent enabled:hover:bg-inno-accent-soft enabled:hover:text-inno-accent"
+							: "text-[var(--inno-text-subtle)]"}
 					>
 						<SlidersHorizontal size={15} />
 					</IconButton>
@@ -364,30 +369,33 @@ export function SkillsPanelFilterBar({
 				{showCategoryPills ? (
 					<>
 						<Button
-							variant={categoryFilter === null ? "secondary" : "ghost"}
+							variant="ghost"
 							size="xs"
 							shape="pill"
-							className={`shrink-0 ${categoryFilter === null ? "text-[var(--inno-text)]" : "text-[var(--inno-text-subtle)] hover:text-[var(--inno-text)]"}`}
+							className={`shrink-0 ${filterPillClass(categoryFilter === null)}`}
 							aria-pressed={categoryFilter === null}
 							onClick={() => onCategoryFilterChange(null)}
 						>
 							<span>{t("skills.filterAll")}</span>
-							<span className="text-xs font-normal tabular-nums text-[var(--inno-text-subtle)]">{totalMatched}</span>
+							<span className={`text-xs font-normal tabular-nums ${categoryFilter === null ? "opacity-75" : "text-[var(--inno-text-subtle)]"}`}>{totalMatched}</span>
 						</Button>
-						{categoryEntries.map(([cat, count]) => (
-							<Button
-								key={cat}
-								variant={categoryFilter === cat ? "secondary" : "ghost"}
-								size="xs"
-								shape="pill"
-								className={`shrink-0 ${categoryFilter === cat ? "text-[var(--inno-text)]" : "text-[var(--inno-text-subtle)] hover:text-[var(--inno-text)]"}`}
-								aria-pressed={categoryFilter === cat}
-								onClick={() => onCategoryFilterChange(cat)}
-							>
-								<span>{cat === uncategorizedLabel ? cat : t(`categories.${cat}`, cat)}</span>
-								<span className="text-xs font-normal tabular-nums text-[var(--inno-text-subtle)]">{count}</span>
-							</Button>
-						))}
+						{categoryEntries.map(([cat, count]) => {
+							const active = categoryFilter === cat;
+							return (
+								<Button
+									key={cat}
+									variant="ghost"
+									size="xs"
+									shape="pill"
+									className={`shrink-0 ${filterPillClass(active)}`}
+									aria-pressed={active}
+									onClick={() => onCategoryFilterChange(cat)}
+								>
+									<span>{cat === uncategorizedLabel ? cat : t(`categories.${cat}`, cat)}</span>
+									<span className={`text-xs font-normal tabular-nums ${active ? "opacity-75" : "text-[var(--inno-text-subtle)]"}`}>{count}</span>
+								</Button>
+							);
+						})}
 					</>
 				) : null}
 			</div>

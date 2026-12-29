@@ -1,3 +1,4 @@
+import { PAGE_BANNER } from "./PageBanner.js";
 import { Skeleton } from "./Skeleton.js";
 
 /**
@@ -41,7 +42,7 @@ export function SkillsBodySkeleton({
 						{Array.from({ length: 3 }).map((_, index) => (
 							<div
 								key={index}
-								className="relative flex h-[140px] min-w-0 flex-col justify-between overflow-hidden rounded-2xl border border-[var(--inno-border)] bg-[var(--inno-surface)] p-5 @[920px]:h-[154px] @[920px]:p-6"
+								className={`${PAGE_BANNER.pack} justify-between bg-[var(--inno-surface)]`}
 							>
 								<div className="relative z-10 max-w-[66%] space-y-2">
 									<Skeleton className="h-4 w-24 @[920px]:h-5 @[920px]:w-28" />
@@ -128,19 +129,19 @@ export function PluginsBodySkeleton() {
 				aria-hidden="true"
 				className="grid grid-cols-[minmax(0,1fr)_clamp(190px,22cqw,255px)] gap-[18px] @max-[800px]:grid-cols-[minmax(0,1fr)_160px] @max-[800px]:gap-2.5 @max-[670px]:block"
 			>
-				<div className="relative flex min-h-[184px] flex-col items-start justify-center overflow-hidden rounded-[18px] border border-[var(--inno-border)] bg-[var(--inno-surface)] py-[22px] pl-[clamp(22px,2.8cqw,38px)] pr-[34%] @max-[670px]:min-h-[168px] @max-[670px]:pl-[18px]">
+				<div className={`${PAGE_BANNER.spotlight} bg-[var(--inno-surface)]`}>
 					<Skeleton className="h-3.5 w-28" />
-					<Skeleton className="mt-[11px] mb-1.5 h-7 w-4/5 max-w-[280px] @max-[390px]:h-6" />
+					<Skeleton className="mt-2 mb-1 h-7 w-4/5 max-w-[280px] @max-[390px]:h-6" />
 					<Skeleton className="h-3.5 w-11/12 max-w-[320px]" />
-					<Skeleton className="mt-5 h-3.5 w-24 @max-[800px]:mt-3" />
-					<Skeleton className="pointer-events-none absolute right-[5%] top-1/2 h-24 w-[24%] -translate-y-1/2 rounded-2xl @max-[390px]:right-[2%] @max-[390px]:w-[30%]" />
+					<Skeleton className="mt-4 h-3.5 w-24 @max-[800px]:mt-3" />
+					<Skeleton className="pointer-events-none absolute right-[5%] top-1/2 h-24 w-[24%] -translate-y-1/2 rounded-2xl @max-[480px]:hidden" />
 				</div>
 
 				<div className="grid grid-rows-3 gap-[5px] @max-[670px]:mt-2 @max-[670px]:grid-cols-3 @max-[670px]:grid-rows-none">
 					{Array.from({ length: 3 }).map((_, idx) => (
 						<div
 							key={idx}
-							className={`flex items-center gap-2.5 rounded-[13px] py-1.5 pl-[7px] pr-[13px] @max-[800px]:gap-1 @max-[800px]:pl-1 @max-[800px]:pr-2 @max-[670px]:justify-center @max-[670px]:p-1.5 ${
+							className={`flex items-center gap-2.5 rounded-xl py-1.5 pl-[7px] pr-[13px] @max-[800px]:gap-1 @max-[800px]:pl-1 @max-[800px]:pr-2 @max-[670px]:justify-center @max-[670px]:p-1.5 ${
 								idx === 0 ? "bg-[color-mix(in_srgb,var(--inno-surface-muted)_65%,var(--inno-surface))]" : ""
 							}`}
 						>
@@ -190,43 +191,39 @@ export function PluginsBodySkeleton() {
 
 export function LearnerBodySkeleton() {
 	return (
-		<div className="space-y-5" role="status" aria-busy="true">
-			{/* Unified 4-column KPI strip matching LearnerKpiStrip */}
-			<div className="grid grid-cols-2 divide-y divide-[var(--inno-border)] overflow-hidden rounded-xl border border-[var(--inno-border)] bg-[var(--inno-surface)] lg:grid-cols-4 lg:divide-x lg:divide-y-0">
-				{Array.from({ length: 4 }).map((_, index) => (
-					<div key={index} className="space-y-2.5 p-4">
-						<Skeleton className="h-3 w-16" />
-						<Skeleton className="h-7 w-14" />
-						<Skeleton className="h-3 w-24" />
-					</div>
-				))}
+		<div className="space-y-7" role="status" aria-busy="true">
+			{/* Narrative Hero skeleton */}
+			<div className={`${PAGE_BANNER.overview} space-y-3 bg-[var(--inno-surface)]`}>
+				<Skeleton className="h-4 w-20" />
+				<Skeleton className="h-7 w-64 max-w-full" />
+				<Skeleton className="h-4 w-96 max-w-full" />
+				<div className="flex gap-2 pt-1">
+					<Skeleton className="h-6 w-20 rounded-full" />
+					<Skeleton className="h-6 w-20 rounded-full" />
+					<Skeleton className="h-6 w-20 rounded-full" />
+				</div>
+				<div className="flex gap-6 pt-2">
+					<Skeleton className="h-6 w-20" />
+					<Skeleton className="h-6 w-20" />
+					<Skeleton className="h-6 w-24" />
+				</div>
 			</div>
 
-			{/* 7:5 main grid */}
-			<div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-12">
-				<div className="space-y-5 lg:col-span-7">
-					<div className="space-y-3 rounded-xl border border-[var(--inno-border)] bg-[var(--inno-surface)] p-4">
-						<div className="flex items-center justify-between gap-2">
-							<Skeleton className="h-4 w-28" />
-							<Skeleton className="h-3 w-14" />
-						</div>
-						<Skeleton className="h-14 w-full rounded-lg" />
-						<Skeleton className="h-14 w-full rounded-lg" />
-					</div>
-					<div className="space-y-3 rounded-xl border border-[var(--inno-border)] bg-[var(--inno-surface)] p-4">
-						<Skeleton className="h-4 w-24" />
-						<Skeleton className="h-11 w-full rounded-lg" />
-						<Skeleton className="h-11 w-5/6 rounded-lg" />
-					</div>
+			{/* Two-column overview grid */}
+			<div className="grid grid-cols-1 items-start gap-8 lg:grid-cols-12">
+				<div className="space-y-4 lg:col-span-7">
+					<Skeleton className="h-5 w-28" />
+					<Skeleton className="h-16 w-full rounded-xl" />
+					<Skeleton className="h-16 w-full rounded-xl" />
+					<Skeleton className="h-5 w-24 pt-2" />
+					<Skeleton className="h-12 w-full rounded-xl" />
 				</div>
-				<div className="space-y-3 rounded-xl border border-[var(--inno-border)] bg-[var(--inno-surface)] p-4 lg:col-span-5">
-					<div className="flex items-center justify-between gap-2">
-						<Skeleton className="h-4 w-24" />
-						<Skeleton className="h-6 w-16 rounded-full" />
-					</div>
-					<Skeleton className="h-12 w-full rounded-lg" />
-					<Skeleton className="h-12 w-full rounded-lg" />
-					<Skeleton className="h-12 w-4/5 rounded-lg" />
+				<div className="space-y-4 lg:col-span-5">
+					<Skeleton className="h-5 w-24" />
+					<Skeleton className="h-36 w-full rounded-xl" />
+					<Skeleton className="h-5 w-24 pt-2" />
+					<Skeleton className="h-14 w-full rounded-xl" />
+					<Skeleton className="h-14 w-full rounded-xl" />
 				</div>
 			</div>
 		</div>
@@ -297,6 +294,55 @@ export function CheckInCardBodySkeleton({ shimmer = true }: { shimmer?: boolean 
 				</div>
 			</div>
 		</div>
+	);
+}
+
+export function CheckInHeroSkeleton({ shimmer = true }: { shimmer?: boolean } = {}) {
+	return (
+		<section
+			className={`${PAGE_BANNER.checkIn} bg-[var(--inno-surface)]`}
+			role="status"
+			aria-busy="true"
+		>
+			<div className="hidden h-[140px] w-[22%] max-w-[214px] shrink-0 p-4 @[760px]/jobs:block">
+				{shimmer ? <Skeleton className="h-full w-full rounded-2xl" /> : null}
+			</div>
+			<div className="min-w-0 flex-1 space-y-3 @[620px]/jobs:w-[34%] @[620px]/jobs:flex-none @[620px]/jobs:pr-5">
+				{shimmer ? (
+					<>
+						<div className="flex items-center gap-2">
+							<Skeleton className="h-5 w-24" />
+							<Skeleton className="h-5 w-16 rounded-full" />
+						</div>
+						<Skeleton className="h-7 w-28" />
+						<Skeleton className="h-1.5 w-full rounded-full" />
+					</>
+				) : (
+					<span aria-hidden="true" className="block h-20 w-full" />
+				)}
+			</div>
+			<div className="mt-4 w-full space-y-3 border-t border-[var(--inno-border)] pt-3.5 @[620px]/jobs:mt-0 @[620px]/jobs:ml-auto @[620px]/jobs:w-[58%] @[620px]/jobs:border-t-0 @[620px]/jobs:border-l @[620px]/jobs:pl-6 @[620px]/jobs:pt-0 @[760px]/jobs:w-[44%]">
+				{shimmer ? (
+					<>
+						<div className="flex items-center justify-between">
+							<Skeleton className="h-4 w-16" />
+							<Skeleton className="h-4 w-16" />
+						</div>
+						<div className="grid grid-cols-7 gap-2">
+							{Array.from({ length: 7 }).map((_, idx) => (
+								<div key={idx} className="flex flex-col items-center gap-1.5">
+									<Skeleton className="h-3 w-7" />
+									<Skeleton className="h-8 w-8 rounded-full" />
+									<Skeleton className="h-2.5 w-4" />
+								</div>
+							))}
+						</div>
+					</>
+				) : (
+					<span aria-hidden="true" className="block h-16 w-full" />
+				)}
+			</div>
+		</section>
 	);
 }
 

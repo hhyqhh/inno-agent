@@ -1,5 +1,5 @@
 import * as TooltipPrimitive from "@radix-ui/react-tooltip";
-import { cloneElement, createContext, useCallback, useContext, useEffect, useRef, useState, type ComponentPropsWithoutRef, type ReactElement, type ReactNode } from "react";
+import { cloneElement, createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ComponentPropsWithoutRef, type ReactElement, type ReactNode } from "react";
 import { isLiveLayoutResizing } from "../hooks.js";
 import { cn } from "./cn.js";
 
@@ -12,6 +12,8 @@ const TOOLTIP_TIER_DELAY_MS: Record<TooltipTier, number> = {
 };
 
 interface TooltipConfigContextValue {
+	/** True when rendered inside a mounted TooltipProvider. */
+	hasProvider?: boolean;
 	/** Base delay configured on the nearest TooltipProvider (0 in tests disables tier delays). */
 	baseDelayDuration?: number;
 }
@@ -22,8 +24,12 @@ export type TooltipProviderProps = ComponentPropsWithoutRef<typeof TooltipPrimit
 
 /** Root provider that also shares base delay settings with tiered/custom tooltips. */
 export function TooltipProvider({ delayDuration = TOOLTIP_TIER_DELAY_MS.action, skipDelayDuration = 0, ...props }: TooltipProviderProps) {
+	const configValue = useMemo<TooltipConfigContextValue>(
+		() => ({ hasProvider: true, baseDelayDuration: delayDuration }),
+		[delayDuration],
+	);
 	return (
-		<TooltipConfigContext.Provider value={{ baseDelayDuration: delayDuration }}>
+		<TooltipConfigContext.Provider value={configValue}>
 			<TooltipPrimitive.Provider delayDuration={delayDuration} skipDelayDuration={skipDelayDuration} {...props} />
 		</TooltipConfigContext.Provider>
 	);
@@ -155,6 +161,7 @@ export function Tooltip({
 	disabled = false,
 	open: controlledOpen,
 }: TooltipProps) {
+	const { hasProvider } = useContext(TooltipConfigContext);
 	const [open, setOpen] = useState(false);
 	const [portalContainer, setPortalContainer] = useState<HTMLDialogElement | null>(null);
 	const triggerNodeRef = useRef<HTMLElement | null>(null);
@@ -270,6 +277,8 @@ export function Tooltip({
 		}
 		return () => window.removeEventListener("blur", dismissOnWindowBlur);
 	}, [controlledOpen, open]);
+
+	if (!hasProvider) return children;
 
 	return (
 		<TooltipPrimitive.Root

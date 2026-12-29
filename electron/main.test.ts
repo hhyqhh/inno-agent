@@ -239,15 +239,15 @@ describe("desktop search IPC", () => {
 	it("matches light content with a light native frame even when the OS is dark", () => {
 		const main = mocks.windows[0];
 		expect(nativeTheme.themeSource).toBe("light");
-		expect(main.options.backgroundColor).toBe("#fcfdff");
+		expect(main.options.backgroundColor).toBe("#fafbfd");
 		expect(main.options.vibrancy).toBeUndefined();
 		const setTheme = mocks.handlers.get("inno-set-theme-preference")!;
 		expect(setTheme({ sender: main.webContents }, "dark")).toBe("dark");
 		expect(nativeTheme.themeSource).toBe("dark");
-		expect(main.setBackgroundColor).toHaveBeenLastCalledWith("#1c1c1c");
+		expect(main.setBackgroundColor).toHaveBeenLastCalledWith("#222222");
 		expect(setTheme({ sender: main.webContents }, "light")).toBe("light");
 		expect(nativeTheme.themeSource).toBe("light");
-		expect(main.setBackgroundColor).toHaveBeenLastCalledWith("#fcfdff");
+		expect(main.setBackgroundColor).toHaveBeenLastCalledWith("#fafbfd");
 	});
 
 	it("uses native animation for both rightward and leftward window expansion", () => {
@@ -270,7 +270,7 @@ describe("desktop search IPC", () => {
 		expect(nativeTheme.themeSource).toBe("system");
 		mocks.systemDark = false;
 		nativeTheme.emit("updated");
-		expect(main.setBackgroundColor).toHaveBeenLastCalledWith("#fcfdff");
+		expect(main.setBackgroundColor).toHaveBeenLastCalledWith("#fafbfd");
 		expect(search.setBackgroundColor).toHaveBeenLastCalledWith("#f5f7fa");
 		expect(setTheme({ sender: search.webContents }, "dark")).toBeNull();
 		expect(setTheme({ sender: {} }, "dark")).toBeNull();

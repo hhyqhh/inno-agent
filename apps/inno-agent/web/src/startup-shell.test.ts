@@ -20,8 +20,8 @@ describe("startup badge shell and handoff", () => {
 			expect(html).toContain("width: 96px;");
 			expect(html).toContain("height: 96px;");
 			expect(html).toContain("border-radius: 24px;");
-			expect(html).toContain("background: #fcfdff;");
-			expect(html).toContain("background: #1c1c1c;");
+			expect(html).toContain("background: #fafbfd;");
+			expect(html).toContain("background: #222222;");
 			expect(html).toContain("prefers-reduced-motion: reduce");
 			expect(html).toContain("M13.1 46.9Q20.2 33.4 27.0 19.1");
 			expect(html).toContain("M24.0 46.9Q31.2 33.4 37.9 19.1Q45.4 32.6 50.9 46.9");

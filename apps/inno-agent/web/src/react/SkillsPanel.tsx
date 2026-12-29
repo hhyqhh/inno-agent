@@ -23,8 +23,8 @@ import {
 	pushNotice,
 	SkillsBodySkeleton,
 	TabPanel,
-	WORKBENCH_PAGE_CONTAINER_CLASS,
 	WORKBENCH_PAGE_SCROLL_CLASS,
+	WORKBENCH_PAGE_STICKY_CONTAINER_CLASS,
 } from "./ui/index.js";
 import { InstalledSkillRow, LibrarySkillRow } from "./skills/SkillRow.js";
 import {
@@ -384,6 +384,25 @@ export function SkillsPanel() {
 
 	const totalMatched = matchedItems.length;
 
+	// Precompute skill -> workspace usages once per workspaces/items change so
+	// memoized SkillRow instances receive stable array references.
+	const workspaceUsagesByName = useMemo(() => {
+		const map = new Map<string, ReturnType<typeof getSkillWorkspaceUsages>>();
+		for (const item of visibleItems) {
+			if (!map.has(item.name)) {
+				map.set(item.name, getSkillWorkspaceUsages(item.name, workspaces));
+			}
+		}
+		return map;
+	}, [visibleItems, workspaces]);
+
+	const handleImportSkill = useCallback((name: string) => {
+		void useSkillsStore.getState().importFromLibrary(name);
+	}, []);
+	const handleOpenInstalledSkill = useCallback((name: string) => {
+		void useSkillsStore.getState().selectSkill(name);
+	}, []);
+
 	function switchTab(next: SkillsTab) {
 		setTab(next);
 		setCategoryFilter(null);
@@ -496,7 +515,7 @@ export function SkillsPanel() {
 
 	return (
 		<div className={`skills-panel-scroll ${WORKBENCH_PAGE_SCROLL_CLASS}`}>
-			<div className={`@container ${WORKBENCH_PAGE_CONTAINER_CLASS}`}>
+			<div className={`@container ${WORKBENCH_PAGE_STICKY_CONTAINER_CLASS}`}>
 				{activePack ? (
 					<SkillPackHeader
 						pack={activePack}
@@ -620,6 +639,7 @@ export function SkillsPanel() {
 							{isLibraryTab
 								? (visibleItems as SkillLibraryItem[]).map((item) => {
 										const category = item.category?.trim() || uncategorizedLabel;
+										const isInstalled = installedNames.has(item.name);
 										return (
 											<LibrarySkillRow
 												key={item.name}
@@ -628,17 +648,19 @@ export function SkillsPanel() {
 												category={category}
 												viewMode={viewMode}
 												isImporting={state.importing.has(item.name)}
-												workspaceUsages={getSkillWorkspaceUsages(item.name, workspaces)}
-												onManageWorkspaces={installedNames.has(item.name) ? () => setManagingWorkspacesSkillName(item.name) : undefined}
-												onOpen={() => setPreviewLibraryName(item.name)}
-												onImport={() => void useSkillsStore.getState().importFromLibrary(item.name)}
-												onUpdate={item.installed && (item.hasUpdate || state.importing.has(item.name)) ? () => requestSkillUpdate(item.name) : undefined}
-												onUse={installedNames.has(item.name) ? () => setScenarioSkillName(item.name) : undefined}
+												workspaceUsages={workspaceUsagesByName.get(item.name)}
+												onManageWorkspaces={isInstalled ? setManagingWorkspacesSkillName : undefined}
+												onOpen={setPreviewLibraryName}
+												onImport={handleImportSkill}
+												onUpdate={item.installed && (item.hasUpdate || state.importing.has(item.name)) ? requestSkillUpdate : undefined}
+												onUse={isInstalled ? setScenarioSkillName : undefined}
 											/>
 										);
 									})
 								: (visibleItems as SkillInfo[]).map((skill) => {
 										const category = skill.category?.trim() || uncategorizedLabel;
+										const hasUpdate = Boolean(libraryByName.get(skill.name)?.hasUpdate);
+										const isUpdating = state.importing.has(skill.name);
 										return (
 											<InstalledSkillRow
 												key={skill.name}
@@ -646,14 +668,14 @@ export function SkillsPanel() {
 												displayCopy={state.displayCopies[skill.name]}
 												category={category}
 												viewMode={viewMode}
-												hasUpdate={Boolean(libraryByName.get(skill.name)?.hasUpdate)}
-												isUpdating={state.importing.has(skill.name)}
-												workspaceUsages={getSkillWorkspaceUsages(skill.name, workspaces)}
-												onManageWorkspaces={() => setManagingWorkspacesSkillName(skill.name)}
-												onOpen={() => void useSkillsStore.getState().selectSkill(skill.name)}
-												onUpdate={libraryByName.get(skill.name)?.hasUpdate || state.importing.has(skill.name) ? () => requestSkillUpdate(skill.name) : undefined}
-												onUse={() => setScenarioSkillName(skill.name)}
-												onRemove={() => setPendingDeleteName(skill.name)}
+												hasUpdate={hasUpdate}
+												isUpdating={isUpdating}
+												workspaceUsages={workspaceUsagesByName.get(skill.name)}
+												onManageWorkspaces={setManagingWorkspacesSkillName}
+												onOpen={handleOpenInstalledSkill}
+												onUpdate={hasUpdate || isUpdating ? requestSkillUpdate : undefined}
+												onUse={setScenarioSkillName}
+												onRemove={setPendingDeleteName}
 											/>
 										);
 									})}

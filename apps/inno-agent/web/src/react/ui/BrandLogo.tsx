@@ -536,40 +536,93 @@ export const WorkingLogo = memo(function WorkingLogo({ className = "" }: { class
 	);
 });
 
+/** Transparent blue-violet gradient `/A` + sparkle mark matching the welcome hero logo. */
+export const BrandMark = memo(function BrandMark({
+	className = "h-[18px] w-[21px]",
+}: {
+	className?: string;
+}) {
+	const rawId = useId();
+	const gradId = `inno-brand-mark-${rawId.replace(/:/g, "")}`;
+
+	return (
+		<svg
+			aria-hidden="true"
+			xmlns="http://www.w3.org/2000/svg"
+			viewBox="0 0 52 44"
+			className={cn("inno-brand-mark block shrink-0 overflow-visible", className)}
+		>
+			<defs>
+				<linearGradient id={gradId} x1="1" y1="7" x2="45" y2="38" gradientUnits="userSpaceOnUse">
+					<stop stopColor="#28a5fc" />
+					<stop offset=".52" stopColor="#397bff" />
+					<stop offset="1" stopColor="#6159f4" />
+				</linearGradient>
+			</defs>
+			<path
+				d="M4.5 36.6 17.8 8.3M17 36.6 28.95 11.15Q30.65 7.55 32.35 11.15L44.3 36.6"
+				fill="none"
+				stroke={`url(#${gradId})`}
+				strokeWidth="5.1"
+				strokeLinecap="round"
+				strokeLinejoin="round"
+			/>
+			<path fill="#5680ff" d="M29.18 27.9Q30.65 25.15 32.12 27.9L36.08 35.8Q37.15 38.05 34.58 38.05H26.72Q24.15 38.05 25.22 35.8Z" />
+			<path fill="#6b6bfa" d="M43.6 1.5Q44 .25 44.4 1.5Q45.45 6.3 50.35 7.55Q51.55 7.99 50.35 8.4Q45.45 9.65 44.4 14.45Q44 15.7 43.6 14.45Q42.4 9.65 37.65 8.4Q36.45 8 37.65 7.55Q42.4 6.3 43.6 1.5Z" />
+		</svg>
+	);
+});
+
 /** Static brand logo matching the canonical solid-triangle mark in build/icon.svg. */
 export const BrandLogo = memo(function BrandLogo({
-	className = "inno-windows-titlebar-logo w-5 h-5 flex-[0_0_20px] rounded-[5px] inline-flex items-center justify-center overflow-hidden [background:linear-gradient(155deg,#1b1f2e_0%,#10121c_56%,#090a10_100%)] shadow-[0_1px_3px_rgb(15_23_42/18%)]",
-	svgClassName = "inno-windows-titlebar-logo-svg w-3.5 h-3.5 block",
+	className,
+	svgClassName,
+	"data-testid": testId = "app-logo",
 }: {
 	className?: string;
 	svgClassName?: string;
+	"data-testid"?: string;
 }) {
+	const rawId = useId();
+	const gradientPrefix = `inno-brand-${rawId.replace(/:/g, "")}`;
+	const iGradId = `${gradientPrefix}-i`;
+	const aGradId = `${gradientPrefix}-a`;
+	const bridgeGradId = `${gradientPrefix}-bridge`;
+	const sparkGradId = `${gradientPrefix}-spark`;
+
 	return (
-		<span className={className} data-testid="app-logo" aria-hidden="true">
-			<svg viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg" className={svgClassName}>
+		<span
+			className={cn(
+				"inno-brand-logo inno-windows-titlebar-logo inline-flex h-5 w-5 flex-none select-none items-center justify-center overflow-hidden rounded-[5px] [background:linear-gradient(155deg,#1b1f2e_0%,#10121c_56%,#090a10_100%)] ring-1 ring-inset ring-white/10 shadow-[0_1px_3px_rgb(15_23_42/18%)]",
+				className,
+			)}
+			data-testid={testId}
+			aria-hidden="true"
+		>
+			<svg viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg" className={cn("inno-windows-titlebar-logo-svg block h-[72%] w-[72%]", svgClassName)}>
 				<defs>
-					<linearGradient id="inno-brand-i-grad" x1="13" y1="47" x2="27" y2="19" gradientUnits="userSpaceOnUse">
+					<linearGradient id={iGradId} x1="13" y1="47" x2="27" y2="19" gradientUnits="userSpaceOnUse">
 						<stop offset="0%" stopColor="#C7D7FF" />
 						<stop offset="100%" stopColor="#FFFFFF" />
 					</linearGradient>
-					<linearGradient id="inno-brand-a-grad" x1="24" y1="47" x2="51" y2="19" gradientUnits="userSpaceOnUse">
+					<linearGradient id={aGradId} x1="24" y1="47" x2="51" y2="19" gradientUnits="userSpaceOnUse">
 						<stop offset="0%" stopColor="#6B93FF" />
 						<stop offset="52%" stopColor="#7B6CFF" />
 						<stop offset="100%" stopColor="#C4B5FD" />
 					</linearGradient>
-					<linearGradient id="inno-brand-bridge-grad" x1="31" y1="48" x2="44" y2="38" gradientUnits="userSpaceOnUse">
+					<linearGradient id={bridgeGradId} x1="31" y1="48" x2="44" y2="38" gradientUnits="userSpaceOnUse">
 						<stop offset="0%" stopColor="#85A6FF" />
 						<stop offset="100%" stopColor="#B8A9FF" />
 					</linearGradient>
-					<linearGradient id="inno-brand-spark-grad" x1="45" y1="10" x2="56" y2="21" gradientUnits="userSpaceOnUse">
+					<linearGradient id={sparkGradId} x1="45" y1="10" x2="56" y2="21" gradientUnits="userSpaceOnUse">
 						<stop offset="0%" stopColor="#FFFFFF" />
 						<stop offset="100%" stopColor="#BFD3FF" />
 					</linearGradient>
 				</defs>
-				<path d="M13.1 46.9Q20.2 33.4 27.0 19.1" stroke="url(#inno-brand-i-grad)" strokeWidth="4.2" strokeLinecap="round" />
-				<path d="M24.0 46.9Q31.2 33.4 37.9 19.1Q45.4 32.6 50.9 46.9" stroke="url(#inno-brand-a-grad)" strokeWidth="4.2" strokeLinecap="round" strokeLinejoin="round" />
-				<path d="M37.7 38.6L43.4 47.0Q44.0 47.9 42.9 47.9L32.5 47.9Q31.4 47.9 32.0 47.0Z" fill="url(#inno-brand-bridge-grad)" />
-				<path d="M50.5 10.2L52.0 14.2L56.0 15.7L52.0 17.2L50.5 21.2L49.0 17.2L45.0 15.7L49.0 14.2L50.5 10.2Z" fill="url(#inno-brand-spark-grad)" />
+				<path d="M13.1 46.9Q20.2 33.4 27.0 19.1" stroke={`url(#${iGradId})`} strokeWidth="4.2" strokeLinecap="round" />
+				<path d="M24.0 46.9Q31.2 33.4 37.9 19.1Q45.4 32.6 50.9 46.9" stroke={`url(#${aGradId})`} strokeWidth="4.2" strokeLinecap="round" strokeLinejoin="round" />
+				<path d="M37.7 38.6L43.4 47.0Q44.0 47.9 42.9 47.9L32.5 47.9Q31.4 47.9 32.0 47.0Z" fill={`url(#${bridgeGradId})`} />
+				<path d="M50.5 10.2L52.0 14.2L56.0 15.7L52.0 17.2L50.5 21.2L49.0 17.2L45.0 15.7L49.0 14.2L50.5 10.2Z" fill={`url(#${sparkGradId})`} />
 			</svg>
 		</span>
 	);

@@ -4,6 +4,7 @@ import { ChevronRight, Info } from "lucide-react";
 import { getWebAccessSettings, saveWebAccessSettings } from "../../api/settings.js";
 import type { InnoSettings, WebAccessSettings } from "../../types/settings.js";
 import {
+	PAGE_BANNER,
 	Select,
 	SelectContent,
 	SelectOption,
@@ -192,7 +193,7 @@ export function IntegrationsSettings({
 				description={t("settings.sections.integrations.desc", "联网搜索、OCR 与内容源等外部服务")}
 			>
 				{/* Overview cover with count, segmented meter, quick links, and hero artwork */}
-				<div className="relative flex min-h-[138px] flex-col justify-center overflow-hidden rounded-2xl bg-[linear-gradient(115deg,color-mix(in_srgb,var(--inno-accent-soft)_65%,var(--inno-settings-card-bg)),var(--inno-settings-card-bg)_72%)] px-6 py-5">
+				<div className={PAGE_BANNER.settings}>
 					<img
 						src={settingsIconUrl("services-hero")}
 						alt=""

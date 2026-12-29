@@ -1,10 +1,11 @@
 import { useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
-import { ArrowLeft, Check, Plus, RotateCcw, Trash2 } from "lucide-react";
+import { Check, Plus, RotateCcw, Trash2 } from "lucide-react";
 import { Button, IconButton, Input } from "../ui/index.js";
 import { BrandIcon } from "./BrandIcon.js";
 import { ModelFacetToggleRow } from "./ModelFacetRow.js";
+import { SettingsSubpageBack } from "./primitives.js";
 import { MODEL_ICONS } from "./vendor-icons.js";
 import { isValidHttpUrl } from "./shared.js";
 
@@ -198,14 +199,7 @@ export function ConnectionSettingsPanel({
 		<div className={padded ? "flex min-h-0 flex-1 flex-col" : "flex flex-col"}>
 			<div className={padded ? "inno-stable-scroll min-h-0 flex-1 overflow-y-auto px-6 py-5" : "pb-6"}>
 				<div className="grid gap-5">
-					<button
-						type="button"
-						onClick={onCancel}
-						className="inline-flex w-fit items-center gap-1.5 rounded-lg text-xs text-[var(--inno-text-subtle)] transition-colors hover:text-[var(--inno-text)]"
-					>
-						<ArrowLeft size={14} aria-hidden="true" />
-						<span>{backLabel}</span>
-					</button>
+					<SettingsSubpageBack label={backLabel} onClick={onCancel} />
 
 					<div className="flex items-center gap-3">
 						{icon ? (

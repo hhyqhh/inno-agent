@@ -19,9 +19,11 @@
 	--inno-sidebar-active: #f0f4f9;
 	--inno-sidebar-title-rest: #34373a;
 	--inno-sidebar-title-active: #000000;
-	--inno-chat-bg: #fdfdfe;
-	--inno-window-chrome-bg: #fcfdff;
-	--inno-workspace-bg: #fcfdff;
+	--inno-chat-bg: #ffffff;
+	/* Title bar and left icon rail always share one unified chrome surface. */
+	--inno-window-chrome-bg: #fafbfd;
+	--inno-sidebar-rail-bg: var(--inno-window-chrome-bg);
+	--inno-workspace-bg: #ffffff;
 	--inno-workspace-chrome: #f4f6fa;
 	--inno-private-skill-bg-a: #f3f2ff;
 	--inno-private-skill-bg-b: #f4f9ff;
@@ -34,6 +36,7 @@
 	--inno-text: #1f1f1f;
 	--inno-text-muted: #444746;
 	--inno-text-subtle: #5f6368;
+	--inno-text-faint: #7c8187;
 	--inno-accent: #0b57d0;
 	--inno-accent-soft: #e8f0fe;
 	--inno-tech: #0b57d0;
@@ -117,6 +120,7 @@
 	--inno-reminder-check-hover: rgba(255, 219, 152, 0.22);
 	--inno-ask-gradient: linear-gradient(113deg, color-mix(in srgb, #e7f5ff 50%, var(--inno-surface)), var(--inno-surface) 46%, color-mix(in srgb, #f3efff 52%, var(--inno-surface)));
 	--inno-ask-border-gradient: linear-gradient(105deg, rgba(143, 202, 254, 0.52), rgba(186, 172, 250, 0.46), rgba(228, 204, 252, 0.5));
+	--inno-quick-skills-dock-bg: linear-gradient(113deg, #edf5ff, #f2f4ff 65%, #f5f1ff);
 	--inno-cover-slide-bg: radial-gradient(circle at 85% 42%, #c2e0ff, transparent 54%), linear-gradient(130deg, #f1f8ff, #d6eaff);
 	--inno-cover-slide-fg: #164490;
 	--inno-cover-slide-muted: #477bc8;
@@ -138,6 +142,7 @@
 	--inno-terminal-tab-active-bg: #ffffff;
 	--inno-terminal-tab-hover-bg: rgba(15, 23, 42, 0.045);
 	--inno-terminal-divider: rgba(15, 23, 42, 0.07);
+	--inno-quick-skills-dock-bg: linear-gradient(113deg, #edf5ff, #f2f4ff 65%, #f5f1ff);
 	--inno-smart-agent-bc: #8b5cf6;
 	--inno-smart-session-bc: var(--smart-type-session, #0ea5e9);
 
@@ -167,22 +172,23 @@
 
 /* ─── Dark ─── */
 :root[data-theme="dark"] {
-	--inno-background: #171717;
+	--inno-background: #161616;
 	--inno-surface: #303030;
 	--inno-surface-muted: #3a3a3a;
 	--inno-surface-raised: #383838;
 	--inno-sidebar-bg: #1c1c1c;
 	--inno-sidebar-expanded-bg: #1c1c1c;
 	--inno-sidebar-preview-bg: #1c1c1c;
-	--inno-sidebar-rail-bg: #222222;
-	/* Softened active pill matched to the lighter #1c1c1c sidebar base. */
+	/* Softened active pill matched to the #1c1c1c sidebar base. */
 	--inno-sidebar-active: #333333;
 	--inno-sidebar-title-rest: #b8b8b8;
 	--inno-sidebar-title-active: #ffffff;
-	--inno-chat-bg: #171717;
+	--inno-chat-bg: #161616;
+	/* Title bar and left icon rail always share one unified chrome surface. */
 	--inno-window-chrome-bg: #222222;
-	--inno-workspace-bg: #1c1c1c;
-	--inno-workspace-chrome: #262626;
+	--inno-sidebar-rail-bg: var(--inno-window-chrome-bg);
+	--inno-workspace-bg: #161616;
+	--inno-workspace-chrome: #242424;
 	--inno-private-skill-bg-a: #242138;
 	--inno-private-skill-bg-b: #1e2636;
 	--inno-private-skill-soft: #352f52;
@@ -195,6 +201,7 @@
 	--inno-text-muted: #c5c5c5;
 	/* Raised from #979797 to >= 4.59:1 on #3f3f3f / >= 4.95:1 on #3a3a3a / >= 5.11:1 on #383838. */
 	--inno-text-subtle: #ababab;
+	--inno-text-faint: #969696;
 	--inno-accent: #aecbfa;
 	--inno-accent-soft: #2d333c;
 	--inno-tech: #aecbfa;
@@ -278,6 +285,7 @@
 	--inno-reminder-check-hover: rgba(245, 158, 11, 0.2);
 	--inno-ask-gradient: linear-gradient(113deg, color-mix(in srgb, #172738 56%, var(--inno-surface)), var(--inno-surface) 48%, color-mix(in srgb, #2a243a 56%, var(--inno-surface)));
 	--inno-ask-border-gradient: linear-gradient(105deg, rgba(96, 165, 250, 0.35), rgba(167, 139, 250, 0.35), rgba(244, 165, 130, 0.28));
+	--inno-quick-skills-dock-bg: linear-gradient(125deg, #213047, #2b2944);
 	--inno-cover-slide-bg: radial-gradient(circle at 85% 42%, #24406b, transparent 58%), linear-gradient(130deg, #1b283d, #22324d);
 	--inno-cover-slide-fg: #dceaff;
 	--inno-cover-slide-muted: #93b8f5;
@@ -323,8 +331,10 @@
 	--inno-qq-scarf: #f67878;
 }
 
-/* Tailwind v4 dark-mode custom variant bound to InnoAgent's [data-theme="dark"]. */
+/* Tailwind variants follow the app's effective appearance and motion settings. */
 @custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
+@custom-variant motion-reduce (&:where([data-effective-motion="reduce"], [data-effective-motion="reduce"] *));
+@custom-variant motion-safe (&:where([data-effective-motion="full"], [data-effective-motion="full"] *));
 
 /* Tailwind v4 semantic token bridge: lets JSX use bg-inno-surface, text-inno-text,
    border-inno-border, shadow-inno-soft, text-inno-caption, etc. while automatically
@@ -343,6 +353,7 @@
 	--color-inno-text: var(--inno-text);
 	--color-inno-text-muted: var(--inno-text-muted);
 	--color-inno-text-subtle: var(--inno-text-subtle);
+	--color-inno-text-faint: var(--inno-text-faint);
 	--color-inno-accent: var(--inno-accent);
 	--color-inno-accent-soft: var(--inno-accent-soft);
 	--color-inno-success: var(--inno-success);

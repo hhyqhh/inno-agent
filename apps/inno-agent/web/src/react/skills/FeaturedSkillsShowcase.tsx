@@ -7,7 +7,11 @@ import {
 	IconBadgeFrame,
 	IconButton,
 	Input,
+	PAGE_BANNER,
+	PAGE_BANNER_TONE,
 	WORKBENCH_PAGE_SEARCH_CLASS,
+	WORKBENCH_PAGE_STICKY_TOPBAR_CLASS,
+	WorkbenchPageTopBarFade,
 } from "../ui/index.js";
 
 const base = import.meta.env?.BASE_URL || "/";
@@ -25,7 +29,7 @@ export type SkillPackId =
 	| "mathAndOpt"
 	| "devAndAi";
 
-type SkillPackTone = "accent" | "violet" | "gold" | "mint";
+type SkillPackTone = keyof typeof PAGE_BANNER_TONE;
 
 export interface SkillPackDefinition {
 	id: SkillPackId;
@@ -201,25 +205,6 @@ export function getRecommendedRank(skillName: string): number {
 	return RECOMMENDED_RANK.get(skillName) ?? Number.MAX_SAFE_INTEGER;
 }
 
-const PACK_TONE_CLASS: Record<SkillPackTone, { card: string; action: string }> = {
-	accent: {
-		card: "border-[color-mix(in_srgb,var(--inno-brand-1)_22%,var(--inno-border))] bg-[linear-gradient(117deg,color-mix(in_srgb,var(--inno-brand-1)_5%,var(--inno-surface)),color-mix(in_srgb,var(--inno-brand-1)_14%,var(--inno-surface)))] hover:border-[color-mix(in_srgb,var(--inno-brand-1)_36%,var(--inno-border))]",
-		action: "text-[var(--inno-accent)]",
-	},
-	violet: {
-		card: "border-[color-mix(in_srgb,var(--inno-brand-2)_22%,var(--inno-border))] bg-[linear-gradient(117deg,color-mix(in_srgb,var(--inno-brand-2)_5%,var(--inno-surface)),color-mix(in_srgb,var(--inno-brand-2)_13%,var(--inno-surface)))] hover:border-[color-mix(in_srgb,var(--inno-brand-2)_36%,var(--inno-border))]",
-		action: "text-[var(--inno-brand-2)]",
-	},
-	gold: {
-		card: "border-[color-mix(in_srgb,var(--inno-art-gold)_24%,var(--inno-border))] bg-[linear-gradient(117deg,color-mix(in_srgb,var(--inno-art-gold)_6%,var(--inno-surface)),color-mix(in_srgb,var(--inno-art-gold)_15%,var(--inno-surface)))] hover:border-[color-mix(in_srgb,var(--inno-art-gold)_38%,var(--inno-border))]",
-		action: "text-[var(--inno-warning)]",
-	},
-	mint: {
-		card: "border-[color-mix(in_srgb,var(--inno-art-mint)_22%,var(--inno-border))] bg-[linear-gradient(117deg,color-mix(in_srgb,var(--inno-art-mint)_5%,var(--inno-surface)),color-mix(in_srgb,var(--inno-art-mint)_13%,var(--inno-surface)))] hover:border-[color-mix(in_srgb,var(--inno-art-mint)_36%,var(--inno-border))]",
-		action: "text-[var(--inno-success)]",
-	},
-};
-
 export function resolvePackSkills(
 	pack: SkillPackDefinition,
 	libraryByName: ReadonlyMap<string, SkillLibraryItem>,
@@ -299,7 +284,6 @@ export function SkillPackShowcase({
 
 			<div className="grid min-w-0 grid-cols-1 gap-3 @[600px]:grid-cols-3 @[920px]:gap-4">
 				{visiblePacks.map(({ pack, count }) => {
-					const tone = PACK_TONE_CLASS[pack.tone];
 					const title = t(`skills.packs.${pack.id}.title`, pack.defaultTitle);
 					const subtitle = t(`skills.packs.${pack.id}.subtitle`, pack.defaultSubtitle);
 					return (
@@ -307,10 +291,10 @@ export function SkillPackShowcase({
 							key={pack.id}
 							type="button"
 							onClick={() => onSelectPack(pack.id)}
-							className={`group relative isolate flex h-[140px] min-w-0 cursor-pointer flex-col items-start justify-start overflow-hidden rounded-2xl border p-5 text-left transition-[border-color,background-color] duration-[var(--inno-dur-ui)] ease-[var(--inno-ease-out)] focus-visible:outline-2 focus-visible:outline-[var(--inno-accent)] focus-visible:outline-offset-2 @[920px]:h-[154px] @[920px]:p-6 ${tone.card}`}
+							className={`${PAGE_BANNER.pack} ${PAGE_BANNER_TONE[pack.tone]} group cursor-pointer items-start text-left focus-visible:outline-2 focus-visible:outline-[var(--inno-accent)] focus-visible:outline-offset-2`}
 						>
 							<div className="relative z-10 flex min-w-0 max-w-[66%] flex-col gap-1">
-								<span className="truncate text-base font-semibold leading-snug text-[var(--inno-text)] @[920px]:text-lg">
+								<span className="line-clamp-2 break-words text-base font-semibold leading-snug text-[var(--inno-text)] @[920px]:text-lg">
 									{title}
 								</span>
 								<span className="line-clamp-2 text-xs leading-relaxed text-[var(--inno-text-muted)]">
@@ -319,7 +303,7 @@ export function SkillPackShowcase({
 							</div>
 
 							<span
-								className={`relative z-10 mt-auto inline-flex items-center gap-1.5 text-xs font-medium ${tone.action}`}
+								className="relative z-10 mt-auto inline-flex items-center gap-1.5 pt-2 text-xs font-medium text-[var(--inno-accent)]"
 							>
 								<span className="tabular-nums">
 									{t("skills.packCount", { count, defaultValue: `${count} 个技能` })}
@@ -336,7 +320,7 @@ export function SkillPackShowcase({
 								alt=""
 								aria-hidden="true"
 								draggable={false}
-								className="pointer-events-none absolute -bottom-1 -right-1 -z-0 h-[88%] w-[48%] select-none object-contain object-right-bottom transition-transform duration-[var(--inno-dur-modal)] ease-[var(--inno-ease-out)] group-hover:-translate-y-1 group-hover:rotate-2 motion-reduce:transform-none dark:brightness-95 dark:saturate-95"
+								className="pointer-events-none absolute -bottom-1 -right-1 -z-0 h-[88%] w-[42%] select-none object-contain object-right-bottom transition-transform duration-[var(--inno-dur-modal)] ease-[var(--inno-ease-out)] group-hover:-translate-y-1 group-hover:rotate-2 motion-reduce:transform-none dark:brightness-95 dark:saturate-95"
 							/>
 						</button>
 					);
@@ -376,7 +360,7 @@ export function SkillPackHeader({
 	const subtitle = t(`skills.packs.${pack.id}.subtitle`, pack.defaultSubtitle);
 
 	return (
-		<div className="mb-1 flex min-h-9 flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b border-[var(--inno-border)] pb-3">
+		<div className={WORKBENCH_PAGE_STICKY_TOPBAR_CLASS}>
 			<div className="flex min-w-0 items-center gap-2.5">
 				<IconButton
 					size="sm"
@@ -465,6 +449,7 @@ export function SkillPackHeader({
 
 				{actions}
 			</div>
+			<WorkbenchPageTopBarFade />
 		</div>
 	);
 }

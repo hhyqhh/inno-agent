@@ -10,75 +10,19 @@ import { useUITransition } from "./motion.js";
 import { PopoverSurface } from "./PopoverSurface.js";
 import { ProgressRing } from "./ProgressRing.js";
 import { Button, IconButton } from "./Button.js";
+import {
+	defaultDuration,
+	hasUpsertNoticeChanged,
+	needsNoticeTicker,
+	type NoticeAction,
+	type NoticeItem,
+	type NoticeKind,
+	type NoticeOptions,
+	type NoticeScope,
+	type NoticeTone,
+} from "./notice-helpers.js";
 
-export type NoticeTone = "neutral" | "accent" | "success" | "warning" | "danger";
-export type NoticeKind = "toast" | "banner";
-/** Visual region where the floating notice should anchor at top-center. */
-export type NoticeScope = "auto" | "chat" | "workspace" | "btw" | "window";
-
-export interface NoticeAction {
-	label: string;
-	variant?: "primary" | "secondary" | "ghost" | "danger";
-	disabled?: boolean;
-	/** Automatically dismiss the notice when clicked (default: true for toasts, false for banners). */
-	dismissOnClick?: boolean;
-	onClick?: (uid: number) => void;
-}
-
-export interface NoticeOptions {
-	/** Stable deduplication key. Pushing the same id bumps & increments the existing notice. */
-	id?: string;
-	/** Target panel/region to anchor this notice above. Defaults to `"auto"`. */
-	scope?: NoticeScope;
-	kind?: NoticeKind;
-	tone?: NoticeTone;
-	title: string;
-	description?: string;
-	meta?: string;
-	/** Auto-dismiss duration in ms. Pass 0 or Infinity for persistent notices. */
-	duration?: number;
-	/** Optional server-synchronized deadline timestamp (epoch ms) for countdown banners. */
-	deadlineMs?: number;
-	/** Pause countdown on mouse hover (default: true for toasts, false when deadlineMs is set). */
-	pauseOnHover?: boolean;
-	/** Show close button (default: true for toasts, false for banners). */
-	dismissible?: boolean;
-	/** Allow Escape key to dismiss this notice (default: true for toasts, false for banners). */
-	dismissOnEscape?: boolean;
-	/** Invoked when the user explicitly dismisses the notice via its close button or Escape. */
-	onDismiss?: (uid: number) => void;
-	action?: NoticeAction;
-	secondaryAction?: NoticeAction;
-	onExpire?: (uid: number) => void;
-}
-
-interface NoticeItem {
-	uid: number;
-	dedupeId: string | null;
-	scope: NoticeScope;
-	kind: NoticeKind;
-	tone: NoticeTone;
-	title: string;
-	description: string;
-	meta: string;
-	duration: number;
-	remaining: number;
-	deadlineMs?: number;
-	pauseOnHover: boolean;
-	dismissible: boolean;
-	dismissOnEscape: boolean;
-	paused: boolean;
-	count: number;
-	action?: NoticeAction;
-	secondaryAction?: NoticeAction;
-	onDismiss?: (uid: number) => void;
-	onExpire?: (uid: number) => void;
-	leaving: boolean;
-	entering: boolean;
-	bumpSeq: number;
-	morphSeq: number;
-	bannerReceipt: boolean;
-}
+export type { NoticeAction, NoticeKind, NoticeOptions, NoticeScope, NoticeTone };
 
 const MAX_VISIBLE = 3;
 const EXIT_DURATION_MS = 430;
@@ -93,20 +37,6 @@ let tickTimer: number | null = null;
 
 function emit() {
 	for (const listener of listeners) listener();
-}
-
-function defaultDuration(tone: NoticeTone, kind: NoticeKind): number {
-	if (kind === "banner") return 0;
-	switch (tone) {
-		case "danger":
-			return 5500;
-		case "success":
-			return 3500;
-		case "warning":
-			return 2800;
-		default:
-			return 2600;
-	}
 }
 
 function findItem(idOrUid: string | number): NoticeItem | undefined {
@@ -125,9 +55,9 @@ function insertOrdered(item: NoticeItem) {
 }
 
 function startTicker() {
-	if (tickTimer !== null || typeof window === "undefined") return;
+	if (tickTimer !== null || typeof window === "undefined" || !needsNoticeTicker(items)) return;
 	tickTimer = window.setInterval(() => {
-		if (items.length === 0) {
+		if (!needsNoticeTicker(items)) {
 			stopTicker();
 			return;
 		}
@@ -239,10 +169,9 @@ export function pushNotice(options: NoticeOptions): number {
 export function upsertNotice(id: string, options: Omit<NoticeOptions, "id">): number {
 	const existing = items.find((item) => item.dedupeId === id && !item.leaving);
 	if (!existing) return pushNotice({ ...options, id });
-	const kind = options.kind ?? existing.kind;
-	const tone = options.tone ?? existing.tone;
-	existing.kind = kind;
-	existing.tone = tone;
+	const changed = hasUpsertNoticeChanged(existing, options);
+	existing.kind = options.kind ?? existing.kind;
+	existing.tone = options.tone ?? existing.tone;
 	existing.scope = options.scope ?? existing.scope;
 	existing.title = options.title;
 	existing.description = options.description ?? "";
@@ -262,7 +191,7 @@ export function upsertNotice(id: string, options: Omit<NoticeOptions, "id">): nu
 	}
 	existing.onExpire = options.onExpire;
 	startTicker();
-	emit();
+	if (changed) emit();
 	return existing.uid;
 }
 

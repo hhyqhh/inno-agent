@@ -22,6 +22,8 @@ import { useThemeStore } from "../../stores/theme-store.js";
 import type { UiScale } from "../../types/settings.js";
 import packageJson from "../../../package.json";
 import {
+	BrandLogo,
+	BrandMark,
 	Button,
 	cn,
 	DropdownMenu,
@@ -35,6 +37,7 @@ import {
 	DropdownMenuSubItem,
 	DropdownMenuTrigger,
 	ResizeHandle,
+	Tooltip,
 	morphNotice,
 	upsertNotice,
 } from "../ui/index.js";
@@ -362,6 +365,29 @@ export function SidebarUserMenu({ compact = false }: { compact?: boolean }) {
 		}
 	}
 
+	const triggerButton = (
+		<Button
+			variant="ghost"
+			size="sm"
+			className={cn(
+				"inno-sidebar-user-trigger w-full justify-start rounded-xl px-2.5 py-2 text-left text-inno-text enabled:hover:bg-inno-surface-muted enabled:hover:text-inno-text aria-[expanded=true]:bg-inno-surface-muted aria-[expanded=true]:text-inno-text [&.is-open]:bg-inno-surface-muted [&.is-open]:text-inno-text",
+				compact && "inno-sidebar-user-trigger--compact h-9 w-9 min-h-9 justify-center rounded-full p-0 text-inno-text-muted",
+				open && "is-open",
+			)}
+			aria-label={compact ? t("nav.settings") : undefined}
+		>
+			{compact ? (
+				<SettingsIcon size={17} strokeWidth={1.85} aria-hidden="true" />
+			) : (
+				<>
+					<BrandLogo className="h-7 w-7 rounded-lg" />
+					<span className="min-w-0 flex-1 truncate text-[length:var(--inno-font-size-caption)] font-medium text-[var(--inno-text)]">Inno Agent</span>
+					<SettingsIcon size={14} className="shrink-0 text-[var(--inno-text-subtle)]" aria-hidden="true" />
+				</>
+			)}
+		</Button>
+	);
+
 	return (
 		<DropdownMenu
 			open={open}
@@ -372,23 +398,18 @@ export function SidebarUserMenu({ compact = false }: { compact?: boolean }) {
 				}
 			}}
 		>
-			<DropdownMenuTrigger asChild>
-				<Button
-					variant="ghost"
-					size="sm"
-					className={`inno-sidebar-user-trigger w-full justify-start rounded-xl px-2.5 py-2 text-left text-inno-text enabled:hover:bg-inno-surface-muted enabled:hover:text-inno-text aria-[expanded=true]:bg-inno-surface-muted aria-[expanded=true]:text-inno-text [&.is-open]:bg-inno-surface-muted [&.is-open]:text-inno-text ${compact ? "inno-sidebar-user-trigger--compact w-9 min-h-9 justify-center p-1 rounded-full" : ""} ${open ? "is-open" : ""}`}
-					aria-label={compact ? t("nav.settings") : undefined}
-				>
-					<span className="flex h-7 w-7 shrink-0 select-none items-center justify-center rounded-full border border-[var(--inno-border)] bg-[var(--inno-surface)] text-[length:var(--inno-font-size-2xs)] font-semibold text-[var(--inno-text)]">IA</span>
-					{!compact ? <>
-						<span className="min-w-0 flex-1 truncate text-[length:var(--inno-font-size-caption)] font-medium text-[var(--inno-text)]">Inno Agent</span>
-						<SettingsIcon size={14} className="shrink-0 text-[var(--inno-text-subtle)]" />
-					</> : null}
-				</Button>
-			</DropdownMenuTrigger>
+			{compact ? (
+				<Tooltip label={t("nav.settings")} side="right" sideOffset={8} open={open ? false : undefined}>
+					<DropdownMenuTrigger asChild>{triggerButton}</DropdownMenuTrigger>
+				</Tooltip>
+			) : (
+				<DropdownMenuTrigger asChild>{triggerButton}</DropdownMenuTrigger>
+			)}
 			<DropdownMenuContent side={compact ? "right" : "top"} align={compact ? "end" : "start"} sideOffset={6} aria-label={t("nav.settings")} className="inno-sidebar-user-menu z-[100] w-[min(244px,calc(100vw-16px))] p-1.5 max-[580px]:w-[min(196px,calc(100vw-16px))]">
 				<div className="inno-sidebar-user-menu-header flex items-center gap-2.5 px-2 pt-1.5 pb-2">
-					<span className="inno-sidebar-user-menu-avatar flex h-[34px] w-[34px] flex-none select-none items-center justify-center rounded-full border border-inno-border bg-inno-surface-muted text-inno-micro font-medium text-inno-text" aria-hidden="true">IA</span>
+					<span className="inno-sidebar-user-menu-avatar flex h-[34px] w-[34px] flex-none select-none items-center justify-center" aria-hidden="true">
+						<BrandMark className="h-[26px] w-[31px]" />
+					</span>
 					<div className="inno-sidebar-user-menu-meta flex min-w-0 flex-1 flex-col gap-px">
 						<span className="inno-sidebar-user-menu-name overflow-hidden text-ellipsis whitespace-nowrap text-inno-caption font-medium leading-[1.35] text-inno-text">Inno Agent</span>
 						<span className="inno-sidebar-user-menu-version text-inno-micro leading-[1.3] text-inno-text-subtle">v{packageJson.version}</span>

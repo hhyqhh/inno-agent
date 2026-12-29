@@ -13,9 +13,22 @@
 
 .inno-scroll-edge-fade {
 	--inno-scroll-fade-size: 24px;
-	--inno-scroll-bottom-fade-size: var(--inno-scroll-fade-size);
+	--inno-scroll-bottom-fade-size: var(--inno-scroll-fade-bottom-size, var(--inno-scroll-fade-size));
 	--inno-scroll-fade-top: 0px;
 	--inno-scroll-fade-bottom: 0px;
+	scroll-padding-block-start: var(--inno-scroll-fade-top);
+	scroll-padding-block-end: var(--inno-scroll-fade-bottom);
+}
+
+.inno-scroll-edge-fade[data-scroll-fade-top="true"] {
+	--inno-scroll-fade-top: var(--inno-scroll-fade-top-size, var(--inno-scroll-fade-size));
+}
+
+.inno-scroll-edge-fade[data-scroll-fade-bottom="true"] {
+	--inno-scroll-fade-bottom: var(--inno-scroll-fade-bottom-size, var(--inno-scroll-fade-size));
+}
+
+.inno-scroll-edge-fade:is([data-scroll-fade-top="true"], [data-scroll-fade-bottom="true"]) {
 	mask-image: linear-gradient(
 		to bottom,
 		transparent 0,
@@ -25,14 +38,8 @@
 	);
 }
 
-.inno-scroll-edge-fade[data-scroll-fade-top="true"] {
-	--inno-scroll-fade-top: var(--inno-scroll-fade-size);
-}
-
-.inno-scroll-edge-fade[data-scroll-fade-bottom="true"] {
-	--inno-scroll-fade-bottom: var(--inno-scroll-fade-size);
-}
-
+.inno-scroll-edge-fade:focus-visible,
+.inno-scroll-edge-fade:has(:focus-visible),
 :is([data-window-resizing], [data-window-layout-resizing]) .inno-scroll-edge-fade {
 	mask-image: none;
 }
@@ -88,6 +95,16 @@
 .inno-scroll-corner-fade[data-disclosure-animating="true"] {
 	-webkit-mask-image: none;
 	mask-image: none;
+}
+
+/* Straight headers never need top feathering; drop the mask whenever the bottom-right corner is square. */
+:is(.chat-scroll, .inno-feature-page-scroll).inno-scroll-corner-fade,
+.inno-settings-dialog .inno-scroll-corner-fade { --inno-scroll-corner-fade-top: 0px; }
+:is(.app-layout:not(.app-layout--macos), .app-layout--macos-fullscreen) :is(.chat-scroll, .inno-feature-page-scroll).inno-scroll-corner-fade,
+:is(.app-layout--workspace-half, .app-layout--workspace-quarter) .chat-scroll.inno-scroll-corner-fade,
+.inno-settings-dialog .inno-scroll-corner-fade:has(+ :not(:empty)) { -webkit-mask-image: none; mask-image: none; }
+@media (max-width: 440px) {
+	.inno-settings-dialog .inno-scroll-corner-fade { -webkit-mask-image: none; mask-image: none; }
 }
 
 :root {
@@ -174,15 +191,17 @@
 	--inno-sidebar-active: #f0f4f9;
 	--inno-sidebar-title-rest: #34373a;
 	--inno-sidebar-title-active: #000000;
-	--inno-chat-bg: #fdfdfe;
-	--inno-window-chrome-bg: #fcfdff;
-	--inno-workspace-bg: #fcfdff;
+	--inno-chat-bg: #ffffff;
+	--inno-window-chrome-bg: #fafbfd;
+	--inno-sidebar-rail-bg: var(--inno-window-chrome-bg);
+	--inno-workspace-bg: #ffffff;
 	--inno-workspace-chrome: #f4f6fa;
 	--inno-border: #e5e9f0;
 	--inno-border-strong: #d5dae2;
 	--inno-text: #1f1f1f;
 	--inno-text-muted: #444746;
 	--inno-text-subtle: #5f6368;
+	--inno-text-faint: #7c8187;
 	--inno-accent: #0b57d0;
 	--inno-accent-soft: #e8f0fe;
 	--inno-tech: #0b57d0;
@@ -191,7 +210,7 @@
 	   light muted/sidebar-active surfaces (#dde3ea, #f1f4f9, #e9eef6). */
 	--inno-warning: #9a5200;
 	--inno-danger: #be1f1c;
-	--inno-workspace-width: 520px;
+	--inno-workspace-width: 420px;
 	--inno-shadow-soft: 0 1px 2px rgba(60, 64, 67, 0.06), 0 8px 24px rgba(60, 64, 67, 0.08);
 	--inno-ring: 0 0 0 3px rgba(11, 87, 208, 0.14);
 	--inno-selection-bg: rgba(11, 87, 208, 0.12);
@@ -212,10 +231,10 @@
 	--inno-send-fg: #ffffff;
 	--inno-send-bg-hover: #000000;
 	--inno-shadow-composer: 0 1px 2px rgba(15, 23, 42, 0.05);
-	--inno-window-chrome-height: 40px;
+	--inno-window-chrome-height: 44px;
 	--inno-window-chrome-control-left: 80px;
 	--inno-window-chrome-control-size: 30px;
-	--inno-window-chrome-control-top: calc((var(--inno-window-chrome-height) - var(--inno-window-chrome-control-size)) / 2 + 5px);
+	--inno-window-chrome-control-top: calc((var(--inno-window-chrome-height) - var(--inno-window-chrome-control-size)) / 2);
 	--inno-window-chrome-title-inset: 136px;
 
 	/* Transition tokens — custom cubic-bezier per Emil's design engineering.

@@ -99,6 +99,7 @@ export function useSidebarGroups({
 	const [recentVisibleCount, setRecentVisibleCount] = useState(SESSIONS_PAGE_SIZE);
 	const [visibleSessionCounts, setVisibleSessionCounts] = useState<Record<string, number>>({});
 	const lastRevealedKeyRef = useRef<string | null>(null);
+	const workspaceBadgeCacheRef = useRef<Map<string, SessionWorkspaceBadge>>(new Map());
 
 	useEffect(() => {
 		const onHydrated = () => {
@@ -153,11 +154,21 @@ export function useSidebarGroups({
 		const badges = new Map<string, SessionWorkspaceBadge>();
 		const byWs = new Map<string, SessionMeta[]>();
 		const tempLabel = t("sidebar.recent");
+		const badgeCache = workspaceBadgeCacheRef.current;
+		const getStableBadge = (name: string, isTemp: boolean): SessionWorkspaceBadge => {
+			const cacheKey = `${isTemp ? "1" : "0"}:${name}`;
+			let cached = badgeCache.get(cacheKey);
+			if (!cached) {
+				cached = { name, isTemp };
+				badgeCache.set(cacheKey, cached);
+			}
+			return cached;
+		};
 		for (const s of filteredSessions) {
 			const fallbackName = s.id.replace(/\.jsonl$/, "");
 			if (!s.hasTopic && (s.name.trim() === s.id || s.name.trim() === fallbackName)) continue;
 			const w = sessionToWs.get(s.id);
-			badges.set(s.id, !w || w.isTemp ? { name: tempLabel, isTemp: true } : { name: w.name, isTemp: false });
+			badges.set(s.id, !w || w.isTemp ? getStableBadge(tempLabel, true) : getStableBadge(w.name, false));
 			if (s.archived) { archived.push(s); continue; }
 			activeFlat.push(s);
 			if (!w || w.isTemp) { recent.push(s); continue; }

@@ -6,6 +6,8 @@ import {
 	hasWorkbenchSidebar,
 	resolveWorkspaceModeForViewport,
 	WORKSPACE_DEFAULT_WIDTH,
+	WORKSPACE_MIN_WIDTH,
+	WORKSPACE_RESTORE_MAX_WIDTH,
 	type WorkspaceMode,
 } from "./app-layout.js";
 import { syncNavigationHistory } from "./navigation-history.js";
@@ -69,10 +71,21 @@ function getInitialSidebarWidth(): number {
 	}
 }
 
-function getInitialWorkspaceWidth(): number {
+// Versioned key retires legacy `inno.workspaceWidth` values polluted by old
+// 640px auto-previews and drag-to-fullscreen max-width commits.
+export const WORKSPACE_WIDTH_STORAGE_KEY = "inno.workspaceWidth.v2";
+
+export function getInitialWorkspaceWidth(): number {
 	if (typeof window === "undefined") return WORKSPACE_DEFAULT_WIDTH;
-	const saved = Number(window.localStorage.getItem("inno.workspaceWidth"));
-	return Number.isFinite(saved) && saved > 0 ? Math.max(320, Math.min(920, Math.round(saved))) : WORKSPACE_DEFAULT_WIDTH;
+	try {
+		const raw = window.localStorage.getItem(WORKSPACE_WIDTH_STORAGE_KEY);
+		const saved = raw === null ? Number.NaN : Number(raw);
+		return Number.isFinite(saved) && saved > 0
+			? Math.max(WORKSPACE_MIN_WIDTH, Math.min(WORKSPACE_RESTORE_MAX_WIDTH, Math.round(saved)))
+			: WORKSPACE_DEFAULT_WIDTH;
+	} catch {
+		return WORKSPACE_DEFAULT_WIDTH;
+	}
 }
 
 function getInitialPage(): AppPage {
@@ -84,6 +97,8 @@ function getInitialSettingsOpen(): boolean {
 	if (typeof window === "undefined") return false;
 	return new URLSearchParams(window.location.search).get("tab") === "settings";
 }
+
+export type WidthPersistMode = boolean | "none";
 
 export interface AppStoreState {
 	page: AppPage;
@@ -103,7 +118,7 @@ export interface AppStoreState {
 	setSidebarWidth: (width: number, persist?: boolean) => void;
 	setSidebarCollapsed: (collapsed: boolean, viewportWidth?: number) => void;
 	setWorkspaceMode: (mode: WorkspaceMode, viewportWidth?: number) => void;
-	setWorkspaceWidth: (width: number, viewportWidth?: number, persist?: boolean) => void;
+	setWorkspaceWidth: (width: number, viewportWidth?: number, persist?: WidthPersistMode) => void;
 	toggleWorkspace: () => void;
 }
 
@@ -112,7 +127,7 @@ export function createAppStore() {
 	let workspaceWidthSaveTimer: ReturnType<typeof setTimeout> | null = null;
 
 	const persistWidthPreference = (
-		storageKey: "inno.sidebarWidth" | "inno.workspaceWidth",
+		storageKey: "inno.sidebarWidth" | typeof WORKSPACE_WIDTH_STORAGE_KEY,
 		width: number,
 		persist: boolean,
 		getTimer: () => ReturnType<typeof setTimeout> | null,
@@ -313,15 +328,17 @@ export function createAppStore() {
 				workspaceMode: nextWorkspaceMode,
 				workspaceWidth: nextWorkspaceWidth,
 			});
-			persistWidthPreference(
-				"inno.workspaceWidth",
-				nextWorkspaceWidth,
-				persist,
-				() => workspaceWidthSaveTimer,
-				(timer) => {
-					workspaceWidthSaveTimer = timer;
-				},
-			);
+			if (persist !== "none") {
+				persistWidthPreference(
+					WORKSPACE_WIDTH_STORAGE_KEY,
+					nextWorkspaceWidth,
+					persist,
+					() => workspaceWidthSaveTimer,
+					(timer) => {
+						workspaceWidthSaveTimer = timer;
+					},
+				);
+			}
 		},
 
 		toggleWorkspace: () => {

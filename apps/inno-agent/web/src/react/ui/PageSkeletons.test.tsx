@@ -3,10 +3,12 @@ import { afterEach, describe, expect, it } from "vitest";
 import {
 	CheckInCardBodySkeleton,
 	CheckInCardSkeleton,
+	CheckInHeroSkeleton,
 	EditorContentSkeleton,
 	JobRunHistorySkeleton,
 	JobsListSkeleton,
 	LearnerBodySkeleton,
+	PAGE_BANNER,
 	PluginsBodySkeleton,
 	Skeleton,
 	SkillsBodySkeleton,
@@ -18,6 +20,26 @@ afterEach(() => {
 });
 
 describe("Skeleton & PageSkeletons", () => {
+	it("reserves the shared banner frame and minimum height while workbench pages load", () => {
+		const { container } = render(
+			<>
+				<SkillsBodySkeleton variant="library" />
+				<PluginsBodySkeleton />
+				<LearnerBodySkeleton />
+				<CheckInHeroSkeleton />
+			</>,
+		);
+
+		for (const layout of Object.values(PAGE_BANNER)) {
+			expect(layout.split(" ")).toEqual(expect.arrayContaining(["border", "border-inno-border", "rounded-2xl"]));
+			expect(layout).toMatch(/\bmin-h-\[(144|184)px\]/);
+		}
+		expect(container.getElementsByClassName(PAGE_BANNER.pack)).toHaveLength(3);
+		for (const layout of [PAGE_BANNER.spotlight, PAGE_BANNER.overview, PAGE_BANNER.checkIn]) {
+			expect(container.getElementsByClassName(layout)).toHaveLength(1);
+		}
+	});
+
 	it("renders Skeleton with unified shimmer class and accessibility attributes", () => {
 		const { container } = render(<Skeleton className="h-4 w-24" />);
 		const el = container.querySelector("[data-skeleton='true']");
@@ -50,6 +72,7 @@ describe("Skeleton & PageSkeletons", () => {
 			<SkillsBodySkeleton key="skills" variant="library" />,
 			<PluginsBodySkeleton key="plugins" />,
 			<LearnerBodySkeleton key="learner" />,
+			<CheckInHeroSkeleton key="checkin-hero" />,
 			<CheckInCardSkeleton key="checkin-full" />,
 			<CheckInCardBodySkeleton key="checkin-body" />,
 			<JobsListSkeleton key="jobs-list" />,

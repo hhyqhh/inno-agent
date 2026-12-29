@@ -9,10 +9,12 @@ const MENU_OPTION_BASE = [
 	"inno-menu-option flex w-full min-w-0 items-center gap-2 border-0 rounded-lg bg-transparent text-inno-text text-left cursor-pointer",
 	"transition-[background-color,color] duration-[var(--inno-dur-ui)] ease-inno-out",
 	"[&[data-highlighted]:not([data-disabled])]:bg-inno-surface-muted",
-	"[&.is-selected]:bg-inno-accent-soft [&.is-selected]:text-inno-accent",
-	"aria-[checked=true]:bg-inno-accent-soft aria-[checked=true]:text-inno-accent",
-	"data-[state=checked]:bg-inno-accent-soft data-[state=checked]:text-inno-accent",
-	"data-[selected=true]:bg-inno-accent-soft data-[selected=true]:text-inno-accent",
+	// `.is-selected` marks transient keyboard/pointer focus in command palettes (not persisted check state).
+	"[&.is-selected]:bg-inno-surface-muted",
+	// Selected/checked rows stay transparent with body text color; only hover/highlight adds neutral fill (see DESIGN.md).
+	"aria-[checked=true]:bg-transparent aria-[checked=true]:text-inno-text",
+	"data-[state=checked]:bg-transparent data-[state=checked]:text-inno-text",
+	"data-[selected=true]:bg-transparent data-[selected=true]:text-inno-text",
 	// Keep disabled styles in @layer utilities so they beat `cursor-pointer` above
 	// (the legacy @layer components fallback in ui-overlays.css loses to utilities).
 	"disabled:cursor-not-allowed disabled:opacity-[0.56]",
@@ -159,12 +161,17 @@ export const DropdownMenuCheckboxItem = forwardRef<ComponentRef<typeof DropdownM
 		const item = (
 			<DropdownMenuPrimitive.CheckboxItem
 				ref={ref}
-				className={cn(MENU_ITEM_BASE, "inno-ui-menu-item--checkable pl-[30px]", className)}
+				className={cn(
+					MENU_ITEM_BASE,
+					"inno-ui-menu-item--checkable pl-[30px]",
+					"[&[data-highlighted]:not([data-disabled])]:bg-inno-surface-muted [&[data-highlighted]:not([data-disabled])]:text-inno-text",
+					className,
+				)}
 				title={disabled ? title : undefined}
 				{...props}
 			>
 				{children}
-				<DropdownMenuPrimitive.ItemIndicator className="inno-ui-menu-item-indicator absolute left-2 inline-flex w-[14px] h-[14px] items-center justify-center text-inno-accent" aria-hidden="true">
+				<DropdownMenuPrimitive.ItemIndicator className="inno-ui-menu-item-indicator absolute left-2 inline-flex w-[14px] h-[14px] items-center justify-center text-inno-text-muted" aria-hidden="true">
 					<Check size={14} />
 				</DropdownMenuPrimitive.ItemIndicator>
 			</DropdownMenuPrimitive.CheckboxItem>
@@ -183,9 +190,7 @@ export const DropdownMenuRadioItem = forwardRef<ComponentRef<typeof DropdownMenu
 				ref={ref}
 				className={cn(
 					MENU_ITEM_BASE,
-					"inno-ui-menu-item--checkable inno-ui-menu-radio-item group/radio pl-[30px]",
-					"aria-[checked=true]:bg-transparent aria-[checked=true]:text-inno-text",
-					"data-[state=checked]:bg-transparent data-[state=checked]:text-inno-text",
+					"inno-ui-menu-item--checkable inno-ui-menu-radio-item pl-[30px]",
 					"[&[data-highlighted]:not([data-disabled])]:bg-inno-surface-muted [&[data-highlighted]:not([data-disabled])]:text-inno-text",
 					className,
 				)}
@@ -194,7 +199,7 @@ export const DropdownMenuRadioItem = forwardRef<ComponentRef<typeof DropdownMenu
 			>
 				{children}
 				<DropdownMenuPrimitive.ItemIndicator
-					className="inno-ui-menu-item-indicator absolute left-2 inline-flex w-[14px] h-[14px] items-center justify-center text-inno-accent group-data-[state=checked]/radio:text-inno-text-muted"
+					className="inno-ui-menu-item-indicator absolute left-2 inline-flex w-[14px] h-[14px] items-center justify-center text-inno-text-muted"
 					aria-hidden="true"
 				>
 					<Check size={14} />

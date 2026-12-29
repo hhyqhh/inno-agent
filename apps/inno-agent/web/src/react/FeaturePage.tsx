@@ -2,15 +2,16 @@ import { lazy, Suspense } from "react";
 import { useTranslation } from "react-i18next";
 import type { AppPage } from "../stores/app-store.js";
 import {
-	CheckInCardSkeleton,
+	CheckInHeroSkeleton,
 	JobsListSkeleton,
 	LearnerBodySkeleton,
+	PanelErrorBoundary,
 	PluginsBodySkeleton,
 	Skeleton,
 	SkillsBodySkeleton,
-	WORKBENCH_PAGE_CONTAINER_CLASS,
 	WORKBENCH_PAGE_SCROLL_CLASS,
-	WORKBENCH_PAGE_TOPBAR_CLASS,
+	WORKBENCH_PAGE_STICKY_CONTAINER_CLASS,
+	WORKBENCH_PAGE_STICKY_TOPBAR_CLASS,
 } from "./ui/index.js";
 
 const Notebook = lazy(() => import("./Notebook.js").then((mod) => ({ default: mod.Notebook })));
@@ -34,8 +35,8 @@ export function PageSkeleton({ page }: { page: FeaturePageId }) {
 		case "skills":
 			return (
 				<div className={WORKBENCH_PAGE_SCROLL_CLASS}>
-					<div className={`@container ${WORKBENCH_PAGE_CONTAINER_CLASS}`} role="status" aria-busy="true">
-						<div className={WORKBENCH_PAGE_TOPBAR_CLASS}>
+					<div className={`@container ${WORKBENCH_PAGE_STICKY_CONTAINER_CLASS}`} role="status" aria-busy="true">
+						<div className={WORKBENCH_PAGE_STICKY_TOPBAR_CLASS}>
 							<div className="flex items-center gap-6">
 								<Skeleton className="h-5 w-16" />
 								<Skeleton className="h-5 w-20" />
@@ -54,8 +55,8 @@ export function PageSkeleton({ page }: { page: FeaturePageId }) {
 		case "plugins":
 			return (
 				<div className={WORKBENCH_PAGE_SCROLL_CLASS}>
-					<div className="@container mx-auto flex w-full max-w-[1080px] flex-col gap-5 px-6 pb-12" role="status" aria-busy="true">
-						<div className={`${WORKBENCH_PAGE_TOPBAR_CLASS} sticky top-0 z-10 -mx-6 -mb-2 bg-[var(--inno-chat-bg)] px-6 pb-2 pt-4`}>
+					<div className={`@container ${WORKBENCH_PAGE_STICKY_CONTAINER_CLASS}`} role="status" aria-busy="true">
+						<div className={WORKBENCH_PAGE_STICKY_TOPBAR_CLASS}>
 							<div className="flex items-center gap-6">
 								<Skeleton className="h-5 w-20" />
 								<Skeleton className="h-5 w-16" />
@@ -69,17 +70,17 @@ export function PageSkeleton({ page }: { page: FeaturePageId }) {
 		case "learner":
 			return (
 				<div className={WORKBENCH_PAGE_SCROLL_CLASS}>
-					<div className={WORKBENCH_PAGE_CONTAINER_CLASS} role="status" aria-busy="true">
-						<div className={WORKBENCH_PAGE_TOPBAR_CLASS}>
+					<div className={`@container ${WORKBENCH_PAGE_STICKY_CONTAINER_CLASS}`} role="status" aria-busy="true">
+						<div className={WORKBENCH_PAGE_STICKY_TOPBAR_CLASS}>
 							<div className="flex items-center gap-6">
 								<Skeleton className="h-5 w-16" />
 								<Skeleton className="h-5 w-20" />
-								<Skeleton className="hidden h-3.5 w-36 sm:block" />
+								<Skeleton className="h-5 w-20" />
 							</div>
 							<div className="flex items-center gap-2">
+								<Skeleton className="h-8 w-24 rounded-full" />
+								<Skeleton className="h-8 w-24 rounded-full" />
 								<Skeleton className="h-8 w-8 rounded-full" />
-								<Skeleton className="h-8 w-24 rounded-full" />
-								<Skeleton className="h-8 w-24 rounded-full" />
 							</div>
 						</div>
 						<LearnerBodySkeleton />
@@ -89,8 +90,8 @@ export function PageSkeleton({ page }: { page: FeaturePageId }) {
 		case "jobs":
 			return (
 				<div className={WORKBENCH_PAGE_SCROLL_CLASS}>
-					<div className={WORKBENCH_PAGE_CONTAINER_CLASS} role="status" aria-busy="true">
-						<div className={WORKBENCH_PAGE_TOPBAR_CLASS}>
+					<div className={`@container/jobs ${WORKBENCH_PAGE_STICKY_CONTAINER_CLASS}`} role="status" aria-busy="true">
+						<div className={WORKBENCH_PAGE_STICKY_TOPBAR_CLASS}>
 							<div className="flex items-center gap-6">
 								<Skeleton className="h-5 w-20" />
 								<Skeleton className="h-5 w-20" />
@@ -101,7 +102,7 @@ export function PageSkeleton({ page }: { page: FeaturePageId }) {
 								<Skeleton className="h-8 w-24 rounded-full" />
 							</div>
 						</div>
-						<CheckInCardSkeleton />
+						<CheckInHeroSkeleton />
 						<div className="flex flex-col gap-3">
 							<div className="flex items-center gap-1.5">
 								<Skeleton className="h-7 w-14 rounded-full" />
@@ -162,10 +163,12 @@ export function FeaturePage({ page, isDesktopWindow = false }: { page: FeaturePa
 				<h1 className="text-[length:calc(var(--inno-ui-font-size)+1px)] font-medium text-[var(--inno-text)]">{t(isDesktopWindow && page === "learner" ? "profile.windowTitle" : PAGE_TITLE_KEYS[page])}</h1>
 			</header>
 			<div className="inno-feature-page-panel inno-desktop-panel-surface min-h-0 flex-1">
-				<div className="inno-feature-page-scroll inno-stable-scroll h-full min-h-0 overflow-y-auto">
-					<Suspense fallback={<PageSkeleton page={page} />}>
-						<PageContent page={page} />
-					</Suspense>
+				<div className="inno-feature-page-scroll inno-stable-scroll inno-scroll-corner-fade h-full min-h-0 overflow-y-auto">
+					<PanelErrorBoundary resetKey={page}>
+						<Suspense fallback={<PageSkeleton page={page} />}>
+							<PageContent page={page} />
+						</Suspense>
+					</PanelErrorBoundary>
 				</div>
 			</div>
 		</div>

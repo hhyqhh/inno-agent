@@ -120,7 +120,7 @@ export function DesktopSidebarPreview({
 	);
 }
 
-export function GroupHeader({
+export const GroupHeader = memo(function GroupHeader({
 	group,
 	collapsed,
 	isPinned,
@@ -159,7 +159,8 @@ export function GroupHeader({
 	const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
 	const [hovered, setHovered] = useState(false);
 	const moreButtonRef = useRef<HTMLButtonElement>(null);
-	const menuItems: ContextMenuItem[] = [
+	const hasMenuActions = Boolean(group.canCreate || group.sortable || group.manageable);
+	const menuItems: ContextMenuItem[] = menu ? [
 		...(group.canCreate
 			? [{ label: menuLabel(<Plus size={14} aria-hidden="true" />, t("sidebar.newChatInWorkspace")), onSelect: onNewChat }]
 			: []),
@@ -185,7 +186,7 @@ export function GroupHeader({
 				{ label: menuLabel(<Trash2 size={14} aria-hidden="true" />, t("sidebar.deleteWorkspace")), danger: true, onSelect: onDelete },
 			]
 			: []),
-	];
+	] : [];
 	const compactGroup = group.section === "projects" || group.section === "channels" || group.section === "archived";
 	const actionsFlow = hovered || reorderMode || isDraggingPinned;
 	const actionLayout = compactGroup
@@ -199,7 +200,7 @@ export function GroupHeader({
 			data-workspace-id={group.id}
 			data-menu-open={menu ? "true" : undefined}
 			onContextMenu={(event) => {
-				if (reorderMode || menuItems.length === 0) return;
+				if (reorderMode || !hasMenuActions) return;
 				event.preventDefault();
 				setMenu({ x: event.clientX, y: event.clientY });
 			}}
@@ -251,7 +252,7 @@ export function GroupHeader({
 							<SidebarIcon name="addChat" />
 						</IconButton>
 					) : null}
-					{menuItems.length > 0 ? (
+					{hasMenuActions ? (
 						<IconButton
 							ref={moreButtonRef}
 							size="compact"
@@ -301,7 +302,7 @@ export function GroupHeader({
 			) : null}
 		</div>
 	);
-}
+});
 
 const statusKeys = {
 	running: "sidebar.statusRunning",

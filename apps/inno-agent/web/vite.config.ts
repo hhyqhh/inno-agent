@@ -140,18 +140,23 @@ export default defineConfig({
 		},
 		rollupOptions: {
 			output: {
-				// Vite 8 (Rolldown) assigns only modules explicitly matched by manualChunks
-				// (Rollup's legacy `onlyExplicitManualChunks` option does not exist in Rolldown).
+				// Vite 8 (Rolldown) assigns modules explicitly matched by manualChunks.
+				// Isolate the React runtime in its own vendor chunk and let
+				// `LazyMarkdownEditor.tsx`'s dynamic `import("@uiw/react-md-editor")`
+				// form a natural async boundary; otherwise Rolldown absorbs CJS `react`
+				// into a forced `markdown-editor` chunk and makes the initial boot
+				// entry synchronously import 1+ MB of editor JS and CSS.
 				manualChunks(id) {
 					if (id.includes("vite/preload-helper")) {
 						return "vite-preload-helper";
 					}
 					if (!id.includes("node_modules")) return undefined;
 					if (
-						id.includes("/node_modules/@uiw/react-md-editor/") ||
-						id.includes("/node_modules/@uiw/react-markdown-preview/")
+						id.includes("/node_modules/react/") ||
+						id.includes("/node_modules/react-dom/") ||
+						id.includes("/node_modules/scheduler/")
 					) {
-						return "markdown-editor";
+						return "react-vendor";
 					}
 					// Match Cytoscape itself, not related packages such as
 					// cytoscape-cose-bilkent/cytoscape-fcose. Those extensions are

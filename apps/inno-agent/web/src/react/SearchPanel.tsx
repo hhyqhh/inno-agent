@@ -19,40 +19,44 @@ function resultIcon(category: SearchResultCategory) {
 
 function useSearchResults(query: string, category: SearchCategory) {
 	const { t } = useTranslation();
-	const [response, setResponse] = useState<SearchResponse>(EMPTY_RESULTS);
-	const [loading, setLoading] = useState(false);
-	const [loadingMore, setLoadingMore] = useState(false);
-	const [error, setError] = useState("");
+	const [state, setState] = useState<{
+		response: SearchResponse;
+		loading: boolean;
+		loadingMore: boolean;
+		error: string;
+	}>({ response: EMPTY_RESULTS, loading: false, loadingMore: false, error: "" });
 	const request = useRef<AbortController | null>(null);
 	useEffect(() => {
 		const trimmed = query.trim();
 		if (!trimmed) {
-			setResponse(EMPTY_RESULTS);
-			setLoading(false);
-			setLoadingMore(false);
-			setError("");
+			setState((prev) => (
+				prev.response === EMPTY_RESULTS && !prev.loading && !prev.loadingMore && !prev.error
+					? prev
+					: { response: EMPTY_RESULTS, loading: false, loadingMore: false, error: "" }
+			));
 			return;
 		}
-		setResponse(EMPTY_RESULTS);
-		setLoading(true);
-		setLoadingMore(false);
-		setError("");
 		const controller = new AbortController();
 		request.current = controller;
 		const timer = window.setTimeout(() => {
+			if (controller.signal.aborted) return;
+			setState({ response: EMPTY_RESULTS, loading: true, loadingMore: false, error: "" });
 			void searchInnoAgent(trimmed, category, controller.signal)
 				.then((next) => {
 					// Cancellation can race with a resolved response; never restore stale results.
-					if (!controller.signal.aborted) setResponse(next);
+					if (!controller.signal.aborted) {
+						setState({ response: next, loading: false, loadingMore: false, error: "" });
+					}
 				})
 				.catch((reason: unknown) => {
 					if (!controller.signal.aborted) {
-						setResponse(EMPTY_RESULTS);
-						setError(reason instanceof Error ? reason.message : t("globalSearch.failed"));
+						setState({
+							response: EMPTY_RESULTS,
+							loading: false,
+							loadingMore: false,
+							error: reason instanceof Error ? reason.message : t("globalSearch.failed"),
+						});
 					}
-				})
-				.finally(() => {
-					if (!controller.signal.aborted) setLoading(false);
 				});
 		}, 180);
 		return () => {
@@ -63,22 +67,31 @@ function useSearchResults(query: string, category: SearchCategory) {
 	}, [query, category, t]);
 	const loadMore = async () => {
 		const controller = request.current;
-		if (!controller || response.nextOffset === undefined || loading || loadingMore) return;
-		setLoadingMore(true);
-		setError("");
+		if (!controller || state.response.nextOffset === undefined || state.loading || state.loadingMore) return;
+		setState((prev) => ({ ...prev, loadingMore: true, error: "" }));
 		try {
-			const next = await searchInnoAgent(query.trim(), category, controller.signal, response.nextOffset);
-			if (!controller.signal.aborted) setResponse((current) => ({
-				...next,
-				results: [...new Map([...current.results, ...next.results].map((result) => [result.id, result])).values()],
-			}));
+			const next = await searchInnoAgent(query.trim(), category, controller.signal, state.response.nextOffset);
+			if (!controller.signal.aborted) {
+				setState((prev) => ({
+					...prev,
+					loadingMore: false,
+					response: {
+						...next,
+						results: [...new Map([...prev.response.results, ...next.results].map((result) => [result.id, result])).values()],
+					},
+				}));
+			}
 		} catch (reason) {
-			if (!controller.signal.aborted) setError(reason instanceof Error ? reason.message : t("globalSearch.failed"));
-		} finally {
-			if (!controller.signal.aborted) setLoadingMore(false);
+			if (!controller.signal.aborted) {
+				setState((prev) => ({
+					...prev,
+					loadingMore: false,
+					error: reason instanceof Error ? reason.message : t("globalSearch.failed"),
+				}));
+			}
 		}
 	};
-	return { ...response, loading, loadingMore, error, loadMore };
+	return { ...state.response, loading: state.loading, loadingMore: state.loadingMore, error: state.error, loadMore };
 }
 
 interface SearchPanelProps {
@@ -116,13 +129,20 @@ export function SearchPanel({ standalone = false, macTitlebarInset = false, onCl
 	}, [category, results]);
 	const orderedResults = useMemo(() => resultGroups.flatMap((group) => group.results), [resultGroups]);
 
+	const updateQuery = (next: string) => {
+		setQuery(next);
+		setActiveIndex(0);
+		listRef.current?.scrollTo?.({ top: 0 });
+	};
+	const updateCategory = (next: SearchCategory) => {
+		setCategory(next);
+		setActiveIndex(0);
+		listRef.current?.scrollTo?.({ top: 0 });
+	};
+
 	useEffect(() => {
 		inputRef.current?.focus();
 	}, []);
-	useEffect(() => {
-		setActiveIndex(0);
-		listRef.current?.scrollTo?.({ top: 0 });
-	}, [query, category]);
 	useEffect(() => {
 		const active = listRef.current?.querySelector<HTMLElement>("[data-active='true']");
 		if (keyboardActive) active?.scrollIntoView({ block: "nearest" });
@@ -131,7 +151,7 @@ export function SearchPanel({ standalone = false, macTitlebarInset = false, onCl
 	const selectCategory = (delta: number) => {
 		const currentIndex = SEARCH_CATEGORIES.indexOf(category);
 		const nextIndex = (currentIndex + delta + SEARCH_CATEGORIES.length) % SEARCH_CATEGORIES.length;
-		setCategory(SEARCH_CATEGORIES[nextIndex]);
+		updateCategory(SEARCH_CATEGORIES[nextIndex]);
 		inputRef.current?.focus();
 	};
 
@@ -210,13 +230,13 @@ export function SearchPanel({ standalone = false, macTitlebarInset = false, onCl
 						aria-controls={`${id}-results`}
 						aria-activedescendant={orderedResults[activeIndex] ? `${id}-result-${activeIndex}` : undefined}
 						value={query}
-						onChange={(event) => setQuery(event.target.value)}
+						onChange={(event) => updateQuery(event.target.value)}
 						placeholder={t("globalSearch.placeholder")}
 						aria-label={t("globalSearch.placeholder")}
 						autoComplete="off"
 						spellCheck={false}
 					/>
-					{query ? <Button variant="ghost" size="xs" onClick={() => { setQuery(""); inputRef.current?.focus(); }}>
+					{query ? <Button variant="ghost" size="xs" onClick={() => { updateQuery(""); inputRef.current?.focus(); }}>
 						{t("globalSearch.clear")}
 					</Button> : null}
 				</div>
@@ -227,7 +247,7 @@ export function SearchPanel({ standalone = false, macTitlebarInset = false, onCl
 				) : null}
 			</div>
 
-			<Tabs id={id} value={category} onValueChange={setCategory}
+			<Tabs id={id} value={category} onValueChange={updateCategory}
 				items={SEARCH_CATEGORIES.map((item) => ({ value: item, label: categoryNames[item] }))}
 				ariaLabel={t("globalSearch.open")} className="inno-search-tabs mt-2 shrink-0 border-b border-inno-border" />
 

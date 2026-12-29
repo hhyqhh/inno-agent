@@ -736,4 +736,35 @@ describe("NoticeHost", () => {
 			chatPane.remove();
 		}
 	});
+
+	it("skips re-emitting identical upsertNotice payloads while still applying real updates", () => {
+		render(<NoticeHost />);
+		const deadlineMs = Date.now() + 30_000;
+		const payload = {
+			kind: "banner" as const,
+			tone: "accent" as const,
+			title: "每日精读",
+			description: "30 秒后收起",
+			meta: "如未处理，15 分钟后再次提醒",
+			deadlineMs,
+			duration: 60_000,
+			action: { label: "立即执行", variant: "primary" as const, disabled: false, dismissOnClick: false, onClick: () => {} },
+		};
+		let uid1 = 0;
+		let uid2 = 0;
+		act(() => {
+			uid1 = upsertNotice("scheduled:same", payload);
+		});
+		const titleNode = screen.getByText("每日精读");
+		act(() => {
+			uid2 = upsertNotice("scheduled:same", { ...payload, action: { ...payload.action, onClick: () => {} } });
+		});
+		expect(uid2).toBe(uid1);
+		expect(screen.getByText("每日精读")).toBe(titleNode);
+
+		act(() => {
+			upsertNotice("scheduled:same", { ...payload, description: "29 秒后收起" });
+		});
+		expect(screen.getByText("29 秒后收起")).toBeTruthy();
+	});
 });

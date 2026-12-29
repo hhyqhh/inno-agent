@@ -4,8 +4,9 @@ import type { LibreOfficeInstallProgress, PluginDescriptor } from "../../types/p
 import {
 	Button,
 	Spinner,
-	WORKBENCH_PAGE_CONTAINER_CLASS,
 	WORKBENCH_PAGE_SCROLL_CLASS,
+	WORKBENCH_PAGE_STICKY_CONTAINER_CLASS,
+	WorkbenchPageTopBarFade,
 } from "../ui/index.js";
 import { OfficeEngineSetupSection } from "./OfficeEngineSetupSection.js";
 import { StatusPill } from "./plugin-helpers.js";
@@ -47,13 +48,14 @@ export function PluginDetailView({
 
 	return (
 		<div className={WORKBENCH_PAGE_SCROLL_CLASS}>
-			<div className={`${WORKBENCH_PAGE_CONTAINER_CLASS} max-w-[820px] gap-6`}>
-				{/* Back button */}
-				<div>
+			<div className={`${WORKBENCH_PAGE_STICKY_CONTAINER_CLASS} max-w-[820px] gap-6`}>
+				{/* Sticky back bar with feathered bottom edge */}
+				<div className="sticky top-0 z-20 -mx-6 bg-[var(--inno-chat-bg)] px-6 pb-2 pt-4">
 					<Button variant="ghost" size="xs" onClick={onBack} className="-ml-2">
 						<ArrowLeft size={14} />
 						{t("plugins.backToMarket", "返回插件市场")}
 					</Button>
+					<WorkbenchPageTopBarFade />
 				</div>
 
 				{/* Header */}

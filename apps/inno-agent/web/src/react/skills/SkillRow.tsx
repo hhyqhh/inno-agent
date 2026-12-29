@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 import { useReducedMotion } from "motion/react";
 import { ArrowUpCircle, Check, Folder, MessageSquarePlus, Plus, Trash2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
@@ -166,7 +166,7 @@ function SkillWorkspaceCountPill({
 	);
 }
 
-export function InstalledSkillRow({
+export const InstalledSkillRow = memo(function InstalledSkillRow({
 	skill,
 	displayCopy,
 	category,
@@ -187,11 +187,11 @@ export function InstalledSkillRow({
 	hasUpdate?: boolean;
 	isUpdating?: boolean;
 	workspaceUsages?: SkillWorkspaceUsage[];
-	onManageWorkspaces?: () => void;
-	onOpen: () => void;
-	onUpdate?: () => void;
-	onUse: () => void;
-	onRemove: () => void;
+	onManageWorkspaces?: (name: string) => void;
+	onOpen: (name: string) => void;
+	onUpdate?: (name: string) => void;
+	onUse: (name: string) => void;
+	onRemove: (name: string) => void;
 }) {
 	const { t, i18n } = useTranslation();
 	const friendlyName = getFriendlySkillName(skill.name, i18n.language, displayCopy);
@@ -207,7 +207,10 @@ export function InstalledSkillRow({
 					{t("skills.updateAvailable", "可更新")}
 				</span>
 			) : null}
-			<SkillWorkspaceCountPill usages={workspaceUsages} onManageWorkspaces={onManageWorkspaces} />
+			<SkillWorkspaceCountPill
+				usages={workspaceUsages}
+				onManageWorkspaces={onManageWorkspaces ? () => onManageWorkspaces(skill.name) : undefined}
+			/>
 			{!skill.enabled ? (
 				<span className="shrink-0 rounded-full bg-[var(--inno-chip-bg)] px-2 py-0.5 text-xs text-[var(--inno-text-subtle)]">
 					{t("common.disabled", "已停用")}
@@ -224,7 +227,7 @@ export function InstalledSkillRow({
 			className="text-[var(--inno-danger)] opacity-0 transition-opacity duration-[var(--inno-dur-ui)] group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100"
 			aria-label={t("common.delete", "删除")}
 			title={t("common.delete", "删除")}
-			onClick={onRemove}
+			onClick={() => onRemove(skill.name)}
 		>
 			<Trash2 size={14} />
 		</IconButton>
@@ -237,7 +240,7 @@ export function InstalledSkillRow({
 			shape="pill"
 			className="shrink-0 whitespace-nowrap"
 			disabled={Boolean(isUpdating)}
-			onClick={onUpdate}
+			onClick={() => onUpdate?.(skill.name)}
 		>
 			{isUpdating ? <Spinner size={12} /> : <ArrowUpCircle size={13} />}
 			<span>{isUpdating ? t("skills.updating", "更新中…") : t("skills.updateSkill", "更新")}</span>
@@ -255,7 +258,7 @@ export function InstalledSkillRow({
 			variant="secondary"
 			shape="pill"
 			className={`shrink-0 whitespace-nowrap ${SKILL_USE_BUTTON_CLASS}`}
-			onClick={onUse}
+			onClick={() => onUse(skill.name)}
 		>
 			<MessageSquarePlus size={13} />
 			<span>{t("skills.useSkill", "使用")}</span>
@@ -267,11 +270,11 @@ export function InstalledSkillRow({
 			<div
 				role="button"
 				tabIndex={0}
-				onClick={onOpen}
+				onClick={() => onOpen(skill.name)}
 				onKeyDown={(e) => {
 					if (e.key === "Enter" || e.key === " ") {
 						e.preventDefault();
-						onOpen();
+						onOpen(skill.name);
 					}
 				}}
 				className={`${SKILL_ROW_BASE} items-center gap-3.5 py-4 ${skillRowSurfaceClass(isJustUpdated)}${!skill.enabled ? " opacity-75" : ""}`}
@@ -305,11 +308,11 @@ export function InstalledSkillRow({
 		<div
 			role="button"
 			tabIndex={0}
-			onClick={onOpen}
+			onClick={() => onOpen(skill.name)}
 			onKeyDown={(e) => {
 				if (e.key === "Enter" || e.key === " ") {
 					e.preventDefault();
-					onOpen();
+					onOpen(skill.name);
 				}
 			}}
 			className={`${SKILL_ROW_BASE} h-full items-start gap-3 py-5 ${skillRowSurfaceClass(isJustUpdated)}${!skill.enabled ? " opacity-75" : ""}`}
@@ -344,9 +347,9 @@ export function InstalledSkillRow({
 			<InstallProgressBar phase={phase} progress={progress} barFading={barFading} reduced={reduced} />
 		</div>
 	);
-}
+});
 
-export function LibrarySkillRow({
+export const LibrarySkillRow = memo(function LibrarySkillRow({
 	item,
 	displayCopy,
 	category,
@@ -365,11 +368,11 @@ export function LibrarySkillRow({
 	viewMode?: SkillsViewMode;
 	isImporting: boolean;
 	workspaceUsages?: SkillWorkspaceUsage[];
-	onManageWorkspaces?: () => void;
-	onOpen: () => void;
-	onImport: () => void;
-	onUpdate?: () => void;
-	onUse?: () => void;
+	onManageWorkspaces?: (name: string) => void;
+	onOpen: (name: string) => void;
+	onImport: (name: string) => void;
+	onUpdate?: (name: string) => void;
+	onUse?: (name: string) => void;
 }) {
 	const { t, i18n } = useTranslation();
 	const friendlyName = getFriendlySkillName(item.name, i18n.language, displayCopy);
@@ -394,7 +397,10 @@ export function LibrarySkillRow({
 					</span>
 				)
 			) : null}
-			<SkillWorkspaceCountPill usages={workspaceUsages} onManageWorkspaces={item.installed ? onManageWorkspaces : undefined} />
+			<SkillWorkspaceCountPill
+				usages={workspaceUsages}
+				onManageWorkspaces={item.installed && onManageWorkspaces ? () => onManageWorkspaces(item.name) : undefined}
+			/>
 		</>
 	);
 
@@ -405,7 +411,7 @@ export function LibrarySkillRow({
 			shape="pill"
 			className="shrink-0 whitespace-nowrap"
 			disabled={isImporting || !onUpdate}
-			onClick={onUpdate}
+			onClick={() => onUpdate?.(item.name)}
 		>
 			{isImporting ? <Spinner size={12} /> : <ArrowUpCircle size={13} />}
 			<span>{isImporting ? t("skills.updating", "更新中…") : t("skills.updateSkill", "更新")}</span>
@@ -424,7 +430,7 @@ export function LibrarySkillRow({
 				variant="secondary"
 				shape="pill"
 				className={`shrink-0 whitespace-nowrap ${SKILL_USE_BUTTON_CLASS}`}
-				onClick={onUse}
+				onClick={() => onUse(item.name)}
 			>
 				<MessageSquarePlus size={13} />
 				<span>{t("skills.useSkill", "使用")}</span>
@@ -438,7 +444,7 @@ export function LibrarySkillRow({
 			className="shrink-0 whitespace-nowrap"
 			disabled={isImporting}
 			aria-label={isImporting ? t("skills.importing", "导入中…") : t("skills.import", "导入")}
-			onClick={onImport}
+			onClick={() => onImport(item.name)}
 		>
 			{isImporting ? <Spinner size={12} /> : <Plus size={13} />}
 			<span>{isImporting ? t("skills.importing", "导入中…") : t("skills.import", "导入")}</span>
@@ -450,11 +456,11 @@ export function LibrarySkillRow({
 			<div
 				role="button"
 				tabIndex={0}
-				onClick={onOpen}
+				onClick={() => onOpen(item.name)}
 				onKeyDown={(e) => {
 					if (e.key === "Enter" || e.key === " ") {
 						e.preventDefault();
-						onOpen();
+						onOpen(item.name);
 					}
 				}}
 				className={`${SKILL_ROW_BASE} items-center gap-3.5 py-4 ${skillRowSurfaceClass(isJustInstalled)}`}
@@ -487,11 +493,11 @@ export function LibrarySkillRow({
 		<div
 			role="button"
 			tabIndex={0}
-			onClick={onOpen}
+			onClick={() => onOpen(item.name)}
 			onKeyDown={(e) => {
 				if (e.key === "Enter" || e.key === " ") {
 					e.preventDefault();
-					onOpen();
+					onOpen(item.name);
 				}
 			}}
 			className={`${SKILL_ROW_BASE} h-full items-start gap-3 py-5 ${skillRowSurfaceClass(isJustInstalled)}`}
@@ -529,4 +535,4 @@ export function LibrarySkillRow({
 			<InstallProgressBar phase={phase} progress={progress} barFading={barFading} reduced={reduced} />
 		</div>
 	);
-}
+});

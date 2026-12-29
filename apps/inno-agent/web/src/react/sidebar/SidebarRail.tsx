@@ -183,7 +183,7 @@ export function SidebarRail({
 					</Tooltip>
 				))}
 			</nav>
-			<div className="inno-desktop-sidebar-rail-account w-9">
+			<div className="inno-desktop-sidebar-rail-account w-9 [-webkit-app-region:no-drag]">
 				<SidebarUserMenu compact />
 			</div>
 		</div>

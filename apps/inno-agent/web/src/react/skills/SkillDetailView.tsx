@@ -36,17 +36,7 @@ import {
 	formatSkillWorkspaceUsageLabel,
 	type SkillWorkspaceUsage,
 } from "../../utils/workspace-skills.js";
-import {
-	cn,
-	DropdownMenu,
-	DropdownMenuActionItem,
-	DropdownMenuContent,
-	DropdownMenuSeparator,
-	DropdownMenuTrigger,
-	Spinner,
-	Switch,
-	WorkingLogo,
-} from "../ui/index.js";
+import { Button, cn, DropdownMenu, DropdownMenuActionItem, DropdownMenuContent, DropdownMenuSeparator, DropdownMenuTrigger, IconButton, Spinner, Switch, WorkingLogo } from "../ui/index.js";
 import { LazyCodeEditor } from "../LazyCodeEditor.js";
 import { LazyMarkdownEditor } from "../LazyMarkdownEditor.js";
 import { FileName } from "../FileName.js";
@@ -125,24 +115,30 @@ function fileIcon(name: string, isDir: boolean, isOpen = false) {
 const SkillPdfPreview = lazy(() => import("../office/PdfPreview.js"));
 const SKILL_HTML_SCRIPT_HINT_RE = /<script\b|\bon[a-z]+\s*=|javascript:/i;
 
+const SD_BACK_BTN =
+	"sd-back-btn -ml-2 h-8 pl-2 pr-3 text-inno-caption text-[var(--sd-ink-muted)] enabled:hover:bg-[var(--sd-control-hover-bg)] enabled:hover:text-[var(--sd-ink)]";
+
 const SD_ICON_BTN =
-	"sd-icon-btn inline-flex items-center justify-center w-8 h-8 border border-transparent rounded-full bg-transparent text-[var(--sd-ink-muted)] cursor-pointer transition-[background-color,color] duration-[140ms] ease-[ease] hover:bg-[var(--sd-control-hover-bg)] hover:text-[var(--sd-ink)] focus-visible:outline-2 focus-visible:outline-inno-accent focus-visible:outline-offset-2";
+	"sd-icon-btn text-[var(--sd-ink-muted)] enabled:hover:bg-[var(--sd-control-hover-bg)] enabled:hover:text-[var(--sd-ink)]";
 
 const SD_SHEET_BTN =
-	"sd-sheet-btn inline-flex items-center justify-center gap-[5px] h-7 px-3 rounded-full border border-transparent bg-transparent text-[var(--sd-ink-muted)] text-inno-caption font-medium cursor-pointer transition-[background-color,border-color,color] duration-[140ms] ease-[ease] hover:enabled:bg-[var(--sd-control-hover-bg)] hover:enabled:text-[var(--sd-ink)] disabled:opacity-50 disabled:cursor-default focus-visible:outline-2 focus-visible:outline-inno-accent focus-visible:outline-offset-2";
+	"sd-sheet-btn h-7 px-3 text-inno-caption text-[var(--sd-ink-muted)] enabled:hover:bg-[var(--sd-control-hover-bg)] enabled:hover:text-[var(--sd-ink)]";
 
 const SD_SHEET_BTN_OUTLINED = cn(
 	SD_SHEET_BTN,
-	"sd-sheet-btn--outlined border-[var(--sd-control-border)] bg-[var(--sd-control-bg)] shadow-[var(--sd-control-shadow)] text-[var(--sd-ink-body)] hover:enabled:border-inno-border-strong hover:enabled:text-[var(--sd-ink)]",
+	"sd-sheet-btn--outlined border-[var(--sd-control-border)] bg-[var(--sd-control-bg)] shadow-[var(--sd-control-shadow)] text-[var(--sd-ink-body)] enabled:hover:border-inno-border-strong enabled:hover:text-[var(--sd-ink)]",
 );
 
 const SD_SHEET_BTN_PRIMARY = cn(
 	SD_SHEET_BTN,
-	"sd-sheet-btn--primary bg-[var(--sd-cta-bg)] text-[var(--sd-cta-fg)] hover:enabled:bg-[var(--sd-cta-bg-hover)] hover:enabled:text-[var(--sd-cta-fg)]",
+	"sd-sheet-btn--primary bg-[var(--sd-cta-bg)] text-[var(--sd-cta-fg)] enabled:hover:bg-[var(--sd-cta-bg-hover)] enabled:hover:text-[var(--sd-cta-fg)]",
 );
 
 const SD_TOPBAR_OUTLINED_BTN =
-	"inline-flex items-center justify-center gap-1.5 h-8 px-[15px] rounded-full border border-[var(--sd-control-border)] bg-[var(--sd-control-bg)] shadow-[var(--sd-control-shadow)] text-[var(--sd-ink-body)] text-inno-caption font-medium cursor-pointer transition-[background-color,border-color,color,opacity] duration-[140ms] ease-[ease] hover:enabled:border-inno-border-strong hover:enabled:bg-[var(--sd-control-hover-bg)] hover:enabled:text-[var(--sd-ink)] disabled:opacity-55 disabled:cursor-default focus-visible:outline-2 focus-visible:outline-inno-accent focus-visible:outline-offset-2";
+	"h-8 px-[15px] border-[var(--sd-control-border)] bg-[var(--sd-control-bg)] shadow-[var(--sd-control-shadow)] text-[var(--sd-ink-body)] text-inno-caption enabled:hover:border-inno-border-strong enabled:hover:bg-[var(--sd-control-hover-bg)] enabled:hover:text-[var(--sd-ink)]";
+
+const SD_PRIMARY_BTN =
+	"sd-primary-btn h-8 px-[15px] bg-[var(--sd-cta-bg)] text-[var(--sd-cta-fg)] text-inno-caption shadow-[inset_0_1px_0_rgba(255,255,255,0.12),0_1px_2px_rgba(0,0,0,0.12)] enabled:hover:bg-[var(--sd-cta-bg-hover)] enabled:hover:text-[var(--sd-cta-fg)] enabled:hover:shadow-[inset_0_1px_0_rgba(255,255,255,0.12),0_1px_2px_rgba(0,0,0,0.12)]";
 
 const SD_VIEWPORT = "sd-viewport h-[calc(100vh-280px)] min-h-[440px]";
 const SD_LOADING = "sd-loading flex flex-col items-center justify-center gap-2.5 min-h-[280px] text-inno-caption text-[var(--sd-ink-subtle)]";
@@ -169,15 +165,9 @@ function SkillHtmlPreview({ file }: { file: WorkspaceFileDetail }) {
 							? t("preview.htmlScriptsEnabled", "已在隔离沙盒中启用脚本（无网络/宿主访问权限）")
 							: t("preview.htmlScriptsBlocked", "安全预览已默认禁用脚本，如需交互请手动启用")}
 					</span>
-					<button
-						type="button"
-						className={SD_SHEET_BTN_OUTLINED}
-						onClick={() => setInteractivePath(interactive ? null : currentKey)}
-					>
-						{interactive
-							? t("preview.disableScripts", "停用脚本")
-							: t("preview.enableScripts", "启用脚本")}
-					</button>
+					<Button type="button" variant="secondary" size="xs" shape="pill" className={SD_SHEET_BTN_OUTLINED} onClick={() => setInteractivePath(interactive ? null : currentKey)}>
+						{interactive ? t("preview.disableScripts", "停用脚本") : t("preview.enableScripts", "启用脚本")}
+					</Button>
 				</div>
 			) : null}
 			<iframe
@@ -343,10 +333,10 @@ function SkillFileBody({
 			<div className={SD_LOADING}>
 				<div className="text-sm font-medium text-[var(--sd-ink)]">{file.name}</div>
 				<div>{t("preview.binaryFile", "二进制文件")} · {formatSize(file.size)}</div>
-				<button type="button" className={cn(SD_SHEET_BTN_OUTLINED, "mt-1")} onClick={() => void useSkillsStore.getState().openAsText()}>
+				<Button type="button" variant="secondary" size="xs" shape="pill" className={cn(SD_SHEET_BTN_OUTLINED, "mt-1")} onClick={() => void useSkillsStore.getState().openAsText()}>
 					<FileCode2 size={13} />
 					{t("preview.openAsText", "以文本打开")}
-				</button>
+				</Button>
 			</div>
 		);
 	}
@@ -508,14 +498,10 @@ export function SkillDetailView({
 			{/* Sticky minimal navigation bar */}
 			<header className="sd-topbar sticky top-0 z-20 bg-[var(--sd-topbar-bg)] backdrop-blur-[12px]">
 				<div className="sd-topbar-inner flex items-center justify-between gap-3 h-[52px] max-w-[1080px] mx-auto px-6 max-[821px]:px-4">
-					<button
-						type="button"
-						className="sd-back-btn inline-flex items-center gap-1.5 h-8 -ml-2 pl-2 pr-3 border-0 rounded-full bg-transparent text-[var(--sd-ink-muted)] text-inno-caption font-medium cursor-pointer transition-[background-color,color] duration-[140ms] ease-[ease] hover:bg-[var(--sd-control-hover-bg)] hover:text-[var(--sd-ink)] focus-visible:outline-2 focus-visible:outline-inno-accent focus-visible:outline-offset-2"
-						onClick={onBack}
-					>
+					<Button type="button" variant="ghost" size="sm" shape="pill" className={SD_BACK_BTN} onClick={onBack}>
 						<ArrowLeft size={15} />
 						<span>{t("skills.backToWarehouse", "技能仓库")}</span>
-					</button>
+					</Button>
 
 					<div className="sd-topbar-actions flex items-center gap-2.5">
 						<label className="sd-switch-label inline-flex items-center gap-2 mr-0.5 text-inno-caption text-[var(--sd-ink-muted)] cursor-pointer select-none">
@@ -528,35 +514,22 @@ export function SkillDetailView({
 						</label>
 
 						{hasUpdate && onUpdate ? (
-							<button
-								type="button"
-								className={SD_TOPBAR_OUTLINED_BTN}
-								disabled={isUpdating}
-								onClick={onUpdate}
-							>
+							<Button type="button" variant="secondary" size="sm" shape="pill" className={SD_TOPBAR_OUTLINED_BTN} disabled={isUpdating} onClick={onUpdate}>
 								{isUpdating ? <Spinner size={13} /> : <ArrowUpCircle size={13} />}
 								<span>{formatSkillUpdateLabel(isUpdating, remoteVersion, t)}</span>
-							</button>
+							</Button>
 						) : null}
 
-						<button
-							type="button"
-							className="sd-primary-btn inline-flex items-center justify-center gap-1.5 h-8 px-[15px] border border-transparent rounded-full bg-[var(--sd-cta-bg)] text-[var(--sd-cta-fg)] text-inno-caption font-medium shadow-[inset_0_1px_0_rgba(255,255,255,0.12),0_1px_2px_rgba(0,0,0,0.12)] cursor-pointer transition-[background-color,transform,opacity] duration-[140ms] ease-[ease] hover:enabled:bg-[var(--sd-cta-bg-hover)] active:enabled:[transform:translateY(0.5px)] disabled:opacity-55 disabled:cursor-default focus-visible:outline-2 focus-visible:outline-inno-accent focus-visible:outline-offset-2"
-							onClick={onUse}
-						>
+						<Button type="button" variant="primary" size="sm" shape="pill" className={SD_PRIMARY_BTN} onClick={onUse}>
 							<Sparkles size={13} />
 							<span>{t("skills.useSkill", "使用")}</span>
-						</button>
+						</Button>
 
 						<DropdownMenu>
 							<DropdownMenuTrigger asChild>
-								<button
-									type="button"
-									className={SD_ICON_BTN}
-									aria-label={t("common.more", "更多")}
-								>
+								<IconButton size="sm" shape="pill" className={SD_ICON_BTN} aria-label={t("common.more", "更多")}>
 									<MoreHorizontal size={16} />
-								</button>
+								</IconButton>
 							</DropdownMenuTrigger>
 							<DropdownMenuContent align="end" className="min-w-[152px]">
 								<DropdownMenuActionItem
@@ -606,14 +579,10 @@ export function SkillDetailView({
 							{onManageWorkspaces ? (
 								<>
 									{fileCount > 0 || updatedLabel ? <span className="sd-hero-meta-dot opacity-55" aria-hidden="true">·</span> : null}
-									<button
-										type="button"
-										onClick={onManageWorkspaces}
-										className="inline-flex cursor-pointer items-center gap-1 rounded-md px-1.5 py-0.5 text-xs text-[var(--inno-text-muted)] transition-colors duration-[var(--inno-dur-fast)] hover:bg-[var(--inno-surface-muted)] hover:text-[var(--inno-text)]"
-									>
+									<Button type="button" variant="ghost" size="xs" onClick={onManageWorkspaces} className="h-auto min-h-0 gap-1 rounded-md px-1.5 py-0.5 text-xs font-normal text-[var(--inno-text-muted)]">
 										<Folder size={12} className="shrink-0" aria-hidden="true" />
 										<span>{formatSkillWorkspaceUsageLabel(workspaceUsages, i18n.language, t)}</span>
-									</button>
+									</Button>
 								</>
 							) : null}
 						</div>
@@ -653,15 +622,9 @@ export function SkillDetailView({
 										<span>{t("skills.filesTitle", "技能文件")}</span>
 										{fileCount > 0 ? <span className="sd-nav-count inline-flex items-center justify-center min-w-[18px] h-[18px] px-[5px] rounded-full bg-[var(--sd-chip-bg)] text-inno-micro font-medium text-[var(--sd-ink-muted)]">{fileCount}</span> : null}
 									</span>
-									<button
-										type="button"
-										className={cn(SD_ICON_BTN, "h-7 w-7")}
-										tabIndex={showNav ? 0 : -1}
-										aria-label={t("common.collapseSidebar", "折叠侧边栏")}
-										onClick={() => setNavOverride(false)}
-									>
+									<IconButton size="xs" shape="pill" className={SD_ICON_BTN} tabIndex={showNav ? 0 : -1} aria-label={t("common.collapseSidebar", "折叠侧边栏")} onClick={() => setNavOverride(false)}>
 										<PanelLeftClose size={14} />
-									</button>
+									</IconButton>
 								</div>
 								<div className="sd-nav-list inno-stable-scroll overflow-y-auto overflow-x-hidden px-0.5 pb-3">
 									{state.isLoadingTree && !state.skillTree?.length ? (
@@ -690,15 +653,10 @@ export function SkillDetailView({
 						<div className="sd-sheet-head flex items-center justify-between gap-3 min-h-[48px] px-6 py-2.5 border-b border-[var(--sd-hairline)] max-[821px]:px-4 max-[821px]:py-2">
 							<div className="sd-sheet-head-left flex min-w-0 flex-1 items-center gap-2">
 								{isMultiFile && !showNav ? (
-									<button
-										type="button"
-										className={cn(SD_SHEET_BTN_OUTLINED, "h-7 px-2.5")}
-										aria-label={t("common.expandSidebar", "展开侧边栏")}
-										onClick={() => setNavOverride(true)}
-									>
+									<Button type="button" variant="secondary" size="xs" shape="pill" className={cn(SD_SHEET_BTN_OUTLINED, "px-2.5")} aria-label={t("common.expandSidebar", "展开侧边栏")} onClick={() => setNavOverride(true)}>
 										<PanelLeftOpen size={13} />
 										<span>{fileCount}</span>
-									</button>
+									</Button>
 								) : null}
 								{state.file ? (
 									<div className="sd-breadcrumb flex min-w-0 items-center gap-1.5 text-inno-caption">
@@ -724,42 +682,28 @@ export function SkillDetailView({
 							<div className="sd-sheet-head-actions flex shrink-0 items-center gap-1.5">
 								{state.isEditing && state.file ? (
 									<>
-										<button
-											type="button"
-											className={SD_SHEET_BTN}
-											disabled={state.isSaving}
-											onClick={() => useSkillsStore.getState().cancelEditing()}
-										>
+										<Button type="button" variant="ghost" size="xs" shape="pill" className={SD_SHEET_BTN} disabled={state.isSaving} onClick={() => useSkillsStore.getState().cancelEditing()}>
 											<X size={13} />
 											<span>{t("common.cancel", "取消")}</span>
-										</button>
-										<button
-											type="button"
-											className={SD_SHEET_BTN_PRIMARY}
-											disabled={state.isSaving}
-											onClick={() => void useSkillsStore.getState().saveFile()}
-										>
+										</Button>
+										<Button type="button" variant="primary" size="xs" shape="pill" className={SD_SHEET_BTN_PRIMARY} disabled={state.isSaving} onClick={() => void useSkillsStore.getState().saveFile()}>
 											<Save size={13} />
 											<span>{t("common.save", "保存")}</span>
-										</button>
+										</Button>
 									</>
 								) : (
 									<>
 										{canCopy ? (
-											<button type="button" className={SD_SHEET_BTN} onClick={handleCopy}>
+											<Button type="button" variant="ghost" size="xs" shape="pill" className={SD_SHEET_BTN} onClick={handleCopy}>
 												{copied ? <Check size={13} className="text-[var(--sd-dot-on)]" /> : <Copy size={13} />}
 												<span>{copied ? t("common.copied", "已复制") : t("common.copy", "复制")}</span>
-											</button>
+											</Button>
 										) : null}
 										{canEdit ? (
-											<button
-												type="button"
-												className={SD_SHEET_BTN_OUTLINED}
-												onClick={() => useSkillsStore.getState().startEditing()}
-											>
+											<Button type="button" variant="secondary" size="xs" shape="pill" className={SD_SHEET_BTN_OUTLINED} onClick={() => useSkillsStore.getState().startEditing()}>
 												<Pencil size={12} />
 												<span>{t("common.edit", "编辑")}</span>
-											</button>
+											</Button>
 										) : null}
 									</>
 								)}

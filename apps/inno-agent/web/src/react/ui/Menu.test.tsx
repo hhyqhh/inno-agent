@@ -3,7 +3,7 @@ import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react
 import { renderWithTooltipProvider as render } from "../test-utils.js";
 import { afterEach, expect, it, vi } from "vitest";
 import { ContextMenu } from "./ContextMenu.js";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "./Menu.js";
+import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuItem, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from "./Menu.js";
 import { Popover, PopoverClose, PopoverContent, PopoverTrigger } from "./Popover.js";
 import { Select, SelectContent, SelectOption, SelectTrigger, SelectValue } from "./Select.js";
 
@@ -129,4 +129,26 @@ it("ignores outside clicks on triggerRef in ContextMenu while closing on other o
 
 	fireEvent.pointerDown(screen.getByRole("button", { name: "Outside" }), { button: 0, pointerType: "mouse" });
 	expect(onClose).toHaveBeenCalledTimes(1);
+});
+
+it("keeps checked menu radio and checkbox items free of accent background fills", () => {
+	render(
+		<DropdownMenu open>
+			<DropdownMenuTrigger>Options</DropdownMenuTrigger>
+			<DropdownMenuContent>
+				<DropdownMenuRadioGroup value="a">
+					<DropdownMenuRadioItem value="a">Option A</DropdownMenuRadioItem>
+				</DropdownMenuRadioGroup>
+				<DropdownMenuCheckboxItem checked>Hide installed</DropdownMenuCheckboxItem>
+			</DropdownMenuContent>
+		</DropdownMenu>,
+	);
+	const radio = screen.getByRole("menuitemradio", { name: "Option A" });
+	const checkbox = screen.getByRole("menuitemcheckbox", { name: "Hide installed" });
+	for (const item of [radio, checkbox]) {
+		expect(item.className).not.toContain("bg-inno-accent-soft");
+		expect(item.className).not.toContain("text-inno-accent");
+		expect(item.className).toContain("data-[state=checked]:bg-transparent");
+		expect(item.className).toContain("data-[state=checked]:text-inno-text");
+	}
 });

@@ -39,6 +39,7 @@ import {
 	IconButton,
 	Input,
 	promptConfirm,
+	PAGE_BANNER,
 	SegmentedControl,
 } from "../ui/index.js";
 import { panelDragSensors } from "../ui/PanelDrag.js";
@@ -413,15 +414,15 @@ export function ModelsSettings({ settings, footerHost }: { settings: InnoSetting
 			) : (
 				<div className="grid gap-5 @container">
 					{/* Default model hero card — neutral surface with prototype orbital artwork, hidden on narrow containers */}
-					<div className="relative flex min-h-[136px] flex-col justify-center overflow-hidden rounded-2xl bg-[linear-gradient(115deg,color-mix(in_srgb,var(--inno-accent-soft)_72%,var(--inno-settings-card-bg)),var(--inno-settings-card-bg)_72%)] px-6 py-5">
+					<div className={PAGE_BANNER.settings}>
 						<img
 							src={modelFacetIconUrl("hero-art")}
 							alt=""
 							aria-hidden="true"
 							draggable={false}
-							className="pointer-events-none absolute inset-y-0 right-0 hidden h-full w-auto max-w-[66%] select-none object-contain object-right @[460px]:block"
+							className="pointer-events-none absolute inset-y-0 right-0 hidden h-full w-auto max-w-[66%] select-none object-contain object-right @[480px]:block"
 						/>
-						<div className="relative z-[1] @[460px]:max-w-[68%]">
+						<div className="relative z-[1] @[480px]:max-w-[62%]">
 							<div className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--inno-accent)]">
 								<CheckCircle2 size={14} aria-hidden="true" />
 								<span>{t("settings.modelsUi.defaultModelLabel", "默认模型")}</span>

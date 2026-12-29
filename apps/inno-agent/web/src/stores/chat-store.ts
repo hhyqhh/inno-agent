@@ -274,6 +274,8 @@ export function createChatStore() {
 			backgroundUnfinishedSessionIds: new Set<string>(),
 			seenUnfinishedTurns: new Map(seenUnfinishedTurns),
 			pendingComposerDraft: null,
+			pendingComposerSkill: null,
+			pendingComposerFiles: null,
 			isResumedStream: false,
 			isRestoringQuestionTurn: false,
 			jobStreaming: false,
@@ -447,6 +449,28 @@ export function createChatStore() {
 				if (draft === null) return null;
 				set({ pendingComposerDraft: null });
 				return draft;
+			},
+
+			setPendingComposerSkill: (skill) => {
+				set({ pendingComposerSkill: skill });
+			},
+
+			consumePendingComposerSkill: () => {
+				const skill = get().pendingComposerSkill;
+				if (skill === null) return null;
+				set({ pendingComposerSkill: null });
+				return skill;
+			},
+
+			setPendingComposerFiles: (paths) => {
+				set({ pendingComposerFiles: paths });
+			},
+
+			consumePendingComposerFiles: () => {
+				const paths = get().pendingComposerFiles;
+				if (paths === null) return null;
+				set({ pendingComposerFiles: null });
+				return paths;
 			},
 		};
 	});

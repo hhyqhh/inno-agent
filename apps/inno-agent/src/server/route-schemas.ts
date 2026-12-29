@@ -122,6 +122,27 @@ export const WorkspaceMoveItemSchema = openObj({
 	targetDir: opt(str()),
 });
 
+export const WorkspacePrivateSkillCreateSchema = openObj({
+	workspaceId: opt(nullable(str())),
+	key: opt(str()),
+	displayName: opt(str()),
+	description: opt(str()),
+	icon: opt(str()),
+});
+
+export const WorkspacePrivateSkillUpdateSchema = openObj({
+	workspaceId: opt(nullable(str())),
+	key: opt(str()),
+	displayName: opt(str()),
+	description: opt(str()),
+	icon: opt(nullable(str())),
+});
+
+export const WorkspacePrivateSkillContentSchema = openObj({
+	workspaceId: opt(nullable(str())),
+	content: str(),
+});
+
 export const WorkspaceUploadFileSchema = openObj({
 	path: opt(str()),
 	dataBase64: opt(str()),

@@ -64,6 +64,12 @@ export interface FollowUpItem {
 	createdAt: number;
 }
 
+export interface PendingComposerSkill {
+	key: string;
+	prompt?: string;
+	displayName?: string;
+}
+
 export interface ChatStateFields {
 	messages: ChatMessage[];
 	isSending: boolean;
@@ -108,6 +114,10 @@ export interface ChatStateFields {
 	seenUnfinishedTurns: ReadonlyMap<string, string>;
 	/** Optional draft text queued from another page (e.g. Skills -> Use in workspace) to prefill the composer without auto-sending. */
 	pendingComposerDraft: string | null;
+	/** Optional skill request queued from the sidebar private skills panel or Skills library to insert a skill bubble. */
+	pendingComposerSkill: PendingComposerSkill | null;
+	/** Optional workspace-relative file paths queued from the sidebar "Add to conversation" action. */
+	pendingComposerFiles: string[] | null;
 	isResumedStream: boolean;
 	isRestoringQuestionTurn: boolean;
 	jobStreaming: boolean;
@@ -185,6 +195,10 @@ export interface ChatState extends ChatStateFields {
 	restorePendingQuestion: (question: PendingQuestion | null) => void;
 	setPendingComposerDraft: (text: string | null) => void;
 	consumePendingComposerDraft: () => string | null;
+	setPendingComposerSkill: (skill: PendingComposerSkill | null) => void;
+	consumePendingComposerSkill: () => PendingComposerSkill | null;
+	setPendingComposerFiles: (paths: string[] | null) => void;
+	consumePendingComposerFiles: () => string[] | null;
 }
 
 /** Internal runtime context shared by chat-store slices within a single store instance. */

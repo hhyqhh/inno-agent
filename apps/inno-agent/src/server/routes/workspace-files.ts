@@ -34,13 +34,14 @@ import {
 	type StreamedTempFile,
 } from "../http-helpers.js";
 import {
-	JsonObjectSchema,
 	WorkspaceCreateItemSchema,
 	WorkspaceDeleteItemSchema,
 	WorkspaceMoveItemSchema,
 	WorkspaceRenameItemSchema,
 	WorkspaceUploadRequestSchema,
+	JsonObjectSchema,
 } from "../route-schemas.js";
+import { registerWorkspacePrivateSkillRoutes } from "./workspace-private-skills.js";
 
 async function writeBufferToFileHandle(handle: FileHandle, data: Uint8Array): Promise<number> {
 	let offset = 0;
@@ -111,6 +112,14 @@ export function registerWorkspaceFileRoutes(app: HttpApp, ctx: WorkspaceFilesRou
 		resolveWorkspacePath,
 		pathExistsAsync,
 	} = ctx;
+
+	registerWorkspacePrivateSkillRoutes(app, {
+		scheduleSkillsReload,
+		workspaceIdFromBody,
+		safeWorkspacePath,
+		resolveWorkspaceRoot,
+		pathExistsAsync,
+	});
 
 	app.put("/api/workspace/file", async (c) => {
 		const binaryUpload = isBinaryUpload(c);

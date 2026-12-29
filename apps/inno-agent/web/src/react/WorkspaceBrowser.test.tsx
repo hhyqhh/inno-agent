@@ -318,21 +318,34 @@ describe("Sidebar workspace browser", () => {
 		expect(menu.querySelector(".inno-ui-menu-separator")).toBeTruthy();
 	});
 
-	it("places sidebar actions in the title row, uses lightweight filter pills, and keeps file rows aligned in multi-select", () => {
+	it("places sidebar actions in the title row, uses 6 lightweight filter pills, and keeps file rows aligned in multi-select", () => {
 		const { container } = render(<Browser />);
 		const header = container.querySelector<HTMLElement>(".inno-sidebar-header")!;
-		const subheader = container.querySelector<HTMLElement>(".inno-workspace-tree-toolbar")!;
-		expect(within(header).getByRole("button", { name: "Select multiple files" })).toBeTruthy();
-		expect(within(header).getByRole("button", { name: "Refresh" })).toBeTruthy();
-		expect(subheader.querySelectorAll("button")).toHaveLength(0);
+		const sectionHead = container.querySelector<HTMLElement>(".inno-sidebar-files-section-head")!;
+		expect(within(header).getByRole("button", { name: "上传文件" }).className).toContain("rounded-full");
+		expect(within(header).getByRole("button", { name: "Refresh" }).className).toContain("rounded-full");
+		expect(within(header).getByRole("button", { name: "新建或上传" }).className).toContain("rounded-full");
+		expect(within(header).getByRole("button", { name: "更多文件操作" }).className).toContain("rounded-full");
+		expect(within(header).queryByRole("button", { name: "收起侧栏" })).toBeNull();
+		expect(within(sectionHead).getByRole("button", { name: "Select multiple files" }).className).toContain("rounded-full");
+		expect(within(sectionHead).getByRole("button", { name: "排序" }).className).toContain("rounded-full");
 
 		const allFilter = screen.getByRole("button", { name: "workspace.filters.all" });
+		const pptFilter = screen.getByRole("button", { name: "workspace.filters.ppt" });
+		const codeFilter = screen.getByRole("button", { name: "workspace.filters.code" });
 		const imagesFilter = screen.getByRole("button", { name: "workspace.filters.images" });
 		expect(allFilter.classList.contains("inno-secondary-button")).toBe(true);
 		expect(allFilter.classList.contains("inno-primary-button")).toBe(false);
+		expect(pptFilter.classList.contains("inno-ghost-button")).toBe(true);
+		expect(codeFilter.classList.contains("inno-ghost-button")).toBe(true);
 		expect(imagesFilter.classList.contains("inno-ghost-button")).toBe(true);
 
 		const searchInput = screen.getByRole("textbox", { name: "files.searchFiles" }) as HTMLInputElement;
+		fireEvent.change(searchInput, { target: { value: "docs" } });
+		const folderResult = container.querySelector<HTMLButtonElement>('[data-ws-path="docs"]')!;
+		expect(folderResult).toBeTruthy();
+		fireEvent.click(folderResult);
+		expect(searchInput.value).toBe("");
 		fireEvent.change(searchInput, { target: { value: "report" } });
 		fireEvent.click(screen.getByRole("button", { name: "清空" }));
 		expect(searchInput.value).toBe("");
@@ -341,8 +354,10 @@ describe("Sidebar workspace browser", () => {
 		const dirRowBefore = container.querySelector<HTMLElement>('[data-ws-path="docs"]')!;
 		expect(fileRowBefore.querySelectorAll(".inno-sidebar-file-leading")).toHaveLength(1);
 		expect(dirRowBefore.querySelectorAll(".inno-sidebar-file-leading")).toHaveLength(1);
+		// Folded badge icon renders in tree rows at >= 24px.
+		expect(fileRowBefore.querySelector("svg.inno-file-type-icon")?.getAttribute("height")).toBe("26");
 
-		fireEvent.click(within(header).getByRole("button", { name: "Select multiple files" }));
+		fireEvent.click(within(sectionHead).getByRole("button", { name: "Select multiple files" }));
 		const fileRowAfter = container.querySelector<HTMLElement>('[data-ws-path="report.md"]')!;
 		const dirRowAfter = container.querySelector<HTMLElement>('[data-ws-path="docs"]')!;
 		// Regression: entering multi-select must reuse the single leading slot
@@ -355,7 +370,7 @@ describe("Sidebar workspace browser", () => {
 		expect(checkbox.getAttribute("aria-checked")).toBe("false");
 		const footer = container.querySelector<HTMLElement>(".inno-sidebar-files-footer")!;
 		expect(within(footer).getByRole("button", { name: "Select all" })).toBeTruthy();
-		expect(within(footer).getByRole("button", { name: "Cancel" })).toBeTruthy();
+		expect(within(footer).getByRole("button", { name: "完成" })).toBeTruthy();
 		expect(within(footer).queryByRole("button", { name: "Delete" })).toBeNull();
 
 		fireEvent.click(fileRowAfter);
@@ -363,6 +378,7 @@ describe("Sidebar workspace browser", () => {
 		expect(footer.querySelector(".inno-ui-checkbox")?.getAttribute("aria-checked")).toBe("mixed");
 		const deleteBtn = within(footer).getByRole("button", { name: "Delete" });
 		expect(deleteBtn.classList.contains("inno-danger-button")).toBe(true);
+		expect(within(footer).getByRole("button", { name: "files.addToChatShort" })).toBeTruthy();
 
 		fireEvent.click(within(footer).getByRole("button", { name: "Select all" }));
 		expect(footer.querySelector(".inno-ui-checkbox")?.getAttribute("aria-checked")).toBe("true");
@@ -371,7 +387,7 @@ describe("Sidebar workspace browser", () => {
 
 		fireEvent.keyDown(fileRowAfter, { key: "Escape" });
 		expect(within(fileRowAfter).queryByRole("checkbox")).toBeNull();
-		expect(within(footer).getByText("files.fileCount")).toBeTruthy();
+		expect(within(footer).getByText("files.fileAndFolderCount")).toBeTruthy();
 	});
 
 	it("confirms file deletion through a dialog portaled to the body top layer", async () => {

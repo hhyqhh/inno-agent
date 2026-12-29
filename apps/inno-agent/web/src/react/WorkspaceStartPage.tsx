@@ -5,7 +5,7 @@ import { useShallow } from "zustand/react/shallow";
 import { resolveBtwSessionId, useBtwStore } from "../stores/btw-store.js";
 import { useSessionsStore } from "../stores/sessions-store.js";
 import { useTerminalStore } from "../stores/terminal-store.js";
-import { previewTabKey, useWorkspaceStore } from "../stores/workspace-store.js";
+import { previewTabKey, useWorkspaceStore, workspacePinBucketKey } from "../stores/workspace-store.js";
 import { useWorkspacesStore } from "../stores/workspaces-store.js";
 import { Button, pushNotice } from "./ui/index.js";
 import {
@@ -28,14 +28,13 @@ import {
 	isBackupFile,
 	matchesStartFileFilter,
 	mergeRecentWorkspaceFiles,
-	readPins,
-	writePins,
 	type FileFilter,
 	type RecentFile,
 	type StartFile,
 } from "./workspace/start-page-utils.js";
 
 const VIEW_MODE_KEY = "inno.workspaceStartViewMode";
+const EMPTY_PINS: readonly string[] = [];
 
 function readInitialViewMode(): "list" | "grid" {
 	try {
@@ -109,15 +108,22 @@ export function WorkspaceStartPage({ onToggleTree, treeOpen }: { onToggleTree?: 
 		[btwTabs],
 	);
 
-	const [pins, setPins] = useState<string[]>(() => readPins(state.workspaceId));
+	const pinBucket = workspacePinBucketKey(state.workspaceId);
+	const pins = useWorkspaceStore((s) => s.pinnedKeysByWorkspace[pinBucket]) ?? EMPTY_PINS;
+	// Track auto-load attempts per workspace bucket so a failed /api/workspace/tree
+	// call (even with an empty error message) never retries in an infinite loop.
+	const autoLoadBucketRef = useRef<string | null>(null);
 
 	useEffect(() => {
-		setPins(readPins(state.workspaceId));
+		useWorkspaceStore.getState().ensurePinsLoaded(state.workspaceId);
 	}, [state.workspaceId]);
 
 	useEffect(() => {
-		if (!state.tree && !state.loading) void useWorkspaceStore.getState().loadTree();
-	}, [state.loading, state.tree]);
+		if (state.tree || state.loading || state.error) return;
+		if (autoLoadBucketRef.current === pinBucket) return;
+		autoLoadBucketRef.current = pinBucket;
+		void useWorkspaceStore.getState().loadTree();
+	}, [pinBucket, state.error, state.loading, state.tree]);
 
 	useEffect(() => {
 		void useWorkspaceStore.getState().loadActivity();
@@ -295,18 +301,14 @@ export function WorkspaceStartPage({ onToggleTree, treeOpen }: { onToggleTree?: 
 	);
 
 	const togglePin = (path: string) => {
-		const pinKey = `file:${path}`;
-		const already = pins.includes(pinKey);
-		const next = already ? pins.filter((entry) => entry !== pinKey) : [pinKey, ...pins];
-		writePins(state.workspaceId, next);
-		setPins(next);
+		const pinned = useWorkspaceStore.getState().togglePinnedFile(state.workspaceId, path);
 		pushNotice({
 			id: "start-pin",
 			scope: "workspace",
 			tone: "neutral",
-			title: already
-				? t("workspaceStart.unpinnedNotice", { name: path.split("/").pop() ?? path, defaultValue: "已取消置顶" })
-				: t("workspaceStart.pinnedNotice", { name: path.split("/").pop() ?? path, defaultValue: "已置顶到起始页" }),
+			title: pinned
+				? t("workspaceStart.pinnedNotice", { name: path.split("/").pop() ?? path, defaultValue: "已置顶到起始页" })
+				: t("workspaceStart.unpinnedNotice", { name: path.split("/").pop() ?? path, defaultValue: "已取消置顶" }),
 			duration: 2000,
 		});
 	};
@@ -688,11 +690,7 @@ export function WorkspaceStartPage({ onToggleTree, treeOpen }: { onToggleTree?: 
 					onRenamed={(oldPath, nextName) => {
 						const slash = oldPath.lastIndexOf("/");
 						const nextPath = slash >= 0 ? `${oldPath.slice(0, slash + 1)}${nextName}` : nextName;
-						if (pins.includes(`file:${oldPath}`)) {
-							const nextPins = pins.map((entry) => (entry === `file:${oldPath}` ? `file:${nextPath}` : entry));
-							writePins(state.workspaceId, nextPins);
-							setPins(nextPins);
-						}
+						useWorkspaceStore.getState().renamePinnedFile(state.workspaceId, oldPath, nextPath);
 					}}
 				/>
 			) : null}

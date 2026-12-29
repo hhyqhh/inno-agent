@@ -65,15 +65,125 @@ export function isCsvName(name: string): boolean {
 	return lower.endsWith(".csv") || lower.endsWith(".tsv");
 }
 
-export type ArtifactFilter = "all" | "docs" | "sheets" | "images";
+export type ArtifactFilter = "all" | "docs" | "ppt" | "sheets" | "images" | "code";
 
-export const FILTER_ORDER: ArtifactFilter[] = ["all", "docs", "sheets", "images"];
+export const FILTER_ORDER: ArtifactFilter[] = ["all", "docs", "ppt", "sheets", "images", "code"];
 
 export const FILTER_EXTS: Record<Exclude<ArtifactFilter, "all">, string[]> = {
-	docs: [".md", ".markdown", ".txt", ".pdf", ".doc", ".docx", ".html", ".htm"],
-	sheets: [".csv", ".tsv", ".xlsx"],
-	images: [".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".bmp"],
+	docs: [".md", ".markdown", ".txt", ".pdf", ".doc", ".docx", ".rtf"],
+	ppt: [".ppt", ".pptx"],
+	sheets: [".csv", ".tsv", ".xls", ".xlsx"],
+	images: [".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".bmp", ".tiff"],
+	code: [
+		".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".py", ".rb", ".go", ".rs",
+		".java", ".kt", ".swift", ".c", ".cpp", ".h", ".hpp", ".cs", ".php",
+		".css", ".scss", ".less", ".html", ".htm", ".xml", ".json", ".jsonl",
+		".yaml", ".yml", ".toml", ".sh", ".bash", ".zsh", ".sql", ".graphql",
+	],
 };
+
+export type WorkspaceTreeSortMode = "default" | "recent" | "name";
+
+const BACKUP_FILE_RE = /\.backup-\d{13}-[a-f0-9-]{36}\.(xlsx|pptx)$/i;
+
+export function isSystemTreeNode(node: Pick<ArboristNode, "name">): boolean {
+	return node.name.startsWith(".") || node.name.startsWith("__");
+}
+
+export function isBackupTreeNode(node: Pick<ArboristNode, "name" | "path">): boolean {
+	return node.path.split("/").includes(".office-backups") || BACKUP_FILE_RE.test(node.name);
+}
+
+export function formatParentDir(path: string): string {
+	const slash = path.lastIndexOf("/");
+	return slash > 0 ? path.slice(0, slash) : "";
+}
+
+function parseNodeTimestamp(value?: string): number {
+	if (!value) return 0;
+	const ms = Date.parse(value);
+	return Number.isFinite(ms) ? ms : 0;
+}
+
+export function sortArboristNodes(
+	nodes: ArboristNode[],
+	sortMode: WorkspaceTreeSortMode,
+): ArboristNode[] {
+	const sorted = [...nodes].sort((a, b) => {
+		if (sortMode === "default") {
+			const dirDiff = Number(a.isLeaf) - Number(b.isLeaf);
+			if (dirDiff !== 0) return dirDiff;
+			return a.name.localeCompare(b.name, "zh-CN");
+		}
+		if (sortMode === "recent") {
+			const timeDiff = parseNodeTimestamp(b.updatedAt) - parseNodeTimestamp(a.updatedAt);
+			if (timeDiff !== 0) return timeDiff;
+			return a.name.localeCompare(b.name, "zh-CN");
+		}
+		return a.name.localeCompare(b.name, "zh-CN");
+	});
+	return sorted.map((node) => (
+		node.children ? { ...node, children: sortArboristNodes(node.children, sortMode) } : node
+	));
+}
+
+export function filterArboristTree(
+	nodes: ArboristNode[],
+	showSystemDirs: boolean,
+): ArboristNode[] {
+	const result: ArboristNode[] = [];
+	for (const node of nodes) {
+		if (isBackupTreeNode(node)) continue;
+		if (!showSystemDirs && isSystemTreeNode(node)) continue;
+		if (!node.isLeaf && node.children) {
+			result.push({
+				...node,
+				children: filterArboristTree(node.children, showSystemDirs),
+			});
+		} else {
+			result.push(node);
+		}
+	}
+	return result;
+}
+
+export function countFilesRecursive(node: ArboristNode): number {
+	if (node.isLeaf) return 1;
+	if (!node.children) return 0;
+	let total = 0;
+	for (const child of node.children) {
+		total += countFilesRecursive(child);
+	}
+	return total;
+}
+
+export function countFilesAndFolders(nodes: ArboristNode[]): { files: number; folders: number } {
+	let files = 0;
+	let folders = 0;
+	for (const node of nodes) {
+		if (node.isLeaf) {
+			files += 1;
+		} else {
+			folders += 1;
+			if (node.children) {
+				const inner = countFilesAndFolders(node.children);
+				files += inner.files;
+				folders += inner.folders;
+			}
+		}
+	}
+	return { files, folders };
+}
+
+export function collectFolders(nodes: ArboristNode[], out: ArboristNode[] = []): ArboristNode[] {
+	for (const node of nodes) {
+		if (!node.isLeaf) {
+			out.push(node);
+			if (node.children) collectFolders(node.children, out);
+		}
+	}
+	return out;
+}
 
 export function collectFilesByExtension(nodes: ArboristNode[], exts?: string[], out: ArboristNode[] = []): ArboristNode[] {
 	for (const node of nodes) {

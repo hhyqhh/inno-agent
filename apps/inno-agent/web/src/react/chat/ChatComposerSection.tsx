@@ -246,9 +246,7 @@ export const ChatComposerSection = forwardRef<ChatComposerSectionHandle, ChatCom
 
 		const smartSettings = useSettingsStore((s) => s.settings?.smartInput);
 		const smartInputEnabled = smartSettings?.enabled === true;
-		const interactionBehavior = useSettingsStore(
-			(s) => s.settings?.ui?.interactionBehavior ?? "queue",
-		);
+		const interactionBehavior = useSettingsStore((s) => s.settings?.ui?.interactionBehavior ?? "queue");
 
 		const workspaceTree = useWorkspaceStore((s) => s.tree);
 		const workspaceTreeLoading = useWorkspaceStore((s) => s.isLoadingTree);
@@ -480,7 +478,7 @@ export const ChatComposerSection = forwardRef<ChatComposerSectionHandle, ChatCom
 		}, [updateSmartPanel]);
 
 		const openSmartAgentPanel = useCallback((anchor: HTMLElement, target: Pick<SmartPanelState, "slotId" | "agentKeyword">) => {
-			if (!smartInputEnabled || smartSettings?.allowAgentCommands !== true) return;
+			if (!smartInputEnabled || smartSettings?.allowAgentCommands === false) return;
 			if (smartPanelRef.current?.kind === "menu" || document.querySelector(".inno-smart-menu")) return;
 			const rect = anchor.getBoundingClientRect();
 			updateSmartPanel({
@@ -643,7 +641,7 @@ export const ChatComposerSection = forwardRef<ChatComposerSectionHandle, ChatCom
 			inlineImages,
 			pasteBlocks,
 			smartInputEnabled,
-			allowAgentCommands: smartSettings?.allowAgentCommands === true,
+			allowAgentCommands: smartSettings?.allowAgentCommands !== false,
 			buildSessionInput,
 			onWsError,
 			onPinBottomForSend,
@@ -657,13 +655,21 @@ export const ChatComposerSection = forwardRef<ChatComposerSectionHandle, ChatCom
 			showSmartToast,
 		});
 
+		const pickWorkspaceFiles = useCallback((paths: string[]) => {
+			const uniquePaths = [...new Set(paths.filter(Boolean))];
+			if (uniquePaths.length === 0) return;
+			onWsError("");
+			setUploads((current) => {
+				const existing = new Set(current.filter((item) => item.source === "workspace").map((item) => item.path));
+				const additions = uniquePaths.filter((path) => !existing.has(path)).map((path) => workspacePendingUpload(path));
+				return additions.length > 0 ? [...current, ...additions] : current;
+			});
+		}, [onWsError, setUploads]);
+
 		const { insertSkillPrompt, fillPrompt } = useSkillQuickPrompt({
-			inputRef,
-			engineRef,
-			smartInputEnabled,
+			inputRef, engineRef, smartInputEnabled,
 			allowAgentCommands: smartSettings?.allowAgentCommands !== false,
-			setComposerText,
-			setDraftHasContent,
+			setComposerText, setDraftHasContent, onPickWorkspaceFiles: pickWorkspaceFiles,
 		});
 
 		useImperativeHandle(ref, () => ({
@@ -673,19 +679,6 @@ export const ChatComposerSection = forwardRef<ChatComposerSectionHandle, ChatCom
 			insertSkillPrompt,
 			fillPrompt,
 		}), [editTargetRef, fillPrompt, insertSkillPrompt, loadMessageForEdit]);
-
-		const pickWorkspaceFiles = useCallback((paths: string[]) => {
-			const uniquePaths = [...new Set(paths.filter(Boolean))];
-			if (uniquePaths.length === 0) return;
-			onWsError("");
-			setUploads((current) => {
-				const existing = new Set(current.filter((item) => item.source === "workspace").map((item) => item.path));
-				const additions = uniquePaths
-					.filter((path) => !existing.has(path))
-					.map((path) => workspacePendingUpload(path));
-				return additions.length > 0 ? [...current, ...additions] : current;
-			});
-		}, [onWsError, setUploads]);
 
 		const {
 			slashQuery,
@@ -723,7 +716,7 @@ export const ChatComposerSection = forwardRef<ChatComposerSectionHandle, ChatCom
 			setInlineTrigger,
 			setModelPickerOpen,
 			smartInputEnabled,
-			allowAgentCommands: smartSettings?.allowAgentCommands === true,
+			allowAgentCommands: smartSettings?.allowAgentCommands !== false,
 			interactionBehavior,
 			setComposerText,
 			pickWorkspaceFiles,

@@ -1,5 +1,9 @@
 import { useEffect, useRef, type MutableRefObject, type RefObject } from "react";
 import { useTranslation } from "react-i18next";
+import { resolveSkillDisplayLabel } from "../../../i18n/skill-descriptions.js";
+import { useSkillsStore } from "../../../stores/skills-store.js";
+import { getWorkspacePrivateSkillLabel } from "../../../stores/workspace-store-helpers.js";
+import { useWorkspaceStore } from "../../../stores/workspace-store.js";
 import { SmartInputEngine, type EngineAttachmentItem, type EngineCallbacks, type EngineSnapshot } from "./engine.js";
 import type { SmartInputRule, SmartInputSettings } from "../../../types/settings.js";
 
@@ -36,7 +40,7 @@ export interface UseSmartInputOptions {
  * only affect future input).
  */
 export function useSmartInput(options: UseSmartInputOptions) {
-	const { t } = useTranslation();
+	const { t, i18n } = useTranslation();
 	const engineRef = useRef<SmartInputEngine | null>(null);
 	// Slot list survives composer remounts: tokens in the draft keep their PUA
 	// ids, so a fresh engine instance adopts the previous slots.
@@ -61,7 +65,13 @@ export function useSmartInput(options: UseSmartInputOptions) {
 				case "recall": return t("chat.smartInput.agentCommandRecall", "回顾对话");
 				case "remember": return t("chat.smartInput.agentCommandRemember", "记忆信息");
 				case "wiki": return t("chat.smartInput.agentCommandWiki", "查阅知识库");
-				default: return command.startsWith("skill:") ? command.slice("skill:".length) : command;
+				default: {
+					if (!command.startsWith("skill:")) return command;
+					const slug = command.slice("skill:".length);
+					const privateLabel = getWorkspacePrivateSkillLabel(useWorkspaceStore.getState().activeWorkspaceId, slug);
+					const copy = useSkillsStore.getState().displayCopies[slug];
+					return resolveSkillDisplayLabel(slug, privateLabel, i18n?.language ?? "zh-CN", copy);
+				}
 			}
 		};
 
@@ -93,7 +103,7 @@ export function useSmartInput(options: UseSmartInputOptions) {
 						enabled: settings?.enabled ?? false,
 						allowDrag: settings?.allowDrag !== false,
 						allowRightClick: settings?.allowRightClick !== false,
-						allowAgentCommands: settings?.allowAgentCommands === true,
+						allowAgentCommands: settings?.allowAgentCommands !== false,
 					};
 				},
 				getRules: (): SmartInputRule[] => optionsRef.current.getSettings()?.rules ?? [],
@@ -183,7 +193,7 @@ export function useSmartInput(options: UseSmartInputOptions) {
 			}
 			engineRef.current = null;
 		};
-	}, [enabled, remountKey, t]);
+	}, [enabled, i18n?.language, remountKey, t]);
 
 	return engineRef;
 }

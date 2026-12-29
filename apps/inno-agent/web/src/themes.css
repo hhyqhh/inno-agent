@@ -23,6 +23,12 @@
 	--inno-window-chrome-bg: #fcfdff;
 	--inno-workspace-bg: #fcfdff;
 	--inno-workspace-chrome: #f4f6fa;
+	--inno-private-skill-bg-a: #f3f2ff;
+	--inno-private-skill-bg-b: #f4f9ff;
+	--inno-private-skill-soft: #eae4ff;
+	--inno-private-skill-border: color-mix(in srgb, #5b43c4 32%, transparent);
+	--inno-private-skill-fg: #5b43c4;
+	--inno-private-skill-on-fg: #ffffff;
 	--inno-border: #e5e9f0;
 	--inno-border-strong: #d5dae2;
 	--inno-text: #1f1f1f;
@@ -177,6 +183,12 @@
 	--inno-window-chrome-bg: #222222;
 	--inno-workspace-bg: #1c1c1c;
 	--inno-workspace-chrome: #262626;
+	--inno-private-skill-bg-a: #242138;
+	--inno-private-skill-bg-b: #1e2636;
+	--inno-private-skill-soft: #352f52;
+	--inno-private-skill-border: color-mix(in srgb, #cabaff 36%, transparent);
+	--inno-private-skill-fg: #cabaff;
+	--inno-private-skill-on-fg: #1b1530;
 	--inno-border: #3b3b3b;
 	--inno-border-strong: #555555;
 	--inno-text: #ececec;

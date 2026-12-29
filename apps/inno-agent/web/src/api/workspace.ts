@@ -1,5 +1,12 @@
 import { apiFetch } from "./client.js";
-import type { WorkspaceActivity, WorkspaceFileDetail, WorkspaceTree, WorkspaceTreeNode } from "../types/workspace.js";
+import type {
+	PrivateSkillIconId,
+	WorkspaceActivity,
+	WorkspaceFileDetail,
+	WorkspacePrivateSkill,
+	WorkspaceTree,
+	WorkspaceTreeNode,
+} from "../types/workspace.js";
 
 function qs(workspaceId?: string): string {
 	return workspaceId ? `?workspaceId=${encodeURIComponent(workspaceId)}` : "";
@@ -168,6 +175,79 @@ export async function uploadWorkspaceSkill(fileName: string, payload: Blob | str
 		method: "POST",
 		body: JSON.stringify(withWorkspace({ fileName, dataBase64: payload }, workspaceId)),
 	});
+}
+
+export async function listWorkspacePrivateSkills(workspaceId?: string): Promise<WorkspacePrivateSkill[]> {
+	const result = await apiFetch<{ skills: WorkspacePrivateSkill[] }>(`/api/workspace/skills${qs(workspaceId)}`);
+	return Array.isArray(result.skills) ? result.skills : [];
+}
+
+export async function createWorkspacePrivateSkill(input: {
+	workspaceId?: string;
+	key: string;
+	displayName: string;
+	description?: string;
+	icon?: PrivateSkillIconId;
+}): Promise<WorkspacePrivateSkill> {
+	return apiFetch<WorkspacePrivateSkill>("/api/workspace/skills", {
+		method: "POST",
+		body: JSON.stringify(withWorkspace({
+			key: input.key,
+			displayName: input.displayName,
+			...(input.description !== undefined ? { description: input.description } : {}),
+			...(input.icon ? { icon: input.icon } : {}),
+		}, input.workspaceId)),
+	});
+}
+
+export async function updateWorkspacePrivateSkill(
+	currentKey: string,
+	input: {
+		workspaceId?: string;
+		key?: string;
+		displayName?: string;
+		description?: string;
+		icon?: PrivateSkillIconId | null;
+	},
+): Promise<WorkspacePrivateSkill> {
+	return apiFetch<WorkspacePrivateSkill>(`/api/workspace/skills/${encodeURIComponent(currentKey)}`, {
+		method: "PATCH",
+		body: JSON.stringify(withWorkspace({
+			...(input.key !== undefined ? { key: input.key } : {}),
+			...(input.displayName !== undefined ? { displayName: input.displayName } : {}),
+			...(input.description !== undefined ? { description: input.description } : {}),
+			...(input.icon !== undefined ? { icon: input.icon } : {}),
+		}, input.workspaceId)),
+	});
+}
+
+export async function deleteWorkspacePrivateSkill(key: string, workspaceId?: string): Promise<{ deleted: boolean; key: string }> {
+	return apiFetch<{ deleted: boolean; key: string }>(`/api/workspace/skills/${encodeURIComponent(key)}${qs(workspaceId)}`, {
+		method: "DELETE",
+	});
+}
+
+export async function getWorkspacePrivateSkillContent(
+	key: string,
+	workspaceId?: string,
+): Promise<WorkspacePrivateSkill & { content: string; files: WorkspaceTreeNode[] }> {
+	return apiFetch<WorkspacePrivateSkill & { content: string; files: WorkspaceTreeNode[] }>(
+		`/api/workspace/skills/${encodeURIComponent(key)}/content${qs(workspaceId)}`,
+	);
+}
+
+export async function saveWorkspacePrivateSkillContent(
+	key: string,
+	content: string,
+	workspaceId?: string,
+): Promise<WorkspacePrivateSkill & { content: string }> {
+	return apiFetch<WorkspacePrivateSkill & { content: string }>(
+		`/api/workspace/skills/${encodeURIComponent(key)}/content`,
+		{
+			method: "PUT",
+			body: JSON.stringify(withWorkspace({ content }, workspaceId)),
+		},
+	);
 }
 
 /** Build the raw URL for a workspace file, optionally forcing a download. */

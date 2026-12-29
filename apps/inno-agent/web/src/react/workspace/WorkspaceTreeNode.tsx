@@ -1,14 +1,18 @@
 import { createContext, useContext, useRef } from "react";
 import type { NodeRendererProps, TreeApi } from "react-arborist";
-import { ChevronRight, File, FileSpreadsheet, FileText, FileType, Folder, FolderOpen, Globe, Presentation } from "lucide-react";
+import { ChevronRight, Ellipsis, File, FileSpreadsheet, FileText, FileType, Folder, FolderOpen, Globe, Presentation } from "lucide-react";
+import { useTranslation } from "react-i18next";
 import { useWorkspaceStore } from "../../stores/workspace-store.js";
 import { useAppStore } from "../../stores/app-store.js";
 import type { ArboristNode, WorkspaceFileKind } from "../../types/workspace.js";
-import { Input } from "../ui/index.js";
-import { getLongPressHandlers } from "../ui/long-press.js";
-import { FileName } from "../FileName.js";
+import { extensionOf, kindFromName } from "../chat/smart-input/kinds.js";
 import { buildDragFilePanel, hiddenDragImage } from "../chat/smart-input/drag-utils.js";
-import { formatSize, isCsvName } from "./workspace-file-utils.js";
+import { FileName } from "../FileName.js";
+import { FileTypeIcon } from "../FileTypeIcon.js";
+import { IconButton, Input, Tooltip } from "../ui/index.js";
+import { getLongPressHandlers } from "../ui/long-press.js";
+import { isCodeFile } from "./start-page-utils.js";
+import { countFilesRecursive, formatSize, isCsvName, isSystemTreeNode } from "./workspace-file-utils.js";
 
 export type PreviewFileHandler = (minimumWidth: number) => void | Promise<void>;
 
@@ -23,6 +27,21 @@ export const CONTENT_REVEAL_WIDTH = TREE_PANE_WIDTH
 	+ WORKSPACE_BROWSER_GAP
 	+ WORKSPACE_BROWSER_PADDING * 2;
 export const DEFAULT_PREVIEW_PANEL_WIDTH = 560;
+
+export function SidebarFolderArt({ open, muted = false }: { open: boolean; muted?: boolean }) {
+	const color = muted
+		? "var(--inno-text-subtle)"
+		: open
+			? "color-mix(in srgb, var(--inno-accent) 68%, var(--inno-brand-1))"
+			: "color-mix(in srgb, var(--inno-brand-1) 72%, var(--inno-surface))";
+	return (
+		<svg width="24" height="22" viewBox="0 0 24 21" aria-hidden="true" className="shrink-0" style={{ color }}>
+			<path fill="currentColor" d="M1 4q0-2 2-2h6l3 3h9q2 0 2 2v10q0 2-2 2H3q-2 0-2-2Z" />
+			<path fill="white" opacity=".45" d="M1 8Q1 6.5 3 6.5H21Q23 6.5 23 8V9H1Z" />
+			<path fill="currentColor" opacity=".82" d="M1 8H23V17Q23 19 21 19H3Q1 19 1 17Z" />
+		</svg>
+	);
+}
 
 export function nodeIcon(name: string, isDir: boolean, isOpen: boolean) {
 	if (isDir) return isOpen ? <FolderOpen size={14} /> : <Folder size={14} />;
@@ -74,6 +93,8 @@ export const WorkspaceMultiSelectContext = createContext<WorkspaceMultiSelectSta
 export interface WorkspaceTreeNodeContextValue {
 	isSidebar: boolean;
 	onPreviewFile?: PreviewFileHandler;
+	dirtyPaths?: ReadonlySet<string>;
+	activeFilePath?: string | null;
 }
 
 export const WorkspaceTreeNodeContext = createContext<WorkspaceTreeNodeContextValue>({
@@ -109,20 +130,35 @@ export function revealAndSelectTreeFile(tree: TreeApi<ArboristNode> | null, path
 }
 
 function createWorkspaceDragImage(items: ReadonlyArray<WorkspaceDragItem>): HTMLElement {
-	// Same shared panel the smart-input follower uses, so drags look identical
-	// whether or not smart input is enabled.
 	return buildDragFilePanel(items, true);
 }
 
 export function WorkspaceTreeNode({ node, style, dragHandle }: NodeRendererProps<ArboristNode>) {
-	const { isSidebar, onPreviewFile } = useContext(WorkspaceTreeNodeContext);
+	const { t } = useTranslation();
+	const { isSidebar, onPreviewFile, dirtyPaths, activeFilePath } = useContext(WorkspaceTreeNodeContext);
 	const rowRef = useRef<HTMLDivElement>(null);
 	const isDir = !node.isLeaf;
 	const isFileDragSource = node.isLeaf && !node.isEditing;
 	const multiSelect = useContext(WorkspaceMultiSelectContext);
-	const selected = multiSelect.enabled ? multiSelect.selectedIds.has(node.data.path) : !isSidebar && node.isSelected;
+	const isActivePreview = isSidebar && !isDir && Boolean(activeFilePath) && activeFilePath === node.data.path;
+	const selected = multiSelect.enabled
+		? multiSelect.selectedIds.has(node.data.path)
+		: isSidebar
+			? isActivePreview
+			: node.isSelected;
+	const isDirty = !isDir && Boolean(dirtyPaths?.has(node.data.path));
+	const isMutedSystem = isSidebar && isSystemTreeNode(node.data);
+	const folderCount = isDir && isSidebar ? countFilesRecursive(node.data) : 0;
 
-	const row = (
+	const dispatchCtxMenu = (x: number, y: number, trigger?: HTMLElement) => {
+		const ev = new CustomEvent("workspace-ctx", {
+			detail: { x, y, node: node.data, trigger },
+			bubbles: true,
+		});
+		rowRef.current?.dispatchEvent(ev);
+	};
+
+	return (
 		<div
 			// Files use the native file-binding drag source below, so attach react-arborist's
 			// @dnd-kit dragHandle only on directories to keep file drags clean for composer drops.
@@ -135,7 +171,9 @@ export function WorkspaceTreeNode({ node, style, dragHandle }: NodeRendererProps
 			data-ws-path={node.data.path}
 			data-selected={selected}
 			className={isSidebar
-				? `inno-sidebar-file-row group flex h-full cursor-pointer select-none items-center gap-1.5 rounded-md px-2 text-sm text-inno-text-muted transition-[background-color,color] duration-[var(--inno-dur-ui)] ease-inno-out motion-reduce:transition-none hover:bg-inno-surface-muted hover:text-inno-text data-[selected=true]:bg-inno-sidebar-active data-[selected=true]:text-inno-text${isFileDragSource ? " inno-smart-ws-drag-row active:cursor-grabbing" : ""}`
+				? `inno-sidebar-file-row group flex h-full cursor-pointer select-none items-center gap-1.5 rounded-lg px-1.5 text-[length:var(--inno-font-size-caption)] transition-[background-color,color] duration-[var(--inno-dur-ui)] ease-inno-out motion-reduce:transition-none ${
+					isMutedSystem ? "text-inno-text-subtle" : isDir ? "font-medium text-inno-text" : "text-inno-text-muted"
+				} hover:bg-inno-surface-muted hover:text-inno-text data-[selected=true]:bg-inno-sidebar-active data-[selected=true]:text-inno-text${isFileDragSource ? " inno-smart-ws-drag-row active:cursor-grabbing" : ""}`
 				: `group flex items-center gap-1.5 rounded-md px-2 py-1 text-xs cursor-pointer select-none ${
 					selected
 						? "bg-[var(--inno-accent-soft)] text-[var(--inno-accent)]"
@@ -156,12 +194,8 @@ export function WorkspaceTreeNode({ node, style, dragHandle }: NodeRendererProps
 				const dragImage = createWorkspaceDragImage(items);
 				window.dispatchEvent(new CustomEvent("inno-smart-dragstart", { detail: { items } }));
 				if (document.body.classList.contains("inno-smart-dragging")) {
-					// Smart input renders its own live follower; hide the native snapshot.
 					event.dataTransfer.setDragImage(hiddenDragImage(), 0, 0);
 				} else {
-					// Keep the drag preview above the pointer. The composer uses the area
-					// under the pointer for attachment chips and smart-input feedback; a
-					// centered preview would cover that target while dragging.
 					event.dataTransfer.setDragImage(dragImage, 6, dragImage.offsetHeight + 2);
 				}
 				window.setTimeout(() => dragImage.remove(), 0);
@@ -169,8 +203,6 @@ export function WorkspaceTreeNode({ node, style, dragHandle }: NodeRendererProps
 			onDragEnd={(event) => {
 				if (!isFileDragSource) return;
 				event.stopPropagation();
-				// A finished multi-file drag has served its purpose; leave
-				// multi-select so the browser returns to its normal state.
 				if (event.currentTarget.dataset.multiDrag === "1") {
 					delete event.currentTarget.dataset.multiDrag;
 					multiSelect.exit?.();
@@ -213,17 +245,16 @@ export function WorkspaceTreeNode({ node, style, dragHandle }: NodeRendererProps
 				e.stopPropagation();
 				if (!isDir && !selected) {
 					if (multiSelect.enabled) multiSelect.addFile(node.data.path);
-					else node.select();
+					else if (!isSidebar) node.select();
 				}
-				const ev = new CustomEvent("workspace-ctx", { detail: { x: e.clientX, y: e.clientY, node: node.data }, bubbles: true });
-				e.currentTarget.dispatchEvent(ev);
+				dispatchCtxMenu(e.clientX, e.clientY);
 			}}
 			{...getLongPressHandlers((x, y) => {
 				if (!isDir && !selected) {
 					if (multiSelect.enabled) multiSelect.addFile(node.data.path);
-					else node.select();
+					else if (!isSidebar) node.select();
 				}
-				rowRef.current?.dispatchEvent(new CustomEvent("workspace-ctx", { detail: { x, y, node: node.data }, bubbles: true }));
+				dispatchCtxMenu(x, y);
 			})}
 		>
 			{isSidebar ? (
@@ -250,9 +281,27 @@ export function WorkspaceTreeNode({ node, style, dragHandle }: NodeRendererProps
 					aria-label={node.data.name}
 				/>
 			) : null}
-			<span className={`inno-workspace-file-icon flex h-4 w-4 shrink-0 items-center justify-center text-[var(--inno-text-subtle)]${isSidebar ? " [&>svg]:h-4 [&>svg]:w-4" : ""}`}>
-				{nodeIcon(node.data.name, isDir, node.isOpen)}
-			</span>
+
+			{isSidebar ? (
+				<span className="inno-workspace-file-icon flex h-[28px] w-[26px] shrink-0 items-center justify-center">
+					{isDir ? (
+						<SidebarFolderArt open={node.isOpen} muted={isMutedSystem} />
+					) : (
+						<FileTypeIcon
+							variant="badge"
+							kind={kindFromName(node.data.name)}
+							ext={extensionOf(node.data.name)}
+							isCode={isCodeFile(node.data.name)}
+							size={26}
+						/>
+					)}
+				</span>
+			) : (
+				<span className="inno-workspace-file-icon flex h-4 w-4 shrink-0 items-center justify-center text-[var(--inno-text-subtle)]">
+					{nodeIcon(node.data.name, isDir, node.isOpen)}
+				</span>
+			)}
+
 			{node.isEditing ? (
 				<Input
 					size="sm"
@@ -273,10 +322,46 @@ export function WorkspaceTreeNode({ node, style, dragHandle }: NodeRendererProps
 			) : (
 				<>
 					<FileName name={node.data.name} className="min-w-0 flex-1" />
-					{node.isLeaf && <span className={isSidebar ? "inno-sidebar-file-size flex-none text-xs tabular-nums text-inno-text-subtle" : "text-[length:var(--inno-font-size-micro)] text-[var(--inno-text-subtle)]"}>{formatSize(node.data.size)}</span>}
+					{isSidebar ? (
+						isDir ? (
+							<span className="inno-sidebar-folder-count shrink-0 pr-0.5 text-[length:var(--inno-font-size-micro)] tabular-nums text-inno-text-subtle group-hover:hidden group-focus-within:hidden">
+								{folderCount}
+							</span>
+						) : (
+							<>
+								{isDirty ? (
+									<Tooltip label={t("files.unsavedDraft", "未保存草稿")}>
+										<span
+											className="inline-flex h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--inno-accent)] group-hover:hidden group-focus-within:hidden"
+											aria-label={t("files.unsavedDraft", "未保存草稿")}
+										/>
+									</Tooltip>
+								) : null}
+								<span className="inno-sidebar-file-size flex-none text-[length:var(--inno-font-size-micro)] tabular-nums text-inno-text-subtle group-hover:hidden group-focus-within:hidden">
+									{formatSize(node.data.size)}
+								</span>
+							</>
+						)
+					) : (
+						node.isLeaf && <span className="text-[length:var(--inno-font-size-micro)] text-[var(--inno-text-subtle)]">{formatSize(node.data.size)}</span>
+					)}
+					{isSidebar && !multiSelect.enabled ? (
+						<IconButton
+							size="compact"
+							shape="pill"
+							className="hidden shrink-0 text-inno-text-subtle group-hover:inline-flex group-focus-within:inline-flex [@media(pointer:coarse)]:inline-flex"
+							aria-label={t("workspaceStart.moreFileActions", { name: node.data.name, defaultValue: `更多操作 · ${node.data.name}` })}
+							onClick={(event) => {
+								event.stopPropagation();
+								const rect = event.currentTarget.getBoundingClientRect();
+								dispatchCtxMenu(rect.right - 160, rect.bottom + 4, event.currentTarget);
+							}}
+						>
+							<Ellipsis size={14} />
+						</IconButton>
+					) : null}
 				</>
 			)}
 		</div>
 	);
-	return row;
 }

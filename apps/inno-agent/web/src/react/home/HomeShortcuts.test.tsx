@@ -13,6 +13,10 @@ import {
 } from "./home-brief-prefs.js";
 import { HomeShortcuts } from "./HomeShortcuts.js";
 import { SkillQuickBar } from "./SkillQuickBar.js";
+import { useChatStore } from "../../stores/chat-store.js";
+import { getWorkspacePrivateSkillLabel, rememberComposerSkillLabel, setWorkspacePrivateSkillLabels } from "../../stores/workspace-store-helpers.js";
+import { resolveSkillDisplayLabel } from "../../i18n/skill-descriptions.js";
+import { slotChar } from "../chat/smart-input/rules.js";
 import { useSkillQuickPrompt } from "../chat/composer/useSkillQuickPrompt.js";
 import type { ScheduledJob } from "../../types/jobs.js";
 import type { WorkspaceMeta } from "../../api/workspaces.js";
@@ -566,4 +570,99 @@ describe("useSkillQuickPrompt $skill bubble and starter prompt insertion", () =>
 		expect(textarea.value).toBe("[[skill:storm-research]] 深度联网调研");
 	});
 
+	it("consumes pendingComposerSkill as a clean bubble without starter text and waits for engine mount", async () => {
+		const textarea = document.createElement("textarea");
+		const slots: Array<{ id: number; bubbleType: string; agentCommand: string; word: string }> = [];
+		const insertAgentCommandAsBubble = vi.fn((commandName: string, start = 0, end = textarea.value.length) => {
+			const slot = { id: slots.length + 1, bubbleType: "agent", agentCommand: commandName, word: `/${commandName}` };
+			slots.push(slot);
+			const token = `{${slotChar(slot.id)}}`;
+			const suffixSpace = end === textarea.value.length && !textarea.value.endsWith(" ") ? " " : "";
+			textarea.value = textarea.value.slice(0, start) + token + suffixSpace + textarea.value.slice(end);
+			const caret = start + token.length + suffixSpace.length;
+			textarea.setSelectionRange(caret, caret);
+			return slot;
+		});
+		const replaceAgentBubbleCommand = vi.fn((slot: { id: number; agentCommand: string; word: string }, commandName: string) => {
+			slot.agentCommand = commandName;
+			slot.word = `/${commandName}`;
+			return slot;
+		});
+		const engine = {
+			slots,
+			insertAgentCommandAsBubble,
+			replaceAgentBubbleCommand,
+			removeSlot: vi.fn(),
+			syncNow: vi.fn(),
+		};
+		const engineRef = { current: null } as unknown as Parameters<typeof useSkillQuickPrompt>[0]["engineRef"];
+		const inputRef = { current: textarea };
+		const setComposerText = vi.fn((next: string) => { textarea.value = next; });
+		const setDraftHasContent = vi.fn();
+
+		const pending = { key: "grade5-prep", displayName: "五年级备课助手" };
+		useChatStore.getState().setPendingComposerSkill(pending);
+
+		const rafQueue: FrameRequestCallback[] = [];
+		const rafSpy = vi.spyOn(window, "requestAnimationFrame").mockImplementation((cb) => {
+			rafQueue.push(cb);
+			return rafQueue.length;
+		});
+		try {
+			renderHook(() =>
+				useSkillQuickPrompt({
+					inputRef,
+					engineRef,
+					smartInputEnabled: true,
+					allowAgentCommands: true,
+					setComposerText,
+					setDraftHasContent,
+				}),
+			);
+
+			// Engine is not yet attached on frame 0, so pending skill must remain queued.
+			expect(useChatStore.getState().pendingComposerSkill).toEqual(pending);
+			expect(insertAgentCommandAsBubble).not.toHaveBeenCalled();
+
+			engineRef.current = engine as unknown as typeof engineRef.current;
+			const firstCb = rafQueue.shift();
+			firstCb?.(16);
+
+			expect(useChatStore.getState().pendingComposerSkill).toBeNull();
+			expect(insertAgentCommandAsBubble).toHaveBeenCalledWith("skill:grade5-prep", 0, 0);
+			expect(textarea.value).toBe(`{${slotChar(1)}} `);
+			expect(setDraftHasContent).toHaveBeenCalledWith(true);
+			expect(getWorkspacePrivateSkillLabel("ws-other", "grade5-prep")).toBe("五年级备课助手");
+
+			// Subsequent skill click with user-typed text replaces the leading bubble in place.
+			textarea.value = `{${slotChar(1)}} 帮我整理试卷`;
+			useChatStore.getState().setPendingComposerSkill({ key: "class-exam-review" });
+			await vi.waitFor(() => expect(replaceAgentBubbleCommand).toHaveBeenCalledTimes(1));
+			expect(replaceAgentBubbleCommand).toHaveBeenCalledWith(
+				expect.objectContaining({ id: 1, agentCommand: "skill:class-exam-review" }),
+				"skill:class-exam-review",
+			);
+			expect(textarea.value).toBe(`{${slotChar(1)}} 帮我整理试卷`);
+			expect(insertAgentCommandAsBubble).toHaveBeenCalledTimes(1);
+
+			// Explicit prompt from SkillsPanel inserts bubble + prompt text.
+			textarea.value = "";
+			slots.length = 0;
+			useChatStore.getState().setPendingComposerSkill({ key: "pptx", prompt: "做 5 页课件" });
+			await vi.waitFor(() => expect(insertAgentCommandAsBubble).toHaveBeenCalledTimes(2));
+			expect(textarea.value).toBe(`{${slotChar(1)}} 做 5 页课件`);
+		} finally {
+			rafSpy.mockRestore();
+			useChatStore.getState().setPendingComposerSkill(null);
+			rememberComposerSkillLabel("grade5-prep", undefined);
+		}
+	});
+
+	it("falls back to friendly skill names and prefers workspace-scoped private labels", () => {
+		setWorkspacePrivateSkillLabels("ws-label-a", [{ key: "class-exam-review", displayName: "期中讲评助手" }]);
+		expect(resolveSkillDisplayLabel("class-exam-review", "class-exam-review", "zh-CN")).toBe("班级试卷讲评");
+		expect(resolveSkillDisplayLabel("class-exam-review", getWorkspacePrivateSkillLabel("ws-label-a", "class-exam-review"), "zh-CN")).toBe("期中讲评助手");
+		expect(resolveSkillDisplayLabel("custom-slug", "自定义技能", "zh-CN")).toBe("自定义技能");
+		setWorkspacePrivateSkillLabels("ws-label-a", []);
+	});
 });

@@ -1,29 +1,28 @@
 import { useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { useTranslation } from "react-i18next";
 import type { TreeApi, CreateHandler, RenameHandler, DeleteHandler, MoveHandler } from "react-arborist";
-import { AlertTriangle, RefreshCw, FolderOpen, Save, Sparkles, ListChecks } from "lucide-react";
 import { useShallow } from "zustand/react/shallow";
 import { getDesktopBridge } from "../platform/desktop-bridge.js";
-import { getActivePreviewTab, previewTabKey, useWorkspaceStore } from "../stores/workspace-store.js";
+import { getActivePreviewTab, previewTabKey, useWorkspaceStore, workspacePinBucketKey, type WorkspacePreviewTab } from "../stores/workspace-store.js";
 import { useWorkspacesStore } from "../stores/workspaces-store.js";
 import { useSessionsStore } from "../stores/sessions-store.js";
 import { useAppStore } from "../stores/app-store.js";
 import { getSessionWorkspace, type WorkspaceMeta } from "../api/workspaces.js";
 
 const EMPTY_WORKSPACES: WorkspaceMeta[] = [];
-import { ARBORIST_INTERNAL_ROOT_ID, type ArboristNode, toArboristNodes } from "../types/workspace.js";
-import {
-	ConfirmCard,
-	Dialog,
-	focusWithoutTooltip,
-	IconButton,
-	PromptButton,
-	Spinner,
-} from "./ui/index.js";
+const EMPTY_ACTIVITY: WorkspaceActivity = { files: [], trackingIncomplete: false };
+const EMPTY_PREVIEW_TABS: WorkspacePreviewTab[] = [];
+const EMPTY_PINS_MAP: Record<string, string[]> = {};
+import { ARBORIST_INTERNAL_ROOT_ID, type ArboristNode, type WorkspaceActivity, toArboristNodes } from "../types/workspace.js";
+import { focusWithoutTooltip } from "./ui/index.js";
 import {
 	collectFilesByExtension,
+	countFilesAndFolders,
 	FILTER_EXTS,
+	filterArboristTree,
+	sortArboristNodes,
 	type ArtifactFilter,
+	type WorkspaceTreeSortMode,
 } from "./workspace/workspace-file-utils.js";
 import { FileContentPane, MountedOfficeEditorLayer, MountedWordEditorLayer } from "./workspace/WorkspaceFileContentPane.js";
 import {
@@ -35,19 +34,31 @@ import {
 	type WorkspaceMultiSelectState,
 	type WorkspaceTreeNodeContextValue,
 } from "./workspace/WorkspaceTreeNode.js";
-import { DeleteConfirm, WorkspaceContextMenu, type CtxMenuState } from "./workspace/WorkspaceDialogs.js";
+import { DeleteConfirm, WordLeaveConfirmDialog, WorkspaceContextMenu, type CtxMenuState } from "./workspace/WorkspaceDialogs.js";
+import { PrivateSkillDialogHost, type PrivateSkillDialogState } from "./workspace/PrivateSkillDialogs.js";
+import { SidebarFilesHeaderActions, SplitPaneTreeToolbarActions } from "./workspace/SidebarFilesMenus.js";
+import { useWorkspacePrivateSkills } from "./workspace/useWorkspacePrivateSkills.js";
+import { useWorkspaceSidebarActions } from "./workspace/useWorkspaceSidebarActions.js";
 import { useWorkspaceEditorSessions } from "./workspace/useWorkspaceEditorSessions.js";
 import { useWorkspaceTreeDragUpload } from "./workspace/useWorkspaceTreeDragUpload.js";
 import { WorkspaceBrowserTreePane } from "./workspace/WorkspaceBrowserTreePane.js";
 
 /* ---------- Main Component ---------- */
 
-export function WorkspaceBrowser({ onPreviewFile, variant = "workspace" }: { onPreviewFile?: PreviewFileHandler; variant?: "workspace" | "sidebar" | "preview" }) {
+export function WorkspaceBrowser({
+	onPreviewFile,
+	variant = "workspace",
+}: {
+	onPreviewFile?: PreviewFileHandler;
+	variant?: "workspace" | "sidebar" | "preview";
+}) {
 	const { t } = useTranslation();
 	const isSidebar = variant === "sidebar";
 	const isPreview = variant === "preview";
 	const treeRef = useRef<TreeApi<ArboristNode>>(null);
 	const skillUploadRef = useRef<HTMLInputElement>(null);
+	const fileUploadRef = useRef<HTMLInputElement>(null);
+	const searchInputRef = useRef<HTMLInputElement>(null);
 	const rootRef = useRef<HTMLDivElement>(null);
 	const treeContainerRef = useRef<HTMLDivElement>(null);
 	const [treeHeight, setTreeHeight] = useState(400);
@@ -60,6 +71,10 @@ export function WorkspaceBrowser({ onPreviewFile, variant = "workspace" }: { onP
 	const [multiSelectMode, setMultiSelectMode] = useState(false);
 	const [selectedFileIds, setSelectedFileIds] = useState<string[]>([]);
 	const [typeFilter, setTypeFilter] = useState<ArtifactFilter>("all");
+	const [sortMode, setSortMode] = useState<WorkspaceTreeSortMode>("default");
+	const [showSystemDirs, setShowSystemDirs] = useState(false);
+	const [privateSkillsCollapsed, setPrivateSkillsCollapsed] = useState(false);
+	const [privateSkillDialog, setPrivateSkillDialog] = useState<PrivateSkillDialogState | null>(null);
 	const [searchQuery, setSearchQuery] = useState("");
 	const deferredSearchQuery = useDeferredValue(searchQuery);
 	const showFlatList = typeFilter !== "all" || (isSidebar && deferredSearchQuery.trim().length > 0);
@@ -72,6 +87,9 @@ export function WorkspaceBrowser({ onPreviewFile, variant = "workspace" }: { onP
 			if (isPreview) {
 				return {
 					tree: null,
+					activity: EMPTY_ACTIVITY,
+					previewTabs: EMPTY_PREVIEW_TABS,
+					pinnedKeysByWorkspace: EMPTY_PINS_MAP,
 					currentFilePath: null,
 					currentFile: null,
 					isLoadingTree: false,
@@ -84,6 +102,9 @@ export function WorkspaceBrowser({ onPreviewFile, variant = "workspace" }: { onP
 			const activeTab = getActivePreviewTab(s);
 			return {
 				tree: s.tree,
+				activity: s.activity,
+				previewTabs: s.previewTabs,
+				pinnedKeysByWorkspace: s.pinnedKeysByWorkspace,
 				currentFilePath: activeTab?.file?.path ?? null,
 				currentFile: activeTab?.file ?? null,
 				isLoadingTree: s.isLoadingTree,
@@ -311,23 +332,59 @@ export function WorkspaceBrowser({ onPreviewFile, variant = "workspace" }: { onP
 		return () => root.removeEventListener("workspace-ctx", handler);
 	}, [state.activeWorkspaceId]);
 
-	useEffect(() => { setCtxMenu(null); }, [state.activeWorkspaceId]);
+	useEffect(() => {
+		setCtxMenu(null);
+		if (isSidebar) {
+			useWorkspaceStore.getState().ensurePinsLoaded(state.activeWorkspaceId);
+			void useWorkspaceStore.getState().loadActivity();
+		}
+	}, [isSidebar, state.activeWorkspaceId]);
+
+	const privateSkillsState = useWorkspacePrivateSkills(
+		state.activeWorkspaceId,
+		isSidebar,
+		() => useWorkspaceStore.getState().loadTree(),
+	);
 
 	const arboristData = useMemo(() => {
 		if (!state.tree?.children) return [];
-		return toArboristNodes(state.tree.children);
-	}, [state.tree]);
+		const base = toArboristNodes(state.tree.children);
+		const filtered = isSidebar ? filterArboristTree(base, showSystemDirs) : base;
+		return isSidebar ? sortArboristNodes(filtered, sortMode) : filtered;
+	}, [isSidebar, showSystemDirs, sortMode, state.tree]);
 
-	// Type filter tabs flatten the tree to matching files (read-only browsing;
-	// create/rename/move stay available in the unfiltered tree view).
+	const { folders: folderCount } = useMemo(() => countFilesAndFolders(arboristData), [arboristData]);
 	const allFiles = useMemo(() => collectFilesByExtension(arboristData), [arboristData]);
 	const filteredFiles = useMemo(() => {
 		const query = isSidebar ? deferredSearchQuery.trim().toLocaleLowerCase() : "";
 		return allFiles.filter((file) => (
 			(typeFilter === "all" || FILTER_EXTS[typeFilter].some((ext) => file.name.toLowerCase().endsWith(ext)))
-			&& (!query || file.name.toLocaleLowerCase().includes(query))
+			&& (!query || file.path.toLocaleLowerCase().includes(query))
 		));
 	}, [typeFilter, allFiles, isSidebar, deferredSearchQuery]);
+
+	const dirtyPaths = useMemo(() => {
+		const set = new Set<string>();
+		for (const tab of state.previewTabs) {
+			if ((tab.workspaceId ?? null) === state.activeWorkspaceId && tab.isEditing && tab.file && tab.editBuffer !== (tab.file.content ?? "")) {
+				set.add(tab.path);
+			}
+		}
+		return set;
+	}, [state.activeWorkspaceId, state.previewTabs]);
+
+	const sourceSessionByPath = useMemo(() => {
+		const map = new Map<string, string>();
+		for (const entry of state.activity.files) {
+			if (entry.sessionId) map.set(entry.path, entry.sessionId);
+		}
+		return map;
+	}, [state.activity.files]);
+
+	const pinnedSet = useMemo(() => {
+		const bucket = workspacePinBucketKey(state.activeWorkspaceId);
+		return new Set((state.pinnedKeysByWorkspace[bucket] ?? []).filter((k) => k.startsWith("file:")).map((k) => k.slice(5)));
+	}, [state.activeWorkspaceId, state.pinnedKeysByWorkspace]);
 
 	/** Open a file from the flat filtered list (mirrors the tree row click). */
 	const openArtifactFile = useCallback((path: string, workspaceId = useWorkspaceStore.getState().activeWorkspaceId) => {
@@ -475,7 +532,9 @@ export function WorkspaceBrowser({ onPreviewFile, variant = "workspace" }: { onP
 	const treeNodeContext = useMemo<WorkspaceTreeNodeContextValue>(() => ({
 		isSidebar,
 		onPreviewFile: onPreviewFile ? openTreePreview : undefined,
-	}), [isSidebar, onPreviewFile, openTreePreview]);
+		dirtyPaths,
+		activeFilePath: state.fileWorkspaceId === state.activeWorkspaceId ? state.currentFilePath : null,
+	}), [dirtyPaths, isSidebar, onPreviewFile, openTreePreview, state.activeWorkspaceId, state.currentFilePath, state.fileWorkspaceId]);
 
 	const multiSelectState = useMemo<WorkspaceMultiSelectState>(() => ({
 		enabled: multiSelectMode,
@@ -501,41 +560,48 @@ export function WorkspaceBrowser({ onPreviewFile, variant = "workspace" }: { onP
 		handleDrop,
 	} = useWorkspaceTreeDragUpload({ t, selectedParentPath });
 
+	const {
+		handleSelectWorkspace,
+		handleAttachFilesToChat,
+		handleUsePrivateSkill,
+		handleTogglePin,
+		handleFileUploadChange,
+	} = useWorkspaceSidebarActions({
+		t,
+		activeWorkspaceId: state.activeWorkspaceId,
+		wsList,
+		selectedParentPath,
+		setSearchQuery,
+		setTypeFilter,
+		setMultiSelectMode,
+		setSelectedFileIds,
+		setPrivateSkillDialog,
+		setCtxMenuNull: () => setCtxMenu(null),
+	});
+
 	/* --- Toolbar button helpers --- */
 	const busy = state.isMutating || state.isLoadingTree;
-	const treeToolbarActions = (
-		<>
-			{getDesktopBridge()?.openWorkspaceFolder && state.activeWorkspaceId ? (
-				<IconButton
-					variant="ghost"
-					size="xs"
-					disabled={busy}
-					title={t("workspace.openFolderInManager", "Open folder in file manager")}
-					aria-label={t("workspace.openFolderInManager", "Open folder in file manager")}
-					onClick={() => { if (state.activeWorkspaceId) void getDesktopBridge()?.openWorkspaceFolder?.(state.activeWorkspaceId); }}
-				>
-					<FolderOpen size={14} />
-				</IconButton>
-			) : null}
-			<IconButton
-				variant="ghost"
-				size="xs"
-				disabled={busy}
-				className={isSidebar ? "aria-[pressed=true]:bg-inno-sidebar-active aria-[pressed=true]:text-inno-text aria-[pressed=true]:enabled:hover:bg-inno-sidebar-active aria-[pressed=true]:enabled:hover:text-inno-text" : undefined}
-				title={multiSelectMode ? t("files.exitMultiSelect", "Exit multi-select") : t("files.multiSelect", "Select multiple files")}
-				aria-label={multiSelectMode ? t("files.exitMultiSelect", "Exit multi-select") : t("files.multiSelect", "Select multiple files")}
-				aria-pressed={multiSelectMode}
-				onClick={toggleMultiSelectMode}
-			>
-				<ListChecks size={14} />
-			</IconButton>
-			<IconButton size="xs" disabled={busy} aria-label={t("files.uploadSkill", "Upload skill package (.zip/.md) to .skills")} title={t("files.uploadSkill", "Upload skill package (.zip/.md) to .skills")} onClick={() => skillUploadRef.current?.click()}>
-				<Sparkles size={14} />
-			</IconButton>
-			<IconButton size="xs" disabled={busy} aria-label={t("preview.refresh", "Refresh")} title={t("preview.refresh", "Refresh")} onClick={() => void useWorkspaceStore.getState().loadTree()}>
-				<RefreshCw size={14} className={state.isLoadingTree ? "animate-spin" : undefined} />
-			</IconButton>
-		</>
+	const canOpenFolder = Boolean(getDesktopBridge()?.openWorkspaceFolder && state.activeWorkspaceId);
+	const handleOpenFolder = () => { if (state.activeWorkspaceId) void getDesktopBridge()?.openWorkspaceFolder?.(state.activeWorkspaceId); };
+	const treeToolbarActions = isSidebar ? (
+		<SidebarFilesHeaderActions
+			busy={busy} isLoadingTree={state.isLoadingTree} showSystemDirs={showSystemDirs}
+			canOpenFolder={canOpenFolder} workspaceId={state.activeWorkspaceId}
+			onNewFile={() => { void treeRef.current?.create({ parentId: null, type: "leaf" }); }}
+			onNewFolder={() => { void treeRef.current?.create({ parentId: null, type: "internal" }); }}
+			onUploadFiles={() => fileUploadRef.current?.click()}
+			onImportSkill={() => skillUploadRef.current?.click()}
+			onOpenFolder={handleOpenFolder}
+			onToggleSystemDirs={() => setShowSystemDirs((prev) => !prev)}
+			onRefresh={() => { void useWorkspaceStore.getState().loadTree(); void privateSkillsState.reload(); }}
+		/>
+	) : (
+		<SplitPaneTreeToolbarActions
+			busy={busy} isLoadingTree={state.isLoadingTree} multiSelectMode={multiSelectMode} canOpenFolder={canOpenFolder}
+			onOpenFolder={handleOpenFolder} onToggleMultiSelect={toggleMultiSelectMode}
+			onUploadSkill={() => skillUploadRef.current?.click()}
+			onRefresh={() => void useWorkspaceStore.getState().loadTree()}
+		/>
 	);
 
 	return (
@@ -549,21 +615,29 @@ export function WorkspaceBrowser({ onPreviewFile, variant = "workspace" }: { onP
 					onCollapseSidebar={() => setSidebarOpen(false)}
 					activeWorkspaceName={activeWorkspaceName}
 					activeWorkspaceId={state.activeWorkspaceId}
+					workspaces={wsList}
+					onSelectWorkspace={isSidebar ? handleSelectWorkspace : undefined}
 					currentFilePath={state.currentFilePath}
 					fileWorkspaceId={state.fileWorkspaceId}
 					isLoadingTree={state.isLoadingTree}
 					busy={busy}
 					treeToolbarActions={treeToolbarActions}
 					skillUploadRef={skillUploadRef}
+					fileUploadRef={fileUploadRef}
 					onSkillUploadChange={handleSkillUploadChange}
+					onFileUploadChange={handleFileUploadChange}
+					searchInputRef={searchInputRef}
 					searchQuery={searchQuery}
 					onSearchQueryChange={setSearchQuery}
 					typeFilter={typeFilter}
 					onTypeFilterChange={setTypeFilter}
+					sortMode={sortMode}
+					onSortModeChange={setSortMode}
 					showFlatList={showFlatList}
 					arboristData={arboristData}
 					allFiles={allFiles}
 					filteredFiles={filteredFiles}
+					folderCount={folderCount}
 					treeRef={treeRef}
 					treeContainerRef={treeContainerRef}
 					treeHeight={treeHeight}
@@ -579,10 +653,14 @@ export function WorkspaceBrowser({ onPreviewFile, variant = "workspace" }: { onP
 					onToggleSelectAllFiles={toggleSelectAllFiles}
 					onToggleSelectedFile={toggleSelectedFile}
 					onAddSelectedFile={addSelectedFile}
+					onAddSelectedToChat={() => {
+						handleAttachFilesToChat(selectedFileIds);
+						exitMultiSelect();
+					}}
 					onOpenArtifactFile={openArtifactFile}
 					onOpenFileMenuWithKeyboard={openFileMenuWithKeyboard}
 					onOpenCtxMenu={setCtxMenu}
-					hasOpenOverlay={Boolean(ctxMenu || deleteConfirm)}
+					hasOpenOverlay={Boolean(ctxMenu || deleteConfirm || privateSkillDialog)}
 					onRequestDeleteSelected={() => setDeleteConfirm({ ids: selectedFileIds })}
 					onCreate={onCreate}
 					onRename={onRename}
@@ -593,6 +671,16 @@ export function WorkspaceBrowser({ onPreviewFile, variant = "workspace" }: { onP
 					onDragOver={handleDragOver}
 					onDragLeave={handleDragLeave}
 					onDrop={handleDrop}
+					privateSkills={privateSkillsState.skills}
+					privateSkillsLoading={privateSkillsState.isLoading}
+					privateSkillsBusy={privateSkillsState.isSaving}
+					privateSkillsCollapsed={privateSkillsCollapsed}
+					onTogglePrivateSkillsCollapsed={() => setPrivateSkillsCollapsed((prev) => !prev)}
+					onOpenPrivateSkillDialog={setPrivateSkillDialog}
+					onDropSkillFile={(file) => {
+						void privateSkillsState.importSkillFile(file).catch(() => {});
+					}}
+					onUsePrivateSkill={handleUsePrivateSkill}
 				/>
 			) : null}
 
@@ -650,28 +738,12 @@ export function WorkspaceBrowser({ onPreviewFile, variant = "workspace" }: { onP
 						    of the whole window; it sits outside the hidden editor layer so
 						    it stays visible when the editor tab is backgrounded. */}
 						{wordLeaveConfirm ? (
-							<Dialog scoped label={t("wordEditor.closeTitle")} className="inno-word-confirm-dialog p-0" onClose={() => { if (!wordSaving) setWordLeaveConfirm(null); }}>
-								<ConfirmCard
-									className="inno-word-confirm-card w-[min(480px,calc(100%-32px))]"
-									icon={<AlertTriangle size={20} className="shrink-0 text-[var(--inno-warning,var(--inno-accent))]" />}
-									title={t("wordEditor.closeTitle")}
-									description={t("wordEditor.closeMessage")}
-									actions={
-										<>
-											<PromptButton variant="secondary" disabled={wordSaving} onClick={() => setWordLeaveConfirm(null)}>
-												{t("wordEditor.continueEditing")}
-											</PromptButton>
-											<PromptButton variant="secondary" disabled={wordSaving} onClick={() => void finishWordLeave("discard", wordLeaveConfirm.tabKey)}>
-												{t("wordEditor.discard")}
-											</PromptButton>
-											<PromptButton variant="primary" disabled={wordSaving} onClick={() => void finishWordLeave("save", wordLeaveConfirm.tabKey)}>
-												{wordSaving ? <Spinner size={14} /> : <Save size={14} />}
-												{t("wordEditor.saveAndClose")}
-											</PromptButton>
-										</>
-									}
-								/>
-							</Dialog>
+							<WordLeaveConfirmDialog
+								saving={wordSaving}
+								onContinue={() => setWordLeaveConfirm(null)}
+								onDiscard={() => void finishWordLeave("discard", wordLeaveConfirm.tabKey)}
+								onSaveAndClose={() => void finishWordLeave("save", wordLeaveConfirm.tabKey)}
+							/>
 						) : null}
 
 						</div>
@@ -683,11 +755,39 @@ export function WorkspaceBrowser({ onPreviewFile, variant = "workspace" }: { onP
 				state={ctxMenu}
 				treeRef={treeRef}
 				onOpenFile={openArtifactFile}
+				onAttachFile={isSidebar ? (path) => handleAttachFilesToChat([path]) : undefined}
+				onOpenSourceSession={isSidebar ? (sessionId) => { void useSessionsStore.getState().openSession(sessionId); } : undefined}
+				onTogglePin={isSidebar ? handleTogglePin : undefined}
+				isPinned={!ctxMenu.isDir && pinnedSet.has(ctxMenu.nodePath)}
+				sourceSessionId={!ctxMenu.isDir ? sourceSessionByPath.get(ctxMenu.nodePath) : undefined}
+				onUploadFiles={isSidebar ? () => fileUploadRef.current?.click() : undefined}
 				onClose={() => {
 					setCtxMenu(null);
 					if (ctxMenu.trigger) focusWithoutTooltip(ctxMenu.trigger);
 				}}
 			/> : null}
+
+			{/* Private Skill Dialogs */}
+			{privateSkillDialog ? (
+				<PrivateSkillDialogHost
+					dialog={privateSkillDialog}
+					workspaceId={state.activeWorkspaceId}
+					workspaceName={activeWorkspaceName || t("workspace.title")}
+					allSkills={privateSkillsState.skills}
+					busy={privateSkillsState.isSaving}
+					onClose={() => setPrivateSkillDialog(null)}
+					onChangeMode={setPrivateSkillDialog}
+					onUseInChat={handleUsePrivateSkill}
+					onOpenInPreview={(path) => openArtifactFile(path, state.activeWorkspaceId)}
+					onCreate={privateSkillsState.createSkill}
+					onUpdate={privateSkillsState.updateSkill}
+					onDelete={privateSkillsState.deleteSkill}
+					onContentSaved={async () => {
+						await privateSkillsState.reload();
+						await useWorkspaceStore.getState().loadTree();
+					}}
+				/>
+			) : null}
 
 			{/* Delete Confirmation */}
 			{deleteConfirm && <DeleteConfirm paths={deleteConfirm.ids} onConfirm={() => void handleConfirmDelete()} onCancel={() => setDeleteConfirm(null)} />}

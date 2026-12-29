@@ -15,6 +15,9 @@ import {
 } from "../api/workspace.js";
 import type { WorkspaceActivity, WorkspaceFileDetail, WorkspaceTree } from "../types/workspace.js";
 import { DEFAULT_UPLOAD_MAX_BYTES, getOversizedFiles, UploadLimitError } from "../utils/upload-limits.js";
+import { workspacePinBucketKey } from "./workspace-pins.js";
+import { createWorkspacePinHelpers, isValidRecentFile, languageFromPath, readRecentFiles, RECENT_FILES_KEY } from "./workspace-store-helpers.js";
+export { workspacePinBucketKey };
 
 export interface StreamingWorkspacePreview {
 	id: string;
@@ -92,17 +95,6 @@ const emptyFilePreview = (): FilePreviewState => ({
 	error: "",
 	requestId: 0,
 });
-const RECENT_FILES_KEY = "inno.recentWorkspaceFiles";
-
-function readRecentFiles(): RecentWorkspaceFile[] {
-	try {
-		const stored: unknown = typeof localStorage === "undefined" ? [] : JSON.parse(localStorage.getItem(RECENT_FILES_KEY) || "[]");
-		if (!Array.isArray(stored)) return [];
-		return stored.filter((file): file is RecentWorkspaceFile => file && (file.workspaceId === null || typeof file.workspaceId === "string")
-			&& typeof file.path === "string" && file.path.length > 0 && !file.path.startsWith("/") && !/^[A-Za-z]:/.test(file.path) && !file.path.split(/[\\/]/).includes("..")
-			&& typeof file.name === "string" && typeof file.openedAt === "number" && Number.isFinite(file.openedAt)).slice(0, 40);
-	} catch { return []; }
-}
 
 export function getActivePreviewTab(
 	state: Pick<WorkspaceStoreState, "previewTabs" | "activePreviewPath">,
@@ -122,6 +114,8 @@ export interface WorkspaceStoreState {
 	previewTabs: WorkspacePreviewTab[];
 	/** Persist only bounded open-history metadata; drafts remain owned by tabs. */
 	recentFiles: RecentWorkspaceFile[];
+	/** Live map of workspace bucket key -> pinned keys (`file:<path>`) synced between sidebar and start page. */
+	pinnedKeysByWorkspace: Record<string, string[]>;
 	activity: WorkspaceActivity;
 	activityError: string;
 	/** Opaque tab key (workspace + relative path), not a filesystem path. */
@@ -142,6 +136,9 @@ export interface WorkspaceStoreState {
 	openStartPage: () => void;
 	newStartPage: () => void;
 	hydrateRecentFiles: (serverFiles: unknown) => void;
+	ensurePinsLoaded: (workspaceId: string | null) => string[];
+	togglePinnedFile: (workspaceId: string | null, path: string) => boolean;
+	renamePinnedFile: (workspaceId: string | null, oldPath: string, newPath: string) => void;
 	activatePreview: (path: string) => void;
 	closePreview: (path: string, options?: { skipDirtyConfirm?: boolean }) => void;
 	closeOtherPreviews: (path: string) => void;
@@ -263,7 +260,9 @@ export function createWorkspaceStore() {
 			);
 		};
 
+		const pins = createWorkspacePinHelpers(get, set);
 		const relocatePreviews = (oldPath: string, newPath: string, workspaceId: string | null): void => {
+			pins.relocate(oldPath, newPath, workspaceId);
 			const state = get();
 			const nextRecent = state.recentFiles.map((item) => {
 				if (item.workspaceId !== workspaceId || (item.path !== oldPath && !item.path.startsWith(`${oldPath}/`))) return item;
@@ -498,6 +497,7 @@ export function createWorkspaceStore() {
 			tree: null,
 			previewTabs: [],
 			recentFiles: readRecentFiles(),
+			pinnedKeysByWorkspace: {},
 			activity: { files: [], trackingIncomplete: false },
 			activityError: "",
 			activePreviewPath: null,
@@ -555,15 +555,15 @@ export function createWorkspaceStore() {
 					if (existing.length > 0) void saveRecentFiles(existing).catch(() => {});
 					return;
 				}
-				const valid = serverFiles.filter((file): file is RecentWorkspaceFile => Boolean(file)
-					&& (file.workspaceId === null || typeof file.workspaceId === "string")
-					&& typeof file.path === "string" && file.path.length > 0 && !file.path.startsWith("/") && !/^[A-Za-z]:/.test(file.path) && !file.path.split(/[\\/]/).includes("..")
-					&& typeof file.name === "string" && typeof file.openedAt === "number" && Number.isFinite(file.openedAt)).slice(0, 40);
+				const valid = serverFiles.filter(isValidRecentFile).slice(0, 40);
 				if (valid.length > 0) {
 					set({ recentFiles: valid });
 					persistRecentFiles(valid, false);
 				}
 			},
+			ensurePinsLoaded: (workspaceId) => pins.ensureLoaded(workspaceId),
+			togglePinnedFile: (workspaceId, path) => pins.toggle(workspaceId, path),
+			renamePinnedFile: (workspaceId, oldPath, newPath) => pins.relocate(oldPath, newPath, workspaceId),
 
 			activatePreview,
 			closePreview,
@@ -817,6 +817,7 @@ export function createWorkspaceStore() {
 				set({ isMutating: true });
 				try {
 					await deleteWorkspaceItem(path, workspaceId ?? undefined);
+					pins.remove(path, workspaceId);
 					const nextRecent = get().recentFiles.filter(
 						(item) => item.workspaceId !== workspaceId || (item.path !== path && !item.path.startsWith(`${path}/`)),
 					);
@@ -892,18 +893,3 @@ export function createWorkspaceStore() {
 }
 
 export const useWorkspaceStore = createWorkspaceStore();
-
-function languageFromPath(path: string): string {
-	const lower = path.toLowerCase();
-	if (lower.endsWith(".ts") || lower.endsWith(".tsx")) return "typescript";
-	if (lower.endsWith(".js") || lower.endsWith(".jsx") || lower.endsWith(".mjs") || lower.endsWith(".cjs")) return "javascript";
-	if (lower.endsWith(".py")) return "python";
-	if (lower.endsWith(".md") || lower.endsWith(".markdown")) return "markdown";
-	if (lower.endsWith(".html") || lower.endsWith(".htm")) return "html";
-	if (lower.endsWith(".css") || lower.endsWith(".scss") || lower.endsWith(".less")) return "css";
-	if (lower.endsWith(".json") || lower.endsWith(".jsonl")) return "json";
-	if (lower.endsWith(".yaml") || lower.endsWith(".yml")) return "yaml";
-	if (lower.endsWith(".sql")) return "sql";
-	if (lower.endsWith(".sh") || lower.endsWith(".bash") || lower.endsWith(".zsh")) return "bash";
-	return "plaintext";
-}

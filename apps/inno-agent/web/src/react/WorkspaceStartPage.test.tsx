@@ -370,4 +370,43 @@ describe("WorkspaceStartPage v2", () => {
 		});
 		expect(JSON.parse(window.localStorage.getItem("inno-start-pins:current") ?? "[]")).toEqual(["file:slides.pptx"]);
 	});
+
+	it("auto-loads a missing tree at most once on failure and keeps the error visible until manual refresh", async () => {
+		const loadTree = vi.fn(async () => {
+			useWorkspaceStore.setState({ isLoadingTree: true, error: "" });
+			await Promise.resolve();
+			useWorkspaceStore.setState({ tree: null, error: "network", isLoadingTree: false });
+		});
+		useWorkspaceStore.setState({ tree: null, isLoadingTree: false, error: "", loadTree });
+
+		render(<WorkspaceStartPage />);
+
+		await vi.waitFor(() => {
+			expect(screen.getByRole("alert").textContent).toBe("workspaceStart.loadFailed");
+		});
+		expect(loadTree).toHaveBeenCalledTimes(1);
+
+		fireEvent.click(screen.getByRole("button", { name: "workspaceStart.refresh" }));
+		await vi.waitFor(() => {
+			expect(loadTree).toHaveBeenCalledTimes(2);
+		});
+		expect(screen.getByRole("alert").textContent).toBe("workspaceStart.loadFailed");
+	});
+
+	it("does not loop auto-load when loadTree leaves both tree null and error empty", async () => {
+		const loadTree = vi.fn(async () => {
+			useWorkspaceStore.setState({ isLoadingTree: true, error: "" });
+			await Promise.resolve();
+			useWorkspaceStore.setState({ tree: null, error: "", isLoadingTree: false });
+		});
+		useWorkspaceStore.setState({ tree: null, isLoadingTree: false, error: "", loadTree });
+
+		render(<WorkspaceStartPage />);
+
+		await vi.waitFor(() => {
+			expect(loadTree).toHaveBeenCalledTimes(1);
+		});
+		await new Promise((resolve) => setTimeout(resolve, 20));
+		expect(loadTree).toHaveBeenCalledTimes(1);
+	});
 });

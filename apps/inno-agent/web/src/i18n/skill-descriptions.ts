@@ -348,6 +348,18 @@ export function getFriendlySkillName(name: string, language: string, generated?:
 	return names[name as keyof typeof ZH_CN_SKILL_NAMES] ?? generated?.displayName[localeKey(language)] ?? name;
 }
 
+/** Prefer an explicit custom displayName (when distinct from slug), else fall back to friendly/localized copy. */
+export function resolveSkillDisplayLabel(
+	key: string,
+	displayName: string | undefined,
+	language: string,
+	generated?: SkillDisplayCopy,
+): string {
+	const trimmed = displayName?.trim();
+	if (trimmed && trimmed !== key) return trimmed;
+	return getFriendlySkillName(key, language, generated);
+}
+
 const EN_SKILL_SHORT_NAMES: Partial<Record<string, string>> = {
 	"k12-lesson-planning": "Lesson Prep",
 	"k12-lesson-differentiation": "Differentiation",

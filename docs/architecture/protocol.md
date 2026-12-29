@@ -18,6 +18,12 @@
    - `GET /api/diagnostics`（支持 `?format=prometheus`）；
    - `GET/POST /api/diagnostics/bundle`（导出脱敏日志、诊断快照与可选客户端日志）。
 6. **高流量写校验**：统一使用 `@earendil-works/pi-schema`（`apps/inno-agent/src/server/route-schemas.ts` 的 `openObj`）。
+7. **工作区私有技能 CRUD（`apps/inno-agent/src/server/routes/workspace-private-skills.ts`）**：
+   - `GET /api/workspace/skills?workspaceId=`：返回 `<workspace>/.skills/` 下的结构化技能列表（`key / displayName / description / icon / format / path / updatedAt`，兼容 `<key>/SKILL.md` 与存量单文件 `<key>.md`）；
+   - `POST /api/workspace/skills`：新建 `.skills/<key>/SKILL.md`（key 限定 `/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/`）；
+   - `PATCH /api/workspace/skills/:key`：更新元信息、8 款预设图标或改 key（存量单文件编辑后自动规范为 `<key>/SKILL.md`）；
+   - `GET /api/workspace/skills/:key/content?workspaceId=` / `PUT /api/workspace/skills/:key/content`：读取 `SKILL.md` 原文与目录树、保存完整 `SKILL.md` 内容（单文件自动规范为 `<key>/SKILL.md`）；
+   - `DELETE /api/workspace/skills/:key?workspaceId=`：安全删除对应私有技能目录或单文件；变更均触发 `scheduleSkillsReload()`。
 
 ---
 

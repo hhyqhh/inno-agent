@@ -149,10 +149,11 @@ export function createChannelTools(deps: ChannelToolsDeps): ToolDefinition[] {
 		label: "发送文件到渠道",
 		annotations: { readOnly: false, idempotent: true, external: true },
 		description:
-			"把工作区里的某个文件发送到聊天渠道（如飞书）。" +
+			"把工作区里的某个文件发送到聊天渠道（支持 feishu/wechat/qq/wecom）。" +
 			"当用户说「把 xxx 文件发给我」「发送到飞书/微信」「整理好后推给我」时调用。" +
-			"filePath 是相对于当前工作区的路径。channel 可选，缺省时使用消息来源渠道的默认推送目标。" +
-			"注意：微信(iLink) 渠道暂不支持发送文件；如果用户未配置任何渠道，会返回提示让用户去配置。",
+			"filePath 必须是相对于当前工作区的路径，发送前先确认文件确实存在。" +
+			"channel 缺省时：若只启用一个渠道或消息带 `[消息来源渠道: …]` 则自动使用，否则按用户自然语言指定；多渠道且无法判断时先询问用户。" +
+			"注意：微信(iLink) 暂不支持发送文件（明确告知限制并可建议改用飞书）；若未配置任何渠道，如实转达工具提示，不要假装已发送。",
 		parameters: toolObj({
 			filePath: str({ description: "要发送的文件路径（相对于当前工作区）" }),
 			channel: opt(

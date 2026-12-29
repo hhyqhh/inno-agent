@@ -8,7 +8,15 @@ import { resolveRuntimePaths } from "../../runtime.js";
 import type { RunRecordStore } from "../../terminal/run-record-store.js";
 import type { AgentCapabilityBundle } from "../capabilities.js";
 import { extractUsage } from "../observability-extension.js";
-import { INNO_SYSTEM_PROMPT } from "../system-prompt.js";
+import {
+	INNO_SYSTEM_PROMPT,
+	L1_PROMPT_HINT,
+	L2_PROMPT_HINT,
+	L3_PROMPT_HINT,
+	OFFICE_PROMPT_HINT,
+	TODO_PROMPT_HINT,
+	WEB_ACCESS_PROMPT_HINT,
+} from "../system-prompt.js";
 import { createRemoteHostTools, type WorkerHostRpcClient } from "../worker-host-rpc.js";
 import type { TurnWorkspaceSnapshot } from "../worker-protocol.js";
 import {
@@ -104,6 +112,109 @@ describe("workspace-context prefix-cache ordering", () => {
 		const stablePrefix1 = turn1.systemPrompt.slice(0, turn1.systemPrompt.indexOf("[L3 Recall Turn 1]"));
 		const stablePrefix2 = turn2.systemPrompt.slice(0, turn2.systemPrompt.indexOf("[L3 Recall Turn 2]"));
 		expect(stablePrefix1).toBe(stablePrefix2);
+	});
+
+	it("injects L1/L2/L3 and Office prompt hints only when enabled in config", async () => {
+		const paths = resolveRuntimePaths({
+			home: dir,
+			dataDir: join(dir, "data"),
+			workspaceDir: join(dir, "workspace"),
+		});
+		mkdirSync(paths.workspaceDir, { recursive: true });
+
+		const handlers: Array<(event: { type: string; prompt: string; systemPrompt: string }, ctx: unknown) => Promise<{ systemPrompt: string }>> = [];
+		const pi = {
+			on: (event: string, handler: (typeof handlers)[number]) => {
+				if (event === "before_agent_start") handlers.push(handler);
+			},
+		} as unknown as ExtensionAPI;
+
+		const configHolder = {
+			current: {
+				providers: {},
+				plugins: {},
+			} as InnoConfig,
+		};
+
+		registerWorkspaceContextHook(pi, configHolder, paths, { tools: [] } as AgentCapabilityBundle, {
+			getCurrentSessionId: () => "sess-flags",
+		});
+		const hookCtx = { sessionManager: { getSessionFile: () => "/tmp/sess-flags.jsonl" } };
+
+		const defaultOut = await handlers[0]({ type: "before_agent_start", prompt: "hi", systemPrompt: "<base>" }, hookCtx);
+		expect(defaultOut.systemPrompt).toContain(INNO_SYSTEM_PROMPT);
+		expect(defaultOut.systemPrompt).toContain(L1_PROMPT_HINT);
+		expect(defaultOut.systemPrompt).toContain(L2_PROMPT_HINT);
+		expect(defaultOut.systemPrompt).toContain(L3_PROMPT_HINT);
+		expect(defaultOut.systemPrompt).toContain(OFFICE_PROMPT_HINT);
+		expect(defaultOut.systemPrompt).toContain(TODO_PROMPT_HINT.trim());
+		expect(defaultOut.systemPrompt).toContain(WEB_ACCESS_PROMPT_HINT.trim());
+
+		configHolder.current = {
+			providers: {},
+			memory: { l1Enabled: false, l2Enabled: false, l3Enabled: false },
+			plugins: {
+				officeEngine: { enabled: false },
+				todo: { enabled: false },
+				webAccess: { enabled: false },
+			},
+		} as InnoConfig;
+
+		const disabledOut = await handlers[0]({ type: "before_agent_start", prompt: "hi", systemPrompt: "<base>" }, hookCtx);
+		expect(disabledOut.systemPrompt).toContain(INNO_SYSTEM_PROMPT);
+		expect(disabledOut.systemPrompt).not.toContain(L1_PROMPT_HINT);
+		expect(disabledOut.systemPrompt).not.toContain(L2_PROMPT_HINT);
+		expect(disabledOut.systemPrompt).not.toContain(L3_PROMPT_HINT);
+		expect(disabledOut.systemPrompt).not.toContain(OFFICE_PROMPT_HINT);
+		expect(disabledOut.systemPrompt).not.toContain(TODO_PROMPT_HINT.trim());
+		expect(disabledOut.systemPrompt).not.toContain(WEB_ACCESS_PROMPT_HINT.trim());
+	});
+
+	it("passes sessionId to getSystemContextSections and invalidates snapshot on session_compact", async () => {
+		const paths = resolveRuntimePaths({
+			home: dir,
+			dataDir: join(dir, "data"),
+			workspaceDir: join(dir, "workspace"),
+		});
+		mkdirSync(paths.workspaceDir, { recursive: true });
+
+		const beforeStartHandlers: Array<(event: { type: string; prompt: string; systemPrompt: string }, ctx: unknown) => Promise<{ systemPrompt: string }>> = [];
+		const compactHandlers: Array<(event: unknown, ctx: unknown) => void> = [];
+		const pi = {
+			on: (event: string, handler: (...args: never[]) => unknown) => {
+				if (event === "before_agent_start") beforeStartHandlers.push(handler as (typeof beforeStartHandlers)[number]);
+				if (event === "session_compact") compactHandlers.push(handler as (typeof compactHandlers)[number]);
+			},
+		} as unknown as ExtensionAPI;
+
+		const seenSessionIds: Array<string | undefined> = [];
+		const invalidatedIds: Array<string | undefined> = [];
+		const capabilities: AgentCapabilityBundle = {
+			tools: [],
+			getSystemContextSections: async (input) => {
+				seenSessionIds.push(input?.sessionId);
+				return ["[L1 Snapshot]"];
+			},
+			invalidateSessionSnapshot: (sessionId) => {
+				invalidatedIds.push(sessionId);
+			},
+		};
+
+		registerWorkspaceContextHook(
+			pi,
+			{ current: { providers: {}, plugins: {} } as InnoConfig },
+			paths,
+			capabilities,
+			{ getCurrentSessionId: () => "sess-compact" },
+		);
+
+		const hookCtx = { sessionManager: { getSessionFile: () => "/tmp/sess-compact.jsonl" } };
+		await beforeStartHandlers[0]({ type: "before_agent_start", prompt: "hello", systemPrompt: "<base>" }, hookCtx);
+		expect(seenSessionIds).toEqual(["sess-compact"]);
+
+		expect(compactHandlers).toHaveLength(1);
+		compactHandlers[0]({ reason: "threshold" }, hookCtx);
+		expect(invalidatedIds).toEqual(["sess-compact"]);
 	});
 });
 
@@ -278,7 +389,12 @@ describe("workspace-guard worker fail-closed and snapshot enforcement", () => {
 
 		// Pure helpers
 		expect(resolveEffectiveSkillScope(undefined, false)).toBe("all");
-		expect(resolveEffectiveSkillScope(undefined, true)).toBe("selected");
+		expect(resolveEffectiveSkillScope(undefined, true)).toBe("all");
+		expect(resolveEffectiveSkillScope({ workspaceId: "tmp", isTemp: true }, true)).toBe("all");
+		expect(resolveEffectiveSkillScope({ workspaceId: "channel-feishu" }, true)).toBe("all");
+		expect(resolveEffectiveSkillScope({ workspaceId: "workspace-abc" }, true)).toBe("all");
+		expect(resolveEffectiveSkillScope({ workspaceId: "preset-lesson-plan" }, true)).toBe("selected");
+		expect(resolveEffectiveSkillScope({ workspaceId: "preset-lesson-plan", skillScope: "all" }, true)).toBe("all");
 		expect(resolveEffectiveSkillScope({ skillNames: ["math-prep"] }, false)).toBe("selected");
 		expect(resolveEffectiveSkillScope({ skillScope: "all", skillNames: ["math-prep"] }, true)).toBe("all");
 		expect(resolveEffectiveSkillScope({ skillScope: "selected", skillNames: [] }, false)).toBe("selected");
@@ -338,17 +454,44 @@ describe("workspace-guard worker fail-closed and snapshot enforcement", () => {
 		expect(selectedOut.systemPrompt).toContain("<name>math-prep</name>");
 		expect(selectedOut.systemPrompt).not.toContain("<name>docx</name>");
 
-		// 3. Private-skills workspace without explicit skillScope -> strips global skills, keeps private skill
+		// 3. Preset workspace with private skills and no explicit skillScope -> strips global skills, keeps private skill
 		snapshot = {
-			workspaceId: "ws-private",
+			workspaceId: "preset-private",
 			workspaceDir: wsPrivate,
 			linkedWorkspaces: [],
 			relatedSessionIds: [],
 			hasLinkedWorkspaces: false,
 		};
-		const privateOut = await handlers[0]({ type: "before_agent_start", prompt: "hi", systemPrompt: basePromptWithSkills }, hookCtx);
-		expect(privateOut.systemPrompt).not.toContain("<name>math-prep</name>");
-		expect(privateOut.systemPrompt).not.toContain("<name>docx</name>");
-		expect(privateOut.systemPrompt).toContain("local-only");
+		const presetPrivateOut = await handlers[0]({ type: "before_agent_start", prompt: "hi", systemPrompt: basePromptWithSkills }, hookCtx);
+		expect(presetPrivateOut.systemPrompt).not.toContain("<name>math-prep</name>");
+		expect(presetPrivateOut.systemPrompt).not.toContain("<name>docx</name>");
+		expect(presetPrivateOut.systemPrompt).toContain("local-only");
+
+		// 4. Temp workspace with stray private skills -> keeps all global skills (never silently wipes globals)
+		snapshot = {
+			workspaceId: "tmp",
+			workspaceDir: wsPrivate,
+			isTemp: true,
+			linkedWorkspaces: [],
+			relatedSessionIds: [],
+			hasLinkedWorkspaces: false,
+		};
+		const tempWithPrivateOut = await handlers[0]({ type: "before_agent_start", prompt: "hi", systemPrompt: basePromptWithSkills }, hookCtx);
+		expect(tempWithPrivateOut.systemPrompt).toContain("<name>math-prep</name>");
+		expect(tempWithPrivateOut.systemPrompt).toContain("<name>docx</name>");
+		expect(tempWithPrivateOut.systemPrompt).toContain("local-only");
+
+		// 5. Normal workspace with private skills and no explicit skillScope -> keeps both global and private skills
+		snapshot = {
+			workspaceId: "workspace-normal",
+			workspaceDir: wsPrivate,
+			linkedWorkspaces: [],
+			relatedSessionIds: [],
+			hasLinkedWorkspaces: false,
+		};
+		const normalWithPrivateOut = await handlers[0]({ type: "before_agent_start", prompt: "hi", systemPrompt: basePromptWithSkills }, hookCtx);
+		expect(normalWithPrivateOut.systemPrompt).toContain("<name>math-prep</name>");
+		expect(normalWithPrivateOut.systemPrompt).toContain("<name>docx</name>");
+		expect(normalWithPrivateOut.systemPrompt).toContain("local-only");
 	});
 });

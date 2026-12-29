@@ -395,9 +395,9 @@ export function createOcrTools(
 		annotations: { readOnly: true, idempotent: true, external: true },
 		description:
 			"调用百度 vl-ocr（PaddleOCR-VL）API 提取图片中的文字，返回 markdown 文本。" +
-			"当当前接入的模型不支持图片识别，或图片识别失败时调用。" +
-			"filePath 可以是工作区相对路径，也可以是 http(s) URL。" +
-			"支持 PNG / JPG / JPEG / GIF / WEBP / TIFF / PDF 等常见格式。",
+			"仅当当前接入的模型不支持图片输入、无法直接看清图片，或图片识别失败时调用；若模型原生支持识图且可正常读取，直接处理无需调用。" +
+			"用户通过对话框上传的图片路径会在本轮 prompt 开头以 `.chat-images/...` 列出，直接将该路径传给 filePath 即可；也支持其他工作区相对路径或 http(s) URL（支持 PNG/JPG/JPEG/GIF/WEBP/TIFF/PDF）。" +
+			"若工具提示未配置 OCR API token，如实告知用户在设置中填入后重试。",
 		parameters: toolObj({
 			filePath: str({
 				description: "要识别的图片路径（工作区相对路径、绝对路径或 http(s) URL）",

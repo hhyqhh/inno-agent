@@ -17,7 +17,15 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import type { ConfigHolder } from "../config-holder.js";
 import type { AgentCapabilityBundle } from "../capabilities.js";
-import { INNO_SYSTEM_PROMPT, TODO_PROMPT_HINT, WEB_ACCESS_PROMPT_HINT } from "../system-prompt.js";
+import {
+	INNO_SYSTEM_PROMPT,
+	L1_PROMPT_HINT,
+	L2_PROMPT_HINT,
+	L3_PROMPT_HINT,
+	OFFICE_PROMPT_HINT,
+	TODO_PROMPT_HINT,
+	WEB_ACCESS_PROMPT_HINT,
+} from "../system-prompt.js";
 import { fingerprintAssembly } from "../assembly-fingerprint.js";
 import { resolvePluginFile } from "../permission-system-config.js";
 import { logger } from "../../logger.js";
@@ -336,21 +344,35 @@ const lastPrefixFingerprints = new Map<string, string>();
 
 /**
  * Resolve the effective global-skill scope for a workspace.
- * - Explicit `skillScope` ("all" | "selected") always wins.
+ * - Temporary (`isTemp` / `tmp`) and `channel-*` workspaces always keep `"all"`
+ *   so stray files under `.skills/` can never strip global skills from workspaces
+ *   that have no skill-scope settings UI.
+ * - Explicit `skillScope` ("all" | "selected") always wins on normal/preset workspaces.
  * - Legacy workspaces without `skillScope`:
  *   - non-empty `skillNames` -> "selected" (enforce configured allowlist)
- *   - private `.skills/` present -> "selected" (avoid leaking unrelated global skills into preset/private workspaces)
- *   - otherwise -> "all" (preserve existing behavior for legacy, temp, and channel workspaces)
+ *   - preset workspaces (`preset-*`) with private `.skills/` -> "selected"
+ *     (avoid leaking unrelated global skills into focused preset templates)
+ *   - otherwise -> "all" (adding a private skill to a normal workspace never
+ *     silently hides all global skills)
  */
 export function resolveEffectiveSkillScope(
-	config: { skillScope?: WorkspaceSkillScope; skillNames?: readonly string[] } | null | undefined,
+	config: {
+		workspaceId?: string;
+		isTemp?: boolean;
+		skillScope?: WorkspaceSkillScope;
+		skillNames?: readonly string[];
+	} | null | undefined,
 	hasPrivateSkills: boolean,
 ): WorkspaceSkillScope {
+	const workspaceId = config?.workspaceId;
+	if (config?.isTemp || workspaceId === "tmp" || workspaceId?.startsWith("channel-")) {
+		return "all";
+	}
 	if (config?.skillScope === "all" || config?.skillScope === "selected") {
 		return config.skillScope;
 	}
 	if ((config?.skillNames?.length ?? 0) > 0) return "selected";
-	if (hasPrivateSkills) return "selected";
+	if (hasPrivateSkills && workspaceId?.startsWith("preset-")) return "selected";
 	return "all";
 }
 
@@ -417,6 +439,25 @@ export function registerWorkspaceContextHook(
 	capabilities: AgentCapabilityBundle,
 	deps?: WorkspaceContextDeps,
 ): void {
+	const resolveSessionSnapshotKey = (ctx?: {
+		sessionManager?: { getSessionFile?: () => string | undefined };
+	}): string => {
+		const directId = deps?.getCurrentSessionId?.();
+		if (directId) return directId;
+		const sessionFile = ctx?.sessionManager?.getSessionFile?.();
+		return sessionFile ? (sessionFile.split(/[\\/]/).pop() ?? sessionFile) : "";
+	};
+
+	// Mirror ZCode's Prompt Snapshot lifecycle: refresh cached session-level
+	// system context (e.g. L1 snapshot) after compaction so the post-compaction
+	// turn picks up latest learner state cleanly without mid-session prefix churn.
+	if (capabilities.invalidateSessionSnapshot) {
+		pi.on("session_compact", (_event, ctx) => {
+			const snapshotKey = resolveSessionSnapshotKey(ctx);
+			capabilities.invalidateSessionSnapshot?.(snapshotKey || undefined);
+		});
+	}
+
 	pi.on("before_agent_start", async (event, ctx) => {
 		// Prefix-cache-friendly ordering (see minimax-code harness engineering):
 		// Keep byte-stable static instructions first (PI SDK base prompt, Inno
@@ -431,11 +472,13 @@ export function registerWorkspaceContextHook(
 		const wsContext = !snapshot && sessionId
 			? await deps?.workspaceRegistry?.getSessionWorkspaceContext(sessionId)
 			: undefined;
+		const workspaceId = snapshot ? snapshot.workspaceId : wsContext?.workspace?.id;
+		const isTemp = snapshot ? snapshot.isTemp : wsContext?.workspace?.isTemp;
 		const purpose = snapshot ? snapshot.purpose : wsContext?.workspace?.purpose;
 		const preferredSkills = snapshot ? snapshot.skillNames : wsContext?.workspace?.skillNames;
 		const configuredSkillScope = snapshot ? snapshot.skillScope : wsContext?.workspace?.skillScope;
 		const effectiveSkillScope = resolveEffectiveSkillScope(
-			{ skillScope: configuredSkillScope, skillNames: preferredSkills },
+			{ workspaceId, isTemp, skillScope: configuredSkillScope, skillNames: preferredSkills },
 			activeWorkspaceContext.privateSkillNames.size > 0,
 		);
 		const linkedWorkspaces = snapshot ? snapshot.linkedWorkspaces : (wsContext?.linkedWorkspaces ?? []);
@@ -450,6 +493,19 @@ export function registerWorkspaceContextHook(
 		}
 		sections.push(INNO_SYSTEM_PROMPT);
 
+		const memoryCfg = configHolder.current.memory;
+		if (memoryCfg?.l1Enabled !== false) {
+			sections.push(L1_PROMPT_HINT);
+		}
+		if (memoryCfg?.l2Enabled !== false) {
+			sections.push(L2_PROMPT_HINT);
+		}
+		if (memoryCfg?.l3Enabled !== false) {
+			sections.push(L3_PROMPT_HINT);
+		}
+		if (configHolder.current.plugins?.officeEngine?.enabled !== false) {
+			sections.push(OFFICE_PROMPT_HINT);
+		}
 		if (configHolder.current.plugins?.todo?.enabled !== false) {
 			sections.push(TODO_PROMPT_HINT);
 		}
@@ -483,14 +539,19 @@ export function registerWorkspaceContextHook(
 			if (linkedSkillsSection) sections.push(linkedSkillsSection);
 		}
 
+		const snapshotKey = resolveSessionSnapshotKey(ctx);
 		if (capabilities.getSystemContextSections) {
-			sections.push(...(await capabilities.getSystemContextSections()));
+			sections.push(
+				...(await capabilities.getSystemContextSections(
+					snapshotKey ? { sessionId: snapshotKey } : undefined,
+				)),
+			);
 		}
 
 		// Record byte-exact fingerprint of the static prompt prefix before appending
 		// per-turn volatile sections so unintended prompt-cache churn is observable.
 		const staticPrefixFp = fingerprintAssembly({ systemPrompt: sections.join("\n\n") }).systemPrompt;
-		const fpSessionKey = sessionId || ctx.sessionManager.getSessionFile?.() || "";
+		const fpSessionKey = snapshotKey;
 		if (fpSessionKey) {
 			const prevFp = lastPrefixFingerprints.get(fpSessionKey);
 			if (prevFp && prevFp !== staticPrefixFp) {

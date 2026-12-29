@@ -122,8 +122,9 @@ export function createTavilyTools(configHolder: ConfigHolder): ToolDefinition[] 
 		annotations: { readOnly: true, idempotent: true, external: true },
 		description:
 			"通过 Tavily 搜索引擎联网检索最新信息，返回结果标题、URL、内容摘要和可选的综合答案。" +
-			"当用户的问题涉及时事、最新资讯、超出知识截止日期的事实，或明确要求联网查询时使用。" +
-			"优先用用户的语言构造 query；复杂或时效性强的查询可将 searchDepth 设为 advanced。",
+			"当用户的问题涉及时事、最新资讯、超出知识截止日期的事实，或明确要求「查一下」「搜一下」「联网」时使用。" +
+			"优先用用户的语言构造 query；需要更全面结果时把 searchDepth 设为 advanced，查新闻把 topic 设为 news。" +
+			"回答时基于搜索结果作答并标注关键来源（标题/链接）；若工具提示未配置 Tavily API Key，如实告知用户在设置中填入后重试，不要编造结果。",
 		parameters: toolObj({
 			query: str({ description: "搜索查询词" }),
 			searchDepth: opt(

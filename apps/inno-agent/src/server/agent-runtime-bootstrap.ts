@@ -208,6 +208,7 @@ export async function initializeAgentRuntime(
 				return {
 					workspaceId,
 					workspaceDir: resolvedDir,
+					isTemp: wsContext?.workspace.isTemp,
 					purpose: wsContext?.workspace.purpose,
 					skillNames: wsContext?.workspace.skillNames,
 					skillScope: wsContext?.workspace.skillScope,

@@ -61,7 +61,10 @@ export function createSchedulerTools(jobStore: JobStore, channelRegistry?: Chann
 		label: "Create Scheduled Job",
 		annotations: { readOnly: false, idempotent: false },
 		description:
-			"创建一个定时任务。用户说「每天晚上9点提醒我复习」「每天提醒我打卡」或「设置一个每周总结」时调用。check_in_reminder 会在用户当天已完成全部学习计划后自动跳过提醒，学习打卡本身由今日学习任务的成功执行自动完成。cron 表达式示例：'0 21 * * *' 表示每天21:00，'0 9 * * 1' 表示每周一9:00。",
+			"创建一个定时任务。用户说「每天晚上9点提醒我复习」「每天提醒我打卡」或「设置一个每周总结」时调用。" +
+			"channel 规则：push_reminder 必须指定 channel；check_in_reminder 会在今日学习计划全部完成后自动跳过提醒（打卡由学习任务完成自动记录），未指定 channel 时保留为站内提醒。" +
+			"渠道选择顺序：用户自然语言指定 > 消息带 `[消息来源渠道: ...]` > 来源为 web/cli 且未指定时调用 ask_user_question 询问已启用的渠道（支持 feishu/qq/wechat/wecom）。" +
+			"cron 表达式示例：'0 21 * * *' 表示每天21:00，'0 9 * * 1' 表示每周一9:00。",
 		parameters: toolObj({
 			name: str({ description: "任务名称" }),
 			cron: str({ description: "Cron 表达式，如 '0 21 * * *'" }),

@@ -32,8 +32,10 @@ export interface AgentCapabilityBundle {
 	tools: ToolDefinition[];
 	/** Optional non-blocking warm-up called once at extension boot (e.g. L2/L3 index backfill). */
 	onBoot?: () => void;
-	/** Sections appended to the system prompt before each turn (e.g. L1 profile). */
-	getSystemContextSections?: () => Promise<string[]>;
+	/** Sections appended to the static system prompt prefix (e.g. session-pinned L1 snapshot). */
+	getSystemContextSections?: (input?: AgentPromptContextInput) => Promise<string[]>;
+	/** Clear any cached session-level system prompt snapshot (e.g. after compaction). */
+	invalidateSessionSnapshot?: (sessionId?: string) => void;
 	/** Turn-specific recall sections appended after workspace context (e.g. L3 recall). */
 	getTurnRecallSections?: (input: AgentPromptContextInput) => Promise<string[]>;
 	/** Post-turn hook called on `agent_end` (e.g. L3 incremental session indexing). */

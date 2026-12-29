@@ -36,6 +36,7 @@ export interface RemoteToolDescriptor {
 export interface TurnWorkspaceSnapshot {
 	workspaceId: string;
 	workspaceDir: string;
+	isTemp?: boolean;
 	purpose?: string;
 	skillNames?: string[];
 	skillScope?: "all" | "selected";

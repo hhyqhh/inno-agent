@@ -86,6 +86,46 @@ export const createDefaultCapabilities: AgentCapabilityFactory = (
 		}),
 	);
 
+	// Session-scoped L1 prompt snapshot (ZCode Prompt Snapshot pattern):
+	// Freeze the rendered L1 context pack on the first turn of each session so
+	// mid-session `recentEvents` updates and wall-clock `retrievability` decay
+	// do not churn the static system-prompt prefix and bust upstream KV caches.
+	// Refreshed automatically when onboarding completes (empty -> populated) or
+	// after `session_compact` via `invalidateSessionSnapshot`.
+	interface L1SessionSnapshot {
+		sections: string[];
+		isOnboarding: boolean;
+	}
+	const L1_SESSION_SNAPSHOT_MAX = 128;
+	const l1SessionSnapshots = new Map<string, L1SessionSnapshot>();
+
+	const storeL1Snapshot = (sessionKey: string, snapshot: L1SessionSnapshot): void => {
+		if (l1SessionSnapshots.has(sessionKey)) {
+			l1SessionSnapshots.delete(sessionKey);
+		} else if (l1SessionSnapshots.size >= L1_SESSION_SNAPSHOT_MAX) {
+			const oldestKey = l1SessionSnapshots.keys().next().value;
+			if (oldestKey !== undefined) l1SessionSnapshots.delete(oldestKey);
+		}
+		l1SessionSnapshots.set(sessionKey, snapshot);
+	};
+
+	const buildFreshL1Snapshot = async (
+		prefetchedProfile?: Awaited<ReturnType<typeof loadProfileAsync>>,
+	): Promise<L1SessionSnapshot> => {
+		const [profile, recentEvents] = await Promise.all([
+			prefetchedProfile !== undefined ? Promise.resolve(prefetchedProfile) : loadProfileAsync(paths.learnerDataDir),
+			loadRecentEventsAsync(paths.learnerDataDir, 8),
+		]);
+		const empty = isProfileEmpty(profile);
+		const sections: string[] = [];
+		if (empty) {
+			sections.push(ONBOARDING_GUIDE);
+		}
+		const contextPack = buildContextPack(profile, recentEvents);
+		sections.push(formatContextPackForPrompt(contextPack));
+		return { sections, isOnboarding: empty };
+	};
+
 	return {
 		tools,
 		onBoot() {
@@ -94,20 +134,44 @@ export const createDefaultCapabilities: AgentCapabilityFactory = (
 			void l2Memory.backfill();
 			void l3Memory.backfill();
 		},
-		async getSystemContextSections() {
-			const sections: string[] = [];
-			if (isL1Enabled()) {
-				const [profile, recentEvents] = await Promise.all([
-					loadProfileAsync(paths.learnerDataDir),
-					loadRecentEventsAsync(paths.learnerDataDir, 8),
-				]);
-				if (isProfileEmpty(profile)) {
-					sections.push(ONBOARDING_GUIDE);
-				}
-				const contextPack = buildContextPack(profile, recentEvents);
-				sections.push(formatContextPackForPrompt(contextPack));
+		async getSystemContextSections(input) {
+			const sessionKey = input?.sessionId?.trim() || ctx.getCurrentSessionId?.()?.trim() || "";
+			if (!isL1Enabled()) {
+				if (sessionKey) l1SessionSnapshots.delete(sessionKey);
+				return [];
 			}
-			return sections;
+
+			if (sessionKey) {
+				const cached = l1SessionSnapshots.get(sessionKey);
+				if (cached) {
+					if (!cached.isOnboarding) {
+						storeL1Snapshot(sessionKey, cached);
+						return [...cached.sections];
+					}
+					const currentProfile = await loadProfileAsync(paths.learnerDataDir);
+					if (isProfileEmpty(currentProfile)) {
+						storeL1Snapshot(sessionKey, cached);
+						return [...cached.sections];
+					}
+					const refreshed = await buildFreshL1Snapshot(currentProfile);
+					storeL1Snapshot(sessionKey, refreshed);
+					return [...refreshed.sections];
+				}
+			}
+
+			const snapshot = await buildFreshL1Snapshot();
+			if (sessionKey) {
+				storeL1Snapshot(sessionKey, snapshot);
+			}
+			return [...snapshot.sections];
+		},
+		invalidateSessionSnapshot(sessionId?: string) {
+			const key = sessionId?.trim();
+			if (key) {
+				l1SessionSnapshots.delete(key);
+			} else {
+				l1SessionSnapshots.clear();
+			}
 		},
 		async getTurnRecallSections(input) {
 			if (!isL3Enabled() || !input.prompt) return [];

@@ -1,6 +1,6 @@
 import { basename } from "node:path";
 import type { AgentSession, AgentSessionEvent } from "@earendil-works/pi-coding-agent";
-import type { ImageContent, UserMessage } from "@earendil-works/pi-ai";
+import type { ImageContent } from "@earendil-works/pi-ai";
 import { logger, runWithLogContext } from "../logger.js";
 import { telemetry } from "../telemetry/local-telemetry.js";
 import { LLMReplyLoopGuard, llmReplyLoopMessage } from "./llm-reply-loop-guard.js";
@@ -9,6 +9,7 @@ import {
 	isNativeImagePayloadError,
 	nativeImagesForSession,
 	promptWithNativeImageFallback,
+	type SteerTurnContextEntry,
 	withAttachmentContext,
 } from "./native-image-fallback.js";
 import { createPromptObserver, obsLogger } from "./observability-extension.js";
@@ -31,7 +32,7 @@ export interface ExecuteSessionPromptParams {
 	logAutoRetry?: boolean;
 	turnId?: string;
 	onPromptEvent: (event: AgentSessionEvent) => void;
-	getSteerContexts: () => UserMessage[];
+	getSteerContexts: () => readonly SteerTurnContextEntry[];
 	resetSteerContexts: () => void;
 }
 

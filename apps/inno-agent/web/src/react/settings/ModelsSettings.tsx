@@ -27,6 +27,7 @@ import type { InnoModelInfo, InnoProviderModel as ProviderModel, InnoSettings } 
 import {
 	Button,
 	ContextMenu,
+	type ContextMenuItem,
 	DropdownMenu,
 	DropdownMenuChoiceItem,
 	DropdownMenuContent,

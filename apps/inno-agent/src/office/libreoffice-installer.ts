@@ -1,13 +1,22 @@
 import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import { createWriteStream } from "node:fs";
 import { mkdir, mkdtemp, readdir, rename, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { logger } from "../logger.js";
+import { isBlockedProbeHost, readBoundedResponseText } from "../utils/network-safety.js";
 import { isWithin, resolveContainedPathAsync } from "../utils/path-safety.js";
 import { inspectOfficeEngine, setManagedLibreOfficeDir } from "./engine-locator.js";
 
 export const LIBREOFFICE_INSTALL_VERSION = "26.8.3";
+
+const MAX_DOWNLOAD_REDIRECTS = 5;
+const MAX_CHECKSUM_RESPONSE_BYTES = 16 * 1024;
+const TRUSTED_CHECKSUM_HOSTS = new Set([
+	"download.documentfoundation.org",
+	"downloadarchive.documentfoundation.org",
+]);
 
 export type LibreOfficeInstallStage =
 	| "idle"
@@ -66,21 +75,25 @@ export function resolveLibreOfficeDownloadSpec(
 	platform: NodeJS.Platform = process.platform,
 	arch: string = process.arch,
 	version: string = LIBREOFFICE_INSTALL_VERSION,
-): { url: string; filename: string; kind: "dmg" | "msi" } | null {
+): { url: string; checksumUrl: string; filename: string; kind: "dmg" | "msi" } | null {
 	if (platform === "darwin") {
 		const macArch = arch === "arm64" ? "aarch64" : "x86-64";
 		const urlArch = arch === "arm64" ? "aarch64" : "x86_64";
 		const filename = `LibreOffice_${version}_MacOS_${macArch}.dmg`;
+		const url = `https://download.documentfoundation.org/libreoffice/stable/${version}/mac/${urlArch}/${filename}`;
 		return {
-			url: `https://download.documentfoundation.org/libreoffice/stable/${version}/mac/${urlArch}/${filename}`,
+			url,
+			checksumUrl: `${url}.sha256`,
 			filename,
 			kind: "dmg",
 		};
 	}
 	if (platform === "win32") {
 		const filename = `LibreOffice_${version}_Win_x86-64.msi`;
+		const url = `https://download.documentfoundation.org/libreoffice/stable/${version}/win/x86_64/${filename}`;
 		return {
-			url: `https://download.documentfoundation.org/libreoffice/stable/${version}/win/x86_64/${filename}`,
+			url,
+			checksumUrl: `${url}.sha256`,
 			filename,
 			kind: "msi",
 		};
@@ -146,14 +159,121 @@ function runProcess(
 	});
 }
 
-async function downloadFileWithProgress(
+function assertSafeHttpsDownloadUrl(
+	rawUrl: string,
+	label: string,
+	allowedHosts?: ReadonlySet<string>,
+): URL {
+	let parsed: URL;
+	try {
+		parsed = new URL(rawUrl);
+	} catch {
+		throw new Error(`Invalid ${label} URL`);
+	}
+	if (parsed.protocol !== "https:") {
+		throw new Error(`Refusing insecure non-HTTPS ${label} URL (${parsed.protocol})`);
+	}
+	if (parsed.username || parsed.password) {
+		throw new Error(`Refusing ${label} URL with embedded credentials`);
+	}
+	if (isBlockedProbeHost(parsed.hostname)) {
+		throw new Error(`Refusing blocked ${label} host (${parsed.hostname})`);
+	}
+	if (allowedHosts && !allowedHosts.has(parsed.hostname.toLowerCase())) {
+		throw new Error(`Refusing untrusted ${label} host (${parsed.hostname})`);
+	}
+	return parsed;
+}
+
+const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
+
+export async function fetchHttpsWithSafeRedirects(
+	initialUrl: string,
+	signal: AbortSignal,
+	options?: {
+		label?: string;
+		allowedHosts?: ReadonlySet<string>;
+		maxRedirects?: number;
+		fetchImpl?: typeof fetch;
+	},
+): Promise<Response> {
+	const label = options?.label ?? "LibreOffice download";
+	const maxRedirects = options?.maxRedirects ?? MAX_DOWNLOAD_REDIRECTS;
+	const fetchFn = options?.fetchImpl ?? fetch;
+	let current = assertSafeHttpsDownloadUrl(initialUrl, label, options?.allowedHosts);
+
+	for (let hop = 0; hop <= maxRedirects; hop += 1) {
+		if (signal.aborted) throw new Error("INSTALL_CANCELLED");
+		const response = await fetchFn(current.toString(), { redirect: "manual", signal });
+		if (REDIRECT_STATUSES.has(response.status)) {
+			const location = response.headers.get("location");
+			await response.body?.cancel().catch(() => {});
+			if (!location) {
+				throw new Error(`Redirect response missing Location header (HTTP ${response.status})`);
+			}
+			if (hop >= maxRedirects) {
+				throw new Error(`Too many redirects while fetching ${label}`);
+			}
+			const nextHref = new URL(location, current).toString();
+			current = assertSafeHttpsDownloadUrl(nextHref, `${label} redirect`, options?.allowedHosts);
+			continue;
+		}
+		if (response.url) {
+			assertSafeHttpsDownloadUrl(response.url, label, options?.allowedHosts);
+		}
+		return response;
+	}
+	throw new Error(`Too many redirects while fetching ${label}`);
+}
+
+export function parseSha256ChecksumText(rawText: string, expectedFilename: string): string {
+	const expectedBase = basename(expectedFilename).toLowerCase();
+	const lines = rawText.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+	for (const line of lines) {
+		const match = /^([0-9a-fA-F]{64})(?:\s+\*?(.+))?$/.exec(line);
+		if (!match) continue;
+		const digest = match[1].toLowerCase();
+		const listedName = match[2]?.trim();
+		if (!listedName) return digest;
+		if (basename(listedName).toLowerCase() === expectedBase) {
+			return digest;
+		}
+	}
+	throw new Error(`Unable to parse official SHA-256 checksum for ${expectedFilename}`);
+}
+
+export async function fetchOfficialLibreOfficeSha256(
+	checksumUrl: string,
+	expectedFilename: string,
+	signal: AbortSignal,
+	fetchImpl?: typeof fetch,
+): Promise<string> {
+	const response = await fetchHttpsWithSafeRedirects(checksumUrl, signal, {
+		label: "LibreOffice checksum",
+		allowedHosts: TRUSTED_CHECKSUM_HOSTS,
+		fetchImpl,
+	});
+	if (!response.ok) {
+		await response.body?.cancel().catch(() => {});
+		throw new Error(`Checksum download failed (HTTP ${response.status})`);
+	}
+	const text = await readBoundedResponseText(response, MAX_CHECKSUM_RESPONSE_BYTES);
+	return parseSha256ChecksumText(text, expectedFilename);
+}
+
+export async function downloadFileWithProgress(
 	url: string,
 	destPath: string,
 	signal: AbortSignal,
 	onChunk: (receivedBytes: number, totalBytes: number | null) => void,
-): Promise<void> {
-	const response = await fetch(url, { redirect: "follow", signal });
+	options?: { expectedSha256?: string; fetchImpl?: typeof fetch },
+): Promise<{ sha256: string; receivedBytes: number }> {
+	const response = await fetchHttpsWithSafeRedirects(url, signal, {
+		label: "LibreOffice installer",
+		fetchImpl: options?.fetchImpl,
+	});
 	if (!response.ok || !response.body) {
+		await response.body?.cancel().catch(() => {});
 		throw new Error(`Download failed (HTTP ${response.status})`);
 	}
 	const contentLengthHeader = response.headers.get("content-length");
@@ -162,6 +282,7 @@ async function downloadFileWithProgress(
 
 	const reader = response.body.getReader();
 	const out = createWriteStream(destPath);
+	const hash = createHash("sha256");
 	let receivedBytes = 0;
 	let lastReportedAt = 0;
 
@@ -171,6 +292,7 @@ async function downloadFileWithProgress(
 			const { done, value } = await reader.read();
 			if (done) break;
 			if (value && value.byteLength > 0) {
+				hash.update(value);
 				receivedBytes += value.byteLength;
 				if (!out.write(value)) {
 					await new Promise<void>((resolve, reject) => {
@@ -190,8 +312,18 @@ async function downloadFileWithProgress(
 			out.end(() => resolve());
 			out.on("error", reject);
 		});
+		const actualSha256 = hash.digest("hex");
+		const expectedSha256 = options?.expectedSha256?.trim().toLowerCase();
+		if (expectedSha256 && actualSha256 !== expectedSha256) {
+			await rm(destPath, { force: true }).catch(() => undefined);
+			throw new Error(
+				`LibreOffice installer SHA-256 checksum mismatch (expected ${expectedSha256}, got ${actualSha256})`,
+			);
+		}
+		return { sha256: actualSha256, receivedBytes };
 	} catch (err) {
 		out.destroy();
+		await rm(destPath, { force: true }).catch(() => undefined);
 		throw err;
 	} finally {
 		reader.releaseLock();
@@ -354,17 +486,31 @@ async function runInstallPipeline(dataDir: string, abort: AbortController): Prom
 			version: LIBREOFFICE_INSTALL_VERSION,
 		});
 
-		await downloadFileWithProgress(spec.url, archivePath, abort.signal, (receivedBytes, totalBytes) => {
-			const ratio = totalBytes ? Math.min(1, receivedBytes / totalBytes) : 0;
-			const percent = totalBytes ? Math.max(1, Math.round(ratio * 75)) : Math.min(70, Math.max(5, Math.round(receivedBytes / (5 * 1024 * 1024))));
-			emitProgress({
-				stage: "downloading",
-				percent,
-				receivedBytes,
-				totalBytes,
-				version: LIBREOFFICE_INSTALL_VERSION,
-			});
-		});
+		// Fetch the official SHA-256 digest directly from Document Foundation over HTTPS
+		// before downloading or extracting the installer from any mirror.
+		const expectedSha256 = await fetchOfficialLibreOfficeSha256(
+			spec.checksumUrl,
+			spec.filename,
+			abort.signal,
+		);
+
+		await downloadFileWithProgress(
+			spec.url,
+			archivePath,
+			abort.signal,
+			(receivedBytes, totalBytes) => {
+				const ratio = totalBytes ? Math.min(1, receivedBytes / totalBytes) : 0;
+				const percent = totalBytes ? Math.max(1, Math.round(ratio * 75)) : Math.min(70, Math.max(5, Math.round(receivedBytes / (5 * 1024 * 1024))));
+				emitProgress({
+					stage: "downloading",
+					percent,
+					receivedBytes,
+					totalBytes,
+					version: LIBREOFFICE_INSTALL_VERSION,
+				});
+			},
+			{ expectedSha256 },
+		);
 
 		emitProgress({
 			...currentProgress,

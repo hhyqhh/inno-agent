@@ -1,3 +1,6 @@
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { MAX_SKILL_MARKDOWN_BYTES, MAX_SKILL_ZIP_BYTES } from "../http-helpers.js";
 import { requestJson, routeTestApp } from "../http-test-helpers.js";
@@ -72,5 +75,40 @@ describe("POST /api/skills/upload", () => {
 		});
 		expect(res.status).toBe(413);
 		expect(ctx.installSkillZip).not.toHaveBeenCalled();
+	});
+
+	it("blocks symlink escapes and enforces size caps on /api/skills/:name/content", async () => {
+		const skillsDir = await mkdtemp(join(tmpdir(), "inno-skills-root-"));
+		const outsideDir = await mkdtemp(join(tmpdir(), "inno-skills-outside-"));
+		const secretFile = join(outsideDir, "secret.md");
+		await writeFile(secretFile, "OUTSIDE_SECRET", "utf-8");
+		try {
+			await mkdir(join(skillsDir, "ok-skill"), { recursive: true });
+			await writeFile(join(skillsDir, "ok-skill", "SKILL.md"), "# OK\n", "utf-8");
+			await mkdir(join(skillsDir, "sym-skill"), { recursive: true });
+			await symlink(secretFile, join(skillsDir, "sym-skill", "SKILL.md"));
+			await mkdir(join(skillsDir, "huge-skill"), { recursive: true });
+			await writeFile(join(skillsDir, "huge-skill", "SKILL.md"), "a".repeat(MAX_SKILL_MARKDOWN_BYTES + 1), "utf-8");
+
+			const ctx = makeCtx({ skillsDir });
+			const app = routeTestApp((router) => registerSkillsRoutes(router, ctx));
+
+			const okGet = await requestJson(app, "GET", "/api/skills/ok-skill/content");
+			expect(okGet).toEqual({ status: 200, body: { name: "ok-skill", content: "# OK\n" } });
+
+			const okPut = await requestJson(app, "PUT", "/api/skills/ok-skill/content", { content: "# Updated\n" });
+			expect(okPut.status).toBe(200);
+			expect(await readFile(join(skillsDir, "ok-skill", "SKILL.md"), "utf-8")).toBe("# Updated\n");
+
+			expect((await requestJson(app, "GET", "/api/skills/sym-skill/content")).status).toBe(404);
+			expect((await requestJson(app, "PUT", "/api/skills/sym-skill/content", { content: "PWNED" })).status).toBe(404);
+			expect(await readFile(secretFile, "utf-8")).toBe("OUTSIDE_SECRET");
+
+			expect((await requestJson(app, "GET", "/api/skills/huge-skill/content")).status).toBe(413);
+			expect((await requestJson(app, "PUT", "/api/skills/ok-skill/content", { content: "b".repeat(MAX_SKILL_MARKDOWN_BYTES + 1) })).status).toBe(413);
+		} finally {
+			await rm(skillsDir, { recursive: true, force: true });
+			await rm(outsideDir, { recursive: true, force: true });
+		}
 	});
 });

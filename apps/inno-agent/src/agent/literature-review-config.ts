@@ -5,6 +5,7 @@ import {
 	type InnoProviderConfig,
 } from "../config.js";
 import { logger } from "../logger.js";
+import { assertSafeProbeUrl, readBoundedResponseText, sameHttpOrigin } from "../utils/network-safety.js";
 
 export interface LiteratureReviewSettingsView {
 	enabled: boolean;
@@ -84,9 +85,13 @@ function assertModelSelection(config: InnoConfig, provider: string, model: strin
 	}
 }
 
-function applySecret(current: string | undefined, incoming: string | undefined): string | undefined {
-	if (incoming === undefined) return current;
-	if (incoming.startsWith("****")) return current;
+function applySecret(
+	current: string | undefined,
+	incoming: string | undefined,
+	allowPreserve = true,
+): string | undefined {
+	if (incoming === undefined) return allowPreserve ? current : undefined;
+	if (incoming.startsWith("****")) return allowPreserve ? current : undefined;
 	return incoming || undefined;
 }
 
@@ -114,9 +119,15 @@ export function applyLiteratureReviewSettingsPatch(
 		throw new Error("embedding.baseUrl must start with http(s)://");
 	}
 	const embeddingModel = stringValue(patch.embedding?.model, "embedding.model") ?? current.embedding?.model ?? "";
+	// Only preserve the stored embedding API key when the target origin is
+	// unchanged so changing embedding.baseUrl in a save or test probe cannot
+	// exfiltrate the stored secret to a different host.
+	const embeddingSameOrigin = !embeddingBaseUrl
+		|| sameHttpOrigin(current.embedding?.baseUrl, embeddingBaseUrl);
 	const embeddingApiKey = applySecret(
 		current.embedding?.apiKey,
 		stringValue(patch.embedding?.apiKey, "embedding.apiKey"),
+		embeddingSameOrigin,
 	);
 	const semanticScholarApiKey = applySecret(
 		current.semanticScholarApiKey,
@@ -174,6 +185,7 @@ export interface LiteratureReviewProbeResult {
 }
 
 const PROBE_TIMEOUT_MS = 15_000;
+const MAX_PROBE_RESPONSE_BYTES = 2 * 1024 * 1024;
 
 function apiEndpoint(baseUrl: string, path: "/chat/completions" | "/messages" | "/embeddings"): string {
 	const root = baseUrl.trim().replace(/\/+$/, "");
@@ -182,8 +194,11 @@ function apiEndpoint(baseUrl: string, path: "/chat/completions" | "/messages" | 
 }
 
 async function probeFetch(url: string, init: RequestInit): Promise<Response> {
+	assertSafeProbeUrl(url, "连接测试");
 	try {
-		return await fetch(url, { ...init, signal: AbortSignal.timeout(PROBE_TIMEOUT_MS) });
+		// Reject redirects so cross-origin 3xx responses cannot leak x-api-key or
+		// bounce into cloud metadata / link-local addresses.
+		return await fetch(url, { ...init, redirect: "error", signal: AbortSignal.timeout(PROBE_TIMEOUT_MS) });
 	} catch (err) {
 		logger.warn({ url, err }, "literature review connection probe failed");
 		throw new Error("无法连接，请检查 Base URL、网络与代理设置");
@@ -218,7 +233,7 @@ async function probeChat(config: InnoConfig): Promise<LiteratureReviewProbeResul
 			: { model: modelId, max_tokens: 8, stream: false, messages: [{ role: "user", content: "Reply with OK." }] };
 		const res = await probeFetch(url, { method: "POST", headers, body: JSON.stringify(body) });
 		await assertProbeResponse(res);
-		await res.arrayBuffer();
+		await readBoundedResponseText(res, MAX_PROBE_RESPONSE_BYTES);
 		return { ok: true, message: `连接成功（${modelId}）` };
 	} catch (err) {
 		return { ok: false, message: err instanceof Error ? err.message : String(err) };
@@ -240,7 +255,8 @@ async function probeEmbedding(config: InnoConfig): Promise<LiteratureReviewProbe
 			body: JSON.stringify({ model: embedding.model, input: "Literature review connection test." }),
 		});
 		await assertProbeResponse(res);
-		const body = await res.json() as { data?: Array<{ embedding?: unknown }> };
+		const rawBody = await readBoundedResponseText(res, MAX_PROBE_RESPONSE_BYTES);
+		const body = JSON.parse(rawBody) as { data?: Array<{ embedding?: unknown }> };
 		const vector = body.data?.[0]?.embedding;
 		if (!Array.isArray(vector) || vector.length === 0 || !vector.every((value) => typeof value === "number")) {
 			throw new Error("接口未返回有效的 embedding 向量");

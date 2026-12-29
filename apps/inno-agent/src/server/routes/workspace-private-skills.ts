@@ -1,10 +1,15 @@
 import type { Dirent } from "node:fs";
-import { mkdir, readdir, readFile, rename, rm, stat, unlink, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { readdir, rename, rm, stat, unlink } from "node:fs/promises";
 import { isMap, parseDocument, stringify } from "yaml";
 import { honoJson, parseHonoValidatedBody, type HttpApp } from "../hono-helpers.js";
 import { logger } from "../../logger.js";
 import { parseSkillFrontmatter } from "../../shared/skill-frontmatter.js";
+import {
+	ContainedFileEscapeError,
+	openContainedFileAsync,
+	resolveContainedPathAsync,
+	writeContainedFileAsync,
+} from "../../utils/path-safety.js";
 import {
 	readWorkspaceTree,
 	serializeFileSave,
@@ -58,6 +63,14 @@ function isSafeLegacySkillKey(raw: string): boolean {
 	if (!raw || raw.startsWith(".") || raw.includes("/") || raw.includes("\\") || raw.includes("\0")) return false;
 	if (raw === ".." || raw.length > 128) return false;
 	return true;
+}
+
+function decodeSkillKey(raw: string | undefined): string | null {
+	try {
+		return decodeURIComponent(raw ?? "").trim();
+	} catch {
+		return null;
+	}
 }
 
 function normalizeIcon(value: unknown): PrivateSkillIconId | undefined {
@@ -140,35 +153,65 @@ export function upsertSkillFrontmatter(content: string, patch: SkillFrontmatterP
 	return body.length > 0 ? `---\n${serialized}\n---\n\n${body.replace(/^\n+/, "")}` : `---\n${serialized}\n---\n`;
 }
 
-async function readBoundedText(filePath: string): Promise<string> {
-	const info = await stat(filePath);
-	if (info.size > MAX_SKILL_MD_BYTES) return "";
-	return readFile(filePath, "utf-8");
+async function readBoundedContainedText(
+	root: string,
+	relPath: string,
+): Promise<{ content: string; size: number; mtime: Date } | null> {
+	let opened: Awaited<ReturnType<typeof openContainedFileAsync>>;
+	try {
+		opened = await openContainedFileAsync(root, relPath, "read");
+	} catch (err) {
+		if (err instanceof ContainedFileEscapeError || (err as NodeJS.ErrnoException).code === "ENOENT") {
+			return null;
+		}
+		throw err;
+	}
+	try {
+		const info = await opened.handle.stat();
+		if (!info.isFile()) return null;
+		const content = info.size > MAX_SKILL_MD_BYTES
+			? ""
+			: await opened.handle.readFile({ encoding: "utf-8" });
+		return { content, size: info.size, mtime: info.mtime };
+	} finally {
+		await opened.handle.close();
+	}
 }
 
 async function locatePrivateSkill(
 	wsId: string,
 	key: string,
 	safeWorkspacePath: WorkspacePrivateSkillsRouteContext["safeWorkspacePath"],
-): Promise<{ format: "dir" | "file"; targetPath: string; filePath: string } | null> {
-	const dirPath = await safeWorkspacePath(wsId, `${WORKSPACE_PRIVATE_SKILLS_DIR}/${key}`);
-	if (dirPath) {
-		const skillMd = join(dirPath, "SKILL.md");
+): Promise<{ format: "dir" | "file"; targetPath: string; filePath: string; relFilePath: string } | null> {
+	const relDir = `${WORKSPACE_PRIVATE_SKILLS_DIR}/${key}`;
+	const relSkillMd = `${relDir}/SKILL.md`;
+	// Validate both the skill directory and SKILL.md itself so a symlinked SKILL.md
+	// pointing outside the workspace root fails closed instead of reading/writing host files.
+	const [dirPath, skillMd] = await Promise.all([
+		safeWorkspacePath(wsId, relDir),
+		safeWorkspacePath(wsId, relSkillMd),
+	]);
+	if (dirPath && skillMd) {
 		try {
 			const dirStat = await stat(dirPath);
 			if (dirStat.isDirectory()) {
 				const mdStat = await stat(skillMd);
-				if (mdStat.isFile()) return { format: "dir", targetPath: dirPath, filePath: skillMd };
+				if (mdStat.isFile()) {
+					return { format: "dir", targetPath: dirPath, filePath: skillMd, relFilePath: relSkillMd };
+				}
 			}
 		} catch {
 			// Try single-file form below.
 		}
 	}
-	const singleFile = await safeWorkspacePath(wsId, `${WORKSPACE_PRIVATE_SKILLS_DIR}/${key}.md`);
+	const relSingle = `${WORKSPACE_PRIVATE_SKILLS_DIR}/${key}.md`;
+	const singleFile = await safeWorkspacePath(wsId, relSingle);
 	if (singleFile) {
 		try {
 			const fileStat = await stat(singleFile);
-			if (fileStat.isFile()) return { format: "file", targetPath: singleFile, filePath: singleFile };
+			if (fileStat.isFile()) {
+				return { format: "file", targetPath: singleFile, filePath: singleFile, relFilePath: relSingle };
+			}
 		} catch {
 			return null;
 		}
@@ -191,12 +234,13 @@ async function listPrivateSkills(
 		if (entry.name.startsWith(".")) return null;
 		if (entry.isDirectory() || entry.isSymbolicLink()) {
 			const key = entry.name;
-			const skillMd = join(skillsRoot, key, "SKILL.md");
+			const relPath = `${WORKSPACE_PRIVATE_SKILLS_DIR}/${key}/SKILL.md`;
 			try {
-				const mdStat = await stat(skillMd);
-				if (!mdStat.isFile()) return null;
-				const content = await readBoundedText(skillMd);
-				return buildSkillDto(root, key, skillMd, "dir", content, mdStat.mtime.toISOString());
+				const skillMd = await resolveContainedPathAsync(root, relPath);
+				if (!skillMd) return null;
+				const loaded = await readBoundedContainedText(root, relPath);
+				if (!loaded) return null;
+				return buildSkillDto(root, key, skillMd, "dir", loaded.content, loaded.mtime.toISOString());
 			} catch {
 				return null;
 			}
@@ -204,11 +248,13 @@ async function listPrivateSkills(
 		if (entry.isFile() && entry.name.toLowerCase().endsWith(".md") && entry.name.toLowerCase() !== "readme.md") {
 			const key = entry.name.slice(0, -3);
 			if (!key) return null;
-			const filePath = join(skillsRoot, entry.name);
+			const relPath = `${WORKSPACE_PRIVATE_SKILLS_DIR}/${entry.name}`;
 			try {
-				const fileStat = await stat(filePath);
-				const content = await readBoundedText(filePath);
-				return buildSkillDto(root, key, filePath, "file", content, fileStat.mtime.toISOString());
+				const filePath = await resolveContainedPathAsync(root, relPath);
+				if (!filePath) return null;
+				const loaded = await readBoundedContainedText(root, relPath);
+				if (!loaded) return null;
+				return buildSkillDto(root, key, filePath, "file", loaded.content, loaded.mtime.toISOString());
 			} catch {
 				return null;
 			}
@@ -285,24 +331,30 @@ export function registerWorkspacePrivateSkillRoutes(
 			description: description || "仅在当前工作区可用。",
 			...(icon ? { icon } : {}),
 		});
-		const skillMd = join(targetDir, "SKILL.md");
+		const skillMdRel = `${WORKSPACE_PRIVATE_SKILLS_DIR}/${key}/SKILL.md`;
+		const skillMd = await safeWorkspacePath(wsId, skillMdRel);
+		if (!skillMd) {
+			return honoJson(c, 400, { error: "Invalid skills directory" });
+		}
 		try {
+			let saved!: { resolvedPath: string; size: number; mtime: Date };
 			await serializeFileSave(skillMd, async () => {
-				await mkdir(targetDir, { recursive: true });
-				await writeFile(skillMd, content, "utf-8");
+				saved = await writeContainedFileAsync(root, skillMdRel, content, { createParents: true, encoding: "utf-8" });
 			});
-			const mdStat = await stat(skillMd);
 			scheduleSkillsReload();
-			return honoJson(c, 201, buildSkillDto(root, key, skillMd, "dir", content, mdStat.mtime.toISOString()));
+			return honoJson(c, 201, buildSkillDto(root, key, saved.resolvedPath, "dir", content, saved.mtime.toISOString()));
 		} catch (err) {
+			if (err instanceof ContainedFileEscapeError) {
+				return honoJson(c, 400, { error: "Invalid skills directory" });
+			}
 			logger.error({ err, key }, "failed to create workspace private skill");
 			return honoJson(c, 500, { error: err instanceof Error ? err.message : "Failed to create private skill" });
 		}
 	});
 
 	app.patch("/api/workspace/skills/:key", async (c) => {
-		const rawOldKey = decodeURIComponent(c.req.param("key") ?? "").trim();
-		if (!isSafeLegacySkillKey(rawOldKey)) {
+		const rawOldKey = decodeSkillKey(c.req.param("key"));
+		if (!rawOldKey || !isSafeLegacySkillKey(rawOldKey)) {
 			return honoJson(c, 400, { error: "Invalid skill key" });
 		}
 		const body = await parseHonoValidatedBody(c, WorkspacePrivateSkillUpdateSchema);
@@ -331,7 +383,9 @@ export function registerWorkspacePrivateSkillRoutes(
 
 		const targetDir = await safeWorkspacePath(wsId, `${WORKSPACE_PRIVATE_SKILLS_DIR}/${nextKey}`);
 		const targetConflictFile = await safeWorkspacePath(wsId, `${WORKSPACE_PRIVATE_SKILLS_DIR}/${nextKey}.md`);
-		if (!targetDir || !targetConflictFile) {
+		const finalSkillMdRel = `${WORKSPACE_PRIVATE_SKILLS_DIR}/${nextKey}/SKILL.md`;
+		const finalSkillMd = await safeWorkspacePath(wsId, finalSkillMdRel);
+		if (!targetDir || !targetConflictFile || !finalSkillMd) {
 			return honoJson(c, 400, { error: "Invalid target skill path" });
 		}
 
@@ -351,19 +405,22 @@ export function registerWorkspacePrivateSkillRoutes(
 		};
 
 		try {
-			const existingContent = await readFile(located.filePath, "utf-8");
-			const updatedContent = upsertSkillFrontmatter(existingContent, {
+			const loaded = await readBoundedContainedText(root, located.relFilePath);
+			if (!loaded) return honoJson(c, 404, { error: "Private skill not found" });
+			if (loaded.size > MAX_SKILL_MD_BYTES) {
+				return honoJson(c, 413, { error: "SKILL.md content exceeds size limit" });
+			}
+			const updatedContent = upsertSkillFrontmatter(loaded.content, {
 				...patch,
 				// Ensure migrated single-file skills carry their key in frontmatter.
 				...(located.format === "file" && patch.name === undefined ? { name: nextKey } : {}),
 			});
-			const finalSkillMd = join(targetDir, "SKILL.md");
 
+			let saved!: { resolvedPath: string; size: number; mtime: Date };
 			if (located.format === "file") {
 				// Always normalize legacy single-file skills into `.skills/<key>/SKILL.md`.
 				await serializeFileSave(finalSkillMd, async () => {
-					await mkdir(targetDir, { recursive: true });
-					await writeFile(finalSkillMd, updatedContent, "utf-8");
+					saved = await writeContainedFileAsync(root, finalSkillMdRel, updatedContent, { createParents: true, encoding: "utf-8" });
 				});
 				await unlink(located.targetPath);
 			} else {
@@ -371,22 +428,24 @@ export function registerWorkspacePrivateSkillRoutes(
 					await rename(located.targetPath, targetDir);
 				}
 				await serializeFileSave(finalSkillMd, async () => {
-					await writeFile(finalSkillMd, updatedContent, "utf-8");
+					saved = await writeContainedFileAsync(root, finalSkillMdRel, updatedContent, { encoding: "utf-8" });
 				});
 			}
 
-			const mdStat = await stat(finalSkillMd);
 			scheduleSkillsReload();
-			return honoJson(c, 200, buildSkillDto(root, nextKey, finalSkillMd, "dir", updatedContent, mdStat.mtime.toISOString()));
+			return honoJson(c, 200, buildSkillDto(root, nextKey, saved.resolvedPath, "dir", updatedContent, saved.mtime.toISOString()));
 		} catch (err) {
+			if (err instanceof ContainedFileEscapeError) {
+				return honoJson(c, 400, { error: "Invalid target skill path" });
+			}
 			logger.error({ err, oldKey: rawOldKey, nextKey }, "failed to update workspace private skill");
 			return honoJson(c, 500, { error: err instanceof Error ? err.message : "Failed to update private skill" });
 		}
 	});
 
 	app.get("/api/workspace/skills/:key/content", async (c) => {
-		const rawKey = decodeURIComponent(c.req.param("key") ?? "").trim();
-		if (!isSafeLegacySkillKey(rawKey)) {
+		const rawKey = decodeSkillKey(c.req.param("key"));
+		if (!rawKey || !isSafeLegacySkillKey(rawKey)) {
 			return honoJson(c, 400, { error: "Invalid skill key" });
 		}
 		const wsId = c.req.query("workspaceId")?.trim() || TEMP_WORKSPACE_ID;
@@ -397,20 +456,20 @@ export function registerWorkspacePrivateSkillRoutes(
 		if (!located) return honoJson(c, 404, { error: "Private skill not found" });
 
 		try {
-			const mdStat = await stat(located.filePath);
-			const content = await readBoundedText(located.filePath);
+			const loaded = await readBoundedContainedText(root, located.relFilePath);
+			if (!loaded) return honoJson(c, 404, { error: "Private skill not found" });
 			const files = located.format === "dir"
 				? await readWorkspaceTree(located.targetPath, located.targetPath)
 				: [{
 					name: `${rawKey}.md`,
 					path: `${rawKey}.md`,
 					type: "file" as const,
-					size: mdStat.size,
-					updatedAt: mdStat.mtime.toISOString(),
+					size: loaded.size,
+					updatedAt: loaded.mtime.toISOString(),
 				}];
 			return honoJson(c, 200, {
-				...buildSkillDto(root, rawKey, located.filePath, located.format, content, mdStat.mtime.toISOString()),
-				content,
+				...buildSkillDto(root, rawKey, located.filePath, located.format, loaded.content, loaded.mtime.toISOString()),
+				content: loaded.content,
 				files,
 			});
 		} catch (err) {
@@ -420,8 +479,8 @@ export function registerWorkspacePrivateSkillRoutes(
 	});
 
 	app.put("/api/workspace/skills/:key/content", async (c) => {
-		const rawKey = decodeURIComponent(c.req.param("key") ?? "").trim();
-		if (!isSafeLegacySkillKey(rawKey)) {
+		const rawKey = decodeSkillKey(c.req.param("key"));
+		if (!rawKey || !isSafeLegacySkillKey(rawKey)) {
 			return honoJson(c, 400, { error: "Invalid skill key" });
 		}
 		const body = await parseHonoValidatedBody(c, WorkspacePrivateSkillContentSchema);
@@ -439,33 +498,39 @@ export function registerWorkspacePrivateSkillRoutes(
 
 		try {
 			const targetDir = await safeWorkspacePath(wsId, `${WORKSPACE_PRIVATE_SKILLS_DIR}/${rawKey}`);
-			if (!targetDir) return honoJson(c, 400, { error: "Invalid target skill path" });
+			const finalSkillMdRel = `${WORKSPACE_PRIVATE_SKILLS_DIR}/${rawKey}/SKILL.md`;
+			const finalSkillMd = await safeWorkspacePath(wsId, finalSkillMdRel);
+			if (!targetDir || !finalSkillMd) return honoJson(c, 400, { error: "Invalid target skill path" });
 			if (located.format === "file" && (await pathExistsAsync(targetDir))) {
 				return honoJson(c, 409, { error: "Target skill directory already exists" });
 			}
-			const finalSkillMd = join(targetDir, "SKILL.md");
+			let saved!: { resolvedPath: string; size: number; mtime: Date };
 			await serializeFileSave(finalSkillMd, async () => {
-				if (located.format === "file") await mkdir(targetDir, { recursive: true });
-				await writeFile(finalSkillMd, content, "utf-8");
+				saved = await writeContainedFileAsync(root, finalSkillMdRel, content, {
+					createParents: located.format === "file",
+					encoding: "utf-8",
+				});
 			});
 			if (located.format === "file") {
 				await unlink(located.targetPath);
 			}
-			const mdStat = await stat(finalSkillMd);
 			scheduleSkillsReload();
 			return honoJson(c, 200, {
-				...buildSkillDto(root, rawKey, finalSkillMd, "dir", content, mdStat.mtime.toISOString()),
+				...buildSkillDto(root, rawKey, saved.resolvedPath, "dir", content, saved.mtime.toISOString()),
 				content,
 			});
 		} catch (err) {
+			if (err instanceof ContainedFileEscapeError) {
+				return honoJson(c, 400, { error: "Invalid target skill path" });
+			}
 			logger.error({ err, key: rawKey }, "failed to save workspace private skill content");
 			return honoJson(c, 500, { error: err instanceof Error ? err.message : "Failed to save private skill" });
 		}
 	});
 
 	app.delete("/api/workspace/skills/:key", async (c) => {
-		const rawKey = decodeURIComponent(c.req.param("key") ?? "").trim();
-		if (!isSafeLegacySkillKey(rawKey)) {
+		const rawKey = decodeSkillKey(c.req.param("key"));
+		if (!rawKey || !isSafeLegacySkillKey(rawKey)) {
 			return honoJson(c, 400, { error: "Invalid skill key" });
 		}
 		const wsId = c.req.query("workspaceId")?.trim() || TEMP_WORKSPACE_ID;

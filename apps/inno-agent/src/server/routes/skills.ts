@@ -1,10 +1,12 @@
 import type { Dirent, Stats } from "node:fs";
-import { access, readdir, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
+import { access, readdir, readFile, realpath, rm, stat } from "node:fs/promises";
 import { basename, extname, join, relative } from "node:path";
 import { logger } from "../../logger.js";
 import type { SkillLibraryItem } from "../../content-source/types.js";
 import {
+	ContainedFileEscapeError,
 	isWithin,
+	openContainedFileAsync,
 	readContainedFileAsync,
 	resolveContainedPathAsync,
 	writeContainedFileAsync,
@@ -29,6 +31,7 @@ import {
 import { JsonObjectSchema } from "../route-schemas.js";
 import {
 	isValidBase64,
+	MAX_SKILL_MARKDOWN_BYTES,
 	MAX_SKILL_ZIP_BODY_BYTES,
 	skillUploadMaxBytes,
 	streamBodyToTempFile,
@@ -198,8 +201,8 @@ export function registerSkillsRoutes(app: HttpApp, ctx: SkillsRouteContext) {
 
 	app.patch("/api/skills/:name", async (c) => {
 		const name = slugifySkillName(c.req.param("name"));
-		const skillFile = join(skillsDir, name, "SKILL.md");
-		if (!(await pathExistsAsync(skillFile))) return honoJson(c, 404, { error: "Skill not found" });
+		const skillFile = await resolveContainedPathAsync(skillsDir, join(name, "SKILL.md"));
+		if (!skillFile || !(await pathExistsAsync(skillFile))) return honoJson(c, 404, { error: "Skill not found" });
 		const body = await parseHonoValidatedBody(c, JsonObjectSchema);
 		if (typeof body.enabled === "boolean") await ctx.setSkillEnabled(name, body.enabled);
 		ctx.scheduleSkillsReload();
@@ -218,18 +221,45 @@ export function registerSkillsRoutes(app: HttpApp, ctx: SkillsRouteContext) {
 
 	app.get("/api/skills/:name/content", async (c) => {
 		const name = slugifySkillName(c.req.param("name"));
-		const filePath = join(skillsDir, name, "SKILL.md");
-		if (!(await pathExistsAsync(filePath))) return honoJson(c, 404, { error: "Skill not found" });
-		return honoJson(c, 200, { name, content: await readFile(filePath, "utf-8") });
+		const relPath = join(name, "SKILL.md");
+		let opened: Awaited<ReturnType<typeof openContainedFileAsync>>;
+		try {
+			opened = await openContainedFileAsync(skillsDir, relPath, "read");
+		} catch (err) {
+			if (err instanceof ContainedFileEscapeError || (err as NodeJS.ErrnoException).code === "ENOENT") {
+				return honoJson(c, 404, { error: "Skill not found" });
+			}
+			throw err;
+		}
+		try {
+			const info = await opened.handle.stat();
+			if (!info.isFile()) return honoJson(c, 404, { error: "Skill not found" });
+			if (info.size > MAX_SKILL_MARKDOWN_BYTES) {
+				return honoJson(c, 413, { error: "Skill file too large" });
+			}
+			return honoJson(c, 200, { name, content: await opened.handle.readFile({ encoding: "utf-8" }) });
+		} finally {
+			await opened.handle.close();
+		}
 	});
 
 	app.put("/api/skills/:name/content", async (c) => {
 		const name = slugifySkillName(c.req.param("name"));
-		const filePath = join(skillsDir, name, "SKILL.md");
-		if (!(await pathExistsAsync(filePath))) return honoJson(c, 404, { error: "Skill not found" });
+		const relPath = join(name, "SKILL.md");
+		const filePath = await resolveContainedPathAsync(skillsDir, relPath);
+		const prevStat = filePath ? await statOrNullAsync(filePath) : null;
+		if (!filePath || !prevStat || !prevStat.isFile()) return honoJson(c, 404, { error: "Skill not found" });
 		const body = await parseHonoValidatedBody(c, JsonObjectSchema);
 		const content = typeof body.content === "string" ? body.content : "";
-		await writeFile(filePath, content, "utf-8");
+		if (Buffer.byteLength(content, "utf-8") > MAX_SKILL_MARKDOWN_BYTES) {
+			return honoJson(c, 413, { error: "Skill file too large" });
+		}
+		try {
+			await writeContainedFileAsync(skillsDir, relPath, content, { encoding: "utf-8" });
+		} catch (err) {
+			if (err instanceof ContainedFileEscapeError) return honoJson(c, 404, { error: "Skill not found" });
+			throw err;
+		}
 		ctx.scheduleSkillsReload();
 		return honoJson(c, 200, { name, saved: true });
 	});

@@ -3,6 +3,7 @@ import type { Model, ModelThinkingLevel } from "@earendil-works/pi-ai";
 import { honoJson, type HttpApp, parseHonoValidatedBody } from "../hono-helpers.js";
 import { JsonObjectSchema } from "../route-schemas.js";
 import { getAgentExecutor } from "../../agent/executor.js";
+import { DEFAULT_OCR_BASE_URL } from "../../agent/ocr-tools.js";
 import { getAvailableModels, getSessionIfInitialized } from "../../agent/pi-runner.js";
 import { writePermissionPolicyConfigAsync } from "../../agent/permission-system-config.js";
 import {
@@ -35,6 +36,7 @@ import {
 import type { RuntimePaths } from "../../runtime.js";
 import { resolveThinkingSpec, thinkingLabel, type ThinkingLabel, type ThinkingLevel } from "../../shared/model-thinking-catalog.js";
 import { manualThinkingLevelMap } from "../../shared/thinking-settings.js";
+import { assertSafeProbeUrl, sameHttpOrigin } from "../../utils/network-safety.js";
 import type { ConfigStore } from "../config-store.js";
 
 /**
@@ -267,7 +269,13 @@ export function registerSettingsRoutes(app: HttpApp, ctx: SettingsRouteContext) 
 								...(typeof chObj.personalOnly === "boolean" ? { personalOnly: chObj.personalOnly } : {}),
 								...(Array.isArray(chObj.allowedUserIds) ? { allowedUserIds: chObj.allowedUserIds.filter((v: unknown) => typeof v === "string") } : {}),
 								...(typeof chObj.mode === "string" ? { mode: chObj.mode } : {}),
-								...(typeof chObj.sidecarBaseUrl === "string" ? { sidecarBaseUrl: chObj.sidecarBaseUrl.trim() } : {}),
+								...(typeof chObj.sidecarBaseUrl === "string"
+									? (() => {
+										const trimmed = chObj.sidecarBaseUrl.trim();
+										if (trimmed) assertSafeProbeUrl(trimmed, `${name}.sidecarBaseUrl`);
+										return { sidecarBaseUrl: trimmed };
+									})()
+									: {}),
 							};
 						}
 					}
@@ -483,15 +491,29 @@ export function registerSettingsRoutes(app: HttpApp, ctx: SettingsRouteContext) 
 			return honoJson(c, 400, { error: "Missing token (string)" });
 		}
 		const incoming = body.token.trim();
+		const submittedBaseUrl = typeof body.baseUrl === "string" ? body.baseUrl.trim() : undefined;
+		if (submittedBaseUrl) {
+			try {
+				assertSafeProbeUrl(submittedBaseUrl, "OCR Base URL");
+			} catch (err) {
+				return honoJson(c, 400, { error: err instanceof Error ? err.message : String(err) });
+			}
+		}
 		const updatedConfig = await configStore.mutate((current) => {
-			const token = incoming.startsWith("****") ? (current.ocrApi?.token ?? "") : incoming;
+			const prevBaseUrl = current.ocrApi?.baseUrl?.trim() || DEFAULT_OCR_BASE_URL;
+			const nextBaseUrl = (submittedBaseUrl !== undefined ? submittedBaseUrl : current.ocrApi?.baseUrl?.trim()) || DEFAULT_OCR_BASE_URL;
+			// Only preserve masked OCR token when the normalized endpoint origin is unchanged.
+			const canPreserveToken = sameHttpOrigin(prevBaseUrl, nextBaseUrl);
+			const token = incoming.startsWith("****")
+				? (canPreserveToken ? (current.ocrApi?.token ?? "") : "")
+				: incoming;
 			const model = typeof body.model === "string" ? body.model.trim() : current.ocrApi?.model;
-			const baseUrl = typeof body.baseUrl === "string" ? body.baseUrl.trim() : current.ocrApi?.baseUrl;
+			const storedBaseUrl = submittedBaseUrl !== undefined ? submittedBaseUrl : current.ocrApi?.baseUrl;
 			return {
 				...current,
 				ocrApi: !token
 					? undefined
-					: { token, model: model || undefined, baseUrl: baseUrl || undefined },
+					: { token, model: model || undefined, baseUrl: storedBaseUrl || undefined },
 			};
 		});
 		return honoJson(c, 200, await buildSafeSettings(updatedConfig));

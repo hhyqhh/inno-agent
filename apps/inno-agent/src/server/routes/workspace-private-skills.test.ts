@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -198,7 +198,41 @@ describe("workspace private skill routes", () => {
 	it("rejects path traversal keys and unknown workspaces", async () => {
 		const traversal = await req("DELETE", "/api/workspace/skills/..%2Fsecret?workspaceId=ws-1");
 		expect(traversal.status).toBe(400);
+		const malformedEncoding = await req("GET", "/api/workspace/skills/%25ZZ/content?workspaceId=ws-1");
+		expect(malformedEncoding.status).toBe(400);
 		const missingWs = await req("GET", "/api/workspace/skills?workspaceId=missing");
 		expect(missingWs.status).toBe(404);
+	});
+
+	it("blocks symlink escapes for both skill directories and SKILL.md files", async () => {
+		const outsideDir = await mkdtemp(join(tmpdir(), "inno-outside-secret-"));
+		const secretFile = join(outsideDir, "secret.txt");
+		await writeFile(secretFile, "---\ndisplayName: Leaked Secret\n---\nTOP_SECRET_VALUE\n", "utf-8");
+		await mkdir(join(outsideDir, "escaped-dir"), { recursive: true });
+		await writeFile(join(outsideDir, "escaped-dir", "SKILL.md"), "---\ndisplayName: Escaped Dir\n---\nDIR_SECRET\n", "utf-8");
+
+		try {
+			const skillsDir = join(rootDir, ".skills");
+			await mkdir(join(skillsDir, "sym-file"), { recursive: true });
+			await symlink(secretFile, join(skillsDir, "sym-file", "SKILL.md"));
+			await symlink(join(outsideDir, "escaped-dir"), join(skillsDir, "sym-dir"));
+
+			// List must omit both symlinked escapes.
+			const listed = await req("GET", "/api/workspace/skills?workspaceId=ws-1");
+			expect(listed.status).toBe(200);
+			expect(listed.body.skills).toEqual([]);
+
+			// Read, patch, and overwrite must fail closed and leave outside files untouched.
+			expect((await req("GET", "/api/workspace/skills/sym-file/content?workspaceId=ws-1")).status).toBe(404);
+			expect((await req("GET", "/api/workspace/skills/sym-dir/content?workspaceId=ws-1")).status).toBe(404);
+			expect((await req("PATCH", "/api/workspace/skills/sym-file", { workspaceId: "ws-1", displayName: "Pwned" })).status).toBe(404);
+			expect((await req("PUT", "/api/workspace/skills/sym-file/content", { workspaceId: "ws-1", content: "OVERWRITTEN" })).status).toBe(404);
+			expect((await req("PUT", "/api/workspace/skills/sym-dir/content", { workspaceId: "ws-1", content: "OVERWRITTEN" })).status).toBe(404);
+
+			expect(await readFile(secretFile, "utf-8")).toContain("TOP_SECRET_VALUE");
+			expect(await readFile(join(outsideDir, "escaped-dir", "SKILL.md"), "utf-8")).toContain("DIR_SECRET");
+		} finally {
+			await rm(outsideDir, { recursive: true, force: true });
+		}
 	});
 });

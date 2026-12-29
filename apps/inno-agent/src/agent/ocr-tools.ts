@@ -24,7 +24,7 @@ import { resolveAllowedReadPathAsync } from "../utils/path-safety.js";
 import { logger } from "../logger.js";
 
 /** Default endpoint for the public PaddleOCR-VL service. */
-const DEFAULT_OCR_BASE_URL = "https://paddleocr.aistudio-app.com/api/v2/ocr/jobs";
+export const DEFAULT_OCR_BASE_URL = "https://paddleocr.aistudio-app.com/api/v2/ocr/jobs";
 /** Default model identifier. */
 const DEFAULT_OCR_MODEL = "PaddleOCR-VL-1.6";
 

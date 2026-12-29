@@ -30,6 +30,7 @@ import type { McpServerStatus, McpStatusSnapshot } from "../agent/mcp-extension.
 import type { InnoConfig } from "../config.js";
 import { logger } from "../logger.js";
 import { readTextAsync, withFileLockAsync, writeTextAsync } from "../storage/file-store.js";
+import { sameHttpOrigin } from "../utils/network-safety.js";
 
 const mcpLogger = logger.child({ module: "mcp" });
 
@@ -277,33 +278,54 @@ function maskServerDefinition(definition: McpServerEntry): McpServerEntry {
 	return masked;
 }
 
+function isSameMcpTransportTarget(submitted: McpServerEntry, existing: McpServerEntry): boolean {
+	if (existing.url !== undefined) {
+		if (typeof submitted.url !== "string" || !submitted.url.trim()) return false;
+		if (existing.url.includes("${") || existing.url.includes("$env:") || submitted.url.includes("${") || submitted.url.includes("$env:")) {
+			return submitted.url.trim() === existing.url.trim();
+		}
+		return sameHttpOrigin(existing.url, submitted.url);
+	}
+	if (existing.command !== undefined) {
+		return typeof submitted.command === "string" && submitted.command.trim() === existing.command.trim();
+	}
+	if (existing.socket !== undefined) {
+		return typeof submitted.socket === "string" && submitted.socket.trim() === existing.socket.trim();
+	}
+	return false;
+}
+
 function restorePreservedRecordSecrets(
 	submitted: Record<string, string> | undefined,
 	existing: Record<string, string> | undefined,
+	allowRestore: boolean,
 ): Record<string, string> | undefined {
 	if (!submitted) return undefined;
 	return Object.fromEntries(
-		Object.entries(submitted).map(([k, v]) => {
+		Object.entries(submitted).flatMap(([k, v]): Array<[string, string]> => {
 			const prev = existing?.[k];
-			if (prev !== undefined && v.startsWith("****") && (v === "****" || v === maskMcpSecret(prev))) {
-				return [k, prev];
+			const isMaskedPlaceholder = prev !== undefined && v.startsWith("****") && (v === "****" || v === maskMcpSecret(prev));
+			if (isMaskedPlaceholder) {
+				return allowRestore ? [[k, prev]] : [];
 			}
-			return [k, v];
+			return [[k, v]];
 		}),
 	);
 }
 
 function restorePreservedDefinitionSecrets(submitted: McpServerEntry, existing: McpServerEntry | undefined): McpServerEntry {
 	if (!existing) return submitted;
+	const allowRestore = isSameMcpTransportTarget(submitted, existing);
 	const next: McpServerEntry = { ...submitted };
-	if (next.env) next.env = restorePreservedRecordSecrets(next.env, existing.env);
-	if (next.headers) next.headers = restorePreservedRecordSecrets(next.headers, existing.headers);
+	if (next.env) next.env = restorePreservedRecordSecrets(next.env, existing.env, allowRestore);
+	if (next.headers) next.headers = restorePreservedRecordSecrets(next.headers, existing.headers, allowRestore);
 	for (const key of SECRET_DEFINITION_KEYS) {
 		const subVal = next[key];
 		const prevVal = existing[key];
 		if (typeof subVal === "string" && typeof prevVal === "string" && subVal.startsWith("****")
 			&& (subVal === "****" || subVal === maskMcpSecret(prevVal))) {
-			next[key] = prevVal;
+			if (allowRestore) next[key] = prevVal;
+			else delete next[key];
 		}
 	}
 	return next;

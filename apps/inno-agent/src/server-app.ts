@@ -650,9 +650,8 @@ export function createServerApp(options: ServerAppOptions): ServerApp {
 				},
 				jobs: jobsCtx,
 				plugins: {
-					paths,
-					configStore,
-					scheduleSkillsReload,
+					paths, configStore, scheduleSkillsReload,
+					get workspaceRegistry() { return workspaceRegistry; },
 					getExecutionMode: () => getAgentExecutor().mode,
 				},
 				btw: btwCtx,

@@ -116,6 +116,31 @@ describe("inlineWorkspaceHtml", () => {
 		expect(String(fetchMock.mock.calls[0]?.[0])).toContain("path=reports%2Fassets%2Fsite.css");
 		expect(result).toContain("<style>body{}</style>");
 	});
+
+	it("escapes closing style and script tags inside inlined workspace assets", async () => {
+		const files = new Map<string, string>([
+			["site.css", 'body::after { content: "</style><script>alert(1)</script>"; }'],
+			["app.js", 'const s = "</SCRIPT><img src=x>";'],
+		]);
+		vi.stubGlobal("fetch", vi.fn(async (input: string | URL | Request) => {
+			const path = new URL(String(input), "http://localhost").searchParams.get("path") ?? "";
+			const content = files.get(path);
+			return new Response(JSON.stringify({ path, name: path, kind: "text", content }), {
+				status: 200,
+				headers: { "Content-Type": "application/json" },
+			});
+		}));
+
+		const result = await inlineWorkspaceHtml(
+			'<link rel="stylesheet" href="site.css"><script src="app.js"></script>',
+			"index.html",
+		);
+
+		expect(result).toContain("<\\/style>");
+		expect(result).toContain("<\\/script>");
+		expect(result).not.toContain('content: "</style>');
+		expect(result).not.toContain('const s = "</SCRIPT>');
+	});
 });
 
 describe("workspace file paths", () => {

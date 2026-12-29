@@ -67,4 +67,37 @@ describe("ChatUploadChips", () => {
 		fireEvent(window, new Event("dragend"));
 		expect(chip.className).not.toContain("is-dragging");
 	});
+
+	it("downloads active document local uploads (.html/.svg) instead of opening a same-origin blob tab", () => {
+		const openSpy = vi.spyOn(window, "open").mockReturnValue(null);
+		const createUrlSpy = vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:http://localhost/test-id");
+		const revokeSpy = vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
+		const clickSpy = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+
+		try {
+			const htmlFile = new File(["<script>alert(1)</script>"], "xss-page.html", { type: "text/html" });
+			const svgFile = new File(["<svg onload='alert(1)'/>"], "xss-icon.svg", { type: "image/svg+xml" });
+			const pngFile = new File([new Uint8Array([1, 2, 3])], "safe-photo.png", { type: "image/png" });
+			const uploads: PendingUpload[] = [
+				{ id: 10, fileName: "xss-page.html", path: "xss-page.html", source: "local", status: "ready", pct: 100, file: htmlFile },
+				{ id: 11, fileName: "xss-icon.svg", path: "xss-icon.svg", source: "local", status: "ready", pct: 100, file: svgFile },
+				{ id: 12, fileName: "safe-photo.png", path: "safe-photo.png", source: "local", status: "ready", pct: 100, file: pngFile },
+			];
+			render(<ChatUploadChips uploads={uploads} onRemove={vi.fn()} />);
+
+			fireEvent.click(chipFor("xss-page"));
+			fireEvent.click(chipFor("xss-icon"));
+			expect(openSpy).not.toHaveBeenCalled();
+			expect(clickSpy).toHaveBeenCalledTimes(2);
+
+			fireEvent.click(chipFor("safe-photo"));
+			expect(openSpy).toHaveBeenCalledTimes(1);
+			expect(openSpy).toHaveBeenCalledWith("blob:http://localhost/test-id", "_blank", "noopener");
+		} finally {
+			openSpy.mockRestore();
+			createUrlSpy.mockRestore();
+			revokeSpy.mockRestore();
+			clickSpy.mockRestore();
+		}
+	});
 });

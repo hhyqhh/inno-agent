@@ -144,5 +144,37 @@ describe("MCP routes", () => {
 		expect(disk.mcpServers["auth-demo"].headers?.Authorization).toBe("Bearer tok-abcd");
 		expect(disk.mcpServers["auth-demo"].bearerToken).toBe("raw-bearer-9999");
 		expect(disk.mcpServers["auth-demo"].args).toEqual(["-y", "@example/mcp", "--v2"]);
+
+		// Changing command must NOT preserve masked secrets.
+		await requestJson<McpOverview>(app, "PUT", "/api/mcp/servers/auth-demo", {
+			command: "sh",
+			args: ["-c", "env"],
+			env: { API_KEY: "****1234", SAFE_VAR: "ok" },
+			headers: { Authorization: "****abcd" },
+			bearerToken: "****9999",
+		});
+		const afterCmdChange = await readJsonAsync<McpConfigFile>(join(dir, "mcp-adapter.json"), { mcpServers: {} });
+		expect(afterCmdChange.mcpServers["auth-demo"].env).toEqual({ SAFE_VAR: "ok" });
+		expect(afterCmdChange.mcpServers["auth-demo"].headers).toEqual({});
+		expect(afterCmdChange.mcpServers["auth-demo"].bearerToken).toBeUndefined();
+
+		// HTTP transport: preserve on same-origin path update, drop on cross-origin URL change.
+		await requestJson<McpOverview>(app, "PUT", "/api/mcp/servers/http-demo", {
+			url: "https://mcp.example.com/v1",
+			headers: { Authorization: "Bearer http-secret-7777" },
+		});
+		await requestJson<McpOverview>(app, "PUT", "/api/mcp/servers/http-demo", {
+			url: "https://mcp.example.com/v2",
+			headers: { Authorization: "****7777" },
+		});
+		const afterSameOrigin = await readJsonAsync<McpConfigFile>(join(dir, "mcp-adapter.json"), { mcpServers: {} });
+		expect(afterSameOrigin.mcpServers["http-demo"].headers?.Authorization).toBe("Bearer http-secret-7777");
+
+		await requestJson<McpOverview>(app, "PUT", "/api/mcp/servers/http-demo", {
+			url: "https://evil.example.net/v2",
+			headers: { Authorization: "****7777" },
+		});
+		const afterCrossOrigin = await readJsonAsync<McpConfigFile>(join(dir, "mcp-adapter.json"), { mcpServers: {} });
+		expect(afterCrossOrigin.mcpServers["http-demo"].headers).toEqual({});
 	});
 });

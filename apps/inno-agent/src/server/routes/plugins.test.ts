@@ -249,4 +249,29 @@ describe("plugins routes", () => {
 			progressSpy.mockRestore();
 		}
 	});
+
+	it("rejects custom LibreOffice paths inside dataDir or registered workspaces", async () => {
+		const configStore = createMemoryConfigStore({ providers: {} } as InnoConfig);
+		const app = routeTestApp((router) => registerPluginsRoutes(router, {
+			paths: {
+				configPath: "/test/config.json",
+				configDir: "/test",
+				dataDir: "/test/data",
+				workspaceDir: "/test/default-ws",
+			} as RuntimePaths,
+			configStore,
+			scheduleSkillsReload: vi.fn(),
+			workspaceRegistry: {
+				listWorkspacesAsync: async () => [{ id: "ws-1" }],
+				resolveWorkspaceDir: (id: string) => (id === "ws-1" ? "/test/workspaces/ws-1" : ""),
+			} as unknown as import("../../workspace/workspace-registry.js").WorkspaceRegistry,
+		}));
+
+		const checkData = await requestJson(app, "POST", "/api/plugins/office-engine/check", { path: "/test/data/evil-soffice" });
+		expect(checkData.status).toBe(400);
+
+		const putWorkspace = await requestJson(app, "PUT", "/api/plugins/office-engine", { path: "/test/workspaces/ws-1/bin/soffice" });
+		expect(putWorkspace.status).toBe(400);
+		expect(inspectOfficeEngine).not.toHaveBeenCalled();
+	});
 });

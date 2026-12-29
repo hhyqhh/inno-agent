@@ -1,4 +1,5 @@
 import { logger } from "../logger.js";
+import { assertSafeProbeUrl, readBoundedResponseText } from "../utils/network-safety.js";
 
 /**
  * Server-side model list probing for the settings UI.
@@ -20,6 +21,7 @@ export interface ProbeModelsResult {
 }
 
 const PROBE_TIMEOUT_MS = 10_000;
+const MAX_PROBE_RESPONSE_BYTES = 2 * 1024 * 1024;
 const MAX_MODELS = 500;
 
 function normalizeModelsUrl(baseUrl: string): string {
@@ -57,10 +59,14 @@ export async function probeProviderModels(input: ProbeModelsInput): Promise<Prob
 	if (!apiKey) throw new Error("缺少 API Key");
 
 	const url = normalizeModelsUrl(baseUrl);
+	assertSafeProbeUrl(url, "Base URL");
 	let res: Response;
 	try {
+		// Reject redirects so cross-origin 3xx responses cannot leak x-api-key or
+		// redirect probes into link-local / cloud metadata endpoints.
 		res = await fetch(url, {
 			headers: buildHeaders(input.api, apiKey),
+			redirect: "error",
 			signal: AbortSignal.timeout(PROBE_TIMEOUT_MS),
 		});
 	} catch (err) {
@@ -80,8 +86,10 @@ export async function probeProviderModels(input: ProbeModelsInput): Promise<Prob
 
 	let body: unknown;
 	try {
-		body = await res.json();
-	} catch {
+		const rawText = await readBoundedResponseText(res, MAX_PROBE_RESPONSE_BYTES);
+		body = JSON.parse(rawText);
+	} catch (err) {
+		if (err instanceof Error && err.message.includes("安全限制")) throw err;
 		throw new Error("服务商返回的不是有效的模型列表");
 	}
 

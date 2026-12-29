@@ -58,22 +58,28 @@ describe("literature review settings", () => {
 		expect(JSON.stringify(view)).not.toContain("scholar-secret");
 	});
 
-	it("preserves masked secrets and updates remote endpoints without mutating the original", () => {
+	it("preserves masked secrets on same-origin updates and drops them when embedding origin changes", () => {
 		const original = makeConfig();
 		const next = applyLiteratureReviewSettingsPatch(original, {
 			chatProvider: "remote",
 			chatModel: "chat-default",
-			embedding: { baseUrl: "https://new.example.com/v1", model: "embed-v2", apiKey: "****cret" },
+			embedding: { baseUrl: "https://embed.example.com/v2", model: "embed-v2", apiKey: "****cret" },
 			semanticScholarApiKey: "****cret",
 		});
 		expect(next).not.toBe(original);
 		expect(next.literatureReview).toMatchObject({
 			chatProvider: "remote",
 			chatModel: "chat-default",
-			embedding: { baseUrl: "https://new.example.com/v1", model: "embed-v2", apiKey: "embed-secret" },
+			embedding: { baseUrl: "https://embed.example.com/v2", model: "embed-v2", apiKey: "embed-secret" },
 			semanticScholarApiKey: "scholar-secret",
 		});
 		expect(original.literatureReview?.embedding?.baseUrl).toBe("https://embed.example.com/v1");
+
+		// Switching embedding.baseUrl to a different origin must drop the stored key.
+		const crossOrigin = applyLiteratureReviewSettingsPatch(original, {
+			embedding: { baseUrl: "https://attacker.example.net/v1", model: "embed-v2", apiKey: "****cret" },
+		});
+		expect(crossOrigin.literatureReview?.embedding?.apiKey).toBeUndefined();
 	});
 
 	it("clears secrets with an explicit empty value and supports search-only mode", () => {
@@ -117,6 +123,28 @@ describe("literature review settings", () => {
 		]);
 		const embeddingInit = fetchMock.mock.calls[1][1] as RequestInit;
 		expect(embeddingInit.headers).toMatchObject({ authorization: "Bearer embed-secret" });
+		expect(embeddingInit.redirect).toBe("error");
 		expect(JSON.parse(String(embeddingInit.body))).toMatchObject({ model: "embed-v1", input: expect.any(String) });
+	});
+
+	it("does not forward stored embedding secret to a changed origin and blocks metadata SSRF targets", async () => {
+		const fetchMock = vi.fn()
+			.mockResolvedValueOnce(new Response(JSON.stringify({ choices: [{ message: { content: "OK" } }] }), { status: 200 }))
+			.mockResolvedValueOnce(new Response(JSON.stringify({ data: [{ embedding: [0.1] }] }), { status: 200 }));
+		vi.stubGlobal("fetch", fetchMock);
+
+		await probeLiteratureReviewConnections(makeConfig(), {
+			embedding: { baseUrl: "https://evil.example.net/v1", model: "embed-v1", apiKey: "****cret" },
+		});
+		const embeddingHeaders = (fetchMock.mock.calls[1][1] as RequestInit).headers as Record<string, string>;
+		expect(embeddingHeaders.authorization).toBeUndefined();
+
+		fetchMock.mockClear();
+		fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ choices: [{ message: { content: "OK" } }] }), { status: 200 }));
+		const metadataProbe = await probeLiteratureReviewConnections(makeConfig(), {
+			embedding: { baseUrl: "http://169.254.169.254/latest/meta-data", model: "embed-v1", apiKey: "k" },
+		});
+		expect(metadataProbe.embedding.ok).toBe(false);
+		expect(fetchMock).toHaveBeenCalledTimes(1); // Only chat probed; metadata IP rejected before fetch.
 	});
 });

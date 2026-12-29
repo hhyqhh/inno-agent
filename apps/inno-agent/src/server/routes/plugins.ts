@@ -1,3 +1,4 @@
+import { resolve } from "node:path";
 import {
 	isCodemodeEnabled,
 	isComputerUseEnabled,
@@ -21,6 +22,7 @@ import {
 } from "../../office/libreoffice-installer.js";
 import type { RuntimePaths } from "../../runtime.js";
 import { resolveContainedPathAsync } from "../../utils/path-safety.js";
+import type { WorkspaceRegistry } from "../../workspace/workspace-registry.js";
 import { honoJson, parseHonoJsonBody, parseHonoValidatedBody, type HttpApp } from "../hono-helpers.js";
 import { JsonObjectSchema } from "../route-schemas.js";
 import { openSse } from "../sse.js";
@@ -82,6 +84,32 @@ export interface PluginsRouteContext {
 	configStore: ConfigStore;
 	scheduleSkillsReload: () => void;
 	getExecutionMode?: () => ExecutionMode;
+	workspaceRegistry?: WorkspaceRegistry;
+}
+
+async function isForbiddenOfficeEnginePath(
+	candidatePath: string,
+	paths: RuntimePaths,
+	workspaceRegistry?: WorkspaceRegistry,
+): Promise<boolean> {
+	const roots = new Set<string>();
+	if (paths.workspaceDir) roots.add(paths.workspaceDir);
+	if (paths.dataDir) roots.add(paths.dataDir);
+	if (workspaceRegistry) {
+		try {
+			for (const ws of await workspaceRegistry.listWorkspacesAsync()) {
+				const dir = workspaceRegistry.resolveWorkspaceDir(ws.id);
+				if (dir) roots.add(dir);
+			}
+		} catch {
+			// Best-effort workspace root enumeration.
+		}
+	}
+	const resolvedCandidate = resolve(candidatePath);
+	for (const root of roots) {
+		if (await resolveContainedPathAsync(root, resolvedCandidate)) return true;
+	}
+	return false;
 }
 
 const VALID_PLUGIN_IDS = new Set<PluginId>([
@@ -287,8 +315,8 @@ export function registerPluginsRoutes(app: HttpApp, ctx: PluginsRouteContext) {
 			throw err;
 		})) as Record<string, unknown>;
 		const candidatePath = typeof body.path === "string" ? body.path.trim() : undefined;
-		if (candidatePath && paths.workspaceDir && await resolveContainedPathAsync(paths.workspaceDir, candidatePath)) {
-			return honoJson(c, 400, { error: "Office engine path must not point inside the workspace directory" });
+		if (candidatePath && await isForbiddenOfficeEnginePath(candidatePath, paths, ctx.workspaceRegistry)) {
+			return honoJson(c, 400, { error: "Office engine path must not point inside workspace or data directories" });
 		}
 		return honoJson(c, 200, { inspection: await inspectOfficeEngine(candidatePath) });
 	});
@@ -354,8 +382,8 @@ export function registerPluginsRoutes(app: HttpApp, ctx: PluginsRouteContext) {
 				officePathUpdate = { kind: "clear" };
 			} else if (typeof body.path === "string") {
 				const trimmed = body.path.trim();
-				if (paths.workspaceDir && await resolveContainedPathAsync(paths.workspaceDir, trimmed)) {
-					return honoJson(c, 400, { error: "Office engine path must not point inside the workspace directory" });
+				if (await isForbiddenOfficeEnginePath(trimmed, paths, ctx.workspaceRegistry)) {
+					return honoJson(c, 400, { error: "Office engine path must not point inside workspace or data directories" });
 				}
 				const inspection = await inspectOfficeEngine(trimmed);
 				if (inspection.status !== "available") {

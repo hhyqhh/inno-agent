@@ -377,12 +377,12 @@ export async function inlineWorkspaceHtml(html: string, filePath: string, wsId?:
   for (const r of results) {
     if (r.content == null) continue;
     if (r.type === "css") {
-      const css = rewriteCssUrls(r.content, r.path, wsId);
+      const css = rewriteCssUrls(r.content, r.path, wsId).replace(/<\/style/gi, "<\\/style");
       result = result.replace(r.tag, () => `<style>${css}</style>`);
     } else {
       const attrs = r.attrs;
       const open = attrs ? `<script ${attrs}>` : "<script>";
-      result = result.replace(r.tag, () => `${open}${r.content}</script>`);
+      result = result.replace(r.tag, () => `${open}${r.content.replace(/<\/script/gi, "<\\/script")}</script>`);
     }
   }
   return result;

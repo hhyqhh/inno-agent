@@ -1,6 +1,7 @@
 import type { ModelThinkingLevel } from "@earendil-works/pi-ai";
 import { honoJson, type HttpApp, parseHonoValidatedBody, type HttpContext } from "../hono-helpers.js";
 import { probeProviderModels } from "../../agent/model-probe.js";
+import { sameHttpOrigin } from "../../utils/network-safety.js";
 import { getAgentExecutor } from "../../agent/executor.js";
 import {
 	applyChatThinkingLevel,
@@ -248,15 +249,7 @@ export function registerSettingsProviderRoutes(app: HttpApp, deps: SettingsProvi
 			const stored = configStore.get().providers?.[providerId];
 			// Only reuse the stored secret when probing the same origin, so editing
 			// baseUrl to an untrusted host cannot exfiltrate an existing API key.
-			let sameOrigin = false;
-			if (stored?.baseUrl && baseUrl) {
-				try {
-					sameOrigin = new URL(stored.baseUrl).origin === new URL(baseUrl).origin;
-				} catch {
-					sameOrigin = false;
-				}
-			}
-			if (sameOrigin) apiKey = stored?.apiKey ?? "";
+			apiKey = sameHttpOrigin(stored?.baseUrl, baseUrl) ? (stored?.apiKey ?? "") : "";
 		}
 		try {
 			const result = await probeProviderModels({ baseUrl, apiKey, api });

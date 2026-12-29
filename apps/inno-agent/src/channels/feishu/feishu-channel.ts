@@ -1,7 +1,7 @@
 import * as Lark from "@larksuiteoapi/node-sdk";
 import { basename, join } from "node:path";
 import { mkdirSync } from "node:fs";
-import { readFile } from "node:fs/promises";
+import { readFile, stat } from "node:fs/promises";
 import type { RealtimeChatChannel, MessageHandler, StreamingReplyChannel, StreamingReplyHandle, ChannelStreamEvent } from "../channel.js";
 import type { IncomingMessage, PushTarget, MessageAttachment } from "../types.js";
 import type { PersonalChannelConfig } from "../../config.js";
@@ -11,6 +11,7 @@ import { resolveContainedPathAsync } from "../../utils/path-safety.js";
 import { channelsLogger as logger } from "../../logger.js";
 
 const SUPPORTED_TYPES = new Set(["text", "image", "file", "post"]);
+const MAX_FEISHU_IMAGE_BYTES = 20 * 1024 * 1024;
 
 export class FeishuChannel implements RealtimeChatChannel, StreamingReplyChannel {
 	readonly name = "feishu";
@@ -222,10 +223,18 @@ export class FeishuChannel implements RealtimeChatChannel, StreamingReplyChannel
 			if (type === "image") {
 				const stream = resp.getReadableStream();
 				const chunks: Buffer[] = [];
+				let totalBytes = 0;
 				for await (const chunk of stream) {
-					chunks.push(Buffer.from(chunk as Uint8Array));
+					const buf = Buffer.from(chunk as Uint8Array);
+					totalBytes += buf.byteLength;
+					if (totalBytes > MAX_FEISHU_IMAGE_BYTES) {
+						(stream as { destroy?: () => void }).destroy?.();
+						logger.warn({ channel: "feishu", fileKey, totalBytes }, "Feishu image exceeds size cap; skipping");
+						return null;
+					}
+					chunks.push(buf);
 				}
-				const buffer = Buffer.concat(chunks);
+				const buffer = Buffer.concat(chunks, totalBytes);
 				const data = buffer.toString("base64");
 
 				return {
@@ -251,18 +260,21 @@ export class FeishuChannel implements RealtimeChatChannel, StreamingReplyChannel
 			const imageExts = new Set(["png", "jpg", "jpeg", "gif", "webp", "bmp"]);
 
 			if (imageExts.has(ext)) {
-				const buffer = await readFile(filePath);
-				const mimeMap: Record<string, string> = {
-					png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg",
-					gif: "image/gif", webp: "image/webp", bmp: "image/bmp",
-				};
-				return {
-					type: "image",
-					fileName: safeName,
-					mimeType: mimeMap[ext] ?? "image/png",
-					data: buffer.toString("base64"),
-					filePath,
-				};
+				const fileInfo = await stat(filePath).catch(() => null);
+				if (fileInfo && fileInfo.size <= MAX_FEISHU_IMAGE_BYTES) {
+					const buffer = await readFile(filePath);
+					const mimeMap: Record<string, string> = {
+						png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg",
+						gif: "image/gif", webp: "image/webp", bmp: "image/bmp",
+					};
+					return {
+						type: "image",
+						fileName: safeName,
+						mimeType: mimeMap[ext] ?? "image/png",
+						data: buffer.toString("base64"),
+						filePath,
+					};
+				}
 			}
 
 			return {

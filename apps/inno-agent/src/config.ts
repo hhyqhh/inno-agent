@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { getFileRevision, updateJsonLockedAsync, writeJson } from "./storage/file-store.js";
 import type { InnoConfig, InnoProviderConfig, LegacyInnoConfig } from "./config-types.js";
 import { normalizeConfig, normalizeProviderConfig, normalizeUiConfig } from "./config-normalize.js";
+import { sameHttpOrigin } from "./utils/network-safety.js";
 
 export * from "./config-types.js";
 export * from "./config-normalize.js";
@@ -159,27 +160,33 @@ export function upsertProvider(
 		throw new Error(`Provider ${id} already exists`);
 	}
 	const existing = (isRename && prevId ? config.providers[prevId] : undefined) ?? config.providers[id];
+	// Only preserve stored secrets (apiKey / masked headers) when the normalized
+	// baseUrl origin is unchanged, so editing baseUrl to an untrusted host cannot
+	// exfiltrate existing credentials via masked placeholder round-trips.
+	const canPreserveSecrets = Boolean(existing && sameHttpOrigin(existing.baseUrl, provider.baseUrl));
 	// Preserve untouched masked header values ("****...") so editing one header
 	// never clobbers another secret header returned by GET /api/settings.
-	const resolvedHeaders = options.preserveHeaders && existing && provider.headers === undefined
+	const resolvedHeaders = options.preserveHeaders && canPreserveSecrets && existing && provider.headers === undefined
 		? existing.headers
 		: provider.headers
 			? Object.fromEntries(
-				Object.entries(provider.headers).map(([key, value]) => [
-					key,
-					value.startsWith("****") && existing?.headers && Object.hasOwn(existing.headers, key)
-						? existing.headers[key]
-						: value,
-				]),
+				Object.entries(provider.headers).flatMap(([key, value]): Array<[string, string]> => {
+					if (!value.startsWith("****")) return [[key, value]];
+					if (canPreserveSecrets && existing?.headers && Object.hasOwn(existing.headers, key)) {
+						return [[key, existing.headers[key]]];
+					}
+					return [];
+				}),
 			)
 			: provider.headers;
+	const incomingApiKey = provider.apiKey ?? "";
+	const resolvedApiKey = !incomingApiKey || incomingApiKey.startsWith("****")
+		? (options.preserveApiKey && canPreserveSecrets && existing ? existing.apiKey : "")
+		: incomingApiKey;
 	const normalized = normalizeProviderConfig({
 		...provider,
 		headers: resolvedHeaders,
-		apiKey:
-			options.preserveApiKey && existing && (!provider.apiKey || provider.apiKey.startsWith("****"))
-				? existing.apiKey
-				: provider.apiKey,
+		apiKey: resolvedApiKey,
 	});
 	if (isRename && prevId && config.providers[prevId]) {
 		// Rebuild providers in-place so renaming a custom provider keeps its list order.

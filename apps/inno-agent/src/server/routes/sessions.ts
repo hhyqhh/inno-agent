@@ -5,11 +5,8 @@ import { honoJson, type HttpApp, parseHonoJsonBody, parseHonoValidatedBody, requ
 import { HttpError } from "../http-helpers.js";
 import { unavailableContextUsage } from "../../agent/context-usage.js";
 import { getAgentExecutor } from "../../agent/executor.js";
-import {
-	createEmptySessionFile,
-	getCurrentSessionId,
-	SessionEditError,
-} from "../../agent/pi-runner.js";
+import { permissionBridge } from "../../agent/permission-bridge.js";
+import { createEmptySessionFile, getCurrentSessionId, SessionEditError } from "../../agent/pi-runner.js";
 import { streamRegistry } from "../../chat/stream-registry.js";
 import type { RemoteContentSource } from "../../content-source/index.js";
 import { logger } from "../../logger.js";
@@ -829,6 +826,7 @@ export function registerSessionsRoutes(app: HttpApp, ctx: SessionsRouteContext) 
 			throw err;
 		}
 		executor.resumeSession(sessionId);
+		permissionBridge.clearSessionApprovals(sessionId);
 		invalidateSessionSummaryCache(sessionPath);
 		// Clean sidecar metadata via serialized async updaters (no sync writeJson fallback).
 		try {

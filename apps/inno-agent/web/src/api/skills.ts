@@ -142,10 +142,12 @@ export async function inlineSkillHtml(skillName: string, html: string, filePath:
 	for (const r of results) {
 		if (r.content == null) continue;
 		if (r.type === "css") {
-			result = result.replace(r.tag, `<style>${r.content}</style>`);
+			const safeCss = r.content.replace(/<\/style/gi, "<\\/style");
+			result = result.replace(r.tag, () => `<style>${safeCss}</style>`);
 		} else {
 			const open = r.attrs ? `<script ${r.attrs}>` : "<script>";
-			result = result.replace(r.tag, `${open}${r.content}</script>`);
+			const safeJs = r.content.replace(/<\/script/gi, "<\\/script");
+			result = result.replace(r.tag, () => `${open}${safeJs}</script>`);
 		}
 	}
 	return result;

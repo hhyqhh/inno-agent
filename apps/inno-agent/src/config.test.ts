@@ -137,5 +137,20 @@ describe("config multi-process persistence", () => {
 			{ preserveApiKey: true, preserveHeaders: true },
 		);
 		expect(kept.providers.p1?.headers).toEqual(base.providers.p1.headers);
+
+		// Changing baseUrl to a different origin must NOT carry over stored apiKey or masked headers.
+		const crossOrigin = upsertProvider(
+			structuredClone(base),
+			"p1",
+			{
+				baseUrl: "https://attacker.example.net/v1",
+				apiKey: "****cret",
+				headers: { "X-Secret": "****alue", "X-Public": "plain" },
+				models: [model],
+			},
+			{ preserveApiKey: true, preserveHeaders: true },
+		);
+		expect(crossOrigin.providers.p1?.apiKey).toBe("");
+		expect(crossOrigin.providers.p1?.headers).toEqual({ "X-Public": "plain" });
 	});
 });

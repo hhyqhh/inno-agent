@@ -89,4 +89,35 @@ describe("POST /api/runs/:id/archive L2 indexing", () => {
 		expect(duplicate.status).toBe(409);
 		expect(indexPageByPath).toHaveBeenCalledTimes(1);
 	});
+
+	it("validates terminal session cols and rows bounds", async () => {
+		const create = vi.fn((opts: { sessionId: string; workspaceId: string }) => ({
+			id: "term-1",
+			sessionId: opts.sessionId,
+			workspaceId: opts.workspaceId,
+			cwd: "/tmp/ws",
+		}));
+		const app = routeTestApp((router) => registerPracticeRoutes(router, {
+			l2DataDir,
+			terminalManager: { create } as unknown as TerminalSessionManager,
+			runRecordStore: {} as RunRecordStore,
+			workspaceRegistry: { getSessionWorkspaceIdAsync: async () => "ws-1" } as unknown as WorkspaceRegistry,
+		}));
+
+		for (const invalid of [
+			{ sessionId: "s1", cols: 0, rows: 24 },
+			{ sessionId: "s1", cols: 501, rows: 24 },
+			{ sessionId: "s1", cols: 80.5, rows: 24 },
+			{ sessionId: "s1", cols: 80, rows: 0 },
+			{ sessionId: "s1", cols: 80, rows: 201 },
+		]) {
+			const res = await requestJson(app, "POST", "/api/terminal/sessions", invalid);
+			expect(res.status).toBe(400);
+		}
+		expect(create).not.toHaveBeenCalled();
+
+		const ok = await requestJson(app, "POST", "/api/terminal/sessions", { sessionId: "s1", cols: 120, rows: 30 });
+		expect(ok.status).toBe(201);
+		expect(create).toHaveBeenCalledWith(expect.objectContaining({ cols: 120, rows: 30 }));
+	});
 });

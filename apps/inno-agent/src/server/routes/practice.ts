@@ -40,6 +40,9 @@ export function registerPracticeRoutes(app: HttpApp, ctx: PracticeRouteContext) 
 			: undefined;
 		const cols = typeof body.cols === "number" ? body.cols : 100;
 		const rows = typeof body.rows === "number" ? body.rows : 24;
+		if (!Number.isInteger(cols) || cols < 1 || cols > 500 || !Number.isInteger(rows) || rows < 1 || rows > 200) {
+			return honoJson(c, 400, { error: "Invalid terminal dimensions" });
+		}
 		try {
 			const ts = ctx.terminalManager.create({ sessionId, workspaceId: requestedWs, clientTabId, cols, rows });
 			return honoJson(c, 201, { id: ts.id, sessionId: ts.sessionId, workspaceId: ts.workspaceId, cwd: ts.cwd, status: "ready" });

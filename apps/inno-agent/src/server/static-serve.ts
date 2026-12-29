@@ -152,6 +152,8 @@ const PPTIST_CSP = [
 	"font-src 'self' data:",
 	"connect-src 'self' data: blob:",
 	"worker-src 'self' blob:",
+	"child-src 'self' blob:",
+	"frame-src 'none'",
 	"object-src 'none'",
 	"base-uri 'none'",
 	"form-action 'none'",

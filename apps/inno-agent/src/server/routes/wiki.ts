@@ -4,7 +4,7 @@ import { basename, extname, join } from "node:path";
 import { logger } from "../../logger.js";
 import { getL2Memory } from "../../memory/l2/l2-memory.js";
 import { readManifestAsync, removeWikiPathFromManifestAsync } from "../../memory/l2/manifest-store.js";
-import { buildWikiGraph } from "../../memory/l2/wiki-graph.js";
+import { buildWikiGraphAsync, invalidateWikiGraphCache } from "../../memory/l2/wiki-graph.js";
 import { parseFrontmatter, rebuildIndex } from "../../memory/l2/wiki-maintainer.js";
 import type { WikiIngestReview } from "../../memory/l2/wiki-generator.js";
 import { readJsonlAsync, readTextAsync } from "../../storage/file-store.js";
@@ -30,7 +30,23 @@ import {
 	UPLOAD_MAX_BINARY_BYTES,
 	UPLOAD_MAX_BODY_BYTES,
 } from "../http-helpers.js";
-import { listWikiPagePaths } from "../../memory/l2/wiki-page-files.js";
+import { listWikiPagePathsAsync } from "../../memory/l2/wiki-page-files.js";
+
+const WIKI_ROUTE_CONCURRENCY = 16;
+
+async function mapWithLimit<T, R>(items: readonly T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
+	if (items.length === 0) return [];
+	const out = new Array<R>(items.length);
+	let cursor = 0;
+	const workers = Math.min(limit, items.length);
+	await Promise.all(Array.from({ length: workers }, async () => {
+		while (cursor < items.length) {
+			const idx = cursor++;
+			out[idx] = await fn(items[idx]);
+		}
+	}));
+	return out;
+}
 
 export interface WikiRouteContext {
 	l2DataDir: string;
@@ -119,22 +135,23 @@ async function fileExistsAsync(filePath: string): Promise<boolean> {
 export function registerWikiRoutes(app: HttpApp, { l2DataDir }: WikiRouteContext) {
 	app.get("/api/wiki/pages", async (c) => {
 		try {
-			const sourceIds = await manifestSourceIdByWikiPath(l2DataDir);
-			const pages: unknown[] = [];
-			for (const wikiPath of listWikiPagePaths(l2DataDir)) {
+			const [sourceIds, wikiPaths] = await Promise.all([
+				manifestSourceIdByWikiPath(l2DataDir),
+				listWikiPagePathsAsync(l2DataDir),
+			]);
+			const loaded = await mapWithLimit(wikiPaths, WIKI_ROUTE_CONCURRENCY, async (wikiPath) => {
 				const fullPath = join(l2DataDir, wikiPath);
-				if (await fileExistsAsync(fullPath)) {
-					const content = await readTextAsync(fullPath);
-					const { frontmatter, body } = parseFrontmatter(content);
-					pages.push({
-						path: wikiPath,
-						frontmatter,
-						bodyPreview: body.slice(0, 200),
-						sourceId: sourceIds.get(wikiPath) ?? "",
-					});
-				}
-			}
-			return honoJson(c, 200, pages);
+				if (!(await fileExistsAsync(fullPath))) return null;
+				const content = await readTextAsync(fullPath);
+				const { frontmatter, body } = parseFrontmatter(content);
+				return {
+					path: wikiPath,
+					frontmatter,
+					bodyPreview: body.slice(0, 200),
+					sourceId: sourceIds.get(wikiPath) ?? "",
+				};
+			});
+			return honoJson(c, 200, loaded.filter((page) => page !== null));
 		} catch (err) {
 			logger.warn({ err }, "failed to list wiki pages");
 			return honoJson(c, 200, []);
@@ -184,6 +201,7 @@ export function registerWikiRoutes(app: HttpApp, { l2DataDir }: WikiRouteContext
 			if (err instanceof ContainedFileEscapeError) return honoJson(c, 400, { error: "Invalid wiki path" });
 			throw err;
 		}
+		invalidateWikiGraphCache(l2DataDir);
 		await getL2Memory(l2DataDir).indexPageByPath(path);
 		try {
 			await rebuildIndex(l2DataDir);
@@ -201,6 +219,7 @@ export function registerWikiRoutes(app: HttpApp, { l2DataDir }: WikiRouteContext
 		if (!(await fileExistsAsync(target.fullPath))) return honoJson(c, 404, { error: "Wiki page not found" });
 		try {
 			await rm(target.fullPath);
+			invalidateWikiGraphCache(l2DataDir);
 			await removeWikiPathFromManifestAsync(l2DataDir, path);
 			await getL2Memory(l2DataDir).removePage(path);
 			try {
@@ -226,9 +245,9 @@ export function registerWikiRoutes(app: HttpApp, { l2DataDir }: WikiRouteContext
 		}
 	});
 
-	app.get("/api/wiki/graph", (c) => {
+	app.get("/api/wiki/graph", async (c) => {
 		try {
-			return honoJson(c, 200, buildWikiGraph(l2DataDir));
+			return honoJson(c, 200, await buildWikiGraphAsync(l2DataDir));
 		} catch (err) {
 			logger.warn({ err }, "failed to build wiki graph");
 			return honoJson(c, 200, { nodes: [], edges: [] });
@@ -237,17 +256,23 @@ export function registerWikiRoutes(app: HttpApp, { l2DataDir }: WikiRouteContext
 
 	app.get("/api/wiki/stats", async (c) => {
 		try {
-			const entries = await readManifestAsync(l2DataDir);
+			const [entries, wikiPaths] = await Promise.all([
+				readManifestAsync(l2DataDir),
+				listWikiPagePathsAsync(l2DataDir),
+			]);
+			const sizes = await mapWithLimit(wikiPaths, WIKI_ROUTE_CONCURRENCY, async (wikiPath) => {
+				try {
+					return (await stat(join(l2DataDir, wikiPath))).size;
+				} catch {
+					return null;
+				}
+			});
 			let totalSize = 0;
 			let pageCount = 0;
-			for (const wikiPath of listWikiPagePaths(l2DataDir)) {
-				const fullPath = join(l2DataDir, wikiPath);
-				try {
-					const info = await stat(fullPath);
-					totalSize += info.size;
+			for (const size of sizes) {
+				if (size !== null) {
+					totalSize += size;
 					pageCount++;
-				} catch {
-					// file vanished between listing and stat
 				}
 			}
 			return honoJson(c, 200, { pageCount, totalSize, entryCount: entries.length });

@@ -76,9 +76,33 @@ function mutateAttachmentsMetadata(
 		{},
 		(disk) => updater(disk),
 		(merged) => {
-			if (cache?.dataDir === dataDir) {
-				cache = { dataDir, revision: getFileRevision(path), metadata: merged };
-			}
+			void getFileRevisionAsync(path).then((revision) => {
+				if (cache?.dataDir === dataDir) {
+					cache = { dataDir, revision, metadata: merged };
+				}
+			});
+		},
+	);
+}
+
+async function mutateAttachmentsMetadataAsync(
+	dataDir: string,
+	updater: (current: SessionAttachmentsMetadata) => SessionAttachmentsMetadata,
+): Promise<void> {
+	const path = attachmentsMetadataPath(dataDir);
+	const current = await readAttachmentsMetadataAsync(dataDir);
+	const next = updater(current);
+	cache = { dataDir, revision: cache?.revision ?? await getFileRevisionAsync(path), metadata: next };
+	void scheduleJsonUpdate<SessionAttachmentsMetadata>(
+		path,
+		{},
+		(disk) => updater(disk),
+		(merged) => {
+			void getFileRevisionAsync(path).then((revision) => {
+				if (cache?.dataDir === dataDir) {
+					cache = { dataDir, revision, metadata: merged };
+				}
+			});
 		},
 	);
 }
@@ -103,6 +127,18 @@ export function recordSessionAttachments(
 	}));
 }
 
+/** Non-blocking variant of `recordSessionAttachments` for HTTP request paths. */
+export async function recordSessionAttachmentsAsync(
+	dataDir: string,
+	sessionId: string,
+	entry: SessionAttachmentEntry,
+): Promise<void> {
+	await mutateAttachmentsMetadataAsync(dataDir, (current) => ({
+		...current,
+		[sessionId]: [...(current[sessionId] ?? []), entry],
+	}));
+}
+
 export function clearSessionAttachments(dataDir: string, sessionId: string): void {
 	const meta = readAttachmentsMetadata(dataDir);
 	if (!(sessionId in meta)) return;
@@ -117,25 +153,12 @@ export function clearSessionAttachments(dataDir: string, sessionId: string): voi
 export async function clearSessionAttachmentsAsync(dataDir: string, sessionId: string): Promise<void> {
 	const meta = await readAttachmentsMetadataAsync(dataDir);
 	if (!(sessionId in meta)) return;
-	const path = attachmentsMetadataPath(dataDir);
-	const next = { ...meta };
-	delete next[sessionId];
-	cache = { dataDir, revision: cache?.revision ?? await getFileRevisionAsync(path), metadata: next };
-	void scheduleJsonUpdate<SessionAttachmentsMetadata>(
-		path,
-		{},
-		(disk) => {
-			if (!(sessionId in disk)) return disk;
-			const updated = { ...disk };
-			delete updated[sessionId];
-			return updated;
-		},
-		(merged) => {
-			if (cache?.dataDir === dataDir) {
-				cache = { dataDir, revision: getFileRevision(path), metadata: merged };
-			}
-		},
-	);
+	await mutateAttachmentsMetadataAsync(dataDir, (current) => {
+		if (!(sessionId in current)) return current;
+		const next = { ...current };
+		delete next[sessionId];
+		return next;
+	});
 }
 
 function matchesRecordedPrompt(recordedPrompt: string, messageContent: string): boolean {

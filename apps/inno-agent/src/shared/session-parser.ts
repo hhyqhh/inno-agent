@@ -18,6 +18,33 @@ export interface CachedSessionSummary {
 const SESSION_SUMMARY_CACHE_MAX = 2000;
 const sessionSummaryCache = new Map<string, CachedSessionSummary>();
 
+const PARSED_SESSION_CACHE_MAX = 8;
+const PARSED_SESSION_CACHE_MAX_BYTES = 24 * 1024 * 1024;
+const parsedSessionCache = new Map<string, { revision: string; bytes: number; parsed: ParsedSession }>();
+let parsedSessionCacheBytes = 0;
+
+function evictParsedSessionEntry(filePath: string): void {
+	const existing = parsedSessionCache.get(filePath);
+	if (!existing) return;
+	parsedSessionCache.delete(filePath);
+	parsedSessionCacheBytes = Math.max(0, parsedSessionCacheBytes - existing.bytes);
+}
+
+function cacheParsedSession(filePath: string, revision: string, bytes: number, parsed: ParsedSession): void {
+	if (!filePath || revision === "missing" || bytes > PARSED_SESSION_CACHE_MAX_BYTES) return;
+	evictParsedSessionEntry(filePath);
+	while (
+		parsedSessionCache.size >= PARSED_SESSION_CACHE_MAX
+		|| (parsedSessionCache.size > 0 && parsedSessionCacheBytes + bytes > PARSED_SESSION_CACHE_MAX_BYTES)
+	) {
+		const oldestKey = parsedSessionCache.keys().next().value;
+		if (oldestKey === undefined) break;
+		evictParsedSessionEntry(oldestKey);
+	}
+	parsedSessionCache.set(filePath, { revision, bytes, parsed });
+	parsedSessionCacheBytes += bytes;
+}
+
 export async function sessionRevisionAsync(filePath: string): Promise<string> {
 	try {
 		const info = await stat(filePath);
@@ -30,8 +57,11 @@ export async function sessionRevisionAsync(filePath: string): Promise<string> {
 export function invalidateSessionSummaryCache(filePath?: string): void {
 	if (filePath) {
 		sessionSummaryCache.delete(filePath);
+		evictParsedSessionEntry(filePath);
 	} else {
 		sessionSummaryCache.clear();
+		parsedSessionCache.clear();
+		parsedSessionCacheBytes = 0;
 	}
 }
 
@@ -90,15 +120,31 @@ export async function parseSessionSummaryCachedAsync(
 /** Use the same presentation parser for HTTP search, session endpoints, and skill traces. */
 export async function parseSessionFileAsync(dataDir: string, filePath: string): Promise<ParsedSession | null> {
 	try {
-		const [raw, info] = await Promise.all([readTextAsync(filePath), stat(filePath)]);
-		await loadSessionAgentCommandsAsync(dataDir);
-		const parsed = parseSessionContent(filePath, raw, info.mtime.toISOString(),
-			(messages) => mergeSessionAgentCommands(dataDir, basename(filePath), messages));
-		if (parsed) {
-			cacheSessionSummary(filePath, `${info.size}:${info.mtimeMs}`, parsed);
+		const info = await stat(filePath);
+		const revision = `${info.size}:${info.mtimeMs}`;
+		const cached = parsedSessionCache.get(filePath);
+		if (cached && cached.revision === revision) {
+			parsedSessionCache.delete(filePath);
+			parsedSessionCache.set(filePath, cached);
+			await loadSessionAgentCommandsAsync(dataDir);
+			return {
+				summary: { ...cached.parsed.summary },
+				messages: mergeSessionAgentCommands(dataDir, basename(filePath), cached.parsed.messages),
+			};
 		}
-		return parsed;
+		const raw = await readTextAsync(filePath);
+		await loadSessionAgentCommandsAsync(dataDir);
+		const baseParsed = parseSessionContent(filePath, raw, info.mtime.toISOString(), (messages) => messages);
+		if (!baseParsed) return null;
+		cacheParsedSession(filePath, revision, info.size, baseParsed);
+		const merged: ParsedSession = {
+			summary: baseParsed.summary,
+			messages: mergeSessionAgentCommands(dataDir, basename(filePath), baseParsed.messages),
+		};
+		cacheSessionSummary(filePath, revision, merged);
+		return merged;
 	} catch {
+		evictParsedSessionEntry(filePath);
 		return null;
 	}
 }

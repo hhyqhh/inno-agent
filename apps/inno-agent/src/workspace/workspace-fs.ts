@@ -74,7 +74,55 @@ export async function workspaceSkillNode(root: string, skillName: string): Promi
 	};
 }
 
-/** Recursively build the workspace file tree asynchronously, bounded by depth and root containment. */
+export const WORKSPACE_TREE_MAX_NODES = 5_000;
+export const WORKSPACE_TREE_CONCURRENCY = 16;
+
+const zhCollator = new Intl.Collator("zh-CN");
+
+export interface WorkspaceTreeBudget {
+	count: number;
+	truncated: boolean;
+}
+
+export interface ReadWorkspaceTreeOptions {
+	maxNodes?: number;
+	concurrency?: number;
+	budget?: WorkspaceTreeBudget;
+	limit?: <T>(fn: () => Promise<T>) => Promise<T>;
+}
+
+function createConcurrencyLimiter(maxConcurrency: number): <T>(fn: () => Promise<T>) => Promise<T> {
+	const cap = Math.max(1, maxConcurrency);
+	let active = 0;
+	const queue: Array<() => void> = [];
+	const acquire = (): Promise<void> => {
+		if (active < cap) {
+			active += 1;
+			return Promise.resolve();
+		}
+		return new Promise<void>((resolve) => {
+			queue.push(() => {
+				active += 1;
+				resolve();
+			});
+		});
+	};
+	const release = (): void => {
+		active -= 1;
+		const next = queue.shift();
+		if (next) next();
+	};
+	return async <T>(fn: () => Promise<T>): Promise<T> => {
+		await acquire();
+		try {
+			return await fn();
+		} finally {
+			release();
+		}
+	};
+}
+
+/** Recursively build the workspace file tree asynchronously, bounded by depth, node budget, concurrency, and root containment. */
 export async function readWorkspaceTree(
 	rootDir: string,
 	dir: string,
@@ -82,35 +130,65 @@ export async function readWorkspaceTree(
 	seen: ReadonlySet<string> = new Set(),
 	resolvedRoot?: string,
 	resolvedDir?: string,
+	options?: ReadWorkspaceTreeOptions,
 ): Promise<WorkspaceTreeNode[]> {
+	const maxNodes = options?.maxNodes ?? WORKSPACE_TREE_MAX_NODES;
+	const budget = options?.budget ?? { count: 0, truncated: false };
+	const limit = options?.limit ?? createConcurrencyLimiter(options?.concurrency ?? WORKSPACE_TREE_CONCURRENCY);
 	if (depth > WORKSPACE_TREE_MAX_DEPTH) return [];
+	if (budget.count >= maxNodes) {
+		budget.truncated = true;
+		return [];
+	}
 	let realRoot = resolvedRoot;
 	if (!realRoot) {
 		try {
-			realRoot = await realpath(rootDir);
+			realRoot = await limit(() => realpath(rootDir));
 		} catch {
 			realRoot = canonicalTreeRoot(rootDir);
 		}
 	}
-	const dirReal = resolvedDir ?? (dir === rootDir ? realRoot : await realpath(dir).catch(() => dir));
+	const dirReal = resolvedDir ?? (dir === rootDir ? realRoot : await limit(() => realpath(dir)).catch(() => dir));
 	let entries: Dirent<string>[];
 	try {
-		entries = await readdir(dir, { withFileTypes: true });
+		entries = await limit(() => readdir(dir, { withFileTypes: true }));
 	} catch {
 		return [];
 	}
-	const sorted = entries
+	const filtered = entries
 		.filter((entry) => !WORKSPACE_IGNORES.has(entry.name))
-		.sort((a, b) => Number(b.isDirectory()) - Number(a.isDirectory()) || a.name.localeCompare(b.name, "zh-CN"))
-		.slice(0, 200);
-	const nodes = await Promise.all(sorted.map(async (entry): Promise<WorkspaceTreeNode | null> => {
+		.sort((a, b) => Number(b.isDirectory()) - Number(a.isDirectory()) || zhCollator.compare(a.name, b.name));
+	if (filtered.length > 200) {
+		budget.truncated = true;
+	}
+	const sorted = filtered.slice(0, 200);
+	const childOptions: ReadWorkspaceTreeOptions = { maxNodes, budget, limit };
+
+	const nodes: WorkspaceTreeNode[] = [];
+	const dirChildrenTasks: Array<Promise<void>> = [];
+
+	const statResults = await Promise.all(sorted.map((entry) => limit(async () => {
+		if (budget.count >= maxNodes) {
+			budget.truncated = true;
+			return null;
+		}
 		const fullPath = join(dir, entry.name);
-		let entryStat: Awaited<ReturnType<typeof stat>>;
 		try {
-			entryStat = await stat(fullPath);
+			const entryStat = await stat(fullPath);
+			return { entry, fullPath, entryStat };
 		} catch {
 			return null;
 		}
+	})));
+
+	for (const item of statResults) {
+		if (!item) continue;
+		if (budget.count >= maxNodes) {
+			budget.truncated = true;
+			break;
+		}
+		budget.count += 1;
+		const { entry, fullPath, entryStat } = item;
 		const isDir = entryStat.isDirectory();
 		const node: WorkspaceTreeNode = {
 			name: entry.name,
@@ -119,27 +197,50 @@ export async function readWorkspaceTree(
 			size: entryStat.size,
 			updatedAt: entryStat.mtime.toISOString(),
 		};
+		nodes.push(node);
 		if (isDir) {
-			// Non-symlink subdirectories under an already-canonicalized parent
-			// cannot escape realRoot, avoiding an extra realpath() syscall per dir.
-			let real: string;
-			if (entry.isSymbolicLink()) {
-				try {
-					real = await realpath(fullPath);
-				} catch {
-					real = fullPath;
+			dirChildrenTasks.push((async () => {
+				if (budget.count >= maxNodes) {
+					budget.truncated = true;
+					node.children = [];
+					return;
 				}
-			} else {
-				real = join(dirReal, entry.name);
-			}
-			const withinRoot = isWithin(realRoot, real);
-			node.children = withinRoot && !seen.has(real)
-				? await readWorkspaceTree(rootDir, fullPath, depth + 1, new Set([...seen, real]), realRoot, real)
-				: [];
+				// Non-symlink subdirectories under an already-canonicalized parent
+				// cannot escape realRoot, avoiding an extra realpath() syscall per dir.
+				let real: string;
+				if (entry.isSymbolicLink()) {
+					try {
+						real = await limit(() => realpath(fullPath));
+					} catch {
+						real = fullPath;
+					}
+				} else {
+					real = join(dirReal, entry.name);
+				}
+				const withinRoot = isWithin(realRoot, real);
+				node.children = withinRoot && !seen.has(real)
+					? await readWorkspaceTree(rootDir, fullPath, depth + 1, new Set([...seen, real]), realRoot, real, childOptions)
+					: [];
+			})());
 		}
-		return node;
-	}));
-	return nodes.filter((node): node is WorkspaceTreeNode => node !== null);
+	}
+	if (dirChildrenTasks.length > 0) {
+		await Promise.all(dirChildrenTasks);
+	}
+	return nodes;
+}
+
+export async function readWorkspaceTreeWithMeta(
+	rootDir: string,
+	options?: { maxNodes?: number; concurrency?: number },
+): Promise<{ children: WorkspaceTreeNode[]; truncated: boolean; nodeCount: number }> {
+	const budget: WorkspaceTreeBudget = { count: 0, truncated: false };
+	const children = await readWorkspaceTree(rootDir, rootDir, 0, new Set(), undefined, undefined, {
+		maxNodes: options?.maxNodes,
+		concurrency: options?.concurrency,
+		budget,
+	});
+	return { children, truncated: budget.truncated, nodeCount: budget.count };
 }
 
 export const MAX_ZIP_FILES = 10_000;
@@ -218,8 +319,29 @@ export async function createDirectoryZipFile(
 	const execOptions = { encoding: "utf-8" as const, timeout: ZIP_EXEC_TIMEOUT_MS, maxBuffer: ZIP_MAX_BUFFER_BYTES, windowsHide: true };
 	try {
 		if (process.platform === "win32") {
-			const ps = `Compress-Archive -Path '${dirPath.replace(/'/g, "''")}\\*' ` +
-				`-DestinationPath '${zipPath.replace(/'/g, "''")}' -Force`;
+			// Walk via .NET ZipFile skipping ReparsePoint (symlinks/junctions) so Windows
+			// matches Unix `zip -y` and cannot escape the workspace root or 500MB budget.
+			const escapedSrc = dirPath.replace(/'/g, "''");
+			const escapedZip = zipPath.replace(/'/g, "''");
+			const ps = [
+				"Add-Type -AssemblyName System.IO.Compression,System.IO.Compression.FileSystem;",
+				`$root = (Get-Item -LiteralPath '${escapedSrc}').FullName.TrimEnd('\\');`,
+				`$zip = [System.IO.Compression.ZipFile]::Open('${escapedZip}', [System.IO.Compression.ZipArchiveMode]::Create);`,
+				"try {",
+				"  function Add-Dir($d) {",
+				"    foreach ($e in [System.IO.Directory]::GetFileSystemEntries($d)) {",
+				"      $attr = [System.IO.File]::GetAttributes($e);",
+				"      if ($attr.HasFlag([System.IO.FileAttributes]::ReparsePoint)) { continue }",
+				"      if ($attr.HasFlag([System.IO.FileAttributes]::Directory)) { Add-Dir $e }",
+				"      else {",
+				"        $rel = $e.Substring($root.Length + 1).Replace('\\', '/');",
+				"        [System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip, $e, $rel) | Out-Null;",
+				"      }",
+				"    }",
+				"  }",
+				"  Add-Dir $root;",
+				"} finally { $zip.Dispose() }",
+			].join(" ");
 			try {
 				await execFileAsync("powershell.exe", ["-NoProfile", "-Command", ps], execOptions);
 			} catch (err) {

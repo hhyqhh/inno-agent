@@ -11,7 +11,7 @@ import type { LlmCompleter } from "../../shared/llm-completer.js";
 import { ensureDir, readJsonl, readText, writeJsonl, writeText } from "../../storage/file-store.js";
 import { logger } from "../../logger.js";
 import type { ManifestEntry } from "./types.js";
-import { getSourcePagePath, parseFrontmatter } from "./wiki-maintainer.js";
+import { appendRawLogBlockAsync, getSourcePagePath, parseFrontmatter } from "./wiki-maintainer.js";
 import { mergeWikiPageContent } from "./wiki-page-merge.js";
 import { currentWikiDate } from "./wiki-date.js";
 import {
@@ -480,11 +480,8 @@ async function writeGeneratedFileBlocks(
 		const rel = canonicalizeGeneratedPagePath(requestedRel, block.content, sourcePagePath);
 		if (rel === "wiki/log.md") {
 			try {
-				const abs = join(l2DataDir, rel);
-				ensureDir(dirname(abs));
 				const content = stampGeneratedLogDate(block.content, currentWikiDate()).trim();
-				const existing = existsSync(abs) ? readText(abs).trim() : "";
-				writeText(abs, existing ? `${existing}\n\n${content}` : content);
+				await appendRawLogBlockAsync(l2DataDir, content);
 				aggregateWrites.push(rel);
 				completedInputPaths.push(block.path);
 			} catch (err) {

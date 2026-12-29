@@ -173,3 +173,11 @@ export function closeL2Memory(l2DataDir: string): void {
 	mem.close();
 	registry.delete(l2DataDir);
 }
+
+/** Close and drop every open L2Memory singleton (e.g. worker shutdown). */
+export function closeAllL2Memory(): void {
+	for (const [dir, mem] of registry) {
+		mem.close();
+		registry.delete(dir);
+	}
+}

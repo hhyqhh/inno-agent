@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
 	invalidateSessionSummaryCache,
 	parseSessionContent,
+	parseSessionFileAsync,
 	parseSessionSummaryCachedAsync,
 } from "./session-parser.js";
 
@@ -150,5 +151,33 @@ describe("parseSessionSummaryCachedAsync", () => {
 			toModelId: "model-b",
 			toThinkingLevel: "low",
 		});
+	});
+
+	it("reuses ParsedSession LRU cache on unchanged file revision and re-parses when updated (P8)", async () => {
+		const line1 = JSON.stringify({
+			type: "message",
+			id: "m1",
+			timestamp: "2026-01-01T00:00:00.000Z",
+			message: { role: "user", content: "first question" },
+		});
+		writeFileSync(sessionPath, `${line1}\n`, "utf-8");
+
+		const first = await parseSessionFileAsync(dataDir, sessionPath);
+		const second = await parseSessionFileAsync(dataDir, sessionPath);
+		expect(first?.messages).toHaveLength(1);
+		expect(second?.messages).toHaveLength(1);
+		expect(second?.messages[0]?.content).toBe("first question");
+
+		const line2 = JSON.stringify({
+			type: "message",
+			id: "m2",
+			parentId: "m1",
+			timestamp: "2026-01-01T00:00:05.000Z",
+			message: { role: "assistant", content: "updated reply" },
+		});
+		writeFileSync(sessionPath, `${line1}\n${line2}\n`, "utf-8");
+		const third = await parseSessionFileAsync(dataDir, sessionPath);
+		expect(third?.messages).toHaveLength(2);
+		expect(third?.messages[1]?.content).toBe("updated reply");
 	});
 });

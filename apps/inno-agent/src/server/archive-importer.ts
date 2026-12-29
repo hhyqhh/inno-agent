@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { cp, lstat, mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { copyFile, cp, lstat, mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, extname, join } from "node:path";
 import { promisify } from "node:util";
@@ -301,7 +301,7 @@ async function copyWorkspaceImportContentsAsync(sourceDir: string, targetDir: st
 		if (info.isDirectory()) {
 			await copyWorkspaceImportContentsAsync(source, target);
 		} else if (info.isFile()) {
-			await writeFile(target, await readFile(source));
+			await copyFile(source, target);
 		}
 	}
 }

@@ -14,6 +14,7 @@
  * additive so the existing frontend keeps working.
  */
 
+import { stat } from "node:fs/promises";
 import { basename, extname, join } from "node:path";
 import { wikiPathJoin } from "./wiki-paths.js";
 import { UndirectedGraph } from "graphology";
@@ -23,10 +24,10 @@ import louvainImport from "graphology-communities-louvain";
 // interop; pin the one method we use to a local type.
 type LouvainDetailed = (g: unknown) => { communities: Record<string, number>; modularity: number; count: number };
 const louvainDetailed = (louvainImport as unknown as { detailed: LouvainDetailed }).detailed;
-import { readText } from "../../storage/file-store.js";
+import { readText, readTextAsync } from "../../storage/file-store.js";
 import { parseFrontmatter } from "./wiki-maintainer.js";
 import { buildAliasIndex, extractOutgoingLinks, normalizeWikiLink, stripParenthetical } from "./wiki-links.js";
-import { listWikiPagePaths } from "./wiki-page-files.js";
+import { listWikiPagePaths, listWikiPagePathsAsync } from "./wiki-page-files.js";
 
 /** Cohesion below this (for communities of at least MIN_COMMUNITY_SIZE) is flagged. */
 const LOW_COHESION_THRESHOLD = 0.15;
@@ -123,24 +124,83 @@ function inferTypeFromPath(wikiPath: string): string {
 	return "source-summary";
 }
 
+const WIKI_GRAPH_READ_CONCURRENCY = 16;
+const MAX_CACHED_WIKI_GRAPHS = 8;
+const zhCollator = new Intl.Collator("zh-CN");
+
+const wikiGraphCache = new Map<string, { fingerprint: string; graph: WikiGraph }>();
+
+export function invalidateWikiGraphCache(l2DataDir?: string): void {
+	if (l2DataDir) wikiGraphCache.delete(l2DataDir);
+	else wikiGraphCache.clear();
+}
+
+async function mapBounded<T, R>(items: readonly T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
+	if (items.length === 0) return [];
+	const out = new Array<R>(items.length);
+	let cursor = 0;
+	const workers = Math.min(limit, items.length);
+	await Promise.all(Array.from({ length: workers }, async () => {
+		while (cursor < items.length) {
+			const idx = cursor++;
+			out[idx] = await fn(items[idx]);
+		}
+	}));
+	return out;
+}
+
+function toPageRecord(wikiPath: string, content: string): PageRecord | null {
+	const { frontmatter, body } = parseFrontmatter(content);
+	if (!frontmatter) return null;
+	return {
+		path: wikiPath,
+		title: frontmatter.title || basename(wikiPath, extname(wikiPath)),
+		type: frontmatter.type || inferTypeFromPath(wikiPath),
+		tags: frontmatter.tags ?? [],
+		sourceIds: frontmatter.source_ids ?? [],
+		body,
+		contested: frontmatter.contested === true,
+	};
+}
+
 /** Read all wiki pages (excluding the generated overview). */
 function readAllPages(l2DataDir: string): PageRecord[] {
 	const pages: PageRecord[] = [];
 	for (const wikiPath of listWikiPagePaths(l2DataDir)) {
 		if (wikiPath === OVERVIEW_PATH) continue;
-		const { frontmatter, body } = parseFrontmatter(readText(join(l2DataDir, wikiPath)));
-		if (!frontmatter) continue;
-		pages.push({
-			path: wikiPath,
-			title: frontmatter.title || basename(wikiPath, extname(wikiPath)),
-			type: frontmatter.type || inferTypeFromPath(wikiPath),
-			tags: frontmatter.tags ?? [],
-			sourceIds: frontmatter.source_ids ?? [],
-			body,
-			contested: frontmatter.contested === true,
-		});
+		const record = toPageRecord(wikiPath, readText(join(l2DataDir, wikiPath)));
+		if (record) pages.push(record);
 	}
-	return pages.sort((a, b) => a.path.localeCompare(b.path, "zh-CN"));
+	return pages.sort((a, b) => zhCollator.compare(a.path, b.path));
+}
+
+async function readAllPagesWithFingerprintAsync(
+	l2DataDir: string,
+): Promise<{ fingerprint: string; pages: PageRecord[] | null }> {
+	const paths = (await listWikiPagePathsAsync(l2DataDir)).filter((p) => p !== OVERVIEW_PATH);
+	const stamps = await mapBounded(paths, WIKI_GRAPH_READ_CONCURRENCY, async (wikiPath) => {
+		try {
+			const info = await stat(join(l2DataDir, wikiPath));
+			return `${wikiPath}:${info.size}:${info.mtimeMs}`;
+		} catch {
+			return `${wikiPath}:missing`;
+		}
+	});
+	const fingerprint = stamps.join("\n");
+	const cached = wikiGraphCache.get(l2DataDir);
+	if (cached && cached.fingerprint === fingerprint) {
+		wikiGraphCache.delete(l2DataDir);
+		wikiGraphCache.set(l2DataDir, cached);
+		return { fingerprint, pages: null };
+	}
+	const loaded = await mapBounded(paths, WIKI_GRAPH_READ_CONCURRENCY, async (wikiPath) => {
+		const content = await readTextAsync(join(l2DataDir, wikiPath));
+		return content ? toPageRecord(wikiPath, content) : null;
+	});
+	const pages = loaded
+		.filter((item): item is PageRecord => item !== null)
+		.sort((a, b) => zhCollator.compare(a.path, b.path));
+	return { fingerprint, pages };
 }
 
 /**
@@ -169,7 +229,33 @@ function buildRetrievalAdjacency(pages: PageRecord[]): { outgoing: Map<string, S
  * links remain maintenance findings and never become graph nodes.
  */
 export function buildWikiGraph(l2DataDir: string): WikiGraph {
-	const allPages = readAllPages(l2DataDir);
+	return buildWikiGraphFromPages(readAllPages(l2DataDir));
+}
+
+/**
+ * Non-blocking cached wiki graph builder for HTTP routes. Validates a lightweight
+ * async `stat` fingerprint before reading bodies or running Louvain community
+ * detection so unchanged wikis return immediately without blocking the event loop.
+ */
+export async function buildWikiGraphAsync(l2DataDir: string): Promise<WikiGraph> {
+	const { fingerprint, pages } = await readAllPagesWithFingerprintAsync(l2DataDir);
+	if (pages === null) {
+		const cached = wikiGraphCache.get(l2DataDir);
+		if (cached && cached.fingerprint === fingerprint) return cached.graph;
+	}
+	const resolvedPages = pages ?? (await readAllPagesWithFingerprintAsync(l2DataDir)).pages ?? [];
+	const graph = buildWikiGraphFromPages(resolvedPages);
+	wikiGraphCache.delete(l2DataDir);
+	while (wikiGraphCache.size >= MAX_CACHED_WIKI_GRAPHS) {
+		const oldest = wikiGraphCache.keys().next().value;
+		if (oldest === undefined) break;
+		wikiGraphCache.delete(oldest);
+	}
+	wikiGraphCache.set(l2DataDir, { fingerprint, graph });
+	return graph;
+}
+
+function buildWikiGraphFromPages(allPages: PageRecord[]): WikiGraph {
 	const pages = allPages.filter((page) => page.type !== "query");
 	const alias = buildAliasIndex(pages);
 	const pageByPath = new Map(pages.map((p) => [p.path, p]));

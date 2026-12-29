@@ -1,8 +1,8 @@
-import { access, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { access, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { createDirectoryZipFile, ZipArchiveTooLargeError } from "./workspace-fs.js";
+import { createDirectoryZipFile, readWorkspaceTreeWithMeta, ZipArchiveTooLargeError } from "./workspace-fs.js";
 
 describe("createDirectoryZipFile", () => {
 	let root: string;
@@ -30,5 +30,21 @@ describe("createDirectoryZipFile", () => {
 		await writeFile(join(root, "b.txt"), "67890");
 		await expect(createDirectoryZipFile(root, { maxFiles: 1 })).rejects.toBeInstanceOf(ZipArchiveTooLargeError);
 		await expect(createDirectoryZipFile(root, { maxSourceBytes: 8 })).rejects.toBeInstanceOf(ZipArchiveTooLargeError);
+	});
+
+	it("enforces global maxNodes budget and reports truncation across nested dirs (P6)", async () => {
+		await mkdir(join(root, "dirA"), { recursive: true });
+		await mkdir(join(root, "dirB"), { recursive: true });
+		for (let i = 0; i < 6; i += 1) {
+			await writeFile(join(root, "dirA", `a-${i}.txt`), "x");
+			await writeFile(join(root, "dirB", `b-${i}.txt`), "x");
+		}
+		const bounded = await readWorkspaceTreeWithMeta(root, { maxNodes: 5, concurrency: 2 });
+		expect(bounded.truncated).toBe(true);
+		expect(bounded.nodeCount).toBeLessThanOrEqual(5);
+
+		const full = await readWorkspaceTreeWithMeta(root, { maxNodes: 50, concurrency: 4 });
+		expect(full.truncated).toBe(false);
+		expect(full.nodeCount).toBe(14);
 	});
 });

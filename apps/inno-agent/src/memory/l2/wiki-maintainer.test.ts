@@ -4,8 +4,10 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
 import type { ManifestEntry, WikiPageFrontmatter } from "./types.js";
+import { readManifestAsync, upsertManifestAsync } from "./manifest-store.js";
 import {
 	appendLog,
+	appendLogAsync,
 	createSourcePage,
 	ensureL2Directories,
 	getSourcePagePath,
@@ -14,6 +16,7 @@ import {
 	rebuildIndex,
 	serializeFrontmatter,
 	updateIndexAfterIngest,
+	updateIndexAfterIngestAsync,
 } from "./wiki-maintainer.js";
 
 const tempDirs: string[] = [];
@@ -151,5 +154,34 @@ describe("L2 wiki maintenance", () => {
 
 		await rebuildIndex(root, []);
 		expect(readFileSync(join(root, "wiki", "index.md"), "utf8")).toContain("[[methods/custom]] — Custom method");
+	});
+
+	it("serializes concurrent async manifest, index, and log updates via file locks (B7)", async () => {
+		const root = makeTempDir();
+		ensureL2Directories(root);
+
+		const entries = Array.from({ length: 6 }, (_, i) => entry({
+			id: `l2src_concurrent_${i}`,
+			title: `资料 ${i}`,
+			contentHash: `hash_${i}`,
+		}));
+		const pagePaths = entries.map((item) => createSourcePage(root, item, `## 摘要\n\n内容 ${item.id}`, item.extractedPath));
+
+		await Promise.all(entries.map((item, idx) => upsertManifestAsync(root, { ...item, wikiPages: [pagePaths[idx]] })));
+		await Promise.all(pagePaths.map((pagePath) => updateIndexAfterIngestAsync(root, [pagePath])));
+		await Promise.all(entries.map((item) => appendLogAsync(root, "ingest", item.title, `- ID: ${item.id}`)));
+
+		const manifest = await readManifestAsync(root);
+		expect(manifest.map((m) => m.id).sort()).toEqual(entries.map((e) => e.id).sort());
+
+		const indexText = readFileSync(join(root, "wiki", "index.md"), "utf8");
+		for (const pagePath of pagePaths) {
+			expect(indexText).toContain(`[[${pagePath.replace(/^wiki\//, "").replace(/\.md$/, "")}]]`);
+		}
+
+		const logText = readFileSync(join(root, "wiki", "log.md"), "utf8");
+		for (const item of entries) {
+			expect(logText).toContain(`- ID: ${item.id}`);
+		}
 	});
 });

@@ -1,4 +1,5 @@
 import { RESPONSE_ALREADY_SENT } from "@hono/node-server/utils/response";
+import { createHash } from "node:crypto";
 import { createReadStream } from "node:fs";
 import type { Stats } from "node:fs";
 import { mkdir, stat } from "node:fs/promises";
@@ -21,12 +22,13 @@ import {
 import { openContainedFileAsync, readContainedFileAsync } from "../../utils/path-safety.js";
 import {
 	createDirectoryZipFile,
-	readWorkspaceTree,
+	readWorkspaceTreeWithMeta,
 	workspaceRelativePath,
 	ZipArchiveTooLargeError,
 } from "../../workspace/workspace-fs.js";
 import { streamRangeFile } from "../file-response.js";
 import { honoJson, type HttpApp } from "../hono-helpers.js";
+import { ifNoneMatchMatches } from "../http-helpers.js";
 import { servePdf } from "../pdf-response.js";
 
 export interface WorkspacePreviewRouteContext {
@@ -47,21 +49,57 @@ export interface WorkspacePreviewRouteContext {
 export function registerWorkspacePreviewRoutes(app: HttpApp, ctx: WorkspacePreviewRouteContext) {
 	const { dataDir, paths, resolveWorkspaceRoot, workspaceIdFromQuery, safeWorkspacePath, statOrNullAsync } = ctx;
 
+	// Coalesce concurrent /api/workspace/tree scans for the same workspace root.
+	const inFlightTreeReads = new Map<string, Promise<{ body: string; etag: string }>>();
+
 	app.get("/api/workspace/tree", async (c) => {
 		const wsId = workspaceIdFromQuery(c.req.query("workspaceId"));
 		const root = await resolveWorkspaceRoot(wsId);
 		if (!root) return honoJson(c, 404, { error: "Workspace not found" });
-		await mkdir(root, { recursive: true });
-		const rootStat = await stat(root);
-		return honoJson(c, 200, {
-			root,
-			workspaceId: wsId,
-			name: basename(root),
-			path: "",
-			type: "directory",
-			size: rootStat.size,
-			updatedAt: rootStat.mtime.toISOString(),
-			children: await readWorkspaceTree(root, root),
+		const inflightKey = `${wsId}\u0000${root}`;
+		let pending = inFlightTreeReads.get(inflightKey);
+		if (!pending) {
+			pending = (async () => {
+				await mkdir(root, { recursive: true });
+				const [rootStat, tree] = await Promise.all([
+					stat(root),
+					readWorkspaceTreeWithMeta(root),
+				]);
+				const body = JSON.stringify({
+					root,
+					workspaceId: wsId,
+					name: basename(root),
+					path: "",
+					type: "directory",
+					size: rootStat.size,
+					updatedAt: rootStat.mtime.toISOString(),
+					truncated: tree.truncated,
+					nodeCount: tree.nodeCount,
+					children: tree.children,
+				});
+				const etag = `W/"${createHash("sha256").update(body).digest("hex").slice(0, 16)}"`;
+				return { body, etag };
+			})().finally(() => {
+				if (inFlightTreeReads.get(inflightKey) === pending) {
+					inFlightTreeReads.delete(inflightKey);
+				}
+			});
+			inFlightTreeReads.set(inflightKey, pending);
+		}
+		const result = await pending;
+		if (ifNoneMatchMatches(c.req.header("if-none-match"), result.etag)) {
+			return c.body(null, 304, {
+				ETag: result.etag,
+				"Cache-Control": "no-cache",
+				"X-Content-Type-Options": "nosniff",
+			});
+		}
+		return c.body(result.body, 200, {
+			"Content-Type": "application/json; charset=utf-8",
+			"Content-Length": String(Buffer.byteLength(result.body)),
+			ETag: result.etag,
+			"Cache-Control": "no-cache",
+			"X-Content-Type-Options": "nosniff",
 		});
 	});
 

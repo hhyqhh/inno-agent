@@ -28,12 +28,12 @@ import {
 	queryLatestInterruptedTurn,
 	queryLatestUnfinishedTurnsBySession,
 	queryRecentInterruptedTurns,
+	queryWorkspaceWriteActivity,
 	type UnfinishedTurnStatus,
 } from "./state-db-turn-queries.js";
 import {
 	DEFAULT_INTERRUPTED_REASON,
 	hashOperationId,
-	isValidRelativeActivityPath,
 	mapOperationLedgerRow,
 	mapTurnLedgerRow,
 	parseJsonSafe,
@@ -129,8 +129,10 @@ export class StateDb {
 	readonly dataDir: string;
 	readonly dbPath: string;
 	private readonly db: SqliteDatabase;
+	private readonly stmtCache = new Map<string, ReturnType<SqliteDatabase["prepare"]>>();
 	private closed = false;
 	private txDepth = 0;
+	private finishedTurnsSincePrune = 0;
 
 	constructor(dataDir: string, db: SqliteDatabase) {
 		this.dataDir = normalizeDataDir(dataDir);
@@ -139,9 +141,18 @@ export class StateDb {
 		this.configureAndMigrate();
 	}
 
+	private stmt(sql: string): ReturnType<SqliteDatabase["prepare"]> {
+		let cached = this.stmtCache.get(sql);
+		if (!cached) {
+			cached = this.db.prepare(sql);
+			this.stmtCache.set(sql, cached);
+		}
+		return cached;
+	}
+
 	private configureAndMigrate(): void {
 		this.db.exec(
-			"PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA busy_timeout = 5000; PRAGMA foreign_keys = ON;",
+			"PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA temp_store = MEMORY; PRAGMA journal_size_limit = 67108864; PRAGMA busy_timeout = 5000; PRAGMA foreign_keys = ON;",
 		);
 		this.db.exec(SCHEMA_V1);
 		this.db.exec(SCHEMA_V2);
@@ -204,6 +215,7 @@ export class StateDb {
 	close(): void {
 		if (this.closed) return;
 		this.closed = true;
+		this.stmtCache.clear();
 		try {
 			this.db.close();
 		} catch {
@@ -308,8 +320,7 @@ export class StateDb {
 	markTurnFinished(input: TurnLedgerFinishInput): void {
 		const now = input.finishedAt || new Date().toISOString();
 		this.runInWriteTransaction(() => {
-			this.db
-				.prepare(`
+			this.stmt(`
 					UPDATE turn_ledger
 					SET
 						status = ?,
@@ -334,6 +345,15 @@ export class StateDb {
 					input.turnId,
 				);
 		});
+		if (++this.finishedTurnsSincePrune >= 100) {
+			this.finishedTurnsSincePrune = 0;
+			try {
+				this.pruneOldTurns();
+				this.db.exec("PRAGMA wal_checkpoint(PASSIVE);");
+			} catch {
+				// Maintenance is best-effort and must never fail turn completion.
+			}
+		}
 	}
 
 	/**
@@ -767,42 +787,7 @@ export class StateDb {
 		workspaceId: string,
 		limit = 40,
 	): { files: Array<{ path: string; lastSeenAt: string; sessionId?: string }>; trackingIncomplete: boolean } {
-		const incompleteRow = this.db
-			.prepare(`
-				SELECT 1 AS flag
-				FROM workspace_file_activities f
-				JOIN workspace_activity_sessions s ON s.session_id = f.session_id
-				WHERE f.workspace_id = ? AND s.tracking_incomplete = 1
-				LIMIT 1
-			`)
-			.get(workspaceId);
-		const trackingIncomplete = Boolean(incompleteRow);
-
-		const rows = this.db
-			.prepare(`
-				SELECT path, last_seen_at, session_id
-				FROM workspace_file_activities
-				WHERE workspace_id = ? AND access IN ('write', 'read_write')
-				ORDER BY last_seen_at DESC
-			`)
-			.all(workspaceId);
-
-		const files = new Map<string, { path: string; lastSeenAt: string; sessionId?: string }>();
-		for (const row of rows) {
-			const path = String(row.path ?? "");
-			const lastSeenAt = String(row.last_seen_at ?? "");
-			if (!isValidRelativeActivityPath(path) || !Number.isFinite(Date.parse(lastSeenAt))) continue;
-			const sessionId = typeof row.session_id === "string" && row.session_id ? row.session_id : undefined;
-			const prev = files.get(path);
-			if (!prev || Date.parse(lastSeenAt) > Date.parse(prev.lastSeenAt)) {
-				files.set(path, { path, lastSeenAt, ...(sessionId ? { sessionId } : {}) });
-			}
-		}
-
-		const sorted = [...files.values()]
-			.sort((a, b) => Date.parse(b.lastSeenAt) - Date.parse(a.lastSeenAt))
-			.slice(0, Math.max(1, limit));
-		return { files: sorted, trackingIncomplete };
+		return queryWorkspaceWriteActivity((sql) => this.stmt(sql), workspaceId, limit);
 	}
 	// =========================================================================
 	// Operation Ledger (durable question/permission decisions & channel outbox)
@@ -991,6 +976,12 @@ export async function openStateDb(
 			if (currentGeneration(key) !== startGen) {
 				instance.close();
 				return null;
+			}
+			// Guard against concurrent sync open (`getOrOpenStateDbSync`) winning first.
+			const alreadyOpen = getOpenStateDb(key);
+			if (alreadyOpen) {
+				instance.close();
+				return alreadyOpen;
 			}
 			openStateDbs.set(key, instance);
 			return instance;

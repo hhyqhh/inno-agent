@@ -4,7 +4,13 @@
  * Leaf-level `storage/` module: MUST NOT import outside `storage/` or `node:*`.
  */
 
-import { mapTurnLedgerRow, type SqliteDatabase, type TurnLedgerRow } from "./state-db-schema.js";
+import {
+	isValidRelativeActivityPath,
+	mapTurnLedgerRow,
+	type SqliteDatabase,
+	type SqliteStatement,
+	type TurnLedgerRow,
+} from "./state-db-schema.js";
 
 export type UnfinishedTurnStatus = "interrupted" | "error" | "aborted";
 
@@ -69,4 +75,44 @@ export function queryLatestUnfinishedTurnsBySession(
 		result[String(row.session_id)] = { turnId: String(row.turn_id), status };
 	}
 	return result;
+}
+
+export function queryWorkspaceWriteActivity(
+	stmt: (sql: string) => SqliteStatement,
+	workspaceId: string,
+	limit = 40,
+): { files: Array<{ path: string; lastSeenAt: string; sessionId?: string }>; trackingIncomplete: boolean } {
+	const safeLimit = Math.max(1, Math.floor(limit));
+	const trackingIncomplete = Boolean(
+		stmt(`
+			SELECT 1 AS flag
+			FROM workspace_file_activities f
+			JOIN workspace_activity_sessions s ON s.session_id = f.session_id
+			WHERE f.workspace_id = ? AND s.tracking_incomplete = 1
+			LIMIT 1
+		`).get(workspaceId),
+	);
+	const rows = stmt(`
+		SELECT path, last_seen_at, session_id
+		FROM (
+			SELECT path, last_seen_at, session_id,
+				ROW_NUMBER() OVER (PARTITION BY path ORDER BY last_seen_at DESC) AS rn
+			FROM workspace_file_activities
+			WHERE workspace_id = ? AND access IN ('write', 'read_write')
+		)
+		WHERE rn = 1
+		ORDER BY last_seen_at DESC
+		LIMIT ?
+	`).all(workspaceId, safeLimit * 2);
+
+	const files: Array<{ path: string; lastSeenAt: string; sessionId?: string }> = [];
+	for (const row of rows) {
+		const path = String(row.path ?? "");
+		const lastSeenAt = String(row.last_seen_at ?? "");
+		if (!isValidRelativeActivityPath(path) || !Number.isFinite(Date.parse(lastSeenAt))) continue;
+		const sessionId = typeof row.session_id === "string" && row.session_id ? row.session_id : undefined;
+		files.push({ path, lastSeenAt, ...(sessionId ? { sessionId } : {}) });
+		if (files.length >= safeLimit) break;
+	}
+	return { files, trackingIncomplete };
 }

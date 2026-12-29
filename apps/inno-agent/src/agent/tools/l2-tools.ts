@@ -9,13 +9,13 @@ import { defineInnoTool, toolObj } from "../../shared/define-inno-tool.js";
 import type { ManifestEntry, RawSourceType } from "../../memory/l2/types.js";
 import { saveRaw, saveRawFile } from "../../memory/l2/raw-store.js";
 import { convertToExtracted } from "../../memory/l2/source-converter.js";
-import { findManifestByHash, findManifestBySourceIdentity, upsertManifest } from "../../memory/l2/manifest-store.js";
+import { findManifestByHash, findManifestBySourceIdentity, upsertManifestAsync } from "../../memory/l2/manifest-store.js";
 import {
 	createSourcePage,
 	getSourcePagePath,
-	updateIndexAfterIngest,
-	appendLog,
-	appendDeterministicIngestLog,
+	updateIndexAfterIngestAsync,
+	appendLogAsync,
+	appendDeterministicIngestLogAsync,
 	ensureL2Directories,
 	readMaintenanceContext,
 } from "../../memory/l2/wiki-maintainer.js";
@@ -249,7 +249,7 @@ export function createL2Tools(
 					createdAt: existing?.createdAt ?? new Date().toISOString(),
 					updatedAt: new Date().toISOString(),
 					};
-				upsertManifest(l2DataDir, entry);
+				await upsertManifestAsync(l2DataDir, entry);
 
 				let wikiPagePath = "";
 				let ingestWarnings: string[] = [];
@@ -352,7 +352,7 @@ export function createL2Tools(
 					// otherwise-complete generated pages.
 					if (!rich) {
 						try {
-							appendLog(
+							await appendLogAsync(
 								l2DataDir,
 								"ingest",
 								params.title,
@@ -372,13 +372,13 @@ export function createL2Tools(
 				}
 				reportProgress("正在更新 Wiki 索引", "indexing");
 				try {
-					updateIndexAfterIngest(l2DataDir, entry.wikiPages);
+					await updateIndexAfterIngestAsync(l2DataDir, entry.wikiPages);
 				} catch (err) {
 					logger.warn({ err, source: params.title }, "l2_archive: deterministic index update failed");
 				}
 				if (rich && !rich.aggregateWrites?.some((path) => path.replaceAll("\\", "/").toLowerCase() === "wiki/log.md")) {
 					try {
-						appendDeterministicIngestLog(l2DataDir, promptSourceIdentity);
+						await appendDeterministicIngestLogAsync(l2DataDir, promptSourceIdentity);
 					} catch (err) {
 						const warning = `Deterministic log update failed: ${err instanceof Error ? err.message : String(err)}`;
 						ingestWarnings.push(warning);
@@ -398,7 +398,7 @@ export function createL2Tools(
 
 					entry.status = "indexed";
 					entry.updatedAt = new Date().toISOString();
-					upsertManifest(l2DataDir, entry);
+					await upsertManifestAsync(l2DataDir, entry);
 
 					// Retrieval is downstream of the same completeness gate as
 					// The reference flow does not index partial writes. A
@@ -427,7 +427,7 @@ export function createL2Tools(
 				} catch (err) {
 					entry.status = "error";
 					entry.updatedAt = new Date().toISOString();
-					upsertManifest(l2DataDir, entry);
+					await upsertManifestAsync(l2DataDir, entry);
 					throw err;
 					}
 
@@ -487,7 +487,7 @@ export function createL2Tools(
 			ensureL2Directories(l2DataDir);
 			const query = params.query ?? "";
 			const result = await queryWikiHybridDetailed(l2Memory, query);
-			appendLog(l2DataDir, "query", query, "- L2 query executed through l2_query.");
+			await appendLogAsync(l2DataDir, "query", query, "- L2 query executed through l2_query.");
 			return {
 				content: [{ type: "text" as const, text: result.text }],
 				details: { disabled: false, mode: result.mode, hits: result.hits },

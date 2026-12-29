@@ -14,7 +14,7 @@ import {
 	validateChatAttachmentsAsync,
 } from "../attachments.js";
 import type { CachedSessionSummary } from "../../shared/session-parser.js";
-import { recordSessionAttachments } from "../attachments-store.js";
+import { recordSessionAttachmentsAsync } from "../attachments-store.js";
 import { hasChatAttachments } from "../../shared/attachments.js";
 import { buildInlineSkillsContextAsync, extractSkillInvocations } from "../../shared/inline-skills.js";
 import {
@@ -119,7 +119,7 @@ export function registerChatRoutes(app: HttpApp, ctx: ChatRouteContext) {
 			inlineSkillsContext,
 		].filter(Boolean).join("\n\n");
 		if (effectiveAttachments) {
-			recordSessionAttachments(dataDir, imageSessionId, {
+			await recordSessionAttachmentsAsync(dataDir, imageSessionId, {
 				promptContent: prompt,
 				attachments: effectiveAttachments,
 				timestamp: Date.now(),
@@ -312,7 +312,7 @@ export function registerChatRoutes(app: HttpApp, ctx: ChatRouteContext) {
 		if (steerResult.kind === "executor_rejected") return honoJson(c, 409, { error: "Turn is no longer active in executor" });
 		recordAgentCommandIfPresent(dataDir, sessionId, effectivePrompt);
 		if (steerAttachments) {
-			recordSessionAttachments(dataDir, sessionId, {
+			await recordSessionAttachmentsAsync(dataDir, sessionId, {
 				promptContent: effectivePrompt,
 				attachments: steerAttachments,
 				timestamp: Date.now(),

@@ -227,6 +227,8 @@ CREATE TABLE IF NOT EXISTS workspace_file_activities (
 );
 CREATE INDEX IF NOT EXISTS idx_ws_activity_workspace_last_seen
 	ON workspace_file_activities(workspace_id, last_seen_at DESC);
+CREATE INDEX IF NOT EXISTS idx_ws_activity_workspace_access_last_seen
+	ON workspace_file_activities(workspace_id, access, last_seen_at DESC);
 `;
 
 export const SCHEMA_V2 = `

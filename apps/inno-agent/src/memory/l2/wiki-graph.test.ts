@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { writeText } from "../../storage/file-store.js";
-import { buildWikiGraph } from "./wiki-graph.js";
+import { buildWikiGraph, buildWikiGraphAsync, invalidateWikiGraphCache } from "./wiki-graph.js";
 import { ensureL2Directories, serializeFrontmatter } from "./wiki-maintainer.js";
 import { wikiPathJoin } from "./wiki-paths.js";
 
@@ -109,6 +109,29 @@ describe("L2 wiki graph visualization data", () => {
 
 		const graph = buildWikiGraph(root);
 		expect(graph.nodes).toContainEqual(expect.objectContaining({ id: "wiki/methods/custom.md", type: "method" }));
+	});
+
+	it("caches buildWikiGraphAsync on unchanged stat fingerprint and invalidates when pages change (P5)", async () => {
+		const root = mkdtempSync(join(tmpdir(), "inno-l2-graph-async-"));
+		tempDirs.push(root);
+		ensureL2Directories(root);
+		writePage(root, "alpha", "Alpha", "source-1", "Initial body");
+
+		const first = await buildWikiGraphAsync(root);
+		const second = await buildWikiGraphAsync(root);
+		expect(second).toBe(first);
+
+		// Adding a new page changes the directory stat fingerprint -> fresh graph built.
+		writePage(root, "beta", "Beta", "source-2", "Links to [[Alpha]]");
+		const third = await buildWikiGraphAsync(root);
+		expect(third).not.toBe(first);
+		expect(third.nodes).toHaveLength(2);
+		expect(third.edges).toHaveLength(1);
+
+		invalidateWikiGraphCache(root);
+		const fourth = await buildWikiGraphAsync(root);
+		expect(fourth).not.toBe(third);
+		expect(fourth.nodes).toHaveLength(2);
 	});
 
 });

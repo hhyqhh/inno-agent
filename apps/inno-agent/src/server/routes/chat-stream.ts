@@ -1,4 +1,5 @@
 import { RESPONSE_ALREADY_SENT } from "@hono/node-server/utils/response";
+import { rm } from "node:fs/promises";
 import { join } from "node:path";
 import { isCompactNowCommand } from "../../agent/inno-extension.js";
 import { getTurnOrchestrator, TurnConflictError } from "../../agent/turn-orchestrator.js";
@@ -21,7 +22,7 @@ import {
 	parseChatAttachments,
 	validateChatAttachmentsAsync,
 } from "../attachments.js";
-import { recordSessionAttachments } from "../attachments-store.js";
+import { recordSessionAttachmentsAsync } from "../attachments-store.js";
 import {
 	evaluateCompactionPersistence,
 	evaluateTurnPersistence,
@@ -37,7 +38,7 @@ import { HttpError } from "../http-helpers.js";
 import { honoJson, type HttpApp, type HttpContext, parseHonoValidatedBody, requireAgent } from "../hono-helpers.js";
 import { openSse, type SseStream } from "../sse.js";
 import { ChatStreamRequestSchema } from "../route-schemas.js";
-import { recordSessionTrace } from "../trace-store.js";
+import { recordSessionTraceAsync } from "../trace-store.js";
 import {
 	markWorkspaceTrackingIncomplete,
 	recordWorkspaceAttachmentActivity,
@@ -121,14 +122,12 @@ async function startChatStream(c: HttpContext, ctx: ChatRouteContext) {
 		.map((img) => ({ type: "image" as const, data: img.data, mimeType: img.mimeType }));
 	// Persist inline images to the workspace so file-path tools (ocr_image,
 	// parse_document) can read them when the chat model can't see images.
+	// Clean them up if the request aborts or prepareTurn rejects with 409.
 	const imagePaths = await persistInlineImagesAsync(images, streamWorkspaceRoot);
-	recordWorkspaceFileAccess(dataDir, {
-		sessionId: requestedSessionId,
-		workspaceId: streamWorkspaceId,
-		workspaceRoot: streamWorkspaceRoot,
-		paths: imagePaths,
-		access: "write",
-	});
+	const cleanupOrphanImages = async () => {
+		if (imagePaths.length === 0) return;
+		await Promise.all(imagePaths.map((rel) => rm(join(streamWorkspaceRoot, rel), { force: true }).catch(() => {})));
+	};
 	// Sent only when the images can't reach the model natively (text-only
 	// model or provider rejection); vision turns get the raw prompt so
 	// they aren't steered toward ocr_image.
@@ -154,7 +153,10 @@ async function startChatStream(c: HttpContext, ctx: ChatRouteContext) {
 		sessionRevision,
 		sessionRevisionAsync: sessionRevisionAsyncOverride,
 	}, targetSessionPath);
-	if (c.req.raw.signal.aborted) return RESPONSE_ALREADY_SENT;
+	if (c.req.raw.signal.aborted) {
+		await cleanupOrphanImages();
+		return RESPONSE_ALREADY_SENT;
+	}
 	const orchestrator = getTurnOrchestrator();
 	let state: SessionStreamState;
 	try {
@@ -173,10 +175,20 @@ async function startChatStream(c: HttpContext, ctx: ChatRouteContext) {
 			baselineSessionRevision: baseline.revision,
 		});
 	} catch (err) {
+		await cleanupOrphanImages();
 		if (err instanceof TurnConflictError) {
 			return honoJson(c, 409, { error: "Session already has an active chat turn" });
 		}
 		throw err;
+	}
+	if (imagePaths.length > 0) {
+		recordWorkspaceFileAccess(dataDir, {
+			sessionId: requestedSessionId,
+			workspaceId: streamWorkspaceId,
+			workspaceRoot: streamWorkspaceRoot,
+			paths: imagePaths,
+			access: "write",
+		});
 	}
 	if (typeof body.restoredQuestionId === "string") {
 		try {
@@ -202,7 +214,7 @@ async function startChatStream(c: HttpContext, ctx: ChatRouteContext) {
 	// if this turn later fails, an unmatched entry is inert.
 	recordAgentCommandIfPresent(dataDir, requestedSessionId, prompt);
 	if (streamAttachments) {
-		recordSessionAttachments(dataDir, requestedSessionId, {
+		await recordSessionAttachmentsAsync(dataDir, requestedSessionId, {
 			promptContent: prompt,
 			attachments: streamAttachments,
 			timestamp: Date.now(),
@@ -355,7 +367,7 @@ async function startChatStream(c: HttpContext, ctx: ChatRouteContext) {
 								},
 							]
 							: finishingState.history;
-						recordSessionTrace(dataDir, finishingState.sessionId, {
+						void recordSessionTraceAsync(dataDir, finishingState.sessionId, {
 							assistantIndex,
 							turnBaselineIndex: finishingState.baselineMessageCount,
 							assistantMessageId: assistantMessage?.role === "assistant" ? assistantMessage.entryId : undefined,
@@ -363,6 +375,8 @@ async function startChatStream(c: HttpContext, ctx: ChatRouteContext) {
 							finishedAt: finishingState.finishedAt ?? new Date().toISOString(),
 							workspaceId: finishingState.workspaceId,
 							events: traceHistory,
+						}).catch((err) => {
+							logger.warn({ err, sessionId: finishingState.sessionId, turnId: finishingState.turnId }, "chat trace sidecar write failed");
 						});
 					} catch (err) {
 						// Trace is observability metadata. Never turn a successful PI

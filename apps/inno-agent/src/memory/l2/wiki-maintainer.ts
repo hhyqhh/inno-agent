@@ -522,6 +522,37 @@ export function updateIndexAfterIngest(l2DataDir: string, writtenPaths: string[]
 	return true;
 }
 
+/** Cross-process lock-protected async variant of deterministic post-ingest index update. */
+export async function updateIndexAfterIngestAsync(l2DataDir: string, writtenPaths: string[]): Promise<boolean> {
+	const candidates = Array.from(new Set(writtenPaths.map((path) => path.replaceAll("\\", "/"))))
+		.filter((path) => path.startsWith("wiki/") && path.endsWith(".md")
+			&& !["wiki/index.md", "wiki/overview.md", "wiki/log.md"].includes(path));
+	if (candidates.length === 0) return false;
+
+	const indexPath = join(l2DataDir, "wiki", "index.md");
+	return withFileLockAsync(indexPath, async () => {
+		const rawIndex = await readTextAsync(indexPath);
+		const index = rawIndex || "# Wiki Index\n";
+		const knownTargets = new Set(
+			Array.from(index.matchAll(/\[\[([^\]|#]+)(?:#[^\]|]+)?(?:\|[^\]]+)?\]\]/g))
+				.map((match) => normalizeIndexTarget(match[1])),
+		);
+		const additions: string[] = [];
+		for (const path of candidates) {
+			const target = path.replace(/^wiki\//, "").replace(/\.md$/i, "");
+			if (knownTargets.has(normalizeIndexTarget(target))) continue;
+			const content = await readTextAsync(join(l2DataDir, path));
+			const parsed = parseFrontmatter(content);
+			const title = parsed.frontmatter?.title?.trim() || basename(path).replace(/\.md$/i, "");
+			additions.push(`- [[${target}]] — ${title}`);
+		}
+		if (additions.length === 0) return false;
+
+		await writeTextAsync(indexPath, updateBoundedRecentIndexSection(index, additions));
+		return true;
+	});
+}
+
 // ============================================================================
 // Log maintenance
 // ============================================================================
@@ -551,6 +582,43 @@ export function appendDeterministicIngestLog(l2DataDir: string, sourceIdentity: 
 		? `${existing.trimEnd()}\n\n${entry}\n`
 		: `# Wiki Log\n\n${entry}\n`;
 	writeText(logPath, next);
+}
+
+/** Cross-process lock-protected async variant of wiki/log.md append. */
+export async function appendLogAsync(l2DataDir: string, action: string, title: string, details?: string): Promise<void> {
+	const logPath = join(l2DataDir, "wiki", "log.md");
+	await withFileLockAsync(logPath, async () => {
+		const existing = await readTextAsync(logPath);
+		const base = existing.trim() ? existing : initialLogContent();
+		const today = currentWikiDate();
+		let entry = `\n## [${today}] ${action} | ${title}\n`;
+		if (details) entry += `${details.trim()}\n`;
+		await writeTextAsync(logPath, `${base}${entry}`);
+	});
+}
+
+/** Cross-process lock-protected async variant of deterministic ingest log append. */
+export async function appendDeterministicIngestLogAsync(l2DataDir: string, sourceIdentity: string): Promise<void> {
+	const logPath = join(l2DataDir, "wiki", "log.md");
+	await withFileLockAsync(logPath, async () => {
+		const existing = await readTextAsync(logPath);
+		const entry = `## [${currentWikiDate()}] ingest | ${sourceIdentity}`;
+		const next = existing.trim()
+			? `${existing.trimEnd()}\n\n${entry}\n`
+			: `# Wiki Log\n\n${entry}\n`;
+		await writeTextAsync(logPath, next);
+	});
+}
+
+/** Cross-process lock-protected append of a pre-formatted rich-generation log block. */
+export async function appendRawLogBlockAsync(l2DataDir: string, rawBlock: string): Promise<void> {
+	const content = rawBlock.trim();
+	if (!content) return;
+	const logPath = join(l2DataDir, "wiki", "log.md");
+	await withFileLockAsync(logPath, async () => {
+		const existing = (await readTextAsync(logPath)).trim();
+		await writeTextAsync(logPath, existing ? `${existing}\n\n${content}` : content);
+	});
 }
 
 // ============================================================================

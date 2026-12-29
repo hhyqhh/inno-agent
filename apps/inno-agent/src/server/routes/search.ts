@@ -215,7 +215,7 @@ export interface SearchRouteContext {
 }
 
 function normalized(value: string): string {
-	return value.toLocaleLowerCase();
+	return value.toLowerCase();
 }
 
 function excerpt(text: string, query: string, maxLength = 180): string {

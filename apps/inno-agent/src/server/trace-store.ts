@@ -48,6 +48,7 @@ export const MAX_CACHED_TRACE_SESSIONS = 32;
 const sessionCache = new Map<string, CachedSessionTrace>();
 const deletedShardPaths = new Set<string>();
 const shardWriteGen = new Map<string, number>();
+const inFlightTracePrep = new Map<string, Promise<void>>();
 
 function safeShardFileName(sessionId: string): string {
 	const slug = sessionId.replace(/[^A-Za-z0-9._-]/g, "_").replace(/^\.+/, "_").slice(0, 48) || "session";
@@ -188,6 +189,10 @@ export function readSessionTraces(dataDir: string, sessionId: string): SessionTr
 export async function readSessionTracesAsync(dataDir: string, sessionId: string): Promise<SessionTraceEntry[]> {
 	if (!sessionId) return [];
 	const shardPath = await traceSessionPathAsync(dataDir, sessionId);
+	const pendingPrep = inFlightTracePrep.get(shardPath);
+	if (pendingPrep) {
+		await pendingPrep.catch(() => {});
+	}
 	if (deletedShardPaths.has(shardPath)) return [];
 	const diskRev = await getFileRevisionAsync(shardPath);
 	const cached = getCachedSession(shardPath);
@@ -259,6 +264,7 @@ export function resetTraceStoreForTests(): void {
 	sessionCache.clear();
 	deletedShardPaths.clear();
 	shardWriteGen.clear();
+	inFlightTracePrep.clear();
 }
 
 export function getTraceCacheStatsForTests(): { entries: number; sessionIds: string[] } {
@@ -305,6 +311,72 @@ function compactDeltaEvents(events: SessionTraceEvent[]): SessionTraceEvent[] {
 	return out;
 }
 
+function buildSessionTraceEntry(entry: {
+	assistantIndex: number;
+	turnBaselineIndex?: number;
+	assistantMessageId?: string;
+	startedAt?: string;
+	finishedAt?: string;
+	workspaceId?: string;
+	events: StreamEventEnvelope[];
+}): SessionTraceEntry {
+	const normalizedEvents = entry.events.map((envelope) => ({
+		eventId: envelope.eventId,
+		...(envelope.traceId ? { traceId: envelope.traceId } : {}),
+		...(envelope.occurredAt ? { occurredAt: envelope.occurredAt } : {}),
+		event: {
+			...(envelope.event as Record<string, unknown>),
+			...(entry.workspaceId ? { workspaceId: entry.workspaceId } : {}),
+		},
+	}));
+	return {
+		assistantIndex: entry.assistantIndex,
+		...(typeof entry.turnBaselineIndex === "number" && entry.turnBaselineIndex >= 0
+			? { turnBaselineIndex: entry.turnBaselineIndex }
+			: {}),
+		...(entry.assistantMessageId ? { assistantMessageId: entry.assistantMessageId } : {}),
+		...(entry.startedAt ? { startedAt: entry.startedAt } : {}),
+		...(entry.finishedAt ? { finishedAt: entry.finishedAt } : {}),
+		events: compactDeltaEvents(normalizedEvents),
+	};
+}
+
+function scheduleTraceShardPersist(
+	shardPath: string,
+	sessionId: string,
+	writeGen: number,
+	assistantIndex: number,
+	nextEntry: SessionTraceEntry,
+): void {
+	void scheduleJsonUpdate<TraceShardFile>(
+		shardPath,
+		{ version: 1, sessionId, entries: [] },
+		(disk) => {
+			const diskEntries = normalizeShardEntries(disk);
+			return {
+				version: 1,
+				sessionId,
+				entries: [
+					...diskEntries.filter((item) => item.assistantIndex !== assistantIndex),
+					nextEntry,
+				],
+			};
+		},
+		(merged) => {
+			void getFileRevisionAsync(shardPath).then((revision) => {
+				if (shardWriteGen.get(shardPath) === writeGen && !deletedShardPaths.has(shardPath)) {
+					setCachedSession(shardPath, {
+						sessionId,
+						revision,
+						entries: normalizeShardEntries(merged),
+					});
+				}
+			});
+		},
+		{ compact: true },
+	);
+}
+
 export function recordSessionTrace(
 	dataDir: string,
 	sessionId: string,
@@ -320,25 +392,7 @@ export function recordSessionTrace(
 	},
 ): void {
 	if (!sessionId || entry.assistantIndex < 0) return;
-	const normalizedEvents = entry.events.map((envelope) => ({
-		eventId: envelope.eventId,
-		...(envelope.traceId ? { traceId: envelope.traceId } : {}),
-		...(envelope.occurredAt ? { occurredAt: envelope.occurredAt } : {}),
-		event: {
-			...(envelope.event as Record<string, unknown>),
-			...(entry.workspaceId ? { workspaceId: entry.workspaceId } : {}),
-		},
-	}));
-	const nextEntry: SessionTraceEntry = {
-		assistantIndex: entry.assistantIndex,
-		...(typeof entry.turnBaselineIndex === "number" && entry.turnBaselineIndex >= 0
-			? { turnBaselineIndex: entry.turnBaselineIndex }
-			: {}),
-		...(entry.assistantMessageId ? { assistantMessageId: entry.assistantMessageId } : {}),
-		...(entry.startedAt ? { startedAt: entry.startedAt } : {}),
-		...(entry.finishedAt ? { finishedAt: entry.finishedAt } : {}),
-		events: compactDeltaEvents(normalizedEvents),
-	};
+	const nextEntry = buildSessionTraceEntry(entry);
 	const shardPath = traceSessionPath(dataDir, sessionId);
 	deletedShardPaths.delete(shardPath);
 	const writeGen = nextShardGen(shardPath);
@@ -349,31 +403,68 @@ export function recordSessionTrace(
 	];
 	const existingRev = getCachedSession(shardPath)?.revision ?? getFileRevision(shardPath);
 	setCachedSession(shardPath, { sessionId, revision: existingRev, entries: nextEntries });
-	void scheduleJsonUpdate<TraceShardFile>(
-		shardPath,
-		{ version: 1, sessionId, entries: [] },
-		(disk) => {
-			const diskEntries = normalizeShardEntries(disk);
-			return {
-				version: 1,
-				sessionId,
-				entries: [
-					...diskEntries.filter((item) => item.assistantIndex !== entry.assistantIndex),
-					nextEntry,
-				],
-			};
-		},
-		(merged) => {
-			if (shardWriteGen.get(shardPath) === writeGen && !deletedShardPaths.has(shardPath)) {
-				setCachedSession(shardPath, {
-					sessionId,
-					revision: getFileRevision(shardPath),
-					entries: normalizeShardEntries(merged),
-				});
+	scheduleTraceShardPersist(shardPath, sessionId, writeGen, entry.assistantIndex, nextEntry);
+}
+
+/**
+ * Non-blocking trace recorder for HTTP / streaming turn completion paths.
+ * Avoids sync `statSync`/`readFileSync` while keeping concurrent
+ * `readSessionTracesAsync` callers ordered behind the cache update.
+ */
+export async function recordSessionTraceAsync(
+	dataDir: string,
+	sessionId: string,
+	entry: {
+		assistantIndex: number;
+		turnBaselineIndex?: number;
+		assistantMessageId?: string;
+		startedAt?: string;
+		finishedAt?: string;
+		workspaceId?: string;
+		events: StreamEventEnvelope[];
+	},
+): Promise<void> {
+	if (!sessionId || entry.assistantIndex < 0) return;
+	const nextEntry = buildSessionTraceEntry(entry);
+	const shardPath = await traceSessionPathAsync(dataDir, sessionId);
+	const prev = inFlightTracePrep.get(shardPath) ?? Promise.resolve();
+	const prep = prev
+		.catch(() => {})
+		.then(async () => {
+			deletedShardPaths.delete(shardPath);
+			const writeGen = nextShardGen(shardPath);
+			const diskRev = await getFileRevisionAsync(shardPath);
+			const cached = getCachedSession(shardPath);
+			let current: SessionTraceEntry[];
+			if (cached && (hasPendingJsonWrite(shardPath) || cached.revision === diskRev)) {
+				current = cached.entries;
+			} else if (diskRev !== "missing") {
+				current = normalizeShardEntries(await readJsonAsync<unknown>(shardPath, []));
+			} else {
+				const legacyPath = traceMetadataPath(dataDir);
+				if ((await getFileRevisionAsync(legacyPath)) !== "missing") {
+					const legacy = await readJsonAsync<SessionTraceMetadata>(legacyPath, {});
+					current = Object.hasOwn(legacy, sessionId) ? normalizeShardEntries(legacy[sessionId]) : [];
+					if (Object.hasOwn(legacy, sessionId)) removeLegacySessionKey(dataDir, sessionId);
+				} else {
+					current = [];
+				}
 			}
-		},
-		{ compact: true },
-	);
+			const nextEntries = [
+				...current.filter((item) => item.assistantIndex !== entry.assistantIndex),
+				nextEntry,
+			];
+			setCachedSession(shardPath, { sessionId, revision: cached?.revision ?? diskRev, entries: nextEntries });
+			scheduleTraceShardPersist(shardPath, sessionId, writeGen, entry.assistantIndex, nextEntry);
+		});
+	inFlightTracePrep.set(shardPath, prep);
+	try {
+		await prep;
+	} finally {
+		if (inFlightTracePrep.get(shardPath) === prep) {
+			inFlightTracePrep.delete(shardPath);
+		}
+	}
 }
 
 function applyTraceEntries(
@@ -381,10 +472,17 @@ function applyTraceEntries(
 	messages: SessionMessageSummary[],
 ): SessionMessageSummary[] {
 	if (!entries?.length) return messages;
-	const byIndex = new Map(entries.map((entry) => [entry.assistantIndex, entry]));
+	const byIndex = new Map<number, SessionTraceEntry>();
+	const byMessageId = new Map<string, SessionTraceEntry>();
+	for (const entry of entries) {
+		byIndex.set(entry.assistantIndex, entry);
+		if (entry.assistantMessageId && !byMessageId.has(entry.assistantMessageId)) {
+			byMessageId.set(entry.assistantMessageId, entry);
+		}
+	}
 	return messages.map((message, index) => {
 		const byId = message.role === "assistant" && message.entryId
-			? entries.find((candidate) => candidate.assistantMessageId === message.entryId)
+			? byMessageId.get(message.entryId)
 			: undefined;
 		const byPosition = byIndex.get(index);
 		// Position is only a compatibility fallback for old sidecars that were

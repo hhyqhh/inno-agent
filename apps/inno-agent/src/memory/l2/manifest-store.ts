@@ -18,6 +18,19 @@ export function upsertManifest(l2DataDir: string, entry: ManifestEntry): void {
 	writeText(getManifestPath(l2DataDir), lines ? `${lines}\n` : "");
 }
 
+/** Cross-process lock-protected async variant of manifest upsert for concurrent workers. */
+export async function upsertManifestAsync(l2DataDir: string, entry: ManifestEntry): Promise<void> {
+	const path = getManifestPath(l2DataDir);
+	await withFileLockAsync(path, async () => {
+		const entries = await readJsonlAsync<ManifestEntry>(path);
+		const index = entries.findIndex((candidate) => candidate.id === entry.id);
+		if (index >= 0) entries[index] = entry;
+		else entries.push(entry);
+		const lines = entries.map((candidate) => JSON.stringify(candidate)).join("\n");
+		await writeTextAsync(path, lines ? `${lines}\n` : "");
+	});
+}
+
 export function readManifest(l2DataDir: string): ManifestEntry[] {
 	return readJsonl<ManifestEntry>(getManifestPath(l2DataDir));
 }

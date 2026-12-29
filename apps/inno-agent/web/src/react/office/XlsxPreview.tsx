@@ -8,8 +8,9 @@ import { triggerDownload } from "../../api/workspace.js";
 import { sanitizeTableHtml } from "../../utils/sanitize-markup.js";
 import { WorkingLogo } from "../ui/index.js";
 
-/** Cap rendered rows per sheet to avoid blowing up the DOM on huge sheets. */
+/** Cap rendered rows and columns per sheet to avoid blowing up the DOM on huge sheets. */
 const MAX_ROWS = 2000;
+const MAX_COLS = 100;
 
 /**
  * Render a .xlsx workbook as HTML tables (client-side via SheetJS, no
@@ -58,7 +59,7 @@ export default function XlsxPreview({ file }: { file: WorkspaceFileDetail }) {
 		if (!workbook || !activeName) return { html: "", truncated: false };
 		const sheet = workbook.Sheets[activeName];
 		if (!sheet) return { html: "", truncated: false };
-		// Trim the sheet range to MAX_ROWS so sheet_to_html can't explode.
+		// Trim the sheet range to MAX_ROWS x MAX_COLS so sheet_to_html can't explode.
 		let wasTruncated = false;
 		const ref = sheet["!ref"];
 		let target = sheet;
@@ -66,8 +67,14 @@ export default function XlsxPreview({ file }: { file: WorkspaceFileDetail }) {
 			const range = XLSX.utils.decode_range(ref);
 			if (range.e.r - range.s.r + 1 > MAX_ROWS) {
 				range.e.r = range.s.r + MAX_ROWS - 1;
-				target = { ...sheet, "!ref": XLSX.utils.encode_range(range) };
 				wasTruncated = true;
+			}
+			if (range.e.c - range.s.c + 1 > MAX_COLS) {
+				range.e.c = range.s.c + MAX_COLS - 1;
+				wasTruncated = true;
+			}
+			if (wasTruncated) {
+				target = { ...sheet, "!ref": XLSX.utils.encode_range(range) };
 			}
 		}
 		const rawHtml = XLSX.utils.sheet_to_html(target, { id: `sheet-${activeName}` });

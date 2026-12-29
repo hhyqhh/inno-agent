@@ -186,7 +186,117 @@ def parse_color(value, default):
     return int(m.group(1), 16)
 
 
-ASIAN_FONT = "Microsoft YaHei" if sys.platform.startswith("win") else "PingFang SC"
+if sys.platform.startswith("win"):
+    ASIAN_FONT = "Microsoft YaHei"
+    DOC_ASIAN_FONT = "Microsoft YaHei"
+    DOC_CJK_SERIF_CHAIN = "SimSun;Microsoft YaHei;Noto Serif CJK SC;Noto Sans CJK SC"
+    DOC_CJK_SANS_CHAIN = "Microsoft YaHei;SimHei;Noto Sans CJK SC;SimSun"
+elif sys.platform == "darwin":
+    # macOS 15+ moved PingFang into CoreText AssetsV2 outside /System/Library/Fonts,
+    # whereas Hiragino Sans GB and Songti SC live directly in system font dirs
+    # visible to fontconfig.
+    ASIAN_FONT = "Hiragino Sans GB"
+    DOC_ASIAN_FONT = "Songti SC"
+    DOC_CJK_SERIF_CHAIN = "Songti SC;Hiragino Sans GB;Source Han Serif SC;Noto Serif CJK SC;Noto Serif SC;SimSun;STHeiti"
+    DOC_CJK_SANS_CHAIN = "Hiragino Sans GB;Source Han Sans CN;Noto Sans CJK SC;STHeiti;Songti SC;Microsoft YaHei"
+else:
+    ASIAN_FONT = "Noto Sans CJK SC"
+    DOC_ASIAN_FONT = "Noto Serif CJK SC"
+    DOC_CJK_SERIF_CHAIN = "Noto Serif CJK SC;Noto Sans CJK SC;Source Han Serif SC;WenQuanYi Micro Hei;AR PL UMing CN;SimSun"
+    DOC_CJK_SANS_CHAIN = "Noto Sans CJK SC;Source Han Sans CN;WenQuanYi Micro Hei;Noto Serif CJK SC"
+
+_INVALID_CJK_FONTS = frozenset({"", "opensymbol"})
+
+_WRITER_CORE_PARAGRAPH_STYLES = (
+    "Standard",
+    "Text body",
+    "Heading",
+    "Heading 1",
+    "Heading 2",
+    "Heading 3",
+    "Heading 4",
+    "List",
+    "Table Contents",
+    "Table Heading",
+    "Quotations",
+    "Preformatted Text",
+)
+
+
+def _xml_escape(value):
+    return (
+        str(value)
+        .replace("&", "&amp;")
+        .replace("<", "&lt;")
+        .replace(">", "&gt;")
+        .replace('"', "&quot;")
+        .replace("'", "&apos;")
+    )
+
+
+def _build_cjk_registry_xcu():
+    # Writer/DefaultFontCJK is written directly into exported OOXML w:eastAsia,
+    # so it must be a single clean family name; VCL/DefaultFonts accepts a
+    # semicolon-delimited fallback chain.
+    writer_props = "".join(
+        f'<prop oor:name="{name}" oor:op="fuse"><value>{_xml_escape(DOC_ASIAN_FONT)}</value></prop>'
+        for name in ("Standard", "Heading", "List", "Caption", "Index")
+    )
+    vcl_items = "".join(
+        f'<item oor:path="/org.openoffice.VCL/DefaultFonts/{locale}">'
+        f'<prop oor:name="CJK_TEXT" oor:op="fuse"><value>{_xml_escape(DOC_CJK_SERIF_CHAIN)}</value></prop>'
+        f'<prop oor:name="CJK_HEADING" oor:op="fuse"><value>{_xml_escape(DOC_CJK_SANS_CHAIN)}</value></prop>'
+        f'<prop oor:name="CJK_DISPLAY" oor:op="fuse"><value>{_xml_escape(DOC_CJK_SANS_CHAIN)}</value></prop>'
+        f'<prop oor:name="CJK_PRESENTATION" oor:op="fuse"><value>{_xml_escape(DOC_CJK_SANS_CHAIN)}</value></prop>'
+        f'<prop oor:name="CJK_SPREADSHEET" oor:op="fuse"><value>{_xml_escape(DOC_CJK_SANS_CHAIN)}</value></prop>'
+        "</item>"
+        for locale in ("en", "zh-cn", "zh-sg")
+    )
+    return (
+        '<?xml version="1.0"?>'
+        '<oor:items xmlns:oor="http://openoffice.org/2001/registry">'
+        f'<item oor:path="/org.openoffice.Office.Writer/DefaultFontCJK">{writer_props}</item>'
+        f"{vcl_items}"
+        "</oor:items>"
+    )
+
+
+def _build_macos_fonts_conf(soffice_path, cache_dir):
+    bundled_fonts = os.path.join(
+        os.path.dirname(os.path.dirname(os.path.abspath(soffice_path))),
+        "Resources",
+        "fonts",
+    )
+    font_dirs = [
+        "/System/Library/Fonts",
+        "/Library/Fonts",
+        "/Applications/Microsoft Word.app/Contents/Resources/DFonts",
+        os.path.expanduser("~/Library/Fonts"),
+        bundled_fonts,
+    ]
+    dirs_xml = "".join(f"<dir>{_xml_escape(d)}</dir>" for d in font_dirs)
+    return (
+        '<?xml version="1.0"?>'
+        '<!DOCTYPE fontconfig SYSTEM "urn:fontconfig:fonts.dtd">'
+        f"<fontconfig>{dirs_xml}"
+        f"<cachedir>{_xml_escape(cache_dir)}</cachedir>"
+        "<alias><family>serif</family><prefer>"
+        "<family>Times New Roman</family><family>SimSun</family>"
+        "<family>Songti SC</family><family>Source Han Serif SC</family>"
+        "<family>Noto Serif CJK SC</family><family>Hiragino Sans GB</family>"
+        "</prefer></alias>"
+        "<alias><family>sans-serif</family><prefer>"
+        "<family>Arial</family><family>Microsoft YaHei</family>"
+        "<family>Hiragino Sans GB</family><family>Source Han Sans CN</family>"
+        "<family>Noto Sans CJK SC</family><family>STHeiti</family>"
+        "</prefer></alias>"
+        "<alias><family>monospace</family><prefer>"
+        "<family>Menlo</family><family>Consolas</family>"
+        "<family>Liberation Mono</family><family>Hiragino Sans GB</family>"
+        "</prefer></alias>"
+        "</fontconfig>"
+    )
+
 
 # 16:9 slide canvas in 1/100 mm.
 SLIDE_W = 33867
@@ -205,8 +315,29 @@ class OfficeEngine:
         self.desktop = None
         self.docs = {}  # docId -> {"component": ..., "kind": ..., "path": ...}
 
+    def _prepare_font_environment(self):
+        """Seed CJK default fonts and macOS fontconfig so bundled soffice never
+        falls back to symbol-only OpenSymbol during HTML import or PDF export."""
+        user_dir = os.path.join(self.profile_dir, "user")
+        os.makedirs(user_dir, exist_ok=True)
+        xcu_path = os.path.join(user_dir, "registrymodifications.xcu")
+        with open(xcu_path, "w", encoding="utf-8") as fh:
+            fh.write(_build_cjk_registry_xcu())
+
+        env = dict(os.environ)
+        if sys.platform == "darwin" and not env.get("FONTCONFIG_FILE"):
+            uid = os.getuid() if hasattr(os, "getuid") else "user"
+            cache_dir = os.path.join(tempfile.gettempdir(), f"inno-uno-font-cache-{uid}")
+            os.makedirs(cache_dir, mode=0o700, exist_ok=True)
+            conf_path = os.path.join(self.profile_dir, "fonts.conf")
+            with open(conf_path, "w", encoding="utf-8") as fh:
+                fh.write(_build_macos_fonts_conf(self.soffice_path, cache_dir))
+            env["FONTCONFIG_FILE"] = conf_path
+        return env
+
     # ── lifecycle ──────────────────────────────────────────────────────────
     def start(self):
+        env = self._prepare_font_environment()
         args = [
             self.soffice_path,
             "--headless", "--invisible", "--norestore", "--nologo", "--nofirststartwizard",
@@ -214,7 +345,7 @@ class OfficeEngine:
             f"--accept=socket,host=127.0.0.1,port={self.port};urp;",
         ]
         self.proc = subprocess.Popen(
-            args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            args, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         local_ctx = uno.getComponentContext()
         resolver = local_ctx.ServiceManager.createInstanceWithContext(
             "com.sun.star.bridge.UnoUrlResolver", local_ctx)
@@ -398,12 +529,34 @@ class OfficeEngine:
             if component is None or not component.supportsService(
                     "com.sun.star.text.TextDocument"):
                 raise RuntimeError("HTML import did not produce a text document")
+            self._ensure_doc_cjk_fonts(component)
             return component
         finally:
             try:
                 os.unlink(tmp_path)
             except OSError:
                 pass
+
+    @staticmethod
+    def _ensure_doc_cjk_fonts(component):
+        """Guard imported HTML documents against empty or OpenSymbol eastAsia styles."""
+        try:
+            families = component.getStyleFamilies()
+            if not families.hasByName("ParagraphStyles"):
+                return
+            para_styles = families.getByName("ParagraphStyles")
+        except Exception:
+            return
+        for style_name in _WRITER_CORE_PARAGRAPH_STYLES:
+            try:
+                if not para_styles.hasByName(style_name):
+                    continue
+                style = para_styles.getByName(style_name)
+                asian = str(getattr(style, "CharFontNameAsian", "") or "").strip()
+                if asian.lower() in _INVALID_CJK_FONTS or ";" in asian:
+                    style.CharFontNameAsian = DOC_ASIAN_FONT
+            except Exception:
+                continue
 
     def _create_sheet_book(self, spec):
         sheets_spec = spec.get("sheets") or []

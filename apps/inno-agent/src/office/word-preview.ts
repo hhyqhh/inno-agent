@@ -160,4 +160,8 @@ export async function getWordPdfPreview(dataDir: string, workspaceDir: string, r
 }
 export function stopWordPreviews(): void { active?.service.stop(); }
 
-export async function closeWordPreviews(): Promise<void> { await active?.service.dispose(); }
+export async function closeWordPreviews(): Promise<void> {
+	const current = active;
+	active = undefined;
+	await current?.service.dispose();
+}

@@ -57,3 +57,61 @@ component.store.assert_called_once()
     const result = await exec("python3", ["-B", "-c", program, fileURLToPath(new URL("../../scripts/uno-bridge.py", import.meta.url))]);
     expect(result.stderr).toBe("");
 });
+
+it("prepares CJK registry/fontconfig environment and replaces OpenSymbol paragraph styles", async () => {
+    const program = `
+import importlib.util, os, shutil, sys, tempfile, types
+from unittest.mock import MagicMock
+sys.modules['uno'] = types.ModuleType('uno')
+sys.modules['uno'].systemPathToFileUrl = lambda path: 'file://' + path
+for name in ['com', 'com.sun', 'com.sun.star', 'com.sun.star.beans']:
+    sys.modules[name] = types.ModuleType(name)
+sys.modules['com.sun.star.beans'].PropertyValue = type('PropertyValue', (), {})
+spec = importlib.util.spec_from_file_location('bridge', sys.argv[1])
+bridge = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(bridge)
+
+engine = bridge.OfficeEngine('/opt/LibreOffice.app/Contents/MacOS/soffice', 2002)
+try:
+    os.environ.pop('FONTCONFIG_FILE', None)
+    env = engine._prepare_font_environment()
+    xcu_path = os.path.join(engine.profile_dir, 'user', 'registrymodifications.xcu')
+    assert os.path.isfile(xcu_path)
+    xcu = open(xcu_path, encoding='utf-8').read()
+    assert 'DefaultFontCJK' in xcu
+    assert f'<value>{bridge.DOC_ASIAN_FONT}</value>' in xcu
+    assert 'OpenSymbol' not in xcu
+    if sys.platform == 'darwin':
+        conf_path = env.get('FONTCONFIG_FILE')
+        assert conf_path and os.path.isfile(conf_path)
+        conf = open(conf_path, encoding='utf-8').read()
+        assert '/System/Library/Fonts' in conf
+        assert '/opt/LibreOffice.app/Contents/Resources/fonts' in conf
+
+    # Guard against empty, OpenSymbol, or semicolon-list Asian fonts while keeping valid ones.
+    styles = {
+        'Standard': types.SimpleNamespace(CharFontNameAsian='OpenSymbol'),
+        'Heading 1': types.SimpleNamespace(CharFontNameAsian=''),
+        'Text body': types.SimpleNamespace(CharFontNameAsian='Songti SC;Hiragino Sans GB'),
+        'Quotations': types.SimpleNamespace(CharFontNameAsian='Source Han Serif SC'),
+    }
+    para_styles = MagicMock()
+    para_styles.hasByName.side_effect = lambda name: name in styles
+    para_styles.getByName.side_effect = lambda name: styles[name]
+    families = MagicMock()
+    families.hasByName.side_effect = lambda name: name == 'ParagraphStyles'
+    families.getByName.return_value = para_styles
+    doc = MagicMock()
+    doc.getStyleFamilies.return_value = families
+
+    bridge.OfficeEngine._ensure_doc_cjk_fonts(doc)
+    assert styles['Standard'].CharFontNameAsian == bridge.DOC_ASIAN_FONT
+    assert styles['Heading 1'].CharFontNameAsian == bridge.DOC_ASIAN_FONT
+    assert styles['Text body'].CharFontNameAsian == bridge.DOC_ASIAN_FONT
+    assert styles['Quotations'].CharFontNameAsian == 'Source Han Serif SC'
+finally:
+    shutil.rmtree(engine.profile_dir, ignore_errors=True)
+`;
+    const result = await exec("python3", ["-B", "-c", program, fileURLToPath(new URL("../../scripts/uno-bridge.py", import.meta.url))]);
+    expect(result.stderr).toBe("");
+});

@@ -100,7 +100,8 @@ export async function resolveLocalFonts(request: FontResolutionRequest, catalog:
 const MATH_DELIM_FAMILIES = ["InnoMathDelim1", "InnoMathDelim2", "InnoMathDelim3", "InnoMathDelim4"];
 let mathDelimFaces: Promise<FontSource[] | null> | undefined;
 function loadMathDelimiterFaces(): Promise<FontSource[] | null> {
-	return mathDelimFaces ??= (async () => {
+	if (mathDelimFaces) return mathDelimFaces;
+	const request = (async (): Promise<FontSource[] | null> => {
 		try {
 			const sources: FontSource[] = [];
 			for (const [index, family] of MATH_DELIM_FAMILIES.entries()) {
@@ -121,7 +122,13 @@ function loadMathDelimiterFaces(): Promise<FontSource[] | null> {
 		} catch {
 			return null;
 		}
-	})();
+	})().then((result) => {
+		// Clear failed/null cache so transient font fetch errors can retry on next open.
+		if (!result && mathDelimFaces === request) mathDelimFaces = undefined;
+		return result;
+	});
+	mathDelimFaces = request;
+	return request;
 }
 
 async function loadFonts() {

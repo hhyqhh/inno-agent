@@ -29,6 +29,7 @@ const BRIDGE_SCRIPT = join(
 
 const START_TIMEOUT_MS = 90_000;
 const CALL_TIMEOUT_MS = 60_000;
+const DISPOSE_SHUTDOWN_TIMEOUT_MS = 5_000;
 const MAX_PENDING = 32;
 const DEFAULT_IDLE_TTL_MS = 10 * 60_000;
 const DEFAULT_CIRCUIT_THRESHOLD = 3;
@@ -181,6 +182,7 @@ export class UnoSidecar {
 				settled = true;
 				rejectReady(new Error(`uno-bridge did not become ready within ${START_TIMEOUT_MS}ms`));
 			}, START_TIMEOUT_MS);
+			timer.unref?.();
 			// spawn errors emit `error`, without necessarily emitting `exit`.
 			proc.once("error", (error) => {
 				if (settled) return;
@@ -227,7 +229,8 @@ export class UnoSidecar {
 		await readyPromise;
 	}
 
-	private handleExit(): void {
+	private handleExit(expectedProc?: ChildProcess): void {
+		if (expectedProc && this.proc !== expectedProc) return;
 		this.clearIdleTimer();
 		const wasReady = this.ready;
 		this.ready = false;
@@ -320,17 +323,21 @@ export class UnoSidecar {
 			}
 			return await new Promise<UnoCallResult<T>>((resolveCall) => {
 				const id = this.nextId++;
+				const callProc = this.proc;
 				const timer = setTimeout(() => {
 					// A timed-out UNO operation can still be running. Retire that
 					// process before another queued edit can use its uncertain state.
 					this.pending.delete(id);
-					this.proc?.kill();
-					this.handleExit();
+					if (callProc && this.proc === callProc) {
+						try { callProc.kill(); } catch { /* already gone */ }
+						this.handleExit(callProc);
+					}
 					resolveCall({ ok: false, error: `UNO 调用 ${cmd} 超时，文档句柄已失效，请重新打开。` });
 				}, CALL_TIMEOUT_MS);
+				timer.unref?.();
 				this.pending.set(id, { id, resolve: resolveCall as (v: UnoCallResult) => void, timer });
 				try {
-					this.proc!.stdin!.write(JSON.stringify({ id, cmd, ...payload }) + "\n");
+					callProc!.stdin!.write(JSON.stringify({ id, cmd, ...payload }) + "\n");
 				} catch (err) {
 					this.pending.delete(id);
 					clearTimeout(timer);
@@ -350,15 +357,46 @@ export class UnoSidecar {
 
 	async dispose(): Promise<void> {
 		this.clearIdleTimer();
-		if (!this.proc) return;
-		try {
-			await this.call("shutdown");
-		} catch {
-			/* best effort */
-		}
-		this.proc?.kill();
-		this.proc = null;
-		this.ready = false;
+		const targetProc = this.proc;
+		if (!targetProc) return;
+		// Serialize disposal through the RPC queue and bind it to `targetProc` so
+		// we never spawn a fresh process just to shut it down, never kill a newer
+		// respawned bridge, and always close `readline.Interface` via `handleExit`.
+		const runDispose = async (): Promise<void> => {
+			if (this.proc !== targetProc) return;
+			try {
+				if (this.ready && targetProc.stdin && !targetProc.stdin.destroyed) {
+					await new Promise<void>((resolve) => {
+						const id = this.nextId++;
+						const timer = setTimeout(() => {
+							this.pending.delete(id);
+							resolve();
+						}, DISPOSE_SHUTDOWN_TIMEOUT_MS);
+						timer.unref?.();
+						this.pending.set(id, {
+							id,
+							resolve: () => resolve(),
+							timer,
+						});
+						try {
+							targetProc.stdin!.write(JSON.stringify({ id, cmd: "shutdown" }) + "\n");
+						} catch {
+							this.pending.delete(id);
+							clearTimeout(timer);
+							resolve();
+						}
+					});
+				}
+			} finally {
+				if (this.proc === targetProc) {
+					try { targetProc.kill(); } catch { /* already gone */ }
+					this.handleExit(targetProc);
+				}
+			}
+		};
+		const done = this.queue.then(runDispose, runDispose);
+		this.queue = done.catch(() => undefined);
+		await done;
 	}
 
 	/** Read-only status snapshot for `/api/diagnostics` without starting soffice. */

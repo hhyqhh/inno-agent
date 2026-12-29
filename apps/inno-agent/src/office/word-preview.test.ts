@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, readFile, rm, stat, symlink, truncate, utimes, writeFil
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { WordPreviewService } from "./word-preview.js";
+import { closeWordPreviews, WordPreviewService, wordPreviewService } from "./word-preview.js";
 import type { OfficePdfConverter } from "./pdf-converter.js";
 
 let root: string;
@@ -122,6 +122,20 @@ describe("Word PDF previews", () => {
 			expect((await stat(join(cacheDir, "fresh.partial"))).isFile()).toBe(true);
 		} finally {
 			await sweeper.dispose();
+		}
+	});
+
+	it("resets the module singleton in closeWordPreviews so a new dataDir can be initialized", async () => {
+		const dirA = join(root, "data-a");
+		const dirB = join(root, "data-b");
+		try {
+			const first = await wordPreviewService(dirA);
+			await expect(wordPreviewService(dirB)).rejects.toThrow("already initialized for another data directory");
+			await closeWordPreviews();
+			const second = await wordPreviewService(dirB);
+			expect(second).not.toBe(first);
+		} finally {
+			await closeWordPreviews();
 		}
 	});
 });

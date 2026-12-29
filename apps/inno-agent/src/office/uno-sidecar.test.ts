@@ -162,4 +162,27 @@ describe("UnoSidecar", () => {
 		expect(r3.error).toContain("熔断");
 		expect(attempts).toBe(2);
 	});
+
+	it("does not respawn a bridge during dispose() when no process is running and closes reader via handleExit (B9)", async () => {
+		const sidecar = new UnoSidecar();
+		let startCalls = 0;
+		(sidecar as unknown as { start: () => Promise<void> }).start = async () => {
+			startCalls += 1;
+		};
+		await sidecar.dispose();
+		expect(startCalls).toBe(0);
+	});
+
+	itOnDarwin("cleans up reader on dispose() and allows clean respawn on the next call (B9)", async () => {
+		const sidecar = new UnoSidecar();
+		const first = await sidecar.call("ping");
+		expect(first.ok).toBe(true);
+		await sidecar.dispose();
+		expect((sidecar as unknown as { reader: unknown }).reader).toBeNull();
+		expect(sidecar.getDiagnostics().running).toBe(false);
+
+		const second = await sidecar.call("ping");
+		expect(second.ok).toBe(true);
+		await sidecar.dispose();
+	});
 });

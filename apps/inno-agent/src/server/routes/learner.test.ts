@@ -77,6 +77,25 @@ describe("registerLearnerRoutes summary generation", () => {
 		expect(res.status).toBe(200);
 		expect(res.body).toEqual({ summary: "我目前正在系统学习 Python 数据分析。" });
 		expect(completePromptOnce).toHaveBeenCalledTimes(1);
+
+		// Over-long model output is clamped cleanly at sentence boundary within 160 chars
+		const longSentence1 = "我正在系统推进 Python 基础语法、深度学习数学直觉与英语四级高频词积累，重点解决类型混淆与基本输出误区，并把零散练习整理成可复用的笔记与小工具。";
+		const longSentence2 = "我偏好先看原理再结合小步实践和即时反馈，通过持续复盘错题稳步巩固核心概念。";
+		const longSentence3 = "接下来还会把这套节奏扩展到前端工程实践、组件架构设计与日常项目演练中，形成长期稳定且可持续复用的个人学习闭环。";
+		completePromptOnce.mockResolvedValueOnce(`${longSentence1}${longSentence2}${longSentence3}`);
+		const clampedRes = await requestJson(app, "POST", "/api/learner/profile/summary/generate");
+		expect(clampedRes.status).toBe(200);
+		const clampedSummary = (clampedRes.body as { summary: string }).summary;
+		expect(clampedSummary.length).toBeLessThanOrEqual(160);
+		expect(clampedSummary).toBe(`${longSentence1}${longSentence2}`);
+
+		// Unpunctuated over-long output falls back to 159 chars + ellipsis
+		completePromptOnce.mockResolvedValueOnce("学".repeat(200));
+		const ellipsisRes = await requestJson(app, "POST", "/api/learner/profile/summary/generate");
+		expect(ellipsisRes.status).toBe(200);
+		const ellipsisSummary = (ellipsisRes.body as { summary: string }).summary;
+		expect(ellipsisSummary.length).toBe(160);
+		expect(ellipsisSummary.endsWith("…")).toBe(true);
 	});
 
 	it("waits for requireAgent before generating summaries or goal criteria", async () => {
@@ -256,19 +275,116 @@ describe("registerLearnerRoutes summary generation", () => {
 			decision: { action: "diagnose" },
 		});
 
-		expect((await requestJson(app, "POST", "/api/learner/prerequisite-assessment", {
+		const assessed = await requestJson(app, "POST", "/api/learner/prerequisite-assessment", {
 			target_concept_id: "physics.inclined_plane",
 			mode: "invalid-mode",
-		})).status).toBe(400);
+		});
+		expect(assessed.status).toBe(400);
 
-		const assessed = await requestJson(app, "POST", "/api/learner/prerequisite-assessment", {
+		const assessedValid = await requestJson(app, "POST", "/api/learner/prerequisite-assessment", {
 			target_concept_id: "physics.inclined_plane",
 			mode: "learning",
 			is_atomic: false,
 		});
-		expect(assessed.status).toBe(200);
-		expect(assessed.body).toMatchObject({
+		expect(assessedValid.status).toBe(200);
+		expect(assessedValid.body).toMatchObject({
 			decision: { action: "diagnose" },
 		});
+	});
+
+	it("persists directions and hero_theme_id, scopes AI summary by direction, and preserves them on rebuild", async () => {
+		const paths = createPaths();
+		const profile = createDefaultProfile("u1");
+		profile.knowledge_states.push({
+			concept_id: "python.slicing",
+			concept_name: "列表切片",
+			domain: "programming.python",
+			mastery: 0.45,
+			confidence: 0.6,
+			stability: 0.5,
+			evidence_ids: [],
+			diagnosis: "负步长边界易错",
+			next_actions: ["练倒序切片"],
+		});
+		saveProfile(paths.learnerDataDir, profile);
+
+		const completePromptOnce = vi.fn().mockResolvedValue("正在重点巩固 Python 列表切片。");
+		const app = routeTestApp((router) => registerLearnerRoutes(router, { paths, completePromptOnce }));
+
+		const patched = await requestJson(app, "PATCH", "/api/learner/profile", {
+			hero_theme_id: "code",
+			directions: [
+				{
+					direction_id: "dir_py",
+					name: "Python 基础",
+					theme_id: "code",
+					active: true,
+					summary: "推进核心容器操作",
+					domain_keys: ["programming.python"],
+					preferences: {
+						explanation_style: ["code_first"],
+						practice_style: ["project_based"],
+						feedback_tone: ["direct"],
+						avoid: [],
+					},
+					updated_at: "2026-12-01T00:00:00.000Z",
+				},
+			],
+		});
+		expect(patched.status).toBe(200);
+		expect(patched.body).toMatchObject({
+			hero_theme_id: "code",
+			directions: [{ name: "Python 基础", theme_id: "code", active: true }],
+		});
+
+		const dirSummary = await requestJson(app, "POST", "/api/learner/profile/summary/generate", {
+			direction_name: "Python 基础",
+		});
+		expect(dirSummary.status).toBe(200);
+		expect(dirSummary.body).toEqual({ summary: "正在重点巩固 Python 列表切片。" });
+		expect(completePromptOnce.mock.calls[0]?.[0]).toContain("Python 基础");
+		expect(completePromptOnce.mock.calls[0]?.[0]).toContain("列表切片");
+
+		const rebuilt = await requestJson(app, "POST", "/api/learner/rebuild", {});
+		expect(rebuilt.status).toBe(200);
+		expect(rebuilt.body).toMatchObject({
+			profile: {
+				hero_theme_id: "code",
+				directions: [{ direction_id: "dir_py", name: "Python 基础", active: true }],
+			},
+		});
+
+		// Empty string / "auto" clears pinned hero_theme_id back to auto-rotate mode
+		const resetTheme = await requestJson(app, "PATCH", "/api/learner/profile", {
+			hero_theme_id: "",
+		});
+		expect(resetTheme.status).toBe(200);
+		expect((resetTheme.body as { hero_theme_id?: string }).hero_theme_id).toBeUndefined();
+	});
+
+	it("enforces request body size limit and JSON validation on summary/generate (B10)", async () => {
+		const paths = createPaths();
+		saveProfile(paths.learnerDataDir, createDefaultProfile("u1"));
+		const completePromptOnce = vi.fn().mockResolvedValue("ok");
+		const app = routeTestApp((router) => registerLearnerRoutes(router, { paths, completePromptOnce }));
+
+		const oversized = await app.request("http://localhost/api/learner/profile/summary/generate", {
+			method: "POST",
+			headers: {
+				"content-type": "application/json",
+				"content-length": String(40 * 1024 * 1024),
+			},
+			body: "{}",
+		});
+		expect(oversized.status).toBe(413);
+		expect(completePromptOnce).not.toHaveBeenCalled();
+
+		const malformed = await app.request("http://localhost/api/learner/profile/summary/generate", {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: "{not-json",
+		});
+		expect(malformed.status).toBe(400);
+		expect(completePromptOnce).not.toHaveBeenCalled();
 	});
 });

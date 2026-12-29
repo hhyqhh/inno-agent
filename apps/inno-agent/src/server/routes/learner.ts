@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { createFixedLearnerClock, parseAsOfTimestamp, systemLearnerClock } from "../../memory/learner/clock.js";
-import { loadPrerequisiteEdges } from "../../memory/learner/prerequisite-store.js";
+import { loadPrerequisiteEdgesAsync } from "../../memory/learner/prerequisite-store.js";
 import {
 	loadEventsAsync,
 	loadProfileAsync,
@@ -23,11 +23,12 @@ import type {
 	KnowledgeState,
 	LearnerPreferences,
 	LearnerProfile,
+	LearningDirection,
 	LearningGoal,
 	Misconception,
 } from "../../memory/learner/types.js";
 import type { RuntimePaths } from "../../runtime.js";
-import { honoJson, parseHonoValidatedBody, requireAgent, type HttpApp } from "../hono-helpers.js";
+import { honoJson, parseHonoJsonBody, parseHonoValidatedBody, requireAgent, type HttpApp } from "../hono-helpers.js";
 import { JsonObjectSchema } from "../route-schemas.js";
 
 export interface LearnerRouteContext {
@@ -49,6 +50,25 @@ function clamp01(n: number): number {
 	if (n < 0) return 0;
 	if (n > 1) return 1;
 	return n;
+}
+
+function clampGeneratedSummary(text: string, maxChars: number): string {
+	const normalized = text.replace(/\s+/g, " ").trim();
+	if (normalized.length <= maxChars) return normalized;
+	const sliced = normalized.slice(0, maxChars);
+	const boundary = Math.max(
+		sliced.lastIndexOf("。"),
+		sliced.lastIndexOf("！"),
+		sliced.lastIndexOf("？"),
+		sliced.lastIndexOf("；"),
+		sliced.lastIndexOf("."),
+		sliced.lastIndexOf("!"),
+		sliced.lastIndexOf("?"),
+	);
+	if (boundary >= Math.floor(maxChars * 0.55)) {
+		return sliced.slice(0, boundary + 1).trim();
+	}
+	return `${normalized.slice(0, maxChars - 1).trimEnd()}…`;
 }
 
 const VALID_EVIDENCE_KINDS = new Set<EvidenceKind>([
@@ -81,7 +101,14 @@ function parsePositiveLimit(raw: string | undefined, defaultValue: number, max: 
 function normalizePreferences(input: Partial<LearnerPreferences>): LearnerPreferences {
 	function arr(value: unknown): string[] {
 		if (!Array.isArray(value)) return [];
-		return value.filter((s): s is string => typeof s === "string" && s.trim().length > 0);
+		return Array.from(
+			new Set(
+				value
+					.filter((s): s is string => typeof s === "string")
+					.map((s) => s.trim())
+					.filter(Boolean),
+			),
+		);
 	}
 	return {
 		explanation_style: arr(input.explanation_style),
@@ -89,6 +116,63 @@ function normalizePreferences(input: Partial<LearnerPreferences>): LearnerPrefer
 		feedback_tone: arr(input.feedback_tone),
 		avoid: arr(input.avoid),
 	};
+}
+
+function normalizeDirectionPreferences(input: Partial<LearnerPreferences>): Partial<LearnerPreferences> | null {
+	const full = normalizePreferences(input);
+	const compact: Partial<LearnerPreferences> = {};
+	let hasAny = false;
+	for (const key of ["explanation_style", "practice_style", "feedback_tone", "avoid"] as const) {
+		if (full[key].length > 0) {
+			compact[key] = full[key];
+			hasAny = true;
+		}
+	}
+	return hasAny ? compact : null;
+}
+
+function normalizeDirections(input: unknown): LearningDirection[] {
+	if (!Array.isArray(input)) return [];
+	const seen = new Set<string>();
+	const result: LearningDirection[] = [];
+	const nowIso = new Date().toISOString();
+	for (const raw of input) {
+		if (!raw || typeof raw !== "object") continue;
+		const item = raw as Partial<LearningDirection>;
+		const name = typeof item.name === "string" ? item.name.trim() : "";
+		if (!name) continue;
+		const dedupeKey = name.toLowerCase();
+		if (seen.has(dedupeKey)) continue;
+		seen.add(dedupeKey);
+		const themeId = typeof item.theme_id === "string" && item.theme_id.trim()
+			? item.theme_id.trim()
+			: "general";
+		const directionId = typeof item.direction_id === "string" && item.direction_id.trim()
+			? item.direction_id.trim()
+			: `dir_${randomUUID().slice(0, 8)}`;
+		const summary = typeof item.summary === "string" && item.summary.trim()
+			? item.summary.trim()
+			: undefined;
+		const domainKeys = Array.isArray(item.domain_keys)
+			? Array.from(new Set(item.domain_keys.filter((k): k is string => typeof k === "string" && k.trim().length > 0).map((k) => k.trim())))
+			: undefined;
+		const preferences = item.preferences && typeof item.preferences === "object"
+			? normalizeDirectionPreferences(item.preferences)
+			: item.preferences === null
+				? null
+				: undefined;
+		result.push({
+			direction_id: directionId,
+			name,
+			theme_id: themeId,
+			active: item.active !== false,
+			...(summary ? { summary } : {}),
+			...(preferences !== undefined ? { preferences } : {}),
+			...(domainKeys && domainKeys.length > 0 ? { domain_keys: domainKeys } : {}),
+			updated_at: typeof item.updated_at === "string" && item.updated_at.trim() ? item.updated_at : nowIso,
+		});
+	}
+	return result;
 }
 
 export function registerLearnerRoutes(app: HttpApp, ctx: LearnerRouteContext) {
@@ -106,6 +190,14 @@ export function registerLearnerRoutes(app: HttpApp, ctx: LearnerRouteContext) {
 			if (typeof body.profile_summary === "string") {
 				current.profile_summary = body.profile_summary;
 			}
+			if (body.hero_theme_id === null || body.hero_theme_id === "" || body.hero_theme_id === "auto") {
+				delete current.hero_theme_id;
+			} else if (typeof body.hero_theme_id === "string" && body.hero_theme_id.trim()) {
+				current.hero_theme_id = body.hero_theme_id.trim();
+			}
+			if (Array.isArray(body.directions)) {
+				current.directions = normalizeDirections(body.directions);
+			}
 			if (body.preferences && typeof body.preferences === "object") {
 				current.preferences = normalizePreferences(body.preferences as Partial<LearnerPreferences>);
 			}
@@ -118,12 +210,33 @@ export function registerLearnerRoutes(app: HttpApp, ctx: LearnerRouteContext) {
 		if (!ctx.completePromptOnce) {
 			return honoJson(c, 503, { error: "AI 辅助生成暂不可用" });
 		}
+		const rawBody = await parseHonoJsonBody(c);
+		const body = rawBody && typeof rawBody === "object" && !Array.isArray(rawBody)
+			? (rawBody as Record<string, unknown>)
+			: {};
+		const directionName = typeof body?.direction_name === "string" ? body.direction_name.trim() : "";
 		const profile = await loadProfileAsync(paths.learnerDataDir);
+		const matchedDirection = directionName
+			? (profile.directions ?? []).find((d) => d.name.trim().toLowerCase() === directionName.toLowerCase())
+			: undefined;
+		const directionDomainKeys = new Set((matchedDirection?.domain_keys ?? []).map((k) => k.toLowerCase()));
+		const matchesDirection = (concept: KnowledgeState): boolean => {
+			if (!directionName) return true;
+			const lowerDir = directionName.toLowerCase();
+			const domain = (concept.domain ?? "").toLowerCase();
+			const name = (concept.concept_name ?? "").toLowerCase();
+			if (directionDomainKeys.has(domain)) return true;
+			return domain.includes(lowerDir) || lowerDir.includes(domain) || name.includes(lowerDir);
+		};
+		const scopedKnowledge = directionName
+			? profile.knowledge_states.filter(matchesDirection)
+			: profile.knowledge_states;
+		const activeDirections = (profile.directions ?? []).filter((d) => d.active).map((d) => d.name);
 		const activeGoals = profile.goals
 			.filter((g) => g.status === "active")
 			.slice(0, 5)
 			.map((g) => g.title);
-		const sortedKnowledge = [...profile.knowledge_states].sort((a, b) => b.mastery - a.mastery);
+		const sortedKnowledge = [...scopedKnowledge].sort((a, b) => b.mastery - a.mastery);
 		const strongConcepts = sortedKnowledge
 			.filter((k) => k.mastery >= 0.6)
 			.slice(0, 4)
@@ -132,25 +245,55 @@ export function registerLearnerRoutes(app: HttpApp, ctx: LearnerRouteContext) {
 			.filter((k) => k.mastery < 0.5)
 			.slice(0, 4)
 			.map((k) => `${k.concept_name}(${Math.round(k.mastery * 100)}%)`);
+		const scopedConceptIds = new Set(scopedKnowledge.map((k) => k.concept_id));
 		const openMisconceptions = profile.misconceptions
-			.filter((m) => m.status === "active" || m.status === "repairing")
+			.filter((m) => (m.status === "active" || m.status === "repairing") && (!directionName || scopedConceptIds.has(m.concept_id)))
 			.slice(0, 3)
 			.map((m) => m.description);
+		const dirPrefs = matchedDirection?.preferences;
+		const effectivePrefs: LearnerPreferences = {
+			explanation_style: dirPrefs?.explanation_style?.length
+				? dirPrefs.explanation_style
+				: profile.preferences.explanation_style,
+			practice_style: dirPrefs?.practice_style?.length
+				? dirPrefs.practice_style
+				: profile.preferences.practice_style,
+			feedback_tone: dirPrefs?.feedback_tone?.length
+				? dirPrefs.feedback_tone
+				: profile.preferences.feedback_tone,
+			avoid: dirPrefs?.avoid?.length
+				? dirPrefs.avoid
+				: profile.preferences.avoid,
+		};
 		const prefParts = [
-			...profile.preferences.explanation_style,
-			...profile.preferences.practice_style,
-			...profile.preferences.feedback_tone,
+			...effectivePrefs.explanation_style,
+			...effectivePrefs.practice_style,
+			...effectivePrefs.feedback_tone,
 		];
-		const hasSignal =
-			activeGoals.length > 0 ||
-			profile.knowledge_states.length > 0 ||
-			openMisconceptions.length > 0 ||
-			prefParts.length > 0;
+		const hasSignal = directionName
+			? scopedKnowledge.length > 0 || openMisconceptions.length > 0 || Boolean(matchedDirection?.summary)
+			: activeGoals.length > 0
+				|| activeDirections.length > 0
+				|| profile.knowledge_states.length > 0
+				|| openMisconceptions.length > 0
+				|| prefParts.length > 0;
 		if (!hasSignal) {
 			return honoJson(c, 400, { error: "画像数据还较少，请先设定学习目标或在对话中积累一些学习记录" });
 		}
-		const prompt = `请根据以下学习者画像数据，用自然流畅的中文写一段 2~3 句、总长 70~140 字的“关于我的学习”个人学习简介（第一人称“我”或客观简洁风格均可，不要使用列表、标题或 Markdown 符号）。
+		const prompt = directionName
+			? `请根据以下关于「${directionName}」方向的学习数据，用自然流畅的中文写一段 1~2 句、总长 40~90 字的方向近期进展摘要（不要使用列表、标题或 Markdown 符号）。
 
+方向名称：${directionName}
+较熟练的概念：${strongConcepts.length > 0 ? strongConcepts.join("、") : "暂无"}
+待加强的概念：${weakConcepts.length > 0 ? weakConcepts.join("、") : "暂无"}
+近期易错点：${openMisconceptions.length > 0 ? openMisconceptions.join("；") : "暂无"}
+
+要求：
+- 只输出进展正文，不要加引号、前缀或解释
+- 准确反映该方向的当前强弱项与下一步重点，不要编造未提供的信息`
+			: `请根据以下学习者画像数据，用自然流畅的中文写一段 2~3 句、总长 60~120 字（不超过 150 字）的个人学习简介（第一人称“我”或客观简洁风格均可，不要使用列表、标题或 Markdown 符号）。
+
+在学方向：${activeDirections.length > 0 ? activeDirections.join("、") : "暂无"}
 活跃目标：${activeGoals.length > 0 ? activeGoals.join("、") : "暂无"}
 较熟练的概念：${strongConcepts.length > 0 ? strongConcepts.join("、") : "暂无"}
 待加强的概念：${weakConcepts.length > 0 ? weakConcepts.join("、") : "暂无"}
@@ -159,10 +302,11 @@ export function registerLearnerRoutes(app: HttpApp, ctx: LearnerRouteContext) {
 
 要求：
 - 只输出简介正文，不要加引号、前缀或解释
-- 准确反映当前学习重点、强弱项与偏好的学习方式，不要编造未提供的信息`;
+- 严格控制在 150 字以内，准确反映当前学习重点、强弱项与偏好的学习方式，不要编造未提供的信息`;
 		try {
 			const raw = await ctx.completePromptOnce(prompt, 512, 20_000, "lowest");
-			const summary = raw.trim().replace(/^["“]|["”]$/g, "").trim();
+			const cleaned = raw.trim().replace(/^["“]|["”]$/g, "").trim();
+			const summary = clampGeneratedSummary(cleaned, directionName ? 120 : 160);
 			return honoJson(c, 200, { summary });
 		} catch (err) {
 			return honoJson(c, 500, { error: err instanceof Error ? err.message : String(err) });
@@ -497,8 +641,8 @@ export function registerLearnerRoutes(app: HttpApp, ctx: LearnerRouteContext) {
 	app.get("/api/learner/prerequisites/:id", async (c) => {
 		const targetConceptId = c.req.param("id");
 		const scope = c.req.query("scope")?.trim() || undefined;
-		const edges = loadPrerequisiteEdges(paths.l2DataDir, targetConceptId, { scope });
-		const [profile, events] = await Promise.all([
+		const [edges, profile, events] = await Promise.all([
+			loadPrerequisiteEdgesAsync(paths.l2DataDir, targetConceptId, { scope }),
 			loadProfileAsync(paths.learnerDataDir),
 			loadEventsAsync(paths.learnerDataDir),
 		]);
@@ -537,7 +681,7 @@ export function registerLearnerRoutes(app: HttpApp, ctx: LearnerRouteContext) {
 		}
 		const asOf = parsedAsOf ?? systemLearnerClock.now();
 		const taskScope = typeof body.task_scope === "string" ? body.task_scope.trim() || undefined : undefined;
-		const stored = loadPrerequisiteEdges(paths.l2DataDir, targetConceptId, { scope: taskScope });
+		const stored = await loadPrerequisiteEdgesAsync(paths.l2DataDir, targetConceptId, { scope: taskScope });
 		const inferredRaw = Array.isArray(body.prerequisites) ? body.prerequisites : [];
 		const inferred = inferredRaw
 			.filter((item): item is Record<string, unknown> => Boolean(item) && typeof item === "object" && typeof (item as { concept_id?: unknown }).concept_id === "string")

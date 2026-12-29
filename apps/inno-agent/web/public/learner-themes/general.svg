@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-180 -105 360 210" fill="none"><defs>
+<linearGradient id="lt-general-lBase" x1=".2" x2=".8" y2="1"><stop stop-color="#70daff"/><stop offset=".47" stop-color="#417eff"/><stop offset="1" stop-color="#603dec"/></linearGradient>
+<linearGradient id="lt-general-lFace" x2=".48" y2="1"><stop stop-color="#a1edff"/><stop offset=".46" stop-color="#4daaff"/><stop offset="1" stop-color="#355ffd"/></linearGradient>
+<linearGradient id="lt-general-lSun" x2=".55" y2="1"><stop stop-color="#fff19c"/><stop offset=".48" stop-color="#ffca4e"/><stop offset="1" stop-color="#ff8034"/></linearGradient>
+<radialGradient id="lt-general-lPearl" cx=".31" cy=".18" r=".77"><stop stop-color="#fff"/><stop offset=".46" stop-color="#9ae4ff"/><stop offset="1" stop-color="#5579ff"/></radialGradient>
+<radialGradient id="lt-general-lBlur"><stop stop-color="#586df4" stop-opacity=".42"/><stop offset="1" stop-color="#86c0ff" stop-opacity="0"/></radialGradient>
+<path id="lt-general-lStar" d="M0 -11 Q1 -1 10 0 Q1 1 0 11 Q-1 1 -10 0 Q-1 -1 0 -11"/>
+<linearGradient id="lt-general-lBinding"><stop stop-color="#5985ff"/><stop offset=".48" stop-color="#9065ff"/><stop offset=".54" stop-color="#89afff"/><stop offset="1" stop-color="#3976fb"/></linearGradient>
+<linearGradient id="lt-general-lPages"><stop stop-color="#bedcff"/><stop offset=".5" stop-color="#fff"/><stop offset=".53" stop-color="#dae8ff"/><stop offset=".98" stop-color="#fff"/></linearGradient>
+<linearGradient id="lt-general-lVelvet" x2=".8" y2=".95"><stop stop-color="#7ad6ff"/><stop offset=".46" stop-color="#478bff"/><stop offset="1" stop-color="#764aff"/></linearGradient>
+<g id="lt-general-lBook">
+<path d="M-109 -4 Q-116 7 -107 11 L-4 44 Q0 46 7 44 L107 9 Q119 4 113 -7 L4 -34Z" fill="url(#lt-general-lBinding)"/>
+<path d="M-102 -5 L-102 8 L-3 40 Q0 42 6 40 L108 5 Q105 -1 110 -10 L1 16Z" fill="url(#lt-general-lPages)"/>
+<path d="M-101 3 L0 36 L107 0" stroke="#98b4e9" opacity=".55"/>
+<path d="M-109 -12 Q-119 -8 -108 -4 L-7 28 Q0 31 7 28 L110 -6 Q119 -10 109 -14 L4 -45Z" fill="url(#lt-general-lFace)" stroke="#d8f7ff" stroke-width="1.2"/>
+<path d="M-107 -5 L-3 28 Q-9 36 -4 44 L-107 11 Q-115 5 -107 -5" fill="url(#lt-general-lBase)"/>
+</g></defs><g transform="scale(0.84) translate(-265 -114)"><g transform="rotate(-14 267 120)" stroke-width="1"><ellipse cx="267" cy="120" rx="235" ry="66" stroke="white" opacity=".85"/><ellipse cx="267" cy="120" rx="209" ry="54" stroke="#b2ccff" stroke-dasharray="3 6"/></g>
+<ellipse cx="275" cy="187" rx="180" ry="30" fill="url(#lt-general-lBlur)"/>
+<g transform="translate(264 154) rotate(-3)"><use href="#lt-general-lBook"/><use href="#lt-general-lBook" transform="translate(-3 -23) rotate(8) scale(.93)" style="filter:hue-rotate(16deg)"/>
+<path d="M42 9L42 34L51 25L60 29L60 4Z" fill="url(#lt-general-lSun)"/></g>
+<ellipse cx="263" cy="123" rx="88" ry="20" fill="url(#lt-general-lBlur)"/>
+<g><g transform="translate(262 57) rotate(-9)">
+<path d="M-64 3 L-62 43 Q-56 67 2 70 Q53 70 62 46 L63 2Z" fill="url(#lt-general-lBinding)"/>
+<path d="M-61 38Q-45 60 6 61 Q42 60 62 40" stroke="#a0acff" stroke-width="1.4"/>
+<path d="M-105 -4 L-105 3 Q-106 8 -98 10 L-6 46 Q0 49 7 46 L100 10 Q107 7 105 -1 L0 -31Z" fill="url(#lt-general-lBase)"/>
+<path d="M-102 -4 L-5 -37 Q0 -39 6 -37 L101 -4 Q110 0 100 4 L7 39 Q0 42 -7 39 L-100 4 Q-111 0 -102 -4" fill="url(#lt-general-lVelvet)" stroke="#bfeaff" stroke-width="1.4"/>
+<path d="M-100 -1 L0 -36 L31 -26 L-80 9Z" fill="#fff" opacity=".11"/>
+<path d="M2 0 L-66 21 Q-79 24 -82 41 L-85 54" stroke="#ffd367" stroke-width="4" stroke-linecap="round"/>
+<ellipse rx="8" ry="5" fill="url(#lt-general-lSun)"/>
+<path d="M-85 53Q-97 62 -103 84 Q-92 89 -81 86 Q-78 73 -85 53" fill="url(#lt-general-lSun)"/>
+<path d="M-86 62L-95 84" stroke="#ffea84" stroke-width="2"/>
+<circle cx="-85" cy="54" r="6.5" fill="url(#lt-general-lSun)"/></g></g>
+<use href="#lt-general-lStar" x="116" y="76" fill="url(#lt-general-lSun)"/><use href="#lt-general-lStar" x="383" y="115" fill="url(#lt-general-lSun)"/>
+<use href="#lt-general-lStar" transform="translate(132 60) scale(.57)" fill="#fff"/><use href="#lt-general-lStar" x="390" y="28" fill="#9788ff"/>
+<circle cx="89" cy="142" r="6" fill="url(#lt-general-lPearl)"/><circle cx="413" cy="69" r="10" fill="url(#lt-general-lPearl)"/><circle cx="374" cy="181" r="4" fill="#fff"/></g></svg>

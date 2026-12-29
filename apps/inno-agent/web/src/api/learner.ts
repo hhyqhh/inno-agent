@@ -9,6 +9,7 @@ import type {
 	LearnerProfile,
 	LearnerReviewQueueResponse,
 	LearnerStateResponse,
+	LearningDirection,
 	LearningGoal,
 	Misconception,
 	PrerequisiteAssessmentResponse,
@@ -22,6 +23,8 @@ export async function getLearnerProfile(): Promise<LearnerProfile> {
 export async function patchLearnerProfile(patch: {
 	profile_summary?: string;
 	preferences?: LearnerPreferences;
+	directions?: LearningDirection[];
+	hero_theme_id?: string;
 }): Promise<LearnerProfile> {
 	return apiFetch<LearnerProfile>("/api/learner/profile", {
 		method: "PATCH",
@@ -29,9 +32,12 @@ export async function patchLearnerProfile(patch: {
 	});
 }
 
-export async function generateLearnerSummary(): Promise<string> {
+export async function generateLearnerSummary(directionName?: string): Promise<string> {
 	const res = await apiFetch<{ summary: string }>("/api/learner/profile/summary/generate", {
 		method: "POST",
+		...(directionName?.trim()
+			? { body: JSON.stringify({ direction_name: directionName.trim() }) }
+			: {}),
 	});
 	return typeof res.summary === "string" ? res.summary.trim() : "";
 }

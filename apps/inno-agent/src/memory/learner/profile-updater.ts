@@ -1,5 +1,6 @@
 import type {
 	LearnerProfile,
+	LearningDirection,
 	LearningGoal,
 	KnowledgeState,
 	Misconception,
@@ -13,6 +14,8 @@ import { recordManualMasteryOverrideAsync } from "./projection-store.js";
  * Array fields are merged by ID; simple fields are overwritten.
  */
 export interface ProfileUpdate {
+	hero_theme_id?: string | null;
+	directions?: LearningDirection[];
 	goals?: LearningGoal[];
 	knowledge_states?: KnowledgeState[];
 	misconceptions?: Misconception[];
@@ -76,6 +79,20 @@ function mergeById<T>(
  * After updating, saves the profile and refreshes the context cache.
  */
 function applyProfileUpdate(profile: LearnerProfile, update: ProfileUpdate): LearnerProfile {
+	if (update.hero_theme_id === null || update.hero_theme_id === "" || update.hero_theme_id === "auto") {
+		delete profile.hero_theme_id;
+	} else if (typeof update.hero_theme_id === "string" && update.hero_theme_id.trim()) {
+		profile.hero_theme_id = update.hero_theme_id.trim();
+	}
+
+	if (update.directions) {
+		profile.directions = mergeById<LearningDirection>(
+			profile.directions ?? [],
+			update.directions,
+			"direction_id",
+		);
+	}
+
 	if (update.goals) {
 		profile.goals = mergeById<LearningGoal>(profile.goals, update.goals, "goal_id");
 	}

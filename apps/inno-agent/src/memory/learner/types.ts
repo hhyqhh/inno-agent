@@ -12,11 +12,26 @@ export interface LearnerStateProjectionMeta {
 	last_event_count?: number;
 }
 
+export interface LearningDirection {
+	direction_id: string;
+	name: string;
+	theme_id: string;
+	active: boolean;
+	summary?: string;
+	/** Per-dimension preference overrides; omitted or empty dimensions inherit global `profile.preferences`. `null` inherits all. */
+	preferences?: Partial<LearnerPreferences> | null;
+	/** Optional domain keys linked to this learning direction. */
+	domain_keys?: string[];
+	updated_at: string;
+}
+
 export interface LearnerProfile {
 	learner_id: string;
 	version: number;
 	updated_at: string;
 	projection?: LearnerStateProjectionMeta;
+	hero_theme_id?: string;
+	directions?: LearningDirection[];
 	goals: LearningGoal[];
 	knowledge_states: KnowledgeState[];
 	misconceptions: Misconception[];
@@ -212,6 +227,11 @@ export interface LearningEvent {
 
 export interface LearnerContextPack {
 	active_goal?: string;
+	active_directions?: {
+		name: string;
+		summary?: string;
+		preferences_override?: string[];
+	}[];
 	relevant_concepts: {
 		concept_id: string;
 		mastery: number;

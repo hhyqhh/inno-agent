@@ -285,6 +285,8 @@ export async function rebuildLearnerProfileFromEventsAsync(
 		const hasDeclaredProfile = !options.resetNonDerivedFromEvents && (
 			current.version > 0
 			|| current.goals.length > 0
+			|| (current.directions?.length ?? 0) > 0
+			|| Boolean(current.hero_theme_id)
 			|| current.profile_summary.trim().length > 0
 			|| current.preferences.explanation_style.length > 0
 			|| current.preferences.practice_style.length > 0
@@ -294,6 +296,23 @@ export async function rebuildLearnerProfileFromEventsAsync(
 		);
 
 		if (hasDeclaredProfile) {
+			if (current.hero_theme_id) {
+				rebuilt.hero_theme_id = current.hero_theme_id;
+			}
+			if (current.directions && current.directions.length > 0) {
+				rebuilt.directions = current.directions.map((d) => ({
+					...d,
+					domain_keys: d.domain_keys ? [...d.domain_keys] : undefined,
+					preferences: d.preferences
+						? {
+							...(d.preferences.explanation_style ? { explanation_style: [...d.preferences.explanation_style] } : {}),
+							...(d.preferences.practice_style ? { practice_style: [...d.preferences.practice_style] } : {}),
+							...(d.preferences.feedback_tone ? { feedback_tone: [...d.preferences.feedback_tone] } : {}),
+							...(d.preferences.avoid ? { avoid: [...d.preferences.avoid] } : {}),
+						}
+						: d.preferences,
+				}));
+			}
 			rebuilt.goals = current.goals.map((g) => ({ ...g, success_criteria: [...g.success_criteria] }));
 			rebuilt.preferences = {
 				explanation_style: [...current.preferences.explanation_style],

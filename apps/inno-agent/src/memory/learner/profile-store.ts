@@ -175,6 +175,7 @@ export function isProfileEmpty(profile: LearnerProfile): boolean {
 	return profile.goals.length === 0
 		&& profile.knowledge_states.length === 0
 		&& profile.profile_summary === ""
+		&& !(profile.directions?.some((d) => d.active))
 		&& profile.preferences.explanation_style.length === 0
 		&& profile.preferences.practice_style.length === 0;
 }

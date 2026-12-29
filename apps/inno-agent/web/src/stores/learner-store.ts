@@ -14,12 +14,20 @@ import {
 import type {
 	DerivedKnowledgeStateView,
 	LearnerProfile,
+	LearningDirection,
 	LearningGoal,
 	KnowledgeState,
 	Misconception,
 	LearnerPreferences,
 	LearnerReviewQueueItem,
 } from "../types/learner.js";
+
+export interface LearnerProfilePatchInput {
+	profile_summary?: string;
+	preferences?: LearnerPreferences;
+	directions?: LearningDirection[];
+	hero_theme_id?: string;
+}
 
 export interface LearnerState {
 	profile: LearnerProfile | null;
@@ -33,6 +41,8 @@ export interface LearnerState {
 	error: string | null;
 	load: () => Promise<void>;
 	rebuild: () => Promise<void>;
+	patchProfile: (patch: LearnerProfilePatchInput) => Promise<void>;
+	patchHeroTheme: (themeId: string) => Promise<void>;
 	patchSummary: (summary: string) => Promise<void>;
 	patchPreferences: (prefs: LearnerPreferences) => Promise<void>;
 	addGoal: (input: Partial<LearningGoal>) => Promise<LearningGoal>;
@@ -126,24 +136,26 @@ export const useLearnerStore = create<LearnerState>()((set, get) => ({
 		}
 	},
 
-	async patchSummary(summary: string): Promise<void> {
+	async patchProfile(patch: LearnerProfilePatchInput): Promise<void> {
 		set({ isSaving: true });
 		try {
-			const profile = await patchLearnerProfile({ profile_summary: summary });
+			const profile = await patchLearnerProfile(patch);
 			set({ profile });
 		} finally {
 			set({ isSaving: false });
 		}
 	},
 
+	async patchHeroTheme(themeId: string): Promise<void> {
+		await get().patchProfile({ hero_theme_id: themeId });
+	},
+
+	async patchSummary(summary: string): Promise<void> {
+		await get().patchProfile({ profile_summary: summary });
+	},
+
 	async patchPreferences(prefs: LearnerPreferences): Promise<void> {
-		set({ isSaving: true });
-		try {
-			const profile = await patchLearnerProfile({ preferences: prefs });
-			set({ profile });
-		} finally {
-			set({ isSaving: false });
-		}
+		await get().patchProfile({ preferences: prefs });
 	},
 
 	async addGoal(input: Partial<LearningGoal>): Promise<LearningGoal> {

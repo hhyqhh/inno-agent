@@ -72,6 +72,17 @@ const PreferencesSchema = toolObj({
 	avoid: opt(arr(str(), { description: "Things to avoid in teaching; prefer concise user-language phrases (e.g. 中文短语) instead of ad-hoc snake_case" })),
 });
 
+const LearningDirectionSchema = toolObj({
+	direction_id: str({ description: "Unique learning direction ID" }),
+	name: str({ description: "Human-readable direction name, e.g. Python 基础" }),
+	theme_id: str({ description: "Visual subject theme ID, e.g. code, math, language, general" }),
+	active: bool({ description: "Whether the learner is actively studying this direction" }),
+	summary: opt(str({ description: "Optional direction-specific progress summary" })),
+	preferences: opt(PreferencesSchema),
+	domain_keys: opt(arr(str(), { description: "Optional concept domain keys mapped to this direction" })),
+	updated_at: str({ description: "ISO 8601 timestamp" }),
+});
+
 // ============================================================================
 // Tool Factory
 // ============================================================================
@@ -346,6 +357,8 @@ export function createLearnerTools(
 		description:
 			"更新学习者画像的特定字段。可以更新目标、知识状态、误区、偏好和画像摘要。数组字段按 ID 合并（已存在则替换，不存在则新增）。",
 		parameters: toolObj({
+			hero_theme_id: opt(str({ description: "Preferred subject illustration theme ID for profile header" })),
+			directions: opt(arr(LearningDirectionSchema)),
 			goals: opt(arr(LearningGoalSchema)),
 			knowledge_states: opt(arr(KnowledgeStateSchema)),
 			misconceptions: opt(arr(MisconceptionSchema)),
@@ -387,6 +400,15 @@ export function createLearnerTools(
 				`版本: ${profile.version}`,
 				`更新时间: ${profile.updated_at}`,
 				``,
+				...(profile.directions && profile.directions.length > 0
+					? [
+						`## 在学方向 (${profile.directions.filter((d) => d.active).length})`,
+						...profile.directions.map(
+							(d) => `- [${d.active ? "active" : "inactive"}] ${d.name}${d.summary ? `：${d.summary}` : ""}`,
+						),
+						``,
+					]
+					: []),
 				`## 学习目标 (${profile.goals.length})`,
 				...profile.goals.map(
 					(g) => `- [${g.status}] ${g.title} (优先级: ${g.priority}, 类型: ${g.type})`,

@@ -311,6 +311,12 @@ describe("Workspace preview tab activation", () => {
 		fireEvent.click(closeButtons[closeButtons.length - 1]);
 		expect(dialog.querySelectorAll(".inno-workspace-vertical-item")).toHaveLength(6);
 		expect(dialog.querySelectorAll(".inno-workspace-vertical-group-label")).toHaveLength(1);
+		// Let any queued restoreFocusAfterClose rAF flush; it must not steal focus
+		// back to the tab strip and dismiss the open switcher popover.
+		await act(async () => {
+			await new Promise((resolve) => requestAnimationFrame(() => resolve(undefined)));
+		});
+		expect(screen.getByRole("dialog", { name: "workspaceTabs.openTabs" })).toBeTruthy();
 
 		// Reopen with 6 tabs -> auto returns to tab order.
 		fireEvent.keyDown(dialog, { key: "Escape" });

@@ -302,6 +302,16 @@ export const WorkspacePreviewTabs = memo(function WorkspacePreviewTabs({ resizin
 	const activeSessionForReconcile = hasConversation ? session.id : null;
 	const restoreFocusAfterClose = () => {
 		requestAnimationFrame(() => {
+			// When a tab is closed from the open switcher popover, keep focus
+			// inside the switcher instead of stealing it back to the tab strip
+			// on the next frame (which triggers DismissableLayer focusOutside
+			// and unexpectedly closes the popover / sort menu).
+			if (
+				document.querySelector('.inno-workspace-vertical-popover[data-state="open"]')
+				|| document.activeElement?.closest(".inno-workspace-vertical-popover, .inno-workspace-tab-sort-menu")
+			) {
+				return;
+			}
 			const btw = useBtwStore.getState();
 			const workspace = useWorkspaceStore.getState();
 			const btwSessionId = resolveBtwSessionId(activeSessionForReconcile, useSessionsStore.getState().isWelcomeView());

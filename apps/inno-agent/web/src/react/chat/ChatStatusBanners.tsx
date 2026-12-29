@@ -1,4 +1,4 @@
-import { useId, useState, type RefObject } from "react";
+import { memo, useId, useState } from "react";
 import { ChevronDown, ListOrdered, X } from "lucide-react";
 import { Ring } from "ldrs/react";
 import "ldrs/react/Ring.css";
@@ -7,54 +7,8 @@ import { useSessionsStore } from "../../stores/sessions-store.js";
 import { useChatStore } from "../../stores/chat-store.js";
 import type { ChatQueueItem } from "../../api/chat.js";
 import { Button, Collapsible, IconButton } from "../ui/index.js";
-import { clearPendingQuestionDismiss, markPendingQuestionDismiss } from "./QuestionPrimitives.js";
 
-export function QuestionHint({
-	scrollRef,
-	pendingQuestionId,
-}: {
-	scrollRef: RefObject<HTMLDivElement | null>;
-	pendingQuestionId?: string;
-}) {
-	const { t } = useTranslation();
-	return (
-		<div className="inno-dock-bar flex items-center gap-2.5 px-3.5 py-2.5 mb-2 rounded-2xl border border-inno-border bg-inno-surface-raised text-xs text-inno-text-muted shadow-inno-soft">
-			<span className="min-w-0 flex-1 text-[var(--inno-text)]">{t("common.questionPending")}</span>
-			<div className="flex shrink-0 items-center gap-1.5">
-				<Button
-					variant="secondary"
-					size="xs"
-					shape="pill"
-					onClick={() => {
-						const el = scrollRef.current;
-						if (el) el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
-					}}
-				>
-					{t("common.questionPendingJump")}
-				</Button>
-				{pendingQuestionId ? (
-					<Button
-						variant="ghost"
-						size="xs"
-						shape="pill"
-						onClick={() => {
-							markPendingQuestionDismiss(pendingQuestionId);
-							void Promise.resolve(useChatStore.getState().dismissQuestion(pendingQuestionId)).finally(() => {
-								window.setTimeout(() => {
-									if (useChatStore.getState().pendingQuestion?.questionId === pendingQuestionId) {
-										clearPendingQuestionDismiss(pendingQuestionId);
-									}
-								}, 0);
-							});
-						}}
-					>
-						{t("common.questionPendingStop")}
-					</Button>
-				) : null}
-			</div>
-		</div>
-	);
-}
+const EMPTY_SESSION_LIST: Array<{ id: string; name?: string; topic?: string }> = [];
 
 export function BusyBlocker({
 	busyBlocker,
@@ -96,7 +50,7 @@ function sessionLabel(sessionId: string, sessions: Array<{ id: string; name?: st
 	return title || sessionId.replace(/\.jsonl$/i, "");
 }
 
-export function QueuePanel({
+export const QueuePanel = memo(function QueuePanel({
 	isWelcome = false,
 	queueBlocker,
 	blockerResolved,
@@ -109,17 +63,22 @@ export function QueuePanel({
 	blockerResolved: boolean;
 	chatQueue: ChatQueueItem[];
 	currentSessionId: string | null;
-	sessions: Array<{ id: string; name?: string; topic?: string }>;
+	sessions?: Array<{ id: string; name?: string; topic?: string }>;
 }) {
 	const { t } = useTranslation();
 	const [expanded, setExpanded] = useState(!isWelcome);
 	const panelId = useId();
 	const hasQueued = chatQueue.some((item) => item.status === "queued");
+	const visible = Boolean(queueBlocker) || (isWelcome ? chatQueue.length >= 1 : hasQueued);
+	// Subscribe to the sessions list only while the queue overlay is visible so
+	// background session metadata refreshes never churn ChatCenter when idle.
+	const storeSessions = useSessionsStore((s) => (visible && !sessions ? s.sessions : EMPTY_SESSION_LIST));
+	const resolvedSessions = sessions ?? storeSessions;
 	// Home has no active turn inline, so keep showing whenever any background turn is active.
 	// In an active conversation, only show the queue UI once concurrency is exceeded (a turn is queued) or a blocker exists.
-	if (!queueBlocker && (isWelcome ? chatQueue.length < 1 : !hasQueued)) return null;
+	if (!visible) return null;
 
-	const blockerName = queueBlocker ? sessionLabel(queueBlocker.sessionId, sessions) : "";
+	const blockerName = queueBlocker ? sessionLabel(queueBlocker.sessionId, resolvedSessions) : "";
 	const headline = queueBlocker
 		? blockerResolved
 			? t("common.queueBusyResolved")
@@ -215,7 +174,7 @@ export function QueuePanel({
 										const isCurrent = item.sessionId === currentSessionId;
 										const isQueued = item.status === "queued";
 										const rank = isQueued ? ++queuedRank : null;
-										const name = sessionLabel(item.sessionId, sessions);
+										const name = sessionLabel(item.sessionId, resolvedSessions);
 										const statusLabel = item.questionPending
 											? t("common.queueItemWaitingAnswer")
 											: item.status === "running"
@@ -271,4 +230,4 @@ export function QueuePanel({
 			</div>
 		</aside>
 	);
-}
+});

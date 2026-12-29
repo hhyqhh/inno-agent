@@ -76,7 +76,6 @@ function baseProps(overrides?: Partial<ComponentProps<typeof ChatConversation>["
 		onPauseAutoScroll: vi.fn(),
 		showLatestButton: false,
 		onJumpToLatest: vi.fn(),
-		questionHint: null,
 		busyBlocker: null,
 		composer: null,
 		onOpenAttachment: vi.fn(),
@@ -225,7 +224,7 @@ it.each(["welcome", "conversation"])("renders the queue above the composer and l
 	const queue = <QueuePanel isWelcome={page === "welcome"} chatQueue={chatQueue} sessions={[]} currentSessionId={null} queueBlocker={null} blockerResolved={false} />;
 	const composer = <div data-testid="queue-test-composer" />;
 	renderWithTooltipProvider(page === "welcome"
-		? <ChatWelcome topOverlay={queue} composer={composer} questionHint={null} busyBlocker={null} wsError="" />
+		? <ChatWelcome topOverlay={queue} composer={composer} busyBlocker={null} wsError="" />
 		: <ChatConversation {...baseProps()} queuePanel={queue} composer={composer} />);
 
 	const panel = screen.getByRole("complementary");

@@ -2,13 +2,13 @@ import { useCallback, type MutableRefObject, type RefObject, type SetStateAction
 import { useTranslation } from "react-i18next";
 import { branchSessionBeforeMessage, type CreateSessionInput } from "../../../api/sessions.js";
 import { uploadWorkspaceFileWithProgress } from "../../../api/workspace.js";
-import { useAppStore } from "../../../stores/app-store.js";
 import { useChatStore } from "../../../stores/chat-store.js";
 import { useSessionsStore } from "../../../stores/sessions-store.js";
 import { useWorkspaceStore } from "../../../stores/workspace-store.js";
 import type { AttachmentRef, ChatAttachments, ChatMessage } from "../../../types/chat.js";
 import { hasAnyAttachments, normalizeUserMessageContent } from "../../../utils/user-message-segments.js";
 import { promptConfirm } from "../../ui/index.js";
+import { clearPendingQuestionDismiss, markPendingQuestionDismiss } from "../QuestionPrimitives.js";
 import type { PendingPasteBlock, PendingUpload, PreparedInlineImage } from "../composer-utils.js";
 import type { SmartInputEngine } from "../smart-input/engine.js";
 import { kindFromName } from "../smart-input/kinds.js";
@@ -157,9 +157,22 @@ export function useComposerSubmission({
 
 	const handleSteerFollowUp = useCallback((id: string) => {
 		if (!currentSessionId) return;
+		const liveQuestion = useChatStore.getState().pendingQuestion;
+		const liveQuestionId = liveQuestion && !liveQuestion.restored && liveQuestion.sessionId === currentSessionId
+			? liveQuestion.questionId
+			: null;
+		if (liveQuestionId) markPendingQuestionDismiss(liveQuestionId);
 		void useChatStore.getState().steerFollowUp(currentSessionId, id).then((ok) => {
-			if (ok) showSmartToast(t("chat.followUp.steeredToast", "已注入当前回复，Agent 将在下一步调整方向"));
-			else showSmartToast(t("chat.followUp.steerFailed", "当前回复已结束或暂不可插话，已保留在队列中"), true);
+			if (ok) {
+				showSmartToast(
+					liveQuestionId
+						? t("chat.followUp.steeredQuestionToast", "已取消问卷，Agent 将按你的自由回复继续")
+						: t("chat.followUp.steeredToast", "已注入当前回复，Agent 将在下一步调整方向"),
+				);
+			} else {
+				if (liveQuestionId) clearPendingQuestionDismiss(liveQuestionId);
+				showSmartToast(t("chat.followUp.steerFailed", "当前回复已结束或暂不可插话，已保留在队列中"), true);
+			}
 		});
 	}, [currentSessionId, showSmartToast, t]);
 
@@ -237,10 +250,14 @@ export function useComposerSubmission({
 		}
 
 		if (loose.length > 0 || pendingUploads.some((item) => item.source === "workspace") || uploadedForBindings.length > 0) {
-			useAppStore.getState().setRightPanelTab("preview");
-			if (useAppStore.getState().workspaceMode === "collapsed") useAppStore.getState().setWorkspaceMode("quarter");
-			if (useWorkspaceStore.getState().activeWorkspaceId !== targetWorkspaceId) await useWorkspaceStore.getState().setActiveWorkspace(targetWorkspaceId ?? null);
-			else await useWorkspaceStore.getState().loadTree();
+			// Refresh the sidebar file tree for newly uploaded attachments without
+			// auto-opening the preview-only right workspace panel (which would render blank).
+			const normalizedWorkspaceId = targetWorkspaceId ?? null;
+			if (useWorkspaceStore.getState().activeWorkspaceId !== normalizedWorkspaceId) {
+				await useWorkspaceStore.getState().setActiveWorkspace(normalizedWorkspaceId);
+			} else {
+				await useWorkspaceStore.getState().loadTree();
+			}
 		}
 
 		const activeEngine = currentEngine();
@@ -293,6 +310,11 @@ export function useComposerSubmission({
 							: ""
 				);
 				if (!messageContent && !imagesForSteer?.length && !hasAnyAttachments(attachments)) return;
+				const liveQuestion = useChatStore.getState().pendingQuestion;
+				const liveQuestionId = liveQuestion && !liveQuestion.restored && liveQuestion.sessionId === currentSessionId
+					? liveQuestion.questionId
+					: null;
+				if (liveQuestionId) markPendingQuestionDismiss(liveQuestionId);
 				const ok = await useChatStore.getState().steerCurrentTurn(messageContent, imagesForSteer, attachments);
 				if (ok) {
 					clearComposerInput();
@@ -300,9 +322,14 @@ export function useComposerSubmission({
 					if (skippedTotal > 0) {
 						showSmartToast(t("chat.smartInput.uploadSkippedCount", "有 {{count}} 个文件未上传成功，未随消息发送，已回到附件栏可重试", { count: skippedTotal }), true);
 					} else {
-						showSmartToast(t("chat.followUp.steeredToast", "已注入当前回复，Agent 将在下一步调整方向"));
+						showSmartToast(
+							liveQuestionId
+								? t("chat.followUp.steeredQuestionToast", "已取消问卷，Agent 将按你的自由回复继续")
+								: t("chat.followUp.steeredToast", "已注入当前回复，Agent 将在下一步调整方向"),
+						);
 					}
 				} else {
+					if (liveQuestionId) clearPendingQuestionDismiss(liveQuestionId);
 					// Fall back to queueing so user input and prepared attachments are never dropped.
 					const queued = useChatStore.getState().enqueueFollowUp(currentSessionId, {
 						prompt: messageContent,
@@ -451,6 +478,17 @@ export function useComposerSubmission({
 				onWsError("");
 				if (skippedTotal > 0) {
 					showSmartToast(t("chat.smartInput.uploadSkippedCount", "有 {{count}} 个文件未上传成功，未随消息发送，已回到附件栏可重试", { count: skippedTotal }), true);
+				}
+				// When replying freely while a restored (offline) questionnaire card is
+				// still open on an idle session, archive it as cancelled before starting
+				// the new turn so the stale card does not linger above the new reply.
+				const pendingQuestion = useChatStore.getState().pendingQuestion;
+				if (pendingQuestion && pendingQuestion.sessionId === targetSessionId) {
+					markPendingQuestionDismiss(pendingQuestion.questionId);
+					await useChatStore.getState().dismissQuestion(pendingQuestion.questionId);
+					if (useChatStore.getState().pendingQuestion?.questionId === pendingQuestion.questionId) {
+						clearPendingQuestionDismiss(pendingQuestion.questionId);
+					}
 				}
 				useSessionsStore.getState().showPendingSession(targetSessionId, messageContent);
 				void useChatStore.getState().send(messageContent, imagesToSend, targetSessionId, attachments);

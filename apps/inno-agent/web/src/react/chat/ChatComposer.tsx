@@ -383,7 +383,7 @@ export function ChatComposer({
 						onCompositionStart={onCompositionStart}
 						onCompositionEnd={onCompositionEnd}
 						onPaste={onPaste}
-						disabled={isUploading || hasPendingQuestion}
+						disabled={isUploading}
 					/>
 					{smartInputEnabled ? <div ref={hitRef} className="inno-smart-hit" /> : null}
 				</div>
@@ -408,7 +408,7 @@ export function ChatComposer({
 							className="inno-composer-newline inno-composer-action hidden [@media(pointer:coarse)]:inline-flex"
 							title={t("chat.insertNewline")}
 							aria-label={t("chat.insertNewline")}
-							disabled={isUploading || hasPendingQuestion}
+							disabled={isUploading}
 							onClick={insertNewline}
 						>
 							<CornerDownLeft size={16} />
@@ -437,10 +437,14 @@ export function ChatComposer({
 										shape="pill"
 										className="inno-composer-send border-0 bg-[var(--inno-send-bg)] text-[var(--inno-send-fg)] shadow-none enabled:hover:bg-[var(--inno-send-bg-hover)] enabled:hover:text-[var(--inno-send-fg)] enabled:hover:shadow-[0_1px_2px_rgba(15,23,42,0.1)] active:enabled:scale-[0.97] disabled:cursor-not-allowed disabled:bg-inno-surface-muted disabled:text-inno-text-muted disabled:shadow-none"
 										title={interactionBehavior === "steer"
-											? t("chat.followUp.steerNowNoShortcut", "立即插话转向")
+											? hasPendingQuestion
+												? t("chat.followUp.steerQuestion", "取消问卷并自由回复")
+												: t("chat.followUp.steerNowNoShortcut", "立即插话转向")
 											: t("chat.followUp.enqueue", "加入追问队列")}
 										aria-label={interactionBehavior === "steer"
-											? t("chat.followUp.steerNowNoShortcut", "立即插话转向")
+											? hasPendingQuestion
+												? t("chat.followUp.steerQuestion", "取消问卷并自由回复")
+												: t("chat.followUp.steerNowNoShortcut", "立即插话转向")
 											: t("chat.followUp.enqueue", "加入追问队列")}
 										onClick={onSend}
 									>

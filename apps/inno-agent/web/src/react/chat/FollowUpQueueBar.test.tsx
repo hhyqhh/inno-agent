@@ -304,4 +304,78 @@ describe("createChatStore follow-up queue", () => {
 			fetchSpy.mockRestore();
 		}
 	});
+
+	it("optimistically clears a live pendingQuestion when steerCurrentTurn succeeds and keeps it when rejected", async () => {
+		const liveQuestion = {
+			questionId: "q-steer-1",
+			sessionId: "s1",
+			turnId: "turn-1",
+			params: { questions: [{ question: "Pick one", header: "Pick", options: [{ label: "A", description: "A" }] }] },
+		};
+		let state: ChatState = {
+			...createChatStore().getState(),
+			isSending: true,
+			pendingQuestion: liveQuestion,
+		};
+		let pendingPatch: Partial<ChatStateFields> = {};
+		const clearPendingQuestionFlag = vi.fn();
+		const owner: ActiveStreamOwner = {
+			sessionId: "s1",
+			clientRequestId: "req-1",
+			turnId: "turn-1",
+			generation: 1,
+			controller: new AbortController(),
+			lastAppliedEventId: 0,
+			cancellationRequested: false,
+			phase: "streaming",
+		};
+		const commit = (extra?: Partial<ChatStateFields>): void => {
+			const merged = { ...pendingPatch, ...extra };
+			pendingPatch = {};
+			if (Object.keys(merged).length > 0) {
+				state = { ...state, ...merged };
+			}
+		};
+		const runtime: ChatStoreRuntimeContext = {
+			get: () => state,
+			set: (partial) => {
+				state = { ...state, ...partial };
+			},
+			read: <K extends keyof ChatStateFields>(key: K): ChatStateFields[K] =>
+				(key in pendingPatch ? pendingPatch[key] as ChatStateFields[K] : state[key]),
+			stage: (patch) => {
+				Object.assign(pendingPatch, patch);
+			},
+			commit,
+			flushStreamChange: () => commit(),
+			getActiveOwner: () => owner,
+			owns: (candidate) => candidate === owner && candidate.generation === owner.generation,
+			getOwnerGeneration: () => owner.generation,
+			getCurrentSessionContext: () => "s1",
+			getSessionsBridge: () => ({ clearPendingQuestionFlag } as never),
+			pendingSendBySession: new Map(),
+			seenCompletedTurns: new Map(),
+			seenUnfinishedTurns: new Map(),
+			answeredQuestionIds: new Set(),
+			answeredPermissionIds: new Set(),
+			optimisticQuestionToolIds: new Set(),
+		};
+		const slice = createChatFollowUpSlice(runtime);
+
+		const fetchSpy = vi.spyOn(globalThis, "fetch")
+			.mockResolvedValueOnce(new Response(JSON.stringify({ error: "not_running" }), { status: 409 }))
+			.mockResolvedValueOnce(new Response(JSON.stringify({ ok: true, steered: true, steerId: "st-q" }), { status: 200 }));
+		try {
+			await expect(slice.actions.steerCurrentTurn("try steer")).resolves.toBe(false);
+			expect(state.pendingQuestion?.questionId).toBe("q-steer-1");
+			expect(clearPendingQuestionFlag).not.toHaveBeenCalled();
+
+			await expect(slice.actions.steerCurrentTurn("skip questionnaire and just write code")).resolves.toBe(true);
+			expect(state.pendingQuestion).toBeNull();
+			expect(runtime.answeredQuestionIds.has("q-steer-1")).toBe(true);
+			expect(clearPendingQuestionFlag).toHaveBeenCalledWith("s1");
+		} finally {
+			fetchSpy.mockRestore();
+		}
+	});
 });

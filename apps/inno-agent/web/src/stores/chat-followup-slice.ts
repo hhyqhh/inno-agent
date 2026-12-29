@@ -1,7 +1,14 @@
 import { cancelSteerChat, steerChat } from "../api/chat.js";
+import { addBoundedSet } from "../utils/bounded-cache.js";
 import { applyChatTraceEvent } from "../utils/chat-trace.js";
 import { hasAttachmentFiles } from "./chat-history-helpers.js";
-import type { ActiveStreamOwner, ChatState, ChatStoreRuntimeContext, FollowUpItem } from "./chat-store-types.js";
+import {
+	CHAT_ANSWERED_IDS_LIMIT,
+	type ActiveStreamOwner,
+	type ChatState,
+	type ChatStoreRuntimeContext,
+	type FollowUpItem,
+} from "./chat-store-types.js";
 
 const MAX_FOLLOW_UPS_PER_SESSION = 5;
 const EMPTY_FOLLOW_UPS: FollowUpItem[] = [];
@@ -41,6 +48,13 @@ export function createChatFollowUpSlice(ctx: ChatStoreRuntimeContext): {
 		if (rest.length === 0) nextQueues.delete(sessionId);
 		else nextQueues.set(sessionId, rest);
 		ctx.set({ followUpQueues: nextQueues });
+		const pendingQuestion = state.pendingQuestion;
+		if (pendingQuestion && pendingQuestion.sessionId === sessionId) {
+			void ctx.get().dismissQuestion(pendingQuestion.questionId).finally(() => {
+				void ctx.get().send(next.prompt, next.images, sessionId, next.attachments);
+			});
+			return;
+		}
 		void ctx.get().send(next.prompt, next.images, sessionId, next.attachments);
 	};
 
@@ -182,9 +196,22 @@ export function createChatFollowUpSlice(ctx: ChatStoreRuntimeContext): {
 			if (!owner || !owner.turnId || !ctx.get().isSending) return false;
 			const trimmed = prompt.trim();
 			if (!trimmed && !images?.length && !hasAttachmentFiles(attachments)) return false;
+			const pendingQuestion = ctx.read("pendingQuestion");
+			const liveQuestionId = pendingQuestion && !pendingQuestion.restored && pendingQuestion.sessionId === owner.sessionId
+				? pendingQuestion.questionId
+				: null;
 			try {
 				const res = await steerChat(owner.sessionId, owner.turnId, trimmed, images, attachments);
-				return res.steered === true;
+				if (res.steered !== true) return false;
+				// Backend TurnOrchestrator.steerTurn atomically cancels any live pending
+				// question right after enqueueing the steer; clear it optimistically here
+				// so the card dismisses immediately without waiting for the SSE round-trip.
+				if (liveQuestionId && ctx.read("pendingQuestion")?.questionId === liveQuestionId) {
+					addBoundedSet(ctx.answeredQuestionIds, liveQuestionId, CHAT_ANSWERED_IDS_LIMIT);
+					ctx.commit({ pendingQuestion: null });
+					ctx.getSessionsBridge()?.clearPendingQuestionFlag?.(owner.sessionId);
+				}
+				return true;
 			} catch {
 				return false;
 			}

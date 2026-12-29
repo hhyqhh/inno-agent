@@ -148,7 +148,6 @@ interface ChatConversationProps {
 	onPauseAutoScroll: () => void;
 	showLatestButton: boolean;
 	onJumpToLatest: () => void;
-	questionHint: ReactNode;
 	busyBlocker: ReactNode;
 	composer: ReactNode;
 	/** "随便问问" entry icon, rendered in the conversation header. */
@@ -290,7 +289,6 @@ export const ChatConversation = memo(function ChatConversation({
 	onPauseAutoScroll,
 	showLatestButton,
 	onJumpToLatest,
-	questionHint,
 	busyBlocker,
 	composer,
 	btwControl,
@@ -1021,9 +1019,8 @@ export const ChatConversation = memo(function ChatConversation({
 						</div>
 					) : null}
 					<div className="inno-conversation-composer-content pointer-events-none mx-auto w-[calc(100%-2rem)] max-w-[780px] [&>*]:pointer-events-auto has-[>.inno-conversation-status]:[background:linear-gradient(to_bottom,transparent_0,transparent_16px,var(--inno-chat-bg)_28px)]">
-						{questionHint || busyBlocker ? (
+						{busyBlocker ? (
 							<div className="inno-conversation-status flow-root">
-								{questionHint}
 								{busyBlocker}
 							</div>
 						) : null}

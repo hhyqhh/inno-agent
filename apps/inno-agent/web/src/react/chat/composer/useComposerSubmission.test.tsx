@@ -1,0 +1,275 @@
+import { createRef } from "react";
+import { act, renderHook, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { useAppStore } from "../../../stores/app-store.js";
+import { useChatStore } from "../../../stores/chat-store.js";
+import { useSessionsStore } from "../../../stores/sessions-store.js";
+import { useWorkspaceStore } from "../../../stores/workspace-store.js";
+import { localPendingUpload, workspacePendingUpload, type PendingUpload } from "../composer-utils.js";
+import { createComposerRuntime } from "./composer-runtime.js";
+import { useComposerSubmission } from "./useComposerSubmission.js";
+
+const mocks = vi.hoisted(() => ({
+	uploadWorkspaceFileWithProgress: vi.fn(),
+	branchSessionBeforeMessage: vi.fn(),
+}));
+
+vi.mock("../../../api/workspace.js", () => ({
+	uploadWorkspaceFileWithProgress: mocks.uploadWorkspaceFileWithProgress,
+}));
+
+vi.mock("../../../api/sessions.js", () => ({
+	branchSessionBeforeMessage: mocks.branchSessionBeforeMessage,
+}));
+
+function setupSubmission(options: {
+	uploads: PendingUpload[];
+	chatIsSending?: boolean;
+	uploadWorkspaceId?: string | null;
+}) {
+	const runtime = createComposerRuntime("session:s1");
+	const setUploads = vi.fn();
+	const setIsUploading = vi.fn();
+	const showSmartToast = vi.fn();
+	const onWsError = vi.fn();
+
+	const { result } = renderHook(() =>
+		useComposerSubmission({
+			runtime,
+			inputRef: createRef(),
+			engineRef: { current: null },
+			isUploadingRef: { current: false },
+			currentSessionId: "s1",
+			isWelcome: false,
+			chatIsSending: options.chatIsSending ?? false,
+			isUploading: false,
+			uploadWorkspaceId: options.uploadWorkspaceId ?? "ws-teaching",
+			wsMode: "existing",
+			wsExistingId: "ws-teaching",
+			uploads: options.uploads,
+			inlineImages: [],
+			pasteBlocks: [],
+			smartInputEnabled: false,
+			allowAgentCommands: false,
+			buildSessionInput: () => ({ workspaceId: "ws-teaching" }),
+			onWsError,
+			onPinBottomForSend: vi.fn(),
+			setUploads,
+			setInlineImages: vi.fn(),
+			setPasteBlocks: vi.fn(),
+			setIsUploading,
+			setDraftValue: vi.fn(),
+			resizeInput: vi.fn(),
+			showSmartToast,
+		}),
+	);
+
+	return { result, setUploads, setIsUploading, showSmartToast, onWsError };
+}
+
+describe("useComposerSubmission attachment workspace behavior", () => {
+	const originalInnerWidth = window.innerWidth;
+	const originalSend = useChatStore.getState().send;
+	const originalDismissQuestion = useChatStore.getState().dismissQuestion;
+	const originalEnqueueFollowUp = useChatStore.getState().enqueueFollowUp;
+	const originalSteerCurrentTurn = useChatStore.getState().steerCurrentTurn;
+	const originalShowPendingSession = useSessionsStore.getState().showPendingSession;
+	const originalLoadTree = useWorkspaceStore.getState().loadTree;
+	const originalSetActiveWorkspace = useWorkspaceStore.getState().setActiveWorkspace;
+
+	let sendSpy: ReturnType<typeof vi.fn>;
+	let dismissQuestionSpy: ReturnType<typeof vi.fn>;
+	let enqueueFollowUpSpy: ReturnType<typeof vi.fn>;
+	let steerCurrentTurnSpy: ReturnType<typeof vi.fn>;
+	let showPendingSessionSpy: ReturnType<typeof vi.fn>;
+	let loadTreeSpy: ReturnType<typeof vi.fn>;
+	let setActiveWorkspaceSpy: ReturnType<typeof vi.fn>;
+
+	beforeEach(() => {
+		vi.clearAllMocks();
+		Object.defineProperty(window, "innerWidth", { value: 1440, configurable: true, writable: true });
+		useAppStore.setState({
+			sidebarCollapsed: false,
+			workspaceMode: "collapsed",
+			rightPanelTab: "preview",
+		});
+
+		sendSpy = vi.fn().mockResolvedValue(undefined);
+		dismissQuestionSpy = vi.fn().mockResolvedValue(undefined);
+		enqueueFollowUpSpy = vi.fn().mockReturnValue(true);
+		steerCurrentTurnSpy = vi.fn().mockResolvedValue(true);
+		showPendingSessionSpy = vi.fn();
+		loadTreeSpy = vi.fn().mockResolvedValue(undefined);
+		setActiveWorkspaceSpy = vi.fn().mockResolvedValue(undefined);
+
+		useChatStore.setState({
+			pendingQuestion: null,
+			send: sendSpy as typeof originalSend,
+			dismissQuestion: dismissQuestionSpy as typeof originalDismissQuestion,
+			enqueueFollowUp: enqueueFollowUpSpy as typeof originalEnqueueFollowUp,
+			steerCurrentTurn: steerCurrentTurnSpy as typeof originalSteerCurrentTurn,
+		});
+		useSessionsStore.setState({
+			showPendingSession: showPendingSessionSpy as typeof originalShowPendingSession,
+		});
+		useWorkspaceStore.setState({
+			activeWorkspaceId: "ws-teaching",
+			loadTree: loadTreeSpy as typeof originalLoadTree,
+			setActiveWorkspace: setActiveWorkspaceSpy as typeof originalSetActiveWorkspace,
+		});
+	});
+
+	afterEach(() => {
+		Object.defineProperty(window, "innerWidth", { value: originalInnerWidth, configurable: true, writable: true });
+		useChatStore.setState({
+			pendingQuestion: null,
+			send: originalSend,
+			dismissQuestion: originalDismissQuestion,
+			enqueueFollowUp: originalEnqueueFollowUp,
+			steerCurrentTurn: originalSteerCurrentTurn,
+		});
+		useSessionsStore.setState({
+			showPendingSession: originalShowPendingSession,
+		});
+		useWorkspaceStore.setState({
+			activeWorkspaceId: null,
+			loadTree: originalLoadTree,
+			setActiveWorkspace: originalSetActiveWorkspace,
+		});
+	});
+
+	it("keeps the right workspace panel collapsed when sending a workspace file attachment", async () => {
+		const { result } = setupSubmission({
+			uploads: [workspacePendingUpload("agent.md")],
+		});
+
+		act(() => {
+			result.current.handleSend();
+		});
+
+		await waitFor(() => expect(sendSpy).toHaveBeenCalledOnce());
+		expect(useAppStore.getState().workspaceMode).toBe("collapsed");
+		expect(loadTreeSpy).toHaveBeenCalledOnce();
+		expect(sendSpy).toHaveBeenCalledWith(
+			expect.any(String),
+			undefined,
+			"s1",
+			{
+				bindings: [],
+				loose: [{ path: "agent.md", kind: "doc", source: "workspace" }],
+			},
+		);
+	});
+
+	it("uploads local attachments and refreshes the sidebar tree without opening the right workspace panel", async () => {
+		useWorkspaceStore.setState({ activeWorkspaceId: null });
+		mocks.uploadWorkspaceFileWithProgress.mockResolvedValue({ path: "notes.txt" });
+		const file = new File(["hello"], "notes.txt", { type: "text/plain" });
+		const { result } = setupSubmission({
+			uploads: [localPendingUpload(file)],
+			uploadWorkspaceId: "ws-teaching",
+		});
+
+		act(() => {
+			result.current.handleSend();
+		});
+
+		await waitFor(() => expect(sendSpy).toHaveBeenCalledOnce());
+		expect(mocks.uploadWorkspaceFileWithProgress).toHaveBeenCalledOnce();
+		expect(setActiveWorkspaceSpy).toHaveBeenCalledWith("ws-teaching");
+		expect(useAppStore.getState().workspaceMode).toBe("collapsed");
+	});
+
+	it("keeps the right workspace panel collapsed when queueing an attachment follow-up during streaming", async () => {
+		const { result } = setupSubmission({
+			uploads: [workspacePendingUpload("agent.md")],
+			chatIsSending: true,
+		});
+
+		act(() => {
+			result.current.handleSend();
+		});
+
+		await waitFor(() => expect(enqueueFollowUpSpy).toHaveBeenCalledOnce());
+		expect(useAppStore.getState().workspaceMode).toBe("collapsed");
+		expect(loadTreeSpy).toHaveBeenCalledOnce();
+	});
+
+	it("keeps the right workspace panel collapsed when steering with an attachment during streaming", async () => {
+		const { result } = setupSubmission({
+			uploads: [workspacePendingUpload("agent.md")],
+			chatIsSending: true,
+		});
+
+		act(() => {
+			result.current.handleSteerFromComposer();
+		});
+
+		await waitFor(() => expect(steerCurrentTurnSpy).toHaveBeenCalledOnce());
+		expect(useAppStore.getState().workspaceMode).toBe("collapsed");
+		expect(loadTreeSpy).toHaveBeenCalledOnce();
+	});
+
+	it("queues without dismissing when sending normally during a live pending question, and shows cancel-question toast when steering", async () => {
+		useChatStore.setState({
+			pendingQuestion: {
+				questionId: "q-live",
+				sessionId: "s1",
+				turnId: "turn-1",
+				params: { questions: [{ question: "Pick one", header: "Choice", options: [{ label: "A", description: "Option A" }] }] },
+			},
+		});
+
+		const queueRun = setupSubmission({
+			uploads: [workspacePendingUpload("agent.md")],
+			chatIsSending: true,
+		});
+		act(() => {
+			queueRun.result.current.handleSend();
+		});
+		await waitFor(() => expect(enqueueFollowUpSpy).toHaveBeenCalledOnce());
+		expect(dismissQuestionSpy).not.toHaveBeenCalled();
+
+		const steerRun = setupSubmission({
+			uploads: [workspacePendingUpload("agent.md")],
+			chatIsSending: true,
+		});
+		act(() => {
+			steerRun.result.current.handleSteerFromComposer();
+		});
+		await waitFor(() => expect(steerCurrentTurnSpy).toHaveBeenCalledOnce());
+		expect(steerRun.showSmartToast).toHaveBeenCalledWith("已取消问卷，Agent 将按你的自由回复继续");
+	});
+
+	it("auto-dismisses a restored offline pending question before sending a fresh message when idle", async () => {
+		const callOrder: string[] = [];
+		dismissQuestionSpy.mockImplementation(async () => {
+			callOrder.push("dismiss");
+			useChatStore.setState({ pendingQuestion: null });
+		});
+		sendSpy.mockImplementation(async () => {
+			callOrder.push("send");
+		});
+		useChatStore.setState({
+			pendingQuestion: {
+				questionId: "q-restored",
+				sessionId: "s1",
+				turnId: "old-turn",
+				restored: true,
+				params: { questions: [{ question: "Old question", header: "Old", options: [{ label: "A", description: "Option A" }] }] },
+			},
+		});
+
+		const { result } = setupSubmission({
+			uploads: [workspacePendingUpload("agent.md")],
+			chatIsSending: false,
+		});
+		act(() => {
+			result.current.handleSend();
+		});
+
+		await waitFor(() => expect(sendSpy).toHaveBeenCalledOnce());
+		expect(dismissQuestionSpy).toHaveBeenCalledWith("q-restored");
+		expect(callOrder).toEqual(["dismiss", "send"]);
+	});
+});

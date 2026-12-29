@@ -723,6 +723,18 @@ export class TurnOrchestrator {
 			imageCount: images?.length ?? 0,
 			...(options?.attachments ? { attachments: options.attachments } : {}),
 		});
+		const pendingQuestionId = state.pendingQuestion?.questionId;
+		if (pendingQuestionId) {
+			// Unblock any live `ask_user_question` call AFTER the steer prompt is
+			// queued in PI SDK so the tool returns cancelled and the model receives
+			// the user's free-form reply immediately on the very next step.
+			this.questionBridge.respond({
+				sessionId: state.sessionId,
+				turnId: state.turnId,
+				questionId: pendingQuestionId,
+				result: { answers: [], cancelled: true },
+			});
+		}
 		return { kind: "steered", state, steerId };
 	}
 

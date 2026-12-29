@@ -211,7 +211,14 @@
 		"recent": "最近文件",
 		"fileCount": "{{count}} 个文件",
 		"fileType": "文件类型",
-		"types": { "all": "全部", "doc": "文档", "ppt": "演示", "xls": "表格", "image": "图片", "code": "代码" },
+		"types": {
+			"all": "全部",
+			"doc": "文档",
+			"ppt": "演示",
+			"xls": "表格",
+			"image": "图片",
+			"code": "代码"
+		},
 		"newFolder": "新建文件夹",
 		"folderNameLabel": "文件夹名称",
 		"folderNamePlaceholder": "输入文件夹名称…",
@@ -576,8 +583,6 @@
 		"pasteCollapsedUndo": "撤销粘贴",
 		"pasteCardCharCount": "{{count}} 字",
 		"pasteCardRemove": "移除粘贴内容",
-		"questionPending": "请完成上方问卷后再继续对话",
-		"questionPendingJump": "查看问卷",
 		"questionPendingStop": "取消问卷",
 		"sessionBusy": "另一个会话的任务仍在运行，阻塞了当前操作",
 		"sessionBusyQuestion": "另一个会话正在等待你的回答，阻塞了当前操作",
@@ -1809,21 +1814,21 @@
 		"loaded": "已载入"
 	},
 	"settings": {
-    "thinking": {
-      "level": "思考强度（可选）",
-      "default": "默认（保留原有行为）",
-      "hint": "需先勾选“支持推理”。选项来自模型能力表，只列出该模型支持的档位；不在能力表里的模型显示通用档位，可用值取决于模型、提供方和 API 类型。这里是该模型的默认档位：对话没有单独设置时沿用，后台任务（选技能、知识库）也用它。部分模型不支持调节强度，或不允许关闭推理。",
-      "levels": {
-        "off": "关闭",
-        "on": "开启",
-        "minimal": "最低",
-        "low": "低",
-        "medium": "中",
-        "high": "高",
-        "xhigh": "超高",
-        "max": "最高"
-      }
-    },
+		"thinking": {
+			"level": "思考强度（可选）",
+			"default": "默认（保留原有行为）",
+			"hint": "需先勾选“支持推理”。选项来自模型能力表，只列出该模型支持的档位；不在能力表里的模型显示通用档位，可用值取决于模型、提供方和 API 类型。这里是该模型的默认档位：对话没有单独设置时沿用，后台任务（选技能、知识库）也用它。部分模型不支持调节强度，或不允许关闭推理。",
+			"levels": {
+				"off": "关闭",
+				"on": "开启",
+				"minimal": "最低",
+				"low": "低",
+				"medium": "中",
+				"high": "高",
+				"xhigh": "超高",
+				"max": "最高"
+			}
+		},
 		"title": "设置",
 		"aboutOverview": "运行概览",
 		"diagnostics": {
@@ -2889,8 +2894,10 @@
 			"enqueue": "加入追问队列",
 			"steerNow": "立即插话转向（⌘/Ctrl+Enter）",
 			"steerNowNoShortcut": "立即插话转向",
+			"steerQuestion": "取消问卷并自由回复",
 			"steerShort": "调整",
 			"steeredToast": "已注入当前回复，Agent 将在下一步调整方向",
+			"steeredQuestionToast": "已取消问卷，Agent 将按你的自由回复继续",
 			"steerFailed": "当前回复已结束或暂不可插话，已保留在队列中",
 			"steerFallbackQueued": "当前暂不可直接插话，已自动加入追问队列",
 			"steerRowPrefix": "你插话：",
@@ -3011,7 +3018,10 @@
 			"workspaceLoading": "正在加载工作区文件…",
 			"workspaceNoMatch": "工作区暂无匹配该规则的文件",
 			"removeBinding": "移除绑定"
-		}
+		},
+		"composerPlaceholderQuestionRestored": "完成上方问卷，或直接输入自由回复…",
+		"composerPlaceholderQuestionSteer": "直接输入将取消上方问卷并自由回复…",
+		"composerPlaceholderQuestionQueue": "输入加入队列，或 ⌘/Ctrl+Enter 取消问卷并自由回复…"
 	},
 	"question": {
 		"questions": "问题",

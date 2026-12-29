@@ -1,5 +1,6 @@
 import {
 	forwardRef,
+	memo,
 	useCallback,
 	useEffect,
 	useImperativeHandle,
@@ -19,6 +20,7 @@ import type { WorkspaceMeta } from "../../api/workspaces.js";
 import { useShallow } from "zustand/react/shallow";
 import { useAppStore } from "../../stores/app-store.js";
 import { useChatStore } from "../../stores/chat-store.js";
+import { useSessionsStore } from "../../stores/sessions-store.js";
 import { useSettingsStore } from "../../stores/settings-store.js";
 import { useWorkspaceStore } from "../../stores/workspace-store.js";
 import type { ChatMessage } from "../../types/chat.js";
@@ -60,9 +62,9 @@ import { useSkillQuickPrompt } from "./composer/useSkillQuickPrompt.js";
 export { createComposerRuntime, getComposerRuntime, type ComposerRuntime };
 
 const SMART_HOVER_OPEN_MS = 250;
-// Stable fallback so useSettingsStore(useShallow(...)) does not allocate a fresh
-// array reference while settings === null on cold boot (avoids React #185 loop).
+// Stable fallbacks so selectors do not allocate fresh arrays on cold boot / idle.
 const EMPTY_MODELS: InnoModelInfo[] = [];
+const EMPTY_SESSIONS: SessionMeta[] = [];
 
 export interface ChatComposerSectionHandle {
 	focusInput: () => void;
@@ -79,7 +81,7 @@ export interface ChatComposerSectionProps {
 	currentSessionId: string | null;
 	openingSessionId: string | null;
 	contextUsageRevision: number;
-	sessionsList: SessionMeta[];
+	sessionsList?: SessionMeta[];
 	workspacesList: WorkspaceMeta[];
 	wsMode: WsMode;
 	wsExistingId: string;
@@ -109,7 +111,7 @@ export interface ChatComposerSectionProps {
  * model picker, and message submission so typing and menu interactions stay
  * isolated from ChatCenter and ChatConversation re-renders.
  */
-export const ChatComposerSection = forwardRef<ChatComposerSectionHandle, ChatComposerSectionProps>(
+export const ChatComposerSection = memo(forwardRef<ChatComposerSectionHandle, ChatComposerSectionProps>(
 	function ChatComposerSection(props, ref) {
 		const {
 			runtime,
@@ -161,7 +163,7 @@ export const ChatComposerSection = forwardRef<ChatComposerSectionHandle, ChatCom
 		const [smartHasSlots, setSmartHasSlots] = useState(() => runtime.stashedSlotsRef.current.length > 0);
 		const [smartPanel, setSmartPanel] = useState<SmartPanelState | null>(null);
 		const smartPanelRef = useRef<SmartPanelState | null>(null);
-		const [smartPanelRefresh, setSmartPanelRefresh] = useState(0);
+		const [smartBoundRefresh, setSmartBoundRefresh] = useState(0);
 		const smartBoundFileCountRef = useRef(0);
 		const smartHoverTimer = useRef<number | null>(null);
 		const smartHoverCloseTimer = useRef<number | null>(null);
@@ -199,10 +201,6 @@ export const ChatComposerSection = forwardRef<ChatComposerSectionHandle, ChatCom
 		useEffect(() => {
 			onUploadingChange(isUploading);
 		}, [isUploading, onUploadingChange]);
-
-		useEffect(() => {
-			setSmartPanelRefresh((value) => value + 1);
-		}, [layoutShiftKey]);
 
 		useEffect(() => {
 			if (runtime.slashCommands) return;
@@ -551,7 +549,7 @@ export const ChatComposerSection = forwardRef<ChatComposerSectionHandle, ChatCom
 				syncComposerDraftState(runtime);
 				if (smartBoundFileCountRef.current !== snapshot.boundFileCount) {
 					smartBoundFileCountRef.current = snapshot.boundFileCount;
-					setSmartPanelRefresh((value) => value + 1);
+					setSmartBoundRefresh((value) => value + 1);
 				}
 			},
 			onOpenStatusPanel: (slot, chip) => openSmartPanel("status", slot, chip),
@@ -670,6 +668,8 @@ export const ChatComposerSection = forwardRef<ChatComposerSectionHandle, ChatCom
 		const { insertSkillPrompt, fillPrompt } = useSkillQuickPrompt({
 			inputRef, engineRef, smartInputEnabled,
 			allowAgentCommands: smartSettings?.allowAgentCommands !== false,
+			workspaceId: isWelcome ? (wsMode === "existing" ? (wsExistingId || null) : null) : activeWorkspaceId,
+			workspacesList,
 			setComposerText, setDraftHasContent, onPickWorkspaceFiles: pickWorkspaceFiles,
 		});
 
@@ -681,6 +681,7 @@ export const ChatComposerSection = forwardRef<ChatComposerSectionHandle, ChatCom
 			fillPrompt,
 		}), [editTargetRef, fillPrompt, insertSkillPrompt, loadMessageForEdit]);
 
+		const subscribedSessions = useSessionsStore((s) => ((inlineTrigger || attachMenuOpen) && !sessionsList ? s.sessions : EMPTY_SESSIONS));
 		const {
 			slashQuery,
 			slashPaletteOpen,
@@ -707,7 +708,7 @@ export const ChatComposerSection = forwardRef<ChatComposerSectionHandle, ChatCom
 			isWelcome,
 			currentSessionId,
 			activeWorkspaceId,
-			sessionsList,
+			sessionsList: sessionsList ?? subscribedSessions,
 			workspacesList,
 			workspaceFiles,
 			slashCommands,
@@ -843,13 +844,22 @@ export const ChatComposerSection = forwardRef<ChatComposerSectionHandle, ChatCom
 			/>
 		);
 
+		const closeSmartPanel = useCallback(() => updateSmartPanel(null), [updateSmartPanel]);
+		const effectivePlaceholder = !isWelcome && hasPendingQuestion
+			? chatIsSending
+				? interactionBehavior === "steer"
+					? t("chat.composerPlaceholderQuestionSteer", "直接输入将取消上方问卷并自由回复…")
+					: t("chat.composerPlaceholderQuestionQueue", "输入加入队列，或 ⌘/Ctrl+Enter 取消问卷并自由回复…")
+				: t("chat.composerPlaceholderQuestionRestored", "完成上方问卷，或直接输入自由回复…")
+			: placeholder;
+
 		return (
 			<>
 				{smartInputEnabled ? (
 					<SmartInputOverlay
 						engine={engineRef.current}
 						panel={smartPanel}
-						onClose={() => updateSmartPanel(null)}
+						onClose={closeSmartPanel}
 						onOpenPanel={updateSmartPanel}
 						agentCommands={slashCommands}
 						onSelectAgentCommand={(command) => {
@@ -867,7 +877,7 @@ export const ChatComposerSection = forwardRef<ChatComposerSectionHandle, ChatCom
 						attachments={uploads}
 						takeAttachment={takeAttachment}
 						onWorkspaceHighlight={highlightWorkspace}
-						refreshKey={smartPanelRefresh}
+						refreshKey={smartPanel ? layoutShiftKey * 100_000 + smartBoundRefresh : 0}
 						preferredSide={isWelcome ? "bottom" : "top"}
 						onOpenFilePreview={onOpenFilePreview}
 					/>
@@ -878,6 +888,7 @@ export const ChatComposerSection = forwardRef<ChatComposerSectionHandle, ChatCom
 						paused={followUpPaused}
 						isSending={chatIsSending}
 						interactionBehavior={interactionBehavior}
+						hasPendingQuestion={hasPendingQuestion}
 						onSteer={handleSteerFollowUp}
 						onEdit={handleEditFollowUp}
 						onRemove={handleRemoveFollowUp}
@@ -890,7 +901,7 @@ export const ChatComposerSection = forwardRef<ChatComposerSectionHandle, ChatCom
 					inputRef={inputRef}
 					fileInputRef={fileInputRef}
 					imageInputRef={imageInputRef}
-					placeholder={placeholder}
+					placeholder={effectivePlaceholder}
 					defaultValue={draftRef.current}
 					inlineImages={inlineImages}
 					pasteBlocks={pasteBlocks}
@@ -974,4 +985,4 @@ export const ChatComposerSection = forwardRef<ChatComposerSectionHandle, ChatCom
 			</>
 		);
 	},
-);
+));

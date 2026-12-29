@@ -290,6 +290,81 @@ describe("TurnOrchestrator", () => {
 		expect(active.status).toBe("aborted");
 	});
 
+	it("cancels a live pending question only after steering succeeds so the model receives the free-form reply immediately", async () => {
+		const registry = new StreamRegistry();
+		const qBridge = new QuestionBridge();
+		const pBridge = new PermissionBridge();
+		const order: string[] = [];
+		let markQuestionWaiting!: () => void;
+		const questionWaiting = new Promise<void>((resolve) => { markQuestionWaiting = resolve; });
+		let resolvedQuestion: unknown = null;
+
+		const executor = createFakeExecutor({
+			steerPromptForTurnToken: vi.fn(async (_turnId, prompt) => {
+				if (prompt === "reject-me") return false;
+				order.push("steer_enqueued");
+				return true;
+			}),
+			runPromptStreamingInSession: vi.fn(async (_path, _prompt, _onEvent, _images, lifecycle) => {
+				await lifecycle?.onStart?.();
+				const askPromise = qBridge.ask({ questions: [{ question: "Pick one" }] });
+				markQuestionWaiting();
+				resolvedQuestion = await askPromise;
+				order.push("question_unblocked");
+				await lifecycle?.onFinish?.({ type: "completed", fullText: "steered reply" });
+				return "steered reply";
+			}),
+		});
+
+		const orchestrator = new TurnOrchestrator({
+			getExecutor: () => executor,
+			streamRegistry: registry,
+			questionBridge: qBridge,
+			permissionBridge: pBridge,
+		});
+
+		const state = orchestrator.prepareTurn({
+			sessionId: "web-steer-q.jsonl",
+			clientRequestId: "req-steer-q",
+			workspaceId: "ws-1",
+			workspaceRoot: "/tmp/ws-1",
+			inputSnapshot: { prompt: "start", submittedAt: new Date().toISOString(), images: [] },
+			baselineMessageCount: 0,
+			baselineSessionRevision: "rev-0",
+		});
+
+		const turnPromise = orchestrator.executeTrackedTurn(state, {
+			source: "web",
+			sessionPath: "/tmp/sessions/web-steer-q.jsonl",
+			prompt: "start",
+			interactiveUi: true,
+		});
+
+		await questionWaiting;
+		expect(state.pendingQuestion?.questionId).toBeTruthy();
+
+		// Rejected steer must leave the pending question untouched.
+		const rejected = await orchestrator.steerTurn(state.sessionId, state.turnId, "reject-me");
+		expect(rejected.kind).toBe("executor_rejected");
+		expect(state.pendingQuestion?.questionId).toBeTruthy();
+
+		// Accepted steer enqueues the message first, then cancels the pending question.
+		const steered = await orchestrator.steerTurn(state.sessionId, state.turnId, "Skip the form and use TypeScript");
+		expect(steered.kind).toBe("steered");
+
+		await turnPromise;
+		expect(resolvedQuestion).toEqual({ answers: [], cancelled: true });
+		expect(state.pendingQuestion).toBeUndefined();
+		expect(order).toEqual(["steer_enqueued", "question_unblocked"]);
+
+		const eventTypes = state.history.map((entry) => entry.event.type);
+		const steerIdx = eventTypes.indexOf("turn_steered");
+		const resolvedIdx = eventTypes.indexOf("question_resolved");
+		expect(steerIdx).toBeGreaterThan(-1);
+		expect(resolvedIdx).toBeGreaterThan(steerIdx);
+		expect(state.history[resolvedIdx]?.event).toMatchObject({ type: "question_resolved", cancelled: true });
+	});
+
 	it("bypasses StreamRegistry reservation when externalSessionRun is already held", async () => {
 		const registry = new StreamRegistry();
 		const executor = createFakeExecutor();

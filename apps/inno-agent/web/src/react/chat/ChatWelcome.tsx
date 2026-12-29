@@ -16,7 +16,6 @@ export function getWelcomeGreetingPeriod(date: Date = new Date()): WelcomeGreeti
 }
 
 interface ChatWelcomeProps {
-	questionHint: ReactNode;
 	busyBlocker: ReactNode;
 	composer: ReactNode;
 	skillBar?: ReactNode;
@@ -32,7 +31,6 @@ interface ChatWelcomeProps {
 }
 
 export function ChatWelcome({
-	questionHint,
 	busyBlocker,
 	composer,
 	skillBar,
@@ -187,7 +185,6 @@ export function ChatWelcome({
 									</h1>
 								</div>
 
-								{questionHint}
 								{busyBlocker}
 							</div>
 

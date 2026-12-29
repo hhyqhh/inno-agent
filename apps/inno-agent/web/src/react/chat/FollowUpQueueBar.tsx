@@ -11,6 +11,7 @@ export interface FollowUpQueueBarProps {
 	paused: boolean;
 	isSending: boolean;
 	interactionBehavior?: InteractionBehavior;
+	hasPendingQuestion?: boolean;
 	onSteer?: (id: string) => void;
 	onEdit: (id: string) => void;
 	onRemove: (id: string) => void;
@@ -151,6 +152,7 @@ export function FollowUpQueueBar({
 	paused,
 	isSending,
 	interactionBehavior = "queue",
+	hasPendingQuestion = false,
 	onSteer,
 	onEdit,
 	onRemove,
@@ -183,9 +185,11 @@ export function FollowUpQueueBar({
 	const isVisible = items.length > 0;
 	const renderItems = isVisible ? items : lastNonEmptyRef.current;
 	const canDrag = renderItems.length > 1 && Boolean(onReorder);
-	const steerLabel = interactionBehavior === "steer"
-		? t("chat.followUp.steerNowNoShortcut", "立即插话转向")
-		: t("chat.followUp.steerNow", "立即插话转向");
+	const steerLabel = hasPendingQuestion
+		? t("chat.followUp.steerQuestion", "取消问卷并自由回复")
+		: interactionBehavior === "steer"
+			? t("chat.followUp.steerNowNoShortcut", "立即插话转向")
+			: t("chat.followUp.steerNow", "立即插话转向");
 	const steerShortLabel = t("chat.followUp.steerShort", "调整");
 	const cardTransition = reducedMotion
 		? { duration: 0 }
@@ -199,14 +203,12 @@ export function FollowUpQueueBar({
 			innerClassName="px-6 pt-1 pb-3"
 		>
 			<motion.div
-				initial={reducedMotion || skipInitialPopRef.current ? false : { opacity: 0, y: 12, scale: 0.985 }}
+				initial={reducedMotion || skipInitialPopRef.current ? false : { opacity: 0, y: 10 }}
 				animate={isVisible
-					? { opacity: 1, y: 0, scale: 1 }
-					: { opacity: 0, y: 8, scale: 0.985 }}
+					? { opacity: 1, y: 0 }
+					: { opacity: 0, y: 6 }}
 				transition={cardTransition}
-				className={`rounded-[24px] border border-[var(--inno-border)] bg-[var(--inno-surface)] px-[22px] shadow-[var(--inno-shadow-soft)] transition-[padding,border-color,background-color] duration-[var(--inno-dur-ui)] ease-[var(--inno-ease-out)] ${
-					collapsed ? "py-[13px]" : "py-[15px]"
-				}`}
+				className="rounded-[24px] border border-[var(--inno-border)] bg-[var(--inno-surface)] px-[22px] py-[14px] shadow-[var(--inno-shadow-soft)] transition-[border-color,background-color] duration-[var(--inno-dur-ui)] ease-[var(--inno-ease-out)]"
 				data-collapsed={collapsed ? "true" : "false"}
 				role="region"
 				aria-label={t("chat.followUp.regionLabel", "待发送追问队列")}
@@ -271,7 +273,12 @@ export function FollowUpQueueBar({
 					</div>
 				</div>
 
-				<Collapsible open={!collapsed} duration="ui" id={listId}>
+				<Collapsible
+					open={!collapsed}
+					duration="ui"
+					id={listId}
+					className="!opacity-100 [transition:grid-template-rows_var(--inno-dur-ui)_var(--inno-ease-out)]"
+				>
 					<Reorder.Group
 						axis="y"
 						values={renderItems}

@@ -241,5 +241,31 @@ describe("ChatComposer thinking-level slider", () => {
 			/>,
 		);
 		expect(screen.getByRole("button", { name: "chat.followUp.steerNowNoShortcut" })).toBeTruthy();
+
+		rerender(
+			<ChatComposer
+				{...p}
+				modelPickerOpen={false}
+				chatIsSending={true}
+				hasSendableContent={true}
+				hasPendingQuestion={true}
+				interactionBehavior="steer"
+			/>,
+		);
+		expect(screen.getByRole("button", { name: "chat.followUp.steerQuestion" })).toBeTruthy();
+		expect((screen.getByRole("textbox") as HTMLTextAreaElement).disabled).toBe(false);
+
+		rerender(
+			<ChatComposer
+				{...p}
+				modelPickerOpen={false}
+				chatIsSending={true}
+				hasSendableContent={true}
+				hasPendingQuestion={true}
+				interactionBehavior="queue"
+			/>,
+		);
+		expect(screen.getByRole("button", { name: "chat.followUp.enqueue" })).toBeTruthy();
+		expect((screen.getByRole("textbox") as HTMLTextAreaElement).disabled).toBe(false);
 	});
 });

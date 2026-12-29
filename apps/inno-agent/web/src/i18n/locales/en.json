@@ -211,7 +211,14 @@
 		"recent": "Recent files",
 		"fileCount": "{{count}} files",
 		"fileType": "File type",
-		"types": { "all": "All", "doc": "Documents", "ppt": "Slides", "xls": "Sheets", "image": "Images", "code": "Code" },
+		"types": {
+			"all": "All",
+			"doc": "Documents",
+			"ppt": "Slides",
+			"xls": "Sheets",
+			"image": "Images",
+			"code": "Code"
+		},
 		"newFolder": "New folder",
 		"folderNameLabel": "Folder name",
 		"folderNamePlaceholder": "Enter folder name…",
@@ -576,8 +583,6 @@
 		"pasteCollapsedUndo": "Undo paste",
 		"pasteCardCharCount": "{{count}} chars",
 		"pasteCardRemove": "Remove pasted content",
-		"questionPending": "Please answer the question above before continuing",
-		"questionPendingJump": "View question",
 		"questionPendingStop": "Cancel questionnaire",
 		"sessionBusy": "Another session's task is still running and blocking this action",
 		"sessionBusyQuestion": "Another session is waiting for your answer, blocking this action",
@@ -1809,21 +1814,21 @@
 		"loaded": "Loaded"
 	},
 	"settings": {
-    "thinking": {
-      "level": "Reasoning effort (optional)",
-      "default": "Default (keep existing behavior)",
-      "hint": "Enable “Supports reasoning” to use this setting. The options come from the model capability table and list only what the model supports; models missing from it show the generic levels, and what works depends on the model, provider and API type. This is the model's default level: conversations use it until a chat level is set, and background tasks (skill selection, knowledge base) use it too. Some models do not allow effort control or disabling reasoning.",
-      "levels": {
-        "off": "Off",
-        "on": "On",
-        "minimal": "Minimal",
-        "low": "Low",
-        "medium": "Medium",
-        "high": "High",
-        "xhigh": "Extra high",
-        "max": "Maximum"
-      }
-    },
+		"thinking": {
+			"level": "Reasoning effort (optional)",
+			"default": "Default (keep existing behavior)",
+			"hint": "Enable “Supports reasoning” to use this setting. The options come from the model capability table and list only what the model supports; models missing from it show the generic levels, and what works depends on the model, provider and API type. This is the model's default level: conversations use it until a chat level is set, and background tasks (skill selection, knowledge base) use it too. Some models do not allow effort control or disabling reasoning.",
+			"levels": {
+				"off": "Off",
+				"on": "On",
+				"minimal": "Minimal",
+				"low": "Low",
+				"medium": "Medium",
+				"high": "High",
+				"xhigh": "Extra high",
+				"max": "Maximum"
+			}
+		},
 		"title": "Settings",
 		"aboutOverview": "Overview",
 		"diagnostics": {
@@ -2890,8 +2895,10 @@
 			"enqueue": "Queue follow-up",
 			"steerNow": "Steer now (⌘/Ctrl+Enter)",
 			"steerNowNoShortcut": "Steer now",
+			"steerQuestion": "Cancel questionnaire and reply freely",
 			"steerShort": "Adjust",
 			"steeredToast": "Steering instruction injected into current turn",
+			"steeredQuestionToast": "Questionnaire cancelled; continuing with your reply",
 			"steerFailed": "Turn is no longer steerable; kept in follow-up queue",
 			"steerFallbackQueued": "Turn not steerable right now; added to follow-up queue",
 			"steerRowPrefix": "Steered: ",
@@ -3012,7 +3019,10 @@
 			"workspaceLoading": "Loading workspace files…",
 			"workspaceNoMatch": "No workspace files match this rule",
 			"removeBinding": "Remove binding"
-		}
+		},
+		"composerPlaceholderQuestionRestored": "Answer above, or type to reply freely…",
+		"composerPlaceholderQuestionSteer": "Type to cancel the questionnaire above and reply freely…",
+		"composerPlaceholderQuestionQueue": "Queue a message, or ⌘/Ctrl+Enter to cancel questionnaire & reply freely…"
 	},
 	"question": {
 		"questions": "Questions",

@@ -14,7 +14,7 @@ import { useHomeShortcutsStore } from "../stores/home-shortcuts-store.js";
 import type { AttachmentRef, ChatMessage } from "../types/chat.js";
 import type { OfficeDeliverable } from "../utils/office-deliverables.js";
 import { ChatConversation } from "./chat/ChatConversation.js";
-import { BusyBlocker, QuestionHint, QueuePanel } from "./chat/ChatStatusBanners.js";
+import { BusyBlocker, QueuePanel } from "./chat/ChatStatusBanners.js";
 import { ChatWelcome } from "./chat/ChatWelcome.js";
 import {
 	ChatComposerSection,
@@ -118,7 +118,6 @@ export const ChatCenter = memo(function ChatCenter({
 				? s.sessions.find((item) => item.id === s.currentSessionId)
 				: undefined;
 			return {
-				list: s.sessions,
 				currentSessionId: s.currentSessionId,
 				openingSessionId: s.openingSessionId,
 				contextUsageRevision: s.contextUsageRevision,
@@ -285,10 +284,6 @@ export const ChatCenter = memo(function ChatCenter({
 		) : undefined
 	), [isWelcome, workspaces.list, selectedWorkspaceId, selectedKind, openNewWorkspaceConfig, setConfigurationWorkspace, isSwitchingWorkspace, workspaceContextDisabled, handleWorkspaceChange, handleWorkspaceImport]);
 
-	const questionHint = useMemo(
-		() => chat.pendingQuestion ? <QuestionHint scrollRef={scrollRef} pendingQuestionId={chat.pendingQuestion.questionId} /> : null,
-		[chat.pendingQuestion, scrollRef],
-	);
 	const busyBlocker = useMemo(
 		() => sessions.busyBlocker ? <BusyBlocker busyBlocker={sessions.busyBlocker} /> : null,
 		[sessions.busyBlocker],
@@ -300,9 +295,8 @@ export const ChatCenter = memo(function ChatCenter({
 			blockerResolved={chat.blockerResolved}
 			chatQueue={chat.chatQueue}
 			currentSessionId={sessions.currentSessionId}
-			sessions={sessions.list}
 		/>
-	), [isWelcome, chat.queueBlocker, chat.blockerResolved, chat.chatQueue, sessions.currentSessionId, sessions.list]);
+	), [isWelcome, chat.queueBlocker, chat.blockerResolved, chat.chatQueue, sessions.currentSessionId]);
 
 	const headerWorkspaceId = activeWorkspaceId ?? tempWorkspaceId ?? null;
 	const headerWorkspace = workspaces.list.find((workspace) => workspace.id === headerWorkspaceId);
@@ -422,7 +416,6 @@ export const ChatCenter = memo(function ChatCenter({
 					disabled={welcomeDisabled}
 					composerRef={composerRef}
 					topOverlay={queuePanel}
-					questionHint={questionHint}
 					busyBlocker={busyBlocker}
 					composer={composerElement}
 					wsError={wsError}
@@ -471,7 +464,6 @@ export const ChatCenter = memo(function ChatCenter({
 				onPauseAutoScroll={pauseAutoScroll}
 				showLatestButton={showLatestButton}
 				onJumpToLatest={jumpToLatest}
-				questionHint={questionHint}
 				busyBlocker={busyBlocker}
 				composer={composerElement}
 				btwControl={btwControl}
@@ -504,7 +496,6 @@ function WelcomeChatStage({
 	disabled,
 	composerRef,
 	topOverlay,
-	questionHint,
 	busyBlocker,
 	composer,
 	wsError,
@@ -520,7 +511,6 @@ function WelcomeChatStage({
 	disabled: boolean;
 	composerRef: RefObject<ChatComposerSectionHandle | null>;
 	topOverlay: ReactNode;
-	questionHint: ReactNode;
 	busyBlocker: ReactNode;
 	composer: ReactNode;
 	wsError: string;
@@ -553,7 +543,6 @@ function WelcomeChatStage({
 		<>
 			<ChatWelcome
 				topOverlay={topOverlay}
-				questionHint={questionHint}
 				busyBlocker={busyBlocker}
 				composer={composer}
 				skillBar={(

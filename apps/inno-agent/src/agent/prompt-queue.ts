@@ -27,8 +27,14 @@ export interface PromptRunLifecycle {
 	onFinalizeFailure: (outcome: PromptRunOutcome, error: unknown) => void | Promise<void>;
 }
 
+export interface PromptQueueEnqueueOptions {
+	signal?: AbortSignal;
+	/** Invoked when the underlying queued slot (skipped or executed) actually settles. */
+	onSlotSettled?: () => void;
+}
+
 export interface SerialPromptQueue {
-	enqueue<T>(task: () => Promise<T>, opts?: { signal?: AbortSignal }): Promise<T>;
+	enqueue<T>(task: () => Promise<T>, opts?: PromptQueueEnqueueOptions): Promise<T>;
 }
 
 /**
@@ -43,7 +49,7 @@ export function createPromptQueue(): SerialPromptQueue {
 	let tail: Promise<void> = Promise.resolve();
 
 	return {
-		enqueue<T>(task: () => Promise<T>, opts?: { signal?: AbortSignal }): Promise<T> {
+		enqueue<T>(task: () => Promise<T>, opts?: PromptQueueEnqueueOptions): Promise<T> {
 			return new Promise<T>((resolve, reject) => {
 				const signal = opts?.signal;
 				let settled = false;
@@ -54,6 +60,7 @@ export function createPromptQueue(): SerialPromptQueue {
 				};
 				if (signal) {
 					if (signal.aborted) {
+						opts?.onSlotSettled?.();
 						reject(new QueueTaskCancelledError());
 						return;
 					}
@@ -65,7 +72,10 @@ export function createPromptQueue(): SerialPromptQueue {
 				};
 				const run = tail.then(guarded, guarded);
 				tail = run.then(() => undefined, () => undefined);
-				const cleanup = () => signal?.removeEventListener("abort", onAbort);
+				const cleanup = () => {
+					signal?.removeEventListener("abort", onAbort);
+					opts?.onSlotSettled?.();
+				};
 				run.then(
 					(value) => { cleanup(); if (!settled) { settled = true; resolve(value); } },
 					(err) => { cleanup(); if (!settled) { settled = true; reject(err); } },

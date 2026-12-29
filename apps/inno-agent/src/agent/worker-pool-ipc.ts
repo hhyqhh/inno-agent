@@ -51,10 +51,19 @@ export interface WorkerExitHost {
 	onAfterUnexpectedExit: (ready: boolean, uptimeMs: number, isUnexpected: boolean, wasStale: boolean) => void;
 }
 
+export class WorkerOpTimeoutError extends Error {
+	constructor(message: string) {
+		super(message);
+		this.name = "WorkerOpTimeoutError";
+	}
+}
+
 export interface SpawnWorkerParams {
 	id: string;
 	workerEntryPath: string;
 	maxOldSpaceMb: number;
+	readyTimeoutMs: number;
+	shutdownGraceMs: number;
 	config: InnoConfig;
 	paths: RuntimePaths;
 	sandbox: boolean;
@@ -64,6 +73,13 @@ export interface SpawnWorkerParams {
 	registerWorker: (record: WorkerRecord) => void;
 	messageHost: WorkerMessageHost;
 	exitHost: WorkerExitHost;
+}
+
+function clearWorkerReadyTimer(worker: WorkerRecord): void {
+	if (worker.readyTimer) {
+		clearTimeout(worker.readyTimer);
+		worker.readyTimer = null;
+	}
 }
 
 export function sendWorkerMessage(worker: WorkerRecord, msg: MasterToWorkerMessage): boolean {
@@ -86,7 +102,9 @@ function sendTrackedWorkerOp<T>(
 	return new Promise<T>((resolve, reject) => {
 		const timer = setTimeout(() => {
 			if (worker.pendingOps.delete(reqId)) {
-				reject(new Error(`Worker ${label} timed out after ${timeoutMs}ms`));
+				// Worker may still be running the timed-out op; force recycle on release.
+				worker.stale = true;
+				reject(new WorkerOpTimeoutError(`Worker ${label} timed out after ${timeoutMs}ms`));
 			}
 		}, timeoutMs);
 		timer.unref?.();
@@ -104,6 +122,7 @@ function sendTrackedWorkerOp<T>(
 		if (!sent) {
 			clearTimeout(timer);
 			worker.pendingOps.delete(reqId);
+			if (!worker.exited) worker.stale = true;
 			reject(new Error(`Worker disconnected before ${label} dispatch`));
 		}
 	});
@@ -152,11 +171,15 @@ export function dispatchWorkerMessage(
 	switch (msg.type) {
 		case "worker:ready": {
 			worker.ready = true;
+			clearWorkerReadyTimer(worker);
 			logger.info({ workerId: worker.id, workerPid: msg.pid, startupMs: msg.startupMs }, "agent worker ready");
 			resolveReady();
 			return;
 		}
 		case "worker:fatal": {
+			clearWorkerReadyTimer(worker);
+			worker.stale = true;
+			worker.startupFailed = true;
 			logger.error({ workerId: worker.id, message: msg.message }, "agent worker fatal error");
 			rejectReady(new Error(msg.message));
 			return;
@@ -281,6 +304,7 @@ export function cleanupExitedWorker(
 ): void {
 	if (worker.exited) return;
 	worker.exited = true;
+	clearWorkerReadyTimer(worker);
 	if (worker.idleTimer) {
 		clearTimeout(worker.idleTimer);
 		worker.idleTimer = null;
@@ -319,13 +343,14 @@ export function cleanupExitedWorker(
 	}
 
 	if (!host.isShuttingDown()) {
-		const isUnexpected = !worker.stale && (code !== 0 || signal !== null);
+		const intentionalStale = worker.stale && !worker.startupFailed;
+		const isUnexpected = !intentionalStale && (code !== 0 || signal !== null);
 		if (isUnexpected) {
 			host.recordUnexpectedExit();
 		}
 		const uptimeMs = worker.spawnedAt ? Math.max(0, Date.now() - worker.spawnedAt) : Number.POSITIVE_INFINITY;
 		logger.warn({ workerId: worker.id, code, signal, ready: worker.ready, uptimeMs }, "agent worker exited; draining waiters");
-		host.onAfterUnexpectedExit(worker.ready, uptimeMs, isUnexpected, worker.stale);
+		host.onAfterUnexpectedExit(worker.ready, uptimeMs, isUnexpected, intentionalStale);
 	}
 }
 
@@ -362,6 +387,7 @@ export function spawnWorkerProcess(params: SpawnWorkerParams): WorkerRecord {
 		child,
 		ready: false,
 		readyPromise,
+		readyTimer: null,
 		busy: false,
 		stale: false,
 		lastSessionId: null,
@@ -375,6 +401,18 @@ export function spawnWorkerProcess(params: SpawnWorkerParams): WorkerRecord {
 		exited: false,
 	};
 	params.registerWorker(record);
+
+	record.readyTimer = setTimeout(() => {
+		record.readyTimer = null;
+		if (record.ready || record.exited) return;
+		record.stale = true;
+		record.startupFailed = true;
+		const err = new Error(`Agent worker ${record.id} failed to become ready within ${params.readyTimeoutMs}ms`);
+		logger.error({ workerId: record.id, timeoutMs: params.readyTimeoutMs }, "agent worker startup timed out; terminating");
+		rejectReady(err);
+		terminateWorkerProcess(record, "ready_timeout", params.shutdownGraceMs);
+	}, params.readyTimeoutMs);
+	record.readyTimer.unref?.();
 
 	child.stdout?.on("data", (chunk: Buffer) => {
 		logger.debug({ workerId: params.id, output: chunk.toString("utf-8").slice(0, 500) }, "worker stdout");
@@ -572,8 +610,10 @@ export interface ExecutePoolTurnParams {
 	cwdOverride?: string;
 	imageFallbackPrompt?: string;
 	attachmentContext?: string;
-	acquireWorker: (sessionId: string, turnId: string) => Promise<WorkerRecord>;
+	acquireWorker: (sessionId: string, turnId: string, signal?: AbortSignal) => Promise<WorkerRecord>;
 	releaseWorker: (worker: WorkerRecord) => void;
+	registerPendingTurnAbort?: (turnId: string, controller: AbortController) => void;
+	unregisterPendingTurnAbort?: (turnId: string) => void;
 	resolveWorkspaceSnapshot?: (
 		sessionId: string,
 		sessionPath: string,
@@ -600,73 +640,83 @@ export async function executePoolTurn(params: ExecutePoolTurnParams): Promise<st
 	} = params;
 
 	const turnId = lifecycle?.token || randomUUID();
+	const startupAbort = new AbortController();
+	params.registerPendingTurnAbort?.(turnId, startupAbort);
 	let outcome: PromptRunOutcome = { type: "error", error: new Error("Turn did not start") };
 
-	if (lifecycle?.shouldStart && !(await lifecycle.shouldStart())) {
-		outcome = { type: "aborted", reason: "cancelled_before_start", fullText: "" };
-	} else {
-		let worker: WorkerRecord | null = null;
-		try {
-			worker = await params.acquireWorker(sessionId, turnId);
-		} catch (error) {
-			if (isQueueTaskCancelled(error) || lifecycle?.isCancellationRequested?.()) {
-				outcome = { type: "aborted", reason: "cancelled_before_start", fullText: "" };
-			} else {
-				outcome = { type: "error", error, fullText: "" };
-			}
-		}
-		if (worker) {
+	try {
+		if (startupAbort.signal.aborted || (lifecycle?.shouldStart && !(await lifecycle.shouldStart()))) {
+			outcome = { type: "aborted", reason: "cancelled_before_start", fullText: "" };
+		} else {
+			let worker: WorkerRecord | null = null;
 			try {
-				if (lifecycle?.shouldStart && !(await lifecycle.shouldStart())) {
+				worker = await params.acquireWorker(sessionId, turnId, startupAbort.signal);
+			} catch (error) {
+				if (isQueueTaskCancelled(error) || startupAbort.signal.aborted || lifecycle?.isCancellationRequested?.()) {
 					outcome = { type: "aborted", reason: "cancelled_before_start", fullText: "" };
 				} else {
-					await lifecycle?.onStart?.();
-					const workspaceSnapshot = params.resolveWorkspaceSnapshot
-						? await params.resolveWorkspaceSnapshot(sessionId, sessionPath, cwdOverride)
-						: null;
-					const resolvedCwd = cwdOverride ?? workspaceSnapshot?.workspaceDir ?? params.resolveCwd?.(sessionPath) ?? undefined;
-					const targetModel = params.resolveTargetModel(sessionId);
-					const modelKey = modelKeyFromTarget(targetModel);
-					const result = await dispatchWorkerTurn({
-						worker,
-						turnId,
-						sessionId,
-						sessionPath,
-						cwd: resolvedCwd,
-						prompt,
-						images,
-						imageFallbackPrompt,
-						attachmentContext,
-						mode,
-						workspaceSnapshot,
-						targetModel,
-						modelKey,
-						onEvent,
-						registerActiveTurn: params.registerActiveTurn,
-						unregisterActiveTurn: params.unregisterActiveTurn,
-					});
-					// Check cancellation/abort BEFORE `completed` so a turn that was
-					// cancelled during execution is never misclassified as completed.
-					if (result.status === "aborted" || lifecycle?.isCancellationRequested?.()) {
-						outcome = { type: "aborted", reason: result.reason || "cancelled", fullText: result.fullText };
-					} else if (result.status === "completed") {
-						outcome = { type: "completed", fullText: result.fullText };
-					} else {
-						outcome = {
-							type: "error",
-							error: new Error(result.errorMessage || "Worker turn failed"),
-							fullText: result.fullText,
-						};
-					}
+					outcome = { type: "error", error, fullText: "" };
 				}
-			} catch (error) {
-				outcome = lifecycle?.isCancellationRequested?.()
-					? { type: "aborted", reason: "cancelled", error, fullText: "" }
-					: { type: "error", error, fullText: "" };
-			} finally {
-				params.releaseWorker(worker);
+			}
+			if (worker) {
+				try {
+					if (startupAbort.signal.aborted || (lifecycle?.shouldStart && !(await lifecycle.shouldStart()))) {
+						outcome = { type: "aborted", reason: "cancelled_before_start", fullText: "" };
+					} else {
+						await lifecycle?.onStart?.();
+						const workspaceSnapshot = params.resolveWorkspaceSnapshot
+							? await params.resolveWorkspaceSnapshot(sessionId, sessionPath, cwdOverride)
+							: null;
+						if (startupAbort.signal.aborted || lifecycle?.isCancellationRequested?.()) {
+							outcome = { type: "aborted", reason: "cancelled_before_start", fullText: "" };
+						} else {
+							const resolvedCwd = cwdOverride ?? workspaceSnapshot?.workspaceDir ?? params.resolveCwd?.(sessionPath) ?? undefined;
+							const targetModel = params.resolveTargetModel(sessionId);
+							const modelKey = modelKeyFromTarget(targetModel);
+							const result = await dispatchWorkerTurn({
+								worker,
+								turnId,
+								sessionId,
+								sessionPath,
+								cwd: resolvedCwd,
+								prompt,
+								images,
+								imageFallbackPrompt,
+								attachmentContext,
+								mode,
+								workspaceSnapshot,
+								targetModel,
+								modelKey,
+								onEvent,
+								registerActiveTurn: params.registerActiveTurn,
+								unregisterActiveTurn: params.unregisterActiveTurn,
+							});
+							// Check cancellation/abort BEFORE `completed` so a turn that was
+							// cancelled during execution is never misclassified as completed.
+							if (result.status === "aborted" || lifecycle?.isCancellationRequested?.()) {
+								outcome = { type: "aborted", reason: result.reason || "cancelled", fullText: result.fullText };
+							} else if (result.status === "completed") {
+								outcome = { type: "completed", fullText: result.fullText };
+							} else {
+								outcome = {
+									type: "error",
+									error: new Error(result.errorMessage || "Worker turn failed"),
+									fullText: result.fullText,
+								};
+							}
+						}
+					}
+				} catch (error) {
+					outcome = startupAbort.signal.aborted || lifecycle?.isCancellationRequested?.()
+						? { type: "aborted", reason: "cancelled", error, fullText: "" }
+						: { type: "error", error, fullText: "" };
+				} finally {
+					params.releaseWorker(worker);
+				}
 			}
 		}
+	} finally {
+		params.unregisterPendingTurnAbort?.(turnId);
 	}
 
 	await finalizePromptRun(outcome, lifecycle, sessionPath);

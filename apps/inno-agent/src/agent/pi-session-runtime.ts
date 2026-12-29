@@ -17,7 +17,7 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import type { ImageContent, Model, UserMessage } from "@earendil-works/pi-ai";
 import { basename, resolve } from "node:path";
-import { existsSync, writeFileSync } from "node:fs";
+import { existsSync, statSync, writeFileSync } from "node:fs";
 import type { ChannelRegistry } from "../channels/channel.js";
 import type { InnoConfig } from "../config.js";
 import { logger, runWithLogContext } from "../logger.js";
@@ -36,6 +36,7 @@ import type { ConfigHolder } from "./config-holder.js";
 import { assembleSessionExtensionFactories } from "./extensions/session-extensions.js";
 import type { InnoExtensionDeps } from "./inno-extension.js";
 import { LLMReplyLoopGuard, llmReplyLoopMessage } from "./llm-reply-loop-guard.js";
+import { StreamIdleWatchdog, streamIdleTimeoutMessage } from "./stream-idle-watchdog.js";
 import { ModelRuntimeProvider } from "./model-runtime-provider.js";
 import {
 	eventErrorMessage,
@@ -118,6 +119,9 @@ export class PiSessionRuntime {
 	private sessionDir = "";
 	private skillsDir = "";
 	private currentCwd = "";
+	/** `size:mtimeMs` of the session file as last read/written by this runtime.
+	 *  A different value means another worker appended to the same session. */
+	private loadedSessionRevision: string | null = null;
 	private standaloneSkills: ReturnType<typeof loadSkillsFromDir> = { skills: [], diagnostics: [] };
 	private configHolder: ConfigHolder | null = null;
 	private cwdResolver: ((sessionPath: string) => string | null) | null = null;
@@ -192,9 +196,33 @@ export class PiSessionRuntime {
 		const desiredCwd = opts?.cwdOverride ? resolve(opts.cwdOverride) : this.resolveCwdFor(target);
 		const needsPathSwitch = current !== target;
 		const needsCwdSwitch = desiredCwd !== this.currentCwd;
-		if (!needsPathSwitch && !needsCwdSwitch && !opts?.force) return;
+		// Same-path reuse used to short-circuit without checking the disk. The
+		// worker pool can hand the same session to a worker that loaded an older
+		// in-memory copy (another worker wrote the newer turns), and its stale
+		// leaf then forks the session tree. Reload whenever the file changed.
+		const diskRevision = this.sessionFileRevision(target);
+		const fileChangedOnDisk = !needsPathSwitch && !needsCwdSwitch
+			&& diskRevision !== null && diskRevision !== this.loadedSessionRevision;
+		if (!needsPathSwitch && !needsCwdSwitch && !opts?.force && !fileChangedOnDisk) return;
 		await this.runtime.switchSession(target, { cwdOverride: desiredCwd });
 		this.currentCwd = desiredCwd;
+		this.loadedSessionRevision = this.sessionFileRevision(target);
+	};
+
+	private sessionFileRevision = (sessionPath: string | null | undefined): string | null => {
+		if (!sessionPath) return null;
+		try {
+			const info = statSync(sessionPath);
+			return `${info.size}:${info.mtimeMs}`;
+		} catch {
+			return null;
+		}
+	};
+
+	private markSessionFileLoaded = (sessionPath?: string | null): void => {
+		const target = sessionPath ?? this.runtime?.session.sessionFile ?? null;
+		if (!target) return;
+		this.loadedSessionRevision = this.sessionFileRevision(target);
 	};
 
 	/**
@@ -549,6 +577,7 @@ export class PiSessionRuntime {
 	appendAssistantNotification = (text: string, model = "scheduler"): void => {
 		const session = this.getSession();
 		session.sessionManager.appendMessage(buildAssistantNotificationMessage(text, model));
+		this.markSessionFileLoaded(session.sessionFile);
 	};
 
 	appendAssistantNotificationInSession(sessionPath: string, text: string, model = "scheduler"): Promise<void> {
@@ -583,7 +612,7 @@ export class PiSessionRuntime {
 			onEvent,
 			lifecycle,
 			cwdOverride,
-		);
+		).finally(() => this.markSessionFileLoaded());
 	}
 
 	persistPendingUserTurn(expectedSessionId?: string): boolean {
@@ -606,6 +635,7 @@ export class PiSessionRuntime {
 			if (lastMessageRole !== "user") return false;
 
 			manager.appendMessage(buildInterruptedAssistantPlaceholder());
+			this.markSessionFileLoaded(sessionFile);
 			return true;
 		} catch (err) {
 			logger.warn({ err }, "persistPendingUserTurn failed (best-effort)");
@@ -623,6 +653,7 @@ export class PiSessionRuntime {
 				timestamp: Date.now(),
 			};
 			session.sessionManager.appendMessage(user);
+			this.markSessionFileLoaded(session.sessionFile);
 			return this.persistPendingUserTurn(expectedSessionId);
 		} catch (err) {
 			logger.warn({ err, expectedSessionId }, "persistCancelledQueuedTurn failed");
@@ -705,6 +736,7 @@ export class PiSessionRuntime {
 				writeFileSync(sessionFile, "", "utf-8");
 			}
 			this.currentCwd = this.workspaceDir;
+			this.loadedSessionRevision = null;
 			return sessionId;
 		}, opts);
 	}
@@ -714,6 +746,7 @@ export class PiSessionRuntime {
 		await this.enqueue(async () => {
 			await this.runtime!.newSession();
 			this.currentCwd = this.workspaceDir;
+			this.loadedSessionRevision = null;
 		}, opts);
 	}
 
@@ -766,11 +799,33 @@ export class PiSessionRuntime {
 			let retryingWithoutNativeImages = false;
 			let loopGuard = new LLMReplyLoopGuard();
 			let loopTripped = false;
+			let stallTripped = false;
+			const isGuardTripped = () => loopTripped || stallTripped;
+			const idleWatchdog = new StreamIdleWatchdog({
+				onTimeout: (trip) => {
+					if (isGuardTripped()) return;
+					stallTripped = true;
+					streamError = streamIdleTimeoutMessage(trip);
+					logger.warn(
+						{
+							timeoutMs: trip.timeoutMs,
+							receivedAnyDelta: trip.receivedAnyDelta,
+							deltaCount: trip.deltaCount,
+							lastEventType: trip.lastEventType,
+							...logMeta,
+							elapsedMs: Date.now() - promptStartTime,
+						},
+						`LLM response stream stalled in ${logLabel}; aborting generation`,
+					);
+					void session.abort().catch(() => {});
+				},
+			});
 
 			const promptObserver = createPromptObserver({ promptStartTime, sessionId });
 			const obsUnsub = session.subscribe(promptObserver);
 
 			const unsubscribe = session.subscribe((event) => {
+				idleWatchdog.observe(event);
 				this.notifyPromptEvent(event);
 				if (onEvent) {
 					if (!retryingWithoutNativeImages && isNativeImagePayloadError(eventErrorMessage(event))) {
@@ -782,20 +837,20 @@ export class PiSessionRuntime {
 				}
 				if (event.type === "message_start") {
 					// Reset loop guard for each assistant message in multi-step tool turns.
-					if (!loopTripped) {
+					if (!isGuardTripped()) {
 						loopGuard = new LLMReplyLoopGuard();
 					}
 				}
 				if (event.type === "message_end") {
 					const terminalError = eventErrorMessage(event);
-					if (terminalError && !loopTripped) streamError = terminalError;
+					if (terminalError && !isGuardTripped()) streamError = terminalError;
 				}
 				if (event.type === "message_update") {
 					const ev = event.assistantMessageEvent;
 					if (ev.type === "text_delta") {
 						output += ev.delta;
 					} else if (ev.type === "error") {
-						if (!loopTripped) {
+						if (!isGuardTripped()) {
 							streamError = ev.error.errorMessage || `LLM API error (stopReason: ${ev.error.stopReason})`;
 						}
 						logger.error(
@@ -803,10 +858,11 @@ export class PiSessionRuntime {
 							`LLM API stream error in ${logLabel}`,
 						);
 					}
-					if (!loopTripped) {
+					if (!isGuardTripped()) {
 						const trip = loopGuard.feed(ev);
 						if (trip) {
 							loopTripped = true;
+							idleWatchdog.dispose();
 							streamError = llmReplyLoopMessage(trip);
 							logger.warn(
 								{
@@ -837,12 +893,12 @@ export class PiSessionRuntime {
 						// Clear transient streamError from the failed attempt that
 						// triggered auto-retry so a recovered turn finishes as "done"
 						// instead of failing with the stale pre-retry network error.
-						if (!loopTripped) streamError = undefined;
+						if (!isGuardTripped()) streamError = undefined;
 						if (logAutoRetry) {
 							obsLogger.info({ event: "auto_retry_end", success: true, attempt: event.attempt }, "LLM API auto-retry succeeded");
 						}
 					} else {
-						if (!loopTripped && event.finalError) {
+						if (!isGuardTripped() && event.finalError) {
 							streamError = event.finalError;
 						}
 						if (logAutoRetry) {
@@ -864,6 +920,8 @@ export class PiSessionRuntime {
 							streamError = undefined;
 							loopGuard = new LLMReplyLoopGuard();
 							loopTripped = false;
+							stallTripped = false;
+							idleWatchdog.reset();
 						},
 						onFallback: () => {
 							retryingWithoutNativeImages = true;
@@ -871,9 +929,12 @@ export class PiSessionRuntime {
 							streamError = undefined;
 							loopGuard = new LLMReplyLoopGuard();
 							loopTripped = false;
+							stallTripped = false;
+							idleWatchdog.reset();
 						},
 					}, imageFallbackPrompt), () => this.steerTracker.contexts);
 			} finally {
+				idleWatchdog.dispose();
 				this.steerTracker.reset();
 				unsubscribe();
 				obsUnsub();
@@ -898,7 +959,7 @@ export class PiSessionRuntime {
 			imageFallbackPrompt,
 			attachmentContext,
 			logLabel: "runPrompt",
-		});
+		}).finally(() => this.markSessionFileLoaded());
 
 		if (streamError) throw new Error(streamError);
 		if (!output.trim()) {
@@ -967,7 +1028,7 @@ export class PiSessionRuntime {
 				imageFallbackPrompt,
 				onEvent,
 				logLabel: "runPromptStreaming",
-			});
+			}).finally(() => this.markSessionFileLoaded());
 
 			if (streamError) throw new Error(streamError);
 			if (!output.trim()) {
@@ -1027,6 +1088,9 @@ export class PiSessionRuntime {
 					: { type: "error", error, fullText: output.trim() };
 			}
 
+			// Record the post-turn file revision so this runtime's own appends do
+			// not look like external edits on the next turn.
+			this.markSessionFileLoaded(sessionPath);
 			try {
 				await finalizePromptRun(outcome, lifecycle, sessionPath);
 			} finally {

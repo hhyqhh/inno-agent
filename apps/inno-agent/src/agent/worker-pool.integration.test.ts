@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { InnoConfig } from "../config.js";
 import type { RuntimePaths } from "../runtime.js";
 import { PermissionBridge } from "./permission-bridge.js";
+import { isQueueTaskCancelled } from "./prompt-queue.js";
 import { QuestionBridge } from "./question-bridge.js";
 import { WorkerPoolExecutor } from "./worker-pool.js";
 
@@ -879,5 +880,177 @@ process.on("message", (msg) => {
 			await pool.shutdown();
 			rmSync(dir, { recursive: true, force: true });
 		}
+	});
+
+	it("aborts queued session op immediately via AbortSignal without executing a ghost op (B4)", async () => {
+		const dir = mkdtempSync(join(tmpdir(), "inno-b4-worker-"));
+		const opLogFile = join(dir, "ops.log");
+		const workerPath = join(dir, "b4-worker.mjs");
+		writeFileSync(
+			workerPath,
+			`import { appendFileSync } from "node:fs";
+process.on("message", (msg) => {
+  if (!msg || typeof msg !== "object") return;
+  if (msg.type === "worker:init") {
+    process.send({ type: "worker:ready", workerId: msg.workerId, pid: process.pid, startupMs: 1 });
+  } else if (msg.type === "turn:run") {
+    setTimeout(() => {
+      process.send({ type: "turn:done", turnId: msg.turnId, sessionId: msg.sessionId, sessionPath: msg.sessionPath, status: "completed", fullText: "ok" });
+    }, 220);
+  } else if (msg.type === "session:op") {
+    appendFileSync(${JSON.stringify(opLogFile)}, msg.op + "\\n");
+    process.send({ type: "session:op_result", reqId: msg.reqId, ok: true, data: { replacedEntryId: "e1", branchMarkerId: "b1" } });
+  } else if (msg.type === "worker:shutdown") {
+    process.exit(0);
+  }
+});
+`,
+			"utf-8",
+		);
+		const pool = new WorkerPoolExecutor({
+			getConfig: () => minimalConfig,
+			paths: minimalPaths,
+			maxWorkers: 1,
+			warmWorkers: 0,
+			workerEntryPath: workerPath,
+		});
+		cleanups.push(async () => {
+			await pool.shutdown();
+			rmSync(dir, { recursive: true, force: true });
+		});
+
+		const blockingTurn = pool.runPromptInSession("/tmp/b4-busy.jsonl", "work");
+		await vi.waitFor(() => expect(pool.stats().busy).toBe(1), { timeout: 3_000 });
+
+		const ac = new AbortController();
+		const abortedOp = pool.branchSessionBeforeUserMessage("/tmp/b4-target.jsonl", "entry-1", { signal: ac.signal });
+		await vi.waitFor(() => expect(pool.stats().queuedWaiters).toBe(1), { timeout: 3_000 });
+		ac.abort();
+
+		await expect(abortedOp).rejects.toSatisfy((err: unknown) => isQueueTaskCancelled(err));
+		expect(pool.stats().queuedWaiters).toBe(0);
+		await blockingTurn;
+
+		const { existsSync } = await import("node:fs");
+		expect(existsSync(opLogFile)).toBe(false);
+	});
+
+	it("recycles timed-out session op workers and drops stale contextUsage inspection after invalidation (B5)", async () => {
+		const dir = mkdtempSync(join(tmpdir(), "inno-b5-worker-"));
+		const workerPath = join(dir, "b5-worker.mjs");
+		writeFileSync(
+			workerPath,
+			`process.on("message", (msg) => {
+  if (!msg || typeof msg !== "object") return;
+  if (msg.type === "worker:init") {
+    process.send({ type: "worker:ready", workerId: msg.workerId, pid: process.pid, startupMs: 1 });
+  } else if (msg.type === "turn:run") {
+    process.send({ type: "turn:done", turnId: msg.turnId, sessionId: msg.sessionId, sessionPath: msg.sessionPath, status: "completed", fullText: "pid:" + process.pid });
+  } else if (msg.type === "session:op") {
+    if (msg.op === "branch" && msg.payload?.entryId === "HANG_OP") {
+      return; // Intentionally never reply to trigger timeout.
+    }
+    if (msg.op === "context_usage") {
+      setTimeout(() => {
+        process.send({
+          type: "session:op_result",
+          reqId: msg.reqId,
+          ok: true,
+          data: { sessionId: msg.payload?.sessionId, status: "ready", tokens: 9999, contextWindow: 100000, percent: 10 },
+        });
+      }, 120);
+      return;
+    }
+    process.send({ type: "session:op_result", reqId: msg.reqId, ok: true, data: { replacedEntryId: "e1", branchMarkerId: "b1" } });
+  } else if (msg.type === "worker:shutdown") {
+    process.exit(0);
+  }
+});
+`,
+			"utf-8",
+		);
+		const pool = new WorkerPoolExecutor({
+			getConfig: () => minimalConfig,
+			paths: minimalPaths,
+			maxWorkers: 1,
+			warmWorkers: 0,
+			sessionOpTimeoutMs: 150,
+			workerEntryPath: workerPath,
+		});
+		cleanups.push(async () => {
+			await pool.shutdown();
+			rmSync(dir, { recursive: true, force: true });
+		});
+
+		const firstPid = await pool.runPromptInSession("/tmp/b5-1.jsonl", "ping");
+		await expect(pool.branchSessionBeforeUserMessage("/tmp/b5-1.jsonl", "HANG_OP")).rejects.toThrow(/timed out/i);
+		const secondPid = await pool.runPromptInSession("/tmp/b5-1.jsonl", "ping");
+		expect(secondPid).not.toBe(firstPid);
+
+		// Start slow context_usage inspection, then clear cache mid-flight -> stale result must be dropped.
+		const inspecting = pool.inspectSessionContextUsage("b5-ctx.jsonl", "/tmp/b5-ctx.jsonl");
+		await new Promise((r) => setTimeout(r, 30));
+		pool.clearSessionContextUsage("b5-ctx.jsonl");
+		expect(await inspecting).toBeNull();
+		expect(pool.getSessionContextUsage("b5-ctx.jsonl")).toBeNull();
+	});
+
+	it("terminates hung worker startup via readyTimeoutMs and aborts turns awaiting slow worker:ready (B6)", async () => {
+		const dir = mkdtempSync(join(tmpdir(), "inno-b6-worker-"));
+		const hungWorkerPath = join(dir, "hung-worker.mjs");
+		writeFileSync(
+			hungWorkerPath,
+			`process.on("message", (msg) => {
+  if (msg && msg.type === "worker:shutdown") process.exit(0);
+  // Intentionally never emit worker:ready.
+});
+`,
+			"utf-8",
+		);
+		const pool1 = new WorkerPoolExecutor({
+			getConfig: () => minimalConfig,
+			paths: minimalPaths,
+			maxWorkers: 1,
+			warmWorkers: 0,
+			readyTimeoutMs: 160,
+			shutdownGraceMs: 100,
+			workerEntryPath: hungWorkerPath,
+		});
+		const pool2 = new WorkerPoolExecutor({
+			getConfig: () => minimalConfig,
+			paths: minimalPaths,
+			maxWorkers: 1,
+			warmWorkers: 0,
+			readyTimeoutMs: 5_000,
+			shutdownGraceMs: 100,
+			workerEntryPath: hungWorkerPath,
+		});
+		cleanups.push(async () => {
+			await Promise.allSettled([pool1.shutdown(), pool2.shutdown()]);
+			rmSync(dir, { recursive: true, force: true });
+		});
+
+		// 1. Watchdog fails and reaps a worker that never becomes ready.
+		await expect(pool1.runPromptInSession("/tmp/b6-hung.jsonl", "hello")).rejects.toThrow(/failed to become ready/i);
+		await vi.waitFor(() => expect(pool1.stats().total).toBe(0), { timeout: 3_000 });
+
+		// 2. abortPromptForTurnToken cancels a turn still waiting on worker:ready.
+		let outcomeType: string | undefined;
+		const startingTurn = pool2.runPromptStreamingInSession(
+			"/tmp/b6-abort.jsonl",
+			"hello",
+			() => {},
+			undefined,
+			{
+				token: "b6-startup-token",
+				onFinish: (outcome) => { outcomeType = outcome.type; },
+				onFinalizeFailure: () => {},
+			},
+		);
+		await vi.waitFor(() => expect(pool2.stats().busy).toBe(1), { timeout: 3_000 });
+		expect(await pool2.abortPromptForTurnToken("b6-startup-token")).toBe(true);
+		await startingTurn;
+		expect(outcomeType).toBe("aborted");
+		expect(pool2.stats().busy).toBe(0);
 	});
 });

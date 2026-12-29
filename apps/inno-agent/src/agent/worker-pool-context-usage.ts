@@ -1,6 +1,7 @@
 import { logger } from "../logger.js";
 import type { SessionContextUsage } from "../shared/context-usage.js";
 import { sendDirectWorkerSessionOp } from "./worker-pool-ipc.js";
+import { waitForWorkerReady } from "./worker-pool-maintenance.js";
 import { modelKeyFromTarget, type WorkerRecord } from "./worker-pool-types.js";
 import type { TurnTargetModel } from "./worker-protocol.js";
 
@@ -23,14 +24,27 @@ export interface ContextUsageInspectHost {
 export class SessionContextUsageCache {
 	private readonly entries = new Map<string, { usage: SessionContextUsage; modelKey?: string }>();
 	private readonly pendingInspections = new Map<string, Promise<SessionContextUsage | null>>();
+	private readonly generations = new Map<string, number>();
+	private generationSeq = 0;
 
 	constructor(
 		private readonly onUpdated?: (sessionId: string, usage: SessionContextUsage, modelKey?: string) => void,
 		private readonly onInvalidated?: (sessionId: string) => void,
 	) {}
 
+	private bumpGeneration(sessionId: string): number {
+		const next = ++this.generationSeq;
+		this.generations.set(sessionId, next);
+		if (this.generations.size > 1_000) {
+			const oldestKey = this.generations.keys().next().value;
+			if (oldestKey) this.generations.delete(oldestKey);
+		}
+		return next;
+	}
+
 	cache(sessionId: string, usage: SessionContextUsage, modelKey?: string, persist = true): void {
 		if (usage.status !== "ready" && usage.status !== "pending") return;
+		this.bumpGeneration(sessionId);
 		this.entries.set(sessionId, { usage, modelKey });
 		if (this.entries.size > 500) {
 			const oldestKey = this.entries.keys().next().value;
@@ -59,10 +73,12 @@ export class SessionContextUsageCache {
 	}
 
 	clear(sessionId: string): void {
+		this.bumpGeneration(sessionId);
 		this.entries.delete(sessionId);
 	}
 
 	invalidate(sessionId: string): void {
+		this.bumpGeneration(sessionId);
 		this.entries.delete(sessionId);
 		try {
 			this.onInvalidated?.(sessionId);
@@ -103,11 +119,12 @@ export class SessionContextUsageCache {
 		if (!worker) return Promise.resolve(null);
 
 		host.markBusy(worker, sessionId);
+		const startGen = this.generations.get(sessionId) ?? 0;
 
 		const task = (async (): Promise<SessionContextUsage | null> => {
 			try {
-				await worker.readyPromise;
-				if (host.isShuttingDown() || worker.exited) return null;
+				await waitForWorkerReady(worker, opts?.signal);
+				if (host.isShuttingDown() || worker.exited || opts?.signal?.aborted) return null;
 				const usage = await sendDirectWorkerSessionOp<SessionContextUsage | null>(
 					worker,
 					"context_usage",
@@ -115,6 +132,18 @@ export class SessionContextUsageCache {
 					8_000,
 					sessionPath,
 				);
+				// Drop stale inspection results if cache was mutated/invalidated, a turn started, or target model changed.
+				const latestModelKey = modelKeyFromTarget(host.resolveTargetModelForSession(sessionId));
+				if (
+					host.isShuttingDown()
+					|| host.isSessionQuiesced(sessionId)
+					|| opts?.signal?.aborted
+					|| host.hasActiveTurnForSession(sessionId)
+					|| (this.generations.get(sessionId) ?? 0) !== startGen
+					|| latestModelKey !== modelKey
+				) {
+					return null;
+				}
 				if (usage && usage.sessionId === sessionId && (usage.status === "ready" || usage.status === "pending")) {
 					this.cache(sessionId, usage, modelKey, true);
 					return usage;

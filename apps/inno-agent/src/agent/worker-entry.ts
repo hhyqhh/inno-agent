@@ -12,6 +12,7 @@ import type { ImageContent } from "@earendil-works/pi-ai";
 import { sanitizeDisplayPiEvent } from "../utils/display-sanitize.js";
 import { setConfiguredLibreOfficePath, setManagedLibreOfficeDir } from "../office/engine-locator.js";
 import { getManagedLibreOfficeRoot } from "../office/libreoffice-installer.js";
+import { closeAllL2Memory } from "../memory/l2/l2-memory.js";
 import { closeStateDb } from "../storage/state-db.js";
 import { logger, runWithLogContext } from "../logger.js";
 import { installFetchLogger } from "../utils/fetch-logger.js";
@@ -493,6 +494,7 @@ async function handleMasterMessage(msg: MasterToWorkerMessage): Promise<void> {
 			if (workerDataDir) {
 				try { closeStateDb(workerDataDir); } catch { /* best effort */ }
 			}
+			try { closeAllL2Memory(); } catch { /* best effort */ }
 			process.exit(0);
 		}
 	}
@@ -509,5 +511,9 @@ process.on("message", (raw: unknown) => {
 process.on("disconnect", () => {
 	rejectAllPendingBridges("parent_disconnected");
 	rpcClient.failAll("parent_disconnected");
+	if (workerDataDir) {
+		try { closeStateDb(workerDataDir); } catch { /* best effort */ }
+	}
+	try { closeAllL2Memory(); } catch { /* best effort */ }
 	process.exit(0);
 });

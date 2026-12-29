@@ -89,14 +89,125 @@ export function sanitizeDisplayToolResult(result: unknown): unknown {
 	};
 }
 
+function sanitizeAssistantMessageEventForIpc(ev: unknown): unknown {
+	if (!ev || typeof ev !== "object") return ev;
+	const evRec = ev as Record<string, unknown>;
+	const evType = evRec.type;
+	if (typeof evType !== "string") return ev;
+	const contentIndex = typeof evRec.contentIndex === "number" ? evRec.contentIndex : undefined;
+
+	// High-frequency streaming deltas carry two full cumulative AssistantMessage
+	// snapshots (`event.message` + `assistantMessageEvent.partial`). Strip both
+	// so Worker -> Master JSON IPC stays O(delta) instead of O(N^2).
+	if (evType === "text_delta" || evType === "thinking_delta") {
+		return {
+			type: evType,
+			...(contentIndex !== undefined ? { contentIndex } : {}),
+			...(evRec.delta !== undefined ? { delta: evRec.delta } : {}),
+		};
+	}
+	if (evType === "text_start" || evType === "text_end" || evType === "thinking_start" || evType === "thinking_end") {
+		return {
+			type: evType,
+			...(contentIndex !== undefined ? { contentIndex } : {}),
+		};
+	}
+	if (evType === "toolcall_start" || evType === "toolcall_delta" || evType === "toolcall_end") {
+		const partialContent = (evRec.partial as { content?: unknown } | undefined)?.content;
+		const block = contentIndex !== undefined && Array.isArray(partialContent)
+			? partialContent[contentIndex] as Record<string, unknown> | undefined
+			: undefined;
+		const rawToolCall = evRec.toolCall && typeof evRec.toolCall === "object"
+			? evRec.toolCall as Record<string, unknown>
+			: undefined;
+		const isToolCallBlock = Boolean(
+			(block && typeof block === "object" && block.type === "toolCall")
+			|| rawToolCall
+			|| typeof evRec.toolName === "string",
+		);
+		if (!isToolCallBlock) {
+			return {
+				type: evType,
+				...(contentIndex !== undefined ? { contentIndex } : {}),
+				...(evType === "toolcall_delta" && typeof evRec.delta === "string" ? { delta: evRec.delta } : {}),
+			};
+		}
+		const toolCallId = (typeof block?.id === "string" && block.id)
+			|| (typeof rawToolCall?.id === "string" && rawToolCall.id)
+			|| (typeof evRec.toolCallId === "string" && evRec.toolCallId)
+			|| (contentIndex !== undefined ? `content-${contentIndex}` : undefined);
+		const toolName = (typeof block?.name === "string" && block.name)
+			|| (typeof rawToolCall?.name === "string" && rawToolCall.name)
+			|| (typeof evRec.toolName === "string" ? evRec.toolName : "");
+		const args = evType === "toolcall_end"
+			? (rawToolCall?.arguments !== undefined ? rawToolCall.arguments : block?.arguments)
+			: undefined;
+		return {
+			type: evType,
+			...(contentIndex !== undefined ? { contentIndex } : {}),
+			...(toolCallId ? { toolCallId } : {}),
+			...(toolName ? { toolName } : {}),
+			...(evType === "toolcall_delta" && typeof evRec.delta === "string" ? { delta: evRec.delta } : {}),
+			...(evType === "toolcall_end" && args !== undefined
+				? {
+					toolCall: {
+						...(toolCallId ? { id: toolCallId } : {}),
+						...(toolName ? { name: toolName } : {}),
+						arguments: args,
+					},
+				}
+				: {}),
+		};
+	}
+	if (evType === "error") {
+		const rawErr = evRec.error && typeof evRec.error === "object"
+			? evRec.error as Record<string, unknown>
+			: undefined;
+		return {
+			type: "error",
+			...(evRec.reason !== undefined ? { reason: evRec.reason } : {}),
+			...(rawErr
+				? {
+					error: {
+						...(rawErr.role !== undefined ? { role: rawErr.role } : {}),
+						...(rawErr.stopReason !== undefined ? { stopReason: rawErr.stopReason } : {}),
+						...(rawErr.errorMessage !== undefined ? { errorMessage: rawErr.errorMessage } : {}),
+					},
+				}
+				: {}),
+		};
+	}
+	// Strip heavy `partial` / `message` snapshots from lifecycle sub-events (start/done/etc.)
+	// while keeping scalar metadata used by systemEventFromPi.
+	const { partial: _partial, message: _message, ...rest } = evRec;
+	return rest;
+}
+
+function sanitizeMessageSummaryForIpc(message: unknown): unknown {
+	if (!message || typeof message !== "object") return message;
+	const { content: _content, ...rest } = message as Record<string, unknown>;
+	return rest;
+}
+
 /**
- * Strip inline binary payloads from PI runtime tool events before serializing
- * across Worker IPC or SSE streams without mutating the original PI event.
+ * Strip inline binary payloads and redundant cumulative message snapshots from
+ * PI runtime events before serializing across Worker IPC or SSE streams without
+ * mutating the original PI event.
  */
 export function sanitizeDisplayPiEvent<T>(event: T): T {
 	if (!event || typeof event !== "object") return event;
 	const rec = event as Record<string, unknown>;
-	if (rec.type === "tool_execution_end" && "result" in rec) {
+	if (rec.type === "message_update") {
+		const sanitizedAssistantEvent = sanitizeAssistantMessageEventForIpc(rec.assistantMessageEvent);
+		return {
+			type: "message_update",
+			...(sanitizedAssistantEvent !== undefined ? { assistantMessageEvent: sanitizedAssistantEvent } : {}),
+		} as T;
+	}
+	if (rec.type === "message_end" && "message" in rec) {
+		const sanitizedMessage = sanitizeMessageSummaryForIpc(rec.message);
+		if (sanitizedMessage !== rec.message) return { ...rec, message: sanitizedMessage } as T;
+	} else if (rec.type === "tool_execution_end" && "result" in rec) {
 		const sanitized = sanitizeDisplayToolResult(rec.result);
 		if (sanitized !== rec.result) return { ...rec, result: sanitized } as T;
 	} else if (rec.type === "tool_execution_update" && "partialResult" in rec) {

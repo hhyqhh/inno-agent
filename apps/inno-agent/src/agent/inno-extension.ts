@@ -8,6 +8,8 @@
  * - `bundled-plugins.ts`: shared-jiti loading of bundled third-party TS PI plugins
  */
 import { createBashTool, type ExtensionAPI, type ExtensionFactory, type ToolDefinition } from "@earendil-works/pi-coding-agent";
+import { num, opt, str } from "@earendil-works/pi-schema";
+import { toolObj } from "../shared/define-inno-tool.js";
 import { createBashEnvSpawnHook } from "../utils/subprocess-env.js";
 import { setDefaultModel, updateConfigAsync } from "../config.js";
 import { createDefaultCapabilities } from "../bootstrap/default-capabilities.js";
@@ -53,6 +55,31 @@ import {
 import { registerWorkspaceGuards } from "./extensions/workspace-guard.js";
 
 const INNO_VERSION = "0.0.1";
+
+/**
+ * Default and upper-bound wall-clock timeouts for agent `bash` calls.
+ * Prevents unbounded commands (e.g. `grep -rl` over multi-GB directories)
+ * from silently blocking a turn and queued steer messages indefinitely.
+ */
+export const DEFAULT_BASH_TIMEOUT_SECONDS = 60;
+export const MAX_BASH_TIMEOUT_SECONDS = 600;
+
+export function resolveBashTimeoutSeconds(requested?: number): {
+	timeoutSeconds: number;
+	appliedDefault: boolean;
+	clamped: boolean;
+} {
+	if (requested === undefined) {
+		return { timeoutSeconds: DEFAULT_BASH_TIMEOUT_SECONDS, appliedDefault: true, clamped: false };
+	}
+	if (typeof requested !== "number" || !Number.isFinite(requested) || requested <= 0) {
+		throw new Error("Invalid timeout: must be a positive finite number of seconds");
+	}
+	if (requested > MAX_BASH_TIMEOUT_SECONDS) {
+		return { timeoutSeconds: MAX_BASH_TIMEOUT_SECONDS, appliedDefault: false, clamped: true };
+	}
+	return { timeoutSeconds: requested, appliedDefault: false, clamped: false };
+}
 
 export type { ConfigHolder };
 export {
@@ -187,14 +214,42 @@ export function createInnoExtension(
 		// is active, pi-sandbox loads afterwards and wraps bash in OS sandboxing.
 		const bashEnvHook = createBashEnvSpawnHook({ mode: "scrub" });
 		const baseBashTool = createBashTool(paths.workspaceDir, { spawnHook: bashEnvHook });
+		const bashDescription = `${baseBashTool.description.replace(/\s*Optionally provide a timeout in seconds\.?\s*$/, "")} Defaults to a ${DEFAULT_BASH_TIMEOUT_SECONDS}s timeout (max ${MAX_BASH_TIMEOUT_SECONDS}s); pass \`timeout\` explicitly for legitimately long builds, installs, or test suites. Avoid unbounded recursive scans over large or binary directories (e.g. \`~\`, \`~/.codex\`, \`node_modules\`, SQLite files).`;
+		const bashParameters = toolObj({
+			command: str({ description: "Shell command to execute" }),
+			description: opt(str({
+				description: "Short human-readable summary of what this command does for the timeline UI (e.g. 'Check git status' or '生成 Word 文档'). Keep concise.",
+			})),
+			timeout: opt(num({
+				description: `Timeout in seconds (optional; defaults to ${DEFAULT_BASH_TIMEOUT_SECONDS}s, max ${MAX_BASH_TIMEOUT_SECONDS}s). Pass a larger value explicitly for long-running builds, installs, or test suites.`,
+			})),
+		});
 		pi.registerTool({
 			...baseBashTool,
+			description: bashDescription,
+			parameters: bashParameters as unknown as typeof baseBashTool.parameters,
 			execute: async (id, params, signal, onUpdate, ctx) => {
 				const effectiveCwd = ctx?.cwd || resolveActiveWorkspaceDir(paths, deps);
 				const scopedBash = effectiveCwd === paths.workspaceDir
 					? baseBashTool
 					: createBashTool(effectiveCwd, { spawnHook: bashEnvHook });
-				return scopedBash.execute(id, params, signal, onUpdate);
+				const { description: _description, ...execParams } = params as {
+					command: string;
+					timeout?: number;
+					description?: string;
+				};
+				const { timeoutSeconds, appliedDefault } = resolveBashTimeoutSeconds(execParams.timeout);
+				try {
+					return await scopedBash.execute(id, { ...execParams, timeout: timeoutSeconds }, signal, onUpdate);
+				} catch (err) {
+					if (err instanceof Error && /Command timed out after \d/.test(err.message)) {
+						const hint = appliedDefault
+							? `Tip: Default bash timeout is ${DEFAULT_BASH_TIMEOUT_SECONDS}s. Narrow the command scope (e.g. avoid recursive scans over large or binary directories) or retry with an explicit \`timeout\` (up to ${MAX_BASH_TIMEOUT_SECONDS}s) if this command legitimately needs longer.`
+							: `Tip: Narrow the command scope, avoid unbounded scans or interactive prompts, or split the work into smaller steps (max \`timeout\` is ${MAX_BASH_TIMEOUT_SECONDS}s).`;
+						throw new Error(`${err.message}\n\n${hint}`);
+					}
+					throw err;
+				}
 			},
 		});
 

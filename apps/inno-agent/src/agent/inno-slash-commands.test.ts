@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -9,10 +9,13 @@ import { closeL3Memory } from "../memory/l3/l3-memory.js";
 import { resolveRuntimePaths } from "../runtime.js";
 import {
 	createInnoExtension,
+	DEFAULT_BASH_TIMEOUT_SECONDS,
 	expandInnoSlashCommand,
 	INNO_SLASH_COMMAND_NAMES,
 	INNO_WEB_SAFE_COMMAND_NAMES,
 	isCompactNowCommand,
+	MAX_BASH_TIMEOUT_SECONDS,
+	resolveBashTimeoutSeconds,
 } from "./inno-extension.js";
 import { loadSmartCompactExtension } from "./smart-compact-extension.js";
 
@@ -176,5 +179,68 @@ describe("compact-now extension command", () => {
 		expect(ctx.ui.notify).toHaveBeenCalledWith("用法: /compact-now", "warning");
 		expect(ctx.compact).not.toHaveBeenCalled();
 		expect(pi.sendUserMessage).not.toHaveBeenCalled();
+	});
+
+	it("registers bash with an optional description parameter, default/max timeout guidance, and executes cleanly", async () => {
+		const config = smartConfig(false);
+		const { paths, pi } = setup(config);
+		mkdirSync(paths.workspaceDir, { recursive: true });
+		await createInnoExtension({ current: config }, paths)(pi);
+		const bashCall = (pi.registerTool as any).mock.calls.find(([tool]: [{ name?: string }]) => tool?.name === "bash");
+		expect(bashCall).toBeDefined();
+		const bashTool = bashCall[0];
+		expect(bashTool.parameters?.properties?.description).toBeDefined();
+		expect(bashTool.parameters?.properties?.timeout?.description).toContain(`${DEFAULT_BASH_TIMEOUT_SECONDS}s`);
+		expect(bashTool.parameters?.properties?.timeout?.description).toContain(`${MAX_BASH_TIMEOUT_SECONDS}s`);
+		expect(bashTool.description).toContain(`${DEFAULT_BASH_TIMEOUT_SECONDS}s`);
+		expect(bashTool.parameters?.required).toEqual(["command"]);
+		const result = await bashTool.execute(
+			"bash-desc-test",
+			{ command: "printf ok", description: "Check shell output" },
+			undefined,
+			undefined,
+			{ cwd: paths.workspaceDir },
+		);
+		expect(result.content?.[0]?.text).toContain("ok");
+	});
+
+	it("resolves bash timeout defaults, bounds, and invalid inputs", () => {
+		expect(resolveBashTimeoutSeconds(undefined)).toEqual({
+			timeoutSeconds: DEFAULT_BASH_TIMEOUT_SECONDS,
+			appliedDefault: true,
+			clamped: false,
+		});
+		expect(resolveBashTimeoutSeconds(25)).toEqual({
+			timeoutSeconds: 25,
+			appliedDefault: false,
+			clamped: false,
+		});
+		expect(resolveBashTimeoutSeconds(MAX_BASH_TIMEOUT_SECONDS + 120)).toEqual({
+			timeoutSeconds: MAX_BASH_TIMEOUT_SECONDS,
+			appliedDefault: false,
+			clamped: true,
+		});
+		expect(() => resolveBashTimeoutSeconds(0)).toThrow(/Invalid timeout/);
+		expect(() => resolveBashTimeoutSeconds(-10)).toThrow(/Invalid timeout/);
+		expect(() => resolveBashTimeoutSeconds(Number.NaN)).toThrow(/Invalid timeout/);
+		expect(() => resolveBashTimeoutSeconds(Number.POSITIVE_INFINITY)).toThrow(/Invalid timeout/);
+	});
+
+	it("aborts slow bash commands on timeout and returns an actionable tip", async () => {
+		const config = smartConfig(false);
+		const { paths, pi } = setup(config);
+		mkdirSync(paths.workspaceDir, { recursive: true });
+		await createInnoExtension({ current: config }, paths)(pi);
+		const bashCall = (pi.registerTool as any).mock.calls.find(([tool]: [{ name?: string }]) => tool?.name === "bash");
+		const bashTool = bashCall[0];
+		await expect(
+			bashTool.execute(
+				"bash-timeout-test",
+				{ command: "sleep 5", timeout: 0.2 },
+				undefined,
+				undefined,
+				{ cwd: paths.workspaceDir },
+			),
+		).rejects.toThrow(/Command timed out after 0\.2 seconds[\s\S]*Tip:/);
 	});
 });

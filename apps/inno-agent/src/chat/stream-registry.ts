@@ -264,7 +264,14 @@ function reduceStreamState(state: SessionStreamState, event: ChatStreamEvent): v
 			isError: event.isError === true,
 			finishedAt: new Date().toISOString(),
 		};
-		state.completedTools = [...state.completedTools.filter((item) => item.toolCallId !== toolCallId), completed];
+		const existingIdx = state.completedTools.findIndex((item) => item.toolCallId === toolCallId);
+		if (existingIdx >= 0) {
+			state.completedTools.splice(existingIdx, 1);
+		}
+		state.completedTools.push(completed);
+		if (state.completedTools.length > MAX_COMPLETED_STREAM_TOOLS) {
+			state.completedTools.splice(0, state.completedTools.length - MAX_COMPLETED_STREAM_TOOLS);
+		}
 		return;
 	}
 	if (event.type === "question") {
@@ -599,20 +606,32 @@ export function resolveTurnAssistantIndex(
 	return safeBaseline + 1;
 }
 
+const MAX_COMPLETED_STREAM_TOOLS = 200;
 const MAX_STREAM_HISTORY_EVENTS = 8_000;
+// Hysteresis target gives 2,000 events of headroom after trimming so long streams
+// do not trigger an O(8,000) rescan on every subsequent event.
+const TRIM_TARGET_STREAM_HISTORY_EVENTS = 6_000;
 // Keep a raw tail window unmerged so recent reconnect cursors (`after`) never
 // land inside a coalesced delta block and replay already-applied text.
 const PRESERVE_RAW_TAIL_EVENTS = 1_000;
 const MERGEABLE_DELTA_FIELDS: Record<string, string> = {
 	text_delta: "delta",
 	thinking_delta: "delta",
+	tool_call_delta: "argsDelta",
 };
 
 /**
  * Keep per-turn event history bounded on very long streaming turns by
- * coalescing runs of consecutive same-contentIndex text/thinking deltas in the
- * older prefix (leaving a raw tail intact for `after` replay cursors) and
- * trimming oldest entries if needed.
+ * coalescing runs of consecutive same-contentIndex text/thinking deltas and
+ * same-toolCallId tool argument deltas in the older prefix (leaving a raw tail
+ * intact for `after` replay cursors) and trimming oldest entries if needed.
+ *
+ * Tool argument deltas matter most here: one large `office_create_document`
+ * call can stream tens of thousands of chunks, and without coalescing it
+ * pushes the head of the turn (including the `ask_user_question` step an
+ * answered question card anchors to) out of the bounded history. When the
+ * compacted history is still too large, drop old merged delta blocks before
+ * any structural envelope so those steps can never be evicted.
  */
 function trimStreamHistory(state: SessionStreamState): void {
 	if (state.history.length <= MAX_STREAM_HISTORY_EVENTS) return;
@@ -622,15 +641,17 @@ function trimStreamHistory(state: SessionStreamState): void {
 		const item = state.history[i];
 		const field = MERGEABLE_DELTA_FIELDS[item.event.type];
 		const prev = compacted[compacted.length - 1];
+		const prevField = prev ? MERGEABLE_DELTA_FIELDS[prev.event.type] : undefined;
 		if (
-			field && prev && prev.event.type === item.event.type
+			field && prev && prev.event.type === item.event.type && prevField === field
 			&& prev.event.contentIndex === item.event.contentIndex
-			&& typeof prev.event[field] === "string"
+			&& (item.event.type !== "tool_call_delta" || (prev.event as { toolCallId?: string }).toolCallId === (item.event as { toolCallId?: string }).toolCallId)
+			&& typeof prev.event[prevField] === "string"
 			&& typeof item.event[field] === "string"
 		) {
 			prev.eventId = item.eventId;
 			prev.occurredAt = item.occurredAt;
-			prev.event = { ...prev.event, [field]: (prev.event[field] as string) + (item.event[field] as string) };
+			prev.event = { ...prev.event, [field]: (prev.event[prevField] as string) + (item.event[field] as string) };
 			continue;
 		}
 		compacted.push(item);
@@ -638,8 +659,18 @@ function trimStreamHistory(state: SessionStreamState): void {
 	for (let i = splitAt; i < state.history.length; i++) {
 		compacted.push(state.history[i]);
 	}
-	if (compacted.length > MAX_STREAM_HISTORY_EVENTS) {
-		state.history = compacted.slice(-MAX_STREAM_HISTORY_EVENTS);
+	if (compacted.length > TRIM_TARGET_STREAM_HISTORY_EVENTS) {
+		const overflow = compacted.length - TRIM_TARGET_STREAM_HISTORY_EVENTS;
+		const prefixEnd = Math.max(0, compacted.length - PRESERVE_RAW_TAIL_EVENTS);
+		const dropped = new Set<number>();
+		for (let i = 0; i < prefixEnd && dropped.size < overflow; i++) {
+			const type = compacted[i]!.event.type;
+			if (MERGEABLE_DELTA_FIELDS[type]) dropped.add(i);
+		}
+		const trimmed = dropped.size > 0 ? compacted.filter((_, index) => !dropped.has(index)) : compacted;
+		state.history = trimmed.length > TRIM_TARGET_STREAM_HISTORY_EVENTS
+			? trimmed.slice(-TRIM_TARGET_STREAM_HISTORY_EVENTS)
+			: trimmed;
 	} else {
 		state.history = compacted;
 	}

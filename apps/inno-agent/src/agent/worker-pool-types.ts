@@ -26,6 +26,8 @@ export interface WorkerPoolOptions {
 	maxOldSpaceMb?: number;
 	shutdownGraceMs?: number;
 	steerTimeoutMs?: number;
+	readyTimeoutMs?: number;
+	sessionOpTimeoutMs?: number;
 	/** Override worker script path (defaults to compiled `worker-entry.js` beside this module). */
 	workerEntryPath?: string;
 	/** Optional resolver mapping sessionPath -> workspace cwd when caller omits cwdOverride. */
@@ -87,13 +89,22 @@ export interface PendingSteerHandle {
 	timer: ReturnType<typeof setTimeout>;
 }
 
+export interface WorkerWaiter {
+	sessionId: string;
+	turnId?: string;
+	resolve: (worker: WorkerRecord) => void;
+	reject: (err: Error) => void;
+}
+
 export interface WorkerRecord {
 	id: string;
 	child: ChildProcess;
 	ready: boolean;
 	readyPromise: Promise<void>;
+	readyTimer?: ReturnType<typeof setTimeout> | null;
 	busy: boolean;
 	stale: boolean;
+	startupFailed?: boolean;
 	lastSessionId: string | null;
 	lastUsedAt: number;
 	spawnedAt?: number;
@@ -106,6 +117,8 @@ export interface WorkerRecord {
 }
 
 export const DEFAULT_STEER_TIMEOUT_MS = 3_000;
+export const DEFAULT_WORKER_READY_TIMEOUT_MS = 30_000;
+export const DEFAULT_SESSION_OP_TIMEOUT_MS = 30_000;
 
 /**
  * Force-kill a Worker along with any descendant processes (`bash`, `pi-sandbox`,

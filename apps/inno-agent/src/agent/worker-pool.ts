@@ -51,9 +51,14 @@ import {
 import {
 	dispatchPoolMaintenance,
 	executeWorkerRescueOp,
+	pickIdleWorker,
+	waitForAvailableWorker,
+	waitForWorkerReady,
 } from "./worker-pool-maintenance.js";
 import {
+	DEFAULT_SESSION_OP_TIMEOUT_MS,
 	DEFAULT_STEER_TIMEOUT_MS,
+	DEFAULT_WORKER_READY_TIMEOUT_MS,
 	defaultTargetModelFromConfig,
 	defaultWorkerEntryPath,
 	modelKeyFromTarget,
@@ -62,6 +67,7 @@ import {
 	sessionIdFromPath,
 	type WorkerPoolOptions,
 	type WorkerRecord,
+	type WorkerWaiter,
 } from "./worker-pool-types.js";
 import type {
 	MasterToWorkerMessage,
@@ -87,6 +93,8 @@ export class WorkerPoolExecutor implements AgentExecutor {
 	private readonly maxOldSpaceMb: number;
 	private readonly shutdownGraceMs: number;
 	private readonly steerTimeoutMs: number;
+	private readonly readyTimeoutMs: number;
+	private readonly sessionOpTimeoutMs: number;
 	private readonly workerEntryPath: string;
 	private readonly resolveCwd?: (sessionPath: string) => string | null;
 	private readonly resolveWorkspaceSnapshot?: (
@@ -110,15 +118,11 @@ export class WorkerPoolExecutor implements AgentExecutor {
 	private readonly workers = new Map<string, WorkerRecord>();
 	private readonly sessionQueues = new Map<string, SerialPromptQueue>();
 	private readonly activeTurnToWorker = new Map<string, WorkerRecord>();
+	private readonly pendingTurnAborts = new Map<string, AbortController>();
 	private readonly inFlightBySession = new Map<string, Set<Promise<unknown>>>();
 	private readonly quiescedSessions = new Set<string>();
 	private readonly activeQueueSession = new AsyncLocalStorage<string>();
-	private readonly waiters: Array<{
-		sessionId: string;
-		turnId?: string;
-		resolve: (worker: WorkerRecord) => void;
-		reject: (err: Error) => void;
-	}> = [];
+	private readonly waiters: WorkerWaiter[] = [];
 	private shuttingDown = false;
 	private workerSeq = 0;
 	private unexpectedExits = 0;
@@ -136,6 +140,9 @@ export class WorkerPoolExecutor implements AgentExecutor {
 		this.maxOldSpaceMb = options.maxOldSpaceMb ?? parsePositiveInt(process.env.INNO_WORKER_MAX_OLD_SPACE_MB, 1024, 256);
 		this.shutdownGraceMs = options.shutdownGraceMs ?? 2_000;
 		this.steerTimeoutMs = options.steerTimeoutMs ?? DEFAULT_STEER_TIMEOUT_MS;
+		this.readyTimeoutMs = options.readyTimeoutMs
+			?? parsePositiveInt(process.env.INNO_WORKER_READY_TIMEOUT_MS, DEFAULT_WORKER_READY_TIMEOUT_MS, 1_000);
+		this.sessionOpTimeoutMs = options.sessionOpTimeoutMs ?? DEFAULT_SESSION_OP_TIMEOUT_MS;
 		this.workerEntryPath = options.workerEntryPath ?? defaultWorkerEntryPath();
 		this.resolveCwd = options.resolveCwd;
 		this.resolveWorkspaceSnapshot = options.resolveWorkspaceSnapshot;
@@ -269,12 +276,8 @@ export class WorkerPoolExecutor implements AgentExecutor {
 	private pickImmediateWorkerForInspect(sessionId: string, allowSpawn = true): WorkerRecord | null {
 		const cap = this.effectiveMaxWorkers();
 		if (this.busyWorkerCount() >= cap) return null;
-		for (const w of this.workers.values()) {
-			if (!w.busy && !w.exited && !w.stale && w.lastSessionId === sessionId) return w;
-		}
-		for (const w of this.workers.values()) {
-			if (!w.busy && !w.exited && !w.stale) return w;
-		}
+		const idle = pickIdleWorker(this.workers.values(), sessionId);
+		if (idle) return idle;
 		return allowSpawn && this.workers.size < cap ? this.spawnWorker() : null;
 	}
 
@@ -336,6 +339,8 @@ export class WorkerPoolExecutor implements AgentExecutor {
 			id,
 			workerEntryPath: this.workerEntryPath,
 			maxOldSpaceMb: this.maxOldSpaceMb,
+			readyTimeoutMs: this.readyTimeoutMs,
+			shutdownGraceMs: this.shutdownGraceMs,
 			config: this.getConfig(),
 			paths: this.paths,
 			sandbox: this.sandbox,
@@ -373,47 +378,29 @@ export class WorkerPoolExecutor implements AgentExecutor {
 		});
 	}
 
-	private async acquireWorker(sessionId: string, turnId?: string): Promise<WorkerRecord> {
+	private async acquireWorker(sessionId: string, turnId?: string, signal?: AbortSignal): Promise<WorkerRecord> {
 		if (this.shuttingDown) throw new Error("WorkerPoolExecutor is shutting down");
+		if (signal?.aborted) throw new QueueTaskCancelledError("Worker acquisition cancelled");
 
 		let chosen: WorkerRecord | null = null;
-		// Respect dynamic maxWorkers shrink: never assign another worker if busy already meets cap.
 		const cap = this.effectiveMaxWorkers();
 		if (this.busyWorkerCount() < cap) {
-			// 1. Prefer an idle non-stale worker that last served this session (affinity).
-			for (const w of this.workers.values()) {
-				if (!w.busy && !w.exited && !w.stale && w.lastSessionId === sessionId) {
-					chosen = w;
-					break;
-				}
-			}
-			// 2. Otherwise pick any idle non-stale worker (warm pool).
-			if (!chosen) {
-				for (const w of this.workers.values()) {
-					if (!w.busy && !w.exited && !w.stale) {
-						chosen = w;
-						break;
-					}
-				}
-			}
-			// 3. Otherwise spawn a fresh worker if below capacity.
+			chosen = pickIdleWorker(this.workers.values(), sessionId);
 			if (!chosen && this.workers.size < cap) {
 				chosen = this.spawnWorker();
 			}
 		}
 
-		if (chosen) {
-			this.markBusy(chosen, sessionId);
-			await chosen.readyPromise;
-			return chosen;
+		const worker = chosen
+			? (this.markBusy(chosen, sessionId), chosen)
+			: await waitForAvailableWorker(this.waiters, sessionId, turnId, signal);
+		try {
+			await waitForWorkerReady(worker, signal);
+		} catch (err) {
+			this.releaseWorker(worker);
+			throw err;
 		}
-
-		// 4. Pool is at capacity — queue until a worker is released or cancelled.
-		const waited = await new Promise<WorkerRecord>((resolve, reject) => {
-			this.waiters.push({ sessionId, turnId, resolve, reject });
-		});
-		await waited.readyPromise;
-		return waited;
+		return worker;
 	}
 
 	private markBusy(worker: WorkerRecord, sessionId?: string): void {
@@ -558,12 +545,17 @@ export class WorkerPoolExecutor implements AgentExecutor {
 			cwdOverride,
 			imageFallbackPrompt,
 			attachmentContext,
-			acquireWorker: (sid, tid) => this.acquireWorker(sid, tid),
+			acquireWorker: (sid, tid, sig) => this.acquireWorker(sid, tid, sig),
 			releaseWorker: (worker) => this.releaseWorker(worker),
+			registerPendingTurnAbort: (id, ac) => { this.pendingTurnAborts.set(id, ac); },
+			unregisterPendingTurnAbort: (id) => { this.pendingTurnAborts.delete(id); },
 			resolveWorkspaceSnapshot: this.resolveWorkspaceSnapshot,
 			resolveCwd: this.resolveCwd,
 			resolveTargetModel: (sid) => this.resolveTargetModelForSession(sid),
-			registerActiveTurn: (id, rec) => { this.activeTurnToWorker.set(id, rec); },
+			registerActiveTurn: (id, rec) => {
+				this.activeTurnToWorker.set(id, rec);
+				this.pendingTurnAborts.delete(id);
+			},
 			unregisterActiveTurn: (id) => { this.activeTurnToWorker.delete(id); },
 		})));
 
@@ -614,6 +606,11 @@ export class WorkerPoolExecutor implements AgentExecutor {
 			this.send(worker, { type: "turn:abort", turnId: token, reason: "cancelled" });
 			return true;
 		}
+		const pendingAbort = this.pendingTurnAborts.get(token);
+		if (pendingAbort) {
+			if (!pendingAbort.signal.aborted) pendingAbort.abort("cancelled");
+			return true;
+		}
 		// If the turn is still waiting in the pool queue, evict it immediately.
 		const waiterIdx = this.waiters.findIndex((waiter) => waiter.turnId === token);
 		if (waiterIdx !== -1) {
@@ -650,7 +647,7 @@ export class WorkerPoolExecutor implements AgentExecutor {
 		return false;
 	}
 
-	private async runSessionOp<T>(
+	private runSessionOp<T>(
 		sessionPath: string | undefined,
 		op: SessionOpKind,
 		payload?: Record<string, unknown>,
@@ -658,15 +655,20 @@ export class WorkerPoolExecutor implements AgentExecutor {
 	): Promise<T> {
 		const sessionId = sessionPath ? sessionIdFromPath(sessionPath) : "__global__";
 		const queue = this.getSessionQueue(sessionId);
+		let resolveSlot!: () => void;
+		const slotDone = new Promise<void>((resolve) => { resolveSlot = resolve; });
 		const task = queue.enqueue(async () => {
-			const worker = await this.acquireWorker(sessionId);
+			if (opts?.signal?.aborted) throw new QueueTaskCancelledError();
+			const worker = await this.acquireWorker(sessionId, undefined, opts?.signal);
 			try {
-				return await sendDirectWorkerSessionOp<T>(worker, op, payload, 30_000, sessionPath);
+				if (opts?.signal?.aborted) throw new QueueTaskCancelledError();
+				return await sendDirectWorkerSessionOp<T>(worker, op, payload, this.sessionOpTimeoutMs, sessionPath);
 			} finally {
 				this.releaseWorker(worker);
 			}
-		}, opts);
-		return this.trackSessionFlight(sessionId, task);
+		}, { signal: opts?.signal, onSlotSettled: resolveSlot });
+		this.trackSessionFlight(sessionId, slotDone);
+		return task;
 	}
 
 	async branchSessionBeforeUserMessage(

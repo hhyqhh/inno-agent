@@ -263,6 +263,36 @@ describe("StreamRegistry history bounds", () => {
 		})();
 		expect(tailReplay.join("").length).toBe(150);
 	});
+
+	it("coalesces tool argument deltas without evicting earlier structural events like the question step", () => {
+		const registry = new StreamRegistry();
+		const state = registry.createTurn({
+			sessionId: "s-tool-args.jsonl",
+			clientRequestId: "req-tool-args",
+			workspaceId: "tmp",
+			workspaceRoot: "/tmp",
+			inputSnapshot: { prompt: "long tool args", submittedAt: new Date().toISOString(), images: [] },
+			baselineMessageCount: 0,
+			baselineSessionRevision: "rev-0",
+		});
+		registry.publishStreamEvent(state, { type: "stream_state", status: "queued" });
+		registry.publishStreamEvent(state, { type: "stream_state", status: "running" });
+		registry.publishStreamEvent(state, { type: "question", questionId: "q1", toolCallId: "tool-q", params: { questions: [] } });
+		registry.publishStreamEvent(state, { type: "question_resolved", questionId: "q1" });
+		for (let i = 0; i < 10_000; i++) {
+			registry.publishStreamEvent(state, {
+				type: "tool_call_delta",
+				toolCallId: "call-1",
+				toolName: "office_create_document",
+				argsDelta: "a",
+			});
+		}
+		// 10 000 deltas collapse into one merged prefix block plus the raw tail.
+		expect(state.history.length).toBeLessThan(4_000);
+		expect(state.history.some((item) => item.event.type === "question" && item.event.questionId === "q1")).toBe(true);
+		const deltas = state.history.filter((item) => item.event.type === "tool_call_delta");
+		expect(deltas.map((item) => String(item.event.argsDelta ?? "")).join("").length).toBe(10_000);
+	});
 });
 
 describe("StreamRegistry external session runs", () => {
@@ -322,5 +352,23 @@ describe("StreamRegistry TurnLedgerAdapter hooks", () => {
 		expect(terminal?.event.type).toBe("done");
 		expect(received).toEqual(["done"]);
 		expect(ledger.recordFinished).toHaveBeenCalledTimes(1);
+	});
+
+	it("trims oversized non-mergeable histories with hysteresis and caps completedTools (P10)", () => {
+		const registry = new StreamRegistry();
+		const state = create(registry, "s-long.jsonl");
+		registry.publishStreamEvent(state, { type: "stream_state", status: "running" });
+		for (let i = 0; i < 8_005; i += 1) {
+			registry.publishStreamEvent(state, { type: "custom_step", index: i });
+		}
+		// Hysteresis drops from 8,001 to 6,000, leaving ~2,000 slots of headroom.
+		expect(state.history.length).toBeLessThanOrEqual(6_010);
+
+		for (let i = 0; i < 250; i += 1) {
+			registry.publishStreamEvent(state, { type: "tool_start", toolCallId: `tc-${i}`, toolName: "read" });
+			registry.publishStreamEvent(state, { type: "tool_end", toolCallId: `tc-${i}`, toolName: "read", result: "ok" });
+		}
+		expect(state.completedTools.length).toBeLessThanOrEqual(200);
+		expect(state.completedTools.at(-1)?.toolCallId).toBe("tc-249");
 	});
 });

@@ -4,9 +4,12 @@ import { getWindowResizeBounds, WINDOW_RESIZE_EDGES } from "./window-resize.js";
 import { createDesktopUpdater } from "./updater.js";
 import {
   blockUntrustedNavigation as blockUntrustedNavigationGuard,
+  isCloseDialogCopy,
   isSafeDirectoryOpenPath,
   isSafeOpenPath,
   isTrustedWindowFrame as isTrustedWindowFrameOnPort,
+  isWindowExpansionRequest,
+  isWindowExpansionSide,
 } from "./ipc-security.js";
 import { createLoadingOverlayController } from "./loading-overlay.js";
 import { createSearchWindowController } from "./search-window.js";
@@ -251,21 +254,6 @@ let closeDialogCopy = {
   remember: "记住我的选择",
 };
 
-function isCloseDialogCopy(value) {
-  if (!value || typeof value !== "object") return false;
-  const copy = value;
-  const buttons = copy.buttons;
-  return typeof copy.title === "string"
-    && typeof copy.message === "string"
-    && typeof copy.detail === "string"
-    && typeof copy.remember === "string"
-    && buttons
-    && typeof buttons === "object"
-    && typeof buttons.hide === "string"
-    && typeof buttons.quit === "string"
-    && typeof buttons.cancel === "string";
-}
-
 function isTrustedWindowFrame(event, targetWindow) {
   return isTrustedWindowFrameOnPort(event, targetWindow, serverProcessManager.getPort());
 }
@@ -485,18 +473,6 @@ ipcMain.on("inno-search-open-result", (event, result) => {
 });
 
 const MAX_WINDOW_EXPANSION = 1200;
-
-function isWindowExpansionSide(value) {
-  return value === "left" || value === "right";
-}
-
-function isWindowExpansionRequest(value) {
-  return value
-    && typeof value === "object"
-    && isWindowExpansionSide(value.side)
-    && Number.isFinite(value.additionalWidth)
-    && value.additionalWidth >= 0;
-}
 
 ipcMain.handle("inno-expand-window-width", (event, request) => {
   if (!isWindowExpansionRequest(request)

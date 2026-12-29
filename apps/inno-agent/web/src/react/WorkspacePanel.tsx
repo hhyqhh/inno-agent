@@ -1,22 +1,17 @@
-import { Component, lazy, memo, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ErrorInfo, type ReactNode } from "react";
+import { lazy, memo, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal, flushSync } from "react-dom";
 import { useTranslation } from "react-i18next";
-import type { TFunction } from "i18next";
 import { Maximize2, Minimize2, Terminal as TerminalIcon } from "lucide-react";
 import { getDesktopBridge, isDesktopApp } from "../platform/desktop-bridge.js";
-import { DESKTOP_SPLIT_BORDER_WIDTH, getEffectiveWorkspaceWidth, getMaximumWorkspaceWidth, getSidebarLayoutWidth, hasWorkbenchSidebar, WORKSPACE_MAX_WIDTH, WORKSPACE_MIN_WIDTH, WORKSPACE_QUARTER_MIN_WIDTH } from "../stores/app-layout.js";
+import { DESKTOP_SPLIT_BORDER_WIDTH, getEffectiveWorkspaceWidth, getSidebarLayoutWidth, hasWorkbenchSidebar, WORKSPACE_MAX_WIDTH, WORKSPACE_MIN_WIDTH, WORKSPACE_QUARTER_MIN_WIDTH } from "../stores/app-layout.js";
 import { useAppStore, type WorkspaceMode } from "../stores/app-store.js";
 import { useSettingsStore } from "../stores/settings-store.js";
 import { useSessionsStore } from "../stores/sessions-store.js";
 import { useTerminalStore } from "../stores/terminal-store.js";
 import { useWorkspaceStore } from "../stores/workspace-store.js";
 import { ensureWindowForPanel } from "../stores/window-expansion.js";
-import { createWebLogger } from "../utils/logger.js";
 import { isReducedMotionPreferred } from "../utils/reduce-motion.js";
-
-const workspacePanelLogger = createWebLogger("workspace-panel");
 import {
-	Button,
 	IconButton,
 	RESIZE_COLLAPSE_THRESHOLD,
 	Tooltip,
@@ -27,7 +22,14 @@ import {
 import { STREAMING_PREVIEW_TAB, WORKSPACE_PREVIEW_TABS_ID, WorkspacePreviewTabs } from "./WorkspacePreviewTabs.js";
 import { BtwDockedPanel } from "./BtwPanel.js";
 import { TerminalDockedPanel } from "./terminal/TerminalDrawer.js";
-import { isDynamicImportError, recoverFromDynamicImportError } from "../utils/dynamic-import-recovery.js";
+import {
+	clampResizeWidth,
+	getBrowserFullscreenWidth,
+	getMaximumSplitWidth,
+	waitForWindowLayoutToSettle,
+	WorkspaceContentErrorBoundary,
+	type WorkspaceResizeStart,
+} from "./workspace-panel-helpers.js";
 
 interface WorkspacePanelProps {
 	mode: WorkspaceMode;
@@ -42,141 +44,9 @@ interface WorkspacePanelProps {
 	onPreviewFile(width: number): void | Promise<void>;
 }
 
-interface WorkspaceResizeStart {
-	pointerId: number;
-	clientX: number;
-	width: number;
-}
-
 const RESIZE_FULLSCREEN_THRESHOLD = 24;
 // Editors stay mounted under inert containers when another tab is selected.
 const ACTIVE_PPTX_VIEWPORT = "[data-pptx-viewport]:not([inert] *)";
-
-function clampResizeWidth(width: number, mode: WorkspaceMode, maxWidth: number): number {
-	const minWidth = mode === "quarter" ? WORKSPACE_QUARTER_MIN_WIDTH : WORKSPACE_MIN_WIDTH;
-	return Math.max(minWidth, Math.min(Math.max(minWidth, maxWidth), Math.round(width)));
-}
-
-function getBrowserFullscreenWidth(panel: HTMLElement | null): number {
-	// Narrow session drawers overlay both panes and consume none of their width.
-	const layoutWidth = panel?.parentElement?.getBoundingClientRect().width || window.innerWidth;
-	const appState = useAppStore.getState();
-	const sidebarWidth = hasWorkbenchSidebar(window.innerWidth, false)
-		? getSidebarLayoutWidth(appState.sidebarCollapsed, true, appState.sidebarWidth) : 0;
-	return layoutWidth - sidebarWidth;
-}
-
-function getMaximumSplitWidth(mode: WorkspaceMode, viewportWidth = window.innerWidth): number {
-	const appState = useAppStore.getState();
-	return getMaximumWorkspaceWidth(viewportWidth, appState.sidebarCollapsed, mode,
-		hasWorkbenchSidebar(viewportWidth, isDesktopApp()), appState.sidebarWidth);
-}
-
-function waitForWindowLayoutToSettle(): Promise<void> {
-	if (typeof window === "undefined" || typeof window.requestAnimationFrame !== "function") return Promise.resolve();
-	return new Promise((resolve) => {
-		window.requestAnimationFrame(() => {
-			window.requestAnimationFrame(() => resolve());
-		});
-	});
-}
-
-class WorkspaceContentErrorBoundary extends Component<
-	{
-		resetKey: string;
-		onRetry(): void;
-		t: TFunction;
-		inline?: boolean;
-		children: ReactNode;
-	},
-	{ error: Error | null }
-> {
-	state: { error: Error | null } = { error: null };
-
-	static getDerivedStateFromError(error: Error) {
-		return { error };
-	}
-
-	componentDidCatch(error: Error, info: ErrorInfo) {
-		if (recoverFromDynamicImportError(error)) return;
-		workspacePanelLogger.error("failed to render lazy content", error, info);
-	}
-
-	componentDidUpdate(prevProps: { resetKey: string }) {
-		if (prevProps.resetKey !== this.props.resetKey && this.state.error) {
-			this.setState({ error: null });
-		}
-	}
-
-	render() {
-		if (this.state.error) {
-			const { t, inline } = this.props;
-			if (inline) {
-				return (
-					<div className="flex min-w-0 flex-1 items-center gap-2 text-xs text-[var(--inno-danger)]">
-						<span className="truncate">{t("workspacePanel.loadFailed", "面板加载失败")}</span>
-						<Button
-							variant="ghost"
-							size="xs"
-							shape="pill"
-							onClick={() => {
-								if (isDynamicImportError(this.state.error)) {
-									window.location.reload();
-									return;
-								}
-								this.setState({ error: null });
-								this.props.onRetry();
-							}}
-						>
-							{t("workspacePanel.retryPanel", "重试面板")}
-						</Button>
-					</div>
-				);
-			}
-			return (
-				<div className="flex h-full flex-col items-center justify-center gap-2 px-6 text-center">
-					<div className="text-sm font-medium text-[var(--inno-text)]">{t("workspacePanel.loadFailed", "面板加载失败")}</div>
-					<div className="max-w-sm text-xs text-[var(--inno-text-muted)]">
-						{t("workspacePanel.loadFailedHint", "请切换标签页，或关闭后重新打开面板重试。")}
-					</div>
-					{this.state.error.message ? (
-						<div className="max-w-sm break-words text-xs text-[var(--inno-danger)]">
-							{this.state.error.message}
-						</div>
-					) : null}
-					<Button
-						variant="primary"
-						size="xs"
-						shape="pill"
-						onClick={() => {
-							// A failed dynamic import is cached by the browser for the
-							// current document. Re-mounting React.lazy with the same
-							// specifier only returns the same rejected module promise;
-							// reload the document so Vite can provide a fresh chunk graph.
-							if (isDynamicImportError(this.state.error)) {
-								window.location.reload();
-								return;
-							}
-							this.setState({ error: null });
-							this.props.onRetry();
-						}}
-					>
-						{t("workspacePanel.retryPanel", "重试面板")}
-					</Button>
-					<Button
-						variant="ghost"
-						size="xs"
-						className="underline underline-offset-2"
-						onClick={() => window.location.reload()}
-					>
-						{t("workspacePanel.refreshPage", "刷新页面")}
-					</Button>
-				</div>
-			);
-		}
-		return this.props.children;
-	}
-}
 
 type PanelSurface = "preview" | "btw" | "terminal";
 

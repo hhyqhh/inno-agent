@@ -16,6 +16,7 @@ import {
 import type { InnoModelInfo } from "../../types/settings.js";
 import {
 	Button,
+	type ContextMenuItem,
 	DropdownMenu,
 	DropdownMenuContent,
 	DropdownMenuLabel,
@@ -30,6 +31,16 @@ import { ProviderIcon } from "./AddProviderWizard.js";
 import { findPreset } from "./provider-presets.js";
 import { formatTokens } from "./shared.js";
 import { vendorIconForModel } from "./vendor-icons.js";
+
+export type ModelsTab = "models" | "providers";
+export type ModelSortField = "contextWindow" | "maxTokens";
+export type ModelFilterKind = "all" | "vision" | "text" | "reasoning";
+export type ProviderPage = null | { type: "add" } | { type: "edit"; providerId: string };
+export interface RowContextState {
+	x: number;
+	y: number;
+	items: ContextMenuItem[];
+}
 
 export function moveArrayItem<T>(list: readonly T[], from: number, to: number): T[] {
 	if (from < 0 || to < 0 || from >= list.length || to >= list.length || from === to) return [...list];

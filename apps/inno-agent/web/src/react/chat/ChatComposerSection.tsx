@@ -10,20 +10,17 @@ import {
 	useState,
 	type ChangeEvent,
 	type ClipboardEvent,
-	type ReactNode,
 	type SetStateAction,
 } from "react";
 import { useTranslation } from "react-i18next";
 import { fetchSlashCommands, type SlashCommandItem } from "../../api/commands.js";
-import type { CreateSessionInput, SessionMeta } from "../../api/sessions.js";
-import type { WorkspaceMeta } from "../../api/workspaces.js";
+import type { SessionMeta } from "../../api/sessions.js";
 import { useShallow } from "zustand/react/shallow";
 import { useAppStore } from "../../stores/app-store.js";
 import { useChatStore } from "../../stores/chat-store.js";
 import { useSessionsStore } from "../../stores/sessions-store.js";
 import { useSettingsStore } from "../../stores/settings-store.js";
 import { useWorkspaceStore } from "../../stores/workspace-store.js";
-import type { ChatMessage } from "../../types/chat.js";
 import type { InnoModelInfo, InnoThinkingLevel } from "../../types/settings.js";
 import { DEFAULT_UPLOAD_MAX_BYTES, DEFAULT_UPLOAD_MAX_LABEL, getOversizedFiles } from "../../utils/upload-limits.js";
 import { isLiveLayoutResizing } from "../hooks.js";
@@ -53,57 +50,18 @@ import type { EngineAttachmentItem } from "./smart-input/engine.js";
 import type { KwRange } from "./smart-input/rules.js";
 import { SmartInputOverlay, type SmartPanelState } from "./smart-input/SmartInputOverlay.js";
 import { useSmartInput } from "./smart-input/useSmartInput.js";
-import type { WsMode } from "./useChatWorkspace.js";
 import { cacheSlashCommands, createComposerRuntime, evictComposerRuntimeIfIdle, getComposerRuntime, notifyRuntime, syncComposerDraftState, type ComposerRuntime } from "./composer/composer-runtime.js";
+import type { ChatComposerSectionHandle, ChatComposerSectionProps } from "./composer/composer-types.js";
 import { useComposerMenus } from "./composer/useComposerMenus.js";
 import { useComposerSubmission } from "./composer/useComposerSubmission.js";
 import { useSkillQuickPrompt } from "./composer/useSkillQuickPrompt.js";
 
-export { createComposerRuntime, getComposerRuntime, type ComposerRuntime };
+export { createComposerRuntime, getComposerRuntime, type ChatComposerSectionHandle, type ChatComposerSectionProps, type ComposerRuntime };
 
 const SMART_HOVER_OPEN_MS = 250;
 // Stable fallbacks so selectors do not allocate fresh arrays on cold boot / idle.
 const EMPTY_MODELS: InnoModelInfo[] = [];
 const EMPTY_SESSIONS: SessionMeta[] = [];
-
-export interface ChatComposerSectionHandle {
-	focusInput: () => void;
-	loadMessageForEdit: (message: ChatMessage) => void;
-	clearEditTarget: () => void;
-	insertSkillPrompt: (skillName: string, promptText: string) => void;
-	fillPrompt: (promptText: string) => void;
-}
-
-export interface ChatComposerSectionProps {
-	runtime: ComposerRuntime;
-	placeholder: string;
-	isWelcome: boolean;
-	currentSessionId: string | null;
-	openingSessionId: string | null;
-	contextUsageRevision: number;
-	sessionsList?: SessionMeta[];
-	workspacesList: WorkspaceMeta[];
-	wsMode: WsMode;
-	wsExistingId: string;
-	uploadWorkspaceId: string | undefined | null;
-	activeWorkspaceId: string | null;
-	hasConversationStatus: boolean;
-	chatIsSending: boolean;
-	chatIsLoadingHistory: boolean;
-	chatMessageCount: number;
-	jobStreaming: boolean;
-	canReconnect: boolean;
-	hasPendingQuestion: boolean;
-	workspaceControl?: ReactNode;
-	layoutShiftKey: number;
-	buildSessionInput: () => CreateSessionInput | { __error: string };
-	onWsError: (error: string) => void;
-	onUploadingChange: (uploading: boolean) => void;
-	onPinBottomForSend: () => void;
-	onSyncComposerClearance: (height: number) => void;
-	onOpenFilePreview: (path: string, workspaceId?: string | null) => void;
-	onOpenSkillPanel: (skillName: string) => void;
-}
 
 /**
  * Stateful composer container that owns draft text, file/image staging,

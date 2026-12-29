@@ -8,24 +8,21 @@
 		"apps/showcase/src"
 	],
 	"overrides": {
-		"apps/inno-agent/src/agent/pi-session-runtime.ts": 1039,
-		"apps/inno-agent/src/server-app.ts": 886,
-		"apps/inno-agent/src/server/routes/sessions.ts": 896,
+		"apps/inno-agent/src/agent/pi-session-runtime.ts": 933,
+		"apps/inno-agent/src/server-app.ts": 885,
+		"apps/inno-agent/src/server/routes/sessions.ts": 892,
 		"apps/inno-agent/src/showcase/case-exporter.ts": 884,
-		"apps/inno-agent/src/storage/state-db.ts": 1069,
-		"apps/inno-agent/web/src/react/App.tsx": 855,
-		"apps/inno-agent/web/src/react/chat/ChatComposerSection.tsx": 983,
-		"apps/inno-agent/web/src/react/chat/ChatConversation.tsx": 1043,
-		"apps/inno-agent/web/src/react/chat/smart-input/engine.ts": 1083,
-		"apps/inno-agent/web/src/react/home/WorkspaceConfigurationDialog.tsx": 1046,
-		"apps/inno-agent/web/src/react/markdown/ArtifactRenderers.tsx": 911,
+		"apps/inno-agent/src/storage/state-db.ts": 1053,
+		"apps/inno-agent/web/src/react/App.tsx": 842,
+		"apps/inno-agent/web/src/react/chat/ChatComposerSection.tsx": 946,
+		"apps/inno-agent/web/src/react/chat/ChatConversation.tsx": 975,
+		"apps/inno-agent/web/src/react/chat/smart-input/engine.ts": 1082,
+		"apps/inno-agent/web/src/react/home/WorkspaceConfigurationDialog.tsx": 1043,
 		"apps/inno-agent/web/src/react/notebook/GraphView.tsx": 1069,
-		"apps/inno-agent/web/src/react/SessionSidebar.tsx": 1054,
-		"apps/inno-agent/web/src/react/ui/NoticeHost.tsx": 976,
-		"apps/inno-agent/web/src/react/WorkspacePanel.tsx": 862,
-		"apps/inno-agent/web/src/stores/btw-store.ts": 871,
-		"apps/inno-agent/web/src/stores/workspace-store.ts": 909,
-		"apps/inno-agent/web/src/utils/chat-trace.ts": 879,
-		"electron/main.js": 982
+		"apps/inno-agent/web/src/react/SessionSidebar.tsx": 1050,
+		"apps/inno-agent/web/src/react/ui/NoticeHost.tsx": 905,
+		"apps/inno-agent/web/src/stores/btw-store.ts": 865,
+		"apps/inno-agent/web/src/stores/workspace-store.ts": 886,
+		"electron/main.js": 963
 	}
 }

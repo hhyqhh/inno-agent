@@ -106,3 +106,31 @@ export function blockUntrustedNavigation(webContents, { getServerPort, loadingHt
   webContents.on("will-navigate", guard);
   webContents.on("will-redirect", guard);
 }
+
+/** Validate localized copy payloads sent over desktop close-dialog IPC. */
+export function isCloseDialogCopy(value) {
+  if (!value || typeof value !== "object") return false;
+  const copy = value;
+  const buttons = copy.buttons;
+  return typeof copy.title === "string"
+    && typeof copy.message === "string"
+    && typeof copy.detail === "string"
+    && typeof copy.remember === "string"
+    && buttons
+    && typeof buttons === "object"
+    && typeof buttons.hide === "string"
+    && typeof buttons.quit === "string"
+    && typeof buttons.cancel === "string";
+}
+
+export function isWindowExpansionSide(value) {
+  return value === "left" || value === "right";
+}
+
+export function isWindowExpansionRequest(value) {
+  return value
+    && typeof value === "object"
+    && isWindowExpansionSide(value.side)
+    && Number.isFinite(value.additionalWidth)
+    && value.additionalWidth >= 0;
+}

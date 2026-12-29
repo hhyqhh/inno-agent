@@ -27,7 +27,6 @@ import type { InnoModelInfo, InnoProviderModel as ProviderModel, InnoSettings } 
 import {
 	Button,
 	ContextMenu,
-	type ContextMenuItem,
 	DropdownMenu,
 	DropdownMenuChoiceItem,
 	DropdownMenuContent,
@@ -48,27 +47,21 @@ import { extractHost, formatTokens, modelFacetIconUrl, modelKey, sortByKeyOrder 
 import { ProviderFlowView } from "./AddProviderWizard.js";
 import {
 	ModelBrandTile,
+	type ModelFilterKind as FilterKind,
+	type ModelSortField as SortField,
+	type ModelsTab,
 	moveArrayItem,
 	type ProviderFilterKind,
+	type ProviderPage,
 	ProviderRow,
 	type ProviderSortField,
 	ProviderToolbarMenus,
+	type RowContextState,
 	SortableModelRow,
 } from "./ModelListCards.js";
 import { ModelParamPanel } from "./ModelParamPanel.js";
 import { findCatalogModel } from "./model-catalog.js";
 import { findPreset, presetDisplayName } from "./provider-presets.js";
-
-type ModelsTab = "models" | "providers";
-type SortField = "contextWindow" | "maxTokens";
-type FilterKind = "all" | "vision" | "text" | "reasoning";
-type ProviderPage = null | { type: "add" } | { type: "edit"; providerId: string };
-
-interface RowContextState {
-	x: number;
-	y: number;
-	items: ContextMenuItem[];
-}
 
 /* ---------- Models category page ---------- */
 

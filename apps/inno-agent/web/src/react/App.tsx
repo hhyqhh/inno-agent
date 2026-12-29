@@ -11,7 +11,7 @@ import { useThemeStore } from "../stores/theme-store.js";
 import { DesktopWindowResizeHandles } from "./DesktopWindowResizeHandles.js";
 import { DesktopCloseConfirmModal } from "./DesktopCloseConfirmModal.js";
 import { useSessionsStore } from "../stores/sessions-store.js";
-import { useWorkspacesStore } from "../stores/workspaces-store.js";
+import { initializeApp, navigateAppSearchResult } from "./app-search.js";
 import { useChatStore } from "../stores/chat-store.js";
 import { useTerminalStore } from "../stores/terminal-store.js";
 import { useWorkspaceStore } from "../stores/workspace-store.js";
@@ -41,7 +41,6 @@ import {
 	hasWorkbenchSidebar,
 	getEffectiveWorkspaceWidth,
 	getSidebarLayoutWidth,
-	WORKSPACE_DEFAULT_WIDTH,
 	WORKSPACE_MIN_WIDTH,
 } from "../stores/app-layout.js";
 import { ensureWindowForPanel, isProgrammaticWindowExpanding, type WindowExpansionSide } from "../stores/window-expansion.js";
@@ -55,18 +54,6 @@ import {
 const SettingsOverlay = lazy(() => import("./settings/SettingsOverlay.js").then((module) => ({ default: module.SettingsOverlay })));
 const Notebook = lazy(() => import("./Notebook.js").then((module) => ({ default: module.Notebook })));
 const SearchPanel = lazy(() => import("./SearchPanel.js").then((module) => ({ default: module.SearchPanel })));
-
-let initializationPromise: Promise<void> | null = null;
-
-function initializeApp(): Promise<void> {
-	if (initializationPromise) return initializationPromise;
-	initializationPromise = (async () => {
-		await Promise.all([useSessionsStore.getState().load(), useWorkspacesStore.getState().load()]);
-		const requestedSession = new URL(window.location.href).searchParams.get("session");
-		if (requestedSession) await useSessionsStore.getState().openSession(requestedSession, { historyMode: "none" });
-	})();
-	return initializationPromise;
-}
 
 // Self-subscribing terminal toggle so terminal/surface updates do not re-render MainApp.
 const DesktopTerminalControl = memo(function DesktopTerminalControl() {
@@ -519,41 +506,15 @@ function MainApp() {
 		if (useAppStore.getState().workspaceMode === "collapsed") useAppStore.getState().setWorkspaceMode("full");
 	}, [beginRightWindowExpansion, isDesktopWindow, workbenchLayout]);
 
-	const openSearchResult = useCallback(async (result: SearchResult) => {
-		const requestId = ++searchRequestIdRef.current;
-		setSearchTarget(null);
-		if (!workbenchLayout) useAppStore.getState().setSidebarCollapsed(true);
-		if (result.category === "conversation") {
-			if (!result.sessionId) return;
-			useAppStore.getState().setPage("chat");
-			const sessions = useSessionsStore.getState();
-			if (result.sessionId !== sessions.currentSessionId || sessions.openingSessionId === result.sessionId) {
-				await sessions.openSession(result.sessionId);
-			}
-			if (requestId !== searchRequestIdRef.current || useSessionsStore.getState().currentSessionId !== result.sessionId || useAppStore.getState().page !== "chat") return;
-			// A fullscreen file hides the mounted chat. Reveal the conversation
-			// before its search effect consumes the target and scrolls to the hit.
-			if (useAppStore.getState().workspaceMode === "full") useWorkspaceStore.getState().setActiveSurface("conversation");
-			if (result.entryId) setSearchTarget({ sessionId: result.sessionId, entryId: result.entryId, query: result.query });
-			return;
-		}
-		if (result.category === "workspace" || result.category === "file") {
-			const { workspaceId, path } = result;
-			if (!workspaceId || (result.category === "file" && !path)) return;
-			useAppStore.getState().setPage("chat");
-			useAppStore.getState().setRightPanelTab("preview");
-			// Start navigation before waiting for the tree. An older tree request
-			// used to resume after a newer hit and open the path in its workspace.
-			const tree = useWorkspaceStore.getState().setActiveWorkspace(workspaceId);
-			const file = result.category === "file" && path
-				? useWorkspaceStore.getState().selectFile(path, undefined, workspaceId)
-				: useWorkspaceStore.getState().openStartPage();
-			await Promise.all([tree, file, openFilePreview(WORKSPACE_DEFAULT_WIDTH)]);
-			return;
-		}
-		useAppStore.getState().setPage("notebook");
-		if (result.path) await useNotebookStore.getState().selectPage(result.path);
-	}, [openFilePreview, workbenchLayout]);
+	const openSearchResult = useCallback(
+		(result: SearchResult) => navigateAppSearchResult(result, {
+			requestIdRef: searchRequestIdRef,
+			workbenchLayout,
+			openFilePreview,
+			setSearchTarget,
+		}),
+		[openFilePreview, workbenchLayout],
+	);
 
 	const openSearch = useCallback(() => {
 		useSessionsStore.getState().setSearchQuery("");

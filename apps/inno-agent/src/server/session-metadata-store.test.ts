@@ -98,6 +98,20 @@ describe("SessionMetadataStore", () => {
 		const loaded = await store.readSessionQuestionMetadata();
 		expect(loaded["a.jsonl"]?.pending?.questionId).toBe("q1");
 		expect(loaded["b.jsonl"]?.pending?.questionId).toBe("q2");
+
+		const cancelled = { ...q1, sessionId: "a.jsonl", turnId: "t1", params: { questions: [] }, anchorEntryId: "entry-1" };
+		await store.updateSessionQuestionMetadata((meta) => ({
+			...meta,
+			"a.jsonl": { cancelled: [cancelled] },
+		}));
+		const reopenedStore = createSessionMetadataStore({
+			dataDir,
+			getActiveSessionFile: () => null,
+			resolveSessionFile: () => null,
+			completePromptOnce: vi.fn(async () => ""),
+		});
+		const reloaded = await reopenedStore.readSessionQuestionMetadata();
+		expect(reloaded["a.jsonl"]).toEqual({ cancelled: [cancelled] });
 	});
 
 	it("persists session context usage across restarts, invalidates on model mismatch, and skips inactive payloads", () => {

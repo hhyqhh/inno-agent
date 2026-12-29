@@ -6,6 +6,7 @@ import {
 	DISCLOSURE_TOP_GUTTER_PX,
 	STICK_TO_BOTTOM_THRESHOLD_PX,
 	clampPinToDisclosureAnchor,
+	computeExpandDownScrollTop,
 	distanceFromScrollBottom,
 	findConversationDisclosureAnchorTarget,
 	isUserScrollGestureActive,
@@ -41,8 +42,10 @@ export function useChatScroll({
 
 	const stickToBottomFrameRef = useRef<number | null>(null);
 	const disclosureAnchorRef = useRef<{
+		mode: "pin-bottom" | "expand-down";
 		element: Element;
 		minTopOffset: number;
+		bottomInset: number;
 		initialTopOffset: number;
 		initialScrollHeight: number;
 		lastScrollHeight: number;
@@ -103,7 +106,7 @@ export function useChatScroll({
 			scroll.scrollTop = scrollHeight;
 		}
 		const anchor = disclosureAnchorRef.current;
-		if (!anchor || !anchor.element.isConnected) return;
+		if (!anchor || anchor.mode !== "pin-bottom" || !anchor.element.isConnected) return;
 		// Skip the two synchronous getBoundingClientRect() reads right after
 		// writing scrollTop while scrollHeight grows monotonically and the
 		// lower-bound header offset stays safely below the top gutter.
@@ -143,6 +146,28 @@ export function useChatScroll({
 		setShowLatestButton(distanceFromScrollBottom(scroll) >= STICK_TO_BOTTOM_THRESHOLD_PX);
 	}, [isLoadingHistory, pinBottomWithinDisclosureCeiling]);
 
+	const reconcileExpandDownDisclosure = useCallback((): boolean => {
+		const scroll = scrollRef.current;
+		const anchor = disclosureAnchorRef.current;
+		if (!scroll || !anchor || anchor.mode !== "expand-down" || !anchor.element.isConnected) {
+			return false;
+		}
+		const scrollRect = scroll.getBoundingClientRect();
+		const cardRect = anchor.element.getBoundingClientRect();
+		const next = computeExpandDownScrollTop({
+			scrollTop: scroll.scrollTop,
+			anchorTopOffset: cardRect.top - scrollRect.top,
+			anchorBottomOffset: cardRect.bottom - scrollRect.top,
+			minAnchorTopOffset: anchor.minTopOffset,
+			visibleBottomOffset: scroll.clientHeight - anchor.bottomInset,
+		});
+		if (next.scrolled) {
+			scroll.scrollTop = next.nextScrollTop;
+		}
+		setShowLatestButton(distanceFromScrollBottom(scroll) >= STICK_TO_BOTTOM_THRESHOLD_PX);
+		return true;
+	}, []);
+
 	const handleFollowBottom = useCallback(() => {
 		capturePendingQuestionAnchor();
 		if (isLoadingHistory) return;
@@ -158,6 +183,7 @@ export function useChatScroll({
 			content,
 			() => shouldStickToBottomRef.current,
 			handleFollowBottom,
+			reconcileExpandDownDisclosure,
 		);
 		return () => {
 			stopObserving();
@@ -166,7 +192,7 @@ export function useChatScroll({
 				stickToBottomFrameRef.current = null;
 			}
 		};
-	}, [handleFollowBottom, currentSessionId, isWelcome]);
+	}, [handleFollowBottom, reconcileExpandDownDisclosure, currentSessionId, isWelcome]);
 
 	useLayoutEffect(() => {
 		shouldStickToBottomRef.current = true;
@@ -240,9 +266,33 @@ export function useChatScroll({
 					armDisclosureAnimating();
 				}
 			}
-			if (!shouldStickToBottomRef.current) return;
 			const anchorEl = findConversationDisclosureAnchorTarget(event.target);
 			if (!anchorEl) return;
+			// Question cards expand downward first and only nudge upward by the
+			// bottom overflow once they would cross the composer clearance.
+			if (anchorEl.classList.contains("inno-question-card")) {
+				clearDisclosureAnchor();
+				shouldStickToBottomRef.current = false;
+				disclosureGestureCutoffRef.current = Math.max(performance.now(), lastUserScrollGestureRef.current);
+				const currentTopOffset = anchorEl.getBoundingClientRect().top - el.getBoundingClientRect().top;
+				const bottomInset = Number.parseFloat(window.getComputedStyle(el).paddingBottom) || 0;
+				const initialScrollHeight = el.scrollHeight;
+				disclosureAnchorRef.current = {
+					mode: "expand-down",
+					element: anchorEl,
+					minTopOffset: Math.min(currentTopOffset, DISCLOSURE_TOP_GUTTER_PX),
+					bottomInset,
+					initialTopOffset: currentTopOffset,
+					initialScrollHeight,
+					lastScrollHeight: initialScrollHeight,
+				};
+				disclosureAnchorTimerRef.current = window.setTimeout(() => {
+					disclosureAnchorRef.current = null;
+					disclosureAnchorTimerRef.current = null;
+				}, 450);
+				return;
+			}
+			if (!shouldStickToBottomRef.current) return;
 			// Expanding a steer timeline glides its header/bubbles inside a
 			// height-animated stage; let it expand downward in place instead of
 			// fighting scrollTop with bottom-pin + ceiling clamp mid-animation.
@@ -259,8 +309,10 @@ export function useChatScroll({
 			const currentTopOffset = anchorEl.getBoundingClientRect().top - el.getBoundingClientRect().top;
 			const initialScrollHeight = el.scrollHeight;
 			disclosureAnchorRef.current = {
+				mode: "pin-bottom",
 				element: anchorEl,
 				minTopOffset: Math.min(currentTopOffset, DISCLOSURE_TOP_GUTTER_PX),
+				bottomInset: 0,
 				initialTopOffset: currentTopOffset,
 				initialScrollHeight,
 				lastScrollHeight: initialScrollHeight,

@@ -211,12 +211,15 @@ export function workStatusText(
 	questionCancelled = false,
 	hasPendingQuestion = false,
 	hasInterruptedAt = false,
+	hasReplyText = false,
 ): string {
 	if (isSending) return t("chat.trace.working", "工作中");
 	if (hasPendingQuestion) return t("chat.trace.workStatus.incompleteShort", "未完成");
 	const userPaused = () => resumedQuestionTurn
 		? t("chat.trace.workStatus.continuationStopped", "续答已停止")
 		: t("chat.trace.workStatus.userPaused", "用户主动暂停");
+	// Cancelled questionnaires with no prose reply should read as cancelled even when the turn settled cleanly.
+	if (questionCancelled && !error && !hasReplyText) return t("chat.trace.workStatus.questionCancelled", "已取消提问");
 	if (terminalState?.status === "completed") return t("chat.trace.completed", "已完成");
 	if (questionCancelled && !error) return t("chat.trace.workStatus.questionCancelled", "已取消提问");
 	if (terminalState?.status === "aborted") {

@@ -4,6 +4,7 @@ import {
 	DISCLOSURE_TOP_GUTTER_PX,
 	STICK_TO_BOTTOM_THRESHOLD_PX,
 	clampPinToDisclosureAnchor,
+	computeExpandDownScrollTop,
 	distanceFromScrollBottom,
 	findConversationDisclosureAnchorTarget,
 	isUserScrollGestureActive,
@@ -109,6 +110,53 @@ describe("clampPinToDisclosureAnchor", () => {
 		).toEqual({
 			clamped: true,
 			nextScrollTop: 0,
+		});
+	});
+});
+
+describe("computeExpandDownScrollTop", () => {
+	it("keeps scrollTop fixed while the expanded card fits above the bottom clearance", () => {
+		expect(
+			computeExpandDownScrollTop({
+				scrollTop: 600,
+				anchorTopOffset: 120,
+				anchorBottomOffset: 340,
+				minAnchorTopOffset: DISCLOSURE_TOP_GUTTER_PX,
+				visibleBottomOffset: 380,
+			}),
+		).toEqual({
+			scrolled: false,
+			nextScrollTop: 600,
+		});
+	});
+
+	it("scrolls up only by the bottom overflow when the card extends below the clearance", () => {
+		expect(
+			computeExpandDownScrollTop({
+				scrollTop: 600,
+				anchorTopOffset: 180,
+				anchorBottomOffset: 430,
+				minAnchorTopOffset: DISCLOSURE_TOP_GUTTER_PX,
+				visibleBottomOffset: 380,
+			}),
+		).toEqual({
+			scrolled: true,
+			nextScrollTop: 650,
+		});
+	});
+
+	it("clamps upward shift so a taller-than-viewport card keeps its header at the top gutter", () => {
+		expect(
+			computeExpandDownScrollTop({
+				scrollTop: 600,
+				anchorTopOffset: 96,
+				anchorBottomOffset: 620,
+				minAnchorTopOffset: DISCLOSURE_TOP_GUTTER_PX,
+				visibleBottomOffset: 380,
+			}),
+		).toEqual({
+			scrolled: true,
+			nextScrollTop: 680,
 		});
 	});
 });

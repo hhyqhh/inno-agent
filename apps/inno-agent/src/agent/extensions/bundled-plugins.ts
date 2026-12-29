@@ -30,6 +30,27 @@ export interface BundledPluginsDeps {
 	permissionBridge?: PermissionBridge;
 }
 
+export const INNO_QUESTION_MAX_HEADER_LENGTH = 12;
+
+const INNO_QUESTION_HEADER_DESCRIPTION =
+	`Short chip/tag shown on tabs and summaries (max ${INNO_QUESTION_MAX_HEADER_LENGTH} chars — hard limit). Prefer 2-4 Chinese characters (e.g. "文档内容", "练习形式", "复习节奏") or 1-2 short English words (e.g. "Scope", "Format"). Do not write full sentences.`;
+
+/** Clone rpiv-ask-user-question's JSON Schema so we tighten `header` guidance
+ *  without mutating the upstream module export or vendored dependencies. */
+export function buildInnoQuestionParamsSchema(baseSchema: Record<string, unknown>): Record<string, unknown> {
+	const cloned = structuredClone(baseSchema);
+	const properties = cloned.properties as Record<string, unknown> | undefined;
+	const questions = properties?.questions as Record<string, unknown> | undefined;
+	const items = questions?.items as Record<string, unknown> | undefined;
+	const itemProperties = items?.properties as Record<string, unknown> | undefined;
+	const header = itemProperties?.header as Record<string, unknown> | undefined;
+	if (header) {
+		header.maxLength = INNO_QUESTION_MAX_HEADER_LENGTH;
+		header.description = INNO_QUESTION_HEADER_DESCRIPTION;
+	}
+	return cloned;
+}
+
 async function registerAskUserQuestionTool(pi: ExtensionAPI, qBridge: QuestionBridge): Promise<void> {
 	const jiti = await getSharedPluginLoader();
 	const rpivEntry = import.meta.resolve("@juicesharp/rpiv-ask-user-question");
@@ -41,7 +62,9 @@ async function registerAskUserQuestionTool(pi: ExtensionAPI, qBridge: QuestionBr
 		jiti.import(`${rpivDir}/tool/validate-questionnaire.ts`),
 	])) as Array<Record<string, unknown>>;
 
-	const QuestionParamsSchema = typesModule.QuestionParamsSchema as Record<string, unknown>;
+	const QuestionParamsSchema = buildInnoQuestionParamsSchema(
+		typesModule.QuestionParamsSchema as Record<string, unknown>,
+	);
 	const buildQuestionnaireResponse = envelopeModule.buildQuestionnaireResponse as (
 		result: unknown,
 		params: unknown,

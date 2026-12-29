@@ -185,6 +185,7 @@ describe("StateDb (node:sqlite)", () => {
 		}));
 		writeFileSync(join(sessionsDir, "questions.json"), JSON.stringify({
 			"legacy.jsonl": { questionId: "q-legacy", title: "Legacy", questions: [], createdAt: "2026-01-01T00:00:00Z" },
+			"cancelled.jsonl": { cancelled: [{ questionId: "q-cancelled", sessionId: "cancelled.jsonl", turnId: "t1", params: { questions: [] }, createdAt: "2026-01-01T00:00:00Z" }] },
 		}));
 		writeFileSync(join(sessionsDir, "archives.json"), JSON.stringify({
 			"legacy.jsonl": true,
@@ -211,6 +212,7 @@ describe("StateDb (node:sqlite)", () => {
 		expect(db.getAllSessionTopics()["legacy.jsonl"]?.topic).toBe("旧标题");
 		expect(db.getAllSessionChannels()["legacy.jsonl"]).toMatchObject({ origin: "feishu", channels: ["feishu", "web"] });
 		expect((db.getAllSessionQuestions()["legacy.jsonl"]?.pending as { questionId?: string } | undefined)?.questionId).toBe("q-legacy");
+		expect((db.getAllSessionQuestions()["cancelled.jsonl"]?.cancelled as Array<{ questionId?: string }> | undefined)?.[0]?.questionId).toBe("q-cancelled");
 		expect(db.getAllSessionArchives()["legacy.jsonl"]).toBe(true);
 		expect(db.listWorkspaceWriteActivity("w1")).toEqual({
 			files: [{ path: "notes/draft.md", lastSeenAt: "2026-01-02T00:00:00Z", sessionId: "legacy.jsonl" }],
@@ -267,6 +269,38 @@ describe("StateDb (node:sqlite)", () => {
 		// Session delete removes all rows regardless of status.
 		expect(db.deleteOperationsForSession("s1.jsonl")).toBe(1);
 		expect(db.listOperationsBySession("s1.jsonl")).toEqual([]);
+	});
+
+	it("persists cancelled session questions in archived_json across database close and reopen", async () => {
+		const db = await openStateDb(dataDir);
+		expect(db).not.toBeNull();
+		if (!db) return;
+
+		const pending = { questionId: "q-cold", sessionId: "s1.jsonl", turnId: "t1", params: { questions: [] }, createdAt: "2026-01-01T00:00:00Z" };
+		const cancelled = { ...pending, anchorEntryId: "entry-1" };
+
+		db.updateSessionQuestionsInTransaction((current) => ({
+			...current,
+			"s1.jsonl": { pending },
+		}));
+		db.updateSessionQuestionsInTransaction((current) => ({
+			...current,
+			"s1.jsonl": { cancelled: [cancelled] },
+		}));
+
+		closeStateDb(dataDir);
+		const reopened = await openStateDb(dataDir);
+		expect(reopened?.getAllSessionQuestions()["s1.jsonl"]).toEqual({
+			cancelled: [cancelled],
+		});
+
+		// Removing pending when none exists or clearing everything deletes the row cleanly.
+		reopened?.updateSessionQuestionsInTransaction((current) => {
+			const next = { ...current };
+			delete next["s1.jsonl"];
+			return next;
+		});
+		expect(reopened?.getAllSessionQuestions()["s1.jsonl"]).toBeUndefined();
 	});
 
 	it("persists, updates, and deletes session context usage snapshots", async () => {

@@ -123,7 +123,9 @@ export function readQuestions(value: unknown): QuestionData[] {
 		});
 		return [{
 			question: question.question,
-			header: typeof question.header === "string" ? question.header : question.question,
+			// Keep missing headers empty so UI tabs fall back to a compact ordinal
+			// label (e.g. "题1") instead of stuffing the full prompt into a chip.
+			header: typeof question.header === "string" ? question.header.trim() : "",
 			options,
 			...(question.multiSelect === true ? { multiSelect: true } : {}),
 		}];

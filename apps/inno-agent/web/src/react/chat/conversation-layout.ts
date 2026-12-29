@@ -5,6 +5,7 @@ export function observeConversationLayout(
 	content: HTMLElement,
 	shouldFollow: () => boolean,
 	followBottom: () => void,
+	onRevealDisclosure?: () => boolean,
 ): () => void {
 	let width = scroll.clientWidth;
 	let height = scroll.clientHeight;
@@ -104,6 +105,13 @@ export function observeConversationLayout(
 		// against a 100px-below-top prose anchor that pushes the clicked
 		// header off the top edge of the viewport.
 		if (!viewportChanged && scroll.dataset.disclosureAnimating === "true") {
+			anchor = null;
+			programmaticScrollTop = null;
+			return;
+		}
+		// Let an active expand-down disclosure (e.g. QuestionCard) scroll only by
+		// bottom overflow instead of compensating against prose above or below it.
+		if (!viewportChanged && onRevealDisclosure?.()) {
 			anchor = null;
 			programmaticScrollTop = null;
 			return;

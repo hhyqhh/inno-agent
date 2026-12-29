@@ -7,6 +7,7 @@ import { useSessionsStore } from "../../stores/sessions-store.js";
 import { useChatStore } from "../../stores/chat-store.js";
 import type { ChatQueueItem } from "../../api/chat.js";
 import { Button, Collapsible, IconButton } from "../ui/index.js";
+import { clearPendingQuestionDismiss, markPendingQuestionDismiss } from "./QuestionPrimitives.js";
 
 export function QuestionHint({
 	scrollRef,
@@ -18,7 +19,6 @@ export function QuestionHint({
 	const { t } = useTranslation();
 	return (
 		<div className="inno-dock-bar flex items-center gap-2.5 px-3.5 py-2.5 mb-2 rounded-2xl border border-inno-border bg-inno-surface-raised text-xs text-inno-text-muted shadow-inno-soft">
-			<span className="h-2 w-2 shrink-0 animate-pulse rounded-full bg-[var(--inno-warning)]" aria-hidden="true" />
 			<span className="min-w-0 flex-1 text-[var(--inno-text)]">{t("common.questionPending")}</span>
 			<div className="flex shrink-0 items-center gap-1.5">
 				<Button
@@ -37,7 +37,16 @@ export function QuestionHint({
 						variant="ghost"
 						size="xs"
 						shape="pill"
-						onClick={() => void useChatStore.getState().dismissQuestion(pendingQuestionId)}
+						onClick={() => {
+							markPendingQuestionDismiss(pendingQuestionId);
+							void Promise.resolve(useChatStore.getState().dismissQuestion(pendingQuestionId)).finally(() => {
+								window.setTimeout(() => {
+									if (useChatStore.getState().pendingQuestion?.questionId === pendingQuestionId) {
+										clearPendingQuestionDismiss(pendingQuestionId);
+									}
+								}, 0);
+							});
+						}}
 					>
 						{t("common.questionPendingStop")}
 					</Button>
@@ -56,7 +65,6 @@ export function BusyBlocker({
 	if (!busyBlocker) return null;
 	return (
 		<div className="inno-dock-bar flex items-center gap-2.5 px-3.5 py-2.5 mb-2 rounded-2xl border border-inno-border bg-inno-surface-raised text-xs text-inno-text-muted shadow-inno-soft">
-			<span className="h-2 w-2 shrink-0 animate-pulse rounded-full bg-[var(--inno-warning)]" aria-hidden="true" />
 			<span className="min-w-0 flex-1 text-[var(--inno-text)]">
 				{t(busyBlocker.questionPending ? "common.sessionBusyQuestion" : "common.sessionBusy")}
 			</span>

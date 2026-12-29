@@ -104,6 +104,7 @@ const CHAT_PRESENTATIONAL_PURE_FILES = new Set([
 	"react/chat/MessageBubble.tsx",
 	"react/chat/AgentTraceTimeline.tsx",
 	"react/chat/AnsweredQuestionCard.tsx",
+	"react/chat/CancelledQuestionCard.tsx",
 	"react/chat/ModelSwitchDivider.tsx",
 	"react/chat/UserMessageContent.tsx",
 	"react/chat/TraceTimelinePrimitives.tsx",

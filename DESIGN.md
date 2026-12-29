@@ -27,7 +27,7 @@
 
 ### 颜色与表面
 
-使用语义变量，**不在普通业务组件中新增裸色值**（终端主题、品牌 Logo、Presets 元数据除外）：
+使用语义变量，**不在普通业务组件中新增裸色值**（终端主题、品牌 Logo、Presets 元数据，以及问答卡片 `public/answer-keys/*.svg` 的 3D 渐变 `A–Z` 字母标局部例外除外）：
 
 | 语义 | 变量 | 用途 |
 | --- | --- | --- |
@@ -37,7 +37,7 @@
 | 浮起表面 | `--inno-surface-raised` | 抬起卡片、标签、提示条 |
 | 结构区域 | `--inno-sidebar-bg` / `expanded-bg` / `preview-bg` / `rail-bg` / `active`、`--inno-window-chrome-bg`、`--inno-chat-bg`、`--inno-workspace-bg` / `chrome` | 对应布局区域与状态，禁止跨语义泛用 |
 | 边界与文本 | `--inno-border`、`--inno-border-strong`、`--inno-text`、`--inno-text-muted`、`--inno-text-subtle` | 细边界与三层文字对比 |
-| 品牌与主动作 | `--inno-accent`、`--inno-accent-soft`、`--inno-brand-1` / `2`、`--inno-primary-bg`/`fg`/`bg-hover`、`--inno-send-bg`/`fg`/`bg-hover` | 强调、焦点选中；主按钮与发送按钮采用中性高对比色（局部例外：新建工作区入口 CTA `.inno-ws-generate-btn` 以 `color-mix` 柔和蓝呼应插画） |
+| 品牌与主动作 | `--inno-accent`、`--inno-accent-soft`、`--inno-brand-1` / `2`、`--inno-primary-bg`/`fg`/`bg-hover`、`--inno-send-bg`/`fg`/`bg-hover` | 强调、焦点选中；主按钮与发送按钮采用中性高对比色（局部例外：新建工作区入口 CTA `.inno-ws-generate-btn` 以 `color-mix` 柔和蓝呼应插画；问答卡片依 `Inno-Questions-Motion.html` 基线采用蓝白渐变主操作按钮、`21px` 固定卡片圆角、书签分叶凹角淡蓝紫托盘与 `public/answer-keys/*.svg` 3D 字母标） |
 | 滑杆与开关 | `--inno-slider-fill` / `fill-max` / `thumb`、`--inno-switch-on` / `off` | 离散滑杆与 `Switch` 轨道 |
 | 设置面板层级 | `--inno-settings-bg` / `card-bg` / `card-hover` / `control-bg` / `control-shadow` / `divider` / `nav-active` / `nav-hover` | 设置弹窗专用纯白/深灰画布与无边框卡片层级 |
 | 状态色 | `--inno-success`、`--inno-warning`、`--inno-danger`（及自动派生的 `*-bg`、`*-border`） | 仅用于真实状态，不作装饰色 |

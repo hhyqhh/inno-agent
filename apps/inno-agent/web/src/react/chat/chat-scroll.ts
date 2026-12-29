@@ -88,6 +88,40 @@ export function clampPinToDisclosureAnchor({
 	};
 }
 
+/**
+ * Prefer expanding a questionnaire card downward in place. Keep `scrollTop`
+ * unchanged while the card fits above `visibleBottomOffset`; once it overflows
+ * the bottom, scroll up only by the overflow (clamped so the header stays at
+ * or below `minAnchorTopOffset`).
+ */
+export function computeExpandDownScrollTop({
+	scrollTop,
+	anchorTopOffset,
+	anchorBottomOffset,
+	minAnchorTopOffset,
+	visibleBottomOffset,
+}: {
+	scrollTop: number;
+	anchorTopOffset: number;
+	anchorBottomOffset: number;
+	minAnchorTopOffset: number;
+	visibleBottomOffset: number;
+}): { scrolled: boolean; nextScrollTop: number } {
+	const overflowBottom = anchorBottomOffset - visibleBottomOffset;
+	if (overflowBottom <= 0.5) {
+		return { scrolled: false, nextScrollTop: scrollTop };
+	}
+	const availableUp = Math.max(0, anchorTopOffset - minAnchorTopOffset);
+	const shift = Math.min(overflowBottom, availableUp);
+	if (shift <= 0.5) {
+		return { scrolled: false, nextScrollTop: scrollTop };
+	}
+	return {
+		scrolled: true,
+		nextScrollTop: scrollTop + shift,
+	};
+}
+
 export interface ChatScrollUpdate {
 	nextShouldStickToBottom: boolean;
 	showLatestButton: boolean;

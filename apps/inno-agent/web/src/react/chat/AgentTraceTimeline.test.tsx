@@ -7,7 +7,11 @@ import { applyChatTraceEvent } from "../../utils/chat-trace.js";
 
 vi.mock("react-i18next", () => ({
 	useTranslation: () => ({
-		t: (_key: string, fallback: string, options?: Record<string, unknown>) => fallback.replace(/\{\{(\w+)\}\}/g, (_match, name: string) => String(options?.[name] ?? `{{${name}}}`)),
+		t: (key: string, fallback?: string | Record<string, unknown>, options?: Record<string, unknown>) => {
+			const template = typeof fallback === "string" ? fallback : key;
+			const params = typeof fallback === "object" && fallback !== null ? fallback : options;
+			return template.replace(/\{\{(\w+)\}\}/g, (_match, name: string) => String(params?.[name] ?? `{{${name}}}`));
+		},
 	}),
 }));
 
@@ -152,6 +156,30 @@ describe("AgentTraceTimeline", () => {
 		);
 		expect(screen.getByText("已取消提问")).toBeTruthy();
 		expect(screen.queryByText("已完成")).toBeNull();
+	});
+
+	it("shows 已取消提问 when a completed cancelled-question turn has no reply text, and 已完成 when it does", () => {
+		const view = render(
+			<AgentTraceTimeline
+				steps={[officeTool]}
+				terminalState={{ status: "completed" }}
+				questionCancelled
+			/>,
+		);
+		expect(screen.getByText("已取消提问")).toBeTruthy();
+		expect(screen.queryByText("已完成")).toBeNull();
+
+		view.rerender(
+			<AgentTraceTimeline
+				steps={[officeTool]}
+				terminalState={{ status: "completed" }}
+				questionCancelled
+				showText
+				fallbackText="好的，我们直接聊。"
+			/>,
+		);
+		expect(screen.getByText("已完成")).toBeTruthy();
+		expect(screen.queryByText("已取消提问")).toBeNull();
 	});
 
 	it("keeps structured results and question data accessible for unknown tools", () => {
@@ -1241,5 +1269,81 @@ describe("AgentTraceTimeline", () => {
 		fireEvent.click(cancelBtn);
 		expect(onCancel).toHaveBeenCalledWith("s-1");
 		await waitFor(() => expect(screen.getByText("该指令已进入当前步骤，无法撤回")).toBeTruthy());
+	});
+
+	it("skips answered question receipt icon animation on settled or resumed conversations and enables it on live turns", () => {
+		const toolCallId = "call-q-receipt";
+		const questionStep: ChatTraceStep = {
+			id: "tool:q-receipt",
+			kind: "tool",
+			status: "completed",
+			title: "ask_user_question",
+			toolName: "ask_user_question",
+			toolCallId,
+		};
+		const answeredQuestionnaires = [{
+			tool: { toolCallId, toolName: "ask_user_question", args: {}, isError: false },
+			questionnaire: {
+				questions: [
+					{
+						header: "第一题",
+						question: "选哪个？",
+						options: [{ label: "选项 A", description: "" }, { label: "选项 B", description: "" }],
+					},
+					{
+						header: "第二题",
+						question: "再选哪个？",
+						options: [{ label: "选项 C", description: "" }, { label: "选项 D", description: "" }],
+					},
+				],
+				result: {
+					cancelled: false,
+					answers: [
+						{ questionIndex: 0, question: "选哪个？", kind: "option" as const, answer: "选项 A" },
+						{ questionIndex: 1, question: "再选哪个？", kind: "option" as const, answer: "选项 C" },
+					],
+				},
+			},
+		}];
+		const getMeterStyle = (container: HTMLElement) =>
+			container.querySelector(".inno-trace-questionnaire svg")?.parentElement?.getAttribute("style");
+
+		const settled = render(
+			<AgentTraceTimeline
+				showText
+				steps={[questionStep]}
+				answeredQuestionnaires={answeredQuestionnaires}
+				terminalState={{ status: "aborted", reason: "Stopped by user" }}
+			/>,
+		);
+		expect(getMeterStyle(settled.container)).toBeNull();
+		// Summary text keeps its original fade-in when switching to a settled conversation.
+		expect(
+			settled.container.querySelector(".inno-trace-questionnaire button > span")?.getAttribute("style"),
+		).toContain("opacity: 0");
+		settled.unmount();
+
+		const resumed = render(
+			<AgentTraceTimeline
+				showText
+				isSending
+				animateStreamingText={false}
+				steps={[questionStep]}
+				answeredQuestionnaires={answeredQuestionnaires}
+			/>,
+		);
+		expect(getMeterStyle(resumed.container)).toBeNull();
+		resumed.unmount();
+
+		const live = render(
+			<AgentTraceTimeline
+				showText
+				isSending
+				animateStreamingText
+				steps={[questionStep]}
+				answeredQuestionnaires={answeredQuestionnaires}
+			/>,
+		);
+		expect(getMeterStyle(live.container)).toContain("opacity: 0");
 	});
 });

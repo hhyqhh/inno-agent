@@ -88,15 +88,16 @@ function importLegacyQuestionsObject(db: SqliteDatabase, data: unknown): number 
 	const now = new Date().toISOString();
 	for (const [sessionId, raw] of Object.entries(data)) {
 		if (!sessionId || !isPlainRecord(raw)) continue;
-		// Normalize legacy flat PersistedQuestion shape (`{ questionId, ... }`).
+		// Normalize legacy flat PersistedQuestion shape (`{ questionId, ... }`) and
+		// accept both current `cancelled` and legacy `archived` keys into `archived_json`.
 		const normalized = "questionId" in raw
-			? { pending: raw, archived: undefined }
-			: { pending: raw.pending, archived: raw.archived };
-		if (normalized.pending === undefined && normalized.archived === undefined) continue;
+			? { pending: raw, cancelled: undefined }
+			: { pending: raw.pending, cancelled: raw.cancelled ?? raw.archived };
+		if (normalized.pending === undefined && normalized.cancelled === undefined) continue;
 		const res = stmt.run(
 			sessionId,
 			normalized.pending !== undefined ? JSON.stringify(normalized.pending) : null,
-			normalized.archived !== undefined ? JSON.stringify(normalized.archived) : null,
+			normalized.cancelled !== undefined ? JSON.stringify(normalized.cancelled) : null,
 			now,
 		);
 		count += res.changes;

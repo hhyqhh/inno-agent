@@ -343,6 +343,9 @@ export const AgentTraceTimeline = memo(function AgentTraceTimeline({
 		&& autoCollapseProcess
 		&& (!wasLiveRef.current || settlePhase === "header"));
 	const autoCollapseQuestions = !isSending && (!wasLiveRef.current || settlePhase === "header");
+	// Skip receipt pop/draw animations when mounting settled history or resuming
+	// an already-running conversation after a switch.
+	const canAnimateReceipt = isSending && animateStreamingText;
 	const processExpanded = !hasCollapsibleProcess
 		? true
 		: processExpansionOverride !== null
@@ -365,6 +368,7 @@ export const AgentTraceTimeline = memo(function AgentTraceTimeline({
 		return null;
 	}
 	const interruptedLabel = formatInterruptTime(interruptedAt);
+	const hasReplyText = hasTextPayload || Boolean(fallbackText?.trim());
 	const workStatus = workStatusText(
 		isSending,
 		terminalState,
@@ -375,6 +379,7 @@ export const AgentTraceTimeline = memo(function AgentTraceTimeline({
 		questionCancelled,
 		Boolean(pendingQuestion),
 		Boolean(interruptedLabel),
+		hasReplyText,
 	);
 	const workStatusContent = (
 		<>
@@ -476,6 +481,7 @@ export const AgentTraceTimeline = memo(function AgentTraceTimeline({
 								createdAt={questionnaire.createdAt}
 								collapsible
 								autoCollapse={autoCollapseQuestions}
+								animateReceipt={canAnimateReceipt}
 							/>
 						</div>
 					) : null}
@@ -626,6 +632,7 @@ export const AgentTraceTimeline = memo(function AgentTraceTimeline({
 						createdAt={questionnaire.createdAt}
 						collapsible
 						autoCollapse={autoCollapseQuestions}
+						animateReceipt={canAnimateReceipt}
 					/>
 				</div>,
 			);
@@ -737,6 +744,7 @@ export const AgentTraceTimeline = memo(function AgentTraceTimeline({
 							createdAt={view.createdAt}
 							collapsible
 							autoCollapse={autoCollapseQuestions}
+							animateReceipt={canAnimateReceipt}
 						/>
 					</div>
 				)) : null}

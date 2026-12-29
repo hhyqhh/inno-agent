@@ -547,10 +547,11 @@ export class StateDb {
 			if (typeof row.pending_json === "string" && row.pending_json) {
 				entry.pending = parseJsonSafe<unknown>(row.pending_json, undefined);
 			}
+			// Reuse `archived_json` to persist `SessionQuestions.cancelled` without a schema migration.
 			if (typeof row.archived_json === "string" && row.archived_json) {
-				entry.archived = parseJsonSafe<unknown>(row.archived_json, undefined);
+				entry.cancelled = parseJsonSafe<unknown>(row.archived_json, undefined);
 			}
-			if (entry.pending !== undefined || entry.archived !== undefined) {
+			if (entry.pending !== undefined || entry.cancelled !== undefined) {
 				out[String(row.session_id)] = entry;
 			}
 		}
@@ -580,17 +581,17 @@ export class StateDb {
 
 			for (const sessionId of Object.keys(current)) {
 				const nextEntry = next[sessionId];
-				if (!nextEntry || (nextEntry.pending === undefined && nextEntry.archived === undefined)) {
+				if (!nextEntry || (nextEntry.pending === undefined && nextEntry.cancelled === undefined)) {
 					deleteStmt.run(sessionId);
 				}
 			}
 			for (const [sessionId, entry] of Object.entries(next)) {
-				if (!entry || (entry.pending === undefined && entry.archived === undefined)) continue;
+				if (!entry || (entry.pending === undefined && entry.cancelled === undefined)) continue;
 				const prev = current[sessionId];
 				const nextPendingJson = entry.pending !== undefined ? JSON.stringify(entry.pending) : null;
-				const nextArchivedJson = entry.archived !== undefined ? JSON.stringify(entry.archived) : null;
+				const nextArchivedJson = entry.cancelled !== undefined ? JSON.stringify(entry.cancelled) : null;
 				const prevPendingJson = prev?.pending !== undefined ? JSON.stringify(prev.pending) : null;
-				const prevArchivedJson = prev?.archived !== undefined ? JSON.stringify(prev.archived) : null;
+				const prevArchivedJson = prev?.cancelled !== undefined ? JSON.stringify(prev.cancelled) : null;
 				if (prevPendingJson === nextPendingJson && prevArchivedJson === nextArchivedJson) continue;
 				upsertStmt.run(sessionId, nextPendingJson, nextArchivedJson, now);
 			}

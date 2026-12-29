@@ -82,7 +82,8 @@ export interface SessionChannelRow {
 
 export interface SessionQuestionRow {
 	pending?: unknown;
-	archived?: unknown;
+	/** Persisted in the existing `archived_json` column to avoid a schema migration. */
+	cancelled?: unknown;
 }
 
 export interface SessionContextUsageRow {

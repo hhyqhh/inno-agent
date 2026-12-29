@@ -1,26 +1,7 @@
 import { apiRawFetch } from "../../api/client.js";
-import {
-	AlertTriangle,
-	Check,
-	Code2,
-	Columns2,
-	Copy,
-	Download,
-	Eye,
-	Maximize2,
-	MoreHorizontal,
-	Pencil,
-	Play,
-	RotateCcw,
-	Save,
-	WrapText,
-	ZoomIn,
-	ZoomOut,
-} from "lucide-react";
+import { Play, RotateCcw } from "lucide-react";
 import {
 	Fragment,
-	type CSSProperties,
-	type PointerEvent as ReactPointerEvent,
 	type ReactNode,
 	useCallback,
 	useContext,
@@ -32,28 +13,30 @@ import {
 } from "react";
 import { useTranslation } from "react-i18next";
 import { StreamdownContext, type CustomRendererProps } from "streamdown";
-import { SegmentedControl } from "../ui/index.js";
+import { useCopyText } from "../ui/index.js";
+import { sanitizeSvgMarkup } from "../../utils/sanitize-markup.js";
 import {
-	injectRestrictedHead,
-	INTERACTIVE_PREVIEW_CSP,
-	RESTRICTED_PREVIEW_CSP,
-	sanitizeSvgMarkup,
-} from "../../utils/sanitize-markup.js";
+	ArtifactSource,
+	ArtifactToolbar,
+	ArtifactViewSwitcher,
+	type ArtifactViewMode,
+} from "./ArtifactChrome.js";
+import { CardCollapseBody, CardTitleToggle, ContentCardIcon } from "./CardHeader.js";
+import {
+	RestrictedHtmlFrame,
+	SvgPreviewError,
+	SvgPreviewFrame,
+	useSvgZoom,
+	type SvgPan,
+} from "./SvgPreviewFrame.js";
 import {
 	downloadBlob,
 	MarkdownFullscreenDialog,
-	MarkdownToolbar,
-	MarkdownToolbarDivider,
-	MarkdownToolbarGroup,
 	ToolbarIconButton,
-	ToolbarMenu,
-	ToolbarMenuItem,
 	markdownControlEnabled,
 	markdownMaxHeight,
 	markdownToolbarEnabled,
 } from "./shared.js";
-
-type ArtifactViewMode = "preview" | "source" | "split";
 
 function htmlRequiresInteraction(html: string): boolean {
 	return /<(?:script|iframe|object|embed)\b|\son[a-z]+\s*=|javascript\s*:/i.test(html);
@@ -71,35 +54,6 @@ function extractHtmlTitle(html: string): string {
 	return title || "";
 }
 
-function ArtifactSource({
-	source,
-	editing,
-	wrapped,
-	onChange,
-}: {
-	source: string;
-	editing: boolean;
-	wrapped: boolean;
-	onChange: (value: string) => void;
-}) {
-	if (editing) {
-		return (
-			<textarea
-				value={source}
-				onChange={(event) => onChange(event.target.value)}
-				spellCheck={false}
-				className="inno-markdown-artifact-editor"
-			/>
-		);
-	}
-
-	return (
-		<pre className={`inno-markdown-artifact-source ${wrapped ? "is-wrapped" : ""}`}>
-			<code>{source}</code>
-		</pre>
-	);
-}
-
 interface ArtifactShellProps extends CustomRendererProps {
 	title: string;
 	extension: string;
@@ -108,103 +62,7 @@ interface ArtifactShellProps extends CustomRendererProps {
 	renderToolbarAction?: (source: string) => ReactNode;
 }
 
-interface ArtifactToolbarProps {
-	displayMode: ArtifactViewMode;
-	canPreview: boolean;
-	isIncomplete: boolean;
-	editing: boolean;
-	wrapped: boolean;
-	copied: boolean;
-	copyEnabled: boolean;
-	downloadEnabled: boolean;
-	fullscreenEnabled: boolean;
-	moreOpen: boolean;
-	moreId: string;
-	hasEditedSource: boolean;
-	onPreview: () => void;
-	onSource: () => void;
-	onSplit: () => void;
-	onMoreOpenChange: (open: boolean) => void;
-	onWrap: () => void;
-	onApply: () => void;
-	onEdit: () => void;
-	onRestore: () => void;
-	onCopy: () => void | Promise<void>;
-	onDownload: () => void;
-	onFullscreen: () => void;
-	toolbarAction?: ReactNode;
-}
-
-function ArtifactToolbar({
-	displayMode,
-	canPreview,
-	isIncomplete,
-	editing,
-	wrapped,
-	copied,
-	copyEnabled,
-	downloadEnabled,
-	fullscreenEnabled,
-	moreOpen,
-	moreId,
-	hasEditedSource,
-	onPreview,
-	onSource,
-	onSplit,
-	onMoreOpenChange,
-	onWrap,
-	onApply,
-	onEdit,
-	onRestore,
-	onCopy,
-	onDownload,
-	onFullscreen,
-	toolbarAction,
-}: ArtifactToolbarProps) {
-	const { t } = useTranslation();
-	return (
-		<MarkdownToolbar label={t("markdown.artifactTools", "Artifact 工具")}>
-			<SegmentedControl
-				variant="toolbar"
-				ariaLabel={t("markdown.artifactView", "Artifact 视图")}
-				value={displayMode}
-				onValueChange={(mode) => void (mode === "preview" ? onPreview() : onSource())}
-				items={[
-					{ value: "preview", ariaLabel: t("markdown.preview", "预览"), disabled: !canPreview, label: <><Eye size={14} /><span className="inno-markdown-toolbar-button-label">{t("markdown.preview", "预览")}</span></> },
-					{ value: "source", ariaLabel: t("markdown.viewSource", "查看源码"), label: <><Code2 size={14} /><span className="inno-markdown-toolbar-button-label">{t("markdown.viewSource", "查看源码")}</span></> },
-				]}
-			/>
-			{copyEnabled ? (
-				<ToolbarIconButton label={copied ? t("markdown.copied", "已复制") : t("markdown.copySource", "复制源码")} showLabel onClick={onCopy}>
-					{copied ? <Check size={14} /> : <Copy size={14} />}
-				</ToolbarIconButton>
-			) : null}
-			{toolbarAction}
-			<ToolbarMenu
-				trigger={<ToolbarIconButton label={t("markdown.moreTools", "更多")} showLabel menu expanded={moreOpen} aria-controls={moreId}>
-					<MoreHorizontal size={14} />
-				</ToolbarIconButton>}
-				id={moreId}
-				open={moreOpen}
-				onOpenChange={onMoreOpenChange}
-				label={t("markdown.moreTools", "更多")}
-			>
-					<ToolbarMenuItem label={t("markdown.splitView", "分屏查看")} disabled={!canPreview} onClick={onSplit}><Columns2 size={14} /></ToolbarMenuItem>
-					<ToolbarMenuItem label={wrapped ? t("markdown.disableWrapText", "取消自动换行") : t("markdown.wrapText", "自动换行")} onClick={onWrap}><WrapText size={14} /></ToolbarMenuItem>
-					{editing ? (
-						<ToolbarMenuItem label={t("markdown.applyChanges", "应用更改")} onClick={onApply}><Save size={14} /></ToolbarMenuItem>
-					) : (
-						<ToolbarMenuItem label={t("markdown.editCopy", "编辑副本")} disabled={isIncomplete} onClick={onEdit}><Pencil size={14} /></ToolbarMenuItem>
-					)}
-					{hasEditedSource ? <ToolbarMenuItem label={t("markdown.restoreOriginal", "恢复模型原文")} onClick={onRestore}><RotateCcw size={14} /></ToolbarMenuItem> : null}
-					{downloadEnabled ? <ToolbarMenuItem label={t("markdown.downloadSource", "下载源码")} onClick={onDownload}><Download size={14} /></ToolbarMenuItem> : null}
-					{fullscreenEnabled ? <ToolbarMenuItem label={t("markdown.fullscreen", "放大查看")} disabled={!canPreview} onClick={onFullscreen}><Maximize2 size={14} /></ToolbarMenuItem> : null}
-			</ToolbarMenu>
-		</MarkdownToolbar>
-	);
-}
-
-function ArtifactShell({ code, language, isIncomplete, title, extension, mimeType, renderPreview, renderToolbarAction }: ArtifactShellProps) {
+export function ArtifactShell({ code, language, isIncomplete, title, extension, mimeType, renderPreview, renderToolbarAction }: ArtifactShellProps) {
 	const { t } = useTranslation();
 	const streamdownContext = useContext(StreamdownContext);
 	const toolbarEnabled = markdownToolbarEnabled(streamdownContext.controls, "code");
@@ -213,12 +71,16 @@ function ArtifactShell({ code, language, isIncomplete, title, extension, mimeTyp
 	const fullscreenEnabled = markdownControlEnabled(streamdownContext.controls, "code", "fullscreen");
 	const maxHeight = markdownMaxHeight(streamdownContext.codeBlockMaxHeight);
 	const moreId = `inno-artifact-more-${useId().replace(/[^a-zA-Z0-9_-]/g, "")}`;
+	const bodyId = `${moreId}-body`;
+	const fullscreenMoreId = `${moreId}-fullscreen`;
 	const [mode, setModeState] = useState<ArtifactViewMode>(isIncomplete ? "source" : "preview");
 	// Streaming forces the source view; a manual toolbar choice pins the mode so
 	// the post-completion switch back to preview does not override the user.
 	const modePinnedRef = useRef(false);
+	const prevModeBeforeEditRef = useRef<ArtifactViewMode>("preview");
 	const setMode = (next: ArtifactViewMode) => {
 		modePinnedRef.current = true;
+		setCollapsed(false);
 		setModeState(next);
 	};
 	// null = pristine: follow the streaming `code` prop directly. Syncing
@@ -226,9 +88,10 @@ function ArtifactShell({ code, language, isIncomplete, title, extension, mimeTyp
 	// per chunk where state !== code, flashing the "restore original" button.
 	const [editedSource, setEditedSource] = useState<string | null>(null);
 	const [draft, setDraft] = useState(code);
+	const [collapsed, setCollapsed] = useState(false);
 	const [editing, setEditing] = useState(false);
 	const [wrapped, setWrapped] = useState(false);
-	const [copied, setCopied] = useState(false);
+	const { copied, copyText } = useCopyText();
 	const [fullscreen, setFullscreen] = useState(false);
 	const [moreOpen, setMoreOpen] = useState(false);
 
@@ -256,10 +119,8 @@ function ArtifactShell({ code, language, isIncomplete, title, extension, mimeTyp
 	const toolbarAction = renderToolbarAction?.(currentSource);
 
 	const handleCopy = useCallback(async () => {
-		await navigator.clipboard.writeText(currentSource);
-		setCopied(true);
-		setTimeout(() => setCopied(false), 1600);
-	}, [currentSource]);
+		await copyText(currentSource);
+	}, [copyText, currentSource]);
 
 	const handleDownload = () => {
 		downloadBlob(`${safeFilename(title)}.${extension}`, new Blob([currentSource], { type: mimeType ?? "text/plain;charset=utf-8" }));
@@ -270,15 +131,22 @@ function ArtifactShell({ code, language, isIncomplete, title, extension, mimeTyp
 	};
 
 	const handleEdit = () => {
+		prevModeBeforeEditRef.current = displayMode;
 		setDraft(appliedSource);
 		setEditing(true);
-		setMode("source");
+		setMode(canPreview ? "split" : "source");
+	};
+
+	const handleCancel = () => {
+		setEditing(false);
+		setDraft(appliedSource);
+		setModeState(prevModeBeforeEditRef.current);
 	};
 
 	const handleSave = () => {
 		setEditedSource(draft);
 		setEditing(false);
-		setMode("preview");
+		setMode(prevModeBeforeEditRef.current === "split" ? "split" : "preview");
 	};
 
 	const handleReset = () => {
@@ -290,69 +158,92 @@ function ArtifactShell({ code, language, isIncomplete, title, extension, mimeTyp
 	const content = (isFullscreen: boolean) => (
 		<div data-inno-content-block="artifact" className={`inno-markdown-artifact-content ${isFullscreen ? "is-fullscreen" : ""}`} style={!isFullscreen && maxHeight ? { maxHeight } : undefined}>
 			{displayMode === "preview" ? renderPreview(currentSource, isFullscreen) : null}
-			{displayMode === "source" ? <ArtifactSource source={currentSource} editing={editing} wrapped={wrapped} onChange={setDraft} /> : null}
+			{displayMode === "source" ? <ArtifactSource source={currentSource} editing={editing} wrapped={wrapped} onChange={setDraft} onApply={handleSave} onCancel={handleCancel} /> : null}
 			{displayMode === "split" ? (
-				<div className="inno-markdown-artifact-split">
+				<div className="inno-markdown-artifact-split @max-[520px]/card:grid-cols-1 @max-[520px]/card:[&>*:first-child]:border-b @max-[520px]/card:[&>*:first-child]:border-inno-border">
 					<div className="inno-markdown-artifact-pane">{renderPreview(currentSource, isFullscreen)}</div>
-					<div className="inno-markdown-artifact-pane"><ArtifactSource source={currentSource} editing={editing} wrapped={wrapped} onChange={setDraft} /></div>
+					<div className="inno-markdown-artifact-pane"><ArtifactSource source={currentSource} editing={editing} wrapped={wrapped} onChange={setDraft} onApply={handleSave} onCancel={handleCancel} /></div>
 				</div>
 			) : null}
 		</div>
 	);
 
-	const toolbar = toolbarEnabled ? (
+	const renderToolbar = (toolbarMoreId: string, isFullscreen = false) => toolbarEnabled ? (
 		<ArtifactToolbar
-			displayMode={displayMode}
 			canPreview={canPreview}
 			isIncomplete={isIncomplete}
+			isFullscreen={isFullscreen}
 			editing={editing}
 			wrapped={wrapped}
 			copied={copied}
 			copyEnabled={copyEnabled}
 			downloadEnabled={downloadEnabled}
 			fullscreenEnabled={fullscreenEnabled}
-			moreOpen={moreOpen}
-			moreId={moreId}
+			moreOpen={moreOpen && isFullscreen === fullscreen}
+			moreId={toolbarMoreId}
 			hasEditedSource={editedSource !== null && editedSource !== code}
-			onPreview={handlePreview}
-			onSource={() => setMode("source")}
 			onSplit={() => setMode("split")}
 			onMoreOpenChange={setMoreOpen}
 			onWrap={() => setWrapped((value) => !value)}
 			onApply={handleSave}
+			onCancel={handleCancel}
 			onEdit={handleEdit}
 			onRestore={handleReset}
 			onCopy={() => void handleCopy()}
 			onDownload={handleDownload}
-			onFullscreen={() => { setMoreOpen(false); setFullscreen(true); }}
+			onFullscreen={() => { setMoreOpen(false); setCollapsed(false); setFullscreen(true); }}
 			toolbarAction={toolbarAction}
 		/>
 	) : null;
 
 	return (
 		<Fragment>
-			<div data-inno-artifact={language} data-inno-content-block="artifact" className="inno-markdown-content-block inno-markdown-content-block--artifact">
-				<div className="inno-markdown-content-header">
-					<span className="inno-markdown-content-title">{title}</span>
+			<div data-inno-artifact={language} data-inno-content-block="artifact" className="inno-markdown-content-block inno-markdown-content-block--artifact @container/card">
+				<div className={`inno-markdown-content-header @max-[355px]/card:h-auto @max-[355px]/card:flex-wrap @max-[355px]/card:py-1.5${collapsed ? " border-b-0" : ""}`}>
+					<CardTitleToggle
+						language={language}
+						title={title}
+						collapsed={collapsed}
+						disabled={editing}
+						modified={editedSource !== null && editedSource !== code}
+						bodyId={bodyId}
+						onToggle={() => setCollapsed((prev) => !prev)}
+					/>
+					{toolbarEnabled && !collapsed && !editing && !isIncomplete ? (
+						<ArtifactViewSwitcher
+							displayMode={displayMode}
+							canPreview={canPreview}
+							onPreview={handlePreview}
+							onSource={() => setMode("source")}
+							onSplit={() => setMode("split")}
+						/>
+					) : null}
 					{isIncomplete ? <span className="inno-markdown-content-status">{t("markdown.generating", "生成中")}</span> : null}
-					{toolbar}
+					{renderToolbar(moreId, false)}
 				</div>
-				{content(false)}
+				<CardCollapseBody id={bodyId} open={!collapsed}>
+					{content(false)}
+				</CardCollapseBody>
 			</div>
 
 			<MarkdownFullscreenDialog
 				open={fullscreen}
 				title={title}
+				titleLeading={<ContentCardIcon language={language} size={24} />}
+				titleExtra={toolbarEnabled && !editing && !isIncomplete ? (
+					<ArtifactViewSwitcher
+						displayMode={displayMode}
+						canPreview={canPreview}
+						isFullscreen
+						onPreview={handlePreview}
+						onSource={() => setMode("source")}
+						onSplit={() => setMode("split")}
+					/>
+				) : null}
 				ariaLabel={`${title} ${t("markdown.fullscreen", "全屏预览")}`}
 				closeLabel={t("markdown.exitFullscreen", "退出全屏")}
 				onClose={() => setFullscreen(false)}
-				actions={toolbarEnabled && (copyEnabled || downloadEnabled || toolbarAction) ? (
-					<MarkdownToolbar label={t("markdown.artifactTools", "Artifact 工具")}>
-						{toolbarAction}
-						{copyEnabled ? <ToolbarIconButton label={copied ? t("markdown.copied", "已复制") : t("markdown.copySource", "复制源码")} showLabel onClick={() => void handleCopy()}>{copied ? <Check size={14} /> : <Copy size={14} />}</ToolbarIconButton> : null}
-						{downloadEnabled ? <ToolbarIconButton label={t("markdown.downloadSource", "下载源码")} showLabel onClick={handleDownload}><Download size={14} /></ToolbarIconButton> : null}
-					</MarkdownToolbar>
-				) : null}
+				actions={renderToolbar(fullscreenMoreId, true)}
 			>
 				{content(true)}
 			</MarkdownFullscreenDialog>
@@ -360,102 +251,11 @@ function ArtifactShell({ code, language, isIncomplete, title, extension, mimeTyp
 	);
 }
 
-const SVG_PREVIEW_STYLE = "<style>html,body{height:100%;margin:0}body{display:flex;align-items:center;justify-content:center;padding:16px;box-sizing:border-box}svg{display:block;width:100% !important;height:auto !important;max-width:100% !important;max-height:100% !important}</style>";
-
-const MIN_SVG_ZOOM = 0.25;
-const MAX_SVG_ZOOM = 4;
-const SVG_ZOOM_STEP = 0.25;
-const INITIAL_SVG_PAN = { x: 0, y: 0 };
-const MAX_INLINE_SVG_WIDTH = 480;
-
-type SvgPan = { x: number; y: number };
-
-function useSvgZoom(source: string) {
-	const [zoom, setZoom] = useState(1);
-	const [pan, setPan] = useState<SvgPan>(INITIAL_SVG_PAN);
-
-	useEffect(() => {
-		setZoom(1);
-		setPan(INITIAL_SVG_PAN);
-	}, [source]);
-
-	const onZoomChange = useCallback((delta: number) => {
-		setZoom((value) => Math.min(MAX_SVG_ZOOM, Math.max(MIN_SVG_ZOOM, Math.round((value + delta) * 100) / 100)));
-	}, []);
-	const onReset = useCallback(() => {
-		setZoom(1);
-		setPan(INITIAL_SVG_PAN);
-	}, []);
-
-	return { zoom, pan, onZoomChange, onPanChange: setPan, onReset };
-}
-
-function SvgZoomControls({ zoom, pan, onZoomChange, onReset, disabled }: { zoom: number; pan: SvgPan; onZoomChange: (delta: number) => void; onReset: () => void; disabled: boolean }) {
-	const { t } = useTranslation();
-	const viewIsReset = zoom === 1 && pan.x === 0 && pan.y === 0;
-	return (
-		<>
-			<MarkdownToolbarGroup>
-				<ToolbarIconButton label={t("markdown.zoomOut", "缩小")} showLabel disabled={disabled || zoom <= MIN_SVG_ZOOM} onClick={() => onZoomChange(-SVG_ZOOM_STEP)}><ZoomOut size={14} /></ToolbarIconButton>
-				<ToolbarIconButton label={t("markdown.zoomIn", "放大")} showLabel disabled={disabled || zoom >= MAX_SVG_ZOOM} onClick={() => onZoomChange(SVG_ZOOM_STEP)}><ZoomIn size={14} /></ToolbarIconButton>
-				<ToolbarIconButton label={t("markdown.resetView", "重置视图")} showLabel disabled={disabled || viewIsReset} onClick={onReset}><RotateCcw size={14} /></ToolbarIconButton>
-			</MarkdownToolbarGroup>
-			<MarkdownToolbarDivider />
-		</>
-	);
-}
-
-function useSvgArtifactControls(source: string, isIncomplete: boolean) {
+function useSvgArtifactControls(source: string) {
 	const streamdownContext = useContext(StreamdownContext);
 	const { zoom, pan, onZoomChange, onPanChange, onReset } = useSvgZoom(source);
-	const panZoomEnabled = markdownControlEnabled(streamdownContext.controls, "code", "panZoom");
-	const renderToolbarAction = useCallback((currentSource: string) => panZoomEnabled ? (
-		<SvgZoomControls
-			zoom={zoom}
-			pan={pan}
-			onZoomChange={onZoomChange}
-			onReset={onReset}
-			disabled={isIncomplete || !currentSource.trim()}
-		/>
-	) : null, [isIncomplete, onReset, onZoomChange, pan, panZoomEnabled, zoom]);
-	return { zoom, pan, onPanChange, renderToolbarAction };
-}
-
-type SvgPreviewDimensions = {
-	aspectRatio: number;
-};
-
-function getSvgPreviewDimensions(svg: string): SvgPreviewDimensions | null {
-	const width = /\bwidth\s*=\s*["']([0-9]+(?:\.[0-9]+)?)(?:\s*px)?["']/i.exec(svg)?.[1];
-	const height = /\bheight\s*=\s*["']([0-9]+(?:\.[0-9]+)?)(?:\s*px)?["']/i.exec(svg)?.[1];
-	const widthValue = width ? Number(width) : null;
-	const heightValue = height ? Number(height) : null;
-	if (widthValue && heightValue && Number.isFinite(widthValue) && Number.isFinite(heightValue) && widthValue > 0 && heightValue > 0) {
-		return { aspectRatio: widthValue / heightValue };
-	}
-
-	const viewBox = /\bviewBox\s*=\s*["']([^"']+)["']/i.exec(svg)?.[1]
-		?.trim()
-		.split(/[\s,]+/)
-		.map(Number);
-	if (viewBox && viewBox.length >= 4 && Number.isFinite(viewBox[2]) && Number.isFinite(viewBox[3]) && viewBox[2] > 0 && viewBox[3] > 0) {
-		return { aspectRatio: viewBox[2] / viewBox[3] };
-	}
-
-	return null;
-}
-
-function RestrictedHtmlFrame({ html, title, className = "", allowScripts = false, style }: { html: string; title: string; className?: string; allowScripts?: boolean; style?: CSSProperties }) {
-	const srcDoc = useMemo(() => injectRestrictedHead(html, allowScripts ? INTERACTIVE_PREVIEW_CSP : RESTRICTED_PREVIEW_CSP), [allowScripts, html]);
-	return (
-		<iframe
-			title={title}
-			sandbox={allowScripts ? "allow-scripts" : ""}
-			srcDoc={srcDoc}
-			className={`inno-markdown-preview-frame ${className}`}
-			style={style}
-		/>
-	);
+	const showZoomControls = markdownControlEnabled(streamdownContext.controls, "code", "panZoom");
+	return { zoom, pan, onZoomChange, onPanChange, onReset, showZoomControls };
 }
 
 function HtmlPreview({ html, title, interactiveEnabled }: { html: string; title: string; interactiveEnabled: boolean }) {
@@ -464,75 +264,6 @@ function HtmlPreview({ html, title, interactiveEnabled }: { html: string; title:
 	return (
 		<div className="inno-markdown-html-preview">
 			<RestrictedHtmlFrame html={html} title={title} allowScripts={requiresInteraction && interactiveEnabled} />
-		</div>
-	);
-}
-
-function SvgPreviewError({ message }: { message: string }) {
-	return (
-		<div className="inno-markdown-preview-status inno-markdown-preview-status--error" data-inno-preview-error="svg" role="alert">
-			<AlertTriangle className="inno-markdown-preview-status-icon" size={16} strokeWidth={1.8} aria-hidden="true" />
-			<span>{message}</span>
-		</div>
-	);
-}
-
-function SvgPreviewFrame({ svg, title, invalidMessage, zoom, pan, onPanChange, isFullscreen = false }: { svg: string | null; title: string; invalidMessage: string; zoom: number; pan: SvgPan; onPanChange: (nextPan: SvgPan) => void; isFullscreen?: boolean }) {
-	const [dragging, setDragging] = useState(false);
-	const dragRef = useRef<{ startX: number; startY: number; origin: SvgPan } | null>(null);
-
-	if (!svg) return <SvgPreviewError message={invalidMessage} />;
-	const dimensions = getSvgPreviewDimensions(svg);
-	const transform = zoom === 1 && pan.x === 0 && pan.y === 0
-		? undefined
-		: { transform: pan.x === 0 && pan.y === 0 ? `scale(${zoom})` : `translate3d(${pan.x}px, ${pan.y}px, 0) scale(${zoom})` };
-	const startDrag = (event: ReactPointerEvent<HTMLDivElement>) => {
-		if (event.button === 2) return;
-		dragRef.current = { startX: event.clientX, startY: event.clientY, origin: pan };
-		event.currentTarget.setPointerCapture?.(event.pointerId);
-		setDragging(true);
-		event.preventDefault();
-	};
-	const moveDrag = (event: ReactPointerEvent<HTMLDivElement>) => {
-		const drag = dragRef.current;
-		if (!drag) return;
-		onPanChange({
-			x: drag.origin.x + event.clientX - drag.startX,
-			y: drag.origin.y + event.clientY - drag.startY,
-		});
-	};
-	const endDrag = (event: ReactPointerEvent<HTMLDivElement>) => {
-		if (!dragRef.current) return;
-		dragRef.current = null;
-		setDragging(false);
-		if (event.currentTarget.hasPointerCapture?.(event.pointerId)) event.currentTarget.releasePointerCapture?.(event.pointerId);
-	};
-	return (
-		<div
-			className={`inno-markdown-svg-pan-surface${dragging ? " is-dragging" : ""}`}
-			onPointerDown={startDrag}
-			onPointerMove={moveDrag}
-			onPointerUp={endDrag}
-			onPointerCancel={endDrag}
-			onLostPointerCapture={() => {
-				dragRef.current = null;
-				setDragging(false);
-			}}
-		>
-			<div
-				className={`inno-markdown-svg-preview${dimensions ? "" : " is-fallback"}`}
-				style={dimensions && !isFullscreen ? {
-					aspectRatio: String(dimensions.aspectRatio),
-					width: `min(100%, ${MAX_INLINE_SVG_WIDTH}px)`,
-				} : undefined}
-			>
-				<RestrictedHtmlFrame
-					title={title}
-					html={`${SVG_PREVIEW_STYLE}${svg}`}
-					className="inno-markdown-svg-preview-frame"
-					style={transform}
-				/>
-			</div>
 		</div>
 	);
 }
@@ -571,17 +302,29 @@ export function HtmlArtifactRenderer(props: CustomRendererProps) {
 
 export function SvgArtifactRenderer(props: CustomRendererProps) {
 	const { t } = useTranslation();
-	const { zoom, pan, onPanChange, renderToolbarAction } = useSvgArtifactControls(props.code, props.isIncomplete);
+	const { zoom, pan, onZoomChange, onPanChange, onReset, showZoomControls } = useSvgArtifactControls(props.code);
 	const title = t("markdown.svgImage", "SVG 图像");
 	const invalidMessage = t("markdown.invalidSvg", "SVG 格式有误");
-	const renderSvg = (source: string, isFullscreen: boolean) => <SvgPreviewFrame svg={sanitizeSvgMarkup(source)} title={title} invalidMessage={invalidMessage} zoom={zoom} pan={pan} onPanChange={onPanChange} isFullscreen={isFullscreen} />;
+	const renderSvg = (source: string, isFullscreen: boolean) => (
+		<SvgPreviewFrame
+			svg={sanitizeSvgMarkup(source)}
+			title={title}
+			invalidMessage={invalidMessage}
+			zoom={zoom}
+			pan={pan}
+			onPanChange={onPanChange}
+			onZoomChange={onZoomChange}
+			onReset={onReset}
+			showZoomControls={showZoomControls}
+			isFullscreen={isFullscreen}
+		/>
+	);
 	return <ArtifactShell
 		{...props}
 		title={title}
 		extension="svg"
 		mimeType="image/svg+xml;charset=utf-8"
 		renderPreview={renderSvg}
-		renderToolbarAction={renderToolbarAction}
 	/>;
 }
 
@@ -593,6 +336,9 @@ function AsyncSvgPreview({
 	zoom,
 	pan,
 	onPanChange,
+	onZoomChange,
+	onReset,
+	showZoomControls,
 	isFullscreen,
 	render,
 }: {
@@ -603,6 +349,9 @@ function AsyncSvgPreview({
 	zoom: number;
 	pan: SvgPan;
 	onPanChange: (nextPan: SvgPan) => void;
+	onZoomChange: (delta: number) => void;
+	onReset: () => void;
+	showZoomControls: boolean;
 	isFullscreen?: boolean;
 	render: (source: string, signal: AbortSignal) => Promise<string>;
 }) {
@@ -635,21 +384,41 @@ function AsyncSvgPreview({
 
 	if (isIncomplete || loading || (!svg && !error && source.trim().length > 0)) return <div className="inno-markdown-preview-status" role="status">{t("markdown.generatingChart", "正在生成图表…")}</div>;
 	if (error) return <SvgPreviewError message={error} />;
-	return <SvgPreviewFrame svg={svg} title={title} invalidMessage={invalidMessage} zoom={zoom} pan={pan} onPanChange={onPanChange} isFullscreen={isFullscreen} />;
+	return (
+		<SvgPreviewFrame
+			svg={svg}
+			title={title}
+			invalidMessage={invalidMessage}
+			zoom={zoom}
+			pan={pan}
+			onPanChange={onPanChange}
+			onZoomChange={onZoomChange}
+			onReset={onReset}
+			showZoomControls={showZoomControls}
+			isFullscreen={isFullscreen}
+		/>
+	);
 }
 
 type VizModule = typeof import("@viz-js/viz");
 let vizPromise: ReturnType<VizModule["instance"]> | undefined;
 
 async function renderGraphviz(source: string): Promise<string> {
-	vizPromise ??= import("@viz-js/viz").then((module) => module.instance());
+	if (!vizPromise) {
+		vizPromise = import("@viz-js/viz")
+			.then((module) => module.instance())
+			.catch((err) => {
+				vizPromise = undefined;
+				throw err;
+			});
+	}
 	const viz = await vizPromise;
 	return viz.renderString(source, { format: "svg" });
 }
 
 export function GraphvizArtifactRenderer(props: CustomRendererProps) {
 	const { t } = useTranslation();
-	const { zoom, pan, onPanChange, renderToolbarAction } = useSvgArtifactControls(props.code, props.isIncomplete);
+	const { zoom, pan, onZoomChange, onPanChange, onReset, showZoomControls } = useSvgArtifactControls(props.code);
 	const title = t("markdown.graphvizChart", "Graphviz 图表");
 	const invalidMessage = t("markdown.invalidSvg", "SVG 格式有误");
 	const renderer = useCallback((source: string) => renderGraphviz(source), []);
@@ -658,8 +427,22 @@ export function GraphvizArtifactRenderer(props: CustomRendererProps) {
 			{...props}
 			title={title}
 			extension="dot"
-			renderPreview={(source, isFullscreen) => <AsyncSvgPreview source={source} title={title} isIncomplete={props.isIncomplete} invalidMessage={invalidMessage} zoom={zoom} pan={pan} onPanChange={onPanChange} isFullscreen={isFullscreen} render={renderer} />}
-			renderToolbarAction={renderToolbarAction}
+			renderPreview={(source, isFullscreen) => (
+				<AsyncSvgPreview
+					source={source}
+					title={title}
+					isIncomplete={props.isIncomplete}
+					invalidMessage={invalidMessage}
+					zoom={zoom}
+					pan={pan}
+					onPanChange={onPanChange}
+					onZoomChange={onZoomChange}
+					onReset={onReset}
+					showZoomControls={showZoomControls}
+					isFullscreen={isFullscreen}
+					render={renderer}
+				/>
+			)}
 		/>
 	);
 }
@@ -668,23 +451,27 @@ const PLANTUML_SERVER = "https://www.plantuml.com/plantuml/svg";
 
 export function PlantUmlArtifactRenderer(props: CustomRendererProps) {
 	const { t } = useTranslation();
-	const { zoom, pan, onPanChange, renderToolbarAction } = useSvgArtifactControls(props.code, props.isIncomplete);
+	const { zoom, pan, onZoomChange, onPanChange, onReset, showZoomControls } = useSvgArtifactControls(props.code);
 	const title = t("markdown.plantumlChart", "PlantUML 图表（公共服务渲染）");
 	const invalidMessage = t("markdown.invalidSvg", "SVG 格式有误");
 	// Require explicit user opt-in before transmitting diagram source to the
 	// public plantuml.com server so private/prompt-injected content is never
 	// exfiltrated automatically on render.
 	const [approvedSource, setApprovedSource] = useState<string | null>(null);
+	const tRef = useRef(t);
+	tRef.current = t;
+	// Keep the fetch callback identity stable across zoom/pan re-renders so
+	// changing view scale never re-requests plantuml.com or flashes loading.
 	const renderer = useCallback(async (source: string, signal: AbortSignal) => {
 		const { default: plantumlEncoder } = await import("plantuml-encoder");
 		const response = await apiRawFetch(`${PLANTUML_SERVER}/${plantumlEncoder.encode(source)}`, { signal });
 		if (!response.ok) {
 			throw new Error(response.status === 400
-				? t("markdown.plantumlSyntaxError", "PlantUML 语法有误，无法生成图表。")
-				: t("markdown.plantumlServerError", "PlantUML 服务返回 {{status}}", { status: response.status }));
+				? tRef.current("markdown.plantumlSyntaxError", "PlantUML 语法有误，无法生成图表。")
+				: tRef.current("markdown.plantumlServerError", "PlantUML 服务返回 {{status}}", { status: response.status }));
 		}
 		return response.text();
-	}, [t]);
+	}, []);
 	return (
 		<ArtifactShell
 			{...props}
@@ -699,7 +486,7 @@ export function PlantUmlArtifactRenderer(props: CustomRendererProps) {
 							</p>
 							<button
 								type="button"
-								className="inline-flex items-center gap-1.5 rounded-md border border-[var(--inno-border)] bg-[var(--inno-surface)] px-3 py-1.5 text-xs font-medium text-[var(--inno-text)] hover:bg-[var(--inno-surface-hover)]"
+								className="inline-flex items-center gap-1.5 rounded-full border border-[var(--inno-border)] bg-[var(--inno-surface)] px-3.5 py-1.5 text-xs font-medium text-[var(--inno-text)] hover:bg-[var(--inno-surface-hover)]"
 								onClick={() => setApprovedSource(source)}
 							>
 								<Play size={13} />
@@ -708,9 +495,23 @@ export function PlantUmlArtifactRenderer(props: CustomRendererProps) {
 						</div>
 					);
 				}
-				return <AsyncSvgPreview source={source} title={title} isIncomplete={props.isIncomplete} invalidMessage={invalidMessage} zoom={zoom} pan={pan} onPanChange={onPanChange} isFullscreen={isFullscreen} render={renderer} />;
+				return (
+					<AsyncSvgPreview
+						source={source}
+						title={title}
+						isIncomplete={props.isIncomplete}
+						invalidMessage={invalidMessage}
+						zoom={zoom}
+						pan={pan}
+						onPanChange={onPanChange}
+						onZoomChange={onZoomChange}
+						onReset={onReset}
+						showZoomControls={showZoomControls}
+						isFullscreen={isFullscreen}
+						render={renderer}
+					/>
+				);
 			}}
-			renderToolbarAction={renderToolbarAction}
 		/>
 	);
 }

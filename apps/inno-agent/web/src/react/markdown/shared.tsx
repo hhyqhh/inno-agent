@@ -31,6 +31,7 @@ export interface ToolbarIconButtonProps extends ToolbarButtonProps {
 	label: string;
 	title?: string;
 	active?: boolean;
+	copied?: boolean;
 	showLabel?: boolean;
 	menu?: boolean;
 	expanded?: boolean;
@@ -43,6 +44,7 @@ export const ToolbarIconButton = forwardRef<HTMLButtonElement, ToolbarIconButton
 	label,
 	title: titleOverride,
 	active,
+	copied = false,
 	showLabel = false,
 	menu = false,
 	expanded = false,
@@ -64,7 +66,7 @@ export const ToolbarIconButton = forwardRef<HTMLButtonElement, ToolbarIconButton
 			title={buttonProps.disabled ? tooltipLabel : undefined}
 			onClick={onClick}
 			data-inno-toolbar-button=""
-			className={`inno-markdown-toolbar-button${active ? " is-active" : ""}${showLabel ? " has-label" : ""}${className ? ` ${className}` : ""}`}
+			className={`inno-markdown-toolbar-button${active ? " is-active" : ""}${copied ? " is-copied" : ""}${showLabel ? " has-label" : ""}${className ? ` ${className}` : ""}`}
 		>
 			{children}
 			{showLabel ? <span className="inno-markdown-toolbar-button-label">{label}</span> : null}
@@ -218,6 +220,8 @@ export function useFullscreenDialog(open: boolean, onClose: () => void): void {
 export function MarkdownFullscreenDialog({
 	open,
 	title,
+	titleLeading,
+	titleExtra,
 	ariaLabel,
 	closeLabel,
 	onClose,
@@ -227,6 +231,8 @@ export function MarkdownFullscreenDialog({
 }: {
 	open: boolean;
 	title: string;
+	titleLeading?: ReactNode;
+	titleExtra?: ReactNode;
 	ariaLabel?: string;
 	closeLabel: string;
 	onClose: () => void;
@@ -262,9 +268,16 @@ export function MarkdownFullscreenDialog({
 				className={`inno-markdown-fullscreen inno-markdown-fullscreen--${size}${hasMacWindowControls ? " is-macos-window" : ""}`}
 			>
 				<div className="inno-markdown-fullscreen-header">
-					<span className="inno-markdown-fullscreen-title">{title}</span>
+					<div className="flex min-w-0 flex-1 items-center gap-3">
+						<div className="flex min-w-0 items-center gap-2">
+							{titleLeading}
+							<span className="inno-markdown-fullscreen-title">{title}</span>
+						</div>
+						{titleExtra}
+					</div>
 					<div className="inno-markdown-fullscreen-actions">
 						{actions}
+						{actions ? <MarkdownToolbarDivider /> : null}
 						<ToolbarIconButton label={closeLabel} showLabel onClick={onClose}>
 							<X size={14} />
 						</ToolbarIconButton>

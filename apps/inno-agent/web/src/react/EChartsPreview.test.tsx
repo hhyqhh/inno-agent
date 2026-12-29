@@ -177,10 +177,11 @@ describe("ECharts preview lifecycle", () => {
 		expect(resizeObserverMock.construct).not.toHaveBeenCalled();
 
 		rerender(<MarkdownArtifact content={chartSource([120])} streaming />);
-		await waitFor(() => expect(resizeObserverMock.construct).toHaveBeenCalledTimes(1));
-		const host = container.querySelector('[data-inno-artifact="echarts"] .inno-markdown-echarts-host');
-		expect(host).not.toBeNull();
-		expect(resizeObserverMock.observe).toHaveBeenCalledWith(host);
+		await waitFor(() => {
+			const host = container.querySelector('[data-inno-artifact="echarts"] .inno-markdown-echarts-host');
+			expect(host).not.toBeNull();
+			expect(resizeObserverMock.observe.mock.calls.filter(([target]) => target === host)).toHaveLength(1);
+		});
 	});
 
 	it("hardens ECharts tooltips to richText, strips HTML formatter/extraCssText, and rejects deep or unsafe URL configs", async () => {

@@ -135,7 +135,11 @@ function ArtifactRendererFallback({
 					? t("markdown.plantumlChart", "PlantUML 图表（公共服务渲染）")
 					: normalizedLanguage === "echarts" || normalizedLanguage === "echart"
 						? t("markdown.echartsChart", "ECharts 图表")
-						: language || t("markdown.artifact", "Artifact");
+						: normalizedLanguage === "csv" || normalizedLanguage === "tsv"
+							? t("markdown.csvPreview", "表格预览")
+							: normalizedLanguage === "md" || normalizedLanguage === "markdown"
+								? t("markdown.markdownPreview", "Markdown 预览")
+								: language || t("markdown.artifact", "Artifact");
 	const isErrorFallback = showSource;
 	return (
 		<div
@@ -210,6 +214,8 @@ const SvgArtifactRenderer = lazyRenderer(() => import("./ArtifactRenderers.js").
 const GraphvizArtifactRenderer = lazyRenderer(() => import("./ArtifactRenderers.js").then((module) => ({ default: module.GraphvizArtifactRenderer })), ArtifactRendererFallback, ArtifactRendererLoadingFallback);
 const PlantUmlArtifactRenderer = lazyRenderer(() => import("./ArtifactRenderers.js").then((module) => ({ default: module.PlantUmlArtifactRenderer })), ArtifactRendererFallback, ArtifactRendererLoadingFallback);
 const EChartsArtifactRenderer = lazyRenderer(() => import("./ArtifactRenderers.js").then((module) => ({ default: module.EChartsArtifactRenderer })), ArtifactRendererFallback, ArtifactRendererLoadingFallback);
+const CsvArtifactRenderer = lazyRenderer(() => import("./DataDocumentRenderers.js").then((module) => ({ default: module.CsvArtifactRenderer })), ArtifactRendererFallback, ArtifactRendererLoadingFallback);
+const MarkdownFenceArtifactRenderer = lazyRenderer(() => import("./DataDocumentRenderers.js").then((module) => ({ default: module.MarkdownFenceArtifactRenderer })), ArtifactRendererFallback, ArtifactRendererLoadingFallback);
 const MermaidArtifactRenderer = lazyRenderer(() => import("./MermaidArtifactRenderer.js").then((module) => ({ default: module.MermaidArtifactRenderer })), MermaidSourceFallback, MermaidRendererFallback);
 
 const ECHARTS_SERIES_TYPES = new Set([
@@ -270,5 +276,7 @@ export const SPECIAL_CODE_RENDERERS: CustomRenderer[] = [
 	{ language: ["dot", "graphviz"], component: GraphvizArtifactRenderer },
 	{ language: ["plantuml", "puml"], component: PlantUmlArtifactRenderer },
 	{ language: ["echarts", "echart"], component: EChartsArtifactRenderer },
+	{ language: ["csv", "tsv"], component: CsvArtifactRenderer },
+	{ language: ["md", "markdown"], component: MarkdownFenceArtifactRenderer },
 	{ language: "json", component: JsonCodeRenderer },
 ];

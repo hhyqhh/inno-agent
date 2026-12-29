@@ -1,11 +1,12 @@
-import { Check, Code2, Copy, Download, Maximize2, MoreHorizontal, RotateCcw, Workflow, ZoomIn, ZoomOut } from "lucide-react";
+import { Check, Copy, Download, Maximize2, MoreHorizontal, RotateCcw, Workflow, ZoomIn, ZoomOut } from "lucide-react";
 import { Fragment, useCallback, useContext, useEffect, useId, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { mermaid, type MermaidConfig } from "@streamdown/mermaid";
 import { StreamdownContext, type CustomRendererProps } from "streamdown";
-import { SegmentedControl } from "../ui/index.js";
+import { SegmentedControl, useCopyText } from "../ui/index.js";
 import { useThemeStore } from "../../stores/theme-store.js";
 import { sanitizeSvgMarkup } from "../../utils/sanitize-markup.js";
+import { CardCollapseBody, CardTitleToggle } from "./CardHeader.js";
 import {
 	downloadBlob,
 	MarkdownFullscreenDialog,
@@ -127,13 +128,42 @@ function getMermaidAspectRatio(svg: string): number | null {
 	return viewBox[2] / viewBox[3];
 }
 
+function MermaidViewSwitcher({
+	view,
+	isFullscreen = false,
+	onViewChange,
+}: {
+	view: MermaidView;
+	isFullscreen?: boolean;
+	onViewChange: (view: MermaidView) => void;
+}) {
+	const { t } = useTranslation();
+	return (
+		<SegmentedControl
+			shape="pill"
+			size="compact"
+			ariaLabel={t("markdown.mermaidView", "Mermaid 视图")}
+			className={
+				isFullscreen
+					? "shrink-0"
+					: "shrink-0 @max-[355px]/card:order-3 @max-[355px]/card:w-full @max-[355px]/card:justify-center"
+			}
+			value={view}
+			onValueChange={onViewChange}
+			items={[
+				{ value: "chart", ariaLabel: t("markdown.mermaidChart", "图表"), label: t("markdown.mermaidChart", "图表") },
+				{ value: "code", ariaLabel: t("markdown.mermaidCode", "代码"), label: t("markdown.mermaidCode", "代码") },
+			]}
+		/>
+	);
+}
+
 function MermaidToolbar({
 	view,
 	zoom,
 	isFullscreen,
 	moreOpen,
 	moreId,
-	onViewChange,
 	onZoomChange,
 	onReset,
 	onCopy,
@@ -154,7 +184,6 @@ function MermaidToolbar({
 	isFullscreen: boolean;
 	moreOpen: boolean;
 	moreId: string;
-	onViewChange: (view: MermaidView) => void;
 	onZoomChange: (delta: number) => void;
 	onReset: () => void;
 	onCopy: () => void | Promise<void>;
@@ -171,44 +200,38 @@ function MermaidToolbar({
 	copied: boolean;
 }) {
 	const { t } = useTranslation();
-	const hasMoreActions = downloadEnabled || (fullscreenEnabled && !isFullscreen);
+	const hasMoreActions = downloadEnabled;
 	const panZoomDisabled = view === "code";
 	return (
 		<MarkdownToolbar label={t("markdown.mermaidView", "Mermaid 视图")}>
-			<SegmentedControl
-				variant="toolbar"
-				ariaLabel={t("markdown.mermaidView", "Mermaid 视图")}
-				value={view}
-				onValueChange={onViewChange}
-				items={[
-					{ value: "chart", ariaLabel: t("markdown.mermaidChart", "图表"), label: <><Workflow size={14} /><span className="inno-markdown-toolbar-button-label">{t("markdown.mermaidChart", "图表")}</span></> },
-					{ value: "code", ariaLabel: t("markdown.mermaidCode", "代码"), label: <><Code2 size={14} /><span className="inno-markdown-toolbar-button-label">{t("markdown.mermaidCode", "代码")}</span></> },
-				]}
-			/>
 			{panZoomEnabled ? (
 				<>
 					<MarkdownToolbarGroup>
-						<ToolbarIconButton label={t("markdown.zoomOut", "缩小")} showLabel disabled={panZoomDisabled || zoom <= MIN_MERMAID_ZOOM} onClick={() => onZoomChange(-MERMAID_ZOOM_STEP)}><ZoomOut size={14} /></ToolbarIconButton>
-						<ToolbarIconButton label={t("markdown.zoomIn", "放大")} showLabel disabled={panZoomDisabled || zoom >= MAX_MERMAID_ZOOM} onClick={() => onZoomChange(MERMAID_ZOOM_STEP)}><ZoomIn size={14} /></ToolbarIconButton>
-						<ToolbarIconButton label={t("markdown.resetView", "重置视图")} showLabel disabled={panZoomDisabled || !canReset} onClick={onReset}><RotateCcw size={14} /></ToolbarIconButton>
+						<ToolbarIconButton label={t("markdown.zoomOut", "缩小")} disabled={panZoomDisabled || zoom <= MIN_MERMAID_ZOOM} onClick={() => onZoomChange(-MERMAID_ZOOM_STEP)}><ZoomOut size={15} /></ToolbarIconButton>
+						<ToolbarIconButton label={t("markdown.zoomIn", "放大")} disabled={panZoomDisabled || zoom >= MAX_MERMAID_ZOOM} onClick={() => onZoomChange(MERMAID_ZOOM_STEP)}><ZoomIn size={15} /></ToolbarIconButton>
+						<ToolbarIconButton label={t("markdown.resetView", "重置视图")} disabled={panZoomDisabled || !canReset} onClick={onReset}><RotateCcw size={15} /></ToolbarIconButton>
 					</MarkdownToolbarGroup>
 					<MarkdownToolbarDivider />
 				</>
 			) : null}
-			{copyEnabled || hasMoreActions ? (
+			{copyEnabled || (fullscreenEnabled && !isFullscreen) || hasMoreActions ? (
 				<MarkdownToolbarGroup>
-					{copyEnabled ? <ToolbarIconButton label={copied ? t("markdown.copied", "已复制") : t("markdown.copyCode", "复制代码")} showLabel disabled={!canCopy} onClick={onCopy}>
-						{copied ? <Check size={14} /> : <Copy size={14} />}
+					{copyEnabled ? <ToolbarIconButton label={copied ? t("markdown.copied", "已复制") : t("markdown.copyCode", "复制代码")} copied={copied} disabled={!canCopy} onClick={onCopy}>
+						{copied ? <Check size={15} /> : <Copy size={15} />}
 					</ToolbarIconButton> : null}
+					{fullscreenEnabled && !isFullscreen ? (
+						<ToolbarIconButton label={t("markdown.fullscreen", "放大查看")} onClick={onFullscreen}>
+							<Maximize2 size={15} />
+						</ToolbarIconButton>
+					) : null}
 					{hasMoreActions ? <ToolbarMenu
-						trigger={<ToolbarIconButton label={t("markdown.moreTools", "更多")} showLabel menu expanded={moreOpen} aria-controls={moreId}><MoreHorizontal size={14} /></ToolbarIconButton>}
+						trigger={<ToolbarIconButton label={t("markdown.moreTools", "更多")} menu expanded={moreOpen} aria-controls={moreId}><MoreHorizontal size={15} /></ToolbarIconButton>}
 						id={moreId}
 						open={moreOpen}
 						onOpenChange={onMoreOpenChange}
 						label={t("markdown.moreTools", "更多")}
 					>
 							{downloadEnabled ? <ToolbarMenuItem label={t("markdown.downloadDiagram", "下载图表")} disabled={!canDownload} onClick={onDownload}><Download size={14} /></ToolbarMenuItem> : null}
-							{fullscreenEnabled && !isFullscreen ? <ToolbarMenuItem label={t("markdown.fullscreen", "放大查看")} onClick={onFullscreen}><Maximize2 size={14} /></ToolbarMenuItem> : null}
 					</ToolbarMenu> : null}
 				</MarkdownToolbarGroup>
 			) : null}
@@ -357,26 +380,24 @@ export function MermaidArtifactRenderer({ code, isIncomplete }: CustomRendererPr
 	const panZoomEnabled = markdownControlEnabled(streamdownContext.controls, "mermaid", "panZoom");
 	const renderId = `inno-mermaid-${useId().replace(/[^a-zA-Z0-9_-]/g, "")}`;
 	const moreId = `inno-mermaid-more-${useId().replace(/[^a-zA-Z0-9_-]/g, "")}`;
+	const bodyId = `${moreId}-body`;
 	const fullscreenMoreId = `${moreId}-fullscreen`;
 	const [view, setViewState] = useState<MermaidView>(() => isIncomplete ? "code" : "chart");
+	const [collapsed, setCollapsed] = useState(false);
 	const [svg, setSvg] = useState<string | null>(null);
 	const [loading, setLoading] = useState(() => !isIncomplete && code.trim().length > 0);
 	const [error, setError] = useState(false);
 	const [zoom, setZoom] = useState(1);
 	const [pan, setPan] = useState<MermaidPan>({ x: 0, y: 0 });
 	const [fullscreen, setFullscreen] = useState(false);
-	const [copied, setCopied] = useState(false);
 	const [moreOpen, setMoreOpen] = useState(false);
-	const copyResetTimerRef = useRef<number | null>(null);
+	const { copied, copyText } = useCopyText();
 	const viewPinnedRef = useRef(false);
 	const aspectRatio = svg ? getMermaidAspectRatio(svg) : null;
 
-	useEffect(() => () => {
-		if (copyResetTimerRef.current !== null) window.clearTimeout(copyResetTimerRef.current);
-	}, []);
-
 	const setView = useCallback((next: MermaidView) => {
 		viewPinnedRef.current = true;
+		setCollapsed(false);
 		setViewState(next);
 	}, []);
 
@@ -428,19 +449,9 @@ export function MermaidArtifactRenderer({ code, isIncomplete }: CustomRendererPr
 	}, [code, svg]);
 
 	const handleCopy = useCallback(async () => {
-		if (!code.trim() || typeof navigator === "undefined" || !navigator.clipboard?.writeText) return;
-		try {
-			await navigator.clipboard.writeText(code);
-			setCopied(true);
-			if (copyResetTimerRef.current !== null) window.clearTimeout(copyResetTimerRef.current);
-			copyResetTimerRef.current = window.setTimeout(() => {
-				copyResetTimerRef.current = null;
-				setCopied(false);
-			}, 1600);
-		} catch {
-			// Clipboard access can be denied by the browser; leave the action quiet.
-		}
-	}, [code]);
+		if (!code.trim()) return;
+		await copyText(code);
+	}, [code, copyText]);
 
 	const handleReset = useCallback(() => {
 		setZoom(1);
@@ -453,6 +464,7 @@ export function MermaidArtifactRenderer({ code, isIncomplete }: CustomRendererPr
 	}, []);
 	const openFullscreen = useCallback(() => {
 		setMoreOpen(false);
+		setCollapsed(false);
 		setFullscreen(true);
 	}, []);
 
@@ -464,7 +476,6 @@ export function MermaidArtifactRenderer({ code, isIncomplete }: CustomRendererPr
 			// Keep the background toolbar from opening a second portaled menu.
 			moreOpen={moreOpen && isFullscreen === fullscreen}
 			moreId={id}
-			onViewChange={setView}
 			onZoomChange={(delta) => setZoom((value) => clampMermaidZoom(value + delta))}
 			onReset={handleReset}
 			onCopy={() => void handleCopy()}
@@ -503,16 +514,27 @@ export function MermaidArtifactRenderer({ code, isIncomplete }: CustomRendererPr
 
 		return (
 			<Fragment>
-				<div data-inno-mermaid-preview="" data-inno-content-block="mermaid" className={`inno-markdown-content-block inno-markdown-content-block--mermaid${loading ? " is-loading" : ""}`}>
-					<div className="inno-markdown-content-header">
-						<span className="inno-markdown-content-title">{t("markdown.mermaidLabel", "Mermaid 图表")}</span>
+				<div data-inno-mermaid-preview="" data-inno-content-block="mermaid" className={`inno-markdown-content-block inno-markdown-content-block--mermaid @container/card${loading ? " is-loading" : ""}`}>
+					<div className={`inno-markdown-content-header @max-[355px]/card:h-auto @max-[355px]/card:flex-wrap @max-[355px]/card:py-1.5${collapsed ? " border-b-0" : ""}`}>
+						<CardTitleToggle
+							leadingIcon={<Workflow size={15} strokeWidth={1.8} className="shrink-0 text-inno-text-muted" aria-hidden="true" />}
+							title={t("markdown.mermaidLabel", "Mermaid 图表")}
+							collapsed={collapsed}
+							bodyId={bodyId}
+							onToggle={() => setCollapsed((prev) => !prev)}
+						/>
+						{toolbarEnabled && !collapsed && !isIncomplete ? <MermaidViewSwitcher view={view} onViewChange={setView} /> : null}
 						{toolbar(false, moreId)}
 					</div>
-					{surface(false)}
+					<CardCollapseBody id={bodyId} open={!collapsed}>
+						{surface(false)}
+					</CardCollapseBody>
 				</div>
 				<MarkdownFullscreenDialog
 					open={fullscreen}
 					title={t("markdown.mermaidLabel", "Mermaid 图表")}
+					titleLeading={<Workflow size={18} strokeWidth={1.8} className="shrink-0 text-inno-text-muted" aria-hidden="true" />}
+					titleExtra={toolbarEnabled && !isIncomplete ? <MermaidViewSwitcher view={view} isFullscreen onViewChange={setView} /> : null}
 					ariaLabel={t("markdown.mermaidFullscreen", "Mermaid 放大查看")}
 				closeLabel={t("markdown.exitFullscreen", "退出全屏")}
 				onClose={closeFullscreen}

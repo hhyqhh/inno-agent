@@ -244,27 +244,22 @@ export const MarkdownArtifact = memo(function MarkdownArtifact({ content, stream
 		plainCode,
 		className,
 	};
-	// Do not key the error boundary on `streaming`: flipping streaming from true
-	// to false when a turn settles must update Streamdown in place instead of
-	// unmounting/remounting code blocks, charts, and prose DOM.
-	const resetKey = [
-		compact ? "compact" : "full",
-		hasMermaid ? (mermaidRuntime ? "mermaid-ready" : mermaidRuntimeFailed ? "mermaid-failed" : "mermaid-loading") : "plain",
-	].join("\u0000");
+	// Keep the error boundary key independent of `streaming` and async Mermaid
+	// chunk loading so live answers never unmount/blank mid-stream when a
+	// ```mermaid fence first appears.
+	const resetKey = compact ? "compact" : "full";
 
 	const body = (
 		<MarkdownErrorBoundary key={resetKey} content={normalizedContent} className={className}>
-			{hasMermaid ? (
+			{hasMermaid && MermaidMarkdownRuntime ? (
 				// Reserve the diagram height only in full mode; compact surfaces
 				// (thinking cards) must stay as short as their content.
 				<div className={`inno-mermaid-frame w-full${compact ? "" : " min-h-[288px]"}`}>
-					{MermaidMarkdownRuntime ? (
-						<MermaidMarkdownRuntime {...runtimeProps} />
-					) : mermaidRuntimeFailed ? (
-						<MarkdownRuntime {...runtimeProps} />
-					) : (
-						<div className="inno-mermaid-suspense-placeholder" aria-hidden="true" />
-					)}
+					<MermaidMarkdownRuntime {...runtimeProps} />
+				</div>
+			) : hasMermaid && !mermaidRuntimeFailed && !streaming ? (
+				<div className={`inno-mermaid-frame w-full${compact ? "" : " min-h-[288px]"}`}>
+					<div className="inno-mermaid-suspense-placeholder" aria-hidden="true" />
 				</div>
 			) : (
 				<MarkdownRuntime {...runtimeProps} />

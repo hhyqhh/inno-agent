@@ -89,7 +89,7 @@ export function EnhancedTable({ children, className, node: _node, ...props }: En
 					{toolbarEnabled ? (
 						<MarkdownToolbar label={t("markdown.tableTools", "表格工具")}>
 							<MarkdownToolbarGroup>
-								{copyEnabled ? <ToolbarIconButton label={copied ? t("markdown.copied", "已复制") : t("markdown.copyRichText", "复制为富文本")} showLabel onClick={() => void handleCopy()}>
+								{copyEnabled ? <ToolbarIconButton label={copied ? t("markdown.copied", "已复制") : t("markdown.copyRichText", "复制为富文本")} copied={copied} showLabel onClick={() => void handleCopy()}>
 									{copied ? <Check size={14} /> : <Copy size={14} />}
 								</ToolbarIconButton> : null}
 								{downloadEnabled || fullscreenEnabled ? (
@@ -123,7 +123,7 @@ export function EnhancedTable({ children, className, node: _node, ...props }: En
 				onClose={() => setFullscreen(false)}
 				actions={toolbarEnabled && (copyEnabled || downloadEnabled) ? (
 					<MarkdownToolbar label={t("markdown.tableTools", "表格工具")}>
-							{copyEnabled ? <ToolbarIconButton label={copied ? t("markdown.copied", "已复制") : t("markdown.copyRichText", "复制为富文本")} showLabel onClick={() => void handleCopy(fullscreenTableRef.current)}>
+							{copyEnabled ? <ToolbarIconButton label={copied ? t("markdown.copied", "已复制") : t("markdown.copyRichText", "复制为富文本")} copied={copied} showLabel onClick={() => void handleCopy(fullscreenTableRef.current)}>
 							{copied ? <Check size={14} /> : <Copy size={14} />}
 						</ToolbarIconButton> : null}
 							{downloadEnabled ? <ToolbarIconButton label={exporting ? t("markdown.exportingExcel", "正在导出 Excel") : t("markdown.exportExcel", "导出 Excel")} showLabel disabled={exporting} onClick={() => void handleExport(fullscreenTableRef.current)}><FileSpreadsheet size={14} /></ToolbarIconButton> : null}

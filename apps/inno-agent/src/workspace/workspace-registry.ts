@@ -11,11 +11,13 @@ import {
 	slugify,
 	TEMP_WORKSPACE_ID,
 	TEMP_WORKSPACE_REL_PATH,
+	WORKSPACE_ICONS,
 	type LinkedWorkspaceContext,
 	type RegistryFile,
 	type SessionWorkspaceContext,
 	type SessionWorkspaceMap,
 	type WorkspaceConfiguration,
+	type WorkspaceIconId,
 	type WorkspaceMeta,
 	type WorkspaceSkillScope,
 	type WorkspaceWithSessions,
@@ -24,13 +26,17 @@ import {
 export {
 	DEFAULT_WORKSPACE_ID,
 	TEMP_WORKSPACE_ID,
+	WORKSPACE_ICONS,
 	type LinkedWorkspaceContext,
 	type SessionWorkspaceContext,
 	type WorkspaceConfiguration,
+	type WorkspaceIconId,
 	type WorkspaceMeta,
 	type WorkspaceSkillScope,
 	type WorkspaceWithSessions,
 };
+
+const WORKSPACE_ICON_SET = new Set<string>(WORKSPACE_ICONS);
 
 // ---------------------------------------------------------------------------
 // Registry
@@ -218,11 +224,14 @@ export class WorkspaceRegistry {
 	}
 
 	private enrichWorkspaces(reg: RegistryFile, map: SessionWorkspaceMap, allSessionIds?: string[]): WorkspaceWithSessions[] {
+		const validWorkspaceIds = new Set(reg.workspaces.map((w) => w.id));
 		const sessionsByWs = new Map<string, string[]>();
 		for (const [sessionId, workspaceId] of Object.entries(map)) {
-			const arr = sessionsByWs.get(workspaceId) ?? [];
+			// Fall back dangling bindings (e.g. crash between registry and session map writes) to tmp.
+			const targetId = validWorkspaceIds.has(workspaceId) ? workspaceId : TEMP_WORKSPACE_ID;
+			const arr = sessionsByWs.get(targetId) ?? [];
 			arr.push(sessionId);
-			sessionsByWs.set(workspaceId, arr);
+			sessionsByWs.set(targetId, arr);
 		}
 		if (allSessionIds && allSessionIds.length > 0) {
 			const mapped = new Set(Object.keys(map));
@@ -537,6 +546,12 @@ export class WorkspaceRegistry {
 
 	private validateConfiguration(reg: RegistryFile, input: WorkspaceConfiguration, current?: WorkspaceMeta): WorkspaceConfiguration {
 		const settings: WorkspaceConfiguration = {};
+		if (input.icon !== undefined) {
+			if (!WORKSPACE_ICON_SET.has(input.icon)) {
+				throw new Error("Invalid workspace icon");
+			}
+			settings.icon = input.icon;
+		}
 		if (input.purpose !== undefined) settings.purpose = input.purpose.trim();
 		if (input.skillNames !== undefined) settings.skillNames = [...new Set(input.skillNames)];
 		if (input.skillScope !== undefined) {
@@ -703,8 +718,11 @@ export class WorkspaceRegistry {
 	}
 
 	getSessionWorkspaceId(sessionId: string): string {
+		const reg = this.loadRegistry();
 		const map = this.loadSessionMap();
-		return map[sessionId] ?? TEMP_WORKSPACE_ID;
+		const wsId = map[sessionId];
+		if (wsId && reg.workspaces.some((w) => w.id === wsId)) return wsId;
+		return TEMP_WORKSPACE_ID;
 	}
 
 	/** Whether this session has an explicit workspace binding (vs the tmp fallback). */

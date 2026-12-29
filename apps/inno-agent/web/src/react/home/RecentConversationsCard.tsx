@@ -3,19 +3,15 @@ import { useTranslation } from "react-i18next";
 import { ArrowLeft, ChevronRight, Ellipsis, FolderOpen, MessageSquare, Pencil, Search, X } from "lucide-react";
 import type { SessionMeta } from "../../api/sessions.js";
 import type { WorkspaceMeta } from "../../api/workspaces.js";
-import { updateSessionName } from "../../api/sessions.js";
 import { useSessionsStore } from "../../stores/sessions-store.js";
+import { RenameDialog } from "../RenameDialog.js";
 import {
-	Button,
-	Dialog,
 	DropdownMenu,
 	DropdownMenuContent,
 	DropdownMenuItem,
 	DropdownMenuTrigger,
 	IconButton,
-	Input,
 	Tooltip,
-	pushNotice,
 } from "../ui/index.js";
 import { ConversationArt, conversationArtIndex } from "./HomeArtwork.js";
 
@@ -84,25 +80,25 @@ function ConversationRow({
 	const [menuOpen, setMenuOpen] = useState(false);
 
 	return (
-		<article className="inno-rec-row group/rec relative flex h-[71px] items-center gap-1 rounded-xl transition-colors duration-150 first:before:hidden before:pointer-events-none before:absolute before:inset-x-3 before:-top-px before:left-[63px] before:h-px before:bg-[color-mix(in_srgb,var(--inno-border)_66%,transparent)] hover:bg-[var(--inno-surface-muted)] focus-within:bg-[var(--inno-surface-muted)] max-[745px]:h-[65px] max-[730px]:h-[62px] max-[560px]:h-[58px]">
+		<article className="inno-rec-row group/rec relative flex h-[71px] items-center gap-1 rounded-xl transition-colors duration-150 first:before:hidden before:pointer-events-none before:absolute before:inset-x-3 before:-top-px before:left-[63px] before:h-px before:bg-[color-mix(in_srgb,var(--inno-border)_66%,transparent)] hover:bg-[var(--inno-surface-muted)] focus-within:bg-[var(--inno-surface-muted)] @max-[745px]/welcome:h-[65px] @max-[730px]/welcome:h-[62px] @max-[560px]/welcome:h-[58px]">
 			<button
 				type="button"
 				onClick={() => onOpenSession(row.session.id)}
 				title={row.title}
-				className="flex h-full min-w-0 flex-1 cursor-pointer items-center gap-[13px] rounded-xl border-0 bg-transparent px-3 pr-2.5 text-start transition-colors max-[862px]:gap-2.5 max-[830px]:gap-2 max-[830px]:px-2 max-[510px]:px-1.5"
+				className="flex h-full min-w-0 flex-1 cursor-pointer items-center gap-[13px] rounded-xl border-0 bg-transparent px-3 pr-2.5 text-start transition-colors @max-[862px]/welcome:gap-2.5 @max-[830px]/welcome:gap-2 @max-[830px]/welcome:px-2 @max-[510px]/welcome:px-1.5"
 			>
-				<ConversationArt variant={row.artVariant} size={38} className="max-[862px]:h-[33px] max-[862px]:w-[33px] max-[510px]:h-[30px] max-[510px]:w-[30px]" />
-				<span className="grid min-w-0 flex-1 gap-[3px] max-[560px]:gap-0">
-					<strong className="truncate text-sm font-medium leading-[1.55] text-inno-text max-[830px]:text-inno-caption max-[510px]:text-inno-caption">
+				<ConversationArt variant={row.artVariant} size={38} className="@max-[862px]/welcome:h-[33px] @max-[862px]/welcome:w-[33px] @max-[510px]/welcome:h-[30px] @max-[510px]/welcome:w-[30px]" />
+				<span className="grid min-w-0 flex-1 gap-[3px] @max-[560px]/welcome:gap-0">
+					<strong className="truncate text-sm font-medium leading-[1.55] text-inno-text @max-[830px]/welcome:text-inno-caption @max-[510px]/welcome:text-inno-caption">
 						{row.title}
 					</strong>
-					<small className="truncate text-xs font-normal leading-[1.5] text-inno-text-subtle max-[830px]:text-inno-micro">
+					<small className="truncate text-xs font-normal leading-[1.5] text-inno-text-subtle @max-[830px]/welcome:text-inno-micro">
 						{row.workspace?.name ?? t("workspace.tempWorkspaceLabel")}
 					</small>
 				</span>
 				<time
 					dateTime={row.session.updatedAt}
-					className={`ml-auto shrink-0 text-xs font-normal tabular-nums text-inno-text-subtle transition-opacity duration-150 group-hover/rec:opacity-0 group-focus-within/rec:opacity-0 [@media(pointer:coarse)]:opacity-100 max-[652px]:hidden max-[560px]:block max-[510px]:text-inno-micro ${menuOpen ? "opacity-0" : ""}`}
+					className={`ml-auto shrink-0 text-xs font-normal tabular-nums text-inno-text-subtle transition-opacity duration-150 group-hover/rec:opacity-0 group-focus-within/rec:opacity-0 [@media(pointer:coarse)]:opacity-100 @max-[652px]/welcome:hidden @max-[560px]/welcome:block @max-[510px]/welcome:text-inno-micro ${menuOpen ? "opacity-0" : ""}`}
 				>
 					{row.timeLabel}
 				</time>
@@ -141,76 +137,6 @@ function ConversationRow({
 				</DropdownMenu>
 			</div>
 		</article>
-	);
-}
-
-function RenameConversationDialog({
-	target,
-	onClose,
-}: {
-	target: ConversationRowData | null;
-	onClose: () => void;
-}) {
-	const { t } = useTranslation();
-	const [name, setName] = useState(target?.title ?? "");
-	const [saving, setSaving] = useState(false);
-
-	if (!target) return null;
-
-	const submit = async () => {
-		const trimmed = name.trim();
-		if (!trimmed || saving) return;
-		setSaving(true);
-		try {
-			await updateSessionName(target.session.id, trimmed, false);
-			await useSessionsStore.getState().load();
-			onClose();
-		} catch (err) {
-			pushNotice({
-				scope: "chat",
-				tone: "danger",
-				title: t("home.renameFailed", "重命名失败"),
-				description: err instanceof Error ? err.message : undefined,
-			});
-		} finally {
-			setSaving(false);
-		}
-	};
-
-	return (
-		<Dialog label={t("home.renameConversation", "重命名对话")} onClose={onClose} className="w-[min(380px,90vw)] rounded-2xl border border-inno-border bg-inno-bg p-5 text-inno-text shadow-inno-panel">
-			<form
-				className="flex flex-col gap-3.5"
-				onSubmit={(event) => {
-					event.preventDefault();
-					void submit();
-				}}
-			>
-				<header className="flex items-center justify-between gap-2">
-					<h2 className="text-base font-semibold">{t("home.renameConversation", "重命名对话")}</h2>
-					<IconButton size="xs" shape="pill" aria-label={t("common.close")} onClick={onClose}>
-						<X size={16} />
-					</IconButton>
-				</header>
-				<Input
-					data-autofocus
-					autoFocus
-					maxLength={80}
-					value={name}
-					onChange={(event) => setName(event.target.value)}
-					placeholder={t("home.conversationNamePlaceholder", "对话名称")}
-					aria-label={t("home.conversationNamePlaceholder", "对话名称")}
-				/>
-				<div className="flex justify-end gap-2">
-					<Button type="button" variant="secondary" size="sm" shape="pill" onClick={onClose}>
-						{t("common.cancel")}
-					</Button>
-					<Button type="submit" variant="primary" size="sm" shape="pill" disabled={!name.trim() || saving}>
-						{t("common.save")}
-					</Button>
-				</div>
-			</form>
-		</Dialog>
 	);
 }
 
@@ -268,9 +194,13 @@ export function RecentConversationsCard({
 			</div>
 
 			{renameTarget ? (
-				<RenameConversationDialog
+				<RenameDialog
 					key={renameTarget.session.id}
-					target={renameTarget}
+					title={t("home.renameConversation", "重命名对话")}
+					initialName={renameTarget.title}
+					placeholder={t("home.conversationNamePlaceholder", "对话名称")}
+					failedTitle={t("home.renameFailed", "重命名失败")}
+					onSubmit={(name) => useSessionsStore.getState().renameSession(renameTarget.session.id, name)}
 					onClose={() => setRenameTarget(null)}
 				/>
 			) : null}
@@ -322,7 +252,7 @@ export function AllConversationsView({
 						onChange={(event) => setQuery(event.target.value)}
 						placeholder={t("home.searchConversations", "搜索对话或工作区…")}
 						aria-label={t("home.searchConversations", "搜索对话或工作区…")}
-						className="w-[180px] bg-transparent text-inno-caption text-inno-text outline-none placeholder:text-inno-text-subtle max-[510px]:w-[126px]"
+						className="w-[180px] bg-transparent text-inno-caption text-inno-text outline-none placeholder:text-inno-text-subtle @max-[510px]/welcome:w-[126px]"
 					/>
 					{query ? (
 						<Tooltip label={t("home.clearSearch")}>
@@ -351,9 +281,13 @@ export function AllConversationsView({
 			</div>
 
 			{renameTarget ? (
-				<RenameConversationDialog
+				<RenameDialog
 					key={renameTarget.session.id}
-					target={renameTarget}
+					title={t("home.renameConversation", "重命名对话")}
+					initialName={renameTarget.title}
+					placeholder={t("home.conversationNamePlaceholder", "对话名称")}
+					failedTitle={t("home.renameFailed", "重命名失败")}
+					onSubmit={(name) => useSessionsStore.getState().renameSession(renameTarget.session.id, name)}
 					onClose={() => setRenameTarget(null)}
 				/>
 			) : null}

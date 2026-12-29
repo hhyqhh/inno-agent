@@ -2,7 +2,10 @@ import { useId } from "react";
 import { useTranslation } from "react-i18next";
 import { motion } from "motion/react";
 import { Check, ChevronRight, Layers, Link2, Plus, Sparkles } from "lucide-react";
-import { Button, cn, SegmentedControl, Tabs, useUITransition } from "../ui/index.js";
+import { Button, cn, Dialog, SegmentedControl, Tabs, useUITransition } from "../ui/index.js";
+import type { WorkspaceIconId, WorkspaceMeta } from "../../api/workspaces.js";
+import { LinkedWorkspacesSummary } from "./WorkspaceChoices.js";
+import { WorkspaceFolderIcon } from "./WorkspaceFolderIcon.js";
 
 export const workspaceSteps = ["general", "skills", "links"] as const;
 export type WorkspaceStep = typeof workspaceSteps[number];
@@ -70,12 +73,15 @@ export function WorkspaceIllustration({ kind = "hero", selected = false }: {
 	);
 }
 
-export function WorkspaceStepNav({ id, section, editing, disabled, name, ready, skills, links, onChange }: {
+export function WorkspaceStepNav({ id, section, editing, disabled, name, icon, toneKey, skillsList, ready, skills, links, onChange }: {
 	id: string;
 	section: WorkspaceStep;
 	editing: boolean;
 	disabled: boolean;
 	name: string;
+	icon?: WorkspaceIconId;
+	toneKey?: string;
+	skillsList?: readonly string[];
 	ready: boolean;
 	skills: string;
 	links: number;
@@ -123,7 +129,7 @@ export function WorkspaceStepNav({ id, section, editing, disabled, name, ready, 
 								<span className="inno-ws-hint max-w-[96px] overflow-hidden whitespace-nowrap text-ellipsis text-inno-micro font-normal max-[641px]:hidden">{hints[index]}</span>
 							</span>
 							<span className="inno-ws-step-art flex-none transition-transform duration-[var(--inno-dur-ui)] ease-inno-out motion-reduce:transition-none max-[641px]:hidden">
-								{step === "general" ? <WorkspaceIllustration kind="mini" /> : step === "skills"
+								{step === "general" ? <WorkspaceFolderIcon variant="layered" size={28} icon={icon} toneKey={toneKey} label={name} skills={skillsList} /> : step === "skills"
 									? <Layers size={28} color="var(--inno-brand-2)" /> : <Link2 size={28} color="var(--inno-art-mint)" />}
 							</span>
 						</>,
@@ -134,10 +140,11 @@ export function WorkspaceStepNav({ id, section, editing, disabled, name, ready, 
 	);
 }
 
-export function WorkspaceLocation({ mode, name, path, canPick, disabled, onModeChange, onChoose }: {
+export function WorkspaceLocation({ mode, name, path, copyFromExternal = false, canPick, disabled, onModeChange, onChoose }: {
 	mode: LocationMode;
 	name: string;
 	path?: string;
+	copyFromExternal?: boolean;
 	canPick: boolean;
 	disabled: boolean;
 	onModeChange: (mode: LocationMode) => void;
@@ -146,6 +153,7 @@ export function WorkspaceLocation({ mode, name, path, canPick, disabled, onModeC
 	const { t } = useTranslation();
 	const transition = useUITransition("modal");
 	const local = mode === "external";
+	const showCopy = local && Boolean(path) && copyFromExternal;
 	return (
 		<div className="inno-ws-field flex flex-col gap-1.5">
 			<div className="inno-ws-field-header flex items-center justify-between gap-2 flex-wrap">
@@ -160,20 +168,29 @@ export function WorkspaceLocation({ mode, name, path, canPick, disabled, onModeC
 			</div>
 			<div
 				className="inno-ws-location [--folder-color:var(--inno-brand-1)] data-[mode=external]:[--folder-color:var(--inno-art-gold)] flex items-center gap-3 min-h-[84px] border border-inno-border rounded-xl px-4 py-3 [background:linear-gradient(108deg,color-mix(in_srgb,var(--folder-color)_10%,var(--inno-background)),var(--inno-surface-raised)_75%)] [&>.inno-ui-button]:flex-none max-[641px]:grid max-[641px]:grid-cols-[auto_minmax(0,1fr)] max-[641px]:p-3 max-[641px]:[&>.inno-ui-button]:col-span-full"
-				data-mode={mode}
+				data-mode={showCopy ? "managed" : mode}
 			>
-				<WorkspaceIllustration kind={mode} selected={!!path} />
-				<motion.div key={mode} initial={{ opacity: 0, x: local ? 12 : -12 }} animate={{ opacity: 1, x: 0 }}
+				<WorkspaceIllustration kind={showCopy ? "managed" : mode} selected={!!path} />
+				<motion.div key={`${mode}-${showCopy ? "copy" : "bind"}`} initial={{ opacity: 0, x: local ? 12 : -12 }} animate={{ opacity: 1, x: 0 }}
 					transition={transition} className="min-w-0 flex-1">
-					<div className="flex items-center gap-1 text-sm font-medium [overflow-wrap:anywhere]">
-						{local ? (path || t("workspace.locationUnselected")) : <>
+					<div className="flex flex-wrap items-center gap-1.5 text-sm font-medium [overflow-wrap:anywhere]">
+						{local ? (
+							<>
+								<span>{path || t("workspace.locationUnselected")}</span>
+								{showCopy && (
+									<span className="inline-flex min-h-[20px] shrink-0 items-center rounded bg-inno-accent-soft px-1.5 text-inno-micro font-medium text-inno-accent">
+										{t("workspace.locationModeCopy")}
+									</span>
+								)}
+							</>
+						) : <>
 							<span className="shrink-0 text-[var(--inno-text-muted)]">Inno Agent</span>
 							<ChevronRight className="shrink-0" size={14} />
 							<span>{name.trim() || t("workspace.newWorkspace")}</span>
 						</>}
 					</div>
 					<p className="mt-1 text-xs text-[var(--inno-text-subtle)]">
-						{local ? t("workspace.locationExternalHint") : t("workspace.locationManagedHint")}
+						{showCopy ? t("workspace.locationCopyHint") : local ? t("workspace.locationExternalHint") : t("workspace.locationManagedHint")}
 					</p>
 				</motion.div>
 				{local && <Button variant="secondary" shape="pill" disabled={disabled} onClick={onChoose}>
@@ -181,5 +198,138 @@ export function WorkspaceLocation({ mode, name, path, canPick, disabled, onModeC
 				</Button>}
 			</div>
 		</div>
+	);
+}
+
+export type PendingLocationChange =
+	| { kind: "external"; path: string; grantToken: string }
+	| { kind: "managed" };
+
+/** Secondary confirmation when choosing a local folder during workspace creation. */
+export function WorkspaceFolderPickDialog({ path, busy = false, onCancel, onConfirmCopy, onConfirmBind }: {
+	path: string;
+	busy?: boolean;
+	onCancel: () => void;
+	onConfirmCopy: () => void;
+	onConfirmBind: () => void;
+}) {
+	const { t } = useTranslation();
+	return (
+		<Dialog
+			role="alertdialog"
+			label={t("workspace.locationPickTitle")}
+			className="inno-confirm-dialog w-[min(480px,calc(100vw-32px))] overflow-hidden rounded-2xl border border-inno-border bg-inno-surface text-inno-text shadow-inno-panel"
+			onClose={() => { if (!busy) onCancel(); }}
+		>
+			<div className="flex flex-col gap-3 p-5">
+				<h3 className="text-base font-semibold text-inno-text">{t("workspace.locationPickTitle")}</h3>
+				<p className="text-sm text-inno-text-muted">{t("workspace.locationPickDescription")}</p>
+				<div className="break-all rounded-lg border border-inno-border bg-inno-surface-muted px-3 py-2 text-xs text-inno-text">
+					{path}
+				</div>
+				<div className="mt-2 flex flex-wrap justify-end gap-2">
+					<Button variant="ghost" size="sm" shape="pill" disabled={busy} onClick={onCancel}>
+						{t("common.cancel")}
+					</Button>
+					<Button variant="secondary" size="sm" shape="pill" disabled={busy} onClick={onConfirmCopy}>
+						{t("workspace.locationCreateCopy")}
+					</Button>
+					<Button variant="primary" size="sm" shape="pill" disabled={busy} onClick={onConfirmBind}>
+						{t("workspace.locationBindDirectly")}
+					</Button>
+				</div>
+			</div>
+		</Dialog>
+	);
+}
+
+/** Secondary confirmation when updating an existing workspace directory. */
+export function WorkspaceLocationConfirmDialog({ change, isCurrentlyExternal, hasFiles, busy, onCancel, onConfirm }: {
+	change: PendingLocationChange;
+	isCurrentlyExternal: boolean;
+	hasFiles: boolean;
+	busy: boolean;
+	onCancel: () => void;
+	onConfirm: (options: { migrateFiles?: boolean; copyFromExternal?: boolean }) => void;
+}) {
+	const { t } = useTranslation();
+	const showManagedFilesWarning = change.kind === "external" && !isCurrentlyExternal && hasFiles;
+	return (
+		<Dialog
+			role="alertdialog"
+			label={t("workspace.locationChangeTitle")}
+			className="inno-confirm-dialog w-[min(520px,calc(100vw-32px))] overflow-hidden rounded-2xl border border-inno-border bg-inno-surface text-inno-text shadow-inno-panel"
+			onClose={() => { if (!busy) onCancel(); }}
+		>
+			<div className="flex flex-col gap-3 p-5">
+				<h3 className="text-base font-semibold text-inno-text">{t("workspace.locationChangeTitle")}</h3>
+				<p className="text-sm text-inno-text-muted">
+					{change.kind === "managed"
+						? t("workspace.locationChangeToManaged")
+						: showManagedFilesWarning
+							? t("workspace.locationChangeManagedToExternalWithFilesAndCopy")
+							: t("workspace.locationChangeExternalToExternalWithCopy")}
+				</p>
+				{change.kind === "external" && (
+					<div className="break-all rounded-lg border border-inno-border bg-inno-surface-muted px-3 py-2 text-xs text-inno-text">
+						{change.path}
+					</div>
+				)}
+				<div className="mt-2 flex flex-wrap justify-end gap-2">
+					<Button variant="ghost" size="sm" shape="pill" disabled={busy} onClick={onCancel}>
+						{t("common.cancel")}
+					</Button>
+					{change.kind === "external" ? (
+						<>
+							<Button variant="secondary" size="sm" shape="pill" disabled={busy} onClick={() => onConfirm({ copyFromExternal: true })}>
+								{t("workspace.locationCreateCopy")}
+							</Button>
+							{showManagedFilesWarning && (
+								<Button variant="secondary" size="sm" shape="pill" disabled={busy} onClick={() => onConfirm({ migrateFiles: true })}>
+									{t("workspace.locationCopyAndSwitch")}
+								</Button>
+							)}
+							<Button variant="primary" size="sm" shape="pill" disabled={busy} onClick={() => onConfirm({ migrateFiles: false })}>
+								{t("workspace.locationBindDirectly")}
+							</Button>
+						</>
+					) : (
+						<Button variant="primary" size="sm" shape="pill" disabled={busy} onClick={() => onConfirm({ migrateFiles: false })}>
+							{t("workspace.locationConfirmSwitch")}
+						</Button>
+					)}
+				</div>
+			</div>
+		</Dialog>
+	);
+}
+
+export function WorkspaceEditFooter({ showLinksSummary, workspaces, selectedLinks, busy, canSave, onToggleLink, onClearLinks, onClose }: {
+	showLinksSummary: boolean;
+	workspaces: WorkspaceMeta[];
+	selectedLinks: string[];
+	busy: boolean;
+	canSave: boolean;
+	onToggleLink: (id: string) => void;
+	onClearLinks: () => void;
+	onClose: () => void;
+}) {
+	const { t } = useTranslation();
+	return (
+		<>
+			{showLinksSummary && (
+				<LinkedWorkspacesSummary
+					workspaces={workspaces}
+					selected={selectedLinks}
+					disabled={busy}
+					onToggle={onToggleLink}
+					onClear={onClearLinks}
+				/>
+			)}
+			<div className="inno-ws-dialog-footer-right flex items-center justify-end flex-wrap gap-2 ms-auto">
+				<Button variant="ghost" shape="pill" disabled={busy} onClick={onClose}>{t("common.cancel")}</Button>
+				<Button type="submit" variant="primary" shape="pill" disabled={!canSave || busy}>{t("common.save")}</Button>
+			</div>
+		</>
 	);
 }

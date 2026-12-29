@@ -428,6 +428,12 @@
 		"createDirectly": "Create now",
 		"locationBadgeManaged": "Managed",
 		"locationBadgeExternal": "Local folder",
+		"locationModeCopy": "Copy",
+		"locationCopyHint": "Copies all files into an app-managed folder so edits or removal leave the original untouched.",
+		"locationPickTitle": "Choose how to use this folder",
+		"locationPickDescription": "Choose whether to bind directly to this folder or create an independent copy from its files:",
+		"locationCreateCopy": "Create copy from folder",
+		"locationBindDirectly": "Bind original folder",
 		"locationUnselected": "Choose an existing folder",
 		"chooseFolder": "Choose folder",
 		"changeLocation": "Change location",
@@ -435,7 +441,9 @@
 		"locationRequiredError": "Please choose a local folder to bind first.",
 		"locationChangeTitle": "Confirm workspace location change",
 		"locationChangeExternalToExternal": "Switch this workspace to the following folder (your previous folder remains untouched):",
+		"locationChangeExternalToExternalWithCopy": "Choose whether to switch directly to this folder or create an independent copy from it (your original folders remain untouched):",
 		"locationChangeManagedToExternalWithFiles": "The current managed folder already contains files. Choose how to handle them when switching (existing files with the same name are skipped, never overwritten):",
+		"locationChangeManagedToExternalWithFilesAndCopy": "The current managed folder already contains files. Bind directly (optionally copying existing files) or copy files from this folder into the managed folder (existing names are skipped, never overwritten):",
 		"locationChangeManagedToExternalEmpty": "Bind this workspace to the following local folder:",
 		"locationChangeToManaged": "Switch this workspace back to an app-managed folder. Your local folder will not be deleted.",
 		"locationCopyAndSwitch": "Copy files and switch",
@@ -443,12 +451,39 @@
 		"locationConfirmSwitch": "Confirm switch",
 		"locationUpdatedNotice": "Workspace folder updated",
 		"createdNotice": "Workspace \"{{name}}\" created",
+		"createdCopyNotice": "Workspace \"{{name}}\" created as a copy of the selected folder",
 		"importedNotice": "Workspace \"{{name}}\" imported",
 		"locationMigratedNotice": "Folder switched and copied {{copied}} files",
 		"locationMigratedWithConflictsNotice": "Folder switched, copied {{copied}} files, skipped {{skipped}} existing files",
+		"locationCopiedFromExternalNotice": "Created a managed copy and copied {{copied}} files",
+		"locationCopiedFromExternalWithConflictsNotice": "Created a managed copy, copied {{copied}} files, skipped {{skipped}} existing files",
+		"locationCopyFailedSuffix": " ({{failed}} failed to copy)",
 		"deleteExternalNote": "This workspace is bound to a local folder. Removing it will not delete your original files.",
 		"tempWorkspace": "Do not use a workspace",
 		"tempWorkspaceLabel": "Temporary workspace",
+		"iconTitle": "Workspace icon",
+		"iconAutoAssigned": "Auto-assigned",
+		"iconKeepingOriginal": "Keeping original",
+		"iconMore": "More",
+		"iconLess": "Less",
+		"iconClassicGroup": "Classic icons",
+		"icons": {
+			"spark": "Spark",
+			"orbit": "Orbit",
+			"book": "Book",
+			"leaf": "Leaf",
+			"bloom": "Bloom",
+			"bolt": "Bolt",
+			"wave": "Wave",
+			"cube": "Cube",
+			"classic-calc": "Math",
+			"classic-spark": "Sparkle",
+			"classic-plan": "Plan",
+			"classic-lab": "Lab",
+			"classic-read": "Read",
+			"classic-note": "Notes",
+			"classic-folder": "Folder"
+		},
 		"noResults": "No workspaces found",
 		"openWorkspace": "Open workspace",
 		"collapseWorkspace": "Collapse workspace",
@@ -469,8 +504,10 @@
 		"filters": {
 			"all": "All",
 			"docs": "Docs",
+			"ppt": "Slides",
 			"sheets": "Sheets",
-			"images": "Images"
+			"images": "Images",
+			"code": "Code"
 		},
 		"kind": {
 			"markdown": "Markdown",
@@ -1843,6 +1880,15 @@
 		"sidebarRowMode": {
 			"title": "Chat list display"
 		},
+		"homeBriefDisplay": {
+			"title": "Recent conversations & shortcuts",
+			"options": {
+				"collapsed": "Collapsed by default",
+				"expanded": "Expanded by default",
+				"remember": "Remember last state",
+				"hidden": "Hidden"
+			}
+		},
 		"taskProcessDisplay": {
 			"title": "Task process display",
 			"options": {
@@ -2001,6 +2047,7 @@
 		},
 		"groups": {
 			"appearance": "Appearance & Language",
+			"layout": "Interface & Layout",
 			"conversation": "Chat & Execution",
 			"windowAndFormatting": "Window & Formatting",
 			"contextManagement": "Context Management",
@@ -2033,6 +2080,7 @@
 				"uiScaleDesc": "Adjust the base typography size and density used across the interface.",
 				"reduceMotionDesc": "Follow your system preference, or explicitly reduce or keep UI animations and transitions.",
 				"sidebarRowModeDesc": "Show sidebar conversations in single-line or two-line rows.",
+				"homeBriefDisplayDesc": "Choose how the recent conversations and shortcuts section appears on the new chat home screen. \"Remember last state\" saves your expand or collapse choice.",
 				"taskProcessDisplayDesc": "Choose how task execution steps appear in chat. \"Show full process\" keeps the thinking and tool timeline expanded after completion.",
 				"interactionBehaviorDesc": "When a conversation is running, queue follow-up messages or steer the next step after tool calls.",
 				"maxConcurrentSessionsDesc": "Maximum number of sessions that can run concurrently before new turns wait in queue. Setting Unlimited may increase memory usage and API rate limits."

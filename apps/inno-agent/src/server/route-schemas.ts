@@ -9,6 +9,7 @@
  * remain tolerated just like the previous TypeBox `Type.Object()` behavior.
  */
 import { arr, bool, lit, map, nullable, num, obj, oneOf, opt, str, union, unknown, type Properties } from "@earendil-works/pi-schema";
+import { WORKSPACE_ICONS } from "../workspace/workspace-registry-types.js";
 
 const openObj = <const P extends Properties>(properties: P) => obj(properties, { open: true });
 
@@ -139,12 +140,14 @@ export const WorkspaceDraftRequestSchema = openObj({
 export const CreateWorkspaceRequestSchema = openObj({
 	name: opt(str()),
 	isTemp: opt(bool()),
+	icon: opt(oneOf([...WORKSPACE_ICONS])),
 	purpose: opt(str()),
 	skillNames: opt(arr(unknown())),
 	skillScope: opt(oneOf(["all", "selected"])),
 	linkedWorkspaceIds: opt(arr(unknown())),
 	externalPath: opt(str()),
 	grantToken: opt(str()),
+	copyFromExternal: opt(bool()),
 });
 
 export const AuthorizeDirectoryRequestSchema = openObj({
@@ -155,6 +158,7 @@ export const UpdateWorkspaceLocationRequestSchema = openObj({
 	externalPath: nullable(str()),
 	grantToken: opt(str()),
 	migrateFiles: opt(bool()),
+	copyFromExternal: opt(bool()),
 });
 
 // --- MCP routes ---

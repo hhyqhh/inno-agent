@@ -6,11 +6,20 @@ import { WorkspaceConfigurationDialog } from "./WorkspaceConfigurationDialog.js"
 const mocks = vi.hoisted(() => ({
 	listSkills: vi.fn(), listSkillLibrary: vi.fn(), generateWorkspaceDraft: vi.fn(),
 	getWorkspaceLocation: vi.fn(),
-	importFromLibrary: vi.fn(), createWorkspace: vi.fn(), updateWorkspace: vi.fn(),
+	importFromLibrary: vi.fn(), createWorkspace: vi.fn(), updateWorkspace: vi.fn(), updateLocation: vi.fn(),
 }));
 
 vi.mock("react-i18next", () => ({
-	useTranslation: () => ({ t: (key: string, params?: { name?: string; count?: number }) => params?.name ? `${key} ${params.name}` : params?.count !== undefined ? `${key} ${params.count}` : key }),
+	useTranslation: () => ({
+		t: (key: string, params?: { name?: string; count?: number; copied?: number }) =>
+			params?.name
+				? `${key} ${params.name}`
+				: params?.count !== undefined
+					? `${key} ${params.count}`
+					: params?.copied !== undefined
+						? `${key} ${params.copied}`
+						: key,
+	}),
 }));
 vi.mock("../../api/skills.js", () => ({ listSkills: mocks.listSkills, listSkillLibrary: mocks.listSkillLibrary }));
 vi.mock("../../api/workspaces.js", () => ({
@@ -18,7 +27,7 @@ vi.mock("../../api/workspaces.js", () => ({
 	getWorkspaceLocation: mocks.getWorkspaceLocation,
 }));
 vi.mock("../../stores/skills-store.js", () => ({ useSkillsStore: { getState: () => ({ importFromLibrary: mocks.importFromLibrary }) } }));
-vi.mock("../../stores/workspaces-store.js", () => ({ useWorkspacesStore: { getState: () => ({ create: mocks.createWorkspace, update: mocks.updateWorkspace }) } }));
+vi.mock("../../stores/workspaces-store.js", () => ({ useWorkspacesStore: { getState: () => ({ create: mocks.createWorkspace, update: mocks.updateWorkspace, updateLocation: mocks.updateLocation }) } }));
 
 const localSkill = { name: "local-lesson", description: "Lesson", enabled: true, loaded: true };
 const librarySkill = { name: "Exam2Knowledge", description: "Prepare exam lessons", installed: false };
@@ -209,6 +218,10 @@ describe("workspace skill recommendations", () => {
 		const mode = (name: string) => fireEvent.click(screen.getByRole("radio", { name }));
 		mode("workspace.locationModeExternal");
 		fireEvent.click(screen.getByRole("button", { name: "workspace.chooseFolder" }));
+		const confirmDialog = await screen.findByRole("alertdialog", { name: "workspace.locationPickTitle" });
+		expect(within(confirmDialog).getByRole("button", { name: "workspace.locationBindDirectly" }).className).toContain("inno-primary-button");
+		expect(within(confirmDialog).getByRole("button", { name: "workspace.locationCreateCopy" }).className).toContain("inno-secondary-button");
+		fireEvent.click(within(confirmDialog).getByRole("button", { name: "workspace.locationBindDirectly" }));
 		await screen.findByText("/example/Notes");
 		mode("workspace.locationModeManaged");
 		expect(screen.queryByText("/example/Notes")).toBeNull();
@@ -218,6 +231,56 @@ describe("workspace skill recommendations", () => {
 		await waitFor(() => expect(mocks.createWorkspace).toHaveBeenCalledWith(expect.objectContaining({
 			name: "Notes", externalPath: "/example/Notes", grantToken: "grant",
 		})));
+	});
+
+	it("lets create mode cancel folder pick or create a managed copy from the chosen folder", async () => {
+		const pickWorkspaceDirectory = vi.fn().mockResolvedValue({ canceled: false, path: "/example/Course", grantToken: "copy-grant" });
+		vi.stubGlobal("innoDesktop", { pickWorkspaceDirectory });
+		render(<TooltipProvider><NoticeHost /><WorkspaceConfigurationDialog workspaces={[]} onClose={vi.fn()} onSaved={vi.fn()} /></TooltipProvider>);
+		fireEvent.click(screen.getByRole("button", { name: /workspace.customize/ }));
+		fireEvent.click(screen.getByRole("radio", { name: "workspace.locationModeExternal" }));
+
+		fireEvent.click(screen.getByRole("button", { name: "workspace.chooseFolder" }));
+		const firstDialog = await screen.findByRole("alertdialog", { name: "workspace.locationPickTitle" });
+		fireEvent.click(within(firstDialog).getByRole("button", { name: "common.cancel" }));
+		expect(screen.queryByText("/example/Course")).toBeNull();
+
+		fireEvent.click(screen.getByRole("button", { name: "workspace.chooseFolder" }));
+		const secondDialog = await screen.findByRole("alertdialog", { name: "workspace.locationPickTitle" });
+		fireEvent.click(within(secondDialog).getByRole("button", { name: "workspace.locationCreateCopy" }));
+		expect(await screen.findByText("/example/Course")).toBeTruthy();
+		expect(screen.getByText("workspace.locationModeCopy")).toBeTruthy();
+		expect(screen.getByText("workspace.locationCopyHint")).toBeTruthy();
+
+		fireEvent.click(screen.getByRole("button", { name: "workspace.createDirectly" }));
+		await waitFor(() => expect(mocks.createWorkspace).toHaveBeenCalledWith(expect.objectContaining({
+			name: "Course", externalPath: "/example/Course", grantToken: "copy-grant", copyFromExternal: true,
+		})));
+		expect(await screen.findByText("workspace.createdCopyNotice Course")).toBeTruthy();
+	});
+
+	it("offers creating a managed copy when rebinding an existing workspace folder", async () => {
+		const pickWorkspaceDirectory = vi.fn().mockResolvedValue({ canceled: false, path: "/example/Source", grantToken: "rebind-grant" });
+		vi.stubGlobal("innoDesktop", { pickWorkspaceDirectory, openWorkspaceFolder: vi.fn() });
+		mocks.getWorkspaceLocation.mockResolvedValue({ id: "ws-edit", absolutePath: "workspaces/ws-edit", isExternal: false, hasFiles: true });
+		mocks.updateLocation.mockResolvedValue({
+			workspace: { id: "ws-edit", name: "Math Studio", relPath: "workspaces/ws-edit", isTemp: false, createdAt: "", updatedAt: "" },
+			migration: { copied: 2, skippedConflicts: [], failed: 0 },
+		});
+		const existing = { id: "ws-edit", name: "Math Studio", relPath: "workspaces/ws-edit", isTemp: false, purpose: "Study", skillNames: [], privateSkillNames: [], linkedWorkspaceIds: [], createdAt: "", updatedAt: "" };
+		render(<TooltipProvider><NoticeHost /><WorkspaceConfigurationDialog workspace={existing} workspaces={[existing]} onClose={vi.fn()} onSaved={vi.fn()} /></TooltipProvider>);
+
+		await waitFor(() => expect(mocks.getWorkspaceLocation).toHaveBeenCalledWith("ws-edit"));
+		fireEvent.click(screen.getByRole("button", { name: "workspace.changeLocation" }));
+		const dialog = await screen.findByRole("alertdialog", { name: "workspace.locationChangeTitle" });
+		expect(within(dialog).getByRole("button", { name: "workspace.locationBindDirectly" }).className).toContain("inno-primary-button");
+		expect(within(dialog).getByRole("button", { name: "workspace.locationCopyAndSwitch" }).className).toContain("inno-secondary-button");
+		fireEvent.click(within(dialog).getByRole("button", { name: "workspace.locationCreateCopy" }));
+
+		await waitFor(() => expect(mocks.updateLocation).toHaveBeenCalledWith("ws-edit", {
+			externalPath: "/example/Source", grantToken: "rebind-grant", copyFromExternal: true,
+		}));
+		expect(await screen.findByText("workspace.locationCopiedFromExternalNotice 2")).toBeTruthy();
 	});
 
 	it("renders the intro CTA and dialog actions as pill buttons with the accent CTA class", () => {
@@ -249,5 +312,55 @@ describe("workspace skill recommendations", () => {
 		expect(pathEl.getAttribute("title")).toBeNull();
 		fireEvent.pointerMove(pathEl);
 		expect(await screen.findByRole("tooltip")).toHaveProperty("textContent", "workspaces/math-studio");
+	});
+
+	it("shows 4 icons by default, expands to all 15 (including classic), and lets users pick a custom icon", async () => {
+		const used = { id: "existing-1", name: "Existing", relPath: "existing-1", isTemp: false, icon: "spark" as const, createdAt: "", updatedAt: "" };
+		render(<TooltipProvider><NoticeHost /><WorkspaceConfigurationDialog workspaces={[used]} onClose={vi.fn()} onSaved={vi.fn()} /></TooltipProvider>);
+		fireEvent.click(screen.getByRole("button", { name: /workspace.customize/ }));
+
+		const iconGroup = screen.getByRole("radiogroup", { name: "workspace.iconTitle" });
+		expect(screen.getByText("workspace.iconAutoAssigned")).toBeTruthy();
+		expect(within(iconGroup).getAllByRole("radio")).toHaveLength(4);
+		expect(within(iconGroup).getByRole("radio", { name: "workspace.icons.orbit" }).getAttribute("aria-checked")).toBe("true");
+
+		fireEvent.click(screen.getByRole("button", { name: "workspace.iconMore" }));
+		expect(within(iconGroup).getAllByRole("radio")).toHaveLength(15);
+		expect(screen.getByText("workspace.iconClassicGroup")).toBeTruthy();
+		fireEvent.click(within(iconGroup).getByRole("radio", { name: "workspace.icons.bolt" }));
+		expect(screen.queryByText("workspace.iconAutoAssigned")).toBeNull();
+		expect(within(iconGroup).getByRole("radio", { name: "workspace.icons.bolt" }).getAttribute("aria-checked")).toBe("true");
+
+		fireEvent.click(screen.getByRole("button", { name: "workspace.iconLess" }));
+		expect(within(iconGroup).getAllByRole("radio")).toHaveLength(4);
+		expect(within(iconGroup).getByRole("radio", { name: "workspace.icons.bolt" }).getAttribute("aria-checked")).toBe("true");
+
+		fireEvent.change(screen.getByRole("textbox", { name: /home\.name/ }), { target: { value: "Physics" } });
+		fireEvent.click(screen.getByRole("button", { name: "workspace.createDirectly" }));
+		await waitFor(() => expect(mocks.createWorkspace).toHaveBeenCalledWith(expect.objectContaining({ name: "Physics", icon: "bolt" })));
+	});
+
+	it("shows the saved icon in edit mode and persists switching to a classic icon", async () => {
+		const existing = { id: "ws-edit", name: "Math Studio", relPath: "ws-edit", isTemp: false, icon: "book" as const, purpose: "Study", skillNames: [], privateSkillNames: [], linkedWorkspaceIds: [], createdAt: "", updatedAt: "" };
+		render(<TooltipProvider><NoticeHost /><WorkspaceConfigurationDialog workspace={existing} workspaces={[existing]} onClose={vi.fn()} onSaved={vi.fn()} /></TooltipProvider>);
+
+		const iconGroup = screen.getByRole("radiogroup", { name: "workspace.iconTitle" });
+		expect(screen.queryByText("workspace.iconAutoAssigned")).toBeNull();
+		expect(within(iconGroup).getByRole("radio", { name: "workspace.icons.book" }).getAttribute("aria-checked")).toBe("true");
+		fireEvent.click(screen.getByRole("button", { name: "workspace.iconMore" }));
+		fireEvent.click(within(iconGroup).getByRole("radio", { name: "workspace.icons.classic-lab" }));
+		fireEvent.click(screen.getByRole("button", { name: "common.save" }));
+		await waitFor(() => expect(mocks.updateWorkspace).toHaveBeenCalledWith("ws-edit", expect.objectContaining({ icon: "classic-lab" })));
+	});
+
+	it("keeps a legacy workspace icon untouched when editing other fields", async () => {
+		const legacy = { id: "ws-legacy", name: "Math Studio", relPath: "ws-legacy", isTemp: false, purpose: "Study", skillNames: [], privateSkillNames: [], linkedWorkspaceIds: [], createdAt: "", updatedAt: "" };
+		render(<TooltipProvider><NoticeHost /><WorkspaceConfigurationDialog workspace={legacy} workspaces={[legacy]} onClose={vi.fn()} onSaved={vi.fn()} /></TooltipProvider>);
+
+		expect(screen.getByText("workspace.iconKeepingOriginal")).toBeTruthy();
+		fireEvent.change(screen.getByRole("textbox", { name: /home\.name/ }), { target: { value: "Math Studio v2" } });
+		fireEvent.click(screen.getByRole("button", { name: "common.save" }));
+		await waitFor(() => expect(mocks.updateWorkspace).toHaveBeenCalledTimes(1));
+		expect(mocks.updateWorkspace.mock.calls[0]?.[1]).not.toHaveProperty("icon");
 	});
 });

@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Bell, Check, ChevronLeft, ChevronRight, Clock, Plus } from "lucide-react";
+import type { WorkspaceIconId } from "../../api/workspaces.js";
 import type { ShortcutKey } from "../../stores/home-shortcuts-store.js";
 import { SkillBadge } from "../skills/SkillGlyph.js";
 import { Tooltip } from "../ui/index.js";
@@ -24,6 +25,8 @@ export function buildShortcutIcon(opts: {
 	kind: ShortcutCatalogKind;
 	id: string;
 	label: string;
+	icon?: WorkspaceIconId;
+	isTemp?: boolean;
 	skills?: readonly string[];
 	category?: string;
 	artVariant?: number;
@@ -36,6 +39,8 @@ export function buildShortcutIcon(opts: {
 				<WorkspaceFolderIcon
 					variant="layered"
 					size={folderHeight}
+					icon={opts.icon}
+					isTemp={opts.isTemp}
 					toneKey={opts.id}
 					label={opts.label}
 					skills={opts.skills}
@@ -184,7 +189,7 @@ export function ShortcutShelf({
 
 			<div
 				key={currentPage}
-				className={`grid grid-cols-3 gap-1.5 @max-[540px]/welcome:gap-0.5 ${compactPreview ? "max-[890px]:gap-0.5" : ""}`}
+				className={`grid grid-cols-3 gap-1.5 @max-[540px]/welcome:gap-0.5 ${compactPreview ? "@max-[890px]/welcome:gap-0.5" : ""}`}
 				onKeyDown={(event) => {
 					if (totalPages <= 1) return;
 					if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
@@ -199,7 +204,7 @@ export function ShortcutShelf({
 							key={`skeleton-${index}`}
 							data-skeleton="true"
 							aria-hidden="true"
-							className="flex h-[86px] flex-col items-center justify-center gap-2 rounded-[13px] border border-transparent p-2 max-[745px]:h-[75px]"
+							className="flex h-[86px] flex-col items-center justify-center gap-2 rounded-[13px] border border-transparent p-2 @max-[745px]/welcome:h-[75px]"
 						>
 							<span className="inno-skeleton block h-9 w-11 rounded-lg" />
 							<span className="inno-skeleton block h-3 w-12 rounded" />
@@ -217,16 +222,16 @@ export function ShortcutShelf({
 										onBeforeActivate?.();
 										item.onActivate();
 									}}
-									className={`group/pin relative flex h-[86px] min-w-0 cursor-pointer flex-col items-center justify-center gap-[7px] rounded-[13px] border px-1.5 transition-colors duration-150 disabled:cursor-not-allowed disabled:opacity-55 max-[745px]:h-[75px] max-[560px]:h-[70px] ${
+									className={`group/pin relative flex h-[86px] min-w-0 cursor-pointer flex-col items-center justify-center gap-[7px] rounded-[13px] border px-1.5 transition-colors duration-150 disabled:cursor-not-allowed disabled:opacity-55 @max-[745px]/welcome:h-[75px] @max-[560px]/welcome:h-[70px] ${
 										item.active
 											? "border-[color-mix(in_srgb,var(--inno-accent)_22%,var(--inno-surface))] bg-[color-mix(in_srgb,var(--inno-accent)_7%,var(--inno-surface))]"
 											: "border-transparent bg-transparent hover:bg-[var(--inno-surface-muted)]"
-									} ${compactPreview ? "hover:bg-[var(--inno-surface)] max-[740px]:h-[70px]" : ""}`}
+									} ${compactPreview ? "hover:bg-[var(--inno-surface)] @max-[740px]/welcome:h-[70px]" : ""}`}
 								>
 									<span className="flex h-[42px] w-[46px] items-center justify-center">
 										{item.renderIcon("shelf")}
 									</span>
-									<span className="block max-w-full truncate text-inno-caption font-normal text-inno-text-muted max-[862px]:text-xs max-[560px]:text-inno-micro">
+									<span className="block max-w-full truncate text-inno-caption font-normal text-inno-text-muted @max-[862px]/welcome:text-xs @max-[560px]/welcome:text-inno-micro">
 										{item.label}
 									</span>
 									{item.active ? (
@@ -242,12 +247,12 @@ export function ShortcutShelf({
 								disabled={disabled}
 								onClick={onOpenLibrary}
 								aria-label={t("home.addCard")}
-								className={`flex h-[86px] min-w-0 cursor-pointer flex-col items-center justify-center gap-[7px] rounded-[13px] border border-transparent bg-transparent px-1.5 text-inno-text-subtle transition-colors hover:bg-[var(--inno-surface-muted)] hover:text-inno-text disabled:cursor-not-allowed disabled:opacity-55 max-[745px]:h-[75px] max-[560px]:h-[70px] ${compactPreview ? "max-[740px]:h-[70px]" : ""}`}
+								className={`flex h-[86px] min-w-0 cursor-pointer flex-col items-center justify-center gap-[7px] rounded-[13px] border border-transparent bg-transparent px-1.5 text-inno-text-subtle transition-colors hover:bg-[var(--inno-surface-muted)] hover:text-inno-text disabled:cursor-not-allowed disabled:opacity-55 @max-[745px]/welcome:h-[75px] @max-[560px]/welcome:h-[70px] ${compactPreview ? "@max-[740px]/welcome:h-[70px]" : ""}`}
 							>
 								<span className="grid h-[41px] w-12 place-items-center rounded-[10px] border border-dashed border-inno-border-strong">
 									<Plus size={18} aria-hidden="true" />
 								</span>
-								<span className="block max-w-full truncate text-inno-caption max-[862px]:text-xs max-[560px]:text-inno-micro">
+								<span className="block max-w-full truncate text-inno-caption @max-[862px]/welcome:text-xs @max-[560px]/welcome:text-inno-micro">
 									{t("home.addCard")}
 								</span>
 							</button>

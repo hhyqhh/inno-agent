@@ -27,7 +27,6 @@ import { SidebarIcon } from "./SidebarIcon.js";
 import {
 	ContextMenu,
 	IconButton,
-	Input,
 	Spinner,
 	Tooltip,
 	type ContextMenuItem,
@@ -128,12 +127,7 @@ export function GroupHeader({
 	onToggle,
 	onNewChat,
 	onTogglePin,
-	editing,
-	editingName,
-	onStartEdit,
-	onEditChange,
-	onEditSave,
-	onEditCancel,
+	onRename,
 	onConfigure,
 	onDelete,
 	reorderMode,
@@ -150,12 +144,7 @@ export function GroupHeader({
 	onToggle: () => void;
 	onNewChat: () => void;
 	onTogglePin: () => void;
-	editing: boolean;
-	editingName: string;
-	onStartEdit: () => void;
-	onEditChange: (v: string) => void;
-	onEditSave: () => void;
-	onEditCancel: () => void;
+	onRename: () => void;
 	onConfigure: () => void;
 	onDelete: () => void;
 	reorderMode: boolean;
@@ -192,7 +181,7 @@ export function GroupHeader({
 		...(group.manageable
 			? [
 				{ label: menuLabel(<SettingsIcon size={14} aria-hidden="true" />, t("home.editWorkspace")), onSelect: onConfigure },
-				{ label: menuLabel(<Pencil size={14} aria-hidden="true" />, t("sidebar.renameWorkspace")), onSelect: onStartEdit },
+				{ label: menuLabel(<Pencil size={14} aria-hidden="true" />, t("sidebar.renameWorkspace")), onSelect: onRename },
 				{ label: menuLabel(<Trash2 size={14} aria-hidden="true" />, t("sidebar.deleteWorkspace")), danger: true, onSelect: onDelete },
 			]
 			: []),
@@ -235,34 +224,17 @@ export function GroupHeader({
 				<SidebarIcon name={collapsed ? "closed" : "open"} size={16} />
 				<SidebarIcon name="arrow" size={16} />
 				<div className="inno-sidebar-workspace-title-viewport flex min-w-0 flex-1 items-center gap-1.5">
-					{editing ? (
-						<Input
-							size="sm"
-							className="inno-sidebar-workspace-title min-w-0 flex-1 rounded border border-[var(--inno-border)] bg-[var(--inno-surface)] px-1 py-0.5 text-inno-caption font-normal leading-[18px] normal-case text-[var(--inno-text)] outline-none [html[data-ui-scale=compact]_&]:leading-[16px]"
-							value={editingName}
-							autoFocus
-							onClick={(e) => { e.stopPropagation(); }}
-							onChange={(e) => onEditChange(e.target.value)}
-							onBlur={onEditSave}
-							onKeyDown={(e) => {
-								e.stopPropagation();
-								if (e.key === "Enter") onEditSave();
-								if (e.key === "Escape") onEditCancel();
-							}}
-						/>
-					) : (
-						<span
-							className={`inno-sidebar-workspace-title block min-w-0 truncate text-inno-caption font-medium leading-[18px] text-inno-text-subtle transition-colors group-hover/wsb:text-inno-text group-focus-visible/wsb:text-inno-text [html[data-ui-scale=compact]_&]:leading-[16px]${group.section === "projects" && collapsed ? " inno-sidebar-workspace-title--collapsed" : ""}`}
-						>
-							{group.name}
-						</span>
-					)}
+					<span
+						className={`inno-sidebar-workspace-title block min-w-0 truncate text-inno-caption font-medium leading-[18px] text-inno-text-subtle transition-colors group-hover/wsb:text-inno-text group-focus-visible/wsb:text-inno-text [html[data-ui-scale=compact]_&]:leading-[16px]${group.section === "projects" && collapsed ? " inno-sidebar-workspace-title--collapsed" : ""}`}
+					>
+						{group.name}
+					</span>
 					{isPinned ? <SidebarIcon name="pin" size={12} /> : null}
 				</div>
 			</button>
 			{/* Keep PanelDragHandle inside actions so pinned handles appear only on hover/drag and stay aligned on the right edge. */}
 			<div className="inno-sidebar-workspace-trailing relative flex shrink-0 items-center">
-				{!editing && group.sessions.length > 0 ? (
+				{group.sessions.length > 0 ? (
 					<span className={`inno-sidebar-count flex-none min-w-[18px] pr-1 text-right text-inno-micro font-normal leading-[18px] tabular-nums text-inno-text-subtle [html[data-ui-scale=compact]_&]:leading-[16px]${actionsFlow ? " inno-sidebar-count--hidden hidden" : ""}`}>
 						{group.sessions.length}
 					</span>
@@ -444,14 +416,9 @@ export const SessionCard = memo(function SessionCard({
 	queueIndex,
 	pinned,
 	workspaceBadge,
-	editing,
-	editingName,
 	generating,
 	onOpen,
-	onStartEdit,
-	onEditChange,
-	onEditSave,
-	onEditCancel,
+	onRename,
 	onGenerate,
 	onArchive,
 	onTogglePin,
@@ -469,14 +436,9 @@ export const SessionCard = memo(function SessionCard({
 	queueIndex?: number;
 	pinned: boolean;
 	workspaceBadge?: SessionWorkspaceBadge;
-	editing: boolean;
-	editingName: string;
 	generating: boolean;
 	onOpen: (session: SessionMeta) => void;
-	onStartEdit: (session: SessionMeta) => void;
-	onEditChange: (v: string) => void;
-	onEditSave: (id: string) => void;
-	onEditCancel: () => void;
+	onRename: (session: SessionMeta) => void;
 	onGenerate: (session: SessionMeta) => void;
 	onArchive: (session: SessionMeta) => void;
 	onTogglePin: (id: string) => void;
@@ -500,38 +462,36 @@ export const SessionCard = memo(function SessionCard({
 	const timeSlot = (
 		<div className="inno-session-time relative min-w-[26px] flex-none whitespace-nowrap text-right text-inno-micro font-normal leading-[18px] tabular-nums text-inno-text-subtle [html[data-ui-scale=compact]_&]:leading-[16px]">
 			<span>{formatTime(session.updatedAt, t)}</span>
-			{!editing ? (
-				<div className="inno-sidebar-session-actions pointer-events-none absolute top-1/2 -right-1 flex -translate-y-1/2 items-center gap-0.5 opacity-0 transition-opacity duration-[var(--inno-dur-ui)] ease-inno-out group-data-[row-mode=double]/scard:h-[18px] group-data-[row-mode=double]/scard:transition-none [html[data-ui-scale=compact]_&]:group-data-[row-mode=double]/scard:h-4">
-					{rowMode === "double" ? (
-						<Tooltip label={pinLabel} side="top">
-							<IconButton
-								size="compact"
-								className={`inno-sidebar-session-quick-action ${actionButtonSizeClass}`}
-								aria-label={pinLabel}
-								aria-pressed={pinned}
-								onClick={(event) => { event.stopPropagation(); onTogglePin(session.id); }}
-							>
-								{pinned ? <PinOff size={13} aria-hidden="true" /> : <Pin size={13} aria-hidden="true" />}
-							</IconButton>
-						</Tooltip>
-					) : null}
-					<IconButton
-						ref={moreButtonRef}
-						size="compact"
-						className={actionButtonSizeClass}
-						aria-label={t("sidebar.sessionActions")}
-						aria-haspopup="menu"
-						aria-expanded={Boolean(menu)}
-						onClick={(event) => {
-							event.stopPropagation();
-							const anchor = menuPosition(event.currentTarget);
-							setMenu((prev) => (prev ? null : anchor));
-						}}
-					>
-						<SidebarIcon name="more" />
-					</IconButton>
-				</div>
-			) : null}
+			<div className="inno-sidebar-session-actions pointer-events-none absolute top-1/2 -right-1 flex -translate-y-1/2 items-center gap-0.5 opacity-0 transition-opacity duration-[var(--inno-dur-ui)] ease-inno-out group-data-[row-mode=double]/scard:h-[18px] group-data-[row-mode=double]/scard:transition-none [html[data-ui-scale=compact]_&]:group-data-[row-mode=double]/scard:h-4">
+				{rowMode === "double" ? (
+					<Tooltip label={pinLabel} side="top">
+						<IconButton
+							size="compact"
+							className={`inno-sidebar-session-quick-action ${actionButtonSizeClass}`}
+							aria-label={pinLabel}
+							aria-pressed={pinned}
+							onClick={(event) => { event.stopPropagation(); onTogglePin(session.id); }}
+						>
+							{pinned ? <PinOff size={13} aria-hidden="true" /> : <Pin size={13} aria-hidden="true" />}
+						</IconButton>
+					</Tooltip>
+				) : null}
+				<IconButton
+					ref={moreButtonRef}
+					size="compact"
+					className={actionButtonSizeClass}
+					aria-label={t("sidebar.sessionActions")}
+					aria-haspopup="menu"
+					aria-expanded={Boolean(menu)}
+					onClick={(event) => {
+						event.stopPropagation();
+						const anchor = menuPosition(event.currentTarget);
+						setMenu((prev) => (prev ? null : anchor));
+					}}
+				>
+					<SidebarIcon name="more" />
+				</IconButton>
+			</div>
 		</div>
 	);
 	const menuItems: ContextMenuItem[] = menu
@@ -545,7 +505,7 @@ export const SessionCard = memo(function SessionCard({
 			},
 			{
 				label: menuLabel(<Pencil size={14} aria-hidden="true" />, t("sidebar.rename")),
-				onSelect: () => onStartEdit(session),
+				onSelect: () => onRename(session),
 			},
 			{
 				label: menuLabel(<Download size={14} aria-hidden="true" />, t("sessions.export", "导出为 Markdown")),
@@ -580,7 +540,7 @@ export const SessionCard = memo(function SessionCard({
 		<>
 			<Tooltip
 				hoverable
-				disabled={editing || !!menu || opening}
+				disabled={!!menu || opening}
 				label={<SessionPreview session={session} workspace={workspaceBadge} channel={channel} status={liveStatus} waitingRestored={waitingRestored} queueIndex={queueIndex} />}
 				contentClassName="inno-session-preview inno-stable-scroll [--sidebar-icon-cutout:var(--inno-surface)] block w-[292px] max-h-[var(--radix-tooltip-content-available-height)] overflow-y-auto rounded-[15px] bg-inno-surface p-4 tabular-nums select-text"
 				side="right"
@@ -612,24 +572,7 @@ export const SessionCard = memo(function SessionCard({
 					{...getLongPressHandlers((x, y) => setMenu({ x, y }))}
 				>
 					<div className="inno-session-head flex min-w-0 items-center gap-1.5">
-						{editing ? (
-							<Input
-								size="sm"
-								className="inno-sidebar-title min-w-0 flex-1 text-inno-caption leading-[18px] text-[var(--inno-sidebar-title-active)] [html[data-ui-scale=compact]_&]:leading-[16px]"
-								value={editingName}
-								autoFocus
-								onClick={(event) => event.stopPropagation()}
-								onChange={(event) => onEditChange(event.target.value)}
-								onBlur={() => onEditSave(session.id)}
-								onKeyDown={(event) => {
-									event.stopPropagation();
-									if (event.key === "Enter") onEditSave(session.id);
-									if (event.key === "Escape") onEditCancel();
-								}}
-							/>
-						) : (
-							<SessionTitleOverflowText text={session.name} weightClass={titleWeightClass} />
-						)}
+						<SessionTitleOverflowText text={session.name} weightClass={titleWeightClass} />
 						{pinned ? <SidebarIcon name="pin" size={12} /> : null}
 						{indicator}
 						{rowMode === "single" ? timeSlot : null}

@@ -3,7 +3,9 @@ import { useTranslation } from "react-i18next";
 import { SidebarIcon } from "./SidebarIcon.js";
 import { Check } from "lucide-react";
 import type { WorkspaceMeta } from "../../api/workspaces.js";
+import { useSessionsStore } from "../../stores/sessions-store.js";
 import { useWorkspacesStore } from "../../stores/workspaces-store.js";
+import { RenameDialog } from "../RenameDialog.js";
 import { WorkspaceConfigurationDialog } from "../home/WorkspaceConfigurationDialog.js";
 import {
 	IconButton,
@@ -102,24 +104,55 @@ export function ProjectCreatePopover({ disabled = false }: ProjectCreatePopoverP
 	);
 }
 
+export type SidebarRenameTarget =
+	| { kind: "session"; id: string; name: string }
+	| { kind: "workspace"; id: string; name: string };
+
 export interface SidebarDialogsProps {
 	configuringWorkspace: WorkspaceMeta | null;
 	workspaces: WorkspaceMeta[];
 	onCloseConfigure: () => void;
+	renameTarget: SidebarRenameTarget | null;
+	onCloseRename: () => void;
 }
 
 export function SidebarDialogs({
 	configuringWorkspace,
 	workspaces,
 	onCloseConfigure,
+	renameTarget,
+	onCloseRename,
 }: SidebarDialogsProps) {
-	if (!configuringWorkspace) return null;
+	const { t } = useTranslation();
 	return (
-		<WorkspaceConfigurationDialog
-			workspace={configuringWorkspace}
-			workspaces={workspaces}
-			onClose={onCloseConfigure}
-			onSaved={onCloseConfigure}
-		/>
+		<>
+			{configuringWorkspace ? (
+				<WorkspaceConfigurationDialog
+					workspace={configuringWorkspace}
+					workspaces={workspaces}
+					onClose={onCloseConfigure}
+					onSaved={onCloseConfigure}
+				/>
+			) : null}
+			{renameTarget ? (
+				<RenameDialog
+					key={`${renameTarget.kind}:${renameTarget.id}`}
+					title={renameTarget.kind === "session"
+						? t("home.renameConversation", "重命名对话")
+						: t("sidebar.renameWorkspace", "重命名工作区")}
+					initialName={renameTarget.name}
+					placeholder={renameTarget.kind === "session"
+						? t("home.conversationNamePlaceholder", "对话名称")
+						: t("sidebar.newProjectPlaceholder", "输入工作区名称")}
+					failedTitle={t("home.renameFailed", "重命名失败")}
+					onSubmit={(name) => (
+						renameTarget.kind === "session"
+							? useSessionsStore.getState().renameSession(renameTarget.id, name)
+							: useWorkspacesStore.getState().rename(renameTarget.id, name)
+					)}
+					onClose={onCloseRename}
+				/>
+			) : null}
+		</>
 	);
 }

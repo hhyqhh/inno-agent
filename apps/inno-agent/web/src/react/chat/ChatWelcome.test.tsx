@@ -60,6 +60,10 @@ describe("ChatWelcome time-based greeting", () => {
 		const heading = screen.getByRole("heading", { level: 1 });
 		expect(heading.textContent).toBe(expected);
 		expect(heading.querySelector(".inno-welcome-accent")?.textContent).toBe("探索");
+		// Follow the welcome container width rather than the native window viewport
+		// so opening the right workspace from a narrow window does not jump title size.
+		expect(heading.className).toContain("@max-[510px]/welcome:text-[22px]");
+		expect(heading.className).not.toMatch(/(?<![@/])max-\[510px\]:text-\[22px\]/);
 	});
 
 	it("updates greeting when time crosses into the next period", () => {
@@ -115,5 +119,16 @@ describe("ChatWelcome intro animation gating", () => {
 		} finally {
 			window.matchMedia = originalMatchMedia;
 		}
+	});
+});
+
+describe("ChatWelcome organizer container", () => {
+	it("defines the welcome inline-size container so ShortcutShelf container queries resolve inside organizer mode", () => {
+		const { container } = render(
+			<ChatWelcome questionHint={null} busyBlocker={null} composer={null} wsError="" organizerOpen organizer={<div data-testid="organizer" />} />,
+		);
+		const organizerWrapper = container.querySelector(".inno-stable-scroll");
+		expect(organizerWrapper?.className).toContain("[container-type:inline-size]");
+		expect(organizerWrapper?.className).toContain("[container-name:welcome]");
 	});
 });

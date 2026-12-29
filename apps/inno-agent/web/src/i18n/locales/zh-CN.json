@@ -428,6 +428,12 @@
 		"createDirectly": "直接新建",
 		"locationBadgeManaged": "托管目录",
 		"locationBadgeExternal": "本地绑定",
+		"locationModeCopy": "新建副本",
+		"locationCopyHint": "将原文件夹全量复制到应用托管目录，后续修改与移除不影响原文件夹。",
+		"locationPickTitle": "选择文件夹使用方式",
+		"locationPickDescription": "请选择要直接绑定以下文件夹，还是在原文件基础上新建独立副本：",
+		"locationCreateCopy": "从该文件夹新建副本",
+		"locationBindDirectly": "直接绑定原文件夹",
 		"locationUnselected": "选择已有文件夹",
 		"chooseFolder": "选择文件夹",
 		"changeLocation": "更改位置",
@@ -435,7 +441,9 @@
 		"locationRequiredError": "请先选择要绑定的本地文件夹。",
 		"locationChangeTitle": "确认更改工作区位置",
 		"locationChangeExternalToExternal": "将把工作区目录切换到以下文件夹（原文件夹内容保持不变）：",
+		"locationChangeExternalToExternalWithCopy": "请选择将工作区直接切换到以下文件夹，还是从该文件夹新建独立副本（原文件夹内容保持不变）：",
 		"locationChangeManagedToExternalWithFiles": "当前托管目录中已有文件。切换到以下文件夹时，请选择如何处理现有文件（同名文件会自动跳过，不覆盖原文件）：",
+		"locationChangeManagedToExternalWithFilesAndCopy": "当前托管目录中已有文件。选择以下文件夹时，可直接绑定（可选复制现有文件）或从该文件夹新建副本（同名文件自动跳过，不覆盖原文件）：",
 		"locationChangeManagedToExternalEmpty": "将把工作区目录绑定到以下本地文件夹：",
 		"locationChangeToManaged": "将把工作区切回应用托管目录。原本地文件夹中的文件不会被删除。",
 		"locationCopyAndSwitch": "复制当前文件并切换",
@@ -443,12 +451,39 @@
 		"locationConfirmSwitch": "确认切换",
 		"locationUpdatedNotice": "已更新工作区目录",
 		"createdNotice": "已创建工作区「{{name}}」",
+		"createdCopyNotice": "已创建工作区「{{name}}」并从原文件夹新建副本",
 		"importedNotice": "已导入工作区「{{name}}」",
 		"locationMigratedNotice": "已切换目录，复制了 {{copied}} 个文件",
 		"locationMigratedWithConflictsNotice": "已切换目录，复制了 {{copied}} 个文件，跳过 {{skipped}} 个同名文件",
+		"locationCopiedFromExternalNotice": "已从所选文件夹新建副本，复制了 {{copied}} 个文件",
+		"locationCopiedFromExternalWithConflictsNotice": "已从所选文件夹新建副本，复制了 {{copied}} 个文件，跳过 {{skipped}} 个同名文件",
+		"locationCopyFailedSuffix": "（{{failed}} 个文件复制失败）",
 		"deleteExternalNote": "此工作区绑定了本地文件夹，移除后不会删除你电脑上的原文件夹。",
 		"tempWorkspace": "不使用工作区",
 		"tempWorkspaceLabel": "临时工作区",
+		"iconTitle": "工作区图标",
+		"iconAutoAssigned": "已自动分配",
+		"iconKeepingOriginal": "保持原图标",
+		"iconMore": "更多",
+		"iconLess": "收起",
+		"iconClassicGroup": "经典图标",
+		"icons": {
+			"spark": "星光",
+			"orbit": "星球",
+			"book": "书本",
+			"leaf": "新叶",
+			"bloom": "花朵",
+			"bolt": "闪电",
+			"wave": "波浪",
+			"cube": "方块",
+			"classic-calc": "数学",
+			"classic-spark": "灵感",
+			"classic-plan": "教案",
+			"classic-lab": "实验",
+			"classic-read": "阅读",
+			"classic-note": "笔记",
+			"classic-folder": "文件夹"
+		},
 		"noResults": "没有找到工作区",
 		"openWorkspace": "打开工作区",
 		"collapseWorkspace": "收起工作区",
@@ -469,8 +504,10 @@
 		"filters": {
 			"all": "全部",
 			"docs": "文档",
+			"ppt": "演示",
 			"sheets": "表格",
-			"images": "图片"
+			"images": "图片",
+			"code": "代码"
 		},
 		"kind": {
 			"markdown": "Markdown",
@@ -1843,6 +1880,15 @@
 		"sidebarRowMode": {
 			"title": "会话列表显示"
 		},
+		"homeBriefDisplay": {
+			"title": "最近对话与快捷区",
+			"options": {
+				"collapsed": "默认收起",
+				"expanded": "默认展开",
+				"remember": "记住上次状态",
+				"hidden": "不显示"
+			}
+		},
 		"taskProcessDisplay": {
 			"title": "任务过程展示",
 			"options": {
@@ -2001,6 +2047,7 @@
 		},
 		"groups": {
 			"appearance": "外观与语言",
+			"layout": "界面与布局",
 			"conversation": "对话与运行",
 			"windowAndFormatting": "窗口与排版",
 			"contextManagement": "上下文管理",
@@ -2033,6 +2080,7 @@
 				"uiScaleDesc": "调整页面使用的基础字号和元素尺寸",
 				"reduceMotionDesc": "选择跟随系统，或手动减少或保留界面动画与过渡效果。",
 				"sidebarRowModeDesc": "选择侧边栏会话以单行或双行显示",
+				"homeBriefDisplayDesc": "控制新对话首页“最近对话与快捷区”的显示方式；“记住上次状态”会自动记忆你在首页展开或收起的结果。",
 				"taskProcessDisplayDesc": "选择对话中展示的任务执行信息；“展示全部过程”完成后不自动收起思考与工具时间线。",
 				"interactionBehaviorDesc": "在对话运行时将后续消息加入队列，或引导至下一轮工具调用后运行。",
 				"maxConcurrentSessionsDesc": "允许同时运行的对话数量；超出后新对话将自动进入队列等待。设为“无限”时请注意本机内存与模型速率限制。"

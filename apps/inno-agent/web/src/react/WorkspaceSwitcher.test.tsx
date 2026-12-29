@@ -167,4 +167,85 @@ describe("WorkspaceSwitcher welcome mode", () => {
 
 		expect(onChange).toHaveBeenCalledWith({ kind: "workspace", workspaceId: "project-2" });
 	});
+
+	it("resets list scrollTop on sort toggle and clear search while disabling scroll anchoring and snap", () => {
+		render(
+			<WorkspaceSwitcher
+				workspaces={workspaces}
+				selectedWorkspaceId="project-1"
+				selectedKind="workspace"
+				onChange={vi.fn()}
+			/>,
+		);
+		fireEvent.click(screen.getByRole("button", { name: "项目一" }));
+
+		const list = screen.getByRole("listbox").querySelector<HTMLElement>(".inno-stable-scroll");
+		expect(list).toBeTruthy();
+		if (!list) return;
+
+		expect(list.className).toContain("[overflow-anchor:none]");
+		expect(list.className).not.toContain("scroll-snap-type");
+		for (const row of list.querySelectorAll(".inno-workspace-option")) {
+			expect(row.className).not.toContain("scroll-snap-align");
+		}
+
+		list.scrollTop = 120;
+		fireEvent.click(screen.getByRole("button", { name: "最近使用" }));
+		expect(list.scrollTop).toBe(0);
+
+		list.scrollTop = 96;
+		fireEvent.click(screen.getByRole("button", { name: "名称排序" }));
+		expect(list.scrollTop).toBe(0);
+
+		fireEvent.change(screen.getByRole("combobox"), { target: { value: "项目" } });
+		list.scrollTop = 80;
+		fireEvent.click(screen.getByRole("button", { name: "清除搜索" }));
+		expect(list.scrollTop).toBe(0);
+	});
+
+	it("renders temp.svg for the temporary workspace and explicit icon SVGs for named workspaces", () => {
+		const withIcon = workspaces.map((ws) => (ws.id === "project-1" ? { ...ws, icon: "leaf" as const } : ws));
+		render(
+			<WorkspaceSwitcher
+				workspaces={withIcon}
+				selectedWorkspaceId="project-1"
+				selectedKind="workspace"
+				onChange={vi.fn()}
+			/>,
+		);
+		const trigger = screen.getByRole("button", { name: "项目一" });
+		expect(trigger.querySelector("img")?.getAttribute("src")).toBe("/workspace-icons/leaf.svg");
+
+		fireEvent.click(trigger);
+		const tempOption = screen.getByRole("option", { name: "临时工作区" });
+		expect(tempOption.querySelector("img")?.getAttribute("src")).toBe("/workspace-icons/temp.svg");
+	});
+
+	it("renders the classic layered SVG artwork when a workspace selects a classic icon or has no icon set", () => {
+		const withClassic = workspaces.map((ws) => (ws.id === "project-1" ? { ...ws, icon: "classic-lab" as const } : ws));
+		const { unmount } = render(
+			<WorkspaceSwitcher
+				workspaces={withClassic}
+				selectedWorkspaceId="project-1"
+				selectedKind="workspace"
+				onChange={vi.fn()}
+			/>,
+		);
+		const trigger = screen.getByRole("button", { name: "项目一" });
+		expect(trigger.querySelector("svg.inno-home-folder-art")).toBeTruthy();
+		expect(trigger.querySelector("img")).toBeNull();
+		unmount();
+
+		render(
+			<WorkspaceSwitcher
+				workspaces={workspaces}
+				selectedWorkspaceId="project-1"
+				selectedKind="workspace"
+				onChange={vi.fn()}
+			/>,
+		);
+		const legacyTrigger = screen.getByRole("button", { name: "项目一" });
+		expect(legacyTrigger.querySelector("svg.inno-home-folder-art")).toBeTruthy();
+		expect(legacyTrigger.querySelector("img")).toBeNull();
+	});
 });

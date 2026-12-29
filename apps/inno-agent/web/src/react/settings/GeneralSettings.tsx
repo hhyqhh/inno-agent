@@ -6,6 +6,13 @@ import { useThemeStore, THEME_IDS, THEME_PREVIEW_COLORS } from "../../stores/the
 import { useSettingsStore } from "../../stores/settings-store.js";
 import { setLocale } from "../../i18n/index.js";
 import {
+	HOME_BRIEF_DISPLAY_MODE_CHANGED_EVENT,
+	type HomeBriefDisplayMode,
+	isHomeBriefDisplayMode,
+	readHomeBriefDisplayMode,
+	writeHomeBriefDisplayMode,
+} from "../home/home-brief-prefs.js";
+import {
 	readSidebarRowMode,
 	SIDEBAR_ROW_MODE_CHANGED_EVENT,
 	writeSidebarRowMode,
@@ -222,6 +229,38 @@ function SidebarRowModeSelect() {
 	);
 }
 
+function HomeBriefDisplayModeSelect() {
+	const { t } = useTranslation();
+	const [mode, setMode] = useState<HomeBriefDisplayMode>(readHomeBriefDisplayMode);
+
+	useEffect(() => {
+		const onModeChanged = (event: Event) => {
+			const detail = (event as CustomEvent<unknown>).detail;
+			if (isHomeBriefDisplayMode(detail)) setMode(detail);
+		};
+		window.addEventListener(HOME_BRIEF_DISPLAY_MODE_CHANGED_EVENT, onModeChanged);
+		return () => window.removeEventListener(HOME_BRIEF_DISPLAY_MODE_CHANGED_EVENT, onModeChanged);
+	}, []);
+
+	function handleChange(value: string) {
+		if (!isHomeBriefDisplayMode(value)) return;
+		setMode(value);
+		writeHomeBriefDisplayMode(value);
+	}
+
+	return (
+		<Select value={mode} onValueChange={handleChange}>
+			<SelectTrigger className="min-w-36 text-xs" aria-label={t("settings.homeBriefDisplay.title")}><SelectValue /></SelectTrigger>
+			<SelectContent align="end">
+				<SelectOption value="collapsed" label={t("settings.homeBriefDisplay.options.collapsed")} />
+				<SelectOption value="expanded" label={t("settings.homeBriefDisplay.options.expanded")} />
+				<SelectOption value="remember" label={t("settings.homeBriefDisplay.options.remember")} />
+				<SelectOption value="hidden" label={t("settings.homeBriefDisplay.options.hidden")} />
+			</SelectContent>
+		</Select>
+	);
+}
+
 function TaskProcessDisplaySelect() {
 	const { t } = useTranslation();
 	const state = useSettingsStore(
@@ -377,11 +416,28 @@ export function GeneralSettings() {
 						description={t("settings.sections.general.reduceMotionDesc")}
 						control={<ReduceMotionSelect />}
 					/>
+				</SettingsCard>
+			</SettingsGroup>
+
+			<SettingsGroup title={t("settings.groups.layout", "界面与布局")}>
+				<SettingsCard divided>
 					<SettingsRow
 						label={t("settings.sidebarRowMode.title", "会话列表显示")}
 						description={t("settings.sections.general.sidebarRowModeDesc", "选择侧边栏会话以单行或双行显示")}
 						control={<SidebarRowModeSelect />}
 					/>
+					<SettingsRow
+						label={t("settings.homeBriefDisplay.title", "最近对话与快捷区")}
+						description={t("settings.sections.general.homeBriefDisplayDesc", "控制新对话首页“最近对话与快捷区”的显示方式；“记住上次状态”会自动记忆你在首页展开或收起的结果。")}
+						control={<HomeBriefDisplayModeSelect />}
+					/>
+					{isDesktopWindow ? (
+						<SettingsRow
+							label={t("settings.narrowWindowPanelMode.title")}
+							description={t("settings.sections.general.narrowWindowPanelModeDesc", "设置桌面窄窗口中打开左侧会话列表或右侧工作区的方式；选择“直接打开”时，左侧栏以浮层展开、右侧工作区以全宽打开。")}
+							control={<NarrowWindowPanelModeSelect />}
+						/>
+					) : null}
 				</SettingsCard>
 			</SettingsGroup>
 
@@ -412,13 +468,6 @@ export function GeneralSettings() {
 						description={t("settings.sections.general.closeBehaviorDesc", "设置点击窗口关闭按钮时的处理方式；选择后会在所有平台记住。")}
 						control={<CloseBehaviorSelect />}
 					/>
-					{isDesktopWindow ? (
-						<SettingsRow
-							label={t("settings.narrowWindowPanelMode.title")}
-							description={t("settings.sections.general.narrowWindowPanelModeDesc", "设置桌面窄窗口中打开左侧会话列表或右侧工作区的方式；选择“直接打开”时，左侧栏以浮层展开、右侧工作区以全宽打开。")}
-							control={<NarrowWindowPanelModeSelect />}
-						/>
-					) : null}
 					<SettingsRow
 						label={t("settings.markdownMath.title")}
 						description={t("settings.markdownMath.description")}

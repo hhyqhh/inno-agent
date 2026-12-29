@@ -42,13 +42,23 @@ import {
 	WorkingLogo,
 } from "../ui/index.js";
 import { ChoiceSearch, SkillChoice, WorkspaceLinks } from "./WorkspaceChoices.js";
-import { WorkspaceIllustration, WorkspaceLocation, WorkspaceStepNav, workspaceSteps, type LocationMode, type WorkspaceStep } from "./WorkspaceSetup.js";
+import { WorkspaceIconPicker } from "./WorkspaceIconPicker.js";
+import { suggestWorkspaceIcon } from "./workspace-icons.js";
+import {
+	WorkspaceEditFooter,
+	WorkspaceFolderPickDialog,
+	WorkspaceIllustration,
+	WorkspaceLocation,
+	WorkspaceLocationConfirmDialog,
+	WorkspaceStepNav,
+	workspaceSteps,
+	type LocationMode,
+	type PendingLocationChange,
+	type WorkspaceStep,
+} from "./WorkspaceSetup.js";
 
 type NavSection = "ai" | WorkspaceStep;
 type SkillFilter = "all" | "selected" | "recommended" | "ready" | "library";
-type PendingLocationChange =
-	| { kind: "external"; path: string; grantToken: string }
-	| { kind: "managed" };
 type Skill = Pick<SkillInfo, "name" | "description" | "category"> & {
 	status: "ready" | "disabled" | "library";
 	importedFrom?: string;
@@ -60,9 +70,13 @@ const starters = [
 	{ key: "starterCoding", icon: Terminal },
 ] as const;
 
-function initialForm(workspace?: WorkspaceMeta, initialName?: string) {
+function initialForm(workspaces: WorkspaceMeta[], workspace?: WorkspaceMeta, initialName?: string) {
+	const autoIcon = suggestWorkspaceIcon(workspaces.filter((item) => !item.isTemp && !item.id.startsWith("channel-")).map((item) => item.icon));
 	return {
 		name: workspace?.name ?? initialName?.trim() ?? "",
+		// Keep legacy workspaces without an explicit `icon` unset so edits never overwrite their original icon unless changed.
+		icon: workspace ? workspace.icon : autoIcon,
+		iconAutoAssigned: !workspace?.icon,
 		purpose: workspace?.purpose ?? "",
 		skillNames: workspace?.skillNames ?? [],
 		skillScope: workspace ? resolveEffectiveWorkspaceSkillScope(workspace) : "all" as WorkspaceSkillScope,
@@ -70,6 +84,7 @@ function initialForm(workspace?: WorkspaceMeta, initialName?: string) {
 		pin: !workspace,
 		locationMode: (workspace?.externalPath ? "external" : "managed") as LocationMode,
 		pickedDirectory: null as { path: string; grantToken: string } | null,
+		copyFromExternal: false,
 		suggestedSkills: [] as string[],
 		alternativeSkillNames: [] as string[],
 		skillFilter: "all" as SkillFilter,
@@ -80,8 +95,8 @@ function initialForm(workspace?: WorkspaceMeta, initialName?: string) {
 type Form = ReturnType<typeof initialForm>;
 type Drafts = { active: "manual" | "generated"; manual: Form; generated: Form; prompt: string };
 
-function initialDrafts(workspace?: WorkspaceMeta, initialName?: string): Drafts {
-	return { active: "manual", manual: initialForm(workspace, initialName), generated: initialForm(), prompt: "" };
+function initialDrafts(workspaces: WorkspaceMeta[], workspace?: WorkspaceMeta, initialName?: string): Drafts {
+	return { active: "manual", manual: initialForm(workspaces, workspace, initialName), generated: initialForm(workspaces), prompt: "" };
 }
 
 function folderBaseName(dirPath: string): string {
@@ -105,9 +120,9 @@ export function WorkspaceConfigurationDialog({ workspace, initialName, workspace
 	const [isGenerating, setIsGenerating] = useState(false);
 	const [description, setDescription] = useState("");
 	// Keep manual choices independent of AI suggestions, including the native folder grant.
-	const [drafts, setDrafts] = useState(() => initialDrafts(workspace, initialName));
+	const [drafts, setDrafts] = useState(() => initialDrafts(workspaces, workspace, initialName));
 	const [undo, setUndo] = useState<{ drafts: Drafts; description: string; section: NavSection }>();
-	const { name, purpose, skillNames, skillScope, links, pin, locationMode, pickedDirectory,
+	const { name, icon, iconAutoAssigned, purpose, skillNames, skillScope, links, pin, locationMode, pickedDirectory, copyFromExternal,
 		suggestedSkills, alternativeSkillNames, skillFilter, query } = drafts[drafts.active];
 	const update = useCallback((changes: Partial<Form> | ((form: Form) => Partial<Form>)) => {
 		setDrafts((current) => {
@@ -146,6 +161,7 @@ export function WorkspaceConfigurationDialog({ workspace, initialName, workspace
 	const displayedLocationPath = workspace
 		? locationInfo?.absolutePath || workspace.externalPath || workspace.relPath
 		: "";
+	const [pendingCreateDirectory, setPendingCreateDirectory] = useState<{ path: string; grantToken: string } | null>(null);
 	const [pendingLocationChange, setPendingLocationChange] = useState<PendingLocationChange | null>(null);
 	const [changingLocation, setChangingLocation] = useState(false);
 	const [pickingFolder, setPickingFolder] = useState(false);
@@ -366,16 +382,24 @@ export function WorkspaceConfigurationDialog({ workspace, initialName, workspace
 				setError(picked.error);
 				return;
 			}
-			update((form) => ({
-				pickedDirectory: { path: picked.path, grantToken: picked.grantToken },
-				locationMode: "external",
-				name: form.name.trim() ? form.name : folderBaseName(picked.path),
-			}));
+			setPendingCreateDirectory({ path: picked.path, grantToken: picked.grantToken });
 		} catch {
 			setError(t("workspace.locationUpdateError", "选择文件夹失败，请重试"));
 		} finally {
 			setPickingFolder(false);
 		}
+	}
+
+	function confirmCreateDirectory(copy: boolean) {
+		if (!pendingCreateDirectory) return;
+		const picked = pendingCreateDirectory;
+		setPendingCreateDirectory(null);
+		update((form) => ({
+			pickedDirectory: picked,
+			locationMode: "external",
+			copyFromExternal: copy,
+			name: form.name.trim() ? form.name : folderBaseName(picked.path),
+		}));
 	}
 
 	async function pickFolderForRebind() {
@@ -400,13 +424,17 @@ export function WorkspaceConfigurationDialog({ workspace, initialName, workspace
 		}
 	}
 
-	async function confirmLocationChange(migrateFiles: boolean) {
+	async function confirmLocationChange(options: { migrateFiles?: boolean; copyFromExternal?: boolean }) {
 		if (!workspace || !pendingLocationChange || changingLocation) return;
 		setChangingLocation(true);
 		setError("");
 		try {
 			const payload = pendingLocationChange.kind === "external"
-				? { externalPath: pendingLocationChange.path, grantToken: pendingLocationChange.grantToken, migrateFiles }
+				? {
+					externalPath: pendingLocationChange.path,
+					grantToken: pendingLocationChange.grantToken,
+					...(options.copyFromExternal ? { copyFromExternal: true } : { migrateFiles: Boolean(options.migrateFiles) }),
+				}
 				: { externalPath: null };
 			const result = await useWorkspacesStore.getState().updateLocation(workspace.id, payload);
 			const refreshed = await getWorkspaceLocation(workspace.id).catch(() => ({
@@ -422,24 +450,18 @@ export function WorkspaceConfigurationDialog({ workspace, initialName, workspace
 				void useWorkspaceStore.getState().loadTree();
 			}
 			if (result.migration) {
-				const { copied, skippedConflicts } = result.migration;
-				pushNotice({
-					id: "workspace-location-updated",
-					scope: "workspace",
-					tone: "success",
-					title: skippedConflicts.length > 0
+				const { copied, skippedConflicts, failed } = result.migration;
+				const noticeBase = options.copyFromExternal
+					? (skippedConflicts.length > 0
+						? t("workspace.locationCopiedFromExternalWithConflictsNotice", { copied, skipped: skippedConflicts.length })
+						: t("workspace.locationCopiedFromExternalNotice", { copied }))
+					: (skippedConflicts.length > 0
 						? t("workspace.locationMigratedWithConflictsNotice", { copied, skipped: skippedConflicts.length })
-						: t("workspace.locationMigratedNotice", { copied }),
-					duration: 3600,
-				});
+						: t("workspace.locationMigratedNotice", { copied }));
+				const title = failed > 0 ? `${noticeBase}${t("workspace.locationCopyFailedSuffix", { failed })}` : noticeBase;
+				pushNotice({ id: "workspace-location-updated", scope: "workspace", tone: failed > 0 ? "warning" : "success", title, duration: 3600 });
 			} else {
-				pushNotice({
-					id: "workspace-location-updated",
-					scope: "workspace",
-					tone: "success",
-					title: t("workspace.locationUpdatedNotice"),
-					duration: 2400,
-				});
+				pushNotice({ id: "workspace-location-updated", scope: "workspace", tone: "success", title: t("workspace.locationUpdatedNotice"), duration: 2400 });
 			}
 		} catch (err) {
 			setError(err instanceof ApiError && typeof err.data?.error === "string"
@@ -459,18 +481,19 @@ export function WorkspaceConfigurationDialog({ workspace, initialName, workspace
 		setError("");
 		try {
 			const validLinks = new Set(availableLinks.map((item) => item.id));
-			const baseInput = { name: name.trim(), purpose, skillNames, skillScope, linkedWorkspaceIds: links.filter((id) => validLinks.has(id)) };
+			const baseInput = { name: name.trim(), ...(icon ? { icon } : {}), purpose, skillNames, skillScope, linkedWorkspaceIds: links.filter((id) => validLinks.has(id)) };
+			const shouldCopy = !workspace && canPickFolder && locationMode === "external" && Boolean(pickedDirectory) && copyFromExternal;
 			const saved = workspace
 				? await useWorkspacesStore.getState().update(workspace.id, baseInput)
 				: await useWorkspacesStore.getState().create(
 					canPickFolder && locationMode === "external" && pickedDirectory
-						? { ...baseInput, externalPath: pickedDirectory.path, grantToken: pickedDirectory.grantToken }
+						? { ...baseInput, externalPath: pickedDirectory.path, grantToken: pickedDirectory.grantToken, ...(copyFromExternal ? { copyFromExternal: true } : {}) }
 						: baseInput,
 				);
 			if (!workspace) {
 				pushNotice({
 					tone: "success",
-					title: t("workspace.createdNotice", { name: saved.name || baseInput.name }),
+					title: t(shouldCopy ? "workspace.createdCopyNotice" : "workspace.createdNotice", { name: saved.name || baseInput.name }),
 				});
 			}
 			onSaved(saved, pin);
@@ -518,7 +541,7 @@ export function WorkspaceConfigurationDialog({ workspace, initialName, workspace
 
 	function resetDraft() {
 		setUndo({ drafts, section, description });
-		setDrafts(initialDrafts());
+		setDrafts(initialDrafts(workspaces));
 		setDescription("");
 		navigate("ai");
 	}
@@ -582,10 +605,10 @@ export function WorkspaceConfigurationDialog({ workspace, initialName, workspace
 		<Dialog
 			label={title}
 			className={cn(
-				"inno-confirm-dialog inno-home-dialog inno-ws-dialog flex flex-col w-[min(760px,calc(100vw-32px))] h-[min(584px,calc(100dvh-32px))] max-h-[calc(100dvh-32px)] overflow-hidden border border-inno-border rounded-2xl text-inno-text shadow-inno-panel",
+				"inno-confirm-dialog inno-home-dialog inno-ws-dialog flex flex-col w-[min(760px,100%)] max-h-full overflow-hidden border border-inno-border rounded-2xl text-inno-text shadow-inno-panel",
 				section === "ai"
-					? "is-intro [background:radial-gradient(ellipse_68%_40%_at_84%_0%,var(--inno-accent-soft),transparent),var(--inno-background)]"
-					: "bg-inno-bg",
+					? "is-intro h-[min(584px,100%)] [background:radial-gradient(ellipse_68%_40%_at_84%_0%,var(--inno-accent-soft),transparent),var(--inno-background)]"
+					: "h-[min(680px,100%)] bg-inno-bg",
 			)}
 			onClose={() => { if (!submit.current && !busy) onClose(); }}
 		>
@@ -603,7 +626,7 @@ export function WorkspaceConfigurationDialog({ workspace, initialName, workspace
 						{!workspace && <IconButton aria-label={t("home.reviseDescription")} title={t("home.reviseDescription")}
 							disabled={busy} onClick={() => navigate("ai")}><ArrowLeft size={18} /></IconButton>}
 						<WorkspaceStepNav id={tabsId} section={section} editing={!!workspace} disabled={busy}
-							name={name} ready={!!name.trim() && (locationMode === "managed" || !!pickedDirectory)}
+							name={name} icon={icon} toneKey={workspace?.id} skillsList={[...skillNames, ...privateSkillNames]} ready={!!name.trim() && (locationMode === "managed" || !!pickedDirectory)}
 							skills={skillNavMeta} links={links.length} onChange={navigate} />
 					</>
 				)}
@@ -717,8 +740,10 @@ export function WorkspaceConfigurationDialog({ workspace, initialName, workspace
 									<Textarea className="resize-none rounded-lg px-3 py-2 text-sm" rows={2} maxLength={2000} placeholder={t("home.purposePlaceholder")} value={purpose} onChange={(event) => update({ purpose: event.target.value })} />
 								</label>
 
+								<WorkspaceIconPicker value={icon} autoAssigned={iconAutoAssigned} disabled={busy} onChange={(next) => update({ icon: next, iconAutoAssigned: false })} />
+
 								{!workspace ? <>
-									<WorkspaceLocation mode={locationMode} name={name} path={pickedDirectory?.path}
+									<WorkspaceLocation mode={locationMode} name={name} path={pickedDirectory?.path} copyFromExternal={copyFromExternal}
 										canPick={canPickFolder} disabled={busy} onChoose={pickFolderForCreate}
 										onModeChange={(mode) => { setError(""); update({ locationMode: mode }); }} />
 									<label className="inno-ws-pin-label inline-flex items-center gap-2 text-inno-text-muted cursor-pointer select-none w-fit text-sm">
@@ -828,7 +853,7 @@ export function WorkspaceConfigurationDialog({ workspace, initialName, workspace
 
 										<div className="inno-ws-skill-detail-doc border-t border-inno-border pt-3 min-w-0">
 											{detailBody.status === "loading" ? (
-												<div className="inno-ws-skill-empty py-6 px-3 text-center text-inno-text-subtle text-sm"><Spinner size={16} /></div>
+												<div className="inno-ws-skill-empty py-6 px-3 text-center text-inno-text-subtle text-sm"><WorkingLogo className="mx-auto" /></div>
 											) : detailBody.status === "error" ? (
 												<div className="inno-ws-skill-empty py-6 px-3 text-center text-inno-text-subtle text-xs">{t("workspace.skillDetailLoadError")}</div>
 											) : detailBody.content ? (
@@ -942,7 +967,7 @@ export function WorkspaceConfigurationDialog({ workspace, initialName, workspace
 										);
 									})}
 									{!visibleSkills.length && <div className="inno-ws-empty flex flex-col col-span-full gap-3 items-center justify-center py-8 px-3 text-inno-text-subtle text-inno-caption" role="status">
-										{catalogState === "loading" ? <><Spinner size={16} />{t("home.loadingSkills")}</>
+										{catalogState === "loading" ? <><WorkingLogo />{t("home.loadingSkills")}</>
 											: !term && !allSkills && activeFilter === "selected" ? t("home.noneChecked")
 											: allSkills && !term ? t("home.noneEnabled") : t("home.noMatchingSkills")}
 									</div>}
@@ -975,10 +1000,9 @@ export function WorkspaceConfigurationDialog({ workspace, initialName, workspace
 							</span>
 						</Button>
 					) : workspace ? (
-						<div className="inno-ws-dialog-footer-right flex items-center justify-end flex-wrap gap-2 ms-auto">
-							<Button variant="ghost" shape="pill" disabled={busy} onClick={onClose}>{t("common.cancel")}</Button>
-							<Button type="submit" variant="primary" shape="pill" disabled={!name.trim() || busy}>{t("common.save")}</Button>
-						</div>
+						<WorkspaceEditFooter showLinksSummary={section === "links"} workspaces={availableLinks} selectedLinks={links}
+							busy={busy} canSave={Boolean(name.trim())} onToggleLink={(id) => update({ links: toggle(links, id) })}
+							onClearLinks={() => update({ links: [] })} onClose={onClose} />
 					) : (
 						<>
 							<Button variant="ghost" shape="pill" disabled={busy} onClick={resetDraft}><RotateCcw size={14} />{t("workspace.resetDraft")}</Button>
@@ -998,48 +1022,17 @@ export function WorkspaceConfigurationDialog({ workspace, initialName, workspace
 				</footer>
 			</form>
 
+			{!workspace && pendingCreateDirectory ? (
+				<WorkspaceFolderPickDialog path={pendingCreateDirectory.path} busy={busy}
+					onCancel={() => setPendingCreateDirectory(null)}
+					onConfirmCopy={() => confirmCreateDirectory(true)}
+					onConfirmBind={() => confirmCreateDirectory(false)} />
+			) : null}
 			{workspace && pendingLocationChange ? (
-				<Dialog role="alertdialog" label={t("workspace.locationChangeTitle")}
-					className="inno-confirm-dialog w-[min(460px,calc(100vw-32px))] overflow-hidden rounded-2xl border border-inno-border bg-inno-surface text-inno-text shadow-inno-panel"
-					onClose={() => { if (!changingLocation) setPendingLocationChange(null); }}
-				>
-					<div className="flex flex-col gap-3 p-5">
-						<h3 className="text-base font-semibold text-[var(--inno-text)]">{t("workspace.locationChangeTitle")}</h3>
-						<p className="text-sm text-[var(--inno-text-muted)]">
-							{pendingLocationChange.kind === "managed"
-								? t("workspace.locationChangeToManaged")
-								: locationInfo?.isExternal
-									? t("workspace.locationChangeExternalToExternal")
-									: locationInfo?.hasFiles
-										? t("workspace.locationChangeManagedToExternalWithFiles")
-										: t("workspace.locationChangeManagedToExternalEmpty")}
-						</p>
-						{pendingLocationChange.kind === "external" ? (
-							<div className="rounded-lg border border-[var(--inno-border)] bg-[var(--inno-surface-muted)] px-3 py-2 text-xs text-[var(--inno-text)] break-all">
-								{pendingLocationChange.path}
-							</div>
-						) : null}
-						<div className="mt-2 flex flex-wrap justify-end gap-2">
-							<Button variant="ghost" size="sm" shape="pill" disabled={changingLocation} onClick={() => setPendingLocationChange(null)}>
-								{t("common.cancel")}
-							</Button>
-							{pendingLocationChange.kind === "external" && !locationInfo?.isExternal && locationInfo?.hasFiles ? (
-								<>
-									<Button variant="secondary" size="sm" shape="pill" disabled={changingLocation} onClick={() => void confirmLocationChange(false)}>
-										{t("workspace.locationSwitchOnly")}
-									</Button>
-									<Button variant="primary" size="sm" shape="pill" disabled={changingLocation} onClick={() => void confirmLocationChange(true)}>
-										{t("workspace.locationCopyAndSwitch")}
-									</Button>
-								</>
-							) : (
-								<Button variant="primary" size="sm" shape="pill" disabled={changingLocation} onClick={() => void confirmLocationChange(false)}>
-									{t("workspace.locationConfirmSwitch")}
-								</Button>
-							)}
-						</div>
-					</div>
-				</Dialog>
+				<WorkspaceLocationConfirmDialog change={pendingLocationChange}
+					isCurrentlyExternal={Boolean(locationInfo?.isExternal)} hasFiles={Boolean(locationInfo?.hasFiles)}
+					busy={changingLocation} onCancel={() => setPendingLocationChange(null)}
+					onConfirm={(options) => void confirmLocationChange(options)} />
 			) : null}
 		</Dialog>
 	);

@@ -1,4 +1,6 @@
-import type { WorkspaceConfiguration } from "./workspace-registry.js";
+import { WORKSPACE_ICONS, type WorkspaceConfiguration, type WorkspaceIconId } from "./workspace-registry-types.js";
+
+const WORKSPACE_ICON_SET = new Set<string>(WORKSPACE_ICONS);
 
 const MAX_PURPOSE_LENGTH = 2000;
 const MAX_REFERENCES = 100;
@@ -51,6 +53,12 @@ function extractDraftJson(response: string): Record<string, unknown> {
 
 export function readWorkspaceConfiguration(body: Record<string, unknown>): WorkspaceConfiguration {
 	const settings: WorkspaceConfiguration = {};
+	if (body.icon !== undefined) {
+		if (typeof body.icon !== "string" || !WORKSPACE_ICON_SET.has(body.icon)) {
+			throw new Error("Invalid workspace icon");
+		}
+		settings.icon = body.icon as WorkspaceIconId;
+	}
 	if (body.purpose !== undefined) {
 		if (typeof body.purpose !== "string" || body.purpose.length > MAX_PURPOSE_LENGTH) throw new Error("Invalid workspace purpose");
 		settings.purpose = body.purpose;

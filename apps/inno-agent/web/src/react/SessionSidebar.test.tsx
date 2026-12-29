@@ -1797,4 +1797,152 @@ describe("Sidebar & Search typography and hover-height regression guards", () =>
 		}
 	});
 
+	it("opens a modal dialog for renaming sessions and workspaces without inline inputs", async () => {
+		setTestWorkspaces([
+			{
+				id: "ws-rename",
+				name: "Original Workspace",
+				isTemp: false,
+				sessionIds: ["sess-rename"],
+				createdAt: "2026-10-01T00:00:00Z",
+				updatedAt: "2026-10-01T00:00:00Z",
+			},
+		]);
+		useSessionsStore.setState({
+			sessions: [
+				{
+					id: "sess-rename",
+					name: "Original Chat",
+					updatedAt: "2026-10-20T10:00:00Z",
+					createdAt: "2026-10-20T09:00:00Z",
+					archived: false,
+					channels: ["web"],
+				},
+			] as never,
+		});
+		const renameSessionSpy = vi.fn(async (id: string, name: string) => {
+			useSessionsStore.setState((state) => ({
+				sessions: state.sessions.map((session) => (session.id === id ? { ...session, name } : session)),
+			}));
+		});
+		const renameWorkspaceSpy = vi.fn(async (id: string, name: string) => {
+			useWorkspacesStore.setState((state) => ({
+				workspaces: state.workspaces.map((ws) => (ws.id === id ? { ...ws, name } : ws)),
+			}));
+		});
+		useSessionsStore.setState({ renameSession: renameSessionSpy });
+		useWorkspacesStore.setState({ rename: renameWorkspaceSpy });
+
+		const { container } = render(
+			<>
+				<SessionSidebar collapsed={false} isDesktopWindow onOpenSearch={vi.fn()} onPreviewFile={vi.fn()} />
+				<NoticeHost />
+			</>,
+		);
+
+		try {
+			const sessionCard = container.querySelector('[data-session-id="sess-rename"]')!;
+			fireEvent.contextMenu(sessionCard);
+			fireEvent.click(await screen.findByText("sidebar.rename"));
+
+			const sessionDialog = await screen.findByRole("dialog", { name: "home.renameConversation" });
+			expect(sessionCard.querySelector("input")).toBeNull();
+			const sessionInput = within(sessionDialog).getByRole("textbox", { name: "home.conversationNamePlaceholder" }) as HTMLInputElement;
+			expect(sessionInput.value).toBe("Original Chat");
+			fireEvent.change(sessionInput, { target: { value: "  Renamed Chat  " } });
+			fireEvent.click(within(sessionDialog).getByRole("button", { name: "common.save" }));
+
+			await waitFor(() => {
+				expect(renameSessionSpy).toHaveBeenCalledWith("sess-rename", "Renamed Chat");
+				expect(screen.queryByRole("dialog", { name: "home.renameConversation" })).toBeNull();
+			});
+
+			// Failure keeps the dialog open and surfaces a danger notice.
+			renameSessionSpy.mockRejectedValueOnce(new Error("rename boom"));
+			fireEvent.contextMenu(container.querySelector('[data-session-id="sess-rename"]')!);
+			fireEvent.click(await screen.findByText("sidebar.rename"));
+			const failedDialog = await screen.findByRole("dialog", { name: "home.renameConversation" });
+			fireEvent.click(within(failedDialog).getByRole("button", { name: "common.save" }));
+			await waitFor(() => {
+				expect(screen.getByText("home.renameFailed")).toBeTruthy();
+				expect(screen.getByRole("dialog", { name: "home.renameConversation" })).toBeTruthy();
+			});
+			fireEvent.click(within(failedDialog).getByRole("button", { name: "common.cancel" }));
+			await waitFor(() => {
+				expect(screen.queryByRole("dialog", { name: "home.renameConversation" })).toBeNull();
+			});
+
+			// Workspace rename also opens a modal dialog rather than an inline input.
+			const wsHeader = container.querySelector('[data-workspace-id="ws-rename"]')!;
+			fireEvent.contextMenu(wsHeader);
+			fireEvent.click(await screen.findByText("sidebar.renameWorkspace"));
+
+			const wsDialog = await screen.findByRole("dialog", { name: "sidebar.renameWorkspace" });
+			expect(wsHeader.querySelector("input")).toBeNull();
+			const wsInput = within(wsDialog).getByRole("textbox", { name: "sidebar.newProjectPlaceholder" }) as HTMLInputElement;
+			expect(wsInput.value).toBe("Original Workspace");
+			fireEvent.change(wsInput, { target: { value: "Renamed Workspace" } });
+			fireEvent.click(within(wsDialog).getByRole("button", { name: "common.save" }));
+
+			await waitFor(() => {
+				expect(renameWorkspaceSpy).toHaveBeenCalledWith("ws-rename", "Renamed Workspace");
+				expect(screen.queryByRole("dialog", { name: "sidebar.renameWorkspace" })).toBeNull();
+			});
+		} finally {
+			clearNotices();
+			useSessionsStore.setState(useSessionsStore.getInitialState(), true);
+			useWorkspacesStore.setState(useWorkspacesStore.getInitialState(), true);
+		}
+	});
+
+	it("keeps collapsed hover preview mounted while a rename dialog is open and lets Escape close only the dialog", async () => {
+		vi.useFakeTimers();
+		try {
+			useAppStore.setState({ sidebarCollapsed: true });
+			useSessionsStore.setState({
+				sessions: [
+					{
+						id: "sess-preview-rename",
+						name: "Preview Chat",
+						updatedAt: "2026-10-20T10:00:00Z",
+						createdAt: "2026-10-20T09:00:00Z",
+						archived: false,
+						channels: ["web"],
+					},
+				] as never,
+			});
+
+			const { container } = render(<Layout previewOpenDelay={0} />);
+			const messages = screen.getByRole("radio", { name: "nav.chat" });
+			fireEvent.pointerEnter(messages);
+			act(() => {
+				vi.advanceTimersByTime(0);
+			});
+
+			const panel = container.querySelector("#session-sidebar-panel")!;
+			const sessionCard = panel.querySelector('[data-session-id="sess-preview-rename"]')!;
+			fireEvent.contextMenu(sessionCard);
+			fireEvent.click(screen.getByText("sidebar.rename"));
+
+			const dialog = screen.getByRole("dialog", { name: "home.renameConversation" });
+			expect(dialog).toBeTruthy();
+
+			// Pointer leave and window blur must not tear down the preview owner while the dialog is open.
+			fireEvent.pointerLeave(panel);
+			fireEvent(window, new Event("blur"));
+			act(() => {
+				vi.advanceTimersByTime(SIDEBAR_PREVIEW_CLOSE_DELAY * 2);
+			});
+			expect(panel.getAttribute("aria-hidden")).toBe("false");
+			expect(screen.getByRole("dialog", { name: "home.renameConversation" })).toBeTruthy();
+
+			// Pressing Escape closes the dialog while keeping the hover preview open.
+			fireEvent.keyDown(dialog, { key: "Escape" });
+			expect(screen.queryByRole("dialog", { name: "home.renameConversation" })).toBeNull();
+			expect(panel.getAttribute("aria-hidden")).toBe("false");
+		} finally {
+			useSessionsStore.setState(useSessionsStore.getInitialState(), true);
+			vi.useRealTimers();
+		}
+	});
 });

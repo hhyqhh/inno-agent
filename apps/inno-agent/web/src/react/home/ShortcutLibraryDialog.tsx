@@ -80,9 +80,9 @@ function ShortcutLibraryDialogInner({
 		<Dialog
 			label={t("home.addCardDialogTitle", "添加卡片")}
 			onClose={onClose}
-			className="w-[min(792px,94vw)] overflow-hidden rounded-[22px] border border-inno-border bg-inno-bg p-0 text-inno-text shadow-inno-panel"
+			className="flex max-h-[min(90dvh,100%)] w-[min(792px,94vw)] flex-col overflow-hidden rounded-[22px] border border-inno-border bg-inno-bg p-0 text-inno-text shadow-inno-panel"
 		>
-			<div className="flex max-h-[90dvh] flex-col">
+			<div className="flex min-h-0 flex-1 flex-col">
 				<header className="flex items-center justify-between px-[26px] pt-6 max-[740px]:px-[17px]">
 					<h2 className="flex items-center gap-2.5 text-xl font-semibold">
 						<span className="inline-flex h-9 w-9 items-center justify-center rounded-[11px] bg-[color-mix(in_srgb,var(--inno-accent)_9%,var(--inno-surface))] text-inno-accent" aria-hidden="true">

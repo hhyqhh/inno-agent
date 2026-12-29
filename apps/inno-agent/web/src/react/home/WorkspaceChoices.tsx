@@ -1,6 +1,6 @@
 import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { ChevronRight, Info, Link2, Lock, Plus, Search, X } from "lucide-react";
+import { Check, ChevronRight, Info, Link2, Lock, Plus, Search, X } from "lucide-react";
 import type { WorkspaceMeta } from "../../api/workspaces.js";
 import { SkillBadge } from "../skills/SkillGlyph.js";
 import { Button, Checkbox, cn, IconButton, Input, SegmentedControl, Spinner, Tooltip } from "../ui/index.js";
@@ -15,13 +15,35 @@ export function ChoiceSearch({ value, onChange, label, className }: {
 	const { t } = useTranslation();
 	const input = useRef<HTMLInputElement>(null);
 	return (
-		<div className={cn("inno-ws-search-wrap relative flex items-center", className)}>
-			<Search size={15} className="inno-ui-input-leading-adornment pointer-events-none absolute left-2 top-1/2 z-[1] -translate-y-1/2 text-inno-text-subtle" aria-hidden="true" />
-			<Input ref={input} hasLeadingAdornment hasTrailingAdornment={!!value} placeholder={label} aria-label={label}
-				value={value} onChange={(event) => onChange(event.target.value)}
-				onKeyDown={(event) => { if (event.key === "Enter") event.preventDefault(); }} />
-			{value && <IconButton size="compact" className="inno-ws-search-clear absolute end-1.5" aria-label={t("home.clearSearch")}
-				onClick={() => { onChange(""); input.current?.focus(); }}><X size={14} /></IconButton>}
+		<div
+			className={cn(
+				"inno-ws-search-wrap flex h-[34px] items-center gap-2 rounded-full border border-inno-border/75 bg-inno-surface-muted/75 px-3 text-inno-text-subtle transition-[background-color,border-color,box-shadow] duration-[var(--inno-dur-ui)] ease-inno-out hover:border-inno-border-strong focus-within:border-inno-border-strong focus-within:bg-inno-surface focus-within:shadow-[0_1px_4px_color-mix(in_srgb,var(--inno-text)_6%,transparent)]",
+				className,
+			)}
+		>
+			<Search size={14} className="shrink-0 text-inno-text-subtle" aria-hidden="true" />
+			<Input
+				ref={input}
+				variant="bare"
+				size="sm"
+				className="flex-1 text-inno-caption"
+				placeholder={label}
+				aria-label={label}
+				value={value}
+				onChange={(event) => onChange(event.target.value)}
+				onKeyDown={(event) => { if (event.key === "Enter") event.preventDefault(); }}
+			/>
+			{value && (
+				<IconButton
+					size="compact"
+					shape="pill"
+					className="inno-ws-search-clear -mr-1 shrink-0"
+					aria-label={t("home.clearSearch")}
+					onClick={() => { onChange(""); input.current?.focus(); }}
+				>
+					<X size={13} />
+				</IconButton>
+			)}
 		</div>
 	);
 }
@@ -104,6 +126,51 @@ export function SkillChoice({ name, label, description, category, status, recomm
 	);
 }
 
+export function LinkedWorkspacesSummary({ workspaces, selected, disabled, onToggle, onClear }: {
+	workspaces: WorkspaceMeta[];
+	selected: string[];
+	disabled?: boolean;
+	onToggle: (id: string) => void;
+	onClear: () => void;
+}) {
+	const { t } = useTranslation();
+	const linkedWorkspaces = workspaces.filter((item) => selected.includes(item.id));
+	if (!linkedWorkspaces.length) return null;
+	return (
+		<div className="flex min-w-0 items-center gap-2.5 text-xs text-inno-text-subtle">
+			<div className="flex items-center max-[641px]:hidden">
+				{linkedWorkspaces.slice(0, 3).map((item, index) => (
+					<Tooltip key={item.id} label={t("home.deselectCard", { label: item.name })}>
+						<button
+							type="button"
+							disabled={disabled}
+							aria-label={t("home.deselectCard", { label: item.name })}
+							onClick={() => onToggle(item.id)}
+							className={cn(
+								"grid h-7 w-7 cursor-pointer place-items-center rounded-lg bg-inno-surface shadow-[var(--inno-settings-control-shadow)] ring-2 ring-inno-bg transition-transform duration-[var(--inno-dur-fast)] hover:-translate-y-px disabled:cursor-not-allowed disabled:opacity-60",
+								index > 0 && "-ml-1.5",
+							)}
+						>
+							<WorkspaceFolderIcon
+								variant="layered"
+								size={15}
+								icon={item.icon}
+								toneKey={item.id}
+								label={item.name}
+								skills={[...(item.skillNames ?? []), ...(item.privateSkillNames ?? [])]}
+							/>
+						</button>
+					</Tooltip>
+				))}
+			</div>
+			<span className="truncate font-medium text-inno-text-muted">{t("home.linkCount", { count: linkedWorkspaces.length })}</span>
+			<Button variant="ghost" size="compact" disabled={disabled} onClick={onClear}>
+				{t("home.clearSelected")}
+			</Button>
+		</div>
+	);
+}
+
 export function WorkspaceLinks({ workspaces, selected, onToggle }: {
 	workspaces: WorkspaceMeta[];
 	selected: string[];
@@ -116,53 +183,105 @@ export function WorkspaceLinks({ workspaces, selected, onToggle }: {
 	const linked = new Set(selected);
 	const visible = workspaces.filter((item) => (filter === "all" || linked.has(item.id))
 		&& `${item.name} ${item.purpose ?? ""}`.toLowerCase().includes(term));
+
+	const formatMeta = (item: WorkspaceMeta) => {
+		const parts: string[] = [];
+		if (item.sessionIds?.length) parts.push(t("home.sessionCount", { count: item.sessionIds.length }));
+		if (item.privateSkillNames?.length) parts.push(t("home.privateSkillCount", { count: item.privateSkillNames.length }));
+		return parts.length ? parts.join(" · ") : t("home.noPurpose");
+	};
+
 	return (
 		<div className="inno-ws-catalog grid min-w-0 grid-cols-[minmax(0,1fr)]">
-			<div className="inno-ws-catalog-top sticky top-0 z-[1] grid grid-cols-[minmax(0,1fr)] gap-2 pt-5 pb-4 bg-inno-bg max-[641px]:py-3 max-[641px]:static [@media(max-height:580px)]:static">
-				<div className="inno-ws-pane-header flex items-center justify-between gap-3 flex-wrap">
-					<h3 className="text-lg font-semibold">{t("workspace.navLinks")}</h3>
-					{workspaces.length > 0 && <SegmentedControl<"all" | "linked"> ariaLabel={t("workspace.navLinks")}
-						value={filter} onValueChange={setFilter} items={[
-							{ value: "all", label: t("home.skillFilterAll") },
-							{ value: "linked", label: t("home.linkedCount", { count: linked.size }) },
-						]} />}
+			<div className="inno-ws-catalog-top sticky top-0 z-[1] grid grid-cols-[minmax(0,1fr)] gap-3 bg-inno-bg pt-4 pb-3.5 max-[641px]:static max-[641px]:py-3 [@media(max-height:580px)]:static">
+				<div className="inno-ws-pane-header flex flex-wrap items-start justify-between gap-3">
+					<div className="min-w-0 flex-1 space-y-0.5">
+						<h3 className="text-lg font-semibold tracking-tight text-inno-text">{t("workspace.navLinks")}</h3>
+						<p className="text-xs leading-normal text-inno-text-subtle">{t("home.linksHint")}</p>
+					</div>
+					{workspaces.length > 0 && (
+						<SegmentedControl<"all" | "linked">
+							ariaLabel={t("workspace.navLinks")}
+							size="compact"
+							value={filter}
+							onValueChange={setFilter}
+							items={[
+								{ value: "all", label: t("home.skillFilterAll") },
+								{ value: "linked", label: t("home.linkedCount", { count: linked.size }) },
+							]}
+						/>
+					)}
 				</div>
-				<p className="text-xs text-[var(--inno-text-subtle)]">{t("home.linksHint")}</p>
-				{workspaces.length > 0 && <ChoiceSearch label={t("workspace.searchPlaceholder")} value={query} onChange={setQuery} />}
+				{workspaces.length > 0 && (
+					<ChoiceSearch label={t("workspace.searchPlaceholder")} value={query} onChange={setQuery} />
+				)}
 			</div>
 			{visible.length ? (
-				<div className="inno-ws-card-grid grid grid-cols-2 max-[641px]:grid-cols-[minmax(0,1fr)] content-start gap-2.5">
+				<div className="inno-ws-card-grid grid grid-cols-2 content-start gap-2.5 pb-1 max-[641px]:grid-cols-[minmax(0,1fr)]">
 					{visible.map((item) => {
 						const isLinked = linked.has(item.id);
+						const skills = [...(item.skillNames ?? []), ...(item.privateSkillNames ?? [])];
 						return (
 							<label
 								key={item.id}
+								data-checked={isLinked}
 								className={cn(
-									"inno-ws-link-card flex flex-col cursor-pointer gap-2 px-4 py-3.5 min-h-[100px] max-[641px]:min-h-0 min-w-0 border rounded-xl transition-[background-color,border-color] duration-[var(--inno-dur-ui)] ease-inno-out",
+									"inno-ws-link-card group/link relative flex min-h-[78px] min-w-0 cursor-pointer select-none items-start gap-3 rounded-xl border px-3.5 py-3 max-[641px]:min-h-0",
+									"transition-[background-color,border-color,box-shadow] duration-[var(--inno-dur-ui)] ease-inno-out",
+									"has-[input:focus-visible]:outline-2 has-[input:focus-visible]:outline-offset-1 has-[input:focus-visible]:outline-inno-accent",
 									isLinked
-										? "bg-[color-mix(in_srgb,var(--inno-accent)_6%,var(--inno-background))] border-[color-mix(in_srgb,var(--inno-accent)_35%,var(--inno-border))]"
-										: "border-inno-border bg-inno-surface hover:bg-inno-surface-raised hover:border-inno-border-strong",
+										? "border-[color-mix(in_srgb,var(--inno-accent)_48%,var(--inno-border))] bg-[color-mix(in_srgb,var(--inno-accent)_5.5%,var(--inno-surface))] shadow-[inset_0_0_0_0.5px_color-mix(in_srgb,var(--inno-accent)_26%,transparent)]"
+										: "border-inno-border bg-inno-surface hover:border-inno-border-strong hover:bg-inno-surface-raised hover:shadow-[0_2px_10px_color-mix(in_srgb,var(--inno-text)_5%,transparent)]",
 								)}
 							>
-								<span className="flex min-w-0 items-center gap-2">
-									<WorkspaceFolderIcon size={24} />
-									<Tooltip label={item.name} onlyWhenTruncated>
-										<span className="truncate text-sm font-semibold">{item.name}</span>
-									</Tooltip>
-									<Checkbox className="ml-auto" aria-label={item.name} checked={isLinked} onChange={() => onToggle(item.id)} />
+								<span className="sr-only">
+									<Checkbox aria-label={item.name} checked={isLinked} onChange={() => onToggle(item.id)} />
 								</span>
-								<span className="inno-ws-link-purpose text-xs text-inno-text-subtle font-normal overflow-hidden [overflow-wrap:anywhere] leading-normal line-clamp-2">
-									{item.purpose?.trim() || (item.sessionIds?.length ? t("home.sessionCount", { count: item.sessionIds.length }) : t("home.noPurpose"))}
+								<span className="flex shrink-0 items-center justify-center pt-0.5" aria-hidden="true">
+									<WorkspaceFolderIcon
+										variant="layered"
+										size={28}
+										icon={item.icon}
+										toneKey={item.id}
+										label={item.name}
+										skills={skills}
+										className="motion-safe:group-hover/link:-translate-y-px"
+									/>
+								</span>
+								<span className="flex min-w-0 flex-1 flex-col gap-1">
+									<Tooltip label={item.name} onlyWhenTruncated>
+										<span className="truncate text-sm font-semibold leading-snug text-inno-text">{item.name}</span>
+									</Tooltip>
+									<span className="inno-ws-link-purpose line-clamp-2 overflow-hidden text-xs font-normal leading-[1.45] text-inno-text-subtle [overflow-wrap:anywhere]">
+										{item.purpose?.trim() || formatMeta(item)}
+									</span>
+								</span>
+								<span
+									aria-hidden="true"
+									className={cn(
+										"mt-0.5 inline-flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-full border transition-[background-color,border-color,color] duration-[var(--inno-dur-fast)] ease-inno-out",
+										isLinked
+											? "border-transparent bg-inno-accent text-inno-bg"
+											: "border-inno-border-strong bg-inno-surface text-transparent group-hover/link:border-inno-text-subtle",
+									)}
+								>
+									{isLinked ? <Check size={11} strokeWidth={2.75} /> : null}
 								</span>
 							</label>
 						);
 					})}
 				</div>
 			) : (
-				<div className="inno-ws-empty flex flex-col col-span-full gap-3 items-center justify-center py-8 px-3 text-inno-text-subtle text-inno-caption" role="status">
-					<Link2 size={24} />
-					{!workspaces.length ? t("workspace.linksEmpty") : term ? t("workspace.noResults") : t("home.noLinked")}
-					{workspaces.length > 0 && <Button size="xs" shape="pill" onClick={() => { setFilter("all"); setQuery(""); }}>{t("home.showWorkspaces")}</Button>}
+				<div className="inno-ws-empty col-span-full flex flex-col items-center justify-center gap-3 px-3 py-10 text-inno-caption text-inno-text-subtle" role="status">
+					<span className="flex h-11 w-11 items-center justify-center rounded-2xl bg-inno-surface-muted text-inno-text-subtle" aria-hidden="true">
+						<Link2 size={20} />
+					</span>
+					<span>{!workspaces.length ? t("workspace.linksEmpty") : term ? t("workspace.noResults") : t("home.noLinked")}</span>
+					{workspaces.length > 0 && (
+						<Button variant="secondary" size="xs" shape="pill" onClick={() => { setFilter("all"); setQuery(""); }}>
+							{t("home.showWorkspaces")}
+						</Button>
+					)}
 				</div>
 			)}
 		</div>

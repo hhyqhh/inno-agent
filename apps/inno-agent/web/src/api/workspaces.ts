@@ -3,7 +3,28 @@ import type { SkillLibraryItem } from "../types/skills.js";
 
 export type WorkspaceSkillScope = "all" | "selected";
 
+export const WORKSPACE_ICONS = [
+	"spark",
+	"orbit",
+	"book",
+	"leaf",
+	"bloom",
+	"bolt",
+	"wave",
+	"cube",
+	"classic-calc",
+	"classic-spark",
+	"classic-plan",
+	"classic-lab",
+	"classic-read",
+	"classic-note",
+	"classic-folder",
+] as const;
+
+export type WorkspaceIconId = (typeof WORKSPACE_ICONS)[number];
+
 export interface WorkspaceConfiguration {
+	icon?: WorkspaceIconId;
 	purpose?: string;
 	skillNames?: string[];
 	skillScope?: WorkspaceSkillScope;
@@ -87,12 +108,14 @@ export interface CreateWorkspaceInput extends WorkspaceConfiguration {
 	isTemp?: boolean;
 	externalPath?: string;
 	grantToken?: string;
+	copyFromExternal?: boolean;
 }
 
 export interface UpdateWorkspaceLocationInput {
 	externalPath: string | null;
 	grantToken?: string;
 	migrateFiles?: boolean;
+	copyFromExternal?: boolean;
 }
 
 export async function listWorkspaces(): Promise<WorkspaceMeta[]> {

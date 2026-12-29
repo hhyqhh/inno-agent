@@ -1,49 +1,45 @@
 import { useId } from "react";
 import { BookOpen, Calculator, FlaskConical, Folder, NotebookPen, PencilLine, Sparkles } from "lucide-react";
+import type { WorkspaceIconId } from "../../api/workspaces.js";
+import {
+	getWorkspaceIconPreset,
+	resolveLegacyFolderGlyph,
+	resolveLegacyFolderPalette,
+	TEMP_WORKSPACE_ICON_SRC,
+	type ClassicWorkspaceGlyph,
+} from "./workspace-icons.js";
 
-const FOLDER_PALETTES = [
-	{ mid: "#43a4ff", top: "#a2d9ff", deep: "#3580f3" },
-	{ mid: "#9a75ff", top: "#d5c0ff", deep: "#8155ed" },
-	{ mid: "#ffb34a", top: "#ffd891", deep: "#eb8c27" },
-	{ mid: "#23c3a7", top: "#94ead6", deep: "#11a892" },
-	{ mid: "#51b4dd", top: "#b5f4ff", deep: "#257aba" },
-	{ mid: "#fc8892", top: "#ffc5b8", deep: "#eb6478" },
-] as const;
-
-function hashKey(input: string): number {
-	let hash = 0;
-	for (let i = 0; i < input.length; i++) {
-		hash = ((hash << 5) - hash + input.charCodeAt(i)) | 0;
-	}
-	return Math.abs(hash);
-}
-
-function resolveFolderGlyph(label = "", skills: readonly string[] = []) {
-	const text = `${label} ${skills.join(" ")}`.toLowerCase();
-	if (text.includes("math") || text.includes("数学") || text.includes("几何") || text.includes("统计")) return Calculator;
-	if (text.includes("lean") || text.includes("proof") || text.includes("ai4")) return Sparkles;
-	if (text.includes("research") || text.includes("paper") || text.includes("研究") || text.includes("文献")) return FlaskConical;
-	if (text.includes("plan") || text.includes("教案") || text.includes("备课")) return PencilLine;
-	if (text.includes("note") || text.includes("笔记")) return NotebookPen;
-	if (text.includes("read") || text.includes("课") || text.includes("阅读")) return BookOpen;
-	return Folder;
-}
+const CLASSIC_GLYPHS = {
+	calc: Calculator,
+	spark: Sparkles,
+	plan: PencilLine,
+	lab: FlaskConical,
+	read: BookOpen,
+	note: NotebookPen,
+	folder: Folder,
+} as const satisfies Record<ClassicWorkspaceGlyph, typeof Folder>;
 
 export interface WorkspaceFolderIconProps {
 	size?: number;
 	variant?: "flat" | "layered";
-	/** Deterministic tint key (typically workspace ID). */
+	/** Explicit workspace icon id persisted on the workspace metadata; omit to render the original legacy artwork. */
+	icon?: WorkspaceIconId;
+	/** Render the dedicated clock folder artwork for the temporary workspace. */
+	isTemp?: boolean;
+	/** Deterministic tint key (typically workspace ID) for legacy workspaces without `icon`. */
 	toneKey?: string;
-	/** Optional workspace name + skills to pick a subtle inner glyph on layered folders. */
+	/** Optional workspace name + skills to pick the original inner glyph on legacy layered folders. */
 	label?: string;
 	skills?: readonly string[];
 	className?: string;
 }
 
-/** Crafted layered folder glyph; `flat` keeps neutral theme tokens while `layered` renders the colorful 3D folder artwork. */
+/** Workspace folder artwork; `flat` keeps neutral theme tokens while `layered` renders bundled SVGs or original/classic 3D layered folders. */
 export function WorkspaceFolderIcon({
 	size = 20,
 	variant = "flat",
+	icon,
+	isTemp = false,
 	toneKey,
 	label,
 	skills,
@@ -53,8 +49,46 @@ export function WorkspaceFolderIcon({
 	const paperGradId = useId();
 
 	if (variant === "layered") {
-		const palette = FOLDER_PALETTES[hashKey(toneKey || label || "default") % FOLDER_PALETTES.length];
-		const Glyph = resolveFolderGlyph(label, skills);
+		if (isTemp) {
+			const width = Math.round(size * (112 / 94));
+			return (
+				<img
+					src={TEMP_WORKSPACE_ICON_SRC}
+					width={width}
+					height={size}
+					alt=""
+					aria-hidden="true"
+					draggable={false}
+					className={`inno-home-folder-art block flex-none object-contain drop-shadow-[0_2px_3px_rgba(41,69,134,0.09)] transition-transform duration-150 ${className}`}
+				/>
+			);
+		}
+
+		const preset = getWorkspaceIconPreset(icon);
+		if (preset?.kind === "svg") {
+			// Preserve native 112:94 SVG aspect ratio.
+			const width = Math.round(size * (112 / 94));
+			return (
+				<img
+					src={preset.src}
+					width={width}
+					height={size}
+					alt=""
+					aria-hidden="true"
+					draggable={false}
+					className={`inno-home-folder-art block flex-none object-contain drop-shadow-[0_2px_3px_rgba(41,69,134,0.09)] transition-transform duration-150 ${className}`}
+				/>
+			);
+		}
+
+		// Preserve the exact original palette + keyword glyph for legacy workspaces without an explicit `icon`.
+		const palette = preset?.kind === "classic"
+			? preset.palette
+			: resolveLegacyFolderPalette(toneKey || label || "default");
+		const glyph = preset?.kind === "classic"
+			? preset.glyph
+			: resolveLegacyFolderGlyph(label, skills);
+		const Glyph = CLASSIC_GLYPHS[glyph];
 		const width = Math.round(size * (56 / 46));
 		return (
 			<svg

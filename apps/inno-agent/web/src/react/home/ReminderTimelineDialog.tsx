@@ -125,9 +125,9 @@ export function ReminderTimelineDialog({
 		<Dialog
 			label={t("home.allReminders", "全部提醒")}
 			onClose={onClose}
-			className="w-[min(450px,92vw)] overflow-hidden rounded-[20px] border border-inno-border bg-inno-bg px-[23px] pt-[23px] pb-4 text-inno-text shadow-inno-panel"
+			className="flex max-h-[min(82dvh,100%)] w-[min(450px,92vw)] flex-col overflow-hidden rounded-[20px] border border-inno-border bg-inno-bg px-[23px] pt-[23px] pb-4 text-inno-text shadow-inno-panel"
 		>
-			<div className="flex max-h-[82dvh] flex-col">
+			<div className="flex min-h-0 flex-1 flex-col">
 				<header className="mb-3.5 flex items-center justify-between gap-2">
 					<h2 className="text-lg font-semibold tracking-tight">{t("home.allReminders", "全部提醒")}</h2>
 					<IconButton size="xs" shape="pill" aria-label={t("common.close")} onClick={onClose}>

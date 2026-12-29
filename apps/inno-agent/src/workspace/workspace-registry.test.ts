@@ -1,9 +1,9 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { flushAllJsonWrites } from "../storage/file-store.js";
-import { WorkspaceRegistry } from "./workspace-registry.js";
+import { TEMP_WORKSPACE_ID, WorkspaceRegistry } from "./workspace-registry.js";
 
 describe("WorkspaceRegistry linked workspaces", () => {
 	let root: string;
@@ -90,5 +90,43 @@ describe("WorkspaceRegistry linked workspaces", () => {
 		expect(peer.getWorkspace(wsA.id)?.name).toBe("进程A空间");
 		expect(registry.getSessionWorkspaceId("s-b.jsonl")).toBe(wsB.id);
 		expect(peer.getSessionWorkspaceId("s-a.jsonl")).toBe(wsA.id);
+	});
+
+	it("falls back dangling session bindings to tmp across sync/async lookups and listings", async () => {
+		const active = registry.createWorkspace({ name: "有效工作区" });
+		registry.bindSession("s-valid.jsonl", active.id);
+		await flushAllJsonWrites();
+
+		// Simulate a crash/manual edit leaving a session bound to a non-existent workspace id.
+		const sessionsDir = join(root, "data", "sessions");
+		mkdirSync(sessionsDir, { recursive: true });
+		writeFileSync(
+			join(sessionsDir, "workspaces.json"),
+			JSON.stringify({ "s-valid.jsonl": active.id, "s-dangling.jsonl": "deleted-ws" }),
+			"utf8",
+		);
+
+		const fresh = new WorkspaceRegistry(join(root, "workspaces"), join(root, "data"));
+		expect(fresh.getSessionWorkspaceId("s-dangling.jsonl")).toBe(TEMP_WORKSPACE_ID);
+		expect(await fresh.getSessionWorkspaceIdAsync("s-dangling.jsonl")).toBe(TEMP_WORKSPACE_ID);
+
+		const allSessionIds = ["s-valid.jsonl", "s-dangling.jsonl", "s-unbound.jsonl"];
+		const syncTmp = fresh.listWorkspaces(allSessionIds).find((w) => w.id === TEMP_WORKSPACE_ID);
+		const asyncTmp = (await fresh.listWorkspacesAsync(allSessionIds)).find((w) => w.id === TEMP_WORKSPACE_ID);
+		expect(syncTmp?.sessionIds).toEqual(["s-dangling.jsonl", "s-unbound.jsonl"]);
+		expect(asyncTmp?.sessionIds).toEqual(["s-dangling.jsonl", "s-unbound.jsonl"]);
+	});
+
+	it("persists workspace icon on create/update and rejects invalid or temp icon ids", async () => {
+		const ws = registry.createWorkspace({ name: "论文精读", icon: "book" });
+		expect(ws.icon).toBe("book");
+		expect(registry.updateWorkspace(ws.id, { icon: "cube" })?.icon).toBe("cube");
+		expect(registry.updateWorkspace(ws.id, { icon: "classic-plan" })?.icon).toBe("classic-plan");
+		expect(() => registry.createWorkspace({ name: "Bad", icon: "temp" as never })).toThrow(/icon/);
+		expect(() => registry.updateWorkspace(ws.id, { icon: "invalid" as never })).toThrow(/icon/);
+
+		await flushAllJsonWrites();
+		const reloaded = new WorkspaceRegistry(join(root, "workspaces"), join(root, "data"));
+		expect(reloaded.getWorkspace(ws.id)?.icon).toBe("classic-plan");
 	});
 });

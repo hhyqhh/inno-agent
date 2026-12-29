@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="112" height="94" viewBox="0 0 112 94">
+<defs>
+<linearGradient id="back" x2=".2" y2="1"><stop stop-color="#a47aff"/><stop offset=".5" stop-color="#6938df"/></linearGradient>
+<linearGradient id="cover" x2=".13" y2="1"><stop stop-color="#e1caff"/><stop offset=".44" stop-color="#a47aff"/><stop offset="1" stop-color="#6938df"/></linearGradient>
+<linearGradient id="sheet" x2=".05" y2="1"><stop stop-color="white"/><stop offset=".4" stop-color="#e1caff"/></linearGradient>
+</defs>
+<path fill="url(#back)" d="M6 17Q6 6 17 6H38C46 6 47 16 55 16H95Q106 16 106 27L103 74Q102 87 90 87H22Q10 87 9 74Z"/>
+<rect x="15" y="20" width="80" height="46" rx="6" fill="#e1caff" transform="rotate(-5 55 43)"/>
+<rect x="14" y="25" width="85" height="48" rx="6" fill="url(#sheet)" transform="rotate(-1.8 56 49)"/>
+<path fill="url(#cover)" stroke="#fff" stroke-opacity=".65" stroke-width="1.4" d="M4 44Q3 33 15 33H97Q109 33 108 44L104 77Q103 88 91 88H21Q9 88 8 77Z"/>
+<path d="M13 34H99" stroke="#fff" stroke-width="1.6" opacity=".68"/>
+<g fill="white" transform="translate(56 60)"><g transform="rotate(-28)"><path d="M-12-2A12 12 0 0 1 12-2Q0 1-12-2M-12 1Q0 4 12 1A12 12 0 0 1-12 1"/><path d="M-14-4C-27 1-8 4 0 4S27 1 14-4" stroke="white" fill="none" stroke-width="2.7" stroke-linecap="round"/></g><circle cx="9" cy="-13" r="2.3"/></g></svg>

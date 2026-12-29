@@ -70,16 +70,11 @@ export interface WorkspaceGroupListProps {
 	isDraggingPinned: boolean;
 	customOrderDraft: string[];
 	pinnedWorkspaceIds: string[];
-	editingWsId: string | null;
-	editingWsName: string;
 	renderSession: (session: SessionMeta, showWorkspaceBadge?: boolean) => ReactNode;
 	onToggleGroup: (groupId: string) => void;
 	onNewChatIn: (workspaceId: string | null) => void;
 	onTogglePinnedWorkspace: (workspaceId: string) => void;
-	onStartEditWorkspace: (group: WsGroup) => void;
-	onEditWorkspaceChange: (value: string) => void;
-	onSaveWorkspaceName: (workspaceId: string) => void;
-	onCancelEditWorkspace: () => void;
+	onRenameWorkspace: (group: WsGroup) => void;
 	onConfigureWorkspace: (workspace: WorkspaceMeta) => void;
 	onDeleteWorkspace: (group: WsGroup) => void;
 	onMovePinnedWorkspace: (id: string, targetId: string | undefined) => void;
@@ -136,16 +131,11 @@ export function WorkspaceGroupList(props: WorkspaceGroupListProps) {
 		isDraggingPinned,
 		customOrderDraft,
 		pinnedWorkspaceIds,
-		editingWsId,
-		editingWsName,
 		renderSession,
 		onToggleGroup,
 		onNewChatIn,
 		onTogglePinnedWorkspace,
-		onStartEditWorkspace,
-		onEditWorkspaceChange,
-		onSaveWorkspaceName,
-		onCancelEditWorkspace,
+		onRenameWorkspace,
 		onConfigureWorkspace,
 		onDeleteWorkspace,
 		onMovePinnedWorkspace,
@@ -197,12 +187,7 @@ export function WorkspaceGroupList(props: WorkspaceGroupListProps) {
 					}}
 					onNewChat={() => onNewChatIn(group.id)}
 					onTogglePin={() => onTogglePinnedWorkspace(group.id)}
-					editing={editingWsId === group.id}
-					editingName={editingWsName}
-					onStartEdit={() => onStartEditWorkspace(group)}
-					onEditChange={onEditWorkspaceChange}
-					onEditSave={() => onSaveWorkspaceName(group.id)}
-					onEditCancel={onCancelEditWorkspace}
+					onRename={() => onRenameWorkspace(group)}
 					onConfigure={() => {
 						const ws = workspaces.find((item) => item.id === group.id);
 						if (ws) onConfigureWorkspace(ws);
@@ -210,7 +195,7 @@ export function WorkspaceGroupList(props: WorkspaceGroupListProps) {
 					onDelete={() => onDeleteWorkspace(group)}
 					reorderMode={isCustomSorting && group.sortable}
 					isDraggingPinned={isPinned && isDraggingPinned}
-					dragHandleRef={editingWsId === group.id ? undefined : handleRef}
+					dragHandleRef={handleRef}
 					canMoveUp={canMoveUp}
 					canMoveDown={canMoveDown}
 					onMoveUp={() => isPinned

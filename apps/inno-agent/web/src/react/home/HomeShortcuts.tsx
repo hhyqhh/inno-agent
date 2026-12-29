@@ -12,6 +12,14 @@ import type { ScheduledJob } from "../../types/jobs.js";
 import { JobFormDialog } from "../jobs/JobFormDialog.js";
 import { useJobFormDialog } from "../jobs/useJobFormDialog.js";
 import { pushNotice } from "../ui/index.js";
+import {
+	HOME_BRIEF_DISPLAY_MODE_CHANGED_EVENT,
+	type HomeBriefDisplayMode,
+	isHomeBriefDisplayMode,
+	readHomeBriefDisplayMode,
+	resolveInitialBriefCollapsed,
+	writeHomeBriefCollapsed,
+} from "./home-brief-prefs.js";
 import { HomeShortcutsOrganizer } from "./HomeShortcutsOrganizer.js";
 import { AllConversationsView, RecentConversationsCard, buildConversationRows } from "./RecentConversationsCard.js";
 import {
@@ -29,24 +37,6 @@ import {
 import { ShortcutLibraryDialog } from "./ShortcutLibraryDialog.js";
 import { type ShortcutCatalogItem, ShortcutShelf, buildShortcutIcon } from "./ShortcutShelf.js";
 import { getSkillStarterPrompt } from "./skill-prompts.js";
-
-const BRIEF_COLLAPSED_STORAGE_KEY = "inno.homeBriefCollapsed";
-
-function readBriefCollapsed(): boolean {
-	try {
-		return window.localStorage.getItem(BRIEF_COLLAPSED_STORAGE_KEY) === "1";
-	} catch {
-		return false;
-	}
-}
-
-function writeBriefCollapsed(collapsed: boolean): void {
-	try {
-		window.localStorage.setItem(BRIEF_COLLAPSED_STORAGE_KEY, collapsed ? "1" : "0");
-	} catch {
-		// Preference stays in memory when storage is unavailable.
-	}
-}
 
 export interface HomeShortcutsProps {
 	workspaces: WorkspaceMeta[];
@@ -78,7 +68,13 @@ export function useHomeDashboard({
 	onEdit,
 }: HomeShortcutsProps) {
 	const { t, i18n } = useTranslation();
-	const [briefCollapsed, setBriefCollapsedState] = useState(readBriefCollapsed);
+	const [briefPrefs, setBriefPrefs] = useState<{ mode: HomeBriefDisplayMode; collapsed: boolean }>(() => {
+		const mode = readHomeBriefDisplayMode();
+		return { mode, collapsed: resolveInitialBriefCollapsed(mode) };
+	});
+	const briefDisplayMode = briefPrefs.mode;
+	const briefVisible = briefDisplayMode !== "hidden";
+	const briefCollapsed = briefVisible ? briefPrefs.collapsed : true;
 	const [organizerOpen, setOrganizerOpen] = useState(false);
 	const [libraryOpen, setLibraryOpen] = useState(false);
 	const [timelineOpen, setTimelineOpen] = useState(false);
@@ -105,11 +101,31 @@ export function useHomeDashboard({
 		if (!skillsState.hasLoaded) void useSkillsStore.getState().load();
 	}, [jobsState.hasLoaded, skillsState.hasLoaded]);
 
-	const setBriefCollapsed = useCallback((next: boolean) => {
-		setBriefCollapsedState(next);
-		writeBriefCollapsed(next);
-		if (next) setAllConversationsOpen(false);
+	useEffect(() => {
+		const onModeChanged = (event: Event) => {
+			const detail = (event as CustomEvent<unknown>).detail;
+			if (!isHomeBriefDisplayMode(detail)) return;
+			const nextCollapsed = resolveInitialBriefCollapsed(detail);
+			setBriefPrefs({ mode: detail, collapsed: nextCollapsed });
+			if (detail === "hidden") {
+				setOrganizerOpen(false);
+				setAllConversationsOpen(false);
+			} else if (nextCollapsed) {
+				setAllConversationsOpen(false);
+			}
+		};
+		window.addEventListener(HOME_BRIEF_DISPLAY_MODE_CHANGED_EVENT, onModeChanged);
+		return () => window.removeEventListener(HOME_BRIEF_DISPLAY_MODE_CHANGED_EVENT, onModeChanged);
 	}, []);
+
+	const setBriefCollapsed = useCallback((next: boolean) => {
+		setBriefPrefs((curr) => ({ ...curr, collapsed: next }));
+		// Only persist manual toggles in "remember" mode so fixed defaults stay intact.
+		if (briefDisplayMode === "remember") {
+			writeHomeBriefCollapsed(next);
+		}
+		if (next) setAllConversationsOpen(false);
+	}, [briefDisplayMode]);
 
 	const workspaceById = useMemo(
 		() => new Map(workspaces.filter((ws) => !ws.isTemp && !ws.id.startsWith("channel-")).map((ws) => [ws.id, ws])),
@@ -142,7 +158,7 @@ export function useHomeDashboard({
 				kindLabel: t("home.kindWorkspace", "工作区"),
 				meta,
 				active: selectedId === ws.id,
-				renderIcon: buildShortcutIcon({ kind: "workspace", id: ws.id, label: ws.name, skills }),
+				renderIcon: buildShortcutIcon({ kind: "workspace", id: ws.id, label: ws.name, icon: ws.icon, isTemp: ws.isTemp, skills }),
 				onActivate: () => onSelect(ws.id),
 			});
 		}
@@ -384,7 +400,7 @@ export function useHomeDashboard({
 		}
 	}, [onSelect, onUsePrompt]);
 
-	const brief = (
+	const brief = briefVisible ? (
 		<>
 			<div className="inno-home-divider mb-[15px] mt-[30px] flex flex-none items-center justify-center gap-3.5 text-inno-text-subtle before:h-px before:flex-1 before:bg-[linear-gradient(to_right,transparent,var(--inno-border))] after:h-px after:flex-1 after:bg-[linear-gradient(to_left,transparent,var(--inno-border))] @max-[680px]/welcome:mt-[20px] @max-[680px]/welcome:mb-2.5">
 				<button
@@ -456,9 +472,9 @@ export function useHomeDashboard({
 				)}
 			</div>
 		</>
-	);
+	) : null;
 
-	const organizer = organizerOpen ? (
+	const organizer = briefVisible && organizerOpen ? (
 		<HomeShortcutsOrganizer
 			items={pinnedItems}
 			previewPage={safePreviewPage}
@@ -520,8 +536,9 @@ export function useHomeDashboard({
 	);
 
 	return {
+		briefDisplayMode,
 		briefCollapsed,
-		organizerOpen,
+		organizerOpen: briefVisible && organizerOpen,
 		brief,
 		organizer,
 		dialogs,

@@ -74,6 +74,8 @@ export function StartPageHeader({
 							<WorkspaceFolderIcon
 								variant="layered"
 								size={26}
+								icon={currentWorkspace?.icon}
+								isTemp={!currentWorkspace || currentWorkspace.isTemp}
 								toneKey={currentWorkspace?.id ?? "temp"}
 								label={workspaceLabel}
 								skills={[...(currentWorkspace?.skillNames ?? []), ...(currentWorkspace?.privateSkillNames ?? [])]}

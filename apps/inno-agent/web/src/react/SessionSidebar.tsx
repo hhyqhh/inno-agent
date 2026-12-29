@@ -11,6 +11,7 @@ import {
 	DropdownMenuTrigger,
 	SegmentedControl,
 	Tooltip,
+	hasOpenModalDialog,
 	promptAlert,
 	promptConfirm,
 	type ResizePoint,
@@ -54,7 +55,7 @@ import {
 import { SidebarIcon } from "./sidebar/SidebarIcon.js";
 import { DesktopSidebarPreview, SessionCard } from "./sidebar/SidebarItems.js";
 import { applySidebarContentWidth, NavItem, SidebarUserMenu, SidebarWidthResizeHandle } from "./sidebar/SidebarChrome.js";
-import { SidebarDialogs } from "./sidebar/SidebarDialogs.js";
+import { SidebarDialogs, type SidebarRenameTarget } from "./sidebar/SidebarDialogs.js";
 import { SidebarRail, type SidebarView } from "./sidebar/SidebarRail.js";
 import { useSidebarGroups } from "./sidebar/useSidebarGroups.js";
 import { WorkspaceGroupList } from "./sidebar/WorkspaceGroupList.js";
@@ -108,12 +109,9 @@ export function SessionSidebar({ collapsed, overlayOpen = false, onDismissOverla
 	const [hasOpenedFiles, setHasOpenedFiles] = useState(false);
 	const [hasOpenedNotebook, setHasOpenedNotebook] = useState(() => useAppStore.getState().page === "notebook");
 	const [holdRailExpanded, setHoldRailExpanded] = useState(false);
-	const [editingId, setEditingId] = useState<string | null>(null);
-	const [editingName, setEditingName] = useState("");
+	const [renameTarget, setRenameTarget] = useState<SidebarRenameTarget | null>(null);
 	const [generatingId, setGeneratingId] = useState<string | null>(null);
-	const [editingWsId, setEditingWsId] = useState<string | null>(null);
 	const [configuringWorkspace, setConfiguringWorkspace] = useState<WorkspaceMeta | null>(null);
-	const [editingWsName, setEditingWsName] = useState("");
 	const [sessionListScrolled, setSessionListScrolled] = useState(false);
 	const sessionListScrollRef = useRef<HTMLDivElement | null>(null);
 
@@ -219,7 +217,8 @@ export function SessionSidebar({ collapsed, overlayOpen = false, onDismissOverla
 			|| notebookPanelRef.current?.contains(activeElement)
 		) return true;
 		const activeMenu = activeElement instanceof HTMLElement ? activeElement.closest<HTMLElement>("[role='menu']") : null;
-		return Boolean(activeMenu);
+		// Keep the hover-preview owner mounted while a body-portaled modal dialog (e.g. rename) holds focus.
+		return Boolean(activeMenu) || hasOpenModalDialog();
 	}, []);
 	const canPreviewChat = workbenchSidebar && (collapsed || page !== "chat");
 	const canPreviewNotebook = workbenchSidebar && (collapsed || page !== "notebook");
@@ -290,7 +289,7 @@ export function SessionSidebar({ collapsed, overlayOpen = false, onDismissOverla
 	useEffect(() => {
 		if (!workbenchSidebar) return;
 		const handleWindowBlur = () => {
-			if (!sidebarResizingRef.current) preview.closePreview();
+			if (!sidebarResizingRef.current && !hasOpenModalDialog()) preview.closePreview();
 		};
 		window.addEventListener("blur", handleWindowBlur);
 		return () => window.removeEventListener("blur", handleWindowBlur);
@@ -300,7 +299,7 @@ export function SessionSidebar({ collapsed, overlayOpen = false, onDismissOverla
 		// Moving the pointer from a narrow hover-preview sidebar onto a portaled
 		// context/dropdown menu leaves the sidebar DOM; keep the preview open
 		// while a menu is active so the menu and its owner stay alive.
-		if (sidebarResizingRef.current || document.querySelector("[role='menu'][data-state='open']")) return;
+		if (sidebarResizingRef.current || document.querySelector("[role='menu'][data-state='open']") || hasOpenModalDialog()) return;
 		preview.schedulePointerClose();
 	}, [preview.schedulePointerClose]);
 	const startSidebarResize = useCallback(() => {
@@ -500,20 +499,13 @@ export function SessionSidebar({ collapsed, overlayOpen = false, onDismissOverla
 		void useSessionsStore.getState().openSession(session.id);
 	}, [isDesktopWindow, onDismissOverlay, overlayOpen, workbenchSidebar]);
 
-	const saveName = useCallback((id: string) => {
-		const name = editingName.trim();
-		if (!name) {
-			setEditingId(null);
-			return;
-		}
-		void useSessionsStore.getState().renameSession(id, name);
-		setEditingId(null);
-	}, [editingName]);
 	const startSessionRename = useCallback((session: SessionMeta) => {
-		setEditingId(session.id);
-		setEditingName(session.name);
+		setRenameTarget({ kind: "session", id: session.id, name: session.name });
 	}, []);
-	const cancelSessionRename = useCallback(() => setEditingId(null), []);
+	const startWorkspaceRename = useCallback((group: WsGroup) => {
+		setRenameTarget({ kind: "workspace", id: group.id, name: group.name });
+	}, []);
+	const closeRename = useCallback(() => setRenameTarget(null), []);
 	const generateName = useCallback((session: SessionMeta) => {
 		setGeneratingId(session.id);
 		void useSessionsStore.getState().generateSessionName(session.id).finally(() => setGeneratingId(null));
@@ -556,12 +548,6 @@ export function SessionSidebar({ collapsed, overlayOpen = false, onDismissOverla
 		})();
 	}, [groupState.unpinSession, t]);
 
-	const saveWsName = useCallback((id: string) => {
-		const name = editingWsName.trim();
-		setEditingWsId(null);
-		if (!name) return;
-		void useWorkspacesStore.getState().rename(id, name);
-	}, [editingWsName]);
 	const handleDeleteWorkspace = useCallback((group: WsGroup) => {
 		const wsMeta = useWorkspacesStore.getState().getById(group.id);
 		const baseDetail = group.sessions.length > 0
@@ -643,14 +629,9 @@ export function SessionSidebar({ collapsed, overlayOpen = false, onDismissOverla
 				pinned={groupState.pinnedSessionIds.has(session.id)}
 				workspaceBadge={groupState.sessionWorkspaceBadges.get(session.id)}
 				showWorkspaceBadge={showWorkspaceBadge}
-				editing={editingId === session.id}
-				editingName={editingId === session.id ? editingName : ""}
 				generating={generatingId === session.id}
 				onOpen={openSession}
-				onStartEdit={startSessionRename}
-				onEditChange={setEditingName}
-				onEditSave={saveName}
-				onEditCancel={cancelSessionRename}
+				onRename={startSessionRename}
 				onGenerate={generateName}
 				onArchive={handleArchive}
 				onTogglePin={groupState.togglePinnedSession}
@@ -841,16 +822,11 @@ export function SessionSidebar({ collapsed, overlayOpen = false, onDismissOverla
 						isDraggingPinned={groupState.isDraggingPinned}
 						customOrderDraft={groupState.customOrderDraft}
 						pinnedWorkspaceIds={groupState.pinnedWorkspaceIds}
-						editingWsId={editingWsId}
-						editingWsName={editingWsName}
 						renderSession={renderSession}
 						onToggleGroup={groupState.toggleGroup}
 						onNewChatIn={newChatIn}
 						onTogglePinnedWorkspace={groupState.togglePinnedWorkspace}
-						onStartEditWorkspace={(group) => { setEditingWsId(group.id); setEditingWsName(group.name); }}
-						onEditWorkspaceChange={setEditingWsName}
-						onSaveWorkspaceName={saveWsName}
-						onCancelEditWorkspace={() => setEditingWsId(null)}
+						onRenameWorkspace={startWorkspaceRename}
 						onConfigureWorkspace={setConfiguringWorkspace}
 						onDeleteWorkspace={handleDeleteWorkspace}
 						onMovePinnedWorkspace={groupState.movePinnedWorkspace}
@@ -887,6 +863,8 @@ export function SessionSidebar({ collapsed, overlayOpen = false, onDismissOverla
 				configuringWorkspace={configuringWorkspace}
 				workspaces={wsState.list}
 				onCloseConfigure={() => setConfiguringWorkspace(null)}
+				renameTarget={renameTarget}
+				onCloseRename={closeRename}
 			/>
 		</>
 	);

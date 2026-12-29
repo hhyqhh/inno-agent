@@ -46,6 +46,7 @@ export function ChatWelcome({
 }: ChatWelcomeProps) {
 	const { t } = useTranslation();
 	const iaGradId = useId();
+	const accentGradId = useId();
 	const sectionRef = useRef<HTMLElement | null>(null);
 	const [introDone, setIntroDone] = useState(() => isReducedMotionPreferred());
 	const introActive = introReady && !introDone;
@@ -110,7 +111,34 @@ export function ChatWelcome({
 	const greetingContent = highlightIndex >= 0 ? (
 		<>
 			{greeting.slice(0, highlightIndex)}
-			<span className="inno-welcome-accent relative inline-block">{greetingHighlight}</span>
+			<span className="inno-welcome-accent relative inline-block">
+				{greetingHighlight}
+				<svg
+					aria-hidden="true"
+					viewBox="0 0 120 12"
+					preserveAspectRatio="none"
+					className="inno-welcome-accent-line pointer-events-none absolute -bottom-[0.09em] -left-[0.04em] h-[0.28em] w-[calc(100%+0.08em)] overflow-visible [:lang(en)_&]:-bottom-[0.14em]"
+				>
+					<defs>
+						<linearGradient id={accentGradId} x1="0" y1="0" x2="120" y2="0" gradientUnits="userSpaceOnUse">
+							<stop stopColor="#74cef8" />
+							<stop offset=".43" stopColor="#7599ff" />
+							<stop offset=".78" stopColor="#c095fd" />
+							<stop offset="1" stopColor="#ffbc72" />
+						</linearGradient>
+					</defs>
+					<path
+						d="M2.5 9.6C38 2.4 82 2.2 117.5 8.2"
+						pathLength={100}
+						fill="none"
+						stroke={`url(#${accentGradId})`}
+						strokeOpacity=".9"
+						strokeWidth="3.2"
+						strokeLinecap="round"
+						vectorEffect="non-scaling-stroke"
+					/>
+				</svg>
+			</span>
 			{greeting.slice(highlightIndex + greetingHighlight.length)}
 		</>
 	) : greeting;
@@ -124,7 +152,7 @@ export function ChatWelcome({
 			<div className="inno-chat-top-drag-region" aria-hidden="true" />
 			{topOverlay}
 			{organizerOpen && organizer ? (
-				<div className="inno-stable-scroll relative z-[1] flex min-h-0 flex-1 overflow-y-auto px-4">
+				<div className="inno-stable-scroll relative z-[1] flex min-h-0 flex-1 overflow-y-auto px-4 [container-type:inline-size] [container-name:welcome]">
 					{organizer}
 				</div>
 			) : (
@@ -132,8 +160,8 @@ export function ChatWelcome({
 					<div className={`inno-chat-welcome-layout grid h-full min-h-0 w-full max-w-[760px] grid-rows-[minmax(0,1fr)_auto_minmax(0,1fr)] py-8 ${hasDashboard ? "inno-chat-welcome-layout--brief" : ""}`}>
 						<div className={`inno-chat-welcome-stage relative row-start-2 mx-auto w-[min(100%,620px)] ${hasDashboard ? "inno-chat-welcome-stage--brief flex h-full min-h-0 w-full flex-1 flex-col" : ""}`}>
 							<div className={`inno-chat-welcome-heading flex select-none flex-col items-center text-center ${hasDashboard ? "relative mb-[29px] flex-none @max-[660px]/welcome:mb-[22px] @max-[500px]/welcome:mb-5" : "absolute inset-x-0 bottom-[calc(100%+18px)] [.app-layout--desktop.app-layout--chat_&]:bottom-[calc(100%+30px)]"}`}>
-								<h1 className="inno-welcome-title relative mx-auto flex w-fit items-center gap-[0.34em] whitespace-nowrap text-[length:clamp(24px,4cqi,34px)] font-semibold leading-[1.43] tracking-[0.02em] text-[var(--inno-text)] [:lang(en)_&]:text-[length:clamp(18px,3.6cqi,32px)] max-[510px]:text-[22px]">
-									<svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 52 44" className="h-[1.15em] w-[1.32em] shrink-0 overflow-visible">
+								<h1 className="inno-welcome-title relative mx-auto flex w-fit items-center gap-[0.34em] whitespace-nowrap text-[length:clamp(24px,4cqi,34px)] font-semibold leading-[1.43] tracking-[0.02em] text-[var(--inno-text)] [:lang(en)_&]:text-[length:clamp(18px,3.6cqi,32px)] @max-[510px]/welcome:text-[22px]">
+									<svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 52 44" className="inno-welcome-mark h-[1.15em] w-[1.32em] shrink-0 overflow-visible">
 										<defs>
 											<linearGradient id={iaGradId} x1="1" y1="7" x2="45" y2="38" gradientUnits="userSpaceOnUse">
 												<stop stopColor="#28a5fc" />
@@ -143,6 +171,7 @@ export function ChatWelcome({
 										</defs>
 										<path
 											d="M4.5 36.6 17.8 8.3M17 36.6 28.95 11.15Q30.65 7.55 32.35 11.15L44.3 36.6"
+											pathLength={100}
 											fill="none"
 											stroke={`url(#${iaGradId})`}
 											strokeWidth="5.1"

@@ -6,7 +6,7 @@
 
 - **欢迎页视觉布局**：在 `themes.css` 双主题语义令牌驱动下呈现三层环境光晕、细指针桌面悬浮跟随辉光（尊重 `prefers-reduced-motion`）与渐变细边欢迎输入卡；顶部居中展示内联 `IA` 矢量标识、问候语（`welcome.greeting`）与笔刷下划线（含首屏分步入场编排，交互即提前收敛）。
 - **输入区与常用技能栏**：`ChatComposer` 欢迎态将工作区选择、权限开关与 `ModelPicker` 内联嵌入工具栏；输入卡下方由 `SkillQuickBar` 展示最多 4 个工作区可见真实技能及可搜索的「更多」面板，点击后插入 `$skill` 气泡（兼容关闭气泡时降级文本）与对应预设提示词。
-- **可折叠概览面板与快捷区管理**：分隔栏下方通过 `#brief` 展示双栏概览（支持折叠并持久化到 `inno.homeBriefCollapsed`）：左侧 `RecentConversationsCard` 展示最近 3 条未归档对话（点击直达会话、支持 inline 搜索 `AllConversationsView` 与重命名）；右上 `ShortcutShelf` 每页展示 3 张快捷卡片（支持 `workspace:` / `skill:` / `chat:` / `reminder:` / `reminders`）；右下 `ReminderStackCard` 展示堆叠日历提醒卡片，支持一键完成（一次性 `runAt` 停用，周期 `cron` 按方案 A 仅标记当前周期完成并推演下一周期）与撤销，`ReminderTimelineDialog` 按天分组展示全部待办。点击「管理」可在同页舞台切入 `HomeShortcutsOrganizer`（`@dnd-kit/react` 拖拽排序、实时 3 格预览与撤销提示）及多选 `ShortcutLibraryDialog`。
+- **可折叠概览面板与快捷区管理**：分隔栏下方通过 `#brief` 展示双栏概览（默认折叠；可在「设置 → 通用 → 界面与布局」切换 `collapsed` / `expanded` / `remember` / `hidden` 并存入 `inno.homeBriefDisplayMode`，`remember` 模式下手动折叠状态持久化到 `inno.homeBriefCollapsed`）：左侧 `RecentConversationsCard` 展示最近 3 条未归档对话（点击直达会话、支持 inline 搜索 `AllConversationsView` 与重命名）；右上 `ShortcutShelf` 每页展示 3 张快捷卡片（支持 `workspace:` / `skill:` / `chat:` / `reminder:` / `reminders`）；右下 `ReminderStackCard` 展示堆叠日历提醒卡片，支持一键完成（一次性 `runAt` 停用，周期 `cron` 按方案 A 仅标记当前周期完成并推演下一周期）与撤销，`ReminderTimelineDialog` 按天分组展示全部待办。点击「管理」可在同页舞台切入 `HomeShortcutsOrganizer`（`@dnd-kit/react` 拖拽排序、实时 3 格预览与撤销提示）及多选 `ShortcutLibraryDialog`。
 - **Composer 组合表面与纯展示边界**：`ChatWelcome` 与 `ChatComposer` 保持纯 props 驱动，不直接依赖 store。聚焦时只加深外层边界，不加额外外发光；内部集成 `SmartInput` 令牌层、`ComposerActionMenu`、`ChatUploadChips` 与 `ContextUsage`。
 - **窄列响应**：输入区按容器宽度响应；会话工具栏优先保持单行（附件与权限靠左，模型与发送靠右，模型名优先省略），窄列下允许换行。
 

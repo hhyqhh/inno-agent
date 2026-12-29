@@ -245,7 +245,7 @@ export function ReminderStackCard({
 			>
 				<div
 					key={current?.id ?? "empty"}
-					className={`relative z-[1] flex min-h-[76px] min-w-0 flex-1 items-center overflow-hidden rounded-[15px] border border-[var(--inno-reminder-border)] bg-[linear-gradient(103deg,var(--inno-reminder-bg-start),var(--inno-reminder-bg-end))] before:pointer-events-none before:absolute before:inset-0 before:rounded-[inherit] before:bg-[var(--inno-reminder-check-hover)] before:opacity-0 before:transition-opacity hover:before:opacity-100 max-[745px]:min-h-[73px] ${total > 1 ? "shadow-[0_3px_6px_rgba(151,96,26,0.04)]" : ""} ${cardAnimationClass}`}
+					className={`relative z-[1] flex min-h-[76px] min-w-0 flex-1 items-center overflow-hidden rounded-[15px] border border-[var(--inno-reminder-border)] bg-[linear-gradient(103deg,var(--inno-reminder-bg-start),var(--inno-reminder-bg-end))] before:pointer-events-none before:absolute before:inset-0 before:rounded-[inherit] before:bg-[var(--inno-reminder-check-hover)] before:opacity-0 before:transition-opacity hover:before:opacity-100 @max-[745px]/welcome:min-h-[73px] ${total > 1 ? "shadow-[0_3px_6px_rgba(151,96,26,0.04)]" : ""} ${cardAnimationClass}`}
 				>
 					{current ? (
 						<>

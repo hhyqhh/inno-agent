@@ -11,7 +11,6 @@ import {
 	ArrowUpDown,
 	Check,
 	ChevronDown,
-	Clock,
 	Folder,
 	FolderInput,
 	FolderPlus,
@@ -74,6 +73,8 @@ interface WorkspaceSwitcherProps {
 	disabled?: boolean;
 	/** Active-conversation mode: only choose an existing workspace; no create/import/edit actions. */
 	conversationMode?: boolean;
+	/** Visual appearance: compact pill by default, borderless row inside the left file sidebar. */
+	appearance?: "default" | "sidebar";
 	className?: string;
 	onChange: (choice: WorkspaceChoice) => void;
 	onCreate?: (initialName?: string) => void;
@@ -95,6 +96,7 @@ export function WorkspaceSwitcher({
 	busy = false,
 	disabled = false,
 	conversationMode = false,
+	appearance = "default",
 	className = "",
 	onChange,
 	onCreate,
@@ -205,6 +207,8 @@ export function WorkspaceSwitcher({
 		setSortMode(next);
 		writeSortMode(next);
 		setActiveIndex(-1);
+		// Reordered rows keep their workspace.id keys, so reset scroll offset to avoid jumping mid-list.
+		if (listRef.current) listRef.current.scrollTop = 0;
 	};
 
 	const handleCreate = (initialName?: string) => {
@@ -265,7 +269,11 @@ export function WorkspaceSwitcher({
 				<PopoverTrigger asChild>
 					<button
 						type="button"
-						className="inno-workspace-switcher-trigger inno-composer-subrow-control inline-flex max-w-[min(100%,320px)] cursor-pointer items-center gap-1.5 rounded-[15px] border border-inno-border bg-inno-surface px-[11px] py-[5px] text-left text-xs font-medium text-inno-text-muted shadow-[0_1px_2px_color-mix(in_srgb,var(--inno-text)_8%,transparent)] transition-[background-color,border-color,color] duration-[var(--inno-dur-ui)] ease-inno-out enabled:hover:border-inno-border-strong enabled:hover:bg-inno-surface-muted enabled:hover:text-inno-text aria-[expanded=true]:border-inno-border-strong aria-[expanded=true]:bg-inno-surface-muted aria-[expanded=true]:text-inno-text disabled:cursor-wait disabled:opacity-[0.62] [.inno-conversation-header_&]:rounded-lg [.inno-conversation-header_&]:border-transparent [.inno-conversation-header_&]:bg-transparent [.inno-conversation-header_&]:shadow-none [.inno-conversation-header_&]:enabled:hover:border-transparent [.inno-conversation-header_&]:enabled:hover:bg-inno-surface-muted [.inno-conversation-header_&]:enabled:hover:text-inno-text [.inno-conversation-header_&]:aria-[expanded=true]:border-transparent [.inno-conversation-header_&]:aria-[expanded=true]:bg-inno-surface-muted [.inno-conversation-header_&]:aria-[expanded=true]:text-inno-text"
+						className={`inno-workspace-switcher-trigger inline-flex cursor-pointer items-center gap-1.5 text-left transition-[background-color,border-color,color] duration-[var(--inno-dur-ui)] ease-inno-out disabled:cursor-wait disabled:opacity-[0.62] ${
+							appearance === "sidebar"
+								? "max-w-full rounded-full border-0 bg-transparent px-2 py-1 text-sm font-medium text-inno-text enabled:hover:bg-inno-surface-muted aria-[expanded=true]:bg-inno-surface-muted"
+								: "inno-composer-subrow-control max-w-[min(100%,320px)] rounded-[15px] border border-inno-border bg-inno-surface px-[11px] py-[5px] text-xs font-medium text-inno-text-muted shadow-[0_1px_2px_color-mix(in_srgb,var(--inno-text)_8%,transparent)] enabled:hover:border-inno-border-strong enabled:hover:bg-inno-surface-muted enabled:hover:text-inno-text aria-[expanded=true]:border-inno-border-strong aria-[expanded=true]:bg-inno-surface-muted aria-[expanded=true]:text-inno-text [.inno-conversation-header_&]:rounded-lg [.inno-conversation-header_&]:border-transparent [.inno-conversation-header_&]:bg-transparent [.inno-conversation-header_&]:shadow-none [.inno-conversation-header_&]:enabled:hover:border-transparent [.inno-conversation-header_&]:enabled:hover:bg-inno-surface-muted [.inno-conversation-header_&]:enabled:hover:text-inno-text [.inno-conversation-header_&]:aria-[expanded=true]:border-transparent [.inno-conversation-header_&]:aria-[expanded=true]:bg-inno-surface-muted [.inno-conversation-header_&]:aria-[expanded=true]:text-inno-text"
+						}`}
 						aria-label={triggerLabel}
 						disabled={disabled || busy}
 					>
@@ -274,12 +282,13 @@ export function WorkspaceSwitcher({
 								<WorkspaceFolderIcon
 									variant="layered"
 									size={18}
+									icon={selectedWorkspace.icon}
 									toneKey={selectedWorkspace.id}
 									label={selectedWorkspace.name}
 									skills={selectedWorkspace.skillNames}
 								/>
 							) : resolvedKind === "temp" ? (
-								<Clock size={15} />
+								<WorkspaceFolderIcon variant="layered" size={18} isTemp />
 							) : (
 								<Folder size={15} />
 							)}
@@ -339,6 +348,7 @@ export function WorkspaceSwitcher({
 								onClick={() => {
 									setQuery("");
 									setActiveIndex(-1);
+									if (listRef.current) listRef.current.scrollTop = 0;
 									searchInputRef.current?.focus();
 								}}
 								className="inline-flex h-5 w-5 shrink-0 cursor-pointer items-center justify-center rounded-md border-0 bg-transparent p-0 text-inno-text-subtle transition-colors hover:bg-inno-surface hover:text-inno-text"
@@ -376,8 +386,8 @@ export function WorkspaceSwitcher({
 									onClick={() => choose({ kind: "temp" })}
 									className="flex h-[34px] min-w-0 flex-1 cursor-pointer items-center gap-[9px] rounded-[9px] border-0 bg-transparent px-2 text-left outline-none"
 								>
-									<span className="inline-flex h-[26px] w-[29px] shrink-0 items-center justify-center text-inno-text-subtle" aria-hidden="true">
-										<Clock size={16} />
+									<span className="inline-flex h-[26px] w-[29px] shrink-0 items-center justify-center" aria-hidden="true">
+										<WorkspaceFolderIcon variant="layered" size={20} isTemp />
 									</span>
 									<span className="min-w-0 flex-1 truncate text-[13px] font-medium text-inno-text">
 										{tempOptionLabel}
@@ -412,9 +422,10 @@ export function WorkspaceSwitcher({
 						</div>
 
 						{/* Scrollable workspace rows */}
+						{/* Disable scroll anchoring and snap so in-place re-sorts do not drag scrollTop toward the moved row. */}
 						<div
 							ref={listRef}
-							className="inno-stable-scroll -mr-[5px] mb-2 max-h-[190px] min-h-0 overflow-y-auto pr-[3px] pl-px [scroll-padding-block:3px] [scroll-snap-type:y_proximity]"
+							className="inno-stable-scroll -mr-[5px] mb-2 max-h-[190px] min-h-0 overflow-y-auto pr-[3px] pl-px [overflow-anchor:none] [scroll-padding-block:3px]"
 						>
 							{filteredWorkspaces.length > 0 ? (
 								filteredWorkspaces.map((workspace, idx) => {
@@ -425,7 +436,7 @@ export function WorkspaceSwitcher({
 										<div
 											key={workspace.id}
 											data-idx={navIdx}
-											className={`inno-workspace-option group relative flex items-center rounded-[9px] pr-1.5 transition-colors hover:bg-inno-surface-muted [scroll-snap-align:start] ${
+											className={`inno-workspace-option group relative flex items-center rounded-[9px] pr-1.5 transition-colors hover:bg-inno-surface-muted ${
 												idx > 0 ? "mt-[3px]" : ""
 											} ${activeIndex === navIdx ? "shadow-[inset_0_0_0_1.5px_var(--inno-accent)]" : ""}`}
 										>
@@ -440,6 +451,7 @@ export function WorkspaceSwitcher({
 												<WorkspaceFolderIcon
 													variant="layered"
 													size={24}
+													icon={workspace.icon}
 													toneKey={workspace.id}
 													label={workspace.name}
 													skills={workspace.skillNames}

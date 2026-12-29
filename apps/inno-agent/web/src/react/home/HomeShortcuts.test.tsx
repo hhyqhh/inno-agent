@@ -1,15 +1,19 @@
 import { readFile } from "node:fs/promises";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { TooltipProvider, clearNotices, NoticeHost } from "../ui/index.js";
 import { useHomeShortcutsStore } from "../../stores/home-shortcuts-store.js";
 import { useJobsStore } from "../../stores/jobs-store.js";
 import { useSessionsStore } from "../../stores/sessions-store.js";
 import { useSkillsStore } from "../../stores/skills-store.js";
+import {
+	HOME_BRIEF_COLLAPSED_STORAGE_KEY,
+	HOME_BRIEF_DISPLAY_MODE_STORAGE_KEY,
+	writeHomeBriefDisplayMode,
+} from "./home-brief-prefs.js";
 import { HomeShortcuts } from "./HomeShortcuts.js";
 import { SkillQuickBar } from "./SkillQuickBar.js";
 import { useSkillQuickPrompt } from "../chat/composer/useSkillQuickPrompt.js";
-import { renderHook } from "@testing-library/react";
 import type { ScheduledJob } from "../../types/jobs.js";
 import type { WorkspaceMeta } from "../../api/workspaces.js";
 
@@ -173,17 +177,58 @@ describe("HomeShortcuts v2 brief dashboard, reminders, and organizer", () => {
 			</TooltipProvider>,
 		);
 
-		const toggleBtn = screen.getByRole("button", { name: "home.collapseOverview" });
-		expect(toggleBtn.getAttribute("aria-expanded")).toBe("true");
+		const toggleBtn = screen.getByRole("button", { name: "home.expandOverview" });
+		expect(toggleBtn.getAttribute("aria-expanded")).toBe("false");
+		expect(document.getElementById("home-brief")?.hasAttribute("hidden")).toBe(true);
+
+		// In default "collapsed" mode, manual toggle works for the current mount without overwriting remember state.
+		fireEvent.click(toggleBtn);
+		expect(document.getElementById("home-brief")?.hasAttribute("hidden")).toBe(false);
+		expect(window.localStorage.getItem(HOME_BRIEF_COLLAPSED_STORAGE_KEY)).toBeNull();
+
+		// Switching to "remember" restores persisted state (collapsed by default) and persists manual toggles.
+		act(() => {
+			writeHomeBriefDisplayMode("remember");
+		});
+		expect(document.getElementById("home-brief")?.hasAttribute("hidden")).toBe(true);
+		fireEvent.click(screen.getByRole("button", { name: "home.expandOverview" }));
+		expect(window.localStorage.getItem(HOME_BRIEF_COLLAPSED_STORAGE_KEY)).toBe("0");
 		expect(document.getElementById("home-brief")?.hasAttribute("hidden")).toBe(false);
 
-		fireEvent.click(toggleBtn);
-		expect(window.localStorage.getItem("inno.homeBriefCollapsed")).toBe("1");
+		// Visiting fixed "collapsed" mode and toggling manually must not overwrite saved "remember" state.
+		act(() => {
+			writeHomeBriefDisplayMode("collapsed");
+		});
+		expect(document.getElementById("home-brief")?.hasAttribute("hidden")).toBe(true);
+		fireEvent.click(screen.getByRole("button", { name: "home.expandOverview" }));
+		fireEvent.click(screen.getByRole("button", { name: "home.collapseOverview" }));
+		act(() => {
+			writeHomeBriefDisplayMode("remember");
+		});
+		expect(document.getElementById("home-brief")?.hasAttribute("hidden")).toBe(false);
+
+		const collapseBtn = screen.getByRole("button", { name: "home.collapseOverview" });
+		expect(collapseBtn.getAttribute("aria-expanded")).toBe("true");
+		fireEvent.click(collapseBtn);
+		expect(window.localStorage.getItem(HOME_BRIEF_COLLAPSED_STORAGE_KEY)).toBe("1");
 		expect(document.getElementById("home-brief")?.hasAttribute("hidden")).toBe(true);
 		expect(screen.getByRole("button", { name: "home.expandOverview" }).getAttribute("aria-expanded")).toBe("false");
+
+		act(() => {
+			writeHomeBriefDisplayMode("expanded");
+		});
+		expect(document.getElementById("home-brief")?.hasAttribute("hidden")).toBe(false);
+
+		act(() => {
+			writeHomeBriefDisplayMode("hidden");
+		});
+		expect(document.getElementById("home-brief")).toBeNull();
+		expect(screen.queryByRole("button", { name: "home.collapseOverview" })).toBeNull();
+		expect(screen.queryByRole("button", { name: "home.expandOverview" })).toBeNull();
 	});
 
 	it("renders skeleton cards instead of flashing empty state while sources load on cold start", () => {
+		window.localStorage.setItem(HOME_BRIEF_DISPLAY_MODE_STORAGE_KEY, "expanded");
 		useHomeShortcutsStore.getState().update([{ key: "workspace:ws-1", size: "standard" }]);
 		const { container } = render(
 			<TooltipProvider>
@@ -202,9 +247,16 @@ describe("HomeShortcuts v2 brief dashboard, reminders, and organizer", () => {
 	});
 
 	it("renders 3 recent conversations, opens directly on click, searches inline in AllConversationsView, and renames", async () => {
+		window.localStorage.setItem(HOME_BRIEF_DISPLAY_MODE_STORAGE_KEY, "expanded");
 		useJobsStore.setState({ hasLoaded: true, jobs: [] });
 		useSkillsStore.setState({ hasLoaded: true, skills: [] });
-		mockUpdateSessionName.mockResolvedValue({});
+		mockUpdateSessionName.mockResolvedValue({
+			id: "sess-4",
+			name: "第四条重命名",
+			updatedAt: "2026-10-17T10:00:00Z",
+			createdAt: "2026-10-17T09:00:00Z",
+			archived: false,
+		});
 		useSessionsStore.setState({
 			sessions: [
 				{ id: "sess-1", name: "五年级分数教案润色", updatedAt: "2026-10-20T10:00:00Z", createdAt: "2026-10-20T09:00:00Z", archived: false },
@@ -243,9 +295,24 @@ describe("HomeShortcuts v2 brief dashboard, reminders, and organizer", () => {
 		fireEvent.change(search, { target: { value: "第四条" } });
 		expect(screen.getByText("第四条历史对话")).toBeTruthy();
 		expect(screen.queryByText("定量分析模型讨论")).toBeNull();
+
+		const moreButton = screen.getByRole("button", { name: "home.conversationMoreActions" });
+		fireEvent.pointerDown(moreButton, { button: 0, ctrlKey: false });
+		fireEvent.click(await screen.findByRole("menuitem", { name: "home.renameConversation" }));
+		const renameDialog = await screen.findByRole("dialog", { name: "home.renameConversation" });
+		const input = within(renameDialog).getByRole("textbox", { name: "home.conversationNamePlaceholder" });
+		fireEvent.change(input, { target: { value: "  第四条重命名  " } });
+		fireEvent.click(within(renameDialog).getByRole("button", { name: "common.save" }));
+
+		await waitFor(() => {
+			expect(mockUpdateSessionName).toHaveBeenCalledWith("sess-4", "第四条重命名", false);
+			expect(screen.queryByRole("dialog", { name: "home.renameConversation" })).toBeNull();
+			expect(screen.getByText("第四条重命名")).toBeTruthy();
+		});
 	});
 
 	it("supports 3-slot shortcut pagination across workspace/skill/chat/reminder types and activates skill prompt", () => {
+		window.localStorage.setItem(HOME_BRIEF_DISPLAY_MODE_STORAGE_KEY, "expanded");
 		useJobsStore.setState({ hasLoaded: true, jobs: [makeReminderJob()] });
 		useSkillsStore.setState({
 			hasLoaded: true,
@@ -293,6 +360,7 @@ describe("HomeShortcuts v2 brief dashboard, reminders, and organizer", () => {
 	});
 
 	it("completes a recurring cron reminder (Option A), shows undo notice, and restores snapshot on undo", async () => {
+		window.localStorage.setItem(HOME_BRIEF_DISPLAY_MODE_STORAGE_KEY, "expanded");
 		const initialJob = makeReminderJob({ id: "job-cron", name: "每周复盘提醒", runAt: null });
 		const nextDay = new Date(Date.now() + 2 * 86_400_000).toISOString();
 		const snapshot = {
@@ -338,6 +406,7 @@ describe("HomeShortcuts v2 brief dashboard, reminders, and organizer", () => {
 	});
 
 	it("opens ReminderTimelineDialog, Organizer reordering + undo, and multi-select ShortcutLibraryDialog", async () => {
+		window.localStorage.setItem(HOME_BRIEF_DISPLAY_MODE_STORAGE_KEY, "expanded");
 		useJobsStore.setState({ hasLoaded: true, jobs: [makeReminderJob()] });
 		useSkillsStore.setState({
 			hasLoaded: true,
@@ -397,6 +466,7 @@ describe("HomeShortcuts v2 brief dashboard, reminders, and organizer", () => {
 	});
 
 	it("opens JobFormDialog inline on HomeShortcuts to create and edit reminders without navigating away", async () => {
+		window.localStorage.setItem(HOME_BRIEF_DISPLAY_MODE_STORAGE_KEY, "expanded");
 		const createdJob = makeReminderJob({ id: "job-created", name: "午休拉伸提醒" });
 		mockCreateJob.mockResolvedValue(createdJob);
 		useJobsStore.setState({ hasLoaded: true, jobs: [makeReminderJob()] });
@@ -495,4 +565,5 @@ describe("useSkillQuickPrompt $skill bubble and starter prompt insertion", () =>
 		expect(insertAgentCommandAsBubble).toHaveBeenCalledWith("skill:storm-research", 0, 0);
 		expect(textarea.value).toBe("[[skill:storm-research]] 深度联网调研");
 	});
+
 });

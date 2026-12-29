@@ -4,6 +4,7 @@ import { renderWithTooltipProvider as render } from "../test-utils.js";
 import { GeneralSettings } from "./GeneralSettings.js";
 import { useThemeStore } from "../../stores/theme-store.js";
 import { useSettingsStore } from "../../stores/settings-store.js";
+import { HOME_BRIEF_DISPLAY_MODE_STORAGE_KEY, writeHomeBriefDisplayMode } from "../home/home-brief-prefs.js";
 import { SIDEBAR_ROW_MODE_STORAGE_KEY, writeSidebarRowMode } from "../sidebar/sidebar-prefs.js";
 
 vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: (key: string) => key, i18n: { language: "en" } }) }));
@@ -16,6 +17,7 @@ afterEach(() => {
 	useThemeStore.getState().apply("light");
 	useSettingsStore.setState(useSettingsStore.getInitialState(), true);
 	window.localStorage.removeItem(SIDEBAR_ROW_MODE_STORAGE_KEY);
+	window.localStorage.removeItem(HOME_BRIEF_DISPLAY_MODE_STORAGE_KEY);
 	vi.restoreAllMocks();
 });
 
@@ -45,9 +47,10 @@ describe("GeneralSettings", () => {
 		expect(save).toHaveBeenLastCalledWith(other);
 	});
 
-	it("renders appearance, conversation, and window/formatting groups without agent/memory settings", () => {
+	it("renders appearance, layout, conversation, and window/formatting groups without agent/memory settings", () => {
 		render(<GeneralSettings />);
 		expect(screen.getByText("settings.groups.appearance")).toBeTruthy();
+		expect(screen.getByText("settings.groups.layout")).toBeTruthy();
 		expect(screen.getByText("settings.groups.conversation")).toBeTruthy();
 		expect(screen.getByText("settings.groups.windowAndFormatting")).toBeTruthy();
 		expect(screen.queryByText("settings.groups.appAndFormatting")).toBeNull();
@@ -56,7 +59,7 @@ describe("GeneralSettings", () => {
 		expect(screen.queryByRole("combobox", { name: "settings.narrowWindowPanelMode.title" })).toBeNull();
 	});
 
-	it("shows the narrow-window panel mode setting only in the Electron desktop shell", () => {
+	it("shows the narrow-window panel mode setting inside the layout group only in the Electron desktop shell", () => {
 		useSettingsStore.setState({
 			settings: {
 				ui: { theme: "light", closeBehavior: "ask", mathSingleDollar: false },
@@ -65,8 +68,13 @@ describe("GeneralSettings", () => {
 		vi.stubGlobal("innoDesktop", {});
 		try {
 			render(<GeneralSettings />);
+			const layoutHeading = screen.getByText("settings.groups.layout");
+			const layoutGroup = layoutHeading.closest("section") ?? layoutHeading.parentElement;
 			const trigger = screen.getByRole("combobox", { name: "settings.narrowWindowPanelMode.title" });
 			expect(trigger.textContent).toContain("settings.narrowWindowPanelMode.options.expand");
+			expect(layoutGroup?.contains(trigger)).toBe(true);
+			expect(layoutGroup?.contains(screen.getByRole("combobox", { name: "settings.sidebarRowMode.title" }))).toBe(true);
+			expect(layoutGroup?.contains(screen.getByRole("combobox", { name: "settings.homeBriefDisplay.title" }))).toBe(true);
 		} finally {
 			vi.unstubAllGlobals();
 		}
@@ -109,6 +117,27 @@ describe("GeneralSettings", () => {
 			writeSidebarRowMode("double");
 		});
 		expect(trigger.textContent).toContain("sidebar.doubleLine");
+	});
+
+	it("persists and syncs home brief display mode including remember and hidden options", async () => {
+		render(<GeneralSettings />);
+		const trigger = screen.getByRole("combobox", { name: "settings.homeBriefDisplay.title" });
+		expect(trigger.textContent).toContain("settings.homeBriefDisplay.options.collapsed");
+
+		fireEvent.click(trigger);
+		fireEvent.click(await screen.findByRole("option", { name: "settings.homeBriefDisplay.options.remember" }));
+		expect(window.localStorage.getItem(HOME_BRIEF_DISPLAY_MODE_STORAGE_KEY)).toBe("remember");
+		expect(trigger.textContent).toContain("settings.homeBriefDisplay.options.remember");
+
+		fireEvent.click(trigger);
+		fireEvent.click(await screen.findByRole("option", { name: "settings.homeBriefDisplay.options.hidden" }));
+		expect(window.localStorage.getItem(HOME_BRIEF_DISPLAY_MODE_STORAGE_KEY)).toBe("hidden");
+		expect(trigger.textContent).toContain("settings.homeBriefDisplay.options.hidden");
+
+		act(() => {
+			writeHomeBriefDisplayMode("expanded");
+		});
+		expect(trigger.textContent).toContain("settings.homeBriefDisplay.options.expanded");
 	});
 
 	it("renders three-state reduceMotion select and persists selection", async () => {

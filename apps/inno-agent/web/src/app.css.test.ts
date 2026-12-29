@@ -577,6 +577,19 @@ describe("trace title sweep shimmer", () => {
 	});
 });
 
+describe("welcome vertical positioning", () => {
+	it("uses continuous cqh sizing without narrow-width/745px top-padding jumps or a 160px ceiling", async () => {
+		const css = await readAppCss();
+		const layoutRule = css.match(/\.inno-chat-welcome-layout--brief\s*\{([^}]*)\}/)?.[1] ?? "";
+		const compactTransformRule = css.match(/\.inno-welcome--compact \.inno-chat-welcome-stage--brief\s*\{([^}]*)\}/)?.[1] ?? "";
+
+		expect(layoutRule).toContain("padding: max(24px, calc(30cqh - 140px)) 0 0;");
+		expect(compactTransformRule).toContain("transform: translateY(max(0px, calc(20cqh - 40px)));");
+		expect(css).not.toMatch(/@media\s*\(max-height:\s*745px\)\s*\{\s*\.inno-chat-welcome-layout--brief/);
+		expect(css).not.toMatch(/@media\s*\(max-width:\s*730px\)\s*\{\s*\.inno-chat-welcome-layout--brief/);
+	});
+});
+
 describe("desktop narrow-window workspace width", () => {
 	it("keeps --workspace-w aligned with JS panel fitting instead of overriding it with vw breakpoints", async () => {
 		const css = await readAppCss();

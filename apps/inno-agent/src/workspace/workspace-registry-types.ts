@@ -2,7 +2,28 @@ import { randomUUID } from "node:crypto";
 
 export type WorkspaceSkillScope = "all" | "selected";
 
+export const WORKSPACE_ICONS = [
+	"spark",
+	"orbit",
+	"book",
+	"leaf",
+	"bloom",
+	"bolt",
+	"wave",
+	"cube",
+	"classic-calc",
+	"classic-spark",
+	"classic-plan",
+	"classic-lab",
+	"classic-read",
+	"classic-note",
+	"classic-folder",
+] as const;
+
+export type WorkspaceIconId = (typeof WORKSPACE_ICONS)[number];
+
 export interface WorkspaceConfiguration {
+	icon?: WorkspaceIconId;
 	purpose?: string;
 	skillNames?: string[];
 	/**

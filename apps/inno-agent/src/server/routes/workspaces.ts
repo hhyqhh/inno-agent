@@ -291,12 +291,27 @@ export function registerWorkspacesRoutes(app: HttpApp, ctx: WorkspacesRouteConte
 				if (!updated) return honoJson(c, 404, { error: "Workspace not found" });
 				return honoJson(c, 200, { workspace: updated });
 			}
+			if (body.migrateFiles && body.copyFromExternal) {
+				return honoJson(c, 400, { error: "Cannot combine migrateFiles and copyFromExternal" });
+			}
 			const validation = await validateExternalWorkspaceDirAsync(body.externalPath, await collectForbiddenRootsAsync());
 			if (!validation.ok) {
 				return honoJson(c, 400, { error: validation.reason });
 			}
 			if (!desktopDirectoryGrantStore.consumeGrant(body.grantToken, validation.realPath)) {
 				return honoJson(c, 403, { error: "Directory selection expired or unauthorized; please re-select the folder" });
+			}
+			if (body.copyFromExternal) {
+				// Ensure the workspace uses a managed directory before copying files from the chosen folder.
+				const updated = await ctx.workspaceRegistry.updateWorkspaceLocationAsync(id, null);
+				if (!updated) return honoJson(c, 404, { error: "Workspace not found" });
+				const targetDir = await ctx.workspaceRegistry.resolveWorkspaceDirAsync(updated);
+				if (!targetDir) return honoJson(c, 500, { error: "Managed workspace directory is unavailable" });
+				const migration = await copyManagedWorkspaceFilesAsync(validation.realPath, targetDir);
+				if (migration.failed > 0) {
+					logger.warn({ workspaceId: id, copied: migration.copied, failed: migration.failed }, "some files failed while copying from external folder");
+				}
+				return honoJson(c, 200, { workspace: updated, migration });
 			}
 			let migration;
 			// Optional file copy only applies when transitioning from a managed directory to an external folder.
@@ -390,16 +405,26 @@ export function registerWorkspacesRoutes(app: HttpApp, ctx: WorkspacesRouteConte
 				}
 				validatedExternalPath = validation.realPath;
 			}
+			const copyFromExternal = Boolean(body.copyFromExternal && validatedExternalPath);
 			const ws = ctx.workspaceRegistry.createWorkspace({
 				...settings,
 				name,
 				isTemp,
-				...(validatedExternalPath ? { externalPath: validatedExternalPath } : {}),
+				...(validatedExternalPath && !copyFromExternal ? { externalPath: validatedExternalPath } : {}),
 			});
 			// Consume grant only after createWorkspace succeeds so validation errors
 			// (e.g. invalid linkedWorkspaceIds) do not force re-picking the folder.
 			if (validatedExternalPath) {
 				desktopDirectoryGrantStore.consumeGrant(body.grantToken, validatedExternalPath);
+			}
+			if (copyFromExternal && validatedExternalPath) {
+				const managedDir = await ctx.workspaceRegistry.resolveWorkspaceDirAsync(ws);
+				if (managedDir) {
+					const copyResult = await copyManagedWorkspaceFilesAsync(validatedExternalPath, managedDir);
+					if (copyResult.failed > 0) {
+						logger.warn({ workspaceId: ws.id, copied: copyResult.copied, failed: copyResult.failed }, "some files failed while creating workspace copy");
+					}
+				}
 			}
 			return honoJson(c, 201, ws);
 		} catch (err) {

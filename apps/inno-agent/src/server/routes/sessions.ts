@@ -44,7 +44,7 @@ import { clearSessionBtwAsync } from "../btw-store.js";
 import { contentDispositionAttachment } from "../../utils/file-helpers.js";
 import { clearWorkspaceActivity } from "../workspace-activity-store.js";
 import { BranchBeforeMessageSchema, UpdateSessionTopicSchema } from "../route-schemas.js";
-import { readUnfinishedTurnsBySession, withSessionListFlags } from "./session-list-flags.js";
+import { readUnfinishedTurnsBySession, withSessionListFlags } from "../session-list-flags.js";
 import {
 	mergeChannels,
 	mergeCancelledSessionQuestions,

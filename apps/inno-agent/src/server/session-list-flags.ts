@@ -3,9 +3,9 @@
  * to `GET /api/sessions` summaries without inflating `routes/sessions.ts`.
  */
 
-import { streamRegistry } from "../../chat/stream-registry.js";
-import type { SessionQuestionMetadata, SessionSummary, UnfinishedTurnSummary } from "../../shared/session-model.js";
-import { getOpenStateDb, getOrOpenStateDbSync } from "../../storage/state-db.js";
+import { streamRegistry } from "../chat/stream-registry.js";
+import type { SessionQuestionMetadata, SessionSummary, UnfinishedTurnSummary } from "../shared/session-model.js";
+import { getOpenStateDb, getOrOpenStateDbSync } from "../storage/state-db.js";
 
 export function readUnfinishedTurnsBySession(dataDir: string): Record<string, UnfinishedTurnSummary> {
 	const stateDb = getOpenStateDb(dataDir) ?? getOrOpenStateDbSync(dataDir, { createIfMissing: false });

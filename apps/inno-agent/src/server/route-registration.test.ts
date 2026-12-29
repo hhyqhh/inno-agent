@@ -6,10 +6,11 @@ import { registerRoutes, type RouteContexts } from "./routes/index.js";
 
 const routesDir = join(import.meta.dirname, "routes");
 
-/** Sub-modules composed internally by `workspaces.ts` rather than `routes/index.ts`. */
+/** Sub-modules composed internally by parent route modules rather than `routes/index.ts`. */
 const SUB_ROUTE_OWNERS: Record<string, string> = {
 	"workspace-files.ts": "workspaces.ts",
 	"workspace-preview.ts": "workspaces.ts",
+	"workspace-private-skills.ts": "workspace-files.ts",
 };
 
 /** Business expectation: exact set of routes that require the Agent runtime. */

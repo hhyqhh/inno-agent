@@ -425,7 +425,9 @@ export class TurnOrchestrator {
 								persistence,
 							);
 						} else if (outcome.type === "aborted") {
-							const message = outcome.reason === "cancelled"
+							// Respect cancelRequested so a user-initiated stop that raced with
+							// another abort reason is still excluded from unread markers.
+							const message = outcome.reason === "cancelled" || state.cancelRequested
 								? "Stopped by user"
 								: `Prompt aborted: ${outcome.reason}`;
 							this.streamRegistry.finishTurn(state, "aborted", { type: "aborted", message }, persistence);

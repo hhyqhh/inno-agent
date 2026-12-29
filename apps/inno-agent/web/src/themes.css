@@ -284,6 +284,7 @@
    text tokens inherit the unified light/dark desktop sidebar palette. */
 :root :is(.inno-session-view, .inno-session-preview, .inno-desktop-sidebar-rail) {
 	--inno-session-completed: #197951;
+	--inno-session-incomplete: #c2410c;
 	--inno-session-waiting: #0ea5e9;
 	--inno-session-waiting-beacon: #ff5a36;
 	--inno-session-waiting-restored: #b2b9c2;
@@ -297,6 +298,7 @@
 }
 :root[data-theme="dark"] :is(.inno-session-view, .inno-session-preview, .inno-desktop-sidebar-rail) {
 	--inno-session-completed: #84dcb1;
+	--inno-session-incomplete: #fb923c;
 	--inno-session-waiting: #38bdf8;
 	--inno-session-waiting-beacon: #ff7a59;
 	--inno-session-waiting-restored: #6b7280;

@@ -95,6 +95,60 @@ describe("StateDb (node:sqlite)", () => {
 		expect(rebooted!.getLatestInterruptedTurn("s-done.jsonl")).toBeNull();
 		expect(rebooted!.getTurnStatusCounts()).toEqual({ completed: 1, interrupted: 1 });
 
+		// Record error, non-user abort, and user-stopped abort on distinct sessions.
+		rebooted!.upsertTurnCreated({
+			turnId: "t-error",
+			sessionId: "s-error.jsonl",
+			clientRequestId: "req-e",
+			workspaceId: "w1",
+			createdAt: "2026-01-01T00:01:10.000Z",
+			promptPreview: "failed prompt",
+		});
+		rebooted!.markTurnRunning("t-error", "2026-01-01T00:01:11.000Z");
+		rebooted!.markTurnFinished({
+			turnId: "t-error",
+			status: "error",
+			finishedAt: "2026-01-01T00:01:12.000Z",
+			terminalReason: "boom",
+			persisted: false,
+		});
+		rebooted!.upsertTurnCreated({
+			turnId: "t-auto-abort",
+			sessionId: "s-auto-abort.jsonl",
+			clientRequestId: "req-aa",
+			workspaceId: "w1",
+			createdAt: "2026-01-01T00:01:15.000Z",
+			promptPreview: "shutdown abort",
+		});
+		rebooted!.markTurnFinished({
+			turnId: "t-auto-abort",
+			status: "aborted",
+			finishedAt: "2026-01-01T00:01:16.000Z",
+			terminalReason: "Prompt aborted: shutdown",
+			persisted: false,
+		});
+		rebooted!.upsertTurnCreated({
+			turnId: "t-user-stop",
+			sessionId: "s-user-stop.jsonl",
+			clientRequestId: "req-us",
+			workspaceId: "w1",
+			createdAt: "2026-01-01T00:01:20.000Z",
+			promptPreview: "stopped by user",
+		});
+		rebooted!.markTurnFinished({
+			turnId: "t-user-stop",
+			status: "aborted",
+			finishedAt: "2026-01-01T00:01:21.000Z",
+			terminalReason: "Stopped by user",
+			persisted: false,
+		});
+
+		expect(rebooted!.getLatestUnfinishedTurnsBySession()).toEqual({
+			"s-crash.jsonl": { turnId: "t-crash", status: "interrupted" },
+			"s-error.jsonl": { turnId: "t-error", status: "error" },
+			"s-auto-abort.jsonl": { turnId: "t-auto-abort", status: "aborted" },
+		});
+
 		// Starting a newer turn on the same session supersedes the old interrupted state.
 		rebooted!.upsertTurnCreated({
 			turnId: "t-newer",
@@ -112,9 +166,10 @@ describe("StateDb (node:sqlite)", () => {
 			persisted: true,
 		});
 		expect(rebooted!.getLatestInterruptedTurn("s-crash.jsonl")).toBeNull();
+		expect(rebooted!.getLatestUnfinishedTurnsBySession()["s-crash.jsonl"]).toBeUndefined();
 
 		// Pruning keeps only the newest N terminal rows.
-		expect(rebooted!.pruneOldTurns(2)).toBe(1);
+		expect(rebooted!.pruneOldTurns(2)).toBe(4);
 		expect(rebooted!.getTurn("t-done")).toBeNull();
 		expect(rebooted!.getTurn("t-newer")?.status).toBe("completed");
 	});

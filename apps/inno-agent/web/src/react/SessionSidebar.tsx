@@ -135,6 +135,8 @@ export function SessionSidebar({ collapsed, overlayOpen = false, onDismissOverla
 		useShallow((s) => ({
 			chatQueue: s.chatQueue,
 			completedSessions: s.backgroundCompletedSessionIds,
+			unfinishedSessions: s.backgroundUnfinishedSessionIds,
+			seenUnfinishedTurns: s.seenUnfinishedTurns,
 			isSending: s.isSending,
 			pendingQuestionSessionId: s.pendingQuestion?.sessionId ?? null,
 			pendingQuestionRestored: s.pendingQuestion?.restored === true,
@@ -589,6 +591,11 @@ export function SessionSidebar({ collapsed, overlayOpen = false, onDismissOverla
 		const isCurrent = state.currentSessionId === session.id;
 		const isOpening = state.openingSessionId === session.id;
 		const isCompleted = !isCurrent && chatLive.completedSessions.has(session.id);
+		const durableUnfinished = session.lastUnfinishedTurn;
+		const isUnfinished = !isCurrent && !isCompleted && (
+			chatLive.unfinishedSessions.has(session.id)
+			|| Boolean(durableUnfinished && chatLive.seenUnfinishedTurns.get(session.id) !== durableUnfinished.turnId)
+		);
 		let liveStatus: SessionLiveStatus | undefined;
 		let waitingRestored = false;
 		const hasLiveWaitingAnswer = Boolean(
@@ -618,6 +625,8 @@ export function SessionSidebar({ collapsed, overlayOpen = false, onDismissOverla
 			liveStatus = "pending_takeover";
 		} else if (isCompleted) {
 			liveStatus = "completed";
+		} else if (isUnfinished) {
+			liveStatus = "incomplete";
 		} else if (draftScopes.has(composerScopeKey(false, session.id))) {
 			liveStatus = "draft";
 		}

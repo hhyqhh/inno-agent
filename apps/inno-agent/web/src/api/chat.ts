@@ -107,6 +107,7 @@ export interface ChatQueueItem {
 export async function getChatQueue(): Promise<{
 	active: ChatQueueItem[];
 	completed?: Array<{ sessionId: string; turnId: string }>;
+	unfinished?: Array<{ sessionId: string; turnId: string; status: "error" | "aborted" }>;
 	maxConcurrentSessions?: number | "unlimited";
 }> {
 	return apiFetch("/api/chat/queue");

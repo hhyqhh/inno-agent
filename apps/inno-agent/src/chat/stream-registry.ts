@@ -405,6 +405,24 @@ export class StreamRegistry {
 		return completed;
 	}
 
+	/**
+	 * List sessions whose latest in-memory turn ended abnormally, excluding
+	 * explicit user cancellations where `cancelRequested` is true.
+	 */
+	listUnfinished(): Array<{ sessionId: string; turnId: string; status: "error" | "aborted" }> {
+		const unfinished: Array<{ sessionId: string; turnId: string; status: "error" | "aborted" }> = [];
+		for (const [sessionId, turnId] of this.latestTurnBySession) {
+			const state = this.streamsByTurn.get(turnId);
+			if (!state) continue;
+			if (state.status === "error") {
+				unfinished.push({ sessionId, turnId, status: "error" });
+			} else if (state.status === "aborted" && !state.cancelRequested) {
+				unfinished.push({ sessionId, turnId, status: "aborted" });
+			}
+		}
+		return unfinished;
+	}
+
 	publishStreamEvent(state: SessionStreamState, event: ChatStreamEvent): StreamEventEnvelope {
 		if (TERMINAL_TYPES.has(event.type)) throw new Error(`terminal event ${event.type} must use finishTurn()`);
 		if (state.terminalEventPublished) throw new Error("cannot publish after terminal event");

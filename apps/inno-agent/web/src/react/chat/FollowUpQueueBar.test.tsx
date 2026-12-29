@@ -279,6 +279,7 @@ describe("createChatStore follow-up queue", () => {
 			getSessionsBridge: () => null,
 			pendingSendBySession: new Map(),
 			seenCompletedTurns: new Map(),
+			seenUnfinishedTurns: new Map(),
 			answeredQuestionIds: new Set(),
 			answeredPermissionIds: new Set(),
 			optimisticQuestionToolIds: new Set(),

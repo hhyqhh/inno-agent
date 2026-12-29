@@ -2755,6 +2755,7 @@
 		"statusLoading": "加载中",
 		"statusRunning": "AI 正在输出",
 		"statusCompleted": "AI 已回复",
+		"statusIncomplete": "未完成",
 		"statusQueued": "排队中",
 		"statusQueuedPos": "排队中 · 第 {{pos}} 位",
 		"statusWaitingAnswer": "等待你回复",

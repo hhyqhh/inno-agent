@@ -157,6 +157,10 @@ export function createSessionsStore() {
 			try {
 				const sessions = await listSessions();
 				set({ sessions });
+				const currentId = get().currentSessionId;
+				if (currentId && sessions.some((session) => session.id === currentId && session.lastUnfinishedTurn)) {
+					useChatStore.getState().acknowledgeSessionCompletion?.(currentId);
+				}
 			} catch {
 				set({ sessions: [] });
 			} finally {
@@ -168,6 +172,10 @@ export function createSessionsStore() {
 			try {
 				const sessions = await listSessions();
 				set({ sessions });
+				const currentId = get().currentSessionId;
+				if (currentId && sessions.some((session) => session.id === currentId && session.lastUnfinishedTurn)) {
+					useChatStore.getState().acknowledgeSessionCompletion?.(currentId);
+				}
 			} catch {
 				// ignore — keep previous list
 			}
@@ -612,4 +620,6 @@ useChatStore.getState().bindSessionsBridge?.({
 	refreshUntilTopic: (sessionId) => useSessionsStore.getState().refreshUntilTopic(sessionId),
 	deleteSession: (id) => useSessionsStore.getState().deleteSession(id),
 	clearPendingQuestionFlag: (sessionId) => useSessionsStore.getState().clearPendingQuestionFlag(sessionId),
+	getSessionUnfinishedTurnId: (sessionId) =>
+		useSessionsStore.getState().sessions.find((session) => session.id === sessionId)?.lastUnfinishedTurn?.turnId,
 });

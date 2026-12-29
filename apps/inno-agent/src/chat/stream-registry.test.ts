@@ -84,6 +84,36 @@ describe("StreamRegistry", () => {
 		expect(registry.listCompleted()).toEqual([]);
 	});
 
+	it("lists unfinished error and non-user-cancelled abort turns while excluding user stops", () => {
+		const registry = new StreamRegistry();
+		const errored = create(registry, "errored.jsonl");
+		registry.publishStreamEvent(errored, { type: "stream_state", status: "running" });
+		registry.finishTurn(errored, "error", { type: "error", message: "boom" }, { persisted: false });
+
+		const autoAborted = create(registry, "auto-aborted.jsonl");
+		registry.finishTurn(autoAborted, "aborted", { type: "aborted", message: "Prompt aborted: shutdown" }, { persisted: false });
+
+		const userStopped = create(registry, "user-stopped.jsonl");
+		registry.publishStreamEvent(userStopped, { type: "stream_state", status: "running" });
+		registry.requestCancel(userStopped);
+		registry.finishTurn(userStopped, "aborted", { type: "aborted", message: "Stopped by user" }, { persisted: false });
+
+		const completed = create(registry, "completed.jsonl");
+		registry.publishStreamEvent(completed, { type: "stream_state", status: "running" });
+		registry.finishTurn(completed, "completed", { type: "done", fullText: "ok" }, { persisted: true });
+
+		expect(registry.listUnfinished()).toEqual([
+			{ sessionId: "errored.jsonl", turnId: errored.turnId, status: "error" },
+			{ sessionId: "auto-aborted.jsonl", turnId: autoAborted.turnId, status: "aborted" },
+		]);
+
+		// A newer turn supersedes the previous unfinished state.
+		create(registry, "errored.jsonl");
+		expect(registry.listUnfinished()).toEqual([
+			{ sessionId: "auto-aborted.jsonl", turnId: autoAborted.turnId, status: "aborted" },
+		]);
+	});
+
 	it("never expires active turns and keeps a newer latest mapping", () => {
 		const registry = new StreamRegistry();
 		const active = create(registry, "active.jsonl");

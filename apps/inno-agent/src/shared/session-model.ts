@@ -101,6 +101,13 @@ export interface SessionSummary {
 	topicPendingUpgrade?: boolean;
 	/** True when this session has an unanswered persisted ask_user_question card. */
 	hasPendingQuestion?: boolean;
+	/** Latest turn when it ended abnormally (crash/restart interruption, error, or non-user abort). */
+	lastUnfinishedTurn?: UnfinishedTurnSummary;
+}
+
+export interface UnfinishedTurnSummary {
+	turnId: string;
+	status: "interrupted" | "error" | "aborted";
 }
 
 export type SessionTopicMetadata = Record<string, { topic: string; updatedAt: string; generated?: boolean; upgraded?: boolean }>;

@@ -334,6 +334,7 @@ export function GroupHeader({
 const statusKeys = {
 	running: "sidebar.statusRunning",
 	completed: "sidebar.statusCompleted",
+	incomplete: "sidebar.statusIncomplete",
 	waiting_answer: "sidebar.statusWaitingAnswer",
 	queued: "sidebar.statusQueued",
 	pending_takeover: "sidebar.statusPendingSend",

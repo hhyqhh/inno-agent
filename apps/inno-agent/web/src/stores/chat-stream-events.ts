@@ -3,7 +3,17 @@ import { applyChatTraceEvent } from "../utils/chat-trace.js";
 import { compactToolPayload, mutatesWiki } from "../utils/chat-tool-stream.js";
 import { setLruMap } from "../utils/bounded-cache.js";
 import type { ChatFilePreviewCoordinator } from "./chat-file-preview-coordinator.js";
-import { CHAT_SEEN_COMPLETED_TURNS_LIMIT, type ActiveStreamOwner, type ChatStoreRuntimeContext } from "./chat-store-types.js";
+import {
+	SEEN_COMPLETED_TURNS_STORAGE_KEY,
+	SEEN_UNFINISHED_TURNS_STORAGE_KEY,
+	writeSeenTurns,
+} from "./chat-queue-slice.js";
+import {
+	CHAT_SEEN_COMPLETED_TURNS_LIMIT,
+	CHAT_SEEN_UNFINISHED_TURNS_LIMIT,
+	type ActiveStreamOwner,
+	type ChatStoreRuntimeContext,
+} from "./chat-store-types.js";
 
 export interface ChatStreamEventsHost {
 	runtime: ChatStoreRuntimeContext;
@@ -76,7 +86,18 @@ export function createChatStreamEventHandler(host: ChatStreamEventsHost) {
 			runtime.stage({ streamingStartedAt: occurredAt ?? runtime.read("streamingStartedAt") ?? new Date().toISOString() });
 		}
 		if (["done", "error", "aborted"].includes(event.type)) {
-			if (event.type === "done" && owner.turnId) setLruMap(runtime.seenCompletedTurns, owner.sessionId, owner.turnId, CHAT_SEEN_COMPLETED_TURNS_LIMIT);
+			if (event.type === "done" && owner.turnId) {
+				setLruMap(runtime.seenCompletedTurns, owner.sessionId, owner.turnId, CHAT_SEEN_COMPLETED_TURNS_LIMIT);
+				writeSeenTurns(SEEN_COMPLETED_TURNS_STORAGE_KEY, runtime.seenCompletedTurns);
+			} else if ((event.type === "error" || event.type === "aborted") && owner.turnId) {
+				// Mark unfinished turns seen immediately only when the user is viewing that session.
+				const viewingSessionId = runtime.getSessionsBridge()?.currentSessionId ?? runtime.getCurrentSessionContext();
+				if (viewingSessionId === owner.sessionId) {
+					setLruMap(runtime.seenUnfinishedTurns, owner.sessionId, owner.turnId, CHAT_SEEN_UNFINISHED_TURNS_LIMIT);
+					writeSeenTurns(SEEN_UNFINISHED_TURNS_STORAGE_KEY, runtime.seenUnfinishedTurns);
+					runtime.stage({ seenUnfinishedTurns: new Map(runtime.seenUnfinishedTurns) });
+				}
+			}
 			runtime.stage({
 				streamingFinishedAt: occurredAt ?? new Date().toISOString(),
 				chatQueue: runtime.read("chatQueue").filter((item) =>

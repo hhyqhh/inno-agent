@@ -2756,6 +2756,7 @@
 		"statusLoading": "Loading",
 		"statusRunning": "AI is responding",
 		"statusCompleted": "AI replied",
+		"statusIncomplete": "Incomplete",
 		"statusQueued": "Queued",
 		"statusQueuedPos": "Queued · #{{pos}}",
 		"statusWaitingAnswer": "Waiting for your reply",

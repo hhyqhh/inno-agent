@@ -89,6 +89,11 @@ const glyphs = {
 		<path stroke="none" fill="currentColor" d="M7 2.8h10A5.2 5.2 0 0 1 22.2 8v6a5.2 5.2 0 0 1-5.2 5.2h-6L5 22v-3.2A5.2 5.2 0 0 1 1.8 14V8A5.2 5.2 0 0 1 7 2.8Z" />
 		<path stroke="var(--sidebar-icon-cutout, var(--inno-sidebar-bg))" strokeWidth="2.25" d="m7.4 11.1 3 3 6.1-6.3" />
 	</>,
+	incomplete: <>
+		<path stroke="none" fill="currentColor" d="M7 2.8h10A5.2 5.2 0 0 1 22.2 8v6a5.2 5.2 0 0 1-5.2 5.2h-6L5 22v-3.2A5.2 5.2 0 0 1 1.8 14V8A5.2 5.2 0 0 1 7 2.8Z" />
+		<path stroke="var(--sidebar-icon-cutout, var(--inno-sidebar-bg))" strokeWidth="2.25" d="M12 7.2v4.6" />
+		<circle cx="12" cy="15.1" r="1.25" fill="var(--sidebar-icon-cutout, var(--inno-sidebar-bg))" stroke="none" />
+	</>,
 	waiting_answer: <>
 		<path stroke="none" fill="currentColor" d="M7 2.8h10A5.2 5.2 0 0 1 22.2 8v6a5.2 5.2 0 0 1-3.2 4.8V22l-6-2.8H7A5.2 5.2 0 0 1 1.8 14V8A5.2 5.2 0 0 1 7 2.8Z" />
 		<path d="M8.95 8.35C9.18 6.7 10.52 5.88 12.12 5.88c1.87 0 3.07 1.03 3.07 2.58 0 2.5-3.2 2.34-3.2 4.3" stroke="var(--sidebar-icon-cutout, var(--inno-sidebar-bg))" strokeWidth="2.2" />

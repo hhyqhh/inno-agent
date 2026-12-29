@@ -47,6 +47,7 @@ import { clearSessionBtwAsync } from "../btw-store.js";
 import { contentDispositionAttachment } from "../../utils/file-helpers.js";
 import { clearWorkspaceActivity } from "../workspace-activity-store.js";
 import { BranchBeforeMessageSchema, UpdateSessionTopicSchema } from "../route-schemas.js";
+import { readUnfinishedTurnsBySession, withSessionListFlags } from "./session-list-flags.js";
 import {
 	mergeChannels,
 	mergeCancelledSessionQuestions,
@@ -451,6 +452,7 @@ export function registerSessionsRoutes(app: HttpApp, ctx: SessionsRouteContext) 
 				: Promise.resolve(null),
 		]);
 		const currentSessionId = getCurrentSessionId();
+		const unfinishedBySession = readUnfinishedTurnsBySession(dataDir);
 		const now = Date.now();
 		const RECENT_EMPTY_WEB_SESSION_MS = 30 * 60_000;
 		let sessionFiles: string[] = [];
@@ -491,11 +493,7 @@ export function registerSessionsRoutes(app: HttpApp, ctx: SessionsRouteContext) 
 					updatedAt: input.submittedAt,
 				};
 			})
-			.map((summary) => ({
-				...summary,
-				archived: archiveMetadata[summary.id] === true,
-				...(questionMetadata[summary.id]?.pending ? { hasPendingQuestion: true } : {}),
-			}))
+			.map((summary) => withSessionListFlags(summary, archiveMetadata, questionMetadata, unfinishedBySession))
 			.filter((summary) => {
 				if (summary.messageCount > 0) return true;
 				if (summary.origin !== "web") return false;

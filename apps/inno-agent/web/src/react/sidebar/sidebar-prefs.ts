@@ -28,7 +28,7 @@ export interface SidebarCollapsedSections {
 export type WorkspaceSort = "recent" | "oldest" | "nameAsc" | "nameDesc" | "custom";
 export type SidebarRowMode = "single" | "double";
 export type SidebarListMode = "workspaces" | "sessions";
-export type SessionLiveStatus = "running" | "completed" | "queued" | "waiting_answer" | "pending_takeover" | "draft";
+export type SessionLiveStatus = "running" | "completed" | "incomplete" | "queued" | "waiting_answer" | "pending_takeover" | "draft";
 
 export interface SessionWorkspaceBadge {
 	name: string;

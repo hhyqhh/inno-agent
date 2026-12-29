@@ -128,32 +128,32 @@
 /* Single-row inline lists: let active or transient live statuses occupy the
    timestamp slot so titles gain width, while workspace-grouped guide-line rows
    keep timestamps visible. */
-.inno-session-view .inno-sidebar-session-card[data-row-mode="single"] .inno-session-head:has(> .inno-sidebar-activity:is([data-live="running"], [data-live="waiting_answer"]:not([data-live-restored="true"]), [data-live="queued"], [data-live="pending_takeover"], [data-live="completed"])) .inno-session-time {
+.inno-session-view .inno-sidebar-session-card[data-row-mode="single"] .inno-session-head:has(> .inno-sidebar-activity:is([data-live="running"], [data-live="waiting_answer"]:not([data-live-restored="true"]), [data-live="queued"], [data-live="pending_takeover"], [data-live="completed"], [data-live="incomplete"])) .inno-session-time {
 	width: 0;
 	min-width: 0;
 	margin-left: -0.375rem;
 }
 
-.inno-session-view .inno-sidebar-session-card[data-row-mode="single"] .inno-session-head:has(> .inno-sidebar-activity:is([data-live="running"], [data-live="waiting_answer"]:not([data-live-restored="true"]), [data-live="queued"], [data-live="pending_takeover"], [data-live="completed"])) .inno-session-time > span {
+.inno-session-view .inno-sidebar-session-card[data-row-mode="single"] .inno-session-head:has(> .inno-sidebar-activity:is([data-live="running"], [data-live="waiting_answer"]:not([data-live-restored="true"]), [data-live="queued"], [data-live="pending_takeover"], [data-live="completed"], [data-live="incomplete"])) .inno-session-time > span {
 	display: none;
 }
 
-.inno-session-view .inno-sidebar-session-card[data-row-mode="single"]:has(.inno-sidebar-session-actions):is(:hover, :focus-within, [data-menu-open], [data-state$="-open"]) .inno-session-head > .inno-sidebar-activity:is([data-live="running"], [data-live="waiting_answer"]:not([data-live-restored="true"]), [data-live="queued"], [data-live="pending_takeover"], [data-live="completed"]) {
+.inno-session-view .inno-sidebar-session-card[data-row-mode="single"]:has(.inno-sidebar-session-actions):is(:hover, :focus-within, [data-menu-open], [data-state$="-open"]) .inno-session-head > .inno-sidebar-activity:is([data-live="running"], [data-live="waiting_answer"]:not([data-live-restored="true"]), [data-live="queued"], [data-live="pending_takeover"], [data-live="completed"], [data-live="incomplete"]) {
 	opacity: 0;
 	pointer-events: none;
 }
 
-.inno-session-view [data-sidebar-list-view="workspaces"] .inno-sidebar-group-sessions .inno-sidebar-session-card[data-row-mode="single"] .inno-session-head:has(> .inno-sidebar-activity:is([data-live="running"], [data-live="waiting_answer"]:not([data-live-restored="true"]), [data-live="queued"], [data-live="pending_takeover"], [data-live="completed"])) .inno-session-time {
+.inno-session-view [data-sidebar-list-view="workspaces"] .inno-sidebar-group-sessions .inno-sidebar-session-card[data-row-mode="single"] .inno-session-head:has(> .inno-sidebar-activity:is([data-live="running"], [data-live="waiting_answer"]:not([data-live-restored="true"]), [data-live="queued"], [data-live="pending_takeover"], [data-live="completed"], [data-live="incomplete"])) .inno-session-time {
 	width: auto;
 	min-width: 26px;
 	margin-left: 0;
 }
 
-.inno-session-view [data-sidebar-list-view="workspaces"] .inno-sidebar-group-sessions .inno-sidebar-session-card[data-row-mode="single"] .inno-session-head:has(> .inno-sidebar-activity:is([data-live="running"], [data-live="waiting_answer"]:not([data-live-restored="true"]), [data-live="queued"], [data-live="pending_takeover"], [data-live="completed"])) .inno-session-time > span {
+.inno-session-view [data-sidebar-list-view="workspaces"] .inno-sidebar-group-sessions .inno-sidebar-session-card[data-row-mode="single"] .inno-session-head:has(> .inno-sidebar-activity:is([data-live="running"], [data-live="waiting_answer"]:not([data-live-restored="true"]), [data-live="queued"], [data-live="pending_takeover"], [data-live="completed"], [data-live="incomplete"])) .inno-session-time > span {
 	display: inline;
 }
 
-.inno-session-view [data-sidebar-list-view="workspaces"] .inno-sidebar-group-sessions .inno-sidebar-session-card[data-row-mode="single"]:has(.inno-sidebar-session-actions):is(:hover, :focus-within, [data-menu-open], [data-state$="-open"]) .inno-session-head > .inno-sidebar-activity:is([data-live="running"], [data-live="waiting_answer"]:not([data-live-restored="true"]), [data-live="queued"], [data-live="pending_takeover"], [data-live="completed"]) {
+.inno-session-view [data-sidebar-list-view="workspaces"] .inno-sidebar-group-sessions .inno-sidebar-session-card[data-row-mode="single"]:has(.inno-sidebar-session-actions):is(:hover, :focus-within, [data-menu-open], [data-state$="-open"]) .inno-session-head > .inno-sidebar-activity:is([data-live="running"], [data-live="waiting_answer"]:not([data-live-restored="true"]), [data-live="queued"], [data-live="pending_takeover"], [data-live="completed"], [data-live="incomplete"]) {
 	opacity: 1;
 	pointer-events: auto;
 }
@@ -184,6 +184,7 @@
 
 :is(.inno-session-view, .inno-session-preview) [data-live="running"] { --session-ink: var(--inno-session-running); }
 :is(.inno-session-view, .inno-session-preview) [data-live="completed"] { --session-ink: var(--inno-session-completed); }
+:is(.inno-session-view, .inno-session-preview) [data-live="incomplete"] { --session-ink: var(--inno-session-incomplete); }
 :is(.inno-session-view, .inno-session-preview) [data-live="waiting_answer"] { --session-ink: var(--inno-session-waiting); }
 :is(.inno-session-view, .inno-session-preview) [data-live="waiting_answer"][data-live-restored="true"] { --session-ink: var(--inno-text-subtle); }
 .inno-session-view [data-live="waiting_answer"][data-live-restored="true"],
@@ -261,7 +262,7 @@
 	.inno-session-view .inno-sidebar-session-card[data-row-mode="double"]:is(:hover, :focus-within, [data-menu-open], [data-state$="-open"]) .inno-session-time > span {
 		display: inline; opacity: 1;
 	}
-	.inno-session-view .inno-sidebar-session-card[data-row-mode="single"]:has(.inno-sidebar-session-actions):is(:hover, :focus-within, [data-menu-open], [data-state$="-open"]) .inno-session-head > .inno-sidebar-activity:is([data-live="running"], [data-live="waiting_answer"]:not([data-live-restored="true"]), [data-live="queued"], [data-live="pending_takeover"], [data-live="completed"]) {
+	.inno-session-view .inno-sidebar-session-card[data-row-mode="single"]:has(.inno-sidebar-session-actions):is(:hover, :focus-within, [data-menu-open], [data-state$="-open"]) .inno-session-head > .inno-sidebar-activity:is([data-live="running"], [data-live="waiting_answer"]:not([data-live-restored="true"]), [data-live="queued"], [data-live="pending_takeover"], [data-live="completed"], [data-live="incomplete"]) {
 		opacity: 1; pointer-events: auto;
 	}
 	.inno-sidebar-session-actions .inno-ui-icon-button,

@@ -19,7 +19,7 @@ import {
 	syncComposerDraftState,
 } from "./chat/composer/composer-runtime.js";
 import { renderWithTooltipProvider as render } from "./test-utils.js";
-import { PromptHost } from "./ui/index.js";
+import { NoticeHost, PromptHost, clearNotices } from "./ui/index.js";
 import { SIDEBAR_PREVIEW_CLOSE_DELAY } from "./use-sidebar-preview.js";
 
 vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: (key: string) => key, i18n: { language: "zh-CN" } }) }));
@@ -780,10 +780,89 @@ describe("Session sidebar view classifier, temporary chats pagination, and auto-
 			act(() => useSessionsStore.getState().selectSession("current"));
 			await act(() => useChatStore.getState().refreshQueue());
 			expect(screen.queryByText("sidebar.statusCompleted")).toBeNull();
+			expect(JSON.parse(localStorage.getItem("inno.seenCompletedTurns") ?? "{}")).toMatchObject({
+				finished: "finished-turn",
+				current: "current-turn",
+			});
 		} finally {
 			queue.mockResolvedValue({ active: [] });
 			await act(() => useChatStore.getState().refreshQueue());
 			queue.mockRestore();
+		}
+	});
+
+	it("shows a one-time incomplete badge for background unfinished and crashed sessions and persists dismissal", async () => {
+		const date = "2026-01-20T00:00:00.000Z";
+		useSessionsStore.setState({
+			sessions: [
+				{
+					...makeSession("crashed", "Crashed", date),
+					lastUnfinishedTurn: { turnId: "crash-turn-1", status: "interrupted" },
+				},
+				{
+					...makeSession("crashed-question", "Crashed Question", date),
+					hasPendingQuestion: true,
+					lastUnfinishedTurn: { turnId: "crash-q-turn", status: "interrupted" },
+				},
+				makeSession("bg-error", "Bg Error", date),
+				makeSession("current", "Current", date),
+			],
+			currentSessionId: "current",
+		});
+		const queue = vi.spyOn(chatApi, "getChatQueue").mockResolvedValue({
+			active: [],
+			unfinished: [
+				{ sessionId: "bg-error", turnId: "err-turn-1", status: "error" },
+				{ sessionId: "current", turnId: "current-err-turn", status: "error" },
+			],
+		});
+		try {
+			render(<Layout />);
+			await act(() => useChatStore.getState().refreshQueue());
+			const badges = screen.getAllByText("sidebar.statusIncomplete");
+			const sessionIds = badges.map((el) => el.closest("[data-session-id]")?.getAttribute("data-session-id")).sort();
+			expect(sessionIds).toEqual(["bg-error", "crashed"]);
+			for (const badge of badges) {
+				expect(badge.parentElement?.querySelector('[data-sidebar-icon="incomplete"]')).toBeTruthy();
+			}
+			// Restored pending question keeps higher priority than incomplete.
+			const questionCard = document.querySelector('[data-session-id="crashed-question"]');
+			expect(questionCard?.querySelector('[data-live="waiting_answer"][data-live-restored="true"]')).toBeTruthy();
+
+			// Opening each session once clears its marker and persists turnId in localStorage.
+			act(() => useSessionsStore.getState().selectSession("crashed"));
+			act(() => useSessionsStore.getState().selectSession("bg-error"));
+			expect(screen.queryByText("sidebar.statusIncomplete")).toBeNull();
+			expect(JSON.parse(localStorage.getItem("inno.seenUnfinishedTurns") ?? "{}")).toMatchObject({
+				crashed: "crash-turn-1",
+				"bg-error": "err-turn-1",
+				current: "current-err-turn",
+			});
+
+			// A newer unfinished turnId on the same session lights up once again.
+			act(() => {
+				useSessionsStore.setState({
+					sessions: [
+						{
+							...makeSession("crashed", "Crashed", date),
+							lastUnfinishedTurn: { turnId: "crash-turn-2", status: "interrupted" },
+						},
+						makeSession("current", "Current", date),
+					],
+					currentSessionId: "current",
+				});
+			});
+			const renewed = screen.getByText("sidebar.statusIncomplete");
+			expect(renewed.closest("[data-session-id]")?.getAttribute("data-session-id")).toBe("crashed");
+		} finally {
+			queue.mockResolvedValue({ active: [] });
+			await act(() => useChatStore.getState().refreshQueue());
+			queue.mockRestore();
+			useChatStore.setState({
+				backgroundUnfinishedSessionIds: new Set<string>(),
+				seenUnfinishedTurns: new Map<string, string>(),
+			});
+			localStorage.clear();
 		}
 	});
 
@@ -1532,7 +1611,7 @@ describe("Sidebar & Search typography and hover-height regression guards", () =>
 		expect(sidebarItemsTsx).toContain("data-[live=queued]:h-[18px] data-[live=queued]:w-[18px]");
 		// Single-row inline active statuses replace the timestamp slot while drafts,
 		// restored waiting_answer, channel badges, and guide-line rows keep timestamps.
-		const activeLiveSelector = String.raw`\.inno-sidebar-activity:is\(\[data-live="running"\],\s*\[data-live="waiting_answer"\]:not\(\[data-live-restored="true"\]\),\s*\[data-live="queued"\],\s*\[data-live="pending_takeover"\],\s*\[data-live="completed"\]\)`;
+		const activeLiveSelector = String.raw`\.inno-sidebar-activity:is\(\[data-live="running"\],\s*\[data-live="waiting_answer"\]:not\(\[data-live-restored="true"\]\),\s*\[data-live="queued"\],\s*\[data-live="pending_takeover"\],\s*\[data-live="completed"\],\s*\[data-live="incomplete"\]\)`;
 		expect(sidebarCss).toMatch(new RegExp(String.raw`\.inno-session-view \.inno-sidebar-session-card\[data-row-mode="single"\] \.inno-session-head:has\(> ${activeLiveSelector}\) \.inno-session-time\s*\{\s*width:\s*0;\s*min-width:\s*0;\s*margin-left:\s*-0\.375rem;\s*\}`));
 		expect(sidebarCss).toMatch(new RegExp(String.raw`\.inno-session-view \.inno-sidebar-session-card\[data-row-mode="single"\] \.inno-session-head:has\(> ${activeLiveSelector}\) \.inno-session-time > span\s*\{\s*display:\s*none;\s*\}`));
 		expect(sidebarCss).toMatch(new RegExp(String.raw`\.inno-session-view \.inno-sidebar-session-card\[data-row-mode="single"\]:has\(\.inno-sidebar-session-actions\):is\(:hover, :focus-within, \[data-menu-open\], \[data-state\$="-open"\]\) \.inno-session-head > ${activeLiveSelector}\s*\{\s*opacity:\s*0;\s*pointer-events:\s*none;\s*\}`));
@@ -1677,6 +1756,8 @@ describe("Sidebar & Search typography and hover-height regression guards", () =>
 			expect(waitingCard?.querySelector('[data-live="draft"]')).toBeNull();
 
 			const newChatButton = container.querySelector(".inno-sidebar-new-chat-button");
+			expect(newChatButton?.className).toContain("active:enabled:scale-100");
+			expect(newChatButton?.className).not.toContain("active:enabled:scale-[0.97]");
 			expect(newChatButton?.querySelector('.inno-sidebar-draft-badge[data-live="draft"] [data-sidebar-icon="draft"]')).toBeTruthy();
 
 			// Collapsed rail shows the welcome draft dot when viewing a session, and hides it on the home page.
@@ -1715,4 +1796,5 @@ describe("Sidebar & Search typography and hover-height regression guards", () =>
 			clearAllComposerRuntimes();
 		}
 	});
+
 });

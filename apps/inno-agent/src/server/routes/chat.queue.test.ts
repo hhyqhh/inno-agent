@@ -6,6 +6,7 @@ import { expect, it, vi } from "vitest";
 import { createIdleAgentExecutor, getAgentExecutor, setAgentExecutor, type AgentExecutor } from "../../agent/executor.js";
 import { createEmptySessionFile } from "../../agent/pi-runner.js";
 import { streamRegistry, type SessionStreamState } from "../../chat/stream-registry.js";
+import { closeStateDb, openStateDb } from "../../storage/state-db.js";
 import { readText } from "../../storage/file-store.js";
 import { TEMP_WORKSPACE_ID } from "../../workspace/workspace-registry.js";
 import { mergeCancelledSessionQuestions, type SessionChannelMetadata, type SessionQuestionMetadata } from "../../shared/session-model.js";
@@ -185,5 +186,108 @@ it("reports turns within worker-pool concurrency cap as running while booting, a
 			streamRegistry.finishTurn(state, "aborted", { type: "aborted", message: "Test cleanup" }, { persisted: false });
 		}
 		setAgentExecutor(prevExecutor);
+	}
+});
+
+it("surfaces unfinished turns on /api/chat/queue and /api/sessions while excluding user stops", async () => {
+	const dir = await mkdtemp(join(tmpdir(), "inno-unfinished-route-"));
+	const sessionDir = join(dir, "sessions");
+	await mkdir(sessionDir);
+	const crashedId = await createEmptySessionFile({ cwd: dir, sessionDir });
+	const liveErrId = await createEmptySessionFile({ cwd: dir, sessionDir });
+	const userStopId = await createEmptySessionFile({ cwd: dir, sessionDir });
+	const db = await openStateDb(dir);
+	expect(db).not.toBeNull();
+	db!.upsertTurnCreated({
+		turnId: "t-crashed",
+		sessionId: crashedId,
+		clientRequestId: "r-crashed",
+		workspaceId: TEMP_WORKSPACE_ID,
+		createdAt: "2026-01-01T00:00:00.000Z",
+		promptPreview: "crashed",
+	});
+	db!.markTurnRunning("t-crashed", "2026-01-01T00:00:01.000Z");
+	db!.recoverInterruptedTurns();
+
+	const errTurn = streamRegistry.createTurn({
+		sessionId: liveErrId,
+		clientRequestId: "r-err",
+		workspaceId: TEMP_WORKSPACE_ID,
+		workspaceRoot: dir,
+		inputSnapshot: { prompt: "err", submittedAt: new Date().toISOString(), images: [] },
+		baselineMessageCount: 0,
+		baselineSessionRevision: "initial",
+	});
+	streamRegistry.publishStreamEvent(errTurn, { type: "stream_state", status: "running" });
+	streamRegistry.finishTurn(errTurn, "error", { type: "error", message: "boom" }, { persisted: false });
+
+	const stopTurn = streamRegistry.createTurn({
+		sessionId: userStopId,
+		clientRequestId: "r-stop",
+		workspaceId: TEMP_WORKSPACE_ID,
+		workspaceRoot: dir,
+		inputSnapshot: { prompt: "stop", submittedAt: new Date().toISOString(), images: [] },
+		baselineMessageCount: 0,
+		baselineSessionRevision: "initial",
+	});
+	streamRegistry.publishStreamEvent(stopTurn, { type: "stream_state", status: "running" });
+	streamRegistry.requestCancel(stopTurn);
+	streamRegistry.finishTurn(stopTurn, "aborted", { type: "aborted", message: "Stopped by user" }, { persisted: false });
+
+	const ctx = {
+		workspaceRegistry: {
+			getSessionWorkspaceId: () => TEMP_WORKSPACE_ID,
+			getSessionWorkspaceIdAsync: async () => TEMP_WORKSPACE_ID,
+			isSessionBound: () => false,
+			resolveWorkspaceDir: () => dir,
+			resolveWorkspaceDirByIdAsync: async () => dir,
+		},
+		dataDir: dir,
+		sessionFileFromId: (_dir: string, id: string) => join(sessionDir, id),
+		parseSessionFile: (file: string) => ({
+			summary: {
+				id: basename(file),
+				name: basename(file),
+				createdAt: "2026-01-01T00:00:00.000Z",
+				updatedAt: "2026-01-01T00:00:00.000Z",
+				messageCount: 2,
+				preview: "hello",
+				channels: ["web" as const],
+				origin: "web" as const,
+			},
+			messages: [],
+		}),
+		sessionRevision: () => "initial",
+		readSessionChannelMetadata: () => ({}),
+		readSessionTopicMetadata: () => ({}),
+		readSessionQuestionMetadata: async () => ({}),
+	} as unknown as ChatRouteContext & SessionsRouteContext;
+	const app = routeTestApp((router) => {
+		registerChatRoutes(router, ctx);
+		registerSessionsRoutes(router, ctx);
+	});
+	try {
+		const queueRes = await app.request("/api/chat/queue");
+		const queueBody = await queueRes.json() as { unfinished?: Array<{ sessionId: string; turnId: string; status: string }> };
+		expect(queueBody.unfinished).toEqual(expect.arrayContaining([
+			{ sessionId: liveErrId, turnId: errTurn.turnId, status: "error" },
+		]));
+		expect(queueBody.unfinished?.some((item) => item.sessionId === userStopId)).toBe(false);
+
+		const listRes = await requestJson(app, "GET", "/api/sessions");
+		expect(listRes.status).toBe(200);
+		const sessions = listRes.body as Array<{ id: string; lastUnfinishedTurn?: { turnId: string; status: string } }>;
+		expect(sessions.find((s) => s.id === crashedId)?.lastUnfinishedTurn).toEqual({
+			turnId: "t-crashed",
+			status: "interrupted",
+		});
+		expect(sessions.find((s) => s.id === liveErrId)?.lastUnfinishedTurn).toEqual({
+			turnId: errTurn.turnId,
+			status: "error",
+		});
+		expect(sessions.find((s) => s.id === userStopId)?.lastUnfinishedTurn).toBeUndefined();
+	} finally {
+		closeStateDb(dir);
+		await rm(dir, { recursive: true, force: true });
 	}
 });

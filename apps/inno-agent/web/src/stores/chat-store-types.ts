@@ -52,6 +52,7 @@ export interface SessionsStoreBridge {
 	deleteSession?(id: string): Promise<void>;
 	refreshUntilTopic?(sessionId: string): Promise<void>;
 	clearPendingQuestionFlag?(sessionId: string): void;
+	getSessionUnfinishedTurnId?(sessionId: string): string | undefined;
 }
 
 export interface FollowUpItem {
@@ -102,6 +103,9 @@ export interface ChatStateFields {
 	chatQueue: ChatQueueItem[];
 	maxConcurrentSessions: number | "unlimited";
 	backgroundCompletedSessionIds: ReadonlySet<string>;
+	backgroundUnfinishedSessionIds: ReadonlySet<string>;
+	/** Durable map of sessionId -> last acknowledged unfinished turnId (persisted in localStorage). */
+	seenUnfinishedTurns: ReadonlyMap<string, string>;
 	/** Optional draft text queued from another page (e.g. Skills -> Use in workspace) to prefill the composer without auto-sending. */
 	pendingComposerDraft: string | null;
 	isResumedStream: boolean;
@@ -122,6 +126,7 @@ export interface ChatStateFields {
 
 export const CHAT_RETRY_INPUT_CACHE_LIMIT = 24;
 export const CHAT_SEEN_COMPLETED_TURNS_LIMIT = 100;
+export const CHAT_SEEN_UNFINISHED_TURNS_LIMIT = 200;
 export const CHAT_ANSWERED_IDS_LIMIT = 512;
 
 export interface ChatState extends ChatStateFields {
@@ -197,6 +202,7 @@ export interface ChatStoreRuntimeContext {
 	getSessionsBridge: () => SessionsStoreBridge | null;
 	pendingSendBySession: Map<string, PendingBlockedSend>;
 	seenCompletedTurns: Map<string, string>;
+	seenUnfinishedTurns: Map<string, string>;
 	answeredQuestionIds: Set<string>;
 	answeredPermissionIds: Set<string>;
 	optimisticQuestionToolIds: Set<string>;

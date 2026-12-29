@@ -1,6 +1,9 @@
 import type { SessionContextUsage } from "../../../src/shared/context-usage.js";
+import type { UnfinishedTurnSummary } from "../../../src/shared/session-model.js";
 import { apiFetch } from "./client.js";
 import type { ChatMessage } from "../types/chat.js";
+
+export type { UnfinishedTurnSummary };
 
 export type SessionChannel = "cli" | "web" | "feishu" | "qq" | "wechat" | "scheduler" | "unknown";
 
@@ -21,6 +24,8 @@ export interface SessionMeta {
 	topicPendingUpgrade?: boolean;
 	/** True when this session has an unanswered persisted ask_user_question card. */
 	hasPendingQuestion?: boolean;
+	/** Latest turn when it ended abnormally (crash/restart interruption, error, or non-user abort). */
+	lastUnfinishedTurn?: UnfinishedTurnSummary;
 }
 
 export interface PendingQuestionData {

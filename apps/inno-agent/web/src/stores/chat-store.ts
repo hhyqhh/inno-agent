@@ -6,12 +6,20 @@ import { createChatFollowUpSlice } from "./chat-followup-slice.js";
 import { createClientRequestId, lastRetryableUserMessage, withTraceMessages } from "./chat-history-helpers.js";
 import { createChatInteractionSlice } from "./chat-interaction-slice.js";
 import { ChatJobStreamAdapter } from "./chat-job-stream-adapter.js";
-import { createChatQueueSlice } from "./chat-queue-slice.js";
+import {
+	SEEN_COMPLETED_TURNS_STORAGE_KEY,
+	SEEN_UNFINISHED_TURNS_STORAGE_KEY,
+	createChatQueueSlice,
+	readSeenTurns,
+	writeSeenTurns,
+} from "./chat-queue-slice.js";
 import { createChatStreamController } from "./chat-stream-controller.js";
 import { createChatStreamEventHandler } from "./chat-stream-events.js";
 import { setLruMap, touchLruMap } from "../utils/bounded-cache.js";
 import {
 	CHAT_RETRY_INPUT_CACHE_LIMIT,
+	CHAT_SEEN_COMPLETED_TURNS_LIMIT,
+	CHAT_SEEN_UNFINISHED_TURNS_LIMIT,
 	type ChatState,
 	type ChatStateFields,
 	type ChatStoreRuntimeContext,
@@ -45,7 +53,8 @@ export function createChatStore() {
 		 *  server already consumed the answer and restoring the editable card
 		 *  would resurrect a resolved question. */
 		const optimisticQuestionToolIds = new Set<string>();
-		const seenCompletedTurns = new Map<string, string>();
+		const seenCompletedTurns = readSeenTurns(SEEN_COMPLETED_TURNS_STORAGE_KEY, CHAT_SEEN_COMPLETED_TURNS_LIMIT);
+		const seenUnfinishedTurns = readSeenTurns(SEEN_UNFINISHED_TURNS_STORAGE_KEY, CHAT_SEEN_UNFINISHED_TURNS_LIMIT);
 		const pendingSendBySession = new Map<string, PendingBlockedSend>();
 		const retryInputBySession = new Map<string, { prompt: string; images?: InlineImage[]; attachments?: ChatAttachments }>();
 
@@ -147,6 +156,7 @@ export function createChatStore() {
 			getSessionsBridge: () => sessionsBridge,
 			pendingSendBySession,
 			seenCompletedTurns,
+			seenUnfinishedTurns,
 			answeredQuestionIds,
 			answeredPermissionIds,
 			optimisticQuestionToolIds,
@@ -261,6 +271,8 @@ export function createChatStore() {
 			chatQueue: [],
 			maxConcurrentSessions: 3,
 			backgroundCompletedSessionIds: new Set<string>(),
+			backgroundUnfinishedSessionIds: new Set<string>(),
+			seenUnfinishedTurns: new Map(seenUnfinishedTurns),
 			pendingComposerDraft: null,
 			isResumedStream: false,
 			isRestoringQuestionTurn: false,
@@ -331,14 +343,32 @@ export function createChatStore() {
 				if (!sessionId) return;
 				if (streamController.getActiveOwner()?.sessionId === sessionId) return;
 				retryInputBySession.delete(sessionId);
-				seenCompletedTurns.delete(sessionId);
+				const seenCompletedDeleted = seenCompletedTurns.delete(sessionId);
+				const seenUnfinishedDeleted = seenUnfinishedTurns.delete(sessionId);
+				if (seenCompletedDeleted) writeSeenTurns(SEEN_COMPLETED_TURNS_STORAGE_KEY, seenCompletedTurns);
+				if (seenUnfinishedDeleted) writeSeenTurns(SEEN_UNFINISHED_TURNS_STORAGE_KEY, seenUnfinishedTurns);
 				pendingSendBySession.delete(sessionId);
 				followUpSlice.actions.clearFollowUps(sessionId);
 				const prevCompleted = get().backgroundCompletedSessionIds;
-				if (prevCompleted.has(sessionId)) {
-					const nextCompleted = new Set(prevCompleted);
-					nextCompleted.delete(sessionId);
-					set({ backgroundCompletedSessionIds: nextCompleted });
+				const prevUnfinished = get().backgroundUnfinishedSessionIds;
+				const hadCompleted = prevCompleted.has(sessionId);
+				const hadUnfinished = prevUnfinished.has(sessionId);
+				if (hadCompleted || hadUnfinished || seenUnfinishedDeleted) {
+					let nextCompleted: Set<string> | undefined;
+					if (hadCompleted) {
+						nextCompleted = new Set(prevCompleted);
+						nextCompleted.delete(sessionId);
+					}
+					let nextUnfinished: Set<string> | undefined;
+					if (hadUnfinished) {
+						nextUnfinished = new Set(prevUnfinished);
+						nextUnfinished.delete(sessionId);
+					}
+					set({
+						...(nextCompleted ? { backgroundCompletedSessionIds: nextCompleted } : {}),
+						...(nextUnfinished ? { backgroundUnfinishedSessionIds: nextUnfinished } : {}),
+						...(seenUnfinishedDeleted ? { seenUnfinishedTurns: new Map(seenUnfinishedTurns) } : {}),
+					});
 				}
 			},
 

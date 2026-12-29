@@ -235,7 +235,12 @@ export function registerChatRoutes(app: HttpApp, ctx: ChatRouteContext) {
 			};
 		});
 		const maxConcurrentSessions = maxWorkers === Number.POSITIVE_INFINITY ? "unlimited" : maxWorkers;
-		return honoJson(c, 200, { active, completed: streamRegistry.listCompleted(), maxConcurrentSessions });
+		return honoJson(c, 200, {
+			active,
+			completed: streamRegistry.listCompleted(),
+			unfinished: streamRegistry.listUnfinished(),
+			maxConcurrentSessions,
+		});
 	});
 
 	app.get("/api/chat/status/:sessionId", (c) => {

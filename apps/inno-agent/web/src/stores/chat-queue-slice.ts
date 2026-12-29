@@ -1,7 +1,43 @@
 import { abortChat, getChatQueue, getChatStatus } from "../api/chat.js";
 import { delay } from "../utils/chat-tool-stream.js";
 import { setLruMap } from "../utils/bounded-cache.js";
-import { CHAT_SEEN_COMPLETED_TURNS_LIMIT, type ChatState, type ChatStoreRuntimeContext } from "./chat-store-types.js";
+import {
+	CHAT_SEEN_COMPLETED_TURNS_LIMIT,
+	CHAT_SEEN_UNFINISHED_TURNS_LIMIT,
+	type ChatState,
+	type ChatStoreRuntimeContext,
+} from "./chat-store-types.js";
+
+export const SEEN_COMPLETED_TURNS_STORAGE_KEY = "inno.seenCompletedTurns";
+export const SEEN_UNFINISHED_TURNS_STORAGE_KEY = "inno.seenUnfinishedTurns";
+
+export function readSeenTurns(storageKey: string, maxEntries: number): Map<string, string> {
+	const result = new Map<string, string>();
+	if (typeof window === "undefined") return result;
+	try {
+		const raw = window.localStorage.getItem(storageKey);
+		if (!raw) return result;
+		const parsed = JSON.parse(raw);
+		if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return result;
+		for (const [sessionId, turnId] of Object.entries(parsed)) {
+			if (typeof sessionId === "string" && typeof turnId === "string" && turnId) {
+				setLruMap(result, sessionId, turnId, maxEntries);
+			}
+		}
+	} catch {
+		// Ignore corrupted or unavailable localStorage.
+	}
+	return result;
+}
+
+export function writeSeenTurns(storageKey: string, map: ReadonlyMap<string, string>): void {
+	if (typeof window === "undefined") return;
+	try {
+		window.localStorage.setItem(storageKey, JSON.stringify(Object.fromEntries(map)));
+	} catch {
+		// Ignore storage quota or privacy-mode errors.
+	}
+}
 
 type QueueActions = Pick<
 	ChatState,
@@ -21,6 +57,7 @@ type QueueActions = Pick<
  */
 export function createChatQueueSlice(ctx: ChatStoreRuntimeContext): QueueActions {
 	let latestCompletedTurns = new Map<string, string>();
+	let latestUnfinishedTurns = new Map<string, string>();
 	let queueRefreshId = 0;
 
 	return {
@@ -39,12 +76,37 @@ export function createChatQueueSlice(ctx: ChatStoreRuntimeContext): QueueActions
 		hasPendingBlockedSend: (sessionId) => ctx.pendingSendBySession.has(sessionId),
 
 		acknowledgeSessionCompletion: (sessionId, turnId = latestCompletedTurns.get(sessionId)) => {
-			if (turnId) setLruMap(ctx.seenCompletedTurns, sessionId, turnId, CHAT_SEEN_COMPLETED_TURNS_LIMIT);
-			const prev = ctx.get().backgroundCompletedSessionIds;
-			if (!prev.has(sessionId)) return;
-			const remaining = new Set(prev);
-			remaining.delete(sessionId);
-			ctx.set({ backgroundCompletedSessionIds: remaining });
+			if (turnId && ctx.seenCompletedTurns.get(sessionId) !== turnId) {
+				setLruMap(ctx.seenCompletedTurns, sessionId, turnId, CHAT_SEEN_COMPLETED_TURNS_LIMIT);
+				writeSeenTurns(SEEN_COMPLETED_TURNS_STORAGE_KEY, ctx.seenCompletedTurns);
+			}
+			const unfinishedTurnId = latestUnfinishedTurns.get(sessionId)
+				?? ctx.getSessionsBridge()?.getSessionUnfinishedTurnId?.(sessionId);
+			let seenUnfinishedChanged = false;
+			if (unfinishedTurnId && ctx.seenUnfinishedTurns.get(sessionId) !== unfinishedTurnId) {
+				setLruMap(ctx.seenUnfinishedTurns, sessionId, unfinishedTurnId, CHAT_SEEN_UNFINISHED_TURNS_LIMIT);
+				writeSeenTurns(SEEN_UNFINISHED_TURNS_STORAGE_KEY, ctx.seenUnfinishedTurns);
+				seenUnfinishedChanged = true;
+			}
+			const state = ctx.get();
+			const hadCompleted = state.backgroundCompletedSessionIds.has(sessionId);
+			const hadUnfinished = state.backgroundUnfinishedSessionIds.has(sessionId);
+			if (!hadCompleted && !hadUnfinished && !seenUnfinishedChanged) return;
+			let nextCompleted: Set<string> | undefined;
+			if (hadCompleted) {
+				nextCompleted = new Set(state.backgroundCompletedSessionIds);
+				nextCompleted.delete(sessionId);
+			}
+			let nextUnfinished: Set<string> | undefined;
+			if (hadUnfinished) {
+				nextUnfinished = new Set(state.backgroundUnfinishedSessionIds);
+				nextUnfinished.delete(sessionId);
+			}
+			ctx.set({
+				...(nextCompleted ? { backgroundCompletedSessionIds: nextCompleted } : {}),
+				...(nextUnfinished ? { backgroundUnfinishedSessionIds: nextUnfinished } : {}),
+				...(seenUnfinishedChanged ? { seenUnfinishedTurns: new Map(ctx.seenUnfinishedTurns) } : {}),
+			});
 		},
 
 		refreshQueue: async () => {
@@ -67,25 +129,54 @@ export function createChatQueueSlice(ctx: ChatStoreRuntimeContext): QueueActions
 					&& !active.some((item) => item.turnId === state.queueBlocker?.turnId));
 				const blockerChanged = nextBlockerResolved !== state.blockerResolved;
 
-				// The active queue drops aborted and failed turns as well. Only the
-				// registry's confirmed completions can produce a success badge.
+				// Completed and non-user-cancelled unfinished turns are tracked separately
+				// by turnId so opening a conversation once clears its badge durably.
 				latestCompletedTurns = new Map((res.completed ?? []).map(({ sessionId, turnId }) => [sessionId, turnId]));
+				latestUnfinishedTurns = new Map((res.unfinished ?? []).map(({ sessionId, turnId }) => [sessionId, turnId]));
 				const completed = new Set(state.backgroundCompletedSessionIds);
-				for (const { sessionId } of active) completed.delete(sessionId);
+				const unfinished = new Set(state.backgroundUnfinishedSessionIds);
+				for (const { sessionId } of active) {
+					completed.delete(sessionId);
+					unfinished.delete(sessionId);
+				}
 				const currentBridgeSessionId = ctx.getSessionsBridge()?.currentSessionId;
+				let seenCompletedDirty = false;
+				let seenUnfinishedDirty = false;
 				for (const [sessionId, turnId] of latestCompletedTurns) {
-					if (sessionId === currentBridgeSessionId) setLruMap(ctx.seenCompletedTurns, sessionId, turnId, CHAT_SEEN_COMPLETED_TURNS_LIMIT);
+					unfinished.delete(sessionId);
+					if (sessionId === currentBridgeSessionId && ctx.seenCompletedTurns.get(sessionId) !== turnId) {
+						setLruMap(ctx.seenCompletedTurns, sessionId, turnId, CHAT_SEEN_COMPLETED_TURNS_LIMIT);
+						seenCompletedDirty = true;
+					}
 					if (ctx.seenCompletedTurns.get(sessionId) === turnId) completed.delete(sessionId);
 					else completed.add(sessionId);
 				}
+				for (const [sessionId, turnId] of latestUnfinishedTurns) {
+					if (sessionId === currentBridgeSessionId && ctx.seenUnfinishedTurns.get(sessionId) !== turnId) {
+						setLruMap(ctx.seenUnfinishedTurns, sessionId, turnId, CHAT_SEEN_UNFINISHED_TURNS_LIMIT);
+						seenUnfinishedDirty = true;
+					}
+					if (ctx.seenUnfinishedTurns.get(sessionId) === turnId) unfinished.delete(sessionId);
+					else unfinished.add(sessionId);
+				}
+				// Drop in-memory unfinished flags no longer reported (expired TTL or superseded by a newer turn).
+				for (const sessionId of [...unfinished]) {
+					if (!latestUnfinishedTurns.has(sessionId)) unfinished.delete(sessionId);
+				}
+				if (seenCompletedDirty) writeSeenTurns(SEEN_COMPLETED_TURNS_STORAGE_KEY, ctx.seenCompletedTurns);
+				if (seenUnfinishedDirty) writeSeenTurns(SEEN_UNFINISHED_TURNS_STORAGE_KEY, ctx.seenUnfinishedTurns);
 				const completionChanged = completed.size !== state.backgroundCompletedSessionIds.size
 					|| [...completed].some((id) => !state.backgroundCompletedSessionIds.has(id));
-				if (queueChanged || maxChanged || blockerChanged || completionChanged) {
+				const unfinishedChanged = unfinished.size !== state.backgroundUnfinishedSessionIds.size
+					|| [...unfinished].some((id) => !state.backgroundUnfinishedSessionIds.has(id));
+				if (queueChanged || maxChanged || blockerChanged || completionChanged || unfinishedChanged || seenUnfinishedDirty) {
 					ctx.set({
 						...(queueChanged ? { chatQueue: active } : {}),
 						...(maxChanged ? { maxConcurrentSessions: nextMax } : {}),
 						...(blockerChanged ? { blockerResolved: nextBlockerResolved } : {}),
 						...(completionChanged ? { backgroundCompletedSessionIds: completed } : {}),
+						...(unfinishedChanged ? { backgroundUnfinishedSessionIds: unfinished } : {}),
+						...(seenUnfinishedDirty ? { seenUnfinishedTurns: new Map(ctx.seenUnfinishedTurns) } : {}),
 					});
 				}
 			} catch {

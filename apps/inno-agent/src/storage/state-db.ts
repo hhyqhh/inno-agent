@@ -25,6 +25,12 @@ import {
 	runLegacyJsonImportSync,
 } from "./state-db-legacy-import.js";
 import {
+	queryLatestInterruptedTurn,
+	queryLatestUnfinishedTurnsBySession,
+	queryRecentInterruptedTurns,
+	type UnfinishedTurnStatus,
+} from "./state-db-turn-queries.js";
+import {
 	DEFAULT_INTERRUPTED_REASON,
 	hashOperationId,
 	isValidRelativeActivityPath,
@@ -404,29 +410,15 @@ export class StateDb {
 	 * interruptions are no longer surfaced as active recovery prompts.
 	 */
 	getLatestInterruptedTurn(sessionId: string): TurnLedgerRow | null {
-		const row = this.db
-			.prepare(`
-				SELECT * FROM turn_ledger
-				WHERE session_id = ?
-				ORDER BY created_at DESC, rowid DESC
-				LIMIT 1
-			`)
-			.get(sessionId);
-		if (!row || String(row.status) !== "interrupted") return null;
-		return mapTurnLedgerRow(row);
+		return queryLatestInterruptedTurn(this.db, sessionId);
 	}
 
 	listRecentInterruptedTurns(limit = 10): TurnLedgerRow[] {
-		const safeLimit = Math.max(1, Math.floor(limit));
-		return this.db
-			.prepare(`
-				SELECT * FROM turn_ledger
-				WHERE status = 'interrupted'
-				ORDER BY updated_at DESC, rowid DESC
-				LIMIT ?
-			`)
-			.all(safeLimit)
-			.map(mapTurnLedgerRow);
+		return queryRecentInterruptedTurns(this.db, limit);
+	}
+
+	getLatestUnfinishedTurnsBySession(): Record<string, { turnId: string; status: UnfinishedTurnStatus }> {
+		return queryLatestUnfinishedTurnsBySession(this.db);
 	}
 
 	getTurnStatusCounts(): Record<string, number> {

@@ -2641,43 +2641,62 @@
 		"workspaceSwitch": {
 			"title": "Switch conversation workspace",
 			"loading": "Checking files that can be transferred…",
-			"warningTitle": "Switching workspaces can affect context",
-			"warning": "Conversation history stays here, but the same relative path may point to a different file in the new workspace. This can make AI context or memory judgments wrong. Conversation history and memory are not migrated.",
-			"filesTitle": "Files accessed by this conversation",
-			"filesHint": "Choose copy, move, or no action for each file",
-			"missing": "Missing or unavailable",
-			"noFiles": "No trackable files",
+			"sourceLabel": "Current workspace",
+			"targetLabel": "Switch to",
+			"warning": "Conversation history stays here, and history and memory are not migrated.",
+			"warningDetail": "The same path may point to a different file and affect AI context.",
+			"filesTitle": "Conversation files",
+			"batchSummary": "Bulk action · {{count}} available",
+			"missingSummary": "{{count}} missing or unavailable",
+			"noFiles": "No trackable files in this conversation",
+			"noSelectableFiles": "No available files can be transferred",
+			"trackingIncompleteLabel": "List may be incomplete",
 			"trackingIncomplete": "Some historical file accesses could not be restored reliably; file statistics may be incomplete.",
 			"action": {
 				"none": "No action",
 				"copy": "Copy",
 				"move": "Move"
 			},
+			"actionDesc": {
+				"none": "Keep in source",
+				"copy": "Keep in both",
+				"move": "Move to target"
+			},
 			"batch": {
-				"label": "Apply to all files",
-				"none": "Skip all",
-				"copy": "Copy all",
-				"move": "Move all"
+				"label": "Bulk action"
 			},
 			"access": {
 				"read": "Read",
-				"write": "Write",
-				"read_write": "Read + write"
+				"write": "Written",
+				"read_write": "Read & written"
+			},
+			"tip": {
+				"none": "Files without copy or move stay in the current workspace.",
+				"copy": "Source files remain in the current workspace. Name conflicts are skipped.",
+				"move": "Source files are removed after moving. Name conflicts are skipped."
+			},
+			"summary": {
+				"switchOnly": "Switch workspace only",
+				"copyCount": "Copy {{count}}",
+				"moveCount": "Move {{count}}",
+				"separator": ", "
 			},
 			"confirm": "Confirm switch",
 			"executing": "Switching…",
-			"resultTitle": "Workspace switched",
-			"resultSuccess": "Success {{count}}",
-			"resultConflict": "Conflicts skipped {{count}}",
-			"resultFailure": "Failed {{count}}",
-			"resultMissing": "Missing {{count}}",
-			"resultDetails": "View paths",
+			"done": "Done",
+			"resultTitle": "Switch result",
+			"resultSwitchedTo": "Switched to \"{{name}}\"",
+			"resultNotSwitched": "Workspace was not switched",
+			"resultNoFiles": "Files in the original workspace are unchanged.",
+			"resultProcessed": "Processed {{success}} / {{total}} files.",
+			"resultProcessedWithIssues": "Processed {{success}} / {{total}} files. Review incomplete items below.",
 			"result": {
 				"moved": "Moved",
 				"copied": "Copied",
-				"conflict": "Conflict skipped",
-				"missing": "Missing",
-				"failed": "Failed"
+				"conflict": "Name conflict, skipped",
+				"missing": "Source file missing",
+				"failed": "Failed",
+				"copiedSourceDeleteFailed": "Copied, source not deleted"
 			}
 		},
 		"trace": {

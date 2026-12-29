@@ -2641,43 +2641,62 @@
 		"workspaceSwitch": {
 			"title": "切换会话工作区",
 			"loading": "正在检查可迁移文件…",
-			"warningTitle": "切换工作区可能影响上下文",
-			"warning": "会话历史会保留，但相同的相对路径可能指向新工作区中的不同文件，可能导致 AI 的上下文或记忆判断错误。此次不会迁移会话历史或记忆。",
-			"filesTitle": "本会话访问过的文件",
-			"filesHint": "为每个文件分别选择复制、移动或不处理",
-			"missing": "已不存在或不可处理",
-			"noFiles": "没有可追踪的文件",
+			"sourceLabel": "当前工作区",
+			"targetLabel": "切换至",
+			"warning": "会话历史会保留，但历史和记忆不会迁移到新工作区。",
+			"warningDetail": "相同路径可能指向不同文件，影响 AI 对上下文的判断。",
+			"filesTitle": "会话文件",
+			"batchSummary": "批量设置 · {{count}} 个可用文件",
+			"missingSummary": "{{count}} 个文件已缺失或不可处理",
+			"noFiles": "本次会话没有可追踪的文件",
+			"noSelectableFiles": "当前没有可迁移的可用文件",
+			"trackingIncompleteLabel": "记录可能不完整",
 			"trackingIncomplete": "部分历史文件访问无法可靠还原，文件统计可能不完整。",
 			"action": {
 				"none": "不处理",
 				"copy": "复制",
 				"move": "移动"
 			},
+			"actionDesc": {
+				"none": "留在原工作区",
+				"copy": "两边各保留一份",
+				"move": "移至新工作区"
+			},
 			"batch": {
-				"label": "批量操作",
-				"none": "全部不处理",
-				"copy": "全部复制",
-				"move": "全部移动"
+				"label": "批量设置"
 			},
 			"access": {
-				"read": "读取",
-				"write": "写入",
-				"read_write": "读取+写入"
+				"read": "已读取",
+				"write": "已写入",
+				"read_write": "已读写"
+			},
+			"tip": {
+				"none": "未选择复制或移动的文件会留在原工作区。",
+				"copy": "原文件仍保留在当前工作区。同名文件会跳过，不覆盖。",
+				"move": "移动成功后会移除原文件。同名文件会跳过，不覆盖。"
+			},
+			"summary": {
+				"switchOnly": "仅切换工作区",
+				"copyCount": "复制 {{count}} 个",
+				"moveCount": "移动 {{count}} 个",
+				"separator": "，"
 			},
 			"confirm": "确认切换",
 			"executing": "正在切换…",
-			"resultTitle": "工作区已切换",
-			"resultSuccess": "成功 {{count}}",
-			"resultConflict": "冲突跳过 {{count}}",
-			"resultFailure": "失败 {{count}}",
-			"resultMissing": "缺失 {{count}}",
-			"resultDetails": "查看具体路径",
+			"done": "完成",
+			"resultTitle": "切换结果",
+			"resultSwitchedTo": "已切换至「{{name}}」",
+			"resultNotSwitched": "未能切换工作区",
+			"resultNoFiles": "原工作区中的文件保持不变。",
+			"resultProcessed": "已处理 {{success}} / {{total}} 个文件。",
+			"resultProcessedWithIssues": "已处理 {{success}} / {{total}} 个文件，请查看未完成项。",
 			"result": {
 				"moved": "已移动",
 				"copied": "已复制",
-				"conflict": "跳过冲突",
-				"missing": "文件缺失",
-				"failed": "处理失败"
+				"conflict": "同名冲突，已跳过",
+				"missing": "源文件已缺失",
+				"failed": "处理失败",
+				"copiedSourceDeleteFailed": "已复制，原文件未删除"
 			}
 		},
 		"trace": {

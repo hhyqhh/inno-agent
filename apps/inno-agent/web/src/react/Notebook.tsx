@@ -7,6 +7,7 @@ import { DESKTOP_SIDEBAR_MIN_WIDTH, getMaximumSidebarWidth } from "../stores/app
 import { useNotebookStore, type NotebookView } from "../stores/notebook-store.js";
 import {
 	IconButton,
+	PanelErrorBoundary,
 	promptConfirm,
 	TabPanel,
 	Tooltip,
@@ -35,6 +36,7 @@ export function Notebook({ desktopManagedSidebar = false }: NotebookProps = {}) 
 		() => typeof window === "undefined" || !window.matchMedia("(max-width: 767px)").matches,
 	);
 	const [sidebarResizing, setSidebarResizing] = useState(false);
+	const [headerCenterHost, setHeaderCenterHost] = useState<HTMLDivElement | null>(null);
 	const [headerActionsHost, setHeaderActionsHost] = useState<HTMLDivElement | null>(null);
 	const gridRef = useRef<HTMLDivElement | null>(null);
 	const notebookSidebarWidthRef = useRef(useAppStore.getState().sidebarWidth);
@@ -134,7 +136,7 @@ export function Notebook({ desktopManagedSidebar = false }: NotebookProps = {}) 
 				data-testid="notebook-topbar"
 				className="relative z-20 @container flex min-h-[52px] shrink-0 flex-wrap items-center justify-between gap-x-4 gap-y-2 bg-[var(--inno-chat-bg)] px-5 py-2"
 			>
-				<div className="flex max-w-full shrink-0 items-center gap-3">
+				<div className="order-1 flex max-w-full shrink-0 items-center gap-3">
 					<Tooltip
 						label={isSidebarCollapsed ? t("common.expandSidebar", "展开侧边栏") : t("common.collapseSidebar", "收起侧边栏")}
 						side="bottom"
@@ -172,11 +174,14 @@ export function Notebook({ desktopManagedSidebar = false }: NotebookProps = {}) 
 					</div>
 				</div>
 
-				{/* Right-aligned contextual actions portaled by active view (PageView / GraphView) */}
+				{/* Optional middle slot (e.g. ReviewView filters: centered on row 1 when wide, full-width row 2 when narrow) */}
+				<div ref={setHeaderCenterHost} data-testid="notebook-header-center" className="contents" />
+
+				{/* Right-aligned contextual actions portaled by active view (PageView / GraphView / ReviewView) */}
 				<div
 					ref={setHeaderActionsHost}
 					data-testid="notebook-header-actions"
-					className="ml-auto flex min-w-0 max-w-full flex-wrap items-center justify-end gap-2.5 empty:hidden"
+					className="order-2 ml-auto flex min-w-0 max-w-full flex-wrap items-center justify-end gap-2.5 empty:hidden"
 				/>
 
 				{/* Pure soft downward feathering fade — hidden in Markdown edit mode so the editor toolbar stays crisp */}
@@ -196,18 +201,25 @@ export function Notebook({ desktopManagedSidebar = false }: NotebookProps = {}) 
 				labelledBy={`notebook-tab-${state.view}`}
 				className="relative min-h-0 flex-1 overflow-hidden"
 			>
-				{hasVisitedGraph ? (
-					<div className={state.view === "graph" ? "h-full w-full" : "hidden"}>
-						<Suspense fallback={null}>
-							<GraphView active={state.view === "graph"} headerActionsHost={headerActionsHost} />
-						</Suspense>
-					</div>
-				) : null}
-				{state.view === "reviews" ? (
-					<ReviewView reviews={state.reviews} onOpenPage={(path) => void useNotebookStore.getState().selectPage(path)} />
-				) : state.view === "page" ? (
-					<PageView sidebarCollapsed={isSidebarCollapsed} headerActionsHost={headerActionsHost} />
-				) : null}
+				<PanelErrorBoundary resetKey={state.view}>
+					{hasVisitedGraph ? (
+						<div className={state.view === "graph" ? "h-full w-full" : "hidden"}>
+							<Suspense fallback={null}>
+								<GraphView active={state.view === "graph"} headerActionsHost={headerActionsHost} />
+							</Suspense>
+						</div>
+					) : null}
+					{state.view === "reviews" ? (
+						<ReviewView
+							reviews={state.reviews}
+							headerCenterHost={headerCenterHost}
+							headerActionsHost={headerActionsHost}
+							onOpenPage={(path) => void useNotebookStore.getState().selectPage(path)}
+						/>
+					) : state.view === "page" ? (
+						<PageView sidebarCollapsed={isSidebarCollapsed} headerActionsHost={headerActionsHost} />
+					) : null}
+				</PanelErrorBoundary>
 			</TabPanel>
 		</section>
 	);

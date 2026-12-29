@@ -244,14 +244,7 @@
 		"recent": "最近文件",
 		"fileCount": "{{count}} 个文件",
 		"fileType": "文件类型",
-		"types": {
-			"all": "全部",
-			"doc": "文档",
-			"ppt": "演示",
-			"xls": "表格",
-			"image": "图片",
-			"code": "代码"
-		},
+		"types": { "all": "全部", "doc": "文档", "ppt": "演示", "xls": "表格", "image": "图片", "code": "代码" },
 		"newFolder": "新建文件夹",
 		"folderNameLabel": "文件夹名称",
 		"folderNamePlaceholder": "输入文件夹名称…",
@@ -788,6 +781,25 @@
 			"empty": "暂无待审阅事项。",
 			"noMatches": "当前筛选条件下暂无待审阅事项。",
 			"searchPlaceholder": "搜索待审阅…",
+			"filterAriaLabel": "审阅类型",
+			"sortNewest": "最新优先",
+			"sortOldest": "最早优先",
+			"resetFilters": "清空筛选",
+			"sourcePrefix": "来源",
+			"relatedPages": "相关页面",
+			"comparePages": "对照查看",
+			"compareDialogTitle": "对照相关页面",
+			"compareLeftPane": "左侧页面",
+			"compareRightPane": "右侧页面",
+			"pagePreviewTitle": "页面预览",
+			"loadingPage": "正在加载页面…",
+			"keywordDialogTitle": "搜索笔记 · {{keyword}}",
+			"noKeywordMatches": "未找到包含该关键词的笔记页面",
+			"filterInSidebar": "在侧栏筛选",
+			"backToResults": "返回搜索结果",
+			"resolveViaChatHint": "通过对话处理",
+			"sentToChat": "已发送至对话处理",
+			"sentShort": "已发送",
 			"handleInChat": "交由 AI 处理",
 			"chatPrompt": "请帮我处理笔记本中的这条待审阅事项（{{action}}）：\n- 类型：{{type}}\n- 标题：{{title}}\n- 说明：{{description}}\n- 相关页面：{{pages}}",
 			"chatPromptDefault": "请帮我处理笔记本中的这条待审阅事项：\n- 类型：{{type}}\n- 标题：{{title}}\n- 说明：{{description}}\n- 相关页面：{{pages}}",
@@ -857,6 +869,8 @@
 		"openWithApp": "使用其他应用打开",
 		"openIn": "打开方式",
 		"openInPreview": "在文件预览中打开",
+		"expandMoreFiles": "展开其余 {{count}} 个文件",
+		"collapseMoreFiles": "收起多余文件",
 		"openWithAppFailed": "无法打开文件，请检查文件是否存在及默认应用设置。",
 		"workspace": "工作区",
 		"refresh": "刷新",
@@ -935,9 +949,7 @@
 		"streamingLines": "行",
 		"streamingHint": "长内容正在右侧生成，聊天区只保留摘要。",
 		"streamingWaiting": "等待模型开始输出…",
-		"streamingClose": "关闭生成预览",
-		"expandMoreFiles": "展开其余 {{count}} 个文件",
-		"collapseMoreFiles": "收起多余文件"
+		"streamingClose": "关闭生成预览"
 	},
 	"wordEditor": {
 		"title": "文档编辑",
@@ -2060,21 +2072,21 @@
 		"loaded": "已载入"
 	},
 	"settings": {
-		"thinking": {
-			"level": "思考强度（可选）",
-			"default": "默认（保留原有行为）",
-			"hint": "需先勾选“支持推理”。选项来自模型能力表，只列出该模型支持的档位；不在能力表里的模型显示通用档位，可用值取决于模型、提供方和 API 类型。这里是该模型的默认档位：对话没有单独设置时沿用，后台任务（选技能、知识库）也用它。部分模型不支持调节强度，或不允许关闭推理。",
-			"levels": {
-				"off": "关闭",
-				"on": "开启",
-				"minimal": "最低",
-				"low": "低",
-				"medium": "中",
-				"high": "高",
-				"xhigh": "超高",
-				"max": "最高"
-			}
-		},
+    "thinking": {
+      "level": "思考强度（可选）",
+      "default": "默认（保留原有行为）",
+      "hint": "需先勾选“支持推理”。选项来自模型能力表，只列出该模型支持的档位；不在能力表里的模型显示通用档位，可用值取决于模型、提供方和 API 类型。这里是该模型的默认档位：对话没有单独设置时沿用，后台任务（选技能、知识库）也用它。部分模型不支持调节强度，或不允许关闭推理。",
+      "levels": {
+        "off": "关闭",
+        "on": "开启",
+        "minimal": "最低",
+        "low": "低",
+        "medium": "中",
+        "high": "高",
+        "xhigh": "超高",
+        "max": "最高"
+      }
+    },
 		"title": "设置",
 		"aboutOverview": "运行概览",
 		"diagnostics": {
@@ -2844,6 +2856,8 @@
 	},
 	"chat": {
 		"welcomePlaceholder": "有什么想学习或实践的？发送消息开始…",
+		"unavailableSkillRemovedNotice": "已移除当前工作区不可用的技能「{{name}}」",
+		"unavailableSkillsRemovedNotice": "已移除当前工作区不可用的技能：{{names}}",
 		"btwBroughtIn": {
 			"badge": "已从随便问问带入",
 			"question": "提问",
@@ -3340,6 +3354,9 @@
 		"expandFullContent": "展开完整内容",
 		"collapseFullContent": "收起完整内容",
 		"composerPlaceholder": "输入消息…",
+		"composerPlaceholderQuestionQueue": "输入加入队列，或 ⌘/Ctrl+Enter 取消问卷并自由回复…",
+		"composerPlaceholderQuestionSteer": "直接输入将取消上方问卷并自由回复…",
+		"composerPlaceholderQuestionRestored": "完成上方问卷，或直接输入自由回复…",
 		"minimap": {
 			"navigation": "当前对话导航",
 			"jumpToTurn": "跳转到第 {{count}} 轮：{{title}}",
@@ -3413,12 +3430,7 @@
 			"workspaceLoading": "正在加载工作区文件…",
 			"workspaceNoMatch": "工作区暂无匹配该规则的文件",
 			"removeBinding": "移除绑定"
-		},
-		"composerPlaceholderQuestionRestored": "完成上方问卷，或直接输入自由回复…",
-		"composerPlaceholderQuestionSteer": "直接输入将取消上方问卷并自由回复…",
-		"composerPlaceholderQuestionQueue": "输入加入队列，或 ⌘/Ctrl+Enter 取消问卷并自由回复…",
-		"unavailableSkillRemovedNotice": "已移除当前工作区不可用的技能「{{name}}」",
-		"unavailableSkillsRemovedNotice": "已移除当前工作区不可用的技能：{{names}}"
+		}
 	},
 	"question": {
 		"questions": "问题",

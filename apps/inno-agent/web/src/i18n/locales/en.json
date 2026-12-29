@@ -244,14 +244,7 @@
 		"recent": "Recent files",
 		"fileCount": "{{count}} files",
 		"fileType": "File type",
-		"types": {
-			"all": "All",
-			"doc": "Documents",
-			"ppt": "Slides",
-			"xls": "Sheets",
-			"image": "Images",
-			"code": "Code"
-		},
+		"types": { "all": "All", "doc": "Documents", "ppt": "Slides", "xls": "Sheets", "image": "Images", "code": "Code" },
 		"newFolder": "New folder",
 		"folderNameLabel": "Folder name",
 		"folderNamePlaceholder": "Enter folder name…",
@@ -788,6 +781,25 @@
 			"empty": "No pending review items.",
 			"noMatches": "No review items match the current filter.",
 			"searchPlaceholder": "Search reviews…",
+			"filterAriaLabel": "Review categories",
+			"sortNewest": "Newest first",
+			"sortOldest": "Oldest first",
+			"resetFilters": "Clear filters",
+			"sourcePrefix": "Source",
+			"relatedPages": "Related pages",
+			"comparePages": "Compare side by side",
+			"compareDialogTitle": "Compare related pages",
+			"compareLeftPane": "Left page",
+			"compareRightPane": "Right page",
+			"pagePreviewTitle": "Page preview",
+			"loadingPage": "Loading page…",
+			"keywordDialogTitle": "Search notes · {{keyword}}",
+			"noKeywordMatches": "No notebook pages match this keyword.",
+			"filterInSidebar": "Filter in sidebar",
+			"backToResults": "Back to results",
+			"resolveViaChatHint": "Resolve via chat",
+			"sentToChat": "Sent to chat",
+			"sentShort": "Sent",
 			"handleInChat": "Resolve with AI",
 			"chatPrompt": "Please help resolve this notebook review item ({{action}}):\n- Type: {{type}}\n- Title: {{title}}\n- Description: {{description}}\n- Related pages: {{pages}}",
 			"chatPromptDefault": "Please help resolve this notebook review item:\n- Type: {{type}}\n- Title: {{title}}\n- Description: {{description}}\n- Related pages: {{pages}}",
@@ -857,6 +869,8 @@
 		"openWithApp": "Open in another app",
 		"openIn": "Open in",
 		"openInPreview": "Open in file preview",
+		"expandMoreFiles": "Show {{count}} more files",
+		"collapseMoreFiles": "Show fewer files",
 		"openWithAppFailed": "Unable to open the file. Check that it exists and a default app is configured.",
 		"workspace": "Workspace",
 		"refresh": "Refresh",
@@ -935,9 +949,7 @@
 		"streamingLines": "lines",
 		"streamingHint": "Long output is rendering on the right; chat keeps a summary.",
 		"streamingWaiting": "Waiting for output…",
-		"streamingClose": "Close generation preview",
-		"expandMoreFiles": "Show {{count}} more files",
-		"collapseMoreFiles": "Show fewer files"
+		"streamingClose": "Close generation preview"
 	},
 	"wordEditor": {
 		"title": "Document editor",
@@ -2060,21 +2072,21 @@
 		"loaded": "Loaded"
 	},
 	"settings": {
-		"thinking": {
-			"level": "Reasoning effort (optional)",
-			"default": "Default (keep existing behavior)",
-			"hint": "Enable “Supports reasoning” to use this setting. The options come from the model capability table and list only what the model supports; models missing from it show the generic levels, and what works depends on the model, provider and API type. This is the model's default level: conversations use it until a chat level is set, and background tasks (skill selection, knowledge base) use it too. Some models do not allow effort control or disabling reasoning.",
-			"levels": {
-				"off": "Off",
-				"on": "On",
-				"minimal": "Minimal",
-				"low": "Low",
-				"medium": "Medium",
-				"high": "High",
-				"xhigh": "Extra high",
-				"max": "Maximum"
-			}
-		},
+    "thinking": {
+      "level": "Reasoning effort (optional)",
+      "default": "Default (keep existing behavior)",
+      "hint": "Enable “Supports reasoning” to use this setting. The options come from the model capability table and list only what the model supports; models missing from it show the generic levels, and what works depends on the model, provider and API type. This is the model's default level: conversations use it until a chat level is set, and background tasks (skill selection, knowledge base) use it too. Some models do not allow effort control or disabling reasoning.",
+      "levels": {
+        "off": "Off",
+        "on": "On",
+        "minimal": "Minimal",
+        "low": "Low",
+        "medium": "Medium",
+        "high": "High",
+        "xhigh": "Extra high",
+        "max": "Maximum"
+      }
+    },
 		"title": "Settings",
 		"aboutOverview": "Overview",
 		"diagnostics": {
@@ -2844,6 +2856,8 @@
 	},
 	"chat": {
 		"welcomePlaceholder": "What would you like to learn or build? Send a message to start…",
+		"unavailableSkillRemovedNotice": "Removed skill unavailable in this workspace: {{name}}",
+		"unavailableSkillsRemovedNotice": "Removed skills unavailable in this workspace: {{names}}",
 		"btwBroughtIn": {
 			"badge": "Brought in from quick ask",
 			"question": "Question",
@@ -3351,6 +3365,9 @@
 		"expandFullContent": "Expand full content",
 		"collapseFullContent": "Collapse full content",
 		"composerPlaceholder": "Type a message…",
+		"composerPlaceholderQuestionQueue": "Queue a message, or ⌘/Ctrl+Enter to cancel questionnaire & reply freely…",
+		"composerPlaceholderQuestionSteer": "Type to cancel the questionnaire above and reply freely…",
+		"composerPlaceholderQuestionRestored": "Answer above, or type to reply freely…",
 		"minimap": {
 			"navigation": "Current conversation navigation",
 			"jumpToTurn": "Jump to turn {{count}}: {{title}}",
@@ -3424,12 +3441,7 @@
 			"workspaceLoading": "Loading workspace files…",
 			"workspaceNoMatch": "No workspace files match this rule",
 			"removeBinding": "Remove binding"
-		},
-		"composerPlaceholderQuestionRestored": "Answer above, or type to reply freely…",
-		"composerPlaceholderQuestionSteer": "Type to cancel the questionnaire above and reply freely…",
-		"composerPlaceholderQuestionQueue": "Queue a message, or ⌘/Ctrl+Enter to cancel questionnaire & reply freely…",
-		"unavailableSkillRemovedNotice": "Removed skill unavailable in this workspace: {{name}}",
-		"unavailableSkillsRemovedNotice": "Removed skills unavailable in this workspace: {{names}}"
+		}
 	},
 	"question": {
 		"questions": "Questions",

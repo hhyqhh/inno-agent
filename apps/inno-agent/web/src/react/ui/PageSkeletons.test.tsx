@@ -26,14 +26,19 @@ describe("Skeleton & PageSkeletons", () => {
 		expect(el?.getAttribute("aria-hidden")).toBe("true");
 	});
 
-	it("renders featured bento showcase only for skills library variant and honors showFilters", () => {
+	it("renders pack banners only when enabled for skills library variant and honors showFilters/viewMode", () => {
 		const { container: libContainer } = render(<SkillsBodySkeleton variant="library" />);
 		expect(libContainer.querySelector("section")).toBeTruthy();
+		expect(libContainer.querySelector(".grid-cols-1.gap-x-8")).toBeTruthy();
 		const libCount = libContainer.querySelectorAll("[data-skeleton='true']").length;
 
 		const { container: libNoFilters } = render(<SkillsBodySkeleton variant="library" showFilters={false} />);
 		expect(libNoFilters.querySelector("section")).toBeTruthy();
 		expect(libNoFilters.querySelectorAll("[data-skeleton='true']").length).toBeLessThan(libCount);
+
+		const { container: libNoPacks } = render(<SkillsBodySkeleton variant="library" showPacks={false} showFilters={false} viewMode="list" />);
+		expect(libNoPacks.querySelector("section")).toBeNull();
+		expect(libNoPacks.querySelector(".grid-cols-1.gap-x-8")).toBeNull();
 
 		const { container: mineContainer } = render(<SkillsBodySkeleton variant="mine" />);
 		expect(mineContainer.querySelector("section")).toBeNull();

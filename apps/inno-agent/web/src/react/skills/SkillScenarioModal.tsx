@@ -89,9 +89,9 @@ export function SkillScenarioModal({
 		<Dialog
 			label={t("skills.chooseScenarioTitle", { name: friendlyName, defaultValue: `选择 ${friendlyName} 的使用场景` })}
 			onClose={onClose}
-			className="m-auto max-h-[85vh] w-[min(520px,calc(100vw-32px))] overflow-hidden rounded-2xl border border-[var(--inno-border)] bg-[var(--inno-background)] p-0 text-[var(--inno-text)] shadow-[var(--inno-shadow-panel)]"
+			className="m-auto flex max-h-[min(85vh,100%)] w-[min(520px,calc(100vw-32px))] flex-col overflow-hidden rounded-2xl border border-[var(--inno-border)] bg-[var(--inno-background)] p-0 text-[var(--inno-text)] shadow-[var(--inno-shadow-panel)]"
 		>
-			<div className="flex max-h-[85vh] flex-col">
+			<div className="flex min-h-0 flex-1 flex-col">
 				<div className="shrink-0 px-6 pb-2 pt-5">
 					<h3 className="text-lg font-semibold tracking-tight text-[var(--inno-text)]">
 						{t("skills.chooseScenarioTitle", { name: friendlyName, defaultValue: `选择 ${friendlyName} 的使用场景` })}

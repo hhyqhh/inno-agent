@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { ChevronRight, Puzzle } from "lucide-react";
+import { Puzzle } from "lucide-react";
 import { useShallow } from "zustand/react/shallow";
 import { useSkillsStore } from "../stores/skills-store.js";
 import { useWorkspacesStore } from "../stores/workspaces-store.js";
@@ -19,7 +19,6 @@ import type { SkillInfo, SkillLibraryItem } from "../types/skills.js";
 import { groupByCategory, matchesQuery } from "../utils/category-grouping.js";
 import { getFriendlySkillDescription, getFriendlySkillName } from "../i18n/skill-descriptions.js";
 import {
-	Button,
 	hasOpenModalDialog,
 	pushNotice,
 	SkillsBodySkeleton,
@@ -28,7 +27,14 @@ import {
 	WORKBENCH_PAGE_SCROLL_CLASS,
 } from "./ui/index.js";
 import { InstalledSkillRow, LibrarySkillRow } from "./skills/SkillRow.js";
-import { FEATURED_COUNT, FeaturedSkillsShowcase, pickFeaturedNames } from "./skills/FeaturedSkillsShowcase.js";
+import {
+	getRecommendedRank,
+	resolvePackSkills,
+	SKILL_PACKS,
+	SkillPackHeader,
+	SkillPackShowcase,
+	type SkillPackId,
+} from "./skills/FeaturedSkillsShowcase.js";
 import { SkillDetailModal } from "./skills/SkillDetailModal.js";
 import { SkillDetailView } from "./skills/SkillDetailView.js";
 import { SkillScenarioModal } from "./skills/SkillScenarioModal.js";
@@ -40,13 +46,16 @@ import {
 import {
 	SkillsPanelFilterBar,
 	SkillsPanelTopBar,
+	SkillsToolbarActions,
 	type LibrarySort,
 	type SkillsTab,
+	type SkillsViewMode,
 } from "./skills/SkillsPanelHeader.js";
 
 /* ---------- Main SkillsPanel ---------- */
 
-const ALL_VIEW_GROUP_LIMIT = 6;
+const PREFERRED_CATEGORY_ORDER = ["教学辅导", "研究检索", "内容创作", "文档处理", "开发工具", "家庭教育"] as const;
+const PREFERRED_CATEGORY_RANK = new Map<string, number>(PREFERRED_CATEGORY_ORDER.map((cat, idx) => [cat, idx]));
 
 export function SkillsPanel() {
 	const { t, i18n } = useTranslation();
@@ -108,9 +117,11 @@ export function SkillsPanel() {
 	const [query, setQuery] = useState("");
 	const [searchOpen, setSearchOpen] = useState(false);
 	const [categoryFilter, setCategoryFilter] = useState<string | null>(null);
-	const [librarySort, setLibrarySort] = useState<LibrarySort>("default");
+	const [activePackId, setActivePackId] = useState<SkillPackId | null>(null);
+	const [packBatchIndex, setPackBatchIndex] = useState(0);
+	const [librarySort, setLibrarySort] = useState<LibrarySort>("recommended");
 	const [hideInstalled, setHideInstalled] = useState(false);
-	const [featuredNames, setFeaturedNames] = useState<string[]>([]);
+	const [viewMode, setViewMode] = useState<SkillsViewMode>("grid");
 	const [isStartingGenerator, setIsStartingGenerator] = useState(false);
 	const [previewLibraryName, setPreviewLibraryName] = useState<string | null>(null);
 	const [scenarioSkillName, setScenarioSkillName] = useState<string | null>(null);
@@ -211,8 +222,10 @@ export function SkillsPanel() {
 				return;
 			}
 		}
-		const prefill = prompt ? `/skill:${skillName} ${prompt}` : `/skill:${skillName} `;
-		useChatStore.getState().setPendingComposerDraft(prefill);
+		useChatStore.getState().setPendingComposerSkill({
+			key: skillName,
+			...(prompt ? { prompt } : {}),
+		});
 		if (workspaceId) {
 			useSessionsStore.getState().beginNewSessionIn(workspaceId);
 		} else {
@@ -312,82 +325,75 @@ export function SkillsPanel() {
 		void runBatchUpdate(updatableItems.map((item) => item.name));
 	}, [updatableItems, updatableModifiedItems.length, isBatchUpdating, runBatchUpdate]);
 
-	useEffect(() => {
-		if (state.library.length < 6) {
-			setFeaturedNames([]);
-			return;
-		}
-		setFeaturedNames((prev) => {
-			const available = new Set(state.library.map((item) => item.name));
-			const validPrev = prev.filter((name) => available.has(name));
-			if (validPrev.length === FEATURED_COUNT) return prev;
-			return pickFeaturedNames(state.library, new Set(), false);
-		});
-	}, [state.library]);
-
-	const featuredEntries = useMemo(() => {
-		if (featuredNames.length < FEATURED_COUNT) return [];
-		const byName = new Map(state.library.map((item) => [item.name, item]));
-		const uncategorized = t("skills.uncategorized");
-		return featuredNames
-			.map((name) => byName.get(name))
-			.filter((item): item is SkillLibraryItem => Boolean(item))
-			.map((item) => {
-				const cat = item.category?.trim() || uncategorized;
-				return {
-					item,
-					category: cat,
-					categoryLabel: cat === uncategorized ? cat : t(`categories.${cat}`, cat),
-				};
-			});
-	}, [featuredNames, state.library, t]);
-
-	function handleShuffleFeatured() {
-		setFeaturedNames((prev) => pickFeaturedNames(state.library, new Set(prev), true));
-	}
-
 	const uncategorizedLabel = t("skills.uncategorized");
+	const activePack = useMemo(
+		() => (tab === "library" && activePackId ? SKILL_PACKS.find((pack) => pack.id === activePackId) ?? null : null),
+		[tab, activePackId],
+	);
+
 	const sourceItems = useMemo<(SkillInfo | SkillLibraryItem)[]>(() => {
 		if (tab === "library") {
-			const filtered = hideInstalled ? state.library.filter((item) => !item.installed) : state.library;
-			if (librarySort === "name") {
-				return [...filtered].sort((a, b) =>
-					getFriendlySkillName(a.name, i18n.language, state.displayCopies[a.name]).localeCompare(
-						getFriendlySkillName(b.name, i18n.language, state.displayCopies[b.name]),
-						i18n.language,
-					),
-				);
-			}
-			return filtered;
+			const base = activePack ? resolvePackSkills(activePack, libraryByName) : state.library;
+			return hideInstalled ? base.filter((item) => !item.installed) : base;
 		}
 		// Fall back to the library's category when an older local SKILL.md lacks frontmatter category.
 		return state.skills.map((skill) => resolveSkillWithCategory(skill) ?? skill);
-	}, [tab, state.skills, state.library, librarySort, hideInstalled, i18n.language, state.displayCopies, resolveSkillWithCategory]);
+	}, [tab, activePack, libraryByName, state.skills, state.library, hideInstalled, resolveSkillWithCategory]);
 
-	const groups = useMemo(
-		() => groupByCategory(
-			sourceItems.filter((s) => matchesQuery(
-				{
-					...s,
-					name: `${s.name} ${getFriendlySkillName(s.name, i18n.language, state.displayCopies[s.name])}`,
-					description: getFriendlySkillDescription(s.name, i18n.language, state.displayCopies[s.name]),
-				},
-				query,
-				s.category ? t(`categories.${s.category}`, s.category) : undefined,
-			)),
-			uncategorizedLabel,
-		),
-		[sourceItems, query, uncategorizedLabel, t, i18n.language, state.displayCopies],
+	const matchedItems = useMemo(
+		() => sourceItems.filter((s) => matchesQuery(
+			{
+				...s,
+				name: `${s.name} ${getFriendlySkillName(s.name, i18n.language, state.displayCopies[s.name])}`,
+				description: getFriendlySkillDescription(s.name, i18n.language, state.displayCopies[s.name]),
+			},
+			query,
+			s.category ? t(`categories.${s.category}`, s.category) : undefined,
+		)),
+		[sourceItems, query, t, i18n.language, state.displayCopies],
 	);
-	const visibleGroups = useMemo(
-		() => (categoryFilter ? groups.filter(([cat]) => cat === categoryFilter) : groups),
-		[groups, categoryFilter],
-	);
-	const totalMatched = useMemo(() => groups.reduce((sum, [, items]) => sum + items.length, 0), [groups]);
+
+	const categoryEntries = useMemo<[string, number][]>(() => {
+		const groups = groupByCategory(matchedItems, uncategorizedLabel);
+		groups.sort(([a], [b]) => {
+			if (a === uncategorizedLabel) return 1;
+			if (b === uncategorizedLabel) return -1;
+			const rankA = PREFERRED_CATEGORY_RANK.get(a) ?? Number.MAX_SAFE_INTEGER;
+			const rankB = PREFERRED_CATEGORY_RANK.get(b) ?? Number.MAX_SAFE_INTEGER;
+			if (rankA !== rankB) return rankA - rankB;
+			return a.localeCompare(b, i18n.language);
+		});
+		return groups.map(([cat, items]) => [cat, items.length]);
+	}, [matchedItems, uncategorizedLabel, i18n.language]);
+
+	const visibleItems = useMemo<(SkillInfo | SkillLibraryItem)[]>(() => {
+		const filtered = categoryFilter && !activePack
+			? matchedItems.filter((item) => (item.category?.trim() || uncategorizedLabel) === categoryFilter)
+			: matchedItems;
+		if (librarySort === "name") {
+			return [...filtered].sort((a, b) =>
+				getFriendlySkillName(a.name, i18n.language, state.displayCopies[a.name]).localeCompare(
+					getFriendlySkillName(b.name, i18n.language, state.displayCopies[b.name]),
+					i18n.language,
+				),
+			);
+		}
+		if (activePack) return filtered;
+		return [...filtered].sort((a, b) => getRecommendedRank(a.name) - getRecommendedRank(b.name));
+	}, [matchedItems, categoryFilter, activePack, uncategorizedLabel, librarySort, i18n.language, state.displayCopies]);
+
+	const totalMatched = matchedItems.length;
 
 	function switchTab(next: SkillsTab) {
 		setTab(next);
 		setCategoryFilter(null);
+		setActivePackId(null);
+	}
+
+	function handleSelectPack(packId: SkillPackId) {
+		setCategoryFilter(null);
+		setQuery("");
+		setActivePackId(packId);
 	}
 
 	const sharedDialogs = (
@@ -483,49 +489,96 @@ export function SkillsPanel() {
 	}
 
 	const isLibraryTab = tab === "library";
+	const isTabLoading = isLibraryTab ? state.isLoadingLibrary : state.isLoading;
 	const isEmptySource = isLibraryTab ? state.library.length === 0 : state.skills.length === 0;
+	const shouldShowPacks = isLibraryTab && !activePack && categoryFilter === null && !query.trim() && !hideInstalled;
+	const replaceChromeWithSkeleton = isTabLoading && isEmptySource;
 
 	return (
 		<div className={`skills-panel-scroll ${WORKBENCH_PAGE_SCROLL_CLASS}`}>
-			<div className={WORKBENCH_PAGE_CONTAINER_CLASS}>
-				{/* Top Bar: Tabs + right actions (Refresh -> Search -> + Add menu) */}
-				<SkillsPanelTopBar
-					tab={tab}
-					skillsCount={state.skills.length}
-					query={query}
-					searchOpen={searchOpen}
-					searchInputRef={searchInputRef}
-					uploadRef={uploadRef}
-					isStartingGenerator={isStartingGenerator}
-					isUploading={state.isUploading}
-					onSwitchTab={switchTab}
-					onQueryChange={setQuery}
-					onSearchOpenChange={setSearchOpen}
-					onReload={() => void (isLibraryTab ? useSkillsStore.getState().loadLibrary(true) : useSkillsStore.getState().reload())}
-					onUpload={handleUpload}
-					onStartGenerator={() => void startSkillGenerator()}
-				/>
+			<div className={`@container ${WORKBENCH_PAGE_CONTAINER_CLASS}`}>
+				{activePack ? (
+					<SkillPackHeader
+						pack={activePack}
+						count={totalMatched}
+						query={query}
+						searchOpen={searchOpen}
+						searchInputRef={searchInputRef}
+						onBack={() => {
+							setActivePackId(null);
+							setQuery("");
+						}}
+						onQueryChange={setQuery}
+						onSearchOpenChange={setSearchOpen}
+						actions={
+							<SkillsToolbarActions
+								isLibraryTab={isLibraryTab}
+								hasInstalledInLibrary={hasInstalledInLibrary}
+								updatableCount={updatableItems.length}
+								isBatchUpdating={isBatchUpdating}
+								hideInstalled={hideInstalled}
+								librarySort={librarySort}
+								viewMode={viewMode}
+								onRequestBatchUpdate={handleRequestBatchUpdate}
+								onToggleHideInstalled={() => setHideInstalled((prev) => !prev)}
+								onLibrarySortChange={setLibrarySort}
+								onToggleViewMode={() => setViewMode((prev) => (prev === "grid" ? "list" : "grid"))}
+							/>
+						}
+					/>
+				) : (
+					/* Top Bar: Tabs + right actions (Search -> Refresh -> + Add menu) */
+					<SkillsPanelTopBar
+						tab={tab}
+						skillsCount={state.skills.length}
+						query={query}
+						searchOpen={searchOpen}
+						searchInputRef={searchInputRef}
+						uploadRef={uploadRef}
+						isStartingGenerator={isStartingGenerator}
+						isUploading={state.isUploading}
+						onSwitchTab={switchTab}
+						onQueryChange={setQuery}
+						onSearchOpenChange={setSearchOpen}
+						onReload={() => void (isLibraryTab ? useSkillsStore.getState().loadLibrary(true) : useSkillsStore.getState().reload())}
+						onUpload={handleUpload}
+						onStartGenerator={() => void startSkillGenerator()}
+					/>
+				)}
 
 				<TabPanel
 					id="skills-source-panel"
-					labelledBy={`skills-source-tab-${tab}`}
+					labelledBy={activePack ? undefined : `skills-source-tab-${tab}`}
 				>
-					<SkillsPanelFilterBar
-						groups={groups}
-						totalMatched={totalMatched}
-						categoryFilter={categoryFilter}
-						uncategorizedLabel={uncategorizedLabel}
-						isLibraryTab={isLibraryTab}
-						hasInstalledInLibrary={hasInstalledInLibrary}
-						updatableCount={updatableItems.length}
-						isBatchUpdating={isBatchUpdating}
-						hideInstalled={hideInstalled}
-						librarySort={librarySort}
-						onCategoryFilterChange={setCategoryFilter}
-						onRequestBatchUpdate={handleRequestBatchUpdate}
-						onToggleHideInstalled={() => setHideInstalled((prev) => !prev)}
-						onToggleLibrarySort={() => setLibrarySort((prev) => (prev === "default" ? "name" : "default"))}
-					/>
+					{!replaceChromeWithSkeleton && shouldShowPacks ? (
+						<SkillPackShowcase
+							libraryByName={libraryByName}
+							batchIndex={packBatchIndex}
+							onShuffle={() => setPackBatchIndex((prev) => prev + 1)}
+							onSelectPack={handleSelectPack}
+						/>
+					) : null}
+
+					{!replaceChromeWithSkeleton && !activePack ? (
+						<SkillsPanelFilterBar
+							categoryEntries={categoryEntries}
+							totalMatched={totalMatched}
+							categoryFilter={categoryFilter}
+							uncategorizedLabel={uncategorizedLabel}
+							isLibraryTab={isLibraryTab}
+							hasInstalledInLibrary={hasInstalledInLibrary}
+							updatableCount={updatableItems.length}
+							isBatchUpdating={isBatchUpdating}
+							hideInstalled={hideInstalled}
+							librarySort={librarySort}
+							viewMode={viewMode}
+							onCategoryFilterChange={setCategoryFilter}
+							onRequestBatchUpdate={handleRequestBatchUpdate}
+							onToggleHideInstalled={() => setHideInstalled((prev) => !prev)}
+							onLibrarySortChange={setLibrarySort}
+							onToggleViewMode={() => setViewMode((prev) => (prev === "grid" ? "list" : "grid"))}
+						/>
+					) : null}
 
 					{(isLibraryTab ? state.libraryError : state.error) ? (
 						<div className="mb-3 rounded-lg bg-[var(--inno-danger-bg)] px-3 py-2 text-xs text-[var(--inno-danger)]">
@@ -534,10 +587,12 @@ export function SkillsPanel() {
 					) : null}
 
 					{/* Body */}
-					{(isLibraryTab ? state.isLoadingLibrary : state.isLoading) ? (
+					{isTabLoading ? (
 						<SkillsBodySkeleton
 							variant={isLibraryTab ? "library" : "mine"}
-							showFilters={!(groups.length > 1 || Boolean(categoryFilter) || updatableItems.length > 0 || (isLibraryTab && hasInstalledInLibrary))}
+							showPacks={replaceChromeWithSkeleton && shouldShowPacks}
+							showFilters={replaceChromeWithSkeleton && !activePack}
+							viewMode={viewMode}
 						/>
 					) : isEmptySource ? (
 						tab === "mine" ? (
@@ -552,87 +607,57 @@ export function SkillsPanel() {
 								<div className="mb-1.5 text-base font-semibold text-[var(--inno-text)]">{t("skills.libraryEmpty")}</div>
 							</div>
 						)
-					) : totalMatched === 0 ? (
+					) : visibleItems.length === 0 ? (
 						<div className="py-16 text-center text-sm text-[var(--inno-text-muted)]">{t("skills.noResults")}</div>
 					) : (
-						<>
-							{isLibraryTab && categoryFilter === null && !query.trim() && !hideInstalled && featuredEntries.length === FEATURED_COUNT ? (
-								<FeaturedSkillsShowcase
-									entries={featuredEntries}
-									displayCopies={state.displayCopies}
-									importing={state.importing}
-									installedNames={installedNames}
-									canShuffle={state.library.length > FEATURED_COUNT}
-									onShuffle={handleShuffleFeatured}
-									onOpen={(name) => setPreviewLibraryName(name)}
-									onImport={(name) => void useSkillsStore.getState().importFromLibrary(name)}
-									onUse={(name) => setScenarioSkillName(name)}
-								/>
-							) : null}
-
-							{visibleGroups.map(([category, items]) => {
-								const canCollapse = categoryFilter === null && !query.trim() && items.length > ALL_VIEW_GROUP_LIMIT;
-								const displayedItems = canCollapse ? items.slice(0, ALL_VIEW_GROUP_LIMIT) : items;
-								return (
-									<div key={category} className="mb-7">
-										<div className="mb-2.5 mt-1 flex items-center justify-between gap-2 px-0.5">
-											<div className="flex items-baseline gap-2">
-												<span className="text-xs font-medium text-[var(--inno-text-subtle)]">
-													{category === uncategorizedLabel ? category : t(`categories.${category}`, category)}
-												</span>
-												<span className="text-xs tabular-nums text-[var(--inno-text-subtle)]">· {items.length}</span>
-											</div>
-											{canCollapse ? (
-												<Button
-													variant="ghost"
-													size="compact"
-													shape="pill"
-													className="text-xs font-normal text-[var(--inno-text-subtle)] hover:text-[var(--inno-text)]"
-													onClick={() => setCategoryFilter(category)}
-												>
-													<span>{t("skills.viewAllInCategory", { count: items.length, defaultValue: `查看全部 ${items.length} 项` })}</span>
-													<ChevronRight size={13} />
-												</Button>
-											) : null}
-										</div>
-										<div className="grid min-w-0 grid-cols-1 gap-3 md:grid-cols-2">
-											{isLibraryTab
-												? (displayedItems as SkillLibraryItem[]).map((item) => (
-														<LibrarySkillRow
-															key={item.name}
-															item={item}
-															displayCopy={state.displayCopies[item.name]}
-															category={category}
-															isImporting={state.importing.has(item.name)}
-															workspaceUsages={getSkillWorkspaceUsages(item.name, workspaces)}
-															onManageWorkspaces={installedNames.has(item.name) ? () => setManagingWorkspacesSkillName(item.name) : undefined}
-															onOpen={() => setPreviewLibraryName(item.name)}
-															onImport={() => void useSkillsStore.getState().importFromLibrary(item.name)}
-															onUpdate={item.installed && (item.hasUpdate || state.importing.has(item.name)) ? () => requestSkillUpdate(item.name) : undefined}
-															onUse={installedNames.has(item.name) ? () => setScenarioSkillName(item.name) : undefined}
-														/>
-													))
-												: (displayedItems as SkillInfo[]).map((skill) => (
-														<InstalledSkillRow
-															key={skill.name}
-															skill={skill}
-															displayCopy={state.displayCopies[skill.name]}
-															category={category}
-															hasUpdate={Boolean(libraryByName.get(skill.name)?.hasUpdate)}
-															isUpdating={state.importing.has(skill.name)}
-															workspaceUsages={getSkillWorkspaceUsages(skill.name, workspaces)}
-															onManageWorkspaces={() => setManagingWorkspacesSkillName(skill.name)}
-															onOpen={() => void useSkillsStore.getState().selectSkill(skill.name)}
-															onUpdate={libraryByName.get(skill.name)?.hasUpdate || state.importing.has(skill.name) ? () => requestSkillUpdate(skill.name) : undefined}
-															onUse={() => setScenarioSkillName(skill.name)}
-															onRemove={() => setPendingDeleteName(skill.name)}
-														/>
-													))}
-										</div>
-									</div>
-								);
-							})}
-						</>
+						<div
+							className={
+								viewMode === "list"
+									? "flex min-w-0 flex-col"
+									: "grid min-w-0 grid-cols-1 gap-x-8 @[640px]:grid-cols-2 @[920px]:grid-cols-3"
+							}
+						>
+							{isLibraryTab
+								? (visibleItems as SkillLibraryItem[]).map((item) => {
+										const category = item.category?.trim() || uncategorizedLabel;
+										return (
+											<LibrarySkillRow
+												key={item.name}
+												item={item}
+												displayCopy={state.displayCopies[item.name]}
+												category={category}
+												viewMode={viewMode}
+												isImporting={state.importing.has(item.name)}
+												workspaceUsages={getSkillWorkspaceUsages(item.name, workspaces)}
+												onManageWorkspaces={installedNames.has(item.name) ? () => setManagingWorkspacesSkillName(item.name) : undefined}
+												onOpen={() => setPreviewLibraryName(item.name)}
+												onImport={() => void useSkillsStore.getState().importFromLibrary(item.name)}
+												onUpdate={item.installed && (item.hasUpdate || state.importing.has(item.name)) ? () => requestSkillUpdate(item.name) : undefined}
+												onUse={installedNames.has(item.name) ? () => setScenarioSkillName(item.name) : undefined}
+											/>
+										);
+									})
+								: (visibleItems as SkillInfo[]).map((skill) => {
+										const category = skill.category?.trim() || uncategorizedLabel;
+										return (
+											<InstalledSkillRow
+												key={skill.name}
+												skill={skill}
+												displayCopy={state.displayCopies[skill.name]}
+												category={category}
+												viewMode={viewMode}
+												hasUpdate={Boolean(libraryByName.get(skill.name)?.hasUpdate)}
+												isUpdating={state.importing.has(skill.name)}
+												workspaceUsages={getSkillWorkspaceUsages(skill.name, workspaces)}
+												onManageWorkspaces={() => setManagingWorkspacesSkillName(skill.name)}
+												onOpen={() => void useSkillsStore.getState().selectSkill(skill.name)}
+												onUpdate={libraryByName.get(skill.name)?.hasUpdate || state.importing.has(skill.name) ? () => requestSkillUpdate(skill.name) : undefined}
+												onUse={() => setScenarioSkillName(skill.name)}
+												onRemove={() => setPendingDeleteName(skill.name)}
+											/>
+										);
+									})}
+						</div>
 					)}
 				</TabPanel>
 			</div>

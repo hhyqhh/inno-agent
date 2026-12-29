@@ -6,116 +6,114 @@ import { Skeleton } from "./Skeleton.js";
  * panels render identical placeholder geometry without breaking code splitting.
  */
 
-const SKILL_FILTER_WIDTHS = ["w-16", "w-20", "w-20", "w-16", "w-24"] as const;
+const SKILL_LIBRARY_FILTER_WIDTHS = ["w-14", "w-20", "w-20", "w-20", "w-20", "w-20", "w-20"] as const;
+const SKILL_MINE_FILTER_WIDTHS = ["w-14", "w-20", "w-20", "w-20"] as const;
 
 export function SkillsBodySkeleton({
 	variant = "library",
 	showFilters = true,
+	showPacks,
+	viewMode = "grid",
 }: {
 	variant?: "library" | "mine";
 	showFilters?: boolean;
+	showPacks?: boolean;
+	viewMode?: "grid" | "list";
 }) {
 	const isLibrary = variant === "library";
+	const shouldShowPacks = showPacks ?? isLibrary;
+	const filterWidths = isLibrary ? SKILL_LIBRARY_FILTER_WIDTHS : SKILL_MINE_FILTER_WIDTHS;
+	const rowCount = viewMode === "list" ? 6 : 9;
 
 	return (
-		<div role="status" aria-busy="true">
-			{/* Category filter pills + right sort/filter controls */}
-			{showFilters ? (
-				<div className="mb-5 flex flex-wrap items-center justify-between gap-2 py-1">
-					<div className="flex flex-wrap items-center gap-1.5">
-						{SKILL_FILTER_WIDTHS.map((width, index) => (
-							<Skeleton key={index} className={`h-7 ${width} rounded-full`} />
-						))}
-					</div>
-					{isLibrary ? (
-						<div className="flex shrink-0 items-center gap-1.5">
-							<Skeleton className="h-7 w-24 rounded-full" />
-							<Skeleton className="h-7 w-16 rounded-full" />
-						</div>
-					) : null}
-				</div>
-			) : null}
-
-			{/* Featured asymmetric bento showcase (library tab) */}
-			{isLibrary ? (
-				<section className="mb-7">
+		<div className="@container" role="status" aria-busy="true">
+			{/* Curated 3-pack banner row (library tab) */}
+			{shouldShowPacks ? (
+				<section className="mb-5">
 					<div className="mb-2.5 flex items-center justify-between gap-2 px-0.5">
 						<div className="flex items-center gap-2">
-							<Skeleton className="h-3.5 w-16" />
-							<Skeleton className="hidden h-3 w-40 sm:block" />
+							<Skeleton className="h-3.5 w-14" />
+							<Skeleton className="h-3 w-8" />
 						</div>
 						<Skeleton className="h-5 w-14 rounded-full" />
 					</div>
-
-					<div className="grid min-w-0 grid-cols-1 overflow-hidden rounded-lg border border-[var(--inno-border)] bg-[var(--inno-surface)] md:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)]">
-						{/* Lead spotlight card */}
-						<div className="flex min-w-0 flex-col justify-between border-b border-[var(--inno-border)] p-5 md:border-b-0 md:border-r">
-							<div>
-								<div className="flex items-start justify-between gap-3">
-									<Skeleton className="h-12 w-12 shrink-0 rounded-xl" />
-									<Skeleton className="h-5 w-16 rounded-full" />
+					<div className="grid min-w-0 grid-cols-1 gap-3 @[600px]:grid-cols-3 @[920px]:gap-4">
+						{Array.from({ length: 3 }).map((_, index) => (
+							<div
+								key={index}
+								className="relative flex h-[140px] min-w-0 flex-col justify-between overflow-hidden rounded-2xl border border-[var(--inno-border)] bg-[var(--inno-surface)] p-5 @[920px]:h-[154px] @[920px]:p-6"
+							>
+								<div className="relative z-10 max-w-[66%] space-y-2">
+									<Skeleton className="h-4 w-24 @[920px]:h-5 @[920px]:w-28" />
+									<Skeleton className="h-3 w-28 @[920px]:w-32" />
 								</div>
-								<div className="mt-4 space-y-2">
-									<Skeleton className="h-4 w-36" />
-									<Skeleton className="h-3.5 w-full" />
-									<Skeleton className="h-3.5 w-5/6" />
-									<Skeleton className="h-3.5 w-2/3" />
-								</div>
+								<Skeleton className="relative z-10 h-3 w-16" />
+								<Skeleton className="absolute bottom-3 right-3 h-[76px] w-[76px] rounded-xl opacity-50 @[920px]:h-[88px] @[920px]:w-[88px]" />
 							</div>
-							<div className="mt-5 flex min-h-8 items-center justify-between gap-3 pt-1">
-								<Skeleton className="h-3 w-14" />
-								<Skeleton className="h-8 w-20 rounded-full" />
-							</div>
-						</div>
-
-						{/* Two stacked secondary picks */}
-						<div className="flex min-w-0 flex-col divide-y divide-[var(--inno-border)]">
-							{Array.from({ length: 2 }).map((_, index) => (
-								<div key={index} className="flex flex-1 items-center gap-3.5 px-4 py-3.5">
-									<Skeleton className="h-10 w-10 shrink-0 rounded-lg" />
-									<div className="min-w-0 flex-1 space-y-2">
-										<div className="flex items-center gap-2">
-											<Skeleton className="h-4 w-28" />
-											<Skeleton className="hidden h-4 w-12 rounded-full sm:block" />
-										</div>
-										<Skeleton className="h-3 w-full" />
-										<Skeleton className="h-3 w-3/4" />
-									</div>
-									<div className="flex min-w-[88px] shrink-0 justify-end">
-										<Skeleton className="h-7 w-16 rounded-full" />
-									</div>
-								</div>
-							))}
-						</div>
+						))}
 					</div>
 				</section>
 			) : null}
 
-			{/* Categorized 2-column skill card grid */}
-			<div className="mb-7">
-				<div className="mb-2.5 mt-1 flex items-center justify-between gap-2 px-0.5">
-					<Skeleton className="h-3.5 w-24" />
-					<Skeleton className="h-4 w-20 rounded-full" />
+			{/* Category filter pills + right filter/sort & view toggle */}
+			{showFilters ? (
+				<div className="mb-1 flex flex-wrap items-center justify-between gap-2 border-b border-[var(--inno-border)] pb-2.5">
+					<div className="flex flex-wrap items-center gap-1.5">
+						{filterWidths.map((width, index) => (
+							<Skeleton key={index} className={`h-7 ${width} rounded-full`} />
+						))}
+					</div>
+					<div className="ml-auto flex shrink-0 items-center gap-1.5">
+						<Skeleton className="h-7 w-7 rounded-full" />
+						<Skeleton className="h-7 w-7 rounded-full" />
+					</div>
 				</div>
-				<div className="grid min-w-0 grid-cols-1 gap-3 md:grid-cols-2">
-					{Array.from({ length: 6 }).map((_, index) => (
+			) : null}
+
+			{/* Flat borderless skill rows matching grid / list mode */}
+			{viewMode === "list" ? (
+				<div className="flex min-w-0 flex-col">
+					{Array.from({ length: rowCount }).map((_, index) => (
 						<div
 							key={index}
-							className="flex items-center gap-3.5 rounded-lg border border-[var(--inno-border)] bg-[var(--inno-surface)] px-3.5 py-3"
+							className="flex min-w-0 items-center gap-3.5 border-b border-[var(--inno-border)] py-4"
 						>
-							<Skeleton className="h-10 w-10 shrink-0 rounded-lg" />
+							<Skeleton className="h-9 w-9 shrink-0 rounded-lg" />
 							<div className="min-w-0 flex-1 space-y-2">
 								<Skeleton className="h-4 w-32" />
-								<Skeleton className="h-3 w-full" />
-								<Skeleton className="h-3 w-4/5" />
+								<Skeleton className="h-3 w-3/4" />
 							</div>
-							<div className="flex min-w-[88px] shrink-0 justify-end">
-								<Skeleton className="h-7 w-16 rounded-full" />
+							<Skeleton className="h-7 w-14 shrink-0 rounded-full" />
+						</div>
+					))}
+				</div>
+			) : (
+				<div className="grid min-w-0 grid-cols-1 gap-x-8 @[640px]:grid-cols-2 @[920px]:grid-cols-3">
+					{Array.from({ length: rowCount }).map((_, index) => (
+						<div
+							key={index}
+							className="flex h-full min-w-0 items-start gap-3 border-b border-[var(--inno-border)] py-5"
+						>
+							<Skeleton className="mt-0.5 h-9 w-9 shrink-0 rounded-lg" />
+							<div className="flex min-w-0 flex-1 flex-col self-stretch">
+								<div className="flex min-w-0 items-center justify-between gap-2">
+									<Skeleton className="h-4 w-28" />
+									<Skeleton className="h-7 w-14 shrink-0 rounded-full" />
+								</div>
+								<div className="mt-1.5 min-h-[2.75em] space-y-1.5">
+									<Skeleton className="h-3 w-full" />
+									<Skeleton className="h-3 w-4/5" />
+								</div>
+								{!isLibrary ? (
+									<div className="mt-auto flex min-h-7 items-center pt-2">
+										<Skeleton className="h-4 w-12 rounded-full" />
+									</div>
+								) : null}
 							</div>
 						</div>
 					))}
 				</div>
-			</div>
+			)}
 		</div>
 	);
 }
@@ -124,29 +122,63 @@ const PLUGIN_GROUP_COUNTS = [4, 2] as const;
 
 export function PluginsBodySkeleton() {
 	return (
-		<div className="space-y-7" role="status" aria-busy="true">
+		<div className="@container space-y-7" role="status" aria-busy="true">
+			{/* Spotlight skeleton mirroring PluginSpotlight layout and @container breakpoints */}
+			<section
+				aria-hidden="true"
+				className="grid grid-cols-[minmax(0,1fr)_clamp(190px,22cqw,255px)] gap-[18px] @max-[800px]:grid-cols-[minmax(0,1fr)_160px] @max-[800px]:gap-2.5 @max-[670px]:block"
+			>
+				<div className="relative flex min-h-[184px] flex-col items-start justify-center overflow-hidden rounded-[18px] border border-[var(--inno-border)] bg-[var(--inno-surface)] py-[22px] pl-[clamp(22px,2.8cqw,38px)] pr-[34%] @max-[670px]:min-h-[168px] @max-[670px]:pl-[18px]">
+					<Skeleton className="h-3.5 w-28" />
+					<Skeleton className="mt-[11px] mb-1.5 h-7 w-4/5 max-w-[280px] @max-[390px]:h-6" />
+					<Skeleton className="h-3.5 w-11/12 max-w-[320px]" />
+					<Skeleton className="mt-5 h-3.5 w-24 @max-[800px]:mt-3" />
+					<Skeleton className="pointer-events-none absolute right-[5%] top-1/2 h-24 w-[24%] -translate-y-1/2 rounded-2xl @max-[390px]:right-[2%] @max-[390px]:w-[30%]" />
+				</div>
+
+				<div className="grid grid-rows-3 gap-[5px] @max-[670px]:mt-2 @max-[670px]:grid-cols-3 @max-[670px]:grid-rows-none">
+					{Array.from({ length: 3 }).map((_, idx) => (
+						<div
+							key={idx}
+							className={`flex items-center gap-2.5 rounded-[13px] py-1.5 pl-[7px] pr-[13px] @max-[800px]:gap-1 @max-[800px]:pl-1 @max-[800px]:pr-2 @max-[670px]:justify-center @max-[670px]:p-1.5 ${
+								idx === 0 ? "bg-[color-mix(in_srgb,var(--inno-surface-muted)_65%,var(--inno-surface))]" : ""
+							}`}
+						>
+							<Skeleton className="h-[44px] w-[54px] shrink-0 rounded-lg @max-[800px]:w-12 @max-[670px]:h-8 @max-[670px]:w-9 @max-[390px]:hidden" />
+							<div className="min-w-0 flex-1 space-y-1.5">
+								<Skeleton className="h-3.5 w-16 @max-[670px]:w-12" />
+								<Skeleton className="h-2.5 w-12 @max-[670px]:hidden" />
+							</div>
+						</div>
+					))}
+				</div>
+			</section>
+
 			{PLUGIN_GROUP_COUNTS.map((count, groupIdx) => (
-				<section key={groupIdx} className="space-y-3">
+				<section key={groupIdx} className="space-y-1">
 					<div className="flex items-center gap-2">
-						<Skeleton className="h-4 w-24" />
-						<Skeleton className="h-3.5 w-5" />
+						<Skeleton className="h-4 w-20" />
+						<Skeleton className="h-3.5 w-4" />
 					</div>
-					<div className="grid grid-cols-1 gap-x-6 gap-y-3 md:grid-cols-2">
+					<div className="grid grid-cols-1 gap-x-[clamp(24px,4.5cqw,56px)] md:grid-cols-2">
 						{Array.from({ length: count }).map((_, idx) => (
 							<div
 								key={idx}
-								className="flex items-center gap-3.5 rounded-lg border border-[var(--inno-border)] bg-[var(--inno-surface)] px-3.5 py-3"
+								className="flex items-center gap-5 border-b border-[var(--inno-border)] py-[19px]"
 							>
-								<Skeleton className="h-10 w-10 shrink-0 rounded-lg" />
-								<div className="min-w-0 flex-1 space-y-2">
-									<div className="flex items-center gap-2">
-										<Skeleton className="h-4 w-32" />
-										{groupIdx === 0 && idx === 0 ? <Skeleton className="h-4 w-12 rounded-full" /> : null}
+								<div className="flex min-w-0 flex-1 items-start gap-[13px]">
+									<Skeleton className="h-[49px] w-[49px] shrink-0 rounded-xl" />
+									<div className="min-w-0 flex-1">
+										<div className="flex h-[26px] items-center">
+											<Skeleton className="h-4 w-32" />
+										</div>
+										<div className="mt-[5px] space-y-2 pt-[2px]">
+											<Skeleton className="h-[13px] w-11/12" />
+											<Skeleton className="h-[13px] w-3/5" />
+										</div>
 									</div>
-									<Skeleton className="h-3 w-5/6" />
-									<Skeleton className="h-3 w-2/5" />
 								</div>
-								<Skeleton className="h-7 w-14 shrink-0 rounded-full" />
+								<Skeleton className="h-[22px] w-10 shrink-0 rounded-full" />
 							</div>
 						))}
 					</div>

@@ -323,7 +323,7 @@ function SkillFileBody({
 		const pdfUrl = file.url ?? skillRawUrl(skillName, file.path);
 		return (
 			<div className={SD_VIEWPORT}>
-				<Suspense fallback={<div className={SD_LOADING}>{t("preview.loadingFile", "正在加载文件…")}</div>}>
+				<Suspense fallback={<div role="status" className={SD_LOADING}><WorkingLogo /><span>{t("preview.loadingFile", "正在加载文件…")}</span></div>}>
 					<SkillPdfPreview url={pdfUrl} name={file.name} />
 				</Suspense>
 			</div>

@@ -16,6 +16,9 @@ vi.mock("react-i18next", () => ({
 				if (key === "skills.viewAllInCategory" && typeof fallback.count === "number") {
 					return `查看全部 ${fallback.count} 项`;
 				}
+				if (key === "skills.packCount" && typeof fallback.count === "number") {
+					return `${fallback.count} 个技能`;
+				}
 				return fallback.defaultValue ?? key;
 			}
 			return ({
@@ -30,13 +33,37 @@ vi.mock("react-i18next", () => ({
 				"skills.tabs.mine": "我的技能",
 				"skills.tabs.library": "技能库",
 				"skills.tabs.label": "技能来源",
-				"skills.searchPlaceholder": "搜索技能",
+				"skills.searchPlaceholder": "搜索技能…",
 				"skills.uncategorized": "未分类",
 				"skills.filterAll": "全部",
+				"skills.filterAndSort": "筛选与排序",
+				"skills.sortRecommended": "推荐排序",
+				"skills.sortNameOption": "名称排序",
+				"skills.switchView": "切换视图",
+				"skills.viewGrid": "网格视图",
+				"skills.viewList": "列表视图",
 				"skills.hideInstalled": "隐藏已安装",
-				"skills.featuredTitle": "精选推荐",
-				"skills.featuredSubtitle": "高频实用，一键导入即可上手",
+				"skills.packsLabel": "专题合集",
 				"skills.shuffleFeatured": "换一批",
+				"skills.backToAll": "返回全部",
+				"skills.packs.lessonPrep.title": "备好一堂课",
+				"skills.packs.lessonPrep.subtitle": "从教案到课堂练习",
+				"skills.packs.researchPaper.title": "从文献到论文",
+				"skills.packs.researchPaper.subtitle": "检索、精读与引用",
+				"skills.packs.visualIdeas.title": "让想法可视化",
+				"skills.packs.visualIdeas.subtitle": "图解、海报与漫画",
+				"skills.packs.quantAnalysis.title": "数据与统计",
+				"skills.packs.quantAnalysis.subtitle": "清洗、建模与检验",
+				"skills.packs.qualResearch.title": "质性与问卷",
+				"skills.packs.qualResearch.subtitle": "访谈、编码与量表",
+				"skills.packs.officeDocs.title": "办公与文档",
+				"skills.packs.officeDocs.subtitle": "撰写、批注与转换",
+				"skills.packs.assessmentLoop.title": "作业与学情",
+				"skills.packs.assessmentLoop.subtitle": "批改、诊断与反馈",
+				"skills.packs.mathAndOpt.title": "建模与证明",
+				"skills.packs.mathAndOpt.subtitle": "数学、求解与形式化",
+				"skills.packs.devAndAi.title": "效率与开发",
+				"skills.packs.devAndAi.subtitle": "建站、提示词与工具",
 				"skills.import": "导入",
 				"skills.importing": "导入中…",
 				"skills.installed": "已安装",
@@ -161,7 +188,7 @@ describe("SkillsPanel friendly descriptions", () => {
 });
 
 describe("SkillsPanel library enhancements", () => {
-	it("shows category counts and supports hiding installed library items", () => {
+	it("shows category counts and supports hiding installed library items via the filter menu", async () => {
 		useSkillsStore.setState({
 			load: vi.fn(async () => undefined),
 			loadLibrary: vi.fn(async () => undefined),
@@ -187,55 +214,102 @@ describe("SkillsPanel library enhancements", () => {
 			isLoadingLibrary: false,
 		});
 
-		const { getByRole, getByText, queryByText } = render(<SkillsPanel />);
+		const { getByRole, findByRole, getByText, queryByText } = render(<SkillsPanel />);
 		expect(getByRole("tab", { name: /技能库/ }).getAttribute("aria-selected")).toBe("true");
 
 		expect(getByText("Word 文档")).toBeTruthy();
 		expect(getByText("立体几何互动课堂")).toBeTruthy();
 
-		const hideToggle = getByRole("button", { name: /隐藏已安装/ });
-		expect(hideToggle.getAttribute("aria-pressed")).toBe("false");
-		fireEvent.click(hideToggle);
-		expect(hideToggle.getAttribute("aria-pressed")).toBe("true");
+		fireEvent.pointerDown(getByRole("button", { name: "筛选与排序" }));
+		const hideItem = await findByRole("menuitemcheckbox", { name: /隐藏已安装/ });
+		expect(hideItem.getAttribute("aria-checked")).toBe("false");
+		fireEvent.click(hideItem);
 
 		expect(queryByText("Word 文档")).toBeNull();
 		expect(getByText("立体几何互动课堂")).toBeTruthy();
 	});
 
-	it("renders featured picks and collapses large categories in All view", () => {
+	it("renders curated pack banners, shuffles batches, opens focused pack sub-view without tab bar, and shows all skills without collapsing", () => {
 		useSkillsStore.setState({
 			load: vi.fn(async () => undefined),
 			loadLibrary: vi.fn(async () => undefined),
 			skills: [],
 			library: [
-				{ name: "edu-solid-geometry", description: "s1", installed: false, category: "教学辅导" },
-				{ name: "class-exam-review", description: "s2", installed: false, category: "教学辅导" },
-				{ name: "comment-on-docx", description: "s3", installed: false, category: "教学辅导" },
-				{ name: "skill-4", description: "s4", installed: false, category: "教学辅导" },
-				{ name: "skill-5", description: "s5", installed: false, category: "教学辅导" },
-				{ name: "skill-6", description: "s6", installed: false, category: "教学辅导" },
-				{ name: "skill-7", description: "s7", installed: false, category: "教学辅导" },
+				{ name: "k12-lesson-planning", description: "s1", installed: false, category: "教学辅导" },
+				{ name: "courseware-generation", description: "s2", installed: false, category: "教学辅导" },
+				{ name: "paper-lookup", description: "r1", installed: false, category: "研究检索" },
+				{ name: "baoyu-infographic", description: "v1", installed: false, category: "内容创作" },
+				{ name: "education-quantitative-data-cleaning", description: "q1", installed: false, category: "研究检索" },
+				{ name: "education-qualitative-study-design", description: "q2", installed: false, category: "研究检索" },
 				{ name: "docx", description: "d1", installed: false, category: "文档处理" },
+				{ name: "homework-grader", description: "a1", installed: false, category: "教学辅导" },
+				{ name: "math-tutor", description: "m1", installed: false, category: "数学与优化" },
+				{ name: "prompt-engineer", description: "p1", installed: false, category: "开发工具" },
+				{ name: "skill-7", description: "s7", installed: false, category: "教学辅导" },
 			],
 			selectedSkill: null,
 			isLoading: false,
 			isLoadingLibrary: false,
 		});
 
-		const { getByRole, getByText, queryByText } = render(<SkillsPanel />);
+		const { getByRole, getByText, queryByRole } = render(<SkillsPanel />);
 
-		expect(getByText("精选推荐")).toBeTruthy();
-		expect(queryByText("skill-7")).toBeNull();
-
-		// Shuffling replaces the current featured batch with new items from the library.
-		const showcase = getByRole("region", { name: "精选推荐" });
-		const beforeText = showcase.textContent;
-		fireEvent.click(getByRole("button", { name: /换一批/ }));
-		expect(showcase.textContent).not.toBe(beforeText);
-
-		fireEvent.click(getByRole("button", { name: /查看全部 7 项/ }));
-		expect(queryByText("精选推荐")).toBeNull();
+		expect(getByRole("region", { name: "专题合集" })).toBeTruthy();
+		// Flat grid shows all items without 6-item category collapse.
 		expect(getByText("skill-7")).toBeTruthy();
+
+		// Batch 1 -> Batch 2 -> Batch 3 via Shuffle ("换一批").
+		expect(getByRole("button", { name: /备好一堂课/ })).toBeTruthy();
+		fireEvent.click(getByRole("button", { name: /换一批/ }));
+		expect(getByRole("button", { name: /数据与统计/ })).toBeTruthy();
+		expect(getByRole("button", { name: /质性与问卷/ })).toBeTruthy();
+		expect(getByRole("button", { name: /办公与文档/ })).toBeTruthy();
+		fireEvent.click(getByRole("button", { name: /换一批/ }));
+		expect(getByRole("button", { name: /作业与学情/ })).toBeTruthy();
+		expect(getByRole("button", { name: /建模与证明/ })).toBeTruthy();
+		expect(getByRole("button", { name: /效率与开发/ })).toBeTruthy();
+		fireEvent.click(getByRole("button", { name: /换一批/ }));
+		expect(getByRole("button", { name: /备好一堂课/ })).toBeTruthy();
+
+		// Clicking a pack opens its focused sub-view, hiding the main Library/Mine tab bar.
+		fireEvent.click(getByRole("button", { name: /备好一堂课/ }));
+		expect(queryByRole("region", { name: "专题合集" })).toBeNull();
+		expect(queryByRole("tablist")).toBeNull();
+		expect(getByText("K-12 备课助手")).toBeTruthy();
+		expect(getByText("courseware-generation")).toBeTruthy();
+		expect(() => getByText("学术文献检索")).toThrow();
+
+		// Returning restores the tab bar, pack showcase, and full library.
+		fireEvent.click(getByRole("button", { name: "返回全部" }));
+		expect(getByRole("tablist")).toBeTruthy();
+		expect(getByRole("region", { name: "专题合集" })).toBeTruthy();
+		expect(getByText("学术文献检索")).toBeTruthy();
+	});
+
+	it("supports toggling between grid and list views and sorting by name", async () => {
+		useSkillsStore.setState({
+			load: vi.fn(async () => undefined),
+			loadLibrary: vi.fn(async () => undefined),
+			skills: [],
+			library: [
+				{ name: "paper-lookup", description: "r1", installed: false, category: "研究检索" },
+				{ name: "edu-solid-geometry", description: "s1", installed: false, category: "教学辅导" },
+			],
+			selectedSkill: null,
+			isLoading: false,
+			isLoadingLibrary: false,
+		});
+
+		const { container, getByRole, findByRole } = render(<SkillsPanel />);
+		expect(container.querySelector(".grid-cols-1.gap-x-8")).not.toBeNull();
+
+		fireEvent.click(getByRole("button", { name: "切换视图" }));
+		expect(container.querySelector(".grid-cols-1.gap-x-8")).toBeNull();
+
+		fireEvent.pointerDown(getByRole("button", { name: "筛选与排序" }));
+		const sortNameItem = await findByRole("menuitemradio", { name: "名称排序" });
+		fireEvent.click(sortNameItem);
+		expect(sortNameItem.getAttribute("aria-checked")).toBe("true");
 	});
 
 	it("shows a progress bar while importing and keeps installed badge separate from use button", () => {
@@ -441,9 +515,21 @@ describe("SkillsPanel updates, category fallback, and button alignment", () => {
 					updatedAt: "2026-01-01T00:00:00.000Z",
 					diagnostics: [],
 				},
+				{
+					name: "docx",
+					description: "docx",
+					enabled: true,
+					loaded: true,
+					filePath: "/skills/docx/SKILL.md",
+					size: 1024,
+					updatedAt: "2026-01-01T00:00:00.000Z",
+					diagnostics: [],
+					category: "文档处理",
+				},
 			],
 			library: [
 				{ name: "canvas-design", description: "poster", installed: true, category: "内容创作", hasUpdate: true },
+				{ name: "docx", description: "docx", installed: true, category: "文档处理" },
 			],
 			selectedSkill: null,
 			isLoading: false,
@@ -453,7 +539,7 @@ describe("SkillsPanel updates, category fallback, and button alignment", () => {
 		const { getByRole, getByText, queryByText } = render(<SkillsPanel />);
 		fireEvent.click(getByRole("tab", { name: /我的技能/ }));
 
-		expect(getByText("内容创作")).toBeTruthy();
+		expect(getByRole("button", { name: /内容创作/ })).toBeTruthy();
 		expect(queryByText("未分类")).toBeNull();
 		expect(getByText("可更新")).toBeTruthy();
 	});

@@ -34,16 +34,17 @@ export function PageSkeleton({ page }: { page: FeaturePageId }) {
 		case "skills":
 			return (
 				<div className={WORKBENCH_PAGE_SCROLL_CLASS}>
-					<div className={WORKBENCH_PAGE_CONTAINER_CLASS} role="status" aria-busy="true">
+					<div className={`@container ${WORKBENCH_PAGE_CONTAINER_CLASS}`} role="status" aria-busy="true">
 						<div className={WORKBENCH_PAGE_TOPBAR_CLASS}>
 							<div className="flex items-center gap-6">
-								<Skeleton className="h-5 w-20" />
+								<Skeleton className="h-5 w-16" />
 								<Skeleton className="h-5 w-20" />
 							</div>
 							<div className="flex items-center gap-2">
+								<Skeleton className="hidden h-8 w-[220px] rounded-full sm:block" />
+								<Skeleton className="h-8 w-8 rounded-full sm:hidden" />
 								<Skeleton className="h-8 w-8 rounded-full" />
-								<Skeleton className="h-8 w-8 rounded-full" />
-								<Skeleton className="h-8 w-20 rounded-full" />
+								<Skeleton className="h-8 w-[84px] rounded-full" />
 							</div>
 						</div>
 						<SkillsBodySkeleton variant="library" />
@@ -53,16 +54,13 @@ export function PageSkeleton({ page }: { page: FeaturePageId }) {
 		case "plugins":
 			return (
 				<div className={WORKBENCH_PAGE_SCROLL_CLASS}>
-					<div className={WORKBENCH_PAGE_CONTAINER_CLASS} role="status" aria-busy="true">
-						<div className={WORKBENCH_PAGE_TOPBAR_CLASS}>
+					<div className="@container mx-auto flex w-full max-w-[1080px] flex-col gap-5 px-6 pb-12" role="status" aria-busy="true">
+						<div className={`${WORKBENCH_PAGE_TOPBAR_CLASS} sticky top-0 z-10 -mx-6 -mb-2 bg-[var(--inno-chat-bg)] px-6 pb-2 pt-4`}>
 							<div className="flex items-center gap-6">
 								<Skeleton className="h-5 w-20" />
 								<Skeleton className="h-5 w-16" />
 							</div>
-							<div className="flex items-center gap-2">
-								<Skeleton className="h-8 w-[220px] rounded-full" />
-								<Skeleton className="h-8 w-8 rounded-full" />
-							</div>
+							<Skeleton className="h-9 w-[clamp(174px,23cqw,265px)] rounded-[10px]" />
 						</div>
 						<PluginsBodySkeleton />
 					</div>

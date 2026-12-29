@@ -2,12 +2,13 @@ import type { ChangeEvent, RefObject } from "react";
 import { useTranslation } from "react-i18next";
 import {
 	ArrowUpCircle,
-	ArrowUpDown,
 	ChevronDown,
-	EyeOff,
+	LayoutGrid,
+	List,
 	Plus,
 	RefreshCw,
 	Search,
+	SlidersHorizontal,
 	Upload,
 	WandSparkles,
 	X,
@@ -15,8 +16,12 @@ import {
 import {
 	Button,
 	DropdownMenu,
+	DropdownMenuCheckboxItem,
 	DropdownMenuContent,
 	DropdownMenuItem,
+	DropdownMenuRadioGroup,
+	DropdownMenuRadioItem,
+	DropdownMenuSeparator,
 	DropdownMenuTrigger,
 	IconButton,
 	Input,
@@ -29,7 +34,8 @@ import {
 } from "../ui/index.js";
 
 export type SkillsTab = "mine" | "library";
-export type LibrarySort = "default" | "name";
+export type LibrarySort = "recommended" | "name";
+export type SkillsViewMode = "grid" | "list";
 
 export function SkillsPanelTopBar({
 	tab,
@@ -209,8 +215,113 @@ export function SkillsPanelTopBar({
 	);
 }
 
-export function SkillsPanelFilterBar<T>({
-	groups,
+export function SkillsToolbarActions({
+	isLibraryTab,
+	hasInstalledInLibrary,
+	updatableCount,
+	isBatchUpdating,
+	hideInstalled,
+	librarySort,
+	viewMode,
+	onRequestBatchUpdate,
+	onToggleHideInstalled,
+	onLibrarySortChange,
+	onToggleViewMode,
+}: {
+	isLibraryTab: boolean;
+	hasInstalledInLibrary: boolean;
+	updatableCount: number;
+	isBatchUpdating: boolean;
+	hideInstalled: boolean;
+	librarySort: LibrarySort;
+	viewMode: SkillsViewMode;
+	onRequestBatchUpdate: () => void;
+	onToggleHideInstalled: () => void;
+	onLibrarySortChange: (next: LibrarySort) => void;
+	onToggleViewMode: () => void;
+}) {
+	const { t } = useTranslation();
+	const hasActiveFilterOrSort = librarySort === "name" || (isLibraryTab && hideInstalled);
+
+	return (
+		<div className="ml-auto flex shrink-0 items-center gap-1.5">
+			{updatableCount > 0 ? (
+				<Button
+					variant="secondary"
+					size="xs"
+					shape="pill"
+					className="shrink-0"
+					disabled={isBatchUpdating}
+					onClick={onRequestBatchUpdate}
+				>
+					{isBatchUpdating ? <Spinner size={12} /> : <ArrowUpCircle size={13} />}
+					<span>
+						{isBatchUpdating
+							? t("skills.updating", "更新中…")
+							: t("skills.updateAll", {
+									count: updatableCount,
+									defaultValue: `一键更新 (${updatableCount})`,
+								})}
+					</span>
+				</Button>
+			) : null}
+
+			<DropdownMenu>
+				<DropdownMenuTrigger asChild>
+					<IconButton
+						size="xs"
+						variant={hasActiveFilterOrSort ? "secondary" : "ghost"}
+						shape="pill"
+						aria-label={t("skills.filterAndSort", "筛选与排序")}
+						title={t("skills.filterAndSort", "筛选与排序")}
+						className={hasActiveFilterOrSort ? "text-[var(--inno-accent)]" : "text-[var(--inno-text-subtle)]"}
+					>
+						<SlidersHorizontal size={15} />
+					</IconButton>
+				</DropdownMenuTrigger>
+				<DropdownMenuContent align="end" className="w-44 p-1">
+					<DropdownMenuRadioGroup
+						value={librarySort}
+						onValueChange={(value) => onLibrarySortChange(value === "name" ? "name" : "recommended")}
+					>
+						<DropdownMenuRadioItem value="recommended">
+							{t("skills.sortRecommended", "推荐排序")}
+						</DropdownMenuRadioItem>
+						<DropdownMenuRadioItem value="name">
+							{t("skills.sortNameOption", "名称排序")}
+						</DropdownMenuRadioItem>
+					</DropdownMenuRadioGroup>
+					{isLibraryTab && hasInstalledInLibrary ? (
+						<>
+							<DropdownMenuSeparator />
+							<DropdownMenuCheckboxItem
+								checked={hideInstalled}
+								onCheckedChange={() => onToggleHideInstalled()}
+							>
+								{t("skills.hideInstalled", "隐藏已安装")}
+							</DropdownMenuCheckboxItem>
+						</>
+					) : null}
+				</DropdownMenuContent>
+			</DropdownMenu>
+
+			<IconButton
+				size="xs"
+				variant="ghost"
+				shape="pill"
+				aria-label={t("skills.switchView", "切换视图")}
+				title={viewMode === "list" ? t("skills.viewGrid", "网格视图") : t("skills.viewList", "列表视图")}
+				className="text-[var(--inno-text-subtle)]"
+				onClick={onToggleViewMode}
+			>
+				{viewMode === "list" ? <LayoutGrid size={15} /> : <List size={15} />}
+			</IconButton>
+		</div>
+	);
+}
+
+export function SkillsPanelFilterBar({
+	categoryEntries,
 	totalMatched,
 	categoryFilter,
 	uncategorizedLabel,
@@ -220,12 +331,14 @@ export function SkillsPanelFilterBar<T>({
 	isBatchUpdating,
 	hideInstalled,
 	librarySort,
+	viewMode,
 	onCategoryFilterChange,
 	onRequestBatchUpdate,
 	onToggleHideInstalled,
-	onToggleLibrarySort,
+	onLibrarySortChange,
+	onToggleViewMode,
 }: {
-	groups: Array<[string, T[]]>;
+	categoryEntries: Array<[string, number]>;
 	totalMatched: number;
 	categoryFilter: string | null;
 	uncategorizedLabel: string;
@@ -235,20 +348,20 @@ export function SkillsPanelFilterBar<T>({
 	isBatchUpdating: boolean;
 	hideInstalled: boolean;
 	librarySort: LibrarySort;
+	viewMode: SkillsViewMode;
 	onCategoryFilterChange: (next: string | null) => void;
 	onRequestBatchUpdate: () => void;
 	onToggleHideInstalled: () => void;
-	onToggleLibrarySort: () => void;
+	onLibrarySortChange: (next: LibrarySort) => void;
+	onToggleViewMode: () => void;
 }) {
 	const { t } = useTranslation();
-	if (!(groups.length > 1 || categoryFilter || updatableCount > 0 || (isLibraryTab && hasInstalledInLibrary))) {
-		return null;
-	}
+	const showCategoryPills = categoryEntries.length > 1 || Boolean(categoryFilter);
 
 	return (
-		<div className="mb-5 flex flex-wrap items-center justify-between gap-2 py-1">
-			<div className="flex flex-wrap items-center gap-1.5">
-				{groups.length > 1 || categoryFilter ? (
+		<div className="mb-1 flex flex-wrap items-center justify-between gap-2 border-b border-[var(--inno-border)] pb-2.5">
+			<div className="flex min-w-0 flex-wrap items-center gap-1.5">
+				{showCategoryPills ? (
 					<>
 						<Button
 							variant={categoryFilter === null ? "secondary" : "ghost"}
@@ -261,7 +374,7 @@ export function SkillsPanelFilterBar<T>({
 							<span>{t("skills.filterAll")}</span>
 							<span className="text-xs font-normal tabular-nums text-[var(--inno-text-subtle)]">{totalMatched}</span>
 						</Button>
-						{groups.map(([cat, catItems]) => (
+						{categoryEntries.map(([cat, count]) => (
 							<Button
 								key={cat}
 								variant={categoryFilter === cat ? "secondary" : "ghost"}
@@ -272,62 +385,26 @@ export function SkillsPanelFilterBar<T>({
 								onClick={() => onCategoryFilterChange(cat)}
 							>
 								<span>{cat === uncategorizedLabel ? cat : t(`categories.${cat}`, cat)}</span>
-								<span className="text-xs font-normal tabular-nums text-[var(--inno-text-subtle)]">{catItems.length}</span>
+								<span className="text-xs font-normal tabular-nums text-[var(--inno-text-subtle)]">{count}</span>
 							</Button>
 						))}
 					</>
 				) : null}
 			</div>
 
-			{updatableCount > 0 || isLibraryTab ? (
-				<div className="flex shrink-0 items-center gap-1.5">
-					{updatableCount > 0 ? (
-						<Button
-							variant="secondary"
-							size="xs"
-							shape="pill"
-							className="shrink-0"
-							disabled={isBatchUpdating}
-							onClick={onRequestBatchUpdate}
-						>
-							{isBatchUpdating ? <Spinner size={12} /> : <ArrowUpCircle size={13} />}
-							<span>
-								{isBatchUpdating
-									? t("skills.updating", "更新中…")
-									: t("skills.updateAll", {
-											count: updatableCount,
-											defaultValue: `一键更新 (${updatableCount})`,
-										})}
-							</span>
-						</Button>
-					) : null}
-					{isLibraryTab && hasInstalledInLibrary ? (
-						<Button
-							variant={hideInstalled ? "secondary" : "ghost"}
-							size="xs"
-							shape="pill"
-							className={`shrink-0 ${hideInstalled ? "text-[var(--inno-text)]" : "text-[var(--inno-text-subtle)] hover:text-[var(--inno-text)]"}`}
-							aria-pressed={hideInstalled}
-							onClick={onToggleHideInstalled}
-						>
-							<EyeOff size={12} />
-							<span>{t("skills.hideInstalled", "隐藏已安装")}</span>
-						</Button>
-					) : null}
-					{isLibraryTab ? (
-						<Button
-							variant="secondary"
-							size="xs"
-							shape="pill"
-							className="shrink-0"
-							onClick={onToggleLibrarySort}
-						>
-							<ArrowUpDown size={12} />
-							<span>{librarySort === "default" ? t("skills.sortDefault", "默认") : t("skills.sortName", "名称")}</span>
-						</Button>
-					) : null}
-				</div>
-			) : null}
+			<SkillsToolbarActions
+				isLibraryTab={isLibraryTab}
+				hasInstalledInLibrary={hasInstalledInLibrary}
+				updatableCount={updatableCount}
+				isBatchUpdating={isBatchUpdating}
+				hideInstalled={hideInstalled}
+				librarySort={librarySort}
+				viewMode={viewMode}
+				onRequestBatchUpdate={onRequestBatchUpdate}
+				onToggleHideInstalled={onToggleHideInstalled}
+				onLibrarySortChange={onLibrarySortChange}
+				onToggleViewMode={onToggleViewMode}
+			/>
 		</div>
 	);
 }

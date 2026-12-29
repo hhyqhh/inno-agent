@@ -1468,8 +1468,8 @@
 		"restartHint": "Changes saved. Restart the server or reopen the app to take effect.",
 		"restartToast": "Saved. Takes effect after restart.",
 		"sessionReloadToast": "Saved. Applies to new sessions automatically.",
-		"emptySearch": "No matching plugins",
-		"emptyEnabled": "No enabled plugins",
+		"emptySearch": "No matching plugins found",
+		"emptyEnabled": "No plugins enabled yet",
 		"categories": {
 			"office": "Documents & Office",
 			"agent": "Agent Capabilities"
@@ -1492,9 +1492,53 @@
 		},
 		"actions": {
 			"setup": "Setup",
+			"goSetup": "Open setup",
+			"viewAll": "View all plugins",
 			"enable": "Enable",
 			"disable": "Disable",
 			"uninstall": "Uninstall"
+		},
+		"spotlight": {
+			"label": "Featured picks",
+			"switchLabel": "Switch featured item",
+			"mcp": {
+				"name": "External Tools",
+				"kind": "MCP Services",
+				"title": "Connect external services on demand",
+				"desc": "Attach MCP services such as weather lookup to bring live data into chat.",
+				"cta": "Manage MCP",
+				"choiceLabel": "MCP Services",
+				"choiceSub": "External tools"
+			},
+			"codemode": {
+				"name": "Codemode",
+				"kind": "Agent Plugin",
+				"title": "Let scripts handle repetitive work",
+				"desc": "Batch multiple tool calls in one script to organize files and data.",
+				"cta": "View plugin",
+				"choiceLabel": "Codemode",
+				"choiceSub": "Agent plugin"
+			},
+			"computerUse": {
+				"name": "Computer Use",
+				"kind": "Agent Plugin",
+				"title": "Hand desktop actions to your assistant",
+				"desc": "Once authorized, let the assistant help click, type, and switch windows.",
+				"cta": "View plugin",
+				"choiceLabel": "Computer Use",
+				"choiceSub": "Agent plugin"
+			}
+		},
+		"enableConfirm": {
+			"confirm": "Enable plugin",
+			"officeMissingTitle": "LibreOffice is not installed",
+			"officeMissingDesc": "No usable LibreOffice engine was detected. Open the setup page to install it or configure a custom soffice path.",
+			"officeIncompatibleTitle": "Incompatible LibreOffice version",
+			"officeIncompatibleDesc": "Detected an incompatible version (26.8.0), which is blocked automatically. Open setup to upgrade to 26.8.1 or newer.",
+			"officeReadyTitle": "Enable LibreOffice engine?",
+			"officeReadyDesc": "Provides high-fidelity Word/Office preview and registers document creation, atomic edit, and layout inspection tools.",
+			"computerUseTitle": "Allow computer control?",
+			"computerUseDesc": "This lets the Agent view and operate your screen, mouse, and keyboard. On macOS, grant Accessibility and Screen Recording to pi-computer-use.app."
 		},
 		"uninstall": {
 			"officeTitle": "Uninstall or disable {{name}}",
@@ -1649,6 +1693,53 @@
 		"featuredSubtitle": "Popular picks ready to use in one click",
 		"shuffleFeatured": "Shuffle",
 		"viewAllInCategory": "View all {{count}}",
+		"filterAndSort": "Filter & sort",
+		"sortRecommended": "Recommended",
+		"sortNameOption": "Name",
+		"viewGrid": "Grid view",
+		"viewList": "List view",
+		"switchView": "Switch view",
+		"packCount": "{{count}} skills",
+		"backToAll": "Back to all",
+		"packsLabel": "Curated packs",
+		"packs": {
+			"lessonPrep": {
+				"title": "Prep a lesson",
+				"subtitle": "From lesson plans to practice"
+			},
+			"researchPaper": {
+				"title": "Literature to paper",
+				"subtitle": "Search, synthesize, and cite"
+			},
+			"visualIdeas": {
+				"title": "Visualize ideas",
+				"subtitle": "Infographics, posters, and comics"
+			},
+			"quantAnalysis": {
+				"title": "Data & statistics",
+				"subtitle": "Clean, model, and test"
+			},
+			"qualResearch": {
+				"title": "Qualitative & surveys",
+				"subtitle": "Interviews, coding, and scales"
+			},
+			"officeDocs": {
+				"title": "Office & docs",
+				"subtitle": "Draft, comment, and convert"
+			},
+			"assessmentLoop": {
+				"title": "Grading & feedback",
+				"subtitle": "Assess, diagnose, and report"
+			},
+			"mathAndOpt": {
+				"title": "Proof & optimization",
+				"subtitle": "Math, solving, and Lean"
+			},
+			"devAndAi": {
+				"title": "Dev & AI tools",
+				"subtitle": "Build, prompt, and test"
+			}
+		},
 		"viewDetailHint": "View details",
 		"justInstalled": "Installed",
 		"justUpdated": "Updated",
@@ -3210,6 +3301,8 @@
 		"文档处理": "Document Processing",
 		"研究检索": "Research & Retrieval",
 		"开发工具": "Developer Tools",
+		"数学与优化": "Math & Optimization",
+		"家庭教育": "Family Education",
 		"教学": "Teaching",
 		"演示": "Presentation"
 	},

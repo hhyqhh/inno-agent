@@ -1,15 +1,11 @@
 import { useTranslation } from "react-i18next";
-import { Download, Trash2 } from "lucide-react";
+import { Puzzle } from "lucide-react";
 import type { LibreOfficeInstallProgress, PluginDescriptor } from "../../types/plugins.js";
-import { Button, IconButton, Spinner } from "../ui/index.js";
+import { AssetIcon, Button, Spinner, Switch } from "../ui/index.js";
 import { isProgressActive, StatusPill } from "./plugin-helpers.js";
-import { PluginBadge } from "./PluginGlyph.js";
+import { PLUGIN_FALLBACK_ACCENT, PLUGIN_ICONS } from "./PluginGlyph.js";
 
-const CARD_BASE =
-	"group relative overflow-hidden flex h-full min-w-0 w-full cursor-pointer items-center gap-3.5 rounded-lg border border-[var(--inno-border)] bg-[var(--inno-surface)] px-4 py-3.5 text-left transition-[background-color,border-color] duration-[var(--inno-dur-ui)] ease-[var(--inno-ease-out)] hover:border-[var(--inno-border-strong)] hover:bg-[var(--inno-surface-raised)] focus-visible:outline-none focus-visible:border-[var(--inno-border-strong)]";
-
-const ENABLE_BUTTON_CLASS =
-	"!border-[color-mix(in_srgb,var(--inno-accent)_22%,transparent)] !bg-[var(--inno-accent-soft)] !text-[var(--inno-accent)] hover:!border-[color-mix(in_srgb,var(--inno-accent)_36%,transparent)] hover:!bg-[color-mix(in_srgb,var(--inno-accent)_16%,var(--inno-surface))]";
+const ROW_ICON_SIZE = 49;
 
 export function PluginRowCard({
 	plugin,
@@ -18,8 +14,6 @@ export function PluginRowCard({
 	installProgress,
 	onOpen,
 	onToggle,
-	onStartInstall,
-	onRequestUninstall,
 }: {
 	plugin: PluginDescriptor;
 	isSaving: boolean;
@@ -27,130 +21,77 @@ export function PluginRowCard({
 	installProgress?: LibreOfficeInstallProgress | null;
 	onOpen: () => void;
 	onToggle: (enabled: boolean) => void;
-	onStartInstall?: () => void;
-	onRequestUninstall: () => void;
 }) {
 	const { t } = useTranslation();
 	const name = t(`plugins.items.${plugin.id}.name`, plugin.id);
 	const desc = t(`plugins.items.${plugin.id}.desc`, "");
 	const officeInspection = plugin.config?.officeEngine;
-	const isOfficeMissing = plugin.id === "office-engine" && officeInspection && officeInspection.status !== "available";
-	const canOneClickInstall = plugin.id === "office-engine" && plugin.config?.officeInstallSupported !== false;
+	const officeAbnormalStatus =
+		plugin.id === "office-engine" && officeInspection && officeInspection.status !== "available"
+			? officeInspection.status
+			: null;
 	const installing = isProgressActive(installProgress);
 	const showDoneBar = installProgress?.stage === "done";
 
 	return (
-		<div
-			role="button"
-			tabIndex={0}
-			onClick={onOpen}
-			onKeyDown={(e) => {
-				if (e.key === "Enter" || e.key === " ") {
-					e.preventDefault();
-					onOpen();
-				}
-			}}
-			className={`${CARD_BASE}${!plugin.enabled ? " opacity-75" : ""}`}
-		>
-			<PluginBadge id={plugin.id} size="md" />
+		<article className="group relative isolate flex min-w-0 items-center gap-5 border-b border-[var(--inno-border)] py-[19px] before:pointer-events-none before:absolute before:inset-x-[-11px] before:inset-y-[5px] before:-z-10 before:rounded-[13px] before:bg-[color-mix(in_srgb,var(--inno-surface-muted)_68%,transparent)] before:opacity-0 before:transition-opacity before:duration-[var(--inno-dur-ui)] hover:before:opacity-100 focus-within:before:opacity-100">
+			<button
+				type="button"
+				onClick={onOpen}
+				className="flex min-w-0 flex-1 items-start gap-[13px] text-left focus-visible:outline-none"
+			>
+				<span
+					className="inline-flex h-[49px] w-[49px] shrink-0 items-center justify-center"
+					aria-hidden="true"
+				>
+					<AssetIcon
+						src={PLUGIN_ICONS[plugin.id]}
+						size={ROW_ICON_SIZE}
+						fallback={
+							<Puzzle
+								size={34}
+								style={{ color: PLUGIN_FALLBACK_ACCENT[plugin.id] ?? "var(--inno-text-muted)" }}
+								aria-hidden="true"
+							/>
+						}
+					/>
+				</span>
 
-			<div className="min-w-0 flex-1">
-				<div className="flex min-w-0 items-center gap-2">
-					<span className="truncate text-sm font-semibold text-[var(--inno-text)]">{name}</span>
-					{plugin.id === "office-engine" && officeInspection ? (
-						<StatusPill
-							tone={
-								officeInspection.status === "available"
-									? "success"
-									: officeInspection.status === "incompatible"
-										? "danger"
-										: "warning"
-							}
-						>
-							{officeInspection.status === "available"
-								? t("plugins.status.ready", "已就绪")
-								: officeInspection.status === "incompatible"
+				<span className="block min-w-0 flex-1 leading-[1.55]">
+					<span className="flex min-w-0 flex-wrap items-center gap-2">
+						<span className="truncate text-[15px] font-semibold leading-[26px] text-[var(--inno-text)]">
+							{name}
+						</span>
+						{officeAbnormalStatus ? (
+							<StatusPill tone={officeAbnormalStatus === "incompatible" ? "danger" : "warning"}>
+								{officeAbnormalStatus === "incompatible"
 									? t("plugins.status.incompatible", "不兼容")
 									: t("plugins.status.notInstalled", "未安装")}
-						</StatusPill>
-					) : null}
-					{!plugin.enabled ? (
-						<StatusPill tone="neutral">{t("plugins.disabled", "已停用")}</StatusPill>
-					) : null}
-					{needsRestart ? (
-						<StatusPill tone="warning">{t("plugins.status.restartRequired", "需重启")}</StatusPill>
-					) : null}
-				</div>
-				<p className="mt-0.5 truncate text-xs text-[var(--inno-text-muted)]">{desc}</p>
-				<p className="mt-1 truncate text-xs text-[var(--inno-text-subtle)]">
-					{plugin.source.author} · {plugin.source.license}
-				</p>
-			</div>
+							</StatusPill>
+						) : null}
+						{needsRestart ? (
+							<StatusPill tone="warning">{t("plugins.status.restartRequired", "需重启")}</StatusPill>
+						) : null}
+					</span>
+					<span className="mt-[5px] line-clamp-2 text-[13px] leading-[1.62] text-[var(--inno-text-muted)] [overflow-wrap:anywhere]">
+						{desc}
+					</span>
+				</span>
+			</button>
 
-			<div
-				className="flex shrink-0 items-center gap-1"
-				onClick={(e) => e.stopPropagation()}
-				onKeyDown={(e) => e.stopPropagation()}
-			>
-				<IconButton
-					size="xs"
-					variant="ghost"
-					shape="pill"
-					className="text-[var(--inno-danger)] opacity-0 transition-opacity duration-[var(--inno-dur-ui)] group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100"
-					aria-label={t("plugins.actions.uninstall", "卸载")}
-					title={t("plugins.actions.uninstall", "卸载")}
-					disabled={isSaving}
-					onClick={onRequestUninstall}
-				>
-					<Trash2 size={14} />
-				</IconButton>
-
+			<div className="flex shrink-0 items-center gap-2">
 				{installing && installProgress ? (
 					<Button variant="secondary" size="xs" shape="pill" onClick={onOpen}>
 						<Spinner size={12} />
 						<span className="tabular-nums">{Math.round(installProgress.percent)}%</span>
 					</Button>
-				) : isOfficeMissing ? (
-					canOneClickInstall && onStartInstall ? (
-						<Button
-							variant="secondary"
-							size="xs"
-							shape="pill"
-							className={ENABLE_BUTTON_CLASS}
-							onClick={onStartInstall}
-						>
-							<Download size={12} />
-							{t("plugins.officeEngine.oneClickInstall", "一键安装")}
-						</Button>
-					) : (
-						<Button variant="secondary" size="xs" shape="pill" onClick={onOpen}>
-							{t("plugins.actions.setup", "安装配置")}
-						</Button>
-					)
-				) : plugin.enabled ? (
-					<Button
-						variant="secondary"
-						size="xs"
-						shape="pill"
-						disabled={isSaving}
-						onClick={() => onToggle(false)}
-					>
-						{isSaving ? <Spinner size={12} /> : null}
-						{t("plugins.actions.disable", "停用")}
-					</Button>
-				) : (
-					<Button
-						variant="secondary"
-						size="xs"
-						shape="pill"
-						className={ENABLE_BUTTON_CLASS}
-						disabled={isSaving}
-						onClick={() => onToggle(true)}
-					>
-						{isSaving ? <Spinner size={12} /> : null}
-						{t("plugins.actions.enable", "启用")}
-					</Button>
-				)}
+				) : null}
+				<Switch
+					checked={plugin.enabled}
+					disabled={isSaving}
+					aria-label={name}
+					onChange={onToggle}
+				/>
 			</div>
 
 			{installing || showDoneBar ? (
@@ -170,6 +111,6 @@ export function PluginRowCard({
 					/>
 				</div>
 			) : null}
-		</div>
+		</article>
 	);
 }

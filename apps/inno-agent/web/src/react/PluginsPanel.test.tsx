@@ -3,6 +3,7 @@ import { cleanup, fireEvent, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PluginsPanel } from "./PluginsPanel.js";
 import { renderWithTooltipProvider as render } from "./test-utils.js";
+import { useAppStore } from "../stores/app-store.js";
 import { usePluginsStore } from "../stores/plugins-store.js";
 import type { PluginDescriptor } from "../types/plugins.js";
 
@@ -26,13 +27,27 @@ vi.mock("react-i18next", () => ({
 				"plugins.items.computer-use.name": "电脑控制",
 				"plugins.items.computer-use.desc": "操控本机屏幕与浏览器",
 				"plugins.actions.setup": "安装配置",
+				"plugins.actions.goSetup": "前往安装配置",
+				"plugins.actions.viewAll": "查看全部插件",
 				"plugins.actions.enable": "启用",
 				"plugins.actions.disable": "停用",
 				"plugins.actions.uninstall": "卸载",
-				"plugins.officeEngine.oneClickInstall": "一键安装",
 				"plugins.officeEngine.stages.downloading": "正在下载安装包…",
 				"plugins.status.notInstalled": "未安装",
+				"plugins.status.incompatible": "不兼容",
+				"plugins.status.restartRequired": "需重启",
 				"plugins.backToMarket": "返回插件市场",
+				"plugins.emptySearch": "没有找到匹配的插件",
+				"plugins.emptyEnabled": "还没有启用插件",
+				"plugins.spotlight.label": "精选推荐",
+				"plugins.spotlight.switchLabel": "切换推荐内容",
+				"plugins.spotlight.mcp.choiceLabel": "MCP 服务",
+				"plugins.spotlight.mcp.cta": "管理 MCP 服务",
+				"plugins.spotlight.computerUse.choiceLabel": "电脑控制",
+				"plugins.spotlight.computerUse.cta": "查看插件",
+				"plugins.enableConfirm.confirm": "确认启用",
+				"plugins.enableConfirm.officeMissingTitle": "LibreOffice 尚未安装",
+				"plugins.enableConfirm.computerUseTitle": "允许控制电脑？",
 			};
 			return dict[key] ?? fallback ?? key;
 		},
@@ -106,6 +121,7 @@ const SAMPLE_PLUGINS: PluginDescriptor[] = [
 ];
 
 beforeEach(() => {
+	useAppStore.setState(useAppStore.getInitialState(), true);
 	usePluginsStore.setState(usePluginsStore.getInitialState(), true);
 	usePluginsStore.setState({
 		plugins: SAMPLE_PLUGINS,
@@ -121,28 +137,62 @@ beforeEach(() => {
 
 afterEach(() => {
 	cleanup();
+	useAppStore.setState(useAppStore.getInitialState(), true);
 	usePluginsStore.setState(usePluginsStore.getInitialState(), true);
 	vi.restoreAllMocks();
 });
 
 describe("PluginsPanel", () => {
-	it("renders grouped plugins with provenance and filters by search and enabled tab", () => {
-		const { getByText, queryByText, getByPlaceholderText, getByRole } = render(<PluginsPanel />);
+	it("renders spotlight, borderless grouped rows with abnormal status pill, and filters by search and enabled tab", () => {
+		const { getByText, queryByText, getByPlaceholderText, getByRole, getByLabelText } = render(<PluginsPanel />);
 
 		expect(getByText("文档与办公")).toBeTruthy();
 		expect(getByText("Agent 能力")).toBeTruthy();
-		expect(getByText("EigenPal · Apache-2.0")).toBeTruthy();
+		expect(getByLabelText("精选推荐")).toBeTruthy();
+		expect(getByText("未安装")).toBeTruthy();
+		expect(queryByText("EigenPal · Apache-2.0")).toBeNull();
+		expect(queryByText("已就绪")).toBeNull();
+		expect(queryByText("已停用")).toBeNull();
 
-		// Switch to enabled tab -> computer-use (disabled) is hidden
+		// Switch to enabled tab -> spotlight and computer-use (disabled) are hidden
 		fireEvent.click(getByRole("tab", { name: /已启用/ }));
 		expect(queryByText("电脑控制")).toBeNull();
+		expect(queryByText("精选推荐")).toBeNull();
 		expect(getByText("Word 文档编辑")).toBeTruthy();
 
-		// Switch back to all and search by license / author
+		// Switch back to all and search by author/license
 		fireEvent.click(getByRole("tab", { name: /全部插件/ }));
 		fireEvent.change(getByPlaceholderText("搜索插件"), { target: { value: "injaneity" } });
 		expect(getByText("电脑控制")).toBeTruthy();
 		expect(queryByText("Word 文档编辑")).toBeNull();
+		expect(queryByText("精选推荐")).toBeNull();
+	});
+
+	it("opens MCP settings or plugin detail from spotlight and supports / search shortcut", async () => {
+		const openSettingsSpy = vi.fn();
+		useAppStore.setState({ openSettings: openSettingsSpy });
+		const { getByText, getByPlaceholderText, getByRole } = render(<PluginsPanel />);
+
+		// `/` focuses search input
+		const input = getByPlaceholderText("搜索插件");
+		fireEvent.keyDown(window, { key: "/" });
+		expect(document.activeElement).toBe(input);
+
+		// Click MCP featured card
+		fireEvent.click(getByText("管理 MCP 服务"));
+		expect(openSettingsSpy).toHaveBeenCalledWith("mcp");
+
+		// Switch spotlight to Computer Use and open its detail view
+		const switcher = getByRole("group", { name: "切换推荐内容" });
+		const computerChoice = Array.from(switcher.querySelectorAll("button")).find((btn) =>
+			btn.textContent?.includes("电脑控制"),
+		);
+		expect(computerChoice).toBeTruthy();
+		fireEvent.click(computerChoice!);
+		fireEvent.click(getByText("查看插件"));
+		await waitFor(() => {
+			expect(getByText("返回插件市场")).toBeTruthy();
+		});
 	});
 
 	it("opens LibreOffice detail view showing provenance, install guide, and manual path input", async () => {
@@ -160,17 +210,7 @@ describe("PluginsPanel", () => {
 		});
 	});
 
-	it("renders live progress bar on card and triggers one-click install", async () => {
-		const installSpy = vi.fn(async () => undefined);
-		usePluginsStore.setState({ startOfficeInstall: installSpy });
-		const first = render(<PluginsPanel />);
-
-		fireEvent.click(first.getByText("一键安装"));
-		await waitFor(() => {
-			expect(installSpy).toHaveBeenCalledOnce();
-		});
-		first.unmount();
-
+	it("renders live progress bar and percentage pill on row during installation", () => {
 		usePluginsStore.setState({
 			officeInstallProgress: {
 				stage: "downloading",
@@ -180,24 +220,69 @@ describe("PluginsPanel", () => {
 				version: "26.8.3",
 			},
 		});
-		const second = render(<PluginsPanel />);
+		const { getByText, getByRole } = render(<PluginsPanel />);
 
-		expect(second.getByText("42%")).toBeTruthy();
-		const bar = second.getByRole("progressbar");
+		expect(getByText("42%")).toBeTruthy();
+		const bar = getByRole("progressbar");
 		expect(bar.getAttribute("aria-valuenow")).toBe("42");
 	});
 
-	it("toggles plugin via pill action button without navigating to detail view", async () => {
+	it("toggles regular plugins directly via Switch without opening detail view", async () => {
 		const updateSpy = vi.fn(async () => undefined);
 		usePluginsStore.setState({ update: updateSpy });
-		const { getByText, queryByText } = render(<PluginsPanel />);
+		const { getByRole, queryByText } = render(<PluginsPanel />);
 
-		fireEvent.click(getByText("停用"));
+		fireEvent.click(getByRole("switch", { name: "Word 文档编辑" }));
 
 		await waitFor(() => {
 			expect(updateSpy).toHaveBeenCalledWith("word-editor", { enabled: false });
 		});
 		expect(queryByText("返回插件市场")).toBeNull();
+	});
+
+	it("confirms before enabling computer-use via Switch", async () => {
+		const updateSpy = vi.fn(async () => undefined);
+		usePluginsStore.setState({ update: updateSpy });
+		const { getByRole } = render(<PluginsPanel />);
+
+		fireEvent.click(getByRole("switch", { name: "电脑控制" }));
+		expect(updateSpy).not.toHaveBeenCalled();
+		expect(getByRole("dialog", { name: "允许控制电脑？" })).toBeTruthy();
+		expect(getByRole("heading", { level: 3, name: "允许控制电脑？" })).toBeTruthy();
+
+		fireEvent.click(getByRole("button", { name: "确认启用" }));
+		await waitFor(() => {
+			expect(updateSpy).toHaveBeenCalledWith("computer-use", { enabled: true });
+		});
+	});
+
+	it("guides to setup when enabling missing office-engine via Switch", async () => {
+		usePluginsStore.setState({
+			plugins: SAMPLE_PLUGINS.map((p) => (p.id === "office-engine" ? { ...p, enabled: false } : p)),
+		});
+		const { getByRole, getByText } = render(<PluginsPanel />);
+
+		fireEvent.click(getByRole("switch", { name: "LibreOffice 文档引擎" }));
+		expect(getByRole("dialog", { name: "LibreOffice 尚未安装" })).toBeTruthy();
+		expect(getByRole("heading", { level: 3, name: "LibreOffice 尚未安装" })).toBeTruthy();
+
+		fireEvent.click(getByRole("button", { name: "前往安装配置" }));
+		await waitFor(() => {
+			expect(getByText("返回插件市场")).toBeTruthy();
+		});
+	});
+
+	it("shows unified empty state action that resets search and tab", () => {
+		const { getByPlaceholderText, getByText, getByRole } = render(<PluginsPanel />);
+
+		fireEvent.click(getByRole("tab", { name: /已启用/ }));
+		fireEvent.change(getByPlaceholderText("搜索插件"), { target: { value: "does-not-exist" } });
+		expect(getByText("没有找到匹配的插件")).toBeTruthy();
+
+		fireEvent.click(getByRole("button", { name: "查看全部插件" }));
+		expect(getByRole("tab", { name: /全部插件/ }).getAttribute("aria-selected")).toBe("true");
+		expect((getByPlaceholderText("搜索插件") as HTMLInputElement).value).toBe("");
+		expect(getByText("Word 文档编辑")).toBeTruthy();
 	});
 
 	it("auto-focuses office-engine detail view and starts install when requested from preview", async () => {

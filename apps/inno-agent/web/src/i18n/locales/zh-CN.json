@@ -1468,8 +1468,8 @@
 		"restartHint": "启用状态已保存，重启服务或重新打开应用后生效。",
 		"restartToast": "已保存，重启后生效",
 		"sessionReloadToast": "已保存，新对话将自动生效",
-		"emptySearch": "没有匹配的插件",
-		"emptyEnabled": "当前没有已启用的插件",
+		"emptySearch": "没有找到匹配的插件",
+		"emptyEnabled": "还没有启用插件",
 		"categories": {
 			"office": "文档与办公",
 			"agent": "Agent 能力"
@@ -1492,9 +1492,53 @@
 		},
 		"actions": {
 			"setup": "安装配置",
+			"goSetup": "前往安装配置",
+			"viewAll": "查看全部插件",
 			"enable": "启用",
 			"disable": "停用",
 			"uninstall": "卸载"
+		},
+		"spotlight": {
+			"label": "精选推荐",
+			"switchLabel": "切换推荐内容",
+			"mcp": {
+				"name": "外部工具",
+				"kind": "MCP 服务",
+				"title": "连接外部服务，扩展助手能力",
+				"desc": "按需接入天气查询等 MCP 服务，在对话中直接获取实时信息。",
+				"cta": "管理 MCP 服务",
+				"choiceLabel": "MCP 服务",
+				"choiceSub": "外部工具"
+			},
+			"codemode": {
+				"name": "代码模式",
+				"kind": "Agent 插件",
+				"title": "让代码处理重复工作",
+				"desc": "用一段脚本批量调用工具，整理多份文件和资料。",
+				"cta": "查看插件",
+				"choiceLabel": "代码模式",
+				"choiceSub": "Agent 插件"
+			},
+			"computerUse": {
+				"name": "电脑控制",
+				"kind": "Agent 插件",
+				"title": "把桌面操作交给助手",
+				"desc": "在授权后，让助手协助点击、输入和切换窗口。",
+				"cta": "查看插件",
+				"choiceLabel": "电脑控制",
+				"choiceSub": "Agent 插件"
+			}
+		},
+		"enableConfirm": {
+			"confirm": "确认启用",
+			"officeMissingTitle": "LibreOffice 尚未安装",
+			"officeMissingDesc": "当前未检测到可用的 LibreOffice 引擎。请前往详情页一键安装或指定本机 soffice 路径。",
+			"officeIncompatibleTitle": "LibreOffice 版本不兼容",
+			"officeIncompatibleDesc": "检测到不兼容版本（26.8.0），系统已自动拦截。请前往安装配置升级至 26.8.1 或更高版本后再启用。",
+			"officeReadyTitle": "启用 LibreOffice 文档引擎？",
+			"officeReadyDesc": "启用后将提供高保真 Word/Office 预览，并为 Agent 注册文档创建、原子编辑与排版渲染检查工具。",
+			"computerUseTitle": "允许控制电脑？",
+			"computerUseDesc": "此能力允许 Agent 查看并操作本机屏幕、鼠标和键盘。macOS 首次使用需在系统设置中为 pi-computer-use.app 授予「辅助功能」与「屏幕录制」权限。"
 		},
 		"uninstall": {
 			"officeTitle": "卸载或停用 {{name}}",
@@ -1649,6 +1693,53 @@
 		"featuredSubtitle": "高频实用，一键导入即可上手",
 		"shuffleFeatured": "换一批",
 		"viewAllInCategory": "查看全部 {{count}} 项",
+		"filterAndSort": "筛选与排序",
+		"sortRecommended": "推荐排序",
+		"sortNameOption": "名称排序",
+		"viewGrid": "网格视图",
+		"viewList": "列表视图",
+		"switchView": "切换视图",
+		"packCount": "{{count}} 个技能",
+		"backToAll": "返回全部",
+		"packsLabel": "专题合集",
+		"packs": {
+			"lessonPrep": {
+				"title": "备好一堂课",
+				"subtitle": "从教案到课堂练习"
+			},
+			"researchPaper": {
+				"title": "从文献到论文",
+				"subtitle": "检索、精读与引用"
+			},
+			"visualIdeas": {
+				"title": "让想法可视化",
+				"subtitle": "图解、海报与漫画"
+			},
+			"quantAnalysis": {
+				"title": "数据与统计",
+				"subtitle": "清洗、建模与检验"
+			},
+			"qualResearch": {
+				"title": "质性与问卷",
+				"subtitle": "访谈、编码与量表"
+			},
+			"officeDocs": {
+				"title": "办公与文档",
+				"subtitle": "撰写、批注与转换"
+			},
+			"assessmentLoop": {
+				"title": "作业与学情",
+				"subtitle": "批改、诊断与反馈"
+			},
+			"mathAndOpt": {
+				"title": "建模与证明",
+				"subtitle": "数学、求解与形式化"
+			},
+			"devAndAi": {
+				"title": "效率与开发",
+				"subtitle": "建站、提示词与工具"
+			}
+		},
 		"viewDetailHint": "查看详情",
 		"justInstalled": "安装成功",
 		"justUpdated": "已更新",
@@ -3208,6 +3299,8 @@
 		"文档处理": "文档处理",
 		"研究检索": "研究检索",
 		"开发工具": "开发工具",
+		"数学与优化": "数学与优化",
+		"家庭教育": "家庭教育",
 		"教学": "教学",
 		"演示": "演示"
 	},

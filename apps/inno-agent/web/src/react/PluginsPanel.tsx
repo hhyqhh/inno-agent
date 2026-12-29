@@ -1,22 +1,24 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Puzzle, RefreshCw, Search, X } from "lucide-react";
+import { Search, X } from "lucide-react";
 import { useShallow } from "zustand/react/shallow";
+import { useAppStore } from "../stores/app-store.js";
 import { usePluginsStore } from "../stores/plugins-store.js";
 import type { PluginCategory, PluginDescriptor, PluginId } from "../types/plugins.js";
+import { EnablePluginDialog } from "./plugins/EnablePluginDialog.js";
 import { PluginDetailView } from "./plugins/PluginDetailView.js";
 import { PluginRowCard } from "./plugins/PluginRowCard.js";
+import { PluginSpotlight } from "./plugins/PluginSpotlight.js";
 import { UninstallPluginDialog } from "./plugins/UninstallPluginDialog.js";
 import {
 	Button,
+	hasOpenModalDialog,
 	IconButton,
 	Input,
 	PluginsBodySkeleton,
 	pushNotice,
 	WORKBENCH_PAGE_ACTIONS_CLASS,
-	WORKBENCH_PAGE_CONTAINER_CLASS,
 	WORKBENCH_PAGE_SCROLL_CLASS,
-	WORKBENCH_PAGE_SEARCH_CLASS,
 	WORKBENCH_PAGE_TOPBAR_CLASS,
 	workbenchPageTabClass,
 	WorkbenchPageTabCount,
@@ -32,6 +34,7 @@ export function PluginsPanel() {
 	const [query, setQuery] = useState("");
 	const [selectedId, setSelectedId] = useState<PluginId | null>(null);
 	const [uninstallTargetId, setUninstallTargetId] = useState<PluginId | null>(null);
+	const [enableConfirmId, setEnableConfirmId] = useState<PluginId | null>(null);
 	const autoInstallQueuedRef = useRef(false);
 	const searchInputRef = useRef<HTMLInputElement>(null);
 
@@ -53,6 +56,21 @@ export function PluginsPanel() {
 	useEffect(() => {
 		void usePluginsStore.getState().load();
 	}, []);
+
+	// Match SkillsPanel's `/` shortcut to focus search quickly on the list view.
+	useEffect(() => {
+		if (selectedId) return;
+		const handleKeyDown = (event: KeyboardEvent) => {
+			if (event.key !== "/" || event.metaKey || event.ctrlKey || event.altKey) return;
+			if (hasOpenModalDialog()) return;
+			const target = event.target as HTMLElement | null;
+			if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable)) return;
+			event.preventDefault();
+			searchInputRef.current?.focus();
+		};
+		window.addEventListener("keydown", handleKeyDown);
+		return () => window.removeEventListener("keydown", handleKeyDown);
+	}, [selectedId]);
 
 	// Consume cross-page deep links (e.g. "Install LibreOffice" from document preview):
 	// focus the target plugin detail view and trigger managed installation once loaded.
@@ -110,6 +128,11 @@ export function PluginsPanel() {
 		[uninstallTargetId, state.plugins],
 	);
 
+	const enableConfirmTarget = useMemo(
+		() => (enableConfirmId ? state.plugins.find((p) => p.id === enableConfirmId) ?? null : null),
+		[enableConfirmId, state.plugins],
+	);
+
 	async function handleToggle(plugin: PluginDescriptor, enabled: boolean) {
 		try {
 			const updated = await usePluginsStore.getState().update(plugin.id, { enabled });
@@ -130,6 +153,19 @@ export function PluginsPanel() {
 				title: err instanceof Error ? err.message : t("common.error", "保存失败"),
 			});
 		}
+	}
+
+	function handleSwitchToggle(plugin: PluginDescriptor, enabled: boolean) {
+		if (enabled && (plugin.id === "office-engine" || plugin.id === "computer-use")) {
+			setEnableConfirmId(plugin.id);
+			return;
+		}
+		void handleToggle(plugin, enabled);
+	}
+
+	function handleResetView() {
+		setTab("all");
+		setQuery("");
 	}
 
 	async function handleStartOfficeInstall() {
@@ -196,6 +232,16 @@ export function PluginsPanel() {
 		/>
 	) : null;
 
+	const enableConfirmDialog = enableConfirmTarget ? (
+		<EnablePluginDialog
+			plugin={enableConfirmTarget}
+			isSaving={usePluginsStore.getState().isSaving(enableConfirmTarget.id)}
+			onClose={() => setEnableConfirmId(null)}
+			onConfirmEnable={() => handleToggle(enableConfirmTarget, true)}
+			onOpenSetup={() => setSelectedId(enableConfirmTarget.id)}
+		/>
+	) : null;
+
 	if (selectedPlugin) {
 		return (
 			<>
@@ -219,15 +265,19 @@ export function PluginsPanel() {
 					onCancelOfficeInstall={handleCancelOfficeInstall}
 				/>
 				{uninstallDialog}
+				{enableConfirmDialog}
 			</>
 		);
 	}
 
+	const showSpotlight = tab === "all" && !query.trim() && state.hasLoaded && !state.error;
+
 	return (
 		<div className={WORKBENCH_PAGE_SCROLL_CLASS}>
-			<div className={WORKBENCH_PAGE_CONTAINER_CLASS}>
-				{/* Top Bar: Tabs + Search + Refresh */}
-				<div className={WORKBENCH_PAGE_TOPBAR_CLASS}>
+			<div className="@container mx-auto flex w-full max-w-[1080px] flex-col gap-5 px-6 pb-12">
+				{/* Sticky Top Bar: omit container pt-4 (Tailwind v4 orders .pt-4 after .pt-0)
+				    so pt-4 lives only on the sticky bar and tabs stay aligned at top: 16px. */}
+				<div className={`${WORKBENCH_PAGE_TOPBAR_CLASS} sticky top-0 z-10 -mx-6 -mb-2 bg-[var(--inno-chat-bg)] px-6 pb-2 pt-4`}>
 					<div role="tablist" aria-label={t("plugins.tabs.label", "插件筛选")} className="flex items-center gap-6">
 						{(["all", "enabled"] as PluginsTab[]).map((key) => {
 							const active = tab === key;
@@ -249,8 +299,8 @@ export function PluginsPanel() {
 					</div>
 
 					<div className={WORKBENCH_PAGE_ACTIONS_CLASS}>
-						<div className={`${WORKBENCH_PAGE_SEARCH_CLASS} mr-0 w-[220px] transition-colors duration-[var(--inno-dur-ui)] focus-within:border-[var(--inno-border-strong)]`}>
-							<Search size={13} className="shrink-0 text-[var(--inno-text-subtle)]" aria-hidden="true" />
+						<div className="flex h-9 w-[clamp(174px,23cqw,265px)] items-center gap-[7px] rounded-[10px] border border-[var(--inno-border)] bg-[color-mix(in_srgb,var(--inno-surface-muted)_62%,var(--inno-surface))] px-2.5 text-[var(--inno-text-subtle)] transition-colors duration-[var(--inno-dur-ui)] focus-within:border-[var(--inno-border-strong)]">
+							<Search size={14} className="shrink-0" aria-hidden="true" />
 							<Input
 								ref={searchInputRef}
 								type="text"
@@ -259,11 +309,14 @@ export function PluginsPanel() {
 								value={query}
 								onChange={(e) => setQuery(e.target.value)}
 								onKeyDown={(e) => {
-									if (e.key === "Escape" && query) setQuery("");
+									if (e.key === "Escape") {
+										if (query) setQuery("");
+										else searchInputRef.current?.blur();
+									}
 								}}
 								placeholder={t("plugins.searchPlaceholder", "搜索插件")}
 								aria-label={t("plugins.searchPlaceholder", "搜索插件")}
-								className="h-full min-w-0 flex-1 text-xs"
+								className="h-full min-w-0 flex-1 text-[13px]"
 							/>
 							{query ? (
 								<IconButton
@@ -274,19 +327,12 @@ export function PluginsPanel() {
 								>
 									<X size={12} />
 								</IconButton>
-							) : null}
+							) : (
+								<kbd className="hidden shrink-0 rounded border border-[var(--inno-border)] bg-[var(--inno-surface)] px-1.5 py-0.5 font-sans text-xs leading-none text-[var(--inno-text-subtle)] sm:inline">
+									/
+								</kbd>
+							)}
 						</div>
-
-						<IconButton
-							size="sm"
-							shape="pill"
-							aria-label={t("plugins.refresh", "刷新插件状态")}
-							title={t("plugins.refresh", "刷新插件状态")}
-							disabled={state.isLoading}
-							onClick={() => void usePluginsStore.getState().load(true)}
-						>
-							<RefreshCw size={14} className={state.isLoading ? "animate-spin" : ""} />
-						</IconButton>
 					</div>
 				</div>
 
@@ -300,27 +346,35 @@ export function PluginsPanel() {
 					</div>
 				) : null}
 
+				{/* Spotlight showcase */}
+				{showSpotlight ? (
+					<PluginSpotlight
+						onOpenMcp={() => useAppStore.getState().openSettings("mcp")}
+						onOpenPlugin={(id) => {
+							if (state.plugins.some((p) => p.id === id)) setSelectedId(id);
+						}}
+					/>
+				) : null}
+
 				{/* Loading skeleton */}
 				{state.isLoading && !state.hasLoaded ? (
 					<PluginsBodySkeleton />
 				) : grouped.length === 0 ? (
-					<div className="flex flex-col items-center justify-center gap-2 rounded-xl border border-[var(--inno-border)] bg-[var(--inno-surface)] py-14 text-center">
-						<Puzzle size={24} className="text-[var(--inno-text-subtle)]" />
-						<p className="text-sm font-medium text-[var(--inno-text)]">
+					<div className="mx-auto my-16 flex flex-col items-center justify-center gap-3 text-center text-[var(--inno-text-muted)]">
+						<Search size={30} className="text-[var(--inno-text-subtle)]" aria-hidden="true" />
+						<p className="text-sm">
 							{query.trim()
-								? t("plugins.emptySearch", "没有匹配的插件")
-								: t("plugins.emptyEnabled", "当前没有已启用的插件")}
+								? t("plugins.emptySearch", "没有找到匹配的插件")
+								: t("plugins.emptyEnabled", "还没有启用插件")}
 						</p>
-						{query.trim() ? (
-							<Button variant="secondary" size="xs" shape="pill" onClick={() => setQuery("")}>
-								{t("common.clear", "清空搜索")}
-							</Button>
-						) : null}
+						<Button variant="ghost" size="sm" shape="pill" className="text-[var(--inno-accent)]" onClick={handleResetView}>
+							{t("plugins.actions.viewAll", "查看全部插件")}
+						</Button>
 					</div>
 				) : (
 					<div className="space-y-7">
 						{grouped.map(({ category, items }) => (
-							<section key={category} className="space-y-3">
+							<section key={category} className="space-y-1">
 								<div className="flex items-center gap-2">
 									<h2 className="text-sm font-semibold text-[var(--inno-text)]">
 										{t(`plugins.categories.${category}`, category === "office" ? "文档与办公" : "Agent 能力")}
@@ -329,7 +383,7 @@ export function PluginsPanel() {
 										{items.length}
 									</span>
 								</div>
-								<div className="grid grid-cols-1 gap-x-6 gap-y-3 md:grid-cols-2">
+								<div className="grid grid-cols-1 gap-x-[clamp(24px,4.5cqw,56px)] md:grid-cols-2">
 									{items.map((plugin) => (
 										<PluginRowCard
 											key={plugin.id}
@@ -338,9 +392,7 @@ export function PluginsPanel() {
 											needsRestart={plugin.restartRequired}
 											installProgress={plugin.id === "office-engine" ? state.officeInstallProgress : null}
 											onOpen={() => setSelectedId(plugin.id)}
-											onToggle={(enabled) => void handleToggle(plugin, enabled)}
-											onStartInstall={plugin.id === "office-engine" ? () => void handleStartOfficeInstall() : undefined}
-											onRequestUninstall={() => setUninstallTargetId(plugin.id)}
+											onToggle={(enabled) => handleSwitchToggle(plugin, enabled)}
 										/>
 									))}
 								</div>
@@ -350,6 +402,7 @@ export function PluginsPanel() {
 				)}
 			</div>
 			{uninstallDialog}
+			{enableConfirmDialog}
 		</div>
 	);
 }

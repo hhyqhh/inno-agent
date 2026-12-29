@@ -16,7 +16,7 @@ export const PLUGIN_ICONS: Record<PluginId, string> = {
 	codemode: `${PLUGIN_ICON_DIR}/codemode.svg`,
 };
 
-const PLUGIN_FALLBACK_ACCENT: Record<PluginId, string> = {
+export const PLUGIN_FALLBACK_ACCENT: Record<PluginId, string> = {
 	"office-engine": "var(--inno-accent)",
 	"word-editor": "var(--inno-accent)",
 	"xlsx-editor": "var(--inno-success)",

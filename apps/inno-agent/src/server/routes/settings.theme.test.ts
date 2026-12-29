@@ -84,6 +84,23 @@ describe("theme settings", () => {
 		expect((await send({ interactionBehavior: "invalid" })).status).toBe(400);
 	});
 
+	it("persists sendKeyBehavior mod-enter, resets enter back to default, and rejects invalid values", async () => {
+		const configStore = createMemoryConfigStore({ providers: {}, ui: { theme: "light", closeBehavior: "ask", mathSingleDollar: false } } as InnoConfig);
+		const app = routeTestApp((router) => registerSettingsUiRoutes(router, { configStore, buildSafeSettings }));
+		const send = (payload: unknown) => requestJson<SafeSettings>(app, "PUT", "/api/settings/send-key-behavior", payload);
+
+		const modEnter = await send({ sendKeyBehavior: "mod-enter" });
+		expect(modEnter.status).toBe(200);
+		expect(configStore.get().ui?.sendKeyBehavior).toBe("mod-enter");
+		expect(modEnter.body.ui?.sendKeyBehavior).toBe("mod-enter");
+
+		const enter = await send({ sendKeyBehavior: "enter" });
+		expect(enter.status).toBe(200);
+		expect(configStore.get().ui?.sendKeyBehavior).toBeUndefined();
+
+		expect((await send({ sendKeyBehavior: "shift-enter" })).status).toBe(400);
+	});
+
 	it("persists reduceMotion on/off, resets system back to default, and rejects invalid values", async () => {
 		const configStore = createMemoryConfigStore({ providers: {}, ui: { theme: "light", closeBehavior: "ask", mathSingleDollar: false } } as InnoConfig);
 		const app = routeTestApp((router) => registerSettingsUiRoutes(router, { configStore, buildSafeSettings }));

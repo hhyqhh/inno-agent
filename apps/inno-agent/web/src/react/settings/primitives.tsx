@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
-import { ChevronDown } from "lucide-react";
+import { createPortal } from "react-dom";
+import { ArrowLeft, ChevronDown } from "lucide-react";
 import { Collapsible } from "../ui/index.js";
 
 /**
@@ -113,14 +114,12 @@ const BADGE_STYLES: Record<SettingsBadgeTone, string> = {
 	neutral: "bg-[var(--inno-surface-muted)] text-[var(--inno-text-subtle)]",
 };
 
-export function SettingsStatusBadge({ tone = "neutral", dot = false, children }: {
+export function SettingsStatusBadge({ tone = "neutral", children }: {
 	tone?: SettingsBadgeTone;
-	dot?: boolean;
 	children: ReactNode;
 }) {
 	return (
 		<span className={`inline-flex shrink-0 items-center gap-1.5 rounded-full px-2 py-0.5 text-xs font-medium ${BADGE_STYLES[tone]}`}>
-			{dot ? <span className="h-1.5 w-1.5 rounded-full bg-current" aria-hidden="true" /> : null}
 			{children}
 		</span>
 	);
@@ -195,7 +194,6 @@ export function SettingsCollapsibleCard({
 export function SettingsFieldTile({
 	label,
 	badge,
-	dot,
 	action,
 	as = "label",
 	children,
@@ -203,7 +201,6 @@ export function SettingsFieldTile({
 }: {
 	label: ReactNode;
 	badge?: ReactNode;
-	dot?: "success" | "neutral";
 	action?: ReactNode;
 	/** Use "div" when the tile wraps a non-labelable custom control or multiple buttons. */
 	as?: "label" | "div";
@@ -217,14 +214,6 @@ export function SettingsFieldTile({
 		>
 			<div className="flex items-center justify-between gap-2">
 				<div className="flex min-w-0 items-center gap-1.5">
-					{dot ? (
-						<span
-							className={`h-1.5 w-1.5 shrink-0 rounded-full ${
-								dot === "success" ? "bg-[var(--inno-success)]" : "bg-[var(--inno-border-strong)]"
-							}`}
-							aria-hidden="true"
-						/>
-					) : null}
 					<span className="truncate text-xs font-medium text-[var(--inno-text-muted)]">{label}</span>
 					{badge ? <span className="shrink-0 text-xs font-normal text-[var(--inno-text-subtle)]">{badge}</span> : null}
 				</div>
@@ -232,5 +221,50 @@ export function SettingsFieldTile({
 			</div>
 			{children}
 		</Tag>
+	);
+}
+
+/** Back link shared by embedded in-place settings sub-pages. */
+export function SettingsSubpageBack({
+	label,
+	onClick,
+}: {
+	label: string;
+	onClick: () => void;
+}) {
+	return (
+		<button
+			type="button"
+			onClick={onClick}
+			className="inline-flex w-fit items-center gap-1.5 rounded-lg text-xs text-[var(--inno-text-subtle)] transition-colors hover:text-[var(--inno-text)]"
+		>
+			<ArrowLeft size={14} aria-hidden="true" />
+			<span>{label}</span>
+		</button>
+	);
+}
+
+/** Footer bar portaled outside SettingsOverlay's scroll pane when footerHost is provided. */
+export function SettingsSubpageFooter({
+	footerHost,
+	children,
+}: {
+	footerHost?: HTMLElement | null;
+	children: ReactNode;
+}) {
+	if (footerHost) {
+		return createPortal(
+			<footer className="border-t border-[var(--inno-settings-divider)] bg-[var(--inno-settings-bg)] px-[clamp(14px,3.5vw,32px)] py-3.5 max-[440px]:px-4 max-[440px]:pb-[calc(12px+env(safe-area-inset-bottom,0px))]">
+				<div className="mx-auto flex w-full max-w-[680px] flex-wrap items-center justify-between gap-3">
+					{children}
+				</div>
+			</footer>,
+			footerHost,
+		);
+	}
+	return (
+		<footer className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-t border-[var(--inno-settings-divider)] bg-[var(--inno-settings-bg)] pt-4">
+			{children}
+		</footer>
 	);
 }

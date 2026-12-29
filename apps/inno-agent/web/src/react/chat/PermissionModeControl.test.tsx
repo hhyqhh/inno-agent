@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const savePermissionMode = vi.fn().mockResolvedValue(undefined);
 let currentMode: "default" | "auto" | "yolo" = "default";
+let currentEnabled = true;
 
 vi.mock("react-i18next", () => ({
 	useTranslation: () => ({ t: (key: string, fallback?: string) => fallback ?? key }),
@@ -13,7 +14,7 @@ vi.mock("../../stores/settings-store.js", () => ({
 	useSettingsStore: Object.assign(
 		(selector: (state: unknown) => unknown) =>
 			selector({
-				settings: { plugins: { permissionSystem: { mode: currentMode } } },
+				settings: { plugins: { permissionSystem: { enabled: currentEnabled, mode: currentMode } } },
 				isSavingPermissionMode: false,
 			}),
 		{
@@ -26,6 +27,7 @@ import { PermissionModeControl } from "./PermissionModeControl.js";
 
 beforeEach(() => {
 	currentMode = "default";
+	currentEnabled = true;
 	savePermissionMode.mockClear();
 });
 
@@ -89,5 +91,11 @@ describe("PermissionModeControl", () => {
 
 		fireEvent.keyDown(group, { key: "Home" });
 		expect(document.activeElement).toBe(radios[0]);
+	});
+
+	it("hides the control when the permission system plugin is disabled", () => {
+		currentEnabled = false;
+		const { container } = render(<PermissionModeControl variant="pill" />);
+		expect(container.innerHTML).toBe("");
 	});
 });

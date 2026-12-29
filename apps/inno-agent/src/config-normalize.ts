@@ -277,6 +277,20 @@ export function normalizeSidebarState(raw: unknown): InnoSidebarState | undefine
 	return out.collapsedGroups !== undefined || out.collapsedSections !== undefined ? out : undefined;
 }
 
+function normalizeStringOrder(raw: unknown): string[] | undefined {
+	if (!Array.isArray(raw)) return undefined;
+	const seen = new Set<string>();
+	const out: string[] = [];
+	for (const entry of raw) {
+		if (typeof entry !== "string") continue;
+		const trimmed = entry.trim();
+		if (!trimmed || seen.has(trimmed)) continue;
+		seen.add(trimmed);
+		out.push(trimmed);
+	}
+	return out.length > 0 ? out : undefined;
+}
+
 export function normalizeUiConfig(ui: Partial<InnoUiConfig> | undefined): InnoUiConfig {
 	const theme = typeof ui?.theme === "string" && ui.theme.trim() ? ui.theme.trim() : "light";
 	const closeBehavior: InnoCloseBehavior = ui?.closeBehavior === "hide" || ui?.closeBehavior === "quit"
@@ -291,6 +305,7 @@ export function normalizeUiConfig(ui: Partial<InnoUiConfig> | undefined): InnoUi
 		...(ui?.reduceMotion === "on" || ui?.reduceMotion === "off" ? { reduceMotion: ui.reduceMotion } : {}),
 		...(ui?.taskProcessDisplay === "expanded" ? { taskProcessDisplay: "expanded" } : {}),
 		...(ui?.interactionBehavior === "steer" ? { interactionBehavior: "steer" } : {}),
+		...(ui?.sendKeyBehavior === "mod-enter" ? { sendKeyBehavior: "mod-enter" } : {}),
 		...(ui?.skipUpdateCheck === true ? { skipUpdateCheck: true } : {}),
 	};
 	if (Array.isArray(ui?.homeShortcuts)) {
@@ -302,6 +317,14 @@ export function normalizeUiConfig(ui: Partial<InnoUiConfig> | undefined): InnoUi
 	const sidebarState = normalizeSidebarState(ui?.sidebarState);
 	if (sidebarState) {
 		normalized.sidebarState = sidebarState;
+	}
+	const modelOrder = normalizeStringOrder(ui?.modelOrder);
+	if (modelOrder) {
+		normalized.modelOrder = modelOrder;
+	}
+	const providerOrder = normalizeStringOrder(ui?.providerOrder);
+	if (providerOrder) {
+		normalized.providerOrder = providerOrder;
 	}
 	return normalized;
 }
@@ -385,6 +408,24 @@ export function normalizeConfig(config: LegacyInnoConfig): InnoConfig {
 	const defaultProviderConfig = defaultProvider ? providers[defaultProvider] : undefined;
 	const hasDefaultModel = Boolean(defaultProviderConfig?.models.some((model) => model.id === defaultModel));
 
+	const ui = normalizeUiConfig(config.ui);
+	if (ui.modelOrder) {
+		const validModelKeys = new Set<string>();
+		for (const [providerId, providerConfig] of Object.entries(providers)) {
+			for (const model of providerConfig.models) {
+				validModelKeys.add(`${providerId}:${model.id}`);
+			}
+		}
+		const prunedModels = ui.modelOrder.filter((key) => validModelKeys.has(key));
+		if (prunedModels.length > 0) ui.modelOrder = prunedModels;
+		else delete ui.modelOrder;
+	}
+	if (ui.providerOrder) {
+		const prunedProviders = ui.providerOrder.filter((providerId) => Object.hasOwn(providers, providerId));
+		if (prunedProviders.length > 0) ui.providerOrder = prunedProviders;
+		else delete ui.providerOrder;
+	}
+
 	return {
 		defaultProvider: hasDefaultModel ? defaultProvider : "",
 		defaultModel: hasDefaultModel ? defaultModel : "",
@@ -400,7 +441,7 @@ export function normalizeConfig(config: LegacyInnoConfig): InnoConfig {
 		memory: normalizeMemoryConfig(config.memory),
 		smartInput: normalizeSmartInputConfig(config.smartInput),
 		mcp: normalizeMcpConfig(config.mcp),
-		ui: normalizeUiConfig(config.ui),
+		ui,
 		maxConcurrentSessions: normalizeMaxConcurrentSessions(config.maxConcurrentSessions),
 		scheduler: normalizeSchedulerConfig(config.scheduler),
 		ocrApi: config.ocrApi,

@@ -74,6 +74,7 @@ export function SettingsOverlay() {
 	const scrollRef = useRef<HTMLDivElement | null>(null);
 	const backdropPointerDownRef = useRef(false);
 	const [isScrolled, setIsScrolled] = useState(false);
+	const [footerHost, setFooterHost] = useState<HTMLDivElement | null>(null);
 
 	// Revalidate settings each time the overlay opens.
 	useEffect(() => {
@@ -263,16 +264,17 @@ export function SettingsOverlay() {
 								<>
 									{activeSettingsTab === "general" && <GeneralSettings />}
 									{activeSettingsTab === "lab" && <LabSettings />}
-									{activeSettingsTab === "models" && settings && <ModelsSettings settings={settings} />}
+									{activeSettingsTab === "models" && settings && <ModelsSettings settings={settings} footerHost={footerHost} />}
 									{activeSettingsTab === "memory" && settings && <MemorySettings settings={settings} />}
-									{activeSettingsTab === "integrations" && settings && <IntegrationsSettings settings={settings} />}
+									{activeSettingsTab === "integrations" && settings && <IntegrationsSettings settings={settings} footerHost={footerHost} />}
 									{activeSettingsTab === "channels" && settings && <ChannelsSettings settings={settings} />}
-									{activeSettingsTab === "mcp" && settings && <McpSettings settings={settings} />}
+									{activeSettingsTab === "mcp" && settings && <McpSettings settings={settings} footerHost={footerHost} />}
 									{activeSettingsTab === "about" && <AboutSettings />}
 								</>
 							)}
 						</div>
 					</div>
+					<div ref={setFooterHost} className="shrink-0" />
 				</div>
 			</div>
 		</div>

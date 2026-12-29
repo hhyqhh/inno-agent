@@ -140,6 +140,50 @@ describe("GeneralSettings", () => {
 		expect(trigger.textContent).toContain("settings.homeBriefDisplay.options.expanded");
 	});
 
+	it("renders sendKeyBehavior select and requires risk confirmation before saving yolo permissions", async () => {
+		const savePermissionSettings = vi.fn(async () => undefined);
+		useSettingsStore.setState({
+			settings: {
+				executionMode: "worker-pool",
+				plugins: { permissionSystem: { enabled: true, mode: "default" } },
+				ui: { theme: "light", closeBehavior: "ask", mathSingleDollar: false, sendKeyBehavior: "mod-enter" },
+			} as ReturnType<typeof useSettingsStore.getState>["settings"],
+			savePermissionSettings,
+		});
+		render(<GeneralSettings />);
+
+		expect(screen.getByRole("combobox", { name: "settings.sendKeyBehavior.title" }).textContent).toContain("settings.sendKeyBehavior.options.mod-enter");
+
+		const permTrigger = screen.getByRole("combobox", { name: "settings.permissions.title" });
+		fireEvent.click(permTrigger);
+		fireEvent.click(await screen.findByRole("option", { name: "settings.permissions.modes.yolo" }));
+
+		expect(savePermissionSettings).not.toHaveBeenCalled();
+		expect(screen.getByRole("alertdialog")).toBeTruthy();
+
+		const confirmButton = screen.getByRole("button", { name: "settings.permissions.risk.confirm" }) as HTMLButtonElement;
+		expect(confirmButton.disabled).toBe(true);
+		fireEvent.click(screen.getByRole("checkbox"));
+		fireEvent.click(confirmButton);
+		expect(savePermissionSettings).toHaveBeenCalledWith({ mode: "yolo" });
+
+		fireEvent.click(screen.getByRole("switch", { name: "settings.permissions.enabledTitle" }));
+		expect(savePermissionSettings).toHaveBeenCalledWith({ enabled: false });
+		expect(await screen.findByText("settings.permissions.sessionReloadHint")).toBeTruthy();
+	});
+
+	it("disables the permission policy selector when permissionSystem is disabled", () => {
+		useSettingsStore.setState({
+			settings: {
+				plugins: { permissionSystem: { enabled: false, mode: "auto" } },
+				ui: { theme: "light", closeBehavior: "ask", mathSingleDollar: false },
+			} as ReturnType<typeof useSettingsStore.getState>["settings"],
+		});
+		render(<GeneralSettings />);
+		const permTrigger = screen.getByRole("combobox", { name: "settings.permissions.title" }) as HTMLButtonElement;
+		expect(permTrigger.disabled).toBe(true);
+	});
+
 	it("renders three-state reduceMotion select and persists selection", async () => {
 		const saveReduceMotion = vi.fn(async () => undefined);
 		useSettingsStore.setState({

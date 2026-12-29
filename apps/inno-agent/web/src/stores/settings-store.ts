@@ -9,11 +9,16 @@ import {
 	upsertProvider,
 	deleteProviderApi,
 	deleteModelApi,
+	saveModelOrderApi,
+	type ModelOrderPayload,
 	saveChannelsSettings,
 	saveMemorySettings,
 	savePermissionMode as savePermissionModeApi,
+	savePermissionSettings as savePermissionSettingsApi,
+	saveSubagentsSettings,
 	saveComputerUseSettings,
 	saveCodemodeSettings,
+	saveCodemodeReadOnlySettings,
 	saveSmartCompactSettings,
 	saveSmartInputSettings,
 	saveMcpSettings,
@@ -23,6 +28,7 @@ import {
 	saveReduceMotion,
 	saveTaskProcessDisplay,
 	saveInteractionBehavior,
+	saveSendKeyBehavior,
 	saveMaxConcurrentSessions,
 	saveMarkdownSettings,
 	saveUpdatePreferences,
@@ -30,6 +36,7 @@ import {
 	saveTavilySettings,
 	saveContentHubSettings,
 	type MemorySettingsPatch,
+	type PermissionSettingsPatch,
 	type ContentHubPayload,
 	type OcrSettingsPayload,
 } from "../api/settings.js";
@@ -42,6 +49,7 @@ import type {
 	ReduceMotionPreference,
 	TaskProcessDisplay,
 	InteractionBehavior,
+	SendKeyBehavior,
 	MaxConcurrentSessions,
 	PermissionPolicyMode,
 	InnoSettings,
@@ -94,8 +102,10 @@ type SettingsSavingFlag =
 	| "isSavingTavily"
 	| "isSavingContentHub"
 	| "isSavingPermissionMode"
+	| "isSavingSubagents"
 	| "isSavingComputerUse"
 	| "isSavingCodemode"
+	| "isSavingCodemodeReadOnly"
 	| "isSavingSmartCompact"
 	| "isSavingSmartInput"
 	| "isSavingMcp"
@@ -105,6 +115,7 @@ type SettingsSavingFlag =
 	| "isSavingReduceMotion"
 	| "isSavingTaskProcessDisplay"
 	| "isSavingInteractionBehavior"
+	| "isSavingSendKeyBehavior"
 	| "isSavingMaxConcurrentSessions"
 	| "isSavingMarkdown"
 	| "isSavingUpdatePrefs";
@@ -121,8 +132,10 @@ export interface SettingsState {
 	isSavingTavily: boolean;
 	isSavingContentHub: boolean;
 	isSavingPermissionMode: boolean;
+	isSavingSubagents: boolean;
 	isSavingComputerUse: boolean;
 	isSavingCodemode: boolean;
+	isSavingCodemodeReadOnly: boolean;
 	isSavingSmartCompact: boolean;
 	isSavingSmartInput: boolean;
 	isSavingMcp: boolean;
@@ -132,6 +145,7 @@ export interface SettingsState {
 	isSavingReduceMotion: boolean;
 	isSavingTaskProcessDisplay: boolean;
 	isSavingInteractionBehavior: boolean;
+	isSavingSendKeyBehavior: boolean;
 	isSavingMaxConcurrentSessions: boolean;
 	isSavingMarkdown: boolean;
 	isSavingUpdatePrefs: boolean;
@@ -143,12 +157,16 @@ export interface SettingsState {
 	saveProvider: (payload: UpsertProviderRequest) => Promise<void>;
 	deleteProvider: (providerId: string) => Promise<void>;
 	deleteModel: (providerId: string, modelId: string) => Promise<void>;
+	saveModelOrder: (payload: ModelOrderPayload) => Promise<void>;
 	saveChannels: (payload: ChannelsSettingsPayload) => Promise<void>;
 	saveMemory: (patch: MemorySettingsPatch) => Promise<void>;
+	saveSubagents: (enabled: boolean) => Promise<void>;
 	saveComputerUse: (enabled: boolean) => Promise<void>;
 	saveCodemode: (enabled: boolean) => Promise<void>;
+	saveCodemodeReadOnly: (readOnly: boolean) => Promise<void>;
 	saveSmartCompact: (patch: SmartCompactSettingsPatch) => Promise<void>;
 	savePermissionMode: (mode: PermissionPolicyMode) => Promise<void>;
+	savePermissionSettings: (patch: PermissionSettingsPatch) => Promise<void>;
 	saveSmartInput: (payload: SmartInputSettings) => Promise<void>;
 	saveMcp: (enabled: boolean) => Promise<void>;
 	saveCloseBehavior: (closeBehavior: WindowCloseBehavior) => Promise<void>;
@@ -157,6 +175,7 @@ export interface SettingsState {
 	saveReduceMotion: (preference: ReduceMotionPreference) => Promise<void>;
 	saveTaskProcessDisplay: (mode: TaskProcessDisplay) => Promise<void>;
 	saveInteractionBehavior: (behavior: InteractionBehavior) => Promise<void>;
+	saveSendKeyBehavior: (behavior: SendKeyBehavior) => Promise<void>;
 	saveMaxConcurrentSessions: (limit: MaxConcurrentSessions) => Promise<void>;
 	saveMathSingleDollar: (enabled: boolean) => Promise<void>;
 	saveSkipUpdateCheck: (skipUpdateCheck: boolean) => Promise<void>;
@@ -199,8 +218,10 @@ export function createSettingsStore() {
 			isSavingTavily: false,
 			isSavingContentHub: false,
 			isSavingPermissionMode: false,
+			isSavingSubagents: false,
 			isSavingComputerUse: false,
 			isSavingCodemode: false,
+			isSavingCodemodeReadOnly: false,
 			isSavingSmartCompact: false,
 			isSavingSmartInput: false,
 			isSavingMcp: false,
@@ -210,6 +231,7 @@ export function createSettingsStore() {
 			isSavingReduceMotion: false,
 			isSavingTaskProcessDisplay: false,
 			isSavingInteractionBehavior: false,
+			isSavingSendKeyBehavior: false,
 			isSavingMaxConcurrentSessions: false,
 			isSavingMarkdown: false,
 			isSavingUpdatePrefs: false,
@@ -282,12 +304,61 @@ export function createSettingsStore() {
 				await runSave("isSavingProvider", () => deleteModelApi(providerId, modelId), "Failed to delete model", { rethrow: false, reload: true });
 			},
 
+			async saveModelOrder(payload: ModelOrderPayload): Promise<void> {
+				const prev = get().settings;
+				if (prev) {
+					const reorder = <T,>(items: T[] | undefined, getKey: (item: T) => string, order: string[] | undefined): T[] | undefined => {
+						if (!items || !order?.length) return items;
+						const rank = new Map<string, number>();
+						order.forEach((key, index) => { if (!rank.has(key)) rank.set(key, index); });
+						return items
+							.map((item, index) => ({ item, index, r: rank.get(getKey(item)) }))
+							.sort((a, b) => {
+								if (a.r !== undefined && b.r !== undefined) return a.r - b.r;
+								if (a.r !== undefined) return -1;
+								if (b.r !== undefined) return 1;
+								return a.index - b.index;
+							})
+							.map((entry) => entry.item);
+					};
+					const nextUi = {
+						...(prev.ui ?? { theme: "light", closeBehavior: "ask" as const, mathSingleDollar: false }),
+						...(payload.modelOrder !== undefined ? { modelOrder: payload.modelOrder.length > 0 ? payload.modelOrder : undefined } : {}),
+						...(payload.providerOrder !== undefined ? { providerOrder: payload.providerOrder.length > 0 ? payload.providerOrder : undefined } : {}),
+					};
+					set({
+						error: null,
+						settings: {
+							...prev,
+							ui: nextUi,
+							configuredModels: payload.modelOrder !== undefined
+								? reorder(prev.configuredModels, (m) => `${m.provider}:${m.id}`, payload.modelOrder)
+								: prev.configuredModels,
+							availableModels: payload.modelOrder !== undefined
+								? reorder(prev.availableModels, (m) => `${m.provider}:${m.id}`, payload.modelOrder)
+								: prev.availableModels,
+						},
+					});
+				}
+				try {
+					const settings = await saveModelOrderApi(payload);
+					set({ settings });
+				} catch (err) {
+					if (prev) set({ settings: prev });
+					set({ error: err instanceof Error ? err.message : "Failed to save model order" });
+				}
+			},
+
 			async saveChannels(payload: ChannelsSettingsPayload): Promise<void> {
 				await runSave("isSavingChannels", () => saveChannelsSettings(payload), "Failed to save channels", { rethrow: false });
 			},
 
 			async saveMemory(patch: MemorySettingsPatch): Promise<void> {
 				await runSave("isSavingMemory", () => saveMemorySettings(patch), "Failed to save memory settings");
+			},
+
+			async saveSubagents(enabled: boolean): Promise<void> {
+				await runSave("isSavingSubagents", () => saveSubagentsSettings(enabled), "Failed to save subagents setting");
 			},
 
 			async saveComputerUse(enabled: boolean): Promise<void> {
@@ -298,12 +369,20 @@ export function createSettingsStore() {
 				await runSave("isSavingCodemode", () => saveCodemodeSettings(enabled), "Failed to save codemode setting");
 			},
 
+			async saveCodemodeReadOnly(readOnly: boolean): Promise<void> {
+				await runSave("isSavingCodemodeReadOnly", () => saveCodemodeReadOnlySettings(readOnly), "Failed to save codemode read-only setting");
+			},
+
 			async saveSmartCompact(patch: SmartCompactSettingsPatch): Promise<void> {
 				await runSave("isSavingSmartCompact", () => saveSmartCompactSettings(patch), "Failed to save Smart Compact settings");
 			},
 
 			async savePermissionMode(mode: PermissionPolicyMode): Promise<void> {
 				await runSave("isSavingPermissionMode", () => savePermissionModeApi(mode), "Failed to save permission mode");
+			},
+
+			async savePermissionSettings(patch: PermissionSettingsPatch): Promise<void> {
+				await runSave("isSavingPermissionMode", () => savePermissionSettingsApi(patch), "Failed to save permission settings");
 			},
 
 			async saveSmartInput(payload: SmartInputSettings): Promise<void> {
@@ -360,6 +439,10 @@ export function createSettingsStore() {
 
 			async saveInteractionBehavior(behavior: InteractionBehavior): Promise<void> {
 				await runSave("isSavingInteractionBehavior", () => saveInteractionBehavior(behavior), "Failed to save interaction behavior");
+			},
+
+			async saveSendKeyBehavior(behavior: SendKeyBehavior): Promise<void> {
+				await runSave("isSavingSendKeyBehavior", () => saveSendKeyBehavior(behavior), "Failed to save send key behavior");
 			},
 
 			async saveMaxConcurrentSessions(limit: MaxConcurrentSessions): Promise<void> {

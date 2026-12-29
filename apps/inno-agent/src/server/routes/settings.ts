@@ -16,12 +16,14 @@ import {
 } from "../../agent/web-access-config.js";
 import {
 	isCodemodeEnabled,
+	isCodemodeReadOnly,
 	isComputerUseEnabled,
 	normalizeContentHubConfig,
 	normalizeSmartInputConfig,
 	type InnoConfig,
 	type InnoModelConfig,
 	type InnoSmartInputConfig,
+	type PermissionPolicyMode,
 } from "../../config.js";
 import { logger } from "../../logger.js";
 import {
@@ -98,10 +100,27 @@ export async function buildSafeSettings(config: InnoConfig) {
 	// Settings are available while Agent extensions are still initializing.
 	const session = getSessionIfInitialized();
 	const currentModel = session?.model;
-	const configuredModels = Object.entries(config.providers).flatMap(([providerId, providerConfig]) =>
+	const rawConfiguredModels = Object.entries(config.providers).flatMap(([providerId, providerConfig]) =>
 		providerConfig.models.map((model) => providerModelToRuntimeModel(model, providerId, providerConfig.baseUrl, providerConfig.api)),
 	);
-	// Pin configured models to their config.providers order so cold-start
+	const modelRank = new Map<string, number>();
+	config.ui?.modelOrder?.forEach((key, index) => {
+		if (!modelRank.has(key)) modelRank.set(key, index);
+	});
+	// Respect user-defined cross-provider modelOrder first, then fall back to
+	// config.providers insertion order so picker and settings stay aligned.
+	const configuredModels = modelRank.size > 0
+		? rawConfiguredModels
+			.map((model, index) => ({ model, index, rank: modelRank.get(`${model.provider}:${model.id}`) }))
+			.sort((a, b) => {
+				if (a.rank !== undefined && b.rank !== undefined) return a.rank - b.rank;
+				if (a.rank !== undefined) return -1;
+				if (b.rank !== undefined) return 1;
+				return a.index - b.index;
+			})
+			.map((entry) => entry.model)
+		: rawConfiguredModels;
+	// Pin configured models to configuredModels order so cold-start
 	// fallback (configuredModels) and post-init registry reads (getAvailableModels)
 	// never reorder the model picker mid-session.
 	const configuredOrder = new Map<string, number>();
@@ -198,6 +217,7 @@ export async function buildSafeSettings(config: InnoConfig) {
 		},
 		codemode: {
 			enabled: isCodemodeEnabled(config),
+			readOnly: isCodemodeReadOnly(config),
 		},
 		smartCompact: await getSmartCompactSettingsViewAsync(config),
 		// Overrides the raw config block so embedding/Semantic Scholar secrets
@@ -320,14 +340,42 @@ export function registerSettingsRoutes(app: HttpApp, ctx: SettingsRouteContext) 
 		return honoJson(c, 200, await buildSafeSettings(updatedConfig));
 	});
 
-	app.put("/api/settings/codemode", async (c) => {
+	app.put("/api/settings/subagents", async (c) => {
 		const body = await parseHonoValidatedBody(c, JsonObjectSchema);
 		if (typeof body.enabled !== "boolean") {
 			return honoJson(c, 400, { error: "enabled must be a boolean" });
 		}
 		const updatedConfig = await configStore.mutate((current) => ({
 			...current,
-			plugins: { ...current.plugins, codemode: { enabled: body.enabled as boolean } },
+			subagents: { enabled: body.enabled as boolean },
+		}));
+		return honoJson(c, 200, await buildSafeSettings(updatedConfig));
+	});
+
+	app.put("/api/settings/codemode", async (c) => {
+		const body = await parseHonoValidatedBody(c, JsonObjectSchema);
+		const hasEnabled = body.enabled !== undefined;
+		const hasReadOnly = body.readOnly !== undefined;
+		if (!hasEnabled && !hasReadOnly) {
+			return honoJson(c, 400, { error: "Provide enabled (boolean) or readOnly (boolean)" });
+		}
+		if (hasEnabled && typeof body.enabled !== "boolean") {
+			return honoJson(c, 400, { error: "enabled must be a boolean" });
+		}
+		if (hasReadOnly && typeof body.readOnly !== "boolean") {
+			return honoJson(c, 400, { error: "readOnly must be a boolean" });
+		}
+		// Spread existing codemode settings so toggling enabled never wipes readOnly (and vice versa).
+		const updatedConfig = await configStore.mutate((current) => ({
+			...current,
+			plugins: {
+				...current.plugins,
+				codemode: {
+					...current.plugins?.codemode,
+					...(hasEnabled ? { enabled: body.enabled as boolean } : {}),
+					...(hasReadOnly ? { readOnly: body.readOnly as boolean } : {}),
+				},
+			},
 		}));
 		return honoJson(c, 200, await buildSafeSettings(updatedConfig));
 	});
@@ -364,24 +412,38 @@ export function registerSettingsRoutes(app: HttpApp, ctx: SettingsRouteContext) 
 
 	app.put("/api/settings/permissions", async (c) => {
 		const body = await parseHonoValidatedBody(c, JsonObjectSchema);
+		const hasEnabled = body.enabled !== undefined;
+		const hasMode = body.mode !== undefined;
+		if (!hasEnabled && !hasMode) {
+			return honoJson(c, 400, { error: "Provide enabled (boolean) or mode (default, auto, yolo)" });
+		}
+		if (hasEnabled && typeof body.enabled !== "boolean") {
+			return honoJson(c, 400, { error: "enabled must be a boolean" });
+		}
 		const mode = body.mode;
-		if (mode !== "default" && mode !== "auto" && mode !== "yolo") {
+		if (hasMode && mode !== "default" && mode !== "auto" && mode !== "yolo") {
 			return honoJson(c, 400, { error: "mode must be one of: default, auto, yolo" });
 		}
 		const updatedConfig = await configStore.mutate((current) => ({
 			...current,
 			plugins: {
 				...current.plugins,
-				permissionSystem: { ...current.plugins?.permissionSystem, mode },
+				permissionSystem: {
+					...current.plugins?.permissionSystem,
+					...(hasEnabled ? { enabled: body.enabled as boolean } : {}),
+					...(hasMode ? { mode: mode as PermissionPolicyMode } : {}),
+				},
 			},
 		}));
-		try {
-			await writePermissionPolicyConfigAsync(paths.configDir, mode);
-		} catch (err) {
-			logger.warn({ err }, "failed to write permission policy config");
-			return honoJson(c, 500, { error: "Failed to write permission policy config" });
+		if (hasMode) {
+			try {
+				await writePermissionPolicyConfigAsync(paths.configDir, mode as PermissionPolicyMode);
+			} catch (err) {
+				logger.warn({ err }, "failed to write permission policy config");
+				return honoJson(c, 500, { error: "Failed to write permission policy config" });
+			}
+			ctx.scheduleSkillsReload();
 		}
-		ctx.scheduleSkillsReload();
 		return honoJson(c, 200, await buildSafeSettings(updatedConfig));
 	});
 

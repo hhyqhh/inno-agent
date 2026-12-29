@@ -247,6 +247,7 @@ export const ChatComposerSection = forwardRef<ChatComposerSectionHandle, ChatCom
 		const smartSettings = useSettingsStore((s) => s.settings?.smartInput);
 		const smartInputEnabled = smartSettings?.enabled === true;
 		const interactionBehavior = useSettingsStore((s) => s.settings?.ui?.interactionBehavior ?? "queue");
+		const sendKeyBehavior = useSettingsStore((s) => s.settings?.ui?.sendKeyBehavior ?? "enter");
 
 		const workspaceTree = useWorkspaceStore((s) => s.tree);
 		const workspaceTreeLoading = useWorkspaceStore((s) => s.isLoadingTree);
@@ -717,7 +718,7 @@ export const ChatComposerSection = forwardRef<ChatComposerSectionHandle, ChatCom
 			setModelPickerOpen,
 			smartInputEnabled,
 			allowAgentCommands: smartSettings?.allowAgentCommands !== false,
-			interactionBehavior,
+			interactionBehavior, sendKeyBehavior,
 			setComposerText,
 			pickWorkspaceFiles,
 			handleSend,

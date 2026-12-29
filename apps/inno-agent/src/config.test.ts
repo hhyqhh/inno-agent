@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { getConfigFileRevision, loadConfig, readConfiguredServerHost, saveConfig, updateConfigAsync } from "./config.js";
+import { getConfigFileRevision, loadConfig, readConfiguredServerHost, saveConfig, updateConfigAsync, upsertProvider } from "./config.js";
 import { normalizeHomeShortcuts } from "./config-normalize.js";
 
 describe("config multi-process persistence", () => {
@@ -89,5 +89,53 @@ describe("config multi-process persistence", () => {
 			{ key: "reminder:job-1", size: "wide" },
 			{ key: "reminders", size: "wide" },
 		]);
+	});
+
+	it("preserves masked provider headers on update/rename and removes cleared headers", () => {
+		const model = { id: "m1", name: "m1", reasoning: false, input: ["text" as const], contextWindow: 8192, maxTokens: 2048 };
+		const base = {
+			defaultProvider: "p1",
+			defaultModel: "m1",
+			providers: {
+				p1: {
+					baseUrl: "https://api.example.com",
+					apiKey: "sk-secret",
+					headers: { "X-Secret": "real-secret-value", "X-Remove": "gone" },
+					models: [model],
+				},
+			},
+		};
+		const updated = upsertProvider(
+			structuredClone(base),
+			"p1-renamed",
+			{
+				baseUrl: "https://api.example.com",
+				apiKey: "****cret",
+				headers: { "X-Secret": "****alue", "X-Added": "new-val" },
+				models: [model],
+			},
+			{ previousProviderId: "p1", preserveApiKey: true, preserveHeaders: false },
+		);
+		expect(updated.providers["p1-renamed"]?.apiKey).toBe("sk-secret");
+		expect(updated.providers["p1-renamed"]?.headers).toEqual({
+			"X-Secret": "real-secret-value",
+			"X-Added": "new-val",
+		});
+
+		const cleared = upsertProvider(
+			structuredClone(base),
+			"p1",
+			{ baseUrl: "https://api.example.com", apiKey: "", models: [model] },
+			{ preserveApiKey: true, preserveHeaders: false },
+		);
+		expect(cleared.providers.p1?.headers).toBeUndefined();
+
+		const kept = upsertProvider(
+			structuredClone(base),
+			"p1",
+			{ baseUrl: "https://api.example.com", apiKey: "", models: [model] },
+			{ preserveApiKey: true, preserveHeaders: true },
+		);
+		expect(kept.providers.p1?.headers).toEqual(base.providers.p1.headers);
 	});
 });

@@ -10,7 +10,7 @@ import { useAppStore } from "../../../stores/app-store.js";
 import { useSessionsStore } from "../../../stores/sessions-store.js";
 import { useSkillsStore } from "../../../stores/skills-store.js";
 import { useWorkspaceStore } from "../../../stores/workspace-store.js";
-import type { InteractionBehavior } from "../../../types/settings.js";
+import type { InteractionBehavior, SendKeyBehavior } from "../../../types/settings.js";
 import {
 	buildContextMentionEntries,
 	buildPlusMenuEntries,
@@ -53,6 +53,7 @@ export interface UseComposerMenusOptions {
 	smartInputEnabled: boolean;
 	allowAgentCommands: boolean;
 	interactionBehavior?: InteractionBehavior;
+	sendKeyBehavior?: SendKeyBehavior;
 	setComposerText: (text: string) => void;
 	pickWorkspaceFiles: (paths: string[]) => void;
 	handleSend: () => void;
@@ -82,6 +83,7 @@ export function useComposerMenus({
 	smartInputEnabled,
 	allowAgentCommands,
 	interactionBehavior = "queue",
+	sendKeyBehavior = "enter",
 	setComposerText,
 	pickWorkspaceFiles,
 	handleSend,
@@ -361,23 +363,36 @@ export function useComposerMenus({
 				}
 			}
 		}
-		if (event.key === "Enter" && !event.shiftKey) {
-			event.preventDefault();
-			if (chatIsSending && !isWelcome) {
-				const hasMod = event.metaKey || event.ctrlKey;
-				// Default "queue" mode queues on Enter and steers on Cmd/Ctrl+Enter;
-				// "steer" mode flips the shortcut so users can still queue ad-hoc.
-				const shouldSteer = interactionBehavior === "steer" ? !hasMod : hasMod;
-				if (shouldSteer) {
-					handleSteerFromComposer();
+		if (event.key === "Enter") {
+			const hasMod = event.metaKey || event.ctrlKey;
+			if (sendKeyBehavior === "mod-enter") {
+				if (!hasMod || event.shiftKey) return;
+				event.preventDefault();
+				if (chatIsSending && !isWelcome) {
+					if (interactionBehavior === "steer") handleSteerFromComposer();
+					else handleSend();
 				} else {
 					handleSend();
 				}
-			} else {
-				handleSend();
+				return;
+			}
+			if (!event.shiftKey) {
+				event.preventDefault();
+				if (chatIsSending && !isWelcome) {
+					// Default "queue" mode queues on Enter and steers on Cmd/Ctrl+Enter;
+					// "steer" mode flips the shortcut so users can still queue ad-hoc.
+					const shouldSteer = interactionBehavior === "steer" ? !hasMod : hasMod;
+					if (shouldSteer) {
+						handleSteerFromComposer();
+					} else {
+						handleSend();
+					}
+				} else {
+					handleSend();
+				}
 			}
 		}
-	}, [handleSend, handleSteerFromComposer, chatIsSending, isWelcome, interactionBehavior, slashPaletteOpen, slashEntries, slashActiveIndex, draftValue, handleSlashSelect, inlineMenuOpen, inlineTriggerKey, actionMenuEntries, actionMenuActiveIndex, handleActionMenuSelect]);
+	}, [handleSend, handleSteerFromComposer, chatIsSending, isWelcome, interactionBehavior, sendKeyBehavior, slashPaletteOpen, slashEntries, slashActiveIndex, draftValue, handleSlashSelect, inlineMenuOpen, inlineTriggerKey, actionMenuEntries, actionMenuActiveIndex, handleActionMenuSelect]);
 
 	return {
 		slashQuery,

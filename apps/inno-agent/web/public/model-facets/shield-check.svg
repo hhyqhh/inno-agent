@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 80 80" width="80" height="80">
+<defs>
+<linearGradient id="ed" x1=".25" x2=".55" y2="1"><stop offset="0" stop-color="#fff4ba"/><stop offset="0.5" stop-color="#ffbd4c"/><stop offset="1" stop-color="#f38125"/></linearGradient>
+<linearGradient id="amber" x1=".25" x2=".55" y2="1"><stop offset="0" stop-color="#fff198"/><stop offset="0.5" stop-color="#ffb43d"/><stop offset="1" stop-color="#ff8026"/></linearGradient>
+<linearGradient id="honey" x1=".25" x2=".55" y2="1"><stop offset="0" stop-color="#ffce65"/><stop offset="0.5" stop-color="#ff9827"/><stop offset="1" stop-color="#f56b17"/></linearGradient>
+<linearGradient id="hole" x1=".25" x2=".55" y2="1"><stop offset="0" stop-color="#b7500f"/><stop offset="1" stop-color="#de6d19"/></linearGradient>
+<path id="shield" d="M40 4C45 4 53 12 68 14Q72 15 72 20C72 50 64 63 43 74Q40 76 37 74C16 63 8 50 8 20Q8 15 12 14C27 12 35 4 40 4Z"/>
+</defs>
+<use href="#shield" fill="#e8821e" transform="translate(0 2)"/>
+<use href="#shield" fill="url(#ed)"/>
+<use href="#shield" transform="translate(40 39) scale(.86) translate(-40 -39)" fill="url(#amber)" stroke="#fff7c4" stroke-width="2"/>
+<path d="M40 10C48 14 55 18 66 19C66 46 60 59 40 69Z" fill="url(#honey)" opacity=".89"/>
+<path d="M15 21Q28 19 40 12V32Q26 37 16 44Q14 32 15 21" fill="#fff8ba" opacity=".25"/>
+<path d="M34.8 39.8A10 10 0 1 1 45.2 39.8L48 51Q48.5 54 45 54H35Q31.5 54 32 51Z" fill="#fff9e3"/>
+<path d="M36 39A8 8 0 1 1 44 39L46 50Q46 52 44 52H36Q34 52 34 50Z" fill="url(#hole)"/>
+<path d="M34 31A6 6 0 0 1 40 26" fill="none" stroke="#ac4809" stroke-width="2.6" stroke-linecap="round"/>
+</svg>

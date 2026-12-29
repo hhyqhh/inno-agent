@@ -48,6 +48,7 @@ export interface InnoProviderSettings {
 export interface UpsertProviderRequest {
 	providerId: string;
 	previousProviderId?: string;
+	renamedModel?: { from: string; to: string };
 	baseUrl: string;
 	apiKey: string;
 	api: string;
@@ -119,6 +120,7 @@ export type UiScale = "comfortable" | "compact";
 export type ReduceMotionPreference = "system" | "on" | "off";
 export type TaskProcessDisplay = "summary" | "expanded";
 export type InteractionBehavior = "queue" | "steer";
+export type SendKeyBehavior = "enter" | "mod-enter";
 export type MaxConcurrentSessions = 1 | 3 | 5 | "unlimited";
 
 export type SmartCompactPreset = "150k" | "300k" | "500k";
@@ -204,13 +206,14 @@ export interface InnoSettings {
 		baseUrl: string;
 		token: string; // masked
 	};
+	subagents?: { enabled: boolean };
 	memory?: { l1Enabled: boolean; l2Enabled: boolean; l3Enabled: boolean };
 	plugins?: {
 		todo?: { enabled?: boolean };
 		webAccess?: { enabled?: boolean };
 		permissionSystem?: { enabled?: boolean; mode?: PermissionPolicyMode };
 		computerUse?: { enabled?: boolean };
-		codemode?: { enabled?: boolean };
+		codemode?: { enabled?: boolean; readOnly?: boolean };
 		officeEngine?: { enabled?: boolean; path?: string };
 		wordEditor?: { enabled?: boolean };
 		xlsxEditor?: { enabled?: boolean };
@@ -224,7 +227,7 @@ export interface InnoSettings {
 	 *  INNO_DESKTOP default; `explicit` is the user's override, null = unset). */
 	computerUse?: { enabled: boolean; explicit: boolean | null; isDesktop: boolean };
 	/** Effective codemode state from the backend (`worker-pool` reloads workers; `in-process` requires restart). */
-	codemode?: { enabled: boolean };
+	codemode?: { enabled: boolean; readOnly?: boolean };
 	/** Effective Smart Compact state. Presets map to roughly 153K/297K/504K
 	 * tokens on large windows; smaller windows use the same percentages. */
 	smartCompact?: SmartCompactSettings;
@@ -241,6 +244,7 @@ export interface InnoSettings {
 		reduceMotion?: ReduceMotionPreference;
 		taskProcessDisplay?: TaskProcessDisplay;
 		interactionBehavior?: InteractionBehavior;
+		sendKeyBehavior?: SendKeyBehavior;
 		skipUpdateCheck?: boolean;
 		homeShortcuts?: Array<{ key: string; size: "standard" | "wide" }>;
 		recentFiles?: Array<{ workspaceId: string | null; path: string; name: string; openedAt: number }>;
@@ -248,6 +252,8 @@ export interface InnoSettings {
 			collapsedGroups?: string[];
 			collapsedSections?: { pinned: boolean; projects: boolean; recent: boolean };
 		};
+		modelOrder?: string[];
+		providerOrder?: string[];
 	};
 }
 

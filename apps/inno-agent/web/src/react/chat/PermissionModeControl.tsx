@@ -1,100 +1,20 @@
 import {
 	useUITransition,
-	Checkbox,
-	ConfirmCard,
-	Dialog,
 	IconButton,
 	Popover,
 	PopoverContent,
 	PopoverTrigger,
-	PromptButton,
 } from "../ui/index.js";
 import { Check, ChevronDown, Lock } from "lucide-react";
 import { motion } from "motion/react";
-import { useId, useRef, useState, type KeyboardEvent } from "react";
+import { useRef, useState, type KeyboardEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { useShallow } from "zustand/react/shallow";
 import { useSettingsStore } from "../../stores/settings-store.js";
 import type { PermissionPolicyMode } from "../../types/settings.js";
+import { PermissionRiskDialog, PermissionShieldIcon } from "./PermissionModeShared.js";
 
 const MODES: PermissionPolicyMode[] = ["default", "auto", "yolo"];
-
-const SHIELD_GRADIENTS: Record<PermissionPolicyMode, readonly [string, string, string]> = {
-	default: ["#84e7c8", "#16ba8f", "#069677"],
-	auto: ["#9edaff", "#5689ff", "#4264eb"],
-	yolo: ["#ffbd9c", "#ff7565", "#e84552"],
-};
-
-function PermissionShieldIcon({
-	mode,
-	width = 24,
-	height = 26,
-	className = "",
-}: {
-	mode: PermissionPolicyMode;
-	width?: number;
-	height?: number;
-	className?: string;
-}) {
-	const gradientId = useId();
-	const [c0, c1, c2] = SHIELD_GRADIENTS[mode];
-	return (
-		<svg
-			className={`inno-permission-shield shrink-0 ${className}`}
-			viewBox="0 0 40 42"
-			width={width}
-			height={height}
-			aria-hidden="true"
-		>
-			<defs>
-				<linearGradient id={gradientId} x1="0.15" y1="0" x2="0.72" y2="1">
-					<stop stopColor={c0} offset="0" />
-					<stop stopColor={c1} offset="0.5" />
-					<stop stopColor={c2} offset="1" />
-				</linearGradient>
-			</defs>
-			<path
-				d="M20 2C24 5 30 7 35 8Q37 8 37 11C37 26 32 34 20 40C8 34 3 26 3 11Q3 8 5 8C11 7 16 5 20 2Z"
-				fill={`url(#${gradientId})`}
-			/>
-			<path d="M20 5Q14 9 6 10Q6 29 20 36Z" fill="white" opacity="0.13" />
-			<path
-				d="M6 15V10Q14 9 20 5Q26 9 33 10"
-				fill="none"
-				stroke="white"
-				strokeWidth="1.3"
-				opacity="0.63"
-				strokeLinecap="round"
-			/>
-			{mode === "default" ? (
-				<path
-					d="M12.5 20.5l5.2 5.1 10-11"
-					stroke="white"
-					strokeWidth="3.3"
-					fill="none"
-					strokeLinecap="round"
-					strokeLinejoin="round"
-				/>
-			) : mode === "auto" ? (
-				<path
-					d="M22.8 10.8L12 22h7l-1 9 10-13h-7Z"
-					fill="white"
-					stroke="white"
-					strokeWidth="0.8"
-					strokeLinejoin="round"
-				/>
-			) : (
-				<path
-					d="M20 13v9m0 6v.1"
-					fill="none"
-					strokeWidth="3.8"
-					strokeLinecap="round"
-					stroke="white"
-				/>
-			)}
-		</svg>
-	);
-}
 
 /**
  * Permission policy mode switcher for the composer. The same three modes as
@@ -113,6 +33,7 @@ export function PermissionModeControl({ variant = "icon" }: { variant?: "icon" |
 	const { t } = useTranslation();
 	const state = useSettingsStore(
 		useShallow((s) => ({
+			enabled: s.settings?.plugins?.permissionSystem?.enabled !== false,
 			mode: s.settings?.plugins?.permissionSystem?.mode ?? "default",
 			isSaving: s.isSavingPermissionMode,
 		})),
@@ -163,6 +84,8 @@ export function PermissionModeControl({ variant = "icon" }: { variant?: "icon" |
 		rows[nextIndex]?.focus();
 	};
 
+	if (!state.enabled) return null;
+
 	const currentLabel = t(`settings.permissions.modes.${state.mode}`);
 
 	return (
@@ -187,7 +110,7 @@ export function PermissionModeControl({ variant = "icon" }: { variant?: "icon" |
 							type="button"
 							className={variant === "pill"
 								? `inno-composer-subpill inno-composer-subrow-control shrink-0 disabled:opacity-50 ${state.mode === "yolo" ? "is-perm-full" : ""}`
-								: `inno-composer-permission-inline ml-0 inline-flex min-h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-full border-0 bg-transparent px-2.5 py-1 text-inno-caption font-normal leading-[18px] transition-[background-color,color] duration-[var(--inno-dur-ui)] ease-inno-out disabled:opacity-50 ${state.mode === "yolo" ? "is-perm-full text-inno-danger enabled:hover:bg-inno-danger-bg enabled:hover:text-inno-danger aria-[expanded=true]:bg-inno-danger-bg aria-[expanded=true]:text-inno-danger" : "text-inno-text-muted enabled:hover:bg-inno-surface-muted enabled:hover:text-inno-text aria-[expanded=true]:bg-inno-surface-muted aria-[expanded=true]:text-inno-text"}`}
+								: `inno-composer-permission-inline ml-0 inline-flex min-h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-lg border-0 bg-transparent px-2.5 py-1 text-inno-caption font-normal leading-[18px] transition-[background-color,color] duration-[var(--inno-dur-ui)] ease-inno-out disabled:opacity-50 ${state.mode === "yolo" ? "is-perm-full text-inno-danger enabled:hover:bg-inno-danger-bg enabled:hover:text-inno-danger aria-[expanded=true]:bg-inno-danger-bg aria-[expanded=true]:text-inno-danger" : "text-inno-text-muted enabled:hover:bg-inno-surface-muted enabled:hover:text-inno-text aria-[expanded=true]:bg-inno-surface-muted aria-[expanded=true]:text-inno-text"}`}
 							aria-label={`${t("settings.permissions.title")} · ${currentLabel}`}
 							disabled={state.isSaving}
 						>
@@ -277,41 +200,14 @@ export function PermissionModeControl({ variant = "icon" }: { variant?: "icon" |
 				</PopoverContent>
 			</Popover>
 
-			{riskOpen && typeof document !== "undefined" ? (
-				<Dialog
-					role="alertdialog"
-					label={t("settings.permissions.risk.title")}
-					className="inno-prompt-dialog"
-					onClose={closeRisk}
-				>
-					<ConfirmCard
-						icon={<PermissionShieldIcon mode="yolo" width={30} height={32} />}
-						title={t("settings.permissions.risk.title")}
-						description={t("settings.permissions.risk.body")}
-						actions={
-							<>
-								<PromptButton variant="secondary" onClick={closeRisk}>
-									{t("common.cancel")}
-								</PromptButton>
-								<PromptButton
-									variant="danger"
-									disabled={!riskAccepted || state.isSaving}
-									onClick={confirmRisk}
-								>
-									{t("settings.permissions.risk.confirm")}
-								</PromptButton>
-							</>
-						}
-					>
-						<label className="flex cursor-pointer select-none items-center gap-2 text-sm text-[var(--inno-text)]">
-							<Checkbox
-								checked={riskAccepted}
-								onChange={(event) => setRiskAccepted(event.target.checked)}
-							/>
-							{t("settings.permissions.risk.checkbox")}
-						</label>
-					</ConfirmCard>
-				</Dialog>
+			{riskOpen ? (
+				<PermissionRiskDialog
+					accepted={riskAccepted}
+					saving={state.isSaving}
+					onAcceptedChange={setRiskAccepted}
+					onCancel={closeRisk}
+					onConfirm={confirmRisk}
+				/>
 			) : null}
 		</>
 	);

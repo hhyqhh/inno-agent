@@ -9,14 +9,19 @@ import { SmartInputContent } from "./SmartInputSettings.js";
 function AgentCapabilitiesCard() {
 	const { t } = useTranslation();
 	const [computerUseChanged, setComputerUseChanged] = useState(false);
+	const [subagentsChanged, setSubagentsChanged] = useState(false);
 	const [codemodeChanged, setCodemodeChanged] = useState(false);
 
 	const state = useSettingsStore(
 		useShallow((s) => ({
 			computerUseEnabled: s.settings?.computerUse?.enabled === true,
 			isSavingComputerUse: s.isSavingComputerUse,
+			subagentsEnabled: s.settings?.subagents?.enabled === true,
+			isSavingSubagents: s.isSavingSubagents,
 			codemodeEnabled: s.settings?.codemode?.enabled === true,
+			codemodeReadOnly: (s.settings?.codemode?.readOnly ?? s.settings?.plugins?.codemode?.readOnly) !== false,
 			isSavingCodemode: s.isSavingCodemode,
+			isSavingCodemodeReadOnly: s.isSavingCodemodeReadOnly,
 			executionMode: s.settings?.executionMode,
 			isReady: s.settings !== null,
 		})),
@@ -31,12 +36,24 @@ function AgentCapabilitiesCard() {
 			.catch(() => undefined);
 	}
 
+	function handleSubagentsChange(enabled: boolean) {
+		useSettingsStore
+			.getState()
+			.saveSubagents(enabled)
+			.then(() => setSubagentsChanged(true))
+			.catch(() => undefined);
+	}
+
 	function handleCodemodeChange(enabled: boolean) {
 		useSettingsStore
 			.getState()
 			.saveCodemode(enabled)
 			.then(() => setCodemodeChanged(true))
 			.catch(() => undefined);
+	}
+
+	function handleCodemodeReadOnlyChange(readOnly: boolean) {
+		void useSettingsStore.getState().saveCodemodeReadOnly(readOnly).catch(() => undefined);
 	}
 
 	return (
@@ -60,6 +77,24 @@ function AgentCapabilitiesCard() {
 				}
 			/>
 			<SettingsRow
+				label={t("settings.subagents.title")}
+				description={t("settings.subagents.description")}
+				hint={
+					subagentsChanged
+						? t(isWorkerPool ? "settings.subagents.sessionReloadHint" : "settings.subagents.restartHint")
+						: undefined
+				}
+				hintTone={isWorkerPool ? "muted" : "warning"}
+				control={
+					<Switch
+						checked={state.subagentsEnabled}
+						disabled={!state.isReady || state.isSavingSubagents}
+						aria-label={t("settings.subagents.title")}
+						onChange={handleSubagentsChange}
+					/>
+				}
+			/>
+			<SettingsRow
 				label={t("settings.codemode.title")}
 				description={t("settings.codemode.description")}
 				hint={
@@ -74,6 +109,19 @@ function AgentCapabilitiesCard() {
 						disabled={!state.isReady || state.isSavingCodemode}
 						aria-label={t("settings.codemode.title")}
 						onChange={handleCodemodeChange}
+					/>
+				}
+			/>
+			<SettingsRow
+				label={t("settings.codemode.readOnlyTitle")}
+				description={t("settings.codemode.readOnlyDescription")}
+				disabled={!state.codemodeEnabled}
+				control={
+					<Switch
+						checked={state.codemodeReadOnly}
+						disabled={!state.isReady || !state.codemodeEnabled || state.isSavingCodemodeReadOnly}
+						aria-label={t("settings.codemode.readOnlyTitle")}
+						onChange={handleCodemodeReadOnlyChange}
 					/>
 				}
 			/>

@@ -173,6 +173,7 @@ export type InnoUiScale = "comfortable" | "compact";
 export type InnoReduceMotion = "system" | "on" | "off";
 export type InnoTaskProcessDisplay = "summary" | "expanded";
 export type InnoInteractionBehavior = "queue" | "steer";
+export type InnoSendKeyBehavior = "enter" | "mod-enter";
 export type MaxConcurrentSessions = 1 | 3 | 5 | "unlimited";
 export const DEFAULT_MAX_CONCURRENT_SESSIONS: MaxConcurrentSessions = 3;
 
@@ -191,11 +192,17 @@ export interface InnoUiConfig {
 	taskProcessDisplay?: InnoTaskProcessDisplay;
 	/** Mid-turn composer submission behavior: queue follow-up ("queue", default) or inject steering ("steer"). */
 	interactionBehavior?: InnoInteractionBehavior;
+	/** Composer send shortcut: Enter sends ("enter", default) or Cmd/Ctrl+Enter sends ("mod-enter"). */
+	sendKeyBehavior?: InnoSendKeyBehavior;
 	/** Developer toggle: skip automatic and manual remote update checks. */
 	skipUpdateCheck?: boolean;
 	homeShortcuts?: InnoHomeShortcutCard[];
 	recentFiles?: InnoRecentWorkspaceFile[];
 	sidebarState?: InnoSidebarState;
+	/** Ordered `"providerId:modelId"` keys for cross-provider model ordering in settings and pickers. */
+	modelOrder?: string[];
+	/** Ordered provider IDs for the providers list in model settings. */
+	providerOrder?: string[];
 }
 
 /**

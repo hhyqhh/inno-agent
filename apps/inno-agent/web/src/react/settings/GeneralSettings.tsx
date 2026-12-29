@@ -18,7 +18,8 @@ import {
 	writeSidebarRowMode,
 	type SidebarRowMode,
 } from "../sidebar/sidebar-prefs.js";
-import type { InteractionBehavior, MaxConcurrentSessions, NarrowWindowPanelMode, ReduceMotionPreference, TaskProcessDisplay, UiScale, WindowCloseBehavior } from "../../types/settings.js";
+import type { InteractionBehavior, MaxConcurrentSessions, NarrowWindowPanelMode, PermissionPolicyMode, ReduceMotionPreference, SendKeyBehavior, TaskProcessDisplay, UiScale, WindowCloseBehavior } from "../../types/settings.js";
+import { PermissionRiskDialog } from "../chat/PermissionModeShared.js";
 import { SettingsSection, SettingsGroup, SettingsCard, SettingsRow } from "./primitives.js";
 import { Select, SelectContent, SelectOption, SelectTrigger, SelectValue, Switch, Button } from "../ui/index.js";
 
@@ -321,6 +322,135 @@ function InteractionBehaviorSelect() {
 	);
 }
 
+function SendKeyBehaviorSelect() {
+	const { t } = useTranslation();
+	const state = useSettingsStore(
+		useShallow((s) => ({
+			mode: s.settings?.ui?.sendKeyBehavior ?? "enter",
+			isSaving: s.isSavingSendKeyBehavior,
+			isReady: s.settings !== null,
+		})),
+	);
+
+	function handleChange(value: string) {
+		if (value !== "enter" && value !== "mod-enter") return;
+		void useSettingsStore.getState().saveSendKeyBehavior(value as SendKeyBehavior).catch(() => undefined);
+	}
+
+	return (
+		<Select
+			value={state.mode}
+			disabled={!state.isReady || state.isSaving}
+			onValueChange={handleChange}
+		>
+			<SelectTrigger className="min-w-40 text-xs" aria-label={t("settings.sendKeyBehavior.title")}><SelectValue /></SelectTrigger>
+			<SelectContent align="end">
+				<SelectOption value="enter" label={t("settings.sendKeyBehavior.options.enter")} />
+				<SelectOption value="mod-enter" label={t("settings.sendKeyBehavior.options.mod-enter")} />
+			</SelectContent>
+		</Select>
+	);
+}
+
+function PermissionsCard() {
+	const { t } = useTranslation();
+	const [enabledChanged, setEnabledChanged] = useState(false);
+	const [riskOpen, setRiskOpen] = useState(false);
+	const [riskAccepted, setRiskAccepted] = useState(false);
+	const state = useSettingsStore(
+		useShallow((s) => ({
+			enabled: s.settings?.plugins?.permissionSystem?.enabled !== false,
+			mode: s.settings?.plugins?.permissionSystem?.mode ?? "default",
+			executionMode: s.settings?.executionMode,
+			isSaving: s.isSavingPermissionMode,
+			isReady: s.settings !== null,
+		})),
+	);
+	const isWorkerPool = state.executionMode === "worker-pool";
+
+	function handleToggle(enabled: boolean) {
+		useSettingsStore
+			.getState()
+			.savePermissionSettings({ enabled })
+			.then(() => setEnabledChanged(true))
+			.catch(() => undefined);
+	}
+
+	function handleModeChange(value: string) {
+		if (value !== "default" && value !== "auto" && value !== "yolo") return;
+		if (value === state.mode) return;
+		if (value === "yolo") {
+			setRiskAccepted(false);
+			setRiskOpen(true);
+			return;
+		}
+		void useSettingsStore.getState().savePermissionSettings({ mode: value as PermissionPolicyMode }).catch(() => undefined);
+	}
+
+	function confirmRisk() {
+		if (!riskAccepted) return;
+		setRiskOpen(false);
+		setRiskAccepted(false);
+		void useSettingsStore.getState().savePermissionSettings({ mode: "yolo" }).catch(() => undefined);
+	}
+
+	return (
+		<>
+			<SettingsCard divided>
+				<SettingsRow
+					label={t("settings.permissions.enabledTitle")}
+					description={t("settings.permissions.enabledDesc")}
+					hint={
+						enabledChanged
+							? t(isWorkerPool ? "settings.permissions.sessionReloadHint" : "settings.permissions.restartHint")
+							: undefined
+					}
+					hintTone={isWorkerPool ? "muted" : "warning"}
+					control={
+						<Switch
+							checked={state.enabled}
+							disabled={!state.isReady || state.isSaving}
+							aria-label={t("settings.permissions.enabledTitle")}
+							onChange={handleToggle}
+						/>
+					}
+				/>
+				<SettingsRow
+					label={t("settings.permissions.title")}
+					description={t("settings.permissions.description")}
+					disabled={!state.enabled}
+					control={
+						<Select
+							value={state.mode}
+							disabled={!state.isReady || !state.enabled || state.isSaving}
+							onValueChange={handleModeChange}
+						>
+							<SelectTrigger className="min-w-32 text-xs" aria-label={t("settings.permissions.title")}><SelectValue /></SelectTrigger>
+							<SelectContent align="end">
+								<SelectOption value="default" label={t("settings.permissions.modes.default")} />
+								<SelectOption value="auto" label={t("settings.permissions.modes.auto")} />
+								<SelectOption value="yolo" label={t("settings.permissions.modes.yolo")} />
+							</SelectContent>
+						</Select>
+					}
+				/>
+			</SettingsCard>
+			{riskOpen ? (
+				<PermissionRiskDialog
+					accepted={riskAccepted}
+					saving={state.isSaving}
+					onAcceptedChange={setRiskAccepted}
+					onCancel={() => {
+						setRiskOpen(false);
+						setRiskAccepted(false);
+					}}
+					onConfirm={confirmRisk}
+				/>
+			) : null}
+		</>
+	);
+}
+
 function MaxConcurrentSessionsSelect() {
 	const { t } = useTranslation();
 	const state = useSettingsStore(
@@ -449,6 +579,11 @@ export function GeneralSettings() {
 						control={<InteractionBehaviorSelect />}
 					/>
 					<SettingsRow
+						label={t("settings.sendKeyBehavior.title")}
+						description={t("settings.sections.general.sendKeyBehaviorDesc")}
+						control={<SendKeyBehaviorSelect />}
+					/>
+					<SettingsRow
 						label={t("settings.taskProcessDisplay.title")}
 						description={t("settings.sections.general.taskProcessDisplayDesc", "选择对话中展示的任务执行信息")}
 						control={<TaskProcessDisplaySelect />}
@@ -459,6 +594,10 @@ export function GeneralSettings() {
 						control={<MaxConcurrentSessionsSelect />}
 					/>
 				</SettingsCard>
+			</SettingsGroup>
+
+			<SettingsGroup title={t("settings.groups.permissions")}>
+				<PermissionsCard />
 			</SettingsGroup>
 
 			<SettingsGroup title={t("settings.groups.windowAndFormatting", "窗口与排版")}>

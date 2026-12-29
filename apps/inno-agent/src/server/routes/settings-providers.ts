@@ -13,6 +13,7 @@ import {
 	deleteProvider,
 	setChatThinkingLevel,
 	setDefaultModel,
+	setModelOrder,
 	upsertProvider,
 	type InnoConfig,
 	type InnoModelConfig,
@@ -25,6 +26,7 @@ import { applyProviderProxyBypass } from "../../utils/proxy-bypass.js";
 import type { ConfigStore } from "../config-store.js";
 import {
 	JsonObjectSchema,
+	ModelOrderRequestSchema,
 	ProbeModelsRequestSchema,
 	SwitchModelRequestSchema,
 	ThinkingLevelRequestSchema,
@@ -78,6 +80,7 @@ function parseStringHeaders(value: unknown): Record<string, string> | undefined 
 export function parseProviderPayload(body: Record<string, unknown>): {
 	providerId: string;
 	previousProviderId?: string;
+	renamedModel?: { from: string; to: string };
 	provider: InnoProviderConfig;
 	makeDefault: boolean;
 	preserveApiKey: boolean;
@@ -88,6 +91,13 @@ export function parseProviderPayload(body: Record<string, unknown>): {
 		throw new Error("Provider id must use letters, numbers, dot, underscore, or dash");
 	}
 	const previousProviderId = typeof body.previousProviderId === "string" ? body.previousProviderId.trim() : "";
+	let renamedModel: { from: string; to: string } | undefined;
+	if (body.renamedModel && typeof body.renamedModel === "object" && !Array.isArray(body.renamedModel)) {
+		const rawRename = body.renamedModel as Record<string, unknown>;
+		const from = typeof rawRename.from === "string" ? rawRename.from.trim() : "";
+		const to = typeof rawRename.to === "string" ? rawRename.to.trim() : "";
+		if (from && to && from !== to) renamedModel = { from, to };
+	}
 	const baseUrl = typeof body.baseUrl === "string" ? body.baseUrl.trim() : "";
 	const apiKey = typeof body.apiKey === "string" ? body.apiKey : "";
 	const api = typeof body.api === "string" ? body.api.trim() : "openai-completions";
@@ -97,6 +107,7 @@ export function parseProviderPayload(body: Record<string, unknown>): {
 	return {
 		providerId,
 		...(previousProviderId ? { previousProviderId } : {}),
+		...(renamedModel ? { renamedModel } : {}),
 		provider: {
 			baseUrl,
 			apiKey,
@@ -182,6 +193,7 @@ export function registerSettingsProviderRoutes(app: HttpApp, deps: SettingsProvi
 					preserveApiKey: payload.preserveApiKey,
 					preserveHeaders: payload.preserveHeaders,
 					previousProviderId: payload.previousProviderId,
+					renamedModel: payload.renamedModel,
 				}),
 			);
 		} catch (err) {
@@ -208,6 +220,20 @@ export function registerSettingsProviderRoutes(app: HttpApp, deps: SettingsProvi
 	app.put("/api/settings/providers", saveProvider);
 	app.post("/api/settings/providers", saveProvider);
 	app.patch("/api/settings/providers", saveProvider);
+
+	app.put("/api/settings/model-order", async (c) => {
+		const body = await parseHonoValidatedBody(c, ModelOrderRequestSchema);
+		if (body.modelOrder === undefined && body.providerOrder === undefined) {
+			return honoJson(c, 400, { error: "modelOrder or providerOrder is required" });
+		}
+		const updatedConfig = await configStore.mutate((current) =>
+			setModelOrder(current, {
+				...(body.modelOrder !== undefined ? { modelOrder: body.modelOrder } : {}),
+				...(body.providerOrder !== undefined ? { providerOrder: body.providerOrder } : {}),
+			}),
+		);
+		return honoJson(c, 200, await buildSafeSettings(updatedConfig));
+	});
 
 	// Probe a provider's model list server-side (the browser can't call
 	// provider APIs directly due to CORS + API key exposure). If apiKey is

@@ -97,6 +97,11 @@ export const ProbeModelsRequestSchema = openObj({
 	providerId: opt(str()),
 });
 
+export const ModelOrderRequestSchema = openObj({
+	modelOrder: opt(arr(str())),
+	providerOrder: opt(arr(str())),
+});
+
 // --- Workspace mutation routes ---
 
 export const WorkspaceCreateItemSchema = openObj({

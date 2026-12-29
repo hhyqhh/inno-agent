@@ -22,7 +22,8 @@ function setupSettings() {
 			availableModels: [],
 			configuredModels: [],
 			computerUse: { enabled: false, explicit: null, isDesktop: true },
-			codemode: { enabled: false },
+			subagents: { enabled: false },
+			codemode: { enabled: false, readOnly: true },
 			smartInput: {
 				enabled: true,
 				allowDrag: true,
@@ -74,5 +75,35 @@ describe("LabSettings", () => {
 
 		fireEvent.click(screen.getByRole("switch", { name: "settings.codemode.title" }));
 		expect(await screen.findByText("settings.codemode.sessionReloadHint")).toBeTruthy();
+	});
+
+	it("saves subagents and codemode readOnly toggles and disables readOnly while codemode is off", async () => {
+		setupSettings();
+		const saveSubagents = vi.fn(async () => undefined);
+		const saveCodemodeReadOnly = vi.fn(async () => undefined);
+		useSettingsStore.setState({ saveSubagents, saveCodemodeReadOnly });
+
+		const { rerender } = render(<LabSettings />);
+		const readOnlyOff = screen.getByRole("switch", { name: "settings.codemode.readOnlyTitle" }) as HTMLButtonElement;
+		expect(readOnlyOff.disabled).toBe(true);
+
+		fireEvent.click(screen.getByRole("switch", { name: "settings.subagents.title" }));
+		expect(saveSubagents).toHaveBeenCalledWith(true);
+		expect(await screen.findByText("settings.subagents.restartHint")).toBeTruthy();
+
+		useSettingsStore.setState({
+			settings: {
+				...useSettingsStore.getState().settings!,
+				executionMode: "worker-pool",
+				codemode: { enabled: true, readOnly: true },
+			},
+			saveSubagents,
+			saveCodemodeReadOnly,
+		});
+		rerender(<LabSettings />);
+		const readOnlyOn = screen.getByRole("switch", { name: "settings.codemode.readOnlyTitle" }) as HTMLButtonElement;
+		expect(readOnlyOn.disabled).toBe(false);
+		fireEvent.click(readOnlyOn);
+		expect(saveCodemodeReadOnly).toHaveBeenCalledWith(false);
 	});
 });

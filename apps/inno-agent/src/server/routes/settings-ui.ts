@@ -122,6 +122,20 @@ export function registerSettingsUiRoutes(app: HttpApp, deps: SettingsUiDeps) {
 		return honoJson(c, 200, await buildSafeSettings(updatedConfig));
 	});
 
+	// PUT /api/settings/send-key-behavior — persist composer send shortcut preference
+	app.put("/api/settings/send-key-behavior", async (c) => {
+		const body = await parseHonoValidatedBody(c, JsonObjectSchema);
+		const sendKeyBehavior = body.sendKeyBehavior;
+		if (sendKeyBehavior !== "enter" && sendKeyBehavior !== "mod-enter") {
+			return honoJson(c, 400, { error: "sendKeyBehavior must be one of enter, mod-enter" });
+		}
+		const updatedConfig = await configStore.mutate((current) => ({
+			...current,
+			ui: normalizeUiConfig({ ...normalizeUiConfig(current.ui), sendKeyBehavior }),
+		}));
+		return honoJson(c, 200, await buildSafeSettings(updatedConfig));
+	});
+
 	// PUT /api/settings/markdown — persist user-facing Markdown parsing preferences
 	app.put("/api/settings/markdown", async (c) => {
 		const body = await parseHonoValidatedBody(c, JsonObjectSchema);

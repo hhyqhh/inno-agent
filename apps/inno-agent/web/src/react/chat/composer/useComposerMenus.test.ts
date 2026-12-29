@@ -2,7 +2,7 @@
 import { createRef, type KeyboardEvent } from "react";
 import { renderHook } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import type { InteractionBehavior } from "../../../types/settings.js";
+import type { InteractionBehavior, SendKeyBehavior } from "../../../types/settings.js";
 import { useComposerMenus } from "./useComposerMenus.js";
 
 vi.mock("react-i18next", () => ({
@@ -22,7 +22,7 @@ function makeKeyEvent(init: { key: string; metaKey?: boolean; ctrlKey?: boolean;
 	return { event, preventDefault };
 }
 
-function setupMenus(options: { chatIsSending: boolean; isWelcome?: boolean; interactionBehavior?: InteractionBehavior }) {
+function setupMenus(options: { chatIsSending: boolean; isWelcome?: boolean; interactionBehavior?: InteractionBehavior; sendKeyBehavior?: SendKeyBehavior }) {
 	const handleSend = vi.fn();
 	const handleSteerFromComposer = vi.fn();
 	const { result } = renderHook(() =>
@@ -49,6 +49,7 @@ function setupMenus(options: { chatIsSending: boolean; isWelcome?: boolean; inte
 			smartInputEnabled: false,
 			allowAgentCommands: false,
 			interactionBehavior: options.interactionBehavior,
+			sendKeyBehavior: options.sendKeyBehavior,
 			setComposerText: vi.fn(),
 			pickWorkspaceFiles: vi.fn(),
 			handleSend,
@@ -111,5 +112,36 @@ describe("useComposerMenus interactionBehavior shortcuts", () => {
 		handleKeyDown(makeKeyEvent({ key: "Enter", ctrlKey: true }).event);
 		expect(handleSend).toHaveBeenCalledTimes(2);
 		expect(handleSteerFromComposer).not.toHaveBeenCalled();
+	});
+
+	it("inserts newlines on Enter and sends on Cmd/Ctrl+Enter in mod-enter mode", () => {
+		const idle = setupMenus({
+			chatIsSending: false,
+			sendKeyBehavior: "mod-enter",
+		});
+		const plainEnter = makeKeyEvent({ key: "Enter" });
+		idle.handleKeyDown(plainEnter.event);
+		expect(plainEnter.preventDefault).not.toHaveBeenCalled();
+		expect(idle.handleSend).not.toHaveBeenCalled();
+
+		const modEnter = makeKeyEvent({ key: "Enter", metaKey: true });
+		idle.handleKeyDown(modEnter.event);
+		expect(modEnter.preventDefault).toHaveBeenCalledOnce();
+		expect(idle.handleSend).toHaveBeenCalledOnce();
+
+		const streaming = setupMenus({
+			chatIsSending: true,
+			interactionBehavior: "steer",
+			sendKeyBehavior: "mod-enter",
+		});
+		const streamPlainEnter = makeKeyEvent({ key: "Enter" });
+		streaming.handleKeyDown(streamPlainEnter.event);
+		expect(streamPlainEnter.preventDefault).not.toHaveBeenCalled();
+		expect(streaming.handleSteerFromComposer).not.toHaveBeenCalled();
+
+		const streamCtrlEnter = makeKeyEvent({ key: "Enter", ctrlKey: true });
+		streaming.handleKeyDown(streamCtrlEnter.event);
+		expect(streamCtrlEnter.preventDefault).toHaveBeenCalledOnce();
+		expect(streaming.handleSteerFromComposer).toHaveBeenCalledOnce();
 	});
 });

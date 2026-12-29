@@ -1,5 +1,5 @@
 import { apiFetch } from "./client.js";
-import type { AppUpdateState, InnoSettings, InnoThinkingLevel, SmartInputSettings, UpsertProviderRequest, ChannelsSettingsPayload, WindowCloseBehavior, NarrowWindowPanelMode, UiScale, ReduceMotionPreference, TaskProcessDisplay, InteractionBehavior, MaxConcurrentSessions, WebAccessSettings, WebAccessSettingsPayload, PermissionPolicyMode, SmartCompactSettingsPatch, LiteratureReviewSettings, LiteratureReviewSettingsPatch, LiteratureReviewProbeResult } from "../types/settings.js";
+import type { AppUpdateState, InnoSettings, InnoThinkingLevel, SmartInputSettings, UpsertProviderRequest, ChannelsSettingsPayload, WindowCloseBehavior, NarrowWindowPanelMode, UiScale, ReduceMotionPreference, TaskProcessDisplay, InteractionBehavior, SendKeyBehavior, MaxConcurrentSessions, WebAccessSettings, WebAccessSettingsPayload, PermissionPolicyMode, SmartCompactSettingsPatch, LiteratureReviewSettings, LiteratureReviewSettingsPatch, LiteratureReviewProbeResult } from "../types/settings.js";
 
 export async function getSettings(): Promise<InnoSettings> {
 	return apiFetch<InnoSettings>("/api/settings");
@@ -40,6 +40,18 @@ export async function deleteModelApi(providerId: string, modelId: string): Promi
 	);
 }
 
+export interface ModelOrderPayload {
+	modelOrder?: string[];
+	providerOrder?: string[];
+}
+
+export async function saveModelOrderApi(payload: ModelOrderPayload): Promise<InnoSettings> {
+	return apiFetch<InnoSettings>("/api/settings/model-order", {
+		method: "PUT",
+		body: JSON.stringify(payload),
+	});
+}
+
 export interface ProbeModelsRequest {
 	baseUrl: string;
 	apiKey?: string;
@@ -75,10 +87,26 @@ export async function saveMemorySettings(patch: MemorySettingsPatch): Promise<In
 	});
 }
 
-export async function savePermissionMode(mode: PermissionPolicyMode): Promise<InnoSettings> {
+export interface PermissionSettingsPatch {
+	enabled?: boolean;
+	mode?: PermissionPolicyMode;
+}
+
+export async function savePermissionSettings(patch: PermissionSettingsPatch): Promise<InnoSettings> {
 	return apiFetch<InnoSettings>("/api/settings/permissions", {
 		method: "PUT",
-		body: JSON.stringify({ mode }),
+		body: JSON.stringify(patch),
+	});
+}
+
+export async function savePermissionMode(mode: PermissionPolicyMode): Promise<InnoSettings> {
+	return savePermissionSettings({ mode });
+}
+
+export async function saveSubagentsSettings(enabled: boolean): Promise<InnoSettings> {
+	return apiFetch<InnoSettings>("/api/settings/subagents", {
+		method: "PUT",
+		body: JSON.stringify({ enabled }),
 	});
 }
 
@@ -93,6 +121,13 @@ export async function saveCodemodeSettings(enabled: boolean): Promise<InnoSettin
 	return apiFetch<InnoSettings>("/api/settings/codemode", {
 		method: "PUT",
 		body: JSON.stringify({ enabled }),
+	});
+}
+
+export async function saveCodemodeReadOnlySettings(readOnly: boolean): Promise<InnoSettings> {
+	return apiFetch<InnoSettings>("/api/settings/codemode", {
+		method: "PUT",
+		body: JSON.stringify({ readOnly }),
 	});
 }
 
@@ -237,6 +272,13 @@ export async function saveInteractionBehavior(interactionBehavior: InteractionBe
 	return apiFetch<InnoSettings>("/api/settings/interaction-behavior", {
 		method: "PUT",
 		body: JSON.stringify({ interactionBehavior }),
+	});
+}
+
+export async function saveSendKeyBehavior(sendKeyBehavior: SendKeyBehavior): Promise<InnoSettings> {
+	return apiFetch<InnoSettings>("/api/settings/send-key-behavior", {
+		method: "PUT",
+		body: JSON.stringify({ sendKeyBehavior }),
 	});
 }
 

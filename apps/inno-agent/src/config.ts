@@ -3,7 +3,7 @@ import { chmodSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { getFileRevision, updateJsonLockedAsync, writeJson } from "./storage/file-store.js";
 import type { InnoConfig, InnoProviderConfig, LegacyInnoConfig } from "./config-types.js";
-import { normalizeConfig, normalizeProviderConfig } from "./config-normalize.js";
+import { normalizeConfig, normalizeProviderConfig, normalizeUiConfig } from "./config-normalize.js";
 
 export * from "./config-types.js";
 export * from "./config-normalize.js";
@@ -143,7 +143,13 @@ export function upsertProvider(
 	config: InnoConfig,
 	providerId: string,
 	provider: InnoProviderConfig,
-	options: { makeDefault?: boolean; preserveApiKey?: boolean; preserveHeaders?: boolean; previousProviderId?: string } = {},
+	options: {
+		makeDefault?: boolean;
+		preserveApiKey?: boolean;
+		preserveHeaders?: boolean;
+		previousProviderId?: string;
+		renamedModel?: { from: string; to: string };
+	} = {},
 ): InnoConfig {
 	const id = providerId.trim();
 	if (!id) throw new Error("Provider id is required");
@@ -153,11 +159,23 @@ export function upsertProvider(
 		throw new Error(`Provider ${id} already exists`);
 	}
 	const existing = (isRename && prevId ? config.providers[prevId] : undefined) ?? config.providers[id];
+	// Preserve untouched masked header values ("****...") so editing one header
+	// never clobbers another secret header returned by GET /api/settings.
+	const resolvedHeaders = options.preserveHeaders && existing && provider.headers === undefined
+		? existing.headers
+		: provider.headers
+			? Object.fromEntries(
+				Object.entries(provider.headers).map(([key, value]) => [
+					key,
+					value.startsWith("****") && existing?.headers && Object.hasOwn(existing.headers, key)
+						? existing.headers[key]
+						: value,
+				]),
+			)
+			: provider.headers;
 	const normalized = normalizeProviderConfig({
 		...provider,
-		headers: options.preserveHeaders && existing && provider.headers === undefined
-			? existing.headers
-			: provider.headers,
+		headers: resolvedHeaders,
 		apiKey:
 			options.preserveApiKey && existing && (!provider.apiKey || provider.apiKey.startsWith("****"))
 				? existing.apiKey
@@ -173,8 +191,35 @@ export function upsertProvider(
 		if (config.defaultProvider === prevId) {
 			config.defaultProvider = id;
 		}
+		// Carry custom sort positions across a provider ID rename before normalizeConfig prunes old keys.
+		const nextUi = normalizeUiConfig(config.ui);
+		let uiChanged = false;
+		if (nextUi.providerOrder) {
+			nextUi.providerOrder = nextUi.providerOrder.map((entry) => (entry === prevId ? id : entry));
+			uiChanged = true;
+		}
+		if (nextUi.modelOrder) {
+			const oldPrefix = `${prevId}:`;
+			nextUi.modelOrder = nextUi.modelOrder.map((entry) =>
+				entry.startsWith(oldPrefix) ? `${id}:${entry.slice(oldPrefix.length)}` : entry,
+			);
+			uiChanged = true;
+		}
+		if (uiChanged) config.ui = nextUi;
 	} else {
 		config.providers[id] = normalized;
+	}
+	if (options.renamedModel) {
+		const from = options.renamedModel.from.trim();
+		const to = options.renamedModel.to.trim();
+		if (from && to && from !== to && config.ui?.modelOrder) {
+			const oldKey = `${id}:${from}`;
+			const nextKey = `${id}:${to}`;
+			config.ui = {
+				...normalizeUiConfig(config.ui),
+				modelOrder: config.ui.modelOrder.map((entry) => (entry === oldKey ? nextKey : entry)),
+			};
+		}
 	}
 	if (options.makeDefault) {
 		config.defaultProvider = id;
@@ -184,6 +229,23 @@ export function upsertProvider(
 		config.defaultModel = "";
 	}
 	return normalizeConfig(config);
+}
+
+/** Persist custom cross-provider model ordering and/or provider ordering in config.ui. */
+export function setModelOrder(
+	config: InnoConfig,
+	update: { modelOrder?: string[]; providerOrder?: string[] },
+): InnoConfig {
+	const nextUi = { ...normalizeUiConfig(config.ui) };
+	if (update.modelOrder !== undefined) {
+		if (update.modelOrder.length === 0) delete nextUi.modelOrder;
+		else nextUi.modelOrder = update.modelOrder;
+	}
+	if (update.providerOrder !== undefined) {
+		if (update.providerOrder.length === 0) delete nextUi.providerOrder;
+		else nextUi.providerOrder = update.providerOrder;
+	}
+	return normalizeConfig({ ...config, ui: nextUi });
 }
 
 export function deleteProvider(config: InnoConfig, providerId: string): InnoConfig {

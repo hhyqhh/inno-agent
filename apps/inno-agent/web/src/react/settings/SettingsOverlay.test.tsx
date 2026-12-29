@@ -63,8 +63,8 @@ describe("SettingsOverlay", () => {
 		expect(screen.getByText("settings.groups.agentCapabilities")).toBeTruthy();
 
 		fireEvent.click(screen.getByRole("button", { name: "settings.tabs.integrations" }));
-		expect(screen.getByText("settings.groups.webSearch")).toBeTruthy();
-		expect(screen.getByText("settings.groups.mediaAndContent")).toBeTruthy();
+		expect(screen.getByText("settings.integrationsUi.sectionTitle")).toBeTruthy();
+		expect(screen.getByText("settings.integrationsUi.deepResearchTitle")).toBeTruthy();
 	});
 
 	it("reveals the sticky header title on scroll and resets when switching tabs", () => {

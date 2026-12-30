@@ -411,6 +411,16 @@ export function tokenMetricKey(ta: HTMLTextAreaElement): string {
 	return `${uiScale}@${dpr}@${fontSize}`;
 }
 
+export function rebuildStaleSlotTokens(
+	ta: HTMLTextAreaElement,
+	slots: Slot[],
+	getChipText: (slot: Slot) => string,
+	buildToken: (slot: Slot) => { token: string },
+): void {
+	const stale = slots.filter((slot) => slot._chipText !== undefined && slot._chipText !== getChipText(slot));
+	if (stale.length > 0) rebuildTokensInTextarea(ta, stale, buildToken);
+}
+
 export function rebuildTokensInTextarea(
 	ta: HTMLTextAreaElement,
 	slots: Slot[],

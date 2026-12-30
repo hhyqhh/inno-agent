@@ -30,6 +30,8 @@ export interface Slot {
 	_spawn?: boolean;
 	/** Measured token width from buildToken — avoids a DOM probe per render. */
 	_w?: number;
+	/** Label text used to size the current textarea token (detects locale changes on remount). */
+	_chipText?: string;
 	/** `insertAgentCommandAsBubble` added a command-argument separator space. */
 	_agentSpacer?: boolean;
 }

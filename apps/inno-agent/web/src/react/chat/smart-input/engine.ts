@@ -28,6 +28,7 @@ import {
 	buildMirrorHtml,
 	computeTokenLayout,
 	paintSelectionRects,
+	rebuildStaleSlotTokens,
 	rebuildTokensInTextarea,
 	repairBrokenTokensIn,
 	selectionBoundsOf,
@@ -234,6 +235,8 @@ export class SmartInputEngine {
 			this.resizeObserver.observe(ta);
 		}
 		this.lastTokenMetricKey = tokenMetricKey(ta);
+		// Recompute padding for slots whose rendered label changed while detached (e.g. locale switch).
+		if (!this.composing && this.opts.data.getSettings().enabled) rebuildStaleSlotTokens(ta, this.slots, (s) => this.chipLabel(s), (s) => this.buildToken(s));
 		this.sync();
 	}
 
@@ -646,18 +649,20 @@ export class SmartInputEngine {
 
 	// ── token construction (DOM-probe measurement) ──────────────────────────
 
-	private tokenLayout(slot: Slot): { token: string; width: number } {
-		const chipText = slot.bubbleType === "agent"
-			? this.agentDisplayName(slot)
-			: slot.bubbleType === "session"
-				? this.sessionDisplayName(slot)
-				: slot.word;
-		return computeTokenLayout(this.hit, slot, chipText, BUBBLE_SEAM_PX);
+	private chipLabel(slot: Slot): string {
+		if (slot.bubbleType === "agent") return agentDisplayName(slot, this.opts.agentCommandLabel);
+		return slot.bubbleType === "session" ? sessionDisplayName(slot) : slot.word;
+	}
+
+	private tokenLayout(slot: Slot): { token: string; width: number; chipText: string } {
+		const chipText = this.chipLabel(slot);
+		return { ...computeTokenLayout(this.hit, slot, chipText, BUBBLE_SEAM_PX), chipText };
 	}
 
 	buildToken(slot: Slot): { token: string; re: RegExp } {
 		const layout = this.tokenLayout(slot);
 		slot._w = layout.width;
+		slot._chipText = layout.chipText;
 		return { token: layout.token, re: tokenRegexFor(slot.id) };
 	}
 
@@ -730,14 +735,6 @@ export class SmartInputEngine {
 	}
 
 	// ── slot operations ─────────────────────────────────────────────────────
-
-	private agentDisplayName(slot: Slot): string {
-		return agentDisplayName(slot, this.opts.agentCommandLabel);
-	}
-
-	private sessionDisplayName(slot: Slot): string {
-		return sessionDisplayName(slot);
-	}
 
 	/** Insert a referenced-conversation smart bubble at `[start, end)`. */
 	insertSessionAsBubble(

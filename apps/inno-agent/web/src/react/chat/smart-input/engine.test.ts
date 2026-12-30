@@ -1405,4 +1405,82 @@ describe("SmartInputEngine token editing", () => {
 			hitLayer.remove();
 		}
 	});
+
+	it("rebuilds agent bubble token padding bidirectionally when localized label changes across remount", () => {
+		const rectSpy = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+			const text = this.textContent ?? "";
+			const isChip = this.classList.contains("inno-smart-chip-probe");
+			const width = isChip ? text.length * 10 + 12 : text.length * 5;
+			return { width, height: 18, top: 0, left: 0, right: width, bottom: 18, x: 0, y: 0, toJSON: () => ({}) } as DOMRect;
+		});
+		const textarea = document.createElement("textarea");
+		const mirror = document.createElement("div");
+		const hitLayer = document.createElement("div");
+		document.body.append(textarea, mirror, hitLayer);
+
+		const createLocalizedEngine = (label: string, onChange = vi.fn()) => new SmartInputEngine({
+			textarea,
+			mirror,
+			hitLayer,
+			labels: () => ({ kwHitTitle: "" }),
+			agentCommandLabel: () => label,
+			data: {
+				getSettings: () => ({ enabled: true, allowDrag: true, allowRightClick: false, allowAgentCommands: true }),
+				getRules: () => [makeRule()],
+				takeAttachment: () => undefined,
+				returnAttachment: () => undefined,
+			},
+			callbacks: {
+				onChange,
+				onSlotsSnapshot: () => undefined,
+				onOpenStatusPanel: () => undefined,
+				onOpenFillMenu: () => undefined,
+				onBubbleContextMenu: () => undefined,
+				onWorkspaceHighlight: () => undefined,
+			},
+		});
+
+		const zhEngine = createLocalizedEngine("教案生成");
+		let enEngine: SmartInputEngine | null = null;
+		let zhAgainEngine: SmartInputEngine | null = null;
+		try {
+			zhEngine.attach();
+			const inserted = zhEngine.insertAgentCommandAsBubble("skill:lesson-plan", 0, 0);
+			expect(inserted).not.toBeNull();
+			textarea.value += "帮我设计一节 45 分钟教案";
+			const zhValue = textarea.value;
+			const zhNbspCount = (zhValue.match(/\u00A0/g) ?? []).length;
+			const stashed = zhEngine.slots;
+			zhEngine.detachForRemount();
+
+			const onEnChange = vi.fn();
+			enEngine = createLocalizedEngine("Lesson Plan Generator", onEnChange);
+			enEngine.adoptSlots(stashed);
+			enEngine.attach();
+			const enValue = textarea.value;
+			const enNbspCount = (enValue.match(/\u00A0/g) ?? []).length;
+			expect(enNbspCount).toBeGreaterThan(zhNbspCount);
+			expect(enValue.endsWith("帮我设计一节 45 分钟教案")).toBe(true);
+			expect(hitLayer.querySelector(".inno-smart-chip-word")?.textContent).toBe("Lesson Plan Generator");
+			expect(onEnChange).toHaveBeenCalled();
+
+			const stashedAfterEn = enEngine.slots;
+			enEngine.detachForRemount();
+
+			zhAgainEngine = createLocalizedEngine("教案生成");
+			zhAgainEngine.adoptSlots(stashedAfterEn);
+			zhAgainEngine.attach();
+			const zhAgainValue = textarea.value;
+			expect(zhAgainValue).toBe(zhValue);
+			expect(hitLayer.querySelector(".inno-smart-chip-word")?.textContent).toBe("教案生成");
+		} finally {
+			zhAgainEngine?.detach();
+			enEngine?.detach();
+			zhEngine.detach();
+			rectSpy.mockRestore();
+			textarea.remove();
+			mirror.remove();
+			hitLayer.remove();
+		}
+	});
 });

@@ -12,9 +12,14 @@ import {
 import { isSkillAvailableInWorkspace } from "../../../utils/workspace-skills.js";
 import { pushNotice } from "../../ui/index.js";
 import type { SmartInputEngine } from "../smart-input/engine.js";
-import { tokenRegexFor } from "../smart-input/rules.js";
+import { TOKEN_RE, tokenRegexFor } from "../smart-input/rules.js";
 
 const LEADING_RAW_SKILL_RE = /^\/skill:([^\s]+)\s*/;
+
+/** Ignore invisible NBSP padding inside smart-input tokens so layout rebuilds don't look like user edits. */
+function normalizeDraftForStarterCompare(value: string): string {
+	return value.replace(TOKEN_RE, (_match, puaChar: string) => `{${puaChar}}`);
+}
 
 /**
  * Syncs external pending drafts, inserts `$skill` SmartInput bubbles + optional
@@ -80,7 +85,10 @@ export function useSkillQuickPrompt({
 		const trimmedPrompt = promptText.trim();
 		const replaceLeadingSkill = options?.replaceLeadingSkill === true;
 		const canUseBubble = smartInputEnabled && allowAgentCommands && Boolean(engineRef.current);
-		const replacedUnmodified = Boolean(lastQuickStarterRef.current && el.value === lastQuickStarterRef.current.value);
+		const replacedUnmodified = Boolean(
+			lastQuickStarterRef.current
+			&& normalizeDraftForStarterCompare(el.value) === lastQuickStarterRef.current.value,
+		);
 
 		if (replacedUnmodified) {
 			if (lastQuickStarterRef.current?.slotId !== null && lastQuickStarterRef.current && engineRef.current) {
@@ -115,7 +123,7 @@ export function useSkillQuickPrompt({
 							el.value = nextText;
 							setComposerText(nextText);
 							setDraftHasContent(Boolean(nextText.trim()));
-							lastQuickStarterRef.current = { value: nextText, slotId: replaced.id, skillName };
+							lastQuickStarterRef.current = { value: normalizeDraftForStarterCompare(nextText), slotId: replaced.id, skillName };
 							requestAnimationFrame(() => {
 								const target = inputRef.current;
 								if (!target) return;
@@ -165,7 +173,7 @@ export function useSkillQuickPrompt({
 				const nextCaret = trimmedPrompt ? caret + pad.length + trimmedPrompt.length : caret + pad.length;
 				setComposerText(nextText);
 				setDraftHasContent(Boolean(nextText.trim()));
-				lastQuickStarterRef.current = { value: nextText, slotId: slot.id, skillName };
+				lastQuickStarterRef.current = { value: normalizeDraftForStarterCompare(nextText), slotId: slot.id, skillName };
 				requestAnimationFrame(() => {
 					const target = inputRef.current;
 					if (!target) return;
@@ -183,7 +191,7 @@ export function useSkillQuickPrompt({
 			: currentValue + sep + insertion;
 		setComposerText(nextText);
 		setDraftHasContent(Boolean(nextText.trim()));
-		lastQuickStarterRef.current = { value: nextText, slotId: null, skillName };
+		lastQuickStarterRef.current = { value: normalizeDraftForStarterCompare(nextText), slotId: null, skillName };
 		requestAnimationFrame(() => {
 			const target = inputRef.current;
 			if (!target) return;
@@ -268,7 +276,7 @@ export function useSkillQuickPrompt({
 
 		const engine = engineRef.current;
 		const starter = lastQuickStarterRef.current;
-		if (starter && el.value === starter.value && !isAvailable(starter.skillName)) {
+		if (starter && normalizeDraftForStarterCompare(el.value) === starter.value && !isAvailable(starter.skillName)) {
 			if (engine) {
 				const staleSlots = engine.slots.filter((slot) => {
 					if (starter.slotId !== null && slot.id === starter.slotId) return true;

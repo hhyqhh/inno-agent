@@ -810,6 +810,49 @@ describe("useSkillQuickPrompt $skill bubble and starter prompt insertion", () =>
 		expect(textarea.value).toBe("[[skill:storm-research]] 深度联网调研");
 	});
 
+	it("still replaces an unmodified starter draft after token NBSP padding changes on locale switch", () => {
+		const textarea = document.createElement("textarea");
+		const slots: Array<{ id: number; command: string }> = [];
+		const insertAgentCommandAsBubble = vi.fn((commandName: string) => {
+			const slot = { id: slots.length + 1, command: commandName };
+			slots.push(slot);
+			const token = `\u200B{${slotChar(slot.id)}}\u00A0\u00A0\u200B`;
+			textarea.value = token;
+			textarea.selectionStart = token.length;
+			textarea.selectionEnd = token.length;
+			return slot;
+		});
+		const removeSlot = vi.fn((slot: { id: number }) => {
+			const idx = slots.findIndex((s) => s.id === slot.id);
+			if (idx >= 0) slots.splice(idx, 1);
+		});
+		const engineRef = {
+			current: { slots, insertAgentCommandAsBubble, removeSlot, syncNow: vi.fn() },
+		} as unknown as Parameters<typeof useSkillQuickPrompt>[0]["engineRef"];
+		const inputRef = { current: textarea };
+		const setComposerText = vi.fn((next: string) => { textarea.value = next; });
+
+		const { result } = renderHook(() =>
+			useSkillQuickPrompt({
+				inputRef,
+				engineRef,
+				smartInputEnabled: true,
+				allowAgentCommands: true,
+				setComposerText,
+				setDraftHasContent: vi.fn(),
+			}),
+		);
+
+		result.current.insertSkillPrompt("lesson-plan", "帮我设计教案");
+		// Simulate token padding growing after switching Chinese -> English.
+		textarea.value = `\u200B{${slotChar(1)}}\u00A0\u00A0\u00A0\u00A0\u00A0\u00A0\u200B 帮我设计教案`;
+
+		result.current.insertSkillPrompt("pptx", "Create slides");
+		expect(removeSlot).toHaveBeenCalledWith(expect.objectContaining({ id: 1, command: "skill:lesson-plan" }));
+		expect(insertAgentCommandAsBubble).toHaveBeenLastCalledWith("skill:pptx", 0, 0);
+		expect(textarea.value).toBe(`\u200B{${slotChar(1)}}\u00A0\u00A0\u200B Create slides`);
+	});
+
 	it("consumes pendingComposerSkill as a clean bubble without starter text and waits for engine mount", async () => {
 		const textarea = document.createElement("textarea");
 		const slots: Array<{ id: number; bubbleType: string; agentCommand: string; word: string }> = [];

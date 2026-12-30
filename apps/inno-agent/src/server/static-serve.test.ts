@@ -202,6 +202,23 @@ describe("serveStatic", () => {
 		expect(await pending).toBe(true);
 		expect(res.body()).toEqual(source);
 	});
+
+	it("applies strict PPTist CSP without connect-src 'self' on mixed-case and non-canonical paths", async () => {
+		const pptistDir = join(staticRoot, "PPTist");
+		mkdirSync(pptistDir, { recursive: true });
+		const pptistHtml = join(pptistDir, "index.HTML");
+		writeFileSync(pptistHtml, "<!doctype html><html><body>pptist</body></html>");
+
+		for (const reqPath of ["/PPTist/index.HTML", "/assets/../PPTist/index.HTML"]) {
+			const res = fakeRes();
+			expect(await serveWeb(fakeReq(), res, staticRoot, reqPath)).toBe(true);
+			expect(res.statusCode).toBe(200);
+			expect(res.headers["X-Content-Type-Options"]).toBe("nosniff");
+			const csp = String(res.headers["Content-Security-Policy"] ?? "");
+			expect(csp).toContain("connect-src data: blob:");
+			expect(csp).not.toContain("connect-src 'self'");
+		}
+	});
 });
 
 describe("static fallback boundaries", () => {

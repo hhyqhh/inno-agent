@@ -28,7 +28,7 @@ import { useSkillsStore } from "../../stores/skills-store.js";
 import { skillRawUrl } from "../../api/skills.js";
 import type { SkillDisplayCopy, SkillInfo } from "../../types/skills.js";
 import type { WorkspaceFileDetail, WorkspaceFileKind, WorkspaceTreeNode } from "../../types/workspace.js";
-import { injectRestrictedHead, INTERACTIVE_PREVIEW_CSP, RESTRICTED_PREVIEW_CSP } from "../../utils/sanitize-markup.js";
+import { injectPreviewNavigationGuard, injectRestrictedHead, INTERACTIVE_PREVIEW_CSP, RESTRICTED_PREVIEW_CSP } from "../../utils/sanitize-markup.js";
 import { getFriendlySkillDescription, getFriendlySkillName } from "../../i18n/skill-descriptions.js";
 import { extractSkillVersion, resolveSkillRelativePath, stripSkillFrontmatter } from "../../utils/skill-markdown.js";
 import {
@@ -152,10 +152,10 @@ function SkillHtmlPreview({ file }: { file: WorkspaceFileDetail }) {
 	const interactive = interactivePath === currentKey;
 	// Default to script-less `sandbox=""` + RESTRICTED_PREVIEW_CSP; require
 	// explicit user opt-in before enabling `allow-scripts`.
-	const html = useMemo(
-		() => injectRestrictedHead(raw, interactive ? INTERACTIVE_PREVIEW_CSP : RESTRICTED_PREVIEW_CSP),
-		[interactive, raw],
-	);
+	const html = useMemo(() => {
+		const body = interactive ? injectPreviewNavigationGuard(raw) : raw;
+		return injectRestrictedHead(body, interactive ? INTERACTIVE_PREVIEW_CSP : RESTRICTED_PREVIEW_CSP);
+	}, [interactive, raw]);
 	return (
 		<div className="flex h-full min-h-0 flex-col">
 			{hasScripts ? (

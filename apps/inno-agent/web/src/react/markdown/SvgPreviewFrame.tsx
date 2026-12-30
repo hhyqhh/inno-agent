@@ -3,7 +3,7 @@ import { type CSSProperties, type PointerEvent as ReactPointerEvent, useCallback
 import { useTranslation } from "react-i18next";
 import { Button, cn, IconButton } from "../ui/index.js";
 import { MARKDOWN_PREVIEW_STATUS_CLASS, MARKDOWN_PREVIEW_STATUS_ERROR_CLASS } from "./shared.js";
-import { injectRestrictedHead, INTERACTIVE_PREVIEW_CSP, RESTRICTED_PREVIEW_CSP } from "../../utils/sanitize-markup.js";
+import { injectPreviewNavigationGuard, injectRestrictedHead, INTERACTIVE_PREVIEW_CSP, RESTRICTED_PREVIEW_CSP } from "../../utils/sanitize-markup.js";
 
 export const SVG_PREVIEW_STYLE = "<style>html,body{height:100%;margin:0}body{display:flex;align-items:center;justify-content:center;padding:16px;box-sizing:border-box}svg{display:block;width:100% !important;height:auto !important;max-width:100% !important;max-height:100% !important}</style>";
 
@@ -76,7 +76,10 @@ export function RestrictedHtmlFrame({
 	allowScripts?: boolean;
 	style?: CSSProperties;
 }) {
-	const srcDoc = useMemo(() => injectRestrictedHead(html, allowScripts ? INTERACTIVE_PREVIEW_CSP : RESTRICTED_PREVIEW_CSP), [allowScripts, html]);
+	const srcDoc = useMemo(() => {
+		const body = allowScripts ? injectPreviewNavigationGuard(html) : html;
+		return injectRestrictedHead(body, allowScripts ? INTERACTIVE_PREVIEW_CSP : RESTRICTED_PREVIEW_CSP);
+	}, [allowScripts, html]);
 	return (
 		<iframe
 			title={title}

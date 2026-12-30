@@ -79,7 +79,15 @@ foreach ($Family in @("Sans", "Serif")) {
       if (-not (Test-Path $TempTarget) -or (Get-Item $TempTarget).Length -le 0) { throw "Downloaded font is empty: $Font" }
       if ($ExpectedFontSha) {
         $ActualFont = (Get-FileHash -Algorithm SHA256 $TempTarget).Hash.ToLower()
-        if ($ActualFont -ne $ExpectedFontSha.ToLower()) { throw "Font SHA-256 mismatch for ${Font}: expected $ExpectedFontSha, got $ActualFont" }
+        if ($ActualFont -ne $ExpectedFontSha.ToLower()) {
+          Remove-Item -Force $TempTarget -ErrorAction SilentlyContinue
+          throw "Font SHA-256 mismatch for ${Font}: expected $ExpectedFontSha, got $ActualFont"
+        }
+      } elseif ($StrictSha256) {
+        Remove-Item -Force $TempTarget -ErrorAction SilentlyContinue
+        throw "Missing required SHA-256 checksum for $Font"
+      } else {
+        Write-Warning "Skipping SHA-256 verification for $Font (checksum env var unset)"
       }
       Move-Item -Force $TempTarget $Target
     }

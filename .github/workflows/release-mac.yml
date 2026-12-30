@@ -78,8 +78,12 @@ jobs:
       - name: Stage bundled LibreOffice for Word previews
         env:
           LO_SHA256: ${{ inputs.lo_sha256 || vars.LO_MAC_SHA256 }}
-          LO_REQUIRE_SHA256: ${{ vars.LO_REQUIRE_SHA256 || '0' }}
+          LO_REQUIRE_SHA256: ${{ vars.LO_REQUIRE_SHA256 || '1' }}
           NOTO_CJK_REF: ${{ vars.NOTO_CJK_REF || 'main' }}
+          NOTO_SANS_REGULAR_SHA256: ${{ vars.NOTO_SANS_REGULAR_SHA256 }}
+          NOTO_SANS_BOLD_SHA256: ${{ vars.NOTO_SANS_BOLD_SHA256 }}
+          NOTO_SERIF_REGULAR_SHA256: ${{ vars.NOTO_SERIF_REGULAR_SHA256 }}
+          NOTO_SERIF_BOLD_SHA256: ${{ vars.NOTO_SERIF_BOLD_SHA256 }}
         run: bash scripts/prepare-libreoffice.sh
 
       # ── 7. 签名、公证，并验证 DMG 内的实际应用；失败时禁止上传 ───────────────

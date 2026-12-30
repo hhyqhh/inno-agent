@@ -16,9 +16,9 @@
 #
 # Env:
 #   LO_SHA256          optional expected SHA-256 of the DMG; required when --require-sha256 or LO_REQUIRE_SHA256=1.
-#   LO_REQUIRE_SHA256  set to 1 to fail closed if LO_SHA256 is unset.
+#   LO_REQUIRE_SHA256  set to 1 to fail closed if LO_SHA256 or any NOTO_*_SHA256 is unset.
 #   NOTO_CJK_REF       git ref/commit for googlefonts/noto-cjk (default: main).
-#   NOTO_{SANS,SERIF}_{REGULAR,BOLD}_SHA256  optional SHA-256 checksums for fetched OTF fonts.
+#   NOTO_{SANS,SERIF}_{REGULAR,BOLD}_SHA256  SHA-256 checksums for fetched OTF fonts (required when LO_REQUIRE_SHA256=1).
 set -euo pipefail
 
 LO_VERSION="26.8.3"
@@ -42,7 +42,7 @@ verify_sha256() {
     echo "${expected}  ${file}" | shasum -a 256 -c -
   elif [[ "$REQUIRE_SHA256" == "1" ]]; then
     echo "missing required SHA-256 checksum for ${label}" >&2
-    exit 1
+    return 1
   else
     echo "warning: skipping SHA-256 verification for ${label} (checksum env var unset)" >&2
   fi
@@ -131,8 +131,9 @@ for family in Sans Serif; do
       curl --proto '=https' --tlsv1.2 -fL --retry 3 -o "$FONTS_DIR/$font.tmp" \
         "https://raw.githubusercontent.com/googlefonts/noto-cjk/${NOTO_CJK_REF}/${family}/SubsetOTF/SC/${font}"
       [[ -s "$FONTS_DIR/$font.tmp" ]] || { echo "downloaded font is empty: $font" >&2; exit 1; }
-      if [[ -n "$expected_font_sha" ]]; then
-        echo "${expected_font_sha}  $FONTS_DIR/$font.tmp" | shasum -a 256 -c -
+      if ! verify_sha256 "$expected_font_sha" "$FONTS_DIR/$font.tmp" "$font"; then
+        rm -f "$FONTS_DIR/$font.tmp"
+        exit 1
       fi
       mv -f "$FONTS_DIR/$font.tmp" "$FONTS_DIR/$font"
     fi

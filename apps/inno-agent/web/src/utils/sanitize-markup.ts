@@ -206,6 +206,44 @@ export const INTERACTIVE_PREVIEW_CSP = [
 	"worker-src 'none'",
 ].join("; ");
 
+const PREVIEW_NAV_GUARD_BODY = `(function(){
+function scrollToId(id){
+  if(!id){ window.scrollTo(0,0); return; }
+  var t=document.getElementById(id)||document.getElementsByName(id)[0];
+  if(t&&t.scrollIntoView) t.scrollIntoView({behavior:"smooth",block:"start"});
+}
+try{ window.open=function(){ return null; }; }catch(_e){}
+document.addEventListener("click",function(ev){
+  var a=ev.target&&ev.target.closest&&ev.target.closest("a[href],area[href]");
+  if(!a) return;
+  var href=a.getAttribute("href");
+  if(href&&(href==="#"||href.charAt(0)==="#")){ev.preventDefault();scrollToId(href.slice(1));return;}
+  ev.preventDefault();
+},true);
+document.addEventListener("submit",function(ev){
+  if(ev.target) ev.preventDefault();
+},true);
+})();`;
+
+/**
+ * Inject a shared link/form/popup navigation guard at the top of `<head>` for
+ * interactive (`allow-scripts`) srcDoc previews so clicked links, forms, and
+ * `window.open()` cannot navigate the preview iframe off `about:srcdoc`.
+ */
+export function injectPreviewNavigationGuard(html: string): string {
+	if (typeof DOMParser !== "undefined") {
+		const doc = new DOMParser().parseFromString(html, "text/html");
+		const script = doc.createElement("script");
+		script.textContent = PREVIEW_NAV_GUARD_BODY;
+		const head = doc.head ?? doc.documentElement.insertBefore(doc.createElement("head"), doc.documentElement.firstChild);
+		head.insertBefore(script, head.firstChild);
+		const doctype = doc.doctype ? `<!DOCTYPE ${doc.doctype.name}>` : "<!DOCTYPE html>";
+		return `${doctype}${doc.documentElement.outerHTML}`;
+	}
+	const guardScript = `<script>${PREVIEW_NAV_GUARD_BODY}</` + `script>`;
+	return html.replace(/<head([^>]*)>/i, `<head$1>${guardScript}`);
+}
+
 function stripMetaRefresh(html: string): string {
 	if (typeof DOMParser !== "undefined") {
 		const doc = new DOMParser().parseFromString(html, "text/html");

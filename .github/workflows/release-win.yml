@@ -79,8 +79,12 @@ jobs:
         shell: pwsh
         env:
           LO_SHA256: ${{ inputs.lo_sha256 || vars.LO_WIN_SHA256 }}
-          LO_REQUIRE_SHA256: ${{ vars.LO_REQUIRE_SHA256 || '0' }}
+          LO_REQUIRE_SHA256: ${{ vars.LO_REQUIRE_SHA256 || '1' }}
           NOTO_CJK_REF: ${{ vars.NOTO_CJK_REF || 'main' }}
+          NOTO_SANS_REGULAR_SHA256: ${{ vars.NOTO_SANS_REGULAR_SHA256 }}
+          NOTO_SANS_BOLD_SHA256: ${{ vars.NOTO_SANS_BOLD_SHA256 }}
+          NOTO_SERIF_REGULAR_SHA256: ${{ vars.NOTO_SERIF_REGULAR_SHA256 }}
+          NOTO_SERIF_BOLD_SHA256: ${{ vars.NOTO_SERIF_BOLD_SHA256 }}
         run: ./scripts/prepare-libreoffice.ps1
 
       # ── 7. 打包 Electron（NSIS exe + MSI）───────────────────────────────────

@@ -1,14 +1,37 @@
+import { lstat, realpath, stat } from "node:fs/promises";
 import { basename, extname, isAbsolute } from "node:path";
 import { pathToFileURL } from "node:url";
 
 const BLOCKED_OPEN_PATH_EXTENSIONS = new Set([
-  ".app", ".command", ".sh", ".bash", ".zsh", ".exe", ".bat", ".cmd", ".com",
-  ".msi", ".msp", ".mst", ".msix", ".appx", ".ps1", ".vbs", ".vbe", ".js", ".jse",
-  ".wsf", ".wsh", ".scr", ".lnk", ".pif", ".hta", ".chm", ".msc", ".cpl", ".reg",
-  ".url", ".inetloc", ".webloc", ".terminal", ".action", ".jar", ".py", ".pyc",
-  ".pyw", ".rb", ".pl", ".php", ".pkg", ".dmg", ".iso", ".img", ".deb", ".rpm",
-  ".snap", ".workflow", ".scpt", ".applescript", ".desktop", ".appimage",
+  // macOS & POSIX executables, scripts, bundles, internet locations
+  ".app", ".command", ".sh", ".bash", ".zsh", ".csh", ".tcsh", ".ksh", ".fish",
+  ".tool", ".terminal", ".action", ".workflow", ".scpt", ".scptd", ".applescript",
+  ".osa", ".osax", ".pkg", ".mpkg", ".dmg", ".iso", ".img", ".deb", ".rpm",
+  ".snap", ".desktop", ".appimage", ".fileloc", ".inetloc", ".webloc",
+  ".plugin", ".prefpane", ".qlgenerator",
+  // Windows executables, installers, scripts, macro-enabled documents, shell shortcuts
+  ".exe", ".bat", ".cmd", ".com", ".msi", ".msp", ".mst", ".msix", ".appx",
+  ".ps1", ".psm1", ".psd1", ".vbs", ".vbe", ".vb", ".vbscript", ".js", ".jse",
+  ".wsf", ".wsh", ".wsc", ".sct", ".scr", ".lnk", ".pif", ".hta", ".chm",
+  ".msc", ".cpl", ".reg", ".url", ".application", ".appref-ms", ".jnlp", ".scf",
+  ".diagcab", ".library-ms", ".searchconnector-ms", ".settingcontent-ms",
+  ".vhd", ".vhdx", ".inf", ".ins", ".isp", ".job", ".paf", ".rgs", ".shb",
+  ".shs", ".u3p", ".xbap",
+  ".docm", ".xlsm", ".pptm", ".dotm", ".xltm", ".potm", ".xll", ".xlam",
+  // Cross-platform interpreted scripts / archives with code execution
+  ".jar", ".py", ".pyc", ".pyw", ".rb", ".pl", ".php",
 ]);
+
+/** Passive document/media formats allowed even when copied from FAT/NTFS with +x mode bits on POSIX. */
+const PASSIVE_OPEN_EXTENSIONS = new Set([
+  ".pdf", ".txt", ".md", ".markdown", ".csv", ".tsv", ".json", ".yaml", ".yml", ".xml", ".log",
+  ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx", ".odt", ".ods", ".odp", ".rtf", ".epub",
+  ".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".ico", ".tif", ".tiff", ".heic", ".svg",
+  ".mp3", ".wav", ".m4a", ".flac", ".ogg", ".mp4", ".mov", ".webm", ".mkv",
+  ".zip", ".tar", ".gz", ".tgz", ".7z",
+]);
+
+const UNC_OR_DEVICE_PATH_RE = /^[/\\]{2}/;
 
 /**
  * Return true only for the local backend origin on the currently negotiated port.
@@ -43,17 +66,55 @@ export function isTrustedWindowFrame(event, targetWindow, serverPort) {
 }
 
 /**
- * Reject relative paths, NUL bytes, and executable/script extensions before
- * delegating to shell.openPath. Strips trailing slashes, dots, and whitespace
- * so patterns like `.app/.`, `evil.exe `, or `evil.bat.` cannot bypass checks.
+ * Restrict Electron `webRequest.onBeforeSendHeaders` Bearer token injection to
+ * top-level frames of trusted app windows (`mainWindow` / `searchWindow`).
+ * Subframes (e.g. PPTist embed or preview iframes) and foreign frames never
+ * receive `INNO_API_TOKEN`.
+ */
+export function isTrustedApiAuthRequest(details, { mainWindow, searchWindow, serverPort }) {
+  if (!details || details.resourceType === "subFrame") return false;
+  const trustedWindows = [mainWindow, searchWindow].filter(
+    (win) => win && !win.isDestroyed?.() && win.webContents,
+  );
+  if (trustedWindows.length === 0) return false;
+
+  const frame = details.frame;
+  if (frame) {
+    if (frame.parent != null) return false;
+    const owner = trustedWindows.find((win) => win.webContents.mainFrame === frame);
+    if (!owner) return false;
+    if (details.resourceType === "mainFrame") {
+      return isTrustedLocalOrigin(details.url, serverPort);
+    }
+    return typeof frame.url === "string" && isTrustedLocalOrigin(frame.url, serverPort);
+  }
+
+  // Fallback when Electron omits `details.frame` (e.g. initial top-level fetch or
+  // synthetic test stubs): require a matching trusted webContents and trusted origin.
+  const owner = details.webContents
+    ? trustedWindows.find((win) => win.webContents === details.webContents)
+    : null;
+  if (!owner) return false;
+  if (details.resourceType === "mainFrame") {
+    return isTrustedLocalOrigin(details.url, serverPort);
+  }
+  const initiator = details.initiator ?? details.referrer ?? "";
+  return typeof initiator === "string" && isTrustedLocalOrigin(initiator, serverPort);
+}
+
+/**
+ * Reject relative paths, NUL bytes, mixed-slash UNC/device paths, NTFS ADS,
+ * and executable/script/macro extensions before delegating to shell.openPath.
+ * Strips trailing slashes, dots, and whitespace so patterns like `.app/.`,
+ * `evil.exe `, or `evil.bat.` cannot bypass checks.
  */
 export function isSafeOpenPath(filePath) {
   if (typeof filePath !== "string" || filePath.length === 0 || filePath.includes("\0") || !isAbsolute(filePath)) {
     return false;
   }
-  // Reject Windows UNC/device paths (e.g. \\attacker\share\doc.pdf leaks NTLM hashes)
+  // Reject Windows UNC/device paths (`\\`, `//`, `/\`, `\/` leak NTLM hashes)
   // and NTFS Alternate Data Streams (`evil.exe:safe.txt`).
-  if (/^(?:\\\\|\/\/)/.test(filePath)) return false;
+  if (UNC_OR_DEVICE_PATH_RE.test(filePath)) return false;
   const colonIdx = filePath.indexOf(":", /^[A-Za-z]:/.test(filePath) ? 2 : 0);
   if (colonIdx !== -1) return false;
   const normalized = filePath.replace(/[/\\.\s]+$/, "");
@@ -63,8 +124,41 @@ export function isSafeOpenPath(filePath) {
   return !BLOCKED_OPEN_PATH_EXTENSIONS.has(extname(finalName).toLowerCase());
 }
 
+/**
+ * Symlink- and executable-bit-aware guard for `shell.openPath` / `open-with`.
+ * Resolves existing symlinks via `realpath` before re-checking `isSafeOpenPath`,
+ * rejects dangling symlinks fail-closed, and blocks POSIX `+x` executable files
+ * outside passive document/media extensions (including extensionless binaries).
+ */
+export async function resolveSafeOpenPathAsync(filePath, platform = process.platform) {
+  if (!isSafeOpenPath(filePath)) return null;
+  let canonical;
+  try {
+    canonical = await realpath(filePath);
+  } catch (err) {
+    if (err && err.code === "ENOENT") {
+      // Distinguish a non-existent path from a dangling symlink targeting an executable.
+      const linkStat = await lstat(filePath).catch(() => null);
+      if (linkStat?.isSymbolicLink()) return null;
+      return filePath;
+    }
+    return null;
+  }
+  if (!isSafeOpenPath(canonical)) return null;
+  try {
+    const info = await stat(canonical);
+    if (info.isFile() && platform !== "win32" && (info.mode & 0o111) !== 0) {
+      const ext = extname(basename(canonical)).toLowerCase();
+      if (!ext || !PASSIVE_OPEN_EXTENSIONS.has(ext)) return null;
+    }
+  } catch {
+    return null;
+  }
+  return canonical;
+}
+
 const BLOCKED_OPEN_DIRECTORY_BUNDLE_EXTENSIONS = new Set([
-  ".app", ".workflow", ".action", ".pkg", ".bundle", ".prefpane", ".plugin",
+  ".app", ".workflow", ".action", ".pkg", ".mpkg", ".bundle", ".prefpane", ".plugin", ".scptd",
 ]);
 
 /**
@@ -76,7 +170,7 @@ export function isSafeDirectoryOpenPath(dirPath) {
   if (typeof dirPath !== "string" || dirPath.length === 0 || dirPath.includes("\0") || !isAbsolute(dirPath)) {
     return false;
   }
-  if (/^(?:\\\\|\/\/)/.test(dirPath)) return false;
+  if (UNC_OR_DEVICE_PATH_RE.test(dirPath)) return false;
   const colonIdx = dirPath.indexOf(":", /^[A-Za-z]:/.test(dirPath) ? 2 : 0);
   if (colonIdx !== -1) return false;
   const normalized = dirPath.replace(/[/\\.\s]+$/, "");
@@ -87,24 +181,39 @@ export function isSafeDirectoryOpenPath(dirPath) {
 }
 
 /**
- * Prevent a BrowserWindow or WebContentsView from navigating or redirecting away
- * to untrusted origins. Optionally allows the bundled loading.html file URL.
+ * Prevent a BrowserWindow or WebContentsView (including nested iframes via
+ * `will-frame-navigate`) from navigating or redirecting away to untrusted origins.
+ * Optionally allows the bundled loading.html file URL on top-level navigations.
  */
 export function blockUntrustedNavigation(webContents, { getServerPort, loadingHtmlPath = null }) {
   const loadingUrl = loadingHtmlPath ? pathToFileURL(loadingHtmlPath).href : null;
+  const isAllowedLoadingFile = (targetUrl) => {
+    if (!loadingUrl) return false;
+    try {
+      const target = new URL(targetUrl);
+      const loading = new URL(loadingUrl);
+      return target.protocol === "file:" && target.origin === loading.origin && target.pathname === loading.pathname;
+    } catch {
+      return false;
+    }
+  };
   const guard = (event, targetUrl) => {
     if (isTrustedLocalOrigin(targetUrl, getServerPort())) return;
-    if (loadingUrl) {
-      try {
-        const target = new URL(targetUrl);
-        const loading = new URL(loadingUrl);
-        if (target.protocol === "file:" && target.origin === loading.origin && target.pathname === loading.pathname) return;
-      } catch { /* reject invalid URL */ }
-    }
+    if (isAllowedLoadingFile(targetUrl)) return;
     event.preventDefault();
+  };
+  const frameGuard = (event, maybeUrl) => {
+    const targetUrl = typeof maybeUrl === "string" ? maybeUrl : event?.url;
+    if (typeof targetUrl === "string") {
+      if (targetUrl === "about:blank" || targetUrl === "about:srcdoc") return;
+      if (isTrustedLocalOrigin(targetUrl, getServerPort())) return;
+      if (event?.isMainFrame && isAllowedLoadingFile(targetUrl)) return;
+    }
+    event?.preventDefault?.();
   };
   webContents.on("will-navigate", guard);
   webContents.on("will-redirect", guard);
+  webContents.on("will-frame-navigate", frameGuard);
 }
 
 /** Validate localized copy payloads sent over desktop close-dialog IPC. */

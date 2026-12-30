@@ -6,7 +6,7 @@ import { triggerDownload } from "../../api/workspace.js";
 import { useWorkspaceStore, type StreamingWorkspacePreview } from "../../stores/workspace-store.js";
 import { reconcileWorkspaceAfterTabRemoved } from "../../stores/workspace-surface.js";
 import type { WorkspaceFileDetail } from "../../types/workspace.js";
-import { injectRestrictedHead, INTERACTIVE_PREVIEW_CSP, RESTRICTED_PREVIEW_CSP } from "../../utils/sanitize-markup.js";
+import { injectPreviewNavigationGuard, injectRestrictedHead, INTERACTIVE_PREVIEW_CSP, RESTRICTED_PREVIEW_CSP } from "../../utils/sanitize-markup.js";
 import { LazyCodeEditor } from "../LazyCodeEditor.js";
 import { LazyMarkdownEditor } from "../LazyMarkdownEditor.js";
 import { MarkdownArtifact } from "../MarkdownArtifact.js";
@@ -246,20 +246,6 @@ function OfficePreview({ file }: { file: WorkspaceFileDetail }) {
 
 const HTML_SCRIPT_HINT_RE = /<script\b|\bon[a-z]+\s*=|javascript:/i;
 
-function injectNavigationGuardScript(html: string): string {
-	const guardScript = `<script>(function(){\nfunction scrollToId(id){\n  if(!id){ window.scrollTo(0,0); return; }\n  var t=document.getElementById(id)||document.getElementsByName(id)[0];\n  if(t&&t.scrollIntoView) t.scrollIntoView({behavior:"smooth",block:"start"});\n}\ndocument.addEventListener("click",function(ev){\n  var a=ev.target&&ev.target.closest&&ev.target.closest("a[href]");\n  if(!a) return;\n  var href=a.getAttribute("href");\n  if(href&&(href==="#"||href.charAt(0)==="#")){ev.preventDefault();scrollToId(href.slice(1));return;}\n  ev.preventDefault();\n},true);\ndocument.addEventListener("submit",function(ev){\n  if(ev.target) ev.preventDefault();\n},true);\n})();</` + `script>`;
-	if (typeof DOMParser !== "undefined") {
-		const doc = new DOMParser().parseFromString(html, "text/html");
-		const script = doc.createElement("script");
-		script.textContent = guardScript.replace(/^<script>|<\/script>$/g, "");
-		const head = doc.head ?? doc.documentElement.insertBefore(doc.createElement("head"), doc.documentElement.firstChild);
-		head.insertBefore(script, head.firstChild);
-		const doctype = doc.doctype ? `<!DOCTYPE ${doc.doctype.name}>` : "<!DOCTYPE html>";
-		return `${doctype}${doc.documentElement.outerHTML}`;
-	}
-	return html.replace(/<head([^>]*)>/i, `<head$1>${guardScript}`);
-}
-
 export function HtmlPreview({ file }: { file: WorkspaceFileDetail }) {
 	const { t } = useTranslation();
 	const raw = file.content ?? "";
@@ -326,7 +312,7 @@ export function HtmlPreview({ file }: { file: WorkspaceFileDetail }) {
 	const hostedInFileBar = useWorkspaceFileBarLeading(leadingControl);
 
 	const html = useMemo(() => {
-		const body = interactive ? injectNavigationGuardScript(raw) : raw;
+		const body = interactive ? injectPreviewNavigationGuard(raw) : raw;
 		return injectRestrictedHead(body, interactive ? INTERACTIVE_PREVIEW_CSP : RESTRICTED_PREVIEW_CSP);
 	}, [interactive, raw]);
 

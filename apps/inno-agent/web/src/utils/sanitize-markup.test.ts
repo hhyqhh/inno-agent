@@ -1,6 +1,12 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from "vitest";
-import { injectRestrictedHead, RESTRICTED_PREVIEW_CSP, sanitizeSvgMarkup, sanitizeTableHtml } from "./sanitize-markup.js";
+import {
+	injectPreviewNavigationGuard,
+	injectRestrictedHead,
+	RESTRICTED_PREVIEW_CSP,
+	sanitizeSvgMarkup,
+	sanitizeTableHtml,
+} from "./sanitize-markup.js";
 
 describe("sanitizeSvgMarkup", () => {
 	it("strips script elements and event handler attributes", () => {
@@ -66,6 +72,19 @@ describe("injectRestrictedHead", () => {
 		const cspMeta = doc.head.querySelector('meta[http-equiv="Content-Security-Policy"]');
 		expect(cspMeta?.getAttribute("content")).toBe(RESTRICTED_PREVIEW_CSP);
 		expect(doc.querySelector('meta[http-equiv="refresh"]')).toBeNull();
+	});
+});
+
+describe("injectPreviewNavigationGuard", () => {
+	it("injects click, form submit, and window.open guards into interactive preview HTML", () => {
+		const input = '<!doctype html><html><head><title>Demo</title></head><body><a href="https://evil.test">go</a></body></html>';
+		const output = injectPreviewNavigationGuard(input);
+		const doc = new DOMParser().parseFromString(output, "text/html");
+		const guardScript = doc.head.querySelector("script")?.textContent ?? "";
+		expect(guardScript).toContain("a[href],area[href]");
+		expect(guardScript).toContain('"submit"');
+		expect(guardScript).toContain("window.open");
+		expect(doc.body.textContent).toContain("go");
 	});
 });
 

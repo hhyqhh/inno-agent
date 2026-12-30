@@ -62,6 +62,16 @@ staple 公证票据、生成 arm64 DMG，再只读挂载 DMG 验证内部应用�
 | `APPLE_APP_SPECIFIC_PASSWORD` | Apple App 专用密码 |
 | `APPLE_TEAM_ID` | `Q5N3RF9WVC` |
 
+同时在 **Repository variables** 中维护内置 LibreOffice 与 Noto CJK 字体的完整性校验值。macOS/Windows 发布工作流默认开启 `LO_REQUIRE_SHA256=1`（缺失任一校验值时 fail-closed 中止打包）：
+
+| Variable | 内容 |
+| --- | --- |
+| `LO_REQUIRE_SHA256` | 是否强制校验 SHA-256（工作流默认 `1`） |
+| `LO_MAC_SHA256` / `LO_WIN_SHA256` | macOS DMG / Windows MSI 的预期 SHA-256 |
+| `NOTO_CJK_REF` | `googlefonts/noto-cjk` 的固定 commit SHA 或 ref（建议固定 commit SHA） |
+| `NOTO_SANS_REGULAR_SHA256` / `NOTO_SANS_BOLD_SHA256` | `NotoSansSC-{Regular,Bold}.otf` 的预期 SHA-256 |
+| `NOTO_SERIF_REGULAR_SHA256` / `NOTO_SERIF_BOLD_SHA256` | `NotoSerifSC-{Regular,Bold}.otf` 的预期 SHA-256 |
+
 本人确认将签名私钥存入此仓库后，可在自己的终端使用已登录的 GitHub CLI：
 
 ```bash

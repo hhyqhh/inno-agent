@@ -150,7 +150,9 @@ const PPTIST_CSP = [
 	"style-src 'self' 'unsafe-inline'",
 	"img-src 'self' data: blob:",
 	"font-src 'self' data:",
-	"connect-src 'self' data: blob:",
+	// Disallow 'self' XHR/fetch/WebSocket from inside PPTist so document data
+	// flows strictly via postMessage from the host frame, never calling /api/*.
+	"connect-src data: blob:",
 	"worker-src 'self' blob:",
 	"child-src 'self' blob:",
 	"frame-src 'none'",
@@ -167,7 +169,10 @@ export async function serveWeb(req: HttpReq, res: ServerResponse, root: string, 
 	const sendBody = req.method === "GET";
 	const target = await resolveContainedPathAsync(root, path.slice(1));
 	if (!target) return false;
-	const headers = path.startsWith("/pptist/") && path.endsWith(".html")
+	// Normalize resolved relative path (case-insensitive) so `/PPTist/index.HTML`,
+	// `/pptist//index.html`, or `/assets/../pptist/index.html` still receive PPTIST_CSP.
+	const relPath = relative(root, target).split(sep).join("/").toLowerCase();
+	const headers = relPath.startsWith("pptist/") && relPath.endsWith(".html")
 		? { "Content-Security-Policy": PPTIST_CSP, "X-Content-Type-Options": "nosniff" }
 		: undefined;
 	if (await serveStatic(req, res, target, sendBody, root, headers)) return true;

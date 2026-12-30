@@ -4,7 +4,7 @@ import { createWorkspaceFileThumbnailHandler } from "./file-thumbnail.js";
 import { getWindowResizeBounds, WINDOW_RESIZE_EDGES } from "./window-resize.js";
 import { createDesktopUpdater } from "./updater.js";
 import { createWindowStateController } from "./window-state.js";
-import { blockUntrustedNavigation as blockUntrustedNavigationGuard, isCloseDialogCopy, isSafeDirectoryOpenPath, isSafeOpenPath, isTrustedWindowFrame as isTrustedWindowFrameOnPort, isWindowExpansionRequest, isWindowExpansionSide } from "./ipc-security.js";
+import { blockUntrustedNavigation as blockUntrustedNavigationGuard, isCloseDialogCopy, isSafeDirectoryOpenPath, isTrustedApiAuthRequest, isTrustedWindowFrame as isTrustedWindowFrameOnPort, isWindowExpansionRequest, isWindowExpansionSide, resolveSafeOpenPathAsync } from "./ipc-security.js";
 import { createLoadingOverlayController } from "./loading-overlay.js";
 import { createSearchWindowController } from "./search-window.js";
 import { createDesktopLogger, redactDesktopText } from "./logger.js";
@@ -263,11 +263,9 @@ function blockUntrustedNavigation(webContents, allowLoadingFile = false) {
   });
 }
 
-ipcMain.handle("inno-open-path", (event, path) => {
-  if (!isTrustedMainFrame(event) || !isSafeOpenPath(path)) {
-    return "Blocked path";
-  }
-  return shell.openPath(path);
+ipcMain.handle("inno-open-path", async (event, path) => {
+  const safePath = isTrustedMainFrame(event) ? await resolveSafeOpenPathAsync(path) : null;
+  return safePath ? shell.openPath(safePath) : "Blocked path";
 });
 
 // All native actions resolve the original file in its owning workspace.
@@ -309,8 +307,8 @@ ipcMain.handle("inno-workspace-file-applications", async (event, request) => {
 ipcMain.handle("inno-open-workspace-file", async (event, request) => {
   if (!isWorkspaceFileRequest(event, request) || (request.applicationId != null && typeof request.applicationId !== "string")) return false;
   try {
-    const path = await resolveWorkspaceFile(request);
-    if (!isSafeOpenPath(path)) return false;
+    const path = await resolveSafeOpenPathAsync(await resolveWorkspaceFile(request));
+    if (!path) return false;
     if (!request.applicationId || request.applicationId === "system-default") return (await shell.openPath(path)) === "";
     // A renderer cannot substitute an executable: only current system-registered
     // applications for this particular file are accepted.
@@ -332,7 +330,7 @@ ipcMain.handle("inno-pick-workspace-directory", async (event, options) => {
   const rawDefaultPath = options && typeof options === "object" && typeof options.defaultPath === "string"
     ? options.defaultPath
     : "";
-  const defaultPath = rawDefaultPath && isAbsolute(rawDefaultPath) && !rawDefaultPath.includes("\0") && !/^(?:\\\\|\/\/)/.test(rawDefaultPath)
+  const defaultPath = rawDefaultPath && isAbsolute(rawDefaultPath) && !rawDefaultPath.includes("\0") && !/^[/\\]{2}/.test(rawDefaultPath)
     ? rawDefaultPath
     : undefined;
   const dialogResult = await dialog.showOpenDialog(mainWindow, {
@@ -890,12 +888,8 @@ app.whenReady().then(async () => {
         ],
       },
       (details, callback) => {
-        callback({
-          requestHeaders: {
-            ...details.requestHeaders,
-            Authorization: `Bearer ${token}`,
-          },
-        });
+        const trusted = isTrustedApiAuthRequest(details, { mainWindow, searchWindow: searchWindowController.getWindow(), serverPort: port });
+        callback({ requestHeaders: trusted ? { ...details.requestHeaders, Authorization: `Bearer ${token}` } : details.requestHeaders });
       },
     );
     if (isQuitting || !mainWindow || mainWindow.isDestroyed()) return;

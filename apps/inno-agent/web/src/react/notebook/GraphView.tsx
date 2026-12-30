@@ -6,7 +6,7 @@ import cytoscape, { type Core, type ElementDefinition } from "cytoscape";
 import { ForceSimulation, type SimLink, type SimNode } from "./force-simulation.js";
 import { focusDefaultGraph } from "./graph-viewport.js";
 import { useShallow } from "zustand/react/shallow";
-import type { WikiGraphCommunities, WikiGraphEdge, WikiGraphNode } from "../../types/wiki.js";
+import type { WikiGraphEdge, WikiGraphNode } from "../../types/wiki.js";
 import { computeNotebookHighlightSet, useNotebookStore } from "../../stores/notebook-store.js";
 import {
 	Button,

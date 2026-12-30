@@ -1,6 +1,7 @@
+import type { RefObject } from "react";
 import { useTranslation } from "react-i18next";
 import { AlertTriangle, ArrowLeft, ExternalLink, Trash2, Wrench } from "lucide-react";
-import type { LibreOfficeInstallProgress, PluginDescriptor } from "../../types/plugins.js";
+import type { GenerativeUiCapabilities, LibreOfficeInstallProgress, PluginDescriptor } from "../../types/plugins.js";
 import {
 	Button,
 	Spinner,
@@ -8,11 +9,13 @@ import {
 	WORKBENCH_PAGE_STICKY_CONTAINER_CLASS,
 	WorkbenchPageTopBarFade,
 } from "../ui/index.js";
+import { GenerativeUiCapabilitiesSection } from "./GenerativeUiCapabilitiesSection.js";
 import { OfficeEngineSetupSection } from "./OfficeEngineSetupSection.js";
 import { StatusPill } from "./plugin-helpers.js";
 import { PluginBadge } from "./PluginGlyph.js";
 
 export function PluginDetailView({
+	pageRef,
 	plugin,
 	platform,
 	isSaving,
@@ -27,6 +30,7 @@ export function PluginDetailView({
 	onStartOfficeInstall,
 	onCancelOfficeInstall,
 }: {
+	pageRef: RefObject<HTMLDivElement | null>;
 	plugin: PluginDescriptor;
 	platform: string;
 	isSaving: boolean;
@@ -36,7 +40,7 @@ export function PluginDetailView({
 	onBack: () => void;
 	onToggle: (enabled: boolean) => Promise<void>;
 	onRequestUninstall: () => void;
-	onUpdate: (payload: { path?: string | null }) => Promise<void>;
+	onUpdate: (payload: { path?: string | null; capabilities?: Partial<GenerativeUiCapabilities> }) => Promise<void>;
 	onCheckOffice: () => Promise<void>;
 	onStartOfficeInstall: () => Promise<void>;
 	onCancelOfficeInstall: () => Promise<void>;
@@ -47,7 +51,7 @@ export function PluginDetailView({
 	const officeInspection = plugin.config?.officeEngine;
 
 	return (
-		<div className={WORKBENCH_PAGE_SCROLL_CLASS}>
+		<div ref={pageRef} className={WORKBENCH_PAGE_SCROLL_CLASS}>
 			<div className={`${WORKBENCH_PAGE_STICKY_CONTAINER_CLASS} max-w-[820px] gap-6`}>
 				{/* Sticky back bar with feathered bottom edge */}
 				<div className="sticky top-0 z-20 -mx-6 bg-[var(--inno-chat-bg)] px-6 pb-2 pt-4">
@@ -61,8 +65,10 @@ export function PluginDetailView({
 				{/* Header */}
 				<div className="flex flex-wrap items-start justify-between gap-4 border-b border-[var(--inno-border)] pb-6">
 					<div className="flex min-w-0 items-start gap-4">
-						<PluginBadge id={plugin.id} size="lg" className="mt-0.5" />
-						<div className="min-w-0 space-y-1.5">
+						<span data-view-lead="" className="mt-0.5 shrink-0">
+							<PluginBadge id={plugin.id} size="lg" />
+						</span>
+						<div data-view-body="" className="min-w-0 space-y-1.5">
 							<div className="flex flex-wrap items-center gap-2">
 								<h2 className="text-lg font-semibold text-[var(--inno-text)]">{title}</h2>
 								{plugin.id === "office-engine" && officeInspection ? (
@@ -138,6 +144,15 @@ export function PluginDetailView({
 						onStartInstall={onStartOfficeInstall}
 						onCancelInstall={onCancelOfficeInstall}
 						onSavePath={(path) => onUpdate({ path })}
+					/>
+				) : null}
+
+				{/* Generative UI optional capability switches */}
+				{plugin.id === "generative-ui" ? (
+					<GenerativeUiCapabilitiesSection
+						capabilities={plugin.config?.generativeUiCapabilities ?? { htmlView: false, externalMedia: false, forms: false }}
+						disabled={isSaving}
+						onChange={(capabilities) => onUpdate({ capabilities })}
 					/>
 				) : null}
 

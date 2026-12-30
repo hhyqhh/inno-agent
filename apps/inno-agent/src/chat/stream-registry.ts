@@ -584,6 +584,23 @@ export class StreamRegistry {
 
 export const streamRegistry = new StreamRegistry();
 
+// Single-turn opt-out flags for automatic plain-Markdown fallback retries when
+// an OpenUI card fails fatally on the previous turn. Keyed by sessionId (which
+// is mutually exclusive per active turn in `chat-stream.ts`).
+const disableGenerativeUiSessions = new Set<string>();
+
+export function markDisableGenerativeUi(sessionId: string): void {
+	disableGenerativeUiSessions.add(sessionId);
+}
+
+export function consumeDisableGenerativeUi(sessionId: string): boolean {
+	return disableGenerativeUiSessions.delete(sessionId);
+}
+
+export function clearDisableGenerativeUi(sessionId: string): void {
+	disableGenerativeUiSessions.delete(sessionId);
+}
+
 /**
  * Locate the final assistant message belonging to the turn that started after
  * `baselineMessageCount`. When auto-retry emits an errored assistant message

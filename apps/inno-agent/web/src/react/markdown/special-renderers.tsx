@@ -217,6 +217,25 @@ const EChartsArtifactRenderer = lazyRenderer(() => import("./ArtifactRenderers.j
 const CsvArtifactRenderer = lazyRenderer(() => import("./DataDocumentRenderers.js").then((module) => ({ default: module.CsvArtifactRenderer })), ArtifactRendererFallback, ArtifactRendererLoadingFallback);
 const MarkdownFenceArtifactRenderer = lazyRenderer(() => import("./DataDocumentRenderers.js").then((module) => ({ default: module.MarkdownFenceArtifactRenderer })), ArtifactRendererFallback, ArtifactRendererLoadingFallback);
 const MermaidArtifactRenderer = lazyRenderer(() => import("./MermaidArtifactRenderer.js").then((module) => ({ default: module.MermaidArtifactRenderer })), MermaidSourceFallback, MermaidRendererFallback);
+// A bare OpenUI card has no header, so while its chunk loads it reserves the
+// space and shows a single status line; if the chunk fails, the program is
+// shown as a plain code block.
+function OpenUILoadingFallback() {
+	const { t } = useTranslation();
+	const [visible, setVisible] = useState(false);
+	useEffect(() => {
+		const timer = setTimeout(() => setVisible(true), ARTIFACT_LOADING_DELAY_MS);
+		return () => clearTimeout(timer);
+	}, []);
+	return (
+		<div className="my-[0.9rem] min-h-[4rem]">
+			{visible ? <div className="inno-markdown-preview-status" role="status">{t("markdown.loadingPreview", "正在加载预览…")}</div> : null}
+		</div>
+	);
+}
+
+// Stays in its own chunk: `@openuidev/react-lang` is only needed once a model emits an OpenUI fence.
+const OpenUILangCardRenderer = lazyRenderer(() => import("./openui/OpenUILangCardRenderer.js").then((module) => ({ default: module.OpenUILangCardRenderer })), CodeRendererFallback, OpenUILoadingFallback);
 
 const ECHARTS_SERIES_TYPES = new Set([
 	"bar",
@@ -279,4 +298,5 @@ export const SPECIAL_CODE_RENDERERS: CustomRenderer[] = [
 	{ language: ["csv", "tsv"], component: CsvArtifactRenderer },
 	{ language: ["md", "markdown"], component: MarkdownFenceArtifactRenderer },
 	{ language: "json", component: JsonCodeRenderer },
+	{ language: ["openui-lang", "openui"], component: OpenUILangCardRenderer },
 ];

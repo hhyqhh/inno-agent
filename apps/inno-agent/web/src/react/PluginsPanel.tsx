@@ -16,6 +16,7 @@ import {
 	IconButton,
 	Input,
 	PluginsBodySkeleton,
+	useViewMotion,
 	pushNotice,
 	WORKBENCH_PAGE_ACTIONS_CLASS,
 	WORKBENCH_PAGE_SCROLL_CLASS,
@@ -129,6 +130,8 @@ export function PluginsPanel() {
 		[selectedId, state.plugins],
 	);
 
+	const pageRef = useViewMotion(selectedPlugin?.id ?? tab, "page", selectedPlugin ? 1 : 0);
+
 	const uninstallTarget = useMemo(
 		() => (uninstallTargetId ? state.plugins.find((p) => p.id === uninstallTargetId) ?? null : null),
 		[uninstallTargetId, state.plugins],
@@ -162,7 +165,7 @@ export function PluginsPanel() {
 	}, [t]);
 
 	const handleSwitchToggle = useCallback((plugin: PluginDescriptor, enabled: boolean) => {
-		if (enabled && (plugin.id === "office-engine" || plugin.id === "computer-use")) {
+		if (enabled && (plugin.id === "office-engine" || plugin.id === "computer-use" || plugin.id === "generative-ui")) {
 			setEnableConfirmId(plugin.id);
 			return;
 		}
@@ -252,6 +255,7 @@ export function PluginsPanel() {
 		return (
 			<>
 				<PluginDetailView
+					pageRef={pageRef}
 					plugin={selectedPlugin}
 					platform={state.platform}
 					isSaving={usePluginsStore.getState().isSaving(selectedPlugin.id)}
@@ -259,7 +263,10 @@ export function PluginsPanel() {
 					officeInstallProgress={detailOfficeProgress}
 					needsRestart={selectedPlugin.restartRequired}
 					onBack={() => setSelectedId(null)}
-					onToggle={(enabled) => handleToggle(selectedPlugin, enabled)}
+					onToggle={(enabled) =>
+						selectedPlugin.id === "generative-ui" && enabled
+							? (setEnableConfirmId(selectedPlugin.id), Promise.resolve())
+							: handleToggle(selectedPlugin, enabled)}
 					onRequestUninstall={() => setUninstallTargetId(selectedPlugin.id)}
 					onUpdate={async (payload) => {
 						await usePluginsStore.getState().update(selectedPlugin.id, payload);
@@ -279,7 +286,7 @@ export function PluginsPanel() {
 	const showSpotlight = tab === "all" && !query.trim() && state.hasLoaded && !state.error;
 
 	return (
-		<div className={WORKBENCH_PAGE_SCROLL_CLASS}>
+		<div ref={pageRef} className={WORKBENCH_PAGE_SCROLL_CLASS}>
 			<div className={`@container ${WORKBENCH_PAGE_STICKY_CONTAINER_CLASS}`}>
 				{/* Sticky top bar unified with Skills / Learner / Jobs, with Notebook-style feathering */}
 				<div className={WORKBENCH_PAGE_STICKY_TOPBAR_CLASS}>
@@ -378,7 +385,7 @@ export function PluginsPanel() {
 						</Button>
 					</div>
 				) : (
-					<div className="space-y-7">
+					<div data-view-body="" className="space-y-7">
 						{grouped.map(({ category, items }) => (
 							<section key={category} className="space-y-1">
 								<div className="flex items-center gap-2">

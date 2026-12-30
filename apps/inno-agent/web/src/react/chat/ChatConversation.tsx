@@ -731,9 +731,9 @@ export const ChatConversation = memo(function ChatConversation({
 				<div
 					ref={scrollRef}
 					onScroll={onScroll}
-					className="chat-scroll inno-scroll-corner-fade h-full min-h-0 overflow-y-scroll px-4 pt-4"
+					className="chat-scroll inno-scroll-corner-fade h-full min-h-0 overflow-y-scroll px-4 pt-4 @min-[800px]/conversation-stage:px-12"
 				>
-					<div ref={historyContentRef} data-conversation-content data-edit-disabled={chat.isSending || chat.pendingQuestion ? "true" : undefined} className="mx-auto flex min-w-0 max-w-[780px] flex-col gap-3">
+					<div ref={historyContentRef} data-conversation-content data-edit-disabled={chat.isSending || chat.pendingQuestion ? "true" : undefined} className="mx-auto flex w-full min-w-0 max-w-6xl flex-col gap-3">
 						{showHistoryLoading && chat.isLoadingHistory && chat.messages.length === 0 ? (
 							<div className="flex h-full flex-col items-center justify-center pt-20 text-[var(--inno-text-muted)]">
 								<WorkingLogo className="mb-3 w-[42px] h-8" />
@@ -954,7 +954,7 @@ export const ChatConversation = memo(function ChatConversation({
 							</button>
 						</div>
 					) : null}
-					<div className="inno-conversation-composer-content relative z-[1] pointer-events-none mx-auto w-[calc(100%-2rem)] max-w-[780px] [&>*]:pointer-events-auto">
+					<div className="inno-conversation-composer-content relative z-[1] pointer-events-none mx-auto w-[calc(100%-2rem)] max-w-6xl @min-[800px]/conversation-stage:w-[calc(100%-6rem)] [&>*]:pointer-events-auto">
 						{busyBlocker ? (
 							<div className="inno-conversation-status flow-root">
 								{busyBlocker}

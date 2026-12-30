@@ -14,7 +14,7 @@ export function streamChat(
 	signal?: AbortSignal,
 	images?: InlineImage[],
 	attachments?: ChatAttachments,
-	options?: { takeover?: boolean },
+	options?: { takeover?: boolean; disableGenerativeUi?: boolean },
 ): AsyncGenerator<StreamEventEnvelope> {
 	const hasAttachments = Boolean(
 		attachments && (attachments.bindings.length || attachments.loose.length || attachments.sessionRefs?.length),
@@ -26,6 +26,7 @@ export function streamChat(
 		images: images?.length ? images : undefined,
 		attachments: hasAttachments ? attachments : undefined,
 		takeover: options?.takeover ? true : undefined,
+		disableGenerativeUi: options?.disableGenerativeUi ? true : undefined,
 		restoredQuestionId: readRestoredQuestionPrompt(prompt)?.questionId,
 	}, signal);
 }

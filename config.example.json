@@ -89,6 +89,14 @@
 		"webAccess": { "enabled": true },
 		"smartCompact": { "enabled": true },
 		"literatureReview": { "enabled": false },
-		"codemode": { "enabled": false }
+		"codemode": { "enabled": false },
+		"generativeUi": {
+			"enabled": false,
+			"capabilities": {
+				"htmlView": false,
+				"externalMedia": false,
+				"forms": false
+			}
+		}
 	}
 }

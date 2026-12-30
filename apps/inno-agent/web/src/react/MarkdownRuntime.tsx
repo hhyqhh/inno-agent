@@ -1,4 +1,4 @@
-import { memo, useEffect, useId, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useId, useMemo, useRef, useState, type ComponentProps } from "react";
 import { useTranslation } from "react-i18next";
 import { cjk } from "@streamdown/cjk";
 import { code } from "@streamdown/code";
@@ -20,8 +20,10 @@ import { isReducedMotionPreferred } from "../utils/reduce-motion.js";
 const runtimeLogger = createWebLogger("markdown-runtime");
 import { EnhancedLink } from "./markdown/EnhancedLink.js";
 import { STREAMDOWN_ICON_OVERRIDES } from "./markdown/shared.js";
+import { cn } from "./ui/index.js";
 import { useSettingsStore } from "../stores/settings-store.js";
 import { useThemeStore } from "../stores/theme-store.js";
+import { MarkdownStreamingContext } from "./markdown/streaming-context.js";
 
 export interface MarkdownRuntimeProps {
 	content: string;
@@ -181,7 +183,30 @@ const FULL_CONTROLS = {
 	mermaid: { copy: true, download: { filename: "inno-diagram" }, fullscreen: true, panZoom: true },
 	image: { download: true },
 } as const;
-const MARKDOWN_COMPONENTS = { a: EnhancedLink, table: EnhancedTable };
+type HastNodeProp = { node?: unknown };
+const headingClass = "mt-6 mb-4";
+const MARKDOWN_COMPONENTS: Components = {
+	a: EnhancedLink,
+	table: EnhancedTable,
+	h1: ({ className, node: _node, ...props }: ComponentProps<"h1"> & HastNodeProp) => <h1 className={cn(headingClass, className)} data-streamdown="heading-1" {...props} />,
+	h2: ({ className, node: _node, ...props }: ComponentProps<"h2"> & HastNodeProp) => <h2 className={cn(headingClass, className)} data-streamdown="heading-2" {...props} />,
+	h3: ({ className, node: _node, ...props }: ComponentProps<"h3"> & HastNodeProp) => <h3 className={cn(headingClass, className)} data-streamdown="heading-3" {...props} />,
+	h4: ({ className, node: _node, ...props }: ComponentProps<"h4"> & HastNodeProp) => <h4 className={cn(headingClass, className)} data-streamdown="heading-4" {...props} />,
+	h5: ({ className, node: _node, ...props }: ComponentProps<"h5"> & HastNodeProp) => <h5 className={cn(headingClass, className)} data-streamdown="heading-5" {...props} />,
+	h6: ({ className, node: _node, ...props }: ComponentProps<"h6"> & HastNodeProp) => <h6 className={cn(headingClass, className)} data-streamdown="heading-6" {...props} />,
+	ul: ({ className, node: _node, ...props }: ComponentProps<"ul"> & HastNodeProp) => (
+		<ul className={cn("my-3 list-outside list-disc space-y-1.5 pl-5 marker:text-inno-text-faint [&_ul]:my-1.5 [&_ol]:my-1.5", className)} data-streamdown="unordered-list" {...props} />
+	),
+	ol: ({ className, node: _node, ...props }: ComponentProps<"ol"> & HastNodeProp) => (
+		<ol className={cn("my-3 list-inside list-decimal space-y-1.5 pl-0 marker:text-inno-text-faint [&_ul]:my-1.5 [&_ol]:my-1.5", className)} data-streamdown="ordered-list" {...props} />
+	),
+	li: ({ className, node: _node, ...props }: ComponentProps<"li"> & HastNodeProp) => (
+		<li className={cn("pl-1 [&>p]:my-0 [&>p]:inline", className)} data-streamdown="list-item" {...props} />
+	),
+	blockquote: ({ className, node: _node, ...props }: ComponentProps<"blockquote"> & HastNodeProp) => (
+		<blockquote className={cn("my-4 border-l-2 pl-3 text-inno-text-muted [&_p]:my-0 [&_p+p]:mt-2", className)} data-streamdown="blockquote" {...props} />
+	),
+};
 const PLAIN_CODE_COMPONENTS: Components = { ...MARKDOWN_COMPONENTS, pre: "pre", code: "code" };
 const STREAMING_ANIMATION = {
 	animation: "fadeIn",
@@ -278,30 +303,32 @@ export const MarkdownRuntime = memo(function MarkdownRuntime({ content, streamin
 	const shouldAnimate = requestedAnimate || isSettling;
 	const hasRtl = useMemo(() => RTL_CHAR_RE.test(content), [content]);
 	return (
-		<Streamdown
-			mode={everStreamedRef.current || shouldAnimate ? "streaming" : "static"}
-			parseIncompleteMarkdown={streaming}
-			normalizeHtmlIndentation
-			isAnimating={shouldAnimate}
-			animated={shouldAnimate ? STREAMING_ANIMATION : false}
-			dir={hasRtl ? "auto" : undefined}
-			plugins={plugins}
-			remarkPlugins={REMARK_PLUGINS}
-			rehypePlugins={rehypePlugins}
-			shikiTheme={shikiTheme}
-			disallowedElements={BLOCKED_RAW_ELEMENTS}
-			unwrapDisallowed
-			controls={compact ? false : FULL_CONTROLS}
-			components={plainCode ? PLAIN_CODE_COMPONENTS : MARKDOWN_COMPONENTS}
-			codeBlockMaxHeight={compact ? 260 : 480}
-			tableMaxHeight={420}
-			lineNumbers={!compact}
-			icons={STREAMDOWN_ICON_OVERRIDES}
-			translations={translations}
-			mermaid={MERMAID_OPTIONS}
-			className={`inno-markdown${streaming ? " inno-markdown--streaming" : ""}${compact ? " inno-markdown--compact" : ""}${className ? ` ${className}` : ""}`}
-		>
-			{content}
-		</Streamdown>
+		<MarkdownStreamingContext.Provider value={streaming}>
+			<Streamdown
+				mode={everStreamedRef.current || shouldAnimate ? "streaming" : "static"}
+				parseIncompleteMarkdown={streaming}
+				normalizeHtmlIndentation
+				isAnimating={shouldAnimate}
+				animated={shouldAnimate ? STREAMING_ANIMATION : false}
+				dir={hasRtl ? "auto" : undefined}
+				plugins={plugins}
+				remarkPlugins={REMARK_PLUGINS}
+				rehypePlugins={rehypePlugins}
+				shikiTheme={shikiTheme}
+				disallowedElements={BLOCKED_RAW_ELEMENTS}
+				unwrapDisallowed
+				controls={compact ? false : FULL_CONTROLS}
+				components={plainCode ? PLAIN_CODE_COMPONENTS : MARKDOWN_COMPONENTS}
+				codeBlockMaxHeight={compact ? 260 : 480}
+				tableMaxHeight={420}
+				lineNumbers={!compact}
+				icons={STREAMDOWN_ICON_OVERRIDES}
+				translations={translations}
+				mermaid={MERMAID_OPTIONS}
+				className={`inno-markdown${streaming ? " inno-markdown--streaming" : ""}${compact ? " inno-markdown--compact" : ""}${className ? ` ${className}` : ""}`}
+			>
+				{content}
+			</Streamdown>
+		</MarkdownStreamingContext.Provider>
 	);
 });

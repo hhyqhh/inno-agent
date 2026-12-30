@@ -161,7 +161,7 @@ export interface ChatState extends ChatStateFields {
 		images?: InlineImage[],
 		sessionIdOverride?: string | null,
 		attachments?: ChatAttachments,
-		options?: { takeover?: boolean },
+		options?: { takeover?: boolean; disableGenerativeUi?: boolean },
 	) => Promise<void>;
 	beginJobStream: (sessionId: string) => void;
 	cancelJobStream: () => void;

@@ -1,14 +1,16 @@
-import { useState } from "react";
+import { useCallback, useEffect, useState, useSyncExternalStore, type FocusEvent, type KeyboardEvent } from "react";
 import { useTranslation } from "react-i18next";
-import { ArrowRight, Cable, ChevronRight, Puzzle } from "lucide-react";
-import { PAGE_BANNER, PAGE_BANNER_TONE } from "../ui/index.js";
+import { ArrowRight, Cable, ChevronLeft, ChevronRight, Puzzle } from "lucide-react";
+import { IconButton, PAGE_BANNER_TONE } from "../ui/index.js";
+import { isReducedMotionPreferred, subscribeReducedMotionChange } from "../../utils/reduce-motion.js";
 import type { PluginId } from "../../types/plugins.js";
 
 const base = import.meta.env?.BASE_URL || "/";
 const prefix = base.endsWith("/") ? base : `${base}/`;
 const SPOTLIGHT_ART_DIR = `${prefix}plugin-spotlight`;
+const AUTO_PLAY_INTERVAL_MS = 5000;
 
-type SpotlightId = "mcp" | "codemode" | "computer-use";
+type SpotlightId = "mcp" | "codemode" | "computer-use" | "generative-ui";
 
 interface SpotlightScene {
 	id: SpotlightId;
@@ -36,7 +38,16 @@ const SCENES: SpotlightScene[] = [
 		art: `${SPOTLIGHT_ART_DIR}/computer-use.svg`,
 		tone: "mint",
 	},
+	{
+		id: "generative-ui",
+		pluginId: "generative-ui",
+		art: `${SPOTLIGHT_ART_DIR}/generative-ui.svg`,
+		tone: "gold",
+	},
 ];
+
+const SLIDE_DECOR_CLASS =
+	"before:pointer-events-none before:absolute before:right-[-10%] before:top-[58%] before:-z-20 before:h-[115%] before:w-[68%] before:rotate-[-12deg] before:rounded-[50%] before:border-t before:border-white/70 before:bg-[linear-gradient(162deg,rgba(255,255,255,0.53),transparent_55%)] dark:before:border-white/10 dark:before:bg-[linear-gradient(162deg,rgba(255,255,255,0.08),transparent_55%)] after:pointer-events-none after:absolute after:right-[-24%] after:top-[48%] after:-z-20 after:h-[115%] after:w-[68%] after:rotate-[10deg] after:rounded-[50%] after:border-t after:border-white/70 after:bg-[linear-gradient(162deg,rgba(255,255,255,0.53),transparent_55%)] dark:after:border-white/10 dark:after:bg-[linear-gradient(162deg,rgba(255,255,255,0.08),transparent_55%)]";
 
 export function PluginSpotlight({
 	onOpenMcp,
@@ -47,7 +58,28 @@ export function PluginSpotlight({
 }) {
 	const { t } = useTranslation();
 	const [activeIndex, setActiveIndex] = useState(0);
-	const scene = SCENES[activeIndex] ?? SCENES[0];
+	const [isHovered, setIsHovered] = useState(false);
+	const [isFocused, setIsFocused] = useState(false);
+	const reducedMotion = useSyncExternalStore(subscribeReducedMotionChange, isReducedMotionPreferred, isReducedMotionPreferred);
+	const count = SCENES.length;
+
+	const goTo = useCallback((index: number) => {
+		setActiveIndex(((index % count) + count) % count);
+	}, [count]);
+	const goPrev = useCallback(() => goTo(activeIndex - 1), [activeIndex, goTo]);
+	const goNext = useCallback(() => goTo(activeIndex + 1), [activeIndex, goTo]);
+
+	const isPaused = isHovered || isFocused || reducedMotion;
+	useEffect(() => {
+		if (isPaused || count <= 1) return;
+		// Restart the interval on every `activeIndex` change so manual clicks
+		// never get immediately overridden by the pending tick.
+		const timer = window.setInterval(() => {
+			if (typeof document !== "undefined" && document.hidden) return;
+			setActiveIndex((prev) => (prev + 1) % count);
+		}, AUTO_PLAY_INTERVAL_MS);
+		return () => window.clearInterval(timer);
+	}, [isPaused, activeIndex, count]);
 
 	const getCopy = (id: SpotlightId) => {
 		switch (id) {
@@ -59,7 +91,6 @@ export function PluginSpotlight({
 					desc: t("plugins.spotlight.mcp.desc", "按需接入天气查询等 MCP 服务，在对话中直接获取实时信息。"),
 					cta: t("plugins.spotlight.mcp.cta", "管理 MCP 服务"),
 					choiceLabel: t("plugins.spotlight.mcp.choiceLabel", "MCP 服务"),
-					choiceSub: t("plugins.spotlight.mcp.choiceSub", "外部工具"),
 				};
 			case "codemode":
 				return {
@@ -69,7 +100,6 @@ export function PluginSpotlight({
 					desc: t("plugins.spotlight.codemode.desc", "用一段脚本批量调用工具，整理多份文件和资料。"),
 					cta: t("plugins.spotlight.codemode.cta", "查看插件"),
 					choiceLabel: t("plugins.spotlight.codemode.choiceLabel", "代码模式"),
-					choiceSub: t("plugins.spotlight.codemode.choiceSub", "Agent 插件"),
 				};
 			case "computer-use":
 				return {
@@ -79,57 +109,119 @@ export function PluginSpotlight({
 					desc: t("plugins.spotlight.computerUse.desc", "在授权后，让助手协助点击、输入和切换窗口。"),
 					cta: t("plugins.spotlight.computerUse.cta", "查看插件"),
 					choiceLabel: t("plugins.spotlight.computerUse.choiceLabel", "电脑控制"),
-					choiceSub: t("plugins.spotlight.computerUse.choiceSub", "Agent 插件"),
+				};
+			case "generative-ui":
+				return {
+					name: t("plugins.spotlight.generativeUi.name", "生成式界面"),
+					kind: t("plugins.spotlight.generativeUi.kind", "OpenUI 插件"),
+					title: t("plugins.spotlight.generativeUi.title", "把回答变成可交互卡片"),
+					desc: t("plugins.spotlight.generativeUi.desc", "在对话中直接渲染图表、滑块、闪卡与 SVG 演示。"),
+					cta: t("plugins.spotlight.generativeUi.cta", "查看插件"),
+					choiceLabel: t("plugins.spotlight.generativeUi.choiceLabel", "生成式界面"),
 				};
 		}
 	};
 
-	const activeCopy = getCopy(scene.id);
-
-	function handleOpenFeatured() {
+	const handleOpen = (scene: SpotlightScene) => {
 		if (scene.pluginId) onOpenPlugin(scene.pluginId);
 		else onOpenMcp();
-	}
+	};
+
+	const handleBlurCapture = (event: FocusEvent<HTMLElement>) => {
+		if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+			setIsFocused(false);
+		}
+	};
+
+	const handleKeyDown = (event: KeyboardEvent<HTMLElement>) => {
+		if (event.key === "ArrowLeft") {
+			event.preventDefault();
+			goPrev();
+		} else if (event.key === "ArrowRight") {
+			event.preventDefault();
+			goNext();
+		}
+	};
 
 	return (
 		<section
 			aria-label={t("plugins.spotlight.label", "精选推荐")}
-			className="grid grid-cols-[minmax(0,1fr)_clamp(190px,22cqw,255px)] gap-[18px] @max-[800px]:grid-cols-[minmax(0,1fr)_160px] @max-[800px]:gap-2.5 @max-[670px]:block"
+			aria-roledescription="carousel"
+			className="group/spotlight relative w-full min-w-0 overflow-hidden rounded-2xl border border-inno-border"
+			onMouseEnter={() => setIsHovered(true)}
+			onMouseLeave={() => setIsHovered(false)}
+			onFocusCapture={() => setIsFocused(true)}
+			onBlurCapture={handleBlurCapture}
+			onKeyDown={handleKeyDown}
 		>
-			<button
-				key={scene.id}
-				type="button"
-				onClick={handleOpenFeatured}
-				className={`${PAGE_BANNER.spotlight} ${PAGE_BANNER_TONE[scene.tone]} group text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--inno-accent)] before:pointer-events-none before:absolute before:right-[-16%] before:top-[60%] before:-z-20 before:h-[112%] before:w-[78%] before:rotate-[-13deg] before:rounded-[50%] before:border-t before:border-white/70 before:bg-[linear-gradient(162deg,rgba(255,255,255,0.53),transparent_55%)] dark:before:border-white/10 dark:before:bg-[linear-gradient(162deg,rgba(255,255,255,0.08),transparent_55%)] after:pointer-events-none after:absolute after:right-[-33%] after:top-[50%] after:-z-20 after:h-[112%] after:w-[78%] after:rotate-[11deg] after:rounded-[50%] after:border-t after:border-white/70 after:bg-[linear-gradient(162deg,rgba(255,255,255,0.53),transparent_55%)] dark:after:border-white/10 dark:after:bg-[linear-gradient(162deg,rgba(255,255,255,0.08),transparent_55%)]`}
+			<div
+				className={reducedMotion ? "flex w-full" : "flex w-full transition-transform duration-500 ease-inno-out"}
+				style={{ transform: `translateX(-${activeIndex * 100}%)` }}
 			>
-				<span className="flex flex-wrap items-center gap-2 text-xs font-medium text-[var(--inno-accent)]">
-					{scene.pluginId ? <Puzzle size={15} aria-hidden="true" /> : <Cable size={15} aria-hidden="true" />}
-					<span>{activeCopy.kind}</span>
-					<i className="h-[3px] w-[3px] rounded-full bg-current opacity-65" aria-hidden="true" />
-					<span>{activeCopy.name}</span>
-				</span>
-				<strong className="mt-2 mb-1 max-w-full text-balance break-words text-xl font-semibold leading-snug tracking-[0.01em] text-[var(--inno-text)] @[840px]:text-2xl">
-					{activeCopy.title}
-				</strong>
-				<span className="text-inno-caption leading-relaxed text-[var(--inno-text-muted)] @max-[670px]:text-xs">
-					{activeCopy.desc}
-				</span>
-				<span className="mt-4 flex items-center gap-1.5 text-inno-caption font-medium text-[var(--inno-accent)] @max-[800px]:mt-3">
-					<span>{activeCopy.cta}</span>
-					<ArrowRight size={15} aria-hidden="true" className="transition-transform duration-[var(--inno-dur-ui)] group-hover:translate-x-0.5" />
-				</span>
-				<img
-					src={scene.art}
-					alt=""
-					aria-hidden="true"
-					className="pointer-events-none absolute right-[1%] top-0 -z-10 h-full w-[34%] object-contain transition-transform duration-[var(--inno-dur-modal)] ease-inno-out group-hover:-translate-y-1 group-hover:rotate-2 motion-reduce:transform-none dark:brightness-95 dark:saturate-95 @max-[480px]:hidden"
-				/>
-			</button>
+				{SCENES.map((scene, idx) => {
+					const active = idx === activeIndex;
+					const copy = getCopy(scene.id);
+					return (
+						<button
+							key={scene.id}
+							type="button"
+							aria-hidden={!active}
+							tabIndex={active ? 0 : -1}
+							onClick={() => handleOpen(scene)}
+							className={`relative isolate flex min-h-[192px] w-full shrink-0 flex-col items-start justify-center overflow-hidden pb-9 pl-10 pr-[34%] pt-6 text-left focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[var(--inno-accent)] @max-[620px]:min-h-[168px] @max-[620px]:pb-8 @max-[620px]:pl-8 @max-[620px]:pr-[30%] @max-[620px]:pt-5 @max-[480px]:px-6 ${PAGE_BANNER_TONE[scene.tone]} ${SLIDE_DECOR_CLASS} group`}
+						>
+							<span className="flex flex-wrap items-center gap-2 text-xs font-medium text-[var(--inno-accent)]">
+								{scene.pluginId ? <Puzzle size={15} aria-hidden="true" /> : <Cable size={15} aria-hidden="true" />}
+								<span>{copy.kind}</span>
+								<i className="h-[3px] w-[3px] rounded-full bg-current opacity-65" aria-hidden="true" />
+								<span>{copy.name}</span>
+							</span>
+							<strong className="mb-1 mt-2 max-w-full text-balance break-words text-xl font-semibold leading-snug tracking-[0.01em] text-[var(--inno-text)] @[720px]:text-2xl">
+								{copy.title}
+							</strong>
+							<span className="max-w-[520px] text-inno-caption leading-relaxed text-[var(--inno-text-muted)] @max-[620px]:text-xs">
+								{copy.desc}
+							</span>
+							<span className="mt-4 flex items-center gap-1.5 text-inno-caption font-medium text-[var(--inno-accent)] @max-[620px]:mt-3">
+								<span>{copy.cta}</span>
+								<ArrowRight size={15} aria-hidden="true" className="transition-transform duration-[var(--inno-dur-ui)] [html[data-effective-motion=full]_&]:group-hover:translate-x-0.5" />
+							</span>
+							<img
+								src={scene.art}
+								alt=""
+								aria-hidden="true"
+								className="pointer-events-none absolute right-[5%] top-0 -z-10 h-full w-[26%] max-w-[260px] object-contain transition-transform duration-[var(--inno-dur-modal)] ease-inno-out [html[data-effective-motion=full]_&]:group-hover:-translate-y-1 [html[data-effective-motion=full]_&]:group-hover:rotate-2 dark:brightness-95 dark:saturate-95 @max-[480px]:hidden"
+							/>
+						</button>
+					);
+				})}
+			</div>
+
+			<IconButton
+				aria-label={t("plugins.spotlight.prev", "上一项")}
+				variant="secondary"
+				size="sm"
+				shape="pill"
+				onClick={goPrev}
+				className="absolute left-2.5 top-1/2 z-10 -translate-y-1/2 border border-inno-border bg-[var(--inno-surface-raised)]/85 opacity-0 shadow-sm backdrop-blur-sm transition-opacity duration-[var(--inno-dur-ui)] group-hover/spotlight:opacity-100 focus-visible:opacity-100 motion-reduce:transition-none @max-[480px]:hidden"
+			>
+				<ChevronLeft size={15} aria-hidden="true" />
+			</IconButton>
+			<IconButton
+				aria-label={t("plugins.spotlight.next", "下一项")}
+				variant="secondary"
+				size="sm"
+				shape="pill"
+				onClick={goNext}
+				className="absolute right-2.5 top-1/2 z-10 -translate-y-1/2 border border-inno-border bg-[var(--inno-surface-raised)]/85 opacity-0 shadow-sm backdrop-blur-sm transition-opacity duration-[var(--inno-dur-ui)] group-hover/spotlight:opacity-100 focus-visible:opacity-100 motion-reduce:transition-none @max-[480px]:hidden"
+			>
+				<ChevronRight size={15} aria-hidden="true" />
+			</IconButton>
 
 			<div
 				role="group"
 				aria-label={t("plugins.spotlight.switchLabel", "切换推荐内容")}
-				className="grid grid-rows-3 gap-[5px] @max-[670px]:mt-2 @max-[670px]:grid-cols-3 @max-[670px]:grid-rows-none"
+				className="absolute bottom-3 left-1/2 z-10 flex -translate-x-1/2 items-center gap-1.5"
 			>
 				{SCENES.map((item, idx) => {
 					const active = idx === activeIndex;
@@ -139,28 +231,16 @@ export function PluginSpotlight({
 							key={item.id}
 							type="button"
 							aria-pressed={active}
-							onClick={() => setActiveIndex(idx)}
-							className={`flex items-center justify-start gap-2.5 rounded-xl py-1.5 pl-[7px] pr-[13px] text-left text-sm font-medium transition-colors duration-[var(--inno-dur-ui)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--inno-border-strong)] @max-[800px]:gap-1 @max-[800px]:pl-1 @max-[800px]:pr-2 @max-[670px]:justify-center @max-[670px]:p-1.5 @max-[670px]:text-xs ${
+							aria-label={copy.choiceLabel}
+							title={copy.choiceLabel}
+							onClick={() => goTo(idx)}
+							className={`h-1.5 rounded-full transition-all duration-300 ease-inno-out focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--inno-accent)] motion-reduce:transition-none ${
 								active
-									? "bg-[var(--inno-accent-soft)] text-[var(--inno-accent)]"
-									: "text-[var(--inno-text)] hover:bg-[var(--inno-surface-muted)]"
+									? "w-6 bg-[var(--inno-accent)]"
+									: "w-1.5 bg-[var(--inno-text-subtle)]/40 hover:bg-[var(--inno-text-subtle)]/70"
 							}`}
 						>
-							<img
-								src={item.art}
-								alt=""
-								aria-hidden="true"
-								className="w-[54px] shrink-0 object-contain dark:brightness-95 dark:saturate-95 @max-[800px]:w-12 @max-[670px]:w-9 @max-[390px]:hidden"
-							/>
-							<span className="min-w-0">
-								<span className="block truncate">{copy.choiceLabel}</span>
-								<small className="mt-0.5 block truncate text-xs font-normal text-[var(--inno-text-subtle)] @max-[670px]:hidden">
-									{copy.choiceSub}
-								</small>
-							</span>
-							{active ? (
-								<ChevronRight size={15} aria-hidden="true" className="ml-auto shrink-0 @max-[670px]:hidden" />
-							) : null}
+							<span className="sr-only">{copy.choiceLabel}</span>
 						</button>
 					);
 				})}

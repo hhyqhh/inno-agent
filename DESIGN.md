@@ -27,7 +27,7 @@
 
 ### 颜色与表面
 
-使用语义变量，**不在普通业务组件中新增裸色值**（终端主题、品牌 Logo、Presets 元数据，以及问答卡片 `public/answer-keys/*.svg` 的 3D 渐变 `A–Z` 字母标、工作区标签与文件图标 `public/tab-icons/*.svg` 的彩色渐变图标、内容卡片头 `public/content-card-icons/*.svg` 的彩色渐变类型图标、笔记本待审阅 `public/review-icons/*.svg` 的彩色渐变审阅类型徽章、定时任务 `public/job-icons/*.svg` 的彩色渐变任务图标与 Hero 日历插画和学习者画像 `public/learner-themes/*.svg` 学科主题插画及 `ConceptTile` / 偏好分类渐变徽标局部例外除外）：
+使用语义变量，**不在普通业务组件中新增裸色值**（终端主题、品牌 Logo、Presets 元数据，设置页主题切换 `ThemePicker.tsx` 昼夜风景预览 SVG，以及问答卡片 `public/answer-keys/*.svg` 的 3D 渐变 `A–Z` 字母标、工作区标签与文件图标 `public/tab-icons/*.svg` 的彩色渐变图标、内容卡片头 `public/content-card-icons/*.svg` 的彩色渐变类型图标、笔记本待审阅 `public/review-icons/*.svg` 的彩色渐变审阅类型徽章、定时任务 `public/job-icons/*.svg` 的彩色渐变任务图标与 Hero 日历插画和学习者画像 `public/learner-themes/*.svg` 学科主题插画及 `ConceptTile` / 偏好分类渐变徽标局部例外除外）：
 
 | 语义 | 变量 | 用途 |
 | --- | --- | --- |
@@ -66,7 +66,7 @@
   - 全站仅使用 `400` / `500` / `600` 标准整数字重（`--inno-font-weight-*` 已联动 Tailwind `--font-weight-*`），禁止 `550` / `620` / `650` 等非标字重、小字 `700`、中文斜体（`font-style: italic`）以及在 Tab / 筛选胶囊 / 分段控件选中态切换字重引起位移。
   - `styles/base.css` 覆写未分层 `--font-mono` / `--default-mono-font-family` 追加中文回退栈，确保代码与 `<pre>` 内中英文混排观感一致。
   - 深色 `--inno-text-subtle`（`#ababab`）、浅色 `--inno-warning`（`#9a5200`）与 `--inno-danger`（`#be1f1c`）满足 WCAG AA（≥4.5:1）；不得对已弱化的 `--inno-text-subtle` 再叠加低 `opacity` 或 `color-mix`。
-  - `.inno-markdown` 与 `.inno-trace-body` 默认行高锁定整数像素（舒适 `23px` ≈ `1.64` / 高效 `21px` ≈ `1.62`，避免 `TraceCollapsible` 过渡期间子像素抖动），禁止在 `.inno-markdown--compact` 上叠乘 `0.96em` 缩字。
+  - `.inno-markdown` 与 `.inno-trace-body` 默认行高锁定整数像素并对齐 ZCode `leading-[1.75]`（舒适 `25px` ≈ `1.79` / 高效 `23px` ≈ `1.77`，避免 `TraceCollapsible` 过渡期间子像素抖动）；标题间距统一 `mt-6 mb-4`（`h1`/`h2`/`h3–h6` 字号对应 `18`/`16`/`14px`），列表 `my-3 space-y-1.5`、引用块 `my-4 border-l-2 pl-3`、行内代码 `12px`/`11px`；禁止在 `.inno-markdown--compact` 上叠乘 `0.96em` 缩字。
 - **数字等宽**：`styles/base.css` 在 `body` 默认启用 `font-variant-numeric: tabular-nums`，保证时间、计数、角标、文件大小、token 用量与状态数值纵列对齐不抖动；`.inno-markdown` 正文与 `.inno-trace-work-status` 回退 `font-variant-numeric: normal` 以保持阅读字距自然，`.inno-markdown :where(table)` 单独保持 `tabular-nums`。新写普通 UI 组件无需重复手写 `tabular-nums`（仅在 `.inno-markdown` 内部自定义数值控件时按需显式声明）。
 
 ### 间距、尺寸、圆角与阴影
@@ -111,7 +111,7 @@
 | 悬停提示 | `Tooltip` | 统一替代触发器原生 `title`（`Button`/`IconButton`/菜单等自动接入；iframe/禁用控件保留原生 `title`）；延迟分 `action`(220ms) / `info`(380ms) / `passive`(520ms)；截断文本用 `onlyWhenTruncated`；只做透明度淡入淡出 |
 | 页签 / 单选分段 | `Tabs` / `SegmentedControl` | `Tabs` 支持 `underline` / `pill` / `browser` / `steps`；可关闭页签支持 Delete 关闭与焦点回退。`SegmentedControl` 为互斥单选组（`aria-checked`），支持 `default` / `toolbar` / `rail` 变体与滑动 `.inno-ui-segmented-control__thumb` |
 | 输入、日期与开关 | `Input` / `Textarea` / `Switch` / `Checkbox` / `Radio` / `DatePicker` / `TimePicker` | 聚焦用中性加深边界（不用蓝框/外发光）；外层已有输入面时内层用 `variant="bare"`，禁用双层焦点环；带图标用 `hasLeadingAdornment` / `hasTrailingAdornment`；设置表单包裹 `react/settings/primitives.tsx` 的 `SettingsFieldTile`；操作区右对齐「左次右主」 |
-| 离散档位滑杆 | `Slider` + `RollingLabel` | 用于随模型变化或有强度的命名档位；拖动预览、松手提交；22px 内凹圆角方槽（7px 圆角）+ 每档 1 根垂直刻度柱 + 18×18px 方帽推块（28px 命中区）；`RollingLabel` 支持升/降双向滚动；最高档采用纯双色右向极光、中轴细弦、一箭穿星与推块竖线充能（全部仅动画 `transform`/`opacity`，按需挂载并在 `prefers-reduced-motion` 下关闭） |
+| 离散档位滑杆 | `Slider` + `RollingLabel` | 用于随模型变化或有强度的命名档位；拖动预览、松手提交；22px 内凹圆角方槽（7px 圆角）+ 每档 1 根垂直刻度柱 + 18×18px 方帽推块（28px 命中区）；`RollingLabel` 支持升/降双向滚动；最高档采用纯双色右向极光、中轴细弦、一箭穿星与推块竖线充能（全部仅动画 `transform`/`opacity`，按需挂载并在 `prefers-reduced-motion` 下关闭）；普通数值滑杆传 `maxMotion={false}`，顶档不挂庆典动效并按普通档位绘制 |
 | 菜单与选择器 | `DropdownMenu*` / `ContextMenu` / `MenuOption` / `SearchableSelect` / `Select` / `Popover` | 菜单与 `Popover` 非模态，外部点击同时关闭并触发目标；**所有下拉菜单与弹出列表选择器的已选中行禁止给底色、禁止改强调字色或切换字重，仅保留默认正文色 + 中性勾选标记 `✓`（`text-inno-text` / `text-inno-text-muted`）**，底色仅用于鼠标 hover 或键盘定位高亮的中性 `--inno-surface-muted`（本条专指菜单与弹出列表，不约束侧栏激活行、筛选胶囊、分段控件与触发按钮展开态）；含滑杆等复杂交互面板用 `Popover`（如 `ModelPicker` 顶部标题+管理入口与独立思考强度区）；禁止业务代码自建 portal / outside-click / 原生 `<select>` |
 | 页面与弹层容器 | `WorkbenchPage` / `PageSkeletons` / `Dialog` / `ConfirmCard` / `NoticeHost` | 功能页复用 `WorkbenchPage`（`max-w-[1080px]`）；模态框用 `Dialog`（原生 `showModal()` + `rgba(0,0,0,0.4)` 遮罩，局部用 `scoped` + `inert`，要求 `pointerdown` 落在遮罩才关闭）；二次确认用 `ConfirmCard`；提示用 `pushNotice`（`toast` ≤ 3 条，`banner` 支持倒计时），禁止业务自建悬浮 toast |
 
@@ -151,6 +151,7 @@ CSS 与 `motion/react`（`useUITransition`）统一消费以上时长层级，**
 - **起始页、文件预览与 Office 编辑器**：[docs/features/workspace-and-office-editors.md](./docs/features/workspace-and-office-editors.md)、[docs/features/word-editor.md](./docs/features/word-editor.md)
 - **欢迎页、时间线、问卷与知识图谱**：[docs/features/chat-and-notebook.md](./docs/features/chat-and-notebook.md)
 - **上下文用量指示器 & 思考强度选择器**：[docs/features/context-usage.md](./docs/features/context-usage.md)、[docs/features/reasoning-effort.md](./docs/features/reasoning-effort.md)
+- **生成式卡片（OpenUI Lang 围栏：Card / Stat / BarChart / Slider / Text）**：[docs/features/generative-ui.md](./docs/features/generative-ui.md)
 
 ---
 

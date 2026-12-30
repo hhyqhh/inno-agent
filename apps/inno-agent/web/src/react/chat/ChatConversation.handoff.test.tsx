@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
 import type { ComponentProps } from "react";
 import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useChatStore } from "../../stores/chat-store.js";
+import { usePluginsStore } from "../../stores/plugins-store.js";
 import type { ChatMessage } from "../../types/chat.js";
 import { applyChatTraceEvent } from "../../utils/chat-trace.js";
 import { restoredQuestionPrompt } from "../../utils/questionnaire.js";
@@ -52,6 +53,12 @@ function resetChatStoreStream() {
 		pendingPermission: null,
 	});
 }
+
+beforeEach(() => {
+	// Mark plugins loaded so live turns do not fire unmocked `/api/plugins`
+	// fetches that would steal per-test `fetch` mocks.
+	usePluginsStore.setState({ plugins: [], hasLoaded: true, isLoading: false });
+});
 
 afterEach(() => {
 	cleanup();

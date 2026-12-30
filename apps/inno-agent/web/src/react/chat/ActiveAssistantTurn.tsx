@@ -1,6 +1,7 @@
-import { memo, useCallback, useMemo, useRef } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { useChatStore } from "../../stores/chat-store.js";
+import { usePluginsStore } from "../../stores/plugins-store.js";
 import { useSettingsStore } from "../../stores/settings-store.js";
 import type { CancelledQuestion, ChatMessage, ChatToolRecord, ChatTraceStep, PendingPermission, PendingQuestion } from "../../types/chat.js";
 import type { TaskProcessDisplay } from "../../types/settings.js";
@@ -101,6 +102,18 @@ export const ActiveAssistantTurn = memo(function ActiveAssistantTurn({
 	const resolvedTaskProcessDisplay = useSettingsStore(
 		(s) => taskProcessDisplay ?? s.settings?.ui?.taskProcessDisplay ?? "summary",
 	);
+	const hasLoadedPlugins = usePluginsStore((s) => s.hasLoaded);
+	const generativeUiEnabled = usePluginsStore(
+		(s) => s.plugins.find((plugin) => plugin.id === "generative-ui")?.enabled === true,
+	);
+	// Cold start directly into chat skips PluginsPanel, so lazily load plugin
+	// descriptors on the live turn to surface the thinking-phase OpenUI hint
+	// before any card renders.
+	useEffect(() => {
+		if (isLive && !hasLoadedPlugins) {
+			void usePluginsStore.getState().load();
+		}
+	}, [isLive, hasLoadedPlugins]);
 	const defaultCancelPendingSteer = useCallback(
 		(steerId: string) => useChatStore.getState().cancelPendingSteer(steerId),
 		[],
@@ -221,6 +234,7 @@ export const ActiveAssistantTurn = memo(function ActiveAssistantTurn({
 				renderSettledSteers={renderSettledSteers}
 				isStreaming={isLive}
 				isQueued={useLiveSource && effectiveStream?.isQueued}
+				openUiEnabled={isLive && generativeUiEnabled}
 				showChannel={!isLive && showChannel}
 				resolveAttachmentUrl={resolveAttachmentUrl}
 				onOpenAttachment={onOpenAttachment}

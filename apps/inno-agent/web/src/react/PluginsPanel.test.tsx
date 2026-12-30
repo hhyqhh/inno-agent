@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PluginsPanel } from "./PluginsPanel.js";
 import { renderWithTooltipProvider as render } from "./test-utils.js";
@@ -41,13 +41,20 @@ vi.mock("react-i18next", () => ({
 				"plugins.emptyEnabled": "还没有启用插件",
 				"plugins.spotlight.label": "精选推荐",
 				"plugins.spotlight.switchLabel": "切换推荐内容",
+				"plugins.spotlight.prev": "上一项",
+				"plugins.spotlight.next": "下一项",
 				"plugins.spotlight.mcp.choiceLabel": "MCP 服务",
 				"plugins.spotlight.mcp.cta": "管理 MCP 服务",
 				"plugins.spotlight.computerUse.choiceLabel": "电脑控制",
 				"plugins.spotlight.computerUse.cta": "查看插件",
+				"plugins.spotlight.generativeUi.choiceLabel": "生成式界面",
+				"plugins.spotlight.generativeUi.cta": "查看插件",
 				"plugins.enableConfirm.confirm": "确认启用",
 				"plugins.enableConfirm.officeMissingTitle": "LibreOffice 尚未安装",
 				"plugins.enableConfirm.computerUseTitle": "允许控制电脑？",
+				"plugins.enableConfirm.generativeUiTitle": "启用生成式界面（OpenUI）？",
+				"plugins.items.generative-ui.name": "生成式界面（OpenUI）",
+				"plugins.items.generative-ui.desc": "允许模型在回答中渲染 OpenUI 交互组件",
 			};
 			return dict[key] ?? fallback ?? key;
 		},
@@ -171,28 +178,67 @@ describe("PluginsPanel", () => {
 	it("opens MCP settings or plugin detail from spotlight and supports / search shortcut", async () => {
 		const openSettingsSpy = vi.fn();
 		useAppStore.setState({ openSettings: openSettingsSpy });
-		const { getByText, getByPlaceholderText, getByRole } = render(<PluginsPanel />);
+		const { getByText, getByPlaceholderText, getByRole, getByLabelText } = render(<PluginsPanel />);
 
 		// `/` focuses search input
 		const input = getByPlaceholderText("搜索插件");
 		fireEvent.keyDown(window, { key: "/" });
 		expect(document.activeElement).toBe(input);
 
-		// Click MCP featured card
+		// Click MCP featured slide
 		fireEvent.click(getByText("管理 MCP 服务"));
 		expect(openSettingsSpy).toHaveBeenCalledWith("mcp");
 
-		// Switch spotlight to Computer Use and open its detail view
+		// Switch spotlight via indicator dot and arrows, then open active plugin detail view
 		const switcher = getByRole("group", { name: "切换推荐内容" });
-		const computerChoice = Array.from(switcher.querySelectorAll("button")).find((btn) =>
-			btn.textContent?.includes("电脑控制"),
+		const generativeChoice = Array.from(switcher.querySelectorAll("button")).find((btn) =>
+			btn.textContent?.includes("生成式界面"),
 		);
-		expect(computerChoice).toBeTruthy();
-		fireEvent.click(computerChoice!);
-		fireEvent.click(getByText("查看插件"));
+		expect(generativeChoice).toBeTruthy();
+		fireEvent.click(generativeChoice!);
+		expect(generativeChoice?.getAttribute("aria-pressed")).toBe("true");
+		expect(getByText("把回答变成可交互卡片")).toBeTruthy();
+
+		// Previous arrow moves from generative-ui (3) to computer-use (2)
+		fireEvent.click(getByRole("button", { name: "上一项" }));
+		const spotlight = getByLabelText("精选推荐");
+		const activeSlide = spotlight.querySelector<HTMLButtonElement>('button[tabindex="0"]');
+		expect(activeSlide?.textContent).toContain("把桌面操作交给助手");
+		fireEvent.click(activeSlide!);
 		await waitFor(() => {
 			expect(getByText("返回插件市场")).toBeTruthy();
 		});
+	});
+
+	it("auto-advances the spotlight carousel and pauses on hover", () => {
+		vi.useFakeTimers();
+		try {
+			const { getByLabelText } = render(<PluginsPanel />);
+			const spotlight = getByLabelText("精选推荐");
+			const activeSlideText = () =>
+				spotlight.querySelector<HTMLButtonElement>('button[tabindex="0"]')?.textContent ?? "";
+
+			expect(activeSlideText()).toContain("连接外部服务");
+			act(() => {
+				vi.advanceTimersByTime(5000);
+			});
+			expect(activeSlideText()).toContain("让代码处理重复工作");
+
+			// Hover pauses autoplay
+			fireEvent.mouseEnter(spotlight);
+			act(() => {
+				vi.advanceTimersByTime(10000);
+			});
+			expect(activeSlideText()).toContain("让代码处理重复工作");
+
+			fireEvent.mouseLeave(spotlight);
+			act(() => {
+				vi.advanceTimersByTime(5000);
+			});
+			expect(activeSlideText()).toContain("把桌面操作交给助手");
+		} finally {
+			vi.useRealTimers();
+		}
 	});
 
 	it("opens LibreOffice detail view showing provenance, install guide, and manual path input", async () => {
@@ -253,6 +299,40 @@ describe("PluginsPanel", () => {
 		fireEvent.click(getByRole("button", { name: "确认启用" }));
 		await waitFor(() => {
 			expect(updateSpy).toHaveBeenCalledWith("computer-use", { enabled: true });
+		});
+	});
+
+	it("confirms with compatibility notice before enabling generative-ui via Switch", async () => {
+		const generativeUi: PluginDescriptor = {
+			id: "generative-ui",
+			category: "agent",
+			runtimeKind: "agent-extension",
+			enabled: false,
+			restartRequired: false,
+			activation: "immediate",
+			tools: [],
+			surfaces: ["openui-lang-fence"],
+			source: {
+				project: "OpenUI (@openuidev/intelligent-ui-library)",
+				author: "Thesys",
+				website: "https://github.com/thesysdev/openui",
+				license: "MIT",
+				version: "0.0.8",
+			},
+			config: { generativeUiCapabilities: { htmlView: false, externalMedia: false, forms: false } },
+		};
+		const updateSpy = vi.fn(async () => undefined);
+		usePluginsStore.setState({ plugins: [...SAMPLE_PLUGINS, generativeUi], update: updateSpy });
+		const { getByRole, getByText } = render(<PluginsPanel />);
+
+		fireEvent.click(getByRole("switch", { name: "生成式界面（OpenUI）" }));
+		expect(updateSpy).not.toHaveBeenCalled();
+		expect(getByRole("dialog", { name: "启用生成式界面（OpenUI）？" })).toBeTruthy();
+		expect(getByText(/部分模型可能无法稳定生成可渲染的交互界面/)).toBeTruthy();
+
+		fireEvent.click(getByRole("button", { name: "确认启用" }));
+		await waitFor(() => {
+			expect(updateSpy).toHaveBeenCalledWith("generative-ui", { enabled: true });
 		});
 	});
 

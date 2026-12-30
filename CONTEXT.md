@@ -42,6 +42,7 @@
 | **Workspace Skill（工作区技能）** | 位于 `<workspace>/.skills/<name>/SKILL.md` 的工作区专属技能，随每轮 `before_agent_start` 动态注入 | `agent.md`（工作区背景与偏好，非技能包） |
 | **Content Hub（内容中心）** | 远程技能库与预设分发源，支持 `github` 与自托管 `bundle`（`scripts/content-hub-server/`）两种传输 | 插件市场 |
 | **Bundled Plugin（捆绑 TS 插件）** | 经 `jiti` 加载的 TS-only 扩展插件（如 `pi-web-access`、`@injaneity/pi-computer-use`、`pi-subagents`、`@juicesharp/rpiv-todo`、`pi-mcp-adapter`） | 核心内置工具（`defineInnoTool`） |
+| **Generative UI（生成式卡片）** | 模型在 Markdown 正文中输出的 `openui-lang` 围栏程序，由 Web 端使用 `@openuidev/intelligent-ui-library`（经 `ThemeProvider` 对齐 `--inno-*` 变量）渲染为可交互卡片；受 `plugins.generativeUi.enabled` 与 `origin === "web"` 双重门控（对所有模型通用，插件开启时提示兼容性与 Token 开销），且高权限组件（`HtmlView` / `Image`+`YouTube` / `Form`）默认关闭按需开启 | Artifact（泛指的围栏预览壳）、Mermaid/ECharts 等静态图表围栏 |
 | **Plugin Readiness（插件就绪）** | 插件在当前执行模式、配置基线与宿主环境（如系统依赖/权限授权）下真正可被当前会话调用 | `enabled: true`（仅表示配置开关已开） |
 
 ---

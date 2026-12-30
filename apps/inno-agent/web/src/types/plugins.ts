@@ -8,7 +8,8 @@ export type PluginId =
 	| "xlsx-editor"
 	| "pptx-editor"
 	| "computer-use"
-	| "codemode";
+	| "codemode"
+	| "generative-ui";
 
 export type OfficeEngineSource = "env" | "configured" | "managed" | "bundled" | "staged" | "system" | "path";
 
@@ -50,6 +51,12 @@ export interface PluginSourceMeta {
 	version?: string;
 }
 
+export interface GenerativeUiCapabilities {
+	htmlView: boolean;
+	externalMedia: boolean;
+	forms: boolean;
+}
+
 export interface PluginDescriptor {
 	id: PluginId;
 	category: PluginCategory;
@@ -66,6 +73,7 @@ export interface PluginDescriptor {
 		officeInstallProgress?: LibreOfficeInstallProgress;
 		computerUseExplicit?: boolean | null;
 		isDesktop?: boolean;
+		generativeUiCapabilities?: GenerativeUiCapabilities;
 	};
 }
 
@@ -77,4 +85,5 @@ export interface PluginsOverviewResponse {
 export interface UpdatePluginPayload {
 	enabled?: boolean;
 	path?: string | null;
+	capabilities?: Partial<GenerativeUiCapabilities>;
 }

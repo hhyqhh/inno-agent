@@ -18,6 +18,7 @@
 | Office 预览/编辑 | `@silurus/ooxml`、`pdfjs-dist`、`xlsx`（`XlsxPreview` 只读表格预览）、`@docx-editor.dev/*`、`@ironcalc/*`、嵌入式 PPTist | PPTist 修改须维持补丁可复现（`scripts/prepare-pptist.sh`）；严禁重新引入 `docx-preview` |
 | 日期与拖拽 | `react-day-picker` v10、`@dnd-kit/react` / `@dnd-kit/dom`（及 `react-arborist` 内置 `@dnd-kit/core`） | 已移除旧 `react-dnd` 与 `dnd-backend.tsx`，所有拖拽交互统一用 `@dnd-kit/*` |
 | 测试 | `Vitest` + `@testing-library/react`（`jsdom`） | 组件测试命名 `*.test.tsx`，纯 Store/工具单测命名 `*.test.ts`（`node` 环境） |
+| 生成式 UI（OpenUI Lang） | `@openuidev/lang-core` + `@openuidev/react-lang`（锁同一精确版本）+ `@openuidev/intelligent-ui-library` + `zod`（`zod/v4`） | 仅用于 `react/markdown/openui/` 懒加载 chunk：直接复用 `@openuidev/intelligent-ui-library`（`root = Col`），通过其作用域 `ThemeProvider` 将 `--openui-*` / `--intelligent-*` 映射到 `--inno-*` 变量；`HtmlView`、`Image`/`YouTube`、`Form` 必须经 `plugins.generativeUi.capabilities` 按需开启（默认全关），不传 `toolProvider`，表单 `@ToAssistant` 仅复制确认不静默发回合；根 `package.json` `overrides` 将 `@openuidev/react-components` 的 `zustand` 对齐到 `^5.1.1`（其源码仅用 `create` 与 `useShallow`），并将 `@openuidev/react-components` / `intelligent-ui-library` / `devtools` 的 `lucide-react` 对齐到 `^1.85.0`（消除 3 份嵌套副本）；`zod` 经 `vite.zod-alias.ts` 钉到仓库根副本；禁止引入 `@openuidev/react-ui` / `react-headless`（重度重叠现有聊天壳且体积大）；开发态会出现 OpenUI Inspect 浮层，属上游行为。见 [generative-ui.md](../../../docs/features/generative-ui.md) |
 
 ---
 

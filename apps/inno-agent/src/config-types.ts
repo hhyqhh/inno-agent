@@ -184,6 +184,8 @@ export interface InnoUiConfig {
 	mathSingleDollar: boolean;
 	/** Desktop narrow-window panel policy: auto-expand window ("expand", default) or open directly ("direct"). */
 	narrowWindowPanelMode?: InnoNarrowWindowPanelMode;
+	/** Desktop main-window bounds restore toggle: remember size, position, and maximized state (default true). */
+	rememberWindowBounds?: boolean;
 	/** UI typography scale: lifted comfortable scale ("comfortable", default) or compact existing scale ("compact"). */
 	uiScale?: InnoUiScale;
 	/** Motion preference: follow OS ("system", default), force reduced motion ("on"), or prefer full motion ("off"). */
@@ -377,6 +379,23 @@ export interface InnoConfig {
 		pptxEditor?: { enabled?: boolean };
 		smartCompact?: { enabled?: boolean };
 		literatureReview?: { enabled?: boolean };
+		/**
+		 * Generative UI (```openui-lang fences backed by `@openuidev/intelligent-ui-library`).
+		 * Default-OFF and an explicit opt-in; also only activates on validated
+		 * models and in web sessions. Higher-risk component groups under
+		 * `capabilities` stay off individually until opted in.
+		 */
+		generativeUi?: {
+			enabled?: boolean;
+			capabilities?: {
+				/** Sandboxed HTML/canvas iframe widget (`HtmlView`). Default off. */
+				htmlView?: boolean;
+				/** External media embeds (`Image`, `YouTube`). Default off. */
+				externalMedia?: boolean;
+				/** Interactive `Form` with `@ToAssistant` submission handling. Default off. */
+				forms?: boolean;
+			};
+		};
 	};
 }
 

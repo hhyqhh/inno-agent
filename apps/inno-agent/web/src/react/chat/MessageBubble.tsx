@@ -290,7 +290,7 @@ const AssistantTimelineContent = memo(function AssistantTimelineContent({ conten
 	);
 });
 
-export const MessageBubble = memo(function MessageBubble({ message, showChannel, collapseUserToFirstLine = false, availableModels, taskProcessDisplay, onCancelPendingSteer, resolveAttachmentUrl, onOpenAttachment, onOpenSkill, onOpenSession, onEdit, showRetry, showActions = true, restoredQuestionContext = false, resumedQuestionTurn = false, hidePreloadedSkills = false, interruptedAt, prependedTraceSteps, cancelledQuestions, answeredQuestionnaires: suppliedQuestionnaires, animateEntry = true, animateStreamingText = true, liveBodies = false, animateSettleOnMount = false, renderSettledSteers = false, isStreaming = false, isQueued = false, pendingQuestion, trailingCard, resultContent, onRetry }: {
+export const MessageBubble = memo(function MessageBubble({ message, showChannel, collapseUserToFirstLine = false, availableModels, taskProcessDisplay, onCancelPendingSteer, resolveAttachmentUrl, onOpenAttachment, onOpenSkill, onOpenSession, onEdit, showRetry, showActions = true, restoredQuestionContext = false, resumedQuestionTurn = false, hidePreloadedSkills = false, interruptedAt, prependedTraceSteps, cancelledQuestions, answeredQuestionnaires: suppliedQuestionnaires, animateEntry = true, animateStreamingText = true, liveBodies = false, animateSettleOnMount = false, renderSettledSteers = false, isStreaming = false, isQueued = false, openUiEnabled = false, pendingQuestion, trailingCard, resultContent, onRetry }: {
 	message: ChatMessage;
 	showChannel?: boolean;
 	/** Render user messages as their first line only (job-prompt turns in
@@ -344,6 +344,8 @@ export const MessageBubble = memo(function MessageBubble({ message, showChannel,
 	 *  assistant bubble without unmounting the prose DOM tree. */
 	isStreaming?: boolean;
 	isQueued?: boolean;
+	/** True when live OpenUI hints are permitted for this session (plugin enabled). */
+	openUiEnabled?: boolean;
 	/** Live interactive question card anchored inside the active trace timeline. */
 	pendingQuestion?: {
 		questionId: string;
@@ -415,7 +417,7 @@ export const MessageBubble = memo(function MessageBubble({ message, showChannel,
 				transition={{ duration: 0.25, ease: "easeOut" }}
 			>
 				<div className="inno-message-wrap group relative w-fit max-w-[min(70%,38rem)] @max-[42rem]/conversation-stage:max-w-[88%]">
-					<div className="inno-message inno-user-message whitespace-pre-wrap break-words rounded-[20px_20px_6px_20px] bg-[var(--inno-user-bubble-bg)] px-[17px] py-[11px] text-sm leading-[1.65] text-[var(--inno-text)] shadow-none">
+					<div className="inno-message inno-user-message whitespace-pre-wrap break-words rounded-[20px_20px_6px_20px] bg-[var(--inno-user-bubble-bg)] px-4 py-3 text-sm leading-[1.75] text-[var(--inno-text)] shadow-none">
 						{showChannel && message.channel ? (
 							<div className="mb-1 flex justify-end"><ChannelBadge channel={message.channel} /></div>
 						) : null}
@@ -592,7 +594,7 @@ export const MessageBubble = memo(function MessageBubble({ message, showChannel,
 			animate={{ opacity: 1 }}
 			transition={{ duration: 0.25, ease: "easeOut" }}
 		>
-			<div className={`inno-message inno-assistant-message group relative min-w-0 ${useTraceRenderer ? "inno-trace-assistant-message w-full max-w-none! p-0!" : "w-full max-w-full"} ${reserveAssistantActions ? "" : "inno-assistant-message--no-actions"} overflow-visible px-0 py-0 text-sm leading-[1.64] text-[var(--inno-text)]`}>
+			<div className={`inno-message inno-assistant-message group relative min-w-0 ${useTraceRenderer ? "inno-trace-assistant-message w-full max-w-none! p-0!" : "w-full max-w-full"} ${reserveAssistantActions ? "" : "inno-assistant-message--no-actions"} overflow-visible px-0 py-0 text-sm leading-[25px] text-[var(--inno-text)] [html[data-ui-scale=compact]_&]:leading-[23px]`}>
 				{showChannel && message.channel ? (
 					<div className="mb-1"><ChannelBadge channel={message.channel} /></div>
 				) : null}
@@ -602,6 +604,7 @@ export const MessageBubble = memo(function MessageBubble({ message, showChannel,
 							steps={traceSteps}
 							isSending={isStreaming}
 							isQueued={isQueued}
+							openUiEnabled={openUiEnabled}
 							startedAt={message.traceStartedAt}
 							finishedAt={message.traceFinishedAt}
 							error={message.error}

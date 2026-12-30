@@ -513,7 +513,7 @@ export function createChatStreamController(host: ChatStreamControllerHost): {
 			});
 
 			try {
-				const stream = options?.takeover
+				const stream = options?.takeover || options?.disableGenerativeUi
 					? streamChat(prompt, targetSessionId, owner.clientRequestId, controller.signal, images, attachments, options)
 					: streamChat(prompt, targetSessionId, owner.clientRequestId, controller.signal, images, attachments);
 				liveStreamOwner = owner;

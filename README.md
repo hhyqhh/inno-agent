@@ -79,7 +79,8 @@ On first launch a default config is created at `~/.inno-agent/config/config.json
 git clone https://github.com/hhyqhh/inno-agent.git
 cd inno-agent
 
-npm install      # pulls the Pi SDK from npm
+# Opting out of @openuidev/lang-core's install-time telemetry (sent to PostHog unless disabled)
+DO_NOT_TRACK=1 npm install   # pulls the Pi SDK from npm
 npm run build    # compiles backend + web
 
 mkdir -p runtime/config runtime/data runtime/skills workspace

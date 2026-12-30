@@ -39,6 +39,7 @@ export const ChatStreamRequestSchema = openObj({
 	sessionId: opt(str()),
 	clientRequestId: opt(str()),
 	takeover: opt(bool()),
+	disableGenerativeUi: opt(bool()),
 	restoredQuestionId: opt(str()),
 	images: opt(arr(unknown())),
 	attachments: opt(unknown()),

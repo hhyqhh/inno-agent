@@ -10,6 +10,7 @@ import type { InnoConfig } from "../config.js";
 import type { LogContext } from "../logger.js";
 import type { RuntimePaths } from "../runtime.js";
 import type { SessionContextUsage } from "../shared/context-usage.js";
+import type { SessionChannel } from "../shared/session-model.js";
 import type { AuthorizerVerdict, PermissionAskDetails } from "./permission-bridge.js";
 import type { QuestionBridgeResult } from "./question-bridge.js";
 import type { ProtocolErrorCode } from "./turn-events.js";
@@ -51,6 +52,10 @@ export interface TurnWorkspaceSnapshot {
 	hasLinkedWorkspaces: boolean;
 	/** Optional formatted latest terminal run summary for prompt tail injection. */
 	latestRunSummary?: string;
+	/** Where the session was created; features limited to one channel (e.g. web-only rendering) key on it. */
+	origin?: SessionChannel;
+	/** Per-turn override stripping the OpenUI prompt for automatic plain-Markdown fallback retries. */
+	disableGenerativeUi?: boolean;
 }
 
 export interface TurnTargetModel {

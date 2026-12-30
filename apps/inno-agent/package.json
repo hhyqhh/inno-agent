@@ -28,6 +28,7 @@
 		"@juicesharp/rpiv-todo": "^2.16.0",
 		"@larksuiteoapi/node-sdk": "^1.77.0",
 		"@llamaindex/liteparse": "^2.21.5",
+		"@openuidev/lang-core": "1.4.3",
 		"@tavily/core": "^1.1.0",
 		"@types/ws": "^8.18.2",
 		"cron-parser": "^5.10.7",

@@ -16,7 +16,7 @@
 | 本地状态库 | `node:sqlite`（`src/storage/state-db.ts`、`src/memory/l3/sqlite-store.ts`） | 仅 Node 内置 SQLite；`L3` 使用 WAL，且在 `worker-pool` 下收敛到 Master 写入 |
 | 文件存储 | `src/storage/file-store.ts` | 唯一 JSON/JSONL 原子读写与跨进程锁入口；热路径仅用 `*Async` API |
 | 日志与埋点 | `pino` + `pino-caller`（`src/logger.ts`）+ `@earendil-works/pi-telemetry`（`src/telemetry/local-telemetry.ts`） | Biome 强制禁用 `console.*`（`cli.ts` 除外） |
-| 其它已有依赖 | `ws`、`node-pty`、`undici`、`cron-parser`、`graphology`、`graphology-communities-louvain`、`@llamaindex/liteparse`、`sharp`、`@hyzyla/pdfium`、`@larksuiteoapi/node-sdk`、`@tavily/core`、`yaml`、`jiti` | 同类需求优先复用，不额外引竞品库 |
+| 其它已有依赖 | `ws`、`node-pty`、`undici`、`cron-parser`、`graphology`、`graphology-communities-louvain`、`@llamaindex/liteparse`、`sharp`、`@hyzyla/pdfium`、`@larksuiteoapi/node-sdk`、`@tavily/core`、`@openuidev/lang-core`（仅纯 JS 语法解析与校验，禁止引入 React/UI 库）、`yaml`、`jiti` | 同类需求优先复用，不额外引竞品库 |
 
 ---
 

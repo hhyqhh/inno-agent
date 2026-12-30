@@ -1,10 +1,14 @@
 import { resolve } from "node:path";
 import {
+	getGenerativeUiCapabilities,
 	isCodemodeEnabled,
 	isComputerUseEnabled,
+	isGenerativeUiEnabled,
 	type InnoConfig,
+	type ResolvedGenerativeUiCapabilities,
 } from "../../config.js";
 import { getAgentExecutor, type ExecutionMode } from "../../agent/executor.js";
+import { GENERATIVE_UI_TOOL_NAMES } from "../../agent/generative-ui-tools.js";
 import type { ConfigStore } from "../config-store.js";
 import {
 	inspectOfficeEngine,
@@ -38,7 +42,8 @@ export type PluginId =
 	| "xlsx-editor"
 	| "pptx-editor"
 	| "computer-use"
-	| "codemode";
+	| "codemode"
+	| "generative-ui";
 
 export interface PluginSourceMeta {
 	/** Upstream project or npm package name. */
@@ -71,6 +76,7 @@ export interface PluginDescriptor {
 		officeInstallProgress?: LibreOfficeInstallProgress;
 		computerUseExplicit?: boolean | null;
 		isDesktop?: boolean;
+		generativeUiCapabilities?: ResolvedGenerativeUiCapabilities;
 	};
 }
 
@@ -119,6 +125,7 @@ const VALID_PLUGIN_IDS = new Set<PluginId>([
 	"pptx-editor",
 	"computer-use",
 	"codemode",
+	"generative-ui",
 ]);
 
 function isPluginId(value: string): value is PluginId {
@@ -285,6 +292,27 @@ export async function buildPluginsOverview(
 				version: "1.7.0",
 			},
 		},
+		{
+			id: "generative-ui",
+			category: "agent",
+			runtimeKind: "agent-extension",
+			enabled: isGenerativeUiEnabled(config),
+			// Read from config on every turn, so no reload is needed.
+			restartRequired: false,
+			activation: "immediate",
+			tools: [...GENERATIVE_UI_TOOL_NAMES],
+			surfaces: ["openui-lang-fence"],
+			source: {
+				project: "OpenUI (@openuidev/intelligent-ui-library)",
+				author: "Thesys",
+				website: "https://github.com/thesysdev/openui",
+				license: "MIT",
+				version: "0.0.8",
+			},
+			config: {
+				generativeUiCapabilities: getGenerativeUiCapabilities(config),
+			},
+		},
 	];
 
 	return {
@@ -400,7 +428,25 @@ export function registerPluginsRoutes(app: HttpApp, ctx: PluginsRouteContext) {
 			}
 		}
 
-		const configChanged = hasEnabled || officePathUpdate !== null;
+		let generativeUiCapabilitiesUpdate: Partial<ResolvedGenerativeUiCapabilities> | null = null;
+		if (id === "generative-ui" && body.capabilities !== undefined) {
+			if (!body.capabilities || typeof body.capabilities !== "object" || Array.isArray(body.capabilities)) {
+				return honoJson(c, 400, { error: "capabilities must be an object" });
+			}
+			const parsedCaps: Partial<ResolvedGenerativeUiCapabilities> = {};
+			for (const [key, value] of Object.entries(body.capabilities as Record<string, unknown>)) {
+				if (key !== "htmlView" && key !== "externalMedia" && key !== "forms") {
+					return honoJson(c, 400, { error: `Unknown generative-ui capability: ${key}` });
+				}
+				if (typeof value !== "boolean") {
+					return honoJson(c, 400, { error: `capabilities.${key} must be a boolean` });
+				}
+				parsedCaps[key] = value;
+			}
+			generativeUiCapabilitiesUpdate = parsedCaps;
+		}
+
+		const configChanged = hasEnabled || officePathUpdate !== null || generativeUiCapabilitiesUpdate !== null;
 		let latestConfig = configStore.get();
 		if (configChanged) {
 			// Apply plugin mutations onto the freshest config *after* async validation
@@ -431,7 +477,19 @@ export function registerPluginsRoutes(app: HttpApp, ctx: PluginsRouteContext) {
 					case "codemode":
 						if (hasEnabled) nextPlugins.codemode = { ...nextPlugins.codemode, enabled: body.enabled as boolean };
 						break;
-				}
+					case "generative-ui": {
+						const prevGenUi = nextPlugins.generativeUi;
+						const nextGenUi = {
+							...prevGenUi,
+							...(hasEnabled ? { enabled: body.enabled as boolean } : {}),
+							...(generativeUiCapabilitiesUpdate
+								? { capabilities: { ...prevGenUi?.capabilities, ...generativeUiCapabilitiesUpdate } }
+								: {}),
+						};
+						nextPlugins.generativeUi = nextGenUi;
+						break;
+					}
+					}
 				return { ...current, plugins: nextPlugins };
 			});
 			if (officePathUpdate?.kind === "clear") setConfiguredLibreOfficePath(null);

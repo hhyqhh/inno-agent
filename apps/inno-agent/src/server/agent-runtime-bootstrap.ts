@@ -29,6 +29,7 @@ import type { RemoteToolDescriptor, TurnWorkspaceSnapshot } from "../agent/worke
 import type { ChannelRegistry } from "../channels/channel.js";
 import { createChannelTools, createStateDbChannelOutbox } from "../channels/channel-tools.js";
 import { PersonalChannelDispatcher } from "../channels/personal-dispatcher.js";
+import { consumeDisableGenerativeUi } from "../chat/stream-registry.js";
 import type { CheckInStore } from "../checkins/check-in-store.js";
 import { setDefaultModel } from "../config.js";
 import { logger } from "../logger.js";
@@ -40,7 +41,7 @@ import { configureDeferredRuns } from "../scheduler/deferred-runs.js";
 import type { JobStore } from "../scheduler/job-store.js";
 import { createSchedulerTools } from "../scheduler/scheduler-tools.js";
 import type { SessionContextUsage } from "../shared/context-usage.js";
-import type { SessionChannel } from "../shared/session-model.js";
+import type { SessionChannel, SessionChannelMetadata } from "../shared/session-model.js";
 import type { StateDb } from "../storage/state-db.js";
 import type { RunRecordStore } from "../terminal/run-record-store.js";
 import { DEFAULT_WORKSPACE_ID, type WorkspaceRegistry } from "../workspace/workspace-registry.js";
@@ -64,6 +65,7 @@ export interface AgentRuntimeBootstrapDeps {
 			options?: { setOriginIfEmpty?: boolean },
 		) => void;
 		maybeAutoGenerateTopic: (sessionPath: string) => void;
+		readSessionChannelMetadata: () => SessionChannelMetadata;
 		writeSessionContextUsage?: (usage: SessionContextUsage, modelKey?: string) => void;
 		deleteSessionContextUsage?: (id: string) => void;
 	};
@@ -215,6 +217,11 @@ export async function initializeAgentRuntime(
 					linkedWorkspaces,
 					relatedSessionIds: wsContext?.relatedSessionIds ?? [],
 					hasLinkedWorkspaces: Boolean(wsContext?.workspace.linkedWorkspaceIds?.length || linkedWorkspaces.length),
+					// Session metadata is written by this process, so a synchronous
+					// read here is consistent with it. Undefined for sessions created
+					// before the channel was recorded; the next turn picks it up.
+					origin: sessionMetaStore.readSessionChannelMetadata()[sessionId]?.origin,
+					...(consumeDisableGenerativeUi(sessionId) ? { disableGenerativeUi: true } : {}),
 					...(latestRunSummary ? { latestRunSummary } : {}),
 				};
 			},

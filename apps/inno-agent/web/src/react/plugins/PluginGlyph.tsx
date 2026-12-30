@@ -14,6 +14,7 @@ export const PLUGIN_ICONS: Record<PluginId, string> = {
 	"pptx-editor": `${PLUGIN_ICON_DIR}/pptx-editor.svg`,
 	"computer-use": `${PLUGIN_ICON_DIR}/computer-use.svg`,
 	codemode: `${PLUGIN_ICON_DIR}/codemode.svg`,
+	"generative-ui": `${PLUGIN_ICON_DIR}/generative-ui.svg`,
 };
 
 export const PLUGIN_FALLBACK_ACCENT: Record<PluginId, string> = {
@@ -23,6 +24,7 @@ export const PLUGIN_FALLBACK_ACCENT: Record<PluginId, string> = {
 	"pptx-editor": "var(--inno-warning)",
 	"computer-use": "var(--inno-brand-2)",
 	codemode: "var(--inno-text-muted)",
+	"generative-ui": "var(--inno-accent)",
 };
 
 /**

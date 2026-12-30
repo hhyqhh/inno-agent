@@ -617,7 +617,8 @@ function parseEChartsOption(source: string, t: ReturnType<typeof useTranslation>
 	}
 }
 
-function EChartsPreview({ source, isIncomplete }: { source: string; isIncomplete: boolean }) {
+/** `height` overrides the stylesheet's fixed host height (for charts inside smaller surfaces). */
+export function EChartsPreview({ source, isIncomplete, height }: { source: string; isIncomplete: boolean; height?: string }) {
 	const { t } = useTranslation();
 	const hostRef = useRef<HTMLDivElement>(null);
 	const chartRef = useRef<EChartsInstance | null>(null);
@@ -691,8 +692,8 @@ function EChartsPreview({ source, isIncomplete }: { source: string; isIncomplete
 
 	if (isIncomplete) return <div className="inno-markdown-preview-status" role="status">{t("markdown.generatingChart", "正在生成图表…")}</div>;
 	return (
-		<div className="inno-markdown-echarts-preview">
-			<div ref={hostRef} className="inno-markdown-echarts-host" />
+		<div className="inno-markdown-echarts-preview" style={height ? { minHeight: 0 } : undefined}>
+			<div ref={hostRef} className="inno-markdown-echarts-host" style={height ? { height } : undefined} />
 			{parsed.error || runtimeError ? <div role="alert" className="inno-markdown-preview-error">{parsed.error || runtimeError}</div> : null}
 		</div>
 	);

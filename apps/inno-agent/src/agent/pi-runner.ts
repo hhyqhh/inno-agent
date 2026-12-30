@@ -10,6 +10,7 @@ import type { AgentSession } from "@earendil-works/pi-coding-agent";
 import type { ChannelRegistry } from "../channels/channel.js";
 import type { InnoConfig } from "../config.js";
 import type { RuntimePaths } from "../runtime.js";
+import type { TurnTargetModel } from "./worker-protocol.js";
 import { compactSessionManually } from "./compaction-runner.js";
 import type { InnoExtensionDeps } from "./inno-extension.js";
 import { ModelRuntimeProvider, type ModelRuntimeSource } from "./model-runtime-provider.js";
@@ -169,8 +170,21 @@ export function runManualCompactionInSession(
 	images?: ImageContent[],
 	lifecycle?: PromptRunLifecycle,
 	cwdOverride?: string,
+	imageFallbackPrompt?: string,
+	attachmentContext?: string,
+	targetModel?: TurnTargetModel,
 ): Promise<string> {
-	return defaultPiRuntime.runManualCompactionInSession(sessionPath, prompt, onEvent, images, lifecycle, cwdOverride);
+	return defaultPiRuntime.runManualCompactionInSession(
+		sessionPath,
+		prompt,
+		onEvent,
+		images,
+		lifecycle,
+		cwdOverride,
+		imageFallbackPrompt,
+		attachmentContext,
+		targetModel,
+	);
 }
 
 export function persistPendingUserTurn(expectedSessionId?: string): boolean {
@@ -231,6 +245,7 @@ export function runPromptStreamingInSession(
 	cwdOverride?: string,
 	imageFallbackPrompt?: string,
 	attachmentContext?: string,
+	targetModel?: TurnTargetModel,
 ): Promise<string> {
 	return defaultPiRuntime.runPromptStreamingInSession(
 		sessionPath,
@@ -241,5 +256,6 @@ export function runPromptStreamingInSession(
 		cwdOverride,
 		imageFallbackPrompt,
 		attachmentContext,
+		targetModel,
 	);
 }

@@ -16,6 +16,7 @@ import { Fragment, memo, useContext, useEffect, useId, useMemo, useRef, useState
 import { useTranslation } from "react-i18next";
 import { CodeBlockContainer, StreamdownContext, type CustomRendererProps } from "streamdown";
 import { Button, useCopyText } from "../ui/index.js";
+import { isLiveLayoutResizing, subscribeLiveLayoutResizeEnd } from "../hooks.js";
 import { useAppStore } from "../../stores/app-store.js";
 import { useTerminalStore } from "../../stores/terminal-store.js";
 import { useWorkspaceStore } from "../../stores/workspace-store.js";
@@ -225,6 +226,7 @@ function StableCodeBlockBody({
 		const body = bodyRef.current;
 		if (!body || !maxHeight || !onOverflowChange) return;
 		let frame: number | null = null;
+		let deferred = false;
 		let lastOverflowing: boolean | null = null;
 		const measure = () => {
 			frame = null;
@@ -235,6 +237,15 @@ function StableCodeBlockBody({
 			}
 		};
 		const schedule = () => {
+			if (isLiveLayoutResizing()) {
+				deferred = true;
+				if (frame !== null) {
+					cancelAnimationFrame(frame);
+					frame = null;
+				}
+				return;
+			}
+			deferred = false;
 			if (frame !== null) return;
 			if (typeof requestAnimationFrame === "function") frame = requestAnimationFrame(measure);
 			else measure();
@@ -246,10 +257,16 @@ function StableCodeBlockBody({
 			};
 		}
 		const observer = new ResizeObserver(schedule);
+		const unsubResizeEnd = subscribeLiveLayoutResizeEnd(() => {
+			if (!deferred) return;
+			deferred = false;
+			schedule();
+		});
 		observer.observe(body);
 		const pre = body.firstElementChild;
 		if (pre) observer.observe(pre);
 		return () => {
+			unsubResizeEnd();
 			observer.disconnect();
 			if (frame !== null) cancelAnimationFrame(frame);
 		};

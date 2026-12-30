@@ -212,6 +212,16 @@
 		"@larksuiteoapi/node-sdk": {
 			"axios": "^1.16.1"
 		},
+		"@openuidev/devtools": {
+			"lucide-react": "^1.85.0"
+		},
+		"@openuidev/intelligent-ui-library": {
+			"lucide-react": "^1.85.0"
+		},
+		"@openuidev/react-components": {
+			"lucide-react": "^1.85.0",
+			"zustand": "^5.1.1"
+		},
 		"rimraf": "6.1.2",
 		"gaxios": {
 			"rimraf": "6.1.2"

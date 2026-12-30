@@ -46,10 +46,10 @@ export const PluginRowCard = memo(function PluginRowCard({
 			<button
 				type="button"
 				onClick={() => onOpen(plugin.id)}
-				className="flex min-w-0 flex-1 items-start gap-[13px] text-left focus-visible:outline-none"
+				className="group/open flex min-w-0 flex-1 items-start gap-[13px] text-left focus-visible:outline-none"
 			>
 				<span
-					className="inline-flex h-[49px] w-[49px] shrink-0 items-center justify-center"
+					className="inline-flex h-[49px] w-[49px] shrink-0 items-center justify-center transition-transform duration-[var(--inno-dur-ui)] ease-inno-out [html[data-effective-motion=full]_&]:group-hover/open:-translate-y-0.5 [html[data-effective-motion=full]_&]:group-active/open:scale-95"
 					aria-hidden="true"
 				>
 					<AssetIcon

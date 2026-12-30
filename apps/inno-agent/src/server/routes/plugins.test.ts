@@ -38,7 +38,7 @@ describe("plugins routes", () => {
 		const res = await app.request("/api/plugins");
 		expect(res.status).toBe(200);
 		const body = await res.json() as { plugins: Array<{ id: string; config: { officeEngine: { status: string } } }> };
-		expect(body.plugins).toHaveLength(6);
+		expect(body.plugins).toHaveLength(7);
 		expect(body.plugins.map((p) => p.id)).toEqual([
 			"office-engine",
 			"word-editor",
@@ -46,6 +46,7 @@ describe("plugins routes", () => {
 			"pptx-editor",
 			"computer-use",
 			"codemode",
+			"generative-ui",
 		]);
 		expect(body.plugins[0].config.officeEngine.status).toBe("missing");
 	});
@@ -156,6 +157,54 @@ describe("plugins routes", () => {
 			activation: "session-reload",
 			restartRequired: false,
 		});
+	});
+
+	it("keeps generative UI and its optional capabilities off by default and applies updates without reload", async () => {
+		const configStore = createMemoryConfigStore({ providers: {} } as InnoConfig);
+		const app = routeTestApp((router) => registerPluginsRoutes(router, {
+			paths: { configPath: "/test/config.json", configDir: "/test" } as RuntimePaths,
+			configStore,
+			scheduleSkillsReload: vi.fn(),
+		}));
+
+		const before = (await (await app.request("/api/plugins")).json()) as {
+			plugins: Array<{ id: string; enabled: boolean; tools: string[]; config?: { generativeUiCapabilities?: Record<string, boolean> } }>;
+		};
+		expect(before.plugins.find((p) => p.id === "generative-ui")?.enabled).toBe(false);
+		expect(before.plugins.find((p) => p.id === "generative-ui")?.tools).toEqual(["openui_guide", "validate_openui"]);
+		expect(before.plugins.find((p) => p.id === "generative-ui")?.config?.generativeUiCapabilities).toEqual({
+			htmlView: false,
+			externalMedia: false,
+			forms: false,
+		});
+
+		const on = await requestJson<{
+			plugin: { enabled: boolean; activation: string; restartRequired: boolean; config?: { generativeUiCapabilities?: Record<string, boolean> } };
+		}>(
+			app,
+			"PUT",
+			"/api/plugins/generative-ui",
+			{ enabled: true, capabilities: { htmlView: true } },
+		);
+		expect(on.status).toBe(200);
+		expect(on.body.plugin).toMatchObject({ enabled: true, activation: "immediate", restartRequired: false });
+		expect(on.body.plugin.config?.generativeUiCapabilities).toEqual({
+			htmlView: true,
+			externalMedia: false,
+			forms: false,
+		});
+		expect(configStore.get().plugins?.generativeUi).toEqual({
+			enabled: true,
+			capabilities: { htmlView: true },
+		});
+
+		const badKey = await requestJson(app, "PUT", "/api/plugins/generative-ui", { capabilities: { bogus: true } });
+		expect(badKey.status).toBe(400);
+		const badType = await requestJson(app, "PUT", "/api/plugins/generative-ui", { capabilities: { forms: "yes" } });
+		expect(badType.status).toBe(400);
+
+		const off = await requestJson<{ plugin: { enabled: boolean } }>(app, "PUT", "/api/plugins/generative-ui", { enabled: false });
+		expect(off.body.plugin.enabled).toBe(false);
 	});
 
 	it("preserves concurrent config mutations while office-engine inspection is in flight", async () => {

@@ -1,6 +1,11 @@
+import { fileURLToPath } from "node:url";
 import { defineConfig } from "vitest/config";
+import { zodRootAliasPlugin } from "./apps/inno-agent/web/vite.zod-alias.js";
+
+const webDir = fileURLToPath(new URL("./apps/inno-agent/web/", import.meta.url));
 
 export default defineConfig({
+	plugins: [zodRootAliasPlugin(webDir)],
 	test: {
 		exclude: ["**/node_modules/**", "runtime/**", "workspace/**", "**/*.integration.test.{ts,tsx}"],
 		setupFiles: ["./vitest.setup.ts"],

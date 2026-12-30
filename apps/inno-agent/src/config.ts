@@ -316,6 +316,31 @@ export function isCodemodeEnabled(config: InnoConfig): boolean {
 	return config.plugins?.codemode?.enabled === true;
 }
 
+export interface ResolvedGenerativeUiCapabilities {
+	htmlView: boolean;
+	externalMedia: boolean;
+	forms: boolean;
+}
+
+/**
+ * Generative UI gate. Like codemode this is default-OFF everywhere and only
+ * injected in web sessions; model compatibility varies, so the Plugins UI
+ * shows a notice when enabling it.
+ */
+export function isGenerativeUiEnabled(config: InnoConfig): boolean {
+	return config.plugins?.generativeUi?.enabled === true;
+}
+
+/** Optional high-risk component groups inside `@openuidev/intelligent-ui-library`; all default off. */
+export function getGenerativeUiCapabilities(config: InnoConfig): ResolvedGenerativeUiCapabilities {
+	const caps = config.plugins?.generativeUi?.capabilities;
+	return {
+		htmlView: caps?.htmlView === true,
+		externalMedia: caps?.externalMedia === true,
+		forms: caps?.forms === true,
+	};
+}
+
 /**
  * Codemode read-only guardrail switch. Defaults to `true` whenever codemode is
  * enabled so scripts can batch read-only inspections without silently mutating

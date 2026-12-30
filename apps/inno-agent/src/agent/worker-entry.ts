@@ -20,9 +20,9 @@ import { applyProviderProxyBypass } from "../utils/proxy-bypass.js";
 import {
 	abortPromptForTurnToken,
 	appendAssistantNotificationInSession,
-	applyChatThinkingLevel,
 	branchSessionBeforeUserMessage,
 	cancelSteerForTurnToken,
+	getAvailableModels,
 	getSessionIfInitialized,
 	initSession,
 	persistCancelledQueuedTurn,
@@ -32,7 +32,6 @@ import {
 	runManualCompactionInSession,
 	runPromptStreamingInSession,
 	steerPromptForTurnToken,
-	switchModel,
 	switchSessionFile,
 	syncConfig,
 } from "./pi-runner.js";
@@ -146,19 +145,14 @@ function rejectAllPendingBridges(reason: string): void {
 	}
 }
 
-async function alignWorkerModel(target?: TurnTargetModel): Promise<void> {
-	if (!target?.provider || !target?.modelId) return;
-	const session = getSessionIfInitialized();
-	if (!session) return;
-	const current = session.model;
-	if (current?.provider !== target.provider || current?.id !== target.modelId) {
-		await switchModel(target.provider, target.modelId);
-	}
-	if (target.thinkingLevel !== undefined) {
-		session.setThinkingLevel(target.thinkingLevel);
-	} else {
-		applyChatThinkingLevel(target.provider, target.modelId);
-	}
+function resolveTargetModelContextWindow(target?: TurnTargetModel): number | undefined {
+	if (!target?.provider || !target?.modelId) return undefined;
+	const match = getAvailableModels().find(
+		(model) => model.provider === target.provider && model.id === target.modelId,
+	);
+	return typeof match?.contextWindow === "number" && Number.isFinite(match.contextWindow) && match.contextWindow > 0
+		? match.contextWindow
+		: undefined;
 }
 
 async function handleMasterMessage(msg: MasterToWorkerMessage): Promise<void> {
@@ -231,9 +225,6 @@ async function handleMasterMessage(msg: MasterToWorkerMessage): Promise<void> {
 					};
 					activeTurn = turnState;
 					try {
-						if (msg.targetModel) {
-							await alignWorkerModel(msg.targetModel);
-						}
 						const runner = msg.mode === "compact" ? runManualCompactionInSession : runPromptStreamingInSession;
 						const fullText = await runner(
 							msg.sessionPath,
@@ -259,6 +250,10 @@ async function handleMasterMessage(msg: MasterToWorkerMessage): Promise<void> {
 							msg.cwd,
 							msg.imageFallbackPrompt,
 							msg.attachmentContext,
+							// Pass targetModel into the runner so alignment happens strictly
+							// AFTER switching/reloading `msg.sessionPath`, never on a
+							// previously loaded session file.
+							msg.targetModel,
 						);
 						let contextUsage: ReturnType<typeof buildContextUsage> | undefined;
 						try {
@@ -383,19 +378,12 @@ async function handleMasterMessage(msg: MasterToWorkerMessage): Promise<void> {
 				if (msg.refreshProviders) {
 					await refreshConfiguredProviders(msg.config);
 				}
-				if (msg.config.defaultProvider && msg.config.defaultModel) {
-					try {
-						await alignWorkerModel({
-							provider: msg.config.defaultProvider,
-							modelId: msg.config.defaultModel,
-						});
-					} catch (err) {
-						logger.warn(
-							{ err, workerId, provider: msg.config.defaultProvider, model: msg.config.defaultModel },
-							"worker config:sync failed to align default model",
-						);
-					}
-				}
+				// Never call `session.setModel()` here: idle workers still hold
+				// whichever session file they last served (possibly with a stale
+				// leaf if another worker ran newer turns). Writing `model_change`
+				// on config broadcast forks that historical session tree back to
+				// the stale leaf and hides newer messages. The next `turn:run`
+				// aligns the model after switching/reloading its target session.
 				if (msg.reqId) {
 					sendToMaster({ type: "config:sync_result", reqId: msg.reqId, ok: true });
 				}
@@ -447,18 +435,14 @@ async function handleMasterMessage(msg: MasterToWorkerMessage): Promise<void> {
 					if (msg.sessionPath) {
 						await switchSessionFile(msg.sessionPath);
 					}
-					if (targetModel) {
-						try {
-							await alignWorkerModel(targetModel);
-						} catch (err) {
-							logger.warn(
-								{ err, workerId, provider: targetModel.provider, model: targetModel.modelId },
-								"worker context_usage failed to align target model",
-							);
-						}
-					}
+					// Keep read-only context probes strictly side-effect-free on disk:
+					// resolve `targetModel.contextWindow` in memory instead of calling
+					// `session.setModel()`, which would append `model_change` to the JSONL.
+					const contextWindowOverride = resolveTargetModelContextWindow(targetModel);
 					const session = getSessionIfInitialized();
-					data = session && sessionId ? buildContextUsage(sessionId, session) : null;
+					data = session && sessionId
+						? buildContextUsage(sessionId, session, undefined, contextWindowOverride)
+						: null;
 				}
 				sendToMaster({ type: "session:op_result", reqId: msg.reqId, ok: true, data });
 			} catch (err) {

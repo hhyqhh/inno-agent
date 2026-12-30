@@ -11,7 +11,13 @@
 		"resolveJsonModule": true,
 		"isolatedModules": true,
 		"noEmit": true,
-		"jsx": "react-jsx"
+		"jsx": "react-jsx",
+		// `@openuidev/lang-core` resolves zod to the repo-root copy; web sources
+		// must type-check against that same copy (see vite.zod-alias.ts).
+		"paths": {
+			"zod": ["../../../node_modules/zod"],
+			"zod/*": ["../../../node_modules/zod/*"]
+		}
 	},
 	"include": ["src"]
 }

@@ -179,6 +179,11 @@ export function createInnoExtension(
 			if (chatLevel !== undefined) pi.setThinkingLevel(chatLevel);
 			const cfg = configHolder.current;
 			if (!cfg.providers[event.model.provider]) return;
+			// Skip echoing persistDefaultModel back to Master when config:sync or
+			// alignConfiguredModelToSession already updated configHolder to this model;
+			// otherwise the redundant configStore.mutate triggers another pool syncConfig
+			// while the worker is still busy and kills it as stale.
+			if (cfg.defaultProvider === event.model.provider && cfg.defaultModel === event.model.id) return;
 			try {
 				if (deps?.persistDefaultModel) {
 					await deps.persistDefaultModel(event.model.provider, event.model.id);

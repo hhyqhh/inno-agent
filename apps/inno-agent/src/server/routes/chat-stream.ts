@@ -4,6 +4,8 @@ import { join } from "node:path";
 import { isCompactNowCommand } from "../../agent/inno-extension.js";
 import { getTurnOrchestrator, TurnConflictError } from "../../agent/turn-orchestrator.js";
 import {
+	clearDisableGenerativeUi,
+	markDisableGenerativeUi,
 	resolveTurnAssistantIndex,
 	streamRegistry,
 	type SessionStreamState,
@@ -245,6 +247,9 @@ async function startChatStream(c: HttpContext, ctx: ChatRouteContext) {
 		workspaceChangeMonitor = null;
 	};
 
+	if (body.disableGenerativeUi === true) {
+		markDisableGenerativeUi(requestedSessionId);
+	}
 	void orchestrator.executeTrackedTurn<{ summary: SessionSummary; messages: SessionMessageSummary[] } | null>(state, {
 		source: "web",
 		sessionPath: targetSessionPath,
@@ -404,6 +409,7 @@ async function startChatStream(c: HttpContext, ctx: ChatRouteContext) {
 		logger.error({ err, turnId: state.turnId }, "chat stream execution failed");
 		orchestrator.abortPreparedTurn(state, "Chat turn failed");
 	}).finally(() => {
+		clearDisableGenerativeUi(requestedSessionId);
 		closeWorkspaceChangeMonitor();
 		stream.finish();
 	});

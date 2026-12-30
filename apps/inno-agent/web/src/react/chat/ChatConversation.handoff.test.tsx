@@ -904,3 +904,25 @@ it("shows a looping progress ring on the jump-to-latest button while streaming o
 	expect(button().getAttribute("data-active")).toBeNull();
 	expect(button().querySelector(".inno-latest-ring")).toBeNull();
 });
+
+it("shows the AI disclaimer below the conversation composer only", () => {
+	const view = renderWithTooltipProvider(
+		<ChatConversation {...baseProps()} composer={<div data-testid="composer-slot" />} />,
+	);
+	const composerWrap = view.container.querySelector(".inno-conversation-composer-wrap")!;
+	const disclaimer = screen.getByText("内容由AI生成，请仔细甄别");
+	expect(disclaimer.classList.contains("inno-conversation-disclaimer")).toBe(true);
+	expect(composerWrap.compareDocumentPosition(disclaimer) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+	view.rerender(<ChatConversation {...baseProps()} composer={null} />);
+	expect(screen.queryByText("内容由AI生成，请仔细甄别")).toBeNull();
+
+	renderWithTooltipProvider(
+		<ChatWelcome
+			busyBlocker={null}
+			composer={<div data-testid="welcome-composer-slot" />}
+			wsError=""
+		/>,
+	);
+	expect(screen.queryByText("内容由AI生成，请仔细甄别")).toBeNull();
+});

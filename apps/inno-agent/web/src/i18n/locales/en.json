@@ -3459,6 +3459,7 @@
 		"composerPlaceholderQuestionQueue": "Queue a message, or ⌘/Ctrl+Enter to cancel questionnaire & reply freely…",
 		"composerPlaceholderQuestionSteer": "Type to cancel the questionnaire above and reply freely…",
 		"composerPlaceholderQuestionRestored": "Answer above, or type to reply freely…",
+		"aiDisclaimer": "AI-generated, for reference only",
 		"minimap": {
 			"navigation": "Current conversation navigation",
 			"jumpToTurn": "Jump to turn {{count}}: {{title}}",

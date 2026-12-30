@@ -3,6 +3,7 @@ import { ArrowUp, Square } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { useAppStore } from "../../stores/app-store.js";
 import { useBtwStore } from "../../stores/btw-store.js";
+import { AiDisclaimer } from "../chat/AiDisclaimer.js";
 import { ModelPicker } from "../chat/ModelPicker.js";
 import { Button, Tooltip } from "../ui/index.js";
 import type { BtwTabState } from "../../types/btw.js";
@@ -41,7 +42,7 @@ export function BtwComposer({
 	const { t } = useTranslation();
 
 	return (
-		<div className={`shrink-0 ${isDocked ? "px-6 pb-[calc(12px+env(safe-area-inset-bottom,0px))] pt-1" : "px-3 pb-3 pt-1.5"}`}>
+		<div className={`shrink-0 ${isDocked ? "px-6 pb-[calc(6px+env(safe-area-inset-bottom,0px))] pt-1" : "px-3 pb-1.5 pt-1.5"}`}>
 			{isDocked ? (
 				<div className="inno-btw-composer inno-btw-composer--docked mx-auto w-full max-w-[740px] flex flex-col gap-0 rounded-3xl border border-inno-border bg-inno-surface px-2.5 py-2 shadow-[var(--inno-shadow-composer)] transition-[border-color,background-color] duration-[140ms] ease focus-within:border-inno-border-strong">
 					<textarea
@@ -154,6 +155,7 @@ export function BtwComposer({
 					)}
 				</div>
 			)}
+			<AiDisclaimer className="inno-btw-disclaimer" />
 		</div>
 	);
 }

@@ -16,12 +16,8 @@ import { useAppStore } from "../../stores/app-store.js";
 import { getConversationTitle } from "./conversation-title.js";
 import { buildConversationTurns, ConversationMinimap } from "../ConversationMinimap.js";
 import type { ConversationSearchTarget } from "./chat-scroll.js";
-import {
-	Button,
-	Tooltip,
-	useUITransition,
-	WorkingLogo,
-} from "../ui/index.js";
+import { Button, Tooltip, useUITransition, WorkingLogo } from "../ui/index.js";
+import { AiDisclaimer } from "./AiDisclaimer.js";
 import { ActiveAssistantTurn } from "./ActiveAssistantTurn.js";
 import { QuestionDialog } from "../QuestionDialog.js";
 import { MessageBubble } from "./MessageBubble.js";
@@ -726,7 +722,7 @@ export const ChatConversation = memo(function ChatConversation({
 		<section className="relative flex h-full min-h-0 min-w-0 flex-col overflow-clip bg-[var(--inno-chat-bg)]">
 			{topOverlay}
 			{renderedConversationHeader}
-			<div className="conversation-stage @container/conversation-stage relative flex-1 min-h-0 [--inno-conversation-composer-bottom:calc(12px+env(safe-area-inset-bottom,0px))]">
+			<div className="conversation-stage @container/conversation-stage relative flex-1 min-h-0 [--inno-conversation-composer-bottom:calc(6px+env(safe-area-inset-bottom,0px))]">
 				{queuePanel}
 				<div
 					ref={scrollRef}
@@ -965,6 +961,7 @@ export const ChatConversation = memo(function ChatConversation({
 						<div className="inno-conversation-composer-wrap relative isolate [&>.inno-composer]:relative [&>.inno-composer]:z-[1]">
 							{composer}
 						</div>
+						{composer ? <AiDisclaimer className="inno-conversation-disclaimer" /> : null}
 					</div>
 				</div>
 				{btwPanel ? <div className="inno-conversation-btw-layer pointer-events-none absolute inset-0 z-30 [&>*]:pointer-events-auto">{btwPanel}</div> : null}

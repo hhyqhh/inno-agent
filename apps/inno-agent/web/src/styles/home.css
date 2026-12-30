@@ -1,24 +1,46 @@
 /* Scoped layout anchors, SVG tokens, pointer rim masks, stacked reminder layers, and welcome keyframes. */
-.inno-home-folder-svg {
-	--inno-home-folder-back: #8f9bb0; --inno-home-folder-top: #c7d0df; --inno-home-folder-bot: #aab6ca;
-	--inno-home-folder-edge: rgba(255, 255, 255, 0.72); --inno-home-folder-stroke: rgba(30, 41, 59, 0.18);
-}
-:root[data-theme="dark"] .inno-home-folder-svg, [data-theme="dark"] .inno-home-folder-svg {
-	--inno-home-folder-back: #4d5565; --inno-home-folder-top: #7e879a; --inno-home-folder-bot: #616a7d;
-	--inno-home-folder-edge: rgba(255, 255, 255, 0.24); --inno-home-folder-stroke: rgba(255, 255, 255, 0.14);
+@layer components {
+	.inno-home-folder-svg {
+		--inno-home-folder-back: #8f9bb0; --inno-home-folder-top: #c7d0df; --inno-home-folder-bot: #aab6ca;
+		--inno-home-folder-edge: rgba(255, 255, 255, 0.72); --inno-home-folder-stroke: rgba(30, 41, 59, 0.18);
+	}
+	:root[data-theme="dark"] .inno-home-folder-svg, [data-theme="dark"] .inno-home-folder-svg {
+		--inno-home-folder-back: #4d5565; --inno-home-folder-top: #7e879a; --inno-home-folder-bot: #616a7d;
+		--inno-home-folder-edge: rgba(255, 255, 255, 0.24); --inno-home-folder-stroke: rgba(255, 255, 255, 0.14);
+	}
+	.inno-chat-welcome-viewport::before {
+		content: ""; position: absolute; inset: 0; pointer-events: none; z-index: 0;
+		background:
+			radial-gradient(ellipse 28% 30% at 33% 31%, var(--inno-welcome-halo-1), transparent),
+			radial-gradient(ellipse 27% 30% at 65% 30%, var(--inno-welcome-halo-2), transparent),
+			radial-gradient(ellipse 22% 16% at 74% 44%, var(--inno-welcome-halo-3), transparent);
+		transition: transform .24s cubic-bezier(.2, .72, .2, 1);
+	}
+	.inno-task-stack[data-depth="3"]::before, .inno-task-stack:is([data-depth="2"], [data-depth="3"])::after {
+		content: ""; position: absolute; z-index: -1; inset: 12px 10px -5px; border: 1px solid var(--inno-reminder-stack-1-border);
+		border-radius: 15px; background: var(--inno-reminder-stack-1-bg); pointer-events: none;
+	}
+	.inno-task-stack[data-depth="3"]::before { inset: 18px 21px -10px; background: var(--inno-reminder-stack-2-bg); border-color: var(--inno-reminder-stack-2-border); }
+	@media (any-hover: hover) and (any-pointer: fine) {
+		:root[data-effective-motion="full"] .inno-chat-welcome-section::after {
+			content: ""; position: absolute; z-index: 0; left: 0; top: 0; width: clamp(360px, 46vw, 610px); height: 355px; pointer-events: none; opacity: 0;
+			background: radial-gradient(ellipse 45% 48% at 40% 49%, var(--inno-welcome-glide-1), transparent 99%), radial-gradient(ellipse 39% 47% at 63% 49%, var(--inno-welcome-glide-2), transparent 99%);
+			transform: translate(-50%, -50%) translate3d(var(--mx, 0px), var(--my, 0px), 0); transition: opacity 380ms ease-out;
+		}
+		:root[data-effective-motion="full"] .inno-chat-welcome-section[data-glide]::after { opacity: .62; transition-duration: 230ms; }
+		:root[data-effective-motion="full"] .inno-chat-welcome-section:has(.inno-composer-card:focus-within)::after { opacity: .1 !important; }
+		:root[data-effective-motion="full"] .inno-composer-card--welcome::after {
+			content: ""; position: absolute; pointer-events: none; inset: -1px; border-radius: inherit; padding: 1.5px;
+			background: radial-gradient(ellipse 174px 135px at var(--rim-x, 50%) var(--rim-y, 50%), var(--inno-composer-rim-start), var(--inno-composer-rim-mid) 40%, var(--inno-composer-rim-end) 68%, transparent);
+			mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0); mask-composite: exclude; opacity: 0; transition: opacity .26s ease-out;
+		}
+		:root[data-effective-motion="full"] .inno-chat-welcome-section[data-glide] .inno-composer-card--welcome:not(:focus-within)::after { opacity: .61; }
+	}
 }
 .inno-ui-tabs--steps .inno-ui-tabs__trigger[aria-selected="true"] .inno-ws-step-art { transform: translateY(-2px) rotate(5deg); }
 :root[data-effective-motion="full"] .inno-ui-tabs--steps .inno-ui-tabs__trigger:hover:not([aria-selected="true"]):not(:disabled) .inno-ws-step-art { transform: translateY(-2px) rotate(-6deg); }
 @media (max-width: 640px) {
 	.inno-ws-dialog .inno-ui-tabs--steps .inno-ui-tabs__label { flex-direction: column; gap: 4px; }
-}
-.inno-chat-welcome-viewport::before {
-	content: ""; position: absolute; inset: 0; pointer-events: none; z-index: 0;
-	background:
-		radial-gradient(ellipse 28% 30% at 33% 31%, var(--inno-welcome-halo-1), transparent),
-		radial-gradient(ellipse 27% 30% at 65% 30%, var(--inno-welcome-halo-2), transparent),
-		radial-gradient(ellipse 22% 16% at 74% 44%, var(--inno-welcome-halo-3), transparent);
-	transition: transform .24s cubic-bezier(.2, .72, .2, 1);
 }
 /* Continuous cqh formula avoids breakpoint jumps and keeps the compact composer vertically centered across widths and tall screens. */
 .inno-chat-welcome-layout--brief { display: flex; flex-direction: column; height: 100%; min-height: 0; padding: max(24px, calc(30cqh - 140px)) 0 0; }
@@ -26,25 +48,7 @@
 .inno-welcome--compact .inno-chat-welcome-viewport::before,
 .inno-welcome--compact .inno-chat-welcome-stage--brief { transform: translateY(max(0px, calc(20cqh - 40px))); }
 .inno-welcome-mark path:first-of-type, .inno-welcome-accent-line path { stroke-dasharray: 104 108; stroke-dashoffset: 0; }
-.inno-task-stack[data-depth="3"]::before, .inno-task-stack:is([data-depth="2"], [data-depth="3"])::after {
-	content: ""; position: absolute; z-index: -1; inset: 12px 10px -5px; border: 1px solid var(--inno-reminder-stack-1-border);
-	border-radius: 15px; background: var(--inno-reminder-stack-1-bg); pointer-events: none;
-}
-.inno-task-stack[data-depth="3"]::before { inset: 18px 21px -10px; background: var(--inno-reminder-stack-2-bg); border-color: var(--inno-reminder-stack-2-border); }
 @media (any-hover: hover) and (any-pointer: fine) {
-	:root[data-effective-motion="full"] .inno-chat-welcome-section::after {
-		content: ""; position: absolute; z-index: 0; left: 0; top: 0; width: clamp(360px, 46vw, 610px); height: 355px; pointer-events: none; opacity: 0;
-		background: radial-gradient(ellipse 45% 48% at 40% 49%, var(--inno-welcome-glide-1), transparent 99%), radial-gradient(ellipse 39% 47% at 63% 49%, var(--inno-welcome-glide-2), transparent 99%);
-		transform: translate(-50%, -50%) translate3d(var(--mx, 0px), var(--my, 0px), 0); transition: opacity 380ms ease-out;
-	}
-	:root[data-effective-motion="full"] .inno-chat-welcome-section[data-glide]::after { opacity: .62; transition-duration: 230ms; }
-	:root[data-effective-motion="full"] .inno-chat-welcome-section:has(.inno-composer-card:focus-within)::after { opacity: .1 !important; }
-	:root[data-effective-motion="full"] .inno-composer-card--welcome::after {
-		content: ""; position: absolute; pointer-events: none; inset: -1px; border-radius: inherit; padding: 1.5px;
-		background: radial-gradient(ellipse 174px 135px at var(--rim-x, 50%) var(--rim-y, 50%), var(--inno-composer-rim-start), var(--inno-composer-rim-mid) 40%, var(--inno-composer-rim-end) 68%, transparent);
-		mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0); mask-composite: exclude; opacity: 0; transition: opacity .26s ease-out;
-	}
-	:root[data-effective-motion="full"] .inno-chat-welcome-section[data-glide] .inno-composer-card--welcome:not(:focus-within)::after { opacity: .61; }
 	:root[data-effective-motion="full"] .inno-chat-welcome-section:not([data-intro]) .inno-welcome-mark:hover path:first-of-type { animation: innoWelcomeStrokeRedraw 740ms cubic-bezier(.62, .02, .22, 1); }
 	:root[data-effective-motion="full"] .inno-chat-welcome-section:not([data-intro]) .inno-welcome-mark:hover path:nth-of-type(2) { transform-box: fill-box; transform-origin: center bottom; animation: innoWelcomeTriangleBreath 740ms cubic-bezier(.22, 1, .36, 1); }
 	:root[data-effective-motion="full"] .inno-chat-welcome-section:not([data-intro]) .inno-welcome-mark:hover path:last-of-type { transform-box: fill-box; transform-origin: center; animation: innoWelcomeTwinkle 620ms cubic-bezier(.22, 1, .36, 1) 180ms; }

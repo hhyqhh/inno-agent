@@ -1,34 +1,38 @@
 /* Shared overlay primitives — keyframes, z-index contracts, body-class drag
- * freezes, cmdk data-disabled compatibility, and Settings-card surface lifts
- * that complement Tailwind v4 classes in `react/ui/{Popover,Tooltip,Menu,Select,SearchableSelect,Dialog,ResizeHandle}.tsx`.
+ * freezes, and Settings-card surface lifts that complement Tailwind v4 classes
+ * in `react/ui/{Popover,Tooltip,Menu,Select,SearchableSelect,Dialog,ResizeHandle}.tsx`.
  */
 
-/* Popover directional entrance/exit animation (notices use Motion instead) */
-.inno-popover-surface:not(.inno-notice) {
-	--inno-popover-shift-x: 0px;
-	--inno-popover-shift-y: 6px;
-	animation: inno-popover-enter var(--inno-dur-ui) var(--inno-ease-out);
-}
-
-.inno-popover-surface[data-side="top"] { --inno-popover-shift-x: 0px; --inno-popover-shift-y: 6px; }
-.inno-popover-surface[data-side="bottom"] { --inno-popover-shift-x: 0px; --inno-popover-shift-y: -6px; }
-.inno-popover-surface[data-side="left"] { --inno-popover-shift-x: 6px; --inno-popover-shift-y: 0px; }
-.inno-popover-surface[data-side="right"] { --inno-popover-shift-x: -6px; --inno-popover-shift-y: 0px; }
-.inno-popover-surface[data-state="closed"] { animation: inno-popover-exit var(--inno-dur-fast) var(--inno-ease-out) both; }
-
-/* Tooltip z-index (inherited by imperative .inno-smart-tooltip & asserted by shared.test.tsx) + fade */
-.inno-tooltip-content {
-	z-index: 110;
-	animation: inno-tooltip-enter var(--inno-dur-fast) var(--inno-ease-out);
-}
-
-.inno-tooltip-content[data-state="closed"] {
-	animation: inno-tooltip-exit var(--inno-dur-fast) var(--inno-ease-out) both;
-}
-
-/* Menu z-index contract (asserted by shared.test.tsx) */
-.inno-ui-menu-content {
-	z-index: 100;
+@layer components {
+	/* Popover directional entrance/exit animation (notices use Motion instead) */
+	.inno-popover-surface:not(.inno-notice) {
+		--inno-popover-shift-x: 0px;
+		--inno-popover-shift-y: 6px;
+		animation: inno-popover-enter var(--inno-dur-ui) var(--inno-ease-out);
+	}
+	.inno-popover-surface[data-side="top"] { --inno-popover-shift-x: 0px; --inno-popover-shift-y: 6px; }
+	.inno-popover-surface[data-side="bottom"] { --inno-popover-shift-x: 0px; --inno-popover-shift-y: -6px; }
+	.inno-popover-surface[data-side="left"] { --inno-popover-shift-x: 6px; --inno-popover-shift-y: 0px; }
+	.inno-popover-surface[data-side="right"] { --inno-popover-shift-x: -6px; --inno-popover-shift-y: 0px; }
+	.inno-popover-surface[data-state="closed"] { animation: inno-popover-exit var(--inno-dur-fast) var(--inno-ease-out) both; }
+	/* Tooltip z-index (inherited by imperative .inno-smart-tooltip & asserted by shared.test.tsx) + fade */
+	.inno-tooltip-content { z-index: 110; animation: inno-tooltip-enter var(--inno-dur-fast) var(--inno-ease-out); }
+	.inno-tooltip-content[data-state="closed"] { animation: inno-tooltip-exit var(--inno-dur-fast) var(--inno-ease-out) both; }
+	/* Menu z-index contract (asserted by shared.test.tsx) */
+	.inno-ui-menu-content { z-index: 100; }
+	.inno-dialog-overlay,
+	dialog.inno-dialog--scoped[open],
+	.inno-modal-backdrop { animation: inno-modal-backdrop-in var(--inno-dur-ui) ease-out backwards; }
+	.inno-dialog[data-state="open"]:not(.inno-dialog--scoped):not(.inno-search-overlay),
+	dialog.inno-dialog--scoped[open] > *,
+	.inno-dialog.inno-search-overlay[data-state="open"] > .inno-search-surface--overlay,
+	.inno-modal-backdrop > * { animation: inno-modal-panel-in var(--inno-dur-modal) var(--inno-ease-out) backwards; }
+	:root[data-effective-motion="full"] .inno-notice-countdown circle:last-child {
+		animation-name: inno-notice-countdown;
+		animation-timing-function: linear;
+		animation-fill-mode: both;
+		transition: none;
+	}
 }
 
 /* Keyboard-only focus ring for ResizeHandle (pointer capture retains :focus-visible in Chromium) */
@@ -108,33 +112,6 @@
 	}
 }
 
-.inno-dialog-overlay,
-dialog.inno-dialog--scoped[open],
-.inno-modal-backdrop {
-	animation: inno-modal-backdrop-in var(--inno-dur-ui) ease-out backwards;
-}
-
-.inno-dialog[data-state="open"]:not(.inno-dialog--scoped):not(.inno-search-overlay),
-dialog.inno-dialog--scoped[open] > *,
-.inno-dialog.inno-search-overlay[data-state="open"] > .inno-search-surface--overlay,
-.inno-modal-backdrop > * {
-	animation: inno-modal-panel-in var(--inno-dur-modal) var(--inno-ease-out) backwards;
-}
-
-:root[data-effective-motion="reduce"] {
-	.inno-popover-surface,
-	.inno-tooltip-content,
-	.inno-dialog-overlay,
-	.inno-dialog[data-state="open"],
-	dialog.inno-dialog--scoped[open],
-	dialog.inno-dialog--scoped[open] > *,
-	.inno-dialog.inno-search-overlay[data-state="open"] > .inno-search-surface--overlay,
-	.inno-modal-backdrop,
-	.inno-modal-backdrop > * {
-		animation-duration: 0.001ms;
-	}
-}
-
 /* ─── Settings Card Surface Overrides ───
  * Lift shared controls nested inside tinted borderless SettingsCards onto
  * --inno-settings-control-bg without duplicating props across every tab.
@@ -200,15 +177,6 @@ dialog.inno-dialog--scoped[open] > *,
 
 @keyframes inno-notice-bump {
 	from { transform: scale(1.12); }
-}
-
-:root[data-effective-motion="full"] {
-	.inno-notice-countdown circle:last-child {
-		animation-name: inno-notice-countdown;
-		animation-timing-function: linear;
-		animation-fill-mode: both;
-		transition: none;
-	}
 }
 
 @keyframes inno-notice-countdown {

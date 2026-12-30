@@ -410,9 +410,30 @@ describe("menu option data-disabled compatibility", () => {
 		const menuTsx = await readFile(new URL("./react/ui/Menu.tsx", import.meta.url), "utf8");
 		// base.css @layer base cursor rule excludes cmdk's data-disabled="false".
 		expect(css).toContain(':not([aria-disabled="true"]):not([data-disabled=""]):not([data-disabled="true"])');
-		// Never place interactive rules in @layer components: Tailwind @layer utilities
-		// (bg-transparent / cursor-pointer on MenuOption) unconditionally beat @layer components.
-		expect(css).not.toMatch(/@layer\s+components\b/);
+		// Keep utility-conflicting interactive overrides out of @layer components:
+		// Tailwind @layer utilities (bg-transparent / cursor-pointer / bg-inno-surface-raised /
+		// text-inno-text-subtle) unconditionally beat @layer components.
+		expect(css).toMatch(/@layer\s+components\b/);
+		const componentBlocks: string[] = [];
+		const layerRe = /@layer\s+components\s*\{/g;
+		let match: RegExpExecArray | null;
+		while ((match = layerRe.exec(css)) !== null) {
+			let depth = 1;
+			let i = layerRe.lastIndex;
+			const start = i;
+			while (i < css.length && depth > 0) {
+				if (css[i] === "{") depth += 1;
+				else if (css[i] === "}") depth -= 1;
+				i += 1;
+			}
+			componentBlocks.push(css.slice(start, i - 1));
+		}
+		const componentsCss = componentBlocks.join("\n");
+		expect(componentsCss).not.toMatch(/\.inno-menu-option\b/);
+		expect(componentsCss).not.toMatch(/\[data-disabled\b/);
+		expect(componentsCss).not.toMatch(/\.inno-notice\.inno-popover-surface\b/);
+		expect(componentsCss).not.toMatch(/\.inno-sidebar-activity\s*\{/);
+		expect(componentsCss).not.toMatch(/\.inno-composer-subrow\b/);
 		expect(css).not.toMatch(/\.inno-menu-option\[data-disabled\](?![\s\S]{0,0}:not)/);
 		// Menu.tsx owns cmdk/Radix disabled and hover styling inside @layer utilities.
 		expect(menuTsx).toContain("[&[data-disabled]:not([data-disabled=false])]:cursor-not-allowed");

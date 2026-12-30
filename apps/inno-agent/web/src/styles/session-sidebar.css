@@ -4,17 +4,35 @@
  * `react/sidebar/{SidebarChrome,SidebarItems,WorkspaceGroupList,SidebarRail}.tsx`.
  */
 
-/* Sidebar row-height & guide-line geometry tokens (comfy 48px / compact 42px double row). */
-.inno-session-view .sidebar-scroll {
-	--session-indent: 26px;
-	--session-guide: 16px;
-	--session-single-height: 32px;
-	--session-double-height: 48px;
-}
-
-:root[data-ui-scale="compact"] .inno-session-view .sidebar-scroll {
-	--session-single-height: 28px;
-	--session-double-height: 42px;
+@layer components {
+	/* Sidebar row-height & guide-line geometry tokens (comfy 48px / compact 42px double row). */
+	.inno-session-view .sidebar-scroll { --session-indent: 26px; --session-guide: 16px; --session-single-height: 32px; --session-double-height: 48px; }
+	:root[data-ui-scale="compact"] .inno-session-view .sidebar-scroll { --session-single-height: 28px; --session-double-height: 42px; }
+	[data-sidebar-list-view="workspaces"] .inno-sidebar-group-sessions:not(:empty)::before {
+		content: ""; position: absolute; left: calc(var(--session-guide) - 0.5px); top: 2px; bottom: 3px; width: 1px;
+		background: color-mix(in srgb, var(--inno-border-strong) 65%, var(--inno-sidebar-bg)); pointer-events: none;
+	}
+	[data-sidebar-list-view="workspaces"] .inno-sidebar-group-sessions:not(:empty):not(:has(+ .inno-sidebar-more))::before { bottom: 10px; }
+	:is(.inno-session-view, .inno-session-preview) [data-live="running"] { --session-ink: var(--inno-session-running); }
+	:is(.inno-session-view, .inno-session-preview) [data-live="completed"] { --session-ink: var(--inno-session-completed); }
+	:is(.inno-session-view, .inno-session-preview) [data-live="incomplete"] { --session-ink: var(--inno-session-incomplete); }
+	:is(.inno-session-view, .inno-session-preview) [data-live="waiting_answer"] { --session-ink: var(--inno-session-waiting); }
+	:is(.inno-session-view, .inno-session-preview) [data-live="waiting_answer"][data-live-restored="true"] { --session-ink: var(--inno-text-subtle); }
+	:is(.inno-session-view, .inno-session-preview) [data-live="queued"] { --session-ink: var(--inno-session-queued); }
+	:is(.inno-session-view, .inno-session-preview) [data-live="pending_takeover"] { --session-ink: var(--inno-session-pending); }
+	:is(.inno-session-view, .inno-session-preview) [data-live="draft"] { --session-ink: var(--inno-session-draft); }
+	.inno-session-view .inno-sidebar-session-card[data-active="true"] .inno-sidebar-activity[data-live="waiting_answer"] { --beacon-cutout: var(--inno-sidebar-active); }
+	[data-sidebar-list-view="workspaces"] .inno-sidebar-group-sessions .inno-sidebar-session-card[data-active="true"] .inno-sidebar-activity[data-live="waiting_answer"] { --beacon-cutout: var(--inno-sidebar-bg); }
+	.inno-session-view .inno-sidebar-activity[data-live="waiting_answer"]:not([data-live-restored="true"])::before {
+		content: ""; position: absolute; top: 2.5px; right: 2.5px; z-index: 2; width: 9px; height: 9px;
+		border: 1.5px solid var(--beacon-cutout, var(--inno-sidebar-bg)); border-radius: 9999px;
+		background: var(--inno-session-waiting-beacon); pointer-events: none; transform: translate(50%, -50%);
+	}
+	:root[data-effective-motion="full"] .inno-session-view .inno-sidebar-activity[data-live="waiting_answer"]:not([data-live-restored="true"])::after {
+		content: ""; position: absolute; top: 2.5px; right: 2.5px; z-index: 1; width: 6px; height: 6px; border-radius: 9999px;
+		background: var(--inno-session-waiting-beacon); pointer-events: none; transform: translate(50%, -50%) scale(1);
+		opacity: 0; animation: inno-waiting-beacon 1.7s cubic-bezier(0.16, 1, 0.3, 1) infinite;
+	}
 }
 
 /* Lift nav, workspace, and session titles together by 1px in single-row mode
@@ -65,21 +83,6 @@
 
 [data-sidebar-list-view="workspaces"] .inno-sidebar-group-sessions:not(:empty):not(:has(+ .inno-sidebar-more)) {
 	padding-bottom: 8px;
-}
-
-[data-sidebar-list-view="workspaces"] .inno-sidebar-group-sessions:not(:empty)::before {
-	content: "";
-	position: absolute;
-	left: calc(var(--session-guide) - 0.5px);
-	top: 2px;
-	bottom: 3px;
-	width: 1px;
-	background: color-mix(in srgb, var(--inno-border-strong) 65%, var(--inno-sidebar-bg));
-	pointer-events: none;
-}
-
-[data-sidebar-list-view="workspaces"] .inno-sidebar-group-sessions:not(:empty):not(:has(+ .inno-sidebar-more))::before {
-	bottom: 10px;
 }
 
 [data-sidebar-list-view="workspaces"] .inno-sidebar-group-sessions .inno-sidebar-session-card {
@@ -182,58 +185,15 @@
 [data-sidebar-icon="feishu"] { color: var(--inno-accent); }
 [data-sidebar-icon="qq"] { color: var(--inno-text); }
 
-:is(.inno-session-view, .inno-session-preview) [data-live="running"] { --session-ink: var(--inno-session-running); }
-:is(.inno-session-view, .inno-session-preview) [data-live="completed"] { --session-ink: var(--inno-session-completed); }
-:is(.inno-session-view, .inno-session-preview) [data-live="incomplete"] { --session-ink: var(--inno-session-incomplete); }
-:is(.inno-session-view, .inno-session-preview) [data-live="waiting_answer"] { --session-ink: var(--inno-session-waiting); }
-:is(.inno-session-view, .inno-session-preview) [data-live="waiting_answer"][data-live-restored="true"] { --session-ink: var(--inno-text-subtle); }
 .inno-session-view [data-live="waiting_answer"][data-live-restored="true"],
 .inno-session-preview [data-live="waiting_answer"][data-live-restored="true"] svg { color: var(--inno-session-waiting-restored); }
-:is(.inno-session-view, .inno-session-preview) [data-live="queued"] { --session-ink: var(--inno-session-queued); }
-:is(.inno-session-view, .inno-session-preview) [data-live="pending_takeover"] { --session-ink: var(--inno-session-pending); }
-:is(.inno-session-view, .inno-session-preview) [data-live="draft"] { --session-ink: var(--inno-session-draft); }
-
 .inno-sidebar-activity,
 .inno-session-preview [data-live] :is(svg, dd) { color: var(--session-ink); }
-
-.inno-session-view .inno-sidebar-session-card[data-active="true"] .inno-sidebar-activity[data-live="waiting_answer"] { --beacon-cutout: var(--inno-sidebar-active); }
-[data-sidebar-list-view="workspaces"] .inno-sidebar-group-sessions .inno-sidebar-session-card[data-active="true"] .inno-sidebar-activity[data-live="waiting_answer"] { --beacon-cutout: var(--inno-sidebar-bg); }
-
-.inno-session-view .inno-sidebar-activity[data-live="waiting_answer"]:not([data-live-restored="true"])::before {
-	content: "";
-	position: absolute;
-	top: 2.5px;
-	right: 2.5px;
-	z-index: 2;
-	width: 9px;
-	height: 9px;
-	border: 1.5px solid var(--beacon-cutout, var(--inno-sidebar-bg));
-	border-radius: 9999px;
-	background: var(--inno-session-waiting-beacon);
-	pointer-events: none;
-	transform: translate(50%, -50%);
-}
 
 :root[data-effective-motion="full"] {
 	[data-sidebar-icon="running"] circle { animation: inno-session-typing 1.26s ease-in-out infinite; }
 	[data-sidebar-icon="running"] circle:nth-child(2) { animation-delay: 150ms; }
 	[data-sidebar-icon="running"] circle:nth-child(3) { animation-delay: 300ms; }
-
-	.inno-session-view .inno-sidebar-activity[data-live="waiting_answer"]:not([data-live-restored="true"])::after {
-		content: "";
-		position: absolute;
-		top: 2.5px;
-		right: 2.5px;
-		z-index: 1;
-		width: 6px;
-		height: 6px;
-		border-radius: 9999px;
-		background: var(--inno-session-waiting-beacon);
-		pointer-events: none;
-		transform: translate(50%, -50%) scale(1);
-		opacity: 0;
-		animation: inno-waiting-beacon 1.7s cubic-bezier(0.16, 1, 0.3, 1) infinite;
-	}
 }
 
 @keyframes inno-session-typing {

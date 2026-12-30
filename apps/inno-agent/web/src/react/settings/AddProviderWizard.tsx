@@ -14,6 +14,7 @@ import {
 	ConnectionSettingsPanel,
 	type ConnectionDraft,
 } from "./ConnectionSettingsPanel.js";
+import { ModelDraftContext, useModelBack, useModelDraft, useModelExit, useModelPageScroll } from "./model-navigation.js";
 import { ModelParamPanel } from "./ModelParamPanel.js";
 import {
 	ProviderCredentialsSection,
@@ -133,6 +134,8 @@ export function ProviderFlowView({
 	const [selected, setSelected] = useState<Set<string>>(() =>
 		isEditMode && initialProvider ? new Set(initialProvider.models.map((m) => m.id)) : new Set(),
 	);
+	const initialSelection = useRef(selected);
+	const [onlySelected, setOnlySelected] = useState(false);
 	const [extra, setExtra] = useState<CandidateModel[]>(() => {
 		if (!isEditMode || !initialProvider) return [];
 		return initialProvider.models.map((m) => ({
@@ -148,7 +151,7 @@ export function ProviderFlowView({
 		}));
 	});
 	const [editedModels, setEditedModels] = useState<Record<string, CandidateModel>>({});
-	const [subView, setSubView] = useState<null | { type: "connection"; returnToPicker?: boolean } | { type: "model"; key: string }>(null);
+	const [subView, setSubView] = useState<null | { type: "connection"; returnToPicker?: boolean } | { type: "model"; key: string; manual?: CandidateModel }>(null);
 	const [manualId, setManualId] = useState("");
 	const [probing, setProbing] = useState(false);
 	const [probeInfo, setProbeInfo] = useState<{ ok: boolean; text: string } | null>(null);
@@ -172,41 +175,17 @@ export function ProviderFlowView({
 		probeAbortRef.current?.abort();
 	}, []);
 
-	const activePresetId = preset?.id ?? "pick";
-	const activeSubViewKey = subView?.type === "model" ? `model:${subView.key}` : (subView?.type ?? "setup");
-	useEffect(() => {
-		if (!embedded) return;
-		if (activePresetId && activeSubViewKey) {
-			rootRef.current?.closest(".inno-centered-scroll")?.scrollTo({ top: 0 });
-		}
-	}, [embedded, activePresetId, activeSubViewKey]);
-
-	// Capture Escape so nested views pop one level instead of closing SettingsOverlay or the Dialog.
-	useEffect(() => {
-		if (!embedded && !subView) return;
-		const onKeyDown = (event: KeyboardEvent) => {
-			if (event.key !== "Escape") return;
-			if (document.querySelector('[role="menu"][data-state="open"], [role="listbox"][data-state="open"]')) return;
-			event.preventDefault();
-			event.stopPropagation();
-			if (subView && !(subView.type === "connection" && subView.returnToPicker)) {
-				setSubView(null);
-			} else if (preset && fromPicker && !isEditMode) {
-				cancelProbe();
-				manualIdsRef.current.clear();
-				setPreset(null);
-				setFromPicker(false);
-				setConn(null);
-				setConnModified(false);
-				setSubView(null);
-				setFormError(null);
-			} else if (embedded && !saving) {
-				onClose();
-			}
-		};
-		window.addEventListener("keydown", onKeyDown, true);
-		return () => window.removeEventListener("keydown", onKeyDown, true);
-	}, [embedded, subView, preset, fromPicker, isEditMode, saving, onClose]);
+	const selectionChanged = selected.size !== initialSelection.current.size
+		|| [...selected].some((key) => !initialSelection.current.has(key));
+	const dirty = Boolean(preset && (conn?.apiKey || connModified || selectionChanged
+		|| defaultChoice !== KEEP_DEFAULT_VALUE || Object.keys(editedModels).length));
+	const leave = useModelDraft(dirty, saving);
+	const nestedDrafts = useRef(new Map<symbol, "dirty" | "saving">());
+	const exit = useModelExit();
+	const closeDialog = () => exit(onClose, dirty || nestedDrafts.current.size > 0, saving);
+	const goBack = () => leave(fromPicker && !isEditMode ? back : onClose);
+	useModelBack(embedded && !subView ? goBack : null);
+	useModelPageScroll(rootRef, !embedded ? null : subView ? "detail" : preset ? `setup:${preset.id}` : "picker");
 
 	const providerKey = (isEditMode ? editProviderId : conn?.providerId.trim()) ?? "";
 	const existingModels = providers[providerKey]?.models ?? [];
@@ -239,10 +218,11 @@ export function ProviderFlowView({
 	}, [catalog, extra, editedModels, isEditMode]);
 
 	const visibleCandidates = useMemo(() => {
+		if (onlySelected) return candidates.filter((m) => selected.has(m.key));
 		const q = modelQuery.trim().toLowerCase();
 		if (!q) return candidates;
 		return candidates.filter((m) => m.id.toLowerCase().includes(q) || m.name.toLowerCase().includes(q));
-	}, [candidates, modelQuery]);
+	}, [candidates, modelQuery, onlySelected, selected]);
 
 	const selectedCandidates = useMemo(
 		() => candidates.filter((m) => selected.has(m.key)),
@@ -271,7 +251,9 @@ export function ProviderFlowView({
 		setConn(connectionFromPreset(p));
 		setConnModified(false);
 		setRevealKey(false);
-		setSelected(new Set(known.filter((m) => m.recommended && !existing.has(m.id)).map((m) => m.id)));
+		initialSelection.current = new Set(known.filter((m) => m.recommended && !existing.has(m.id)).map((m) => m.id));
+		setSelected(initialSelection.current);
+		setOnlySelected(false);
 		setExtra([]);
 		setEditedModels({});
 		setSubView(p.id === "custom" ? { type: "connection", returnToPicker: true } : null);
@@ -294,27 +276,28 @@ export function ProviderFlowView({
 	}
 
 	function toggle(key: string) {
-		setSelected((prev) => {
-			const next = new Set(prev);
-			if (next.has(key)) {
-				next.delete(key);
-				if (defaultChoice === key) setDefaultChoice(KEEP_DEFAULT_VALUE);
-			} else {
-				next.add(key);
-			}
-			return next;
-		});
+		const next = new Set(selected);
+		if (next.has(key)) {
+			next.delete(key);
+			if (defaultChoice === key) setDefaultChoice(KEEP_DEFAULT_VALUE);
+			if (!next.size) setOnlySelected(false);
+		} else {
+			next.add(key);
+		}
+		setSelected(next);
 		setFormError(null);
 	}
 
 	function addManual() {
 		const id = manualId.trim();
 		if (!id || !preset) return;
-		manualIdsRef.current.add(id);
+		cancelProbe();
 		const existing = candidates.find((m) => m.id === id || m.key === id);
+		if (!isEditMode && existingIds.has(id)) {
+			setFormError(t("settings.modelsUi.alreadyAdded", "此模型已添加，请在「我的模型」中编辑。"));
+			return;
+		}
 		if (existing) {
-			setSelected((prev) => new Set(prev).add(existing.key));
-			setManualId("");
 			setSubView({ type: "model", key: existing.key });
 			return;
 		}
@@ -328,10 +311,8 @@ export function ProviderFlowView({
 			reasoning: meta.reasoning,
 			supportsImages: meta.supportsImages,
 		};
-		setExtra((prev) => [candidate, ...prev]);
-		setSelected((prev) => new Set(prev).add(candidate.key));
-		setManualId("");
-		setSubView({ type: "model", key: candidate.key });
+		// Do not add an invisible selection when the parameter editor is cancelled.
+		setSubView({ type: "model", key: candidate.key, manual: candidate });
 	}
 
 	/** Doubles as a connection test: success proves the key and endpoint work. */
@@ -372,7 +353,7 @@ export function ProviderFlowView({
 				if (isEditMode) {
 					return [...prev.filter((m) => !probedIds.has(m.key)), ...probed];
 				}
-				const keptManual = prev.filter((m) => !probedIds.has(m.key) && manualIdsRef.current.has(m.key));
+				const keptManual = prev.filter((m) => !probedIds.has(m.key) && (manualIdsRef.current.has(m.key) || selected.has(m.key)));
 				return [...keptManual, ...probed];
 			});
 			setProbeInfo({ ok: true, text: t("settings.wizard.probeOk", { count: ids.length, defaultValue: "连接成功，发现 {{count}} 个模型" }) });
@@ -432,16 +413,19 @@ export function ProviderFlowView({
 				setSubView({ type: "model", key: m.key });
 				return;
 			}
+			const wasEdited = Object.hasOwn(editedModels, m.key);
+			const nextThinkingLevel = m.reasoning
+				? (wasEdited ? m.thinkingLevel : (m.thinkingLevel ?? prevModel?.thinkingLevel))
+				: undefined;
+			const nextChatThinkingLevel = m.reasoning
+				? (m.chatThinkingLevel ?? prevModel?.chatThinkingLevel)
+				: undefined;
 			built.push({
 				id: m.id.trim(),
 				name: m.name.trim() || candidateDisplayName(m, candidates),
 				reasoning: m.reasoning,
-				...(m.reasoning && (m.thinkingLevel ?? prevModel?.thinkingLevel)
-					? { thinkingLevel: m.thinkingLevel ?? prevModel?.thinkingLevel }
-					: {}),
-				...(m.reasoning && (m.chatThinkingLevel ?? prevModel?.chatThinkingLevel)
-					? { chatThinkingLevel: m.chatThinkingLevel ?? prevModel?.chatThinkingLevel }
-					: {}),
+				...(nextThinkingLevel ? { thinkingLevel: nextThinkingLevel } : {}),
+				...(nextChatThinkingLevel ? { chatThinkingLevel: nextChatThinkingLevel } : {}),
 				input: m.supportsImages ? ["text", "image"] : ["text"],
 				contextWindow: Math.trunc(m.contextWindow),
 				maxTokens: Math.trunc(m.maxTokens),
@@ -506,7 +490,7 @@ export function ProviderFlowView({
 
 	const isCustom = preset?.id === "custom";
 	const activeModelCandidate = subView?.type === "model"
-		? candidates.find((m) => m.key === subView.key) ?? null
+		? subView.manual ?? candidates.find((m) => m.key === subView.key) ?? null
 		: null;
 	const customPreset = PROVIDER_PRESETS.find((p) => p.id === "custom") ?? null;
 	const presetTitle = preset ? presetDisplayName(preset, i18n.language) : "";
@@ -515,8 +499,9 @@ export function ProviderFlowView({
 		: preset
 			? presetTitle
 			: t("settings.wizard.title", "添加模型");
+	const providerSubtitle = editProviderId?.toLowerCase() !== presetTitle.toLowerCase() ? editProviderId : preset?.description;
 	const headingSubtitle = isEditMode
-		? (isCustom ? (conn?.baseUrl || editProviderId) : (preset ? presetTitle : undefined))
+		? (isCustom ? (conn?.baseUrl || editProviderId) : (embedded ? providerSubtitle : presetTitle))
 		: preset
 			? (isCustom ? t("settings.wizard.customHint", "接入任意 OpenAI / Anthropic 兼容端点") : preset.description)
 			: t("settings.wizard.pickHint", "选择提供方，已知模型的上下文等参数会自动预置");
@@ -557,6 +542,11 @@ export function ProviderFlowView({
 				const duplicateProvider = next.providerId !== editProviderId && Object.hasOwn(providers, next.providerId);
 				if (isEditMode && duplicateProvider) {
 					return t("settings.errors.duplicateProviderId", "提供方 ID 已存在，请换一个名称");
+				}
+				if (next.providerId === conn.providerId && next.baseUrl === conn.baseUrl && next.api === conn.api
+					&& next.authHeader === conn.authHeader && next.bypassProxy === conn.bypassProxy && next.headersText === conn.headersText) {
+					setSubView(null);
+					return null;
 				}
 				setConn({ ...conn, ...next });
 				setConnModified(true);
@@ -617,6 +607,14 @@ export function ProviderFlowView({
 					supportsImages: draft.supportsImages,
 					thinkingLevel: draft.reasoning ? draft.thinkingLevel : undefined,
 				};
+				if (subView?.type === "model" && subView.manual) {
+					manualIdsRef.current.add(activeModelCandidate.key);
+					setExtra((prev) => [nextCandidate, ...prev.filter((m) => m.key !== activeModelCandidate.key)]);
+				}
+				if (manualId.trim() === activeModelCandidate.id || manualId.trim() === activeModelCandidate.key) {
+					setManualId("");
+					setModelQuery("");
+				}
 				setEditedModels((prev) => ({ ...prev, [activeModelCandidate.key]: nextCandidate }));
 				setSelected((prev) => new Set(prev).add(activeModelCandidate.key));
 				setFormError(null);
@@ -627,7 +625,7 @@ export function ProviderFlowView({
 	) : (
 		<>
 			<div className={embedded ? "pb-6" : "inno-stable-scroll min-h-0 flex-1 overflow-y-auto px-6 py-5"}>
-				<div className="grid gap-5">
+				<div className="grid grid-cols-1 gap-5">
 					<ProviderCredentialsSection
 						consoleUrl={preset.consoleUrl}
 						hasStoredProvider={Boolean(providers[providerKey])}
@@ -653,15 +651,17 @@ export function ProviderFlowView({
 						visibleCandidates={visibleCandidates}
 						existingIds={existingIds}
 						selected={selected}
+						onlySelected={onlySelected}
+						onShowSelected={setOnlySelected}
 						isEditMode={isEditMode}
 						modelQuery={modelQuery}
 						manualId={manualId}
 						modelHint={preset.modelHint}
 						onModelQueryChange={setModelQuery}
-						onManualIdChange={setManualId}
+						onManualIdChange={(value) => { setManualId(value); setFormError(null); }}
 						onAddManual={addManual}
 						onToggle={toggle}
-						onAdjust={(key) => setSubView({ type: "model", key })}
+						onAdjust={(key) => { cancelProbe(); setSubView({ type: "model", key }); }}
 					/>
 				</div>
 			</div>
@@ -674,11 +674,11 @@ export function ProviderFlowView({
 				defaultChoice={defaultChoice}
 				keepDefaultValue={KEEP_DEFAULT_VALUE}
 				selectedCandidates={selectedCandidates}
-				selectedCount={selected.size}
+				selectedCount={selectedCandidates.length}
 				saving={saving}
 				isEditMode={isEditMode}
 				onDefaultChoiceChange={setDefaultChoice}
-				onCancel={embedded && fromPicker && !isEditMode ? back : onClose}
+				onCancel={embedded ? goBack : closeDialog}
 				onSave={() => void handleSave()}
 			/>
 		</>
@@ -686,7 +686,7 @@ export function ProviderFlowView({
 
 	if (embedded) {
 		return (
-			<div ref={rootRef} className="grid gap-5">
+			<div ref={rootRef} className="grid grid-cols-1 gap-5">
 				{!subView ? (
 					<ProviderFlowBreadcrumb
 						rootLabel={t("settings.tabs.models", "模型")}
@@ -698,8 +698,8 @@ export function ProviderFlowView({
 									? presetTitle
 									: t("settings.wizard.title", "添加模型")
 						}
-						onRootClick={() => { if (!saving) onClose(); }}
-						onMiddleClick={preset && !isEditMode ? back : undefined}
+						onRootClick={() => leave(onClose)}
+						onMiddleClick={preset && !isEditMode ? goBack : undefined}
 					/>
 				) : null}
 
@@ -725,7 +725,7 @@ export function ProviderFlowView({
 		<Dialog
 			label={t("settings.wizard.title", "添加模型")}
 			className="inno-confirm-dialog inno-settings-dialog flex w-[min(740px,92vw)] max-h-[min(86vh,100%)] flex-col overflow-hidden rounded-2xl border border-[var(--inno-settings-divider)] bg-[var(--inno-settings-bg)] p-0 text-[var(--inno-text)] shadow-[var(--inno-shadow-panel)]"
-			onClose={() => { if (!saving) onClose(); }}
+			onClose={closeDialog}
 		>
 			<ProviderFlowHeader
 				showBack={Boolean(preset && !isEditMode && !subView)}
@@ -733,10 +733,12 @@ export function ProviderFlowView({
 				title={headingTitle}
 				subtitle={headingSubtitle}
 				docsUrl={preset?.docsUrl}
-				onBack={back}
-				onClose={onClose}
+				onBack={goBack}
+				onClose={closeDialog}
 			/>
-			{bodyNode}
+			<ModelDraftContext.Provider value={nestedDrafts.current}>
+				{bodyNode}
+			</ModelDraftContext.Provider>
 		</Dialog>
 	);
 }

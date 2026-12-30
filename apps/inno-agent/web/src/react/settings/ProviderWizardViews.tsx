@@ -1,4 +1,4 @@
-import { createPortal } from "react-dom";
+import { SettingsSubpageFooter, SettingsSubpageNavigation } from "./primitives.js";
 import { useTranslation } from "react-i18next";
 import { ArrowLeft, Brain, ChevronRight, CircleCheck, ExternalLink, Eye, EyeOff, Image as ImageIcon, KeyRound, Network, Plug, Plus, Search, SlidersHorizontal, X } from "lucide-react";
 import type { InnoProviderSettings, InnoThinkingLevel } from "../../types/settings.js";
@@ -48,7 +48,7 @@ export function ProviderPickerStep({
 	const { t, i18n } = useTranslation();
 	const gridList = embedded && onSelectCustom ? pickList.filter((p) => p.id !== "custom") : pickList;
 	return (
-		<div className={embedded ? "grid gap-4 pb-4" : "flex min-h-0 flex-1 flex-col"}>
+		<div className={embedded ? "@container/picker grid grid-cols-1 gap-4 pb-4" : "@container/picker flex min-h-0 flex-1 flex-col"}>
 			{embedded ? (
 				<div className="flex flex-wrap items-center justify-between gap-3">
 					<h3 className="text-lg font-semibold tracking-tight text-[var(--inno-text)]">
@@ -64,7 +64,7 @@ export function ProviderPickerStep({
 			) : null}
 
 			<div className={embedded ? "" : "shrink-0 px-6 pb-3.5 pt-4"}>
-				<div className="flex h-10 items-center gap-2.5 rounded-full bg-[var(--inno-settings-card-bg)] px-4 transition-colors focus-within:bg-[var(--inno-settings-card-hover)]">
+				<div className="flex h-10 items-center gap-2.5 rounded-xl border border-inno-border bg-inno-settings-bg px-3.5 transition-colors focus-within:border-inno-border-strong">
 					<Search size={15} className="shrink-0 text-[var(--inno-text-subtle)]" aria-hidden="true" />
 					<Input
 						size="sm"
@@ -91,7 +91,7 @@ export function ProviderPickerStep({
 			</div>
 
 			<div className={embedded ? "" : "inno-stable-scroll inno-scroll-bottom-fade min-h-0 flex-1 overflow-y-auto px-6 pb-7 pt-0.5"}>
-				<div className="grid grid-cols-1 gap-x-4 gap-y-1 sm:grid-cols-2">
+				<div className="grid grid-cols-1 gap-2.5 @min-[592px]/picker:grid-cols-2">
 					{gridList.map((p) => {
 						const count = catalogForProvider(p.id).length;
 						const added = Object.entries(providers).reduce((sum, [id, cfg]) => {
@@ -103,7 +103,7 @@ export function ProviderPickerStep({
 							<button
 								key={p.id}
 								type="button"
-								className="group flex min-h-[66px] items-center gap-3 rounded-xl px-3 py-2.5 text-left transition-colors hover:bg-[var(--inno-settings-card-hover)]"
+								className="group flex min-h-[72px] min-w-0 items-center gap-3 rounded-xl bg-inno-settings-card px-3.5 py-3 text-left transition-colors hover:bg-[var(--inno-settings-card-hover)]"
 								onClick={() => onSelect(p)}
 							>
 								<span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[var(--inno-settings-control-bg)] shadow-[var(--inno-settings-control-shadow)] transition-transform duration-150 group-hover:-translate-y-0.5">
@@ -175,7 +175,7 @@ export function ProviderCredentialsSection({
 }) {
 	const { t } = useTranslation();
 	return (
-		<section className="grid gap-2.5">
+		<section className="@container/keys inno-settings-card grid grid-cols-1 gap-3 rounded-2xl bg-inno-settings-card p-4">
 			<div className="flex items-center justify-between gap-2 text-xs">
 				<span className="font-medium text-[var(--inno-text)]">{t("settings.form.apiKey", "API Key")}</span>
 				{consoleUrl ? (
@@ -185,8 +185,8 @@ export function ProviderCredentialsSection({
 				) : null}
 			</div>
 
-			<div className="flex flex-wrap items-center gap-2 sm:flex-nowrap">
-				<div className="relative min-w-[200px] flex-1">
+			<div className="flex flex-wrap items-center gap-2 @min-[380px]/keys:flex-nowrap">
+				<div className="relative min-w-0 flex-[1_1_190px]">
 					<KeyRound
 						size={14}
 						className="inno-ui-input-leading-adornment pointer-events-none absolute left-2.5 top-1/2 z-[1] -translate-y-1/2 text-inno-text-subtle"
@@ -238,7 +238,7 @@ export function ProviderCredentialsSection({
 			<button
 				type="button"
 				onClick={onOpenConnection}
-				className="mt-1 flex h-10 w-full items-center gap-2.5 rounded-xl bg-[var(--inno-settings-card-bg)] px-3.5 text-left text-xs transition-colors hover:bg-[var(--inno-settings-card-hover)]"
+				className="-mx-1 flex min-h-9 min-w-0 items-center gap-2 rounded-lg px-1 text-left text-xs transition-colors hover:bg-[var(--inno-settings-card-hover)]"
 			>
 				<Network size={15} className="shrink-0 text-[var(--inno-text-subtle)]" aria-hidden="true" />
 				<span className="shrink-0 font-medium text-[var(--inno-text)]">
@@ -252,7 +252,7 @@ export function ProviderCredentialsSection({
 						{t("settings.modelsUi.modified", "已修改")}
 					</span>
 				) : null}
-				<span className="shrink-0 text-[var(--inno-text-subtle)] max-sm:hidden">{protocolLabel}</span>
+				<span className="shrink-0 text-[var(--inno-text-subtle)] @max-[430px]/keys:hidden">{protocolLabel}</span>
 				<ChevronRight size={14} className="shrink-0 text-[var(--inno-text-subtle)]" aria-hidden="true" />
 			</button>
 		</section>
@@ -264,6 +264,8 @@ export function ProviderModelsSection({
 	visibleCandidates,
 	existingIds,
 	selected,
+	onlySelected,
+	onShowSelected,
 	isEditMode,
 	modelQuery,
 	manualId,
@@ -278,6 +280,8 @@ export function ProviderModelsSection({
 	visibleCandidates: CandidateModel[];
 	existingIds: Set<string>;
 	selected: Set<string>;
+	onlySelected: boolean;
+	onShowSelected: (show: boolean) => void;
 	isEditMode: boolean;
 	modelQuery: string;
 	manualId: string;
@@ -290,18 +294,28 @@ export function ProviderModelsSection({
 }) {
 	const { t } = useTranslation();
 	return (
-		<section className="grid gap-3 border-t border-[var(--inno-settings-divider)] pt-4">
+		<section className="@container/candidates grid grid-cols-1 gap-3">
 			<div className="flex flex-wrap items-center justify-between gap-3">
-				<div className="flex items-baseline gap-2.5">
-					<h3 className="text-sm font-semibold text-[var(--inno-text)]">
+				<div className="flex flex-wrap items-center gap-2">
+					<h3 className="text-sm font-semibold text-inno-text">
 						{t("settings.wizard.models", "选择模型")}
 					</h3>
-					<span className={`text-xs font-medium tabular-nums ${selected.size > 0 ? "text-[var(--inno-accent)]" : "text-[var(--inno-text-subtle)]"}`}>
+					<Button
+						variant="ghost"
+						size="compact"
+						shape="pill"
+						aria-pressed={onlySelected}
+						disabled={!selected.size && !onlySelected}
+						title={onlySelected ? t("settings.modelsUi.allCandidates", "显示全部模型") : t("settings.modelsUi.selectedOnly", "只看已选模型")}
+						onClick={() => onShowSelected(!onlySelected)}
+						className={onlySelected ? "bg-inno-accent text-inno-surface enabled:hover:bg-inno-accent enabled:hover:text-inno-surface" : "bg-inno-accent-soft text-inno-accent"}
+					>
 						{t("settings.wizard.selectedCount", { count: selected.size, defaultValue: "已选 {{count}}" })}
-					</span>
+						{onlySelected ? <X size={12} /> : <CircleCheck size={12} />}
+					</Button>
 				</div>
-				{candidates.length > 5 ? (
-					<div className="flex h-8 w-52 items-center gap-2 rounded-full bg-[var(--inno-settings-card-bg)] px-3 transition-colors focus-within:bg-[var(--inno-settings-card-hover)]">
+				{candidates.length > 5 && !onlySelected ? (
+					<div className="flex h-8 w-52 max-w-full items-center gap-2 rounded-full bg-[var(--inno-settings-card-bg)] px-3 transition-colors focus-within:bg-[var(--inno-settings-card-hover)]">
 						<Search size={13} className="shrink-0 text-[var(--inno-text-subtle)]" aria-hidden="true" />
 						<Input
 							size="sm"
@@ -322,36 +336,37 @@ export function ProviderModelsSection({
 
 			{modelHint ? <p className="text-xs leading-relaxed text-[var(--inno-text-subtle)]">{modelHint}</p> : null}
 
-			{/* Inline manual add bar above flat hairline-divided rows */}
-			<div className="flex h-9 items-center gap-2 rounded-xl bg-[var(--inno-settings-card-bg)] px-3 transition-colors focus-within:bg-[var(--inno-settings-card-hover)]">
-				<Plus size={14} className="shrink-0 text-[var(--inno-text-subtle)]" aria-hidden="true" />
-				<Input
-					size="sm"
-					variant="bare"
-					className="min-w-0 flex-1 text-xs"
-					placeholder={t("settings.wizard.manualPlaceholder", "手动输入模型 ID，按回车添加") ?? ""}
-					value={manualId}
-					onChange={(e) => onManualIdChange(e.target.value)}
-					onKeyDown={(e) => {
-						if (!e.nativeEvent.isComposing && e.key === "Enter") {
-							e.preventDefault();
-							onAddManual();
-						}
-					}}
-				/>
-				<Button
-					size="compact"
-					variant="ghost"
-					disabled={!manualId.trim()}
-					className="shrink-0 px-2 text-xs font-medium text-[var(--inno-accent)] disabled:text-[var(--inno-text-subtle)]"
-					onClick={onAddManual}
-				>
-					{t("settings.wizard.add", "添加")}
-				</Button>
-			</div>
+			{!onlySelected && (
+				<div className="flex h-9 items-center gap-2 rounded-xl bg-[var(--inno-settings-card-bg)] px-3 transition-colors focus-within:bg-[var(--inno-settings-card-hover)]">
+					<Plus size={14} className="shrink-0 text-[var(--inno-text-subtle)]" aria-hidden="true" />
+					<Input
+						size="sm"
+						variant="bare"
+						className="min-w-0 flex-1 text-xs"
+						placeholder={t("settings.wizard.manualPlaceholder", "手动输入模型 ID，按回车添加") ?? ""}
+						value={manualId}
+						onChange={(e) => onManualIdChange(e.target.value)}
+						onKeyDown={(e) => {
+							if (!e.nativeEvent.isComposing && e.key === "Enter") {
+								e.preventDefault();
+								onAddManual();
+							}
+						}}
+					/>
+					<Button
+						size="compact"
+						variant="ghost"
+						disabled={!manualId.trim()}
+						className="shrink-0 px-2 text-xs font-medium text-[var(--inno-accent)] disabled:text-[var(--inno-text-subtle)]"
+						onClick={onAddManual}
+					>
+						{t("settings.wizard.add", "添加")}
+					</Button>
+				</div>
+			)}
 
 			{candidates.length > 0 ? (
-				<ul className="divide-y divide-[var(--inno-settings-divider)]">
+				<ul className="grid min-w-0 grid-cols-1 gap-1">
 					{visibleCandidates.map((m) => {
 						const added = !isEditMode && existingIds.has(m.key);
 						const checked = selected.has(m.key);
@@ -359,7 +374,7 @@ export function ProviderModelsSection({
 						return (
 							<li
 								key={m.key}
-								className={`flex min-h-[60px] items-center gap-3 px-1 py-2.5 transition-colors hover:bg-[var(--inno-settings-card-bg)] ${added ? "opacity-55" : ""}`}
+								className={`flex min-h-[60px] min-w-0 items-center gap-3 rounded-xl px-3 py-2.5 transition-colors ${checked ? "bg-inno-accent-soft" : "hover:bg-inno-settings-card"} ${added ? "opacity-55" : ""}`}
 							>
 								<Checkbox checked={checked} disabled={added} onChange={() => onToggle(m.key)} aria-label={m.name} />
 								<button
@@ -383,7 +398,7 @@ export function ProviderModelsSection({
 									</span>
 								</button>
 
-								<div className="hidden shrink-0 items-center gap-3 text-xs text-[var(--inno-text-subtle)] sm:flex">
+								<div className="hidden shrink-0 items-center gap-3 text-xs text-[var(--inno-text-subtle)] @min-[575px]/candidates:flex">
 									<span className="w-[92px] text-right tabular-nums">
 										{formatTokens(m.contextWindow)} · {formatTokens(m.maxTokens)}
 									</span>
@@ -452,29 +467,31 @@ export function ProviderFlowBreadcrumb({
 	onMiddleClick?: () => void;
 }) {
 	return (
-		<nav aria-label={currentLabel} className="flex min-w-0 flex-wrap items-center gap-1.5 text-xs text-[var(--inno-text-subtle)]">
-			<button
-				type="button"
-				onClick={onRootClick}
-				className="rounded-md px-1 py-0.5 transition-colors hover:bg-[var(--inno-settings-card-bg)] hover:text-[var(--inno-text)]"
-			>
-				{rootLabel}
-			</button>
-			<ChevronRight size={13} className="shrink-0 opacity-60" aria-hidden="true" />
-			{middleLabel && onMiddleClick ? (
-				<>
-					<button
-						type="button"
-						onClick={onMiddleClick}
-						className="rounded-md px-1 py-0.5 transition-colors hover:bg-[var(--inno-settings-card-bg)] hover:text-[var(--inno-text)]"
-					>
-						{middleLabel}
-					</button>
-					<ChevronRight size={13} className="shrink-0 opacity-60" aria-hidden="true" />
-				</>
-			) : null}
-			<span className="truncate font-semibold text-[var(--inno-text)]">{currentLabel}</span>
-		</nav>
+		<SettingsSubpageNavigation>
+			<nav aria-label={currentLabel} className="flex min-w-0 items-center gap-1.5 text-xs text-[var(--inno-text-subtle)]">
+				<button
+					type="button"
+					onClick={onRootClick}
+					className="shrink-0 rounded-md px-1 py-0.5 transition-colors hover:bg-[var(--inno-settings-card-bg)] hover:text-[var(--inno-text)]"
+				>
+					{rootLabel}
+				</button>
+				<ChevronRight size={13} className="shrink-0 opacity-60" aria-hidden="true" />
+				{middleLabel && onMiddleClick ? (
+					<>
+						<button
+							type="button"
+							onClick={onMiddleClick}
+							className="shrink-0 rounded-md px-1 py-0.5 transition-colors hover:bg-[var(--inno-settings-card-bg)] hover:text-[var(--inno-text)]"
+						>
+							{middleLabel}
+						</button>
+						<ChevronRight size={13} className="shrink-0 opacity-60" aria-hidden="true" />
+					</>
+				) : null}
+				<span className="truncate font-semibold text-[var(--inno-text)]">{currentLabel}</span>
+			</nav>
+		</SettingsSubpageNavigation>
 	);
 }
 
@@ -521,7 +538,7 @@ export function ProviderSetupFooter({
 					{t("settings.modelsUi.defaultRemovedWarning", "已取消勾选当前默认模型；保存后将清空默认模型选择，除非在下方另选一个。")}
 				</div>
 			) : null}
-			<div className="min-w-0 max-w-[260px] flex-1">
+			<div className="min-w-0 max-w-[260px] flex-[1_1_160px]">
 				<Select value={defaultChoice} onValueChange={onDefaultChoiceChange}>
 					<SelectTrigger className="w-full text-xs" aria-label={t("settings.modelsUi.defaultModelAfterSave", "保存后使用的默认模型")}>
 						<SelectValue />
@@ -544,7 +561,7 @@ export function ProviderSetupFooter({
 					</SelectContent>
 				</Select>
 			</div>
-			<div className="flex items-center gap-2">
+			<div className="ml-auto flex items-center gap-2">
 				<Button size="sm" variant="secondary" shape="pill" disabled={saving} onClick={onCancel}>
 					{t("common.cancel", "取消")}
 				</Button>
@@ -558,18 +575,10 @@ export function ProviderSetupFooter({
 			</div>
 		</>
 	);
-	if (embedded && footerHost) {
-		return createPortal(
-			<footer className="border-t border-[var(--inno-settings-divider)] bg-[var(--inno-settings-bg)] px-[clamp(14px,3.5vw,32px)] py-3.5 max-[440px]:px-4 max-[440px]:pb-[calc(12px+env(safe-area-inset-bottom,0px))]">
-				<div className="mx-auto flex w-full max-w-[680px] flex-wrap items-center justify-between gap-3">{inner}</div>
-			</footer>,
-			footerHost,
-		);
-	}
 	return (
-		<footer className={`flex shrink-0 flex-wrap items-center justify-between gap-3 border-t border-[var(--inno-settings-divider)] bg-[var(--inno-settings-bg)] ${embedded ? "pt-4" : "px-6 py-3.5"}`}>
+		<SettingsSubpageFooter padded={!embedded} footerHost={footerHost}>
 			{inner}
-		</footer>
+		</SettingsSubpageFooter>
 	);
 }
 

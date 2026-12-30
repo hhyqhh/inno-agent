@@ -1,11 +1,11 @@
 import { useRef, useState, type ReactNode } from "react";
-import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 import { Check, Plus, RotateCcw, Trash2 } from "lucide-react";
 import { Button, IconButton, Input } from "../ui/index.js";
 import { BrandIcon } from "./BrandIcon.js";
 import { ModelFacetToggleRow } from "./ModelFacetRow.js";
-import { SettingsSubpageBack } from "./primitives.js";
+import { useModelBack, useModelDraft } from "./model-navigation.js";
+import { SettingsDetailHeading, SettingsSubpageFooter } from "./primitives.js";
 import { MODEL_ICONS } from "./vendor-icons.js";
 import { isValidHttpUrl } from "./shared.js";
 
@@ -120,27 +120,32 @@ export function ConnectionSettingsPanel({
 	const [authHeader, setAuthHeader] = useState(initial.authHeader);
 	const [bypassProxy, setBypassProxy] = useState(initial.bypassProxy);
 	const [rows, setRows] = useState<HeaderRow[]>(() => headersTextToRows(initial.headersText));
-	const [headersDirty, setHeadersDirty] = useState(initial.headersDirty);
+	const validatedHeaders = validateHeaderRows(rows);
+	const headersChanged = Boolean(validatedHeaders.error) || validatedHeaders.headersText !== initial.headersText;
 	const [error, setError] = useState<string | null>(null);
 
 	const addRow = () => {
 		nextRowIdRef.current += 1;
 		setRows((prev) => [...prev, { id: nextRowIdRef.current, name: "", value: "" }]);
-		setHeadersDirty(true);
 		setError(null);
 	};
 
 	const updateRow = (id: number, patch: Partial<Pick<HeaderRow, "name" | "value">>) => {
 		setRows((prev) => prev.map((row) => (row.id === id ? { ...row, ...patch } : row)));
-		setHeadersDirty(true);
 		setError(null);
 	};
 
 	const removeRow = (id: number) => {
 		setRows((prev) => prev.filter((row) => row.id !== id));
-		setHeadersDirty(true);
 		setError(null);
 	};
+
+	const panel = useRef<HTMLDivElement>(null);
+	const dirty = providerId !== initial.providerId || baseUrl !== initial.baseUrl || api !== initial.api
+		|| authHeader !== initial.authHeader || bypassProxy !== initial.bypassProxy || headersChanged;
+	const leave = useModelDraft(dirty);
+	const goBack = () => leave(onCancel);
+	useModelBack(goBack, panel);
 
 	const handleReset = () => {
 		if (!onReset) return;
@@ -151,7 +156,6 @@ export function ConnectionSettingsPanel({
 		setAuthHeader(next.authHeader);
 		setBypassProxy(next.bypassProxy);
 		setRows(headersTextToRows(next.headersText));
-		setHeadersDirty(next.headersText !== initial.headersText);
 		setError(null);
 	};
 
@@ -170,7 +174,6 @@ export function ConnectionSettingsPanel({
 			setError(t("settings.errors.baseUrlInvalid", "请填写包含 http:// 或 https:// 的完整 Base URL"));
 			return;
 		}
-		const validatedHeaders = validateHeaderRows(rows);
 		if (validatedHeaders.error === "incomplete") {
 			setError(t("settings.errors.headerIncomplete", "请补全自定义请求头的名称和值"));
 			return;
@@ -190,41 +193,32 @@ export function ConnectionSettingsPanel({
 			authHeader,
 			bypassProxy,
 			headersText: validatedHeaders.headersText,
-			headersDirty,
+			headersDirty: initial.headersDirty || headersChanged,
 		});
 		if (externalError) setError(externalError);
 	};
 
 	return (
-		<div className={padded ? "flex min-h-0 flex-1 flex-col" : "flex flex-col"}>
+		<div ref={panel} className={padded ? "flex min-h-0 flex-1 flex-col" : "flex flex-col"}>
 			<div className={padded ? "inno-stable-scroll min-h-0 flex-1 overflow-y-auto px-6 py-5" : "pb-6"}>
-				<div className="grid gap-5">
-					<SettingsSubpageBack label={backLabel} onClick={onCancel} />
-
-					<div className="flex items-center gap-3">
-						{icon ? (
-							<span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[var(--inno-settings-card-bg)]">
-								{icon}
-							</span>
-						) : null}
-						<div className="min-w-0 flex-1">
-							<h3 className="truncate text-lg font-semibold tracking-tight text-[var(--inno-text)]">
-								{t("settings.wizard.connectionSettings", "连接设置")}
-							</h3>
-							<p className="mt-0.5 truncate text-xs text-[var(--inno-text-subtle)]">
-								{providerName}
-							</p>
-						</div>
-						{canReset && onReset ? (
+				<div className="@container/detail grid grid-cols-1 gap-5">
+					<SettingsDetailHeading
+						backLabel={backLabel}
+						onBack={goBack}
+						icon={icon}
+						title={t("settings.wizard.connectionSettings", "连接设置")}
+						name={providerName}
+						subtitle={initial.providerId.toLowerCase() !== providerName.toLowerCase() ? initial.providerId : undefined}
+						action={canReset && onReset ? (
 							<Button type="button" variant="ghost" size="compact" onClick={handleReset}>
 								<RotateCcw size={13} />
 								{t("settings.wizard.restorePreset", "恢复预置参数")}
 							</Button>
 						) : null}
-					</div>
+					/>
 
-					<div className="grid grid-cols-1 gap-4 sm:grid-cols-[1fr_1.6fr]">
-						<label className="grid gap-1.5">
+					<div className="inno-settings-card grid grid-cols-1 gap-4 rounded-2xl bg-inno-settings-card p-4 @min-[480px]/detail:grid-cols-[1fr_1.6fr]">
+						<label className="grid min-w-0 grid-cols-1 gap-1.5">
 							<span className="text-xs font-medium text-[var(--inno-text-muted)]">{t("settings.form.providerId", "提供方 ID")}</span>
 							<Input
 								size="sm"
@@ -234,7 +228,7 @@ export function ConnectionSettingsPanel({
 								onChange={(e) => { setProviderId(e.target.value); setError(null); }}
 							/>
 						</label>
-						<label className="grid gap-1.5">
+						<label className="grid min-w-0 grid-cols-1 gap-1.5">
 							<span className="text-xs font-medium text-[var(--inno-text-muted)]">{t("settings.form.baseUrl", "Base URL")}</span>
 							<Input
 								size="sm"
@@ -251,7 +245,7 @@ export function ConnectionSettingsPanel({
 						<div className="text-xs font-medium text-[var(--inno-text-muted)]">
 							{t("settings.wizard.protocol", "接口协议")}
 						</div>
-						<div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+						<div className="grid grid-cols-1 gap-2.5 @min-[608px]/detail:grid-cols-3">
 							{API_PROTOCOL_OPTIONS.map((option) => {
 								const selected = api === option.value;
 								return (
@@ -293,7 +287,7 @@ export function ConnectionSettingsPanel({
 						</div>
 					</div>
 
-					<div className="grid gap-1 border-t border-[var(--inno-settings-divider)] pt-4">
+					<div className="grid min-w-0 grid-cols-1 gap-1">
 						<h4 className="mb-1 text-sm font-semibold text-[var(--inno-text)]">
 							{t("settings.modelsUi.authAndNetwork", "鉴权与网络")}
 						</h4>
@@ -314,9 +308,9 @@ export function ConnectionSettingsPanel({
 						/>
 					</div>
 
-					<div className="grid gap-2.5 border-t border-[var(--inno-settings-divider)] pt-4">
+					<div className="grid grid-cols-1 gap-2.5 border-t border-inno-settings-divider pt-4">
 						<div className="flex items-center justify-between gap-2">
-							<div className="flex items-baseline gap-2">
+							<div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
 								<h4 className="text-sm font-semibold text-[var(--inno-text)]">
 									{t("settings.form.headers", "自定义请求头")}
 								</h4>
@@ -335,7 +329,7 @@ export function ConnectionSettingsPanel({
 						) : (
 							<div className="grid gap-2">
 								{rows.map((row, index) => (
-									<div key={row.id} className="grid grid-cols-[1fr_1.35fr_auto] items-center gap-2 max-sm:grid-cols-[1fr_auto]">
+									<div key={row.id} className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2 @min-[440px]/detail:grid-cols-[minmax(0,1fr)_minmax(0,1.35fr)_auto]">
 										<Input
 											size="sm"
 											autoComplete="off"
@@ -352,7 +346,7 @@ export function ConnectionSettingsPanel({
 											spellCheck={false}
 											aria-label={t("settings.modelsUi.headerValueAria", { index: index + 1, defaultValue: "请求头值 {{index}}" })}
 											placeholder={t("settings.modelsUi.headerValuePlaceholder", "值") ?? ""}
-											className="font-mono text-xs max-sm:col-span-1 max-sm:row-start-2"
+											className="font-mono text-xs @max-[440px]/detail:col-start-1 @max-[440px]/detail:row-start-2"
 											value={row.value}
 											onChange={(e) => updateRow(row.id, { value: e.target.value })}
 										/>
@@ -374,41 +368,24 @@ export function ConnectionSettingsPanel({
 				</div>
 			</div>
 
-			{(() => {
-				const footerInner = (
-					<>
-						{error ? (
-							<div role="alert" className="w-full rounded-xl bg-[var(--inno-danger-bg)] px-3 py-2 text-xs text-[var(--inno-danger)]">
-								{error}
-							</div>
-						) : null}
-						<span className="text-xs text-[var(--inno-text-subtle)]">
-							{applyHint ?? t("settings.modelsUi.applyConnectionHint", "应用后返回提供方配置")}
-						</span>
-						<div className="ml-auto flex items-center gap-2">
-							<Button type="button" variant="secondary" size="xs" shape="pill" onClick={onCancel}>
-								{t("common.cancel", "取消")}
-							</Button>
-							<Button type="button" variant="primary" size="xs" shape="pill" onClick={handleApply}>
-								{t("settings.modelsUi.applyConnection", "应用连接设置")}
-							</Button>
-						</div>
-					</>
-				);
-				if (!padded && footerHost) {
-					return createPortal(
-						<footer className="border-t border-[var(--inno-settings-divider)] bg-[var(--inno-settings-bg)] px-[clamp(14px,3.5vw,32px)] py-3.5 max-[440px]:px-4 max-[440px]:pb-[calc(12px+env(safe-area-inset-bottom,0px))]">
-							<div className="mx-auto flex w-full max-w-[680px] flex-wrap items-center justify-between gap-3">{footerInner}</div>
-						</footer>,
-						footerHost,
-					);
-				}
-				return (
-					<footer className={`flex shrink-0 flex-wrap items-center justify-between gap-3 border-t border-[var(--inno-settings-divider)] bg-[var(--inno-settings-bg)] ${padded ? "px-6 py-3.5" : "pt-4"}`}>
-						{footerInner}
-					</footer>
-				);
-			})()}
+			<SettingsSubpageFooter padded={padded} footerHost={footerHost}>
+				{error ? (
+					<div role="alert" className="w-full rounded-xl bg-[var(--inno-danger-bg)] px-3 py-2 text-xs text-[var(--inno-danger)]">
+						{error}
+					</div>
+				) : null}
+				<span className="text-xs text-[var(--inno-text-subtle)]">
+					{applyHint ?? t("settings.modelsUi.applyConnectionHint", "应用后返回提供方配置")}
+				</span>
+				<div className="ml-auto flex items-center gap-2">
+					<Button type="button" variant="secondary" size="sm" shape="pill" onClick={goBack}>
+						{t("common.cancel", "取消")}
+					</Button>
+					<Button type="button" variant="primary" size="sm" shape="pill" onClick={handleApply}>
+						{t("settings.modelsUi.applyConnection", "应用连接设置")}
+					</Button>
+				</div>
+			</SettingsSubpageFooter>
 		</div>
 	);
 }

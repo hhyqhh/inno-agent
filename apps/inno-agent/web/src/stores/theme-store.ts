@@ -7,12 +7,6 @@ export type ThemePreference = ThemeId | "system";
 export const THEME_IDS: ThemeId[] = ["light", "dark"];
 const STORAGE_KEY = "inno.theme";
 
-/** Preview swatch colors for the theme picker UI. */
-export const THEME_PREVIEW_COLORS: Record<ThemeId, string> = {
-	light: "#fcfdff",
-	dark: "#171717",
-};
-
 /** Retired and unknown theme preferences keep the existing light fallback. */
 export function normalizeThemeId(value: string | null | undefined): ThemePreference {
 	return value === "dark" || value === "system" ? value : "light";

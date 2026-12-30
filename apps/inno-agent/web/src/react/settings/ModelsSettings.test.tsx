@@ -291,6 +291,41 @@ describe("ModelsSettings UI", () => {
 		await waitFor(() => expect(screen.getByRole("radio", { name: /提供方 2/ })).toBeTruthy());
 	});
 
+	it("preserves search per tab and keeps edits when discard is declined", async () => {
+		render(<ModelsSettings settings={makeSettings()} />);
+		fireEvent.change(screen.getByPlaceholderText("搜索模型…"), { target: { value: "Kimi" } });
+		fireEvent.click(screen.getByRole("radio", { name: /提供方 2/ }));
+		fireEvent.change(screen.getByPlaceholderText("搜索提供方…"), { target: { value: "deepseek" } });
+		fireEvent.click(screen.getByRole("radio", { name: /我的模型 3/ }));
+		expect(screen.getByDisplayValue("Kimi")).toBeTruthy();
+		fireEvent.click(screen.getByRole("button", { name: "调整 Kimi K2.6 的参数" }));
+		fireEvent.change(screen.getByDisplayValue("Kimi K2.6"), { target: { value: "Draft" } });
+		mockPromptConfirm.mockResolvedValueOnce(false);
+		fireEvent.keyDown(window, { key: "Escape" });
+		await waitFor(() => expect(mockPromptConfirm).toHaveBeenCalledOnce());
+		expect(screen.getByDisplayValue("Draft")).toBeTruthy();
+		fireEvent.click(screen.getByRole("button", { name: "取消" }));
+		await waitFor(() => expect(screen.getByDisplayValue("Kimi")).toBeTruthy());
+		fireEvent.click(screen.getByRole("radio", { name: /提供方 2/ }));
+		expect(screen.getByDisplayValue("deepseek")).toBeTruthy();
+	});
+
+	it("stages manual models until applied and filters the list to the selection", () => {
+		render(<ModelsSettings settings={makeSettings()} />);
+		fireEvent.click(screen.getByRole("button", { name: "添加模型" }));
+		fireEvent.click(screen.getByRole("button", { name: /火山引擎/ }));
+		const manual = () => screen.getByPlaceholderText(/手动输入模型 ID/);
+		fireEvent.change(manual(), { target: { value: "local-model" } });
+		fireEvent.keyDown(manual(), { key: "Enter" });
+		fireEvent.click(screen.getByRole("button", { name: "取消" }));
+		expect(screen.queryByRole("checkbox", { name: "local-model" })).toBeNull();
+		fireEvent.keyDown(manual(), { key: "Enter" });
+		fireEvent.click(screen.getByRole("button", { name: "应用并选中" }));
+		fireEvent.click(screen.getByRole("button", { name: /^已选 / }));
+		expect(screen.getByRole("checkbox", { name: "local-model" })).toBeTruthy();
+		expect(screen.queryAllByRole("checkbox", { checked: false })).toHaveLength(0);
+	});
+
 	it("portals the embedded setup footer into footerHost outside the scroll container and returns to picker on Cancel", async () => {
 		const footerHost = document.createElement("div");
 		document.body.appendChild(footerHost);

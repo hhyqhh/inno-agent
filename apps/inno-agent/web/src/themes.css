@@ -62,6 +62,7 @@
 	--inno-slider-thumb-end: #f6f8fc;
 	--inno-slider-core-peak: #a78bfa;
 	--inno-slider-seat-glow: rgba(104, 70, 255, 0.28);
+	--inno-thinking-max-gradient: linear-gradient(105deg, #0284c7 0%, #4f46e5 50%, #c026d3 100%);
 	--inno-switch-on: var(--inno-accent);
 	--inno-switch-off: rgba(31, 31, 31, 0.16);
 
@@ -143,6 +144,7 @@
 	--inno-terminal-tab-hover-bg: rgba(15, 23, 42, 0.045);
 	--inno-terminal-divider: rgba(15, 23, 42, 0.07);
 	--inno-quick-skills-dock-bg: linear-gradient(113deg, #edf5ff, #f2f4ff 65%, #f5f1ff);
+	--inno-thinking-max-gradient: linear-gradient(105deg, #0284c7 0%, #4f46e5 50%, #c026d3 100%);
 	--inno-smart-agent-bc: #8b5cf6;
 	--inno-smart-session-bc: var(--smart-type-session, #0ea5e9);
 
@@ -228,6 +230,7 @@
 	--inno-slider-thumb-end: #eceff6;
 	--inno-slider-core-peak: #c4b5fd;
 	--inno-slider-seat-glow: rgba(139, 108, 245, 0.36);
+	--inno-thinking-max-gradient: linear-gradient(105deg, #38bdf8 0%, #818cf8 50%, #e879f9 100%);
 	--inno-switch-on: #4a86e8;
 	--inno-switch-off: rgba(255, 255, 255, 0.18);
 

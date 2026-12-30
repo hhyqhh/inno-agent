@@ -30,23 +30,27 @@ afterEach(() => {
 	vi.restoreAllMocks();
 });
 
+function prepareSettings() {
+	useSettingsStore.setState({
+		load: vi.fn(async () => undefined),
+		settings: {
+			defaultProvider: "openai",
+			defaultModel: "gpt-4o",
+			providers: {},
+			availableModels: [],
+			configuredModels: [],
+			memory: { l1Enabled: true, l2Enabled: true, l3Enabled: true },
+			smartCompact: { enabled: true, preset: "300k", runtimeSupported: true, settingsError: false },
+			computerUse: { enabled: false, explicit: null, isDesktop: true },
+			codemode: { enabled: false },
+			smartInput: { enabled: true, allowDrag: true, allowRightClick: true, allowAgentCommands: true, rules: [] },
+		} as InnoSettings,
+	});
+}
+
 describe("SettingsOverlay", () => {
 	it("renders four navigation groups and switches between categorized tabs", () => {
-		useSettingsStore.setState({
-			load: vi.fn(async () => undefined),
-			settings: {
-				defaultProvider: "openai",
-				defaultModel: "gpt-4o",
-				providers: {},
-				availableModels: [],
-				configuredModels: [],
-				memory: { l1Enabled: true, l2Enabled: true, l3Enabled: true },
-				smartCompact: { enabled: true, preset: "300k", runtimeSupported: true, settingsError: false },
-				computerUse: { enabled: false, explicit: null, isDesktop: true },
-				codemode: { enabled: false },
-				smartInput: { enabled: true, allowDrag: true, allowRightClick: true, allowAgentCommands: true, rules: [] },
-			} as InnoSettings,
-		});
+		prepareSettings();
 
 		useAppStore.getState().openSettings("general");
 		render(<SettingsOverlay />);
@@ -65,6 +69,25 @@ describe("SettingsOverlay", () => {
 		fireEvent.click(screen.getByRole("button", { name: "settings.tabs.integrations" }));
 		expect(screen.getByText("settings.integrationsUi.sectionTitle")).toBeTruthy();
 		expect(screen.getByText("settings.integrationsUi.deepResearchTitle")).toBeTruthy();
+	});
+
+	it("keeps model navigation and actions outside the scroll pane and removes them on return", () => {
+		prepareSettings();
+		useAppStore.getState().openSettings("models");
+		const { container } = render(<SettingsOverlay />);
+		const header = container.querySelector(".inno-settings-sticky-bar");
+		const body = container.querySelector(".inno-centered-scroll") as HTMLElement;
+		body.scrollTo = vi.fn(); // jsdom does not implement element scrolling.
+		fireEvent.click(screen.getByRole("button", { name: "settings.wizard.title" }));
+		expect(header?.contains(screen.getByRole("navigation", { name: "settings.wizard.title" }))).toBe(true);
+		fireEvent.click(screen.getByRole("button", { name: "settings.modelsUi.customConnect" }));
+		const back = screen.getByRole("button", { name: "settings.modelsUi.pickProvider" });
+		expect(header?.contains(back)).toBe(true);
+		expect(body.contains(screen.getByRole("button", { name: "settings.modelsUi.applyConnection" }))).toBe(false);
+		fireEvent.click(back);
+		expect(container.querySelector("footer")).toBeNull();
+		fireEvent.click(screen.getByRole("button", { name: "settings.tabs.general" }));
+		expect(header?.querySelector("nav")).toBeNull();
 	});
 
 	it("reveals the sticky header title on scroll and resets when switching tabs", () => {

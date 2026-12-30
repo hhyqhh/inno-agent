@@ -1,11 +1,11 @@
-import { useState, type ReactNode } from "react";
-import { createPortal } from "react-dom";
+import { useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Check, RotateCcw } from "lucide-react";
 import type { InnoThinkingLabel, InnoThinkingLevel } from "../../types/settings.js";
 import { Button, Checkbox, Input } from "../ui/index.js";
 import { ModelFacetToggleRow, ThinkingDefaultMenu } from "./ModelFacetRow.js";
-import { SettingsSubpageBack } from "./primitives.js";
+import { useModelBack, useModelDraft } from "./model-navigation.js";
+import { SettingsDetailHeading, SettingsSubpageFooter } from "./primitives.js";
 import { validateModelLimits } from "./shared.js";
 
 export interface ModelParamDraft {
@@ -78,6 +78,11 @@ export function ModelParamPanel({
 		|| draft.supportsImages !== initial.supportsImages
 		|| draft.thinkingLevel !== initial.thinkingLevel;
 
+	const panel = useRef<HTMLDivElement>(null);
+	const leave = useModelDraft(isDirty || makeDefault !== isCurrentDefault, saving);
+	const goBack = () => leave(onCancel);
+	useModelBack(goBack, panel);
+
 	const handleReset = () => {
 		if (presetReset) {
 			setDraft((prev) => ({
@@ -128,26 +133,17 @@ export function ModelParamPanel({
 	const outerPad = padded ? "px-6 py-5" : "pb-6";
 
 	return (
-		<div className={padded ? "flex min-h-0 flex-1 flex-col" : "flex flex-col"}>
+		<div ref={panel} className={padded ? "flex min-h-0 flex-1 flex-col" : "flex flex-col"}>
 			<div className={`${padded ? "inno-stable-scroll min-h-0 flex-1 overflow-y-auto " : ""}${outerPad}`}>
-				<div className="grid gap-5">
-					<SettingsSubpageBack label={backLabel} onClick={onCancel} />
-
-					<div className="flex items-center gap-3">
-						{icon ? (
-							<span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[var(--inno-settings-card-bg)]">
-								{icon}
-							</span>
-						) : null}
-						<div className="min-w-0 flex-1">
-							<h3 className="truncate text-lg font-semibold tracking-tight text-[var(--inno-text)]">
-								{t("settings.modelsUi.modelParams", "模型参数")}
-							</h3>
-							<p className="mt-0.5 truncate text-xs text-[var(--inno-text-subtle)]">
-								{initial.name} · {providerLabel}
-							</p>
-						</div>
-						{(presetReset || isDirty) ? (
+				<div className="@container/detail grid grid-cols-1 gap-5">
+					<SettingsDetailHeading
+						backLabel={backLabel}
+						onBack={goBack}
+						icon={icon}
+						title={t("settings.modelsUi.modelParams", "模型参数")}
+						name={initial.name || initial.id}
+						subtitle={providerLabel}
+						action={(presetReset || isDirty) ? (
 							<Button type="button" variant="ghost" size="compact" onClick={handleReset}>
 								<RotateCcw size={13} />
 								{presetReset
@@ -155,10 +151,10 @@ export function ModelParamPanel({
 									: t("settings.modelsUi.undoChanges", "撤销修改")}
 							</Button>
 						) : null}
-					</div>
+					/>
 
-					<div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-						<label className="grid gap-1.5">
+					<div className="inno-settings-card grid grid-cols-1 gap-4 rounded-2xl bg-inno-settings-card p-4 @min-[480px]/detail:grid-cols-2">
+						<label className="grid min-w-0 grid-cols-1 gap-1.5">
 							<span className="text-xs font-medium text-[var(--inno-text-muted)]">{t("settings.form.modelName", "显示名称")}</span>
 							<Input
 								size="sm"
@@ -168,7 +164,7 @@ export function ModelParamPanel({
 								onChange={(e) => patch({ name: e.target.value })}
 							/>
 						</label>
-						<label className="grid gap-1.5">
+						<label className="grid min-w-0 grid-cols-1 gap-1.5">
 							<span className="text-xs font-medium text-[var(--inno-text-muted)]">{t("settings.form.modelId", "模型 ID")}</span>
 							<Input
 								size="sm"
@@ -179,7 +175,7 @@ export function ModelParamPanel({
 						</label>
 					</div>
 
-					<div className="grid gap-1 border-t border-[var(--inno-settings-divider)] pt-4">
+					<div className="grid min-w-0 grid-cols-1 gap-1">
 						<h4 className="mb-1 text-sm font-semibold text-[var(--inno-text)]">
 							{t("settings.modelsUi.inputAndThinking", "输入与思考")}
 						</h4>
@@ -215,13 +211,13 @@ export function ModelParamPanel({
 						/>
 					</div>
 
-					<div className="grid gap-3 border-t border-[var(--inno-settings-divider)] pt-4">
+					<div className="grid grid-cols-1 gap-3 border-t border-[var(--inno-settings-divider)] pt-4">
 						<h4 className="text-sm font-semibold text-[var(--inno-text)]">
 							{t("settings.modelsUi.usageLimits", "用量上限")}
 						</h4>
-						<div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-							<label className="grid gap-1.5">
-								<span className="flex items-baseline gap-2">
+						<div className="grid grid-cols-1 gap-4 @min-[430px]/detail:grid-cols-2">
+							<label className="grid min-w-0 grid-cols-1 gap-1.5">
+								<span className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
 									<span className="text-xs font-medium text-[var(--inno-text-muted)]">{t("settings.form.contextWindow", "上下文窗口")}</span>
 									<span className="text-[length:var(--inno-font-size-micro)] text-[var(--inno-text-subtle)]">{t("settings.modelsUi.contextHint", "输入与输出合计")}</span>
 								</span>
@@ -237,8 +233,8 @@ export function ModelParamPanel({
 									<span className="shrink-0 text-xs text-[var(--inno-text-subtle)]">tokens</span>
 								</span>
 							</label>
-							<label className="grid gap-1.5">
-								<span className="flex items-baseline gap-2">
+							<label className="grid min-w-0 grid-cols-1 gap-1.5">
+								<span className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
 									<span className="text-xs font-medium text-[var(--inno-text-muted)]">{t("settings.form.maxTokens", "最大输出")}</span>
 									<span className="text-[length:var(--inno-font-size-micro)] text-[var(--inno-text-subtle)]">{t("settings.modelsUi.maxTokensHint", "单次回复")}</span>
 								</span>
@@ -259,63 +255,46 @@ export function ModelParamPanel({
 				</div>
 			</div>
 
-			{(() => {
-				const footerInner = (
-					<>
-						{error ? (
-							<div role="alert" className="w-full rounded-xl bg-[var(--inno-danger-bg)] px-3 py-2 text-xs text-[var(--inno-danger)]">
-								{error}
-							</div>
-						) : null}
+			<SettingsSubpageFooter padded={padded} footerHost={footerHost}>
+				{error ? (
+					<div role="alert" className="w-full rounded-xl bg-[var(--inno-danger-bg)] px-3 py-2 text-xs text-[var(--inno-danger)]">
+						{error}
+					</div>
+				) : null}
 
-						{mode === "existing" ? (
-							isCurrentDefault ? (
-								<span className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--inno-accent)]">
-									<Check size={14} strokeWidth={2.5} aria-hidden="true" />
-									{t("settings.modelsUi.currentDefault", "当前默认模型")}
-								</span>
-							) : (
-								<label className="flex items-center gap-2 text-xs text-[var(--inno-text-muted)]">
-									<Checkbox checked={makeDefault} onChange={(e) => setMakeDefault(e.target.checked)} />
-									{t("settings.modelsUi.makeDefaultModel", "设为默认模型")}
-								</label>
-							)
-						) : (
-							<span className="text-xs text-[var(--inno-text-subtle)]">
-								{t("settings.modelsUi.applyConnectionHint", "应用后返回提供方配置")}
-							</span>
-						)}
+				{mode === "existing" ? (
+					isCurrentDefault ? (
+						<span className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--inno-accent)]">
+							<Check size={14} strokeWidth={2.5} aria-hidden="true" />
+							{t("settings.modelsUi.currentDefault", "当前默认模型")}
+						</span>
+					) : (
+						<label className="flex items-center gap-2 text-xs text-[var(--inno-text-muted)]">
+							<Checkbox checked={makeDefault} onChange={(e) => setMakeDefault(e.target.checked)} />
+							{t("settings.modelsUi.makeDefaultModel", "设为默认模型")}
+						</label>
+					)
+				) : (
+					<span className="text-xs text-[var(--inno-text-subtle)]">
+						{t("settings.modelsUi.applyConnectionHint", "应用后返回提供方配置")}
+					</span>
+				)}
 
-						<div className="ml-auto flex items-center gap-2">
-							<Button type="button" variant="secondary" size="xs" shape="pill" disabled={saving} onClick={onCancel}>
-								{t("common.cancel", "取消")}
-							</Button>
-							<Button type="button" variant="primary" size="xs" shape="pill" disabled={saving} onClick={() => void handleSubmit()}>
-								{saving
-									? t("common.saving", "保存中…")
-									: mode === "existing"
-										? t("settings.modelsUi.saveChanges", "保存更改")
-										: alreadySelected
-											? t("settings.modelsUi.applyChanges", "应用修改")
-											: t("settings.modelsUi.applyAndSelect", "应用并选中")}
-							</Button>
-						</div>
-					</>
-				);
-				if (!padded && footerHost) {
-					return createPortal(
-						<footer className="border-t border-[var(--inno-settings-divider)] bg-[var(--inno-settings-bg)] px-[clamp(14px,3.5vw,32px)] py-3.5 max-[440px]:px-4 max-[440px]:pb-[calc(12px+env(safe-area-inset-bottom,0px))]">
-							<div className="mx-auto flex w-full max-w-[680px] flex-wrap items-center justify-between gap-3">{footerInner}</div>
-						</footer>,
-						footerHost,
-					);
-				}
-				return (
-					<footer className={`flex shrink-0 flex-wrap items-center justify-between gap-3 border-t border-[var(--inno-settings-divider)] bg-[var(--inno-settings-bg)] ${padded ? "px-6 py-3.5" : "pt-4"}`}>
-						{footerInner}
-					</footer>
-				);
-			})()}
+				<div className="ml-auto flex items-center gap-2">
+					<Button type="button" variant="secondary" size="sm" shape="pill" disabled={saving} onClick={goBack}>
+						{t("common.cancel", "取消")}
+					</Button>
+					<Button type="button" variant="primary" size="sm" shape="pill" disabled={saving} onClick={() => void handleSubmit()}>
+						{saving
+							? t("common.saving", "保存中…")
+							: mode === "existing"
+								? t("settings.modelsUi.saveChanges", "保存更改")
+								: alreadySelected
+									? t("settings.modelsUi.applyChanges", "应用修改")
+									: t("settings.modelsUi.applyAndSelect", "应用并选中")}
+					</Button>
+				</div>
+			</SettingsSubpageFooter>
 		</div>
 	);
 }

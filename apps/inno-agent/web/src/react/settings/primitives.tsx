@@ -1,6 +1,6 @@
-import type { ReactNode } from "react";
+import { createContext, useContext, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { ArrowLeft, ChevronDown } from "lucide-react";
+import { ArrowLeft, ChevronDown, ChevronRight } from "lucide-react";
 import { Button, Collapsible } from "../ui/index.js";
 
 /**
@@ -27,7 +27,7 @@ export function SettingsSection({ title, description, action, children }: {
 				</div>
 				{action ? <div className="shrink-0">{action}</div> : null}
 			</div>
-			<div className="mt-7 grid gap-6">{children}</div>
+			<div className="mt-6 grid grid-cols-1 gap-6">{children}</div>
 		</section>
 	);
 }
@@ -39,7 +39,7 @@ export function SettingsGroup({ title, description, action, children }: {
 	children: ReactNode;
 }) {
 	return (
-		<div className="grid gap-2.5">
+		<div className="grid grid-cols-1 gap-2.5">
 			{title || action ? (
 				<div className="flex items-center justify-between gap-4 px-0.5 max-sm:flex-wrap">
 					<div className="min-w-0 flex-1">
@@ -55,7 +55,7 @@ export function SettingsGroup({ title, description, action, children }: {
 					{action ? <div className="shrink-0">{action}</div> : null}
 				</div>
 			) : null}
-			<div className="grid gap-3">{children}</div>
+			<div className="grid grid-cols-1 gap-3">{children}</div>
 		</div>
 	);
 }
@@ -239,26 +239,72 @@ export function SettingsSubpageBack({
 			size="xs"
 			shape="pill"
 			onClick={onClick}
-			className="-ml-2 w-fit text-inno-text-subtle"
+			className="-ml-2 w-fit max-w-[65%] text-inno-text-subtle"
 		>
-			<ArrowLeft size={14} aria-hidden="true" />
-			<span>{label}</span>
+			<ArrowLeft size={14} className="shrink-0" aria-hidden="true" />
+			<span className="truncate">{label}</span>
 		</Button>
+	);
+}
+
+// Embedded setup steps share the fixed header. Standalone dialogs keep navigation inline.
+export const SettingsHeaderHost = createContext<HTMLElement | null>(null);
+
+export function SettingsSubpageNavigation({ children }: { children: ReactNode }) {
+	const host = useContext(SettingsHeaderHost);
+	return host ? createPortal(children, host) : <>{children}</>;
+}
+
+export function SettingsDetailHeading({
+	backLabel, onBack, title, name, subtitle, icon, action,
+}: {
+	backLabel: string;
+	onBack: () => void;
+	title: string;
+	name: string;
+	subtitle?: string;
+	icon?: ReactNode;
+	action?: ReactNode;
+}) {
+	return (
+		<>
+			<SettingsSubpageNavigation>
+				<div className="flex min-w-0 items-center gap-1 text-xs">
+					<SettingsSubpageBack label={backLabel} onClick={onBack} />
+					<ChevronRight size={13} className="shrink-0 text-inno-text-subtle" aria-hidden="true" />
+					<h3 className="truncate font-semibold text-inno-text">{title}</h3>
+				</div>
+			</SettingsSubpageNavigation>
+			<div className="flex flex-wrap items-center gap-3">
+				{icon && (
+					<span className="flex size-11 shrink-0 items-center justify-center rounded-xl bg-inno-settings-card">
+						{icon}
+					</span>
+				)}
+				<div className="min-w-0 flex-[1_1_140px]">
+					<h4 className="break-words text-lg font-semibold leading-snug tracking-tight text-inno-text">{name}</h4>
+					{subtitle && <p className="mt-1 truncate text-xs text-inno-text-subtle" title={subtitle}>{subtitle}</p>}
+				</div>
+				{action}
+			</div>
+		</>
 	);
 }
 
 /** Footer bar portaled outside SettingsOverlay's scroll pane when footerHost is provided. */
 export function SettingsSubpageFooter({
 	footerHost,
+	padded = false,
 	children,
 }: {
 	footerHost?: HTMLElement | null;
+	padded?: boolean;
 	children: ReactNode;
 }) {
 	if (footerHost) {
 		return createPortal(
-			<footer className="border-t border-[var(--inno-settings-divider)] bg-[var(--inno-settings-bg)] px-[clamp(14px,3.5vw,32px)] py-3.5 max-[440px]:px-4 max-[440px]:pb-[calc(12px+env(safe-area-inset-bottom,0px))]">
-				<div className="mx-auto flex w-full max-w-[680px] flex-wrap items-center justify-between gap-3">
+			<footer className="overflow-hidden border-t border-[var(--inno-settings-divider)] bg-[var(--inno-settings-bg)] px-[clamp(14px,3.5vw,36px)] [scrollbar-gutter:stable_both-edges] py-3.5 max-[440px]:px-4 max-[440px]:pb-[calc(12px+env(safe-area-inset-bottom,0px))]">
+				<div className="mx-auto flex w-full max-w-[728px] flex-wrap items-center justify-between gap-3">
 					{children}
 				</div>
 			</footer>,
@@ -266,7 +312,7 @@ export function SettingsSubpageFooter({
 		);
 	}
 	return (
-		<footer className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-t border-[var(--inno-settings-divider)] bg-[var(--inno-settings-bg)] pt-4">
+		<footer className={`flex shrink-0 flex-wrap items-center justify-between gap-3 border-t border-inno-settings-divider bg-inno-settings-bg ${padded ? "px-6 py-3.5" : "pt-4"}`}>
 			{children}
 		</footer>
 	);

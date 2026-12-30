@@ -60,6 +60,7 @@ import {
 	type RowContextState,
 	SortableModelRow,
 } from "./ModelListCards.js";
+import { useModelPageScroll } from "./model-navigation.js";
 import { ModelParamPanel } from "./ModelParamPanel.js";
 import { findCatalogModel } from "./model-catalog.js";
 import { findPreset, presetDisplayName } from "./provider-presets.js";
@@ -69,7 +70,9 @@ import { findPreset, presetDisplayName } from "./provider-presets.js";
 export function ModelsSettings({ settings, footerHost }: { settings: InnoSettings; footerHost?: HTMLElement | null }) {
 	const { t, i18n } = useTranslation();
 	const [activeTab, setActiveTab] = useState<ModelsTab>("models");
-	const [query, setQuery] = useState("");
+	const [modelQuery, setModelQuery] = useState("");
+	const [providerQuery, setProviderQuery] = useState("");
+	const [query, setQuery] = activeTab === "models" ? [modelQuery, setModelQuery] : [providerQuery, setProviderQuery];
 	const [sortField, setSortField] = useState<SortField | null>(null);
 	const [sortDesc, setSortDesc] = useState(true);
 	const [filterKind, setFilterKind] = useState<FilterKind>("all");
@@ -85,7 +88,8 @@ export function ModelsSettings({ settings, footerHost }: { settings: InnoSetting
 	const triggerRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
 	const restoreFocusPendingRef = useRef(false);
 	const rootRef = useRef<HTMLDivElement>(null);
-	const prevPageRef = useRef("home");
+	useModelPageScroll(rootRef, providerPage ? null : editingModelKey ? "detail" : "home");
+
 
 	const { isSavingModel, storeError } = useSettingsStore(
 		useShallow((s) => ({
@@ -93,17 +97,6 @@ export function ModelsSettings({ settings, footerHost }: { settings: InnoSetting
 			storeError: s.error,
 		})),
 	);
-
-	const pageKey = editingModelKey
-		? `model:${editingModelKey}`
-		: providerPage
-			? (providerPage.type === "add" ? "add" : `edit:${providerPage.providerId}`)
-			: "home";
-	useEffect(() => {
-		if (prevPageRef.current === pageKey) return;
-		prevPageRef.current = pageKey;
-		rootRef.current?.closest(".inno-centered-scroll")?.scrollTo({ top: 0 });
-	}, [pageKey]);
 
 	// Restore focus after closing the in-place ModelParamPanel and remounting the list.
 	useEffect(() => {
@@ -114,21 +107,6 @@ export function ModelsSettings({ settings, footerHost }: { settings: InnoSetting
 		const el = triggerRefs.current.get(`${target.key}:${target.kind}`)
 			?? triggerRefs.current.get(`${target.key}:row`);
 		requestAnimationFrame(() => el?.focus({ preventScroll: true }));
-	}, [editingModelKey]);
-
-	// Close the in-place model parameter sub-view on Escape before SettingsOverlay handles it.
-	useEffect(() => {
-		if (!editingModelKey) return;
-		const onKeyDown = (event: KeyboardEvent) => {
-			if (event.key !== "Escape") return;
-			if (document.querySelector('[role="menu"][data-state="open"]')) return;
-			event.preventDefault();
-			event.stopPropagation();
-			restoreFocusPendingRef.current = true;
-			setEditingModelKey(null);
-		};
-		window.addEventListener("keydown", onKeyDown, true);
-		return () => window.removeEventListener("keydown", onKeyDown, true);
 	}, [editingModelKey]);
 
 	const rawModels = settings.configuredModels ?? [];
@@ -354,7 +332,11 @@ export function ModelsSettings({ settings, footerHost }: { settings: InnoSetting
 					onClose={() => setProviderPage(null)}
 					onSaved={(mode) => {
 						setProviderPage(null);
-						setActiveTab(mode === "add" ? "models" : "providers");
+						if (mode === "add") {
+							setActiveTab("models");
+							setModelQuery("");
+							setFilterKind("all");
+						}
 					}}
 				/>
 			</div>
@@ -511,9 +493,6 @@ export function ModelsSettings({ settings, footerHost }: { settings: InnoSetting
 							value={activeTab}
 							onValueChange={(next) => {
 								setActiveTab(next as ModelsTab);
-								setQuery("");
-								setFilterKind("all");
-								setProviderFilterKind("all");
 							}}
 							items={[
 								{ value: "models", label: `${t("settings.modelsUi.myModels", "我的模型")} ${orderedModels.length}` },
@@ -706,6 +685,11 @@ export function ModelsSettings({ settings, footerHost }: { settings: InnoSetting
 															icon: <SlidersHorizontal size={14} />,
 															separatorBefore: moveItems.length > 0,
 															onSelect: () => openModelEditor(model, "gear"),
+														},
+														{
+															label: t("settings.modelsUi.manageProvider", "管理提供方"),
+															icon: <Pencil size={14} />,
+															onSelect: () => setProviderPage({ type: "edit", providerId: model.provider }),
 														},
 														...(!isDefault ? [{
 															label: t("settings.modelsUi.setDefault", "设为默认"),

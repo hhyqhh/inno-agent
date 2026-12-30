@@ -927,7 +927,7 @@ export const SessionSidebar = memo(function SessionSidebar({ collapsed, overlayO
 						/>
 					) : null}
 				>
-					<div className="inno-sidebar-view inno-session-view flex w-full h-full min-h-0 flex-col overflow-hidden [animation:inno-sidebar-view-in_var(--inno-dur-ui)_var(--inno-ease-out)] [&[hidden]]:hidden bg-inno-sidebar text-inno-text" data-sidebar-row-mode={groupState.rowMode} hidden={visibleSidebarView !== "messages"}>
+					<div className="inno-sidebar-view inno-session-view flex w-full h-full min-h-0 flex-col overflow-hidden [animation:inno-sidebar-view-in_var(--inno-dur-ui)_var(--inno-ease-out)] [&[hidden]]:hidden text-inno-text" data-sidebar-row-mode={groupState.rowMode} hidden={visibleSidebarView !== "messages"}>
 						{sidebarContent}
 					</div>
 					{hasOpenedFiles ? (

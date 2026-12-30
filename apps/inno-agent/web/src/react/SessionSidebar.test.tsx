@@ -1647,7 +1647,7 @@ describe("Sidebar & Search typography and hover-height regression guards", () =>
 		expect(sidebarChromeTsx).toContain("aria-[current=page]:bg-inno-sidebar-active aria-[current=page]:text-[var(--inno-sidebar-title-active)]");
 		expect(sidebarChromeTsx).not.toContain("aria-[current=page]:font-medium");
 		expect(sessionSidebarTsx).toMatch(/inno-sidebar-new-chat-button[^"]*text-\[var\(--inno-sidebar-title-active\)\]/);
-		expect(sidebarCss).toMatch(/\.inno-sidebar-session-card:is\([^)]*:hover[^)]*\)\s*\{[^}]*color-mix\(in srgb,\s*var\(--inno-sidebar-active\)\s*50%,\s*var\(--inno-sidebar-bg\)\);/);
+		expect(sidebarCss).toMatch(/\.inno-sidebar-session-card:is\([^)]*:hover[^)]*\)\s*\{[^}]*color-mix\(in srgb,\s*var\(--inno-sidebar-active\)\s*50%,\s*var\(--inno-sidebar-panel-bg,\s*var\(--inno-sidebar-bg\)\)\);/);
 		expect(sidebarCss).toMatch(/\.inno-sidebar-session-card\[data-active="true"\]\s*\{[^}]*background:\s*var\(--inno-sidebar-active\);/);
 		expect(sidebarItemsTsx).toMatch(/inno-sidebar-title[^"]*text-inno-caption leading-\[18px\] text-\[var\(--inno-sidebar-title-rest\)\] \[html\[data-ui-scale=compact\]_&\]:leading-\[16px\]/);
 		expect(sidebarItemsTsx).toContain("[&:is(:hover,:focus-within,[data-menu-open],[data-state$='-open'],[data-active=true])_.inno-sidebar-title]:text-[var(--inno-sidebar-title-active)]");

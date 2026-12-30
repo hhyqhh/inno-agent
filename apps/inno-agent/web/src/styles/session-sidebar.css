@@ -10,7 +10,7 @@
 	:root[data-ui-scale="compact"] .inno-session-view .sidebar-scroll { --session-single-height: 28px; --session-double-height: 42px; }
 	[data-sidebar-list-view="workspaces"] .inno-sidebar-group-sessions:not(:empty)::before {
 		content: ""; position: absolute; left: calc(var(--session-guide) - 0.5px); top: 2px; bottom: 3px; width: 1px;
-		background: color-mix(in srgb, var(--inno-border-strong) 65%, var(--inno-sidebar-bg)); pointer-events: none;
+		background: color-mix(in srgb, var(--inno-border-strong) 65%, var(--inno-sidebar-panel-bg, var(--inno-sidebar-bg))); pointer-events: none;
 	}
 	[data-sidebar-list-view="workspaces"] .inno-sidebar-group-sessions:not(:empty):not(:has(+ .inno-sidebar-more))::before { bottom: 10px; }
 	:is(.inno-session-view, .inno-session-preview) [data-live="running"] { --session-ink: var(--inno-session-running); }
@@ -22,10 +22,10 @@
 	:is(.inno-session-view, .inno-session-preview) [data-live="pending_takeover"] { --session-ink: var(--inno-session-pending); }
 	:is(.inno-session-view, .inno-session-preview) [data-live="draft"] { --session-ink: var(--inno-session-draft); }
 	.inno-session-view .inno-sidebar-session-card[data-active="true"] .inno-sidebar-activity[data-live="waiting_answer"] { --beacon-cutout: var(--inno-sidebar-active); }
-	[data-sidebar-list-view="workspaces"] .inno-sidebar-group-sessions .inno-sidebar-session-card[data-active="true"] .inno-sidebar-activity[data-live="waiting_answer"] { --beacon-cutout: var(--inno-sidebar-bg); }
+	[data-sidebar-list-view="workspaces"] .inno-sidebar-group-sessions .inno-sidebar-session-card[data-active="true"] .inno-sidebar-activity[data-live="waiting_answer"] { --beacon-cutout: var(--inno-sidebar-panel-bg, var(--inno-sidebar-bg)); }
 	.inno-session-view .inno-sidebar-activity[data-live="waiting_answer"]:not([data-live-restored="true"])::before {
 		content: ""; position: absolute; top: 2.5px; right: 2.5px; z-index: 2; width: 9px; height: 9px;
-		border: 1.5px solid var(--beacon-cutout, var(--inno-sidebar-bg)); border-radius: 9999px;
+		border: 1.5px solid var(--beacon-cutout, var(--inno-sidebar-panel-bg, var(--inno-sidebar-bg))); border-radius: 9999px;
 		background: var(--inno-session-waiting-beacon); pointer-events: none; transform: translate(50%, -50%);
 	}
 	:root[data-effective-motion="full"] .inno-session-view .inno-sidebar-activity[data-live="waiting_answer"]:not([data-live-restored="true"])::after {
@@ -92,7 +92,7 @@
 /* Keep hover softer than active so both states stay distinguishable in dark
    theme (where global --inno-surface-muted matches --inno-sidebar-active). */
 .inno-sidebar-session-card:is(:hover, :focus-within, [data-menu-open], [data-state$="-open"]) {
-	--sidebar-icon-cutout: color-mix(in srgb, var(--inno-sidebar-active) 50%, var(--inno-sidebar-bg));
+	--sidebar-icon-cutout: color-mix(in srgb, var(--inno-sidebar-active) 50%, var(--inno-sidebar-panel-bg, var(--inno-sidebar-bg)));
 	--beacon-cutout: var(--sidebar-icon-cutout);
 	background: var(--sidebar-icon-cutout);
 }
@@ -163,8 +163,8 @@
 
 /* Guide-line centered indicators inside workspace-grouped session lists. */
 [data-sidebar-list-view="workspaces"] .inno-sidebar-group-sessions :is(.inno-sidebar-activity, .inno-sidebar-channel-badge) {
-	--sidebar-icon-cutout: var(--inno-sidebar-bg);
-	--beacon-cutout: var(--inno-sidebar-bg);
+	--sidebar-icon-cutout: var(--inno-sidebar-panel-bg, var(--inno-sidebar-bg));
+	--beacon-cutout: var(--inno-sidebar-panel-bg, var(--inno-sidebar-bg));
 	position: absolute;
 	left: calc(var(--session-guide) - var(--session-indent));
 	top: 50%;
@@ -172,7 +172,7 @@
 	width: 20px;
 	height: 20px;
 	border-radius: 6px;
-	background: var(--inno-sidebar-bg);
+	background: var(--inno-sidebar-panel-bg, var(--inno-sidebar-bg));
 }
 
 [data-sidebar-list-view="workspaces"] .inno-sidebar-group-sessions .inno-sidebar-activity svg:not([data-sidebar-icon="queued"]) { width: 16px; height: 16px; }

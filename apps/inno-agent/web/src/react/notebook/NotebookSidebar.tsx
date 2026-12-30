@@ -325,7 +325,7 @@ export function NotebookSidebar({
 									className={`group/card relative mb-0.5 flex w-full items-stretch rounded-lg transition-colors duration-150 ${
 										selected
 											? "bg-[var(--inno-sidebar-active)]"
-											: "hover:bg-[var(--inno-surface-muted)]"
+											: "hover:bg-[color-mix(in_srgb,var(--inno-sidebar-active)_50%,var(--inno-sidebar-panel-bg,var(--inno-sidebar-bg)))]"
 									}`}
 								>
 									<button

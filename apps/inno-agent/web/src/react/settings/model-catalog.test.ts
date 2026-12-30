@@ -48,6 +48,12 @@ describe("model catalog", () => {
 		expect(findCatalogModel("LongCat-2.5", "longcat")).toMatchObject({ contextWindow: 1048576, supportsImages: true });
 	});
 
+	it("prefills Atlas Cloud's vendor-prefixed gateway ids", () => {
+		expect(findCatalogModel("deepseek-ai/deepseek-v4-flash", "atlascloud")).toMatchObject({ contextWindow: 1048576, maxTokens: 131072, reasoning: true });
+		expect(findCatalogModel("moonshotai/kimi-k3", "atlascloud")).toMatchObject({ supportsImages: true });
+		expect(inferModelMetadata("zai-org/glm-5.3", "atlascloud")).toMatchObject({ contextWindow: 1048576 });
+	});
+
 	it("prefills a matched-only model for a custom endpoint and outside any preset", () => {
 		expect(findCatalogModel("gpt-5.5")).toMatchObject({ contextWindow: 1050000, maxTokens: 128000, reasoning: true, supportsImages: true });
 		expect(findCatalogModel("claude-haiku-4-5")).toMatchObject({ contextWindow: 200000, maxTokens: 64000 });

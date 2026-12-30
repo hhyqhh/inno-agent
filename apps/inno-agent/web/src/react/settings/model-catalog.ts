@@ -159,6 +159,12 @@ export const MODEL_CATALOG: Record<string, CatalogModel[]> = {
 	longcat: [
 		{ id: "LongCat-2.5", name: "LongCat 2.5", contextWindow: 1048576, maxTokens: 131072, reasoning: true, supportsImages: true, recommended: true },
 	],
+	// Atlas Cloud is a gateway: ids carry the vendor prefix exactly as GET /v1/models lists them (checked 2026-12-30).
+	atlascloud: [
+		{ id: "deepseek-ai/deepseek-v4-flash", name: "DeepSeek V4 Flash", contextWindow: 1048576, maxTokens: 131072, reasoning: true, supportsImages: false, recommended: true },
+		{ id: "moonshotai/kimi-k3", name: "Kimi K3", contextWindow: 1048576, maxTokens: 131072, reasoning: true, supportsImages: true },
+		{ id: "zai-org/glm-5.3", name: "GLM-5.3", contextWindow: 1048576, maxTokens: 131072, reasoning: true, supportsImages: false },
+	],
 
 	// The vendors below have no provider preset. Their entries exist only so
 	// that a custom endpoint pointing at them still gets its limits prefilled:

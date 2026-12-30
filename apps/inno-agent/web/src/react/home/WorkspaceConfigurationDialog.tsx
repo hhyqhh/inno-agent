@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 import { getDesktopBridge } from "../../platform/desktop-bridge.js";
 import { motion } from "motion/react";
 import {
-	ArrowLeft, ArrowRight, ArrowUpRight, BookOpenText, Folder, FolderCog, FolderOpen, FolderPlus,
+	ArrowLeft, ArrowRight, ArrowUpRight, BookOpenText, FolderCog, FolderOpen, FolderPlus,
 	NotebookPen, Plus, RotateCcw, Sparkles, Terminal, X,
 } from "lucide-react";
 import { ApiError } from "../../api/client.js";
@@ -762,33 +762,32 @@ export function WorkspaceConfigurationDialog({ workspace, initialName, workspace
 												{locationMode === "external" ? t("workspace.locationBadgeExternal") : t("workspace.locationBadgeManaged")}
 											</span>
 										</div>
-										<div className="inno-ws-location-summary flex items-center gap-3 py-2.5 px-3 rounded-[10px] bg-inno-surface-muted max-[641px]:flex-wrap">
-											<span className="shrink-0" aria-hidden="true">
-												{locationMode === "external" ? <FolderOpen size={16} /> : <Folder size={16} />}
-											</span>
+										<div className="inno-ws-location-summary flex items-center gap-3 min-h-[76px] rounded-xl border border-inno-border bg-inno-surface px-4 py-3 max-[641px]:flex-wrap max-[641px]:p-3">
+											<WorkspaceIllustration kind={locationMode} selected={Boolean(displayedLocationPath)} />
 											<div className="min-w-0 flex-1">
 												<div className="truncate text-sm font-medium text-[var(--inno-text)]">
 													{folderBaseName(displayedLocationPath) || workspace.name}
 												</div>
 												<Tooltip label={displayedLocationPath} tier="passive" onlyWhenTruncated disabled={!displayedLocationPath}>
-													<div className="truncate text-xs text-[var(--inno-text-subtle)]">
+													<div className="mt-0.5 truncate text-xs text-[var(--inno-text-subtle)]">
 														{displayedLocationPath}
 													</div>
 												</Tooltip>
 											</div>
-											<div className="flex shrink-0 items-center gap-1 max-[641px]:flex-wrap max-[641px]:max-w-full">
+											<div className="flex shrink-0 items-center gap-1.5 max-[641px]:flex-wrap max-[641px]:max-w-full">
 												{canOpenFolder ? (
-													<Button variant="ghost" size="xs" disabled={busy} onClick={() => void getDesktopBridge()?.openWorkspaceFolder?.(workspace.id)}>
-														{t("workspace.openFolder")}
+													<Button variant="ghost" size="xs" shape="pill" disabled={busy} onClick={() => void getDesktopBridge()?.openWorkspaceFolder?.(workspace.id)}>
+														<FolderOpen size={14} aria-hidden="true" />
+														<span>{t("workspace.openFolder")}</span>
 													</Button>
 												) : null}
 												{canPickFolder ? (
-													<Button variant="ghost" size="xs" disabled={busy} onClick={() => void pickFolderForRebind()}>
+													<Button variant="secondary" size="xs" shape="pill" disabled={busy} onClick={() => void pickFolderForRebind()}>
 														{t("workspace.changeLocation")}
 													</Button>
 												) : null}
 												{canPickFolder && locationMode === "external" ? (
-													<Button variant="ghost" size="xs" disabled={busy} onClick={() => setPendingLocationChange({ kind: "managed" })}>
+													<Button variant="ghost" size="xs" shape="pill" disabled={busy} onClick={() => setPendingLocationChange({ kind: "managed" })}>
 														{t("workspace.switchToManaged")}
 													</Button>
 												) : null}

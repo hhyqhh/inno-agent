@@ -317,7 +317,7 @@ export function ModelPicker({
 						<span
 							className={`inno-composer-model-thinking shrink-0 whitespace-nowrap text-inno-text-faint ${
 								isMaxThinking
-									? `font-medium ${MAX_THINKING_TEXT_GRADIENT}`
+									? `font-semibold ${MAX_THINKING_TEXT_GRADIENT}`
 									: "font-normal"
 							}`}
 							data-testid="composer-model-thinking"

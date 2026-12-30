@@ -62,7 +62,7 @@
 	--inno-slider-thumb-end: #f6f8fc;
 	--inno-slider-core-peak: #a78bfa;
 	--inno-slider-seat-glow: rgba(104, 70, 255, 0.28);
-	--inno-thinking-max-gradient: linear-gradient(105deg, #0284c7 0%, #4f46e5 50%, #c026d3 100%);
+	--inno-thinking-max-gradient: linear-gradient(90deg, #007cf0 0%, #7c3aed 48%, #f43f5e 100%);
 	--inno-switch-on: var(--inno-accent);
 	--inno-switch-off: rgba(31, 31, 31, 0.16);
 
@@ -121,7 +121,6 @@
 	--inno-reminder-check-hover: rgba(255, 219, 152, 0.22);
 	--inno-ask-gradient: linear-gradient(113deg, color-mix(in srgb, #e7f5ff 50%, var(--inno-surface)), var(--inno-surface) 46%, color-mix(in srgb, #f3efff 52%, var(--inno-surface)));
 	--inno-ask-border-gradient: linear-gradient(105deg, rgba(143, 202, 254, 0.52), rgba(186, 172, 250, 0.46), rgba(228, 204, 252, 0.5));
-	--inno-quick-skills-dock-bg: linear-gradient(113deg, #edf5ff, #f2f4ff 65%, #f5f1ff);
 	--inno-cover-slide-bg: radial-gradient(circle at 85% 42%, #c2e0ff, transparent 54%), linear-gradient(130deg, #f1f8ff, #d6eaff);
 	--inno-cover-slide-fg: #164490;
 	--inno-cover-slide-muted: #477bc8;
@@ -143,8 +142,7 @@
 	--inno-terminal-tab-active-bg: #ffffff;
 	--inno-terminal-tab-hover-bg: rgba(15, 23, 42, 0.045);
 	--inno-terminal-divider: rgba(15, 23, 42, 0.07);
-	--inno-quick-skills-dock-bg: linear-gradient(113deg, #edf5ff, #f2f4ff 65%, #f5f1ff);
-	--inno-thinking-max-gradient: linear-gradient(105deg, #0284c7 0%, #4f46e5 50%, #c026d3 100%);
+	--inno-thinking-max-gradient: linear-gradient(90deg, #007cf0 0%, #7c3aed 48%, #f43f5e 100%);
 	--inno-smart-agent-bc: #8b5cf6;
 	--inno-smart-session-bc: var(--smart-type-session, #0ea5e9);
 
@@ -230,7 +228,7 @@
 	--inno-slider-thumb-end: #eceff6;
 	--inno-slider-core-peak: #c4b5fd;
 	--inno-slider-seat-glow: rgba(139, 108, 245, 0.36);
-	--inno-thinking-max-gradient: linear-gradient(105deg, #38bdf8 0%, #818cf8 50%, #e879f9 100%);
+	--inno-thinking-max-gradient: linear-gradient(90deg, #38bdf8 0%, #a78bfa 48%, #fb7185 100%);
 	--inno-switch-on: #4a86e8;
 	--inno-switch-off: rgba(255, 255, 255, 0.18);
 
@@ -288,7 +286,6 @@
 	--inno-reminder-check-hover: rgba(245, 158, 11, 0.2);
 	--inno-ask-gradient: linear-gradient(113deg, color-mix(in srgb, #172738 56%, var(--inno-surface)), var(--inno-surface) 48%, color-mix(in srgb, #2a243a 56%, var(--inno-surface)));
 	--inno-ask-border-gradient: linear-gradient(105deg, rgba(96, 165, 250, 0.35), rgba(167, 139, 250, 0.35), rgba(244, 165, 130, 0.28));
-	--inno-quick-skills-dock-bg: linear-gradient(125deg, #213047, #2b2944);
 	--inno-cover-slide-bg: radial-gradient(circle at 85% 42%, #24406b, transparent 58%), linear-gradient(130deg, #1b283d, #22324d);
 	--inno-cover-slide-fg: #dceaff;
 	--inno-cover-slide-muted: #93b8f5;

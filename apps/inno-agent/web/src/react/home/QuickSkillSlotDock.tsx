@@ -201,7 +201,7 @@ export function QuickSkillSlotDock({
 	const incomingSkill = incomingName ? skillByName.get(incomingName) : undefined;
 
 	return (
-		<section className="mx-[26px] flex-none rounded-2xl bg-[image:var(--inno-quick-skills-dock-bg)] px-4 pt-3.5 pb-4 max-[660px]:mx-4 max-[660px]:p-3">
+		<section className="mx-[26px] flex-none rounded-2xl border border-inno-border bg-inno-card px-4 pt-3.5 pb-4 max-[660px]:mx-4 max-[660px]:p-3">
 			<div className="mb-3 flex h-6 items-center justify-between gap-3">
 				<div className="flex min-w-0 items-center gap-3.5 whitespace-nowrap" aria-live="polite">
 					{incomingSkill ? (

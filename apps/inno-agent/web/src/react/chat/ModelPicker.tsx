@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { memo, useEffect, useId, useRef, useState } from "react";
 import { Check, ChevronDown, Cpu, Settings2, Star } from "lucide-react";
 import { AnimatePresence, motion, type Transition } from "motion/react";
 import { useTranslation } from "react-i18next";
@@ -30,6 +30,8 @@ export interface ModelPickerProps {
 	onSelect: (model: InnoModelInfo) => void;
 	/** Set the current model's chat thinking level; null clears it back to the model's default. */
 	onThinkingLevelChange: (level: InnoThinkingLevel | null) => void;
+	/** When false, selecting the model's default level passes it verbatim instead of null (used by btw overrides). */
+	clearOnDefault?: boolean;
 	isSavingModel: boolean;
 	isSavingThinkingLevel: boolean;
 	/** Model switches are locked, e.g. while a turn is streaming. */
@@ -37,48 +39,93 @@ export interface ModelPickerProps {
 	onOpenSettings: () => void;
 }
 
+// Rely on `-webkit-text-fill-color: transparent` rather than `color: transparent`
+// so switching off max never transitions text color from invisible alpha 0.
+const MAX_THINKING_TEXT_GRADIENT =
+	"bg-[image:var(--inno-thinking-max-gradient)] bg-clip-text [-webkit-text-fill-color:transparent]";
+
+const modelKey = (model: InnoModelInfo) => JSON.stringify([model.provider, model.id]);
+
+interface ModelOptionListProps {
+	models: InnoModelInfo[];
+	selectedKey: string;
+	locked: boolean;
+	isSavingModel: boolean;
+	onSelect: (model: InnoModelInfo) => void;
+	label: string;
+}
+
+const ModelOptionList = memo(function ModelOptionList({
+	models,
+	selectedKey,
+	locked,
+	isSavingModel,
+	onSelect,
+	label,
+}: ModelOptionListProps) {
+	return (
+		<div role="listbox" aria-label={label} className="inno-composer-model-list flex min-h-0 max-h-[264px] flex-col gap-0.5 overflow-x-hidden overflow-y-auto">
+			{models.map((model) => {
+				const selected = modelKey(model) === selectedKey;
+				const hasProviderBrand = Boolean(findPreset(model.provider)?.iconSrc);
+				return (
+					<MenuOption
+						key={modelKey(model)}
+						role="option"
+						aria-selected={selected}
+						aria-disabled={locked || undefined}
+						className="inno-composer-model-option min-h-9 gap-[9px] rounded-[9px] px-2.5 py-[5px] text-inno-caption font-normal leading-[1.4] text-inno-text"
+						onClick={() => {
+							if (isSavingModel || locked) return;
+							onSelect(model);
+						}}
+					>
+						<span className="inno-composer-model-option-icon inline-flex h-[18px] w-[18px] flex-none items-center justify-center text-inno-text-subtle" aria-hidden="true"><ModelProviderIcon provider={model.provider} modelId={model.id} size={18} /></span>
+						<span className="inno-composer-model-option-name-wrap inline-flex min-w-0 flex-1 items-center gap-[5px]">
+							<span className="inno-composer-model-option-name min-w-0 overflow-hidden text-ellipsis whitespace-nowrap">{model.name || model.id}</span>
+							{!hasProviderBrand ? (
+								<Star size={11} fill="currentColor" strokeWidth={1.5} className="inno-composer-model-option-custom-star flex-none text-[var(--inno-art-gold)]" aria-hidden="true" />
+							) : null}
+						</span>
+						{selected ? <Check size={15} strokeWidth={2.2} className="inno-composer-model-option-check flex-none text-inno-text" aria-hidden="true" /> : null}
+					</MenuOption>
+				);
+			})}
+		</div>
+	);
+});
+
 interface ThinkingLevelSectionProps {
 	currentModel: InnoModelInfo;
 	selectedKey: string;
 	thinkingOptions: readonly SliderOption<InnoThinkingLevel>[];
 	currentLevel: InnoThinkingLevel;
-	open: boolean;
+	displayLevel: InnoThinkingLevel;
+	isMaxThinking: boolean;
 	locked: boolean;
 	busy: boolean;
-	onThinkingLevelChange: (level: InnoThinkingLevel | null) => void;
+	onPreviewLevel: (level: InnoThinkingLevel) => void;
+	onCommitLevel: (level: InnoThinkingLevel) => void;
 	sectionTransition: Transition;
 }
 
 /**
- * Isolated thinking-level section so live slider preview updates never re-render
- * the model list above it.
+ * Thinking-level slider and rolling status pill inside the model popover.
  */
 function ThinkingLevelSection({
 	currentModel,
 	selectedKey,
 	thinkingOptions,
 	currentLevel,
-	open,
+	displayLevel,
+	isMaxThinking,
 	locked,
 	busy,
-	onThinkingLevelChange,
+	onPreviewLevel,
+	onCommitLevel,
 	sectionTransition,
 }: ThinkingLevelSectionProps) {
 	const { t } = useTranslation();
-	// Track live drag/keyboard previews so the rolling label updates immediately before commit.
-	const [previewLevel, setPreviewLevel] = useState<InnoThinkingLevel | null>(null);
-	const wasBusyRef = useRef(false);
-	useEffect(() => {
-		setPreviewLevel(null);
-	}, [selectedKey, currentLevel, open]);
-	useEffect(() => {
-		// Reset the optimistic slider position once a save settles, even if it failed and currentLevel did not change.
-		if (wasBusyRef.current && !busy) {
-			setPreviewLevel(null);
-		}
-		wasBusyRef.current = busy;
-	}, [busy]);
-	const displayLevel = previewLevel ?? currentLevel;
 	const displayIndex = Math.max(0, thinkingOptions.findIndex((option) => option.value === displayLevel));
 	const [rollState, setRollState] = useState<{
 		selectedKey: string;
@@ -99,18 +146,6 @@ function ThinkingLevelSection({
 		});
 	}
 	const displayTier = locked ? "off" : sliderTierForIndex(displayIndex, thinkingOptions.length);
-	const isMaxThinking =
-		thinkingOptions.length > 1 &&
-		displayLevel === thinkingOptions[thinkingOptions.length - 1]?.value;
-	const commitThinkingLevel = (level: InnoThinkingLevel) => {
-		if (level === currentModel.chatThinkingLevel) {
-			setPreviewLevel(null);
-			return;
-		}
-		setPreviewLevel(level);
-		// Landing back on the model's default level clears the chat-level override.
-		onThinkingLevelChange(level === currentModel.thinkingLevel ? null : level);
-	};
 
 	const maxBadgeActive = isMaxThinking && !locked;
 	const valueToneClass = maxBadgeActive
@@ -141,7 +176,7 @@ function ThinkingLevelSection({
 							label={thinkingLevelText(t, displayLevel, currentModel.thinkingLabels)}
 							direction={rollState.direction}
 							className="justify-items-center"
-							textClassName={maxBadgeActive ? "font-semibold bg-[linear-gradient(90deg,var(--inno-slider-fill)_0%,var(--inno-slider-fill-max)_100%)] bg-clip-text text-transparent [-webkit-text-fill-color:transparent]" : undefined}
+							textClassName={maxBadgeActive ? `font-semibold ${MAX_THINKING_TEXT_GRADIENT}` : undefined}
 						/>
 					</span>
 				</div>
@@ -150,8 +185,8 @@ function ThinkingLevelSection({
 						aria-label={t("chat.thinkingLevel")}
 						options={thinkingOptions}
 						value={currentLevel}
-						onValueChange={setPreviewLevel}
-						onValueCommit={commitThinkingLevel}
+						onValueChange={onPreviewLevel}
+						onValueCommit={onCommitLevel}
 						disabled={locked}
 						busy={busy}
 					/>
@@ -176,6 +211,7 @@ export function ModelPicker({
 	onOpenChange,
 	onSelect,
 	onThinkingLevelChange,
+	clearOnDefault = true,
 	isSavingModel,
 	isSavingThinkingLevel,
 	locked,
@@ -185,7 +221,6 @@ export function ModelPicker({
 	const headingId = useId();
 	const uiTransition = useUITransition();
 	const sectionTransition = useUITransition("modal");
-	const modelKey = (model: InnoModelInfo) => JSON.stringify([model.provider, model.id]);
 	const selectedKey = currentModel ? modelKey(currentModel) : "";
 	const triggerLabel = currentModel
 		? (currentModel.name || currentModel.id)
@@ -200,17 +235,97 @@ export function ModelPicker({
 	const currentLevel = currentModel ? effectiveThinkingLevel(currentModel, activeThinkingLevel) : undefined;
 	const thinkingBusy = isSavingThinkingLevel || isSavingModel;
 
+	// Hold live drag/keyboard previews and optimistic post-commit values here so
+	// both the trigger summary and the popover badge stay in sync until settled.
+	const [preview, setPreview] = useState<{
+		selectedKey: string;
+		level: InnoThinkingLevel;
+		committed: boolean;
+	} | null>(null);
+	const wasThinkingBusyRef = useRef(false);
+	const wasOpenRef = useRef(open);
+	useEffect(() => {
+		setPreview(null);
+	}, [selectedKey, currentLevel]);
+	useEffect(() => {
+		const prevOpen = wasOpenRef.current;
+		wasOpenRef.current = open;
+		if (prevOpen && !open) {
+			// Drop uncommitted drag previews on close, while keeping in-flight
+			// committed values so the trigger never flickers back mid-save.
+			setPreview((prev) => (prev?.committed ? prev : null));
+		} else if (!prevOpen && open && !thinkingBusy) {
+			setPreview(null);
+		}
+	}, [open, thinkingBusy]);
+	useEffect(() => {
+		// Reset the optimistic slider position once a save settles, even if it failed and currentLevel did not change.
+		if (wasThinkingBusyRef.current && !thinkingBusy) {
+			setPreview(null);
+		}
+		wasThinkingBusyRef.current = thinkingBusy;
+	}, [thinkingBusy]);
+
+	const activePreviewLevel =
+		preview && preview.selectedKey === selectedKey && thinkingOptions?.some((option) => option.value === preview.level)
+			? preview.level
+			: undefined;
+	const displayLevel = activePreviewLevel ?? currentLevel;
+	const hasMultipleThinkingStops = Boolean(thinkingOptions && thinkingOptions.length > 1);
+	const isMaxThinking = Boolean(
+		hasMultipleThinkingStops &&
+		displayLevel &&
+		displayLevel === thinkingOptions?.[thinkingOptions.length - 1]?.value,
+	);
+	// Fixed single-stop reasoning models omit the trigger tag to avoid redundant chrome.
+	const triggerThinkingLabel =
+		currentModel && hasMultipleThinkingStops && displayLevel
+			? thinkingLevelText(t, displayLevel, currentModel.thinkingLabels)
+			: null;
+	const triggerAriaLabel = triggerThinkingLabel
+		? `${t("chat.selectModel")} · ${triggerLabel} · ${t("chat.thinkingLevel")} ${triggerThinkingLabel}`
+		: `${t("chat.selectModel")} · ${triggerLabel}`;
+
+	const handleThinkingPreview = (level: InnoThinkingLevel) => {
+		setPreview({ selectedKey, level, committed: false });
+	};
+	const handleThinkingCommit = (level: InnoThinkingLevel) => {
+		if (!currentModel) return;
+		if (level === currentModel.chatThinkingLevel) {
+			setPreview(null);
+			return;
+		}
+		setPreview({ selectedKey, level, committed: true });
+		// Landing back on the model's default level clears the chat-level override
+		// in main chat; btw passes clearOnDefault={false} so it does not bounce back
+		// to the main model's chatThinkingLevel.
+		onThinkingLevelChange(clearOnDefault && level === currentModel.thinkingLevel ? null : level);
+	};
+
 	return (
 		<Popover open={open && models.length > 0} onOpenChange={onOpenChange}>
 			<PopoverTrigger asChild>
 				<button
 					type="button"
 					className="inno-composer-model-trigger inno-composer-subrow-control flex h-8 shrink-0 items-center gap-1.5 rounded-lg border-0 bg-transparent px-2 text-inno-caption text-inno-text-muted transition-[background-color,color] duration-[var(--inno-dur-ui)] ease-inno-out enabled:hover:bg-inno-surface-muted enabled:hover:text-inno-text aria-[expanded=true]:bg-inno-surface-muted aria-[expanded=true]:text-inno-text disabled:cursor-not-allowed disabled:opacity-60"
-					aria-label={`${t("chat.selectModel")} · ${triggerLabel}`}
+					aria-label={triggerAriaLabel}
 					disabled={triggerDisabled}
 				>
 					{currentModel ? <ModelProviderIcon provider={currentModel.provider} modelId={currentModel.id} /> : <Cpu size={15} aria-hidden="true" />}
 					<span className="inno-composer-model-label min-w-0 truncate whitespace-nowrap">{triggerLabel}</span>
+					{triggerThinkingLabel ? (
+						<span
+							className={`inno-composer-model-thinking shrink-0 whitespace-nowrap text-inno-text-faint ${
+								isMaxThinking
+									? `font-medium ${MAX_THINKING_TEXT_GRADIENT}`
+									: "font-normal"
+							}`}
+							data-testid="composer-model-thinking"
+							data-max={isMaxThinking ? "true" : undefined}
+						>
+							{triggerThinkingLabel}
+						</span>
+					) : null}
 					<motion.span className="inno-composer-model-chevron inline-flex shrink-0" animate={{ rotate: open ? 180 : 0 }} transition={uiTransition}>
 						<ChevronDown size={13} aria-hidden="true" />
 					</motion.span>
@@ -225,46 +340,28 @@ export function ModelPicker({
 						<span>{t("chat.manageModels")}</span>
 					</button>
 				</header>
-				<div role="listbox" aria-label={t("chat.selectModel")} className="inno-composer-model-list flex min-h-0 max-h-[264px] flex-col gap-0.5 overflow-x-hidden overflow-y-auto">
-					{models.map((model) => {
-						const selected = modelKey(model) === selectedKey;
-						const hasProviderBrand = Boolean(findPreset(model.provider)?.iconSrc);
-						return (
-							<MenuOption
-								key={modelKey(model)}
-								role="option"
-								aria-selected={selected}
-								aria-disabled={locked || undefined}
-								className="inno-composer-model-option min-h-9 gap-[9px] rounded-[9px] px-2.5 py-[5px] text-inno-caption font-normal leading-[1.4] text-inno-text"
-								onClick={() => {
-									if (isSavingModel || locked) return;
-									onSelect(model);
-								}}
-							>
-								<span className="inno-composer-model-option-icon inline-flex h-[18px] w-[18px] flex-none items-center justify-center text-inno-text-subtle" aria-hidden="true"><ModelProviderIcon provider={model.provider} modelId={model.id} size={18} /></span>
-								<span className="inno-composer-model-option-name-wrap inline-flex min-w-0 flex-1 items-center gap-[5px]">
-									<span className="inno-composer-model-option-name min-w-0 overflow-hidden text-ellipsis whitespace-nowrap">{model.name || model.id}</span>
-									{!hasProviderBrand ? (
-										<Star size={11} fill="currentColor" strokeWidth={1.5} className="inno-composer-model-option-custom-star flex-none text-[var(--inno-art-gold)]" aria-hidden="true" />
-									) : null}
-								</span>
-								{selected ? <Check size={15} strokeWidth={2.2} className="inno-composer-model-option-check flex-none text-inno-text" aria-hidden="true" /> : null}
-							</MenuOption>
-						);
-					})}
-				</div>
+				<ModelOptionList
+					models={models}
+					selectedKey={selectedKey}
+					locked={locked}
+					isSavingModel={isSavingModel}
+					onSelect={onSelect}
+					label={t("chat.selectModel")}
+				/>
 				<AnimatePresence initial={false}>
-					{currentModel && thinkingOptions && currentLevel ? (
+					{currentModel && thinkingOptions && currentLevel && displayLevel ? (
 						<ThinkingLevelSection
 							key="thinking-section"
 							currentModel={currentModel}
 							selectedKey={selectedKey}
 							thinkingOptions={thinkingOptions}
 							currentLevel={currentLevel}
-							open={open}
+							displayLevel={displayLevel}
+							isMaxThinking={isMaxThinking}
 							locked={locked}
 							busy={thinkingBusy}
-							onThinkingLevelChange={onThinkingLevelChange}
+							onPreviewLevel={handleThinkingPreview}
+							onCommitLevel={handleThinkingCommit}
 							sectionTransition={sectionTransition}
 						/>
 					) : null}

@@ -6,6 +6,7 @@ import {
 	DISCLOSURE_ANIM_END_EVENT,
 	DISCLOSURE_ANIM_START_EVENT,
 	DISCLOSURE_TOP_GUTTER_PX,
+	OPENUI_CARD_REVEAL_EVENT,
 	STICK_TO_BOTTOM_THRESHOLD_PX,
 	clampPinToDisclosureAnchor,
 	computeExpandDownScrollTop,
@@ -261,6 +262,42 @@ export function useChatScroll({
 			if (!activeDisclosureTransitionsRef.current.delete(event.target)) return;
 			syncDisclosureAnimating();
 		};
+		const onOpenUiCardReveal = (event: Event) => {
+			if (!shouldStickToBottomRef.current) return;
+			if (!(event.target instanceof Element)) return;
+			// Anchor the revealed card top against the top gutter so tall cards
+			// (and trailing prose) do not yank the user straight to the bottom;
+			// short cards that fit inside one viewport keep normal bottom-pinning.
+			const cardTopOffset = event.target.getBoundingClientRect().top - el.getBoundingClientRect().top;
+			const clamped = clampPinToDisclosureAnchor({
+				scrollTop: el.scrollTop,
+				anchorTopOffset: cardTopOffset,
+				minAnchorTopOffset: DISCLOSURE_TOP_GUTTER_PX,
+			});
+			disclosureGestureCutoffRef.current = Math.max(performance.now(), lastUserScrollGestureRef.current);
+			if (clamped.clamped) {
+				el.scrollTop = clamped.nextScrollTop;
+				shouldStickToBottomRef.current = false;
+				clearDisclosureAnchor();
+				setShowLatestButton(distanceFromScrollBottom(el) >= STICK_TO_BOTTOM_THRESHOLD_PX);
+				return;
+			}
+			clearDisclosureAnchor();
+			const initialScrollHeight = el.scrollHeight;
+			disclosureAnchorRef.current = {
+				mode: "pin-bottom",
+				element: event.target,
+				minTopOffset: DISCLOSURE_TOP_GUTTER_PX,
+				bottomInset: 0,
+				initialTopOffset: cardTopOffset,
+				initialScrollHeight,
+				lastScrollHeight: initialScrollHeight,
+			};
+			disclosureAnchorTimerRef.current = window.setTimeout(() => {
+				disclosureAnchorRef.current = null;
+				disclosureAnchorTimerRef.current = null;
+			}, 1200);
+		};
 		const mark = () => {
 			lastUserScrollGestureRef.current = performance.now();
 			disclosureGestureCutoffRef.current = 0;
@@ -378,6 +415,7 @@ export function useChatScroll({
 		el.addEventListener("transitioncancel", onTransitionFinish);
 		el.addEventListener(DISCLOSURE_ANIM_START_EVENT, onDisclosureAnimStart);
 		el.addEventListener(DISCLOSURE_ANIM_END_EVENT, onDisclosureAnimEnd);
+		el.addEventListener(OPENUI_CARD_REVEAL_EVENT, onOpenUiCardReveal);
 		window.addEventListener("pointerup", onPointerUp);
 		return () => {
 			clearDisclosureAnchor();
@@ -393,6 +431,7 @@ export function useChatScroll({
 			el.removeEventListener("transitioncancel", onTransitionFinish);
 			el.removeEventListener(DISCLOSURE_ANIM_START_EVENT, onDisclosureAnimStart);
 			el.removeEventListener(DISCLOSURE_ANIM_END_EVENT, onDisclosureAnimEnd);
+			el.removeEventListener(OPENUI_CARD_REVEAL_EVENT, onOpenUiCardReveal);
 			window.removeEventListener("pointerup", onPointerUp);
 		};
 	}, [currentSessionId, isWelcome, clearDisclosureAnchor, clearDisclosureAnimating]);

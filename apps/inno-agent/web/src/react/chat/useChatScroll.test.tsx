@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { DISCLOSURE_ANIM_END_EVENT, DISCLOSURE_ANIM_START_EVENT } from "./chat-scroll.js";
+import { DISCLOSURE_ANIM_END_EVENT, DISCLOSURE_ANIM_START_EVENT, OPENUI_CARD_REVEAL_EVENT } from "./chat-scroll.js";
 import { useChatScroll } from "./useChatScroll.js";
 
 vi.mock("../../stores/chat-store.js", () => ({
@@ -361,6 +361,52 @@ describe("useChatScroll disclosure animation tracking and ceiling skip", () => {
 
 			card.dispatchEvent(new Event(DISCLOSURE_ANIM_END_EVENT, { bubbles: true }));
 			expect(scroll.hasAttribute("data-disclosure-animating")).toBe(false);
+		} finally {
+			if (origScrollHeight) Object.defineProperty(HTMLElement.prototype, "scrollHeight", origScrollHeight);
+			if (origClientHeight) Object.defineProperty(HTMLElement.prototype, "clientHeight", origClientHeight);
+			if (origScrollTop) Object.defineProperty(HTMLElement.prototype, "scrollTop", origScrollTop);
+		}
+	});
+
+	it("anchors the viewport to a tall OpenUI card top on reveal instead of pinning to the bottom", () => {
+		let scrollHeight = 1400;
+		let scrollTop = 900; // Already jumped to bottom (1400 - 500) before reveal event arrives.
+		const origScrollHeight = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "scrollHeight");
+		const origClientHeight = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "clientHeight");
+		const origScrollTop = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "scrollTop");
+		Object.defineProperty(HTMLElement.prototype, "scrollHeight", {
+			configurable: true,
+			get() { return this.dataset?.testid === "scroll" ? scrollHeight : 0; },
+		});
+		Object.defineProperty(HTMLElement.prototype, "clientHeight", {
+			configurable: true,
+			get() { return this.dataset?.testid === "scroll" ? 500 : 0; },
+		});
+		Object.defineProperty(HTMLElement.prototype, "scrollTop", {
+			configurable: true,
+			get() { return this.dataset?.testid === "scroll" ? scrollTop : 0; },
+			set(value: number) {
+				if (this.dataset?.testid === "scroll") scrollTop = Math.max(0, Math.min(value, scrollHeight - 500));
+			},
+		});
+		try {
+			const view = render(<TestHarness />);
+			const scroll = view.getByTestId("scroll");
+			const card = view.getByTestId("question-card");
+			let cardLayoutTop = 700;
+			vi.spyOn(scroll, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 600, 500));
+			vi.spyOn(card, "getBoundingClientRect").mockImplementation(() => new DOMRect(0, cardLayoutTop - scrollTop, 560, 680));
+
+			// Card top is at 700 - 900 = -200px (pushed above viewport). Reveal must pull back to 700 - 16 = 684.
+			card.dispatchEvent(new Event(OPENUI_CARD_REVEAL_EVENT, { bubbles: true }));
+			expect(scrollTop).toBe(684);
+
+			// Subsequent growth (e.g. trailing prose) must NOT yank scrollTop back to the bottom.
+			scrollHeight = 1600;
+			act(() => {
+				roCallbacks[0]!([], {} as ResizeObserver);
+			});
+			expect(scrollTop).toBe(684);
 		} finally {
 			if (origScrollHeight) Object.defineProperty(HTMLElement.prototype, "scrollHeight", origScrollHeight);
 			if (origClientHeight) Object.defineProperty(HTMLElement.prototype, "clientHeight", origClientHeight);

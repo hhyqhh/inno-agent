@@ -470,6 +470,9 @@ describe("AgentTraceTimeline", () => {
 		expect(shimmer?.getAttribute("aria-hidden")).toBe("true");
 		expect(shimmer?.querySelector(".inno-trace-title-shimmer-mask")).not.toBeNull();
 		expect(shimmer?.querySelector(".inno-trace-title-shimmer-text")?.textContent).toBe("正在思考");
+		const verbClasses = title?.querySelector(".inno-trace-row-verb")?.className.split(/\s+/) ?? [];
+		expect(verbClasses).toContain("text-inno-text-muted");
+		expect(verbClasses).not.toContain("text-inno-text");
 		expect(document.querySelector(".inno-trace-row-details")).toBeNull();
 	});
 
@@ -543,6 +546,15 @@ describe("AgentTraceTimeline", () => {
 		expect(shimmering?.textContent).toContain("printf hello");
 		expect(shimmering?.querySelector(".inno-trace-title-shimmer")?.textContent).toBe("正在执行");
 		expect(document.querySelectorAll(".inno-trace-row-title .inno-trace-title-shimmer")).toHaveLength(1);
+		// Run header live preview shimmers the running bash step in muted tone; expanding reveals completed read in subtle tone.
+		expect(shimmering?.querySelector(".inno-trace-row-verb")?.className.split(/\s+/)).toContain("text-inno-text-muted");
+		const toggle = document.querySelector<HTMLButtonElement>(".inno-trace-run .inno-trace-row-toggle");
+		if (toggle) {
+			fireEvent.click(toggle);
+			const memberVerbs = [...document.querySelectorAll(".inno-trace-run-members .inno-trace-row-verb")].map((el) => el.className.split(/\s+/));
+			expect(memberVerbs[0]).toContain("text-inno-text-subtle");
+			expect(memberVerbs[1]).toContain("text-inno-text-muted");
+		}
 	});
 
 	it("shimmers an open tool row even when the sending flag is unavailable", () => {
@@ -1467,5 +1479,67 @@ describe("AgentTraceTimeline", () => {
 			if (before === undefined) delete document.documentElement.dataset.theme;
 			else document.documentElement.dataset.theme = before;
 		}
+	});
+
+	it("shows the OpenUI planning hint only during live thinking with strong intent, and hands off once the fence starts", () => {
+		const planning: ChatTraceStep = {
+			id: "t-openui",
+			kind: "thinking",
+			status: "active",
+			title: "思考",
+			text: "I will use openui-lang to build an interactive slope diagram.",
+		};
+		const view = render(<AgentTraceTimeline isSending openUiEnabled steps={[planning]} />);
+		expect(document.body.textContent).toContain("思考中 · 构思交互界面…");
+
+		// Disabled plugin suppresses the hint even with strong text.
+		view.rerender(<AgentTraceTimeline isSending openUiEnabled={false} steps={[planning]} />);
+		expect(document.body.textContent).not.toContain("思考中 · 构思交互界面…");
+
+		// Ordinary discussion of OpenUI does not trigger a false positive.
+		const chatAboutOpenUi: ChatTraceStep = { ...planning, text: "用户问的是 OpenUI 现在什么进度，以及怎么关闭。" };
+		view.rerender(<AgentTraceTimeline isSending openUiEnabled steps={[chatAboutOpenUi]} />);
+		expect(document.body.textContent).not.toContain("思考中 · 构思交互界面…");
+
+		// Once prose begins emitting an ```openui-lang fence, hand off cleanly.
+		view.rerender(
+			<AgentTraceTimeline
+				isSending
+				openUiEnabled
+				showText
+				steps={[
+					planning,
+					{ id: "a-openui", kind: "answer", status: "active", title: "回答", text: "```openui-lang\nroot = Col([])" },
+				]}
+			/>,
+		);
+		expect(document.body.textContent).not.toContain("思考中 · 构思交互界面…");
+
+		// Settled turns never retain the live planning label.
+		view.rerender(<AgentTraceTimeline isSending={false} openUiEnabled steps={[{ ...planning, status: "completed" }]} />);
+		expect(document.body.textContent).not.toContain("思考中 · 构思交互界面…");
+	});
+
+	it("renders localized labels for openui_guide and validate_openui tool steps", () => {
+		const liveSteps: ChatTraceStep[] = [
+			{ id: "g-1", kind: "tool", toolName: "openui_guide", status: "running", title: "openui_guide" },
+			{ id: "v-1", kind: "tool", toolName: "validate_openui", status: "running", title: "validate_openui" },
+		];
+		render(<AgentTraceTimeline isSending steps={liveSteps} />);
+		expect(document.body.textContent).toContain("正在查阅交互界面规范");
+		expect(document.body.textContent).toContain("正在校验交互界面");
+
+		cleanup();
+		render(
+			<AgentTraceTimeline
+				steps={[
+					{ ...liveSteps[0], status: "completed" },
+					{ ...liveSteps[1], status: "completed" },
+				]}
+			/>,
+		);
+		fireEvent.click(screen.getByRole("button", { name: "展开工作过程（2 个步骤）" }));
+		expect(document.body.textContent).toContain("查阅交互界面规范");
+		expect(document.body.textContent).toContain("校验交互界面");
 	});
 });

@@ -28,6 +28,7 @@ import {
 import type { ChatTraceStep } from "../../types/chat.js";
 import { FileTypeIcon } from "../FileTypeIcon.js";
 import { MarkdownArtifact } from "../MarkdownArtifact.js";
+import { isThinkingPlanningOpenUi } from "../markdown/openui/streaming-signal.js";
 import { IconButton, Tooltip, useUITransition, WorkingLogo } from "../ui/index.js";
 import { extensionOf, kindFromName } from "./smart-input/kinds.js";
 import { UserMessageContent, type AttachmentOpenHandler, type AttachmentUrlResolver } from "./UserMessageContent.js";
@@ -138,12 +139,14 @@ function ShimmerText({ text, fullLine = false }: { text: string; fullLine?: bool
 function TraceRowSummaryContent({
 	step,
 	isCurrentLiveStep,
+	openUiThinkingHint = false,
 	expanded,
 	inPreview = false,
 	t,
 }: {
 	step: ChatTraceStep;
 	isCurrentLiveStep: boolean;
+	openUiThinkingHint?: boolean;
 	expanded: boolean;
 	inPreview?: boolean;
 	t: TFunction;
@@ -157,6 +160,15 @@ function TraceRowSummaryContent({
 	// streaming line instead (matching ZCode's ReasoningTrigger).
 	const durationMs = isThinking && isLive && !expanded ? undefined : stepDuration(step, now);
 	const display = describeTraceRow(step, durationMs, t);
+	const isPlanningOpenUi = Boolean(
+		openUiThinkingHint
+		&& isThinking
+		&& isLive
+		&& isThinkingPlanningOpenUi(step.text ?? ""),
+	);
+	const verbLabel = isPlanningOpenUi
+		? t("chat.trace.thinking.planningOpenUi", "思考中 · 构思交互界面…")
+		: display.verb;
 	const streamingThinkingSummary = isThinking && isLive && !expanded
 		? resolveThinkingStreamingSummary(step.text)
 		: null;
@@ -187,12 +199,12 @@ function TraceRowSummaryContent({
 					className={`inno-trace-row-verb flex-none transition-colors duration-[var(--inno-dur-fast)] ${
 						isError
 							? "text-inno-danger"
-							: isThinking && isLive
-								? "text-inno-text"
+							: isShimmering
+								? "text-inno-text-muted"
 								: "text-inno-text-subtle group-hover/trace-row:text-inno-text"
 					}`}
 				>
-					{isShimmering ? <ShimmerText text={display.verb} /> : display.verb}
+					{isShimmering ? <ShimmerText text={verbLabel} /> : verbLabel}
 				</span>
 				{display.target ? (
 					<span
@@ -239,6 +251,7 @@ export const TraceRow = memo(function TraceRow({
 	rowId,
 	step,
 	isCurrentLiveStep,
+	openUiThinkingHint = false,
 	expanded,
 	onToggleId,
 	t,
@@ -247,6 +260,7 @@ export const TraceRow = memo(function TraceRow({
 	rowId: string;
 	step: ChatTraceStep;
 	isCurrentLiveStep: boolean;
+	openUiThinkingHint?: boolean;
 	expanded: boolean;
 	onToggleId: (id: string) => void;
 	t: TFunction;
@@ -295,6 +309,7 @@ export const TraceRow = memo(function TraceRow({
 				<TraceRowSummaryContent
 					step={step}
 					isCurrentLiveStep={isCurrentLiveStep}
+					openUiThinkingHint={openUiThinkingHint}
 					expanded={expanded}
 					t={t}
 				/>
@@ -520,7 +535,7 @@ export const TraceLiveFooter = memo(function TraceLiveFooter({
 			transition={transition}
 		>
 			<WorkingLogo />
-			<span className="inno-trace-live-label is-shimmering inline-flex items-center min-w-0 leading-[var(--inno-trace-row-line-height,22px)] whitespace-nowrap text-inno-text dark:text-inno-text-muted">
+			<span className="inno-trace-live-label is-shimmering inline-flex items-center min-w-0 leading-[var(--inno-trace-row-line-height,22px)] whitespace-nowrap text-inno-text-muted">
 				<ShimmerText text={label} />
 			</span>
 			{durationMs !== undefined ? (

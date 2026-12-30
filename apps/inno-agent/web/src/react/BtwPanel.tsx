@@ -554,7 +554,7 @@ function BtwPanelContent({ mode }: { mode: "floating" | "docked" }) {
 				inputRef={inputRef}
 				modelOptions={modelOptions}
 				localModel={localModel}
-				activeThinkingLevel={activeTab.thinkingLevelOverride ?? modelState.activeThinkingLevel}
+				activeThinkingLevel={activeTab.thinkingLevelOverride ?? (activeTab.modelOverride ? undefined : modelState.activeThinkingLevel)}
 				modelPickerOpen={modelPickerOpen}
 				setModelPickerOpen={setModelPickerOpen}
 				onSend={send}

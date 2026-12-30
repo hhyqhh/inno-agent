@@ -9,6 +9,7 @@ import {
 } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { Collapsible, useUITransition } from "../ui/index.js";
+import { isLiveLayoutResizing, subscribeLiveLayoutResizeEnd } from "../hooks.js";
 
 /* ─── Collapsible height + opacity transition ─── */
 
@@ -302,10 +303,25 @@ export const StreamingSummaryLine = memo(function StreamingSummaryLine({
 	useEffect(() => {
 		const viewport = viewportRef.current;
 		if (!viewport || typeof ResizeObserver === "undefined") return;
-		const observer = new ResizeObserver(scheduleMeasure);
+		let deferred = false;
+		const onResize = () => {
+			if (isLiveLayoutResizing()) {
+				deferred = true;
+				return;
+			}
+			deferred = false;
+			scheduleMeasure();
+		};
+		const observer = new ResizeObserver(onResize);
+		const unsubResizeEnd = subscribeLiveLayoutResizeEnd(() => {
+			if (!deferred) return;
+			deferred = false;
+			scheduleMeasure();
+		});
 		observer.observe(viewport);
 		if (textRef.current) observer.observe(textRef.current);
 		return () => {
+			unsubResizeEnd();
 			observer.disconnect();
 			if (rafRef.current !== null) {
 				window.cancelAnimationFrame(rafRef.current);
@@ -441,10 +457,25 @@ export function useBottomFollowingScroll(
 		syncNow();
 		const el = scrollRef.current;
 		if (!el || typeof ResizeObserver === "undefined") return;
-		const observer = new ResizeObserver(scheduleSync);
+		let deferred = false;
+		const onResize = () => {
+			if (isLiveLayoutResizing()) {
+				deferred = true;
+				return;
+			}
+			deferred = false;
+			scheduleSync();
+		};
+		const observer = new ResizeObserver(onResize);
+		const unsubResizeEnd = subscribeLiveLayoutResizeEnd(() => {
+			if (!deferred) return;
+			deferred = false;
+			scheduleSync();
+		});
 		observer.observe(el);
 		if (contentRef.current) observer.observe(contentRef.current);
 		return () => {
+			unsubResizeEnd();
 			observer.disconnect();
 			if (rafRef.current !== null) {
 				window.cancelAnimationFrame(rafRef.current);

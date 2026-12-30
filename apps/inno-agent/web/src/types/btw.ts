@@ -47,6 +47,8 @@ export interface BtwTabState {
 	investigate?: boolean;
 	modelOverride?: { provider: string; id: string } | null;
 	thinkingLevelOverride?: InnoThinkingLevel | null;
+	/** Per-model thinking-level overrides keyed by `provider:id` so switching models back and forth in a tab keeps each model's choice. */
+	thinkingLevelOverrides?: Record<string, InnoThinkingLevel>;
 }
 
 export interface BtwSessionState {

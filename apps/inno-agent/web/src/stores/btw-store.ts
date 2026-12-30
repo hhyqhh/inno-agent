@@ -6,6 +6,8 @@ import { pruneLruMap, touchLruMap } from "../utils/bounded-cache.js";
 import type { BtwExchange, BtwSessionState, BtwStateResponse, BtwTabState, BtwThreadTurn } from "../types/btw.js";
 import {
 	applyBtwStreamEvent,
+	applyBtwTabModelOverride,
+	applyBtwTabThinkingLevelOverride,
 	asThread,
 	type BtwStoreState,
 	cloneExchange,
@@ -640,16 +642,13 @@ export function createBtwStore() {
 			},
 
 			setTabModelOverride: (sessionId, tabId, modelOverride) => {
-				updateTab(sessionId, tabId, (tab) => ({
-					...tab,
-					modelOverride,
-					// Reset local thinking override when switching models so incompatible levels are not carried over.
-					thinkingLevelOverride: null,
-				}));
+				const s = useSettingsStore.getState().settings;
+				updateTab(sessionId, tabId, (tab) => applyBtwTabModelOverride(tab, modelOverride, { provider: s?.defaultProvider, id: s?.defaultModel }));
 			},
 
 			setTabThinkingLevelOverride: (sessionId, tabId, thinkingLevelOverride) => {
-				updateTab(sessionId, tabId, (tab) => ({ ...tab, thinkingLevelOverride }));
+				const s = useSettingsStore.getState().settings;
+				updateTab(sessionId, tabId, (tab) => applyBtwTabThinkingLevelOverride(tab, thinkingLevelOverride, { provider: s?.defaultProvider, id: s?.defaultModel }));
 			},
 
 			selectTab: (sessionId, tabId) => {

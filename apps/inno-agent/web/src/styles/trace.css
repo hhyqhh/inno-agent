@@ -175,11 +175,11 @@
 	margin: 4px 0 12px;
 	color: var(--inno-text);
 	font-size: var(--inno-font-size-body-sm);
-	line-height: 23px;
+	line-height: 25px;
 }
 
 :root[data-ui-scale="compact"] .inno-trace-body {
-	line-height: 21px;
+	line-height: 23px;
 }
 
 .inno-trace-flow > .inno-trace-body:last-child,

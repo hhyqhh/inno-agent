@@ -33,11 +33,14 @@ import {
 	type ChatTraceTerminalState,
 } from "../../utils/chat-trace.js";
 import { foldTraceFlow, formatCompactDuration } from "../../utils/trace-summary.js";
+import { hasOpenUiFence } from "../markdown/openui/streaming-signal.js";
 
 export interface AgentTraceTimelineProps {
 	steps: ChatTraceStep[];
 	isSending?: boolean;
 	isQueued?: boolean;
+	/** Enables the live "思考中 · 构思交互界面…" hint when OpenUI is active. */
+	openUiEnabled?: boolean;
 	startedAt?: string | null;
 	finishedAt?: string | null;
 	error?: string;
@@ -97,6 +100,7 @@ export const AgentTraceTimeline = memo(function AgentTraceTimeline({
 	steps,
 	isSending = false,
 	isQueued = false,
+	openUiEnabled = false,
 	startedAt,
 	finishedAt,
 	error,
@@ -453,11 +457,27 @@ export const AgentTraceTimeline = memo(function AgentTraceTimeline({
 		const questionnaire = showText && step.kind === "tool" && step.toolCallId
 			? questionnaireByToolCallId.get(step.toolCallId)
 			: undefined;
+		const hasTrailingOpenUiFence = Boolean(
+			openUiEnabled
+			&& isSending
+			&& (
+				(showFallbackText && hasOpenUiFence(fallbackText ?? ""))
+				|| flowSteps.slice(index + 1).some((later) => isTextKind(later.kind) && hasOpenUiFence(later.text ?? ""))
+			),
+		);
+		const allowOpenUiThinkingHint = Boolean(
+			openUiEnabled
+			&& isSending
+			&& step === currentLiveStep
+			&& step.kind === "thinking"
+			&& !hasTrailingOpenUiFence,
+		);
 		const rowNode = (
 			<TraceRow
 				rowId={rowId}
 				step={step}
 				isCurrentLiveStep={step === currentLiveStep}
+				openUiThinkingHint={allowOpenUiThinkingHint}
 				expanded={expanded.has(rowId)}
 				onToggleId={toggle}
 				t={t}

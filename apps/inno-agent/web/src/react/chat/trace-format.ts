@@ -348,6 +348,18 @@ const TOOL_VERB_SPECS: Record<string, ToolVerbSpec> = {
 		failedKey: "chat.trace.tools.officeStatusFailed", failedFallback: "检查文档引擎失败",
 		targetKeys: [],
 	},
+	openui_guide: {
+		runningKey: "chat.trace.tools.openuiGuideRunning", runningFallback: "正在查阅交互界面规范",
+		completedKey: "chat.trace.tools.openuiGuide", completedFallback: "查阅交互界面规范",
+		failedKey: "chat.trace.tools.openuiGuideFailed", failedFallback: "查阅交互界面规范失败",
+		targetKeys: [],
+	},
+	validate_openui: {
+		runningKey: "chat.trace.tools.validateOpenuiRunning", runningFallback: "正在校验交互界面",
+		completedKey: "chat.trace.tools.validateOpenui", completedFallback: "校验交互界面",
+		failedKey: "chat.trace.tools.validateOpenuiFailed", failedFallback: "校验交互界面失败",
+		targetKeys: [],
+	},
 };
 
 function parseToolArgsRecord(step: ChatTraceStep): Record<string, unknown> | undefined {

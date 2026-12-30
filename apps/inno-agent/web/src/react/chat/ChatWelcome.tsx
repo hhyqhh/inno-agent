@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
+import { useViewMotion } from "../ui/index.js";
 import { useWelcomePointerGlow } from "../home/useWelcomePointerGlow.js";
 import { TerminalDrawer } from "../terminal/TerminalDrawer.js";
 import { isReducedMotionPreferred } from "../../utils/reduce-motion.js";
@@ -52,6 +53,8 @@ export function ChatWelcome({
 		getWelcomeGreetingPeriod(),
 	);
 
+	const managing = Boolean(organizerOpen && organizer);
+	const pageRef = useViewMotion(managing, "sheet", managing ? 1 : 0);
 	useWelcomePointerGlow(sectionRef, !organizerOpen);
 
 	useEffect(() => {
@@ -150,11 +153,11 @@ export function ChatWelcome({
 			<div className="inno-chat-top-drag-region" aria-hidden="true" />
 			{topOverlay}
 			{organizerOpen && organizer ? (
-				<div className="inno-stable-scroll relative z-[1] flex min-h-0 flex-1 overflow-y-auto px-4 [container-type:inline-size] [container-name:welcome]">
+				<div ref={pageRef} className="inno-stable-scroll relative z-[1] flex min-h-0 flex-1 overflow-y-auto px-4 [container-type:inline-size] [container-name:welcome]">
 					{organizer}
 				</div>
 			) : (
-				<div className="inno-chat-welcome-viewport relative z-[1] flex min-h-0 flex-1 justify-center overflow-hidden px-4 [container-type:size] [container-name:welcome]">
+				<div ref={pageRef} className="inno-chat-welcome-viewport relative z-[1] flex min-h-0 flex-1 justify-center overflow-hidden px-4 [container-type:size] [container-name:welcome]">
 					<div className={`inno-chat-welcome-layout grid h-full min-h-0 w-full max-w-[760px] grid-rows-[minmax(0,1fr)_auto_minmax(0,1fr)] py-8 ${hasDashboard ? "inno-chat-welcome-layout--brief" : ""}`}>
 						<div className={`inno-chat-welcome-stage relative row-start-2 mx-auto w-[min(100%,620px)] ${hasDashboard ? "inno-chat-welcome-stage--brief flex h-full min-h-0 w-full flex-1 flex-col" : ""}`}>
 							<div className={`inno-chat-welcome-heading flex select-none flex-col items-center text-center ${hasDashboard ? "relative mb-[29px] flex-none" : "absolute inset-x-0 bottom-[calc(100%+18px)] [.app-layout--desktop.app-layout--chat_&]:bottom-[calc(100%+30px)]"}`}>

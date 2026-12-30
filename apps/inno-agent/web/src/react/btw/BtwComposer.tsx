@@ -78,6 +78,7 @@ export function BtwComposer({
 									onThinkingLevelChange={(level) => {
 										useBtwStore.getState().setTabThinkingLevelOverride(sessionId, activeTab.id, level);
 									}}
+									clearOnDefault={false}
 									isSavingModel={false}
 									isSavingThinkingLevel={false}
 									locked={pending}

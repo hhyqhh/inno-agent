@@ -233,12 +233,14 @@
 	.inno-composer-subrow .inno-composer-model-trigger { width: 32px; justify-content: center; gap: 0; padding: 0; }
 	.inno-composer--conversation .inno-composer-permission-inline .inno-composer-permission-label,
 	.inno-composer--conversation .inno-composer-model-label,
+	.inno-composer--conversation .inno-composer-model-thinking,
 	.inno-composer--conversation .inno-composer-model-chevron,
 	.inno-composer-subrow .inno-composer-subpill .inno-composer-permission-label,
 	.inno-composer-subrow .inno-composer-subpill .inno-composer-permission-chevron,
 	.inno-composer-subrow .inno-workspace-switcher-label,
 	.inno-composer-subrow .inno-workspace-switcher-chevron,
 	.inno-composer-subrow .inno-composer-model-label,
+	.inno-composer-subrow .inno-composer-model-thinking,
 	.inno-composer-subrow .inno-composer-model-chevron { display: none; }
 }
 @container (max-width: 320px) {

@@ -88,7 +88,11 @@ export function cloneExchange(exchange: BtwExchange): BtwExchange {
 }
 
 export function cloneTab(tab: BtwTabState): BtwTabState {
-	return { ...tab, exchanges: tab.exchanges.map(cloneExchange) };
+	return {
+		...tab,
+		exchanges: tab.exchanges.map(cloneExchange),
+		...(tab.thinkingLevelOverrides ? { thinkingLevelOverrides: { ...tab.thinkingLevelOverrides } } : {}),
+	};
 }
 
 export function cloneSession(session: BtwSessionState): BtwSessionState {
@@ -133,6 +137,57 @@ export function asThread(tab: BtwTabState): BtwThreadTurn[] {
 	return tab.exchanges
 		.filter((exchange) => exchange.status === "done")
 		.map((exchange) => ({ question: exchange.question, answer: exchange.answer }));
+}
+
+function btwModelKey(provider: string | undefined, id: string | undefined): string | null {
+	return provider && id ? `${provider}:${id}` : null;
+}
+
+/** Switch a btw tab's local model override while preserving each model's own thinking level override. */
+export function applyBtwTabModelOverride(
+	tab: BtwTabState,
+	modelOverride: { provider: string; id: string } | null,
+	defaultModel: { provider?: string; id?: string },
+): BtwTabState {
+	const defaultKey = btwModelKey(defaultModel.provider, defaultModel.id);
+	const prevKey = tab.modelOverride
+		? btwModelKey(tab.modelOverride.provider, tab.modelOverride.id)
+		: defaultKey;
+	const nextKey = modelOverride
+		? btwModelKey(modelOverride.provider, modelOverride.id)
+		: defaultKey;
+	const nextOverrides = { ...(tab.thinkingLevelOverrides ?? {}) };
+	// Preserve legacy single-field overrides on the outgoing model before switching.
+	if (prevKey && tab.thinkingLevelOverride && !Object.hasOwn(nextOverrides, prevKey)) {
+		nextOverrides[prevKey] = tab.thinkingLevelOverride;
+	}
+	return {
+		...tab,
+		modelOverride,
+		thinkingLevelOverride: nextKey ? (nextOverrides[nextKey] ?? null) : null,
+		thinkingLevelOverrides: Object.keys(nextOverrides).length > 0 ? nextOverrides : undefined,
+	};
+}
+
+/** Update a btw tab's active thinking level override and record it under the active model key. */
+export function applyBtwTabThinkingLevelOverride(
+	tab: BtwTabState,
+	thinkingLevelOverride: InnoThinkingLevel | null,
+	defaultModel: { provider?: string; id?: string },
+): BtwTabState {
+	const activeKey = tab.modelOverride
+		? btwModelKey(tab.modelOverride.provider, tab.modelOverride.id)
+		: btwModelKey(defaultModel.provider, defaultModel.id);
+	const nextOverrides = { ...(tab.thinkingLevelOverrides ?? {}) };
+	if (activeKey) {
+		if (thinkingLevelOverride) nextOverrides[activeKey] = thinkingLevelOverride;
+		else delete nextOverrides[activeKey];
+	}
+	return {
+		...tab,
+		thinkingLevelOverride,
+		thinkingLevelOverrides: Object.keys(nextOverrides).length > 0 ? nextOverrides : undefined,
+	};
 }
 
 export function applyBtwStreamEvent(

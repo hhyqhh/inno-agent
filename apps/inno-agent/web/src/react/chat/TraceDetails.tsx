@@ -4,6 +4,7 @@ import { ChevronRight, Copy } from "lucide-react";
 import type { ChatTraceStep } from "../../types/chat.js";
 import { MarkdownArtifact } from "../MarkdownArtifact.js";
 import { Button, IconButton, TabPanel, Tabs, getTabTriggerId } from "../ui/index.js";
+import { isLiveLayoutResizing, subscribeLiveLayoutResizeEnd } from "../hooks.js";
 import { isOpenStatus, safeJson } from "../../utils/chat-trace.js";
 import { TraceCollapsible, useBottomFollowingScroll } from "./trace-motion.js";
 import { textFromToolPayload, workspaceChangeLabel } from "./trace-format.js";
@@ -33,12 +34,29 @@ function TraceTextPreview({ text, isError = false, t }: { text: string; isError?
 	useLayoutEffect(() => {
 		const element = body.current;
 		if (!element || expanded || truncated) return;
+		let deferred = false;
 		const measure = () => setOverflows(element.scrollHeight > element.clientHeight + 1);
+		const onResize = () => {
+			if (isLiveLayoutResizing()) {
+				deferred = true;
+				return;
+			}
+			deferred = false;
+			measure();
+		};
 		measure();
 		if (typeof ResizeObserver === "undefined") return;
-		const observer = new ResizeObserver(measure);
+		const observer = new ResizeObserver(onResize);
+		const unsubResizeEnd = subscribeLiveLayoutResizeEnd(() => {
+			if (!deferred) return;
+			deferred = false;
+			measure();
+		});
 		observer.observe(element);
-		return () => observer.disconnect();
+		return () => {
+			unsubResizeEnd();
+			observer.disconnect();
+		};
 	}, [text, expanded, truncated]);
 	return (
 		<div className="inno-trace-text-preview">

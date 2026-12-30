@@ -444,6 +444,15 @@ describe("BtwStore", () => {
 				toModelId: "claude-sonnet",
 				toThinkingLevel: "medium",
 			});
+
+			// Switching models back and forth preserves each model's own thinking level override.
+			store.getState().setTabModelOverride("s1", tabId, { provider: "deepseek", id: "deepseek-flash" });
+			expect(store.getState().tabFor("s1", tabId)?.thinkingLevelOverride).toBeNull();
+			store.getState().setTabThinkingLevelOverride("s1", tabId, "off");
+			store.getState().setTabModelOverride("s1", tabId, { provider: "anthropic", id: "claude-sonnet" });
+			expect(store.getState().tabFor("s1", tabId)?.thinkingLevelOverride).toBe("medium");
+			store.getState().setTabModelOverride("s1", tabId, { provider: "deepseek", id: "deepseek-flash" });
+			expect(store.getState().tabFor("s1", tabId)?.thinkingLevelOverride).toBe("off");
 		} finally {
 			useSettingsStore.setState({ settings: previousSettings });
 		}

@@ -920,6 +920,12 @@
 		"mdReadView": "Reader view",
 		"mdSourceView": "Source view",
 		"pdfDocMeta": "PDF Document",
+		"htmlSafeView": "Safe preview",
+		"htmlSafeViewDesc": "Scripts disabled by default for static viewing",
+		"htmlInteractiveView": "Interactive preview",
+		"htmlInteractiveViewDesc": "Run scripts in an isolated sandbox without network or host access",
+		"htmlSwitchToInteractive": "Switch to interactive preview",
+		"htmlSwitchToSafe": "Switch back to safe preview",
 		"wordEngineMissing": "LibreOffice was not found. Install LibreOffice or configure its engine path, then retry.",
 		"wordEngineIncompatible": "This document engine has a Chinese line-spacing defect. Update LibreOffice to 26.8.1 or later and restart the app.",
 		"wordBusy": "Document conversion is busy. Please retry shortly.",
@@ -1183,24 +1189,37 @@
 			"addFirst": "Add learning direction",
 			"removeHint": "Remove from active directions",
 			"customPlaceholder": "Add a custom direction, e.g. Spanish",
-			"removePreserveNote": "Removing a direction preserves its concepts and learning records.",
+			"removePreserveNote": "Removing a direction keeps its summary, preferences and records. Add it again to restore them.",
 			"emptyHint": "No active directions yet. Type one below or pick from common subjects."
 		},
 		"bioEditor": {
 			"dialogTitle": "Edit learner profile",
-			"dialogSubtitle": "Update your learning summary and active directions",
+			"dialogSubtitle": "Write a general summary or select a direction to edit its own summary.",
+			"scope": "Summary scope",
+			"global": "General profile",
+			"doneManaging": "Done",
+			"directionSummary": "{{name}} · Summary",
+			"directionPlaceholder": "Describe your progress, challenges or next steps in {{name}}…",
+			"directionHint": "Only applies to this direction. Your general summary stays the same.",
+			"emptyDirection": "Add your progress, challenges or next steps for this direction.",
+			"editDirection": "Edit summary",
+			"addDirection": "Add summary",
+			"suggestion": "AI suggestion",
+			"noSuggestion": "No suggestion was generated. Try again or write your own summary.",
+			"dismissSuggestion": "Dismiss",
+			"applySuggestion": "Use suggestion",
 			"allDirections": "All directions",
 			"defaultHeadline": "Track your learning momentum",
 			"summaryLabel": "Learning summary",
-			"summaryPlaceholder": "Briefly describe your current focus, background, or pace—or let AI draft it from your records…",
-			"summaryHint": "Shown up to 3 lines on Overview; keep it concise",
+			"summaryPlaceholder": "Describe your background, current focus or learning pace…",
+			"summaryHint": "Shown on the overview. Longer summaries can be expanded.",
 			"headlineLabel": "Profile headline",
 			"headlinePlaceholder": "Summarize your learning style or focus in one line…",
 			"progressLabel": "Recent progress",
 			"progressPlaceholder": "What have you been working on recently?",
 			"addHeadline": "Add profile headline",
 			"addProgress": "Add recent progress…",
-			"generateSummary": "Generate summary from records",
+			"generateSummary": "Generate from records",
 			"restoreOriginal": "Restore original",
 			"autoDirSummary": "Mastered {{mastered}} / {{total}} concepts; most recently studying \"{{latest}}\".",
 			"globalPrefs": "Global learning preferences",
@@ -1272,17 +1291,16 @@
 			"confirmDelete": "Confirm delete",
 			"deleteConfirmTitle": "Delete this learning goal?",
 			"deleteConfirmDesc": "The goal \"{{title}}\" will be permanently removed.",
-			"fillTitleFirst": "Enter a goal title first to generate success criteria with AI",
+			"fillTitleFirst": "Enter a goal name to get AI suggestions",
 			"newTitle": "New learning goal",
 			"editTitle": "Edit learning goal",
 			"moreActions": "More actions",
 			"pause": "Pause goal",
 			"resume": "Resume goal",
-			"newSubtitle": "Set a clear direction so the agent can help you make steady progress",
 			"newGoalDefault": "New goal",
 			"addFailed": "Failed to add: {{message}}",
-			"nameLabel": "What do you want to learn?",
-			"namePlaceholder": "e.g. Master Rust ownership",
+			"nameLabel": "Goal name",
+			"namePlaceholder": "e.g. Write a data analysis report on my own",
 			"empty": "No goals yet. Click New goal to add one.",
 			"emptyActive": "No active goals right now.",
 			"filterActive": "Active",
@@ -1297,11 +1315,17 @@
 			},
 			"priorityBadge": "Focus",
 			"status": "Status",
-			"successCriteria": "How will you know you've got it?",
-			"successCriteriaHint": "(one per line, optional)",
-			"successCriteriaPlaceholder": "Draw the state transitions\nPass core test cases",
+			"successCriteria": "Success criteria",
+			"successCriteriaHint": "Optional",
+			"successCriteriaPlaceholder": "Describe a result you can verify",
 			"generating": "Generating…",
-			"aiAssist": "AI assist",
+			"aiAssist": "AI suggestions",
+			"criterion": "Success criterion {{index}}",
+			"removeCriterion": "Remove criterion {{index}}",
+			"addCriterion": "Add criterion",
+			"suggested": "Select suggestions to add",
+			"noSuggestions": "No new suggestions",
+			"acceptAll": "Add all",
 			"markComplete": "Mark as completed",
 			"markActive": "Mark as active",
 			"typeOptions": {
@@ -1541,6 +1565,7 @@
 			"total": "Total days",
 			"longestStreak": "Longest streak",
 			"calendarTitle": "Check-in calendar",
+			"openCalendar": "View check-in history",
 			"onlyCheckedIn": "Checked-in only",
 			"last7Days": "Last 7 days",
 			"streakBadge": "{{days}}-day streak",
@@ -1764,6 +1789,8 @@
 		"spotlight": {
 			"label": "Featured picks",
 			"switchLabel": "Switch featured item",
+			"prev": "Previous slide",
+			"next": "Next slide",
 			"mcp": {
 				"name": "External Tools",
 				"kind": "MCP Services",
@@ -1790,6 +1817,15 @@
 				"cta": "View plugin",
 				"choiceLabel": "Computer Use",
 				"choiceSub": "Agent plugin"
+			},
+			"generativeUi": {
+				"name": "Generative UI",
+				"kind": "OpenUI Plugin",
+				"title": "Turn replies into interactive cards",
+				"desc": "Render live charts, sliders, flashcards, and SVG diagrams right in chat.",
+				"cta": "View plugin",
+				"choiceLabel": "Generative UI",
+				"choiceSub": "OpenUI plugin"
 			}
 		},
 		"enableConfirm": {
@@ -1801,7 +1837,9 @@
 			"officeReadyTitle": "Enable LibreOffice engine?",
 			"officeReadyDesc": "Provides high-fidelity Word/Office preview and registers document creation, atomic edit, and layout inspection tools.",
 			"computerUseTitle": "Allow computer control?",
-			"computerUseDesc": "This lets the Agent view and operate your screen, mouse, and keyboard. On macOS, grant Accessibility and Screen Recording to pi-computer-use.app."
+			"computerUseDesc": "This lets the Agent view and operate your screen, mouse, and keyboard. On macOS, grant Accessibility and Screen Recording to pi-computer-use.app.",
+			"generativeUiTitle": "Enable Generative UI (OpenUI)?",
+			"generativeUiDesc": "Available for all models, though adherence to OpenUI syntax and component rules varies. Some models may fail to produce renderable interactive cards or show partial errors. High thinking effort (e.g. high / max) is recommended for complex cards. The guide is loaded on demand via local tools and validated locally before output, keeping regular text turns nearly token-neutral."
 		},
 		"uninstall": {
 			"officeTitle": "Uninstall or disable {{name}}",
@@ -1913,6 +1951,28 @@
 				"name": "Codemode",
 				"desc": "Let the Agent run sandboxed JavaScript to batch tool calls.",
 				"detailDesc": "Enables the QuickJS sandbox so the Agent can batch multiple tool calls in a single script while keeping intermediate results out of context."
+			},
+			"generative-ui": {
+				"name": "Generative UI (OpenUI)",
+				"desc": "Lets the model render interactive OpenUI components (charts, tables, flashcards, SVG diagrams, sliders) in replies.",
+				"detailDesc": "When on, web sessions enable ```openui-lang rendering for all models with @openuidev/intelligent-ui-library, themed via Inno tokens. Off by default; output quality varies across models and some may fail to generate renderable UI. Higher-risk component groups (HtmlView, external media, Form) stay off until opted in below."
+			}
+		},
+		"generativeUi": {
+			"compatibilityNotice": "Available for all models, though adherence to OpenUI syntax and component rules varies. Some models may fail to produce renderable interactive cards or show partial errors. High thinking effort (e.g. high / max) is recommended for complex cards. The guide is loaded on demand via local tools and validated locally before output, keeping regular text turns nearly token-neutral.",
+			"capabilitiesTitle": "Opt-in high-privilege components",
+			"capabilitiesDesc": "The 48 local base components (layout, charts, tables, sliders, flashcards, math, SVG drawing, etc.) follow the plugin toggle. The groups below stay off by default and take effect on the next turn.",
+			"htmlView": {
+				"name": "Sandboxed HTML View (HtmlView)",
+				"desc": "Allows inline interactive pages or canvas animations inside an allow-scripts sandboxed iframe (no same-origin access, external script CDNs allowed)."
+			},
+			"externalMedia": {
+				"name": "External Media (Image / YouTube)",
+				"desc": "Allows rendering HTTPS images and YouTube embeds referenced by the model (makes outbound network requests)."
+			},
+			"forms": {
+				"name": "Interactive Forms (Form / @ToAssistant)",
+				"desc": "Enables validated Form components; submitting copies the payload for review instead of silently triggering a new turn."
 			}
 		}
 	},
@@ -2083,11 +2143,12 @@
         "low": "Low",
         "medium": "Medium",
         "high": "High",
-        "xhigh": "Extra high",
-        "max": "Maximum"
+        "xhigh": "XHigh",
+        "max": "Max"
       }
     },
 		"title": "Settings",
+		"aboutApp": "Application",
 		"aboutOverview": "Overview",
 		"diagnostics": {
 			"groupTitle": "Diagnostics & logs",
@@ -2106,6 +2167,8 @@
 			"healthy": "healthy",
 			"offline": "offline",
 			"defaultModel": "Default model",
+			"build": "Build",
+			"buildDirty": "local changes",
 			"wiki": "Wiki",
 			"wikiStat": "{{count}} pages · {{size}}"
 		},
@@ -2229,6 +2292,9 @@
 				"expand": "Auto-expand window",
 				"direct": "Open directly in current window"
 			}
+		},
+		"rememberWindowBounds": {
+			"title": "Remember window size and position"
 		},
 		"uiScale": {
 			"title": "Scale",
@@ -2465,6 +2531,7 @@
 				"languageDesc": "Switch the display language",
 				"closeBehaviorDesc": "Choose what happens when you click the window close button. The dialog's “Remember my choice” option saves it here across platforms.",
 				"narrowWindowPanelModeDesc": "Choose how the left session sidebar and right workspace open in a narrow desktop window. In direct mode, the sidebar opens as an overlay and the workspace opens full width.",
+				"rememberWindowBoundsDesc": "Restore the main window's size, position, and maximized state when restarting the desktop app. When turned off, the window opens at the default size.",
 				"uiScaleDesc": "Adjust the base typography size and density used across the interface.",
 				"reduceMotionDesc": "Follow your system preference, or explicitly reduce or keep UI animations and transitions.",
 				"sidebarRowModeDesc": "Show sidebar conversations in single-line or two-line rows.",
@@ -2538,6 +2605,13 @@
 			"restorePreset": "Restore preset parameters"
 		},
 		"modelsUi": {
+			"discardTitle": "Discard unsaved changes?",
+			"discardHint": "Your changes will be lost if you leave this page.",
+			"discard": "Discard changes",
+			"continueEditing": "Keep editing",
+			"alreadyAdded": "This model is already added. Edit it in My models.",
+			"selectedOnly": "Show selected models only",
+			"allCandidates": "Show all models",
 			"myModels": "My models",
 			"providersTab": "Providers",
 			"defaultModelLabel": "Default model",
@@ -2788,9 +2862,18 @@
 			"installNow": "Restart & install",
 			"releaseNotes": "Details",
 			"checkFailed": "Update check failed",
+			"source": "Source · GitHub Releases",
 			"idleDesc": "Current version v{{version}} · GitHub Releases",
 			"checkingDesc": "Checking GitHub Releases for the latest version…",
 			"availableDesc": "Version v{{version}} is available to download",
+			"publishedAt": "Released {{date}}",
+			"railAvailable": "Update v{{version}} available",
+			"railReady": "v{{version}} is ready — click to restart and install",
+			"railReadyShort": "Restart to install v{{version}}",
+			"installConfirmTitle": "Restart & install update",
+			"installConfirmDesc": "Version v{{version}} is downloaded and ready. Restart the app to finish installing. Please save any work in progress.",
+			"viewDetails": "Details",
+			"later": "Later",
 			"upToDateDesc": "You're up to date (v{{version}})",
 			"downloadingDesc": "Downloading update… {{percent}}%",
 			"downloadedDesc": "Version v{{version}} downloaded. Restart to install.",
@@ -3188,10 +3271,17 @@
 				"officeCloseFailed": "Failed to close document",
 				"officeStatusRunning": "Checking document engine",
 				"officeStatus": "Check document engine",
-				"officeStatusFailed": "Engine check failed"
+				"officeStatusFailed": "Engine check failed",
+				"openuiGuideRunning": "Reading interactive UI guide",
+				"openuiGuide": "Read interactive UI guide",
+				"openuiGuideFailed": "Failed to read UI guide",
+				"validateOpenuiRunning": "Validating interactive UI",
+				"validateOpenui": "Validate interactive UI",
+				"validateOpenuiFailed": "UI validation failed"
 			},
 			"thinking": {
 				"inProgress": "Thinking",
+				"planningOpenUi": "Thinking · Planning interactive UI…",
 				"completed": "Thought"
 			},
 			"status": {
@@ -3802,6 +3892,16 @@
 		"markdownPreview": "Markdown preview",
 		"invalidSvg": "SVG format error",
 		"plantumlSyntaxError": "PlantUML syntax error; the diagram could not be generated.",
+		"openuiCard": "OpenUI card",
+		"openuiBuilding": "Building interactive UI…",
+		"openuiEmpty": "Could not build an interactive view; showing the source instead.",
+		"openuiNotice": "Some of this could not be rendered; showing the parts that could.",
+		"openuiRepair": "Fix with AI",
+		"openuiRepairPrompt": "Please fix the validation errors in the previous OpenUI card{{hint}} ({{errors}}) and return a complete ```openui-lang program defining root = Col(...).",
+		"openuiFallbackPrompt": "The interactive card in the previous reply failed to render. Do not use ```openui-lang; answer my previous question completely in plain Markdown (prose, math, tables, or lists).",
+		"openuiFallbackPromptWithQuestion": "The interactive card in the previous reply failed to render. Do not use ```openui-lang; answer my previous question completely in plain Markdown (prose, math, tables, or lists):\n\n{{question}}",
+		"openuiFormCopied": "Form submission copied",
+		"openuiFormCopiedDesc": "Copied to clipboard for review instead of silently sending a new turn.",
 		"plantumlServerError": "PlantUML service returned {{status}}",
 		"unsafeEchartsConfig": "The chart config contains an unsafe external resource URL.",
 		"invalidEchartsJson": "The ECharts config is not valid JSON",

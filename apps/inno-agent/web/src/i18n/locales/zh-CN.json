@@ -920,6 +920,12 @@
 		"mdReadView": "阅读视图",
 		"mdSourceView": "源码视图",
 		"pdfDocMeta": "PDF 文档",
+		"htmlSafeView": "安全预览",
+		"htmlSafeViewDesc": "默认停用脚本，静态展示页面内容",
+		"htmlInteractiveView": "交互预览",
+		"htmlInteractiveViewDesc": "在隔离沙盒中启用脚本，无网络与宿主访问权限",
+		"htmlSwitchToInteractive": "切换为交互预览",
+		"htmlSwitchToSafe": "切换回安全预览",
 		"wordEngineMissing": "未找到 LibreOffice 文档引擎，请安装 LibreOffice 或配置引擎路径后重试。",
 		"wordEngineIncompatible": "当前文档引擎存在中文行距问题，请升级 LibreOffice 至 26.8.1 或更新版本并重启应用。",
 		"wordBusy": "文档转换繁忙，请稍后重试。",
@@ -1183,24 +1189,37 @@
 			"addFirst": "添加学习方向",
 			"removeHint": "移出在学方向",
 			"customPlaceholder": "输入自定义方向，例如西班牙语",
-			"removePreserveNote": "移出方向会保留已积累的知识点和学习记录。",
+			"removePreserveNote": "移出后保留简介、偏好和学习记录，重新添加即可恢复。",
 			"emptyHint": "暂未添加在学方向，可在下方输入或点选常见学科。"
 		},
 		"bioEditor": {
 			"dialogTitle": "编辑学习画像",
-			"dialogSubtitle": "维护个人学习简介与当前在学方向",
+			"dialogSubtitle": "选择通用画像或学习方向，分别编写简介。",
+			"scope": "简介范围",
+			"global": "通用画像",
+			"doneManaging": "完成",
+			"directionSummary": "{{name}} · 方向简介",
+			"directionPlaceholder": "记录你在「{{name}}」的学习进展、难点或下一步计划…",
+			"directionHint": "仅用于这个方向，不会改动通用简介。",
+			"emptyDirection": "为这个方向记录学习进展、难点或下一步计划。",
+			"editDirection": "编辑简介",
+			"addDirection": "添加简介",
+			"suggestion": "AI 建议",
+			"noSuggestion": "未生成建议，请稍后重试或直接填写。",
+			"dismissSuggestion": "忽略",
+			"applySuggestion": "采用建议",
 			"allDirections": "全部方向",
 			"defaultHeadline": "记录你的学习节奏与成长",
 			"summaryLabel": "学习简介",
-			"summaryPlaceholder": "简述当前学习重点、背景或节奏，也可点击右上角让 AI 根据记录自动生成…",
-			"summaryHint": "首页最多展示 3 行，建议精炼概括",
+			"summaryPlaceholder": "概括你的学习背景、近期重点或学习节奏…",
+			"summaryHint": "显示在学习概览，长文可展开。",
 			"headlineLabel": "学习简介",
 			"headlinePlaceholder": "用一句话概括当前学习重点或风格…",
 			"progressLabel": "近期进展",
 			"progressPlaceholder": "最近学到了什么？",
 			"addHeadline": "添加学习简介",
 			"addProgress": "添加近期进展…",
-			"generateSummary": "根据记录生成摘要",
+			"generateSummary": "根据记录生成",
 			"restoreOriginal": "恢复原文",
 			"autoDirSummary": "已掌握 {{mastered}} / {{total}} 个知识点，最近在学「{{latest}}」。",
 			"globalPrefs": "通用学习偏好",
@@ -1272,17 +1291,16 @@
 			"confirmDelete": "确认删除",
 			"deleteConfirmTitle": "删除这个学习目标？",
 			"deleteConfirmDesc": "删除后将无法恢复目标「{{title}}」。",
-			"fillTitleFirst": "请先填写「想学什么」，再让 AI 生成达成标准",
+			"fillTitleFirst": "填写目标名称后可获取 AI 建议",
 			"newTitle": "新建学习目标",
 			"editTitle": "编辑学习目标",
 			"moreActions": "更多操作",
 			"pause": "暂停目标",
 			"resume": "恢复进行中",
-			"newSubtitle": "写下想攻克的方向，AI 会在对话中持续帮你推进",
 			"newGoalDefault": "新目标",
 			"addFailed": "新增失败：{{message}}",
-			"nameLabel": "想学什么？",
-			"namePlaceholder": "例如：独立实现 Raft 选主与日志复制",
+			"nameLabel": "目标名称",
+			"namePlaceholder": "例如，独立完成一份数据分析报告",
 			"empty": "暂无学习目标，点击右上角「新建目标」添加一个。",
 			"emptyActive": "当前没有进行中的目标。",
 			"filterActive": "进行中",
@@ -1297,11 +1315,17 @@
 			},
 			"priorityBadge": "重点",
 			"status": "状态",
-			"successCriteria": "怎么算学成了？",
-			"successCriteriaHint": "（每行一条，可选）",
-			"successCriteriaPlaceholder": "能画出状态机转换图\n通过核心场景测试",
+			"successCriteria": "完成标准",
+			"successCriteriaHint": "可选",
+			"successCriteriaPlaceholder": "写下一条可验证的学习成果",
 			"generating": "生成中…",
-			"aiAssist": "AI 辅助生成",
+			"aiAssist": "AI 建议",
+			"criterion": "第 {{index}} 条完成标准",
+			"removeCriterion": "移除第 {{index}} 条标准",
+			"addCriterion": "添加标准",
+			"suggested": "点击建议加入完成标准",
+			"noSuggestions": "暂无新的建议",
+			"acceptAll": "全部加入",
 			"markComplete": "标记为已完成",
 			"markActive": "恢复为进行中",
 			"typeOptions": {
@@ -1541,6 +1565,7 @@
 			"total": "累计天数",
 			"longestStreak": "最长连续",
 			"calendarTitle": "打卡日历",
+			"openCalendar": "查看打卡记录",
 			"onlyCheckedIn": "仅看已打卡",
 			"last7Days": "近 7 天",
 			"streakBadge": "连续 {{days}} 天",
@@ -1764,6 +1789,8 @@
 		"spotlight": {
 			"label": "精选推荐",
 			"switchLabel": "切换推荐内容",
+			"prev": "上一项",
+			"next": "下一项",
 			"mcp": {
 				"name": "外部工具",
 				"kind": "MCP 服务",
@@ -1790,6 +1817,15 @@
 				"cta": "查看插件",
 				"choiceLabel": "电脑控制",
 				"choiceSub": "Agent 插件"
+			},
+			"generativeUi": {
+				"name": "生成式界面",
+				"kind": "OpenUI 插件",
+				"title": "把回答变成可交互卡片",
+				"desc": "在对话中直接渲染图表、滑块、闪卡与 SVG 演示。",
+				"cta": "查看插件",
+				"choiceLabel": "生成式界面",
+				"choiceSub": "OpenUI 插件"
 			}
 		},
 		"enableConfirm": {
@@ -1801,7 +1837,9 @@
 			"officeReadyTitle": "启用 LibreOffice 文档引擎？",
 			"officeReadyDesc": "启用后将提供高保真 Word/Office 预览，并为 Agent 注册文档创建、原子编辑与排版渲染检查工具。",
 			"computerUseTitle": "允许控制电脑？",
-			"computerUseDesc": "此能力允许 Agent 查看并操作本机屏幕、鼠标和键盘。macOS 首次使用需在系统设置中为 pi-computer-use.app 授予「辅助功能」与「屏幕录制」权限。"
+			"computerUseDesc": "此能力允许 Agent 查看并操作本机屏幕、鼠标和键盘。macOS 首次使用需在系统设置中为 pi-computer-use.app 授予「辅助功能」与「屏幕录制」权限。",
+			"generativeUiTitle": "启用生成式界面（OpenUI）？",
+			"generativeUiDesc": "对所有模型通用，但不同模型对 OpenUI 语法与组件规范的遵循程度差异较大；部分模型可能无法稳定生成可渲染的交互界面，或出现局部错误。建议开启高思考强度（如高 / 最高）以提升复杂卡片的成功率；规范会按需通过本地工具加载并在输出前本地校验，日常纯文本对话几乎不增加额外输入 Token。"
 		},
 		"uninstall": {
 			"officeTitle": "卸载或停用 {{name}}",
@@ -1913,6 +1951,28 @@
 				"name": "代码模式（Codemode）",
 				"desc": "允许 Agent 编写 JavaScript 脚本在沙盒中批量调用工具。",
 				"detailDesc": "启用 QuickJS 沙盒，允许 Agent 编写脚本一次批量调用多个工具，仅将脚本输出返回上下文，适合批量处理资料与文件。"
+			},
+			"generative-ui": {
+				"name": "生成式界面（OpenUI）",
+				"desc": "允许模型在回答中渲染 OpenUI 交互组件（图表、表格、闪卡、SVG 绘图、滑块等）。",
+				"detailDesc": "开启后，Web 会话对所有模型通用，使用 @openuidev/intelligent-ui-library 渲染 ```openui-lang 围栏，并通过 ThemeProvider 对齐 Inno 主题变量。默认关闭；不同模型生成质量存在差异，部分模型可能无法稳定生成。HtmlView、外部媒体与交互表单需在下方按需单独开启。"
+			}
+		},
+		"generativeUi": {
+			"compatibilityNotice": "对所有模型通用，但不同模型对 OpenUI 语法与组件规范的遵循程度差异较大；部分模型可能无法稳定生成可渲染的交互界面，或出现局部错误。建议开启高思考强度（如高 / 最高）以提升复杂卡片的成功率；规范按需通过本地工具加载并在输出前本地校验，日常纯文本对话几乎不增加额外输入 Token。",
+			"capabilitiesTitle": "按需开放的高权限组件",
+			"capabilitiesDesc": "基础 48 个本地组件（布局、图表、表格、滑块、闪卡、数学公式、SVG 绘图等）默认随插件启用；以下组件默认关闭，按需开启，下一轮对话生效。",
+			"htmlView": {
+				"name": "沙盒 HTML 视图（HtmlView）",
+				"desc": "允许在 allow-scripts 沙盒 iframe 中运行内联交互页面或 Canvas 动画；无同源权限，但可加载外部脚本 CDN。"
+			},
+			"externalMedia": {
+				"name": "外部媒体（Image / YouTube）",
+				"desc": "允许渲染模型引用的外部 HTTPS 图片与 YouTube 嵌入视频，会产生出站网络请求。"
+			},
+			"forms": {
+				"name": "交互表单（Form / @ToAssistant）",
+				"desc": "启用带校验的 Form 组件；提交动作不会静默触发新回合，而是复制内容供你确认发送。"
 			}
 		}
 	},
@@ -2088,6 +2148,7 @@
       }
     },
 		"title": "设置",
+		"aboutApp": "应用",
 		"aboutOverview": "运行概览",
 		"diagnostics": {
 			"groupTitle": "诊断与日志",
@@ -2106,6 +2167,8 @@
 			"healthy": "运行中",
 			"offline": "未连接",
 			"defaultModel": "默认模型",
+			"build": "构建版本",
+			"buildDirty": "含本地改动",
 			"wiki": "Wiki",
 			"wikiStat": "{{count}} 篇 · {{size}}"
 		},
@@ -2229,6 +2292,9 @@
 				"expand": "自动扩宽窗口",
 				"direct": "在当前窗口直接打开"
 			}
+		},
+		"rememberWindowBounds": {
+			"title": "记住上次窗口大小和位置"
 		},
 		"uiScale": {
 			"title": "缩放",
@@ -2465,6 +2531,7 @@
 				"languageDesc": "切换界面显示语言",
 				"closeBehaviorDesc": "设置点击窗口关闭按钮时的处理方式；确认框中的“记住我的选择”会保存到这里，所有平台通用。",
 				"narrowWindowPanelModeDesc": "设置桌面窄窗口中打开左侧会话列表或右侧工作区的方式；选择“直接打开”时，左侧栏以浮层展开、右侧工作区以全宽打开。",
+				"rememberWindowBoundsDesc": "重启桌面应用时恢复主窗口的尺寸、位置和最大化状态；关闭后每次打开使用默认大小。",
 				"uiScaleDesc": "调整页面使用的基础字号和元素尺寸",
 				"reduceMotionDesc": "选择跟随系统，或手动减少或保留界面动画与过渡效果。",
 				"sidebarRowModeDesc": "选择侧边栏会话以单行或双行显示",
@@ -2538,6 +2605,13 @@
 			"restorePreset": "恢复预置参数"
 		},
 		"modelsUi": {
+			"discardTitle": "放弃未保存的更改？",
+			"discardHint": "离开后，这次修改不会保存。",
+			"discard": "放弃更改",
+			"continueEditing": "继续编辑",
+			"alreadyAdded": "此模型已添加，请在「我的模型」中编辑。",
+			"selectedOnly": "只看已选模型",
+			"allCandidates": "显示全部模型",
 			"myModels": "我的模型",
 			"providersTab": "提供方",
 			"defaultModelLabel": "默认模型",
@@ -2788,9 +2862,18 @@
 			"installNow": "重启并安装",
 			"releaseNotes": "详情",
 			"checkFailed": "检查更新失败",
+			"source": "更新来源 · GitHub Releases",
 			"idleDesc": "当前版本 v{{version}} · 发布源 GitHub Releases",
 			"checkingDesc": "正在从 GitHub Releases 检查最新版本…",
 			"availableDesc": "发现新版本 v{{version}}，可下载更新",
+			"publishedAt": "发布于 {{date}}",
+			"railAvailable": "发现新版本 v{{version}}",
+			"railReady": "新版本 v{{version}} 已就绪，点击重启并安装",
+			"railReadyShort": "重启安装 v{{version}}",
+			"installConfirmTitle": "重启并安装更新",
+			"installConfirmDesc": "新版本 v{{version}} 已下载完成，重启应用后将立即完成安装。请先保存正在进行的工作。",
+			"viewDetails": "查看详情",
+			"later": "稍后",
 			"upToDateDesc": "当前已是最新版本 (v{{version}})",
 			"downloadingDesc": "正在下载更新… {{percent}}%",
 			"downloadedDesc": "新版本 v{{version}} 已下载完成，重启应用即可安装",
@@ -3178,10 +3261,17 @@
 				"officeCloseFailed": "关闭文档失败",
 				"officeStatusRunning": "正在检查文档引擎",
 				"officeStatus": "检查文档引擎",
-				"officeStatusFailed": "检查文档引擎失败"
+				"officeStatusFailed": "检查文档引擎失败",
+				"openuiGuideRunning": "正在查阅交互界面规范",
+				"openuiGuide": "查阅交互界面规范",
+				"openuiGuideFailed": "查阅交互界面规范失败",
+				"validateOpenuiRunning": "正在校验交互界面",
+				"validateOpenui": "校验交互界面",
+				"validateOpenuiFailed": "校验交互界面失败"
 			},
 			"thinking": {
 				"inProgress": "正在思考",
+				"planningOpenUi": "思考中 · 构思交互界面…",
 				"completed": "思考"
 			},
 			"status": {
@@ -3790,6 +3880,16 @@
 		"markdownPreview": "Markdown 预览",
 		"invalidSvg": "SVG 格式有误",
 		"plantumlSyntaxError": "PlantUML 语法有误，无法生成图表。",
+		"openuiCard": "OpenUI 卡片",
+		"openuiBuilding": "正在构建交互界面…",
+		"openuiEmpty": "未能生成可交互的内容，已显示源码。",
+		"openuiNotice": "部分内容无法渲染，已显示可渲染的部分。",
+		"openuiRepair": "让 AI 修复",
+		"openuiRepairPrompt": "请修复上一条 OpenUI 卡片{{hint}}的校验错误（{{errors}}），返回完整的 ```openui-lang 程序（必须定义 root = Col(...)）。",
+		"openuiFallbackPrompt": "上一条回答中的交互卡片未能成功渲染。请不要再使用 ```openui-lang，直接用清晰的 Markdown（文字、公式、表格或列表）完整回答我刚才的问题。",
+		"openuiFallbackPromptWithQuestion": "上一条回答中的交互卡片未能成功渲染。请不要再使用 ```openui-lang，直接用清晰的 Markdown（文字、公式、表格或列表）完整回答我刚才的问题：\n\n{{question}}",
+		"openuiFormCopied": "已复制表单内容",
+		"openuiFormCopiedDesc": "为避免静默发送新回合，提交内容已复制到剪贴板，请确认后粘贴发送。",
 		"plantumlServerError": "PlantUML 服务返回 {{status}}",
 		"unsafeEchartsConfig": "图表配置包含不安全的外部资源地址。",
 		"invalidEchartsJson": "ECharts 配置不是有效 JSON",

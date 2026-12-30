@@ -4,8 +4,8 @@
 
 ## 桌面面板外框与窗口菜单
 
-- **切割式平铺工作台外框**：桌面端（macOS / Windows）与宽屏 Web 工作台统一采用无圆角、无外留白、无阴影的切割式布局：顶部工具栏（高 `44px`）横跨整个窗口全宽（macOS 红黄绿灯位于顶栏最左侧），底边 `1px` 横线从最左边缘贯通至最右边缘（覆盖对话/欢迎页、笔记本与全部功能页）；下方左侧图标栏保持紧凑 `52px` 宽，右侧 `1px` 竖线仅位于顶栏横线下方而不穿过顶栏。标题栏与左侧图标栏永久绑定为同一底色（`--inno-sidebar-rail-bg: var(--inno-window-chrome-bg)`，浅色 `#fafbfd` / 深色 `#222222`），会话/文件列表区延续浅色 `#fcfdff` / 深色 `#1c1c1c`，主区与右侧工作区为浅色 `#ffffff` / 深色 `#161616`。对话/欢迎页、笔记本、功能页与右侧预览区贴边平铺，通过单主控 `1px` 竖线切分（顶栏内居中短竖线与下方「侧栏 | 主区」「主区 | 右侧预览区」长竖线精准共线；收起静止后主区左边框淡出，避免与图标栏右边框叠成双线）。悬停预览浮层（`.is-preview`）继续保留圆角与阴影。
-- **侧栏动效**：冷展开/收起沿用 `220ms cubic-bezier(0.4, 0, 0.2, 1)` 滑轨曲线（侧栏内容定宽轻移 `translate3d(-10px, 0, 0) ↔ 0` 并严格裁切于主区 `1px` 左边界之后，静止态不常驻 `clip-path`）；从悬停浮层固定为常驻或跨页切回时，保留原 `220ms cubic-bezier(0.22, 1, 0.36, 1)` 的 `top` / `bottom` / `left` / `border-radius` / `border-color` / `box-shadow` 平滑落位过渡，且不触发重复淡入闪烁。
+- **切割式平铺工作台外框**：桌面端（macOS / Windows）与宽屏 Web 工作台统一采用无圆角、无外留白、无阴影的切割式布局：顶部工具栏（高 `44px`，3 列 CSS Grid，`DesktopWindowChrome.tsx` + `DesktopWindowControls`）横跨整个窗口全宽（macOS 红黄绿灯位于顶栏最左侧），底边 `1px` 横线贯通全宽；下方左侧图标栏保持紧凑 `52px` 宽，右侧 `1px` 竖线仅位于顶栏横线下方。标题栏与左侧图标栏共享 `--inno-sidebar-rail-bg: var(--inno-window-chrome-bg)`，侧栏内容区通过 `styles/layout.css` 派生别名 `--inno-sidebar-panel-bg`（展开态指向 `--inno-sidebar-expanded-bg`，预览浮层态指向 `--inno-sidebar-preview-bg`）与主区/右侧工作区区分。主区与右侧预览区贴边平铺，通过单主控 `1px` 竖线切分（收起静止后主区左边框淡出，避免与图标栏右边框叠成双线）。悬停预览浮层（`.is-preview`）保留圆角与阴影。
+- **侧栏动效**：冷展开/收起沿用 `220ms cubic-bezier(0.4, 0, 0.2, 1)` 滑轨曲线（侧栏内容定宽轻移 `translate3d(-10px, 0, 0) ↔ 0` 并严格裁切于主区 `1px` 左边界之后，静止态不常驻 `clip-path`）；从悬停浮层固定为常驻（preview-to-pin）时由 `SidebarItems.tsx` 使用 `motion/react` FLIP（`layout={enableMorphFlip}` + `layoutDependency={isPreview}`）驱动几何与圆角落位，遵守 `prefers-reduced-motion` 并避免与 CSS `clip-path` 帘幕过渡冲突。
 - **独立文件预览外框**：Electron 独立文件预览共用上述桌面面板外框。
 - **桌面窗口菜单（Windows / macOS）**：Windows 标题栏使用当前 `/A` 标识和文件、编辑、视图、窗口菜单，保留系统窗口按钮和空白拖动区域；菜单支持键盘访问并跟随浅色/深色主题。Windows 与 macOS 菜单及菜单项跟随应用语言切换，启动后恢复已保存语言；系统窗口按钮提示由操作系统提供。
 

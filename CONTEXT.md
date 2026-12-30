@@ -15,7 +15,7 @@
 | **TurnOrchestrator（轮次编排器）** | Web、IM 渠道与 Cron 调度共用的轮次调度与事件归一化入口（`turn-orchestrator.ts`） | 各路由/渠道各自维护一套编排循环 |
 | **StateDb（本地状态库）** | 位于 `<dataDir>/state.db` 的统一 SQLite 数据库（`storage/state-db.ts`），承载 `StreamRegistry` 轮次账本、崩溃恢复记录、`operation_ledger`、会话元数据缓存与工作区访问记录；**不是第四层记忆** | L4 记忆 |
 | **Session Reload（会话重载）** | 热刷新配置或技能后等待当前 turn 结算再重建 Worker/运行时上下文（不中断正在运行的轮次） | 进程整重启（Process Restart） |
-| **Restart-Scoped Plugin（需重启插件）** | 工具注册绑定会话启动基线、变更后在 `/api/plugins` 返回 `restartRequired: true` 的插件（当前为 `office-engine`、`computer-use`、`codemode`；另有需重启配置项如 `mcp`、`literatureReview`） | 假定切换开关即时在所有会话生效 |
+| **Extension Reload（扩展重载插件）** | 工具注册绑定会话启动基线；在现行 `worker-pool` 模式下，变更 `office-engine`、`computer-use`、`codemode`、`literatureReview` 等扩展配置会经 `markWorkersStale()` 回收空闲/待退役 worker，`/api/plugins` 返回 `activation: "session-reload"` 与 `restartRequired: false`（`mcp.enabled` 经 `McpHub.reload()` 重载） | 假定切换开关无需重建会话即可在已运行回合内生效 |
 
 ---
 

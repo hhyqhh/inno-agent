@@ -207,7 +207,6 @@ const RAW_BUTTON_CEILING: Readonly<Record<string, number>> = {
 	"react/chat/TodoWidget.tsx": 1,
 	"react/chat/TraceTimelinePrimitives.tsx": 2,
 	"react/chat/UserMessageContent.tsx": 4,
-	"react/ChatCenter.tsx": 1,
 	"react/DesktopWindowChrome.tsx": 5,
 	"react/home/HomeShortcutsOrganizer.tsx": 3,
 	"react/home/RecentConversationsCard.tsx": 1,

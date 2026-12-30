@@ -1,9 +1,7 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { MessageCircleQuestion } from "lucide-react";
 import { useChatStore } from "../stores/chat-store.js";
 import { useSessionsStore } from "../stores/sessions-store.js";
-import { useBtwStore } from "../stores/btw-store.js";
 import { useShallow } from "zustand/react/shallow";
 import { useWorkspacesStore } from "../stores/workspaces-store.js";
 import { useWorkspaceStore } from "../stores/workspace-store.js";
@@ -32,7 +30,7 @@ import { useHomeDashboard } from "./home/HomeShortcuts.js";
 import { SkillQuickBar } from "./home/SkillQuickBar.js";
 import { WorkspaceConfigurationDialog } from "./home/WorkspaceConfigurationDialog.js";
 import { WorkspaceSwitcher } from "./WorkspaceSwitcher.js";
-import { Tooltip } from "./ui/index.js";
+import { BtwHeaderControl } from "./chat/BtwHeaderControl.js";
 import { BtwPanel } from "./BtwPanel.js";
 
 interface ChatCenterProps {
@@ -46,42 +44,6 @@ interface ChatCenterProps {
 	/** Holds the welcome intro animation until any Electron startup overlay begins exiting. */
 	introReady?: boolean;
 }
-
-const BtwHeaderControl = memo(function BtwHeaderControl({
-	sessionId,
-	terminalControl,
-}: {
-	sessionId: string;
-	terminalControl?: ReactNode;
-}) {
-	const { t } = useTranslation();
-	const btwPanelOpen = useBtwStore((s) => s.isVisible);
-	return (
-		<div className="flex items-center gap-2">
-			<Tooltip label={t("btw.title")} side="bottom">
-				<button
-					type="button"
-					data-inno-btw-trigger=""
-					className={`inno-conversation-btw-control flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-[var(--inno-text-subtle)] transition-colors hover:bg-[var(--inno-surface-muted)] hover:text-[var(--inno-text)] disabled:opacity-50 ${btwPanelOpen ? "bg-[var(--inno-accent-soft)] text-[var(--inno-accent)]" : ""}`}
-					aria-label={t("btw.title")}
-					aria-expanded={btwPanelOpen}
-					onClick={() => {
-						if (useAppStore.getState().workspaceMode === "collapsed") {
-							void useBtwStore.getState().openFloating(sessionId);
-						} else {
-							void useBtwStore.getState().openInWorkspace(sessionId).then(() => {
-								useWorkspaceStore.getState().setActiveSurface("btw");
-							});
-						}
-					}}
-				>
-					<MessageCircleQuestion size={16} />
-				</button>
-			</Tooltip>
-			{terminalControl}
-		</div>
-	);
-});
 
 export const ChatCenter = memo(function ChatCenter({
 	onPreviewFile,
@@ -329,11 +291,13 @@ export const ChatCenter = memo(function ChatCenter({
 		/>
 	) : null;
 
+	// On desktop/workbench layouts, DesktopWindowChrome owns the btwControl slot
+	// inside its CSS Grid toolbar so title clearance tracks the split edge directly.
 	const btwControl = useMemo(
-		() => (!isWelcome && sessions.currentSessionId
+		() => (desktopHeaderHost === undefined && !isWelcome && sessions.currentSessionId
 			? <BtwHeaderControl sessionId={sessions.currentSessionId} terminalControl={terminalControl} />
 			: undefined),
-		[isWelcome, sessions.currentSessionId, terminalControl],
+		[desktopHeaderHost, isWelcome, sessions.currentSessionId, terminalControl],
 	);
 
 	const btwPanelNode = useMemo(() => <BtwPanel />, []);

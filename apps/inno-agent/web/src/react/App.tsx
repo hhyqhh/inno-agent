@@ -21,6 +21,7 @@ import { ensureWorkspaceOpenSurface, reconcileWorkspaceAfterTabRemoved } from ".
 import { useNotebookStore } from "../stores/notebook-store.js";
 import type { SearchResult } from "../../../src/shared/search.js";
 import { ChatCenter } from "./ChatCenter.js";
+import { BtwHeaderControl } from "./chat/BtwHeaderControl.js";
 import { ScheduledRunBanner } from "./chat/ScheduledRunBanner.js";
 import type { ConversationSearchTarget } from "./chat/chat-scroll.js";
 import { SessionSidebar, startNewChat, type SidebarView } from "./SessionSidebar.js";
@@ -82,6 +83,18 @@ const DesktopTerminalControl = memo(function DesktopTerminalControl() {
 			</button>
 		</Tooltip>
 	);
+});
+
+// Self-subscribing "ask on the side" trigger so session changes do not re-render MainApp.
+const DesktopBtwControl = memo(function DesktopBtwControl() {
+	const session = useSessionsStore(
+		useShallow((s) => ({
+			currentSessionId: s.currentSessionId,
+			isWelcome: s.isWelcomeView(),
+		})),
+	);
+	if (session.isWelcome || !session.currentSessionId) return null;
+	return <BtwHeaderControl sessionId={session.currentSessionId} />;
 });
 
 function MainApp() {
@@ -163,6 +176,10 @@ function MainApp() {
 	const desktopTerminalControl = useMemo(
 		() => (workbenchLayout && app.page === "chat" ? <DesktopTerminalControl /> : undefined),
 		[workbenchLayout, app.page],
+	);
+	const desktopBtwControl = useMemo(
+		() => (workbenchLayout && app.page === "chat" && hasOpenConversation ? <DesktopBtwControl /> : undefined),
+		[workbenchLayout, app.page, hasOpenConversation],
 	);
 	const dismissSidebarOverlay = useCallback(() => setSidebarOverlayOpen(false), []);
 	const navigateBack = useCallback(() => window.history.back(), []);
@@ -765,6 +782,7 @@ function MainApp() {
 						pageTitle={workbenchLayout && notebookVisible ? t("notebook.title") : undefined}
 						pageTitleCount={workbenchLayout && notebookVisible && notebookPageCount > 0 ? notebookPageCount : undefined}
 						hasOpenConversation={hasOpenConversation}
+						btwControl={desktopBtwControl}
 						terminalControl={desktopTerminalControl}
 						workspaceTabs={workspaceTabsElement}
 						workspaceMode={app.workspaceMode}

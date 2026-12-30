@@ -56,23 +56,23 @@ describe("fullscreen preview toolbar layout", () => {
 	it("keeps macOS preview tabs outside the title safe area", async () => {
 		const appCss = await readAppCss();
 		const fullModeLayout = appCss.match(/\.app-layout--desktop:not\(\.app-layout--windows\)\.app-layout--workspace-full \.inno-window-chrome\s*\{([^}]*)\}/)?.[1] ?? "";
-		const safeTabs = appCss.match(/\.app-layout--desktop:not\(\.app-layout--windows\)\.app-layout--workspace-full \.inno-window-chrome-preview-tabs\s*\{([^}]*)\}/)?.[1] ?? "";
+		const fullGridCols = appCss.match(/\.app-layout--workspace-full > \.inno-window-chrome--chat-grid\s*\{([^}]*)\}/)?.[1] ?? "";
 		const fullChatHeader = appCss.match(/\.app-layout--desktop:not\(\.app-layout--windows\)\.app-layout--chat\.app-layout--workspace-full \.inno-window-chrome-chat-header > \.inno-conversation-header\s*\{([^}]*)\}/)?.[1] ?? "";
-		const fullTabs = appCss.match(/\.app-layout--desktop\.app-layout--chat\.app-layout--workspace-full \.inno-window-chrome:has\(> \.inno-window-chrome-chat-header\[data-active-conversation="true"\]\) \.inno-window-chrome-preview-tabs\s*\{([^}]*)\}/)?.[1] ?? "";
 		const fullHeaderActions = appCss.match(/\.app-layout--desktop\.app-layout--chat\.app-layout--workspace-full \.inno-conversation-header-actions\s*\{([^}]*)\}/)?.[1] ?? "";
+		const previewSlot = await readFile(new URL("./react/DesktopWindowChrome.tsx", import.meta.url), "utf8");
 
 		expect(fullModeLayout).not.toContain("--inno-workspace-full-header-slot");
 		expect(appCss).not.toContain("--inno-workspace-full-header-slot: 240px");
 		expect(fullModeLayout).toContain("var(--inno-window-chrome-navigation-count)");
-		expect(safeTabs).toContain("left: var(--inno-workspace-full-tabs-left)");
+		expect(fullModeLayout).toContain("--inno-chrome-full-left-col: var(--inno-workspace-full-tabs-left)");
+		expect(fullGridCols).toContain("--inno-chrome-left-col: var(--inno-chrome-full-left-col)");
+		expect(fullGridCols).toContain("--inno-chrome-right-col: calc(100% - var(--inno-chrome-full-left-col))");
 		expect(fullChatHeader).toContain("padding-right: 0");
 		expect(fullChatHeader).not.toContain("padding-right: calc(");
-		expect(fullTabs).toContain("right: calc(16px + (var(--inno-window-chrome-control-size) + var(--inno-window-chrome-action-gap)) * 3)");
-		// Actions and title clearance now consume the same placement token.
-		expect(fullHeaderActions).toContain("right: var(--inno-chat-action-right)");
-		const fullActionPlacement = appCss.match(/\.app-layout--desktop\.app-layout--chat\.app-layout--workspace-full \.inno-window-chrome\s*\{([^}]*)\}/)?.[1] ?? "";
-		expect(fullActionPlacement).toContain("--inno-chat-action-right: calc(16px + (var(--inno-window-chrome-control-size) + var(--inno-window-chrome-action-gap)) * 2)");
-		expect(fullHeaderActions).toContain("top: var(--inno-window-chrome-control-top)");
+		// All three right-edge controls share the same 30px stride; btw stays
+		// absolute inside preview-slot so it slides smoothly across half <-> full.
+		expect(previewSlot).toContain("gap-[var(--inno-window-chrome-action-gap)]");
+		expect(fullHeaderActions).toContain("right: calc(16px + (var(--inno-window-chrome-control-size) + var(--inno-window-chrome-action-gap)) * 2)");
 		const questionButton = appCss.match(/\.app-layout--desktop\.app-layout--chat\.app-layout--workspace-full \.inno-conversation-btw-control\s*\{([^}]*)\}/)?.[1] ?? "";
 		expect(questionButton).toContain("width: var(--inno-window-chrome-control-size)");
 		expect(questionButton).toContain("height: var(--inno-window-chrome-control-size)");
@@ -143,6 +143,7 @@ describe("fullscreen preview toolbar layout", () => {
 			selectors.includes(".inno-ui-resizing-columns .inno-desktop-sidebar-panel") && body.includes("transition: none"));
 		expect(rule?.[1]).toContain(".inno-ui-resizing-columns .inno-desktop-chat-content");
 		expect(rule?.[1]).toContain(".inno-ui-resizing-columns .inno-desktop-workbench > .workspace-panel--merged");
+		expect(rule?.[1]).toContain(".inno-ui-resizing-columns .inno-window-chrome--chat-grid");
 		expect(rule?.[1]).toContain(".inno-ui-resizing-columns .inno-window-chrome-preview-tabs");
 		expect(rule?.[1]).toContain(".inno-ui-resizing-columns .inno-window-chrome-divider");
 		expect(rule?.[1]).toContain(".inno-ui-resizing-columns .inno-window-chrome-chat-header > .inno-conversation-header");
@@ -158,6 +159,7 @@ describe("fullscreen preview toolbar layout", () => {
 		for (const target of [
 			".inno-desktop-workbench > .workspace-panel--merged",
 			".inno-desktop-chat-content",
+			".inno-window-chrome--chat-grid",
 			".inno-window-chrome-preview-divider",
 			".inno-window-chrome-preview-terminal",
 			".inno-window-chrome-preview-tabs",
@@ -169,7 +171,7 @@ describe("fullscreen preview toolbar layout", () => {
 		}
 		// Normal preview opening/closing retains the existing transitions.
 		expect(css.match(/\.inno-desktop-workbench > \.workspace-panel--merged\s*\{([^}]*)\}/)?.[1]).toContain("transition: width");
-		expect(css.match(/(?<![\w -])\.inno-window-chrome-preview-tabs\s*\{([^}]*)\}/)?.[1]).toContain("transition: left");
+		expect(css.match(/^\.app-layout > \.inno-window-chrome--chat-grid\s*\{([^}]*)\}/m)?.[1]).toContain("transition: grid-template-columns");
 	});
 
 	it("lands the full-view panel edge and toolbar travelers on the sidebar timeline", async () => {
@@ -177,20 +179,18 @@ describe("fullscreen preview toolbar layout", () => {
 		const layoutCurve = "220ms cubic-bezier(0.4, 0, 0.2, 1)";
 		const widthCurve = "var(--inno-workspace-width-duration, 220ms) cubic-bezier(0.4, 0, 0.2, 1)";
 		const rulesFor = (selector: string) => [...css.matchAll(new RegExp(`^${selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s*\\{([^}]*)\\}`, "gm"))].map((match) => match[1]).join("\n");
-		// Desktop full view: the merged preview's width and the chat content's
-		// clip follow the chat shell's grid track, so all three must share the
-		// sidebar grid's curve; the modal curve let the shared edge drift apart
-		// mid-toggle while the tab track traveled on its own timeline.
+		// Desktop full view: the merged preview's width, chat content clip, and
+		// toolbar CSS Grid column share the sidebar grid's 220ms curve.
 		expect(rulesFor(".app-layout--desktop.app-layout--chat > .inno-desktop-chat-shell")).toContain(`transition: grid-template-columns ${layoutCurve}`);
-	expect(rulesFor(".inno-desktop-workbench > .workspace-panel--merged")).toContain(`transition: width ${widthCurve}`);
-	expect(rulesFor(".inno-desktop-chat-content")).toContain(`transition:\n\t\twidth ${widthCurve}`);
-		expect(rulesFor(".inno-window-chrome-preview-tabs")).toContain(`transition: left ${layoutCurve}, right ${layoutCurve}`);
-		// The conversation class also matches in fullscreen. An opacity-only
-		// shorthand here used to erase the track's left/right transitions.
+		expect(rulesFor(".app-layout > .inno-window-chrome--chat-grid")).toContain(`transition: grid-template-columns ${layoutCurve}`);
+		expect(rulesFor(".inno-desktop-workbench > .workspace-panel--merged")).toContain(`transition: width ${widthCurve}`);
+		expect(rulesFor(".inno-desktop-chat-content")).toContain(`transition:\n\t\twidth ${widthCurve}`);
+		// Traveling tabs/terminal ride column 3 directly; btw keeps a right tween
+		// on the same curve so it glides between split and full without jumping.
 		expect(rulesFor(".inno-window-chrome.has-conversation-tabs .inno-window-chrome-preview-tabs")).not.toMatch(/\btransition\s*:/);
-		expect(rulesFor(".inno-window-chrome-preview-terminal")).toContain(`transition: right ${layoutCurve}`);
+		expect(rulesFor(".inno-window-chrome-preview-tabs")).not.toMatch(/transition:\s*(?:left|right)/);
+		expect(rulesFor(".inno-window-chrome-preview-terminal")).not.toMatch(/transition:\s*(?:left|right)/);
 		expect(rulesFor(".app-layout--desktop.app-layout--chat .inno-conversation-header-actions")).toContain(`transition: right ${layoutCurve}`);
-		expect(rulesFor(".app-layout--desktop.app-layout--chat .inno-window-chrome-chat-header > .inno-conversation-header")).toContain(`padding-right ${layoutCurve}`);
 	});
 
 	it("skips only splitter width interpolation for PPT when no panel width animation is active", async () => {
@@ -613,7 +613,7 @@ describe("desktop sidebar divider", () => {
 		expect(mainDividerRule).toContain("border-left: 1px solid var(--inno-border);");
 		expect(css).toMatch(/\.inno-desktop-chat-shell\.is-collapsed:not\(\.is-sidebar-grid-transitioning\)\s+\.inno-desktop-workbench[\s\S]*?border-left-color:\s*transparent/);
 		expect(css).toMatch(/\.inno-desktop-sidebar-rail\s*\{[^}]*border-right:\s*1px solid var\(--inno-border\)/);
-		expect(css).toMatch(/\.app-layout--desktop\.app-layout--chat\s+\.inno-window-chrome-chat-header\s*\{[^}]*inset:\s*0 0 auto 0;[^}]*border-bottom:\s*1px solid var\(--inno-border\)/);
+		expect(css).toMatch(/\.app-layout\s*>\s*\.inno-window-chrome--chat-grid\s*\{[^}]*inset:\s*0 0 auto 0;[^}]*border-bottom:\s*1px solid var\(--inno-border\)/);
 		expect(css).toMatch(/\.inno-window-chrome-page-header\s*\{[^}]*inset:\s*0 0 auto 0;[^}]*border-bottom:\s*1px solid var\(--inno-border\)/);
 		expect(themesCss).toContain("--inno-sidebar-rail-bg: var(--inno-window-chrome-bg);");
 	});
@@ -683,18 +683,14 @@ describe("desktop narrow-window workspace width", () => {
 	it("keeps right window-expansion geometry pixel-aligned with the post-expansion full-bleed split pane", async () => {
 		const css = await readAppCss();
 		const tabPanelRule = css.match(/\.app-layout--desktop\.app-layout--chat\[data-window-expanding="right"\]\s+\.workspace-panel--merged\s*>\s*\.inno-ui-tab-panel\s*\{([^}]*)\}/)?.[1] ?? "";
-		const terminalRule = css.match(/\.app-layout--desktop\.app-layout--chat\[data-window-expanding="right"\]\s+\.inno-window-chrome-preview-terminal\s*\{([^}]*)\}/)?.[1] ?? "";
-		const tabsRule = css.match(/\.app-layout--desktop\.app-layout--chat\[data-window-expanding="right"\]\s+\.inno-window-chrome-preview-tabs\s*\{([^}]*)\}/)?.[1] ?? "";
-		const actionsRule = css.match(/\.app-layout--desktop\.app-layout--chat\[data-window-expanding="right"\]\s+\.inno-conversation-header-actions\s*\{([^}]*)\}/)?.[1] ?? "";
-		const headerRule = css.match(/\.app-layout--desktop\.app-layout--chat\[data-window-expanding="right"\]\s+\.inno-window-chrome-chat-header\s*>\s*\.inno-conversation-header\s*\{([^}]*)\}/)?.[1] ?? "";
+		const chromeExpandRule = css.match(/\.app-layout--desktop\.app-layout--chat\[data-window-expanding="right"\]\s*>\s*\.inno-window-chrome\.inno-window-chrome--chat-grid\s*\{([^}]*)\}/)?.[1] ?? "";
 
 		// Subtract the 1px left border of .workspace-panel--merged so the tab panel
 		// keeps the exact same inner content width before, during, and after expansion.
 		expect(tabPanelRule).toContain("min-width: max(0px, calc(var(--workspace-w) - 1px));");
-		expect(terminalRule).toContain("right: calc(100% - var(--inno-expanding-split-left) + 8px);");
-		expect(tabsRule).toContain("left: calc(var(--inno-expanding-split-left) + 11px);");
-		expect(actionsRule).toContain("right: calc(100% - var(--inno-expanding-split-left) + var(--inno-window-chrome-control-size) + 16px);");
-		expect(headerRule).toContain("padding-right: calc(100% - var(--inno-expanding-split-left) + var(--inno-window-chrome-control-size) + var(--inno-chat-action-width) + 24px);");
+		// One Grid column tracks the expanding split edge across divider, tabs, terminal, and ask.
+		expect(chromeExpandRule).toContain("--inno-chrome-right-col: calc(100% - var(--inno-expanding-split-left));");
+		expect(chromeExpandRule).toContain("transition: none;");
 	});
 });
 

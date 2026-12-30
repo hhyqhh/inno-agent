@@ -148,7 +148,7 @@ describe("Workspace header controls", () => {
 		const separator = track.querySelector(".inno-window-chrome-preview-divider");
 		expect(separator?.parentElement).toBe(track);
 		const plate = document.querySelector(".inno-window-chrome-drag-plate")!;
-		expect(plate.parentElement).toBe(track.parentElement);
+		expect(plate.parentElement).toBe(track.closest(".inno-window-chrome"));
 		expect(plate.getAttribute("aria-hidden")).toBe("true");
 		expect(screen.getByRole("button", { name: "workspaceStart.open" }).closest(".inno-window-chrome-preview-tabs")).toBe(track);
 		fireEvent.click(screen.getByRole("button", { name: "workspace.full" }));

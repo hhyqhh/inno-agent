@@ -68,6 +68,7 @@
 .inno-ui-resizing-columns .inno-desktop-sidebar-panel,
 .inno-ui-resizing-columns .inno-desktop-chat-content,
 .inno-ui-resizing-columns .inno-desktop-workbench > .workspace-panel--merged,
+.inno-ui-resizing-columns .inno-window-chrome--chat-grid,
 .inno-ui-resizing-columns .inno-window-chrome-preview-tabs,
 .inno-ui-resizing-columns .inno-window-chrome-divider,
 .inno-ui-resizing-columns .inno-window-chrome-chat-header > .inno-conversation-header {

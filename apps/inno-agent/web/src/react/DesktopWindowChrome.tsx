@@ -81,119 +81,133 @@ export const DesktopWindowChrome = memo(function DesktopWindowChrome({
 	onToggleWorkspace,
 }: DesktopWindowChromeProps) {
 	const showSidebarToggle = workbenchLayout ? showSidebarControl : sidebarCollapsed;
-
-	return (
-		<div className={`inno-window-chrome${showNewChatControl ? " has-new-chat-control" : ""}${hasOpenConversation ? " has-conversation-tabs" : ""}`} aria-label="窗口工具栏">
-			{workbenchLayout && showChatHeader ? (
+	const isChatGrid = workbenchLayout && showChatHeader;
+	const navControls = (
+		<>
+			{workbenchLayout ? (
 				<>
-					<div className="inno-window-chrome-chat-header" ref={onHeaderHostChange} />
-					<div className="inno-window-chrome-divider" aria-hidden="true" />
-				</>
-			) : workbenchLayout && showPageDragHeader ? (
-				<div className="inno-window-chrome-page-header" aria-hidden="true" />
-			) : null}
-			{workbenchLayout || showSidebarToggle ? (
-				<div className="inno-window-chrome-bar">
-					{workbenchLayout ? (
-						<>
-							<Tooltip label={backLabel} side="bottom">
-								<button type="button" className="inno-window-chrome-button" aria-label={backLabel} disabled={!canNavigateBack} onClick={onNavigateBack}>
-									<ArrowLeft size={15} />
-								</button>
-							</Tooltip>
-							<Tooltip label={forwardLabel} side="bottom">
-								<button type="button" className="inno-window-chrome-button" aria-label={forwardLabel} disabled={!canNavigateForward} onClick={onNavigateForward}>
-									<ArrowRight size={15} />
-								</button>
-							</Tooltip>
-						</>
-					) : null}
-					{showSidebarToggle ? (
-						<Tooltip label={sidebarCollapsed ? sidebarExpandLabel : sidebarCollapseLabel} side="bottom">
-							<button
-								type="button"
-								className="inno-window-chrome-button"
-								aria-label={sidebarCollapsed ? sidebarExpandLabel : sidebarCollapseLabel}
-								aria-controls="session-sidebar"
-								aria-expanded={!sidebarCollapsed}
-								onClick={onToggleSidebar}
-							>
-								{sidebarCollapsed ? <PanelLeftOpen size={15} /> : <PanelLeftClose size={15} />}
-							</button>
-						</Tooltip>
-					) : null}
-					{showNewChatControl ? (
-						<Tooltip label={newChatLabel} side="bottom">
-							<button type="button" className="inno-window-chrome-button" aria-label={newChatLabel} onClick={onNewChat}>
-								<SquarePen size={15} />
-							</button>
-						</Tooltip>
-					) : null}
-					{workbenchLayout && pageTitle ? (
-						<span className="inno-window-chrome-page-title ml-2 inline-flex items-center gap-1.5 text-sm font-semibold leading-[var(--inno-window-chrome-control-size)] text-inno-text whitespace-nowrap [-webkit-app-region:drag]">
-							<span>{pageTitle}</span>
-							{pageTitleCount && pageTitleCount > 0 ? (
-								<span className="inline-flex h-5 min-w-5 items-center justify-center rounded-full border border-[var(--inno-border)] bg-[var(--inno-surface)] px-1.5 text-[length:var(--inno-font-size-micro)] font-medium leading-none tabular-nums text-[var(--inno-text-muted)]">
-									{pageTitleCount}
-								</span>
-							) : null}
-						</span>
-					) : null}
-				</div>
-			) : null}
-			{btwControl ? (
-				<div className="inno-window-chrome-right-actions absolute top-[var(--inno-window-chrome-control-top)] right-[calc(16px+var(--inno-window-chrome-control-size)+8px)] z-[1] flex items-center gap-2 pointer-events-auto">
-					{btwControl}
-				</div>
-			) : null}
-			{workbenchLayout && showWorkspaceControl && workspaceMode ? (
-				<>
-					{/* A sibling plate can sit below every moving control; painting it
-					    on the tab track covered the earlier question/terminal buttons. */}
-					<div className="inno-window-chrome-drag-plate" aria-hidden="true" />
-					<div className="inno-window-chrome-preview-terminal">{terminalControl}</div>
-					{/* The track is a plain box: its left/right insets tween through CSS
-					    on the sidebar grid's curve. Motion projection here measured its
-					    snapshot at the START of each toggle, so the next toggle projected
-					    the full distance in reverse, pinning the visual at the old
-					    position while the CSS tween ran underneath — and the inner
-					    viewport's clamped scrollLeft clipped the first tab's leading
-					    characters at rest.*/}
-					<div className="inno-window-chrome-preview-tabs">
-						{/* A single moving track keeps the separator and tabs together
-						    throughout maximize/restore, including the welcome screen. */}
-						<div className="inno-window-chrome-preview-divider" aria-hidden="true" />
-						<div className="inno-window-chrome-preview-tab-content" aria-hidden={workspaceCollapsed || undefined} inert={workspaceCollapsed || undefined}>
-							{workspaceTabs}
-						</div>
-					</div>
-					{!workspaceCollapsed ? <IconButton
-						size="xs"
-						className="inno-window-chrome-preview-fullscreen absolute top-[var(--inno-window-chrome-control-top)] right-[calc(16px+var(--inno-window-chrome-control-size)+var(--inno-window-chrome-action-gap))] z-[1] w-[var(--inno-window-chrome-control-size)] min-h-[var(--inno-window-chrome-control-size)] border-0 rounded-lg bg-transparent text-inno-text-subtle pointer-events-auto [-webkit-app-region:no-drag] enabled:hover:bg-inno-surface-muted enabled:hover:text-inno-text aria-[pressed=true]:bg-transparent aria-[pressed=true]:text-inno-text-subtle aria-[pressed=true]:enabled:hover:bg-inno-surface-muted aria-[pressed=true]:enabled:hover:text-inno-text"
-						title={workspaceMode === "full" ? workspaceRestoreLabel ?? "Restore preview" : workspaceFullLabel ?? "Maximize preview"}
-						aria-label={workspaceMode === "full" ? workspaceRestoreLabel ?? "Restore preview" : workspaceFullLabel ?? "Maximize preview"}
-						aria-pressed={workspaceMode === "full"}
-						onClick={() => onWorkspaceModeChange?.(workspaceMode === "full" ? "half" : "full")}
-					>
-						{workspaceMode === "full" ? <Minimize2 size={15} /> : <Maximize2 size={15} />}
-					</IconButton> : null}
+					<Tooltip label={backLabel} side="bottom">
+						<button type="button" className="inno-window-chrome-button" aria-label={backLabel} disabled={!canNavigateBack} onClick={onNavigateBack}>
+							<ArrowLeft size={15} />
+						</button>
+					</Tooltip>
+					<Tooltip label={forwardLabel} side="bottom">
+						<button type="button" className="inno-window-chrome-button" aria-label={forwardLabel} disabled={!canNavigateForward} onClick={onNavigateForward}>
+							<ArrowRight size={15} />
+						</button>
+					</Tooltip>
 				</>
 			) : null}
-			{/* Keep workspace visibility in the upper toolbar so opening and closing
-			    stay in the same place in split and full views. */}
-			{showWorkspaceControl ? (
-				<Tooltip label={workspaceCollapsed ? workspaceOpenLabel : workspaceCollapseLabel} side="bottom">
+			{showSidebarToggle ? (
+				<Tooltip label={sidebarCollapsed ? sidebarExpandLabel : sidebarCollapseLabel} side="bottom">
 					<button
 						type="button"
-						className="inno-window-chrome-button inno-window-chrome-workspace-button"
-						aria-label={workspaceCollapsed ? workspaceOpenLabel : workspaceCollapseLabel}
-						aria-expanded={!workspaceCollapsed}
-						onClick={onToggleWorkspace}
+						className="inno-window-chrome-button"
+						aria-label={sidebarCollapsed ? sidebarExpandLabel : sidebarCollapseLabel}
+						aria-controls="session-sidebar"
+						aria-expanded={!sidebarCollapsed}
+						onClick={onToggleSidebar}
 					>
-						{workspaceCollapsed ? <PanelRightOpen size={15} /> : <PanelRightClose size={15} />}
+						{sidebarCollapsed ? <PanelLeftOpen size={15} /> : <PanelLeftClose size={15} />}
 					</button>
 				</Tooltip>
 			) : null}
+			{showNewChatControl ? (
+				<Tooltip label={newChatLabel} side="bottom">
+					<button type="button" className="inno-window-chrome-button" aria-label={newChatLabel} onClick={onNewChat}>
+						<SquarePen size={15} />
+					</button>
+				</Tooltip>
+			) : null}
+		</>
+	);
+	const workspaceButton = (
+		<Tooltip label={workspaceCollapsed ? workspaceOpenLabel : workspaceCollapseLabel} side="bottom">
+			<button
+				type="button"
+				className={`inno-window-chrome-button inno-window-chrome-workspace-button${isChatGrid ? " order-4 ml-auto z-[1] shrink-0 basis-[var(--inno-window-chrome-control-size)]" : ""}`}
+				aria-label={workspaceCollapsed ? workspaceOpenLabel : workspaceCollapseLabel}
+				aria-expanded={!workspaceCollapsed}
+				onClick={onToggleWorkspace}
+			>
+				{workspaceCollapsed ? <PanelRightOpen size={15} /> : <PanelRightClose size={15} />}
+			</button>
+		</Tooltip>
+	);
+
+	return (
+		<div className={`inno-window-chrome${showNewChatControl ? " has-new-chat-control" : ""}${hasOpenConversation ? " has-conversation-tabs" : ""}${isChatGrid ? " inno-window-chrome--chat-grid" : ""}`} aria-label="窗口工具栏">
+			{isChatGrid ? (
+				<>
+					<div className="inno-window-chrome-bar">{navControls}</div>
+					<div className="inno-window-chrome-chat-header" ref={onHeaderHostChange} />
+					<div className="inno-window-chrome-divider" aria-hidden="true" />
+					{/* A sibling plate can sit below every moving control; painting it
+					    on the tab track covered the earlier question/terminal buttons. */}
+					<div className="inno-window-chrome-drag-plate" aria-hidden="true" />
+					{showWorkspaceControl && workspaceMode ? (
+						<div className="inno-window-chrome-preview-slot relative col-start-3 row-start-1 box-border flex h-full min-w-0 items-center gap-[var(--inno-window-chrome-action-gap)] pr-4 pointer-events-none">
+							{btwControl ? (
+								<div className="inno-conversation-header-actions">
+									{btwControl}
+								</div>
+							) : null}
+							<div className="inno-window-chrome-preview-terminal">{terminalControl}</div>
+							{/* The track is a plain box: its grid column tweens through CSS
+							    on the sidebar grid's curve instead of Motion projection, which
+							    previously pinned the visual at the old edge during rapid toggles. */}
+							<div className="inno-window-chrome-preview-tabs">
+								{/* A single moving track keeps the separator and tabs together
+								    throughout maximize/restore, including the welcome screen. */}
+								<div className="inno-window-chrome-preview-divider" aria-hidden="true" />
+								<div className="inno-window-chrome-preview-tab-content" aria-hidden={workspaceCollapsed || undefined} inert={workspaceCollapsed || undefined}>
+									{workspaceTabs}
+								</div>
+							</div>
+							{!workspaceCollapsed ? (
+								<IconButton
+									size="xs"
+									className="inno-window-chrome-preview-fullscreen order-3 z-[1] w-[var(--inno-window-chrome-control-size)] min-h-[var(--inno-window-chrome-control-size)] shrink-0 basis-[var(--inno-window-chrome-control-size)] border-0 rounded-lg bg-transparent text-inno-text-subtle pointer-events-auto [-webkit-app-region:no-drag] enabled:hover:bg-inno-surface-muted enabled:hover:text-inno-text aria-[pressed=true]:bg-transparent aria-[pressed=true]:text-inno-text-subtle aria-[pressed=true]:enabled:hover:bg-inno-surface-muted aria-[pressed=true]:enabled:hover:text-inno-text"
+									title={workspaceMode === "full" ? workspaceRestoreLabel ?? "Restore preview" : workspaceFullLabel ?? "Maximize preview"}
+									aria-label={workspaceMode === "full" ? workspaceRestoreLabel ?? "Restore preview" : workspaceFullLabel ?? "Maximize preview"}
+									aria-pressed={workspaceMode === "full"}
+									onClick={() => onWorkspaceModeChange?.(workspaceMode === "full" ? "half" : "full")}
+								>
+									{workspaceMode === "full" ? <Minimize2 size={15} /> : <Maximize2 size={15} />}
+								</IconButton>
+							) : null}
+							{workspaceButton}
+						</div>
+					) : null}
+				</>
+			) : (
+				<>
+					{workbenchLayout && showPageDragHeader ? (
+						<div className="inno-window-chrome-page-header" aria-hidden="true" />
+					) : null}
+					{workbenchLayout || showSidebarToggle ? (
+						<div className="inno-window-chrome-bar">
+							{navControls}
+							{workbenchLayout && pageTitle ? (
+								<span className="inno-window-chrome-page-title ml-2 inline-flex items-center gap-1.5 text-sm font-semibold leading-[var(--inno-window-chrome-control-size)] text-inno-text whitespace-nowrap [-webkit-app-region:drag]">
+									<span>{pageTitle}</span>
+									{pageTitleCount && pageTitleCount > 0 ? (
+										<span className="inline-flex h-5 min-w-5 items-center justify-center rounded-full border border-[var(--inno-border)] bg-[var(--inno-surface)] px-1.5 text-[length:var(--inno-font-size-micro)] font-medium leading-none tabular-nums text-[var(--inno-text-muted)]">
+											{pageTitleCount}
+										</span>
+									) : null}
+								</span>
+							) : null}
+						</div>
+					) : null}
+					{btwControl ? (
+						<div className="inno-window-chrome-right-actions absolute top-[var(--inno-window-chrome-control-top)] right-[calc(16px+var(--inno-window-chrome-control-size)+8px)] z-[1] flex items-center gap-2 pointer-events-auto">
+							{btwControl}
+						</div>
+					) : null}
+					{showWorkspaceControl ? workspaceButton : null}
+				</>
+			)}
 		</div>
 	);
 });

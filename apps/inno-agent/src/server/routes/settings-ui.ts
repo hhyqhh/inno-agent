@@ -113,8 +113,8 @@ export function registerSettingsUiRoutes(app: HttpApp, deps: SettingsUiDeps) {
 	app.put("/api/settings/task-process-display", async (c) => {
 		const body = await parseHonoValidatedBody(c, JsonObjectSchema);
 		const taskProcessDisplay = body.taskProcessDisplay;
-		if (taskProcessDisplay !== "summary" && taskProcessDisplay !== "expanded") {
-			return honoJson(c, 400, { error: "taskProcessDisplay must be one of summary, expanded" });
+		if (taskProcessDisplay !== "summary" && taskProcessDisplay !== "expanded" && taskProcessDisplay !== "collapsed") {
+			return honoJson(c, 400, { error: "taskProcessDisplay must be one of summary, expanded, collapsed" });
 		}
 		const updatedConfig = await configStore.mutate((current) => ({
 			...current,

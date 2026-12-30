@@ -936,7 +936,8 @@ describe("AgentTraceTimeline", () => {
 		expect(document.querySelectorAll(".inno-trace-run-members .inno-trace-row")).toHaveLength(3);
 	});
 
-	it("hides the bottom live footer while prose is actively streaming and restores it for thinking/tools", () => {
+	it("keeps the bottom live footer visible across prose streaming, text completion, and thinking/tools", () => {
+		const startedAt = new Date(Date.now() - 4_000).toISOString();
 		const view = render(
 			<AgentTraceTimeline
 				isSending
@@ -945,10 +946,23 @@ describe("AgentTraceTimeline", () => {
 					{ ...thinking, status: "completed", text: "想好了" },
 					{ id: "answer:live", kind: "answer", status: "active", title: "回复", text: "正在逐字输出正文…" },
 				]}
-				startedAt={new Date(Date.now() - 4_000).toISOString()}
+				startedAt={startedAt}
 			/>,
 		);
-		expect(document.querySelector(".inno-trace-live-footer")).toBeNull();
+		expect(document.querySelector(".inno-trace-live-footer")).not.toBeNull();
+
+		view.rerender(
+			<AgentTraceTimeline
+				isSending
+				showText
+				steps={[
+					{ ...thinking, status: "completed", text: "想好了" },
+					{ id: "answer:done", kind: "answer", status: "completed", title: "回复", text: "先校验一下语法。" },
+				]}
+				startedAt={startedAt}
+			/>,
+		);
+		expect(document.querySelector(".inno-trace-live-footer")).not.toBeNull();
 
 		view.rerender(
 			<AgentTraceTimeline
@@ -1143,6 +1157,81 @@ describe("AgentTraceTimeline", () => {
 		// User can still manually collapse the settled timeline.
 		fireEvent.click(toggle);
 		expect(screen.getByRole("button", { name: /展开工作过程/ }).getAttribute("aria-expanded")).toBe("false");
+	});
+
+	it("keeps live and settled process steps collapsed until clicked when taskProcessDisplay is collapsed, while still showing errors and interactive cards", () => {
+		const { rerender } = render(
+			<AgentTraceTimeline
+				showText
+				isSending
+				taskProcessDisplay="collapsed"
+				steps={[
+					{ ...thinking, status: "active", text: "实时思考内容" },
+					{ id: "tool:fail", kind: "tool", status: "error", isError: true, title: "执行失败", toolName: "bash", text: "exit 1" },
+				]}
+				trailingCard={<div data-testid="permission-card">需要确认权限</div>}
+				startedAt="2026-04-06T00:00:00.000Z"
+			/>,
+		);
+		const liveToggle = screen.getByRole("button", { name: "展开工作过程（1 个步骤）" });
+		expect(liveToggle.getAttribute("aria-expanded")).toBe("false");
+		// Thinking process is hidden by default while errors and permission cards remain directly visible.
+		expect(screen.queryByText("实时思考内容")).toBeNull();
+		expect(screen.queryByText("正在思考")).toBeNull();
+		expect(screen.getByText("执行失败")).toBeTruthy();
+		expect(screen.getByTestId("permission-card")).toBeTruthy();
+
+		// Clicking the timeline header expands the hidden process steps during live execution.
+		fireEvent.click(liveToggle);
+		expect(screen.getByRole("button", { name: "收起工作过程（1 个步骤）" }).getAttribute("aria-expanded")).toBe("true");
+		expect(screen.getAllByText("正在思考").length).toBeGreaterThan(0);
+
+		// Once settled after manual expansion, keep the user's expanded choice intact.
+		rerender(
+			<AgentTraceTimeline
+				showText
+				isSending={false}
+				taskProcessDisplay="collapsed"
+				steps={[
+					{ ...thinking, status: "completed", text: "实时思考内容" },
+					{ id: "answer:done", kind: "answer", status: "completed", title: "回复", text: "最终答复" },
+				]}
+				startedAt="2026-04-06T00:00:00.000Z"
+				finishedAt="2026-04-06T00:00:05.000Z"
+			/>,
+		);
+		expect(screen.getByRole("button", { name: "收起工作过程（1 个步骤）" }).getAttribute("aria-expanded")).toBe("true");
+		expect(screen.getByText("最终答复")).toBeTruthy();
+	});
+
+	it("stays collapsed after settling when taskProcessDisplay is collapsed and user never expanded it", () => {
+		const { rerender } = render(
+			<AgentTraceTimeline
+				showText
+				isSending
+				taskProcessDisplay="collapsed"
+				steps={[{ ...thinking, status: "active", text: "实时思考内容" }]}
+				startedAt="2026-04-06T00:00:00.000Z"
+			/>,
+		);
+		expect(screen.getByRole("button", { name: "展开工作过程（1 个步骤）" }).getAttribute("aria-expanded")).toBe("false");
+
+		rerender(
+			<AgentTraceTimeline
+				showText
+				isSending={false}
+				taskProcessDisplay="collapsed"
+				steps={[
+					{ ...thinking, status: "completed", text: "实时思考内容" },
+					{ id: "answer:done", kind: "answer", status: "completed", title: "回复", text: "最终答复" },
+				]}
+				startedAt="2026-04-06T00:00:00.000Z"
+				finishedAt="2026-04-06T00:00:05.000Z"
+			/>,
+		);
+		const settledToggle = screen.getByRole("button", { name: "展开工作过程（1 个步骤）" });
+		expect(settledToggle.getAttribute("aria-expanded")).toBe("false");
+		expect(screen.getByText("最终答复")).toBeTruthy();
 	});
 
 	it("keeps multiple steer bubbles spaced for hover actions and tagged with matching FLIP ids across collapse/expand", () => {

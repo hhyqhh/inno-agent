@@ -253,11 +253,13 @@ export const AgentTraceTimeline = memo(function AgentTraceTimeline({
 	);
 	const hasBlockingInteraction = Boolean(pendingQuestion || trailingCard);
 	const settled = !isSending && !currentLiveStep && !hasBlockingInteraction;
-	// Any turn with at least one process step gets the clickable "已完成"
-	// header + divider and folds by default once settled, so single-step turns
-	// (e.g. skill preload only) stay visually and interactively consistent with
-	// multi-step turns.
-	const canCollapseProcess = processSteps.length >= 1;
+	const collapseLiveProcess = taskProcessDisplay === "collapsed";
+	const isPinnedErrorStep = (step: ChatTraceStep) =>
+		collapseLiveProcess && (step.kind === "error" || step.status === "error" || Boolean(step.isError));
+	const collapsibleProcessCount = collapseLiveProcess
+		? processSteps.filter((step) => !isPinnedErrorStep(step)).length
+		: processSteps.length;
+	const canCollapseProcess = collapsibleProcessCount >= 1;
 	useEffect(() => {
 		if (!settled) {
 			setSettlePhase("idle");
@@ -277,29 +279,20 @@ export const AgentTraceTimeline = memo(function AgentTraceTimeline({
 		};
 	}, [settled, reducedMotion]);
 
-	// When prose is actively streaming (and no thinking/tool step is open), the
-	// live Markdown stream itself is the progress indicator. Hiding the bottom
-	// footer avoids jarring line-wrap jumps below the text and saves SMIL/timer
-	// work during high-frequency prose streaming.
-	const lastFlowStep = flowSteps.at(-1);
-	const isStreamingProse = isSending
-		&& !currentLiveStep
-		&& ((lastFlowStep !== undefined && isTextKind(lastFlowStep.kind) && Boolean(lastFlowStep.text?.trim())) || showFallbackText);
 	// ZCode model:
-	// - While running (waiting for first token, thinking, or running tools), hide
-	//   the top header and render the live indicator at the bottom of the flow
-	//   (suppressed during active prose streaming or blocking interactive cards).
+	// - While running (waiting for first token, thinking, streaming prose, or
+	//   running/buffering tools), hide the top header and keep the live
+	//   indicator visible at the bottom of the flow (suppressed only when a
+	//   blocking interactive card owns feedback).
 	// - Once settled, show the top status header; any process steps (>=1) fold
 	//   under it with a smooth collapse animation. Live-to-settled transitions
 	//   wait for the staggered settlePhase so the header does not pop in abruptly.
-	const showLiveFooter = isSending && !hasBlockingInteraction && !isStreamingProse;
-	const canShowSettledHeader = !isSending
-		&& (Boolean(error) || processSteps.length > 0 || foldOriginalQuestionStatus
-			|| terminalState?.status === "aborted");
-	const showSettledHeader = canShowSettledHeader && (!wasLiveRef.current || settlePhase === "header");
-	// Give the header a closed layout during the pause so it can open on the
-	// same commit as the process rows close, without waiting for a mount frame.
-	const prepareSettledHeader = canShowSettledHeader && wasLiveRef.current && !reducedMotion;
+	const showLiveFooter = isSending && !hasBlockingInteraction;
+	const showLiveCollapsedHeader = isSending && collapseLiveProcess && canCollapseProcess;
+	const canShowSettledHeader = showLiveCollapsedHeader
+		|| (!isSending && (Boolean(error) || processSteps.length > 0 || foldOriginalQuestionStatus || terminalState?.status === "aborted"));
+	const showSettledHeader = canShowSettledHeader && (showLiveCollapsedHeader || collapseLiveProcess || !wasLiveRef.current || settlePhase === "header");
+	const prepareSettledHeader = canShowSettledHeader && !showLiveCollapsedHeader && !collapseLiveProcess && wasLiveRef.current && !reducedMotion;
 	const hasUnmatchedQuestionnaires = answeredQuestionnaires.some((view) => !matchedQuestionnaireIds.has(view.tool.toolCallId));
 
 	const hasTrailingContent = Boolean(trailingCard || (pendingQuestion && pendingQuestionIndex < 0)
@@ -342,10 +335,10 @@ export const AgentTraceTimeline = memo(function AgentTraceTimeline({
 	// open=true to open=false and plays the smooth collapse animation instead of
 	// abruptly unmounting the rows above the prose.
 	const autoCollapseProcess = taskProcessDisplay !== "expanded";
-	const hasCollapsibleProcess = foldOriginalQuestionStatus || (settled && canCollapseProcess);
+	const hasCollapsibleProcess = foldOriginalQuestionStatus || (canCollapseProcess && (settled || collapseLiveProcess));
 	const collapseSettledProcess = foldOriginalQuestionStatus || (hasCollapsibleProcess
 		&& autoCollapseProcess
-		&& (!wasLiveRef.current || settlePhase === "header"));
+		&& (collapseLiveProcess || !wasLiveRef.current || settlePhase === "header"));
 	const autoCollapseQuestions = !isSending && (!wasLiveRef.current || settlePhase === "header");
 	// Skip receipt pop/draw animations when mounting settled history or resuming
 	// an already-running conversation after a switch.
@@ -624,6 +617,11 @@ export const AgentTraceTimeline = memo(function AgentTraceTimeline({
 		}
 
 		const rowId = `trace-row:${index}:${step.id}`;
+		if (isPinnedErrorStep(step)) {
+			closeCurrentStage();
+			renderedFlow.push(<Fragment key={rowId}>{renderStepRow(step, index)}</Fragment>);
+			return;
+		}
 		const questionnaire = showText && step.kind === "tool" && step.toolCallId
 			? questionnaireByToolCallId.get(step.toolCallId)
 			: undefined;
@@ -678,8 +676,8 @@ export const AgentTraceTimeline = memo(function AgentTraceTimeline({
 							aria-expanded={processExpanded}
 							aria-controls={processListId}
 							aria-label={processExpanded
-								? t("chat.trace.process.collapse", "收起工作过程（{{count}} 个步骤）", { count: processSteps.length })
-								: t("chat.trace.process.expand", "展开工作过程（{{count}} 个步骤）", { count: processSteps.length })}
+								? t("chat.trace.process.collapse", "收起工作过程（{{count}} 个步骤）", { count: collapsibleProcessCount })
+								: t("chat.trace.process.expand", "展开工作过程（{{count}} 个步骤）", { count: collapsibleProcessCount })}
 							onClick={handleToggleProcessExpanded}
 						>
 							{workStatusContent}

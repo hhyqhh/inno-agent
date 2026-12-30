@@ -2327,7 +2327,8 @@
 			"title": "任务过程展示",
 			"options": {
 				"summary": "显示简要过程",
-				"expanded": "展示全部过程"
+				"expanded": "展示全部过程",
+				"collapsed": "默认隐藏过程"
 			}
 		},
 		"interactionBehavior": {
@@ -2536,7 +2537,7 @@
 				"reduceMotionDesc": "选择跟随系统，或手动减少或保留界面动画与过渡效果。",
 				"sidebarRowModeDesc": "选择侧边栏会话以单行或双行显示",
 				"homeBriefDisplayDesc": "控制新对话首页“最近对话与快捷区”的显示方式；“记住上次状态”会自动记忆你在首页展开或收起的结果。",
-				"taskProcessDisplayDesc": "选择对话中展示的任务执行信息；“展示全部过程”完成后不自动收起思考与工具时间线。",
+				"taskProcessDisplayDesc": "选择对话中展示的任务执行信息；“展示全部过程”完成后不自动收起思考与工具时间线，“默认隐藏过程”在运行中与完成后均收起过程，仅在点击时间线时展开。",
 				"interactionBehaviorDesc": "在对话运行时将后续消息加入队列，或引导至下一轮工具调用后运行。",
 				"sendKeyBehaviorDesc": "选择输入框发送消息的快捷键；使用 Cmd/Ctrl + Enter 发送时，按 Enter 可直接换行。",
 				"maxConcurrentSessionsDesc": "允许同时运行的对话数量；超出后新对话将自动进入队列等待。设为“无限”时请注意本机内存与模型速率限制。"

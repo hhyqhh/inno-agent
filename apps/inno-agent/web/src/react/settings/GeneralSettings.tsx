@@ -234,7 +234,7 @@ function TaskProcessDisplaySelect() {
 	);
 
 	function handleChange(value: string) {
-		if (value !== "summary" && value !== "expanded") return;
+		if (value !== "summary" && value !== "expanded" && value !== "collapsed") return;
 		void useSettingsStore.getState().saveTaskProcessDisplay(value as TaskProcessDisplay).catch(() => undefined);
 	}
 
@@ -248,6 +248,7 @@ function TaskProcessDisplaySelect() {
 			<SelectContent align="end">
 				<SelectOption value="summary" label={t("settings.taskProcessDisplay.options.summary")} />
 				<SelectOption value="expanded" label={t("settings.taskProcessDisplay.options.expanded")} />
+				<SelectOption value="collapsed" label={t("settings.taskProcessDisplay.options.collapsed")} />
 			</SelectContent>
 		</Select>
 	);

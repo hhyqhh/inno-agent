@@ -171,7 +171,7 @@ export interface InnoSidebarState {
 export type InnoNarrowWindowPanelMode = "expand" | "direct";
 export type InnoUiScale = "comfortable" | "compact";
 export type InnoReduceMotion = "system" | "on" | "off";
-export type InnoTaskProcessDisplay = "summary" | "expanded";
+export type InnoTaskProcessDisplay = "summary" | "expanded" | "collapsed";
 export type InnoInteractionBehavior = "queue" | "steer";
 export type InnoSendKeyBehavior = "enter" | "mod-enter";
 export type MaxConcurrentSessions = 1 | 3 | 5 | "unlimited";
@@ -190,7 +190,7 @@ export interface InnoUiConfig {
 	uiScale?: InnoUiScale;
 	/** Motion preference: follow OS ("system", default), force reduced motion ("on"), or prefer full motion ("off"). */
 	reduceMotion?: InnoReduceMotion;
-	/** Task process timeline display: auto-collapse after completion ("summary", default) or keep expanded ("expanded"). */
+	/** Task process timeline display: auto-collapse after completion ("summary", default), keep expanded ("expanded"), or stay collapsed until clicked ("collapsed"). */
 	taskProcessDisplay?: InnoTaskProcessDisplay;
 	/** Mid-turn composer submission behavior: queue follow-up ("queue", default) or inject steering ("steer"). */
 	interactionBehavior?: InnoInteractionBehavior;

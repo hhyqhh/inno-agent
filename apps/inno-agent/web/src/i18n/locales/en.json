@@ -2327,7 +2327,8 @@
 			"title": "Task process display",
 			"options": {
 				"summary": "Show brief process",
-				"expanded": "Show full process"
+				"expanded": "Show full process",
+				"collapsed": "Hide process by default"
 			}
 		},
 		"interactionBehavior": {
@@ -2536,7 +2537,7 @@
 				"reduceMotionDesc": "Follow your system preference, or explicitly reduce or keep UI animations and transitions.",
 				"sidebarRowModeDesc": "Show sidebar conversations in single-line or two-line rows.",
 				"homeBriefDisplayDesc": "Choose how the recent conversations and shortcuts section appears on the new chat home screen. \"Remember last state\" saves your expand or collapse choice.",
-				"taskProcessDisplayDesc": "Choose how task execution steps appear in chat. \"Show full process\" keeps the thinking and tool timeline expanded after completion.",
+				"taskProcessDisplayDesc": "Choose how task execution steps appear in chat. \"Show full process\" keeps the thinking and tool timeline expanded after completion; \"Hide process by default\" keeps process steps collapsed until you click the timeline.",
 				"interactionBehaviorDesc": "When a conversation is running, queue follow-up messages or steer the next step after tool calls.",
 				"sendKeyBehaviorDesc": "Choose the shortcut used to send messages. When set to Cmd/Ctrl + Enter, plain Enter inserts a newline.",
 				"maxConcurrentSessionsDesc": "Maximum number of sessions that can run concurrently before new turns wait in queue. Setting Unlimited may increase memory usage and API rate limits."

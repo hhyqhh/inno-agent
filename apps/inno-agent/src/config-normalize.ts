@@ -337,7 +337,7 @@ export function normalizeUiConfig(ui: Partial<InnoUiConfig> | undefined): InnoUi
 		...(ui?.rememberWindowBounds === false ? { rememberWindowBounds: false } : {}),
 		...(ui?.uiScale === "compact" ? { uiScale: "compact" } : {}),
 		...(ui?.reduceMotion === "on" || ui?.reduceMotion === "off" ? { reduceMotion: ui.reduceMotion } : {}),
-		...(ui?.taskProcessDisplay === "expanded" ? { taskProcessDisplay: "expanded" } : {}),
+		...(ui?.taskProcessDisplay === "expanded" || ui?.taskProcessDisplay === "collapsed" ? { taskProcessDisplay: ui.taskProcessDisplay } : {}),
 		...(ui?.interactionBehavior === "steer" ? { interactionBehavior: "steer" } : {}),
 		...(ui?.sendKeyBehavior === "mod-enter" ? { sendKeyBehavior: "mod-enter" } : {}),
 		...(ui?.skipUpdateCheck === true ? { skipUpdateCheck: true } : {}),

@@ -111,15 +111,16 @@ describe("GeneralSettings", () => {
 		expect(screen.getByRole("combobox", { name: "settings.maxConcurrentSessions.title" }).textContent).toContain("settings.maxConcurrentSessions.options.3");
 	});
 
-	it("reflects configured interactionBehavior steer and maxConcurrentSessions unlimited", () => {
+	it("reflects configured interactionBehavior steer, taskProcessDisplay collapsed, and maxConcurrentSessions unlimited", () => {
 		useSettingsStore.setState({
 			settings: {
 				maxConcurrentSessions: "unlimited",
-				ui: { theme: "light", closeBehavior: "ask", mathSingleDollar: false, interactionBehavior: "steer" },
+				ui: { theme: "light", closeBehavior: "ask", mathSingleDollar: false, interactionBehavior: "steer", taskProcessDisplay: "collapsed" },
 			} as ReturnType<typeof useSettingsStore.getState>["settings"],
 		});
 		render(<GeneralSettings />);
 		expect(screen.getByRole("combobox", { name: "settings.interactionBehavior.title" }).textContent).toContain("settings.interactionBehavior.options.steer");
+		expect(screen.getByRole("combobox", { name: "settings.taskProcessDisplay.title" }).textContent).toContain("settings.taskProcessDisplay.options.collapsed");
 		expect(screen.getByRole("combobox", { name: "settings.maxConcurrentSessions.title" }).textContent).toContain("settings.maxConcurrentSessions.options.unlimited");
 	});
 

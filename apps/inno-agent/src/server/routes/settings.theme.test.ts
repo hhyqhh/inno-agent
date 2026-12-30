@@ -77,6 +77,11 @@ describe("theme settings", () => {
 		expect(configStore.get().ui?.taskProcessDisplay).toBe("expanded");
 		expect(expanded.body.ui?.taskProcessDisplay).toBe("expanded");
 
+		const collapsed = await send("/api/settings/task-process-display", { taskProcessDisplay: "collapsed" });
+		expect(collapsed.status).toBe(200);
+		expect(configStore.get().ui?.taskProcessDisplay).toBe("collapsed");
+		expect(collapsed.body.ui?.taskProcessDisplay).toBe("collapsed");
+
 		const summary = await send("/api/settings/task-process-display", { taskProcessDisplay: "summary" });
 		expect(summary.status).toBe(200);
 		expect(configStore.get().ui?.taskProcessDisplay).toBeUndefined();

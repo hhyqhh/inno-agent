@@ -204,6 +204,18 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
 		docsUrl: "https://longcat.chat/platform/docs/",
 	},
 	{
+		id: "atlascloud",
+		name: "Atlas Cloud",
+		description: "OpenAI 兼容网关 · DeepSeek / Kimi / GLM / Qwen",
+		brandColor: "#6D5EF6",
+		glyph: "A",
+		baseUrl: "https://api.atlascloud.ai/v1",
+		api: "openai-completions",
+		consoleUrl: "https://console.atlascloud.ai/api-keys?utm_source=github&utm_medium=link&utm_campaign=inno-agent",
+		docsUrl: "https://www.atlascloud.ai/docs?utm_source=github&utm_medium=link&utm_campaign=inno-agent",
+		modelHint: "模型 ID 带厂商前缀，如 deepseek-ai/deepseek-v4-flash",
+	},
+	{
 		id: "custom",
 		name: "自定义",
 		description: "任意 OpenAI / Anthropic 兼容端点",

@@ -1,24 +1,20 @@
 import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { ChevronRight, PencilLine, Play, Plus, Search } from "lucide-react";
+import { BookOpen, Check, ChevronDown, ChevronRight, ChevronUp, LayoutGrid, PencilLine, Play, Plus, Search } from "lucide-react";
 import type {
 	DerivedKnowledgeStateView,
 	KnowledgeState,
 	LearningDirection,
 } from "../../types/learner.js";
 import {
+	AssetIcon,
 	Button,
+	cn,
 	filterPillClass,
 	Input,
-	PAGE_BANNER_WASH,
-	Select,
-	SelectContent,
-	SelectOption,
-	SelectTrigger,
-	SelectValue,
 } from "../ui/index.js";
 import { ConceptTile } from "./ConceptTile.js";
-import { getLearnerTheme, resolveConceptVisual } from "./learner-themes.js";
+import { getLearnerTheme, matchThemeId, resolveConceptVisual } from "./learner-themes.js";
 import {
 	closestMasteryTier,
 	formatDomainLabel,
@@ -34,6 +30,95 @@ import {
 export type KnowledgeListFilter = "all" | "due" | "weak" | MasteryTier;
 
 export const ALL_DOMAINS_VALUE = "__all__";
+
+const COLLAPSED_SCOPE_COUNT = 4;
+
+interface KnowledgeScope {
+	value: string;
+	label: string;
+	artwork?: string;
+	direction?: LearningDirection;
+	items: KnowledgeState[];
+}
+
+function DirectionCards({
+	scopes,
+	active,
+	onSelect,
+}: {
+	scopes: KnowledgeScope[];
+	active: KnowledgeScope;
+	onSelect: (value: string) => void;
+}) {
+	const { t } = useTranslation();
+	const [expanded, setExpanded] = useState(false);
+	const visible = scopes.slice(0, expanded ? scopes.length : COLLAPSED_SCOPE_COUNT);
+	// A direction opened from the overview must stay visible even in the collapsed grid.
+	if (!visible.includes(active)) visible[visible.length - 1] = active;
+
+	return (
+		<div className="space-y-2.5">
+			<div className="flex items-center justify-between gap-2">
+				<h2 className="text-base font-semibold text-inno-text">{t("profile.knowledge.directions")}</h2>
+				{scopes.length > COLLAPSED_SCOPE_COUNT && (
+					<Button variant="ghost" size="xs" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
+						{expanded ? t("profile.knowledge.collapseScopes") : t("profile.knowledge.showScopes", { count: scopes.length - 1 })}
+						{expanded ? <ChevronUp size={14} aria-hidden="true" /> : <ChevronDown size={14} aria-hidden="true" />}
+					</Button>
+				)}
+			</div>
+			<div
+				role="group"
+				aria-label={t("profile.knowledge.directions")}
+				className={cn(
+					"grid grid-cols-1 gap-2 @[300px]:grid-cols-2 @[560px]:gap-3",
+					visible.length === 3 && "@[580px]:grid-cols-3",
+					visible.length >= 4 && "@[780px]:grid-cols-4",
+				)}
+			>
+				{visible.map((scope) => {
+					const selected = scope === active;
+					const all = scope.value === ALL_DOMAINS_VALUE;
+					return (
+						<Button
+							key={scope.value}
+							aria-pressed={selected}
+							onClick={() => onSelect(scope.value)}
+							className={cn(
+								"@container/card justify-between gap-1 rounded-xl px-3 py-2.5 text-left whitespace-normal @[580px]:px-4",
+								selected
+									? "border-inno-accent bg-inno-accent-soft text-inno-accent enabled:hover:border-inno-accent enabled:hover:bg-inno-accent-soft enabled:hover:text-inno-accent"
+									: "text-inno-text",
+							)}
+						>
+							<span className="min-w-0 flex-1">
+								<span className="flex items-center gap-1.5 text-sm font-semibold leading-snug">
+									<span className="min-w-0 text-balance [overflow-wrap:anywhere]">{scope.label}</span>
+									<Check size={15} strokeWidth={2.5} className={cn("shrink-0", !selected && "invisible")} aria-hidden="true" />
+								</span>
+								<span className="mt-1 block text-xs font-normal leading-normal text-inno-text-subtle">
+									{!all && !scope.direction && `${t("profile.knowledge.domain")} · `}
+									{t("profile.knowledge.countSummary", { count: scope.items.length })}
+								</span>
+							</span>
+							<span className="hidden h-12 w-16 shrink-0 items-center justify-center @[164px]/card:flex">
+								{all ? (
+									<LayoutGrid size={26} strokeWidth={1.6} aria-hidden="true" />
+								) : (
+									<AssetIcon
+										src={scope.artwork}
+										size={68}
+										fallback={<BookOpen size={24} aria-hidden="true" />}
+									/>
+								)}
+							</span>
+						</Button>
+					);
+				})}
+			</div>
+		</div>
+	);
+}
 
 export function KnowledgeListView({
 	knowledge,
@@ -68,50 +153,49 @@ export function KnowledgeListView({
 	};
 
 	const scopeOptions = useMemo(() => {
-		const options: Array<{ value: string; label: string; kind: "direction" | "domain"; direction?: LearningDirection }> = [];
-		const activeDirs = directions.filter((d) => d.active);
+		const options: KnowledgeScope[] = [
+			{ value: ALL_DOMAINS_VALUE, label: t("profile.bioEditor.allDirections"), items: knowledge },
+		];
 		const coveredDomains = new Set<string>();
-		for (const dir of activeDirs) {
+		for (const dir of directions) {
+			if (!dir.active) continue;
 			options.push({
 				value: `dir:${dir.direction_id}`,
 				label: dir.name,
-				kind: "direction",
+				artwork: getLearnerTheme(dir.theme_id).bannerSrc,
 				direction: dir,
+				items: knowledge.filter((item) => matchesDirection(item, dir, i18n.language)),
 			});
-			for (const dk of dir.domain_keys ?? []) coveredDomains.add(dk.toLowerCase());
-			coveredDomains.add(dir.name.toLowerCase());
+			for (const key of dir.domain_keys ?? []) coveredDomains.add(key.trim().toLowerCase());
+			coveredDomains.add(dir.name.trim().toLowerCase());
 		}
-		const seenDomains = new Set<string>();
-		for (const k of knowledge) {
-			const domain = (k.domain ?? "").trim();
-			if (!domain) continue;
-			const label = formatDomainLabel(domain, i18n.language) || domain;
-			if (coveredDomains.has(domain.toLowerCase()) || coveredDomains.has(label.toLowerCase())) continue;
-			if (seenDomains.has(domain.toLowerCase())) continue;
-			seenDomains.add(domain.toLowerCase());
-			options.push({
-				value: `dom:${domain}`,
-				label,
-				kind: "domain",
-			});
+		const domains = new Map<string, KnowledgeScope>();
+		for (const item of knowledge) {
+			const domain = (item.domain ?? "").trim();
+			const key = domain.toLowerCase();
+			if (!key || coveredDomains.has(key)) continue;
+			let scope = domains.get(key);
+			if (!scope) {
+				const label = formatDomainLabel(domain, i18n.language) || domain;
+				if (coveredDomains.has(label.toLowerCase())) continue;
+				// Unassigned domains have no saved theme. Match the raw key as well as the localized label.
+				const themeId = matchThemeId(domain);
+				const theme = getLearnerTheme(themeId === "general" ? matchThemeId(label) : themeId);
+				scope = { value: `dom:${domain}`, label, artwork: theme.bannerSrc, items: [] };
+				domains.set(key, scope);
+				options.push(scope);
+			}
+			scope.items.push(item);
 		}
 		return options;
-	}, [directions, knowledge, i18n.language]);
+	}, [directions, knowledge, i18n.language, t]);
 
-	const activeScope = scopeOptions.find((opt) => opt.value === selectedScope);
-	const direction = activeScope?.direction;
+	const activeScope = scopeOptions.find((opt) => opt.value === selectedScope) ?? scopeOptions[0];
+	const direction = activeScope.direction;
 	const filtered = useMemo(() => {
 		const q = query.trim().toLowerCase();
-		return knowledge
+		return activeScope.items
 			.filter((k) => {
-				if (activeScope) {
-					if (activeScope.kind === "direction" && activeScope.direction) {
-						if (!matchesDirection(k, activeScope.direction, i18n.language)) return false;
-					} else if (activeScope.kind === "domain") {
-						const rawDom = activeScope.value.slice(4);
-						if ((k.domain ?? "").trim() !== rawDom) return false;
-					}
-				}
 				const derived = dynamicStates?.[k.concept_id];
 				const stateLabel = derived?.state_label ?? k.state_label;
 				const due = stateLabel === "review_due" || isReviewDue(derived?.next_review_at ?? k.review_due_at);
@@ -135,7 +219,7 @@ export function KnowledgeListView({
 				if (bDue !== aDue) return bDue - aDue;
 				return b.mastery - a.mastery;
 			});
-	}, [dynamicStates, filter, i18n.language, knowledge, query, activeScope]);
+	}, [dynamicStates, filter, i18n.language, query, activeScope.items]);
 
 	const filterOptions: Array<{ value: KnowledgeListFilter; label: string }> = [
 		{ value: "all", label: t("profile.knowledge.filterAll") },
@@ -155,70 +239,28 @@ export function KnowledgeListView({
 
 	return (
 		<section data-learner-section="knowledge" className="space-y-4">
-			{/* Search + Domain Selector Toolbar */}
-			<div className="flex flex-wrap items-center gap-3">
-				<div className="relative min-w-[200px] flex-1">
-					<Search
-						size={15}
-						aria-hidden="true"
-						className="pointer-events-none absolute left-3 top-1/2 z-[1] -translate-y-1/2 text-[var(--inno-text-subtle)]"
-					/>
-					<Input
-						size="md"
-						hasLeadingAdornment
-						placeholder={t("profile.knowledge.searchPlaceholder")}
-						value={query}
-						onChange={(e) => setQuery(e.target.value)}
-					/>
-				</div>
-
-				{scopeOptions.length > 0 ? (
-					<div className="w-[180px] shrink-0">
-						<Select value={selectedScope} onValueChange={setSelectedScope}>
-							<SelectTrigger className="min-h-9 w-full rounded-lg px-3 text-inno-caption">
-								<SelectValue />
-							</SelectTrigger>
-							<SelectContent>
-								<SelectOption value={ALL_DOMAINS_VALUE} label={t("profile.knowledge.allDomains")} />
-								{scopeOptions.map((opt) => (
-									<SelectOption key={opt.value} value={opt.value} label={opt.label} />
-								))}
-							</SelectContent>
-						</Select>
-					</div>
-				) : null}
-			</div>
-
+			{scopeOptions.length > 1 && (
+				<DirectionCards scopes={scopeOptions} active={activeScope} onSelect={setSelectedScope} />
+			)}
 			{direction && (
-				<div className={`${PAGE_BANNER_WASH} flex items-center gap-3 rounded-2xl border border-inno-border px-4 py-3`}>
-					<img
-						src={getLearnerTheme(direction.theme_id).bannerSrc}
-						alt=""
-						className="hidden h-14 w-24 shrink-0 object-contain @[520px]:block"
-					/>
-					<div className="min-w-0 flex-1">
-						<div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
-							<h3 className="min-w-0 break-words text-sm font-semibold">{direction.name}</h3>
-							<Button
-								variant="ghost"
-								size="xs"
-								shape="pill"
-								onClick={() => onEditDirection(direction.direction_id)}
-								className="shrink-0 text-inno-accent enabled:hover:bg-inno-surface enabled:hover:text-inno-accent"
-							>
-								{direction.summary ? <PencilLine size={13} aria-hidden="true" /> : <Plus size={14} aria-hidden="true" />}
-								{t(direction.summary ? "profile.bioEditor.editDirection" : "profile.bioEditor.addDirection")}
-							</Button>
-						</div>
-						<p className="mt-1 whitespace-pre-line break-words text-inno-caption leading-relaxed text-inno-text-muted">
-							{direction.summary || t("profile.bioEditor.emptyDirection")}
-						</p>
-					</div>
+				<div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+					<p className="min-w-0 flex-1 basis-48 whitespace-pre-line text-inno-caption leading-relaxed text-inno-text-muted [overflow-wrap:anywhere]">
+						{direction.summary || t("profile.bioEditor.emptyDirection", { name: direction.name })}
+					</p>
+					<Button
+						variant="ghost"
+						size="xs"
+						shape="pill"
+						onClick={() => onEditDirection(direction.direction_id)}
+						className="shrink-0 text-inno-accent enabled:hover:text-inno-accent"
+					>
+						{direction.summary ? <PencilLine size={13} aria-hidden="true" /> : <Plus size={14} aria-hidden="true" />}
+						{t(direction.summary ? "profile.bioEditor.editDirection" : "profile.bioEditor.addDirection")}
+					</Button>
 				</div>
 			)}
 
-			{/* Filter Pills + Result Count */}
-			<div className="flex flex-wrap items-center justify-between gap-2">
+			<div className="flex flex-col gap-2 @[820px]:flex-row @[820px]:items-center @[820px]:justify-between">
 				<div
 					role="group"
 					aria-label={t("profile.sections.knowledge")}
@@ -241,9 +283,26 @@ export function KnowledgeListView({
 						);
 					})}
 				</div>
-				<span className="text-xs tabular-nums text-[var(--inno-text-subtle)]">
-					{t("profile.knowledge.countSummary", { count: filtered.length })}
-				</span>
+				<div className="flex items-center gap-3 @[820px]:w-72 @[820px]:shrink-0 @[920px]:w-80">
+					<span aria-live="polite" className="shrink-0 text-xs text-inno-text-subtle">
+						{t("profile.knowledge.countSummary", { count: filtered.length })}
+					</span>
+					<div className="relative min-w-0 flex-1">
+						<Search
+							size={15}
+							aria-hidden="true"
+							className="pointer-events-none absolute left-3 top-1/2 z-[1] -translate-y-1/2 text-inno-text-subtle"
+						/>
+						<Input
+							size="md"
+							hasLeadingAdornment
+							aria-label={t("profile.knowledge.searchPlaceholder")}
+							placeholder={t("profile.knowledge.searchPlaceholder")}
+							value={query}
+							onChange={(e) => setQuery(e.target.value)}
+						/>
+					</div>
+				</div>
 			</div>
 
 			{/* Concept Rows */}
@@ -257,7 +316,9 @@ export function KnowledgeListView({
 			) : filtered.length === 0 ? (
 				<div className="flex flex-col items-center justify-center gap-2.5 py-14 text-center">
 					<p className="text-sm text-[var(--inno-text-subtle)]">
-						{t("profile.knowledge.emptyFiltered")}
+						{direction && activeScope.items.length === 0
+							? t("profile.knowledge.emptyDirection", { name: direction.name })
+							: t("profile.knowledge.emptyFiltered")}
 					</p>
 					<Button variant="link" size="xs" onClick={handleReset}>
 						{t("profile.knowledge.clearFilters")}

@@ -455,6 +455,80 @@ it("navigates to Knowledge tab filtered by direction when clicking Hero directio
 	expect(screen.queryByText("cet4")).toBeNull();
 });
 
+it("shows direction totals before filtering and keeps search and mastery filters when switching", () => {
+	seedProfile();
+	renderPanel();
+	fireEvent.click(screen.getByRole("tab", { name: /profile\.tabs\.knowledge/ }));
+	const scopes = within(screen.getByRole("group", { name: "profile.knowledge.directions" }));
+	const all = scopes.getByRole("button", { name: /profile\.bioEditor\.allDirections/, pressed: true });
+	expect(all.textContent).toContain("profile.knowledge.countSummary: 2");
+	const english = scopes.getByRole("button", { name: /英语词汇/ });
+	const python = scopes.getByRole("button", { name: /Python 基础/ });
+	fireEvent.click(english);
+	expect(english.getAttribute("aria-pressed")).toBe("true");
+	expect(screen.queryByText("Python 基础语法")).toBeNull();
+	const search = screen.getByRole("textbox");
+	fireEvent.change(search, { target: { value: "cet" } });
+	fireEvent.click(screen.getByRole("button", { name: "profile.knowledge.filterWeak" }));
+	fireEvent.click(python);
+	expect(python.textContent).toContain("profile.knowledge.countSummary: 1");
+	expect(search).toHaveProperty("value", "cet");
+	expect(screen.getByRole("button", { name: "profile.knowledge.filterWeak", pressed: true })).toBeTruthy();
+	expect(screen.getByText("profile.knowledge.emptyFiltered")).toBeTruthy();
+	fireEvent.click(screen.getByRole("button", { name: "profile.knowledge.clearFilters" }));
+	expect(all.getAttribute("aria-pressed")).toBe("true");
+	expect(search).toHaveProperty("value", "");
+	expect(screen.getByText("cet4")).toBeTruthy();
+	expect(screen.getByText("Python 基础语法")).toBeTruthy();
+});
+
+it("matches subject artwork for Physics even without an explicit learning direction", () => {
+	seedProfile();
+	const profile = useLearnerStore.getState().profile!;
+	const physics = { ...profile.knowledge_states[0], concept_id: "force", concept_name: "牛顿定律", domain: "Physics" };
+	useLearnerStore.setState({ profile: { ...profile, knowledge_states: [...profile.knowledge_states, physics] } });
+	renderPanel();
+	fireEvent.click(screen.getByRole("tab", { name: /profile\.tabs\.knowledge/ }));
+	const scopes = within(screen.getByRole("group", { name: "profile.knowledge.directions" }));
+	const card = scopes.getByRole("button", { name: /Physics/ });
+	expect(card.querySelector("img")?.getAttribute("src")).toBe("/learner-themes/physics.svg");
+	expect(scopes.getByRole("button", { name: /Python 基础/ }).querySelector("img")?.getAttribute("src")).toBe("/learner-themes/code.svg");
+	fireEvent.click(card);
+	expect(screen.getByText("牛顿定律")).toBeTruthy();
+	expect(screen.queryByText("Python 基础语法")).toBeNull();
+	expect(screen.queryByRole("button", { name: "profile.bioEditor.addDirection" })).toBeNull();
+});
+
+it("keeps a selected direction visible when collapsed and exposes uncovered domains separately", () => {
+	seedProfile();
+	const profile = useLearnerStore.getState().profile!;
+	const [python, english] = profile.directions!;
+	useLearnerStore.setState({ profile: {
+		...profile,
+		directions: [
+			python,
+			{ ...english, active: false },
+			...["微积分", "线性代数", "深度学习"].map((name) => ({
+				...python, name, direction_id: name, domain_keys: [], theme_id: "math",
+			})),
+		],
+	} });
+	renderPanel();
+	fireEvent.click(screen.getByRole("tab", { name: /profile\.tabs\.knowledge/ }));
+	const scopes = within(screen.getByRole("group", { name: "profile.knowledge.directions" }));
+	const expand = screen.getByRole("button", { name: /profile\.knowledge\.showScopes/, expanded: false });
+	fireEvent.click(expand);
+	expect(scopes.queryByRole("button", { name: /英语词汇/ })).toBeNull();
+	fireEvent.click(scopes.getByRole("button", { name: /英语 · 词汇/ }));
+	expect(screen.getByText("cet4")).toBeTruthy();
+	expect(screen.queryByRole("button", { name: "profile.bioEditor.addDirection" })).toBeNull();
+	fireEvent.click(scopes.getByRole("button", { name: /深度学习/ }));
+	fireEvent.click(expand);
+	expect(scopes.getByRole("button", { name: /深度学习/, pressed: true }).textContent).toContain("profile.knowledge.countSummary: 0");
+	expect(screen.getByText("profile.knowledge.emptyDirection: 深度学习")).toBeTruthy();
+	expect(screen.getByRole("button", { name: "profile.bioEditor.addDirection" })).toBeTruthy();
+});
+
 it("edits a direction from its knowledge view and keeps its summary independent of global history", async () => {
 	seedProfile();
 	const profile = useLearnerStore.getState().profile!;

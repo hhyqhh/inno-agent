@@ -142,7 +142,7 @@ export class StateDb {
 
 	private configureAndMigrate(): void {
 		this.db.exec(
-			"PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA temp_store = MEMORY; PRAGMA journal_size_limit = 67108864; PRAGMA busy_timeout = 5000; PRAGMA foreign_keys = ON;",
+			"PRAGMA busy_timeout = 5000; PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA temp_store = MEMORY; PRAGMA journal_size_limit = 67108864; PRAGMA foreign_keys = ON;",
 		);
 		this.db.exec(SCHEMA_V1);
 		this.db.exec(SCHEMA_V2);

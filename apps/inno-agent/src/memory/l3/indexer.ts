@@ -288,14 +288,22 @@ export async function indexAllSessions(store: L3Store, sessionDir: string): Prom
 	}
 	let sessions = 0;
 	let chunks = 0;
+	const liveSessionIds = new Set<string>();
 	for (const name of entries) {
 		if (!name.endsWith(".jsonl")) continue;
+		liveSessionIds.add(name);
 		const path = await resolveContainedPathAsync(sessionDir, name);
 		if (!path) continue;
 		const written = await indexSession(store, path);
 		if (written > 0) {
 			sessions++;
 			chunks += written;
+		}
+	}
+	// Prune orphaned sessions whose JSONL files were deleted from disk.
+	for (const indexedId of store.listIndexedSessionIds()) {
+		if (!liveSessionIds.has(indexedId)) {
+			store.deleteSession(indexedId);
 		}
 	}
 	return { sessions, chunks };

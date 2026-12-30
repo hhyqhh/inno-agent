@@ -46,7 +46,11 @@ export function registerDomainTools(
 	for (const tool of capabilities.tools) {
 		pi.registerTool(tool);
 	}
-	capabilities.onBoot?.();
+	// In worker-pool mode, Master owns startup L2/L3 index backfill so newly
+	// spawned workers never contend on SQLite WAL writes during boot.
+	if (!deps?.disableL3TurnIndexing) {
+		capabilities.onBoot?.();
+	}
 
 	for (const command of INNO_SLASH_COMMANDS) {
 		pi.registerCommand(command.name, {

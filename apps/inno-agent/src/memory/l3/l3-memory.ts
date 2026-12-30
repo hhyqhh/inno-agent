@@ -34,12 +34,23 @@ export class L3Memory {
 	) {}
 
 	private async ensureStore(): Promise<L3Store | null> {
-		// Concurrent searches must await the same open, rather than observe a temporary null.
-		this.opening ??= openL3Store(this.l3DataDir).then((store) => {
-			this.store = store;
-			if (!store) logger.warn("[L3] node:sqlite unavailable; index-backed retrieval disabled.");
-			return store;
-		});
+		if (this.store) return this.store;
+		// Concurrent searches await the same open; clear `opening` on null/error
+		// so a transient SQLITE_BUSY does not permanently disable L3 for the process.
+		if (!this.opening) {
+			this.opening = openL3Store(this.l3DataDir).then(
+				(store) => {
+					this.store = store;
+					if (!store) this.opening = null;
+					return store;
+				},
+				(err) => {
+					this.opening = null;
+					logger.warn({ err }, "[L3] unexpected error opening sqlite store");
+					return null;
+				},
+			);
+		}
 		return this.opening;
 	}
 
@@ -92,6 +103,18 @@ export class L3Memory {
 		}
 	}
 
+	/** Remove all indexed chunks and state for a deleted session. */
+	async deleteSession(sessionId: string): Promise<void> {
+		if (!sessionId) return;
+		const store = await this.ensureStore();
+		if (!store) return;
+		try {
+			await this.enqueueIndex(async () => store.deleteSession(sessionId));
+		} catch (err) {
+			logger.warn({ err }, `[L3] delete ${sessionId} failed: ${err instanceof Error ? err.message : String(err)}`);
+		}
+	}
+
 	/** Threshold-gated recall for prompt injection. */
 	async recall(
 		query: string,
@@ -140,4 +163,12 @@ export function closeL3Memory(l3DataDir: string): void {
 	if (!mem) return;
 	mem.close();
 	registry.delete(l3DataDir);
+}
+
+/** Close and drop every open L3Memory singleton (e.g. worker shutdown). */
+export function closeAllL3Memory(): void {
+	for (const [dir, mem] of registry) {
+		mem.close();
+		registry.delete(dir);
+	}
 }

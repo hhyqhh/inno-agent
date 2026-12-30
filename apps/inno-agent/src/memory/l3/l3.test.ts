@@ -273,4 +273,18 @@ describe.skipIf(!nodeSqliteFts5Available())("L3 store + recall (node:sqlite + FT
 		store!.upsertChunk({ id: "new:0", sessionId: "new", role: "user", text: "needle migrated content", ts: 1, entryId: "entry" });
 		expect(store!.searchLexical("migrated")[0].entryId).toBe("entry");
 	});
+
+	it("indexAllSessions prunes orphaned indexed sessions deleted from disk", async () => {
+		const livePath = writeSession("live.jsonl", [messageEvent("user", "保留会话中的机器学习笔记")]);
+		const doomedPath = writeSession("doomed.jsonl", [messageEvent("user", "已删除会话中的秘密关键词")]);
+		await indexAllSessions(store!, sessionDir);
+		expect(store!.searchLexical("秘密关键词")).toHaveLength(1);
+
+		rmSync(doomedPath);
+		await indexAllSessions(store!, sessionDir);
+		expect(store!.searchLexical("秘密关键词")).toHaveLength(0);
+		expect(store!.getIndexState("doomed.jsonl")).toBeNull();
+		expect(store!.searchLexical("机器学习")).toHaveLength(1);
+		expect(livePath).toBeTruthy();
+	});
 });

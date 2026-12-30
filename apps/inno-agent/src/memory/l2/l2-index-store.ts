@@ -117,6 +117,9 @@ CREATE TABLE IF NOT EXISTS index_state (
 );
 `;
 
+/** Cached once when the runtime genuinely lacks `node:sqlite`; transient open failures remain retryable. */
+let l2SqliteModuleUnavailable = false;
+
 /**
  * The L2 index store. Construct via {@link openL2IndexStore}, which returns
  * null when node:sqlite is unavailable so callers can degrade gracefully.
@@ -130,6 +133,7 @@ export class L2IndexStore {
 	}
 
 	static async open(l2DataDir: string): Promise<L2IndexStore | null> {
+		if (l2SqliteModuleUnavailable) return null;
 		let DatabaseSync: (new (path: string) => SqliteDatabase) | undefined;
 		try {
 			const mod = (await import("node:sqlite")) as unknown as {
@@ -137,14 +141,20 @@ export class L2IndexStore {
 			};
 			DatabaseSync = mod.DatabaseSync;
 		} catch (err) {
+			l2SqliteModuleUnavailable = true;
 			logger.warn({ err }, "[L2] node:sqlite not available on this runtime");
 			return null;
 		}
-		if (!DatabaseSync) return null;
+		if (!DatabaseSync) {
+			l2SqliteModuleUnavailable = true;
+			return null;
+		}
 		try {
 			await mkdir(l2DataDir, { recursive: true });
 			const db = new DatabaseSync(join(l2DataDir, "index.db"));
-			db.exec("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA temp_store = MEMORY; PRAGMA cache_size = -16000; PRAGMA busy_timeout = 5000; PRAGMA foreign_keys = ON;");
+			// Set busy_timeout BEFORE journal_mode=WAL so concurrent openers wait
+			// instead of failing immediately with SQLITE_BUSY during WAL handshake.
+			db.exec("PRAGMA busy_timeout = 5000; PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA temp_store = MEMORY; PRAGMA cache_size = -16000; PRAGMA foreign_keys = ON;");
 			return new L2IndexStore(db);
 		} catch (err) {
 			logger.warn({ err }, `[L2] failed to open sqlite index: ${err instanceof Error ? err.message : String(err)}`);

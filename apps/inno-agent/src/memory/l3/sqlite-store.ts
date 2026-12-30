@@ -139,6 +139,9 @@ CREATE TABLE IF NOT EXISTS index_state (
 );
 `;
 
+/** Cached once when the runtime genuinely lacks `node:sqlite`; transient open failures remain retryable. */
+let sqliteModuleUnavailable = false;
+
 /**
  * The L3 store. Construct via {@link openL3Store}, which returns null when
  * node:sqlite is unavailable so callers can degrade gracefully.
@@ -155,6 +158,7 @@ export class L3Store {
 	private stmtDeleteIndexState: ReturnType<SqliteDatabase["prepare"]>;
 	private stmtGetIndexState: ReturnType<SqliteDatabase["prepare"]>;
 	private stmtSetIndexState: ReturnType<SqliteDatabase["prepare"]>;
+	private stmtListIndexedSessionIds: ReturnType<SqliteDatabase["prepare"]>;
 	private stmtSearchLexical: ReturnType<SqliteDatabase["prepare"]>;
 	private stmtCountChunks: ReturnType<SqliteDatabase["prepare"]>;
 
@@ -183,6 +187,9 @@ export class L3Store {
 			   index_version = excluded.index_version,
 			   updated_at = excluded.updated_at`,
 		);
+		this.stmtListIndexedSessionIds = this.db.prepare(
+			"SELECT session_id FROM index_state UNION SELECT DISTINCT session_id FROM chunks",
+		);
 		this.stmtSearchLexical = this.db.prepare(
 			`SELECT c.id AS id, c.session_id AS session_id, c.role AS role,
 			        c.text AS text, c.ts AS ts, c.entry_id AS entry_id, bm25(chunks_fts) AS bm25
@@ -207,6 +214,7 @@ export class L3Store {
 	}
 
 	static async open(l3DataDir: string): Promise<L3Store | null> {
+		if (sqliteModuleUnavailable) return null;
 		let DatabaseSync: (new (path: string) => SqliteDatabase) | undefined;
 		try {
 			const mod = (await import("node:sqlite")) as unknown as {
@@ -214,17 +222,21 @@ export class L3Store {
 			};
 			DatabaseSync = mod.DatabaseSync;
 		} catch (err) {
+			sqliteModuleUnavailable = true;
 			logger.warn({ err }, "[L3] node:sqlite not available on this runtime");
 			// node:sqlite not available on this runtime → L3 disabled.
 			return null;
 		}
-		if (!DatabaseSync) return null;
+		if (!DatabaseSync) {
+			sqliteModuleUnavailable = true;
+			return null;
+		}
 		try {
 			await mkdir(l3DataDir, { recursive: true });
 			const db = new DatabaseSync(join(l3DataDir, "memory.db"));
-			// WAL + synchronous=NORMAL avoids full fsync stalls on every turn commit
-			// while preserving crash safety; MEMORY temp_store + 16MB cache speed up FTS5.
-			db.exec("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA temp_store = MEMORY; PRAGMA cache_size = -16000; PRAGMA busy_timeout = 5000; PRAGMA foreign_keys = ON;");
+			// Set busy_timeout BEFORE journal_mode=WAL so concurrent openers wait
+			// instead of failing immediately with SQLITE_BUSY during WAL handshake.
+			db.exec("PRAGMA busy_timeout = 5000; PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA temp_store = MEMORY; PRAGMA cache_size = -16000; PRAGMA foreign_keys = ON;");
 			return new L3Store(db);
 		} catch (err) {
 			logger.warn({ err }, `[L3] failed to open sqlite store: ${err instanceof Error ? err.message : String(err)}`);
@@ -375,6 +387,14 @@ export class L3Store {
 	/** Persist incremental-index bookkeeping for a session file. */
 	setIndexState(sessionId: string, lastOffset: number, lastMtimeMs: number, chunkCount: number, indexVersion = 0): void {
 		this.stmtSetIndexState.run(sessionId, lastOffset, lastMtimeMs, chunkCount, indexVersion, Date.now());
+	}
+
+	/** List every sessionId currently present in chunks or index_state (for orphan pruning). */
+	listIndexedSessionIds(): string[] {
+		const rows = this.stmtListIndexedSessionIds.all() as Array<{ session_id?: string }>;
+		return rows
+			.map((row) => (typeof row.session_id === "string" ? row.session_id : ""))
+			.filter((id) => id.length > 0);
 	}
 
 	/** Total indexed chunk count (for diagnostics). */

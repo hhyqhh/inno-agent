@@ -90,7 +90,7 @@ export interface SessionsRouteContext {
 	readSessionArchiveMetadataAsync?: () => Promise<Record<string, boolean>>;
 	setSessionArchivedAsync?: (id: string, archived: boolean) => Promise<void>;
 	deleteSessionArchiveAsync?: (id: string) => Promise<void>;
-	deleteSessionOperations?: (id: string) => void;
+	deleteSessionOperations?: (id: string) => void; deleteSessionL3Index?: (id: string) => Promise<void> | void;
 	readSessionContextUsage?: (id: string, expectedModelKey?: string) => SessionContextUsage | null;
 	deleteSessionContextUsage?: (id: string) => void;
 	getCurrentModelKey?: () => string | undefined;
@@ -361,7 +361,7 @@ export function registerSessionsRoutes(app: HttpApp, ctx: SessionsRouteContext) 
 		readSessionArchiveMetadataAsync: readSessionArchiveMetadataOverride,
 		setSessionArchivedAsync: setSessionArchivedOverride,
 		deleteSessionArchiveAsync: deleteSessionArchiveOverride,
-		deleteSessionOperations,
+		deleteSessionOperations, deleteSessionL3Index,
 		readSessionContextUsage,
 		deleteSessionContextUsage,
 		getCurrentModelKey,
@@ -861,9 +861,9 @@ export function registerSessionsRoutes(app: HttpApp, ctx: SessionsRouteContext) 
 				clearSessionAttachmentsAsync(dataDir, sessionId),
 				clearSessionTracesAsync(dataDir, sessionId),
 				clearSessionBtwAsync(dataDir, sessionId),
+				deleteSessionL3Index?.(sessionId),
 			]);
-			clearSessionAgentCommands(dataDir, sessionId);
-			clearWorkspaceActivity(dataDir, sessionId);
+			clearSessionAgentCommands(dataDir, sessionId); clearWorkspaceActivity(dataDir, sessionId);
 			deleteSessionOperations?.(sessionId);
 			executor.clearSessionContextUsage?.(sessionId);
 			deleteSessionContextUsage?.(sessionId);

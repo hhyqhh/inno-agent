@@ -28,12 +28,23 @@ export class L2Memory {
 	constructor(private readonly l2DataDir: string) {}
 
 	private async ensureStore(): Promise<L2IndexStore | null> {
-		// Concurrent searches must await the same open, rather than observe a temporary null.
-		this.opening ??= openL2IndexStore(this.l2DataDir).then((store) => {
-			this.store = store;
-			if (!store) logger.warn("[L2] node:sqlite unavailable; index-backed retrieval disabled.");
-			return store;
-		});
+		if (this.store) return this.store;
+		// Concurrent searches await the same open; clear `opening` on null/error
+		// so a transient SQLITE_BUSY does not permanently disable L2 for the process.
+		if (!this.opening) {
+			this.opening = openL2IndexStore(this.l2DataDir).then(
+				(store) => {
+					this.store = store;
+					if (!store) this.opening = null;
+					return store;
+				},
+				(err) => {
+					this.opening = null;
+					logger.warn({ err }, "[L2] unexpected error opening sqlite index");
+					return null;
+				},
+			);
+		}
 		return this.opening;
 	}
 

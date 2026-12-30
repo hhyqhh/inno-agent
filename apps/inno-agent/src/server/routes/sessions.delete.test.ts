@@ -47,6 +47,8 @@ describe("DELETE /api/sessions/:id", () => {
 		const executor = getAgentExecutor();
 		const quiesceSpy = vi.spyOn(executor, "quiesceSession");
 		const resumeSpy = vi.spyOn(executor, "resumeSession");
+		const deleteL3Spy = vi.fn(async () => {});
+		ctx.deleteSessionL3Index = deleteL3Spy;
 
 		const res = await deleteSessionRequest("s1.jsonl");
 
@@ -54,6 +56,7 @@ describe("DELETE /api/sessions/:id", () => {
 		expect(res.body).toEqual({ id: "s1.jsonl", deleted: true, newActiveId: null });
 		expect(quiesceSpy).toHaveBeenCalledWith("s1.jsonl");
 		expect(resumeSpy).toHaveBeenCalledWith("s1.jsonl");
+		expect(deleteL3Spy).toHaveBeenCalledWith("s1.jsonl");
 		expect(executor.isSessionQuiesced("s1.jsonl")).toBe(false);
 		expect(existsSync(join(dir, "sessions", "s1.jsonl"))).toBe(false);
 		expect(readdirSync(join(dir, "sessions")).filter((f) => f.endsWith(".jsonl"))).toEqual([]);

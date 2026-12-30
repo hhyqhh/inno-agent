@@ -34,6 +34,8 @@ import type { CheckInStore } from "../checkins/check-in-store.js";
 import { setDefaultModel } from "../config.js";
 import { logger } from "../logger.js";
 import { PiMcpAdapterHub, type McpHub } from "../mcp/mcp-hub.js";
+import { getL2Memory } from "../memory/l2/l2-memory.js";
+import { indexAllSessions } from "../memory/l3/indexer.js";
 import type { L3Store } from "../memory/l3/sqlite-store.js";
 import type { RuntimePaths } from "../runtime.js";
 import { CronScheduler } from "../scheduler/cron-scheduler.js";
@@ -278,6 +280,12 @@ export async function initializeAgentRuntime(
 		onHandlesChanged?.({ ownedWorkerPool: pool });
 		setAgentExecutor(pool);
 		pool.warmUp();
+		// Master owns one-time startup L2/L3 index backfill so workers never
+		// contend on SQLite WAL writes during boot.
+		void getL2Memory(paths.l2DataDir).backfill();
+		void getMasterL3Store()
+			.then((store) => (store ? indexAllSessions(store, paths.sessionDir) : undefined))
+			.catch((err) => logger.warn({ err }, "[inno-server] Master L3 boot backfill failed (non-fatal)"));
 		logger.info("[inno-server] multi-process WorkerPoolExecutor enabled (Master standalone + shared McpHub)");
 
 		const channelsDataDir = join(dataDir, "channels");

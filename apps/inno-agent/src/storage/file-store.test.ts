@@ -394,4 +394,29 @@ describe("cross-process file lock and locked updates", () => {
 		expect(asyncArchives).toHaveLength(5);
 		expect(asyncArchives.some((name) => name.includes("2020-01-01"))).toBe(false);
 	});
+
+	it("immediately reclaims a lock owned by a dead PID even before staleMs expires", async () => {
+		const file = join(dir, "dead-pid.json");
+		const lockFile = `${file}.lock`;
+		// PID 2147483647 is guaranteed non-existent; mtime is fresh (now).
+		writeFileSync(lockFile, JSON.stringify({ pid: 2147483647, token: "dead-proc", createdAt: Date.now() }), "utf-8");
+
+		const started = Date.now();
+		const value = await withFileLockAsync(file, async () => "reclaimed-fast", {
+			staleMs: 60_000,
+			timeoutMs: 3_000,
+			retryDelayMs: 5,
+		});
+		expect(value).toBe("reclaimed-fast");
+		expect(Date.now() - started).toBeLessThan(2_000);
+		expect(readdirSync(dir)).toEqual([]);
+	});
+
+	it("preserves FIFO ordering when scheduleJsonWrite is followed by scheduleJsonUpdate", async () => {
+		const file = join(dir, "fifo.json");
+		void scheduleJsonWrite(file, { a: 1 });
+		void scheduleJsonUpdate<Record<string, number>>(file, {}, (disk) => ({ ...disk, b: 2 }));
+		await flushJsonWrite(file);
+		expect(await readJsonAsync(file, {})).toEqual({ a: 1, b: 2 });
+	});
 });

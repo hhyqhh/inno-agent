@@ -291,4 +291,14 @@ describe("global search", () => {
 		expect(afterHuge.total).toBe(3);
 		expect(getSearchCacheStatsForTests().textCacheBytes).toBeLessThanOrEqual(1_200);
 	});
+
+	it("reads archived flags from readSessionArchiveMetadataAsync instead of stale archives.json", async () => {
+		writeSession("db-archived.jsonl", [message("m1", null, "Needle archived via state db")]);
+		writeFileSync(join(ctx.paths.sessionDir, "archives.json"), JSON.stringify({ "db-archived.jsonl": false }));
+		ctx.readSessionArchiveMetadataAsync = vi.fn(async () => ({ "db-archived.jsonl": true }));
+
+		const { results } = await search("Needle archived", "conversation");
+		expect(results).toHaveLength(1);
+		expect(results[0]).toMatchObject({ sessionId: "db-archived.jsonl", archived: true });
+	});
 });

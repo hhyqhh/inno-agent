@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { access, mkdir, rename, rm, stat, writeFile } from "node:fs/promises";
-import { basename, extname, join } from "node:path";
+import { basename, extname, join, relative, sep } from "node:path";
 import { logger } from "../../logger.js";
 import { getL2Memory } from "../../memory/l2/l2-memory.js";
 import { readManifestAsync, removeWikiPathFromManifestAsync } from "../../memory/l2/manifest-store.js";
@@ -105,12 +105,10 @@ const MAX_WIKI_PAGE_BYTES = 2 * 1024 * 1024;
 async function resolveWikiPageTargetAsync(
 	l2DataDir: string,
 	rawPath: string,
-): Promise<{ wikiRoot: string; relUnderWiki: string; fullPath: string } | null> {
+): Promise<{ wikiRoot: string; relUnderWiki: string; wikiPath: string; fullPath: string } | null> {
 	const normalized = rawPath.trim().replaceAll("\\", "/").replace(/^\/+/, "");
 	if (!normalized || normalized.includes("\0") || !normalized.startsWith("wiki/")) return null;
 	if (!normalized.toLowerCase().endsWith(".md")) return null;
-	const relUnderWiki = normalized.slice("wiki/".length);
-	if (!relUnderWiki) return null;
 	// Resolve against l2DataDir (which exists even before the first wiki page
 	// creates `<l2DataDir>/wiki/`), then verify the canonical path stays inside
 	// `<canonicalL2DataDir>/wiki/` so missing pages return 404 while traversal
@@ -120,7 +118,9 @@ async function resolveWikiPageTargetAsync(
 	const fullPath = await resolveContainedPathAsync(l2DataDir, normalized);
 	const wikiRoot = join(canonicalL2Root, "wiki");
 	if (!fullPath || !isWithin(wikiRoot, fullPath) || fullPath === wikiRoot) return null;
-	return { wikiRoot, relUnderWiki, fullPath };
+	const relUnderWiki = relative(wikiRoot, fullPath).split(sep).join("/");
+	if (!relUnderWiki || !relUnderWiki.toLowerCase().endsWith(".md")) return null;
+	return { wikiRoot, relUnderWiki, wikiPath: `wiki/${relUnderWiki}`, fullPath };
 }
 
 async function fileExistsAsync(filePath: string): Promise<boolean> {
@@ -173,7 +173,7 @@ export function registerWikiRoutes(app: HttpApp, { l2DataDir }: WikiRouteContext
 					return honoJson(c, 413, { error: "Wiki page exceeds maximum allowed size" });
 				}
 				const content = await opened.handle.readFile({ encoding: "utf-8" });
-				return honoJson(c, 200, { path, content });
+				return honoJson(c, 200, { path: target.wikiPath, content });
 			} finally {
 				await opened.handle.close();
 			}
@@ -202,13 +202,13 @@ export function registerWikiRoutes(app: HttpApp, { l2DataDir }: WikiRouteContext
 			throw err;
 		}
 		invalidateWikiGraphCache(l2DataDir);
-		await getL2Memory(l2DataDir).indexPageByPath(path);
+		await getL2Memory(l2DataDir).indexPageByPath(target.wikiPath);
 		try {
 			await rebuildIndex(l2DataDir);
 		} catch (err) {
-			logger.warn({ err, path }, "failed to rebuild wiki index after page update");
+			logger.warn({ err, path: target.wikiPath }, "failed to rebuild wiki index after page update");
 		}
-		return honoJson(c, 200, { path, saved: true });
+		return honoJson(c, 200, { path: target.wikiPath, saved: true });
 	});
 
 	app.delete("/api/wiki/page", async (c) => {
@@ -220,14 +220,14 @@ export function registerWikiRoutes(app: HttpApp, { l2DataDir }: WikiRouteContext
 		try {
 			await rm(target.fullPath);
 			invalidateWikiGraphCache(l2DataDir);
-			await removeWikiPathFromManifestAsync(l2DataDir, path);
-			await getL2Memory(l2DataDir).removePage(path);
+			await removeWikiPathFromManifestAsync(l2DataDir, target.wikiPath);
+			await getL2Memory(l2DataDir).removePage(target.wikiPath);
 			try {
 				await rebuildIndex(l2DataDir);
 			} catch (err) {
-				logger.warn({ err, path }, "failed to rebuild wiki index after page deletion");
+				logger.warn({ err, path: target.wikiPath }, "failed to rebuild wiki index after page deletion");
 			}
-			return honoJson(c, 200, { path, deleted: true });
+			return honoJson(c, 200, { path: target.wikiPath, deleted: true });
 		} catch (err) {
 			logger.warn({ err }, "failed to delete wiki page");
 			return honoJson(c, 500, { error: "Failed to delete wiki page" });

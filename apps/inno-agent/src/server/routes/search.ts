@@ -5,6 +5,7 @@ import type { RuntimePaths } from "../../runtime.js";
 import { parseFrontmatter } from "../../memory/l2/wiki-maintainer.js";
 import { listWikiPagePathsAsync } from "../../memory/l2/wiki-page-files.js";
 import { readJsonAsync, readTextAsync } from "../../storage/file-store.js";
+import { getOpenStateDb, getOrOpenStateDbSync } from "../../storage/state-db.js";
 import { isWithin, resolveContainedPathAsync } from "../../utils/path-safety.js";
 import { WORKSPACE_IGNORES } from "../../utils/file-helpers.js";
 import type { SearchCategory, SearchResponse, SearchResult, SearchResultCategory } from "../../shared/search.js";
@@ -212,6 +213,7 @@ export interface SearchRouteContext {
 	dataDir: string;
 	paths: RuntimePaths;
 	workspaceRegistry: WorkspaceRegistry;
+	readSessionArchiveMetadataAsync?: () => Promise<Record<string, boolean>>;
 }
 
 function normalized(value: string): string {
@@ -452,9 +454,15 @@ export async function searchConversations(
 	// index ranks token overlaps and refreshes at turn end; its candidate cap
 	// and stale chunks omitted visible messages (including the query "你好").
 	const sessionDir = ctx.paths.sessionDir;
-	const archivePath = await resolveContainedPathAsync(sessionDir, "archives.json");
+	const readArchivedMap = async (): Promise<Record<string, boolean>> => {
+		if (ctx.readSessionArchiveMetadataAsync) return ctx.readSessionArchiveMetadataAsync();
+		const db = getOpenStateDb(ctx.dataDir) ?? getOrOpenStateDbSync(ctx.dataDir, { createIfMissing: false });
+		if (db) return db.getAllSessionArchives();
+		const archivePath = await resolveContainedPathAsync(sessionDir, "archives.json");
+		return archivePath ? readJsonAsync<Record<string, boolean>>(archivePath, {}) : {};
+	};
 	const [archived, dirEntries] = await Promise.all([
-		archivePath ? readJsonAsync<Record<string, boolean>>(archivePath, {}) : Promise.resolve({} as Record<string, boolean>),
+		readArchivedMap(),
 		readdir(sessionDir).catch(() => [] as string[]),
 	]);
 	const files = dirEntries.filter((file) => file.endsWith(".jsonl"));

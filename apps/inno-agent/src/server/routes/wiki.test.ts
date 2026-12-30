@@ -108,4 +108,20 @@ describe("wiki routes", () => {
 		expect(uniquePaths.size).toBe(20);
 		expect(await readdir(join(l2DataDir, "raw", "uploads"))).toHaveLength(20);
 	});
+
+	it("normalizes non-canonical wiki paths on PUT and DELETE before updating manifest and L2 index", async () => {
+		const app = routeTestApp((router) => registerWikiRoutes(router, { l2DataDir }));
+		const putRes = await requestJson<{ path: string; saved: boolean }>(app, "PUT", "/api/wiki/page", {
+			path: "/wiki\\concepts//alpha.md",
+			content: "---\ntitle: Alpha Updated\n---\nUpdated body\n",
+		});
+		expect(putRes).toEqual({ status: 200, body: { path: "wiki/concepts/alpha.md", saved: true } });
+
+		const delRes = await app.request("/api/wiki/page?path=%2Fwiki%2Fconcepts%2Falpha.md", { method: "DELETE" });
+		expect(delRes.status).toBe(200);
+		expect(await delRes.json()).toEqual({ path: "wiki/concepts/alpha.md", deleted: true });
+
+		const manifest = await readManifestAsync(l2DataDir);
+		expect(manifest.every((entry) => !entry.wikiPages.includes("wiki/concepts/alpha.md"))).toBe(true);
+	});
 });

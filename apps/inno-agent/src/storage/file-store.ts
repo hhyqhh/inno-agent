@@ -2,6 +2,9 @@ import { randomUUID } from "node:crypto";
 import { chmodSync, closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, renameSync, statSync, unlinkSync, writeFileSync, appendFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { appendFile, chmod, mkdir, open, readdir, readFile, rename, stat, unlink, writeFile } from "node:fs/promises";
+import { renameWithRetryAsync, withFileLockAsync, type FileLockOptions } from "./file-lock.js";
+
+export { withFileLockAsync, type FileLockOptions };
 
 const DEFAULT_MAX_JSONL_ARCHIVES = 5;
 
@@ -369,143 +372,34 @@ export async function readJsonAsync<T>(filePath: string, defaultValue: T): Promi
 	}
 }
 
-type PendingJsonWrite = {
+type PendingJsonWriteOp = {
+	kind: "write";
 	data: unknown;
 	compact?: boolean;
+	attempts: number;
 };
 
-type PendingJsonUpdate = {
+type PendingJsonUpdateOp = {
+	kind: "update";
 	defaultValue: unknown;
 	updater: (current: unknown) => unknown;
 	onPersisted?: (next: unknown) => void;
 	compact?: boolean;
+	attempts: number;
 };
 
-const pendingJsonWrites = new Map<string, PendingJsonWrite>();
-const pendingJsonUpdates = new Map<string, PendingJsonUpdate[]>();
+type PendingJsonOp = PendingJsonWriteOp | PendingJsonUpdateOp;
+
+const MAX_SCHEDULED_WRITE_ATTEMPTS = 3;
+const pendingJsonOps = new Map<string, PendingJsonOp[]>();
 const activeJsonWrites = new Map<string, Promise<void>>();
-
-export interface FileLockOptions {
-	/** Maximum time to wait for another process to release the lock (ms). */
-	timeoutMs?: number;
-	/** Age after which an existing lock file is considered orphaned and reclaimed (ms). */
-	staleMs?: number;
-	/** Initial retry delay (ms), doubled up to 100ms. */
-	retryDelayMs?: number;
-}
-
-const DEFAULT_LOCK_TIMEOUT_MS = 10_000;
-const DEFAULT_LOCK_STALE_MS = 15_000;
-const DEFAULT_LOCK_RETRY_MS = 10;
-
-function delay(ms: number): Promise<void> {
-	return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
-async function tryReclaimStaleLockAsync(
-	lockPath: string,
-	staleMs: number,
-	deadline: number,
-): Promise<"reclaimed" | "missing" | "busy"> {
-	try {
-		const info = await stat(lockPath);
-		if (Date.now() - info.mtimeMs < staleMs) return "busy";
-	} catch (statErr) {
-		return (statErr as NodeJS.ErrnoException).code === "ENOENT" ? "missing" : "busy";
-	}
-
-	const reclaimPath = `${lockPath}.reclaim`;
-	while (true) {
-		try {
-			const guard = await open(reclaimPath, "wx");
-			try {
-				await guard.close();
-				// Re-check mtime inside the exclusive reclaim guard so two waiters
-				// seeing the same stale lock cannot unlink each other's fresh lock.
-				const current = await stat(lockPath).catch(() => null);
-				if (current && Date.now() - current.mtimeMs >= staleMs) {
-					await unlink(lockPath).catch(() => {});
-					return "reclaimed";
-				}
-				return "busy";
-			} finally {
-				await unlink(reclaimPath).catch(() => {});
-			}
-		} catch (guardErr) {
-			if ((guardErr as NodeJS.ErrnoException).code !== "EEXIST") return "busy";
-			const guardStat = await stat(reclaimPath).catch(() => null);
-			if (!guardStat || Date.now() - guardStat.mtimeMs < staleMs) return "busy";
-			await unlink(reclaimPath).catch(() => {});
-			if (Date.now() >= deadline) return "busy";
-		}
-	}
-}
-
-/**
- * Cross-process cooperative lock using exclusive lockfile creation (`O_CREAT | O_EXCL`).
- * Prevents concurrent read-modify-write races when multiple processes (e.g. CLI + Server
- * or Electron + Server) share the same `INNO_HOME` / `dataDir`.
- */
-export async function withFileLockAsync<T>(
-	filePath: string,
-	fn: () => Promise<T>,
-	options?: FileLockOptions,
-): Promise<T> {
-	const timeoutMs = options?.timeoutMs ?? DEFAULT_LOCK_TIMEOUT_MS;
-	const staleMs = options?.staleMs ?? DEFAULT_LOCK_STALE_MS;
-	let retryMs = options?.retryDelayMs ?? DEFAULT_LOCK_RETRY_MS;
-	const lockPath = `${filePath}.lock`;
-	const token = `${process.pid}:${randomUUID()}`;
-	const deadline = Date.now() + timeoutMs;
-
-	await mkdir(dirname(filePath), { recursive: true });
-
-	let acquired = false;
-	while (!acquired) {
-		try {
-			const handle = await open(lockPath, "wx");
-			try {
-				await handle.writeFile(JSON.stringify({ pid: process.pid, token, createdAt: Date.now() }) + "\n", "utf-8");
-			} finally {
-				await handle.close();
-			}
-			acquired = true;
-		} catch (err) {
-			const code = (err as NodeJS.ErrnoException).code;
-			if (code !== "EEXIST") throw err;
-			const status = await tryReclaimStaleLockAsync(lockPath, staleMs, deadline);
-			if (Date.now() >= deadline) {
-				throw new Error(`Timed out waiting for file lock on ${filePath}`);
-			}
-			if (status !== "busy") {
-				continue;
-			}
-			await delay(Math.min(retryMs, 100));
-			retryMs = Math.min(retryMs * 2, 100);
-		}
-	}
-
-	try {
-		return await fn();
-	} finally {
-		// Only remove the lock if it still belongs to this acquisition token.
-		try {
-			const raw = await readFile(lockPath, "utf-8");
-			if (raw.includes(token)) {
-				await unlink(lockPath);
-			}
-		} catch {
-			// Already gone or unreadable — leave untouched.
-		}
-	}
-}
 
 async function writeJsonPayloadAtomic(filePath: string, payload: string, mode?: number): Promise<void> {
 	await mkdir(dirname(filePath), { recursive: true });
 	const temporaryPath = `${filePath}.${process.pid}.${randomUUID()}.tmp`;
 	try {
 		await writeFile(temporaryPath, payload, { encoding: "utf-8", ...(mode !== undefined ? { mode } : {}) });
-		await rename(temporaryPath, filePath);
+		await renameWithRetryAsync(temporaryPath, filePath);
 	} catch (err) {
 		await unlink(temporaryPath).catch(() => {});
 		throw err;
@@ -555,7 +449,7 @@ export async function updateJsonLockedAsync<T>(
 		if (activeJsonWrites.get(filePath) === current) {
 			activeJsonWrites.delete(filePath);
 		}
-		if ((pendingJsonWrites.has(filePath) || pendingJsonUpdates.has(filePath)) && !activeJsonWrites.has(filePath)) {
+		if (pendingJsonOps.has(filePath) && !activeJsonWrites.has(filePath)) {
 			void drainScheduledJsonWrite(filePath);
 		}
 	}
@@ -574,8 +468,7 @@ export async function writeJsonAsync<T>(
 ): Promise<void> {
 	const previous = activeJsonWrites.get(filePath);
 	// Drop any older queued snapshot/patch since this explicit write supersedes it.
-	pendingJsonWrites.delete(filePath);
-	pendingJsonUpdates.delete(filePath);
+	pendingJsonOps.delete(filePath);
 	const payload = serializeJsonPayload(data, options?.compact);
 	let current!: Promise<void>;
 	current = (async () => {
@@ -599,7 +492,7 @@ export async function writeJsonAsync<T>(
 		if (activeJsonWrites.get(filePath) === current) {
 			activeJsonWrites.delete(filePath);
 		}
-		if ((pendingJsonWrites.has(filePath) || pendingJsonUpdates.has(filePath)) && !activeJsonWrites.has(filePath)) {
+		if (pendingJsonOps.has(filePath) && !activeJsonWrites.has(filePath)) {
 			void drainScheduledJsonWrite(filePath);
 		}
 	}
@@ -610,49 +503,78 @@ function drainScheduledJsonWrite(filePath: string): Promise<void> {
 	drain = (async () => {
 		// Yield one microtask so bursts of synchronous mutations coalesce into a single write.
 		await Promise.resolve();
-		while (pendingJsonWrites.has(filePath) || pendingJsonUpdates.has(filePath)) {
-			if (pendingJsonWrites.has(filePath)) {
-				const pending = pendingJsonWrites.get(filePath)!;
-				pendingJsonWrites.delete(filePath);
+		while (pendingJsonOps.has(filePath)) {
+			const queue = pendingJsonOps.get(filePath);
+			if (!queue || queue.length === 0) {
+				pendingJsonOps.delete(filePath);
+				break;
+			}
+			const head = queue[0]!;
+			if (head.kind === "write") {
+				queue.shift();
+				if (queue.length === 0) pendingJsonOps.delete(filePath);
 				try {
 					await withFileLockAsync(filePath, () =>
-						writeJsonPayloadAtomic(filePath, serializeJsonPayload(pending.data, pending.compact)),
+						writeJsonPayloadAtomic(filePath, serializeJsonPayload(head.data, head.compact)),
 					);
 				} catch (err) {
-					warnLogger({ err, filePath }, "failed to persist JSON file");
+					const nextAttempts = head.attempts + 1;
+					const newer = pendingJsonOps.get(filePath);
+					const superseded = Boolean(newer?.some((op) => op.kind === "write"));
+					if (!superseded && nextAttempts < MAX_SCHEDULED_WRITE_ATTEMPTS) {
+						const requeued: PendingJsonWriteOp = { ...head, attempts: nextAttempts };
+						pendingJsonOps.set(filePath, [requeued, ...(newer ?? [])]);
+						await new Promise((r) => setTimeout(r, 50 * nextAttempts));
+					} else {
+						warnLogger({ err, filePath, attempts: nextAttempts }, "failed to persist JSON file");
+					}
 				}
+				continue;
 			}
-			const updates = pendingJsonUpdates.get(filePath);
-			if (updates && updates.length > 0) {
-				pendingJsonUpdates.delete(filePath);
-				const compact = updates.every((item) => item.compact === true);
-				try {
-					// Re-read the latest on-disk JSON under a cross-process lock before
-					// applying queued key-level updates so concurrent processes sharing
-					// dataDir cannot overwrite each other's entries.
-					let persisted!: unknown;
-					await withFileLockAsync(filePath, async () => {
-						let current = await readJsonAsync(filePath, updates[0].defaultValue);
-						for (const item of updates) {
-							try {
-								current = item.updater(current);
-							} catch (itemErr) {
-								warnLogger({ err: itemErr, filePath }, "failed to apply queued JSON update");
-							}
-						}
-						await writeJsonPayloadAtomic(filePath, serializeJsonPayload(current, compact));
-						persisted = current;
-					});
-					if (!pendingJsonWrites.has(filePath) && !pendingJsonUpdates.has(filePath)) {
-						for (const item of updates) {
-							try {
-								item.onPersisted?.(persisted);
-							} catch (cbErr) {
-								warnLogger({ err: cbErr, filePath }, "onPersisted callback failed");
-							}
+
+			// Coalesce contiguous leading `update` ops while preserving strict FIFO
+			// ordering against any subsequent full `write` op in the queue.
+			const updates: PendingJsonUpdateOp[] = [];
+			while (queue.length > 0 && queue[0]!.kind === "update") {
+				updates.push(queue.shift() as PendingJsonUpdateOp);
+			}
+			if (queue.length === 0) pendingJsonOps.delete(filePath);
+			const compact = updates.every((item) => item.compact === true);
+			try {
+				let persisted!: unknown;
+				await withFileLockAsync(filePath, async () => {
+					let current = await readJsonAsync(filePath, updates[0]!.defaultValue);
+					for (const item of updates) {
+						try {
+							current = item.updater(current);
+						} catch (itemErr) {
+							warnLogger({ err: itemErr, filePath }, "failed to apply queued JSON update");
 						}
 					}
-				} catch (err) {
+					await writeJsonPayloadAtomic(filePath, serializeJsonPayload(current, compact));
+					persisted = current;
+				});
+				if (!pendingJsonOps.has(filePath)) {
+					for (const item of updates) {
+						try {
+							item.onPersisted?.(persisted);
+						} catch (cbErr) {
+							warnLogger({ err: cbErr, filePath }, "onPersisted callback failed");
+						}
+					}
+				}
+			} catch (err) {
+				const newer = pendingJsonOps.get(filePath);
+				const superseded = Boolean(newer?.some((op) => op.kind === "write"));
+				const retryable = superseded
+					? []
+					: updates
+						.map((item) => ({ ...item, attempts: item.attempts + 1 }))
+						.filter((item) => item.attempts < MAX_SCHEDULED_WRITE_ATTEMPTS);
+				if (retryable.length > 0) {
+					pendingJsonOps.set(filePath, [...retryable, ...(newer ?? [])]);
+					await new Promise((r) => setTimeout(r, 50 * retryable[0]!.attempts));
+				} else {
 					warnLogger({ err, filePath }, "failed to persist JSON file");
 				}
 			}
@@ -661,7 +583,7 @@ function drainScheduledJsonWrite(filePath: string): Promise<void> {
 		if (activeJsonWrites.get(filePath) === drain) {
 			activeJsonWrites.delete(filePath);
 		}
-		if ((pendingJsonWrites.has(filePath) || pendingJsonUpdates.has(filePath)) && !activeJsonWrites.has(filePath)) {
+		if (pendingJsonOps.has(filePath) && !activeJsonWrites.has(filePath)) {
 			void drainScheduledJsonWrite(filePath);
 		}
 	});
@@ -675,7 +597,8 @@ function drainScheduledJsonWrite(filePath: string): Promise<void> {
  * queued or in flight collapse into a single atomic `.tmp` + rename write.
  */
 export function scheduleJsonWrite<T>(filePath: string, data: T, options?: Pick<JsonWriteOptions, "compact">): Promise<void> {
-	pendingJsonWrites.set(filePath, { data, compact: options?.compact });
+	// Full snapshot supersedes any older queued ops for the same path.
+	pendingJsonOps.set(filePath, [{ kind: "write", data, compact: options?.compact, attempts: 0 }]);
 	const existing = activeJsonWrites.get(filePath);
 	// When an explicit write or drain is already in flight, wait until the
 	// follow-up drain persists this newer snapshot as well.
@@ -700,14 +623,16 @@ export function scheduleJsonUpdate<T>(
 	onPersisted?: (next: T) => void,
 	options?: Pick<JsonWriteOptions, "compact">,
 ): Promise<void> {
-	const queue = pendingJsonUpdates.get(filePath) ?? [];
+	const queue = pendingJsonOps.get(filePath) ?? [];
 	queue.push({
+		kind: "update",
 		defaultValue,
 		updater: updater as (current: unknown) => unknown,
 		onPersisted: onPersisted as ((next: unknown) => void) | undefined,
 		compact: options?.compact,
+		attempts: 0,
 	});
-	pendingJsonUpdates.set(filePath, queue);
+	pendingJsonOps.set(filePath, queue);
 	const existing = activeJsonWrites.get(filePath);
 	if (existing) {
 		return existing.then(
@@ -720,12 +645,12 @@ export function scheduleJsonUpdate<T>(
 
 /** Wait until all queued/in-flight async JSON writes for `filePath` finish. */
 export function hasPendingJsonWrite(filePath: string): boolean {
-	return activeJsonWrites.has(filePath) || pendingJsonWrites.has(filePath) || pendingJsonUpdates.has(filePath);
+	return activeJsonWrites.has(filePath) || pendingJsonOps.has(filePath);
 }
 
 /** Wait until all queued/in-flight async JSON writes for `filePath` finish. */
 export async function flushJsonWrite(filePath: string): Promise<void> {
-	while (activeJsonWrites.has(filePath) || pendingJsonWrites.has(filePath) || pendingJsonUpdates.has(filePath)) {
+	while (activeJsonWrites.has(filePath) || pendingJsonOps.has(filePath)) {
 		const active = activeJsonWrites.get(filePath);
 		if (active) {
 			try {
@@ -733,7 +658,7 @@ export async function flushJsonWrite(filePath: string): Promise<void> {
 			} catch {
 				// Errors from writeJsonAsync are surfaced to its direct caller.
 			}
-		} else if (pendingJsonWrites.has(filePath) || pendingJsonUpdates.has(filePath)) {
+		} else if (pendingJsonOps.has(filePath)) {
 			await drainScheduledJsonWrite(filePath);
 		}
 	}
@@ -741,11 +666,11 @@ export async function flushJsonWrite(filePath: string): Promise<void> {
 
 /** Wait until all queued/in-flight async JSON writes across the process finish. */
 export async function flushAllJsonWrites(): Promise<void> {
-	while (activeJsonWrites.size > 0 || pendingJsonWrites.size > 0 || pendingJsonUpdates.size > 0) {
+	while (activeJsonWrites.size > 0 || pendingJsonOps.size > 0) {
 		if (activeJsonWrites.size > 0) {
 			await Promise.allSettled([...activeJsonWrites.values()]);
 		} else {
-			const pendingPaths = new Set([...pendingJsonWrites.keys(), ...pendingJsonUpdates.keys()]);
+			const pendingPaths = new Set(pendingJsonOps.keys());
 			for (const filePath of pendingPaths) {
 				if (!activeJsonWrites.has(filePath)) {
 					void drainScheduledJsonWrite(filePath);

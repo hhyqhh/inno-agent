@@ -47,10 +47,14 @@ describe("startup badge shell and handoff", () => {
 
 		expect(webHtml).toContain("electronShell");
 		expect(webHtml).toContain("inno-skip-startup");
+		expect(webHtml).toContain('cleanUrl.searchParams.delete("electronShell")');
+		expect(webHtml).toContain('cleanUrl.searchParams.delete("startupTheme")');
+		expect(webHtml).toContain("window.history.replaceState");
 		expect(webHtml).toContain("inno-web-badge-reveal");
 		expect(webHtml).toContain("inno-react-startup-ready");
-		expect(mainTsx).toContain("StartupReadyNotifier");
+		expect(mainTsx).not.toContain("StartupReadyNotifier");
 		expect(mainTsx).toContain('new Event("inno-react-startup-ready")');
+		expect(appTsx).toContain('new Event("inno-react-startup-ready")');
 		expect(appTsx).toContain("notifyStartupReady");
 	});
 });

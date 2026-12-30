@@ -8,11 +8,27 @@ vi.mock("react-i18next", () => ({
 	}),
 }));
 
+const recoveryMocks = vi.hoisted(() => ({
+	recover: vi.fn<(error: unknown) => boolean>(() => false),
+}));
+
+vi.mock("../../utils/dynamic-import-recovery.js", async () => {
+	const actual = await vi.importActual<typeof import("../../utils/dynamic-import-recovery.js")>("../../utils/dynamic-import-recovery.js");
+	return {
+		...actual,
+		recoverFromDynamicImportError: recoveryMocks.recover,
+	};
+});
+
 // A renderer chunk can reject after Streamdown has already committed the
 // message. Keep this test isolated from the real artifact implementation so
 // the per-block boundary is exercised rather than the preview itself.
+const artifactMocks = vi.hoisted(() => ({
+	error: () => new Error("simulated artifact chunk failure"),
+}));
+
 vi.mock("./ArtifactRenderers.js", () => ({
-	HtmlArtifactRenderer: () => { throw new Error("simulated artifact chunk failure"); },
+	HtmlArtifactRenderer: () => { throw artifactMocks.error(); },
 }));
 
 vi.mock("./EnhancedCodeRenderer.js", () => ({
@@ -23,6 +39,9 @@ import { MarkdownArtifact } from "../MarkdownArtifact.js";
 
 afterEach(() => {
 	cleanup();
+	recoveryMocks.recover.mockReset();
+	recoveryMocks.recover.mockReturnValue(false);
+	artifactMocks.error = () => new Error("simulated artifact chunk failure");
 	vi.restoreAllMocks();
 });
 
@@ -102,5 +121,46 @@ describe("special markdown renderer failures", () => {
 		});
 		expect(container.textContent).toContain("前置文本仍然可见。");
 		expect(container.querySelector(".inno-markdown > pre")).toBeNull();
+	});
+
+	it("suppresses the source fallback flash while reloading a stale dynamic-import chunk", async () => {
+		const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
+		artifactMocks.error = () => new TypeError("Failed to fetch dynamically imported module: /assets/OpenUILangCardRenderer-old.js");
+		recoveryMocks.recover.mockReturnValue(true);
+
+		const source = [
+			"前置文本仍然可见。",
+			"",
+			"```html",
+			"<h1>不应该闪出源码</h1>",
+			"```",
+		].join("\n");
+
+		const { container } = render(<MarkdownArtifact content={source} />);
+
+		await waitFor(() => expect(recoveryMocks.recover).toHaveBeenCalledTimes(1));
+		expect(container.querySelector("[data-inno-source-fallback]")).toBeNull();
+		expect(container.textContent).not.toContain("不应该闪出源码");
+		expect(container.textContent).not.toContain("预览加载失败");
+		expect(container.textContent).toContain("前置文本仍然可见。");
+		expect(error).toHaveBeenCalled();
+	});
+
+	it("restores the source fallback when dynamic-import reload is suppressed by cooldown", async () => {
+		const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
+		artifactMocks.error = () => new TypeError("Failed to fetch dynamically imported module: /assets/OpenUILangCardRenderer-old.js");
+		recoveryMocks.recover.mockReturnValue(false);
+
+		const source = [
+			"```html",
+			"<h1>冷却期兜底源码</h1>",
+			"```",
+		].join("\n");
+
+		const { container } = render(<MarkdownArtifact content={source} />);
+
+		await waitFor(() => expect(recoveryMocks.recover).toHaveBeenCalledTimes(1));
+		await waitFor(() => expect(container.querySelector("[data-inno-source-fallback]")?.textContent).toContain("冷却期兜底源码"));
+		expect(error).toHaveBeenCalled();
 	});
 });

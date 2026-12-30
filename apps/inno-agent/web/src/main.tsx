@@ -2,20 +2,13 @@ import "./app.css";
 import "./i18n/index.js";
 import "./stores/theme-store.js";
 
-import { Component, StrictMode, useEffect, type ErrorInfo, type ReactNode } from "react";
+import { Component, StrictMode, type ErrorInfo, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "./react/App.js";
 import { ReduceMotionProvider } from "./react/ReduceMotionProvider.js";
 import { TooltipProvider } from "./react/ui/index.js";
 import { recoverFromDynamicImportError } from "./utils/dynamic-import-recovery.js";
 import { webLogger } from "./utils/logger.js";
-
-function StartupReadyNotifier() {
-	useEffect(() => {
-		window.dispatchEvent(new Event("inno-react-startup-ready"));
-	}, []);
-	return null;
-}
 
 interface AppErrorBoundaryState {
 	error: Error | null;
@@ -30,6 +23,8 @@ class AppErrorBoundary extends Component<{ children: ReactNode }, AppErrorBounda
 
 	componentDidCatch(error: Error, info: ErrorInfo): void {
 		if (recoverFromDynamicImportError(error)) return;
+		// Dismiss the HTML #loading mask immediately so the recovery card is never hidden behind it.
+		window.dispatchEvent(new Event("inno-react-startup-ready"));
 		webLogger.error("uncaught render error", error, info.componentStack);
 	}
 
@@ -64,7 +59,6 @@ if (!rootEl) throw new Error("Missing #root element");
 createRoot(rootEl).render(
 	<StrictMode>
 		<AppErrorBoundary>
-			<StartupReadyNotifier />
 			<ReduceMotionProvider>
 				<TooltipProvider delayDuration={220} skipDelayDuration={0}>
 					<App />

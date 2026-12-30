@@ -205,6 +205,9 @@ function MainApp() {
 		const notifyReady = () => {
 			if (cancelled || notified) return;
 			notified = true;
+			// Reveal both the native Electron startup overlay (cold boot) and the HTML
+			// #loading splash mask (reloads / browser) only after initial stores settle.
+			window.dispatchEvent(new Event("inno-react-startup-ready"));
 			getDesktopBridge()?.notifyStartupReady?.();
 			// Warm lazy page chunks during idle time after first paint settles.
 			cancelIdlePreload = scheduleIdlePagePreload();
@@ -839,6 +842,9 @@ function SearchWindow() {
 	const close = useCallback(() => getDesktopBridge()?.closeSearchWindow(), []);
 	const navigate = useCallback((result: SearchResult) => getDesktopBridge()?.openSearchResult(result), []);
 	const macTitlebarInset = new URL(window.location.href).searchParams.get("macTitlebar") === "1";
+	useEffect(() => {
+		window.dispatchEvent(new Event("inno-react-startup-ready"));
+	}, []);
 	return (
 		<Suspense fallback={null}>
 			<SearchPanel standalone macTitlebarInset={macTitlebarInset} onClose={close} onNavigate={navigate} />

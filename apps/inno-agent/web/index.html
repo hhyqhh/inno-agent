@@ -38,6 +38,15 @@
 					if (isElectronOverlay) {
 						document.documentElement.dataset.innoElectronOverlay = "1";
 					}
+					// Strip one-shot Electron startup query params synchronously before module
+					// scripts run so an early reload (e.g. stale lazy chunk recovery) never
+					// re-enters `inno-skip-startup` after the native overlay is gone.
+					if (params.has("electronShell") || params.has("startupTheme")) {
+						var cleanUrl = new URL(window.location.href);
+						cleanUrl.searchParams.delete("electronShell");
+						cleanUrl.searchParams.delete("startupTheme");
+						window.history.replaceState(window.history.state, "", cleanUrl.toString());
+					}
 				} catch (e) {}
 			})();
 		</script>

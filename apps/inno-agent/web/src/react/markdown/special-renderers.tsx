@@ -13,7 +13,7 @@ import {
 	ToolbarIconButton,
 	markdownMaxHeight,
 } from "./shared.js";
-import { recoverFromDynamicImportError } from "../../utils/dynamic-import-recovery.js";
+import { isDynamicImportError, recoverFromDynamicImportError } from "../../utils/dynamic-import-recovery.js";
 import { createWebLogger } from "../../utils/logger.js";
 
 const specialRendererLogger = createWebLogger("markdown-renderer");
@@ -60,11 +60,11 @@ class RendererErrorBoundary extends Component<{
 	fallback: ReactNode;
 	resetKey: string;
 	children: ReactNode;
-}, { failed: boolean }> {
-	state = { failed: false };
+}, { failed: boolean; recovering: boolean }> {
+	state = { failed: false, recovering: false };
 
-	static getDerivedStateFromError() {
-		return { failed: true };
+	static getDerivedStateFromError(error: unknown) {
+		return { failed: true, recovering: isDynamicImportError(error) };
 	}
 
 	componentDidCatch(error: unknown) {
@@ -72,16 +72,19 @@ class RendererErrorBoundary extends Component<{
 		// A stale hashed chunk after a rebuild cannot recover inside this
 		// boundary alone; trigger the same guarded reload used by the outer
 		// Markdown boundary instead of stranding the block in fallback state.
-		recoverFromDynamicImportError(error);
+		if (!recoverFromDynamicImportError(error) && this.state.recovering) {
+			this.setState({ recovering: false });
+		}
 	}
 
 	componentDidUpdate(previous: { resetKey: string }) {
 		if (this.state.failed && previous.resetKey !== this.props.resetKey) {
-			this.setState({ failed: false });
+			this.setState({ failed: false, recovering: false });
 		}
 	}
 
 	render() {
+		if (this.state.recovering) return null;
 		return this.state.failed ? this.props.fallback : this.props.children;
 	}
 }

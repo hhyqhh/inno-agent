@@ -1,9 +1,10 @@
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
+import { randomUUID } from "node:crypto";
 import { execFileSync } from "node:child_process";
-import { readdir, readFile, stat, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, rename, rm, rmdir, stat, writeFile } from "node:fs/promises";
 import { cpus } from "node:os";
-import { extname, join, resolve } from "node:path";
+import { dirname, extname, join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
 import { brotliCompress, constants as zlibConstants, gzip } from "node:zlib";
@@ -64,15 +65,71 @@ const HEAVY_LAZY_CHUNK_PATTERNS = [
 const brotliCompressAsync = promisify(brotliCompress);
 const gzipAsync = promisify(gzip);
 
-/**
- * Precompress static assets into `.br` / `.gz` siblings for `server/static-serve.ts`.
- * Disabled by default because compressing ~45 MB of bundles with Brotli adds ~46s to
- * every local build, while Electron and local dev serve over loopback. Set
- * `INNO_PRECOMPRESS=1` (used in `Dockerfile`) to enable concurrent precompression.
- */
-function precompressStaticAssetsPlugin(thresholdBytes = 10 * 1024): Plugin {
-	let resolvedConfig: ResolvedConfig;
+const RETRYABLE_RENAME_CODES = new Set(["EPERM", "EBUSY", "EACCES"]);
+const SWAP_LOCK_TIMEOUT_MS = 15_000;
+const SWAP_LOCK_STALE_MS = 60_000;
 
+async function sleep(ms: number): Promise<void> {
+	await new Promise((r) => setTimeout(r, ms));
+}
+
+async function renameWithRetry(from: string, to: string): Promise<void> {
+	for (let attempt = 0; attempt < 5; attempt++) {
+		try {
+			await rename(from, to);
+			return;
+		} catch (err) {
+			const code = (err as NodeJS.ErrnoException).code;
+			if (!code || !RETRYABLE_RENAME_CODES.has(code) || attempt === 4) throw err;
+			await sleep(50 * (attempt + 1));
+		}
+	}
+}
+
+function isProcessAlive(pid: number): boolean {
+	try {
+		process.kill(pid, 0);
+		return true;
+	} catch (err) {
+		return (err as NodeJS.ErrnoException).code === "EPERM";
+	}
+}
+
+async function acquireSwapLock(lockDir: string): Promise<void> {
+	const ownerFile = join(lockDir, "owner.json");
+	await mkdir(dirname(lockDir), { recursive: true });
+	const deadline = Date.now() + SWAP_LOCK_TIMEOUT_MS;
+	for (;;) {
+		try {
+			await mkdir(lockDir);
+			await writeFile(ownerFile, JSON.stringify({ pid: process.pid, createdAt: Date.now() }), "utf8").catch(() => {});
+			return;
+		} catch (err) {
+			if ((err as NodeJS.ErrnoException).code !== "EEXIST") throw err;
+			let isStale = false;
+			try {
+				const raw = await readFile(ownerFile, "utf8");
+				const parsed = JSON.parse(raw) as { pid?: unknown; createdAt?: unknown };
+				const dead = typeof parsed.pid === "number" && Number.isInteger(parsed.pid) && parsed.pid > 0 && !isProcessAlive(parsed.pid);
+				const expired = typeof parsed.createdAt === "number" && Date.now() - parsed.createdAt > SWAP_LOCK_STALE_MS;
+				isStale = dead || expired;
+			} catch {
+				const info = await stat(lockDir).catch(() => null);
+				isStale = Boolean(info && Date.now() - info.mtimeMs > SWAP_LOCK_STALE_MS);
+			}
+			if (isStale) {
+				await rm(lockDir, { recursive: true, force: true }).catch(() => {});
+				continue;
+			}
+			if (Date.now() >= deadline) {
+				throw new Error(`Timed out waiting for web dist swap lock: ${lockDir}`);
+			}
+			await sleep(50);
+		}
+	}
+}
+
+async function precompressDirectory(targetDir: string, thresholdBytes: number): Promise<void> {
 	async function compressFile(filePath: string): Promise<void> {
 		const source = await readFile(filePath);
 		// Quality 6 + level 6 gives near-optimal web ratios at ~10x faster throughput than quality 11.
@@ -110,26 +167,143 @@ function precompressStaticAssetsPlugin(thresholdBytes = 10 * 1024): Plugin {
 		}
 	}
 
+	const files: string[] = [];
+	await collectFiles(targetDir, files);
+	const concurrency = Math.max(2, Math.min(8, cpus().length));
+	let index = 0;
+	async function worker(): Promise<void> {
+		while (index < files.length) {
+			const file = files[index++];
+			await compressFile(file);
+		}
+	}
+	await Promise.all(Array.from({ length: Math.min(concurrency, files.length) }, () => worker()));
+}
+
+/**
+ * Stage Vite builds into a sibling directory under `.dist-tmp/` and swap into
+ * `dist/` only after bundle write (and optional precompression) succeeds.
+ * Keeping precompression inside the same `closeBundle` hook avoids Vite 8's
+ * parallel `closeBundle` race, while running Electron / local servers never see
+ * an emptied or partially written `dist/`.
+ */
+function atomicDistBuildPlugin(thresholdBytes = 10 * 1024): Plugin {
+	let resolvedConfig: ResolvedConfig;
+	let useAtomicSwap = false;
+	let finalDir = "";
+	let tmpRoot = "";
+	let stagingDir = "";
+	let backupDir = "";
+	let lockDir = "";
+	let buildFailed = false;
+	let writeSucceeded = false;
+
 	return {
-		name: "inno-precompress-static-assets",
+		name: "inno-atomic-dist-build",
 		apply(_config, { command }) {
-			return command === "build" && process.env.INNO_PRECOMPRESS === "1";
+			return command === "build";
+		},
+		config(userConfig) {
+			const explicitlyTargeted = Boolean(userConfig.build?.outDir);
+			const watchMode = Boolean(userConfig.build?.watch);
+			const disabled = process.env.INNO_ATOMIC_DIST === "0";
+			if (explicitlyTargeted || watchMode || userConfig.build?.write === false || disabled) {
+				useAtomicSwap = false;
+				return null;
+			}
+			const rootDir = resolve(userConfig.root ?? webDir);
+			const token = `${process.pid}-${randomUUID()}`;
+			useAtomicSwap = true;
+			finalDir = resolve(rootDir, "dist");
+			tmpRoot = resolve(dirname(finalDir), ".dist-tmp");
+			const relStaging = `.dist-tmp/staging-${token}`;
+			stagingDir = resolve(rootDir, relStaging);
+			backupDir = join(tmpRoot, `backup-${token}`);
+			lockDir = join(tmpRoot, "swap.lock");
+			return {
+				build: {
+					outDir: relStaging,
+					emptyOutDir: true,
+				},
+			};
 		},
 		configResolved(config) {
 			resolvedConfig = config;
 		},
-		async closeBundle() {
-			const files: string[] = [];
-			await collectFiles(resolve(resolvedConfig.root, resolvedConfig.build.outDir), files);
-			const concurrency = Math.max(2, Math.min(8, cpus().length));
-			let index = 0;
-			async function worker(): Promise<void> {
-				while (index < files.length) {
-					const file = files[index++];
-					await compressFile(file);
+		buildStart() {
+			buildFailed = false;
+			writeSucceeded = false;
+		},
+		buildEnd(error) {
+			if (error) buildFailed = true;
+		},
+		renderError() {
+			buildFailed = true;
+		},
+		writeBundle: {
+			order: "post",
+			handler() {
+				writeSucceeded = true;
+			},
+		},
+		async closeBundle(error) {
+			const shouldPrecompress = process.env.INNO_PRECOMPRESS === "1";
+			if (!useAtomicSwap) {
+				if (!error && !buildFailed && writeSucceeded && shouldPrecompress) {
+					await precompressDirectory(resolve(resolvedConfig.root, resolvedConfig.build.outDir), thresholdBytes);
 				}
+				return;
 			}
-			await Promise.all(Array.from({ length: Math.min(concurrency, files.length) }, () => worker()));
+
+			if (error || buildFailed || !writeSucceeded) {
+				await rm(stagingDir, { recursive: true, force: true }).catch(() => {});
+				await rmdir(tmpRoot).catch(() => {});
+				return;
+			}
+
+			try {
+				if (shouldPrecompress) {
+					await precompressDirectory(stagingDir, thresholdBytes);
+				}
+				// Guard against swapping an empty directory if an upstream plugin swallowed an error.
+				await stat(join(stagingDir, "index.html"));
+
+				await acquireSwapLock(lockDir);
+				let movedExisting = false;
+				try {
+					const existing = await stat(finalDir).catch((err: NodeJS.ErrnoException) => {
+						if (err.code === "ENOENT") return null;
+						throw err;
+					});
+					if (existing) {
+						await renameWithRetry(finalDir, backupDir);
+						movedExisting = true;
+					}
+					try {
+						await renameWithRetry(stagingDir, finalDir);
+					} catch (swapErr) {
+						if (movedExisting) {
+							await renameWithRetry(backupDir, finalDir).catch((rollbackErr) => {
+								resolvedConfig.logger.error(`[inno-atomic-dist-build] rollback failed: ${String(rollbackErr)}`);
+							});
+						}
+						throw swapErr;
+					}
+				} finally {
+					await rm(lockDir, { recursive: true, force: true }).catch(() => {});
+				}
+
+				if (movedExisting) {
+					await rm(backupDir, { recursive: true, force: true }).catch((cleanupErr) => {
+						resolvedConfig.logger.warn(`[inno-atomic-dist-build] backup cleanup failed: ${String(cleanupErr)}`);
+					});
+				}
+				await rmdir(tmpRoot).catch(() => {});
+			} catch (finalizeErr) {
+				await rm(stagingDir, { recursive: true, force: true }).catch(() => {});
+				await rmdir(tmpRoot).catch(() => {});
+				throw finalizeErr;
+			}
 		},
 	};
 }
@@ -147,7 +321,7 @@ export default defineConfig({
 		{ name: "inno-docx-math-compat", enforce: "pre", transform: (code, id) => { const patched = patchWordEditorMath(code, id); return patched === null ? null : { code: patched, map: null }; } },
 	react(),
 	zodRootAliasPlugin(webDir),
-	precompressStaticAssetsPlugin(),
+	atomicDistBuildPlugin(),
 		tailwindcss(),
 	],
 	server: {

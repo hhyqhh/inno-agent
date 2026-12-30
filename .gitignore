@@ -3,6 +3,7 @@ dist/
 dist-electron/
 apps/*/dist/
 apps/*/web/dist/
+apps/*/web/.dist-tmp/
 
 # Local runtime + workspace state (machine-specific)
 # Anchored to repo root so we don't accidentally ignore src/workspace/, etc.

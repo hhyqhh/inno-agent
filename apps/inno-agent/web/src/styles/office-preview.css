@@ -35,5 +35,13 @@
 	background-clip: padding-box;
 }
 
+/* Suspend expensive 16px backdrop blur on the floating PDF/Office toolbar
+ * while a live resize moves pages underneath. */
+:is(.workspace-resizing, .inno-ui-resizing-columns, [data-window-resizing], [data-window-layout-resizing]) .inno-pdf-toolbar {
+	-webkit-backdrop-filter: none;
+	backdrop-filter: none;
+	background: var(--inno-surface);
+}
+
 /* External PPTX SVG DOM overrides (consolidated from chat-stage.css). */
 .pptx-slide svg { display: block; width: 100%; height: 100%; }

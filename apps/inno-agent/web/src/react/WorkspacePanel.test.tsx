@@ -2,6 +2,7 @@ import { useCallback, useState } from "react";
 import { act, cleanup, fireEvent, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { renderWithTooltipProvider as render } from "./test-utils.js";
+import { subscribeLiveLayoutResizeEnd } from "./hooks.js";
 import { IconButton } from "./ui/index.js";
 import { useTerminalStore } from "../stores/terminal-store.js";
 import { useSessionsStore } from "../stores/sessions-store.js";
@@ -336,10 +337,11 @@ describe("Workspace drag to fullscreen", () => {
 		const view = render(<div className="app-layout"><WorkspacePanel mode={mode} width={520}
 			onModeChange={onModeChange} onWidthChange={onWidthChange} onPreviewFile={vi.fn()} /></div>);
 		const handle = screen.getByRole("separator", { name: "workspace.resize" });
-		vi.spyOn(handle.closest("aside")!, "getBoundingClientRect").mockReturnValue(new DOMRect(800, 48, renderedWidth, 700));
+		const panel = handle.closest("aside")!;
+		vi.spyOn(panel, "getBoundingClientRect").mockReturnValue(new DOMRect(800, 48, renderedWidth, 700));
 		const max = Number(handle.getAttribute("aria-valuemax"));
 		resizePointer(handle, "pointerdown", 800);
-		return { layout: view.container.firstElementChild as HTMLElement, onModeChange, onWidthChange, edge: 800 - (max - 520), max };
+		return { layout: view.container.firstElementChild as HTMLElement, panel, onModeChange, onWidthChange, edge: 800 - (max - 520), max };
 	}
 
 	it.each(["light", "dark"])("arms at 24px beyond the limit and enters fullscreen on release without overwriting saved width (%s)", async (theme) => {
@@ -370,7 +372,8 @@ describe("Workspace drag to fullscreen", () => {
 		expect(preview.style.top).toBe("48px");
 		expect(preview.style.right).toBe("80px");
 		expect(preview.style.width).toBe("560px");
-		expect(preview.querySelector(".workspace-resize-tooltip-anchor")).toBeTruthy();
+		expect(preview.querySelector('[role="tooltip"].workspace-resize-tooltip')).toBeTruthy();
+		expect(preview.closest("[data-radix-popper-content-wrapper]")).toBeNull();
 		expect(layout.style.getPropertyValue("--inno-workspace-drag-width")).toBe("560px");
 		expect(layout.style.getPropertyValue("--inno-workspace-drag-left")).toBe("760px");
 		fireEvent.keyDown(window, { key: "Escape" });
@@ -380,13 +383,14 @@ describe("Workspace drag to fullscreen", () => {
 	});
 
 	it("updates live geometry without committing width until release", async () => {
-		const { layout, onWidthChange } = startDrag();
+		const { layout, panel, onWidthChange } = startDrag();
 		const preview = document.querySelector<HTMLElement>(".workspace-resize-preview")!;
 		resizePointer(window, "pointermove", 760);
 		await flushFrame();
 		expect(layout.style.getPropertyValue("--inno-workspace-drag-left")).toBe("760px");
 		expect(preview.style.width).toBe("560px");
-		expect(layout.style.getPropertyValue("--inno-workspace-live-width")).toBe("560px");
+		expect(panel.style.getPropertyValue("--inno-workspace-live-width")).toBe("560px");
+		expect(layout.style.getPropertyValue("--inno-workspace-live-width")).toBe("");
 		expect(screen.getByRole("separator", { name: "workspace.resize" }).getAttribute("aria-valuenow")).toBe("560");
 		expect(onWidthChange).not.toHaveBeenCalled();
 		// Release can arrive before the last animation frame. Commit its actual
@@ -394,7 +398,7 @@ describe("Workspace drag to fullscreen", () => {
 		resizePointer(window, "pointermove", 780);
 		resizePointer(window, "pointerup", 790);
 		expect(onWidthChange).toHaveBeenCalledExactlyOnceWith(530);
-		expect(layout.style.getPropertyValue("--inno-workspace-live-width")).toBe("");
+		expect(panel.style.getPropertyValue("--inno-workspace-live-width")).toBe("");
 	});
 
 	it("keeps hover and drag hints on the same side aligned with the content top", async () => {
@@ -447,7 +451,7 @@ describe("Workspace drag to fullscreen", () => {
 		["half", 320],
 		["quarter", 240],
 	] as const)("collapses immediately when dragged 100px past %s minimum width without overwriting saved width", async (mode, minWidth) => {
-		const { layout, onModeChange, onWidthChange } = startDrag("light", mode);
+		const { layout, panel, onModeChange, onWidthChange } = startDrag("light", mode);
 		const minEdgeX = 800 + (520 - minWidth);
 		resizePointer(window, "pointermove", minEdgeX + 99);
 		await flushFrame();
@@ -460,7 +464,7 @@ describe("Workspace drag to fullscreen", () => {
 		expect(onModeChange).toHaveBeenCalledExactlyOnceWith("collapsed");
 		expect(onWidthChange).not.toHaveBeenCalled();
 		expect(document.body.classList.contains("workspace-resizing")).toBe(false);
-		expect(layout.style.getPropertyValue("--inno-workspace-live-width")).toBe("");
+		expect(panel.style.getPropertyValue("--inno-workspace-live-width")).toBe("");
 		expect(layout.style.getPropertyValue("--inno-workspace-drag-left")).toBe("");
 
 		// Releasing after immediate collapse must not commit the clamped width.
@@ -661,6 +665,7 @@ describe("Workspace resize render and persistence cost", () => {
 		await screen.findByRole("article", { name: "File preview" });
 		const layout = view.container.firstElementChild as HTMLElement;
 		const handle = screen.getByRole("separator", { name: "workspace.resize" });
+		const panel = handle.closest("aside")!;
 		const storage = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {});
 		const notify = vi.fn();
 		const unsubscribe = useAppStore.subscribe(notify);
@@ -672,24 +677,80 @@ describe("Workspace resize render and persistence cost", () => {
 				resizePointer(window, "pointermove", x);
 				await flushFrame();
 			}
-			expect(layout.style.getPropertyValue("--inno-workspace-live-width")).toBe("616px");
+			expect(panel.style.getPropertyValue("--inno-workspace-live-width")).toBe("616px");
+			expect(layout.style.getPropertyValue("--inno-workspace-live-width")).toBe("");
 			expect(layout.getAttribute("data-width")).toBe("520");
 			expect(previewRenders).toHaveBeenCalledTimes(renders);
 			expect(notify).not.toHaveBeenCalled();
 			expect(storage).not.toHaveBeenCalled();
-			// Direct moves need no synchronous root/toolbar geometry reads. Limit
-			// the assertion to this owner; Tooltip has its own positioning reads.
-			expect(measure.mock.contexts).not.toContain(layout);
+			// Direct moves need zero synchronous geometry reads (neither root nor drag tooltip).
+			expect(measure).not.toHaveBeenCalled();
 			resizePointer(window, "pointerup", 700);
 			expect(layout.getAttribute("data-width")).toBe("620");
 			expect(notify).toHaveBeenCalledTimes(1);
 			expect(storage).toHaveBeenCalledExactlyOnceWith(WORKSPACE_WIDTH_STORAGE_KEY, "620");
-			expect(layout.style.getPropertyValue("--inno-workspace-live-width")).toBe("");
+			expect(panel.style.getPropertyValue("--inno-workspace-live-width")).toBe("");
 		} finally { unsubscribe(); }
 	});
 
+	it("scopes live width to the workspace and chat panes without mutating .app-layout", async () => {
+		const width = useAppStore.getState().workspaceWidth;
+		const commit = vi.fn((next: number) => useAppStore.getState().setWorkspaceWidth(next));
+		const view = render(
+			<div className="app-layout app-layout--desktop app-layout--chat">
+				<div className="inno-desktop-workbench">
+					<main className="inno-desktop-chat-content" />
+					<WorkspacePanel mode="half" width={width} merged onModeChange={vi.fn()} onWidthChange={commit} onPreviewFile={vi.fn()} />
+				</div>
+				<div className="inno-window-chrome" />
+			</div>,
+		);
+		await screen.findByRole("article", { name: "File preview" });
+		const layout = view.container.firstElementChild as HTMLElement;
+		const chatContent = layout.querySelector<HTMLElement>(".inno-desktop-chat-content")!;
+		const chrome = layout.querySelector<HTMLElement>(".inno-window-chrome")!;
+		const handle = screen.getByRole("separator", { name: "workspace.resize" });
+		const panel = handle.closest("aside")!;
+		const events: string[] = [];
+		const onCommitWithLog = vi.fn((next: number) => {
+			events.push(`commit:${next}`);
+			commit(next);
+		});
+		const unsubEnd = subscribeLiveLayoutResizeEnd(() => {
+			events.push(`resizeEnd:${document.body.classList.contains("workspace-resizing")}`);
+		});
+		try {
+			view.rerender(
+				<div className="app-layout app-layout--desktop app-layout--chat">
+					<div className="inno-desktop-workbench">
+						<main className="inno-desktop-chat-content" />
+						<WorkspacePanel mode="half" width={width} merged onModeChange={vi.fn()} onWidthChange={onCommitWithLog} onPreviewFile={vi.fn()} />
+					</div>
+					<div className="inno-window-chrome" />
+				</div>,
+			);
+			resizePointer(handle, "pointerdown", 800);
+			resizePointer(window, "pointermove", 740);
+			await flushFrame();
+			expect(panel.style.getPropertyValue("--inno-workspace-live-width")).toBe("580px");
+			expect(chatContent.style.getPropertyValue("--inno-workspace-live-width")).toBe("580px");
+			expect(chrome.style.getPropertyValue("--inno-workspace-drag-width")).toBe("580px");
+			expect(layout.style.getPropertyValue("--inno-workspace-live-width")).toBe("");
+			expect(layout.style.getPropertyValue("--inno-workspace-drag-width")).toBe("");
+			expect(layout.style.getPropertyValue("--inno-workspace-drag-left")).toBe("");
+			expect(events).toEqual([]);
+			resizePointer(window, "pointerup", 740);
+			expect(panel.style.getPropertyValue("--inno-workspace-live-width")).toBe("");
+			expect(chatContent.style.getPropertyValue("--inno-workspace-live-width")).toBe("");
+			expect(commit).toHaveBeenCalledExactlyOnceWith(580);
+			expect(events).toEqual(["commit:580", "resizeEnd:false"]);
+		} finally {
+			unsubEnd();
+		}
+	});
+
 	it("keeps live resizing when a PPT editor is open in a background tab", async () => {
-		const view = render(<PersistentLayout />);
+		render(<PersistentLayout />);
 		const preview = await screen.findByRole("article", { name: "File preview" });
 		const backgroundEditor = document.createElement("div");
 		backgroundEditor.setAttribute("inert", "");
@@ -698,12 +759,12 @@ describe("Workspace resize render and persistence cost", () => {
 		backgroundEditor.append(viewport);
 		preview.after(backgroundEditor);
 
-		const layout = view.container.firstElementChild as HTMLElement;
 		const handle = screen.getByRole("separator", { name: "workspace.resize" });
+		const panel = handle.closest("aside")!;
 		resizePointer(handle, "pointerdown", 800);
 		resizePointer(window, "pointermove", 760);
 		await flushFrame();
-		expect(layout.style.getPropertyValue("--inno-workspace-live-width")).toBe("560px");
+		expect(panel.style.getPropertyValue("--inno-workspace-live-width")).toBe("560px");
 		resizePointer(window, "pointerup", 760);
 	});
 
@@ -717,13 +778,15 @@ describe("Workspace resize render and persistence cost", () => {
 		chrome.className = "inno-window-chrome";
 		layout.append(chrome);
 		const handle = screen.getByRole("separator", { name: "workspace.resize" });
+		const panel = handle.closest("aside")!;
 		resizePointer(handle, "pointerdown", 800);
 		// PPT inner viewport stays pinned during the drag so SVG/iframe avoids per-frame reflows.
 		expect(content.style.width).not.toBe("");
 		for (const x of [760, 845, 720]) {
 			resizePointer(window, "pointermove", x);
 			await flushFrame();
-			expect(layout.style.getPropertyValue("--inno-workspace-live-width")).toBe(`${520 + 800 - x}px`);
+			expect(panel.style.getPropertyValue("--inno-workspace-live-width")).toBe(`${520 + 800 - x}px`);
+			expect(layout.style.getPropertyValue("--inno-workspace-live-width")).toBe("");
 			expect(layout.style.getPropertyValue("--inno-workspace-drag-left")).toBe("");
 			expect(chrome.style.getPropertyValue("--inno-workspace-drag-width")).toBe(`${520 + 800 - x}px`);
 		}
@@ -737,7 +800,7 @@ describe("Workspace resize render and persistence cost", () => {
 		else resizePointer(handle, ending, 720);
 		expect(document.body.classList.contains("workspace-resizing")).toBe(false);
 		expect(document.querySelector(".workspace-resize-preview")).toBeNull();
-		expect(layout.style.getPropertyValue("--inno-workspace-live-width")).toBe("");
+		expect(panel.style.getPropertyValue("--inno-workspace-live-width")).toBe("");
 		expect(chrome.style.getPropertyValue("--inno-workspace-drag-left")).toBe("");
 		expect(content.style.width).toBe("");
 		expect(screen.getByRole("article", { name: "File preview" })).toBe(viewport);
@@ -772,6 +835,7 @@ describe("Workspace resize render and persistence cost", () => {
 		const view = render(<PersistentLayout />);
 		const layout = view.container.firstElementChild as HTMLElement;
 		const handle = screen.getByRole("separator", { name: "workspace.resize" });
+		const panel = handle.closest("aside")!;
 		const storage = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {});
 		resizePointer(handle, "pointerdown", 800);
 		resizePointer(window, "pointermove", 700);
@@ -781,7 +845,7 @@ describe("Workspace resize render and persistence cost", () => {
 		else resizePointer(window, cancel, 700);
 		resizePointer(window, "pointerup", 700);
 		expect(layout.getAttribute("data-width")).toBe("520");
-		expect(layout.style.getPropertyValue("--inno-workspace-live-width")).toBe("");
+		expect(panel.style.getPropertyValue("--inno-workspace-live-width")).toBe("");
 		expect(storage).not.toHaveBeenCalled();
 	});
 
@@ -841,16 +905,17 @@ describe("Workspace deferred resize handoff", () => {
 		const view = render(<HandoffLayout onCommit={onCommit} onResizingChange={onResizingChange} />);
 		const layout = view.container.firstElementChild as HTMLElement;
 		const handle = screen.getByRole("separator", { name: "workspace.resize" });
-		vi.spyOn(handle.closest("aside")!, "getBoundingClientRect").mockReturnValue(new DOMRect(612, 48, 588, 700));
+		const panel = handle.closest("aside")!;
+		vi.spyOn(panel, "getBoundingClientRect").mockReturnValue(new DOMRect(612, 48, 588, 700));
 		resizePointer(handle, "pointerdown", 612);
-		return { layout, expand, onCommit, onResizingChange, resolveExpansion: (value: boolean) => resolveExpansion(value), unmount: view.unmount };
+		return { layout, panel, expand, onCommit, onResizingChange, resolveExpansion: (value: boolean) => resolveExpansion(value), unmount: view.unmount };
 	}
 
 	it.each(["light", "dark"])("holds the preview through native expansion and hands off to the body without a release jump (%s)", async (theme) => {
 		const previousTheme = document.documentElement.getAttribute("data-theme");
 		document.documentElement.setAttribute("data-theme", theme);
 		try {
-			const { layout, expand, onCommit, resolveExpansion } = startHandoff();
+			const { layout, panel, expand, onCommit, resolveExpansion } = startHandoff();
 			await act(async () => { await Promise.resolve(); });
 			resizePointer(window, "pointermove", 432);
 			await flushFrame();
@@ -868,11 +933,11 @@ describe("Workspace deferred resize handoff", () => {
 			fireEvent.resize(window);
 			expect(layout.style.getPropertyValue("--inno-workspace-drag-left")).toBe("522px");
 			expect(layout.getAttribute("data-width")).toBe("588");
-			expect(layout.style.getPropertyValue("--inno-workspace-live-width")).toBe("678px");
+			expect(panel.style.getPropertyValue("--inno-workspace-live-width")).toBe("678px");
 			vi.stubGlobal("innerWidth", 1248);
 			fireEvent.resize(window);
 			expect(layout.getAttribute("data-width")).toBe("588");
-			expect(layout.style.getPropertyValue("--inno-workspace-live-width")).toBe("768px");
+			expect(panel.style.getPropertyValue("--inno-workspace-live-width")).toBe("768px");
 			expect(onCommit).not.toHaveBeenCalled();
 			expect(layout.style.getPropertyValue("--inno-workspace-drag-left")).toBe("612px");
 			expect(document.body.classList.contains("workspace-resizing")).toBe(true);

@@ -21,10 +21,11 @@ export function useVirtualListWindow(
 	rowHeight: number,
 	overscan = 10,
 	threshold = 60,
+	initialHeight = DEFAULT_FALLBACK_VIEWPORT_PX,
 ): VirtualListWindow {
 	const scrollRef = useRef<HTMLDivElement | null>(null);
 	const virtualized = itemCount > threshold;
-	const [viewport, setViewport] = useState({ scrollTop: 0, height: DEFAULT_FALLBACK_VIEWPORT_PX });
+	const [viewport, setViewport] = useState({ scrollTop: 0, height: initialHeight });
 
 	useEffect(() => {
 		if (!virtualized) return;
@@ -35,7 +36,7 @@ export function useVirtualListWindow(
 		const sync = () => {
 			rafId = null;
 			const nextTop = el.scrollTop;
-			const nextHeight = el.clientHeight > 0 ? el.clientHeight : DEFAULT_FALLBACK_VIEWPORT_PX;
+			const nextHeight = el.clientHeight > 0 ? el.clientHeight : initialHeight;
 			setViewport((prev) => (prev.scrollTop === nextTop && prev.height === nextHeight ? prev : { scrollTop: nextTop, height: nextHeight }));
 		};
 		const schedule = () => {
@@ -58,7 +59,7 @@ export function useVirtualListWindow(
 				cancelAnimationFrame(rafId);
 			}
 		};
-	}, [virtualized]);
+	}, [virtualized, initialHeight]);
 
 	if (!virtualized) {
 		return {
@@ -71,8 +72,9 @@ export function useVirtualListWindow(
 		};
 	}
 
-	const startIndex = Math.max(0, Math.floor(viewport.scrollTop / rowHeight) - overscan);
 	const visibleCount = Math.ceil(viewport.height / rowHeight) + overscan * 2;
+	// A filtered list can shrink before the browser emits the clamped scroll position.
+	const startIndex = Math.max(0, Math.min(itemCount - visibleCount, Math.floor(viewport.scrollTop / rowHeight) - overscan));
 	const endIndex = Math.min(itemCount, startIndex + visibleCount);
 	return {
 		scrollRef,

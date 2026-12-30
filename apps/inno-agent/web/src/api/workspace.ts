@@ -24,6 +24,18 @@ export async function getWorkspaceActivity(workspaceId?: string): Promise<Worksp
 	return apiFetch<WorkspaceActivity>(`/api/workspace/activity${qs(workspaceId)}`);
 }
 
+export interface WorkspaceFileExcerpt {
+	supported: boolean;
+	excerpt: string;
+	meta?: string;
+}
+
+export async function getWorkspaceFileExcerpt(path: string, workspaceId?: string): Promise<WorkspaceFileExcerpt> {
+	const params = new URLSearchParams({ path: normalizeWorkspaceRelativePath(path) });
+	if (workspaceId) params.set("workspaceId", workspaceId);
+	return apiFetch<WorkspaceFileExcerpt>(`/api/workspace/file-excerpt?${params.toString()}`);
+}
+
 export async function getWorkspaceFile(path: string, workspaceId?: string, forceText = false): Promise<WorkspaceFileDetail> {
 	const params = new URLSearchParams({ path: normalizeWorkspaceRelativePath(path) });
 	if (workspaceId) params.set("workspaceId", workspaceId);

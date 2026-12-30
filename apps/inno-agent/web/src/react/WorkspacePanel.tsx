@@ -11,6 +11,7 @@ import { useTerminalStore } from "../stores/terminal-store.js";
 import { useWorkspaceStore } from "../stores/workspace-store.js";
 import { ensureWindowForPanel } from "../stores/window-expansion.js";
 import { isReducedMotionPreferred } from "../utils/reduce-motion.js";
+import { flushSharedResizeCallbacks } from "./hooks.js";
 import {
 	IconButton,
 	RESIZE_COLLAPSE_THRESHOLD,
@@ -94,6 +95,7 @@ function WorkspacePanelContent({ mode, width, onModeChange, onWidthChange, onRes
 	const resizePreviewRef = useRef<HTMLDivElement | null>(null);
 	const resizeTooltipTextRef = useRef<HTMLSpanElement | null>(null);
 	const resizeChromeRef = useRef<HTMLElement | null>(null);
+	const resizeChatPaneRef = useRef<HTMLElement | null>(null);
 	const resizeBoundsRef = useRef({ top: 0, right: 0, bottom: 0, widthOffset: 0, layoutLeft: 0, hasPptx: false });
 	const [resizeFullscreenReady, setResizeFullscreenReady] = useState(false);
 	const resizeFullscreenReadyRef = useRef(false);
@@ -140,15 +142,25 @@ function WorkspacePanelContent({ mode, width, onModeChange, onWidthChange, onRes
 		// PPT (whose inner viewport stays pinned via settledWidth to avoid
 		// per-frame SVG/iframe reflows).
 		const liveWidth = resizeLiveWidthRef.current ?? nextDragWidth;
-		// Only the toolbar consumes the changing drag coordinates. Writing
-		// them on the layout root invalidated styles in the SVG and chat trees.
+		// Only the toolbar consumes the changing drag coordinates. Write the
+		// non-inheriting live width directly onto the two pane hosts instead of
+		// .app-layout so every drag frame skips whole-tree style invalidation
+		// across the sidebar, chat history, and PDF textLayer subtrees.
 		chrome.style.setProperty("--inno-workspace-drag-width", `${nextDragWidth}px`);
 		chrome.style.setProperty("--inno-workspace-drag-left", `${edgeX - layoutLeft}px`);
-		layout.style.setProperty("--inno-workspace-live-width", `${liveWidth}px`);
+		const liveWidthPx = `${liveWidth}px`;
+		panelRef.current?.style.setProperty("--inno-workspace-live-width", liveWidthPx);
+		resizeChatPaneRef.current?.style.setProperty("--inno-workspace-live-width", liveWidthPx);
+		if (deferred) chrome.style.setProperty("--inno-workspace-live-width", liveWidthPx);
+		else chrome.style.removeProperty("--inno-workspace-live-width");
 		// Enable drag selectors only after every coordinate exists. The same
 		// owner removes the selectors before deleting their variables below.
-		document.body.classList.add("workspace-resizing");
-		layout.toggleAttribute("data-workspace-resize-overlay", deferred);
+		if (!document.body.classList.contains("workspace-resizing")) {
+			document.body.classList.add("workspace-resizing");
+		}
+		if (layout.hasAttribute("data-workspace-resize-overlay") !== deferred) {
+			layout.toggleAttribute("data-workspace-resize-overlay", deferred);
+		}
 		const preview = resizePreviewRef.current;
 		if (preview) preview.style.width = `${displayWidth}px`;
 		resizeHandleRef.current?.setAttribute("aria-valuenow", String(nextDragWidth));
@@ -185,16 +197,21 @@ function WorkspacePanelContent({ mode, width, onModeChange, onWidthChange, onRes
 		// React batches the end state, so passive-effect cleanup can run later.
 		// Deleting drag-left while .workspace-resizing still matched made left
 		// invalid (auto): the right-anchored tab strip flashed at the far right.
+		const wasResizing = document.body.classList.contains("workspace-resizing");
 		document.body.classList.remove("workspace-resizing");
 		resizeBoundsRef.current.hasPptx = false;
 		const layout = layoutRef.current;
 		const chrome = resizeChromeRef.current ?? layout;
 		layout?.removeAttribute("data-workspace-resize-overlay");
-		layout?.style.removeProperty("--inno-workspace-live-width");
+		panelRef.current?.style.removeProperty("--inno-workspace-live-width");
+		resizeChatPaneRef.current?.style.removeProperty("--inno-workspace-live-width");
+		resizeChatPaneRef.current = null;
+		chrome?.style.removeProperty("--inno-workspace-live-width");
 		chrome?.style.removeProperty("--inno-workspace-drag-width");
 		chrome?.style.removeProperty("--inno-workspace-drag-left");
 		chrome?.style.removeProperty("--inno-drag-plate-left");
 		chrome?.style.removeProperty("--inno-drag-plate-width");
+		return wasResizing;
 	}, []);
 
 	const activePreview = useWorkspaceStore((s) => (s.streamingPreview ? STREAMING_PREVIEW_TAB : s.activePreviewPath));
@@ -271,12 +288,14 @@ function WorkspacePanelContent({ mode, width, onModeChange, onWidthChange, onRes
 			const liveWidth = resizeLiveWidthRef.current;
 			clearDragGeometry();
 			commitWorkspaceWidth(nextWidth, false, hasPptx && liveWidth !== nextWidth);
+			flushSharedResizeCallbacks();
 		} finally {
 			if (generation === resizeCommitGenerationRef.current) {
 				resizePreviewWidthRef.current = null;
 				resizeLiveWidthRef.current = null;
-				clearDragGeometry();
+				const hadResize = clearDragGeometry();
 				setIsResizing(false);
+				if (hadResize) flushSharedResizeCallbacks();
 			}
 		}
 	}, [clearDragGeometry, commitWorkspaceWidth, mode]);
@@ -286,8 +305,9 @@ function WorkspacePanelContent({ mode, width, onModeChange, onWidthChange, onRes
 		resizeStartRef.current = null;
 		resizePreviewWidthRef.current = null;
 		resizeLiveWidthRef.current = null;
-		clearDragGeometry();
+		const hadResize = clearDragGeometry();
 		setIsResizing(false);
+		if (hadResize) flushSharedResizeCallbacks();
 		return () => { resizeCommitGenerationRef.current += 1; };
 	}, [clearDragGeometry, mode]);
 
@@ -331,11 +351,13 @@ function WorkspacePanelContent({ mode, width, onModeChange, onWidthChange, onRes
 				clearDragGeometry();
 				if (collapse) {
 					flushSync(() => { setSettledWidth(null); onModeChange("collapsed"); setIsResizing(false); });
+					flushSharedResizeCallbacks();
 					return;
 				}
 				if (commit) commitWorkspaceWidth(nextWidth, fullscreen, false);
 				else setSettledWidth(null);
 				setIsResizing(false);
+				flushSharedResizeCallbacks();
 			}
 		};
 		// Pointer events arrive at the input device's rate, faster than frames;
@@ -425,7 +447,7 @@ function WorkspacePanelContent({ mode, width, onModeChange, onWidthChange, onRes
 			cancelPendingMove();
 			// Unmounting mid-drag must not strand the vars on the layout root;
 			// regular endings already cleared them in finishResize.
-			clearDragGeometry();
+			if (clearDragGeometry()) flushSharedResizeCallbacks();
 			window.removeEventListener("pointermove", handlePointerMove);
 			window.removeEventListener("pointerup", handlePointerUp);
 			window.removeEventListener("pointercancel", handlePointerCancel);
@@ -461,8 +483,15 @@ function WorkspacePanelContent({ mode, width, onModeChange, onWidthChange, onRes
 		const liveWidth = resizeLiveWidthRef.current ?? renderedWidth;
 		const startWidth = clampResizeWidth(liveWidth, mode, Math.max(liveWidth, layoutMaxWidth));
 		resizeMaxWidthRef.current = Math.max(startWidth, layoutMaxWidth);
-		layoutRef.current = panel?.closest<HTMLElement>(".app-layout") ?? null;
-		resizeChromeRef.current = layoutRef.current?.querySelector<HTMLElement>(":scope > .inno-window-chrome") ?? null;
+		const layout = panel?.closest<HTMLElement>(".app-layout") ?? null;
+		layoutRef.current = layout;
+		resizeChromeRef.current = layout?.querySelector<HTMLElement>(":scope > .inno-window-chrome") ?? null;
+		const workbench = panel?.parentElement?.classList.contains("inno-desktop-workbench") ? panel.parentElement : null;
+		const fallbackChatPane = !workbench && layout && layout.children[1] instanceof HTMLElement
+			&& layout.children[1] !== panel && !layout.children[1].classList.contains("inno-window-chrome")
+			? layout.children[1]
+			: null;
+		resizeChatPaneRef.current = workbench?.querySelector<HTMLElement>(":scope > .inno-desktop-chat-content") ?? fallbackChatPane;
 		resizeBoundsRef.current = {
 			top: bounds?.top ?? 0,
 			right: bounds?.width ? window.innerWidth - bounds.right : 0,
@@ -617,9 +646,21 @@ function WorkspacePanelContent({ mode, width, onModeChange, onWidthChange, onRes
 				// frame; this style prop only seeds the first paint after mount.
 				style={{ width: displayWidth, top: resizeBoundsRef.current.top, right: resizeBoundsRef.current.right, bottom: resizeBoundsRef.current.bottom }}
 			>
-				<Tooltip label={<span ref={resizeTooltipTextRef}>{resizeLabel}</span>} open side="right" align="start" contentClassName="workspace-resize-tooltip">
-					<span className="workspace-resize-tooltip-anchor" />
-				</Tooltip>
+				{/* Render a lightweight DOM tooltip inside the moving preview edge instead
+				    of a controlled Radix Tooltip: Floating UI's observeMove otherwise runs
+				    getBoundingClientRect + ReactDOM.flushSync on every drag frame. */}
+				<div
+					role="tooltip"
+					data-side="right"
+					data-align="start"
+					className="inno-tooltip-content workspace-resize-tooltip pointer-events-none absolute top-0 left-[7px] flex w-max max-w-[min(320px,calc(100vw-16px))] items-center gap-3 px-2.5 py-2 border border-inno-border rounded-lg bg-inno-surface-raised shadow-inno-soft text-inno-text text-xs leading-[1.45]"
+				>
+					<div className="inno-tooltip-content__copy min-w-0 [overflow-wrap:anywhere]">
+						<div className="inno-tooltip-content__label font-medium">
+							<span ref={resizeTooltipTextRef}>{resizeLabel}</span>
+						</div>
+					</div>
+				</div>
 			</div>, document.body,
 		)
 		: null;

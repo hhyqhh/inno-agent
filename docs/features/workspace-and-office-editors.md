@@ -10,7 +10,7 @@
 - **起始页 v2 居中容器布局（`max-w-[960px]`）**：
   1. **顶部标题栏（`StartPageHeader`）**：集成带层级着色 `WorkspaceFolderIcon` 的工作区切换下拉菜单、刷新按钮（含需要时的文件树切换开关）、「上传」按钮，以及收纳 Markdown 文档、代码/文本文件、文件夹、辅助对话与终端的「+ 新建」下拉菜单（整页支持拖拽上传）；
   2. **紧凑渐变「随便问问」直达条（`StartPageLaunchpad`）**：47px 单行渐变边框提问栏，保留「只读检索 / 纯快问」开关与近期辅助对话续聊入口，发起后切入停靠式 `BtwDockedPanel`，复用 `AgentTraceTimeline` 实时流式展示；
-  3. **草稿恢复条与可折叠「置顶文件」网格（`DraftsNoticeBar` / `StartPagePinnedGrid`）**：未保存编辑以温和条带提示并一键续编；存在置顶文件时展示 2 列真实数据封面网格（`FileCoverArt`，支持双主题色盘、真实图片缩略图、已打开文本摘录与「管理置顶」弹窗，无虚假占位图表；无置顶时不占用空间）；
+  3. **草稿恢复条与可折叠「置顶文件」网格（`DraftsNoticeBar` / `StartPagePinnedGrid`）**：未保存编辑以温和条带提示并一键续编；存在置顶文件时展示 2 列真实数据封面网格（`FileCoverArt`，支持双主题色盘、真实图片缩略图、`B → A → C` 分层文档缩略图——macOS/Windows 桌面端优先经 Electron `inno-workspace-file-thumbnail` IPC 获取系统缩略图，Web/Linux/失败时回退到 `pdfjs-dist` 与 `@silurus/ooxml` 离屏首屏渲染，再回退或针对文本/代码/CSV 直接走 `/api/workspace/file-excerpt` 真实摘录，并支持可见区懒加载、并发限流与按文件版本失效的内存 LRU 缓存，无虚假占位图表或占位横杠；无置顶时不占用空间）；
   4. **「最近文件」双向视图（`StartPageFilterBar` / `StartPageFileItems`）**：合并最近打开、本工作区修改与 AI 真实写入记录（过滤 `.office-backups/` 与自动备份文件、隐藏点目录与 `__*` 内部节点）；顶部行内支持展开式搜索、范围/目录/「只看草稿」筛选浮层与「列表 / 缩略图网格」切换，常驻单行类型过滤胶囊（全部/文档/演示/表格/图片/代码）；列表与网格项均通过统一复用 `public/tab-icons/*.svg` 的 `FileTypeIcon` 彩色渐变文件图标（涵盖 Word / PDF / 表格 / 演示 / 代码 / Markdown / 纯文本笔记 / 图片 / 通用文件兜底，并与标签页切换器、侧边栏文件列表和对话文件卡片视觉一致）与行尾 `⋯` 菜单提供预览打开、置顶、来源会话跳转与重命名。
 
 ## 使用其他应用打开（Open With）

@@ -1,6 +1,6 @@
 import { lazy, memo, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Check, Copy, Download, FileCode2, PanelLeftClose, PanelLeftOpen, Sparkles, X } from "lucide-react";
+import { Check, ChevronDown, Copy, Download, FileCode2, PanelLeftClose, PanelLeftOpen, Play, Shield, Sparkles, X } from "lucide-react";
 import { apiRawFetch } from "../../api/client.js";
 import { triggerDownload } from "../../api/workspace.js";
 import { useWorkspaceStore, type StreamingWorkspacePreview } from "../../stores/workspace-store.js";
@@ -10,7 +10,18 @@ import { injectRestrictedHead, INTERACTIVE_PREVIEW_CSP, RESTRICTED_PREVIEW_CSP }
 import { LazyCodeEditor } from "../LazyCodeEditor.js";
 import { LazyMarkdownEditor } from "../LazyMarkdownEditor.js";
 import { MarkdownArtifact } from "../MarkdownArtifact.js";
-import { Button, IconButton, WorkingLogo } from "../ui/index.js";
+import {
+	Button,
+	DropdownMenu,
+	DropdownMenuChoiceItem,
+	DropdownMenuContent,
+	DropdownMenuLabel,
+	DropdownMenuRadioGroup,
+	DropdownMenuTrigger,
+	IconButton,
+	WorkingLogo,
+} from "../ui/index.js";
+import { useWorkspaceFileBarLeading } from "../WorkspaceFileBar.js";
 import { formatSize, isCsvName, langFromName, officeFormatFromName, parseDelimited } from "./workspace-file-utils.js";
 import { useVirtualListWindow } from "./useVirtualListWindow.js";
 
@@ -257,6 +268,63 @@ export function HtmlPreview({ file }: { file: WorkspaceFileDetail }) {
 	const currentKey = `${file.path}\0${raw.length}`;
 	const interactive = interactiveKey === currentKey;
 
+	const handleSelectMode = useCallback((mode: string) => {
+		setInteractiveKey(mode === "interactive" ? currentKey : null);
+	}, [currentKey]);
+
+	const leadingControl = useMemo(() => {
+		if (!hasScripts) return null;
+		const triggerContent = interactive ? (
+			<>
+				<Play size={13} className="text-[var(--inno-accent)]" />
+				<span>{t("preview.htmlInteractiveView", "交互预览")}</span>
+			</>
+		) : (
+			<>
+				<Shield size={13} />
+				<span>{t("preview.htmlSafeView", "安全预览")}</span>
+			</>
+		);
+		return (
+			<DropdownMenu>
+				<DropdownMenuTrigger asChild>
+					<Button
+						variant="ghost"
+						size="xs"
+						shape="pill"
+						aria-label={
+							interactive
+								? t("preview.htmlSwitchToSafe", "切换回安全预览")
+								: t("preview.htmlSwitchToInteractive", "切换为交互预览")
+						}
+					>
+						{triggerContent}
+						<ChevronDown size={12} className="opacity-60" />
+					</Button>
+				</DropdownMenuTrigger>
+				<DropdownMenuContent align="start" className="w-72">
+					<DropdownMenuLabel>{t("preview.wordViewMenuLabel", "预览模式")}</DropdownMenuLabel>
+					<DropdownMenuRadioGroup value={interactive ? "interactive" : "safe"} onValueChange={handleSelectMode}>
+						<DropdownMenuChoiceItem
+							value="safe"
+							icon={<Shield size={14} />}
+							label={t("preview.htmlSafeView", "安全预览")}
+							description={t("preview.htmlSafeViewDesc", "默认停用脚本，静态展示页面内容")}
+						/>
+						<DropdownMenuChoiceItem
+							value="interactive"
+							icon={<Play size={14} className="text-[var(--inno-accent)]" />}
+							label={t("preview.htmlInteractiveView", "交互预览")}
+							description={t("preview.htmlInteractiveViewDesc", "在隔离沙盒中启用脚本，无网络与宿主访问权限")}
+						/>
+					</DropdownMenuRadioGroup>
+				</DropdownMenuContent>
+			</DropdownMenu>
+		);
+	}, [handleSelectMode, hasScripts, interactive, t]);
+
+	const hostedInFileBar = useWorkspaceFileBarLeading(leadingControl);
+
 	const html = useMemo(() => {
 		const body = interactive ? injectNavigationGuardScript(raw) : raw;
 		return injectRestrictedHead(body, interactive ? INTERACTIVE_PREVIEW_CSP : RESTRICTED_PREVIEW_CSP);
@@ -268,23 +336,9 @@ export function HtmlPreview({ file }: { file: WorkspaceFileDetail }) {
 	// `allow-same-origin` or `allow-popups`, `connect-src 'none'`).
 	return (
 		<div className="flex h-full min-h-0 flex-col">
-			{hasScripts ? (
-				<div className="flex shrink-0 items-center justify-between gap-2 border-b border-[var(--inno-border)] bg-[var(--inno-surface-muted)] px-3 py-1.5 text-xs text-[var(--inno-text-muted)]">
-					<span>
-						{interactive
-							? t("preview.htmlScriptsEnabled", "已在隔离沙盒中启用脚本（无网络/宿主访问权限）")
-							: t("preview.htmlScriptsBlocked", "安全预览已默认禁用脚本，如需交互请手动启用")}
-					</span>
-					<Button
-						variant="ghost"
-						size="sm"
-						shape="pill"
-						onClick={() => setInteractiveKey(interactive ? null : currentKey)}
-					>
-						{interactive
-							? t("preview.disableScripts", "停用脚本")
-							: t("preview.enableScripts", "启用脚本")}
-					</Button>
+			{!hostedInFileBar && leadingControl ? (
+				<div className="inno-doc-standalone-bar flex shrink-0 items-center justify-start border-b border-inno-border bg-inno-surface px-3 py-1.5">
+					{leadingControl}
 				</div>
 			) : null}
 			<iframe

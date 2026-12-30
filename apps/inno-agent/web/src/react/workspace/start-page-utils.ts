@@ -19,6 +19,7 @@ export interface RecentFile extends StartFile {
 	occurredAt: number;
 	event: FileEvent;
 	size?: number;
+	updatedAt?: string;
 	sessionId?: string;
 }
 
@@ -90,7 +91,7 @@ export function mergeRecentWorkspaceFiles(opts: {
 	keyFor: (file: StartFile) => string;
 }): Map<string, RecentFile> {
 	const files = new Map<string, RecentFile>();
-	const add = (file: StartFile, value: string | number, event: FileEvent, extra?: { size?: number; sessionId?: string }) => {
+	const add = (file: StartFile, value: string | number, event: FileEvent, extra?: { size?: number; updatedAt?: string; sessionId?: string }) => {
 		const occurredAt = typeof value === "number" ? value : Date.parse(value);
 		if (!Number.isFinite(new Date(occurredAt).getTime())) return;
 		const key = opts.keyFor(file);
@@ -101,10 +102,15 @@ export function mergeRecentWorkspaceFiles(opts: {
 				occurredAt,
 				event,
 				size: extra?.size ?? previous?.size,
+				updatedAt: extra?.updatedAt ?? previous?.updatedAt,
 				sessionId: extra?.sessionId ?? previous?.sessionId,
 			});
-		} else if (extra?.sessionId && !previous.sessionId) {
-			files.set(key, { ...previous, sessionId: extra.sessionId });
+		} else if ((extra?.sessionId && !previous.sessionId) || (extra?.updatedAt && !previous.updatedAt)) {
+			files.set(key, {
+				...previous,
+				updatedAt: previous.updatedAt ?? extra?.updatedAt,
+				sessionId: previous.sessionId ?? extra?.sessionId,
+			});
 		}
 	};
 
@@ -116,14 +122,14 @@ export function mergeRecentWorkspaceFiles(opts: {
 			const isCurrent = file.workspaceId === opts.currentWorkspaceId;
 			const node = isCurrent ? opts.treeByPath.get(file.path) : undefined;
 			const act = isCurrent ? opts.aiByPath.get(file.path) : undefined;
-			add(file, file.openedAt, "opened", { size: node?.size, sessionId: act?.sessionId });
+			add(file, file.openedAt, "opened", { size: node?.size, updatedAt: node?.updatedAt, sessionId: act?.sessionId });
 		}
 	}
 	for (const file of opts.treeFiles) {
 		const owned = { name: file.name, path: file.path, workspaceId: opts.currentWorkspaceId };
 		const act = opts.aiByPath.get(file.path);
-		if (file.updatedAt) add(owned, file.updatedAt, "modified", { size: file.size, sessionId: act?.sessionId });
-		if (act?.lastSeenAt) add(owned, act.lastSeenAt, "aiUpdated", { size: file.size, sessionId: act.sessionId });
+		if (file.updatedAt) add(owned, file.updatedAt, "modified", { size: file.size, updatedAt: file.updatedAt, sessionId: act?.sessionId });
+		if (act?.lastSeenAt) add(owned, act.lastSeenAt, "aiUpdated", { size: file.size, updatedAt: file.updatedAt, sessionId: act.sessionId });
 	}
 	return files;
 }

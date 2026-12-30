@@ -2,6 +2,7 @@ import { access, readFile } from "node:fs/promises";
 import { act, cleanup, fireEvent, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { renderWithTooltipProvider as render } from "../test-utils.js";
+import { flushSharedResizeCallbacks } from "../hooks.js";
 import { FILE_FILTERS } from "./start-page-utils.js";
 import { StartPageFilterBar } from "./StartPageFilterBar.js";
 import { FILTER_ORDER } from "./workspace-file-utils.js";
@@ -174,5 +175,46 @@ describe("WorkspaceFilterBar", () => {
 
 		fireEvent.click(screen.getByRole("button", { name: "workspaceStart.types.code" }));
 		expect(onKindChange).toHaveBeenCalledWith("code");
+	});
+
+	it("defers mode updates while live window resizing is active and flushes on resize end", () => {
+		const { container } = render(
+			<WorkspaceFilterBar isSidebar value="all" onChange={vi.fn()} />,
+		);
+		const bar = container.querySelector<HTMLElement>(".inno-workspace-filter-bar")!;
+		const comfortableProbe = container.querySelector<HTMLElement>('[data-filter-probe="comfortable"]')!;
+		const compactProbe = container.querySelector<HTMLElement>('[data-filter-probe="compact"]')!;
+		const containerEl = observedEls.find((el) => el !== comfortableProbe && el !== compactProbe)!;
+		const emit = (items: Array<[Element, number]>) => {
+			act(() => {
+				resizeCallback?.(
+					items.map(([target, width]) => ({
+						target,
+						contentRect: { width } as DOMRectReadOnly,
+						borderBoxSize: [{ inlineSize: width, blockSize: 28 }],
+					}) as unknown as ResizeObserverEntry),
+					{} as ResizeObserver,
+				);
+			});
+		};
+
+		emit([
+			[comfortableProbe, 284],
+			[compactProbe, 226],
+			[containerEl, 320],
+		]);
+		expect(bar.dataset.filterMode).toBe("comfortable");
+
+		document.body.dataset.windowLayoutResizing = "";
+		try {
+			emit([[containerEl, 180]]);
+			expect(bar.dataset.filterMode).toBe("comfortable");
+		} finally {
+			delete document.body.dataset.windowLayoutResizing;
+		}
+		act(() => {
+			flushSharedResizeCallbacks();
+		});
+		expect(bar.dataset.filterMode).toBe("icon");
 	});
 });

@@ -32,7 +32,7 @@ vi.mock("./WorkspacePanel.js", async () => {
 	return {
 		WorkspacePanel: memo(({ showFileTree, merged }: { showFileTree?: boolean; merged?: boolean }) => {
 			mocks.wsRenders();
-			return <div data-testid="workspace-panel" data-file-tree={showFileTree} data-merged={merged} />;
+			return <div data-testid="workspace-panel" className={merged ? "workspace-panel--merged" : undefined} data-file-tree={showFileTree} data-merged={merged} />;
 		}),
 	};
 });
@@ -42,7 +42,7 @@ vi.mock("./WorkspacePreviewTabs.js", async (importOriginal) => ({
 }));
 vi.mock("./DesktopWindowChrome.js", () => ({
 	DesktopWindowChrome: ({ onToggleSidebar, onToggleWorkspace, onNewChat, showNewChatControl, sidebarCollapsed, workspaceTabs }: { onToggleSidebar: () => void; onToggleWorkspace: () => void; onNewChat: () => void; showNewChatControl: boolean; sidebarCollapsed: boolean; workspaceTabs: import("react").ReactNode }) =>
-		<><button onClick={onToggleSidebar} aria-expanded={!sidebarCollapsed}>Toggle sidebar</button>{showNewChatControl ? <button onClick={onNewChat}>New chat</button> : null}<button onClick={onToggleWorkspace}>Toggle workspace</button>{workspaceTabs}</>,
+		<div className="inno-window-chrome"><button onClick={onToggleSidebar} aria-expanded={!sidebarCollapsed}>Toggle sidebar</button>{showNewChatControl ? <button onClick={onNewChat}>New chat</button> : null}<button onClick={onToggleWorkspace}>Toggle workspace</button>{workspaceTabs}</div>,
 }));
 vi.mock("./SearchPanel.js", () => ({
 	SearchPanel: ({ onNavigate }: { onNavigate: (result: SearchResult) => Promise<void> }) => (
@@ -441,7 +441,7 @@ describe("fitting an existing preview while the desktop window shrinks", () => {
 		}
 	});
 
-	it("updates --inno-workspace-width directly without re-rendering ChatCenter/WorkspacePanel or synchronously persisting storage", () => {
+	it("updates non-inheriting --inno-workspace-live-width during window resize and commits --inno-workspace-width on settle without re-rendering", () => {
 		vi.useFakeTimers();
 		vi.stubGlobal("innoDesktop", { onSearchNavigation: () => () => {} });
 		vi.stubGlobal("innerWidth", 1200);
@@ -451,6 +451,12 @@ describe("fitting an existing preview while the desktop window shrinks", () => {
 		try {
 			const { container } = render(<App />);
 			const layout = container.querySelector<HTMLElement>(".app-layout")!;
+			const workbench = container.querySelector<HTMLElement>(".inno-desktop-workbench")!;
+			const panel = container.querySelector<HTMLElement>(".workspace-panel--merged")!;
+			const chat = container.querySelector<HTMLElement>(".inno-desktop-chat-content")!;
+			const chrome = layout.querySelector<HTMLElement>(":scope > .inno-window-chrome")!;
+			const initialRootWidth = layout.style.getPropertyValue("--inno-workspace-width");
+			const initialReservedWidth = workbench.style.getPropertyValue("--inno-chat-reserved-width");
 			mocks.chatRenders.mockClear();
 			mocks.wsRenders.mockClear();
 			setItemSpy.mockClear();
@@ -465,7 +471,11 @@ describe("fitting an existing preview while the desktop window shrinks", () => {
 					vi.stubGlobal("innerWidth", width);
 					fireEvent.resize(window);
 				});
-				expect(layout.style.getPropertyValue("--inno-workspace-width")).toBe(expectedCssWidth);
+				expect(layout.style.getPropertyValue("--inno-workspace-width")).toBe(initialRootWidth);
+				expect(workbench.style.getPropertyValue("--inno-chat-reserved-width")).toBe(initialReservedWidth);
+				expect(panel.style.getPropertyValue("--inno-workspace-live-width")).toBe(expectedCssWidth);
+				expect(chat.style.getPropertyValue("--inno-workspace-live-width")).toBe(expectedCssWidth);
+				expect(chrome.style.getPropertyValue("--inno-workspace-live-width")).toBe(expectedCssWidth);
 			}
 
 			expect(mocks.chatRenders).not.toHaveBeenCalled();
@@ -487,14 +497,26 @@ describe("fitting an existing preview while the desktop window shrinks", () => {
 					vi.stubGlobal("innerWidth", width);
 					fireEvent.resize(window);
 				});
-				expect(layout.style.getPropertyValue("--inno-workspace-width")).toBe(expectedCssWidth);
+				expect(panel.style.getPropertyValue("--inno-workspace-live-width")).toBe(expectedCssWidth);
+				expect(chat.style.getPropertyValue("--inno-workspace-live-width")).toBe(expectedCssWidth);
+				expect(chrome.style.getPropertyValue("--inno-workspace-live-width")).toBe(expectedCssWidth);
 			}
 			expect(mocks.chatRenders).not.toHaveBeenCalled();
 			expect(mocks.wsRenders).toHaveBeenCalledTimes(quarterStartWsRenders);
 			expect(setItemSpy).not.toHaveBeenCalled();
 
+			// Once window resize settles (100ms), root/workbench vars commit and live overrides clear.
 			act(() => {
-				vi.advanceTimersByTime(220);
+				vi.advanceTimersByTime(100);
+			});
+			expect(layout.style.getPropertyValue("--inno-workspace-width")).toBe("248px");
+			expect(workbench.style.getPropertyValue("--inno-chat-reserved-width")).toBe("248px");
+			expect(panel.style.getPropertyValue("--inno-workspace-live-width")).toBe("");
+			expect(chat.style.getPropertyValue("--inno-workspace-live-width")).toBe("");
+			expect(chrome.style.getPropertyValue("--inno-workspace-live-width")).toBe("");
+
+			act(() => {
+				vi.advanceTimersByTime(120);
 			});
 			expect(setItemSpy).toHaveBeenCalledTimes(1);
 			expect(setItemSpy).toHaveBeenCalledWith(WORKSPACE_WIDTH_STORAGE_KEY, "248");

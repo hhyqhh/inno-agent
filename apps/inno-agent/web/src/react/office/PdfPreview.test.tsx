@@ -1,9 +1,10 @@
 import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { flushSharedResizeCallbacks } from "../hooks.js";
 import { renderWithTooltipProvider as render } from "../test-utils.js";
 import PdfPreview from "./PdfPreview.js";
 
-const state = vi.hoisted(() => ({ viewers: [] as any[], tasks: [] as any[], resize: undefined as (() => void) | undefined, disconnect: vi.fn(), navigateOutline: vi.fn(async () => {}) }));
+const state = vi.hoisted(() => ({ viewers: [] as any[], tasks: [] as any[], resize: undefined as ((entries?: ResizeObserverEntry[]) => void) | undefined, disconnect: vi.fn(), navigateOutline: vi.fn(async () => {}) }));
 vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
 vi.mock("pdfjs-dist", () => ({
 	GlobalWorkerOptions: {},
@@ -23,19 +24,27 @@ vi.mock("pdfjs-dist/web/pdf_viewer.mjs", () => ({
 	PDFLinkService: class { setViewer() {} setDocument() {} goToDestination = state.navigateOutline; },
 	PDFViewer: class {
 		bus: any;
+		container: HTMLElement | undefined;
 		pagesCount = 67;
 		page = 1;
 		scale = 1;
 		preset = "";
+		scaleValueCalls: string[] = [];
 		update = vi.fn();
 		setDocument = vi.fn((document: unknown) => { if (document) this.bus.dispatch("pagesinit"); });
-		constructor({ eventBus }: any) { this.bus = eventBus; state.viewers.push(this); }
+		constructor({ container, eventBus }: any) { this.container = container; this.bus = eventBus; state.viewers.push(this); }
 		get currentPageNumber() { return this.page; }
 		set currentPageNumber(value: number) { this.page = value; this.bus.dispatch("pagechanging", { pageNumber: value }); }
 		get currentScale() { return this.scale; }
 		set currentScale(value: number) { this.scale = value; this.preset = String(value); this.bus.dispatch("scalechanging", { scale: value }); }
 		get currentScaleValue() { return this.preset; }
-		set currentScaleValue(value: string) { this.preset = value; this.scale = 0.67; this.bus.dispatch("scalechanging", { scale: this.scale, presetValue: value }); }
+		set currentScaleValue(value: string) {
+			this.scaleValueCalls.push(value);
+			this.preset = value;
+			const w = this.container?.clientWidth ?? 0;
+			this.scale = w > 40 ? Number(((w - 40) / 800).toFixed(4)) : 0.67;
+			this.bus.dispatch("scalechanging", { scale: this.scale, presetValue: value });
+		}
 	},
 }));
 import { getDocument } from "pdfjs-dist";
@@ -44,13 +53,13 @@ beforeEach(() => {
 	state.viewers = [];
 	state.tasks = [];
 	vi.stubGlobal("ResizeObserver", class {
-		constructor(callback: () => void) { state.resize = callback; }
+		constructor(callback: (entries?: ResizeObserverEntry[]) => void) { state.resize = callback; }
 		observe() {}
 		disconnect = state.disconnect;
 	});
 	vi.stubGlobal("IntersectionObserver", class { observe() {} disconnect() {} });
 });
-afterEach(() => { cleanup(); vi.clearAllMocks(); vi.unstubAllGlobals(); delete document.documentElement.dataset.theme; });
+afterEach(() => { cleanup(); document.body.classList.remove("workspace-resizing", "inno-ui-resizing-columns"); vi.clearAllMocks(); vi.unstubAllGlobals(); delete document.documentElement.dataset.theme; });
 
 async function open() {
 	const view = render(<PdfPreview url="/preview.pdf" name="report.docx" />);
@@ -188,4 +197,92 @@ it("zooms the document with Ctrl+wheel, preserves normal scrolling and removes t
 	const afterUnmount = new WheelEvent("wheel", { deltaY: -100, ctrlKey: true, bubbles: true, cancelable: true });
 	viewport.dispatchEvent(afterUnmount);
 	expect(afterUnmount.defaultPrevented).toBe(false);
+});
+it("uses GPU transform scaling during live splitter drag and re-renders once on release", async () => {
+	const view = await open();
+	const viewer = state.viewers[0];
+	const scrollContainer = screen.getByLabelText("preview.documentPages");
+	const pagesHost = view.container.querySelector<HTMLElement>(".pdfViewer")!;
+	let currentWidth = 540;
+	Object.defineProperty(scrollContainer, "clientWidth", { configurable: true, get: () => currentWidth });
+	Object.defineProperty(scrollContainer, "scrollTop", { configurable: true, writable: true, value: 400 });
+
+	// Settle initial measured width at 540px.
+	act(() => state.resize?.([{ contentRect: { width: 540 } } as ResizeObserverEntry]));
+	viewer.scaleValueCalls.length = 0;
+	viewer.update.mockClear();
+
+	// Drag across several widths: PDF.js must not re-rasterize mid-drag.
+	document.body.classList.add("workspace-resizing");
+	for (const nextWidth of [600, 680, 740]) {
+		currentWidth = nextWidth;
+		act(() => state.resize?.([{ contentRect: { width: nextWidth } } as ResizeObserverEntry]));
+	}
+	expect(viewer.scaleValueCalls).toHaveLength(0);
+	expect(viewer.update).not.toHaveBeenCalled();
+	expect(pagesHost.style.width).toBe("540px");
+	expect(pagesHost.style.transformOrigin).toMatch(/^0(px)? 0(px)?$/);
+	expect(pagesHost.style.willChange).toBe("transform");
+	expect(scrollContainer.style.overflowX).toBe("hidden");
+	// ratio = (740 - 40) / (540 - 40) = 1.4; tx = (740 - 540 * 1.4) / 2 = -8; ty = 400 * (1 - 1.4) = -160
+	expect(pagesHost.style.transform).toMatch(/^translate3d\(-8px, -160px, 0(px)?\) scale\(1\.4\)$/);
+
+	// Release: clear GPU transform and run a single fit-width refresh (no duplicate update()).
+	document.body.classList.remove("workspace-resizing");
+	act(() => flushSharedResizeCallbacks());
+	expect(pagesHost.style.transform).toBe("");
+	expect(pagesHost.style.width).toBe("");
+	expect(pagesHost.style.willChange).toBe("");
+	expect(scrollContainer.style.overflowX).toBe("");
+	expect(viewer.scaleValueCalls).toEqual(["page-width"]);
+	expect(viewer.update).not.toHaveBeenCalled();
+});
+it("skips PDF re-rasterization when a live drag cancels back to the starting width", async () => {
+	const view = await open();
+	const viewer = state.viewers[0];
+	const scrollContainer = screen.getByLabelText("preview.documentPages");
+	const pagesHost = view.container.querySelector<HTMLElement>(".pdfViewer")!;
+	let currentWidth = 540;
+	Object.defineProperty(scrollContainer, "clientWidth", { configurable: true, get: () => currentWidth });
+
+	act(() => state.resize?.([{ contentRect: { width: 540 } } as ResizeObserverEntry]));
+	viewer.scaleValueCalls.length = 0;
+	viewer.update.mockClear();
+
+	document.body.classList.add("workspace-resizing");
+	currentWidth = 700;
+	act(() => state.resize?.([{ contentRect: { width: 700 } } as ResizeObserverEntry]));
+	expect(pagesHost.style.transform).toContain("scale(");
+
+	// Cancel back to 540px and release.
+	currentWidth = 540;
+	document.body.classList.remove("workspace-resizing");
+	act(() => flushSharedResizeCallbacks());
+	expect(pagesHost.style.transform).toBe("");
+	expect(viewer.scaleValueCalls).toHaveLength(0);
+	expect(viewer.update).not.toHaveBeenCalled();
+});
+it("preserves explicit zoom without GPU scaling during drag and refreshes once on release", async () => {
+	const view = await open();
+	const viewer = state.viewers[0];
+	const scrollContainer = screen.getByLabelText("preview.documentPages");
+	const pagesHost = view.container.querySelector<HTMLElement>(".pdfViewer")!;
+	let currentWidth = 540;
+	Object.defineProperty(scrollContainer, "clientWidth", { configurable: true, get: () => currentWidth });
+
+	act(() => state.resize?.([{ contentRect: { width: 540 } } as ResizeObserverEntry]));
+	fireEvent.click(screen.getByRole("button", { name: "preview.zoomIn" }));
+	viewer.scaleValueCalls.length = 0;
+	viewer.update.mockClear();
+
+	document.body.classList.add("workspace-resizing");
+	currentWidth = 680;
+	act(() => state.resize?.([{ contentRect: { width: 680 } } as ResizeObserverEntry]));
+	expect(pagesHost.style.transform).toBe("");
+	expect(viewer.update).not.toHaveBeenCalled();
+
+	document.body.classList.remove("workspace-resizing");
+	act(() => flushSharedResizeCallbacks());
+	expect(viewer.scaleValueCalls).toHaveLength(0);
+	expect(viewer.update).toHaveBeenCalledTimes(1);
 });

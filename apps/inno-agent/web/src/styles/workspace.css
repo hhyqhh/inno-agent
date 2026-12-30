@@ -146,14 +146,6 @@
 	z-index: 1000;
 }
 
-.workspace-resize-tooltip-anchor {
-	position: absolute;
-	top: 0;
-	left: 0;
-	width: 1px;
-	height: 1px;
-}
-
 .workspace-resize-preview-active .workspace-resize-handle::after {
 	opacity: 0;
 }
@@ -222,6 +214,8 @@
 }
 .inno-ws-start-page { container-type: inline-size; container-name: ws-files; }
 .inno-ws-ask-line { background: var(--inno-ask-gradient) padding-box, var(--inno-ask-border-gradient) border-box; }
+:is([data-window-resizing], [data-window-layout-resizing], .workspace-resizing) .inno-ws-file-card { box-shadow: none; transition: none; }
+:is([data-window-resizing], [data-window-layout-resizing], .workspace-resizing) .inno-ws-ask-line { box-shadow: none; }
 .inno-ws-cover-slide::before {
 	content: ""; position: absolute; inset: 0; pointer-events: none;
 	background-image: linear-gradient(to right, rgba(101, 155, 233, 0.1) 1px, transparent 1px), linear-gradient(to bottom, rgba(101, 155, 233, 0.1) 1px, transparent 1px);

@@ -1,4 +1,4 @@
-import { memo, useId, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import { memo, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { Check, ChevronDown, Clock3, Layers, List, PanelsTopLeft, Search, X } from "lucide-react";
 import { getWorkspaceTabRecency } from "../stores/workspace-surface.js";
@@ -55,6 +55,8 @@ export interface WorkspaceTabSwitcherProps {
 	workspaces: readonly { id: string; name: string }[];
 	hasConversation: boolean;
 	sessionId: string | null;
+	collapsed?: boolean;
+	resizing?: boolean;
 	onSelect: (key: string) => void;
 	onClosePreview: (key: string) => void;
 	onCloseStream: () => void;
@@ -129,6 +131,8 @@ export const WorkspaceTabSwitcher = memo(function WorkspaceTabSwitcher({
 	workspaces,
 	hasConversation,
 	sessionId,
+	collapsed = false,
+	resizing = false,
 	onSelect,
 	onClosePreview,
 	onCloseStream,
@@ -154,6 +158,20 @@ export const WorkspaceTabSwitcher = memo(function WorkspaceTabSwitcher({
 	const [sortOpen, setSortOpen] = useState(false);
 	const [recencySnapshot, setRecencySnapshot] = useState<ReadonlyMap<string, number>>(() => new Map());
 
+	// The tab strip stays mounted while hidden/inert during workspace collapse.
+	// Force-close the portaled popover synchronously on collapse or splitter drag
+	// so it never orphans at the collapsed anchor, and clear local state so
+	// reopening the workspace later does not unexpectedly re-show it.
+	const shouldForceClose = collapsed || resizing;
+	const effectiveOpen = !shouldForceClose && open;
+	const effectiveSortOpen = effectiveOpen && sortOpen;
+
+	useEffect(() => {
+		if (!shouldForceClose) return;
+		if (open) setOpen(false);
+		if (sortOpen) setSortOpen(false);
+	}, [open, shouldForceClose, sortOpen]);
+
 	const totalOpenTabs = orderedTabKeys.length + (streamingPreview ? 1 : 0) + (conversationTab ? 1 : 0);
 	// Snapshot the auto-selected mode when opening so closing tabs across the
 	// threshold (7 -> 6) never tears down group headers mid-interaction.
@@ -162,6 +180,7 @@ export const WorkspaceTabSwitcher = memo(function WorkspaceTabSwitcher({
 	const optionDomId = (key: string) => `${listboxId}-opt-${encodeURIComponent(key)}`;
 
 	const handleOpenChange = (nextOpen: boolean) => {
+		if (nextOpen && shouldForceClose) return;
 		if (nextOpen) {
 			closingForActionRef.current = false;
 			setQuery("");
@@ -190,7 +209,7 @@ export const WorkspaceTabSwitcher = memo(function WorkspaceTabSwitcher({
 
 	const allEntries = useMemo(
 		() => {
-			if (!open) return EMPTY_SWITCHER_ENTRIES;
+			if (!effectiveOpen) return EMPTY_SWITCHER_ENTRIES;
 			return buildSwitcherEntries({
 				orderedTabKeys,
 				conversationTab,
@@ -214,12 +233,12 @@ export const WorkspaceTabSwitcher = memo(function WorkspaceTabSwitcher({
 			btwTabs,
 			conversationTab,
 			conversationTitle,
+			effectiveOpen,
 			fileTabs,
 			onCloseBtw,
 			onClosePreview,
 			onCloseStream,
 			onCloseTerminal,
-			open,
 			orderedTabKeys,
 			streamingPreview,
 			t,
@@ -231,23 +250,23 @@ export const WorkspaceTabSwitcher = memo(function WorkspaceTabSwitcher({
 
 	const normalizedQuery = query.trim().toLowerCase();
 	const filteredEntries = useMemo(
-		() => (open ? filterAndSortSwitcherEntries(allEntries, query, effectiveMode, recencySnapshot) : EMPTY_SWITCHER_ENTRIES),
-		[allEntries, effectiveMode, open, query, recencySnapshot],
+		() => (effectiveOpen ? filterAndSortSwitcherEntries(allEntries, query, effectiveMode, recencySnapshot) : EMPTY_SWITCHER_ENTRIES),
+		[allEntries, effectiveMode, effectiveOpen, query, recencySnapshot],
 	);
 
 	const shouldSplitGroups = effectiveMode === "group" && !normalizedQuery;
 	const groupedSections = useMemo(() => {
-		if (!open) return EMPTY_GROUPED_SECTIONS;
+		if (!effectiveOpen) return EMPTY_GROUPED_SECTIONS;
 		if (!shouldSplitGroups) return [{ group: null as TabGroupKey | null, items: filteredEntries }];
 		return GROUP_ORDER.map((group) => ({
 			group,
 			items: filteredEntries.filter((entry) => entry.group === group),
 		})).filter((section) => section.items.length > 0);
-	}, [filteredEntries, open, shouldSplitGroups]);
+	}, [effectiveOpen, filteredEntries, shouldSplitGroups]);
 
 	const flatRows = useMemo(
-		() => (open ? groupedSections.flatMap((section) => section.items) : EMPTY_SWITCHER_ENTRIES),
-		[groupedSections, open],
+		() => (effectiveOpen ? groupedSections.flatMap((section) => section.items) : EMPTY_SWITCHER_ENTRIES),
+		[effectiveOpen, groupedSections],
 	);
 
 	const clampedActiveIndex = activeIndex >= 0 && activeIndex < flatRows.length ? activeIndex : -1;
@@ -285,7 +304,7 @@ export const WorkspaceTabSwitcher = memo(function WorkspaceTabSwitcher({
 	};
 
 	const handleSearchKeyDown = (event: ReactKeyboardEvent<HTMLInputElement>) => {
-		if (event.nativeEvent.isComposing || sortOpen) return;
+		if (event.nativeEvent.isComposing || effectiveSortOpen) return;
 		if (event.key === "ArrowDown") {
 			event.preventDefault();
 			moveActive(clampedActiveIndex < 0 ? 0 : clampedActiveIndex + 1);
@@ -331,17 +350,17 @@ export const WorkspaceTabSwitcher = memo(function WorkspaceTabSwitcher({
 	let runningIndex = 0;
 
 	return (
-		<Popover open={open} onOpenChange={handleOpenChange}>
+		<Popover open={effectiveOpen} onOpenChange={handleOpenChange}>
 			<PopoverTrigger asChild>
 				<IconButton
 					size="xs"
 					className={cn(
 						"inno-workspace-vertical-trigger shrink-0",
-						open && "is-open bg-inno-accent-soft text-inno-accent [&[aria-expanded=true]:not([aria-pressed=true])]:bg-inno-accent-soft [&[aria-expanded=true]:not([aria-pressed=true])]:text-inno-accent",
+						effectiveOpen && "is-open bg-inno-accent-soft text-inno-accent [&[aria-expanded=true]:not([aria-pressed=true])]:bg-inno-accent-soft [&[aria-expanded=true]:not([aria-pressed=true])]:text-inno-accent",
 					)}
 					title={t("workspaceTabs.expandAll", "展开所有标签页")}
 					aria-label={t("workspaceTabs.expandAll", "展开所有标签页")}
-					aria-expanded={open}
+					aria-expanded={effectiveOpen}
 					aria-haspopup="dialog"
 				>
 					<List size={15} strokeWidth={1.8} />
@@ -363,7 +382,7 @@ export const WorkspaceTabSwitcher = memo(function WorkspaceTabSwitcher({
 					}
 				}}
 				onCloseAutoFocus={(event) => {
-					if (closingForActionRef.current) {
+					if (closingForActionRef.current || collapsed) {
 						event.preventDefault();
 						closingForActionRef.current = false;
 					}
@@ -381,7 +400,7 @@ export const WorkspaceTabSwitcher = memo(function WorkspaceTabSwitcher({
 					}
 				}}
 				onEscapeKeyDown={(event) => {
-					if (sortOpen) {
+					if (effectiveSortOpen) {
 						event.preventDefault();
 						return;
 					}
@@ -401,7 +420,7 @@ export const WorkspaceTabSwitcher = memo(function WorkspaceTabSwitcher({
 						autoComplete="off"
 						aria-autocomplete="list"
 						aria-controls={listboxId}
-						aria-expanded={open}
+						aria-expanded={effectiveOpen}
 						aria-activedescendant={activeOptionId}
 						className="inno-workspace-vertical-search-input min-w-0 flex-1 text-inno-caption"
 						value={query}
@@ -438,7 +457,7 @@ export const WorkspaceTabSwitcher = memo(function WorkspaceTabSwitcher({
 							{filteredEntries.length}
 						</b>
 					</span>
-					<DropdownMenu open={sortOpen} onOpenChange={setSortOpen}>
+					<DropdownMenu open={effectiveSortOpen} onOpenChange={setSortOpen}>
 						<DropdownMenuTrigger asChild>
 							<Button
 								ref={sortTriggerRef}
@@ -446,12 +465,12 @@ export const WorkspaceTabSwitcher = memo(function WorkspaceTabSwitcher({
 								size="compact"
 								className={cn(
 									"-mr-1.5 gap-1 rounded-md px-1.5 text-xs font-medium text-inno-text-subtle",
-									sortOpen && "bg-inno-accent-soft text-inno-accent",
+									effectiveSortOpen && "bg-inno-accent-soft text-inno-accent",
 								)}
 								aria-label={t("workspaceTabs.sortLabel", "排序方式")}
 							>
 								<span>{sortLabels[effectiveMode]}</span>
-								<ChevronDown size={13} className={cn("transition-transform duration-[var(--inno-dur-fast)]", sortOpen && "rotate-180")} aria-hidden="true" />
+								<ChevronDown size={13} className={cn("transition-transform duration-[var(--inno-dur-fast)]", effectiveSortOpen && "rotate-180")} aria-hidden="true" />
 							</Button>
 						</DropdownMenuTrigger>
 						<DropdownMenuContent

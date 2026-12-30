@@ -231,7 +231,7 @@ export function StartPageFileGridCard({
 	return (
 		<article
 			key={previewTabKey(file)}
-			className="group/card relative overflow-hidden rounded-[14px] border border-inno-border bg-inno-surface shadow-[0_2px_5px_rgba(73,90,126,0.04)] transition-[box-shadow,border-color] hover:border-[color-mix(in_srgb,var(--inno-accent)_35%,var(--inno-border))] hover:shadow-[0_5px_15px_rgba(64,94,153,0.09)]"
+			className="inno-ws-file-card group/card relative overflow-hidden rounded-[14px] border border-inno-border bg-inno-surface shadow-[0_2px_5px_rgba(73,90,126,0.04)] transition-[box-shadow,border-color] [contain:layout_style_paint] [content-visibility:auto] [contain-intrinsic-size:auto_180px] hover:border-[color-mix(in_srgb,var(--inno-accent)_35%,var(--inno-border))] hover:shadow-[0_5px_15px_rgba(64,94,153,0.09)]"
 		>
 			<button
 				type="button"
@@ -243,6 +243,7 @@ export function StartPageFileGridCard({
 						path: file.path,
 						name: file.name,
 						size: file.size,
+						updatedAt: file.updatedAt,
 						sourceSessionTitle: sessionName,
 					}}
 					workspaceId={file.workspaceId}

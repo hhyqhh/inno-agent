@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { isLiveLayoutResizing, subscribeLiveLayoutResizeEnd } from "../hooks.js";
 import { Button, filterPillClass, Tooltip } from "../ui/index.js";
 import { WORKSPACE_TAB_ICONS } from "../workspace-tab-icons.js";
 import type { FileFilter } from "./start-page-utils.js";
@@ -117,9 +118,16 @@ export function AdaptiveFilterBar<T extends string>({
 		const compactEl = compactProbeRef.current;
 		if (!el || typeof ResizeObserver === "undefined") return;
 		let rafId = 0;
+		let deferTimer = 0;
 		const applyMode = () => {
 			const { comfortable, compact } = requiredWidthsRef.current;
 			setMode(resolveFilterBarMode(availableWidthRef.current, comfortable, compact));
+		};
+		const flushDeferred = () => {
+			if (deferTimer === 0) return;
+			window.clearTimeout(deferTimer);
+			deferTimer = 0;
+			applyMode();
 		};
 		const ro = new ResizeObserver((entries) => {
 			const wasUnmeasured = availableWidthRef.current === 0;
@@ -145,17 +153,36 @@ export function AdaptiveFilterBar<T extends string>({
 				applyMode();
 				return;
 			}
+			if (isLiveLayoutResizing()) {
+				if (rafId !== 0) {
+					window.cancelAnimationFrame(rafId);
+					rafId = 0;
+				}
+				if (deferTimer !== 0) window.clearTimeout(deferTimer);
+				deferTimer = window.setTimeout(() => {
+					deferTimer = 0;
+					applyMode();
+				}, 150);
+				return;
+			}
+			if (deferTimer !== 0) {
+				window.clearTimeout(deferTimer);
+				deferTimer = 0;
+			}
 			if (rafId !== 0) window.cancelAnimationFrame(rafId);
 			rafId = window.requestAnimationFrame(() => {
 				rafId = 0;
 				applyMode();
 			});
 		});
+		const unsubResizeEnd = subscribeLiveLayoutResizeEnd(flushDeferred);
 		ro.observe(el);
 		if (comfortableEl) ro.observe(comfortableEl);
 		if (compactEl) ro.observe(compactEl);
 		return () => {
 			if (rafId !== 0) window.cancelAnimationFrame(rafId);
+			if (deferTimer !== 0) window.clearTimeout(deferTimer);
+			unsubResizeEnd();
 			ro.disconnect();
 		};
 	}, []);

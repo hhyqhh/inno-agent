@@ -416,6 +416,52 @@ describe("Workspace preview tab activation", () => {
 		expect(dialog.querySelectorAll(".inno-workspace-vertical-item")).toHaveLength(1);
 		expect(dialog.querySelector("mark")?.textContent).toBe("Beta");
 	});
+
+	it("auto-closes the tab switcher when the workspace collapses and stays closed when reopened", async () => {
+		render(<WorkspacePreviewTabs />);
+		fireEvent.click(screen.getByRole("button", { name: "workspaceTabs.expandAll" }));
+		expect(screen.getByRole("dialog", { name: "workspaceTabs.openTabs" })).toBeTruthy();
+
+		act(() => useAppStore.getState().setWorkspaceMode("collapsed"));
+		await waitFor(() => expect(screen.queryByRole("dialog", { name: "workspaceTabs.openTabs" })).toBeNull());
+
+		// Reopening the workspace panel must not pop the stale switcher back open.
+		act(() => useAppStore.getState().setWorkspaceMode("half"));
+		expect(screen.queryByRole("dialog", { name: "workspaceTabs.openTabs" })).toBeNull();
+	});
+
+	it("auto-closes the tab switcher when closing the last open tab collapses the workspace", async () => {
+		const onlyTab = useWorkspaceStore.getState().previewTabs[0];
+		useWorkspaceStore.setState({ previewTabs: [onlyTab], activePreviewPath: previewTabKey(onlyTab) });
+		render(<WorkspacePreviewTabs />);
+
+		fireEvent.click(screen.getByRole("button", { name: "workspaceTabs.expandAll" }));
+		const dialog = screen.getByRole("dialog", { name: "workspaceTabs.openTabs" });
+		const closeBtn = dialog.querySelector<HTMLButtonElement>(".inno-workspace-vertical-close")!;
+		fireEvent.click(closeBtn);
+
+		await waitFor(() => {
+			expect(useAppStore.getState().workspaceMode).toBe("collapsed");
+			expect(screen.queryByRole("dialog", { name: "workspaceTabs.openTabs" })).toBeNull();
+		});
+	});
+
+	it("auto-closes the tab switcher and context menu when splitter resizing starts", async () => {
+		const { rerender } = render(<WorkspacePreviewTabs resizing={false} />);
+		fireEvent.click(screen.getByRole("button", { name: "workspaceTabs.expandAll" }));
+		expect(screen.getByRole("dialog", { name: "workspaceTabs.openTabs" })).toBeTruthy();
+
+		rerender(<WorkspacePreviewTabs resizing />);
+		await waitFor(() => expect(screen.queryByRole("dialog", { name: "workspaceTabs.openTabs" })).toBeNull());
+
+		rerender(<WorkspacePreviewTabs resizing={false} />);
+		expect(screen.queryByRole("dialog", { name: "workspaceTabs.openTabs" })).toBeNull();
+
+		fireEvent.contextMenu(screen.getByRole("tab", { name: "a.ts" }));
+		expect(screen.getByRole("menu")).toBeTruthy();
+		rerender(<WorkspacePreviewTabs resizing />);
+		expect(screen.queryByRole("menu")).toBeNull();
+	});
 });
 
 describe("Workspace preview tab context menu", () => {

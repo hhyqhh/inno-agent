@@ -241,6 +241,7 @@ export function WorkspaceStartPage({ onToggleTree, treeOpen }: { onToggleTree?: 
 				path: node.path,
 				workspaceId: state.workspaceId,
 				size: node.size,
+				updatedAt: node.updatedAt,
 				sourceSessionTitle: sessionTitle,
 			});
 		}
@@ -258,6 +259,7 @@ export function WorkspaceStartPage({ onToggleTree, treeOpen }: { onToggleTree?: 
 				path: node.path,
 				workspaceId: state.workspaceId,
 				size: node.size,
+				updatedAt: node.updatedAt,
 				sourceSessionTitle: act?.sessionId ? (sessionTitleById.get(act.sessionId) ?? undefined) : undefined,
 			});
 		}
@@ -276,6 +278,7 @@ export function WorkspaceStartPage({ onToggleTree, treeOpen }: { onToggleTree?: 
 					occurredAt: Date.now(),
 					event: "modified",
 					size: tab.file?.size,
+					updatedAt: tab.file?.updatedAt,
 				}))
 				.sort((a, b) => a.name.localeCompare(b.name));
 		}

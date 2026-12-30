@@ -215,6 +215,9 @@ export const WorkspacePreviewTabs = memo(function WorkspacePreviewTabs({ resizin
 		[t, terminalState.totalTabCount],
 	);
 	useEffect(() => {
+		if (mode === "collapsed" || resizing) setCtxMenu(null);
+	}, [mode, resizing]);
+	useEffect(() => {
 		if (state.surface === "conversation" && (mode !== "full" || !hasConversation)) {
 			useWorkspaceStore.getState().setActiveSurface("preview");
 		}
@@ -572,6 +575,8 @@ export const WorkspacePreviewTabs = memo(function WorkspacePreviewTabs({ resizin
 				workspaces={workspaces}
 				hasConversation={hasConversation}
 				sessionId={activeSessionForReconcile}
+				collapsed={mode === "collapsed"}
+				resizing={resizing}
 				onSelect={selectTabValue}
 				onClosePreview={(key) => { void close(key); }}
 				onCloseStream={closeStreamTab}

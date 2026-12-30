@@ -6,10 +6,15 @@ import { getDocument, GlobalWorkerOptions, type PDFDocumentProxy } from "pdfjs-d
 import { EventBus, PDFLinkService, PDFViewer } from "pdfjs-dist/web/pdf_viewer.mjs";
 import workerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 import { Button, IconButton, Input, WorkingLogo } from "../ui/index.js";
+import { isLiveLayoutResizing, subscribeLiveLayoutResizeEnd } from "../hooks.js";
 import PdfNavigation, { type PdfOutlineItem } from "./PdfNavigation.js";
 import "pdfjs-dist/web/pdf_viewer.css";
 
 GlobalWorkerOptions.workerSrc = workerUrl;
+
+// Match PDF.js's SCROLLBAR_PADDING (40px) so GPU-scaled preview margins match
+// the post-release page-width layout without a horizontal snap on settle.
+const PDF_SCROLLBAR_PADDING_PX = 40;
 
 /** PDF.js owns page virtualization, selectable text and fixed paper geometry. */
 export default function PdfPreview({ url, name }: { url: string; name: string }) {
@@ -40,15 +45,28 @@ export default function PdfPreview({ url, name }: { url: string; name: string })
 		setFitWidth(true);
 		setPdfDocument(null);
 		setOutline(null);
+		const scrollContainer = containerRef.current!;
+		const pagesHost = pagesRef.current!;
 		const eventBus = new EventBus();
 		const linkService = new PDFLinkService({ eventBus, externalLinkTarget: 2, externalLinkRel: "noopener noreferrer" });
-		const viewer = new PDFViewer({ container: containerRef.current!, viewer: pagesRef.current!, eventBus, linkService });
+		const viewer = new PDFViewer({ container: scrollContainer, viewer: pagesHost, eventBus, linkService });
 		viewerRef.current = viewer;
 		linkRef.current = linkService;
 		linkService.setViewer(viewer);
+		let lastSettledWidth = 0;
+		let lastObservedWidth = 0;
+		let dragPreviewActive = false;
+		let dragPreviewBaseWidth = 0;
+		let dragPreviewScrollTop = 0;
+		let pendingLiveResize = false;
 		const initialized = () => {
 			if (disposed) return;
 			viewer.currentScaleValue = "page-width";
+			const initialWidth = scrollContainer.clientWidth;
+			if (initialWidth > 0) {
+				lastSettledWidth = initialWidth;
+				lastObservedWidth = initialWidth;
+			}
 			setPageCount(viewer.pagesCount);
 			setReady(true);
 		};
@@ -67,37 +85,96 @@ export default function PdfPreview({ url, name }: { url: string; name: string })
 		eventBus.on("pagechanging", pageChanged);
 		eventBus.on("scalechanging", scaleChanged);
 		eventBus.on("pagerendered", renderFailed);
-		let lastWidth = 0;
-		let refreshTimer = 0;
 		const refreshViewer = () => {
-			refreshTimer = 0;
 			// Recompute fit-width when the split pane changes, preserving explicit zoom.
-			if (viewer.currentScaleValue === "page-width") viewer.currentScaleValue = "page-width";
-			viewer.update();
+			// PDFViewer.#setScaleUpdatePages already runs update() when scale changes;
+			// avoid a second redundant update pass that re-triggers rendering work.
+			if (viewer.currentScaleValue === "page-width") {
+				const prevScale = viewer.currentScale;
+				viewer.currentScaleValue = "page-width";
+				if (viewer.currentScale === prevScale) viewer.update();
+			} else {
+				viewer.update();
+			}
 		};
+		const applyDragPreviewTransform = (nextWidth: number) => {
+			if (!viewer.pagesCount || viewer.currentScaleValue !== "page-width" || nextWidth <= 0) return;
+			if (!dragPreviewActive) {
+				const baseWidth = lastSettledWidth > 0 ? lastSettledWidth : scrollContainer.clientWidth;
+				if (baseWidth <= 0) return;
+				dragPreviewActive = true;
+				dragPreviewBaseWidth = baseWidth;
+				dragPreviewScrollTop = scrollContainer.scrollTop;
+				// Pin .pdfViewer to its pre-drag layout width once so every subsequent
+				// drag frame only updates a composited transform with zero internal relayout.
+				pagesHost.style.width = `${baseWidth}px`;
+				pagesHost.style.transformOrigin = "0 0";
+				pagesHost.style.willChange = "transform";
+				scrollContainer.style.overflowX = "hidden";
+			}
+			const baseWidth = dragPreviewBaseWidth;
+			const effectiveBase = baseWidth - PDF_SCROLLBAR_PADDING_PX;
+			const effectiveNext = nextWidth - PDF_SCROLLBAR_PADDING_PX;
+			const rawRatio = effectiveBase > PDF_SCROLLBAR_PADDING_PX && effectiveNext > PDF_SCROLLBAR_PADDING_PX
+				? effectiveNext / effectiveBase
+				: nextWidth / baseWidth;
+			const ratio = Math.max(0.2, Math.min(4, rawRatio));
+			const tx = (nextWidth - baseWidth * ratio) / 2;
+			// Anchor the vertical transform around the viewport's current top line so
+			// mid-document pages stay fixed in view while scaling.
+			const ty = dragPreviewScrollTop * (1 - ratio);
+			pagesHost.style.transform = `translate3d(${tx}px, ${ty}px, 0) scale(${ratio})`;
+		};
+		const clearDragPreviewTransform = () => {
+			if (!dragPreviewActive) return;
+			dragPreviewActive = false;
+			dragPreviewBaseWidth = 0;
+			pagesHost.style.transform = "";
+			pagesHost.style.transformOrigin = "";
+			pagesHost.style.willChange = "";
+			pagesHost.style.width = "";
+			scrollContainer.style.overflowX = "";
+		};
+		const settleLiveResize = () => {
+			if (disposed || (!dragPreviewActive && !pendingLiveResize)) return;
+			const wasFitWidthPreview = dragPreviewActive;
+			pendingLiveResize = false;
+			clearDragPreviewTransform();
+			const settledWidth = scrollContainer.clientWidth || lastObservedWidth;
+			// Cancelling a drag (e.g. Escape) returns to the pre-drag width; removing
+			// the GPU transform already restores the crisp canvas without re-rastering.
+			if (wasFitWidthPreview && lastSettledWidth > 0 && Math.abs(settledWidth - lastSettledWidth) < 0.5) {
+				lastObservedWidth = settledWidth;
+				return;
+			}
+			if (settledWidth > 0) {
+				lastSettledWidth = settledWidth;
+				lastObservedWidth = settledWidth;
+			}
+			refreshViewer();
+		};
+		const unsubscribeResizeEnd = subscribeLiveLayoutResizeEnd(settleLiveResize);
 		const resize = new ResizeObserver((entries) => {
 			// Page re-rasters change the height at constant width; only real width
 			// deltas need a fit pass.
 			const entry = entries?.[entries.length - 1];
-			const width = entry?.contentRect.width ?? containerRef.current?.clientWidth ?? 0;
-			if (entry && Math.abs(width - lastWidth) < 0.5) return;
-			lastWidth = width;
-			// During a splitter drag the panel width changes every frame; re-rastering
-			// visible pages at that rate starves the main thread. Refresh periodically
-			// mid-drag instead; on release the dragging body class is already gone,
-			// so the final resize delivery snaps the viewer to the committed width.
-			if (document.body.classList.contains("workspace-resizing") || document.body.classList.contains("inno-ui-resizing-columns")) {
-				if (refreshTimer === 0) refreshTimer = window.setTimeout(refreshViewer, 150);
+			const width = entry?.contentRect.width ?? scrollContainer.clientWidth ?? 0;
+			if (entry && Math.abs(width - lastObservedWidth) < 0.5) return;
+			lastObservedWidth = width;
+			// During a live splitter drag or window resize, skip PDF.js page resets
+			// and canvas/textLayer re-rasterization completely; use a GPU-composited
+			// transform preview and re-render crisply once on release.
+			if (isLiveLayoutResizing()) {
+				pendingLiveResize = true;
+				applyDragPreviewTransform(width);
 				return;
 			}
-			if (refreshTimer !== 0) {
-				clearTimeout(refreshTimer);
-				refreshTimer = 0;
-			}
+			pendingLiveResize = false;
+			clearDragPreviewTransform();
+			if (width > 0) lastSettledWidth = width;
 			refreshViewer();
 		});
-		resize.observe(containerRef.current!);
-		const scrollContainer = containerRef.current!;
+		resize.observe(scrollContainer);
 		// React wheel listeners are passive. A local non-passive listener keeps
 		// Ctrl+wheel/trackpad pinch inside the document rather than zooming app UI.
 		const wheelZoom = (event: WheelEvent) => {
@@ -121,7 +198,8 @@ export default function PdfPreview({ url, name }: { url: string; name: string })
 		}).catch(() => { if (!disposed) setFailed(true); });
 		return () => {
 			disposed = true;
-			if (refreshTimer !== 0) clearTimeout(refreshTimer);
+			unsubscribeResizeEnd();
+			clearDragPreviewTransform();
 			resize.disconnect();
 			scrollContainer.removeEventListener("wheel", wheelZoom);
 			eventBus.off("pagesinit", initialized);

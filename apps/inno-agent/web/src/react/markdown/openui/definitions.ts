@@ -108,8 +108,10 @@ const INTERACTIVE_SVG_EXAMPLE = [
 	"main = Grid([ctrl, visual], 2, 320, 3)",
 	'ctrl = Card([Title("Controls", "md"), Slider($lr, 0.05, 0.95, 0.05, "Learning rate"), Slider($w0, 0, 6, 0.5, "Start w0"), Row([Caption("Step 1 w1"), Spacer(), Text(@Round(pts[1].w, 2) + "", "sm", null, "semibold")])], "soft", 3)',
 	"pts = @Each(@Range(0, 6), \"k\", {k: k, w: 3 + ($w0 - 3) * @Pow(1 - 2 * $lr, k)})",
-	"dots = @Each(pts, \"p\", Circle(20 + p.w * 36, 150 - @Pow(p.w - 3, 2) * 12, p.k == 0 ? 5 : 3.5, p.k == 0 ? \"info\" : \"chart1\"))",
-	'curve = @Join(@Each(@Range(0, 25), "i", (20 + i * 0.25 * 36) + "," + (150 - @Pow(i * 0.25 - 3, 2) * 12)), " ")',
+	"ptCoords = @Each(pts, \"p\", {k: p.k, x: 20 + p.w * 36, y: 150 - @Pow(p.w - 3, 2) * 12})",
+	"dots = @Each(ptCoords, \"p\", Circle(p.x, p.y, p.k == 0 ? 5 : 3.5, p.k == 0 ? \"info\" : \"chart1\"))",
+	'curveCoords = @Each(@Range(0, 25), "i", {w: i * 0.25})',
+	'curve = @Join(@Each(curveCoords, "c", (20 + c.w * 36) + "," + (150 - @Pow(c.w - 3, 2) * 12)), " ")',
 	'staticShapes = [Line(16, 150, 244, 150, "muted", 1), Polyline(curve, null, "info", 2), SvgText("w = 3", 128, 166, 10, "muted", "middle")]',
 	'visual = Card([Row([Badge("lr = " + $lr, "info"), Spacer(), Badge(@Abs(1 - 2 * $lr) < 1 ? "Converging" : "Oscillating", @Abs(1 - 2 * $lr) < 1 ? "success" : "warning")], 2), Svg(@Concat(staticShapes, dots), "0 0 260 175", "Parabola with gradient descent points")], null, 3)',
 ].join("\n");
@@ -125,6 +127,7 @@ const BASE_RULES = [
 	"Every `Slider` must immediately update a visible element, preview marker, or live KPI on the chart/panel — never defer a slider's effect until Reset or Step is clicked. Only user-editable inputs are `$variables`; derived values are plain statements. Guard counts/divisors with `@Clamp(@Default($x, 1), min, max)`.",
 	'Control pitfalls: `cond ? a : b` picks values or components (there is no `@If`); `Select`/`SegmentedControl`/`RadioGroup` values are strings (write `$x * 1` before numeric `+`); give `SegmentedControl` an `onChange` when mode changes must update other `$variables`; inside `@Each`, inline the template and bind checkboxes via index or `Pressable` + `@Toggle`.',
 	"Draw with Svg whenever a diagram, mechanism, geometry, step visual, or plot helps: keep `viewBox` compact (~240-320 wide), label shapes with `SvgText`, draw arrows with `Line` + `Polygon`, and drive motion with `$variables`. Flatten dynamic shapes with `@Concat(staticShapes, @Each(...))` (never nest `@Each` inside `Svg([...])`). `@Concat` joins 2-5 arrays (nest for 6+).",
+	"Svg plot coordinate safety: compute `{x, y}` once in a shared array (e.g. `ptCoords = @Each(pts, \"p\", {k: p.k, x: ..., y: ...})`) and reuse `p.x`/`p.y` across `Circle`, `Polyline`, and tangent lines so curves and markers never drift apart. For curve sampling, write `w` explicitly before applying `f(w)` (e.g. `@Pow(w - 3, 2)`, never mixing `i`-step offsets with shifted axes), and verify `viewBox` fits both ends of the curve without flat `@Clamp` clipping. Prefer `Chart(\"line\", ...)` (or `HtmlView` when enabled) for complex math plots.",
 	'Format numbers with `@Format` and percentages with `@Format(@Percent(part, total), "percent")`; use `@Today()` for relative dates and `@DaysBetween(a, b) > 0` to compare dates; call `@Random`/`@Pick`/`@Shuffle` only inside `@Set`. Use `Math` for LaTeX formulas (double backslashes).',
 	"Keep all interactions local with `$variables` and `@Set`/`@Reset`/`@OpenUrl`. Do not emit `HtmlView`, `Image`, `YouTube`, `Form`, or `@ToAssistant` unless the optional capability section below enables them.",
 ];

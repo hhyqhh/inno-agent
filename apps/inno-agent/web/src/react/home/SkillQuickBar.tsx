@@ -24,6 +24,7 @@ import {
 	Popover,
 	PopoverContent,
 	PopoverTrigger,
+	Skeleton,
 	Tooltip,
 	pushNotice,
 } from "../ui/index.js";
@@ -163,10 +164,9 @@ export function SkillQuickBar({
 			>
 				{!hasLoaded ? (
 					Array.from({ length: 4 }, (_, index) => (
-						<span
+						<Skeleton
 							key={index}
-							aria-hidden="true"
-							className="inno-skeleton inline-block h-[35px] w-[104px] rounded-full"
+							className="h-[35px] w-[104px] shrink-0 rounded-full @max-[640px]/welcome:h-8 @max-[500px]/welcome:w-8 [html[data-ui-scale=compact]_&]:h-[31px]"
 						/>
 					))
 				) : (

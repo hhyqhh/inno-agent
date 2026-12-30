@@ -4,7 +4,7 @@ import { PanelLeftClose, RefreshCw, Search, Trash2, X } from "lucide-react";
 import { useShallow } from "zustand/react/shallow";
 import { filterNotebookPages, useNotebookStore, type NotebookView } from "../../stores/notebook-store.js";
 import type { WikiPageSummary, WikiPageType } from "../../types/wiki.js";
-import { Button, filterPillClass, IconButton, Input, promptConfirm, Spinner, useScrollEdgeFade } from "../ui/index.js";
+import { Button, filterPillClass, IconButton, Input, NotebookSidebarSkeleton, promptConfirm, useScrollEdgeFade } from "../ui/index.js";
 import { getTypeBadgeStyle, getTypeColor, graphCategory, SIDEBAR_FILTER_TYPES } from "./wiki-type-meta.js";
 import { isReducedMotionPreferred } from "../../utils/reduce-motion.js";
 
@@ -288,9 +288,7 @@ export function NotebookSidebar({
 				className="min-h-0 flex-1 overflow-y-auto px-2 pt-0.5 pb-[var(--inno-scroll-bottom-fade-size)] sidebar-scroll inno-scroll-edge-fade [--inno-scroll-fade-top-size:16px]"
 			>
 				{state.isLoadingPages && totalPages === 0 ? (
-					<div className="flex items-center justify-center py-8">
-						<Spinner size={16} className="text-[var(--inno-border-strong)]" />
-					</div>
+					<NotebookSidebarSkeleton />
 				) : pages.length === 0 ? (
 					<div className="flex flex-col items-center gap-2 px-3 py-10 text-center">
 						<p className="text-xs text-[var(--inno-text-subtle)]">

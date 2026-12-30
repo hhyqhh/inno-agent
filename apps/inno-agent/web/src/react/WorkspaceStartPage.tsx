@@ -7,7 +7,7 @@ import { useSessionsStore } from "../stores/sessions-store.js";
 import { useTerminalStore } from "../stores/terminal-store.js";
 import { previewTabKey, useWorkspaceStore, workspacePinBucketKey } from "../stores/workspace-store.js";
 import { useWorkspacesStore } from "../stores/workspaces-store.js";
-import { Button, pushNotice } from "./ui/index.js";
+import { Button, pushNotice, WorkspaceStartFilesSkeleton } from "./ui/index.js";
 import {
 	RenameWorkspaceFileDialog,
 	StartPageFileGridCard,
@@ -597,7 +597,9 @@ export function WorkspaceStartPage({ onToggleTree, treeOpen }: { onToggleTree?: 
 							onReset={resetFilters}
 						/>
 
-						{recent.length > 0 ? (
+						{state.loading && !state.tree && recent.length === 0 ? (
+							<WorkspaceStartFilesSkeleton viewMode={viewMode} />
+						) : recent.length > 0 ? (
 							viewMode === "grid" ? (
 								<div className="inno-ws-recent-grid grid grid-cols-2 gap-[13px]">
 									{visible.map((file) => (

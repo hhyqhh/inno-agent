@@ -390,7 +390,8 @@ describe("HomeShortcuts v2 brief dashboard, reminders, and organizer", () => {
 				/>
 			</TooltipProvider>,
 		);
-		expect(container.querySelectorAll('[data-skeleton="true"]')).toHaveLength(1);
+		expect(container.querySelectorAll('[data-skeleton-card="true"]')).toHaveLength(1);
+		expect(container.querySelectorAll('.inno-skeleton[data-skeleton="true"]')).toHaveLength(2);
 	});
 
 	it("mounts a bounded history window while keeping distant conversations searchable and reachable", async () => {

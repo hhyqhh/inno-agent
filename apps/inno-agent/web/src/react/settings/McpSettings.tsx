@@ -10,6 +10,7 @@ import {
 	Button,
 	IconButton,
 	Input,
+	McpSettingsSkeleton,
 	PAGE_BANNER,
 	SegmentedControl,
 	Select,
@@ -674,7 +675,9 @@ export function McpSettings({
 					<SettingsCard className="py-10 text-center">
 						<p className="text-xs text-[var(--inno-text-subtle)]">{t("settings.mcp.empty")}</p>
 					</SettingsCard>
-				) : null}
+				) : (
+					<McpSettingsSkeleton />
+				)}
 
 				{pendingDelete ? (
 					<div

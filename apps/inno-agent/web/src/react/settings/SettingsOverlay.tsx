@@ -15,7 +15,7 @@ import { AboutSettings } from "./AboutSettings.js";
 import { LabSettings } from "./LabSettings.js";
 import { ModelDraftContext, useModelExit } from "./model-navigation.js";
 import { SettingsHeaderHost } from "./primitives.js";
-import { BrandMark, useViewMotion, hasOpenModalDialog, IconButton, Tooltip } from "../ui/index.js";
+import { BrandMark, useViewMotion, hasOpenModalDialog, IconButton, SettingsContentSkeleton, Tooltip } from "../ui/index.js";
 
 interface NavTabItem {
 	id: SettingsTab;
@@ -272,7 +272,7 @@ export function SettingsOverlay() {
 					>
 						<div ref={contentRef} className="mx-auto w-full max-w-[728px]">
 							{!settings && isLoading ? (
-								<div className="text-sm text-[var(--inno-text-muted)]">{t("settings.loading")}</div>
+								<SettingsContentSkeleton />
 							) : (
 								<>
 									{activeSettingsTab === "general" && <GeneralSettings />}

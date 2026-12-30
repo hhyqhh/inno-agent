@@ -7,7 +7,7 @@ import { hasNotebookUnsavedChanges, useNotebookStore } from "../../stores/notebo
 import type { WikiPageFrontmatter } from "../../types/wiki.js";
 import { parseFrontmatter } from "../../utils/frontmatter.js";
 import { MarkdownArtifact } from "../MarkdownArtifact.js";
-import { Button, promptConfirm, Spinner, WorkingLogo } from "../ui/index.js";
+import { Button, NotebookPageBodySkeleton, promptConfirm, Spinner } from "../ui/index.js";
 import { LazyMarkdownEditor } from "../LazyMarkdownEditor.js";
 import { getTypeBadgeStyle, getTypeColor } from "./wiki-type-meta.js";
 
@@ -154,11 +154,7 @@ export function PageView({
 	}
 
 	if (state.isLoading) {
-		return (
-			<div className="flex h-full items-center justify-center text-[var(--inno-text-muted)]">
-				<WorkingLogo className="w-[42px] h-8" />
-			</div>
-		);
+		return <NotebookPageBodySkeleton />;
 	}
 
 	if (!state.currentPage || !parsed) {

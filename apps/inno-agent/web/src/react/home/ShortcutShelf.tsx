@@ -4,7 +4,7 @@ import { Bell, Check, ChevronLeft, ChevronRight, Clock, Plus } from "lucide-reac
 import type { WorkspaceIconId } from "../../api/workspaces.js";
 import type { ShortcutKey } from "../../stores/home-shortcuts-store.js";
 import { SkillBadge } from "../skills/SkillGlyph.js";
-import { Button, IconButton, Tooltip, useViewMotion } from "../ui/index.js";
+import { Button, IconButton, Skeleton, Tooltip, useViewMotion } from "../ui/index.js";
 import { ConversationArt } from "./HomeArtwork.js";
 import { WorkspaceFolderIcon } from "./WorkspaceFolderIcon.js";
 
@@ -209,12 +209,12 @@ export function ShortcutShelf({
 					Array.from({ length: Math.min(3, Math.max(1, skeletonCount)) }, (_, index) => (
 						<div
 							key={`skeleton-${index}`}
-							data-skeleton="true"
+							data-skeleton-card="true"
 							aria-hidden="true"
-							className="flex h-[86px] flex-col items-center justify-center gap-2 rounded-[13px] border border-transparent p-2 @max-[640px]/welcome:h-[75px]"
+							className="flex h-[86px] flex-col items-center justify-center gap-2 rounded-[13px] border border-transparent p-2 @max-[640px]/welcome:h-[75px] @max-[540px]/welcome:h-[70px]"
 						>
-							<span className="inno-skeleton block h-9 w-11 rounded-lg" />
-							<span className="inno-skeleton block h-3 w-12 rounded" />
+							<Skeleton className="h-9 w-11 rounded-lg" />
+							<Skeleton className="h-3 w-12 rounded" />
 						</div>
 					))
 				) : (

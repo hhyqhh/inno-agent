@@ -5,6 +5,7 @@ import {
 	CheckInHeroSkeleton,
 	JobsListSkeleton,
 	LearnerBodySkeleton,
+	NotebookPageBodySkeleton,
 	PanelErrorBoundary,
 	PluginsBodySkeleton,
 	Skeleton,
@@ -42,8 +43,8 @@ export function PageSkeleton({ page }: { page: FeaturePageId }) {
 								<Skeleton className="h-5 w-20" />
 							</div>
 							<div className="flex items-center gap-2">
-								<Skeleton className="hidden h-8 w-[220px] rounded-full sm:block" />
-								<Skeleton className="h-8 w-8 rounded-full sm:hidden" />
+								<Skeleton className="hidden h-8 w-[220px] rounded-full @[640px]:block" />
+								<Skeleton className="h-8 w-8 rounded-full @[640px]:hidden" />
 								<Skeleton className="h-8 w-8 rounded-full" />
 								<Skeleton className="h-8 w-[84px] rounded-full" />
 							</div>
@@ -97,38 +98,45 @@ export function PageSkeleton({ page }: { page: FeaturePageId }) {
 								<Skeleton className="h-5 w-20" />
 							</div>
 							<div className="flex items-center gap-2">
-								<Skeleton className="h-8 w-8 rounded-full" />
+								<Skeleton className="h-8 w-[clamp(150px,22cqw,220px)] rounded-full" />
 								<Skeleton className="h-8 w-8 rounded-full" />
 								<Skeleton className="h-8 w-24 rounded-full" />
 							</div>
 						</div>
 						<CheckInHeroSkeleton />
-						<div className="flex flex-col gap-3">
-							<div className="flex items-center gap-1.5">
-								<Skeleton className="h-7 w-14 rounded-full" />
-								<Skeleton className="h-7 w-20 rounded-full" />
+						<div className="flex flex-col gap-2">
+							<div className="flex items-center justify-between gap-2">
+								<div className="flex items-center gap-1.5">
+									<Skeleton className="h-7 w-14 rounded-full" />
+									<Skeleton className="h-7 w-18 rounded-full" />
+									<Skeleton className="h-7 w-18 rounded-full" />
+									<Skeleton className="h-7 w-18 rounded-full" />
+								</div>
 								<Skeleton className="h-7 w-20 rounded-full" />
 							</div>
-							<div className="overflow-hidden rounded-xl border border-[var(--inno-border)] bg-[var(--inno-surface)]">
-								<JobsListSkeleton />
-							</div>
+							<JobsListSkeleton />
 						</div>
 					</div>
 				</div>
 			);
 		case "notebook":
 			return (
-				<div className="mx-auto max-w-4xl space-y-5 px-8 py-8" role="status" aria-busy="true">
-					<Skeleton className="h-7 w-56" />
-					<div className="space-y-3">
-						<Skeleton className="h-4 w-full" />
-						<Skeleton className="h-4 w-11/12" />
-						<Skeleton className="h-4 w-4/5" />
+				<div className="flex h-full min-h-0 flex-col bg-[var(--inno-chat-bg)]" role="status" aria-busy="true">
+					<div className="flex min-h-[52px] shrink-0 items-center justify-between gap-4 px-5 py-2">
+						<div className="flex items-center gap-3">
+							<Skeleton className="h-7 w-7 rounded-full" />
+							<div className="flex items-center gap-6">
+								<Skeleton className="h-5 w-12" />
+								<Skeleton className="h-5 w-12" />
+								<Skeleton className="h-5 w-16" />
+							</div>
+						</div>
+						<div className="flex items-center gap-2">
+							<Skeleton className="h-7 w-16 rounded-full" />
+						</div>
 					</div>
-					<div className="space-y-3 pt-2">
-						<Skeleton className="h-4 w-full" />
-						<Skeleton className="h-4 w-5/6" />
-						<Skeleton className="h-4 w-2/3" />
+					<div className="min-h-0 flex-1 overflow-hidden">
+						<NotebookPageBodySkeleton />
 					</div>
 				</div>
 			);

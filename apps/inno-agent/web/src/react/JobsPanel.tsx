@@ -612,9 +612,7 @@ export function JobsPanel() {
 								</div>
 
 								{state.isLoading && state.jobs.length === 0 ? (
-									<div className="overflow-hidden rounded-xl border border-[var(--inno-border)] bg-[var(--inno-surface)]">
-										<JobsListSkeleton />
-									</div>
+									<JobsListSkeleton />
 								) : enrichedJobs.length === 0 ? (
 									<div className="flex flex-col items-center justify-center gap-3 py-16 text-center text-[var(--inno-text-muted)]">
 										<CalendarClock size={34} strokeWidth={1.3} className="text-[var(--inno-text-subtle)]" aria-hidden="true" />

@@ -8,11 +8,16 @@ import {
 	JobRunHistorySkeleton,
 	JobsListSkeleton,
 	LearnerBodySkeleton,
+	McpSettingsSkeleton,
+	NotebookPageBodySkeleton,
+	NotebookSidebarSkeleton,
 	PAGE_BANNER,
 	PluginsBodySkeleton,
+	SettingsContentSkeleton,
 	Skeleton,
 	SkillsBodySkeleton,
 	WorkspacePanelSkeleton,
+	WorkspaceStartFilesSkeleton,
 } from "./index.js";
 
 afterEach(() => {
@@ -78,6 +83,12 @@ describe("Skeleton & PageSkeletons", () => {
 			<JobsListSkeleton key="jobs-list" />,
 			<JobRunHistorySkeleton key="jobs-history" />,
 			<WorkspacePanelSkeleton key="workspace-panel" />,
+			<WorkspaceStartFilesSkeleton key="workspace-files-list" viewMode="list" />,
+			<WorkspaceStartFilesSkeleton key="workspace-files-grid" viewMode="grid" />,
+			<NotebookPageBodySkeleton key="notebook-page" />,
+			<NotebookSidebarSkeleton key="notebook-sidebar" />,
+			<SettingsContentSkeleton key="settings-content" />,
+			<McpSettingsSkeleton key="mcp-settings" />,
 			<EditorContentSkeleton key="editor-content" />,
 		];
 

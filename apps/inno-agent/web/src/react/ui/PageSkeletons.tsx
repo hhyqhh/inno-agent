@@ -161,7 +161,7 @@ export function PluginsBodySkeleton() {
 						<Skeleton className="h-4 w-20" />
 						<Skeleton className="h-3.5 w-4" />
 					</div>
-					<div className="grid grid-cols-1 gap-x-[clamp(24px,4.5cqw,56px)] md:grid-cols-2">
+					<div className="grid grid-cols-1 gap-x-[clamp(24px,4.5cqw,56px)] @[640px]:grid-cols-2">
 						{Array.from({ length: count }).map((_, idx) => (
 							<div
 								key={idx}
@@ -191,39 +191,108 @@ export function PluginsBodySkeleton() {
 
 export function LearnerBodySkeleton() {
 	return (
-		<div className="space-y-7" role="status" aria-busy="true">
-			{/* Narrative Hero skeleton */}
-			<div className={`${PAGE_BANNER.overview} space-y-3 bg-[var(--inno-surface)]`}>
-				<Skeleton className="h-4 w-20" />
-				<Skeleton className="h-7 w-64 max-w-full" />
-				<Skeleton className="h-4 w-96 max-w-full" />
-				<div className="flex gap-2 pt-1">
-					<Skeleton className="h-6 w-20 rounded-full" />
-					<Skeleton className="h-6 w-20 rounded-full" />
-					<Skeleton className="h-6 w-20 rounded-full" />
+		<div className="@container space-y-7" role="status" aria-busy="true">
+			{/* Narrative Hero skeleton aligned with HeroBanner & PAGE_BANNER.overview */}
+			<div className={`${PAGE_BANNER.overview} flex items-center justify-between gap-6 bg-[var(--inno-surface)]`}>
+				<div className="min-w-0 flex-1 space-y-3">
+					<Skeleton className="h-4 w-20" />
+					<Skeleton className="h-7 w-64 max-w-full" />
+					<Skeleton className="h-4 w-96 max-w-full" />
+					<div className="flex flex-wrap gap-2 pt-1">
+						<Skeleton className="h-6 w-20 rounded-full" />
+						<Skeleton className="h-6 w-20 rounded-full" />
+						<Skeleton className="h-6 w-20 rounded-full" />
+					</div>
+					<div className="flex flex-wrap gap-6 pt-2">
+						<Skeleton className="h-6 w-20" />
+						<Skeleton className="h-6 w-20" />
+						<Skeleton className="h-6 w-24" />
+					</div>
 				</div>
-				<div className="flex gap-6 pt-2">
-					<Skeleton className="h-6 w-20" />
-					<Skeleton className="h-6 w-20" />
-					<Skeleton className="h-6 w-24" />
-				</div>
+				<Skeleton className="hidden h-[120px] w-[156px] shrink-0 rounded-2xl @[620px]:block" />
 			</div>
 
-			{/* Two-column overview grid */}
-			<div className="grid grid-cols-1 items-start gap-8 lg:grid-cols-12">
-				<div className="space-y-4 lg:col-span-7">
-					<Skeleton className="h-5 w-28" />
-					<Skeleton className="h-16 w-full rounded-xl" />
-					<Skeleton className="h-16 w-full rounded-xl" />
-					<Skeleton className="h-5 w-24 pt-2" />
-					<Skeleton className="h-12 w-full rounded-xl" />
+			{/* Two-column overview grid matching OverviewView @3xl container proportions */}
+			<div className="grid grid-cols-1 items-start gap-8 @3xl:grid-cols-[minmax(0,1.52fr)_minmax(290px,1fr)] @3xl:gap-12">
+				{/* Left Column: Today Review + Misconceptions */}
+				<div className="min-w-0 space-y-7">
+					<section className="space-y-2">
+						<div className="flex items-center justify-between gap-2">
+							<div className="flex items-center gap-2">
+								<Skeleton className="h-5 w-24" />
+								<Skeleton className="h-5 w-6 rounded-md" />
+							</div>
+							<Skeleton className="h-5 w-16 rounded-full" />
+						</div>
+						<div className="divide-y divide-[var(--inno-border)]">
+							{Array.from({ length: 3 }).map((_, idx) => (
+								<div key={idx} className="flex items-center justify-between gap-3 py-3 first:pt-1">
+									<div className="flex min-w-0 flex-1 items-center gap-3.5">
+										<Skeleton className="h-9 w-9 shrink-0 rounded-xl" />
+										<div className="min-w-0 flex-1 space-y-1.5">
+											<div className="flex items-center gap-2">
+												<Skeleton className="h-4 w-32" />
+												<Skeleton className="h-4 w-12 rounded-md" />
+											</div>
+											<Skeleton className="h-3 w-48 max-w-full" />
+										</div>
+									</div>
+									<Skeleton className="h-7 w-16 shrink-0 rounded-full" />
+								</div>
+							))}
+						</div>
+					</section>
+
+					<section className="space-y-2">
+						<div className="flex items-center gap-2">
+							<Skeleton className="h-5 w-24" />
+							<Skeleton className="h-5 w-6 rounded-md" />
+						</div>
+						<div className="divide-y divide-[var(--inno-border)]/70">
+							{Array.from({ length: 2 }).map((_, idx) => (
+								<div key={idx} className="flex items-center justify-between gap-3 py-3">
+									<div className="min-w-0 flex-1 space-y-1.5">
+										<Skeleton className="h-4 w-2/3" />
+										<Skeleton className="h-3 w-1/2" />
+									</div>
+									<Skeleton className="h-5 w-14 shrink-0 rounded-full" />
+								</div>
+							))}
+						</div>
+					</section>
 				</div>
-				<div className="space-y-4 lg:col-span-5">
-					<Skeleton className="h-5 w-24" />
-					<Skeleton className="h-36 w-full rounded-xl" />
-					<Skeleton className="h-5 w-24 pt-2" />
-					<Skeleton className="h-14 w-full rounded-xl" />
-					<Skeleton className="h-14 w-full rounded-xl" />
+
+				{/* Right Column: Mastery Donut + Goals */}
+				<div className="min-w-0 space-y-7">
+					<section className="space-y-3">
+						<Skeleton className="h-5 w-24" />
+						<div className="flex items-center gap-5 rounded-xl border border-[var(--inno-border)] bg-[var(--inno-surface)] p-4">
+							<Skeleton className="h-24 w-24 shrink-0 rounded-full" />
+							<div className="min-w-0 flex-1 space-y-2.5">
+								<Skeleton className="h-3.5 w-24" />
+								<Skeleton className="h-3.5 w-20" />
+								<Skeleton className="h-3.5 w-28" />
+							</div>
+						</div>
+					</section>
+
+					<section className="space-y-2">
+						<div className="flex items-center justify-between gap-2">
+							<Skeleton className="h-5 w-24" />
+							<Skeleton className="h-5 w-14 rounded-full" />
+						</div>
+						<div className="divide-y divide-[var(--inno-border)]/70">
+							{Array.from({ length: 2 }).map((_, idx) => (
+								<div key={idx} className="flex items-center gap-3 py-3">
+									<Skeleton className="h-4 w-4 shrink-0 rounded" />
+									<div className="min-w-0 flex-1 space-y-1.5">
+										<Skeleton className="h-4 w-3/4" />
+										<Skeleton className="h-3 w-1/2" />
+									</div>
+								</div>
+							))}
+						</div>
+					</section>
 				</div>
 			</div>
 		</div>
@@ -259,7 +328,7 @@ export function CheckInCardBodySkeleton({ shimmer = true }: { shimmer?: boolean 
 						{shimmer ? (
 							<>
 								<Skeleton className="h-3 w-28" />
-								<Skeleton className="hidden h-3 w-20 sm:block" />
+								<Skeleton className="hidden h-3 w-20 @[540px]:block" />
 							</>
 						) : null}
 					</div>
@@ -359,7 +428,7 @@ export function CheckInCardSkeleton() {
 					<Skeleton className="h-3.5 w-32" />
 				</div>
 				<div className="flex items-center gap-3">
-					<Skeleton className="hidden h-3.5 w-40 sm:block" />
+					<Skeleton className="hidden h-3.5 w-40 @[540px]:block" />
 					<Skeleton className="h-6 w-32 rounded-full" />
 				</div>
 			</div>
@@ -370,24 +439,34 @@ export function CheckInCardSkeleton() {
 
 export function JobsListSkeleton() {
 	return (
-		<div className="divide-y divide-[var(--inno-border)]" role="status" aria-busy="true">
+		<div role="status" aria-busy="true">
+			{/* Flat borderless grouped job rows matching JobListItem */}
+			<div className="mt-2 flex items-baseline gap-2 px-2 pb-1 @[620px]/jobs:px-3">
+				<Skeleton className="h-4 w-16" />
+				<Skeleton className="h-3 w-12" />
+			</div>
 			{Array.from({ length: 4 }).map((_, index) => (
-				<div key={index} className="flex flex-wrap items-center justify-between gap-3 px-4 py-3.5">
-					<div className="min-w-0 flex-1 space-y-2">
-						<div className="flex items-center gap-2">
-							<Skeleton className="h-4 w-44" />
-							<Skeleton className="h-3 w-16" />
-						</div>
-						<div className="flex flex-wrap items-center gap-3">
-							<Skeleton className="h-3 w-24" />
-							<Skeleton className="h-3 w-20" />
-							<Skeleton className="h-3 w-28" />
+				<div
+					key={index}
+					className="flex min-h-[72px] items-center justify-between gap-2 border-b border-[var(--inno-border)] px-2 @[620px]/jobs:gap-5 @[620px]/jobs:px-3"
+				>
+					<div className="flex min-w-0 flex-1 items-center gap-3 py-3 @[620px]/jobs:gap-4">
+						<Skeleton className="h-9 w-9 shrink-0 rounded-xl" />
+						<div className="min-w-0 flex-1 space-y-2">
+							<div className="flex items-center gap-2">
+								<Skeleton className="h-4 w-40 max-w-[60%]" />
+								<Skeleton className="h-4 w-14 rounded-full" />
+							</div>
+							<div className="flex flex-wrap items-center gap-3">
+								<Skeleton className="h-3 w-20" />
+								<Skeleton className="h-3 w-24" />
+								<Skeleton className="hidden h-3 w-20 @[620px]/jobs:block" />
+							</div>
 						</div>
 					</div>
 					<div className="flex shrink-0 items-center gap-1.5">
-						<Skeleton className="h-7 w-14 rounded-md" />
-						<Skeleton className="h-7 w-7 rounded-md" />
-						<Skeleton className="h-7 w-7 rounded-md" />
+						<Skeleton className="h-7 w-7 rounded-full" />
+						<Skeleton className="h-7 w-7 rounded-full" />
 						<Skeleton className="ml-1 h-5 w-9 rounded-full" />
 					</div>
 				</div>
@@ -425,58 +504,208 @@ export function JobRunHistorySkeleton() {
 
 const WORKSPACE_FILE_TITLE_WIDTHS = ["w-44", "w-36", "w-52", "w-40", "w-32"] as const;
 
+export function WorkspaceStartFilesSkeleton({ viewMode = "list" }: { viewMode?: "list" | "grid" } = {}) {
+	if (viewMode === "grid") {
+		return (
+			<div className="grid grid-cols-2 gap-[13px]" role="status" aria-busy="true">
+				{Array.from({ length: 4 }).map((_, index) => (
+					<div
+						key={index}
+						className="flex flex-col gap-3 rounded-xl border border-[var(--inno-border)] bg-[var(--inno-surface)] p-3.5"
+					>
+						<Skeleton className="h-24 w-full rounded-lg" />
+						<div className="flex items-center gap-2.5">
+							<Skeleton className="h-5 w-5 shrink-0 rounded" />
+							<div className="min-w-0 flex-1 space-y-1.5">
+								<Skeleton className="h-3.5 w-3/4" />
+								<Skeleton className="h-3 w-1/2" />
+							</div>
+						</div>
+					</div>
+				))}
+			</div>
+		);
+	}
+
+	return (
+		<div className="flex flex-col" role="status" aria-busy="true">
+			<Skeleton className="mt-2 mb-2 h-3 w-10" />
+			{WORKSPACE_FILE_TITLE_WIDTHS.map((width, index) => (
+				<div key={index} className="flex items-center justify-between gap-3 rounded-lg px-2 py-2.5">
+					<div className="flex min-w-0 flex-1 items-center gap-3">
+						<Skeleton className="h-5 w-5 shrink-0 rounded" />
+						<div className="min-w-0 flex-1 space-y-1.5">
+							<Skeleton className={`h-4 ${width} max-w-full`} />
+							<Skeleton className="h-3 w-28" />
+						</div>
+					</div>
+					<Skeleton className="h-3 w-12 shrink-0" />
+				</div>
+			))}
+		</div>
+	);
+}
+
 export function WorkspacePanelSkeleton() {
 	return (
-		<div className="h-full overflow-hidden bg-[var(--inno-background)]" role="status" aria-busy="true">
-			<div className="mx-auto flex w-full max-w-3xl flex-col gap-6 px-5 py-5 sm:px-6 sm:py-6">
-				{/* Workspace title + refresh action */}
-				<div className="flex items-center justify-between gap-2">
-					<Skeleton className="h-7 w-36" />
-					<Skeleton className="h-7 w-7 rounded-md" />
+		<div className="@container h-full overflow-hidden bg-[var(--inno-background)]" role="status" aria-busy="true">
+			<div className="mx-auto flex w-full max-w-[960px] flex-col gap-5 px-[clamp(16px,4.65cqw,32px)] pt-6 pb-7">
+				{/* Top header matching StartPageHeader */}
+				<div className="flex items-center justify-between gap-3">
+					<div className="flex min-w-0 items-center gap-2.5">
+						<Skeleton className="h-8 w-8 shrink-0 rounded-lg" />
+						<Skeleton className="h-6 w-36" />
+					</div>
+					<div className="flex shrink-0 items-center gap-1.5">
+						<Skeleton className="h-8 w-8 rounded-full" />
+						<Skeleton className="h-8 w-8 rounded-full" />
+						<Skeleton className="h-8 w-[76px] rounded-full" />
+					</div>
 				</div>
 
-				{/* Standalone "随便问问" composer card */}
-				<div className="space-y-3 rounded-xl border border-[var(--inno-border)] bg-[var(--inno-surface)] px-3.5 py-3">
-					<Skeleton className="h-4 w-56" />
-					<div className="flex items-center justify-between gap-2">
-						<Skeleton className="h-5 w-20 rounded-md" />
+				{/* Compact 47px inline "随便问问" launchpad matching StartPageLaunchpad */}
+				<div className="flex h-[47px] items-center justify-between gap-3 rounded-2xl border border-[var(--inno-border)] bg-[var(--inno-surface)] px-3.5">
+					<div className="flex min-w-0 flex-1 items-center gap-2.5">
+						<Skeleton className="h-5 w-5 shrink-0 rounded-full" />
+						<Skeleton className="h-3.5 w-48 max-w-full" />
+					</div>
+					<div className="flex shrink-0 items-center gap-2">
+						<Skeleton className="hidden h-6 w-16 rounded-full @[460px]:block" />
 						<Skeleton className="h-7 w-7 rounded-full" />
 					</div>
 				</div>
 
-				{/* Quick launch strip */}
-				<div className="space-y-2.5">
-					<Skeleton className="h-3 w-10" />
+				{/* Recent files filter bar + list matching StartPageFilterBar */}
+				<div className="flex flex-col gap-3 pt-0.5">
+					<div className="flex items-center justify-between gap-2">
+						<div className="flex items-center gap-1.5">
+							<Skeleton className="h-7 w-14 rounded-full" />
+							<Skeleton className="h-7 w-14 rounded-full" />
+							<Skeleton className="h-7 w-14 rounded-full" />
+							<Skeleton className="hidden h-7 w-14 rounded-full @[480px]:block" />
+						</div>
+						<div className="flex shrink-0 items-center gap-1.5">
+							<Skeleton className="h-7 w-7 rounded-full" />
+							<Skeleton className="h-7 w-7 rounded-full" />
+							<Skeleton className="h-7 w-7 rounded-full" />
+						</div>
+					</div>
+					<WorkspaceStartFilesSkeleton viewMode="list" />
+				</div>
+			</div>
+		</div>
+	);
+}
+
+const NOTEBOOK_SIDEBAR_TITLE_WIDTHS = ["w-3/4", "w-2/3", "w-4/5", "w-3/5", "w-5/6", "w-2/3"] as const;
+
+export function NotebookPageBodySkeleton() {
+	return (
+		<div className="h-full overflow-hidden bg-[var(--inno-chat-bg)]" role="status" aria-busy="true">
+			<div className="mx-auto max-w-3xl space-y-6 px-8 py-8">
+				{/* Frontmatter badges + title + tags matching PageView FrontmatterHeader */}
+				<div className="space-y-3 border-b border-[var(--inno-border)] pb-5">
 					<div className="flex flex-wrap items-center gap-2">
-						<Skeleton className="h-8 w-20 rounded-lg" />
-						<Skeleton className="h-8 w-24 rounded-lg" />
-						<Skeleton className="h-8 w-20 rounded-lg" />
-						<Skeleton className="h-8 w-20 rounded-lg" />
+						<Skeleton className="h-5 w-16 rounded-md" />
+						<Skeleton className="h-5 w-14 rounded-md" />
+						<Skeleton className="h-5 w-14 rounded-md" />
+						<Skeleton className="h-3.5 w-20" />
+					</div>
+					<Skeleton className="h-7 w-64 max-w-full" />
+					<div className="flex flex-wrap gap-1.5 pt-0.5">
+						<Skeleton className="h-5 w-16 rounded-full" />
+						<Skeleton className="h-5 w-20 rounded-full" />
+						<Skeleton className="h-5 w-14 rounded-full" />
 					</div>
 				</div>
 
-				{/* Recent files list */}
+				{/* Article paragraphs */}
 				<div className="space-y-3">
-					<div className="flex items-center justify-between gap-2">
-						<Skeleton className="h-3.5 w-16" />
-						<Skeleton className="h-7 w-36 rounded-lg" />
-					</div>
-					<div className="space-y-2">
-						{WORKSPACE_FILE_TITLE_WIDTHS.map((width, index) => (
-							<div key={index} className="flex items-center justify-between gap-3 py-1.5">
-								<div className="flex min-w-0 flex-1 items-center gap-3">
-									<Skeleton className="h-5 w-5 shrink-0 rounded" />
-									<div className="min-w-0 flex-1 space-y-1.5">
-										<Skeleton className={`h-4 ${width}`} />
-										<Skeleton className="h-3 w-24" />
-									</div>
-								</div>
-								<Skeleton className="h-3 w-12 shrink-0" />
-							</div>
-						))}
-					</div>
+					<Skeleton className="h-4 w-full" />
+					<Skeleton className="h-4 w-11/12" />
+					<Skeleton className="h-4 w-4/5" />
+				</div>
+				<div className="space-y-3 pt-1">
+					<Skeleton className="h-5 w-40" />
+					<Skeleton className="h-4 w-full" />
+					<Skeleton className="h-4 w-5/6" />
+					<Skeleton className="h-4 w-2/3" />
 				</div>
 			</div>
+		</div>
+	);
+}
+
+export function NotebookSidebarSkeleton() {
+	return (
+		<div className="flex flex-col gap-1 px-1 py-1.5" role="status" aria-busy="true">
+			{NOTEBOOK_SIDEBAR_TITLE_WIDTHS.map((width, index) => (
+				<div key={index} className="flex items-start gap-2.5 rounded-lg px-2.5 py-2">
+					<Skeleton className="mt-1.5 h-2 w-2 shrink-0 rounded-full" />
+					<div className="min-w-0 flex-1 space-y-1.5">
+						<Skeleton className={`h-3.5 ${width}`} />
+						<Skeleton className="h-2.5 w-1/2" />
+					</div>
+				</div>
+			))}
+		</div>
+	);
+}
+
+export function SettingsContentSkeleton() {
+	return (
+		<div className="@container space-y-5 py-1" role="status" aria-busy="true">
+			<div className="space-y-2">
+				<Skeleton className="h-6 w-28" />
+				<Skeleton className="h-3.5 w-64 max-w-full" />
+			</div>
+
+			<div className={`${PAGE_BANNER.settings} space-y-2.5`}>
+				<Skeleton className="h-4 w-24" />
+				<Skeleton className="h-5 w-52 max-w-full" />
+				<Skeleton className="h-3.5 w-72 max-w-full" />
+			</div>
+
+			<div className="divide-y divide-[var(--inno-settings-divider,var(--inno-border))] rounded-2xl bg-[var(--inno-settings-card-bg,var(--inno-surface))]">
+				{Array.from({ length: 4 }).map((_, index) => (
+					<div key={index} className="flex items-center justify-between gap-4 px-5 py-4">
+						<div className="min-w-0 flex-1 space-y-2">
+							<Skeleton className="h-4 w-32" />
+							<Skeleton className="h-3 w-56 max-w-full" />
+						</div>
+						<Skeleton className="h-7 w-24 shrink-0 rounded-lg" />
+					</div>
+				))}
+			</div>
+		</div>
+	);
+}
+
+export function McpSettingsSkeleton() {
+	return (
+		<div
+			className="divide-y divide-[var(--inno-settings-divider,var(--inno-border))] rounded-2xl bg-[var(--inno-settings-card-bg,var(--inno-surface))]"
+			role="status"
+			aria-busy="true"
+		>
+			{Array.from({ length: 3 }).map((_, index) => (
+				<div key={index} className="flex items-center justify-between gap-3 px-4 py-3.5">
+					<div className="flex min-w-0 flex-1 items-center gap-3">
+						<Skeleton className="h-8 w-8 shrink-0 rounded-lg" />
+						<div className="min-w-0 flex-1 space-y-1.5">
+							<div className="flex items-center gap-2">
+								<Skeleton className="h-4 w-28" />
+								<Skeleton className="h-4 w-14 rounded-full" />
+							</div>
+							<Skeleton className="h-3 w-48 max-w-full" />
+						</div>
+					</div>
+					<div className="flex shrink-0 items-center gap-2">
+						<Skeleton className="h-7 w-7 rounded-full" />
+						<Skeleton className="h-5 w-9 rounded-full" />
+					</div>
+				</div>
+			))}
 		</div>
 	);
 }

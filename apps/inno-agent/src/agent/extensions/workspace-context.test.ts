@@ -2,7 +2,30 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import type { BuildSystemPromptOptions, ExtensionAPI } from "@earendil-works/pi-coding-agent";
+
+function makeSystemPromptOptions(
+	overrides: Partial<BuildSystemPromptOptions> & { cwd: string },
+): Required<Pick<BuildSystemPromptOptions, "selectedTools" | "hiddenTools" | "toolSnippets" | "toolGuidelines" | "promptGuidelines" | "appendSystemPrompt" | "sections" | "contextFiles" | "skills">> & BuildSystemPromptOptions {
+	return {
+		selectedTools: ["read", "bash"],
+		hiddenTools: [],
+		toolSnippets: {},
+		toolGuidelines: {},
+		promptGuidelines: [],
+		appendSystemPrompt: "",
+		sections: {},
+		contextFiles: [],
+		skills: [],
+		...overrides,
+	};
+}
+
+function renderMockSystemPrompt(opts: { sections: Record<string, string> }): string {
+	return Object.entries(opts.sections)
+		.map(([name, body]) => `<${name}>\n${body}\n</${name}>`)
+		.join("\n\n");
+}
 import type { InnoConfig } from "../../config.js";
 import { resolveRuntimePaths } from "../../runtime.js";
 import type { RunRecordStore } from "../../terminal/run-record-store.js";
@@ -24,6 +47,7 @@ import { createRemoteHostTools, type WorkerHostRpcClient } from "../worker-host-
 import type { TurnWorkspaceSnapshot } from "../worker-protocol.js";
 import {
 	filterSystemPromptGlobalSkills,
+	INNO_TURN_CONTEXT_CUSTOM_TYPE,
 	registerWorkspaceContextHook,
 	resolveEffectiveSkillScope,
 } from "./workspace-context.js";
@@ -40,7 +64,7 @@ describe("workspace-context prefix-cache ordering", () => {
 		rmSync(dir, { recursive: true, force: true });
 	});
 
-	it("keeps static system prompt prefix byte-identical while appending volatile recall and run output at the tail", async () => {
+	it("keeps system prompt sections byte-identical across turns and delivers volatile recall/run output in a hidden turn message", async () => {
 		const paths = resolveRuntimePaths({
 			home: dir,
 			dataDir: join(dir, "data"),
@@ -71,7 +95,7 @@ describe("workspace-context prefix-cache ordering", () => {
 			getOutputTail: () => latestRunOutput,
 		} as unknown as RunRecordStore;
 
-		const handlers: Array<(event: { type: string; prompt: string; systemPrompt: string }, ctx: unknown) => Promise<{ systemPrompt: string }>> = [];
+		const handlers: Array<(event: Record<string, unknown>, ctx: unknown) => Promise<{ systemPrompt?: string; message?: { customType: string; content: string; display: boolean } } | undefined>> = [];
 		const pi = {
 			on: (event: string, handler: typeof handlers[number]) => {
 				if (event === "before_agent_start") handlers.push(handler);
@@ -88,33 +112,44 @@ describe("workspace-context prefix-cache ordering", () => {
 			getCurrentSessionId: () => "sess-1",
 		});
 
-		const basePrompt = "<pi-sdk-base-system-prompt>";
 		const hookCtx = { sessionManager: { getSessionFile: () => "/tmp/sess-1.jsonl" } };
 
-		const turn1 = await handlers[0]({ type: "before_agent_start", prompt: "turn 1", systemPrompt: basePrompt }, hookCtx);
+		const opts1 = makeSystemPromptOptions({ cwd: paths.workspaceDir, selectedTools: ["read", "bash"] });
+		const turn1 = await handlers[0]({ type: "before_agent_start", prompt: "turn 1", systemPrompt: "<pi-base>", systemPromptOptions: opts1 }, hookCtx);
+		// Downstream extension (e.g. codemode) adds its own section after innoExtension.
+		opts1.sections.codemode = "Codemode namespace declarations";
+		const rendered1 = renderMockSystemPrompt(opts1);
+
 		turnRecallText = "[L3 Recall Turn 2] Completely different topic";
 		latestRunOutput = "run-output-2-different";
-		const turn2 = await handlers[0]({ type: "before_agent_start", prompt: "turn 2", systemPrompt: basePrompt }, hookCtx);
+		const opts2 = makeSystemPromptOptions({ cwd: paths.workspaceDir, selectedTools: ["read", "bash"] });
+		const turn2 = await handlers[0]({ type: "before_agent_start", prompt: "turn 2", systemPrompt: "<pi-base>", systemPromptOptions: opts2 }, hookCtx);
+		opts2.sections.codemode = "Codemode namespace declarations";
+		const rendered2 = renderMockSystemPrompt(opts2);
 
-		// Static sections must precede volatile L3 recall and terminal run output.
-		const idxBase = turn1.systemPrompt.indexOf(basePrompt);
-		const idxInno = turn1.systemPrompt.indexOf(INNO_SYSTEM_PROMPT);
-		const idxAgentMd = turn1.systemPrompt.indexOf("Stable workspace instructions");
-		const idxL1 = turn1.systemPrompt.indexOf("[L1 Stable Profile]");
-		const idxL3 = turn1.systemPrompt.indexOf("[L3 Recall Turn 1]");
-		const idxRun = turn1.systemPrompt.indexOf("[最近一次代码运行]");
+		// Must NOT return `systemPrompt` (no forceSystemPrompt) so downstream extensions survive.
+		expect(turn1?.systemPrompt).toBeUndefined();
+		expect(turn2?.systemPrompt).toBeUndefined();
+		expect(opts1.forceSystemPrompt).toBeUndefined();
+		expect(rendered1).toContain("<codemode>\nCodemode namespace declarations\n</codemode>");
 
-		expect(idxBase).toBe(0);
-		expect(idxInno).toBeGreaterThan(idxBase);
-		expect(idxAgentMd).toBeGreaterThan(idxInno);
-		expect(idxL1).toBeGreaterThan(idxAgentMd);
-		expect(idxL3).toBeGreaterThan(idxL1);
-		expect(idxRun).toBeGreaterThan(idxL3);
+		// System prompt stays 100% byte-identical across turns despite volatile recall & run output changes.
+		expect(rendered1).toBe(rendered2);
+		expect(rendered1).toContain(INNO_SYSTEM_PROMPT);
+		expect(rendered1).toContain("Stable workspace instructions");
+		expect(rendered1).toContain("[L1 Stable Profile]");
+		expect(rendered1).not.toContain("[L3 Recall Turn 1]");
+		expect(rendered1).not.toContain("[最近一次代码运行]");
 
-		// Everything before the volatile L3 recall section must be byte-identical across turns.
-		const stablePrefix1 = turn1.systemPrompt.slice(0, turn1.systemPrompt.indexOf("[L3 Recall Turn 1]"));
-		const stablePrefix2 = turn2.systemPrompt.slice(0, turn2.systemPrompt.indexOf("[L3 Recall Turn 2]"));
-		expect(stablePrefix1).toBe(stablePrefix2);
+		// Volatile context is delivered via hidden per-turn custom message appended after user prompt.
+		expect(turn1?.message).toMatchObject({
+			customType: INNO_TURN_CONTEXT_CUSTOM_TYPE,
+			display: false,
+		});
+		expect(turn1?.message?.content).toContain("[L3 Recall Turn 1]");
+		expect(turn1?.message?.content).toContain("run-output-1");
+		expect(turn2?.message?.content).toContain("[L3 Recall Turn 2]");
+		expect(turn2?.message?.content).toContain("run-output-2-different");
 	});
 
 	it("injects L1/L2/L3 and Office prompt hints only when enabled in config", async () => {
@@ -222,11 +257,12 @@ describe("workspace-context prefix-cache ordering", () => {
 		const webOut = await run("glm-5.4");
 		expect(webOut.systemPrompt).toContain(GENERATIVE_UI_SHORT_HINT);
 		expect(webOut.systemPrompt).not.toContain(GENERATIVE_UI_PROMPT);
+		expect(webOut.systemPrompt).not.toContain("[L3 Recall] volatile tail");
+		expect((webOut as { message?: { content?: string } }).message?.content).toContain("[L3 Recall] volatile tail");
 		expect(activeTools).toEqual(["read", "edit", "write", ...GENERATIVE_UI_TOOL_NAMES]);
 		expect(setActiveCalls).toHaveLength(1);
-		// Part of the static prefix: after the plugin hints, before volatile recall.
+		// Part of the static prefix: after the plugin hints.
 		expect(webOut.systemPrompt.indexOf(WEB_ACCESS_PROMPT_HINT.trim())).toBeLessThan(webOut.systemPrompt.indexOf(GENERATIVE_UI_SHORT_HINT));
-		expect(webOut.systemPrompt.indexOf(GENERATIVE_UI_SHORT_HINT)).toBeLessThan(webOut.systemPrompt.indexOf("[L3 Recall] volatile tail"));
 
 		// Calling again with identical state must not churn setActiveTools.
 		expect((await run("some-other-model")).systemPrompt).toContain(GENERATIVE_UI_SHORT_HINT);
@@ -494,7 +530,7 @@ describe("workspace-guard worker fail-closed and snapshot enforcement", () => {
 		expect(filteredNone).toContain("<cwd>/tmp</cwd>");
 
 		// Integration through before_agent_start hook
-		const handlers: Array<(event: { type: string; prompt: string; systemPrompt: string }, ctx: unknown) => Promise<{ systemPrompt: string }>> = [];
+		const handlers: Array<(event: { type: string; prompt: string; systemPrompt: string; systemPromptOptions?: BuildSystemPromptOptions }, ctx: unknown) => Promise<{ systemPrompt?: string } | undefined>> = [];
 		const pi = {
 			on: (event: string, handler: (typeof handlers)[number]) => {
 				if (event === "before_agent_start") handlers.push(handler);
@@ -519,7 +555,7 @@ describe("workspace-guard worker fail-closed and snapshot enforcement", () => {
 			relatedSessionIds: [],
 			hasLinkedWorkspaces: false,
 		};
-		const legacyOut = await handlers[0]({ type: "before_agent_start", prompt: "hi", systemPrompt: basePromptWithSkills }, hookCtx);
+		const legacyOut = (await handlers[0]({ type: "before_agent_start", prompt: "hi", systemPrompt: basePromptWithSkills }, hookCtx))!;
 		expect(legacyOut.systemPrompt).toContain("<name>math-prep</name>");
 		expect(legacyOut.systemPrompt).toContain("<name>docx</name>");
 
@@ -533,7 +569,7 @@ describe("workspace-guard worker fail-closed and snapshot enforcement", () => {
 			relatedSessionIds: [],
 			hasLinkedWorkspaces: false,
 		};
-		const selectedOut = await handlers[0]({ type: "before_agent_start", prompt: "hi", systemPrompt: basePromptWithSkills }, hookCtx);
+		const selectedOut = (await handlers[0]({ type: "before_agent_start", prompt: "hi", systemPrompt: basePromptWithSkills }, hookCtx))!;
 		expect(selectedOut.systemPrompt).toContain("<name>math-prep</name>");
 		expect(selectedOut.systemPrompt).not.toContain("<name>docx</name>");
 
@@ -545,7 +581,7 @@ describe("workspace-guard worker fail-closed and snapshot enforcement", () => {
 			relatedSessionIds: [],
 			hasLinkedWorkspaces: false,
 		};
-		const presetPrivateOut = await handlers[0]({ type: "before_agent_start", prompt: "hi", systemPrompt: basePromptWithSkills }, hookCtx);
+		const presetPrivateOut = (await handlers[0]({ type: "before_agent_start", prompt: "hi", systemPrompt: basePromptWithSkills }, hookCtx))!;
 		expect(presetPrivateOut.systemPrompt).not.toContain("<name>math-prep</name>");
 		expect(presetPrivateOut.systemPrompt).not.toContain("<name>docx</name>");
 		expect(presetPrivateOut.systemPrompt).toContain("local-only");
@@ -559,7 +595,7 @@ describe("workspace-guard worker fail-closed and snapshot enforcement", () => {
 			relatedSessionIds: [],
 			hasLinkedWorkspaces: false,
 		};
-		const tempWithPrivateOut = await handlers[0]({ type: "before_agent_start", prompt: "hi", systemPrompt: basePromptWithSkills }, hookCtx);
+		const tempWithPrivateOut = (await handlers[0]({ type: "before_agent_start", prompt: "hi", systemPrompt: basePromptWithSkills }, hookCtx))!;
 		expect(tempWithPrivateOut.systemPrompt).toContain("<name>math-prep</name>");
 		expect(tempWithPrivateOut.systemPrompt).toContain("<name>docx</name>");
 		expect(tempWithPrivateOut.systemPrompt).toContain("local-only");
@@ -572,9 +608,34 @@ describe("workspace-guard worker fail-closed and snapshot enforcement", () => {
 			relatedSessionIds: [],
 			hasLinkedWorkspaces: false,
 		};
-		const normalWithPrivateOut = await handlers[0]({ type: "before_agent_start", prompt: "hi", systemPrompt: basePromptWithSkills }, hookCtx);
+		const normalWithPrivateOut = (await handlers[0]({ type: "before_agent_start", prompt: "hi", systemPrompt: basePromptWithSkills }, hookCtx))!;
 		expect(normalWithPrivateOut.systemPrompt).toContain("<name>math-prep</name>");
 		expect(normalWithPrivateOut.systemPrompt).toContain("<name>docx</name>");
 		expect(normalWithPrivateOut.systemPrompt).toContain("local-only");
+
+		// 6. PI 1.12 native systemPromptOptions.skills filtering (no regex rewriting)
+		snapshot = {
+			workspaceId: "ws-selected",
+			workspaceDir: wsSelected,
+			skillScope: "selected",
+			skillNames: ["math-prep"],
+			linkedWorkspaces: [],
+			relatedSessionIds: [],
+			hasLinkedWorkspaces: false,
+		};
+		const nativeOpts = makeSystemPromptOptions({
+			cwd: wsSelected,
+			selectedTools: ["read"],
+			skills: [
+				{ name: "math-prep", description: "Math", filePath: "/skills/math-prep/SKILL.md", baseDir: "/skills/math-prep", sourceInfo: { kind: "path" } as never, disableModelInvocation: false },
+				{ name: "docx", description: "Docx", filePath: "/skills/docx/SKILL.md", baseDir: "/skills/docx", sourceInfo: { kind: "path" } as never, disableModelInvocation: false },
+			],
+		});
+		const nativeRes = await handlers[0](
+			{ type: "before_agent_start", prompt: "hi", systemPrompt: "<pi-base>", systemPromptOptions: nativeOpts },
+			hookCtx,
+		);
+		expect(nativeRes?.systemPrompt).toBeUndefined();
+		expect(nativeOpts.skills.map((s) => s.name)).toEqual(["math-prep"]);
 	});
 });

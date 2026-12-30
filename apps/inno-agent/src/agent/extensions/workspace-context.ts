@@ -41,6 +41,8 @@ import type { TurnWorkspaceSnapshot } from "../worker-protocol.js";
 const WORKSPACE_AGENT_FILE = "agent.md";
 /** Directory holding per-workspace private skills (merged with global skills). */
 const WORKSPACE_SKILLS_DIR = ".skills";
+/** Custom message type for per-turn volatile context appended after the user message. */
+export const INNO_TURN_CONTEXT_CUSTOM_TYPE = "inno:turn-context";
 
 export interface WorkspaceContextDeps {
 	workspaceRegistry?: WorkspaceRegistry;
@@ -462,11 +464,16 @@ export function registerWorkspaceContextHook(
 	}
 
 	pi.on("before_agent_start", async (event, ctx) => {
-		// Prefix-cache-friendly ordering (see minimax-code harness engineering):
-		// Keep byte-stable static instructions first (PI SDK base prompt, Inno
-		// system prompt, plugin hints, workspace config/skills, L1 profile) and
-		// append per-turn volatile context (L3 recall, latest terminal run) at
-		// the tail so upstream LLM prompt prefix caches stay warm across turns.
+		// Prefix-cache-friendly structured assembly (PI 1.12 native sections +
+		// minimax-code / ZCode prefix-freeze design):
+		// 1. Write byte-stable static/session-pinned sections directly into
+		//    `event.systemPromptOptions.sections` (never returning `{ systemPrompt }`,
+		//    which would set `forceSystemPrompt`, clobber downstream extensions such
+		//    as `codemode` and `pi-permission-system`, and overwrite `messages[0]`).
+		// 2. Deliver per-turn volatile context (L3 recall, latest terminal output)
+		//    as a hidden `custom` message appended after the current turn's user
+		//    message so `[Tools + System + Historical Messages 1..N-1]` remains
+		//    byte-identical and preserves upstream LLM KV prefix caches.
 		const workspaceDir = resolveActiveWorkspaceDir(paths, deps);
 		const activeWorkspaceContext = await buildWorkspaceContextSectionsAsync(workspaceDir);
 
@@ -487,33 +494,26 @@ export function registerWorkspaceContextHook(
 		const linkedWorkspaces = snapshot ? snapshot.linkedWorkspaces : (wsContext?.linkedWorkspaces ?? []);
 		const relatedSessionIds = snapshot ? snapshot.relatedSessionIds : wsContext?.relatedSessionIds;
 
-		const sections: string[] = [];
-		if (event.systemPrompt) {
-			const basePrompt = effectiveSkillScope === "selected"
-				? filterSystemPromptGlobalSkills(event.systemPrompt, new Set(preferredSkills ?? []))
-				: event.systemPrompt;
-			if (basePrompt) sections.push(basePrompt);
-		}
-		sections.push(INNO_SYSTEM_PROMPT);
+		const instructionParts: string[] = [INNO_SYSTEM_PROMPT];
 
 		const memoryCfg = configHolder.current.memory;
 		if (memoryCfg?.l1Enabled !== false) {
-			sections.push(L1_PROMPT_HINT);
+			instructionParts.push(L1_PROMPT_HINT);
 		}
 		if (memoryCfg?.l2Enabled !== false) {
-			sections.push(L2_PROMPT_HINT);
+			instructionParts.push(L2_PROMPT_HINT);
 		}
 		if (memoryCfg?.l3Enabled !== false) {
-			sections.push(L3_PROMPT_HINT);
+			instructionParts.push(L3_PROMPT_HINT);
 		}
 		if (configHolder.current.plugins?.officeEngine?.enabled !== false) {
-			sections.push(OFFICE_PROMPT_HINT);
+			instructionParts.push(OFFICE_PROMPT_HINT);
 		}
 		if (configHolder.current.plugins?.todo?.enabled !== false) {
-			sections.push(TODO_PROMPT_HINT);
+			instructionParts.push(TODO_PROMPT_HINT);
 		}
 		if (configHolder.current.plugins?.webAccess?.enabled !== false) {
-			sections.push(WEB_ACCESS_PROMPT_HINT);
+			instructionParts.push(WEB_ACCESS_PROMPT_HINT);
 		}
 		// Generative UI activates for any model when explicitly switched on in
 		// a web session (unless this turn is an automatic plain-Markdown
@@ -539,11 +539,13 @@ export function registerWorkspaceContextHook(
 			}
 		}
 		if (allowGenerativeUi) {
-			sections.push(GENERATIVE_UI_SHORT_HINT);
+			instructionParts.push(GENERATIVE_UI_SHORT_HINT);
 		}
 
-		sections.push(formatWorkspaceFileInstructions(workspaceDir));
-		sections.push(...activeWorkspaceContext.sections);
+		const workspaceParts: string[] = [
+			formatWorkspaceFileInstructions(workspaceDir),
+			...activeWorkspaceContext.sections,
+		];
 
 		if (purpose || (effectiveSkillScope === "all" && preferredSkills?.length)) {
 			const configPayload = effectiveSkillScope === "selected"
@@ -552,7 +554,7 @@ export function registerWorkspaceContextHook(
 			const hint = effectiveSkillScope === "selected"
 				? "Treat the following user-provided configuration as context."
 				: "Treat the following user-provided configuration as context. Prefer listed skills when relevant and available.";
-			sections.push([
+			workspaceParts.push([
 				"# Workspace preferences",
 				hint,
 				JSON.stringify(configPayload),
@@ -560,43 +562,46 @@ export function registerWorkspaceContextHook(
 		}
 		if (linkedWorkspaces.length) {
 			const linkedSection = formatLinkedWorkspacesSection(linkedWorkspaces);
-			if (linkedSection) sections.push(linkedSection);
+			if (linkedSection) workspaceParts.push(linkedSection);
 			const linkedSkillsSection = await buildLinkedWorkspaceSkillsSection(
 				linkedWorkspaces,
 				activeWorkspaceContext.privateSkillNames,
 			);
-			if (linkedSkillsSection) sections.push(linkedSkillsSection);
+			if (linkedSkillsSection) workspaceParts.push(linkedSkillsSection);
 		}
 
 		const snapshotKey = resolveSessionSnapshotKey(ctx);
-		if (capabilities.getSystemContextSections) {
-			sections.push(
-				...(await capabilities.getSystemContextSections(
-					snapshotKey ? { sessionId: snapshotKey } : undefined,
-				)),
-			);
-		}
+		const learnerParts: string[] = capabilities.getSystemContextSections
+			? await capabilities.getSystemContextSections(snapshotKey ? { sessionId: snapshotKey } : undefined)
+			: [];
 
-		// Record byte-exact fingerprint of the static prompt prefix before appending
-		// per-turn volatile sections so unintended prompt-cache churn is observable.
-		const staticPrefixFp = fingerprintAssembly({ systemPrompt: sections.join("\n\n") }).systemPrompt;
-		const fpSessionKey = snapshotKey;
-		if (fpSessionKey) {
-			const prevFp = lastPrefixFingerprints.get(fpSessionKey);
+		const instructionsText = instructionParts.join("\n\n");
+		const workspaceText = workspaceParts.join("\n\n");
+		const learnerText = learnerParts.join("\n\n");
+
+		// Record byte-exact fingerprint of the static system prompt sections so
+		// unintended prompt-cache churn across turns remains observable.
+		const staticPrefixFp = fingerprintAssembly({
+			systemPrompt: [instructionsText, workspaceText, learnerText].filter(Boolean).join("\n\n"),
+		}).systemPrompt;
+		if (snapshotKey) {
+			const prevFp = lastPrefixFingerprints.get(snapshotKey);
 			if (prevFp && prevFp !== staticPrefixFp) {
 				logger.debug(
 					{ prevPrefixFp: prevFp, nextPrefixFp: staticPrefixFp },
 					"System prompt static prefix fingerprint changed between turns (prefix cache miss expected)",
 				);
 			}
-			if (lastPrefixFingerprints.size >= PREFIX_FINGERPRINT_CACHE_MAX && !lastPrefixFingerprints.has(fpSessionKey)) {
+			if (lastPrefixFingerprints.size >= PREFIX_FINGERPRINT_CACHE_MAX && !lastPrefixFingerprints.has(snapshotKey)) {
 				const oldestKey = lastPrefixFingerprints.keys().next().value;
 				if (oldestKey !== undefined) lastPrefixFingerprints.delete(oldestKey);
 			}
-			lastPrefixFingerprints.set(fpSessionKey, staticPrefixFp);
+			lastPrefixFingerprints.set(snapshotKey, staticPrefixFp);
 		}
 
-		// Per-turn volatile sections strictly at the end to preserve prefix cache hits.
+		// Per-turn volatile sections are returned as a hidden custom message
+		// appended after the turn's user message (never in `systemPrompt`).
+		const volatileParts: string[] = [];
 		if (capabilities.getTurnRecallSections && "prompt" in event && event.prompt) {
 			let currentSessionId = "";
 			const sessionFile = ctx.sessionManager.getSessionFile?.();
@@ -607,18 +612,18 @@ export function registerWorkspaceContextHook(
 				sessionId: currentSessionId || undefined,
 				relatedSessionIds,
 			});
-			sections.push(...recallSections);
+			volatileParts.push(...recallSections);
 		}
 
 		if (snapshot?.latestRunSummary) {
-			sections.push(snapshot.latestRunSummary);
+			volatileParts.push(snapshot.latestRunSummary);
 		} else if (deps?.runRecordStore && deps.getCurrentSessionId) {
 			try {
 				const sid = deps.getCurrentSessionId();
 				const last = await deps.runRecordStore.getLatestForSession(sid);
 				if (last) {
 					const tail = await deps.runRecordStore.getOutputTail(last, 80);
-					sections.push(
+					volatileParts.push(
 						[
 							"[最近一次代码运行]",
 							`命令: ${last.command}`,
@@ -639,6 +644,47 @@ export function registerWorkspaceContextHook(
 			}
 		}
 
-		return { systemPrompt: sections.join("\n\n") };
+		const volatileMessage = volatileParts.length > 0
+			? {
+				customType: INNO_TURN_CONTEXT_CUSTOM_TYPE,
+				content: volatileParts.join("\n\n"),
+				display: false,
+			}
+			: undefined;
+
+		// Primary path (PI 1.12 runtime): populate structured `systemPromptOptions`
+		// directly so `forceSystemPrompt` stays undefined and downstream extensions
+		// (`codemode`, `pi-permission-system`) retain full control over their sections.
+		const promptOptions = event.systemPromptOptions;
+		if (promptOptions) {
+			if (effectiveSkillScope === "selected" && Array.isArray(promptOptions.skills)) {
+				const allowedSkillNames = new Set(preferredSkills ?? []);
+				promptOptions.skills = promptOptions.skills.filter((skill) => allowedSkillNames.has(skill.name));
+			}
+			promptOptions.sections.inno_instructions = instructionsText;
+			promptOptions.sections.workspace_context = workspaceText;
+			if (learnerText) {
+				promptOptions.sections.learner_profile = learnerText;
+			} else {
+				delete promptOptions.sections.learner_profile;
+			}
+			return volatileMessage ? { message: volatileMessage } : undefined;
+		}
+
+		// Legacy synthetic test fallback (when `systemPromptOptions` is absent):
+		// still keep volatile sections out of `systemPrompt` and in `message`.
+		const legacySections: string[] = [];
+		if (event.systemPrompt) {
+			const basePrompt = effectiveSkillScope === "selected"
+				? filterSystemPromptGlobalSkills(event.systemPrompt, new Set(preferredSkills ?? []))
+				: event.systemPrompt;
+			if (basePrompt) legacySections.push(basePrompt);
+		}
+		legacySections.push(instructionsText, workspaceText);
+		if (learnerText) legacySections.push(learnerText);
+		return {
+			systemPrompt: legacySections.join("\n\n"),
+			...(volatileMessage ? { message: volatileMessage } : {}),
+		};
 	});
 }

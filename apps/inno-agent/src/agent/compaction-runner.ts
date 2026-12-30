@@ -101,7 +101,7 @@ export function runManualCompactionWithDeps(
 		try {
 			await deps.switchToSession(sessionPath, { cwdOverride });
 			if (deps.alignModel) await deps.alignModel();
-			if (lifecycle?.shouldStart && !(await lifecycle.shouldStart())) {
+			if (lifecycle?.isCancellationRequested?.() || (lifecycle?.shouldStart && !(await lifecycle.shouldStart()))) {
 				outcome = { type: "aborted", reason: "cancelled_before_start", fullText: "" };
 			} else {
 				deps.setActivePromptToken(lifecycle?.token ?? null);

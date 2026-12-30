@@ -17,24 +17,10 @@ import { logger } from "../logger.js";
 import type { RuntimePaths } from "../runtime.js";
 import type { SessionContextUsage } from "../shared/context-usage.js";
 import type { AgentExecutor, AgentExecutorStats, ExecutionMode } from "./executor.js";
-import {
-	permissionBridge as defaultPermissionBridge,
-	type PermissionBridge,
-} from "./permission-bridge.js";
-import {
-	createPromptQueue,
-	QueueTaskCancelledError,
-	type PromptRunLifecycle,
-	type SerialPromptQueue,
-} from "./prompt-queue.js";
-import {
-	questionBridge as defaultQuestionBridge,
-	type QuestionBridge,
-} from "./question-bridge.js";
-import {
-	createMasterHostRpcDispatcher,
-	type HostRpcDispatchFn,
-} from "./worker-host-rpc.js";
+import { permissionBridge as defaultPermissionBridge, type PermissionBridge } from "./permission-bridge.js";
+import { createPromptQueue, QueueTaskCancelledError, type PromptRunLifecycle, type SerialPromptQueue } from "./prompt-queue.js";
+import { questionBridge as defaultQuestionBridge, type QuestionBridge } from "./question-bridge.js";
+import { createMasterHostRpcDispatcher, type HostRpcDispatchFn } from "./worker-host-rpc.js";
 import { SessionContextUsageCache } from "./worker-pool-context-usage.js";
 import { resolveEffectiveMaxWorkers, WorkerRestartGuard } from "./worker-restart-guard.js";
 import {
@@ -120,7 +106,7 @@ export class WorkerPoolExecutor implements AgentExecutor {
 	private readonly activeTurnToWorker = new Map<string, WorkerRecord>();
 	private readonly pendingTurnAborts = new Map<string, AbortController>();
 	private readonly inFlightBySession = new Map<string, Set<Promise<unknown>>>();
-	private readonly quiescedSessions = new Set<string>();
+	private readonly quiescedSessions = new Map<string, number>();
 	private readonly activeQueueSession = new AsyncLocalStorage<string>();
 	private readonly waiters: WorkerWaiter[] = [];
 	private shuttingDown = false;
@@ -500,7 +486,7 @@ export class WorkerPoolExecutor implements AgentExecutor {
 		const cap = this.effectiveMaxWorkers();
 		let idleCount = 0;
 		for (const w of this.workers.values()) {
-			if (!w.busy && !w.exited) idleCount += 1;
+			if (!w.busy && !w.exited && !w.stale) idleCount += 1;
 		}
 		while (idleCount < this.warmWorkers && this.workers.size < cap) {
 			const w = this.spawnWorker();
@@ -514,7 +500,7 @@ export class WorkerPoolExecutor implements AgentExecutor {
 	}
 
 	private assertSessionWritable(sessionId: string): void {
-		if (this.quiescedSessions.has(sessionId)) {
+		if ((this.quiescedSessions.get(sessionId) ?? 0) > 0) {
 			throw new Error(`Session is currently quiesced: ${sessionId}`);
 		}
 	}
@@ -654,6 +640,12 @@ export class WorkerPoolExecutor implements AgentExecutor {
 		opts?: { signal?: AbortSignal },
 	): Promise<T> {
 		const sessionId = sessionPath ? sessionIdFromPath(sessionPath) : "__global__";
+		if (
+			sessionPath
+			&& (op === "branch" || op === "append_notification" || op === "persist_pending" || op === "persist_cancelled")
+		) {
+			this.assertSessionWritable(sessionId);
+		}
 		const queue = this.getSessionQueue(sessionId);
 		let resolveSlot!: () => void;
 		const slotDone = new Promise<void>((resolve) => { resolveSlot = resolve; });
@@ -767,19 +759,22 @@ export class WorkerPoolExecutor implements AgentExecutor {
 	}
 
 	async quiesceSession(sessionId: string): Promise<void> {
-		this.quiescedSessions.add(sessionId);
-		const inFlight = this.inFlightBySession.get(sessionId);
-		if (inFlight && inFlight.size > 0) {
+		this.quiescedSessions.set(sessionId, (this.quiescedSessions.get(sessionId) ?? 0) + 1);
+		for (;;) {
+			const inFlight = this.inFlightBySession.get(sessionId);
+			if (!inFlight || inFlight.size === 0) break;
 			await Promise.allSettled([...inFlight]);
 		}
 	}
 
 	resumeSession(sessionId: string): void {
-		this.quiescedSessions.delete(sessionId);
+		const next = (this.quiescedSessions.get(sessionId) ?? 0) - 1;
+		if (next <= 0) this.quiescedSessions.delete(sessionId);
+		else this.quiescedSessions.set(sessionId, next);
 	}
 
 	isSessionQuiesced(sessionId: string): boolean {
-		return this.quiescedSessions.has(sessionId);
+		return (this.quiescedSessions.get(sessionId) ?? 0) > 0;
 	}
 
 	async shutdown(): Promise<void> {

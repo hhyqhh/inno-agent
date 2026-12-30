@@ -339,4 +339,41 @@ describe("electron/updater", () => {
 		expect(manual.status).toBe("available");
 		expect(fetchMock).toHaveBeenCalledTimes(2);
 	});
+
+	it("does not invoke onBeforeInstall or app.quit when fallback shell.openPath fails", async () => {
+		const payload = Buffer.from("installer-bytes");
+		const openPath = vi.fn().mockResolvedValue("Failed to open DMG");
+		const onBeforeInstall = vi.fn();
+		const app = makeApp(userDataDir, { isPackaged: false });
+		fetchMock
+			.mockResolvedValueOnce({
+				ok: true,
+				status: 200,
+				headers: new Headers(),
+				json: async () => ({
+					tag_name: "v2.0.0",
+					assets: makePlatformAssets("https://github.com/hhyqhh/inno-agent/releases/download/v2.0.0/app", sha256Digest(payload)),
+				}),
+			})
+			.mockResolvedValueOnce({
+				ok: true,
+				status: 200,
+				headers: new Headers({ "content-length": String(payload.length) }),
+				body: new ReadableStream({
+					start(controller) {
+						controller.enqueue(payload);
+						controller.close();
+					},
+				}),
+			});
+
+		const updater = createDesktopUpdater({ app, shell: { openPath }, onBeforeInstall });
+		await updater.checkForUpdates();
+		await updater.downloadUpdate();
+		expect(await updater.installUpdate()).toBe(false);
+		expect(openPath).toHaveBeenCalledOnce();
+		expect(onBeforeInstall).not.toHaveBeenCalled();
+		expect(app.quit).not.toHaveBeenCalled();
+		expect(updater.getState()).toMatchObject({ status: "error", error: "Failed to open DMG" });
+	});
 });

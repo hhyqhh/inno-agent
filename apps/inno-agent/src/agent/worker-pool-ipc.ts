@@ -369,13 +369,19 @@ export function spawnWorkerProcess(params: SpawnWorkerParams): WorkerRecord {
 	const execArgv = process.execArgv.filter((arg) => !arg.startsWith("--max-old-space-size="));
 	execArgv.push(`--max-old-space-size=${params.maxOldSpaceMb}`);
 
+	const detached = process.platform !== "win32";
+	if (detached) {
+		env.INNO_WORKER_DETACHED_PGID = "1";
+	} else {
+		delete env.INNO_WORKER_DETACHED_PGID;
+	}
 	const child = fork(params.workerEntryPath, [], {
 		env,
 		execArgv,
 		stdio: ["ignore", "pipe", "pipe", "ipc"],
 		// Place each Unix worker in its own process group so force-reaping via
 		// `-pid` terminates descendant bash/sandbox/subagent trees too.
-		detached: process.platform !== "win32",
+		detached,
 	});
 
 	let resolveReady!: () => void;

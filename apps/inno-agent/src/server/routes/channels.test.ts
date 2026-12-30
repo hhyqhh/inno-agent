@@ -66,6 +66,39 @@ describe("channels live bridge token & settings hot-reload", () => {
 		expect(ensureAgentReady).toHaveBeenCalledTimes(2);
 	});
 
+	it("authenticates POST /api/bridge/messages before lazy-boot dispatcher creation", async () => {
+		const registry = new ChannelRegistry();
+		let dispatcher: PersonalChannelDispatcher | null = null;
+		const configStore = createMemoryConfigStore({ providers: {}, bridge: { token: "lazy-secret" } } as InnoConfig);
+		const ctx = {
+			channelRegistry: registry,
+			dataDir: "/tmp/inno-test-data",
+			configPath: "/tmp/inno-test-config.json",
+			configStore,
+			getDispatcher: () => dispatcher,
+			getBridgeToken: () => "lazy-secret",
+			reloadFeishuChannel: vi.fn(async () => {}),
+			getWechatChannel: () => null,
+			setWechatChannel: vi.fn(),
+		};
+		const ensureAgentReady = vi.fn(async () => {
+			dispatcher = { handle: vi.fn(async () => {}) } as unknown as PersonalChannelDispatcher;
+		});
+		const app = routeTestApp((router) => registerChannelsRoutes(router, ctx), { ensureAgentReady });
+		const payload = { channel: "qq", messageId: "m1", chatId: "c1", text: "hello" };
+
+		// Invalid token is rejected with 401 without waking the agent.
+		const badAuth = await requestJson(app, "POST", "/api/bridge/messages", payload, { "x-inno-bridge-token": "wrong" });
+		expect(badAuth.status).toBe(401);
+		expect(ensureAgentReady).not.toHaveBeenCalled();
+
+		// Valid token wakes requireAgent (which initializes dispatcher) instead of failing with 404.
+		const okAuth = await requestJson(app, "POST", "/api/bridge/messages", payload, { "x-inno-bridge-token": "lazy-secret" });
+		expect(ensureAgentReady).toHaveBeenCalledOnce();
+		// 400 (channel not registered) proves dispatcher was resolved instead of 404 "Bridge not configured".
+		expect(okAuth.status).toBe(400);
+	});
+
 	it("invokes reloadChannels when provided on PUT /api/settings/channels", async () => {
 		const configStore = createMemoryConfigStore({ providers: {} } as InnoConfig);
 		const reloadFeishuChannel = vi.fn(async () => {});

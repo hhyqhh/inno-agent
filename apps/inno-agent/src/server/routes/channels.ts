@@ -88,10 +88,10 @@ export function registerChannelsRoutes(app: HttpApp, ctx: ChannelsRouteContext) 
 
 	// Bridge message endpoint: authenticate bridge credentials before `requireAgent`
 	// so unconfigured or unauthorized bridge requests never wake the Agent runtime.
+	// Dispatcher readiness is checked AFTER `requireAgent` wakes the runtime.
 	const requireBridgeAuth: HttpMiddleware = async (c, next) => {
 		const bridgeToken = ctx.getBridgeToken();
-		const dispatcher = ctx.getDispatcher();
-		if (!bridgeToken || !dispatcher) {
+		if (!bridgeToken) {
 			return honoJson(c, 404, { error: "Bridge not configured" });
 		}
 		const candidate = extractBridgeToken({

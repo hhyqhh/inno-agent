@@ -205,9 +205,8 @@ ipcMain.handle("inno-set-theme-preference", (event, preference) => {
 
 const desktopUpdater = createDesktopUpdater({
   app, shell, logger: desktopLogger,
-  onBeforeInstall() {
-    isQuitting = true;
-  },
+  async onBeforeInstall() { isQuitting = true; await serverProcessManager.stop(); },
+  onInstallAborted() { isQuitting = false; },
   onStateChange(nextState) {
     if (mainWindow && !mainWindow.isDestroyed()) {
       mainWindow.webContents.send("inno-update-state", nextState);

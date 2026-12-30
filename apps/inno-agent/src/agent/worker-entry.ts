@@ -13,6 +13,7 @@ import { sanitizeDisplayPiEvent } from "../utils/display-sanitize.js";
 import { setConfiguredLibreOfficePath, setManagedLibreOfficeDir } from "../office/engine-locator.js";
 import { getManagedLibreOfficeRoot } from "../office/libreoffice-installer.js";
 import { closeAllL2Memory } from "../memory/l2/l2-memory.js";
+import { closeAllL3Memory } from "../memory/l3/l3-memory.js";
 import { closeStateDb } from "../storage/state-db.js";
 import { logger, runWithLogContext } from "../logger.js";
 import { installFetchLogger } from "../utils/fetch-logger.js";
@@ -241,6 +242,7 @@ async function handleMasterMessage(msg: MasterToWorkerMessage): Promise<void> {
 							msg.images,
 							{
 								token: msg.turnId,
+								shouldStart: () => !turnState.cancelled,
 								isCancellationRequested: () => turnState.cancelled,
 								onFinish: (outcome) => {
 									if (outcome.type === "aborted") turnState.cancelled = true;
@@ -303,10 +305,14 @@ async function handleMasterMessage(msg: MasterToWorkerMessage): Promise<void> {
 		case "turn:abort": {
 			// Mark the active turn cancelled BEFORE aborting PI so clean abort
 			// resolution reports `status: "aborted"` instead of `"completed"`.
+			// Scope bridge & RPC rejection strictly to the matching turnId so a
+			// late abort from a prior turn never kills a newly reused turn's UI prompt.
 			if (activeTurn && activeTurn.turnId === msg.turnId) {
 				activeTurn.cancelled = true;
+				const reason = msg.reason || "aborted";
+				rejectAllPendingBridges(reason);
+				rpcClient.failTurn?.(msg.turnId, reason);
 			}
-			rejectAllPendingBridges(msg.reason || "aborted");
 			await abortPromptForTurnToken(msg.turnId);
 			return;
 		}
@@ -479,6 +485,7 @@ async function handleMasterMessage(msg: MasterToWorkerMessage): Promise<void> {
 				try { closeStateDb(workerDataDir); } catch { /* best effort */ }
 			}
 			try { closeAllL2Memory(); } catch { /* best effort */ }
+			try { closeAllL3Memory(); } catch { /* best effort */ }
 			process.exit(0);
 		}
 	}
@@ -499,5 +506,11 @@ process.on("disconnect", () => {
 		try { closeStateDb(workerDataDir); } catch { /* best effort */ }
 	}
 	try { closeAllL2Memory(); } catch { /* best effort */ }
+	try { closeAllL3Memory(); } catch { /* best effort */ }
+	// When forked into our own detached POSIX process group, reap descendant
+	// bash/sandbox/subagent trees before exiting so no grandchildren survive Master's crash.
+	if (process.platform !== "win32" && process.env.INNO_WORKER_DETACHED_PGID === "1" && process.pid > 1) {
+		try { process.kill(-process.pid, "SIGKILL"); } catch { /* fall through to process.exit */ }
+	}
 	process.exit(0);
 });

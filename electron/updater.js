@@ -163,7 +163,7 @@ function pickPlatformAsset(assets, platform = process.platform, arch = process.a
  *   quits cleanly on "重启并安装".
  * - Respects the developer `skipUpdateCheck` preference before touching the network.
  */
-export function createDesktopUpdater({ app, shell, onBeforeInstall, onStateChange, logger }) {
+export function createDesktopUpdater({ app, shell, onBeforeInstall, onInstallAborted, onStateChange, logger }) {
   const currentVersion = typeof app.getVersion === "function" ? app.getVersion() : "0.0.0";
   const isPackaged = Boolean(app.isPackaged);
   const repo = process.env.INNO_UPDATE_REPO || DEFAULT_REPO;
@@ -543,10 +543,19 @@ export function createDesktopUpdater({ app, shell, onBeforeInstall, onStateChang
     async installUpdate() {
       if (state.status !== "downloaded") return false;
       if (installMode === "auto-updater" && isPackaged) {
-        onBeforeInstall?.();
-        const updater = await getAutoUpdater();
-        updater.quitAndInstall(false, true);
-        return true;
+        try {
+          const updater = await getAutoUpdater();
+          await onBeforeInstall?.();
+          updater.quitAndInstall(false, true);
+          return true;
+        } catch (err) {
+          onInstallAborted?.();
+          setState({
+            status: "error",
+            error: err instanceof Error ? err.message : String(err || "Install failed"),
+          });
+          return false;
+        }
       }
       if (downloadedFilePath && shell?.openPath) {
         // Re-verify SHA-256 right before opening the installer to close TOCTOU tampering.
@@ -564,12 +573,14 @@ export function createDesktopUpdater({ app, shell, onBeforeInstall, onStateChang
           setState({ status: "error", error: err instanceof Error ? err.message : "Failed to verify downloaded installer" });
           return false;
         }
-        onBeforeInstall?.();
+        // Open the installer BEFORE flagging quit/stopping the backend so a failed
+        // `shell.openPath` never strands `isQuitting = true` or kills the live server.
         const openErr = await shell.openPath(downloadedFilePath);
         if (openErr) {
           setState({ status: "error", error: openErr });
           return false;
         }
+        await onBeforeInstall?.();
         app.quit();
         return true;
       }

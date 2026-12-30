@@ -86,9 +86,20 @@ export function createMasterHostRpcDispatcher(deps: MasterHostRpcDeps = {}): Hos
 	};
 }
 
+export interface WorkerHostRpcCallOptions {
+	timeoutMs?: number;
+	signal?: AbortSignal;
+}
+
 export interface WorkerHostRpcClient {
-	call<T = unknown>(service: HostRpcService, method: string, params?: Record<string, unknown>, timeoutMs?: number): Promise<T>;
+	call<T = unknown>(
+		service: HostRpcService,
+		method: string,
+		params?: Record<string, unknown>,
+		timeoutOrOptions?: number | WorkerHostRpcCallOptions,
+	): Promise<T>;
 	handleResult(msg: Extract<MasterToWorkerMessage, { type: "host_rpc:result" }>): void;
+	failTurn?(turnId: string, reason: string): void;
 	failAll(reason: string): void;
 }
 
@@ -98,9 +109,10 @@ export function createWorkerHostRpcClient(
 	getCallMeta?: () => HostRpcCallMeta | undefined,
 ): WorkerHostRpcClient {
 	const pending = new Map<string, {
+		turnId?: string;
 		resolve: (value: unknown) => void;
 		reject: (err: Error) => void;
-		timer: ReturnType<typeof setTimeout>;
+		cleanup: () => void;
 	}>();
 
 	return {
@@ -108,20 +120,43 @@ export function createWorkerHostRpcClient(
 			service: HostRpcService,
 			method: string,
 			params?: Record<string, unknown>,
-			timeoutMs = DEFAULT_RPC_TIMEOUT_MS,
+			timeoutOrOptions?: number | WorkerHostRpcCallOptions,
 		): Promise<T> {
+			const timeoutMs = typeof timeoutOrOptions === "number"
+				? timeoutOrOptions
+				: (timeoutOrOptions?.timeoutMs ?? DEFAULT_RPC_TIMEOUT_MS);
+			const signal = typeof timeoutOrOptions === "object" ? timeoutOrOptions?.signal : undefined;
+			if (signal?.aborted) {
+				return Promise.reject(new Error(`HostRpc aborted: ${service}.${method}`));
+			}
 			const rpcId = randomUUID();
 			const meta = getCallMeta?.();
 			return new Promise<T>((resolve, reject) => {
-				const timer = setTimeout(() => {
+				const onAbort = () => {
+					const entry = pending.get(rpcId);
+					if (!entry) return;
 					pending.delete(rpcId);
+					entry.cleanup();
+					reject(new Error(`HostRpc aborted: ${service}.${method}`));
+				};
+				const timer = setTimeout(() => {
+					const entry = pending.get(rpcId);
+					if (!entry) return;
+					pending.delete(rpcId);
+					entry.cleanup();
 					reject(new Error(`HostRpc timed out: ${service}.${method}`));
 				}, timeoutMs);
 				timer.unref?.();
+				const cleanup = () => {
+					clearTimeout(timer);
+					signal?.removeEventListener("abort", onAbort);
+				};
+				signal?.addEventListener("abort", onAbort, { once: true });
 				pending.set(rpcId, {
+					turnId: meta?.turnId,
 					resolve: (value) => resolve(value as T),
 					reject,
-					timer,
+					cleanup,
 				});
 				send({
 					type: "host_rpc:call",
@@ -137,15 +172,23 @@ export function createWorkerHostRpcClient(
 		handleResult(msg) {
 			const entry = pending.get(msg.rpcId);
 			if (!entry) return;
-			clearTimeout(entry.timer);
 			pending.delete(msg.rpcId);
+			entry.cleanup();
 			if (msg.ok) entry.resolve(msg.data);
 			else entry.reject(new Error(msg.error || "HostRpc call failed"));
 		},
+		failTurn(turnId, reason) {
+			for (const [id, entry] of pending) {
+				if (entry.turnId !== turnId) continue;
+				pending.delete(id);
+				entry.cleanup();
+				entry.reject(new Error(reason));
+			}
+		},
 		failAll(reason) {
 			for (const [id, entry] of pending) {
-				clearTimeout(entry.timer);
 				pending.delete(id);
+				entry.cleanup();
 				entry.reject(new Error(reason));
 			}
 		},
@@ -183,12 +226,12 @@ export function createRemoteHostTools(
 		parameters: desc.parameters as ToolDefinition["parameters"],
 		...(desc.exposure ? { exposure: desc.exposure } : {}),
 		...(desc.namespace ? { namespace: desc.namespace } : {}),
-		async execute(_toolCallId, params) {
+		async execute(_toolCallId, params, signal) {
 			try {
 				const result = await client.call<{
 					content?: Array<{ type: "text"; text: string }>;
 					details?: Record<string, unknown>;
-				}>(service, desc.name, (params ?? {}) as Record<string, unknown>);
+				}>(service, desc.name, (params ?? {}) as Record<string, unknown>, { signal });
 				if (result && Array.isArray(result.content)) {
 					return {
 						content: result.content,

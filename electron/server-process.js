@@ -1,4 +1,4 @@
-import { spawn as defaultSpawn } from "node:child_process";
+import { spawn as defaultSpawn, spawnSync as defaultSpawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { createServer as createNetServer } from "node:net";
 import { homedir } from "node:os";
@@ -65,6 +65,7 @@ export function createServerProcessManager({
   onFailureBeforeDialog,
   defaultPort = DEFAULT_SERVER_PORT,
   spawnImpl = defaultSpawn,
+  spawnSyncImpl = defaultSpawnSync,
   fetchImpl = (...args) => fetch(...args),
   selectPortImpl = () => selectServerPort(defaultPort),
   pollIntervalMs = SERVER_READY_POLL_MS,
@@ -122,12 +123,14 @@ export function createServerProcessManager({
     if (typeof proc.pid === "number" && proc.pid > 0) {
       if (platform === "win32") {
         try {
-          const killer = spawnImpl("taskkill", ["/T", "/F", "/PID", String(proc.pid)], {
+          // Run synchronously with a bounded timeout so `app.quit()` cannot exit
+          // before `taskkill /T /F` actually reaps the backend & worker process tree.
+          const res = spawnSyncImpl("taskkill", ["/T", "/F", "/PID", String(proc.pid)], {
             stdio: "ignore",
             windowsHide: true,
+            timeout: 2_000,
           });
-          killer?.unref?.();
-          return;
+          if (!res?.error && res?.status === 0) return;
         } catch {
           // Fall back to direct SIGKILL below.
         }
@@ -355,6 +358,42 @@ export function createServerProcessManager({
     return true;
   }
 
+  /**
+   * Gracefully stop the backend server and wait until it exits (or force-kill
+   * at `forceKillTimeoutMs`). Marks `quitServerWaitDone` so a subsequent
+   * `before-quit` (e.g. from `autoUpdater.quitAndInstall`) will not call
+   * `event.preventDefault()`.
+   */
+  function stop() {
+    clearPoll();
+    clearStartupKillTimer();
+    const proc = serverProcess;
+    if (!proc || proc.exitCode !== null) {
+      quitServerWaitDone = true;
+      return Promise.resolve();
+    }
+    quitServerWaitDone = true;
+    return new Promise((resolve) => {
+      let settled = false;
+      const done = () => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(forceKillTimer);
+        resolve();
+      };
+      const forceKillTimer = setTimeout(() => {
+        forceKillProcessTree(proc);
+        done();
+      }, forceKillTimeoutMs);
+      forceKillTimer.unref?.();
+
+      proc.once("exit", done);
+      if (!requestGracefulStop(proc)) {
+        done();
+      }
+    });
+  }
+
   return {
     getPort: () => serverPort,
     getApiToken: () => apiToken,
@@ -362,6 +401,7 @@ export function createServerProcessManager({
     isReady: () => serverReady,
     getProcess: () => serverProcess,
     start,
+    stop,
     handleBeforeQuit,
   };
 }

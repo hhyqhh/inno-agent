@@ -6,7 +6,7 @@ import { basename, join } from "node:path";
 import type { WebSocketServer } from "ws";
 import { closeWordPreviews } from "./office/word-preview.js";
 import { prependLibreOfficeToPath } from "./office/engine-locator.js";
-import { getSharedUnoSidecarDiagnostics, killSharedUnoSidecar } from "./office/uno-sidecar.js";
+import { disposeSharedUnoSidecar, getSharedUnoSidecarDiagnostics } from "./office/uno-sidecar.js";
 import { applyProviderProxyBypass } from "./utils/proxy-bypass.js";
 import { flushAllJsonWrites, readText } from "./storage/file-store.js";
 import { closeStateDb, openStateDb, type StateDb } from "./storage/state-db.js";
@@ -256,11 +256,8 @@ export function createServerApp(options: ServerAppOptions): ServerApp {
 		if (!masterL3StorePromise) {
 			masterL3StorePromise = import("./memory/l3/sqlite-store.js")
 				.then(({ openL3Store }) => openL3Store(paths.l3DataDir))
-				.catch((err) => {
-					masterL3StorePromise = null;
-					logger.warn({ err }, "[inno-server] failed to open Master L3 store");
-					return null;
-				});
+				.then((store) => { if (!store) masterL3StorePromise = null; return store; })
+				.catch((err) => { masterL3StorePromise = null; logger.warn({ err }, "[inno-server] failed to open Master L3 store"); return null; });
 		}
 		return masterL3StorePromise;
 	}
@@ -605,13 +602,12 @@ export function createServerApp(options: ServerAppOptions): ServerApp {
 					setSessionArchivedAsync: sessionMetaStore.setSessionArchivedAsync,
 					deleteSessionArchiveAsync: sessionMetaStore.deleteSessionArchiveAsync,
 					deleteSessionOperations: (sessionId) => {
-						try {
-							if (stateDb && !stateDb.isClosed()) {
-								stateDb.deleteOperationsForSession(sessionId);
-							}
-						} catch (err) {
-							logger.warn({ err, sessionId }, "[inno-server] failed to delete session operation ledger rows");
-						}
+						try { if (stateDb && !stateDb.isClosed()) stateDb.deleteOperationsForSession(sessionId); }
+						catch (err) { logger.warn({ err, sessionId }, "[inno-server] failed to delete session operation ledger rows"); }
+					},
+					deleteSessionL3Index: async (sessionId) => {
+						try { (await getMasterL3Store())?.deleteSession(sessionId); }
+						catch (err) { logger.warn({ err, sessionId }, "[inno-server] failed to delete session L3 index rows"); }
 					},
 					readSessionContextUsage: sessionMetaStore.readSessionContextUsage,
 					deleteSessionContextUsage: sessionMetaStore.deleteSessionContextUsage,
@@ -647,6 +643,7 @@ export function createServerApp(options: ServerAppOptions): ServerApp {
 				search: {
 					dataDir, paths,
 					get workspaceRegistry() { return workspaceRegistry; },
+					readSessionArchiveMetadataAsync: sessionMetaStore.readSessionArchiveMetadataAsync,
 				},
 				jobs: jobsCtx,
 				plugins: {
@@ -750,7 +747,6 @@ export function createServerApp(options: ServerAppOptions): ServerApp {
 		channelLifecycle.stopDispatcher();
 		try { if (bootstrapped) terminalManager.closeAll(); } catch { /* best effort */ }
 		try { server.closeIdleConnections?.(); } catch { /* best effort */ }
-		killSharedUnoSidecar();
 	}
 
 	async function cleanupAsync(): Promise<void> {
@@ -762,7 +758,7 @@ export function createServerApp(options: ServerAppOptions): ServerApp {
 
 		const asyncCleanups: Promise<unknown>[] = [
 			getAgentExecutor().shutdown(), ...(activeHub ? [activeHub.shutdown()] : []),
-			closeMasterL3Store(), closeWordPreviews(), flushAllJsonWrites(),
+			disposeSharedUnoSidecar(), closeMasterL3Store(), closeWordPreviews(), flushAllJsonWrites(),
 			...(bootstrapped && runRecordStore ? [runRecordStore.flush()] : []),
 			...channelLifecycle.stopRealtimeChannels(),
 		];

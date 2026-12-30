@@ -12,7 +12,7 @@
  * documents do not survive a restart and callers see a clear error.
  */
 
-import { spawn, type ChildProcess } from "node:child_process";
+import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { createInterface, type Interface } from "node:readline";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -395,7 +395,7 @@ export class UnoSidecar {
 				}
 			} finally {
 				if (this.proc === targetProc) {
-					try { targetProc.kill(); } catch { /* already gone */ }
+					killSidecarProcessTree(targetProc);
 					this.handleExit(targetProc);
 				}
 			}
@@ -428,11 +428,7 @@ export class UnoSidecar {
 		const proc = this.proc;
 		this.handleExit();
 		if (!proc) return;
-		try {
-			proc.kill("SIGTERM");
-		} catch {
-			/* already gone */
-		}
+		killSidecarProcessTree(proc);
 	}
 }
 
@@ -444,10 +440,27 @@ export function getUnoSidecar(): UnoSidecar {
 	return shared;
 }
 
-/** Best-effort synchronous teardown of the shared sidecar (server shutdown). */
-export function killSharedUnoSidecar(): void {
-	shared?.killSync();
+function killSidecarProcessTree(proc: ChildProcess): void {
+	if (process.platform === "win32" && typeof proc.pid === "number" && proc.pid > 0) {
+		try {
+			const res = spawnSync("taskkill", ["/T", "/F", "/PID", String(proc.pid)], {
+				stdio: "ignore",
+				windowsHide: true,
+				timeout: 1_500,
+			});
+			if (!res.error && res.status === 0) return;
+		} catch {
+			// Fall back to direct kill below.
+		}
+	}
+	try { proc.kill("SIGTERM"); } catch { /* already gone */ }
+}
+
+/** Graceful asynchronous teardown of the shared sidecar (shuts down soffice cleanly on Windows too). */
+export async function disposeSharedUnoSidecar(): Promise<void> {
+	const current = shared;
 	shared = null;
+	if (current) await current.dispose();
 }
 
 /** Read-only diagnostics for the shared sidecar without lazily creating it. */

@@ -883,7 +883,7 @@ export class PiSessionRuntime {
 			try {
 				await this.switchToSession(sessionPath, { cwdOverride });
 				await this.alignConfiguredModelToSession(targetModel);
-				if (lifecycle?.shouldStart && !(await lifecycle.shouldStart())) {
+				if (lifecycle?.isCancellationRequested?.() || (lifecycle?.shouldStart && !(await lifecycle.shouldStart()))) {
 					outcome = { type: "aborted", reason: "cancelled_before_start", fullText: "" };
 				} else {
 					this.steerTracker.reset();

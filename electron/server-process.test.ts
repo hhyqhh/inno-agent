@@ -292,11 +292,11 @@ describe("electron/server-process", () => {
 		expect(manager.getProcess()).toBeNull();
 	});
 
-	it("sends stdin shutdown on Windows before-quit without abrupt proc.kill(), escalating to taskkill if hung", async () => {
+	it("sends stdin shutdown on Windows before-quit without abrupt proc.kill(), escalating to synchronous taskkill if hung", async () => {
 		vi.useFakeTimers();
 		const child = createFakeChildProcess({ withStdin: true });
-		const killer = Object.assign(new EventEmitter(), { unref: vi.fn() });
-		const spawnImpl = vi.fn((cmd: string) => (cmd === "taskkill" ? killer : child)) as any;
+		const spawnImpl = vi.fn(() => child) as any;
+		const spawnSyncImpl = vi.fn(() => ({ status: 0, error: undefined })) as any;
 		const appQuit = vi.fn();
 		let quitting = false;
 
@@ -309,6 +309,7 @@ describe("electron/server-process", () => {
 			configPath: "/tmp/.inno-agent/config/config.json",
 			isQuitting: () => quitting,
 			spawnImpl,
+			spawnSyncImpl,
 			fetchImpl: vi.fn().mockResolvedValue({ ok: true }) as any,
 			selectPortImpl: async () => 3000,
 			envTarget: {},
@@ -322,7 +323,39 @@ describe("electron/server-process", () => {
 		expect(child.kill).not.toHaveBeenCalled();
 
 		await vi.advanceTimersByTimeAsync(4500);
-		expect(spawnImpl).toHaveBeenCalledWith("taskkill", ["/T", "/F", "/PID", "4242"], expect.any(Object));
+		expect(spawnSyncImpl).toHaveBeenCalledWith(
+			"taskkill",
+			["/T", "/F", "/PID", "4242"],
+			expect.objectContaining({ timeout: 2000, windowsHide: true }),
+		);
 		expect(appQuit).toHaveBeenCalledOnce();
+	});
+
+	it("stops cleanly via stop() so subsequent before-quit does not preventDefault", async () => {
+		vi.useFakeTimers();
+		const child = createFakeChildProcess();
+		const manager = createServerProcessManager({
+			app: { isPackaged: false, quit: vi.fn(), exit: vi.fn() },
+			dialog: { showErrorBox: vi.fn() },
+			serverScript: "/app/dist/server.js",
+			innoHome: "/tmp/.inno-agent",
+			configDir: "/tmp/.inno-agent/config",
+			configPath: "/tmp/.inno-agent/config/config.json",
+			isQuitting: () => true,
+			spawnImpl: vi.fn(() => child) as any,
+			fetchImpl: vi.fn().mockResolvedValue({ ok: true }) as any,
+			selectPortImpl: async () => 3000,
+			envTarget: {},
+		});
+
+		await manager.start(vi.fn());
+		const stopPromise = manager.stop();
+		child.exitCode = 0;
+		child.emit("exit", 0, null);
+		await stopPromise;
+
+		const event = { preventDefault: vi.fn() };
+		expect(manager.handleBeforeQuit(event)).toBe(false);
+		expect(event.preventDefault).not.toHaveBeenCalled();
 	});
 });

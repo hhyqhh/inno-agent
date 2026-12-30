@@ -192,7 +192,7 @@ const FORBIDDEN_LEGACY_PACKAGES = new Set([
  * from `react/ui/index.ts`; never add new files or increase ceilings.
  */
 const RAW_BUTTON_CEILING: Readonly<Record<string, number>> = {
-	"react/App.tsx": 1,
+	"react/DesktopWindowControls.tsx": 1,
 	"react/btw/BtwComposer.tsx": 4,
 	"react/btw/BtwExchangeItem.tsx": 1,
 	"react/chat/AgentTraceTimeline.tsx": 1,

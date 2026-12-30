@@ -1,6 +1,5 @@
-import { lazy, memo, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
-import { Terminal as TerminalIcon } from "lucide-react";
 import { LayoutGroup } from "motion/react";
 import { useTranslation } from "react-i18next";
 import { useShallow } from "zustand/react/shallow";
@@ -21,7 +20,7 @@ import { ensureWorkspaceOpenSurface, reconcileWorkspaceAfterTabRemoved } from ".
 import { useNotebookStore } from "../stores/notebook-store.js";
 import type { SearchResult } from "../../../src/shared/search.js";
 import { ChatCenter } from "./ChatCenter.js";
-import { BtwHeaderControl } from "./chat/BtwHeaderControl.js";
+import { DesktopBtwControl, DesktopTerminalControl } from "./DesktopWindowControls.js";
 import { ScheduledRunBanner } from "./chat/ScheduledRunBanner.js";
 import type { ConversationSearchTarget } from "./chat/chat-scroll.js";
 import { SessionSidebar, startNewChat, type SidebarView } from "./SessionSidebar.js";
@@ -32,7 +31,7 @@ import { DesktopWindowChrome } from "./DesktopWindowChrome.js";
 import { WindowsTitleBar } from "./WindowsTitleBar.js";
 import { FeaturePage, PageSkeleton } from "./FeaturePage.js";
 import { scheduleIdlePagePreload } from "./page-prefetch.js";
-import { NoticeHost, PromptHost, pushNotice, Tooltip } from "./ui/index.js";
+import { NoticeHost, PromptHost, pushNotice } from "./ui/index.js";
 import {
 	CHAT_ONLY_BP,
 	CHAT_BASELINE_WIDTH,
@@ -57,45 +56,6 @@ import {
 const SettingsOverlay = lazy(() => import("./settings/SettingsOverlay.js").then((module) => ({ default: module.SettingsOverlay })));
 const Notebook = lazy(() => import("./Notebook.js").then((module) => ({ default: module.Notebook })));
 const SearchPanel = lazy(() => import("./SearchPanel.js").then((module) => ({ default: module.SearchPanel })));
-
-// Self-subscribing terminal toggle so terminal/surface updates do not re-render MainApp.
-const DesktopTerminalControl = memo(function DesktopTerminalControl() {
-	const { t } = useTranslation();
-	const terminalUi = useTerminalStore(useShallow((s) => ({ drawerOpen: s.drawerOpen, dockedCount: s.dockedTabs.length })));
-	const surface = useWorkspaceStore((s) => s.activeSurface);
-	const workspaceOpen = useAppStore((s) => s.workspaceMode !== "collapsed");
-	const open = terminalUi.drawerOpen || (workspaceOpen && surface === "terminal" && terminalUi.dockedCount > 0);
-	const label = t(open ? "terminal.collapse" : "terminal.expand");
-	const onToggle = () => {
-		const terminal = useTerminalStore.getState();
-		if (useAppStore.getState().workspaceMode === "collapsed") {
-			if (terminal.drawerOpen) terminal.setOpen(false);
-			else terminal.openInDrawer();
-		} else {
-			terminal.openInWorkspace();
-			useWorkspaceStore.getState().setActiveSurface("terminal");
-		}
-	};
-	return (
-		<Tooltip label={label} side="bottom">
-			<button type="button" className={`inno-window-chrome-button inno-window-chrome-terminal-button ${open ? "is-active" : ""}`} aria-label={label ?? ""} aria-pressed={open} onClick={onToggle}>
-				<TerminalIcon size={15} strokeWidth={1.8} />
-			</button>
-		</Tooltip>
-	);
-});
-
-// Self-subscribing "ask on the side" trigger so session changes do not re-render MainApp.
-const DesktopBtwControl = memo(function DesktopBtwControl() {
-	const session = useSessionsStore(
-		useShallow((s) => ({
-			currentSessionId: s.currentSessionId,
-			isWelcome: s.isWelcomeView(),
-		})),
-	);
-	if (session.isWelcome || !session.currentSessionId) return null;
-	return <BtwHeaderControl sessionId={session.currentSessionId} />;
-});
 
 function MainApp() {
 	const { t } = useTranslation();

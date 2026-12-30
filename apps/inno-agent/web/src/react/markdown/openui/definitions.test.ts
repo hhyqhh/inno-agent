@@ -18,6 +18,7 @@ import {
 	buildGenerativeUiSchemaParts,
 	buildGenerativeUiSystemPrompt,
 	DEFAULT_GENERATIVE_UI_CAPABILITIES,
+	patchHtmlViewCanvasResize,
 } from "./definitions.js";
 
 describe("generative UI definitions (intelligent-ui-library)", () => {
@@ -128,5 +129,20 @@ describe("generative UI definitions (intelligent-ui-library)", () => {
 		const langCoreZodPath = createRequire(require.resolve("@openuidev/lang-core")).resolve("zod/v4");
 		const langCoreZod = (await import(pathToFileURL(langCoreZodPath).href)) as typeof import("zod/v4");
 		expect(z.string()._zod.version).toEqual(langCoreZod.z.string()._zod.version);
+	});
+
+	it("patches canvas HtmlView widgets idempotently with a resize sync shim while leaving non-canvas HTML untouched", () => {
+		const plain = "<html><body><p>hello</p></body></html>";
+		expect(patchHtmlViewCanvasResize(plain)).toBe(plain);
+
+		const canvasHtml = "<html><body><canvas id='c'></canvas></body></html>";
+		const patched = patchHtmlViewCanvasResize(canvasHtml);
+		expect(patched).toContain("ResizeObserver");
+		expect(patched.indexOf("<script>")).toBeLessThan(patched.indexOf("</body>"));
+		expect(patchHtmlViewCanvasResize(patched)).toBe(patched);
+
+		const fragment = "<canvas id='c'></canvas><script>const ctx = c.getContext('2d');</script>";
+		expect(patchHtmlViewCanvasResize(fragment).endsWith("</script>")).toBe(true);
+		expect(patchHtmlViewCanvasResize(fragment).length).toBeGreaterThan(fragment.length);
 	});
 });

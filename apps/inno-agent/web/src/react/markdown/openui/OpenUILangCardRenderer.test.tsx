@@ -175,6 +175,26 @@ describe("OpenUI Lang card renderer (intelligent-ui-library)", () => {
 		expect(streamingCard.textContent).not.toContain("部分内容无法渲染");
 	});
 
+	it("mounts HtmlView outside hidden (display: none) when a streamed card settles so canvas layout stays accurate", async () => {
+		setCapabilities({ htmlView: true });
+		const partial = [
+			"```openui-lang",
+			"root = Col([view])",
+			'view = HtmlView("<canvas id=\'c\'></canvas>", 320, "Canvas Demo")',
+		].join("\n");
+		const closed = `${partial}\n\`\`\``;
+		const { container, rerender } = render(<MarkdownArtifact content={partial} streaming />);
+		await waitFor(() => expect(card(container).querySelector('[aria-busy="true"]')).not.toBeNull());
+		expect(card(container).querySelector("iframe")).toBeNull();
+
+		rerender(<MarkdownArtifact content={closed} streaming={false} />);
+		await waitFor(() => expect(card(container).querySelector("iframe")).not.toBeNull());
+		const iframe = card(container).querySelector("iframe")!;
+		expect(iframe.closest("[hidden]")).toBeNull();
+		await waitFor(() => expect(card(container).querySelector('[aria-busy="true"]')).toBeNull());
+		expect(iframe.closest("[hidden]")).toBeNull();
+	});
+
 	it("keeps a finished card interactive while a second card in the same turn is still building", async () => {
 		const twoCards = [
 			"```openui-lang",

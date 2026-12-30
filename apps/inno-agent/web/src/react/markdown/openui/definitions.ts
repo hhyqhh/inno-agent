@@ -136,6 +136,7 @@ const EXTRA_CAPABILITY_RULES: Record<GenerativeUiCapabilityKey, string[]> = {
 	htmlView: [
 		"HtmlView runs in a sandboxed iframe (`allow-scripts` only, no same-origin access) and may load external CDN assets.",
 		"For multi-step numerical iterations, physics/canvas simulations, or animations needing a loop (where openui-lang has no loops), prefer HtmlView over approximating with static Svg.",
+		"For `<canvas>` inside HtmlView, keep the backing store synced via `ResizeObserver` (ignoring 0x0 measurements) and map pointer coordinates from `getBoundingClientRect()` using the live logical canvas size so clicks stay aligned after layout or sidebar resizes.",
 	],
 	externalMedia: [
 		"Image and YouTube trigger outbound HTTPS requests. Use them only with URLs or video IDs provided by the user or a tool in this conversation; never invent one.",
@@ -298,10 +299,68 @@ function wrapSvgContainerForRuntime(component: (typeof intelligentComponents)[nu
 	});
 }
 
+const HTML_VIEW_CANVAS_RE = /<canvas\b|\bgetContext\s*\(/i;
+const HTML_VIEW_CLOSING_BODY_RE = /<\/body\s*>/gi;
+
+// OpenUI's `HtmlView` prepends `<meta>`, `<style>`, `REPORTER`, and `STAY`
+// before the model's `<!doctype html><html><head><style>...`. In Chromium,
+// that can run an inline canvas script while `innerWidth`/`innerHeight` are
+// already final (e.g. 900x540) yet `canvas.getBoundingClientRect()` is still
+// 0x0, causing fallback sizing (e.g. 640x420) with no follow-up `window`
+// `resize` event — skewing pointer coordinates permanently. Inject a tiny
+// ResizeObserver/load sync shim strictly for canvas widgets at runtime (never
+// in the prompt/schema) so both new and saved historical cards stay aligned.
+const HTML_VIEW_CANVAS_RESIZE_SHIM =
+	'<script>(function(){function s(){try{window.dispatchEvent(new Event("resize"))}catch(e){}}function b(c){var r=c.getBoundingClientRect();if(r.width<=0||r.height<=0)return false;var x=c.width/r.width,y=c.height/r.height,m=Math.max(window.devicePixelRatio||1,2)+0.05;return !isFinite(x)||!isFinite(y)||Math.abs(x-y)>0.02||x<0.98||y<0.98||x>m||y>m}var f=new WeakSet();function k(){var a=document.getElementsByTagName("canvas");for(var i=0;i<a.length;i++){var c=a[i];if(!f.has(c)&&b(c)){f.add(c);s()}}}addEventListener("load",function(){k();requestAnimationFrame(k)});if(typeof ResizeObserver==="function"){var p=new WeakMap(),o=new ResizeObserver(function(es){var d=false;for(var i=0;i<es.length;i++){var e=es[i],t=e.target,cr=e.contentRect,w=Math.round(cr.width),h=Math.round(cr.height);if(w<=0||h<=0)continue;var old=p.get(t);if(old&&(old[0]!==w||old[1]!==h))d=true;else if(!old&&!f.has(t)&&b(t)){f.add(t);d=true}p.set(t,[w,h])}if(d)s()});var w=function(){var a=document.getElementsByTagName("canvas");for(var i=0;i<a.length;i++)o.observe(a[i])};w();addEventListener("load",w)}})()</script>';
+
+/** @internal Injects a canvas resize-sync shim into `HtmlView` HTML containing canvas usage. */
+export function patchHtmlViewCanvasResize(html: string): string {
+	if (!html || !HTML_VIEW_CANVAS_RE.test(html)) return html;
+	if (html.includes(HTML_VIEW_CANVAS_RESIZE_SHIM)) return html;
+	let insertAt = -1;
+	HTML_VIEW_CLOSING_BODY_RE.lastIndex = 0;
+	for (;;) {
+		const match = HTML_VIEW_CLOSING_BODY_RE.exec(html);
+		if (!match) break;
+		insertAt = match.index;
+	}
+	return insertAt >= 0
+		? `${html.slice(0, insertAt)}${HTML_VIEW_CANVAS_RESIZE_SHIM}${html.slice(insertAt)}`
+		: `${html}${HTML_VIEW_CANVAS_RESIZE_SHIM}`;
+}
+
+function wrapHtmlViewForRuntime(component: (typeof intelligentComponents)[number]) {
+	const upstream = component as unknown as {
+		name: string;
+		description: string;
+		props: z.ZodObject<Record<string, z.ZodTypeAny>>;
+		component: (args: {
+			props: Record<string, unknown> & { html?: unknown };
+			renderNode: (node: unknown) => unknown;
+			statementId?: string;
+		}) => unknown;
+	};
+	return defineComponent({
+		name: upstream.name,
+		description: upstream.description,
+		props: upstream.props,
+		component: (args) => {
+			if (typeof args.props.html !== "string") return upstream.component(args) as never;
+			const patched = patchHtmlViewCanvasResize(args.props.html);
+			if (patched === args.props.html) return upstream.component(args) as never;
+			return upstream.component({
+				...args,
+				props: { ...args.props, html: patched },
+			}) as never;
+		},
+	});
+}
+
 function wrapComponentForRuntime(component: (typeof intelligentComponents)[number]) {
 	if (component.name === "Card") return wrapCardForRuntime(component);
 	if (component.name === "Text") return wrapTextForRuntime(component);
 	if (component.name === "Svg" || component.name === "G") return wrapSvgContainerForRuntime(component);
+	if (component.name === "HtmlView") return wrapHtmlViewForRuntime(component);
 	return component;
 }
 

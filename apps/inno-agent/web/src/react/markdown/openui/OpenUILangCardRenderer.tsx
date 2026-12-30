@@ -185,14 +185,18 @@ export function OpenUILangCardRenderer(props: CustomRendererProps) {
 	// while the newly mounted Renderer parses the finished program, avoiding a
 	// 0px height collapse without ever mounting Renderer mid-stream.
 	const showBuildingCard = !showSource && (isBuilding || (everBuiltRef.current && !parseSettled));
+	const isSettlingInlineMount = showBuildingCard && !isBuilding;
 	const wasHoldingPlaceholderRef = useRef(showBuildingCard);
+	const wasBuildingRef = useRef(isBuilding);
 
 	// Use `useLayoutEffect` so the reveal event registers the scroll anchor and
 	// enters `opacity-0` before `ResizeObserver` and paint — eliminating the
 	// one-frame jump-to-bottom-then-snap-back flicker.
 	useLayoutEffect(() => {
 		const prevHolding = wasHoldingPlaceholderRef.current;
+		const prevBuilding = wasBuildingRef.current;
 		wasHoldingPlaceholderRef.current = showBuildingCard;
+		wasBuildingRef.current = isBuilding;
 		if (isBuilding) {
 			setParseSettled(false);
 			setHasRoot(false);
@@ -200,8 +204,15 @@ export function OpenUILangCardRenderer(props: CustomRendererProps) {
 			setRevealPhase("idle");
 			return;
 		}
+		// Anchor the scroll container as soon as a live-built card enters layout
+		// (kept out of `display: none` so HtmlView iframes measure real geometry).
+		if (prevBuilding && !showSource && !isFatalFailure) {
+			cardRootRef.current?.dispatchEvent(new Event("inno:openui-card-reveal", { bubbles: true }));
+		}
 		if (showBuildingCard || !prevHolding || showSource || isFatalFailure || !hasRoot) return;
-		cardRootRef.current?.dispatchEvent(new Event("inno:openui-card-reveal", { bubbles: true }));
+		if (!prevBuilding) {
+			cardRootRef.current?.dispatchEvent(new Event("inno:openui-card-reveal", { bubbles: true }));
+		}
 		setRevealPhase("entering");
 		const rafId = requestAnimationFrame(() => setRevealPhase("shown"));
 		const doneTimer = setTimeout(() => setRevealPhase("idle"), 280);
@@ -419,16 +430,28 @@ export function OpenUILangCardRenderer(props: CustomRendererProps) {
 					</Button>
 				</div>
 			) : null}
-			<div className="relative">
+			<div className={showBuildingCard ? "relative min-h-[24rem]" : "relative"}>
 				{showBuildingCard ? (
 					<div
 						aria-busy="true"
-						className="flex min-h-[24rem] items-center justify-center rounded-xl border border-dashed border-inno-border bg-inno-surface-muted/30 px-6 py-8"
+						className={
+							isSettlingInlineMount
+								? "pointer-events-none absolute inset-0 z-10 flex min-h-[24rem] items-center justify-center rounded-xl border border-dashed border-inno-border bg-inno-surface-muted/30 px-6 py-8"
+								: "flex min-h-[24rem] items-center justify-center rounded-xl border border-dashed border-inno-border bg-inno-surface-muted/30 px-6 py-8"
+						}
 					>
 						{placeholderBody}
 					</div>
 				) : null}
-				<div hidden={!hasRoot || showSource || isBuilding} className={revealClass}>
+				{/* Never mount Renderer/HtmlView inside `hidden` (`display: none`) on first
+				    commit: Chromium can parse srcdoc scripts with `innerWidth > 0` while
+				    `canvas.getBoundingClientRect()` is still 0x0 and never fire `resize`
+				    after un-hiding, freezing fallback canvas dimensions and skewing pointer
+				    coordinates. Reserve `hidden` strictly for source toggles / streaming. */}
+				<div
+					hidden={showSource || isBuilding}
+					className={isSettlingInlineMount ? "pointer-events-none opacity-0 translate-y-1 motion-reduce:translate-y-0" : revealClass}
+				>
 					{inlineCard}
 				</div>
 				{showFadingPlaceholder ? (

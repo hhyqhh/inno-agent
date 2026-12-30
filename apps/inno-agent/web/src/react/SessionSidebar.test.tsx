@@ -1582,6 +1582,7 @@ describe("Sidebar & Search typography and hover-height regression guards", () =>
 		vi.unstubAllGlobals();
 		localStorage.clear();
 		useSessionsStore.setState(useSessionsStore.getInitialState(), true);
+		useWorkspaceStore.setState({ activeWorkspaceId: null });
 		setTestWorkspaces([]);
 		useChatStore.setState({ chatQueue: [] });
 	});
@@ -1803,6 +1804,9 @@ describe("Sidebar & Search typography and hover-height regression guards", () =>
 	});
 
 	it("opens a modal dialog for renaming sessions and workspaces without inline inputs", async () => {
+		// Mark ws-rename active so useSidebarGroups keeps the workspace expanded
+		// instead of triggering a 180ms Collapsible unmount race on cold localStorage.
+		useWorkspaceStore.setState({ activeWorkspaceId: "ws-rename" });
 		setTestWorkspaces([
 			{
 				id: "ws-rename",
@@ -1895,6 +1899,7 @@ describe("Sidebar & Search typography and hover-height regression guards", () =>
 			});
 		} finally {
 			clearNotices();
+			useWorkspaceStore.setState({ activeWorkspaceId: null });
 			useSessionsStore.setState(useSessionsStore.getInitialState(), true);
 			useWorkspacesStore.setState(useWorkspacesStore.getInitialState(), true);
 		}

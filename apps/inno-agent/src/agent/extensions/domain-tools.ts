@@ -100,6 +100,7 @@ export function registerDomainTools(
 		const practiceTools = createPracticeTools({
 			registry: deps?.workspaceRegistry,
 			getCurrentSessionId: deps?.getCurrentSessionId,
+			dangerousPathsGuarded: true,
 			resolveActiveWorkspace: deps?.getTurnWorkspaceSnapshot
 				? () => {
 					const snap = deps.getTurnWorkspaceSnapshot?.();

@@ -5,12 +5,19 @@ import { dirname, resolve } from "node:path";
 import { defineInnoTool, toolObj } from "../shared/define-inno-tool.js";
 import { resolveContainedPathAsync } from "../utils/path-safety.js";
 import type { WorkspaceRegistry } from "../workspace/workspace-registry.js";
+import { checkWorkspaceMutationPath, classifyDangerousWorkspacePath } from "./workspace-path-guard.js";
 
 export interface PracticeToolDeps {
 	registry?: WorkspaceRegistry;
 	getCurrentSessionId?: () => string;
 	/** Direct active workspace resolver (used in worker-pool mode via TurnWorkspaceSnapshot). */
 	resolveActiveWorkspace?: () => { workspaceId: string; workspaceRoot: string } | null;
+	/**
+	 * Set true only when an upstream `tool_call` guard (`workspace-guard.ts`)
+	 * has already routed dangerous workspace paths through user approval.
+	 * Git metadata remains hard-blocked unconditionally.
+	 */
+	dangerousPathsGuarded?: boolean;
 }
 
 const FileSchema = toolObj({
@@ -38,6 +45,8 @@ export interface CreatePracticeLabParams {
 export interface CreatePracticeLabDeps {
 	workspaceId: string;
 	workspaceRoot: string | null;
+	/** True when an upstream approval guard already vetted sensitive paths. */
+	allowDangerousPaths?: boolean;
 }
 
 /** Pure async domain kernel for `create_practice_lab`, decoupled from workspace registry closures. */
@@ -67,6 +76,22 @@ export async function executeCreatePracticeLab(
 
 	for (const file of params.files) {
 		const rel = file.path.trim().replace(/^\/+/, "");
+		const mutationCheck = checkWorkspaceMutationPath(workspaceRoot, rel);
+		if (!mutationCheck.allowed) {
+			errors.push(
+				mutationCheck.reason === "git_metadata"
+					? `Blocked Git metadata write: ${file.path}`
+					: `Path escapes workspace: ${file.path}`,
+			);
+			continue;
+		}
+		if (!deps.allowDangerousPaths) {
+			const danger = classifyDangerousWorkspacePath(mutationCheck.relativePath ?? rel);
+			if (danger.dangerous) {
+				errors.push(`Blocked sensitive workspace path (${danger.reason ?? "sensitive"}): ${file.path}`);
+				continue;
+			}
+		}
 		const abs = rel && rel !== "." ? await resolveContainedPathAsync(workspaceRoot, rel) : null;
 		if (!abs || abs === resolve(workspaceRoot)) {
 			errors.push(`Path escapes workspace: ${file.path}`);
@@ -137,7 +162,11 @@ export function createPracticeTools(deps: PracticeToolDeps): ToolDefinition[] {
 				workspaceId = "unknown";
 				workspaceRoot = null;
 			}
-			return executeCreatePracticeLab(params, { workspaceId, workspaceRoot });
+			return executeCreatePracticeLab(params, {
+				workspaceId,
+				workspaceRoot,
+				allowDangerousPaths: deps.dangerousPathsGuarded,
+			});
 		},
 	});
 

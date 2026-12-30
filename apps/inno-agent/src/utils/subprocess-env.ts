@@ -137,11 +137,28 @@ export function sanitizeSubprocessEnv(
 	const out: NodeJS.ProcessEnv = { ...base };
 	const removed: string[] = [];
 	const allowUpper = new Set((policy.allowlist ?? []).map((name) => name.toUpperCase()));
+	// Capture Inno's config directory before Layer A strips PI_CODING_AGENT_DIR /
+	// INNO_CONFIG_DIR so we also strip XDG_CONFIG_HOME / APPDATA when an
+	// integration (e.g. pi-literature-review) redirected them to configDir.
+	const innoConfigDirs = new Set(
+		[base.PI_CODING_AGENT_DIR, base.INNO_CONFIG_DIR]
+			.filter((v): v is string => typeof v === "string" && v.trim().length > 0)
+			.map((v) => v.trim()),
+	);
 
 	for (const key of Object.keys(out)) {
 		const upper = key.toUpperCase();
 		// Layer A: unconditionally strip Inno/PI runtime boundary variables.
 		if (BOUNDARY_KEYS_UPPER.has(upper)) {
+			delete out[key];
+			removed.push(key);
+			continue;
+		}
+		if (
+			(upper === "XDG_CONFIG_HOME" || upper === "APPDATA")
+			&& typeof out[key] === "string"
+			&& innoConfigDirs.has(out[key]!.trim())
+		) {
 			delete out[key];
 			removed.push(key);
 			continue;

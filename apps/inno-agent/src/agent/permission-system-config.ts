@@ -103,6 +103,14 @@ function buildGitMetadataDenies(): Record<(typeof GIT_METADATA_PATTERNS)[number]
 /** Marker written next to the policy file once the Git hardening migration
  *  has run, so a later deliberate user edit is not reverted on every boot. */
 const GIT_HARDENING_MARKER = ".inno-git-hardening-v1";
+/** Marker written once secret-bearing runtime config path denies are migrated. */
+const SECRET_PATHS_HARDENING_MARKER = ".inno-secret-paths-hardening-v2";
+
+const SECRET_CONFIG_PATH_DENIES = {
+	"**/web-search.json": { action: "deny", reason: "web-search.json contains search provider API keys." },
+	"**/pi-literature-review/config.json": { action: "deny", reason: "pi-literature-review config.json contains API keys." },
+	"**/models.json": { action: "deny", reason: "models.json may contain model provider API keys." },
+} as const;
 
 const MANAGED_DEFAULT = {
 	authorizerChain: [INNO_WEB_AUTHORIZER_NAME],
@@ -148,6 +156,7 @@ const MANAGED_DEFAULT = {
 			"**/.inno-agent/config/*": { action: "deny", reason: "Inno Agent runtime config files contain secrets." },
 			"**/mcp-adapter.json": { action: "deny", reason: "MCP configuration may contain server credentials and tokens." },
 			"**/auth.json": { action: "deny", reason: "auth.json contains authentication tokens." },
+			...SECRET_CONFIG_PATH_DENIES,
 			// Host credential and shell history files (aligned with minimax-code fs-permission.ts).
 			"~/.ssh/*": "deny",
 			"~/.aws/*": "deny",
@@ -297,30 +306,67 @@ function hardenPermissionPolicyAgainstGitExecution(policy: Record<string, unknow
 	return changed;
 }
 
+function hardenPermissionPolicyAgainstSecretConfigReads(policy: Record<string, unknown>): boolean {
+	let changed = false;
+	if (!isRecord(policy.permission)) {
+		policy.permission = {};
+		changed = true;
+	}
+	const permission = policy.permission as Record<string, unknown>;
+	const existing = permission.path;
+	const pathRules: Record<string, unknown> = isRecord(existing)
+		? existing
+		: typeof existing === "string"
+			? { "*": existing }
+			: {};
+	if (pathRules !== existing) changed = true;
+	for (const [pattern, rule] of Object.entries(SECRET_CONFIG_PATH_DENIES)) {
+		if (ruleAction(pathRules[pattern]) !== "deny") {
+			pathRules[pattern] = rule;
+			changed = true;
+		}
+	}
+	permission.path = pathRules;
+	return changed;
+}
+
 function migrateExistingPermissionConfig(configPath: string): void {
-	const markerPath = join(dirname(configPath), GIT_HARDENING_MARKER);
-	if (existsSync(markerPath)) return;
+	const dir = dirname(configPath);
+	const gitMarkerPath = join(dir, GIT_HARDENING_MARKER);
+	const secretMarkerPath = join(dir, SECRET_PATHS_HARDENING_MARKER);
+	const needGitMigration = !existsSync(gitMarkerPath);
+	const needSecretMigration = !existsSync(secretMarkerPath);
+	if (!needGitMigration && !needSecretMigration) return;
 	let parsed: unknown;
 	try {
 		parsed = JSON.parse(readFileSync(configPath, "utf-8"));
 	} catch (err) {
 		// Hand-edited JSONC or a corrupt file: never clobber it. The
-		// workspace path guard still blocks Git metadata writes.
-		logger.warn({ err, configPath }, "could not parse pi-permission-system config for the Git hardening migration; review git allow rules manually");
+		// workspace path guard still blocks Git metadata writes & configDir reads.
+		logger.warn({ err, configPath }, "could not parse pi-permission-system config for security migration; review allow/deny rules manually");
 		return;
 	}
 	if (!isRecord(parsed)) return;
-	if (hardenPermissionPolicyAgainstGitExecution(parsed)) {
-		writeFileSync(configPath, JSON.stringify(parsed, null, 2) + "\n", "utf-8");
+	let changed = false;
+	if (needGitMigration && hardenPermissionPolicyAgainstGitExecution(parsed)) {
+		changed = true;
 		logger.warn({ configPath }, "migrated pi-permission-system policy: removed auto-allowed git commands and denied Git metadata writes");
 	}
-	writeFileSync(markerPath, "", "utf-8");
+	if (needSecretMigration && hardenPermissionPolicyAgainstSecretConfigReads(parsed)) {
+		changed = true;
+		logger.warn({ configPath }, "migrated pi-permission-system policy: denied reads of web-search.json, pi-literature-review/config.json, and models.json");
+	}
+	if (changed) {
+		writeFileSync(configPath, JSON.stringify(parsed, null, 2) + "\n", "utf-8");
+	}
+	if (needGitMigration) writeFileSync(gitMarkerPath, "", "utf-8");
+	if (needSecretMigration) writeFileSync(secretMarkerPath, "", "utf-8");
 }
 
 /**
  * Write the managed default config if the user has no
  * extensions/pi-permission-system/config.json yet. An existing file is left
- * alone except for the one-time Git hardening security migration.
+ * alone except for one-time security hardening migrations.
  */
 export function ensurePermissionSystemConfig(configDir: string): void {
 	const configPath = join(configDir, PERMISSION_SYSTEM_CONFIG_RELATIVE_PATH);
@@ -332,6 +378,7 @@ export function ensurePermissionSystemConfig(configDir: string): void {
 		mkdirSync(dirname(configPath), { recursive: true });
 		writeFileSync(configPath, JSON.stringify(MANAGED_DEFAULT, null, 2) + "\n", "utf-8");
 		writeFileSync(join(dirname(configPath), GIT_HARDENING_MARKER), "", "utf-8");
+		writeFileSync(join(dirname(configPath), SECRET_PATHS_HARDENING_MARKER), "", "utf-8");
 		logger.info({ configPath }, "wrote managed pi-permission-system default config");
 	} catch (err) {
 		// Non-fatal: the plugin still loads with its own (least-privilege)

@@ -168,12 +168,24 @@ async function registerPermissionSystemPlugin(
 							name: string,
 							authorize: (details: PermissionAskDetails) => Promise<{ kind: string; reason?: string }>,
 						) => () => void;
+						registerToolAccessExtractor?: (
+							toolName: string,
+							extractor: (input: Record<string, unknown>) => string | undefined,
+						) => () => void;
 				  }
 				| undefined)
 		| undefined;
 	if (typeof getPermissionsService !== "function") {
 		throw new Error("getPermissionsService export not found");
 	}
+	const CUSTOM_TOOL_PATH_EXTRACTORS: ReadonlyArray<[string, (input: Record<string, unknown>) => string | undefined]> = [
+		["parse_document", (input) => (typeof input.filePath === "string" ? input.filePath : undefined)],
+		["ocr_image", (input) => (typeof input.filePath === "string" ? input.filePath : undefined)],
+		["l2_archive", (input) => (typeof input.filePath === "string" ? input.filePath : undefined)],
+		["send_file_to_channel", (input) => (typeof input.filePath === "string" ? input.filePath : undefined)],
+		["office_edit_document", (input) => (typeof input.saveAs === "string" ? input.saveAs : undefined)],
+	];
+	const WIRED_SESSIONS_MAX = 256;
 	const wiredSessions = new Set<string | null>();
 	pi.events.on("permissions:ready", (data: unknown) => {
 		try {
@@ -187,6 +199,19 @@ async function registerPermissionSystemPlugin(
 				}
 				return pBridge.authorize(details);
 			});
+			if (typeof service.registerToolAccessExtractor === "function") {
+				for (const [toolName, extractor] of CUSTOM_TOOL_PATH_EXTRACTORS) {
+					try {
+						service.registerToolAccessExtractor(toolName, extractor);
+					} catch (extractorErr) {
+						logger.debug({ err: extractorErr, toolName }, "skipped duplicate permission path extractor registration");
+					}
+				}
+			}
+			if (wiredSessions.size >= WIRED_SESSIONS_MAX) {
+				const oldest = wiredSessions.values().next().value;
+				if (oldest !== undefined) wiredSessions.delete(oldest);
+			}
 			wiredSessions.add(sessionId);
 		} catch (err) {
 			logger.warn({ err }, "Failed to register inno-web permission authorizer");
@@ -194,6 +219,30 @@ async function registerPermissionSystemPlugin(
 	});
 	pi.events.on("permissions:decision", (data: unknown) => {
 		logger.child({ module: "observability" }).debug({ permissionDecision: data }, "permission decision");
+	});
+}
+
+const PERMISSION_FAIL_CLOSED_TOOLS = new Set([
+	"bash",
+	"subagent",
+	"act_ui",
+	"launch_browser",
+	"navigate_browser",
+	"evaluate_browser",
+	"skill_generator_save",
+	"create_practice_lab",
+	"write",
+	"edit",
+]);
+
+/** Install a fail-closed fallback tool guard when pi-permission-system fails to load. */
+export function installPermissionFailClosedGuard(pi: ExtensionAPI): void {
+	pi.on("tool_call", async (event) => {
+		if (!PERMISSION_FAIL_CLOSED_TOOLS.has(event.toolName)) return undefined;
+		return {
+			block: true,
+			reason: "Permission system failed to load; high-risk tool execution is blocked fail-closed. Check server logs and restart.",
+		};
 	});
 }
 
@@ -254,7 +303,8 @@ export async function registerBundledPlugins(
 		try {
 			await registerPermissionSystemPlugin(pi, configHolder, paths, pBridge);
 		} catch (err) {
-			logger.warn({ err }, "Failed to load pi-permission-system extension");
+			logger.error({ err }, "Failed to load pi-permission-system extension; installing fail-closed tool guard");
+			installPermissionFailClosedGuard(pi);
 		}
 	}
 

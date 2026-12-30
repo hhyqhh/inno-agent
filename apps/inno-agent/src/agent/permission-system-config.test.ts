@@ -39,6 +39,9 @@ describe("permission-system-config", () => {
 			expect(policy.permission.evaluate_browser).toBe("ask");
 			expect(policy.permission.bash["sudo *"]).toBe("deny");
 			expect(policy.permission.path["~/.ssh/*"]).toBe("deny");
+			expect(policy.permission.path["**/web-search.json"]).toMatchObject({ action: "deny" });
+			expect(policy.permission.path["**/pi-literature-review/config.json"]).toMatchObject({ action: "deny" });
+			expect(policy.permission.path["**/models.json"]).toMatchObject({ action: "deny" });
 		});
 
 		it("does not auto-allow Git commands that can execute repository-controlled commands", () => {
@@ -119,6 +122,9 @@ describe("permission-system-config", () => {
 			expect(migrated.permission.bash["git log *"]).toBe("ask");
 			expect(migrated.permission.bash["npm *"]).toBe("allow");
 			expect(migrated.permission.path["custom.txt"]).toBe("deny");
+			expect(migrated.permission.path["**/web-search.json"]).toMatchObject({ action: "deny" });
+			expect(migrated.permission.path["**/pi-literature-review/config.json"]).toMatchObject({ action: "deny" });
+			expect(migrated.permission.path["**/models.json"]).toMatchObject({ action: "deny" });
 			expect(migrated.debugLog).toBe(true);
 			for (const pattern of GIT_METADATA_PATTERNS) {
 				expect(migrated.permission.path_write[pattern]).toMatchObject({ action: "deny" });

@@ -45,6 +45,32 @@ describe("sanitizeSubprocessEnv", () => {
 		expect(removed).toContain("INNO_API_TOKEN");
 	});
 
+	it("strips XDG_CONFIG_HOME and APPDATA only when redirected to Inno configDir", () => {
+		const redirected = sanitizeSubprocessEnv(
+			{
+				PATH: "/usr/bin",
+				PI_CODING_AGENT_DIR: "/tmp/inno/config",
+				XDG_CONFIG_HOME: "/tmp/inno/config",
+				APPDATA: "/tmp/inno/config",
+			},
+			{ mode: "scrub" },
+		);
+		expect(redirected.env.XDG_CONFIG_HOME).toBeUndefined();
+		expect(redirected.env.APPDATA).toBeUndefined();
+
+		const normal = sanitizeSubprocessEnv(
+			{
+				PATH: "/usr/bin",
+				PI_CODING_AGENT_DIR: "/tmp/inno/config",
+				XDG_CONFIG_HOME: "/Users/alice/.config",
+				APPDATA: "C:\\Users\\alice\\AppData\\Roaming",
+			},
+			{ mode: "scrub" },
+		);
+		expect(normal.env.XDG_CONFIG_HOME).toBe("/Users/alice/.config");
+		expect(normal.env.APPDATA).toBe("C:\\Users\\alice\\AppData\\Roaming");
+	});
+
 	it("scrubs parent provider/channel secrets while preserving user dev tokens in scrub mode", () => {
 		const { env } = sanitizeSubprocessEnv(
 			{

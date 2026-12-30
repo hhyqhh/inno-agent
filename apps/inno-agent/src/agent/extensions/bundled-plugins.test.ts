@@ -1,5 +1,11 @@
-import { describe, expect, it } from "vitest";
-import { buildInnoQuestionParamsSchema, INNO_QUESTION_MAX_HEADER_LENGTH } from "./bundled-plugins.js";
+import { describe, expect, it, vi } from "vitest";
+import type { ExtensionAPI, ToolDefinition } from "@earendil-works/pi-coding-agent";
+import {
+	buildInnoQuestionParamsSchema,
+	INNO_QUESTION_MAX_HEADER_LENGTH,
+	installPermissionFailClosedGuard,
+} from "./bundled-plugins.js";
+import { wrapSandboxExtension } from "./sandbox-bash-adapter.js";
 
 describe("buildInnoQuestionParamsSchema", () => {
 	it("tightens header maxLength and description without mutating the upstream schema", () => {
@@ -36,5 +42,48 @@ describe("buildInnoQuestionParamsSchema", () => {
 		expect(tailoredHeader.header?.description).toContain("1-2 short English words");
 		expect(baseHeader.header?.maxLength).toBe(16);
 		expect(baseHeader.header?.description).toBe("Upstream English-only description");
+	});
+});
+
+describe("fail-closed security guards and sandbox bash wrapper", () => {
+	it("installPermissionFailClosedGuard blocks high-risk tools while allowing read-only tools", async () => {
+		const handlers: Array<(event: { toolName: string }) => Promise<{ block: boolean; reason?: string } | undefined>> = [];
+		const pi = {
+			on: (event: string, fn: (typeof handlers)[number]) => {
+				if (event === "tool_call") handlers.push(fn);
+			},
+		} as unknown as ExtensionAPI;
+
+		installPermissionFailClosedGuard(pi);
+		expect(await handlers[0]({ toolName: "bash" })).toMatchObject({ block: true });
+		expect(await handlers[0]({ toolName: "create_practice_lab" })).toMatchObject({ block: true });
+		expect(await handlers[0]({ toolName: "skill_generator_save" })).toMatchObject({ block: true });
+		expect(await handlers[0]({ toolName: "read" })).toBeUndefined();
+	});
+
+	it("wrapSandboxExtension enforces default/max bash timeout and strips description param", async () => {
+		const upstreamExec = vi.fn(async () => ({ content: [{ type: "text" as const, text: "ok" }], details: {} }));
+		const registered: ToolDefinition[] = [];
+		const pi = {
+			registerTool: (tool: ToolDefinition) => registered.push(tool),
+		} as unknown as ExtensionAPI;
+
+		const wrapped = wrapSandboxExtension((extPi) => {
+			extPi.registerTool({
+				name: "bash",
+				label: "bash (sandboxed)",
+				description: "Run bash.",
+				parameters: {} as ToolDefinition["parameters"],
+				execute: upstreamExec,
+			});
+		});
+		wrapped(pi);
+
+		const bashTool = registered.find((t) => t.name === "bash")!;
+		await bashTool.execute("c1", { command: "echo hi", description: "Say hi" } as never, undefined, undefined, {} as never);
+		expect(upstreamExec).toHaveBeenCalledWith("c1", { command: "echo hi", timeout: 60 }, undefined, undefined, {});
+
+		await bashTool.execute("c2", { command: "sleep 1", timeout: 9999 } as never, undefined, undefined, {} as never);
+		expect(upstreamExec).toHaveBeenLastCalledWith("c2", { command: "sleep 1", timeout: 600 }, undefined, undefined, {});
 	});
 });

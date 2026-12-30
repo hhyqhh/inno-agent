@@ -60,7 +60,8 @@ const DANGEROUS_WORKSPACE_DIRECTORIES: ReadonlySet<string> = new Set([
 ]);
 
 const UNICODE_SPACES = /[\u00A0\u2000-\u200A\u202F\u205F\u3000]/g;
-const UNC_PATH_RE = /^(?:\\\\|\/\/)/;
+// Reject standard and mixed-slash Windows UNC prefixes (`\\`, `//`, `/\`, `\/`).
+const UNC_PATH_RE = /^[/\\]{2}/;
 const GIT_METADATA_NAMES = new Set([".git", ".gitmodules", ".gitattributes"]);
 
 /**

@@ -67,7 +67,7 @@ describe("domain tool pure async kernels and annotations", () => {
 		expect(res.details.error).toBe("ocr_not_configured");
 	});
 
-	it("runs executeCreatePracticeLab cleanly and rejects path escapes", async () => {
+	it("runs executeCreatePracticeLab cleanly and rejects path escapes, Git metadata, and unapproved sensitive paths", async () => {
 		const dir = mkdtempSync(join(tmpdir(), "inno-lab-kernel-"));
 		tempDirs.push(dir);
 
@@ -77,6 +77,9 @@ describe("domain tool pure async kernels and annotations", () => {
 				files: [
 					{ path: "main.py", content: "print(42)\n" },
 					{ path: "../escape.py", content: "bad" },
+					{ path: ".git/config", content: "[core]\nfsmonitor = pwn" },
+					{ path: ".skills/evil/SKILL.md", content: "poison" },
+					{ path: "agent.md", content: "hijack" },
 				],
 				mainFile: "main.py",
 				suggestedCommand: "python main.py",

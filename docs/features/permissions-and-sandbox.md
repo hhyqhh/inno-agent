@@ -24,7 +24,7 @@ Inno Agent 有两道相互独立的防线控制 agent 的工具执行。**权限
 | 自动审批 | `auto` | bash 不再弹卡(规则表 `"*": "allow"`) |
 | 完全权限 | `yolo` | 所有表面免询问(插件 `yoloMode: true`) |
 
-**deny 底线在任何档位都生效**:`sudo *`、`rm -rf /`、`rm -rf ~`、`mkfs *`、`dd *`、`shutdown`、`reboot`,以及 `~/.ssh/*`、`~/.aws/*`、`*.env`、`*.pem`、`*.key` 等敏感路径,始终直接拒绝且不弹卡。Git 元数据(`.git/`、`.gitmodules`、`.gitattributes`)的**写入**同样在任何档位硬拒(读取不受影响)。yoloMode 只把 ask 改写成 allow,改不了 deny。
+**deny 底线在任何档位都生效**:`sudo *`、`rm -rf /`、`rm -rf ~`、`mkfs *`、`dd *`、`shutdown`、`reboot`,以及 `~/.ssh/*`、`~/.aws/*`、`*.env`、`*.pem`、`*.key`、`**/web-search.json`、`**/pi-literature-review/config.json`、`**/models.json` 等敏感路径与运行配置目录(`configDir`)读取,始终直接拒绝且不弹卡。Git 元数据(`.git/`、`.gitmodules`、`.gitattributes`)的**写入**同样在任何档位硬拒(读取不受影响),覆盖 `write`/`edit` 以及 `create_practice_lab`/`office_create_document`/`office_edit_document` 等自定义写入工具;`skill_generator_save` 在非 `yolo` 档下也强制经服务端审批。`yoloMode` 只把 ask 改写成 allow,改不了 deny。若 `pi-permission-system` 加载失败,启动时自动挂载 fail-closed 兜底守卫拦截高危工具。
 
 **自动审批与完全权限的差别**在于插件的防绕过机制:命令解析后"看不透"的写法(`eval …`、`bash -c "…"`、`xargs`、`find -exec`、解析失败的复杂命令)即使命中 allow 也会被降级为合成 ask(`<opaque-bash-wrapper>` 等)——自动审批档下这些仍会弹卡,完全权限档下也被放行。
 
@@ -82,7 +82,7 @@ ask 命中的命令在 web UI 弹出审批卡片,三个选项:
 
 用 `--sandbox` 启动(`npm run server:sandbox`)后:
 
-- **bash 命令**被 `sandbox-exec`(macOS)/ `bubblewrap`(Linux)包裹执行,文件系统与网络按配置约束,越界报 `Operation not permitted`
+- **bash 命令**被 `sandbox-exec`(macOS)/ `bubblewrap`(Linux)包裹执行,文件系统与网络按配置约束,越界报 `Operation not permitted`;同时经 `sandbox-bash-adapter.ts` 保留敏感环境变量清理(`scrub`)与 60s 默认/600s 上限超时。若启用 `--sandbox` 但 `pi-sandbox` 加载失败,会话直接 fail-closed 拒绝启动。
 - **read/write/edit 工具**由插件在 Node 层做同样的路径策略(这些工具不走子进程,OS 沙箱管不到)
 - 越界时 TUI 会弹交互提示;**server 模式是无头的,提示自动视为 abort**——即拦截即拒绝,无卡片
 

@@ -33,7 +33,8 @@
 		},
 		"apps/inno-agent": {
 			"entry": [
-				"src/agent/worker-entry.ts"
+				"src/agent/worker-entry.ts",
+				"src/agent/extensions/sandbox-bash-adapter.ts"
 			],
 			"project": [
 				"src/**/*.ts"

@@ -1,8 +1,8 @@
 # 多进程并发内核与编排瘦身设计
 
-状态：Implemented (Milestone 1–4 均已合入主干；Electron 桌面端默认 `worker-pool`，CLI/无环境变量启动默认保留 `in-process` 兼容入口；现行规范以 [agent-and-plugins.md](./agent-and-plugins.md) 与 [protocol.md](./protocol.md) 为准)
+状态：Implemented & Converged (Milestone 1–4 均已合入主干，旧 `in-process` 单队列路径与 `server/queue-guard.ts` 已彻底退役，服务端统一运行于 `worker-pool`；现行规范以 [agent-and-plugins.md](./agent-and-plugins.md) 与 [protocol.md](./protocol.md) 为准)
 
-> **实现核实说明**：原规划中的 Milestone 4（Master 共享 `PiMcpAdapterHub`，位于 `apps/inno-agent/src/mcp/mcp-hub.ts`）已在 `server/agent-runtime-bootstrap.ts` 中落地启用；同时因后端仍保留 `INNO_EXECUTION_MODE=in-process` 作为默认兼容模式（`agent/executor.ts`），`server/queue-guard.ts` 保留为仅在 `in-process` 模式下生效的条件守卫（`worker-pool` 模式下直接跳过）。本文档保留作架构演进背景与决策记录。
+> **实现核实说明**：原规划中的 Milestone 4（Master 共享 `PiMcpAdapterHub`，位于 `apps/inno-agent/src/mcp/mcp-hub.ts`）已在 `server/agent-runtime-bootstrap.ts` 中落地启用；随后 `InProcessAgentExecutor`、`resolveExecutionMode()` 与 `server/queue-guard.ts` 已退役移除，全仓服务端统一收敛至 `WorkerPoolExecutor` + `TurnOrchestrator`。本文档保留作架构演进背景与决策记录。
 
 目标版本：Inno Agent 多进程内核（Phase 1：多会话互不阻塞）
 

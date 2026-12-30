@@ -39,7 +39,7 @@ Inno Agent 是服务于单个学习者的长期学习伙伴。它把长期学习
 Inno Agent 是面向单机/个人使用的学习工作台:
 
 - **个人单用户定位(不含多租户隔离)**——本仓库不提供多账号鉴权、租户隔离与水平分片;若需多租户云端版(Better Auth + PostgreSQL + `pi-durable`),请参考 [`hhyqhh/inno-agent-server`](https://github.com/hhyqhh/inno-agent-server)。
-- **双执行模式(`INNO_EXECUTION_MODE`)**——Electron 桌面端默认开启 `worker-pool`(Master 控制面 + 按会话隔离的 Worker 进程并发);CLI 与未显式配置环境变量的本地服务端默认走 `in-process` 单队列兼容模式(跨会话争用返回 `409 session_busy`),可通过设置 `INNO_EXECUTION_MODE=worker-pool` 启用多进程并发。
+- **多进程 Worker Pool(`worker-pool`)**——Electron 桌面端与本地服务端统一采用 Master 控制面 + 按会话隔离的 Worker 进程池(`WorkerPoolExecutor` + `TurnOrchestrator`),支持多会话并发与崩溃隔离。
 
 运行命令、启用插件或接入 IM 渠道前，请先阅读 [SAFETY.zh-CN.md](./SAFETY.zh-CN.md)。
 
@@ -56,6 +56,7 @@ Inno Agent 是面向单机/个人使用的学习工作台:
 - 🧩 **技能系统 + 内容中心**——从远程 hub(GitHub 仓库或自建 bundle 服务)浏览、导入技能与预设。
 - ✏️ **对话分支编辑**——重新编辑已发送的纯文本 Web 消息，并从该节点重新生成后续对话；旧分支不会进入当前模型上下文。
 - 🔌 **可插拔模型供应商**——任意 `openai-completions` 或 `anthropic-messages` 端点(Anthropic、OpenAI、DeepSeek、Ollama、本地模型),UI 内实时切换。
+- ✨ **生成式 UI(`openui-lang`,可选)**——在 Web 对话回复中直接渲染可交互卡片(图表、表格、闪卡、滑块、SVG 绘图,以及按需开启的 `HtmlView` / `Form` / 外部媒体能力),基于 `@openuidev/intelligent-ui-library`,并配套按需加载的 `openui_guide` 与本地 `validate_openui` 输出前校验。默认关闭,详见[生成式 UI 说明](./docs/features/generative-ui.md)。
 - 📚 **文献检索与论文精读(可选)**——多源论文检索、开放获取 PDF、引文追踪与带页码引用的 PDF 问答。复用已配置聊天模型和远程 OpenAI-compatible embedding 服务，不依赖 Ollama。见[配置指南](./docs/LITERATURE_REVIEW.md)。
 - 🌍 **国际化与主题**——中/英文界面,亮色与暗色双主题。
 - 🎬 **会话回放 Showcase**——导出任意真实会话（按钮或 CLI），在基于真实产品 UI 构建的独立站点中回放流式对话、工作区/笔记本/画像面板与生成产物（见 [apps/showcase/README.md](./apps/showcase/README.md)）。
@@ -79,7 +80,8 @@ Inno Agent 是面向单机/个人使用的学习工作台:
 git clone https://github.com/hhyqhh/inno-agent.git
 cd inno-agent
 
-npm install      # 从 npm 拉取 Pi SDK
+# 关闭 @openuidev/lang-core 的安装期遥测（默认会向 PostHog 上报）
+DO_NOT_TRACK=1 npm install   # 从 npm 拉取 Pi SDK
 npm run build    # 编译后端 + 前端
 
 mkdir -p runtime/config runtime/data runtime/skills workspace
@@ -186,7 +188,7 @@ CLI 与 server 都通过 `apps/inno-agent/src/runtime.ts` 解析路径。优先�
 
 ## 架构
 
-四层结构:**用户界面 → 应用控制面 → Pi agent 运行时(`in-process` / `worker-pool`) → 分层记忆与本地状态。**
+四层结构:**用户界面 → 应用控制面 → Pi agent 运行时(`worker-pool`) → 分层记忆与本地状态。**
 
 ```text
 用户界面          CLI · Web UI (React) · 桌面应用 · 飞书 · 微信
@@ -194,13 +196,13 @@ CLI 与 server 都通过 `apps/inno-agent/src/runtime.ts` 解析路径。优先�
 应用层            Hono HTTP API (SSE) · TurnOrchestrator · 渠道适配
                   cron 调度器 · 练习实验室 · WebSocket 终端 · StateDb
         ↓
-Agent 运行时      AgentExecutor (WorkerPoolExecutor | InProcessAgentExecutor)
+Agent 运行时      AgentExecutor (WorkerPoolExecutor)
 (Pi SDK,未修改)   PiSessionRuntime · 扩展模块化 · Master HostRpc & McpHub
         ↓
 分层记忆          L1 学习者画像 · L2 原生 wiki · L3 会话记录
 ```
 
-- **Agent 运行时与扩展**——`@earendil-works/pi-coding-agent` 提供主循环。[`agent/executor.ts`](./apps/inno-agent/src/agent/executor.ts) 在 `WorkerPoolExecutor`(`INNO_EXECUTION_MODE=worker-pool`,桌面端默认)与兼容路径 `InProcessAgentExecutor`(`in-process` 默认)之间调度。领域能力拆入 [`agent/extensions/`](./apps/inno-agent/src/agent/extensions)(`workspace-context`、`workspace-guard`、`domain-tools`、`bundled-plugins`),共享宿主机资源(`UnoSidecar`、`ChannelRegistry`、`PiMcpAdapterHub`、L3 写索引)由 Master 通过 [`worker-host-rpc.ts`](./apps/inno-agent/src/agent/worker-host-rpc.ts) 统一代理。详见 [docs/architecture/protocol.md](./docs/architecture/protocol.md) 与 [docs/architecture/agent-and-plugins.md](./docs/architecture/agent-and-plugins.md)。
+- **Agent 运行时与扩展**——`@earendil-works/pi-coding-agent` 提供主循环。[`agent/executor.ts`](./apps/inno-agent/src/agent/executor.ts) 统一通过 `WorkerPoolExecutor` 调度按会话隔离的 Worker 进程。领域能力拆入 [`agent/extensions/`](./apps/inno-agent/src/agent/extensions)(`workspace-context`、`workspace-guard`、`domain-tools`、`bundled-plugins`),共享宿主机资源(`UnoSidecar`、`ChannelRegistry`、`PiMcpAdapterHub`、L3 写索引)由 Master 通过 [`worker-host-rpc.ts`](./apps/inno-agent/src/agent/worker-host-rpc.ts) 统一代理。详见 [docs/architecture/protocol.md](./docs/architecture/protocol.md) 与 [docs/architecture/agent-and-plugins.md](./docs/architecture/agent-and-plugins.md)。
 - **记忆与状态库**——L1(`src/memory/learner/`):证据驱动画像 + 事件账本(`events.jsonl`),后端已演进出 v2 状态引擎与前置知识门控切片。L2(`src/memory/l2/`):带图谱、摘要、文档摄入与混合检索的结构化 wiki,经 agent 工具和 `/api/wiki/*` 暴露。L3(`src/memory/l3/`):叠加在 Pi 会话 JSONL 上的 SQLite FTS5 索引。轮次账本、幂等记录与元数据缓存统一落在 `<dataDir>/state.db`(`src/storage/state-db.ts`)。
 - **调度器**(`src/scheduler/`)——cron 任务持久化到 `jobs.json` + `runs.jsonl`。
 - **渠道**(`src/channels/`)——`ChannelRegistry`,支持飞书、微信(iLink / bridge)、QQ(bridge)。

@@ -49,11 +49,11 @@ npx tsx <script.ts>                # 直接运行 TS 脚本
 
 ## Runtime Paths & Config Files
 
-- **运行期路径唯一真源（`apps/inno-agent/src/runtime.ts`）**：优先级 **CLI 参数 > 环境变量 > 默认值（`~/.inno-agent/...`）**。主要开关：`--home`（`INNO_HOME`）、`--config`（`INNO_CONFIG_FILE`）、`--config-dir`（`INNO_CONFIG_DIR`）、`--data`/`--data-dir`（`INNO_DATA_DIR`）、`--skills`/`--skills-dir`（`INNO_SKILLS_DIR`）、`--workspace`/`--workspace-dir`（`INNO_WORKSPACE_DIR`）、`--host`（`INNO_HOST`）、`--port`（`INNO_PORT`）、`--eager`/`--no-eager`（`INNO_EAGER_BOOT`）、`--sandbox`（`INNO_EXECUTION_MODE=in-process|worker-pool` 由环境变量控制，Electron 默认注入 `worker-pool`）。
+- **运行期路径唯一真源（`apps/inno-agent/src/runtime.ts`）**：优先级 **CLI 参数 > 环境变量 > 默认值（`~/.inno-agent/...`）**。主要开关：`--home`（`INNO_HOME`）、`--config`（`INNO_CONFIG_FILE`）、`--config-dir`（`INNO_CONFIG_DIR`）、`--data`/`--data-dir`（`INNO_DATA_DIR`）、`--skills`/`--skills-dir`（`INNO_SKILLS_DIR`）、`--workspace`/`--workspace-dir`（`INNO_WORKSPACE_DIR`）、`--host`（`INNO_HOST`）、`--port`（`INNO_PORT`）、`--eager`/`--no-eager`（`INNO_EAGER_BOOT`）、`--sandbox`（服务端统一采用 `worker-pool` 多进程执行模型）。
 - `<dataDir>` 子目录：`learner/`、`sessions/`、`jobs/`、`l2/`、`l3/`、`channels/`、`preset-cache/`、`literature-review/`、`runs/`、`office-previews/`，以及统一本地状态库 `state.db`。`applyRuntimeEnvironment` 同步设置 `PI_CODING_AGENT_SESSION_DIR` 与 `PI_CODING_AGENT_DIR = configDir`。
 - **配置文件**：
   - 主配置 `<configDir>/config.json`（模板 `config.example.json`），所有写入走 `apps/inno-agent/src/config.ts` 辅助函数或 `ConfigStore.mutate`。
-  - PI 设置 `<configDir>/settings.json` 由 `agent/pi-settings-sync.ts` 同步（`pi-smart-compact` 例外，仅读 `~/.pi/agent/settings.json`）。
+  - PI 设置 `<configDir>/settings.json` 由 `agent/pi-settings-sync.ts` 同步（`pi-smart-compact` v11+ 同样遵循 `PI_CODING_AGENT_DIR/settings.json`，未设置时回退 `~/.pi/agent/settings.json`）。
   - 托管 MCP 配置 `<configDir>/mcp-adapter.json` 由 `mcp/mcp-config-store.ts` 管理（避开 Pi 内置自动加载 `mcp.json`）。
 
 ## Spec & Architecture Index

@@ -45,12 +45,11 @@ Compiled plugins (`pi-smart-compact`, `pi-web-access`, `pi-subagents`) load via 
 ### Web Access (`agent/web-access-config.ts`)
 
 - Writes managed default `<configDir>/web-search.json` (auto-upgrades legacy search-disabled defaults): renames `pi-web-access`'s `web_search` to `web_research` via `toolNames` so it coexists with Inno's built-in Tavily `web_search` (PI's tool registry is silent last-wins), and forces `workflow: "none"`.
-- **Monorepo alias requirement (`resolvePiAiJitiAliases`)**: Root `node_modules` still hoists `@earendil-works/pi-ai` 0.75.x (pinned by upstream extensions `pi-web-access`, `pi-computer-use`, `pi-literature-review`, and `rpiv-todo`), which lacks `./compat`. `jiti` does literal path mapping and ignores package `exports`, so `web-access-config.ts` aliases `@earendil-works/pi-ai` and `@earendil-works/pi-ai/compat` explicitly to the backend's 1.x copy.
 - Settings UI reads/writes credentials via `GET/PUT /api/settings/web-access`.
 
 ### Literature Review (`agent/literature-review-extension.ts`, `agent/literature-review-config.ts`, `agent/literature-citation-tool.ts`)
 
-- Explicit opt-in via `plugins.literatureReview.enabled` (default `false`, session-reload in `worker-pool` / restart in `in-process`, Node >= 22.19). Wraps pinned `pi-literature-review` to provide multi-source paper search, open-access PDF retrieval, citation tracking, and grounded paper Q&A.
+- Explicit opt-in via `plugins.literatureReview.enabled` (default `false`, `session-reload` via worker pool recycling, Node >= 22.19). Wraps pinned `pi-literature-review` to provide multi-source paper search, open-access PDF retrieval, citation tracking, and grounded paper Q&A.
 - Uses the configured PI chat model (`literatureReview.chatProvider`/`chatModel`) and a separate remote OpenAI-compatible embeddings endpoint (`literatureReview.embedding`, no Ollama fallback); stores working state under `<dataDir>/literature-review/`.
 - Configured and connection-probed via `PUT /api/settings/literature-review` and `POST /api/settings/literature-review/test` (secrets masked in `/api/settings`). See [LITERATURE_REVIEW.md](../LITERATURE_REVIEW.md).
 
@@ -58,7 +57,7 @@ Compiled plugins (`pi-smart-compact`, `pi-web-access`, `pi-subagents`) load via 
 
 - Loads compiled `pi-smart-compact` in both CLI and server mode, falling back to native PI compaction on load failure or Node `< 22.19`. Controlled by `plugins.smartCompact.enabled` (default `true`).
 - Managed defaults: `settled` auto-trigger, 80% prepare / 90% compact against a 330K cap, recoverable tool-output cleanup, zero-call summaries, agent tools disabled (`agentToolAccess: "disabled"`).
-- **Important path quirk**: Upstream `pi-smart-compact` reads **only `~/.pi/agent/settings.json`** (ignoring `PI_CODING_AGENT_DIR`). Inno merges missing defaults there non-destructively without ever overwriting malformed JSON. Settings UI exposes `150k` / `300k` / `500k` presets (`PUT /api/settings/smart-compact`). `/compact-now` runs serialized compaction and appends a zero-usage assistant notification.
+- **Settings path**: `pi-smart-compact@^11.2.0` honors `PI_CODING_AGENT_DIR/settings.json` (falling back to `~/.pi/agent/settings.json` only when unset). Inno merges missing defaults there non-destructively without ever overwriting malformed JSON. Settings UI exposes `150k` / `300k` / `500k` presets (`PUT /api/settings/smart-compact`). `/compact-now` runs serialized compaction and appends a zero-usage assistant notification.
 - **Cache-friendly compaction (`extensions/compaction-cache-policy.ts`)**: Enforces `CACHE_FRIENDLY_COMPACTION_RULES` (`settled` triggers, volatile-after-static `systemPrompt` ordering via `isCacheFriendlySectionOrder`, and active-tool signature preservation/restoration across `session_before_compact` -> `session_compact`) so KV prefix caches stay warm after compaction.
 - **Hook `systemMessage` isolation (`extensions/hook-context-isolation.ts`)**: Subscribes to `pi.on("context", ...)` to exclude UI/hook system banners (`inno:hook:*`, `details.isolateFromModelContext`, and background `compaction`/`scheduler`/`interrupted` notification receipts; `btw` bring-back stays in context) from LLM requests while keeping them persisted in session history for Web/TUI display.
 
@@ -70,7 +69,7 @@ Compiled plugins (`pi-smart-compact`, `pi-web-access`, `pi-subagents`) load via 
 ### MCP (`pi-mcp-adapter`, `src/mcp/mcp-config-store.ts`, `src/mcp/mcp-hub.ts`, `agent/mcp-extension.ts`)
 
 - Gated by `mcp.enabled` (default `false`).
-- In `worker-pool` mode, Master owns a shared `PiMcpAdapterHub` (`src/mcp/mcp-hub.ts`, initialized in `server/agent-runtime-bootstrap.ts`) and forwards tool descriptors (`RemoteToolDescriptor` with preserved `exposure` and `namespace`) to Workers with `disableLocalMcp: true`, routing tool calls through `host_rpc: mcp` (avoiding duplicate stdio MCP server processes per Worker). `deferred` and `codemode` MCP tools stay inactive until discovered via `tool_search` or `codemode`'s `searchTools()`, preventing initial prompt bloat. In `in-process` mode, `agent/mcp-extension.ts` loads the adapter directly.
+- In `worker-pool` mode, Master owns a shared `PiMcpAdapterHub` (`src/mcp/mcp-hub.ts`, initialized in `server/agent-runtime-bootstrap.ts`) and forwards tool descriptors (`RemoteToolDescriptor` with preserved `exposure` and `namespace`) to Workers with `disableLocalMcp: true`, routing tool calls through `host_rpc: mcp` (avoiding duplicate stdio MCP server processes per Worker). `deferred` and `codemode` MCP tools stay inactive until discovered via `tool_search` or `codemode`'s `searchTools()`, preventing initial prompt bloat. CLI sessions load `agent/mcp-extension.ts` directly.
 - **Why `mcp-adapter.json` instead of `mcp.json`**: Pi ≥ 0.99's built-in MCP extension (auto-loaded by CLI `main()`) reads `<agentDir>/mcp.json`, and Inno sets `agentDir = configDir`. Naming the managed file `<configDir>/mcp-adapter.json` prevents Pi from starting MCP servers when `mcp.enabled` is `false`. `seedManagedMcpConfig` migrates legacy `mcp.json` on first boot.
 - Managed through `GET /api/mcp` and `PUT/PATCH/DELETE /api/mcp/servers/:name` with cross-process file locking (`withFileLockAsync`).
 

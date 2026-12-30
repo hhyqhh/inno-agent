@@ -138,7 +138,7 @@ src/                  # 后端 (Node.js ESM)
 ├── server.ts         # 进程入口与优雅退出调度
 ├── server-app.ts     # ServerApp 组合根（Hono HTTP + WS + Bootstrap）
 ├── runtime.ts        # 运行时路径解析（CLI flag > env > 默认）
-├── agent/            # AgentExecutor (in-process / worker-pool)、TurnOrchestrator、extensions/*、工具定义
+├── agent/            # AgentExecutor (worker-pool)、TurnOrchestrator、extensions/*、工具定义
 ├── server/           # Hono 路由域（routes/*）、http-app.ts、StateDb 桥接与 sidecar 存储
 ├── channels/         # 飞书 / 微信 / QQ 渠道与调度投递
 ├── scheduler/        # 定时任务与延迟执行
@@ -164,7 +164,7 @@ web/                  # 前端 (React 19 + Tailwind 4 + Vite 8)
 └── index.html
 ```
 
-> 本地并发模式提示：服务端默认走 `INNO_EXECUTION_MODE=in-process` 兼容路径；若需开启多会话并发 Worker Pool，可带 `INNO_EXECUTION_MODE=worker-pool` 启动（Electron 桌面端默认开启）。完整开发约束见 [后端 AGENTS.md](./AGENTS.md) 与 [前端 AGENTS.md](./web/AGENTS.md)。
+> 并发执行说明：服务端统一采用 `worker-pool` 多进程并发模型（`WorkerPoolExecutor` + `TurnOrchestrator`）。完整开发约束见 [后端 AGENTS.md](./AGENTS.md) 与 [前端 AGENTS.md](./web/AGENTS.md)。
 
 ## API 端点总览
 

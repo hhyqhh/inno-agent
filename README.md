@@ -39,7 +39,7 @@ General-purpose coding agents optimize for open-ended software engineering. Educ
 Inno Agent is a **personal** learning agent and local workbench, and the architecture reflects that:
 
 - **Single-user personal workbench (no multi-tenant isolation).** There is no multi-user auth model, tenant isolation, or horizontal scaling. If you need a multi-tenant cloud deployment (Better Auth + PostgreSQL + `pi-durable`), see [`hhyqhh/inno-agent-server`](https://github.com/hhyqhh/inno-agent-server).
-- **Two execution modes (`INNO_EXECUTION_MODE`).** The Electron desktop app defaults to `worker-pool` (Master control plane + per-session isolated worker processes for concurrent sessions and crash isolation). Standalone CLI/server runs default to `in-process` unless `INNO_EXECUTION_MODE=worker-pool` is set — in `in-process` mode, a single serialized queue backs all sessions and cross-session contention answers `409 session_busy`.
+- **Multi-process worker pool (`worker-pool`).** Both the Electron desktop app and standalone server run a Master control plane with per-session isolated worker processes (`WorkerPoolExecutor` + `TurnOrchestrator`) for concurrent sessions and crash isolation.
 
 These boundaries keep local memory, scheduler, Practice Lab, and desktop capabilities straightforward to run and inspect on your own machine. Review [SAFETY.md](./SAFETY.md) before running commands, enabling plugins, or connecting messaging channels.
 
@@ -56,6 +56,7 @@ These boundaries keep local memory, scheduler, Practice Lab, and desktop capabil
 - 🧩 **Skill system + content hub** — browse and import skills/presets from a remote hub (GitHub repo or self-hosted bundle service).
 - ✏️ **Conversation branch editing** — edit a previously sent plain-text Web message and regenerate from that point without keeping the abandoned branch in the active model context.
 - 🔌 **Pluggable providers** — any `openai-completions` or `anthropic-messages` endpoint (Anthropic, OpenAI, DeepSeek, Ollama, local models); switch models live in the UI.
+- ✨ **Generative UI (`openui-lang`, optional)** — render interactive inline cards (charts, tables, flashcards, sliders, SVG plots, and opt-in `HtmlView` / `Form` / external media capabilities) inside Web replies via `@openuidev/intelligent-ui-library`, backed by on-demand `openui_guide` + local `validate_openui` pre-output validation. Off by default; see [Generative UI](./docs/features/generative-ui.md).
 - 📚 **Literature review (optional)** — multi-source paper search, open-access PDFs, citation tracking, and grounded PDF Q&A with page-level citations. Uses your configured chat model plus a remote OpenAI-compatible embeddings service; no Ollama dependency. See [the setup guide](./docs/LITERATURE_REVIEW.md) (中文).
 - 🌍 **i18n & themes** — Chinese/English UI, light and dark themes.
 - 🎬 **Session replay showcase** — export any real session (button or CLI) and replay it in a standalone site built from the real product UI, with streaming messages, workspace/notebook/profile panels, and generated artifacts.
@@ -191,7 +192,7 @@ The skill library and Simple Mode presets are fetched from a remote **content hu
 
 ## Architecture
 
-Four layers: **user interfaces → application control plane → Pi agent runtime (`in-process` / `worker-pool`) → layered memory & local state.**
+Four layers: **user interfaces → application control plane → Pi agent runtime (`worker-pool`) → layered memory & local state.**
 
 ```text
 User Interfaces      CLI · Web UI (React) · Desktop · Feishu · WeChat
@@ -199,13 +200,13 @@ User Interfaces      CLI · Web UI (React) · Desktop · Feishu · WeChat
 Application Layer    Hono HTTP API (SSE) · TurnOrchestrator · Channel adapters
                      Cron scheduler · Practice Lab · WebSocket terminal · StateDb
         ↓
-Agent Runtime        AgentExecutor (WorkerPoolExecutor | InProcessAgentExecutor)
+Agent Runtime        AgentExecutor (WorkerPoolExecutor)
 (Pi SDK, unmodified) PiSessionRuntime · domain extensions · Master HostRpc & McpHub
         ↓
 Layered Memory       L1 learner profile · L2 native wiki · L3 session records
 ```
 
-- **Agent runtime & extensions** — `@earendil-works/pi-coding-agent` provides the loop. [`agent/executor.ts`](./apps/inno-agent/src/agent/executor.ts) routes execution between `WorkerPoolExecutor` (`INNO_EXECUTION_MODE=worker-pool`, Electron default) and the legacy `InProcessAgentExecutor` (`in-process` default). Domain capabilities live in [`agent/extensions/`](./apps/inno-agent/src/agent/extensions) (`workspace-context`, `workspace-guard`, `domain-tools`, `bundled-plugins`), while Master proxies shared host services (`UnoSidecar`, `ChannelRegistry`, `PiMcpAdapterHub`, L3 write indexing) over [`worker-host-rpc.ts`](./apps/inno-agent/src/agent/worker-host-rpc.ts). See [docs/architecture/protocol.md](./docs/architecture/protocol.md) and [docs/architecture/agent-and-plugins.md](./docs/architecture/agent-and-plugins.md).
+- **Agent runtime & extensions** — `@earendil-works/pi-coding-agent` provides the loop. [`agent/executor.ts`](./apps/inno-agent/src/agent/executor.ts) exposes the unified `WorkerPoolExecutor` facade for concurrent per-session workers. Domain capabilities live in [`agent/extensions/`](./apps/inno-agent/src/agent/extensions) (`workspace-context`, `workspace-guard`, `domain-tools`, `bundled-plugins`), while Master proxies shared host services (`UnoSidecar`, `ChannelRegistry`, `PiMcpAdapterHub`, L3 write indexing) over [`worker-host-rpc.ts`](./apps/inno-agent/src/agent/worker-host-rpc.ts). See [docs/architecture/protocol.md](./docs/architecture/protocol.md) and [docs/architecture/agent-and-plugins.md](./docs/architecture/agent-and-plugins.md).
 - **Memory & local state** — L1 (`src/memory/learner/`): evidence-driven learner profile + event log (`events.jsonl`) with progressive v2 state-engine & prerequisite-gate slices. L2 (`src/memory/l2/`): structured wiki with graph, summarizer, ingestion, and hybrid retrieval; exposed via agent tools and `/api/wiki/*`. L3 (`src/memory/l3/`): SQLite FTS5 index over Pi session JSONL files. Turn ledgers, operation idempotency, and metadata caches reside in unified `<dataDir>/state.db` (`src/storage/state-db.ts`).
 - **Scheduler** (`src/scheduler/`) — cron jobs persisted to `jobs.json` + `runs.jsonl`.
 - **Channels** (`src/channels/`) — `ChannelRegistry` with Feishu, WeChat (iLink / bridge), and QQ (bridge).

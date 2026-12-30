@@ -8,7 +8,7 @@
 
 | 规范术语 | 精确含义 | 避免混用 |
 | --- | --- | --- |
-| **Execution Mode（执行模式）** | 由 `INNO_EXECUTION_MODE` 决定的对话执行后端：`worker-pool`（多进程池，Electron 桌面端默认）与 `in-process`（单进程兼容路径，未设环境变量时后端默认） | 把“桌面端默认多进程”写成“全仓唯一运行时” |
+| **Execution Mode（执行模式）** | 服务端统一采用 `worker-pool` 多进程池（`WorkerPoolExecutor` + `TurnOrchestrator`），提供按会话隔离的并发执行与崩溃恢复（旧 `in-process` 单队列模式已退役） | 把已退役的 `in-process` 单队列当成现行模式 |
 | **Master（主控进程）** | 运行 `server-app.ts` 的唯一控制面进程，持有 HTTP/SSE、WebSocket 终端、`StateDb`、`ChannelRegistry`、`CronScheduler`、`PiMcpAdapterHub` 与 `UnoSidecar`；也是所有持久化 Sidecar 与 `state.db` 的唯一写入者 | — |
 | **Agent Worker（代理工作进程）** | 由 `WorkerPoolExecutor` 通过 `child_process.fork()` 派生的隔离执行子进程（`worker-entry.ts`），按 `sessionId` 亲和调度并执行 turn 与会话内工具 | 子代理（Subagent）——那是模型工具级概念 |
 | **HostRpc** | Worker 通过 IPC 回调 Master 执行宿主机共享资源（`uno`、`channel`、`host_tool`、`mcp`、`config`、`skills`、`l3`、`mcp_status`）的唯一代理通道 | 直接在 Worker 重连或直写共享资源 |
@@ -41,7 +41,7 @@
 | **Global Skill（全局技能）** | 位于 `<skillsDir>/<name>/SKILL.md` 的跨工作区共享技能 | 工作区私有技能 |
 | **Workspace Skill（工作区技能）** | 位于 `<workspace>/.skills/<name>/SKILL.md` 的工作区专属技能，随每轮 `before_agent_start` 动态注入 | `agent.md`（工作区背景与偏好，非技能包） |
 | **Content Hub（内容中心）** | 远程技能库与预设分发源，支持 `github` 与自托管 `bundle`（`scripts/content-hub-server/`）两种传输 | 插件市场 |
-| **Bundled Plugin（捆绑 TS 插件）** | 经 `jiti` 加载的 TS-only 扩展插件（如 `pi-web-access`、`@injaneity/pi-computer-use`、`pi-subagents`、`@juicesharp/rpiv-todo`、`pi-mcp-adapter`） | 核心内置工具（`defineInnoTool`） |
+| **Bundled Plugin（捆绑扩展插件）** | 随后端内置分发并在运行时加载的上游扩展插件：已编译产物插件（`pi-smart-compact`、`pi-web-access`、`pi-subagents`）走原生 ESM 加载，其余 TS-only 插件（`@juicesharp/rpiv-todo`、`@gotgenes/pi-permission-system`、`@injaneity/pi-computer-use`、`pi-mcp-adapter`、`pi-sandbox`、`pi-literature-review`）经 `jiti` 加载 | 核心内置工具（`defineInnoTool`） |
 | **Generative UI（生成式卡片）** | 模型在 Markdown 正文中输出的 `openui-lang` 围栏程序，由 Web 端使用 `@openuidev/intelligent-ui-library`（经 `ThemeProvider` 对齐 `--inno-*` 变量）渲染为可交互卡片；受 `plugins.generativeUi.enabled` 与 `origin === "web"` 双重门控（对所有模型通用，插件开启时提示兼容性与 Token 开销），且高权限组件（`HtmlView` / `Image`+`YouTube` / `Form`）默认关闭按需开启 | Artifact（泛指的围栏预览壳）、Mermaid/ECharts 等静态图表围栏 |
 | **Plugin Readiness（插件就绪）** | 插件在当前执行模式、配置基线与宿主环境（如系统依赖/权限授权）下真正可被当前会话调用 | `enabled: true`（仅表示配置开关已开） |
 

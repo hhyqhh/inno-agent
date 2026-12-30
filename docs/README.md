@@ -50,7 +50,7 @@
 ## 架构设计（`docs/architecture/`）
 
 - [protocol.md](./architecture/protocol.md) — HTTP/SSE 流式事件、交互桥梁、Master ↔ Worker IPC 与渠道投影协议
-- [agent-and-plugins.md](./architecture/agent-and-plugins.md) — Agent 运行时（`in-process` / `worker-pool`）、扩展拆分、插件集成与 Office UNO 管线
+- [agent-and-plugins.md](./architecture/agent-and-plugins.md) — Agent 运行时（`worker-pool`）、扩展拆分、插件集成与 Office UNO 管线
 - [memory-and-scheduler.md](./architecture/memory-and-scheduler.md) — `file-store`、`StateDb`、L1/L2/L3 三层记忆、Cron 调度与 Channels
 - [server-and-web.md](./architecture/server-and-web.md) — Hono HTTP 组合根、Workspace、Terminal、React/Zustand/Vite 与本地埋点
 

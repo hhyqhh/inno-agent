@@ -27,6 +27,9 @@ import {
 	WEB_ACCESS_PROMPT_HINT,
 } from "../system-prompt.js";
 import { fingerprintAssembly } from "../assembly-fingerprint.js";
+import { isGenerativeUiEnabled } from "../../config.js";
+import { GENERATIVE_UI_SHORT_HINT } from "../generative-ui-prompt.js";
+import { GENERATIVE_UI_TOOL_NAMES } from "../generative-ui-tools.js";
 import { resolvePluginFile } from "../permission-system-config.js";
 import { logger } from "../../logger.js";
 import type { RuntimePaths } from "../../runtime.js";
@@ -511,6 +514,32 @@ export function registerWorkspaceContextHook(
 		}
 		if (configHolder.current.plugins?.webAccess?.enabled !== false) {
 			sections.push(WEB_ACCESS_PROMPT_HINT);
+		}
+		// Generative UI activates for any model when explicitly switched on in
+		// a web session (unless this turn is an automatic plain-Markdown
+		// fallback retry after a fatal card failure). Keep the static system
+		// prompt light (~450 B) and toggle `openui_guide` / `validate_openui`
+		// dynamically so idle or non-web turns pay zero tool-schema overhead.
+		const allowGenerativeUi =
+			isGenerativeUiEnabled(configHolder.current)
+			&& snapshot?.origin === "web"
+			&& !snapshot?.disableGenerativeUi;
+		if (typeof pi.getActiveTools === "function" && typeof pi.setActiveTools === "function") {
+			const currentActive = pi.getActiveTools();
+			const activeSet = new Set(currentActive);
+			const needsChange = allowGenerativeUi
+				? GENERATIVE_UI_TOOL_NAMES.some((name) => !activeSet.has(name))
+				: GENERATIVE_UI_TOOL_NAMES.some((name) => activeSet.has(name));
+			if (needsChange) {
+				const genUiNameSet = new Set<string>(GENERATIVE_UI_TOOL_NAMES);
+				const nextActive = allowGenerativeUi
+					? [...currentActive, ...GENERATIVE_UI_TOOL_NAMES.filter((name) => !activeSet.has(name))]
+					: currentActive.filter((name) => !genUiNameSet.has(name));
+				pi.setActiveTools(nextActive);
+			}
+		}
+		if (allowGenerativeUi) {
+			sections.push(GENERATIVE_UI_SHORT_HINT);
 		}
 
 		sections.push(formatWorkspaceFileInstructions(workspaceDir));

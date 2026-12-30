@@ -177,6 +177,7 @@ export function registerSettingsProviderRoutes(app: HttpApp, deps: SettingsProvi
 		}
 		await configStore.mutate((current) => setChatThinkingLevel(current, provider, model, level));
 		applyChatThinkingLevel(provider, model);
+		logger.info({ provider, model, chatThinkingLevel: level ?? null }, "chat thinking level updated");
 		return honoJson(c, 200, { provider, model, chatThinkingLevel: level });
 	});
 

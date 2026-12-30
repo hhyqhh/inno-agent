@@ -84,10 +84,22 @@ describe("thinking level settings route", () => {
 		expect(applyChatThinkingLevel).not.toHaveBeenCalled();
 	});
 
-	it("accepts any known level for a model outside the catalog", async () => {
+	it("accepts any known level for a model outside the catalog and exposes chat-only xhigh/max stops", async () => {
 		const result = await request("POST", "/api/settings/thinking-level", { provider: "deepseek", model: "custom-model", level: "max" });
 		expect(result.status).toBe(200);
 		expect(stored("custom-model")?.chatThinkingLevel).toBe("max");
+		const safe = await buildSafeSettings(config);
+		expect(safe.configuredModels.find((m) => m.id === "custom-model")?.thinkingLevels).toContain("max");
+	});
+
+	it("reports clamped default or persisted chatThinkingLevel as activeThinkingLevel when Master has no session", async () => {
+		piRunner.getSessionIfInitialized.mockReturnValue(null);
+		const fresh = await request("GET", "/api/settings");
+		// deepseek-flash supports off/low/high/xhigh, so DEFAULT_CHAT_THINKING_LEVEL ("medium") clamps up to "high".
+		expect(fresh.payload.activeThinkingLevel).toBe("high");
+		await request("POST", "/api/settings/thinking-level", { provider: "deepseek", model: "deepseek-flash", level: "xhigh" });
+		const afterSave = await buildSafeSettings(config);
+		expect(afterSave.activeThinkingLevel).toBe("xhigh");
 	});
 
 	it.each([

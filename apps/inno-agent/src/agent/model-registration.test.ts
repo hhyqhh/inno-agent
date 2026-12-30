@@ -41,6 +41,7 @@ describe("toSdkModel", () => {
 	it("keeps the legacy manual opt-in for a model outside the catalog", () => {
 		expect(toSdkModel({ ...base, id: "custom-model" }, { baseUrl: "https://example.invalid/v1" })).not.toHaveProperty("thinkingLevelMap");
 		expect(toSdkModel({ ...base, id: "custom-model", thinkingLevel: "max" }, { baseUrl: "https://example.invalid/v1" }).thinkingLevelMap).toEqual({ max: "max" });
+		expect(toSdkModel({ ...base, id: "custom-model", chatThinkingLevel: "xhigh" }, { baseUrl: "https://example.invalid/v1" }).thinkingLevelMap).toEqual({ xhigh: "xhigh" });
 	});
 
 	it("uses the native API shape where one is needed", () => {

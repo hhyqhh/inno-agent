@@ -3,13 +3,16 @@ import {
 	getAgentDir,
 	ModelRegistry,
 	ModelRuntime,
+	type AgentSession,
 	type AgentSessionRuntime,
 } from "@earendil-works/pi-coding-agent";
 import type { CredentialStore, Model } from "@earendil-works/pi-ai";
 import type { InnoConfig } from "../config.js";
 import { logger } from "../logger.js";
+import { DEFAULT_CHAT_THINKING_LEVEL, resolveChatThinkingLevel } from "../shared/thinking-settings.js";
 import type { ConfigHolder } from "./config-holder.js";
 import { toSdkModel } from "./model-registration.js";
+import type { TurnTargetModel } from "./worker-protocol.js";
 
 /**
  * Shared helper that reconciles Inno's configured providers into a PI
@@ -184,5 +187,34 @@ export class ModelRuntimeProvider implements ModelRuntimeSource {
 		);
 		await registry.refresh();
 		logger.info({ providerIds, modelCount }, "Providers refreshed");
+	}
+
+	/** Align an active session's model and thinking level to an explicit turn target or config defaults. */
+	async alignSessionModel(
+		session: Pick<AgentSession, "model" | "setModel" | "setThinkingLevel">,
+		cfg: InnoConfig | null | undefined,
+		targetModel?: TurnTargetModel,
+	): Promise<void> {
+		const provider = targetModel?.provider || cfg?.defaultProvider;
+		const modelId = targetModel?.modelId || cfg?.defaultModel;
+		if (!provider || !modelId) return;
+		const current = session.model;
+		if (current?.provider !== provider || current?.id !== modelId) {
+			const registry = this.getModelRegistry();
+			let target = registry?.find(provider, modelId);
+			if (!target && targetModel?.provider && targetModel?.modelId) {
+				await registry?.refresh();
+				target = registry?.find(provider, modelId);
+			}
+			if (target) await session.setModel(target);
+		}
+		const effectiveModel = session.model;
+		if (targetModel?.thinkingLevel !== undefined) {
+			session.setThinkingLevel(targetModel.thinkingLevel);
+		} else if (effectiveModel && cfg) {
+			const chatLevel = resolveChatThinkingLevel(cfg, effectiveModel)
+				?? (effectiveModel.reasoning ? DEFAULT_CHAT_THINKING_LEVEL : undefined);
+			if (chatLevel !== undefined) session.setThinkingLevel(chatLevel);
+		}
 	}
 }

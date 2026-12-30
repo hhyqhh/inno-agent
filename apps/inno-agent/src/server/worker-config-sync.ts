@@ -33,6 +33,22 @@ export function buildWorkerExtensionFingerprint(config: InnoConfig): string {
 	});
 }
 
+export function buildWorkerRuntimeConfigFingerprint(config: InnoConfig): string {
+	// Exclude UI-only and Master-only fields (sidebarState, theme, modelOrder,
+	// channels, server, maxConcurrentSessions) so cosmetic saves never dispatch
+	// redundant worker config:sync calls or mark busy workers stale.
+	const {
+		ui: _ui,
+		server: _server,
+		feishu: _feishu,
+		channels: _channels,
+		bridge: _bridge,
+		maxConcurrentSessions: _maxConcurrentSessions,
+		...workerConfig
+	} = config;
+	return JSON.stringify(workerConfig);
+}
+
 export interface WorkerConfigSyncTracker {
 	setMcpEnabledBaseline(enabled: boolean | undefined): void;
 	setPoolExtensionBaseline(config: InnoConfig, active: boolean): void;
@@ -46,6 +62,7 @@ export function createWorkerConfigSyncTracker(deps: {
 }): WorkerConfigSyncTracker {
 	let lastMcpEnabled: boolean | undefined;
 	let lastExtensionFingerprint: string | undefined;
+	let lastWorkerConfigFingerprint: string | undefined;
 
 	return {
 		setMcpEnabledBaseline(enabled: boolean | undefined): void {
@@ -53,10 +70,16 @@ export function createWorkerConfigSyncTracker(deps: {
 		},
 		setPoolExtensionBaseline(config: InnoConfig, active: boolean): void {
 			lastExtensionFingerprint = active ? buildWorkerExtensionFingerprint(config) : undefined;
+			lastWorkerConfigFingerprint = active ? buildWorkerRuntimeConfigFingerprint(config) : undefined;
 		},
 		onConfigSync(next: InnoConfig): void {
 			syncConfig(next);
-			getAgentExecutor().syncConfig(next);
+			const nextWorkerFingerprint = buildWorkerRuntimeConfigFingerprint(next);
+			const shouldSyncWorkers = lastWorkerConfigFingerprint === undefined || nextWorkerFingerprint !== lastWorkerConfigFingerprint;
+			if (shouldSyncWorkers) {
+				lastWorkerConfigFingerprint = nextWorkerFingerprint;
+				getAgentExecutor().syncConfig(next);
+			}
 
 			const pool = deps.getWorkerPool();
 			const hub = deps.getMcpHub();
@@ -83,6 +106,7 @@ export function createWorkerConfigSyncTracker(deps: {
 		reset(): void {
 			lastMcpEnabled = undefined;
 			lastExtensionFingerprint = undefined;
+			lastWorkerConfigFingerprint = undefined;
 		},
 	};
 }

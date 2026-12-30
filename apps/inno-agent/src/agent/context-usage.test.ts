@@ -111,6 +111,17 @@ describe("buildContextUsage", () => {
 		expect(result.speed).toEqual(metrics);
 		clearSessionSpeedMetrics();
 	});
+	it("uses contextWindowOverride in memory without requiring session model mutation", () => {
+		const res = buildContextUsage("s-override", fixture({ getContextUsage: () => ({ tokens: 20000, contextWindow: 100000, percent: 20 }) }), undefined, 200000);
+		expect(res.status).toBe("ready");
+		expect(res.contextWindow).toBe(200000);
+		expect(res.percent).toBeCloseTo(10, 4);
+
+		const cold = buildContextUsage("s-cold", fixture({ messages: [], getContextUsage: () => undefined }), undefined, 128000);
+		expect(cold.status).toBe("ready");
+		expect(cold.source).toBe("estimated");
+		expect(cold.contextWindow).toBe(128000);
+	});
 });
 
 describe("createPromptObserver TTFT and speed telemetry", () => {

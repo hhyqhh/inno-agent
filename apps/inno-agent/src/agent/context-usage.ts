@@ -154,13 +154,18 @@ export function buildContextUsage(
 	sessionId: string,
 	session: ContextSession,
 	speedOverride?: SessionSpeedMetrics,
+	contextWindowOverride?: number,
 ): SessionContextUsage {
 	const usage = session.getContextUsage();
-	if (!usage || !Number.isFinite(usage.contextWindow) || usage.contextWindow <= 0) {
+	const contextWindow =
+		typeof contextWindowOverride === "number" && Number.isFinite(contextWindowOverride) && contextWindowOverride > 0
+			? contextWindowOverride
+			: usage?.contextWindow;
+	if (!contextWindow || !Number.isFinite(contextWindow) || contextWindow <= 0) {
 		return unavailableContextUsage(sessionId, "unavailable");
 	}
-	const base = { sessionId, contextWindow: usage.contextWindow };
-	const postCompaction = usage.tokens === null;
+	const base = { sessionId, contextWindow };
+	const postCompaction = usage ? usage.tokens === null : false;
 	// After compaction, Pi SDK returns tokens: null until the next LLM response
 	// reports exact usage. Estimate locally from the compacted messages, system
 	// prompt, and active tool schemas so the ring and popover stay immediately
@@ -197,8 +202,8 @@ export function buildContextUsage(
 	// when the SDK reports tokens: null), estimate from system prompt, schemas,
 	// and current messages so the breakdown reflects actual context occupancy.
 	const cache = summarizeCacheMetrics(session.messages);
-	const hasUsage = !postCompaction && cache !== undefined;
-	const rawTotal = hasUsage ? usage.tokens! : weightTotal;
+	const hasUsage = Boolean(usage && !postCompaction && cache !== undefined);
+	const rawTotal = hasUsage ? usage!.tokens! : weightTotal;
 	if (!Number.isFinite(rawTotal) || rawTotal < 0) return unavailableContextUsage(sessionId, "unavailable");
 	const tokens = Math.round(rawTotal);
 	// Largest-remainder allocation keeps the category tokens equal to the total.
@@ -214,8 +219,8 @@ export function buildContextUsage(
 	return {
 		...base, status: "ready", source: hasUsage ? "sdk" : "estimated", tokens,
 		...(postCompaction ? { postCompaction: true } : {}),
-		percent: tokens / usage.contextWindow * 100,
-		breakdown: parts.map(({ id, tokens }) => ({ id, tokens, percent: tokens / usage.contextWindow * 100 })),
+		percent: tokens / contextWindow * 100,
+		breakdown: parts.map(({ id, tokens }) => ({ id, tokens, percent: tokens / contextWindow * 100 })),
 		...(cache ? { cache } : {}),
 		...(speed ? { speed } : {}),
 	};

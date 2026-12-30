@@ -12,6 +12,7 @@ export type CompactionStreamEventCallback = (event: AgentSessionEvent) => void;
 export interface ManualCompactionRunnerDeps {
 	enqueue: <T>(task: () => Promise<T>) => Promise<T>;
 	switchToSession: (sessionPath: string, opts?: { cwdOverride?: string }) => Promise<void>;
+	alignModel?: () => Promise<void>;
 	getSession: () => AgentSession;
 	getConfig: () => InnoConfig | null;
 	notifyPromptEvent: (event: AgentSessionEvent) => void;
@@ -99,6 +100,7 @@ export function runManualCompactionWithDeps(
 		let fullText = "";
 		try {
 			await deps.switchToSession(sessionPath, { cwdOverride });
+			if (deps.alignModel) await deps.alignModel();
 			if (lifecycle?.shouldStart && !(await lifecycle.shouldStart())) {
 				outcome = { type: "aborted", reason: "cancelled_before_start", fullText: "" };
 			} else {

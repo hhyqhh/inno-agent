@@ -6,7 +6,10 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import type { InnoConfig } from "../../config.js";
 import { resolveRuntimePaths } from "../../runtime.js";
 import type { RunRecordStore } from "../../terminal/run-record-store.js";
+import type { SessionChannel } from "../../shared/session-model.js";
 import type { AgentCapabilityBundle } from "../capabilities.js";
+import { GENERATIVE_UI_PROMPT, GENERATIVE_UI_SHORT_HINT } from "../generative-ui-prompt.js";
+import { GENERATIVE_UI_TOOL_NAMES } from "../generative-ui-tools.js";
 import { extractUsage } from "../observability-extension.js";
 import {
 	INNO_SYSTEM_PROMPT,
@@ -168,6 +171,86 @@ describe("workspace-context prefix-cache ordering", () => {
 		expect(disabledOut.systemPrompt).not.toContain(OFFICE_PROMPT_HINT);
 		expect(disabledOut.systemPrompt).not.toContain(TODO_PROMPT_HINT.trim());
 		expect(disabledOut.systemPrompt).not.toContain(WEB_ACCESS_PROMPT_HINT.trim());
+	});
+
+	it("injects only the compact generative UI hint and dynamically gates openui tools in web sessions", async () => {
+		const paths = resolveRuntimePaths({
+			home: dir,
+			dataDir: join(dir, "data"),
+			workspaceDir: join(dir, "workspace"),
+		});
+		mkdirSync(paths.workspaceDir, { recursive: true });
+
+		const handlers: Array<(event: { type: string; prompt: string; systemPrompt: string }, ctx: unknown) => Promise<{ systemPrompt: string }>> = [];
+		let activeTools = ["read", "edit", "write"];
+		const setActiveCalls: string[][] = [];
+		const pi = {
+			on: (event: string, handler: (typeof handlers)[number]) => {
+				if (event === "before_agent_start") handlers.push(handler);
+			},
+			getActiveTools: () => [...activeTools],
+			setActiveTools: (next: string[]) => {
+				activeTools = [...next];
+				setActiveCalls.push([...next]);
+			},
+		} as unknown as ExtensionAPI;
+
+		const enabled = { providers: {}, plugins: { generativeUi: { enabled: true } } } as InnoConfig;
+		const configHolder = { current: enabled };
+		let origin: SessionChannel | undefined = "web";
+		let disableGenerativeUi = false;
+		registerWorkspaceContextHook(pi, configHolder, paths, {
+			tools: [],
+			getTurnRecallSections: async () => ["[L3 Recall] volatile tail"],
+		} as AgentCapabilityBundle, {
+			getCurrentSessionId: () => "sess-genui",
+			getTurnWorkspaceSnapshot: () => ({
+				workspaceId: "default",
+				workspaceDir: paths.workspaceDir,
+				linkedWorkspaces: [],
+				relatedSessionIds: [],
+				hasLinkedWorkspaces: false,
+				origin,
+				...(disableGenerativeUi ? { disableGenerativeUi: true } : {}),
+			}) as TurnWorkspaceSnapshot,
+		});
+		const run = (modelId: string) => handlers[0](
+			{ type: "before_agent_start", prompt: "hi", systemPrompt: "<base>" },
+			{ sessionManager: { getSessionFile: () => "/tmp/sess-genui.jsonl" }, model: { id: modelId } },
+		);
+
+		const webOut = await run("glm-5.4");
+		expect(webOut.systemPrompt).toContain(GENERATIVE_UI_SHORT_HINT);
+		expect(webOut.systemPrompt).not.toContain(GENERATIVE_UI_PROMPT);
+		expect(activeTools).toEqual(["read", "edit", "write", ...GENERATIVE_UI_TOOL_NAMES]);
+		expect(setActiveCalls).toHaveLength(1);
+		// Part of the static prefix: after the plugin hints, before volatile recall.
+		expect(webOut.systemPrompt.indexOf(WEB_ACCESS_PROMPT_HINT.trim())).toBeLessThan(webOut.systemPrompt.indexOf(GENERATIVE_UI_SHORT_HINT));
+		expect(webOut.systemPrompt.indexOf(GENERATIVE_UI_SHORT_HINT)).toBeLessThan(webOut.systemPrompt.indexOf("[L3 Recall] volatile tail"));
+
+		// Calling again with identical state must not churn setActiveTools.
+		expect((await run("some-other-model")).systemPrompt).toContain(GENERATIVE_UI_SHORT_HINT);
+		expect(setActiveCalls).toHaveLength(1);
+
+		configHolder.current = { providers: {}, plugins: {} } as InnoConfig;
+		expect((await run("glm-5.4")).systemPrompt).not.toContain(GENERATIVE_UI_SHORT_HINT);
+		expect(activeTools).toEqual(["read", "edit", "write"]);
+		expect(setActiveCalls).toHaveLength(2);
+
+		configHolder.current = enabled;
+		origin = "feishu";
+		expect((await run("glm-5.4")).systemPrompt).not.toContain(GENERATIVE_UI_SHORT_HINT);
+		expect(activeTools).toEqual(["read", "edit", "write"]);
+		origin = undefined;
+		expect((await run("glm-5.4")).systemPrompt).not.toContain(GENERATIVE_UI_SHORT_HINT);
+
+		origin = "web";
+		expect((await run("glm-5.4")).systemPrompt).toContain(GENERATIVE_UI_SHORT_HINT);
+		expect(activeTools).toEqual(["read", "edit", "write", ...GENERATIVE_UI_TOOL_NAMES]);
+
+		disableGenerativeUi = true;
+		expect((await run("glm-5.4")).systemPrompt).not.toContain(GENERATIVE_UI_SHORT_HINT);
+		expect(activeTools).toEqual(["read", "edit", "write"]);
 	});
 
 	it("passes sessionId to getSystemContextSections and invalidates snapshot on session_compact", async () => {

@@ -153,6 +153,26 @@ describe("parseSessionSummaryCachedAsync", () => {
 		});
 	});
 
+	it("reconciles stale model_change entries from actual assistant responses so switch dividers do not repeat", () => {
+		const raw = [
+			JSON.stringify({ type: "session", version: 3, id: "s-stale", timestamp: "2026-10-01T00:00:00.000Z" }),
+			JSON.stringify({ type: "model_change", id: "mc1", parentId: null, provider: "ecnu", modelId: "Qwen3.6-35B-inno", timestamp: "2026-10-01T00:00:00.000Z" }),
+			JSON.stringify({ type: "thinking_level_change", id: "tc1", parentId: "mc1", thinkingLevel: "xhigh", timestamp: "2026-10-01T00:00:00.000Z" }),
+			JSON.stringify({ type: "message", id: "u1", parentId: "tc1", timestamp: "2026-10-01T00:00:01.000Z", message: { role: "user", content: "第一问" } }),
+			JSON.stringify({ type: "message", id: "a1", parentId: "u1", timestamp: "2026-10-01T00:00:02.000Z", message: { role: "assistant", provider: "deepseek", model: "deepseek-flash", thinkingLevel: "xhigh", content: [{ type: "text", text: "答1" }] } }),
+			JSON.stringify({ type: "message", id: "u2", parentId: "a1", timestamp: "2026-10-01T00:00:03.000Z", message: { role: "user", content: "第二问" } }),
+			JSON.stringify({ type: "message", id: "a2", parentId: "u2", timestamp: "2026-10-01T00:00:04.000Z", message: { role: "assistant", provider: "deepseek", model: "deepseek-flash", thinkingLevel: "xhigh", content: [{ type: "text", text: "答2" }] } }),
+		].join("\n");
+
+		const parsed = parseSessionContent(sessionPath, raw, "2026-10-01T00:00:04.000Z", (messages) => messages)!;
+		const users = parsed.messages.filter((m) => m.role === "user");
+		expect(users).toHaveLength(2);
+		expect(users[0].modelConfig).toEqual({ provider: "deepseek", modelId: "deepseek-flash", thinkingLevel: "xhigh" });
+		expect(users[0].modelSwitch).toBeUndefined();
+		expect(users[1].modelConfig).toEqual({ provider: "deepseek", modelId: "deepseek-flash", thinkingLevel: "xhigh" });
+		expect(users[1].modelSwitch).toBeUndefined();
+	});
+
 	it("reuses ParsedSession LRU cache on unchanged file revision and re-parses when updated (P8)", async () => {
 		const line1 = JSON.stringify({
 			type: "message",

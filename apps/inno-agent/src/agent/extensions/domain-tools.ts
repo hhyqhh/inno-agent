@@ -10,6 +10,7 @@ import { isSmartCompactEnabled } from "../../config.js";
 import type { AgentCapabilityBundle } from "../capabilities.js";
 import type { ConfigHolder } from "../config-holder.js";
 import { createDocumentTools } from "../document-tools.js";
+import { createGenerativeUiTools } from "../generative-ui-tools.js";
 import { createOcrTools } from "../ocr-tools.js";
 import { createOfficeTools, type UnoCaller } from "../office-tools.js";
 import { createPracticeTools } from "../practice-tools.js";
@@ -82,6 +83,9 @@ export function registerDomainTools(
 		pi.registerTool(tool);
 	}
 	for (const tool of createTavilyTools(configHolder)) {
+		pi.registerTool(tool);
+	}
+	for (const tool of createGenerativeUiTools(configHolder)) {
 		pi.registerTool(tool);
 	}
 

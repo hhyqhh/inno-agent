@@ -183,6 +183,32 @@ function imagesFromContent(content: unknown): Array<{ previewUrl: string; mimeTy
 	return result;
 }
 
+function diffTurnModelSwitch(
+	from: TurnModelConfig | null,
+	to: TurnModelConfig | undefined,
+): ModelSwitchNotice | undefined {
+	if (!from || !to) return undefined;
+	const modelChanged = Boolean(
+		from.modelId
+		&& to.modelId
+		&& (from.provider !== to.provider || from.modelId !== to.modelId),
+	);
+	const thinkingChanged = Boolean(
+		from.thinkingLevel
+		&& to.thinkingLevel
+		&& from.thinkingLevel !== to.thinkingLevel,
+	);
+	if (!modelChanged && !thinkingChanged) return undefined;
+	return {
+		...(from.provider ? { fromProvider: from.provider } : {}),
+		...(from.modelId ? { fromModelId: from.modelId } : {}),
+		...(from.thinkingLevel ? { fromThinkingLevel: from.thinkingLevel } : {}),
+		...(to.provider ? { toProvider: to.provider } : {}),
+		...(to.modelId ? { toModelId: to.modelId } : {}),
+		...(to.thinkingLevel ? { toThinkingLevel: to.thinkingLevel } : {}),
+	};
+}
+
 export function parseSessionContent(filePath: string, raw: string, fallbackTime: string, restoreCommands: (messages: SessionMessageSummary[]) => SessionMessageSummary[]): ParsedSession | null {
 	try {
 		const lines = raw.split("\n").filter((line) => line.trim().length > 0);
@@ -194,6 +220,7 @@ export function parseSessionContent(filePath: string, raw: string, fallbackTime:
 		let currentProvider: string | undefined;
 		let currentModelId: string | undefined;
 		let currentThinkingLevel: string | undefined;
+		let prevUserModelConfig: TurnModelConfig | null = null;
 		let lastUserModelConfig: TurnModelConfig | null = null;
 		let lastUserMessage: SessionMessageSummary | null = null;
 
@@ -279,29 +306,8 @@ export function parseSessionContent(filePath: string, raw: string, fallbackTime:
 						...(currentThinkingLevel ? { thinkingLevel: currentThinkingLevel } : {}),
 					}
 					: undefined;
-				let modelSwitch: ModelSwitchNotice | undefined;
-				if (lastUserModelConfig && turnConfig) {
-					const modelChanged = Boolean(
-						lastUserModelConfig.modelId
-						&& turnConfig.modelId
-						&& (lastUserModelConfig.provider !== turnConfig.provider || lastUserModelConfig.modelId !== turnConfig.modelId),
-					);
-					const thinkingChanged = Boolean(
-						lastUserModelConfig.thinkingLevel
-						&& turnConfig.thinkingLevel
-						&& lastUserModelConfig.thinkingLevel !== turnConfig.thinkingLevel,
-					);
-					if (modelChanged || thinkingChanged) {
-						modelSwitch = {
-							...(lastUserModelConfig.provider ? { fromProvider: lastUserModelConfig.provider } : {}),
-							...(lastUserModelConfig.modelId ? { fromModelId: lastUserModelConfig.modelId } : {}),
-							...(lastUserModelConfig.thinkingLevel ? { fromThinkingLevel: lastUserModelConfig.thinkingLevel } : {}),
-							...(turnConfig.provider ? { toProvider: turnConfig.provider } : {}),
-							...(turnConfig.modelId ? { toModelId: turnConfig.modelId } : {}),
-							...(turnConfig.thinkingLevel ? { toThinkingLevel: turnConfig.thinkingLevel } : {}),
-						};
-					}
-				}
+				prevUserModelConfig = lastUserModelConfig;
+				const modelSwitch = diffTurnModelSwitch(prevUserModelConfig, turnConfig);
 				const msg: SessionMessageSummary = {
 					role: "user",
 					content,
@@ -320,23 +326,36 @@ export function parseSessionContent(filePath: string, raw: string, fallbackTime:
 			}
 
 			if (role === "assistant") {
-				// Backfill the active model from real assistant responses when a legacy
-				// session lacks an initial model_change entry before its first user turn.
+				// Reconcile the active model against real assistant responses so a
+				// stale/missing `model_change` entry never pins subsequent user turns
+				// to an old model and triggers repeated switch dividers.
 				if (apiField !== "inno-background") {
 					const msgProvider = typeof msgObj.provider === "string" && msgObj.provider ? msgObj.provider : undefined;
 					const msgModel = modelField || undefined;
-					if (msgModel && !currentModelId) {
-						currentProvider = msgProvider;
+					const msgThinkingLevel = typeof msgObj.thinkingLevel === "string" && msgObj.thinkingLevel ? msgObj.thinkingLevel : undefined;
+					if (msgModel) {
+						currentProvider = msgProvider ?? currentProvider;
 						currentModelId = msgModel;
-					}
-					if (msgModel && lastUserMessage && !lastUserMessage.modelConfig?.modelId) {
-						const backfilled: TurnModelConfig = {
-							...(lastUserMessage.modelConfig ?? {}),
-							...(msgProvider ? { provider: msgProvider } : {}),
-							modelId: msgModel,
-						};
-						lastUserMessage.modelConfig = backfilled;
-						lastUserModelConfig = { ...backfilled };
+						if (msgThinkingLevel) currentThinkingLevel = msgThinkingLevel;
+						const prevConfig = lastUserMessage?.modelConfig;
+						const needsReconcile = lastUserMessage && (
+							prevConfig?.modelId !== msgModel
+							|| (msgProvider !== undefined && prevConfig?.provider !== msgProvider)
+							|| (msgThinkingLevel !== undefined && prevConfig?.thinkingLevel !== msgThinkingLevel)
+						);
+						if (lastUserMessage && needsReconcile) {
+							const reconciled: TurnModelConfig = {
+								...(prevConfig ?? {}),
+								...(msgProvider ? { provider: msgProvider } : {}),
+								modelId: msgModel,
+								...(msgThinkingLevel ? { thinkingLevel: msgThinkingLevel } : {}),
+							};
+							lastUserMessage.modelConfig = reconciled;
+							lastUserModelConfig = { ...reconciled };
+							const nextSwitch = diffTurnModelSwitch(prevUserModelConfig, reconciled);
+							if (nextSwitch) lastUserMessage.modelSwitch = nextSwitch;
+							else delete lastUserMessage.modelSwitch;
+						}
 					}
 				}
 				// Standalone background notifications (btw, compaction, scheduler) must

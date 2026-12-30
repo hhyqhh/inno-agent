@@ -14,6 +14,7 @@ import type { SessionMessageSummary } from "../../shared/session-model.js";
 import { investigateGlobalContext, type BtwReference, type BtwTraceStepState } from "../btw-investigator.js";
 import {
 	GLOBAL_BTW_SESSION_ID,
+	normalizeBtwThinkingLevelOverrides,
 	readBtwStateAsync,
 	writeBtwStateAsync,
 	type BtwExchangeState,
@@ -194,6 +195,7 @@ function parseTab(raw: unknown): BtwTabState | null {
 	const modelOverride = rawModel && typeof rawModel.provider === "string" && typeof rawModel.id === "string" && rawModel.provider && rawModel.id
 		? { provider: rawModel.provider, id: rawModel.id }
 		: undefined;
+	const thinkingLevelOverrides = normalizeBtwThinkingLevelOverrides(raw.thinkingLevelOverrides);
 	return {
 		id: raw.id,
 		number: Math.floor(raw.number),
@@ -204,6 +206,7 @@ function parseTab(raw: unknown): BtwTabState | null {
 		...(typeof raw.investigate === "boolean" ? { investigate: raw.investigate } : {}),
 		...(modelOverride ? { modelOverride } : {}),
 		...(typeof raw.thinkingLevelOverride === "string" && raw.thinkingLevelOverride ? { thinkingLevelOverride: raw.thinkingLevelOverride } : {}),
+		...(thinkingLevelOverrides ? { thinkingLevelOverrides } : {}),
 	};
 }
 

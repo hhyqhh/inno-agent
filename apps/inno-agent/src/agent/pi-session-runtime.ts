@@ -58,6 +58,7 @@ import {
 	type SideQuestionStreamCallbacks,
 	type SideThinking,
 } from "./side-completion.js";
+import type { TurnTargetModel } from "./worker-protocol.js";
 
 export type RuntimeChannelHint = "web" | "feishu" | "wechat" | "qq" | "scheduler" | "cli" | "unknown";
 
@@ -528,6 +529,7 @@ export class PiSessionRuntime {
 		const chatLevel = resolveChatThinkingLevel(this.configHolder?.current ?? { providers: {} }, model)
 			?? (model.reasoning ? DEFAULT_CHAT_THINKING_LEVEL : undefined);
 		if (chatLevel !== undefined) this.runtime.session.setThinkingLevel(chatLevel);
+		this.markSessionFileLoaded();
 		logger.info({ provider, modelId }, "Model switched");
 	}
 
@@ -536,6 +538,7 @@ export class PiSessionRuntime {
 		if (!session?.model || session.model.provider !== provider || session.model.id !== modelId || !this.configHolder) return;
 		const chatLevel = resolveChatThinkingLevel(this.configHolder.current, session.model) ?? DEFAULT_CHAT_THINKING_LEVEL;
 		session.setThinkingLevel(chatLevel);
+		this.markSessionFileLoaded();
 	}
 
 	getCurrentSessionChannelHint(): RuntimeChannelHint {
@@ -580,11 +583,15 @@ export class PiSessionRuntime {
 		_images?: ImageContent[],
 		lifecycle?: PromptRunLifecycle,
 		cwdOverride?: string,
+		_imageFallbackPrompt?: string,
+		_attachmentContext?: string,
+		targetModel?: TurnTargetModel,
 	): Promise<string> {
 		return runManualCompactionWithDeps(
 			{
 				enqueue: this.enqueue,
 				switchToSession: this.switchToSession,
+				alignModel: targetModel ? () => this.alignConfiguredModelToSession(targetModel) : undefined,
 				getSession: this.getSession,
 				getConfig: () => this.configHolder?.current ?? null,
 				notifyPromptEvent: this.notifyPromptEvent,
@@ -807,25 +814,14 @@ export class PiSessionRuntime {
 		return this.enqueue(() => this.runPrompt(prompt, images, imageFallbackPrompt, attachmentContext));
 	}
 
-	private async alignConfiguredModelToSession(): Promise<void> {
-		if (!this.runtime || !this.configHolder) return;
-		const cfg = this.configHolder.current;
-		if (!cfg.defaultProvider || !cfg.defaultModel) return;
-		const session = this.runtime.session;
-		const current = session.model;
-		if (current?.provider !== cfg.defaultProvider || current?.id !== cfg.defaultModel) {
-			const registry = this.modelProvider.getModelRegistry();
-			const target = registry?.find(cfg.defaultProvider, cfg.defaultModel);
-			if (target) {
-				await session.setModel(target);
-			}
-		}
-		const effectiveModel = session.model;
-		if (effectiveModel) {
-			const chatLevel = resolveChatThinkingLevel(cfg, effectiveModel)
-				?? (effectiveModel.reasoning ? DEFAULT_CHAT_THINKING_LEVEL : undefined);
-			if (chatLevel !== undefined) session.setThinkingLevel(chatLevel);
-		}
+	private async alignConfiguredModelToSession(targetModel?: TurnTargetModel): Promise<void> {
+		if (!this.runtime) return;
+		await this.modelProvider.alignSessionModel(
+			this.runtime.session,
+			this.configHolder?.current,
+			targetModel,
+		);
+		this.markSessionFileLoaded();
 	}
 
 	runPromptInSession(
@@ -877,6 +873,7 @@ export class PiSessionRuntime {
 		cwdOverride?: string,
 		imageFallbackPrompt?: string,
 		attachmentContext?: string,
+		targetModel?: TurnTargetModel,
 	): Promise<string> {
 		prompt = expandInnoSlashCommand(prompt) ?? prompt;
 		if (imageFallbackPrompt) imageFallbackPrompt = expandInnoSlashCommand(imageFallbackPrompt) ?? imageFallbackPrompt;
@@ -885,7 +882,7 @@ export class PiSessionRuntime {
 			let outcome: PromptRunOutcome = { type: "error", error: new Error("Prompt did not start") };
 			try {
 				await this.switchToSession(sessionPath, { cwdOverride });
-				await this.alignConfiguredModelToSession();
+				await this.alignConfiguredModelToSession(targetModel);
 				if (lifecycle?.shouldStart && !(await lifecycle.shouldStart())) {
 					outcome = { type: "aborted", reason: "cancelled_before_start", fullText: "" };
 				} else {

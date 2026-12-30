@@ -84,4 +84,77 @@ describe("PiSessionRuntime session file freshness", () => {
 		await internals.switchToSession(sessionPath);
 		expect((fake.switchSession as ReturnType<typeof vi.fn>).mock.calls.length).toBe(initialSwitches);
 	});
+
+	it("switches to the target session strictly before aligning targetModel so previous sessions are never mutated", async () => {
+		const dir = await mkdtemp(join(tmpdir(), "inno-session-align-order-"));
+		tempDirs.push(dir);
+		const prevSession = join(dir, "session-a.jsonl");
+		const nextSession = join(dir, "session-b.jsonl");
+		await writeFile(prevSession, "{\"type\":\"message\",\"id\":\"a\"}\n", "utf-8");
+		await writeFile(nextSession, "{\"type\":\"message\",\"id\":\"b\"}\n", "utf-8");
+
+		const runtime = new PiSessionRuntime();
+		const callLog: string[] = [];
+		let currentPath: string | null = prevSession;
+		let currentModel: { provider: string; id: string; reasoning?: boolean } = { provider: "old", id: "old-model" };
+
+		const targetModelObj = { provider: "deepseek", id: "deepseek-flash", reasoning: true };
+		const fakeSession = {
+			get sessionFile() {
+				return currentPath;
+			},
+			get model() {
+				return currentModel;
+			},
+			setModel: vi.fn(async (model: { provider: string; id: string }) => {
+				callLog.push(`setModel:${model.provider}/${model.id}@${currentPath}`);
+				currentModel = model;
+			}),
+			setThinkingLevel: vi.fn((level: string) => {
+				callLog.push(`setThinking:${level}@${currentPath}`);
+			}),
+		};
+		(runtime as unknown as {
+			runtime: {
+				session: typeof fakeSession;
+				switchSession: (target: string) => Promise<void>;
+			};
+			configHolder: { current: { providers: Record<string, never>; defaultProvider: string; defaultModel: string } };
+		}).runtime = {
+			session: fakeSession,
+			switchSession: vi.fn(async (target: string) => {
+				callLog.push(`switchSession:${target}`);
+				currentPath = target;
+			}),
+		};
+		(runtime as unknown as {
+			configHolder: { current: { providers: Record<string, never>; defaultProvider: string; defaultModel: string } };
+		}).configHolder = {
+			current: { providers: {}, defaultProvider: "old", defaultModel: "old-model" },
+		};
+		vi.spyOn(runtime.modelProvider, "getModelRegistry").mockReturnValue({
+			find: (provider: string, id: string) =>
+				provider === targetModelObj.provider && id === targetModelObj.id ? targetModelObj : undefined,
+			refresh: vi.fn(async () => {}),
+		} as never);
+
+		await runtime.runPromptStreamingInSession(
+			nextSession,
+			"hello",
+			() => {},
+			undefined,
+			{ shouldStart: () => false, onFinish: () => {}, onFinalizeFailure: () => {} },
+			undefined,
+			undefined,
+			undefined,
+			{ provider: "deepseek", modelId: "deepseek-flash", thinkingLevel: "high" },
+		);
+
+		expect(callLog).toEqual([
+			`switchSession:${nextSession}`,
+			`setModel:deepseek/deepseek-flash@${nextSession}`,
+			`setThinking:high@${nextSession}`,
+		]);
+		expect(callLog.some((entry) => entry.includes(prevSession))).toBe(false);
+	});
 });

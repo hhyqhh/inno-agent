@@ -14,6 +14,7 @@ import {
 import type { BtwReference, BtwTraceStepState } from "./btw-investigator.js";
 import type { ModelSwitchNotice, TurnModelConfig } from "../shared/session-model.js";
 import { resolveContainedPath, resolveContainedPathAsync } from "../utils/path-safety.js";
+import { THINKING_LEVELS } from "../shared/thinking-settings.js";
 
 export const BTW_STATE_VERSION = 1 as const;
 export const GLOBAL_BTW_SESSION_ID = "__global__";
@@ -48,6 +49,7 @@ export interface BtwTabState {
 	investigate?: boolean;
 	modelOverride?: { provider: string; id: string } | null;
 	thinkingLevelOverride?: string | null;
+	thinkingLevelOverrides?: Record<string, string>;
 }
 
 export interface BtwSessionState {
@@ -221,6 +223,19 @@ function normalizeExchange(raw: unknown, restorePending: boolean): BtwExchangeSt
 	};
 }
 
+const UNSAFE_BTW_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+const VALID_THINKING_LEVELS = new Set<string>(THINKING_LEVELS);
+
+export function normalizeBtwThinkingLevelOverrides(raw: unknown): Record<string, string> | undefined {
+	if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+	const out: Record<string, string> = {};
+	for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
+		if (!key || UNSAFE_BTW_KEYS.has(key) || typeof value !== "string" || !VALID_THINKING_LEVELS.has(value)) continue;
+		out[key] = value;
+	}
+	return Object.keys(out).length > 0 ? out : undefined;
+}
+
 function normalizeTab(raw: unknown, restorePending: boolean): BtwTabState | null {
 	if (!raw || typeof raw !== "object") return null;
 	const item = raw as Record<string, unknown>;
@@ -232,6 +247,7 @@ function normalizeTab(raw: unknown, restorePending: boolean): BtwTabState | null
 	const modelOverride = rawModel && typeof rawModel.provider === "string" && typeof rawModel.id === "string" && rawModel.provider && rawModel.id
 		? { provider: rawModel.provider, id: rawModel.id }
 		: undefined;
+	const thinkingLevelOverrides = normalizeBtwThinkingLevelOverrides(item.thinkingLevelOverrides);
 	return {
 		id,
 		number: Math.floor(number),
@@ -244,6 +260,7 @@ function normalizeTab(raw: unknown, restorePending: boolean): BtwTabState | null
 		...(typeof item.investigate === "boolean" ? { investigate: item.investigate } : {}),
 		...(modelOverride ? { modelOverride } : {}),
 		...(typeof item.thinkingLevelOverride === "string" && item.thinkingLevelOverride ? { thinkingLevelOverride: item.thinkingLevelOverride } : {}),
+		...(thinkingLevelOverrides ? { thinkingLevelOverrides } : {}),
 	};
 }
 

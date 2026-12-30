@@ -140,7 +140,7 @@ describe("btw sidecar store", () => {
 		expect(existsSync(btwSessionStatePath(dataDir, "s1"))).toBe(true);
 	});
 
-	it("persists modelConfig and modelSwitch on exchanges", async () => {
+	it("persists modelConfig, modelSwitch, and sanitized per-model thinkingLevelOverrides", async () => {
 		const payload = {
 			session: {
 				nextTabNumber: 2,
@@ -150,6 +150,11 @@ describe("btw sidecar store", () => {
 					number: 1,
 					draft: "",
 					scrollTop: 0,
+					thinkingLevelOverrides: {
+						"deepseek:deepseek-flash": "low",
+						"anthropic:claude-sonnet": "invalid" as string,
+						__proto__: "high",
+					},
 					exchanges: [{
 						id: "ex-2",
 						question: "追问",
@@ -177,6 +182,9 @@ describe("btw sidecar store", () => {
 		expect(readBtwState(dataDir, "s1").session.tabs[0].exchanges[0]).toMatchObject({
 			modelConfig: payload.session.tabs[0].exchanges[0].modelConfig,
 			modelSwitch: payload.session.tabs[0].exchanges[0].modelSwitch,
+		});
+		expect(readBtwState(dataDir, "s1").session.tabs[0].thinkingLevelOverrides).toEqual({
+			"deepseek:deepseek-flash": "low",
 		});
 	});
 

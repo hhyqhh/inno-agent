@@ -61,3 +61,16 @@ export function getConfiguredThinkingLevel(model: Pick<Model<any>, "provider" | 
 export function manualThinkingLevelMap(level?: ModelThinkingLevel) {
 	return level === "xhigh" || level === "max" ? { [level]: level } : undefined;
 }
+
+/**
+ * Same opt-in as `manualThinkingLevelMap`, checking both the model's default
+ * level and its persisted chat level so a chat-only `xhigh`/`max` selection
+ * is never hidden or clamped back down on reload or model switch.
+ */
+export function manualThinkingLevelMapFor(model: { thinkingLevel?: ModelThinkingLevel; chatThinkingLevel?: ModelThinkingLevel }) {
+	const map: Partial<Record<"xhigh" | "max", "xhigh" | "max">> = {};
+	for (const level of [model.thinkingLevel, model.chatThinkingLevel]) {
+		if (level === "xhigh" || level === "max") map[level] = level;
+	}
+	return Object.keys(map).length > 0 ? map : undefined;
+}

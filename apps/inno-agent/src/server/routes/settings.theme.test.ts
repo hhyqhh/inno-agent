@@ -39,6 +39,23 @@ describe("theme settings", () => {
 		expect(invalid.status).toBe(400);
 	});
 
+	it("persists rememberWindowBounds false, resets true back to default, and rejects non-booleans", async () => {
+		const configStore = createMemoryConfigStore({ providers: {}, ui: { theme: "light", closeBehavior: "ask", mathSingleDollar: false } } as InnoConfig);
+		const app = routeTestApp((router) => registerSettingsUiRoutes(router, { configStore, buildSafeSettings }));
+		const send = (payload: unknown) => requestJson<SafeSettings>(app, "PUT", "/api/settings/window-bounds-preference", payload);
+
+		const disabled = await send({ rememberWindowBounds: false });
+		expect(disabled.status).toBe(200);
+		expect(configStore.get().ui?.rememberWindowBounds).toBe(false);
+		expect(disabled.body.ui?.rememberWindowBounds).toBe(false);
+
+		const enabled = await send({ rememberWindowBounds: true });
+		expect(enabled.status).toBe(200);
+		expect(configStore.get().ui?.rememberWindowBounds).toBeUndefined();
+
+		expect((await send({ rememberWindowBounds: "yes" })).status).toBe(400);
+	});
+
 	it("persists uiScale and taskProcessDisplay preferences and rejects invalid values", async () => {
 		const configStore = createMemoryConfigStore({ providers: {}, ui: { theme: "light", closeBehavior: "ask", mathSingleDollar: false } } as InnoConfig);
 		const app = routeTestApp((router) => registerSettingsUiRoutes(router, { configStore, buildSafeSettings }));

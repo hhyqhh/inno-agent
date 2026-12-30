@@ -1,4 +1,4 @@
-import { getSupportedThinkingLevels } from "@earendil-works/pi-ai";
+import { clampThinkingLevel, getSupportedThinkingLevels } from "@earendil-works/pi-ai";
 import type { Model, ModelThinkingLevel } from "@earendil-works/pi-ai";
 import { honoJson, type HttpApp, parseHonoValidatedBody } from "../hono-helpers.js";
 import { JsonObjectSchema } from "../route-schemas.js";
@@ -35,7 +35,7 @@ import {
 } from "../../agent/literature-review-config.js";
 import type { RuntimePaths } from "../../runtime.js";
 import { resolveThinkingSpec, thinkingLabel, type ThinkingLabel, type ThinkingLevel } from "../../shared/model-thinking-catalog.js";
-import { manualThinkingLevelMap } from "../../shared/thinking-settings.js";
+import { DEFAULT_CHAT_THINKING_LEVEL, manualThinkingLevelMapFor, resolveChatThinkingLevel } from "../../shared/thinking-settings.js";
 import { assertSafeProbeUrl, sameHttpOrigin } from "../../utils/network-safety.js";
 import type { ConfigStore } from "../config-store.js";
 
@@ -83,12 +83,12 @@ function providerModelToRuntimeModel(model: InnoModelConfig, provider: string, b
  * display name differs from the level itself.
  */
 function describeThinkingLevels(
-	model: { id: string; reasoning: boolean; thinkingLevel?: ModelThinkingLevel },
+	model: { id: string; reasoning: boolean; thinkingLevel?: ModelThinkingLevel; chatThinkingLevel?: ModelThinkingLevel },
 	target: { baseUrl?: string; api?: string },
 	runtimeModel?: Model<any>,
 ): { thinkingLevels: ThinkingLevel[]; thinkingLabels: Partial<Record<ThinkingLevel, ThinkingLabel>> } {
 	const spec = resolveThinkingSpec(model.id, target);
-	const map = runtimeModel?.thinkingLevelMap ?? spec?.map ?? manualThinkingLevelMap(model.thinkingLevel);
+	const map = runtimeModel?.thinkingLevelMap ?? spec?.map ?? manualThinkingLevelMapFor(model);
 	const levels = getSupportedThinkingLevels(runtimeModel ?? ({ reasoning: model.reasoning, thinkingLevelMap: map } as Model<any>));
 	const thinkingLabels: Partial<Record<ThinkingLevel, ThinkingLabel>> = {};
 	for (const level of levels) {
@@ -169,13 +169,43 @@ export async function buildSafeSettings(config: InnoConfig) {
 			currentModel &&
 			config.providers[currentModel.provider]?.models.some((m) => m.id === currentModel.id),
 	);
+	const effectiveDefaultProvider = hasConfigDefault ? (runtimeMatchesConfigured ? currentModel!.provider : config.defaultProvider) : "";
+	const effectiveDefaultModel = hasConfigDefault ? (runtimeMatchesConfigured ? currentModel!.id : config.defaultModel) : "";
+	let activeThinkingLevel: ModelThinkingLevel | undefined;
+	if (hasConfigDefault) {
+		if (session) {
+			activeThinkingLevel = session.thinkingLevel;
+		} else {
+			// In worker-pool mode Master has no local AgentSession; mirror the
+			// worker's effective startup/switch level (clamped DEFAULT_CHAT_THINKING_LEVEL)
+			// so unconfigured reasoning models match what the worker actually runs.
+			const defaultProviderConfig = config.providers[effectiveDefaultProvider];
+			const defaultModelConfig = defaultProviderConfig?.models.find((m) => m.id === effectiveDefaultModel);
+			if (defaultModelConfig?.reasoning) {
+				const configuredLevel = resolveChatThinkingLevel(config, {
+					provider: effectiveDefaultProvider,
+					id: effectiveDefaultModel,
+				});
+				if (configuredLevel !== undefined) {
+					activeThinkingLevel = configuredLevel;
+				} else {
+					const spec = resolveThinkingSpec(defaultModelConfig.id, defaultProviderConfig);
+					const map = spec?.map ?? manualThinkingLevelMapFor(defaultModelConfig);
+					activeThinkingLevel = clampThinkingLevel(
+						{ reasoning: true, thinkingLevelMap: map } as Model<any>,
+						DEFAULT_CHAT_THINKING_LEVEL,
+					);
+				}
+			}
+		}
+	}
 
 	return {
 		...config,
-		defaultProvider: hasConfigDefault ? (runtimeMatchesConfigured ? currentModel!.provider : config.defaultProvider) : "",
-		defaultModel: hasConfigDefault ? (runtimeMatchesConfigured ? currentModel!.id : config.defaultModel) : "",
-		// The level the running session is at, for display before any level is chosen.
-		activeThinkingLevel: hasConfigDefault ? session?.thinkingLevel : undefined,
+		defaultProvider: effectiveDefaultProvider,
+		defaultModel: effectiveDefaultModel,
+		// The level the running session (or worker-pool target) uses before a per-model level is chosen.
+		activeThinkingLevel,
 		configuredModels,
 		availableModels,
 		providers: Object.fromEntries(

@@ -20,6 +20,7 @@ import { groupByCategory, matchesQuery } from "../utils/category-grouping.js";
 import { getFriendlySkillDescription, getFriendlySkillName } from "../i18n/skill-descriptions.js";
 import {
 	hasOpenModalDialog,
+	useViewMotion,
 	pushNotice,
 	SkillsBodySkeleton,
 	TabPanel,
@@ -415,6 +416,11 @@ export function SkillsPanel() {
 		setActivePackId(packId);
 	}
 
+	const pageRef = useViewMotion(
+		activeSkill?.name ?? activePack?.id ?? tab, "page", activeSkill ? 2 : activePack ? 1 : 0,
+	);
+	const resultsRef = useViewMotion(`${viewMode}:${categoryFilter ?? ""}:${librarySort}:${hideInstalled}`, "tab");
+
 	const sharedDialogs = (
 		<>
 			<SkillScenarioModal
@@ -486,7 +492,7 @@ export function SkillsPanel() {
 	// Dedicated editorial studio view when opened from modal ("文件与源码") or deep-linked via store
 	if (activeSkill) {
 		return (
-			<div className="inno-skill-detail-canvas flex h-full w-full min-h-0 flex-col overflow-hidden">
+			<div ref={pageRef} className="inno-skill-detail-canvas flex h-full w-full min-h-0 flex-col overflow-hidden">
 				<div className="flex min-h-0 flex-1 flex-col overflow-hidden">
 					<SkillDetailView
 						skill={activeSkill}
@@ -514,7 +520,7 @@ export function SkillsPanel() {
 	const replaceChromeWithSkeleton = isTabLoading && isEmptySource;
 
 	return (
-		<div className={`skills-panel-scroll ${WORKBENCH_PAGE_SCROLL_CLASS}`}>
+		<div ref={pageRef} className={`skills-panel-scroll ${WORKBENCH_PAGE_SCROLL_CLASS}`}>
 			<div className={`@container ${WORKBENCH_PAGE_STICKY_CONTAINER_CLASS}`}>
 				{activePack ? (
 					<SkillPackHeader
@@ -566,6 +572,7 @@ export function SkillsPanel() {
 				)}
 
 				<TabPanel
+					data-view-body=""
 					id="skills-source-panel"
 					labelledBy={activePack ? undefined : `skills-source-tab-${tab}`}
 				>
@@ -630,6 +637,7 @@ export function SkillsPanel() {
 						<div className="py-16 text-center text-sm text-[var(--inno-text-muted)]">{t("skills.noResults")}</div>
 					) : (
 						<div
+							ref={resultsRef}
 							className={
 								viewMode === "list"
 									? "flex min-w-0 flex-col"

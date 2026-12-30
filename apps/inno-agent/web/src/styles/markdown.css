@@ -35,19 +35,13 @@
 	text-wrap: balance;
 }
 
-.inno-markdown :where(h1, h2) {
-	padding-bottom: 0.28em;
-	border-bottom: 1px solid var(--inno-border);
-}
-
-/* Explicitly cap all heading levels in em so h4-h6 never inherit Streamdown's
-   fixed text-lg/base/sm utilities and invert above h1-h3 in compact surfaces. */
-.inno-markdown h1 { font-size: 1.45em; font-weight: 600; }
-.inno-markdown h2 { font-size: 1.25em; font-weight: 600; }
-.inno-markdown h3 { font-size: 1.12em; font-weight: 600; }
-.inno-markdown h4,
-.inno-markdown h5,
-.inno-markdown h6 { font-size: 1.05em; font-weight: 500; }
+/* Match ZCode's scalable heading hierarchy (18/16/14px at 14px base) without
+   letting Streamdown's fixed text-lg/base/sm utilities invert h4-h6. */
+.inno-markdown h1 { font-size: var(--inno-font-size-body-lg); font-weight: 600; }
+.inno-markdown h2 { font-size: var(--inno-font-size-body-md); font-weight: 600; }
+.inno-markdown h3, .inno-markdown h4 { font-size: var(--inno-font-size-body-sm); font-weight: 600; }
+.inno-markdown h5 { font-size: var(--inno-font-size-body-sm); font-weight: 500; }
+.inno-markdown h6 { font-size: var(--inno-font-size-body-sm); font-weight: 400; }
 
 .inno-markdown :where(p, li) {
 	text-wrap: pretty;
@@ -74,7 +68,7 @@
 	border: 1px solid var(--inno-border);
 	background: var(--inno-surface-muted);
 	color: var(--inno-text);
-	font-size: 0.92em;
+	font-size: var(--inno-font-size-body-xs);
 }
 
 /* Streamdown's Mermaid renderer is kept as a compatibility path for callers
@@ -194,11 +188,11 @@
 
 .inno-markdown--compact {
 	font-size: inherit;
-	line-height: 1.64;
+	line-height: 25px;
 }
 
 :root[data-ui-scale="compact"] .inno-markdown--compact {
-	line-height: 1.62;
+	line-height: 23px;
 }
 
 .inno-markdown--compact [data-streamdown="code-block"] {
@@ -239,7 +233,7 @@
 
 .inno-markdown-content-block {
 	min-width: 0;
-	margin-block: 0.9rem;
+	margin-block: 1rem;
 }
 
 /* Toolbar menus must be able to extend beyond rounded content surfaces. The

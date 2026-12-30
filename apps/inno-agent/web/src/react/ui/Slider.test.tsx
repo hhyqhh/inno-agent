@@ -209,6 +209,27 @@ describe("Slider", () => {
 		expect(document.querySelectorAll(".inno-ui-slider__sparkle")).toHaveLength(4);
 	});
 
+	it("draws the top stop like any other when maxMotion is off", () => {
+		render(
+			<Slider
+				aria-label="Budget"
+				maxMotion={false}
+				options={options}
+				value="high"
+				onValueChange={() => undefined}
+				onValueCommit={() => undefined}
+			/>,
+		);
+		const root = document.querySelector(".inno-ui-slider")!;
+		// The cap core animates off data-tier="max" in CSS, so the tier must not be max either.
+		expect(root.getAttribute("data-tier")).toBe("mid");
+		expect(root.hasAttribute("data-max")).toBe(false);
+		expect(document.querySelector(".inno-ui-slider__arrow-lane")).toBeNull();
+		expect(document.querySelector(".inno-ui-slider__conduit")).toBeNull();
+		expect(document.querySelector(".inno-ui-slider__sparkle")).toBeNull();
+		expect(document.querySelector(".inno-ui-slider__seat-charge")).toBeNull();
+	});
+
 	it("stays inert while disabled", () => {
 		render(<Harness disabled />);
 		const input = range();

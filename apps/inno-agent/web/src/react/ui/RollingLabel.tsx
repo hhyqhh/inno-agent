@@ -26,21 +26,28 @@ export function RollingLabel({
 }) {
 	const reduced = useReducedMotion();
 	const [track, setTrack] = useState<{
-		current: { id: number; text: string };
-		previous: { id: number; text: string } | null;
+		current: { id: number; text: string; textClassName: string };
+		previous: { id: number; text: string; textClassName: string } | null;
 		direction: RollingLabelDirection;
 	}>(() => ({
-		current: { id: 0, text: label },
+		current: { id: 0, text: label, textClassName },
 		previous: null,
 		direction,
 	}));
 
 	if (track.current.text !== label) {
+		// Snapshot the outgoing label's styling so leaving gradient text does not
+		// flash to plain text mid-roll when stepping down from max.
 		setTrack({
-			current: { id: track.current.id + 1, text: label },
+			current: { id: track.current.id + 1, text: label, textClassName },
 			previous: reduced ? null : track.current,
 			direction,
 		});
+	} else if (track.current.textClassName !== textClassName) {
+		setTrack((state) => ({
+			...state,
+			current: { ...state.current, textClassName },
+		}));
 	}
 
 	const previousId = track.previous?.id ?? null;
@@ -73,7 +80,7 @@ export function RollingLabel({
 					aria-hidden="true"
 					onAnimationEnd={() => clearPrevious(previousId)}
 				>
-					<span className={cn("inno-ui-rolling-label__text inline-block whitespace-nowrap", textClassName)}>{track.previous.text}</span>
+					<span className={cn("inno-ui-rolling-label__text inline-block whitespace-nowrap", track.previous.textClassName)}>{track.previous.text}</span>
 				</span>
 			) : null}
 			<span

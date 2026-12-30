@@ -11,6 +11,7 @@ import { type ShortcutCatalogItem, ShortcutShelf, ShortcutTurners } from "./Shor
 export interface HomeShortcutsOrganizerProps {
 	items: ShortcutCatalogItem[];
 	previewPage: number;
+	pageDirection?: "next" | "previous";
 	disabled?: boolean;
 	onPreviewPageChange: (page: number) => void;
 	onTurnPreviewPage: (delta: number) => void;
@@ -149,6 +150,7 @@ function SortableOrganizerRow({
 export function HomeShortcutsOrganizer({
 	items,
 	previewPage,
+	pageDirection,
 	disabled = false,
 	onPreviewPageChange,
 	onTurnPreviewPage,
@@ -215,7 +217,7 @@ export function HomeShortcutsOrganizer({
 				</div>
 			</div>
 
-			<div className="grid grid-cols-[minmax(0,1.44fr)_minmax(0,1fr)] items-start gap-9 max-[890px]:grid-cols-[1.3fr_1fr] max-[890px]:gap-5 max-[740px]:flex max-[740px]:flex-col">
+			<div data-view-body="" className="grid grid-cols-[minmax(0,1.44fr)_minmax(0,1fr)] items-start gap-9 max-[890px]:grid-cols-[1.3fr_1fr] max-[890px]:gap-5 max-[740px]:flex max-[740px]:flex-col">
 				<div className="min-w-0 max-[740px]:w-full">
 					<div className="mb-2.5 flex h-[30px] items-center justify-between">
 						<h2 className="flex items-center text-base font-semibold text-inno-text">
@@ -283,6 +285,7 @@ export function HomeShortcutsOrganizer({
 							page={safePreviewPage}
 							totalPages={totalPages}
 							showHeader={false}
+							pageDirection={pageDirection}
 							compactPreview
 							disabled={disabled || sortingActive}
 							onTurnPage={onTurnPreviewPage}

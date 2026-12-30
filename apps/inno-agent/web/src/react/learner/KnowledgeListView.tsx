@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { ChevronRight, Play, Search } from "lucide-react";
+import { ChevronRight, PencilLine, Play, Plus, Search } from "lucide-react";
 import type {
 	DerivedKnowledgeStateView,
 	KnowledgeState,
@@ -10,6 +10,7 @@ import {
 	Button,
 	filterPillClass,
 	Input,
+	PAGE_BANNER_WASH,
 	Select,
 	SelectContent,
 	SelectOption,
@@ -17,7 +18,7 @@ import {
 	SelectValue,
 } from "../ui/index.js";
 import { ConceptTile } from "./ConceptTile.js";
-import { resolveConceptVisual } from "./learner-themes.js";
+import { getLearnerTheme, resolveConceptVisual } from "./learner-themes.js";
 import {
 	closestMasteryTier,
 	formatDomainLabel,
@@ -42,6 +43,7 @@ export function KnowledgeListView({
 	onFilterChange,
 	selectedScope: controlledScope,
 	onScopeChange,
+	onEditDirection,
 	onOpenConcept,
 	onLaunchReview,
 }: {
@@ -52,6 +54,7 @@ export function KnowledgeListView({
 	onFilterChange: (next: KnowledgeListFilter) => void;
 	selectedScope?: string;
 	onScopeChange?: (next: string) => void;
+	onEditDirection: (id: string) => void;
 	onOpenConcept: (concept: KnowledgeState) => void;
 	onLaunchReview: (concept: KnowledgeState) => void;
 }) {
@@ -95,9 +98,10 @@ export function KnowledgeListView({
 		return options;
 	}, [directions, knowledge, i18n.language]);
 
+	const activeScope = scopeOptions.find((opt) => opt.value === selectedScope);
+	const direction = activeScope?.direction;
 	const filtered = useMemo(() => {
 		const q = query.trim().toLowerCase();
-		const activeScope = scopeOptions.find((opt) => opt.value === selectedScope);
 		return knowledge
 			.filter((k) => {
 				if (activeScope) {
@@ -131,7 +135,7 @@ export function KnowledgeListView({
 				if (bDue !== aDue) return bDue - aDue;
 				return b.mastery - a.mastery;
 			});
-	}, [dynamicStates, filter, i18n.language, knowledge, query, scopeOptions, selectedScope]);
+	}, [dynamicStates, filter, i18n.language, knowledge, query, activeScope]);
 
 	const filterOptions: Array<{ value: KnowledgeListFilter; label: string }> = [
 		{ value: "all", label: t("profile.knowledge.filterAll") },
@@ -184,6 +188,34 @@ export function KnowledgeListView({
 					</div>
 				) : null}
 			</div>
+
+			{direction && (
+				<div className={`${PAGE_BANNER_WASH} flex items-center gap-3 rounded-2xl border border-inno-border px-4 py-3`}>
+					<img
+						src={getLearnerTheme(direction.theme_id).bannerSrc}
+						alt=""
+						className="hidden h-14 w-24 shrink-0 object-contain @[520px]:block"
+					/>
+					<div className="min-w-0 flex-1">
+						<div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+							<h3 className="min-w-0 break-words text-sm font-semibold">{direction.name}</h3>
+							<Button
+								variant="ghost"
+								size="xs"
+								shape="pill"
+								onClick={() => onEditDirection(direction.direction_id)}
+								className="shrink-0 text-inno-accent enabled:hover:bg-inno-surface enabled:hover:text-inno-accent"
+							>
+								{direction.summary ? <PencilLine size={13} aria-hidden="true" /> : <Plus size={14} aria-hidden="true" />}
+								{t(direction.summary ? "profile.bioEditor.editDirection" : "profile.bioEditor.addDirection")}
+							</Button>
+						</div>
+						<p className="mt-1 whitespace-pre-line break-words text-inno-caption leading-relaxed text-inno-text-muted">
+							{direction.summary || t("profile.bioEditor.emptyDirection")}
+						</p>
+					</div>
+				</div>
+			)}
 
 			{/* Filter Pills + Result Count */}
 			<div className="flex flex-wrap items-center justify-between gap-2">

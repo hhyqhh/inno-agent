@@ -1,17 +1,25 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
-import { AlertTriangle, Check, ChevronRight, Flag, Plus, Sparkles, Trash2, X } from "lucide-react";
-import { suggestGoalCriteria } from "../../api/learner.js";
+import {
+	AlertTriangle, Archive, Check, ChevronRight, CircleCheck, CircleDot, CirclePause, Flag, Folder,
+	GraduationCap, Lightbulb, type LucideIcon, Plus, Repeat2, Target, Trash2, X, Zap,
+} from "lucide-react";
+import { GoalCriteriaEditor } from "./GoalCriteriaEditor.js";
 import type { GoalStatus, GoalType, LearningGoal } from "../../types/learner.js";
 import {
+	AssetIcon,
 	Button,
 	ConfirmCard,
 	Dialog,
 	filterPillClass,
 	IconButton,
-	Input,
-	SegmentedControl,
+	PAGE_BANNER_WASH,
+	Select,
+	SelectContent,
+	SelectOption,
+	SelectTrigger,
+	SelectValue,
 	Spinner,
 	Textarea,
 	useUITransition,
@@ -321,6 +329,60 @@ export function GoalsTabView({
 	);
 }
 
+const PRIORITIES: readonly PriorityTier[] = ["high", "medium", "low"];
+const GOAL_ICONS = { skill: Zap, concept: Lightbulb, project: Folder, exam: GraduationCap, habit: Repeat2 };
+const STATUS_ICONS = { active: CircleDot, paused: CirclePause, completed: CircleCheck, archived: Archive };
+
+function GoalProperty<T extends string>({
+	label, value, values, labelFor, iconFor, color, onChange, disabled,
+}: {
+	label: string;
+	value: T;
+	values: readonly T[];
+	labelFor: (key: T) => string;
+	iconFor: (key: T) => LucideIcon;
+	color: string;
+	onChange: (key: T) => void;
+	disabled: boolean;
+}) {
+	const Icon = iconFor(value);
+	return (
+		<div className="grid min-w-0 grid-cols-[minmax(0,1fr)_minmax(0,60%)] items-center gap-1.5 @[420px]/goal:grid-cols-1">
+			<div className="text-xs font-medium text-inno-text-muted">{label}</div>
+			<Select
+				value={value}
+				disabled={disabled}
+				onValueChange={(key) => {
+					const next = values.find((option) => option === key);
+					if (next) onChange(next);
+				}}
+			>
+				<SelectTrigger
+					aria-label={label}
+					className="min-h-9 w-full rounded-xl border-transparent bg-inno-surface-muted px-3 text-inno-caption"
+				>
+					<Icon size={16} aria-hidden="true" className={`shrink-0 ${color}`} />
+					<span className="min-w-0 flex-1 truncate"><SelectValue /></span>
+				</SelectTrigger>
+				<SelectContent>
+					{values.map((option) => {
+						const OptionIcon = iconFor(option);
+						return (
+							<SelectOption
+								key={option}
+								value={option}
+								label={labelFor(option)}
+								icon={<OptionIcon size={15} aria-hidden="true" />}
+							/>
+						);
+					})}
+				</SelectContent>
+			</Select>
+		</div>
+	);
+}
+
+
 export function NewGoalDialog({
 	initialGoal,
 	onClose,
@@ -347,7 +409,6 @@ export function NewGoalDialog({
 	);
 	const [status, setStatus] = useState<GoalStatus>(initialGoal?.status ?? "active");
 	const [criteriaText, setCriteriaText] = useState(initialGoal?.success_criteria.join("\n") ?? "");
-	const [generating, setGenerating] = useState(false);
 	const [saving, setSaving] = useState(false);
 	const [confirmDelete, setConfirmDelete] = useState(false);
 	const [confirmDiscard, setConfirmDiscard] = useState(false);
@@ -381,26 +442,6 @@ export function NewGoalDialog({
 		onClose();
 	}
 
-	async function handleGenerateCriteria() {
-		const trimmed = title.trim();
-		if (!trimmed) {
-			setError(t("profile.goals.fillTitleFirst"));
-			return;
-		}
-		setGenerating(true);
-		setError(null);
-		try {
-			const list = await suggestGoalCriteria(trimmed, type);
-			if (list.length > 0) {
-				setCriteriaText(list.join("\n"));
-			}
-		} catch (err) {
-			setError(err instanceof Error ? err.message : String(err));
-		} finally {
-			setGenerating(false);
-		}
-	}
-
 	async function handleSave() {
 		if (!title.trim()) return;
 		setSaving(true);
@@ -430,6 +471,9 @@ export function NewGoalDialog({
 		try {
 			await onDelete(initialGoal.goal_id);
 			onClose();
+		} catch (err) {
+			setConfirmDelete(false);
+			setError(err instanceof Error ? err.message : String(err));
 		} finally {
 			setSaving(false);
 		}
@@ -440,129 +484,82 @@ export function NewGoalDialog({
 		<Dialog
 			label={isEditing ? t("profile.goals.editTitle") : t("profile.goals.newTitle")}
 			onClose={handleRequestClose}
-			className="m-auto flex max-h-[min(88vh,720px)] w-[min(520px,calc(100vw-32px))] flex-col overflow-hidden rounded-2xl border border-[var(--inno-border)] bg-[var(--inno-background)] p-0 text-[var(--inno-text)] shadow-[var(--inno-shadow-panel)]"
+			className="m-auto flex max-h-[min(88vh,720px)] w-[min(576px,calc(100vw-32px))] flex-col overflow-hidden rounded-2xl border border-[var(--inno-border)] bg-[var(--inno-background)] p-0 text-[var(--inno-text)] shadow-[var(--inno-shadow-panel)]"
 		>
-			<div className="flex shrink-0 items-start justify-between gap-3 border-b border-[var(--inno-border)] px-6 py-4">
-				<div>
-					<h3 className="text-base font-semibold text-[var(--inno-text)]">
-						{isEditing ? t("profile.goals.editTitle") : t("profile.goals.newTitle")}
-					</h3>
-					<p className="mt-0.5 text-xs text-[var(--inno-text-subtle)]">
-						{t("profile.goals.newSubtitle")}
-					</p>
-				</div>
-				<IconButton
-					aria-label={t("common.close")}
-					title={t("common.close")}
-					size="xs"
-					shape="pill"
-					onClick={handleRequestClose}
-				>
+			<div className="flex shrink-0 items-center justify-between gap-3 px-6 pt-5 pb-4">
+				<h3 className="text-lg font-semibold">
+					{isEditing ? t("profile.goals.editTitle") : t("profile.goals.newTitle")}
+				</h3>
+				<IconButton aria-label={t("common.close")} size="xs" shape="pill" onClick={handleRequestClose} disabled={saving}>
 					<X size={16} />
 				</IconButton>
 			</div>
 
-			<div className="inno-stable-scroll min-h-0 flex-1 space-y-4 overflow-y-auto px-6 py-5">
-				<div className="space-y-1.5">
-					<label htmlFor="learner-goal-title" className="block text-inno-caption font-medium text-[var(--inno-text)]">
-						{t("profile.goals.nameLabel")}
-					</label>
-					<Input
-						id="learner-goal-title"
-						data-autofocus
-						size="md"
-						placeholder={t("profile.goals.namePlaceholder")}
-						value={title}
-						onChange={(e) => setTitle(e.target.value)}
-					/>
-				</div>
-
-				<div className="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-4 gap-y-3">
-					<span className="whitespace-nowrap text-inno-caption font-medium text-[var(--inno-text-muted)]">
-						{t("profile.goals.type")}
-					</span>
-					<div className="min-w-0">
-						<SegmentedControl
-							value={type}
-							onValueChange={setType}
-							ariaLabel={t("profile.goals.type")}
-							shape="pill"
-							size="compact"
-							items={GOAL_TYPES.map((tp) => ({
-								value: tp,
-								label: t(`profile.goals.typeOptions.${tp}`),
-							}))}
-						/>
-					</div>
-
-					<span className="whitespace-nowrap text-inno-caption font-medium text-[var(--inno-text-muted)]">
-						{t("profile.goals.priority")}
-					</span>
-					<div className="min-w-0">
-						<SegmentedControl
-							value={priorityTier}
-							onValueChange={setPriorityTier}
-							ariaLabel={t("profile.goals.priority")}
-							shape="pill"
-							size="compact"
-							items={(["high", "medium", "low"] as const).map((tier) => ({
-								value: tier,
-								label: t(`profile.goals.priorityLevels.${tier}`),
-							}))}
-						/>
-					</div>
-
-					{isEditing ? (
-						<>
-							<span className="whitespace-nowrap text-inno-caption font-medium text-[var(--inno-text-muted)]">
-								{t("profile.goals.status")}
-							</span>
-							<div className="min-w-0">
-								<SegmentedControl
-									value={status}
-									onValueChange={setStatus}
-									ariaLabel={t("profile.goals.status")}
-									shape="pill"
-									size="compact"
-									items={GOAL_STATUSES.map((st) => ({
-										value: st,
-										label: t(`profile.goals.statusOptions.${st}`),
-									}))}
-								/>
-							</div>
-						</>
-					) : null}
-				</div>
-
-				<div className="space-y-1.5">
-					<div className="flex items-center justify-between gap-2">
-						<label htmlFor="learner-goal-criteria" className="block text-inno-caption font-medium text-[var(--inno-text)]">
-							{t("profile.goals.successCriteria")}{" "}
-							<span className="text-xs font-normal text-[var(--inno-text-subtle)]">
-								{t("profile.goals.successCriteriaHint")}
-							</span>
+			<div className="inno-stable-scroll @container/goal min-h-0 flex-1 space-y-5 overflow-y-auto px-6 pb-5">
+				<div className={`${PAGE_BANNER_WASH} flex items-center gap-3 rounded-xl border border-transparent p-3 focus-within:border-inno-border-strong @[420px]/goal:gap-4 @[420px]/goal:p-4`}>
+					<AssetIcon src="/skill-icons/agent-focus-training.svg" size={46} fallback={<Target size={38} aria-hidden="true" />} />
+					<div className="min-w-0 flex-1">
+						<label htmlFor="learner-goal-title" className="block text-xs font-medium text-inno-text-muted">
+							{t("profile.goals.nameLabel")}
 						</label>
-						<Button
-							variant="ghost"
-							size="compact"
-							shape="pill"
-							disabled={generating || saving || !title.trim()}
-							onClick={() => void handleGenerateCriteria()}
-							className="h-7 gap-1.5 px-2.5 text-xs font-medium text-[var(--inno-accent)] enabled:hover:bg-[var(--inno-accent-soft)] enabled:hover:text-[var(--inno-accent)]"
-						>
-							{generating ? <Spinner size={12} /> : <Sparkles size={13} aria-hidden="true" />}
-							<span>{generating ? t("profile.goals.generating") : t("profile.goals.aiAssist")}</span>
-						</Button>
+						<Textarea
+							id="learner-goal-title"
+							data-autofocus
+							variant="bare"
+							rows={1}
+							required
+							disabled={saving}
+							placeholder={t("profile.goals.namePlaceholder")}
+							value={title}
+							onChange={(e) => setTitle(e.target.value.replace(/[\r\n]+/g, " "))}
+							className="inno-stable-scroll mt-1 block max-h-32 min-h-7 resize-none overflow-y-auto text-base font-semibold leading-7 [field-sizing:content] placeholder:font-normal @[420px]/goal:text-lg"
+						/>
 					</div>
-					<Textarea
-						id="learner-goal-criteria"
-						rows={3}
-						placeholder={t("profile.goals.successCriteriaPlaceholder")}
-						value={criteriaText}
-						onChange={(e) => setCriteriaText(e.target.value)}
-						className="resize-none"
-					/>
 				</div>
+
+				<div className={`grid gap-2 @[420px]/goal:gap-3 ${isEditing ? "@[420px]/goal:grid-cols-3" : "@[420px]/goal:grid-cols-2"}`}>
+					<GoalProperty
+						label={t("profile.goals.type")}
+						value={type}
+						values={GOAL_TYPES}
+						labelFor={(tp) => t(`profile.goals.typeOptions.${tp}`)}
+						iconFor={(tp) => GOAL_ICONS[tp]}
+						color="text-inno-accent"
+						onChange={setType}
+						disabled={saving}
+					/>
+					<GoalProperty
+						label={t("profile.goals.priority")}
+						value={priorityTier}
+						values={PRIORITIES}
+						labelFor={(tier) => t(`profile.goals.priorityLevels.${tier}`)}
+						iconFor={() => Flag}
+						color={priorityColorClass(priorityTier)}
+						onChange={setPriorityTier}
+						disabled={saving}
+					/>
+					{isEditing && (
+						<GoalProperty
+							label={t("profile.goals.status")}
+							value={status}
+							values={GOAL_STATUSES}
+							labelFor={(st) => t(`profile.goals.statusOptions.${st}`)}
+							iconFor={(st) => STATUS_ICONS[st]}
+							color={status === "active" || status === "completed" ? "text-inno-success" : "text-inno-text-muted"}
+							onChange={setStatus}
+							disabled={saving}
+						/>
+					)}
+				</div>
+
+				<GoalCriteriaEditor
+					key={initialGoal?.goal_id}
+					title={title}
+					type={type}
+					value={criteriaText}
+					onChange={setCriteriaText}
+					disabled={saving}
+				/>
 
 				{error ? (
 					<div className="rounded-lg bg-[var(--inno-danger-bg)] px-3 py-2 text-xs text-[var(--inno-danger)]">
@@ -575,7 +572,8 @@ export function NewGoalDialog({
 				<div>
 					{isEditing && onDelete ? (
 						<Button
-							variant="danger"
+							variant="ghost"
+							className="-ml-2 text-inno-text-muted enabled:hover:bg-inno-danger-bg enabled:hover:text-inno-danger"
 							size="sm"
 							shape="pill"
 							disabled={saving}

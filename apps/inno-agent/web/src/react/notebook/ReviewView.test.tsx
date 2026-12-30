@@ -222,7 +222,11 @@ describe("ReviewView", () => {
 			const compactTrigger = within(actionsHost).getByRole("button", { name: "筛选" });
 			expect(compactTrigger.className).toContain("hidden");
 			fireEvent.click(compactTrigger);
-			fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: /内容冲突/ }));
+			const menuDialog = screen.getByRole("dialog");
+			const selectedAll = within(menuDialog).getByRole("button", { name: /全部/ });
+			expect(selectedAll.className).not.toContain("bg-[var(--inno-surface-muted)]");
+			expect(selectedAll.className).not.toContain("font-medium");
+			fireEvent.click(within(menuDialog).getByRole("button", { name: /内容冲突/ }));
 			expect(screen.getAllByRole("article")).toHaveLength(1);
 			expect(within(actionsHost).getByRole("button", { name: /内容冲突 1/ })).toBeTruthy();
 

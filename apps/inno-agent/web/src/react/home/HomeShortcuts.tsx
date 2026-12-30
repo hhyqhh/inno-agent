@@ -1,5 +1,5 @@
 import { ChevronDown, ChevronUp } from "lucide-react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { useShallow } from "zustand/react/shallow";
 import type { WorkspaceMeta } from "../../api/workspaces.js";
@@ -11,7 +11,7 @@ import { useSkillsStore } from "../../stores/skills-store.js";
 import type { ScheduledJob } from "../../types/jobs.js";
 import { JobFormDialog } from "../jobs/JobFormDialog.js";
 import { useJobFormDialog } from "../jobs/useJobFormDialog.js";
-import { Button, pushNotice } from "../ui/index.js";
+import { Button, pushNotice, useViewMotion } from "../ui/index.js";
 import {
 	HOME_BRIEF_DISPLAY_MODE_CHANGED_EVENT,
 	type HomeBriefDisplayMode,
@@ -21,7 +21,7 @@ import {
 	writeHomeBriefCollapsed,
 } from "./home-brief-prefs.js";
 import { HomeShortcutsOrganizer } from "./HomeShortcutsOrganizer.js";
-import { AllConversationsView, RecentConversationsCard, buildConversationRows } from "./RecentConversationsCard.js";
+import { AllConversationsView, RecentConversationsCard, buildConversationRows, type ConversationRowData } from "./RecentConversationsCard.js";
 import {
 	type DeckTransition,
 	ReminderQuickActionDialog,
@@ -78,7 +78,7 @@ export function useHomeDashboard({
 	const [organizerOpen, setOrganizerOpen] = useState(false);
 	const [libraryOpen, setLibraryOpen] = useState(false);
 	const [timelineOpen, setTimelineOpen] = useState(false);
-	const [allConversationsOpen, setAllConversationsOpen] = useState(false);
+	const [pageDirection, setPageDirection] = useState<"next" | "previous">("next");
 	const [shelfPage, setShelfPage] = useState(0);
 	const [previewPage, setPreviewPage] = useState(0);
 	const [focusedReminderId, setFocusedReminderId] = useState<string | null>(null);
@@ -109,10 +109,8 @@ export function useHomeDashboard({
 			setBriefPrefs({ mode: detail, collapsed: nextCollapsed });
 			if (detail === "hidden") {
 				setOrganizerOpen(false);
-				setAllConversationsOpen(false);
 				setDeckTransition("none");
 			} else if (nextCollapsed) {
-				setAllConversationsOpen(false);
 				setDeckTransition("none");
 			}
 		};
@@ -127,7 +125,6 @@ export function useHomeDashboard({
 			writeHomeBriefCollapsed(next);
 		}
 		if (next) {
-			setAllConversationsOpen(false);
 			setDeckTransition("none");
 		}
 	}, [briefDisplayMode]);
@@ -279,10 +276,12 @@ export function useHomeDashboard({
 	const safePreviewPage = Math.min(previewTotalPages - 1, Math.max(0, previewPage));
 
 	const turnShelfPage = useCallback((delta: number) => {
+		setPageDirection(delta > 0 ? "next" : "previous");
 		setShelfPage((curr) => (curr + delta + shelfTotalPages) % shelfTotalPages);
 	}, [shelfTotalPages]);
 
 	const turnPreviewPage = useCallback((delta: number) => {
+		setPageDirection(delta > 0 ? "next" : "previous");
 		setPreviewPage((curr) => (curr + delta + previewTotalPages) % previewTotalPages);
 	}, [previewTotalPages]);
 
@@ -427,63 +426,45 @@ export function useHomeDashboard({
 				</Button>
 			</div>
 
-			<div
-				id="home-brief"
-				hidden={briefCollapsed}
-				className="inno-stable-scroll -mx-1.5 min-h-0 flex-1 overflow-y-auto pl-1.5 pr-2 pb-5 text-inno-text"
+			<HomeBrief
+				collapsed={briefCollapsed}
+				rows={conversationRows}
+				onOpenSession={onOpenSession}
+				onSelectWorkspace={onSelect}
+				onShowAll={() => { if (deckTransition !== "none") setDeckTransition("none"); }}
 			>
-				{allConversationsOpen ? (
-					<AllConversationsView
-						rows={conversationRows}
-						onBack={() => setAllConversationsOpen(false)}
-						onOpenSession={onOpenSession}
-						onSelectWorkspace={onSelect}
+				<div className="inno-home-brief-right grid min-w-0 grid-rows-[auto_1fr] gap-[19px] @max-[640px]/welcome:gap-3.5 @max-[540px]/welcome:flex @max-[540px]/welcome:flex-col">
+					<ShortcutShelf
+						items={pinnedItems}
+						page={safeShelfPage}
+						pageDirection={pageDirection}
+						totalPages={shelfTotalPages}
+						loading={shelfLoading}
+						skeletonCount={Math.min(3, cards.length)}
+						disabled={disabled}
+						onTurnPage={turnShelfPage}
+						onOpenOrganizer={() => {
+							setDeckTransition("none");
+							setPreviewPage(safeShelfPage);
+							setOrganizerOpen(true);
+						}}
+						onOpenLibrary={() => setLibraryOpen(true)}
 					/>
-				) : (
-					<div className="grid grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)] gap-7 @max-[640px]/welcome:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)] @max-[640px]/welcome:gap-4 @max-[540px]/welcome:flex @max-[540px]/welcome:flex-col @max-[540px]/welcome:gap-5">
-						<RecentConversationsCard
-							rows={conversationRows}
-							onOpenSession={onOpenSession}
-							onSelectWorkspace={onSelect}
-							onShowAll={() => {
-								setDeckTransition("none");
-								setAllConversationsOpen(true);
-							}}
-						/>
 
-						<div className="inno-home-brief-right grid min-w-0 grid-rows-[auto_1fr] gap-[19px] @max-[640px]/welcome:gap-3.5 @max-[540px]/welcome:flex @max-[540px]/welcome:flex-col">
-							<ShortcutShelf
-								items={pinnedItems}
-								page={safeShelfPage}
-								totalPages={shelfTotalPages}
-								loading={shelfLoading}
-								skeletonCount={Math.min(3, cards.length)}
-								disabled={disabled}
-								onTurnPage={turnShelfPage}
-								onOpenOrganizer={() => {
-									setDeckTransition("none");
-									setPreviewPage(safeShelfPage);
-									setOrganizerOpen(true);
-								}}
-								onOpenLibrary={() => setLibraryOpen(true)}
-							/>
-
-							<ReminderStackCard
-								jobs={jobsState.jobs}
-								focusedReminderId={focusedReminderId}
-								transition={deckTransition}
-								completingId={completingId}
-								onFocusReminder={handleFocusReminder}
-								onSelectReminder={setQuickActionReminder}
-								onCompleteReminder={(job) => { void handleCompleteReminder(job); }}
-								onOpenTimeline={() => setTimelineOpen(true)}
-								onCreateReminder={() => openJobNew(true)}
-								onTransitionEnd={() => setDeckTransition("none")}
-							/>
-						</div>
-					</div>
-				)}
-			</div>
+					<ReminderStackCard
+						jobs={jobsState.jobs}
+						focusedReminderId={focusedReminderId}
+						transition={deckTransition}
+						completingId={completingId}
+						onFocusReminder={handleFocusReminder}
+						onSelectReminder={setQuickActionReminder}
+						onCompleteReminder={(job) => { void handleCompleteReminder(job); }}
+						onOpenTimeline={() => setTimelineOpen(true)}
+						onCreateReminder={() => openJobNew(true)}
+						onTransitionEnd={() => setDeckTransition("none")}
+					/>
+				</div>
+			</HomeBrief>
 		</>
 	) : null;
 
@@ -491,8 +472,12 @@ export function useHomeDashboard({
 		<HomeShortcutsOrganizer
 			items={pinnedItems}
 			previewPage={safePreviewPage}
+			pageDirection={pageDirection}
 			disabled={disabled}
-			onPreviewPageChange={setPreviewPage}
+			onPreviewPageChange={(index) => {
+				setPageDirection(index < safePreviewPage ? "previous" : "next");
+				setPreviewPage(index);
+			}}
 			onTurnPreviewPage={turnPreviewPage}
 			onReorder={handleReorder}
 			onRemove={handleRemove}
@@ -566,5 +551,47 @@ export function HomeShortcuts(props: HomeShortcutsProps) {
 			{dashboard.organizerOpen && dashboard.organizer ? dashboard.organizer : dashboard.brief}
 			{dashboard.dialogs}
 		</>
+	);
+}
+
+// The dashboard hook runs in ChatCenter. Keep local navigation here so opening
+// the history does not also render the composer and the rest of the chat.
+function HomeBrief({ collapsed, rows, onOpenSession, onSelectWorkspace, onShowAll, children }: {
+	collapsed: boolean;
+	rows: ConversationRowData[];
+	onOpenSession: (id: string) => void;
+	onSelectWorkspace: (id: string) => void;
+	onShowAll: () => void;
+	children: ReactNode;
+}) {
+	const [showAll, setShowAll] = useState(false);
+	const briefRef = useViewMotion(showAll, showAll ? "next" : "previous", showAll ? 1 : 0);
+	if (collapsed && showAll) setShowAll(false);
+	return (
+		<div
+			ref={briefRef}
+			id="home-brief"
+			hidden={collapsed}
+			className="inno-stable-scroll -mx-1.5 min-h-0 flex-1 overflow-y-auto pl-1.5 pr-2 pb-5 text-inno-text"
+		>
+			{showAll ? (
+				<AllConversationsView
+					rows={rows}
+					onBack={() => setShowAll(false)}
+					onOpenSession={onOpenSession}
+					onSelectWorkspace={onSelectWorkspace}
+				/>
+			) : (
+				<div className="grid grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)] gap-7 @max-[640px]/welcome:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)] @max-[640px]/welcome:gap-4 @max-[540px]/welcome:flex @max-[540px]/welcome:flex-col @max-[540px]/welcome:gap-5">
+					<RecentConversationsCard
+						rows={rows}
+						onOpenSession={onOpenSession}
+						onSelectWorkspace={onSelectWorkspace}
+						onShowAll={() => { onShowAll(); setShowAll(true); }}
+					/>
+					{children}
+				</div>
+			)}
+		</div>
 	);
 }

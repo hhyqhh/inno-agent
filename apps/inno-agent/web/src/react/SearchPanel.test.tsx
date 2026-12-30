@@ -220,6 +220,32 @@ describe("SearchPanel", () => {
 		expect(navigate.mock.calls).toEqual([[hit], [hit]]);
 	});
 
+	it("centers loading, error, and no-results status states inside the full results panel", async () => {
+		let finishSearch!: (value: { results: SearchResult[]; total: number; counts: {} }) => void;
+		mocks.search
+			.mockReturnValueOnce(new Promise((resolve) => { finishSearch = resolve; }))
+			.mockRejectedValueOnce(new Error("Search unavailable"));
+		render(<SearchPanel standalone macTitlebarInset onClose={vi.fn()} onNavigate={vi.fn()} />);
+
+		type("你好");
+		await flush();
+		const loadingStatus = screen.getByRole("status");
+		expect(loadingStatus.textContent).toContain("globalSearch.loading");
+		expect(loadingStatus.className).toContain("absolute inset-0");
+		expect(loadingStatus.className).toContain("items-center justify-center");
+
+		await act(async () => { finishSearch({ results: [], total: 0, counts: {} }); });
+		const emptyResults = screen.getByText("globalSearch.noResults");
+		expect(emptyResults.className).toContain("absolute inset-0");
+		expect(emptyResults.className).toContain("items-center justify-center");
+
+		type("报错");
+		await flush();
+		const alertStatus = screen.getByRole("alert");
+		expect(alertStatus.className).toContain("absolute inset-0");
+		expect(alertStatus.className).toContain("items-center justify-center");
+	});
+
 	it("closes the browser modal on Escape and backdrop click", () => {
 		const close = vi.fn();
 		render(<SearchPanel onClose={close} onNavigate={vi.fn()} />);

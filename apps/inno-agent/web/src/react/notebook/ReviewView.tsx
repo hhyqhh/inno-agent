@@ -580,10 +580,10 @@ export function ReviewView({
 									setFilterMenuOpen(false);
 								}}
 								className={cn(
-									"h-8 w-full justify-between rounded-lg px-2.5 text-xs",
+									"h-8 w-full justify-between rounded-lg px-2.5 text-xs font-normal",
 									active
-										? "bg-[var(--inno-surface-muted)]/70 font-medium text-[var(--inno-text)]"
-										: "font-normal text-[var(--inno-text-muted)]",
+										? "text-[var(--inno-text)]"
+										: "text-[var(--inno-text-muted)]",
 								)}
 							>
 								<span className="flex min-w-0 items-center gap-2">

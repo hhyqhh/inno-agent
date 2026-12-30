@@ -393,6 +393,38 @@ describe("HomeShortcuts v2 brief dashboard, reminders, and organizer", () => {
 		expect(container.querySelectorAll('[data-skeleton="true"]')).toHaveLength(1);
 	});
 
+	it("mounts a bounded history window while keeping distant conversations searchable and reachable", async () => {
+		window.localStorage.setItem(HOME_BRIEF_DISPLAY_MODE_STORAGE_KEY, "expanded");
+		useJobsStore.setState({ hasLoaded: true, jobs: [] });
+		useSkillsStore.setState({ hasLoaded: true, skills: [] });
+		const time = "2026-10-20T10:00:00Z";
+		useSessionsStore.setState({
+			sessions: Array.from({ length: 1000 }, (_, i) => ({
+				id: `history-${i}`, name: `历史记录 ${i}`, updatedAt: time, createdAt: time, archived: false,
+				messageCount: 1, preview: "", channels: [],
+			})),
+		});
+		const open = vi.fn();
+		render(
+			<TooltipProvider>
+				<HomeShortcuts
+					workspaces={SAMPLE_WORKSPACES} workspacesLoading={false} selectedId={null}
+					onSelect={vi.fn()} onOpenSession={open} onCreate={vi.fn()} onEdit={vi.fn()}
+				/>
+			</TooltipProvider>,
+		);
+		fireEvent.click(screen.getByRole("button", { name: "home.allConversations" }));
+		const first = screen.getByText("历史记录 0");
+		const list = first.closest(".inno-home-card") as HTMLElement;
+		expect(list.querySelectorAll("article").length).toBeLessThan(15);
+		expect(screen.queryByText("历史记录 999")).toBeNull();
+		fireEvent.scroll(list, { target: { scrollTop: 1000 * 71 - 280 } });
+		expect(await screen.findByText("历史记录 999")).toBeTruthy();
+		fireEvent.change(screen.getByRole("textbox", { name: "home.searchConversations" }), { target: { value: "记录 501" } });
+		fireEvent.click(screen.getByText("历史记录 501"));
+		expect(open).toHaveBeenCalledWith("history-501");
+	});
+
 	it("renders 3 recent conversations, opens directly on click, searches inline in AllConversationsView, and renames", async () => {
 		window.localStorage.setItem(HOME_BRIEF_DISPLAY_MODE_STORAGE_KEY, "expanded");
 		useJobsStore.setState({ hasLoaded: true, jobs: [] });

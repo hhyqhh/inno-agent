@@ -43,4 +43,16 @@ describe("RollingLabel", () => {
 		expect(container.querySelector(".is-leaving")).toBeNull();
 		expect(container.querySelector(".inno-ui-rolling-label__item")?.textContent).toBe("中");
 	});
+
+	it("keeps the outgoing label's textClassName while rolling out", () => {
+		const { container, rerender } = render(<RollingLabel label="最高" textClassName="max-gradient-class" />);
+		rerender(<RollingLabel label="高" direction="down" textClassName="" />);
+
+		const leavingText = container.querySelector(".inno-ui-rolling-label__item.is-leaving .inno-ui-rolling-label__text");
+		const enteringText = container.querySelector(".inno-ui-rolling-label__item.is-entering .inno-ui-rolling-label__text");
+		expect(leavingText?.textContent).toBe("最高");
+		expect(leavingText?.className).toContain("max-gradient-class");
+		expect(enteringText?.textContent).toBe("高");
+		expect(enteringText?.className).not.toContain("max-gradient-class");
+	});
 });

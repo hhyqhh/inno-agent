@@ -4,7 +4,7 @@ import { Bell, Check, ChevronLeft, ChevronRight, Clock, Plus } from "lucide-reac
 import type { WorkspaceIconId } from "../../api/workspaces.js";
 import type { ShortcutKey } from "../../stores/home-shortcuts-store.js";
 import { SkillBadge } from "../skills/SkillGlyph.js";
-import { Button, IconButton, Tooltip } from "../ui/index.js";
+import { Button, IconButton, Tooltip, useViewMotion } from "../ui/index.js";
 import { ConversationArt } from "./HomeArtwork.js";
 import { WorkspaceFolderIcon } from "./WorkspaceFolderIcon.js";
 
@@ -127,6 +127,7 @@ export interface ShortcutShelfProps {
 	skeletonCount?: number;
 	showHeader?: boolean;
 	compactPreview?: boolean;
+	pageDirection?: "next" | "previous";
 	disabled?: boolean;
 	onTurnPage: (delta: number) => void;
 	onOpenOrganizer?: () => void;
@@ -143,6 +144,7 @@ export function ShortcutShelf({
 	skeletonCount = 0,
 	showHeader = true,
 	compactPreview = false,
+	pageDirection = "next",
 	disabled = false,
 	onTurnPage,
 	onOpenOrganizer,
@@ -151,6 +153,7 @@ export function ShortcutShelf({
 }: ShortcutShelfProps) {
 	const { t } = useTranslation();
 	const currentPage = Math.min(Math.max(0, totalPages - 1), page);
+	const pageRef = useViewMotion(currentPage, pageDirection);
 	const pageItems = items.slice(currentPage * 3, currentPage * 3 + 3);
 
 	return (
@@ -191,6 +194,7 @@ export function ShortcutShelf({
 			) : null}
 
 			<div
+				ref={pageRef}
 				key={currentPage}
 				className={`grid grid-cols-3 gap-1.5 @max-[540px]/welcome:gap-0.5 ${compactPreview ? "@max-[890px]/welcome:gap-0.5" : ""}`}
 				onKeyDown={(event) => {

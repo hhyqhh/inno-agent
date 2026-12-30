@@ -20,6 +20,12 @@ export type SliderProps<Value extends string> = {
 	disabled?: boolean;
 	/** Locks interaction silently (e.g. during a brief save) without dimming or flickering the visual state. */
 	busy?: boolean;
+	/**
+	 * The top-stop celebration (aurora fill, piercing arrow, sparkles, cap
+	 * charge) belongs to the thinking-level MAX stop. Turn it off for plain
+	 * numeric sliders, where the last stop should look like any other.
+	 */
+	maxMotion?: boolean;
 	"aria-label": string;
 	className?: string;
 };
@@ -67,6 +73,7 @@ export function Slider<Value extends string>({
 	onValueCommit,
 	disabled = false,
 	busy = false,
+	maxMotion = true,
 	"aria-label": ariaLabel,
 	className = "",
 }: SliderProps<Value>) {
@@ -100,8 +107,11 @@ export function Slider<Value extends string>({
 	const current = options[index] ?? options[0];
 	const atMin = index === 0;
 	const atMax = count > 1 && index === count - 1;
-	const tier = sliderTierForIndex(index, count);
-	const showMaxMotion = atMax && !disabled && !reducedMotion;
+	// The cap core animates off `data-tier="max"` in CSS alone, so a plain
+	// slider must not carry that tier at its last stop either.
+	const stopTier = sliderTierForIndex(index, count);
+	const tier = !maxMotion && stopTier === "max" ? "mid" : stopTier;
+	const showMaxMotion = maxMotion && atMax && !disabled && !reducedMotion;
 	const [hovered, setHovered] = useState<number | null>(null);
 	const [dragging, setDragging] = useState(false);
 	const hoveredRef = useRef<number | null>(null);
@@ -178,7 +188,7 @@ export function Slider<Value extends string>({
 				className,
 			)}
 			data-disabled={disabled || undefined}
-			data-max={atMax && !disabled ? "true" : undefined}
+			data-max={atMax && !disabled && maxMotion ? "true" : undefined}
 			data-tier={disabled ? "off" : tier}
 			data-option-count={count}
 			style={sliderStyle}

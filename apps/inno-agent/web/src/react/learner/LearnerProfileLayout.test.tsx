@@ -21,6 +21,7 @@ import {
 	masteryBarColor,
 } from "./profile-utils.js";
 import { RecentRecordsDialog } from "./RecentRecordsDialog.js";
+import { NewGoalDialog } from "./GoalsCard.js";
 
 vi.mock("react-i18next", () => ({
 	useTranslation: () => ({
@@ -50,6 +51,51 @@ afterEach(() => {
 	useSessionsStore.setState(useSessionsStore.getInitialState(), true);
 	useWorkspacesStore.setState(useWorkspacesStore.getInitialState(), true);
 	vi.restoreAllMocks();
+});
+
+it("keeps written criteria when selecting AI suggestions and saves only the accepted rows", async () => {
+	seedProfile();
+	const goal = useLearnerStore.getState().profile!.goals[0];
+	const onSubmit = vi.fn().mockResolvedValue(undefined);
+	const suggest = vi.spyOn(learnerApi, "suggestGoalCriteria").mockResolvedValue([
+		goal.success_criteria[0], "编写排序函数", "处理空列表",
+	]);
+	render(
+		<TooltipProvider>
+			<NewGoalDialog initialGoal={goal} onSubmit={onSubmit} onClose={vi.fn()} />
+		</TooltipProvider>,
+	);
+
+	fireEvent.click(screen.getByRole("button", { name: "profile.goals.aiAssist" }));
+	fireEvent.click(await screen.findByRole("button", { name: "编写排序函数" }));
+	expect(suggest).toHaveBeenCalledWith(goal.title, goal.type);
+	expect(screen.getByDisplayValue(goal.success_criteria[0])).toBeTruthy();
+	expect(screen.queryByRole("button", { name: goal.success_criteria[0] })).toBeNull();
+	fireEvent.click(screen.getByRole("button", { name: "common.save" }));
+	expect(onSubmit).toHaveBeenCalledWith({
+		title: goal.title,
+		type: goal.type,
+		priority: goal.priority,
+		status: goal.status,
+		success_criteria: [goal.success_criteria[0], "编写排序函数"],
+	});
+});
+
+it("splits pasted lines into removable criteria and keeps new goals active", () => {
+	const onSubmit = vi.fn().mockResolvedValue(undefined);
+	render(
+		<TooltipProvider>
+			<NewGoalDialog onSubmit={onSubmit} onClose={vi.fn()} />
+		</TooltipProvider>,
+	);
+	fireEvent.change(screen.getByLabelText("profile.goals.nameLabel"), { target: { value: "掌握分数" } });
+	fireEvent.change(screen.getByLabelText("profile.goals.criterion"), { target: { value: "通分\n约分\n加减法" } });
+	fireEvent.click(screen.getAllByRole("button", { name: "profile.goals.removeCriterion" })[1]);
+	fireEvent.click(screen.getByRole("button", { name: "profile.goals.createAction" }));
+	expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({
+		status: "active",
+		success_criteria: ["通分", "加减法"],
+	}));
 });
 
 function seedProfile() {
@@ -407,6 +453,79 @@ it("navigates to Knowledge tab filtered by direction when clicking Hero directio
 	expect(screen.getByRole("tab", { name: /profile\.tabs\.knowledge/ }).getAttribute("aria-selected")).toBe("true");
 	expect(screen.getByText("Python 基础语法")).toBeTruthy();
 	expect(screen.queryByText("cet4")).toBeNull();
+});
+
+it("edits a direction from its knowledge view and keeps its summary independent of global history", async () => {
+	seedProfile();
+	const profile = useLearnerStore.getState().profile!;
+	const deepLearning = {
+		direction_id: "dir_dl",
+		name: "深度学习",
+		theme_id: "ai",
+		active: true,
+		domain_keys: ["deep_learning"],
+		preferences: { explanation_style: ["visual"] },
+		updated_at: profile.updated_at,
+	};
+	const save = vi.fn(async (patch: LearnerProfilePatchInput) => {
+		useLearnerStore.setState((s) => ({ profile: { ...s.profile!, ...patch } }));
+	});
+	useLearnerStore.setState({
+		profile: { ...profile, directions: [deepLearning, ...profile.directions!] },
+		patchProfile: save,
+	});
+	renderPanel();
+	fireEvent.click(screen.getByRole("button", { name: deepLearning.name }));
+	fireEvent.click(screen.getByRole("button", { name: "profile.bioEditor.addDirection" }));
+	const dialog = within(await screen.findByRole("dialog", { name: "profile.bioEditor.dialogTitle" }));
+	const text = "用矩阵推导理解反向传播。";
+	fireEvent.change(dialog.getByRole("textbox"), { target: { value: text } });
+	fireEvent.click(dialog.getByRole("button", { name: "profile.bioEditor.global" }));
+	expect(dialog.getByLabelText("profile.bioEditor.summaryLabel")).toHaveProperty("value", profile.profile_summary);
+	fireEvent.click(dialog.getByRole("button", { name: deepLearning.name }));
+	expect(dialog.getByDisplayValue(text)).toBeTruthy();
+	fireEvent.click(dialog.getByRole("button", { name: "profile.bioEditor.saveProfile" }));
+	await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+	expect(save.mock.calls[0][0]).not.toHaveProperty("profile_summary");
+	expect(save.mock.calls[0][0].directions).toEqual([
+		{ ...deepLearning, summary: text, updated_at: expect.any(String) },
+		...profile.directions!,
+	]);
+	expect(screen.getByText(text)).toBeTruthy();
+	fireEvent.click(screen.getByRole("button", { name: "profile.bioEditor.editDirection" }));
+	fireEvent.change(await screen.findByDisplayValue(text), { target: { value: "" } });
+	fireEvent.click(screen.getByRole("button", { name: "profile.bioEditor.saveProfile" }));
+	await waitFor(() => expect(screen.getByRole("button", { name: "profile.bioEditor.addDirection" })).toBeTruthy());
+	expect(save.mock.calls[1][0].directions?.[0].summary).toBeUndefined();
+});
+
+it("previews scoped AI suggestions and restores a draft after removing and reactivating its direction", async () => {
+	seedProfile();
+	const generate = vi.spyOn(learnerApi, "generateLearnerSummary").mockResolvedValue("练习词汇的语境辨析。");
+	const save = vi.fn(async (_patch: LearnerProfilePatchInput) => {});
+	useLearnerStore.setState({ patchProfile: save });
+	renderPanel();
+	fireEvent.click(screen.getByRole("button", { name: "profile.title" }));
+	const dialog = within(await screen.findByRole("dialog", { name: "profile.bioEditor.dialogTitle" }));
+	const select = (name: string) => fireEvent.click(dialog.getByRole("button", { name }));
+	select("英语词汇");
+	fireEvent.change(dialog.getByRole("textbox"), { target: { value: "听写高频词。" } });
+	select("profile.bioEditor.generateSummary");
+	await dialog.findByText("练习词汇的语境辨析。");
+	expect(generate).toHaveBeenCalledWith("英语词汇");
+	expect(dialog.getByDisplayValue("听写高频词。")).toBeTruthy();
+	select("profile.bioEditor.applySuggestion");
+	expect(dialog.getByDisplayValue("练习词汇的语境辨析。")).toBeTruthy();
+	select("profile.bioEditor.restoreOriginal");
+	select("profile.directions.manage");
+	select("common.remove 英语词汇");
+	select("英语词汇");
+	expect(dialog.getByDisplayValue("听写高频词。")).toBeTruthy();
+	select("profile.bioEditor.saveProfile");
+	await waitFor(() => expect(save).toHaveBeenCalledOnce());
+	expect(save.mock.calls[0][0].directions?.[1]).toMatchObject({
+		direction_id: "dir_en", active: true, summary: "听写高频词。",
+	});
 });
 
 it("edits dimension-level per-direction preferences in single-layer PreferencesDialog without overwriting inherited dimensions", async () => {

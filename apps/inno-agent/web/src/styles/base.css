@@ -405,15 +405,15 @@ select:focus-visible {
 	/* Restore proportional figures for flowing Markdown prose; tables opt back
 	   into tabular-nums in markdown.css. */
 	font-variant-numeric: normal;
-	/* Use integer CSS px matching ~1.64 comfortable (14*1.64=22.96) and ~1.62
-	   compact (13*1.62=21.06): fractional unitless line-heights oscillate line
-	   gaps by 1 device px (e.g. [46,45] at DPR=2) during TraceCollapsible sweeps. */
-	line-height: 23px;
+	/* Align with ZCode's leading-[1.75] using nearest integer px
+	   (14*1.75=24.5 -> 25px, 13*1.75=22.75 -> 23px) so TraceCollapsible sweeps
+	   never oscillate line gaps by 1 device px at DPR=2. */
+	line-height: 25px;
 	overflow-wrap: anywhere;
 }
 
 :root[data-ui-scale="compact"] .inno-markdown {
-	line-height: 21px;
+	line-height: 23px;
 }/* Provider brand marks. Marks that follow the text color ship a dark-theme
    twin; show the one matching the theme. Colored marks have no twin. */
 .inno-vendor-icon-dark {

@@ -1321,22 +1321,39 @@ inno-app-shell {
 	transition: left 220ms cubic-bezier(0.4, 0, 0.2, 1), right 220ms cubic-bezier(0.4, 0, 0.2, 1), opacity var(--inno-dur-fast) ease, visibility 0s;
 }
 
+@property --inno-workspace-live-width {
+	syntax: "*";
+	inherits: false;
+}
+
 /* Toolbar and preview share the drag geometry even when the host window
    cannot apply the panel width until release. Cancel restores inheritance. */
 .workspace-resizing .inno-window-chrome {
 	--workspace-w: var(--inno-workspace-drag-width, var(--inno-workspace-width));
 }
 
-/* Keep live geometry local while dragging, including native expansion after
-   release. The global width is committed/persisted once at handoff. A deferred
-   preview can move ahead of the body's live width until native room exists. */
-.workspace-resizing .app-layout {
-	--workspace-w: var(--inno-workspace-live-width, var(--inno-workspace-width));
+/* Keep live drag widths scoped to the resizing pane hosts via a non-inheriting
+   custom property instead of overwriting inherited --workspace-w on .app-layout,
+   preventing per-frame style invalidation across sidebar, chat, and PDF trees. */
+.workspace-resizing :is(
+	.inno-desktop-workbench > .workspace-panel--merged,
+	.app-layout--browser .inno-desktop-workbench > .workspace-panel,
+	.app-layout--desktop.app-layout--chat > .workspace-panel.inno-desktop-panel-surface,
+	.app-layout > .workspace-panel
+) {
+	width: max(0px, var(--inno-workspace-live-width, var(--workspace-w)));
 }
 
 .workspace-resizing .app-layout--desktop.app-layout--chat .inno-desktop-workbench > .inno-desktop-chat-content {
-	width: max(0px, calc(100% - var(--workspace-w)));
+	width: max(0px, calc(100% - var(--inno-workspace-live-width, var(--workspace-w))));
 }
+
+.workspace-resizing .app-layout--browser:not(.app-layout--desktop) > :nth-child(2):not(.inno-window-chrome) {
+	right: var(--inno-workspace-live-width, var(--workspace-w));
+}
+body:not(.workspace-resizing)[data-window-layout-resizing] .app-layout--desktop:is(.app-layout--workspace-half, .app-layout--workspace-quarter) .inno-desktop-workbench > .workspace-panel--merged { width: max(0px, var(--inno-workspace-live-width, var(--workspace-w))); }
+body:not(.workspace-resizing)[data-window-layout-resizing] .app-layout--desktop.app-layout--chat:is(.app-layout--workspace-half, .app-layout--workspace-quarter) .inno-desktop-workbench > .inno-desktop-chat-content { width: max(0px, calc(100% - var(--inno-workspace-live-width, var(--workspace-w)))); }
+body:not(.workspace-resizing)[data-window-layout-resizing] .app-layout--desktop.app-layout--chat:is(.app-layout--workspace-half, .app-layout--workspace-quarter) > .inno-window-chrome { --workspace-w: var(--inno-workspace-live-width, var(--inno-workspace-width)); }
 
 /* Both the small divider (track left - 11px) and the drag line use the
    measured edge, including the desktop shell's inset and deferred expansion. */

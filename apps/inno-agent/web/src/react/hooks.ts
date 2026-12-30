@@ -13,6 +13,7 @@ const TITLE_MARQUEE_MIN_LEG_SECONDS = 1.2;
 type ResizeCallback = () => void;
 const sharedResizeListeners = new WeakMap<Element, Set<ResizeCallback>>();
 const pendingResizeCallbacks = new Set<ResizeCallback>();
+const liveResizeEndListeners = new Set<ResizeCallback>();
 let sharedResizeObserver: ResizeObserver | null = null;
 let resizeFlushFrame: number | null = null;
 let resizeDeferTimer: ReturnType<typeof setTimeout> | null = null;
@@ -25,18 +26,33 @@ function flushPendingResizeCallbacks(): void {
 	for (const cb of batch) cb();
 }
 
-/** Flush deferred ResizeObserver callbacks immediately once a live column resize ends. */
+/** Subscribe to live splitter/window resize completion so deferred viewers
+ *  (e.g. PDF.js) can commit a single crisp relayout immediately on release
+ *  even when the final container width equals the last drag frame. */
+export function subscribeLiveLayoutResizeEnd(cb: ResizeCallback): () => void {
+	liveResizeEndListeners.add(cb);
+	return () => {
+		liveResizeEndListeners.delete(cb);
+	};
+}
+
+/** Flush deferred ResizeObserver callbacks and live-resize-end listeners once a live resize ends. */
 export function flushSharedResizeCallbacks(): void {
-	if (isLiveLayoutResizing() || pendingResizeCallbacks.size === 0) return;
-	if (resizeDeferTimer !== null) {
-		clearTimeout(resizeDeferTimer);
-		resizeDeferTimer = null;
+	if (isLiveLayoutResizing()) return;
+	if (pendingResizeCallbacks.size > 0) {
+		if (resizeDeferTimer !== null) {
+			clearTimeout(resizeDeferTimer);
+			resizeDeferTimer = null;
+		}
+		if (resizeFlushFrame !== null && typeof cancelAnimationFrame === "function") {
+			cancelAnimationFrame(resizeFlushFrame);
+			resizeFlushFrame = null;
+		}
+		flushPendingResizeCallbacks();
 	}
-	if (resizeFlushFrame !== null && typeof cancelAnimationFrame === "function") {
-		cancelAnimationFrame(resizeFlushFrame);
-		resizeFlushFrame = null;
+	if (liveResizeEndListeners.size > 0) {
+		for (const cb of [...liveResizeEndListeners]) cb();
 	}
-	flushPendingResizeCallbacks();
 }
 
 /** True while a splitter drag or native window resize is actively running. */

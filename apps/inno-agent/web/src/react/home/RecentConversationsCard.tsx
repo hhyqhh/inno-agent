@@ -1,9 +1,10 @@
-import { useMemo, useState } from "react";
+import { memo, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ArrowLeft, ChevronRight, Ellipsis, FolderOpen, MessageSquare, Pencil, Search, X } from "lucide-react";
 import type { SessionMeta } from "../../api/sessions.js";
 import type { WorkspaceMeta } from "../../api/workspaces.js";
 import { useSessionsStore } from "../../stores/sessions-store.js";
+import { useVirtualListWindow } from "../workspace/useVirtualListWindow.js";
 import { RenameDialog } from "../RenameDialog.js";
 import {
 	Button,
@@ -66,7 +67,7 @@ export function buildConversationRows(
 		});
 }
 
-function ConversationRow({
+const ConversationRow = memo(function ConversationRow({
 	row,
 	onOpenSession,
 	onSelectWorkspace,
@@ -139,7 +140,7 @@ function ConversationRow({
 			</div>
 		</article>
 	);
-}
+});
 
 export interface RecentConversationsCardProps {
 	rows: ConversationRowData[];
@@ -236,8 +237,30 @@ export function AllConversationsView({
 		);
 	}, [query, rows]);
 
+	// Rows include artwork and a Radix menu. Keep the first commit bounded even
+	// for a large history, then let the actual card size drive the visible range.
+	const [rowHeight, setRowHeight] = useState(71);
+	const { scrollRef, virtualized, startIndex, endIndex, topSpacerPx, bottomSpacerPx } =
+		useVirtualListWindow(filtered.length, rowHeight, 2, 10, 280);
+	useEffect(() => {
+		const list = scrollRef.current;
+		if (!virtualized || !list || typeof ResizeObserver === "undefined") return;
+		// The welcome container changes row heights at its own breakpoints.
+		const observer = new ResizeObserver(() => {
+			const height = list.querySelector<HTMLElement>(".inno-rec-row")?.offsetHeight;
+			if (height) setRowHeight(height);
+		});
+		observer.observe(list);
+		return () => observer.disconnect();
+	}, [scrollRef, virtualized]);
+
+	const search = (text: string) => {
+		if (scrollRef.current) scrollRef.current.scrollTop = 0;
+		setQuery(text);
+	};
+
 	return (
-		<div className="flex min-h-0 flex-col gap-2.5">
+		<div className="flex h-full min-h-0 flex-col gap-2.5">
 			<div className="flex h-[34px] flex-none items-center justify-between gap-2">
 				<Button
 					type="button"
@@ -257,7 +280,7 @@ export function AllConversationsView({
 						variant="bare"
 						type="text"
 						value={query}
-						onChange={(event) => setQuery(event.target.value)}
+						onChange={(event) => search(event.target.value)}
 						placeholder={t("home.searchConversations", "搜索对话或工作区…")}
 						aria-label={t("home.searchConversations", "搜索对话或工作区…")}
 						className="w-[180px] text-inno-caption @max-[510px]/welcome:w-[126px]"
@@ -266,7 +289,7 @@ export function AllConversationsView({
 						<IconButton
 							size="compact"
 							shape="pill"
-							onClick={() => setQuery("")}
+							onClick={() => search("")}
 							title={t("home.clearSearch")}
 							aria-label={t("home.clearSearch")}
 							className="text-inno-text-subtle"
@@ -277,9 +300,10 @@ export function AllConversationsView({
 				</label>
 			</div>
 
-			<div className="inno-home-card rounded-[17px] border border-inno-border bg-inno-surface px-1 py-0.5 shadow-[0_3px_9px_rgba(44,62,107,0.03)]">
+			<div ref={scrollRef} className="inno-home-card inno-stable-scroll min-h-0 overflow-y-auto [overflow-anchor:none] rounded-[17px] border border-inno-border bg-inno-surface px-1 py-0.5 shadow-[0_3px_9px_rgba(44,62,107,0.03)]">
+				{topSpacerPx > 0 && <div aria-hidden="true" style={{ height: topSpacerPx }} />}
 				{filtered.length > 0 ? (
-					filtered.map((row) => (
+					filtered.slice(startIndex, endIndex).map((row) => (
 						<ConversationRow
 							key={row.session.id}
 							row={row}
@@ -291,6 +315,7 @@ export function AllConversationsView({
 				) : (
 					<p className="py-6 text-center text-sm text-inno-text-subtle">{t("home.noMatchingConversations", "没有匹配的对话")}</p>
 				)}
+				{bottomSpacerPx > 0 && <div aria-hidden="true" style={{ height: bottomSpacerPx }} />}
 			</div>
 
 			{renameTarget ? (

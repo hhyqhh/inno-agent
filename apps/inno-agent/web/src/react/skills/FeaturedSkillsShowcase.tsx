@@ -9,6 +9,7 @@ import {
 	Input,
 	PAGE_BANNER,
 	PAGE_BANNER_TONE,
+	useViewMotion,
 	WORKBENCH_PAGE_SEARCH_CLASS,
 	WORKBENCH_PAGE_STICKY_TOPBAR_CLASS,
 	WorkbenchPageTopBarFade,
@@ -234,6 +235,7 @@ export function SkillPackShowcase({
 }) {
 	const { t } = useTranslation();
 
+	const batchRef = useViewMotion(batchIndex, "shuffle");
 	const availablePacks = SKILL_PACKS
 		.map((pack) => ({ pack, count: resolvePackSkills(pack, libraryByName).length }))
 		.filter(({ count }) => count > 0);
@@ -282,7 +284,7 @@ export function SkillPackShowcase({
 				) : null}
 			</div>
 
-			<div className="grid min-w-0 grid-cols-1 gap-3 @[600px]:grid-cols-3 @[920px]:gap-4">
+			<div ref={batchRef} className="grid min-w-0 grid-cols-1 gap-3 @[600px]:grid-cols-3 @[920px]:gap-4">
 				{visiblePacks.map(({ pack, count }) => {
 					const title = t(`skills.packs.${pack.id}.title`, pack.defaultTitle);
 					const subtitle = t(`skills.packs.${pack.id}.subtitle`, pack.defaultSubtitle);
@@ -373,6 +375,7 @@ export function SkillPackHeader({
 				</IconButton>
 				<IconBadgeFrame size="sm" className="hidden sm:flex">
 					<img
+						data-view-lead=""
 						src={`${SKILL_PACK_DIR}/${pack.iconFile}`}
 						alt=""
 						aria-hidden="true"

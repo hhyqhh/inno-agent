@@ -232,12 +232,23 @@ export function CheckInCard({
 					className="pointer-events-none absolute inset-y-0 left-0 -z-10 w-[40%] bg-[radial-gradient(color-mix(in_srgb,var(--inno-accent)_22%,transparent)_0.8px,transparent_1px)] [background-size:12px_12px] [mask-image:linear-gradient(90deg,black,transparent_85%)]"
 				/>
 
-				<img
-					src={JOB_HERO_ART}
-					alt=""
-					aria-hidden="true"
-					className="hidden h-[140px] w-[22%] max-w-[214px] shrink-0 select-none object-contain pl-2 dark:brightness-95 dark:saturate-95 @[760px]/jobs:block"
-				/>
+				<Button
+					variant="ghost"
+					size="sm"
+					aria-label={t("jobs.checkIn.openCalendar", "查看打卡记录")}
+					title={t("jobs.checkIn.openCalendar", "查看打卡记录")}
+					tooltipTier="action"
+					onClick={() => setModal({ kind: "calendar" })}
+					className="group/art hidden h-[140px] w-[22%] max-w-[214px] shrink-0 items-center justify-center rounded-xl border-0 p-0 pl-2 enabled:hover:bg-transparent @[760px]/jobs:flex"
+				>
+					<img
+						src={JOB_HERO_ART}
+						alt=""
+						aria-hidden="true"
+						draggable={false}
+						className="h-full w-full select-none object-contain transition-transform duration-[var(--inno-dur-modal)] ease-inno-out [html[data-effective-motion=full]_&]:group-hover/art:-translate-y-1 [html[data-effective-motion=full]_&]:group-hover/art:rotate-2 [html[data-effective-motion=full]_&]:group-focus-visible/art:-translate-y-1 [html[data-effective-motion=full]_&]:group-focus-visible/art:rotate-2 [html[data-effective-motion=full]_&]:group-active/art:scale-[0.97] dark:brightness-95 dark:saturate-95"
+					/>
+				</Button>
 
 				{/* Today's progress */}
 				<div className="min-w-0 flex-1 @[620px]/jobs:w-[34%] @[620px]/jobs:flex-none @[620px]/jobs:pr-5 @[760px]/jobs:pl-1">

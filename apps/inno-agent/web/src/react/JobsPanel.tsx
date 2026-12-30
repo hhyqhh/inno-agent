@@ -19,6 +19,7 @@ import {
 	promptConfirm,
 	pushNotice,
 	TabPanel,
+	useViewMotion,
 	WORKBENCH_PAGE_ACTIONS_CLASS,
 	WORKBENCH_PAGE_SCROLL_CLASS,
 	WORKBENCH_PAGE_STICKY_CONTAINER_CLASS,
@@ -116,6 +117,7 @@ export function JobsPanel() {
 	const { t, i18n } = useTranslation();
 	const isZh = i18n.language.toLowerCase().startsWith("zh");
 	const [tab, setTab] = useState<JobsTab>("jobs");
+	const tabRef = useViewMotion(tab, "tab");
 	const [jobFilter, setJobFilter] = useState<JobFilter>("all");
 	const [historyFilter, setHistoryFilter] = useState<HistoryFilter>("all");
 	const [historyJobFilter, setHistoryJobFilter] = useState<{ id: string; name: string } | null>(null);
@@ -560,7 +562,7 @@ export function JobsPanel() {
 					</div>
 				) : null}
 
-				<TabPanel id="jobs-tab-panel" labelledBy={`jobs-tab-${tab}`}>
+				<TabPanel ref={tabRef} id="jobs-tab-panel" labelledBy={`jobs-tab-${tab}`}>
 					{tab === "jobs" ? (
 						<div className="flex flex-col gap-5">
 							<CheckInCard

@@ -118,18 +118,22 @@ describe("fullscreen preview toolbar layout", () => {
 		expect(trigger).toContain("max-width: 100%");
 	});
 
-	it("tracks the split edge at pointer rate during a live drag", async () => {
+	it("tracks the split edge at pointer rate during a live drag without invalidating .app-layout", async () => {
 		const appCss = await readAppCss();
-		// The rendered panel border must consume the pointer-driven width while
-		// the layout can apply it; deferred native expansion can advance the
-		// live body separately from the requested preview width.
-		const liveLayout = appCss.match(/\.workspace-resizing \.app-layout\s*\{([^}]*)\}/)?.[1] ?? "";
-		expect(liveLayout).toContain("--workspace-w: var(--inno-workspace-live-width");
+		// Non-inheriting @property keeps per-frame width updates local to the two
+		// resizing pane hosts instead of broadcasting style invalidation from .app-layout.
+		expect(appCss).toMatch(/@property --inno-workspace-live-width\s*\{[^}]*inherits:\s*false/);
+		expect(appCss).not.toMatch(/\.workspace-resizing \.app-layout\s*\{[^}]*--workspace-w:\s*var\(--inno-workspace-live-width/);
+		const panelRule = appCss.match(/\.workspace-resizing :is\(([^)]+)\)\s*\{([^}]*)\}/);
+		expect(panelRule?.[1]).toContain(".inno-desktop-workbench > .workspace-panel--merged");
+		expect(panelRule?.[2]).toContain("width: max(0px, var(--inno-workspace-live-width, var(--workspace-w)))");
 		// The chat boundary is sized inline by React through a px var; during a
 		// drag it must read the same pointer-rate width or its edge trails the
 		// strip and drag line by a frame.
 		const chatContent = appCss.match(/\.workspace-resizing \.app-layout--desktop\.app-layout--chat \.inno-desktop-workbench > \.inno-desktop-chat-content\s*\{([^}]*)\}/)?.[1] ?? "";
-		expect(chatContent).toContain("width: max(0px, calc(100% - var(--workspace-w)))");
+		expect(chatContent).toContain("width: max(0px, calc(100% - var(--inno-workspace-live-width, var(--workspace-w))))");
+		// Floating PDF/Office toolbar drops its 16px backdrop blur while resizing.
+		expect(appCss).toMatch(/:is\(\.workspace-resizing,\s*\.inno-ui-resizing-columns,\s*\[data-window-resizing\],\s*\[data-window-layout-resizing\]\)\s+\.inno-pdf-toolbar\s*\{[^}]*backdrop-filter:\s*none/);
 	});
 
 	it("moves the toolbar and body directly while dragging the sidebar", async () => {
@@ -350,8 +354,9 @@ describe("agent trace timeline row alignment and height stability", () => {
 		expect(openRule).toContain("grid-template-rows var(--inno-dur-modal) cubic-bezier(0.42, 0, 0.58, 1)");
 		expect(openRule).not.toContain("var(--inno-ease-in-out)");
 		expect(openRule).not.toContain("grid-template-rows var(--inno-dur-modal) var(--inno-ease-out)");
-		expect(bodyRule).toContain("line-height: 23px;");
-		expect(css).toMatch(/:root\[data-ui-scale="compact"\]\s+\.inno-trace-body\s*\{[^}]*line-height:\s*21px;/);
+		expect(bodyRule).toContain("line-height: 25px;");
+		expect(bodyRule).not.toContain("letter-spacing:");
+		expect(css).toMatch(/:root\[data-ui-scale="compact"\]\s+\.inno-trace-body\s*\{[^}]*line-height:\s*23px;/);
 	});
 });
 
@@ -528,8 +533,9 @@ describe("typography scale, weights, mono fallback, and contrast tokens", () => 
 
 	it("harmonizes markdown line-height across comfortable and compact scales on integer pixels", async () => {
 		const css = await readAppCss();
-		expect(css).toMatch(/\.inno-markdown\s*\{[^}]*line-height:\s*23px;/);
-		expect(css).toMatch(/:root\[data-ui-scale="compact"\]\s+\.inno-markdown\s*\{[^}]*line-height:\s*21px;/);
+		expect(css).toMatch(/\.inno-markdown\s*\{[^}]*line-height:\s*25px;/);
+		expect(css).not.toMatch(/\.inno-markdown\s*\{[^}]*letter-spacing:/);
+		expect(css).toMatch(/:root\[data-ui-scale="compact"\]\s+\.inno-markdown\s*\{[^}]*line-height:\s*23px;/);
 	});
 
 	it("keeps accessible contrast values for subtle dark text and light warning/danger tokens", async () => {
@@ -668,8 +674,10 @@ describe("composer narrow-width icon collapse", () => {
 		expect(block).toContain(".inno-composer-subrow .inno-workspace-switcher-label");
 		expect(block).toContain(".inno-composer-subrow .inno-workspace-switcher-chevron");
 		expect(block).toContain(".inno-composer-subrow .inno-composer-model-label");
+		expect(block).toContain(".inno-composer-subrow .inno-composer-model-thinking");
 		expect(block).toContain(".inno-composer-subrow .inno-composer-model-chevron");
 		expect(block).toContain(".inno-composer--conversation .inno-composer-model-label");
+		expect(block).toContain(".inno-composer--conversation .inno-composer-model-thinking");
 		expect(block).toContain(".inno-composer--conversation .inno-composer-model-chevron");
 	});
 });

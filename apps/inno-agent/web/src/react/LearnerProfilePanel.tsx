@@ -29,6 +29,7 @@ import {
 	IconButton,
 	LearnerBodySkeleton,
 	pushNotice,
+	useViewMotion,
 	WORKBENCH_PAGE_ACTIONS_CLASS,
 	WORKBENCH_PAGE_SCROLL_CLASS,
 	WORKBENCH_PAGE_STICKY_CONTAINER_CLASS,
@@ -87,11 +88,16 @@ export function LearnerProfilePanel() {
 
 	const scrollRef = useRef<HTMLDivElement>(null);
 	const [activeTab, setActiveTab] = useState<LearnerTab>("overview");
+	const tabRef = useViewMotion(activeTab, "tab");
 	const [knowledgeFilter, setKnowledgeFilter] = useState<KnowledgeListFilter>("all");
 	const [knowledgeScope, setKnowledgeScope] = useState<string>(ALL_DOMAINS_VALUE);
 	const [goalFilter, setGoalFilter] = useState<GoalStatusFilter>("all");
 
-	const [showBioEditor, setShowBioEditor] = useState(false);
+	// null closes the editor, "" selects the general bio, and an ID selects a direction.
+	const [bioScope, setBioScope] = useState<string | null>(null);
+	const currentDirectionId = activeTab === "knowledge" && knowledgeScope.startsWith("dir:")
+		? knowledgeScope.slice(4)
+		: "";
 	const [prefDialogOptions, setPrefDialogOptions] = useState<{
 		scopeId?: string;
 		focusKey?: keyof LearnerPreferences;
@@ -316,12 +322,12 @@ export function LearnerProfilePanel() {
 								<DropdownMenuActionItem
 									icon={<PencilLine size={14} aria-hidden="true" />}
 									label={t("profile.bioEditor.dialogTitle")}
-									onSelect={() => setShowBioEditor(true)}
+									onSelect={() => setBioScope(currentDirectionId)}
 								/>
 								<DropdownMenuActionItem
 									icon={<SlidersHorizontal size={14} aria-hidden="true" />}
 									label={t("profile.prefDialog.editAction")}
-									onSelect={() => setPrefDialogOptions({})}
+									onSelect={() => setPrefDialogOptions({ scopeId: currentDirectionId })}
 								/>
 								<DropdownMenuActionItem
 									icon={<Shapes size={14} aria-hidden="true" />}
@@ -363,6 +369,7 @@ export function LearnerProfilePanel() {
 				{profile ? (
 					activeTab === "overview" ? (
 						<div
+							ref={tabRef}
 							id="learner-tabpanel-overview"
 							role="tabpanel"
 							aria-labelledby="learner-tab-overview"
@@ -377,7 +384,7 @@ export function LearnerProfilePanel() {
 								misconceptions={profile.misconceptions}
 								goals={profile.goals}
 								preferences={profile.preferences}
-								onOpenBioEditor={() => setShowBioEditor(true)}
+								onOpenBioEditor={() => setBioScope("")}
 								onOpenPreferences={(opts) => setPrefDialogOptions(opts ?? {})}
 								onSelectDirection={(dir) => {
 									setKnowledgeFilter("all");
@@ -406,6 +413,7 @@ export function LearnerProfilePanel() {
 						</div>
 					) : activeTab === "knowledge" ? (
 						<div
+							ref={tabRef}
 							id="learner-tabpanel-knowledge"
 							role="tabpanel"
 							aria-labelledby="learner-tab-knowledge"
@@ -418,12 +426,14 @@ export function LearnerProfilePanel() {
 								onFilterChange={setKnowledgeFilter}
 								selectedScope={knowledgeScope}
 								onScopeChange={setKnowledgeScope}
+								onEditDirection={setBioScope}
 								onOpenConcept={handleOpenConcept}
 								onLaunchReview={requestConceptReview}
 							/>
 						</div>
 					) : (
 						<div
+							ref={tabRef}
 							id="learner-tabpanel-goals"
 							role="tabpanel"
 							aria-labelledby="learner-tab-goals"
@@ -441,16 +451,21 @@ export function LearnerProfilePanel() {
 				) : null}
 
 				{/* Dialogs */}
-				{showBioEditor && profile ? (
+				{bioScope !== null && profile ? (
 					<BioEditorDialog
+						initialScopeId={bioScope}
 						bio={bio}
 						rawRecordLines={rawRecordLines}
 						directions={effectiveDirections}
 						onSave={async (patch) => {
 							await useLearnerStore.getState().patchProfile(patch);
+							if (patch.directions && !patch.directions.some((dir) => dir.active && `dir:${dir.direction_id}` === knowledgeScope)
+								&& knowledgeScope.startsWith("dir:")) {
+								setKnowledgeScope(ALL_DOMAINS_VALUE);
+							}
 							pushNotice({ tone: "success", title: t("profile.bioEditor.savedNotice") });
 						}}
-						onClose={() => setShowBioEditor(false)}
+						onClose={() => setBioScope(null)}
 					/>
 				) : null}
 

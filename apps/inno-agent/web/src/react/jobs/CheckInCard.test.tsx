@@ -85,4 +85,25 @@ describe("CheckInCard hero SWR cache, skeleton delay, and dialogs", () => {
 		expect(screen.getByText("12")).toBeTruthy();
 		expect(screen.getByRole("radio", { name: "1 年" }).getAttribute("aria-checked")).toBe("true");
 	});
+
+	it("makes the hero calendar illustration an interactive trigger with motion-gated hover animation", async () => {
+		api.getCheckInStatus.mockResolvedValueOnce(makeStatus());
+		api.getCheckInHistory.mockResolvedValueOnce([]);
+
+		render(<CheckInCard />);
+		const artButton = await screen.findByRole("button", { name: "查看打卡记录" });
+		expect(artButton.className).toContain("hidden");
+		expect(artButton.className).toContain("@[760px]/jobs:flex");
+		expect(artButton.className).not.toContain("inline-flex");
+		expect(artButton.className).toContain("enabled:hover:bg-transparent");
+		expect(artButton.className).not.toContain("enabled:hover:bg-inno-surface-muted");
+		const artImg = artButton.querySelector("img");
+		expect(artImg).not.toBeNull();
+		expect(artImg?.getAttribute("draggable")).toBe("false");
+		expect(artImg?.className).toContain("[html[data-effective-motion=full]_&]:group-hover/art:-translate-y-1");
+		expect(artImg?.className).toContain("[html[data-effective-motion=full]_&]:group-hover/art:rotate-2");
+
+		fireEvent.click(artButton);
+		expect(screen.getByRole("radio", { name: "1 年" }).getAttribute("aria-checked")).toBe("true");
+	});
 });

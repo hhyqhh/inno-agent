@@ -259,11 +259,11 @@ export function SearchPanel({ standalone = false, macTitlebarInset = false, onCl
 						<p>{t("globalSearch.emptyPrompt")}</p>
 					</div>
 				) : loading && results.length === 0 ? (
-					<div role="status" className="inno-search-status flex items-center justify-center gap-2 min-h-[150px] text-inno-text-muted text-sm"><WorkingLogo />{t("globalSearch.loading")}</div>
+					<div role="status" className="inno-search-status absolute inset-0 flex items-center justify-center gap-2 min-h-[150px] text-center text-inno-text-muted text-sm"><WorkingLogo />{t("globalSearch.loading")}</div>
 				) : error && results.length === 0 ? (
-					<div className="inno-search-status flex items-center justify-center gap-2 min-h-[150px] text-inno-text-muted text-sm" role="alert">{error}</div>
+					<div className="inno-search-status absolute inset-0 flex items-center justify-center gap-2 min-h-[150px] text-center text-inno-text-muted text-sm" role="alert">{error}</div>
 				) : results.length === 0 ? (
-					<div className="inno-search-status flex items-center justify-center gap-2 min-h-[150px] text-inno-text-muted text-sm">{t("globalSearch.noResults")}</div>
+					<div className="inno-search-status absolute inset-0 flex items-center justify-center gap-2 min-h-[150px] text-center text-inno-text-muted text-sm">{t("globalSearch.noResults")}</div>
 				) : resultGroups.map((group) => (
 					<section key={group.category} role="group" className="inno-search-group [&+.inno-search-group]:mt-6" aria-label={categoryNames[group.category]}>
 						<div className="inno-search-group-heading flex items-center justify-between gap-2 min-h-[28px] px-2">

@@ -1,6 +1,6 @@
 import { act, cleanup, render } from "@testing-library/react";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { flushSharedResizeCallbacks, isLiveLayoutResizing, useHorizontalOverflow, useTitleMarquee } from "./hooks.js";
+import { flushSharedResizeCallbacks, isLiveLayoutResizing, subscribeLiveLayoutResizeEnd, useHorizontalOverflow, useTitleMarquee } from "./hooks.js";
 
 class MockResizeObserver {
 	static instances: MockResizeObserver[] = [];
@@ -183,6 +183,27 @@ describe("useTitleMarquee & useHorizontalOverflow", () => {
 		} finally {
 			document.body.classList.remove("inno-ui-resizing-columns");
 			vi.useRealTimers();
+		}
+	});
+
+	it("notifies subscribeLiveLayoutResizeEnd listeners only once live resize flags clear", () => {
+		const onResizeEnd = vi.fn();
+		const unsubscribe = subscribeLiveLayoutResizeEnd(onResizeEnd);
+		try {
+			document.body.classList.add("workspace-resizing");
+			flushSharedResizeCallbacks();
+			expect(onResizeEnd).not.toHaveBeenCalled();
+
+			document.body.classList.remove("workspace-resizing");
+			flushSharedResizeCallbacks();
+			expect(onResizeEnd).toHaveBeenCalledTimes(1);
+
+			unsubscribe();
+			flushSharedResizeCallbacks();
+			expect(onResizeEnd).toHaveBeenCalledTimes(1);
+		} finally {
+			document.body.classList.remove("workspace-resizing");
+			unsubscribe();
 		}
 	});
 });

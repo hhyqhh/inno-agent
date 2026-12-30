@@ -17,6 +17,7 @@ import { createInterface, type Interface } from "node:readline";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { logger } from "../logger.js";
+import { sanitizeSubprocessEnv } from "../utils/subprocess-env.js";
 import { findOfficePython, getOfficeEngine } from "./engine-locator.js";
 
 const BRIDGE_SCRIPT = join(
@@ -155,7 +156,12 @@ export class UnoSidecar {
 		if (this.stopped) throw new Error("UNO sidecar is closed");
 		this.port += 1;
 		logger.info({ port: this.port }, "uno-sidecar: starting bridge");
+		const officeEnv = sanitizeSubprocessEnv(process.env, {
+			mode: "strict",
+			allowlist: ["FONTCONFIG_FILE", "FONTCONFIG_PATH", "UNO_PATH", "URE_BOOTSTRAP", "PYTHONPATH", "PYTHONHOME", "LD_LIBRARY_PATH", "DYLD_LIBRARY_PATH", "XDG_RUNTIME_DIR", "DISPLAY", "SAL_USE_VCLPLUGIN"],
+		}).env;
 		const proc = spawn(python, [BRIDGE_SCRIPT, "--soffice", soffice, "--port", String(this.port)], {
+			env: officeEnv,
 			stdio: ["pipe", "pipe", "pipe"],
 			windowsHide: true,
 		});

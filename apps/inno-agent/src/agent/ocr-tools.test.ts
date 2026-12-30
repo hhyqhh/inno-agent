@@ -84,4 +84,21 @@ describe("ocr_image security", () => {
 		expect((res.content[0] as { text: string }).text).toContain("25 MB");
 		expect(fetchSpy).not.toHaveBeenCalled();
 	});
+
+	it("disables HTTP redirects and rejects malformed jobIds returned by the OCR backend", async () => {
+		fetchSpy.mockResolvedValueOnce(
+			new Response(JSON.stringify({ data: { jobId: "../../admin" } }), { status: 200 }),
+		);
+		const tool = createTool();
+		const res = await tool.execute(
+			"call-5",
+			{ filePath: "https://cdn.example.com/page.png" },
+			undefined,
+			undefined,
+			{ cwd: workspaceDir } as never,
+		);
+		expect((res.details as { error?: string }).error).toBe("submit_failed");
+		expect(fetchSpy).toHaveBeenCalledOnce();
+		expect((fetchSpy.mock.calls[0]?.[1] as RequestInit | undefined)?.redirect).toBe("error");
+	});
 });

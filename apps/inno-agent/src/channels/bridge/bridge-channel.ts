@@ -3,6 +3,9 @@ import { FileSendNotSupportedError } from "../channel.js";
 import type { IncomingMessage, PushTarget, ChannelName } from "../types.js";
 import type { BridgeReplyBody, BridgePushBody, BridgeHealthStatus } from "./types.js";
 import { channelsLogger as logger } from "../../logger.js";
+import { readBoundedResponseText, safeOutboundFetch } from "../../utils/network-safety.js";
+
+const MAX_SIDECAR_ERROR_BYTES = 16 * 1024;
 
 export class BridgeChannel implements ChatChannel {
 	readonly name: string;
@@ -51,10 +54,14 @@ export class BridgeChannel implements ChatChannel {
 	async checkHealth(): Promise<BridgeHealthStatus> {
 		const checkedAt = new Date().toISOString();
 		try {
-			const resp = await fetch(`${this.sidecarBaseUrl}/health`, {
-				method: "GET",
-				signal: AbortSignal.timeout(5000),
-			});
+			const resp = await safeOutboundFetch(
+				`${this.sidecarBaseUrl}/health`,
+				{
+					method: "GET",
+					signal: AbortSignal.timeout(5000),
+				},
+				{ policy: "probe", label: `${this.name}.sidecarBaseUrl` },
+			);
 			return {
 				channel: this.name,
 				sidecarUrl: this.sidecarBaseUrl,
@@ -75,17 +82,21 @@ export class BridgeChannel implements ChatChannel {
 	private async callSidecar(path: string, body: unknown): Promise<void> {
 		const url = `${this.sidecarBaseUrl}${path}`;
 		try {
-			const resp = await fetch(url, {
-				method: "POST",
-				headers: {
-					"Content-Type": "application/json",
-					"Authorization": `Bearer ${this.token}`,
+			const resp = await safeOutboundFetch(
+				url,
+				{
+					method: "POST",
+					headers: {
+						"Content-Type": "application/json",
+						"Authorization": `Bearer ${this.token}`,
+					},
+					body: JSON.stringify(body),
+					signal: AbortSignal.timeout(30_000),
 				},
-				body: JSON.stringify(body),
-				signal: AbortSignal.timeout(30_000),
-			});
+				{ policy: "probe", label: `${this.name}.sidecarBaseUrl` },
+			);
 			if (!resp.ok) {
-				const text = await resp.text().catch(() => "");
+				const text = await readBoundedResponseText(resp, MAX_SIDECAR_ERROR_BYTES).catch(() => "");
 				throw new Error(`Sidecar ${path} returned ${resp.status}: ${text}`);
 			}
 		} catch (err) {

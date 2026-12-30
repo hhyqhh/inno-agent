@@ -15,11 +15,16 @@
 
 import { readFile, stat } from "node:fs/promises";
 import { basename } from "node:path";
-import { isIP } from "node:net";
 import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { str } from "@earendil-works/pi-schema";
 import { defineInnoTool, toolObj } from "../shared/define-inno-tool.js";
 import type { ConfigHolder } from "./config-holder.js";
+import {
+	assertSafeOutboundUrl,
+	assertSafeProbeUrl,
+	readBoundedResponseText,
+	safeOutboundFetch,
+} from "../utils/network-safety.js";
 import { resolveAllowedReadPathAsync } from "../utils/path-safety.js";
 import { logger } from "../logger.js";
 
@@ -43,6 +48,11 @@ const MAX_TOTAL_TIMEOUT_MS = 5 * 60_000;
 const REQUEST_TIMEOUT_MS = 60_000;
 /** Hard cap on local image bytes buffered before multipart upload to OCR API. */
 export const MAX_OCR_IMAGE_BYTES = 25 * 1024 * 1024;
+/** Hard cap on OCR job submit/poll JSON responses. */
+const MAX_OCR_CONTROL_RESPONSE_BYTES = 2 * 1024 * 1024;
+/** Hard cap on OCR NDJSON result payload to prevent memory exhaustion. */
+const MAX_OCR_RESULT_RESPONSE_BYTES = 16 * 1024 * 1024;
+const SAFE_OCR_JOB_ID_RE = /^[A-Za-z0-9._-]{1,128}$/;
 
 interface OcrApiConfig {
 	token: string;
@@ -68,85 +78,17 @@ function isHttpUrl(value: string): boolean {
 	return /^https?:\/\//i.test(value);
 }
 
-function isBlockedIpv4Octets(a: number, b: number): boolean {
-	if (a === 0 || a === 10 || a === 127 || a >= 224) return true;
-	if (a === 169 && b === 254) return true;
-	if (a === 172 && b >= 16 && b <= 31) return true;
-	if (a === 192 && b === 168) return true;
-	if (a === 100 && b >= 64 && b <= 127) return true;
-	return false;
-}
-
-function parseIpv6Hextets(raw: string): number[] | null {
-	const clean = raw.split("%", 1)[0];
-	const halves = clean.split("::");
-	if (halves.length > 2) return null;
-	const parseSide = (side: string): number[] | null => {
-		if (!side) return [];
-		const parts = side.split(":");
-		const out: number[] = [];
-		for (let i = 0; i < parts.length; i += 1) {
-			const part = parts[i];
-			if (part.includes(".") && i === parts.length - 1) {
-				const octets = part.split(".").map((n) => Number.parseInt(n, 10));
-				if (octets.length !== 4 || octets.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return null;
-				out.push((octets[0] << 8) | octets[1], (octets[2] << 8) | octets[3]);
-			} else {
-				if (!/^[0-9a-f]{1,4}$/i.test(part)) return null;
-				out.push(Number.parseInt(part, 16));
-			}
-		}
-		return out;
-	};
-	const left = parseSide(halves[0] ?? "");
-	const right = halves.length === 2 ? parseSide(halves[1] ?? "") : [];
-	if (!left || !right) return null;
-	if (halves.length === 1) return left.length === 8 ? left : null;
-	const missing = 8 - (left.length + right.length);
-	if (missing < 1) return null;
-	return [...left, ...new Array<number>(missing).fill(0), ...right];
-}
-
-function isBlockedHostnameOrIp(rawHost: string): boolean {
-	const host = rawHost.toLowerCase().replace(/^\[|\]$/g, "");
-	if (!host || host === "localhost" || host.endsWith(".localhost") || host.endsWith(".local") || host.endsWith(".internal")) {
-		return true;
-	}
-	const family = isIP(host);
-	if (family === 4) {
-		const [a, b] = host.split(".").map((n) => Number.parseInt(n, 10));
-		return isBlockedIpv4Octets(a, b);
-	}
-	if (family === 6) {
-		// Decode canonical hex hextets so ::ffff:7f00:1 / ::ffff:a9fe:a9fe are checked
-		// just like dotted-quad ::ffff:127.0.0.1 / ::ffff:169.254.169.254.
-		const h = parseIpv6Hextets(host);
-		if (!h) return true;
-		const isAllZeroPrefix = h[0] === 0 && h[1] === 0 && h[2] === 0 && h[3] === 0 && h[4] === 0;
-		if (isAllZeroPrefix && (h[5] === 0 || h[5] === 0xffff)) {
-			if (h[5] === 0 && h[6] === 0 && (h[7] === 0 || h[7] === 1)) return true;
-			return isBlockedIpv4Octets(h[6] >> 8, h[6] & 0xff);
-		}
-		if ((h[0] & 0xfe00) === 0xfc00) return true; // fc00::/7 ULA
-		if ((h[0] & 0xffc0) === 0xfe80) return true; // fe80::/10 link-local
-		if ((h[0] & 0xff00) === 0xff00) return true; // ff00::/8 multicast
-	}
-	return false;
-}
-
 function assertSafeRemoteHttpUrl(rawUrl: string, label: string): void {
-	let parsed: URL;
-	try {
-		parsed = new URL(rawUrl);
-	} catch {
-		throw new Error(`${label} URL 格式无效`);
+	assertSafeOutboundUrl(rawUrl, label, "public-only");
+}
+
+function assertSafeOcrJobId(rawJobId: string | undefined, responsePreview: string): string {
+	const jobId = typeof rawJobId === "string" ? rawJobId.trim() : "";
+	if (!jobId) throw new Error(`OCR submit: missing jobId in response: ${responsePreview}`);
+	if (!SAFE_OCR_JOB_ID_RE.test(jobId)) {
+		throw new Error(`OCR submit: invalid jobId format: ${jobId.slice(0, 64)}`);
 	}
-	if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
-		throw new Error(`${label} 仅支持 http/https URL`);
-	}
-	if (isBlockedHostnameOrIp(parsed.hostname)) {
-		throw new Error(`${label} 不允许访问内网或本机地址`);
-	}
+	return jobId;
 }
 
 /** Submit an OCR job. Returns the jobId. */
@@ -157,7 +99,7 @@ async function submitJob(
 	signal: AbortSignal,
 ): Promise<string> {
 	const headers = authHeaders(cfg.token);
-	const endpoint = cfg.baseUrl;
+	const endpoint = assertSafeProbeUrl(cfg.baseUrl, "OCR API baseUrl").toString();
 
 	if (isHttpUrl(filePath)) {
 		assertSafeRemoteHttpUrl(filePath, "图片");
@@ -166,18 +108,20 @@ async function submitJob(
 			model: cfg.model,
 			optionalPayload: OPTIONAL_PAYLOAD,
 		};
-		const resp = await fetch(endpoint, {
-			method: "POST",
-			headers: { ...headers, "Content-Type": "application/json" },
-			body: JSON.stringify(body),
-			signal,
-		});
-		const text = await resp.text();
+		const resp = await safeOutboundFetch(
+			endpoint,
+			{
+				method: "POST",
+				headers: { ...headers, "Content-Type": "application/json" },
+				body: JSON.stringify(body),
+				signal,
+			},
+			{ policy: "probe", label: "OCR API baseUrl" },
+		);
+		const text = await readBoundedResponseText(resp, MAX_OCR_CONTROL_RESPONSE_BYTES);
 		if (!resp.ok) throw new Error(`OCR submit failed: ${resp.status} ${text.slice(0, 500)}`);
 		const data = JSON.parse(text) as { data?: { jobId?: string } };
-		const jobId = data.data?.jobId;
-		if (!jobId) throw new Error(`OCR submit: missing jobId in response: ${text.slice(0, 300)}`);
-		return jobId;
+		return assertSafeOcrJobId(data.data?.jobId, text.slice(0, 300));
 	}
 
 	// Local file mode — multipart/form-data with file, model, optionalPayload.
@@ -208,18 +152,20 @@ async function submitJob(
 	// Uint8Array copy so the Blob owns a plain ArrayBuffer (not Node's pooled one).
 	form.set("file", new Blob([new Uint8Array(buffer)]), basename(localPath));
 
-	const resp = await fetch(endpoint, {
-		method: "POST",
-		headers, // fetch sets the multipart boundary automatically
-		body: form,
-		signal,
-	});
-	const text = await resp.text();
+	const resp = await safeOutboundFetch(
+		endpoint,
+		{
+			method: "POST",
+			headers, // fetch sets the multipart boundary automatically
+			body: form,
+			signal,
+		},
+		{ policy: "probe", label: "OCR API baseUrl" },
+	);
+	const text = await readBoundedResponseText(resp, MAX_OCR_CONTROL_RESPONSE_BYTES);
 	if (!resp.ok) throw new Error(`OCR submit failed: ${resp.status} ${text.slice(0, 500)}`);
 	const data = JSON.parse(text) as { data?: { jobId?: string } };
-	const jobId = data.data?.jobId;
-	if (!jobId) throw new Error(`OCR submit: missing jobId in response: ${text.slice(0, 300)}`);
-	return jobId;
+	return assertSafeOcrJobId(data.data?.jobId, text.slice(0, 300));
 }
 
 interface JobStatus {
@@ -229,12 +175,18 @@ interface JobStatus {
 }
 
 async function pollJob(cfg: OcrApiConfig, jobId: string, signal: AbortSignal): Promise<JobStatus> {
-	const resp = await fetch(`${cfg.baseUrl}/${jobId}`, {
-		method: "GET",
-		headers: authHeaders(cfg.token),
-		signal,
-	});
-	const text = await resp.text();
+	const safeJobId = assertSafeOcrJobId(jobId, "");
+	const base = assertSafeProbeUrl(cfg.baseUrl, "OCR API baseUrl").toString().replace(/\/+$/, "");
+	const resp = await safeOutboundFetch(
+		`${base}/${encodeURIComponent(safeJobId)}`,
+		{
+			method: "GET",
+			headers: authHeaders(cfg.token),
+			signal,
+		},
+		{ policy: "probe", label: "OCR API baseUrl" },
+	);
+	const text = await readBoundedResponseText(resp, MAX_OCR_CONTROL_RESPONSE_BYTES);
 	if (!resp.ok) throw new Error(`OCR poll failed: ${resp.status} ${text.slice(0, 500)}`);
 	const data = JSON.parse(text) as { data?: JobStatus };
 	if (!data.data) throw new Error(`OCR poll: missing data in response: ${text.slice(0, 300)}`);
@@ -243,9 +195,13 @@ async function pollJob(cfg: OcrApiConfig, jobId: string, signal: AbortSignal): P
 
 /** Fetch the newline-delimited JSON result and assemble markdown per page. */
 async function fetchResult(jsonUrl: string, signal: AbortSignal): Promise<string> {
-	const resp = await fetch(jsonUrl, { signal });
+	const resp = await safeOutboundFetch(
+		jsonUrl,
+		{ signal },
+		{ policy: "public-only", label: "OCR 结果" },
+	);
 	if (!resp.ok) throw new Error(`OCR result fetch failed: ${resp.status}`);
-	const text = await resp.text();
+	const text = await readBoundedResponseText(resp, MAX_OCR_RESULT_RESPONSE_BYTES);
 	const lines = text.split("\n").map((l) => l.trim()).filter(Boolean);
 	const pages: string[] = [];
 	for (const line of lines) {

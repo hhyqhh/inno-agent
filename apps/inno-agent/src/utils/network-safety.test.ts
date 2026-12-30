@@ -1,8 +1,11 @@
 import { describe, expect, it } from "vitest";
 import {
+	assertSafeOutboundUrl,
 	assertSafeProbeUrl,
+	createSsrfSafeLookup,
 	isBlockedProbeHost,
 	normalizedHttpOrigin,
+	readBoundedResponseBytes,
 	readBoundedResponseText,
 	sameHttpOrigin,
 } from "./network-safety.js";
@@ -62,5 +65,43 @@ describe("network-safety", () => {
 			{ status: 200 },
 		);
 		await expect(readBoundedResponseText(streamedTooBig, 16)).rejects.toThrow("安全限制");
+		const exactBytes = await readBoundedResponseBytes(new Response(new Uint8Array([1, 2, 3])), 3);
+		expect([...exactBytes]).toEqual([1, 2, 3]);
+	});
+
+	it("validates DNS-resolved IPs in createSsrfSafeLookup to block DNS alias and rebinding pivots", async () => {
+		const lookupProbe = createSsrfSafeLookup("probe", (_host, _opts, cb) => {
+			cb(null, [{ address: "169.254.169.254", family: 4 }]);
+		});
+		await new Promise<void>((resolve) => {
+			lookupProbe("imds-alias.example.com", { all: true }, (err) => {
+				expect(err?.code).toBe("EACCES");
+				resolve();
+			});
+		});
+
+		const lookupPublic = createSsrfSafeLookup("public-only", (_host, _opts, cb) => {
+			cb(null, [{ address: "127.0.0.1", family: 4 }]);
+		});
+		await new Promise<void>((resolve) => {
+			lookupPublic("loopback-alias.example.com", {}, (err) => {
+				expect(err?.code).toBe("EACCES");
+				resolve();
+			});
+		});
+
+		const lookupSafe = createSsrfSafeLookup("public-only", (_host, _opts, cb) => {
+			cb(null, [{ address: "93.184.216.34", family: 4 }]);
+		});
+		await new Promise<void>((resolve) => {
+			lookupSafe("example.com", {}, (err, addr, family) => {
+				expect(err).toBeNull();
+				expect(addr).toBe("93.184.216.34");
+				expect(family).toBe(4);
+				resolve();
+			});
+		});
+
+		expect(() => assertSafeOutboundUrl("http://10.0.0.1/x", "Public", "public-only")).toThrow();
 	});
 });

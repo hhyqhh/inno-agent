@@ -1,6 +1,7 @@
 import type { Dirent, Stats } from "node:fs";
 import { access, readdir, readFile, realpath, rm, stat } from "node:fs/promises";
 import { basename, extname, join, relative } from "node:path";
+import { Readable } from "node:stream";
 import { logger } from "../../logger.js";
 import type { SkillLibraryItem } from "../../content-source/types.js";
 import {
@@ -266,10 +267,11 @@ export function registerSkillsRoutes(app: HttpApp, ctx: SkillsRouteContext) {
 
 	app.get("/api/skills/:name/tree", async (c) => {
 		const name = slugifySkillName(c.req.param("name"));
-		const skillDir = join(skillsDir, name);
-		const rootStat = await statOrNullAsync(skillDir);
-		if (!rootStat || !rootStat.isDirectory()) return honoJson(c, 404, { error: "Skill not found" });
-		const skillRootReal = canonicalTreeRoot(skillDir);
+		const skillDir = await resolveContainedPathAsync(skillsDir, name);
+		const rootStat = skillDir ? await statOrNullAsync(skillDir) : null;
+		if (!skillDir || !rootStat || !rootStat.isDirectory()) return honoJson(c, 404, { error: "Skill not found" });
+		const resolvedSkillDir = skillDir;
+		const skillRootReal = canonicalTreeRoot(resolvedSkillDir);
 		async function readSkillTree(dir: string, depth = 0, seen: ReadonlySet<string> = new Set()): Promise<WorkspaceTreeNode[]> {
 			if (depth > WORKSPACE_TREE_MAX_DEPTH) return [];
 			let entries: Dirent<string>[];
@@ -284,25 +286,25 @@ export function registerSkillsRoutes(app: HttpApp, ctx: SkillsRouteContext) {
 				.slice(0, 200);
 			const nodes = await Promise.all(visible.map(async (entry): Promise<WorkspaceTreeNode | null> => {
 				const fullPath = join(dir, entry.name);
-				const st = await statOrNullAsync(fullPath);
+				let real: string;
+				try {
+					real = await realpath(fullPath);
+				} catch {
+					return null;
+				}
+				if (!isWithin(skillRootReal, real)) return null;
+				const st = await statOrNullAsync(real);
 				if (!st) return null;
 				const isDir = st.isDirectory();
 				const node: WorkspaceTreeNode = {
 					name: entry.name,
-					path: relative(skillDir, fullPath),
+					path: relative(resolvedSkillDir, fullPath),
 					type: isDir ? "directory" : "file",
 					size: st.size,
 					updatedAt: st.mtime.toISOString(),
 				};
 				if (isDir) {
-					let real: string;
-					try {
-						real = await realpath(fullPath);
-					} catch {
-						real = fullPath;
-					}
-					const withinRoot = isWithin(skillRootReal, real);
-					node.children = withinRoot && !seen.has(real)
+					node.children = !seen.has(real)
 						? await readSkillTree(fullPath, depth + 1, new Set([...seen, real]))
 						: [];
 				}
@@ -322,13 +324,14 @@ export function registerSkillsRoutes(app: HttpApp, ctx: SkillsRouteContext) {
 
 	app.get("/api/skills/:name/file", async (c) => {
 		const name = slugifySkillName(c.req.param("name"));
-		const skillDir = join(skillsDir, name);
-		if (!(await pathExistsAsync(skillDir))) return honoJson(c, 404, { error: "Skill not found" });
+		const skillDir = await resolveContainedPathAsync(skillsDir, name);
+		if (!skillDir || !(await pathExistsAsync(skillDir))) return honoJson(c, 404, { error: "Skill not found" });
 		const relPath = c.req.query("path") ?? "";
 		const safeRel = relPath.replace(/^\/+/, "");
-		const fullPath = await resolveContainedPathAsync(skillDir, safeRel);
+		const relUnderSkills = join(name, safeRel);
+		const fullPath = await resolveContainedPathAsync(skillsDir, relUnderSkills);
 		const st = fullPath ? await statOrNullAsync(fullPath) : null;
-		if (!fullPath || !st || !st.isFile()) return honoJson(c, 404, { error: "File not found" });
+		if (!fullPath || !isWithin(skillDir, fullPath) || !st || !st.isFile()) return honoJson(c, 404, { error: "File not found" });
 		const kind = workspaceFileKind(fullPath);
 		const forceText = c.req.query("forceText") === "1";
 		if (!forceText && (kind === "binary" || kind === "pdf" || kind === "image")) {
@@ -343,47 +346,79 @@ export function registerSkillsRoutes(app: HttpApp, ctx: SkillsRouteContext) {
 			});
 		}
 		if (st.size > 1024 * 1024) return honoJson(c, 413, { error: "File too large" });
-		return honoJson(c, 200, {
-			path: relative(skillDir, fullPath),
-			name: basename(fullPath),
-			kind: forceText ? "text" : kind,
-			mimeType: forceText ? "text/plain; charset=utf-8" : contentTypeForWorkspaceFile(fullPath),
-			size: st.size,
-			updatedAt: st.mtime.toISOString(),
-			content: await readContainedFileAsync(skillDir, safeRel, { encoding: "utf-8" }),
-		});
+		try {
+			return honoJson(c, 200, {
+				path: relative(skillDir, fullPath),
+				name: basename(fullPath),
+				kind: forceText ? "text" : kind,
+				mimeType: forceText ? "text/plain; charset=utf-8" : contentTypeForWorkspaceFile(fullPath),
+				size: st.size,
+				updatedAt: st.mtime.toISOString(),
+				content: await readContainedFileAsync(skillsDir, relUnderSkills, { encoding: "utf-8" }),
+			});
+		} catch (err) {
+			if (err instanceof ContainedFileEscapeError) return honoJson(c, 404, { error: "File not found" });
+			throw err;
+		}
 	});
 
 	app.put("/api/skills/:name/file", async (c) => {
 		const name = slugifySkillName(c.req.param("name"));
-		const skillDir = join(skillsDir, name);
-		if (!(await pathExistsAsync(skillDir))) return honoJson(c, 404, { error: "Skill not found" });
+		const skillDir = await resolveContainedPathAsync(skillsDir, name);
+		if (!skillDir || !(await pathExistsAsync(skillDir))) return honoJson(c, 404, { error: "Skill not found" });
 		const body = await parseHonoValidatedBody(c, JsonObjectSchema);
 		const relPath = typeof body.path === "string" ? body.path.trim() : "";
 		const content = typeof body.content === "string" ? body.content : "";
 		if (!relPath) return honoJson(c, 400, { error: "Missing path" });
+		if (Buffer.byteLength(content, "utf-8") > MAX_SKILL_MARKDOWN_BYTES) {
+			return honoJson(c, 413, { error: "Skill file too large" });
+		}
 		const safeRel = relPath.replace(/^\/+/, "");
-		const fullPath = await resolveContainedPathAsync(skillDir, safeRel);
+		const relUnderSkills = join(name, safeRel);
+		const fullPath = await resolveContainedPathAsync(skillsDir, relUnderSkills);
 		const prevStat = fullPath ? await statOrNullAsync(fullPath) : null;
-		if (!fullPath || !prevStat || !prevStat.isFile()) return honoJson(c, 404, { error: "File not found" });
-		const saved = await writeContainedFileAsync(skillDir, safeRel, content, { encoding: "utf-8" });
-		if (basename(fullPath) === "SKILL.md") ctx.scheduleSkillsReload();
-		return honoJson(c, 200, { path: relPath, saved: true, size: saved.size, updatedAt: saved.mtime.toISOString() });
+		if (!fullPath || !isWithin(skillDir, fullPath) || !prevStat || !prevStat.isFile()) return honoJson(c, 404, { error: "File not found" });
+		try {
+			const saved = await writeContainedFileAsync(skillsDir, relUnderSkills, content, { encoding: "utf-8" });
+			if (basename(fullPath) === "SKILL.md") ctx.scheduleSkillsReload();
+			return honoJson(c, 200, { path: relPath, saved: true, size: saved.size, updatedAt: saved.mtime.toISOString() });
+		} catch (err) {
+			if (err instanceof ContainedFileEscapeError) return honoJson(c, 404, { error: "File not found" });
+			throw err;
+		}
 	});
 
 	app.get("/api/skills/:name/raw", async (c) => {
 		const name = slugifySkillName(c.req.param("name"));
-		const skillDir = join(skillsDir, name);
-		if (!(await pathExistsAsync(skillDir))) return honoJson(c, 404, { error: "Skill not found" });
+		const skillDir = await resolveContainedPathAsync(skillsDir, name);
+		if (!skillDir || !(await pathExistsAsync(skillDir))) return honoJson(c, 404, { error: "Skill not found" });
 		const relPath = c.req.query("path") ?? "";
 		const safeRel = relPath.replace(/^\/+/, "");
-		const fullPath = await resolveContainedPathAsync(skillDir, safeRel);
-		const st = fullPath ? await statOrNullAsync(fullPath) : null;
-		if (!fullPath || !st || !st.isFile()) return honoJson(c, 404, { error: "File not found" });
-		const ct = contentTypeForWorkspaceFile(fullPath);
-		const content = await readContainedFileAsync(skillDir, safeRel);
-		const rawHeaders = rawFileHeaders(fullPath, ct, content.length, { cacheControl: "no-cache" });
-		const headers = Object.fromEntries(Object.entries(rawHeaders).map(([key, value]) => [key, String(value)]));
-		return c.body(new Uint8Array(content), 200, headers);
+		const relUnderSkills = join(name, safeRel);
+		const fullPath = await resolveContainedPathAsync(skillsDir, relUnderSkills);
+		if (!fullPath || !isWithin(skillDir, fullPath)) return honoJson(c, 404, { error: "File not found" });
+		try {
+			const opened = await openContainedFileAsync(skillsDir, relUnderSkills, "read");
+			try {
+				const st = await opened.handle.stat();
+				if (!st.isFile()) {
+					await opened.handle.close();
+					return honoJson(c, 404, { error: "File not found" });
+				}
+				const ct = contentTypeForWorkspaceFile(fullPath);
+				const rawHeaders = rawFileHeaders(fullPath, ct, st.size, { cacheControl: "no-cache" });
+				const headers = Object.fromEntries(Object.entries(rawHeaders).map(([key, value]) => [key, String(value)]));
+				const stream = Readable.toWeb(opened.handle.createReadStream()) as ReadableStream;
+				return new Response(stream, { status: 200, headers });
+			} catch (streamErr) {
+				await opened.handle.close().catch(() => {});
+				throw streamErr;
+			}
+		} catch (err) {
+			if (err instanceof ContainedFileEscapeError || (err as NodeJS.ErrnoException).code === "ENOENT") {
+				return honoJson(c, 404, { error: "File not found" });
+			}
+			throw err;
+		}
 	});
 }

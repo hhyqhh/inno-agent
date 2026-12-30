@@ -356,6 +356,11 @@ function cleanupExitedWorker(
 
 export function spawnWorkerProcess(params: SpawnWorkerParams): WorkerRecord {
 	const env: NodeJS.ProcessEnv = { ...process.env };
+	// Strip Master-only control-plane tokens even in programmatic/test harnesses.
+	delete env.INNO_API_TOKEN;
+	delete env.INNO_DESKTOP_GRANT_SECRET;
+	delete env.INNO_BRIDGE_TOKEN;
+	delete env.INNO_CONTENT_HUB_TOKEN;
 	// Critical for packaged Electron builds: process.execPath is the Electron binary,
 	// so children MUST inherit ELECTRON_RUN_AS_NODE=1 or macOS/Windows will launch a GUI window.
 	if (process.env.ELECTRON_RUN_AS_NODE || process.versions.electron) {

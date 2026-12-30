@@ -27,6 +27,7 @@ import { stat } from "node:fs/promises";
 import { join } from "node:path";
 import { logger } from "../logger.js";
 import { readJsonAsync, readTextAsync, updateJsonLockedAsync, withFileLockAsync, writeJson, writeTextAsync } from "../storage/file-store.js";
+import { assertSafeProbeUrl } from "../utils/network-safety.js";
 
 export const WEB_ACCESS_CONFIG_FILE = "web-search.json";
 
@@ -220,8 +221,14 @@ function applyWebAccessSettingsUpdate(
 		if (typeof incoming !== "string") continue;
 		const trimmed = incoming.trim();
 		if (trimmed.startsWith("****")) continue; // masked → keep existing
-		if (trimmed) next[spec.field] = trimmed;
-		else delete next[spec.field];
+		if (trimmed) {
+			if (spec.kind === "url") {
+				assertSafeProbeUrl(trimmed, `${spec.id} URL`);
+			}
+			next[spec.field] = trimmed;
+		} else {
+			delete next[spec.field];
+		}
 	}
 	return next;
 }

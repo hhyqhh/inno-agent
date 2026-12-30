@@ -31,6 +31,12 @@ const host = resolveServerHost(
 	parsed.options.host || process.env.INNO_HOST?.trim() ? undefined : readConfiguredServerHost(paths.configPath),
 );
 const apiToken = process.env.INNO_API_TOKEN?.trim() || undefined;
+const desktopGrantSecret = process.env.INNO_DESKTOP_GRANT_SECRET?.trim() || undefined;
+// Strip control-plane secrets from Master's process.env immediately after reading
+// so no child process (Agent Worker, LibreOffice/UNO, Python, MCP, bash, PTY)
+// can inherit them via environment inheritance.
+delete process.env.INNO_API_TOKEN;
+delete process.env.INNO_DESKTOP_GRANT_SECRET;
 const allowUnauthenticatedNonLoopback = isUnauthenticatedNonLoopbackAllowed();
 const eagerBoot = isEagerBootEnabled(parsed.options);
 
@@ -41,6 +47,7 @@ const app = createServerApp({
 	sandbox: parsed.options.sandbox,
 	eagerBoot,
 	apiToken,
+	desktopGrantSecret,
 	allowUnauthenticatedNonLoopback,
 });
 

@@ -67,6 +67,8 @@ export interface WorkspacesRouteContext {
 	listSkillLibrary: () => Promise<SkillLibraryItem[]>;
 	scheduleSkillsReload: () => void;
 	sessionFileFromId: (sessionDir: string, id: string) => string | null | Promise<string | null>;
+	/** Per-launch desktop grant secret injected by Master (never read from child process.env). */
+	desktopGrantSecret?: string;
 }
 
 // ---------------------------------------------------------------------------
@@ -247,7 +249,8 @@ export function registerWorkspacesRoutes(app: HttpApp, ctx: WorkspacesRouteConte
 	});
 
 	app.post("/api/workspaces/authorize-directory", async (c) => {
-		if (!verifyDesktopGrantSecret(c.req.header("x-inno-desktop-grant-secret"), process.env.INNO_DESKTOP_GRANT_SECRET)) {
+		const expectedSecret = ctx.desktopGrantSecret ?? process.env.INNO_DESKTOP_GRANT_SECRET;
+		if (!verifyDesktopGrantSecret(c.req.header("x-inno-desktop-grant-secret"), expectedSecret)) {
 			return honoJson(c, 403, { error: "Directory authorization requires the desktop app" });
 		}
 		const body = await parseHonoValidatedBody(c, AuthorizeDirectoryRequestSchema);

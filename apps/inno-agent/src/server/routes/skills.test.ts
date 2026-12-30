@@ -111,4 +111,37 @@ describe("POST /api/skills/upload", () => {
 			await rm(outsideDir, { recursive: true, force: true });
 		}
 	});
+
+	it.skipIf(process.platform === "win32")("blocks symlinked skill root directories on /tree, /file, and /raw", async () => {
+		const skillsDir = await mkdtemp(join(tmpdir(), "inno-skills-root-sym-"));
+		const outsideDir = await mkdtemp(join(tmpdir(), "inno-skills-outside-dir-"));
+		const secretFile = join(outsideDir, "secret.txt");
+		await writeFile(secretFile, "HOST_SECRET", "utf-8");
+		try {
+			await symlink(outsideDir, join(skillsDir, "escaped-skill"));
+			await mkdir(join(skillsDir, "normal-skill"), { recursive: true });
+			await writeFile(join(skillsDir, "normal-skill", "README.md"), "hello", "utf-8");
+
+			const ctx = makeCtx({ skillsDir });
+			const app = routeTestApp((router) => registerSkillsRoutes(router, ctx));
+
+			expect((await requestJson(app, "GET", "/api/skills/escaped-skill/tree")).status).toBe(404);
+			expect((await requestJson(app, "GET", "/api/skills/escaped-skill/file?path=secret.txt")).status).toBe(404);
+			expect((await requestJson(app, "PUT", "/api/skills/escaped-skill/file", { path: "secret.txt", content: "PWNED" })).status).toBe(404);
+			expect((await app.request("/api/skills/escaped-skill/raw?path=secret.txt")).status).toBe(404);
+			expect(await readFile(secretFile, "utf-8")).toBe("HOST_SECRET");
+
+			// Normal skill files and raw streaming still work, and oversized PUT /file returns 413.
+			const rawRes = await app.request("/api/skills/normal-skill/raw?path=README.md");
+			expect(rawRes.status).toBe(200);
+			expect(await rawRes.text()).toBe("hello");
+			expect((await requestJson(app, "PUT", "/api/skills/normal-skill/file", {
+				path: "README.md",
+				content: "x".repeat(MAX_SKILL_MARKDOWN_BYTES + 1),
+			})).status).toBe(413);
+		} finally {
+			await rm(skillsDir, { recursive: true, force: true });
+			await rm(outsideDir, { recursive: true, force: true });
+		}
+	});
 });

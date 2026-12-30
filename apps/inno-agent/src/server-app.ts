@@ -90,7 +90,7 @@ export interface ServerAppOptions {
 	port: number;
 	sandbox?: boolean;
 	eagerBoot?: boolean;
-	apiToken?: string;
+	apiToken?: string; desktopGrantSecret?: string;
 	/** Explicit opt-in allowing non-loopback binds without `apiToken` (e.g. behind host loopback mapping or authenticated reverse proxy). */
 	allowUnauthenticatedNonLoopback?: boolean;
 	/** Skip kicking off background `ensureAgentReady()` right after bootstrap (useful for hermetic tests). */
@@ -501,7 +501,7 @@ export function createServerApp(options: ServerAppOptions): ServerApp {
 		dataDir, paths,
 		installSkillZip, installSkillMarkdown, scheduleSkillsReload, importWorkspaceZip,
 		listSkillLibrary: (forceRefresh?: boolean) => contentHubCatalog.listSkillLibrary(forceRefresh),
-		sessionFileFromId: sessionFileFromIdAsync,
+		sessionFileFromId: sessionFileFromIdAsync, desktopGrantSecret: options.desktopGrantSecret,
 	};
 	const jobsCtx: JobsRouteContext = {
 		get jobStore() { return jobStore; },

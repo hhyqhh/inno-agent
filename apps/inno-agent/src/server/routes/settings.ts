@@ -286,6 +286,7 @@ export function registerSettingsRoutes(app: HttpApp, ctx: SettingsRouteContext) 
 						};
 					}
 				}
+				let sidecarOriginChanged = false;
 				if (body.channels && typeof body.channels === "object") {
 					const channels = body.channels as Record<string, unknown>;
 					const nextChannels: Record<string, unknown> = { ...(current.channels ?? {}) };
@@ -293,30 +294,38 @@ export function registerSettingsRoutes(app: HttpApp, ctx: SettingsRouteContext) 
 						const ch = channels[name];
 						if (ch && typeof ch === "object") {
 							const chObj = ch as Record<string, unknown>;
+							const prevSidecarUrl = (nextChannels[name] as { sidecarBaseUrl?: string } | undefined)?.sidecarBaseUrl?.trim() ?? "";
+							let nextSidecarUrl: string | undefined;
+							if (typeof chObj.sidecarBaseUrl === "string") {
+								const trimmed = chObj.sidecarBaseUrl.trim();
+								if (trimmed) assertSafeProbeUrl(trimmed, `${name}.sidecarBaseUrl`);
+								if (trimmed && (!prevSidecarUrl || !sameHttpOrigin(prevSidecarUrl, trimmed))) {
+									sidecarOriginChanged = true;
+								}
+								nextSidecarUrl = trimmed;
+							}
 							nextChannels[name] = {
 								...(nextChannels[name] as object ?? {}),
 								enabled: typeof chObj.enabled === "boolean" ? chObj.enabled : false,
 								...(typeof chObj.personalOnly === "boolean" ? { personalOnly: chObj.personalOnly } : {}),
 								...(Array.isArray(chObj.allowedUserIds) ? { allowedUserIds: chObj.allowedUserIds.filter((v: unknown) => typeof v === "string") } : {}),
 								...(typeof chObj.mode === "string" ? { mode: chObj.mode } : {}),
-								...(typeof chObj.sidecarBaseUrl === "string"
-									? (() => {
-										const trimmed = chObj.sidecarBaseUrl.trim();
-										if (trimmed) assertSafeProbeUrl(trimmed, `${name}.sidecarBaseUrl`);
-										return { sidecarBaseUrl: trimmed };
-									})()
-									: {}),
+								...(nextSidecarUrl !== undefined ? { sidecarBaseUrl: nextSidecarUrl } : {}),
 							};
 						}
 					}
 					next.channels = nextChannels as InnoConfig["channels"];
 				}
-				if (body.bridge && typeof body.bridge === "object") {
-					const bridgeBody = body.bridge as Record<string, unknown>;
-					const token = typeof bridgeBody.token === "string" ? bridgeBody.token.trim() : "";
-					if (token && !token.startsWith("****")) {
-						next.bridge = { token };
-					}
+				const incomingBridgeToken = body.bridge && typeof body.bridge === "object"
+					&& typeof (body.bridge as Record<string, unknown>).token === "string"
+					? ((body.bridge as Record<string, unknown>).token as string).trim()
+					: "";
+				const hasFreshBridgeToken = Boolean(incomingBridgeToken && !incomingBridgeToken.startsWith("****"));
+				if (sidecarOriginChanged && current.bridge?.token && !hasFreshBridgeToken) {
+					throw new Error("修改 sidecarBaseUrl 目标地址时请重新填写 Bridge Token，防止既有凭据跨域泄露");
+				}
+				if (hasFreshBridgeToken) {
+					next.bridge = { token: incomingBridgeToken };
 				}
 				return next;
 			});
@@ -596,35 +605,57 @@ export function registerSettingsRoutes(app: HttpApp, ctx: SettingsRouteContext) 
 		if (body.values !== undefined && (typeof body.values !== "object" || body.values === null || Array.isArray(body.values))) {
 			return honoJson(c, 400, { error: "values must be an object keyed by provider id" });
 		}
-		const view = await updateWebAccessSettingsAsync(paths.configDir, {
-			provider: body.provider as string | undefined,
-			values: body.values as Record<string, string> | undefined,
-		});
-		return honoJson(c, 200, view);
+		try {
+			const view = await updateWebAccessSettingsAsync(paths.configDir, {
+				provider: body.provider as string | undefined,
+				values: body.values as Record<string, string> | undefined,
+			});
+			return honoJson(c, 200, view);
+		} catch (err) {
+			return honoJson(c, 400, { error: err instanceof Error ? err.message : String(err) });
+		}
 	});
 
 	app.put("/api/settings/content-hub", async (c) => {
 		const body = await parseHonoValidatedBody(c, JsonObjectSchema);
-		const updatedConfig = await configStore.mutate((current) => {
-			const prevHub = current.contentHub ?? normalizeContentHubConfig(undefined, current.github?.token);
-			const str = (key: string, fallback: string): string =>
-				typeof body[key] === "string" ? (body[key] as string).trim() : fallback;
-			const incomingToken = typeof body.token === "string" ? body.token.trim() : "";
-			const token = incomingToken.startsWith("****") ? prevHub.token : incomingToken;
-			return {
-				...current,
-				contentHub: normalizeContentHubConfig({
-					type: body.type === "bundle" ? "bundle" : "github",
-					owner: str("owner", prevHub.owner),
-					repo: str("repo", prevHub.repo),
-					ref: str("ref", prevHub.ref),
-					skillsPath: str("skillsPath", prevHub.skillsPath),
-					presetsPath: str("presetsPath", prevHub.presetsPath),
-					baseUrl: str("baseUrl", prevHub.baseUrl),
-					token,
-				}),
-			};
-		});
+		let updatedConfig: InnoConfig;
+		try {
+			updatedConfig = await configStore.mutate((current) => {
+				const prevHub = current.contentHub ?? normalizeContentHubConfig(undefined, current.github?.token);
+				const str = (key: string, fallback: string): string =>
+					typeof body[key] === "string" ? (body[key] as string).trim() : fallback;
+				const nextType = body.type === "bundle" ? "bundle" : "github";
+				const nextBaseUrl = str("baseUrl", prevHub.baseUrl);
+				if (nextType === "bundle" && nextBaseUrl) {
+					assertSafeProbeUrl(nextBaseUrl, "contentHub.baseUrl");
+				}
+				const incomingToken = typeof body.token === "string" ? body.token.trim() : "";
+				// Only preserve a masked token when the transport type and target origin
+				// are unchanged; switching github -> bundle or changing bundle baseUrl
+				// origin must never carry over an existing PAT or hub token.
+				const canPreserveToken =
+					prevHub.type === nextType
+					&& (nextType === "github" || sameHttpOrigin(prevHub.baseUrl, nextBaseUrl));
+				const token = incomingToken.startsWith("****")
+					? (canPreserveToken ? prevHub.token : "")
+					: incomingToken;
+				return {
+					...current,
+					contentHub: normalizeContentHubConfig({
+						type: nextType,
+						owner: str("owner", prevHub.owner),
+						repo: str("repo", prevHub.repo),
+						ref: str("ref", prevHub.ref),
+						skillsPath: str("skillsPath", prevHub.skillsPath),
+						presetsPath: str("presetsPath", prevHub.presetsPath),
+						baseUrl: nextBaseUrl,
+						token,
+					}),
+				};
+			});
+		} catch (err) {
+			return honoJson(c, 400, { error: err instanceof Error ? err.message : String(err) });
+		}
 		ctx.invalidateContentSource();
 		return honoJson(c, 200, await buildSafeSettings(updatedConfig));
 	});

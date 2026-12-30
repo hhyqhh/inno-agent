@@ -3,6 +3,7 @@ import { mkdir, readdir, readFile, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
+import { sanitizeSubprocessEnv } from "../utils/subprocess-env.js";
 
 const PPTX_TIMEOUT_MS = 60_000;
 const MAX_PPTX_SLIDES = 200;
@@ -159,10 +160,14 @@ export async function convertPptxToSvg(codeDir: string, filePath: string): Promi
 	const outDir = join(tmpdir(), `inno-pptx-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
 	await mkdir(outDir, { recursive: true });
 	try {
+		const pptxEnv = sanitizeSubprocessEnv(process.env, {
+			mode: "strict",
+			allowlist: ["FONTCONFIG_FILE", "FONTCONFIG_PATH", "PYTHONPATH", "PYTHONHOME", "LD_LIBRARY_PATH", "DYLD_LIBRARY_PATH"],
+		}).env;
 		const { stdout } = await execFileAsync(
 			python,
 			[script, filePath, "--embed-images", "--inheritance-mode", "flat", "-o", outDir],
-			{ timeout: PPTX_TIMEOUT_MS, maxBuffer: 8 * 1024 * 1024, windowsHide: true },
+			{ env: pptxEnv, timeout: PPTX_TIMEOUT_MS, maxBuffer: 8 * 1024 * 1024, windowsHide: true },
 		);
 		const svgDir = join(outDir, "svg");
 		let dirEntries: string[];

@@ -7,6 +7,7 @@ import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import { logger } from "../logger.js";
 import { resolveContainedPathAsync } from "../utils/path-safety.js";
+import { sanitizeSubprocessEnv } from "../utils/subprocess-env.js";
 import { getOfficeEngine, type OfficeEngine } from "./engine-locator.js";
 
 const exec = promisify(execFile);
@@ -128,7 +129,10 @@ export class OfficePdfConverter {
 		}
 		this.runtime = runtime;
 		this.profile = `-env:UserInstallation=${pathToFileURL(await officePath(this.runtime, "profile")).href}`;
-		this.env = { ...process.env };
+		this.env = sanitizeSubprocessEnv(process.env, {
+			mode: "strict",
+			allowlist: ["FONTCONFIG_FILE", "FONTCONFIG_PATH", "LD_LIBRARY_PATH", "DYLD_LIBRARY_PATH", "XDG_RUNTIME_DIR", "DISPLAY", "SAL_USE_VCLPLUGIN"],
+		}).env;
 		if (process.platform === "darwin" && !this.env.FONTCONFIG_FILE) {
 			const config = await officePath(this.runtime, "fonts.conf");
 			// The previous scan omitted Word's private fonts, replacing available

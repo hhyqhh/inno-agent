@@ -30,7 +30,7 @@ import type { McpServerStatus, McpStatusSnapshot } from "../agent/mcp-extension.
 import type { InnoConfig } from "../config.js";
 import { logger } from "../logger.js";
 import { readTextAsync, withFileLockAsync, writeTextAsync } from "../storage/file-store.js";
-import { sameHttpOrigin } from "../utils/network-safety.js";
+import { assertSafeProbeUrl, sameHttpOrigin } from "../utils/network-safety.js";
 
 const mcpLogger = logger.child({ module: "mcp" });
 
@@ -216,13 +216,20 @@ function validateServerEntry(name: string, entry: McpServerEntry): string | null
 	}
 	if (entry.url !== undefined) {
 		if (typeof entry.url !== "string") return "url must be a string";
-		// Allow ${VAR} interpolation templates — skip URL parsing when present.
-		if (!entry.url.includes("${") && !entry.url.includes("$env:")) {
+		const trimmedUrl = entry.url.trim();
+		if (!trimmedUrl) return "url is not a valid URL";
+		// Allow ${VAR} / $env: interpolation templates in path/query, while still
+		// requiring http(s) scheme, rejecting embedded credentials, and validating
+		// non-templated URLs against cloud metadata / link-local ranges.
+		if (trimmedUrl.includes("${") || trimmedUrl.includes("$env:")) {
+			if (!/^https?:\/\//i.test(trimmedUrl)) return "url must use http(s)";
+			const authority = trimmedUrl.replace(/^https?:\/\//i, "").split(/[/?#]/, 1)[0] ?? "";
+			if (!authority || authority.includes("@")) return "url must not contain embedded credentials";
+		} else {
 			try {
-				const u = new URL(entry.url);
-				if (u.protocol !== "http:" && u.protocol !== "https:") return "url must use http(s)";
-			} catch {
-				return "url is not a valid URL";
+				assertSafeProbeUrl(trimmedUrl, "MCP url");
+			} catch (err) {
+				return err instanceof Error ? err.message : "url is not a valid URL";
 			}
 		}
 		if (entry.headers !== undefined && !isStringRecord(entry.headers)) return "headers must be an object of string values";
@@ -278,6 +285,12 @@ function maskServerDefinition(definition: McpServerEntry): McpServerEntry {
 	return masked;
 }
 
+function sameStringArray(a: readonly string[] | undefined, b: readonly string[] | undefined): boolean {
+	const left = a ?? [];
+	const right = b ?? [];
+	return left.length === right.length && left.every((item, idx) => item === right[idx]);
+}
+
 function isSameMcpTransportTarget(submitted: McpServerEntry, existing: McpServerEntry): boolean {
 	if (existing.url !== undefined) {
 		if (typeof submitted.url !== "string" || !submitted.url.trim()) return false;
@@ -287,7 +300,13 @@ function isSameMcpTransportTarget(submitted: McpServerEntry, existing: McpServer
 		return sameHttpOrigin(existing.url, submitted.url);
 	}
 	if (existing.command !== undefined) {
-		return typeof submitted.command === "string" && submitted.command.trim() === existing.command.trim();
+		// Stdio servers frequently run generic launchers (node, npx, python3, uvx);
+		// changing args or cwd alters the executed program and could exfiltrate
+		// restored plaintext env secrets, so require exact command + args + cwd parity.
+		return typeof submitted.command === "string"
+			&& submitted.command.trim() === existing.command.trim()
+			&& sameStringArray(submitted.args, existing.args)
+			&& (submitted.cwd ?? "").trim() === (existing.cwd ?? "").trim();
 	}
 	if (existing.socket !== undefined) {
 		return typeof submitted.socket === "string" && submitted.socket.trim() === existing.socket.trim();

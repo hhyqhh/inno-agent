@@ -5,7 +5,7 @@ import {
 	type InnoProviderConfig,
 } from "../config.js";
 import { logger } from "../logger.js";
-import { assertSafeProbeUrl, readBoundedResponseText, sameHttpOrigin } from "../utils/network-safety.js";
+import { assertSafeProbeUrl, readBoundedResponseText, safeOutboundFetch, sameHttpOrigin } from "../utils/network-safety.js";
 
 export interface LiteratureReviewSettingsView {
 	enabled: boolean;
@@ -102,6 +102,7 @@ function applySecret(
 export function applyLiteratureReviewSettingsPatch(
 	config: InnoConfig,
 	patch: LiteratureReviewSettingsPatch,
+	options?: { deferEmbeddingUrlSafetyCheck?: boolean },
 ): InnoConfig {
 	if (patch.enabled !== undefined && typeof patch.enabled !== "boolean") {
 		throw new Error("enabled must be a boolean");
@@ -115,8 +116,13 @@ export function applyLiteratureReviewSettingsPatch(
 		throw new Error("embedding must be an object");
 	}
 	const embeddingBaseUrl = stringValue(patch.embedding?.baseUrl, "embedding.baseUrl") ?? current.embedding?.baseUrl ?? "";
-	if (embeddingBaseUrl && !/^https?:\/\//i.test(embeddingBaseUrl)) {
-		throw new Error("embedding.baseUrl must start with http(s)://");
+	if (embeddingBaseUrl) {
+		if (!/^https?:\/\//i.test(embeddingBaseUrl)) {
+			throw new Error("embedding.baseUrl must start with http(s)://");
+		}
+		if (!options?.deferEmbeddingUrlSafetyCheck) {
+			assertSafeProbeUrl(embeddingBaseUrl, "embedding.baseUrl");
+		}
 	}
 	const embeddingModel = stringValue(patch.embedding?.model, "embedding.model") ?? current.embedding?.model ?? "";
 	// Only preserve the stored embedding API key when the target origin is
@@ -196,9 +202,13 @@ function apiEndpoint(baseUrl: string, path: "/chat/completions" | "/messages" | 
 async function probeFetch(url: string, init: RequestInit): Promise<Response> {
 	assertSafeProbeUrl(url, "连接测试");
 	try {
-		// Reject redirects so cross-origin 3xx responses cannot leak x-api-key or
-		// bounce into cloud metadata / link-local addresses.
-		return await fetch(url, { ...init, redirect: "error", signal: AbortSignal.timeout(PROBE_TIMEOUT_MS) });
+		// Reject redirects and verify DNS-resolved IPs so 3xx or DNS aliases
+		// cannot leak credentials or pivot into cloud metadata / link-local ranges.
+		return await safeOutboundFetch(
+			url,
+			{ ...init, signal: AbortSignal.timeout(PROBE_TIMEOUT_MS) },
+			{ policy: "probe", label: "连接测试" },
+		);
 	} catch (err) {
 		logger.warn({ url, err }, "literature review connection probe failed");
 		throw new Error("无法连接，请检查 Base URL、网络与代理设置");
@@ -272,7 +282,7 @@ export async function probeLiteratureReviewConnections(
 	config: InnoConfig,
 	patch: LiteratureReviewSettingsPatch,
 ): Promise<LiteratureReviewProbeResult> {
-	const draft = applyLiteratureReviewSettingsPatch(config, patch);
+	const draft = applyLiteratureReviewSettingsPatch(config, patch, { deferEmbeddingUrlSafetyCheck: true });
 	const [chat, embedding] = await Promise.all([probeChat(draft), probeEmbedding(draft)]);
 	return { chat, embedding };
 }

@@ -6,6 +6,12 @@ import { promisify } from "node:util";
 import type { InnoContentHubConfig } from "../config.js";
 import { logger } from "../logger.js";
 import {
+	assertSafeProbeUrl,
+	readBoundedResponseBytes,
+	readBoundedResponseText,
+	safeOutboundFetch,
+} from "../utils/network-safety.js";
+import {
 	isSafeItemName,
 	type ContentCategory,
 	type ListOpts,
@@ -18,6 +24,7 @@ const INDEX_FETCH_TIMEOUT_MS = 30_000;
 const BUNDLE_FETCH_TIMEOUT_MS = 60_000;
 const TAR_EXEC_TIMEOUT_MS = 60_000;
 const TAR_MAX_BUFFER_BYTES = 10 * 1024 * 1024;
+const MAX_INDEX_RESPONSE_BYTES = 10 * 1024 * 1024;
 const MAX_BUNDLE_DOWNLOAD_BYTES = 100 * 1024 * 1024;
 const MAX_BUNDLE_FILES = 5_000;
 const MAX_BUNDLE_BYTES = 500 * 1024 * 1024;
@@ -134,14 +141,19 @@ export class BundleServiceSource implements RemoteContentSource {
 		if (!forceRefresh && this.indexCache && now - this.indexCache.fetchedAt < INDEX_CACHE_TTL_MS) {
 			return this.indexCache.index;
 		}
-		const res = await fetch(`${this.base}/index.json`, {
-			headers: this.headers(),
-			signal: AbortSignal.timeout(INDEX_FETCH_TIMEOUT_MS),
-		});
+		assertSafeProbeUrl(this.base, "contentHub.baseUrl");
+		const res = await safeOutboundFetch(
+			`${this.base}/index.json`,
+			{
+				headers: this.headers(),
+				signal: AbortSignal.timeout(INDEX_FETCH_TIMEOUT_MS),
+			},
+			{ policy: "probe", label: "contentHub.baseUrl" },
+		);
 		if (!res.ok) {
 			throw new Error(`Bundle service index request failed (${res.status} ${res.statusText})`);
 		}
-		const body = await res.text();
+		const body = await readBoundedResponseText(res, MAX_INDEX_RESPONSE_BYTES);
 		const index = JSON.parse(body) as BundleIndex;
 		this.indexCache = { index, fetchedAt: now };
 		return index;
@@ -173,22 +185,20 @@ export class BundleServiceSource implements RemoteContentSource {
 
 	async downloadItem(category: ContentCategory, name: string, targetDir: string): Promise<void> {
 		if (!isSafeItemName(name)) throw new Error(`Invalid item name: ${name}`);
+		assertSafeProbeUrl(this.base, "contentHub.baseUrl");
 		const url = `${this.base}/${category}/${encodeURIComponent(name)}.tar.gz`;
-		const res = await fetch(url, {
-			headers: this.headers(),
-			signal: AbortSignal.timeout(BUNDLE_FETCH_TIMEOUT_MS),
-		});
+		const res = await safeOutboundFetch(
+			url,
+			{
+				headers: this.headers(),
+				signal: AbortSignal.timeout(BUNDLE_FETCH_TIMEOUT_MS),
+			},
+			{ policy: "probe", label: "contentHub.baseUrl" },
+		);
 		if (!res.ok) {
 			throw new Error(`Failed to download ${category}/${name} (${res.status} ${res.statusText})`);
 		}
-		const contentLength = Number.parseInt(res.headers.get("content-length") ?? "", 10);
-		if (Number.isFinite(contentLength) && contentLength > MAX_BUNDLE_DOWNLOAD_BYTES) {
-			throw new Error(`Bundle archive exceeds maximum size (${MAX_BUNDLE_DOWNLOAD_BYTES} bytes)`);
-		}
-		const buf = Buffer.from(await res.arrayBuffer());
-		if (buf.length > MAX_BUNDLE_DOWNLOAD_BYTES) {
-			throw new Error(`Bundle archive exceeds maximum size (${MAX_BUNDLE_DOWNLOAD_BYTES} bytes)`);
-		}
+		const buf = Buffer.from(await readBoundedResponseBytes(res, MAX_BUNDLE_DOWNLOAD_BYTES));
 		const tmpRoot = join(tmpdir(), `inno-bundle-${Date.now()}-${Math.random().toString(36).slice(2)}`);
 		const tarPath = join(tmpRoot, "item.tar.gz");
 		const extractDir = join(tmpRoot, "extract");

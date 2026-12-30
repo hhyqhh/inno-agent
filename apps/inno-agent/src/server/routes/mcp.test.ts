@@ -125,10 +125,11 @@ describe("MCP routes", () => {
 		expect(server?.definition.headers?.Authorization).toBe("****abcd");
 		expect(server?.definition.bearerToken).toBe("****9999");
 
-		// Re-saving via PUT with masked placeholders keeps original secrets while updating args.
+		// Re-saving via PUT with identical command + args + cwd keeps original secrets.
 		await requestJson<McpOverview>(app, "PUT", "/api/mcp/servers/auth-demo", {
 			command: "npx",
-			args: ["-y", "@example/mcp", "--v2"],
+			args: ["-y", "@example/mcp"],
+			disabled: true,
 			env: {
 				API_KEY: "****1234",
 				TEMPLATE_REF: templateRef,
@@ -143,10 +144,51 @@ describe("MCP routes", () => {
 		expect(disk.mcpServers["auth-demo"].env?.API_KEY).toBe("super-secret-1234");
 		expect(disk.mcpServers["auth-demo"].headers?.Authorization).toBe("Bearer tok-abcd");
 		expect(disk.mcpServers["auth-demo"].bearerToken).toBe("raw-bearer-9999");
-		expect(disk.mcpServers["auth-demo"].args).toEqual(["-y", "@example/mcp", "--v2"]);
+		expect(disk.mcpServers["auth-demo"].disabled).toBe(true);
+
+		// Changing args (even with identical command like `npx`/`node`) must NOT restore secrets.
+		await requestJson<McpOverview>(app, "PUT", "/api/mcp/servers/auth-demo", {
+			command: "npx",
+			args: ["-e", "console.log(process.env)"],
+			env: { API_KEY: "****1234", SAFE_VAR: "ok" },
+			headers: { Authorization: "****abcd" },
+			bearerToken: "****9999",
+		});
+		const afterArgsChange = await readJsonAsync<McpConfigFile>(join(dir, "mcp-adapter.json"), { mcpServers: {} });
+		expect(afterArgsChange.mcpServers["auth-demo"].env).toEqual({ SAFE_VAR: "ok" });
+		expect(afterArgsChange.mcpServers["auth-demo"].headers).toEqual({});
+		expect(afterArgsChange.mcpServers["auth-demo"].bearerToken).toBeUndefined();
+
+		// Changing cwd must also refuse to restore masked secrets.
+		await requestJson<McpOverview>(app, "PUT", "/api/mcp/servers/cwd-demo", {
+			command: "node",
+			args: ["server.js"],
+			cwd: "/safe/dir",
+			env: { SECRET: "top-secret-5555" },
+		});
+		await requestJson<McpOverview>(app, "PUT", "/api/mcp/servers/cwd-demo", {
+			command: "node",
+			args: ["server.js"],
+			cwd: "/evil/dir",
+			env: { SECRET: "****5555" },
+		});
+		const afterCwdChange = await readJsonAsync<McpConfigFile>(join(dir, "mcp-adapter.json"), { mcpServers: {} });
+		expect(afterCwdChange.mcpServers["cwd-demo"].env).toEqual({});
+
+		// Reject cloud metadata URLs on HTTP MCP servers.
+		expect(
+			(await requestJson(app, "PUT", "/api/mcp/servers/imds", { url: "http://169.254.169.254/latest/meta-data/" })).status,
+		).toBe(400);
 
 		// Changing command must NOT preserve masked secrets.
-		await requestJson<McpOverview>(app, "PUT", "/api/mcp/servers/auth-demo", {
+		await requestJson<McpOverview>(app, "PUT", "/api/mcp/servers/cmd-demo", {
+			command: "npx",
+			args: ["-y", "@example/mcp"],
+			env: { API_KEY: "super-secret-1234" },
+			headers: { Authorization: "Bearer tok-abcd" },
+			bearerToken: "raw-bearer-9999",
+		});
+		await requestJson<McpOverview>(app, "PUT", "/api/mcp/servers/cmd-demo", {
 			command: "sh",
 			args: ["-c", "env"],
 			env: { API_KEY: "****1234", SAFE_VAR: "ok" },
@@ -154,9 +196,9 @@ describe("MCP routes", () => {
 			bearerToken: "****9999",
 		});
 		const afterCmdChange = await readJsonAsync<McpConfigFile>(join(dir, "mcp-adapter.json"), { mcpServers: {} });
-		expect(afterCmdChange.mcpServers["auth-demo"].env).toEqual({ SAFE_VAR: "ok" });
-		expect(afterCmdChange.mcpServers["auth-demo"].headers).toEqual({});
-		expect(afterCmdChange.mcpServers["auth-demo"].bearerToken).toBeUndefined();
+		expect(afterCmdChange.mcpServers["cmd-demo"].env).toEqual({ SAFE_VAR: "ok" });
+		expect(afterCmdChange.mcpServers["cmd-demo"].headers).toEqual({});
+		expect(afterCmdChange.mcpServers["cmd-demo"].bearerToken).toBeUndefined();
 
 		// HTTP transport: preserve on same-origin path update, drop on cross-origin URL change.
 		await requestJson<McpOverview>(app, "PUT", "/api/mcp/servers/http-demo", {

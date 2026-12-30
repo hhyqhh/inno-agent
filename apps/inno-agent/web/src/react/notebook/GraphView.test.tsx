@@ -261,4 +261,24 @@ describe("graph viewport interactions", () => {
 		expect(fakeRenderer.render).toHaveBeenCalledWith(fakeRenderer.renderOptions);
 		expect(fakeRenderer.requestedFrame).toBe(false);
 	});
+
+	it("preserves the Cytoscape instance and user viewport across inactive/active tab switches", () => {
+		const { rerender } = renderWithTooltipProvider(<GraphView active />);
+		const initialCy = renderer.cy!;
+		settle();
+		act(() => {
+			initialCy.viewport({ zoom: 0.65, pan: { x: 42, y: 84 } });
+			initialCy.emit("dragpan");
+		});
+
+		rerender(<GraphView active={false} />);
+		expect(initialCy.destroyed()).toBe(false);
+		expect(renderer.cy).toBe(initialCy);
+
+		rerender(<GraphView active />);
+		expect(initialCy.destroyed()).toBe(false);
+		expect(renderer.cy).toBe(initialCy);
+		expect(initialCy.zoom()).toBe(0.65);
+		expect(initialCy.pan()).toEqual({ x: 42, y: 84 });
+	});
 });

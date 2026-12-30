@@ -64,11 +64,19 @@ class ReplayDriver {
 	};
 
 	constructor() {
-		// The real SessionSidebar opens sessions through useSessionsStore; treat
-		// every newly-opened session as "attach this case to the driver".
+		// The real SessionSidebar opens sessions through useSessionsStore; wait
+		// until `openSession` finishes its initial history load (`openingSessionId === null`)
+		// so its async `loadHistory([], id)` never detaches an already-streaming Turn 0.
 		useSessionsStore.subscribe((state) => {
 			const id = state.currentSessionId;
-			if (id && id !== this.caseId) void this.attach(id);
+			if (!id) return;
+			if (id !== this.caseId) {
+				if (state.openingSessionId === null) {
+					void this.attach(id);
+				} else if (this.playing) {
+					this.pause();
+				}
+			}
 		});
 	}
 
@@ -123,6 +131,8 @@ class ReplayDriver {
 		try {
 			const loaded = await fetchCase(caseId);
 			if (requestId !== this.attachRequestId) return;
+			const sessionState = useSessionsStore.getState();
+			if (sessionState.currentSessionId !== caseId || sessionState.openingSessionId !== null) return;
 			mockBackend.registerDoc(loaded);
 			this.doc = loaded;
 			useChatStore.getState().loadHistory([], caseId);

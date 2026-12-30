@@ -7,6 +7,7 @@ import { useWorkspacesStore } from "@inno-web/stores/workspaces-store.js";
 import { ChatCenter } from "@inno-web/react/ChatCenter.js";
 import { FeaturePage } from "@inno-web/react/FeaturePage.js";
 import { SessionSidebar } from "@inno-web/react/SessionSidebar.js";
+import { NoticeHost, PromptHost } from "@inno-web/react/ui/index.js";
 import { WorkspacePanel } from "@inno-web/react/WorkspacePanel.js";
 import { fetchCaseIndex } from "./cases.js";
 import { mockBackend } from "./mock/runtime.js";
@@ -157,6 +158,8 @@ export function App() {
 					<FeaturePage page={app.page as Exclude<AppPage, "chat">} isDesktopWindow={false} />
 				)}
 			<ReplayTransport />
+			<NoticeHost />
+			<PromptHost />
 		</div>
 	);
 }

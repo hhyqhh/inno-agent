@@ -4,10 +4,14 @@ import { cpSync, existsSync, readFileSync, statSync } from "node:fs";
 import { extname, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { defineConfig, type Plugin } from "vite";
+import { createWordEditorCompatPlugins, resolveBuildInfo, SHARED_OPTIMIZE_DEPS_EXCLUDE } from "../inno-agent/web/vite.shared.js";
+import { zodRootAliasPlugin } from "../inno-agent/web/vite.zod-alias.js";
 
 const __dirname = fileURLToPath(new URL(".", import.meta.url));
-const webSrc = resolve(__dirname, "../inno-agent/web/src");
-const webPublicDir = resolve(__dirname, "../inno-agent/web/public");
+const repoRoot = resolve(__dirname, "..", "..");
+const webDir = resolve(__dirname, "../inno-agent/web");
+const webSrc = resolve(webDir, "src");
+const webPublicDir = resolve(webDir, "public");
 const SHARED_ICON_DIRS = ["provider-icons", "plugin-icons", "skill-icons"] as const;
 const ICON_MIME_BY_EXT: Record<string, string> = {
 	".svg": "image/svg+xml; charset=utf-8",
@@ -65,8 +69,9 @@ export default defineConfig({
 	// Relative base so the site works under any sub-path (GitHub Pages project
 	// sites, S3 prefixes, etc.).
 	base: "./",
+	define: resolveBuildInfo(repoRoot),
 	optimizeDeps: {
-		exclude: ["@silurus/ooxml"],
+		exclude: SHARED_OPTIMIZE_DEPS_EXCLUDE,
 	},
 	resolve: {
 		alias: {
@@ -76,7 +81,9 @@ export default defineConfig({
 		},
 	},
 	plugins: [
+		...createWordEditorCompatPlugins(),
 		react(),
+		zodRootAliasPlugin(webDir),
 		tailwindcss(),
 		shareProductIconsPlugin(),
 	],

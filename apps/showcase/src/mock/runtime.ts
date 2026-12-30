@@ -384,6 +384,17 @@ class MockBackend {
 			const sub = sessionMatch[2] ?? "";
 			const meta = this.cases.find((c) => c.id === id);
 			if (sub === "/activate") return jsonResponse({ id, active: true });
+			if (sub === "/context-usage") {
+				return jsonResponse({
+					sessionId: id,
+					status: "unavailable",
+					source: "estimated",
+					tokens: null,
+					contextWindow: null,
+					percent: null,
+					breakdown: [],
+				});
+			}
 			if (sub === "/workspace") {
 				const wsId = `ws-${id}`;
 				const wsDoc = this.docs.get(id);
@@ -446,6 +457,13 @@ class MockBackend {
 		}
 		if (pathname === "/api/workspace/raw" && doc) {
 			return this.handleWorkspaceRaw(doc, params, passthroughFetch);
+		}
+		if (pathname === "/api/workspace/pptx-preview") {
+			return jsonResponse({
+				name: params.get("path") ?? "slides.pptx",
+				slideCount: 0,
+				slides: [],
+			});
 		}
 
 		// --- wiki (L2) ---
@@ -513,6 +531,23 @@ class MockBackend {
 		}
 		if (pathname === "/api/jobs") return jsonResponse([]);
 		if (pathname === "/api/skills") return jsonResponse([]);
+		if (pathname === "/api/plugins") return jsonResponse({ plugins: [], platform: "web" });
+		if (pathname === "/api/commands") return jsonResponse({ commands: [] });
+		if (pathname === "/api/chat/queue") {
+			return jsonResponse({ active: [], completed: [], unfinished: [] });
+		}
+		if (pathname.startsWith("/api/btw/state/")) {
+			const sessionId = decodeURIComponent(pathname.slice("/api/btw/state/".length));
+			return jsonResponse({
+				session: { sessionId, exchanges: [], updatedAt: new Date().toISOString() },
+				window: { x: 0, y: 0, width: 420, height: 520 },
+				windowInitialized: false,
+				minimized: false,
+			});
+		}
+		if (pathname === "/api/btw/ask/stream") {
+			return jsonResponse({ error: "回放演示环境暂不支持侧边提问" }, 503);
+		}
 		if (pathname === "/api/presets" || pathname === "/api/preset-library" || pathname === "/api/skill-library") {
 			return jsonResponse([]);
 		}

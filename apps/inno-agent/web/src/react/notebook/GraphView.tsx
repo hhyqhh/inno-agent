@@ -394,30 +394,20 @@ export interface GraphViewProps {
 	headerActionsHost?: HTMLDivElement | null;
 }
 
-const INACTIVE_GRAPH_STATE = {
-	nodes: [] as WikiGraphNode[],
-	edges: [] as WikiGraphEdge[],
-	isLoading: false,
-	selectedNodeId: null as string | null,
-	searchQuery: "",
-	communities: null as WikiGraphCommunities | null,
-};
-
 export function GraphView({ active = true, headerActionsHost = null }: GraphViewProps = {}) {
 	const { t } = useTranslation();
+	// Always keep store references stable across tab switches so toggling
+	// `active` pauses/resumes rAF ticks without clearing `elements` and
+	// destroying/rebuilding the Cytoscape instance.
 	const state = useNotebookStore(
-		useShallow((s) =>
-			active
-				? {
-					nodes: s.nodes,
-					edges: s.edges,
-					isLoading: s.isLoadingGraph,
-					selectedNodeId: s.selectedNodeId,
-					searchQuery: s.searchQuery,
-					communities: s.communities,
-				}
-				: INACTIVE_GRAPH_STATE,
-		),
+		useShallow((s) => ({
+			nodes: s.nodes,
+			edges: s.edges,
+			isLoading: s.isLoadingGraph,
+			selectedNodeId: s.selectedNodeId,
+			searchQuery: s.searchQuery,
+			communities: s.communities,
+		})),
 	);
 	const highlight = useMemo(
 		() => computeNotebookHighlightSet(state.nodes, state.searchQuery),

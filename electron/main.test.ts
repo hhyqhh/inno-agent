@@ -1,15 +1,20 @@
 import { EventEmitter } from "node:events";
 import { readFileSync } from "node:fs";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { runInNewContext } from "node:vm";
 import { nativeTheme } from "electron";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
+	homeDir: "",
 	systemDark: true,
 	cursor: { x: 100, y: 100 },
 	openPath: vi.fn(async () => ""),
 	listApps: vi.fn(),
 	fileIcon: vi.fn(),
+	createThumbnail: vi.fn(),
 	openWith: vi.fn(),
 	reveal: vi.fn(),
 	windows: [] as any[],
@@ -18,6 +23,10 @@ const mocks = vi.hoisted(() => ({
 	handlers: new Map<string, (...args: any[]) => unknown>(),
 	listeners: new Map<string, (...args: any[]) => void>(),
 }));
+vi.mock("node:os", async (importOriginal) => {
+	const actual = await importOriginal<typeof import("node:os")>();
+	return { ...actual, homedir: () => mocks.homeDir || actual.homedir() };
+});
 vi.mock("./open-with.js", () => ({ listFileApplications: mocks.listApps, openFileInApplication: mocks.openWith }));
 vi.mock("electron", async () => {
 	const { EventEmitter } = await import("node:events");
@@ -36,8 +45,11 @@ vi.mock("electron", async () => {
 		loading = false;
 		webContents = Object.assign(new EventEmitter(), {
 			send: vi.fn(), isLoading: () => this.loading, setZoomFactor: vi.fn(),
+			loadFile: vi.fn(async () => {}),
 			setWindowOpenHandler: vi.fn(), executeJavaScript: vi.fn(async () => "dark"),
 		});
+		visible = true;
+		destroyed = false;
 		contentView = {
 			children: [] as any[],
 			addChildView: vi.fn((view: any) => { this.contentView.children.push(view); }),
@@ -45,14 +57,23 @@ vi.mock("electron", async () => {
 				this.contentView.children = this.contentView.children.filter((item) => item !== view);
 			}),
 		};
-		constructor(public options: any) { super(); mocks.windows.push(this); }
-		loadURL = vi.fn(); loadFile = vi.fn(); show = vi.fn(); focus = vi.fn(); restore = vi.fn();
-		isDestroyed = () => false; isMinimized = () => false; isVisible = () => true;
+		constructor(public options: any) {
+			super();
+			this.visible = options?.show !== false;
+			mocks.windows.push(this);
+		}
+		loadURL = vi.fn(); loadFile = vi.fn();
+		show = vi.fn(() => { this.visible = true; this.emit("show"); });
+		focus = vi.fn(); restore = vi.fn();
+		isDestroyed = () => this.destroyed; isMinimized = () => false; isVisible = () => this.visible;
+		destroy = vi.fn(() => { this.destroyed = true; this.emit("closed"); });
 		isFullScreen = vi.fn(() => false); isMaximized = vi.fn(() => false); isResizable = vi.fn(() => true);
 		bounds = { x: 100, y: 80, width: 1200, height: 800 };
 		getBounds = () => this.bounds;
+		getNormalBounds = () => this.bounds;
 		getContentBounds = () => ({ x: 0, y: 0, width: this.bounds.width, height: this.bounds.height });
 		setBounds = vi.fn((bounds) => { this.bounds = bounds; });
+		maximize = vi.fn(() => { this.isMaximized.mockReturnValue(true); this.emit("maximize"); });
 		getMinimumSize = () => [612, 600]; getMaximumSize = () => [0, 0];
 		setBackgroundColor = vi.fn(); close = vi.fn(() => { this.emit("closed"); });
 	}
@@ -60,7 +81,7 @@ vi.mock("electron", async () => {
 		app: { getFileIcon: mocks.fileIcon, isPackaged: false, commandLine: { appendSwitch: vi.fn() }, isReady: () => true,
 			whenReady: () => new Promise(() => {}), on: (name: string, fn: (...args: any[]) => void) => mocks.appHandlers.set(name, fn) },
 		nativeTheme: Object.defineProperty(Object.assign(new EventEmitter(), { themeSource: "system" }), "shouldUseDarkColors", { get() { return this.themeSource === "dark" || (this.themeSource === "system" && mocks.systemDark); } }),
-		BrowserWindow: Window, WebContentsView: View, Tray: vi.fn(), Menu: {}, shell: { openPath: mocks.openPath, showItemInFolder: mocks.reveal }, dialog: {}, nativeImage: {}, screen: { getCursorScreenPoint: () => ({ ...mocks.cursor }), getDisplayMatching: () => ({ workArea: { x: 0, y: 0, width: 1920, height: 1080 } }) },
+		BrowserWindow: Window, WebContentsView: View, Tray: vi.fn(), Menu: {}, shell: { openPath: mocks.openPath, showItemInFolder: mocks.reveal }, dialog: {}, nativeImage: { createThumbnailFromPath: mocks.createThumbnail }, screen: { getCursorScreenPoint: () => ({ ...mocks.cursor }), getDisplayMatching: () => ({ workArea: { x: 0, y: 0, width: 1920, height: 1080 } }), getAllDisplays: () => [{ workArea: { x: 0, y: 0, width: 1920, height: 1080 } }] },
 		ipcMain: {
 			handle: (name: string, fn: (...args: any[]) => unknown) => mocks.handlers.set(name, fn),
 			on: (name: string, fn: (...args: any[]) => void) => mocks.listeners.set(name, fn),
@@ -68,12 +89,21 @@ vi.mock("electron", async () => {
 	};
 });
 
-afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
+afterEach(async () => {
+	vi.useRealTimers();
+	vi.unstubAllGlobals();
+	if (mocks.homeDir) {
+		const dir = mocks.homeDir;
+		mocks.homeDir = "";
+		await rm(dir, { recursive: true, force: true });
+	}
+});
 
 const result = { id: "workspace:one", category: "workspace", title: "One", subtitle: "one", snippet: "match", workspaceId: "one" };
 
 describe("desktop search IPC", () => {
 	beforeEach(async () => {
+		mocks.homeDir = await mkdtemp(join(tmpdir(), "inno-main-test-"));
 		vi.resetModules(); mocks.windows.length = 0; mocks.views.length = 0;
 		mocks.systemDark = true; mocks.cursor = { x: 100, y: 100 }; nativeTheme.removeAllListeners();
 		mocks.openPath.mockReset().mockResolvedValue("");
@@ -81,6 +111,7 @@ describe("desktop search IPC", () => {
 		mocks.openWith.mockReset().mockResolvedValue(undefined);
 		mocks.reveal.mockReset();
 		mocks.fileIcon.mockReset().mockRejectedValue(new Error("No file icon"));
+		mocks.createThumbnail.mockReset();
 		mocks.appHandlers.clear(); mocks.handlers.clear(); mocks.listeners.clear();
 		await import("./main.js");
 		mocks.appHandlers.get("activate")!();
@@ -194,6 +225,47 @@ describe("desktop search IPC", () => {
 		expect(await mocks.handlers.get("inno-open-workspace-file")!(event, request)).toBe(true);
 	});
 
+	it("returns cached native thumbnails, invalidates on file change, and guards invalid requests", async () => {
+		const dir = await mkdtemp(join(tmpdir(), "inno-thumb-test-"));
+		const filePath = join(dir, "sheet.xlsx");
+		await writeFile(filePath, "v1");
+		const origDescriptor = Object.getOwnPropertyDescriptor(process, "platform");
+		try {
+			Object.defineProperty(process, "platform", { value: "darwin", configurable: true });
+			vi.stubGlobal("fetch", vi.fn(async () => ({ ok: true, json: async () => ({ absolutePath: filePath }) })));
+			const fakePng = Buffer.from("png-bytes");
+			mocks.createThumbnail.mockResolvedValue({
+				isEmpty: () => false,
+				getSize: () => ({ width: 320, height: 180 }),
+				toPNG: () => fakePng,
+			});
+			const handler = mocks.handlers.get("inno-workspace-file-thumbnail")!;
+			const event = { sender: mocks.windows[0].webContents };
+
+			expect(await handler({ sender: {} }, { path: "sheet.xlsx" })).toBeNull();
+			expect(await handler(event, { path: "" })).toBeNull();
+
+			const first = await handler(event, { path: "sheet.xlsx", workspaceId: "owner", size: { width: 5000, height: 10 } });
+			expect(first).toBe(`data:image/png;base64,${fakePng.toString("base64")}`);
+			expect(mocks.createThumbnail).toHaveBeenCalledExactlyOnceWith(filePath, { width: 1024, height: 64 });
+
+			const second = await handler(event, { path: "sheet.xlsx", workspaceId: "owner", size: { width: 5000, height: 10 } });
+			expect(second).toBe(first);
+			expect(mocks.createThumbnail).toHaveBeenCalledTimes(1);
+
+			await writeFile(filePath, "v2-updated");
+			await handler(event, { path: "sheet.xlsx", workspaceId: "owner", size: { width: 5000, height: 10 } });
+			expect(mocks.createThumbnail).toHaveBeenCalledTimes(2);
+
+			Object.defineProperty(process, "platform", { value: "linux", configurable: true });
+			expect(await handler(event, { path: "sheet.xlsx", workspaceId: "owner" })).toBeNull();
+			expect(mocks.createThumbnail).toHaveBeenCalledTimes(2);
+		} finally {
+			if (origDescriptor) Object.defineProperty(process, "platform", origDescriptor);
+			await rm(dir, { recursive: true, force: true });
+		}
+	});
+
 	it("resizes from the real screen cursor, uses the final release point, and stops afterwards", () => {
 		const main = mocks.windows[0]; const event = { sender: main.webContents };
 		const resize = mocks.listeners.get("inno-resize-window")!;
@@ -280,6 +352,25 @@ describe("desktop search IPC", () => {
 
 	it("allows the native main window to shrink with the compact chat layout", () => {
 		expect(mocks.windows[0].options).toMatchObject({ minWidth: 480, minHeight: 600 });
+	});
+
+	it("restores saved main window bounds and maximize state while keeping search window fixed", async () => {
+		const configDir = join(mocks.homeDir, ".inno-agent", "config");
+		await mkdir(configDir, { recursive: true });
+		await writeFile(join(configDir, "window-state.json"), JSON.stringify({ x: 240, y: 120, width: 1380, height: 860, isMaximized: true }));
+		vi.resetModules();
+		mocks.windows.length = 0;
+		mocks.views.length = 0;
+		mocks.appHandlers.clear();
+		mocks.handlers.clear();
+		mocks.listeners.clear();
+		await import("./main.js");
+		mocks.appHandlers.get("activate")!();
+		const main = mocks.windows[0];
+		expect(main.options).toMatchObject({ x: 240, y: 120, width: 1380, height: 860 });
+		expect(main.maximize).toHaveBeenCalledOnce();
+		const search = openSearch();
+		expect(search.options).toMatchObject({ width: 800, height: 640, center: true });
 	});
 
 	it("opens a single main window with a transparent loading WebContentsView overlay until animation and renderer finish", () => {

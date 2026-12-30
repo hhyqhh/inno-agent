@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef } from "react";
 import { getDesktopBridge, isDesktopApp } from "../platform/desktop-bridge.js";
 import { isProgrammaticWindowExpanding } from "../stores/window-expansion.js";
+import { flushSharedResizeCallbacks } from "./hooks.js";
 
 const EDGES = ["n", "s", "e", "w", "ne", "nw", "se", "sw"] as const;
 const EDGE_CLASSES: Record<(typeof EDGES)[number], string> = {
@@ -41,6 +42,7 @@ export function DesktopWindowResizeHandles({ disabled = false }: { disabled?: bo
 		if (active.element.hasPointerCapture?.(active.pointerId)) active.element.releasePointerCapture(active.pointerId);
 		delete document.body.dataset.windowResizing;
 		document.body.style.removeProperty("--inno-window-resize-cursor");
+		flushSharedResizeCallbacks();
 	}, [resizeWindow]);
 
 	useEffect(() => {
@@ -51,6 +53,7 @@ export function DesktopWindowResizeHandles({ disabled = false }: { disabled?: bo
 			if (!isLayoutResizing) return;
 			isLayoutResizing = false;
 			delete document.body.dataset.windowLayoutResizing;
+			flushSharedResizeCallbacks();
 		};
 		const resize = () => {
 			// Programmatic expansion (opening a preview or sidebar) needs its

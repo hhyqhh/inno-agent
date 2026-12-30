@@ -1,16 +1,10 @@
 import { desktopMenuTemplate } from "./desktop-menu.js";
 import { listFileApplications, openFileInApplication } from "./open-with.js";
+import { createWorkspaceFileThumbnailHandler } from "./file-thumbnail.js";
 import { getWindowResizeBounds, WINDOW_RESIZE_EDGES } from "./window-resize.js";
 import { createDesktopUpdater } from "./updater.js";
-import {
-  blockUntrustedNavigation as blockUntrustedNavigationGuard,
-  isCloseDialogCopy,
-  isSafeDirectoryOpenPath,
-  isSafeOpenPath,
-  isTrustedWindowFrame as isTrustedWindowFrameOnPort,
-  isWindowExpansionRequest,
-  isWindowExpansionSide,
-} from "./ipc-security.js";
+import { createWindowStateController } from "./window-state.js";
+import { blockUntrustedNavigation as blockUntrustedNavigationGuard, isCloseDialogCopy, isSafeDirectoryOpenPath, isSafeOpenPath, isTrustedWindowFrame as isTrustedWindowFrameOnPort, isWindowExpansionRequest, isWindowExpansionSide } from "./ipc-security.js";
 import { createLoadingOverlayController } from "./loading-overlay.js";
 import { createSearchWindowController } from "./search-window.js";
 import { createDesktopLogger, redactDesktopText } from "./logger.js";
@@ -51,6 +45,7 @@ const desktopLogger = createDesktopLogger({
   logDir: join(innoHome, "data", "log"),
   mirrorToConsole: isDev,
 });
+const windowState = createWindowStateController({ configPath, statePath: join(configDir, "window-state.json"), screen, logger: desktopLogger });
 const loadingHtmlPath = join(__dirname, "loading.html");
 const preloadPath = join(__dirname, "preload.cjs");
 const DEFAULT_PORT = DEFAULT_SERVER_PORT;
@@ -209,8 +204,7 @@ ipcMain.handle("inno-set-theme-preference", (event, preference) => {
 });
 
 const desktopUpdater = createDesktopUpdater({
-  app,
-  shell,
+  app, shell, logger: desktopLogger,
   onBeforeInstall() {
     isQuitting = true;
   },
@@ -228,8 +222,8 @@ ipcMain.handle("inno-update-get-state", (event) => {
 
 ipcMain.handle("inno-update-check", (event, options) => {
   if (!isTrustedMainFrame(event)) return null;
-  const skipUpdateCheck = Boolean(options && typeof options === "object" && options.skipUpdateCheck === true);
-  return desktopUpdater.checkForUpdates({ skipUpdateCheck });
+  const opts = options && typeof options === "object" ? options : {};
+  return desktopUpdater.checkForUpdates({ skipUpdateCheck: opts.skipUpdateCheck === true, silent: opts.silent === true, respectCooldown: opts.respectCooldown === true });
 });
 
 ipcMain.handle("inno-update-download", (event) => {
@@ -329,9 +323,9 @@ ipcMain.handle("inno-open-workspace-file", async (event, request) => {
 
 ipcMain.handle("inno-reveal-workspace-file", async (event, request) => {
   if (!isWorkspaceFileRequest(event, request)) return false;
-  try { shell.showItemInFolder(await resolveWorkspaceFile(request)); return true; }
-  catch { return false; }
+  try { shell.showItemInFolder(await resolveWorkspaceFile(request)); return true; } catch { return false; }
 });
+ipcMain.handle("inno-workspace-file-thumbnail", createWorkspaceFileThumbnailHandler({ nativeImage, isWorkspaceFileRequest, resolveWorkspaceFile }));
 
 ipcMain.handle("inno-pick-workspace-directory", async (event, options) => {
   if (!isTrustedMainFrame(event)) return { canceled: true };
@@ -696,18 +690,15 @@ function openMainWindow({ showLoadingOverlay = false, deferShow = false } = {}) 
   const canAttachOverlay = showLoadingOverlay && !serverProcessManager.isReady()
     && typeof WebContentsView === "function";
 
+  const deferShowWindow = deferShow && canAttachOverlay;
   mainWindow = new BrowserWindow({
-    width: 1200,
-    height: 800,
-    show: !(deferShow && canAttachOverlay),
-    // Match the 428px chat minimum (CHAT_BASELINE_WIDTH) plus the persistent 52px desktop rail.
+    ...windowState.getInitialWindowOptions(),
+    show: !deferShowWindow,
+    // Match 428px chat minimum (CHAT_BASELINE_WIDTH) + 52px persistent desktop rail.
     minWidth: 480,
     minHeight: 600,
     title: "Inno Agent",
-    // Keep the macOS traffic lights, but let the renderer own the area below
-    // them so the app no longer gets the separate native title-bar strip.
-    // Use an opaque theme-matched backgroundColor (synced via syncWindowBackgrounds)
-    // to prevent resize gutters without paying macOS full-window vibrancy blur cost.
+    // Keep macOS traffic lights while using an opaque theme-matched surface to avoid vibrancy blur cost.
     ...(process.platform === "darwin"
       ? {
           titleBarStyle: "hidden",
@@ -732,6 +723,7 @@ function openMainWindow({ showLoadingOverlay = false, deferShow = false } = {}) 
     },
   });
   if (process.platform === "win32") mainWindow.setMenu(null);
+  windowState.attach(mainWindow, { deferMaximize: deferShowWindow });
   blockUntrustedNavigation(mainWindow.webContents, true);
 
   mainWindow.on("enter-full-screen", () => {
@@ -945,6 +937,7 @@ app.on("activate", () => {
 app.on("before-quit", (event) => {
   isQuitting = true;
   clearCloseRequestAckTimer();
+  windowState.flush();
   loadingOverlay.destroy();
   desktopLogger.info("desktop app shutting down");
   void desktopLogger.flush();

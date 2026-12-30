@@ -14,6 +14,7 @@ import { useAppStore, type AppPage } from "../../stores/app-store.js";
 import { prefetchPage } from "../page-prefetch.js";
 import { SegmentedControl, Tooltip } from "../ui/index.js";
 import { SidebarUserMenu } from "./SidebarChrome.js";
+import { SidebarUpdateButton } from "./SidebarUpdateButton.js";
 
 export type SidebarView = "messages" | "files";
 
@@ -183,7 +184,8 @@ export function SidebarRail({
 					</Tooltip>
 				))}
 			</nav>
-			<div className="inno-desktop-sidebar-rail-account w-9 [-webkit-app-region:no-drag]">
+			<div className="inno-desktop-sidebar-rail-account flex w-9 flex-col items-center gap-1.5 [-webkit-app-region:no-drag]">
+				<SidebarUpdateButton compact />
 				<SidebarUserMenu compact />
 			</div>
 		</div>

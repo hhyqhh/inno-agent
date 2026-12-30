@@ -22,29 +22,36 @@ afterEach(() => {
 });
 
 describe("GeneralSettings", () => {
-	it.each(["light", "dark"] as const)("keeps the resolved %s appearance when turning following off, then allows manual selection", (theme) => {
+	it.each(["light", "dark"] as const)("keeps system selected after a %s appearance change and allows direct override", (theme) => {
 		useThemeStore.getState().apply(theme);
 		const save = vi.fn(async (preference: "light" | "dark" | "system") => {
 			useThemeStore.getState().apply(preference);
 		});
 		useThemeStore.setState({ save });
 		render(<GeneralSettings />);
-		const toggle = screen.getByRole("switch", { name: "settings.followSystem" });
-		fireEvent.click(toggle);
+		const system = screen.getByRole("button", { name: "settings.themeOptions.system" });
+		fireEvent.click(system);
 		expect(save).toHaveBeenLastCalledWith("system");
-		expect(toggle.getAttribute("aria-checked")).toBe("true");
-		expect((screen.getByRole("button", { name: "settings.themeOptions.light" }) as HTMLButtonElement).disabled).toBe(true);
-		// A native system update resolves to either palette without changing
-		// the preference. Turning following off preserves that resolved value.
 		act(() => {
 			useThemeStore.setState({ current: theme });
 		});
-		fireEvent.click(toggle);
-		expect(save).toHaveBeenLastCalledWith(theme);
-		expect(toggle.getAttribute("aria-checked")).toBe("false");
+		expect(system.getAttribute("aria-pressed")).toBe("true");
+		expect(screen.getByRole("button", { name: `settings.themeOptions.${theme}` }).getAttribute("aria-pressed")).toBe("false");
 		const other = theme === "light" ? "dark" : "light";
 		fireEvent.click(screen.getByRole("button", { name: `settings.themeOptions.${other}` }));
 		expect(save).toHaveBeenLastCalledWith(other);
+		expect(system.getAttribute("aria-pressed")).toBe("false");
+	});
+
+	it("renders three day/night landscape theme previews with unique SVG def IDs", () => {
+		const { container } = render(<GeneralSettings />);
+		const group = screen.getByRole("group", { name: "settings.theme" });
+		const previews = group.querySelectorAll('svg[viewBox="0 0 80 43"]');
+		expect(previews).toHaveLength(3);
+		const defIds = [...group.querySelectorAll("linearGradient[id], clipPath[id]")].map((el) => el.id);
+		expect(new Set(defIds).size).toBe(defIds.length);
+		expect(previews[2].querySelector("clipPath path")?.getAttribute("d")).toBe("M40 0H80V43H40Z");
+		expect(container.querySelectorAll("linearGradient")).toHaveLength(4);
 	});
 
 	it("renders appearance, layout, conversation, and window/formatting groups without agent/memory settings", () => {
@@ -57,13 +64,16 @@ describe("GeneralSettings", () => {
 		expect(screen.queryByRole("switch", { name: "settings.smartCompact.title" })).toBeNull();
 		expect(screen.queryByRole("switch", { name: "settings.computerUse.title" })).toBeNull();
 		expect(screen.queryByRole("combobox", { name: "settings.narrowWindowPanelMode.title" })).toBeNull();
+		expect(screen.queryByRole("switch", { name: "settings.rememberWindowBounds.title" })).toBeNull();
 	});
 
-	it("shows the narrow-window panel mode setting inside the layout group only in the Electron desktop shell", () => {
+	it("shows desktop window settings only in the Electron desktop shell and persists rememberWindowBounds toggle", () => {
+		const saveRememberWindowBounds = vi.fn(async () => undefined);
 		useSettingsStore.setState({
 			settings: {
 				ui: { theme: "light", closeBehavior: "ask", mathSingleDollar: false },
 			} as ReturnType<typeof useSettingsStore.getState>["settings"],
+			saveRememberWindowBounds,
 		});
 		vi.stubGlobal("innoDesktop", {});
 		try {
@@ -75,6 +85,14 @@ describe("GeneralSettings", () => {
 			expect(layoutGroup?.contains(trigger)).toBe(true);
 			expect(layoutGroup?.contains(screen.getByRole("combobox", { name: "settings.sidebarRowMode.title" }))).toBe(true);
 			expect(layoutGroup?.contains(screen.getByRole("combobox", { name: "settings.homeBriefDisplay.title" }))).toBe(true);
+
+			const windowHeading = screen.getByText("settings.groups.windowAndFormatting");
+			const windowGroup = windowHeading.closest("section") ?? windowHeading.parentElement;
+			const rememberSwitch = screen.getByRole("switch", { name: "settings.rememberWindowBounds.title" });
+			expect(windowGroup?.contains(rememberSwitch)).toBe(true);
+			expect(rememberSwitch.getAttribute("aria-checked")).toBe("true");
+			fireEvent.click(rememberSwitch);
+			expect(saveRememberWindowBounds).toHaveBeenCalledWith(false);
 		} finally {
 			vi.unstubAllGlobals();
 		}

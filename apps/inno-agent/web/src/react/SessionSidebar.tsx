@@ -58,7 +58,7 @@ import { SidebarIcon } from "./sidebar/SidebarIcon.js";
 import { DesktopSidebarPreview, SessionCard } from "./sidebar/SidebarItems.js";
 import { applySidebarContentWidth, NavItem, SidebarUserMenu, SidebarWidthResizeHandle } from "./sidebar/SidebarChrome.js";
 import { SidebarDialogs, type SidebarRenameTarget } from "./sidebar/SidebarDialogs.js";
-import { SidebarRail, type SidebarView } from "./sidebar/SidebarRail.js";
+import { SidebarRail, type SidebarView } from "./sidebar/SidebarRail.js"; import { SidebarUpdateButton } from "./sidebar/SidebarUpdateButton.js";
 export type { SidebarView };
 import { useSidebarGroups } from "./sidebar/useSidebarGroups.js";
 import { WorkspaceGroupList } from "./sidebar/WorkspaceGroupList.js";
@@ -862,9 +862,7 @@ export const SessionSidebar = memo(function SessionSidebar({ collapsed, overlayO
 			</div>
 
 			{!workbenchSidebar ? (
-				<div className="border-t border-[var(--inno-border)] p-2">
-					<SidebarUserMenu />
-				</div>
+				<div className="flex flex-col gap-1.5 border-t border-[var(--inno-border)] p-2"><SidebarUpdateButton /><SidebarUserMenu /></div>
 			) : null}
 
 			<SidebarDialogs

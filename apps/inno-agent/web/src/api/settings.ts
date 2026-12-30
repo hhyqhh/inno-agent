@@ -247,6 +247,13 @@ export async function saveNarrowWindowPanelMode(narrowWindowPanelMode: NarrowWin
 	});
 }
 
+export async function saveRememberWindowBounds(rememberWindowBounds: boolean): Promise<InnoSettings> {
+	return apiFetch<InnoSettings>("/api/settings/window-bounds-preference", {
+		method: "PUT",
+		body: JSON.stringify({ rememberWindowBounds }),
+	});
+}
+
 export async function saveUiScale(uiScale: UiScale): Promise<InnoSettings> {
 	return apiFetch<InnoSettings>("/api/settings/ui-scale", {
 		method: "PUT",

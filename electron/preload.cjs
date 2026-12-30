@@ -87,6 +87,16 @@ contextBridge.exposeInMainWorld("innoDesktop", {
     if (typeof path !== "string" || !path || (workspaceId != null && typeof workspaceId !== "string")) return Promise.resolve(false);
     return ipcRenderer.invoke("inno-reveal-workspace-file", { path, workspaceId });
   },
+  getWorkspaceFileThumbnail(path, workspaceId, size) {
+    if (typeof path !== "string" || !path || (workspaceId != null && typeof workspaceId !== "string")) {
+      return Promise.resolve(null);
+    }
+    const safeSize = size && typeof size === "object"
+      && Number.isFinite(size.width) && Number.isFinite(size.height)
+      ? { width: size.width, height: size.height }
+      : undefined;
+    return ipcRenderer.invoke("inno-workspace-file-thumbnail", { path, workspaceId, size: safeSize });
+  },
   pickWorkspaceDirectory(options) {
     const safe = options && typeof options === "object" && typeof options.defaultPath === "string"
       ? { defaultPath: options.defaultPath }
@@ -174,9 +184,12 @@ contextBridge.exposeInMainWorld("innoDesktop", {
     return ipcRenderer.invoke("inno-update-get-state");
   },
   checkForUpdates(options) {
-    const safe = options && typeof options === "object" && typeof options.skipUpdateCheck === "boolean"
-      ? { skipUpdateCheck: options.skipUpdateCheck }
-      : {};
+    const safe = {};
+    if (options && typeof options === "object") {
+      if (typeof options.skipUpdateCheck === "boolean") safe.skipUpdateCheck = options.skipUpdateCheck;
+      if (typeof options.silent === "boolean") safe.silent = options.silent;
+      if (typeof options.respectCooldown === "boolean") safe.respectCooldown = options.respectCooldown;
+    }
     return ipcRenderer.invoke("inno-update-check", safe);
   },
   downloadUpdate() {

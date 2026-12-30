@@ -8,8 +8,10 @@ import { getDesktopBridge, isDesktopApp } from "../platform/desktop-bridge.js";
 import { pageFromSearch, useAppStore, type AppPage, type WorkspaceMode } from "../stores/app-store.js";
 import { useSettingsStore } from "../stores/settings-store.js";
 import { useThemeStore } from "../stores/theme-store.js";
+import { useUpdateStore } from "../stores/update-store.js";
 import { DesktopWindowResizeHandles } from "./DesktopWindowResizeHandles.js";
 import { DesktopCloseConfirmModal } from "./DesktopCloseConfirmModal.js";
+import { subscribeWorkspaceWidthVars } from "./app-layout-vars.js";
 import { useSessionsStore } from "../stores/sessions-store.js";
 import { initializeApp, navigateAppSearchResult } from "./app-search.js";
 import { useChatStore } from "../stores/chat-store.js";
@@ -127,12 +129,7 @@ function MainApp() {
 	})));
 	const appLayoutRef = useRef<HTMLDivElement | null>(null);
 	useEffect(() => {
-		let prevWidth = useAppStore.getState().workspaceWidth;
-		const unsubWorkspace = useAppStore.subscribe((state) => {
-			if (state.workspaceWidth === prevWidth) return;
-			prevWidth = state.workspaceWidth;
-			appLayoutRef.current?.style.setProperty("--inno-workspace-width", `${prevWidth}px`);
-		});
+		const unsubWorkspace = subscribeWorkspaceWidthVars(() => appLayoutRef.current);
 		const unsubSidebar = subscribeSidebarContentWidth(() => appLayoutRef.current);
 		return () => { unsubWorkspace(); unsubSidebar(); };
 	}, []);
@@ -239,20 +236,15 @@ function MainApp() {
 		};
 	}, []);
 
-	// Load settings once at boot so Simple Mode (tab hiding) is
-	// available app-wide before the user ever opens the Settings panel.
+	// Load settings at boot (also initializes update sync and backend theme sync).
 	useEffect(() => {
 		void useSettingsStore.getState().load();
-		// After settings load, sync theme from backend if it differs from local.
-		// localStorage is the instant source (FOWT prevention); backend keeps
-		// theme consistent across devices.
+		const stopUpdateSync = useUpdateStore.getState().init();
 		const unsubscribe = useSettingsStore.subscribe((state) => {
 			const remote = state.settings?.ui?.theme;
-			if (remote && remote !== useThemeStore.getState().preference) {
-				useThemeStore.getState().apply(remote);
-			}
+			if (remote && remote !== useThemeStore.getState().preference) useThemeStore.getState().apply(remote);
 		});
-		return unsubscribe;
+		return () => { unsubscribe(); stopUpdateSync(); };
 	}, []);
 
 	// Re-arm live connections when a backgrounded page returns. Mobile browsers

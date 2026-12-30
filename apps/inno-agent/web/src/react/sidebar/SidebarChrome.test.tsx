@@ -5,6 +5,7 @@ import { SidebarUserMenu } from "./SidebarChrome.js";
 import { useAppStore } from "../../stores/app-store.js";
 import { useSettingsStore } from "../../stores/settings-store.js";
 import { useThemeStore } from "../../stores/theme-store.js";
+import { useUpdateStore } from "../../stores/update-store.js";
 import { setLocale } from "../../i18n/index.js";
 import { checkAppVersion } from "../../api/settings.js";
 import { clearNotices, NoticeHost } from "../ui/NoticeHost.js";
@@ -35,6 +36,7 @@ afterEach(() => {
 	useThemeStore.setState(useThemeStore.getInitialState(), true);
 	useThemeStore.getState().apply("light");
 	useSettingsStore.setState(useSettingsStore.getInitialState(), true);
+	useUpdateStore.getState().resetForTests();
 	useAppStore.setState(useAppStore.getInitialState(), true);
 	vi.clearAllMocks();
 	vi.unstubAllGlobals();
@@ -76,6 +78,13 @@ describe("SidebarUserMenu", () => {
 		expect(trigger.querySelector("svg")).toBeTruthy();
 		expect(document.querySelector(".inno-sidebar-user-menu-avatar svg.inno-brand-mark")).toBeTruthy();
 		expect(screen.queryByText("IA")).toBeNull();
+	});
+
+	it("opens each preference level on click without waiting for the hover timer", () => {
+		openRootMenu(true);
+		fireEvent.click(screen.getByRole("menuitem", { name: "nav.preferences" }));
+		fireEvent.click(screen.getByRole("menuitem", { name: /nav\.theme/ }));
+		expect(screen.getByRole("menuitemradio", { name: "settings.themeOptions.system" })).toBeTruthy();
 	});
 
 	it("opens general settings and about settings from top-level items", () => {

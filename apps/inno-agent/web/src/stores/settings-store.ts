@@ -25,6 +25,7 @@ import {
 	saveMcpSettings,
 	saveCloseBehavior,
 	saveNarrowWindowPanelMode,
+	saveRememberWindowBounds,
 	saveUiScale,
 	saveReduceMotion,
 	saveTaskProcessDisplay,
@@ -112,6 +113,7 @@ type SettingsSavingFlag =
 	| "isSavingMcp"
 	| "isSavingCloseBehavior"
 	| "isSavingNarrowWindowPanelMode"
+	| "isSavingWindowBounds"
 	| "isSavingUiScale"
 	| "isSavingReduceMotion"
 	| "isSavingTaskProcessDisplay"
@@ -142,6 +144,7 @@ export interface SettingsState {
 	isSavingMcp: boolean;
 	isSavingCloseBehavior: boolean;
 	isSavingNarrowWindowPanelMode: boolean;
+	isSavingWindowBounds: boolean;
 	isSavingUiScale: boolean;
 	isSavingReduceMotion: boolean;
 	isSavingTaskProcessDisplay: boolean;
@@ -172,6 +175,7 @@ export interface SettingsState {
 	saveMcp: (enabled: boolean) => Promise<void>;
 	saveCloseBehavior: (closeBehavior: WindowCloseBehavior) => Promise<void>;
 	saveNarrowWindowPanelMode: (mode: NarrowWindowPanelMode) => Promise<void>;
+	saveRememberWindowBounds: (enabled: boolean) => Promise<void>;
 	saveUiScale: (scale: UiScale) => Promise<void>;
 	saveReduceMotion: (preference: ReduceMotionPreference) => Promise<void>;
 	saveTaskProcessDisplay: (mode: TaskProcessDisplay) => Promise<void>;
@@ -231,6 +235,7 @@ export function createSettingsStore() {
 			isSavingMcp: false,
 			isSavingCloseBehavior: false,
 			isSavingNarrowWindowPanelMode: false,
+			isSavingWindowBounds: false,
 			isSavingUiScale: false,
 			isSavingReduceMotion: false,
 			isSavingTaskProcessDisplay: false,
@@ -408,6 +413,10 @@ export function createSettingsStore() {
 
 			async saveNarrowWindowPanelMode(mode: NarrowWindowPanelMode): Promise<void> {
 				await runSave("isSavingNarrowWindowPanelMode", () => saveNarrowWindowPanelMode(mode), "Failed to save narrow window panel mode");
+			},
+
+			async saveRememberWindowBounds(enabled: boolean): Promise<void> {
+				await runSave("isSavingWindowBounds", () => saveRememberWindowBounds(enabled), "Failed to save window bounds preference");
 			},
 
 			async saveUiScale(scale: UiScale): Promise<void> {

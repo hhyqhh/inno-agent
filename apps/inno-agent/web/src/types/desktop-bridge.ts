@@ -43,6 +43,7 @@ export type DesktopBridge = {
 	openWorkspaceFile?(path: string, workspaceId: string | null, applicationId?: string): Promise<boolean>;
 	getWorkspaceFileApplications?(path: string, workspaceId: string | null): Promise<FileApplications | null>;
 	revealWorkspaceFile?(path: string, workspaceId: string | null): Promise<boolean>;
+	getWorkspaceFileThumbnail?(path: string, workspaceId: string | null, size?: { width: number; height: number }): Promise<string | null>;
 	pickWorkspaceDirectory?(options?: { defaultPath?: string }): Promise<PickWorkspaceDirectoryResult>;
 	openWorkspaceFolder?(workspaceId: string): Promise<boolean>;
 	openSearchWindow(theme: "light" | "dark"): Promise<boolean>;
@@ -54,7 +55,7 @@ export type DesktopBridge = {
 	notifyStartupReady?(): void;
 	onStartupReveal?(callback: () => void): () => void;
 	getUpdateState?(): Promise<AppUpdateState | null>;
-	checkForUpdates?(options?: { skipUpdateCheck?: boolean }): Promise<AppUpdateState | null>;
+	checkForUpdates?(options?: { skipUpdateCheck?: boolean; silent?: boolean; respectCooldown?: boolean }): Promise<AppUpdateState | null>;
 	downloadUpdate?(): Promise<AppUpdateState | null>;
 	installUpdate?(): Promise<boolean>;
 	onUpdateState?(callback: (state: AppUpdateState) => void): () => void;

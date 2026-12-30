@@ -106,6 +106,7 @@ export interface AppUpdateState {
 	latestVersion: string | null;
 	releaseUrl: string;
 	releaseNotes?: string | null;
+	publishedAt?: string | null;
 	progress?: number | null;
 	error?: string | null;
 	canAutoInstall?: boolean;
@@ -240,6 +241,7 @@ export interface InnoSettings {
 		closeBehavior: WindowCloseBehavior;
 		mathSingleDollar: boolean;
 		narrowWindowPanelMode?: NarrowWindowPanelMode;
+		rememberWindowBounds?: boolean;
 		uiScale?: UiScale;
 		reduceMotion?: ReduceMotionPreference;
 		taskProcessDisplay?: TaskProcessDisplay;

@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { isDesktopApp } from "../../platform/desktop-bridge.js";
 import { useShallow } from "zustand/react/shallow";
-import { useThemeStore, THEME_IDS, THEME_PREVIEW_COLORS } from "../../stores/theme-store.js";
+import { ThemePicker } from "./ThemePicker.js";
 import { useSettingsStore } from "../../stores/settings-store.js";
 import { setLocale } from "../../i18n/index.js";
 import {
@@ -21,47 +21,7 @@ import {
 import type { InteractionBehavior, MaxConcurrentSessions, NarrowWindowPanelMode, PermissionPolicyMode, ReduceMotionPreference, SendKeyBehavior, TaskProcessDisplay, UiScale, WindowCloseBehavior } from "../../types/settings.js";
 import { PermissionRiskDialog } from "../chat/PermissionModeShared.js";
 import { SettingsSection, SettingsGroup, SettingsCard, SettingsRow } from "./primitives.js";
-import { Select, SelectContent, SelectOption, SelectTrigger, SelectValue, Switch, Button, filterPillClass } from "../ui/index.js";
-
-function ThemePicker() {
-	const { t } = useTranslation();
-	const state = useThemeStore(useShallow((s) => ({ current: s.current, preference: s.preference })));
-	return (
-		<div className="flex flex-wrap gap-2">
-			{THEME_IDS.map((id) => {
-				const active = state.current === id;
-				return (
-					<Button
-						key={id}
-						variant="ghost"
-						size="xs"
-						shape="pill"
-						aria-label={t(`settings.themeOptions.${id}`)}
-						aria-pressed={active}
-						disabled={state.preference === "system"}
-						className={filterPillClass(active)}
-						onClick={() => void useThemeStore.getState().save(id)}
-					>
-						<span className="h-3.5 w-3.5 rounded-full border border-[var(--inno-border-strong)]" style={{ backgroundColor: THEME_PREVIEW_COLORS[id] }} />
-						{t(`settings.themeOptions.${id}`)}
-					</Button>
-				);
-			})}
-		</div>
-	);
-}
-
-function FollowSystemToggle() {
-	const { t } = useTranslation();
-	const followsSystem = useThemeStore((s) => s.preference === "system");
-	return (
-		<Switch
-			checked={followsSystem}
-			aria-label={t("settings.followSystem")}
-			onChange={(enabled) => void useThemeStore.getState().save(enabled ? "system" : useThemeStore.getState().current)}
-		/>
-	);
-}
+import { Select, SelectContent, SelectOption, SelectTrigger, SelectValue, Switch } from "../ui/index.js";
 
 function LanguageSelect() {
 	const { t, i18n } = useTranslation();
@@ -493,6 +453,25 @@ function MaxConcurrentSessionsSelect() {
 	);
 }
 
+function RememberWindowBoundsToggle() {
+	const { t } = useTranslation();
+	const state = useSettingsStore(
+		useShallow((s) => ({
+			enabled: s.settings?.ui?.rememberWindowBounds !== false,
+			isSaving: s.isSavingWindowBounds,
+			isReady: s.settings !== null,
+		})),
+	);
+	return (
+		<Switch
+			checked={state.enabled}
+			disabled={!state.isReady || state.isSaving}
+			aria-label={t("settings.rememberWindowBounds.title")}
+			onChange={(enabled) => void useSettingsStore.getState().saveRememberWindowBounds(enabled).catch(() => undefined)}
+		/>
+	);
+}
+
 function MarkdownMathToggle() {
 	const { t } = useTranslation();
 	const state = useSettingsStore(
@@ -521,17 +500,8 @@ export function GeneralSettings() {
 			description={t("settings.sections.general.desc", "外观、语言与应用基础偏好")}
 		>
 			<SettingsGroup title={t("settings.groups.appearance", "外观与语言")}>
+				<ThemePicker />
 				<SettingsCard divided>
-					<SettingsRow
-						label={t("settings.theme")}
-						description={t("settings.sections.general.themeDesc", "选择界面配色主题")}
-						control={<ThemePicker />}
-					/>
-					<SettingsRow
-						label={t("settings.followSystem")}
-						description={t("settings.followSystemDesc")}
-						control={<FollowSystemToggle />}
-					/>
 					<SettingsRow
 						label={t("settings.language")}
 						description={t("settings.sections.general.languageDesc", "切换界面显示语言")}
@@ -608,6 +578,13 @@ export function GeneralSettings() {
 						description={t("settings.sections.general.closeBehaviorDesc", "设置点击窗口关闭按钮时的处理方式；选择后会在所有平台记住。")}
 						control={<CloseBehaviorSelect />}
 					/>
+					{isDesktopWindow ? (
+						<SettingsRow
+							label={t("settings.rememberWindowBounds.title")}
+							description={t("settings.sections.general.rememberWindowBoundsDesc")}
+							control={<RememberWindowBoundsToggle />}
+						/>
+					) : null}
 					<SettingsRow
 						label={t("settings.markdownMath.title")}
 						description={t("settings.markdownMath.description")}

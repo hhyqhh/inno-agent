@@ -15,6 +15,7 @@ const ALLOWED_UPDATE_HOSTS = new Set([
   "github-releases.githubusercontent.com",
 ]);
 const UPDATE_DOWNLOAD_TIMEOUT_MS = 120_000;
+const AUTO_CHECK_COOLDOWN_MS = 4 * 60 * 60 * 1000;
 
 function isTrustedUpdateUrl(rawUrl, extraAllowedHosts = []) {
   try {
@@ -101,6 +102,12 @@ function normalizeReleaseNotes(notes) {
   return null;
 }
 
+function normalizePublishedAt(value) {
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim();
+  return trimmed && Number.isFinite(Date.parse(trimmed)) ? trimmed : null;
+}
+
 /** Pick the best matching platform/arch installer asset from a GitHub Release. */
 function pickPlatformAsset(assets, platform = process.platform, arch = process.arch) {
   if (!Array.isArray(assets) || assets.length === 0) return null;
@@ -157,7 +164,7 @@ function pickPlatformAsset(assets, platform = process.platform, arch = process.a
  *   quits cleanly on "重启并安装".
  * - Respects the developer `skipUpdateCheck` preference before touching the network.
  */
-export function createDesktopUpdater({ app, shell, onBeforeInstall, onStateChange }) {
+export function createDesktopUpdater({ app, shell, onBeforeInstall, onStateChange, logger }) {
   const currentVersion = typeof app.getVersion === "function" ? app.getVersion() : "0.0.0";
   const isPackaged = Boolean(app.isPackaged);
   const repo = process.env.INNO_UPDATE_REPO || DEFAULT_REPO;
@@ -169,6 +176,7 @@ export function createDesktopUpdater({ app, shell, onBeforeInstall, onStateChang
     latestVersion: null,
     releaseUrl: releasesUrl,
     releaseNotes: null,
+    publishedAt: null,
     progress: null,
     error: null,
     canAutoInstall: true,
@@ -181,6 +189,9 @@ export function createDesktopUpdater({ app, shell, onBeforeInstall, onStateChang
   let downloadedFilePath = null;
   let downloadedFileSha256 = null;
   let downloadInFlight = null;
+  let inFlightCheck = null;
+  let currentCheckSilent = false;
+  let lastCheckAt = 0;
   let autoUpdaterPromise = null;
   let wired = false;
 
@@ -205,7 +216,9 @@ export function createDesktopUpdater({ app, shell, onBeforeInstall, onStateChang
           updater.autoInstallOnAppQuit = true;
 
           updater.on("checking-for-update", () => {
-            setState({ status: "checking", error: null, progress: null });
+            if (!currentCheckSilent) {
+              setState({ status: "checking", error: null, progress: null, publishedAt: null });
+            }
           });
 
           updater.on("update-available", (info) => {
@@ -219,6 +232,7 @@ export function createDesktopUpdater({ app, shell, onBeforeInstall, onStateChang
               latestVersion,
               releaseUrl,
               releaseNotes: normalizeReleaseNotes(info?.releaseNotes),
+              publishedAt: normalizePublishedAt(info?.releaseDate),
               progress: null,
               error: null,
               canAutoInstall: true,
@@ -230,6 +244,7 @@ export function createDesktopUpdater({ app, shell, onBeforeInstall, onStateChang
             setState({
               status: "not-available",
               latestVersion,
+              publishedAt: normalizePublishedAt(info?.releaseDate),
               progress: null,
               error: null,
             });
@@ -250,6 +265,7 @@ export function createDesktopUpdater({ app, shell, onBeforeInstall, onStateChang
             setState({
               status: "downloaded",
               latestVersion,
+              publishedAt: normalizePublishedAt(info?.releaseDate) ?? state.publishedAt,
               progress: 100,
               error: null,
               canAutoInstall: true,
@@ -257,7 +273,11 @@ export function createDesktopUpdater({ app, shell, onBeforeInstall, onStateChang
           });
 
           updater.on("error", (err) => {
-            // Do not overwrite if we are about to fall back to GitHub API check.
+            // Do not overwrite during a silent background check or while falling back to GitHub API.
+            if (currentCheckSilent) {
+              logger?.warn?.("silent auto-update check failed", { err });
+              return;
+            }
             if (state.status !== "checking") {
               setState({
                 status: "error",
@@ -273,13 +293,16 @@ export function createDesktopUpdater({ app, shell, onBeforeInstall, onStateChang
     return autoUpdaterPromise;
   }
 
-  async function checkViaGithubApi() {
+  async function checkViaGithubApi({ silent = false } = {}) {
     const endpoint = process.env.INNO_UPDATE_URL || `https://api.github.com/repos/${repo}/releases/latest`;
     const extraHosts = [];
     if (process.env.INNO_UPDATE_URL) {
       try { extraHosts.push(new URL(process.env.INNO_UPDATE_URL).hostname); } catch { /* reject in isTrustedUpdateUrl */ }
     }
-    setState({ status: "checking", error: null, progress: null });
+    const prevState = state;
+    if (!silent) {
+      setState({ status: "checking", error: null, progress: null, publishedAt: null });
+    }
     try {
       const res = await fetchWithVerifiedRedirects(
         endpoint,
@@ -293,10 +316,14 @@ export function createDesktopUpdater({ app, shell, onBeforeInstall, onStateChang
         extraHosts,
       );
       if (res.status === 404) {
-        return setState({ status: "not-available", latestVersion: currentVersion, error: null });
+        return setState({ status: "not-available", latestVersion: currentVersion, publishedAt: null, error: null });
       }
       if (!res.ok) {
-        return setState({ status: "error", error: `HTTP ${res.status}` });
+        if (silent) {
+          logger?.warn?.("silent GitHub update check returned non-OK status", { status: res.status });
+          return prevState;
+        }
+        return setState({ status: "error", publishedAt: null, error: `HTTP ${res.status}` });
       }
       const data = await res.json();
       const rawTag = typeof data.tag_name === "string"
@@ -310,6 +337,7 @@ export function createDesktopUpdater({ app, shell, onBeforeInstall, onStateChang
         ? rawReleaseUrl
         : releasesUrl;
       const releaseNotes = typeof data.body === "string" && data.body.trim() ? data.body.trim() : null;
+      const publishedAt = normalizePublishedAt(data.published_at);
       if (!latestVersion || compareVersions(latestVersion, currentVersion) <= 0) {
         fallbackAsset = null;
         return setState({
@@ -317,6 +345,7 @@ export function createDesktopUpdater({ app, shell, onBeforeInstall, onStateChang
           latestVersion: latestVersion || currentVersion,
           releaseUrl,
           releaseNotes,
+          publishedAt,
           error: null,
         });
       }
@@ -328,12 +357,18 @@ export function createDesktopUpdater({ app, shell, onBeforeInstall, onStateChang
         latestVersion,
         releaseUrl,
         releaseNotes,
+        publishedAt,
         error: null,
         canAutoInstall: Boolean(fallbackAsset && hasDigest),
       });
     } catch (err) {
+      if (silent) {
+        logger?.warn?.("silent GitHub update check failed", { err });
+        return prevState;
+      }
       return setState({
         status: "error",
+        publishedAt: null,
         error: err instanceof Error ? err.message : "Network error",
       });
     }
@@ -437,29 +472,57 @@ export function createDesktopUpdater({ app, shell, onBeforeInstall, onStateChang
       return state;
     },
     async checkForUpdates(options = {}) {
-      if (options?.skipUpdateCheck === true) {
-        return setState({ status: "skipped", error: null, progress: null });
+      const skipUpdateCheck = options?.skipUpdateCheck === true;
+      const silent = options?.silent === true;
+      const respectCooldown = options?.respectCooldown === true;
+      if (skipUpdateCheck) {
+        if (silent) return state;
+        return setState({ status: "skipped", error: null, progress: null, publishedAt: null });
       }
-      if (!isPackaged) {
-        return checkViaGithubApi();
-      }
-      setState({ status: "checking", error: null, progress: null });
-      try {
-        const updater = await getAutoUpdater();
-        await updater.checkForUpdates();
+      if (silent && (state.status === "downloading" || state.status === "downloaded")) {
         return state;
-      } catch (err) {
-        // Only fall back when the release lacks native updater manifest YAML;
-        // signature, TLS, or checksum errors must fail closed.
-        if (isMissingUpdateManifestError(err)) {
-          return checkViaGithubApi();
-        }
-        return setState({
-          status: "error",
-          progress: null,
-          error: err instanceof Error ? err.message : String(err || "Update check failed"),
-        });
       }
+      if (inFlightCheck) return inFlightCheck;
+      if (respectCooldown && lastCheckAt > 0 && Date.now() - lastCheckAt < AUTO_CHECK_COOLDOWN_MS) {
+        return state;
+      }
+
+      const prevState = state;
+      currentCheckSilent = silent;
+      inFlightCheck = (async () => {
+        if (!isPackaged) {
+          return checkViaGithubApi({ silent });
+        }
+        if (!silent) {
+          setState({ status: "checking", error: null, progress: null, publishedAt: null });
+        }
+        try {
+          const updater = await getAutoUpdater();
+          await updater.checkForUpdates();
+          return state;
+        } catch (err) {
+          // Only fall back when the release lacks native updater manifest YAML;
+          // signature, TLS, or checksum errors must fail closed.
+          if (isMissingUpdateManifestError(err)) {
+            return checkViaGithubApi({ silent });
+          }
+          if (silent) {
+            logger?.warn?.("silent auto-update check failed", { err });
+            return prevState;
+          }
+          return setState({
+            status: "error",
+            progress: null,
+            publishedAt: null,
+            error: err instanceof Error ? err.message : String(err || "Update check failed"),
+          });
+        }
+      })().finally(() => {
+        lastCheckAt = Date.now();
+        currentCheckSilent = false;
+        inFlightCheck = null;
+      });
+      return inFlightCheck;
     },
     async downloadUpdate() {
       if (installMode === "auto-updater" && isPackaged) {

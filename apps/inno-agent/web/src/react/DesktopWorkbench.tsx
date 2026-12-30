@@ -3,6 +3,7 @@ import { useAppStore, type WorkspaceMode } from "../stores/app-store.js";
 import { getEffectiveWorkspaceWidth } from "../stores/app-layout.js";
 import { WORKSPACE_CONVERSATION_TAB } from "../stores/workspace-store.js";
 import { getTabTriggerId } from "./ui/index.js";
+import { subscribeLiveLayoutResizeEnd } from "./hooks.js";
 import { WORKSPACE_PREVIEW_TABS_ID } from "./WorkspacePreviewTabs.js";
 
 interface DesktopWorkbenchProps {
@@ -31,12 +32,35 @@ export const DesktopWorkbench = memo(function DesktopWorkbench({ mode, workspace
 	useEffect(() => {
 		if (workspaceWidth !== undefined) return;
 		let prev = computeReservedWidth(chatMode, full, chatExpanded, useAppStore.getState().workspaceWidth);
-		return useAppStore.subscribe((state) => {
+		let deferred = false;
+		const flushReservedWidth = () => {
+			if (!deferred) return;
+			deferred = false;
+			workbenchRef.current?.style.setProperty("--inno-chat-reserved-width", `${prev}px`);
+		};
+		const unsubStore = useAppStore.subscribe((state) => {
 			const next = computeReservedWidth(chatMode, full, chatExpanded, state.workspaceWidth);
 			if (next === prev) return;
 			prev = next;
-			workbenchRef.current?.style.setProperty("--inno-chat-reserved-width", `${next}px`);
+			const workbench = workbenchRef.current;
+			// During live window-edge resize in split mode, layout.css reads the
+			// non-inheriting --inno-workspace-live-width directly on .inno-desktop-chat-content;
+			// defer updating inherited --inno-chat-reserved-width until release.
+			if (
+				!full
+				&& chatMode !== "collapsed"
+				&& document.body.hasAttribute("data-window-layout-resizing")
+				&& !document.body.classList.contains("workspace-resizing")
+				&& workbench?.closest(".app-layout--desktop")
+			) {
+				deferred = true;
+				return;
+			}
+			deferred = false;
+			workbench?.style.setProperty("--inno-chat-reserved-width", `${next}px`);
 		});
+		const unsubResizeEnd = subscribeLiveLayoutResizeEnd(flushReservedWidth);
+		return () => { unsubStore(); unsubResizeEnd(); };
 	}, [chatExpanded, chatMode, full, workspaceWidth]);
 	const showConversation = full && conversationActive;
 	const chatHidden = full && !showConversation;

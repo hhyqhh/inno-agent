@@ -272,4 +272,71 @@ describe("electron/updater", () => {
 		expect(app.quit).not.toHaveBeenCalled();
 		expect(updater.getState().status).toBe("error");
 	});
+
+	it("exposes valid publishedAt from GitHub API and ignores invalid timestamps", async () => {
+		fetchMock
+			.mockResolvedValueOnce({
+				ok: true,
+				status: 200,
+				headers: new Headers(),
+				json: async () => ({
+					tag_name: "v2.0.0",
+					published_at: "2026-12-28T10:00:00Z",
+					assets: [],
+				}),
+			})
+			.mockResolvedValueOnce({
+				ok: true,
+				status: 200,
+				headers: new Headers(),
+				json: async () => ({
+					tag_name: "v2.0.0",
+					published_at: "not-a-date",
+					assets: [],
+				}),
+			});
+
+		const updater = createDesktopUpdater({
+			app: makeApp(userDataDir, { isPackaged: false }),
+			shell: { openPath: vi.fn() },
+		});
+		expect((await updater.checkForUpdates()).publishedAt).toBe("2026-12-28T10:00:00Z");
+		expect((await updater.checkForUpdates()).publishedAt).toBeNull();
+	});
+
+	it("handles silent auto-checks without emitting error state and honors cooldown", async () => {
+		const onStateChange = vi.fn();
+		const warn = vi.fn();
+		fetchMock.mockRejectedValueOnce(new Error("offline"));
+
+		const updater = createDesktopUpdater({
+			app: makeApp(userDataDir, { isPackaged: false }),
+			shell: { openPath: vi.fn() },
+			onStateChange,
+			logger: { warn },
+		});
+		const failedSilent = await updater.checkForUpdates({ silent: true, respectCooldown: true });
+		expect(failedSilent.status).toBe("idle");
+		expect(onStateChange).not.toHaveBeenCalled();
+		expect(warn).toHaveBeenCalledOnce();
+
+		// Immediate silent retry within cooldown must not re-fetch.
+		await updater.checkForUpdates({ silent: true, respectCooldown: true });
+		expect(fetchMock).toHaveBeenCalledOnce();
+
+		// Explicit manual check bypasses cooldown.
+		fetchMock.mockResolvedValueOnce({
+			ok: true,
+			status: 200,
+			headers: new Headers(),
+			json: async () => ({
+				tag_name: "v2.0.0",
+				published_at: "2026-12-28T10:00:00Z",
+				assets: [],
+			}),
+		});
+		const manual = await updater.checkForUpdates({ silent: false });
+		expect(manual.status).toBe("available");
+		expect(fetchMock).toHaveBeenCalledTimes(2);
+	});
 });

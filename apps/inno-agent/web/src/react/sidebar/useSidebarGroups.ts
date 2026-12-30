@@ -99,16 +99,22 @@ export function useSidebarGroups({
 	const [recentVisibleCount, setRecentVisibleCount] = useState(SESSIONS_PAGE_SIZE);
 	const [visibleSessionCounts, setVisibleSessionCounts] = useState<Record<string, number>>({});
 	const lastRevealedKeyRef = useRef<string | null>(null);
+	const hydratedGroupsKeyRef = useRef<string | null>(null);
+	const hydratedSectionsKeyRef = useRef<string | null>(null);
 	const workspaceBadgeCacheRef = useRef<Map<string, SessionWorkspaceBadge>>(new Map());
+	const groupsKey = (ids: Set<string>) => [...ids].sort().join("\0");
+	const sectionsKey = (s: { pinned: boolean; projects: boolean; recent: boolean }) => `${s.pinned ? 1 : 0}:${s.projects ? 1 : 0}:${s.recent ? 1 : 0}`;
 
 	useEffect(() => {
 		const onHydrated = () => {
 			const groups = readCollapsedGroups();
 			if (groups !== null) {
 				groupExpansionInitialized.current = true;
+				hydratedGroupsKeyRef.current = groupsKey(groups);
 				setCollapsedGroups(groups);
 			}
 			const sections = readCollapsedSections();
+			hydratedSectionsKeyRef.current = sectionsKey(sections);
 			setPinnedSectionCollapsed(sections.pinned);
 			setProjectSectionCollapsed(sections.projects);
 			setRecentSectionCollapsed(sections.recent);
@@ -281,15 +287,29 @@ export function useSidebarGroups({
 
 	useEffect(() => {
 		if (!groupExpansionInitialized.current || isCustomSorting || isDraggingPinned) return;
+		// Skip echoing freshly hydrated server state back to PUT /api/settings/sidebar-state.
+		const nextKey = groupsKey(collapsedGroups);
+		if (hydratedGroupsKeyRef.current === nextKey) {
+			hydratedGroupsKeyRef.current = null;
+			return;
+		}
+		hydratedGroupsKeyRef.current = null;
 		writeCollapsedGroups(collapsedGroups);
 	}, [collapsedGroups, isCustomSorting, isDraggingPinned]);
 
 	useEffect(() => {
-		writeCollapsedSections({
+		const nextSections = {
 			pinned: pinnedSectionCollapsed,
 			projects: projectSectionCollapsed,
 			recent: recentSectionCollapsed,
-		});
+		};
+		const nextKey = sectionsKey(nextSections);
+		if (hydratedSectionsKeyRef.current === nextKey) {
+			hydratedSectionsKeyRef.current = null;
+			return;
+		}
+		hydratedSectionsKeyRef.current = null;
+		writeCollapsedSections(nextSections);
 	}, [pinnedSectionCollapsed, projectSectionCollapsed, recentSectionCollapsed]);
 
 	const latestRevealContextRef = useRef({

@@ -68,6 +68,19 @@ export function registerSettingsUiRoutes(app: HttpApp, deps: SettingsUiDeps) {
 		return honoJson(c, 200, await buildSafeSettings(updatedConfig));
 	});
 
+	// PUT /api/settings/window-bounds-preference — persist desktop main-window bounds restore toggle
+	app.put("/api/settings/window-bounds-preference", async (c) => {
+		const body = await parseHonoValidatedBody(c, JsonObjectSchema);
+		if (typeof body.rememberWindowBounds !== "boolean") {
+			return honoJson(c, 400, { error: "rememberWindowBounds must be a boolean" });
+		}
+		const updatedConfig = await configStore.mutate((current) => ({
+			...current,
+			ui: normalizeUiConfig({ ...normalizeUiConfig(current.ui), rememberWindowBounds: body.rememberWindowBounds as boolean }),
+		}));
+		return honoJson(c, 200, await buildSafeSettings(updatedConfig));
+	});
+
 	// PUT /api/settings/ui-scale — persist UI typography scale preference
 	app.put("/api/settings/ui-scale", async (c) => {
 		const body = await parseHonoValidatedBody(c, JsonObjectSchema);

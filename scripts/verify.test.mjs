@@ -18,6 +18,7 @@ test("selectSteps returns expected gates for quick vs ci profiles", () => {
 		"check:css-budget",
 		"check:file-size",
 		"check:skills-plugins",
+		"check:docs",
 	]);
 
 	const ciNames = selectSteps("ci").map((s) => s.name);
@@ -31,6 +32,7 @@ test("selectSteps returns expected gates for quick vs ci profiles", () => {
 		"check:css-budget",
 		"check:file-size",
 		"check:skills-plugins",
+		"check:docs",
 		"build:backend",
 		"build:web",
 		"build:showcase",

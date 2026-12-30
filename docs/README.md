@@ -13,7 +13,10 @@
 | 改动后端（`apps/inno-agent/src/`） | [apps/inno-agent/AGENTS.md](../apps/inno-agent/AGENTS.md) → [protocol.md](./architecture/protocol.md) |
 | 改动前端（`apps/inno-agent/web/src/`） | [apps/inno-agent/web/AGENTS.md](../apps/inno-agent/web/AGENTS.md) + [DESIGN.md](../DESIGN.md) |
 | 编写单测 / 集成测试 / 交付验证 | [testing.md](./guidelines/testing.md) + [CLAUDE.md](../CLAUDE.md) |
+| 编写/修改文档或记录破坏性变更 | [documentation-standard.md](./guidelines/documentation-standard.md) + [breaking-changes.md](./guidelines/breaking-changes.md) |
+| 新增工具 / 后端路由 / 配置或插件 | [docs/cookbook/](#开发者操作手册docscookbook) |
 | 触及存量遗留或选型替换 | [migration-roadmap.md](./guidelines/migration-roadmap.md) |
+| 排查并沉淀隐蔽/系统性事故 | [postmortem/README.md](./postmortem/README.md) |
 | 改动 Showcase 回放站或聊天事件契约 | [apps/showcase/README.md](../apps/showcase/README.md) + [protocol.md](./architecture/protocol.md) |
 
 ---
@@ -21,6 +24,7 @@
 ## 入口与全局契约
 
 - [README.md](../README.md) / [README.zh-CN.md](../README.zh-CN.md) — 项目概览、定位边界与运行方式
+- [SAFETY.zh-CN.md](../SAFETY.zh-CN.md) / [SAFETY.md](../SAFETY.md) — 安全边界、权限/沙箱限制与负责任使用说明
 - [QUICKSTART.md](../QUICKSTART.md) — 5 分钟本地部署指南
 - [AGENTS.md](../AGENTS.md) — 全局不可变红线、通用工程纪律与校验门禁
 - [CLAUDE.md](../CLAUDE.md) — AI 助手命令速查、运行期路径与配置入口
@@ -32,8 +36,16 @@
 
 ## 工程规范（`docs/guidelines/`）
 
+- [documentation-standard.md](./guidelines/documentation-standard.md) — 文档分层归属、Tutorial/Reference 二分、实操核查、反 PR/审稿腔清单与破坏性变更记录规则
+- [breaking-changes.md](./guidelines/breaking-changes.md) — 面向外部可感知变更的破坏性变更台账与迁移指引
 - [testing.md](./guidelines/testing.md) — 测试分层、反向用例、Mock 隔离与验证边界诚实规范
 - [migration-roadmap.md](./guidelines/migration-roadmap.md) — 存量遗留模块冻结清单与渐进替换台账
+
+## 开发者操作手册（`docs/cookbook/`）
+
+- [adding-a-tool.md](./cookbook/adding-a-tool.md) — 新增 `defineInnoTool` 领域工具与 `HostRpc` 接线清单
+- [adding-a-route.md](./cookbook/adding-a-route.md) — 新增 Hono HTTP 路由、Schema 校验与边界测试清单
+- [adding-a-config-or-plugin.md](./cookbook/adding-a-config-or-plugin.md) — 新增 `config.json` 配置项或插件开关/重启语义清单
 
 ## 架构设计（`docs/architecture/`）
 
@@ -41,8 +53,6 @@
 - [agent-and-plugins.md](./architecture/agent-and-plugins.md) — Agent 运行时（`in-process` / `worker-pool`）、扩展拆分、插件集成与 Office UNO 管线
 - [memory-and-scheduler.md](./architecture/memory-and-scheduler.md) — `file-store`、`StateDb`、L1/L2/L3 三层记忆、Cron 调度与 Channels
 - [server-and-web.md](./architecture/server-and-web.md) — Hono HTTP 组合根、Workspace、Terminal、React/Zustand/Vite 与本地埋点
-- [learner-state-v2-rfc.md](./architecture/learner-state-v2-rfc.md) — 学习状态引擎 v2 与前置知识门控设计（`已落地 / Phase 4`）
-- [multi-process-worker-rfc.md](./architecture/multi-process-worker-rfc.md) — 多进程并发内核演进决策记录（主体已并入现行架构文档）
 
 ## 特性与 UI 规格（`docs/features/`）
 
@@ -68,4 +78,5 @@
 - [guides/skill-tutorial.md](./guides/skill-tutorial.md) — 用 `agent.md` 与 `.skills/` 构建工作区专属学习 Agent
 - [apps/showcase/README.md](../apps/showcase/README.md) / [EXPORTING.md](../apps/showcase/EXPORTING.md) — 静态会话回放站与导出手册
 - [scripts/content-hub-server/README.md](../scripts/content-hub-server/README.md) — 自建 Content Hub 服务指南
-- [archive/README.md](./archive/README.md) — 历史评审与已完结整改计划只读归档
+- [archive/README.md](./archive/README.md) — 历史评审、已完结整改计划与历史 RFC 只读归档
+- [postmortem/README.md](./postmortem/README.md) — 隐蔽/系统性事故复盘与新增护栏索引

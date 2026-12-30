@@ -41,6 +41,8 @@ Inno Agent 是面向单机/个人使用的学习工作台:
 - **个人单用户定位(不含多租户隔离)**——本仓库不提供多账号鉴权、租户隔离与水平分片;若需多租户云端版(Better Auth + PostgreSQL + `pi-durable`),请参考 [`hhyqhh/inno-agent-server`](https://github.com/hhyqhh/inno-agent-server)。
 - **双执行模式(`INNO_EXECUTION_MODE`)**——Electron 桌面端默认开启 `worker-pool`(Master 控制面 + 按会话隔离的 Worker 进程并发);CLI 与未显式配置环境变量的本地服务端默认走 `in-process` 单队列兼容模式(跨会话争用返回 `409 session_busy`),可通过设置 `INNO_EXECUTION_MODE=worker-pool` 启用多进程并发。
 
+运行命令、启用插件或接入 IM 渠道前，请先阅读 [SAFETY.zh-CN.md](./SAFETY.zh-CN.md)。
+
 ## 功能特性
 
 - 🧠 **三层记忆**
@@ -56,6 +58,7 @@ Inno Agent 是面向单机/个人使用的学习工作台:
 - 🔌 **可插拔模型供应商**——任意 `openai-completions` 或 `anthropic-messages` 端点(Anthropic、OpenAI、DeepSeek、Ollama、本地模型),UI 内实时切换。
 - 📚 **文献检索与论文精读(可选)**——多源论文检索、开放获取 PDF、引文追踪与带页码引用的 PDF 问答。复用已配置聊天模型和远程 OpenAI-compatible embedding 服务，不依赖 Ollama。见[配置指南](./docs/LITERATURE_REVIEW.md)。
 - 🌍 **国际化与主题**——中/英文界面,亮色与暗色双主题。
+- 🎬 **会话回放 Showcase**——导出任意真实会话（按钮或 CLI），在基于真实产品 UI 构建的独立站点中回放流式对话、工作区/笔记本/画像面板与生成产物（见 [apps/showcase/README.md](./apps/showcase/README.md)）。
 - 🛡️ **可选系统级沙箱**——通过 [pi-sandbox](https://github.com/carderne/pi-sandbox) 管控 bash/文件操作;可选 `pi-subagents` 子代理。
 - 🖥️ **电脑控制(桌面端)**——桌面应用可通过 [`pi-computer-use`](https://github.com/injaneity/pi-computer-use) 查看并操作本机屏幕(无障碍树优先);服务器部署默认关闭。见[电脑控制](#电脑控制-computer-use)。
 
@@ -234,6 +237,7 @@ npm run server
 ## 使用案例与文档
 
 - [文档中心](./docs/README.md)——完整的架构设计、特性规格与部署运维文档索引。
+- [SAFETY.zh-CN.md](./SAFETY.zh-CN.md)——权限/沙箱边界、高风险能力与负责任使用说明。
 - [技能教程 —— 构建工作区 Agent](./docs/guides/skill-tutorial.md)——用 `agent.md` 和 `.skills/` 构建工作区范围的自定义学习 agent。
 - [QUICKSTART.md](./QUICKSTART.md)——5 分钟上手指南。
 - [apps/inno-agent/README.md](./apps/inno-agent/README.md)——后端 API 路由表。

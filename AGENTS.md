@@ -16,10 +16,10 @@
 
 ## 2. 通用工程与代码纪律
 
-- **类型与运行时安全**：开启并遵守 TypeScript `strict: true`，避免新增无理由 `as any`；判别联合优先使用显式标签字段（如 `type`/`kind`），不依赖脆弱的属性存在性探测（`in` 仅用于不可信边界或兼容冻结的存储格式）；仅在不可信外部输入边界（HTTP body、配置、文件、IPC 消息、工具入参）做 schema 校验。
-- **外部 I/O 收敛与性能卫生**：文件系统、子进程、网络与环境变量读取收敛到基础层/adapter（路径解析统一走 `runtime.ts`、JSON/JSONL 走 `storage/file-store.ts`、路径拼接走 `utils/path-safety.ts`）；热路径禁止用 `JSON.stringify` 做值比较或大对象无意义拷贝。
-- **文件规模预算**：新增生产源文件控制在 **800 行以内**（受 `npm run check:file-size` 棘轮门禁强制约束，禁止扩写 `scripts/file-size-budget.json`）。
-- **日志与脱敏**：后端统一用 `src/logger.ts`（Pino），前端用 `web/src/utils/logger.ts`，禁止残留 `console.log`；主链路通过 `runWithLogContext` 透传 `requestId` / `sessionId` / `traceId` / `turnId`；记录本机路径必须经 `sanitizeHomePath`，严禁把凭据、用户内容明文写入日志。修 bug 时补关键上下文注释说明 *why*，仅在日志不足以复原现场时按分级准则补 1–2 条 `warn`/`debug`。
+- **类型与运行时安全**：开启 `strict: true`，避免无理由 `as any`；判别联合优先用显式标签字段（`type`/`kind`），`in` 仅用于不可信边界或兼容冻结存储格式；仅在不可信外部边界（HTTP body、配置、文件、IPC、工具入参）做 schema 校验。
+- **外部 I/O 与性能卫生**：路径解析走 `runtime.ts`、JSON/JSONL 走 `storage/file-store.ts`、路径拼接走 `utils/path-safety.ts`；热路径禁用 `JSON.stringify` 做值比较或大对象无意义拷贝。
+- **文件规模预算**：新增生产源文件 ≤ **800 行**（`npm run check:file-size` 棘轮守卫，禁扩写 `scripts/file-size-budget.json`）。
+- **日志与脱敏**：后端用 `src/logger.ts`（Pino），前端用 `web/src/utils/logger.ts`，禁残留 `console.log`；主链路经 `runWithLogContext` 透传 `requestId` / `sessionId` / `traceId` / `turnId`；本机路径经 `sanitizeHomePath` 脱敏，严禁明文记录凭据或用户内容。修 bug 时注释写清 *why*，仅在日志不足复原现场时补 1–2 条 `warn`/`debug`。
 
 ---
 
@@ -35,7 +35,7 @@
 | 单元测试（node + jsdom） | `npm test` |
 | 集成测试 | `npm run test:integration` |
 | 单个测试文件 | `npx vitest run <path>` |
-| 预算 / 翻译 / 死码检查 | `npm run check:file-size` / `check:css-budget` / `check:translations` / `knip` |
+| 预算 / 翻译 / 死码 / 文档检查 | `npm run check:file-size` / `check:css-budget` / `check:translations` / `check:docs` / `knip` |
 | 开发环境启停 | `npm run dev:server` / `npm run web:dev` / `bash restart-dev.sh` |
 
 - 代码改动后必须运行 `npm run build` 与相关测试，行为变更时同步补单测/集成测试（详见 [testing.md](./docs/guidelines/testing.md)），并如实报告运行范围与未覆盖边界。
@@ -44,8 +44,9 @@
 
 ## 4. 文档与配置同步准则
 
-- 术语、架构边界、CLI 参数、环境变量、API 协议或配置项变化时，**在同一次提交中同步更新**对应文档与 `.env.example` / `config.example.json`。
-- **禁止在文档中引用源码行号**（只引文件路径与符号名），禁止维护易腐烂的静态测试总数或文件行数统计；不把一次性的修改流水账写成新文档，过程取舍写进 commit message 与代码注释（只读归档留 `docs/archive/`）。
+- 术语、架构边界、CLI/环境变量、API 协议或配置变化时，**同次提交同步更新**对应文档与 `.env.example` / `config.example.json`。
+- **文档规范与破坏性变更**：遵守 [documentation-standard.md](./docs/guidelines/documentation-standard.md)（单一事实归属、先跑再写、反 PR/审稿腔）；外部可感知的破坏性变更同 PR 更新 [breaking-changes.md](./docs/guidelines/breaking-changes.md)。
+- **禁止行号引用与易腐烂统计**：仅引文件路径与符号名（`npm run check:docs` 守卫链接、禁 `#L` 与常驻字节预算）；只读归档留 `docs/archive/`，隐蔽/系统性事故沉淀至 `docs/postmortem/`。
 
 ---
 

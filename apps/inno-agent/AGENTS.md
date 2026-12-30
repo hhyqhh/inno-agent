@@ -41,9 +41,10 @@
 
 ## 4. Agent 工具、Worker Pool 与持久化边界
 
-- **工具定义契约**：内置域工具统一用 `src/shared/define-inno-tool.ts`（`defineInnoTool` + `toolObj` + `InnoToolAnnotations` 声明 `readOnly` / `idempotent` / `destructive` / `external`）与 `@earendil-works/pi-ai` 的 `StringEnum` 声明参数；工具核心逻辑抽为不依赖模块级全局单例的纯 async 函数（如 `executeParseDocument` / `executeTavilySearch` / `executeOcrImage` / `executeCreatePracticeLab` / `executeL3Recall`），以便同时兼容 `worker-pool` Worker 与云端 `inno-agent-server`。
-- **统一 `worker-pool` 执行模型**：服务端统一经 `agent-runtime-bootstrap.ts` 启动 Master 轻量无会话运行时（`initStandaloneRuntime`）+ `PiMcpAdapterHub` + `WorkerPoolExecutor`（旧 `in-process` 单队列与 `queue-guard.ts` 已退役）。新功能（尤其是并发、交互 Bridge、上下文用量、配置同步）必须遵循 [docs/architecture/protocol.md](../../docs/architecture/protocol.md) 的多进程契约。
-- **Worker 与 `HostRpc`**：Worker 进程禁止直连重型共享宿主机资源（LibreOffice UNO、Channel 投递、Master `PiMcpAdapterHub`、L3 写索引、持久化配置）；一律经 `WorkerHostRpc`（`worker-host-rpc.ts`）代理回 Master，并透传 MCP 工具 `exposure`/`namespace` 元数据支持 `tool_search` 与 `codemode` 渐进加载。
-- **Hook 上下文隔离与压缩缓存规则**：UI/Hook 系统提示（`extensions/hook-context-isolation.ts`）经 `pi.on("context")` 从模型上下文剔除而不污染对话历史；压缩前后的工具声明与前缀排序由 `extensions/compaction-cache-policy.ts` 守卫以保持 KV 缓存命中。
-- **停机与连接清理**：新增 SSE 端点必带心跳且监听 `close`/`error` 释放订阅与定时器；新增 WebSocket/子进程/定时器须接入 `createGracefulShutdownHandler`（桌面端 `INNO_DESKTOP=1` 停机总预算 < 4.5s）。
-- **配置与路径单一入口**：路径解析仅走 `src/runtime.ts`（CLI flag > env > 默认值）；`config.json` 读写仅走 `src/config.ts` / `ConfigStore.mutate`。
+- **工具定义契约**：内置工具统一用 `src/shared/define-inno-tool.ts`（`defineInnoTool` + `toolObj` + `InnoToolAnnotations`）与 `StringEnum`，核心逻辑抽为不依赖全局单例的纯 async 函数以兼容 `worker-pool` 与云端复用；完整接线清单见 [adding-a-tool.md](../../docs/cookbook/adding-a-tool.md)。
+- **统一 `worker-pool` 执行模型**：服务端经 `agent-runtime-bootstrap.ts` 启动 Master 无会话运行时（`initStandaloneRuntime`）+ `PiMcpAdapterHub` + `WorkerPoolExecutor`；多进程、Bridge 与配置同步须遵守 [docs/architecture/protocol.md](../../docs/architecture/protocol.md)。
+- **Worker 与 `HostRpc`**：Worker 禁止直连 UNO、Channel、Master `PiMcpAdapterHub`、L3 写索引与持久化配置，一律经 `WorkerHostRpc`（`worker-host-rpc.ts`）代理并透传 `exposure`/`namespace` 元数据。
+- **Hook 隔离与压缩缓存**：UI/Hook 提示经 `extensions/hook-context-isolation.ts` 从模型上下文剔除；工具声明与前缀排序由 `extensions/compaction-cache-policy.ts` 守卫。
+- **停机与连接清理**：新增 SSE 须带心跳并在 `close`/`error` 释放订阅与定时器；WebSocket/子进程/定时器须接入 `createGracefulShutdownHandler`（桌面端 `INNO_DESKTOP=1` 预算 < 4.5s）。
+- **配置与路径单一入口**：路径解析仅走 `src/runtime.ts`（CLI > env > 默认值）；`config.json` 读写仅走 `src/config.ts` / `ConfigStore.mutate`（清单见 [adding-a-config-or-plugin.md](../../docs/cookbook/adding-a-config-or-plugin.md)）。
+- **路由接线清单**：新增 HTTP 路由前必读 [adding-a-route.md](../../docs/cookbook/adding-a-route.md)。

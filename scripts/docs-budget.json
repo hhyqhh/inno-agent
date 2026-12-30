@@ -1,0 +1,10 @@
+{
+	"ratchetReminderDelta": 500,
+	"headroomRatio": 0.1,
+	"budgets": {
+		"AGENTS.md": 6000,
+		"CLAUDE.md": 5700,
+		"apps/inno-agent/AGENTS.md": 6000,
+		"apps/inno-agent/web/AGENTS.md": 5900
+	}
+}

@@ -32,7 +32,7 @@ General-purpose coding agents optimize for open-ended software engineering. Educ
 - **Layered memory, not a flat chat summary** — learner state, archived knowledge, and recent dialogue have different lifecycles and live in separate layers.
 - **Durable facts go to tools, not replies** — anything that affects future teaching is written to L1/L2 via tools, so personalization is evidence-driven and traceable.
 - **An open, correctable learner model** — the L1 profile is inspectable and editable by the learner; unevidenced labels are forbidden.
-- **The SDK kernel is never modified** — all learning behavior is added through registered tools and one extension hook, keeping the runtime upstream-compatible.
+- **The SDK kernel is never modified** — all learning behavior is added through registered tools and extension hooks, keeping the runtime upstream-compatible.
 
 ### Scope & Non-goals
 
@@ -41,7 +41,7 @@ Inno Agent is a **personal** learning agent and local workbench, and the archite
 - **Single-user personal workbench (no multi-tenant isolation).** There is no multi-user auth model, tenant isolation, or horizontal scaling. If you need a multi-tenant cloud deployment (Better Auth + PostgreSQL + `pi-durable`), see [`hhyqhh/inno-agent-server`](https://github.com/hhyqhh/inno-agent-server).
 - **Two execution modes (`INNO_EXECUTION_MODE`).** The Electron desktop app defaults to `worker-pool` (Master control plane + per-session isolated worker processes for concurrent sessions and crash isolation). Standalone CLI/server runs default to `in-process` unless `INNO_EXECUTION_MODE=worker-pool` is set — in `in-process` mode, a single serialized queue backs all sessions and cross-session contention answers `409 session_busy`.
 
-These boundaries keep local memory, scheduler, Practice Lab, and desktop capabilities straightforward to run and inspect on your own machine.
+These boundaries keep local memory, scheduler, Practice Lab, and desktop capabilities straightforward to run and inspect on your own machine. Review [SAFETY.md](./SAFETY.md) before running commands, enabling plugins, or connecting messaging channels.
 
 ## Features
 
@@ -259,6 +259,7 @@ Exported cases land in `runtime/data/showcase-exports/cases/` with automatic pat
 ## Use Cases & Docs
 
 - [Documentation Center](./docs/README.md) — full architecture, feature specs, and deployment docs index (中文).
+- [SAFETY.md](./SAFETY.md) — permission/sandbox limits, high-risk capabilities, and responsible use.
 - [Skill Tutorial — Building a Workspace Agent](./docs/guides/skill-tutorial.md) — use `agent.md` and `.skills/` to build a custom learning agent scoped to a workspace.
 - [QUICKSTART.md](./QUICKSTART.md) — 5-minute setup guide (中文).
 - [apps/inno-agent/README.md](./apps/inno-agent/README.md) — backend API route table (中文).

@@ -1414,4 +1414,52 @@ describe("ChatStore stream ownership", () => {
 		}));
 		expect(traceStepsSeen.length).toBeGreaterThanOrEqual(1);
 	});
+
+	it("does not double-reconnect or clear live connection state when handleAppResume aborts an in-flight send()", async () => {
+		let now = 100_000;
+		const nowSpy = vi.spyOn(Date, "now").mockImplementation(() => now);
+		let finishReplacement!: () => void;
+		try {
+			// Simulate readSSEStream's clean return when its AbortSignal fires.
+			mocks.streamChat.mockImplementationOnce(async function* (_p, _s, _cid, signal: AbortSignal) {
+				yield envelope(1, { type: "stream_state", status: "running" });
+				await new Promise<void>((resolve) => {
+					if (signal.aborted) { resolve(); return; }
+					signal.addEventListener("abort", () => resolve(), { once: true });
+				});
+			});
+			mocks.streamSessionEvents.mockImplementationOnce(async function* () {
+				yield envelope(2, { type: "text_delta", delta: "resumed ok" });
+				await new Promise<void>((resolve) => { finishReplacement = resolve; });
+				yield envelope(3, { type: "done", fullText: "resumed ok", persisted: true, finalMessageCount: 2, finalSessionRevision: "2:2" });
+			});
+			mocks.getSession.mockResolvedValue({
+				messages: [
+					{ role: "user", content: "hi" },
+					{ role: "assistant", content: "resumed ok" },
+				],
+				messageCount: 2,
+				sessionRevision: "2:2",
+			});
+
+			const store = createChatStore();
+			const sending = store.getState().send("hi");
+			await vi.waitFor(() => expect(store.getState().isSending).toBe(true));
+
+			// Simulate page suspension > 10s then foreground resume.
+			now += 15_000;
+			const resuming = store.getState().handleAppResume();
+			await vi.waitFor(() => expect(store.getState().streamingText).toBe("resumed ok"));
+			// Wait a tick for the aborted send() finally block to finish running.
+			await sending;
+			expect(mocks.streamSessionEvents).toHaveBeenCalledTimes(1);
+
+			finishReplacement();
+			await resuming;
+			expect(store.getState().isSending).toBe(false);
+			expect(store.getState().messages.at(-1)?.content).toBe("resumed ok");
+		} finally {
+			nowSpy.mockRestore();
+		}
+	});
 });

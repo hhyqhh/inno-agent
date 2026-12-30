@@ -498,4 +498,18 @@ describe("SessionsStore navigation", () => {
 			vi.useRealTimers();
 		}
 	});
+
+	it("detaches the active session before calling forgetSession during deleteSession", async () => {
+		const order: string[] = [];
+		mocks.chatDetach.mockImplementation(() => { order.push("detach"); });
+		mocks.chatForgetSession.mockImplementation(() => { order.push("forget"); });
+		mocks.deleteSession.mockResolvedValueOnce({ id: "active.jsonl", deleted: true, newActiveId: null });
+
+		const store = createSessionsStore();
+		store.setState({ currentSessionId: "active.jsonl", sessions: [session("active.jsonl")] });
+		await store.getState().deleteSession("active.jsonl");
+
+		expect(order).toEqual(["detach", "forget"]);
+		expect(store.getState().currentSessionId).toBeNull();
+	});
 });

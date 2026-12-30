@@ -62,7 +62,7 @@ export function createChatStreamController(host: ChatStreamControllerHost): {
 	const { runtime } = host;
 
 	let activeOwner: ActiveStreamOwner | null = null;
-	let liveStreamOwner: ActiveStreamOwner | null = null;
+	let liveStreamConnection: { owner: ActiveStreamOwner; controller: AbortController } | null = null;
 	let reconnectingOwner: ActiveStreamOwner | null = null;
 	let cancellingOwner: ActiveStreamOwner | null = null;
 	let ownerGeneration = 0;
@@ -332,7 +332,7 @@ export function createChatStreamController(host: ChatStreamControllerHost): {
 	};
 
 	const hasActiveStreamOrReconnect = (owner: ActiveStreamOwner): boolean =>
-		liveStreamOwner === owner || reconnectingOwner === owner;
+		liveStreamConnection?.owner === owner || reconnectingOwner === owner;
 
 	const reconnectOwner = async (owner: ActiveStreamOwner, cause: unknown): Promise<void> => {
 		if (!owns(owner) || owner.terminalEvent || reconnectingOwner === owner) return;
@@ -375,14 +375,14 @@ export function createChatStreamController(host: ChatStreamControllerHost): {
 					owner.controller.abort();
 					owner.controller = attemptController;
 					try {
-						liveStreamOwner = owner;
+						liveStreamConnection = { owner, controller: attemptController };
 						for await (const envelope of streamSessionEvents(owner.sessionId, owner.turnId, owner.lastAppliedEventId, attemptController.signal)) {
 							await handleStreamEnvelope(owner, envelope);
 						}
 					} finally {
-						if (liveStreamOwner === owner) liveStreamOwner = null;
+						if (liveStreamConnection?.controller === attemptController) liveStreamConnection = null;
 					}
-					if (!owns(owner) || owner.terminalEvent) return;
+					if (!owns(owner) || attemptController.signal.aborted || owner.terminalEvent) return;
 					if (snapshotTerminal) {
 						await handleTerminal(owner, snapshotTerminal);
 						return;
@@ -516,19 +516,21 @@ export function createChatStreamController(host: ChatStreamControllerHost): {
 				const stream = options?.takeover || options?.disableGenerativeUi
 					? streamChat(prompt, targetSessionId, owner.clientRequestId, controller.signal, images, attachments, options)
 					: streamChat(prompt, targetSessionId, owner.clientRequestId, controller.signal, images, attachments);
-				liveStreamOwner = owner;
+				liveStreamConnection = { owner, controller };
 				try {
 					for await (const envelope of stream) {
 						await handleStreamEnvelope(owner, envelope);
 					}
 				} finally {
-					if (liveStreamOwner === owner) liveStreamOwner = null;
+					if (liveStreamConnection?.controller === controller) liveStreamConnection = null;
 				}
-				if (owns(owner) && !owner.terminalEvent) {
+				// `readSSEStream` returns cleanly when aborted (e.g. superseded by
+				// `handleAppResume -> reconnectOwner`), so check local `controller.signal`.
+				if (owns(owner) && !controller.signal.aborted && !owner.terminalEvent) {
 					await reconnectOwner(owner, new Error("实时连接提前结束"));
 				}
 			} catch (err) {
-				if (!owns(owner) || owner.controller.signal.aborted || owner.terminalEvent) return;
+				if (!owns(owner) || controller.signal.aborted || owner.terminalEvent) return;
 				if (err instanceof ApiError && err.status === 409 && err.data?.error === "session_busy") {
 					const blocking = err.data.blocking as { sessionId?: string; turnId?: string; questionPending?: boolean } | undefined;
 					if (blocking?.sessionId && blocking.turnId) {
@@ -638,15 +640,15 @@ export function createChatStreamController(host: ChatStreamControllerHost): {
 			});
 
 			try {
-				liveStreamOwner = owner;
+				liveStreamConnection = { owner, controller };
 				try {
 					for await (const envelope of streamSessionEvents(sessionId, stream.turnId, 0, controller.signal)) {
 						await handleStreamEnvelope(owner, envelope);
 					}
 				} finally {
-					if (liveStreamOwner === owner) liveStreamOwner = null;
+					if (liveStreamConnection?.controller === controller) liveStreamConnection = null;
 				}
-				if (owns(owner) && !owner.terminalEvent) {
+				if (owns(owner) && !controller.signal.aborted && !owner.terminalEvent) {
 					await reconnectOwner(owner, new Error("恢复连接提前结束"));
 				}
 			} catch (err) {
@@ -654,7 +656,9 @@ export function createChatStreamController(host: ChatStreamControllerHost): {
 					await reconnectOwner(owner, err);
 				}
 			} finally {
-				if (owns(owner) && owner.replayUntilEventId) {
+				// Only clear `replayUntilEventId` if this connection was not aborted
+				// by a replacement reconnect stream that still needs to finish replay.
+				if (owns(owner) && !controller.signal.aborted && owner.replayUntilEventId) {
 					owner.replayUntilEventId = undefined;
 					publishResumedQuestionTurn(owner);
 					host.flushStreamChange();

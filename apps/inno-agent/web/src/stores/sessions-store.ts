@@ -619,20 +619,21 @@ export function createSessionsStore() {
 			topicPollGeneration.delete(id);
 			messageCache.delete(id);
 			pendingQuestionCache.delete(id);
-			useChatStore.getState().acknowledgeSessionCompletion?.(id);
-			useChatStore.getState().forgetSession?.(id);
-			useBtwStore.getState().forgetSession?.(id);
-			notifySessionDeleted(id);
 			const wasCurrent = get().currentSessionId === id;
 			set((state) => ({
 				sessions: state.sessions.filter((session) => session.id !== id),
 			}));
 			if (wasCurrent) {
-				// Return directly to the welcome home page instead of opening a
-				// replacement empty session after deleting the active conversation.
+				// Detach any active stream owner for the deleted session BEFORE calling
+				// `forgetSession(id)` so per-session caches (retry input, follow-ups,
+				// seen turn maps) are not short-circuited by the active-owner guard.
 				syncSessionUrl(null, "replace");
 				get().showWelcomeFromHistory();
 			}
+			useChatStore.getState().acknowledgeSessionCompletion?.(id);
+			useChatStore.getState().forgetSession?.(id);
+			useBtwStore.getState().forgetSession?.(id);
+			notifySessionDeleted(id);
 		},
 	}));
 }

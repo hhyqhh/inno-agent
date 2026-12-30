@@ -31,7 +31,7 @@ import {
 	trimForPrompt,
 } from "./wiki-generator-prompts.js";
 
-export { buildPrompt, computeWikiGenerationMaxTokens, computeWikiSourceBudget };
+export { computeWikiSourceBudget };
 
 const OPENER_LINE = /^---\s*FILE:\s*(.+?)\s*---\s*$/i;
 const CLOSER_LINE = /^---\s*END\s+FILE\s*---\s*$/i;
@@ -54,13 +54,13 @@ function isSafeIngestPath(path: string): boolean {
 		&& segments.every(isWindowsSafePathSegment);
 }
 
-export interface ParsedFileBlock {
+interface ParsedFileBlock {
 	path: string;
 	content: string;
 }
 
 /** Parse the model's line-oriented FILE block protocol. */
-export function parseGeneratedFileBlocks(text: string): { blocks: ParsedFileBlock[]; warnings: string[]; truncatedPaths: string[] } {
+function parseGeneratedFileBlocks(text: string): { blocks: ParsedFileBlock[]; warnings: string[]; truncatedPaths: string[] } {
 	const lines = text.replace(/\r\n/g, "\n").split("\n");
 	const blocks: ParsedFileBlock[] = [];
 	const warnings: string[] = [];
@@ -221,7 +221,7 @@ function canonicalGeneratedSources(sources: string[], promptSourceIdentity: stri
 }
 
 /** Normalize a generated path when its title indicates a target-language rewrite. */
-export function canonicalizeGeneratedPagePath(rel: string, content: string, sourcePagePath: string): string {
+function canonicalizeGeneratedPagePath(rel: string, content: string, sourcePagePath: string): string {
 	if (rel === sourcePagePath || AGGREGATE_PATHS.has(rel)) return rel;
 	const filename = rel.slice(rel.lastIndexOf("/") + 1);
 	if (/\p{Script=Han}/u.test(filename)) return rel;
@@ -260,7 +260,7 @@ function normalizeGeneratedPage(content: string, entry: ManifestEntry, promptSou
 	});
 }
 
-export function parseGeneratedReviewBlocks(text: string, entry: Pick<ManifestEntry, "id" | "rawPath">): WikiIngestReview[] {
+function parseGeneratedReviewBlocks(text: string, entry: Pick<ManifestEntry, "id" | "rawPath">): WikiIngestReview[] {
 	const reviews: WikiIngestReview[] = [];
 	const pattern = /---REVIEW:\s*(\w[\w-]*)\s*\|\s*(.+?)\s*---\n([\s\S]*?)---END REVIEW---/g;
 	for (const match of text.matchAll(pattern)) {
@@ -304,13 +304,13 @@ function countGeneratedFileBlocks(text: string): number {
 	return (text.match(/---FILE:\s*[^-]+---/g) ?? []).length;
 }
 
-export function shouldRunDedicatedReviewStage(generation: string): boolean {
+function shouldRunDedicatedReviewStage(generation: string): boolean {
 	return generation.length >= 10_000
 		|| countGeneratedFileBlocks(generation) >= 4
 		|| /---REVIEW:\s*[\w-]+\s*\|[\s\S]*$/i.test(generation);
 }
 
-export function buildTruncatedRepairPrompt(
+function buildTruncatedRepairPrompt(
 	paths: string[],
 	sourceIdentity: string,
 	analysis: string,
@@ -341,7 +341,7 @@ export function buildTruncatedRepairPrompt(
 	].filter(Boolean).join("\n");
 }
 
-export function filterTruncatedRepairOutput(
+function filterTruncatedRepairOutput(
 	text: string,
 	allowedPaths: readonly string[],
 ): { text: string; paths: string[]; warnings: string[] } {
@@ -378,7 +378,7 @@ export function filterTruncatedRepairOutput(
 	};
 }
 
-export function buildReviewPrompt(
+function buildReviewPrompt(
 	purpose: string,
 	index: string,
 	sourceIdentity: string,

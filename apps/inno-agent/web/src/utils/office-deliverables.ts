@@ -86,7 +86,7 @@ export function officeFileType(path: string) {
 	return OFFICE_TYPES[path.split(".").pop()?.toLowerCase() ?? ""];
 }
 
-export function generatedFileType(path: string): { kind: AttachmentFileKind; type: string } {
+function generatedFileType(path: string): { kind: AttachmentFileKind; type: string } {
 	const base = path.split("/").pop() ?? path;
 	const dot = base.lastIndexOf(".");
 	if (dot <= 0 || dot === base.length - 1) return { kind: "file", type: "File" };

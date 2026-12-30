@@ -63,9 +63,9 @@ export function setManagedLibreOfficeDir(dir?: string | null): void {
 	managedLibreOfficeDir = trimmed || null;
 }
 
-export type OfficeEngineSource = "env" | "configured" | "managed" | "bundled" | "staged" | "system" | "path";
+type OfficeEngineSource = "env" | "configured" | "managed" | "bundled" | "staged" | "system" | "path";
 
-export interface OfficeEngineLocation {
+interface OfficeEngineLocation {
 	path: string;
 	source: OfficeEngineSource;
 }
@@ -81,7 +81,7 @@ export interface OfficeEngineInspection {
 	reason?: string;
 }
 
-export async function findSofficeWithSource(
+async function findSofficeWithSource(
 	stagedRoot = fileURLToPath(new URL(`../../../../vendor/libreoffice/${process.platform}-${process.arch}/`, import.meta.url)),
 ): Promise<OfficeEngineLocation | null> {
 	const explicit = process.env.INNO_LIBREOFFICE_PATH?.trim();

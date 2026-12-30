@@ -162,25 +162,3 @@ export function formatStartPageDate(
 	return bucket === "yesterday" ? yesterdayLabel(text) : text;
 }
 
-function pinStorageKey(workspaceId: string | null): string {
-	return `inno-start-pins:${workspaceId ?? "__temp__"}`;
-}
-
-export function readPins(workspaceId: string | null): string[] {
-	try {
-		const raw = window.localStorage.getItem(pinStorageKey(workspaceId));
-		if (!raw) return [];
-		const parsed = JSON.parse(raw);
-		return Array.isArray(parsed) ? parsed.filter((item): item is string => typeof item === "string") : [];
-	} catch {
-		return [];
-	}
-}
-
-export function writePins(workspaceId: string | null, pins: string[]): void {
-	try {
-		window.localStorage.setItem(pinStorageKey(workspaceId), JSON.stringify(pins));
-	} catch {
-		// Ignore storage quota or private-mode failures.
-	}
-}

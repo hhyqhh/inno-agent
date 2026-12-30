@@ -262,7 +262,7 @@ function ruleAction(value: unknown): unknown {
  * write denies; everything else in the file is preserved. Returns true when
  * the policy object was changed.
  */
-export function hardenPermissionPolicyAgainstGitExecution(policy: Record<string, unknown>): boolean {
+function hardenPermissionPolicyAgainstGitExecution(policy: Record<string, unknown>): boolean {
 	let changed = false;
 	if (!isRecord(policy.permission)) {
 		policy.permission = {};

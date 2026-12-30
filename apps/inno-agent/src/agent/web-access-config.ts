@@ -31,7 +31,7 @@ import { readJsonAsync, readTextAsync, updateJsonLockedAsync, withFileLockAsync,
 export const WEB_ACCESS_CONFIG_FILE = "web-search.json";
 
 /** Renamed search tool — avoids the silent last-wins collision with inno's Tavily web_search. */
-export const WEB_RESEARCH_TOOL_NAME = "web_research";
+const WEB_RESEARCH_TOOL_NAME = "web_research";
 
 const MANAGED_DEFAULT = {
 	tools: {
@@ -113,7 +113,7 @@ export async function ensureWebAccessConfigAsync(configDir: string): Promise<voi
 // Provider settings surface for the web UI (/api/settings/web-access).
 // ---------------------------------------------------------------------------
 
-export type WebAccessProviderKind = "key" | "url" | "none";
+type WebAccessProviderKind = "key" | "url" | "none";
 
 export interface WebAccessProviderSpec {
 	id: string;
@@ -153,7 +153,7 @@ function maskSecret(value: string | undefined): string {
 	return value ? `****${value.slice(-4)}` : "";
 }
 
-export interface WebAccessProviderView {
+interface WebAccessProviderView {
 	id: string;
 	kind: WebAccessProviderKind;
 	configured: boolean;

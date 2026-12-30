@@ -18,7 +18,7 @@ const TRUSTED_CHECKSUM_HOSTS = new Set([
 	"downloadarchive.documentfoundation.org",
 ]);
 
-export type LibreOfficeInstallStage =
+type LibreOfficeInstallStage =
 	| "idle"
 	| "downloading"
 	| "extracting"

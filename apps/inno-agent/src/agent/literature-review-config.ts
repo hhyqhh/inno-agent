@@ -162,13 +162,13 @@ export function applyLiteratureReviewSettingsPatch(
 	};
 }
 
-export interface ResolvedLiteratureModel {
+interface ResolvedLiteratureModel {
 	providerId: string;
 	modelId: string;
 	provider: InnoProviderConfig;
 }
 
-export function resolveLiteratureModel(config: InnoConfig): ResolvedLiteratureModel {
+function resolveLiteratureModel(config: InnoConfig): ResolvedLiteratureModel {
 	const settings = config.literatureReview;
 	const providerId = settings?.chatProvider || config.defaultProvider;
 	const modelId = settings?.chatModel || config.defaultModel;

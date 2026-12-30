@@ -88,7 +88,7 @@ export function normalizeProviderConfig(provider: Partial<InnoProviderConfig>): 
 	};
 }
 
-export function normalizeMemoryConfig(memory: Partial<InnoMemoryConfig> | undefined): InnoMemoryConfig {
+function normalizeMemoryConfig(memory: Partial<InnoMemoryConfig> | undefined): InnoMemoryConfig {
 	// All three memory layers default to ON; only an explicit `false` disables one.
 	return {
 		l1Enabled: memory?.l1Enabled !== false,
@@ -187,21 +187,21 @@ export function normalizeSmartInputConfig(
 	};
 }
 
-export function normalizeMcpConfig(mcp: Partial<InnoMcpConfig> | undefined): InnoMcpConfig {
+function normalizeMcpConfig(mcp: Partial<InnoMcpConfig> | undefined): InnoMcpConfig {
 	// MCP defaults OFF; only an explicit `true` enables it.
 	return {
 		enabled: mcp?.enabled === true,
 	};
 }
 
-export function normalizeSchedulerConfig(scheduler: Partial<InnoSchedulerConfig> | undefined): InnoSchedulerConfig {
+function normalizeSchedulerConfig(scheduler: Partial<InnoSchedulerConfig> | undefined): InnoSchedulerConfig {
 	const timezone = typeof scheduler?.timezone === "string" && scheduler.timezone.trim()
 		? scheduler.timezone.trim()
 		: DEFAULT_SCHEDULER_TIMEZONE;
 	return { timezone };
 }
 
-export function normalizeMaxConcurrentSessions(raw: unknown): MaxConcurrentSessions {
+function normalizeMaxConcurrentSessions(raw: unknown): MaxConcurrentSessions {
 	if (raw === 1 || raw === 3 || raw === 5 || raw === "unlimited") return raw;
 	return DEFAULT_MAX_CONCURRENT_SESSIONS;
 }
@@ -232,7 +232,7 @@ export function normalizeHomeShortcuts(raw: unknown): InnoHomeShortcutCard[] {
 	return result;
 }
 
-export const MAX_HOME_QUICK_SKILLS = 4;
+const MAX_HOME_QUICK_SKILLS = 4;
 
 const UNSAFE_RECORD_KEYS = new Set(["__proto__", "constructor", "prototype"]);
 

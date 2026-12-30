@@ -9,14 +9,14 @@ import { Button, IconButton, Spinner, Tooltip } from "../ui/index.js";
 import { SkillBadge } from "./SkillGlyph.js";
 import type { SkillsViewMode } from "./SkillsPanelHeader.js";
 
-export type InstallPhase = "idle" | "installing" | "success";
+type InstallPhase = "idle" | "installing" | "success";
 
 /**
  * Tracks a library skill's install progress and post-install confirmation window.
  * Keeps the success confirmation visible briefly before settling into the steady
  * installed state so hovering right after click never causes an abrupt swap.
  */
-export function useInstallTransition(installed: boolean, isImporting: boolean) {
+function useInstallTransition(installed: boolean, isImporting: boolean) {
 	const reduced = useReducedMotion();
 	const [phase, setPhase] = useState<InstallPhase>(() => (isImporting ? "installing" : "idle"));
 	const [progress, setProgress] = useState(() => (isImporting ? 16 : 0));
@@ -75,7 +75,7 @@ export function useInstallTransition(installed: boolean, isImporting: boolean) {
 	return { phase, progress, barFading, reduced, wasUpdate };
 }
 
-export function InstallProgressBar({
+function InstallProgressBar({
 	phase,
 	progress,
 	barFading,
@@ -112,7 +112,7 @@ export function InstallProgressBar({
 }
 
 /** Soft brand-accent pill style so "Use" reads distinct from neutral "+ Import". */
-export const SKILL_USE_BUTTON_CLASS =
+const SKILL_USE_BUTTON_CLASS =
 	"!border-[color-mix(in_srgb,var(--inno-accent)_22%,transparent)] !bg-[var(--inno-accent-soft)] !text-[var(--inno-accent)] hover:!border-[color-mix(in_srgb,var(--inno-accent)_36%,transparent)] hover:!bg-[color-mix(in_srgb,var(--inno-accent)_16%,var(--inno-surface))]";
 
 const SKILL_ROW_BASE =

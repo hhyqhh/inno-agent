@@ -75,7 +75,7 @@ export interface WorkspaceTreeNode {
 	children?: WorkspaceTreeNode[];
 }
 
-export const TEXT_PREVIEW_EXTENSIONS = new Set([
+const TEXT_PREVIEW_EXTENSIONS = new Set([
 	".txt", ".md", ".markdown", ".json", ".jsonl", ".ts", ".tsx", ".js", ".jsx",
 	".mjs", ".cjs", ".css", ".html", ".htm", ".xml", ".yaml", ".yml", ".csv",
 	".log", ".py", ".rb", ".go", ".rs", ".java", ".kt", ".kts", ".swift", ".c",
@@ -87,9 +87,9 @@ export const TEXT_PREVIEW_EXTENSIONS = new Set([
 	".cmake", ".makefile", ".dockerfile",
 ]);
 
-export const TEXT_NOEXT_NAMES = new Set(["makefile", "dockerfile", "gemfile", "rakefile", "procfile", "vagrantfile"]);
+const TEXT_NOEXT_NAMES = new Set(["makefile", "dockerfile", "gemfile", "rakefile", "procfile", "vagrantfile"]);
 
-export const OFFICE_PREVIEW_EXTENSIONS = new Set([".doc", ".docx", ".xlsx", ".pptx"]);
+const OFFICE_PREVIEW_EXTENSIONS = new Set([".doc", ".docx", ".xlsx", ".pptx"]);
 
 export function officeFormat(filePath: string): "doc" | "docx" | "xlsx" | "pptx" | undefined {
 	const ext = extname(filePath).toLowerCase();
@@ -100,7 +100,7 @@ export function officeFormat(filePath: string): "doc" | "docx" | "xlsx" | "pptx"
 	return undefined;
 }
 
-export function isDotfileText(filePath: string): boolean {
+function isDotfileText(filePath: string): boolean {
 	return basename(filePath).startsWith(".");
 }
 

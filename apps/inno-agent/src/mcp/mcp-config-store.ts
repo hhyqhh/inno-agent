@@ -70,14 +70,14 @@ export interface McpConfigFile {
 	[extra: string]: unknown;
 }
 
-export type McpSourceKind =
+type McpSourceKind =
 	| "managed"
 	| "global-shared"
 	| "agents"
 	| "project"
 	| "project-pi";
 
-export interface McpServerView {
+interface McpServerView {
 	name: string;
 	definition: McpServerEntry;
 	transport: "stdio" | "http" | "socket";
@@ -195,7 +195,7 @@ const LIFECYCLES = new Set(["keep-alive", "lazy", "lazy-keep-alive", "eager"]);
  * valid. Only the fields the UI writes are strictly checked; the adapter
  * remains the final authority on the rest.
  */
-export function validateServerEntry(name: string, entry: McpServerEntry): string | null {
+function validateServerEntry(name: string, entry: McpServerEntry): string | null {
 	if (!SERVER_NAME_RE.test(name)) {
 		return "Server name must start with a letter or digit and contain only letters, digits, '.', '_' or '-' (max 64 chars)";
 	}

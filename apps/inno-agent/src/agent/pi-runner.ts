@@ -13,13 +13,11 @@ import type { RuntimePaths } from "../runtime.js";
 import type { TurnTargetModel } from "./worker-protocol.js";
 import { compactSessionManually } from "./compaction-runner.js";
 import type { InnoExtensionDeps } from "./inno-extension.js";
-import { ModelRuntimeProvider, type ModelRuntimeSource } from "./model-runtime-provider.js";
 import {
 	isNativeImageCapabilityError,
 	isNativeImagePayloadError,
 	isOversizedPayloadError,
 	nativeImageModelKey,
-	type NativeImageRetryCallbacks,
 } from "./native-image-fallback.js";
 import {
 	PiSessionRuntime,
@@ -29,23 +27,14 @@ import {
 } from "./pi-session-runtime.js";
 import {
 	syncCodemodeDefaultTools,
-	syncCodemodeDefaultToolsAsync,
 	syncProgressiveDefaultToolsAsync,
 } from "./pi-settings-sync.js";
 import {
 	finalizePromptRun,
-	isQueueTaskCancelled,
-	QueueTaskCancelledError,
 	type PromptRunLifecycle,
 	type PromptRunOutcome,
 } from "./prompt-queue.js";
-import { SessionEditError, type SessionEditErrorCode } from "./session-file-ops.js";
-import type {
-	SideQuestionInput,
-	SideQuestionResult,
-	SideQuestionStreamCallbacks,
-	SideThinking,
-} from "./side-completion.js";
+import { SessionEditError } from "./session-file-ops.js";
 
 export {
 	compactSessionManually,
@@ -53,35 +42,22 @@ export {
 	isNativeImageCapabilityError,
 	isNativeImagePayloadError,
 	isOversizedPayloadError,
-	isQueueTaskCancelled,
-	ModelRuntimeProvider,
 	nativeImageModelKey,
-	PiSessionRuntime,
-	QueueTaskCancelledError,
 	SessionEditError,
 	syncCodemodeDefaultTools,
-	syncCodemodeDefaultToolsAsync,
 	syncProgressiveDefaultToolsAsync,
-	type ModelRuntimeSource,
-	type NativeImageRetryCallbacks,
 	type PromptRunLifecycle,
 	type PromptRunOutcome,
 	type RuntimeChannelHint,
-	type SessionEditErrorCode,
-	type SideQuestionInput,
-	type SideQuestionResult,
-	type SideQuestionStreamCallbacks,
-	type SideThinking,
 	type SlashCommandItem,
 	type StreamEventCallback,
 };
 
 /** Default singleton runtime instance backing the module-level facade exports. */
-export const defaultPiRuntime = new PiSessionRuntime();
+const defaultPiRuntime = new PiSessionRuntime();
 
 export const completePromptOnce = defaultPiRuntime.completePromptOnce;
 export const completeSideQuestion = defaultPiRuntime.completeSideQuestion;
-export const completeSideQuestionDetailed = defaultPiRuntime.completeSideQuestionDetailed;
 export const streamSideQuestion = defaultPiRuntime.streamSideQuestion;
 
 export function initStandaloneRuntime(config: InnoConfig, paths: RuntimePaths): Promise<void> {

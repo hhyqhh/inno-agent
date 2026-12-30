@@ -60,7 +60,7 @@ function tokenizeDistinct(input: string): string[] {
 	return Array.from(new Set(segmentForFts(input).split(" ").filter((t) => t.length > 0)));
 }
 
-export type L2SearchSignal = "lexical" | "graph";
+type L2SearchSignal = "lexical" | "graph";
 
 export interface L2SearchResult {
 	path: string;

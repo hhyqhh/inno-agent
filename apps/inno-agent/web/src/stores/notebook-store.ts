@@ -122,7 +122,7 @@ export function computeNotebookHighlightSet(nodes: WikiGraphNode[], searchQuery:
 	);
 }
 
-export function createNotebookStore() {
+function createNotebookStore() {
 	let pagesLoadPromise: Promise<void> | null = null;
 	let graphLoadPromise: Promise<void> | null = null;
 	let lastLoadedAt = 0;

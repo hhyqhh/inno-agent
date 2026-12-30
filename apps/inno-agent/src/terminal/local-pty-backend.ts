@@ -45,7 +45,7 @@ function ensureSpawnHelperExecutable(): void {
 	}
 }
 
-export interface PtySpawnOptions {
+interface PtySpawnOptions {
 	cwd: string;
 	cols: number;
 	rows: number;
@@ -91,7 +91,7 @@ function sanitizeEnv(base: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
 
 let _seq = 0;
 
-export class LocalPtyBackend {
+class LocalPtyBackend {
 	create(opts: PtySpawnOptions): PtySession {
 		ensureSpawnHelperExecutable();
 		const shell = opts.shell || defaultShell();

@@ -206,7 +206,7 @@ export const INTERACTIVE_PREVIEW_CSP = [
 	"worker-src 'none'",
 ].join("; ");
 
-export function stripMetaRefresh(html: string): string {
+function stripMetaRefresh(html: string): string {
 	if (typeof DOMParser !== "undefined") {
 		const doc = new DOMParser().parseFromString(html, "text/html");
 		let removed = false;

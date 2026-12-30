@@ -6,12 +6,12 @@ export interface SkillDisplayInput {
 	description: string;
 }
 
-export interface LocalizedSkillText {
+interface LocalizedSkillText {
 	zh: string;
 	en: string;
 }
 
-export interface SkillDisplayCopy {
+interface SkillDisplayCopy {
 	displayName: LocalizedSkillText;
 	description: LocalizedSkillText;
 }

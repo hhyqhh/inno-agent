@@ -15,7 +15,7 @@ import { skillMessageFromContent } from "./skill-message-collapse.js";
  * edit restoration, and `apps/showcase` replay can all share it.
  */
 
-export type UserMessageSegment =
+type UserMessageSegment =
 	| { kind: "text"; text: string }
 	| { kind: "binding"; binding: AttachmentBinding }
 	| { kind: "sessionRef"; sessionRef: SessionReference }

@@ -139,11 +139,6 @@ export function localTodayKey(timeZone?: string): string {
 	return localDateKey(new Date(), timeZone);
 }
 
-export function parseDateKey(dateKey: string): Date {
-	const [y, m, d] = dateKey.split("-").map(Number);
-	return new Date(y, (m || 1) - 1, d || 1);
-}
-
 export function shiftDateKey(dateKey: string, deltaDays: number): string {
 	const [y, m, d] = dateKey.split("-").map(Number);
 	const dt = new Date(Date.UTC(y, (m || 1) - 1, (d || 1) + deltaDays));

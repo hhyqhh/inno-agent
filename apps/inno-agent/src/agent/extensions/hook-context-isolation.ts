@@ -8,8 +8,8 @@
  */
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
-export const HOOK_SYSTEM_MESSAGE_PREFIX = "inno:hook:";
-export const UI_NOTICE_CUSTOM_TYPE = "ui-notice";
+const HOOK_SYSTEM_MESSAGE_PREFIX = "inno:hook:";
+const UI_NOTICE_CUSTOM_TYPE = "ui-notice";
 
 const ISOLATED_CUSTOM_TYPES = new Set([
 	"inno:system-message",

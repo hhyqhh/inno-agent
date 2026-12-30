@@ -18,7 +18,6 @@ import { createWebLogger } from "../../utils/logger.js";
 
 const specialRendererLogger = createWebLogger("markdown-renderer");
 
-export { EnhancedCodeRenderer };
 
 type FallbackComponentProps = CustomRendererProps & { onRetry?: () => void };
 

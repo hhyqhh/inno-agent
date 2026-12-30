@@ -114,7 +114,7 @@ function rewriteField(content: string, fieldName: string, line: string): string 
 	});
 }
 
-export function readWikiFrontmatterArray(content: string, fieldName: string): string[] {
+function readWikiFrontmatterArray(content: string, fieldName: string): string[] {
 	return stringArray(rawFrontmatter(content)?.[fieldName]);
 }
 

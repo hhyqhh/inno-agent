@@ -3,7 +3,7 @@ import { readdir, stat, unlink } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
-export const ELECTRON_LOG_DEFAULTS = {
+const ELECTRON_LOG_DEFAULTS = {
   prefix: "electron",
   maxBytesPerFile: 10 * 1024 * 1024, // 10 MiB
   maxTotalBytes: 50 * 1024 * 1024, // 50 MiB

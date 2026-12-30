@@ -15,7 +15,7 @@ const NEW_SESSION_COMMANDS = new Set(["/new", "新建对话", "新建会话"]);
 const MAX_TEXT_LENGTH = 20_000;
 
 /** Callback type for streaming prompt execution. */
-export type StreamEventCallback = (event: ChannelStreamEvent) => void;
+type StreamEventCallback = (event: ChannelStreamEvent) => void;
 
 export interface PersonalChannelDispatcherOptions {
 	channelRegistry: ChannelRegistry;

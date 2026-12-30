@@ -118,7 +118,7 @@ export interface CancelledSessionQuestion extends PersistedQuestion {
 	anchorEntryId?: string;
 }
 
-export interface SessionQuestions {
+interface SessionQuestions {
 	pending?: PersistedQuestion;
 	cancelled?: CancelledSessionQuestion[];
 }

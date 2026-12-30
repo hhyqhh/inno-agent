@@ -1,7 +1,7 @@
 import { basename, extname, isAbsolute } from "node:path";
 import { pathToFileURL } from "node:url";
 
-export const BLOCKED_OPEN_PATH_EXTENSIONS = new Set([
+const BLOCKED_OPEN_PATH_EXTENSIONS = new Set([
   ".app", ".command", ".sh", ".bash", ".zsh", ".exe", ".bat", ".cmd", ".com",
   ".msi", ".msp", ".mst", ".msix", ".appx", ".ps1", ".vbs", ".vbe", ".js", ".jse",
   ".wsf", ".wsh", ".scr", ".lnk", ".pif", ".hta", ".chm", ".msc", ".cpl", ".reg",
@@ -63,7 +63,7 @@ export function isSafeOpenPath(filePath) {
   return !BLOCKED_OPEN_PATH_EXTENSIONS.has(extname(finalName).toLowerCase());
 }
 
-export const BLOCKED_OPEN_DIRECTORY_BUNDLE_EXTENSIONS = new Set([
+const BLOCKED_OPEN_DIRECTORY_BUNDLE_EXTENSIONS = new Set([
   ".app", ".workflow", ".action", ".pkg", ".bundle", ".prefpane", ".plugin",
 ]);
 

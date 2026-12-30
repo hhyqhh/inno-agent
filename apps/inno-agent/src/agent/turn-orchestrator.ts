@@ -18,7 +18,7 @@ import type { PromptRunLifecycle, PromptRunOutcome } from "./prompt-queue.js";
 import { questionBridge as defaultQuestionBridge, type QuestionBridge } from "./question-bridge.js";
 import type { StreamEventCallback } from "./pi-session-runtime.js";
 
-export type TurnSource = "web" | "channel" | "scheduler";
+type TurnSource = "web" | "channel" | "scheduler";
 
 export class TurnConflictError extends Error {
 	readonly sessionId: string;
@@ -30,12 +30,12 @@ export class TurnConflictError extends Error {
 	}
 }
 
-export interface TurnPersistenceConfirmation<TMeta = undefined> {
+interface TurnPersistenceConfirmation<TMeta = undefined> {
 	persistence: StreamPersistence;
 	metadata?: TMeta;
 }
 
-export interface TrackedTurnHooks<TMeta = undefined> {
+interface TrackedTurnHooks<TMeta = undefined> {
 	/** Called on every raw PI SDK event before it is mapped to SSE. */
 	onPiEvent?: StreamEventCallback;
 	/** Called inside onStart before publishing `stream_state: running` (e.g. refresh baseline). */

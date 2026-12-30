@@ -32,10 +32,6 @@ const MAX_CACHED_PREREQ_DIRS = 8;
 
 const prerequisiteDirCache = new Map<string, { fingerprint: string; byConceptId: Map<string, PrerequisiteEdge[]> }>();
 
-export function resetPrerequisiteStoreCacheForTests(): void {
-	prerequisiteDirCache.clear();
-}
-
 async function markdownFilesAsync(dir: string): Promise<string[]> {
 	let entries;
 	try {

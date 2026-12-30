@@ -4,7 +4,7 @@ import type { SidebarRowMode } from "./sidebar-prefs.js";
 import { isLiveLayoutResizing } from "../hooks.js";
 
 export const DEFAULT_FLAT_SESSION_ROW_HEIGHT = 50;
-export const FLAT_SESSION_VIRTUALIZE_THRESHOLD = 24;
+const FLAT_SESSION_VIRTUALIZE_THRESHOLD = 24;
 const DEFAULT_VIEWPORT_HEIGHT = 640;
 const DEFAULT_OVERSCAN = 6;
 

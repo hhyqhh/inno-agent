@@ -332,11 +332,6 @@ function FallbackSkillGlyph({
 	);
 }
 
-/** Returns whether a curated color SVG icon exists for the given skill name. */
-export function hasSkillIcon(name?: string): boolean {
-	return Boolean(resolveSkillIconSrc(name));
-}
-
 export function SkillGlyph({
 	name,
 	category,

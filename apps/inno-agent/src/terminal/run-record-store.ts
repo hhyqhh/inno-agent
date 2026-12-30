@@ -11,9 +11,9 @@ const RUN_ID_RE = /^[A-Za-z0-9_-]{1,128}$/;
 /** Cap how much of a log file we'll slurp into memory when building a tail. */
 const MAX_TAIL_BYTES = 256 * 1024;
 /** Cap each run's raw `.log` file so runaway terminal output cannot fill disk. */
-export const MAX_RUN_LOG_BYTES = 16 * 1024 * 1024;
+const MAX_RUN_LOG_BYTES = 16 * 1024 * 1024;
 /** Retain daily run directories for 14 days (matches `get()` scan window). */
-export const MAX_RUN_RETENTION_DAYS = 14;
+const MAX_RUN_RETENTION_DAYS = 14;
 
 export interface RunRecordStoreOptions {
 	maxLogBytes?: number;

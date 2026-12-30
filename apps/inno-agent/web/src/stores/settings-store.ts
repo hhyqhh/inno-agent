@@ -63,7 +63,7 @@ import type {
 
 const UI_SCALE_STORAGE_KEY = "inno-ui-scale";
 
-export function applyUiScale(scale: UiScale | undefined): void {
+function applyUiScale(scale: UiScale | undefined): void {
 	const resolved: UiScale = scale === "compact" ? "compact" : "comfortable";
 	if (typeof document !== "undefined") {
 		document.documentElement.dataset.uiScale = resolved;

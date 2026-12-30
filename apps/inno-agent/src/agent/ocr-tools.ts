@@ -44,7 +44,7 @@ const REQUEST_TIMEOUT_MS = 60_000;
 /** Hard cap on local image bytes buffered before multipart upload to OCR API. */
 export const MAX_OCR_IMAGE_BYTES = 25 * 1024 * 1024;
 
-export interface OcrApiConfig {
+interface OcrApiConfig {
 	token: string;
 	model: string;
 	baseUrl: string;

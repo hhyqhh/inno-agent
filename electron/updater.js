@@ -6,7 +6,6 @@ import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 
 const DEFAULT_REPO = "hhyqhh/inno-agent";
-const DEFAULT_RELEASES_URL = `https://github.com/${DEFAULT_REPO}/releases`;
 const ALLOWED_UPDATE_HOSTS = new Set([
   "api.github.com",
   "github.com",
@@ -578,5 +577,3 @@ export function createDesktopUpdater({ app, shell, onBeforeInstall, onStateChang
     },
   };
 }
-
-export { DEFAULT_REPO, DEFAULT_RELEASES_URL, pickPlatformAsset };

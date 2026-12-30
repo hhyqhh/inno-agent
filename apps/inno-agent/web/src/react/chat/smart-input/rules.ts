@@ -75,7 +75,7 @@ export function tokenRegexFor(id: number): RegExp {
 	return re;
 }
 
-export function tokenIdFromMatch(char: string): number {
+function tokenIdFromMatch(char: string): number {
 	return char.codePointAt(0)! - PUA_BASE;
 }
 
@@ -179,7 +179,7 @@ export function analyzeKeywords(
 }
 
 /** Lifecycle of one bound file inside a slot, from the send pipeline's view. */
-export type BoundFileState =
+type BoundFileState =
 	| "workspace"   // already on the server — ships instantly
 	| "local"       // OS file staged, uploads at send time
 	| "uploading"   // upload in flight — cannot ship this turn
@@ -202,7 +202,7 @@ export interface OutgoingSlot {
 	sessionRef?: { id: string; name: string };
 }
 
-export interface OutgoingSessionRef {
+interface OutgoingSessionRef {
 	sessionId: string;
 	name: string;
 	word: string;

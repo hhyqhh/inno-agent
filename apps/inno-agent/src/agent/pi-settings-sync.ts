@@ -81,11 +81,6 @@ export function syncCodemodeDefaultTools(agentDir: string, enabled: boolean): vo
 	logger.info({ enabled, path: settingsPath }, "codemode defaultTools synced");
 }
 
-/** Cross-process locked async variant for server/CLI initialization. */
-export async function syncCodemodeDefaultToolsAsync(agentDir: string, enabled: boolean): Promise<void> {
-	await syncProgressiveDefaultToolsAsync(agentDir, { codemode: enabled });
-}
-
 /**
  * Sync managed `+codemode` and `+tool_search` entries in PI's settings.json
  * `defaultTools` without disrupting unrelated user tool preferences.

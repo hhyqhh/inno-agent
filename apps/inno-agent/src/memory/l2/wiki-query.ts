@@ -12,7 +12,7 @@ export const MAX_WIKI_QUERY_TOTAL_CHARS = 8_000;
 /** Minimum remaining budget worth inlining a page snippet; below this, emit path pointer only. */
 const MIN_WIKI_QUERY_PAGE_SLICE_CHARS = 200;
 /** Character cap for `wiki/index.md` overview returned on empty `l2_query`. */
-export const MAX_WIKI_INDEX_OVERVIEW_CHARS = 8_000;
+const MAX_WIKI_INDEX_OVERVIEW_CHARS = 8_000;
 
 function clipAtBoundary(text: string, maxChars: number): { text: string; truncated: boolean } {
 	if (text.length <= maxChars) return { text, truncated: false };
@@ -72,7 +72,7 @@ function formatMatchedPages(
 	return sections.join("\n");
 }
 
-export interface WikiQueryHit {
+interface WikiQueryHit {
 	path: string;
 	title: string;
 	score: number | null;
@@ -89,7 +89,7 @@ export interface WikiQueryDetailedResult {
 /**
  * Read the wiki index.
  */
-export function readIndex(l2DataDir: string): string {
+function readIndex(l2DataDir: string): string {
 	const indexPath = join(l2DataDir, "wiki", "index.md");
 	if (!fileExists(indexPath)) return "L2 Wiki 尚未初始化，暂无索引。";
 	return readText(indexPath);
@@ -98,7 +98,7 @@ export function readIndex(l2DataDir: string): string {
 /**
  * Read a specific wiki page by relative path.
  */
-export function readWikiPage(l2DataDir: string, relativePath: string): string | null {
+function readWikiPage(l2DataDir: string, relativePath: string): string | null {
 	const absPath = join(l2DataDir, relativePath);
 	if (!fileExists(absPath)) return null;
 	return readText(absPath);
@@ -108,7 +108,7 @@ export function readWikiPage(l2DataDir: string, relativePath: string): string | 
  * Search manifest entries by keyword.
  * Searches title, tags, AND wiki page body content for full recall.
  */
-export function searchEntries(l2DataDir: string, query: string): ManifestEntry[] {
+function searchEntries(l2DataDir: string, query: string): ManifestEntry[] {
 	const entries = readManifest(l2DataDir);
 	const keywords = query.toLowerCase().split(/\s+/).filter(Boolean);
 	return entries.filter((entry) => {
@@ -127,7 +127,7 @@ export function searchEntries(l2DataDir: string, query: string): ManifestEntry[]
 /**
  * Query wiki: return index on empty query, or budgeted matched page contents.
  */
-export function queryWiki(l2DataDir: string, query: string): string {
+function queryWiki(l2DataDir: string, query: string): string {
 	const trimmed = (query ?? "").trim();
 
 	// Empty query → return the index overview (budgeted).

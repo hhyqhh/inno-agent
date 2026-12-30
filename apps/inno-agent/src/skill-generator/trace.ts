@@ -10,7 +10,7 @@ const SECRET_KEY_RE = /(?:api[-_]?key|access[-_]?token|refresh[-_]?token|passwor
 const CORRECTION_RE = /(?:不对|错了|不正确|应该|改成|改为|不要|修正|更正|重来|实际上|instead|actually|wrong|incorrect|fix|correct|should not|don't)/i;
 const COMPLETION_RE = /(?:已完成|已生成|已保存|已创建|成功|完成了|done|completed|created|saved|success)/i;
 
-export interface SkillTraceStep {
+interface SkillTraceStep {
 	ref: string;
 	kind: "intent" | "feedback" | "action" | "tool" | "outcome";
 	text: string;

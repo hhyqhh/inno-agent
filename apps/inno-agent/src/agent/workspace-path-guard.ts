@@ -22,7 +22,7 @@ export interface DangerousWorkspacePathMatch {
  * hijack agent instructions, or alter credentials (aligned with minimax-code's
  * `fs-permission.ts` DANGEROUS_FILES). Lowercase, matched case-insensitively.
  */
-export const DANGEROUS_WORKSPACE_FILES: ReadonlySet<string> = new Set([
+const DANGEROUS_WORKSPACE_FILES: ReadonlySet<string> = new Set([
 	".mcp.json",
 	".gitconfig",
 	".gitmodules",
@@ -45,7 +45,7 @@ export const DANGEROUS_WORKSPACE_FILES: ReadonlySet<string> = new Set([
  * Workspace-contained directories where agent writes must require explicit user
  * approval (e.g. git hooks/config, IDE tasks, PI/MCP config, private skills).
  */
-export const DANGEROUS_WORKSPACE_DIRECTORIES: ReadonlySet<string> = new Set([
+const DANGEROUS_WORKSPACE_DIRECTORIES: ReadonlySet<string> = new Set([
 	".git",
 	".pi",
 	".vscode",

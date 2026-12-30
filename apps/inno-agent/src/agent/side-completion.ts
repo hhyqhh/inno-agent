@@ -100,7 +100,7 @@ function resolveRuntimeHandles(deps: SideCompletionDeps): {
 	};
 }
 
-export function buildSideQuestionPayload(
+function buildSideQuestionPayload(
 	input: SideQuestionInput,
 	model: Model<any>,
 	config: InnoConfig | null,
@@ -151,7 +151,7 @@ export function buildSideQuestionPayload(
 	return { chatLevel, context };
 }
 
-export function extractSideQuestionParts(content: AssistantMessage["content"]): { answer: string; thinking: string } {
+function extractSideQuestionParts(content: AssistantMessage["content"]): { answer: string; thinking: string } {
 	const answer = content
 		.filter((item): item is { type: "text"; text: string } => item.type === "text")
 		.map((item) => item.text)

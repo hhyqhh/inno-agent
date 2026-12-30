@@ -693,5 +693,3 @@ ${excerpt}
 		maybeAutoGenerateTopic,
 	};
 }
-
-export type SessionMetadataStore = ReturnType<typeof createSessionMetadataStore>;

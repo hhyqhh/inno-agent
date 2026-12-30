@@ -32,7 +32,7 @@ import type {
 	WorkerToMasterMessage,
 } from "./worker-protocol.js";
 
-export interface WorkerMessageHost {
+interface WorkerMessageHost {
 	onPromptEvent?: (event: AgentSessionEvent, sessionPath: string) => void;
 	onTurnFinished?: (sessionId: string, sessionPath: string) => void | Promise<void>;
 	onActiveTurnCompleted: (turnId: string) => void;
@@ -43,7 +43,7 @@ export interface WorkerMessageHost {
 	hostRpc: HostRpcDispatchFn;
 }
 
-export interface WorkerExitHost {
+interface WorkerExitHost {
 	isShuttingDown: () => boolean;
 	removeWorker: (workerId: string) => void;
 	removeActiveTurn: (turnId: string) => void;
@@ -51,7 +51,7 @@ export interface WorkerExitHost {
 	onAfterUnexpectedExit: (ready: boolean, uptimeMs: number, isUnexpected: boolean, wasStale: boolean) => void;
 }
 
-export class WorkerOpTimeoutError extends Error {
+class WorkerOpTimeoutError extends Error {
 	constructor(message: string) {
 		super(message);
 		this.name = "WorkerOpTimeoutError";
@@ -161,7 +161,7 @@ export function sendWorkerConfigSync(
 	);
 }
 
-export function dispatchWorkerMessage(
+function dispatchWorkerMessage(
 	worker: WorkerRecord,
 	msg: WorkerToMasterMessage,
 	resolveReady: () => void,
@@ -295,7 +295,7 @@ export function dispatchWorkerMessage(
 	}
 }
 
-export function cleanupExitedWorker(
+function cleanupExitedWorker(
 	worker: WorkerRecord,
 	code: number | null,
 	signal: NodeJS.Signals | null,
@@ -451,7 +451,7 @@ export function spawnWorkerProcess(params: SpawnWorkerParams): WorkerRecord {
 	return record;
 }
 
-export interface DispatchWorkerTurnParams {
+interface DispatchWorkerTurnParams {
 	worker: WorkerRecord;
 	turnId: string;
 	sessionId: string;
@@ -470,7 +470,7 @@ export interface DispatchWorkerTurnParams {
 	unregisterActiveTurn: (turnId: string) => void;
 }
 
-export function dispatchWorkerTurn(params: DispatchWorkerTurnParams): Promise<{
+function dispatchWorkerTurn(params: DispatchWorkerTurnParams): Promise<{
 	status: "completed" | "aborted" | "error";
 	fullText: string;
 	errorMessage?: string;

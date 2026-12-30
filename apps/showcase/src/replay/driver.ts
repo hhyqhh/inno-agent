@@ -16,7 +16,7 @@ type Speed = (typeof SPEEDS)[number];
 const TURN_GAP_MIN = 800;
 const TURN_GAP_MAX = 4000;
 
-export interface ReplaySnapshot {
+interface ReplaySnapshot {
 	caseId: string | null;
 	ready: boolean;
 	step: number;
@@ -42,7 +42,7 @@ const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve,
  * and background refreshes for notebook/learner stores — the preview panel
  * reveals itself through the store's file-tool machinery while keeping ChatCenter mounted.
  */
-export class ReplayDriver {
+class ReplayDriver {
 	caseId: string | null = null;
 	doc: CaseDoc | null = null;
 	playing = false;

@@ -32,7 +32,7 @@ export type McpServerRuntimeStatus =
 	| "not-connected"
 	| "disabled";
 
-export interface McpServerStatus {
+interface McpServerStatus {
 	name: string;
 	status: McpServerRuntimeStatus;
 	toolCount: number;
@@ -41,7 +41,7 @@ export interface McpServerStatus {
 	disabled: boolean;
 }
 
-export interface McpStatusSnapshot {
+interface McpStatusSnapshot {
 	version: number;
 	servers: McpServerStatus[];
 	totalTools: number;
@@ -50,7 +50,7 @@ export interface McpStatusSnapshot {
 	disabledCount: number;
 }
 
-export type McpSourceKind = "managed" | "global-shared" | "agents" | "project" | "project-pi";
+type McpSourceKind = "managed" | "global-shared" | "agents" | "project" | "project-pi";
 
 export interface McpServerView {
 	name: string;

@@ -43,7 +43,7 @@ export const MOTION_SHEET_EASE = [0.19, 0.78, 0.2, 1] as const;
 export const MOTION_SHEET_EASE_CSS = "cubic-bezier(0.19, 0.78, 0.2, 1)";
 export const MOTION_LEAF_EASE = [0.23, 0.8, 0.22, 1] as const;
 export const MOTION_WASH_EASE = [0.19, 0.82, 0.22, 1] as const;
-export const MOTION_FLIGHT_EASE = "cubic-bezier(0.3, 0.07, 0.18, 1)";
+const MOTION_FLIGHT_EASE = "cubic-bezier(0.3, 0.07, 0.18, 1)";
 
 /** Shared expanded header styling for single-/multi-question answered and cancelled
  *  cards; the gradient lives on background-image, so hover uses a ::before wash. */

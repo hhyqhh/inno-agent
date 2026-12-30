@@ -17,7 +17,7 @@ import { syncNavigationHistory } from "./navigation-history.js";
  * profile, skills and jobs graduated to full pages in the workbench nav.
  * The type remains so legacy call sites keep compiling until Phase 11.
  */
-export type RightPanelTab = "preview";
+type RightPanelTab = "preview";
 /** Top-level main-area pages (new IA): chat plus the workbench feature pages. */
 export type AppPage = "chat" | "notebook" | "skills" | "plugins" | "learner" | "jobs";
 export type { WorkspaceMode };
@@ -98,9 +98,9 @@ function getInitialSettingsOpen(): boolean {
 	return new URLSearchParams(window.location.search).get("tab") === "settings";
 }
 
-export type WidthPersistMode = boolean | "none";
+type WidthPersistMode = boolean | "none";
 
-export interface AppStoreState {
+interface AppStoreState {
 	page: AppPage;
 	rightPanelTab: RightPanelTab;
 	sidebarCollapsed: boolean;
@@ -122,7 +122,7 @@ export interface AppStoreState {
 	toggleWorkspace: () => void;
 }
 
-export function createAppStore() {
+function createAppStore() {
 	let sidebarWidthSaveTimer: ReturnType<typeof setTimeout> | null = null;
 	let workspaceWidthSaveTimer: ReturnType<typeof setTimeout> | null = null;
 

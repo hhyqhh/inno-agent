@@ -10,8 +10,8 @@ import type { AgentSessionEvent } from "@earendil-works/pi-coding-agent";
  * (for slow prefill / hidden-reasoning models) and a tighter idle window once
  * tokens have already started streaming.
  */
-export const DEFAULT_STREAM_FIRST_DELTA_TIMEOUT_MS = 180_000;
-export const DEFAULT_STREAM_IDLE_TIMEOUT_MS = 90_000;
+const DEFAULT_STREAM_FIRST_DELTA_TIMEOUT_MS = 180_000;
+const DEFAULT_STREAM_IDLE_TIMEOUT_MS = 90_000;
 
 export interface StreamIdleTrip {
 	readonly timeoutMs: number;

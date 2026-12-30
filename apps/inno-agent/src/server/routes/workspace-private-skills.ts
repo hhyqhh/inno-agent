@@ -23,8 +23,8 @@ import {
 	WorkspacePrivateSkillUpdateSchema,
 } from "../route-schemas.js";
 
-export const PRIVATE_SKILL_KEY_RE = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/;
-export const PRIVATE_SKILL_ICONS = [
+const PRIVATE_SKILL_KEY_RE = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/;
+const PRIVATE_SKILL_ICONS = [
 	"spark",
 	"layers",
 	"orbit",

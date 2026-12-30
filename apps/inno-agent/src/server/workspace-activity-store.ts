@@ -23,12 +23,12 @@ export interface WorkspaceFileActivity {
 	lastSeenAt: string;
 }
 
-export interface WorkspaceActivitySession {
+interface WorkspaceActivitySession {
 	files: WorkspaceFileActivity[];
 	trackingIncomplete?: boolean;
 }
 
-export type WorkspaceActivityMetadata = Record<string, WorkspaceActivitySession>;
+type WorkspaceActivityMetadata = Record<string, WorkspaceActivitySession>;
 
 interface ActivityCache {
 	dataDir: string;

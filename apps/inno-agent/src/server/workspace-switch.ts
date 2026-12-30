@@ -9,10 +9,10 @@ import {
 } from "../utils/file-helpers.js";
 import { getWorkspaceFileActivities } from "./workspace-activity-store.js";
 
-export type WorkspaceFileAccess = "read" | "write" | "read_write";
+type WorkspaceFileAccess = "read" | "write" | "read_write";
 export type WorkspaceSwitchFileAction = "move" | "copy" | "none";
 
-export interface WorkspaceSwitchFile {
+interface WorkspaceSwitchFile {
 	path: string;
 	access: WorkspaceFileAccess;
 	exists: boolean;
@@ -26,7 +26,7 @@ export interface WorkspaceSwitchPreview {
 	trackingIncomplete: boolean;
 }
 
-export type WorkspaceSwitchFileStatus = "moved" | "copied" | "conflict" | "missing" | "failed";
+type WorkspaceSwitchFileStatus = "moved" | "copied" | "conflict" | "missing" | "failed";
 type TransferAction = Exclude<WorkspaceSwitchFileAction, "none">;
 
 export interface WorkspaceSwitchFileResult {

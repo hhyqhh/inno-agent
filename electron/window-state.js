@@ -3,7 +3,7 @@ import { chmodSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSy
 import { dirname } from "node:path";
 
 export const DEFAULT_WINDOW_SIZE = { width: 1200, height: 800 };
-export const MIN_WINDOW_SIZE = { width: 480, height: 600 };
+const MIN_WINDOW_SIZE = { width: 480, height: 600 };
 const DEFAULT_SAVE_DEBOUNCE_MS = 250;
 const MIN_VISIBLE_WIDTH = 100;
 const MIN_VISIBLE_HEIGHT = 40;

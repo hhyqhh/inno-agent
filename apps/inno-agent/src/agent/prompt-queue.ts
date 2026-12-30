@@ -27,7 +27,7 @@ export interface PromptRunLifecycle {
 	onFinalizeFailure: (outcome: PromptRunOutcome, error: unknown) => void | Promise<void>;
 }
 
-export interface PromptQueueEnqueueOptions {
+interface PromptQueueEnqueueOptions {
 	signal?: AbortSignal;
 	/** Invoked when the underlying queued slot (skipped or executed) actually settles. */
 	onSlotSettled?: () => void;

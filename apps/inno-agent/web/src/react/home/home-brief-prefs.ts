@@ -28,7 +28,7 @@ export function writeHomeBriefDisplayMode(mode: HomeBriefDisplayMode): void {
 	window.dispatchEvent(new CustomEvent<HomeBriefDisplayMode>(HOME_BRIEF_DISPLAY_MODE_CHANGED_EVENT, { detail: mode }));
 }
 
-export function readHomeBriefCollapsed(): boolean {
+function readHomeBriefCollapsed(): boolean {
 	try {
 		// Default to collapsed until the user explicitly expands and stores "0".
 		return typeof window === "undefined" || window.localStorage.getItem(HOME_BRIEF_COLLAPSED_STORAGE_KEY) !== "0";

@@ -10,7 +10,7 @@ export const MAX_PPTX_BYTES = 50 * 1024 * 1024;
 const execFileAsync = promisify(execFile);
 let cachedPythonExe: string | null | undefined;
 
-export interface PptxSvgSlide {
+interface PptxSvgSlide {
 	index: number;
 	svg: string;
 }
@@ -21,7 +21,7 @@ export interface PptxConvertResult {
 }
 
 /** Absolute path to the vendored pptx_to_svg CLI (dev = repo, prod = bundled). */
-export function pptxScriptPath(codeDir: string): string {
+function pptxScriptPath(codeDir: string): string {
 	// In a packaged Electron app, codeDir points inside app.asar but the script
 	// is unpacked (asarUnpack) to app.asar.unpacked — Python can't read asar.
 	const base = codeDir.replace(/app\.asar([\\/])/, "app.asar.unpacked$1");
@@ -29,7 +29,7 @@ export function pptxScriptPath(codeDir: string): string {
 }
 
 /** Resolve a usable Python executable, caching the result. */
-export async function resolvePythonExecutable(): Promise<string | null> {
+async function resolvePythonExecutable(): Promise<string | null> {
 	if (cachedPythonExe !== undefined) return cachedPythonExe;
 	const candidates: string[] = [];
 	const override = process.env.INNO_PYTHON?.trim();
@@ -49,8 +49,8 @@ export async function resolvePythonExecutable(): Promise<string | null> {
 	return null;
 }
 
-export const MAX_PPTX_CACHE_ENTRIES = 16;
-export const MAX_PPTX_CACHE_BYTES = 64 * 1024 * 1024;
+const MAX_PPTX_CACHE_ENTRIES = 16;
+const MAX_PPTX_CACHE_BYTES = 64 * 1024 * 1024;
 
 export function estimatePptxResultBytes(result: PptxConvertResult): number {
 	let bytes = 64;

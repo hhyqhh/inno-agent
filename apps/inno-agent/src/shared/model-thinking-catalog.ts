@@ -17,14 +17,14 @@ import type { ModelThinkingLevel, ThinkingLevelMap } from "@earendil-works/pi-ai
 export type ThinkingLevel = ModelThinkingLevel;
 
 /** Every level the SDK knows, ordered from lowest to highest. */
-export const THINKING_LEVEL_ORDER: readonly ThinkingLevel[] = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
+const THINKING_LEVEL_ORDER: readonly ThinkingLevel[] = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
 
 /**
  * How the level is written into an OpenAI-compatible Chat Completions body.
  * "reasoning-effort" is the plain top-level field; the others select an SDK
  * `thinkingFormat` or per-level body fields.
  */
-export type ThinkingWire =
+type ThinkingWire =
 	| "reasoning-effort"
 	| "deepseek"
 	| "zai"
@@ -38,7 +38,7 @@ export type ThinkingWire =
 export type ThinkingLabel = ThinkingLevel | "on";
 
 /** Request shapes handled by the SDK itself once the level map is set. */
-export type NativeThinkingWire = "anthropic" | "responses-effort" | "google";
+type NativeThinkingWire = "anthropic" | "responses-effort" | "google";
 
 export interface ThinkingSpec {
 	/** Supported levels, lowest first. */

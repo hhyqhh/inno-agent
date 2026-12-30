@@ -17,10 +17,10 @@ import { countFilesRecursive, formatSize, isCsvName, isSystemTreeNode } from "./
 
 export type PreviewFileHandler = (minimumWidth: number) => void | Promise<void>;
 
-export const TREE_PANE_WIDTH = 260;
-export const PREVIEW_MIN_WIDTH = 150;
-export const WORKSPACE_BROWSER_GAP = 12;
-export const WORKSPACE_BROWSER_PADDING = 12;
+const TREE_PANE_WIDTH = 260;
+const PREVIEW_MIN_WIDTH = 150;
+const WORKSPACE_BROWSER_GAP = 12;
+const WORKSPACE_BROWSER_PADDING = 12;
 // The browser uses `p-3` and `gap-3` in split mode. Include those tracks
 // when deciding whether the file tree can share space with the preview.
 export const CONTENT_REVEAL_WIDTH = TREE_PANE_WIDTH
@@ -44,7 +44,7 @@ export function SidebarFolderArt({ open, muted = false }: { open: boolean; muted
 	);
 }
 
-export function nodeIcon(name: string, isDir: boolean, isOpen: boolean) {
+function nodeIcon(name: string, isDir: boolean, isOpen: boolean) {
 	if (isDir) return isOpen ? <FolderOpen size={14} /> : <Folder size={14} />;
 	const lower = name.toLowerCase();
 	if (lower.endsWith(".md")) return <FileText size={14} />;

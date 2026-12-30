@@ -621,7 +621,7 @@ function parseEChartsOption(source: string, t: ReturnType<typeof useTranslation>
 }
 
 /** `height` overrides the stylesheet's fixed host height (for charts inside smaller surfaces). */
-export function EChartsPreview({ source, isIncomplete, height, isFullscreen = false }: { source: string; isIncomplete: boolean; height?: string; isFullscreen?: boolean }) {
+function EChartsPreview({ source, isIncomplete, height, isFullscreen = false }: { source: string; isIncomplete: boolean; height?: string; isFullscreen?: boolean }) {
 	const { t } = useTranslation();
 	const hostRef = useRef<HTMLDivElement>(null);
 	const chartRef = useRef<EChartsInstance | null>(null);

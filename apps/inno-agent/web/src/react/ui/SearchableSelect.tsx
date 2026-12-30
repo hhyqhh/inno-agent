@@ -24,7 +24,7 @@ export interface SearchableSelectSection {
 	options: readonly SearchableSelectOption[];
 }
 
-export interface SearchableSelectAction {
+interface SearchableSelectAction {
 	id: string;
 	label: ReactNode;
 	icon?: ReactNode;

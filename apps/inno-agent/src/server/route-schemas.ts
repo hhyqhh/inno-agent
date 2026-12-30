@@ -149,7 +149,7 @@ export const WorkspacePrivateSkillContentSchema = openObj({
 	content: str(),
 });
 
-export const WorkspaceUploadFileSchema = openObj({
+const WorkspaceUploadFileSchema = openObj({
 	path: opt(str()),
 	dataBase64: opt(str()),
 });

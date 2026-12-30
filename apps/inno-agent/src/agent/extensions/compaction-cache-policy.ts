@@ -29,7 +29,7 @@ export const CACHE_FRIENDLY_COMPACTION_RULES: Readonly<CacheFriendlyCompactionRu
 	enforceVolatileTailOrdering: true,
 };
 
-export function signatureForActiveTools(toolNames: readonly string[]): string {
+function signatureForActiveTools(toolNames: readonly string[]): string {
 	return [...new Set(toolNames)].sort().join(",");
 }
 

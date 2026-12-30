@@ -7,15 +7,15 @@ import { redactDesktopText } from "./logger.js";
 
 export const DEFAULT_SERVER_PORT = 3000;
 export const SERVER_READY_POLL_MS = 50;
-export const SERVER_READY_TIMEOUT_MS = 30_000;
-export const SERVER_QUIT_FORCE_KILL_MS = 4_500;
+const SERVER_READY_TIMEOUT_MS = 30_000;
+const SERVER_QUIT_FORCE_KILL_MS = 4_500;
 
 /**
  * Probe a port using the same loopback bind (`127.0.0.1`) as the HTTP server.
  * The probe is closed before returning; the server child receives the selected
  * port and owns the real listener.
  */
-export function probePort(port) {
+function probePort(port) {
   return new Promise((resolve, reject) => {
     const probe = createNetServer();
     probe.once("error", reject);

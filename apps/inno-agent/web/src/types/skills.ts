@@ -22,7 +22,7 @@ export interface SkillLibraryItem {
 	localModified?: boolean;
 }
 
-export interface LocalizedSkillText {
+interface LocalizedSkillText {
 	zh: string;
 	en: string;
 }

@@ -18,7 +18,7 @@ export interface StreamingCardState {
 	error?: string;
 }
 
-export type CardHeaderTemplate =
+type CardHeaderTemplate =
 	| "blue" | "wathet" | "turquoise" | "green" | "yellow"
 	| "orange" | "red" | "carmine" | "violet" | "purple"
 	| "indigo" | "grey";

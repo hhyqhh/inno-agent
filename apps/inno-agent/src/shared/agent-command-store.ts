@@ -13,7 +13,7 @@ export interface SessionAgentCommandEntry {
 	expandedContent: string;
 }
 
-export type SessionAgentCommandsMetadata = Record<string, SessionAgentCommandEntry[]>;
+type SessionAgentCommandsMetadata = Record<string, SessionAgentCommandEntry[]>;
 
 interface AgentCommandCache {
 	dataDir: string;
@@ -52,7 +52,7 @@ function mutateAgentCommands(
 	);
 }
 
-export function agentCommandsMetadataPath(dataDir: string): string {
+function agentCommandsMetadataPath(dataDir: string): string {
 	return `${dataDir}/sessions/agent-commands.json`.replaceAll("\\", "/");
 }
 

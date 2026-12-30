@@ -3,7 +3,7 @@ import { chmodSync, closeSync, existsSync, mkdirSync, openSync, readdirSync, rea
 import { basename, dirname, join } from "node:path";
 import { appendFile, chmod, mkdir, open, readdir, readFile, rename, stat, unlink, writeFile } from "node:fs/promises";
 
-export const DEFAULT_MAX_JSONL_ARCHIVES = 5;
+const DEFAULT_MAX_JSONL_ARCHIVES = 5;
 
 export interface JsonWriteOptions {
 	mode?: number;

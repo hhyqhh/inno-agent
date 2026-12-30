@@ -16,8 +16,8 @@ import { getWorkspaceVisibleSkillNames } from "../../utils/workspace-skills.js";
 import { getSkillStarterPrompt, sortQuickSkills } from "./skill-prompts.js";
 
 export const QUICK_SKILL_ALL_CATEGORY = "__all__";
-export const QUICK_SKILL_PRIVATE_CATEGORY = "__private__";
-export const QUICK_SKILL_UNCATEGORIZED = "__uncategorized__";
+const QUICK_SKILL_PRIVATE_CATEGORY = "__private__";
+const QUICK_SKILL_UNCATEGORIZED = "__uncategorized__";
 
 const PREFERRED_CATEGORY_ORDER = [
 	"教学辅导",

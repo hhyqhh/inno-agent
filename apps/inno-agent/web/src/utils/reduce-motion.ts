@@ -5,7 +5,7 @@ export const REDUCE_MOTION_CHANGED_EVENT = "inno:reduce-motion-changed";
 
 const REDUCED_MOTION_QUERY = "(prefers-reduced-motion: reduce)";
 
-export function normalizeReduceMotion(value: unknown): ReduceMotionPreference {
+function normalizeReduceMotion(value: unknown): ReduceMotionPreference {
 	return value === "on" || value === "off" ? value : "system";
 }
 

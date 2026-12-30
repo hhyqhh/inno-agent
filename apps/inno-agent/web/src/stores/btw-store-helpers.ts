@@ -57,7 +57,7 @@ export interface BtwStoreState {
 	flushPersistence: (sessionId?: string | null) => void;
 }
 
-export const INTERRUPTED_ERROR = "回答在应用关闭时中断，请重试";
+const INTERRUPTED_ERROR = "回答在应用关闭时中断，请重试";
 export const EMPTY_TABS: BtwTabState[] = [];
 export const EMPTY_EXCHANGES: BtwExchange[] = [];
 export const EMPTY_SESSION: BtwSessionState = { nextTabNumber: 1, activeTabId: null, tabs: EMPTY_TABS };
@@ -87,7 +87,7 @@ export function cloneExchange(exchange: BtwExchange): BtwExchange {
 	};
 }
 
-export function cloneTab(tab: BtwTabState): BtwTabState {
+function cloneTab(tab: BtwTabState): BtwTabState {
 	return {
 		...tab,
 		exchanges: tab.exchanges.map(cloneExchange),

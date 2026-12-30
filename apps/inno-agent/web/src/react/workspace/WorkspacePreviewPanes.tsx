@@ -171,7 +171,7 @@ interface OfficePreviewData {
 	pages: Array<{ pageNumber: number; text: string }>;
 }
 
-export function OfficePreview({ file }: { file: WorkspaceFileDetail }) {
+function OfficePreview({ file }: { file: WorkspaceFileDetail }) {
 	const { t } = useTranslation();
 	const [data, setData] = useState<OfficePreviewData | null>(null);
 	const [loading, setLoading] = useState(true);

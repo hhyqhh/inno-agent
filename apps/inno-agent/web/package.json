@@ -29,7 +29,6 @@
 		"@docx-editor.dev/fonts-cjk": "2.42.0",
 		"@docx-editor.dev/i18n": "2.42.0",
 		"@docx-editor.dev/react": "2.42.0",
-		"@ironcalc/wasm": "0.9.1",
 		"@ironcalc/wasm-xlsx": "0.9.1",
 		"@ironcalc/workbook": "0.9.1",
 		"@openuidev/intelligent-ui-library": "0.0.8",
@@ -60,7 +59,6 @@
 		"clsx": "^2.1.1",
 		"cmdk": "^1.1.1",
 		"cytoscape": "^3.35.0",
-		"date-fns": "^4.4.0",
 		"echarts": "^6.1.0",
 		"fflate": "0.8.3",
 		"i18next": "^27.2.10",
@@ -84,7 +82,6 @@
 		"zustand": "^5.1.1"
 	},
 	"devDependencies": {
-		"@types/cytoscape": "^3.21.9",
 		"@types/plantuml-encoder": "^1.4.2",
 		"@types/react": "19.3.3",
 		"@types/react-dom": "19.3.0",

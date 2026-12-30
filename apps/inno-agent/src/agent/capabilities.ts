@@ -21,7 +21,7 @@ export interface AgentCapabilityContext {
 	getAllowedReadDirs?: () => Promise<string[]> | string[];
 }
 
-export interface AgentPromptContextInput {
+interface AgentPromptContextInput {
 	prompt?: string;
 	sessionId?: string;
 	relatedSessionIds?: readonly string[];

@@ -65,7 +65,7 @@ export function invalidateSessionSummaryCache(filePath?: string): void {
 	}
 }
 
-export function cacheSessionSummary(filePath: string, revision: string, parsed: ParsedSession): CachedSessionSummary {
+function cacheSessionSummary(filePath: string, revision: string, parsed: ParsedSession): CachedSessionSummary {
 	const entry: CachedSessionSummary = {
 		revision,
 		summary: parsed.summary,

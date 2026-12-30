@@ -76,7 +76,7 @@ export interface WorkspaceSwitchPreview {
 
 export type WorkspaceSwitchFileAction = "move" | "copy" | "none";
 
-export type WorkspaceSwitchFileStatus = "moved" | "copied" | "conflict" | "missing" | "failed";
+type WorkspaceSwitchFileStatus = "moved" | "copied" | "conflict" | "missing" | "failed";
 
 export interface WorkspaceSwitchFileResult {
 	path: string;

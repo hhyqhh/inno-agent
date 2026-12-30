@@ -1,6 +1,6 @@
 import type { ChatStreamEvent, ChatTraceEventRecord } from "../types/chat.js";
 
-export type ChatTraceTerminalStatus = "completed" | "aborted" | "error" | "unknown";
+type ChatTraceTerminalStatus = "completed" | "aborted" | "error" | "unknown";
 
 export interface ChatTraceTerminalState {
 	status: ChatTraceTerminalStatus;

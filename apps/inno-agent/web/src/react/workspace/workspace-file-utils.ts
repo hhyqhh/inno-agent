@@ -92,7 +92,7 @@ export function isSystemTreeNode(node: Pick<ArboristNode, "name">): boolean {
 	return node.name.startsWith(".") || node.name.startsWith("__");
 }
 
-export function isBackupTreeNode(node: Pick<ArboristNode, "name" | "path">): boolean {
+function isBackupTreeNode(node: Pick<ArboristNode, "name" | "path">): boolean {
 	return node.path.split("/").includes(".office-backups") || BACKUP_FILE_RE.test(node.name);
 }
 

@@ -15,7 +15,7 @@ export function requiresCheckIn(taskType: TaskType): boolean {
 	return taskType !== "push_reminder" && taskType !== "check_in_reminder";
 }
 
-export type InAppReminderTaskType = "check_in_reminder" | "push_reminder";
+type InAppReminderTaskType = "check_in_reminder" | "push_reminder";
 
 export interface InAppReminder {
 	id: string;
@@ -26,7 +26,7 @@ export interface InAppReminder {
 	createdAt: string;
 }
 
-export type JobRunStatus = "running" | "success" | "error" | "skipped";
+type JobRunStatus = "running" | "success" | "error" | "skipped";
 
 export interface JobRunRecord {
 	id: string;

@@ -108,7 +108,7 @@ export function parseHonoValidatedBody<T extends Schema>(c: HttpContext, schema:
 	return readValidatedBody(requestBodyStream(c), schema, options);
 }
 
-export function honoError(err: Error, c: HttpContext) {
+function honoError(err: Error, c: HttpContext) {
 	const res = c.env?.outgoing;
 	if (res?.headersSent || res?.destroyed) {
 		if (!res.destroyed && !res.writableEnded) res.end();

@@ -3,7 +3,7 @@ import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { arr, opt, str } from "@earendil-works/pi-schema";
 import { defineInnoTool, toolObj } from "../shared/define-inno-tool.js";
 
-export const LITERATURE_CITATIONS_TOOL = "pi-literature-citations";
+const LITERATURE_CITATIONS_TOOL = "pi-literature-citations";
 
 type CitationDirection = "both" | "back" | "forward";
 type CitationPayload = { query?: string; generated: string };

@@ -1,8 +1,8 @@
 import { forwardRef, type InputHTMLAttributes, type TextareaHTMLAttributes } from "react";
 import { cn, cva } from "./cn.js";
 
-export type InputSize = "sm" | "md";
-export type InputVariant = "default" | "bare";
+type InputSize = "sm" | "md";
+type InputVariant = "default" | "bare";
 
 export interface InputProps extends Omit<InputHTMLAttributes<HTMLInputElement>, "size"> {
 	size?: InputSize;

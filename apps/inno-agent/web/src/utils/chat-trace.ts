@@ -12,7 +12,6 @@ import {
 	safeJson,
 	traceTerminalState,
 	type ChatTraceTerminalState,
-	type ChatTraceTerminalStatus,
 } from "./chat-trace-terminal.js";
 import {
 	applySkillInvokedEvent,
@@ -20,7 +19,7 @@ import {
 	maybePromoteReadStep,
 } from "./trace-skill-detection.js";
 
-export { safeJson, traceTerminalState, type ChatTraceTerminalState, type ChatTraceTerminalStatus };
+export { safeJson, traceTerminalState, type ChatTraceTerminalState };
 
 type TraceTime = number | undefined;
 
@@ -74,7 +73,7 @@ function computeSystemStepVisibility(step: ChatTraceStep): boolean {
  * events in the sidecar and filter only at presentation time so history can
  * still be reconstructed without turning the chat into an event log.
  */
-export function isTraceStepVisible(step: ChatTraceStep): boolean {
+function isTraceStepVisible(step: ChatTraceStep): boolean {
 	if (step.kind !== "system") return true;
 	const cached = systemVisibilityCache.get(step);
 	if (cached !== undefined) return cached;

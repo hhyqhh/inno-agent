@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { readdir, unlink } from "node:fs/promises";
+import { unlink } from "node:fs/promises";
 import { join } from "node:path";
 import type { StreamEventEnvelope } from "../chat/stream-registry.js";
 import type { SessionMessageSummary, SessionTraceEvent } from "../shared/session-model.js";
@@ -29,7 +29,7 @@ export interface SessionTraceEntry {
 	events: SessionTraceEvent[];
 }
 
-export type SessionTraceMetadata = Record<string, SessionTraceEntry[]>;
+type SessionTraceMetadata = Record<string, SessionTraceEntry[]>;
 
 interface TraceShardFile {
 	version: 1;
@@ -222,42 +222,6 @@ export async function readSessionTracesAsync(dataDir: string, sessionId: string)
 		setCachedSession(shardPath, { sessionId, revision: "missing", entries: [] });
 	}
 	return [];
-}
-
-/** Legacy aggregate read: merges legacy `traces.json` with currently cached shards (no sync `readdirSync`). */
-export function readTraceMetadata(dataDir: string): SessionTraceMetadata {
-	const legacyPath = traceMetadataPath(dataDir);
-	const out: SessionTraceMetadata = getFileRevision(legacyPath) !== "missing"
-		? { ...readJson<SessionTraceMetadata>(legacyPath, {}) }
-		: {};
-	const prefix = `${traceShardDir(dataDir)}`;
-	for (const [shardPath, cached] of sessionCache) {
-		if (shardPath.startsWith(prefix) && !deletedShardPaths.has(shardPath)) {
-			out[cached.sessionId] = cached.entries;
-		}
-	}
-	return out;
-}
-
-/** Async aggregate read combining legacy `traces.json` and all on-disk shard files. */
-export async function readTraceMetadataAsync(dataDir: string): Promise<SessionTraceMetadata> {
-	const legacyPath = traceMetadataPath(dataDir);
-	const out: SessionTraceMetadata = (await getFileRevisionAsync(legacyPath)) !== "missing"
-		? { ...(await readJsonAsync<SessionTraceMetadata>(legacyPath, {})) }
-		: {};
-	const shardDir = traceShardDir(dataDir);
-	const files = await readdir(shardDir).catch(() => [] as string[]);
-	for (const file of files) {
-		if (!file.endsWith(".json")) continue;
-		const fullPath = await resolveContainedPathAsync(shardDir, file);
-		if (!fullPath || deletedShardPaths.has(fullPath)) continue;
-		const raw = await readJsonAsync<unknown>(fullPath, null);
-		if (raw && typeof raw === "object" && typeof (raw as { sessionId?: unknown }).sessionId === "string") {
-			const shard = raw as TraceShardFile;
-			out[shard.sessionId] = normalizeShardEntries(shard);
-		}
-	}
-	return out;
 }
 
 export function resetTraceStoreForTests(): void {

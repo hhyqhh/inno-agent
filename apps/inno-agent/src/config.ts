@@ -34,7 +34,7 @@ export function loadConfig(configPathOrDir: string): InnoConfig {
 	}
 }
 
-export function resolveConfigFilePath(configPathOrDir: string): string {
+function resolveConfigFilePath(configPathOrDir: string): string {
 	return configPathOrDir.endsWith(".json")
 		? configPathOrDir
 		: join(configPathOrDir, "config.json");

@@ -4,7 +4,7 @@ export type InnoThinkingLevel = "off" | "minimal" | "low" | "medium" | "high" | 
 export type InnoThinkingLabel = InnoThinkingLevel | "on";
 
 /** Thinking stops a model supports, as the backend resolved them. */
-export interface InnoThinkingSupport {
+interface InnoThinkingSupport {
 	/** Supported levels, lowest first. Empty when the model does not reason. */
 	thinkingLevels?: InnoThinkingLevel[];
 	/** Stops whose display name differs from the level itself. */
@@ -60,7 +60,7 @@ export interface UpsertProviderRequest {
 	preserveApiKey?: boolean;
 }
 
-export interface PersonalChannelConfig {
+interface PersonalChannelConfig {
 	enabled: boolean;
 	personalOnly?: boolean;
 	allowedUserIds?: string[];
@@ -71,7 +71,7 @@ export interface PersonalBridgeChannelConfig extends PersonalChannelConfig {
 	sidecarBaseUrl: string;
 }
 
-export interface PersonalILinkChannelConfig extends PersonalChannelConfig {
+interface PersonalILinkChannelConfig extends PersonalChannelConfig {
 	mode?: "ilink";
 }
 
@@ -90,7 +90,7 @@ export interface ChannelsSettingsPayload {
 	};
 }
 
-export type AppUpdateStatus =
+type AppUpdateStatus =
 	| "idle"
 	| "checking"
 	| "available"
@@ -126,7 +126,7 @@ export type MaxConcurrentSessions = 1 | 3 | 5 | "unlimited";
 
 export type SmartCompactPreset = "150k" | "300k" | "500k";
 
-export interface SmartCompactSettings {
+interface SmartCompactSettings {
 	enabled: boolean;
 	preset: SmartCompactPreset | "custom";
 	runtimeSupported: boolean;
@@ -266,7 +266,7 @@ export interface InnoSettings {
  * bash, yolo approves everything. Hard-deny floor applies in all three. */
 export type PermissionPolicyMode = "default" | "auto" | "yolo";
 
-export type WebAccessProviderKind = "key" | "url" | "none";
+type WebAccessProviderKind = "key" | "url" | "none";
 
 export interface WebAccessProvider {
 	id: string;

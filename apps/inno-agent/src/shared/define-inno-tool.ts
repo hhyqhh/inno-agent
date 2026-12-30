@@ -16,7 +16,7 @@ import { createLogger } from "../logger.js";
 
 const toolLogger = createLogger("tools");
 
-export interface InnoToolAnnotations {
+interface InnoToolAnnotations {
 	/** Tool only reads state and never mutates workspace files, stores, or external systems. */
 	readOnly: boolean;
 	/** Repeated invocations with identical arguments produce the same outcome without duplicate side effects. */

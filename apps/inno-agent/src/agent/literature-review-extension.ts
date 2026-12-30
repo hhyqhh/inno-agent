@@ -11,9 +11,9 @@ import {
 import { getSharedPluginLoader } from "./plugin-loader.js";
 import { loadLiteratureCitationTool } from "./literature-citation-tool.js";
 
-export const LITERATURE_SEARCH_TOOL = "pi-literature-search";
-export const LITERATURE_SELECTION_TOOL = "pi-literature-selection";
-export const LITERATURE_SYNTHESIS_TOOL = "pi-literature-synthesis";
+const LITERATURE_SEARCH_TOOL = "pi-literature-search";
+const LITERATURE_SELECTION_TOOL = "pi-literature-selection";
+const LITERATURE_SYNTHESIS_TOOL = "pi-literature-synthesis";
 
 type LiteraturePaths = Pick<RuntimePaths, "configDir" | "dataDir" | "workspaceDir">;
 type LiteratureModule = (pi: ExtensionAPI) => void | Promise<void>;

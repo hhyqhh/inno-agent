@@ -9,7 +9,7 @@ export const DEFAULT_RELEASES_URL = "https://github.com/hhyqhh/inno-agent/releas
 export const AUTO_CHECK_DELAY_MS = 10_000;
 export const AUTO_CHECK_COOLDOWN_MS = 4 * 60 * 60 * 1000;
 
-export function createInitialUpdateState(): AppUpdateState {
+function createInitialUpdateState(): AppUpdateState {
 	return {
 		status: "idle",
 		currentVersion: packageJson.version,
@@ -20,7 +20,7 @@ export function createInitialUpdateState(): AppUpdateState {
 	};
 }
 
-export interface CheckForUpdatesOptions {
+interface CheckForUpdatesOptions {
 	silent?: boolean;
 	respectCooldown?: boolean;
 }

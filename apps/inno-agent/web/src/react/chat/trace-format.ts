@@ -37,12 +37,12 @@ export function stepDuration(step: ChatTraceStep, now: number): number | undefin
 	return isOpenStatus(step.status) ? liveDuration(step.startedAt, step.endedAt, now) : undefined;
 }
 
-export function compactText(value: string, max = 180): string {
+function compactText(value: string, max = 180): string {
 	const compacted = value.replace(/[`*_#>|\[\]()]/g, "").replace(/\s+/g, " ").trim();
 	return compacted.length > max ? `${compacted.slice(0, max - 1)}…` : compacted;
 }
 
-export function firstTarget(value: unknown, depth = 0): string | undefined {
+function firstTarget(value: unknown, depth = 0): string | undefined {
 	if (depth > 4 || value == null) return undefined;
 	if (typeof value === "string") {
 		const text = value.trim();
@@ -89,7 +89,7 @@ export function textFromToolPayload(value: unknown): string | undefined {
 	return undefined;
 }
 
-export function liveToolText(value: unknown): string | undefined {
+function liveToolText(value: unknown): string | undefined {
 	const text = textFromToolPayload(value);
 	if (!text) return undefined;
 	const lines = text.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
@@ -110,7 +110,7 @@ export function localizedRequestError(message: string | undefined, t: TFunction)
 	}
 }
 
-export function localizedStepTitle(step: ChatTraceStep, t: TFunction): string {
+function localizedStepTitle(step: ChatTraceStep, t: TFunction): string {
 	if (step.kind === "system" && (step.eventType === "auto_retry_start" || step.eventType === "auto_retry_end")) {
 		// Retry events carry the SDK's diagnostic in the summary. Keep it in the details.
 		if (step.status === "error") {
@@ -461,20 +461,6 @@ function describeToolStep(step: ChatTraceStep, t: TFunction): TraceRowDisplay {
 		liveOutput,
 		fullText: joinFullText([verb, target, liveOutput]),
 	};
-}
-
-export function toolSummary(step: ChatTraceStep, t: TFunction): string {
-	return describeToolStep(step, t).fullText;
-}
-
-export function thinkingSummary(step: ChatTraceStep, durationMs: number | undefined, t: TFunction): string {
-	const duration = durationMs !== undefined
-		? t("chat.trace.duration", "持续了 {{duration}}", { duration: formatDuration(durationMs, t) })
-		: undefined;
-	const verb = step.status === "completed"
-		? t("chat.trace.thinking.completed", "思考")
-		: t("chat.trace.thinking.inProgress", "正在思考");
-	return joinFullText([verb, duration]);
 }
 
 export function describeTraceRow(step: ChatTraceStep, durationMs: number | undefined, t: TFunction): TraceRowDisplay {

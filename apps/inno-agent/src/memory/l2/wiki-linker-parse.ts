@@ -31,7 +31,7 @@ export function cleanTitle(title: string): string {
 		.replace(/\s+/g, " ");
 }
 
-export function cleanTag(tag: string): string {
+function cleanTag(tag: string): string {
 	return tag.trim().replace(/^#+/, "").replace(/\s+/g, "-").slice(0, 40);
 }
 
@@ -42,7 +42,7 @@ export function isUsefulTitle(title: string): boolean {
 	return true;
 }
 
-export function extractWikiLinks(content: string): string[] {
+function extractWikiLinks(content: string): string[] {
 	const seen = new Set<string>();
 	const titles: string[] = [];
 	const linkPattern = /\[\[([^\]]+)\]\]/g;
@@ -56,7 +56,7 @@ export function extractWikiLinks(content: string): string[] {
 	return titles;
 }
 
-export function looksLikeEntity(title: string): boolean {
+function looksLikeEntity(title: string): boolean {
 	if (/\b(et al\.?|Inc\.?|Corp\.?|Ltd\.?|LLC)\b/i.test(title)) return true;
 	if (/\b(IEEE|ACM|ISO)\b/.test(title)) return true;
 	if (/[A-Za-z]+\s+\d{4}/.test(title)) return true;

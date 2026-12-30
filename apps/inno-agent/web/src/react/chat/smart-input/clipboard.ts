@@ -3,9 +3,9 @@ import type { Slot } from "./types.js";
 import { agentRule, normalizeAgentCommand, sessionRule } from "./rules.js";
 
 export const SMART_BUBBLE_CLIPBOARD_TYPE = "application/x-inno-agent-smart-bubble";
-export const SMART_BUBBLE_CLIPBOARD_VERSION = 1;
+const SMART_BUBBLE_CLIPBOARD_VERSION = 1;
 
-export interface SmartBubbleClipboardFile {
+interface SmartBubbleClipboardFile {
 	name: string;
 	path: string;
 	/** Workspace files can be rebound by path; local files need the in-memory cache when available. */
@@ -13,7 +13,7 @@ export interface SmartBubbleClipboardFile {
 	cacheKey?: string;
 }
 
-export interface SmartBubbleClipboardBubble {
+interface SmartBubbleClipboardBubble {
 	start: number;
 	end: number;
 	word: string;
@@ -86,11 +86,11 @@ export function encodeClipboardPayloadHtml(fallbackText: string, raw: string): s
 	return `<span data-inno-smart-bubble="${escapeAttr(raw)}">${escapeAttr(fallbackText)}</span>`;
 }
 
-export function nextClipboardId(): string {
+function nextClipboardId(): string {
 	return `smart-bubble-${Date.now()}-${smartBubbleClipboardSequence++}`;
 }
 
-export function rememberClipboardFiles(clipboardId: string, files: Map<string, File>): void {
+function rememberClipboardFiles(clipboardId: string, files: Map<string, File>): void {
 	if (files.size === 0) return;
 	smartBubbleClipboardFiles.set(clipboardId, files);
 	while (smartBubbleClipboardFiles.size > 16) {

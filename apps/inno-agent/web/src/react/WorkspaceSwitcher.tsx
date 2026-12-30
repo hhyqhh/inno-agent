@@ -30,7 +30,7 @@ export type WorkspaceChoice =
 	| { kind: "temp" }
 	| { kind: "new"; name: string };
 
-export type WorkspaceSelectionKind = "workspace" | "temp" | "new";
+type WorkspaceSelectionKind = "workspace" | "temp" | "new";
 type WorkspaceSortMode = "recent" | "name";
 
 const WORKSPACE_SORT_STORAGE_KEY = "inno.workspaceSwitcherSort";

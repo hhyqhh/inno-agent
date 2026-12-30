@@ -3,7 +3,7 @@ import type { FileApplications } from "../../../src/shared/desktop-files.js";
 import type { SearchResult } from "../../../src/shared/search.js";
 import type { AppUpdateState } from "./settings.js";
 
-export type CloseDialogCopy = {
+type CloseDialogCopy = {
 	title: string;
 	message: string;
 	detail: string;
@@ -15,14 +15,14 @@ export type CloseDialogCopy = {
 	remember: string;
 };
 
-export type DesktopMenuCopy = typeof zhCN.desktop.menu;
-export type DesktopMenuAction = "newChat" | "openWorkspace" | "sidebar" | "workspace" | "terminal";
+type DesktopMenuCopy = typeof zhCN.desktop.menu;
+type DesktopMenuAction = "newChat" | "openWorkspace" | "sidebar" | "workspace" | "terminal";
 
 /**
  * Single source of truth for the Electron preload bridge (`window.innoDesktop`),
  * shared by both the main Web app and `apps/showcase`.
  */
-export type PickWorkspaceDirectoryResult =
+type PickWorkspaceDirectoryResult =
 	| { canceled: true }
 	| { canceled: false; path: string; grantToken: string }
 	| { canceled: false; error: string };

@@ -27,7 +27,7 @@ function rememberNativeImageRejection(session: AgentSession): void {
 	rejectedNativeImageModels.set(session, rejected);
 }
 
-export function modelAllowsNativeImages(session: AgentSession): boolean {
+function modelAllowsNativeImages(session: AgentSession): boolean {
 	return Boolean(
 		session.model?.input.includes("image") &&
 		!hasRejectedNativeImages(session),
@@ -76,7 +76,7 @@ function lastUserMessageIndex(messages: AgentMessages): number {
 /**
  * Image blocks anywhere in the context except the current turn's user message.
  */
-export function hasHistoryImageBlocks(messages: AgentMessages): boolean {
+function hasHistoryImageBlocks(messages: AgentMessages): boolean {
 	const currentTurn = lastUserMessageIndex(messages);
 	return messages.some((message, index) => index !== currentTurn && messageHasImageBlock(message));
 }

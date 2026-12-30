@@ -24,7 +24,7 @@ interface SkillRegistryFile {
 	disabled: string[];
 }
 
-export interface LoadedSkillsSnapshot {
+interface LoadedSkillsSnapshot {
 	skills: Array<{ filePath: string }>;
 	diagnostics: Array<{ path?: string; message: string }>;
 }

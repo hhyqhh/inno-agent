@@ -111,7 +111,7 @@ const OCCURRENCE_ISO_SUFFIX_RE = /:(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)
 const OCCURRENCE_GRACE_WINDOW_MS = 24 * 60 * 60_000;
 
 /** Parse the scheduled ISO instant embedded in an `occurrenceId`, if present. */
-export function scheduledAtFromOccurrenceId(occurrenceId: string): Date | undefined {
+function scheduledAtFromOccurrenceId(occurrenceId: string): Date | undefined {
 	const match = OCCURRENCE_ISO_SUFFIX_RE.exec(occurrenceId);
 	if (!match) return undefined;
 	const ms = Date.parse(match[1]);

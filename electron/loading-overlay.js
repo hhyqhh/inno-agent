@@ -1,4 +1,4 @@
-export const DEFAULT_LOADING_TIMINGS = {
+const DEFAULT_LOADING_TIMINGS = {
   minAnimationMs: 200,
   exitDurationMs: 180,
   fallbackTimeoutMs: 4500,

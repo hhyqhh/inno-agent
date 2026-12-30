@@ -41,7 +41,7 @@ export interface SkillPackDefinition {
 	skillIds: readonly string[];
 }
 
-export const PACK_BATCH_SIZE = 3;
+const PACK_BATCH_SIZE = 3;
 
 export const SKILL_PACKS: readonly SkillPackDefinition[] = [
 	{
@@ -182,7 +182,7 @@ export const SKILL_PACKS: readonly SkillPackDefinition[] = [
 ];
 
 /** Curated default ordering used by the "Recommended" sort option. */
-export const RECOMMENDED_SKILL_ORDER: readonly string[] = [
+const RECOMMENDED_SKILL_ORDER: readonly string[] = [
 	"edu-solid-geometry",
 	"storm-research",
 	"baoyu-comic",

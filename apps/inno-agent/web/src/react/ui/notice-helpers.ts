@@ -87,7 +87,7 @@ export function needsNoticeTicker(list: readonly NoticeItem[]): boolean {
 	);
 }
 
-export function noticeActionVisuallyEqual(a: NoticeAction | undefined, b: NoticeAction | undefined): boolean {
+function noticeActionVisuallyEqual(a: NoticeAction | undefined, b: NoticeAction | undefined): boolean {
 	if (a === b) return true;
 	if (!a || !b) return false;
 	return (

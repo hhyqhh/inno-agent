@@ -16,12 +16,12 @@ import type { ModelSwitchNotice, TurnModelConfig } from "../shared/session-model
 import { resolveContainedPath, resolveContainedPathAsync } from "../utils/path-safety.js";
 import { THINKING_LEVELS } from "../shared/thinking-settings.js";
 
-export const BTW_STATE_VERSION = 1 as const;
+const BTW_STATE_VERSION = 1 as const;
 export const GLOBAL_BTW_SESSION_ID = "__global__";
 export const BTW_INTERRUPTED_ERROR = "回答在应用关闭时中断，请重试";
 export const MAX_CACHED_BTW_SESSIONS = 32;
 
-export type BtwExchangeStatus = "pending" | "done" | "error";
+type BtwExchangeStatus = "pending" | "done" | "error";
 
 export interface BtwExchangeState {
 	id: string;
@@ -58,14 +58,14 @@ export interface BtwSessionState {
 	tabs: BtwTabState[];
 }
 
-export interface BtwWindowGeometry {
+interface BtwWindowGeometry {
 	x: number;
 	y: number;
 	width: number;
 	height: number;
 }
 
-export interface BtwGlobalState {
+interface BtwGlobalState {
 	version: typeof BTW_STATE_VERSION;
 	window: BtwWindowGeometry;
 	windowInitialized: boolean;
@@ -73,7 +73,7 @@ export interface BtwGlobalState {
 	docked: boolean;
 }
 
-export interface BtwPersistedState extends BtwGlobalState {
+interface BtwPersistedState extends BtwGlobalState {
 	sessions: Record<string, BtwSessionState>;
 }
 
@@ -112,7 +112,7 @@ export function btwGlobalStatePath(dataDir: string): string {
 	return join(dataDir, "sessions", "btw-global.json");
 }
 
-export function btwSessionDir(dataDir: string): string {
+function btwSessionDir(dataDir: string): string {
 	return join(dataDir, "sessions", "btw");
 }
 

@@ -20,7 +20,7 @@ import { MenuOption, PopoverContent } from "../ui/index.js";
 import { kindFromName } from "./smart-input/kinds.js";
 import type { ComposerActionEntry, ComposerActionGroup } from "./composer-action-menu-utils.js";
 
-export type ComposerActionMenuMode = "plus" | "context" | "skill";
+type ComposerActionMenuMode = "plus" | "context" | "skill";
 
 export interface ComposerActionMenuProps {
 	mode: ComposerActionMenuMode;

@@ -38,7 +38,7 @@ function isRetrieval(evidence: LearningEvidence): boolean {
 		|| evidence.kind === "transfer";
 }
 
-export function calculateRetrievability(
+function calculateRetrievability(
 	lastSuccessfulRetrievalAt: string | undefined,
 	stabilityDays: number,
 	asOf: Date,
@@ -92,13 +92,13 @@ function stateDescription(state: DerivedKnowledgeState): { diagnosis: string; ne
 	}
 }
 
-export interface ProjectKnowledgeStateOptions {
+interface ProjectKnowledgeStateOptions {
 	asOf?: Date;
 	hasActiveMisconception?: boolean;
 	activeMisconceptionIds?: string[];
 }
 
-export function projectKnowledgeState(
+function projectKnowledgeState(
 	base: KnowledgeState | undefined,
 	conceptId: string,
 	evidence: LearningEvidence[],

@@ -4,7 +4,7 @@ import { extname, relative, sep } from "node:path";
 import { ifNoneMatchMatches } from "./http-helpers.js";
 import { isWithin, resolveContainedPathAsync } from "../utils/path-safety.js";
 
-export const MIME_TYPES: Record<string, string> = {
+const MIME_TYPES: Record<string, string> = {
 	".html": "text/html; charset=utf-8",
 	".js": "application/javascript; charset=utf-8",
 	".mjs": "application/javascript; charset=utf-8",
@@ -23,17 +23,17 @@ export const MIME_TYPES: Record<string, string> = {
 	".woff2": "font/woff2",
 };
 
-export function isHashedStaticAsset(filePath: string, staticRoot: string): boolean {
+function isHashedStaticAsset(filePath: string, staticRoot: string): boolean {
 	const rel = relative(staticRoot, filePath).split(sep).join("/");
 	return /^assets\/.+-[A-Za-z0-9_-]{8,}\.[^.]+$/.test(rel);
 }
 
-export function acceptEncodingHeader(req: HttpReq): string {
+function acceptEncodingHeader(req: HttpReq): string {
 	const value = req.headers["accept-encoding"];
 	return Array.isArray(value) ? value.join(",") : value ?? "";
 }
 
-export function encodingAccepted(acceptEncoding: string, encoding: "br" | "gzip"): boolean {
+function encodingAccepted(acceptEncoding: string, encoding: "br" | "gzip"): boolean {
 	let wildcardQ: number | undefined;
 	for (const part of acceptEncoding.split(",")) {
 		const [rawToken, ...params] = part.trim().split(";");

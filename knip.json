@@ -1,19 +1,15 @@
 {
 	"$schema": "https://unpkg.com/knip@5/schema.json",
 	"ignore": [
-		"runtime/**",
-		"workspace/**",
-		"dist/**",
-		"dist-electron/**",
-		"vendor/**",
-		"scripts/content-hub-server/**",
-		"apps/inno-agent/presets/**",
-		"apps/inno-agent/scripts/**"
+		"scripts/content-hub-server/**"
 	],
+	"ignoreExportsUsedInFile": {
+		"interface": true,
+		"type": true
+	},
 	"workspaces": {
 		".": {
 			"entry": [
-				"electron/main.js",
 				"electron/preload.cjs",
 				"scripts/*.{js,cjs,mjs,ts}"
 			],
@@ -24,41 +20,57 @@
 			"ignoreDependencies": [
 				"inno-agent",
 				"shx",
-				"tsx",
 				"tailwindcss",
-				"@tailwindcss/vite",
-				"xlsx"
+				"xlsx",
+				"builder-util",
+				"sharp"
+			],
+			"ignoreBinaries": [
+				"rsvg-convert",
+				"magick",
+				"iconutil"
 			]
 		},
 		"apps/inno-agent": {
 			"entry": [
-				"src/cli.ts",
-				"src/server.ts",
 				"src/agent/worker-entry.ts"
 			],
 			"project": [
 				"src/**/*.ts"
+			],
+			"ignoreDependencies": [
+				"@gotgenes/pi-permission-system",
+				"@injaneity/pi-computer-use",
+				"@juicesharp/rpiv-todo",
+				"pi-literature-review",
+				"pi-mcp-adapter",
+				"pi-sandbox",
+				"pi-web-access"
 			]
 		},
 		"apps/inno-agent/web": {
 			"entry": [
-				"src/main.tsx",
-				"vite.config.ts"
+				"src/main.tsx"
 			],
 			"project": [
 				"src/**/*.{ts,tsx}"
 			],
 			"ignoreDependencies": [
-				"@tailwindcss/vite"
+				"@uiw/react-markdown-preview",
+				"rehype-sanitize",
+				"@openuidev/react-components",
+				"@codemirror/commands"
 			]
 		},
 		"apps/showcase": {
 			"entry": [
-				"src/main.tsx",
-				"vite.config.ts"
+				"src/main.tsx"
 			],
 			"project": [
 				"src/**/*.{ts,tsx}"
+			],
+			"ignoreDependencies": [
+				"zustand"
 			]
 		}
 	}

@@ -78,7 +78,7 @@ function parseStringHeaders(value: unknown): Record<string, string> | undefined 
 	return Object.keys(headers).length > 0 ? headers : undefined;
 }
 
-export function parseProviderPayload(body: Record<string, unknown>): {
+function parseProviderPayload(body: Record<string, unknown>): {
 	providerId: string;
 	previousProviderId?: string;
 	renamedModel?: { from: string; to: string };

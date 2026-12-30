@@ -4,7 +4,7 @@ import { resolveContainedPathAsync } from "../utils/path-safety.js";
 import { normalizeWorkspaceRelativePath } from "../utils/file-helpers.js";
 import type { AttachmentBinding, AttachmentFileKind, AttachmentRef, ChatAttachments, SessionReference } from "../shared/attachments.js";
 
-export type { AttachmentBinding, AttachmentFileKind, AttachmentRef, ChatAttachments, SessionReference };
+export type { ChatAttachments };
 
 /**
  * Structured chat attachments (便捷输入 / plain file attachments).

@@ -47,7 +47,7 @@ export function agentDisplayName(slot: Slot, agentCommandLabel?: (command: strin
 	return command.startsWith("skill:") ? command.slice("skill:".length) : command;
 }
 
-export function agentBubbleHint(commandValue: string, labels: Record<string, string>): string {
+function agentBubbleHint(commandValue: string, labels: Record<string, string>): string {
 	const command = normalizeAgentCommand(commandValue);
 	if (command === "recall") return labels.agentCommandRecallHint ?? "";
 	if (command === "remember") return labels.agentCommandRememberHint ?? "";
@@ -55,7 +55,7 @@ export function agentBubbleHint(commandValue: string, labels: Record<string, str
 	return "";
 }
 
-export function agentIconMarkup(commandValue: string): string {
+function agentIconMarkup(commandValue: string): string {
 	const command = normalizeAgentCommand(commandValue);
 	const paths = command.startsWith("skill:")
 		? '<path d="m13 2-10 12h9l-1 8 10-12h-9z" />'
@@ -75,7 +75,7 @@ export function sessionDisplayName(slot: Slot): string {
 	return chars.length > 24 ? `${chars.slice(0, 24).join("")}…` : raw;
 }
 
-export function sessionIconMarkup(): string {
+function sessionIconMarkup(): string {
 	return '<svg class="inno-smart-agent-mark" viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" /></svg>';
 }
 
@@ -83,14 +83,14 @@ function ruleAccepts(rule: SmartInputRule, name: string): boolean {
 	return nameMatchesRule(name, rule);
 }
 
-export interface KwHitGeometry {
+interface KwHitGeometry {
 	left: number;
 	top: number;
 	width: number;
 	height: number;
 }
 
-export interface SlotChipGeometry {
+interface SlotChipGeometry {
 	left: number;
 	top: number;
 	width: number;
@@ -100,7 +100,7 @@ export interface SlotChipGeometry {
 	spanHeight: number;
 }
 
-export function measureKwHitGeometry(spans: HTMLElement[]): KwHitGeometry {
+function measureKwHitGeometry(spans: HTMLElement[]): KwHitGeometry {
 	const first = spans[0]!;
 	const last = spans[spans.length - 1]!;
 	const firstRect = first.getBoundingClientRect();
@@ -144,7 +144,7 @@ function applyBoxStyle(el: HTMLElement, left: number, top: number, width: number
 	}
 }
 
-export function slotChipSignature(slot: Slot, agentCommandLabel?: (command: string) => string): string {
+function slotChipSignature(slot: Slot, agentCommandLabel?: (command: string) => string): string {
 	const kind = slot.bubbleType ?? "file";
 	const label = kind === "agent"
 		? agentDisplayName(slot, agentCommandLabel)
@@ -369,7 +369,7 @@ export function repositionHitElements(
 	return tokRects;
 }
 
-export function measureSlotChipGeometry(span: HTMLElement, mirror?: HTMLElement, premeasuredMirrorRect?: DOMRect): SlotChipGeometry {
+function measureSlotChipGeometry(span: HTMLElement, mirror?: HTMLElement, premeasuredMirrorRect?: DOMRect): SlotChipGeometry {
 	const mirrorRect = premeasuredMirrorRect ?? mirror?.getBoundingClientRect();
 	if (mirrorRect && mirrorRect.width > 0 && typeof span.getClientRects === "function") {
 		const rects = span.getClientRects();
@@ -412,7 +412,7 @@ export function measureSlotChipGeometry(span: HTMLElement, mirror?: HTMLElement,
 }
 
 /** Build one interactive keyword hit-zone button positioned over its mirror spans. */
-export function buildKwHitButton(host: HitLayerHost, spans: HTMLElement[], kw: KwRange, premeasured?: KwHitGeometry): HTMLElement {
+function buildKwHitButton(host: HitLayerHost, spans: HTMLElement[], kw: KwRange, premeasured?: KwHitGeometry): HTMLElement {
 	const button = document.createElement("button");
 	const spanSelector = `span.inno-smart-kw[data-smart-kw-start="${kw.start}"][data-smart-kw-end="${kw.end}"]`;
 	const currentSpans = (): HTMLElement[] => Array.from(host.mirror.querySelectorAll<HTMLElement>(spanSelector));
@@ -544,7 +544,7 @@ function bindChipRemoveButton(remove: HTMLButtonElement, chip: HTMLElement, slot
 }
 
 /** Build one interactive inline bubble chip aligned to its mirror token span. */
-export function buildSlotChipElement(host: HitLayerHost, span: HTMLElement, slot: Slot, selected: boolean, premeasured?: SlotChipGeometry): HTMLElement {
+function buildSlotChipElement(host: HitLayerHost, span: HTMLElement, slot: Slot, selected: boolean, premeasured?: SlotChipGeometry): HTMLElement {
 	const chip = document.createElement("div");
 	const isAgent = slot.bubbleType === "agent";
 	const isSession = slot.bubbleType === "session";

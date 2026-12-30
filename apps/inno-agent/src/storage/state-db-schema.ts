@@ -27,7 +27,7 @@ export const DEFAULT_INTERRUPTED_REASON = "Server restarted before turn complete
 
 export type StateDbWarnHandler = (message: string, err?: unknown) => void;
 
-export type TurnLedgerStatus = "queued" | "running" | "completed" | "error" | "aborted" | "interrupted";
+type TurnLedgerStatus = "queued" | "running" | "completed" | "error" | "aborted" | "interrupted";
 
 export interface TurnLedgerRow {
 	turnId: string;
@@ -108,13 +108,8 @@ export interface WorkspaceActivitySessionRow {
 	trackingIncomplete?: boolean;
 }
 
-export interface StateDbDiagnostics {
-	enabled: boolean;
-	schemaVersion: number;
-}
-
 export type OperationKind = "question" | "permission" | "channel_outbox";
-export type OperationStatus = "pending" | "completed" | "cancelled" | "failed";
+type OperationStatus = "pending" | "completed" | "cancelled" | "failed";
 
 export interface OperationLedgerRow {
 	kind: OperationKind;

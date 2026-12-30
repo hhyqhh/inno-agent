@@ -1,13 +1,13 @@
 import type { ChatStreamEvent, ChatToolRecord, ChatTraceStep } from "../types/chat.js";
 
-export interface PreloadedSkillMeta {
+interface PreloadedSkillMeta {
 	name: string;
 	description?: string;
 	path?: string;
 	source?: string;
 }
 
-export interface DetectedSkillRead {
+interface DetectedSkillRead {
 	skillName: string;
 	skillPath: string;
 	skillSource?: string;
@@ -75,7 +75,7 @@ function pathsMatch(a: string, b: string): boolean {
  * so both live streams and historical trace replays surface the skill invocation
  * instead of burying it inside a collapsed file-read run.
  */
-export function detectSkillFromReadArgs(
+function detectSkillFromReadArgs(
 	toolName: string | undefined,
 	args: unknown,
 	argsText: string | undefined,
@@ -112,7 +112,7 @@ export function detectSkillFromReadArgs(
 	};
 }
 
-export function promoteStepToSkill(step: ChatTraceStep, detected: DetectedSkillRead): ChatTraceStep {
+function promoteStepToSkill(step: ChatTraceStep, detected: DetectedSkillRead): ChatTraceStep {
 	return {
 		...step,
 		kind: "skill",

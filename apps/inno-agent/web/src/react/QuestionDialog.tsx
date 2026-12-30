@@ -6,7 +6,7 @@ import type { PendingQuestion, QuestionAnswer, QuestionData, QuestionnaireResult
 import { useChatStore } from "../stores/chat-store.js";
 import { normalizeMarkdownMath } from "../utils/markdown-math.js";
 import { MarkdownArtifact } from "./MarkdownArtifact.js";
-import { AnsweredQuestionCard, OptionRow } from "./chat/AnsweredQuestionCard.js";
+import { OptionRow } from "./chat/AnsweredQuestionCard.js";
 import {
 	buildNextBlankIndex,
 	captureBadgeFlight,
@@ -23,7 +23,6 @@ import { QuestionCard } from "./chat/QuestionCard.js";
 
 // Re-exported so existing import sites keep working; the component itself
 // lives in the pure chat/ module (no store/api imports allowed there).
-export { AnsweredQuestionCard };
 
 function toggleOptionAnswer(
 	q: QuestionData,

@@ -57,13 +57,13 @@ export function previewTabKey(tab: Pick<WorkspacePreviewTab, "path" | "workspace
 // Workspace file paths are relative; this absolute key cannot collide with one.
 // It is also the prefix of every start-tab key: the tab strip's "+" mints a new
 // key (`<prefix>#<n>`) per click so multiple start pages can coexist.
-export const WORKSPACE_START_TAB = "/__inno_start__";
+const WORKSPACE_START_TAB = "/__inno_start__";
 export const WORKSPACE_CONVERSATION_TAB = "/__inno_conversation__";
-export const WORKSPACE_BTW_TAB_PREFIX = "/__inno_btw__/";
+const WORKSPACE_BTW_TAB_PREFIX = "/__inno_btw__/";
 export function btwTabKey(tabId: string): string { return `${WORKSPACE_BTW_TAB_PREFIX}${tabId}`; }
 export function isBtwTabKey(key: string): boolean { return key.startsWith(WORKSPACE_BTW_TAB_PREFIX); }
 export function btwTabIdFromKey(key: string): string { return key.slice(WORKSPACE_BTW_TAB_PREFIX.length); }
-export const WORKSPACE_TERMINAL_TAB_PREFIX = "/__inno_terminal__/";
+const WORKSPACE_TERMINAL_TAB_PREFIX = "/__inno_terminal__/";
 export function terminalTabKey(tabId: string): string { return `${WORKSPACE_TERMINAL_TAB_PREFIX}${tabId}`; }
 export function isTerminalTabKey(key: string): boolean { return key.startsWith(WORKSPACE_TERMINAL_TAB_PREFIX); }
 export function terminalTabIdFromKey(key: string): string { return key.slice(WORKSPACE_TERMINAL_TAB_PREFIX.length); }
@@ -83,8 +83,8 @@ export interface RecentWorkspaceFile {
 	openedAt: number;
 }
 
-export type WorkspaceSurface = "conversation" | "preview" | "btw" | "terminal";
-export type WordEditCloseGuard = (tabKey: string) => boolean;
+type WorkspaceSurface = "conversation" | "preview" | "btw" | "terminal";
+type WordEditCloseGuard = (tabKey: string) => boolean;
 
 const emptyFilePreview = (): FilePreviewState => ({
 	file: null,

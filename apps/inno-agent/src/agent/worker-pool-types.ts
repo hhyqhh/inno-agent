@@ -79,12 +79,12 @@ export interface ActiveTurnHandle {
 	}) => void;
 }
 
-export interface PendingOpHandle {
+interface PendingOpHandle {
 	resolve: (data: unknown) => void;
 	reject: (err: Error) => void;
 }
 
-export interface PendingSteerHandle {
+interface PendingSteerHandle {
 	resolve: (ok: boolean) => void;
 	timer: ReturnType<typeof setTimeout>;
 }

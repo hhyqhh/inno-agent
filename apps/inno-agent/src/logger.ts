@@ -17,12 +17,12 @@ const pinoCaller = _pinoCaller as unknown as (logger: pino.Logger) => pino.Logge
 /** Default number of days to retain rotated `server-YYYY-MM-DD[.N].log` files. */
 export const DEFAULT_LOG_RETENTION_DAYS = 30;
 /** Default per-file size cap (20 MiB) before rolling to a `.N.log` shard. */
-export const DEFAULT_LOG_MAX_FILE_BYTES = 20 * 1024 * 1024;
+const DEFAULT_LOG_MAX_FILE_BYTES = 20 * 1024 * 1024;
 /** Default total directory size quota (200 MiB) per log file family. */
-export const DEFAULT_LOG_MAX_TOTAL_BYTES = 200 * 1024 * 1024;
+const DEFAULT_LOG_MAX_TOTAL_BYTES = 200 * 1024 * 1024;
 
 /** Default rotation/retention bounds for the `channels-*` log family. */
-export const CHANNELS_LOG_DEFAULTS = {
+const CHANNELS_LOG_DEFAULTS = {
 	prefix: "channels",
 	maxBytesPerFile: 10 * 1024 * 1024,
 	maxTotalBytes: 50 * 1024 * 1024,
@@ -43,7 +43,7 @@ function buildLogFileRegex(prefix: string): RegExp {
  * Redaction paths applied to every log entry before serialization so secrets
  * accidentally attached to error/config objects never hit disk.
  */
-export const LOG_REDACT_PATHS: string[] = [
+const LOG_REDACT_PATHS: string[] = [
 	"apiKey",
 	"api_key",
 	"token",
@@ -145,7 +145,7 @@ export function sanitizeHomePath(value: string, homeDir: string = homedir()): st
  * Resolve the log directory from INNO_DATA_DIR env var.
  * Falls back to ~/.inno-agent/data/log.
  */
-export function getLogDir(): string {
+function getLogDir(): string {
 	const dataDir = process.env.INNO_DATA_DIR;
 	if (dataDir) return join(dataDir, "log");
 	return join(homedir(), ".inno-agent", "data", "log");
@@ -171,7 +171,7 @@ export function resolveLogRetentionDays(
  * - Unset / invalid → fallback
  * - <= 0 → 0 (disables that limit)
  */
-export function resolveLogByteLimit(raw: string | undefined, fallback: number): number {
+function resolveLogByteLimit(raw: string | undefined, fallback: number): number {
 	if (raw === undefined || raw.trim() === "") return fallback;
 	const parsed = Number.parseInt(raw, 10);
 	if (!Number.isFinite(parsed)) return fallback;
@@ -565,7 +565,7 @@ export function createAppLogger(options: CreateAppLoggerOptions = {}): pino.Logg
  * Create an isolated file-family logger (e.g. `channels-YYYY-MM-DD[.N].log`)
  * with its own rotation and disk-quota caps under `<INNO_DATA_DIR>/log/`.
  */
-export function createScopedFileLogger(options: {
+function createScopedFileLogger(options: {
 	prefix: string;
 	module?: string;
 	maxBytesPerFile?: number;

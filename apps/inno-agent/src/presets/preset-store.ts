@@ -51,7 +51,7 @@ function isValidPresetId(id: string): boolean {
 }
 
 /** Absolute path to the local preset cache directory. */
-export function presetsDir(paths: RuntimePaths): string {
+function presetsDir(paths: RuntimePaths): string {
 	return paths.presetCacheDir;
 }
 
@@ -60,7 +60,7 @@ export function presetsDir(paths: RuntimePaths): string {
  * code root). Used as an offline fallback / seed when the remote hub has no
  * presets yet, so the app still shows its built-in templates.
  */
-export function bundledPresetsDir(paths: RuntimePaths): string {
+function bundledPresetsDir(paths: RuntimePaths): string {
 	return join(paths.codeDir, "presets");
 }
 
@@ -181,7 +181,7 @@ export async function listRemotePresets(source: RemoteContentSource, forceRefres
  * the content source on first use (or when `forceRefresh` is set). Returns the
  * absolute cache directory. Throws if the preset is unknown / invalid.
  */
-export async function ensurePresetCached(
+async function ensurePresetCached(
 	paths: RuntimePaths,
 	source: RemoteContentSource,
 	presetId: string,

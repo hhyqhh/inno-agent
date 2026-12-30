@@ -41,7 +41,7 @@ const MIN_COMMUNITY_SIZE = 3;
  */
 export const OVERVIEW_PATH = wikiPathJoin("wiki", "analysis", "overview.md");
 
-export interface WikiGraphNode {
+interface WikiGraphNode {
 	id: string;
 	title: string;
 	type: string;
@@ -51,14 +51,14 @@ export interface WikiGraphNode {
 	/** Louvain community id (page nodes only). */
 	community?: number;
 }
-export interface WikiGraphEdge {
+interface WikiGraphEdge {
 	source: string;
 	target: string;
 	type: "link" | "tag";
 	/** Relative relevance used by graph layout and rendering. */
 	weight: number;
 }
-export interface WikiGraphMaintenance {
+interface WikiGraphMaintenance {
 	/** `[[links]]` that resolve to no page. */
 	missing: { from: string; link: string }[];
 	/** Page paths with no resolved link in or out. */
@@ -68,7 +68,7 @@ export interface WikiGraphMaintenance {
 	/** Page paths flagged `contested: true`. */
 	contested: string[];
 }
-export interface WikiGraphCommunities {
+interface WikiGraphCommunities {
 	count: number;
 	modularity: number;
 	lowCohesion: { community: number; cohesion: number; size: number }[];

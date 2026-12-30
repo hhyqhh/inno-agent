@@ -225,7 +225,7 @@ export function downloadBlob(filename: string, blob: Blob): void {
 }
 
 /** Escape-to-close + body scroll lock shared by the fullscreen overlays. */
-export function useFullscreenDialog(open: boolean, onClose: () => void): void {
+function useFullscreenDialog(open: boolean, onClose: () => void): void {
 	const onCloseRef = useRef(onClose);
 	onCloseRef.current = onClose;
 

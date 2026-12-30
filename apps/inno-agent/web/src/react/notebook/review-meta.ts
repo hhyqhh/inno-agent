@@ -50,7 +50,7 @@ export const REVIEW_TYPE_ACCENT: Record<ReviewType, { dot: string; labelClass: s
 	},
 };
 
-export const OPTION_LABEL_KEYS: Readonly<Record<string, string>> = {
+const OPTION_LABEL_KEYS: Readonly<Record<string, string>> = {
 	"create page": "notebook.reviews.options.createPage",
 	skip: "notebook.reviews.options.skip",
 	merge: "notebook.reviews.options.merge",

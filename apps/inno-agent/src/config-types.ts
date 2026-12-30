@@ -1,7 +1,7 @@
 import type { ModelThinkingLevel } from "@earendil-works/pi-ai";
 
-export type InnoProviderApi = "openai-completions" | "openai-responses" | "anthropic-messages" | string;
-export type InnoModelInput = "text" | "image";
+type InnoProviderApi = "openai-completions" | "openai-responses" | "anthropic-messages" | string;
+type InnoModelInput = "text" | "image";
 
 export interface InnoModelConfig {
 	id: string;
@@ -168,12 +168,12 @@ export interface InnoSidebarState {
 	collapsedSections?: { pinned: boolean; projects: boolean; recent: boolean };
 }
 
-export type InnoNarrowWindowPanelMode = "expand" | "direct";
-export type InnoUiScale = "comfortable" | "compact";
-export type InnoReduceMotion = "system" | "on" | "off";
-export type InnoTaskProcessDisplay = "summary" | "expanded" | "collapsed";
-export type InnoInteractionBehavior = "queue" | "steer";
-export type InnoSendKeyBehavior = "enter" | "mod-enter";
+type InnoNarrowWindowPanelMode = "expand" | "direct";
+type InnoUiScale = "comfortable" | "compact";
+type InnoReduceMotion = "system" | "on" | "off";
+type InnoTaskProcessDisplay = "summary" | "expanded" | "collapsed";
+type InnoInteractionBehavior = "queue" | "steer";
+type InnoSendKeyBehavior = "enter" | "mod-enter";
 export type MaxConcurrentSessions = 1 | 3 | 5 | "unlimited";
 export const DEFAULT_MAX_CONCURRENT_SESSIONS: MaxConcurrentSessions = 3;
 

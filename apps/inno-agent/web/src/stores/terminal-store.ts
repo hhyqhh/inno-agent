@@ -2,7 +2,7 @@ import { create } from "zustand";
 import { closeTerminalSession, createTerminalSession, terminalWsUrl } from "../api/terminal.js";
 import type { ClientTerminalEvent, ServerTerminalEvent } from "../types/terminal.js";
 
-export type TerminalPlacement = "drawer" | "docked";
+type TerminalPlacement = "drawer" | "docked";
 
 export type TerminalStatus =
 	| "idle"
@@ -26,12 +26,12 @@ export interface TerminalTabSnapshot {
 	lastCommand: string | null;
 }
 
-export interface TerminalTabOutputEvent {
+interface TerminalTabOutputEvent {
 	tabId: string;
 	data: string;
 }
 
-export interface TerminalTabClearEvent {
+interface TerminalTabClearEvent {
 	tabId: string;
 }
 
@@ -91,7 +91,7 @@ function toSnapshot(tab: TerminalTabRecord): TerminalTabSnapshot {
 	};
 }
 
-export interface TerminalStoreState {
+interface TerminalStoreState {
 	drawerOpen: boolean;
 	activeDrawerTabId: string | null;
 	activeDockedTabId: string | null;
@@ -126,7 +126,7 @@ export interface TerminalStoreState {
 	disconnect: () => Promise<void>;
 }
 
-export function createTerminalStore() {
+function createTerminalStore() {
 	let drawerOpen = false;
 	let activeDrawerTabId: string | null = null;
 	let activeDockedTabId: string | null = null;

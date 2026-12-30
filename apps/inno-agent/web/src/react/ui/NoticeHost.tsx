@@ -16,13 +16,12 @@ import {
 	needsNoticeTicker,
 	type NoticeAction,
 	type NoticeItem,
-	type NoticeKind,
 	type NoticeOptions,
 	type NoticeScope,
 	type NoticeTone,
 } from "./notice-helpers.js";
 
-export type { NoticeAction, NoticeKind, NoticeOptions, NoticeScope, NoticeTone };
+export type { NoticeOptions };
 
 const MAX_VISIBLE = 3;
 const EXIT_DURATION_MS = 430;

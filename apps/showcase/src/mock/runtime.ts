@@ -96,7 +96,7 @@ function sortTreeNodes(nodes: WorkspaceTreeNode[]): void {
 	}
 }
 
-export class MockBackend {
+class MockBackend {
 	cases: CaseMeta[] = [];
 	private docs = new Map<string, CaseDoc>();
 	currentCaseId: string | null = null;

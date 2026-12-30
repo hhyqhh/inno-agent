@@ -50,7 +50,7 @@ export function readAttachmentsMetadata(dataDir: string): SessionAttachmentsMeta
 }
 
 /** Non-blocking variant for HTTP routes so cache cold-starts do not block the event loop. */
-export async function readAttachmentsMetadataAsync(dataDir: string): Promise<SessionAttachmentsMetadata> {
+async function readAttachmentsMetadataAsync(dataDir: string): Promise<SessionAttachmentsMetadata> {
 	const path = attachmentsMetadataPath(dataDir);
 	const diskRev = await getFileRevisionAsync(path);
 	if (cache && cache.dataDir === dataDir && (hasPendingJsonWrite(path) || diskRev === cache.revision)) {
@@ -107,7 +107,7 @@ async function mutateAttachmentsMetadataAsync(
 	);
 }
 
-export function attachmentsMetadataPath(dataDir: string): string {
+function attachmentsMetadataPath(dataDir: string): string {
 	return `${dataDir}/sessions/attachments.json`.replaceAll("\\", "/");
 }
 

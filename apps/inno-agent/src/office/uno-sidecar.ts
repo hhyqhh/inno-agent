@@ -50,7 +50,7 @@ export interface UnoCallResult<T = unknown> {
 	error?: string;
 }
 
-export class UnoEngineUnavailableError extends Error {
+class UnoEngineUnavailableError extends Error {
 	constructor(message: string) {
 		super(message);
 		this.name = "UnoEngineUnavailableError";

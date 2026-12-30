@@ -4,9 +4,9 @@ import type { InnoConfig } from "../config.js";
 import type { DiagnosticsSnapshot } from "./diagnostics.js";
 import { redactLogSecrets } from "../utils/redact-log-secret.js";
 
-export type DiagnosticLogFamily = "server" | "channels" | "electron";
+type DiagnosticLogFamily = "server" | "channels" | "electron";
 
-export interface DiagnosticLogFileEntry {
+interface DiagnosticLogFileEntry {
 	family: DiagnosticLogFamily;
 	fileName: string;
 	sizeBytes: number;
@@ -14,7 +14,7 @@ export interface DiagnosticLogFileEntry {
 	content: string;
 }
 
-export interface DiagnosticClientLogEntry {
+interface DiagnosticClientLogEntry {
 	time: string;
 	level: string;
 	scope: string;

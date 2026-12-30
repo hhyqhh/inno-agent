@@ -64,7 +64,7 @@ export interface FollowUpItem {
 	createdAt: number;
 }
 
-export interface PendingComposerSkill {
+interface PendingComposerSkill {
 	key: string;
 	prompt?: string;
 	displayName?: string;

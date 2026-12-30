@@ -25,7 +25,7 @@ function isLikelyBase64(input: string): boolean {
 	return BASE64_SAMPLE_RE.test(sample);
 }
 
-export function isInlineBinaryContentBlock(block: unknown): boolean {
+function isInlineBinaryContentBlock(block: unknown): boolean {
 	if (!block || typeof block !== "object") return false;
 	const rec = block as Record<string, unknown>;
 	const data = rec.data;

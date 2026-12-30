@@ -86,7 +86,7 @@ export function collapseExpandedSkillMessage(text: string): string | null {
 	return args ? `/skill:${name} ${args}` : `/skill:${name}`;
 }
 
-export function stripSkillFrontmatter(markdown: string): string {
+function stripSkillFrontmatter(markdown: string): string {
 	return markdown.replace(FRONTMATTER_RE, "").trim();
 }
 

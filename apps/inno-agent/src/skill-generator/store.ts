@@ -8,7 +8,7 @@ import type { SkillGeneratorMethod } from "./methods.js";
 const SKILL_NAME_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const MAX_SKILL_CHARS = 64_000;
 
-export interface SkillGeneratorMetadata {
+interface SkillGeneratorMetadata {
 	generator: "inno-skill-generator";
 	version: number;
 	method: SkillGeneratorMethod;
@@ -46,7 +46,7 @@ export interface SaveGeneratedSkillResult {
 	metadata: SkillGeneratorMetadata;
 }
 
-export function validateSkillName(name: string): string {
+function validateSkillName(name: string): string {
 	const normalized = name.trim();
 	if (!SKILL_NAME_RE.test(normalized) || normalized.length > 64) {
 		throw new Error("技能名称必须是 1–64 位小写字母、数字或连字符，例如 research-summary。");

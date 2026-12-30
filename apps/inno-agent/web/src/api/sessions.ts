@@ -3,7 +3,6 @@ import type { UnfinishedTurnSummary } from "../../../src/shared/session-model.js
 import { apiFetch } from "./client.js";
 import type { ChatMessage } from "../types/chat.js";
 
-export type { UnfinishedTurnSummary };
 
 export type SessionChannel = "cli" | "web" | "feishu" | "qq" | "wechat" | "scheduler" | "unknown";
 
@@ -28,7 +27,7 @@ export interface SessionMeta {
 	lastUnfinishedTurn?: UnfinishedTurnSummary;
 }
 
-export interface PendingQuestionData {
+interface PendingQuestionData {
 	questionId: string;
 	sessionId: string;
 	turnId: string;

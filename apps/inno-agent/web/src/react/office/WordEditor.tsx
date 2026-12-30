@@ -53,7 +53,7 @@ interface WordEditorProps {
 }
 
 /** Inline DOCX editor for the workspace preview pane; the pane owns the chrome. */
-export const WordEditor = memo(forwardRef<WordEditorHandle, WordEditorProps>(function WordEditor({ file, workspaceId, active = true, onClose }: WordEditorProps, ref) {
+const WordEditor = memo(forwardRef<WordEditorHandle, WordEditorProps>(function WordEditor({ file, workspaceId, active = true, onClose }: WordEditorProps, ref) {
 	const { t, i18n } = useTranslation();
 	const theme = useThemeStore((s) => s.current);
 	const editorRef = useRef<DocxEditorRef | null>(null);

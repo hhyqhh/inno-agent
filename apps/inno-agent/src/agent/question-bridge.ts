@@ -4,7 +4,7 @@ import { incCounter } from "../telemetry/local-telemetry.js";
 
 export type { PersistedQuestion };
 
-export interface QuestionBridgeAnswer {
+interface QuestionBridgeAnswer {
 	questionIndex: number;
 	question: string;
 	kind: "option" | "custom" | "chat" | "multi";

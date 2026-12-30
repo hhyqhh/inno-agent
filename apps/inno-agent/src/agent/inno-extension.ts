@@ -20,11 +20,8 @@ import type { PermissionBridge } from "./permission-bridge.js";
 import type { QuestionBridge } from "./question-bridge.js";
 import { toSdkModel } from "./model-registration.js";
 import {
-	COMPACT_NOW_COMMAND,
-	COMPACT_NOW_SLASH_COMMAND,
 	INNO_SLASH_COMMAND_NAMES,
 	INNO_WEB_SAFE_COMMAND_NAMES,
-	collapseInnoSlashCommand,
 	expandInnoSlashCommand,
 	isCompactNowCommand,
 } from "../shared/inno-slash-commands.js";
@@ -83,12 +80,9 @@ export function resolveBashTimeoutSeconds(requested?: number): {
 
 export type { ConfigHolder };
 export {
-	COMPACT_NOW_COMMAND,
-	COMPACT_NOW_SLASH_COMMAND,
 	INNO_SLASH_COMMAND_NAMES,
 	INNO_WEB_SAFE_COMMAND_NAMES,
 	buildLinkedWorkspaceSkillsSection,
-	collapseInnoSlashCommand,
 	expandInnoSlashCommand,
 	formatLinkedWorkspacesSection,
 	isCompactNowCommand,

@@ -10,7 +10,7 @@ import type { ChatTraceStep } from "../types/chat.js";
  * names and arguments.
  */
 
-export type TraceGroup =
+type TraceGroup =
 	| "read"
 	| "search"
 	| "research"

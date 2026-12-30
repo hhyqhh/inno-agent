@@ -34,12 +34,7 @@ export interface ConnectionDraft {
 	headersDirty: boolean;
 }
 
-export function headersRecordToRows(headers?: Record<string, string>): HeaderRow[] {
-	if (!headers) return [];
-	return Object.entries(headers).map(([name, value], index) => ({ id: index + 1, name, value }));
-}
-
-export function headersTextToRows(text: string): HeaderRow[] {
+function headersTextToRows(text: string): HeaderRow[] {
 	const rows: HeaderRow[] = [];
 	let id = 1;
 	for (const rawLine of text.split("\n")) {

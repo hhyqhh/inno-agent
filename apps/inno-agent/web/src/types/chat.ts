@@ -156,7 +156,7 @@ export interface ChatTraceStep {
 
 // --- Question types ---
 
-export interface QuestionOption {
+interface QuestionOption {
 	label: string;
 	description: string;
 	preview?: string;
@@ -225,9 +225,9 @@ export interface QuestionnaireResult {
 	error?: string;
 }
 
-export type StreamStatus = "queued" | "running" | "completed" | "error" | "aborted";
+type StreamStatus = "queued" | "running" | "completed" | "error" | "aborted";
 
-export interface StreamInputSnapshot {
+interface StreamInputSnapshot {
 	prompt: string;
 	submittedAt: string;
 	images: Array<{ mimeType: string; workspacePath: string; previewUrl?: string }>;

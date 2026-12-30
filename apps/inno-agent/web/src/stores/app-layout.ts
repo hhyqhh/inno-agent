@@ -9,7 +9,7 @@ export const SIDEBAR_WIDTH = 264;
 export const DESKTOP_SIDEBAR_RAIL_WIDTH = 52;
 export const DESKTOP_SIDEBAR_CONTENT_WIDTH = 264;
 export const DESKTOP_SIDEBAR_MIN_WIDTH = 220;
-export const DESKTOP_SIDEBAR_MAX_WIDTH = 480;
+const DESKTOP_SIDEBAR_MAX_WIDTH = 480;
 export const DESKTOP_SIDEBAR_WIDTH = DESKTOP_SIDEBAR_RAIL_WIDTH + DESKTOP_SIDEBAR_CONTENT_WIDTH;
 /** Single 1px hairline border separating adjacent panes in the full-bleed desktop split shell. */
 export const DESKTOP_SPLIT_BORDER_WIDTH = 1;
@@ -23,7 +23,7 @@ export const WORKSPACE_DEFAULT_WIDTH = 420;
 export const WORKSPACE_PREVIEW_DEFAULT_WIDTH = 480;
 // Cold-start ceiling for restoring a saved split width so a one-off wide drag
 // in an earlier session never forces the 1200x800 default window to over-expand.
-export const WORKSPACE_RESTORE_MAX_WIDTH = WORKSPACE_PREVIEW_DEFAULT_WIDTH;
+export const WORKSPACE_RESTORE_MAX_WIDTH = 480;
 export const WORKSPACE_MAX_WIDTH = 920;
 
 /** At and below this viewport width the chat is the only column; other panels become overlays. */

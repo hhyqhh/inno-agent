@@ -32,9 +32,9 @@ import { JsonObjectSchema } from "../route-schemas.js";
 import { openSse } from "../sse.js";
 import { HttpError } from "../http-helpers.js";
 
-export type PluginCategory = "office" | "agent";
-export type PluginActivation = "immediate" | "session-reload" | "restart";
-export type PluginRuntimeKind = "local-engine" | "builtin-editor" | "agent-extension";
+type PluginCategory = "office" | "agent";
+type PluginActivation = "immediate" | "session-reload" | "restart";
+type PluginRuntimeKind = "local-engine" | "builtin-editor" | "agent-extension";
 
 export type PluginId =
 	| "office-engine"
@@ -45,7 +45,7 @@ export type PluginId =
 	| "codemode"
 	| "generative-ui";
 
-export interface PluginSourceMeta {
+interface PluginSourceMeta {
 	/** Upstream project or npm package name. */
 	project: string;
 	/** Author or maintaining organization. */
@@ -58,7 +58,7 @@ export interface PluginSourceMeta {
 	version?: string;
 }
 
-export interface PluginDescriptor {
+interface PluginDescriptor {
 	id: PluginId;
 	category: PluginCategory;
 	runtimeKind: PluginRuntimeKind;
@@ -158,7 +158,7 @@ export function resetPluginRuntimeBaselineForTest(): void {
 	runtimeBaseline = null;
 }
 
-export async function buildPluginsOverview(
+async function buildPluginsOverview(
 	config: InnoConfig,
 	options?: { executionMode?: ExecutionMode },
 ): Promise<PluginsOverviewResponse> {

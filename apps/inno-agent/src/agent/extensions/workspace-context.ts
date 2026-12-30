@@ -189,7 +189,7 @@ async function loadWorkspacePrivateSkillsAsync(
  * Async, mtime-cached workspace context builder used on the `before_agent_start`
  * hot path so turns do not synchronously read `agent.md` or rescan `.skills/`.
  */
-export async function buildWorkspaceContextSectionsAsync(
+async function buildWorkspaceContextSectionsAsync(
 	workspaceDir: string,
 ): Promise<{ sections: string[]; privateSkillNames: Set<string> }> {
 	const [agentMd, privateSkills] = await Promise.all([
@@ -332,7 +332,7 @@ export async function buildLinkedWorkspaceSkillsSection(
 	}
 }
 
-export function formatWorkspaceFileInstructions(workspaceDir: string): string {
+function formatWorkspaceFileInstructions(workspaceDir: string): string {
 	return [
 		"# 当前会话文件工作区",
 		`文件浏览器只显示此目录中的文件：\`${workspaceDir}\``,

@@ -9,7 +9,7 @@ export class FileSendNotSupportedError extends Error {
 	}
 }
 
-export type ChannelNotificationTone = "accent" | "success" | "warning" | "danger";
+type ChannelNotificationTone = "accent" | "success" | "warning" | "danger";
 
 export interface ChannelNotificationCard {
 	tone: ChannelNotificationTone;

@@ -74,12 +74,12 @@ export async function workspaceSkillNode(root: string, skillName: string): Promi
 	};
 }
 
-export const WORKSPACE_TREE_MAX_NODES = 5_000;
-export const WORKSPACE_TREE_CONCURRENCY = 16;
+const WORKSPACE_TREE_MAX_NODES = 5_000;
+const WORKSPACE_TREE_CONCURRENCY = 16;
 
 const zhCollator = new Intl.Collator("zh-CN");
 
-export interface WorkspaceTreeBudget {
+interface WorkspaceTreeBudget {
 	count: number;
 	truncated: boolean;
 }
@@ -243,9 +243,9 @@ export async function readWorkspaceTreeWithMeta(
 	return { children, truncated: budget.truncated, nodeCount: budget.count };
 }
 
-export const MAX_ZIP_FILES = 10_000;
-export const MAX_ZIP_SOURCE_BYTES = 500 * 1024 * 1024;
-export const MAX_ZIP_ARCHIVE_BYTES = 500 * 1024 * 1024;
+const MAX_ZIP_FILES = 10_000;
+const MAX_ZIP_SOURCE_BYTES = 500 * 1024 * 1024;
+const MAX_ZIP_ARCHIVE_BYTES = 500 * 1024 * 1024;
 const ZIP_EXEC_TIMEOUT_MS = 60_000;
 const ZIP_MAX_BUFFER_BYTES = 10 * 1024 * 1024;
 

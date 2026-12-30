@@ -4,7 +4,7 @@ import type { CheckInHistoryDay } from "../../../../src/shared/checkin-contract.
 import { Tooltip } from "../ui/index.js";
 
 export type CheckInRange = "7d" | "30d" | "1y";
-export type CheckInFilterMode = "all" | "checkin";
+type CheckInFilterMode = "all" | "checkin";
 
 interface CheckInHeatmapProps {
 	today: string;

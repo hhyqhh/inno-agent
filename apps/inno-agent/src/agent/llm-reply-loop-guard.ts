@@ -8,7 +8,7 @@ import type { AssistantMessageEvent } from "@earendil-works/pi-ai";
 /** Rolling window of counted units (lines / sentences) inspected per channel. */
 export const LOOP_WINDOW = 256;
 /** Maximum distinct units in the window that still qualifies as a loop. */
-export const LOOP_DISTINCT = 16;
+const LOOP_DISTINCT = 16;
 /** Maximum characters accumulated in one unit before checking for run-on loops. */
 const UNIT_MOST = 4096;
 /** Maximum characters kept per unit key for comparison. */

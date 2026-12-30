@@ -1,6 +1,6 @@
 export type PluginCategory = "office" | "agent";
-export type PluginActivation = "immediate" | "session-reload" | "restart";
-export type PluginRuntimeKind = "local-engine" | "builtin-editor" | "agent-extension";
+type PluginActivation = "immediate" | "session-reload" | "restart";
+type PluginRuntimeKind = "local-engine" | "builtin-editor" | "agent-extension";
 
 export type PluginId =
 	| "office-engine"
@@ -11,9 +11,9 @@ export type PluginId =
 	| "codemode"
 	| "generative-ui";
 
-export type OfficeEngineSource = "env" | "configured" | "managed" | "bundled" | "staged" | "system" | "path";
+type OfficeEngineSource = "env" | "configured" | "managed" | "bundled" | "staged" | "system" | "path";
 
-export type LibreOfficeInstallStage =
+type LibreOfficeInstallStage =
 	| "idle"
 	| "downloading"
 	| "extracting"
@@ -43,7 +43,7 @@ export interface OfficeEngineInspection {
 	reason?: string;
 }
 
-export interface PluginSourceMeta {
+interface PluginSourceMeta {
 	project: string;
 	author: string;
 	website: string;

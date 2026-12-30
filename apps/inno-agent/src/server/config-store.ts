@@ -6,7 +6,7 @@ import {
 } from "../config.js";
 import { logger } from "../logger.js";
 
-export type ConfigUpdater = (
+type ConfigUpdater = (
 	current: InnoConfig,
 ) => InnoConfig | void | Promise<InnoConfig | void>;
 

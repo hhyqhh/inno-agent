@@ -36,7 +36,7 @@ export const MCP_STATUS_EVENT = "pi-mcp-adapter/status/v1";
 // Local mirror of pi-mcp-adapter's McpStatusSnapshot. Duplicated deliberately:
 // the adapter's type surface is TS-source-only and this file must compile with
 // the repo's plain tsc setup.
-export type McpServerRuntimeStatus =
+type McpServerRuntimeStatus =
 	| "connected"
 	| "cached"
 	| "failed"

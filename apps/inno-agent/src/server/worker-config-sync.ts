@@ -17,7 +17,7 @@ import {
 import { logger } from "../logger.js";
 import type { McpHub } from "../mcp/mcp-hub.js";
 
-export function buildWorkerExtensionFingerprint(config: InnoConfig): string {
+function buildWorkerExtensionFingerprint(config: InnoConfig): string {
 	return JSON.stringify({
 		officeEngineEnabled: config.plugins?.officeEngine?.enabled !== false,
 		officeEnginePath: config.plugins?.officeEngine?.path ?? null,
@@ -33,7 +33,7 @@ export function buildWorkerExtensionFingerprint(config: InnoConfig): string {
 	});
 }
 
-export function buildWorkerRuntimeConfigFingerprint(config: InnoConfig): string {
+function buildWorkerRuntimeConfigFingerprint(config: InnoConfig): string {
 	// Exclude UI-only and Master-only fields (sidebarState, theme, modelOrder,
 	// channels, server, maxConcurrentSessions) so cosmetic saves never dispatch
 	// redundant worker config:sync calls or mark busy workers stale.

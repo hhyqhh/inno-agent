@@ -14,7 +14,7 @@ export interface LocalFontFace {
 	faceIndex: number;
 }
 
-export const MAX_CACHED_FONT_BYTES = 128 * 1024 * 1024;
+const MAX_CACHED_FONT_BYTES = 128 * 1024 * 1024;
 export const MAX_CACHED_FONT_FACES = 16;
 
 const normalize = (name: string) => name.trim().toLowerCase();

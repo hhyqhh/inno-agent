@@ -20,7 +20,7 @@ import type { TurnTargetModel } from "./worker-protocol.js";
  * but deleted from `config.providers`, registers all current providers, and
  * records the active set.
  */
-export function registerConfiguredProviders(
+function registerConfiguredProviders(
 	registry: ModelRegistry,
 	config: InnoConfig,
 	registeredProviderIds: Set<string>,

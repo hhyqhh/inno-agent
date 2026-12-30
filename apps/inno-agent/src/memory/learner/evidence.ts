@@ -162,7 +162,7 @@ function legacyEvidence(event: LearningEvent, conceptId: string): LearningEviden
 	};
 }
 
-export function evidenceFromEvent(event: LearningEvent): LearningEvidence[] {
+function evidenceFromEvent(event: LearningEvent): LearningEvidence[] {
 	if (event.evidence) return [event.evidence];
 	if (
 		event.event_type !== "concept_explained"

@@ -185,7 +185,7 @@ function TouchKeyBar({ tabId }: { tabId: string }) {
 }
 
 /** Restore the right workspace surface after the last docked terminal tab leaves. */
-export function fallbackWorkspaceAfterTerminalLeaves(sessionId: string | null): void {
+function fallbackWorkspaceAfterTerminalLeaves(sessionId: string | null): void {
 	reconcileWorkspaceAfterTabRemoved(sessionId);
 }
 

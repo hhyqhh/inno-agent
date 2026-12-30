@@ -66,7 +66,7 @@ export function getWorkspaceVisibleSkillNames(
  * Return the set of private skill names accessible to `workspace` — its own
  * `<workspace>/.skills/` plus private skills from any linked workspaces.
  */
-export function getWorkspacePrivateSkillNames(
+function getWorkspacePrivateSkillNames(
 	workspace: WorkspaceMeta | null | undefined,
 	allWorkspaces: readonly WorkspaceMeta[],
 ): Set<string> {

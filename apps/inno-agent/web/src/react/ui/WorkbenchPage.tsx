@@ -2,12 +2,10 @@ import { RollingLabel } from "./RollingLabel.js";
 
 export const WORKBENCH_PAGE_SCROLL_CLASS = "inno-centered-scroll h-full overflow-y-auto";
 
-export const WORKBENCH_PAGE_CONTAINER_CLASS = "mx-auto flex w-full max-w-[1080px] flex-col gap-5 px-6 pb-12 pt-4";
-
 /** Container variant for pages with a sticky topbar (omits `pt-4` so padding lives on the sticky bar). */
 export const WORKBENCH_PAGE_STICKY_CONTAINER_CLASS = "mx-auto flex w-full max-w-[1080px] flex-col gap-5 px-6 pb-12";
 
-export const WORKBENCH_PAGE_TOPBAR_CLASS = "flex min-h-9 flex-wrap items-center justify-between gap-x-4 gap-y-2";
+const WORKBENCH_PAGE_TOPBAR_CLASS = "flex min-h-9 flex-wrap items-center justify-between gap-x-4 gap-y-2";
 
 export const WORKBENCH_PAGE_STICKY_TOPBAR_CLASS =
 	`${WORKBENCH_PAGE_TOPBAR_CLASS} sticky top-0 z-20 -mx-6 bg-[var(--inno-chat-bg)] px-6 pb-2 pt-4`;

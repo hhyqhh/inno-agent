@@ -1,7 +1,7 @@
 import type { SmartInputRule } from "../../../types/settings.js";
 import type { OutgoingFile } from "./rules.js";
 
-export interface BoundFile {
+interface BoundFile {
 	uid: number;
 	name: string;
 	/** Upload target / workspace path. */

@@ -8,7 +8,7 @@ import type { ChannelRegistry } from "../channels/channel.js";
 import { validateCron } from "./cron-utils.js";
 import { isLearningJob, type CheckInStorePort } from "../shared/checkin-contract.js";
 
-export interface ScheduledJobRunOutcome {
+interface ScheduledJobRunOutcome {
 	jobId: string;
 	success: boolean;
 	output?: string;

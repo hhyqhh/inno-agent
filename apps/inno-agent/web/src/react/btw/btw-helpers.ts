@@ -31,7 +31,7 @@ export function formatBtwTabTitle(
 // which had pointer/transform glitches in floating windows).
 export const BTW_DRAG_MOVE_THRESHOLD = 5;
 
-export interface GeometryInteractionState {
+interface GeometryInteractionState {
 	pointerId: number;
 	startX: number;
 	startY: number;

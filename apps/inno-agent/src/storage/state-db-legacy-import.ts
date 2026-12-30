@@ -11,7 +11,7 @@ import { join } from "node:path";
 import { readJson } from "./file-store.js";
 import { isPlainRecord, type SqliteDatabase, type StateDbWarnHandler } from "./state-db-schema.js";
 
-export const LEGACY_IMPORT_SOURCES = [
+const LEGACY_IMPORT_SOURCES = [
 	"sessions/meta.json",
 	"sessions/channels.json",
 	"sessions/questions.json",

@@ -31,7 +31,7 @@ import {
 } from "@earendil-works/pi-telemetry";
 import { getLogContext, runWithLogContext } from "../logger.js";
 
-export interface MetricSummary {
+interface MetricSummary {
 	count: number;
 	sum: number;
 	max: number;
@@ -46,7 +46,7 @@ export interface MetricsSnapshot {
 /**
  * Typed telemetry schema for Inno Agent core runtime instruments & spans.
  */
-export const INNO_TELEMETRY_SCHEMA = defineTelemetrySchema({
+const INNO_TELEMETRY_SCHEMA = defineTelemetrySchema({
 	version: 1,
 	spans: {
 		"http.request": {

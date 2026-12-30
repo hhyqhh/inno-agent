@@ -6,7 +6,7 @@ import { usePluginsStore } from "../stores/plugins-store.js";
 import { useSkillsStore } from "../stores/skills-store.js";
 
 export type FeaturePageId = Exclude<AppPage, "chat">;
-export type PreloadableModuleId = FeaturePageId | "settings" | "search";
+type PreloadableModuleId = FeaturePageId | "settings" | "search";
 
 const MODULE_LOADERS: Record<PreloadableModuleId, () => Promise<unknown>> = {
 	notebook: () => import("./Notebook.js"),
@@ -25,7 +25,7 @@ let idlePreloadScheduled = false;
  * Trigger a best-effort dynamic import for a lazy page/overlay chunk so that
  * switching to it later does not pause on Suspense.
  */
-export function preloadModuleChunk(id: PreloadableModuleId): void {
+function preloadModuleChunk(id: PreloadableModuleId): void {
 	if (preloadedModules.has(id)) return;
 	preloadedModules.add(id);
 	void MODULE_LOADERS[id]().catch(() => {

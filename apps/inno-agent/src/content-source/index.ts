@@ -4,8 +4,6 @@ import { BundleServiceSource } from "./bundle-source.js";
 import type { RemoteContentSource } from "./types.js";
 
 export * from "./types.js";
-export { GitHubContentSource } from "./github-source.js";
-export { BundleServiceSource } from "./bundle-source.js";
 
 /**
  * Build the content source for the configured hub. Returns a GitHub-backed

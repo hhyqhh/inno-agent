@@ -18,7 +18,7 @@ export interface StreamEventEnvelope {
 	event: ChatStreamEvent;
 }
 
-export interface StreamInputSnapshot {
+interface StreamInputSnapshot {
 	prompt: string;
 	submittedAt: string;
 	images: Array<{ mimeType: string; workspacePath: string; previewUrl?: string }>;
@@ -26,7 +26,7 @@ export interface StreamInputSnapshot {
 	attachments?: ChatAttachments;
 }
 
-export interface ActiveStreamTool {
+interface ActiveStreamTool {
 	toolCallId: string;
 	toolName: string;
 	args?: unknown;
@@ -35,7 +35,7 @@ export interface ActiveStreamTool {
 	startedAt: string;
 }
 
-export interface CompletedStreamTool extends ActiveStreamTool {
+interface CompletedStreamTool extends ActiveStreamTool {
 	result?: unknown;
 	isError: boolean;
 	finishedAt: string;

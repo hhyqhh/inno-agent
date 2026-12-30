@@ -12,7 +12,7 @@ import type { InnoModelInfo, InnoThinkingLevel, InteractionBehavior } from "../.
 import type { PreparedInlineImage, PendingPasteBlock } from "./composer-utils.js";
 import { ModelPicker } from "./ModelPicker.js";
 
-export interface ChatComposerModelState {
+interface ChatComposerModelState {
 	models: InnoModelInfo[];
 	defaultProvider: string;
 	defaultModel: string;

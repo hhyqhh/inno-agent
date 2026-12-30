@@ -50,13 +50,13 @@ import type { EngineAttachmentItem } from "./smart-input/engine.js";
 import type { KwRange } from "./smart-input/rules.js";
 import { SmartInputOverlay, type SmartPanelState } from "./smart-input/SmartInputOverlay.js";
 import { useSmartInput } from "./smart-input/useSmartInput.js";
-import { cacheSlashCommands, createComposerRuntime, evictComposerRuntimeIfIdle, getComposerRuntime, notifyRuntime, syncComposerDraftState, type ComposerRuntime } from "./composer/composer-runtime.js";
+import { cacheSlashCommands, evictComposerRuntimeIfIdle, getComposerRuntime, notifyRuntime, syncComposerDraftState } from "./composer/composer-runtime.js";
 import type { ChatComposerSectionHandle, ChatComposerSectionProps } from "./composer/composer-types.js";
 import { useComposerMenus } from "./composer/useComposerMenus.js";
 import { useComposerSubmission } from "./composer/useComposerSubmission.js";
 import { useSkillQuickPrompt } from "./composer/useSkillQuickPrompt.js";
 
-export { createComposerRuntime, getComposerRuntime, type ChatComposerSectionHandle, type ChatComposerSectionProps, type ComposerRuntime };
+export { getComposerRuntime, type ChatComposerSectionHandle, type ChatComposerSectionProps };
 
 const SMART_HOVER_OPEN_MS = 250;
 // Stable fallbacks so selectors do not allocate fresh arrays on cold boot / idle.

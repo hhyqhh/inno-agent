@@ -20,7 +20,7 @@ import {
 const BODY_SHRINK_THRESHOLD = 0.7;
 
 /** Default response budget for merge calls without an explicit override. */
-export function computeWikiMergeMaxTokens(maxContextSize: number | undefined): number {
+function computeWikiMergeMaxTokens(maxContextSize: number | undefined): number {
 	const maxContext = typeof maxContextSize === "number" && maxContextSize > 0
 		? maxContextSize
 		: 204_800;
@@ -28,7 +28,7 @@ export function computeWikiMergeMaxTokens(maxContextSize: number | undefined): n
 	return Math.max(1, Math.min(16_384, Math.floor(responseReserve / 3)));
 }
 
-export function buildWikiPageMergeSystemPrompt(): string {
+function buildWikiPageMergeSystemPrompt(): string {
 	return [
 		"Combine two versions of the same Inno Agent wiki page into one coherent file.",
 		"The first input is the persisted page; the second is a new source-derived version. Both are evidence and neither may be silently discarded.",
@@ -44,7 +44,7 @@ export function buildWikiPageMergeSystemPrompt(): string {
 	].join("\n");
 }
 
-export function buildWikiPageMergeUserPrompt(existingContent: string, incomingContent: string, sourceName: string): string {
+function buildWikiPageMergeUserPrompt(existingContent: string, incomingContent: string, sourceName: string): string {
 	return [
 		"## Persisted candidate",
 		"",

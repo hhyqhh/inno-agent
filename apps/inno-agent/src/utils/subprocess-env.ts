@@ -18,7 +18,7 @@
  *               and explicit allowlist entries.
  */
 
-export type SubprocessEnvSanitizeMode = "off" | "scrub" | "strict";
+type SubprocessEnvSanitizeMode = "off" | "scrub" | "strict";
 
 export interface SubprocessEnvPolicy {
 	mode: SubprocessEnvSanitizeMode;
@@ -32,7 +32,7 @@ export interface SanitizedSubprocessEnv {
 }
 
 /** Layer A: runtime boundary keys stripped unconditionally from every child env. */
-export const RUNTIME_BOUNDARY_ENV_KEYS: readonly string[] = [
+const RUNTIME_BOUNDARY_ENV_KEYS: readonly string[] = [
 	"INNO_API_TOKEN",
 	"INNO_BRIDGE_TOKEN",
 	"INNO_DESKTOP_GRANT_SECRET",
@@ -47,7 +47,6 @@ export const RUNTIME_BOUNDARY_ENV_KEYS: readonly string[] = [
 	"INNO_ALLOW_UNAUTHENTICATED_NON_LOOPBACK",
 	"INNO_DESKTOP",
 	"INNO_EAGER_BOOT",
-	"INNO_EXECUTION_MODE",
 	"INNO_MAX_WORKERS",
 	"INNO_WARM_WORKERS",
 	"INNO_BUNDLED_TOOLS_DIR",

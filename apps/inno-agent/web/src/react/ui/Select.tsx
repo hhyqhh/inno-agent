@@ -6,7 +6,6 @@ import { POPOVER_SURFACE_CLASS, withMacTopCollisionPadding } from "./PopoverSurf
 import { Tooltip, suppressTooltipForFocusRestoration } from "./Tooltip.js";
 
 export const Select = SelectPrimitive.Root;
-export const SelectGroup = SelectPrimitive.Group;
 export const SelectValue = SelectPrimitive.Value;
 
 type SelectTriggerProps = ComponentPropsWithoutRef<typeof SelectPrimitive.Trigger>;
@@ -80,7 +79,7 @@ export const SelectContent = forwardRef<ComponentRef<typeof SelectPrimitive.Cont
 
 type SelectItemProps = ComponentPropsWithoutRef<typeof SelectPrimitive.Item>;
 
-export const SelectItem = forwardRef<ComponentRef<typeof SelectPrimitive.Item>, SelectItemProps>(
+const SelectItem = forwardRef<ComponentRef<typeof SelectPrimitive.Item>, SelectItemProps>(
 	function SelectItem({ className, children, title, disabled, ...props }, ref) {
 		const item = (
 			<SelectPrimitive.Item
@@ -121,19 +120,3 @@ export function SelectOption({ icon, label, ...props }: SelectOptionProps) {
 		</SelectItem>
 	);
 }
-
-type SelectLabelProps = ComponentPropsWithoutRef<typeof SelectPrimitive.Label>;
-
-export const SelectLabel = forwardRef<ComponentRef<typeof SelectPrimitive.Label>, SelectLabelProps>(
-	function SelectLabel({ className, ...props }, ref) {
-		return <SelectPrimitive.Label ref={ref} className={cn("inno-ui-select-label block px-2 py-[5px] text-inno-text-subtle text-inno-micro font-medium", className)} {...props} />;
-	},
-);
-
-type SelectSeparatorProps = ComponentPropsWithoutRef<typeof SelectPrimitive.Separator>;
-
-export const SelectSeparator = forwardRef<ComponentRef<typeof SelectPrimitive.Separator>, SelectSeparatorProps>(
-	function SelectSeparator({ className, ...props }, ref) {
-		return <SelectPrimitive.Separator ref={ref} className={cn("inno-ui-menu-separator h-px mx-0.5 my-1 border-0 bg-inno-border", className)} {...props} />;
-	},
-);

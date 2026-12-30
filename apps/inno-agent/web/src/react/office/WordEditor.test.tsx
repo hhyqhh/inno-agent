@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { DocxEditorProps } from "@docx-editor.dev/react";
 import type { WorkspaceFileDetail } from "../../types/workspace.js";
 import { useThemeStore } from "../../stores/theme-store.js";
-import { WordEditor, type WordEditorHandle } from "./WordEditor.js";
+import WordEditor, { type WordEditorHandle } from "./WordEditor.js";
 import { TooltipProvider } from "../ui/index.js";
 
 const render = (ui: ReactElement) => renderView(ui, {

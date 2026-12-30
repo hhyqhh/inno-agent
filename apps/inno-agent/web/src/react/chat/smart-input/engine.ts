@@ -34,9 +34,9 @@ import {
 	tokenMetricKey,
 } from "./token-dom.js";
 import { SmartTooltipController } from "./tooltip-helper.js";
-import type { BoundFile, EngineAttachmentItem, Slot } from "./types.js";
+import type { EngineAttachmentItem, Slot } from "./types.js";
 
-export type { BoundFile, EngineAttachmentItem, Slot };
+export type { EngineAttachmentItem, Slot };
 
 /**
  * SmartInputEngine — imperative port of the v76 prototype's three-layer
@@ -75,14 +75,14 @@ export interface EngineCallbacks {
 	onWorkspaceHighlight: (paths: string[] | null) => void;
 }
 
-export interface EngineData {
+interface EngineData {
 	getSettings: () => { enabled: boolean; allowDrag: boolean; allowRightClick: boolean; allowAgentCommands: boolean };
 	getRules: () => SmartInputRule[];
 	takeAttachment: (path: string) => EngineAttachmentItem | undefined;
 	returnAttachment: (item: EngineAttachmentItem) => void;
 }
 
-export interface EngineLabels {
+interface EngineLabels {
 	[key: string]: string;
 }
 

@@ -2,10 +2,10 @@ import type { BtwWindowGeometry } from "../types/btw.js";
 
 export const BTW_DEFAULT_WIDTH = 520;
 export const BTW_DEFAULT_HEIGHT = 420;
-export const BTW_MIN_WIDTH = 360;
-export const BTW_MIN_HEIGHT = 260;
-export const BTW_MAX_VIEWPORT_RATIO = 0.7;
-export const BTW_VIEWPORT_GAP = 24;
+const BTW_MIN_WIDTH = 360;
+const BTW_MIN_HEIGHT = 260;
+const BTW_MAX_VIEWPORT_RATIO = 0.7;
+const BTW_VIEWPORT_GAP = 24;
 
 export type BtwResizeEdge = "n" | "e" | "s" | "w" | "ne" | "nw" | "se" | "sw";
 

@@ -1,4 +1,4 @@
-export type WebLogLevel = "debug" | "info" | "warn" | "error";
+type WebLogLevel = "debug" | "info" | "warn" | "error";
 
 export interface WebLogEntry {
 	time: string;

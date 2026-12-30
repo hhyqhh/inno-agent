@@ -31,7 +31,7 @@ export interface WorkspaceGuardDeps extends WorkspaceContextDeps {
  */
 const OPEN_LAUNCH_CMD_RE = /(?:^|[;&|]|\s&&\s)\s*(?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)*(?:xdg-)?open\s+\S/;
 
-export function isOpenLaunchCommand(command: string): boolean {
+function isOpenLaunchCommand(command: string): boolean {
 	return OPEN_LAUNCH_CMD_RE.test(command);
 }
 

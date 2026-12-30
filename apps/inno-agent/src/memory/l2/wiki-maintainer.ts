@@ -280,7 +280,7 @@ function initialLogContent(): string {
 	].join("\n");
 }
 
-export function ensureSchema(l2DataDir: string): void {
+function ensureSchema(l2DataDir: string): void {
 	const schemaPath = join(l2DataDir, "wiki", "SCHEMA.md");
 	if (!fileExists(schemaPath)) {
 		writeText(schemaPath, defaultSchemaContent());
@@ -292,7 +292,7 @@ function ensurePurpose(l2DataDir: string): void {
 	if (!fileExists(purposePath)) writeText(purposePath, defaultPurposeContent());
 }
 
-export function ensureNavigationFiles(l2DataDir: string): void {
+function ensureNavigationFiles(l2DataDir: string): void {
 	const wikiDir = join(l2DataDir, "wiki");
 	ensureDir(wikiDir);
 	ensureSchema(l2DataDir);
@@ -343,7 +343,7 @@ function stableSourceSlugHash(value: string): string {
 }
 
 /** Derive a stable source-page slug from the source identity. */
-export function sourceSummarySlugFromIdentity(sourceIdentity: string): string {
+function sourceSummarySlugFromIdentity(sourceIdentity: string): string {
 	const parts = sourceIdentity.replace(/\.[^/.]+$/, "").split("/").map((part) => part.trim()).filter(Boolean);
 	if (parts.length <= 1) return parts[0] || "source";
 	const slug = parts.map((part) => {
@@ -477,7 +477,7 @@ function normalizeIndexTarget(target: string): string {
 	return target.replaceAll("\\", "/").replace(/^\.\//, "").replace(/^wiki\//i, "").replace(/\.md$/i, "").toLowerCase();
 }
 
-export function updateBoundedRecentIndexSection(index: string, additions: string[]): string {
+function updateBoundedRecentIndexSection(index: string, additions: string[]): string {
 	const section = "## Recently Updated";
 	const lines = index.trimEnd().split("\n");
 	const start = lines.findIndex((line) => line.trim() === section);
@@ -570,18 +570,6 @@ export function appendLog(l2DataDir: string, action: string, title: string, deta
 	let entry = `\n## [${today}] ${action} | ${title}\n`;
 	if (details) entry += `${details.trim()}\n`;
 	appendText(logPath, entry);
-}
-
-/** Append the structural ingest entry used when rich generation omits wiki/log.md. */
-export function appendDeterministicIngestLog(l2DataDir: string, sourceIdentity: string): void {
-	const logPath = join(l2DataDir, "wiki", "log.md");
-	ensureDir(join(l2DataDir, "wiki"));
-	const existing = fileExists(logPath) ? readText(logPath) : "";
-	const entry = `## [${currentWikiDate()}] ingest | ${sourceIdentity}`;
-	const next = existing.trim()
-		? `${existing.trimEnd()}\n\n${entry}\n`
-		: `# Wiki Log\n\n${entry}\n`;
-	writeText(logPath, next);
 }
 
 /** Cross-process lock-protected async variant of wiki/log.md append. */

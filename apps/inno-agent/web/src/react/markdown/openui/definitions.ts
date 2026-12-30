@@ -42,7 +42,7 @@ export const DEFAULT_GENERATIVE_UI_CAPABILITIES: GenerativeUiCapabilities = {
 	forms: false,
 };
 
-export const GENERATIVE_UI_ROOT = "Col";
+const GENERATIVE_UI_ROOT = "Col";
 
 const CAPABILITY_COMPONENTS: Record<GenerativeUiCapabilityKey, ReadonlySet<string>> = {
 	htmlView: new Set(["HtmlView"]),

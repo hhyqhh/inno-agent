@@ -20,7 +20,7 @@ export function resolveRunFilePath(cwd: string, sourceFile: string): string | nu
 	return resolveContainedPath(cwd, name);
 }
 
-export async function resolveRunFilePathAsync(cwd: string, sourceFile: string): Promise<string | null> {
+async function resolveRunFilePathAsync(cwd: string, sourceFile: string): Promise<string | null> {
 	const trimmed = sourceFile.trim();
 	if (!trimmed || trimmed.includes("/") || trimmed.includes("\\") || trimmed.includes("\0")) return null;
 	const name = path.basename(trimmed);

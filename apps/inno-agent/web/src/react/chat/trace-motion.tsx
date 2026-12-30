@@ -42,9 +42,9 @@ export const TraceCollapsible = memo(function TraceCollapsible({
 
 /* ─── Vertical rolling summary queue (ZCode QueuedSummaryContent) ─── */
 
-export const SUMMARY_ROLL_TRANSITION_MS = 220;
-export const SUMMARY_ROLL_HOLD_MS = 480;
-export const SUMMARY_ROLL_TOTAL_MS = SUMMARY_ROLL_TRANSITION_MS + SUMMARY_ROLL_HOLD_MS;
+const SUMMARY_ROLL_TRANSITION_MS = 220;
+const SUMMARY_ROLL_HOLD_MS = 480;
+const SUMMARY_ROLL_TOTAL_MS = SUMMARY_ROLL_TRANSITION_MS + SUMMARY_ROLL_HOLD_MS;
 const SUMMARY_ROLL_TIMER_DRIFT_SKIP_MS = 250;
 const SUMMARY_ROLL_MAX_PENDING = 2;
 
@@ -57,7 +57,7 @@ function nowMs(): number {
 	return typeof performance !== "undefined" ? performance.now() : Date.now();
 }
 
-export function resolveQueuedSummaryPlaybackQueue<T>(
+function resolveQueuedSummaryPlaybackQueue<T>(
 	queued: readonly T[],
 	timerDriftMs: number,
 ): T[] {
@@ -236,7 +236,7 @@ export function resolveThinkingStreamingSummary(
 	return null;
 }
 
-export function getHorizontalMaskStyle(overflowing: boolean): CSSProperties | undefined {
+function getHorizontalMaskStyle(overflowing: boolean): CSSProperties | undefined {
 	if (!overflowing) return undefined;
 	return {
 		WebkitMaskImage: HORIZONTAL_SUMMARY_MASK,

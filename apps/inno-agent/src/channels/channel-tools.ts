@@ -12,12 +12,12 @@ import { incCounter } from "../telemetry/local-telemetry.js";
 import { resolveContainedPathAsync } from "../utils/path-safety.js";
 import { channelsLogger as logger } from "../logger.js";
 
-export interface ChannelOutboxResult {
+interface ChannelOutboxResult {
 	text: string;
 	details: Record<string, unknown>;
 }
 
-export interface ChannelOutboxRecord {
+interface ChannelOutboxRecord {
 	status: "pending" | "completed" | "failed";
 	result?: ChannelOutboxResult;
 }

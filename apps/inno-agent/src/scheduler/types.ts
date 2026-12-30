@@ -1,6 +1,6 @@
 import type { ChannelName, PushTarget } from "../channels/types.js";
 
-export type TaskType =
+type TaskType =
 	| "daily_review"
 	| "weekly_summary"
 	| "graphify_update"
@@ -21,7 +21,7 @@ export interface InAppReminder {
 	createdAt: string;
 }
 
-export type JobRunStatus = "running" | "success" | "error" | "skipped";
+type JobRunStatus = "running" | "success" | "error" | "skipped";
 
 export interface ScheduledJob {
 	id: string;

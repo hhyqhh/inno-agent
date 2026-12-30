@@ -1,9 +1,9 @@
 import type { DerivedKnowledgeState } from "./types.js";
 
-export type PrerequisiteRelation = "required" | "supporting";
-export type PrerequisiteSource = "curated" | "teacher" | "imported" | "model_inferred";
-export type PrerequisiteStatus = "satisfied" | "uncertain" | "missing" | "misconception";
-export type PrerequisiteAction = "use" | "diagnose" | "teach" | "repair";
+type PrerequisiteRelation = "required" | "supporting";
+type PrerequisiteSource = "curated" | "teacher" | "imported" | "model_inferred";
+type PrerequisiteStatus = "satisfied" | "uncertain" | "missing" | "misconception";
+type PrerequisiteAction = "use" | "diagnose" | "teach" | "repair";
 
 export interface PrerequisiteEdge {
 	target_concept_id: string;
@@ -18,7 +18,7 @@ export interface PrerequisiteEdge {
 	depth?: number;
 }
 
-export interface PrerequisiteAssessment {
+interface PrerequisiteAssessment {
 	target_concept_id: string;
 	prerequisite_concept_id: string;
 	status: PrerequisiteStatus;

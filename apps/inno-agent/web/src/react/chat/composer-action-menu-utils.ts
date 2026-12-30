@@ -1,7 +1,7 @@
 import type { SessionMeta } from "../../api/sessions.js";
 import type { WorkspaceMeta } from "../../api/workspaces.js";
 
-export type InlineComposerTriggerKind = "@" | "$";
+type InlineComposerTriggerKind = "@" | "$";
 
 export interface InlineComposerTrigger {
 	trigger: InlineComposerTriggerKind;

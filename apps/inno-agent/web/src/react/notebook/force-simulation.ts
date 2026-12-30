@@ -58,7 +58,7 @@ export interface ForceSimulationOptions {
 	collideDamping: number;
 }
 
-export const DEFAULT_FORCE_OPTIONS: ForceSimulationOptions = {
+const DEFAULT_FORCE_OPTIONS: ForceSimulationOptions = {
 	repulsion: 6_600,
 	repulsionCutoff: 440,
 	// At 0.005 the layout cools before disconnected seed communities return:

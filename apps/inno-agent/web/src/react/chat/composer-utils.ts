@@ -1,7 +1,7 @@
 import type { InlineImage } from "../../api/chat.js";
 
-export const PASTE_COLLAPSE_LINES = 20;
-export const PASTE_COLLAPSE_CHARS = 2000;
+const PASTE_COLLAPSE_LINES = 20;
+const PASTE_COLLAPSE_CHARS = 2000;
 const COMPOSER_MIN_LINES = 2;
 const COMPOSER_MAX_LINES = 8;
 

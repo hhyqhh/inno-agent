@@ -14,8 +14,8 @@ const BUILT_IN_TYPES = new Set<WikiPageType>(["source-summary", "source", "entit
 const VALID_STATUSES = new Set(["draft", "reviewed", "outdated"]);
 const VALID_CONFIDENCE = new Set(["low", "medium", "high"]);
 
-export type L2LintSeverity = "error" | "warning";
-export type L2LintCode =
+type L2LintSeverity = "error" | "warning";
+type L2LintCode =
 	| "missing_frontmatter"
 	| "invalid_frontmatter"
 	| "missing_required_field"
@@ -29,7 +29,7 @@ export type L2LintCode =
 	| "index_stale_page"
 	| "incomplete_archive";
 
-export interface L2LintFinding {
+interface L2LintFinding {
 	code: L2LintCode;
 	severity: L2LintSeverity;
 	path: string;

@@ -1,4 +1,4 @@
-export interface LearnerStateProjectionMeta {
+interface LearnerStateProjectionMeta {
 	schema_version: 2;
 	model_version: string;
 	projected_at: string;

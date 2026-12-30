@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { AlertTriangle, MessageCircleQuestion, Minimize2, MoreHorizontal, PanelRight, PictureInPicture2, Plus, RotateCcw, X } from "lucide-react";
+import { AlertTriangle, Minimize2, MoreHorizontal, PanelRight, PictureInPicture2, Plus, RotateCcw, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { useShallow } from "zustand/react/shallow";
 import { useAppStore } from "../stores/app-store.js";
@@ -34,6 +34,7 @@ import { formatBtwTabTitle, RESIZE_HANDLES } from "./btw/btw-helpers.js";
 import { BtwComposer } from "./btw/BtwComposer.js";
 import { BtwExchangeItem } from "./btw/BtwExchangeItem.js";
 import { useBtwWindowGeometry } from "./btw/useBtwWindowGeometry.js";
+import { WORKSPACE_TAB_ICONS } from "./workspace-tab-icons.js";
 
 // Stable fallbacks so selectors do not allocate fresh objects/arrays while hidden
 // or while settings === null on cold boot (avoids React #185 loop & hidden BTW churn).
@@ -516,9 +517,15 @@ function BtwPanelContent({ mode }: { mode: "floating" | "docked" }) {
 				<div className={`mx-auto flex w-full flex-1 flex-col ${isDocked ? "max-w-[740px] gap-6" : "gap-5"}`}>
 				{activeTab.exchanges.length === 0 ? (
 					<div className="m-auto flex max-w-72 flex-col items-center gap-2 py-10 text-center">
-						<div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[var(--inno-surface-muted)] text-[var(--inno-accent)]">
-							<MessageCircleQuestion size={20} strokeWidth={1.75} />
-						</div>
+						<img
+							src={WORKSPACE_TAB_ICONS.ask}
+							alt=""
+							width={48}
+							height={48}
+							aria-hidden="true"
+							draggable={false}
+							className="mb-1 h-12 w-12 shrink-0 object-contain select-none drop-shadow-[0_6px_14px_rgba(103,67,236,0.18)] dark:drop-shadow-[0_6px_16px_rgba(0,0,0,0.4)]"
+						/>
 						<p className="text-sm font-medium text-[var(--inno-text)]">{t("btw.title")}</p>
 						<p className="text-xs leading-relaxed text-[var(--inno-text-subtle)]">{t("btw.emptyHint")}</p>
 					</div>
@@ -663,9 +670,15 @@ function BtwPanelContent({ mode }: { mode: "floating" | "docked" }) {
 							>
 								<Minimize2 size={14} />
 							</IconButton>
-							<span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-lg bg-[var(--inno-surface-muted)] text-[var(--inno-accent)]">
-								<MessageCircleQuestion size={14} strokeWidth={1.85} aria-hidden="true" />
-							</span>
+							<img
+								src={WORKSPACE_TAB_ICONS.ask}
+								alt=""
+								width={18}
+								height={18}
+								aria-hidden="true"
+								draggable={false}
+								className="h-[18px] w-[18px] shrink-0 object-contain select-none"
+							/>
 							<span className="truncate text-[length:var(--inno-font-size-caption)] font-medium text-[var(--inno-text)]">
 								{activeTab ? formatBtwTabTitle(activeTab, btw.tabs, t, 16) : t("btw.title")}
 							</span>

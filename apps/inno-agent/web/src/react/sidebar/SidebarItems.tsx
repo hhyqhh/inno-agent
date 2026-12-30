@@ -1,5 +1,6 @@
 import { PanelDragHandle } from "../ui/PanelDrag.js";
 import { getDesktopBridge, isDesktopApp } from "../../platform/desktop-bridge.js";
+import { motion, useReducedMotion } from "motion/react";
 import { memo, useRef, useState, type FocusEvent, type ReactNode, type RefObject } from "react";
 import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
@@ -89,10 +90,22 @@ export function DesktopSidebarPreview({
 	resizeHandle,
 	children,
 }: DesktopSidebarPreviewProps) {
+	const reducedMotion = Boolean(useReducedMotion());
+	// Run Motion FLIP strictly when morphing geometry between floating preview and
+	// pinned column while visible. Disabling it during collapse/expand/resize avoids
+	// snapshot conflicts with the CSS clip-path curtain and grid track transitions.
+	const enableMorphFlip = visible && !isCollapsing && !isExpanding && !isCollapseSettled && !isImmediateDismiss;
+	const morphTransition = { duration: reducedMotion ? 0 : 0.22, ease: [0.22, 1, 0.36, 1] as const };
+	const skipMotion = reducedMotion || isImmediateDismiss || isCollapseSettled;
 	return (
-		<section
+		<motion.section
 			ref={panelRef}
 			id={id}
+			initial={false}
+			layout={enableMorphFlip}
+			layoutDependency={isPreview}
+			animate={{ borderRadius: isPreview ? 12 : 0 }}
+			transition={{ layout: morphTransition, borderRadius: skipMotion ? { duration: 0 } : morphTransition }}
 			className={`inno-desktop-sidebar-panel${visible ? " is-visible" : ""}${isPreview ? " is-preview" : " is-pinned"}${isImmediateDismiss ? " is-immediate-dismiss" : ""}${isCollapsing ? " is-collapsing" : ""}${isCollapseSettled ? " is-collapse-settled" : ""}${isExpanding ? " is-expanding" : ""}`}
 			aria-label={label}
 			aria-hidden={!visible}
@@ -116,7 +129,7 @@ export function DesktopSidebarPreview({
 				{children}
 			</div>
 			{resizeHandle}
-		</section>
+		</motion.section>
 	);
 }
 

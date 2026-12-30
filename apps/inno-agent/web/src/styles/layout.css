@@ -389,9 +389,8 @@ body[data-window-resizing], body[data-window-resizing] * {
 }
 
 /* Pinned sidebar sits flush between the rail divider and the moving main-pane
-   border. Keep the 1px transparent border box and geometry/radius/shadow
-   transitions so docking from the hover preview (.is-preview -> .is-pinned)
-   morphs smoothly into the flat split slot without snapping or reflowing. */
+   border. Keep the 1px transparent border box and visual transitions here while
+   Motion FLIP owns geometry/radius morphing between preview and pinned states. */
 .app-layout--desktop.app-layout--notebook.app-layout--sidebar-expanded .inno-desktop-sidebar-panel.is-pinned,
 .app-layout--desktop.app-layout--chat.app-layout--sidebar-expanded .inno-desktop-sidebar-panel.is-pinned {
 	position: fixed;
@@ -406,10 +405,6 @@ body[data-window-resizing], body[data-window-resizing] * {
 	clip-path: none;
 	box-shadow: none;
 	transition:
-		top var(--inno-dur-modal) cubic-bezier(0.22, 1, 0.36, 1),
-		bottom var(--inno-dur-modal) cubic-bezier(0.22, 1, 0.36, 1),
-		left var(--inno-dur-modal) cubic-bezier(0.22, 1, 0.36, 1),
-		border-radius var(--inno-dur-modal) cubic-bezier(0.22, 1, 0.36, 1),
 		border-color var(--inno-dur-modal) cubic-bezier(0.22, 1, 0.36, 1),
 		box-shadow var(--inno-dur-modal) cubic-bezier(0.22, 1, 0.36, 1),
 		background-color var(--inno-dur-modal) ease,

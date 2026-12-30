@@ -34,7 +34,7 @@
 
 | 存量模块 / 依赖 | 当前状态说明 | 目标方向 | 迁移方式 | 台账状态 | 完成判据 |
 | --- | --- | --- | --- | --- | --- |
-| 传统手写 CSS 与豁免表（`scripts/css-budget.json`） | 受 `npm run check:css-budget` 14 个白名单文件及 `maxTotalLines: 4738` 约束 | 常规组件全部走 Tailwind v4 + `react/ui/index.ts` 语义变量 | 顺手渐进 | `棘轮锁定` | `styles/*.css` 总行数持续下降，禁止新增 `.css` 文件 |
+| 传统手写 CSS 与豁免表（`scripts/css-budget.json`） | 受 `npm run check:css-budget` 14 个白名单文件及 `maxTotalLines: 4734` 约束 | 常规组件全部走 Tailwind v4 + `react/ui/index.ts` 语义变量 | 顺手渐进 | `棘轮锁定` | `styles/*.css` 总行数持续下降，禁止新增 `.css` 文件 |
 
 ---
 

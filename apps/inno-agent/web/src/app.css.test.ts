@@ -592,12 +592,24 @@ describe("desktop sidebar divider", () => {
 		const css = await readAppCss();
 		const themesCss = await readFile(new URL("./themes.css", import.meta.url), "utf8");
 		const pinnedSidebarRule = css.match(/\.app-layout--desktop\.app-layout--notebook\.app-layout--sidebar-expanded\s+\.inno-desktop-sidebar-panel\.is-pinned,\s*\.app-layout--desktop\.app-layout--chat\.app-layout--sidebar-expanded\s+\.inno-desktop-sidebar-panel\.is-pinned\s*\{([^}]*)\}/)?.[1] ?? "";
+		const pinnedVisibleRule = css.match(/\.app-layout--desktop\.app-layout--notebook\.app-layout--sidebar-expanded\s+\.inno-desktop-sidebar-panel\.is-pinned\.is-visible,\s*\.app-layout--desktop\.app-layout--chat\.app-layout--sidebar-expanded\s+\.inno-desktop-sidebar-panel\.is-pinned\.is-visible\s*\{([^}]*)\}/)?.[1] ?? "";
+		const collapsingSidebarRule = css.match(/\.app-layout--desktop\.app-layout--notebook\s+\.inno-desktop-sidebar-panel\.is-pinned\.is-collapsing,\s*\.app-layout--desktop\.app-layout--chat\s+\.inno-desktop-sidebar-panel\.is-pinned\.is-collapsing\s*\{([^}]*)\}/)?.[1] ?? "";
 		const mainDividerRule = css.match(/\.app-layout--desktop\.app-layout--chat\s+\.inno-desktop-workbench,\s*\.app-layout--desktop\.app-layout--notebook\s+\.inno-desktop-notebook-content\s*\{([^}]*)\}/)?.[1] ?? "";
+		const sidebarItemsTsx = await readFile(new URL("./react/sidebar/SidebarItems.tsx", import.meta.url), "utf8");
 		expect(pinnedSidebarRule).toContain("border: 1px solid transparent;");
 		expect(pinnedSidebarRule).toContain("border-radius: 0;");
-		expect(pinnedSidebarRule).toContain("top var(--inno-dur-modal) cubic-bezier(0.22, 1, 0.36, 1)");
-		expect(pinnedSidebarRule).toContain("border-radius var(--inno-dur-modal) cubic-bezier(0.22, 1, 0.36, 1)");
 		expect(pinnedSidebarRule).toContain("box-shadow var(--inno-dur-modal) cubic-bezier(0.22, 1, 0.36, 1)");
+		expect(pinnedSidebarRule).not.toMatch(/\b(?:top|bottom|left|border-radius)\s+var\(--inno-dur-modal\)/);
+		// Keep transition-delay: 0s unlayered after .is-pinned so visibility flips
+		// immediately instead of stalling hidden for 220ms on expand / page switch.
+		expect(pinnedVisibleRule).toContain("transition-delay: 0s;");
+		expect(collapsingSidebarRule).toContain("z-index: 3;");
+		expect(collapsingSidebarRule).toContain("clip-path: inset(0 100% 0 0);");
+		expect(sidebarItemsTsx).toContain("borderRadius: isPreview ? 12 : 0");
+		expect(sidebarItemsTsx).toContain("<motion.section");
+		expect(sidebarItemsTsx).toContain("layout={enableMorphFlip}");
+		expect(sidebarItemsTsx).toContain("layoutDependency={isPreview}");
+		expect(sidebarItemsTsx).toContain("ease: [0.22, 1, 0.36, 1]");
 		expect(mainDividerRule).toContain("border-left: 1px solid var(--inno-border);");
 		expect(css).toMatch(/\.inno-desktop-chat-shell\.is-collapsed:not\(\.is-sidebar-grid-transitioning\)\s+\.inno-desktop-workbench[\s\S]*?border-left-color:\s*transparent/);
 		expect(css).toMatch(/\.inno-desktop-sidebar-rail\s*\{[^}]*border-right:\s*1px solid var\(--inno-border\)/);

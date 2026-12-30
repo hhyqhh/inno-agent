@@ -11,8 +11,8 @@ import {
 } from "lucide-react";
 import { Fragment, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { Button, SegmentedControl, Textarea } from "../ui/index.js";
-import { MarkdownToolbar, ToolbarIconButton, ToolbarMenu, ToolbarMenuItem } from "./shared.js";
+import { Button, cn, SegmentedControl, Textarea } from "../ui/index.js";
+import { MARKDOWN_ARTIFACT_SOURCE_CLASS, MarkdownToolbar, ToolbarIconButton, ToolbarMenu, ToolbarMenuItem } from "./shared.js";
 
 export type ArtifactViewMode = "preview" | "source" | "split";
 
@@ -23,6 +23,7 @@ export function ArtifactSource({
 	source,
 	editing,
 	wrapped,
+	isFullscreen = false,
 	onChange,
 	onApply,
 	onCancel,
@@ -30,6 +31,7 @@ export function ArtifactSource({
 	source: string;
 	editing: boolean;
 	wrapped: boolean;
+	isFullscreen?: boolean;
 	onChange: (value: string) => void;
 	onApply: () => void;
 	onCancel: () => void;
@@ -52,13 +54,22 @@ export function ArtifactSource({
 				onChange={(event) => onChange(event.target.value)}
 				onKeyDown={handleKeyDown}
 				spellCheck={false}
-				className="inno-markdown-artifact-editor"
+				className={cn(
+					"inno-markdown-artifact-editor block box-border w-full min-h-[16rem] resize-none border-0 bg-[var(--inno-content-code-surface)] px-4 py-3 font-mono text-[length:var(--inno-font-size-body-xs)] leading-[1.6] text-[var(--inno-text)] outline-none",
+					isFullscreen && "h-full min-h-0 max-h-none",
+				)}
 			/>
 		);
 	}
 
 	return (
-		<pre className={`inno-markdown-artifact-source ${wrapped ? "is-wrapped" : ""}`}>
+		<pre
+			className={cn(
+				MARKDOWN_ARTIFACT_SOURCE_CLASS,
+				wrapped && "is-wrapped whitespace-pre-wrap [overflow-wrap:anywhere] break-words",
+				isFullscreen && "h-full min-h-0 max-h-none",
+			)}
+		>
 			<code>{source}</code>
 		</pre>
 	);

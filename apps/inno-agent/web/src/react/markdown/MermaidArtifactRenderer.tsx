@@ -3,12 +3,13 @@ import { Fragment, useCallback, useContext, useEffect, useId, useRef, useState, 
 import { useTranslation } from "react-i18next";
 import { mermaid, type MermaidConfig } from "@streamdown/mermaid";
 import { StreamdownContext, type CustomRendererProps } from "streamdown";
-import { SegmentedControl, useCopyText } from "../ui/index.js";
+import { cn, SegmentedControl, useCopyText } from "../ui/index.js";
 import { useThemeStore } from "../../stores/theme-store.js";
 import { sanitizeSvgMarkup } from "../../utils/sanitize-markup.js";
 import { CardCollapseBody, CardTitleToggle } from "./CardHeader.js";
 import {
 	downloadBlob,
+	MARKDOWN_CONTENT_HEADER_CLASS,
 	MarkdownFullscreenDialog,
 	MarkdownToolbar,
 	MarkdownToolbarDivider,
@@ -340,19 +341,26 @@ function MermaidSurface({
 	return (
 		<div
 			data-inno-mermaid-surface=""
-			className="inno-mermaid-surface inno-markdown-mermaid-surface"
+			className={cn(
+				"inno-mermaid-surface inno-markdown-mermaid-surface box-border flex min-h-[20rem] max-h-[40rem] w-full flex-1 items-stretch overflow-hidden bg-[var(--inno-content-surface)] p-4 [.inno-markdown--compact_&]:min-h-[16.25rem] [.inno-markdown--compact_&]:max-h-[16.25rem]",
+				isFullscreen && "h-full min-h-0 max-h-none [.inno-markdown--compact_&]:min-h-0 [.inno-markdown--compact_&]:max-h-none",
+			)}
 			style={aspectRatio && !isFullscreen
 				? { aspectRatio: String(aspectRatio) }
 				: undefined}
 		>
 			{view === "code" ? (
-				<pre data-inno-mermaid-source="" className="inno-mermaid-source inno-markdown-mermaid-source"><code>{code}</code></pre>
+				<pre data-inno-mermaid-source="" className="inno-mermaid-source inno-markdown-mermaid-source box-border m-0 min-h-[20rem] max-h-none w-full flex-1 overflow-auto bg-[var(--inno-content-code-surface)] px-4 py-3 font-mono text-[length:var(--inno-font-size-body-xs)] leading-[1.6] whitespace-pre text-[var(--inno-text)] [.inno-markdown--compact_&]:min-h-[16.25rem]"><code>{code}</code></pre>
 			) : (
 				<div
 					data-inno-mermaid-chart=""
 					data-inno-mermaid-draggable={canDrag ? "true" : undefined}
 					data-inno-mermaid-dragging={dragging ? "true" : undefined}
-					className="inno-mermaid-chart"
+					className={cn(
+						"inno-mermaid-chart flex min-h-[11rem] min-w-0 flex-1 items-center justify-center",
+						canDrag && "cursor-grab select-none [touch-action:none]",
+						dragging && "cursor-grabbing",
+					)}
 					role="img"
 					aria-label={chartLabel}
 					onPointerDown={handlePointerDown}
@@ -360,9 +368,9 @@ function MermaidSurface({
 					onPointerUp={stopDragging}
 					onPointerCancel={stopDragging}
 				>
-					{loading ? <div className="inno-mermaid-status" role="status"><span className="inno-mermaid-spinner" aria-hidden="true" />{loadingLabel}</div> : null}
-					{!loading && error ? <div className="inno-mermaid-status" role="status">{errorLabel}</div> : null}
-					{!loading && !error && svg ? <div className="inno-mermaid-chart-svg" style={{ transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})` }} dangerouslySetInnerHTML={{ __html: svg }} /> : null}
+					{loading ? <div className="inno-mermaid-status m-auto inline-flex items-center gap-2 text-[length:var(--inno-font-size-body-xs)] text-[var(--inno-text-muted)]" role="status"><span className="inno-mermaid-spinner h-4 w-4 rounded-full border-2 border-[color-mix(in_srgb,var(--inno-accent)_18%,transparent)] border-t-[var(--inno-accent)] [animation:inno-mermaid-loading-spin_0.9s_linear_infinite]" aria-hidden="true" />{loadingLabel}</div> : null}
+					{!loading && error ? <div className="inno-mermaid-status m-auto inline-flex items-center gap-2 text-[length:var(--inno-font-size-body-xs)] text-[var(--inno-text-muted)]" role="status">{errorLabel}</div> : null}
+					{!loading && !error && svg ? <div className="inno-mermaid-chart-svg flex h-full min-h-0 w-full min-w-0 origin-center items-center justify-center transition-transform duration-[120ms] ease-out" style={{ transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})` }} dangerouslySetInnerHTML={{ __html: svg }} /> : null}
 				</div>
 			)}
 		</div>
@@ -514,8 +522,8 @@ export function MermaidArtifactRenderer({ code, isIncomplete }: CustomRendererPr
 
 		return (
 			<Fragment>
-				<div data-inno-mermaid-preview="" data-inno-content-block="mermaid" className={`inno-markdown-content-block inno-markdown-content-block--mermaid @container/card${loading ? " is-loading" : ""}`}>
-					<div className={`inno-markdown-content-header @max-[355px]/card:h-auto @max-[355px]/card:flex-wrap @max-[355px]/card:py-1.5${collapsed ? " border-b-0" : ""}`}>
+				<div data-inno-mermaid-preview="" data-inno-content-block="mermaid" className={cn("inno-markdown-content-block inno-markdown-content-block--mermaid relative flex min-h-[calc(20rem+var(--inno-content-header-height))] flex-col [background:var(--inno-content-muted-surface)] shadow-none [.inno-markdown--compact_&]:min-h-[calc(16.25rem+var(--inno-content-header-height))] @container/card", loading && "is-loading")}>
+					<div className={cn(MARKDOWN_CONTENT_HEADER_CLASS, "@max-[720px]/card:gap-0.5 @max-[355px]/card:h-auto @max-[355px]/card:flex-wrap @max-[355px]/card:py-1.5", collapsed && "border-b-0")}>
 						<CardTitleToggle
 							leadingIcon={<Workflow size={15} strokeWidth={1.8} className="shrink-0 text-inno-text-muted" aria-hidden="true" />}
 							title={t("markdown.mermaidLabel", "Mermaid 图表")}
@@ -540,7 +548,7 @@ export function MermaidArtifactRenderer({ code, isIncomplete }: CustomRendererPr
 				onClose={closeFullscreen}
 				actions={toolbar(true, fullscreenMoreId)}
 			>
-				<div data-inno-mermaid-preview="" data-inno-content-block="mermaid" className={`inno-markdown-content-block inno-markdown-content-block--mermaid${loading ? " is-loading" : ""} is-fullscreen`}>
+				<div data-inno-mermaid-preview="" data-inno-content-block="mermaid" className={cn("inno-markdown-content-block inno-markdown-content-block--mermaid is-fullscreen relative m-0 flex h-full min-h-0 flex-col rounded-none border-0 [background:var(--inno-content-muted-surface)] shadow-none", loading && "is-loading")}>
 					{surface(true)}
 				</div>
 			</MarkdownFullscreenDialog>

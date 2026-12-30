@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Button, cn, Collapsible } from "../ui/index.js";
 import { resolveContentCardIcon } from "./content-card-icons.js";
+import { MARKDOWN_CONTENT_TITLE_CLASS } from "./shared.js";
 
 /** Matched to QuestionCard's sheet glide (`MOTION_SHEET_EASE_CSS` / `SHEET_HEIGHT_MS`). */
 export const CARD_SHEET_EASE_CSS = "cubic-bezier(0.19, 0.78, 0.2, 1)";
@@ -73,7 +74,7 @@ export function CardTitleToggle({
 			onClick={onToggle}
 		>
 			{leadingIcon ?? <ContentCardIcon language={language} size={24} />}
-			<span className="inno-markdown-content-title !text-inherit transition-colors duration-[var(--inno-dur-fast)]">{title}</span>
+			<span className={cn(MARKDOWN_CONTENT_TITLE_CLASS, "!text-inherit transition-colors duration-[var(--inno-dur-fast)]")}>{title}</span>
 			{modified ? (
 				<span
 					className="h-[5px] w-[5px] shrink-0 rounded-full bg-inno-accent"

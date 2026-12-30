@@ -67,17 +67,17 @@ export const BtwExchangeItem = memo(function BtwExchangeItem({
 				<ModelSwitchDivider notice={exchange.modelSwitch} models={availableModels} />
 			) : null}
 			<div className="flex justify-end">
-				<div className={`inno-message-wrap group relative w-fit ${isDocked ? "max-w-[min(70%,38rem)] @max-[42rem]/btw-thread:max-w-[88%]" : "max-w-[85%]"}`}>
+				<div className={`inno-message-wrap group group/msg relative w-fit [@media(pointer:coarse)]:mb-6 ${isDocked ? "max-w-[min(70%,38rem)] @max-[42rem]/btw-thread:max-w-[88%]" : "max-w-[85%]"}`}>
 					<div className={`inno-message inno-user-message whitespace-pre-wrap break-words bg-[var(--inno-user-bubble-bg)] text-[var(--inno-text)] shadow-none ${isDocked ? "rounded-[20px_20px_6px_20px] px-4 py-3 text-sm leading-[1.75]" : "rounded-2xl rounded-tr-sm px-3.5 py-2 text-[length:var(--inno-font-size-caption)] leading-[1.75]"}`}>
 						{exchange.question}
 					</div>
-					<div className="inno-message-actions">
+					<div className="inno-message-actions absolute top-full right-0 flex min-h-7 items-center gap-0 pt-0.5 whitespace-nowrap text-[length:var(--inno-font-size-body-xs)] leading-[18px] tabular-nums text-transparent visible pointer-events-auto transition-colors duration-[var(--inno-dur-ui)] ease-[ease] delay-[180ms] group-hover/msg:text-inno-text-muted group-hover/msg:delay-0 has-[:focus-visible]:text-inno-text-muted has-[:focus-visible]:delay-0 [@media(pointer:coarse)]:min-h-8 [@media(pointer:coarse)]:text-inno-text-muted [@media(pointer:coarse)]:delay-0 [&>time:first-child:not(:last-child)]:mr-1 [&>time:last-child:not(:first-child)]:ml-1">
 						{questionTime ? (
 							<time dateTime={exchange.startedAt}>{questionTime}</time>
 						) : null}
 						<IconButton
 							size="xs"
-							className="inno-message-action"
+							className="inno-message-action inline-flex h-7 w-7 items-center justify-center rounded border-0 bg-transparent p-0 text-inherit [touch-action:manipulation] transition-[background-color] duration-[var(--inno-dur-ui)] ease-[ease] enabled:hover:bg-inno-surface-muted enabled:hover:text-inherit focus-visible:outline-none focus-visible:shadow-[var(--inno-ring)] [@media(pointer:coarse)]:h-8 [@media(pointer:coarse)]:w-8"
 							title={copiedQuestion ? t("common.copied") : t("common.copy")}
 							aria-label={copiedQuestion ? t("common.copied") : t("common.copy")}
 							onClick={() => onCopy(questionCopyKey, exchange.question)}
@@ -87,7 +87,7 @@ export const BtwExchangeItem = memo(function BtwExchangeItem({
 					</div>
 				</div>
 			</div>
-			<div className={`inno-message inno-assistant-message inno-assistant-message--no-actions group relative min-w-0 w-full max-w-full overflow-visible px-0 py-0 text-[var(--inno-text)] ${isDocked ? "text-sm leading-[25px] [html[data-ui-scale=compact]_&]:leading-[23px]" : "text-[length:var(--inno-font-size-caption)] leading-[1.75]"}`}>
+			<div className={`inno-message inno-assistant-message inno-assistant-message--no-actions group group/msg relative mb-0 min-w-0 w-full max-w-full overflow-visible px-0 py-0 text-[var(--inno-text)] [@media(pointer:coarse)]:mb-7 ${isDocked ? "text-sm leading-[25px] [html[data-ui-scale=compact]_&]:leading-[23px]" : "text-[length:var(--inno-font-size-caption)] leading-[1.75]"}`}>
 				{exchange.status === "pending" ? (
 					<div className="inno-trace-shell w-full min-w-0">
 						<AgentTraceTimeline
@@ -153,7 +153,7 @@ export const BtwExchangeItem = memo(function BtwExchangeItem({
 							{exchange.answer.trim() ? (
 								<IconButton
 									size="xs"
-									className="inno-message-action"
+									className="inno-message-action inline-flex h-7 w-7 items-center justify-center rounded border-0 bg-transparent p-0 text-inherit [touch-action:manipulation] transition-[background-color] duration-[var(--inno-dur-ui)] ease-[ease] enabled:hover:bg-inno-surface-muted enabled:hover:text-inherit focus-visible:outline-none focus-visible:shadow-[var(--inno-ring)] [@media(pointer:coarse)]:h-8 [@media(pointer:coarse)]:w-8"
 									title={copiedAnswer ? t("common.copied") : t("common.copy")}
 									aria-label={copiedAnswer ? t("common.copied") : t("common.copy")}
 									onClick={() => onCopy(answerCopyKey, exchange.answer)}
@@ -164,7 +164,7 @@ export const BtwExchangeItem = memo(function BtwExchangeItem({
 							{!pending ? (
 								<IconButton
 									size="xs"
-									className="inno-message-action"
+									className="inno-message-action inline-flex h-7 w-7 items-center justify-center rounded border-0 bg-transparent p-0 text-inherit [touch-action:manipulation] transition-[background-color] duration-[var(--inno-dur-ui)] ease-[ease] enabled:hover:bg-inno-surface-muted enabled:hover:text-inherit focus-visible:outline-none focus-visible:shadow-[var(--inno-ring)] [@media(pointer:coarse)]:h-8 [@media(pointer:coarse)]:w-8"
 									title={t("chat.retryLast", "重新生成")}
 									aria-label={t("chat.retryLast", "重新生成")}
 									onClick={() => onRetry(exchange.id)}

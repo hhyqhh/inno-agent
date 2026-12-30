@@ -37,6 +37,33 @@ it("passes right-clicks on a tab trigger to the item's context menu handler", ()
 	expect(onContextMenu).toHaveBeenCalledTimes(1);
 });
 
+it("renders the ghost variant with borderless sizing, closable padding, and hover-reveal close button", () => {
+	renderWithTooltipProvider(
+		<Tabs
+			id="ghost-tabs"
+			ariaLabel="Ghost tabs"
+			variant="ghost"
+			value="a"
+			onValueChange={vi.fn()}
+			items={[
+				{ value: "a", label: "File A", close: { label: "Close A", onClose: vi.fn() } },
+				{ value: "b", label: "File B" },
+			]}
+		/>,
+	);
+	const list = screen.getByRole("tablist", { name: "Ghost tabs" });
+	expect(list.className).toContain("inno-ui-tabs--ghost");
+	const closableTab = screen.getByRole("tab", { name: "File A" });
+	const plainTab = screen.getByRole("tab", { name: "File B" });
+	expect(closableTab.className).toContain("max-w-full");
+	expect(closableTab.className).toContain("pr-[24px]");
+	expect(closableTab.className).toContain("group/tab");
+	expect(plainTab.className).toContain("pr-[10px]");
+	const closeBtn = closableTab.querySelector("[data-inno-tab-close]");
+	expect(closeBtn?.className).toContain("opacity-0");
+	expect(closeBtn?.className).toContain("group-aria-[selected=true]/tab:opacity-100");
+});
+
 it("excludes collapsed rail options from keyboard navigation and hover until reopened", async () => {
 	const onValueChange = vi.fn();
 	const onValuePreview = vi.fn();

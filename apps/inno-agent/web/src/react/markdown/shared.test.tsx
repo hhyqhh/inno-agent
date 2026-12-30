@@ -30,7 +30,7 @@ describe("shared fullscreen viewer", () => {
 		expect(backdrop?.className).toContain("is-macos-window");
 		expect(dialog.className).toContain("inno-markdown-fullscreen--content");
 		expect(dialog.querySelector(".inno-markdown-fullscreen-titlebar")).toBeNull();
-		expect(dialog.children[0].className).toBe("inno-markdown-fullscreen-header");
+		expect(dialog.children[0].className).toContain("inno-markdown-fullscreen-header");
 		expect(dialog.children[0].textContent).toContain("Copy");
 		expect(document.body.style.overflow).toBe("hidden");
 		fireEvent.keyDown(document, { key: "Escape" });
@@ -70,9 +70,9 @@ describe("shared fullscreen viewer", () => {
 
 	it("keeps the fullscreen backdrop z-index below portaled menus and tooltips", () => {
 		const stylesDir = path.resolve(import.meta.dirname, "../../styles");
-		const markdownCss = readFileSync(path.join(stylesDir, "markdown.css"), "utf8");
+		const sharedTsx = readFileSync(path.resolve(import.meta.dirname, "shared.tsx"), "utf8");
 		const overlaysCss = readFileSync(path.join(stylesDir, "ui-overlays.css"), "utf8");
-		const fullscreenZ = Number(markdownCss.match(/\.inno-markdown-fullscreen-backdrop\s*\{[^}]*z-index:\s*(\d+)/)?.[1]);
+		const fullscreenZ = Number(sharedTsx.match(/inno-markdown-fullscreen-backdrop[^\n"]*z-\[(\d+)\]/)?.[1]);
 		const menuZ = Number(overlaysCss.match(/\.inno-ui-menu-content\s*\{[^}]*z-index:\s*(\d+)/)?.[1]);
 		const tooltipZ = Number(overlaysCss.match(/\.inno-tooltip-content\s*\{[^}]*z-index:\s*(\d+)/)?.[1]);
 		expect(fullscreenZ).toBeGreaterThan(0);

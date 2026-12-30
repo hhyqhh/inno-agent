@@ -13,7 +13,7 @@ import {
 } from "react";
 import { useTranslation } from "react-i18next";
 import { StreamdownContext, type CustomRendererProps } from "streamdown";
-import { useCopyText } from "../ui/index.js";
+import { cn, useCopyText } from "../ui/index.js";
 import { sanitizeSvgMarkup } from "../../utils/sanitize-markup.js";
 import {
 	ArtifactSource,
@@ -31,6 +31,9 @@ import {
 } from "./SvgPreviewFrame.js";
 import {
 	downloadBlob,
+	MARKDOWN_CONTENT_HEADER_CLASS,
+	MARKDOWN_CONTENT_STATUS_CLASS,
+	MARKDOWN_PREVIEW_STATUS_CLASS,
 	MarkdownFullscreenDialog,
 	ToolbarIconButton,
 	markdownControlEnabled,
@@ -156,13 +159,13 @@ export function ArtifactShell({ code, language, isIncomplete, title, extension, 
 	};
 
 	const content = (isFullscreen: boolean) => (
-		<div data-inno-content-block="artifact" className={`inno-markdown-artifact-content ${isFullscreen ? "is-fullscreen" : ""}`} style={!isFullscreen && maxHeight ? { maxHeight } : undefined}>
+		<div data-inno-content-block="artifact" className={cn("inno-markdown-artifact-content min-w-0 max-h-[34rem] overflow-auto bg-[var(--inno-content-surface)]", isFullscreen && "is-fullscreen h-full max-h-none")} style={!isFullscreen && maxHeight ? { maxHeight } : undefined}>
 			{displayMode === "preview" ? renderPreview(currentSource, isFullscreen) : null}
-			{displayMode === "source" ? <ArtifactSource source={currentSource} editing={editing} wrapped={wrapped} onChange={setDraft} onApply={handleSave} onCancel={handleCancel} /> : null}
+			{displayMode === "source" ? <ArtifactSource source={currentSource} editing={editing} wrapped={wrapped} isFullscreen={isFullscreen} onChange={setDraft} onApply={handleSave} onCancel={handleCancel} /> : null}
 			{displayMode === "split" ? (
-				<div className="inno-markdown-artifact-split @max-[520px]/card:grid-cols-1 @max-[520px]/card:[&>*:first-child]:border-b @max-[520px]/card:[&>*:first-child]:border-inno-border">
-					<div className="inno-markdown-artifact-pane">{renderPreview(currentSource, isFullscreen)}</div>
-					<div className="inno-markdown-artifact-pane"><ArtifactSource source={currentSource} editing={editing} wrapped={wrapped} onChange={setDraft} onApply={handleSave} onCancel={handleCancel} /></div>
+				<div className={cn("inno-markdown-artifact-split grid min-w-0 min-h-[16rem] grid-cols-2 @max-[520px]/card:grid-cols-1 @max-[520px]/card:[&>*:first-child]:border-b @max-[520px]/card:[&>*:first-child]:border-inno-border", isFullscreen && "h-full min-h-0")}>
+					<div className="inno-markdown-artifact-pane min-w-0 overflow-auto bg-[var(--inno-content-surface)]">{renderPreview(currentSource, isFullscreen)}</div>
+					<div className="inno-markdown-artifact-pane min-w-0 overflow-auto bg-[var(--inno-content-surface)]"><ArtifactSource source={currentSource} editing={editing} wrapped={wrapped} isFullscreen={isFullscreen} onChange={setDraft} onApply={handleSave} onCancel={handleCancel} /></div>
 				</div>
 			) : null}
 		</div>
@@ -199,7 +202,7 @@ export function ArtifactShell({ code, language, isIncomplete, title, extension, 
 	return (
 		<Fragment>
 			<div data-inno-artifact={language} data-inno-content-block="artifact" className="inno-markdown-content-block inno-markdown-content-block--artifact @container/card">
-				<div className={`inno-markdown-content-header @max-[355px]/card:h-auto @max-[355px]/card:flex-wrap @max-[355px]/card:py-1.5${collapsed ? " border-b-0" : ""}`}>
+				<div className={cn(MARKDOWN_CONTENT_HEADER_CLASS, "@max-[720px]/card:gap-0.5 @max-[355px]/card:h-auto @max-[355px]/card:flex-wrap @max-[355px]/card:py-1.5", collapsed && "border-b-0")}>
 					<CardTitleToggle
 						language={language}
 						title={title}
@@ -218,7 +221,7 @@ export function ArtifactShell({ code, language, isIncomplete, title, extension, 
 							onSplit={() => setMode("split")}
 						/>
 					) : null}
-					{isIncomplete ? <span className="inno-markdown-content-status">{t("markdown.generating", "生成中")}</span> : null}
+					{isIncomplete ? <span className={MARKDOWN_CONTENT_STATUS_CLASS}>{t("markdown.generating", "生成中")}</span> : null}
 					{renderToolbar(moreId, false)}
 				</div>
 				<CardCollapseBody id={bodyId} open={!collapsed}>
@@ -262,7 +265,7 @@ function HtmlPreview({ html, title, interactiveEnabled }: { html: string; title:
 	const requiresInteraction = htmlRequiresInteraction(html);
 
 	return (
-		<div className="inno-markdown-html-preview">
+		<div className="inno-markdown-html-preview relative h-full min-h-[16rem]">
 			<RestrictedHtmlFrame html={html} title={title} allowScripts={requiresInteraction && interactiveEnabled} />
 		</div>
 	);
@@ -382,7 +385,7 @@ function AsyncSvgPreview({
 		return () => controller.abort();
 	}, [isIncomplete, invalidMessage, render, source]);
 
-	if (isIncomplete || loading || (!svg && !error && source.trim().length > 0)) return <div className="inno-markdown-preview-status" role="status">{t("markdown.generatingChart", "正在生成图表…")}</div>;
+	if (isIncomplete || loading || (!svg && !error && source.trim().length > 0)) return <div className={MARKDOWN_PREVIEW_STATUS_CLASS} role="status">{t("markdown.generatingChart", "正在生成图表…")}</div>;
 	if (error) return <SvgPreviewError message={error} />;
 	return (
 		<SvgPreviewFrame
@@ -480,7 +483,7 @@ export function PlantUmlArtifactRenderer(props: CustomRendererProps) {
 			renderPreview={(source, isFullscreen) => {
 				if (approvedSource !== source) {
 					return (
-						<div className="inno-markdown-preview-status flex flex-col items-center gap-2 py-6 text-center" role="status">
+						<div className={cn(MARKDOWN_PREVIEW_STATUS_CLASS, "flex-col gap-2 py-6")} role="status">
 							<p className="text-xs text-[var(--inno-text-muted)]">
 								{t("markdown.plantumlConsentHint", "PlantUML 预览需要将图表源码发送至公共服务 plantuml.com 渲染。")}
 							</p>
@@ -618,7 +621,7 @@ function parseEChartsOption(source: string, t: ReturnType<typeof useTranslation>
 }
 
 /** `height` overrides the stylesheet's fixed host height (for charts inside smaller surfaces). */
-export function EChartsPreview({ source, isIncomplete, height }: { source: string; isIncomplete: boolean; height?: string }) {
+export function EChartsPreview({ source, isIncomplete, height, isFullscreen = false }: { source: string; isIncomplete: boolean; height?: string; isFullscreen?: boolean }) {
 	const { t } = useTranslation();
 	const hostRef = useRef<HTMLDivElement>(null);
 	const chartRef = useRef<EChartsInstance | null>(null);
@@ -690,11 +693,11 @@ export function EChartsPreview({ source, isIncomplete, height }: { source: strin
 		chartRef.current = null;
 	}, []);
 
-	if (isIncomplete) return <div className="inno-markdown-preview-status" role="status">{t("markdown.generatingChart", "正在生成图表…")}</div>;
+	if (isIncomplete) return <div className={MARKDOWN_PREVIEW_STATUS_CLASS} role="status">{t("markdown.generatingChart", "正在生成图表…")}</div>;
 	return (
-		<div className="inno-markdown-echarts-preview" style={height ? { minHeight: 0 } : undefined}>
-			<div ref={hostRef} className="inno-markdown-echarts-host" style={height ? { height } : undefined} />
-			{parsed.error || runtimeError ? <div role="alert" className="inno-markdown-preview-error">{parsed.error || runtimeError}</div> : null}
+		<div className={cn("inno-markdown-echarts-preview relative min-h-[16rem] bg-[var(--inno-content-surface)]", isFullscreen && "h-full min-h-0")} style={height ? { minHeight: 0 } : undefined}>
+			<div ref={hostRef} className={cn("inno-markdown-echarts-host h-[20rem] w-full", isFullscreen && "h-full min-h-0")} style={height ? { height } : undefined} />
+			{parsed.error || runtimeError ? <div role="alert" className="inno-markdown-preview-error m-3 flex min-h-0 items-center justify-start rounded-lg border border-[var(--inno-danger-border)] bg-[var(--inno-danger-bg)] p-4 text-left text-[length:var(--inno-font-size-body-xs)] text-[var(--inno-danger)]">{parsed.error || runtimeError}</div> : null}
 		</div>
 	);
 }
@@ -707,7 +710,7 @@ export function EChartsArtifactRenderer(props: CustomRendererProps) {
 			title={t("markdown.echartsChart", "ECharts 图表")}
 			extension="json"
 			mimeType="application/json;charset=utf-8"
-			renderPreview={(source) => <EChartsPreview source={source} isIncomplete={props.isIncomplete} />}
+			renderPreview={(source, isFullscreen) => <EChartsPreview source={source} isIncomplete={props.isIncomplete} isFullscreen={isFullscreen} />}
 		/>
 	);
 }

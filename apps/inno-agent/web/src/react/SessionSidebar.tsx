@@ -980,7 +980,7 @@ export const SessionSidebar = memo(function SessionSidebar({ collapsed, overlayO
 			<>
 				<aside
 					id="session-sidebar"
-					className={`inno-desktop-sidebar${collapsed ? " is-collapsed" : " is-expanded"}`}
+					className={`inno-desktop-sidebar select-none [&_input]:select-text [&_textarea]:select-text [&_[contenteditable=true]]:select-text${collapsed ? " is-collapsed" : " is-expanded"}`}
 					onPointerLeave={schedulePreviewPointerClose}
 					onKeyDown={(event) => {
 						if (event.key === "Escape" && !event.defaultPrevented && overlayOpen) {
@@ -1027,7 +1027,7 @@ export const SessionSidebar = memo(function SessionSidebar({ collapsed, overlayO
 
 	return (
 		<>
-			<aside id="session-sidebar" className="inno-sidebar-scope flex h-full min-h-0 flex-col overflow-hidden border-r border-[var(--inno-border)] bg-[var(--inno-sidebar-bg)]">
+			<aside id="session-sidebar" className="inno-sidebar-scope flex h-full min-h-0 flex-col overflow-hidden border-r border-[var(--inno-border)] bg-[var(--inno-sidebar-bg)] select-none [&_input]:select-text [&_textarea]:select-text [&_[contenteditable=true]]:select-text">
 				<div className="inno-sidebar-drawer-toolbar flex shrink-0 items-center justify-between gap-2 border-b border-[var(--inno-border)] px-3 py-2">
 					<SegmentedControl value={sidebarView} onValueChange={selectSidebarView} ariaLabel={t("nav.sidebarViews")} items={sidebarViewOptions} />
 					<div className="flex items-center gap-1">

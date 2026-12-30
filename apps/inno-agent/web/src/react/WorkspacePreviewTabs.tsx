@@ -590,7 +590,7 @@ export const WorkspacePreviewTabs = memo(function WorkspacePreviewTabs({ resizin
 				className={`inno-workspace-tabs-strip${scrollFade.left ? " has-fade-left" : ""}${scrollFade.right ? " has-fade-right" : ""}`}
 				id={WORKSPACE_PREVIEW_TABS_ID}
 				ariaLabel={t("files.previewTabs")}
-				variant="browser"
+				variant="ghost"
 				value={value}
 				onValueChange={selectTabValue}
 				items={[
@@ -605,7 +605,7 @@ export const WorkspacePreviewTabs = memo(function WorkspacePreviewTabs({ resizin
 							<motion.span layout={resizing ? false : "position"} layoutId={resizing ? undefined : "inno-conversation-title"} layoutDependency={mode} transition={transition} className="truncate">{title}</motion.span>
 						</>,
 						panelId: "workspace-conversation-panel",
-						className: "inno-workspace-conversation-tab",
+						className: "inno-workspace-conversation-tab max-w-[240px]",
 					}] : []),
 					...orderedTabItems,
 					...(state.hasStream ? [{ value: STREAMING_PREVIEW_TAB, ariaLabel: state.streamTitle, label: <><Sparkles size={14} strokeWidth={1.75} /><span className="truncate">{state.streamTitle}</span></>, close: { label: t("files.closePreview", { name: state.streamTitle }), onClose: closeStreamTab }, onContextMenu: (event: MouseEvent) => openMenu(event, STREAMING_PREVIEW_TAB) }] : []),

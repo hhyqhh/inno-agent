@@ -307,7 +307,7 @@ export function ChatComposer({
 			variant="ghost"
 			size="md"
 			shape="pill"
-			className="inno-composer-action"
+			className={composerActionClass}
 			title={t("chat.uploadFiles")}
 			aria-label={t("chat.uploadFiles")}
 			aria-haspopup="listbox"
@@ -339,6 +339,9 @@ export function ChatComposer({
 	);
 
 	const sendDisabled = !hasSendableContent || isUploading;
+	const composerActionClass = conversationMode
+		? "inno-composer-action"
+		: "inno-composer-action border border-inno-border text-inno-text h-8 w-8 min-w-8 min-h-8";
 	// Soft keyboards have no Shift+Enter, so touch users get an explicit
 	// newline button (hidden on fine-pointer devices via pointer: coarse CSS).
 	const insertNewline = () => {
@@ -365,7 +368,7 @@ export function ChatComposer({
 		>
 			<Popover open={Boolean(slashPalette || actionMenu)}>
 			<PopoverAnchor asChild>
-			<div className={`inno-composer-card relative flex flex-col rounded-[24px] border bg-inno-surface transition-[border-color,box-shadow] duration-[var(--inno-dur-ui)] ease-inno-out ${conversationMode ? "px-2.5 py-2" : "inno-composer-card--welcome px-3.5 pt-[13px] pb-3"} ${osFileDragOver ? "is-osfile-over border-[color-mix(in_srgb,var(--inno-success)_45%,transparent)] shadow-[0_0_0_3px_color-mix(in_srgb,var(--inno-success)_12%,transparent)]" : conversationMode ? "border-inno-border shadow-[var(--inno-shadow-composer)] focus-within:border-inno-border-strong focus-within:shadow-[var(--inno-shadow-composer)]" : "border-transparent shadow-[0_6px_26px_rgba(67,92,149,0.07),0_2px_5px_rgba(70,99,163,0.04)] dark:shadow-[0_6px_26px_rgba(0,0,0,0.28)] focus-within:border-inno-border-strong"}`}>
+			<div className={`inno-composer-card relative flex flex-col rounded-[24px] border bg-inno-surface transition-[border-color,box-shadow] duration-[var(--inno-dur-ui)] ease-inno-out ${conversationMode ? "px-2.5 py-2" : "inno-composer-card--welcome px-3.5 pt-[13px] pb-3"} ${osFileDragOver ? "is-osfile-over border-[color-mix(in_srgb,var(--inno-success)_45%,transparent)] shadow-[0_0_0_3px_color-mix(in_srgb,var(--inno-success)_12%,transparent)]" : conversationMode ? "border-inno-border shadow-[var(--inno-shadow-composer)] focus-within:border-inno-border-strong focus-within:shadow-[var(--inno-shadow-composer)]" : "border-transparent [background:linear-gradient(var(--inno-surface),var(--inno-surface))_padding-box,var(--inno-composer-accent-line)_border-box] shadow-[0_6px_26px_rgba(67,92,149,0.07),0_2px_5px_rgba(70,99,163,0.04)] dark:shadow-[0_6px_26px_rgba(0,0,0,0.28)] focus-within:border-inno-border-strong focus-within:[background:var(--inno-surface)]"}`}>
 				<input ref={fileInputRef} id="file-input" type="file" className="hidden" multiple onChange={onFiles} />
 				<input ref={imageInputRef} id="image-input" type="file" className="hidden" multiple accept="image/*" onChange={onImageFiles} />
 				{renderComposerAttachments()}
@@ -405,7 +408,7 @@ export function ChatComposer({
 							variant="ghost"
 							size="md"
 							shape="pill"
-							className="inno-composer-newline inno-composer-action hidden [@media(pointer:coarse)]:inline-flex"
+							className={`inno-composer-newline ${composerActionClass} hidden [@media(pointer:coarse)]:inline-flex`}
 							title={t("chat.insertNewline")}
 							aria-label={t("chat.insertNewline")}
 							disabled={isUploading}
@@ -422,7 +425,7 @@ export function ChatComposer({
 										variant="ghost"
 										size="md"
 										shape="pill"
-										className="inno-composer-action"
+										className={composerActionClass}
 										title={t("chat.reconnect", "重新连接")}
 										aria-label={t("chat.reconnect", "重新连接")}
 										onClick={onReconnect}

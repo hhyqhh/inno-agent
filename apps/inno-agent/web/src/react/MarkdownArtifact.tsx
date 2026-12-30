@@ -9,6 +9,7 @@ import {
 import { useSettingsStore } from "../stores/settings-store.js";
 import { MarkdownRuntime, type MarkdownRuntimeProps } from "./MarkdownRuntime.js";
 import { MarkdownRelativeLinkContext, type MarkdownRelativeLinkHandler } from "./markdown/EnhancedLink.js";
+import { MARKDOWN_PREVIEW_STATUS_CLASS } from "./markdown/shared.js";
 import { recoverFromDynamicImportError } from "../utils/dynamic-import-recovery.js";
 import { createWebLogger } from "../utils/logger.js";
 import { useTranslation } from "react-i18next";
@@ -129,7 +130,7 @@ interface MarkdownErrorBoundaryProps {
  * replace react-i18next entirely. */
 function MarkdownRetryStatus() {
 	const { t } = useTranslation();
-	return <div className="inno-markdown-retry-status inno-markdown-preview-status" role="status" aria-live="polite">{t("markdown.retryingRender", "正在恢复 Markdown 渲染…")}</div>;
+	return <div className={`inno-markdown-retry-status ${MARKDOWN_PREVIEW_STATUS_CLASS}`} role="status" aria-live="polite">{t("markdown.retryingRender", "正在恢复 Markdown 渲染…")}</div>;
 }
 
 interface MarkdownErrorBoundaryState {
@@ -259,7 +260,7 @@ export const MarkdownArtifact = memo(function MarkdownArtifact({ content, stream
 				</div>
 			) : hasMermaid && !mermaidRuntimeFailed && !streaming ? (
 				<div className={`inno-mermaid-frame w-full${compact ? "" : " min-h-[288px]"}`}>
-					<div className="inno-mermaid-suspense-placeholder" aria-hidden="true" />
+					<div className="inno-mermaid-suspense-placeholder relative box-border my-3 min-h-[22rem] overflow-hidden rounded-[0.72rem] border border-[var(--inno-border)] bg-[var(--inno-surface-muted)] shadow-[var(--inno-shadow-soft)] before:absolute before:inset-0 before:bg-[color-mix(in_srgb,var(--inno-surface)_48%,transparent)] before:opacity-[0.65] before:content-[''] before:[animation:inno-mermaid-loading-shimmer_1.8s_ease-in-out_infinite] after:absolute after:top-1/2 after:left-1/2 after:h-6 after:w-6 after:-translate-x-1/2 after:-translate-y-1/2 after:rounded-full after:border-2 after:border-[color-mix(in_srgb,var(--inno-accent)_18%,transparent)] after:border-t-[var(--inno-accent)] after:content-[''] after:[animation:inno-mermaid-loading-spin_0.9s_linear_infinite]" aria-hidden="true" />
 				</div>
 			) : (
 				<MarkdownRuntime {...runtimeProps} />

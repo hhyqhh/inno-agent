@@ -592,8 +592,8 @@ export const SteerBubbleCard = memo(function SteerBubbleCard({
 	const steerTime = formatInterruptTime(step.startedAt);
 
 	return (
-		<div className={`${isPending ? "" : "inno-steer-message-wrap "}group relative w-fit max-w-[min(70%,38rem)] @max-[42rem]/conversation-stage:max-w-[88%]`}>
-			<div className="inno-message inno-user-message whitespace-pre-wrap break-words rounded-[20px_20px_6px_20px] bg-[var(--inno-user-bubble-bg)] px-[17px] py-[11px] text-sm leading-[1.65] text-[var(--inno-text)] shadow-none">
+		<div className={`${isPending ? "" : "inno-steer-message-wrap group/steer z-[1] hover:z-10 has-[>.inno-steer-message-actions:has(:focus-visible)]:z-10 "}group relative w-fit max-w-[min(70%,38rem)] @max-[42rem]/conversation-stage:max-w-[88%]`}>
+			<div className={`inno-message inno-user-message whitespace-pre-wrap break-words rounded-[20px_20px_6px_20px] bg-[var(--inno-user-bubble-bg)] px-[17px] py-[11px] text-sm leading-[1.65] text-[var(--inno-text)] shadow-none ${isPending ? "" : "transition-transform duration-[var(--inno-dur-ui)] ease-inno-out group-hover/steer:-translate-y-[6px] group-has-[>.inno-steer-message-actions:has(:focus-visible)]/steer:-translate-y-[6px] [@media(pointer:coarse)]:transform-none [[data-effective-motion=reduce]_&]:transition-none [[data-effective-motion=reduce]_&]:transform-none"}`}>
 				<UserMessageContent
 					content={content}
 					attachments={step.attachments}
@@ -604,14 +604,14 @@ export const SteerBubbleCard = memo(function SteerBubbleCard({
 				/>
 			</div>
 			{!isPending ? (
-				<div className="inno-steer-message-actions">
-					<div className="inno-steer-message-actions-pill">
+				<div className="inno-steer-message-actions absolute top-[calc(100%-6px)] right-0 pt-1 opacity-0 pointer-events-none translate-y-[2px] transition-[opacity,transform] duration-[var(--inno-dur-fast)] ease-inno-out delay-[140ms] group-hover/steer:opacity-100 group-hover/steer:pointer-events-auto group-hover/steer:translate-y-0 group-hover/steer:delay-0 has-[:focus-visible]:opacity-100 has-[:focus-visible]:pointer-events-auto has-[:focus-visible]:translate-y-0 has-[:focus-visible]:delay-0 [[data-effective-motion=reduce]_&]:transition-none [[data-effective-motion=reduce]_&]:transform-none">
+					<div className="inno-steer-message-actions-pill inline-flex items-center gap-1 whitespace-nowrap p-0 border-0 bg-transparent shadow-none text-inno-text-muted text-[length:var(--inno-font-size-body-xs)] leading-[18px] tabular-nums">
 						{steerTime && step.startedAt !== undefined ? (
 							<time dateTime={new Date(step.startedAt).toISOString()}>{steerTime}</time>
 						) : null}
 						<IconButton
 							size="xs"
-							className="inno-message-action inno-steer-message-action"
+							className="inno-message-action inno-steer-message-action inline-flex h-6 w-6 items-center justify-center rounded border-0 bg-transparent p-0 text-inherit [touch-action:manipulation] transition-[background-color] duration-[var(--inno-dur-ui)] ease-[ease] enabled:hover:bg-inno-surface-muted enabled:hover:text-inherit focus-visible:outline-none focus-visible:shadow-[var(--inno-ring)]"
 							title={copied ? t("common.copied", "已复制") : t("common.copy", "复制")}
 							aria-label={copied ? t("common.copied", "已复制") : t("common.copy", "复制")}
 							onClick={() => { void copyText(content); }}
@@ -670,7 +670,7 @@ export const PendingSteerBar = memo(function PendingSteerBar({
 			) : null}
 			<IconButton
 				size="xs"
-				className="inno-message-action inno-steer-message-action"
+				className="inno-message-action inno-steer-message-action inline-flex h-6 w-6 items-center justify-center rounded border-0 bg-transparent p-0 text-inherit [touch-action:manipulation] transition-[background-color] duration-[var(--inno-dur-ui)] ease-[ease] enabled:hover:bg-inno-surface-muted enabled:hover:text-inherit focus-visible:outline-none focus-visible:shadow-[var(--inno-ring)]"
 				title={copied ? t("common.copied", "已复制") : t("common.copy", "复制")}
 				aria-label={copied ? t("common.copied", "已复制") : t("common.copy", "复制")}
 				onClick={() => { void copyText(content); }}
@@ -681,7 +681,7 @@ export const PendingSteerBar = memo(function PendingSteerBar({
 				<IconButton
 					variant="danger"
 					size="xs"
-					className="inno-message-action inno-steer-message-action"
+					className="inno-message-action inno-steer-message-action inline-flex h-6 w-6 items-center justify-center rounded border-0 bg-transparent p-0 text-inherit [touch-action:manipulation] transition-[background-color] duration-[var(--inno-dur-ui)] ease-[ease] enabled:hover:bg-inno-surface-muted enabled:hover:text-inherit focus-visible:outline-none focus-visible:shadow-[var(--inno-ring)]"
 					disabled={isCancelling}
 					title={t("chat.followUp.cancelPendingSteer", "撤回未生效插话")}
 					aria-label={t("chat.followUp.cancelPendingSteer", "撤回未生效插话")}

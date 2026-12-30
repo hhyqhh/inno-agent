@@ -15,7 +15,7 @@ import { code as codeHighlighter, type HighlightResult } from "@streamdown/code"
 import { Fragment, memo, useContext, useEffect, useId, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { CodeBlockContainer, StreamdownContext, type CustomRendererProps } from "streamdown";
-import { Button, useCopyText } from "../ui/index.js";
+import { Button, cn, useCopyText } from "../ui/index.js";
 import { isLiveLayoutResizing, subscribeLiveLayoutResizeEnd } from "../hooks.js";
 import { useAppStore } from "../../stores/app-store.js";
 import { useTerminalStore } from "../../stores/terminal-store.js";
@@ -23,6 +23,8 @@ import { useWorkspaceStore } from "../../stores/workspace-store.js";
 import { CARD_SHEET_DURATION_MS, CARD_SHEET_EASE_CSS, CardCollapseBody, CardTitleToggle, ContentCardIcon } from "./CardHeader.js";
 import { formatContentCardTitle } from "./content-card-icons.js";
 import {
+	MARKDOWN_CONTENT_HEADER_CLASS,
+	MARKDOWN_CONTENT_STATUS_CLASS,
 	MarkdownFullscreenDialog,
 	MarkdownToolbar,
 	MarkdownToolbarDivider,
@@ -657,14 +659,14 @@ export const EnhancedCodeRenderer = memo(function EnhancedCodeRenderer({ code, l
 
 	const renderedCode = (isFullscreen = false) => (
 		<StreamdownContext.Provider value={isFullscreen ? fullscreenContext : resolvedContext}>
-			<div data-inno-code-block="" data-inno-content-block="code" data-wrap={wrapped ? "true" : "false"} className={`@container/card${wrapped ? " inno-code-wrap" : ""}${isFullscreen ? " inno-code-fullscreen" : ""}`}>
+			<div data-inno-code-block="" data-inno-content-block="code" data-wrap={wrapped ? "true" : "false"} className={cn("@container/card", wrapped && "inno-code-wrap", isFullscreen && "inno-code-fullscreen m-0 flex min-h-0 flex-col rounded-none border-0 bg-transparent shadow-none")}>
 				<CodeBlockContainer dir="ltr" language={language || "text"} isIncomplete={isIncomplete}>
 					{/* The fullscreen dialog already owns the language and tools header. */}
 					{!isFullscreen ? (
 						<div
 							data-streamdown="code-block-header"
 							data-language={language || "text"}
-							className={`inno-markdown-content-header${collapsed ? " border-b-0" : ""}`}
+							className={cn(MARKDOWN_CONTENT_HEADER_CLASS, collapsed && "border-b-0")}
 						>
 							<CardTitleToggle
 								language={language || "text"}
@@ -675,7 +677,7 @@ export const EnhancedCodeRenderer = memo(function EnhancedCodeRenderer({ code, l
 								bodyId={bodyId}
 								onToggle={() => setCollapsed((prev) => !prev)}
 							/>
-							{isIncomplete ? <span className="inno-markdown-content-status">{t("markdown.generating", "生成中")}</span> : null}
+							{isIncomplete ? <span className={MARKDOWN_CONTENT_STATUS_CLASS}>{t("markdown.generating", "生成中")}</span> : null}
 							{toolbar}
 						</div>
 					) : null}
@@ -707,8 +709,8 @@ export const EnhancedCodeRenderer = memo(function EnhancedCodeRenderer({ code, l
 	return (
 		<Fragment>
 			{editing ? (
-				<div data-inno-code-block="" data-inno-content-block="code" data-inno-content-editing="" className="inno-markdown-content-block inno-markdown-content-block--code @container/card">
-					<div className="inno-markdown-content-header">
+				<div data-inno-code-block="" data-inno-content-block="code" data-inno-content-editing="" className="inno-markdown-content-block inno-markdown-content-block--code [background:var(--inno-content-muted-surface)] @container/card">
+					<div className={cn(MARKDOWN_CONTENT_HEADER_CLASS, "flex-nowrap")}>
 						<CardTitleToggle
 							language={language || "text"}
 							title={`${displayTitle} · ${t("markdown.editCopy", "编辑副本")}`}
@@ -720,7 +722,7 @@ export const EnhancedCodeRenderer = memo(function EnhancedCodeRenderer({ code, l
 						/>
 						{toolbar}
 					</div>
-					<textarea value={draft} onChange={(event) => setDraft(event.target.value)} onKeyDown={handleEditorKeyDown} spellCheck={false} className="inno-markdown-code-editor" />
+					<textarea value={draft} onChange={(event) => setDraft(event.target.value)} onKeyDown={handleEditorKeyDown} spellCheck={false} className="inno-markdown-code-editor block box-border min-h-[16rem] w-full resize-y border-0 bg-[var(--inno-content-code-surface)] px-4 py-3 font-mono text-[length:var(--inno-font-size-body-xs)] leading-[1.6] text-[var(--inno-text)] outline-none" />
 				</div>
 			) : renderedCode()}
 
@@ -736,8 +738,8 @@ export const EnhancedCodeRenderer = memo(function EnhancedCodeRenderer({ code, l
 			>
 				{fullscreen ? (
 					editing ? (
-						<div data-inno-code-block="" data-inno-content-block="code" data-inno-content-editing="" className="inno-code-fullscreen inno-code-fullscreen--editing">
-							<textarea value={draft} onChange={(event) => setDraft(event.target.value)} onKeyDown={handleEditorKeyDown} spellCheck={false} className="inno-markdown-code-editor inno-markdown-code-editor--fullscreen" />
+						<div data-inno-code-block="" data-inno-content-block="code" data-inno-content-editing="" className="inno-code-fullscreen inno-code-fullscreen--editing m-0 flex h-full min-h-0 flex-col rounded-none border-0 bg-transparent shadow-none">
+							<textarea value={draft} onChange={(event) => setDraft(event.target.value)} onKeyDown={handleEditorKeyDown} spellCheck={false} className="inno-markdown-code-editor inno-markdown-code-editor--fullscreen block box-border h-full min-h-[18rem] w-full resize-none border-0 bg-[var(--inno-content-code-surface)] px-5 py-4 font-mono text-[length:var(--inno-font-size-body-xs)] leading-[1.6] text-[var(--inno-text)] outline-none" />
 						</div>
 					) : renderedCode(true)
 				) : null}

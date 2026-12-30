@@ -794,7 +794,7 @@ function MainApp() {
 						so rendering it there would cover the sidebar and block clicks. */}
 					{!workbenchLayout && !app.sidebarCollapsed ? (
 						<div
-							className="app-layout-scrim"
+							className="app-layout-scrim max-[960px]:absolute max-[960px]:inset-0 max-[960px]:z-20 max-[960px]:bg-[rgba(15,23,42,0.35)] max-[960px]:backdrop-blur-[1px]"
 							aria-hidden="true"
 							onClick={() => useAppStore.getState().setSidebarCollapsed(true)}
 						/>

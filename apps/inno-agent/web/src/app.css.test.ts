@@ -4,37 +4,37 @@ import { readAppCss } from "./read-app-css.test-helper.js";
 
 describe("message actions", () => {
 	it("reveals the timestamp on hover or visible focus within the action row", async () => {
-		const css = await readAppCss();
-		const revealRule = css.match(/([^{}]*\.inno-message-actions:has\(:focus-visible\))\s*\{([^}]*)\}/);
+		const bubbleTsx = await readFile(new URL("./react/chat/MessageBubble.tsx", import.meta.url), "utf8");
+		const actionsClass = bubbleTsx.match(/const USER_MESSAGE_ACTIONS_CLASS =\s*"([^"]+)";/)?.[1] ?? "";
+		const assistantActionsClass = bubbleTsx.match(/const ASSISTANT_MESSAGE_ACTIONS_CLASS =\s*"([^"]+)";/)?.[1] ?? "";
+		const buttonClass = bubbleTsx.match(/const MESSAGE_ACTION_BUTTON_CLASS =\s*"([^"]+)";/)?.[1] ?? "";
 
-		expect(revealRule?.[1]).toContain(".inno-message-wrap:hover .inno-message-actions");
-		expect(revealRule?.[1]).toContain(".inno-assistant-message:hover .inno-message-actions");
-		expect(revealRule?.[2]).toMatch(/color:\s*var\(--inno-text-muted\)\s*;/);
-		expect(css).not.toMatch(/\.(?:inno-message-wrap|inno-assistant-message):focus-within\s+\.inno-message-actions/);
-		const userActionsRule = css.match(/\.inno-message-wrap\s+\.inno-message-actions\s*\{([^}]*)\}/)?.[1] ?? "";
-		expect(userActionsRule).toMatch(/top:\s*100%\s*;/);
-		expect(userActionsRule).toMatch(/padding-top:\s*2px\s*;/);
-		const actionButtonRule = css.match(/\.inno-message-action\s*\{([^}]*)\}/)?.[1] ?? "";
-		const actionHoverRule = css.match(/\.inno-message-action:hover:not\(:disabled\)\s*\{([^}]*)\}/)?.[1] ?? "";
-		expect(actionButtonRule).toMatch(/transition:\s*background-color\s+/);
-		expect(actionButtonRule).not.toMatch(/transition:[^;]*(?<![-\w])color\b/);
-		expect(actionHoverRule).toMatch(/color:\s*inherit\s*;/);
+		expect(actionsClass).toContain("group-hover/msg:text-inno-text-muted");
+		expect(actionsClass).toContain("has-[:focus-visible]:text-inno-text-muted");
+		expect(actionsClass).toContain("top-full");
+		expect(actionsClass).toContain("pt-0.5");
+		expect(actionsClass).not.toContain("focus-within");
+		expect(assistantActionsClass).toContain("group-hover/msg:text-inno-text-muted");
+		expect(assistantActionsClass).toContain("has-[:focus-visible]:text-inno-text-muted");
+		expect(assistantActionsClass).not.toContain("focus-within");
+		expect(buttonClass).toContain("transition-[background-color]");
+		expect(buttonClass).not.toMatch(/transition-\[[^\]]*(?<![-\w])color\b/);
+		expect(buttonClass).toContain("enabled:hover:text-inherit");
 	});
 
 	it("lifts mid-turn steer bubbles on hover and reveals their floating action row without a pill border or fill", async () => {
 		const css = await readAppCss();
-		const liftRule = css.match(/\.inno-steer-message-wrap:hover \.inno-user-message,\s*\.inno-steer-message-wrap:has\(> \.inno-steer-message-actions:has\(:focus-visible\)\) \.inno-user-message\s*\{([^}]*)\}/);
-		const revealRule = css.match(/\.inno-steer-message-wrap:hover \.inno-steer-message-actions,\s*\.inno-steer-message-actions:has\(:focus-visible\)\s*\{([^}]*)\}/);
-		const pillRule = css.match(/\.inno-steer-message-actions-pill\s*\{([^}]*)\}/);
+		const primitivesTsx = await readFile(new URL("./react/chat/TraceTimelinePrimitives.tsx", import.meta.url), "utf8");
 
-		expect(liftRule?.[1]).toContain("transform: translateY(-6px)");
-		expect(revealRule?.[1]).toMatch(/opacity:\s*1\s*;/);
-		expect(revealRule?.[1]).toContain("pointer-events: auto");
-		expect(pillRule?.[1]).toContain("border: 0");
-		expect(pillRule?.[1]).toContain("background: transparent");
+		expect(primitivesTsx).toContain("group-hover/steer:-translate-y-[6px]");
+		expect(primitivesTsx).toContain("group-has-[>.inno-steer-message-actions:has(:focus-visible)]/steer:-translate-y-[6px]");
+		expect(primitivesTsx).toContain("group-hover/steer:opacity-100");
+		expect(primitivesTsx).toContain("group-hover/steer:pointer-events-auto");
+		expect(primitivesTsx).toContain("has-[:focus-visible]:opacity-100");
+		expect(primitivesTsx).toContain("has-[:focus-visible]:pointer-events-auto");
+		expect(primitivesTsx).toContain("inno-steer-message-actions-pill inline-flex items-center gap-1 whitespace-nowrap p-0 border-0 bg-transparent shadow-none");
 		const settledOverflowRule = css.match(/\.inno-ui-collapsible\[data-state="open"\]\[data-settled="true"\]\s*>\s*\.inno-ui-collapsible-inner\s*\{([^}]*)\}/);
 		expect(settledOverflowRule?.[1]).toContain("overflow: visible");
-		expect(pillRule?.[1]).toContain("box-shadow: none");
 	});
 });
 
@@ -114,8 +114,9 @@ describe("fullscreen preview toolbar layout", () => {
 		expect(divider).not.toMatch(/transition: (left|right)/);
 		expect(strip).toContain("flex: 0 1 auto");
 		expect(strip).toContain("overflow-x: auto");
-		const trigger = appCss.match(/\.inno-workspace-tabs-strip\.inno-ui-tabs--browser \.inno-ui-tabs__trigger\s*\{([^}]*)\}/)?.[1] ?? "";
-		expect(trigger).toContain("max-width: 100%");
+		const tabsTsx = await readFile(new URL("./react/ui/Tabs.tsx", import.meta.url), "utf8");
+		const ghostVariant = tabsTsx.match(/ghost:\s*\[([\s\S]*?)\]/)?.[1] ?? "";
+		expect(ghostVariant).toContain("max-w-full");
 	});
 
 	it("tracks the split edge at pointer rate during a live drag without invalidating .app-layout", async () => {

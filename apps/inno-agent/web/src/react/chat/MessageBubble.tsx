@@ -166,16 +166,26 @@ function ImageLightbox({ src, onClose }: { src: string; onClose: () => void }) {
 	// previous top-4 close button overlapped native macOS window chrome.
 	return (
 		<MarkdownFullscreenDialog open title={t("markdown.imagePreview", "图片预览")} closeLabel={t("markdown.exitFullscreen", "退出全屏")} onClose={onClose}>
-			<div className="inno-fullscreen-image" onClick={onClose}>
+			<div className="inno-fullscreen-image flex h-full min-h-0 items-center justify-center p-4" onClick={onClose}>
 				<img
 					src={src}
 					alt={t("markdown.imagePreview", "图片预览")}
+					className="max-h-full max-w-full object-contain"
 					onClick={(e) => e.stopPropagation()}
 				/>
 			</div>
 		</MarkdownFullscreenDialog>
 	);
 }
+
+const USER_MESSAGE_ACTIONS_CLASS =
+	"inno-message-actions absolute top-full right-0 flex min-h-7 items-center gap-0 pt-0.5 whitespace-nowrap text-[length:var(--inno-font-size-body-xs)] leading-[18px] tabular-nums text-transparent visible pointer-events-auto transition-colors duration-[var(--inno-dur-ui)] ease-[ease] delay-[180ms] group-hover/msg:text-inno-text-muted group-hover/msg:delay-0 has-[:focus-visible]:text-inno-text-muted has-[:focus-visible]:delay-0 [@media(pointer:coarse)]:min-h-8 [@media(pointer:coarse)]:text-inno-text-muted [@media(pointer:coarse)]:delay-0 [&>time:first-child:not(:last-child)]:mr-1 [&>time:last-child:not(:first-child)]:ml-1";
+
+const ASSISTANT_MESSAGE_ACTIONS_CLASS =
+	"inno-message-actions absolute top-[calc(100%-6px)] right-auto left-0 flex min-h-7 items-center gap-0 whitespace-nowrap text-[length:var(--inno-font-size-body-xs)] leading-[18px] tabular-nums text-transparent visible pointer-events-auto transition-colors duration-[var(--inno-dur-ui)] ease-[ease] delay-[180ms] group-hover/msg:text-inno-text-muted group-hover/msg:delay-0 has-[:focus-visible]:text-inno-text-muted has-[:focus-visible]:delay-0 [@media(pointer:coarse)]:min-h-8 [@media(pointer:coarse)]:text-inno-text-muted [@media(pointer:coarse)]:delay-0 [&>time:first-child:not(:last-child)]:mr-1 [&>time:last-child:not(:first-child)]:ml-1";
+
+const MESSAGE_ACTION_BUTTON_CLASS =
+	"inno-message-action inline-flex h-7 w-7 items-center justify-center rounded border-0 bg-transparent p-0 text-inherit [touch-action:manipulation] transition-[background-color] duration-[var(--inno-dur-ui)] ease-[ease] enabled:hover:bg-inno-surface-muted enabled:hover:text-inherit focus-visible:outline-none focus-visible:shadow-[var(--inno-ring)] [@media(pointer:coarse)]:h-8 [@media(pointer:coarse)]:w-8";
 
 export function ErrorBlock({ error }: { error: string }) {
 	const { t } = useTranslation();
@@ -416,7 +426,7 @@ export const MessageBubble = memo(function MessageBubble({ message, showChannel,
 				animate={{ opacity: 1 }}
 				transition={{ duration: 0.25, ease: "easeOut" }}
 			>
-				<div className="inno-message-wrap group relative w-fit max-w-[min(70%,38rem)] @max-[42rem]/conversation-stage:max-w-[88%]">
+				<div className="inno-message-wrap group group/msg relative w-fit max-w-[min(70%,38rem)] @max-[42rem]/conversation-stage:max-w-[88%] [@media(pointer:coarse)]:mb-6">
 					<div className="inno-message inno-user-message whitespace-pre-wrap break-words rounded-[20px_20px_6px_20px] bg-[var(--inno-user-bubble-bg)] px-4 py-3 text-sm leading-[1.75] text-[var(--inno-text)] shadow-none">
 						{showChannel && message.channel ? (
 							<div className="mb-1 flex justify-end"><ChannelBadge channel={message.channel} /></div>
@@ -445,14 +455,14 @@ export const MessageBubble = memo(function MessageBubble({ message, showChannel,
 							collapseToFirstLine={collapseContent}
 						/>
 					</div>
-					<div className="inno-message-actions">
+					<div className={USER_MESSAGE_ACTIONS_CLASS}>
 						{messageTime ? (
 							<time dateTime={new Date(message.timestamp).toISOString()}>{messageTime}</time>
 						) : null}
 						{canEdit ? (
 							<IconButton
 								size="xs"
-								className="inno-message-action inno-message-action--edit"
+								className={`${MESSAGE_ACTION_BUTTON_CLASS} inno-message-action--edit [[data-edit-disabled=true]_&]:hidden`}
 								title={t("chat.editAndResend")}
 								aria-label={t("chat.editAndResend")}
 								onClick={() => onEdit?.(message)}
@@ -462,7 +472,7 @@ export const MessageBubble = memo(function MessageBubble({ message, showChannel,
 						) : null}
 						<IconButton
 							size="xs"
-							className="inno-message-action"
+							className={MESSAGE_ACTION_BUTTON_CLASS}
 							title={copied ? t("common.copied") : t("common.copy")}
 							aria-label={copied ? t("common.copied") : t("common.copy")}
 							onClick={() => { void copyText(message.content); }}
@@ -472,7 +482,7 @@ export const MessageBubble = memo(function MessageBubble({ message, showChannel,
 						{showRetry && onRetry ? (
 							<IconButton
 								size="xs"
-								className="inno-message-action"
+								className={MESSAGE_ACTION_BUTTON_CLASS}
 								title={t("chat.retryLast")}
 								aria-label={t("chat.retryLast")}
 								onClick={onRetry}
@@ -531,7 +541,7 @@ export const MessageBubble = memo(function MessageBubble({ message, showChannel,
 			{(message.content.trim() || !hasCancelledQuestions) ? (
 				<IconButton
 					size="xs"
-					className="inno-message-action"
+					className={MESSAGE_ACTION_BUTTON_CLASS}
 					title={copied ? t("common.copied") : t("common.copy")}
 					aria-label={copied ? t("common.copied") : t("common.copy")}
 					onClick={() => { void copyText(message.content); }}
@@ -542,7 +552,7 @@ export const MessageBubble = memo(function MessageBubble({ message, showChannel,
 			{showRetry && onRetry ? (
 				<IconButton
 					size="xs"
-					className="inno-message-action"
+					className={MESSAGE_ACTION_BUTTON_CLASS}
 					title={t("chat.retryLast")}
 					aria-label={t("chat.retryLast")}
 					onClick={onRetry}
@@ -594,7 +604,7 @@ export const MessageBubble = memo(function MessageBubble({ message, showChannel,
 			animate={{ opacity: 1 }}
 			transition={{ duration: 0.25, ease: "easeOut" }}
 		>
-			<div className={`inno-message inno-assistant-message group relative min-w-0 ${useTraceRenderer ? "inno-trace-assistant-message w-full max-w-none! p-0!" : "w-full max-w-full"} ${reserveAssistantActions ? "" : "inno-assistant-message--no-actions"} overflow-visible px-0 py-0 text-sm leading-[25px] text-[var(--inno-text)] [html[data-ui-scale=compact]_&]:leading-[23px]`}>
+			<div className={`inno-message inno-assistant-message group group/msg relative min-w-0 [@media(pointer:coarse)]:mb-7 ${useTraceRenderer ? "inno-trace-assistant-message w-full max-w-none! p-0!" : "w-full max-w-full"} ${reserveAssistantActions ? "" : "inno-assistant-message--no-actions mb-0"} overflow-visible px-0 py-0 text-sm leading-[25px] text-[var(--inno-text)] [html[data-ui-scale=compact]_&]:leading-[23px]`}>
 				{showChannel && message.channel ? (
 					<div className="mb-1"><ChannelBadge channel={message.channel} /></div>
 				) : null}
@@ -646,7 +656,7 @@ export const MessageBubble = memo(function MessageBubble({ message, showChannel,
 				{/* The action row is positioned at this bubble's bottom; cards outside
 				    the bubble previously appeared below its time instead of above it. */}
 				{resultContent}
-				{showAssistantActions ? <div className="inno-message-actions">
+				{showAssistantActions ? <div className={ASSISTANT_MESSAGE_ACTIONS_CLASS}>
 					{assistantActions}
 					{messageTime ? (
 						<time dateTime={new Date(message.timestamp).toISOString()}>{messageTime}</time>

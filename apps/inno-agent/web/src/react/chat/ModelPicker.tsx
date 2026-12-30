@@ -307,7 +307,7 @@ export function ModelPicker({
 			<PopoverTrigger asChild>
 				<button
 					type="button"
-					className="inno-composer-model-trigger inno-composer-subrow-control flex h-8 shrink-0 items-center gap-1.5 rounded-lg border-0 bg-transparent px-2 text-inno-caption text-inno-text-muted transition-[background-color,color] duration-[var(--inno-dur-ui)] ease-inno-out enabled:hover:bg-inno-surface-muted enabled:hover:text-inno-text aria-[expanded=true]:bg-inno-surface-muted aria-[expanded=true]:text-inno-text disabled:cursor-not-allowed disabled:opacity-60"
+					className="inno-composer-model-trigger inno-composer-subrow-control flex h-8 shrink-0 select-none items-center gap-1.5 rounded-lg border-0 bg-transparent px-2 text-inno-caption font-normal leading-[18px] text-inno-text-muted shadow-none transition-[background-color,color] duration-[var(--inno-dur-ui)] ease-inno-out enabled:hover:bg-inno-surface-muted enabled:hover:text-inno-text aria-[expanded=true]:bg-inno-surface-muted aria-[expanded=true]:text-inno-text disabled:cursor-not-allowed disabled:opacity-[0.56]"
 					aria-label={triggerAriaLabel}
 					disabled={triggerDisabled}
 				>

@@ -22,7 +22,7 @@ import {
 	useEffect,
 	useRef,
 } from "react";
-import { DropdownMenu, DropdownMenuActionItem, DropdownMenuContent, DropdownMenuTrigger, Tooltip } from "../ui/index.js";
+import { cn, DropdownMenu, DropdownMenuActionItem, DropdownMenuContent, DropdownMenuTrigger, Tooltip } from "../ui/index.js";
 import type { ControlsConfig, IconMap } from "streamdown";
 
 type ToolbarButtonProps = Omit<ComponentProps<"button">, "children" | "onClick" | "type" | "aria-label" | "title" | "aria-pressed" | "aria-haspopup" | "aria-expanded">;
@@ -38,6 +38,27 @@ export interface ToolbarIconButtonProps extends ToolbarButtonProps {
 	onClick?: ComponentProps<"button">["onClick"];
 	children: ReactNode;
 }
+
+export const MARKDOWN_CONTENT_HEADER_CLASS =
+	"inno-markdown-content-header box-border flex min-w-0 min-h-[var(--inno-content-header-height)] items-center gap-1.5 border-b border-[var(--inno-content-hairline)] [background:var(--inno-content-muted-surface)] py-[0.4375rem] pl-[0.875rem] pr-3 text-[var(--inno-text-muted)] [&>.inno-markdown-toolbar]:ml-auto [&>.inno-markdown-toolbar-group:first-of-type]:ml-auto";
+
+export const MARKDOWN_CONTENT_TITLE_CLASS =
+	"inno-markdown-content-title min-w-0 overflow-hidden text-ellipsis whitespace-nowrap text-[length:var(--inno-font-size-caption)] font-medium tracking-[-0.01em] text-[var(--inno-text)]";
+
+export const MARKDOWN_CONTENT_STATUS_CLASS =
+	"inno-markdown-content-status inline-flex flex-none items-center gap-[0.3rem] text-[length:var(--inno-font-size-micro)] text-[var(--inno-text-muted)]";
+
+export const MARKDOWN_PREVIEW_STATUS_CLASS =
+	"inno-markdown-preview-status flex min-h-[16rem] items-center justify-center bg-[var(--inno-content-surface)] p-4 text-center text-[length:var(--inno-font-size-body-xs)] text-[var(--inno-text-muted)]";
+
+export const MARKDOWN_PREVIEW_STATUS_ERROR_CLASS =
+	"inno-markdown-preview-status--error gap-2 text-[var(--inno-danger)]";
+
+export const MARKDOWN_ARTIFACT_SOURCE_CLASS =
+	"inno-markdown-artifact-source box-border m-0 w-full min-h-[12rem] max-h-[32rem] overflow-auto bg-[var(--inno-content-code-surface)] px-4 py-3 font-mono text-[length:var(--inno-font-size-body-xs)] leading-[1.6] whitespace-pre text-[var(--inno-text)]";
+
+const TOOLBAR_BUTTON_BASE_CLASS =
+	"inno-markdown-toolbar-button inline-flex h-[var(--inno-content-control-size)] w-[var(--inno-content-control-size)] shrink-0 grow-0 basis-[var(--inno-content-control-size)] items-center justify-center rounded-full border-0 bg-transparent p-0 text-[var(--inno-text-muted)] cursor-pointer transition-[background-color,color,opacity] duration-[var(--inno-dur-ui)] ease-inno-out enabled:hover:bg-[var(--inno-content-control-hover)] enabled:hover:text-[var(--inno-accent)] disabled:cursor-not-allowed disabled:opacity-[0.38] focus-visible:outline-none";
 
 /** The single icon-button primitive used by every Markdown toolbar. */
 export const ToolbarIconButton = forwardRef<HTMLButtonElement, ToolbarIconButtonProps>(function ToolbarIconButton({
@@ -66,10 +87,16 @@ export const ToolbarIconButton = forwardRef<HTMLButtonElement, ToolbarIconButton
 			title={buttonProps.disabled ? tooltipLabel : undefined}
 			onClick={onClick}
 			data-inno-toolbar-button=""
-			className={`inno-markdown-toolbar-button${active ? " is-active" : ""}${copied ? " is-copied" : ""}${showLabel ? " has-label" : ""}${className ? ` ${className}` : ""}`}
+			className={cn(
+				TOOLBAR_BUTTON_BASE_CLASS,
+				active && "is-active bg-[var(--inno-accent-soft)] text-[var(--inno-accent)] shadow-none",
+				copied && "is-copied bg-[color-mix(in_srgb,var(--inno-success)_11%,var(--inno-surface))] text-[var(--inno-success)]",
+				showLabel && "has-label w-auto min-w-[var(--inno-content-control-size)] basis-auto gap-[0.35rem] whitespace-nowrap px-[0.7rem]",
+				className,
+			)}
 		>
 			{children}
-			{showLabel ? <span className="inno-markdown-toolbar-button-label">{label}</span> : null}
+			{showLabel ? <span className="inno-markdown-toolbar-button-label text-[length:var(--inno-font-size-body-xs)] font-medium leading-none">{label}</span> : null}
 		</button>
 	);
 	return tooltipLabel && !buttonProps.disabled ? <Tooltip label={tooltipLabel}>{button}</Tooltip> : button;
@@ -77,18 +104,18 @@ export const ToolbarIconButton = forwardRef<HTMLButtonElement, ToolbarIconButton
 
 export function MarkdownToolbar({ children, label, className = "" }: { children: ReactNode; label?: string; className?: string }) {
 	return (
-		<div className={`inno-markdown-toolbar${className ? ` ${className}` : ""}`} role="toolbar" aria-label={label} data-inno-markdown-toolbar="">
+		<div className={cn("inno-markdown-toolbar inline-flex min-h-0 flex-none items-center justify-end border-0 bg-transparent p-0", className)} role="toolbar" aria-label={label} data-inno-markdown-toolbar="">
 			{children}
 		</div>
 	);
 }
 
 export function MarkdownToolbarGroup({ children, className = "" }: { children: ReactNode; className?: string }) {
-	return <div className={`inno-markdown-toolbar-group${className ? ` ${className}` : ""}`}>{children}</div>;
+	return <div className={cn("inno-markdown-toolbar-group inline-flex items-center gap-[0.2rem]", className)}>{children}</div>;
 }
 
 export function MarkdownToolbarDivider() {
-	return <span className="inno-markdown-toolbar-divider" aria-hidden="true" />;
+	return <span className="inno-markdown-toolbar-divider mx-1.5 h-[0.9375rem] w-px bg-[var(--inno-content-border)]" aria-hidden="true" />;
 }
 
 export function ToolbarMenu({
@@ -111,7 +138,7 @@ export function ToolbarMenu({
 	return (
 		<DropdownMenu open={open} onOpenChange={onOpenChange}>
 			<DropdownMenuTrigger asChild>{trigger}</DropdownMenuTrigger>
-			<DropdownMenuContent id={id} aria-label={label} align="end" side="bottom" className={`inno-markdown-toolbar-menu${className ? ` ${className}` : ""}`}>
+			<DropdownMenuContent id={id} aria-label={label} align="end" side="bottom" className={cn("inno-markdown-toolbar-menu min-w-[11rem]", className)}>
 				{children}
 			</DropdownMenuContent>
 		</DropdownMenu>
@@ -250,7 +277,10 @@ export function MarkdownFullscreenDialog({
 	);
 	return createPortal(
 		<div
-			className={`inno-markdown-fullscreen-backdrop${hasMacWindowControls ? " is-macos-window" : ""}`}
+			className={cn(
+				"inno-markdown-fullscreen-backdrop fixed inset-0 z-[85] flex items-center justify-center bg-[rgba(0,0,0,0.4)] p-6 [animation:inno-modal-backdrop-in_var(--inno-dur-ui)_ease-out_backwards]",
+				hasMacWindowControls && "is-macos-window pt-[max(24px,var(--inno-window-chrome-height))]",
+			)}
 			onPointerDown={(event) => {
 				backdropPointerDownRef.current = event.target === event.currentTarget;
 			}}
@@ -265,17 +295,23 @@ export function MarkdownFullscreenDialog({
 				role="dialog"
 				aria-modal="true"
 				aria-label={ariaLabel ?? title}
-				className={`inno-markdown-fullscreen inno-markdown-fullscreen--${size}${hasMacWindowControls ? " is-macos-window" : ""}`}
+				className={cn(
+					"inno-markdown-fullscreen flex min-h-0 min-w-0 max-h-full max-w-full flex-col overflow-hidden rounded-2xl border border-[var(--inno-border)] bg-[var(--inno-surface)] text-[var(--inno-text)] shadow-[var(--inno-shadow-lg,0_24px_60px_rgba(0,0,0,0.22))] [animation:inno-modal-panel-in_var(--inno-dur-modal)_var(--inno-ease-out)_backwards]",
+					size === "wide"
+						? "inno-markdown-fullscreen--wide h-[min(900px,100%)] w-[min(1320px,100%)]"
+						: "inno-markdown-fullscreen--content h-auto min-h-[min(260px,100%)] w-[min(1040px,100%)]",
+					hasMacWindowControls && "is-macos-window",
+				)}
 			>
-				<div className="inno-markdown-fullscreen-header">
+				<div className="inno-markdown-fullscreen-header flex min-h-[3.5rem] shrink-0 flex-wrap items-center gap-[0.875rem] border-b border-[var(--inno-content-hairline)] [background:var(--inno-content-muted-surface)] px-5 py-2.5 [-webkit-app-region:no-drag] [--inno-content-control-size:2rem]">
 					<div className="flex min-w-0 flex-1 items-center gap-3">
 						<div className="flex min-w-0 items-center gap-2">
 							{titleLeading}
-							<span className="inno-markdown-fullscreen-title">{title}</span>
+							<span className="inno-markdown-fullscreen-title min-w-0 overflow-hidden text-ellipsis whitespace-nowrap text-[length:var(--text-sm)] font-medium tracking-[-0.01em] text-[var(--inno-text)]">{title}</span>
 						</div>
 						{titleExtra}
 					</div>
-					<div className="inno-markdown-fullscreen-actions">
+					<div className="inno-markdown-fullscreen-actions inline-flex min-w-0 flex-[0_1_auto] flex-wrap items-center justify-end gap-2 [&>.inno-markdown-toolbar]:h-auto [&>.inno-markdown-toolbar]:min-h-0 [&>.inno-markdown-toolbar]:max-w-full [&>.inno-markdown-toolbar]:flex-wrap [&>.inno-markdown-toolbar]:gap-1.5 [&>.inno-markdown-toolbar]:border-0 [&>.inno-markdown-toolbar]:bg-transparent [&>.inno-markdown-toolbar]:p-0 [&_.inno-markdown-toolbar-group]:gap-1.5">
 						{actions}
 						{actions ? <MarkdownToolbarDivider /> : null}
 						<ToolbarIconButton label={closeLabel} showLabel onClick={onClose}>
@@ -283,7 +319,7 @@ export function MarkdownFullscreenDialog({
 						</ToolbarIconButton>
 					</div>
 				</div>
-				<div className="inno-markdown-fullscreen-body inno-markdown">{children}</div>
+				<div className="inno-markdown-fullscreen-body inno-markdown min-h-0 min-w-0 flex-1 overflow-auto bg-[var(--inno-content-surface)]">{children}</div>
 			</div>
 		</div>,
 		document.body,

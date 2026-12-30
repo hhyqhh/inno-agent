@@ -1,7 +1,5 @@
-/* Dedicated editorial studio tokens & prose overrides for SkillDetailView.
- * Layout, controls, tree nav, and responsive rules live on SkillDetailView.tsx;
- * only parent `:has()`, scoped light/dark `--sd-*` palette tokens, and
- * `.sd-prose .inno-markdown` typography remain here.
+/* Editorial Markdown prose overrides & parent `:has()` scroll rule for SkillDetailView.
+ * Color palette now reuses global `themes.css` `--inno-*` semantic tokens directly.
  */
 
 /* SkillDetailView owns its own single scroll container; suppress the outer
@@ -11,65 +9,13 @@
 	scrollbar-gutter: auto;
 }
 
-.sd-canvas {
-	--sd-bg: var(--inno-chat-bg);
-	--sd-topbar-bg: color-mix(in srgb, var(--inno-chat-bg) 88%, transparent);
-	--sd-sheet-bg: var(--inno-surface);
-	--sd-sheet-border: var(--inno-border);
-	--sd-sheet-shadow: 0 1px 2px rgba(15, 23, 42, 0.025), 0 8px 24px -18px rgba(15, 23, 42, 0.08);
-	--sd-hairline: color-mix(in srgb, var(--inno-border) 82%, transparent);
-	--sd-ink: #14171f;
-	--sd-ink-body: #2e3440;
-	--sd-ink-muted: #5c6473;
-	--sd-ink-subtle: #646b78;
-	--sd-control-bg: var(--inno-surface);
-	--sd-control-border: var(--inno-border);
-	--sd-control-hover-bg: rgba(15, 23, 42, 0.045);
-	--sd-control-shadow: 0 1px 2px rgba(15, 23, 42, 0.035);
-	--sd-cta-bg: #16181d;
-	--sd-cta-bg-hover: #282b33;
-	--sd-cta-fg: #ffffff;
-	--sd-nav-active-bg: rgba(15, 23, 42, 0.055);
-	--sd-nav-active-border: transparent;
-	--sd-nav-active-shadow: none;
-	--sd-nav-hover-bg: rgba(15, 23, 42, 0.035);
-	--sd-chip-bg: rgba(15, 23, 42, 0.05);
-	--sd-dot-on: #10b981;
-}
-
-[data-theme="dark"] .sd-canvas {
-	--sd-bg: var(--inno-chat-bg);
-	--sd-topbar-bg: color-mix(in srgb, var(--inno-chat-bg) 88%, transparent);
-	--sd-sheet-bg: var(--inno-surface);
-	--sd-sheet-border: var(--inno-border);
-	--sd-sheet-shadow: 0 1px 2px rgba(0, 0, 0, 0.24), 0 14px 32px -18px rgba(0, 0, 0, 0.45);
-	--sd-hairline: color-mix(in srgb, var(--inno-border) 82%, transparent);
-	--sd-ink: #f2f4f8;
-	--sd-ink-body: #d3d7e0;
-	--sd-ink-muted: #98a0b0;
-	--sd-ink-subtle: #9aa2b1;
-	--sd-control-bg: var(--inno-surface-muted);
-	--sd-control-border: var(--inno-border);
-	--sd-control-hover-bg: rgba(255, 255, 255, 0.07);
-	--sd-control-shadow: 0 1px 2px rgba(0, 0, 0, 0.2);
-	--sd-cta-bg: #f2f4f8;
-	--sd-cta-bg-hover: #ffffff;
-	--sd-cta-fg: #131417;
-	--sd-nav-active-bg: rgba(255, 255, 255, 0.08);
-	--sd-nav-active-border: transparent;
-	--sd-nav-active-shadow: none;
-	--sd-nav-hover-bg: rgba(255, 255, 255, 0.045);
-	--sd-chip-bg: rgba(255, 255, 255, 0.07);
-	--sd-dot-on: #34d399;
-}
-
 /* Editorial Markdown prose overrides inside the Document Sheet. */
 .sd-prose > .inno-markdown {
 	max-width: 820px;
 }
 
 .sd-prose .inno-markdown {
-	color: var(--sd-ink-body);
+	color: var(--inno-text);
 	font-size: var(--inno-font-size-body-sm);
 	line-height: 1.68;
 }
@@ -86,7 +32,7 @@
 	font-size: calc(var(--inno-ui-font-size) + 6px);
 	font-weight: 600;
 	letter-spacing: -0.015em;
-	color: var(--sd-ink);
+	color: var(--inno-text);
 	border-bottom: 0;
 	padding-bottom: 0;
 	margin-bottom: 0.7em;
@@ -96,8 +42,8 @@
 	font-size: var(--inno-font-size-body-md);
 	font-weight: 600;
 	letter-spacing: 0;
-	color: var(--sd-ink);
-	border-bottom: 1px solid var(--sd-hairline);
+	color: var(--inno-text);
+	border-bottom: 1px solid color-mix(in srgb, var(--inno-border) 82%, transparent);
 	padding-bottom: 0.35em;
 	margin-top: 1.75em;
 	margin-bottom: 0.75em;
@@ -106,7 +52,7 @@
 .sd-prose .inno-markdown :where(h3) {
 	font-size: calc(var(--inno-ui-font-size) + 1px);
 	font-weight: 600;
-	color: var(--sd-ink);
+	color: var(--inno-text);
 	margin-top: 1.4em;
 	margin-bottom: 0.5em;
 }

@@ -39,7 +39,7 @@ export interface TabsProps<Value extends string> {
 	className?: string;
 	size?: "compact" | "sm";
 	spacing?: "compact" | "comfortable";
-	variant?: "underline" | "pill" | "browser" | "steps";
+	variant?: "underline" | "pill" | "browser" | "ghost" | "steps";
 }
 
 export function getTabTriggerId(id: string, value: string): string {
@@ -52,6 +52,7 @@ const tabsListVariants = cva("inno-ui-tabs flex min-w-0 items-stretch", {
 			underline: "inno-ui-tabs--underline items-center",
 			pill: "inno-ui-tabs--pill items-center",
 			browser: "inno-ui-tabs--browser items-center",
+			ghost: "inno-ui-tabs--ghost h-full items-center gap-0.5 m-0 px-0.5 py-0",
 			steps: "inno-ui-tabs--steps grid grid-flow-col auto-cols-[minmax(0,1fr)]",
 		},
 		size: {
@@ -108,12 +109,24 @@ const tabTriggerVariants = cva(
 					"aria-[selected=true]:bg-inno-surface aria-[selected=true]:shadow-[inset_0_0_0_1px_var(--inno-border)] aria-[selected=true]:text-inno-text",
 					"aria-[selected=true]:enabled:hover:bg-inno-surface aria-[selected=true]:enabled:hover:text-inno-text",
 				],
+				ghost: [
+					"group/tab flex-none max-w-full h-[26px] min-h-[26px] m-0 justify-start py-0 pl-[9px] pr-[24px] border-0 rounded-[6px] bg-transparent shadow-none",
+					"text-inno-text-subtle text-[length:var(--inno-font-size-body-xs)] font-medium [-webkit-app-region:no-drag]",
+					"transition-[background-color,color] duration-[140ms] ease-[ease]",
+					"enabled:hover:bg-[color-mix(in_srgb,var(--inno-text)_5%,transparent)] enabled:hover:text-inno-text",
+					"aria-[selected=true]:bg-[color-mix(in_srgb,var(--inno-text)_8%,transparent)] aria-[selected=true]:text-inno-text",
+					"aria-[selected=true]:enabled:hover:bg-[color-mix(in_srgb,var(--inno-text)_10.5%,transparent)] aria-[selected=true]:enabled:hover:text-inno-text",
+				],
 			},
 			closable: {
 				true: "inno-ui-tabs__trigger--closable gap-0.5 pr-[3px]",
 				false: "",
 			},
 		},
+		compoundVariants: [
+			{ variant: "ghost", closable: true, className: "gap-1.5 pr-[24px]" },
+			{ variant: "ghost", closable: false, className: "pr-[10px]" },
+		],
 		defaultVariants: {
 			size: "sm",
 			variant: "underline",
@@ -205,7 +218,8 @@ export function Tabs<Value extends string>({
 								className={cn(
 									"inno-ui-tabs__label relative z-[1] inline-flex items-center gap-1.5 min-w-0 overflow-hidden text-ellipsis whitespace-nowrap",
 									variant === "steps" && "overflow-visible whitespace-normal leading-[1.25] gap-2.5",
-									item.close && (variant === "browser" ? "max-w-[160px]" : "max-w-[144px]"),
+									variant === "ghost" && "flex-[0_1_auto] min-w-0 overflow-hidden [&_>_svg]:shrink-0",
+									item.close && (variant === "browser" || variant === "ghost" ? "max-w-[160px]" : "max-w-[144px]"),
 								)}
 							>
 								{item.label}
@@ -219,6 +233,14 @@ export function Tabs<Value extends string>({
 											"inno-ui-tabs__close relative z-[1] inline-flex w-5 h-5 flex-[0_0_20px] items-center justify-center rounded text-inno-text-subtle cursor-pointer",
 											"transition-[background-color,color] duration-[var(--inno-dur-ui)] ease-inno-out hover:bg-inno-surface hover:text-inno-text",
 											variant === "browser" && "w-[18px] h-[18px] flex-[0_0_18px] hover:bg-inno-surface-muted",
+											variant === "ghost" && [
+												"absolute right-[5px] top-1/2 -translate-y-1/2 w-[18px] h-[18px] flex-[0_0_18px] rounded-[5px] bg-transparent text-inno-text-subtle opacity-0 pointer-events-none",
+												"transition-[opacity,background-color,color] duration-[120ms] ease-[ease]",
+												"hover:bg-[color-mix(in_srgb,var(--inno-text)_10%,transparent)] hover:text-inno-text",
+												"group-hover/tab:opacity-100 group-hover/tab:pointer-events-auto",
+												"group-aria-[selected=true]/tab:opacity-100 group-aria-[selected=true]/tab:pointer-events-auto",
+												"group-focus-within/tab:opacity-100 group-focus-within/tab:pointer-events-auto",
+											],
 										)}
 										onPointerMove={(event) => {
 											// The close hint is nested in the tab hint. Bubbling this

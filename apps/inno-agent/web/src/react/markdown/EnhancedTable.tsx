@@ -3,6 +3,8 @@ import { type ComponentProps, useContext, useId, useRef, useState } from "react"
 import { useTranslation } from "react-i18next";
 import { extractTableDataFromElement, StreamdownContext, tableDataToMarkdown, type ExtraProps } from "streamdown";
 import {
+	MARKDOWN_CONTENT_HEADER_CLASS,
+	MARKDOWN_CONTENT_TITLE_CLASS,
 	MarkdownFullscreenDialog,
 	MarkdownToolbar,
 	MarkdownToolbarGroup,
@@ -75,7 +77,12 @@ export function EnhancedTable({ children, className, node: _node, ...props }: En
 	};
 
 	const renderTable = (ref: typeof tableRef) => (
-		<table ref={ref} data-streamdown="table" className={`inno-markdown-table${className ? ` ${className}` : ""}`} {...props}>
+		<table
+			ref={ref}
+			data-streamdown="table"
+			className={`inno-markdown-table w-full min-w-full border-collapse text-[length:var(--inno-font-size-caption)] text-[var(--inno-text)] [&_thead]:sticky [&_thead]:top-0 [&_thead]:z-[1] [&_thead]:[background:var(--inno-content-muted-surface)] [&_:is(th,td)]:px-[0.8rem] [&_:is(th,td)]:py-[0.625rem] [&_:is(th,td)]:align-top [&_:is(th,td)]:text-left [&_th]:whitespace-nowrap [&_th]:font-medium [&_th]:text-[var(--inno-text)] [&_td]:border-t [&_td]:border-[color-mix(in_srgb,var(--inno-content-border)_72%,transparent)] [&_tbody_tr:hover_td]:bg-[color-mix(in_srgb,var(--inno-content-control-hover)_58%,transparent)]${className ? ` ${className}` : ""}`}
+			{...props}
+		>
 			{children}
 		</table>
 	);
@@ -84,8 +91,8 @@ export function EnhancedTable({ children, className, node: _node, ...props }: En
 	return (
 		<>
 			<div data-streamdown="table-wrapper" data-inno-content-block="table" className="inno-markdown-content-block inno-markdown-content-block--table">
-				<div className="inno-markdown-content-header">
-					<span className="inno-markdown-content-title">{t("markdown.tableLabel", "表格")}</span>
+				<div className={`${MARKDOWN_CONTENT_HEADER_CLASS} flex-nowrap`}>
+					<span className={MARKDOWN_CONTENT_TITLE_CLASS}>{t("markdown.tableLabel", "表格")}</span>
 					{toolbarEnabled ? (
 						<MarkdownToolbar label={t("markdown.tableTools", "表格工具")}>
 							<MarkdownToolbarGroup>
@@ -112,7 +119,7 @@ export function EnhancedTable({ children, className, node: _node, ...props }: En
 						</MarkdownToolbar>
 					) : null}
 				</div>
-				<div className="inno-markdown-table-scroll" style={maxHeight ? { maxHeight } : undefined}>{renderTable(tableRef)}</div>
+				<div className="inno-markdown-table-scroll min-w-0 max-w-full overflow-auto bg-[var(--inno-content-surface)]" style={maxHeight ? { maxHeight } : undefined}>{renderTable(tableRef)}</div>
 			</div>
 
 			<MarkdownFullscreenDialog
@@ -130,7 +137,7 @@ export function EnhancedTable({ children, className, node: _node, ...props }: En
 					</MarkdownToolbar>
 				) : null}
 			>
-				<div data-inno-content-block="table" className="inno-markdown-table-scroll inno-markdown-table-scroll--fullscreen">{renderTable(fullscreenTableRef)}</div>
+				<div data-inno-content-block="table" className="inno-markdown-table-scroll inno-markdown-table-scroll--fullscreen h-full max-h-none min-w-0 max-w-full overflow-auto bg-[var(--inno-content-surface)]">{renderTable(fullscreenTableRef)}</div>
 			</MarkdownFullscreenDialog>
 		</>
 	);

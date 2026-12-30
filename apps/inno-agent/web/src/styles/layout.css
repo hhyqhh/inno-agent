@@ -13,14 +13,6 @@ body[data-window-resizing], body[data-window-resizing] * {
 }
 
 /* Three-column layout */
-inno-app-shell {
-	height: 100vh;
-	height: var(--inno-viewport-height, 100dvh);
-	min-height: 0;
-	overflow: hidden;
-	display: block;
-}
-
 .app-layout {
 	--sidebar-w: 264px;
 	--workspace-w: clamp(320px, var(--inno-workspace-width), 920px);
@@ -181,11 +173,6 @@ inno-app-shell {
 	--inno-window-chrome-control-top: calc((var(--inno-window-chrome-height) - var(--inno-window-chrome-control-size)) / 2);
 }
 
-.app-layout--desktop.app-layout--notebook::before,
-.app-layout--desktop.app-layout--chat::before {
-	display: none;
-}
-
 /* The chat and notebook shells start cleanly below the toolbar beside the rail. */
 .app-layout--desktop.app-layout--notebook > .inno-desktop-chat-shell,
 .app-layout--desktop.app-layout--chat > .inno-desktop-chat-shell {
@@ -212,11 +199,6 @@ inno-app-shell {
 	border-right: 0;
 }
 
-.app-layout--desktop.app-layout--notebook .inno-sidebar-header,
-.app-layout--desktop.app-layout--chat .inno-sidebar-header {
-	padding-top: 10px;
-}
-
 .inno-desktop-sidebar {
 	position: relative;
 	height: 100%;
@@ -224,18 +206,6 @@ inno-app-shell {
 	overflow: visible;
 	--inno-desktop-rail-bg: var(--inno-sidebar-rail-bg, var(--inno-sidebar-bg));
 	background: var(--inno-sidebar-bg);
-}
-
-#session-sidebar {
-	-webkit-user-select: none;
-	user-select: none;
-}
-
-#session-sidebar input,
-#session-sidebar textarea,
-#session-sidebar [contenteditable="true"] {
-	-webkit-user-select: text;
-	user-select: text;
 }
 
 /* Keep desktop sidebar & rail surfaces driven by themes.css semantic tokens
@@ -973,19 +943,6 @@ inno-app-shell {
 	transition: padding-left 220ms cubic-bezier(0.4, 0, 0.2, 1);
 }
 
-/* Dense placement keeps the columns independently stacked while sortable
-   cards stay in one list. Count the placeholder during a drag. */
-@media (min-width: 64rem) {
-	.inno-learner-grid > :nth-child(odd of :not([data-dnd-dragging])) {
-		grid-column-start: 1;
-	}
-
-	.inno-learner-grid > :nth-child(even of :not([data-dnd-dragging])),
-	.inno-learner-grid > :nth-last-child(1 of :not([data-dnd-dragging])) {
-		grid-column-start: 2;
-	}
-}
-
 /* Electron's macOS window uses a hidden title bar so the application surface
    reaches the top edge. The renderer owns the compact full-width chat row;
    native traffic lights remain above it. */
@@ -1227,10 +1184,6 @@ inno-app-shell {
 	right: 16px;
 	z-index: 1;
 	transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease, box-shadow 140ms ease, transform 100ms ease;
-}
-
-.app-layout--desktop.app-layout--chat .inno-window-chrome-workspace-button {
-	top: var(--inno-window-chrome-control-top);
 }
 
 .inno-window-chrome-workspace-button:hover {
@@ -1489,20 +1442,6 @@ body:not(.workspace-resizing)[data-window-layout-resizing] .app-layout--desktop.
 	pointer-events: none;
 }
 
-.inno-ui-tabs--browser .inno-ui-tabs__trigger.inno-workspace-conversation-tab {
-	max-width: 240px;
-	/* Reserve the selected border's space without framing an inactive conversation. */
-	border: 1px solid transparent;
-	background: transparent;
-	font-weight: 500;
-}
-
-.inno-ui-tabs--browser .inno-ui-tabs__trigger.inno-workspace-conversation-tab[aria-selected="true"] {
-	border-color: var(--inno-border-strong);
-	background: var(--inno-accent-soft);
-	color: var(--inno-text);
-}
-
 .app-layout--workspace-full .inno-window-chrome-preview-tabs {
 	left: calc(var(--sidebar-w) + 11px);
 }
@@ -1619,90 +1558,6 @@ body:not(.workspace-resizing)[data-window-layout-resizing] .app-layout--desktop.
 	-webkit-mask-image: linear-gradient(to right, transparent 0, black 22px, black calc(100% - 22px), transparent 100%);
 }
 
-/* Pure ZCode-style ghost tabs: zero border/shadow box, clean tonal states */
-.inno-workspace-tabs-strip.inno-ui-tabs--browser {
-	height: 100%;
-	align-items: center;
-	gap: 2px;
-	margin: 0;
-	padding: 0 2px;
-}
-
-.inno-workspace-tabs-strip.inno-ui-tabs--browser .inno-ui-tabs__trigger {
-	position: relative;
-	/* Never let a single long-titled tab exceed the visible strip width in a
-	   narrow pane; otherwise inline:"center" scrollIntoView clips both the
-	   leading icon and the trailing close button behind the scroll fades. */
-	max-width: 100%;
-	height: 26px;
-	min-height: 26px;
-	margin: 0;
-	border: 0 !important;
-	border-radius: 6px;
-	background: transparent !important;
-	color: var(--inno-text-subtle);
-	font-size: var(--inno-font-size-body-xs);
-	font-weight: 500;
-	padding: 0 24px 0 9px;
-	box-shadow: none !important;
-	transition: background-color 140ms ease, color 140ms ease;
-}
-
-.inno-workspace-tabs-strip.inno-ui-tabs--browser .inno-ui-tabs__trigger:not(.inno-ui-tabs__trigger--closable) {
-	padding-right: 10px;
-}
-
-.inno-workspace-tabs-strip.inno-ui-tabs--browser .inno-ui-tabs__trigger:hover:not(:disabled) {
-	background: color-mix(in srgb, var(--inno-text) 5%, transparent) !important;
-	color: var(--inno-text);
-}
-
-.inno-workspace-tabs-strip.inno-ui-tabs--browser .inno-ui-tabs__trigger[aria-selected="true"] {
-	background: color-mix(in srgb, var(--inno-text) 8%, transparent) !important;
-	color: var(--inno-text);
-}
-
-.inno-workspace-tabs-strip.inno-ui-tabs--browser .inno-ui-tabs__trigger[aria-selected="true"]:hover:not(:disabled) {
-	background: color-mix(in srgb, var(--inno-text) 10.5%, transparent) !important;
-	color: var(--inno-text);
-}
-
-.inno-workspace-tabs-strip.inno-ui-tabs--browser .inno-ui-tabs__label {
-	flex: 0 1 auto;
-	min-width: 0;
-	overflow: hidden;
-}
-
-.inno-workspace-tabs-strip.inno-ui-tabs--browser .inno-ui-tabs__label > svg {
-	flex: 0 0 auto;
-	flex-shrink: 0;
-}
-
-.inno-workspace-tabs-strip.inno-ui-tabs--browser .inno-ui-tabs__trigger--closable .inno-ui-tabs__close {
-	position: absolute;
-	right: 5px;
-	top: 50%;
-	transform: translateY(-50%);
-	opacity: 0;
-	pointer-events: none;
-	border-radius: 5px;
-	background: transparent;
-	color: var(--inno-text-subtle);
-	transition: opacity 120ms ease, background-color 120ms ease, color 120ms ease;
-}
-
-.inno-workspace-tabs-strip.inno-ui-tabs--browser .inno-ui-tabs__trigger--closable .inno-ui-tabs__close:hover {
-	background: color-mix(in srgb, var(--inno-text) 10%, transparent);
-	color: var(--inno-text);
-}
-
-.inno-workspace-tabs-strip.inno-ui-tabs--browser .inno-ui-tabs__trigger:hover .inno-ui-tabs__close,
-.inno-workspace-tabs-strip.inno-ui-tabs--browser .inno-ui-tabs__trigger[aria-selected="true"] .inno-ui-tabs__close,
-.inno-workspace-tabs-strip.inno-ui-tabs--browser .inno-ui-tabs__trigger:focus-within .inno-ui-tabs__close {
-	opacity: 1;
-	pointer-events: auto;
-}
-
 /* Pinned desktop sidebars sit below the toolbar hairline, so the header only
    needs its normal top inset. Do NOT mark this header as -webkit-app-region:
    drag: the toolbar chrome already owns dragging, and a drag region inside a
@@ -1716,29 +1571,10 @@ body:not(.workspace-resizing)[data-window-layout-resizing] .app-layout--desktop.
 	padding-top: 8px;
 }
 
-/* The welcome view has no title header of its own. Keep its top strip as a
-   real drag surface so the browser-like landing state is draggable too. */
-.app-layout--desktop .inno-chat-top-drag-region {
-	position: relative;
-	flex: 0 0 var(--inno-window-chrome-height);
-	height: var(--inno-window-chrome-height);
-	z-index: 2;
-	-webkit-app-region: drag;
-}
-
-.app-layout--desktop.app-layout--chat .inno-chat-top-drag-region {
-	display: none;
-}
-
 .app-layout--desktop .inno-conversation-header,
 .app-layout--desktop .inno-workspace-header,
 .app-layout--desktop .inno-feature-header {
 	-webkit-app-region: drag;
-}
-
-.app-layout--desktop .inno-conversation-header,
-.app-layout--desktop .inno-workspace-header,
-.app-layout--desktop .inno-feature-header {
 	margin-top: 0;
 }
 
@@ -1812,14 +1648,6 @@ body:not(.workspace-resizing)[data-window-layout-resizing] .app-layout--desktop.
 		z-index: 30;
 		box-shadow: 0 8px 32px rgba(15, 23, 42, 0.18);
 	}
-
-	.app-layout-scrim {
-		position: absolute;
-		inset: 0;
-		z-index: 20;
-		background: rgba(15, 23, 42, 0.35);
-		backdrop-filter: blur(1px);
-	}
 }
 
 /*
@@ -1882,20 +1710,9 @@ body:not(.workspace-resizing)[data-window-layout-resizing] .app-layout--desktop.
 		--workspace-w: 100%;
 	}
 
-	/* Three subrow pills (workspace / permission / model) can exceed a phone's
-	   width — let the row scroll horizontally instead of overflowing. */
-	.inno-composer-subrow {
-		overflow-x: auto;
-		scrollbar-width: none;
-	}
-
 	/* Pills must not squash their labels to fit; the row scrolls instead. */
 	.inno-composer-subrow > * {
 		flex-shrink: 0;
-	}
-
-	.inno-composer-subrow::-webkit-scrollbar {
-		display: none;
 	}
 }
 

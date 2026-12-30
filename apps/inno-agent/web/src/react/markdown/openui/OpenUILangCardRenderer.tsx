@@ -496,7 +496,7 @@ export function OpenUILangCardRenderer(props: CustomRendererProps) {
 function Source({ code }: { code: string }) {
 	return (
 		<div className="overflow-x-auto rounded-xl border border-inno-border bg-inno-surface p-4">
-			<pre className="inno-markdown-code-fallback m-0">{code}</pre>
+			<pre className="inno-markdown-code-fallback box-border m-0 min-h-[12rem] max-h-[32rem] w-full overflow-auto bg-[var(--inno-content-code-surface)] px-4 py-3 font-mono text-[length:var(--inno-font-size-body-xs)] leading-[1.6] whitespace-pre text-[var(--inno-text)]">{code}</pre>
 		</div>
 	);
 }

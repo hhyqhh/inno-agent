@@ -116,32 +116,32 @@ const SkillPdfPreview = lazy(() => import("../office/PdfPreview.js"));
 const SKILL_HTML_SCRIPT_HINT_RE = /<script\b|\bon[a-z]+\s*=|javascript:/i;
 
 const SD_BACK_BTN =
-	"sd-back-btn -ml-2 h-8 pl-2 pr-3 text-inno-caption text-[var(--sd-ink-muted)] enabled:hover:bg-[var(--sd-control-hover-bg)] enabled:hover:text-[var(--sd-ink)]";
+	"sd-back-btn -ml-2 h-8 pl-2 pr-3 text-inno-caption text-[var(--inno-text-muted)] enabled:hover:bg-[color-mix(in_srgb,var(--inno-text)_5%,transparent)] enabled:hover:text-[var(--inno-text)]";
 
 const SD_ICON_BTN =
-	"sd-icon-btn text-[var(--sd-ink-muted)] enabled:hover:bg-[var(--sd-control-hover-bg)] enabled:hover:text-[var(--sd-ink)]";
+	"sd-icon-btn text-[var(--inno-text-muted)] enabled:hover:bg-[color-mix(in_srgb,var(--inno-text)_5%,transparent)] enabled:hover:text-[var(--inno-text)]";
 
 const SD_SHEET_BTN =
-	"sd-sheet-btn h-7 px-3 text-inno-caption text-[var(--sd-ink-muted)] enabled:hover:bg-[var(--sd-control-hover-bg)] enabled:hover:text-[var(--sd-ink)]";
+	"sd-sheet-btn h-7 px-3 text-inno-caption text-[var(--inno-text-muted)] enabled:hover:bg-[color-mix(in_srgb,var(--inno-text)_5%,transparent)] enabled:hover:text-[var(--inno-text)]";
 
 const SD_SHEET_BTN_OUTLINED = cn(
 	SD_SHEET_BTN,
-	"sd-sheet-btn--outlined border-[var(--sd-control-border)] bg-[var(--sd-control-bg)] shadow-[var(--sd-control-shadow)] text-[var(--sd-ink-body)] enabled:hover:border-inno-border-strong enabled:hover:text-[var(--sd-ink)]",
+	"sd-sheet-btn--outlined border-[var(--inno-border)] bg-[var(--inno-surface)] shadow-[0_1px_2px_rgba(15,23,42,0.035)] text-[var(--inno-text)] enabled:hover:border-inno-border-strong enabled:hover:text-[var(--inno-text)]",
 );
 
 const SD_SHEET_BTN_PRIMARY = cn(
 	SD_SHEET_BTN,
-	"sd-sheet-btn--primary bg-[var(--sd-cta-bg)] text-[var(--sd-cta-fg)] enabled:hover:bg-[var(--sd-cta-bg-hover)] enabled:hover:text-[var(--sd-cta-fg)]",
+	"sd-sheet-btn--primary bg-[var(--inno-primary-bg)] text-[var(--inno-primary-fg)] enabled:hover:bg-[var(--inno-primary-bg-hover)] enabled:hover:text-[var(--inno-primary-fg)]",
 );
 
 const SD_TOPBAR_OUTLINED_BTN =
-	"h-8 px-[15px] border-[var(--sd-control-border)] bg-[var(--sd-control-bg)] shadow-[var(--sd-control-shadow)] text-[var(--sd-ink-body)] text-inno-caption enabled:hover:border-inno-border-strong enabled:hover:bg-[var(--sd-control-hover-bg)] enabled:hover:text-[var(--sd-ink)]";
+	"h-8 px-[15px] border-[var(--inno-border)] bg-[var(--inno-surface)] shadow-[0_1px_2px_rgba(15,23,42,0.035)] text-[var(--inno-text)] text-inno-caption enabled:hover:border-inno-border-strong enabled:hover:bg-[color-mix(in_srgb,var(--inno-text)_5%,transparent)] enabled:hover:text-[var(--inno-text)]";
 
 const SD_PRIMARY_BTN =
-	"sd-primary-btn h-8 px-[15px] bg-[var(--sd-cta-bg)] text-[var(--sd-cta-fg)] text-inno-caption shadow-[inset_0_1px_0_rgba(255,255,255,0.12),0_1px_2px_rgba(0,0,0,0.12)] enabled:hover:bg-[var(--sd-cta-bg-hover)] enabled:hover:text-[var(--sd-cta-fg)] enabled:hover:shadow-[inset_0_1px_0_rgba(255,255,255,0.12),0_1px_2px_rgba(0,0,0,0.12)]";
+	"sd-primary-btn h-8 px-[15px] bg-[var(--inno-primary-bg)] text-[var(--inno-primary-fg)] text-inno-caption shadow-[inset_0_1px_0_rgba(255,255,255,0.12),0_1px_2px_rgba(0,0,0,0.12)] enabled:hover:bg-[var(--inno-primary-bg-hover)] enabled:hover:text-[var(--inno-primary-fg)] enabled:hover:shadow-[inset_0_1px_0_rgba(255,255,255,0.12),0_1px_2px_rgba(0,0,0,0.12)]";
 
 const SD_VIEWPORT = "sd-viewport h-[calc(100vh-280px)] min-h-[440px]";
-const SD_LOADING = "sd-loading flex flex-col items-center justify-center gap-2.5 min-h-[280px] text-inno-caption text-[var(--sd-ink-subtle)]";
+const SD_LOADING = "sd-loading flex flex-col items-center justify-center gap-2.5 min-h-[280px] text-inno-caption text-[var(--inno-text-subtle)]";
 
 function SkillHtmlPreview({ file }: { file: WorkspaceFileDetail }) {
 	const { t } = useTranslation();
@@ -210,8 +210,8 @@ function SkillTreeNodes({
 							className={cn(
 								"sd-tree-row flex items-center gap-[7px] w-full min-w-0 h-8 pr-[9px] border rounded-[9px] text-inno-caption font-normal text-left cursor-pointer select-none transition-[background-color,color,border-color,box-shadow] duration-[120ms] ease-[ease] focus-visible:outline-2 focus-visible:outline-inno-accent focus-visible:outline-offset-2",
 								isSelected
-									? "border-[var(--sd-nav-active-border)] bg-[var(--sd-nav-active-bg)] shadow-[var(--sd-nav-active-shadow)] text-[var(--sd-ink)]"
-									: "border-transparent bg-transparent text-[var(--sd-ink-muted)] hover:bg-[var(--sd-nav-hover-bg)] hover:text-[var(--sd-ink)]",
+									? "border-[transparent] bg-[color-mix(in_srgb,var(--inno-text)_6%,transparent)] shadow-[none] text-[var(--inno-text)]"
+									: "border-transparent bg-transparent text-[var(--inno-text-muted)] hover:bg-[color-mix(in_srgb,var(--inno-text)_4%,transparent)] hover:text-[var(--inno-text)]",
 							)}
 							data-selected={isSelected ? "true" : "false"}
 							style={{ paddingLeft }}
@@ -220,7 +220,7 @@ function SkillTreeNodes({
 							{isDir ? (
 								<span
 									className={cn(
-										"sd-tree-chevron inline-flex items-center justify-center w-[14px] h-[14px] shrink-0 text-[var(--sd-ink-subtle)] transition-transform duration-[150ms] ease-[ease]",
+										"sd-tree-chevron inline-flex items-center justify-center w-[14px] h-[14px] shrink-0 text-[var(--inno-text-subtle)] transition-transform duration-[150ms] ease-[ease]",
 										isOpen && "[transform:rotate(90deg)]",
 									)}
 									data-open={isOpen ? "true" : "false"}
@@ -232,7 +232,7 @@ function SkillTreeNodes({
 							<span
 								className={cn(
 									"sd-tree-icon inline-flex items-center justify-center w-[15px] h-[15px] shrink-0",
-									isSelected ? "text-[var(--sd-ink)]" : "text-[var(--sd-ink-subtle)]",
+									isSelected ? "text-[var(--inno-text)]" : "text-[var(--inno-text-subtle)]",
 								)}
 								aria-hidden="true"
 							>
@@ -240,7 +240,7 @@ function SkillTreeNodes({
 							</span>
 							<FileName name={node.name} title={node.name} className="min-w-0 flex-1" />
 							{!isDir && node.size !== undefined ? (
-								<span className="sd-tree-size shrink-0 whitespace-nowrap text-inno-micro text-[var(--sd-ink-subtle)]">{formatSize(node.size)}</span>
+								<span className="sd-tree-size shrink-0 whitespace-nowrap text-inno-micro text-[var(--inno-text-subtle)]">{formatSize(node.size)}</span>
 							) : null}
 						</button>
 						{isDir && isOpen && node.children?.length ? (
@@ -331,7 +331,7 @@ function SkillFileBody({
 	if (file.kind === "binary") {
 		return (
 			<div className={SD_LOADING}>
-				<div className="text-sm font-medium text-[var(--sd-ink)]">{file.name}</div>
+				<div className="text-sm font-medium text-[var(--inno-text)]">{file.name}</div>
 				<div>{t("preview.binaryFile", "二进制文件")} · {formatSize(file.size)}</div>
 				<Button type="button" variant="secondary" size="xs" shape="pill" className={cn(SD_SHEET_BTN_OUTLINED, "mt-1")} onClick={() => void useSkillsStore.getState().openAsText()}>
 					<FileCode2 size={13} />
@@ -494,9 +494,9 @@ export function SkillDetailView({
 	const breadcrumbDir = breadcrumbSegments.length > 1 ? breadcrumbSegments.slice(0, -1).join(" / ") : "";
 
 	return (
-		<div className="inno-skill-detail-canvas sd-canvas inno-stable-scroll relative h-full w-full overflow-y-auto bg-[var(--sd-bg)] text-[var(--sd-ink)]">
+		<div className="inno-skill-detail-canvas sd-canvas inno-stable-scroll relative h-full w-full overflow-y-auto bg-[var(--inno-chat-bg)] text-[var(--inno-text)]">
 			{/* Sticky minimal navigation bar */}
-			<header className="sd-topbar sticky top-0 z-20 bg-[var(--sd-topbar-bg)] backdrop-blur-[12px]">
+			<header className="sd-topbar sticky top-0 z-20 bg-[color-mix(in_srgb,var(--inno-chat-bg)_88%,transparent)] backdrop-blur-[12px]">
 				<div className="sd-topbar-inner flex items-center justify-between gap-3 h-[52px] max-w-[1080px] mx-auto px-6 max-[821px]:px-4">
 					<Button type="button" variant="ghost" size="sm" shape="pill" className={SD_BACK_BTN} onClick={onBack}>
 						<ArrowLeft size={15} />
@@ -504,7 +504,7 @@ export function SkillDetailView({
 					</Button>
 
 					<div className="sd-topbar-actions flex items-center gap-2.5">
-						<label className="sd-switch-label inline-flex items-center gap-2 mr-0.5 text-inno-caption text-[var(--sd-ink-muted)] cursor-pointer select-none">
+						<label className="sd-switch-label inline-flex items-center gap-2 mr-0.5 text-inno-caption text-[var(--inno-text-muted)] cursor-pointer select-none">
 							<span>{skill.enabled ? t("common.enabled", "已启用") : t("common.disabled", "已停用")}</span>
 							<Switch
 								checked={skill.enabled}
@@ -559,16 +559,16 @@ export function SkillDetailView({
 					</div>
 					<div className="sd-hero-body min-w-0 flex-1">
 						<div className="sd-hero-title-row flex flex-wrap items-center gap-2">
-							<h1 className="sd-hero-title m-0 text-[length:calc(var(--inno-ui-font-size)+8px)] font-semibold leading-[1.28] tracking-[-0.02em] text-[var(--sd-ink)] max-[821px]:text-[length:calc(var(--inno-ui-font-size)+5px)]" title={skill.name}>{friendlyName}</h1>
+							<h1 className="sd-hero-title m-0 text-[length:calc(var(--inno-ui-font-size)+8px)] font-semibold leading-[1.28] tracking-[-0.02em] text-[var(--inno-text)] max-[821px]:text-[length:calc(var(--inno-ui-font-size)+5px)]" title={skill.name}>{friendlyName}</h1>
 							{category ? (
-								<span className="sd-hero-chip inline-flex items-center h-[22px] px-2 rounded-full bg-[var(--sd-chip-bg)] text-[var(--sd-ink-muted)] text-[length:var(--inno-font-size-body-xs)] font-medium">{t(`categories.${category}`, category)}</span>
+								<span className="sd-hero-chip inline-flex items-center h-[22px] px-2 rounded-full bg-[color-mix(in_srgb,var(--inno-text)_5%,transparent)] text-[var(--inno-text-muted)] text-[length:var(--inno-font-size-body-xs)] font-medium">{t(`categories.${category}`, category)}</span>
 							) : null}
 							{version ? (
-								<span className="sd-hero-chip inline-flex items-center h-[22px] px-2 rounded-full bg-[var(--sd-chip-bg)] text-[var(--sd-ink-muted)] text-[length:var(--inno-font-size-body-xs)] font-medium">{version.startsWith("v") ? version : `v${version}`}</span>
+								<span className="sd-hero-chip inline-flex items-center h-[22px] px-2 rounded-full bg-[color-mix(in_srgb,var(--inno-text)_5%,transparent)] text-[var(--inno-text-muted)] text-[length:var(--inno-font-size-body-xs)] font-medium">{version.startsWith("v") ? version : `v${version}`}</span>
 							) : null}
 						</div>
-						<p className="sd-hero-desc mt-1.5 mb-0 max-w-[66ch] text-[length:var(--inno-font-size-body-sm)] leading-[1.62] text-[var(--sd-ink-muted)]">{friendlyDescription}</p>
-						<div className="sd-hero-meta flex flex-wrap items-center gap-2 mt-2.5 text-[length:var(--inno-font-size-body-xs)] text-[var(--sd-ink-subtle)]">
+						<p className="sd-hero-desc mt-1.5 mb-0 max-w-[66ch] text-[length:var(--inno-font-size-body-sm)] leading-[1.62] text-[var(--inno-text-muted)]">{friendlyDescription}</p>
+						<div className="sd-hero-meta flex flex-wrap items-center gap-2 mt-2.5 text-[length:var(--inno-font-size-body-xs)] text-[var(--inno-text-subtle)]">
 							{fileCount > 0 ? (
 								<span>{t("skills.fileCount", { count: fileCount, defaultValue: `${fileCount} 个文件` })}</span>
 							) : null}
@@ -603,9 +603,9 @@ export function SkillDetailView({
 					{isMultiFile ? (
 						<aside
 							className={cn(
-								"sd-nav sticky top-[66px] max-h-[calc(100vh-110px)] min-w-0 overflow-hidden max-[821px]:static max-[821px]:rounded-xl max-[821px]:bg-[var(--sd-sheet-bg)] max-[821px]:transition-[max-height,opacity] max-[821px]:duration-[220ms] max-[821px]:ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none",
+								"sd-nav sticky top-[66px] max-h-[calc(100vh-110px)] min-w-0 overflow-hidden max-[821px]:static max-[821px]:rounded-xl max-[821px]:bg-[var(--inno-surface)] max-[821px]:transition-[max-height,opacity] max-[821px]:duration-[220ms] max-[821px]:ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none",
 								showNav
-									? "max-[821px]:max-h-[240px] max-[821px]:border max-[821px]:border-[var(--sd-sheet-border)] max-[821px]:p-1.5 max-[821px]:opacity-100"
+									? "max-[821px]:max-h-[240px] max-[821px]:border max-[821px]:border-[var(--inno-border)] max-[821px]:p-1.5 max-[821px]:opacity-100"
 									: "max-[821px]:max-h-0 max-[821px]:border-0 max-[821px]:px-1.5 max-[821px]:py-0 max-[821px]:opacity-0",
 							)}
 							aria-label={t("skills.filesTitle", "技能文件")}
@@ -618,9 +618,9 @@ export function SkillDetailView({
 								)}
 							>
 								<div className="sd-nav-head flex items-center justify-between gap-2 px-2 pt-1 pb-2.5">
-									<span className="sd-nav-title inline-flex items-center gap-1.5 text-[length:var(--inno-font-size-body-xs)] font-medium tracking-[0.01em] text-[var(--sd-ink-subtle)]">
+									<span className="sd-nav-title inline-flex items-center gap-1.5 text-[length:var(--inno-font-size-body-xs)] font-medium tracking-[0.01em] text-[var(--inno-text-subtle)]">
 										<span>{t("skills.filesTitle", "技能文件")}</span>
-										{fileCount > 0 ? <span className="sd-nav-count inline-flex items-center justify-center min-w-[18px] h-[18px] px-[5px] rounded-full bg-[var(--sd-chip-bg)] text-inno-micro font-medium text-[var(--sd-ink-muted)]">{fileCount}</span> : null}
+										{fileCount > 0 ? <span className="sd-nav-count inline-flex items-center justify-center min-w-[18px] h-[18px] px-[5px] rounded-full bg-[color-mix(in_srgb,var(--inno-text)_5%,transparent)] text-inno-micro font-medium text-[var(--inno-text-muted)]">{fileCount}</span> : null}
 									</span>
 									<IconButton size="xs" shape="pill" className={SD_ICON_BTN} tabIndex={showNav ? 0 : -1} aria-label={t("common.collapseSidebar", "折叠侧边栏")} onClick={() => setNavOverride(false)}>
 										<PanelLeftClose size={14} />
@@ -632,7 +632,7 @@ export function SkillDetailView({
 											<WorkingLogo />
 										</div>
 									) : !state.skillTree?.length ? (
-										<div className="px-2 py-4 text-xs text-[var(--sd-ink-subtle)]">{t("preview.empty", "Empty")}</div>
+										<div className="px-2 py-4 text-xs text-[var(--inno-text-subtle)]">{t("preview.empty", "Empty")}</div>
 									) : (
 										<SkillTreeNodes
 											nodes={state.skillTree}
@@ -649,8 +649,8 @@ export function SkillDetailView({
 					) : null}
 
 					{/* Elevated White Document Sheet */}
-					<section className="sd-sheet min-w-0 border border-[var(--sd-sheet-border)] rounded-[16px] bg-[var(--sd-sheet-bg)] shadow-[var(--sd-sheet-shadow)] overflow-hidden">
-						<div className="sd-sheet-head flex items-center justify-between gap-3 min-h-[48px] px-6 py-2.5 border-b border-[var(--sd-hairline)] max-[821px]:px-4 max-[821px]:py-2">
+					<section className="sd-sheet min-w-0 border border-[var(--inno-border)] rounded-[16px] bg-[var(--inno-surface)] shadow-[0_1px_2px_rgba(15,23,42,0.025),0_8px_24px_-18px_rgba(15,23,42,0.08)] overflow-hidden">
+						<div className="sd-sheet-head flex items-center justify-between gap-3 min-h-[48px] px-6 py-2.5 border-b border-[color-mix(in_srgb,var(--inno-border)_82%,transparent)] max-[821px]:px-4 max-[821px]:py-2">
 							<div className="sd-sheet-head-left flex min-w-0 flex-1 items-center gap-2">
 								{isMultiFile && !showNav ? (
 									<Button type="button" variant="secondary" size="xs" shape="pill" className={cn(SD_SHEET_BTN_OUTLINED, "px-2.5")} aria-label={t("common.expandSidebar", "展开侧边栏")} onClick={() => setNavOverride(true)}>
@@ -660,22 +660,22 @@ export function SkillDetailView({
 								) : null}
 								{state.file ? (
 									<div className="sd-breadcrumb flex min-w-0 items-center gap-1.5 text-inno-caption">
-										<span className="sd-tree-icon inline-flex items-center justify-center w-[15px] h-[15px] shrink-0 text-[var(--sd-ink-subtle)]" aria-hidden="true">
+										<span className="sd-tree-icon inline-flex items-center justify-center w-[15px] h-[15px] shrink-0 text-[var(--inno-text-subtle)]" aria-hidden="true">
 											{fileIcon(state.file.name, false)}
 										</span>
 										{breadcrumbDir ? (
-											<span className="sd-breadcrumb-dir overflow-hidden text-ellipsis whitespace-nowrap text-[var(--sd-ink-subtle)]">{breadcrumbDir} /</span>
+											<span className="sd-breadcrumb-dir overflow-hidden text-ellipsis whitespace-nowrap text-[var(--inno-text-subtle)]">{breadcrumbDir} /</span>
 										) : null}
-										<FileName name={state.file.name} title={state.file.path} className="sd-breadcrumb-name min-w-0 font-medium text-[var(--sd-ink)]" />
-										<span className="sd-breadcrumb-size shrink-0 whitespace-nowrap text-[length:var(--inno-font-size-body-xs)] text-[var(--sd-ink-subtle)]">· {formatSize(state.file.size)}</span>
+										<FileName name={state.file.name} title={state.file.path} className="sd-breadcrumb-name min-w-0 font-medium text-[var(--inno-text)]" />
+										<span className="sd-breadcrumb-size shrink-0 whitespace-nowrap text-[length:var(--inno-font-size-body-xs)] text-[var(--inno-text-subtle)]">· {formatSize(state.file.size)}</span>
 									</div>
 								) : (
-									<span className="text-xs text-[var(--sd-ink-subtle)]">
+									<span className="text-xs text-[var(--inno-text-subtle)]">
 										{t("preview.selectFile", "选择文件以预览")}
 									</span>
 								)}
 								{state.isEditing ? (
-									<span className="sd-editing-pill inline-flex items-center h-5 px-2 rounded-full bg-[var(--sd-chip-bg)] text-inno-micro font-medium text-[var(--sd-ink-muted)] shrink-0">{t("files.editing", "编辑中")}</span>
+									<span className="sd-editing-pill inline-flex items-center h-5 px-2 rounded-full bg-[color-mix(in_srgb,var(--inno-text)_5%,transparent)] text-inno-micro font-medium text-[var(--inno-text-muted)] shrink-0">{t("files.editing", "编辑中")}</span>
 								) : null}
 							</div>
 
@@ -695,7 +695,7 @@ export function SkillDetailView({
 									<>
 										{canCopy ? (
 											<Button type="button" variant="ghost" size="xs" shape="pill" className={SD_SHEET_BTN} onClick={handleCopy}>
-												{copied ? <Check size={13} className="text-[var(--sd-dot-on)]" /> : <Copy size={13} />}
+												{copied ? <Check size={13} className="text-[var(--inno-success)]" /> : <Copy size={13} />}
 												<span>{copied ? t("common.copied", "已复制") : t("common.copy", "复制")}</span>
 											</Button>
 										) : null}

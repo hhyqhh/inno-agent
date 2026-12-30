@@ -4,6 +4,7 @@ import type { CustomRendererProps } from "streamdown";
 import * as XLSX from "xlsx";
 import { MarkdownArtifact } from "../MarkdownArtifact.js";
 import { ArtifactShell } from "./ArtifactRenderers.js";
+import { MARKDOWN_PREVIEW_STATUS_CLASS } from "./shared.js";
 
 function parseDelimitedTable(source: string, delimiter: "," | "\t"): string[][] {
 	const cleaned = source.replace(/^\uFEFF/, "").trim();
@@ -35,7 +36,7 @@ function CsvTablePreview({ source, delimiter }: { source: string; delimiter: ","
 
 	if (parsed.error || parsed.rows.length === 0) {
 		return (
-			<div className="inno-markdown-preview-status" role="status">
+			<div className={MARKDOWN_PREVIEW_STATUS_CLASS} role="status">
 				{t("markdown.csvEmpty", "暂无可预览的表格数据")}
 			</div>
 		);

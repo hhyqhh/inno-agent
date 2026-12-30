@@ -141,7 +141,7 @@ export function EnhancedLink({
 				side="top"
 				sideOffset={6}
 				aria-label={t("markdown.externalLinkConfirm", "打开外部链接确认")}
-				className="inno-markdown-link-confirm"
+				className="inno-markdown-link-confirm w-[min(18rem,calc(100vw-16px))] p-[10px] text-[length:var(--inno-font-size-body-xs)] text-[var(--inno-text)]"
 			>
 				<span className="flex items-start gap-2"><ShieldCheck size={15} className="mt-0.5 shrink-0 text-[var(--inno-accent)]" /><span className="min-w-0"><span className="block font-medium">{t("markdown.externalLinkTitle", "即将打开外部网站")}</span><span className="mt-0.5 block truncate text-[length:var(--inno-font-size-micro)] text-[var(--inno-text-muted)]">{url.hostname}</span></span></span>
 				<span className="mt-2 flex justify-end gap-1.5">

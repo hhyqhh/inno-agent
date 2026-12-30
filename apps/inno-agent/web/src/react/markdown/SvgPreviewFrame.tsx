@@ -2,6 +2,7 @@ import { AlertTriangle, ZoomIn, ZoomOut } from "lucide-react";
 import { type CSSProperties, type PointerEvent as ReactPointerEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button, cn, IconButton } from "../ui/index.js";
+import { MARKDOWN_PREVIEW_STATUS_CLASS, MARKDOWN_PREVIEW_STATUS_ERROR_CLASS } from "./shared.js";
 import { injectRestrictedHead, INTERACTIVE_PREVIEW_CSP, RESTRICTED_PREVIEW_CSP } from "../../utils/sanitize-markup.js";
 
 export const SVG_PREVIEW_STYLE = "<style>html,body{height:100%;margin:0}body{display:flex;align-items:center;justify-content:center;padding:16px;box-sizing:border-box}svg{display:block;width:100% !important;height:auto !important;max-width:100% !important;max-height:100% !important}</style>";
@@ -81,7 +82,7 @@ export function RestrictedHtmlFrame({
 			title={title}
 			sandbox={allowScripts ? "allow-scripts" : ""}
 			srcDoc={srcDoc}
-			className={`inno-markdown-preview-frame ${className}`}
+			className={cn("inno-markdown-preview-frame block h-full min-h-[16rem] w-full border-0 bg-[var(--inno-content-surface)]", className)}
 			style={style}
 		/>
 	);
@@ -89,8 +90,8 @@ export function RestrictedHtmlFrame({
 
 export function SvgPreviewError({ message }: { message: string }) {
 	return (
-		<div className="inno-markdown-preview-status inno-markdown-preview-status--error" data-inno-preview-error="svg" role="alert">
-			<AlertTriangle className="inno-markdown-preview-status-icon" size={16} strokeWidth={1.8} aria-hidden="true" />
+		<div className={cn(MARKDOWN_PREVIEW_STATUS_CLASS, MARKDOWN_PREVIEW_STATUS_ERROR_CLASS)} data-inno-preview-error="svg" role="alert">
+			<AlertTriangle className="inno-markdown-preview-status-icon flex-none" size={16} strokeWidth={1.8} aria-hidden="true" />
 			<span>{message}</span>
 		</div>
 	);
@@ -162,9 +163,10 @@ export function SvgPreviewFrame({
 		<div
 			data-zoom={isZoomed ? "true" : "false"}
 			className={cn(
-				"inno-markdown-svg-pan-surface group/svg",
-				dragging && "is-dragging",
+				"inno-markdown-svg-pan-surface group/svg relative box-border flex h-full min-h-[16rem] w-full items-center justify-center overflow-hidden select-none",
 				isZoomed ? "cursor-grab [touch-action:none]" : "cursor-default [touch-action:auto]",
+				dragging && "is-dragging cursor-grabbing",
+				isFullscreen && "h-full min-h-0",
 			)}
 			onDoubleClick={(event) => {
 				if (event.target instanceof Element && event.target.closest("[data-inno-svg-zoom]")) return;
@@ -180,7 +182,11 @@ export function SvgPreviewFrame({
 			}}
 		>
 			<div
-				className={`inno-markdown-svg-preview${dimensions ? "" : " is-fallback"}`}
+				className={cn(
+					"inno-markdown-svg-preview relative box-border flex-none min-h-0 mx-auto overflow-visible bg-[var(--inno-content-surface)]",
+					!dimensions && "is-fallback min-h-[16rem]",
+					isFullscreen && "h-full min-h-0 max-h-none w-full aspect-auto",
+				)}
 				style={dimensions && !isFullscreen ? {
 					aspectRatio: String(dimensions.aspectRatio),
 					width: `min(100%, ${MAX_INLINE_SVG_WIDTH}px)`,
@@ -189,7 +195,10 @@ export function SvgPreviewFrame({
 				<RestrictedHtmlFrame
 					title={title}
 					html={`${SVG_PREVIEW_STYLE}${svg}`}
-					className="inno-markdown-svg-preview-frame"
+					className={cn(
+						"inno-markdown-svg-preview-frame min-h-0 pointer-events-none origin-center transition-transform duration-[120ms] ease-out",
+						dragging && "transition-none",
+					)}
 					style={transform}
 				/>
 			</div>

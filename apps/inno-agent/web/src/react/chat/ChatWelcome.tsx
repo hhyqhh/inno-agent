@@ -150,7 +150,7 @@ export function ChatWelcome({
 			data-intro={introActive ? "" : undefined}
 			className={`inno-chat-welcome-section relative isolate flex h-full min-h-0 min-w-0 flex-col overflow-hidden bg-[var(--inno-chat-bg)] ${compactHome ? "inno-welcome--compact" : ""}`}
 		>
-			<div className="inno-chat-top-drag-region" aria-hidden="true" />
+			<div className="inno-chat-top-drag-region [.app-layout--desktop_&]:relative [.app-layout--desktop_&]:z-[2] [.app-layout--desktop_&]:h-[var(--inno-window-chrome-height)] [.app-layout--desktop_&]:flex-[0_0_var(--inno-window-chrome-height)] [.app-layout--desktop_&]:[-webkit-app-region:drag] [.app-layout--desktop.app-layout--chat_&]:hidden" aria-hidden="true" />
 			{topOverlay}
 			{organizerOpen && organizer ? (
 				<div ref={pageRef} className="inno-stable-scroll relative z-[1] flex min-h-0 flex-1 overflow-y-auto px-4 [container-type:inline-size] [container-name:welcome]">

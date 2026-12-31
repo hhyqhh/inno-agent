@@ -19,7 +19,6 @@ import {
 	SlidersHorizontal,
 	Star,
 	Trash2,
-	X,
 } from "lucide-react";
 import { useShallow } from "zustand/react/shallow";
 import { useSettingsStore } from "../../stores/settings-store.js";
@@ -38,7 +37,6 @@ import {
 	DropdownMenuSeparator,
 	DropdownMenuTrigger,
 	IconButton,
-	Input,
 	promptConfirm,
 	PAGE_BANNER,
 	SegmentedControl,

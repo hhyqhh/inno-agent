@@ -11,7 +11,6 @@ import {
 	SlidersHorizontal,
 	Upload,
 	WandSparkles,
-	X,
 } from "lucide-react";
 import {
 	Button,

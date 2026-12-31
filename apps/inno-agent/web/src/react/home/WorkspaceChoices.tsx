@@ -1,6 +1,6 @@
 import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Check, ChevronRight, Info, Link2, Lock, Plus, X } from "lucide-react";
+import { Check, ChevronRight, Info, Link2, Lock, Plus } from "lucide-react";
 import type { WorkspaceMeta } from "../../api/workspaces.js";
 import { SkillBadge } from "../skills/SkillGlyph.js";
 import { Button, Checkbox, cn, IconButton, SearchInput, SegmentedControl, Spinner, Tooltip } from "../ui/index.js";

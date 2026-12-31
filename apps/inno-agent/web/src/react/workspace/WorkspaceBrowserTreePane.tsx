@@ -18,7 +18,6 @@ import {
 	PanelLeftClose,
 	Paperclip,
 	Trash2,
-	X,
 } from "lucide-react";
 import type { WorkspaceMeta } from "../../api/workspaces.js";
 import type { ArboristNode, WorkspacePrivateSkill } from "../../types/workspace.js";
@@ -34,7 +33,6 @@ import {
 	DropdownMenuTrigger,
 	SearchInput,
 	IconButton,
-	Input,
 	Tooltip,
 } from "../ui/index.js";
 import { getLongPressHandlers } from "../ui/long-press.js";

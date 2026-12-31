@@ -22,6 +22,10 @@ import {
 	Tooltip,
 } from "../../ui/index.js";
 import { useTitleMarquee } from "../../hooks.js";
+import { getFriendlySkillDescription, resolveSkillDisplayLabel } from "../../../i18n/skill-descriptions.js";
+import { useSkillsStore } from "../../../stores/skills-store.js";
+import { useWorkspaceStore } from "../../../stores/workspace-store.js";
+import { getWorkspacePrivateSkillLabel } from "../../../stores/workspace-store-helpers.js";
 
 /**
  * Floating panels for the smart-input composer: status panel (bound files,
@@ -113,9 +117,15 @@ const PANEL_PICK_CLASS =
 	"inno-smart-panel-row inno-smart-panel-pick box-border flex h-[30px] min-h-[30px] w-full min-w-0 items-center gap-1.5 overflow-hidden rounded-md border border-transparent bg-transparent px-1.5 py-1 text-left text-xs text-inno-text";
 
 function AgentSkillOption({ command, onSelect }: { command: SlashCommandItem; onSelect: (command: SlashCommandItem) => void }) {
+	const { i18n } = useTranslation();
 	const [hovered, setHovered] = useState(false);
 	const skillName = command.name.startsWith("skill:") ? command.name.slice("skill:".length) : command.name;
-	const titleState = useTitleMarquee<HTMLSpanElement>(skillName, hovered);
+	const displayCopy = useSkillsStore((s) => s.displayCopies[skillName]);
+	const activeWorkspaceId = useWorkspaceStore((s) => s.activeWorkspaceId);
+	const lang = i18n?.language ?? "zh-CN";
+	const displayName = resolveSkillDisplayLabel(skillName, getWorkspacePrivateSkillLabel(activeWorkspaceId, skillName), lang, displayCopy);
+	const description = getFriendlySkillDescription(skillName, lang, displayCopy) || command.description || "";
+	const titleState = useTitleMarquee<HTMLSpanElement>(displayName, hovered);
 
 	return (
 		<MenuOption
@@ -125,8 +135,8 @@ function AgentSkillOption({ command, onSelect }: { command: SlashCommandItem; on
 			onClick={() => onSelect(command)}
 		>
 			<Zap size={14} className="shrink-0 text-[var(--inno-accent)]" aria-hidden="true" />
-			<SkillNameMarquee name={skillName} titleState={titleState} />
-			{command.description ? <Tooltip label={command.description}><span className="inno-smart-agent-description min-w-0 flex-[0_1_48%] overflow-hidden text-ellipsis whitespace-nowrap text-inno-micro text-inno-text-subtle">{command.description}</span></Tooltip> : null}
+			<SkillNameMarquee name={displayName} titleState={titleState} />
+			{description ? <Tooltip label={description}><span className="inno-smart-agent-description min-w-0 flex-[0_1_48%] overflow-hidden text-ellipsis whitespace-nowrap text-inno-micro text-inno-text-subtle">{description}</span></Tooltip> : null}
 		</MenuOption>
 	);
 }
@@ -210,6 +220,12 @@ export function SmartInputOverlay({ engine, panel, onClose, onOpenPanel, workspa
 	useEffect(() => {
 		lockedSideRef.current = null;
 	}, [panelIdentity]);
+
+	useEffect(() => {
+		if (activePanel?.kind === "agent" && !useSkillsStore.getState().hasLoaded) {
+			void useSkillsStore.getState().load();
+		}
+	}, [activePanel?.kind]);
 
 	const slot = activePanel && activePanel.kind !== "agent" && activePanel.kind !== "mcp" && activePanel.slotId !== undefined
 		? engine?.slots.find((entry) => entry.id === activePanel.slotId) ?? null

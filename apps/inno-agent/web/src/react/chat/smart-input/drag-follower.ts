@@ -110,7 +110,8 @@ export class DragFollowerController {
 			: state === "partial"
 				? "text-inno-warning"
 				: "text-inno-danger";
-		status.className = `inno-drag-follower-status is-${state} inline-flex min-h-[22px] items-center gap-1.5 rounded-lg px-1.5 py-0.5 text-inno-micro font-semibold whitespace-nowrap ${stateTone} [.has-status_&]:mt-px [.has-status_&]:border-t [.has-status_&]:border-inno-border [.has-status_&]:pt-[5px]`;
+		// Keep square corners so border-t renders a flat divider instead of curving downward.
+		status.className = `inno-drag-follower-status is-${state} inline-flex min-h-[22px] items-center gap-1.5 px-1 py-0.5 text-inno-micro font-semibold whitespace-nowrap ${stateTone} [.has-status_&]:mt-0.5 [.has-status_&]:border-t [.has-status_&]:border-inno-border [.has-status_&]:pt-[5px]`;
 		status.dataset.slotId = String(target.id);
 		status.dataset.state = state;
 		status.appendChild(this.buildDropStatusIcon(state, { id: target.id }));

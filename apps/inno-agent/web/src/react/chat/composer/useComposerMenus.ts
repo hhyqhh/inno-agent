@@ -3,7 +3,8 @@ import { useTranslation } from "react-i18next";
 import type { SlashCommandItem } from "../../../api/commands.js";
 import type { SessionMeta } from "../../../api/sessions.js";
 import type { WorkspaceMeta } from "../../../api/workspaces.js";
-import { getFriendlySkillDescription, getFriendlySkillName } from "../../../i18n/skill-descriptions.js";
+import { getFriendlySkillDescription, resolveSkillDisplayLabel } from "../../../i18n/skill-descriptions.js";
+import { getWorkspacePrivateSkillLabel } from "../../../stores/workspace-store-helpers.js";
 import { getWorkspaceVisibleSkillNames } from "../../../utils/workspace-skills.js";
 import { useShallow } from "zustand/react/shallow";
 import { useAppStore } from "../../../stores/app-store.js";
@@ -179,7 +180,7 @@ export function useComposerMenus({
 				.filter((skill) => skill.enabled && (!visibleSkillNames || visibleSkillNames.has(skill.name)))
 				.map((skill) => ({
 					name: skill.name,
-					displayName: getFriendlySkillName(skill.name, lang, skillsState.displayCopies[skill.name]),
+					displayName: resolveSkillDisplayLabel(skill.name, getWorkspacePrivateSkillLabel(activeWorkspaceId, skill.name), lang, skillsState.displayCopies[skill.name]),
 					description: getFriendlySkillDescription(skill.name, lang, skillsState.displayCopies[skill.name]) || skill.description,
 				}));
 		}
@@ -193,11 +194,11 @@ export function useComposerMenus({
 				const slug = command.name.replace(/^skill:/, "");
 				return {
 					name: slug,
-					displayName: getFriendlySkillName(slug, lang, skillsState.displayCopies[slug]),
+					displayName: resolveSkillDisplayLabel(slug, getWorkspacePrivateSkillLabel(activeWorkspaceId, slug), lang, skillsState.displayCopies[slug]),
 					description: getFriendlySkillDescription(slug, lang, skillsState.displayCopies[slug]) || command.description || "",
 				};
 			});
-	}, [i18n.language, skillsState.skills, skillsState.displayCopies, slashCommands, visibleSkillNames]);
+	}, [activeWorkspaceId, i18n.language, skillsState.skills, skillsState.displayCopies, slashCommands, visibleSkillNames]);
 
 	const workspaceSessions = useMemo(() => selectWorkspaceSessions({
 		sessions: sessionsList,

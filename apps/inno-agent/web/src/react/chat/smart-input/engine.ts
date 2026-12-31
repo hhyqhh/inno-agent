@@ -27,11 +27,13 @@ import { SlotBindingsController } from "./slot-bindings.js";
 import { TokenAtomicityController, type TokRect } from "./token-atomicity.js";
 import {
 	buildMirrorHtml,
+	captureMirrorTail,
 	computeTokenLayout,
 	paintSelectionRects,
 	rebuildStaleSlotTokens,
 	rebuildTokensInTextarea,
 	repairBrokenTokensIn,
+	sameKeywordAndSlotRanges,
 	selectionBoundsOf,
 	tokenMetricKey,
 } from "./token-dom.js";
@@ -122,6 +124,7 @@ export class SmartInputEngine {
 	private lastSelection: { start: number; end: number } | null | undefined = undefined;
 	private plainTextNode: Text | null = null;
 	private mirrorIsPlainText = false;
+	private mirrorTail: { node: Text; prefix: string; rangeEnd: number } | null = null;
 	private lastMirrorHtml: string | null = null;
 	private lastSlotSnapshot: { slotCount: number; boundFileCount: number } | null = null;
 	private selectionRenderScheduled = false;
@@ -166,6 +169,7 @@ export class SmartInputEngine {
 			mergeSlots: (source, target) => this.mergeSlots(source, target),
 			sync: () => this.sync(),
 			syncLayerLayout: () => this.syncLayerLayout(),
+			hideTooltip: () => this.tooltip.hide(true),
 		});
 		this.bindings = new SlotBindingsController({
 			textarea: this.ta,
@@ -228,6 +232,7 @@ export class SmartInputEngine {
 		ta.addEventListener("select", this.handleSelectionChange);
 		ta.addEventListener("mousedown", this.atomicity.handleMouseDown);
 		ta.addEventListener("scroll", this.handleScroll);
+		this.pointerReorder.attach();
 		document.addEventListener("selectionchange", this.handleDocumentSelectionChange);
 		window.addEventListener("resize", this.handleWindowResize);
 		if (typeof ResizeObserver === "function") {
@@ -306,7 +311,7 @@ export class SmartInputEngine {
 		}
 		this.syncFrame = requestAnimationFrame(() => {
 			this.syncFrame = null;
-			this.sync();
+			this.sync(true);
 		});
 	}
 
@@ -352,7 +357,7 @@ export class SmartInputEngine {
 		this.dragFollowerCtrl.stopDwellFollower();
 		this.dragFollowerCtrl.stopDropStatusFollower();
 		document.body.classList.remove("inno-smart-dragging", "inno-smart-drag-consumed");
-		this.pointerReorder.cancel();
+		this.pointerReorder.detach();
 		this.tooltip.destroy();
 		this.ta.removeEventListener("input", this.handleInput);
 		this.ta.removeEventListener("compositionstart", this.handleCompositionStart);
@@ -375,6 +380,7 @@ export class SmartInputEngine {
 		this.hit.innerHTML = "";
 		this.plainTextNode = null;
 		this.mirrorIsPlainText = false;
+		this.mirrorTail = null;
 		this.lastMirrorHtml = null;
 		this.lastSelection = undefined;
 		this.lastScrollbarGutter = null;
@@ -424,12 +430,13 @@ export class SmartInputEngine {
 			this.renderMirror(value, [], []);
 			return;
 		}
+		const slotIds = new Set(this.slots.map((slot) => slot.id));
 		const slotRanges: Array<{ start: number; end: number; slotId: number }> = [];
 		TOKEN_RE.lastIndex = 0;
 		let match: RegExpExecArray | null;
 		while ((match = TOKEN_RE.exec(value))) {
 			const slotId = match[1].codePointAt(0)! - 0xE000;
-			if (this.slots.some((slot) => slot.id === slotId)) {
+			if (slotIds.has(slotId)) {
 				slotRanges.push({ start: match.index, end: match.index + match[0].length, slotId });
 			}
 		}
@@ -568,7 +575,7 @@ export class SmartInputEngine {
 		return repairBrokenTokensIn(this.ta, this.slots);
 	}
 
-	sync = (): void => {
+	sync = (tailFastPath = false): void => {
 		if (this.detached) return;
 		const value = this.repairBrokenTokens();
 
@@ -580,8 +587,10 @@ export class SmartInputEngine {
 		while ((match = TOKEN_RE.exec(value))) {
 			alive.add(match[1].codePointAt(0)! - 0xE000);
 		}
+		let removedAnySlot = false;
 		this.slots = this.slots.filter((slot) => {
 			if (alive.has(slot.id)) return true;
+			removedAnySlot = true;
 			this.returnFilesToAttachments(slot);
 			return false;
 		});
@@ -596,6 +605,30 @@ export class SmartInputEngine {
 		}
 
 		const { kws, slots } = analyzeKeywords(value, this.activeRules(), alive, this.agentKeywords(), this.mcpKeywords());
+		const selection = this.selectionBounds(value);
+		const tail = this.mirrorTail;
+		if (
+			tailFastPath && !removedAnySlot && selection === null && (kws.length > 0 || slots.length > 0)
+			&& !this.mirrorIsPlainText && tail && tail.node.parentNode === this.mirror
+			&& value.startsWith(tail.prefix)
+			&& sameKeywordAndSlotRanges(kws, this.renderedKeywords, slots, this.renderedSlots)
+			&& !this.slots.some((slot) => slot._spawn)
+		) {
+			this.lastSelection = null;
+			const nextTail = `${value.slice(tail.rangeEnd)}\n`;
+			if (tail.node.data !== nextTail) {
+				tail.node.data = nextTail;
+				this.lastMirrorHtml = null;
+			}
+			if (this.applyScrollOffset()) {
+				const updated = repositionHitElements(this.mirror, this.hit, kws, slots);
+				if (updated) this.tokRects = updated;
+				else this.renderHitLayer(kws, slots);
+			}
+			this.emitSnapshot();
+			return;
+		}
+
 		this.renderedKeywords = kws;
 		this.renderedSlots = slots;
 		this.renderMirror(value, kws, slots);
@@ -620,6 +653,7 @@ export class SmartInputEngine {
 				this.plainTextNode = this.mirror.ownerDocument.createTextNode(nextText);
 				this.mirror.replaceChildren(this.plainTextNode);
 				this.mirrorIsPlainText = true;
+				this.mirrorTail = null;
 				this.lastMirrorHtml = null;
 			} else if (this.plainTextNode.data !== nextText) {
 				this.plainTextNode.data = nextText;
@@ -633,6 +667,7 @@ export class SmartInputEngine {
 			this.plainTextNode = null;
 			this.lastMirrorHtml = html;
 			this.mirror.innerHTML = html;
+			this.mirrorTail = captureMirrorTail(this.mirror, value, kws, slots, selection);
 			this.applyScrollOffset();
 			paintSelectionRects(this.mirror);
 			return;
@@ -980,8 +1015,9 @@ export class SmartInputEngine {
 		this.dragMeta = { raw, files };
 		document.body.classList.remove("inno-smart-drag-consumed");
 		document.body.classList.add("inno-smart-dragging");
+		const slotById = new Map(this.slots.map((entry) => [entry.id, entry]));
 		for (const chip of Array.from(this.hit.querySelectorAll<HTMLElement>(".inno-smart-chip"))) {
-			const slot = this.slots.find((entry) => entry.id === Number(chip.dataset.slotId));
+			const slot = slotById.get(Number(chip.dataset.slotId));
 			// Agent bubbles are command selectors, not file-drop targets. Their
 			// synthetic all-format rule would otherwise make them look like a
 			// matching file bubble and trigger the drag breathing animation.

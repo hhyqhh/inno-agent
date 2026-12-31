@@ -1,3 +1,4 @@
+import { POPOVER_SURFACE_CLASS } from "../../ui/PopoverSurface.js";
 import type { EngineAttachmentItem } from "./types.js";
 
 export type DropMatchState = "match" | "mismatch" | "partial";
@@ -175,10 +176,13 @@ export function buildDragFilePanel(
 	snapshot = false,
 ): HTMLElement {
 	const panel = document.createElement("div");
+	// Reuse POPOVER_SURFACE_CLASS so imperative drag previews stay visually aligned
+	// with anchored/portal popovers; use raw box-shadow for stacked multi-file sheets
+	// so CSS expands var(--inno-shadow-soft) cleanly.
 	const multiShadow = items.length > 1
-		? "is-multi shadow-[3px_3px_0_-1px_var(--inno-surface-muted),3px_3px_0_0_var(--inno-border),6px_6px_0_-1px_var(--inno-surface-muted),6px_6px_0_0_var(--inno-border),0_6px_18px_rgba(31,35,40,0.16)]"
-		: "shadow-[0_6px_18px_rgba(31,35,40,0.16)]";
-	panel.className = `inno-drag-follower fixed z-[220] box-border flex max-w-[260px] flex-col gap-1 rounded-xl border border-inno-border bg-inno-surface-muted px-2 py-[5px] text-xs leading-[18px] text-inno-text pointer-events-none ${multiShadow}${snapshot ? " is-snapshot" : ""}`;
+		? "is-multi [box-shadow:3px_3px_0_-1px_var(--inno-bg),3px_3px_0_0_var(--inno-border),6px_6px_0_-1px_var(--inno-bg),6px_6px_0_0_var(--inno-border),var(--inno-shadow-soft)]"
+		: "";
+	panel.className = `inno-drag-follower ${POPOVER_SURFACE_CLASS} fixed z-[220] box-border flex max-w-[260px] flex-col gap-1 px-2 py-[5px] text-xs leading-[18px] pointer-events-none ${multiShadow}${snapshot ? " is-snapshot" : ""}`;
 	panel.setAttribute("aria-hidden", "true");
 	if (items.length === 0) return panel;
 
@@ -191,7 +195,7 @@ export function buildDragFilePanel(
 		const row = document.createElement("div");
 		row.className = "inno-drag-follower-file flex min-w-0 max-w-[240px] items-center gap-1.5 whitespace-nowrap";
 		const ext = document.createElement("span");
-		ext.className = "inno-drag-follower-ext inline-flex h-4 min-w-[26px] flex-none items-center justify-center rounded border border-inno-border bg-inno-surface px-1 text-inno-2xs font-semibold tracking-[0.03em] text-inno-text-subtle [&.is-hidden-by-dwell]:hidden";
+		ext.className = "inno-drag-follower-ext inline-flex h-4 min-w-[26px] flex-none items-center justify-center rounded border border-inno-border bg-inno-surface-muted px-1 text-inno-2xs font-semibold tracking-[0.03em] text-inno-text-subtle [&.is-hidden-by-dwell]:hidden";
 		const dot = item.name.lastIndexOf(".");
 		ext.textContent = dot > 0 ? item.name.slice(dot + 1).toUpperCase().slice(0, 4) : "FILE";
 		row.appendChild(ext);

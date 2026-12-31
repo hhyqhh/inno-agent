@@ -12,6 +12,7 @@ export interface BubblePointerReorderHost {
 	mergeSlots: (source: Slot, target: Slot) => boolean;
 	sync: () => void;
 	syncLayerLayout: () => void;
+	hideTooltip?: () => void;
 }
 
 /**
@@ -32,10 +33,84 @@ export class BubblePointerReorderController {
 	} | null = null;
 	private autoScrollRaf: number | null = null;
 	private suppressedClickSlotId: number | null = null;
+	private pointerHoldActive = false;
+	private pendingHitHold: { pointerId: number; startX: number; startY: number } | null = null;
+	private attached = false;
 
 	constructor(host: BubblePointerReorderHost) {
 		this.host = host;
 	}
+
+	attach(): void {
+		if (this.attached) return;
+		this.attached = true;
+		document.addEventListener("pointerdown", this.handleGlobalPointerDown, true);
+		window.addEventListener("pointermove", this.handleGlobalPointerMove, true);
+		window.addEventListener("pointerup", this.handleGlobalPointerEnd, true);
+		window.addEventListener("pointercancel", this.handleGlobalPointerEnd, true);
+		window.addEventListener("dragstart", this.handleGlobalDragStart, true);
+		window.addEventListener("dragenter", this.handleGlobalDragStart, true);
+		window.addEventListener("blur", this.releasePointerHold);
+	}
+
+	detach(): void {
+		if (!this.attached) return;
+		this.attached = false;
+		document.removeEventListener("pointerdown", this.handleGlobalPointerDown, true);
+		window.removeEventListener("pointermove", this.handleGlobalPointerMove, true);
+		window.removeEventListener("pointerup", this.handleGlobalPointerEnd, true);
+		window.removeEventListener("pointercancel", this.handleGlobalPointerEnd, true);
+		window.removeEventListener("dragstart", this.handleGlobalDragStart, true);
+		window.removeEventListener("dragenter", this.handleGlobalDragStart, true);
+		window.removeEventListener("blur", this.releasePointerHold);
+		this.releasePointerHold();
+		this.clear();
+	}
+
+	private activatePointerHold(): void {
+		if (this.pointerHoldActive) return;
+		this.pointerHoldActive = true;
+		this.host.hitLayer.classList.add("is-pointer-down");
+		this.host.hideTooltip?.();
+	}
+
+	private releasePointerHold = (): void => {
+		this.pendingHitHold = null;
+		if (!this.pointerHoldActive) return;
+		this.pointerHoldActive = false;
+		this.host.hitLayer.classList.remove("is-pointer-down");
+	};
+
+	private handleGlobalPointerDown = (event: PointerEvent): void => {
+		if ((event.pointerType === "mouse" && event.button !== 0) || event.button > 0) return;
+		const target = event.target as Node | null;
+		if (target && this.host.hitLayer.contains(target)) {
+			// Defer hit-layer passthrough until drag threshold so normal clicks still fire.
+			this.pendingHitHold = { pointerId: event.pointerId, startX: event.clientX, startY: event.clientY };
+			return;
+		}
+		this.activatePointerHold();
+	};
+
+	private handleGlobalPointerMove = (event: PointerEvent): void => {
+		if (this.pointerHoldActive && event.pointerType === "mouse" && event.buttons === 0) {
+			this.releasePointerHold();
+			return;
+		}
+		const pending = this.pendingHitHold;
+		if (!pending || pending.pointerId !== event.pointerId) return;
+		if (Math.hypot(event.clientX - pending.startX, event.clientY - pending.startY) < 4) return;
+		this.pendingHitHold = null;
+		this.activatePointerHold();
+	};
+
+	private handleGlobalPointerEnd = (): void => {
+		this.releasePointerHold();
+	};
+
+	private handleGlobalDragStart = (): void => {
+		this.releasePointerHold();
+	};
 
 	begin(slot: Slot, event: PointerEvent): void {
 		// `allowDrag` controls dragging files onto bubbles. Reordering a bubble
@@ -95,6 +170,7 @@ export class BubblePointerReorderController {
 		if (!drag.moved && Math.hypot(event.clientX - drag.startX, event.clientY - drag.startY) < 4) return;
 		if (!drag.moved) {
 			drag.moved = true;
+			this.activatePointerHold();
 			document.body.classList.add("inno-smart-bubble-dragging");
 		}
 		event.preventDefault();

@@ -3,7 +3,8 @@
 import { describe, expect, it, vi } from "vitest";
 import type { SmartInputRule } from "../../../types/settings.js";
 import { SmartInputEngine, type EngineAttachmentItem, type Slot } from "./engine.js";
-import { computeSmartPanelPlacement, computeSmartPanelPosition } from "./drag-utils.js";
+import { buildDragFilePanel, computeSmartPanelPlacement, computeSmartPanelPosition } from "./drag-utils.js";
+import { SMART_BUBBLE_CLIPBOARD_TYPE } from "./clipboard.js";
 import { slotChar, type KwRange } from "./rules.js";
 
 function makeRule(keyword = "pdf"): SmartInputRule {
@@ -1587,6 +1588,267 @@ describe("SmartInputEngine token editing", () => {
 			enEngine?.detach();
 			zhEngine.detach();
 			rectSpy.mockRestore();
+			textarea.remove();
+			mirror.remove();
+			hitLayer.remove();
+		}
+	});
+
+	it("reuses unchanged mirror spans and keyword hit buttons when typing in the tail", () => {
+		const pendingFrames: FrameRequestCallback[] = [];
+		const raf = vi.spyOn(window, "requestAnimationFrame").mockImplementation((cb) => {
+			pendingFrames.push(cb);
+			return pendingFrames.length;
+		});
+		const currentSlot = slot(1);
+		const { engine, textarea, mirror, hitLayer } = makeEngine("", currentSlot);
+		try {
+			const { token } = engine.buildToken(currentSlot);
+			textarea.value = `${token} 查看 pdf a`;
+			engine.attach();
+			const slotSpanBefore = mirror.querySelector(".inno-smart-slot-tok");
+			const kwHitBefore = hitLayer.querySelector(".inno-smart-kw-hit");
+			const chipBefore = hitLayer.querySelector('.inno-smart-chip[data-slot-id="1"]');
+			expect(slotSpanBefore).not.toBeNull();
+			expect(kwHitBefore).not.toBeNull();
+
+			textarea.value = `${token} 查看 pdf abc`;
+			textarea.setSelectionRange(textarea.value.length, textarea.value.length);
+			textarea.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertText" }));
+			for (const cb of pendingFrames.splice(0)) cb(0);
+
+			expect(mirror.querySelector(".inno-smart-slot-tok")).toBe(slotSpanBefore);
+			expect(hitLayer.querySelector(".inno-smart-kw-hit")).toBe(kwHitBefore);
+			expect(hitLayer.querySelector('.inno-smart-chip[data-slot-id="1"]')).toBe(chipBefore);
+			expect(mirror.lastChild?.textContent).toBe(" abc\n");
+		} finally {
+			raf.mockRestore();
+			engine.detach();
+			textarea.remove();
+			mirror.remove();
+			hitLayer.remove();
+		}
+	});
+
+	it("disables spawn, despawn, and count pop animations once the draft exceeds 10 bubbles", () => {
+		const pastePayload = (count: number) => {
+			let text = "";
+			const bubbles = [];
+			for (let i = 0; i < count; i += 1) {
+				const start = text.length;
+				text += "pdf";
+				bubbles.push({
+					start,
+					end: start + 3,
+					word: "pdf",
+					rule: makeRule(),
+					files: [{ name: `a-${i}.pdf`, path: `/a-${i}.pdf`, source: "workspace" }],
+				});
+				text += " ";
+			}
+			const raw = JSON.stringify({ version: 1, text, clipboardId: `batch-${count}`, bubbles });
+			const event = new Event("paste", { bubbles: true, cancelable: true }) as ClipboardEvent;
+			Object.defineProperty(event, "clipboardData", {
+				value: {
+					getData: (type: string) => (type === SMART_BUBBLE_CLIPBOARD_TYPE ? raw : ""),
+					types: [SMART_BUBBLE_CLIPBOARD_TYPE],
+				},
+			});
+			return event;
+		};
+
+		const exact = makeEngine("");
+		const over = makeEngine("");
+		const originalMatchMedia = window.matchMedia;
+		window.matchMedia = vi.fn().mockImplementation((query: string) => ({
+			matches: false,
+			media: query,
+			onchange: null,
+			addListener: vi.fn(),
+			removeListener: vi.fn(),
+			addEventListener: vi.fn(),
+			removeEventListener: vi.fn(),
+			dispatchEvent: vi.fn(),
+		}));
+		try {
+			// Exactly 10 bubbles: spawn and despawn animations still apply.
+			exact.engine.attach();
+			exact.textarea.dispatchEvent(pastePayload(10));
+			const exactChips = Array.from(exact.hitLayer.querySelectorAll(".inno-smart-chip"));
+			expect(exactChips).toHaveLength(10);
+			expect(exactChips.every((chip) => chip.classList.contains("is-spawn"))).toBe(true);
+			expect(exactChips.every((chip) => chip.querySelector(".inno-smart-slot-val")?.classList.contains("is-pop"))).toBe(true);
+			exactChips[0]!.querySelector<HTMLButtonElement>(".inno-smart-slot-cap")!.click();
+			expect(exactChips[0]!.classList.contains("is-despawning")).toBe(true);
+			expect(exact.engine.slots).toHaveLength(10);
+
+			// Adding the 11th bubble disables spawn and count pop animations, and removing while > 10 removes immediately.
+			exact.textarea.setSelectionRange(exact.textarea.value.length, exact.textarea.value.length);
+			exact.textarea.dispatchEvent(pastePayload(1));
+			expect(exact.engine.slots).toHaveLength(11);
+			const eleventhChip = exact.hitLayer.querySelector<HTMLElement>('.inno-smart-chip[data-slot-id="11"]')!;
+			expect(eleventhChip.classList.contains("is-spawn")).toBe(false);
+			expect(eleventhChip.querySelector(".inno-smart-slot-val")?.classList.contains("is-pop")).toBe(false);
+			eleventhChip.querySelector<HTMLButtonElement>(".inno-smart-slot-cap")!.click();
+			expect(eleventhChip.classList.contains("is-despawning")).toBe(false);
+			expect(exact.engine.slots).toHaveLength(10);
+
+			// Pasting 11 bubbles at once skips spawn and count pop animations for all of them.
+			over.engine.attach();
+			over.textarea.dispatchEvent(pastePayload(11));
+			const overChips = Array.from(over.hitLayer.querySelectorAll(".inno-smart-chip"));
+			expect(overChips).toHaveLength(11);
+			expect(overChips.some((chip) => chip.classList.contains("is-spawn"))).toBe(false);
+			expect(overChips.some((chip) => chip.querySelector(".inno-smart-slot-val")?.classList.contains("is-pop"))).toBe(false);
+		} finally {
+			window.matchMedia = originalMatchMedia;
+			exact.engine.detach();
+			exact.textarea.remove();
+			exact.mirror.remove();
+			exact.hitLayer.remove();
+			over.engine.detach();
+			over.textarea.remove();
+			over.mirror.remove();
+			over.hitLayer.remove();
+		}
+	});
+
+	it("disables hit-layer interaction while a pointer button is held and ignores held-button hover", () => {
+		const currentSlot = slot(1);
+		const { engine, textarea, mirror, hitLayer } = makeEngine("", currentSlot);
+		try {
+			const { token } = engine.buildToken(currentSlot);
+			textarea.value = `${token} 查看 pdf`;
+			engine.attach();
+			const kwHit = hitLayer.querySelector<HTMLElement>(".inno-smart-kw-hit")!;
+			const kwSpan = mirror.querySelector<HTMLElement>(".inno-smart-kw")!;
+			const chip = hitLayer.querySelector<HTMLElement>('.inno-smart-chip[data-slot-id="1"]')!;
+
+			const makePointer = (type: string, x: number, y: number, button = 0) => {
+				const ev = new Event(type, { bubbles: true, cancelable: true }) as PointerEvent;
+				Object.defineProperties(ev, {
+					pointerId: { value: 1 },
+					pointerType: { value: "mouse" },
+					button: { value: button },
+					clientX: { value: x },
+					clientY: { value: y },
+				});
+				return ev;
+			};
+
+			// Pressing outside hitLayer (e.g. inside textarea to drag-select) activates passthrough immediately.
+			textarea.dispatchEvent(makePointer("pointerdown", 10, 10));
+			expect(hitLayer.classList.contains("is-pointer-down")).toBe(true);
+			window.dispatchEvent(makePointer("pointerup", 50, 10));
+			expect(hitLayer.classList.contains("is-pointer-down")).toBe(false);
+
+			// File drags release passthrough so dragover/drop keep reaching bubbles and keywords.
+			textarea.dispatchEvent(makePointer("pointerdown", 10, 10));
+			expect(hitLayer.classList.contains("is-pointer-down")).toBe(true);
+			window.dispatchEvent(new Event("dragstart", { bubbles: true }));
+			expect(hitLayer.classList.contains("is-pointer-down")).toBe(false);
+
+			// Hovering a keyword while a mouse button is held must not activate hot styling.
+			kwHit.dispatchEvent(new MouseEvent("mouseenter", { buttons: 1 }));
+			expect(kwSpan.classList.contains("is-hot")).toBe(false);
+			kwHit.dispatchEvent(new MouseEvent("mouseenter", { buttons: 0 }));
+			expect(kwSpan.classList.contains("is-hot")).toBe(true);
+
+			// Pressing on a chip defers passthrough until dragging past 4px so normal clicks stay intact.
+			chip.dispatchEvent(makePointer("pointerdown", 20, 10));
+			expect(hitLayer.classList.contains("is-pointer-down")).toBe(false);
+			window.dispatchEvent(makePointer("pointermove", 30, 10));
+			expect(hitLayer.classList.contains("is-pointer-down")).toBe(true);
+			window.dispatchEvent(makePointer("pointerup", 30, 10));
+			expect(hitLayer.classList.contains("is-pointer-down")).toBe(false);
+		} finally {
+			engine.detach();
+			textarea.remove();
+			mirror.remove();
+			hitLayer.remove();
+		}
+	});
+
+	it("aligns the drag follower shell with PopoverSurface and keeps the status divider flat", () => {
+		const single = buildDragFilePanel([{ name: "report.pdf" }]);
+		const multi = buildDragFilePanel([{ name: "report.pdf" }, { name: "notes.pdf" }]);
+		expect(single.className).toContain("inno-popover-surface");
+		expect(single.className).toContain("bg-inno-bg");
+		expect(single.className).toContain("shadow-inno-soft");
+		expect(single.querySelector(".inno-drag-follower-ext")?.className).toContain("bg-inno-surface-muted");
+		expect(multi.className).toContain("is-multi");
+		expect(multi.className).toContain("var(--inno-shadow-soft)");
+
+		const currentSlot = slot(1);
+		const { engine, textarea, mirror, hitLayer } = makeEngine("", currentSlot);
+		try {
+			const { token } = engine.buildToken(currentSlot);
+			textarea.value = `${token} pdf`;
+			engine.attach();
+			engine.markDragStart({ name: "report.pdf", path: "/report.pdf", source: "workspace" }, "page:report.pdf");
+			const chip = hitLayer.querySelector<HTMLElement>('.inno-smart-chip[data-slot-id="1"]')!;
+			const dragOver = new Event("dragover", { bubbles: true, cancelable: true }) as DragEvent;
+			Object.defineProperty(dragOver, "dataTransfer", { value: { dropEffect: "none", files: [], types: [], getData: () => "" } });
+			chip.dispatchEvent(dragOver);
+			const status = document.querySelector(".inno-drag-follower-status");
+			expect(status).not.toBeNull();
+			expect(status?.className).not.toContain("rounded-");
+			expect(status?.className).toContain("[.has-status_&]:border-t");
+		} finally {
+			engine.cancelBubbleDrag();
+			engine.detach();
+			textarea.remove();
+			mirror.remove();
+			hitLayer.remove();
+		}
+	});
+
+	it("invalidates lastMirrorHtml after tailFastPath edits so undo never leaves ghost text", () => {
+		const { engine, textarea, mirror, hitLayer } = makeEngine("查看 pdf ");
+		try {
+			engine.attach();
+			const baseText = textarea.value;
+
+			// Trigger tailFastPath by appending plain text after the keyword.
+			textarea.value = `${baseText}tail`;
+			engine.sync(true);
+			expect(mirror.textContent).toBe(`${baseText}tail\n`);
+
+			// Reverting back to the pre-fast-path value must repaint the mirror instead of matching stale lastMirrorHtml.
+			textarea.value = baseText;
+			engine.syncNow();
+			expect(mirror.textContent).toBe(`${baseText}\n`);
+		} finally {
+			engine.detach();
+			textarea.remove();
+			mirror.remove();
+			hitLayer.remove();
+		}
+	});
+
+	it("self-heals pointer-hold passthrough when mouse re-enters with no buttons pressed", () => {
+		const { engine, textarea, mirror, hitLayer } = makeEngine("查看 pdf");
+		try {
+			engine.attach();
+			const makePointer = (type: string, buttons: number) => {
+				const ev = new Event(type, { bubbles: true, cancelable: true }) as PointerEvent;
+				Object.defineProperties(ev, {
+					pointerId: { value: 1 },
+					pointerType: { value: "mouse" },
+					button: { value: 0 },
+					buttons: { value: buttons },
+					clientX: { value: 10 },
+					clientY: { value: 10 },
+				});
+				return ev;
+			};
+
+			textarea.dispatchEvent(makePointer("pointerdown", 1));
+			expect(hitLayer.classList.contains("is-pointer-down")).toBe(true);
+			window.dispatchEvent(makePointer("pointermove", 0));
+			expect(hitLayer.classList.contains("is-pointer-down")).toBe(false);
+		} finally {
+			engine.detach();
 			textarea.remove();
 			mirror.remove();
 			hitLayer.remove();

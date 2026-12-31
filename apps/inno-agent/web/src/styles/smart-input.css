@@ -77,12 +77,13 @@
 	caret-color: var(--inno-accent);
 }
 /* The textarea is only the editable source layer. Let the mirror paint the
-   selection, otherwise the browser highlights hidden token markers instead of
-   the visible text and bubbles. */
-.inno-smart-wrap.is-active textarea.inno-composer-textarea::selection {
+   selection when text exists, otherwise the browser highlights hidden token
+   markers; skip empty inputs so cross-element drag selection keeps placeholder visible. */
+.inno-smart-wrap.is-active textarea.inno-composer-textarea:not(:placeholder-shown)::selection {
 	background: transparent !important;
 	color: transparent !important;
 }
+.inno-smart-wrap.is-active > :is(.inno-smart-mirror, .inno-smart-hit) { will-change: transform; }
 .inno-smart-mirror {
 	position: absolute;
 	inset: 0;
@@ -152,6 +153,7 @@
 .inno-smart-hit > * {
 	pointer-events: auto;
 }
+.inno-smart-hit.is-pointer-down > * { pointer-events: none !important; }
 
 /* Measurement probes — never visible, sized like their real counterparts. */
 .inno-smart-ta-probe {

@@ -1,4 +1,4 @@
-import { PUA_BASE, slotChar, TOKEN_RE, tokenRegexFor, type KwRange } from "./rules.js";
+import { PUA_BASE, slotChar, TOKEN_RE, type KwRange } from "./rules.js";
 import type { Slot } from "./types.js";
 
 export function escapeHtml(text: string): string {
@@ -49,6 +49,47 @@ export function repairBrokenTokensIn(ta: HTMLTextAreaElement, slots: Slot[]): st
 		return { start, end };
 	};
 
+	// Single-pass token + PUA scan avoids O(S * L) regex loops across 50-500 bubbles.
+	const firstValidById = new Map<number, { start: number; end: number; markerIndex: number }>();
+	TOKEN_RE.lastIndex = 0;
+	let tokenMatch: RegExpExecArray | null;
+	while ((tokenMatch = TOKEN_RE.exec(original))) {
+		const id = tokenMatch[1].codePointAt(0)! - PUA_BASE;
+		if (!firstValidById.has(id)) {
+			const markerIndex = original.indexOf(tokenMatch[1], tokenMatch.index);
+			firstValidById.set(id, { start: tokenMatch.index, end: tokenMatch.index + tokenMatch[0].length, markerIndex });
+		}
+	}
+	const markerRe = /[\uE000-\uF8FF]/g;
+	const orphanSyntaxRe = /(?:\{\}|\{|\})\u00A0+/g;
+	let puaCount = 0;
+	let marker: RegExpExecArray | null;
+	while ((marker = markerRe.exec(original))) {
+		puaCount += 1;
+		if (puaCount > slots.length) break;
+	}
+	if (puaCount === slots.length) {
+		let allSlotsValid = true;
+		for (const slot of slots) {
+			if (!firstValidById.has(slot.id)) {
+				allSlotsValid = false;
+				break;
+			}
+		}
+		if (allSlotsValid && !orphanSyntaxRe.test(original)) return original;
+	}
+	const allMarkers: Array<{ index: number; id: number }> = [];
+	markerRe.lastIndex = 0;
+	while ((marker = markerRe.exec(original))) {
+		allMarkers.push({ index: marker.index, id: marker[0].codePointAt(0)! - PUA_BASE });
+	}
+	orphanSyntaxRe.lastIndex = 0;
+
+	const firstMarkerById = new Map<number, number>();
+	for (const entry of allMarkers) {
+		if (!firstMarkerById.has(entry.id)) firstMarkerById.set(entry.id, entry.index);
+	}
+
 	const replacements: Array<{ start: number; end: number; text: string }> = [];
 	const protectedRanges: Array<{ start: number; end: number }> = [];
 	const covered = (index: number): boolean =>
@@ -56,14 +97,13 @@ export function repairBrokenTokensIn(ta: HTMLTextAreaElement, slots: Slot[]): st
 		protectedRanges.some((range) => index >= range.start && index < range.end);
 
 	for (const slot of slots) {
-		const tokenMatch = tokenRegexFor(slot.id).exec(original);
-		if (tokenMatch) {
-			const markerIndex = original.indexOf(slotChar(slot.id), tokenMatch.index);
-			if (markerIndex !== -1) protectedRanges.push(fragmentFor(markerIndex));
+		const valid = firstValidById.get(slot.id);
+		if (valid) {
+			protectedRanges.push(fragmentFor(valid.markerIndex));
 			continue;
 		}
-		const markerIndex = original.indexOf(slotChar(slot.id));
-		if (markerIndex === -1) continue;
+		const markerIndex = firstMarkerById.get(slot.id);
+		if (markerIndex === undefined) continue;
 		const fragment = fragmentFor(markerIndex);
 		replacements.push({ ...fragment, text: slot.word });
 	}
@@ -71,11 +111,9 @@ export function repairBrokenTokensIn(ta: HTMLTextAreaElement, slots: Slot[]): st
 	// A stale slot can survive a remount or a selection edit. It has no word
 	// to restore, so remove its marker and any adjacent token syntax instead
 	// of rendering a private-use glyph to the user.
-	const markerRe = /[\uE000-\uF8FF]/g;
-	let marker: RegExpExecArray | null;
-	while ((marker = markerRe.exec(original))) {
-		if (!covered(marker.index)) {
-			const fragment = fragmentFor(marker.index);
+	for (const entry of allMarkers) {
+		if (!covered(entry.index)) {
+			const fragment = fragmentFor(entry.index);
 			replacements.push({ ...fragment, text: "" });
 		}
 	}
@@ -83,7 +121,6 @@ export function repairBrokenTokensIn(ta: HTMLTextAreaElement, slots: Slot[]): st
 	// leave only `{`/`}` plus the internal NBSP padding. Those NBSPs are not
 	// user text, so this narrow cleanup is safe and removes the last visible
 	// piece of a broken token without touching ordinary braces or spaces.
-	const orphanSyntaxRe = /(?:\{\}|\{|\})\u00A0+/g;
 	let orphanSyntax: RegExpExecArray | null;
 	while ((orphanSyntax = orphanSyntaxRe.exec(original))) {
 		if (!covered(orphanSyntax.index)) {
@@ -203,6 +240,7 @@ export function paintSelectionRects(mirror: HTMLElement): void {
 		bottom: number;
 	}
 	const rows: RowBox[] = [];
+	const rowBuckets = new Map<number, RowBox[]>();
 	const pushRect = (rect: DOMRect) => {
 		if (rect.width <= 0 || rect.height <= 0) return;
 		const left = rect.left - mirrorRect.left;
@@ -210,14 +248,29 @@ export function paintSelectionRects(mirror: HTMLElement): void {
 		const top = rect.top - mirrorRect.top;
 		const bottom = rect.bottom - mirrorRect.top;
 		const centerY = (top + bottom) / 2;
-		const existing = rows.find((row) => Math.abs((row.top + row.bottom) / 2 - centerY) < lineHeight * 0.5);
+		const bucket = Math.round(centerY / lineHeight);
+		let existing: RowBox | undefined;
+		for (let b = bucket - 1; b <= bucket + 1 && !existing; b += 1) {
+			const list = rowBuckets.get(b);
+			if (!list) continue;
+			for (const row of list) {
+				if (Math.abs((row.top + row.bottom) / 2 - centerY) < lineHeight * 0.5) {
+					existing = row;
+					break;
+				}
+			}
+		}
 		if (existing) {
 			existing.minLeft = Math.min(existing.minLeft, left);
 			existing.maxRight = Math.max(existing.maxRight, right);
 			existing.top = Math.min(existing.top, top);
 			existing.bottom = Math.max(existing.bottom, bottom);
 		} else {
-			rows.push({ minLeft: left, maxRight: right, top, bottom });
+			const created = { minLeft: left, maxRight: right, top, bottom };
+			rows.push(created);
+			const list = rowBuckets.get(bucket);
+			if (list) list.push(created);
+			else rowBuckets.set(bucket, [created]);
 		}
 	};
 
@@ -259,6 +312,43 @@ export function paintSelectionRects(mirror: HTMLElement): void {
 
 	mirror.classList.add("has-selection-rects");
 	mirror.prepend(layer);
+}
+
+/** Check whether keyword and slot ranges match the last full mirror render. */
+export function sameKeywordAndSlotRanges(
+	kws: KwRange[],
+	prevKws: KwRange[],
+	slots: Array<{ start: number; end: number; slotId: number }>,
+	prevSlots: Array<{ start: number; end: number; slotId: number }>,
+): boolean {
+	if (kws.length !== prevKws.length || slots.length !== prevSlots.length) return false;
+	for (let i = 0; i < slots.length; i += 1) {
+		const a = slots[i]!;
+		const b = prevSlots[i]!;
+		if (a.start !== b.start || a.end !== b.end || a.slotId !== b.slotId) return false;
+	}
+	for (let i = 0; i < kws.length; i += 1) {
+		const a = kws[i]!;
+		const b = prevKws[i]!;
+		if (a.start !== b.start || a.end !== b.end || a.hi !== b.hi || a.kind !== b.kind || a.rule.id !== b.rule.id || a.word !== b.word) return false;
+	}
+	return true;
+}
+
+/** Cache the trailing Text node after a full mirror render so tail typing avoids innerHTML rebuilds. */
+export function captureMirrorTail(
+	mirror: HTMLElement,
+	value: string,
+	kws: KwRange[],
+	slots: Array<{ start: number; end: number; slotId: number }>,
+	selection: { start: number; end: number } | null,
+): { node: Text; prefix: string; rangeEnd: number } | null {
+	if (selection !== null || (kws.length === 0 && slots.length === 0) || mirror.lastChild?.nodeType !== 3) return null;
+	const rangeEnd = Math.max(
+		kws.length > 0 ? kws[kws.length - 1]!.end : 0,
+		slots.length > 0 ? slots[slots.length - 1]!.end : 0,
+	);
+	return { node: mirror.lastChild as Text, prefix: value.slice(0, rangeEnd), rangeEnd };
 }
 
 interface ProbeStyleMetrics {
@@ -428,29 +518,46 @@ export function rebuildTokensInTextarea(
 	buildToken: (slot: Slot) => { token: string },
 ): void {
 	if (slots.length === 0) return;
-	let value = ta.value;
-	let selectionStart = ta.selectionStart ?? value.length;
-	let selectionEnd = ta.selectionEnd ?? selectionStart;
-	let changed = false;
-	for (const slot of slots) {
-		const match = tokenRegexFor(slot.id).exec(value);
-		if (!match) continue;
-		const start = match.index;
-		const oldEnd = start + match[0].length;
-		const { token } = buildToken(slot);
-		if (token === match[0]) continue;
-		changed = true;
-		const delta = token.length - match[0].length;
-		value = value.slice(0, start) + token + value.slice(oldEnd);
-		const mapPosition = (position: number): number => {
-			if (position <= start) return position;
-			if (position >= oldEnd) return position + delta;
-			return start + token.length;
-		};
-		selectionStart = mapPosition(selectionStart);
-		selectionEnd = mapPosition(selectionEnd);
+	const original = ta.value;
+	const firstTokenById = new Map<number, { start: number; end: number; raw: string }>();
+	TOKEN_RE.lastIndex = 0;
+	let match: RegExpExecArray | null;
+	while ((match = TOKEN_RE.exec(original))) {
+		const id = match[1].codePointAt(0)! - PUA_BASE;
+		if (!firstTokenById.has(id)) {
+			firstTokenById.set(id, { start: match.index, end: match.index + match[0].length, raw: match[0] });
+		}
 	}
-	if (!changed) return;
+	const replacements: Array<{ start: number; end: number; token: string }> = [];
+	for (const slot of slots) {
+		const found = firstTokenById.get(slot.id);
+		if (!found) continue;
+		const { token } = buildToken(slot);
+		if (token !== found.raw) replacements.push({ start: found.start, end: found.end, token });
+	}
+	if (replacements.length === 0) return;
+	replacements.sort((a, b) => a.start - b.start);
+	let selectionStart = ta.selectionStart ?? original.length;
+	let selectionEnd = ta.selectionEnd ?? selectionStart;
+	let deltaSoFar = 0;
+	const origSelStart = selectionStart;
+	const origSelEnd = selectionEnd;
+	const chunks: string[] = [];
+	let cursor = 0;
+	for (const rep of replacements) {
+		chunks.push(original.slice(cursor, rep.start), rep.token);
+		const delta = rep.token.length - (rep.end - rep.start);
+		if (origSelStart > rep.start) {
+			selectionStart = origSelStart >= rep.end ? selectionStart + delta : rep.start + deltaSoFar + rep.token.length;
+		}
+		if (origSelEnd > rep.start) {
+			selectionEnd = origSelEnd >= rep.end ? selectionEnd + delta : rep.start + deltaSoFar + rep.token.length;
+		}
+		deltaSoFar += delta;
+		cursor = rep.end;
+	}
+	chunks.push(original.slice(cursor));
+	const value = chunks.join("");
 	const previousScrollTop = ta.scrollTop;
 	ta.value = value;
 	if (document.activeElement === ta) {

@@ -9,6 +9,8 @@ import type { EngineAttachmentItem, Slot } from "./types.js";
 
 const DWELL_MS = 1000;
 const BUBBLE_SEAM_PX = 3;
+// Skip bubble entrance/exit animations once the draft exceeds 10 bubbles.
+const BUBBLE_ANIMATION_MAX_SLOTS = 10;
 
 export interface HitLayerHost {
 	textarea: HTMLTextAreaElement;
@@ -165,9 +167,12 @@ function slotChipSignature(slot: Slot, agentCommandLabel?: (command: string) => 
 			: kind === "mcp"
 				? mcpDisplayName(slot)
 				: slot.word;
-	const filesKey = slot.files.length === 0
-		? "0"
-		: `${slot.files.length}:${slot.files.map((f) => `${f.uid}:${f.name}`).join(",")}`;
+	let filesKey = "0";
+	if (slot.files.length === 1) filesKey = `1:${slot.files[0]!.uid}:${slot.files[0]!.name}`;
+	else if (slot.files.length > 1) {
+		filesKey = String(slot.files.length);
+		for (let i = 0; i < slot.files.length; i += 1) filesKey += `${i === 0 ? ":" : ","}${slot.files[i]!.uid}:${slot.files[i]!.name}`;
+	}
 	return `${kind}|${label}|${slot.agentCommand ?? ""}|${slot.mcpRef?.name ?? ""}|${slot.rule.id}|${filesKey}`;
 }
 
@@ -238,25 +243,35 @@ export function reconcileHitLayer(
 		});
 	}
 
-	// Keyed reuse of existing chip DOM nodes so typing with 50+ bubbles never
-	// tears down and recreates unchanged chips or rebinds their event listeners.
+	// Keyed reuse of existing chip and keyword hit DOM nodes so typing with
+	// 50+ bubbles never tears down unchanged nodes or rebinds their listeners.
 	const existingChips = new Map<number, HTMLElement>();
+	const existingKwHits = new Map<string, HTMLElement>();
 	for (const child of Array.from(hitLayer.children) as HTMLElement[]) {
 		if (child.classList.contains("inno-smart-chip") && child.dataset.slotId) {
 			existingChips.set(Number(child.dataset.slotId), child);
+		} else if (child.classList.contains("inno-smart-kw-hit") && child.dataset.kwSig) {
+			existingKwHits.set(child.dataset.kwSig, child);
 		} else {
 			child.remove();
 		}
 	}
 
 	const aliveChipIds = new Set<number>();
+	const aliveKwSigs = new Set<string>();
 	const toAppend = hitLayer.ownerDocument.createDocumentFragment();
+	let structuralChange = false;
 	for (const entry of measuredKws) {
-		toAppend.appendChild(buildKwHitButton(host, entry.spans, entry.kw, entry.geom));
+		const kw = entry.kw;
+		const sig = `${kw.start}:${kw.end}:${kw.kind ?? "file"}:${kw.rule.id}:${kw.hi ? 1 : 0}:${kw.word}`;
+		aliveKwSigs.add(sig);
+		const existingKw = existingKwHits.get(sig);
+		if (existingKw) applyBoxStyle(existingKw, entry.geom.left, entry.geom.top, entry.geom.width, entry.geom.height);
+		else { const button = buildKwHitButton(host, entry.spans, kw, entry.geom); button.dataset.kwSig = sig; toAppend.appendChild(button); structuralChange = true; }
 	}
+	for (const [sig, el] of existingKwHits) if (!aliveKwSigs.has(sig)) { el.remove(); structuralChange = true; }
 
 	const tokRects: Array<{ start: number; end: number; x0: number; x1: number; y0: number; y1: number }> = [];
-	let structuralChange = measuredKws.length > 0;
 	for (const entry of measuredSlots) {
 		aliveChipIds.add(entry.slot.id);
 		const existing = existingChips.get(entry.slot.id);
@@ -264,7 +279,7 @@ export function reconcileHitLayer(
 			applyChipPosition(existing, entry.geom.left, entry.geom.top, entry.geom.width);
 			existing.classList.toggle("is-selected", entry.selected);
 		} else {
-			const chip = buildSlotChipElement(host, entry.span, entry.slot, entry.selected, entry.geom);
+			const chip = buildSlotChipElement(host, entry.span, entry.slot, entry.selected, entry.geom, measuredSlots.length);
 			chip.dataset.slotSig = entry.sig;
 			if (existing) existing.replaceWith(chip);
 			else toAppend.appendChild(chip);
@@ -451,7 +466,7 @@ function buildKwHitButton(host: HitLayerHost, spans: HTMLElement[], kw: KwRange,
 				? (labels.mcpKwHitTitle ?? labels.kwHitTitle)
 				: labels.kwHitTitle,
 	);
-	button.addEventListener("mouseenter", () => setHot(true));
+	button.addEventListener("mouseenter", (event) => { if (!event.buttons) setHot(true); });
 	button.addEventListener("mouseleave", () => setHot(false));
 	if (kw.kind === "agent") {
 		button.addEventListener("click", () => host.onOpenAgentPicker?.(kw, button));
@@ -553,7 +568,7 @@ function bindChipRemoveButton(remove: HTMLButtonElement, chip: HTMLElement, slot
 	remove.addEventListener("click", (event) => {
 		event.stopPropagation();
 		if (chip.classList.contains("is-despawning")) return;
-		if (isReducedMotionPreferred()) {
+		if (isReducedMotionPreferred() || host.getSlots().length > BUBBLE_ANIMATION_MAX_SLOTS) {
 			host.removeSlot(slot);
 			return;
 		}
@@ -566,7 +581,7 @@ function bindChipRemoveButton(remove: HTMLButtonElement, chip: HTMLElement, slot
 }
 
 /** Build one interactive inline bubble chip aligned to its mirror token span. */
-function buildSlotChipElement(host: HitLayerHost, span: HTMLElement, slot: Slot, selected: boolean, premeasured?: SlotChipGeometry): HTMLElement {
+function buildSlotChipElement(host: HitLayerHost, span: HTMLElement, slot: Slot, selected: boolean, premeasured?: SlotChipGeometry, totalSlots = host.getSlots().length): HTMLElement {
 	const chip = document.createElement("div");
 	const isAgent = slot.bubbleType === "agent";
 	const isSession = slot.bubbleType === "session";
@@ -584,7 +599,7 @@ function buildSlotChipElement(host: HitLayerHost, span: HTMLElement, slot: Slot,
 	chip.className = `inno-smart-chip ${isAgent ? "is-agent is-filled inno-smart-agent-surface" : isSession ? "is-session is-filled" : isMcp ? "is-mcp is-filled" : `is-file-slot ${count ? "is-filled" : "is-empty"}`}`;
 	if (selected) chip.classList.add("is-selected");
 	if (slot._spawn) {
-		chip.classList.add("is-spawn");
+		if (totalSlots <= BUBBLE_ANIMATION_MAX_SLOTS) chip.classList.add("is-spawn");
 		slot._spawn = false;
 	}
 	chip.dataset.slotId = String(slot.id);
@@ -685,7 +700,7 @@ function buildSlotChipElement(host: HitLayerHost, span: HTMLElement, slot: Slot,
 	if (count > 0) {
 		val.textContent = count > 9 ? "9+" : String(count);
 		if (slot._bc !== count) {
-			val.classList.add("is-pop");
+			if (totalSlots <= BUBBLE_ANIMATION_MAX_SLOTS) val.classList.add("is-pop");
 			slot._bc = count;
 		}
 	} else {
@@ -706,7 +721,7 @@ function buildSlotChipElement(host: HitLayerHost, span: HTMLElement, slot: Slot,
 			if (host.consumeSuppressedBubbleClick(slot.id, event)) return;
 			host.onOpenStatusPanel(slot, chip);
 		});
-		chip.addEventListener("mouseenter", () => host.onChipHover?.(slot, chip, true));
+		chip.addEventListener("mouseenter", (event) => { if (!event.buttons) host.onChipHover?.(slot, chip, true); });
 		chip.addEventListener("mouseleave", () => host.onChipHover?.(slot, chip, false));
 	} else {
 		host.tooltip.bind(chip, labels.emptyBubbleTitle);

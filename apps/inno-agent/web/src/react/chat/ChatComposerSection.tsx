@@ -466,7 +466,7 @@ export const ChatComposerSection = memo(forwardRef<ChatComposerSectionHandle, Ch
 			if (entering) {
 				smartHoverTimer.current = window.setTimeout(() => {
 					smartHoverTimer.current = null;
-					if (smartPanelRef.current?.kind === "menu" || document.querySelector(".inno-smart-menu")) return;
+					if (smartPanelRef.current?.kind === "menu" || document.querySelector(".inno-smart-menu, .inno-smart-hit.is-pointer-down")) return;
 					const liveChip = document.querySelector<HTMLElement>(`.inno-smart-chip[data-slot-id="${slot.id}"]`) ?? chip;
 					openSmartPanel("status", slot, liveChip);
 				}, SMART_HOVER_OPEN_MS);

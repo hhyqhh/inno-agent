@@ -34,7 +34,7 @@ export class SmartTooltipController {
 		const content = text?.trim();
 		if (!content) return;
 		target.removeAttribute("title");
-		target.addEventListener("mouseenter", () => this.schedule(target, content, HOVER_DELAY_MS));
+		target.addEventListener("mouseenter", (event) => { if (!event.buttons) this.schedule(target, content, HOVER_DELAY_MS); });
 		target.addEventListener("mouseleave", () => this.hideIfTarget(target));
 		target.addEventListener("focus", () => this.schedule(target, content, FOCUS_DELAY_MS));
 		target.addEventListener("blur", () => this.hideIfTarget(target));

@@ -16,7 +16,7 @@ export class WorkerSlot {
 	}
 
 	get available(): boolean {
-		return !this.busy && !this.retiring && !this.worker.exited && !this.worker.stale;
+		return !this.busy && !this.retiring && !this.worker.exited && !this.worker.stale && this.worker.connected;
 	}
 }
 

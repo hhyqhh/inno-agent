@@ -1293,4 +1293,108 @@ process.on("message", (msg) => {
 		expect(outcomeType).toBe("aborted");
 		expect(pool2.stats().busy).toBe(0);
 	});
+
+	it("delivers large (>2 MiB) IPC turn payloads under backpressure without misclassifying send failure", async () => {
+		const dir = mkdtempSync(join(tmpdir(), "inno-backpressure-worker-"));
+		const workerPath = join(dir, "bp-worker.mjs");
+		writeFileSync(
+			workerPath,
+			`process.on("message", (msg) => {
+  if (!msg || typeof msg !== "object") return;
+  if (msg.type === "worker:init") {
+    process.send({ type: "worker:ready", workerId: msg.workerId, pid: process.pid, startupMs: 1 });
+  } else if (msg.type === "turn:run") {
+    const imgBytes = Array.isArray(msg.images) ? msg.images.reduce((n, img) => n + (img.data?.length ?? 0), 0) : 0;
+    setTimeout(() => {
+      process.send({
+        type: "turn:done",
+        turnId: msg.turnId,
+        sessionId: msg.sessionId,
+        sessionPath: msg.sessionPath,
+        status: "completed",
+        fullText: "bytes:" + imgBytes + ":pid:" + process.pid,
+      });
+    }, 30);
+  } else if (msg.type === "worker:shutdown") {
+    process.exit(0);
+  }
+});
+`,
+			"utf-8",
+		);
+		const pool = new WorkerPoolExecutor({
+			getConfig: () => minimalConfig,
+			paths: minimalPaths,
+			maxWorkers: 1,
+			warmWorkers: 0,
+			workerEntryPath: workerPath,
+		});
+		cleanups.push(async () => {
+			await pool.shutdown();
+			rmSync(dir, { recursive: true, force: true });
+		});
+
+		const largeImage = { type: "image" as const, mimeType: "image/png", data: "A".repeat(2_500_000) };
+		const first = pool.runPromptInSession("/tmp/bp-large.jsonl", "describe", [largeImage]);
+		const second = pool.runPromptInSession("/tmp/bp-next.jsonl", "follow-up");
+		const [firstResult, secondResult] = await Promise.all([first, second]);
+
+		expect(firstResult).toMatch(/^bytes:2500000:pid:\d+$/);
+		expect(secondResult).toMatch(/^bytes:0:pid:\d+$/);
+		expect(firstResult.split(":pid:")[1]).toBe(secondResult.split(":pid:")[1]);
+		expect(pool.stats()).toMatchObject({ total: 1, busy: 0, idle: 1, unexpectedExits: 0 });
+	});
+
+	it("does not count forced SIGKILL during intentional shrink retirement as unexpectedExits", async () => {
+		const dir = mkdtempSync(join(tmpdir(), "inno-retire-sigkill-"));
+		const workerPath = join(dir, "stubborn-worker.mjs");
+		writeFileSync(
+			workerPath,
+			`process.on("message", (msg) => {
+  if (!msg || typeof msg !== "object") return;
+  if (msg.type === "worker:init") {
+    process.send({ type: "worker:ready", workerId: msg.workerId, pid: process.pid, startupMs: 1 });
+  } else if (msg.type === "turn:run") {
+    process.send({
+      type: "turn:done",
+      turnId: msg.turnId,
+      sessionId: msg.sessionId,
+      sessionPath: msg.sessionPath,
+      status: "completed",
+      fullText: "ok:" + process.pid,
+    });
+  } else if (msg.type === "worker:shutdown") {
+    // Intentionally ignore graceful shutdown so Master escalates to SIGKILL.
+  }
+});
+`,
+			"utf-8",
+		);
+		const pool = new WorkerPoolExecutor({
+			getConfig: () => minimalConfig,
+			paths: minimalPaths,
+			maxWorkers: 2,
+			warmWorkers: 0,
+			shutdownGraceMs: 80,
+			workerEntryPath: workerPath,
+		});
+		cleanups.push(async () => {
+			await pool.shutdown();
+			rmSync(dir, { recursive: true, force: true });
+		});
+
+		await Promise.all([
+			pool.runPromptInSession("/tmp/retire-a.jsonl", "a"),
+			pool.runPromptInSession("/tmp/retire-b.jsonl", "b"),
+		]);
+		expect(pool.stats()).toMatchObject({ total: 2, idle: 2, unexpectedExits: 0 });
+
+		pool.setMaxWorkers(1);
+		await vi.waitFor(() => expect(pool.stats()).toMatchObject({ total: 1, idle: 1 }), { timeout: 3_000 });
+		expect(pool.stats().unexpectedExits).toBe(0);
+
+		// Subsequent turns continue to work without restart backoff.
+		await expect(pool.runPromptInSession("/tmp/retire-c.jsonl", "c")).resolves.toMatch(/^ok:\d+$/);
+		expect(pool.stats().unexpectedExits).toBe(0);
+	});
 });

@@ -116,4 +116,39 @@ describe("WorkerPool leases", () => {
 		expect(pool.stats().queuedWaiters).toBe(0);
 		await expect(pool.acquire("late")).rejects.toThrow(/shutting down/);
 	});
+
+	it("retires a disconnected worker on release and excludes it from reassignment", async () => {
+		const reasons: Array<{ id: string; reason: string }> = [];
+		let connected = true;
+		const pool = new WorkerPool({
+			getConfig: () => ({ providers: {}, defaultProvider: "test", defaultModel: "test" }),
+			maxWorkers: 2,
+			warmWorkers: 0,
+		}, (id) => {
+			const worker = fakeWorker(id, {
+				terminate: async (reason) => { reasons.push({ id, reason }); },
+			});
+			if (id === "worker-1") {
+				Object.defineProperty(worker, "connected", { get: () => connected });
+			}
+			return worker;
+		});
+		try {
+			const first = await pool.acquire("s1");
+			const second = await pool.acquire("s2");
+
+			// Simulate IPC channel disconnect before process exit.
+			connected = false;
+			first.release();
+			expect(reasons).toEqual([{ id: "worker-1", reason: "ipc_disconnected" }]);
+			expect(pool.tryAcquire("s3", false)).toBeNull();
+
+			second.release();
+			const reused = pool.tryAcquire("s3", false);
+			expect(reused?.worker.id).toBe("worker-2");
+			reused?.release();
+		} finally {
+			await pool.shutdown();
+		}
+	});
 });

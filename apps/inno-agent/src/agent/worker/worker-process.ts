@@ -144,6 +144,20 @@ function forkWorker(params: SpawnWorkerParams): ChildProcess {
 	});
 }
 
+/**
+ * Stop reasons initiated intentionally by Master (idle eviction, shrink,
+ * config/tool recycle, shutdown). Even if a worker fails to exit within the
+ * grace window and is SIGKILLed, these must not count as unexpected crashes or
+ * trigger restart backoff.
+ */
+const INTENTIONAL_STOP_REASONS = new Set([
+	"idle_ttl",
+	"max_workers_reduced",
+	"stale_config",
+	"stale_tools",
+	"master_shutdown",
+]);
+
 /** One forked PI runtime. All process handles, deadlines and IPC replies stay here. */
 export class WorkerProcess implements WorkerRecord {
 	readonly id: string;
@@ -160,6 +174,7 @@ export class WorkerProcess implements WorkerRecord {
 	private rejectReady!: (err: Error) => void;
 	private readyTimer: ReturnType<typeof setTimeout> | null = null;
 	private startupFailed = false;
+	private stopReason: string | null = null;
 	private readonly pendingOps = new Map<string, PendingOpHandle>();
 	private readonly pendingSteers = new Map<string, PendingSteerHandle>();
 	private currentTurn: ActiveTurnHandle | null = null;
@@ -210,7 +225,15 @@ export class WorkerProcess implements WorkerRecord {
 			this.cleanupExit(null, null);
 		});
 
-		this.send({
+		const failInit = (err?: Error) => {
+			if (this.ready || this.exited) return;
+			this.clearReadyTimer();
+			this.stale = true;
+			this.startupFailed = true;
+			this.rejectReady(err ?? new Error(`Agent worker ${this.id} IPC disconnected before init`));
+			void this.terminate("ipc_send_failed");
+		};
+		if (!this.send({
 			type: "worker:init",
 			workerId: params.id,
 			config: sanitizeConfigForWorker(params.config, { disableLocalMcp: params.disableLocalMcp }),
@@ -219,7 +242,9 @@ export class WorkerProcess implements WorkerRecord {
 			...(params.disableLocalMcp ? { disableLocalMcp: true } : {}),
 			...(params.remoteTools && params.remoteTools.length > 0 ? { remoteTools: params.remoteTools } : {}),
 			...(params.mcpTools && params.mcpTools.length > 0 ? { mcpTools: params.mcpTools } : {}),
-		});
+		}, failInit)) {
+			failInit();
+		}
 	}
 
 	get activeTurn(): WorkerRecord["activeTurn"] {
@@ -264,12 +289,42 @@ export class WorkerProcess implements WorkerRecord {
 		});
 	}
 
-	private send(msg: MasterToWorkerMessage): boolean {
-		if (this.exited || !this.child.connected) return false;
+	private markBrokenIpc(reason: "ipc_disconnected" | "ipc_send_failed", msgType: MasterToWorkerMessage["type"]): void {
+		if (this.exited) return;
+		this.stale = true;
+		// Avoid recursing into terminate() if sending worker:shutdown itself failed.
+		if (msgType !== "worker:shutdown") {
+			void this.terminate(reason);
+		}
+	}
+
+	/**
+	 * Submit an IPC message to the worker.
+	 *
+	 * Node.js `child.send()` returns `false` for IPC buffer backpressure even
+	 * when the message is queued and delivered intact (e.g. large image payloads).
+	 * Only a closed channel, synchronous throw, or non-null send callback error
+	 * indicates an actual transmission failure.
+	 */
+	private send(msg: MasterToWorkerMessage, onError?: (err: Error) => void): boolean {
+		if (this.exited || !this.child.connected) {
+			this.markBrokenIpc("ipc_disconnected", msg.type);
+			return false;
+		}
 		try {
-			return this.child.send(msg);
+			const underHighWater = this.child.send(msg, (err) => {
+				if (!err) return;
+				logger.warn({ err, workerId: this.id, msgType: msg.type }, "worker IPC send callback failed");
+				this.markBrokenIpc("ipc_send_failed", msg.type);
+				onError?.(err);
+			});
+			if (!underHighWater) {
+				logger.debug({ workerId: this.id, msgType: msg.type }, "worker IPC send backpressure");
+			}
+			return true;
 		} catch (err) {
 			logger.warn({ err, workerId: this.id, msgType: msg.type }, "worker IPC send failed");
+			this.markBrokenIpc("ipc_send_failed", msg.type);
 			return false;
 		}
 	}
@@ -290,6 +345,13 @@ export class WorkerProcess implements WorkerRecord {
 				reject(new WorkerOpTimeoutError(`Worker ${label} timed out after ${timeoutMs}ms`));
 			}, timeoutMs);
 			timer.unref?.();
+			const failDispatch = (err?: Error) => {
+				if (!this.pendingOps.delete(reqId)) return;
+				clearTimeout(timer);
+				if (!this.exited) this.stale = true;
+				const detail = err?.message ? `: ${err.message}` : "";
+				reject(new WorkerDispatchError(`Worker disconnected before ${label} dispatch${detail}`));
+			};
 			this.pendingOps.set(reqId, {
 				resolve: (data) => {
 					clearTimeout(timer);
@@ -300,11 +362,8 @@ export class WorkerProcess implements WorkerRecord {
 					reject(err);
 				},
 			});
-			if (!this.send(msg)) {
-				clearTimeout(timer);
-				this.pendingOps.delete(reqId);
-				if (!this.exited && recycleOnFailure) this.stale = true;
-				reject(new WorkerDispatchError(`Worker disconnected before ${label} dispatch`));
+			if (!this.send(msg, failDispatch)) {
+				failDispatch();
 			}
 		});
 	}
@@ -337,7 +396,7 @@ export class WorkerProcess implements WorkerRecord {
 
 	runTurn(request: WorkerTurnRequest, onEvent: StreamEventCallback): Promise<WorkerTurnResult> {
 		return new Promise((resolve) => {
-			this.currentTurn = {
+			const handle: ActiveTurnHandle = {
 				turnId: request.turnId,
 				sessionId: request.sessionId,
 				modelKey: modelKeyFromTarget(request.targetModel),
@@ -345,10 +404,23 @@ export class WorkerProcess implements WorkerRecord {
 				abortController: new AbortController(),
 				resolve,
 			};
-			const logContext = getLogContext();
-			if (!this.send({ type: "turn:run", ...request, ...(logContext ? { logContext } : {}) })) {
+			this.currentTurn = handle;
+			const failDispatch = (err?: Error) => {
+				if (this.currentTurn !== handle) return;
 				this.currentTurn = null;
-				resolve({ status: "error", fullText: "", errorMessage: "Worker disconnected before turn dispatch" });
+				if (!handle.abortController.signal.aborted) {
+					handle.abortController.abort("ipc_send_failed");
+				}
+				const detail = err?.message ? `: ${err.message}` : "";
+				resolve({
+					status: "error",
+					fullText: "",
+					errorMessage: `Worker disconnected before turn dispatch${detail}`,
+				});
+			};
+			const logContext = getLogContext();
+			if (!this.send({ type: "turn:run", ...request, ...(logContext ? { logContext } : {}) }, failDispatch)) {
+				failDispatch();
 			}
 		});
 	}
@@ -379,11 +451,14 @@ export class WorkerProcess implements WorkerRecord {
 				}
 			}, steerTimeoutMs);
 			timer.unref?.();
-			this.pendingSteers.set(reqId, { resolve, timer });
-			if (!this.send(buildMessage(reqId, sessionId))) {
+			const failDispatch = () => {
+				if (!this.pendingSteers.delete(reqId)) return;
 				clearTimeout(timer);
-				this.pendingSteers.delete(reqId);
 				resolve(false);
+			};
+			this.pendingSteers.set(reqId, { resolve, timer });
+			if (!this.send(buildMessage(reqId, sessionId), failDispatch)) {
+				failDispatch();
 			}
 		});
 	}
@@ -666,19 +741,24 @@ export class WorkerProcess implements WorkerRecord {
 		}
 
 		if (!host.isShuttingDown()) {
-			const intentionalStale = this.stale && !this.startupFailed;
-			const isUnexpected = !intentionalStale && (code !== 0 || signal !== null);
+			const intentionalStop = !this.startupFailed
+				&& (this.stopReason !== null ? INTENTIONAL_STOP_REASONS.has(this.stopReason) : this.stale);
+			const isUnexpected = !intentionalStop && (this.startupFailed || code !== 0 || signal !== null);
 			if (isUnexpected) {
 				host.recordUnexpectedExit();
 			}
 			const uptimeMs = Math.max(0, Date.now() - this.spawnedAt);
-			logger.warn({ workerId: this.id, code, signal, ready: this.ready, uptimeMs }, "agent worker exited; draining waiters");
-			host.onAfterUnexpectedExit(this.ready, uptimeMs, isUnexpected, intentionalStale);
+			logger.warn(
+				{ workerId: this.id, code, signal, ready: this.ready, uptimeMs, stopReason: this.stopReason },
+				"agent worker exited; draining waiters",
+			);
+			host.onAfterUnexpectedExit(this.ready, uptimeMs, isUnexpected, intentionalStop);
 		}
 	}
 
 	/** Timeout, pool shutdown and recycling can all race to stop the same child. */
 	terminate(reason: string): Promise<void> {
+		if (!this.stopReason) this.stopReason = reason;
 		if (this.exited) return Promise.resolve();
 		if (reason === "master_shutdown") this.currentTurn?.abortController.abort("pool_shutdown");
 		if (this.stopping) return this.stopping;

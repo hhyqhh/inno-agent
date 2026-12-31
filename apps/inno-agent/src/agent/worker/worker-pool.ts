@@ -235,10 +235,12 @@ export class WorkerPool {
 	private release(slot: WorkerSlot): void {
 		slot.activeLane = null;
 		if (slot.worker.exited || this.closed) return;
-		if (slot.worker.stale || this.liveCount() > this.effectiveMaxWorkers()) {
-			this.retire(slot, slot.worker.stale ? "stale_config" : "max_workers_reduced");
+		if (slot.worker.stale || !slot.worker.connected || this.liveCount() > this.effectiveMaxWorkers()) {
+			const broken = !slot.worker.connected;
+			const reason = broken ? "ipc_disconnected" : (slot.worker.stale ? "stale_config" : "max_workers_reduced");
+			this.retire(slot, reason);
 			this.dispatchWaiters();
-			if (slot.worker.stale) this.ensureWarmPool();
+			if (slot.worker.stale || broken) this.ensureWarmPool();
 			return;
 		}
 		this.dispatchWaiters();

@@ -63,7 +63,13 @@ installFetchLogger();
 function sendToMaster(msg: WorkerToMasterMessage): boolean {
 	if (typeof process.send === "function" && process.connected) {
 		try {
-			process.send(msg);
+			// Pass a callback so async IPC errors (e.g. channel closed under backpressure)
+			// do not surface as unhandled errors; ignore boolean return (backpressure).
+			process.send(msg, (err) => {
+				if (err && process.connected) {
+					logger.warn({ err, msgType: msg.type }, "worker->master IPC send callback failed");
+				}
+			});
 			return true;
 		} catch {
 			return false;

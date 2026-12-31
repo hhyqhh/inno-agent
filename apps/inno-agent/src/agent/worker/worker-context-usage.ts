@@ -1,7 +1,7 @@
-import { logger } from "../logger.js";
-import type { SessionContextUsage } from "../shared/context-usage.js";
-import { modelKeyFromTarget, type WorkerLease } from "./worker-pool-types.js";
-import type { TurnTargetModel } from "./worker-protocol.js";
+import { logger } from "../../logger.js";
+import type { SessionContextUsage } from "../../shared/context-usage.js";
+import { modelKeyFromTarget, type WorkerLease } from "./worker-types.js";
+import type { TurnTargetModel } from "../worker-protocol.js";
 
 export interface ContextUsageInspectHost {
 	isShuttingDown: () => boolean;

@@ -12,7 +12,7 @@ message content, tool schemas, credentials, or filesystem paths.
 
 - `ready`: current context tokens, model context window, percentage, breakdown, plus optional `cache` (`SessionCacheMetrics`) and `speed` (`SessionSpeedMetrics`) telemetry.
 - `pending`: Pi has compacted the context and has not yet reported a new total (when session fields are available, `buildContextUsage` computes a local estimate with `source: "estimated"` and `postCompaction: true`).
-- `inactive`: no active or cached context usage snapshot exists yet in `SessionContextUsageCache` (`agent/worker-pool-context-usage.ts`) or `state.db` (when an idle/affinity worker is available, the cache inspects it directly without blocking active turns).
+- `inactive`: no active or cached context usage snapshot exists yet in [SessionContextUsageCache](../../apps/inno-agent/src/agent/worker/worker-context-usage.ts) or `state.db` (when an idle/affinity worker is available, the cache inspects it directly without blocking active turns).
 - `unavailable`: no usable context window or usage data.
 
 Unknown values are `null`, not zero. Missing sessions return HTTP 404. The UI

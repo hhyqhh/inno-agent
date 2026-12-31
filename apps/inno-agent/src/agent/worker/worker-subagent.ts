@@ -1,5 +1,5 @@
-import type { SubagentRpcMethod, SubagentRpcResult } from "../shared/subagent-protocol.js";
-import type { WorkerLease, WorkerRecord } from "./worker-pool-types.js";
+import type { SubagentRpcMethod, SubagentRpcResult } from "../../shared/subagent-protocol.js";
+import type { WorkerLease, WorkerRecord } from "./worker-types.js";
 
 /**
  * Route a session-scoped subagent RPC preferring the worker currently running

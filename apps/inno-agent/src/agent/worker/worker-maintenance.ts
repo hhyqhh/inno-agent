@@ -1,7 +1,7 @@
-import { logger } from "../logger.js";
-import type { WorkerPool } from "./worker/worker-pool.js";
-import { sessionIdFromPath } from "./worker-pool-types.js";
-import type { SessionOpKind } from "./worker-protocol.js";
+import { logger } from "../../logger.js";
+import type { WorkerPool } from "./worker-pool.js";
+import { sessionIdFromPath } from "./worker-types.js";
+import type { SessionOpKind } from "../worker-protocol.js";
 
 /**
  * Serializes pool-level maintenance operations (`config:sync`,

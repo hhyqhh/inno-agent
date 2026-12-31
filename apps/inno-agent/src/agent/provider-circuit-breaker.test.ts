@@ -10,7 +10,7 @@ import {
 import { TurnController } from "./execution/turn-controller.js";
 import { TurnExecutor } from "./execution/turn-executor.js";
 import { fakeWorker } from "./worker/worker-test-helpers.js";
-import type { WorkerRecord, WorkerTurnResult } from "./worker-pool-types.js";
+import type { WorkerRecord, WorkerTurnResult } from "./worker/worker-types.js";
 
 function fakeWorkerWithTurnResult(result: WorkerTurnResult, onSend?: () => void): WorkerRecord {
 	return fakeWorker("w-cb", {

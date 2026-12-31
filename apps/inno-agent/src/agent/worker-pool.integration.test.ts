@@ -549,6 +549,60 @@ describe("WorkerPoolExecutor (multi-process concurrency)", () => {
 		expect(pool.stats()).toMatchObject({ unexpectedExits: 1, busy: 0, idle: 1, queuedWaiters: 0 });
 	});
 
+	it("drains a burst of interactive and background turns with bounded concurrency and per-session FIFO", async () => {
+		const pool = new WorkerPoolExecutor({
+			getConfig: () => minimalConfig,
+			paths: minimalPaths,
+			maxWorkers: 3,
+			maxWaiters: 24,
+			warmWorkers: 0,
+			workerEntryPath: createFakeWorkerPath(),
+		});
+		cleanups.push(() => pool.shutdown());
+		const sessions = Array.from({ length: 24 }, (_, i) => `burst-${i}.jsonl`);
+		const completed = sessions.map(() => [] as number[]);
+		const active = new Set<string>();
+		const overlaps: string[] = [];
+		let peak = 0;
+		// Hold the first wave so saturation is independent of process startup speed.
+		let openGate!: () => void;
+		const gate = new Promise<void>((resolve) => { openGate = resolve; });
+		const turns = sessions.flatMap((sessionId, i) => Array.from({ length: 5 }, (_, index) => {
+			const token = `${sessionId}-${index}`;
+			return pool.runPromptStreamingInSession(`/tmp/${sessionId}`, token, () => {}, undefined, {
+				token,
+				lane: (i + index) % 2 ? "background" : "interactive",
+				onStart: () => {
+					if (active.has(sessionId)) overlaps.push(token);
+					active.add(sessionId);
+					peak = Math.max(peak, pool.stats().busy);
+					return gate;
+				},
+				onFinish: (outcome) => {
+					active.delete(sessionId);
+					if (outcome.type === "completed" && outcome.fullText.startsWith(`echo:${token}:pid=`)) {
+						completed[i].push(index);
+					}
+				},
+				onFinalizeFailure: () => {},
+			});
+		}));
+		try {
+			await vi.waitFor(() => {
+				expect(active.size).toBe(3);
+				expect(pool.stats()).toMatchObject({ busy: 3, queuedWaiters: sessions.length - 3 });
+			}, { timeout: 5_000 });
+		} finally {
+			openGate();
+		}
+		const results = await Promise.all(turns);
+		expect(new Set(results.map((text) => text.split("pid=")[1])).size).toBe(3);
+		expect(peak).toBe(3);
+		expect(overlaps).toEqual([]);
+		for (const order of completed) expect(order).toEqual([0, 1, 2, 3, 4]);
+		expect(pool.stats()).toMatchObject({ total: 3, busy: 0, idle: 3, queuedWaiters: 0, unexpectedExits: 0 });
+	}, 15_000);
+
 	it("serializes multiple turns targeting the same session in FIFO order", async () => {
 		const workerEntryPath = createFakeWorkerPath();
 		const pool = new WorkerPoolExecutor({

@@ -1,5 +1,5 @@
 import { QueueTaskCancelledError, type ExecutionLane } from "../prompt-queue.js";
-import { WorkerPoolBackpressureError, type WorkerLease, type WorkerRecord } from "../worker-pool-types.js";
+import { WorkerPoolBackpressureError, type WorkerLease, type WorkerRecord } from "./worker-types.js";
 import { resolveBackgroundMaxWorkers } from "../worker-restart-guard.js";
 
 /** Scheduling metadata is owned by the pool and never exposed to a lease holder. */

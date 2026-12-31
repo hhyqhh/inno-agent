@@ -11,9 +11,9 @@ import type { StreamEventCallback } from "./pi-runner.js";
 import { QueueTaskCancelledError, type PromptRunLifecycle } from "./prompt-queue.js";
 import { questionBridge as defaultQuestionBridge } from "./question-bridge.js";
 import { createMasterHostRpcDispatcher } from "./worker-host-rpc.js";
-import { SessionContextUsageCache } from "./worker-pool-context-usage.js";
-import { createPoolMaintenanceQueue, executeWorkerRescueOp } from "./worker-pool-maintenance.js";
-import { dispatchWorkerPoolSubagentRpc } from "./worker-pool-subagent.js";
+import { SessionContextUsageCache } from "./worker/worker-context-usage.js";
+import { createPoolMaintenanceQueue, executeWorkerRescueOp } from "./worker/worker-maintenance.js";
+import { dispatchWorkerPoolSubagentRpc } from "./worker/worker-subagent.js";
 import {
 	DEFAULT_SESSION_OP_TIMEOUT_MS,
 	DEFAULT_WORKER_READY_TIMEOUT_MS,
@@ -23,12 +23,12 @@ import {
 	parsePositiveInt,
 	sessionIdFromPath,
 	type WorkerPoolOptions,
-} from "./worker-pool-types.js";
+} from "./worker/worker-types.js";
 import type { SessionOpKind, TurnTargetModel } from "./worker-protocol.js";
 import { WorkerPool } from "./worker/worker-pool.js";
 import { WorkerProcess } from "./worker/worker-process.js";
 
-export type { WorkerPoolOptions } from "./worker-pool-types.js";
+export type { WorkerPoolOptions } from "./worker/worker-types.js";
 
 /** AgentExecutor facade. Each fork owns one PI runtime shared across successive turns. */
 export class WorkerPoolExecutor implements AgentExecutor {

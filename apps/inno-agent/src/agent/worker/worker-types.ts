@@ -1,21 +1,21 @@
 import type { ImageContent } from "@earendil-works/pi-ai";
-import { basename, dirname, join } from "node:path";
+import { basename } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { AgentSessionEvent } from "@earendil-works/pi-coding-agent";
-import type { InnoConfig } from "../config.js";
-import type { RuntimePaths } from "../runtime.js";
-import type { SessionContextUsage } from "../shared/context-usage.js";
-import { resolveChatThinkingLevel } from "../shared/thinking-settings.js";
+import type { InnoConfig } from "../../config.js";
+import type { RuntimePaths } from "../../runtime.js";
+import type { SessionContextUsage } from "../../shared/context-usage.js";
+import { resolveChatThinkingLevel } from "../../shared/thinking-settings.js";
 import type {
 	SubagentEventHint,
 	SubagentEventKind,
 	SubagentRpcMethod,
 	SubagentRpcResult,
-} from "../shared/subagent-protocol.js";
-import type { PermissionBridge } from "./permission-bridge.js";
-import type { StreamEventCallback } from "./pi-runner.js";
-import type { QuestionBridge } from "./question-bridge.js";
-import type { HostRpcDispatchFn, MasterHostRpcDeps } from "./worker-host-rpc.js";
+} from "../../shared/subagent-protocol.js";
+import type { PermissionBridge } from "../permission-bridge.js";
+import type { StreamEventCallback } from "../pi-runner.js";
+import type { QuestionBridge } from "../question-bridge.js";
+import type { HostRpcDispatchFn, MasterHostRpcDeps } from "../worker-host-rpc.js";
 import type {
 	MasterToWorkerMessage,
 	RemoteToolDescriptor,
@@ -23,7 +23,7 @@ import type {
 	WorkerToMasterMessage,
 	TurnTargetModel,
 	TurnWorkspaceSnapshot,
-} from "./worker-protocol.js";
+} from "../worker-protocol.js";
 
 export interface WorkerPoolOptions {
 	getConfig: () => InnoConfig;
@@ -41,7 +41,7 @@ export interface WorkerPoolOptions {
 	maxWaiters?: number;
 	/** Maximum time a waiter may sit in the pool queue before timing out (default: 120s). */
 	waitTimeoutMs?: number;
-	/** Override worker script path (defaults to compiled `worker-entry.js` beside this module). */
+	/** Override worker script path (defaults to compiled `agent/worker-entry.js`). */
 	workerEntryPath?: string;
 	/** Optional resolver mapping sessionPath -> workspace cwd when caller omits cwdOverride. */
 	resolveCwd?: (sessionPath: string) => string | null;
@@ -158,7 +158,7 @@ export function parseMaxWorkersEnv(raw: string | undefined): number | undefined 
 }
 
 export function defaultWorkerEntryPath(): string {
-	return join(dirname(fileURLToPath(import.meta.url)), "worker-entry.js");
+	return fileURLToPath(new URL("../worker-entry.js", import.meta.url));
 }
 
 export function sessionIdFromPath(sessionPath: string): string {

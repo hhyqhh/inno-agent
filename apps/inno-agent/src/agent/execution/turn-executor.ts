@@ -9,7 +9,7 @@ import {
 	type PromptRunOutcome,
 } from "../prompt-queue.js";
 import { ProviderCircuitBreaker } from "../provider-circuit-breaker.js";
-import type { WorkerLease, WorkerPoolOptions, WorkerRecord, WorkerTurnRequest } from "../worker-pool-types.js";
+import type { WorkerLease, WorkerPoolOptions, WorkerRecord, WorkerTurnRequest } from "../worker/worker-types.js";
 import type { TurnTargetModel } from "../worker-protocol.js";
 import type { TurnController } from "./turn-controller.js";
 

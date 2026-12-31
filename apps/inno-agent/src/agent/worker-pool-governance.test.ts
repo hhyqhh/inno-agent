@@ -14,7 +14,7 @@ import {
 import {
 	sanitizeConfigForWorker,
 	WorkerPoolBackpressureError,
-} from "./worker-pool-types.js";
+} from "./worker/worker-types.js";
 
 describe("worker-pool P0 governance (lanes + backpressure)", () => {
 	it("enforces maxWaiters with WorkerPoolBackpressureError and exempts crash-rescue writes", async () => {

@@ -10,7 +10,7 @@ import {
 	type WorkerLease,
 	type WorkerPoolOptions,
 	type WorkerRecord,
-} from "../worker-pool-types.js";
+} from "./worker-types.js";
 import { computeMemoryMaxWorkers, resolveEffectiveMaxWorkers, WorkerRestartGuard } from "../worker-restart-guard.js";
 import {
 	canDispatchLane,

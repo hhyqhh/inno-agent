@@ -13,7 +13,7 @@ import { QueueTaskCancelledError } from "../prompt-queue.js";
 import type { QuestionBridge } from "../question-bridge.js";
 import { SessionEditError } from "../session-file-ops.js";
 import type { HostRpcDispatchFn } from "../worker-host-rpc.js";
-import { modelKeyFromTarget, sanitizeConfigForWorker, type WorkerRecord, type WorkerTurnRequest, type WorkerTurnResult } from "../worker-pool-types.js";
+import { modelKeyFromTarget, sanitizeConfigForWorker, type WorkerRecord, type WorkerTurnRequest, type WorkerTurnResult } from "./worker-types.js";
 import type { MasterToWorkerMessage, RemoteToolDescriptor, SessionOpKind, WorkerToMasterMessage } from "../worker-protocol.js";
 
 interface WorkerMessageHost {

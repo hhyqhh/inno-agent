@@ -1,5 +1,5 @@
 import type { ImageContent } from "@earendil-works/pi-ai";
-import { DEFAULT_STEER_TIMEOUT_MS, type WorkerRecord } from "../worker-pool-types.js";
+import { DEFAULT_STEER_TIMEOUT_MS, type WorkerRecord } from "../worker/worker-types.js";
 
 type TurnTarget =
 	| { kind: "pending"; controller: AbortController }

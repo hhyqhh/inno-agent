@@ -1,4 +1,4 @@
-import type { WorkerRecord } from "../worker-pool-types.js";
+import type { WorkerRecord } from "./worker-types.js";
 
 function unexpected(): never {
 	throw new Error("Unexpected worker operation");

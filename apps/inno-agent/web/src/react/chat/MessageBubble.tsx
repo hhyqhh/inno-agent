@@ -300,7 +300,7 @@ const AssistantTimelineContent = memo(function AssistantTimelineContent({ conten
 	);
 });
 
-export const MessageBubble = memo(function MessageBubble({ message, showChannel, collapseUserToFirstLine = false, availableModels, taskProcessDisplay, onCancelPendingSteer, resolveAttachmentUrl, onOpenAttachment, onOpenSkill, onOpenSession, onEdit, showRetry, showActions = true, restoredQuestionContext = false, resumedQuestionTurn = false, hidePreloadedSkills = false, interruptedAt, prependedTraceSteps, cancelledQuestions, answeredQuestionnaires: suppliedQuestionnaires, animateEntry = true, animateStreamingText = true, liveBodies = false, animateSettleOnMount = false, renderSettledSteers = false, isStreaming = false, isQueued = false, openUiEnabled = false, pendingQuestion, trailingCard, resultContent, onRetry }: {
+export const MessageBubble = memo(function MessageBubble({ message, showChannel, collapseUserToFirstLine = false, availableModels, taskProcessDisplay, onCancelPendingSteer, resolveAttachmentUrl, onOpenAttachment, onOpenSkill, onOpenSession, onOpenMcp, onEdit, showRetry, showActions = true, restoredQuestionContext = false, resumedQuestionTurn = false, hidePreloadedSkills = false, interruptedAt, prependedTraceSteps, cancelledQuestions, answeredQuestionnaires: suppliedQuestionnaires, animateEntry = true, animateStreamingText = true, liveBodies = false, animateSettleOnMount = false, renderSettledSteers = false, isStreaming = false, isQueued = false, openUiEnabled = false, pendingQuestion, trailingCard, resultContent, onRetry }: {
 	message: ChatMessage;
 	showChannel?: boolean;
 	/** Render user messages as their first line only (job-prompt turns in
@@ -322,6 +322,8 @@ export const MessageBubble = memo(function MessageBubble({ message, showChannel,
 	onOpenSkill?: (skillName: string) => void;
 	/** Switch to a referenced historical conversation when its bubble is clicked. */
 	onOpenSession?: (sessionId: string) => void;
+	/** Open MCP settings when a sent MCP bubble is clicked. */
+	onOpenMcp?: (serverName: string) => void;
 	/** Restore a persisted Web user message and branch from that turn. */
 	onEdit?: (message: ChatMessage) => void;
 	/** Show the retry action in this message's action row. */
@@ -452,6 +454,7 @@ export const MessageBubble = memo(function MessageBubble({ message, showChannel,
 							onOpenFile={onOpenAttachment}
 							onOpenSkill={onOpenSkill}
 							onOpenSession={onOpenSession}
+							onOpenMcp={onOpenMcp}
 							collapseToFirstLine={collapseContent}
 						/>
 					</div>
@@ -636,6 +639,7 @@ export const MessageBubble = memo(function MessageBubble({ message, showChannel,
 							onOpenAttachment={onOpenAttachment}
 							onOpenSkill={onOpenSkill}
 							onOpenSession={onOpenSession}
+							onOpenMcp={onOpenMcp}
 							taskProcessDisplay={taskProcessDisplay}
 							onCancelPendingSteer={onCancelPendingSteer}
 						/>

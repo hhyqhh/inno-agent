@@ -199,6 +199,10 @@ export const ChatCenter = memo(function ChatCenter({
 		void useSessionsStore.getState().openSession(sessionId);
 	}, []);
 
+	const openMcpSettings = useCallback(() => {
+		useAppStore.getState().openSettings("mcp");
+	}, []);
+
 	const openSmartFilePreview = useCallback((path: string, workspaceId = useWorkspaceStore.getState().activeWorkspaceId) => {
 		useAppStore.getState().setRightPanelTab("preview");
 		useWorkspaceStore.getState().clearStreamingPreview();
@@ -436,6 +440,7 @@ export const ChatCenter = memo(function ChatCenter({
 				onOpenDocument={openDocumentPreview}
 				onOpenSkill={openSkillPanel}
 				onOpenSession={openReferencedSession}
+				onOpenMcp={openMcpSettings}
 				onEditMessage={handleEditMessage}
 				canRetry={Boolean(chat.lastUserPrompt) && !chat.isSending && !chat.pendingQuestion && !chat.pendingPermission && !isUploading}
 				onRetry={handleRetry}

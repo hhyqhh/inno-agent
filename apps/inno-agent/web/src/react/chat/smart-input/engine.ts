@@ -1,5 +1,5 @@
 import type { SmartInputRule } from "../../../types/settings.js";
-import type { AttachmentBinding, AttachmentRef, SessionReference } from "../../../types/chat.js";
+import type { AttachmentBinding, AttachmentRef } from "../../../types/chat.js";
 import type { SlashCommandItem } from "../../../api/commands.js";
 import { activeRules, nameMatchesRule, sameRuleFormat } from "./kinds.js";
 import {
@@ -15,6 +15,7 @@ import { SmartClipboardHandler } from "./clipboard-handler.js";
 import { DragFollowerController } from "./drag-follower.js";
 import {
 	agentDisplayName,
+	mcpDisplayName,
 	reconcileHitLayer,
 	repositionHitElements,
 	sessionDisplayName,
@@ -65,7 +66,9 @@ export interface EngineCallbacks {
 	onOpenStatusPanel: (slot: Slot, anchor: HTMLElement) => void;
 	onOpenFillMenu: (slot: Slot, anchor: HTMLElement) => void;
 	onOpenAgentPicker?: (keyword: KwRange, anchor: HTMLElement) => void;
+	onOpenMcpPicker?: (keyword: KwRange, anchor: HTMLElement) => void;
 	onAgentBubbleClick?: (slot: Slot, anchor: HTMLElement) => void;
+	onMcpBubbleClick?: (slot: Slot, anchor: HTMLElement) => void;
 	onBubbleContextMenu: (event: MouseEvent, slot: Slot, anchor: HTMLElement) => void;
 	onBubbleClose?: (slot: Slot, anchor: HTMLElement) => void;
 	/** Filled-chip hover — drives the 250ms hover-open of the status panel. */
@@ -77,7 +80,7 @@ export interface EngineCallbacks {
 }
 
 interface EngineData {
-	getSettings: () => { enabled: boolean; allowDrag: boolean; allowRightClick: boolean; allowAgentCommands: boolean };
+	getSettings: () => { enabled: boolean; allowDrag: boolean; allowRightClick: boolean; allowAgentCommands: boolean; allowMcpKeywords?: boolean };
 	getRules: () => SmartInputRule[];
 	takeAttachment: (path: string) => EngineAttachmentItem | undefined;
 	returnAttachment: (item: EngineAttachmentItem) => void;
@@ -200,6 +203,7 @@ export class SmartInputEngine {
 			nextFileId: () => this.nextFileId++,
 			getActiveRules: () => this.activeRules(),
 			getAllowAgentCommands: () => this.opts.data.getSettings().allowAgentCommands,
+			getAllowMcpKeywords: () => this.opts.data.getSettings().allowMcpKeywords !== false,
 			buildToken: (slot) => this.buildToken(slot),
 			returnFilesToAttachments: (slot) => this.bindings.returnFilesToAttachments(slot),
 			deleteTokenSelection: (start, end, touched) => this.atomicity.deleteTokenSelection(start, end, touched),
@@ -557,9 +561,8 @@ export class SmartInputEngine {
 		return activeRules(this.opts.data.getRules());
 	}
 
-	private agentKeywords(): string[] {
-		return this.opts.data.getSettings().allowAgentCommands ? ["技能", "skill"] : [];
-	}
+	private agentKeywords(): string[] { return this.opts.data.getSettings().allowAgentCommands ? ["技能", "skill"] : []; }
+	private mcpKeywords(): string[] { const s = this.opts.data.getSettings(); return s.enabled && s.allowMcpKeywords !== false ? ["mcp", "连接器"] : []; }
 
 	private repairBrokenTokens(): string {
 		return repairBrokenTokensIn(this.ta, this.slots);
@@ -592,7 +595,7 @@ export class SmartInputEngine {
 			return;
 		}
 
-		const { kws, slots } = analyzeKeywords(value, this.activeRules(), alive, this.agentKeywords());
+		const { kws, slots } = analyzeKeywords(value, this.activeRules(), alive, this.agentKeywords(), this.mcpKeywords());
 		this.renderedKeywords = kws;
 		this.renderedSlots = slots;
 		this.renderMirror(value, kws, slots);
@@ -651,6 +654,7 @@ export class SmartInputEngine {
 
 	private chipLabel(slot: Slot): string {
 		if (slot.bubbleType === "agent") return agentDisplayName(slot, this.opts.agentCommandLabel);
+		if (slot.bubbleType === "mcp") return mcpDisplayName(slot);
 		return slot.bubbleType === "session" ? sessionDisplayName(slot) : slot.word;
 	}
 
@@ -689,9 +693,11 @@ export class SmartInputEngine {
 			beginBubblePointerDrag: (slot, event) => this.pointerReorder.begin(slot, event),
 			consumeSuppressedBubbleClick: (slotId, event) => this.pointerReorder.consumeSuppressedClick(slotId, event),
 			onOpenAgentPicker: this.opts.callbacks.onOpenAgentPicker,
+			onOpenMcpPicker: this.opts.callbacks.onOpenMcpPicker,
 			onOpenFillMenu: this.opts.callbacks.onOpenFillMenu,
 			onOpenStatusPanel: this.opts.callbacks.onOpenStatusPanel,
 			onAgentBubbleClick: this.opts.callbacks.onAgentBubbleClick,
+			onMcpBubbleClick: this.opts.callbacks.onMcpBubbleClick,
 			onBubbleContextMenu: this.opts.callbacks.onBubbleContextMenu,
 			onBubbleClose: this.opts.callbacks.onBubbleClose,
 			onChipHover: this.opts.callbacks.onChipHover,
@@ -877,7 +883,7 @@ export class SmartInputEngine {
 			const end = start + match[0].length;
 			// Agent command and session reference bubbles are disposable tokens.
 			// Unlike file keyword bubbles, deleting one must not restore raw text.
-			const isDisposable = slot.bubbleType === "agent" || slot.bubbleType === "session";
+			const isDisposable = slot.bubbleType === "agent" || slot.bubbleType === "session" || slot.bubbleType === "mcp";
 			const replacement = isDisposable ? "" : slot.word;
 			const removalEnd = isDisposable && slot._agentSpacer && value[end] === " " ? end + 1 : end;
 			const nextValue = value.slice(0, start) + replacement + value.slice(removalEnd);
@@ -941,63 +947,18 @@ export class SmartInputEngine {
 		return true;
 	}
 
-	private returnFilesToAttachments(slot: Slot): void {
-		this.bindings.returnFilesToAttachments(slot);
-	}
-
-	unbindAll(slot: Slot): void {
-		this.bindings.unbindAll(slot);
-	}
-
-	/** Bind one file (workspace row item or staged OS file) to a slot. */
-	bindFileToSlot(slot: Slot, item: EngineAttachmentItem): void {
-		this.bindings.bindFileToSlot(slot, item);
-	}
-
-	/** Bind an existing workspace file by path (fill menu / linkage pick). */
-	bindWorkspaceFile(slot: Slot, path: string): void {
-		this.bindings.bindWorkspaceFile(slot, path);
-	}
-
-	/**
-	 * Bind every file from one native drop. Files that do not match the bubble
-	 * rule stay visible in the loose attachment row so a mixed-format drop never
-	 * loses the rejected files.
-	 */
-	bindLocalFiles(slot: Slot, files: File[]): void {
-		this.bindings.bindLocalFiles(slot, files);
-	}
-
-	private bindAttachmentFiles(slot: Slot, items: EngineAttachmentItem[]): { accepted: number; rejected: number } {
-		return this.bindings.bindAttachmentFiles(slot, items);
-	}
-
-	removeBinding(slot: Slot, uid: number): void {
-		this.bindings.removeBinding(slot, uid);
-	}
-
-	/**
-	 * Insert an attachment as a pre-bound bubble at the caret. The bubble's
-	 * word comes from a matching preset when one exists; otherwise it uses the
-	 * first enabled user rule whose extensions accept the file.
-	 */
-	insertAttachmentAsBubble(item: EngineAttachmentItem): void {
-		this.bindings.insertAttachmentAsBubble(item);
-	}
-
-	/**
-	 * Rehydrate persisted file bindings, session references, and optionally
-	 * agent commands after a user message enters edit mode.
-	 */
-	restoreBindings(
-		bindings: AttachmentBinding[],
-		options?: {
-			sessionRefs?: SessionReference[];
-			restoreAgentCommands?: boolean;
-		},
-	): AttachmentRef[] {
-		return this.bindings.restoreBindings(bindings, options);
-	}
+	insertMcpAsBubble(serverName: string, word: string, start?: number, end?: number): Slot | null { const s = this.opts.data.getSettings(); return this.bindings.insertMcpAsBubble(serverName, word, start, end, s.enabled && s.allowMcpKeywords !== false); }
+	convertMcpKeywordToBubble(kw: KwRange, serverName: string, word: string): Slot | null { const s = this.opts.data.getSettings(); return this.bindings.convertMcpKeywordToBubble(kw, serverName, word, s.enabled && s.allowMcpKeywords !== false); }
+	replaceMcpBubbleServer(slotOrId: Slot | number, serverName: string, word: string): Slot | null { const s = this.opts.data.getSettings(); return this.bindings.replaceMcpBubbleServer(slotOrId, serverName, word, s.enabled && s.allowMcpKeywords !== false); }
+	private returnFilesToAttachments(slot: Slot): void { this.bindings.returnFilesToAttachments(slot); }
+	unbindAll(slot: Slot): void { this.bindings.unbindAll(slot); }
+	bindFileToSlot(slot: Slot, item: EngineAttachmentItem): void { this.bindings.bindFileToSlot(slot, item); }
+	bindWorkspaceFile(slot: Slot, path: string): void { this.bindings.bindWorkspaceFile(slot, path); }
+	bindLocalFiles(slot: Slot, files: File[]): void { this.bindings.bindLocalFiles(slot, files); }
+	private bindAttachmentFiles(slot: Slot, items: EngineAttachmentItem[]): { accepted: number; rejected: number } { return this.bindings.bindAttachmentFiles(slot, items); }
+	removeBinding(slot: Slot, uid: number): void { this.bindings.removeBinding(slot, uid); }
+	insertAttachmentAsBubble(item: EngineAttachmentItem): void { this.bindings.insertAttachmentAsBubble(item); }
+	restoreBindings(bindings: AttachmentBinding[], options?: Parameters<SlotBindingsController["restoreBindings"]>[1]): AttachmentRef[] { return this.bindings.restoreBindings(bindings, options); }
 
 	removeSlotById(id: number): void {
 		const slot = this.slots.find((entry) => entry.id === id);

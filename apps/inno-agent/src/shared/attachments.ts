@@ -31,15 +31,26 @@ export interface SessionReference {
 	wordIndex: number;
 }
 
+export interface McpReference {
+	/** Configured MCP server name (e.g. `github` or `weather`). */
+	serverName: string;
+	/** Exact visible text placed in the prompt (e.g. `使用 MCP「github」`). */
+	word: string;
+	/** Occurrence index of `word` in the visible message text (0-based). */
+	wordIndex: number;
+}
+
 export interface ChatAttachments {
 	bindings: AttachmentBinding[];
 	loose: AttachmentRef[];
 	sessionRefs?: SessionReference[];
+	mcpRefs?: McpReference[];
 }
 
 export function hasChatAttachments(attachments?: ChatAttachments | null): boolean {
 	if (!attachments) return false;
 	return attachments.bindings.length > 0
 		|| attachments.loose.length > 0
-		|| (attachments.sessionRefs?.length ?? 0) > 0;
+		|| (attachments.sessionRefs?.length ?? 0) > 0
+		|| (attachments.mcpRefs?.length ?? 0) > 0;
 }

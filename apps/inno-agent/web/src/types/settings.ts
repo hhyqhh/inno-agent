@@ -308,5 +308,6 @@ export interface SmartInputSettings {
 	allowDrag: boolean;
 	allowRightClick: boolean;
 	allowAgentCommands: boolean;
+	allowMcpKeywords: boolean;
 	rules: SmartInputRule[];
 }

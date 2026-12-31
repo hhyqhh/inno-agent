@@ -32,9 +32,11 @@ export interface HitLayerHost {
 	beginBubblePointerDrag: (slot: Slot, event: PointerEvent) => void;
 	consumeSuppressedBubbleClick: (slotId: number, event: MouseEvent) => boolean;
 	onOpenAgentPicker?: (keyword: KwRange, anchor: HTMLElement) => void;
+	onOpenMcpPicker?: (keyword: KwRange, anchor: HTMLElement) => void;
 	onOpenFillMenu: (slot: Slot, anchor: HTMLElement) => void;
 	onOpenStatusPanel: (slot: Slot, anchor: HTMLElement) => void;
 	onAgentBubbleClick?: (slot: Slot, anchor: HTMLElement) => void;
+	onMcpBubbleClick?: (slot: Slot, anchor: HTMLElement) => void;
 	onBubbleContextMenu: (event: MouseEvent, slot: Slot, anchor: HTMLElement) => void;
 	onBubbleClose?: (slot: Slot, anchor: HTMLElement) => void;
 	onChipHover?: (slot: Slot, anchor: HTMLElement, entering: boolean) => void;
@@ -77,6 +79,16 @@ export function sessionDisplayName(slot: Slot): string {
 
 function sessionIconMarkup(): string {
 	return '<svg class="inno-smart-agent-mark" viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" /></svg>';
+}
+
+export function mcpDisplayName(slot: Slot): string {
+	const raw = (slot.mcpRef?.name || slot.word).trim();
+	const chars = Array.from(raw);
+	return chars.length > 24 ? `${chars.slice(0, 24).join("")}…` : raw;
+}
+
+function mcpIconMarkup(): string {
+	return '<svg class="inno-smart-agent-mark" viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22v-5" /><path d="M9 8V2" /><path d="M15 8V2" /><path d="M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8Z" /></svg>';
 }
 
 function ruleAccepts(rule: SmartInputRule, name: string): boolean {
@@ -150,11 +162,13 @@ function slotChipSignature(slot: Slot, agentCommandLabel?: (command: string) => 
 		? agentDisplayName(slot, agentCommandLabel)
 		: kind === "session"
 			? sessionDisplayName(slot)
-			: slot.word;
+			: kind === "mcp"
+				? mcpDisplayName(slot)
+				: slot.word;
 	const filesKey = slot.files.length === 0
 		? "0"
 		: `${slot.files.length}:${slot.files.map((f) => `${f.uid}:${f.name}`).join(",")}`;
-	return `${kind}|${label}|${slot.agentCommand ?? ""}|${slot.rule.id}|${filesKey}`;
+	return `${kind}|${label}|${slot.agentCommand ?? ""}|${slot.mcpRef?.name ?? ""}|${slot.rule.id}|${filesKey}`;
 }
 
 export function reconcileHitLayer(
@@ -420,7 +434,7 @@ function buildKwHitButton(host: HitLayerHost, spans: HTMLElement[], kw: KwRange,
 		for (const current of currentSpans()) current.classList.toggle("is-hot", hot);
 	};
 	button.type = "button";
-	button.className = `inno-smart-kw-hit${kw.kind === "agent" ? " is-agent" : ""}`;
+	button.className = `inno-smart-kw-hit${kw.kind === "agent" ? " is-agent" : kw.kind === "mcp" ? " is-mcp" : ""}`;
 	button.dataset.smartKwStart = String(kw.start);
 	button.dataset.smartKwEnd = String(kw.end);
 	const geom = premeasured ?? measureKwHitGeometry(spans);
@@ -431,12 +445,20 @@ function buildKwHitButton(host: HitLayerHost, spans: HTMLElement[], kw: KwRange,
 	const labels = host.getLabels();
 	host.tooltip.bind(
 		button,
-		kw.kind === "agent" ? (labels.agentKwHitTitle ?? labels.kwHitTitle) : labels.kwHitTitle,
+		kw.kind === "agent"
+			? (labels.agentKwHitTitle ?? labels.kwHitTitle)
+			: kw.kind === "mcp"
+				? (labels.mcpKwHitTitle ?? labels.kwHitTitle)
+				: labels.kwHitTitle,
 	);
 	button.addEventListener("mouseenter", () => setHot(true));
 	button.addEventListener("mouseleave", () => setHot(false));
 	if (kw.kind === "agent") {
 		button.addEventListener("click", () => host.onOpenAgentPicker?.(kw, button));
+		return button;
+	}
+	if (kw.kind === "mcp") {
+		button.addEventListener("click", () => host.onOpenMcpPicker?.(kw, button));
 		return button;
 	}
 	button.addEventListener("click", () => {
@@ -548,15 +570,18 @@ function buildSlotChipElement(host: HitLayerHost, span: HTMLElement, slot: Slot,
 	const chip = document.createElement("div");
 	const isAgent = slot.bubbleType === "agent";
 	const isSession = slot.bubbleType === "session";
+	const isMcp = slot.bubbleType === "mcp";
 	const displayWord = isAgent
 		? agentDisplayName(slot, host.agentCommandLabel)
 		: isSession
 			? sessionDisplayName(slot)
-			: slot.word;
+			: isMcp
+				? mcpDisplayName(slot)
+				: slot.word;
 	const labels = host.getLabels();
 	const agentHint = isAgent ? agentBubbleHint(slot.agentCommand ?? slot.word, labels) : "";
 	const count = slot.files.length;
-	chip.className = `inno-smart-chip ${isAgent ? "is-agent is-filled inno-smart-agent-surface" : isSession ? "is-session is-filled" : `is-file-slot ${count ? "is-filled" : "is-empty"}`}`;
+	chip.className = `inno-smart-chip ${isAgent ? "is-agent is-filled inno-smart-agent-surface" : isSession ? "is-session is-filled" : isMcp ? "is-mcp is-filled" : `is-file-slot ${count ? "is-filled" : "is-empty"}`}`;
 	if (selected) chip.classList.add("is-selected");
 	if (slot._spawn) {
 		chip.classList.add("is-spawn");
@@ -589,7 +614,13 @@ function buildSlotChipElement(host: HitLayerHost, span: HTMLElement, slot: Slot,
 	if (mergeLabel) chip.dataset.mergeLabel = mergeLabel;
 	chip.style.setProperty(
 		"--smart-bc",
-		isAgent ? "var(--smart-type-agent, var(--inno-accent))" : isSession ? "var(--smart-type-session, #0ea5e9)" : KIND_COLORS[kindFromRule(slot.rule)],
+		isAgent
+			? "var(--smart-type-agent, var(--inno-accent))"
+			: isSession
+				? "var(--smart-type-session, #0ea5e9)"
+				: isMcp
+					? "var(--smart-type-mcp, #10b981)"
+					: KIND_COLORS[kindFromRule(slot.rule)],
 	);
 	const geom = premeasured ?? measureSlotChipGeometry(span, host.mirror);
 	applyChipPosition(chip, geom.left, geom.top, geom.width);
@@ -597,12 +628,18 @@ function buildSlotChipElement(host: HitLayerHost, span: HTMLElement, slot: Slot,
 		? `${agentIconMarkup(slot.agentCommand ?? slot.word)}<span class="inno-smart-chip-word">${escapeHtml(displayWord)}</span>`
 		: isSession
 			? `${sessionIconMarkup()}<span class="inno-smart-chip-word">${escapeHtml(displayWord)}</span>`
-			: `<span class="inno-smart-chip-word flex-1 text-center">${escapeHtml(slot.word)}</span>`;
+			: isMcp
+				? `${mcpIconMarkup()}<span class="inno-smart-chip-word">${escapeHtml(displayWord)}</span>`
+				: `<span class="inno-smart-chip-word flex-1 text-center">${escapeHtml(slot.word)}</span>`;
 	if (isAgent) {
 		if (agentHint) host.tooltip.bind(chip, agentHint);
 		chip.setAttribute("aria-label", agentHint ? `${displayWord}：${agentHint}` : displayWord);
 	} else if (isSession) {
 		const fullName = slot.sessionRef?.name || slot.word;
+		host.tooltip.bind(chip, fullName);
+		chip.setAttribute("aria-label", fullName);
+	} else if (isMcp) {
+		const fullName = slot.mcpRef?.name || slot.word;
 		host.tooltip.bind(chip, fullName);
 		chip.setAttribute("aria-label", fullName);
 	}
@@ -615,7 +652,7 @@ function buildSlotChipElement(host: HitLayerHost, span: HTMLElement, slot: Slot,
 		host.onBubbleContextMenu(event, slot, chip);
 	});
 
-	if (isAgent || isSession) {
+	if (isAgent || isSession || isMcp) {
 		const remove = document.createElement("button");
 		remove.className = "inno-smart-chip-x";
 		remove.innerHTML = CLOSE_ICON_SVG;
@@ -625,6 +662,11 @@ function buildSlotChipElement(host: HitLayerHost, span: HTMLElement, slot: Slot,
 			chip.addEventListener("click", (event) => {
 				if (host.consumeSuppressedBubbleClick(slot.id, event)) return;
 				host.onAgentBubbleClick?.(slot, chip);
+			});
+		} else if (isMcp) {
+			chip.addEventListener("click", (event) => {
+				if (host.consumeSuppressedBubbleClick(slot.id, event)) return;
+				host.onMcpBubbleClick?.(slot, chip);
 			});
 		}
 		return chip;

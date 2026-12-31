@@ -578,6 +578,7 @@ export const SteerBubbleCard = memo(function SteerBubbleCard({
 	onOpenAttachment,
 	onOpenSkill,
 	onOpenSession,
+	onOpenMcp,
 }: {
 	step: ChatTraceStep;
 	isPending: boolean;
@@ -585,6 +586,7 @@ export const SteerBubbleCard = memo(function SteerBubbleCard({
 	onOpenAttachment?: AttachmentOpenHandler;
 	onOpenSkill?: (skillName: string) => void;
 	onOpenSession?: (sessionId: string) => void;
+	onOpenMcp?: (serverName: string) => void;
 }) {
 	const { t } = useTranslation();
 	const { copied, copyText } = useQuietClipboardCopy();
@@ -601,6 +603,7 @@ export const SteerBubbleCard = memo(function SteerBubbleCard({
 					onOpenFile={onOpenAttachment}
 					onOpenSkill={onOpenSkill}
 					onOpenSession={onOpenSession}
+					onOpenMcp={onOpenMcp}
 				/>
 			</div>
 			{!isPending ? (

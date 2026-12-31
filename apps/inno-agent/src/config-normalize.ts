@@ -183,6 +183,8 @@ export function normalizeSmartInputConfig(
 		allowRightClick: smartInput?.allowRightClick !== false,
 		// Default ON; only an explicit false opts out.
 		allowAgentCommands: smartInput?.allowAgentCommands !== false,
+		// Default ON; only an explicit false opts out.
+		allowMcpKeywords: smartInput?.allowMcpKeywords !== false,
 		rules: [...presetRules, ...customRules],
 	};
 }

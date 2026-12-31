@@ -15,7 +15,7 @@
 	--smart-type-image: #a855f7;
 	--smart-type-file: #8b92a5;
 	--smart-type-agent: #8b5cf6;
-	--smart-type-session: #0ea5e9;
+	--smart-type-session: #0ea5e9; --smart-type-mcp: #10b981;
 	--smart-kw: var(--inno-danger);
 	--smart-kw-strong: color-mix(in srgb, var(--inno-danger) 85%, var(--inno-text));
 }
@@ -196,9 +196,8 @@
 	color: var(--smart-kw, var(--inno-danger));
 	text-decoration-color: var(--smart-kw, var(--inno-danger));
 }
-.inno-smart-kw-hit.is-agent {
-	--smart-kw: var(--inno-accent);
-}
+.inno-smart-kw-hit.is-agent { --smart-kw: var(--inno-accent); }
+.inno-smart-kw.is-mcp, .inno-smart-kw-hit.is-mcp { --smart-kw: var(--smart-type-mcp, #10b981); }
 .inno-smart-kw-hit {
 	position: absolute;
 	min-width: 0;
@@ -271,8 +270,7 @@
 	outline: 2px solid var(--inno-accent);
 	outline-offset: 1px;
 }
-.inno-smart-chip.is-agent,
-.inno-smart-chip.is-session {
+.inno-smart-chip.is-agent, .inno-smart-chip.is-session, .inno-smart-chip.is-mcp {
 	gap: 3px;
 	padding: 0 7px 0 6px;
 	white-space: nowrap;
@@ -290,12 +288,11 @@ body.inno-smart-bubble-dragging .inno-smart-chip {
 body.inno-smart-bubble-dragging .inno-smart-slot-cap {
 	pointer-events: none;
 }
-.inno-smart-chip.is-agent:hover {
+.inno-smart-chip.is-agent:hover, .inno-smart-chip.is-mcp:hover {
 	background: color-mix(in srgb, var(--smart-bc, var(--inno-smart-agent-bc)) 18%, var(--inno-surface));
 	border-color: var(--smart-bc, var(--inno-smart-agent-bc));
 }
-.inno-smart-chip.is-agent .inno-smart-chip-word,
-.inno-smart-chip.is-session .inno-smart-chip-word {
+.inno-smart-chip.is-agent .inno-smart-chip-word, .inno-smart-chip.is-session .inno-smart-chip-word, .inno-smart-chip.is-mcp .inno-smart-chip-word {
 	overflow: visible;
 	text-overflow: clip;
 	white-space: nowrap;

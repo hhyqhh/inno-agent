@@ -43,7 +43,7 @@ function prepareSettings() {
 			smartCompact: { enabled: true, preset: "300k", runtimeSupported: true, settingsError: false },
 			computerUse: { enabled: false, explicit: null, isDesktop: true },
 			codemode: { enabled: false },
-			smartInput: { enabled: true, allowDrag: true, allowRightClick: true, allowAgentCommands: true, rules: [] },
+			smartInput: { enabled: true, allowDrag: true, allowRightClick: true, allowAgentCommands: true, allowMcpKeywords: true, rules: [] },
 		} as InnoSettings,
 	});
 }
@@ -103,7 +103,7 @@ describe("SettingsOverlay", () => {
 				smartCompact: { enabled: true, preset: "300k", runtimeSupported: true, settingsError: false },
 				computerUse: { enabled: false, explicit: null, isDesktop: true },
 				codemode: { enabled: false },
-				smartInput: { enabled: true, allowDrag: true, allowRightClick: true, allowAgentCommands: true, rules: [] },
+				smartInput: { enabled: true, allowDrag: true, allowRightClick: true, allowAgentCommands: true, allowMcpKeywords: true, rules: [] },
 			} as InnoSettings,
 		});
 

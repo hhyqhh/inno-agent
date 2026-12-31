@@ -7,17 +7,22 @@ import { getFriendlySkillDescription, getFriendlySkillName } from "../../../i18n
 import { getWorkspaceVisibleSkillNames } from "../../../utils/workspace-skills.js";
 import { useShallow } from "zustand/react/shallow";
 import { useAppStore } from "../../../stores/app-store.js";
+import { useMcpStore } from "../../../stores/mcp-store.js";
 import { useSessionsStore } from "../../../stores/sessions-store.js";
 import { useSkillsStore } from "../../../stores/skills-store.js";
 import { useWorkspaceStore } from "../../../stores/workspace-store.js";
 import type { InteractionBehavior, SendKeyBehavior } from "../../../types/settings.js";
 import {
 	buildContextMentionEntries,
+	buildMcpMentionEntries,
 	buildPlusMenuEntries,
 	buildSkillMentionEntries,
+	GROUP_COLLAPSED_LIMITS,
 	replaceTextRange,
 	selectWorkspaceSessions,
 	type ComposerActionEntry,
+	type ComposerActionGroup,
+	type ComposerMcpItem,
 	type ComposerSkillItem,
 	type InlineComposerTrigger,
 } from "../composer-action-menu-utils.js";
@@ -52,12 +57,14 @@ export interface UseComposerMenusOptions {
 	setModelPickerOpen: Dispatch<SetStateAction<boolean>>;
 	smartInputEnabled: boolean;
 	allowAgentCommands: boolean;
+	allowMcpKeywords?: boolean;
 	interactionBehavior?: InteractionBehavior;
 	sendKeyBehavior?: SendKeyBehavior;
 	setComposerText: (text: string) => void;
 	pickWorkspaceFiles: (paths: string[]) => void;
 	handleSend: () => void;
 	handleSteerFromComposer: () => void;
+	mcpPickerOpen?: boolean;
 }
 
 export function useComposerMenus({
@@ -82,12 +89,14 @@ export function useComposerMenus({
 	setModelPickerOpen,
 	smartInputEnabled,
 	allowAgentCommands,
+	allowMcpKeywords = true,
 	interactionBehavior = "queue",
 	sendKeyBehavior = "enter",
 	setComposerText,
 	pickWorkspaceFiles,
 	handleSend,
 	handleSteerFromComposer,
+	mcpPickerOpen = false,
 }: UseComposerMenusOptions) {
 	const { t, i18n } = useTranslation();
 	const savedSelectionRef = useRef<{ start: number; end: number } | null>(null);
@@ -95,6 +104,7 @@ export function useComposerMenus({
 	const [slashDismissedFor, setSlashDismissedFor] = useState<string | null>(null);
 	const [inlineDismissedKey, setInlineDismissedKey] = useState<string | null>(null);
 	const [actionMenuActiveIndex, setActionMenuActiveIndex] = useState(0);
+	const [expandedActionGroups, setExpandedActionGroups] = useState<ReadonlySet<ComposerActionGroup>>(() => new Set());
 
 	const skillsState = useSkillsStore(
 		useShallow((s) => ({
@@ -103,18 +113,54 @@ export function useComposerMenus({
 			hasLoaded: s.hasLoaded,
 		})),
 	);
+	const mcpState = useMcpStore(
+		useShallow((s) => ({
+			overview: s.overview,
+			isLoading: s.isLoading,
+		})),
+	);
 
 	const slashQuery = slashQueryFromDraft(draftValue);
-	const slashPaletteOpen = slashQuery !== null && slashDismissedFor !== draftValue && !isUploading;
 	const inlineTriggerKey = inlineTrigger ? `${inlineTrigger.trigger}:${inlineTrigger.start}:${inlineTrigger.query}` : null;
-	const inlineMenuOpen = !slashPaletteOpen && inlineTrigger !== null && inlineDismissedKey !== inlineTriggerKey && !isUploading;
-	const plusMenuOpen = attachMenuOpen && !slashPaletteOpen && !inlineMenuOpen && !isUploading;
+	// Explicit `+` menu click takes precedence over active `/`, `@`, `$`, and `#` triggers.
+	const plusMenuOpen = attachMenuOpen && !isUploading;
+	const slashPaletteOpen = !plusMenuOpen && slashQuery !== null && slashDismissedFor !== draftValue && !isUploading;
+	const inlineMenuOpen = !plusMenuOpen && !slashPaletteOpen && inlineTrigger !== null && inlineDismissedKey !== inlineTriggerKey && !isUploading;
 
 	useEffect(() => {
 		if ((plusMenuOpen || (inlineMenuOpen && inlineTrigger?.trigger === "$")) && !skillsState.hasLoaded) {
 			void useSkillsStore.getState().load();
 		}
 	}, [plusMenuOpen, inlineMenuOpen, inlineTrigger?.trigger, skillsState.hasLoaded]);
+
+	const mcpLoadTrigger = plusMenuOpen || (inlineMenuOpen && inlineTrigger?.trigger === "#") || mcpPickerOpen;
+	const prevMcpLoadTriggerRef = useRef(false);
+	useEffect(() => {
+		if (mcpLoadTrigger && !prevMcpLoadTriggerRef.current) {
+			void useMcpStore.getState().load();
+		}
+		prevMcpLoadTriggerRef.current = mcpLoadTrigger;
+	}, [mcpLoadTrigger]);
+
+	const mcpEnabled = mcpState.overview?.enabled === true;
+	const mcpLoading = mcpState.isLoading;
+	const availableMcpServers = useMemo<ComposerMcpItem[]>(() => {
+		if (!mcpEnabled || !mcpState.overview) return [];
+		return mcpState.overview.servers
+			.filter((server) => server.definition.disabled !== true && server.status?.disabled !== true)
+			.map((server) => ({
+				name: server.name,
+				transport: server.transport,
+				status: server.status?.status,
+				toolCount: server.status?.toolCount,
+			}));
+	}, [mcpEnabled, mcpState.overview]);
+
+	const openMcpSettings = useCallback(() => {
+		setAttachMenuOpen(false);
+		setInlineTrigger(null);
+		useAppStore.getState().openSettings("mcp");
+	}, [setAttachMenuOpen, setInlineTrigger]);
 
 	const activeWorkspace = useMemo(
 		() => (activeWorkspaceId ? workspacesList.find((ws) => ws.id === activeWorkspaceId) ?? null : null),
@@ -160,27 +206,50 @@ export function useComposerMenus({
 		currentSessionId,
 	}), [sessionsList, workspacesList, activeWorkspaceId, currentSessionId]);
 
-	const actionMenuMode: "plus" | "context" | "skill" | null = plusMenuOpen
+	const actionMenuMode: "plus" | "context" | "skill" | "mcp" | null = plusMenuOpen
 		? "plus"
 		: inlineMenuOpen && inlineTrigger
-			? (inlineTrigger.trigger === "@" ? "context" : "skill")
+			? (inlineTrigger.trigger === "@" ? "context" : inlineTrigger.trigger === "#" ? "mcp" : "skill")
 			: null;
 
 	const actionMenuEntries = useMemo<ComposerActionEntry[]>(() => {
 		if (actionMenuMode === "plus") {
-			return buildPlusMenuEntries({ skills: enabledSkills, files: workspaceFiles, sessions: workspaceSessions });
+			return buildPlusMenuEntries({
+				skills: enabledSkills,
+				mcpServers: availableMcpServers,
+				files: workspaceFiles,
+				sessions: workspaceSessions,
+				expandedGroups: expandedActionGroups,
+			});
 		}
 		if (actionMenuMode === "context") {
-			return buildContextMentionEntries({ files: workspaceFiles, sessions: workspaceSessions, query: inlineTrigger?.query ?? "" });
+			return buildContextMentionEntries({
+				files: workspaceFiles,
+				sessions: workspaceSessions,
+				query: inlineTrigger?.query ?? "",
+				expandedGroups: expandedActionGroups,
+			});
+		}
+		if (actionMenuMode === "mcp") {
+			return buildMcpMentionEntries({
+				servers: availableMcpServers,
+				query: inlineTrigger?.query ?? "",
+				expandedGroups: expandedActionGroups,
+			});
 		}
 		if (actionMenuMode === "skill") {
-			return buildSkillMentionEntries({ skills: enabledSkills, query: inlineTrigger?.query ?? "" });
+			return buildSkillMentionEntries({
+				skills: enabledSkills,
+				query: inlineTrigger?.query ?? "",
+				expandedGroups: expandedActionGroups,
+			});
 		}
 		return [];
-	}, [actionMenuMode, enabledSkills, workspaceFiles, workspaceSessions, inlineTrigger?.query]);
+	}, [actionMenuMode, enabledSkills, availableMcpServers, workspaceFiles, workspaceSessions, inlineTrigger?.query, expandedActionGroups]);
 
 	useEffect(() => {
 		setActionMenuActiveIndex(0);
+		setExpandedActionGroups((prev) => (prev.size === 0 ? prev : new Set()));
 	}, [actionMenuMode, inlineTriggerKey]);
 
 	const applyRangeEdit = useCallback((start: number, end: number, replacement: string) => {
@@ -197,17 +266,18 @@ export function useComposerMenus({
 	}, [draftRef, inputRef, setComposerText]);
 
 	const handleToggleAttachMenu = useCallback(() => {
-		setAttachMenuOpen((prev) => {
-			if (!prev) {
-				const el = inputRef.current;
-				savedSelectionRef.current = el
-					? { start: el.selectionStart ?? el.value.length, end: el.selectionEnd ?? el.value.length }
-					: null;
-				setInlineTrigger(null);
-			}
-			return !prev;
-		});
-	}, [inputRef, setAttachMenuOpen, setInlineTrigger]);
+		if (!attachMenuOpen) {
+			const el = inputRef.current;
+			savedSelectionRef.current = el
+				? { start: el.selectionStart ?? el.value.length, end: el.selectionEnd ?? el.value.length }
+				: null;
+			if (slashQuery !== null) setSlashDismissedFor(draftValue);
+			setInlineTrigger(null);
+			setAttachMenuOpen(true);
+			return;
+		}
+		setAttachMenuOpen(false);
+	}, [attachMenuOpen, draftValue, inputRef, setAttachMenuOpen, setInlineTrigger, slashQuery]);
 
 	const handleCloseActionMenu = useCallback(() => {
 		if (plusMenuOpen) setAttachMenuOpen(false);
@@ -215,6 +285,24 @@ export function useComposerMenus({
 	}, [plusMenuOpen, inlineMenuOpen, inlineTriggerKey, setAttachMenuOpen]);
 
 	const handleActionMenuSelect = useCallback((entry: ComposerActionEntry) => {
+		if (entry.kind === "group-toggle") {
+			// Keep the menu open and place keyboard focus on the first revealed row when expanding,
+			// or back on this group's "Show more" row when collapsing.
+			if (!entry.expanded) {
+				const toggleIndex = actionMenuEntries.findIndex((item) => item.key === entry.key);
+				if (toggleIndex >= 0) setActionMenuActiveIndex(toggleIndex);
+			} else if (actionMenuMode) {
+				const groupStart = actionMenuEntries.findIndex((item) => item.group === entry.group);
+				if (groupStart >= 0) setActionMenuActiveIndex(groupStart + GROUP_COLLAPSED_LIMITS[actionMenuMode]);
+			}
+			setExpandedActionGroups((prev) => {
+				const next = new Set(prev);
+				if (entry.expanded) next.delete(entry.group);
+				else next.add(entry.group);
+				return next;
+			});
+			return;
+		}
 		const fromInline = inlineMenuOpen && inlineTrigger ? inlineTrigger : null;
 		setAttachMenuOpen(false);
 		setInlineTrigger(null);
@@ -244,12 +332,22 @@ export function useComposerMenus({
 			applyRangeEdit(range.start, range.end, `/${commandName} `);
 			return;
 		}
+		if (entry.kind === "mcp-settings") {
+			openMcpSettings();
+			return;
+		}
+		if (entry.kind === "mcp") {
+			const refWord = t("chat.actionMenu.mcpReference", { name: entry.server.name });
+			if (smartInputEnabled && allowMcpKeywords && engineRef.current?.insertMcpAsBubble(entry.server.name, refWord, range.start, range.end)) return;
+			applyRangeEdit(range.start, range.end, `${refWord} `);
+			return;
+		}
 		if (entry.kind === "session") {
 			const refWord = t("chat.actionMenu.sessionReference", { name: entry.session.name });
 			if (smartInputEnabled && engineRef.current?.insertSessionAsBubble(entry.session, refWord, range.start, range.end)) return;
 			applyRangeEdit(range.start, range.end, `${refWord} `);
 		}
-	}, [allowAgentCommands, applyRangeEdit, draftRef, engineRef, fileInputRef, inlineMenuOpen, inlineTrigger, inputRef, pickWorkspaceFiles, setAttachMenuOpen, setInlineTrigger, smartInputEnabled, t]);
+	}, [actionMenuEntries, actionMenuMode, allowAgentCommands, allowMcpKeywords, applyRangeEdit, draftRef, engineRef, fileInputRef, inlineMenuOpen, inlineTrigger, inputRef, openMcpSettings, pickWorkspaceFiles, setAttachMenuOpen, setInlineTrigger, smartInputEnabled, t]);
 
 	const slashAppActions = useMemo(() => {
 		if (chatIsSending) return [];
@@ -409,5 +507,9 @@ export function useComposerMenus({
 		handleCloseActionMenu,
 		handleActionMenuSelect,
 		handleKeyDown,
+		mcpServers: availableMcpServers,
+		mcpEnabled,
+		mcpLoading,
+		openMcpSettings,
 	};
 }

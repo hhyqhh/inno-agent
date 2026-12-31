@@ -70,7 +70,7 @@ interface ChatConversationProps {
 	onOpenAttachment: (file: AttachmentRef) => void;
 	onOpenDocument?: (file: OfficeDeliverable) => void;
 	onOpenSkill: (skillName: string) => void;
-	onOpenSession?: (sessionId: string) => void;
+	onOpenSession?: (sessionId: string) => void; onOpenMcp?: (serverName: string) => void;
 	onEditMessage: (message: ChatMessage) => void;
 	canRetry: boolean;
 	onRetry: () => void;
@@ -129,7 +129,7 @@ function LiveTodoWidget({
 const SettledMessageRow = memo(function SettledMessageRow({
 	turnIndex, message, collapseUserToFirstLine, availableModels, taskProcessDisplay, onCancelPendingSteer,
 	animateEntry, liveBodies, renderSettledSteers, showChannel, resolveAttachmentUrl, onOpenAttachment,
-	onOpenSkill, onOpenSession, onEdit, showRetry, showActions, followedByRestoredAnswer, resumedQuestionTurn,
+	onOpenSkill, onOpenSession, onOpenMcp, onEdit, showRetry, showActions, followedByRestoredAnswer, resumedQuestionTurn,
 	hidePreloadedSkills, interruptedAt, prependedTraceSteps, cancelledQuestions, answeredQuestionnaires,
 	pendingQuestion, documents, onOpenDocument, onRetry,
 }: {
@@ -146,7 +146,7 @@ const SettledMessageRow = memo(function SettledMessageRow({
 	resolveAttachmentUrl: (file: AttachmentRef) => string | undefined;
 	onOpenAttachment: (file: AttachmentRef) => void;
 	onOpenSkill: (skillName: string) => void;
-	onOpenSession?: (sessionId: string) => void;
+	onOpenSession?: (sessionId: string) => void; onOpenMcp?: (serverName: string) => void;
 	onEdit?: (message: ChatMessage) => void;
 	showRetry: boolean;
 	showActions: boolean;
@@ -179,7 +179,7 @@ const SettledMessageRow = memo(function SettledMessageRow({
 				taskProcessDisplay={taskProcessDisplay} onCancelPendingSteer={onCancelPendingSteer}
 				animateEntry={animateEntry} liveBodies={liveBodies} renderSettledSteers={renderSettledSteers}
 				showChannel={showChannel} resolveAttachmentUrl={resolveAttachmentUrl} onOpenAttachment={onOpenAttachment}
-				onOpenSkill={onOpenSkill} onOpenSession={onOpenSession} onEdit={onEdit} showRetry={showRetry} showActions={showActions}
+				onOpenSkill={onOpenSkill} onOpenSession={onOpenSession} onOpenMcp={onOpenMcp} onEdit={onEdit} showRetry={showRetry} showActions={showActions}
 				restoredQuestionContext={followedByRestoredAnswer || Boolean(cancelledQuestions?.length)}
 				resumedQuestionTurn={resumedQuestionTurn} hidePreloadedSkills={hidePreloadedSkills}
 				interruptedAt={interruptedAt} prependedTraceSteps={prependedTraceSteps} cancelledQuestions={cancelledQuestions}
@@ -209,7 +209,7 @@ export const ChatConversation = memo(function ChatConversation({
 	onOpenAttachment,
 	onOpenDocument,
 	onOpenSkill,
-	onOpenSession,
+	onOpenSession, onOpenMcp,
 	onEditMessage,
 	canRetry,
 	onRetry,
@@ -792,7 +792,7 @@ export const ChatConversation = memo(function ChatConversation({
 											resolveAttachmentUrl={resolveAttachmentUrl}
 											onOpenAttachment={onOpenAttachment}
 											onOpenSkill={onOpenSkill}
-											onOpenSession={onOpenSession}
+											onOpenSession={onOpenSession} onOpenMcp={onOpenMcp}
 											taskProcessDisplay={taskProcessDisplay}
 											onCancelPendingSteer={cancelPendingSteer}
 											showRetry={canRetry && index === retryOwnerIndex}
@@ -830,7 +830,7 @@ export const ChatConversation = memo(function ChatConversation({
 										resolveAttachmentUrl={resolveAttachmentUrl}
 										onOpenAttachment={onOpenAttachment}
 										onOpenSkill={onOpenSkill}
-										onOpenSession={onOpenSession}
+										onOpenSession={onOpenSession} onOpenMcp={onOpenMcp}
 										onEdit={onEditMessage}
 										showRetry={canRetry && index === retryOwnerIndex}
 										showActions={showActions}
@@ -864,7 +864,7 @@ export const ChatConversation = memo(function ChatConversation({
 										resolveAttachmentUrl={resolveAttachmentUrl}
 										onOpenAttachment={onOpenAttachment}
 										onOpenSkill={onOpenSkill}
-										onOpenSession={onOpenSession}
+										onOpenSession={onOpenSession} onOpenMcp={onOpenMcp}
 										taskProcessDisplay={taskProcessDisplay}
 										onCancelPendingSteer={cancelPendingSteer}
 									/>,

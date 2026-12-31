@@ -86,6 +86,8 @@ export interface InnoSmartInputConfig {
 	allowRightClick: boolean;
 	/** Convert Agent slash commands and skill keywords into inline bubbles. */
 	allowAgentCommands: boolean;
+	/** Convert MCP / 连接器 keywords and menu picks into inline bubbles. */
+	allowMcpKeywords: boolean;
 	rules: InnoSmartInputRule[];
 }
 

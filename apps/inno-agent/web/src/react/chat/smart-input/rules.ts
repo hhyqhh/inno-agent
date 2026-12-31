@@ -14,8 +14,8 @@ export interface KwRange {
 	/** High-confidence demonstrative reference — rendered with a solid underline. */
 	hi: boolean;
 	rule: SmartInputRule;
-	/** Agent keywords use the skill picker instead of the file fill menu. */
-	kind?: "file" | "agent";
+	/** Agent keywords use the skill picker; MCP keywords use the MCP picker instead of file fill menu. */
+	kind?: "file" | "agent" | "mcp";
 }
 
 export interface SlotRange {
@@ -62,6 +62,18 @@ export function sessionRule(sessionId: string, word: string): SmartInputRule {
 	};
 }
 
+export function mcpRule(serverName: string, word: string): SmartInputRule {
+	return {
+		id: `smart-mcp-${serverName}`,
+		isPreset: true,
+		keyword: word,
+		extensions: [],
+		allExtensions: true,
+		excludeExtensions: [],
+		enabled: true,
+	};
+}
+
 // tokenRegexFor runs on every sync for every slot; RegExp compilation is
 // wasted work compared to reusing one instance per slot id.
 const tokenRegexCache = new Map<number, RegExp>();
@@ -83,6 +95,15 @@ const DEMONSTRATIVE = /[这该张份]$/;
 
 const AGENT_KEYWORD_RULE_BASE: Omit<SmartInputRule, "keyword"> = {
 	id: "smart-agent-keyword",
+	isPreset: true,
+	extensions: [],
+	allExtensions: true,
+	excludeExtensions: [],
+	enabled: true,
+};
+
+const MCP_KEYWORD_RULE_BASE: Omit<SmartInputRule, "keyword"> = {
+	id: "smart-mcp-keyword",
 	isPreset: true,
 	extensions: [],
 	allExtensions: true,
@@ -126,6 +147,7 @@ export function analyzeKeywords(
 	rules: SmartInputRule[],
 	slotIds: Set<number>,
 	agentKeywords: string[] = [],
+	mcpKeywords: string[] = [],
 ): { kws: KwRange[]; slots: SlotRange[] } {
 	const slots: SlotRange[] = [];
 	TOKEN_RE.lastIndex = 0;
@@ -156,6 +178,24 @@ export function analyzeKeywords(
 				hi: false,
 				kind: "agent",
 				rule: { ...AGENT_KEYWORD_RULE_BASE, keyword },
+			});
+		}
+	}
+	for (const keyword of mcpKeywords) {
+		if (!keyword) continue;
+		const latin = isLatinKeyword(keyword);
+		for (const hit of matchKeyword(value, keyword)) {
+			if (inSlot(hit.start) || isInsideSlashCommand(value, hit.start)) continue;
+			if (latin) {
+				const prev = hit.start > 0 ? value[hit.start - 1]! : "";
+				const next = hit.end < value.length ? value[hit.end]! : "";
+				if (/[a-z0-9_]/i.test(prev) || /[a-z0-9_]/i.test(next)) continue;
+			}
+			candidates.push({
+				...hit,
+				hi: false,
+				kind: "mcp",
+				rule: { ...MCP_KEYWORD_RULE_BASE, keyword },
 			});
 		}
 	}
@@ -198,13 +238,20 @@ export interface OutgoingFile {
 export interface OutgoingSlot {
 	word: string;
 	files: OutgoingFile[];
-	bubbleType?: "file" | "agent" | "session";
+	bubbleType?: "file" | "agent" | "session" | "mcp";
 	sessionRef?: { id: string; name: string };
+	mcpRef?: { name: string };
 }
 
 interface OutgoingSessionRef {
 	sessionId: string;
 	name: string;
+	word: string;
+	wordIndex: number;
+}
+
+interface OutgoingMcpRef {
+	serverName: string;
 	word: string;
 	wordIndex: number;
 }
@@ -218,6 +265,8 @@ export interface BuildOutgoingResult {
 	pendingFiles: Array<{ word: string; wordIndex: number; file: { uid: number; name: string; path: string; file: File } }>;
 	/** Referenced conversations captured from session bubbles. */
 	sessionRefs: OutgoingSessionRef[];
+	/** Targeted MCP servers captured from MCP bubbles. */
+	mcpRefs: OutgoingMcpRef[];
 	/** Upload-in-progress or failed files that will not ship with the message. */
 	skippedCount: number;
 }
@@ -265,12 +314,21 @@ export function buildOutgoing(value: string, slots: Map<number, OutgoingSlot>): 
 	const readyBindings: BuildOutgoingResult["readyBindings"] = [];
 	const pendingFiles: BuildOutgoingResult["pendingFiles"] = [];
 	const sessionRefs: BuildOutgoingResult["sessionRefs"] = [];
+	const mcpRefs: BuildOutgoingResult["mcpRefs"] = [];
 	let skippedCount = 0;
 	for (const { slot, wordIndex } of placed) {
 		if (slot.bubbleType === "session" && slot.sessionRef?.id && slot.sessionRef?.name) {
 			sessionRefs.push({
 				sessionId: slot.sessionRef.id,
 				name: slot.sessionRef.name,
+				word: slot.word,
+				wordIndex,
+			});
+			continue;
+		}
+		if (slot.bubbleType === "mcp" && slot.mcpRef?.name) {
+			mcpRefs.push({
+				serverName: slot.mcpRef.name,
 				word: slot.word,
 				wordIndex,
 			});
@@ -292,5 +350,5 @@ export function buildOutgoing(value: string, slots: Map<number, OutgoingSlot>): 
 			}
 		}
 	}
-	return { visibleText: visible, readyBindings, pendingFiles, sessionRefs, skippedCount };
+	return { visibleText: visible, readyBindings, pendingFiles, sessionRefs, mcpRefs, skippedCount };
 }

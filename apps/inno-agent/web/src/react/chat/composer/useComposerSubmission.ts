@@ -32,6 +32,7 @@ export interface UseComposerSubmissionOptions {
 	pasteBlocks: PendingPasteBlock[];
 	smartInputEnabled: boolean;
 	allowAgentCommands: boolean;
+	allowMcpKeywords?: boolean;
 	buildSessionInput: () => CreateSessionInput | { __error: string };
 	onWsError: (error: string) => void;
 	onPinBottomForSend: () => void;
@@ -62,6 +63,7 @@ export function useComposerSubmission({
 	pasteBlocks,
 	smartInputEnabled,
 	allowAgentCommands,
+	allowMcpKeywords = true,
 	buildSessionInput,
 	onWsError,
 	onPinBottomForSend,
@@ -120,10 +122,12 @@ export function useComposerSubmission({
 		const engine = smartInputEnabled ? engineRef.current : null;
 		const bindings = item.attachments?.bindings ?? [];
 		const sessionRefs = item.attachments?.sessionRefs ?? [];
+		const mcpRefs = item.attachments?.mcpRefs ?? [];
 		const bindingFiles = bindings.flatMap((binding) => binding.files);
 		const unplacedBindings = engine
 			? engine.restoreBindings(bindings, {
 				sessionRefs,
+				mcpRefs: allowMcpKeywords ? mcpRefs : undefined,
 				restoreAgentCommands: allowAgentCommands,
 			})
 			: bindingFiles;
@@ -133,7 +137,7 @@ export function useComposerSubmission({
 		setUploads(pendingUploadsFromRefs(looseFiles));
 		engineRef.current?.syncNow();
 		resizeInput();
-	}, [allowAgentCommands, currentSessionId, engineRef, inputRef, resizeInput, runtime, setInlineImages, setUploads, smartInputEnabled]);
+	}, [allowAgentCommands, allowMcpKeywords, currentSessionId, engineRef, inputRef, resizeInput, runtime, setInlineImages, setUploads, smartInputEnabled]);
 
 	const handleRemoveFollowUp = useCallback((id: string) => {
 		if (!currentSessionId) return;
@@ -265,8 +269,9 @@ export function useComposerSubmission({
 			? activeEngine.finalizeBindings(outgoing.readyBindings, uploadedForBindings)
 			: [];
 		const sessionRefs = outgoing?.sessionRefs ?? [];
-		const attachments: ChatAttachments | undefined = (bindings.length > 0 || loose.length > 0 || sessionRefs.length > 0)
-			? { bindings, loose, ...(sessionRefs.length > 0 ? { sessionRefs } : {}) }
+		const mcpRefs = outgoing?.mcpRefs ?? [];
+		const attachments: ChatAttachments | undefined = (bindings.length > 0 || loose.length > 0 || sessionRefs.length > 0 || mcpRefs.length > 0)
+			? { bindings, loose, ...(sessionRefs.length > 0 ? { sessionRefs } : {}), ...(mcpRefs.length > 0 ? { mcpRefs } : {}) }
 			: undefined;
 		const hasFileAttachments = Boolean(
 			attachments && (
@@ -549,6 +554,7 @@ export function useComposerSubmission({
 		const attachments = message.attachments;
 		const bindings = attachments?.bindings ?? [];
 		const sessionRefs = attachments?.sessionRefs ?? [];
+		const mcpRefs = attachments?.mcpRefs ?? [];
 		const bindingFiles = bindings.flatMap((binding) => binding.files);
 		const hasAttachments = hasAnyAttachments(attachments);
 		if (!normalizedContent && !hasAttachments) return;
@@ -563,6 +569,7 @@ export function useComposerSubmission({
 			const unplacedBindings = engine
 				? engine.restoreBindings(bindings, {
 					sessionRefs,
+					mcpRefs: allowMcpKeywords ? mcpRefs : undefined,
 					restoreAgentCommands: allowAgentCommands,
 				})
 				: bindingFiles;
@@ -579,7 +586,7 @@ export function useComposerSubmission({
 			return;
 		}
 		applyEdit();
-	}, [allowAgentCommands, currentSessionId, draftRef, editTargetRef, engineRef, inputRef, isUploadingRef, setComposerText, setInlineImages, setPasteBlocks, setUploads, showSmartToast, smartInputEnabled, t]);
+	}, [allowAgentCommands, allowMcpKeywords, currentSessionId, draftRef, editTargetRef, engineRef, inputRef, isUploadingRef, setComposerText, setInlineImages, setPasteBlocks, setUploads, showSmartToast, smartInputEnabled, t]);
 
 	return {
 		followUpItems,

@@ -1,6 +1,8 @@
 import { useEffect, useRef, type ReactNode } from "react";
 import {
 	BookOpen,
+	ChevronDown,
+	ChevronUp,
 	Code2,
 	Globe,
 	GraduationCap,
@@ -9,6 +11,8 @@ import {
 	MessageSquare,
 	Palette,
 	Paperclip,
+	Plug,
+	Settings,
 	Sparkles,
 	Wand2,
 	Zap,
@@ -16,17 +20,18 @@ import {
 import { useTranslation } from "react-i18next";
 import { FileName } from "../FileName.js";
 import { FileTypeIcon } from "../FileTypeIcon.js";
-import { MenuOption, PopoverContent } from "../ui/index.js";
+import { Button, MenuOption, PopoverContent } from "../ui/index.js";
 import { kindFromName } from "./smart-input/kinds.js";
-import type { ComposerActionEntry, ComposerActionGroup } from "./composer-action-menu-utils.js";
-
-type ComposerActionMenuMode = "plus" | "context" | "skill";
+import { formatMcpServerStatus } from "./smart-input/SmartMcpPickerPanel.js";
+import type { ComposerActionEntry, ComposerActionGroup, ComposerActionMenuMode } from "./composer-action-menu-utils.js";
 
 export interface ComposerActionMenuProps {
 	mode: ComposerActionMenuMode;
 	entries: ComposerActionEntry[];
 	activeIndex: number;
 	query?: string;
+	mcpEnabled?: boolean;
+	mcpLoading?: boolean;
 	/** Preferred vertical placement; welcome screen opens downward, conversation opens upward. */
 	side?: "top" | "bottom";
 	/** Ref to the `+` trigger button so clicking it toggles cleanly without double-firing. */
@@ -61,6 +66,7 @@ function groupLabelKey(group: ComposerActionGroup): string {
 	switch (group) {
 		case "add": return "chat.actionMenu.groupAdd";
 		case "skills": return "chat.actionMenu.groupSkills";
+		case "mcp": return "chat.actionMenu.groupMcp";
 		case "files": return "chat.actionMenu.groupFiles";
 		case "sessions": return "chat.actionMenu.groupSessions";
 	}
@@ -75,6 +81,8 @@ export function ComposerActionMenu({
 	entries,
 	activeIndex,
 	query = "",
+	mcpEnabled = true,
+	mcpLoading = false,
 	side = "top",
 	triggerRef,
 	onSelect,
@@ -119,7 +127,9 @@ export function ComposerActionMenu({
 		? t("chat.actionMenu.ariaLabel")
 		: mode === "context"
 			? t("chat.actionMenu.contextAriaLabel")
-			: t("chat.actionMenu.skillsAriaLabel");
+			: mode === "mcp"
+				? t("chat.actionMenu.mcpAriaLabel")
+				: t("chat.actionMenu.skillsAriaLabel");
 
 	const hasSkills = entries.some((entry) => entry.group === "skills");
 	const renderedGroups: Array<{ group: ComposerActionGroup; items: Array<{ entry: ComposerActionEntry; index: number }> }> = [];
@@ -184,6 +194,46 @@ export function ComposerActionMenu({
 						) : null}
 					</MenuOption>
 				);
+			case "mcp":
+				return (
+					<MenuOption
+						key={entry.key}
+						role="option"
+						aria-selected={isActive}
+						data-active={isActive}
+						className={optionClass(isActive)}
+						onClick={() => onSelect(entry)}
+					>
+						<span className="inno-composer-action-icon inline-flex h-[18px] w-[18px] shrink-0 items-center justify-center text-[var(--inno-smart-mcp-bc,#10b981)]" aria-hidden="true">
+							<Plug size={16} />
+						</span>
+						<span className={titleClass}>{entry.server.name}</span>
+						<span className={descClass}>{formatMcpServerStatus(entry.server, t)}</span>
+					</MenuOption>
+				);
+			case "mcp-settings":
+				return (
+					<MenuOption
+						key={entry.key}
+						role="option"
+						aria-selected={isActive}
+						data-active={isActive}
+						className={optionClass(isActive)}
+						onClick={() => onSelect(entry)}
+					>
+						<span className={iconClass} aria-hidden="true">
+							<Settings size={16} />
+						</span>
+						<span className={titleClass}>{t("chat.actionMenu.mcpManage")}</span>
+						<span className={descClass}>
+							{mcpLoading
+								? t("chat.actionMenu.mcpLoading")
+								: mcpEnabled
+									? t("chat.actionMenu.mcpEmpty")
+									: t("chat.actionMenu.mcpDisabled")}
+						</span>
+					</MenuOption>
+				);
 			case "file":
 				return (
 					<MenuOption
@@ -219,6 +269,41 @@ export function ComposerActionMenu({
 						<span className={titleClass}>{entry.session.name}</span>
 					</MenuOption>
 				);
+			case "group-toggle":
+				return (
+					<div
+						key={entry.key}
+						className="inno-composer-action-toggle-row flex min-h-8 items-center justify-between gap-2 px-2.5 py-0.5"
+					>
+						<MenuOption
+							role="option"
+							aria-selected={isActive}
+							data-active={isActive}
+							className={`group inno-composer-action-option inno-composer-action-toggle -ml-1.5 w-fit shrink-0 min-h-6 gap-2.5 rounded-md pl-1.5 pr-2 py-1 text-xs leading-4 ${isActive ? "is-selected" : ""}`}
+							onMouseDown={(event) => event.preventDefault()}
+							onClick={() => onSelect(entry)}
+						>
+							<span
+								className="inno-composer-action-icon inline-flex h-[18px] w-[18px] shrink-0 items-center justify-center text-inno-text-subtle transition-colors duration-[var(--inno-dur-ui)] group-hover:text-inno-text group-[.is-selected]:text-inno-text"
+								aria-hidden="true"
+							>
+								{entry.expanded ? <ChevronUp size={15} /> : <ChevronDown size={15} />}
+							</span>
+							<span className="font-medium text-inno-text-muted transition-colors duration-[var(--inno-dur-ui)] group-hover:text-inno-text group-[.is-selected]:text-inno-text">
+								{entry.expanded ? t("chat.actionMenu.showLess") : t("chat.actionMenu.showMore")}
+							</span>
+						</MenuOption>
+						{!entry.expanded ? (
+							<span className="shrink-0 whitespace-nowrap text-xs font-normal text-inno-text-subtle">
+								{t("chat.actionMenu.moreCount", { count: entry.hiddenCount })}
+							</span>
+						) : entry.totalCount > entry.shownCount ? (
+							<span className="min-w-0 truncate text-inno-micro font-normal text-inno-text-subtle">
+								{t("chat.actionMenu.expandedCappedHint", { shown: entry.shownCount, total: entry.totalCount })}
+							</span>
+						) : null}
+					</div>
+				);
 		}
 	};
 
@@ -247,26 +332,65 @@ export function ComposerActionMenu({
 			role="listbox"
 			aria-label={ariaLabel}
 		>
-			<div ref={listRef} className="inno-composer-action-list min-h-0 max-h-96 flex-1 overflow-y-auto p-2">
+			<div ref={listRef} className="inno-composer-action-list inno-stable-scroll min-h-0 max-h-96 flex-1 overflow-y-auto p-2">
 				{renderedGroups.length === 0 ? (
 					<div className="inno-composer-action-empty px-2.5 py-2 text-xs text-inno-text-muted">
 						{mode === "context"
 							? t("chat.actionMenu.contextEmpty", { query })
-							: query
-								? t("chat.actionMenu.skillsQueryEmpty", { query })
-								: t("chat.actionMenu.skillsEmpty")}
+							: mode === "mcp"
+								? (query
+									? t("chat.actionMenu.mcpQueryEmpty", { query })
+									: mcpEnabled
+										? t("chat.actionMenu.mcpEmpty")
+										: t("chat.actionMenu.mcpDisabled"))
+								: query
+									? t("chat.actionMenu.skillsQueryEmpty", { query })
+									: t("chat.actionMenu.skillsEmpty")}
 					</div>
 				) : (
-					renderedGroups.map((section) => (
-						<div key={section.group} className="inno-composer-action-section [&+.inno-composer-action-section]:mt-1.5">
-							<div className="inno-composer-action-heading px-2.5 pt-1.5 pb-1 text-xs font-medium leading-4 text-inno-text-subtle">{t(groupLabelKey(section.group))}</div>
-							{section.items.length === 0 ? (
-								<div className="inno-composer-action-empty px-2.5 py-2 text-xs text-inno-text-muted">{t("chat.actionMenu.skillsEmpty")}</div>
-							) : (
-								section.items.map(({ entry, index }) => renderRow(entry, index))
-							)}
-						</div>
-					))
+					renderedGroups.map((section) => {
+						const toggleEntry = section.items.find((item) => item.entry.kind === "group-toggle")?.entry;
+						const isCollapsible = toggleEntry?.kind === "group-toggle";
+						const sectionTotal = isCollapsible ? toggleEntry.totalCount : section.items.length;
+						return (
+							<div
+								key={section.group}
+								className="inno-composer-action-section [&+.inno-composer-action-section]:mt-2 [&+.inno-composer-action-section]:border-t [&+.inno-composer-action-section]:border-inno-border/60 [&+.inno-composer-action-section]:pt-1.5"
+							>
+								<div className="inno-composer-action-heading flex h-7 items-center justify-between gap-2 px-2.5">
+									<div className="flex min-w-0 items-center gap-1.5">
+										<span className="text-xs font-medium leading-4 text-inno-text-subtle">
+											{t(groupLabelKey(section.group))}
+										</span>
+										{sectionTotal > 1 ? (
+											<span className="text-inno-micro font-normal leading-4 text-inno-text-faint">
+												{sectionTotal}
+											</span>
+										) : null}
+									</div>
+									{isCollapsible && toggleEntry.expanded ? (
+										<Button
+											type="button"
+											variant="ghost"
+											size="compact"
+											tabIndex={-1}
+											className="gap-0.5 rounded-md px-1.5 py-0 font-normal text-inno-text-subtle hover:text-inno-text"
+											onMouseDown={(event) => event.preventDefault()}
+											onClick={() => onSelect(toggleEntry)}
+										>
+											<span>{t("chat.actionMenu.showLess")}</span>
+											<ChevronUp size={12} aria-hidden="true" />
+										</Button>
+									) : null}
+								</div>
+								{section.items.length === 0 ? (
+									<div className="inno-composer-action-empty px-2.5 py-2 text-xs text-inno-text-muted">{t("chat.actionMenu.skillsEmpty")}</div>
+								) : (
+									section.items.map(({ entry, index }) => renderRow(entry, index))
+								)}
+							</div>
+						);
+					})
 				)}
 			</div>
 			{showFooter ? (
@@ -284,6 +408,10 @@ export function ComposerActionMenu({
 							<span className="inno-composer-action-hint-item inline-flex items-center gap-1.5 whitespace-nowrap">
 								<kbd className="inno-composer-action-kbd inline-flex h-5 min-w-5 items-center justify-center rounded-md bg-inno-surface-muted px-[5px] font-[inherit] text-xs font-medium leading-none text-inno-text">$</kbd>
 								<span>{t("chat.actionMenu.footerSkill")}</span>
+							</span>
+							<span className="inno-composer-action-hint-item inline-flex items-center gap-1.5 whitespace-nowrap">
+								<kbd className="inno-composer-action-kbd inline-flex h-5 min-w-5 items-center justify-center rounded-md bg-inno-surface-muted px-[5px] font-[inherit] text-xs font-medium leading-none text-inno-text">#</kbd>
+								<span>{t("chat.actionMenu.footerMcp")}</span>
 							</span>
 							<span className="inno-composer-action-hint-item inno-composer-action-hint-note inline-flex items-center gap-1.5 whitespace-nowrap text-inno-text-subtle">
 								<Info size={14} />

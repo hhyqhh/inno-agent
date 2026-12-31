@@ -4,6 +4,8 @@ import { useTranslation } from "react-i18next";
 import { ArrowLeft, Check, ListChecks, Plus, RotateCcw, X, Zap } from "lucide-react";
 import type { EngineAttachmentItem, SmartInputEngine } from "./engine.js";
 import type { SlashCommandItem } from "../../../api/commands.js";
+import type { ComposerMcpItem } from "../composer-action-menu-utils.js";
+import { SmartMcpPickerPanel } from "./SmartMcpPickerPanel.js";
 import type { KwRange } from "./rules.js";
 import { computeSmartPanelPlacement, type SmartPanelSide } from "./drag-utils.js";
 import { KIND_LABEL_KEYS, kindFromName, kindFromRule, nameMatchesRule } from "./kinds.js";
@@ -30,11 +32,13 @@ import { useTitleMarquee } from "../../hooks.js";
  */
 
 export interface SmartPanelState {
-	kind: "status" | "fill" | "menu" | "agent";
+	kind: "status" | "fill" | "menu" | "agent" | "mcp";
 	slotId?: number;
 	anchor: { left: number; bottom: number };
 	/** Keyword range that opened an Agent/skill picker. */
 	agentKeyword?: KwRange;
+	/** Keyword range that opened an MCP server picker. */
+	mcpKeyword?: KwRange;
 	/** Context-menu coordinates (kind === "menu"). */
 	x?: number;
 	y?: number;
@@ -55,9 +59,9 @@ interface SmartInputOverlayProps {
 	/** Preferred vertical placement (conversation composers prefer above; welcome prefers below). */
 	preferredSide?: SmartPanelSide;
 	onOpenFilePreview: (path: string) => void;
-	agentCommands: SlashCommandItem[];
-	onSelectAgentCommand: (command: SlashCommandItem) => void;
-	onOpenSkillPanel: (skillName: string) => void;
+	agentCommands: SlashCommandItem[]; onSelectAgentCommand: (command: SlashCommandItem) => void; onOpenSkillPanel: (skillName: string) => void;
+	mcpServers?: ComposerMcpItem[]; mcpEnabled?: boolean; mcpLoading?: boolean;
+	onSelectMcpServer?: (serverName: string) => void; onOpenMcpSettings?: () => void;
 }
 
 const AUTO_CLOSE_MS = 260;
@@ -148,13 +152,12 @@ function agentKeywordFor(keyword: KwRange | undefined): HTMLElement | null {
 }
 
 function panelAnchor(panel: SmartPanelState): HTMLElement | null {
-	if (panel.kind === "agent") {
-		return panel.slotId !== undefined ? chipFor(panel.slotId) : agentKeywordFor(panel.agentKeyword);
-	}
+	if (panel.kind === "agent") return panel.slotId !== undefined ? chipFor(panel.slotId) : agentKeywordFor(panel.agentKeyword);
+	if (panel.kind === "mcp") return panel.slotId !== undefined ? chipFor(panel.slotId) : agentKeywordFor(panel.mcpKeyword);
 	return panel.slotId !== undefined ? chipFor(panel.slotId) : null;
 }
 
-export function SmartInputOverlay({ engine, panel, onClose, onOpenPanel, workspaceFiles, workspaceFilesLoading, attachments, takeAttachment, onWorkspaceHighlight, refreshKey, preferredSide = "bottom", onOpenFilePreview, agentCommands, onSelectAgentCommand, onOpenSkillPanel }: SmartInputOverlayProps) {
+export function SmartInputOverlay({ engine, panel, onClose, onOpenPanel, workspaceFiles, workspaceFilesLoading, attachments, takeAttachment, onWorkspaceHighlight, refreshKey, preferredSide = "bottom", onOpenFilePreview, agentCommands, onSelectAgentCommand, onOpenSkillPanel, mcpServers = [], mcpEnabled = false, mcpLoading = false, onSelectMcpServer, onOpenMcpSettings }: SmartInputOverlayProps) {
 	const { t } = useTranslation();
 	const panelRef = useRef<HTMLDivElement | null>(null);
 	const closeTimer = useRef<number | null>(null);
@@ -199,7 +202,7 @@ export function SmartInputOverlay({ engine, panel, onClose, onOpenPanel, workspa
 
 	const activePanel = panel ?? renderedPanel;
 	const panelIdentity = activePanel
-		? `${activePanel.kind}:${activePanel.slotId ?? ""}:${activePanel.agentKeyword?.start ?? ""}`
+		? `${activePanel.kind}:${activePanel.slotId ?? ""}:${activePanel.agentKeyword?.start ?? activePanel.mcpKeyword?.start ?? ""}`
 		: null;
 
 	// Reset locked placement direction only when switching to a different panel
@@ -208,7 +211,7 @@ export function SmartInputOverlay({ engine, panel, onClose, onOpenPanel, workspa
 		lockedSideRef.current = null;
 	}, [panelIdentity]);
 
-	const slot = activePanel && activePanel.kind !== "agent" && activePanel.slotId !== undefined
+	const slot = activePanel && activePanel.kind !== "agent" && activePanel.kind !== "mcp" && activePanel.slotId !== undefined
 		? engine?.slots.find((entry) => entry.id === activePanel.slotId) ?? null
 		: null;
 	const boundFileCount = slot?.files.length ?? 0;
@@ -263,7 +266,7 @@ export function SmartInputOverlay({ engine, panel, onClose, onOpenPanel, workspa
 		el.dataset.side = placement.side;
 		el.style.left = `${placement.left}px`;
 		el.style.top = `${placement.top}px`;
-	}, [activePanel?.agentKeyword, activePanel?.kind, activePanel?.slotId, cancelClose, preferredSide]);
+	}, [activePanel?.agentKeyword, activePanel?.mcpKeyword, activePanel?.kind, activePanel?.slotId, cancelClose, preferredSide]);
 
 	// The attachment row can wrap to another line without changing the panel
 	// state. Observe the actual composer and chip geometry so the portal follows
@@ -396,6 +399,12 @@ export function SmartInputOverlay({ engine, panel, onClose, onOpenPanel, workspa
 	};
 
 	if (activePanel.kind === "agent") return createPortal(renderAgentPicker(), document.body);
+	if (activePanel.kind === "mcp") {
+		return createPortal(
+			<SmartMcpPickerPanel panelRef={panelRef} className={`${PANEL_BASE_CLASS} inno-smart-panel--mcp box-border w-[min(360px,calc(100vw-32px))]${closingClass}`} headClassName={PANEL_HEAD_CLASS} titleClassName={PANEL_TITLE_CLASS} iconBtnClassName={PANEL_PLUS_BTN_CLASS} pickClassName={PANEL_PICK_CLASS} isSwitch={activePanel.slotId !== undefined} mcpServers={mcpServers} mcpEnabled={mcpEnabled} mcpLoading={mcpLoading} onMouseEnter={cancelClose} onMouseLeave={scheduleClose} onSelectServer={onSelectMcpServer} onOpenSettings={onOpenMcpSettings} onClose={onClose} />,
+			document.body,
+		);
+	}
 	if (!slot) return null;
 
 	const primaryKind = kindFromRule(slot.rule);
@@ -691,6 +700,12 @@ export function SmartInputOverlay({ engine, panel, onClose, onOpenPanel, workspa
 
 	const renderMenu = () => {
 		const items: ContextMenuItem[] = [];
+		if (slot.bubbleType === "mcp") {
+			items.push({ label: t("chat.smartInput.switchMcpTitle", "切换 MCP 服务"), onSelect: () => { const chip = chipFor(slot.id); if (chip) menuNextPanel.current = { kind: "mcp", slotId: slot.id, anchor: rectOf(chip) }; } });
+			if (onOpenMcpSettings) items.push({ label: t("chat.actionMenu.mcpManage", "管理 MCP 服务"), onSelect: onOpenMcpSettings });
+			items.push({ label: t("chat.smartInput.deleteMcpBubble", "删除 MCP 气泡"), danger: true, onSelect: () => engine.removeSlot(slot) });
+			return <ContextMenu x={activePanel.x ?? 0} y={activePanel.y ?? 0} items={items} onClose={() => { const next = menuNextPanel.current; menuNextPanel.current = null; if (next) onOpenPanel(next); else onClose(); }} />;
+		}
 		if (slot.bubbleType === "session") {
 			items.push({
 				label: t("chat.smartInput.deleteSessionBubble", "删除对话气泡"),

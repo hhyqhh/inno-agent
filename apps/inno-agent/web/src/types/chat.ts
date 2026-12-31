@@ -84,10 +84,20 @@ export interface SessionReference {
 	wordIndex: number;
 }
 
+export interface McpReference {
+	/** Configured MCP server name (e.g. `github` or `weather`). */
+	serverName: string;
+	/** Exact visible text placed in the prompt (e.g. `使用 MCP「github」`). */
+	word: string;
+	/** Occurrence index of `word` in the visible message text (0-based). */
+	wordIndex: number;
+}
+
 export interface ChatAttachments {
 	bindings: AttachmentBinding[];
 	loose: AttachmentRef[];
 	sessionRefs?: SessionReference[];
+	mcpRefs?: McpReference[];
 }
 
 export interface ChatToolRecord {

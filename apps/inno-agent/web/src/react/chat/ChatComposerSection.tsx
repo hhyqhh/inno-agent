@@ -449,10 +449,11 @@ export const ChatComposerSection = memo(forwardRef<ChatComposerSectionHandle, Ch
 			openSmartAgentPanel(anchor, { agentKeyword: keyword });
 		}, [openSmartAgentPanel]);
 
-		const openSmartAgentBubblePicker = useCallback((slot: { id: number; agentCommand?: string }, anchor: HTMLElement) => {
-			if (!slot.agentCommand?.startsWith("skill:")) return;
-			openSmartAgentPanel(anchor, { slotId: slot.id });
-		}, [openSmartAgentPanel]);
+		const openSmartMcpPanel = useCallback((anchor: HTMLElement, target: Pick<SmartPanelState, "slotId" | "mcpKeyword">) => {
+			if (!smartInputEnabled || smartSettings?.allowMcpKeywords === false || smartPanelRef.current?.kind === "menu" || document.querySelector(".inno-smart-menu")) return;
+			const rect = anchor.getBoundingClientRect();
+			updateSmartPanel({ kind: "mcp", anchor: { left: rect.left, bottom: rect.bottom }, ...target });
+		}, [smartInputEnabled, smartSettings?.allowMcpKeywords, updateSmartPanel]);
 
 		const cancelSmartHoverTimers = useCallback(() => {
 			if (smartHoverTimer.current !== null) { window.clearTimeout(smartHoverTimer.current); smartHoverTimer.current = null; }
@@ -508,7 +509,9 @@ export const ChatComposerSection = memo(forwardRef<ChatComposerSectionHandle, Ch
 			onOpenStatusPanel: (slot, chip) => openSmartPanel("status", slot, chip),
 			onOpenFillMenu: (slot, chip) => openSmartPanel("fill", slot, chip),
 			onOpenAgentPicker: openSmartAgentPicker,
-			onAgentBubbleClick: openSmartAgentBubblePicker,
+			onOpenMcpPicker: (kw, anchor) => openSmartMcpPanel(anchor, { mcpKeyword: kw }),
+			onAgentBubbleClick: (slot, chip) => { if (slot.agentCommand?.startsWith("skill:")) openSmartAgentPanel(chip, { slotId: slot.id }); },
+			onMcpBubbleClick: (slot, chip) => openSmartMcpPanel(chip, { slotId: slot.id }),
 			onBubbleContextMenu: (event, slot, chip) => {
 				cancelSmartHoverTimers();
 				const rect = chip.getBoundingClientRect();
@@ -593,7 +596,7 @@ export const ChatComposerSection = memo(forwardRef<ChatComposerSectionHandle, Ch
 			inlineImages,
 			pasteBlocks,
 			smartInputEnabled,
-			allowAgentCommands: smartSettings?.allowAgentCommands !== false,
+			allowAgentCommands: smartSettings?.allowAgentCommands !== false, allowMcpKeywords: smartSettings?.allowMcpKeywords !== false,
 			buildSessionInput,
 			onWsError,
 			onPinBottomForSend,
@@ -648,8 +651,7 @@ export const ChatComposerSection = memo(forwardRef<ChatComposerSectionHandle, Ch
 			setActionMenuActiveIndex,
 			handleToggleAttachMenu,
 			handleCloseActionMenu,
-			handleActionMenuSelect,
-			handleKeyDown,
+			handleActionMenuSelect, handleKeyDown, mcpServers, mcpEnabled, mcpLoading, openMcpSettings,
 		} = useComposerMenus({
 			inputRef,
 			fileInputRef,
@@ -671,12 +673,11 @@ export const ChatComposerSection = memo(forwardRef<ChatComposerSectionHandle, Ch
 			setInlineTrigger,
 			setModelPickerOpen,
 			smartInputEnabled,
-			allowAgentCommands: smartSettings?.allowAgentCommands !== false,
+			allowAgentCommands: smartSettings?.allowAgentCommands !== false, allowMcpKeywords: smartSettings?.allowMcpKeywords !== false,
 			interactionBehavior, sendKeyBehavior,
 			setComposerText,
 			pickWorkspaceFiles,
-			handleSend,
-			handleSteerFromComposer,
+			handleSend, handleSteerFromComposer, mcpPickerOpen: smartPanel?.kind === "mcp",
 		});
 
 		const handlePrimarySend = chatIsSending && !isWelcome && interactionBehavior === "steer"
@@ -815,16 +816,9 @@ export const ChatComposerSection = memo(forwardRef<ChatComposerSectionHandle, Ch
 						onClose={closeSmartPanel}
 						onOpenPanel={updateSmartPanel}
 						agentCommands={slashCommands}
-						onSelectAgentCommand={(command) => {
-							const current = smartPanelRef.current;
-							if (current?.kind !== "agent") return;
-							if (current.slotId !== undefined) {
-								engineRef.current?.replaceAgentBubbleCommand(current.slotId, command);
-								return;
-							}
-							if (current.agentKeyword) engineRef.current?.convertAgentKeywordToBubble(current.agentKeyword, command);
-						}}
-						onOpenSkillPanel={onOpenSkillPanel}
+						onSelectAgentCommand={(command) => { const c = smartPanelRef.current; if (c?.kind !== "agent") return; if (c.slotId !== undefined) engineRef.current?.replaceAgentBubbleCommand(c.slotId, command); else if (c.agentKeyword) engineRef.current?.convertAgentKeywordToBubble(c.agentKeyword, command); }}
+						onOpenSkillPanel={onOpenSkillPanel} mcpServers={mcpServers} mcpEnabled={mcpEnabled} mcpLoading={mcpLoading} onOpenMcpSettings={openMcpSettings}
+						onSelectMcpServer={(name) => { const c = smartPanelRef.current; if (c?.kind !== "mcp") return; const w = t("chat.actionMenu.mcpReference", { name }); if (c.slotId !== undefined) engineRef.current?.replaceMcpBubbleServer(c.slotId, name, w); else if (c.mcpKeyword) engineRef.current?.convertMcpKeywordToBubble(c.mcpKeyword, name, w); }}
 						workspaceFiles={workspaceFiles}
 						workspaceFilesLoading={workspaceTreeLoading || (workspaceTree === null && !workspaceTreeError)}
 						attachments={uploads}
@@ -903,7 +897,10 @@ export const ChatComposerSection = memo(forwardRef<ChatComposerSectionHandle, Ch
 					onModelSelect={handleModelSelect}
 					onThinkingLevelChange={handleThinkingLevelChange}
 					onOpenModelSettings={openModelSettings}
-					onToggleAttachMenu={handleToggleAttachMenu}
+					onToggleAttachMenu={() => {
+						closeSmartPanel();
+						handleToggleAttachMenu();
+					}}
 					onCloseAttachMenu={() => setAttachMenuOpen(false)}
 					attachTriggerRef={attachTriggerRef}
 					onPickWorkspaceFiles={pickWorkspaceFiles}
@@ -926,7 +923,7 @@ export const ChatComposerSection = memo(forwardRef<ChatComposerSectionHandle, Ch
 							mode={actionMenuMode}
 							entries={actionMenuEntries}
 							activeIndex={actionMenuActiveIndex}
-							query={inlineTrigger?.query ?? ""}
+							query={inlineTrigger?.query ?? ""} mcpEnabled={mcpEnabled} mcpLoading={mcpLoading}
 							side={isWelcome ? "bottom" : "top"}
 							triggerRef={attachTriggerRef}
 							onSelect={handleActionMenuSelect}

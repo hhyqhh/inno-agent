@@ -152,10 +152,11 @@ export function buildMirrorHtml(
 	for (const range of ranges) {
 		html += appendRange(pos, range.start);
 		if (range.kind === "kw") {
+			const kindClass = range.kw?.kind === "mcp" ? " is-mcp" : range.kw?.kind === "agent" ? " is-agent" : "";
 			html += appendRange(
 				range.start,
 				range.end,
-				`inno-smart-kw${range.kw?.hi ? " is-hi" : ""}`,
+				`inno-smart-kw${range.kw?.hi ? " is-hi" : ""}${kindClass}`,
 				` data-smart-kw-start="${range.start}" data-smart-kw-end="${range.end}"`,
 			);
 		} else {
@@ -384,12 +385,12 @@ export function computeTokenLayout(
 	// NBSPs are internal caret padding only. TOKEN_RE deliberately excludes
 	// ordinary spaces, so a user-entered space after the bubble stays outside
 	// the token and cannot stretch it.
-	const isAgentOrSession = slot.bubbleType === "agent" || slot.bubbleType === "session";
+	const isSpecialChip = slot.bubbleType === "agent" || slot.bubbleType === "session" || slot.bubbleType === "mcp";
 	// Reserve room for the chip's icon/circular slot cap plus gap/padding delta
 	// over `.inno-smart-chip-probe` so the rendered chip never overflows its
 	// right seam into the caret.
-	const adornmentWidth = isAgentOrSession ? 18 : 16;
-	const minChipWidth = isAgentOrSession ? 36 : 44;
+	const adornmentWidth = isSpecialChip ? 18 : 16;
+	const minChipWidth = isSpecialChip ? 36 : 44;
 	const chipWidth = Math.max(minChipWidth, probeTextWidth(hitLayer, chipText, true) + adornmentWidth);
 	const targetWidth = chipWidth + seamPx * 2;
 	const coreWidth = probeTextWidth(hitLayer, core, false);

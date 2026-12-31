@@ -1,14 +1,15 @@
-import type { AttachmentBinding, ChatAttachments, SessionReference } from "../types/chat.js";
+import type { AttachmentBinding, ChatAttachments, McpReference, SessionReference } from "../types/chat.js";
 import { skillMessageFromContent } from "./skill-message-collapse.js";
 
 /**
  * Unified inline-bubble parser for sent user messages.
  *
- * Combines all three smart-input bubble kinds into a single ordered segment
- * stream so they never shadow each other:
+ * Combines all smart-input bubble kinds into a single ordered segment stream
+ * so they never shadow each other:
  *   1. File bindings (`attachments.bindings`)
  *   2. Referenced conversations (`attachments.sessionRefs`)
- *   3. Agent / skill commands (`/skill:<name>` anywhere in the prompt, plus
+ *   3. Targeted MCP servers (`attachments.mcpRefs`)
+ *   4. Agent / skill commands (`/skill:<name>` anywhere in the prompt, plus
  *      leading `/command` tokens such as `/recall`, `/remember`, `/wiki`)
  *
  * Pure and store-free so `MessageBubble`, `AgentTraceTimeline`, smart-input
@@ -19,6 +20,7 @@ type UserMessageSegment =
 	| { kind: "text"; text: string }
 	| { kind: "binding"; binding: AttachmentBinding }
 	| { kind: "sessionRef"; sessionRef: SessionReference }
+	| { kind: "mcpRef"; mcpRef: McpReference }
 	| { kind: "agent"; command: string; raw: string };
 
 export interface UserMessageParseResult {
@@ -27,6 +29,7 @@ export interface UserMessageParseResult {
 	segments: UserMessageSegment[];
 	unplacedBindings: AttachmentBinding[];
 	unplacedSessionRefs: SessionReference[];
+	unplacedMcpRefs: McpReference[];
 	hasInlineBubbles: boolean;
 }
 
@@ -100,7 +103,8 @@ export function hasAnyAttachments(attachments?: ChatAttachments | null): boolean
 	if (!attachments) return false;
 	return attachments.bindings.length > 0
 		|| attachments.loose.length > 0
-		|| (attachments.sessionRefs?.length ?? 0) > 0;
+		|| (attachments.sessionRefs?.length ?? 0) > 0
+		|| (attachments.mcpRefs?.length ?? 0) > 0;
 }
 
 /**
@@ -116,11 +120,13 @@ export function parseUserMessageSegments(
 	type Placement =
 		| { start: number; end: number; priority: 0; kind: "binding"; binding: AttachmentBinding }
 		| { start: number; end: number; priority: 0; kind: "sessionRef"; sessionRef: SessionReference }
+		| { start: number; end: number; priority: 0; kind: "mcpRef"; mcpRef: McpReference }
 		| { start: number; end: number; priority: 1; kind: "agent"; command: string; raw: string };
 
 	const placements: Placement[] = [];
 	const unplacedBindings: AttachmentBinding[] = [];
 	const unplacedSessionRefs: SessionReference[] = [];
+	const unplacedMcpRefs: McpReference[] = [];
 
 	for (const binding of attachments?.bindings ?? []) {
 		const start = nthIndexOf(normalizedText, binding.word, binding.wordIndex);
@@ -140,6 +146,15 @@ export function parseUserMessageSegments(
 		placements.push({ start, end: start + sessionRef.word.length, priority: 0, kind: "sessionRef", sessionRef });
 	}
 
+	for (const mcpRef of attachments?.mcpRefs ?? []) {
+		const start = nthIndexOf(normalizedText, mcpRef.word, mcpRef.wordIndex);
+		if (start === -1) {
+			unplacedMcpRefs.push(mcpRef);
+			continue;
+		}
+		placements.push({ start, end: start + mcpRef.word.length, priority: 0, kind: "mcpRef", mcpRef });
+	}
+
 	for (const cmd of findAgentCommandRanges(normalizedText)) {
 		placements.push({ start: cmd.start, end: cmd.end, priority: 1, kind: "agent", command: cmd.command, raw: cmd.raw });
 	}
@@ -152,6 +167,7 @@ export function parseUserMessageSegments(
 		if (placement.start < cursor) {
 			if (placement.kind === "binding") unplacedBindings.push(placement.binding);
 			else if (placement.kind === "sessionRef") unplacedSessionRefs.push(placement.sessionRef);
+			else if (placement.kind === "mcpRef") unplacedMcpRefs.push(placement.mcpRef);
 			continue;
 		}
 		accepted.push(placement);
@@ -168,6 +184,8 @@ export function parseUserMessageSegments(
 			segments.push({ kind: "binding", binding: placement.binding });
 		} else if (placement.kind === "sessionRef") {
 			segments.push({ kind: "sessionRef", sessionRef: placement.sessionRef });
+		} else if (placement.kind === "mcpRef") {
+			segments.push({ kind: "mcpRef", mcpRef: placement.mcpRef });
 		} else {
 			segments.push({ kind: "agent", command: placement.command, raw: placement.raw });
 		}
@@ -177,6 +195,6 @@ export function parseUserMessageSegments(
 		segments.push({ kind: "text", text: normalizedText.slice(cursor) });
 	}
 
-	const hasInlineBubbles = accepted.length > 0 || unplacedBindings.length > 0 || unplacedSessionRefs.length > 0;
-	return { normalizedText, segments, unplacedBindings, unplacedSessionRefs, hasInlineBubbles };
+	const hasInlineBubbles = accepted.length > 0 || unplacedBindings.length > 0 || unplacedSessionRefs.length > 0 || unplacedMcpRefs.length > 0;
+	return { normalizedText, segments, unplacedBindings, unplacedSessionRefs, unplacedMcpRefs, hasInlineBubbles };
 }

@@ -204,15 +204,16 @@ describe("createChatStore follow-up queue", () => {
 		expect(steps[0]).toMatchObject({ kind: "steer", status: "completed", text: "改成英文版 参考对话「参考记录」", attachments: steerAttachments });
 	});
 
-	it("counts bound files and sessionRefs in FollowUpQueueBar attachment badge", () => {
+	it("counts bound files, sessionRefs, and mcpRefs in FollowUpQueueBar attachment badge", () => {
 		const item: FollowUpItem = {
 			id: "fu-bound",
 			sessionId: "s1",
-			prompt: "请看这份 pdf 和 参考对话「架构评审」",
+			prompt: "请看这份 pdf 和 参考对话「架构评审」 使用 MCP「github」",
 			attachments: {
 				bindings: [{ word: "pdf", wordIndex: 0, files: [{ path: "a.pdf", kind: "pdf", source: "workspace" }] }],
 				loose: [{ path: "b.txt", kind: "file", source: "workspace" }],
 				sessionRefs: [{ sessionId: "s-arch", name: "架构评审", word: "参考对话「架构评审」", wordIndex: 0 }],
+				mcpRefs: [{ serverName: "github", word: "使用 MCP「github」", wordIndex: 0 }],
 			},
 			createdAt: Date.now(),
 		};
@@ -229,8 +230,8 @@ describe("createChatStore follow-up queue", () => {
 				/>
 			</TooltipProvider>,
 		);
-		// 1 bound file + 1 loose file + 1 sessionRef = 3
-		expect(screen.getByText("3")).toBeTruthy();
+		// 1 bound file + 1 loose file + 1 sessionRef + 1 mcpRef = 4
+		expect(screen.getByText("4")).toBeTruthy();
 	});
 
 	it("withdraws a pending steer via DELETE and keeps trace intact when already consumed (409)", async () => {

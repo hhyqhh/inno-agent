@@ -23,7 +23,8 @@ export interface FollowUpQueueBarProps {
 function attachmentCountForItem(item: FollowUpItem): number {
 	const boundFileCount = item.attachments?.bindings?.reduce((total, binding) => total + binding.files.length, 0) ?? 0;
 	const sessionRefCount = item.attachments?.sessionRefs?.length ?? 0;
-	return (item.images?.length ?? 0) + (item.attachments?.loose?.length ?? 0) + boundFileCount + sessionRefCount;
+	const mcpRefCount = item.attachments?.mcpRefs?.length ?? 0;
+	return (item.images?.length ?? 0) + (item.attachments?.loose?.length ?? 0) + boundFileCount + sessionRefCount + mcpRefCount;
 }
 
 interface FollowUpQueueRowProps {

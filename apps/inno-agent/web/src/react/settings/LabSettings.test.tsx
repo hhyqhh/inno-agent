@@ -29,6 +29,7 @@ function setupSettings() {
 				allowDrag: true,
 				allowRightClick: true,
 				allowAgentCommands: true,
+				allowMcpKeywords: true,
 				rules: [],
 			},
 		} as InnoSettings,

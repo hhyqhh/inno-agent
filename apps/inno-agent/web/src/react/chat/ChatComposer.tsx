@@ -381,6 +381,7 @@ export function ChatComposer({
 						className={`inno-composer-textarea block max-h-none w-full flex-none resize-none overflow-hidden rounded-none border-0 bg-transparent align-top text-[var(--inno-text)] shadow-none outline-none placeholder:text-[var(--inno-text-subtle)] focus:border-0 focus:shadow-none focus:outline-none focus-visible:border-0 focus-visible:shadow-none focus-visible:outline-none disabled:opacity-60 ${conversationMode ? "min-h-16 px-2 py-2 text-sm leading-5" : "min-h-[clamp(64px,10.4vh,94px)] px-1.5 py-1.5 text-base leading-[1.6] @max-[620px]/welcome:text-sm"}`}
 						placeholder={placeholder}
 						rows={2}
+						spellCheck={!smartInputEnabled}
 						onKeyDown={onKeyDown}
 						onInput={onInput}
 						onCompositionStart={onCompositionStart}

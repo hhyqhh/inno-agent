@@ -1,13 +1,13 @@
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
-import { BookmarkPlus, BookOpen, History, MessageSquare, TerminalSquare } from "lucide-react";
-import type { AttachmentBinding, AttachmentRef, ChatAttachments, SessionReference } from "../../types/chat.js";
+import { BookmarkPlus, BookOpen, History, MessageSquare, Plug, TerminalSquare } from "lucide-react";
+import type { AttachmentBinding, AttachmentRef, ChatAttachments, McpReference, SessionReference } from "../../types/chat.js";
 import { parseUserMessageSegments } from "../../utils/user-message-segments.js";
 import { FileName } from "../FileName.js";
 import { FileTypeIcon } from "../FileTypeIcon.js";
 import { PopoverSurface } from "../ui/PopoverSurface.js";
-import { Tooltip } from "../ui/index.js";
+import { Button, Tooltip } from "../ui/index.js";
 import { computeSmartPanelPosition } from "./smart-input/drag-utils.js";
 import { KIND_LABEL_KEYS } from "./smart-input/kinds.js";
 
@@ -106,6 +106,48 @@ function SessionRefBubble({
 				>
 					{inner}
 				</button>
+			</Tooltip>
+		);
+	}
+	return (
+		<Tooltip label={fullName} tier="passive">
+			<span className={`${bubbleClassName} cursor-default`} aria-label={fullName}>
+				{inner}
+			</span>
+		</Tooltip>
+	);
+}
+
+function McpRefBubble({
+	mcpRef,
+	onOpenMcp,
+}: {
+	mcpRef: McpReference;
+	onOpenMcp?: (serverName: string) => void;
+}) {
+	const fullName = mcpRef.serverName.trim() || mcpRef.word;
+	const displayName = truncateSessionBubbleLabel(fullName);
+	const bubbleClassName = "inno-smart-ref-word inno-smart-mcp-ref-bubble inno-smart-mcp-surface inline-flex items-center align-middle mx-px box-border h-5 gap-[3px] pl-1.5 pr-[7px] rounded-full border border-[color-mix(in_srgb,var(--inno-smart-mcp-bc,#10b981)_60%,transparent)] bg-[color-mix(in_srgb,var(--inno-smart-mcp-bc,#10b981)_12%,var(--inno-surface))] text-inno-micro font-medium leading-[18px] whitespace-nowrap text-[color-mix(in_srgb,var(--inno-smart-mcp-bc,#10b981)_78%,var(--inno-text))] shadow-[0_1px_2px_color-mix(in_srgb,var(--inno-text)_8%,transparent)] max-w-[min(100%,24rem)] transition-[background,border-color] duration-[var(--inno-dur-fast)] ease-inno-out [&>svg]:shrink-0 [&>svg]:w-[11px] [&>svg]:h-[11px] hover:bg-[color-mix(in_srgb,var(--inno-smart-mcp-bc,#10b981)_18%,var(--inno-surface))] hover:border-[var(--inno-smart-mcp-bc,#10b981)]";
+	const inner = (
+		<>
+			<Plug size={11} strokeWidth={1.85} aria-hidden="true" />
+			<span className="inno-smart-mcp-ref-name overflow-hidden text-ellipsis">{displayName}</span>
+		</>
+	);
+	if (onOpenMcp) {
+		return (
+			<Tooltip label={fullName} tier="passive">
+				<Button
+					type="button"
+					variant="ghost"
+					size="compact"
+					shape="pill"
+					className={`${bubbleClassName} min-h-0 [html[data-ui-scale=compact]_&]:min-h-0 font-[inherit] text-left enabled:hover:bg-[color-mix(in_srgb,var(--inno-smart-mcp-bc,#10b981)_18%,var(--inno-surface))] enabled:hover:text-[color-mix(in_srgb,var(--inno-smart-mcp-bc,#10b981)_78%,var(--inno-text))]`}
+					aria-label={fullName}
+					onClick={() => onOpenMcp(mcpRef.serverName)}
+				>
+					{inner}
+				</Button>
 			</Tooltip>
 		);
 	}
@@ -249,6 +291,7 @@ export function UserMessageContent({
 	onOpenFile,
 	onOpenSkill,
 	onOpenSession,
+	onOpenMcp,
 	collapseToFirstLine = false,
 }: {
 	content: string;
@@ -257,6 +300,7 @@ export function UserMessageContent({
 	onOpenFile?: AttachmentOpenHandler;
 	onOpenSkill?: (skillName: string) => void;
 	onOpenSession?: (sessionId: string) => void;
+	onOpenMcp?: (serverName: string) => void;
 	collapseToFirstLine?: boolean;
 }) {
 	const parsed = useMemo(
@@ -301,6 +345,7 @@ export function UserMessageContent({
 	const isPureLeadingAgentCommand = looseFiles.length === 0
 		&& parsed.unplacedBindings.length === 0
 		&& parsed.unplacedSessionRefs.length === 0
+		&& parsed.unplacedMcpRefs.length === 0
 		&& parsed.segments.length >= 1
 		&& parsed.segments.length <= 2
 		&& parsed.segments[0]?.kind === "agent"
@@ -336,12 +381,17 @@ export function UserMessageContent({
 		</div>
 	) : null;
 
-	const trailingBubbles = (parsed.unplacedBindings.length > 0 || parsed.unplacedSessionRefs.length > 0) ? (
+	const trailingBubbles = (parsed.unplacedBindings.length > 0 || parsed.unplacedSessionRefs.length > 0 || parsed.unplacedMcpRefs.length > 0) ? (
 		<div className="mt-1.5 flex flex-wrap gap-1.5">
 			{parsed.unplacedBindings.map(renderBinding)}
 			{parsed.unplacedSessionRefs.map((sessionRef) => (
 				<span key={`session-${sessionRef.sessionId}-${sessionRef.wordIndex}`} className="inno-smart-ref-inline inline whitespace-normal">
 					<SessionRefBubble sessionRef={sessionRef} onOpenSession={onOpenSession} />
+				</span>
+			))}
+			{parsed.unplacedMcpRefs.map((mcpRef) => (
+				<span key={`mcp-${mcpRef.serverName}-${mcpRef.wordIndex}`} className="inno-smart-ref-inline inline whitespace-normal">
+					<McpRefBubble mcpRef={mcpRef} onOpenMcp={onOpenMcp} />
 				</span>
 			))}
 		</div>
@@ -356,6 +406,13 @@ export function UserMessageContent({
 					return (
 						<span key={`session-${segment.sessionRef.sessionId}-${index}`} className="inno-smart-ref-inline inline whitespace-normal">
 							<SessionRefBubble sessionRef={segment.sessionRef} onOpenSession={onOpenSession} />
+						</span>
+					);
+				}
+				if (segment.kind === "mcpRef") {
+					return (
+						<span key={`mcp-${segment.mcpRef.serverName}-${index}`} className="inno-smart-ref-inline inline whitespace-normal">
+							<McpRefBubble mcpRef={segment.mcpRef} onOpenMcp={onOpenMcp} />
 						</span>
 					);
 				}

@@ -1,4 +1,4 @@
-import type { AttachmentBinding, AttachmentRef, SessionReference } from "../../../types/chat.js";
+import type { AttachmentBinding, AttachmentRef, McpReference, SessionReference } from "../../../types/chat.js";
 import type { SmartInputRule } from "../../../types/settings.js";
 import { getOversizedFiles } from "../../../utils/upload-limits.js";
 import { findAgentCommandRanges } from "../../../utils/user-message-segments.js";
@@ -6,8 +6,11 @@ import { kindFromName, nameMatchesRule } from "./kinds.js";
 import {
 	agentRule,
 	buildOutgoing as buildOutgoingPure,
+	mcpRule,
 	normalizeAgentCommand,
 	sessionRule,
+	tokenRegexFor,
+	type KwRange,
 	type OutgoingSlot,
 } from "./rules.js";
 import type { EngineAttachmentItem, Slot } from "./types.js";
@@ -146,16 +149,97 @@ export class SlotBindingsController {
 		this.host.sync();
 	}
 
+	insertMcpAsBubble(
+		serverName: string,
+		word: string,
+		start?: number,
+		end?: number,
+		enabled = true,
+	): Slot | null {
+		if (!enabled) return null;
+		const name = serverName.trim();
+		const trimmedWord = word.trim();
+		if (!name || !trimmedWord) return null;
+		const ta = this.host.textarea;
+		const value = ta.value;
+		const boundedStart = Math.max(0, Math.min(value.length, start ?? ta.selectionStart ?? value.length));
+		const boundedEnd = Math.max(boundedStart, Math.min(value.length, end ?? ta.selectionEnd ?? boundedStart));
+		const nextChar = value[boundedEnd];
+		const suffixSpace = nextChar && /\s/.test(nextChar) ? "" : " ";
+		const slot: Slot = {
+			id: this.host.nextSlotId(),
+			word: trimmedWord,
+			rule: mcpRule(name, trimmedWord),
+			files: [],
+			bubbleType: "mcp",
+			mcpRef: { name },
+			_spawn: true,
+			_agentSpacer: suffixSpace.length > 0,
+		};
+		const slots = this.host.getSlots();
+		slots.push(slot);
+		const { token } = this.host.buildToken(slot);
+		const inserted = token + suffixSpace;
+		ta.value = value.slice(0, boundedStart) + inserted + value.slice(boundedEnd);
+		const caret = boundedStart + inserted.length;
+		ta.focus({ preventScroll: true });
+		ta.setSelectionRange(caret, caret);
+		this.host.sync();
+		return slot;
+	}
+
+	convertMcpKeywordToBubble(kw: KwRange, serverName: string, word: string, enabled = true): Slot | null {
+		if (!enabled || kw.kind !== "mcp") return null;
+		const ta = this.host.textarea;
+		if (ta.value.slice(kw.start, kw.end) !== kw.word) return null;
+		return this.insertMcpAsBubble(serverName, word, kw.start, kw.end, enabled);
+	}
+
+	replaceMcpBubbleServer(slotOrId: Slot | number, serverName: string, word: string, enabled = true): Slot | null {
+		if (!enabled) return null;
+		const name = serverName.trim();
+		const trimmedWord = word.trim();
+		if (!name || !trimmedWord) return null;
+		const slot = typeof slotOrId === "number"
+			? this.host.getSlots().find((entry) => entry.id === slotOrId)
+			: slotOrId;
+		if (!slot || slot.bubbleType !== "mcp") return null;
+		const ta = this.host.textarea;
+		const match = tokenRegexFor(slot.id).exec(ta.value);
+		if (!match) return null;
+		const start = match.index;
+		const oldEnd = start + match[0].length;
+		const value = ta.value;
+		const selectionStart = ta.selectionStart ?? oldEnd;
+		const selectionEnd = ta.selectionEnd ?? selectionStart;
+		slot.mcpRef = { name };
+		slot.word = trimmedWord;
+		slot.rule = mcpRule(name, trimmedWord);
+		const { token } = this.host.buildToken(slot);
+		ta.value = value.slice(0, start) + token + value.slice(oldEnd);
+		const mapPosition = (position: number): number => {
+			if (position <= start) return position;
+			if (position >= oldEnd) return position - (oldEnd - start) + token.length;
+			return start + token.length;
+		};
+		ta.focus({ preventScroll: true });
+		ta.setSelectionRange(mapPosition(selectionStart), mapPosition(selectionEnd));
+		this.host.sync();
+		return slot;
+	}
+
 	restoreBindings(
 		bindings: AttachmentBinding[],
 		options?: {
 			sessionRefs?: SessionReference[];
+			mcpRefs?: McpReference[];
 			restoreAgentCommands?: boolean;
 		},
 	): AttachmentRef[] {
 		const sessionRefs = options?.sessionRefs ?? [];
+		const mcpRefs = options?.mcpRefs ?? [];
 		const restoreAgentCommands = options?.restoreAgentCommands === true;
-		if (bindings.length === 0 && sessionRefs.length === 0 && !restoreAgentCommands) return [];
+		if (bindings.length === 0 && sessionRefs.length === 0 && mcpRefs.length === 0 && !restoreAgentCommands) return [];
 		const currentSlots = this.host.getSlots();
 		if (currentSlots.length > 0) {
 			this.host.restoreAllTokens();
@@ -181,6 +265,7 @@ export class SlotBindingsController {
 		type Placement =
 			| { start: number; end: number; priority: 0; kind: "binding"; binding: AttachmentBinding }
 			| { start: number; end: number; priority: 0; kind: "session"; sessionRef: SessionReference }
+			| { start: number; end: number; priority: 0; kind: "mcp"; mcpRef: McpReference }
 			| { start: number; end: number; priority: 1; kind: "agent"; command: string };
 
 		const placements: Placement[] = [];
@@ -197,6 +282,11 @@ export class SlotBindingsController {
 			const start = findOccurrence(sessionRef.word, sessionRef.wordIndex);
 			if (start === -1) continue;
 			placements.push({ start, end: start + sessionRef.word.length, priority: 0, kind: "session", sessionRef });
+		}
+		for (const mcpRef of mcpRefs) {
+			const start = findOccurrence(mcpRef.word, mcpRef.wordIndex);
+			if (start === -1) continue;
+			placements.push({ start, end: start + mcpRef.word.length, priority: 0, kind: "mcp", mcpRef });
 		}
 		if (restoreAgentCommands) {
 			for (const range of findAgentCommandRanges(value)) {
@@ -254,6 +344,15 @@ export class SlotBindingsController {
 					bubbleType: "session",
 					sessionRef: { id: placement.sessionRef.sessionId, name: placement.sessionRef.name },
 				};
+			} else if (placement.kind === "mcp") {
+				slot = {
+					id: this.host.nextSlotId(),
+					word: placement.mcpRef.word,
+					rule: mcpRule(placement.mcpRef.serverName, placement.mcpRef.word),
+					files: [],
+					bubbleType: "mcp",
+					mcpRef: { name: placement.mcpRef.serverName },
+				};
 			} else {
 				const agentCommand = normalizeAgentCommand(placement.command);
 				slot = {
@@ -285,6 +384,7 @@ export class SlotBindingsController {
 				word: slot.word,
 				bubbleType: slot.bubbleType,
 				sessionRef: slot.sessionRef,
+				mcpRef: slot.mcpRef,
 				files: slot.files.map((file) => ({
 					uid: file.uid,
 					name: file.name,

@@ -39,6 +39,7 @@ export interface ActiveAssistantTurnProps {
 	onOpenAttachment?: AttachmentOpenHandler;
 	onOpenSkill?: (skillName: string) => void;
 	onOpenSession?: (sessionId: string) => void;
+	onOpenMcp?: (serverName: string) => void;
 	taskProcessDisplay?: TaskProcessDisplay;
 	onCancelPendingSteer?: (steerId: string) => Promise<boolean> | boolean;
 	showRetry?: boolean;
@@ -81,6 +82,7 @@ export const ActiveAssistantTurn = memo(function ActiveAssistantTurn({
 	onOpenAttachment,
 	onOpenSkill,
 	onOpenSession,
+	onOpenMcp,
 	taskProcessDisplay,
 	onCancelPendingSteer,
 	showRetry = false,
@@ -240,6 +242,7 @@ export const ActiveAssistantTurn = memo(function ActiveAssistantTurn({
 				onOpenAttachment={onOpenAttachment}
 				onOpenSkill={onOpenSkill}
 				onOpenSession={onOpenSession}
+				onOpenMcp={onOpenMcp}
 				taskProcessDisplay={resolvedTaskProcessDisplay}
 				onCancelPendingSteer={resolvedCancelPendingSteer}
 				showRetry={!isLive && showRetry}

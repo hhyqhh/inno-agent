@@ -768,6 +768,115 @@ describe("SmartInputEngine token editing", () => {
 		}]);
 	});
 
+	it("inserts, switches, removes, and restores MCP bubbles alongside other bubble types", () => {
+		const { engine, textarea, hitLayer } = makeEngine("请用 #git 查询并参考 连接器", undefined, undefined, true, []);
+		engine.attach();
+
+		const inserted = engine.insertMcpAsBubble("github", "使用 MCP「github」", 3, 7);
+		expect(inserted).toMatchObject({
+			bubbleType: "mcp",
+			word: "使用 MCP「github」",
+			mcpRef: { name: "github" },
+		});
+		expect(hitLayer.querySelector(".inno-smart-chip.is-mcp")?.textContent).toContain("github");
+
+		engine.replaceMcpBubbleServer(inserted!.id, "weather", "使用 MCP「weather」");
+		const outgoing = engine.buildOutgoing();
+		expect(outgoing.visibleText).toBe("请用 使用 MCP「weather」 查询并参考 连接器");
+		expect(outgoing.mcpRefs).toEqual([{
+			serverName: "weather",
+			word: "使用 MCP「weather」",
+			wordIndex: 0,
+		}]);
+
+		const unplaced = engine.restoreBindings([], {
+			mcpRefs: [{ serverName: "weather", word: "使用 MCP「weather」", wordIndex: 0 }],
+		});
+		expect(unplaced).toEqual([]);
+		expect(engine.slots[0]?.bubbleType).toBe("mcp");
+
+		engine.removeSlot(engine.slots[0]!);
+		expect(engine.slots).toHaveLength(0);
+		expect(textarea.value).not.toContain("使用 MCP");
+	});
+
+	it("detects mcp and 连接器 keywords (ignoring identifier substrings) and converts them into MCP bubbles", () => {
+		const opened: KwRange[] = [];
+		const textarea = document.createElement("textarea");
+		const mirror = document.createElement("div");
+		const hitLayer = document.createElement("div");
+		textarea.value = "用 MCP 查天气，或通过连接器查询，不要匹配 my_mcp";
+		document.body.append(textarea, mirror, hitLayer);
+		const engine = new SmartInputEngine({
+			textarea,
+			mirror,
+			hitLayer,
+			labels: () => ({ kwHitTitle: "", mcpKwHitTitle: "pick mcp" }),
+			data: {
+				getSettings: () => ({ enabled: true, allowDrag: true, allowRightClick: false, allowAgentCommands: false }),
+				getRules: () => [],
+				takeAttachment: () => undefined,
+				returnAttachment: () => undefined,
+			},
+			callbacks: {
+				onChange: () => undefined,
+				onSlotsSnapshot: () => undefined,
+				onOpenStatusPanel: () => undefined,
+				onOpenFillMenu: () => undefined,
+				onOpenMcpPicker: (kw) => opened.push(kw),
+				onBubbleContextMenu: () => undefined,
+				onWorkspaceHighlight: () => undefined,
+			},
+		});
+		engine.attach();
+
+		const hits = Array.from(hitLayer.querySelectorAll<HTMLElement>(".inno-smart-kw-hit.is-mcp"));
+		expect(hits).toHaveLength(2);
+		hits[0]!.click();
+		expect(opened).toHaveLength(1);
+		expect(opened[0]).toMatchObject({ kind: "mcp", word: "MCP" });
+
+		engine.convertMcpKeywordToBubble(opened[0]!, "weather", "使用 MCP「weather」");
+		expect(engine.buildOutgoing().mcpRefs).toEqual([{
+			serverName: "weather",
+			word: "使用 MCP「weather」",
+			wordIndex: 0,
+		}]);
+		expect(engine.buildOutgoing().visibleText).toBe("用 使用 MCP「weather」 查天气，或通过连接器查询，不要匹配 my_mcp");
+	});
+
+	it("skips MCP keyword detection and bubble insertion when allowMcpKeywords is false", () => {
+		const textarea = document.createElement("textarea");
+		const mirror = document.createElement("div");
+		const hitLayer = document.createElement("div");
+		textarea.value = "用 MCP 和 连接器 查询";
+		document.body.append(textarea, mirror, hitLayer);
+		const engine = new SmartInputEngine({
+			textarea,
+			mirror,
+			hitLayer,
+			labels: () => ({ kwHitTitle: "" }),
+			data: {
+				getSettings: () => ({ enabled: true, allowDrag: true, allowRightClick: false, allowAgentCommands: false, allowMcpKeywords: false }),
+				getRules: () => [],
+				takeAttachment: () => undefined,
+				returnAttachment: () => undefined,
+			},
+			callbacks: {
+				onChange: () => undefined,
+				onSlotsSnapshot: () => undefined,
+				onOpenStatusPanel: () => undefined,
+				onOpenFillMenu: () => undefined,
+				onBubbleContextMenu: () => undefined,
+				onWorkspaceHighlight: () => undefined,
+			},
+		});
+		engine.attach();
+
+		expect(hitLayer.querySelectorAll(".inno-smart-kw-hit.is-mcp")).toHaveLength(0);
+		expect(engine.insertMcpAsBubble("github", "使用 MCP「github」", 0, 0)).toBeNull();
+	});
+
 	it("keeps keyword hit targets aligned when a selection splits an earlier keyword span", () => {
 		const rules = [makeRule("pdf"), makeRule("文档")];
 		const { engine, textarea, mirror, hitLayer } = makeEngine("查看 pdf 和 文档 内容", undefined, undefined, true, rules);

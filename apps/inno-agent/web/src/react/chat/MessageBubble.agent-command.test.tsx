@@ -96,14 +96,15 @@ describe("sent Agent command bubbles", () => {
 		expect(document.querySelector(".inno-message-actions")).toBeNull();
 	});
 
-	it("renders clickable session reference bubbles and coexisting skill + file bubbles", () => {
+	it("renders clickable session reference, MCP, skill, and file bubbles together", () => {
 		const onOpenSession = vi.fn();
 		const onOpenSkill = vi.fn();
+		const onOpenMcp = vi.fn();
 		render(
 			<MessageBubble
 				message={{
 					role: "user",
-					content: "请结合 参考对话「Python print常见误区练习」 和这份 pdf 再用 /skill:ppt 总结",
+					content: "请结合 参考对话「Python print常见误区练习」 使用 MCP「github」 和这份 pdf 再用 /skill:ppt 总结",
 					timestamp: Date.now(),
 					attachments: {
 						bindings: [{ word: "pdf", wordIndex: 0, files: [{ path: "notes.pdf", kind: "pdf", source: "workspace" }] }],
@@ -114,10 +115,16 @@ describe("sent Agent command bubbles", () => {
 							word: "参考对话「Python print常见误区练习」",
 							wordIndex: 0,
 						}],
+						mcpRefs: [{
+							serverName: "github",
+							word: "使用 MCP「github」",
+							wordIndex: 0,
+						}],
 					},
 				}}
 				onOpenSession={onOpenSession}
 				onOpenSkill={onOpenSkill}
+				onOpenMcp={onOpenMcp}
 			/>,
 		);
 
@@ -126,6 +133,12 @@ describe("sent Agent command bubbles", () => {
 		expect(sessionBtn?.textContent).toContain("Python print常见误区练习");
 		fireEvent.click(sessionBtn!);
 		expect(onOpenSession).toHaveBeenCalledWith("sess-python-1.jsonl");
+
+		const mcpBtn = document.querySelector<HTMLButtonElement>(".inno-smart-mcp-ref-bubble");
+		expect(mcpBtn).not.toBeNull();
+		expect(mcpBtn?.textContent).toContain("github");
+		fireEvent.click(mcpBtn!);
+		expect(onOpenMcp).toHaveBeenCalledWith("github");
 
 		const fileBubble = document.querySelector<HTMLElement>(".inno-smart-file-ref-bubble");
 		expect(fileBubble?.textContent).toContain("pdf");

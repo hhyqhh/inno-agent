@@ -2,7 +2,7 @@ import { stat } from "node:fs/promises";
 import { logger } from "../logger.js";
 import { resolveContainedPathAsync } from "../utils/path-safety.js";
 import { normalizeWorkspaceRelativePath } from "../utils/file-helpers.js";
-import type { AttachmentBinding, AttachmentFileKind, AttachmentRef, ChatAttachments, SessionReference } from "../shared/attachments.js";
+import type { AttachmentBinding, AttachmentFileKind, AttachmentRef, ChatAttachments, McpReference, SessionReference } from "../shared/attachments.js";
 
 export type { ChatAttachments };
 
@@ -22,6 +22,22 @@ const MAX_BINDINGS = 32;
 const MAX_FILES_PER_BINDING = 16;
 const MAX_LOOSE = 64;
 const MAX_SESSION_REFS = 16;
+const MAX_MCP_REFS = 16;
+const MAX_MCP_SERVER_NAME_LEN = 128;
+
+function parseMcpRef(raw: unknown): McpReference | null {
+	if (!raw || typeof raw !== "object") return null;
+	const record = raw as Record<string, unknown>;
+	const serverName = typeof record.serverName === "string" ? record.serverName.trim() : "";
+	const word = typeof record.word === "string" ? record.word.trim() : "";
+	if (!serverName || !word || serverName.length > MAX_MCP_SERVER_NAME_LEN) return null;
+	// Reject control characters and bracket/delimiter chars to keep the prompt context block unambiguous.
+	if (/[\r\n\t\0[\]]/.test(serverName)) return null;
+	const wordIndex = typeof record.wordIndex === "number" && Number.isInteger(record.wordIndex) && record.wordIndex >= 0
+		? record.wordIndex
+		: 0;
+	return { serverName, word, wordIndex };
+}
 
 function parseSessionRef(raw: unknown): SessionReference | null {
 	if (!raw || typeof raw !== "object") return null;
@@ -66,6 +82,7 @@ export function parseChatAttachments(raw: unknown): ChatAttachments | null {
 	const bindingsRaw = Array.isArray(record.bindings) ? record.bindings : [];
 	const looseRaw = Array.isArray(record.loose) ? record.loose : [];
 	const sessionRefsRaw = Array.isArray(record.sessionRefs) ? record.sessionRefs : [];
+	const mcpRefsRaw = Array.isArray(record.mcpRefs) ? record.mcpRefs : [];
 
 	const bindings: AttachmentBinding[] = [];
 	for (const entry of bindingsRaw.slice(0, MAX_BINDINGS)) {
@@ -93,8 +110,18 @@ export function parseChatAttachments(raw: unknown): ChatAttachments | null {
 		.map(parseSessionRef)
 		.filter((ref): ref is SessionReference => ref !== null);
 
-	if (bindings.length === 0 && loose.length === 0 && sessionRefs.length === 0) return null;
-	return sessionRefs.length > 0 ? { bindings, loose, sessionRefs } : { bindings, loose };
+	const mcpRefs = mcpRefsRaw
+		.slice(0, MAX_MCP_REFS)
+		.map(parseMcpRef)
+		.filter((ref): ref is McpReference => ref !== null);
+
+	if (bindings.length === 0 && loose.length === 0 && sessionRefs.length === 0 && mcpRefs.length === 0) return null;
+	return {
+		bindings,
+		loose,
+		...(sessionRefs.length > 0 ? { sessionRefs } : {}),
+		...(mcpRefs.length > 0 ? { mcpRefs } : {}),
+	};
 }
 
 /** Async variant for request hot paths to avoid blocking `statSync` loops. */
@@ -135,9 +162,12 @@ export async function validateChatAttachmentsAsync(
 		}),
 	)).filter((file): file is AttachmentRef => file !== null);
 
-	return attachments.sessionRefs?.length
-		? { bindings, loose, sessionRefs: attachments.sessionRefs }
-		: { bindings, loose };
+	return {
+		bindings,
+		loose,
+		...(attachments.sessionRefs?.length ? { sessionRefs: attachments.sessionRefs } : {}),
+		...(attachments.mcpRefs?.length ? { mcpRefs: attachments.mcpRefs } : {}),
+	};
 }
 
 /**
@@ -153,6 +183,7 @@ export function buildAttachmentContext(attachments: ChatAttachments): string {
 	});
 	const looseLines = attachments.loose.map((file) => `- ${file.path}`);
 	const sessionRefLines = (attachments.sessionRefs ?? []).map((ref) => `- 「${ref.name}」（sessionId: ${ref.sessionId}）`);
+	const mcpRefLines = Array.from(new Set((attachments.mcpRefs ?? []).map((ref) => ref.serverName))).map((name) => `- ${name}`);
 
 	const blocks: string[] = [];
 	if (bindingLines.length > 0 || looseLines.length > 0) {
@@ -167,6 +198,9 @@ export function buildAttachmentContext(attachments: ChatAttachments): string {
 	}
 	if (sessionRefLines.length > 0) {
 		blocks.push(`[用户本轮引用的历史对话（如需查阅原对话详情，请结合标题与 sessionId 使用回忆/会话检索工具定位）：\n${sessionRefLines.join("\n")}]`);
+	}
+	if (mcpRefLines.length > 0) {
+		blocks.push(`[用户本轮指定优先使用的 MCP 服务（请通过 mcp 工具按需发现并调用对应服务器的能力；若服务器尚未连接或需要授权，请按工具返回引导处理）：\n${mcpRefLines.join("\n")}]`);
 	}
 	return blocks.join("\n\n");
 }

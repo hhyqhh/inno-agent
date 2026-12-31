@@ -481,6 +481,12 @@ export function SmartInputContent() {
 					control={<Switch checked={draft.allowAgentCommands} disabled={masterDisabled || state.isSaving} onChange={(value) => patchConfig({ allowAgentCommands: value })} />}
 					disabled={masterDisabled}
 				/>
+				<SettingsRow
+					label={t("settings.smartInput.allowMcpKeywords", "允许 MCP（连接器）转气泡")}
+					description={t("settings.smartInput.allowMcpKeywordsDesc", "输入 mcp 或“连接器”可选择 MCP 服务；通过 + 或 # 也可生成 MCP 气泡")}
+					control={<Switch checked={draft.allowMcpKeywords !== false} disabled={masterDisabled || state.isSaving} onChange={(value) => patchConfig({ allowMcpKeywords: value })} />}
+					disabled={masterDisabled}
+				/>
 			</SettingsCard>
 
 			<SettingsCard className={`inno-smart-set-card p-5 ${masterDisabled ? "opacity-60" : ""}`}>

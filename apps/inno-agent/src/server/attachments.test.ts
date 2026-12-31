@@ -42,6 +42,7 @@ describe("normalizeSmartInputConfig", () => {
 		expect(config.allowDrag).toBe(true);
 		expect(config.allowRightClick).toBe(true);
 		expect(config.allowAgentCommands).toBe(true);
+		expect(config.allowMcpKeywords).toBe(true);
 		expect(config.rules).toEqual(DEFAULT_SMART_INPUT_RULES);
 	});
 
@@ -52,6 +53,11 @@ describe("normalizeSmartInputConfig", () => {
 	it("keeps Agent command bubbles enabled unless explicitly disabled", () => {
 		expect(normalizeSmartInputConfig({ allowAgentCommands: true }).allowAgentCommands).toBe(true);
 		expect(normalizeSmartInputConfig({ allowAgentCommands: false }).allowAgentCommands).toBe(false);
+	});
+
+	it("keeps MCP keyword bubbles enabled unless explicitly disabled", () => {
+		expect(normalizeSmartInputConfig({ allowMcpKeywords: true }).allowMcpKeywords).toBe(true);
+		expect(normalizeSmartInputConfig({ allowMcpKeywords: false }).allowMcpKeywords).toBe(false);
 	});
 
 	it("dedupes keywords, normalizes extensions and keeps an intentionally empty rule list", () => {
@@ -303,5 +309,32 @@ describe("attachments sidecar store", () => {
 		const context = buildAttachmentContext(validated);
 		expect(context).toContain("Python print常见误区练习");
 		expect(context).toContain("2026-07-12_abc.jsonl");
+	});
+
+	it("parses, validates, deduplicates, and formats mcpRefs with soft-guidance context", async () => {
+		const parsed = parseChatAttachments({
+			bindings: [],
+			loose: [],
+			mcpRefs: [
+				{ serverName: "github", word: "使用 MCP「github」", wordIndex: 0 },
+				{ serverName: "github", word: "使用 MCP「github」", wordIndex: 1 },
+				{ serverName: "bad\nname", word: "bad", wordIndex: 0 },
+				{ serverName: "bad[name]", word: "bad", wordIndex: 0 },
+			],
+		});
+		expect(parsed).toEqual({
+			bindings: [],
+			loose: [],
+			mcpRefs: [
+				{ serverName: "github", word: "使用 MCP「github」", wordIndex: 0 },
+				{ serverName: "github", word: "使用 MCP「github」", wordIndex: 1 },
+			],
+		});
+
+		const validated = await validateChatAttachmentsAsync(parsed!, dataDir);
+		expect(validated.mcpRefs).toEqual(parsed!.mcpRefs);
+		const context = buildAttachmentContext(validated);
+		expect(context).toContain("MCP 服务");
+		expect(context.match(/- github/g)).toHaveLength(1);
 	});
 });

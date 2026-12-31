@@ -24,7 +24,9 @@ export interface UseSmartInputOptions {
 	onOpenStatusPanel: EngineCallbacks["onOpenStatusPanel"];
 	onOpenFillMenu: EngineCallbacks["onOpenFillMenu"];
 	onOpenAgentPicker?: EngineCallbacks["onOpenAgentPicker"];
+	onOpenMcpPicker?: EngineCallbacks["onOpenMcpPicker"];
 	onAgentBubbleClick?: EngineCallbacks["onAgentBubbleClick"];
+	onMcpBubbleClick?: EngineCallbacks["onMcpBubbleClick"];
 	onBubbleContextMenu: EngineCallbacks["onBubbleContextMenu"];
 	onBubbleClose?: EngineCallbacks["onBubbleClose"];
 	onChipHover?: EngineCallbacks["onChipHover"];
@@ -78,6 +80,7 @@ export function useSmartInput(options: UseSmartInputOptions) {
 		const labels = () => ({
 			kwHitTitle: t("chat.smartInput.kwHitTitle", "点击转为文件气泡，或拖文件悬停 1 秒自动转换"),
 			agentKwHitTitle: t("chat.smartInput.agentKwHitTitle", "点击选择 Agent 命令"),
+			mcpKwHitTitle: t("chat.smartInput.mcpKwHitTitle", "点击选择 MCP 服务"),
 			agentCommandRecallHint: t("chat.smartInput.agentCommandRecallHint", "查找并回顾以前的对话"),
 			agentCommandRememberHint: t("chat.smartInput.agentCommandRememberHint", "将关于你的信息保存到记忆中"),
 			agentCommandWikiHint: t("chat.smartInput.agentCommandWikiHint", "在知识库中查找相关资料"),
@@ -104,6 +107,7 @@ export function useSmartInput(options: UseSmartInputOptions) {
 						allowDrag: settings?.allowDrag !== false,
 						allowRightClick: settings?.allowRightClick !== false,
 						allowAgentCommands: settings?.allowAgentCommands !== false,
+						allowMcpKeywords: settings?.allowMcpKeywords !== false,
 					};
 				},
 				getRules: (): SmartInputRule[] => optionsRef.current.getSettings()?.rules ?? [],
@@ -116,7 +120,9 @@ export function useSmartInput(options: UseSmartInputOptions) {
 				onOpenStatusPanel: (...args) => optionsRef.current.onOpenStatusPanel(...args),
 				onOpenFillMenu: (...args) => optionsRef.current.onOpenFillMenu(...args),
 				onOpenAgentPicker: (...args) => optionsRef.current.onOpenAgentPicker?.(...args),
+				onOpenMcpPicker: (...args) => optionsRef.current.onOpenMcpPicker?.(...args),
 				onAgentBubbleClick: (...args) => optionsRef.current.onAgentBubbleClick?.(...args),
+				onMcpBubbleClick: (...args) => optionsRef.current.onMcpBubbleClick?.(...args),
 				onBubbleContextMenu: (...args) => optionsRef.current.onBubbleContextMenu(...args),
 				onBubbleClose: (...args) => optionsRef.current.onBubbleClose?.(...args),
 				onChipHover: (...args) => optionsRef.current.onChipHover?.(...args),

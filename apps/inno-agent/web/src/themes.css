@@ -145,6 +145,7 @@
 	--inno-thinking-max-gradient: linear-gradient(90deg, #007cf0 0%, #7c3aed 48%, #f43f5e 100%);
 	--inno-smart-agent-bc: #8b5cf6;
 	--inno-smart-session-bc: var(--smart-type-session, #0ea5e9);
+	--inno-smart-mcp-bc: var(--smart-type-mcp, #10b981);
 
 	/* Fallback shadcn/Streamdown semantic CSS variables mapped to Inno tokens
 	   so portals and utilities outside `.inno-markdown` still resolve cleanly. */

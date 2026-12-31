@@ -54,6 +54,7 @@ export interface AgentTraceTimelineProps {
 	onOpenAttachment?: AttachmentOpenHandler;
 	onOpenSkill?: (skillName: string) => void;
 	onOpenSession?: (sessionId: string) => void;
+	onOpenMcp?: (serverName: string) => void;
 	/** Render text records in their original position among process records. */
 	showText?: boolean;
 	/** Keep the streaming DOM shape (per-block wrappers, animation off) for
@@ -114,6 +115,7 @@ export const AgentTraceTimeline = memo(function AgentTraceTimeline({
 	onOpenAttachment,
 	onOpenSkill,
 	onOpenSession,
+	onOpenMcp,
 	showText = false,
 	liveBodies = false,
 	animateSettleOnMount = false,
@@ -419,6 +421,7 @@ export const AgentTraceTimeline = memo(function AgentTraceTimeline({
 					onOpenAttachment={onOpenAttachment}
 					onOpenSkill={onOpenSkill}
 					onOpenSession={onOpenSession}
+					onOpenMcp={onOpenMcp}
 				/>
 				<TraceCollapsible open={isPending}>
 					<PendingSteerBar

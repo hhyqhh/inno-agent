@@ -18,8 +18,12 @@ export type PromptRunOutcome =
 	| { type: "error"; error: unknown; fullText?: string }
 	| { type: "aborted"; reason: string; error?: unknown; fullText?: string };
 
+export type ExecutionLane = "interactive" | "background";
+
 export interface PromptRunLifecycle {
 	token?: string;
+	/** Scheduling lane for pool concurrency control (defaults to "interactive"). */
+	lane?: ExecutionLane;
 	shouldStart?: () => boolean | Promise<boolean>;
 	isCancellationRequested?: () => boolean;
 	onStart?: () => void | Promise<void>;

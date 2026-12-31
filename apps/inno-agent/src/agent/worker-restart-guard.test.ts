@@ -1,5 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { HARD_MAX_WORKERS, resolveEffectiveMaxWorkers, WorkerRestartGuard } from "./worker-restart-guard.js";
+import {
+	computeMemoryMaxWorkers,
+	HARD_MAX_WORKERS,
+	parseCgroupMemoryLimitBytes,
+	resolveBackgroundMaxWorkers,
+	resolveEffectiveMaxWorkers,
+	resolveHardMaxWorkers,
+	WorkerRestartGuard,
+} from "./worker-restart-guard.js";
 
 beforeEach(() => vi.useFakeTimers());
 afterEach(() => {
@@ -9,11 +17,33 @@ afterEach(() => {
 
 describe("worker-restart-guard", () => {
 	it("caps Infinity at HARD_MAX_WORKERS while preserving finite limits", () => {
-		expect(HARD_MAX_WORKERS).toBeGreaterThanOrEqual(8);
+		expect(HARD_MAX_WORKERS).toBeGreaterThanOrEqual(1);
 		expect(HARD_MAX_WORKERS).toBeLessThanOrEqual(16);
 		expect(resolveEffectiveMaxWorkers(Number.POSITIVE_INFINITY)).toBe(HARD_MAX_WORKERS);
 		expect(resolveEffectiveMaxWorkers(3)).toBe(3);
 		expect(resolveEffectiveMaxWorkers(1)).toBe(1);
+	});
+
+	it("parses cgroup memory limits and bounds hard max workers by CPU and RAM", () => {
+		const GiB = 1024 * 1024 * 1024;
+		expect(parseCgroupMemoryLimitBytes("max\n")).toBeUndefined();
+		expect(parseCgroupMemoryLimitBytes("9223372036854771712\n")).toBeUndefined();
+		expect(parseCgroupMemoryLimitBytes("not-a-number")).toBeUndefined();
+		expect(parseCgroupMemoryLimitBytes(String(4 * GiB))).toBe(4 * GiB);
+
+		expect(computeMemoryMaxWorkers(2 * GiB)).toBe(1);
+		expect(computeMemoryMaxWorkers(4 * GiB)).toBe(4);
+		expect(computeMemoryMaxWorkers(8 * GiB)).toBe(9);
+		expect(resolveHardMaxWorkers(8, 4 * GiB)).toBe(4);
+		expect(resolveHardMaxWorkers(2, 64 * GiB)).toBe(8);
+		expect(resolveHardMaxWorkers(16, 64 * GiB)).toBe(16);
+	});
+
+	it("reserves one interactive slot only when effective capacity >= 2", () => {
+		expect(resolveBackgroundMaxWorkers(1)).toBe(1);
+		expect(resolveBackgroundMaxWorkers(2)).toBe(1);
+		expect(resolveBackgroundMaxWorkers(3)).toBe(2);
+		expect(resolveBackgroundMaxWorkers(5)).toBe(4);
 	});
 
 	it("applies exponential backoff and trips circuit breaker after max consecutive failures", async () => {

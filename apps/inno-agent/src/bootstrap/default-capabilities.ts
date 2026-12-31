@@ -66,6 +66,7 @@ export const createDefaultCapabilities: AgentCapabilityFactory = (
 			l2Memory,
 			ctx.getActiveWorkspaceDir,
 			ctx.getAllowedReadDirs,
+			ctx.l2IndexWriter,
 		),
 	);
 

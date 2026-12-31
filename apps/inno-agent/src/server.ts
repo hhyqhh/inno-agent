@@ -8,8 +8,9 @@ import { stopWordPreviews } from "./office/word-preview.js";
 import { applyRuntimeEnvironment, isEagerBootEnabled, isUnauthenticatedNonLoopbackAllowed, parseRuntimeArgs, resolveRuntimePaths, resolveServerHost } from "./runtime.js";
 import { createServerApp } from "./server-app.js";
 import { installFetchLogger } from "./utils/fetch-logger.js";
-import { logger } from "./logger.js";
+import { logger, sanitizeHomePath } from "./logger.js";
 import { createGracefulShutdownHandler, installProcessFallbacks } from "./utils/process-fallback.js";
+import { acquireRuntimeOwnerLease } from "./utils/runtime-owner-lease.js";
 
 // bodyTimeout: 15 min safety net for LLM provider requests.
 // headersTimeout: keep undici's 300s default so a hung provider cannot stall forever.
@@ -21,6 +22,20 @@ const paths = resolveRuntimePaths(parsed.options);
 // Defer LibreOffice PATH scanning until after the HTTP server is listening so
 // cold startup is not blocked by walking every directory in PATH.
 await applyRuntimeEnvironment(paths);
+
+// Acquire an exclusive long-lived owner lease for `dataDir` before opening
+// StateDb, CronScheduler, or WorkerPoolExecutor so two server instances on
+// different ports cannot corrupt the same data directory.
+let ownerLease: Awaited<ReturnType<typeof acquireRuntimeOwnerLease>>;
+try {
+	ownerLease = await acquireRuntimeOwnerLease(paths.dataDir);
+} catch (err) {
+	logger.error(
+		{ err, dataDir: sanitizeHomePath(paths.dataDir) },
+		"Refusing to start: failed to acquire runtime owner lease",
+	);
+	process.exit(1);
+}
 
 // Port and host are resolved before lazy bootstrap (`--host > INNO_HOST > server.host > 127.0.0.1`).
 const port = parsed.options.port
@@ -58,6 +73,7 @@ installProcessFallbacks({
 	onFatal: () => {
 		clearParentWatchdog();
 		try { app.cleanupSync(); } catch { /* best effort */ }
+		try { ownerLease.releaseSync(); } catch { /* best effort */ }
 		try { app.server.close(); } catch { /* best effort */ }
 		try { app.wss.close(); } catch { /* best effort */ }
 	},
@@ -82,7 +98,9 @@ const gracefulShutdown = createGracefulShutdownHandler({
 	exit: (code) => {
 		const deadline = setTimeout(() => process.exit(code), exitDeadlineMs);
 		deadline.unref();
-		void app.cleanupAsync().finally(() => process.exit(code));
+		void app.cleanupAsync()
+			.finally(() => ownerLease.release())
+			.finally(() => process.exit(code));
 	},
 });
 
@@ -140,6 +158,7 @@ if (isDesktopShutdown && process.env.INNO_STDIN_SHUTDOWN === "1") {
 process.once("exit", () => {
 	clearParentWatchdog();
 	stopWordPreviews();
+	ownerLease.releaseSync();
 });
 process.on("SIGTERM", gracefulShutdown);
 process.on("SIGINT", gracefulShutdown);

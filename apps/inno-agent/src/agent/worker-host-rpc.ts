@@ -9,7 +9,9 @@ import { randomUUID } from "node:crypto";
 import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
 import type { UnoCallResult } from "../office/uno-sidecar.js";
 import { getUnoSidecar } from "../office/uno-sidecar.js";
+import { logger } from "../logger.js";
 import type { UnoCaller } from "./office-tools.js";
+import type { L2IndexWriter } from "./tools/l2-tools.js";
 import type {
 	HostRpcService,
 	MasterToWorkerMessage,
@@ -40,6 +42,7 @@ export interface MasterHostRpcDeps {
 	onMcpCall?: (toolName: string, params?: Record<string, unknown>, meta?: HostRpcCallMeta) => Promise<unknown>;
 	onConfigCall?: (method: string, params?: Record<string, unknown>, meta?: HostRpcCallMeta) => Promise<unknown>;
 	onSkillsCall?: (method: string, params?: Record<string, unknown>, meta?: HostRpcCallMeta) => Promise<unknown>;
+	onL2Call?: (method: string, params?: Record<string, unknown>, meta?: HostRpcCallMeta) => Promise<unknown>;
 	onL3Call?: (method: string, params?: Record<string, unknown>, meta?: HostRpcCallMeta) => Promise<unknown>;
 	onMcpStatusCall?: (method: string, params?: Record<string, unknown>, meta?: HostRpcCallMeta) => Promise<unknown>;
 }
@@ -71,6 +74,10 @@ export function createMasterHostRpcDispatcher(deps: MasterHostRpcDeps = {}): Hos
 			case "skills": {
 				if (!deps.onSkillsCall) return { ok: true };
 				return deps.onSkillsCall(method, params, meta);
+			}
+			case "l2": {
+				if (!deps.onL2Call) throw new Error("L2 HostRpc handler not configured");
+				return deps.onL2Call(method, params, meta);
 			}
 			case "l3": {
 				if (!deps.onL3Call) throw new Error("L3 HostRpc handler not configured");
@@ -203,6 +210,28 @@ export function createRemoteUnoCaller(client: WorkerHostRpcClient): UnoCaller {
 				return await client.call<UnoCallResult<T>>("uno", method, params);
 			} catch (err) {
 				return { ok: false, error: err instanceof Error ? err.message : String(err) };
+			}
+		},
+	};
+}
+
+/**
+ * Adapt a `WorkerHostRpcClient` into an `L2IndexWriter` proxied to Master so
+ * workers never write `index.db` directly. `reconcile()` stays non-throwing to
+ * match `L2Memory.reconcile()`.
+ */
+export function createRemoteL2IndexWriter(client: WorkerHostRpcClient): L2IndexWriter {
+	return {
+		async indexPageByPath(wikiPath: string): Promise<void> {
+			await client.call("l2", "indexPageByPath", { wikiPath });
+		},
+		async reconcile(): Promise<boolean> {
+			try {
+				const result = await client.call<{ ok?: boolean }>("l2", "reconcile");
+				return Boolean(result?.ok);
+			} catch (err) {
+				logger.warn({ err }, "remote L2 reconcile HostRpc failed");
+				return false;
 			}
 		},
 	};

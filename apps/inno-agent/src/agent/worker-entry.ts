@@ -46,6 +46,7 @@ import { QuestionBridge, type QuestionBridgeResult } from "./question-bridge.js"
 import { SessionEditError } from "./session-file-ops.js";
 import {
 	createRemoteHostTools,
+	createRemoteL2IndexWriter,
 	createRemoteUnoCaller,
 	createWorkerHostRpcClient,
 } from "./worker-host-rpc.js";
@@ -206,7 +207,9 @@ async function handleMasterMessage(msg: MasterToWorkerMessage): Promise<void> {
 						persistDefaultModel: async (provider, model) => {
 							await rpcClient.call("config", "persistDefaultModel", { provider, model });
 						},
-						// Master owns serialized L3 indexing on `turn:done` to prevent SQLITE_BUSY.
+						// Master owns serialized L3 indexing on `turn:done` and L2 index writes
+						// via `host_rpc: l2` to prevent cross-process SQLITE_BUSY stalls.
+						l2IndexWriter: createRemoteL2IndexWriter(rpcClient),
 						disableL3TurnIndexing: true,
 					},
 				});

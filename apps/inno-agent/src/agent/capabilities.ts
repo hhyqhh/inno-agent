@@ -4,6 +4,7 @@ import type { RuntimePaths } from "../runtime.js";
 import type { ChannelRegistry } from "../channels/channel.js";
 import type { ChannelName } from "../channels/types.js";
 import type { WorkspaceRegistry } from "../workspace/workspace-registry.js";
+import type { L2IndexWriter } from "./tools/l2-tools.js";
 
 /**
  * Runtime context passed to a capability factory when assembling domain tools,
@@ -19,6 +20,8 @@ export interface AgentCapabilityContext {
 	onSkillsChanged?: () => void;
 	getActiveWorkspaceDir: () => string;
 	getAllowedReadDirs?: () => Promise<string[]> | string[];
+	/** Optional L2 retrieval-index writer override (Master HostRpc proxy in workers). */
+	l2IndexWriter?: L2IndexWriter;
 }
 
 interface AgentPromptContextInput {

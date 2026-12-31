@@ -1,15 +1,82 @@
-import { cpus } from "node:os";
+import { readFileSync } from "node:fs";
+import { cpus, totalmem } from "node:os";
 import { logger } from "../logger.js";
+
+/** Memory reserved for Master, HTTP/SSE, SQLite, and OS overhead when capping workers. */
+export const DEFAULT_HOST_MEMORY_RESERVE_MB = 1_024;
+/** Estimated peak working set per Node worker (V8 heap limit is 1024 MB). */
+export const DEFAULT_WORKER_MEMORY_ESTIMATE_MB = 768;
+
+/**
+ * Parse a Linux cgroup memory limit file (`memory.max` for v2,
+ * `memory.limit_in_bytes` for v1). Returns `undefined` for `"max"`,
+ * invalid strings, or kernel sentinel values indicating no limit.
+ */
+export function parseCgroupMemoryLimitBytes(raw: string | null | undefined): number | undefined {
+	if (!raw) return undefined;
+	const trimmed = raw.trim().toLowerCase();
+	if (!trimmed || trimmed === "max") return undefined;
+	if (!/^\d+$/.test(trimmed)) return undefined;
+	const bytes = Number(trimmed);
+	// Ignore kernel "unlimited" sentinels (e.g. 2^63 - 4096 on cgroup v1).
+	if (!Number.isSafeInteger(bytes) || bytes <= 0 || bytes >= 1e15) return undefined;
+	return bytes;
+}
+
+/**
+ * Detect effective total memory bytes, honoring Linux cgroup v2/v1 container
+ * limits so Docker/K8s deployments do not size worker pools against host RAM.
+ */
+export function readTotalMemoryBytes(): number {
+	const hostTotal = totalmem();
+	if (process.platform !== "linux") return hostTotal;
+	for (const path of ["/sys/fs/cgroup/memory.max", "/sys/fs/cgroup/memory/memory.limit_in_bytes"]) {
+		try {
+			const limit = parseCgroupMemoryLimitBytes(readFileSync(path, "utf-8"));
+			if (limit !== undefined) return Math.min(hostTotal, limit);
+		} catch {
+			// Fall through to the next cgroup path or host totalmem().
+		}
+	}
+	return hostTotal;
+}
+
+/** Compute the safe worker count supported by total system/container RAM. */
+export function computeMemoryMaxWorkers(
+	totalMemoryBytes = readTotalMemoryBytes(),
+	options?: { reserveMb?: number; perWorkerMb?: number },
+): number {
+	const totalMb = totalMemoryBytes / (1024 * 1024);
+	const reserveMb = options?.reserveMb ?? DEFAULT_HOST_MEMORY_RESERVE_MB;
+	const perWorkerMb = options?.perWorkerMb ?? DEFAULT_WORKER_MEMORY_ESTIMATE_MB;
+	return Math.max(1, Math.floor((totalMb - reserveMb) / perWorkerMb));
+}
+
+/** Resolve the safety ceiling applied when `maxWorkers` is `"unlimited"`. */
+export function resolveHardMaxWorkers(cpuCount = cpus().length, totalMemoryBytes = readTotalMemoryBytes()): number {
+	const cpuCap = Math.max(8, Math.min(16, cpuCount * 2));
+	const memCap = computeMemoryMaxWorkers(totalMemoryBytes);
+	return Math.max(1, Math.min(cpuCap, memCap));
+}
 
 /**
  * Safety ceiling applied when `maxWorkers` is configured as `"unlimited"`
- * (`Infinity`). Keeps API/UI semantics as `"unlimited"` while preventing a
- * burst of concurrent sessions from forking unbounded Electron-Node workers.
+ * (`Infinity`). Bounded by both CPU count and host/container memory so a
+ * burst of concurrent sessions cannot OOM the server or Electron host.
  */
-export const HARD_MAX_WORKERS = Math.max(8, Math.min(16, cpus().length * 2));
+export const HARD_MAX_WORKERS = resolveHardMaxWorkers();
 
 export function resolveEffectiveMaxWorkers(maxWorkers: number, hardMax = HARD_MAX_WORKERS): number {
 	return maxWorkers === Number.POSITIVE_INFINITY ? hardMax : maxWorkers;
+}
+
+/**
+ * Reserve at least one slot for interactive Web/IM turns whenever pool capacity
+ * is >= 2 so background Cron jobs cannot starve real-time chat. When capacity
+ * is 1, both lanes share the single slot to avoid starving scheduled work.
+ */
+export function resolveBackgroundMaxWorkers(effectiveCap: number): number {
+	return effectiveCap >= 2 ? effectiveCap - 1 : 1;
 }
 
 export interface WorkerRestartGuardOptions {

@@ -15,7 +15,7 @@ import type { AuthorizerVerdict, PermissionAskDetails } from "./permission-bridg
 import type { QuestionBridgeResult } from "./question-bridge.js";
 import type { ProtocolErrorCode } from "./turn-events.js";
 
-export type HostRpcService = "uno" | "channel" | "host_tool" | "mcp" | "config" | "skills" | "l3" | "mcp_status";
+export type HostRpcService = "uno" | "channel" | "host_tool" | "mcp" | "config" | "skills" | "l2" | "l3" | "mcp_status";
 
 export type RemoteToolExposure = "direct" | "model-only" | "codemode" | "deferred";
 

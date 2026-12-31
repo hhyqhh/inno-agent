@@ -8,6 +8,7 @@ import type { SessionContextUsage } from "../shared/context-usage.js";
 import { resolveChatThinkingLevel } from "../shared/thinking-settings.js";
 import type { PermissionBridge } from "./permission-bridge.js";
 import type { StreamEventCallback } from "./pi-runner.js";
+import type { ExecutionLane } from "./prompt-queue.js";
 import type { QuestionBridge } from "./question-bridge.js";
 import type { HostRpcDispatchFn, MasterHostRpcDeps } from "./worker-host-rpc.js";
 import type {
@@ -28,6 +29,10 @@ export interface WorkerPoolOptions {
 	steerTimeoutMs?: number;
 	readyTimeoutMs?: number;
 	sessionOpTimeoutMs?: number;
+	/** Maximum queued worker waiters before backpressure rejection (default: 64). */
+	maxWaiters?: number;
+	/** Maximum time a waiter may sit in the pool queue before timing out (default: 120s). */
+	waitTimeoutMs?: number;
 	/** Override worker script path (defaults to compiled `worker-entry.js` beside this module). */
 	workerEntryPath?: string;
 	/** Optional resolver mapping sessionPath -> workspace cwd when caller omits cwdOverride. */
@@ -92,8 +97,26 @@ interface PendingSteerHandle {
 export interface WorkerWaiter {
 	sessionId: string;
 	turnId?: string;
+	lane?: ExecutionLane;
 	resolve: (worker: WorkerRecord) => void;
 	reject: (err: Error) => void;
+}
+
+export type WorkerPoolBackpressureReason = "queue_full" | "wait_timeout";
+
+/**
+ * Raised when the pool queue rejects or times out a waiter under saturation.
+ * Kept distinct from `QueueTaskCancelledError` so callers report an error
+ * instead of misclassifying backpressure as user cancellation.
+ */
+export class WorkerPoolBackpressureError extends Error {
+	readonly reason: WorkerPoolBackpressureReason;
+
+	constructor(reason: WorkerPoolBackpressureReason, message: string) {
+		super(message);
+		this.name = "WorkerPoolBackpressureError";
+		this.reason = reason;
+	}
 }
 
 export interface WorkerRecord {
@@ -103,6 +126,7 @@ export interface WorkerRecord {
 	readyPromise: Promise<void>;
 	readyTimer?: ReturnType<typeof setTimeout> | null;
 	busy: boolean;
+	activeLane?: ExecutionLane | null;
 	stale: boolean;
 	startupFailed?: boolean;
 	lastSessionId: string | null;
@@ -119,6 +143,8 @@ export interface WorkerRecord {
 export const DEFAULT_STEER_TIMEOUT_MS = 3_000;
 export const DEFAULT_WORKER_READY_TIMEOUT_MS = 30_000;
 export const DEFAULT_SESSION_OP_TIMEOUT_MS = 30_000;
+export const DEFAULT_MAX_WAITERS = 64;
+export const DEFAULT_WAIT_TIMEOUT_MS = 120_000;
 
 /**
  * Force-kill a Worker along with any descendant processes (`bash`, `pi-sandbox`,
@@ -188,4 +214,31 @@ export function sessionIdFromPath(sessionPath: string): string {
 
 export function modelKeyFromTarget(target?: TurnTargetModel): string | undefined {
 	return target?.provider && target?.modelId ? `${target.provider}:${target.modelId}` : undefined;
+}
+
+/**
+ * Strip Master-only configuration and secrets before sending `InnoConfig` to
+ * Worker subprocesses over IPC (`worker:init` / `config:sync`). Workers only
+ * need model/tool/plugin settings; `config.mcp` is retained only when Workers
+ * load local `pi-mcp-adapter` (`disableLocalMcp !== true`).
+ */
+export function sanitizeConfigForWorker(
+	config: InnoConfig,
+	options?: { disableLocalMcp?: boolean },
+): InnoConfig {
+	const {
+		feishu: _feishu,
+		channels: _channels,
+		bridge: _bridge,
+		github: _github,
+		contentHub: _contentHub,
+		server: _server,
+		ui: _ui,
+		maxConcurrentSessions: _maxConcurrentSessions,
+		mcp,
+		...rest
+	} = config;
+	return options?.disableLocalMcp
+		? (rest as InnoConfig)
+		: ({ ...rest, ...(mcp !== undefined ? { mcp } : {}) } as InnoConfig);
 }

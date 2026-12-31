@@ -59,6 +59,16 @@ function uniquePaths(paths: string[]): string[] {
 }
 
 /**
+ * Minimal write surface used by `l2_archive` to keep the L2 retrieval index in
+ * sync. In worker-pool mode, Workers inject a HostRpc proxy so Master remains
+ * the sole writer of `index.db` (preventing cross-process `SQLITE_BUSY` stalls).
+ */
+export interface L2IndexWriter {
+	indexPageByPath(wikiPath: string): Promise<void>;
+	reconcile(): Promise<boolean>;
+}
+
+/**
  * Create L2 Wiki memory tools for the Inno Agent.
  * When `isEnabled` is provided and returns false, the archive/query tools
  * short-circuit to a disabled notice without touching the knowledge base.
@@ -67,6 +77,8 @@ function uniquePaths(paths: string[]): string[] {
  * `getActiveWorkspaceDir` resolves relative file paths for the current
  * session; server callers must keep this dynamic because sessions can switch
  * workspaces without recreating the extension.
+ * `indexWriter` overrides index mutations (e.g. Master HostRpc proxy in workers)
+ * while `l2Memory` continues to serve read-only retrieval queries.
  */
 export function createL2Tools(
 	l2DataDir: string,
@@ -74,6 +86,7 @@ export function createL2Tools(
 	l2Memory: L2Memory = getL2Memory(l2DataDir),
 	getActiveWorkspaceDir?: () => string,
 	getAllowedReadDirs?: () => Promise<readonly string[]> | readonly string[],
+	indexWriter: L2IndexWriter = l2Memory,
 ): ToolDefinition[] {
 	const l2DisabledResult = () => ({
 		content: [{ type: "text" as const, text: "L2 Wiki 知识库已在设置中关闭，当前不归档也不检索知识库内容。" }],
@@ -408,14 +421,14 @@ export function createL2Tools(
 					let retrievalIndexFailed = false;
 						for (const wikiPath of entry.wikiPages) {
 							try {
-								await l2Memory.indexPageByPath(wikiPath);
+								await indexWriter.indexPageByPath(wikiPath);
 							} catch (err) {
 								retrievalIndexFailed = true;
 								logger.warn({ err, wikiPath, source: params.title }, "l2_archive: retrieval index update failed");
 							}
 						}
 						if (retrievalIndexFailed) {
-							const reconciled = typeof l2Memory.reconcile === "function" && await l2Memory.reconcile();
+							const reconciled = typeof indexWriter.reconcile === "function" && await indexWriter.reconcile();
 							if (!reconciled) logger.warn({ source: params.title }, "l2_archive: retrieval index remains out of sync");
 						}
 					try {

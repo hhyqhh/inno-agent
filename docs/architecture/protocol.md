@@ -95,11 +95,12 @@ Master（`WorkerPoolExecutor`）与子进程（`worker-entry.ts`）通过 Node `
 | **Worker → Master** | `turn:event` / `turn:done` | 转发归一化事件；`turn:done` 附带 `status`、`ProtocolErrorCode` 与最新 `contextUsage` 快照 |
 | **Worker → Master** | `turn:steer_result` / `turn:cancel_steer_result` / `session:op_result` / `config:sync_result` | 返回异步控制及带 `reqId` 的 `config:sync`（`ok` / `error`）操作结果 |
 | **Worker → Master** | `bridge:question_ask` / `bridge:permission_ask` | 请求 Master 向对应 `(sessionId, turnId)` 推送提问或审批卡片 |
-| **Worker → Master** | `host_rpc:call` | 代理调用 Master 共享服务：`uno`、`channel`、`host_tool`、`mcp`、`config`、`skills`、`l3`、`mcp_status` |
+| **Worker → Master** | `host_rpc:call` | 代理调用 Master 共享服务：`uno`、`channel`、`host_tool`、`mcp`、`config`、`skills`、`l2`（`indexPageByPath` / `reconcile` 单写收归 Master）、`l3`、`mcp_status` |
 
 ### 并发与生命周期约定
 
 - **同会话串行、跨会话并发**：每个 `sessionId` 拥有独立 FIFO 队列；删除会话、分支编辑前先执行 `quiesceSession(sessionId)` 排空在途轮次，结束后再 `resumeSession(sessionId)`。
+- **协议扩展纪律**：新增 Master ↔ Worker 跨进程能力优先通过通用 `host_rpc:call` 通道接入，避免持续扩张顶层 `MasterToWorkerMessage` / `WorkerToMasterMessage` 判别联合。
 - **Electron 停机预算**：`INNO_DESKTOP=1` 时，`electron/server-process.js` 退出强杀上限为 `4.5s`；Master 分层预留 `serverCloseTimeoutMs = 1.5s`、`exitDeadlineMs = 2.2s`、Worker 宽限 `1.2s`，并在 `fork` 时透传 `ELECTRON_RUN_AS_NODE=1`。
 
 ---

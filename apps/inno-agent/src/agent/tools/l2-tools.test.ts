@@ -466,4 +466,31 @@ describe("l2_archive", () => {
 		expect(relAttempt.details).toMatchObject({ error: "path_outside_workspace" });
 		expect(parseDocumentMock).not.toHaveBeenCalled();
 	});
+
+	it("delegates indexPageByPath and reconcile to injected indexWriter without writing through l2Memory", async () => {
+		const root = makeTempDir();
+		const memory = {
+			...fakeMemory(root),
+			reconcile: vi.fn().mockResolvedValue(true),
+		} as unknown as L2Memory;
+		const indexWriter = {
+			indexPageByPath: vi.fn().mockRejectedValueOnce(new Error("rpc write failed")).mockResolvedValue(undefined),
+			reconcile: vi.fn().mockResolvedValue(true),
+		};
+
+		const tool = createL2Tools(root, undefined, memory, undefined, undefined, indexWriter)[0];
+		const result = await (tool.execute as (...args: any[]) => Promise<any>)(
+			"call-writer",
+			{ title: "代理写入测试", content: "正文内容", sourceType: "markdown" },
+			undefined,
+			undefined,
+			{ model: undefined, modelRegistry: undefined },
+		);
+
+		expect(result.details).toMatchObject({ wikiPagePath: expect.any(String) });
+		expect(indexWriter.indexPageByPath).toHaveBeenCalled();
+		expect(indexWriter.reconcile).toHaveBeenCalledTimes(1);
+		expect(memory.indexPageByPath).not.toHaveBeenCalled();
+		expect(memory.reconcile).not.toHaveBeenCalled();
+	});
 });

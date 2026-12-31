@@ -368,6 +368,7 @@ export class TurnOrchestrator {
 				images,
 				{
 					token: state.turnId,
+					lane: source === "scheduler" ? "background" : "interactive",
 					shouldStart: () => !state.cancelRequested,
 					isCancellationRequested: () => state.cancelRequested,
 					onStart: async () => {
@@ -588,13 +589,17 @@ export class TurnOrchestrator {
 		// and drive their own custom SSE wire protocol (`job_state` / `job_result`).
 		if (externalSessionRun) {
 			const executor = this.getExecutor();
+			const lane = source === "scheduler" ? "background" : "interactive";
+			const lifecycleWithLane: PromptRunLifecycle = externalLifecycle
+				? { ...externalLifecycle, lane: externalLifecycle.lane ?? lane }
+				: { lane, onFinish: () => {}, onFinalizeFailure: () => {} };
 			if (onPiEvent) {
 				return executor.runPromptStreamingInSession(
 					sessionPath,
 					prompt,
 					onPiEvent,
 					images,
-					externalLifecycle,
+					lifecycleWithLane,
 					cwdOverride,
 					imageFallbackPrompt,
 					attachmentContext,

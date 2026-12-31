@@ -20,6 +20,7 @@ import {
 import {
 	killWorkerProcessTree,
 	modelKeyFromTarget,
+	sanitizeConfigForWorker,
 	type ActiveTurnHandle,
 	type WorkerRecord,
 } from "./worker-pool-types.js";
@@ -150,12 +151,14 @@ export function sendWorkerConfigSync(
 	config: InnoConfig,
 	refreshProviders: boolean,
 	timeoutMs = 15_000,
+	options?: { disableLocalMcp?: boolean },
 ): Promise<void> {
 	const reqId = randomUUID();
+	const safeConfig = sanitizeConfigForWorker(config, options);
 	return sendTrackedWorkerOp<void>(
 		worker,
 		reqId,
-		{ type: "config:sync", reqId, config, refreshProviders },
+		{ type: "config:sync", reqId, config: safeConfig, refreshProviders },
 		"config:sync",
 		timeoutMs,
 	);
@@ -479,7 +482,7 @@ export function spawnWorkerProcess(params: SpawnWorkerParams): WorkerRecord {
 	sendWorkerMessage(record, {
 		type: "worker:init",
 		workerId: params.id,
-		config: params.config,
+		config: sanitizeConfigForWorker(params.config, { disableLocalMcp: params.disableLocalMcp }),
 		paths: params.paths,
 		sandbox: params.sandbox,
 		...(params.disableLocalMcp ? { disableLocalMcp: true } : {}),
@@ -649,7 +652,12 @@ export interface ExecutePoolTurnParams {
 	cwdOverride?: string;
 	imageFallbackPrompt?: string;
 	attachmentContext?: string;
-	acquireWorker: (sessionId: string, turnId: string, signal?: AbortSignal) => Promise<WorkerRecord>;
+	acquireWorker: (
+		sessionId: string,
+		turnId: string,
+		signal?: AbortSignal,
+		lane?: import("./prompt-queue.js").ExecutionLane,
+	) => Promise<WorkerRecord>;
 	releaseWorker: (worker: WorkerRecord) => void;
 	registerPendingTurnAbort?: (turnId: string, controller: AbortController) => void;
 	unregisterPendingTurnAbort?: (turnId: string) => void;
@@ -660,6 +668,7 @@ export interface ExecutePoolTurnParams {
 	) => Promise<TurnWorkspaceSnapshot | null> | TurnWorkspaceSnapshot | null;
 	resolveCwd?: (sessionPath: string) => string | null;
 	resolveTargetModel: (sessionId: string) => TurnTargetModel | undefined;
+	providerBreaker?: import("./provider-circuit-breaker.js").ProviderCircuitBreaker;
 	registerActiveTurn: (turnId: string, worker: WorkerRecord) => void;
 	unregisterActiveTurn: (turnId: string) => void;
 }
@@ -689,7 +698,7 @@ export async function executePoolTurn(params: ExecutePoolTurnParams): Promise<st
 		} else {
 			let worker: WorkerRecord | null = null;
 			try {
-				worker = await params.acquireWorker(sessionId, turnId, startupAbort.signal);
+				worker = await params.acquireWorker(sessionId, turnId, startupAbort.signal, lifecycle?.lane);
 			} catch (error) {
 				if (isQueueTaskCancelled(error) || startupAbort.signal.aborted || lifecycle?.isCancellationRequested?.()) {
 					outcome = { type: "aborted", reason: "cancelled_before_start", fullText: "" };
@@ -712,36 +721,47 @@ export async function executePoolTurn(params: ExecutePoolTurnParams): Promise<st
 							const resolvedCwd = cwdOverride ?? workspaceSnapshot?.workspaceDir ?? params.resolveCwd?.(sessionPath) ?? undefined;
 							const targetModel = params.resolveTargetModel(sessionId);
 							const modelKey = modelKeyFromTarget(targetModel);
-							const result = await dispatchWorkerTurn({
-								worker,
-								turnId,
-								sessionId,
-								sessionPath,
-								cwd: resolvedCwd,
-								prompt,
-								images,
-								imageFallbackPrompt,
-								attachmentContext,
-								mode,
-								workspaceSnapshot,
-								targetModel,
-								modelKey,
-								onEvent,
-								registerActiveTurn: params.registerActiveTurn,
-								unregisterActiveTurn: params.unregisterActiveTurn,
-							});
-							// Check cancellation/abort BEFORE `completed` so a turn that was
-							// cancelled during execution is never misclassified as completed.
-							if (result.status === "aborted" || lifecycle?.isCancellationRequested?.()) {
-								outcome = { type: "aborted", reason: result.reason || "cancelled", fullText: result.fullText };
-							} else if (result.status === "completed") {
-								outcome = { type: "completed", fullText: result.fullText };
-							} else {
-								outcome = {
-									type: "error",
-									error: new Error(result.errorMessage || "Worker turn failed"),
-									fullText: result.fullText,
-								};
+							const provider = targetModel?.provider;
+							const probe = params.providerBreaker?.acquire(provider) ?? { isProbe: false };
+							let settledBreaker = false;
+							try {
+								const result = await dispatchWorkerTurn({
+									worker,
+									turnId,
+									sessionId,
+									sessionPath,
+									cwd: resolvedCwd,
+									prompt,
+									images,
+									imageFallbackPrompt,
+									attachmentContext,
+									mode,
+									workspaceSnapshot,
+									targetModel,
+									modelKey,
+									onEvent,
+									registerActiveTurn: params.registerActiveTurn,
+									unregisterActiveTurn: params.unregisterActiveTurn,
+								});
+								// Check cancellation/abort BEFORE `completed` so a turn that was
+								// cancelled during execution is never misclassified as completed.
+								if (result.status === "aborted" || lifecycle?.isCancellationRequested?.()) {
+									outcome = { type: "aborted", reason: result.reason || "cancelled", fullText: result.fullText };
+								} else if (result.status === "completed") {
+									params.providerBreaker?.recordSuccess(provider);
+									settledBreaker = true;
+									outcome = { type: "completed", fullText: result.fullText };
+								} else {
+									params.providerBreaker?.recordFailure(provider, result.errorMessage, probe.isProbe);
+									settledBreaker = true;
+									outcome = {
+										type: "error",
+										error: new Error(result.errorMessage || "Worker turn failed"),
+										fullText: result.fullText,
+									};
+								}
+							} finally {
+								if (!settledBreaker) params.providerBreaker?.releaseProbe(provider, probe.isProbe);
 							}
 						}
 					}

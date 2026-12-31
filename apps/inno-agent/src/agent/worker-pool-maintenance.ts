@@ -1,7 +1,14 @@
 import { logger } from "../logger.js";
-import { QueueTaskCancelledError } from "./prompt-queue.js";
+import { QueueTaskCancelledError, type ExecutionLane } from "./prompt-queue.js";
 import { sendDirectWorkerSessionOp, sendWorkerMessage } from "./worker-pool-ipc.js";
-import { killWorkerProcessTree, sessionIdFromPath, type WorkerRecord, type WorkerWaiter } from "./worker-pool-types.js";
+import {
+	killWorkerProcessTree,
+	sessionIdFromPath,
+	WorkerPoolBackpressureError,
+	type WorkerRecord,
+	type WorkerWaiter,
+} from "./worker-pool-types.js";
+import { resolveBackgroundMaxWorkers } from "./worker-restart-guard.js";
 import type { SessionOpKind } from "./worker-protocol.js";
 
 export interface PoolMaintenanceHost {
@@ -187,6 +194,113 @@ export async function shutdownWorkerRecords(
 	);
 }
 
+export function countBusyWorkers(workers: Iterable<WorkerRecord>): number {
+	let count = 0;
+	for (const w of workers) {
+		if (w.busy && !w.exited) count += 1;
+	}
+	return count;
+}
+
+function countLaneOccupancy(workers: Iterable<WorkerRecord>): { busy: number; busyBackground: number } {
+	let busy = 0;
+	let busyBackground = 0;
+	for (const w of workers) {
+		if (!w.busy || w.exited) continue;
+		busy += 1;
+		if (w.activeLane === "background") busyBackground += 1;
+	}
+	return { busy, busyBackground };
+}
+
+function canDispatchOccupancy(
+	occupancy: { busy: number; busyBackground: number },
+	lane: ExecutionLane | undefined,
+	cap: number,
+): boolean {
+	if (occupancy.busy >= cap) return false;
+	if ((lane ?? "interactive") !== "background") return true;
+	return occupancy.busyBackground < resolveBackgroundMaxWorkers(cap);
+}
+
+export function canDispatchLane(
+	workers: Iterable<WorkerRecord>,
+	lane: ExecutionLane | undefined,
+	cap: number,
+): boolean {
+	return canDispatchOccupancy(countLaneOccupancy(workers), lane, cap);
+}
+
+function findEligibleWaiterIndex(
+	occupancy: { busy: number; busyBackground: number },
+	waiters: readonly WorkerWaiter[],
+	cap: number,
+): number {
+	// Prioritize interactive waiters over background waiters so a blocked
+	// background job at index 0 can never head-of-line block Web/IM chat.
+	if (canDispatchOccupancy(occupancy, "interactive", cap)) {
+		const idx = waiters.findIndex((waiter) => (waiter.lane ?? "interactive") === "interactive");
+		if (idx !== -1) return idx;
+	}
+	if (canDispatchOccupancy(occupancy, "background", cap)) {
+		return waiters.findIndex((waiter) => waiter.lane === "background");
+	}
+	return -1;
+}
+
+/**
+ * Pair idle/newly-spawned workers with eligible waiters using session affinity
+ * first and interactive-before-background lane priority second.
+ */
+export function dispatchWorkerWaiters(params: {
+	workers: Map<string, WorkerRecord>;
+	waiters: WorkerWaiter[];
+	cap: number;
+	isShuttingDown: () => boolean;
+	spawnWorker: () => WorkerRecord;
+	markBusy: (worker: WorkerRecord, sessionId: string, lane: ExecutionLane) => void;
+}): boolean {
+	let dispatched = false;
+	while (params.waiters.length > 0 && !params.isShuttingDown()) {
+		const occupancy = countLaneOccupancy(params.workers.values());
+		if (occupancy.busy >= params.cap) break;
+		let matchedWorker: WorkerRecord | null = null;
+		let matchedWaiterIndex = -1;
+		for (const w of params.workers.values()) {
+			if (w.busy || w.exited || w.stale || !w.lastSessionId) continue;
+			const idx = params.waiters.findIndex(
+				(waiter) => waiter.sessionId === w.lastSessionId && canDispatchOccupancy(occupancy, waiter.lane, params.cap),
+			);
+			if (idx !== -1) {
+				matchedWorker = w;
+				matchedWaiterIndex = idx;
+				break;
+			}
+		}
+		if (!matchedWorker) {
+			const candidateIdx = findEligibleWaiterIndex(occupancy, params.waiters, params.cap);
+			if (candidateIdx === -1) break;
+			for (const w of params.workers.values()) {
+				if (!w.busy && !w.exited && !w.stale) {
+					matchedWorker = w;
+					matchedWaiterIndex = candidateIdx;
+					break;
+				}
+			}
+			if (!matchedWorker && params.workers.size < params.cap) {
+				matchedWorker = params.spawnWorker();
+				matchedWaiterIndex = candidateIdx;
+			}
+		}
+		if (!matchedWorker || matchedWaiterIndex < 0) break;
+		const [next] = params.waiters.splice(matchedWaiterIndex, 1);
+		params.markBusy(matchedWorker, next.sessionId, next.lane ?? "interactive");
+		next.resolve(matchedWorker);
+		dispatched = true;
+	}
+	return dispatched;
+}
+
 /** Pick an idle non-stale worker, preferring one with session affinity. */
 export function pickIdleWorker(workers: Iterable<WorkerRecord>, sessionId: string): WorkerRecord | null {
 	let fallback: WorkerRecord | null = null;
@@ -227,24 +341,55 @@ export function waitForWorkerReady(worker: WorkerRecord, signal?: AbortSignal): 
 	});
 }
 
-/** Enqueue a worker pool waiter and remove it immediately if its AbortSignal fires. */
+export interface WaitForWorkerOptions {
+	lane?: ExecutionLane;
+	maxWaiters?: number;
+	waitTimeoutMs?: number;
+	/** Skip queue-size cap for crash-rescue persistence writes. */
+	exemptFromQueueLimit?: boolean;
+}
+
+/**
+ * Enqueue a worker pool waiter with optional bounded queue capacity, wait TTL,
+ * and immediate AbortSignal removal.
+ */
 export function waitForAvailableWorker(
 	waiters: WorkerWaiter[],
 	sessionId: string,
 	turnId?: string,
 	signal?: AbortSignal,
+	options?: WaitForWorkerOptions,
 ): Promise<WorkerRecord> {
 	if (signal?.aborted) {
 		return Promise.reject(new QueueTaskCancelledError("Worker acquisition cancelled"));
 	}
+	if (
+		!options?.exemptFromQueueLimit
+		&& typeof options?.maxWaiters === "number"
+		&& options.maxWaiters > 0
+		&& waiters.length >= options.maxWaiters
+	) {
+		return Promise.reject(
+			new WorkerPoolBackpressureError(
+				"queue_full",
+				`Agent worker pool queue is full (limit=${options.maxWaiters})`,
+			),
+		);
+	}
 	return new Promise<WorkerRecord>((resolve, reject) => {
 		let settled = false;
+		let waitTimer: ReturnType<typeof setTimeout> | null = null;
 		const cleanup = () => {
+			if (waitTimer !== null) {
+				clearTimeout(waitTimer);
+				waitTimer = null;
+			}
 			signal?.removeEventListener("abort", onAbort);
 		};
 		const entry: WorkerWaiter = {
 			sessionId,
 			turnId,
+			lane: options?.lane ?? "interactive",
 			resolve: (worker) => {
 				if (settled) return;
 				settled = true;
@@ -263,6 +408,24 @@ export function waitForAvailableWorker(
 			if (idx !== -1) waiters.splice(idx, 1);
 			entry.reject(new QueueTaskCancelledError("Worker acquisition cancelled"));
 		};
+		if (
+			typeof options?.waitTimeoutMs === "number"
+			&& Number.isFinite(options.waitTimeoutMs)
+			&& options.waitTimeoutMs > 0
+		) {
+			waitTimer = setTimeout(() => {
+				waitTimer = null;
+				const idx = waiters.indexOf(entry);
+				if (idx !== -1) waiters.splice(idx, 1);
+				entry.reject(
+					new WorkerPoolBackpressureError(
+						"wait_timeout",
+						`Timed out waiting for an available agent worker after ${options.waitTimeoutMs}ms`,
+					),
+				);
+			}, options.waitTimeoutMs);
+			waitTimer.unref?.();
+		}
 		signal?.addEventListener("abort", onAbort, { once: true });
 		waiters.push(entry);
 	});

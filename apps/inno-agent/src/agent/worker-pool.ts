@@ -18,11 +18,16 @@ import type { RuntimePaths } from "../runtime.js";
 import type { SessionContextUsage } from "../shared/context-usage.js";
 import type { AgentExecutor, AgentExecutorStats, ExecutionMode } from "./executor.js";
 import { permissionBridge as defaultPermissionBridge, type PermissionBridge } from "./permission-bridge.js";
-import { createPromptQueue, QueueTaskCancelledError, type PromptRunLifecycle, type SerialPromptQueue } from "./prompt-queue.js";
+import { createPromptQueue, QueueTaskCancelledError, type ExecutionLane, type PromptRunLifecycle, type SerialPromptQueue } from "./prompt-queue.js";
 import { questionBridge as defaultQuestionBridge, type QuestionBridge } from "./question-bridge.js";
 import { createMasterHostRpcDispatcher, type HostRpcDispatchFn } from "./worker-host-rpc.js";
 import { SessionContextUsageCache } from "./worker-pool-context-usage.js";
-import { resolveEffectiveMaxWorkers, WorkerRestartGuard } from "./worker-restart-guard.js";
+import {
+	computeMemoryMaxWorkers,
+	resolveEffectiveMaxWorkers,
+	WorkerRestartGuard,
+} from "./worker-restart-guard.js";
+import { ProviderCircuitBreaker } from "./provider-circuit-breaker.js";
 import {
 	cancelWorkerSteer,
 	executePoolTurn,
@@ -34,8 +39,11 @@ import {
 	terminateWorkerProcess,
 } from "./worker-pool-ipc.js";
 import {
+	canDispatchLane,
+	countBusyWorkers,
 	createPoolMaintenanceQueue,
 	dispatchPoolMaintenance,
+	dispatchWorkerWaiters,
 	executeWorkerRescueOp,
 	pickIdleWorker,
 	shutdownWorkerRecords,
@@ -43,8 +51,10 @@ import {
 	waitForWorkerReady,
 } from "./worker-pool-maintenance.js";
 import {
+	DEFAULT_MAX_WAITERS,
 	DEFAULT_SESSION_OP_TIMEOUT_MS,
 	DEFAULT_STEER_TIMEOUT_MS,
+	DEFAULT_WAIT_TIMEOUT_MS,
 	DEFAULT_WORKER_READY_TIMEOUT_MS,
 	defaultTargetModelFromConfig,
 	defaultWorkerEntryPath,
@@ -82,6 +92,8 @@ export class WorkerPoolExecutor implements AgentExecutor {
 	private readonly steerTimeoutMs: number;
 	private readonly readyTimeoutMs: number;
 	private readonly sessionOpTimeoutMs: number;
+	private readonly maxWaiters: number;
+	private readonly waitTimeoutMs: number;
 	private readonly workerEntryPath: string;
 	private readonly resolveCwd?: (sessionPath: string) => string | null;
 	private readonly resolveWorkspaceSnapshot?: (
@@ -98,6 +110,7 @@ export class WorkerPoolExecutor implements AgentExecutor {
 	private readonly onTurnFinished?: (sessionId: string, sessionPath: string) => void | Promise<void>;
 	private readonly contextUsageCache: SessionContextUsageCache;
 	private readonly restartGuard = new WorkerRestartGuard();
+	private readonly providerBreaker = new ProviderCircuitBreaker();
 	private readonly maintenanceQueue = createPoolMaintenanceQueue();
 	private readonly qBridge: QuestionBridge;
 	private readonly pBridge: PermissionBridge;
@@ -131,6 +144,11 @@ export class WorkerPoolExecutor implements AgentExecutor {
 		this.readyTimeoutMs = options.readyTimeoutMs
 			?? parsePositiveInt(process.env.INNO_WORKER_READY_TIMEOUT_MS, DEFAULT_WORKER_READY_TIMEOUT_MS, 1_000);
 		this.sessionOpTimeoutMs = options.sessionOpTimeoutMs ?? DEFAULT_SESSION_OP_TIMEOUT_MS;
+		this.maxWaiters = options.maxWaiters
+			?? parsePositiveInt(process.env.INNO_WORKER_MAX_WAITERS, DEFAULT_MAX_WAITERS, 1);
+		this.waitTimeoutMs = options.waitTimeoutMs
+			?? parsePositiveInt(process.env.INNO_WORKER_WAIT_TIMEOUT_MS, DEFAULT_WAIT_TIMEOUT_MS, 1);
+		this.warnIfMaxWorkersExceedsMemory(this.maxWorkers);
 		this.workerEntryPath = options.workerEntryPath ?? defaultWorkerEntryPath();
 		this.resolveCwd = options.resolveCwd;
 		this.resolveWorkspaceSnapshot = options.resolveWorkspaceSnapshot;
@@ -189,6 +207,7 @@ export class WorkerPoolExecutor implements AgentExecutor {
 		if (nextMax === prevMax) return;
 		this.maxWorkers = nextMax;
 		this.warmWorkers = Math.min(this.configuredWarmWorkers, nextMax);
+		this.warnIfMaxWorkersExceedsMemory(nextMax);
 		logger.info({ prevMax, nextMax }, "worker pool maxWorkers updated");
 		if (nextMax > prevMax) {
 			this.dispatchWaiters();
@@ -210,16 +229,23 @@ export class WorkerPoolExecutor implements AgentExecutor {
 		}
 	}
 
+	private warnIfMaxWorkersExceedsMemory(limit: number): void {
+		if (!Number.isFinite(limit)) return;
+		const recommended = computeMemoryMaxWorkers();
+		if (limit > recommended) {
+			logger.warn(
+				{ configuredMaxWorkers: limit, recommendedMemoryMaxWorkers: recommended },
+				"configured maxWorkers exceeds memory-based recommendation; consider lowering maxConcurrentSessions to avoid OOM",
+			);
+		}
+	}
+
 	private effectiveMaxWorkers(): number {
 		return resolveEffectiveMaxWorkers(this.maxWorkers);
 	}
 
 	private busyWorkerCount(): number {
-		let count = 0;
-		for (const w of this.workers.values()) {
-			if (w.busy && !w.exited) count += 1;
-		}
-		return count;
+		return countBusyWorkers(this.workers.values());
 	}
 
 	private resolveTargetModelForSession(sessionId: string): TurnTargetModel | undefined {
@@ -366,13 +392,19 @@ export class WorkerPoolExecutor implements AgentExecutor {
 		});
 	}
 
-	private async acquireWorker(sessionId: string, turnId?: string, signal?: AbortSignal): Promise<WorkerRecord> {
+	private async acquireWorker(
+		sessionId: string,
+		turnId?: string,
+		signal?: AbortSignal,
+		opts?: { lane?: ExecutionLane; exemptFromQueueLimit?: boolean },
+	): Promise<WorkerRecord> {
 		if (this.shuttingDown) throw new Error("WorkerPoolExecutor is shutting down");
 		if (signal?.aborted) throw new QueueTaskCancelledError("Worker acquisition cancelled");
 
+		const lane = opts?.lane ?? "interactive";
 		let chosen: WorkerRecord | null = null;
 		const cap = this.effectiveMaxWorkers();
-		if (this.busyWorkerCount() < cap) {
+		if (canDispatchLane(this.workers.values(), lane, cap)) {
 			chosen = pickIdleWorker(this.workers.values(), sessionId);
 			if (!chosen && this.workers.size < cap) {
 				chosen = this.spawnWorker();
@@ -380,8 +412,13 @@ export class WorkerPoolExecutor implements AgentExecutor {
 		}
 
 		const worker = chosen
-			? (this.markBusy(chosen, sessionId), chosen)
-			: await waitForAvailableWorker(this.waiters, sessionId, turnId, signal);
+			? (this.markBusy(chosen, sessionId, lane), chosen)
+			: await waitForAvailableWorker(this.waiters, sessionId, turnId, signal, {
+				lane,
+				maxWaiters: this.maxWaiters,
+				waitTimeoutMs: this.waitTimeoutMs,
+				exemptFromQueueLimit: opts?.exemptFromQueueLimit,
+			});
 		try {
 			await waitForWorkerReady(worker, signal);
 		} catch (err) {
@@ -391,12 +428,13 @@ export class WorkerPoolExecutor implements AgentExecutor {
 		return worker;
 	}
 
-	private markBusy(worker: WorkerRecord, sessionId?: string): void {
+	private markBusy(worker: WorkerRecord, sessionId?: string, lane: ExecutionLane = "interactive"): void {
 		if (worker.idleTimer) {
 			clearTimeout(worker.idleTimer);
 			worker.idleTimer = null;
 		}
 		worker.busy = true;
+		worker.activeLane = lane;
 		if (sessionId !== undefined) {
 			worker.lastSessionId = sessionId;
 		}
@@ -406,6 +444,7 @@ export class WorkerPoolExecutor implements AgentExecutor {
 	private releaseWorker(worker: WorkerRecord): void {
 		if (worker.exited) return;
 		worker.busy = false;
+		worker.activeLane = null;
 		worker.lastUsedAt = Date.now();
 
 		// Recycle stale workers cleanly once their in-flight turn finishes.
@@ -428,43 +467,14 @@ export class WorkerPoolExecutor implements AgentExecutor {
 	}
 
 	private dispatchWaiters(): boolean {
-		let dispatched = false;
-		const cap = this.effectiveMaxWorkers();
-		while (this.waiters.length > 0 && !this.shuttingDown) {
-			if (this.busyWorkerCount() >= cap) break;
-			// 1. Prefer pairing an idle non-stale worker with a waiter sharing its lastSessionId.
-			let matchedWorker: WorkerRecord | null = null;
-			let matchedWaiterIndex = -1;
-			for (const w of this.workers.values()) {
-				if (w.busy || w.exited || w.stale || !w.lastSessionId) continue;
-				const idx = this.waiters.findIndex((waiter) => waiter.sessionId === w.lastSessionId);
-				if (idx !== -1) {
-					matchedWorker = w;
-					matchedWaiterIndex = idx;
-					break;
-				}
-			}
-			// 2. Otherwise take any idle non-stale worker (or spawn if under capacity) for FIFO head.
-			if (!matchedWorker) {
-				for (const w of this.workers.values()) {
-					if (!w.busy && !w.exited && !w.stale) {
-						matchedWorker = w;
-						matchedWaiterIndex = 0;
-						break;
-					}
-				}
-			}
-			if (!matchedWorker && this.workers.size < cap) {
-				matchedWorker = this.spawnWorker();
-				matchedWaiterIndex = 0;
-			}
-			if (!matchedWorker || matchedWaiterIndex < 0) break;
-			const [next] = this.waiters.splice(matchedWaiterIndex, 1);
-			this.markBusy(matchedWorker, next.sessionId);
-			next.resolve(matchedWorker);
-			dispatched = true;
-		}
-		return dispatched;
+		return dispatchWorkerWaiters({
+			workers: this.workers,
+			waiters: this.waiters,
+			cap: this.effectiveMaxWorkers(),
+			isShuttingDown: () => this.shuttingDown,
+			spawnWorker: () => this.spawnWorker(),
+			markBusy: (worker, sessionId, lane) => this.markBusy(worker, sessionId, lane),
+		});
 	}
 
 	private scheduleIdleEviction(worker: WorkerRecord): void {
@@ -533,13 +543,14 @@ export class WorkerPoolExecutor implements AgentExecutor {
 			cwdOverride,
 			imageFallbackPrompt,
 			attachmentContext,
-			acquireWorker: (sid, tid, sig) => this.acquireWorker(sid, tid, sig),
+			acquireWorker: (sid, tid, sig, lane) => this.acquireWorker(sid, tid, sig, { lane }),
 			releaseWorker: (worker) => this.releaseWorker(worker),
 			registerPendingTurnAbort: (id, ac) => { this.pendingTurnAborts.set(id, ac); },
 			unregisterPendingTurnAbort: (id) => { this.pendingTurnAborts.delete(id); },
 			resolveWorkspaceSnapshot: this.resolveWorkspaceSnapshot,
 			resolveCwd: this.resolveCwd,
 			resolveTargetModel: (sid) => this.resolveTargetModelForSession(sid),
+			providerBreaker: this.providerBreaker,
 			registerActiveTurn: (id, rec) => {
 				this.activeTurnToWorker.set(id, rec);
 				this.pendingTurnAborts.delete(id);
@@ -653,7 +664,8 @@ export class WorkerPoolExecutor implements AgentExecutor {
 		const slotDone = new Promise<void>((resolve) => { resolveSlot = resolve; });
 		const task = queue.enqueue(async () => {
 			if (opts?.signal?.aborted) throw new QueueTaskCancelledError();
-			const worker = await this.acquireWorker(sessionId, undefined, opts?.signal);
+			const exemptFromQueueLimit = op === "persist_pending" || op === "persist_cancelled";
+			const worker = await this.acquireWorker(sessionId, undefined, opts?.signal, { exemptFromQueueLimit });
 			try {
 				if (opts?.signal?.aborted) throw new QueueTaskCancelledError();
 				return await sendDirectWorkerSessionOp<T>(worker, op, payload, this.sessionOpTimeoutMs, sessionPath);
@@ -696,7 +708,7 @@ export class WorkerPoolExecutor implements AgentExecutor {
 				workers: this.workers.values(),
 				isShuttingDown: () => this.shuttingDown,
 				isInsideSessionQueue: (sid) => this.activeQueueSession.getStore() === sid,
-				acquireWorker: (sid) => this.acquireWorker(sid),
+				acquireWorker: (sid) => this.acquireWorker(sid, undefined, undefined, { exemptFromQueueLimit: true }),
 				releaseWorker: (worker) => this.releaseWorker(worker),
 				markBusy: (worker, sid) => this.markBusy(worker, sid),
 				runSessionOp: (path, opKind, opPayload) => this.runSessionOp(path, opKind, opPayload),
@@ -727,16 +739,18 @@ export class WorkerPoolExecutor implements AgentExecutor {
 
 	syncConfig(config: InnoConfig): void {
 		this.restartGuard.reset();
+		this.providerBreaker.reset();
 		void this.maintenanceQueue.enqueueLatestSync(() => Promise.allSettled(
-			dispatchPoolMaintenance(this.workers.values(), this.maintenanceHost(), (w) => sendWorkerConfigSync(w, config, false, 15_000), "config:sync"),
+			dispatchPoolMaintenance(this.workers.values(), this.maintenanceHost(), (w) => sendWorkerConfigSync(w, config, false, 15_000, { disableLocalMcp: this.disableLocalMcp }), "config:sync"),
 		).then(() => undefined));
 	}
 
 	async refreshConfiguredProviders(config: InnoConfig): Promise<void> {
 		this.restartGuard.reset();
+		this.providerBreaker.reset();
 		if (this.onRefreshMasterProviders) await this.onRefreshMasterProviders(config);
 		await this.maintenanceQueue.enqueue(() => Promise.allSettled(
-			dispatchPoolMaintenance(this.workers.values(), this.maintenanceHost(), (w) => sendWorkerConfigSync(w, config, true, 30_000), "refreshConfiguredProviders"),
+			dispatchPoolMaintenance(this.workers.values(), this.maintenanceHost(), (w) => sendWorkerConfigSync(w, config, true, 30_000, { disableLocalMcp: this.disableLocalMcp }), "refreshConfiguredProviders"),
 		).then(() => undefined));
 	}
 

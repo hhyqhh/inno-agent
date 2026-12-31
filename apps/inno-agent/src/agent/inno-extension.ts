@@ -113,6 +113,8 @@ export interface InnoExtensionDeps {
 	permissionBridge?: PermissionBridge;
 	/** Disable in-worker L3 turn_end indexing when Master owns serialized L3 writes. */
 	disableL3TurnIndexing?: boolean;
+	/** Optional L2 retrieval-index writer override (HostRpc proxy in worker-pool mode). */
+	l2IndexWriter?: import("./tools/l2-tools.js").L2IndexWriter;
 	/** Per-turn immutable workspace snapshot supplied by Master in worker-pool mode. */
 	getTurnWorkspaceSnapshot?: () => TurnWorkspaceSnapshot | null;
 	/** Fail closed in workspace guards when active workspace context is unavailable (worker-pool mode). */
@@ -206,6 +208,7 @@ export function createInnoExtension(
 			onSkillsChanged: deps?.onSkillsChanged,
 			getActiveWorkspaceDir: () => resolveActiveWorkspaceDir(paths, deps),
 			getAllowedReadDirs: () => resolveAllowedReadDirs(paths, deps),
+			l2IndexWriter: deps?.l2IndexWriter,
 		});
 
 		// Strip Inno/PI runtime boundary env vars (Layer A) and parent-only

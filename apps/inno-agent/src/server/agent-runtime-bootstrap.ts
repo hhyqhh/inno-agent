@@ -258,6 +258,19 @@ export async function initializeAgentRuntime(
 					}
 					throw new Error(`Unknown skills HostRpc method: ${method}`);
 				},
+				onL2Call: async (method, params) => {
+					const l2 = getL2Memory(paths.l2DataDir);
+					if (method === "indexPageByPath") {
+						const wikiPath = typeof params?.wikiPath === "string" ? params.wikiPath.trim() : "";
+						if (!wikiPath) throw new Error("Missing wikiPath");
+						await l2.indexPageByPath(wikiPath);
+						return { ok: true };
+					}
+					if (method === "reconcile") {
+						return { ok: await l2.reconcile() };
+					}
+					throw new Error(`Unknown L2 HostRpc method: ${method}`);
+				},
 			},
 			onContextUsageUpdated: (_sessionId, usage, modelKey) => {
 				sessionMetaStore.writeSessionContextUsage?.(usage, modelKey);

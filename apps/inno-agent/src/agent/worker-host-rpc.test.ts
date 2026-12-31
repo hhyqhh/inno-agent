@@ -1,5 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
-import { createRemoteHostTools, createWorkerHostRpcClient } from "./worker-host-rpc.js";
+import {
+	createMasterHostRpcDispatcher,
+	createRemoteHostTools,
+	createRemoteL2IndexWriter,
+	createWorkerHostRpcClient,
+} from "./worker-host-rpc.js";
 import type { WorkerToMasterMessage } from "./worker-protocol.js";
 
 describe("WorkerHostRpcClient cancellation & turn scoping", () => {
@@ -44,5 +49,61 @@ describe("WorkerHostRpcClient cancellation & turn scoping", () => {
 
 		client.handleResult({ type: "host_rpc:result", rpcId: rpcIdB, ok: true, data: { ok: true } });
 		await expect(pB).resolves.toEqual({ ok: true });
+	});
+});
+
+describe("L2 HostRpc writer & dispatcher", () => {
+	it("routes l2 HostRpc calls to onL2Call and fails clearly when unconfigured", async () => {
+		const unconfigured = createMasterHostRpcDispatcher();
+		await expect(unconfigured("l2", "reconcile")).rejects.toThrow("L2 HostRpc handler not configured");
+
+		const onL2Call = vi.fn().mockResolvedValue({ ok: true });
+		const configured = createMasterHostRpcDispatcher({ onL2Call });
+		await expect(
+			configured("l2", "indexPageByPath", { wikiPath: "wiki/sources/a.md" }, { sessionId: "s1" }),
+		).resolves.toEqual({ ok: true });
+		expect(onL2Call).toHaveBeenCalledWith("indexPageByPath", { wikiPath: "wiki/sources/a.md" }, { sessionId: "s1" });
+	});
+
+	it("proxies indexPageByPath and keeps reconcile non-throwing on RPC errors", async () => {
+		const sent: WorkerToMasterMessage[] = [];
+		const client = createWorkerHostRpcClient(
+			(msg) => sent.push(msg),
+			() => ({ sessionId: "s1", turnId: "t1" }),
+		);
+		const writer = createRemoteL2IndexWriter(client);
+
+		const indexPromise = writer.indexPageByPath("wiki/sources/demo.md");
+		expect(sent[0]).toMatchObject({
+			type: "host_rpc:call",
+			service: "l2",
+			method: "indexPageByPath",
+			params: { wikiPath: "wiki/sources/demo.md" },
+		});
+		client.handleResult({
+			type: "host_rpc:result",
+			rpcId: (sent[0] as { rpcId: string }).rpcId,
+			ok: true,
+			data: { ok: true },
+		});
+		await expect(indexPromise).resolves.toBeUndefined();
+
+		const reconcileOk = writer.reconcile();
+		client.handleResult({
+			type: "host_rpc:result",
+			rpcId: (sent[1] as { rpcId: string }).rpcId,
+			ok: true,
+			data: { ok: true },
+		});
+		await expect(reconcileOk).resolves.toBe(true);
+
+		const reconcileErr = writer.reconcile();
+		client.handleResult({
+			type: "host_rpc:result",
+			rpcId: (sent[2] as { rpcId: string }).rpcId,
+			ok: false,
+			error: "Master unavailable",
+		});
+		await expect(reconcileErr).resolves.toBe(false);
 	});
 });

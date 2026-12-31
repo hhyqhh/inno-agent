@@ -8,12 +8,12 @@ import {
 	canDispatchLane,
 	dispatchWorkerWaiters,
 	waitForAvailableWorker,
-} from "./worker-pool-maintenance.js";
+	WorkerSlot,
+	type WorkerWaiter,
+} from "./worker/worker-dispatch.js";
 import {
 	sanitizeConfigForWorker,
 	WorkerPoolBackpressureError,
-	type WorkerRecord,
-	type WorkerWaiter,
 } from "./worker-pool-types.js";
 
 describe("worker-pool P0 governance (lanes + backpressure)", () => {
@@ -35,10 +35,10 @@ describe("worker-pool P0 governance (lanes + backpressure)", () => {
 		});
 		expect(waiters).toHaveLength(2);
 
-		waiters.shift()!.resolve(fakeWorker("w1"));
-		waiters.shift()!.resolve(fakeWorker("w2"));
-		expect((await first).id).toBe("w1");
-		expect((await rescue).id).toBe("w2");
+		waiters.shift()!.resolve({ worker: fakeWorker("w1"), release: vi.fn() });
+		waiters.shift()!.resolve({ worker: fakeWorker("w2"), release: vi.fn() });
+		expect((await first).worker.id).toBe("w1");
+		expect((await rescue).worker.id).toBe("w2");
 	});
 
 	it("times out stale waiters with wait_timeout and removes them from the queue", async () => {
@@ -61,14 +61,12 @@ describe("worker-pool P0 governance (lanes + backpressure)", () => {
 	});
 
 	it("reserves one interactive slot when cap >= 2 without head-of-line blocking, and shares slot when cap = 1", () => {
-		const w1 = fakeWorker("w1", { busy: true, activeLane: "background" });
-		const w2 = fakeWorker("w2", { busy: true, activeLane: "background" });
-		const w3 = fakeWorker("w3", { busy: false, lastSessionId: "bg-affinity" });
-		const workers = new Map<string, WorkerRecord>([
-			[w1.id, w1],
-			[w2.id, w2],
-			[w3.id, w3],
-		]);
+		const w1 = new WorkerSlot(fakeWorker("w1"));
+		const w2 = new WorkerSlot(fakeWorker("w2"));
+		const w3 = new WorkerSlot(fakeWorker("w3"));
+		w1.activeLane = w2.activeLane = "background";
+		w3.lastSessionId = "bg-affinity";
+		const workers = new Map([w1, w2, w3].map((slot) => [slot.worker.id, slot]));
 
 		expect(canDispatchLane(workers.values(), "background", 3)).toBe(false);
 		expect(canDispatchLane(workers.values(), "interactive", 3)).toBe(true);
@@ -94,12 +92,12 @@ describe("worker-pool P0 governance (lanes + backpressure)", () => {
 			waiters,
 			cap: 3,
 			isShuttingDown: () => false,
-			spawnWorker: () => fakeWorker("unused"),
-			markBusy: (worker, sessionId, lane) => {
-				worker.busy = true;
-				worker.activeLane = lane;
-				worker.lastSessionId = sessionId;
-				dispatched.push({ workerId: worker.id, sessionId, lane });
+			spawnWorker: () => new WorkerSlot(fakeWorker("unused")),
+			reserve: (slot, sessionId, lane) => {
+				slot.activeLane = lane;
+				slot.lastSessionId = sessionId;
+				dispatched.push({ workerId: slot.worker.id, sessionId, lane });
+				return { worker: slot.worker, release: vi.fn() };
 			},
 		});
 
@@ -108,15 +106,14 @@ describe("worker-pool P0 governance (lanes + backpressure)", () => {
 		expect(waiters.map((w) => w.sessionId)).toEqual(["bg-affinity"]);
 
 		// Now release w3 so only the blocked background waiter remains; it must NOT dispatch.
-		w3.busy = false;
 		w3.activeLane = null;
 		const didDispatchBlockedBg = dispatchWorkerWaiters({
 			workers,
 			waiters,
 			cap: 3,
 			isShuttingDown: () => false,
-			spawnWorker: () => fakeWorker("unused-2"),
-			markBusy: () => {
+			spawnWorker: () => new WorkerSlot(fakeWorker("unused-2")),
+			reserve: () => {
 				throw new Error("Blocked background waiter must not take the reserved interactive slot");
 			},
 		});
@@ -124,7 +121,7 @@ describe("worker-pool P0 governance (lanes + backpressure)", () => {
 		expect(waiters.map((w) => w.sessionId)).toEqual(["bg-affinity"]);
 
 		// When capacity is 1, background still acquires the single idle slot.
-		const single = new Map<string, WorkerRecord>([["solo", fakeWorker("solo")]]);
+		const single = new Map([["solo", new WorkerSlot(fakeWorker("solo"))]]);
 		expect(canDispatchLane(single.values(), "background", 1)).toBe(true);
 	});
 
@@ -135,7 +132,6 @@ describe("worker-pool P0 governance (lanes + backpressure)", () => {
 				expect(lane).toBe("background");
 				throw new WorkerPoolBackpressureError("queue_full", "queue full");
 			},
-			releaseWorker: () => {},
 			resolveTargetModel: () => undefined,
 		});
 		let capturedOutcome: PromptRunOutcome | undefined;
@@ -172,8 +168,7 @@ describe("worker-pool P0 governance (lanes + backpressure)", () => {
 
 		const executor = new TurnExecutor({
 			turns,
-			acquireWorker: async () => worker,
-			releaseWorker,
+			acquireWorker: async () => ({ worker, release: releaseWorker }),
 			resolveWorkspaceSnapshot: async () => { throw setupError; },
 			resolveTargetModel: () => undefined,
 		});
@@ -187,7 +182,7 @@ describe("worker-pool P0 governance (lanes + backpressure)", () => {
 		})).rejects.toBe(setupError);
 
 		expect(registerActiveTurn).not.toHaveBeenCalled();
-		expect(releaseWorker).toHaveBeenCalledExactlyOnceWith(worker);
+		expect(releaseWorker).toHaveBeenCalledTimes(1);
 		expect(releaseWorker).toHaveBeenCalledBefore(onFinish);
 		const outcome = expect.objectContaining({ type: "error", error: setupError });
 		expect(onFinish).toHaveBeenCalledExactlyOnceWith(outcome);

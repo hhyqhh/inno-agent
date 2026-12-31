@@ -9,7 +9,7 @@ import type { SessionContextUsage } from "../../shared/context-usage.js";
 import type { SubagentEventHint, SubagentEventKind, SubagentRpcMethod, SubagentRpcResult } from "../../shared/subagent-protocol.js";
 import type { PermissionBridge } from "../permission-bridge.js";
 import type { StreamEventCallback } from "../pi-runner.js";
-import { QueueTaskCancelledError, type ExecutionLane } from "../prompt-queue.js";
+import { QueueTaskCancelledError } from "../prompt-queue.js";
 import type { QuestionBridge } from "../question-bridge.js";
 import { SessionEditError } from "../session-file-ops.js";
 import type { HostRpcDispatchFn } from "../worker-host-rpc.js";
@@ -27,7 +27,7 @@ interface WorkerMessageHost {
 	hostRpc: HostRpcDispatchFn;
 }
 
-interface WorkerExitHost {
+export interface WorkerExitHost {
 	isShuttingDown: () => boolean;
 	removeWorker: (workerId: string) => void;
 	recordUnexpectedExit: () => void;
@@ -147,12 +147,7 @@ function forkWorker(params: SpawnWorkerParams): ChildProcess {
 /** One forked PI runtime. All process handles, deadlines and IPC replies stay here. */
 export class WorkerProcess implements WorkerRecord {
 	readonly id: string;
-	busy = false;
-	activeLane: ExecutionLane | null = null;
 	stale = false;
-	lastSessionId: string | null = null;
-	lastUsedAt = Date.now();
-	idleTimer: ReturnType<typeof setTimeout> | null = null;
 
 	private readonly child: ChildProcess;
 	private readonly messageHost: WorkerMessageHost;
@@ -638,10 +633,6 @@ export class WorkerProcess implements WorkerRecord {
 		this.exited = true;
 		this.clearReadyTimer();
 		this.finishStop?.();
-		if (this.idleTimer) {
-			clearTimeout(this.idleTimer);
-			this.idleTimer = null;
-		}
 		// Reap any detached descendant grandchildren even when the worker exited cleanly with code 0.
 		if (process.platform !== "win32" && this.child.pid && this.child.pid > 1 && this.child.pid !== process.pid) {
 			try { process.kill(-this.child.pid, "SIGKILL"); } catch { /* process group already exited */ }

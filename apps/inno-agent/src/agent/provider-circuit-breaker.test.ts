@@ -24,8 +24,7 @@ function fakeWorkerWithTurnResult(result: WorkerTurnResult, onSend?: () => void)
 function createExecutor(breaker: ProviderCircuitBreaker, worker: WorkerRecord, releaseWorker = () => {}) {
 	return new TurnExecutor({
 		turns: new TurnController(),
-		acquireWorker: async () => worker,
-		releaseWorker,
+		acquireWorker: async () => ({ worker, release: releaseWorker }),
 		resolveTargetModel: () => ({ provider: "openai", modelId: "gpt-4o" }),
 	}, breaker);
 }

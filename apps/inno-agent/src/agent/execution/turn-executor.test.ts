@@ -14,8 +14,7 @@ describe("TurnExecutor", () => {
 		});
 		const executor = new TurnExecutor({
 			turns,
-			acquireWorker: async () => worker,
-			releaseWorker,
+			acquireWorker: async () => ({ worker, release: releaseWorker }),
 			resolveTargetModel: () => undefined,
 		});
 		const onFinish = vi.fn();
@@ -29,7 +28,7 @@ describe("TurnExecutor", () => {
 		})).rejects.toBe(failure);
 		expect(clear).toHaveBeenCalledExactlyOnceWith("lost");
 		expect(clear).toHaveBeenCalledBefore(releaseWorker);
-		expect(releaseWorker).toHaveBeenCalledExactlyOnceWith(worker);
+		expect(releaseWorker).toHaveBeenCalledTimes(1);
 		expect(releaseWorker).toHaveBeenCalledBefore(onFinish);
 		expect(onFinish).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ type: "error", error: failure }));
 		expect(turns.abort("lost")).toBe(false);
@@ -43,8 +42,7 @@ describe("TurnExecutor", () => {
 		});
 		const executor = new TurnExecutor({
 			turns: new TurnController(),
-			acquireWorker: async () => fakeWorker("compact", { runTurn }),
-			releaseWorker: vi.fn(),
+			acquireWorker: async () => ({ worker: fakeWorker("compact", { runTurn }), release: vi.fn() }),
 			resolveTargetModel: () => undefined,
 		});
 		const onFinish = vi.fn();

@@ -9,7 +9,7 @@ import {
 	type PromptRunOutcome,
 } from "../prompt-queue.js";
 import { ProviderCircuitBreaker } from "../provider-circuit-breaker.js";
-import type { WorkerPoolOptions, WorkerRecord, WorkerTurnRequest } from "../worker-pool-types.js";
+import type { WorkerLease, WorkerPoolOptions, WorkerRecord, WorkerTurnRequest } from "../worker-pool-types.js";
 import type { TurnTargetModel } from "../worker-protocol.js";
 import type { TurnController } from "./turn-controller.js";
 
@@ -27,8 +27,7 @@ interface TurnInput {
 }
 
 interface TurnExecutorHost {
-	acquireWorker(sessionId: string, turnId: string, signal: AbortSignal, lane?: ExecutionLane): Promise<WorkerRecord>;
-	releaseWorker(worker: WorkerRecord): void;
+	acquireWorker(sessionId: string, turnId: string, signal: AbortSignal, lane?: ExecutionLane): Promise<WorkerLease>;
 	turns: Pick<TurnController, "registerPending" | "clearPending" | "activate" | "clearActive">;
 	resolveWorkspaceSnapshot?: WorkerPoolOptions["resolveWorkspaceSnapshot"];
 	resolveCwd?: WorkerPoolOptions["resolveCwd"];
@@ -73,9 +72,9 @@ export class TurnExecutor {
 		const { lifecycle, sessionId, sessionPath, cwdOverride } = input;
 		if (signal.aborted || (lifecycle?.shouldStart && !(await lifecycle.shouldStart()))) return cancelledBeforeStart();
 
-		let worker: WorkerRecord;
+		let lease: WorkerLease;
 		try {
-			worker = await this.host.acquireWorker(sessionId, turnId, signal, lifecycle?.lane);
+			lease = await this.host.acquireWorker(sessionId, turnId, signal, lifecycle?.lane);
 		} catch (error) {
 			if (isQueueTaskCancelled(error) || signal.aborted || lifecycle?.isCancellationRequested?.()) {
 				return cancelledBeforeStart();
@@ -93,7 +92,7 @@ export class TurnExecutor {
 
 			const cwd = cwdOverride ?? snapshot?.workspaceDir ?? this.host.resolveCwd?.(sessionPath) ?? undefined;
 			const targetModel = this.host.resolveTargetModel(sessionId);
-			return await this.dispatch(worker, input, {
+			return await this.dispatch(lease.worker, input, {
 				mode: input.mode,
 				turnId,
 				sessionId,
@@ -111,7 +110,7 @@ export class TurnExecutor {
 				? { type: "aborted", reason: "cancelled", error, fullText: "" }
 				: { type: "error", error, fullText: "" };
 		} finally {
-			this.host.releaseWorker(worker);
+			lease.release();
 		}
 	}
 

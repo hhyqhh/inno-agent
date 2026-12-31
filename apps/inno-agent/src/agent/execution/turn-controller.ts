@@ -41,6 +41,11 @@ export class TurnController {
 		return undefined;
 	}
 
+	workerForSession(sessionId: string): WorkerRecord | undefined {
+		const turnId = this.activeTurnId(sessionId);
+		return turnId === undefined ? undefined : this.activeWorker(turnId);
+	}
+
 	hasActiveTurn(sessionId: string): boolean {
 		return this.activeTurnId(sessionId) !== undefined;
 	}

@@ -14,7 +14,6 @@ import type {
 } from "../shared/subagent-protocol.js";
 import type { PermissionBridge } from "./permission-bridge.js";
 import type { StreamEventCallback } from "./pi-runner.js";
-import type { ExecutionLane } from "./prompt-queue.js";
 import type { QuestionBridge } from "./question-bridge.js";
 import type { HostRpcDispatchFn, MasterHostRpcDeps } from "./worker-host-rpc.js";
 import type {
@@ -84,12 +83,9 @@ export type WorkerTurnRequest = Omit<Extract<MasterToWorkerMessage, { type: "tur
 export type WorkerTurnResult = Pick<Extract<WorkerToMasterMessage, { type: "turn:done" }>,
 	"status" | "fullText" | "errorMessage" | "reason">;
 
-export interface WorkerWaiter {
-	sessionId: string;
-	turnId?: string;
-	lane?: ExecutionLane;
-	resolve: (worker: WorkerRecord) => void;
-	reject: (err: Error) => void;
+export interface WorkerLease {
+	readonly worker: Readonly<WorkerRecord>;
+	release(): void;
 }
 
 export type WorkerPoolBackpressureReason = "queue_full" | "wait_timeout";
@@ -116,12 +112,7 @@ export interface WorkerRecord {
 	readonly connected: boolean;
 	readonly exited: boolean;
 	readonly activeTurn: { readonly turnId: string; readonly sessionId: string } | null;
-	busy: boolean;
-	activeLane?: ExecutionLane | null;
 	stale: boolean;
-	lastSessionId: string | null;
-	lastUsedAt: number;
-	idleTimer: ReturnType<typeof setTimeout> | null;
 	waitForReady(signal?: AbortSignal): Promise<void>;
 	runTurn(request: WorkerTurnRequest, onEvent: StreamEventCallback): Promise<WorkerTurnResult>;
 	abort(turnId: string, reason: "cancelled" | "job_aborted"): boolean;

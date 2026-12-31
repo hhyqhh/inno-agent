@@ -1,6 +1,6 @@
 import { logger } from "../logger.js";
 import type { SessionContextUsage } from "../shared/context-usage.js";
-import { modelKeyFromTarget, type WorkerRecord } from "./worker-pool-types.js";
+import { modelKeyFromTarget, type WorkerLease } from "./worker-pool-types.js";
 import type { TurnTargetModel } from "./worker-protocol.js";
 
 export interface ContextUsageInspectHost {
@@ -8,9 +8,7 @@ export interface ContextUsageInspectHost {
 	isSessionQuiesced: (sessionId: string) => boolean;
 	hasSessionInFlight: (sessionId: string) => boolean;
 	hasActiveTurnForSession: (sessionId: string) => boolean;
-	pickImmediateWorkerForInspect: (sessionId: string, allowSpawn: boolean) => WorkerRecord | null;
-	markBusy: (worker: WorkerRecord, sessionId: string) => void;
-	releaseWorker: (worker: WorkerRecord) => void;
+	tryAcquire: (sessionId: string, allowSpawn: boolean) => WorkerLease | null;
 	resolveTargetModelForSession: (sessionId: string) => TurnTargetModel | undefined;
 	trackSessionFlight: <T>(sessionId: string, promise: Promise<T>) => Promise<T>;
 }
@@ -113,10 +111,10 @@ export class SessionContextUsageCache {
 			return Promise.resolve(null);
 		}
 
-		const worker = host.pickImmediateWorkerForInspect(sessionId, opts?.allowSpawn !== false);
-		if (!worker) return Promise.resolve(null);
+		const lease = host.tryAcquire(sessionId, opts?.allowSpawn !== false);
+		if (!lease) return Promise.resolve(null);
 
-		host.markBusy(worker, sessionId);
+		const { worker } = lease;
 		const startGen = this.generations.get(sessionId) ?? 0;
 
 		const task = (async (): Promise<SessionContextUsage | null> => {
@@ -150,7 +148,7 @@ export class SessionContextUsageCache {
 				logger.debug({ err, sessionId, workerId: worker.id }, "worker context_usage inspection failed");
 				return null;
 			} finally {
-				host.releaseWorker(worker);
+				lease.release();
 			}
 		})();
 

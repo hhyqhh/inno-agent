@@ -36,7 +36,9 @@ export interface LiteratureReviewSettingsPatch {
 }
 
 function maskSecret(value: string | undefined): string {
-	return value ? `****${value.slice(-4)}` : "";
+	if (!value) return "";
+	// Avoid echoing short secrets back verbatim after the mask prefix.
+	return value.length <= 4 ? "****" : `****${value.slice(-4)}`;
 }
 
 function stringValue(value: unknown, field: string): string | undefined {

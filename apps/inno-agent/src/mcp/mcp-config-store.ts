@@ -265,7 +265,8 @@ function isEnvTemplateRef(value: string): boolean {
 
 function maskMcpSecret(value: string): string {
 	if (!value || isEnvTemplateRef(value)) return value;
-	return `****${value.slice(-4)}`;
+	// Avoid echoing short secrets back verbatim after the mask prefix.
+	return value.length <= 4 ? "****" : `****${value.slice(-4)}`;
 }
 
 function maskRecordValues(record: Record<string, string> | undefined): Record<string, string> | undefined {

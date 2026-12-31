@@ -121,4 +121,17 @@ describe("settings routes credential & SSRF guards", () => {
 		});
 		expect(res.status).toBe(400);
 	});
+
+	it("does not echo short secrets (<= 4 chars) when masking settings", async () => {
+		const { app } = createApp({
+			providers: {},
+			bridge: { token: "abcd" },
+			github: { token: "ghp_super_secret_1234" },
+		} as InnoConfig);
+		const res = await requestJson(app, "GET", "/api/settings");
+		expect(res.status).toBe(200);
+		const body = res.body as { bridge?: { token?: string }; github?: { token?: string } };
+		expect(body.bridge?.token).toBe("****");
+		expect(body.github?.token).toBe("****1234");
+	});
 });

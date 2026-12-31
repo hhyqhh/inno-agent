@@ -1,8 +1,6 @@
 import { logger } from "../logger.js";
 import { QueueTaskCancelledError, type ExecutionLane } from "./prompt-queue.js";
-import { sendDirectWorkerSessionOp, sendWorkerMessage } from "./worker-pool-ipc.js";
 import {
-	killWorkerProcessTree,
 	sessionIdFromPath,
 	WorkerPoolBackpressureError,
 	type WorkerRecord,
@@ -105,7 +103,7 @@ export interface WorkerRescueHost {
 
 /**
  * Persist a crashed or queue-cancelled user turn without deadlocking when invoked
- * re-entrantly from inside `executePoolTurn`'s `onFinish` callback.
+ * re-entrantly from the turn's `onFinish` callback.
  */
 export async function executeWorkerRescueOp(
 	host: WorkerRescueHost,
@@ -121,7 +119,7 @@ export async function executeWorkerRescueOp(
 			if (host.isInsideSessionQueue(sessionId)) {
 				const worker = await host.acquireWorker(sessionId);
 				try {
-					return Boolean(await sendDirectWorkerSessionOp<boolean>(worker, op, payload, 15_000, sessionPath));
+					return Boolean(await worker.sessionOp<boolean>(op, payload, 15_000, sessionPath));
 				} finally {
 					host.releaseWorker(worker);
 				}
@@ -129,18 +127,18 @@ export async function executeWorkerRescueOp(
 			return Boolean(await host.runSessionOp<boolean>(sessionPath, op, payload));
 		}
 		const hasCandidate = [...host.workers].some(
-			(w) => (!expectedSessionId || w.lastSessionId === expectedSessionId) && !w.exited && w.child.connected,
+			(w) => (!expectedSessionId || w.lastSessionId === expectedSessionId) && !w.exited && w.connected,
 		);
 		if (!hasCandidate) return false;
 		const targetSessionId = sessionId ?? "__global__";
 		const execOnCandidate = async (): Promise<boolean> => {
 			const target = [...host.workers].find(
-				(w) => (!expectedSessionId || w.lastSessionId === expectedSessionId) && !w.busy && !w.exited && w.child.connected,
+				(w) => (!expectedSessionId || w.lastSessionId === expectedSessionId) && !w.busy && !w.exited && w.connected,
 			);
 			if (!target) return false;
 			host.markBusy(target, expectedSessionId ?? target.lastSessionId ?? undefined);
 			try {
-				return Boolean(await sendDirectWorkerSessionOp<boolean>(target, op, payload, 5_000));
+				return Boolean(await target.sessionOp<boolean>(op, payload, 5_000));
 			} finally {
 				host.releaseWorker(target);
 			}
@@ -153,45 +151,6 @@ export async function executeWorkerRescueOp(
 		logger.debug({ err, sessionId, op }, `worker ${op} failed (best effort)`);
 		return false;
 	}
-}
-
-export async function shutdownWorkerRecords(
-	workers: Iterable<WorkerRecord>,
-	shutdownGraceMs: number,
-): Promise<void> {
-	const live: WorkerRecord[] = [];
-	for (const worker of workers) {
-		if (worker.activeTurn && !worker.activeTurn.abortController.signal.aborted) {
-			worker.activeTurn.abortController.abort("pool_shutdown");
-		}
-		if (!worker.exited) live.push(worker);
-	}
-	if (live.length === 0) return;
-
-	await Promise.all(
-		live.map(
-			(worker) =>
-				new Promise<void>((resolve) => {
-					if (worker.exited) {
-						resolve();
-						return;
-					}
-					const done = () => {
-						clearTimeout(timer);
-						resolve();
-					};
-					worker.child.once("exit", done);
-					const timer = setTimeout(() => {
-						if (!worker.exited) {
-							killWorkerProcessTree(worker.child);
-						}
-						resolve();
-					}, shutdownGraceMs);
-					timer.unref?.();
-					sendWorkerMessage(worker, { type: "worker:shutdown", reason: "master_shutdown" });
-				}),
-		),
-	);
 }
 
 export function countBusyWorkers(workers: Iterable<WorkerRecord>): number {
@@ -310,35 +269,6 @@ export function pickIdleWorker(workers: Iterable<WorkerRecord>, sessionId: strin
 		if (!fallback) fallback = w;
 	}
 	return fallback;
-}
-
-/** Await a worker's ready handshake while honoring an optional AbortSignal. */
-export function waitForWorkerReady(worker: WorkerRecord, signal?: AbortSignal): Promise<void> {
-	if (signal?.aborted) {
-		return Promise.reject(new QueueTaskCancelledError("Worker startup wait cancelled"));
-	}
-	if (worker.ready) return Promise.resolve();
-	if (!signal) return worker.readyPromise;
-	return new Promise<void>((resolve, reject) => {
-		const onAbort = () => {
-			reject(new QueueTaskCancelledError("Worker startup wait cancelled"));
-		};
-		signal.addEventListener("abort", onAbort, { once: true });
-		worker.readyPromise.then(
-			() => {
-				signal.removeEventListener("abort", onAbort);
-				if (signal.aborted) {
-					reject(new QueueTaskCancelledError("Worker startup wait cancelled"));
-				} else {
-					resolve();
-				}
-			},
-			(err) => {
-				signal.removeEventListener("abort", onAbort);
-				reject(err);
-			},
-		);
-	});
 }
 
 export interface WaitForWorkerOptions {

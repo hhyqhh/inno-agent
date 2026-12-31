@@ -61,6 +61,7 @@ process.on("message", async (msg) => {
     if (msg.prompt === "CRASH_NOW") {
       process.exit(137);
     }
+    if (msg.prompt === "WAIT_FOR_SUBAGENT") return;
 
     if (msg.prompt === "ASK_QUESTION") {
       const qId = "q-" + msg.turnId;
@@ -233,6 +234,12 @@ process.on("message", async (msg) => {
     };
     if (msg.prompt === "DUPLICATE_DONE") delayedDone = done;
     process.send(done);
+    return;
+  }
+  if (msg.type === "subagent:rpc") {
+    if (msg.method === "cost") return;
+    if (msg.method === "stop") process.exit(137);
+    process.send({ type: "subagent:rpc_result", reqId: msg.reqId, ok: true, data: { pid: process.pid } });
     return;
   }
   if (msg.type === "turn:steer") {
@@ -450,6 +457,57 @@ describe("WorkerPoolExecutor (multi-process concurrency)", () => {
 		await expect(third).resolves.toBe(`echo:third:pid=${pid}`);
 		expect(finished).toEqual(["first.jsonl", "second.jsonl", "third.jsonl"]);
 		expect(pool.stats()).toMatchObject({ busy: 0, idle: 1, queuedWaiters: 0 });
+	});
+
+	it("keeps a worker reusable after a subagent query times out", async () => {
+		const pool = new WorkerPoolExecutor({
+			getConfig: () => minimalConfig,
+			paths: minimalPaths,
+			maxWorkers: 1,
+			warmWorkers: 0,
+			workerEntryPath: createFakeWorkerPath(),
+		});
+		cleanups.push(() => pool.shutdown());
+		const sessionId = "cost.jsonl";
+		const path = `/tmp/${sessionId}`;
+		const before = await pool.callSubagentRpc(sessionId, path, "ping");
+		expect(before).toMatchObject({ ok: true, data: { pid: expect.any(Number) } });
+		await expect(pool.callSubagentRpc(sessionId, path, "cost", undefined, { timeoutMs: 50 }))
+			.resolves.toMatchObject({ ok: false, error: { code: "timeout" } });
+		await expect(pool.callSubagentRpc(sessionId, path, "ping")).resolves.toEqual(before);
+		expect(pool.stats()).toMatchObject({ total: 1, busy: 0, idle: 1 });
+	});
+
+	it("routes subagent RPCs to the active worker and settles both requests when it exits", async () => {
+		const pool = new WorkerPoolExecutor({
+			getConfig: () => minimalConfig,
+			paths: minimalPaths,
+			maxWorkers: 1,
+			warmWorkers: 0,
+			workerEntryPath: createFakeWorkerPath(),
+		});
+		cleanups.push(() => pool.shutdown());
+		const sessionId = "subagent.jsonl";
+		const path = `/tmp/${sessionId}`;
+		const initial = await pool.callSubagentRpc(sessionId, path, "ping");
+		expect(initial).toMatchObject({ ok: true, data: { pid: expect.any(Number) } });
+		expect(pool.stats().idle).toBe(1);
+
+		const started = vi.fn();
+		const turn = pool.runPromptStreamingInSession(path, "WAIT_FOR_SUBAGENT", started, undefined, {
+			token: "parent", onFinish: () => {}, onFinalizeFailure: () => {},
+		});
+		await vi.waitFor(() => expect(started).toHaveBeenCalled(), { timeout: 3_000 });
+		await expect(pool.callSubagentRpc(sessionId, path, "status")).resolves.toEqual(initial);
+		expect(pool.stats()).toMatchObject({ busy: 1, queuedWaiters: 0 });
+		await Promise.all([
+			expect(turn).rejects.toThrow(/exited unexpectedly/i),
+			expect(pool.callSubagentRpc(sessionId, path, "stop")).resolves.toMatchObject({
+				ok: false, error: { code: "worker_error" },
+			}),
+		]);
+		expect(pool.stats()).toMatchObject({ total: 0, busy: 0, unexpectedExits: 1 });
+		expect(await pool.abortPromptForTurnToken("parent")).toBe(false);
 	});
 
 	it("settles pending steer and HostRpc on worker exit and dispatches the queued turn", async () => {

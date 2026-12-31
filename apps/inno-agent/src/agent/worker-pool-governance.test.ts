@@ -1,7 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
 import type { InnoConfig } from "../config.js";
 import { isQueueTaskCancelled, type ExecutionLane, type PromptRunOutcome } from "./prompt-queue.js";
-import { executePoolTurn } from "./worker-pool-ipc.js";
+import { TurnController } from "./execution/turn-controller.js";
+import { TurnExecutor } from "./execution/turn-executor.js";
+import { fakeWorker } from "./worker/worker-test-helpers.js";
 import {
 	canDispatchLane,
 	dispatchWorkerWaiters,
@@ -13,26 +15,6 @@ import {
 	type WorkerRecord,
 	type WorkerWaiter,
 } from "./worker-pool-types.js";
-
-function fakeWorker(id: string, overrides: Partial<WorkerRecord> = {}): WorkerRecord {
-	return {
-		id,
-		child: { connected: true, killed: false } as WorkerRecord["child"],
-		ready: true,
-		readyPromise: Promise.resolve(),
-		busy: false,
-		activeLane: null,
-		stale: false,
-		lastSessionId: null,
-		lastUsedAt: 0,
-		idleTimer: null,
-		activeTurn: null,
-		pendingOps: new Map(),
-		pendingSteers: new Map(),
-		exited: false,
-		...overrides,
-	};
-}
 
 describe("worker-pool P0 governance (lanes + backpressure)", () => {
 	it("enforces maxWaiters with WorkerPoolBackpressureError and exempts crash-rescue writes", async () => {
@@ -147,9 +129,18 @@ describe("worker-pool P0 governance (lanes + backpressure)", () => {
 	});
 
 	it("classifies backpressure rejections as outcome=error rather than aborted", async () => {
+		const executor = new TurnExecutor({
+			turns: new TurnController(),
+			acquireWorker: async (_sid, _tid, _sig, lane) => {
+				expect(lane).toBe("background");
+				throw new WorkerPoolBackpressureError("queue_full", "queue full");
+			},
+			releaseWorker: () => {},
+			resolveTargetModel: () => undefined,
+		});
 		let capturedOutcome: PromptRunOutcome | undefined;
 		await expect(
-			executePoolTurn({
+			executor.run({
 				mode: "prompt",
 				sessionId: "s-bp",
 				sessionPath: "/tmp/s-bp.jsonl",
@@ -163,14 +154,6 @@ describe("worker-pool P0 governance (lanes + backpressure)", () => {
 					},
 					onFinalizeFailure: () => {},
 				},
-				acquireWorker: async (_sid, _tid, _sig, lane) => {
-					expect(lane).toBe("background");
-					throw new WorkerPoolBackpressureError("queue_full", "queue full");
-				},
-				releaseWorker: () => {},
-				resolveTargetModel: () => undefined,
-				registerActiveTurn: () => {},
-				unregisterActiveTurn: () => {},
 			}),
 		).rejects.toBeInstanceOf(WorkerPoolBackpressureError);
 
@@ -182,23 +165,25 @@ describe("worker-pool P0 governance (lanes + backpressure)", () => {
 		const setupError = new Error("workspace snapshot failed");
 		const finishError = new Error("persistence confirmation failed");
 		const releaseWorker = vi.fn();
-		const registerActiveTurn = vi.fn();
+		const turns = new TurnController();
+		const registerActiveTurn = vi.spyOn(turns, "activate");
 		const onFinish = vi.fn(async () => { throw finishError; });
 		const onFinalizeFailure = vi.fn();
 
-		await expect(executePoolTurn({
+		const executor = new TurnExecutor({
+			turns,
+			acquireWorker: async () => worker,
+			releaseWorker,
+			resolveWorkspaceSnapshot: async () => { throw setupError; },
+			resolveTargetModel: () => undefined,
+		});
+		await expect(executor.run({
 			mode: "prompt",
 			sessionId: "setup.jsonl",
 			sessionPath: "/tmp/setup.jsonl",
 			prompt: "never sent",
 			onEvent: () => {},
 			lifecycle: { onFinish, onFinalizeFailure },
-			acquireWorker: async () => worker,
-			releaseWorker,
-			resolveWorkspaceSnapshot: async () => { throw setupError; },
-			resolveTargetModel: () => undefined,
-			registerActiveTurn,
-			unregisterActiveTurn: vi.fn(),
 		})).rejects.toBe(setupError);
 
 		expect(registerActiveTurn).not.toHaveBeenCalled();

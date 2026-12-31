@@ -1,5 +1,4 @@
 import type { ImageContent } from "@earendil-works/pi-ai";
-import { cancelWorkerSteer, sendWorkerMessage, steerWorkerTurn } from "../worker-pool-ipc.js";
 import { DEFAULT_STEER_TIMEOUT_MS, type WorkerRecord } from "../worker-pool-types.js";
 
 type TurnTarget =
@@ -62,22 +61,18 @@ export class TurnController {
 	}
 
 	private abortActive(turnId: string, reason: "cancelled" | "job_aborted"): boolean {
-		const worker = this.activeWorker(turnId);
-		if (!worker?.activeTurn) return false;
-		worker.activeTurn.abortController.abort(reason === "cancelled" ? "turn_aborted" : reason);
-		sendWorkerMessage(worker, { type: "turn:abort", turnId, reason });
-		return true;
+		return this.activeWorker(turnId)?.abort(turnId, reason) ?? false;
 	}
 
 	async steer(turnId: string, prompt: string, images?: ImageContent[], attachmentContext?: string, steerId?: string): Promise<boolean> {
 		const worker = this.activeWorker(turnId);
 		if (!worker) return false;
-		return steerWorkerTurn(worker, turnId, prompt, this.steerTimeoutMs, images, attachmentContext, steerId);
+		return worker.steer(turnId, prompt, this.steerTimeoutMs, images, attachmentContext, steerId);
 	}
 
 	async cancelSteer(turnId: string, steerId: string): Promise<boolean> {
 		const worker = this.activeWorker(turnId);
 		if (!worker) return false;
-		return cancelWorkerSteer(worker, turnId, steerId, this.steerTimeoutMs);
+		return worker.cancelSteer(turnId, steerId, this.steerTimeoutMs);
 	}
 }

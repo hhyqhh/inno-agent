@@ -1,4 +1,4 @@
-import { spawn, type ChildProcess } from "node:child_process";
+import type { ImageContent } from "@earendil-works/pi-ai";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { AgentSessionEvent } from "@earendil-works/pi-coding-agent";
@@ -9,6 +9,8 @@ import { resolveChatThinkingLevel } from "../shared/thinking-settings.js";
 import type {
 	SubagentEventHint,
 	SubagentEventKind,
+	SubagentRpcMethod,
+	SubagentRpcResult,
 } from "../shared/subagent-protocol.js";
 import type { PermissionBridge } from "./permission-bridge.js";
 import type { StreamEventCallback } from "./pi-runner.js";
@@ -16,7 +18,10 @@ import type { ExecutionLane } from "./prompt-queue.js";
 import type { QuestionBridge } from "./question-bridge.js";
 import type { HostRpcDispatchFn, MasterHostRpcDeps } from "./worker-host-rpc.js";
 import type {
+	MasterToWorkerMessage,
 	RemoteToolDescriptor,
+	SessionOpKind,
+	WorkerToMasterMessage,
 	TurnTargetModel,
 	TurnWorkspaceSnapshot,
 } from "./worker-protocol.js";
@@ -75,30 +80,9 @@ export interface WorkerPoolOptions {
 	hostRpcDispatcher?: HostRpcDispatchFn;
 }
 
-export interface ActiveTurnHandle {
-	turnId: string;
-	sessionId: string;
-	sessionPath: string;
-	modelKey?: string;
-	onEvent: StreamEventCallback;
-	abortController: AbortController;
-	resolve: (result: {
-		status: "completed" | "aborted" | "error";
-		fullText: string;
-		errorMessage?: string;
-		reason?: string;
-	}) => void;
-}
-
-interface PendingOpHandle {
-	resolve: (data: unknown) => void;
-	reject: (err: Error) => void;
-}
-
-interface PendingSteerHandle {
-	resolve: (ok: boolean) => void;
-	timer: ReturnType<typeof setTimeout>;
-}
+export type WorkerTurnRequest = Omit<Extract<MasterToWorkerMessage, { type: "turn:run" }>, "type" | "logContext">;
+export type WorkerTurnResult = Pick<Extract<WorkerToMasterMessage, { type: "turn:done" }>,
+	"status" | "fullText" | "errorMessage" | "reason">;
 
 export interface WorkerWaiter {
 	sessionId: string;
@@ -125,25 +109,28 @@ export class WorkerPoolBackpressureError extends Error {
 	}
 }
 
+/** Pool-facing worker contract. Child handles and in-flight IPC requests stay private. */
 export interface WorkerRecord {
-	id: string;
-	child: ChildProcess;
-	ready: boolean;
-	readyPromise: Promise<void>;
-	readyTimer?: ReturnType<typeof setTimeout> | null;
+	readonly id: string;
+	readonly ready: boolean;
+	readonly connected: boolean;
+	readonly exited: boolean;
+	readonly activeTurn: { readonly turnId: string; readonly sessionId: string } | null;
 	busy: boolean;
 	activeLane?: ExecutionLane | null;
 	stale: boolean;
-	startupFailed?: boolean;
 	lastSessionId: string | null;
 	lastUsedAt: number;
-	spawnedAt?: number;
 	idleTimer: ReturnType<typeof setTimeout> | null;
-	activeTurn: ActiveTurnHandle | null;
-	pendingOps: Map<string, PendingOpHandle>;
-	pendingSteers: Map<string, PendingSteerHandle>;
-	detachedGroup?: boolean;
-	exited: boolean;
+	waitForReady(signal?: AbortSignal): Promise<void>;
+	runTurn(request: WorkerTurnRequest, onEvent: StreamEventCallback): Promise<WorkerTurnResult>;
+	abort(turnId: string, reason: "cancelled" | "job_aborted"): boolean;
+	steer(turnId: string, prompt: string, timeoutMs: number, images?: ImageContent[], attachmentContext?: string, steerId?: string): Promise<boolean>;
+	cancelSteer(turnId: string, steerId: string, timeoutMs: number): Promise<boolean>;
+	sessionOp<T>(op: SessionOpKind, payload?: Record<string, unknown>, timeoutMs?: number, sessionPath?: string): Promise<T>;
+	syncConfig(config: InnoConfig, refreshProviders: boolean, timeoutMs: number): Promise<void>;
+	subagentRpc(sessionId: string, sessionPath: string, method: SubagentRpcMethod, params: Record<string, unknown> | undefined, timeoutMs: number): Promise<SubagentRpcResult>;
+	terminate(reason: string): Promise<void>;
 }
 
 export const DEFAULT_STEER_TIMEOUT_MS = 3_000;
@@ -151,37 +138,6 @@ export const DEFAULT_WORKER_READY_TIMEOUT_MS = 30_000;
 export const DEFAULT_SESSION_OP_TIMEOUT_MS = 30_000;
 export const DEFAULT_MAX_WAITERS = 64;
 export const DEFAULT_WAIT_TIMEOUT_MS = 120_000;
-
-/**
- * Force-kill a Worker along with any descendant processes (`bash`, `pi-sandbox`,
- * `pi-subagents`). On Unix, workers are forked in their own process group
- * (`detached: true`) so `process.kill(-pid, "SIGKILL")` reaps the entire tree.
- */
-export function killWorkerProcessTree(child: ChildProcess): void {
-	const pid = child.pid;
-	if (!pid) {
-		try { child.kill("SIGKILL"); } catch { /* already gone */ }
-		return;
-	}
-	if (process.platform === "win32") {
-		try {
-			const killer = spawn("taskkill", ["/pid", String(pid), "/T", "/F"], {
-				stdio: "ignore",
-				windowsHide: true,
-			});
-			killer.unref();
-		} catch {
-			// Fall back to direct kill below.
-		}
-		try { child.kill("SIGKILL"); } catch { /* already gone */ }
-		return;
-	}
-	try {
-		process.kill(-pid, "SIGKILL");
-	} catch {
-		try { child.kill("SIGKILL"); } catch { /* already gone */ }
-	}
-}
 
 export function defaultTargetModelFromConfig(config: InnoConfig): TurnTargetModel | undefined {
 	if (!config.defaultProvider || !config.defaultModel) return undefined;

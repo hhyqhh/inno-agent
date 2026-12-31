@@ -7,44 +7,27 @@ import {
 	ProviderCircuitBreaker,
 	ProviderCircuitOpenError,
 } from "./provider-circuit-breaker.js";
-import { executePoolTurn } from "./worker-pool-ipc.js";
-import type { WorkerRecord } from "./worker-pool-types.js";
+import { TurnController } from "./execution/turn-controller.js";
+import { TurnExecutor } from "./execution/turn-executor.js";
+import { fakeWorker } from "./worker/worker-test-helpers.js";
+import type { WorkerRecord, WorkerTurnResult } from "./worker-pool-types.js";
 
-function fakeWorkerWithTurnResult(
-	result: { status: "completed" | "aborted" | "error"; fullText: string; errorMessage?: string; reason?: string },
-	onSend?: () => void,
-): WorkerRecord {
-	const record: WorkerRecord = {
-		id: "w-cb",
-		child: {
-			connected: true,
-			killed: false,
-			send: () => {
-				onSend?.();
-				queueMicrotask(() => {
-					const active = record.activeTurn;
-					if (active) {
-						record.activeTurn = null;
-						active.resolve(result);
-					}
-				});
-				return true;
-			},
-		} as unknown as WorkerRecord["child"],
-		ready: true,
-		readyPromise: Promise.resolve(),
-		busy: true,
-		activeLane: "interactive",
-		stale: false,
-		lastSessionId: "s-cb",
-		lastUsedAt: 0,
-		idleTimer: null,
-		activeTurn: null,
-		pendingOps: new Map(),
-		pendingSteers: new Map(),
-		exited: false,
-	};
-	return record;
+function fakeWorkerWithTurnResult(result: WorkerTurnResult, onSend?: () => void): WorkerRecord {
+	return fakeWorker("w-cb", {
+		runTurn: async () => {
+			onSend?.();
+			return result;
+		},
+	});
+}
+
+function createExecutor(breaker: ProviderCircuitBreaker, worker: WorkerRecord, releaseWorker = () => {}) {
+	return new TurnExecutor({
+		turns: new TurnController(),
+		acquireWorker: async () => worker,
+		releaseWorker,
+		resolveTargetModel: () => ({ provider: "openai", modelId: "gpt-4o" }),
+	}, breaker);
 }
 
 describe("isHardProviderFailure", () => {
@@ -201,7 +184,7 @@ describe("ProviderCircuitBreaker", () => {
 	});
 });
 
-describe("executePoolTurn with ProviderCircuitBreaker", () => {
+describe("TurnExecutor with ProviderCircuitBreaker", () => {
 	it("fails fast with outcome=error and releases worker when breaker is open", async () => {
 		const breaker = new ProviderCircuitBreaker({ failureThreshold: 1, cooldownMs: 60_000 });
 		breaker.recordFailure("openai", "HTTP 503");
@@ -211,7 +194,7 @@ describe("executePoolTurn with ProviderCircuitBreaker", () => {
 		let capturedOutcome: PromptRunOutcome | undefined;
 
 		await expect(
-			executePoolTurn({
+			createExecutor(breaker, worker, releaseWorker).run({
 				mode: "prompt",
 				sessionId: "s-open",
 				sessionPath: "/tmp/s-open.jsonl",
@@ -224,12 +207,6 @@ describe("executePoolTurn with ProviderCircuitBreaker", () => {
 					},
 					onFinalizeFailure: () => {},
 				},
-				acquireWorker: async () => worker,
-				releaseWorker,
-				resolveTargetModel: () => ({ provider: "openai", modelId: "gpt-4o" }),
-				providerBreaker: breaker,
-				registerActiveTurn: () => {},
-				unregisterActiveTurn: () => {},
 			}),
 		).rejects.toBeInstanceOf(ProviderCircuitOpenError);
 
@@ -245,34 +222,22 @@ describe("executePoolTurn with ProviderCircuitBreaker", () => {
 		now += 5_000;
 
 		const abortedWorker = fakeWorkerWithTurnResult({ status: "aborted", fullText: "", reason: "user_stop" });
-		await executePoolTurn({
+		await createExecutor(breaker, abortedWorker).run({
 			mode: "prompt",
 			sessionId: "s-abort",
 			sessionPath: "/tmp/s-abort.jsonl",
 			prompt: "probe-1",
 			onEvent: () => {},
-			acquireWorker: async () => abortedWorker,
-			releaseWorker: () => {},
-			resolveTargetModel: () => ({ provider: "openai", modelId: "gpt-4o" }),
-			providerBreaker: breaker,
-			registerActiveTurn: () => {},
-			unregisterActiveTurn: () => {},
 		});
 
 		// Probe token must be released so the next call can acquire a probe immediately.
 		const okWorker = fakeWorkerWithTurnResult({ status: "completed", fullText: "ok" });
-		const text = await executePoolTurn({
+		const text = await createExecutor(breaker, okWorker).run({
 			mode: "prompt",
 			sessionId: "s-ok",
 			sessionPath: "/tmp/s-ok.jsonl",
 			prompt: "probe-2",
 			onEvent: () => {},
-			acquireWorker: async () => okWorker,
-			releaseWorker: () => {},
-			resolveTargetModel: () => ({ provider: "openai", modelId: "gpt-4o" }),
-			providerBreaker: breaker,
-			registerActiveTurn: () => {},
-			unregisterActiveTurn: () => {},
 		});
 
 		expect(text).toBe("ok");
@@ -292,18 +257,12 @@ describe("executePoolTurn with ProviderCircuitBreaker", () => {
 			errorMessage: "HTTP 502 Bad Gateway",
 		});
 		await expect(
-			executePoolTurn({
+			createExecutor(breaker, failWorker).run({
 				mode: "prompt",
 				sessionId: "s-reopen",
 				sessionPath: "/tmp/s-reopen.jsonl",
 				prompt: "probe-fail",
 				onEvent: () => {},
-				acquireWorker: async () => failWorker,
-				releaseWorker: () => {},
-				resolveTargetModel: () => ({ provider: "openai", modelId: "gpt-4o" }),
-				providerBreaker: breaker,
-				registerActiveTurn: () => {},
-				unregisterActiveTurn: () => {},
 			}),
 		).rejects.toThrow("HTTP 502 Bad Gateway");
 

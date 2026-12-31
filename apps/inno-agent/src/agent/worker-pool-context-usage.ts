@@ -1,7 +1,5 @@
 import { logger } from "../logger.js";
 import type { SessionContextUsage } from "../shared/context-usage.js";
-import { sendDirectWorkerSessionOp } from "./worker-pool-ipc.js";
-import { waitForWorkerReady } from "./worker-pool-maintenance.js";
 import { modelKeyFromTarget, type WorkerRecord } from "./worker-pool-types.js";
 import type { TurnTargetModel } from "./worker-protocol.js";
 
@@ -123,10 +121,9 @@ export class SessionContextUsageCache {
 
 		const task = (async (): Promise<SessionContextUsage | null> => {
 			try {
-				await waitForWorkerReady(worker, opts?.signal);
+				await worker.waitForReady(opts?.signal);
 				if (host.isShuttingDown() || worker.exited || opts?.signal?.aborted) return null;
-				const usage = await sendDirectWorkerSessionOp<SessionContextUsage | null>(
-					worker,
+				const usage = await worker.sessionOp<SessionContextUsage | null>(
 					"context_usage",
 					{ sessionId, ...(targetModel ? { targetModel } : {}) },
 					8_000,

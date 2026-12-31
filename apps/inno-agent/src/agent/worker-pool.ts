@@ -17,6 +17,7 @@ import type { RuntimePaths } from "../runtime.js";
 import type { SessionContextUsage } from "../shared/context-usage.js";
 import { SessionScheduler } from "./execution/session-scheduler.js";
 import { TurnController } from "./execution/turn-controller.js";
+import { TurnExecutor } from "./execution/turn-executor.js";
 import type { AgentExecutor, AgentExecutorStats, ExecutionMode } from "./executor.js";
 import { permissionBridge as defaultPermissionBridge, type PermissionBridge } from "./permission-bridge.js";
 import { QueueTaskCancelledError, type ExecutionLane, type PromptRunLifecycle } from "./prompt-queue.js";
@@ -28,10 +29,9 @@ import {
 	resolveEffectiveMaxWorkers,
 	WorkerRestartGuard,
 } from "./worker-restart-guard.js";
-import { ProviderCircuitBreaker } from "./provider-circuit-breaker.js";
 import type { SubagentEventHint, SubagentEventKind, SubagentRpcMethod, SubagentRpcResult } from "../shared/subagent-protocol.js";
 import { dispatchWorkerPoolSubagentRpc } from "./worker-pool-subagent.js";
-import { executePoolTurn, sendDirectWorkerSessionOp, sendWorkerConfigSync, sendWorkerMessage, spawnWorkerProcess, terminateWorkerProcess } from "./worker-pool-ipc.js";
+import { WorkerProcess } from "./worker/worker-process.js";
 import {
 	canDispatchLane,
 	countBusyWorkers,
@@ -40,9 +40,7 @@ import {
 	dispatchWorkerWaiters,
 	executeWorkerRescueOp,
 	pickIdleWorker,
-	shutdownWorkerRecords,
 	waitForAvailableWorker,
-	waitForWorkerReady,
 } from "./worker-pool-maintenance.js";
 import {
 	DEFAULT_MAX_WAITERS,
@@ -63,7 +61,6 @@ import type {
 	RemoteToolDescriptor,
 	SessionOpKind,
 	TurnTargetModel,
-	TurnWorkspaceSnapshot,
 } from "./worker-protocol.js";
 import type { StreamEventCallback } from "./pi-runner.js";
 
@@ -86,12 +83,6 @@ export class WorkerPoolExecutor implements AgentExecutor {
 	private readonly maxWaiters: number;
 	private readonly waitTimeoutMs: number;
 	private readonly workerEntryPath: string;
-	private readonly resolveCwd?: (sessionPath: string) => string | null;
-	private readonly resolveWorkspaceSnapshot?: (
-		sessionId: string,
-		sessionPath: string,
-		cwdOverride?: string,
-	) => Promise<TurnWorkspaceSnapshot | null> | TurnWorkspaceSnapshot | null;
 	private readonly resolveTargetModel?: (sessionId: string, config: InnoConfig) => TurnTargetModel | null | undefined;
 	private readonly remoteTools?: RemoteToolDescriptor[] | (() => RemoteToolDescriptor[]);
 	private readonly mcpTools?: RemoteToolDescriptor[] | (() => RemoteToolDescriptor[]);
@@ -102,7 +93,7 @@ export class WorkerPoolExecutor implements AgentExecutor {
 	private readonly onTurnFinished?: (sessionId: string, sessionPath: string) => void | Promise<void>;
 	private readonly contextUsageCache: SessionContextUsageCache;
 	private readonly restartGuard = new WorkerRestartGuard();
-	private readonly providerBreaker = new ProviderCircuitBreaker();
+	private readonly turnExecutor: TurnExecutor;
 	private readonly maintenanceQueue = createPoolMaintenanceQueue();
 	private readonly qBridge: QuestionBridge;
 	private readonly pBridge: PermissionBridge;
@@ -138,8 +129,14 @@ export class WorkerPoolExecutor implements AgentExecutor {
 			?? parsePositiveInt(process.env.INNO_WORKER_WAIT_TIMEOUT_MS, DEFAULT_WAIT_TIMEOUT_MS, 1);
 		this.warnIfMaxWorkersExceedsMemory(this.maxWorkers);
 		this.workerEntryPath = options.workerEntryPath ?? defaultWorkerEntryPath();
-		this.resolveCwd = options.resolveCwd;
-		this.resolveWorkspaceSnapshot = options.resolveWorkspaceSnapshot;
+		this.turnExecutor = new TurnExecutor({
+			turns: this.turns,
+			acquireWorker: (sid, tid, signal, lane) => this.acquireWorker(sid, tid, signal, { lane }),
+			releaseWorker: (worker) => this.releaseWorker(worker),
+			resolveWorkspaceSnapshot: options.resolveWorkspaceSnapshot,
+			resolveCwd: options.resolveCwd,
+			resolveTargetModel: (sid) => this.resolveTargetModelForSession(sid),
+		});
 		this.resolveTargetModel = options.resolveTargetModel;
 		this.remoteTools = options.remoteTools;
 		this.mcpTools = options.mcpTools;
@@ -305,7 +302,7 @@ export class WorkerPoolExecutor implements AgentExecutor {
 		const id = `worker-${++this.workerSeq}`;
 		const remoteTools = typeof this.remoteTools === "function" ? this.remoteTools() : this.remoteTools;
 		const mcpTools = typeof this.mcpTools === "function" ? this.mcpTools() : this.mcpTools;
-		return spawnWorkerProcess({
+		const worker = new WorkerProcess({
 			id,
 			workerEntryPath: this.workerEntryPath,
 			maxOldSpaceMb: this.maxOldSpaceMb,
@@ -317,12 +314,10 @@ export class WorkerPoolExecutor implements AgentExecutor {
 			disableLocalMcp: this.disableLocalMcp,
 			remoteTools,
 			mcpTools,
-			registerWorker: (record) => { this.workers.set(record.id, record); },
 			messageHost: {
 				onPromptEvent: this.onPromptEvent,
 				onSubagentEvent: this.onSubagentEvent,
 				onTurnFinished: this.onTurnFinished,
-				onActiveTurnCompleted: this.turns.clearActive,
 				onHealthyTurnCompleted: () => { this.restartGuard.reset(); },
 				cacheSessionContextUsage: (sessionId, usage, modelKey) => {
 					this.contextUsageCache.cache(sessionId, usage, modelKey, true);
@@ -334,7 +329,6 @@ export class WorkerPoolExecutor implements AgentExecutor {
 			exitHost: {
 				isShuttingDown: () => this.shuttingDown,
 				removeWorker: (workerId) => { this.workers.delete(workerId); },
-				removeActiveTurn: this.turns.clearActive,
 				recordUnexpectedExit: () => { this.unexpectedExits += 1; },
 				onAfterUnexpectedExit: (ready, uptimeMs, isUnexpected, wasStale) => {
 					this.dispatchWaiters();
@@ -347,6 +341,8 @@ export class WorkerPoolExecutor implements AgentExecutor {
 				},
 			},
 		});
+		this.workers.set(id, worker);
+		return worker;
 	}
 
 	private async acquireWorker(
@@ -377,7 +373,7 @@ export class WorkerPoolExecutor implements AgentExecutor {
 				exemptFromQueueLimit: opts?.exemptFromQueueLimit,
 			});
 		try {
-			await waitForWorkerReady(worker, signal);
+			await worker.waitForReady(signal);
 		} catch (err) {
 			this.releaseWorker(worker);
 			throw err;
@@ -465,7 +461,7 @@ export class WorkerPoolExecutor implements AgentExecutor {
 	}
 
 	private terminateWorker(worker: WorkerRecord, reason: string): void {
-		terminateWorkerProcess(worker, reason, this.shutdownGraceMs);
+		void worker.terminate(reason);
 	}
 
 	private runTurn(
@@ -480,7 +476,7 @@ export class WorkerPoolExecutor implements AgentExecutor {
 		attachmentContext?: string,
 	): Promise<string> {
 		const sessionId = sessionIdFromPath(sessionPath);
-		return this.sessions.enqueueTurn(sessionId, () => executePoolTurn({
+		return this.sessions.enqueueTurn(sessionId, () => this.turnExecutor.run({
 			mode,
 			sessionId,
 			sessionPath,
@@ -491,16 +487,6 @@ export class WorkerPoolExecutor implements AgentExecutor {
 			cwdOverride,
 			imageFallbackPrompt,
 			attachmentContext,
-			acquireWorker: (sid, tid, sig, lane) => this.acquireWorker(sid, tid, sig, { lane }),
-			releaseWorker: (worker) => this.releaseWorker(worker),
-			registerPendingTurnAbort: this.turns.registerPending,
-			unregisterPendingTurnAbort: this.turns.clearPending,
-			resolveWorkspaceSnapshot: this.resolveWorkspaceSnapshot,
-			resolveCwd: this.resolveCwd,
-			resolveTargetModel: (sid) => this.resolveTargetModelForSession(sid),
-			providerBreaker: this.providerBreaker,
-			registerActiveTurn: this.turns.activate,
-			unregisterActiveTurn: this.turns.clearActive,
 		}));
 	}
 
@@ -559,7 +545,7 @@ export class WorkerPoolExecutor implements AgentExecutor {
 		return dispatchWorkerPoolSubagentRpc(
 			this.workers.values(), sessionId, sessionPath, method, params, opts?.timeoutMs ?? 10_000,
 			() => this.acquireWorker(sessionId, undefined, undefined, { exemptFromQueueLimit: true }),
-			(w) => this.releaseWorker(w), sendWorkerMessage,
+			(w) => this.releaseWorker(w),
 		);
 	}
 
@@ -582,7 +568,7 @@ export class WorkerPoolExecutor implements AgentExecutor {
 			const worker = await this.acquireWorker(sessionId, undefined, opts?.signal, { exemptFromQueueLimit });
 			try {
 				if (opts?.signal?.aborted) throw new QueueTaskCancelledError();
-				return await sendDirectWorkerSessionOp<T>(worker, op, payload, this.sessionOpTimeoutMs, sessionPath);
+				return await worker.sessionOp<T>(op, payload, this.sessionOpTimeoutMs, sessionPath);
 			} finally {
 				this.releaseWorker(worker);
 			}
@@ -651,25 +637,25 @@ export class WorkerPoolExecutor implements AgentExecutor {
 
 	syncConfig(config: InnoConfig): void {
 		this.restartGuard.reset();
-		this.providerBreaker.reset();
+		this.turnExecutor.resetProviders();
 		void this.maintenanceQueue.enqueueLatestSync(() => Promise.allSettled(
-			dispatchPoolMaintenance(this.workers.values(), this.maintenanceHost(), (w) => sendWorkerConfigSync(w, config, false, 15_000, { disableLocalMcp: this.disableLocalMcp }), "config:sync"),
+			dispatchPoolMaintenance(this.workers.values(), this.maintenanceHost(), (w) => w.syncConfig(config, false, 15_000), "config:sync"),
 		).then(() => undefined));
 	}
 
 	async refreshConfiguredProviders(config: InnoConfig): Promise<void> {
 		this.restartGuard.reset();
-		this.providerBreaker.reset();
+		this.turnExecutor.resetProviders();
 		if (this.onRefreshMasterProviders) await this.onRefreshMasterProviders(config);
 		await this.maintenanceQueue.enqueue(() => Promise.allSettled(
-			dispatchPoolMaintenance(this.workers.values(), this.maintenanceHost(), (w) => sendWorkerConfigSync(w, config, true, 30_000, { disableLocalMcp: this.disableLocalMcp }), "refreshConfiguredProviders"),
+			dispatchPoolMaintenance(this.workers.values(), this.maintenanceHost(), (w) => w.syncConfig(config, true, 30_000), "refreshConfiguredProviders"),
 		).then(() => undefined));
 	}
 
 	async reloadResources(): Promise<void> {
 		this.restartGuard.reset();
 		await this.maintenanceQueue.enqueue(() => Promise.allSettled(
-			dispatchPoolMaintenance(this.workers.values(), this.maintenanceHost(), (w) => sendDirectWorkerSessionOp(w, "reload", undefined, 30_000), "reloadResources"),
+			dispatchPoolMaintenance(this.workers.values(), this.maintenanceHost(), (w) => w.sessionOp("reload"), "reloadResources"),
 		).then(() => undefined));
 	}
 
@@ -694,6 +680,6 @@ export class WorkerPoolExecutor implements AgentExecutor {
 			this.waiters.shift()!.reject(new Error("WorkerPoolExecutor shut down"));
 		}
 
-		await shutdownWorkerRecords(this.workers.values(), this.shutdownGraceMs);
+		await Promise.all([...this.workers.values()].map((worker) => worker.terminate("master_shutdown")));
 	}
 }

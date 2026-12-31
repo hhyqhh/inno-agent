@@ -2153,7 +2153,7 @@
       }
     },
 		"title": "Settings",
-		"aboutApp": "Application",
+		"aboutApp": "Development and diagnostics",
 		"aboutOverview": "Overview",
 		"diagnostics": {
 			"groupTitle": "Diagnostics & logs",
@@ -2871,6 +2871,9 @@
 			"source": "Source · GitHub Releases",
 			"idleDesc": "Current version v{{version}} · GitHub Releases",
 			"checkingDesc": "Checking GitHub Releases for the latest version…",
+			"aboutAvailable": "New version available",
+			"aboutLatest": "You’re up to date",
+			"aboutDownloading": "Downloading update…",
 			"availableDesc": "Version v{{version}} is available to download",
 			"publishedAt": "Released {{date}}",
 			"railAvailable": "Update v{{version}} available",

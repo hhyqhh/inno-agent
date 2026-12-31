@@ -2151,7 +2151,7 @@
       }
     },
 		"title": "设置",
-		"aboutApp": "应用",
+		"aboutApp": "开发与诊断",
 		"aboutOverview": "运行概览",
 		"diagnostics": {
 			"groupTitle": "诊断与日志",
@@ -2869,6 +2869,9 @@
 			"source": "更新来源 · GitHub Releases",
 			"idleDesc": "当前版本 v{{version}} · 发布源 GitHub Releases",
 			"checkingDesc": "正在从 GitHub Releases 检查最新版本…",
+			"aboutAvailable": "有新版本可用",
+			"aboutLatest": "已是最新版本",
+			"aboutDownloading": "正在下载更新…",
 			"availableDesc": "发现新版本 v{{version}}，可下载更新",
 			"publishedAt": "发布于 {{date}}",
 			"railAvailable": "发现新版本 v{{version}}",

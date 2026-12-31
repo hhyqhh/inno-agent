@@ -53,27 +53,9 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      # ── 4.5 跑测试（vitest + 版本同步校验，作为发版门禁）─────────────────────
-      - name: Run tests
-        run: |
-          npm test
-          node --test scripts/sync-version.test.cjs
-          node scripts/sync-version.cjs --check
-
-      # ── 5. 编译后端 TypeScript ───────────────────────────────────────────────
-      - name: Build backend (tsc)
-        run: npm --workspace inno-agent run build
-
-      # ── 6. 编译前端（Vite）+ Showcase CI 门禁 ──────────────────────────────
-      - name: Build frontend (vite)
-        env:
-          NODE_OPTIONS: --max-old-space-size=4096
-        run: npm --workspace inno-agent-web run build
-
-      - name: Build showcase (CI gate)
-        env:
-          NODE_OPTIONS: --max-old-space-size=4096
-        run: npm run showcase:build
+      # ── 5. 统一验证与全量构建门禁（lint + knip + unit/integration/release + builds）──
+      - name: Run unified CI verification & builds
+        run: npm run verify -- --profile ci
 
       - name: Stage bundled LibreOffice for Word previews
         shell: pwsh

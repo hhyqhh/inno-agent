@@ -71,6 +71,9 @@ export function createServerProcessManager({
   pollIntervalMs = SERVER_READY_POLL_MS,
   readyTimeoutMs = SERVER_READY_TIMEOUT_MS,
   forceKillTimeoutMs = SERVER_QUIT_FORCE_KILL_MS,
+  maxAutoRestarts = 3,
+  restartWindowMs = 60_000,
+  restartBackoffBaseMs = 1_000,
   envTarget = process.env,
   execPath = process.execPath,
   resourcesPath = process.resourcesPath,
@@ -88,12 +91,24 @@ export function createServerProcessManager({
   // Main-process-only secret used to authorize directories selected via native
   // Electron dialog.showOpenDialog; never exposed to renderer code.
   const desktopGrantSecret = randomBytes(32).toString("hex");
+  // Per-launch handshake nonce echoed only on authenticated /health responses so
+  // Electron never attaches to an unrelated process squatting on the chosen port.
+  const bootNonce = randomBytes(16).toString("hex");
   let poll = null;
   let pollInFlight = false;
   let activeHealthController = null;
   let activeHealthTimer = null;
   let startupKillTimer = null;
+  let restartTimer = null;
   let quitServerWaitDone = false;
+  const recentCrashTimestamps = [];
+
+  function clearRestartTimer() {
+    if (restartTimer) {
+      clearTimeout(restartTimer);
+      restartTimer = null;
+    }
+  }
 
   function clearPoll() {
     if (poll) {
@@ -212,6 +227,7 @@ export function createServerProcessManager({
       INNO_PORT: String(serverPort),
       INNO_API_TOKEN: apiToken,
       INNO_DESKTOP_GRANT_SECRET: desktopGrantSecret,
+      INNO_DESKTOP_BOOT_NONCE: bootNonce,
       ELECTRON_RUN_AS_NODE: "1",
       INNO_DESKTOP: "1",
       // Let the detached backend self-terminate if Electron crashes or is SIGKILLed.
@@ -241,11 +257,11 @@ export function createServerProcessManager({
 
     proc.stdout?.on("data", (d) => {
       appendServerOutput(d);
-      console.log("[server]", d.toString());
+      console.log("[server]", redactDesktopText(d.toString()));
     });
     proc.stderr?.on("data", (d) => {
       appendServerOutput(d);
-      console.error("[server]", d.toString());
+      console.error("[server]", redactDesktopText(d.toString()));
     });
 
     proc.on("error", (error) => {
@@ -259,7 +275,30 @@ export function createServerProcessManager({
       if (serverProcess === proc) {
         serverProcess = null;
       }
-      if (isQuitting()) return;
+      if (isQuitting() || quitServerWaitDone) return;
+      if (wasReady && maxAutoRestarts > 0) {
+        const now = Date.now();
+        while (recentCrashTimestamps.length > 0 && now - recentCrashTimestamps[0] > restartWindowMs) {
+          recentCrashTimestamps.shift();
+        }
+        if (recentCrashTimestamps.length < maxAutoRestarts) {
+          recentCrashTimestamps.push(now);
+          const attempt = recentCrashTimestamps.length;
+          const delayMs = restartBackoffBaseMs * 2 ** (attempt - 1);
+          console.warn(
+            `[server] backend exited unexpectedly (code=${code}, signal=${signal}); scheduling auto-restart ${attempt}/${maxAutoRestarts} in ${delayMs}ms`,
+          );
+          clearRestartTimer();
+          restartTimer = setTimeout(() => {
+            restartTimer = null;
+            if (!isQuitting() && !quitServerWaitDone) {
+              void start(onReady);
+            }
+          }, delayMs);
+          restartTimer.unref?.();
+          return;
+        }
+      }
       if (code !== 0 && code !== null) {
         reportFailure(`服务器进程以代码 ${code} 退出。`);
       } else if (signal) {
@@ -302,13 +341,23 @@ export function createServerProcessManager({
       timer.unref?.();
       activeHealthTimer = timer;
       try {
-        const r = await fetchImpl(`http://127.0.0.1:${serverPort}/health`, { signal: controller.signal });
+        const r = await fetchImpl(`http://127.0.0.1:${serverPort}/health`, {
+          headers: { Authorization: `Bearer ${apiToken}` },
+          signal: controller.signal,
+        });
         if (r.ok) {
-          clearPoll();
-          clearStartupKillTimer();
-          serverReady = true;
-          onReady?.();
-          return;
+          let nonceVerified = true;
+          if (typeof r.json === "function") {
+            const payload = await r.json().catch(() => null);
+            nonceVerified = Boolean(payload && payload.bootNonce === bootNonce);
+          }
+          if (nonceVerified) {
+            clearPoll();
+            clearStartupKillTimer();
+            serverReady = true;
+            onReady?.();
+            return;
+          }
         }
       } catch { /* not ready yet */ }
       finally {
@@ -330,6 +379,7 @@ export function createServerProcessManager({
     // cannot leave an orphan interval running past app shutdown.
     clearPoll();
     clearStartupKillTimer();
+    clearRestartTimer();
     const proc = serverProcess;
     if (!proc || proc.exitCode !== null || quitServerWaitDone) return false;
 
@@ -367,6 +417,7 @@ export function createServerProcessManager({
   function stop() {
     clearPoll();
     clearStartupKillTimer();
+    clearRestartTimer();
     const proc = serverProcess;
     if (!proc || proc.exitCode !== null) {
       quitServerWaitDone = true;

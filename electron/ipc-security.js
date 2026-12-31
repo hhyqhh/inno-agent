@@ -54,15 +54,71 @@ export function isTrustedWindowFrame(event, targetWindow, serverPort) {
   const mainFrame = targetWindow.webContents.mainFrame;
   if (mainFrame) {
     if (event.senderFrame !== mainFrame) return false;
-    if (!event.senderFrame || typeof event.senderFrame.url !== "string" || !isTrustedLocalOrigin(event.senderFrame.url, serverPort)) {
-      return false;
-    }
-    return true;
+    return typeof event.senderFrame?.url === "string" && isTrustedLocalOrigin(event.senderFrame.url, serverPort);
   }
-  if (event.senderFrame && typeof event.senderFrame.url === "string") {
-    if (!event.senderFrame.url || !isTrustedLocalOrigin(event.senderFrame.url, serverPort)) return false;
+  // Fail closed when `mainFrame` is unavailable unless `senderFrame.url` is explicitly trusted.
+  return typeof event.senderFrame?.url === "string" && isTrustedLocalOrigin(event.senderFrame.url, serverPort);
+}
+
+const ALLOWED_DESKTOP_PERMISSIONS = new Set(["clipboard-read", "clipboard-sanitized-write"]);
+
+/**
+ * Shared guard for Electron `setPermissionRequestHandler` and
+ * `setPermissionCheckHandler`: only allow clipboard access from the main frame
+ * of our trusted loopback origin.
+ */
+export function isTrustedPermissionRequest(permission, origin, { serverPort, isMainFrame = true } = {}) {
+  if (!ALLOWED_DESKTOP_PERMISSIONS.has(permission)) return false;
+  if (isMainFrame === false) return false;
+  if (typeof origin !== "string" || !origin) return false;
+  return isTrustedLocalOrigin(origin, serverPort);
+}
+
+/**
+ * Build a defense-in-depth Content-Security-Policy for the desktop app's main
+ * and search SPA documents. Allows local Vite/WASM modules (`harfbuzz`,
+ * `pdfjs-dist`, `@viz-js/viz`, `@ironcalc/workbook`) and loopback WS/SSE while
+ * blocking remote scripts, remote network exfiltration, plugins, and base hijacks.
+ */
+export function buildDesktopMainDocumentCsp(serverPort) {
+  const httpLoopback = `http://127.0.0.1:${serverPort} http://localhost:${serverPort}`;
+  const wsLoopback = `ws://127.0.0.1:${serverPort} ws://localhost:${serverPort}`;
+  return [
+    "default-src 'self'",
+    "script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'",
+    "style-src 'self' 'unsafe-inline'",
+    "img-src 'self' data: blob:",
+    "media-src 'self' data: blob:",
+    "font-src 'self' data:",
+    `connect-src 'self' ${httpLoopback} ${wsLoopback} data: blob:`,
+    "worker-src 'self' blob:",
+    "child-src 'self' blob: data:",
+    "frame-src 'self' blob: data:",
+    "object-src 'none'",
+    "base-uri 'self'",
+    "form-action 'self'",
+  ].join("; ");
+}
+
+/**
+ * Attach main-document CSP & nosniff headers on trusted loopback HTML mainFrame
+ * responses that do not already declare their own CSP (preserving stricter
+ * route-level policies such as `PPTIST_CSP`).
+ */
+export function applyMainDocumentCspHeaders(details, serverPort) {
+  const headers = { ...(details?.responseHeaders ?? {}) };
+  if (!details || details.resourceType !== "mainFrame" || !isTrustedLocalOrigin(details.url, serverPort)) {
+    return headers;
   }
-  return true;
+  const hasCsp = Object.keys(headers).some((key) => key.toLowerCase() === "content-security-policy");
+  if (!hasCsp) {
+    headers["Content-Security-Policy"] = [buildDesktopMainDocumentCsp(serverPort)];
+  }
+  const hasNoSniff = Object.keys(headers).some((key) => key.toLowerCase() === "x-content-type-options");
+  if (!hasNoSniff) {
+    headers["X-Content-Type-Options"] = ["nosniff"];
+  }
+  return headers;
 }
 
 /**

@@ -358,4 +358,67 @@ describe("electron/server-process", () => {
 		expect(manager.handleBeforeQuit(event)).toBe(false);
 		expect(event.preventDefault).not.toHaveBeenCalled();
 	});
+
+	it("rejects port-squatted /health responses with mismatched bootNonce and recovers from post-ready crashes with a circuit breaker", async () => {
+		vi.useFakeTimers();
+		const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+		const children: ReturnType<typeof createFakeChildProcess>[] = [];
+		let capturedNonce = "";
+		const spawnImpl = vi.fn((_cmd: string, _args: string[], opts: { env: Record<string, string> }) => {
+			capturedNonce = opts.env.INNO_DESKTOP_BOOT_NONCE;
+			const proc = createFakeChildProcess();
+			children.push(proc);
+			return proc;
+		}) as any;
+
+		let acceptNonce = false;
+		const fetchImpl = vi.fn(async () => ({
+			ok: true,
+			json: async () => ({ status: "ok", bootNonce: acceptNonce ? capturedNonce : "wrong-nonce" }),
+		})) as any;
+		const onReady = vi.fn();
+		const showErrorBox = vi.fn();
+
+		const manager = createServerProcessManager({
+			app: { isPackaged: false, quit: vi.fn(), exit: vi.fn() },
+			dialog: { showErrorBox },
+			serverScript: "/app/dist/server.js",
+			innoHome: "/tmp/.inno-agent",
+			configDir: "/tmp/.inno-agent/config",
+			configPath: "/tmp/.inno-agent/config/config.json",
+			isQuitting: () => false,
+			spawnImpl,
+			fetchImpl,
+			selectPortImpl: async () => 3123,
+			pollIntervalMs: 50,
+			maxAutoRestarts: 1,
+			restartBackoffBaseMs: 200,
+			envTarget: {},
+		});
+
+		await manager.start(onReady);
+		// Wrong nonce must NOT mark ready (prevents attaching to a port-squatter).
+		await vi.advanceTimersByTimeAsync(100);
+		expect(onReady).not.toHaveBeenCalled();
+		expect(manager.isReady()).toBe(false);
+
+		acceptNonce = true;
+		await vi.advanceTimersByTimeAsync(50);
+		expect(onReady).toHaveBeenCalledTimes(1);
+		expect(manager.isReady()).toBe(true);
+
+		// First post-ready crash triggers auto-restart within circuit breaker (maxAutoRestarts=1).
+		children[0]!.exitCode = 1;
+		children[0]!.emit("exit", 1, null);
+		expect(showErrorBox).not.toHaveBeenCalled();
+		await vi.advanceTimersByTimeAsync(250);
+		expect(spawnImpl).toHaveBeenCalledTimes(2);
+		expect(onReady).toHaveBeenCalledTimes(2);
+
+		// Second crash within window trips circuit breaker and shows error dialog.
+		children[1]!.exitCode = 1;
+		children[1]!.emit("exit", 1, null);
+		expect(showErrorBox).toHaveBeenCalledOnce();
+		warn.mockRestore();
+	});
 });

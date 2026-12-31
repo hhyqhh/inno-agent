@@ -71,6 +71,7 @@
 		"files": [
 			"package.json",
 			"electron/**/*",
+			"!electron/**/*.test.*",
 			"apps/inno-agent/package.json",
 			"apps/inno-agent/dist/**/*",
 			"apps/inno-agent/web/dist/**/*",
@@ -188,6 +189,7 @@
 	},
 	"devDependencies": {
 		"@biomejs/biome": "2.6.10",
+		"@electron/fuses": "^1.8.0",
 		"@tailwindcss/vite": "^4.1.7",
 		"@testing-library/dom": "^10.4.2",
 		"@testing-library/react": "^16.3.3",

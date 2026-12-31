@@ -9,7 +9,7 @@
 //   node scripts/check-docs.mjs            # verify links, refs, and byte budgets
 //   node scripts/check-docs.mjs --update   # tighten shrinkable byte ceilings downward
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
-import { dirname, join, relative, resolve } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const REPO_ROOT = resolve(fileURLToPath(new URL("..", import.meta.url)));
@@ -146,6 +146,11 @@ export function scanMarkdownLinks(content, fileRelPath, repoRoot = REPO_ROOT) {
 			}
 
 			const resolved = resolve(fileDir, decoded);
+			const relFromRoot = relative(resolve(repoRoot), resolved);
+			if (relFromRoot === ".." || relFromRoot.startsWith(`..${sep}`) || isAbsolute(relFromRoot)) {
+				issues.push({ path: fileRelPath, line: index + 1, target, kind: "escapes_repo" });
+				continue;
+			}
 			if (!existsSync(resolved)) {
 				issues.push({ path: fileRelPath, line: index + 1, target, kind: "broken_link" });
 			}

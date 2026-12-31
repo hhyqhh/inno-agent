@@ -90,7 +90,7 @@ export interface ServerAppOptions {
 	port: number;
 	sandbox?: boolean;
 	eagerBoot?: boolean;
-	apiToken?: string; desktopGrantSecret?: string;
+	apiToken?: string; desktopGrantSecret?: string; bootNonce?: string;
 	/** Explicit opt-in allowing non-loopback binds without `apiToken` (e.g. behind host loopback mapping or authenticated reverse proxy). */
 	allowUnauthenticatedNonLoopback?: boolean;
 	/** Skip kicking off background `ensureAgentReady()` right after bootstrap (useful for hermetic tests). */
@@ -553,7 +553,7 @@ export function createServerApp(options: ServerAppOptions): ServerApp {
 	const wikiCtx = { l2DataDir };
 
 	const httpApp = createHttpApp({
-		loopbackOnly, apiToken, webDistDir, logDir: join(dataDir, "log"),
+		loopbackOnly, apiToken, bootNonce: options.bootNonce, webDistDir, logDir: join(dataDir, "log"),
 		getReadiness, getDiagnostics, getConfig: () => configStore.get(),
 		ensureBootstrapped, ensureAgentReady,
 		registerRoutes(app) {

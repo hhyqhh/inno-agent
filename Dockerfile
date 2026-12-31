@@ -2,10 +2,9 @@
 FROM node:22-bookworm AS build
 WORKDIR /app
 
-# Install build tools for native modules (node-pty)
-RUN sed -i 's|http://deb.debian.org/debian|http://mirrors.tuna.tsinghua.edu.cn/debian|g' /etc/apt/sources.list.d/debian.sources \
-    && apt-get update && apt-get install -y ca-certificates python3 make g++ \
-    && sed -i 's|http://mirrors.tuna.tsinghua.edu.cn/debian|https://mirrors.tuna.tsinghua.edu.cn/debian|g' /etc/apt/sources.list.d/debian.sources \
+# Install build tools for native modules (node-pty) over HTTPS.
+RUN sed -i 's|http://deb.debian.org/debian|https://mirrors.tuna.tsinghua.edu.cn/debian|g' /etc/apt/sources.list.d/debian.sources \
+    && apt-get update && apt-get install -y --no-install-recommends ca-certificates python3 make g++ \
     && rm -rf /var/lib/apt/lists/*
 
 # Copy package manifests for dependency installation
@@ -13,9 +12,8 @@ COPY package.json package-lock.json tsconfig.base.json ./
 COPY apps/inno-agent/package.json apps/inno-agent/tsconfig.json apps/inno-agent/
 COPY apps/inno-agent/web/package.json apps/inno-agent/web/tsconfig.json apps/inno-agent/web/tsconfig.node.json apps/inno-agent/web/
 COPY apps/showcase/package.json apps/showcase/
-# Vendored xlsx tarball — both package.json files pull it in via a `file:` dependency,
-# so it must exist before npm ci runs.
-COPY vendor/ vendor/
+# Vendored xlsx tarball only — keep vendor/libreoffice out of the image context.
+COPY vendor/xlsx-*.tgz vendor/
 
 RUN npm config set registry https://registry.npmmirror.com && ELECTRON_SKIP_BINARY_DOWNLOAD=1 npm ci
 
@@ -25,20 +23,36 @@ COPY apps/inno-agent/scripts apps/inno-agent/scripts/
 COPY apps/inno-agent/presets apps/inno-agent/presets/
 COPY apps/inno-agent/web/src apps/inno-agent/web/src/
 COPY apps/inno-agent/web/public apps/inno-agent/web/public/
-COPY apps/inno-agent/web/vite.config.ts apps/inno-agent/web/vite-shared-plugins.ts apps/inno-agent/web/index.html apps/inno-agent/web/
+COPY apps/inno-agent/web/vite.config.ts apps/inno-agent/web/vite.shared.ts apps/inno-agent/web/vite.zod-alias.ts apps/inno-agent/web/index.html apps/inno-agent/web/
 
 # Enable .br/.gz precompression for remote web clients (server/static-serve.ts serves them when present).
 RUN INNO_PRECOMPRESS=1 npm run build
 
-# Stage 2: Production runtime — web UI mode
+# Stage 2: Production dependencies only (excludes electron, vitest, vite, typescript, etc.)
+FROM node:22-bookworm AS prod-deps
+WORKDIR /app
+
+RUN sed -i 's|http://deb.debian.org/debian|https://mirrors.tuna.tsinghua.edu.cn/debian|g' /etc/apt/sources.list.d/debian.sources \
+    && apt-get update && apt-get install -y --no-install-recommends ca-certificates python3 make g++ \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY package.json package-lock.json ./
+COPY apps/inno-agent/package.json apps/inno-agent/
+COPY apps/inno-agent/web/package.json apps/inno-agent/web/
+COPY apps/showcase/package.json apps/showcase/
+COPY vendor/xlsx-*.tgz vendor/
+
+RUN npm config set registry https://registry.npmmirror.com \
+    && ELECTRON_SKIP_BINARY_DOWNLOAD=1 npm ci --omit=dev
+
+# Stage 3: Production runtime — web UI mode
 FROM node:22-bookworm AS runtime
 WORKDIR /app
 
 # python3 is required at runtime for the pptx→svg preview converter
 # (apps/inno-agent/scripts/pptx_to_svg). Stdlib-only, no pip packages.
-RUN sed -i 's|http://deb.debian.org/debian|http://mirrors.tuna.tsinghua.edu.cn/debian|g' /etc/apt/sources.list.d/debian.sources \
-    && apt-get update && apt-get install -y ca-certificates python3 \
-    && sed -i 's|http://mirrors.tuna.tsinghua.edu.cn/debian|https://mirrors.tuna.tsinghua.edu.cn/debian|g' /etc/apt/sources.list.d/debian.sources \
+RUN sed -i 's|http://deb.debian.org/debian|https://mirrors.tuna.tsinghua.edu.cn/debian|g' /etc/apt/sources.list.d/debian.sources \
+    && apt-get update && apt-get install -y --no-install-recommends ca-certificates python3 \
     && rm -rf /var/lib/apt/lists/*
 
 ENV NODE_ENV=production \
@@ -47,7 +61,7 @@ ENV NODE_ENV=production \
     INNO_DATA_DIR=/var/lib/inno-agent/data \
     INNO_SKILLS_DIR=/var/lib/inno-agent/skills \
     INNO_WORKSPACE_DIR=/srv/inno-workspace \
-    # HTTP/WS has no built-in auth; place Docker deployments behind an authenticated reverse proxy.
+    # HTTP/WS requires INNO_API_TOKEN when bound to 0.0.0.0 (or explicit opt-in behind an authenticated reverse proxy).
     INNO_HOST=0.0.0.0 \
     INNO_PORT=3000
 
@@ -55,12 +69,9 @@ ENV NODE_ENV=production \
 COPY --from=build /app/package.json ./package.json
 COPY --from=build /app/apps/inno-agent/package.json ./apps/inno-agent/package.json
 
-# Copy the FULL node_modules from build stage (no pruning).
-# npm prune --production is unreliable with workspaces: it can drop
-# packages like @earendil-works/pi-ai that are depended on by workspace
-# packages but nested due to version conflicts with pi-web-ui.
-COPY --from=build /app/node_modules ./node_modules
-COPY --from=build /app/apps/inno-agent/node_modules ./apps/inno-agent/node_modules
+# Copy production-only node_modules (devDependencies such as electron/vitest excluded).
+COPY --from=prod-deps /app/node_modules ./node_modules
+COPY --from=prod-deps /app/apps/inno-agent/node_modules ./apps/inno-agent/node_modules
 
 # Copy compiled artifacts from build stage
 COPY --from=build /app/apps/inno-agent/dist ./apps/inno-agent/dist

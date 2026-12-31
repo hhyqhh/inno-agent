@@ -5,9 +5,10 @@
 桌面端主进程代码位于 `electron/` 目录（主要包含 `main.js`、`server-process.js`、`loading-overlay.js`、`updater.js`、`desktop-menu.js`、`search-window.js`、`open-with.js`、`ipc-security.js` 等）：
 
 - 首次启动会在 `~/.inno-agent/config/config.json` 写入默认配置（API Key 为空），用户在应用内设置页填写即可。
-- `electron/main.js` 以 `ELECTRON_RUN_AS_NODE=1`、`INNO_DESKTOP=1`、`INNO_EAGER_BOOT=1` 派生 Node 后端子进程（直接加载 asar 内的依赖与产物），默认优先使用 3000 端口，若已被占用则自动选择空闲端口，轮询 `/health` 就绪后关闭加载页并打开主界面。
+- `electron/main.js` 以 `ELECTRON_RUN_AS_NODE=1`、`INNO_DESKTOP=1`、`INNO_EAGER_BOOT=1` 以及每次启动随机生成的 `INNO_API_TOKEN` / `INNO_DESKTOP_BOOT_NONCE` 派生 Node 后端子进程（直接加载 asar 内的依赖与产物），默认优先使用 3000 端口，若已被占用则自动选择空闲端口，携带 Bearer 凭据轮询 `/health` 并校验 `bootNonce` 后关闭加载页并打开主界面；就绪后若后端异常崩溃，触发带上限的崩溃恢复熔断器（60s 内最多指数退避重启 3 次）。
+- 安全基线（`electron/main.js`、`electron/ipc-security.js`）：主文档通过 `onHeadersReceived` 注入 `Content-Security-Policy`（保留更严格的路由级 CSP 如 PPTist）；配对注册 `setPermissionRequestHandler` 与 `setPermissionCheckHandler` 统一按受信帧来源放行/拒绝权限；`isTrustedWindowFrame` 在缺少 `mainFrame` 时 fail-closed。
 - 因默认开启 `INNO_EAGER_BOOT=1`，桌面端即便仅在托盘/后台运行也会立即启动定时任务及飞书/微信渠道；退出时最多等待 4.5s 让后端完成优雅关闭。
-- 构建与打包钩子：`scripts/after-pack.cjs`（修复 `node-pty` `spawn-helper` 执行权限）、`scripts/sync-version.cjs`（同步 workspaces 与 lockfile 版本）、`scripts/prepare-libreoffice.sh` / `.ps1`（打入内置 LibreOffice 到 `extraResources`）、`scripts/prepare-pptist.sh`（生成内置 PPTist 编辑资产）。
+- 构建与打包钩子：`scripts/after-pack.cjs`（修复 `node-pty` `spawn-helper` 执行权限，并在代码签名前通过 `@electron/fuses` 翻转安全熔断位：因依赖 `ELECTRON_RUN_AS_NODE=1` 保留 `RunAsNode: true`，同时开启 `EnableCookieEncryption`、`EnableEmbeddedAsarIntegrityValidation`、`OnlyLoadAppFromAsar` 并关闭 `EnableNodeOptionsEnvironmentVariable`、`EnableNodeCliInspectArguments`、`GrantFileProtocolExtraPrivileges`）、`scripts/sync-version.cjs`（同步 workspaces 与 lockfile 版本）、`scripts/prepare-libreoffice.sh` / `.ps1`（打入内置 LibreOffice 到 `extraResources`）、`scripts/prepare-pptist.sh`（生成内置 PPTist 编辑资产）。
 
 ---
 

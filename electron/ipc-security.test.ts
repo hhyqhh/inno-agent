@@ -4,11 +4,14 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import {
+	applyMainDocumentCspHeaders,
 	blockUntrustedNavigation,
+	buildDesktopMainDocumentCsp,
 	isSafeDirectoryOpenPath,
 	isSafeOpenPath,
 	isTrustedApiAuthRequest,
 	isTrustedLocalOrigin,
+	isTrustedPermissionRequest,
 	isTrustedWindowFrame,
 	resolveSafeOpenPathAsync,
 } from "./ipc-security.js";
@@ -40,9 +43,51 @@ describe("electron/ipc-security", () => {
 		// Destroyed window or mismatched sender is rejected.
 		expect(isTrustedWindowFrame({ sender: {}, senderFrame: mainFrame }, win, 3456)).toBe(false);
 		expect(isTrustedWindowFrame({ sender: win.webContents, senderFrame: mainFrame }, { ...win, isDestroyed: () => true }, 3456)).toBe(false);
-		// Empty/missing senderFrame.url is rejected when mainFrame exists.
+		// Empty/missing senderFrame.url is rejected when mainFrame exists or is absent (fail-closed).
 		expect(isTrustedWindowFrame({ sender: win.webContents, senderFrame: { url: "" } }, win, 3456)).toBe(false);
 		expect(isTrustedWindowFrame({ sender: win.webContents }, win, 3456)).toBe(false);
+		const noMainFrameWin = { isDestroyed: () => false, webContents: {} };
+		expect(isTrustedWindowFrame({ sender: noMainFrameWin.webContents }, noMainFrameWin, 3456)).toBe(false);
+		expect(
+			isTrustedWindowFrame(
+				{ sender: noMainFrameWin.webContents, senderFrame: { url: "http://localhost:3456/" } },
+				noMainFrameWin,
+				3456,
+			),
+		).toBe(true);
+	});
+
+	it("restricts permissions to trusted main-frame clipboard and attaches main-document CSP without overwriting PPTist CSP", () => {
+		expect(isTrustedPermissionRequest("clipboard-read", "http://localhost:3456/chat", { serverPort: 3456, isMainFrame: true })).toBe(true);
+		expect(isTrustedPermissionRequest("clipboard-sanitized-write", "http://127.0.0.1:3456/", { serverPort: 3456, isMainFrame: true })).toBe(true);
+		expect(isTrustedPermissionRequest("clipboard-read", "http://localhost:3456/chat", { serverPort: 3456, isMainFrame: false })).toBe(false);
+		expect(isTrustedPermissionRequest("clipboard-read", "https://evil.example/", { serverPort: 3456, isMainFrame: true })).toBe(false);
+		expect(isTrustedPermissionRequest("media", "http://localhost:3456/chat", { serverPort: 3456, isMainFrame: true })).toBe(false);
+
+		const csp = buildDesktopMainDocumentCsp(3456);
+		expect(csp).toContain("object-src 'none'");
+		expect(csp).toContain("ws://127.0.0.1:3456");
+
+		const mainHeaders = applyMainDocumentCspHeaders(
+			{ resourceType: "mainFrame", url: "http://127.0.0.1:3456/", responseHeaders: {} },
+			3456,
+		);
+		expect(mainHeaders["Content-Security-Policy"]?.[0]).toBe(csp);
+		expect(mainHeaders["X-Content-Type-Options"]).toEqual(["nosniff"]);
+
+		// Existing stricter CSP (e.g. PPTist) or subframe responses are preserved untouched.
+		const preserved = applyMainDocumentCspHeaders(
+			{ resourceType: "mainFrame", url: "http://127.0.0.1:3456/pptist/index.html", responseHeaders: { "content-security-policy": ["default-src 'none'"] } },
+			3456,
+		);
+		expect(preserved["content-security-policy"]).toEqual(["default-src 'none'"]);
+		expect(preserved["Content-Security-Policy"]).toBeUndefined();
+
+		const subHeaders = applyMainDocumentCspHeaders(
+			{ resourceType: "subFrame", url: "http://127.0.0.1:3456/pptist/index.html", responseHeaders: {} },
+			3456,
+		);
+		expect(subHeaders["Content-Security-Policy"]).toBeUndefined();
 	});
 
 	it("blocks relative paths, NUL bytes, and executable extensions", () => {

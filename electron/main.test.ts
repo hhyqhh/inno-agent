@@ -44,6 +44,7 @@ vi.mock("electron", async () => {
 	class Window extends EventEmitter {
 		loading = false;
 		webContents = Object.assign(new EventEmitter(), {
+			mainFrame: { url: "http://localhost:3000/" },
 			send: vi.fn(), isLoading: () => this.loading, setZoomFactor: vi.fn(),
 			loadFile: vi.fn(async () => {}),
 			setWindowOpenHandler: vi.fn(), executeJavaScript: vi.fn(async () => "dark"),
@@ -116,8 +117,9 @@ describe("desktop search IPC", () => {
 		await import("./main.js");
 		mocks.appHandlers.get("activate")!();
 	});
+	const trustedEvent = (win: any) => ({ sender: win.webContents, senderFrame: win.webContents.mainFrame });
 	const openSearch = () => {
-		mocks.handlers.get("inno-open-search-window")!({ sender: mocks.windows[0].webContents }, "dark");
+		mocks.handlers.get("inno-open-search-window")!(trustedEvent(mocks.windows[0]), "dark");
 		return mocks.windows[1];
 	};
 
@@ -161,7 +163,7 @@ describe("desktop search IPC", () => {
 	it("opens the original file resolved in its owner workspace", async () => {
 		const fetchFile = vi.fn(async () => ({ ok: true, json: async () => ({ absolutePath: "/workspace/owner/report.docx" }) }));
 		vi.stubGlobal("fetch", fetchFile);
-		const opened = await mocks.handlers.get("inno-open-workspace-file")!({ sender: mocks.windows[0].webContents }, { path: "报告.docx", workspaceId: "owner" });
+		const opened = await mocks.handlers.get("inno-open-workspace-file")!(trustedEvent(mocks.windows[0]), { path: "报告.docx", workspaceId: "owner" });
 		expect(opened).toBe(true);
 		const url = new URL(fetchFile.mock.calls[0][0] as string);
 		expect(url.pathname).toBe("/api/workspace/file-location");
@@ -172,8 +174,9 @@ describe("desktop search IPC", () => {
 	it("rejects untrusted senders, invalid inputs, missing files and OS failures", async () => {
 		const fetchFile = vi.fn(); vi.stubGlobal("fetch", fetchFile);
 		const open = mocks.handlers.get("inno-open-workspace-file")!;
-		const trusted = { sender: mocks.windows[0].webContents };
+		const trusted = trustedEvent(mocks.windows[0]);
 		expect(await open({ sender: {} }, { path: "a.txt" })).toBe(false);
+		expect(await open({ sender: mocks.windows[0].webContents }, { path: "a.txt" })).toBe(false);
 		for (const request of [null, {}, { path: "" }, { path: "a", workspaceId: 1 }]) expect(await open(trusted, request)).toBe(false);
 		expect(fetchFile).not.toHaveBeenCalled();
 		fetchFile.mockResolvedValueOnce({ ok: false });
@@ -194,7 +197,7 @@ describe("desktop search IPC", () => {
 
 	it("lists applicable apps, opens a selected registered app, and reveals the original", async () => {
 		vi.stubGlobal("fetch", vi.fn(async () => ({ ok: true, json: async () => ({ absolutePath: "/workspace/report.docx" }) })));
-		const event = { sender: mocks.windows[0].webContents };
+		const event = trustedEvent(mocks.windows[0]);
 		const request = { path: "report.docx", workspaceId: "owner" };
 		const result: any = await mocks.handlers.get("inno-workspace-file-applications")!(event, request);
 		expect(result.applications).toEqual([{ id: "/Applications/Word.app", name: "Word", isDefault: true }]);
@@ -210,14 +213,14 @@ describe("desktop search IPC", () => {
 		const icon = "data:image/png;base64,iVBORw0KGgo=";
 		mocks.listApps.mockResolvedValue([{ id: "/Applications/Word.app", name: "Word", isDefault: true, icon }]);
 		mocks.fileIcon.mockResolvedValue({ toDataURL: () => "generic-file-icon" });
-		const result: any = await mocks.handlers.get("inno-workspace-file-applications")!({ sender: mocks.windows[0].webContents }, { path: "report.docx" });
+		const result: any = await mocks.handlers.get("inno-workspace-file-applications")!(trustedEvent(mocks.windows[0]), { path: "report.docx" });
 		expect(result.applications[0].icon).toBe(icon);
 		expect(mocks.fileIcon).not.toHaveBeenCalled();
 	});
 	it("keeps default opening when enumeration fails and rejects foreign list/reveal requests", async () => {
 		vi.stubGlobal("fetch", vi.fn(async () => ({ ok: true, json: async () => ({ absolutePath: "/workspace/report.docx" }) })));
 		mocks.listApps.mockRejectedValue(new Error("native list unavailable"));
-		const request = { path: "report.docx" }; const event = { sender: mocks.windows[0].webContents };
+		const request = { path: "report.docx" }; const event = trustedEvent(mocks.windows[0]);
 		expect(await mocks.handlers.get("inno-workspace-file-applications")!({ sender: {} }, request)).toBeNull();
 		expect(await mocks.handlers.get("inno-reveal-workspace-file")!({ sender: {} }, request)).toBe(false);
 		const result: any = await mocks.handlers.get("inno-workspace-file-applications")!(event, request);
@@ -240,7 +243,7 @@ describe("desktop search IPC", () => {
 				toPNG: () => fakePng,
 			});
 			const handler = mocks.handlers.get("inno-workspace-file-thumbnail")!;
-			const event = { sender: mocks.windows[0].webContents };
+			const event = trustedEvent(mocks.windows[0]);
 
 			expect(await handler({ sender: {} }, { path: "sheet.xlsx" })).toBeNull();
 			expect(await handler(event, { path: "" })).toBeNull();
@@ -267,7 +270,7 @@ describe("desktop search IPC", () => {
 	});
 
 	it("resizes from the real screen cursor, uses the final release point, and stops afterwards", () => {
-		const main = mocks.windows[0]; const event = { sender: main.webContents };
+		const main = mocks.windows[0]; const event = trustedEvent(main);
 		const resize = mocks.listeners.get("inno-resize-window")!;
 		resize(event, { action: "start", edge: "nw" });
 		mocks.cursor = { x: 120, y: 130 };
@@ -281,7 +284,7 @@ describe("desktop search IPC", () => {
 	});
 
 	it.each(["blur", "maximize", "enter-full-screen", "render-process-gone", "did-start-loading"])("drops the current resize after %s", (eventName) => {
-		const main = mocks.windows[0]; const event = { sender: main.webContents };
+		const main = mocks.windows[0]; const event = trustedEvent(main);
 		const resize = mocks.listeners.get("inno-resize-window")!;
 		resize(event, { action: "start", edge: "e" });
 		if (eventName === "render-process-gone" || eventName === "did-start-loading") main.webContents.emit(eventName);
@@ -291,7 +294,7 @@ describe("desktop search IPC", () => {
 	});
 
 	it("rejects foreign/invalid gestures and leaves maximized or fullscreen windows alone", () => {
-		const main = mocks.windows[0]; const event = { sender: main.webContents };
+		const main = mocks.windows[0]; const event = trustedEvent(main);
 		const resize = mocks.listeners.get("inno-resize-window")!;
 		resize({ sender: {} }, { action: "start", edge: "e" });
 		resize(event, { action: "update" });
@@ -314,10 +317,10 @@ describe("desktop search IPC", () => {
 		expect(main.options.backgroundColor).toBe("#fafbfd");
 		expect(main.options.vibrancy).toBeUndefined();
 		const setTheme = mocks.handlers.get("inno-set-theme-preference")!;
-		expect(setTheme({ sender: main.webContents }, "dark")).toBe("dark");
+		expect(setTheme(trustedEvent(main), "dark")).toBe("dark");
 		expect(nativeTheme.themeSource).toBe("dark");
 		expect(main.setBackgroundColor).toHaveBeenLastCalledWith("#222222");
-		expect(setTheme({ sender: main.webContents }, "light")).toBe("light");
+		expect(setTheme(trustedEvent(main), "light")).toBe("light");
 		expect(nativeTheme.themeSource).toBe("light");
 		expect(main.setBackgroundColor).toHaveBeenLastCalledWith("#fafbfd");
 	});
@@ -326,27 +329,27 @@ describe("desktop search IPC", () => {
 		const main = mocks.windows[0];
 		const expand = mocks.handlers.get("inno-expand-window-width")!;
 		main.bounds = { x: 100, y: 100, width: 612, height: 800 };
-		expect(expand({ sender: main.webContents }, { side: "right", additionalWidth: 200 })).toBe(true);
+		expect(expand(trustedEvent(main), { side: "right", additionalWidth: 200 })).toBe(true);
 		expect(main.setBounds).toHaveBeenLastCalledWith({ x: 100, y: 100, width: 812, height: 800 }, true);
 
 		main.setBounds.mockClear();
 		main.bounds = { x: 500, y: 100, width: 612, height: 800 };
-		expect(expand({ sender: main.webContents }, { side: "left", additionalWidth: 246 })).toBe(true);
+		expect(expand(trustedEvent(main), { side: "left", additionalWidth: 246 })).toBe(true);
 		expect(main.setBounds).toHaveBeenLastCalledWith({ x: 254, y: 100, width: 858, height: 800 }, true);
 	});
 
 	it("follows OS appearance updates for native surfaces and rejects foreign theme changes", () => {
 		const main = mocks.windows[0]; const search = openSearch();
 		const setTheme = mocks.handlers.get("inno-set-theme-preference")!;
-		expect(setTheme({ sender: main.webContents }, "system")).toBe("dark");
+		expect(setTheme(trustedEvent(main), "system")).toBe("dark");
 		expect(nativeTheme.themeSource).toBe("system");
 		mocks.systemDark = false;
 		nativeTheme.emit("updated");
 		expect(main.setBackgroundColor).toHaveBeenLastCalledWith("#fafbfd");
 		expect(search.setBackgroundColor).toHaveBeenLastCalledWith("#f5f7fa");
-		expect(setTheme({ sender: search.webContents }, "dark")).toBeNull();
+		expect(setTheme(trustedEvent(search), "dark")).toBeNull();
 		expect(setTheme({ sender: {} }, "dark")).toBeNull();
-		expect(setTheme({ sender: main.webContents }, "invalid")).toBeNull();
+		expect(setTheme(trustedEvent(main), "invalid")).toBeNull();
 		expect(nativeTheme.themeSource).toBe("system");
 	});
 
@@ -391,7 +394,7 @@ describe("desktop search IPC", () => {
 		// 忽略非主窗口的通知
 		notifyReady({ sender: {} });
 		// 即使主应用在 loadingView did-finish-load 前就 ready，也不得提前移除动画
-		notifyReady({ sender: main.webContents });
+		notifyReady(trustedEvent(main));
 		expect(loadingView.webContents.executeJavaScript).not.toHaveBeenCalled();
 
 		loadingView.webContents.emit("did-finish-load");
@@ -421,10 +424,10 @@ describe("desktop search IPC", () => {
 	it("rejects foreign senders and malformed results before delivering a valid selection", () => {
 		const search = openSearch(); const main = mocks.windows[0];
 		const select = mocks.listeners.get("inno-search-open-result")!;
-		select({ sender: main.webContents }, result);
-		select({ sender: search.webContents }, { ...result, workspaceId: undefined });
+		select(trustedEvent(main), result);
+		select(trustedEvent(search), { ...result, workspaceId: undefined });
 		expect(main.webContents.send).not.toHaveBeenCalled();
-		select({ sender: search.webContents }, result);
+		select(trustedEvent(search), result);
 		expect(main.webContents.send).toHaveBeenCalledExactlyOnceWith("inno-search-navigate", result);
 		expect(search.close).toHaveBeenCalledOnce();
 	});
@@ -432,7 +435,7 @@ describe("desktop search IPC", () => {
 	it("delivers a selection once after the main renderer finishes loading", () => {
 		const search = openSearch(); const main = mocks.windows[0];
 		main.loading = true;
-		mocks.listeners.get("inno-search-open-result")!({ sender: search.webContents }, result);
+		mocks.listeners.get("inno-search-open-result")!(trustedEvent(search), result);
 		expect(main.webContents.send).not.toHaveBeenCalled();
 		main.loading = false;
 		main.webContents.emit("did-finish-load");

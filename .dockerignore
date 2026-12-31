@@ -12,6 +12,16 @@ workspace
 !Dockerfile
 docker-compose.yml
 .env
+.env.*
+!.env.example
+*.p12
+*.pem
+*.key
+*.crt
+*.log
+vendor/libreoffice
+coverage
+.vitest-cache
 .DS_Store
 electron/loading.html
 electron/main.js

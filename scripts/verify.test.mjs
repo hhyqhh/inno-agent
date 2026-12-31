@@ -11,6 +11,7 @@ test("selectSteps returns expected gates for quick vs ci profiles", () => {
 	const quickNames = selectSteps("quick").map((s) => s.name);
 	assert.deepEqual(quickNames, [
 		"lint",
+		"knip",
 		"test:unit",
 		"test:release",
 		"sync-version",
@@ -24,6 +25,7 @@ test("selectSteps returns expected gates for quick vs ci profiles", () => {
 	const ciNames = selectSteps("ci").map((s) => s.name);
 	assert.deepEqual(ciNames, [
 		"lint",
+		"knip",
 		"test:unit",
 		"test:integration",
 		"test:release",

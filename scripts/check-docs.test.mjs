@@ -27,6 +27,7 @@ test("scanMarkdownLinks flags broken links, #L line anchors, and file:// URLs wh
 			"Broken: [missing](./missing.md).",
 			"Line ref: [line](./real.md#L12-L20).",
 			"Absolute file URL: [abs](file:///tmp/secret.md).",
+			"Repo escape: [escape](../../../../etc/passwd).",
 		].join("\n");
 
 		const issues = scanMarkdownLinks(doc, "guide.md", root);
@@ -34,6 +35,7 @@ test("scanMarkdownLinks flags broken links, #L line anchors, and file:// URLs wh
 			{ path: "guide.md", line: 7, target: "./missing.md", kind: "broken_link" },
 			{ path: "guide.md", line: 8, target: "./real.md#L12-L20", kind: "line_ref" },
 			{ path: "guide.md", line: 9, target: "file:///tmp/secret.md", kind: "file_url" },
+			{ path: "guide.md", line: 10, target: "../../../../etc/passwd", kind: "escapes_repo" },
 		]);
 	});
 });

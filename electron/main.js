@@ -4,7 +4,7 @@ import { createWorkspaceFileThumbnailHandler } from "./file-thumbnail.js";
 import { getWindowResizeBounds, WINDOW_RESIZE_EDGES } from "./window-resize.js";
 import { createDesktopUpdater } from "./updater.js";
 import { createWindowStateController } from "./window-state.js";
-import { blockUntrustedNavigation as blockUntrustedNavigationGuard, isCloseDialogCopy, isSafeDirectoryOpenPath, isTrustedApiAuthRequest, isTrustedWindowFrame as isTrustedWindowFrameOnPort, isWindowExpansionRequest, isWindowExpansionSide, resolveSafeOpenPathAsync } from "./ipc-security.js";
+import { applyMainDocumentCspHeaders, blockUntrustedNavigation as blockUntrustedNavigationGuard, isCloseDialogCopy, isSafeDirectoryOpenPath, isTrustedApiAuthRequest, isTrustedPermissionRequest, isTrustedWindowFrame as isTrustedWindowFrameOnPort, isWindowExpansionRequest, isWindowExpansionSide, resolveSafeOpenPathAsync } from "./ipc-security.js";
 import { createLoadingOverlayController } from "./loading-overlay.js";
 import { createSearchWindowController } from "./search-window.js";
 import { createDesktopLogger, redactDesktopText } from "./logger.js";
@@ -865,32 +865,29 @@ app.whenReady().then(async () => {
   ensureConfig();
   syncThemeFromConfig();
 
-  // Deny dangerous browser permissions by default (camera, mic, geolocation, etc.)
-  // while permitting clipboard access on our trusted local origin.
-  session?.defaultSession?.setPermissionRequestHandler?.((_wc, permission, callback) => {
-    callback(permission === "clipboard-read" || permission === "clipboard-sanitized-write");
+  // Deny dangerous browser permissions by default and gate clipboard access strictly
+  // to the main frame of our trusted local origin in both request & check handlers.
+  session?.defaultSession?.setPermissionRequestHandler?.((_wc, permission, callback, details) => {
+    const origin = details?.requestingUrl || _wc?.getURL?.() || "";
+    callback(isTrustedPermissionRequest(permission, origin, { serverPort: serverProcessManager.getPort(), isMainFrame: details?.isMainFrame }));
   });
+  session?.defaultSession?.setPermissionCheckHandler?.((_wc, permission, requestingOrigin, details) => (
+    isTrustedPermissionRequest(permission, requestingOrigin || _wc?.getURL?.() || "", { serverPort: serverProcessManager.getPort(), isMainFrame: details?.isMainFrame })
+  ));
 
   // Start spawning the backend server immediately in parallel with tray/window creation.
   void serverProcessManager.start(() => {
     const port = serverProcessManager.getPort();
     const token = serverProcessManager.getApiToken();
-    // Inject per-launch Bearer token exclusively on loopback requests to our
-    // own backend port so renderer JS never sees the plaintext secret.
-    session?.defaultSession?.webRequest?.onBeforeSendHeaders(
-      {
-        urls: [
-          `http://127.0.0.1:${port}/*`,
-          `http://localhost:${port}/*`,
-          `ws://127.0.0.1:${port}/*`,
-          `ws://localhost:${port}/*`,
-        ],
-      },
-      (details, callback) => {
-        const trusted = isTrustedApiAuthRequest(details, { mainWindow, searchWindow: searchWindowController.getWindow(), serverPort: port });
-        callback({ requestHeaders: trusted ? { ...details.requestHeaders, Authorization: `Bearer ${token}` } : details.requestHeaders });
-      },
-    );
+    const loopbackUrls = [`http://127.0.0.1:${port}/*`, `http://localhost:${port}/*`, `ws://127.0.0.1:${port}/*`, `ws://localhost:${port}/*`];
+    // Inject per-launch Bearer token exclusively on loopback requests from trusted top-level frames.
+    session?.defaultSession?.webRequest?.onBeforeSendHeaders({ urls: loopbackUrls }, (details, callback) => {
+      const trusted = isTrustedApiAuthRequest(details, { mainWindow, searchWindow: searchWindowController.getWindow(), serverPort: port });
+      callback({ requestHeaders: trusted ? { ...details.requestHeaders, Authorization: `Bearer ${token}` } : details.requestHeaders });
+    });
+    session?.defaultSession?.webRequest?.onHeadersReceived?.({ urls: loopbackUrls.slice(0, 2) }, (details, callback) => {
+      callback({ responseHeaders: applyMainDocumentCspHeaders(details, port) });
+    });
     if (isQuitting || !mainWindow || mainWindow.isDestroyed()) return;
     // 上层 loadingView 遮罩保持连续动画播放，底层主窗口立即静默加载主应用
     loadMainAppIntoWindow();

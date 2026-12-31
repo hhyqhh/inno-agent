@@ -21,6 +21,12 @@ export const STEPS = [
 		profiles: ["full", "quick", "ci"],
 	},
 	{
+		name: "knip",
+		cmd: NPM_CMD,
+		args: ["run", "knip"],
+		profiles: ["full", "quick", "ci"],
+	},
+	{
 		name: "test:unit",
 		cmd: NPM_CMD,
 		args: ["test"],

@@ -18,7 +18,7 @@
 
 - **类型与运行时安全**：开启 `strict: true`，避免无理由 `as any`；判别联合优先用显式标签字段（`type`/`kind`），`in` 仅用于不可信边界或兼容冻结存储格式；仅在不可信外部边界（HTTP body、配置、文件、IPC、工具入参）做 schema 校验。
 - **外部 I/O 与性能卫生**：路径解析走 `runtime.ts`、JSON/JSONL 走 `storage/file-store.ts`、路径拼接走 `utils/path-safety.ts`；热路径禁用 `JSON.stringify` 做值比较或大对象无意义拷贝。
-- **文件规模预算**：新增生产源文件 ≤ **800 行**（`npm run check:file-size` 棘轮守卫，禁扩写 `scripts/file-size-budget.json`）。
+- **文件规模预算**：新增生产源文件 ≤ **800 行**（`npm run check:file-size` 棘轮守卫，禁扩写 `scripts/file-size-budget.json`）；超限时按职责拆分内聚子模块，禁止通过压缩换行、合并同行硬凑行数过关，确无法拆分时先与用户说明对齐。
 - **日志与脱敏**：后端用 `src/logger.ts`（Pino），前端用 `web/src/utils/logger.ts`，禁残留 `console.log`；主链路经 `runWithLogContext` 透传 `requestId` / `sessionId` / `traceId` / `turnId`；本机路径经 `sanitizeHomePath` 脱敏，严禁明文记录凭据或用户内容。修 bug 时注释写清 *why*，仅在日志不足复原现场时补 1–2 条 `warn`/`debug`。
 
 ---

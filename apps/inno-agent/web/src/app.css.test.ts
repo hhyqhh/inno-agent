@@ -368,6 +368,18 @@ describe("hidden desktop sidebar drag-region guard", () => {
 		expect(sidebarHeaderRule).not.toContain("-webkit-app-region: drag");
 		expect(css).toMatch(/\.inno-desktop-sidebar-panel:not\(\.is-visible\)\s*\{[^}]*-webkit-app-region:\s*no-drag/);
 	});
+
+	it("keeps empty toolbar space above the expanded sidebar draggable while buttons opt out", async () => {
+		const css = await readAppCss();
+		const baseBarRule = css.match(/(?<![\w -])\.inno-window-chrome-bar\s*\{([^}]*)\}/)?.[1] ?? "";
+		const chatGridBarRule = css.match(/\.inno-window-chrome--chat-grid\s*>\s*\.inno-window-chrome-bar\s*\{([^}]*)\}/)?.[1] ?? "";
+		const buttonRule = css.match(/(?<![\w -])\.inno-window-chrome-button\s*\{([^}]*)\}/)?.[1] ?? "";
+		expect(baseBarRule).not.toMatch(/-webkit-app-region:\s*no-drag/);
+		expect(chatGridBarRule).toContain("pointer-events: auto;");
+		expect(chatGridBarRule).toContain("-webkit-app-region: drag;");
+		expect(buttonRule).toContain("pointer-events: auto;");
+		expect(buttonRule).toContain("-webkit-app-region: no-drag;");
+	});
 });
 
 describe("markdown and modal animation layout-stability guards", () => {

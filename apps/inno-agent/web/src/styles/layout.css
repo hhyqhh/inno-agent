@@ -982,6 +982,9 @@ body[data-window-resizing], body[data-window-resizing] * {
 	height: 100%;
 	align-items: center;
 	padding: 0 0 0 var(--inno-window-chrome-control-left);
+	/* Keep empty toolbar space above the sidebar draggable; inner buttons opt out. */
+	pointer-events: auto;
+	-webkit-app-region: drag;
 }
 
 .app-layout--desktop.app-layout--chat .inno-window-chrome-divider {
@@ -1062,10 +1065,9 @@ body[data-window-resizing], body[data-window-resizing] * {
 	padding: var(--inno-window-chrome-control-top) 0 0;
 	background: transparent;
 	border-bottom: 0;
-	/* The wrapper passes pointer input through while the inner button remains
-	   interactive above the full-width title row. */
+	/* The wrapper passes pointer input through while inner buttons own no-drag
+	   so wider toolbar slots never carve dead zones out of window dragging. */
 	pointer-events: none;
-	-webkit-app-region: no-drag;
 	user-select: none;
 }
 

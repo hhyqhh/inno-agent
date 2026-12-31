@@ -96,6 +96,9 @@ export function createChatStore() {
 		});
 
 		const commit = (extra?: Partial<ChatStateFields>): void => {
+			// Flush buffered trace deltas before reading `pendingPatch` so a direct
+			// commit can never tear or drop pending stream trace chunks.
+			streamEvents?.flushPendingTraceDelta();
 			const merged: Partial<ChatStateFields> = {
 				...pendingPatch,
 				...(jobStreamDirty ? jobStreamSnapshot() : {}),
@@ -103,7 +106,7 @@ export function createChatStore() {
 			};
 			pendingPatch = {};
 			jobStreamDirty = false;
-			if (!streamEvents.hasPendingTraceDelta() && streamChangeTimer) {
+			if (!streamEvents?.hasPendingTraceDelta() && streamChangeTimer) {
 				clearTimeout(streamChangeTimer);
 				streamChangeTimer = null;
 			}
@@ -272,6 +275,7 @@ export function createChatStore() {
 			maxConcurrentSessions: 3,
 			backgroundCompletedSessionIds: new Set<string>(),
 			backgroundUnfinishedSessionIds: new Set<string>(),
+			pendingBlockedSessionIds: new Set<string>(),
 			seenUnfinishedTurns: new Map(seenUnfinishedTurns),
 			pendingComposerDraft: null,
 			pendingComposerSkill: null,
@@ -338,7 +342,7 @@ export function createChatStore() {
 				// Preserve answered question/permission IDs across session switches so
 				// resuming an in-flight turn does not re-mount already-submitted cards.
 				optimisticQuestionToolIds.clear();
-				set({ messages: [] });
+				commit({ messages: [] });
 			},
 
 			forgetSession: (sessionId) => {
@@ -349,13 +353,13 @@ export function createChatStore() {
 				const seenUnfinishedDeleted = seenUnfinishedTurns.delete(sessionId);
 				if (seenCompletedDeleted) writeSeenTurns(SEEN_COMPLETED_TURNS_STORAGE_KEY, seenCompletedTurns);
 				if (seenUnfinishedDeleted) writeSeenTurns(SEEN_UNFINISHED_TURNS_STORAGE_KEY, seenUnfinishedTurns);
-				pendingSendBySession.delete(sessionId);
+				const hadPendingBlocked = pendingSendBySession.delete(sessionId);
 				followUpSlice.actions.clearFollowUps(sessionId);
 				const prevCompleted = get().backgroundCompletedSessionIds;
 				const prevUnfinished = get().backgroundUnfinishedSessionIds;
 				const hadCompleted = prevCompleted.has(sessionId);
 				const hadUnfinished = prevUnfinished.has(sessionId);
-				if (hadCompleted || hadUnfinished || seenUnfinishedDeleted) {
+				if (hadCompleted || hadUnfinished || seenUnfinishedDeleted || hadPendingBlocked) {
 					let nextCompleted: Set<string> | undefined;
 					if (hadCompleted) {
 						nextCompleted = new Set(prevCompleted);
@@ -366,9 +370,10 @@ export function createChatStore() {
 						nextUnfinished = new Set(prevUnfinished);
 						nextUnfinished.delete(sessionId);
 					}
-					set({
+					commit({
 						...(nextCompleted ? { backgroundCompletedSessionIds: nextCompleted } : {}),
 						...(nextUnfinished ? { backgroundUnfinishedSessionIds: nextUnfinished } : {}),
+						...(hadPendingBlocked ? { pendingBlockedSessionIds: new Set(pendingSendBySession.keys()) } : {}),
 						...(seenUnfinishedDeleted ? { seenUnfinishedTurns: new Map(seenUnfinishedTurns) } : {}),
 					});
 				}
@@ -433,11 +438,11 @@ export function createChatStore() {
 			},
 
 			showError: (message) => {
-				set({ streamingError: message });
+				commit({ streamingError: message });
 			},
 
 			setLoadingHistory: (loading) => {
-				set({ isLoadingHistory: loading });
+				commit({ isLoadingHistory: loading });
 			},
 
 			setPendingComposerDraft: (text) => {

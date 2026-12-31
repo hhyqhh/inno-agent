@@ -173,7 +173,7 @@ const SettledMessageRow = memo(function SettledMessageRow({
 		[pendingQuestion],
 	);
 	return (
-		<div className="inno-history-message-row [contain:layout_style]" data-conversation-turn={turnIndex} data-entry-id={message.entryId}>
+		<div className={`inno-history-message-row [contain:layout_style]${!liveBodies && !pendingQuestion ? " [content-visibility:auto] [contain-intrinsic-size:auto_160px]" : ""}`} data-conversation-turn={turnIndex} data-entry-id={message.entryId}>
 			<MessageBubble
 				message={message} collapseUserToFirstLine={collapseUserToFirstLine} availableModels={availableModels}
 				taskProcessDisplay={taskProcessDisplay} onCancelPendingSteer={onCancelPendingSteer}

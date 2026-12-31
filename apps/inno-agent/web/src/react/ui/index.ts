@@ -20,6 +20,7 @@ export * from "./PromptHost.js";
 export * from "./SearchableSelect.js";
 export * from "./Select.js";
 export * from "./Separator.js";
+export * from "./ShadowSvg.js";
 export * from "./ResizeHandle.js";
 export * from "./RollingLabel.js";
 export * from "./SegmentedControl.js";

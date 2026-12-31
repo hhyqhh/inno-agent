@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { lazy, memo, Suspense, useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { ArrowRight, ChevronDown, ChevronUp, Download, FileText, GalleryVertical, Maximize, Minus, Plus, Presentation, RotateCcw, Sparkles } from "lucide-react";
 import { PptxScrollViewer, PptxViewer } from "@silurus/ooxml/pptx";
@@ -21,12 +21,14 @@ import {
 	DropdownMenuTrigger,
 	IconButton,
 	Input,
+	ShadowSvg,
 	Spinner,
 	WorkingLogo,
 } from "../ui/index.js";
 import { useWorkspaceFileBarLeading } from "../WorkspaceFileBar.js";
 import { createOoxmlFontSources } from "./ooxml-preview-utils.js";
-import PdfPreview from "./PdfPreview.js";
+
+const PdfPreview = lazy(() => import("./PdfPreview.js"));
 
 type PptxFastViewMode = "scroll" | "single";
 type PptxViewMode = PptxFastViewMode | "pdf";
@@ -641,7 +643,9 @@ function PptxPdfPreview({
 	return (
 		<div className="flex h-full min-h-0 flex-col">
 			<div className="min-h-0 flex-1">
-				<PdfPreview key={key} url={result.url} name={file.name} />
+				<Suspense fallback={<div role="status" className="flex h-full items-center justify-center gap-2 text-sm text-[var(--inno-text-muted)]"><WorkingLogo /></div>}>
+					<PdfPreview key={key} url={result.url} name={file.name} />
+				</Suspense>
 			</div>
 		</div>
 	);
@@ -661,11 +665,11 @@ function LegacySvgPptxPreview({ file, onExitFallback }: { file: WorkspaceFileDet
 			setLoading(false);
 			return;
 		}
-		let cancelled = false;
+		const controller = new AbortController();
 		setLoading(true);
 		setError("");
 		setSlides([]);
-		apiRawFetch(file.previewUrl)
+		apiRawFetch(file.previewUrl, { signal: controller.signal })
 			.then(async (res) => {
 				if (!res.ok) {
 					const body = await res.json().catch(() => ({}));
@@ -674,15 +678,15 @@ function LegacySvgPptxPreview({ file, onExitFallback }: { file: WorkspaceFileDet
 				return res.json() as Promise<PptxPreviewResult>;
 			})
 			.then((res) => {
-				if (cancelled) return;
+				if (controller.signal.aborted) return;
 				setSlides(res.slides);
 				if (res.canvasPx && res.canvasPx[1] > 0) setAspect(res.canvasPx[0] / res.canvasPx[1]);
 			})
 			.catch((e) => {
-				if (!cancelled) setError(e instanceof Error ? e.message : t("preview.pptxFailed", "Failed to render presentation"));
+				if (!controller.signal.aborted) setError(e instanceof Error ? e.message : t("preview.pptxFailed", "Failed to render presentation"));
 			})
-			.finally(() => { if (!cancelled) setLoading(false); });
-		return () => { cancelled = true; };
+			.finally(() => { if (!controller.signal.aborted) setLoading(false); });
+		return () => controller.abort();
 	}, [file.previewUrl]);
 
 	const downloadOriginal = () => {
@@ -754,6 +758,13 @@ function LegacySvgPptxPreview({ file, onExitFallback }: { file: WorkspaceFileDet
 }
 
 const PptxSlideSvg = memo(function PptxSlideSvg({ svg, aspect }: { svg: string; aspect: number }) {
-	const markup = useMemo(() => ({ __html: sanitizeSvgMarkup(svg) ?? "" }), [svg]);
-	return <div className="pptx-slide w-full bg-white" style={{ aspectRatio: String(aspect) }} dangerouslySetInnerHTML={markup} />;
+	const sanitized = useMemo(() => sanitizeSvgMarkup(svg) ?? "", [svg]);
+	return (
+		<ShadowSvg
+			svg={sanitized}
+			shadowCss="svg{display:block;width:100%;height:100%;}"
+			className="pptx-slide w-full bg-white"
+			style={{ aspectRatio: String(aspect) }}
+		/>
+	);
 });

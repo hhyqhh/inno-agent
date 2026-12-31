@@ -19,6 +19,7 @@ import {
 	buildGenerativeUiSystemPrompt,
 	DEFAULT_GENERATIVE_UI_CAPABILITIES,
 	patchHtmlViewCanvasResize,
+	sanitizeHtmlViewMarkup,
 } from "./definitions.js";
 
 describe("generative UI definitions (intelligent-ui-library)", () => {
@@ -144,5 +145,14 @@ describe("generative UI definitions (intelligent-ui-library)", () => {
 		const fragment = "<canvas id='c'></canvas><script>const ctx = c.getContext('2d');</script>";
 		expect(patchHtmlViewCanvasResize(fragment).endsWith("</script>")).toBe(true);
 		expect(patchHtmlViewCanvasResize(fragment).length).toBeGreaterThan(fragment.length);
+	});
+
+	it("sanitizes dangerous elements and refresh redirects in HtmlView markup", () => {
+		const raw = '<html><head><base href="https://evil.example/"><meta http-equiv="refresh" content="0;url=https://evil.example/"></head><body><object data="x"></object><p>safe</p></body></html>';
+		const cleaned = sanitizeHtmlViewMarkup(raw);
+		expect(cleaned).not.toContain("<base");
+		expect(cleaned).not.toContain("refresh");
+		expect(cleaned).not.toContain("<object");
+		expect(cleaned).toContain("safe");
 	});
 });

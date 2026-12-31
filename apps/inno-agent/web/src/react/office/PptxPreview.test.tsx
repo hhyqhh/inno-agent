@@ -225,7 +225,7 @@ describe("PPTX preview (@silurus/ooxml + legacy SVG fallback)", () => {
 		render(<PptxPreview file={pptxFile} />);
 		expect((await screen.findByRole("alert")).textContent).toContain("unsupported slide");
 		fireEvent.click(screen.getByRole("button", { name: "preview.pptxUseLegacySvg" }));
-		await waitFor(() => expect(fetch).toHaveBeenCalledWith(pptxFile.previewUrl));
+		await waitFor(() => expect(fetch).toHaveBeenCalledWith(pptxFile.previewUrl, expect.objectContaining({ signal: expect.any(AbortSignal) })));
 		expect(await screen.findByText("preview.pptxSlide")).toBeTruthy();
 	});
 
@@ -246,8 +246,10 @@ describe("PPTX preview (@silurus/ooxml + legacy SVG fallback)", () => {
 		fireEvent.click(screen.getByRole("button", { name: "preview.pptxUseLegacySvg" }));
 		await screen.findByText("preview.pptxSlide");
 		const slideHost = container.querySelector(".pptx-slide")!;
-		expect(slideHost.innerHTML).toContain("<rect");
-		expect(slideHost.innerHTML).not.toContain("<script");
-		expect(slideHost.innerHTML).not.toContain("onload");
+		const renderedMarkup = slideHost.shadowRoot?.innerHTML ?? slideHost.innerHTML;
+		expect(slideHost.shadowRoot).not.toBeNull();
+		expect(renderedMarkup).toContain("<rect");
+		expect(renderedMarkup).not.toContain("<script");
+		expect(renderedMarkup).not.toContain("onload");
 	});
 });

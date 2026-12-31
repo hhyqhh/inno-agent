@@ -455,15 +455,10 @@ export const ChatComposerSection = memo(forwardRef<ChatComposerSectionHandle, Ch
 		}, [openSmartAgentPanel]);
 
 		const cancelSmartHoverTimers = useCallback(() => {
-			if (smartHoverTimer.current !== null) {
-				window.clearTimeout(smartHoverTimer.current);
-				smartHoverTimer.current = null;
-			}
-			if (smartHoverCloseTimer.current !== null) {
-				window.clearTimeout(smartHoverCloseTimer.current);
-				smartHoverCloseTimer.current = null;
-			}
+			if (smartHoverTimer.current !== null) { window.clearTimeout(smartHoverTimer.current); smartHoverTimer.current = null; }
+			if (smartHoverCloseTimer.current !== null) { window.clearTimeout(smartHoverCloseTimer.current); smartHoverCloseTimer.current = null; }
 		}, []);
+		useEffect(() => cancelSmartHoverTimers, [cancelSmartHoverTimers]);
 
 		const handleChipHover = useCallback((slot: { id: number; files: unknown[] }, chip: HTMLElement, entering: boolean) => {
 			cancelSmartHoverTimers();

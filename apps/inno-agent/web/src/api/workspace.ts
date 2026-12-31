@@ -1,4 +1,10 @@
 import { apiFetch } from "./client.js";
+import {
+	inlineHtmlAssets,
+	isRelativeAssetUrl,
+	resolveRelativeAssetPath,
+	splitAssetRef,
+} from "./html-asset-inliner.js";
 import type {
 	PrivateSkillIconId,
 	WorkspaceActivity,
@@ -292,112 +298,30 @@ export function normalizeWorkspaceRelativePath(path: string): string {
 // Relative URLs in srcdoc iframes resolve against the parent page, not the
 // file's workspace location. We inline CSS/JS so the preview is self-contained.
 
-const MAX_INLINE_BYTES = 512 * 1024;
-
-function isRelUrl(url: string): boolean {
-  const t = url.trim();
-  if (!t) return false;
-  if (/^[a-z][a-z\d+.-]*:/i.test(t)) return false;
-  if (t.startsWith("//") || t.startsWith("/") || t.startsWith("?") || t.startsWith("#")) return false;
-  return true;
-}
-
-function splitResourceRef(ref: string): { path: string; hash: string } {
-  const trimmed = ref.trim();
-  const hashIndex = trimmed.indexOf("#");
-  const hash = hashIndex >= 0 ? trimmed.slice(hashIndex) : "";
-  const withoutHash = hashIndex >= 0 ? trimmed.slice(0, hashIndex) : trimmed;
-  const queryIndex = withoutHash.indexOf("?");
-  const path = queryIndex >= 0 ? withoutHash.slice(0, queryIndex) : withoutHash;
-  return { path, hash };
-}
-
-function resolveRelPath(htmlFilePath: string, relativeRef: string): string {
-  const normalizedFilePath = htmlFilePath.replaceAll("\\", "/");
-  const normalizedRef = relativeRef.replaceAll("\\", "/");
-  const htmlDir = normalizedFilePath.includes("/") ? normalizedFilePath.split("/").slice(0, -1).join("/") : "";
-  const segs = htmlDir ? htmlDir.split("/").filter(Boolean) : [];
-  for (const seg of normalizedRef.split("/")) {
-    if (seg === "." || seg === "") continue;
-    if (seg === "..") { segs.pop(); continue; }
-    segs.push(seg);
-  }
-  return segs.join("/");
-}
-
 function rewriteCssUrls(css: string, cssFilePath: string, wsId?: string): string {
   // Known limitation: the [^"')]+ body cannot match a quoted URL containing
   // ")" — those are left untouched (relative, likely broken in preview).
   return css.replace(/url\(\s*(["']?)([^"')]+)\1\s*\)/gi, (match, quote: string, ref: string) => {
     const trimmedRef = ref.trim();
-    if (!isRelUrl(trimmedRef)) return match;
-    const { path, hash } = splitResourceRef(trimmedRef);
+    if (!isRelativeAssetUrl(trimmedRef)) return match;
+    const { path, hash } = splitAssetRef(trimmedRef);
     if (!path) return match;
-    const rawUrl = workspaceFileUrl(resolveRelPath(cssFilePath, path), wsId) + hash;
+    const rawUrl = workspaceFileUrl(resolveRelativeAssetPath(cssFilePath, path), wsId) + hash;
     const wrapper = quote || '"';
     return `url(${wrapper}${rawUrl}${wrapper})`;
   });
 }
 
 export async function inlineWorkspaceHtml(html: string, filePath: string, wsId?: string): Promise<string> {
-  const fetches: Array<{ tag: string; path: string; type: "css" | "js"; attrs?: string }> = [];
-
-  // Collect <link rel="stylesheet" href="...">
-  const linkRe = /<link\b([^>]*)\/?>/gi;
-  let m: RegExpExecArray | null;
-  while ((m = linkRe.exec(html)) !== null) {
-    const attrs = m[1];
-    if (!/\brel\s*=\s*["'][^"']*stylesheet[^"']*["']/i.test(attrs)) continue;
-    const hm = attrs.match(/\bhref\s*=\s*["\']([^"\']+)["\']/i);
-    if (!hm) continue;
-    if (!isRelUrl(hm[1])) continue;
-    const { path } = splitResourceRef(hm[1]);
-    if (!path) continue;
-    const rp = resolveRelPath(filePath, path);
-    // Stylesheets only: a .js href inlined into a <style> block would be
-    // broken CSS anyway. Scripts are handled by the <script> pass below.
-    if (/\.css$/i.test(rp)) fetches.push({ tag: m[0], path: rp, type: "css" });
-  }
-
-  // Collect <script src="...">...</script>
-  const scrRe = /<script\b([^>]*)\bsrc\s*=\s*["']([^"']+)["']([^>]*)>\s*<\/script>/gi;
-  while ((m = scrRe.exec(html)) !== null) {
-    if (!isRelUrl(m[2])) continue;
-    const { path } = splitResourceRef(m[2]);
-    if (!path) continue;
-    const rp = resolveRelPath(filePath, path);
-    if (/\.(?:js|mjs)$/i.test(rp)) fetches.push({ tag: m[0], path: rp, type: "js", attrs: (m[1] + ' ' + m[3]).replace(/\bsrc\s*=\s*["'][^"']*["']/gi, '').replace(/\s+/g, ' ').trim() });
-  }
-
-  if (fetches.length === 0) return html;
-
-  // Fetch all in parallel
-  const results = await Promise.all(
-    fetches.map(async (f) => {
-      try {
-        const file = await getWorkspaceFile(f.path, wsId);
-        if (file?.content && file.content.length > 0 && file.content.length <= MAX_INLINE_BYTES) {
-          return { ...f, content: file.content };
-        }
-      } catch { /* skip */ }
-      return { ...f, content: null };
-    })
-  );
-
-  // Replace tags
-  let result = html;
-  for (const r of results) {
-    if (r.content == null) continue;
-    if (r.type === "css") {
-      const css = rewriteCssUrls(r.content, r.path, wsId).replace(/<\/style/gi, "<\\/style");
-      result = result.replace(r.tag, () => `<style>${css}</style>`);
-    } else {
-      const attrs = r.attrs;
-      const open = attrs ? `<script ${attrs}>` : "<script>";
-      result = result.replace(r.tag, () => `${open}${r.content.replace(/<\/script/gi, "<\\/script")}</script>`);
-    }
-  }
-  return result;
+  return inlineHtmlAssets({
+    html,
+    filePath,
+    loadText: async (resolvedPath) => {
+      const file = await getWorkspaceFile(resolvedPath, wsId);
+      return file?.content ?? null;
+    },
+    transformCss: (css, resolvedPath) => rewriteCssUrls(css, resolvedPath, wsId),
+  });
 }
 
 /** Trigger a browser download by clicking a transient anchor. */

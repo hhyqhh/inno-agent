@@ -30,26 +30,26 @@ export default function XlsxPreview({ file }: { file: WorkspaceFileDetail }) {
 			setLoading(false);
 			return;
 		}
-		let cancelled = false;
+		const controller = new AbortController();
 		setLoading(true);
 		setError("");
 		setWorkbook(null);
 		setActive(0);
 		(async () => {
 			try {
-				const res = await apiRawFetch(file.url as string);
+				const res = await apiRawFetch(file.url as string, { signal: controller.signal });
 				if (!res.ok) throw new Error(res.statusText);
 				const buf = await res.arrayBuffer();
-				if (cancelled) return;
+				if (controller.signal.aborted) return;
 				const wb = XLSX.read(buf, { type: "array" });
-				if (!cancelled) setWorkbook(wb);
+				if (!controller.signal.aborted) setWorkbook(wb);
 			} catch (e) {
-				if (!cancelled) setError(e instanceof Error ? e.message : t("preview.xlsxFailed", "Failed to render spreadsheet"));
+				if (!controller.signal.aborted) setError(e instanceof Error ? e.message : t("preview.xlsxFailed", "Failed to render spreadsheet"));
 			} finally {
-				if (!cancelled) setLoading(false);
+				if (!controller.signal.aborted) setLoading(false);
 			}
 		})();
-		return () => { cancelled = true; };
+		return () => controller.abort();
 	}, [file.url, t]);
 
 	const sheetNames = workbook?.SheetNames ?? [];

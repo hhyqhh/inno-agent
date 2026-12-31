@@ -141,6 +141,7 @@ export const SessionSidebar = memo(function SessionSidebar({ collapsed, overlayO
 			chatQueue: s.chatQueue,
 			completedSessions: s.backgroundCompletedSessionIds,
 			unfinishedSessions: s.backgroundUnfinishedSessionIds,
+			pendingBlockedSessions: s.pendingBlockedSessionIds,
 			seenUnfinishedTurns: s.seenUnfinishedTurns,
 			isSending: s.isSending,
 			pendingQuestionSessionId: s.pendingQuestion?.sessionId ?? null,
@@ -151,13 +152,12 @@ export const SessionSidebar = memo(function SessionSidebar({ collapsed, overlayO
 	);
 	useEffect(() => {
 		if (!chatLive.isSending && chatLive.chatQueue.length === 0 && !chatLive.queueBlocker) return;
-		const timer = setInterval(() => {
-			void useChatStore.getState().refreshQueue();
-		}, 2_500);
-		return () => clearInterval(timer);
+		const tick = () => { if (!document.hidden) void useChatStore.getState().refreshQueue(); };
+		const timer = setInterval(tick, 2_500);
+		document.addEventListener("visibilitychange", tick);
+		return () => { clearInterval(timer); document.removeEventListener("visibilitychange", tick); };
 	}, [chatLive.isSending, chatLive.chatQueue.length, chatLive.queueBlocker]);
-	const wsList = useWorkspacesStore((s) => s.workspaces);
-	const wsState = { list: wsList };
+	const wsState = { list: useWorkspacesStore((s) => s.workspaces) };
 	const wsActive = useWorkspaceStore(
 		useShallow((s) => ({
 			activeWorkspaceId: s.activeWorkspaceId,
@@ -625,7 +625,7 @@ export const SessionSidebar = memo(function SessionSidebar({ collapsed, overlayO
 			liveStatus = "queued";
 		} else if (isCurrent && chatLive.isSending) {
 			liveStatus = "running";
-		} else if (typeof useChatStore.getState().hasPendingBlockedSend === "function" && useChatStore.getState().hasPendingBlockedSend(session.id)) {
+		} else if (chatLive.pendingBlockedSessions?.has(session.id) || (typeof useChatStore.getState().hasPendingBlockedSend === "function" && useChatStore.getState().hasPendingBlockedSend(session.id))) {
 			liveStatus = "pending_takeover";
 		} else if (isCompleted) {
 			liveStatus = "completed";

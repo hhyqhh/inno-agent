@@ -203,7 +203,7 @@ export function createChatQueueSlice(ctx: ChatStoreRuntimeContext): QueueActions
 			const pending = sessionId ? ctx.pendingSendBySession.get(sessionId) : undefined;
 			if (!blocker && !pending) return;
 			const shouldAbortBlocker = Boolean(blocker) && !state.blockerResolved;
-			if (sessionId) ctx.pendingSendBySession.delete(sessionId);
+			const removedPending = Boolean(sessionId && ctx.pendingSendBySession.delete(sessionId));
 			let nextMessages = state.messages;
 			if (pending) {
 				// Remove the held optimistic bubble before send() appends a fresh one.
@@ -212,9 +212,10 @@ export function createChatQueueSlice(ctx: ChatStoreRuntimeContext): QueueActions
 					nextMessages = state.messages.slice(0, -1);
 				}
 			}
-			ctx.set({
+			ctx.commit({
 				queueBlocker: null,
 				blockerResolved: false,
+				...(removedPending ? { pendingBlockedSessionIds: new Set(ctx.pendingSendBySession.keys()) } : {}),
 				...(nextMessages !== state.messages ? { messages: nextMessages } : {}),
 			});
 			if (shouldAbortBlocker && blocker) {
@@ -243,7 +244,7 @@ export function createChatQueueSlice(ctx: ChatStoreRuntimeContext): QueueActions
 			const state = ctx.get();
 			const sessionId = ctx.getCurrentSessionContext();
 			const pending = sessionId ? ctx.pendingSendBySession.get(sessionId) : undefined;
-			if (sessionId) ctx.pendingSendBySession.delete(sessionId);
+			const removedPending = Boolean(sessionId && ctx.pendingSendBySession.delete(sessionId));
 			let nextMessages = state.messages;
 			if (pending) {
 				const last = state.messages[state.messages.length - 1];
@@ -252,9 +253,10 @@ export function createChatQueueSlice(ctx: ChatStoreRuntimeContext): QueueActions
 				}
 			}
 			const isEmptyDraftSession = Boolean(sessionId && nextMessages.length === 0);
-			ctx.set({
+			ctx.commit({
 				queueBlocker: null,
 				blockerResolved: false,
+				...(removedPending ? { pendingBlockedSessionIds: new Set(ctx.pendingSendBySession.keys()) } : {}),
 				...(nextMessages !== state.messages ? { messages: nextMessages } : {}),
 			});
 			// If this was a freshly created empty session whose only message was

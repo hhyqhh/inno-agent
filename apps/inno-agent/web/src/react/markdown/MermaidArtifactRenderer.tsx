@@ -3,7 +3,7 @@ import { Fragment, useCallback, useContext, useEffect, useId, useRef, useState, 
 import { useTranslation } from "react-i18next";
 import { mermaid, type MermaidConfig } from "@streamdown/mermaid";
 import { StreamdownContext, type CustomRendererProps } from "streamdown";
-import { cn, SegmentedControl, useCopyText } from "../ui/index.js";
+import { cn, SegmentedControl, ShadowSvg, useCopyText } from "../ui/index.js";
 import { useThemeStore } from "../../stores/theme-store.js";
 import { sanitizeSvgMarkup } from "../../utils/sanitize-markup.js";
 import { CardCollapseBody, CardTitleToggle } from "./CardHeader.js";
@@ -370,7 +370,14 @@ function MermaidSurface({
 				>
 					{loading ? <div className="inno-mermaid-status m-auto inline-flex items-center gap-2 text-[length:var(--inno-font-size-body-xs)] text-[var(--inno-text-muted)]" role="status"><span className="inno-mermaid-spinner h-4 w-4 rounded-full border-2 border-[color-mix(in_srgb,var(--inno-accent)_18%,transparent)] border-t-[var(--inno-accent)] [animation:inno-mermaid-loading-spin_0.9s_linear_infinite]" aria-hidden="true" />{loadingLabel}</div> : null}
 					{!loading && error ? <div className="inno-mermaid-status m-auto inline-flex items-center gap-2 text-[length:var(--inno-font-size-body-xs)] text-[var(--inno-text-muted)]" role="status">{errorLabel}</div> : null}
-					{!loading && !error && svg ? <div className="inno-mermaid-chart-svg flex h-full min-h-0 w-full min-w-0 origin-center items-center justify-center transition-transform duration-[120ms] ease-out" style={{ transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})` }} dangerouslySetInnerHTML={{ __html: svg }} /> : null}
+					{!loading && !error && svg ? (
+						<ShadowSvg
+							svg={svg}
+							shadowCss=":host{display:flex;align-items:center;justify-content:center;width:100%;height:100%;}svg{display:block;width:auto !important;max-width:100% !important;height:auto !important;max-height:100% !important;}"
+							className="inno-mermaid-chart-svg flex h-full min-h-0 w-full min-w-0 origin-center items-center justify-center transition-transform duration-[120ms] ease-out"
+							style={{ transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})` }}
+						/>
+					) : null}
 				</div>
 			)}
 		</div>

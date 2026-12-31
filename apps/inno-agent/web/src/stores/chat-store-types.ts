@@ -110,6 +110,8 @@ export interface ChatStateFields {
 	maxConcurrentSessions: number | "unlimited";
 	backgroundCompletedSessionIds: ReadonlySet<string>;
 	backgroundUnfinishedSessionIds: ReadonlySet<string>;
+	/** Reactive set of session IDs currently holding a blocked optimistic send. */
+	pendingBlockedSessionIds: ReadonlySet<string>;
 	/** Durable map of sessionId -> last acknowledged unfinished turnId (persisted in localStorage). */
 	seenUnfinishedTurns: ReadonlyMap<string, string>;
 	/** Optional draft text queued from another page (e.g. Skills -> Use in workspace) to prefill the composer without auto-sending. */

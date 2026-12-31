@@ -469,7 +469,9 @@ export function createChatStreamController(host: ChatStreamControllerHost): {
 			if (!targetSessionId || runtime.get().isSending) return;
 
 			host.setCurrentSessionContext(targetSessionId);
-			runtime.pendingSendBySession.delete(targetSessionId);
+			if (runtime.pendingSendBySession.delete(targetSessionId)) {
+				runtime.stage({ pendingBlockedSessionIds: new Set(runtime.pendingSendBySession.keys()) });
+			}
 			setLruMap(host.retryInputBySession, targetSessionId, { prompt, images, attachments }, CHAT_RETRY_INPUT_CACHE_LIMIT);
 			const clientRequestId = createClientRequestId();
 			const prevMessages = runtime.read("messages");
@@ -563,6 +565,7 @@ export function createChatStreamController(host: ChatStreamControllerHost): {
 							isRestoringQuestionTurn: false,
 							queueBlocker: blockerInfo,
 							blockerResolved: false,
+							pendingBlockedSessionIds: new Set(runtime.pendingSendBySession.keys()),
 						});
 						void runtime.get().refreshQueue();
 						return;

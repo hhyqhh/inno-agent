@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { ArrowRight, ChevronDown, ChevronUp, FileText, Maximize, Minus, Plus, RotateCcw, Sparkles, Zap } from "lucide-react";
 import { DocxScrollViewer } from "@silurus/ooxml/docx";
@@ -23,7 +23,8 @@ import {
 } from "../ui/index.js";
 import { useWorkspaceFileBarLeading } from "../WorkspaceFileBar.js";
 import { createOoxmlFontSources, normalizeDocxForOoxmlPreview } from "./ooxml-preview-utils.js";
-import PdfPreview from "./PdfPreview.js";
+
+const PdfPreview = lazy(() => import("./PdfPreview.js"));
 
 function jumpToOfficeEngineInstall(): void {
 	usePluginsStore.getState().requestOfficeEngineInstall();
@@ -559,7 +560,9 @@ function WordPdfPreview({
 	return (
 		<div className="flex h-full min-h-0 flex-col">
 			<div className="min-h-0 flex-1">
-				<PdfPreview key={key} url={result.url} name={file.name} />
+				<Suspense fallback={<div role="status" className="flex h-full items-center justify-center gap-2 text-sm text-[var(--inno-text-muted)]"><WorkingLogo /></div>}>
+					<PdfPreview key={key} url={result.url} name={file.name} />
+				</Suspense>
 			</div>
 		</div>
 	);

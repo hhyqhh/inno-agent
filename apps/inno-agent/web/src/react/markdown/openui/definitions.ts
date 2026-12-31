@@ -329,6 +329,71 @@ export function patchHtmlViewCanvasResize(html: string): string {
 		: `${html}${HTML_VIEW_CANVAS_RESIZE_SHIM}`;
 }
 
+const HTML_VIEW_FORBIDDEN_ELEMENTS = new Set(["base", "object", "embed", "applet", "frame", "frameset"]);
+const HTML_VIEW_URL_ATTRS = ["href", "src", "action", "formaction", "xlink:href"];
+const HTML_VIEW_DISALLOWED_PROTOCOLS_RE = /^\s*(?:javascript|vbscript|file):/i;
+const HTML_VIEW_EXTERNAL_HTTP_RE = /^\s*https?:\/\//i;
+const HTML_VIEW_BEACON_ELEMENTS = new Set(["img", "iframe", "audio", "video", "source", "track", "form"]);
+
+/**
+ * Defense-in-depth DOMParser sanitization before passing `HtmlView` markup into
+ * the upstream sandboxed iframe component: strips `<base>`/`<object>`/`<embed>`,
+ * meta refresh redirects, `javascript:`/`file:` URLs, `srcdoc` nesting, and
+ * external HTTP(S) tracking beacons on media/form elements (preserving explicit
+ * `<script>`/`<link>` CDN assets and local `data:`/`blob:` media).
+ */
+export function sanitizeHtmlViewMarkup(html: string): string {
+	if (!html) return html;
+	if (typeof DOMParser === "undefined") {
+		return html
+			.replace(/<(?:base|object|embed|applet|frame|frameset)\b[^>]*>(?:[\s\S]*?<\/(?:base|object|embed|applet|frame|frameset)>)?/gi, "")
+			.replace(/<meta\b[^>]*http-equiv\s*=\s*["']?refresh["']?[^>]*>/gi, "");
+	}
+	const isFullDoc = /<!doctype|<html\b|<head\b|<body\b/i.test(html);
+	const parser = new DOMParser();
+	const doc = parser.parseFromString(html, "text/html");
+	const sanitizeContainer = (root: ParentNode) => {
+		for (const el of Array.from(root.querySelectorAll("*"))) {
+			const tag = el.tagName.toLowerCase();
+			if (HTML_VIEW_FORBIDDEN_ELEMENTS.has(tag)) {
+				el.remove();
+				continue;
+			}
+			if (tag === "meta" && (el.getAttribute("http-equiv") ?? "").trim().toLowerCase() === "refresh") {
+				el.remove();
+				continue;
+			}
+			if (tag === "link") {
+				const rel = (el.getAttribute("rel") ?? "").toLowerCase();
+				if (/\b(?:import|prefetch|preconnect|dns-prefetch)\b/.test(rel)) {
+					el.remove();
+					continue;
+				}
+			}
+			if (el.hasAttribute("srcdoc")) {
+				el.removeAttribute("srcdoc");
+			}
+			for (const attr of HTML_VIEW_URL_ATTRS) {
+				const val = el.getAttribute(attr);
+				if (val == null) continue;
+				if (HTML_VIEW_DISALLOWED_PROTOCOLS_RE.test(val)) {
+					el.removeAttribute(attr);
+					continue;
+				}
+				if (HTML_VIEW_BEACON_ELEMENTS.has(tag) && HTML_VIEW_EXTERNAL_HTTP_RE.test(val)) {
+					el.removeAttribute(attr);
+				}
+			}
+		}
+	};
+	sanitizeContainer(doc);
+	if (isFullDoc) {
+		const doctype = doc.doctype ? `<!DOCTYPE ${doc.doctype.name}>\n` : "";
+		return `${doctype}${doc.documentElement.outerHTML}`;
+	}
+	return `${doc.head.innerHTML}${doc.body.innerHTML}`;
+}
+
 function wrapHtmlViewForRuntime(component: (typeof intelligentComponents)[number]) {
 	const upstream = component as unknown as {
 		name: string;
@@ -346,7 +411,8 @@ function wrapHtmlViewForRuntime(component: (typeof intelligentComponents)[number
 		props: upstream.props,
 		component: (args) => {
 			if (typeof args.props.html !== "string") return upstream.component(args) as never;
-			const patched = patchHtmlViewCanvasResize(args.props.html);
+			const sanitized = sanitizeHtmlViewMarkup(args.props.html);
+			const patched = patchHtmlViewCanvasResize(sanitized);
 			if (patched === args.props.html) return upstream.component(args) as never;
 			return upstream.component({
 				...args,

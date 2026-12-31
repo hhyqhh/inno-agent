@@ -768,6 +768,46 @@ describe("WorkerPoolExecutor (multi-process concurrency)", () => {
 		expect(slowCallAborted).toBe(true);
 	});
 
+	it("aborts only the job's session and keeps routing controls to the other active turn", async () => {
+		const signals = new Map<string, AbortSignal>();
+		const pool = new WorkerPoolExecutor({
+			getConfig: () => minimalConfig,
+			paths: minimalPaths,
+			maxWorkers: 2,
+			warmWorkers: 0,
+			workerEntryPath: createFakeWorkerPath(),
+			hostRpcDeps: {
+				onMcpCall: async (_name, _params, meta) => {
+					if (!meta?.signal || !meta.turnId) throw new Error("Missing turn binding");
+					const signal = meta.signal;
+					signals.set(meta.turnId, signal);
+					await new Promise<void>((resolve) => signal.addEventListener("abort", () => resolve(), { once: true }));
+				},
+			},
+		});
+		cleanups.push(() => pool.shutdown());
+
+		const start = (token: string, lane: "interactive" | "background") => pool.runPromptStreamingInSession(
+			`/tmp/${token}.jsonl`, "MCP_SLOW_ABORT", () => {}, undefined,
+			{ token, lane, onFinish: () => {}, onFinalizeFailure: () => {} },
+		);
+		const chat = start("chat", "interactive");
+		const job = start("job", "background");
+		await vi.waitFor(() => expect(signals.size).toBe(2), { timeout: 3_000 });
+		expect(await pool.abortJobPromptInSession("/tmp/job.jsonl")).toBe(true);
+		await job;
+		expect(signals.get("job")?.reason).toBe("job_aborted");
+		expect(await pool.abortJobPromptInSession("/tmp/job.jsonl")).toBe(false);
+		expect(await pool.steerPromptForTurnToken("job", "late")).toBe(false);
+		expect(signals.get("chat")?.aborted).toBe(false);
+		expect(await pool.steerPromptForTurnToken("chat", "update", undefined, undefined, "edit")).toBe(true);
+		expect(await pool.cancelSteerForTurnToken("chat", "edit")).toBe(true);
+		expect(await pool.abortPromptForTurnToken("chat")).toBe(true);
+		await chat;
+		expect(signals.get("chat")?.reason).toBe("turn_aborted");
+		expect(await pool.cancelSteerForTurnToken("chat", "edit")).toBe(false);
+	});
+
 	it("supports dynamic setMaxWorkers expansion and immediate cancellation of queued waiters", async () => {
 		const workerEntryPath = createFakeWorkerPath();
 		const pool = new WorkerPoolExecutor({
@@ -799,7 +839,9 @@ describe("WorkerPoolExecutor (multi-process concurrency)", () => {
 			},
 		);
 		await vi.waitFor(() => expect(pool.stats().queuedWaiters).toBe(1), { timeout: 3_000 });
+		expect(pool.isTurnQueued("queued-turn-cancel")).toBe(true);
 		expect(await pool.abortPromptForTurnToken("queued-turn-cancel")).toBe(true);
+		expect(pool.isTurnQueued("queued-turn-cancel")).toBe(false);
 		await queuedToCancel;
 		expect(cancelledOnStart).not.toHaveBeenCalled();
 		expect(cancelledOutcome).toBe("aborted");

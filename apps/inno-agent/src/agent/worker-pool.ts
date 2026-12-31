@@ -9,16 +9,17 @@
  * - Master-side multi-slot Question/Permission routing & HostRpc dispatch
  * - Electron-safe `ELECTRON_RUN_AS_NODE=1` propagation & bounded 2s shutdown reaping
  */
-import { AsyncLocalStorage } from "node:async_hooks";
 import type { ImageContent } from "@earendil-works/pi-ai";
 import type { AgentSessionEvent } from "@earendil-works/pi-coding-agent";
 import { resolveMaxWorkersLimit, type InnoConfig } from "../config.js";
 import { logger } from "../logger.js";
 import type { RuntimePaths } from "../runtime.js";
 import type { SessionContextUsage } from "../shared/context-usage.js";
+import { SessionScheduler } from "./execution/session-scheduler.js";
+import { TurnController } from "./execution/turn-controller.js";
 import type { AgentExecutor, AgentExecutorStats, ExecutionMode } from "./executor.js";
 import { permissionBridge as defaultPermissionBridge, type PermissionBridge } from "./permission-bridge.js";
-import { createPromptQueue, QueueTaskCancelledError, type ExecutionLane, type PromptRunLifecycle, type SerialPromptQueue } from "./prompt-queue.js";
+import { QueueTaskCancelledError, type ExecutionLane, type PromptRunLifecycle } from "./prompt-queue.js";
 import { questionBridge as defaultQuestionBridge, type QuestionBridge } from "./question-bridge.js";
 import { createMasterHostRpcDispatcher, type HostRpcDispatchFn } from "./worker-host-rpc.js";
 import { SessionContextUsageCache } from "./worker-pool-context-usage.js";
@@ -30,7 +31,7 @@ import {
 import { ProviderCircuitBreaker } from "./provider-circuit-breaker.js";
 import type { SubagentEventHint, SubagentEventKind, SubagentRpcMethod, SubagentRpcResult } from "../shared/subagent-protocol.js";
 import { dispatchWorkerPoolSubagentRpc } from "./worker-pool-subagent.js";
-import { cancelWorkerSteer, executePoolTurn, sendDirectWorkerSessionOp, sendWorkerConfigSync, sendWorkerMessage, spawnWorkerProcess, steerWorkerTurn, terminateWorkerProcess } from "./worker-pool-ipc.js";
+import { executePoolTurn, sendDirectWorkerSessionOp, sendWorkerConfigSync, sendWorkerMessage, spawnWorkerProcess, terminateWorkerProcess } from "./worker-pool-ipc.js";
 import {
 	canDispatchLane,
 	countBusyWorkers,
@@ -46,7 +47,6 @@ import {
 import {
 	DEFAULT_MAX_WAITERS,
 	DEFAULT_SESSION_OP_TIMEOUT_MS,
-	DEFAULT_STEER_TIMEOUT_MS,
 	DEFAULT_WAIT_TIMEOUT_MS,
 	DEFAULT_WORKER_READY_TIMEOUT_MS,
 	defaultTargetModelFromConfig,
@@ -60,7 +60,6 @@ import {
 	type WorkerWaiter,
 } from "./worker-pool-types.js";
 import type {
-	MasterToWorkerMessage,
 	RemoteToolDescriptor,
 	SessionOpKind,
 	TurnTargetModel,
@@ -82,7 +81,6 @@ export class WorkerPoolExecutor implements AgentExecutor {
 	private readonly idleTtlMs: number;
 	private readonly maxOldSpaceMb: number;
 	private readonly shutdownGraceMs: number;
-	private readonly steerTimeoutMs: number;
 	private readonly readyTimeoutMs: number;
 	private readonly sessionOpTimeoutMs: number;
 	private readonly maxWaiters: number;
@@ -111,12 +109,8 @@ export class WorkerPoolExecutor implements AgentExecutor {
 	private readonly hostRpc: HostRpcDispatchFn;
 
 	private readonly workers = new Map<string, WorkerRecord>();
-	private readonly sessionQueues = new Map<string, SerialPromptQueue>();
-	private readonly activeTurnToWorker = new Map<string, WorkerRecord>();
-	private readonly pendingTurnAborts = new Map<string, AbortController>();
-	private readonly inFlightBySession = new Map<string, Set<Promise<unknown>>>();
-	private readonly quiescedSessions = new Map<string, number>();
-	private readonly activeQueueSession = new AsyncLocalStorage<string>();
+	private readonly sessions = new SessionScheduler();
+	private readonly turns: TurnController;
 	private readonly waiters: WorkerWaiter[] = [];
 	private shuttingDown = false;
 	private workerSeq = 0;
@@ -134,7 +128,7 @@ export class WorkerPoolExecutor implements AgentExecutor {
 		this.idleTtlMs = options.idleTtlMs ?? parsePositiveInt(process.env.INNO_WORKER_IDLE_TTL_MS, 300_000, 1_000);
 		this.maxOldSpaceMb = options.maxOldSpaceMb ?? parsePositiveInt(process.env.INNO_WORKER_MAX_OLD_SPACE_MB, 1024, 256);
 		this.shutdownGraceMs = options.shutdownGraceMs ?? 2_000;
-		this.steerTimeoutMs = options.steerTimeoutMs ?? DEFAULT_STEER_TIMEOUT_MS;
+		this.turns = new TurnController(options.steerTimeoutMs);
 		this.readyTimeoutMs = options.readyTimeoutMs
 			?? parsePositiveInt(process.env.INNO_WORKER_READY_TIMEOUT_MS, DEFAULT_WORKER_READY_TIMEOUT_MS, 1_000);
 		this.sessionOpTimeoutMs = options.sessionOpTimeoutMs ?? DEFAULT_SESSION_OP_TIMEOUT_MS;
@@ -271,14 +265,14 @@ export class WorkerPoolExecutor implements AgentExecutor {
 	): Promise<SessionContextUsage | null> {
 		return this.contextUsageCache.inspect(sessionId, sessionPath, {
 			isShuttingDown: () => this.shuttingDown,
-			isSessionQuiesced: (sid) => this.quiescedSessions.has(sid),
-			hasSessionInFlight: (sid) => this.inFlightBySession.has(sid),
-			hasActiveTurnForSession: (sid) => [...this.workers.values()].some((w) => w.activeTurn?.sessionId === sid),
+			isSessionQuiesced: (sid) => this.sessions.isQuiesced(sid),
+			hasSessionInFlight: (sid) => this.sessions.hasInFlight(sid),
+			hasActiveTurnForSession: (sid) => this.turns.hasActiveTurn(sid),
 			pickImmediateWorkerForInspect: (sid, allowSpawn) => this.pickImmediateWorkerForInspect(sid, allowSpawn),
 			markBusy: (worker, sid) => this.markBusy(worker, sid),
 			releaseWorker: (worker) => this.releaseWorker(worker),
 			resolveTargetModelForSession: (sid) => this.resolveTargetModelForSession(sid),
-			trackSessionFlight: (sid, promise) => this.trackSessionFlight(sid, promise),
+			trackSessionFlight: (sid, promise) => this.sessions.track(sid, promise),
 		}, opts);
 	}
 
@@ -307,39 +301,6 @@ export class WorkerPoolExecutor implements AgentExecutor {
 		}
 	}
 
-	private getSessionQueue(sessionId: string): SerialPromptQueue {
-		let q = this.sessionQueues.get(sessionId);
-		if (!q) {
-			q = createPromptQueue();
-			this.sessionQueues.set(sessionId, q);
-		}
-		return q;
-	}
-
-	private trackSessionFlight<T>(sessionId: string, promise: Promise<T>): Promise<T> {
-		let set = this.inFlightBySession.get(sessionId);
-		if (!set) {
-			set = new Set();
-			this.inFlightBySession.set(sessionId, set);
-		}
-		set.add(promise);
-		const cleanup = () => {
-			set?.delete(promise);
-			if (set && set.size === 0) {
-				this.inFlightBySession.delete(sessionId);
-				// Evict drained per-session queue entries so long-running servers do not
-				// accumulate unbounded Map entries across thousands of historical sessions.
-				this.sessionQueues.delete(sessionId);
-			}
-		};
-		promise.then(cleanup, cleanup);
-		return promise;
-	}
-
-	private send(worker: WorkerRecord, msg: MasterToWorkerMessage): boolean {
-		return sendWorkerMessage(worker, msg);
-	}
-
 	private spawnWorker(): WorkerRecord {
 		const id = `worker-${++this.workerSeq}`;
 		const remoteTools = typeof this.remoteTools === "function" ? this.remoteTools() : this.remoteTools;
@@ -361,7 +322,7 @@ export class WorkerPoolExecutor implements AgentExecutor {
 				onPromptEvent: this.onPromptEvent,
 				onSubagentEvent: this.onSubagentEvent,
 				onTurnFinished: this.onTurnFinished,
-				onActiveTurnCompleted: (turnId) => { this.activeTurnToWorker.delete(turnId); },
+				onActiveTurnCompleted: this.turns.clearActive,
 				onHealthyTurnCompleted: () => { this.restartGuard.reset(); },
 				cacheSessionContextUsage: (sessionId, usage, modelKey) => {
 					this.contextUsageCache.cache(sessionId, usage, modelKey, true);
@@ -373,7 +334,7 @@ export class WorkerPoolExecutor implements AgentExecutor {
 			exitHost: {
 				isShuttingDown: () => this.shuttingDown,
 				removeWorker: (workerId) => { this.workers.delete(workerId); },
-				removeActiveTurn: (turnId) => { this.activeTurnToWorker.delete(turnId); },
+				removeActiveTurn: this.turns.clearActive,
 				recordUnexpectedExit: () => { this.unexpectedExits += 1; },
 				onAfterUnexpectedExit: (ready, uptimeMs, isUnexpected, wasStale) => {
 					this.dispatchWaiters();
@@ -507,12 +468,6 @@ export class WorkerPoolExecutor implements AgentExecutor {
 		terminateWorkerProcess(worker, reason, this.shutdownGraceMs);
 	}
 
-	private assertSessionWritable(sessionId: string): void {
-		if ((this.quiescedSessions.get(sessionId) ?? 0) > 0) {
-			throw new Error(`Session is currently quiesced: ${sessionId}`);
-		}
-	}
-
 	private runTurn(
 		mode: "prompt" | "compact",
 		sessionPath: string,
@@ -525,10 +480,7 @@ export class WorkerPoolExecutor implements AgentExecutor {
 		attachmentContext?: string,
 	): Promise<string> {
 		const sessionId = sessionIdFromPath(sessionPath);
-		this.assertSessionWritable(sessionId);
-		const queue = this.getSessionQueue(sessionId);
-
-		const taskPromise = queue.enqueue(() => this.activeQueueSession.run(sessionId, () => executePoolTurn({
+		return this.sessions.enqueueTurn(sessionId, () => executePoolTurn({
 			mode,
 			sessionId,
 			sessionPath,
@@ -541,20 +493,15 @@ export class WorkerPoolExecutor implements AgentExecutor {
 			attachmentContext,
 			acquireWorker: (sid, tid, sig, lane) => this.acquireWorker(sid, tid, sig, { lane }),
 			releaseWorker: (worker) => this.releaseWorker(worker),
-			registerPendingTurnAbort: (id, ac) => { this.pendingTurnAborts.set(id, ac); },
-			unregisterPendingTurnAbort: (id) => { this.pendingTurnAborts.delete(id); },
+			registerPendingTurnAbort: this.turns.registerPending,
+			unregisterPendingTurnAbort: this.turns.clearPending,
 			resolveWorkspaceSnapshot: this.resolveWorkspaceSnapshot,
 			resolveCwd: this.resolveCwd,
 			resolveTargetModel: (sid) => this.resolveTargetModelForSession(sid),
 			providerBreaker: this.providerBreaker,
-			registerActiveTurn: (id, rec) => {
-				this.activeTurnToWorker.set(id, rec);
-				this.pendingTurnAborts.delete(id);
-			},
-			unregisterActiveTurn: (id) => { this.activeTurnToWorker.delete(id); },
-		})));
-
-		return this.trackSessionFlight(sessionId, taskPromise);
+			registerActiveTurn: this.turns.activate,
+			unregisterActiveTurn: this.turns.clearActive,
+		}));
 	}
 
 	runPromptInSession(
@@ -593,60 +540,26 @@ export class WorkerPoolExecutor implements AgentExecutor {
 	}
 
 	async abortPromptForTurnToken(token: string): Promise<boolean> {
-		const worker = this.activeTurnToWorker.get(token);
-		if (worker && !worker.exited) {
-			if (worker.activeTurn?.turnId === token && !worker.activeTurn.abortController.signal.aborted) {
-				worker.activeTurn.abortController.abort("turn_aborted");
-			}
-			this.send(worker, { type: "turn:abort", turnId: token, reason: "cancelled" });
-			return true;
-		}
-		const pendingAbort = this.pendingTurnAborts.get(token);
-		if (pendingAbort) {
-			if (!pendingAbort.signal.aborted) pendingAbort.abort("cancelled");
-			return true;
-		}
-		// If the turn is still waiting in the pool queue, evict it immediately.
-		const waiterIdx = this.waiters.findIndex((waiter) => waiter.turnId === token);
-		if (waiterIdx !== -1) {
-			const [waiter] = this.waiters.splice(waiterIdx, 1);
-			waiter.reject(new QueueTaskCancelledError("Turn cancelled while queued"));
-			return true;
-		}
-		return false;
+		return this.turns.abort(token);
 	}
 
-	async steerPromptForTurnToken(token: string, prompt: string, images?: ImageContent[], attachmentContext?: string, steerId?: string): Promise<boolean> {
-		const worker = this.activeTurnToWorker.get(token);
-		if (!worker) return false;
-		return steerWorkerTurn(worker, token, prompt, this.steerTimeoutMs, images, attachmentContext, steerId);
+	steerPromptForTurnToken(token: string, prompt: string, images?: ImageContent[], attachmentContext?: string, steerId?: string): Promise<boolean> {
+		return this.turns.steer(token, prompt, images, attachmentContext, steerId);
 	}
 
-	async cancelSteerForTurnToken(token: string, steerId: string): Promise<boolean> {
-		const worker = this.activeTurnToWorker.get(token);
-		if (!worker) return false;
-		return cancelWorkerSteer(worker, token, steerId, this.steerTimeoutMs);
+	cancelSteerForTurnToken(token: string, steerId: string): Promise<boolean> {
+		return this.turns.cancelSteer(token, steerId);
 	}
 
 	async abortJobPromptInSession(sessionPath: string): Promise<boolean> {
-		const sessionId = sessionIdFromPath(sessionPath);
-		for (const worker of this.workers.values()) {
-			if (worker.activeTurn?.sessionId === sessionId) {
-				if (!worker.activeTurn.abortController.signal.aborted) {
-					worker.activeTurn.abortController.abort("job_aborted");
-				}
-				this.send(worker, { type: "turn:abort", turnId: worker.activeTurn.turnId, reason: "job_aborted" });
-				return true;
-			}
-		}
-		return false;
+		return this.turns.abortJob(sessionIdFromPath(sessionPath));
 	}
 
 	callSubagentRpc(sessionId: string, sessionPath: string, method: SubagentRpcMethod, params?: Record<string, unknown>, opts?: { timeoutMs?: number }): Promise<SubagentRpcResult> {
 		return dispatchWorkerPoolSubagentRpc(
 			this.workers.values(), sessionId, sessionPath, method, params, opts?.timeoutMs ?? 10_000,
 			() => this.acquireWorker(sessionId, undefined, undefined, { exemptFromQueueLimit: true }),
-			(w) => this.releaseWorker(w), (w, m) => this.send(w, m),
+			(w) => this.releaseWorker(w), sendWorkerMessage,
 		);
 	}
 
@@ -661,12 +574,9 @@ export class WorkerPoolExecutor implements AgentExecutor {
 			sessionPath
 			&& (op === "branch" || op === "append_notification" || op === "persist_pending" || op === "persist_cancelled")
 		) {
-			this.assertSessionWritable(sessionId);
+			this.sessions.assertWritable(sessionId);
 		}
-		const queue = this.getSessionQueue(sessionId);
-		let resolveSlot!: () => void;
-		const slotDone = new Promise<void>((resolve) => { resolveSlot = resolve; });
-		const task = queue.enqueue(async () => {
+		return this.sessions.enqueue(sessionId, async () => {
 			if (opts?.signal?.aborted) throw new QueueTaskCancelledError();
 			const exemptFromQueueLimit = op === "persist_pending" || op === "persist_cancelled";
 			const worker = await this.acquireWorker(sessionId, undefined, opts?.signal, { exemptFromQueueLimit });
@@ -676,9 +586,7 @@ export class WorkerPoolExecutor implements AgentExecutor {
 			} finally {
 				this.releaseWorker(worker);
 			}
-		}, { signal: opts?.signal, onSlotSettled: resolveSlot });
-		this.trackSessionFlight(sessionId, slotDone);
-		return task;
+		}, opts?.signal);
 	}
 
 	async branchSessionBeforeUserMessage(
@@ -711,12 +619,12 @@ export class WorkerPoolExecutor implements AgentExecutor {
 			{
 				workers: this.workers.values(),
 				isShuttingDown: () => this.shuttingDown,
-				isInsideSessionQueue: (sid) => this.activeQueueSession.getStore() === sid,
+				isInsideSessionQueue: (sid) => this.sessions.isInsideTurn(sid),
 				acquireWorker: (sid) => this.acquireWorker(sid, undefined, undefined, { exemptFromQueueLimit: true }),
 				releaseWorker: (worker) => this.releaseWorker(worker),
 				markBusy: (worker, sid) => this.markBusy(worker, sid),
 				runSessionOp: (path, opKind, opPayload) => this.runSessionOp(path, opKind, opPayload),
-				enqueueSessionTask: (sid, fn) => this.trackSessionFlight(sid, this.getSessionQueue(sid).enqueue(fn)),
+				enqueueSessionTask: (sid, fn) => this.sessions.enqueue(sid, fn),
 			},
 			expectedSessionId,
 			sessionPath,
@@ -765,23 +673,16 @@ export class WorkerPoolExecutor implements AgentExecutor {
 		).then(() => undefined));
 	}
 
-	async quiesceSession(sessionId: string): Promise<void> {
-		this.quiescedSessions.set(sessionId, (this.quiescedSessions.get(sessionId) ?? 0) + 1);
-		for (;;) {
-			const inFlight = this.inFlightBySession.get(sessionId);
-			if (!inFlight || inFlight.size === 0) break;
-			await Promise.allSettled([...inFlight]);
-		}
+	quiesceSession(sessionId: string): Promise<void> {
+		return this.sessions.quiesce(sessionId);
 	}
 
 	resumeSession(sessionId: string): void {
-		const next = (this.quiescedSessions.get(sessionId) ?? 0) - 1;
-		if (next <= 0) this.quiescedSessions.delete(sessionId);
-		else this.quiescedSessions.set(sessionId, next);
+		this.sessions.resume(sessionId);
 	}
 
 	isSessionQuiesced(sessionId: string): boolean {
-		return (this.quiescedSessions.get(sessionId) ?? 0) > 0;
+		return this.sessions.isQuiesced(sessionId);
 	}
 
 	async shutdown(): Promise<void> {

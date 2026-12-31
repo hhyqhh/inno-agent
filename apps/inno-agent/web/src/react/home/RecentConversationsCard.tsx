@@ -1,6 +1,6 @@
 import { memo, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { ArrowLeft, ChevronRight, Ellipsis, FolderOpen, MessageSquare, Pencil, Search, X } from "lucide-react";
+import { ArrowLeft, ChevronRight, Ellipsis, FolderOpen, MessageSquare, Pencil } from "lucide-react";
 import type { SessionMeta } from "../../api/sessions.js";
 import type { WorkspaceMeta } from "../../api/workspaces.js";
 import { useSessionsStore } from "../../stores/sessions-store.js";
@@ -13,7 +13,7 @@ import {
 	DropdownMenuItem,
 	DropdownMenuTrigger,
 	IconButton,
-	Input,
+	SearchInput,
 } from "../ui/index.js";
 import { ConversationArt, conversationArtIndex } from "./HomeArtwork.js";
 
@@ -274,30 +274,15 @@ export function AllConversationsView({
 					<span>{t("home.backToOverview", "返回概览")}</span>
 				</Button>
 
-				<label className="flex items-center gap-1.5 rounded-full bg-inno-surface-muted px-3 py-1.5 text-inno-caption text-inno-text-subtle focus-within:ring-1 focus-within:ring-inno-border-strong">
-					<Search size={14} aria-hidden="true" />
-					<Input
-						variant="bare"
-						type="text"
-						value={query}
-						onChange={(event) => search(event.target.value)}
-						placeholder={t("home.searchConversations", "搜索对话或工作区…")}
-						aria-label={t("home.searchConversations", "搜索对话或工作区…")}
-						className="w-[180px] text-inno-caption @max-[510px]/welcome:w-[126px]"
-					/>
-					{query ? (
-						<IconButton
-							size="compact"
-							shape="pill"
-							onClick={() => search("")}
-							title={t("home.clearSearch")}
-							aria-label={t("home.clearSearch")}
-							className="text-inno-text-subtle"
-						>
-							<X size={13} />
-						</IconButton>
-					) : null}
-				</label>
+				<SearchInput
+					containerClassName="w-[220px] @max-[510px]/welcome:w-[166px]"
+					value={query}
+					onChange={(event) => search(event.target.value)}
+					onClear={() => search("")}
+					clearLabel={t("home.clearSearch")}
+					placeholder={t("home.searchConversations", "搜索对话或工作区…")}
+					aria-label={t("home.searchConversations", "搜索对话或工作区…")}
+				/>
 			</div>
 
 			<div ref={scrollRef} className="inno-home-card inno-stable-scroll min-h-0 overflow-y-auto [overflow-anchor:none] rounded-[17px] border border-inno-border bg-inno-surface px-1 py-0.5 shadow-[0_3px_9px_rgba(44,62,107,0.03)]">

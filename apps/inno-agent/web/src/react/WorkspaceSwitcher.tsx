@@ -325,7 +325,7 @@ export function WorkspaceSwitcher({
 					}}
 				>
 					{/* Search bar */}
-					<div className="inno-workspace-finder mx-2.5 mt-2.5 mb-[5px] flex h-[34px] shrink-0 items-center gap-2 rounded-[10px] bg-inno-surface-muted px-2.5 text-[13px] text-inno-text-subtle">
+					<div className="inno-workspace-finder mx-2.5 mt-2.5 mb-[5px] flex h-[34px] shrink-0 items-center gap-2 rounded-lg bg-inno-surface-muted px-2.5 text-[13px] text-inno-text-subtle">
 						<Search size={15} className="shrink-0" aria-hidden="true" />
 						<Input
 							ref={searchInputRef}

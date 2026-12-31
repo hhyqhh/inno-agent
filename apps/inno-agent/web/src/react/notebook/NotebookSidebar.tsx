@@ -1,10 +1,10 @@
 import { useEffect, useMemo, useRef } from "react";
 import { useTranslation } from "react-i18next";
-import { PanelLeftClose, RefreshCw, Search, Trash2, X } from "lucide-react";
+import { PanelLeftClose, RefreshCw, Trash2 } from "lucide-react";
 import { useShallow } from "zustand/react/shallow";
 import { filterNotebookPages, useNotebookStore, type NotebookView } from "../../stores/notebook-store.js";
 import type { WikiPageSummary, WikiPageType } from "../../types/wiki.js";
-import { Button, filterPillClass, IconButton, Input, NotebookSidebarSkeleton, promptConfirm, useScrollEdgeFade } from "../ui/index.js";
+import { Button, filterPillClass, IconButton, NotebookSidebarSkeleton, promptConfirm, SearchInput, useScrollEdgeFade } from "../ui/index.js";
 import { getTypeBadgeStyle, getTypeColor, graphCategory, SIDEBAR_FILTER_TYPES } from "./wiki-type-meta.js";
 import { isReducedMotionPreferred } from "../../utils/reduce-motion.js";
 
@@ -194,34 +194,14 @@ export function NotebookSidebar({
 		<div className="inno-sidebar-scope flex h-full min-h-0 flex-col overflow-hidden bg-[var(--inno-sidebar-panel-bg,var(--inno-sidebar-bg))]">
 			{/* Compact search + action toolbar (title moved to persistent Notebook topbar) */}
 			<div className="flex items-center gap-1.5 px-2.5 pt-2.5 pb-2">
-				<div className="relative min-w-0 flex-1">
-					<Search
-						size={14}
-						aria-hidden="true"
-						className="inno-ui-input-leading-adornment pointer-events-none absolute left-2 top-1/2 z-[1] -translate-y-1/2 text-inno-text-subtle"
-					/>
-					<Input
-						size="sm"
-						hasLeadingAdornment
-						hasTrailingAdornment={Boolean(state.searchQuery)}
-						className="w-full min-w-0 rounded-full bg-[var(--inno-surface)] text-xs"
-						placeholder={t("notebook.search") ?? ""}
-						value={state.searchQuery}
-						onChange={(event) => useNotebookStore.getState().setSearchQuery(event.target.value)}
-					/>
-					{state.searchQuery ? (
-						<IconButton
-							size="compact"
-							shape="pill"
-							className="absolute right-1.5 top-1/2 -translate-y-1/2"
-							title={t("common.clear", "清空")}
-							aria-label={t("common.clear", "清空")}
-							onClick={() => useNotebookStore.getState().setSearchQuery("")}
-						>
-							<X size={12} />
-						</IconButton>
-					) : null}
-				</div>
+				<SearchInput
+					containerClassName="min-w-0 flex-1"
+					placeholder={t("notebook.search") ?? ""}
+					value={state.searchQuery}
+					onChange={(event) => useNotebookStore.getState().setSearchQuery(event.target.value)}
+					onClear={() => useNotebookStore.getState().setSearchQuery("")}
+					clearLabel={t("common.clear", "清空")}
+				/>
 				<div className="flex shrink-0 items-center gap-0.5">
 					<IconButton
 						size="xs"

@@ -1,7 +1,7 @@
 import { Check, FileEdit, Folder, Globe, LayoutGrid, List, Search, SlidersHorizontal, X } from "lucide-react";
 import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { IconButton, Input, Popover, PopoverContent, PopoverTrigger, Separator, Tooltip } from "../ui/index.js";
+import { IconButton, Popover, PopoverContent, PopoverTrigger, SearchInput, Separator, Tooltip } from "../ui/index.js";
 import { FILE_FILTERS, type FileFilter } from "./start-page-utils.js";
 import { AdaptiveFilterBar, START_PAGE_FILTER_ICONS, type AdaptiveFilterItem } from "./WorkspaceFilterBar.js";
 
@@ -231,36 +231,21 @@ export function StartPageFilterBar({
 			</div>
 
 			{searchOpen || query.length > 0 ? (
-				<label className="flex items-center gap-[9px] rounded-full border border-inno-border bg-inno-surface px-3 py-[7px] text-inno-text-subtle focus-within:border-inno-border-strong">
-					<Search size={15} aria-hidden="true" />
-					<Input
-						variant="bare"
-						type="text"
-						value={query}
-						autoFocus={searchOpen}
-						onChange={(event) => onQueryChange(event.target.value)}
-						onKeyDown={(event) => {
-							if (event.key === "Escape") {
-								onQueryChange("");
-								onSearchOpenChange(false);
-							}
-						}}
-						placeholder={t("workspaceStart.searchPlaceholder", "搜索文件名、目录或工作区…")}
-						aria-label={t("workspaceStart.search")}
-						className="min-w-0 flex-1 text-inno-caption"
-					/>
-					{query ? (
-						<IconButton
-							size="compact"
-							shape="pill"
-							aria-label={t("home.clearSearch")}
-							onClick={() => onQueryChange("")}
-							className="text-inno-text-subtle"
-						>
-							<X size={14} aria-hidden="true" />
-						</IconButton>
-					) : null}
-				</label>
+				<SearchInput
+					value={query}
+					autoFocus={searchOpen}
+					onChange={(event) => onQueryChange(event.target.value)}
+					onClear={() => onQueryChange("")}
+					clearLabel={t("home.clearSearch")}
+					onKeyDown={(event) => {
+						if (event.key === "Escape") {
+							onQueryChange("");
+							onSearchOpenChange(false);
+						}
+					}}
+					placeholder={t("workspaceStart.searchPlaceholder", "搜索文件名、目录或工作区…")}
+					aria-label={t("workspaceStart.search")}
+				/>
 			) : null}
 
 			<AdaptiveFilterBar

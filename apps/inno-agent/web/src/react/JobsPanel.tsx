@@ -1,6 +1,6 @@
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { ArrowUpDown, CalendarClock, Plus, RefreshCw, Search, X } from "lucide-react";
+import { ArrowUpDown, CalendarClock, Plus, RefreshCw, X } from "lucide-react";
 import { useShallow } from "zustand/react/shallow";
 import { useChatStore } from "../stores/chat-store.js";
 import { useJobsStore } from "../stores/jobs-store.js";
@@ -14,10 +14,10 @@ import {
 	filterPillClass,
 	hasOpenModalDialog,
 	IconButton,
-	Input,
 	JobsListSkeleton,
 	promptConfirm,
 	pushNotice,
+	SearchInput,
 	TabPanel,
 	useViewMotion,
 	WORKBENCH_PAGE_ACTIONS_CLASS,
@@ -507,33 +507,19 @@ export function JobsPanel() {
 					</div>
 
 					<div className={WORKBENCH_PAGE_ACTIONS_CLASS}>
-						<div className="flex h-8 w-[clamp(150px,22cqw,220px)] items-center gap-1.5 rounded-full border border-[var(--inno-border)] bg-[var(--inno-surface-muted)]/70 px-3 transition-colors focus-within:border-[var(--inno-border-strong)] focus-within:bg-[var(--inno-surface)]">
-							<Search size={13} aria-hidden="true" className="shrink-0 text-[var(--inno-text-subtle)]" />
-							<Input
-								ref={searchInputRef}
-								variant="bare"
-								type="text"
-								value={query}
-								onChange={(e) => setQuery(e.target.value)}
-								placeholder={searchPlaceholder}
-								aria-label={searchPlaceholder}
-								className="min-w-0 flex-1 text-xs"
-							/>
-							{query ? (
-								<IconButton
-									size="compact"
-									shape="pill"
-									aria-label={t("common.clear", "清除")}
-									title={t("common.clear", "清除")}
-									onClick={() => {
-										setQuery("");
-										searchInputRef.current?.focus();
-									}}
-								>
-									<X size={12} />
-								</IconButton>
-							) : null}
-						</div>
+						<SearchInput
+							ref={searchInputRef}
+							containerClassName="w-[clamp(150px,22cqw,220px)]"
+							value={query}
+							onChange={(e) => setQuery(e.target.value)}
+							onClear={() => {
+								setQuery("");
+								searchInputRef.current?.focus();
+							}}
+							clearLabel={t("common.clear", "清除")}
+							placeholder={searchPlaceholder}
+							aria-label={searchPlaceholder}
+						/>
 
 						<IconButton
 							size="sm"

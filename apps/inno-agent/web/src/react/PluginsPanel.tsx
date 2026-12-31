@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Search, X } from "lucide-react";
+import { Search } from "lucide-react";
 import { useShallow } from "zustand/react/shallow";
 import { useAppStore } from "../stores/app-store.js";
 import { usePluginsStore } from "../stores/plugins-store.js";
@@ -13,9 +13,8 @@ import { UninstallPluginDialog } from "./plugins/UninstallPluginDialog.js";
 import {
 	Button,
 	hasOpenModalDialog,
-	IconButton,
-	Input,
 	PluginsBodySkeleton,
+	SearchInput,
 	useViewMotion,
 	pushNotice,
 	WORKBENCH_PAGE_ACTIONS_CLASS,
@@ -311,40 +310,23 @@ export function PluginsPanel() {
 					</div>
 
 					<div className={WORKBENCH_PAGE_ACTIONS_CLASS}>
-						<div className="flex h-9 w-[clamp(174px,23cqw,265px)] items-center gap-[7px] rounded-[10px] border border-[var(--inno-border)] bg-[color-mix(in_srgb,var(--inno-surface-muted)_62%,var(--inno-surface))] px-2.5 text-[var(--inno-text-subtle)] transition-colors duration-[var(--inno-dur-ui)] focus-within:border-[var(--inno-border-strong)]">
-							<Search size={14} className="shrink-0" aria-hidden="true" />
-							<Input
-								ref={searchInputRef}
-								type="text"
-								variant="bare"
-								size="sm"
-								value={query}
-								onChange={(e) => setQuery(e.target.value)}
-								onKeyDown={(e) => {
-									if (e.key === "Escape") {
-										if (query) setQuery("");
-										else searchInputRef.current?.blur();
-									}
-								}}
-								placeholder={t("plugins.searchPlaceholder", "搜索插件")}
-								aria-label={t("plugins.searchPlaceholder", "搜索插件")}
-								className="h-full min-w-0 flex-1 text-[13px]"
-							/>
-							{query ? (
-								<IconButton
-									size="compact"
-									aria-label={t("common.clear", "清空")}
-									title={t("common.clear", "清空")}
-									onClick={() => setQuery("")}
-								>
-									<X size={12} />
-								</IconButton>
-							) : (
-								<kbd className="hidden shrink-0 rounded border border-[var(--inno-border)] bg-[var(--inno-surface)] px-1.5 py-0.5 font-sans text-xs leading-none text-[var(--inno-text-subtle)] sm:inline">
-									/
-								</kbd>
-							)}
-						</div>
+						<SearchInput
+							ref={searchInputRef}
+							containerClassName="w-[clamp(174px,23cqw,265px)]"
+							value={query}
+							onChange={(e) => setQuery(e.target.value)}
+							onClear={() => setQuery("")}
+							clearLabel={t("common.clear", "清空")}
+							shortcutHint="/"
+							onKeyDown={(e) => {
+								if (e.key === "Escape") {
+									if (query) setQuery("");
+									else searchInputRef.current?.blur();
+								}
+							}}
+							placeholder={t("plugins.searchPlaceholder", "搜索插件")}
+							aria-label={t("plugins.searchPlaceholder", "搜索插件")}
+						/>
 					</div>
 					<WorkbenchPageTopBarFade />
 				</div>

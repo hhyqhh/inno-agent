@@ -2,7 +2,7 @@ import { Check, LayoutGrid, Plus, Search, X } from "lucide-react";
 import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { ShortcutKey } from "../../stores/home-shortcuts-store.js";
-import { Button, Dialog, IconButton, Input } from "../ui/index.js";
+import { Button, Dialog, IconButton, SearchInput } from "../ui/index.js";
 import type { ShortcutCatalogItem, ShortcutCatalogKind } from "./ShortcutShelf.js";
 
 type LibraryFilter = "all" | ShortcutCatalogKind;
@@ -117,29 +117,15 @@ function ShortcutLibraryDialogInner({
 						})}
 					</div>
 
-					<label className="flex h-[35px] items-center gap-2 rounded-full border border-inno-border bg-inno-surface px-3 text-inno-caption text-inno-text-subtle focus-within:border-inno-text-subtle max-[740px]:flex-1">
-						<Search size={15} aria-hidden="true" />
-						<Input
-							variant="bare"
-							type="text"
-							value={query}
-							onChange={(event) => setQuery(event.target.value)}
-							placeholder={t("home.searchCardsPlaceholder", "搜索卡片…")}
-							aria-label={t("home.searchCardsAria", "搜索卡片")}
-							className="w-[150px] flex-auto text-inno-caption"
-						/>
-						{query ? (
-							<IconButton
-								size="compact"
-								shape="pill"
-								aria-label={t("home.clearSearch")}
-								onClick={() => setQuery("")}
-								className="text-inno-text-subtle"
-							>
-								<X size={14} aria-hidden="true" />
-							</IconButton>
-						) : null}
-					</label>
+					<SearchInput
+						containerClassName="w-[200px] max-[740px]:flex-1"
+						value={query}
+						onChange={(event) => setQuery(event.target.value)}
+						onClear={() => setQuery("")}
+						clearLabel={t("home.clearSearch")}
+						placeholder={t("home.searchCardsPlaceholder", "搜索卡片…")}
+						aria-label={t("home.searchCardsAria", "搜索卡片")}
+					/>
 				</div>
 
 				<div className="inno-stable-scroll mr-[5px] h-[clamp(276px,50vh,430px)] min-h-0 overflow-y-auto px-[26px] pb-5 max-[740px]:px-[17px]">

@@ -17,7 +17,6 @@ import {
 	ListChecks,
 	PanelLeftClose,
 	Paperclip,
-	Search,
 	Trash2,
 	X,
 } from "lucide-react";
@@ -33,6 +32,7 @@ import {
 	DropdownMenuContent,
 	DropdownMenuItem,
 	DropdownMenuTrigger,
+	SearchInput,
 	IconButton,
 	Input,
 	Tooltip,
@@ -356,32 +356,16 @@ export const WorkspaceBrowserTreePane = memo(function WorkspaceBrowserTreePane({
 			</div>
 
 			{isSidebar ? (
-				<div className="inno-sidebar-file-search relative mx-2.5 mt-1 mb-2.5 flex-none">
-					<Search size={14} className="inno-ui-input-leading-adornment pointer-events-none absolute left-2.5 top-1/2 z-[1] -translate-y-1/2 text-inno-text-subtle" aria-hidden="true" />
-					<Input
-						ref={searchInputRef}
-						size="sm"
-						hasLeadingAdornment
-						hasTrailingAdornment={Boolean(searchQuery)}
-						className="rounded-full bg-[var(--inno-surface-muted)] text-xs"
-						value={searchQuery}
-						onChange={(event) => onSearchQueryChange(event.target.value)}
-						aria-label={t("files.searchFiles")}
-						placeholder={t("files.searchPlaceholder", "搜索文件或私有技能…")}
-					/>
-					{searchQuery ? (
-						<IconButton
-							size="compact"
-							shape="pill"
-							className="absolute right-1.5 top-1/2 -translate-y-1/2"
-							title={t("common.clear", "清空")}
-							aria-label={t("common.clear", "清空")}
-							onClick={() => onSearchQueryChange("")}
-						>
-							<X size={12} />
-						</IconButton>
-					) : null}
-				</div>
+				<SearchInput
+					ref={searchInputRef}
+					containerClassName="inno-sidebar-file-search mx-2.5 mt-1 mb-2.5 flex-none"
+					value={searchQuery}
+					onChange={(event) => onSearchQueryChange(event.target.value)}
+					onClear={() => onSearchQueryChange("")}
+					clearLabel={t("common.clear", "清空")}
+					aria-label={t("files.searchFiles")}
+					placeholder={t("files.searchPlaceholder", "搜索文件或私有技能…")}
+				/>
 			) : null}
 
 			{uploadError ? <div className="border-b border-[var(--inno-border)] bg-[var(--inno-danger-bg)] px-3 py-2 text-xs text-[var(--inno-danger)]" role="alert">{uploadError}</div> : null}

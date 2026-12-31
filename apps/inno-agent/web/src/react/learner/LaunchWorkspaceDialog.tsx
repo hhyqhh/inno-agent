@@ -1,11 +1,11 @@
 import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { ArrowUpRight, Check, Search, X } from "lucide-react";
+import { ArrowUpRight, Check, X } from "lucide-react";
 import { useShallow } from "zustand/react/shallow";
 import { useWorkspaceStore } from "../../stores/workspace-store.js";
 import { useWorkspacesStore } from "../../stores/workspaces-store.js";
 import { WorkspaceFolderIcon } from "../home/WorkspaceFolderIcon.js";
-import { Button, Dialog, IconButton, Input, Spinner } from "../ui/index.js";
+import { Button, Dialog, IconButton, SearchInput, Spinner } from "../ui/index.js";
 
 export interface LearnerLaunchTarget {
 	kind: "review" | "repair";
@@ -120,20 +120,13 @@ export function LaunchWorkspaceDialog({
 
 			<div className="flex min-h-0 flex-1 flex-col gap-3 px-6 pb-4">
 				{namedWorkspaces.length >= 5 ? (
-					<div className="relative">
-						<Search
-							size={14}
-							className="pointer-events-none absolute left-2.5 top-1/2 z-[1] -translate-y-1/2 text-[var(--inno-text-subtle)]"
-							aria-hidden="true"
-						/>
-						<Input
-							size="sm"
-							hasLeadingAdornment
-							value={query}
-							onChange={(e) => setQuery(e.target.value)}
-							placeholder={t("profile.launchDialog.searchPlaceholder")}
-						/>
-					</div>
+					<SearchInput
+						value={query}
+						onChange={(e) => setQuery(e.target.value)}
+						onClear={() => setQuery("")}
+						clearLabel={t("common.clear", "清空")}
+						placeholder={t("profile.launchDialog.searchPlaceholder")}
+					/>
 				) : null}
 
 				<div

@@ -1,16 +1,15 @@
 import type { ReactNode, RefObject } from "react";
-import { ArrowLeft, ArrowRight, Search, Shuffle, X } from "lucide-react";
+import { ArrowLeft, ArrowRight, Search, Shuffle } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import type { SkillLibraryItem } from "../../types/skills.js";
 import {
 	Button,
 	IconBadgeFrame,
 	IconButton,
-	Input,
 	PAGE_BANNER,
 	PAGE_BANNER_TONE,
+	SearchInput,
 	useViewMotion,
-	WORKBENCH_PAGE_SEARCH_CLASS,
 	WORKBENCH_PAGE_STICKY_TOPBAR_CLASS,
 	WorkbenchPageTopBarFade,
 } from "../ui/index.js";
@@ -394,47 +393,26 @@ export function SkillPackHeader({
 
 			<div className="ml-auto flex flex-wrap items-center gap-2">
 				<div className="flex items-center">
-					<div
-						className={`${WORKBENCH_PAGE_SEARCH_CLASS} mr-0 w-[200px] transition-colors duration-[var(--inno-dur-ui)] focus-within:border-[var(--inno-border-strong)] ${
-							searchOpen ? "flex" : "hidden sm:flex"
-						}`}
-					>
-						<Search size={13} className="shrink-0 text-[var(--inno-text-subtle)]" aria-hidden="true" />
-						<Input
-							ref={searchInputRef}
-							type="text"
-							variant="bare"
-							size="sm"
-							value={query}
-							onChange={(e) => onQueryChange(e.target.value)}
-							onKeyDown={(e) => {
-								if (e.key === "Escape") {
-									if (query) onQueryChange("");
-									else {
-										onSearchOpenChange(false);
-										searchInputRef.current?.blur();
-									}
+					<SearchInput
+						ref={searchInputRef}
+						containerClassName={`w-[200px] ${searchOpen ? "flex" : "hidden sm:flex"}`}
+						value={query}
+						onChange={(e) => onQueryChange(e.target.value)}
+						onClear={() => onQueryChange("")}
+						clearLabel={t("common.clear", "Clear")}
+						shortcutHint="/"
+						onKeyDown={(e) => {
+							if (e.key === "Escape") {
+								if (query) onQueryChange("");
+								else {
+									onSearchOpenChange(false);
+									searchInputRef.current?.blur();
 								}
-							}}
-							placeholder={t("skills.searchPlaceholder")}
-							aria-label={t("skills.searchPlaceholder", "搜索技能…")}
-							className="h-full min-w-0 flex-1 text-xs"
-						/>
-						{query ? (
-							<IconButton
-								size="compact"
-								aria-label={t("common.clear", "Clear")}
-								title={t("common.clear", "Clear")}
-								onClick={() => onQueryChange("")}
-							>
-								<X size={12} />
-							</IconButton>
-						) : (
-							<kbd className="hidden shrink-0 rounded border border-[var(--inno-border)] bg-[var(--inno-surface-muted)] px-1.5 py-0.5 font-sans text-xs leading-none text-[var(--inno-text-subtle)] sm:inline">
-								/
-							</kbd>
-						)}
-					</div>
+							}
+						}}
+						placeholder={t("skills.searchPlaceholder")}
+						aria-label={t("skills.searchPlaceholder", "搜索技能…")}
+					/>
 					{!searchOpen ? (
 						<span className="sm:hidden">
 							<IconButton

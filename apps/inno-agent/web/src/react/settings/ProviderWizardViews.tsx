@@ -1,8 +1,8 @@
 import { SettingsSubpageFooter, SettingsSubpageNavigation } from "./primitives.js";
 import { useTranslation } from "react-i18next";
-import { ArrowLeft, Brain, ChevronRight, CircleCheck, ExternalLink, Eye, EyeOff, Image as ImageIcon, KeyRound, Network, Plug, Plus, Search, SlidersHorizontal, X } from "lucide-react";
+import { ArrowLeft, Brain, ChevronRight, CircleCheck, ExternalLink, Eye, EyeOff, Image as ImageIcon, KeyRound, Network, Plug, Plus, SlidersHorizontal, X } from "lucide-react";
 import type { InnoProviderSettings, InnoThinkingLevel } from "../../types/settings.js";
-import { Button, Checkbox, IconButton, Input, Select, SelectContent, SelectOption, SelectTrigger, SelectValue, Spinner } from "../ui/index.js";
+import { Button, Checkbox, IconButton, Input, SearchInput, Select, SelectContent, SelectOption, SelectTrigger, SelectValue, Spinner } from "../ui/index.js";
 import { BrandIcon } from "./BrandIcon.js";
 import { catalogForProvider, type CatalogModel } from "./model-catalog.js";
 import { findPreset, presetDisplayName, type ProviderPreset } from "./provider-presets.js";
@@ -64,30 +64,15 @@ export function ProviderPickerStep({
 			) : null}
 
 			<div className={embedded ? "" : "shrink-0 px-6 pb-3.5 pt-4"}>
-				<div className="flex h-10 items-center gap-2.5 rounded-xl border border-inno-border bg-inno-settings-bg px-3.5 transition-colors focus-within:border-inno-border-strong">
-					<Search size={15} className="shrink-0 text-[var(--inno-text-subtle)]" aria-hidden="true" />
-					<Input
-						size="sm"
-						variant="bare"
-						data-autofocus
-						className="min-w-0 flex-1 text-sm"
-						placeholder={t("settings.wizard.searchProvider", "搜索提供方或模型…") ?? ""}
-						value={pickQuery}
-						onChange={(e) => onQueryChange(e.target.value)}
-					/>
-					{pickQuery ? (
-						<IconButton
-							size="compact"
-							variant="ghost"
-							shape="pill"
-							aria-label={t("common.clear", "清空")}
-							onClick={() => onQueryChange("")}
-							className="h-5 w-5 shrink-0"
-						>
-							<X size={12} />
-						</IconButton>
-					) : null}
-				</div>
+				<SearchInput
+					size="md"
+					data-autofocus
+					placeholder={t("settings.wizard.searchProvider", "搜索提供方或模型…") ?? ""}
+					value={pickQuery}
+					onChange={(e) => onQueryChange(e.target.value)}
+					onClear={() => onQueryChange("")}
+					clearLabel={t("common.clear", "清空")}
+				/>
 			</div>
 
 			<div className={embedded ? "" : "inno-stable-scroll inno-scroll-bottom-fade min-h-0 flex-1 overflow-y-auto px-6 pb-7 pt-0.5"}>
@@ -315,22 +300,14 @@ export function ProviderModelsSection({
 					</Button>
 				</div>
 				{candidates.length > 5 && !onlySelected ? (
-					<div className="flex h-8 w-52 max-w-full items-center gap-2 rounded-full bg-[var(--inno-settings-card-bg)] px-3 transition-colors focus-within:bg-[var(--inno-settings-card-hover)]">
-						<Search size={13} className="shrink-0 text-[var(--inno-text-subtle)]" aria-hidden="true" />
-						<Input
-							size="sm"
-							variant="bare"
-							className="min-w-0 flex-1 text-xs"
-							placeholder={t("settings.wizard.filterModels", "搜索名称或 ID…") ?? ""}
-							value={modelQuery}
-							onChange={(e) => onModelQueryChange(e.target.value)}
-						/>
-						{modelQuery ? (
-							<IconButton size="compact" variant="ghost" shape="pill" aria-label={t("common.clear", "清空")} onClick={() => onModelQueryChange("")} className="h-5 w-5 shrink-0">
-								<X size={11} />
-							</IconButton>
-						) : null}
-					</div>
+					<SearchInput
+						containerClassName="w-52 max-w-full"
+						placeholder={t("settings.wizard.filterModels", "搜索名称或 ID…") ?? ""}
+						value={modelQuery}
+						onChange={(e) => onModelQueryChange(e.target.value)}
+						onClear={() => onModelQueryChange("")}
+						clearLabel={t("common.clear", "清空")}
+					/>
 				) : null}
 			</div>
 

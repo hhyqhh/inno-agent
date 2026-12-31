@@ -1,9 +1,9 @@
 import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Check, ChevronRight, Info, Link2, Lock, Plus, Search, X } from "lucide-react";
+import { Check, ChevronRight, Info, Link2, Lock, Plus, X } from "lucide-react";
 import type { WorkspaceMeta } from "../../api/workspaces.js";
 import { SkillBadge } from "../skills/SkillGlyph.js";
-import { Button, Checkbox, cn, IconButton, Input, SegmentedControl, Spinner, Tooltip } from "../ui/index.js";
+import { Button, Checkbox, cn, IconButton, SearchInput, SegmentedControl, Spinner, Tooltip } from "../ui/index.js";
 import { WorkspaceFolderIcon } from "./WorkspaceFolderIcon.js";
 
 export function ChoiceSearch({ value, onChange, label, className }: {
@@ -15,36 +15,22 @@ export function ChoiceSearch({ value, onChange, label, className }: {
 	const { t } = useTranslation();
 	const input = useRef<HTMLInputElement>(null);
 	return (
-		<div
-			className={cn(
-				"inno-ws-search-wrap flex h-[34px] items-center gap-2 rounded-full border border-inno-border/75 bg-inno-surface-muted/75 px-3 text-inno-text-subtle transition-[background-color,border-color,box-shadow] duration-[var(--inno-dur-ui)] ease-inno-out hover:border-inno-border-strong focus-within:border-inno-border-strong focus-within:bg-inno-surface focus-within:shadow-[0_1px_4px_color-mix(in_srgb,var(--inno-text)_6%,transparent)]",
-				className,
-			)}
-		>
-			<Search size={14} className="shrink-0 text-inno-text-subtle" aria-hidden="true" />
-			<Input
-				ref={input}
-				variant="bare"
-				size="sm"
-				className="flex-1 text-inno-caption"
-				placeholder={label}
-				aria-label={label}
-				value={value}
-				onChange={(event) => onChange(event.target.value)}
-				onKeyDown={(event) => { if (event.key === "Enter") event.preventDefault(); }}
-			/>
-			{value && (
-				<IconButton
-					size="compact"
-					shape="pill"
-					className="inno-ws-search-clear -mr-1 shrink-0"
-					aria-label={t("home.clearSearch")}
-					onClick={() => { onChange(""); input.current?.focus(); }}
-				>
-					<X size={13} />
-				</IconButton>
-			)}
-		</div>
+		<SearchInput
+			ref={input}
+			containerClassName={cn("inno-ws-search-wrap", className)}
+			placeholder={label}
+			aria-label={label}
+			value={value}
+			onChange={(event) => onChange(event.target.value)}
+			onClear={() => {
+				onChange("");
+				input.current?.focus();
+			}}
+			clearLabel={t("home.clearSearch")}
+			onKeyDown={(event) => {
+				if (event.key === "Enter") event.preventDefault();
+			}}
+		/>
 	);
 }
 

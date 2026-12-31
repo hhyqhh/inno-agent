@@ -19,6 +19,7 @@ export * from "./PopoverSurface.js";
 export * from "./ProgressRing.js";
 export * from "./PromptHost.js";
 export * from "./SearchableSelect.js";
+export * from "./SearchInput.js";
 export * from "./Select.js";
 export * from "./Separator.js";
 export * from "./ShadowSvg.js";

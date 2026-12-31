@@ -24,10 +24,10 @@ import {
 	focusWithoutTooltip,
 	hasOpenModalDialog,
 	IconButton,
-	Input,
 	Popover,
 	PopoverContent,
 	PopoverTrigger,
+	SearchInput,
 	Tooltip,
 } from "../ui/index.js";
 import { ReviewDialogs, type ReviewModalState } from "./ReviewDialogs.js";
@@ -415,62 +415,48 @@ export function ReviewView({
 						: "flex",
 				)}
 			>
-				<div
-					className={cn(
-						"flex h-8 items-center gap-1.5 rounded-full border border-[var(--inno-border)] bg-[var(--inno-surface-muted)]/75 px-3 transition-[background-color,border-color] duration-[var(--inno-dur-ui)] focus-within:border-[var(--inno-border-strong)] focus-within:bg-[var(--inno-surface)]",
+				<SearchInput
+					ref={searchInputRef}
+					containerClassName={
 						useTopbarPortal
 							? "w-full @[680px]:w-[clamp(140px,15vw,210px)]"
-							: "w-[clamp(148px,20vw,220px)] max-w-full",
-					)}
-				>
-					<Search size={13} aria-hidden="true" className="shrink-0 text-[var(--inno-text-subtle)]" />
-					<Input
-						ref={searchInputRef}
-						variant="bare"
-						type="text"
-						value={query}
-						aria-label={searchPlaceholder}
-						placeholder={searchPlaceholder}
-						onChange={(event) => handleQueryChange(event.target.value)}
-						onKeyDown={(event) => {
-							if (event.key === "Enter" && filteredReviews.length > 0) {
-								event.preventDefault();
-								searchInputRef.current?.blur();
-								expandById(filteredReviews[0].id, { focus: true, scroll: true });
-							}
-						}}
-						className="min-w-0 flex-1 text-xs"
-					/>
-					{query ? (
-						<IconButton
-							size="compact"
-							shape="pill"
-							aria-label={t("common.clear", "清除")}
-							title={t("common.clear", "清除")}
-							onClick={() => {
-								handleQueryChange("");
-								searchInputRef.current?.focus();
-							}}
-						>
-							<X size={12} />
-						</IconButton>
-					) : narrowSearchOpen && useTopbarPortal ? (
-						<IconButton
-							size="compact"
-							shape="pill"
-							aria-label={t("common.close", "关闭")}
-							title={t("common.close", "关闭")}
-							onClick={closeNarrowSearch}
-							className="@[680px]:hidden"
-						>
-							<X size={12} />
-						</IconButton>
-					) : (
-						<kbd className="pointer-events-none hidden shrink-0 font-sans text-[length:var(--inno-font-size-2xs)] leading-none text-[var(--inno-text-subtle)] @[820px]:inline">
-							{shortcutHint}
-						</kbd>
-					)}
-				</div>
+							: "w-[clamp(148px,20vw,220px)] max-w-full"
+					}
+					value={query}
+					aria-label={searchPlaceholder}
+					placeholder={searchPlaceholder}
+					onChange={(event) => handleQueryChange(event.target.value)}
+					onClear={() => {
+						handleQueryChange("");
+						searchInputRef.current?.focus();
+					}}
+					clearLabel={t("common.clear", "清除")}
+					onKeyDown={(event) => {
+						if (event.key === "Enter" && filteredReviews.length > 0) {
+							event.preventDefault();
+							searchInputRef.current?.blur();
+							expandById(filteredReviews[0].id, { focus: true, scroll: true });
+						}
+					}}
+					trailing={
+						narrowSearchOpen && useTopbarPortal ? (
+							<IconButton
+								size="compact"
+								shape="pill"
+								aria-label={t("common.close", "关闭")}
+								title={t("common.close", "关闭")}
+								onClick={closeNarrowSearch}
+								className="@[680px]:hidden"
+							>
+								<X size={12} />
+							</IconButton>
+						) : (
+							<kbd className="pointer-events-none hidden shrink-0 rounded border border-[var(--inno-border)] bg-[var(--inno-surface-muted)] px-1.5 py-0.5 font-sans text-xs leading-none text-[var(--inno-text-subtle)] @[820px]:inline">
+								{shortcutHint}
+							</kbd>
+						)
+					}
+				/>
 			</div>
 		</>
 	);

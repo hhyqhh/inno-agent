@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { BookOpen, Check, ChevronDown, ChevronRight, ChevronUp, LayoutGrid, PencilLine, Play, Plus, Search } from "lucide-react";
+import { BookOpen, Check, ChevronDown, ChevronRight, ChevronUp, LayoutGrid, PencilLine, Play, Plus } from "lucide-react";
 import type {
 	DerivedKnowledgeStateView,
 	KnowledgeState,
@@ -11,7 +11,7 @@ import {
 	Button,
 	cn,
 	filterPillClass,
-	Input,
+	SearchInput,
 } from "../ui/index.js";
 import { ConceptTile } from "./ConceptTile.js";
 import { getLearnerTheme, matchThemeId, resolveConceptVisual } from "./learner-themes.js";
@@ -287,21 +287,15 @@ export function KnowledgeListView({
 					<span aria-live="polite" className="shrink-0 text-xs text-inno-text-subtle">
 						{t("profile.knowledge.countSummary", { count: filtered.length })}
 					</span>
-					<div className="relative min-w-0 flex-1">
-						<Search
-							size={15}
-							aria-hidden="true"
-							className="pointer-events-none absolute left-3 top-1/2 z-[1] -translate-y-1/2 text-inno-text-subtle"
-						/>
-						<Input
-							size="md"
-							hasLeadingAdornment
-							aria-label={t("profile.knowledge.searchPlaceholder")}
-							placeholder={t("profile.knowledge.searchPlaceholder")}
-							value={query}
-							onChange={(e) => setQuery(e.target.value)}
-						/>
-					</div>
+					<SearchInput
+						containerClassName="min-w-0 flex-1"
+						aria-label={t("profile.knowledge.searchPlaceholder")}
+						placeholder={t("profile.knowledge.searchPlaceholder")}
+						value={query}
+						onChange={(e) => setQuery(e.target.value)}
+						onClear={() => setQuery("")}
+						clearLabel={t("common.clear", "清空")}
+					/>
 				</div>
 			</div>
 

@@ -166,7 +166,7 @@ export function SearchableSelect({
 						<div
 							className={cn(
 								"inno-ui-searchable-select-search flex flex-none h-[32px] items-center gap-[7px] px-2",
-								"border border-transparent rounded-[9px] bg-inno-surface-muted text-inno-text-subtle",
+								"border border-transparent rounded-lg bg-inno-surface-muted text-inno-text-subtle",
 								"focus-within:border-inno-border-strong focus-within:shadow-none",
 								searchClassName,
 							)}

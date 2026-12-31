@@ -10,7 +10,7 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { MAX_HOME_QUICK_SKILLS } from "../../stores/home-quick-skills-store.js";
-import { Button, ConfirmCard, Dialog, filterPillClass, IconButton, Input, Tooltip } from "../ui/index.js";
+import { Button, ConfirmCard, Dialog, filterPillClass, IconButton, SearchInput, Tooltip } from "../ui/index.js";
 import { QuickSkillIcon, QuickSkillSlotDock } from "./QuickSkillSlotDock.js";
 import {
 	QUICK_SKILL_ALL_CATEGORY,
@@ -299,47 +299,28 @@ function HomeQuickSkillsDialogInner({
 						</span>
 					</h3>
 
-					<div className="relative w-[min(232px,58%)] flex-none">
-						<Search
-							size={15}
-							className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-inno-text-subtle"
-							aria-hidden="true"
-						/>
-						<Input
-							ref={searchInputRef}
-							size="sm"
-							hasLeadingAdornment
-							hasTrailingAdornment={Boolean(query)}
-							autoComplete="off"
-							data-autofocus=""
-							value={query}
-							aria-label={t("home.searchAvailableSkills", "搜索可用技能")}
-							placeholder={t("home.searchSkillsPlaceholder", "搜索技能名称、用途…")}
-							onChange={(event) => {
-								setQuery(event.target.value);
-								setHoverIndex(-1);
-								if (resultsRef.current?.parentElement) {
-									resultsRef.current.parentElement.scrollTop = 0;
-								}
-							}}
-							className="h-[34px] rounded-full border-transparent bg-inno-surface-muted pl-8 text-inno-caption focus:border-inno-border-strong focus:bg-inno-surface"
-						/>
-						{query ? (
-							<IconButton
-								size="compact"
-								shape="pill"
-								aria-label={t("home.clearSearch")}
-								onClick={() => {
-									setQuery("");
-									setHoverIndex(-1);
-									searchInputRef.current?.focus({ preventScroll: true });
-								}}
-								className="absolute inset-y-0 end-1.5 my-auto text-inno-text-subtle"
-							>
-								<X size={13} aria-hidden="true" />
-							</IconButton>
-						) : null}
-					</div>
+					<SearchInput
+						ref={searchInputRef}
+						containerClassName="w-[min(232px,58%)] flex-none"
+						autoComplete="off"
+						data-autofocus=""
+						value={query}
+						aria-label={t("home.searchAvailableSkills", "搜索可用技能")}
+						placeholder={t("home.searchSkillsPlaceholder", "搜索技能名称、用途…")}
+						onChange={(event) => {
+							setQuery(event.target.value);
+							setHoverIndex(-1);
+							if (resultsRef.current?.parentElement) {
+								resultsRef.current.parentElement.scrollTop = 0;
+							}
+						}}
+						onClear={() => {
+							setQuery("");
+							setHoverIndex(-1);
+							searchInputRef.current?.focus({ preventScroll: true });
+						}}
+						clearLabel={t("home.clearSearch")}
+					/>
 				</div>
 
 				<div

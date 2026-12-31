@@ -28,6 +28,7 @@ import {
 	Button,
 	ContextMenu,
 	type ContextMenuItem,
+	SearchInput,
 	DropdownMenu,
 	DropdownMenuChoiceItem,
 	DropdownMenuContent,
@@ -513,40 +514,25 @@ export function ModelsSettings({ settings, footerHost }: { settings: InnoSetting
 								</Button>
 							) : null}
 
-							<div className="flex h-8 min-w-[140px] items-center gap-1.5 rounded-full bg-[var(--inno-settings-card-bg)] px-3 transition-colors focus-within:bg-[var(--inno-settings-card-hover)] max-[520px]:flex-1">
-								<Search size={13} className="shrink-0 text-[var(--inno-text-subtle)]" aria-hidden="true" />
-								<Input
-									size="sm"
-									variant="bare"
-									className="min-w-0 flex-1 text-xs"
-									placeholder={
-										activeTab === "models"
-											? (t("settings.modelsUi.searchModels", "搜索模型…") ?? "")
-											: (t("settings.modelsUi.searchProviders", "搜索提供方…") ?? "")
+							<SearchInput
+								containerClassName="min-w-[140px] max-[520px]:flex-1"
+								placeholder={
+									activeTab === "models"
+										? (t("settings.modelsUi.searchModels", "搜索模型…") ?? "")
+										: (t("settings.modelsUi.searchProviders", "搜索提供方…") ?? "")
+								}
+								value={query}
+								onChange={(e) => setQuery(e.target.value)}
+								onClear={() => setQuery("")}
+								clearLabel={t("common.clear", "清空")}
+								onKeyDown={(event) => {
+									if (event.key === "Escape" && query) {
+										event.preventDefault();
+										event.stopPropagation();
+										setQuery("");
 									}
-									value={query}
-									onChange={(e) => setQuery(e.target.value)}
-									onKeyDown={(event) => {
-										if (event.key === "Escape" && query) {
-											event.preventDefault();
-											event.stopPropagation();
-											setQuery("");
-										}
-									}}
-								/>
-								{query ? (
-									<IconButton
-										size="compact"
-										variant="ghost"
-										shape="pill"
-										aria-label={t("common.clear", "清空")}
-										onClick={() => setQuery("")}
-										className="h-5 w-5 shrink-0"
-									>
-										<X size={11} />
-									</IconButton>
-								) : null}
-							</div>
+								}}
+							/>
 
 							{activeTab === "models" ? (
 								<>

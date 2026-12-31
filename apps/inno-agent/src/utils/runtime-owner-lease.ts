@@ -125,7 +125,7 @@ function defaultIsPidAlive(pid: number): boolean {
 	}
 }
 
-export async function probeProcessStartToken(
+async function probeProcessStartToken(
 	pid: number,
 	platform: NodeJS.Platform = process.platform,
 ): Promise<string | undefined> {

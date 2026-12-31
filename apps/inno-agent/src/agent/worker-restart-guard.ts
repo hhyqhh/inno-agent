@@ -3,9 +3,9 @@ import { cpus, totalmem } from "node:os";
 import { logger } from "../logger.js";
 
 /** Memory reserved for Master, HTTP/SSE, SQLite, and OS overhead when capping workers. */
-export const DEFAULT_HOST_MEMORY_RESERVE_MB = 1_024;
+const DEFAULT_HOST_MEMORY_RESERVE_MB = 1_024;
 /** Estimated peak working set per Node worker (V8 heap limit is 1024 MB). */
-export const DEFAULT_WORKER_MEMORY_ESTIMATE_MB = 768;
+const DEFAULT_WORKER_MEMORY_ESTIMATE_MB = 768;
 
 /**
  * Parse a Linux cgroup memory limit file (`memory.max` for v2,
@@ -27,7 +27,7 @@ export function parseCgroupMemoryLimitBytes(raw: string | null | undefined): num
  * Detect effective total memory bytes, honoring Linux cgroup v2/v1 container
  * limits so Docker/K8s deployments do not size worker pools against host RAM.
  */
-export function readTotalMemoryBytes(): number {
+function readTotalMemoryBytes(): number {
 	const hostTotal = totalmem();
 	if (process.platform !== "linux") return hostTotal;
 	for (const path of ["/sys/fs/cgroup/memory.max", "/sys/fs/cgroup/memory/memory.limit_in_bytes"]) {

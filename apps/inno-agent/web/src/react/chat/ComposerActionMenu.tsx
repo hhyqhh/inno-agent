@@ -204,7 +204,7 @@ export function ComposerActionMenu({
 						className={optionClass(isActive)}
 						onClick={() => onSelect(entry)}
 					>
-						<span className="inno-composer-action-icon inline-flex h-[18px] w-[18px] shrink-0 items-center justify-center text-[var(--inno-smart-mcp-bc,#10b981)]" aria-hidden="true">
+						<span className="inno-composer-action-icon inline-flex h-[18px] w-[18px] shrink-0 items-center justify-center text-[var(--inno-smart-mcp-bc)]" aria-hidden="true">
 							<Plug size={16} />
 						</span>
 						<span className={titleClass}>{entry.server.name}</span>

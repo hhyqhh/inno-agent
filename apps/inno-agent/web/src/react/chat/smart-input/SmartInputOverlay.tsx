@@ -381,7 +381,7 @@ export function SmartInputOverlay({ engine, panel, onClose, onOpenPanel, workspa
 				{skills.length === 0 ? (
 					<div className="inno-smart-panel-empty px-2.5 py-2 text-xs text-inno-text-subtle">{t("chat.smartInput.chooseSkillEmpty", "暂无已加载的技能")}</div>
 				) : (
-					<div className="inno-smart-panel-list inno-smart-agent-list grid max-h-[212px] gap-0.5 overflow-y-auto overscroll-contain">
+					<div className="inno-smart-panel-list inno-smart-agent-list inno-stable-scroll grid max-h-[212px] gap-0.5 overflow-y-auto overscroll-contain">
 						{skills.map((command) => (
 							<AgentSkillOption
 								key={command.name}
@@ -521,7 +521,7 @@ export function SmartInputOverlay({ engine, panel, onClose, onOpenPanel, workspa
 				) : null}
 			</div>
 			<div
-				className="inno-smart-panel-list grid max-h-[180px] gap-0.5 overflow-y-auto overscroll-contain"
+				className="inno-smart-panel-list inno-stable-scroll grid max-h-[180px] gap-0.5 overflow-y-auto overscroll-contain"
 				onMouseEnter={() => onWorkspaceHighlight(slot.files.map((file) => file.path))}
 				onMouseLeave={() => onWorkspaceHighlight(null)}
 				style={{ gridTemplateColumns: `repeat(${statusColumnCount}, minmax(0, 1fr))` }}
@@ -658,7 +658,7 @@ export function SmartInputOverlay({ engine, panel, onClose, onOpenPanel, workspa
 				<div className="inno-smart-panel-empty px-2.5 py-2 text-xs text-inno-text-subtle">{t("chat.smartInput.workspaceNoMatch", "工作区暂无匹配该规则的文件")}</div>
 			) : (
 				<div
-					className={`inno-smart-panel-list inno-smart-panel-grid grid max-h-[212px] gap-0.5 overflow-y-auto overscroll-contain ${fillSingleColumn ? "is-single-column grid-cols-1" : "grid-cols-2 max-[480px]:grid-cols-1"} ${multiSelect ? "is-multi" : ""}`}
+					className={`inno-smart-panel-list inno-smart-panel-grid inno-stable-scroll grid max-h-[212px] gap-0.5 overflow-y-auto overscroll-contain ${fillSingleColumn ? "is-single-column grid-cols-1" : "grid-cols-2 max-[480px]:grid-cols-1"} ${multiSelect ? "is-multi" : ""}`}
 					onMouseEnter={() => onWorkspaceHighlight(fillCandidates.filter((c) => c.source === "workspace").map((c) => c.path))}
 					onMouseLeave={() => onWorkspaceHighlight(null)}
 				>

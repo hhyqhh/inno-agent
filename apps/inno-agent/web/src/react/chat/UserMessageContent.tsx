@@ -127,7 +127,7 @@ function McpRefBubble({
 }) {
 	const fullName = mcpRef.serverName.trim() || mcpRef.word;
 	const displayName = truncateSessionBubbleLabel(fullName);
-	const bubbleClassName = "inno-smart-ref-word inno-smart-mcp-ref-bubble inno-smart-mcp-surface inline-flex items-center align-middle mx-px box-border h-5 gap-[3px] pl-1.5 pr-[7px] rounded-full border border-[color-mix(in_srgb,var(--inno-smart-mcp-bc,#10b981)_60%,transparent)] bg-[color-mix(in_srgb,var(--inno-smart-mcp-bc,#10b981)_12%,var(--inno-surface))] text-inno-micro font-medium leading-[18px] whitespace-nowrap text-[color-mix(in_srgb,var(--inno-smart-mcp-bc,#10b981)_78%,var(--inno-text))] shadow-[0_1px_2px_color-mix(in_srgb,var(--inno-text)_8%,transparent)] max-w-[min(100%,24rem)] transition-[background,border-color] duration-[var(--inno-dur-fast)] ease-inno-out [&>svg]:shrink-0 [&>svg]:w-[11px] [&>svg]:h-[11px] hover:bg-[color-mix(in_srgb,var(--inno-smart-mcp-bc,#10b981)_18%,var(--inno-surface))] hover:border-[var(--inno-smart-mcp-bc,#10b981)]";
+	const bubbleClassName = "inno-smart-ref-word inno-smart-mcp-ref-bubble inno-smart-mcp-surface inline-flex items-center align-middle mx-px box-border h-5 gap-[3px] pl-1.5 pr-[7px] rounded-full border border-[color-mix(in_srgb,var(--inno-smart-mcp-bc)_60%,transparent)] bg-[color-mix(in_srgb,var(--inno-smart-mcp-bc)_12%,var(--inno-surface))] text-inno-micro font-medium leading-[18px] whitespace-nowrap text-[color-mix(in_srgb,var(--inno-smart-mcp-bc)_78%,var(--inno-text))] shadow-[0_1px_2px_color-mix(in_srgb,var(--inno-text)_8%,transparent)] max-w-[min(100%,24rem)] transition-[background,border-color] duration-[var(--inno-dur-fast)] ease-inno-out [&>svg]:shrink-0 [&>svg]:w-[11px] [&>svg]:h-[11px] hover:bg-[color-mix(in_srgb,var(--inno-smart-mcp-bc)_18%,var(--inno-surface))] hover:border-[var(--inno-smart-mcp-bc)]";
 	const inner = (
 		<>
 			<Plug size={11} strokeWidth={1.85} aria-hidden="true" />
@@ -142,7 +142,7 @@ function McpRefBubble({
 					variant="ghost"
 					size="compact"
 					shape="pill"
-					className={`${bubbleClassName} min-h-0 [html[data-ui-scale=compact]_&]:min-h-0 font-[inherit] text-left enabled:hover:bg-[color-mix(in_srgb,var(--inno-smart-mcp-bc,#10b981)_18%,var(--inno-surface))] enabled:hover:text-[color-mix(in_srgb,var(--inno-smart-mcp-bc,#10b981)_78%,var(--inno-text))]`}
+					className={`${bubbleClassName} min-h-0 [html[data-ui-scale=compact]_&]:min-h-0 font-[inherit] text-left enabled:hover:bg-[color-mix(in_srgb,var(--inno-smart-mcp-bc)_18%,var(--inno-surface))] enabled:hover:text-[color-mix(in_srgb,var(--inno-smart-mcp-bc)_78%,var(--inno-text))]`}
 					aria-label={fullName}
 					onClick={() => onOpenMcp(mcpRef.serverName)}
 				>

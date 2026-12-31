@@ -119,7 +119,7 @@ export function SmartMcpPickerPanel({
 					) : null}
 				</div>
 			) : (
-				<div className="inno-smart-panel-list inno-smart-mcp-list grid max-h-[212px] gap-0.5 overflow-y-auto overscroll-contain">
+				<div className="inno-smart-panel-list inno-smart-mcp-list inno-stable-scroll grid max-h-[212px] gap-0.5 overflow-y-auto overscroll-contain">
 					{mcpServers.map((server) => (
 						<MenuOption
 							key={server.name}
@@ -129,7 +129,7 @@ export function SmartMcpPickerPanel({
 								onClose();
 							}}
 						>
-							<Plug size={14} className="shrink-0 text-[var(--inno-smart-mcp-bc,#10b981)]" aria-hidden="true" />
+							<Plug size={14} className="shrink-0 text-[var(--inno-smart-mcp-bc)]" aria-hidden="true" />
 							<span className="min-w-0 flex-1 overflow-hidden text-ellipsis whitespace-nowrap text-[length:var(--inno-font-size-caption)] font-medium text-inno-text">{server.name}</span>
 							<span className="shrink-0 whitespace-nowrap text-inno-micro text-inno-text-subtle">{formatMcpServerStatus(server, t)}</span>
 						</MenuOption>

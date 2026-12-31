@@ -436,7 +436,7 @@
 		"locationManagedHint": "自动创建独立目录，不会改动已有文件。",
 		"locationExternalHint": "直接读写原文件，移除工作区时保留文件夹。",
 		"customize": "自定义工作区",
-		"manualHint": "不使用 AI，手动设置工作区",
+		"manualHint": "手动设置工作区名称、用途和技能",
 		"resume": "继续配置",
 		"clearDescription": "清空描述",
 		"namePending": "待填写",

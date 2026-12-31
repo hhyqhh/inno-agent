@@ -436,7 +436,7 @@
 		"locationManagedHint": "Creates a separate folder and leaves existing files untouched.",
 		"locationExternalHint": "Works directly in this folder. Removing the workspace keeps your files.",
 		"customize": "Customize workspace",
-		"manualHint": "Set up your workspace without AI",
+		"manualHint": "Choose the workspace name, purpose, and skills yourself",
 		"resume": "Continue setup",
 		"clearDescription": "Clear description",
 		"namePending": "Not named",

@@ -239,12 +239,13 @@ describe("workspace configuration dialog narrow layout", () => {
 	it("keeps three equal steps visible and stacks prompts and the folder action on narrow screens", async () => {
 		const css = await readAppCss();
 		const dialogTsx = await readFile("apps/inno-agent/web/src/react/home/WorkspaceConfigurationDialog.tsx", "utf8");
+		const panelsTsx = await readFile("apps/inno-agent/web/src/react/home/WorkspaceDialogPanels.tsx", "utf8");
 		const setupTsx = await readFile("apps/inno-agent/web/src/react/home/WorkspaceSetup.tsx", "utf8");
 		expect(css).toMatch(/\.inno-ui-tabs--steps\s*\{[^}]*grid-auto-columns:\s*minmax\(0, 1fr\)/);
 		expect(dialogTsx).toMatch(/inno-ws-starter-list[^"]*max-\[641px\]:grid-cols-\[minmax\(0,1fr\)\]/);
 		expect(setupTsx).toMatch(/inno-ws-location[^"]*max-\[641px\]:\[&>\.inno-ui-button\]:col-span-full/);
 		expect(dialogTsx).toMatch(/inno-ws-describe-meta[^"]*flex-wrap/);
-		expect(dialogTsx).toMatch(/inno-ws-ai-inline-row[^"]*\[&>\.inno-ui-button\]:flex-none/);
+		expect(panelsTsx).toMatch(/inno-ws-ai-inline-row[^"]*\[&>\.inno-ui-button\]:flex-none/);
 		expect(css).toMatch(/\.inno-ui-tabs--steps \.inno-ui-tabs__trigger:hover:not\(\[aria-selected="true"\]\):not\(:disabled\) \.inno-ws-step-art/);
 	});
 });

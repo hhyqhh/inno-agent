@@ -3454,7 +3454,7 @@
 		"composerPlaceholderQuestionQueue": "输入加入队列，或 ⌘/Ctrl+Enter 取消问卷并自由回复…",
 		"composerPlaceholderQuestionSteer": "直接输入将取消上方问卷并自由回复…",
 		"composerPlaceholderQuestionRestored": "完成上方问卷，或直接输入自由回复…",
-		"aiDisclaimer": "内容由AI生成，请仔细甄别",
+		"aiDisclaimer": "内容由 AI 生成，请仔细甄别",
 		"minimap": {
 			"navigation": "当前对话导航",
 			"jumpToTurn": "跳转到第 {{count}} 轮：{{title}}",

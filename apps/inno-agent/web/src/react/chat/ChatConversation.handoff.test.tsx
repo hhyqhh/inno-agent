@@ -910,12 +910,12 @@ it("shows the AI disclaimer below the conversation composer only", () => {
 		<ChatConversation {...baseProps()} composer={<div data-testid="composer-slot" />} />,
 	);
 	const composerWrap = view.container.querySelector(".inno-conversation-composer-wrap")!;
-	const disclaimer = screen.getByText("内容由AI生成，请仔细甄别");
+	const disclaimer = screen.getByText("内容由 AI 生成，请仔细甄别");
 	expect(disclaimer.classList.contains("inno-conversation-disclaimer")).toBe(true);
 	expect(composerWrap.compareDocumentPosition(disclaimer) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 
 	view.rerender(<ChatConversation {...baseProps()} composer={null} />);
-	expect(screen.queryByText("内容由AI生成，请仔细甄别")).toBeNull();
+	expect(screen.queryByText("内容由 AI 生成，请仔细甄别")).toBeNull();
 
 	renderWithTooltipProvider(
 		<ChatWelcome
@@ -924,5 +924,5 @@ it("shows the AI disclaimer below the conversation composer only", () => {
 			wsError=""
 		/>,
 	);
-	expect(screen.queryByText("内容由AI生成，请仔细甄别")).toBeNull();
+	expect(screen.queryByText("内容由 AI 生成，请仔细甄别")).toBeNull();
 });

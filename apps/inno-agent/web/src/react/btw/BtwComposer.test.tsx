@@ -43,7 +43,7 @@ describe("BtwComposer", () => {
 	it.each([true, false])("shows the AI disclaimer below the composer (isDocked=%s)", (isDocked) => {
 		const { container } = render(<BtwComposer {...baseProps(isDocked)} />);
 		const composer = container.querySelector(".inno-btw-composer")!;
-		const disclaimer = screen.getByText("内容由AI生成，请仔细甄别");
+		const disclaimer = screen.getByText("内容由 AI 生成，请仔细甄别");
 		expect(disclaimer.classList.contains("inno-btw-disclaimer")).toBe(true);
 		expect(composer.compareDocumentPosition(disclaimer) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 	});

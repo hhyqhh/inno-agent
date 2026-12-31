@@ -722,7 +722,7 @@ export const ChatConversation = memo(function ChatConversation({
 		<section className="relative flex h-full min-h-0 min-w-0 flex-col overflow-clip bg-[var(--inno-chat-bg)]">
 			{topOverlay}
 			{renderedConversationHeader}
-			<div className="conversation-stage @container/conversation-stage relative flex-1 min-h-0 [--inno-conversation-composer-bottom:calc(6px+env(safe-area-inset-bottom,0px))]">
+			<div className="conversation-stage @container/conversation-stage relative flex-1 min-h-0 [--inno-conversation-composer-bottom:env(safe-area-inset-bottom,0px)]">
 				{queuePanel}
 				<div
 					ref={scrollRef}

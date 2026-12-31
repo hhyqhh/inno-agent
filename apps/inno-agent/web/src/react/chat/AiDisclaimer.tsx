@@ -5,8 +5,13 @@ import { cn } from "../ui/cn.js";
 export function AiDisclaimer({ className }: { className?: string }) {
 	const { t } = useTranslation();
 	return (
-		<p className={cn("mt-1.5 select-none text-center text-inno-micro leading-4 text-inno-text-subtle", className)}>
-			{t("chat.aiDisclaimer", "内容由AI生成，请仔细甄别")}
+		<p
+			className={cn(
+				"mt-0 select-none text-center text-inno-micro leading-[18px] tracking-[0.04em] text-inno-text-subtle [:lang(en)_&]:tracking-[0.01em]",
+				className,
+			)}
+		>
+			{t("chat.aiDisclaimer", "内容由 AI 生成，请仔细甄别")}
 		</p>
 	);
 }

@@ -365,7 +365,7 @@ function LiteratureReviewFields({
 						{t("settings.literatureReview.advanced")}
 					</Button>
 				</div>
-				<Collapsible open={advancedOpen} duration="ui">
+				<Collapsible open={advancedOpen} keepMounted duration="modal">
 					<div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
 						{flat ? (
 							<>

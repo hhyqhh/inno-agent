@@ -146,7 +146,7 @@ export function SettingsOverlay() {
 				role="dialog"
 				aria-modal="true"
 				aria-label={t("settings.title")}
-				className="inno-settings-dialog relative flex h-[min(728px,100%)] w-[min(1024px,100%)] overflow-hidden rounded-2xl border border-[var(--inno-settings-divider)] bg-[var(--inno-settings-bg)] shadow-[var(--inno-shadow-panel)] max-[440px]:h-[var(--inno-viewport-height,100dvh)] max-[440px]:w-full max-[440px]:flex-col max-[440px]:rounded-none max-[440px]:border-0"
+				className="inno-settings-dialog relative flex h-[min(728px,100%)] w-[min(1024px,100%)] overflow-hidden rounded-2xl border border-[var(--inno-settings-divider)] bg-[var(--inno-settings-bg)] shadow-[var(--inno-shadow-panel)] [contain:layout_paint] transform-gpu max-[440px]:h-[var(--inno-viewport-height,100dvh)] max-[440px]:w-full max-[440px]:flex-col max-[440px]:rounded-none max-[440px]:border-0"
 			>
 				{hasMacWindowControls ? (
 					<div

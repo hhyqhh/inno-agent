@@ -162,7 +162,7 @@ export const Collapsible = memo(function Collapsible({
 		<div
 			ref={rootRef}
 			id={id}
-			className={`inno-ui-collapsible inno-ui-collapsible--${duration}${className ? ` ${className}` : ""}`}
+			className={`inno-ui-collapsible inno-ui-collapsible--${duration} [contain:layout_paint_style] data-[settled=true]:[contain:layout_style]${className ? ` ${className}` : ""}`}
 			data-state={visible ? "open" : "closed"}
 			data-settled={visible && settled ? "true" : undefined}
 			aria-hidden={hidden || undefined}

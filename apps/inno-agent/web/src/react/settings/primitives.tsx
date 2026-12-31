@@ -177,7 +177,7 @@ export function SettingsCollapsibleCard({
 				/>
 			</button>
 
-			<Collapsible open={open} duration="modal">
+			<Collapsible open={open} keepMounted duration="modal">
 				<div className="relative px-5 py-4 before:pointer-events-none before:absolute before:inset-x-5 before:top-0 before:h-px before:bg-[var(--inno-settings-divider)]">
 					{children}
 				</div>

@@ -46,7 +46,7 @@ describe("conversation footer", () => {
 			"top-0 [background:linear-gradient(to_bottom,transparent_0,transparent_16px,var(--inno-chat-bg)_28px)]",
 		);
 		expect(conversationTsx).toContain(
-			"group-has-[.inno-todo-widget]/composer-layer:top-0 group-has-[.inno-todo-widget]/composer-layer:[background:linear-gradient(to_bottom,transparent_0,transparent_12px,var(--inno-chat-bg)_34px)]",
+			"group-has-[.inno-todo-widget,.inno-subagent-pill]/composer-layer:top-0 group-has-[.inno-todo-widget,.inno-subagent-pill]/composer-layer:[background:linear-gradient(to_bottom,transparent_0,transparent_12px,var(--inno-chat-bg)_34px)]",
 		);
 		expect(conversationTsx).not.toMatch(/inno-conversation-composer-content[^"]*rounded-/);
 	});
@@ -722,5 +722,33 @@ describe("composer narrow-width icon collapse", () => {
 		expect(block).toContain(".inno-composer--conversation .inno-composer-model-label");
 		expect(block).toContain(".inno-composer--conversation .inno-composer-model-thinking");
 		expect(block).toContain(".inno-composer--conversation .inno-composer-model-chevron");
+	});
+});
+
+describe("smart-input placeholder selection visibility", () => {
+	it("scopes transparent textarea::selection away from empty placeholder-shown inputs", async () => {
+		const css = await readAppCss();
+		expect(css).not.toContain(".inno-smart-wrap.is-active textarea.inno-composer-textarea::selection");
+		const rule = css.match(/\.inno-smart-wrap\.is-active textarea\.inno-composer-textarea:not\(:placeholder-shown\)::selection\s*\{([^}]*)\}/)?.[1] ?? "";
+		expect(rule).toContain("background: transparent !important;");
+		expect(rule).toContain("color: transparent !important;");
+	});
+});
+
+describe("conversation minimap inset alignment", () => {
+	it("interpolates a non-inheriting inset variable gated on 800px and visible minimap overflow", async () => {
+		const baseCss = await readFile(new URL("./styles/base.css", import.meta.url), "utf8");
+		const conversationTsx = await readFile(new URL("./react/chat/ChatConversation.tsx", import.meta.url), "utf8");
+		const minimapTsx = await readFile(new URL("./react/ConversationMinimap.tsx", import.meta.url), "utf8");
+
+		expect(baseCss).toMatch(/@property --inno-conversation-inset\s*\{[^}]*syntax:\s*"<length>"[^}]*inherits:\s*false[^}]*initial-value:\s*16px/);
+		expect(conversationTsx).toContain("group/conversation-stage");
+		expect(conversationTsx).toContain("@min-[800px]/conversation-stage:group-has-[>[data-minimap-visible]]/conversation-stage:[--inno-conversation-inset:48px]");
+		expect(conversationTsx).toContain("motion-safe:transition-[--inno-conversation-inset]");
+		expect(conversationTsx).not.toContain("@min-[800px]/conversation-stage:px-12");
+		expect(conversationTsx).not.toContain("@min-[800px]/conversation-stage:w-[calc(100%-6rem)]");
+		expect(minimapTsx).toContain('data-minimap-visible={hasOverflow ? "true" : undefined}');
+		expect(minimapTsx).toContain("@min-[800px]/conversation-stage:visible");
+		expect(minimapTsx).not.toContain("@min-[42rem]/conversation-stage");
 	});
 });

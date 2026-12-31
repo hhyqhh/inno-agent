@@ -42,6 +42,10 @@ import { CronScheduler } from "../scheduler/cron-scheduler.js";
 import { configureDeferredRuns } from "../scheduler/deferred-runs.js";
 import type { JobStore } from "../scheduler/job-store.js";
 import { createSchedulerTools } from "../scheduler/scheduler-tools.js";
+import type {
+	SubagentEventHint,
+	SubagentEventKind,
+} from "../shared/subagent-protocol.js";
 import type { SessionContextUsage } from "../shared/context-usage.js";
 import type { SessionChannel, SessionChannelMetadata } from "../shared/session-model.js";
 import type { StateDb } from "../storage/state-db.js";
@@ -77,6 +81,7 @@ export interface AgentRuntimeBootstrapDeps {
 	scheduleSkillsReload: () => void;
 	getMasterL3Store: () => Promise<L3Store | null>;
 	sessionFileFromId: (sessionDir: string, id: string) => string | null;
+	onSubagentEvent?: (sessionId: string, eventType: SubagentEventKind, hint: SubagentEventHint) => void;
 	/** Publish partially created handles immediately so concurrent `app.close()` can clean them up. */
 	onHandlesChanged?: (handles: {
 		mcpHub?: McpHub | null;
@@ -111,6 +116,7 @@ export async function initializeAgentRuntime(
 		scheduleSkillsReload,
 		getMasterL3Store,
 		sessionFileFromId,
+		onSubagentEvent,
 		onHandlesChanged,
 	} = deps;
 
@@ -278,6 +284,7 @@ export async function initializeAgentRuntime(
 			onContextUsageInvalidated: (sessionId) => {
 				sessionMetaStore.deleteSessionContextUsage?.(sessionId);
 			},
+			onSubagentEvent,
 			onTurnFinished: async (sessionId) => {
 				if (configStore.get().memory?.l3Enabled === false) return;
 				try {

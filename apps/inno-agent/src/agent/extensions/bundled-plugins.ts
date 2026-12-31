@@ -22,12 +22,20 @@ import { getSharedPluginLoader, importTsPlugin } from "../plugin-loader.js";
 import { syncProvidersForSubagentsAsync } from "../provider-sync.js";
 import { questionBridge as defaultQuestionBridge, type QuestionBridge } from "../question-bridge.js";
 import { ensureWebAccessConfigAsync } from "../web-access-config.js";
+import { SUBAGENT_GUARDED_TOOLS } from "../../shared/subagent-tools.js";
 import { logger } from "../../logger.js";
 import type { RuntimePaths } from "../../runtime.js";
+
+export interface SubagentEventBus {
+	on(channel: string, handler: (data: unknown) => void): () => void;
+	emit(channel: string, data: unknown): void;
+}
 
 export interface BundledPluginsDeps {
 	questionBridge?: QuestionBridge;
 	permissionBridge?: PermissionBridge;
+	/** Called after `pi-subagents` registers so host observability bridges can attach to `pi.events`. */
+	onSubagentEventBus?: (events: SubagentEventBus) => void;
 }
 
 export const INNO_QUESTION_MAX_HEADER_LENGTH = 12;
@@ -224,7 +232,7 @@ async function registerPermissionSystemPlugin(
 
 const PERMISSION_FAIL_CLOSED_TOOLS = new Set([
 	"bash",
-	"subagent",
+	...SUBAGENT_GUARDED_TOOLS,
 	"act_ui",
 	"launch_browser",
 	"navigate_browser",
@@ -286,6 +294,7 @@ export async function registerBundledPlugins(
 			const mod = (await import("pi-subagents")).default as unknown;
 			if (typeof mod === "function") {
 				(mod as (pi: ExtensionAPI) => void)(pi);
+				deps?.onSubagentEventBus?.(pi.events as unknown as SubagentEventBus);
 			}
 		} catch (err) {
 			logger.warn({ err }, "Failed to load pi-subagents extension");

@@ -24,17 +24,13 @@ import {
 	type ActiveTurnHandle,
 	type WorkerRecord,
 } from "./worker-pool-types.js";
-import type {
-	MasterToWorkerMessage,
-	RemoteToolDescriptor,
-	SessionOpKind,
-	TurnTargetModel,
-	TurnWorkspaceSnapshot,
-	WorkerToMasterMessage,
-} from "./worker-protocol.js";
+import type { SubagentEventHint, SubagentEventKind } from "../shared/subagent-protocol.js";
+import { handleWorkerSubagentMessage } from "./worker-pool-subagent.js";
+import type { MasterToWorkerMessage, RemoteToolDescriptor, SessionOpKind, TurnTargetModel, TurnWorkspaceSnapshot, WorkerToMasterMessage } from "./worker-protocol.js";
 
 interface WorkerMessageHost {
 	onPromptEvent?: (event: AgentSessionEvent, sessionPath: string) => void;
+	onSubagentEvent?: (sessionId: string, eventType: SubagentEventKind, hint: SubagentEventHint) => void;
 	onTurnFinished?: (sessionId: string, sessionPath: string) => void | Promise<void>;
 	onActiveTurnCompleted: (turnId: string) => void;
 	onHealthyTurnCompleted?: () => void;
@@ -251,6 +247,10 @@ function dispatchWorkerMessage(
 			}
 			return;
 		}
+		case "subagent:rpc_result":
+		case "subagent:event":
+			handleWorkerSubagentMessage(worker, msg, host.onSubagentEvent);
+			return;
 		case "config:sync_result": {
 			const op = worker.pendingOps.get(msg.reqId);
 			if (!op) return;

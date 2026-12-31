@@ -7,6 +7,8 @@ import type { AnsweredQuestionnaireView } from "../../utils/questionnaire.js";
 import type { TaskProcessDisplay } from "../../types/settings.js";
 import { pushNotice } from "../ui/index.js";
 import { AnsweredQuestionCard } from "./AnsweredQuestionCard.js";
+import type { SubagentSessionOverview } from "../../types/subagent.js";
+import { renderSubagentStepCard, type SubagentCardProps } from "./SubagentCard.js";
 import type { AttachmentOpenHandler, AttachmentUrlResolver } from "./UserMessageContent.js";
 import {
 	formatInterruptTime,
@@ -52,9 +54,11 @@ export interface AgentTraceTimelineProps {
 	headerActions?: ReactNode;
 	resolveAttachmentUrl?: AttachmentUrlResolver;
 	onOpenAttachment?: AttachmentOpenHandler;
-	onOpenSkill?: (skillName: string) => void;
+	onOpenSkill?: (skillName: string) => void; resolveSkillLabel?: (skillName: string) => string;
 	onOpenSession?: (sessionId: string) => void;
 	onOpenMcp?: (serverName: string) => void;
+	onInspectSubagent?: SubagentCardProps["onInspect"];
+	subagentOverview?: SubagentSessionOverview | null;
 	/** Render text records in their original position among process records. */
 	showText?: boolean;
 	/** Keep the streaming DOM shape (per-block wrappers, animation off) for
@@ -113,9 +117,11 @@ export const AgentTraceTimeline = memo(function AgentTraceTimeline({
 	headerActions,
 	resolveAttachmentUrl,
 	onOpenAttachment,
-	onOpenSkill,
+	onOpenSkill, resolveSkillLabel,
 	onOpenSession,
 	onOpenMcp,
+	onInspectSubagent,
+	subagentOverview,
 	showText = false,
 	liveBodies = false,
 	animateSettleOnMount = false,
@@ -419,7 +425,7 @@ export const AgentTraceTimeline = memo(function AgentTraceTimeline({
 					isPending={isPending}
 					resolveAttachmentUrl={resolveAttachmentUrl}
 					onOpenAttachment={onOpenAttachment}
-					onOpenSkill={onOpenSkill}
+					onOpenSkill={onOpenSkill} resolveSkillLabel={resolveSkillLabel}
 					onOpenSession={onOpenSession}
 					onOpenMcp={onOpenMcp}
 				/>
@@ -476,8 +482,7 @@ export const AgentTraceTimeline = memo(function AgentTraceTimeline({
 				openUiThinkingHint={allowOpenUiThinkingHint}
 				expanded={expanded.has(rowId)}
 				onToggleId={toggle}
-				t={t}
-				onOpenSkill={onOpenSkill}
+				t={t} onOpenSkill={onOpenSkill} resolveSkillLabel={resolveSkillLabel}
 			/>
 		);
 		if (insideRun) {
@@ -501,6 +506,7 @@ export const AgentTraceTimeline = memo(function AgentTraceTimeline({
 							/>
 						</div>
 					) : null}
+					{renderSubagentStepCard(step, showText, onInspectSubagent, subagentOverview)}
 				</Fragment>
 			);
 		}
@@ -628,7 +634,12 @@ export const AgentTraceTimeline = memo(function AgentTraceTimeline({
 		const questionnaire = showText && step.kind === "tool" && step.toolCallId
 			? questionnaireByToolCallId.get(step.toolCallId)
 			: undefined;
+		const subagentCard = renderSubagentStepCard(step, showText, onInspectSubagent, subagentOverview);
 		pushCollapsible(rowId, <Fragment key={rowId}>{renderStepRow(step, index)}</Fragment>);
+		if (subagentCard) {
+			closeCurrentStage();
+			renderedFlow.push(<Fragment key={`${rowId}:subagent`}>{subagentCard}</Fragment>);
+		}
 		if (pendingQuestionIndex === index) {
 			closeCurrentStage();
 			renderedFlow.push(
@@ -737,8 +748,7 @@ export const AgentTraceTimeline = memo(function AgentTraceTimeline({
 							isCurrentLiveStep
 							expanded={false}
 							onToggleId={NOOP_TOGGLE}
-							t={t}
-							onOpenSkill={onOpenSkill}
+							t={t} onOpenSkill={onOpenSkill} resolveSkillLabel={resolveSkillLabel}
 						/>
 						<div className="inno-trace-questionnaire inno-trace-questionnaire--pending min-w-0 mt-2 mb-0">
 							{pendingQuestion.card}

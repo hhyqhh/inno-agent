@@ -2444,7 +2444,7 @@
 		},
 		"subagents": {
 			"title": "Subagents",
-			"description": "Allow the agent to spawn subagents for parallel research, coding, or document tasks to keep the main context focused.",
+			"description": "Let Inno Agent delegate tasks to subagents. Open a task card to inspect its activity or manage progress above the chat input.",
 			"restartHint": "Changes take effect after restart.",
 			"sessionReloadHint": "Saved. Applies to new sessions automatically."
 		},
@@ -2726,6 +2726,8 @@
 			"configError": "Failed to parse managed config file: {{error}}",
 			"externalSource": "External source (read-only)",
 			"nameLabel": "Server name",
+			"iconLabel": "Icon",
+			"iconAuto": "Auto",
 			"jsonConfigLabel": "Server config (JSON)",
 			"transportLabel": "Transport",
 			"commandLabel": "Command",
@@ -2948,7 +2950,98 @@
 			"saveFailed": "Save failed; restored the last saved configuration"
 		}
 	},
+	"subagent": {
+		"pane": {
+			"tabPrefix": "Subagent",
+			"unavailable": "Status unavailable",
+			"pauseGroup": "Pause entire run",
+			"confirmPause": "This will pause all tasks in this run. Continue?",
+			"pauseConfirm": "Pause",
+			"expandTask": "Expand",
+			"sendFailed": "Could not send guidance. Try again.",
+			"result": "Result",
+			"copyResult": "Copy result",
+			"history": "Activity",
+			"waiting": "Waiting for output…",
+			"latest": "Jump to latest",
+			"pausedHint": "Ask Inno Agent to resume this task in the main chat.",
+			"requestedModel": "Requested model: {{model}}",
+			"turns": "{{count}} turns",
+			"tools": "{{count}} tools",
+			"refresh": "Refresh subagent status",
+			"pause": "Pause (resumable)",
+			"stop": "Stop run",
+			"confirmStopTitle": "Stop subagent",
+			"confirmStop": "Stop this subagent? Stopped runs cannot be resumed and must be delegated again.",
+			"stopConfirmBtn": "Stop",
+			"delegatedTask": "Delegated task",
+			"taskUnavailable": "Task prompt is unavailable or this child forked from the main conversation.",
+			"truncatedNotice": "Output is large; showing only the latest portion.",
+			"loading": "Loading subagent transcript…",
+			"emptyTranscript": "No transcript entries to display yet.",
+			"steerModeLabel": "Delivery timing",
+			"modeSteer": "Steer now",
+			"modeFollowUp": "Next turn",
+			"steerHint": "Guide the current task while it runs.",
+			"followHint": "Process after the current turn ends.",
+			"steerSent": "Sent",
+			"recipient": "To {{agent}}",
+			"steerPlaceholder": "Send guidance to {{agent}}…",
+			"send": "Send",
+			"notFound": "This subagent has stopped or its transcript is no longer available. Return to the main chat to review results or delegate again."
+		}
+	},
 	"chat": {
+		"subagent": {
+			"toolsUnit": "tools",
+			"inspect": "Details",
+			"inspectChild": "Open subagent details",
+			"parallelSummary": "Parallel subtasks · {{count}}",
+			"workflowSummary": "Workflow · {{count}} steps",
+			"chainSummary": "Chained subtasks · {{count}}",
+			"singleFallback": "Subagent task",
+			"mode": {
+				"parallel": "parallel",
+				"workflow": "workflow",
+				"chain": "chain"
+			},
+			"progressCount": "{{done}} / {{total}} done",
+			"failedCount": "{{failed}} failed · {{done}} done",
+			"showMoreChildren": "Show {{count}} more subagents",
+			"stop": "Stop subagent",
+			"dismissPill": "Dismiss subagent status",
+			"status": {
+				"running": "Running",
+				"queued": "Queued",
+				"waiting": "Needs reply",
+				"paused": "Paused",
+				"completed": "Completed",
+				"failed": "Failed",
+				"stopped": "Stopped"
+			},
+			"pill": {
+				"prefix": "Subagents",
+				"waiting": "{{count}} waiting",
+				"running": "{{count}} active",
+				"failed": "{{failed}} failed · {{done}} done",
+				"paused": "{{count}} paused",
+				"completed": "{{count}} done",
+				"stopped": "{{count}} stopped",
+				"queued": "{{count}} queued",
+				"search": "Search subagents…",
+				"noMatch": "No matching subagents",
+				"confirmOne": "Stop “{{name}}”?",
+				"confirmAll": "Stop these {{count}} tasks?",
+				"stopSent": "Stop requested",
+				"stopError": "Failed to stop {{count}} tasks",
+				"stopAll": "Stop all",
+				"footerHint": "Click an item to inspect transcript"
+			},
+			"group": {
+				"running": "Active ({{count}})",
+				"ended": "Ended ({{count}})"
+			}
+		},
 		"welcomePlaceholder": "What would you like to learn or build? Send a message to start…",
 		"unavailableSkillRemovedNotice": "Removed skill unavailable in this workspace: {{name}}",
 		"unavailableSkillsRemovedNotice": "Removed skills unavailable in this workspace: {{names}}",
@@ -3279,6 +3372,46 @@
 					"completed": "Delegated task",
 					"failed": "Subtask failed"
 				},
+				"subagentAgents": {
+					"running": "Listing available subagents",
+					"completed": "Listed available subagents",
+					"failed": "Failed to list subagents"
+				},
+				"subagentStatus": {
+					"running": "Checking subagent status",
+					"completed": "Checked subagent status",
+					"failed": "Failed to check subagent status"
+				},
+				"subagentSteer": {
+					"running": "Steering subagent",
+					"completed": "Steered subagent",
+					"failed": "Failed to steer subagent"
+				},
+				"subagentResume": {
+					"running": "Resuming subagent",
+					"completed": "Resumed subagent",
+					"failed": "Failed to resume subagent"
+				},
+				"subagentStop": {
+					"running": "Stopping subagent",
+					"completed": "Requested subagent stop",
+					"failed": "Failed to stop subagent"
+				},
+				"subagentWait": {
+					"running": "Waiting for subagent",
+					"completed": "Waited for subagent",
+					"failed": "Failed waiting for subagent"
+				},
+				"subagentReply": {
+					"running": "Replying to subagent",
+					"completed": "Replied to subagent",
+					"failed": "Failed to reply to subagent"
+				},
+				"subagentWorkflow": {
+					"running": "Running subagent workflow",
+					"completed": "Ran subagent workflow",
+					"failed": "Subagent workflow failed"
+				},
 				"askQuestion": {
 					"running": "Asking you",
 					"completed": "Asked you",
@@ -3496,6 +3629,17 @@
 			"emptyTurn": "No text in this turn"
 		},
 		"todo": {
+			"title": "Tasks",
+			"running": "in progress",
+			"pending": "pending",
+			"completed": "{{count}} done",
+			"dismiss": "Dismiss task status",
+			"blockedBy": "Blocked by {{ids}}",
+			"status": {
+				"completed": "Completed",
+				"in_progress": "In progress",
+				"pending": "Pending"
+			},
 			"progress": "Step {{current}} of {{total}}",
 			"allDone": "{{completed}} / {{total}} steps done"
 		},

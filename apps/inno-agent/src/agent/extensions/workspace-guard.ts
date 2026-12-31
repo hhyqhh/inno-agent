@@ -19,6 +19,7 @@ import {
 	checkWorkspaceMutationPath,
 	classifyDangerousWorkspacePath,
 } from "../workspace-path-guard.js";
+import { isGuardedSubagentTool } from "../../shared/subagent-tools.js";
 import { logger } from "../../logger.js";
 import type { RuntimePaths } from "../../runtime.js";
 import { findExistingAncestor, isWithin } from "../../utils/path-safety.js";
@@ -118,7 +119,7 @@ export function registerWorkspaceGuards(
 	configHolder?: ConfigHolder,
 ): void {
 	pi.on("tool_call", async (event) => {
-		if (event.toolName === "bash" || event.toolName === "subagent") {
+		if (event.toolName === "bash" || isGuardedSubagentTool(event.toolName)) {
 			const snapshot = deps?.getTurnWorkspaceSnapshot?.();
 			if (snapshot) {
 				if (!snapshot.hasLinkedWorkspaces) return undefined;

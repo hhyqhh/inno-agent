@@ -71,7 +71,15 @@ const DESCRIPTORS: Record<string, ToolDescriptor> = {
 	parse_document: { group: "read", action: "read", icon: "read", objectFields: PATH_FIELDS },
 	ocr_image: { group: "read", action: "read", icon: "read", objectFields: PATH_FIELDS },
 	todo: { group: "plan", action: "todo", icon: "plan", objectFields: [] },
-	subagent: { group: "collab", action: "subtask", icon: "collab", objectFields: ["description", "agent", "task"] },
+	subagent: { group: "collab", action: "subtask", icon: "collab", objectFields: ["label", "description", "agent", "task"] },
+	subagent_agents: { group: "collab", action: "subtask", icon: "collab", objectFields: ["search", "agent"] },
+	subagent_status: { group: "collab", action: "subtask", icon: "collab", objectFields: ["id"] },
+	subagent_steer: { group: "collab", action: "subtask", icon: "collab", objectFields: ["id"] },
+	subagent_resume: { group: "collab", action: "subtask", icon: "collab", objectFields: ["id"] },
+	subagent_stop: { group: "collab", action: "subtask", icon: "collab", objectFields: ["childId"] },
+	subagent_wait: { group: "collab", action: "subtask", icon: "collab", objectFields: ["id"] },
+	subagent_reply: { group: "collab", action: "subtask", icon: "collab", objectFields: ["to"] },
+	subagent_workflow: { group: "collab", action: "subtask", icon: "collab", objectFields: ["name", "file"] },
 	office_create_document: { group: "modify", action: "create", icon: "modify", objectFields: PATH_FIELDS },
 	office_edit_document: { group: "modify", action: "edit", icon: "modify", objectFields: PATH_FIELDS },
 	office_open_document: { group: "read", action: "open", icon: "read", objectFields: PATH_FIELDS },
@@ -93,7 +101,7 @@ function descriptorFor(toolName: string | undefined): { descriptor: ToolDescript
 }
 
 /** Icon for a single step, shared by single rows and the merged line. */
-export function traceIconKind(step: ChatTraceStep): TraceIconKind {
+export function traceIconKind(step: Pick<ChatTraceStep, "kind" | "toolName">): TraceIconKind {
 	if (step.kind === "thinking") return "thinking";
 	if (step.kind === "skill") return "skill";
 	if (step.kind === "tool") return descriptorFor(step.toolName).descriptor.icon;

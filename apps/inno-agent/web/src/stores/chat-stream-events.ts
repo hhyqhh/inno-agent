@@ -1,6 +1,7 @@
 import type { ChatStreamEvent, ChatToolRecord } from "../types/chat.js";
 import { applyChatTraceEvent } from "../utils/chat-trace.js";
 import { compactToolPayload, mutatesWiki } from "../utils/chat-tool-stream.js";
+import { compactSubagentToolPayload, isSubagentToolName } from "../utils/subagent-projection.js";
 import { setLruMap } from "../utils/bounded-cache.js";
 import type { ChatFilePreviewCoordinator } from "./chat-file-preview-coordinator.js";
 import {
@@ -207,7 +208,11 @@ export function createChatStreamEventHandler(host: ChatStreamEventsHost) {
 						// Questionnaire options sit one level deeper than the generic tool
 						// payload compactor keeps. Preserve this small, bounded payload so
 						// the completed card can render every option immediately.
-						args: event.toolName === "ask_user_question" ? event.args : compactToolPayload(event.args),
+						args: event.toolName === "ask_user_question"
+							? event.args
+							: isSubagentToolName(event.toolName)
+								? compactSubagentToolPayload(event.args)
+								: compactToolPayload(event.args),
 						contentOffset: runtime.read("streamingText").length,
 					}],
 				});
@@ -228,9 +233,21 @@ export function createChatStreamEventHandler(host: ChatStreamEventsHost) {
 					}),
 					toolName: event.toolName || existingTool?.toolName || "tool",
 					...(event.args !== undefined
-						? { args: event.toolName === "ask_user_question" ? event.args : compactToolPayload(event.args) }
+						? {
+							args: event.toolName === "ask_user_question"
+								? event.args
+								: isSubagentToolName(event.toolName)
+									? compactSubagentToolPayload(event.args)
+									: compactToolPayload(event.args),
+						}
 						: {}),
-					...(event.partialResult !== undefined ? { partialResult: compactToolPayload(event.partialResult) } : {}),
+					...(event.partialResult !== undefined
+						? {
+							partialResult: isSubagentToolName(event.toolName)
+								? compactSubagentToolPayload(event.partialResult)
+								: compactToolPayload(event.partialResult),
+						}
+						: {}),
 				};
 				runtime.stage({
 					activeTools: [
@@ -265,7 +282,9 @@ export function createChatStreamEventHandler(host: ChatStreamEventsHost) {
 							// entire snapshot and stall live progress updates.
 							result: event.toolName === "ask_user_question" || event.toolName === "todo"
 								? event.result
-								: compactToolPayload(event.result),
+								: isSubagentToolName(event.toolName)
+									? compactSubagentToolPayload(event.result)
+									: compactToolPayload(event.result),
 							isError: event.isError,
 						},
 					],

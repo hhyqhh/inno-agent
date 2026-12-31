@@ -1,11 +1,13 @@
 import { useAppStore } from "./app-store.js";
 import { resolveBtwSessionId, useBtwStore } from "./btw-store.js";
 import { useSessionsStore } from "./sessions-store.js";
+import { useSubagentStore } from "./subagent-store.js";
 import { useTerminalStore } from "./terminal-store.js";
 import {
 	btwTabIdFromKey,
 	btwTabKey,
 	isBtwTabKey,
+	isSubagentTabKey,
 	isTerminalTabKey,
 	previewTabKey,
 	terminalTabIdFromKey,
@@ -27,7 +29,8 @@ function getWorkspaceSurfaceAvailability(sessionId: string | null = useSessionsS
 	const btwSessionId = resolveBtwSessionId(sessionId, useSessionsStore.getState().isWelcomeView());
 	const hasBtw = btw.docked && btw.dockedTabsFor(btwSessionId).length > 0;
 	const hasTerminal = useTerminalStore.getState().dockedTabs.length > 0;
-	return { hasFiles, hasBtw, hasTerminal, btwSessionId };
+	const hasSubagent = useSubagentStore.getState().tabsFor(sessionId).length > 0;
+	return { hasFiles, hasBtw, hasTerminal, hasSubagent, btwSessionId };
 }
 
 /**
@@ -43,6 +46,7 @@ export function getOrderedWorkspaceTabKeys(sessionId: string | null = useSession
 		...workspace.previewTabs.map((tab) => previewTabKey(tab)),
 		...(btw.docked ? btw.dockedTabsFor(btwSessionId).map((tab) => btwTabKey(tab.id)) : []),
 		...useTerminalStore.getState().dockedTabs.map((tab) => terminalTabKey(tab.id)),
+		...useSubagentStore.getState().tabsFor(sessionId).map((tab) => tab.key),
 	];
 	return workspace.syncTabOrder(liveKeys);
 }
@@ -68,6 +72,10 @@ function resolveActiveWorkspaceTabKey(
 	if (workspace.activeSurface === "terminal" && dockedTerminal.length > 0) {
 		const activeTerminalId = useTerminalStore.getState().activeDockedTab?.id ?? dockedTerminal[0]?.id;
 		return activeTerminalId ? terminalTabKey(activeTerminalId) : null;
+	}
+	const subagentTabs = useSubagentStore.getState().tabsFor(sessionId);
+	if (workspace.activeSurface === "subagent" && subagentTabs.length > 0) {
+		return useSubagentStore.getState().activeTabFor(sessionId)?.key ?? subagentTabs[0]?.key ?? null;
 	}
 	if (workspace.streamingPreview) return WORKSPACE_STREAM_TAB;
 	return workspace.activePreviewPath;
@@ -117,6 +125,7 @@ const syncOrderFromCurrentSession = () => {
 };
 useWorkspaceStore.subscribe(syncOrderFromCurrentSession);
 useBtwStore.subscribe(syncOrderFromCurrentSession);
+useSubagentStore.subscribe(syncOrderFromCurrentSession);
 useTerminalStore.subscribe(syncOrderFromCurrentSession);
 useSessionsStore.subscribe(syncOrderFromCurrentSession);
 useAppStore.subscribe((state, prevState) => {
@@ -148,6 +157,12 @@ export function activateWorkspaceTabKey(key: string, sessionId: string | null = 
 		useWorkspaceStore.getState().setActiveSurface("terminal");
 		return true;
 	}
+	if (isSubagentTabKey(key)) {
+		if (!useSubagentStore.getState().tabsFor(sessionId).some((tab) => tab.key === key)) return false;
+		if (sessionId) useSubagentStore.getState().selectTab(sessionId, key);
+		useWorkspaceStore.getState().setActiveSurface("subagent");
+		return true;
+	}
 	const workspace = useWorkspaceStore.getState();
 	if (!workspace.previewTabs.some((tab) => previewTabKey(tab) === key)) return false;
 	workspace.activatePreview(key);
@@ -156,8 +171,8 @@ export function activateWorkspaceTabKey(key: string, sessionId: string | null = 
 
 /** Whether the right workspace currently holds any open file, stream, btw, or terminal tab. */
 export function hasWorkspaceContent(sessionId: string | null = useSessionsStore.getState().currentSessionId): boolean {
-	const { hasFiles, hasBtw, hasTerminal } = getWorkspaceSurfaceAvailability(sessionId);
-	return hasFiles || hasBtw || hasTerminal;
+	const { hasFiles, hasBtw, hasTerminal, hasSubagent } = getWorkspaceSurfaceAvailability(sessionId);
+	return hasFiles || hasBtw || hasTerminal || hasSubagent;
 }
 
 /**
@@ -167,24 +182,26 @@ export function hasWorkspaceContent(sessionId: string | null = useSessionsStore.
  */
 export function ensureWorkspaceOpenSurface(sessionId: string | null = useSessionsStore.getState().currentSessionId): boolean {
 	const workspace = useWorkspaceStore.getState();
-	const { hasFiles, hasBtw, hasTerminal } = getWorkspaceSurfaceAvailability(sessionId);
-	if (!hasFiles && !hasBtw && !hasTerminal) {
+	const { hasFiles, hasBtw, hasTerminal, hasSubagent } = getWorkspaceSurfaceAvailability(sessionId);
+	if (!hasFiles && !hasBtw && !hasTerminal && !hasSubagent) {
 		workspace.setActiveSurface("preview");
 		workspace.openStartPage();
 		return true;
 	}
 	if (workspace.activeSurface === "btw" && hasBtw) return false;
 	if (workspace.activeSurface === "terminal" && hasTerminal) return false;
+	if (workspace.activeSurface === "subagent" && hasSubagent) return false;
 	if (workspace.activeSurface === "preview" && hasFiles) return false;
 	if (hasFiles) workspace.setActiveSurface("preview");
 	else if (hasBtw) workspace.setActiveSurface("btw");
 	else if (hasTerminal) workspace.setActiveSurface("terminal");
+	else if (hasSubagent) workspace.setActiveSurface("subagent");
 	return false;
 }
 
 /**
  * Reconcile the right workspace after any tab (file, start page, stream, docked
- * btw, or docked terminal) is closed or undocked. Prefers the visual neighbor
+ * btw, docked terminal, or subagent) is closed or undocked. Prefers the visual neighbor
  * when supplied, otherwise falls back to another open surface or collapses once
  * the last tab leaves.
  */
@@ -197,11 +214,12 @@ export function reconcileWorkspaceAfterTabRemoved(
 		return;
 	}
 	const workspace = useWorkspaceStore.getState();
-	const { hasFiles, hasBtw, hasTerminal } = getWorkspaceSurfaceAvailability(sessionId);
+	const { hasFiles, hasBtw, hasTerminal, hasSubagent } = getWorkspaceSurfaceAvailability(sessionId);
 	const current = workspace.activeSurface;
-	if (current === "conversation" && (hasFiles || hasBtw || hasTerminal)) return;
+	if (current === "conversation" && (hasFiles || hasBtw || hasTerminal || hasSubagent)) return;
 	if (current === "btw" && hasBtw) return;
 	if (current === "terminal" && hasTerminal) return;
+	if (current === "subagent" && hasSubagent) return;
 	if (current === "preview" && hasFiles) return;
 	if (hasFiles) {
 		workspace.setActiveSurface("preview");
@@ -209,6 +227,8 @@ export function reconcileWorkspaceAfterTabRemoved(
 		workspace.setActiveSurface("btw");
 	} else if (hasTerminal) {
 		workspace.setActiveSurface("terminal");
+	} else if (hasSubagent) {
+		workspace.setActiveSurface("subagent");
 	} else {
 		workspace.setActiveSurface("preview");
 		useAppStore.getState().setWorkspaceMode("collapsed");

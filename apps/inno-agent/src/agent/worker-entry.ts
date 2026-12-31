@@ -37,6 +37,7 @@ import {
 	syncConfig,
 } from "./pi-runner.js";
 import { buildContextUsage } from "./context-usage.js";
+import { SubagentHostBridge } from "./subagent-bridge.js";
 import {
 	PermissionBridge,
 	type AuthorizerVerdict,
@@ -73,13 +74,23 @@ function sendToMaster(msg: WorkerToMasterMessage): boolean {
 
 let workerId = "worker-unknown";
 let workerDataDir: string | null = null;
+let workerSessionDir: string | null = null;
 let workerShuttingDown = false;
+let currentLoadedSessionId: string | null = null;
 let activeTurn: {
 	turnId: string;
 	sessionId: string;
 	workspaceSnapshot: TurnWorkspaceSnapshot | null;
 	cancelled: boolean;
 } | null = null;
+
+const subagentBridge = new SubagentHostBridge({
+	getSessionId: () => activeTurn?.sessionId ?? currentLoadedSessionId ?? "",
+	getAllowedSessionRoots: () => (workerSessionDir ? [workerSessionDir] : []),
+	onEvent: (sessionId, eventType, hint) => {
+		sendToMaster({ type: "subagent:event", sessionId, eventType, hint });
+	},
+});
 
 const pendingQuestions = new Map<string, (result: QuestionBridgeResult) => void>();
 const pendingPermissions = new Map<string, (verdict: AuthorizerVerdict) => void>();
@@ -177,6 +188,7 @@ async function handleMasterMessage(msg: MasterToWorkerMessage): Promise<void> {
 			const startedAt = Date.now();
 			workerId = msg.workerId;
 			workerDataDir = msg.paths.dataDir;
+			workerSessionDir = msg.paths.sessionDir;
 			try {
 				applyProviderProxyBypass(msg.config);
 				setManagedLibreOfficeDir(getManagedLibreOfficeRoot(msg.paths.dataDir));
@@ -211,6 +223,7 @@ async function handleMasterMessage(msg: MasterToWorkerMessage): Promise<void> {
 						// via `host_rpc: l2` to prevent cross-process SQLITE_BUSY stalls.
 						l2IndexWriter: createRemoteL2IndexWriter(rpcClient),
 						disableL3TurnIndexing: true,
+						onSubagentEventBus: (events) => subagentBridge.attach(events),
 					},
 				});
 				sendToMaster({
@@ -242,6 +255,7 @@ async function handleMasterMessage(msg: MasterToWorkerMessage): Promise<void> {
 						cancelled: false,
 					};
 					activeTurn = turnState;
+					currentLoadedSessionId = msg.sessionId;
 					try {
 						const runner = msg.mode === "compact" ? runManualCompactionInSession : runPromptStreamingInSession;
 						const fullText = await runner(
@@ -324,13 +338,20 @@ async function handleMasterMessage(msg: MasterToWorkerMessage): Promise<void> {
 			// resolution reports `status: "aborted"` instead of `"completed"`.
 			// Scope bridge & RPC rejection strictly to the matching turnId so a
 			// late abort from a prior turn never kills a newly reused turn's UI prompt.
+			let stopSubagentsPromise: Promise<number> | undefined;
 			if (activeTurn && activeTurn.turnId === msg.turnId) {
 				activeTurn.cancelled = true;
 				const reason = msg.reason || "aborted";
 				rejectAllPendingBridges(reason);
 				rpcClient.failTurn?.(msg.turnId, reason);
+				// Start stopping active async subagents on the same tick as session.abort()
+				// so headless `agent_end` auto-drain does not wait for them to finish.
+				if (subagentBridge.isRpcReady()) {
+					stopSubagentsPromise = subagentBridge.stopActiveRuns();
+				}
 			}
 			await abortPromptForTurnToken(msg.turnId);
+			if (stopSubagentsPromise) await stopSubagentsPromise;
 			return;
 		}
 
@@ -435,19 +456,21 @@ async function handleMasterMessage(msg: MasterToWorkerMessage): Promise<void> {
 					const model = typeof msg.payload?.model === "string" ? msg.payload.model : undefined;
 					await appendAssistantNotificationInSession(msg.sessionPath ?? "", text, model);
 				} else if (msg.op === "persist_pending") {
-					if (msg.sessionPath) {
-						await switchSessionFile(msg.sessionPath);
-					}
 					const expectedSessionId = typeof msg.payload?.expectedSessionId === "string"
 						? msg.payload.expectedSessionId
 						: undefined;
-					data = persistPendingUserTurn(expectedSessionId);
-				} else if (msg.op === "persist_cancelled") {
 					if (msg.sessionPath) {
 						await switchSessionFile(msg.sessionPath);
+						if (expectedSessionId) currentLoadedSessionId = expectedSessionId;
+					}
+					data = persistPendingUserTurn(expectedSessionId);
+				} else if (msg.op === "persist_cancelled") {
+					const expectedSessionId = String(msg.payload?.expectedSessionId ?? "");
+					if (msg.sessionPath) {
+						await switchSessionFile(msg.sessionPath);
+						if (expectedSessionId) currentLoadedSessionId = expectedSessionId;
 					}
 					const prompt = String(msg.payload?.prompt ?? "");
-					const expectedSessionId = String(msg.payload?.expectedSessionId ?? "");
 					const images = msg.payload?.images as ImageContent[] | undefined;
 					data = persistCancelledQueuedTurn(prompt, expectedSessionId, images);
 				} else if (msg.op === "reload") {
@@ -457,6 +480,7 @@ async function handleMasterMessage(msg: MasterToWorkerMessage): Promise<void> {
 					const targetModel = msg.payload?.targetModel as TurnTargetModel | undefined;
 					if (msg.sessionPath) {
 						await switchSessionFile(msg.sessionPath);
+						if (sessionId) currentLoadedSessionId = sessionId;
 					}
 					// Keep read-only context probes strictly side-effect-free on disk:
 					// resolve `targetModel.contextWindow` in memory instead of calling
@@ -480,9 +504,42 @@ async function handleMasterMessage(msg: MasterToWorkerMessage): Promise<void> {
 			return;
 		}
 
+		case "subagent:rpc": {
+			try {
+				if (activeTurn && activeTurn.sessionId !== msg.sessionId) {
+					sendToMaster({
+						type: "subagent:rpc_result",
+						reqId: msg.reqId,
+						ok: false,
+						error: { code: "worker_busy", message: "Worker is busy serving a different session" },
+					});
+					return;
+				}
+				if (!activeTurn && msg.sessionPath && currentLoadedSessionId !== msg.sessionId) {
+					await switchSessionFile(msg.sessionPath);
+					currentLoadedSessionId = msg.sessionId;
+				}
+				const result = await subagentBridge.callRpc(msg.method, msg.params);
+				if (result.ok) {
+					sendToMaster({ type: "subagent:rpc_result", reqId: msg.reqId, ok: true, data: result.data });
+				} else {
+					sendToMaster({ type: "subagent:rpc_result", reqId: msg.reqId, ok: false, error: result.error });
+				}
+			} catch (err) {
+				sendToMaster({
+					type: "subagent:rpc_result",
+					reqId: msg.reqId,
+					ok: false,
+					error: { code: "rpc_exception", message: err instanceof Error ? err.message : String(err) },
+				});
+			}
+			return;
+		}
+
 		case "worker:shutdown": {
 			if (workerShuttingDown) return;
 			workerShuttingDown = true;
+			subagentBridge.detach();
 			rejectAllPendingBridges(msg.reason || "shutdown");
 			rpcClient.failAll("worker_shutdown");
 			const session = getSessionIfInitialized();
@@ -517,6 +574,7 @@ process.on("message", (raw: unknown) => {
 
 // Self-terminate immediately if Master disconnects/crashes to prevent orphaned workers.
 process.on("disconnect", () => {
+	subagentBridge.detach();
 	rejectAllPendingBridges("parent_disconnected");
 	rpcClient.failAll("parent_disconnected");
 	if (workerDataDir) {

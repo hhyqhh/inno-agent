@@ -18,6 +18,7 @@ import { registerSettingsProviderRoutes, type SettingsProvidersDeps } from "./se
 import { registerSettingsUiRoutes, type SettingsUiDeps } from "./settings-ui.js";
 import { registerSettingsRoutes, type SettingsRouteContext } from "./settings.js";
 import { registerSkillsRoutes, type SkillsRouteContext } from "./skills.js";
+import { registerSubagentsRoutes, type SubagentsRouteContext } from "./subagents.js";
 import { registerWikiRoutes, type WikiRouteContext } from "./wiki.js";
 import { registerWorkspacesRoutes, type WorkspacesRouteContext } from "./workspaces.js";
 
@@ -46,6 +47,7 @@ export interface RouteContexts {
 	btw: BtwRouteContext;
 	chat: ChatRouteContext;
 	skills: SkillsRouteContext;
+	subagents?: SubagentsRouteContext;
 	wiki: WikiRouteContext;
 }
 
@@ -74,5 +76,6 @@ export function registerRoutes(app: HttpApp, ctx: RouteContexts): void {
 	registerChatRoutes(app, ctx.chat);
 	registerChatStreamRoutes(app, ctx.chat);
 	registerSkillsRoutes(app, ctx.skills);
+	if (ctx.subagents) registerSubagentsRoutes(app, ctx.subagents);
 	registerWikiRoutes(app, ctx.wiki);
 }

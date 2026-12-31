@@ -16,6 +16,7 @@ const SUB_ROUTE_OWNERS: Record<string, string> = {
 /** Business expectation: exact set of routes that require the Agent runtime. */
 const EXPECTED_AGENT_ROUTES = [
 	"GET /api/commands",
+	"GET /api/subagents/:sessionId/runs/:runId",
 	"POST /api/bridge/messages",
 	"POST /api/btw/ask",
 	"POST /api/btw/ask/stream",
@@ -30,6 +31,8 @@ const EXPECTED_AGENT_ROUTES = [
 	"POST /api/sessions/:id/activate",
 	"POST /api/sessions/:id/branch-before-message",
 	"POST /api/sessions/:id/generate-topic",
+	"POST /api/subagents/:sessionId/runs/:runId/steer",
+	"POST /api/subagents/:sessionId/runs/:runId/stop",
 	"POST /api/workspaces/draft",
 ].sort();
 
@@ -81,6 +84,7 @@ function createLazyContractContexts(): RouteContexts {
 		btw: lazyStore({}, ["workspaceRegistry"]) as never,
 		chat: lazyStore({}, ["workspaceRegistry"]) as never,
 		skills: {} as never,
+		subagents: {} as never,
 		wiki: {} as never,
 	};
 }
@@ -216,6 +220,7 @@ describe("Route registration invariants", () => {
 			"jobs.ts",
 			"learner.ts",
 			"sessions.ts",
+			"subagents.ts",
 			"workspaces.ts",
 		]);
 	});

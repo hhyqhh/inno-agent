@@ -28,16 +28,9 @@ import {
 	WorkerRestartGuard,
 } from "./worker-restart-guard.js";
 import { ProviderCircuitBreaker } from "./provider-circuit-breaker.js";
-import {
-	cancelWorkerSteer,
-	executePoolTurn,
-	sendDirectWorkerSessionOp,
-	sendWorkerConfigSync,
-	sendWorkerMessage,
-	spawnWorkerProcess,
-	steerWorkerTurn,
-	terminateWorkerProcess,
-} from "./worker-pool-ipc.js";
+import type { SubagentEventHint, SubagentEventKind, SubagentRpcMethod, SubagentRpcResult } from "../shared/subagent-protocol.js";
+import { dispatchWorkerPoolSubagentRpc } from "./worker-pool-subagent.js";
+import { cancelWorkerSteer, executePoolTurn, sendDirectWorkerSessionOp, sendWorkerConfigSync, sendWorkerMessage, spawnWorkerProcess, steerWorkerTurn, terminateWorkerProcess } from "./worker-pool-ipc.js";
 import {
 	canDispatchLane,
 	countBusyWorkers,
@@ -107,6 +100,7 @@ export class WorkerPoolExecutor implements AgentExecutor {
 	private readonly disableLocalMcp: boolean;
 	private readonly onRefreshMasterProviders?: (config: InnoConfig) => Promise<void> | void;
 	private readonly onPromptEvent?: (event: AgentSessionEvent, sessionPath: string) => void;
+	private readonly onSubagentEvent?: (sessionId: string, eventType: SubagentEventKind, hint: SubagentEventHint) => void;
 	private readonly onTurnFinished?: (sessionId: string, sessionPath: string) => void | Promise<void>;
 	private readonly contextUsageCache: SessionContextUsageCache;
 	private readonly restartGuard = new WorkerRestartGuard();
@@ -158,6 +152,7 @@ export class WorkerPoolExecutor implements AgentExecutor {
 		this.disableLocalMcp = options.disableLocalMcp === true;
 		this.onRefreshMasterProviders = options.onRefreshMasterProviders;
 		this.onPromptEvent = options.onPromptEvent;
+		this.onSubagentEvent = options.onSubagentEvent;
 		this.onTurnFinished = options.onTurnFinished;
 		this.contextUsageCache = new SessionContextUsageCache(options.onContextUsageUpdated, options.onContextUsageInvalidated);
 		this.qBridge = options.questionBridge ?? defaultQuestionBridge;
@@ -364,6 +359,7 @@ export class WorkerPoolExecutor implements AgentExecutor {
 			registerWorker: (record) => { this.workers.set(record.id, record); },
 			messageHost: {
 				onPromptEvent: this.onPromptEvent,
+				onSubagentEvent: this.onSubagentEvent,
 				onTurnFinished: this.onTurnFinished,
 				onActiveTurnCompleted: (turnId) => { this.activeTurnToWorker.delete(turnId); },
 				onHealthyTurnCompleted: () => { this.restartGuard.reset(); },
@@ -644,6 +640,14 @@ export class WorkerPoolExecutor implements AgentExecutor {
 			}
 		}
 		return false;
+	}
+
+	callSubagentRpc(sessionId: string, sessionPath: string, method: SubagentRpcMethod, params?: Record<string, unknown>, opts?: { timeoutMs?: number }): Promise<SubagentRpcResult> {
+		return dispatchWorkerPoolSubagentRpc(
+			this.workers.values(), sessionId, sessionPath, method, params, opts?.timeoutMs ?? 10_000,
+			() => this.acquireWorker(sessionId, undefined, undefined, { exemptFromQueueLimit: true }),
+			(w) => this.releaseWorker(w), (w, m) => this.send(w, m),
+		);
 	}
 
 	private runSessionOp<T>(

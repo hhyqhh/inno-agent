@@ -7,6 +7,7 @@ import { GLOBAL_BTW_SESSION_ID, useBtwStore } from "../stores/btw-store.js";
 import { formatBtwTabTitle } from "./btw/btw-helpers.js";
 import { formatTerminalTabTitle } from "./terminal/TerminalDrawer.js";
 import { useSessionsStore } from "../stores/sessions-store.js";
+import { useSubagentStore } from "../stores/subagent-store.js";
 import { useTerminalStore } from "../stores/terminal-store.js";
 import { useChatStore } from "../stores/chat-store.js";
 import { WorkspacePreviewTabs } from "./WorkspacePreviewTabs.js";
@@ -36,6 +37,7 @@ describe("Workspace preview tab activation", () => {
 
 	afterEach(async () => {
 		cleanup();
+		useSubagentStore.setState(useSubagentStore.getInitialState(), true);
 		useWorkspaceStore.setState(useWorkspaceStore.getInitialState(), true);
 		await useTerminalStore.getState().disconnect();
 		for (const sessionKey of ["global", GLOBAL_BTW_SESSION_ID]) {
@@ -44,6 +46,29 @@ describe("Workspace preview tab activation", () => {
 		}
 		vi.restoreAllMocks();
 		vi.unstubAllGlobals();
+	});
+
+	it("keeps one workspace tab per child, reselects it and closes only that tab", () => {
+		useSessionsStore.setState({ currentSessionId: "session-a" });
+		useSubagentStore.setState({ loadDetail: vi.fn(async () => {}), stopRun: vi.fn(async () => true) });
+		const store = useSubagentStore.getState();
+		const first = { agent: "scout", runId: "parallel", index: 0 };
+		const key = store.openTab("session-a", first);
+		const other = store.openTab("session-a", { ...first, index: 1 });
+		useWorkspaceStore.getState().setActiveSurface("subagent");
+		render(<WorkspacePreviewTabs />);
+		const tabs = screen.getAllByRole("tab");
+		expect(tabs).toHaveLength(4);
+		expect(tabs[2].textContent).not.toBe(tabs[3].textContent);
+		expect(tabs[3].getAttribute("aria-selected")).toBe("true");
+		act(() => { store.openTab("session-a", { ...first, childId: "step:0" }); });
+		expect(screen.getAllByRole("tab")).toHaveLength(4);
+		expect(tabs[2].getAttribute("aria-selected")).toBe("true");
+		expect(store.activeTabFor("session-a")?.key).toBe(key);
+		fireEvent.keyDown(tabs[2], { key: "Delete" });
+		expect(store.tabsFor("session-a").map((tab) => tab.key)).toEqual([other]);
+		expect(store.stopRun).not.toHaveBeenCalled();
+		expect(useWorkspaceStore.getState().previewTabs).toHaveLength(2);
 	});
 
 	it("activates a loaded tab without refetching its preview", () => {

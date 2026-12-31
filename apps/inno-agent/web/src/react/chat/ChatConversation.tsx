@@ -12,6 +12,9 @@ import { useShallow } from "zustand/react/shallow";
 import { useChatStore } from "../../stores/chat-store.js";
 import { useSettingsStore } from "../../stores/settings-store.js";
 import { useWorkspaceStore } from "../../stores/workspace-store.js";
+import { getWorkspacePrivateSkillLabel } from "../../stores/workspace-store-helpers.js";
+import { useSkillsStore } from "../../stores/skills-store.js";
+import { resolveSkillDisplayLabel } from "../../i18n/skill-descriptions.js";
 import { useAppStore } from "../../stores/app-store.js";
 import { getConversationTitle } from "./conversation-title.js";
 import { buildConversationTurns, ConversationMinimap } from "../ConversationMinimap.js";
@@ -22,7 +25,9 @@ import { ActiveAssistantTurn } from "./ActiveAssistantTurn.js";
 import { QuestionDialog } from "../QuestionDialog.js";
 import { MessageBubble } from "./MessageBubble.js";
 import { JobStreamBubbles } from "./JobStreamBubbles.js";
-import { TodoWidget, extractTodoTasks } from "./TodoWidget.js";
+import { ComposerStatusPillRow, useInspectSubagent, useSubagentOverview } from "./LiveSubagentStatusPill.js";
+import type { SubagentCardProps } from "./SubagentCard.js";
+import type { SubagentSessionOverview } from "../../types/subagent.js";
 import { answeredQuestionnaireFromTool, readRestoredQuestionPrompt } from "../../utils/questionnaire.js";
 import type { AnsweredQuestionnaireView } from "../../utils/questionnaire.js";
 import { extractMergedPrefixSteps, resolveTurnInterruptTime, traceContainsAssistantText } from "./chat-conversation-helpers.js";
@@ -71,6 +76,8 @@ interface ChatConversationProps {
 	onOpenDocument?: (file: OfficeDeliverable) => void;
 	onOpenSkill: (skillName: string) => void;
 	onOpenSession?: (sessionId: string) => void; onOpenMcp?: (serverName: string) => void;
+	onInspectSubagent?: SubagentCardProps["onInspect"];
+	subagentOverview?: SubagentSessionOverview | null;
 	onEditMessage: (message: ChatMessage) => void;
 	canRetry: boolean;
 	onRetry: () => void;
@@ -97,39 +104,16 @@ const HISTORY_TURNS_PER_FRAME = 4;
 const LIVE_HISTORY_TURNS_PER_FRAME = 2;
 const LIVE_HISTORY_INITIAL_DELAY_MS = 120;
 const SEARCH_HIGHLIGHT_MS = 3000;
-
-function LiveTodoWidget({
-	messages,
-	activeTools,
-	completedTools,
-}: {
-	messages: ChatMessage[];
-	activeTools?: ChatToolRecord[];
-	completedTools?: ChatToolRecord[];
-}) {
-	const storeTools = useChatStore(
-		useShallow((s) => ({
-			activeTools: s.activeTools,
-			completedTools: s.completedTools,
-		})),
-	);
-	const resolvedActiveTools = activeTools ?? storeTools.activeTools;
-	const resolvedCompletedTools = completedTools ?? storeTools.completedTools;
-	const todoTasks = useMemo(
-		() => extractTodoTasks({
-			messages,
-			activeTools: resolvedActiveTools,
-			completedTools: resolvedCompletedTools,
-		}),
-		[messages, resolvedActiveTools, resolvedCompletedTools],
-	);
-	return todoTasks ? <TodoWidget tasks={todoTasks} /> : null;
-}
+// Keep the 48px gutter synced with ConversationMinimap (40px wide + 8px gap)
+// and interpolate only the non-inheriting length variable so resizing past
+// 800px matches ZCode's 150ms transition without lagging the whole chat tree.
+const CONVERSATION_INSET_CLASS =
+	"[--inno-conversation-inset:16px] @min-[800px]/conversation-stage:group-has-[>[data-minimap-visible]]/conversation-stage:[--inno-conversation-inset:48px] motion-safe:transition-[--inno-conversation-inset] motion-safe:duration-150 motion-safe:ease-out";
 
 const SettledMessageRow = memo(function SettledMessageRow({
 	turnIndex, message, collapseUserToFirstLine, availableModels, taskProcessDisplay, onCancelPendingSteer,
 	animateEntry, liveBodies, renderSettledSteers, showChannel, resolveAttachmentUrl, onOpenAttachment,
-	onOpenSkill, onOpenSession, onOpenMcp, onEdit, showRetry, showActions, followedByRestoredAnswer, resumedQuestionTurn,
+	onOpenSkill, onOpenSession, onOpenMcp, onInspectSubagent, subagentOverview, resolveSkillLabel, onEdit, showRetry, showActions, followedByRestoredAnswer, resumedQuestionTurn,
 	hidePreloadedSkills, interruptedAt, prependedTraceSteps, cancelledQuestions, answeredQuestionnaires,
 	pendingQuestion, documents, onOpenDocument, onRetry,
 }: {
@@ -147,6 +131,9 @@ const SettledMessageRow = memo(function SettledMessageRow({
 	onOpenAttachment: (file: AttachmentRef) => void;
 	onOpenSkill: (skillName: string) => void;
 	onOpenSession?: (sessionId: string) => void; onOpenMcp?: (serverName: string) => void;
+	onInspectSubagent?: SubagentCardProps["onInspect"];
+	subagentOverview?: SubagentSessionOverview | null;
+	resolveSkillLabel?: (skillName: string) => string;
 	onEdit?: (message: ChatMessage) => void;
 	showRetry: boolean;
 	showActions: boolean;
@@ -173,13 +160,13 @@ const SettledMessageRow = memo(function SettledMessageRow({
 		[pendingQuestion],
 	);
 	return (
-		<div className={`inno-history-message-row [contain:layout_style]${!liveBodies && !pendingQuestion ? " [content-visibility:auto] [contain-intrinsic-size:auto_160px]" : ""}`} data-conversation-turn={turnIndex} data-entry-id={message.entryId}>
+		<div className={`inno-history-message-row [contain:layout_style]${!liveBodies && !pendingQuestion && message.role !== "user" ? " [content-visibility:auto] [contain-intrinsic-size:auto_160px]" : ""}`} data-conversation-turn={turnIndex} data-entry-id={message.entryId}>
 			<MessageBubble
 				message={message} collapseUserToFirstLine={collapseUserToFirstLine} availableModels={availableModels}
 				taskProcessDisplay={taskProcessDisplay} onCancelPendingSteer={onCancelPendingSteer}
 				animateEntry={animateEntry} liveBodies={liveBodies} renderSettledSteers={renderSettledSteers}
 				showChannel={showChannel} resolveAttachmentUrl={resolveAttachmentUrl} onOpenAttachment={onOpenAttachment}
-				onOpenSkill={onOpenSkill} onOpenSession={onOpenSession} onOpenMcp={onOpenMcp} onEdit={onEdit} showRetry={showRetry} showActions={showActions}
+				onOpenSkill={onOpenSkill} resolveSkillLabel={resolveSkillLabel} onOpenSession={onOpenSession} onOpenMcp={onOpenMcp} onInspectSubagent={onInspectSubagent} subagentOverview={subagentOverview} onEdit={onEdit} showRetry={showRetry} showActions={showActions}
 				restoredQuestionContext={followedByRestoredAnswer || Boolean(cancelledQuestions?.length)}
 				resumedQuestionTurn={resumedQuestionTurn} hidePreloadedSkills={hidePreloadedSkills}
 				interruptedAt={interruptedAt} prependedTraceSteps={prependedTraceSteps} cancelledQuestions={cancelledQuestions}
@@ -209,7 +196,7 @@ export const ChatConversation = memo(function ChatConversation({
 	onOpenAttachment,
 	onOpenDocument,
 	onOpenSkill,
-	onOpenSession, onOpenMcp,
+	onOpenSession, onOpenMcp, onInspectSubagent: onInspectSubagentProp, subagentOverview: subagentOverviewProp,
 	onEditMessage,
 	canRetry,
 	onRetry,
@@ -222,9 +209,13 @@ export const ChatConversation = memo(function ChatConversation({
 	workspaceCollapsed = false,
 	sidebarCollapsed = false,
 }: ChatConversationProps) {
-	const { t } = useTranslation();
+	const { t, i18n } = useTranslation();
 	const transition = useUITransition("layout");
 	const mode = useAppStore((s) => s.workspaceMode);
+	const hookInspectSubagent = useInspectSubagent(sessionId);
+	const hookSubagentOverview = useSubagentOverview(sessionId);
+	const handleInspectSubagent = onInspectSubagentProp ?? hookInspectSubagent;
+	const subagentOverview = subagentOverviewProp !== undefined ? subagentOverviewProp : hookSubagentOverview;
 	const titleIsTab = Boolean(desktopHeaderHost) && mode === "full";
 	const [showHistoryLoading, setShowHistoryLoading] = useState(false);
 	useEffect(() => {
@@ -659,6 +650,8 @@ export const ChatConversation = memo(function ChatConversation({
 		return false;
 	}, [chat.messages]);
 	const activeWorkspaceId = useWorkspaceStore((s) => s.activeWorkspaceId);
+	const skillDisplayCopies = useSkillsStore((s) => s.displayCopies);
+	const resolveSkillLabel = useCallback((slug: string) => resolveSkillDisplayLabel(slug, getWorkspacePrivateSkillLabel(activeWorkspaceId, slug), i18n?.language ?? "zh-CN", skillDisplayCopies[slug]), [activeWorkspaceId, i18n?.language, skillDisplayCopies]);
 	const { availableModels, taskProcessDisplay } = useSettingsStore(
 		useShallow((s) => ({
 			availableModels: s.settings?.availableModels ?? s.settings?.configuredModels ?? EMPTY_MODELS,
@@ -722,12 +715,12 @@ export const ChatConversation = memo(function ChatConversation({
 		<section className="relative flex h-full min-h-0 min-w-0 flex-col overflow-clip bg-[var(--inno-chat-bg)]">
 			{topOverlay}
 			{renderedConversationHeader}
-			<div className="conversation-stage @container/conversation-stage relative flex-1 min-h-0 [--inno-conversation-composer-bottom:env(safe-area-inset-bottom,0px)]">
+			<div className="conversation-stage group/conversation-stage @container/conversation-stage relative flex-1 min-h-0 [--inno-conversation-composer-bottom:env(safe-area-inset-bottom,0px)]">
 				{queuePanel}
 				<div
 					ref={scrollRef}
 					onScroll={onScroll}
-					className="chat-scroll inno-scroll-corner-fade h-full min-h-0 overflow-y-scroll px-4 pt-4 @min-[800px]/conversation-stage:px-12"
+					className={`chat-scroll inno-scroll-corner-fade h-full min-h-0 overflow-y-scroll px-[var(--inno-conversation-inset)] pt-4 ${CONVERSATION_INSET_CLASS}`}
 				>
 					<div ref={historyContentRef} data-conversation-content data-edit-disabled={chat.isSending || chat.pendingQuestion ? "true" : undefined} className="mx-auto flex w-full min-w-0 max-w-6xl flex-col gap-3">
 						{showHistoryLoading && chat.isLoadingHistory && chat.messages.length === 0 ? (
@@ -791,8 +784,8 @@ export const ChatConversation = memo(function ChatConversation({
 											collapseUserToFirstLine={collapseUserMessages}
 											resolveAttachmentUrl={resolveAttachmentUrl}
 											onOpenAttachment={onOpenAttachment}
-											onOpenSkill={onOpenSkill}
-											onOpenSession={onOpenSession} onOpenMcp={onOpenMcp}
+											onOpenSkill={onOpenSkill} resolveSkillLabel={resolveSkillLabel}
+											onOpenSession={onOpenSession} onOpenMcp={onOpenMcp} onInspectSubagent={handleInspectSubagent} subagentOverview={subagentOverview}
 											taskProcessDisplay={taskProcessDisplay}
 											onCancelPendingSteer={cancelPendingSteer}
 											showRetry={canRetry && index === retryOwnerIndex}
@@ -829,8 +822,8 @@ export const ChatConversation = memo(function ChatConversation({
 										showChannel={multiChannel}
 										resolveAttachmentUrl={resolveAttachmentUrl}
 										onOpenAttachment={onOpenAttachment}
-										onOpenSkill={onOpenSkill}
-										onOpenSession={onOpenSession} onOpenMcp={onOpenMcp}
+										onOpenSkill={onOpenSkill} resolveSkillLabel={resolveSkillLabel}
+										onOpenSession={onOpenSession} onOpenMcp={onOpenMcp} onInspectSubagent={handleInspectSubagent} subagentOverview={subagentOverview}
 										onEdit={onEditMessage}
 										showRetry={canRetry && index === retryOwnerIndex}
 										showActions={showActions}
@@ -863,8 +856,8 @@ export const ChatConversation = memo(function ChatConversation({
 										liveAnsweredQuestionnaires={lastTurnStart !== null ? traceTurnPresentation.restoredQuestionnairesByTurnStart.get(lastTurnStart) : undefined}
 										resolveAttachmentUrl={resolveAttachmentUrl}
 										onOpenAttachment={onOpenAttachment}
-										onOpenSkill={onOpenSkill}
-										onOpenSession={onOpenSession} onOpenMcp={onOpenMcp}
+										onOpenSkill={onOpenSkill} resolveSkillLabel={resolveSkillLabel}
+										onOpenSession={onOpenSession} onOpenMcp={onOpenMcp} onInspectSubagent={handleInspectSubagent} subagentOverview={subagentOverview}
 										taskProcessDisplay={taskProcessDisplay}
 										onCancelPendingSteer={cancelPendingSteer}
 									/>,
@@ -928,12 +921,12 @@ export const ChatConversation = memo(function ChatConversation({
 								? "top-0 [background:linear-gradient(to_bottom,transparent_0,transparent_16px,var(--inno-chat-bg)_28px)]"
 								: wsError
 									? "top-0 [background:linear-gradient(to_bottom,transparent_0,var(--inno-chat-bg)_20px)]"
-									: "top-1/2 [background:linear-gradient(to_bottom,transparent,var(--inno-chat-bg)_32%)] group-has-[.inno-todo-widget]/composer-layer:top-0 group-has-[.inno-todo-widget]/composer-layer:[background:linear-gradient(to_bottom,transparent_0,transparent_12px,var(--inno-chat-bg)_34px)]"
+									: "top-1/2 [background:linear-gradient(to_bottom,transparent,var(--inno-chat-bg)_32%)] group-has-[.inno-todo-widget,.inno-subagent-pill]/composer-layer:top-0 group-has-[.inno-todo-widget,.inno-subagent-pill]/composer-layer:[background:linear-gradient(to_bottom,transparent_0,transparent_12px,var(--inno-chat-bg)_34px)]"
 						}`}
 						aria-hidden="true"
 					/>
 					{showLatestButton ? (
-						<div className="inno-latest-row absolute inset-x-0 bottom-[calc(100%+12px)] z-[4] flex justify-center pointer-events-none">
+						<div className="inno-latest-row absolute inset-x-0 bottom-[calc(100%+12px)] z-[2] flex justify-center pointer-events-none">
 							<button
 								type="button"
 								className="inno-latest-button relative inline-flex items-center justify-center w-[30px] h-[30px] p-0 border border-inno-border rounded-full bg-inno-surface shadow-inno-soft text-inno-text-muted pointer-events-auto cursor-pointer transition-[color,background-color,border-color] duration-[var(--inno-dur-fast)] ease-inno-out hover:border-inno-border-strong hover:bg-inno-surface-muted hover:text-inno-text data-[active=true]:border-transparent data-[active=true]:hover:border-transparent"
@@ -950,13 +943,13 @@ export const ChatConversation = memo(function ChatConversation({
 							</button>
 						</div>
 					) : null}
-					<div className="inno-conversation-composer-content relative z-[1] pointer-events-none mx-auto w-[calc(100%-2rem)] max-w-6xl @min-[800px]/conversation-stage:w-[calc(100%-6rem)] [&>*]:pointer-events-auto">
+					<div className={`inno-conversation-composer-content relative z-[4] pointer-events-none mx-auto w-[calc(100%_-_2_*_var(--inno-conversation-inset))] max-w-6xl [&>*]:pointer-events-auto ${CONVERSATION_INSET_CLASS}`}>
 						{busyBlocker ? (
 							<div className="inno-conversation-status flow-root">
 								{busyBlocker}
 							</div>
 						) : null}
-						<LiveTodoWidget messages={chat.messages} activeTools={chat.activeTools} completedTools={chat.completedTools} />
+						<ComposerStatusPillRow messages={chat.messages} activeTools={chat.activeTools} completedTools={chat.completedTools} />
 						{wsError ? <p className="mb-2 text-xs text-[var(--inno-danger)]">{wsError}</p> : null}
 						<div className="inno-conversation-composer-wrap relative isolate [&>.inno-composer]:relative [&>.inno-composer]:z-[1]">
 							{composer}

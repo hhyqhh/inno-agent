@@ -67,6 +67,7 @@ import type { WorkspacesRouteContext } from "./server/routes/workspaces.js";
 import type { ChatRouteContext } from "./server/routes/chat.js";
 import type { BtwRouteContext } from "./server/routes/btw.js";
 import { registerRoutes } from "./server/routes/index.js";
+import { SubagentEventHub } from "./server/subagent-event-hub.js";
 import { SkillDisplayCopyService } from "./server/skill-display-copy.js";
 import {
 	parseSessionContent,
@@ -147,6 +148,7 @@ export function createServerApp(options: ServerAppOptions): ServerApp {
 	const eventLoopMonitor = new EventLoopDelayMonitor(20);
 	eventLoopMonitor.start();
 
+	const subagentEventHub = new SubagentEventHub();
 	let mcpHub: McpHub | null = null;
 	let ownedWorkerPool: WorkerPoolExecutor | null = null;
 	const workerConfigSync = createWorkerConfigSyncTracker({
@@ -397,6 +399,9 @@ export function createServerApp(options: ServerAppOptions): ServerApp {
 				scheduleSkillsReload,
 				getMasterL3Store,
 				sessionFileFromId,
+				onSubagentEvent: (sessionId, eventType, hint) => {
+					subagentEventHub.publish(sessionId, eventType, hint);
+				},
 				onHandlesChanged: (handles) => {
 					if ("mcpHub" in handles) mcpHub = handles.mcpHub ?? null;
 					if ("lastMcpEnabled" in handles) workerConfigSync.setMcpEnabledBaseline(handles.lastMcpEnabled);
@@ -627,6 +632,12 @@ export function createServerApp(options: ServerAppOptions): ServerApp {
 				btw: btwCtx,
 				chat: chatCtx,
 				skills: skillsCtx,
+				subagents: {
+					sessionDir: paths.sessionDir,
+					configStore,
+					eventHub: subagentEventHub,
+					sessionFileFromId: sessionFileFromIdAsync,
+				},
 				wiki: wikiCtx,
 			});
 		},
@@ -643,6 +654,7 @@ export function createServerApp(options: ServerAppOptions): ServerApp {
 	permissionBridge.setPersistence(createPermissionBridgePersistence(() => stateDb));
 
 	function cleanupSync(): void {
+		subagentEventHub.clear();
 		skillsReloader.cancel();
 		eventLoopMonitor.stop();
 		questionBridge.setPersistence(null);

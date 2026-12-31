@@ -14,6 +14,8 @@ import { MarkdownFullscreenDialog } from "../markdown/shared.js";
 import { AnsweredQuestionCard, CancelledQuestionCard } from "./AnsweredQuestionCard.js";
 import { IconButton, Popover, PopoverContent, PopoverTrigger, useCopyText } from "../ui/index.js";
 import { AgentTraceTimeline } from "./AgentTraceTimeline.js";
+import type { SubagentSessionOverview } from "../../types/subagent.js";
+import type { SubagentCardProps } from "./SubagentCard.js";
 import { ModelSwitchDivider } from "./ModelSwitchDivider.js";
 import { UserMessageContent, type AttachmentOpenHandler, type AttachmentUrlResolver } from "./UserMessageContent.js";
 import { finalizeTraceSteps, hasVisibleTraceSteps, parseTraceTime, traceStepsFromEvents, traceStepsFromLegacy, traceTerminalState } from "../../utils/chat-trace.js";
@@ -300,7 +302,7 @@ const AssistantTimelineContent = memo(function AssistantTimelineContent({ conten
 	);
 });
 
-export const MessageBubble = memo(function MessageBubble({ message, showChannel, collapseUserToFirstLine = false, availableModels, taskProcessDisplay, onCancelPendingSteer, resolveAttachmentUrl, onOpenAttachment, onOpenSkill, onOpenSession, onOpenMcp, onEdit, showRetry, showActions = true, restoredQuestionContext = false, resumedQuestionTurn = false, hidePreloadedSkills = false, interruptedAt, prependedTraceSteps, cancelledQuestions, answeredQuestionnaires: suppliedQuestionnaires, animateEntry = true, animateStreamingText = true, liveBodies = false, animateSettleOnMount = false, renderSettledSteers = false, isStreaming = false, isQueued = false, openUiEnabled = false, pendingQuestion, trailingCard, resultContent, onRetry }: {
+export const MessageBubble = memo(function MessageBubble({ message, showChannel, collapseUserToFirstLine = false, availableModels, taskProcessDisplay, onCancelPendingSteer, resolveAttachmentUrl, onOpenAttachment, onOpenSkill, resolveSkillLabel, onOpenSession, onOpenMcp, onInspectSubagent, subagentOverview, onEdit, showRetry, showActions = true, restoredQuestionContext = false, resumedQuestionTurn = false, hidePreloadedSkills = false, interruptedAt, prependedTraceSteps, cancelledQuestions, answeredQuestionnaires: suppliedQuestionnaires, animateEntry = true, animateStreamingText = true, liveBodies = false, animateSettleOnMount = false, renderSettledSteers = false, isStreaming = false, isQueued = false, openUiEnabled = false, pendingQuestion, trailingCard, resultContent, onRetry }: {
 	message: ChatMessage;
 	showChannel?: boolean;
 	/** Render user messages as their first line only (job-prompt turns in
@@ -320,10 +322,13 @@ export const MessageBubble = memo(function MessageBubble({ message, showChannel,
 	onOpenAttachment?: AttachmentOpenHandler;
 	/** Open the right-side skill detail panel for a sent skill bubble. */
 	onOpenSkill?: (skillName: string) => void;
+	resolveSkillLabel?: (skillName: string) => string;
 	/** Switch to a referenced historical conversation when its bubble is clicked. */
 	onOpenSession?: (sessionId: string) => void;
 	/** Open MCP settings when a sent MCP bubble is clicked. */
 	onOpenMcp?: (serverName: string) => void;
+	onInspectSubagent?: SubagentCardProps["onInspect"];
+	subagentOverview?: SubagentSessionOverview | null;
 	/** Restore a persisted Web user message and branch from that turn. */
 	onEdit?: (message: ChatMessage) => void;
 	/** Show the retry action in this message's action row. */
@@ -453,6 +458,7 @@ export const MessageBubble = memo(function MessageBubble({ message, showChannel,
 							resolveUrl={resolveAttachmentUrl}
 							onOpenFile={onOpenAttachment}
 							onOpenSkill={onOpenSkill}
+							resolveSkillLabel={resolveSkillLabel}
 							onOpenSession={onOpenSession}
 							onOpenMcp={onOpenMcp}
 							collapseToFirstLine={collapseContent}
@@ -638,8 +644,11 @@ export const MessageBubble = memo(function MessageBubble({ message, showChannel,
 							resolveAttachmentUrl={resolveAttachmentUrl}
 							onOpenAttachment={onOpenAttachment}
 							onOpenSkill={onOpenSkill}
+							resolveSkillLabel={resolveSkillLabel}
 							onOpenSession={onOpenSession}
 							onOpenMcp={onOpenMcp}
+							onInspectSubagent={onInspectSubagent}
+							subagentOverview={subagentOverview}
 							taskProcessDisplay={taskProcessDisplay}
 							onCancelPendingSteer={onCancelPendingSteer}
 						/>

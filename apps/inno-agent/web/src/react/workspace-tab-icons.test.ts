@@ -14,8 +14,24 @@ const mockT = ((key: string, fallback?: string | Record<string, unknown>) =>
 	typeof fallback === "string" ? fallback : key) as unknown as TFunction;
 
 describe("workspace-tab-icons", () => {
-	it("bundles all 13 gradient SVG icons under public/tab-icons/ and passes SVG hygiene", async () => {
-		expect(WORKSPACE_TAB_ICON_ORDER).toHaveLength(13);
+	it("finds subagent tabs by label, type and agent in the switcher", () => {
+		let closed = "";
+		const entries = buildSwitcherEntries({
+			orderedTabKeys: ["key"], conversationTab: false, conversationTitle: "", fileTabs: [],
+			streamingPreview: null, btwTabs: [], terminalTabs: [], terminalTabTitle: () => "", workspaces: [],
+			subagentTabs: [{ key: "key", agent: "scout", label: "README", status: "running" }],
+			t: mockT, onClosePreview: () => {}, onCloseStream: () => {}, onCloseBtw: () => {}, onCloseTerminal: () => {},
+			onCloseSubagent: (key) => { closed = key; },
+		});
+		for (const query of ["scout", "readme", "子代理", "subagent"]) {
+			expect(filterAndSortSwitcherEntries(entries, query, "group", new Map())[0]?.iconKind).toBe("subagent");
+		}
+		entries[0].onClose?.();
+		expect(closed).toBe("key");
+	});
+
+	it("bundles all 14 gradient SVG icons under public/tab-icons/ and passes SVG hygiene", async () => {
+		expect(WORKSPACE_TAB_ICON_ORDER).toHaveLength(14);
 		const dir = new URL("../../public/tab-icons/", import.meta.url);
 		for (const id of WORKSPACE_TAB_ICON_ORDER) {
 			expect(WORKSPACE_TAB_ICONS[id]).toBe(`/tab-icons/${id}.svg`);

@@ -19,6 +19,7 @@ export type WorkspaceTabIconKind =
 	| "chat"
 	| "ask"
 	| "terminal"
+	| "subagent"
 	| "start"
 	| WorkspaceFileIconKind;
 
@@ -26,6 +27,7 @@ export const WORKSPACE_TAB_ICON_ORDER: readonly WorkspaceTabIconKind[] = [
 	"chat",
 	"ask",
 	"terminal",
+	"subagent",
 	"start",
 	"doc",
 	"sheet",
@@ -43,6 +45,7 @@ export const WORKSPACE_TAB_ICONS: Record<WorkspaceTabIconKind, string> = {
 	chat: `${TAB_ICON_DIR}/chat.svg`,
 	ask: `${TAB_ICON_DIR}/ask.svg`,
 	terminal: `${TAB_ICON_DIR}/terminal.svg`,
+	subagent: `${TAB_ICON_DIR}/subagent.svg`,
 	start: `${TAB_ICON_DIR}/start.svg`,
 	doc: `${TAB_ICON_DIR}/doc.svg`,
 	sheet: `${TAB_ICON_DIR}/sheet.svg`,
@@ -54,6 +57,12 @@ export const WORKSPACE_TAB_ICONS: Record<WorkspaceTabIconKind, string> = {
 	image: `${TAB_ICON_DIR}/image.svg`,
 	file: `${TAB_ICON_DIR}/file.svg`,
 };
+
+export const SUBAGENT_MODE_ICONS = {
+	parallel: `${TAB_ICON_DIR}/subagent-parallel.svg`,
+	chain: `${TAB_ICON_DIR}/subagent-chain.svg`,
+	workflow: `${TAB_ICON_DIR}/subagent-workflow.svg`,
+} as const;
 
 const DOC_EXTENSIONS = new Set(["doc", "docx", "rtf", "odt"]);
 const PDF_EXTENSIONS = new Set(["pdf"]);
@@ -161,6 +170,7 @@ export const TAB_TYPE_SEARCH_KEYWORDS: Record<WorkspaceTabIconKind, readonly str
 	chat: ["chat", "conversation", "会话", "对话"],
 	ask: ["ask", "btw", "quick ask", "随便问问"],
 	terminal: ["terminal", "shell", "终端"],
+	subagent: ["subagent", "agent", "delegate", "worker", "子代理", "子任务"],
 	start: ["start", "home", "起始页"],
 	doc: ["doc", "docx", "word", "document", "word 文档", "文档"],
 	sheet: ["sheet", "excel", "xls", "xlsx", "csv", "spreadsheet", "表格"],

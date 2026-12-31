@@ -7,6 +7,10 @@
  */
 import type { ImageContent } from "@earendil-works/pi-ai";
 import type { InnoConfig } from "../config.js";
+import type {
+	SubagentRpcMethod,
+	SubagentRpcResult,
+} from "../shared/subagent-protocol.js";
 import type { SessionContextUsage } from "../shared/context-usage.js";
 import type { StreamEventCallback } from "./pi-session-runtime.js";
 import type { PromptRunLifecycle } from "./prompt-queue.js";
@@ -66,6 +70,13 @@ export interface AgentExecutor {
 	steerPromptForTurnToken(token: string, prompt: string, images?: ImageContent[], attachmentContext?: string, steerId?: string): Promise<boolean>;
 	cancelSteerForTurnToken(token: string, steerId: string): Promise<boolean>;
 	abortJobPromptInSession(sessionPath: string): Promise<boolean>;
+	callSubagentRpc?(
+		sessionId: string,
+		sessionPath: string,
+		method: SubagentRpcMethod,
+		params?: Record<string, unknown>,
+		opts?: { timeoutMs?: number },
+	): Promise<SubagentRpcResult>;
 	branchSessionBeforeUserMessage(
 		sessionPath: string,
 		entryId: string,

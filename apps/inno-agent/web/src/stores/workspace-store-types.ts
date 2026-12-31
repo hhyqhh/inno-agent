@@ -45,6 +45,14 @@ const WORKSPACE_TERMINAL_TAB_PREFIX = "/__inno_terminal__/";
 export function terminalTabKey(tabId: string): string { return `${WORKSPACE_TERMINAL_TAB_PREFIX}${tabId}`; }
 export function isTerminalTabKey(key: string): boolean { return key.startsWith(WORKSPACE_TERMINAL_TAB_PREFIX); }
 export function terminalTabIdFromKey(key: string): string { return key.slice(WORKSPACE_TERMINAL_TAB_PREFIX.length); }
+const WORKSPACE_SUBAGENT_TAB_PREFIX = "/__inno_subagent__/";
+export function subagentTabKey(runId: string, childId?: string, index?: number, sessionId?: string): string {
+	const r = (sessionId ? "s/" + encodeURIComponent(sessionId) + "/" : "") + encodeURIComponent(runId);
+	if (childId) return `${WORKSPACE_SUBAGENT_TAB_PREFIX}${r}/c/${encodeURIComponent(childId)}`;
+	if (index !== undefined) return `${WORKSPACE_SUBAGENT_TAB_PREFIX}${r}/i/${index}`;
+	return `${WORKSPACE_SUBAGENT_TAB_PREFIX}${r}`;
+}
+export function isSubagentTabKey(key: string): boolean { return key.startsWith(WORKSPACE_SUBAGENT_TAB_PREFIX); }
 
 export function isStartTabKey(key: string | null | undefined): boolean {
 	return typeof key === "string" && key.startsWith(WORKSPACE_START_TAB);
@@ -61,7 +69,7 @@ export interface RecentWorkspaceFile {
 	openedAt: number;
 }
 
-export type WorkspaceSurface = "conversation" | "preview" | "btw" | "terminal";
+export type WorkspaceSurface = "conversation" | "preview" | "btw" | "terminal" | "subagent";
 export type WordEditCloseGuard = (tabKey: string) => boolean;
 
 export const emptyFilePreview = (): FilePreviewState => ({

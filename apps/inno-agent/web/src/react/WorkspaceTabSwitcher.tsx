@@ -20,6 +20,7 @@ import {
 	type SwitcherEntry,
 	type SwitcherFileTabInput,
 	type SwitcherStreamingPreviewInput,
+	type SwitcherSubagentTab,
 	type TabGroupKey,
 	type TabSortMode,
 } from "./workspace-tab-switcher-model.js";
@@ -50,6 +51,8 @@ export interface WorkspaceTabSwitcherProps {
 	streamingPreview: SwitcherStreamingPreviewInput | null;
 	btwTabs: readonly SwitcherBtwTabInput[];
 	terminalTabs: readonly TerminalTabSnapshot[];
+	subagentTabs: readonly SwitcherSubagentTab[];
+	onCloseSubagent: (key: string) => void;
 	btwTabTitle?: (tab: BtwTabState) => string;
 	terminalTabTitle: (tab: TerminalTabSnapshot) => string;
 	workspaces: readonly { id: string; name: string }[];
@@ -126,6 +129,8 @@ export const WorkspaceTabSwitcher = memo(function WorkspaceTabSwitcher({
 	streamingPreview,
 	btwTabs,
 	terminalTabs,
+	subagentTabs,
+	onCloseSubagent,
 	btwTabTitle,
 	terminalTabTitle,
 	workspaces,
@@ -218,6 +223,8 @@ export const WorkspaceTabSwitcher = memo(function WorkspaceTabSwitcher({
 				streamingPreview,
 				btwTabs,
 				terminalTabs,
+				subagentTabs,
+				onCloseSubagent,
 				btwTabTitle,
 				terminalTabTitle,
 				workspaces,
@@ -244,6 +251,8 @@ export const WorkspaceTabSwitcher = memo(function WorkspaceTabSwitcher({
 			t,
 			terminalTabTitle,
 			terminalTabs,
+			subagentTabs,
+			onCloseSubagent,
 			workspaces,
 		],
 	);
@@ -277,6 +286,7 @@ export const WorkspaceTabSwitcher = memo(function WorkspaceTabSwitcher({
 		files: t("workspaceTabs.filesAndPages", "文件与页面"),
 		ask: t("btw.title"),
 		terminal: t("terminal.title"),
+		subagent: t("subagent.pane.tabPrefix", "子代理"),
 	};
 
 	const sortLabels: Record<TabSortMode, string> = {

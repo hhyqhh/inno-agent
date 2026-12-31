@@ -202,6 +202,7 @@ export const UpdateMcpServerSchema = openObj({
 	bearerToken: opt(str()),
 	bearerTokenEnv: opt(str()),
 	disabled: opt(bool()),
+	icon: opt(str()),
 });
 
 export const PatchMcpServerSchema = openObj({
@@ -277,4 +278,18 @@ export const ArchiveRunRequestSchema = openObj({
 export const WikiPageWriteSchema = openObj({
 	path: opt(str()),
 	content: opt(str()),
+});
+
+// --- Subagent observation & control routes ---
+
+export const SubagentStopRequestSchema = openObj({
+	interrupt: opt(bool()),
+	childId: opt(str()),
+	drain: opt(bool()),
+});
+
+export const SubagentSteerRequestSchema = openObj({
+	message: opt(str()),
+	index: opt(num()),
+	mode: opt(oneOf(["steer", "follow_up", "auto"])),
 });

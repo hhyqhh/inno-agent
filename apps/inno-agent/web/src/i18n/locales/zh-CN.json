@@ -2441,8 +2441,8 @@
 			"sessionReloadHint": "已保存，新对话将自动生效。"
 		},
 		"subagents": {
-			"title": "子代理 (Subagents)",
-			"description": "允许 Agent 派生子代理并行处理调研、代码或文档子任务，减少主对话上下文压力。",
+			"title": "子代理",
+			"description": "Inno Agent 可将任务分给多个子代理。点击对话中的任务卡片查看执行记录，或在输入框上方管理进度。",
 			"restartHint": "更改将在重启后生效。",
 			"sessionReloadHint": "已保存，新对话将自动生效。"
 		},
@@ -2724,6 +2724,8 @@
 			"configError": "托管配置文件解析失败：{{error}}",
 			"externalSource": "外部来源（只读）",
 			"nameLabel": "服务器名称",
+			"iconLabel": "图标",
+			"iconAuto": "自动推荐",
 			"jsonConfigLabel": "服务器配置（JSON）",
 			"transportLabel": "连接方式",
 			"commandLabel": "启动命令",
@@ -2946,7 +2948,98 @@
 			"saveFailed": "保存失败，已恢复上次配置"
 		}
 	},
+	"subagent": {
+		"pane": {
+			"tabPrefix": "子代理",
+			"unavailable": "状态暂不可用",
+			"pauseGroup": "暂停整组任务",
+			"confirmPause": "暂停会影响同组的其他任务。确定暂停整组任务吗？",
+			"pauseConfirm": "暂停",
+			"expandTask": "展开",
+			"sendFailed": "发送失败，请重试。",
+			"result": "任务结果",
+			"copyResult": "复制结果",
+			"history": "执行记录",
+			"waiting": "正在等待子代理输出…",
+			"latest": "回到最新记录",
+			"pausedHint": "可在主对话中让 Inno Agent 继续这项任务。",
+			"requestedModel": "请求模型：{{model}}",
+			"turns": "{{count}} 轮",
+			"tools": "{{count}} 次工具调用",
+			"refresh": "刷新子代理状态",
+			"pause": "暂停（可继续）",
+			"stop": "停止运行",
+			"confirmStopTitle": "停止子代理",
+			"confirmStop": "确定停止该子代理吗？停止后无法恢复，仅可重新委派。",
+			"stopConfirmBtn": "停止",
+			"delegatedTask": "委派任务",
+			"taskUnavailable": "任务说明不可用或该子代理继承自主对话分支。",
+			"truncatedNotice": "内容较长，仅显示最近的记录片段。",
+			"loading": "正在加载子代理记录…",
+			"emptyTranscript": "暂无可展示的执行记录。",
+			"steerModeLabel": "发送时机",
+			"modeSteer": "立即补充",
+			"modeFollowUp": "下一轮",
+			"steerHint": "在当前任务进行时补充要求。",
+			"followHint": "等当前一轮结束后再处理。",
+			"steerSent": "已发送",
+			"recipient": "发给 {{agent}}",
+			"steerPlaceholder": "给 {{agent}} 补充指令…",
+			"send": "发送",
+			"notFound": "该子代理已停止或记录已不可用，请回到主对话查看结果或重新委派。"
+		}
+	},
 	"chat": {
+		"subagent": {
+			"toolsUnit": "工具",
+			"inspect": "详情",
+			"inspectChild": "查看子代理详情",
+			"parallelSummary": "并行子任务 · {{count}} 项",
+			"workflowSummary": "工作流 · {{count}} 步",
+			"chainSummary": "串联子任务 · {{count}} 步",
+			"singleFallback": "子代理任务",
+			"mode": {
+				"parallel": "并行",
+				"workflow": "工作流",
+				"chain": "串联"
+			},
+			"progressCount": "已完成 {{done}} / {{total}}",
+			"failedCount": "{{failed}} 失败 · {{done}} 完成",
+			"showMoreChildren": "展开其余 {{count}} 个子代理",
+			"stop": "停止子代理",
+			"dismissPill": "收起子代理状态",
+			"status": {
+				"running": "运行中",
+				"queued": "排队中",
+				"waiting": "待回应",
+				"paused": "已暂停",
+				"completed": "已完成",
+				"failed": "失败",
+				"stopped": "已停止"
+			},
+			"pill": {
+				"prefix": "子代理",
+				"waiting": "{{count}} 待回应",
+				"running": "{{count}} 运行中",
+				"failed": "{{failed}} 失败 · {{done}} 完成",
+				"paused": "{{count}} 已暂停",
+				"completed": "已完成 {{count}}",
+				"stopped": "{{count}} 已停止",
+				"queued": "{{count}} 排队中",
+				"search": "搜索子代理…",
+				"noMatch": "没有匹配的子代理",
+				"confirmOne": "停止「{{name}}」？",
+				"confirmAll": "停止这 {{count}} 项任务？",
+				"stopSent": "已请求停止",
+				"stopError": "{{count}} 项停止请求失败",
+				"stopAll": "全部停止",
+				"footerHint": "点击查看执行记录"
+			},
+			"group": {
+				"running": "进行中（{{count}}）",
+				"ended": "已结束（{{count}}）"
+			}
+		},
 		"welcomePlaceholder": "有什么想学习或实践的？发送消息开始…",
 		"unavailableSkillRemovedNotice": "已移除当前工作区不可用的技能「{{name}}」",
 		"unavailableSkillsRemovedNotice": "已移除当前工作区不可用的技能：{{names}}",
@@ -3267,6 +3360,46 @@
 					"completed": "已委派子任务",
 					"failed": "子任务失败"
 				},
+				"subagentAgents": {
+					"running": "正在查看可用子代理",
+					"completed": "已查看可用子代理",
+					"failed": "查看可用子代理失败"
+				},
+				"subagentStatus": {
+					"running": "正在查看子任务状态",
+					"completed": "已查看子任务状态",
+					"failed": "查看子任务状态失败"
+				},
+				"subagentSteer": {
+					"running": "正在向子任务发送纠偏",
+					"completed": "已发送子任务纠偏",
+					"failed": "发送子任务纠偏失败"
+				},
+				"subagentResume": {
+					"running": "正在继续子任务",
+					"completed": "已继续子任务",
+					"failed": "继续子任务失败"
+				},
+				"subagentStop": {
+					"running": "正在停止子任务",
+					"completed": "已请求停止子任务",
+					"failed": "停止子任务失败"
+				},
+				"subagentWait": {
+					"running": "正在等待子任务完成",
+					"completed": "等待子任务完成",
+					"failed": "等待子任务失败"
+				},
+				"subagentReply": {
+					"running": "正在回复子任务提问",
+					"completed": "已回复子任务提问",
+					"failed": "回复子任务提问失败"
+				},
+				"subagentWorkflow": {
+					"running": "正在运行子任务工作流",
+					"completed": "已运行子任务工作流",
+					"failed": "子任务工作流失败"
+				},
 				"askQuestion": {
 					"running": "正在向你提问",
 					"completed": "已向你提问",
@@ -3483,6 +3616,17 @@
 			"emptyTurn": "此轮暂无文字内容"
 		},
 		"todo": {
+			"title": "任务",
+			"running": "进行中",
+			"pending": "待开始",
+			"completed": "已完成 {{count}}",
+			"dismiss": "收起任务状态",
+			"blockedBy": "等待 {{ids}}",
+			"status": {
+				"completed": "已完成",
+				"in_progress": "进行中",
+				"pending": "待开始"
+			},
 			"progress": "第 {{current}} / {{total}} 步",
 			"allDone": "已完成 {{completed}} / {{total}} 步"
 		},

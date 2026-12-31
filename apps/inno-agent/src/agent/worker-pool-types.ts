@@ -6,6 +6,10 @@ import type { InnoConfig } from "../config.js";
 import type { RuntimePaths } from "../runtime.js";
 import type { SessionContextUsage } from "../shared/context-usage.js";
 import { resolveChatThinkingLevel } from "../shared/thinking-settings.js";
+import type {
+	SubagentEventHint,
+	SubagentEventKind,
+} from "../shared/subagent-protocol.js";
 import type { PermissionBridge } from "./permission-bridge.js";
 import type { StreamEventCallback } from "./pi-runner.js";
 import type { ExecutionLane } from "./prompt-queue.js";
@@ -55,6 +59,8 @@ export interface WorkerPoolOptions {
 	onRefreshMasterProviders?: (config: InnoConfig) => Promise<void> | void;
 	/** Master-side observer notified for every raw AgentSessionEvent from any worker. */
 	onPromptEvent?: (event: AgentSessionEvent, sessionPath: string) => void;
+	/** Master-side observer notified when a worker emits a lightweight subagent lifecycle hint. */
+	onSubagentEvent?: (sessionId: string, eventType: SubagentEventKind, hint: SubagentEventHint) => void;
 	/** Master-side callback invoked after a turn finishes (e.g. serialized L3 indexing). */
 	onTurnFinished?: (sessionId: string, sessionPath: string) => void | Promise<void>;
 	/** Master-side callback invoked whenever a fresh context usage snapshot is captured. */

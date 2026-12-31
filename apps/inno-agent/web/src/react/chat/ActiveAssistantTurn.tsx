@@ -4,6 +4,7 @@ import { useChatStore } from "../../stores/chat-store.js";
 import { usePluginsStore } from "../../stores/plugins-store.js";
 import { useSettingsStore } from "../../stores/settings-store.js";
 import type { CancelledQuestion, ChatMessage, ChatToolRecord, ChatTraceStep, PendingPermission, PendingQuestion } from "../../types/chat.js";
+import type { SubagentSessionOverview } from "../../types/subagent.js";
 import type { TaskProcessDisplay } from "../../types/settings.js";
 import type { OfficeDeliverable } from "../../utils/office-deliverables.js";
 import { answeredQuestionnaireFromTool, type AnsweredQuestionnaireView } from "../../utils/questionnaire.js";
@@ -38,8 +39,11 @@ export interface ActiveAssistantTurnProps {
 	resolveAttachmentUrl?: AttachmentUrlResolver;
 	onOpenAttachment?: AttachmentOpenHandler;
 	onOpenSkill?: (skillName: string) => void;
+	resolveSkillLabel?: (skillName: string) => string;
 	onOpenSession?: (sessionId: string) => void;
 	onOpenMcp?: (serverName: string) => void;
+	onInspectSubagent?: (target: { runId: string; childId?: string; index?: number; agent: string; label?: string }) => void;
+	subagentOverview?: SubagentSessionOverview | null;
 	taskProcessDisplay?: TaskProcessDisplay;
 	onCancelPendingSteer?: (steerId: string) => Promise<boolean> | boolean;
 	showRetry?: boolean;
@@ -81,8 +85,11 @@ export const ActiveAssistantTurn = memo(function ActiveAssistantTurn({
 	resolveAttachmentUrl,
 	onOpenAttachment,
 	onOpenSkill,
+	resolveSkillLabel,
 	onOpenSession,
 	onOpenMcp,
+	onInspectSubagent,
+	subagentOverview,
 	taskProcessDisplay,
 	onCancelPendingSteer,
 	showRetry = false,
@@ -241,8 +248,11 @@ export const ActiveAssistantTurn = memo(function ActiveAssistantTurn({
 				resolveAttachmentUrl={resolveAttachmentUrl}
 				onOpenAttachment={onOpenAttachment}
 				onOpenSkill={onOpenSkill}
+				resolveSkillLabel={resolveSkillLabel}
 				onOpenSession={onOpenSession}
 				onOpenMcp={onOpenMcp}
+				onInspectSubagent={onInspectSubagent}
+				subagentOverview={subagentOverview}
 				taskProcessDisplay={resolvedTaskProcessDisplay}
 				onCancelPendingSteer={resolvedCancelPendingSteer}
 				showRetry={!isLive && showRetry}

@@ -6,6 +6,7 @@ import { getDesktopBridge, isDesktopApp } from "../platform/desktop-bridge.js";
 import { DESKTOP_SPLIT_BORDER_WIDTH, getEffectiveWorkspaceWidth, getSidebarLayoutWidth, hasWorkbenchSidebar, WORKSPACE_MAX_WIDTH, WORKSPACE_MIN_WIDTH, WORKSPACE_QUARTER_MIN_WIDTH } from "../stores/app-layout.js";
 import { useAppStore, type WorkspaceMode } from "../stores/app-store.js";
 import { useSettingsStore } from "../stores/settings-store.js";
+import { useSubagentStore } from "../stores/subagent-store.js";
 import { useSessionsStore } from "../stores/sessions-store.js";
 import { useTerminalStore } from "../stores/terminal-store.js";
 import { useWorkspaceStore } from "../stores/workspace-store.js";
@@ -22,6 +23,7 @@ import {
 } from "./ui/index.js";
 import { STREAMING_PREVIEW_TAB, WORKSPACE_PREVIEW_TABS_ID, WorkspacePreviewTabs } from "./WorkspacePreviewTabs.js";
 import { BtwDockedPanel } from "./BtwPanel.js";
+import { SubagentDockedPanel } from "./subagent/SubagentDockedPanel.js";
 import { TerminalDockedPanel } from "./terminal/TerminalDrawer.js";
 import {
 	clampResizeWidth,
@@ -49,7 +51,7 @@ const RESIZE_FULLSCREEN_THRESHOLD = 24;
 // Editors stay mounted under inert containers when another tab is selected.
 const ACTIVE_PPTX_VIEWPORT = "[data-pptx-viewport]:not([inert] *)";
 
-type PanelSurface = "preview" | "btw" | "terminal";
+type PanelSurface = "preview" | "btw" | "terminal" | "subagent";
 
 // Keep the default lazy wrapper at module scope so remounting after switching
 // away from btw/terminal never resets React.lazy state and flashes the skeleton.
@@ -214,8 +216,11 @@ function WorkspacePanelContent({ mode, width, onModeChange, onWidthChange, onRes
 		return wasResizing;
 	}, []);
 
-	const activePreview = useWorkspaceStore((s) => (s.streamingPreview ? STREAMING_PREVIEW_TAB : s.activePreviewPath));
 	const activeSurface = useWorkspaceStore((s) => s.activeSurface);
+	const sessionId = useSessionsStore((s) => s.currentSessionId);
+	const subagentKey = useSubagentStore((s) => activeSurface === "subagent" ? s.activeTabFor(sessionId)?.key : undefined);
+	const fileKey = useWorkspaceStore((s) => (s.streamingPreview ? STREAMING_PREVIEW_TAB : s.activePreviewPath));
+	const activePreview = activeSurface === "subagent" ? subagentKey : fileKey;
 	const terminalOpen = useTerminalStore((s) =>
 		!merged
 			? s.drawerOpen || (activeSurface === "terminal" && s.dockedTabs.length > 0)
@@ -761,6 +766,8 @@ function WorkspacePanelContent({ mode, width, onModeChange, onWidthChange, onRes
 							<BtwDockedPanel />
 						) : renderedSurface === "terminal" ? (
 							<TerminalDockedPanel />
+						) : renderedSurface === "subagent" ? (
+							<SubagentDockedPanel />
 						) : (
 							<WorkspaceBrowserContent Browser={browserComponent} onPreviewFile={onPreviewFile} showFileTree={showFileTree} />
 						)}

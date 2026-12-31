@@ -1,3 +1,5 @@
+import type { SubagentRunStatus } from "../types/subagent.js";
+import { subagentStatusLabel } from "./chat/SubagentMotionIcons.js";
 import type { TFunction } from "i18next";
 import {
 	btwTabKey,
@@ -18,10 +20,10 @@ import {
 } from "./workspace-tab-icons.js";
 
 export type TabSortMode = "order" | "recent" | "group";
-export type TabGroupKey = "chat" | "files" | "ask" | "terminal";
+export type TabGroupKey = "chat" | "files" | "ask" | "terminal" | "subagent";
 
 export const AUTO_GROUP_THRESHOLD = 7;
-export const GROUP_ORDER: readonly TabGroupKey[] = ["chat", "files", "ask", "terminal"];
+export const GROUP_ORDER: readonly TabGroupKey[] = ["chat", "subagent", "files", "ask", "terminal"];
 
 export interface SwitcherEntry {
 	key: string;
@@ -63,7 +65,17 @@ export interface SwitcherBtwTabSummary {
 
 export type SwitcherBtwTabInput = BtwTabState | SwitcherBtwTabSummary;
 
+export interface SwitcherSubagentTab {
+	key: string;
+	agent: string;
+	label?: string;
+	status?: SubagentRunStatus;
+	error?: boolean;
+}
+
 export interface BuildSwitcherEntriesInput {
+	subagentTabs?: readonly SwitcherSubagentTab[];
+	onCloseSubagent?: (key: string) => void;
 	orderedTabKeys: readonly string[];
 	conversationTab: boolean;
 	conversationTitle: string;
@@ -96,6 +108,8 @@ export function buildSwitcherEntries({
 	streamingPreview,
 	btwTabs,
 	terminalTabs,
+	subagentTabs = [],
+	onCloseSubagent,
 	btwTabTitle,
 	terminalTabTitle,
 	workspaces,
@@ -109,6 +123,7 @@ export function buildSwitcherEntries({
 	const fileTabsByKey = new Map(fileTabs.map((tab) => [previewTabKey(tab), tab] as const));
 	const btwTabsByKey = new Map(btwTabs.map((tab) => [btwTabKey(tab.id), tab] as const));
 	const terminalTabsByKey = new Map(terminalTabs.map((tab) => [terminalTabKey(tab.id), tab] as const));
+	const subagents = new Map(subagentTabs.map((tab) => [tab.key, tab] as const));
 	const fileNameCounts = new Map<string, number>();
 	for (const tab of fileTabs) {
 		if (isStartTab(tab)) continue;
@@ -193,6 +208,24 @@ export function buildSwitcherEntries({
 				closable: true,
 				closeLabel: t("files.closePreview", { name: title }),
 				onClose: () => onCloseBtw(btwTab.id),
+			});
+			continue;
+		}
+
+		const subagent = subagents.get(key);
+		if (subagent) {
+			const title = subagent.label || subagent.agent;
+			const state = subagent.error ? t("subagent.pane.unavailable", "状态暂不可用")
+				: subagent.status ? subagentStatusLabel(subagent.status, t) : t("subagent.pane.loading", "正在加载子代理记录…");
+			const subtitle = title === subagent.agent ? state : subagent.agent + " · " + state;
+			entries.push({
+				key, group: "subagent", iconKind: "subagent", title, subtitle,
+				isFile: false, isLoading: false, isDirty: false, showSubtitleByDefault: true,
+				tooltip: title + " · " + subtitle,
+				searchKeywords: TAB_TYPE_SEARCH_KEYWORDS.subagent,
+				closable: Boolean(onCloseSubagent),
+				closeLabel: t("files.closePreview", { name: title }),
+				onClose: () => onCloseSubagent?.(key),
 			});
 			continue;
 		}

@@ -11,6 +11,12 @@ import type { LogContext } from "../logger.js";
 import type { RuntimePaths } from "../runtime.js";
 import type { SessionContextUsage } from "../shared/context-usage.js";
 import type { SessionChannel } from "../shared/session-model.js";
+import type {
+	SubagentEventHint,
+	SubagentEventKind,
+	SubagentRpcError,
+	SubagentRpcMethod,
+} from "../shared/subagent-protocol.js";
 import type { AuthorizerVerdict, PermissionAskDetails } from "./permission-bridge.js";
 import type { QuestionBridgeResult } from "./question-bridge.js";
 import type { ProtocolErrorCode } from "./turn-events.js";
@@ -131,6 +137,14 @@ export type MasterToWorkerMessage =
 			payload?: Record<string, unknown>;
 	  }
 	| {
+			type: "subagent:rpc";
+			reqId: string;
+			sessionId: string;
+			sessionPath?: string;
+			method: SubagentRpcMethod;
+			params?: Record<string, unknown>;
+	  }
+	| {
 			type: "bridge:question_response";
 			questionId: string;
 			result: QuestionBridgeResult;
@@ -204,6 +218,19 @@ export type WorkerToMasterMessage =
 			data?: unknown;
 			error?: string;
 			errorCode?: string;
+	  }
+	| {
+			type: "subagent:rpc_result";
+			reqId: string;
+			ok: boolean;
+			data?: unknown;
+			error?: SubagentRpcError;
+	  }
+	| {
+			type: "subagent:event";
+			sessionId: string;
+			eventType: SubagentEventKind;
+			hint: SubagentEventHint;
 	  }
 	| {
 			type: "config:sync_result";

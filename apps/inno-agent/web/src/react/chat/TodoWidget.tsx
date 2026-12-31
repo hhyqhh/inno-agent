@@ -1,9 +1,10 @@
-import { useEffect, useId, useMemo, useState } from "react";
+import { memo, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { AnimatePresence, motion } from "motion/react";
-import { CheckCircle2, ChevronUp, Circle, Link2 } from "lucide-react";
+import { ChevronUp, Link2, X } from "lucide-react";
 import type { ChatMessage, ChatToolRecord } from "../../types/chat.js";
-import { ProgressRing, Spinner, useUITransition } from "../ui/index.js";
+import type { SubagentRunStatus } from "../../types/subagent.js";
+import { Button, cn, IconButton, Popover, PopoverContent, PopoverTrigger, Tooltip } from "../ui/index.js";
+import { StatusProgressBar, statusTone, SubagentRelayMark } from "./SubagentMotionIcons.js";
 
 /* ---------- todo state extraction (from rpiv-todo tool result details) ---------- */
 
@@ -76,103 +77,126 @@ export function extractTodoTasks(chat: {
 	return latest;
 }
 
-/* ---------- widget ---------- */
+/* ---------- widget (aligned with SubagentStatusPill) ---------- */
 
-function TaskStatusIcon({ task }: { task: TodoTaskItem }) {
-	if (task.status === "completed") return <CheckCircle2 size={15} className="shrink-0 text-[var(--inno-success)]" />;
-	if (task.status === "in_progress") return <Spinner size={15} className="shrink-0 text-[var(--inno-accent)]" />;
-	return <Circle size={15} className="shrink-0 text-[var(--inno-text-subtle)]" />;
+function toRelayStatus(status: Exclude<TodoTaskItem["status"], "deleted">): SubagentRunStatus {
+	if (status === "completed") return "completed";
+	if (status === "in_progress") return "running";
+	return "queued";
 }
 
-export function TodoWidget({ tasks }: { tasks: TodoTaskItem[] }) {
+export interface TodoWidgetProps {
+	tasks: TodoTaskItem[];
+	onDismissCompleted?: () => void;
+}
+
+export const TodoWidget = memo(function TodoWidget({ tasks, onDismissCompleted }: TodoWidgetProps) {
 	const { t } = useTranslation();
-	const [expanded, setExpanded] = useState(false);
-	const panelId = useId();
-	const transition = useUITransition("ui");
+	const [open, setOpen] = useState(false);
 
-	const visible = useMemo(() => tasks.filter((task) => task.status !== "deleted"), [tasks]);
-
-	useEffect(() => {
-		if (!expanded) return;
-		const onKeyDown = (event: KeyboardEvent) => {
-			if (event.key === "Escape") setExpanded(false);
-		};
-		window.addEventListener("keydown", onKeyDown);
-		return () => window.removeEventListener("keydown", onKeyDown);
-	}, [expanded]);
+	const visible = useMemo(
+		() => tasks.filter((task): task is TodoTaskItem & { status: Exclude<TodoTaskItem["status"], "deleted"> } => task.status !== "deleted"),
+		[tasks],
+	);
 
 	if (visible.length === 0) return null;
 
 	const completed = visible.filter((task) => task.status === "completed").length;
+	const inProgressCount = visible.filter((task) => task.status === "in_progress").length;
 	const total = visible.length;
-	const inProgressIndex = visible.findIndex((task) => task.status === "in_progress");
 	const allDone = completed === total;
-	// "第 N / M 步": the in-progress step, else the next pending step, else M/M.
-	const currentStep = inProgressIndex >= 0 ? inProgressIndex + 1 : Math.min(completed + 1, total);
+	const active = !allDone && inProgressCount > 0;
+	const overallStatus: SubagentRunStatus = allDone ? "completed" : active ? "running" : "queued";
+	const title = t("chat.todo.title", "任务");
+	const summaryText = allDone
+		? t("chat.todo.completed", "已完成 {{count}}", { count: completed })
+		: active
+			? t("chat.todo.running", "进行中")
+			: t("chat.todo.pending", "待开始");
 
 	return (
-		<div className="inno-todo-widget relative mb-2 flex justify-center">
-			<AnimatePresence initial={false}>
-				{expanded ? (
-					<motion.div
-						key="todo-detail"
-						id={panelId}
-						initial={{ opacity: 0, y: 6 }}
-						animate={{ opacity: 1, y: 0 }}
-						exit={{ opacity: 0, y: 6 }}
-						transition={transition}
-						// Position as an overlay anchored above the pill so expanding the
-						// checklist never grows the composer height or shifts chat prose up.
-						className="absolute inset-x-0 bottom-full z-20 mx-auto mb-1.5 w-full max-w-md overflow-hidden rounded-xl border border-[var(--inno-border)] bg-[var(--inno-surface-raised)] [box-shadow:var(--inno-shadow-panel)]"
-					>
-						<div className="max-h-56 overflow-y-auto px-3 py-2">
-							{visible.map((task) => (
-								<div key={task.id} className="flex items-center gap-2 py-1.5">
-									<span className="shrink-0"><TaskStatusIcon task={task} /></span>
-									<div className="min-w-0 flex-1">
-										<span
-											className={`break-words text-sm leading-snug ${
-												task.status === "completed"
-													? "text-[var(--inno-text-subtle)] line-through"
-													: "text-[var(--inno-text)]"
-											}`}
-										>
-											{task.subject}
-										</span>
-										{task.status === "in_progress" && task.activeForm ? (
-											<span className="ml-1.5 break-words text-xs text-[var(--inno-text-muted)]">
-												{task.activeForm}…
+		<div className="inno-todo-widget inline-flex max-w-full items-center rounded-full border border-inno-border bg-inno-surface-raised">
+			<Popover open={open} onOpenChange={setOpen}>
+				<PopoverTrigger asChild>
+					<Button variant="ghost" size="xs" shape="pill" className="gap-2 px-3 font-normal">
+						<SubagentRelayMark status={overallStatus} size={15} />
+						<span>{title}</span>
+						<span aria-live="polite" className="truncate font-medium text-inno-text">{summaryText}</span>
+						{!allDone && total > 1 ? <span className="tabular-nums text-inno-text-subtle">{completed}/{total}</span> : null}
+						<ChevronUp size={14} className={cn("shrink-0 motion-safe:transition-transform duration-[var(--inno-dur-ui)]", open && "rotate-180")} aria-hidden="true" />
+					</Button>
+				</PopoverTrigger>
+				<PopoverContent
+					side="top"
+					aria-label={title}
+					className="flex max-h-[min(32rem,var(--radix-popover-content-available-height))] w-[24rem] max-w-[calc(100vw-2rem)] flex-col overflow-hidden p-0"
+					onOpenAutoFocus={(event) => {
+						event.preventDefault();
+						(event.currentTarget as HTMLElement).focus();
+					}}
+				>
+					<div className="space-y-2 border-b border-inno-border px-3 py-2">
+						<div className="flex min-h-7 items-center gap-2">
+							<span className="text-sm font-semibold">{title}</span>
+							<span className="tabular-nums text-xs text-inno-text-subtle">{total}</span>
+							{!allDone ? (
+								<span className="ml-auto tabular-nums text-xs text-inno-text-subtle">{completed}/{total}</span>
+							) : null}
+						</div>
+						{total > 1 ? (
+							<StatusProgressBar
+								items={visible.map((task) => ({ key: task.id, status: toRelayStatus(task.status) }))}
+							/>
+						) : null}
+					</div>
+					<div className="inno-stable-scroll min-h-0 flex-1 overflow-y-auto p-1.5">
+						{visible.map((task) => {
+							const relayStatus = toRelayStatus(task.status);
+							const statusLabel = task.status === "completed"
+								? t("chat.todo.status.completed", "已完成")
+								: task.status === "in_progress"
+									? t("chat.todo.status.in_progress", "进行中")
+									: t("chat.todo.status.pending", "待开始");
+							const hasBlockedBy = task.status === "pending" && Boolean(task.blockedBy?.length);
+							const hasMeta = (task.status === "in_progress" && Boolean(task.activeForm)) || hasBlockedBy;
+							return (
+								<div key={task.id} className="flex min-w-0 items-center gap-2 rounded-lg px-2 py-2">
+									<SubagentRelayMark status={relayStatus} />
+									<div className="flex min-w-0 flex-1 flex-col gap-0.5">
+										<Tooltip label={task.subject} onlyWhenTruncated>
+											<span className={cn(
+												"min-w-0 break-words text-inno-caption font-medium leading-snug",
+												task.status === "completed" ? "text-inno-text-muted" : "text-inno-text",
+											)}>
+												{task.subject}
 											</span>
-										) : null}
-										{task.status === "pending" && task.blockedBy && task.blockedBy.length > 0 ? (
-											<span className="ml-1.5 inline-flex items-center gap-0.5 text-xs text-[var(--inno-text-subtle)]">
-												<Link2 size={11} />
-												{task.blockedBy.map((id) => `#${id}`).join(",")}
+										</Tooltip>
+										{hasMeta ? (
+											<span className="flex min-w-0 flex-wrap items-center gap-2 text-xs text-inno-text-subtle">
+												{task.status === "in_progress" && task.activeForm ? (
+													<span className="min-w-0 break-words">{task.activeForm}…</span>
+												) : null}
+												{hasBlockedBy ? (
+													<span className="inline-flex items-center gap-1">
+														<Link2 size={11} aria-hidden="true" />
+														<span>{t("chat.todo.blockedBy", "等待 {{ids}}", { ids: task.blockedBy!.map((id) => `#${id}`).join(", ") })}</span>
+													</span>
+												) : null}
 											</span>
 										) : null}
 									</div>
+									<span className={cn("shrink-0 text-xs", statusTone[relayStatus])}>{statusLabel}</span>
 								</div>
-							))}
-						</div>
-					</motion.div>
-				) : null}
-			</AnimatePresence>
-
-			<button
-				type="button"
-				aria-expanded={expanded}
-				aria-controls={panelId}
-				onClick={() => setExpanded((v) => !v)}
-				className="flex cursor-pointer items-center gap-1.5 rounded-full border border-[var(--inno-border)] bg-[var(--inno-surface)] px-3 py-1 text-xs text-[var(--inno-text-muted)] shadow-sm transition-colors hover:bg-[var(--inno-surface-muted)] hover:text-[var(--inno-text)]"
-			>
-				<ProgressRing ratio={total > 0 ? completed / total : 0} active={!allDone} />
-				<span>
-					{allDone
-						? t("chat.todo.allDone", "已完成 {{completed}} / {{total}} 步", { completed, total })
-						: t("chat.todo.progress", "第 {{current}} / {{total}} 步", { current: currentStep, total })}
-				</span>
-				<ChevronUp size={12} className={`text-[var(--inno-text-subtle)] transition-transform ${expanded ? "" : "rotate-180"}`} />
-			</button>
+							);
+						})}
+					</div>
+				</PopoverContent>
+			</Popover>
+			{allDone && onDismissCompleted ? (
+				<IconButton size="xs" shape="pill" aria-label={t("chat.todo.dismiss", "收起任务状态")} onClick={onDismissCompleted}>
+					<X size={13} />
+				</IconButton>
+			) : null}
 		</div>
 	);
-}
+});

@@ -22,19 +22,20 @@
 	}
 	.inno-task-stack[data-depth="3"]::before { inset: 18px 21px -10px; background: var(--inno-reminder-stack-2-bg); border-color: var(--inno-reminder-stack-2-border); }
 	@media (any-hover: hover) and (any-pointer: fine) {
-		:root[data-effective-motion="full"] .inno-chat-welcome-section::after {
-			content: ""; position: absolute; z-index: 0; left: 0; top: 0; width: clamp(360px, 46vw, 610px); height: 355px; pointer-events: none; opacity: 0;
+		/* Dedicated empty leaf nodes keep pointer-move updates off welcome/composer ancestors so 60-500 bubbles avoid per-frame style recalc. */
+		:root[data-effective-motion="full"] .inno-welcome-glide-orb {
+			position: absolute; z-index: 0; left: 0; top: 0; width: clamp(360px, 46vw, 610px); height: 355px; pointer-events: none; opacity: 0;
 			background: radial-gradient(ellipse 45% 48% at 40% 49%, var(--inno-welcome-glide-1), transparent 99%), radial-gradient(ellipse 39% 47% at 63% 49%, var(--inno-welcome-glide-2), transparent 99%);
-			transform: translate(-50%, -50%) translate3d(var(--mx, 0px), var(--my, 0px), 0); transition: opacity 380ms ease-out;
+			transform: translate(-50%, -50%); will-change: transform, opacity; transition: opacity 380ms ease-out;
 		}
-		:root[data-effective-motion="full"] .inno-chat-welcome-section[data-glide]::after { opacity: .62; transition-duration: 230ms; }
-		:root[data-effective-motion="full"] .inno-chat-welcome-section:has(.inno-composer-card:focus-within)::after { opacity: .1 !important; }
-		:root[data-effective-motion="full"] .inno-composer-card--welcome::after {
-			content: ""; position: absolute; pointer-events: none; inset: -1px; border-radius: inherit; padding: 1.5px;
+		:root[data-effective-motion="full"] .inno-chat-welcome-section[data-glide] .inno-welcome-glide-orb { opacity: .62; transition-duration: 230ms; }
+		:root[data-effective-motion="full"] .inno-chat-welcome-section:has(.inno-composer-card:focus-within) .inno-welcome-glide-orb { opacity: .1 !important; }
+		:root[data-effective-motion="full"] .inno-composer-rim-glow {
+			position: absolute; pointer-events: none; inset: -1px; border-radius: inherit; padding: 1.5px;
 			background: radial-gradient(ellipse 174px 135px at var(--rim-x, 50%) var(--rim-y, 50%), var(--inno-composer-rim-start), var(--inno-composer-rim-mid) 40%, var(--inno-composer-rim-end) 68%, transparent);
 			mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0); mask-composite: exclude; opacity: 0; transition: opacity .26s ease-out;
 		}
-		:root[data-effective-motion="full"] .inno-chat-welcome-section[data-glide] .inno-composer-card--welcome:not(:focus-within)::after { opacity: .61; }
+		:root[data-effective-motion="full"] .inno-chat-welcome-section[data-glide] .inno-composer-card--welcome:not(:focus-within) .inno-composer-rim-glow { opacity: .61; }
 	}
 }
 .inno-ui-tabs--steps .inno-ui-tabs__trigger[aria-selected="true"] .inno-ws-step-art { transform: translateY(-2px) rotate(5deg); }

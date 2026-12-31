@@ -149,5 +149,15 @@ describe("ChatWelcome organizer container", () => {
 		const organizerWrapper = container.querySelector(".inno-stable-scroll");
 		expect(organizerWrapper?.className).toContain("[container-type:inline-size]");
 		expect(organizerWrapper?.className).toContain("[container-name:welcome]");
+		expect(container.querySelector(".inno-welcome-glide-orb")).toBeNull();
+	});
+
+	it("renders the isolated welcome glow orb leaf node outside organizer mode", () => {
+		const { container } = render(
+			<ChatWelcome busyBlocker={null} composer={null} wsError="" />,
+		);
+		const orb = container.querySelector(".inno-chat-welcome-section > .inno-welcome-glide-orb");
+		expect(orb).not.toBeNull();
+		expect(orb?.childElementCount).toBe(0);
 	});
 });

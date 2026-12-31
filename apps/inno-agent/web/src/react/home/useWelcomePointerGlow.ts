@@ -19,6 +19,8 @@ export function useWelcomePointerGlow(stageRef: RefObject<HTMLElement | null>, a
 		let y = 0;
 		let cardRect: DOMRect | undefined;
 		let stageBounds: DOMRect | undefined;
+		let orbEl: HTMLElement | null = null;
+		let rimEl: HTMLElement | null = null;
 		let bottomBound = 0;
 		let stale = true;
 		let glideActive = false;
@@ -42,9 +44,11 @@ export function useWelcomePointerGlow(stageRef: RefObject<HTMLElement | null>, a
 			frame = 0;
 			const card = stage.querySelector<HTMLElement>(".inno-composer-card");
 			if (!card) return;
-			if (stale || !cardRect || !stageBounds) {
+			if (stale || !cardRect || !stageBounds || !orbEl?.isConnected || !rimEl?.isConnected) {
 				cardRect = card.getBoundingClientRect();
 				stageBounds = stage.getBoundingClientRect();
+				orbEl = stage.querySelector<HTMLElement>(".inno-welcome-glide-orb");
+				rimEl = card.querySelector<HTMLElement>(".inno-composer-rim-glow");
 				const skills = stage.querySelector<HTMLElement>(".inno-skill-bar");
 				bottomBound = (skills?.getBoundingClientRect().bottom ?? cardRect.bottom) + 12;
 				stale = false;
@@ -63,10 +67,15 @@ export function useWelcomePointerGlow(stageRef: RefObject<HTMLElement | null>, a
 			lastTime = time;
 			x += (clientX - x) * k;
 			y += (clientY - y) * k;
-			stage.style.setProperty("--mx", `${(x - stageBounds.left).toFixed(1)}px`);
-			stage.style.setProperty("--my", `${(Math.min(y, cardRect.bottom + 8) - stageBounds.top).toFixed(1)}px`);
-			card.style.setProperty("--rim-x", `${(x - cardRect.left).toFixed(1)}px`);
-			card.style.setProperty("--rim-y", `${(y - cardRect.top).toFixed(1)}px`);
+			// Write directly to empty leaf nodes so moving the pointer never invalidates
+			// inherited CSS variables across the welcome page or composer bubbles.
+			if (orbEl) {
+				orbEl.style.transform = `translate(-50%, -50%) translate3d(${(x - stageBounds.left).toFixed(1)}px, ${(Math.min(y, cardRect.bottom + 8) - stageBounds.top).toFixed(1)}px, 0)`;
+			}
+			if (rimEl) {
+				rimEl.style.setProperty("--rim-x", `${(x - cardRect.left).toFixed(1)}px`);
+				rimEl.style.setProperty("--rim-y", `${(y - cardRect.top).toFixed(1)}px`);
+			}
 			if (!glideActive) {
 				stage.setAttribute("data-glide", "");
 				glideActive = true;

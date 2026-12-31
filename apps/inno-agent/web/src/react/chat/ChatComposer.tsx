@@ -483,6 +483,7 @@ export function ChatComposer({
 						)}
 					</div>
 				</div>
+				{!conversationMode ? <div className="inno-composer-rim-glow" aria-hidden="true" /> : null}
 			</div>
 			</PopoverAnchor>
 			{slashPalette ?? actionMenu}

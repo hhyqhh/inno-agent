@@ -1,11 +1,56 @@
-import type { AgentSession, AgentSessionEvent } from "@earendil-works/pi-coding-agent";
+import { AsyncLocalStorage } from "node:async_hooks";
+import type { AgentSession, AgentSessionEvent, ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import type { ImageContent } from "@earendil-works/pi-ai";
 import { logger } from "../logger.js";
 
 /**
- * Native image compatibility helpers, temporary context transforms, and
- * tiered image-payload retry/fallback logic extracted from `pi-runner.ts`.
+ * Native image compatibility helpers, AsyncLocalStorage-backed `pi.on("context")`
+ * turn overlays, and tiered image-payload retry/fallback logic.
  */
+
+interface TurnContextOverlay {
+	attachmentContext?: string;
+	getSteerContexts?: () => ReadonlyArray<SteerTurnContextEntry>;
+	imageFilter?: "history" | "all";
+}
+
+const turnContextStorage = new AsyncLocalStorage<TurnContextOverlay>();
+
+/**
+ * Apply the currently active turn context overlays (ephemeral attachment/steer
+ * context and tiered native-image stripping) to a model-bound message array.
+ */
+function applyTurnContextOverlay(
+	messages: AgentMessages,
+	overlay: TurnContextOverlay | undefined = turnContextStorage.getStore(),
+): AgentMessages {
+	if (!overlay) return messages;
+	let next = messages;
+	if (overlay.attachmentContext || overlay.getSteerContexts) {
+		const steerContexts = overlay.getSteerContexts ? overlay.getSteerContexts() : [];
+		next = applyTurnAndSteerContexts(next, overlay.attachmentContext, steerContexts);
+	}
+	if (overlay.imageFilter === "all") {
+		next = withoutNativeImageBlocks(next);
+	} else if (overlay.imageFilter === "history") {
+		next = withoutHistoryImageBlocks(next);
+	}
+	return next;
+}
+
+/**
+ * Register the official PI `context` extension hook so turn-scoped attachment
+ * contexts and native-image fallback transforms run cleanly through PI's
+ * documented extension pipeline instead of monkey-patching `agent.transformContext`.
+ */
+export function registerTurnContextHook(pi: ExtensionAPI): void {
+	pi.on("context", (event) => {
+		const overlay = turnContextStorage.getStore();
+		if (!overlay) return undefined;
+		const next = applyTurnContextOverlay(event.messages as AgentMessages, overlay);
+		return next === event.messages ? undefined : { messages: next };
+	});
+}
 
 const rejectedNativeImageModels = new WeakMap<AgentSession, Set<string>>();
 
@@ -130,18 +175,8 @@ async function promptWithoutNativeImages(
 	session: AgentSession,
 	prompt: string,
 ): Promise<void> {
-	const originalTransform = session.agent.transformContext;
-	session.agent.transformContext = async (messages, signal) => {
-		const transformed = originalTransform
-			? await originalTransform(messages, signal)
-			: messages;
-		return withoutNativeImageBlocks(transformed);
-	};
-	try {
-		await session.prompt(prompt);
-	} finally {
-		session.agent.transformContext = originalTransform;
-	}
+	const parent = turnContextStorage.getStore();
+	await turnContextStorage.run({ ...parent, imageFilter: "all" }, () => session.prompt(prompt));
 }
 
 export interface SteerTurnContextEntry {
@@ -242,7 +277,7 @@ function applyTurnAndSteerContexts(
  * corresponding user messages just before they reach the model.
  */
 export async function withAttachmentContext(
-	session: AgentSession,
+	_session: AgentSession,
 	attachmentContext: string | undefined,
 	run: () => Promise<void>,
 	getSteerContexts?: () => ReadonlyArray<SteerTurnContextEntry>,
@@ -251,19 +286,11 @@ export async function withAttachmentContext(
 		await run();
 		return;
 	}
-	const originalTransform = session.agent.transformContext;
-	session.agent.transformContext = async (messages, signal) => {
-		const transformed = originalTransform
-			? await originalTransform(messages, signal)
-			: messages;
-		const steerContexts = getSteerContexts ? getSteerContexts() : [];
-		return applyTurnAndSteerContexts(transformed, attachmentContext, steerContexts);
-	};
-	try {
-		await run();
-	} finally {
-		session.agent.transformContext = originalTransform;
-	}
+	const parent = turnContextStorage.getStore();
+	await turnContextStorage.run(
+		{ ...parent, attachmentContext, getSteerContexts },
+		run,
+	);
 }
 
 async function promptWithTrimmedHistoryImages(
@@ -271,18 +298,11 @@ async function promptWithTrimmedHistoryImages(
 	prompt: string,
 	nativeImages: ImageContent[] | undefined,
 ): Promise<void> {
-	const originalTransform = session.agent.transformContext;
-	session.agent.transformContext = async (messages, signal) => {
-		const transformed = originalTransform
-			? await originalTransform(messages, signal)
-			: messages;
-		return withoutHistoryImageBlocks(transformed);
-	};
-	try {
-		await session.prompt(prompt, nativeImages?.length ? { images: nativeImages } : undefined);
-	} finally {
-		session.agent.transformContext = originalTransform;
-	}
+	const parent = turnContextStorage.getStore();
+	await turnContextStorage.run(
+		{ ...parent, imageFilter: "history" },
+		() => session.prompt(prompt, nativeImages?.length ? { images: nativeImages } : undefined),
+	);
 }
 
 export function isNativeImagePayloadError(message: string | undefined): boolean {

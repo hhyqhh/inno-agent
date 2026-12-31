@@ -24,7 +24,7 @@ Inno Agent builds on `@earendil-works/pi-coding-agent` without modifying the ups
 
 ## Bundled Plugins & Jiti Integration
 
-Compiled plugins (`pi-smart-compact`, `pi-web-access`, `pi-subagents`) load via native ESM, while remaining TS-only plugins (`@juicesharp/rpiv-todo`, `@gotgenes/pi-permission-system`, `@injaneity/pi-computer-use`, `pi-mcp-adapter`, `pi-sandbox`, `pi-literature-review`) load at runtime via the shared `jiti` loader (`agent/plugin-loader.ts`).
+Compiled plugins (`pi-smart-compact`, `pi-web-access`, `pi-subagents`) load via native ESM, while remaining TS-only plugins (`@juicesharp/rpiv-todo`, `@gotgenes/pi-permission-system`, `@injaneity/pi-computer-use`, `pi-mcp-adapter`, `pi-sandbox`, `pi-literature-review`) load at runtime via the shared `jiti` loader (`agent/plugin-loader.ts`). All internal-path / TS plugins are pinned to exact versions in `apps/inno-agent/package.json` with contract smoke tests in `agent/upstream-contracts.test.ts`; `reloadResources()` clears the shared `jiti` loader cache via `clearSharedPluginLoaderCache()`.
 
 ### Permission System (`agent/permission-bridge.ts`, `agent/permission-system-config.ts`)
 
@@ -63,8 +63,8 @@ Compiled plugins (`pi-smart-compact`, `pi-web-access`, `pi-subagents`) load via 
 
 ### Codemode & Progressive Tool Search (`plugins.codemode.enabled`, `createToolSearchExtension`)
 
-- Default `false` (no desktop exception). Enables PI's QuickJS `codemode` tool (`store`/`load` branch-isolated entries via `codemode-store` + nested calls under `createCodemodeReadOnlyGuardExtension`).
-- When `mcp.enabled` or `plugins.codemode.enabled` is active, `session-extensions.ts` also registers PI's `createToolSearchExtension()` (`tool_search`), synced alongside `+codemode` via `syncProgressiveDefaultToolsAsync` (`agent/pi-settings-sync.ts`) into `<configDir>/settings.json` (`defaultTools`).
+- **Progressive tool loading (`tool_search`)**: Enabled by default in both `session-extensions.ts` and `cli.ts` (`createToolSearchExtension()`), synced alongside `+codemode` via `syncProgressiveDefaultToolsAsync` (`agent/pi-settings-sync.ts`) into `<configDir>/settings.json` (`defaultTools`). Core everyday tools (L1/L2/L3 core, `parse_document`, `web_search`, `ask_user_question`, `todo`, `tool_search`) stay eager, while specialized domain and plugin tools (`office_*`, `ocr`, `scheduler`, `practice`, `skill-generator`, `learner-profile`, `l2_lint`, `channel`, `literature-review`, `computer-use`) register with `exposure: "deferred"` and a `namespace` so they activate on demand via `tool_search`.
+- **Codemode (`plugins.codemode.enabled`)**: Default `false` (no desktop exception). Enables PI's QuickJS `codemode` tool (`store`/`load` branch-isolated entries via `codemode-store`), gates `models` access when `isCodemodeReadOnly(config)` is true, and enforces read-only nested calls via `codemode-guard.ts` by walking the `parentToolCallId` ancestor chain (so concurrent top-level mutating tool calls are not blocked).
 
 ### MCP (`pi-mcp-adapter`, `src/mcp/mcp-config-store.ts`, `src/mcp/mcp-hub.ts`, `agent/mcp-extension.ts`)
 
@@ -85,8 +85,8 @@ Compiled plugins (`pi-smart-compact`, `pi-web-access`, `pi-subagents`) load via 
 
 ## Domain Tools & Office Pipeline
 
-- **Tool Schema Contract & Annotations (`src/shared/define-inno-tool.ts`)**: All built-in domain tools declare parameters through `defineInnoTool` + `toolObj` (`@earendil-works/pi-schema`, open objects) and `StringEnum` (`@earendil-works/pi-ai`), attach structured safety/idempotency metadata (`InnoToolAnnotations`: `readOnly`, `idempotent`, `destructive`, `external`, readable via `getInnoToolAnnotations()`), and delegate core execution to pure async kernels (`executeParseDocument`, `executeTavilySearch`, `executeOcrImage`, `executeCreatePracticeLab`, `executeL3Recall`) decoupled from PI wrapper closures.
-- **Document & OCR tools**: `agent/document-tools.ts` (`@llamaindex/liteparse` parsing, uploads, preview) and `agent/ocr-tools.ts` (Baidu PaddleOCR-VL API via `ocrApi` config).
+- **Tool Schema Contract & Annotations (`src/shared/define-inno-tool.ts`)**: All built-in domain tools declare parameters through `defineInnoTool` + `toolObj` (`@earendil-works/pi-schema`, open objects) and `StringEnum` (`@earendil-works/pi-ai`), attach structured safety/idempotency metadata (`InnoToolAnnotations`: `readOnly`, `idempotent`, `destructive`, `external`, readable via `getInnoToolAnnotations()`), enforce a fallback per-text-block output truncation cap (120,000 chars, configurable via `maxOutputChars`), and delegate core execution to pure async kernels (`executeParseDocument`, `executeTavilySearch`, `executeOcrImage`, `executeCreatePracticeLab`, `executeL3Recall`) decoupled from PI wrapper closures.
+- **Document & OCR tools**: `agent/document-tools.ts` (`@llamaindex/liteparse` parsing with `startPage`/`maxPages`/`maxChars` pagination and bounded PDF screenshot batches, uploads, preview) and `agent/ocr-tools.ts` (Baidu PaddleOCR-VL API via `ocrApi` config with `offset`/`maxChars` pagination).
 - **Practice Lab tools**: `agent/practice-tools.ts` (executes workspace commands and reads terminal run records).
 - **Skill Generator**: `src/skill-generator/` (`trace.ts`, `tools.ts`, `store.ts`). See [skill-generator.md](../features/skill-generator.md).
 - **Office Engine (`agent/office-tools.ts`, `src/office/`)**:

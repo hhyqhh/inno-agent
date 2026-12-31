@@ -42,6 +42,7 @@ import { registerBundledPlugins } from "./extensions/bundled-plugins.js";
 import { registerCompactionCachePolicy } from "./extensions/compaction-cache-policy.js";
 import { registerDomainTools } from "./extensions/domain-tools.js";
 import { registerHookContextIsolation } from "./extensions/hook-context-isolation.js";
+import { registerTurnContextHook } from "./native-image-fallback.js";
 import {
 	buildLinkedWorkspaceSkillsSection,
 	formatLinkedWorkspacesSection,
@@ -255,6 +256,7 @@ export function createInnoExtension(
 		registerDomainTools(pi, configHolder, paths, capabilities, deps);
 		registerWorkspaceGuards(pi, paths, deps, configHolder);
 		registerWorkspaceContextHook(pi, configHolder, paths, capabilities, deps);
+		registerTurnContextHook(pi);
 		registerHookContextIsolation(pi);
 		registerCompactionCachePolicy(pi);
 

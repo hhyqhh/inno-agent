@@ -58,6 +58,15 @@ export function getSharedPluginLoader(options: { alias?: Record<string, string>;
 	return pending;
 }
 
+/**
+ * Clear cached shared `jiti` loaders so an explicit `/reload` or
+ * `reloadResources()` re-evaluates TS-source plugin modules cleanly instead of
+ * retaining stale module-level singletons.
+ */
+export function clearSharedPluginLoaderCache(): void {
+	sharedLoaders.clear();
+}
+
 /** Import a TS-source plugin module via the shared `jiti` loader. */
 export async function importTsPlugin<T = unknown>(specifier: string, options: PluginImportOptions = {}): Promise<T> {
 	const loader = await getSharedPluginLoader({ alias: options.alias, fresh: options.fresh });

@@ -38,19 +38,10 @@ import { executeSessionPrompt } from "./session-prompt-runner.js";
 import { ModelRuntimeProvider } from "./model-runtime-provider.js";
 import { obsLogger } from "./observability-extension.js";
 import { TurnSteerTracker } from "./steer-queue.js";
+import { clearSharedPluginLoaderCache } from "./plugin-loader.js";
 import { applyDefaultProviderTimeoutAsync, syncProgressiveDefaultToolsAsync } from "./pi-settings-sync.js";
-import {
-	createPromptQueue,
-	finalizePromptRun,
-	type PromptRunLifecycle,
-	type PromptRunOutcome,
-} from "./prompt-queue.js";
-import {
-	SessionEditError,
-	buildAssistantNotificationMessage,
-	buildInterruptedAssistantPlaceholder,
-	createEmptySessionFileAt,
-} from "./session-file-ops.js";
+import { createPromptQueue, finalizePromptRun, type PromptRunLifecycle, type PromptRunOutcome } from "./prompt-queue.js";
+import { SessionEditError, buildAssistantNotificationMessage, buildInterruptedAssistantPlaceholder, createEmptySessionFileAt } from "./session-file-ops.js";
 import {
 	createSideCompletionRunner,
 	type SideQuestionInput,
@@ -663,6 +654,7 @@ export class PiSessionRuntime {
 			throw new Error("Session not initialized. Call initSession() first.");
 		}
 		await this.enqueue(async () => {
+			clearSharedPluginLoaderCache();
 			await this.runtime!.session.reload();
 		});
 	}

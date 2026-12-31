@@ -50,11 +50,11 @@ await seedManagedMcpConfig(paths);
 
 // Codemode & progressive tool_search activation: in CLI mode main() auto-registers
 // both built-in extensions; the settings.json defaultTools entry decides whether
-// they start active. Kept in sync with plugins.codemode.enabled and mcp.enabled.
+// they start active. `tool_search` stays enabled by default for deferred domain tools.
 const codemodeEnabled = isCodemodeEnabled(config);
 await syncProgressiveDefaultToolsAsync(paths.configDir, {
 	codemode: codemodeEnabled,
-	toolSearch: config.mcp?.enabled === true || codemodeEnabled,
+	toolSearch: true,
 });
 
 // Ensure data directories exist

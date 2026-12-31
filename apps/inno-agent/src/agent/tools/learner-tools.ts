@@ -350,9 +350,16 @@ export function createLearnerTools(
 		},
 	});
 
+const LEARNER_PROFILE_ADMIN_NAMESPACE = {
+	name: "learner_profile",
+	description: "Full update and full review of the L1 learner profile",
+} as const;
+
 	const updateLearnerProfileTool = defineInnoTool({
 		name: "update_learner_profile",
 		label: "Update Learner Profile",
+		exposure: "deferred",
+		namespace: LEARNER_PROFILE_ADMIN_NAMESPACE,
 		annotations: { readOnly: false, idempotent: true },
 		description:
 			"更新学习者画像的特定字段。可以更新目标、知识状态、误区、偏好和画像摘要。数组字段按 ID 合并（已存在则替换，不存在则新增）。",
@@ -388,6 +395,8 @@ export function createLearnerTools(
 	const reviewLearnerProfileTool = defineInnoTool({
 		name: "review_learner_profile",
 		label: "Review Learner Profile",
+		exposure: "deferred",
+		namespace: LEARNER_PROFILE_ADMIN_NAMESPACE,
 		annotations: { readOnly: true, idempotent: true },
 		description:
 			"展示完整的学习者画像，供用户查看、修正或删除。当用户请求查看自己的学习状态时调用。",

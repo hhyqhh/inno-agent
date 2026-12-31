@@ -54,7 +54,7 @@ describe("codemode read-only guardrail", () => {
 		}
 	});
 
-	it("blocks mutating nested calls during active codemode execution while allowing top-level calls and read-only nested calls", () => {
+	it("blocks mutating nested calls via parentToolCallId ancestor chain while allowing parallel top-level calls", () => {
 		let readOnly = true;
 		const { pi, emit } = createFakePi();
 		createCodemodeReadOnlyGuardExtension(() => readOnly)(pi);
@@ -66,34 +66,73 @@ describe("codemode read-only guardrail", () => {
 		expect(emit("tool_call", { toolName: "codemode", toolCallId: "cm-1" })).toBeUndefined();
 		emit("tool_execution_start", { toolName: "codemode", toolCallId: "cm-1" });
 
-		// Read-only nested tool calls are allowed.
-		expect(emit("tool_call", { toolName: "read", toolCallId: "n-1" })).toBeUndefined();
-		expect(emit("tool_call", { toolName: "l2_query", toolCallId: "n-2" })).toBeUndefined();
+		// Parallel top-level mutating tool call (no parentToolCallId) MUST NOT be blocked.
+		expect(emit("tool_call", { toolName: "write", toolCallId: "parallel-top-write" })).toBeUndefined();
+		expect(emit("tool_call", { toolName: "bash", toolCallId: "parallel-top-bash" })).toBeUndefined();
 
-		// Mutating or unlisted nested calls are blocked fail-closed.
-		const blockedWrite = emit("tool_call", { toolName: "write", toolCallId: "n-3" }) as { block?: boolean; reason?: string };
+		// Read-only nested tool calls are allowed.
+		expect(emit("tool_call", { toolName: "read", toolCallId: "cm-1/1", parentToolCallId: "cm-1" })).toBeUndefined();
+		expect(emit("tool_call", { toolName: "l2_query", toolCallId: "cm-1/2", parentToolCallId: "cm-1" })).toBeUndefined();
+
+		// Mutating or unlisted nested calls (direct or grandchild) are blocked fail-closed.
+		const blockedWrite = emit("tool_call", {
+			toolName: "write",
+			toolCallId: "cm-1/3",
+			parentToolCallId: "cm-1",
+		}) as { block?: boolean; reason?: string };
 		expect(blockedWrite).toMatchObject({ block: true });
 		expect(blockedWrite.reason).toContain("read-only codemode");
 
-		const blockedBash = emit("tool_call", { toolName: "bash", toolCallId: "n-4" }) as { block?: boolean };
+		const blockedBash = emit("tool_call", {
+			toolName: "bash",
+			toolCallId: "cm-1/4",
+			parentToolCallId: "cm-1",
+		}) as { block?: boolean };
 		expect(blockedBash).toMatchObject({ block: true });
 
-		const blockedMcp = emit("tool_call", { toolName: "mcp", toolCallId: "n-5" }) as { block?: boolean };
+		const blockedMcp = emit("tool_call", {
+			toolName: "mcp",
+			toolCallId: "cm-1/5",
+			parentToolCallId: "cm-1",
+		}) as { block?: boolean };
 		expect(blockedMcp).toMatchObject({ block: true });
+
+		// Grandchild nested call (codemode -> read -> write) is also caught via ancestor chain.
+		emit("tool_execution_start", { toolName: "read", toolCallId: "cm-1/1", parentToolCallId: "cm-1" });
+		const blockedGrandchild = emit("tool_call", {
+			toolName: "write",
+			toolCallId: "cm-1/1/1",
+			parentToolCallId: "cm-1/1",
+		}) as { block?: boolean };
+		expect(blockedGrandchild).toMatchObject({ block: true });
+		emit("tool_execution_end", { toolName: "read", toolCallId: "cm-1/1" });
+
+		// Nested call under a non-codemode parent tool is NOT blocked by codemode guard.
+		emit("tool_execution_start", { toolName: "other_tool", toolCallId: "other-1" });
+		expect(
+			emit("tool_call", { toolName: "write", toolCallId: "other-1/1", parentToolCallId: "other-1" }),
+		).toBeUndefined();
+		emit("tool_execution_end", { toolName: "other_tool", toolCallId: "other-1" });
 
 		// When readOnly is explicitly disabled at runtime, nested writes are allowed.
 		readOnly = false;
-		expect(emit("tool_call", { toolName: "write", toolCallId: "n-6" })).toBeUndefined();
+		expect(
+			emit("tool_call", { toolName: "write", toolCallId: "cm-1/6", parentToolCallId: "cm-1" }),
+		).toBeUndefined();
 		readOnly = true;
 
-		// Exiting codemode restores normal top-level write access.
+		// Exiting codemode restores normal state.
 		emit("tool_execution_end", { toolName: "codemode", toolCallId: "cm-1" });
 		expect(emit("tool_call", { toolName: "write", toolCallId: "t1" })).toBeUndefined();
 
 		// Defensive cleanup on agent_end prevents stale lockouts if codemode aborted abnormally.
 		emit("tool_execution_start", { toolName: "codemode", toolCallId: "cm-crashed" });
-		expect(emit("tool_call", { toolName: "write", toolCallId: "n-7" })).toMatchObject({ block: true });
+		expect(
+			emit("tool_call", { toolName: "write", toolCallId: "cm-crashed/1", parentToolCallId: "cm-crashed" }),
+		).toMatchObject({ block: true });
 		emit("agent_end", {});
-		expect(emit("tool_call", { toolName: "write", toolCallId: "t2" })).toBeUndefined();
+		expect(
+			emit("tool_call", { toolName: "write", toolCallId: "cm-crashed/2", parentToolCallId: "cm-crashed" }),
+		).toBeUndefined();
 	});
 });

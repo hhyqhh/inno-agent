@@ -79,6 +79,13 @@ function formatFailure(step: string, res: UnoCallResult): string {
 	return `Office 引擎调用失败（${step}）：${res.error ?? "未知错误"}`;
 }
 
+const OFFICE_NAMESPACE = {
+	name: "office",
+	description: "Create, open, edit, render, and close Office documents (docx, pptx, xlsx) via LibreOffice",
+} as const;
+const DEFAULT_OFFICE_OUTLINE_MAX_CHARS = 24_000;
+const HARD_MAX_OFFICE_OUTLINE_CHARS = 80_000;
+
 export function createOfficeTools(getWorkspaceDir: () => string, unoCaller?: UnoCaller): ToolDefinition[] {
 	const getUno = (): UnoCaller => unoCaller ?? getUnoSidecar();
 	async function resolveWorkspacePath(filePath: string): Promise<{ path: string } | { error: string }> {
@@ -102,6 +109,8 @@ export function createOfficeTools(getWorkspaceDir: () => string, unoCaller?: Uno
 	const engineStatus = defineInnoTool({
 		name: "office_engine_status",
 		label: "Office 引擎状态",
+		exposure: "deferred",
+		namespace: OFFICE_NAMESPACE,
 		annotations: { readOnly: true, idempotent: true },
 		description:
 			"检查 LibreOffice 文档引擎是否可用（随包内置或系统安装），返回版本与来源。" +
@@ -137,6 +146,8 @@ export function createOfficeTools(getWorkspaceDir: () => string, unoCaller?: Uno
 	const createDocument = defineInnoTool({
 		name: "office_create_document",
 		label: "生成 Office 文档",
+		exposure: "deferred",
+		namespace: OFFICE_NAMESPACE,
 		annotations: { readOnly: false, idempotent: true, destructive: true },
 		description:
 			"从零生成一份新的 Word/PPT/Excel 文档到工作区。模型只写受限中间格式，OOXML 由引擎生成：\n" +
@@ -193,6 +204,8 @@ export function createOfficeTools(getWorkspaceDir: () => string, unoCaller?: Uno
 	const openDocument = defineInnoTool({
 		name: "office_open_document",
 		label: "打开 Office 文档",
+		exposure: "deferred",
+		namespace: OFFICE_NAMESPACE,
 		annotations: { readOnly: true, idempotent: false },
 		description:
 			"用 LibreOffice 引擎打开工作区内的 docx/xlsx/pptx（也支持 odt/ods/odp）文档，" +
@@ -201,9 +214,12 @@ export function createOfficeTools(getWorkspaceDir: () => string, unoCaller?: Uno
 		parameters: toolObj({
 			path: str({ description: "工作区内文档路径（相对或绝对）" }),
 			readOnly: opt(bool({ description: "只读打开（默认 false）" })),
+			maxOutlineChars: opt(num({
+				description: `大纲 JSON 文本字符上限（默认 ${DEFAULT_OFFICE_OUTLINE_MAX_CHARS}，上限 ${HARD_MAX_OFFICE_OUTLINE_CHARS}）`,
+			})),
 		}),
 		async execute(_toolCallId, params) {
-			const { path: rawPath, readOnly } = params;
+			const { path: rawPath, readOnly, maxOutlineChars } = params;
 			const resolved = await resolveWorkspacePath(String(rawPath ?? ""));
 			if ("error" in resolved) return textResult(resolved.error, { error: "path_rejected" });
 			const sidecar = getUno();
@@ -219,10 +235,22 @@ export function createOfficeTools(getWorkspaceDir: () => string, unoCaller?: Uno
 			const { docId, kind } = opened.result!;
 			owned.set(docId, { workspace, path: resolved.path });
 			logger.info({ docId, kind }, "office_open_document: opened");
+			const outlineJson = JSON.stringify(outline.result, null, 2);
+			const cap = maxOutlineChars && Number.isFinite(maxOutlineChars)
+				? Math.min(Math.max(1_000, Math.floor(maxOutlineChars)), HARD_MAX_OFFICE_OUTLINE_CHARS)
+				: DEFAULT_OFFICE_OUTLINE_MAX_CHARS;
+			const outlineTruncated = outlineJson.length > cap;
+			const displayedOutline = outlineTruncated
+				? `${outlineJson.slice(0, cap)}\n\n[大纲已截断：原始 ${outlineJson.length} 字符，已保留前 ${cap} 字符；如需定向查看请用 office_edit_document 的 list_paragraphs/list_sheets/get_range/list_slides]`
+				: outlineJson;
 			return textResult(
-				`已打开 ${kind} 文档（docId: ${docId}）。结构大纲：\n` +
-				JSON.stringify(outline.result, null, 2),
-				{ docId, kind, outline: outline.result },
+				`已打开 ${kind} 文档（docId: ${docId}）。结构大纲：\n` + displayedOutline,
+				{
+					docId,
+					kind,
+					outline: outline.result,
+					...(outlineTruncated ? { outlineTruncated: true, totalOutlineChars: outlineJson.length } : {}),
+				},
 			);
 		},
 	});
@@ -230,10 +258,13 @@ export function createOfficeTools(getWorkspaceDir: () => string, unoCaller?: Uno
 	const editDocument = defineInnoTool({
 		name: "office_edit_document",
 		label: "编辑 Office 文档",
+		exposure: "deferred",
+		namespace: OFFICE_NAMESPACE,
 		annotations: { readOnly: false, idempotent: false, destructive: true },
 		description:
 			"对已打开的文档执行一批原子编辑操作（按顺序执行，单个失败不中断后续），" +
-			"可选择保存。先用 office_open_document 拿到 docId 和结构大纲再编辑。\n" +
+			"可选择保存。先用 office_open_document 拿到 docId 和结构大纲再编辑；" +
+			"编辑前先根据大纲定位索引（段落/单元格/幻灯片），插入较多时分批执行并重新 inspect。\n" +
 			"支持的操作：\n" + OP_VOCABULARY,
 		parameters: toolObj({
 			docId: str({ description: "office_open_document 返回的 docId" }),
@@ -292,6 +323,8 @@ export function createOfficeTools(getWorkspaceDir: () => string, unoCaller?: Uno
 	const renderDocument = defineInnoTool({
 		name: "office_render_document",
 		label: "渲染 Office 文档",
+		exposure: "deferred",
+		namespace: OFFICE_NAMESPACE,
 		annotations: { readOnly: false, idempotent: true },
 		description:
 			"生成或编辑 Office 文档后检查排版。默认 mode=check：在系统临时目录渲染，直接返回页面图片供模型检查，" +
@@ -368,6 +401,8 @@ export function createOfficeTools(getWorkspaceDir: () => string, unoCaller?: Uno
 	const closeDocument = defineInnoTool({
 		name: "office_close_document",
 		label: "关闭 Office 文档",
+		exposure: "deferred",
+		namespace: OFFICE_NAMESPACE,
 		annotations: { readOnly: false, idempotent: true },
 		description:
 			"关闭 office_open_document 打开的文档句柄，释放 LibreOffice 内存。" +

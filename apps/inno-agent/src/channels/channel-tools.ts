@@ -147,6 +147,8 @@ export function createChannelTools(deps: ChannelToolsDeps): ToolDefinition[] {
 	const sendFileTool = defineInnoTool({
 		name: "send_file_to_channel",
 		label: "发送文件到渠道",
+		exposure: "deferred",
+		namespace: { name: "channels", description: "Send workspace files to connected chat channels (Feishu, QQ, WeChat, WeCom)" },
 		annotations: { readOnly: false, idempotent: true, external: true },
 		description:
 			"把工作区里的某个文件发送到聊天渠道（支持 feishu/wechat/qq/wecom）。" +

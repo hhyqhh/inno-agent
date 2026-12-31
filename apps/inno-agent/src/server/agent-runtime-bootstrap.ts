@@ -163,6 +163,8 @@ export async function initializeAgentRuntime(
 			label: tool.label ?? tool.name,
 			description: tool.description,
 			parameters: tool.parameters as unknown as Record<string, unknown>,
+			...(tool.exposure && tool.exposure !== "hidden" ? { exposure: tool.exposure } : {}),
+			...(tool.namespace ? { namespace: tool.namespace } : {}),
 		}));
 
 		const pool = new WorkerPoolExecutor({

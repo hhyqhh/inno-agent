@@ -161,4 +161,34 @@ describe("defineInnoTool and toolObj", () => {
 		});
 		expect(Object.keys(readOnlyTool)).not.toContain("annotations");
 	});
+
+	it("truncates oversized text outputs by default and respects maxOutputChars override", async () => {
+		const loudTool = defineInnoTool({
+			name: "loud_tool",
+			label: "Loud",
+			description: "Emits huge text",
+			maxOutputChars: 100,
+			parameters: toolObj({}),
+			async execute() {
+				return { content: [{ type: "text", text: "A".repeat(250) }], details: {} };
+			},
+		});
+		const truncated = await loudTool.execute("call_loud", {} as never, undefined, undefined, {} as never);
+		const text = (truncated.content[0] as { text: string }).text;
+		expect(text.startsWith("A".repeat(100))).toBe(true);
+		expect(text).toContain("原始 250 字符");
+
+		const unboundedTool = defineInnoTool({
+			name: "unbounded_tool",
+			label: "Unbounded",
+			description: "Opts out of truncation",
+			maxOutputChars: 0,
+			parameters: toolObj({}),
+			async execute() {
+				return { content: [{ type: "text", text: "B".repeat(250) }], details: {} };
+			},
+		});
+		const full = await unboundedTool.execute("call_full", {} as never, undefined, undefined, {} as never);
+		expect((full.content[0] as { text: string }).text).toBe("B".repeat(250));
+	});
 });

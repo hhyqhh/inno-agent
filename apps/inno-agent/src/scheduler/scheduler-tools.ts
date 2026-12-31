@@ -51,6 +51,12 @@ export function registerDeferredRunHooks(hooks: DeferredRunHooks): void {
 	registeredDeferredHooks = hooks;
 }
 
+const SCHEDULER_NAMESPACE = {
+	name: "scheduler",
+	description: "Create, list, update, delete, and run scheduled learning jobs and reminders",
+} as const;
+const MAX_SCHEDULED_JOB_OUTPUT_CHARS = 16_000;
+
 /**
  * Create scheduler tools that allow the agent to manage scheduled jobs.
  * Works in both CLI and server contexts.
@@ -59,6 +65,8 @@ export function createSchedulerTools(jobStore: JobStore, channelRegistry?: Chann
 	const createJobTool = defineInnoTool({
 		name: "create_scheduled_job",
 		label: "Create Scheduled Job",
+		exposure: "deferred",
+		namespace: SCHEDULER_NAMESPACE,
 		annotations: { readOnly: false, idempotent: false },
 		description:
 			"创建一个定时任务。用户说「每天晚上9点提醒我复习」「每天提醒我打卡」或「设置一个每周总结」时调用。" +
@@ -130,6 +138,8 @@ export function createSchedulerTools(jobStore: JobStore, channelRegistry?: Chann
 	const listJobsTool = defineInnoTool({
 		name: "list_scheduled_jobs",
 		label: "List Scheduled Jobs",
+		exposure: "deferred",
+		namespace: SCHEDULER_NAMESPACE,
 		annotations: { readOnly: true, idempotent: true },
 		description: "列出所有定时任务。用户问「我有哪些定时任务」或「查看定时任务」时调用。",
 		parameters: toolObj({}),
@@ -156,6 +166,8 @@ export function createSchedulerTools(jobStore: JobStore, channelRegistry?: Chann
 	const updateJobTool = defineInnoTool({
 		name: "update_scheduled_job",
 		label: "Update Scheduled Job",
+		exposure: "deferred",
+		namespace: SCHEDULER_NAMESPACE,
 		annotations: { readOnly: false, idempotent: true },
 		description: "更新或禁用一个定时任务。可以修改名称、cron、启用状态、提示词等。",
 		parameters: toolObj({
@@ -199,6 +211,8 @@ export function createSchedulerTools(jobStore: JobStore, channelRegistry?: Chann
 	const deleteJobTool = defineInnoTool({
 		name: "delete_scheduled_job",
 		label: "Delete Scheduled Job",
+		exposure: "deferred",
+		namespace: SCHEDULER_NAMESPACE,
 		annotations: { readOnly: false, idempotent: true, destructive: true },
 		description: "删除一个定时任务。",
 		parameters: toolObj({
@@ -220,6 +234,8 @@ export function createSchedulerTools(jobStore: JobStore, channelRegistry?: Chann
 	const runJobTool = defineInnoTool({
 		name: "run_scheduled_job",
 		label: "Run Scheduled Job",
+		exposure: "deferred",
+		namespace: SCHEDULER_NAMESPACE,
 		annotations: { readOnly: false, idempotent: false, external: true },
 		description:
 			"立即执行一个定时任务。当用户说「执行那个复习任务」或「现在就运行每日总结」时调用。执行 job 中定义的 prompt 并返回结果。",
@@ -302,14 +318,19 @@ export function createSchedulerTools(jobStore: JobStore, channelRegistry?: Chann
 				}
 				throw err;
 			}
+			const rawOutput = result.output ?? "";
+			const outputTruncated = rawOutput.length > MAX_SCHEDULED_JOB_OUTPUT_CHARS;
+			const displayedOutput = outputTruncated
+				? `${rawOutput.slice(0, MAX_SCHEDULED_JOB_OUTPUT_CHARS)}\n\n[定时任务输出已截断：原始 ${rawOutput.length} 字符，已保留前 ${MAX_SCHEDULED_JOB_OUTPUT_CHARS} 字符]`
+				: rawOutput;
 			return {
 				content: [{
 					type: "text" as const,
 					text: result.success
-						? `任务「${job.name}」已执行完成。\nRun: ${result.runId}\n${result.pushedToChannel ? `已推送到: ${result.pushedToChannel}\n` : ""}\n输出：\n${result.output ?? ""}`
+						? `任务「${job.name}」已执行完成。\nRun: ${result.runId}\n${result.pushedToChannel ? `已推送到: ${result.pushedToChannel}\n` : ""}\n输出：\n${displayedOutput}`
 						: `任务「${job.name}」执行失败。\nRun: ${result.runId}\n错误：${result.error}`,
 				}],
-				details: { ...result } as Record<string, unknown>,
+				details: { ...result, ...(outputTruncated ? { outputTruncated: true } : {}) } as Record<string, unknown>,
 			};
 		},
 	});

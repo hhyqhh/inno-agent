@@ -287,4 +287,21 @@ describe("office tools", () => {
         expect(callMock).not.toHaveBeenCalled();
     });
 
+    it("marks all office_* tools deferred under the office namespace and truncates huge outlines", async () => {
+        for (const tool of tools) {
+            expect(tool.exposure).toBe("deferred");
+            expect(tool.namespace?.name).toBe("office");
+        }
+        writeFileSync(join(workspace, "big.docx"), "fake");
+        callMock
+            .mockResolvedValueOnce({ ok: true, result: { docId: "d2", kind: "doc", path: "big.docx" } })
+            .mockResolvedValueOnce({
+                ok: true,
+                result: { paragraphs: Array.from({ length: 200 }, (_, i) => ({ index: i, text: "L".repeat(60) })) },
+            });
+        const res = await run("office_open_document", { path: "big.docx", maxOutlineChars: 1200 });
+        expect(textOf(res)).toContain("[大纲已截断");
+        expect(res.details).toMatchObject({ docId: "d2", outlineTruncated: true });
+    });
+
 });

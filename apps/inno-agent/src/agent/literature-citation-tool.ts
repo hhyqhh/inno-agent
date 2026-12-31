@@ -26,6 +26,8 @@ export function createLiteratureCitationTool(deps: LiteratureCitationDeps): Tool
 	return defineInnoTool({
 		name: LITERATURE_CITATIONS_TOOL,
 		label: "Literature Citations",
+		exposure: "deferred",
+		namespace: { name: "literature", description: "Academic literature search, download, citation snowballing, and PDF synthesis" },
 		annotations: { readOnly: false, idempotent: true, external: true },
 		description:
 			"Follow citation links from exact DOI/arXiv seed papers through OpenAlex: references (back), works citing them (forward), or both. " +

@@ -88,7 +88,7 @@ export function createL2Tools(
 		description:
 			"将学习资料归档到 L2 Wiki 知识库。用户说「归档」「保存到知识库」「帮我记下来」或上传资料要求学习/总结时调用。" +
 			"支持文本(text)、Markdown(markdown)、对话片段(conversation)、PDF(pdf)、Word 文档(word)、图片(image)。" +
-			"文本类内容传 content 参数；文件类内容传 filePath 参数。",
+			"文本类内容传 content 参数；文件类内容传 filePath 和对应 sourceType（工具会自动解析提取文本）。",
 		parameters: toolObj({
 			title: str({ description: "资料标题" }),
 			content: opt(str({ description: "要归档的文本内容（与 filePath 二选一）" })),
@@ -499,6 +499,8 @@ export function createL2Tools(
 	const lintTool = defineInnoTool({
 		name: "l2_lint",
 		label: "检查 L2 Wiki",
+		exposure: "deferred",
+		namespace: { name: "wiki_maintenance", description: "L2 Wiki knowledge base diagnostics and linting" },
 		annotations: { readOnly: true, idempotent: true },
 		description: "只读检查 L2 Wiki 的 frontmatter、双链、来源追溯、manifest 和 index 一致性。不会修改或自动修复文件。",
 		parameters: toolObj({}),

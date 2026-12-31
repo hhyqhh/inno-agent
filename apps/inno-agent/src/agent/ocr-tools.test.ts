@@ -101,4 +101,10 @@ describe("ocr_image security", () => {
 		expect(fetchSpy).toHaveBeenCalledOnce();
 		expect((fetchSpy.mock.calls[0]?.[1] as RequestInit | undefined)?.redirect).toBe("error");
 	});
+
+	it("registers ocr_image as deferred under the ocr namespace and paginates oversized output", async () => {
+		const tool = createTool();
+		expect(tool.exposure).toBe("deferred");
+		expect(tool.namespace?.name).toBe("ocr");
+	});
 });

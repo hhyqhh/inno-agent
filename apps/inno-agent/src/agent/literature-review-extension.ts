@@ -1,5 +1,6 @@
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { randomBytes } from "node:crypto";
 import type { ExtensionAPI, ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { isLiteratureReviewEnabled, type InnoConfig } from "../config.js";
 import type { RuntimePaths } from "../runtime.js";
@@ -57,7 +58,10 @@ export function prepareLiteratureReviewEnvironment(config: InnoConfig, paths: Li
 		},
 	};
 	mkdirSync(configHome, { recursive: true });
-	writeFileSync(configPath, JSON.stringify(managed, null, 2) + "\n", { encoding: "utf8", mode: 0o600 });
+	const payload = JSON.stringify(managed, null, 2) + "\n";
+	const tmpPath = `${configPath}.${process.pid}.${randomBytes(4).toString("hex")}.tmp`;
+	writeFileSync(tmpPath, payload, { encoding: "utf8", mode: 0o600 });
+	renameSync(tmpPath, configPath);
 
 	// Upstream resolves its config through these process-wide variables. This
 	// is intentional: tool execution reads them lazily, after registration.
@@ -128,26 +132,42 @@ function toolWithoutGeneratorOverride(tool: ToolDefinition, config: InnoConfig):
 	};
 }
 
+const LITERATURE_NAMESPACE = {
+	name: "literature",
+	description: "Academic literature search, download, citation snowballing, and PDF synthesis",
+} as const;
+
 function adaptedExtensionApi(pi: ExtensionAPI, config: InnoConfig): ExtensionAPI {
 	return new Proxy(pi, {
 		get(target, property, receiver) {
 			if (property === "registerCommand") return () => undefined;
 			if (property === "registerTool") {
 				return (tool: ToolDefinition) => {
+					const deferredMeta = { exposure: "deferred" as const, namespace: LITERATURE_NAMESPACE };
 					if (tool.name === LITERATURE_SYNTHESIS_TOOL) {
 						if (!hasLiteratureReviewEmbedding(config)) return;
-						target.registerTool(toolWithoutGeneratorOverride(tool, config));
+						target.registerTool({ ...toolWithoutGeneratorOverride(tool, config), ...deferredMeta });
 						return;
 					}
 					if (tool.name === LITERATURE_SEARCH_TOOL) {
-						target.registerTool({ ...tool, description: SEARCH_DESCRIPTION, promptSnippet: "Search and verify academic papers across scholarly sources" });
+						target.registerTool({
+							...tool,
+							...deferredMeta,
+							description: SEARCH_DESCRIPTION,
+							promptSnippet: "Search and verify academic papers across scholarly sources",
+						});
 						return;
 					}
 					if (tool.name === LITERATURE_SELECTION_TOOL) {
-						target.registerTool({ ...tool, description: SELECTION_DESCRIPTION, promptSnippet: "Download selected papers from legal open-access sources into the literature library" });
+						target.registerTool({
+							...tool,
+							...deferredMeta,
+							description: SELECTION_DESCRIPTION,
+							promptSnippet: "Download selected papers from legal open-access sources into the literature library",
+						});
 						return;
 					}
-					target.registerTool(tool);
+					target.registerTool({ ...tool, ...deferredMeta });
 				};
 			}
 			const value = Reflect.get(target, property, receiver) as unknown;

@@ -72,30 +72,47 @@ export function createCodemodeReadOnlyGuardExtension(
 ): ExtensionFactory {
 	return (pi: ExtensionAPI) => {
 		const activeCodemodeCalls = new Set<string>();
+		const parentByToolCallId = new Map<string, string>();
 		let anonymousCodemodeDepth = 0;
 
 		const resetActive = () => {
 			activeCodemodeCalls.clear();
+			parentByToolCallId.clear();
 			anonymousCodemodeDepth = 0;
 		};
 
-		const isInsideCodemode = () => activeCodemodeCalls.size > 0 || anonymousCodemodeDepth > 0;
+		const hasCodemodeAncestor = (parentToolCallId: string | undefined): boolean => {
+			if (!parentToolCallId) return false;
+			let cursor: string | undefined = parentToolCallId;
+			for (let depth = 0; depth < 32 && cursor; depth++) {
+				if (activeCodemodeCalls.has(cursor)) return true;
+				cursor = parentByToolCallId.get(cursor);
+			}
+			return false;
+		};
 
 		// Track only executions that actually passed all `tool_call` gates and
 		// entered `codemode.execute()`, avoiding stale state if an earlier hook
 		// blocked `codemode` itself.
 		pi.on("tool_execution_start", (event) => {
+			const callId = typeof event.toolCallId === "string" ? event.toolCallId : "";
+			const parentId = typeof event.parentToolCallId === "string" ? event.parentToolCallId : "";
+			if (callId && parentId) {
+				parentByToolCallId.set(callId, parentId);
+			}
 			if (event.toolName !== "codemode") return;
-			if (typeof event.toolCallId === "string" && event.toolCallId) {
-				activeCodemodeCalls.add(event.toolCallId);
+			if (callId) {
+				activeCodemodeCalls.add(callId);
 			} else {
 				anonymousCodemodeDepth++;
 			}
 		});
 
 		pi.on("tool_execution_end", (event) => {
+			const callId = typeof event.toolCallId === "string" ? event.toolCallId : "";
+			if (callId) parentByToolCallId.delete(callId);
 			if (event.toolName !== "codemode") return;
-			if (typeof event.toolCallId === "string" && event.toolCallId && activeCodemodeCalls.delete(event.toolCallId)) {
+			if (callId && activeCodemodeCalls.delete(callId)) {
 				return;
 			}
 			if (anonymousCodemodeDepth > 0) {
@@ -110,11 +127,26 @@ export function createCodemodeReadOnlyGuardExtension(
 
 		pi.on("tool_call", (event) => {
 			if (event.toolName === "codemode") return undefined;
-			if (!isInsideCodemode() || !isReadOnly()) return undefined;
+			const callId = typeof event.toolCallId === "string" ? event.toolCallId : "";
+			const parentId = typeof event.parentToolCallId === "string" && event.parentToolCallId
+				? event.parentToolCallId
+				: undefined;
+			if (callId && parentId) {
+				parentByToolCallId.set(callId, parentId);
+			}
+			if (!isReadOnly()) return undefined;
+			// Match nested calls strictly via `parentToolCallId` ancestor chain so
+			// parallel top-level tool calls running alongside codemode are never
+			// falsely blocked. Only fall back to anonymous depth if an older/synthetic
+			// caller started an anonymous codemode without a toolCallId.
+			const isNestedInCodemode = parentId
+				? hasCodemodeAncestor(parentId)
+				: anonymousCodemodeDepth > 0;
+			if (!isNestedInCodemode) return undefined;
 			if (isReadOnlyCodemodeTool(event.toolName)) return undefined;
 
 			guardLogger.warn(
-				{ nestedTool: event.toolName, toolCallId: event.toolCallId },
+				{ nestedTool: event.toolName, toolCallId: event.toolCallId, parentToolCallId: parentId },
 				"blocked non-read-only nested tool call inside read-only codemode",
 			);
 			return {

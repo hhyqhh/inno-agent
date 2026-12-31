@@ -143,6 +143,8 @@ export function createPracticeTools(deps: PracticeToolDeps): ToolDefinition[] {
 	const createPracticeLab = defineInnoTool({
 		name: "create_practice_lab",
 		label: "Create Practice Lab",
+		exposure: "deferred",
+		namespace: { name: "practice", description: "Create interactive practice lab files and code exercises in the workspace" },
 		annotations: { readOnly: false, idempotent: true, destructive: true },
 		description:
 			"在当前会话绑定的工作区里创建一组学习实践文件(代码、数据、说明)。返回的结构化结果包含 mainFile 与 suggestedCommand,前端会自动打开 mainFile 并显示 Run 按钮。用户点 Run 才会真正运行,不要自己跑 bash。",

@@ -16,6 +16,36 @@ import { createLogger } from "../logger.js";
 
 const toolLogger = createLogger("tools");
 
+/**
+ * Fallback upper bound for a single text block returned by an Inno tool.
+ * Prevents accidentally returning megabytes of raw text and triggering HTTP 413.
+ * Individual content-extraction tools (parse_document, ocr_image, etc.) enforce
+ * tighter domain-specific pagination budgets.
+ */
+const DEFAULT_MAX_TOOL_OUTPUT_CHARS = 120_000;
+
+function applyFallbackTextTruncation<TDetails>(
+	result: AgentToolResult<TDetails>,
+	maxChars: number,
+	toolName: string,
+): AgentToolResult<TDetails> {
+	if (!Number.isFinite(maxChars) || maxChars <= 0 || !Array.isArray(result.content)) {
+		return result;
+	}
+	let changed = false;
+	const nextContent = result.content.map((block) => {
+		if (block.type !== "text" || typeof block.text !== "string" || block.text.length <= maxChars) {
+			return block;
+		}
+		changed = true;
+		const originalLen = block.text.length;
+		const notice = `\n\n[输出超出安全上限已截断：原始 ${originalLen} 字符，已保留前 ${maxChars} 字符]`;
+		toolLogger.debug({ tool: toolName, originalLen, maxChars }, "truncated oversized tool text output");
+		return { ...block, text: block.text.slice(0, maxChars) + notice };
+	});
+	return changed ? { ...result, content: nextContent } : result;
+}
+
 interface InnoToolAnnotations {
 	/** Tool only reads state and never mutates workspace files, stores, or external systems. */
 	readOnly: boolean;
@@ -46,6 +76,8 @@ type InnoToolDefinition<
 > & {
 	parameters: TParams;
 	annotations?: InnoToolAnnotations;
+	/** Fallback per-text-block character cap (default 120_000; set 0 or Infinity to opt out). */
+	maxOutputChars?: number;
 	prepareArguments?: (args: unknown) => Static<TParams>;
 	execute(
 		toolCallId: string,
@@ -83,7 +115,8 @@ export function defineInnoTool<
 	TDetails = unknown,
 	TState = any,
 >(tool: InnoToolDefinition<TParams, TDetails, TState>): ToolDefinition {
-	const { annotations, ...definition } = tool;
+	const { annotations, maxOutputChars, ...definition } = tool;
+	const effectiveMaxChars = maxOutputChars ?? DEFAULT_MAX_TOOL_OUTPUT_CHARS;
 	const normalizedAnnotations: NormalizedInnoToolAnnotations | undefined = annotations
 		? {
 			readOnly: annotations.readOnly,
@@ -98,7 +131,8 @@ export function defineInnoTool<
 		async execute(toolCallId, params, signal, onUpdate, ctx) {
 			const startedAt = performance.now();
 			try {
-				const result = await originalExecute.call(this, toolCallId, params, signal, onUpdate, ctx);
+				const rawResult = await originalExecute.call(this, toolCallId, params, signal, onUpdate, ctx);
+				const result = applyFallbackTextTruncation(rawResult, effectiveMaxChars, definition.name);
 				toolLogger.debug(
 					{
 						tool: definition.name,

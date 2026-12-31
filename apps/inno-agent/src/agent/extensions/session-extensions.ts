@@ -52,12 +52,14 @@ export async function assembleSessionExtensionFactories(params: {
 	}
 
 	const codemodeEnabled = isCodemodeEnabled(config);
-	const progressiveSearchEnabled = config.mcp?.enabled === true || codemodeEnabled;
-	if (progressiveSearchEnabled) {
-		extensionFactories.push(createToolSearchExtension());
-	}
+	// Always enable progressive tool_search so deferred domain tools (office,
+	// scheduler, skill generator, practice lab, OCR, channels, computer use,
+	// literature, and MCP) stay out of upfront context until discovered on demand.
+	const progressiveSearchEnabled = true;
+	extensionFactories.push(createToolSearchExtension());
 	if (codemodeEnabled) {
-		extensionFactories.push(createCodemodeExtension());
+		const codemodeReadOnly = isCodemodeReadOnly(config);
+		extensionFactories.push(createCodemodeExtension({ models: !codemodeReadOnly }));
 		extensionFactories.push(
 			createCodemodeReadOnlyGuardExtension(() => isCodemodeReadOnly(params.configHolder.current)),
 		);

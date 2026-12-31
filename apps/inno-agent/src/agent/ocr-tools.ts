@@ -16,7 +16,7 @@
 import { readFile, stat } from "node:fs/promises";
 import { basename } from "node:path";
 import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
-import { str } from "@earendil-works/pi-schema";
+import { int, opt, str } from "@earendil-works/pi-schema";
 import { defineInnoTool, toolObj } from "../shared/define-inno-tool.js";
 import type { ConfigHolder } from "./config-holder.js";
 import {
@@ -234,8 +234,13 @@ function sleep(ms: number, signal: AbortSignal): Promise<void> {
 	});
 }
 
+const DEFAULT_OCR_MAX_CHARS = 28_000;
+const HARD_MAX_OCR_CHARS = 100_000;
+
 export interface OcrImageParams {
 	filePath: string;
+	offset?: number;
+	maxChars?: number;
 }
 
 export interface OcrImageDeps {
@@ -317,12 +322,26 @@ export async function executeOcrImage(params: OcrImageParams, deps: OcrImageDeps
 			};
 		}
 
+		const offset = params.offset && Number.isFinite(params.offset) ? Math.max(0, Math.floor(params.offset)) : 0;
+		const maxChars = params.maxChars && Number.isFinite(params.maxChars)
+			? Math.min(Math.max(500, Math.floor(params.maxChars)), HARD_MAX_OCR_CHARS)
+			: DEFAULT_OCR_MAX_CHARS;
+		const slice = markdown.slice(offset, offset + maxChars);
+		const truncated = offset + slice.length < markdown.length;
+		const nextOffset = truncated ? offset + slice.length : undefined;
+		const text = truncated
+			? `${slice}\n\n[OCR 输出已截断：总长 ${markdown.length} 字符，本次返回第 ${offset}–${offset + slice.length} 字符；如需继续请传 offset=${nextOffset}]`
+			: slice;
+
 		return {
-			content: [{ type: "text" as const, text: markdown }],
+			content: [{ type: "text" as const, text }],
 			details: {
 				jobId,
 				pages: (markdown.match(/^---$/gm) || []).length + 1,
 				textLength: markdown.length,
+				returnedChars: slice.length,
+				truncated,
+				...(nextOffset !== undefined ? { nextOffset } : {}),
 			} as Record<string, unknown>,
 		};
 	} catch (err) {
@@ -348,6 +367,8 @@ export function createOcrTools(
 	const tool = defineInnoTool({
 		name: "ocr_image",
 		label: "图片文字识别 (OCR)",
+		exposure: "deferred",
+		namespace: { name: "ocr", description: "Extract text from scanned images or PDFs via OCR API" },
 		annotations: { readOnly: true, idempotent: true, external: true },
 		description:
 			"调用百度 vl-ocr（PaddleOCR-VL）API 提取图片中的文字，返回 markdown 文本。" +
@@ -358,6 +379,15 @@ export function createOcrTools(
 			filePath: str({
 				description: "要识别的图片路径（工作区相对路径、绝对路径或 http(s) URL）",
 			}),
+			offset: opt(int({
+				minimum: 0,
+				description: "分段读取结果时的起始字符偏移（默认 0）",
+			})),
+			maxChars: opt(int({
+				minimum: 500,
+				maximum: HARD_MAX_OCR_CHARS,
+				description: `单次最多返回的字符数（默认 ${DEFAULT_OCR_MAX_CHARS}，上限 ${HARD_MAX_OCR_CHARS}）`,
+			})),
 		}),
 		async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
 			const workspaceDir = ctx.cwd || process.env.INNO_WORKSPACE_DIR || process.cwd();

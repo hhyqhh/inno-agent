@@ -8,7 +8,7 @@
  */
 import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI, ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { isComputerUseEnabled } from "../../config.js";
 import type { ConfigHolder } from "../config-holder.js";
 import { loadLiteratureReviewExtension } from "../literature-review-extension.js";
@@ -246,6 +246,29 @@ export function installPermissionFailClosedGuard(pi: ExtensionAPI): void {
 	});
 }
 
+const COMPUTER_USE_NAMESPACE = {
+	name: "computer_use",
+	description: "Desktop GUI automation, UI inspection, text reading, and browser control tools",
+} as const;
+
+function withDeferredNamespace(pi: ExtensionAPI, namespace: { name: string; description: string }): ExtensionAPI {
+	return new Proxy(pi, {
+		get(target, property, receiver) {
+			if (property === "registerTool") {
+				return (tool: ToolDefinition) => {
+					target.registerTool({
+						...tool,
+						exposure: tool.exposure ?? "deferred",
+						namespace: tool.namespace ?? namespace,
+					});
+				};
+			}
+			const value = Reflect.get(target, property, receiver) as unknown;
+			return typeof value === "function" ? value.bind(target) : value;
+		},
+	});
+}
+
 /** Load and register all enabled bundled third-party PI extensions. */
 export async function registerBundledPlugins(
 	pi: ExtensionAPI,
@@ -312,8 +335,8 @@ export async function registerBundledPlugins(
 		try {
 			const mod = await importTsPlugin<unknown>("@injaneity/pi-computer-use/extensions/computer-use.ts", { default: true });
 			if (typeof mod === "function") {
-				(mod as (pi: ExtensionAPI) => void)(pi);
-				logger.info("pi-computer-use extension registered");
+				(mod as (pi: ExtensionAPI) => void)(withDeferredNamespace(pi, COMPUTER_USE_NAMESPACE));
+				logger.info("pi-computer-use extension registered (deferred)");
 			}
 		} catch (err) {
 			logger.warn({ err }, "Failed to load pi-computer-use extension");

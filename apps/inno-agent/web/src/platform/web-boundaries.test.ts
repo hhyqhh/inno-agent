@@ -103,6 +103,7 @@ interface WebBoundaryRule {
 const CHAT_PRESENTATIONAL_PURE_FILES = new Set([
 	"react/chat/MessageBubble.tsx",
 	"react/chat/AgentTraceTimeline.tsx",
+	"react/chat/trace-flow-stages.tsx",
 	"react/chat/AnsweredQuestionCard.tsx",
 	"react/chat/CancelledQuestionCard.tsx",
 	"react/chat/ModelSwitchDivider.tsx",

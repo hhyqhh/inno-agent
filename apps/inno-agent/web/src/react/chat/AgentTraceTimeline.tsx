@@ -1,4 +1,4 @@
-import { Fragment, memo, useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
+import { memo, useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { useReducedMotion } from "motion/react";
 import { ChevronRight } from "lucide-react";
@@ -8,7 +8,7 @@ import type { TaskProcessDisplay } from "../../types/settings.js";
 import { pushNotice } from "../ui/index.js";
 import { AnsweredQuestionCard } from "./AnsweredQuestionCard.js";
 import type { SubagentSessionOverview } from "../../types/subagent.js";
-import { renderSubagentStepCard, type SubagentCardProps } from "./SubagentCard.js";
+import type { SubagentCardProps } from "./SubagentCard.js";
 import type { AttachmentOpenHandler, AttachmentUrlResolver } from "./UserMessageContent.js";
 import {
 	formatInterruptTime,
@@ -19,13 +19,11 @@ import {
 import { TraceCollapsible, useContinuousGroupKeys } from "./trace-motion.js";
 import {
 	LiveTraceBody,
-	PendingSteerBar,
-	SteerBubbleCard,
 	TraceBody,
 	TraceLiveFooter,
 	TraceRow,
-	TraceRunRow,
 } from "./TraceTimelinePrimitives.js";
+import { buildTraceFlowStages, renderTraceSteerBubble } from "./trace-flow-stages.js";
 import { useTraceSteerFlip } from "./useTraceSteerFlip.js";
 import {
 	isOpenStatus,
@@ -35,7 +33,6 @@ import {
 	type ChatTraceTerminalState,
 } from "../../utils/chat-trace.js";
 import { foldTraceFlow, formatCompactDuration } from "../../utils/trace-summary.js";
-import { hasOpenUiFence } from "../markdown/openui/streaming-signal.js";
 
 export interface AgentTraceTimelineProps {
 	steps: ChatTraceStep[];
@@ -54,7 +51,8 @@ export interface AgentTraceTimelineProps {
 	headerActions?: ReactNode;
 	resolveAttachmentUrl?: AttachmentUrlResolver;
 	onOpenAttachment?: AttachmentOpenHandler;
-	onOpenSkill?: (skillName: string) => void; resolveSkillLabel?: (skillName: string) => string;
+	onOpenSkill?: (skillName: string) => void;
+	resolveSkillLabel?: (skillName: string) => string;
 	onOpenSession?: (sessionId: string) => void;
 	onOpenMcp?: (serverName: string) => void;
 	onInspectSubagent?: SubagentCardProps["onInspect"];
@@ -117,7 +115,8 @@ export const AgentTraceTimeline = memo(function AgentTraceTimeline({
 	headerActions,
 	resolveAttachmentUrl,
 	onOpenAttachment,
-	onOpenSkill, resolveSkillLabel,
+	onOpenSkill,
+	resolveSkillLabel,
 	onOpenSession,
 	onOpenMcp,
 	onInspectSubagent,
@@ -398,279 +397,51 @@ export const AgentTraceTimeline = memo(function AgentTraceTimeline({
 		</>
 	);
 
-	const renderSteerBubble = (step: ChatTraceStep, key: string, compactSpacing = false): ReactNode => {
-		const isPending = step.status === "waiting";
-		const isLastPending = isPending && step === lastPendingSteerStep;
-		// Use a plain <div> instead of <motion.div animate={{ y: 0 }}> so
-		// Framer Motion never overwrites our WAAPI FLIP `transform` on mount.
-		const liveEntryClass = isSending && !reducedMotion
-			? " inno-steer-live-enter [animation:inno-steer-live-enter_var(--inno-dur-modal)_var(--inno-ease-out)_both]"
-			: "";
-		const steerOrdinal = steerOrdinalByStep.get(step);
-		const spacingClass = compactSpacing
-			? ""
-			: isPending
-				? (isLastPending ? "mt-3 mb-4" : "mt-2.5 mb-2")
-				: "mt-3 mb-7";
-		return (
-			<div
-				key={key}
-				className={`flex w-full flex-col items-end ${spacingClass}${liveEntryClass}`}
-				data-trace-kind="steer"
-				data-steer-status={step.status}
-				data-flip-id={steerOrdinal !== undefined ? `steer:${steerOrdinal}` : undefined}
-			>
-				<SteerBubbleCard
-					step={step}
-					isPending={isPending}
-					resolveAttachmentUrl={resolveAttachmentUrl}
-					onOpenAttachment={onOpenAttachment}
-					onOpenSkill={onOpenSkill} resolveSkillLabel={resolveSkillLabel}
-					onOpenSession={onOpenSession}
-					onOpenMcp={onOpenMcp}
-				/>
-				<TraceCollapsible open={isPending}>
-					<PendingSteerBar
-						content={step.text || step.title}
-						steerId={step.steerId}
-						isLastPending={isLastPending}
-						isCancelling={Boolean(step.steerId && cancellingSteerIds.has(step.steerId))}
-						reducedMotion={Boolean(reducedMotion)}
-						onCancel={isSending && onCancelPendingSteer ? handleCancelPendingSteer : undefined}
-					/>
-				</TraceCollapsible>
-			</div>
-		);
+	const steerContext = {
+		isSending,
+		reducedMotion: Boolean(reducedMotion),
+		lastPendingSteerStep,
+		steerOrdinalByStep,
+		cancellingSteerIds,
+		resolveAttachmentUrl,
+		onOpenAttachment,
+		onOpenSkill,
+		resolveSkillLabel,
+		onOpenSession,
+		onOpenMcp,
+		onCancelPendingSteer,
+		onHandleCancelPendingSteer: handleCancelPendingSteer,
 	};
-
-	const renderStepRow = (step: ChatTraceStep, index: number, insideRun = false): ReactNode => {
-		if (isTextKind(step.kind)) {
-			const bodyKey = `trace-body:${textOrdinalByIndex.get(index) ?? index}`;
-			if (isSending || liveBodies) {
-				return <LiveTraceBody key={bodyKey} content={step.text ?? ""} stabilizeHeight={isSending && isOpenStatus(step.status)} animate={isSending && animateStreamingText} />;
-			}
-			return <TraceBody key={bodyKey} content={step.text ?? ""} />;
-		}
-		if (step.kind === "steer") {
-			const steerKey = `trace-steer:${index}:${step.id}`;
-			return renderSteerBubble(step, steerKey);
-		}
-		const rowId = `trace-row:${index}:${step.id}`;
-		const questionnaire = showText && step.kind === "tool" && step.toolCallId
-			? questionnaireByToolCallId.get(step.toolCallId)
-			: undefined;
-		const hasTrailingOpenUiFence = Boolean(
-			openUiEnabled
-			&& isSending
-			&& (
-				(showFallbackText && hasOpenUiFence(fallbackText ?? ""))
-				|| flowSteps.slice(index + 1).some((later) => isTextKind(later.kind) && hasOpenUiFence(later.text ?? ""))
-			),
-		);
-		const allowOpenUiThinkingHint = Boolean(
-			openUiEnabled
-			&& isSending
-			&& step === currentLiveStep
-			&& step.kind === "thinking"
-			&& !hasTrailingOpenUiFence,
-		);
-		const rowNode = (
-			<TraceRow
-				rowId={rowId}
-				step={step}
-				isCurrentLiveStep={step === currentLiveStep}
-				openUiThinkingHint={allowOpenUiThinkingHint}
-				expanded={expanded.has(rowId)}
-				onToggleId={toggle}
-				t={t} onOpenSkill={onOpenSkill} resolveSkillLabel={resolveSkillLabel}
-			/>
-		);
-		if (insideRun) {
-			return (
-				<Fragment key={rowId}>
-					{rowNode}
-					{pendingQuestionIndex === index ? (
-						<div className="inno-trace-questionnaire inno-trace-questionnaire--pending min-w-0 mt-2 mb-0">
-							{pendingQuestion!.card}
-						</div>
-					) : null}
-					{questionnaire ? (
-						<div className="inno-trace-questionnaire min-w-0 mt-2 mb-4">
-							<AnsweredQuestionCard
-								questionnaire={questionnaire.questionnaire}
-								restored={questionnaire.restored}
-								createdAt={questionnaire.createdAt}
-								collapsible
-								autoCollapse={autoCollapseQuestions}
-								animateReceipt={canAnimateReceipt}
-							/>
-						</div>
-					) : null}
-					{renderSubagentStepCard(step, showText, onInspectSubagent, subagentOverview)}
-				</Fragment>
-			);
-		}
-		return rowNode;
-	};
-
-	// Split steer timelines into independent process stages separated by prose
-	// / questionnaire anchors (`stage:0` at top, `stage:1..n` between bodies).
-	// Each stage animates its own height smoothly while prose stays in normal
-	// document flow with zero translateY (razor sharp, zero remounts).
-	const headStageNodes: ReactNode[] = [];
-	const renderedFlow: ReactNode[] = [];
-	const currentProcessGroups: Array<{ key: string; nodes: ReactNode[] }> = [];
-	let pendingCollapsibleNodes: ReactNode[] = [];
-	let pendingCollapsibleKey: string | null = null;
-	let activeStageIndex = 0;
-	let activeStageNodes: ReactNode[] = [];
-	let activeStageHasContent = false;
-
-	const flushPendingCollapsible = () => {
-		if (!pendingCollapsibleNodes.length) return;
-		const groupKey = `group:${pendingCollapsibleKey}`;
-		if (hasCollapsibleSteers) {
-			currentProcessGroups.push({ key: groupKey, nodes: pendingCollapsibleNodes });
-			activeStageHasContent = true;
-			if (processExpanded) {
-				const groupNode = (
-					<div key={groupKey} data-flip-process-group={groupKey}>
-						{pendingCollapsibleNodes}
-					</div>
-				);
-				if (activeStageIndex === 0) headStageNodes.push(groupNode);
-				else activeStageNodes.push(groupNode);
-			}
-		} else {
-			renderedFlow.push(
-				<TraceCollapsible key={`collapsible-${groupKey}`} open={processExpanded}>
-					{pendingCollapsibleNodes}
-				</TraceCollapsible>,
-			);
-		}
-		pendingCollapsibleNodes = [];
-		pendingCollapsibleKey = null;
-	};
-
-	const closeCurrentStage = () => {
-		flushPendingCollapsible();
-		if (!hasCollapsibleSteers) return;
-		if (activeStageIndex > 0 && activeStageHasContent) {
-			const stageKey = `stage:${activeStageIndex}`;
-			renderedFlow.push(
-				<div key={stageKey} className="inno-trace-process-stage relative flow-root min-w-0 [contain:style]" data-flip-stage={stageKey}>
-					{activeStageNodes.length > 0 ? (
-						<div className="inno-trace-flow flex flex-col min-w-0" role="list">
-							{activeStageNodes}
-						</div>
-					) : null}
-				</div>,
-			);
-		}
-		activeStageIndex += 1;
-		activeStageNodes = [];
-		activeStageHasContent = false;
-	};
-
-	const pushCollapsible = (key: string, node: ReactNode) => {
-		if (!canCollapseProcess) {
-			renderedFlow.push(node);
-			return;
-		}
-		if (pendingCollapsibleKey === null) pendingCollapsibleKey = key;
-		pendingCollapsibleNodes.push(node);
-	};
-
-	foldedFlow.forEach((item, itemIndex) => {
-		const itemKey = flowItemKeys[itemIndex]!;
-		if (item.type === "run") {
-			const runNode = (
-				<TraceRunRow
-					key={itemKey}
-					runId={itemKey}
-					members={item.members}
-					isLiveTail={item.isLiveTail}
-					currentLiveStep={hasBlockingInteraction ? undefined : currentLiveStep}
-					expanded={expanded.has(itemKey)}
-					onToggleId={toggle}
-					t={t}
-				>
-					{item.members.map(({ step, index }) => renderStepRow(step, index, true))}
-				</TraceRunRow>
-			);
-			pushCollapsible(itemKey, runNode);
-			return;
-		}
-
-		const { step, index } = item;
-		if (isTextKind(step.kind)) {
-			closeCurrentStage();
-			// Keep prose bodies directly in the normal flow outside process stages so
-			// Markdown/code/chart fibers stay mounted and razor sharp during toggles.
-			renderedFlow.push(renderStepRow(step, index));
-			return;
-		}
-		if (step.kind === "steer") {
-			if (hasCollapsibleSteers) {
-				flushPendingCollapsible();
-				activeStageHasContent = true;
-				if (processExpanded) {
-					const steerNode = renderStepRow(step, index);
-					if (activeStageIndex === 0) headStageNodes.push(steerNode);
-					else activeStageNodes.push(steerNode);
-				}
-			} else {
-				pushCollapsible(`trace-steer:${index}:${step.id}`, renderStepRow(step, index));
-			}
-			return;
-		}
-
-		const rowId = `trace-row:${index}:${step.id}`;
-		if (isPinnedErrorStep(step)) {
-			closeCurrentStage();
-			renderedFlow.push(<Fragment key={rowId}>{renderStepRow(step, index)}</Fragment>);
-			return;
-		}
-		const questionnaire = showText && step.kind === "tool" && step.toolCallId
-			? questionnaireByToolCallId.get(step.toolCallId)
-			: undefined;
-		const subagentCard = renderSubagentStepCard(step, showText, onInspectSubagent, subagentOverview);
-		pushCollapsible(rowId, <Fragment key={rowId}>{renderStepRow(step, index)}</Fragment>);
-		if (subagentCard) {
-			closeCurrentStage();
-			renderedFlow.push(<Fragment key={`${rowId}:subagent`}>{subagentCard}</Fragment>);
-		}
-		if (pendingQuestionIndex === index) {
-			closeCurrentStage();
-			renderedFlow.push(
-				<div
-					key={`${rowId}:pending-q`}
-					className="inno-trace-questionnaire inno-trace-questionnaire--pending min-w-0 mt-2 mb-0"
-				>
-					{pendingQuestion!.card}
-				</div>,
-			);
-		}
-		if (questionnaire) {
-			closeCurrentStage();
-			renderedFlow.push(
-				<div
-					key={`${rowId}:q`}
-					className="inno-trace-questionnaire min-w-0 mt-2 mb-4"
-				>
-					<AnsweredQuestionCard
-						questionnaire={questionnaire.questionnaire}
-						restored={questionnaire.restored}
-						createdAt={questionnaire.createdAt}
-						collapsible
-						autoCollapse={autoCollapseQuestions}
-						animateReceipt={canAnimateReceipt}
-					/>
-				</div>,
-			);
-		}
+	const { headStageNodes, renderedFlow, currentProcessGroups } = buildTraceFlowStages({
+		steerContext,
+		foldedFlow,
+		flowItemKeys,
+		flowSteps,
+		textOrdinalByIndex,
+		isSending,
+		liveBodies,
+		animateStreamingText,
+		openUiEnabled,
+		showText,
+		showFallbackText,
+		fallbackText,
+		currentLiveStep,
+		hasBlockingInteraction,
+		expanded,
+		onToggleId: toggle,
+		questionnaireByToolCallId,
+		pendingQuestion,
+		pendingQuestionIndex,
+		autoCollapseQuestions,
+		canAnimateReceipt,
+		onInspectSubagent,
+		subagentOverview,
+		canCollapseProcess,
+		hasCollapsibleSteers,
+		processExpanded,
+		isPinnedErrorStep,
+		t,
 	});
-	closeCurrentStage();
 	latestProcessGroupsRef.current = currentProcessGroups;
 
 	const handleToggleProcessExpanded = () => {
@@ -716,7 +487,7 @@ export const AgentTraceTimeline = memo(function AgentTraceTimeline({
 				<div className="inno-trace-process-stage relative flow-root min-w-0 [contain:style]" data-flip-stage="stage:0">
 					{!processExpanded ? (
 						<div className="mb-7 flex w-full flex-col items-end gap-7" data-steer-slot="collapsed-top">
-							{steerSteps.map((step, idx) => renderSteerBubble(step, `collapsed-steer:${idx}:${step.id}`, true))}
+							{steerSteps.map((step, idx) => renderTraceSteerBubble(step, `collapsed-steer:${idx}:${step.id}`, steerContext, true))}
 						</div>
 					) : null}
 					{settledHeaderNode}
@@ -748,7 +519,9 @@ export const AgentTraceTimeline = memo(function AgentTraceTimeline({
 							isCurrentLiveStep
 							expanded={false}
 							onToggleId={NOOP_TOGGLE}
-							t={t} onOpenSkill={onOpenSkill} resolveSkillLabel={resolveSkillLabel}
+							t={t}
+							onOpenSkill={onOpenSkill}
+							resolveSkillLabel={resolveSkillLabel}
 						/>
 						<div className="inno-trace-questionnaire inno-trace-questionnaire--pending min-w-0 mt-2 mb-0">
 							{pendingQuestion.card}

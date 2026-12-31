@@ -232,40 +232,42 @@ function ServerFormPanel({
 					<div className="grid gap-2 py-3.5">
 						<div className="flex items-center justify-between gap-2">
 							<span className="text-xs font-medium text-[var(--inno-text-muted)]">{t("settings.mcp.iconLabel", "图标")}</span>
-							<button
-								type="button"
+							<Button
+								variant="ghost"
+								size="xs"
+								shape="pill"
 								onClick={() => patch({ icon: "" })}
-								className={`rounded-full px-2 py-0.5 text-[length:var(--inno-font-size-micro)] transition-colors ${
+								className={`h-auto min-h-0 px-2 py-0.5 text-[length:var(--inno-font-size-micro)] font-normal ${
 									form.icon === ""
-										? "bg-[var(--inno-accent-soft)] font-medium text-[var(--inno-accent)]"
-										: "text-[var(--inno-text-subtle)] hover:text-[var(--inno-text)]"
+										? "bg-[var(--inno-accent-soft)] font-medium text-[var(--inno-accent)] enabled:hover:bg-[var(--inno-accent-soft)] enabled:hover:text-[var(--inno-accent)]"
+										: "text-[var(--inno-text-subtle)] enabled:hover:text-[var(--inno-text)]"
 								}`}
 							>
 								{t("settings.mcp.iconAuto", "自动推荐")}
-							</button>
+							</Button>
 						</div>
 						<div className="flex flex-wrap items-center gap-1.5" role="radiogroup" aria-label={t("settings.mcp.iconLabel", "图标")}>
 							{MCP_ICON_OPTIONS.map((iconName) => {
 								const selected = form.icon === iconName;
 								const autoActive = form.icon === "" && resolvedIcon === iconName;
 								return (
-									<button
+									<IconButton
 										key={iconName}
-										type="button"
+										variant="ghost"
 										role="radio"
 										aria-checked={selected}
 										aria-label={iconName}
 										onClick={() => patch({ icon: iconName })}
-										className={`flex h-9 w-9 items-center justify-center rounded-xl border transition-all ${
+										className={`h-9 w-9 rounded-xl border transition-all ${
 											selected
-												? "border-[var(--inno-accent)] bg-[var(--inno-accent-soft)] ring-1 ring-[var(--inno-accent)]"
+												? "border-[var(--inno-accent)] bg-[var(--inno-accent-soft)] ring-1 ring-[var(--inno-accent)] enabled:hover:bg-[var(--inno-accent-soft)]"
 												: autoActive
 													? "border-[var(--inno-accent)]/50 bg-[var(--inno-bg-subtle)]"
 													: "border-transparent bg-[var(--inno-bg-subtle)] opacity-75 hover:opacity-100"
 										}`}
 									>
 										<img src={settingsIconUrl(iconName)} alt="" aria-hidden="true" draggable={false} className="h-6 w-6 select-none object-contain" />
-									</button>
+									</IconButton>
 								);
 							})}
 						</div>

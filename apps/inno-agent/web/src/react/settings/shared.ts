@@ -73,7 +73,7 @@ const MCP_ICON_RULES: ReadonlyArray<{ icon: McpIconName; pattern: RegExp }> = [
 	{ icon: "mcp-ai", pattern: /\b(ai|llm|openai|anthropic|gemini|memory|vector|rag|embed|embedding|context7|sequential|thinking)\b/i },
 ];
 
-export function suggestMcpIcon(hints: {
+function suggestMcpIcon(hints: {
 	name?: string;
 	command?: string;
 	args?: readonly string[];

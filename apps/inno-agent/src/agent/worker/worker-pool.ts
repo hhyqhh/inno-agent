@@ -36,6 +36,7 @@ interface AcquireOptions {
 export class WorkerPool {
 	private readonly slots = new Map<string, WorkerSlot>();
 	private readonly waiters: WorkerWaiter[] = [];
+	private lastAssignedLane?: ExecutionLane;
 	private readonly restartGuard = new WorkerRestartGuard();
 	private readonly configuredWarmWorkers: number;
 	private readonly idleTtlMs: number;
@@ -225,6 +226,7 @@ export class WorkerPool {
 			slot.idleTimer = null;
 		}
 		slot.activeLane = lane;
+		this.lastAssignedLane = lane;
 		if (sessionId !== undefined) slot.lastSessionId = sessionId;
 		let released = false;
 		return {
@@ -258,6 +260,7 @@ export class WorkerPool {
 			workers: this.slots,
 			waiters: this.waiters,
 			cap: this.effectiveMaxWorkers(),
+			lastAssignedLane: this.lastAssignedLane,
 			isShuttingDown: () => this.closed,
 			spawnWorker: () => this.spawnWorker(),
 			reserve: (slot, sessionId, lane) => this.reserve(slot, sessionId, lane),

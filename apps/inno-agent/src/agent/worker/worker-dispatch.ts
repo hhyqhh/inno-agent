@@ -2,6 +2,8 @@ import { QueueTaskCancelledError, type ExecutionLane } from "../prompt-queue.js"
 import { WorkerPoolBackpressureError, type WorkerLease, type WorkerRecord } from "./worker-types.js";
 import { resolveBackgroundMaxWorkers } from "../worker-restart-guard.js";
 
+const BACKGROUND_AGING_MS = 60_000;
+
 /** Scheduling metadata is owned by the pool and never exposed to a lease holder. */
 export class WorkerSlot {
 	activeLane: ExecutionLane | null = null;
@@ -24,8 +26,28 @@ export interface WorkerWaiter {
 	sessionId: string;
 	turnId?: string;
 	lane?: ExecutionLane;
+	readonly backgroundPriorityAt?: number;
+	readonly timeout?: { expiresAt: number; durationMs: number };
 	resolve: (lease: WorkerLease) => void;
 	reject: (err: Error) => void;
+}
+
+function expireWaiter(waiters: WorkerWaiter[], index: number): void {
+	const waiter = waiters[index];
+	if (!waiter?.timeout) return;
+	waiters.splice(index, 1);
+	waiter.reject(new WorkerPoolBackpressureError(
+		"wait_timeout",
+		`Timed out waiting for an available agent worker after ${waiter.timeout.durationMs}ms`,
+	));
+}
+
+// A worker release can run before overdue timer callbacks after an event-loop stall.
+function removeExpiredWaiters(waiters: WorkerWaiter[], now: number): void {
+	for (let i = waiters.length - 1; i >= 0; i--) {
+		const { timeout } = waiters[i];
+		if (timeout && timeout.expiresAt <= now) expireWaiter(waiters, i);
+	}
 }
 
 function countLaneOccupancy(workers: Iterable<WorkerSlot>): { busy: number; busyBackground: number } {
@@ -57,56 +79,55 @@ export function canDispatchLane(
 	return canDispatchOccupancy(countLaneOccupancy(workers), lane, cap);
 }
 
-function matchLaneWaiter(
+function findLaneWaiterIndex(
 	lane: ExecutionLane,
-	occupancy: { busy: number; busyBackground: number },
 	workers: Map<string, WorkerSlot>,
 	waiters: readonly WorkerWaiter[],
-	cap: number,
-	spawnWorker: () => WorkerSlot,
-): { worker: WorkerSlot; waiterIndex: number } | null {
-	if (!canDispatchOccupancy(occupancy, lane, cap)) return null;
+): number {
 	const matchesLane = (waiter: WorkerWaiter) => (waiter.lane ?? "interactive") === lane;
 	for (const slot of workers.values()) {
 		if (!slot.available || !slot.lastSessionId) continue;
 		const idx = waiters.findIndex((waiter) => matchesLane(waiter) && waiter.sessionId === slot.lastSessionId);
-		if (idx !== -1) return { worker: slot, waiterIndex: idx };
+		if (idx !== -1) return idx;
 	}
-	const candidateIdx = waiters.findIndex(matchesLane);
-	if (candidateIdx === -1) return null;
-	for (const slot of workers.values()) {
-		if (slot.available) return { worker: slot, waiterIndex: candidateIdx };
-	}
-	if (workers.size < cap) {
-		return { worker: spawnWorker(), waiterIndex: candidateIdx };
-	}
-	return null;
+	return waiters.findIndex(matchesLane);
 }
 
-/**
- * Pair idle/newly-spawned workers with eligible waiters:
- * 1. Interactive + session affinity
- * 2. Interactive + any available (or newly spawned) worker
- * 3. Background + session affinity
- * 4. Background + any available (or newly spawned) worker
- */
+/** Interactive first, with session affinity within each lane and one exception for aged work. */
 export function dispatchWorkerWaiters(params: {
 	workers: Map<string, WorkerSlot>;
 	waiters: WorkerWaiter[];
 	cap: number;
+	lastAssignedLane?: ExecutionLane;
 	isShuttingDown: () => boolean;
 	spawnWorker: () => WorkerSlot;
 	reserve: (slot: WorkerSlot, sessionId: string, lane: ExecutionLane) => WorkerLease;
 }): boolean {
 	let dispatched = false;
+	let lastAssignedLane = params.lastAssignedLane;
 	while (params.waiters.length > 0 && !params.isShuttingDown()) {
+		const now = performance.now();
+		removeExpiredWaiters(params.waiters, now);
+		if (!params.waiters.length) break;
 		const occupancy = countLaneOccupancy(params.workers.values());
 		if (occupancy.busy >= params.cap) break;
-		const match = matchLaneWaiter("interactive", occupancy, params.workers, params.waiters, params.cap, params.spawnWorker)
-			?? matchLaneWaiter("background", occupancy, params.workers, params.waiters, params.cap, params.spawnWorker);
-		if (!match) break;
-		const [next] = params.waiters.splice(match.waiterIndex, 1);
-		next.resolve(params.reserve(match.worker, next.sessionId, next.lane ?? "interactive"));
+		const backgroundAllowed = canDispatchOccupancy(occupancy, "background", params.cap);
+		// Even in a larger pool, one worker may be the only slot that keeps freeing up.
+		const chatFirst = lastAssignedLane === "background"
+			&& params.waiters.some((w) => w.lane !== "background");
+		let index = -1;
+		if (backgroundAllowed && occupancy.busyBackground === 0 && !chatFirst) {
+			index = params.waiters.findIndex((w) => w.backgroundPriorityAt !== undefined && w.backgroundPriorityAt <= now);
+		}
+		if (index === -1) index = findLaneWaiterIndex("interactive", params.workers, params.waiters);
+		if (index === -1 && backgroundAllowed) index = findLaneWaiterIndex("background", params.workers, params.waiters);
+		if (index === -1) break;
+		const worker = pickIdleWorker(params.workers.values(), params.waiters[index].sessionId)
+			?? (params.workers.size < params.cap ? params.spawnWorker() : null);
+		if (!worker) break;
+		const [next] = params.waiters.splice(index, 1);
+		lastAssignedLane = next.lane ?? "interactive";
+		next.resolve(params.reserve(worker, next.sessionId, lastAssignedLane));
 		dispatched = true;
 	}
 	return dispatched;
@@ -168,10 +189,17 @@ export function waitForAvailableWorker(
 			}
 			signal?.removeEventListener("abort", onAbort);
 		};
+		const timeout = options?.waitTimeoutMs;
+		const waitTimeoutMs = timeout !== undefined && Number.isFinite(timeout) && timeout > 0 ? timeout : undefined;
+		const now = performance.now();
 		const entry: WorkerWaiter = {
 			sessionId,
 			turnId,
 			lane: options?.lane ?? "interactive",
+			timeout: waitTimeoutMs === undefined ? undefined : { expiresAt: now + waitTimeoutMs, durationMs: waitTimeoutMs },
+			backgroundPriorityAt: options?.lane === "background"
+				? now + Math.min(BACKGROUND_AGING_MS, (waitTimeoutMs ?? Infinity) / 2)
+				: undefined,
 			resolve: (lease) => {
 				if (settled) return;
 				settled = true;
@@ -190,22 +218,8 @@ export function waitForAvailableWorker(
 			if (idx !== -1) waiters.splice(idx, 1);
 			entry.reject(new QueueTaskCancelledError("Worker acquisition cancelled"));
 		};
-		if (
-			typeof options?.waitTimeoutMs === "number"
-			&& Number.isFinite(options.waitTimeoutMs)
-			&& options.waitTimeoutMs > 0
-		) {
-			waitTimer = setTimeout(() => {
-				waitTimer = null;
-				const idx = waiters.indexOf(entry);
-				if (idx !== -1) waiters.splice(idx, 1);
-				entry.reject(
-					new WorkerPoolBackpressureError(
-						"wait_timeout",
-						`Timed out waiting for an available agent worker after ${options.waitTimeoutMs}ms`,
-					),
-				);
-			}, options.waitTimeoutMs);
+		if (entry.timeout) {
+			waitTimer = setTimeout(() => expireWaiter(waiters, waiters.indexOf(entry)), entry.timeout.durationMs);
 			waitTimer.unref?.();
 		}
 		signal?.addEventListener("abort", onAbort, { once: true });

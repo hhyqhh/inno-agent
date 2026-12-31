@@ -22,8 +22,14 @@ import {
 	Textarea,
 	Tooltip,
 } from "../ui/index.js";
-import { SettingsCard, SettingsSubpageBack, SettingsSubpageFooter } from "./primitives.js";
-import { settingsIconUrl } from "./shared.js";
+import { SettingsCard, SettingsSubpageBack, SettingsSubpageFooter, useSettingsPageScroll } from "./primitives.js";
+import {
+	isMcpIconName,
+	MCP_ICON_OPTIONS,
+	type McpIconName,
+	resolveMcpIcon,
+	settingsIconUrl,
+} from "./shared.js";
 
 /* ---------- Server add/edit form helpers ---------- */
 
@@ -31,6 +37,7 @@ type Transport = "stdio" | "http";
 
 interface FormState {
 	name: string;
+	icon: "" | McpIconName;
 	transport: Transport;
 	command: string;
 	args: string; // one per line
@@ -45,6 +52,7 @@ interface FormState {
 
 const EMPTY_FORM: FormState = {
 	name: "",
+	icon: "",
 	transport: "stdio",
 	command: "",
 	args: "",
@@ -80,7 +88,7 @@ function linesToArray(text: string): string[] | undefined {
 
 /** Fields the structured form can't represent — editing those servers defaults to JSON mode. */
 const FORM_SUPPORTED_KEYS = new Set([
-	"command", "args", "env", "url", "headers", "lifecycle", "directTools", "disabled",
+	"command", "args", "env", "url", "headers", "lifecycle", "directTools", "disabled", "icon",
 ]);
 
 function formFromServer(view: McpServerView): FormState {
@@ -89,6 +97,7 @@ function formFromServer(view: McpServerView): FormState {
 		|| Array.isArray(def.directTools);
 	return {
 		name: view.name,
+		icon: isMcpIconName(def.icon) ? def.icon : "",
 		transport: def.url ? "http" : "stdio",
 		command: def.command ?? "",
 		args: (def.args ?? []).join("\n"),
@@ -117,6 +126,7 @@ function entryFromForm(form: FormState): McpServerEntry {
 	}
 	if (form.lifecycle) entry.lifecycle = form.lifecycle;
 	if (form.directTools === "all") entry.directTools = true;
+	if (form.icon) entry.icon = form.icon;
 	return entry;
 }
 
@@ -174,6 +184,14 @@ function ServerFormPanel({
 		? form.name.trim().length > 0 && form.json.trim().length > 0
 		: form.name.trim().length > 0 && (form.transport === "stdio" ? form.command.trim().length > 0 : form.url.trim().length > 0);
 
+	const resolvedIcon = resolveMcpIcon({
+		icon: form.icon || undefined,
+		name: form.name,
+		command: form.command,
+		args: linesToArray(form.args),
+		url: form.url,
+	});
+
 	return (
 		<div className="grid gap-4 pb-4">
 			<SettingsSubpageBack label={t("settings.tabs.mcp", "MCP")} onClick={onDone} />
@@ -181,7 +199,7 @@ function ServerFormPanel({
 			<div className="flex flex-wrap items-center justify-between gap-3">
 				<div className="flex min-w-0 items-center gap-3">
 					<img
-						src={settingsIconUrl(form.name.toLowerCase().includes("weather") ? "weather" : "server")}
+						src={settingsIconUrl(resolvedIcon)}
 						alt=""
 						aria-hidden="true"
 						draggable={false}
@@ -209,6 +227,50 @@ function ServerFormPanel({
 						autoComplete="off"
 					/>
 				</label>
+
+				{!form.jsonMode ? (
+					<div className="grid gap-2 py-3.5">
+						<div className="flex items-center justify-between gap-2">
+							<span className="text-xs font-medium text-[var(--inno-text-muted)]">{t("settings.mcp.iconLabel", "图标")}</span>
+							<button
+								type="button"
+								onClick={() => patch({ icon: "" })}
+								className={`rounded-full px-2 py-0.5 text-[length:var(--inno-font-size-micro)] transition-colors ${
+									form.icon === ""
+										? "bg-[var(--inno-accent-soft)] font-medium text-[var(--inno-accent)]"
+										: "text-[var(--inno-text-subtle)] hover:text-[var(--inno-text)]"
+								}`}
+							>
+								{t("settings.mcp.iconAuto", "自动推荐")}
+							</button>
+						</div>
+						<div className="flex flex-wrap items-center gap-1.5" role="radiogroup" aria-label={t("settings.mcp.iconLabel", "图标")}>
+							{MCP_ICON_OPTIONS.map((iconName) => {
+								const selected = form.icon === iconName;
+								const autoActive = form.icon === "" && resolvedIcon === iconName;
+								return (
+									<button
+										key={iconName}
+										type="button"
+										role="radio"
+										aria-checked={selected}
+										aria-label={iconName}
+										onClick={() => patch({ icon: iconName })}
+										className={`flex h-9 w-9 items-center justify-center rounded-xl border transition-all ${
+											selected
+												? "border-[var(--inno-accent)] bg-[var(--inno-accent-soft)] ring-1 ring-[var(--inno-accent)]"
+												: autoActive
+													? "border-[var(--inno-accent)]/50 bg-[var(--inno-bg-subtle)]"
+													: "border-transparent bg-[var(--inno-bg-subtle)] opacity-75 hover:opacity-100"
+										}`}
+									>
+										<img src={settingsIconUrl(iconName)} alt="" aria-hidden="true" draggable={false} className="h-6 w-6 select-none object-contain" />
+									</button>
+								);
+							})}
+						</div>
+					</div>
+				) : null}
 
 				{form.jsonMode ? (
 					<label className="grid gap-1.5 py-3.5">
@@ -422,7 +484,13 @@ function ServerRow({
 	return (
 		<div className="group flex items-center gap-3">
 			<img
-				src={settingsIconUrl(view.name.toLowerCase().includes("weather") ? "weather" : "server")}
+				src={settingsIconUrl(resolveMcpIcon({
+					icon: view.definition.icon,
+					name: view.name,
+					command: view.definition.command,
+					args: view.definition.args,
+					url: view.definition.url,
+				}))}
 				alt=""
 				aria-hidden="true"
 				draggable={false}
@@ -518,7 +586,6 @@ export function McpSettings({
 	const [pendingDelete, setPendingDelete] = useState<McpServerView | null>(null);
 	const [deleting, setDeleting] = useState(false);
 	const rootRef = useRef<HTMLDivElement>(null);
-	const prevFormStateRef = useRef(false);
 
 	const enabled = settings.mcp?.enabled === true;
 	const adapterLoaded = overview?.adapterLoaded ?? false;
@@ -530,12 +597,7 @@ export function McpSettings({
 		void useMcpStore.getState().load();
 	}, []);
 
-	useEffect(() => {
-		const isOpen = Boolean(formOpen);
-		if (prevFormStateRef.current === isOpen) return;
-		prevFormStateRef.current = isOpen;
-		rootRef.current?.closest(".inno-centered-scroll")?.scrollTo({ top: 0 });
-	}, [formOpen]);
+	useSettingsPageScroll(rootRef, formOpen ? "form" : "home", formOpen ? 1 : 0);
 
 	useEffect(() => {
 		if (!formOpen && !pendingDelete) return;

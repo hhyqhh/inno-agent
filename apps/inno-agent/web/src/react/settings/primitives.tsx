@@ -1,7 +1,7 @@
-import { createContext, useContext, type ReactNode } from "react";
+import { createContext, useContext, useLayoutEffect, useRef, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { ArrowLeft, ChevronDown, ChevronRight } from "lucide-react";
-import { Button, Collapsible } from "../ui/index.js";
+import { animateView, Button, Collapsible } from "../ui/index.js";
 
 /**
  * Shared layout primitives for the settings overlay. Each settings category
@@ -222,6 +222,31 @@ export function SettingsFieldTile({
 			{children}
 		</Tag>
 	);
+}
+
+export function useSettingsPageScroll(
+	root: RefObject<HTMLElement | null>,
+	page: string,
+	level: number,
+) {
+	const offsets = useRef(new Map<string, number>());
+	const previous = useRef(level);
+	useLayoutEffect(() => {
+		const node = root.current;
+		const direction = level - previous.current;
+		previous.current = level;
+		if (!node) return;
+		const stop = direction ? animateView(node, "page", direction) : undefined;
+		const scroller = node.closest(".inno-centered-scroll");
+		if (!scroller) return stop;
+		scroller.scrollTop = offsets.current.get(page) ?? 0;
+		const remember = () => offsets.current.set(page, scroller.scrollTop);
+		scroller.addEventListener("scroll", remember);
+		return () => {
+			scroller.removeEventListener("scroll", remember);
+			stop?.();
+		};
+	}, [root, page, level]);
 }
 
 /** Back link shared by embedded in-place settings sub-pages. */

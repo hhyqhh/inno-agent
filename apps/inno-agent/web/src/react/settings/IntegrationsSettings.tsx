@@ -12,7 +12,7 @@ import {
 	SelectValue,
 	Tooltip,
 } from "../ui/index.js";
-import { SettingsSection } from "./primitives.js";
+import { SettingsSection, useSettingsPageScroll } from "./primitives.js";
 import { LiteratureReviewPanel } from "./LiteratureReviewSettings.js";
 import { ContentHubPanel, OcrPanel, TavilyPanel } from "./ServiceConfigPanels.js";
 import {
@@ -61,7 +61,6 @@ export function IntegrationsSettings({
 	const [page, setPage] = useState<ServicePage>(null);
 	const [webAccess, setWebAccess] = useState<WebAccessSettings | null>(null);
 	const rootRef = useRef<HTMLDivElement>(null);
-	const prevPageKeyRef = useRef("home");
 
 	useEffect(() => {
 		let cancelled = false;
@@ -74,11 +73,8 @@ export function IntegrationsSettings({
 	}, []);
 
 	const pageKey = page ? (page.type === "provider" ? `provider:${page.id}` : page.type) : "home";
-	useEffect(() => {
-		if (prevPageKeyRef.current === pageKey) return;
-		prevPageKeyRef.current = pageKey;
-		rootRef.current?.closest(".inno-centered-scroll")?.scrollTo({ top: 0 });
-	}, [pageKey]);
+	const pageLevel = !page ? 0 : page.type === "provider" ? 2 : 1;
+	useSettingsPageScroll(rootRef, pageKey, pageLevel);
 
 	// Escape pops one sub-page level before SettingsOverlay dismisses the modal.
 	useEffect(() => {

@@ -30,16 +30,75 @@ export function modelFacetIconUrl(name: ModelFacetIconName): string {
 	return `${prefix}model-facets/${name}.svg`;
 }
 
+export const MCP_ICON_OPTIONS = [
+	"server",
+	"weather",
+	"mcp-git",
+	"mcp-db",
+	"mcp-search",
+	"mcp-files",
+	"mcp-browser",
+	"mcp-chat",
+	"mcp-cloud",
+	"mcp-ai",
+] as const;
+
+export type McpIconName = (typeof MCP_ICON_OPTIONS)[number];
+
 export type SettingsIconName =
 	| "scope"
 	| "tavily"
 	| "paper"
 	| "ocr"
 	| "hub"
-	| "server"
-	| "weather"
 	| "mcp"
-	| "services-hero";
+	| "services-hero"
+	| McpIconName;
+
+const MCP_ICON_SET = new Set<string>(MCP_ICON_OPTIONS);
+
+export function isMcpIconName(value: unknown): value is McpIconName {
+	return typeof value === "string" && MCP_ICON_SET.has(value);
+}
+
+const MCP_ICON_RULES: ReadonlyArray<{ icon: McpIconName; pattern: RegExp }> = [
+	{ icon: "weather", pattern: /\b(weather|meteo|forecast)\b/i },
+	{ icon: "mcp-git", pattern: /\b(git|github|gitlab|bitbucket|linear|jira|sentry)\b/i },
+	{ icon: "mcp-db", pattern: /\b(db|database|sql|sqlite|postgres|postgresql|mysql|mariadb|redis|mongo|mongodb|supabase|prisma|clickhouse)\b/i },
+	{ icon: "mcp-browser", pattern: /\b(browser|playwright|puppeteer|chrome|chromium|firefox|selenium|devtools)\b/i },
+	{ icon: "mcp-search", pattern: /\b(search|tavily|brave|exa|perplexity|fetch|crawl|firecrawl|scrape|web)\b/i },
+	{ icon: "mcp-files", pattern: /\b(file|files|filesystem|fs|drive|notion|obsidian|doc|docs|pdf|markdown|note|notes|wiki|confluence)\b/i },
+	{ icon: "mcp-chat", pattern: /\b(chat|slack|discord|telegram|feishu|lark|dingtalk|wechat|mail|email|gmail|outlook|teams)\b/i },
+	{ icon: "mcp-cloud", pattern: /\b(cloud|aws|gcp|azure|docker|k8s|kubernetes|cloudflare|vercel|netlify|terraform)\b/i },
+	{ icon: "mcp-ai", pattern: /\b(ai|llm|openai|anthropic|gemini|memory|vector|rag|embed|embedding|context7|sequential|thinking)\b/i },
+];
+
+export function suggestMcpIcon(hints: {
+	name?: string;
+	command?: string;
+	args?: readonly string[];
+	url?: string;
+}): McpIconName {
+	const haystack = [hints.name, hints.command, ...(hints.args ?? []), hints.url]
+		.filter(Boolean)
+		.join(" ")
+		.replace(/[/_@.-]+/g, " ");
+	for (const rule of MCP_ICON_RULES) {
+		if (rule.pattern.test(haystack)) return rule.icon;
+	}
+	return "server";
+}
+
+export function resolveMcpIcon(hints: {
+	icon?: unknown;
+	name?: string;
+	command?: string;
+	args?: readonly string[];
+	url?: string;
+}): McpIconName {
+	if (isMcpIconName(hints.icon)) return hints.icon;
+	return suggestMcpIcon(hints);
+}
 
 export function settingsIconUrl(name: SettingsIconName): string {
 	const base = import.meta.env?.BASE_URL || "/";

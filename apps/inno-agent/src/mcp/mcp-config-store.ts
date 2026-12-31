@@ -60,6 +60,7 @@ export interface McpServerEntry {
 	approveTools?: boolean | string[];
 	debug?: boolean;
 	disabled?: boolean;
+	icon?: string;
 	[extra: string]: unknown;
 }
 

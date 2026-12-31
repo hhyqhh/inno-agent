@@ -16,6 +16,7 @@ let initMcpTools = [];
 let initDisableLocalMcp = false;
 const pendingQuestions = new Map();
 const pendingRpcs = new Map();
+let delayedDone;
 
 process.on("message", async (msg) => {
   if (!msg || typeof msg !== "object") return;
@@ -44,6 +45,11 @@ process.on("message", async (msg) => {
     return;
   }
   if (msg.type === "turn:run") {
+    // Deliver the duplicate only after the parent has assigned this process another turn.
+    if (delayedDone) {
+      process.send(delayedDone);
+      delayedDone = undefined;
+    }
     process.send({
       type: "turn:event",
       turnId: msg.turnId,
@@ -217,17 +223,20 @@ process.on("message", async (msg) => {
       return;
     }
 
-    process.send({
+    const done = {
       type: "turn:done",
       turnId: msg.turnId,
       sessionId: msg.sessionId,
       sessionPath: msg.sessionPath,
       status: "completed",
       fullText: "echo:" + msg.prompt + ":pid=" + process.pid,
-    });
+    };
+    if (msg.prompt === "DUPLICATE_DONE") delayedDone = done;
+    process.send(done);
     return;
   }
   if (msg.type === "turn:steer") {
+    if (msg.prompt === "EXIT_BEFORE_ACK") process.exit(137);
     const accepted = msg.prompt !== "REJECT_STEER";
     process.send({
       type: "host_rpc:call",
@@ -403,6 +412,83 @@ describe("WorkerPoolExecutor (multi-process concurrency)", () => {
 		const pidB = resultB.split("pid=")[1];
 		expect(pidA).not.toBe(pidB);
 		expect(finishedSessions).toEqual(["session-b.jsonl", "session-a.jsonl"]);
+	});
+
+	it("ignores a duplicate completion after the only worker has been reassigned", async () => {
+		const finished: string[] = [];
+		const bridge = new QuestionBridge({ multiTurn: true });
+		const pool = new WorkerPoolExecutor({
+			getConfig: () => minimalConfig,
+			paths: minimalPaths,
+			maxWorkers: 1,
+			warmWorkers: 0,
+			workerEntryPath: createFakeWorkerPath(),
+			questionBridge: bridge,
+			onTurnFinished: (sessionId) => { finished.push(sessionId); },
+		});
+		cleanups.push(() => pool.shutdown());
+		const scope = { sessionId: "second.jsonl", turnId: "second-turn" };
+		bridge.bindTurn({ ...scope, emit: () => {}, timeoutMs: 10_000 });
+		cleanups.push(() => bridge.unbindTurn({ ...scope, reason: "cleanup" }));
+
+		const first = await pool.runPromptInSession("/tmp/first.jsonl", "DUPLICATE_DONE");
+		const second = pool.runPromptStreamingInSession("/tmp/second.jsonl", "ASK_QUESTION", () => {}, undefined, {
+			token: scope.turnId, onFinish: () => {}, onFinalizeFailure: () => {},
+		});
+		const third = pool.runPromptInSession("/tmp/third.jsonl", "third");
+		// The question follows the stale turn:done on the same IPC channel.
+		await vi.waitFor(() => expect(bridge.pendingInfo(scope.turnId)).not.toBeNull(), { timeout: 3_000 });
+		expect(finished).toEqual(["first.jsonl"]);
+		expect(pool.stats()).toMatchObject({ total: 1, busy: 1, queuedWaiters: 1 });
+		expect(bridge.respond({
+			...bridge.pendingInfo(scope.turnId)!,
+			result: { answers: [], cancelled: true },
+		})).toBe("accepted");
+
+		const pid = first.split("pid=")[1];
+		await expect(second).resolves.toBe(`answered:none:pid=${pid}`);
+		await expect(third).resolves.toBe(`echo:third:pid=${pid}`);
+		expect(finished).toEqual(["first.jsonl", "second.jsonl", "third.jsonl"]);
+		expect(pool.stats()).toMatchObject({ busy: 0, idle: 1, queuedWaiters: 0 });
+	});
+
+	it("settles pending steer and HostRpc on worker exit and dispatches the queued turn", async () => {
+		const onFinish = vi.fn();
+		let signal: AbortSignal | undefined;
+		const pool = new WorkerPoolExecutor({
+			getConfig: () => minimalConfig,
+			paths: minimalPaths,
+			maxWorkers: 1,
+			warmWorkers: 0,
+			workerEntryPath: createFakeWorkerPath(),
+			// Losing the ACK must settle on exit, well before this timeout.
+			steerTimeoutMs: 30_000,
+			hostRpcDeps: {
+				onMcpCall: async (_name, _params, meta) => {
+					const activeSignal = meta?.signal;
+					if (!activeSignal || activeSignal.aborted) throw new Error("Expected a live turn signal");
+					signal = activeSignal;
+					await new Promise<void>((resolve) => activeSignal.addEventListener("abort", () => resolve(), { once: true }));
+				},
+			},
+		});
+		cleanups.push(() => pool.shutdown());
+
+		const turn = pool.runPromptStreamingInSession("/tmp/lost.jsonl", "MCP_SLOW_ABORT", () => {}, undefined, {
+			token: "lost", onFinish, onFinalizeFailure: () => {},
+		});
+		await vi.waitFor(() => expect(signal?.aborted).toBe(false), { timeout: 3_000 });
+		const queued = pool.runPromptInSession("/tmp/next.jsonl", "next");
+		await vi.waitFor(() => expect(pool.stats().queuedWaiters).toBe(1));
+		await Promise.all([
+			expect(turn).rejects.toThrow(/exited unexpectedly/i),
+			expect(pool.steerPromptForTurnToken("lost", "EXIT_BEFORE_ACK")).resolves.toBe(false),
+			expect(queued).resolves.toContain("echo:next:pid="),
+		]);
+		expect(signal?.aborted).toBe(true);
+		expect(onFinish).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ type: "error" }));
+		expect(await pool.abortPromptForTurnToken("lost")).toBe(false);
+		expect(pool.stats()).toMatchObject({ unexpectedExits: 1, busy: 0, idle: 1, queuedWaiters: 0 });
 	});
 
 	it("serializes multiple turns targeting the same session in FIFO order", async () => {

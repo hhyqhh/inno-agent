@@ -53,19 +53,6 @@ process.on("message", async (msg) => {
     if (msg.prompt === "CRASH_NOW") {
       process.exit(137);
     }
-    const sleepMatch = /^SLEEP:(\\d+):(.*)$/.exec(msg.prompt);
-    if (sleepMatch) {
-      await new Promise((r) => setTimeout(r, Number(sleepMatch[1])));
-      process.send({
-        type: "turn:done",
-        turnId: msg.turnId,
-        sessionId: msg.sessionId,
-        sessionPath: msg.sessionPath,
-        status: "completed",
-        fullText: sleepMatch[2] + ":pid=" + process.pid,
-      });
-      return;
-    }
     process.send({
       type: "turn:done",
       turnId: msg.turnId,
@@ -146,7 +133,7 @@ describe("WorkerPoolExecutor rescue persistence & maintenance serialization", ()
 		return { dir, workerScript, logFile, readEvents };
 	}
 
-	it("rescues crashed turns and cold cancelled_before_start turns with sessionPath before confirmPersistence", async () => {
+	function createRescueHarness() {
 		const { dir, workerScript, logFile, readEvents } = createWorkerHarness();
 		setEnv("INNO_TEST_EVENT_LOG", logFile);
 		setEnv("INNO_TEST_DELAY_READY_MS", "0");
@@ -161,13 +148,17 @@ describe("WorkerPoolExecutor rescue persistence & maintenance serialization", ()
 		});
 		cleanups.push(() => pool.shutdown());
 
-		const registry = new StreamRegistry();
 		const orchestrator = new TurnOrchestrator({
 			getExecutor: () => pool,
-			streamRegistry: registry,
+			streamRegistry: new StreamRegistry(),
 			questionBridge: new QuestionBridge({ multiTurn: true }),
 			permissionBridge: new PermissionBridge({ multiTurn: true }),
 		});
+		return { dir, readEvents, pool, orchestrator };
+	}
+
+	it("rescues crashed turns and cold cancelled_before_start turns with sessionPath before confirmPersistence", async () => {
+		const { dir, readEvents, pool, orchestrator } = createRescueHarness();
 
 		// 1. Mid-turn worker crash: TurnOrchestrator awaits persistPendingUserTurn
 		//    which spawns a replacement worker with sessionPath before confirmPersistence.
@@ -208,7 +199,13 @@ describe("WorkerPoolExecutor rescue persistence & maintenance serialization", ()
 		// 2. Cold session cancelled_before_start while the single worker is busy:
 		//    must not deadlock the session queue and must persist with sessionPath
 		//    before confirmPersistence runs.
-		const blockerTurn = pool.runPromptInSession(join(dir, "busy.jsonl"), "SLEEP:150:ok");
+		let releaseBlocker!: () => void;
+		const blocked = new Promise<void>((resolve) => { releaseBlocker = resolve; });
+		const blockerTurn = pool.runPromptStreamingInSession(join(dir, "busy.jsonl"), "blocker", () => {}, undefined, {
+			onStart: () => blocked,
+			onFinish: () => {},
+			onFinalizeFailure: () => {},
+		});
 		await vi.waitFor(() => expect(pool.stats().busy).toBe(1), { timeout: 3_000 });
 
 		const coldCancelState = orchestrator.prepareTurn({
@@ -238,6 +235,7 @@ describe("WorkerPoolExecutor rescue persistence & maintenance serialization", ()
 
 		await vi.waitFor(() => expect(pool.stats().queuedWaiters).toBe(1), { timeout: 3_000 });
 		await orchestrator.abortTurn("cold-cancel.jsonl", coldCancelState.turnId);
+		releaseBlocker();
 		await Promise.all([blockerTurn, coldPromise]);
 
 		expect(cancelOrder).toEqual(["confirm:hasCancel=true"]);
@@ -250,6 +248,46 @@ describe("WorkerPoolExecutor rescue persistence & maintenance serialization", ()
 					&& (e.payload as { prompt?: string })?.prompt === "queued prompt",
 			),
 		).toBe(true);
+	});
+
+	it("reuses the only worker for cancellation persistence before starting the next same-session turn", async () => {
+		const { dir, readEvents, pool, orchestrator } = createRescueHarness();
+		const sessionId = "cancel-at-start.jsonl";
+		const sessionPath = join(dir, sessionId);
+		const prompt = "cancel before dispatch";
+		const state = orchestrator.prepareTurn({
+			sessionId, clientRequestId: "cancel-at-start", workspaceId: "ws", workspaceRoot: dir,
+			inputSnapshot: { prompt, submittedAt: new Date().toISOString(), images: [] },
+			baselineMessageCount: 0,
+			baselineSessionRevision: "rev-0",
+		});
+		const confirmPersistence = vi.fn(() => ({
+			persistence: { persisted: readEvents().some((e) => e.type === "session:op:done" && e.op === "persist_cancelled") },
+		}));
+		let next: Promise<string> | undefined;
+		await orchestrator.executeTrackedTurn(state, {
+			source: "web", sessionPath, prompt,
+			hooks: {
+				// Abort after acquisition but before turn:run crosses IPC. The worker must
+				// be free for rescue while the cancelled turn still owns the FIFO slot.
+				onRunningStarted: async () => {
+					next = pool.runPromptInSession(sessionPath, "next");
+					await orchestrator.abortTurn(sessionId, state.turnId);
+					await orchestrator.abortTurn(sessionId, state.turnId);
+				},
+				confirmPersistence,
+			},
+		});
+		await expect(next).resolves.toContain("echo:next:pid=");
+		expect(confirmPersistence).toHaveBeenCalledTimes(1);
+		expect(state).toMatchObject({ status: "aborted", persisted: true });
+		expect(state.history.filter((e) => e.event.type === "aborted")).toHaveLength(1);
+		expect(readEvents().filter((e) => e.type === "session:op" || e.type === "turn:run")).toEqual([
+			expect.objectContaining({ type: "session:op", op: "persist_cancelled", sessionPath, payload: expect.objectContaining({ prompt }) }),
+			expect.objectContaining({ type: "turn:run", prompt: "next" }),
+		]);
+		expect(readEvents().filter((e) => e.type === "worker:ready")).toHaveLength(1);
+		expect(pool.stats()).toMatchObject({ busy: 0, idle: 1, queuedWaiters: 0 });
 	});
 
 	it("never dispatches config:sync or reload to !worker.ready workers and serializes ready-idle maintenance", async () => {
@@ -346,6 +384,7 @@ describe("WorkerPoolExecutor rescue persistence & maintenance serialization", ()
 		const dir = mkdtempSync(join(tmpdir(), "inno-rt-cancel-"));
 		cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
 		const paths = createMinimalPaths(dir);
+		setEnv("PI_CODING_AGENT_DIR", paths.configDir);
 		const config: InnoConfig = {
 			...createMinimalConfig(),
 			plugins: {

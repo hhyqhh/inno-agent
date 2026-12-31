@@ -176,6 +176,38 @@ describe("worker-pool P0 governance (lanes + backpressure)", () => {
 
 		expect(capturedOutcome?.type).toBe("error");
 	});
+
+	it("releases an acquired worker exactly once before finalization even when setup and onFinish fail", async () => {
+		const worker = fakeWorker("only");
+		const setupError = new Error("workspace snapshot failed");
+		const finishError = new Error("persistence confirmation failed");
+		const releaseWorker = vi.fn();
+		const registerActiveTurn = vi.fn();
+		const onFinish = vi.fn(async () => { throw finishError; });
+		const onFinalizeFailure = vi.fn();
+
+		await expect(executePoolTurn({
+			mode: "prompt",
+			sessionId: "setup.jsonl",
+			sessionPath: "/tmp/setup.jsonl",
+			prompt: "never sent",
+			onEvent: () => {},
+			lifecycle: { onFinish, onFinalizeFailure },
+			acquireWorker: async () => worker,
+			releaseWorker,
+			resolveWorkspaceSnapshot: async () => { throw setupError; },
+			resolveTargetModel: () => undefined,
+			registerActiveTurn,
+			unregisterActiveTurn: vi.fn(),
+		})).rejects.toBe(setupError);
+
+		expect(registerActiveTurn).not.toHaveBeenCalled();
+		expect(releaseWorker).toHaveBeenCalledExactlyOnceWith(worker);
+		expect(releaseWorker).toHaveBeenCalledBefore(onFinish);
+		const outcome = expect.objectContaining({ type: "error", error: setupError });
+		expect(onFinish).toHaveBeenCalledExactlyOnceWith(outcome);
+		expect(onFinalizeFailure).toHaveBeenCalledExactlyOnceWith(outcome, finishError);
+	});
 });
 
 describe("sanitizeConfigForWorker", () => {

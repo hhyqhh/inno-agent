@@ -5,6 +5,7 @@ import { createServer, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import type { StreamEventEnvelope } from "./chat/stream-registry.js";
 
 /**
  * End-to-end crash-recovery integration tests using real `SIGKILL` (`kill -9`)
@@ -50,6 +51,7 @@ function findDirectChildPids(parentPid: number): number[] {
 interface StubProvider {
 	port: number;
 	setMode: (mode: "hang" | "complete") => void;
+	finishPending: () => void;
 	getRequests: () => number;
 	close: () => Promise<void>;
 }
@@ -57,41 +59,34 @@ interface StubProvider {
 async function startStubProvider(): Promise<StubProvider> {
 	let mode: "hang" | "complete" = "hang";
 	let requests = 0;
-	const openResponses = new Set<ServerResponse>();
+	const openResponses = new Map<ServerResponse, () => void>();
 
 	const server: Server = createHttpServer((req, res) => {
 		requests += 1;
 		req.resume();
 		res.writeHead(200, { "Content-Type": "text/event-stream" });
-		if (mode === "complete") {
-			res.write(`data: ${JSON.stringify({
-				id: `stub-complete-${requests}`,
-				object: "chat.completion.chunk",
-				created: 0,
-				model: "stub-model",
-				choices: [{ index: 0, delta: { role: "assistant", content: "recovered-ok" }, finish_reason: null }],
-			})}\n\n`);
-			res.write(`data: ${JSON.stringify({
-				id: `stub-complete-${requests}`,
-				object: "chat.completion.chunk",
-				created: 0,
-				model: "stub-model",
-				choices: [{ index: 0, delta: {}, finish_reason: "stop" }],
-			})}\n\n`);
-			res.write("data: [DONE]\n\n");
-			res.end();
-			return;
-		}
-		// "hang" mode: emit one partial delta and hold the response open until killed.
-		openResponses.add(res);
-		res.on("close", () => openResponses.delete(res));
-		res.write(`data: ${JSON.stringify({
-			id: `stub-hang-${requests}`,
+		const chunk = {
+			id: `stub-${mode}-${requests}`,
 			object: "chat.completion.chunk",
 			created: 0,
 			model: "stub-model",
-			choices: [{ index: 0, delta: { role: "assistant", content: "partial-before-kill" }, finish_reason: null }],
+		};
+		const content = mode === "complete" ? "recovered-ok" : "partial-before-kill";
+		res.write(`data: ${JSON.stringify({
+			...chunk,
+			choices: [{ index: 0, delta: { role: "assistant", content }, finish_reason: null }],
 		})}\n\n`);
+		const finish = () => {
+			res.write(`data: ${JSON.stringify({
+				...chunk,
+				choices: [{ index: 0, delta: {}, finish_reason: "stop" }],
+			})}\n\n`);
+			res.end("data: [DONE]\n\n");
+		};
+		if (mode === "complete") return finish();
+		// Hold the stream after its first delta until the test releases it or kills the worker.
+		openResponses.set(res, finish);
+		res.on("close", () => openResponses.delete(res));
 	});
 
 	await new Promise<void>((resolveReady) => server.listen(0, "127.0.0.1", resolveReady));
@@ -99,9 +94,12 @@ async function startStubProvider(): Promise<StubProvider> {
 	return {
 		port,
 		setMode: (next) => { mode = next; },
+		finishPending: () => {
+			for (const finish of openResponses.values()) finish();
+		},
 		getRequests: () => requests,
 		close: async () => {
-			for (const res of openResponses) {
+			for (const res of openResponses.keys()) {
 				try { res.destroy(); } catch { /* ignore */ }
 			}
 			openResponses.clear();
@@ -216,47 +214,36 @@ function writeTestConfig(home: string, providerPort: number): void {
 	);
 }
 
-async function readSseUntilTerminal(res: Response): Promise<Array<{ event?: string; type?: string; data?: Record<string, unknown> }>> {
+async function* readChatEvents(res: Response): AsyncGenerator<StreamEventEnvelope> {
+	expect(res.status).toBe(200);
 	const reader = res.body!.getReader();
 	const decoder = new TextDecoder();
 	let buffer = "";
-	const frames: Array<{ event?: string; type?: string; data?: Record<string, unknown> }> = [];
-	for (;;) {
-		const { done, value } = await reader.read();
-		if (done) break;
-		buffer += decoder.decode(value, { stream: true });
-		const blocks = buffer.split("\n\n");
-		buffer = blocks.pop() ?? "";
-		for (const block of blocks) {
-			let event: string | undefined;
-			let dataLine = "";
-			for (const line of block.split("\n")) {
-				if (line.startsWith("event:")) event = line.slice(6).trim();
-				else if (line.startsWith("data:")) dataLine += line.slice(5).trim();
-			}
-			if (!dataLine) continue;
-			try {
-				const parsed = JSON.parse(dataLine) as Record<string, unknown>;
-				const nested = parsed.event as { type?: unknown } | undefined;
-				const type = typeof nested?.type === "string"
-					? nested.type
-					: typeof parsed.type === "string"
-						? parsed.type
-						: event;
-				frames.push({ event, type, data: parsed });
-				if (type === "done" || type === "error" || type === "aborted") {
-					await reader.cancel().catch(() => {});
-					return frames;
-				}
-			} catch {
-				// Ignore non-JSON comments/keepalives.
+	try {
+		for (;;) {
+			const { done, value } = await reader.read();
+			if (done) break;
+			buffer += decoder.decode(value, { stream: true });
+			const blocks = buffer.split("\n\n");
+			buffer = blocks.pop() ?? "";
+			for (const block of blocks) {
+				const data = block.split("\n").find((line) => line.startsWith("data:"))?.slice(5).trim();
+				if (!data || data === "[DONE]") continue;
+				yield JSON.parse(data) as StreamEventEnvelope;
 			}
 		}
+	} finally {
+		await reader.cancel();
 	}
+}
+
+async function collectEvents(events: AsyncIterable<StreamEventEnvelope>): Promise<StreamEventEnvelope[]> {
+	const frames: StreamEventEnvelope[] = [];
+	for await (const frame of events) frames.push(frame);
 	return frames;
 }
 
-describe("real SIGKILL crash recovery", () => {
+describe("chat stream continuity and real SIGKILL crash recovery", () => {
 	const tempDirs: string[] = [];
 	const servers: SpawnedServer[] = [];
 	const providers: StubProvider[] = [];
@@ -272,6 +259,60 @@ describe("real SIGKILL crash recovery", () => {
 			rmSync(dir, { recursive: true, force: true });
 		}
 	}, 30_000);
+
+	it("keeps the turn running when its sender disconnects and replays only missed events before live completion", async () => {
+		const home = mkdtempSync(join(tmpdir(), "inno-reconnect-home-"));
+		const workspace = mkdtempSync(join(tmpdir(), "inno-reconnect-ws-"));
+		tempDirs.push(home, workspace);
+		const provider = await startStubProvider();
+		providers.push(provider);
+		writeTestConfig(home, provider.port);
+		const server = await spawnInnoServer({ home, workspace, env: { INNO_WARM_WORKERS: "0" } });
+		servers.push(server);
+		const signal = AbortSignal.timeout(30_000);
+		const created = await fetch(`${server.baseUrl}/api/sessions`, { method: "POST", signal });
+		expect(created.status).toBe(201);
+		const { id: sessionId } = await created.json() as { id: string };
+		const sender = readChatEvents(await fetch(`${server.baseUrl}/api/chat/stream`, {
+			method: "POST",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({ sessionId, clientRequestId: "reconnect", prompt: "One turn, two clients" }),
+			signal,
+		}));
+		const first = await sender.next();
+		if (first.done) throw new Error("Sender closed before the queued event");
+		const { eventId, turnId } = first.value;
+		expect(first.value.event).toMatchObject({ type: "stream_state", status: "queued" });
+		const subscribe = async (after: number) => readChatEvents(await fetch(
+			`${server.baseUrl}/api/chat/events/${encodeURIComponent(sessionId)}?turnId=${turnId}&after=${after}`,
+			{ signal },
+		));
+
+		const observer = await subscribe(0);
+		expect((await observer.next()).value).toEqual(first.value);
+		await sender.return(undefined);
+		// Wait for a real model delta before reconnecting. The stub holds the terminal
+		// chunk so both subscriptions must transition from replay to live delivery.
+		const missed: StreamEventEnvelope[] = [];
+		for (;;) {
+			const frame = await observer.next();
+			if (frame.done) throw new Error("Turn ended before the first delta");
+			missed.push(frame.value);
+			if (frame.value.event.type === "text_delta") break;
+		}
+		const resumed = await subscribe(eventId);
+		for (const frame of missed) expect((await resumed.next()).value).toEqual(frame);
+		provider.finishPending();
+		const [live, reconnected] = await Promise.all([collectEvents(observer), collectEvents(resumed)]);
+		expect(reconnected).toEqual(live);
+		const rest = [...missed, ...live];
+		expect(rest.map((frame) => frame.eventId)).toEqual(rest.map((_, index) => eventId + index + 1));
+		expect(rest.filter((frame) => ["done", "error", "aborted"].includes(frame.event.type))).toHaveLength(1);
+		expect(rest.at(-1)).toMatchObject({
+			sessionId, turnId, event: { type: "done", fullText: "partial-before-kill", persisted: true },
+		});
+		expect(provider.getRequests()).toBe(1);
+	}, 120_000);
 
 	it("recovers an in-flight turn as interrupted after server SIGKILL and completes a follow-up turn cleanly", async () => {
 		const home = mkdtempSync(join(tmpdir(), "inno-sigkill-home-"));
@@ -368,9 +409,8 @@ describe("real SIGKILL crash recovery", () => {
 			}),
 		});
 		expect(followUp.status).toBe(200);
-		const frames = await readSseUntilTerminal(followUp);
-		const terminal = frames.at(-1);
-		expect(terminal?.type).toBe("done");
+		const frames = await collectEvents(readChatEvents(followUp));
+		expect(frames.at(-1)?.event.type).toBe("done");
 	}, 120_000);
 
 	it("converges SSE to error on worker-pool worker SIGKILL and self-heals on the next turn", async () => {
@@ -419,15 +459,14 @@ describe("real SIGKILL crash recovery", () => {
 			return workerPids.length;
 		}, { timeout: 10_000 }).toBeGreaterThanOrEqual(1);
 
-		const sseFramesPromise = readSseUntilTerminal(firstStreamRes);
+		const sseFramesPromise = collectEvents(readChatEvents(firstStreamRes));
 		for (const pid of workerPids) {
 			try { process.kill(pid, "SIGKILL"); } catch { /* already gone */ }
 		}
 
 		// The Master must converge the SSE stream to a terminal error event (not hang).
 		const frames = await sseFramesPromise;
-		const terminal = frames.at(-1);
-		expect(terminal?.type).toBe("error");
+		expect(frames.at(-1)?.event.type).toBe("error");
 
 		await expect.poll(async () => {
 			const diag = (await (await fetch(`${server.baseUrl}/api/diagnostics`)).json()) as {
@@ -455,8 +494,7 @@ describe("real SIGKILL crash recovery", () => {
 			}),
 		});
 		expect(secondStreamRes.status).toBe(200);
-		const recoveredFrames = await readSseUntilTerminal(secondStreamRes);
-		const recoveredTerminal = recoveredFrames.at(-1);
-		expect(recoveredTerminal?.type).toBe("done");
+		const recoveredFrames = await collectEvents(readChatEvents(secondStreamRes));
+		expect(recoveredFrames.at(-1)?.event.type).toBe("done");
 	}, 120_000);
 });

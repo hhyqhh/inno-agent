@@ -520,10 +520,30 @@ export function registerWorkspaceContextHook(
 		// fallback retry after a fatal card failure). Keep the static system
 		// prompt light (~450 B) and toggle `openui_guide` / `validate_openui`
 		// dynamically so idle or non-web turns pay zero tool-schema overhead.
+		const generativeUiEnabled = isGenerativeUiEnabled(configHolder.current);
 		const allowGenerativeUi =
-			isGenerativeUiEnabled(configHolder.current)
+			generativeUiEnabled
 			&& snapshot?.origin === "web"
 			&& !snapshot?.disableGenerativeUi;
+		if (generativeUiEnabled && !allowGenerativeUi) {
+			const blockReason = !snapshot
+				? "missing_workspace_snapshot"
+				: snapshot.disableGenerativeUi
+					? "disabled_for_turn"
+					: snapshot.origin === undefined
+						? "missing_origin"
+						: "non_web_origin";
+			logger.debug(
+				{
+					sessionId: sessionId ?? null,
+					origin: snapshot?.origin ?? null,
+					hasSnapshot: Boolean(snapshot),
+					disableGenerativeUi: Boolean(snapshot?.disableGenerativeUi),
+					blockReason,
+				},
+				"Generative UI gated out for turn",
+			);
+		}
 		if (typeof pi.getActiveTools === "function" && typeof pi.setActiveTools === "function") {
 			const currentActive = pi.getActiveTools();
 			const activeSet = new Set(currentActive);

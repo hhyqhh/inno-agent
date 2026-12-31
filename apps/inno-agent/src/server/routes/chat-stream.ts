@@ -250,6 +250,10 @@ async function startChatStream(c: HttpContext, ctx: ChatRouteContext) {
 	if (body.disableGenerativeUi === true) {
 		markDisableGenerativeUi(requestedSessionId);
 	}
+	// Record web origin before Turn 1 starts so resolveWorkspaceSnapshot()
+	// immediately observes origin="web" (setOriginIfEmpty preserves non-web
+	// origins such as feishu/scheduler when resuming those sessions).
+	recordCurrentSessionChannel("web", requestedSessionId, { setOriginIfEmpty: true });
 	void orchestrator.executeTrackedTurn<{ summary: SessionSummary; messages: SessionMessageSummary[] } | null>(state, {
 		source: "web",
 		sessionPath: targetSessionPath,
@@ -349,9 +353,8 @@ async function startChatStream(c: HttpContext, ctx: ChatRouteContext) {
 						: evaluateTurnPersistence(parsedAfterTurn, revisionAfterTurn, finishingState, outcome);
 				return { persistence, metadata: parsedAfterTurn };
 			},
-			onBeforeTerminalEvent: (finishingState) => {
+			onBeforeTerminalEvent: () => {
 				closeWorkspaceChangeMonitor();
-				recordCurrentSessionChannel("web", finishingState.sessionId, { setOriginIfEmpty: true });
 			},
 			onAfterTerminalEvent: (finishingState, outcome, persistence, parsedAfterTurn) => {
 				if (outcome.type === "completed" && persistence.persisted && !manualCompaction) {

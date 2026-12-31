@@ -7,7 +7,10 @@ import type { ResolvedGenerativeUiCapabilities } from "../config.js";
  */
 export const GENERATIVE_UI_SHORT_HINT = [
 	"## 交互式界面（openui_guide / validate_openui）",
-	"- 当用户需要直观演示、滑块调参、图表、对比表、计算器、闪卡、清单或 SVG 原理图时，可在回复中输出 ```openui-lang 围栏渲染聊天内交互卡片；纯知识问答、代码或简短解释直接用普通 Markdown，无需强行套卡片。",
+	"- 适用场景（满足其一优先考虑输出 ```openui-lang 交互卡片，而非纯文字描述）：",
+	"  - 原理/公式/算法/参数变化演示 → Slider + Svg / Chart 联动卡片",
+	"  - 易错概念对比、计算器、练习清单或到期复习主动回忆 → Table / Flashcard / Checkbox 卡片",
+	"  - 纯事实问答、简短解释、代码片段或长文写作 → 直接用普通 Markdown，无需强行套卡片。",
 	"- 准备生成交互卡片前：先调用 openui_guide 读取组件签名、语法规则与已开放的扩展能力（若本会话已读过且插件配置未变更，无需重复调用）。",
 	"- 输出 ```openui-lang 围栏前：**必须**将完整程序（定义 `root = Col(...)`）传给 validate_openui 校验，修完所有报错或未定义变量直到返回 ok，再输出最终围栏。",
 ].join("\n");

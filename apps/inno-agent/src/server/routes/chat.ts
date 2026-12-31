@@ -132,6 +132,11 @@ export function registerChatRoutes(app: HttpApp, ctx: ChatRouteContext) {
 				attachments: effectiveAttachments,
 			});
 		}
+		// Record web origin before Turn 1 runs so worker snapshots see it
+		// immediately while preserving any existing non-web origin.
+		if (requestedSessionId) {
+			recordCurrentSessionChannel("web", requestedSessionId, { setOriginIfEmpty: true });
+		}
 		// Use atomic switch+prompt when a specific session is requested.
 		let output: string;
 		try {
@@ -149,7 +154,9 @@ export function registerChatRoutes(app: HttpApp, ctx: ChatRouteContext) {
 			logger.error({ err, sessionId: requestedSessionId }, "Non-streaming chat LLM call failed");
 			return honoJson(c, 500, { error: err instanceof Error ? err.message : "LLM API call failed" });
 		}
-		recordCurrentSessionChannel("web", requestedSessionId || undefined, { setOriginIfEmpty: true });
+		if (!requestedSessionId) {
+			recordCurrentSessionChannel("web", undefined, { setOriginIfEmpty: true });
+		}
 		maybeAutoGenerateTopic(requestedSessionId || getCurrentSessionId());
 		return honoJson(c, 200, { response: output });
 	});

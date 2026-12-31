@@ -70,7 +70,14 @@ it("keeps separate queued sessions in the listing while an older session waits f
 	});
 	let releaseQueuedRequests!: (result: string) => void;
 	const queueGate = new Promise<string>((resolve) => { releaseQueuedRequests = resolve; });
-	const runner = vi.fn().mockReturnValue(queueGate);
+	const callOrder: string[] = [];
+	const runner = vi.fn().mockImplementation(() => {
+		callOrder.push("runPromptStreamingInSession");
+		return queueGate;
+	});
+	const recordCurrentSessionChannel = vi.fn((channel: string, sid?: string, options?: { setOriginIfEmpty?: boolean }) => {
+		callOrder.push(`recordOrigin:${channel}:${sid}:${Boolean(options?.setOriginIfEmpty)}`);
+	});
 	const prevExecutor = getAgentExecutor();
 	setAgentExecutor({
 		...createIdleAgentExecutor(),
@@ -94,6 +101,7 @@ it("keeps separate queued sessions in the listing while an older session waits f
 		parseSessionFile: (file: string) => parseSessionContent(file, readText(file), new Date().toISOString(), (messages) => messages),
 		sessionRevision: () => "initial",
 		readSessionChannelMetadata: () => channelMetadata,
+		recordCurrentSessionChannel,
 		readSessionTopicMetadata: () => ({}),
 		readSessionQuestionMetadata: async () => ({}),
 	} as unknown as ChatRouteContext & SessionsRouteContext;
@@ -120,6 +128,9 @@ it("keeps separate queued sessions in the listing while an older session waits f
 			[queuedSessionIds[0], "请你"],
 			[queuedSessionIds[1], "另一个会话"],
 		]));
+		expect(recordCurrentSessionChannel).toHaveBeenNthCalledWith(1, "web", queuedSessionIds[0], { setOriginIfEmpty: true });
+		expect(recordCurrentSessionChannel).toHaveBeenNthCalledWith(2, "web", queuedSessionIds[1], { setOriginIfEmpty: true });
+		expect(callOrder.indexOf(`recordOrigin:web:${queuedSessionIds[0]}:true`)).toBeLessThan(callOrder.indexOf("runPromptStreamingInSession"));
 		const app = routeTestApp((router) => {
 			registerChatRoutes(router, ctx);
 			registerSessionsRoutes(router, ctx);

@@ -57,26 +57,38 @@ export function canDispatchLane(
 	return canDispatchOccupancy(countLaneOccupancy(workers), lane, cap);
 }
 
-function findEligibleWaiterIndex(
+function matchLaneWaiter(
+	lane: ExecutionLane,
 	occupancy: { busy: number; busyBackground: number },
+	workers: Map<string, WorkerSlot>,
 	waiters: readonly WorkerWaiter[],
 	cap: number,
-): number {
-	// Prioritize interactive waiters over background waiters so a blocked
-	// background job at index 0 can never head-of-line block Web/IM chat.
-	if (canDispatchOccupancy(occupancy, "interactive", cap)) {
-		const idx = waiters.findIndex((waiter) => (waiter.lane ?? "interactive") === "interactive");
-		if (idx !== -1) return idx;
+	spawnWorker: () => WorkerSlot,
+): { worker: WorkerSlot; waiterIndex: number } | null {
+	if (!canDispatchOccupancy(occupancy, lane, cap)) return null;
+	const matchesLane = (waiter: WorkerWaiter) => (waiter.lane ?? "interactive") === lane;
+	for (const slot of workers.values()) {
+		if (!slot.available || !slot.lastSessionId) continue;
+		const idx = waiters.findIndex((waiter) => matchesLane(waiter) && waiter.sessionId === slot.lastSessionId);
+		if (idx !== -1) return { worker: slot, waiterIndex: idx };
 	}
-	if (canDispatchOccupancy(occupancy, "background", cap)) {
-		return waiters.findIndex((waiter) => waiter.lane === "background");
+	const candidateIdx = waiters.findIndex(matchesLane);
+	if (candidateIdx === -1) return null;
+	for (const slot of workers.values()) {
+		if (slot.available) return { worker: slot, waiterIndex: candidateIdx };
 	}
-	return -1;
+	if (workers.size < cap) {
+		return { worker: spawnWorker(), waiterIndex: candidateIdx };
+	}
+	return null;
 }
 
 /**
- * Pair idle/newly-spawned workers with eligible waiters using session affinity
- * first and interactive-before-background lane priority second.
+ * Pair idle/newly-spawned workers with eligible waiters:
+ * 1. Interactive + session affinity
+ * 2. Interactive + any available (or newly spawned) worker
+ * 3. Background + session affinity
+ * 4. Background + any available (or newly spawned) worker
  */
 export function dispatchWorkerWaiters(params: {
 	workers: Map<string, WorkerSlot>;
@@ -90,37 +102,11 @@ export function dispatchWorkerWaiters(params: {
 	while (params.waiters.length > 0 && !params.isShuttingDown()) {
 		const occupancy = countLaneOccupancy(params.workers.values());
 		if (occupancy.busy >= params.cap) break;
-		let matchedWorker: WorkerSlot | null = null;
-		let matchedWaiterIndex = -1;
-		for (const w of params.workers.values()) {
-			if (!w.available || !w.lastSessionId) continue;
-			const idx = params.waiters.findIndex(
-				(waiter) => waiter.sessionId === w.lastSessionId && canDispatchOccupancy(occupancy, waiter.lane, params.cap),
-			);
-			if (idx !== -1) {
-				matchedWorker = w;
-				matchedWaiterIndex = idx;
-				break;
-			}
-		}
-		if (!matchedWorker) {
-			const candidateIdx = findEligibleWaiterIndex(occupancy, params.waiters, params.cap);
-			if (candidateIdx === -1) break;
-			for (const w of params.workers.values()) {
-				if (w.available) {
-					matchedWorker = w;
-					matchedWaiterIndex = candidateIdx;
-					break;
-				}
-			}
-			if (!matchedWorker && params.workers.size < params.cap) {
-				matchedWorker = params.spawnWorker();
-				matchedWaiterIndex = candidateIdx;
-			}
-		}
-		if (!matchedWorker || matchedWaiterIndex < 0) break;
-		const [next] = params.waiters.splice(matchedWaiterIndex, 1);
-		next.resolve(params.reserve(matchedWorker, next.sessionId, next.lane ?? "interactive"));
+		const match = matchLaneWaiter("interactive", occupancy, params.workers, params.waiters, params.cap, params.spawnWorker)
+			?? matchLaneWaiter("background", occupancy, params.workers, params.waiters, params.cap, params.spawnWorker);
+		if (!match) break;
+		const [next] = params.waiters.splice(match.waiterIndex, 1);
+		next.resolve(params.reserve(match.worker, next.sessionId, next.lane ?? "interactive"));
 		dispatched = true;
 	}
 	return dispatched;

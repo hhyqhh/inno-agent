@@ -1342,7 +1342,7 @@ process.on("message", (msg) => {
 		expect(firstResult).toMatch(/^bytes:2500000:pid:\d+$/);
 		expect(secondResult).toMatch(/^bytes:0:pid:\d+$/);
 		expect(firstResult.split(":pid:")[1]).toBe(secondResult.split(":pid:")[1]);
-		expect(pool.stats()).toMatchObject({ total: 1, busy: 0, idle: 1, unexpectedExits: 0 });
+		expect(pool.stats()).toMatchObject({ total: 1, busy: 0, idle: 1, available: 1, retiring: 0, unexpectedExits: 0 });
 	});
 
 	it("does not count forced SIGKILL during intentional shrink retirement as unexpectedExits", async () => {
@@ -1387,10 +1387,10 @@ process.on("message", (msg) => {
 			pool.runPromptInSession("/tmp/retire-a.jsonl", "a"),
 			pool.runPromptInSession("/tmp/retire-b.jsonl", "b"),
 		]);
-		expect(pool.stats()).toMatchObject({ total: 2, idle: 2, unexpectedExits: 0 });
+		expect(pool.stats()).toMatchObject({ total: 2, available: 2, retiring: 0, unexpectedExits: 0 });
 
 		pool.setMaxWorkers(1);
-		await vi.waitFor(() => expect(pool.stats()).toMatchObject({ total: 1, idle: 1 }), { timeout: 3_000 });
+		await vi.waitFor(() => expect(pool.stats()).toMatchObject({ total: 1, available: 1, retiring: 0 }), { timeout: 3_000 });
 		expect(pool.stats().unexpectedExits).toBe(0);
 
 		// Subsequent turns continue to work without restart backoff.

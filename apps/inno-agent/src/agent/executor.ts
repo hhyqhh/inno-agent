@@ -21,6 +21,8 @@ export interface AgentExecutorStats {
 	total: number;
 	busy: number;
 	idle: number;
+	available: number;
+	retiring: number;
 	queuedWaiters: number;
 	maxWorkers: number;
 	warmWorkers: number;

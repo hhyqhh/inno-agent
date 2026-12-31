@@ -75,13 +75,19 @@ export class WorkerPool {
 
 	stats(): AgentExecutorStats {
 		let busy = 0;
+		let available = 0;
+		let retiring = 0;
 		for (const slot of this.slots.values()) {
 			if (slot.busy) busy += 1;
+			if (slot.available) available += 1;
+			if (slot.retiring) retiring += 1;
 		}
 		return {
 			total: this.slots.size,
 			busy,
 			idle: this.slots.size - busy,
+			available,
+			retiring,
 			queuedWaiters: this.waiters.length,
 			maxWorkers: this.maxWorkers,
 			warmWorkers: this.warmWorkers,

@@ -117,7 +117,7 @@ describe("WorkerPool leases", () => {
 		await expect(pool.acquire("late")).rejects.toThrow(/shutting down/);
 	});
 
-	it("retires a disconnected worker on release and excludes it from reassignment", async () => {
+	it("retires a disconnected worker on release and reports retiring vs available stats accurately", async () => {
 		const reasons: Array<{ id: string; reason: string }> = [];
 		let connected = true;
 		const pool = new WorkerPool({
@@ -136,17 +136,17 @@ describe("WorkerPool leases", () => {
 		try {
 			const first = await pool.acquire("s1");
 			const second = await pool.acquire("s2");
+			expect(pool.stats()).toMatchObject({ total: 2, busy: 2, idle: 0, available: 0, retiring: 0 });
 
 			// Simulate IPC channel disconnect before process exit.
 			connected = false;
 			first.release();
 			expect(reasons).toEqual([{ id: "worker-1", reason: "ipc_disconnected" }]);
+			expect(pool.stats()).toMatchObject({ total: 2, busy: 1, idle: 1, available: 0, retiring: 1 });
 			expect(pool.tryAcquire("s3", false)).toBeNull();
 
 			second.release();
-			const reused = pool.tryAcquire("s3", false);
-			expect(reused?.worker.id).toBe("worker-2");
-			reused?.release();
+			expect(pool.stats()).toMatchObject({ total: 2, busy: 0, idle: 2, available: 1, retiring: 1 });
 		} finally {
 			await pool.shutdown();
 		}

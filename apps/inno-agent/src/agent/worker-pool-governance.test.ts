@@ -125,6 +125,59 @@ describe("worker-pool P0 governance (lanes + backpressure)", () => {
 		expect(canDispatchLane(single.values(), "background", 1)).toBe(true);
 	});
 
+	it("prioritizes interactive over background affinity even when background capacity is available", () => {
+		const w1 = new WorkerSlot(fakeWorker("w1"));
+		const w2 = new WorkerSlot(fakeWorker("w2"));
+		w1.activeLane = "interactive";
+		w2.lastSessionId = "bg-affinity";
+		const workers = new Map([w1, w2].map((slot) => [slot.worker.id, slot]));
+
+		const dispatched: Array<{ workerId: string; sessionId: string; lane: ExecutionLane }> = [];
+		const waiters: WorkerWaiter[] = [
+			{ sessionId: "bg-affinity", lane: "background", resolve: vi.fn(), reject: vi.fn() },
+			{ sessionId: "chat-new", lane: "interactive", resolve: vi.fn(), reject: vi.fn() },
+		];
+
+		// cap = 2 allows background (bgCap = 1, busyBackground = 0), but interactive must still win w2.
+		expect(canDispatchLane(workers.values(), "background", 2)).toBe(true);
+		const didDispatch = dispatchWorkerWaiters({
+			workers,
+			waiters,
+			cap: 2,
+			isShuttingDown: () => false,
+			spawnWorker: () => new WorkerSlot(fakeWorker("unused")),
+			reserve: (slot, sessionId, lane) => {
+				slot.activeLane = lane;
+				slot.lastSessionId = sessionId;
+				dispatched.push({ workerId: slot.worker.id, sessionId, lane });
+				return { worker: slot.worker, release: vi.fn() };
+			},
+		});
+
+		expect(didDispatch).toBe(true);
+		expect(dispatched).toEqual([{ workerId: "w2", sessionId: "chat-new", lane: "interactive" }]);
+		expect(waiters.map((w) => w.sessionId)).toEqual(["bg-affinity"]);
+
+		// Once interactive finishes and no interactive waiter remains, background affinity wins.
+		w2.activeLane = null;
+		w2.lastSessionId = "bg-affinity";
+		const didDispatchBg = dispatchWorkerWaiters({
+			workers,
+			waiters,
+			cap: 2,
+			isShuttingDown: () => false,
+			spawnWorker: () => new WorkerSlot(fakeWorker("unused-2")),
+			reserve: (slot, sessionId, lane) => {
+				slot.activeLane = lane;
+				slot.lastSessionId = sessionId;
+				dispatched.push({ workerId: slot.worker.id, sessionId, lane });
+				return { worker: slot.worker, release: vi.fn() };
+			},
+		});
+		expect(didDispatchBg).toBe(true);
+		expect(dispatched[1]).toEqual({ workerId: "w2", sessionId: "bg-affinity", lane: "background" });
+	});
+
 	it("classifies backpressure rejections as outcome=error rather than aborted", async () => {
 		const executor = new TurnExecutor({
 			turns: new TurnController(),

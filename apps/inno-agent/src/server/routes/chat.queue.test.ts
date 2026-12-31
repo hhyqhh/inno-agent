@@ -81,7 +81,7 @@ it("keeps separate queued sessions in the listing while an older session waits f
 	const prevExecutor = getAgentExecutor();
 	setAgentExecutor({
 		...createIdleAgentExecutor(),
-		getStats: () => ({ total: 1, busy: 1, idle: 0, queuedWaiters: 2, maxWorkers: 1, warmWorkers: 0, unexpectedExits: 0 }),
+		getStats: () => ({ total: 1, busy: 1, idle: 0, available: 0, retiring: 0, queuedWaiters: 2, maxWorkers: 1, warmWorkers: 0, unexpectedExits: 0 }),
 		runPromptStreamingInSession: runner,
 	});
 	const channelMetadata: SessionChannelMetadata = {

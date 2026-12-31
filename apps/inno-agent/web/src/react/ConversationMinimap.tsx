@@ -525,7 +525,8 @@ export const ConversationMinimap = memo(function ConversationMinimap({
 
 	return (
 		<nav
-			className={`conversation-minimap hidden @min-[42rem]/conversation-stage:block pointer-events-none absolute inset-y-4 left-0 z-20 w-10 ${hasOverflow ? "" : "invisible"}`}
+			className={`conversation-minimap pointer-events-none invisible absolute inset-y-4 left-0 z-20 w-10 -translate-x-2 opacity-0 transition-[opacity,transform,visibility] duration-150 ease-out motion-reduce:transition-none ${hasOverflow ? "@min-[800px]/conversation-stage:visible @min-[800px]/conversation-stage:translate-x-0 @min-[800px]/conversation-stage:opacity-100" : ""}`}
+			data-minimap-visible={hasOverflow ? "true" : undefined}
 			aria-label={t("chat.minimap.navigation")}
 			aria-hidden={hasOverflow ? undefined : true}
 		>

@@ -50,6 +50,7 @@ import {
 	useBottomFollowingScroll,
 } from "./trace-motion.js";
 import { isOpenStatus } from "../../utils/chat-trace.js";
+import { resolveSkillDisplayLabel } from "../../i18n/skill-descriptions.js";
 import {
 	formatCompactDuration,
 	summarizeExpandedTraceRun,
@@ -72,7 +73,7 @@ const TRACE_ICONS: Record<TraceIconKind, LucideIcon> = {
 	wrench: Wrench,
 };
 
-function TraceIcon({ kind }: { kind: TraceIconKind }) {
+export function TraceIcon({ kind }: { kind: TraceIconKind }) {
 	const Icon = TRACE_ICONS[kind];
 	return <Icon size={16} strokeWidth={1.65} aria-hidden="true" />;
 }
@@ -142,6 +143,7 @@ function TraceRowSummaryContent({
 	openUiThinkingHint = false,
 	expanded,
 	inPreview = false,
+	skillLabel,
 	t,
 }: {
 	step: ChatTraceStep;
@@ -149,6 +151,7 @@ function TraceRowSummaryContent({
 	openUiThinkingHint?: boolean;
 	expanded: boolean;
 	inPreview?: boolean;
+	skillLabel?: string;
 	t: TFunction;
 }) {
 	const isLive = isOpenStatus(step.status);
@@ -159,7 +162,7 @@ function TraceRowSummaryContent({
 	// Collapsed live thinking omits live duration ticks and shows the rolling
 	// streaming line instead (matching ZCode's ReasoningTrigger).
 	const durationMs = isThinking && isLive && !expanded ? undefined : stepDuration(step, now);
-	const display = describeTraceRow(step, durationMs, t);
+	const display = describeTraceRow(step, durationMs, t, skillLabel);
 	const isPlanningOpenUi = Boolean(
 		openUiThinkingHint
 		&& isThinking
@@ -256,6 +259,7 @@ export const TraceRow = memo(function TraceRow({
 	onToggleId,
 	t,
 	onOpenSkill,
+	resolveSkillLabel,
 }: {
 	rowId: string;
 	step: ChatTraceStep;
@@ -265,11 +269,17 @@ export const TraceRow = memo(function TraceRow({
 	onToggleId: (id: string) => void;
 	t: TFunction;
 	onOpenSkill?: (skillName: string) => void;
+	resolveSkillLabel?: (skillName: string) => string;
 }) {
+	const { i18n } = useTranslation();
+	const skillSlug = step.kind === "skill" ? step.skillName : undefined;
+	const skillLabel = skillSlug
+		? (resolveSkillLabel ? resolveSkillLabel(skillSlug) : resolveSkillDisplayLabel(skillSlug, undefined, i18n?.language ?? "zh-CN"))
+		: undefined;
 	const durationMs = step.kind === "thinking" && isOpenStatus(step.status) && !expanded
 		? undefined
 		: step.durationMs;
-	const summary = rowSummary(step, durationMs, t);
+	const summary = rowSummary(step, durationMs, t, skillLabel);
 	const isSystem = step.kind === "system";
 	const isLive = isOpenStatus(step.status);
 	// Failed tools retain kind="tool"; checking kind alone painted their
@@ -311,13 +321,14 @@ export const TraceRow = memo(function TraceRow({
 					isCurrentLiveStep={isCurrentLiveStep}
 					openUiThinkingHint={openUiThinkingHint}
 					expanded={expanded}
+					skillLabel={skillLabel}
 					t={t}
 				/>
 				<ChevronRight size={14} className={`inno-trace-chevron inline-flex items-center justify-center flex-none text-inno-text-faint transition-transform duration-[var(--inno-dur-fast)] ease-inno-out ${expanded ? "is-open rotate-90" : ""}`} aria-hidden="true" />
 			</button>
 			<TraceCollapsible open={expanded} id={detailsId}>
 				<div className="inno-trace-row-details">
-					<TraceDetails step={step} expanded={expanded} onOpenSkill={onOpenSkill} t={t} />
+					<TraceDetails step={step} expanded={expanded} onOpenSkill={onOpenSkill} skillLabel={skillLabel} t={t} />
 				</div>
 			</TraceCollapsible>
 		</div>
@@ -577,6 +588,7 @@ export const SteerBubbleCard = memo(function SteerBubbleCard({
 	resolveAttachmentUrl,
 	onOpenAttachment,
 	onOpenSkill,
+	resolveSkillLabel,
 	onOpenSession,
 	onOpenMcp,
 }: {
@@ -585,6 +597,7 @@ export const SteerBubbleCard = memo(function SteerBubbleCard({
 	resolveAttachmentUrl?: AttachmentUrlResolver;
 	onOpenAttachment?: AttachmentOpenHandler;
 	onOpenSkill?: (skillName: string) => void;
+	resolveSkillLabel?: (skillName: string) => string;
 	onOpenSession?: (sessionId: string) => void;
 	onOpenMcp?: (serverName: string) => void;
 }) {
@@ -602,6 +615,7 @@ export const SteerBubbleCard = memo(function SteerBubbleCard({
 					resolveUrl={resolveAttachmentUrl}
 					onOpenFile={onOpenAttachment}
 					onOpenSkill={onOpenSkill}
+					resolveSkillLabel={resolveSkillLabel}
 					onOpenSession={onOpenSession}
 					onOpenMcp={onOpenMcp}
 				/>

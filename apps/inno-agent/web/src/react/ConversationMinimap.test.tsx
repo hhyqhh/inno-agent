@@ -291,4 +291,42 @@ describe("ConversationMinimap", () => {
 			vi.useRealTimers();
 		}
 	});
+
+	it("marks overflow visibility and aligns the reveal breakpoint to 800px", async () => {
+		const scrollEl = document.createElement("div");
+		const scrollRef = { current: scrollEl };
+		const { container, rerender } = render(
+			<ConversationMinimap
+				turns={makeTurns(3)}
+				firstVisibleTurn={0}
+				scrollContainerRef={scrollRef}
+			/>,
+		);
+
+		const nav = container.querySelector(".conversation-minimap");
+		expect(nav?.getAttribute("data-minimap-visible")).toBe("true");
+		expect(nav?.getAttribute("aria-hidden")).toBeNull();
+		expect(nav?.className).toContain("@min-[800px]/conversation-stage:visible");
+		expect(nav?.className).not.toContain("42rem");
+
+		Object.defineProperty(HTMLElement.prototype, "scrollHeight", {
+			configurable: true,
+			get: () => 600,
+		});
+		act(() => {
+			rerender(
+				<ConversationMinimap
+					turns={makeTurns(4)}
+					firstVisibleTurn={0}
+					scrollContainerRef={scrollRef}
+				/>,
+			);
+		});
+
+		await waitFor(() => {
+			expect(nav?.getAttribute("data-minimap-visible")).toBeNull();
+		});
+		expect(nav?.getAttribute("aria-hidden")).toBe("true");
+		expect(nav?.className).not.toContain("@min-[800px]/conversation-stage:visible");
+	});
 });

@@ -365,7 +365,10 @@ export function QuestionCard({
 			onKeyDown={embedded ? undefined : onKeyDown}
 			className={embedded ? undefined : cn(
 				"inno-question-card @container relative w-full min-w-0 overflow-hidden bg-[var(--q-paper)] text-[var(--q-dark)]",
-				!isCollapsedCompact && "isolate transition-[border-color,box-shadow] duration-200",
+				!isCollapsedCompact && "isolate",
+				isCollapsible
+					? "transition-[border-color,box-shadow,transform,scale] duration-[170ms] ease-[cubic-bezier(0.2,0.78,0.19,1)] motion-safe:has-[>button:enabled:active]:scale-[0.992] motion-safe:has-[>.inno-question-card-header>button:enabled:active]:scale-[0.992] motion-reduce:transition-none"
+					: !isCollapsedCompact && "transition-[border-color,box-shadow] duration-200",
 				QUESTION_THEME_VARS,
 				wide ? "max-w-[44rem]" : "max-w-[28rem]",
 				isCollapsedCompact
@@ -385,7 +388,7 @@ export function QuestionCard({
 				<Button
 					variant="ghost"
 					size="sm"
-					className="min-h-[52px] [html[data-ui-scale=compact]_&]:min-h-10 w-full justify-start gap-2.5 rounded-[20px] px-4 py-[11px] text-[var(--q-dark)] duration-[170ms] ease-[cubic-bezier(0.2,0.78,0.19,1)] enabled:hover:bg-[var(--q-hover)] enabled:hover:text-[var(--q-dark)] active:enabled:scale-[0.992]"
+					className="min-h-[52px] [html[data-ui-scale=compact]_&]:min-h-10 w-full justify-start gap-2.5 rounded-[20px] px-4 py-[11px] text-[var(--q-dark)] transition-[background-color,border-color,color,box-shadow] duration-[170ms] ease-[cubic-bezier(0.2,0.78,0.19,1)] enabled:hover:bg-[var(--q-hover)] enabled:hover:text-[var(--q-dark)] enabled:active:bg-[color-mix(in_srgb,var(--q-dark)_6%,var(--q-paper))] motion-reduce:transition-none"
 					aria-expanded={false}
 					aria-controls={collapseId}
 					onClick={() => onOpenChange?.(true)}
@@ -403,13 +406,13 @@ export function QuestionCard({
 						<Button
 							variant="ghost"
 							size="sm"
-							className="w-full min-h-9 [html[data-ui-scale=compact]_&]:min-h-8 justify-start gap-2 rounded-none rounded-t-[20px] duration-[170ms] ease-[cubic-bezier(0.2,0.78,0.19,1)] active:enabled:scale-[0.992]"
+							className="w-full min-h-9 [html[data-ui-scale=compact]_&]:min-h-8 justify-start gap-2 rounded-none rounded-t-[20px] transition-[background-color,border-color,color,box-shadow] duration-[170ms] ease-[cubic-bezier(0.2,0.78,0.19,1)] enabled:hover:bg-[var(--q-hover)] enabled:active:bg-[color-mix(in_srgb,var(--q-dark)_6%,var(--q-paper))] motion-reduce:transition-none"
 							aria-expanded={true}
 							aria-controls={collapseId}
 							aria-label={t("question.collapse", "收起问卷")}
 							onClick={() => onOpenChange(false)}
 						>
-							<ChevronRight size={14} className="shrink-0 rotate-90 transition-transform" aria-hidden="true" />
+							<ChevronRight size={14} className="shrink-0 rotate-90 transition-transform duration-[220ms] [transition-timing-function:cubic-bezier(0.19,0.78,0.2,1)] motion-reduce:transition-none" aria-hidden="true" />
 							<span className="min-w-0 truncate text-xs font-medium text-[var(--q-muted)]">{headerLabel(activeTab)}</span>
 							<span className="ml-auto flex shrink-0 items-center gap-1.5 text-xs font-normal">{statusMeta}</span>
 						</Button>
@@ -455,7 +458,7 @@ export function QuestionCard({
 										ariaLabel: headerLabel(index),
 										label: String(index + 1),
 										// Steady font-medium avoids tab-width jitter when switching questions.
-										className: "min-w-5 min-h-5 px-[5px] py-0 justify-center rounded-md bg-transparent text-inno-text-subtle text-xs font-medium leading-5 tabular-nums transition-[background-color,color,transform] duration-[170ms] ease-[cubic-bezier(0.2,0.78,0.19,1)] enabled:hover:bg-transparent enabled:hover:text-inno-text active:enabled:scale-[0.97] motion-reduce:active:scale-100 aria-[selected=true]:bg-inno-surface-muted aria-[selected=true]:text-inno-text aria-[selected=true]:font-medium aria-[selected=true]:enabled:hover:bg-inno-surface-muted aria-[selected=true]:enabled:hover:text-inno-text",
+										className: "min-w-5 min-h-5 px-[5px] py-0 justify-center rounded-md bg-transparent text-inno-text-subtle text-xs font-medium leading-5 tabular-nums transition-[background-color,color,transform,scale] duration-[170ms] ease-[cubic-bezier(0.2,0.78,0.19,1)] enabled:hover:bg-transparent enabled:hover:text-inno-text motion-safe:active:enabled:scale-[0.97] motion-reduce:transition-none aria-[selected=true]:bg-inno-surface-muted aria-[selected=true]:text-inno-text aria-[selected=true]:font-medium aria-[selected=true]:enabled:hover:bg-inno-surface-muted aria-[selected=true]:enabled:hover:text-inno-text",
 									}))}
 								/>
 							) : null}
@@ -493,7 +496,7 @@ export function QuestionCard({
 										return {
 											value: String(index),
 											ariaLabel: label,
-											className: "h-full min-h-0 w-full justify-start gap-[7px] rounded-none rounded-t-[14px] border-0 bg-transparent px-[7px] py-0 text-inno-caption font-medium tracking-[0.006em] text-[var(--q-second)] shadow-none transition-[background-color,color,transform] duration-[170ms] ease-[cubic-bezier(0.2,0.78,0.19,1)] enabled:hover:bg-transparent enabled:hover:text-[var(--q-accent)] active:enabled:scale-[0.985] motion-reduce:active:scale-100 aria-[selected=true]:bg-transparent aria-[selected=true]:text-[var(--q-dark)] aria-[selected=true]:font-medium aria-[selected=true]:enabled:hover:bg-transparent aria-[selected=true]:enabled:hover:text-[var(--q-dark)] [&_.inno-ui-tabs__label]:gap-[7px]",
+											className: "h-full min-h-0 w-full justify-start gap-[7px] rounded-none rounded-t-[14px] border-0 bg-transparent px-[7px] py-0 text-inno-caption font-medium tracking-[0.006em] text-[var(--q-second)] shadow-none transition-[background-color,color,transform,scale] duration-[170ms] ease-[cubic-bezier(0.2,0.78,0.19,1)] enabled:hover:bg-transparent enabled:hover:text-[var(--q-accent)] motion-safe:active:enabled:scale-[0.985] motion-reduce:transition-none aria-[selected=true]:bg-transparent aria-[selected=true]:text-[var(--q-dark)] aria-[selected=true]:font-medium aria-[selected=true]:enabled:hover:bg-transparent aria-[selected=true]:enabled:hover:text-[var(--q-dark)] [&_.inno-ui-tabs__label]:gap-[7px]",
 											label: (
 												<>
 													<TabNumberSeal index={index} selected={selected} answered={answered} />
@@ -518,7 +521,7 @@ export function QuestionCard({
 										total: questions.length,
 									})}
 									onClick={() => setOverviewOpen((prev) => !prev)}
-									className="mb-[5px] h-[31px] shrink-0 gap-[3px] px-[9px] text-xs font-medium text-[var(--q-muted)] tabular-nums duration-[170ms] ease-[cubic-bezier(0.2,0.78,0.19,1)] enabled:hover:bg-[color-mix(in_srgb,var(--q-paper)_80%,transparent)] enabled:hover:text-[var(--q-accent)] active:enabled:translate-y-px motion-reduce:active:translate-y-0 aria-[expanded=true]:bg-[color-mix(in_srgb,var(--q-paper)_80%,transparent)] aria-[expanded=true]:text-[var(--q-accent)]"
+									className="mb-[5px] h-[31px] shrink-0 gap-[3px] px-[9px] text-xs font-medium text-[var(--q-muted)] tabular-nums transition-[background-color,border-color,color,box-shadow,transform,translate] duration-[170ms] ease-[cubic-bezier(0.2,0.78,0.19,1)] enabled:hover:bg-[color-mix(in_srgb,var(--q-paper)_80%,transparent)] enabled:hover:text-[var(--q-accent)] motion-safe:active:enabled:translate-y-px motion-reduce:transition-none aria-[expanded=true]:bg-[color-mix(in_srgb,var(--q-paper)_80%,transparent)] aria-[expanded=true]:text-[var(--q-accent)]"
 								>
 									<QuestionMeter count={resolvedCount} total={questions.length} className="mr-[3px]" />
 									<span className={cn("font-semibold", resolvedCount === questions.length ? "text-[var(--q-green)]" : "text-[var(--q-second)]")}>

@@ -157,7 +157,7 @@ export function CancelledQuestionCard({ question }: { question: CancelledQuestio
 			<span className="ml-auto flex shrink-0 items-center gap-1.5 text-xs font-normal text-[var(--q-muted)]">
 				{askedTime ? <time dateTime={question.createdAt}>{askedTime}</time> : null}
 				<span>{t("question.collapseShort", "收起")}</span>
-				<ChevronDown size={14} className="shrink-0 rotate-180 text-[var(--q-muted)] transition-transform duration-200" aria-hidden="true" />
+				<ChevronDown size={14} className="shrink-0 rotate-180 text-[var(--q-muted)] transition-transform duration-[220ms] [transition-timing-function:cubic-bezier(0.19,0.78,0.2,1)] motion-reduce:transition-none" aria-hidden="true" />
 			</span>
 		</Button>
 	);
@@ -201,7 +201,7 @@ export function CancelledQuestionCard({ question }: { question: CancelledQuestio
 									aria-controls={entryId}
 									onClick={() => toggleEntry(idx)}
 									className={cn(
-										"group/q-entry flex min-h-[48px] w-full cursor-pointer items-center gap-[13px] rounded-[11px] px-[9px] py-3 text-left transition-[background-color,color,transform] duration-[170ms] ease-[cubic-bezier(0.2,0.78,0.19,1)] active:scale-[0.985] motion-reduce:active:scale-100 focus-visible:outline-none focus-visible:shadow-inno-ring",
+										"group/q-entry flex min-h-[48px] w-full cursor-pointer items-center gap-[13px] rounded-[11px] px-[9px] py-3 text-left transition-[background-color,color,transform,scale] duration-[170ms] ease-[cubic-bezier(0.2,0.78,0.19,1)] active:bg-[color-mix(in_srgb,var(--q-dark)_6%,var(--q-paper))] motion-safe:active:scale-[0.985] motion-reduce:transition-none focus-visible:outline-none focus-visible:shadow-inno-ring",
 										entryOpen ? "bg-[var(--q-hover)]" : "hover:bg-[var(--q-hover)]",
 									)}
 								>
@@ -214,7 +214,7 @@ export function CancelledQuestionCard({ question }: { question: CancelledQuestio
 									<ChevronRight
 										size={14}
 										className={cn(
-											"ml-auto shrink-0 text-[var(--q-muted)] transition-transform duration-[220ms]",
+											"ml-auto shrink-0 text-[var(--q-muted)] transition-transform duration-[220ms] [transition-timing-function:cubic-bezier(0.19,0.78,0.2,1)] motion-reduce:transition-none",
 											entryOpen && "rotate-90",
 										)}
 										aria-hidden="true"

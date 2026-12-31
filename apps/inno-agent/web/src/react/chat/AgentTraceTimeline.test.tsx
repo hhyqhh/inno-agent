@@ -1529,7 +1529,7 @@ describe("AgentTraceTimeline", () => {
 			fireEvent.click(screen.getByRole("button", { name: /^展开工作过程/ }));
 
 			// Skill invocation stays standalone outside the collapsed run group.
-			const skillBtn = screen.getByRole("button", { name: /展开已调用技能 docx/ });
+			const skillBtn = screen.getByRole("button", { name: /展开已调用技能 Word 文档/ });
 			expect(skillBtn.closest(".inno-trace-run")).toBeNull();
 			expect(screen.queryByRole("button", { name: /SKILL\.md/ })).toBeNull();
 

@@ -9,6 +9,10 @@ import { MARKDOWN_CONTENT_TITLE_CLASS } from "./shared.js";
 export const CARD_SHEET_EASE_CSS = "cubic-bezier(0.19, 0.78, 0.2, 1)";
 export const CARD_SHEET_DURATION_MS = 330;
 
+export const CARD_TITLE_FEEDBACK = "group/card-title text-inno-text enabled:hover:bg-transparent enabled:hover:text-inno-accent focus-visible:text-inno-accent";
+export const CARD_TITLE_CHEVRON =
+	"shrink-0 text-inno-text-subtle/80 transition-[transform,color] duration-[220ms] [transition-timing-function:cubic-bezier(0.19,0.78,0.2,1)] group-hover/card-title:text-inno-accent motion-reduce:transition-none group-focus-visible/card-title:text-inno-accent";
+
 export function ContentCardIcon({
 	language,
 	size = 24,
@@ -70,7 +74,7 @@ export function CardTitleToggle({
 			aria-expanded={!collapsed}
 			aria-controls={bodyId}
 			aria-label={`${title}，${label}`}
-			className="group/card-title h-8 min-w-0 justify-start gap-2 px-0 text-inno-text disabled:opacity-100 enabled:hover:bg-transparent enabled:hover:text-inno-accent"
+			className={cn(CARD_TITLE_FEEDBACK, "h-8 min-w-0 justify-start gap-2 px-0 disabled:opacity-100")}
 			onClick={onToggle}
 		>
 			{leadingIcon ?? <ContentCardIcon language={language} size={24} />}
@@ -86,7 +90,7 @@ export function CardTitleToggle({
 				strokeWidth={1.8}
 				aria-hidden="true"
 				className={cn(
-					"shrink-0 text-inno-text-subtle/80 transition-[transform,color] duration-[220ms] [transition-timing-function:cubic-bezier(0.19,0.78,0.2,1)] group-hover/card-title:text-inno-accent motion-reduce:transition-none",
+					CARD_TITLE_CHEVRON,
 					collapsed && "-rotate-90",
 				)}
 			/>
@@ -114,7 +118,7 @@ export function CardCollapseBody({
 			keepMounted
 			duration="modal"
 			fallbackMs={CARD_SHEET_DURATION_MS + 100}
-			className="!opacity-100 [transition:grid-template-rows_330ms_cubic-bezier(0.19,0.78,0.2,1)]"
+			className="!opacity-100 motion-safe:[transition:grid-template-rows_330ms_cubic-bezier(0.19,0.78,0.2,1)]! motion-reduce:transition-none!"
 		>
 			{/* Avoid scale/opacity compositor layer exits at transitionend so code, tables,
 			    and SVG icons inside cards never snap by 1px once the sheet finishes opening. */}

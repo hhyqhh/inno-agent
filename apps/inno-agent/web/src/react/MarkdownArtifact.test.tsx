@@ -377,6 +377,14 @@ describe("MarkdownArtifact", () => {
 		expect(container.textContent).toContain("图示如下");
 		expect(container.textContent).toContain("图示结束");
 		expect(container.querySelector(".inno-mermaid-suspense-placeholder")).toBeNull();
+
+		// Like artifact and code cards, the outer Mermaid shell keeps no min-height so collapse reaches the header.
+		const mermaidCard = container.querySelector<HTMLElement>("[data-inno-mermaid-preview]")!;
+		expect(mermaidCard.className).not.toContain("min-h-[calc(");
+		const collapseBtn = mermaidCard.querySelector<HTMLButtonElement>("button[aria-expanded]")!;
+		fireEvent.click(collapseBtn);
+		expect(collapseBtn.getAttribute("aria-expanded")).toBe("false");
+		expect(mermaidCard.querySelector(".inno-ui-collapsible")?.getAttribute("data-state")).toBe("closed");
 	});
 
 	it("sanitizes SVG preview elements, event handlers, and external paint URLs", async () => {

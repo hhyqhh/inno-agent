@@ -304,7 +304,55 @@ const TOOL_VERB_SPECS: Record<string, ToolVerbSpec> = {
 		runningKey: "chat.trace.tools.subagent.running", runningFallback: "正在委派子任务",
 		completedKey: "chat.trace.tools.subagent.completed", completedFallback: "已委派子任务",
 		failedKey: "chat.trace.tools.subagent.failed", failedFallback: "子任务失败",
-		targetKeys: ["description", "task", "agent"],
+		targetKeys: ["label", "description", "task", "agent"],
+	},
+	subagent_agents: {
+		runningKey: "chat.trace.tools.subagentAgents.running", runningFallback: "正在查看可用子代理",
+		completedKey: "chat.trace.tools.subagentAgents.completed", completedFallback: "已查看可用子代理",
+		failedKey: "chat.trace.tools.subagentAgents.failed", failedFallback: "查看可用子代理失败",
+		targetKeys: ["search", "agent"],
+	},
+	subagent_status: {
+		runningKey: "chat.trace.tools.subagentStatus.running", runningFallback: "正在查看子任务状态",
+		completedKey: "chat.trace.tools.subagentStatus.completed", completedFallback: "已查看子任务状态",
+		failedKey: "chat.trace.tools.subagentStatus.failed", failedFallback: "查看子任务状态失败",
+		targetKeys: ["id", "view"],
+	},
+	subagent_steer: {
+		runningKey: "chat.trace.tools.subagentSteer.running", runningFallback: "正在向子任务发送纠偏",
+		completedKey: "chat.trace.tools.subagentSteer.completed", completedFallback: "已发送子任务纠偏",
+		failedKey: "chat.trace.tools.subagentSteer.failed", failedFallback: "发送子任务纠偏失败",
+		targetKeys: ["id", "mode"],
+	},
+	subagent_resume: {
+		runningKey: "chat.trace.tools.subagentResume.running", runningFallback: "正在继续子任务",
+		completedKey: "chat.trace.tools.subagentResume.completed", completedFallback: "已继续子任务",
+		failedKey: "chat.trace.tools.subagentResume.failed", failedFallback: "继续子任务失败",
+		targetKeys: ["id"],
+	},
+	subagent_stop: {
+		runningKey: "chat.trace.tools.subagentStop.running", runningFallback: "正在停止子任务",
+		completedKey: "chat.trace.tools.subagentStop.completed", completedFallback: "已请求停止子任务",
+		failedKey: "chat.trace.tools.subagentStop.failed", failedFallback: "停止子任务失败",
+		targetKeys: ["childId"],
+	},
+	subagent_wait: {
+		runningKey: "chat.trace.tools.subagentWait.running", runningFallback: "正在等待子任务完成",
+		completedKey: "chat.trace.tools.subagentWait.completed", completedFallback: "等待子任务完成",
+		failedKey: "chat.trace.tools.subagentWait.failed", failedFallback: "等待子任务失败",
+		targetKeys: ["id"],
+	},
+	subagent_reply: {
+		runningKey: "chat.trace.tools.subagentReply.running", runningFallback: "正在回复子任务提问",
+		completedKey: "chat.trace.tools.subagentReply.completed", completedFallback: "已回复子任务提问",
+		failedKey: "chat.trace.tools.subagentReply.failed", failedFallback: "回复子任务提问失败",
+		targetKeys: ["to"],
+	},
+	subagent_workflow: {
+		runningKey: "chat.trace.tools.subagentWorkflow.running", runningFallback: "正在运行子任务工作流",
+		completedKey: "chat.trace.tools.subagentWorkflow.completed", completedFallback: "已运行子任务工作流",
+		failedKey: "chat.trace.tools.subagentWorkflow.failed", failedFallback: "子任务工作流失败",
+		targetKeys: ["name", "file"],
 	},
 	ask_user_question: {
 		runningKey: "chat.trace.tools.askQuestion.running", runningFallback: "正在向你提问",
@@ -463,7 +511,7 @@ function describeToolStep(step: ChatTraceStep, t: TFunction): TraceRowDisplay {
 	};
 }
 
-export function describeTraceRow(step: ChatTraceStep, durationMs: number | undefined, t: TFunction): TraceRowDisplay {
+export function describeTraceRow(step: ChatTraceStep, durationMs: number | undefined, t: TFunction, skillLabel?: string): TraceRowDisplay {
 	if (step.kind === "thinking") {
 		const duration = durationMs !== undefined
 			? t("chat.trace.duration", "持续了 {{duration}}", { duration: formatDuration(durationMs, t) })
@@ -486,11 +534,12 @@ export function describeTraceRow(step: ChatTraceStep, durationMs: number | undef
 			: isLive
 				? t("chat.trace.skills.invoking", "正在调用技能")
 				: t("chat.trace.skills.invoked", "已调用技能");
+		const displaySkill = skillLabel || step.skillName;
 		return {
 			verb,
-			target: step.skillName,
+			target: displaySkill,
 			emphasizeTarget: true,
-			fullText: joinFullText([verb, step.skillName]),
+			fullText: joinFullText([verb, displaySkill]),
 		};
 	}
 	if (step.kind === "tool") {
@@ -583,8 +632,8 @@ export function workStatusText(
 		: t("chat.trace.workStatus.interrupted", "因其他原因中断");
 }
 
-export function rowSummary(step: ChatTraceStep, durationMs: number | undefined, t: TFunction): string {
-	return describeTraceRow(step, durationMs, t).fullText;
+export function rowSummary(step: ChatTraceStep, durationMs: number | undefined, t: TFunction, skillLabel?: string): string {
+	return describeTraceRow(step, durationMs, t, skillLabel).fullText;
 }
 
 export function shimmerTitleFor(step: ChatTraceStep, t: TFunction): string | undefined {

@@ -202,7 +202,7 @@ export function ArtifactShell({ code, language, isIncomplete, title, extension, 
 	return (
 		<Fragment>
 			<div data-inno-artifact={language} data-inno-content-block="artifact" className="inno-markdown-content-block inno-markdown-content-block--artifact @container/card">
-				<div className={cn(MARKDOWN_CONTENT_HEADER_CLASS, "@max-[720px]/card:gap-0.5 @max-[355px]/card:h-auto @max-[355px]/card:flex-wrap @max-[355px]/card:py-1.5", collapsed && "border-b-0")}>
+				<div className={cn(MARKDOWN_CONTENT_HEADER_CLASS, "@max-[720px]/card:gap-0.5 @max-[355px]/card:h-auto @max-[355px]/card:flex-wrap @max-[355px]/card:py-1.5", collapsed && "border-b-transparent")}>
 					<CardTitleToggle
 						language={language}
 						title={title}

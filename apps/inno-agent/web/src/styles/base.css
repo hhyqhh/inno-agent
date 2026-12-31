@@ -470,6 +470,7 @@ select:focus-visible {
 	}
 }
 
+@property --inno-conversation-inset { syntax: "<length>"; inherits: false; initial-value: 16px; }
 .chat-scroll {
 	scrollbar-gutter: stable both-edges;
 	overflow-anchor: none;

@@ -232,7 +232,7 @@ export function useChatScroll({
 		};
 		const onTransitionRun = (event: TransitionEvent) => {
 			if (event.propertyName !== "grid-template-rows") return;
-			if (!(event.target instanceof Element) || !event.target.classList.contains("inno-trace-collapsible")) return;
+			if (!(event.target instanceof Element) || (!event.target.classList.contains("inno-trace-collapsible") && !event.target.classList.contains("inno-ui-collapsible"))) return;
 			activeDisclosureTransitionsRef.current.add(event.target);
 			armDisclosureAnimating();
 		};
@@ -321,6 +321,9 @@ export function useChatScroll({
 				const traceToggle = event.target.closest(
 					".inno-trace-process-toggle[aria-expanded], .inno-trace-row-toggle[aria-expanded]",
 				);
+				const cardToggle = event.target.closest(
+					'[data-inno-content-block] .inno-markdown-content-header button[aria-expanded]:not([aria-haspopup="menu"])',
+				);
 				const questionToggle = !event.target.closest("[data-pending-question]")
 					? event.target.closest(
 						'.inno-question-card button[aria-expanded], .inno-question-card .inno-question-card-header--collapsible',
@@ -331,11 +334,12 @@ export function useChatScroll({
 					&& event.target.closest('[role="tab"]'),
 				);
 				const activeQuestionToggle = isQuestionHeaderTab ? null : questionToggle;
-				if ((traceToggle || activeQuestionToggle) && !isReducedMotionPreferred()) {
+				if ((traceToggle || activeQuestionToggle || cardToggle) && !isReducedMotionPreferred()) {
 					armDisclosureAnimating();
 				}
 				const isCollapsingToggle = Boolean(
 					(traceToggle?.getAttribute("aria-expanded") === "true")
+					|| (cardToggle?.getAttribute("aria-expanded") === "true")
 					|| (activeQuestionToggle && (
 						activeQuestionToggle.getAttribute("aria-expanded") === "true"
 						|| activeQuestionToggle.classList.contains("inno-question-card-header--collapsible")

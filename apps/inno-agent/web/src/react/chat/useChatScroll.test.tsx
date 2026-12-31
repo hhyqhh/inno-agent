@@ -43,6 +43,17 @@ function TestHarness({ sessionId = "s1" }: { sessionId?: string }) {
 						</button>
 					</div>
 				</div>
+				<div data-inno-content-block="mermaid" data-testid="mermaid-card">
+					<div className="inno-markdown-content-header">
+						<button type="button" aria-expanded="true" data-testid="card-collapse">
+							Mermaid 图表
+						</button>
+						<button type="button" aria-haspopup="menu" aria-expanded="false" data-testid="card-menu">
+							更多
+						</button>
+					</div>
+					<div className="inno-ui-collapsible" data-testid="card-collapsible" />
+				</div>
 				<div data-testid="below-prose">Reply body below card</div>
 			</div>
 		</div>
@@ -121,6 +132,24 @@ describe("useChatScroll disclosure animation tracking and ceiling skip", () => {
 		dispatchTransitionEvent(collapsible, "transitionrun", "grid-template-rows");
 		expect(scroll.getAttribute("data-disclosure-animating")).toBe("true");
 		view.unmount();
+		expect(scroll.hasAttribute("data-disclosure-animating")).toBe(false);
+	});
+
+	it("tracks content card Collapsible transitions while ignoring toolbar menus", () => {
+		const view = render(<TestHarness />);
+		const scroll = view.getByTestId("scroll");
+		const cardCollapse = view.getByTestId("card-collapse");
+		const cardMenu = view.getByTestId("card-menu");
+		const cardCollapsible = view.getByTestId("card-collapsible");
+
+		fireEvent.click(cardMenu);
+		expect(scroll.hasAttribute("data-disclosure-animating")).toBe(false);
+
+		fireEvent.click(cardCollapse);
+		expect(scroll.getAttribute("data-disclosure-animating")).toBe("true");
+		dispatchTransitionEvent(cardCollapsible, "transitionrun", "grid-template-rows");
+		expect(scroll.getAttribute("data-disclosure-animating")).toBe("true");
+		dispatchTransitionEvent(cardCollapsible, "transitionend", "grid-template-rows");
 		expect(scroll.hasAttribute("data-disclosure-animating")).toBe(false);
 	});
 

@@ -650,7 +650,7 @@ export function QuestionDialog({ pending }: { pending: PendingQuestion }) {
 								shape="pill"
 								disabled={isDismissing}
 								onClick={handleDismiss}
-								className="-ml-1.5 mr-auto h-[34px] gap-1.5 px-3 text-inno-caption font-medium text-[var(--q-second)] duration-[170ms] ease-[cubic-bezier(0.2,0.78,0.19,1)] enabled:hover:bg-[var(--q-wash)] enabled:hover:text-[var(--q-accent)] active:enabled:translate-y-px motion-reduce:active:translate-y-0"
+								className="-ml-1.5 mr-auto h-[34px] gap-1.5 px-3 text-inno-caption font-medium text-[var(--q-second)] transition-[background-color,border-color,color,box-shadow,transform,translate] duration-[170ms] ease-[cubic-bezier(0.2,0.78,0.19,1)] enabled:hover:bg-[var(--q-wash)] enabled:hover:text-[var(--q-accent)] motion-safe:active:enabled:translate-y-px motion-reduce:transition-none"
 							>
 								<MessageCircle size={15} className="shrink-0" aria-hidden="true" />
 								{t(pending.restored ? "common.questionPendingStop" : "question.chatAboutThis")}
@@ -662,7 +662,7 @@ export function QuestionDialog({ pending }: { pending: PendingQuestion }) {
 									shape="pill"
 									disabled={isDismissing}
 									onClick={() => handleTabChange(activeTab - 1)}
-									className="h-[34px] px-3 text-inno-caption font-medium text-[var(--q-second)] duration-[170ms] ease-[cubic-bezier(0.2,0.78,0.19,1)] enabled:hover:bg-[var(--q-wash)] enabled:hover:text-[var(--q-accent)] active:enabled:translate-y-px motion-reduce:active:translate-y-0"
+									className="h-[34px] px-3 text-inno-caption font-medium text-[var(--q-second)] transition-[background-color,border-color,color,box-shadow,transform,translate] duration-[170ms] ease-[cubic-bezier(0.2,0.78,0.19,1)] enabled:hover:bg-[var(--q-wash)] enabled:hover:text-[var(--q-accent)] motion-safe:active:enabled:translate-y-px motion-reduce:transition-none"
 								>
 									{t("question.previous")}
 								</Button>
@@ -674,7 +674,7 @@ export function QuestionDialog({ pending }: { pending: PendingQuestion }) {
 								shape="pill"
 								disabled={!canContinue || isDismissing}
 								onClick={handleClick}
-								className="h-[34px] gap-2 px-4 text-inno-caption font-medium transition-[background-color,box-shadow,color,filter,transform] duration-[170ms] ease-[cubic-bezier(0.2,0.78,0.19,1)] enabled:text-white enabled:shadow-[0_3px_8px_rgba(53,100,232,0.2)] enabled:[background:linear-gradient(125deg,#447fff,#3e66f6)] enabled:hover:brightness-[1.06] enabled:hover:shadow-[0_4px_12px_rgba(52,89,243,0.28)] enabled:[&:hover_svg]:translate-x-0.5 active:enabled:translate-y-px active:enabled:scale-[0.97] active:enabled:shadow-[0_1px_3px_rgba(53,100,232,0.2)] motion-reduce:active:translate-y-0 motion-reduce:active:scale-100 disabled:opacity-100 disabled:text-[var(--q-muted)] disabled:shadow-[inset_0_0_0_1px_var(--q-line)] disabled:[background:var(--q-wash)]"
+								className="h-[34px] gap-2 px-4 text-inno-caption font-medium transition-[background-color,box-shadow,color,filter,transform,scale,translate] duration-[170ms] ease-[cubic-bezier(0.2,0.78,0.19,1)] enabled:text-white enabled:shadow-[0_3px_8px_rgba(53,100,232,0.2)] enabled:[background:linear-gradient(125deg,#447fff,#3e66f6)] enabled:hover:brightness-[1.06] enabled:hover:shadow-[0_4px_12px_rgba(52,89,243,0.28)] enabled:[&:hover_svg]:translate-x-0.5 motion-safe:active:enabled:translate-y-px motion-safe:active:enabled:scale-[0.97] active:enabled:shadow-[0_1px_3px_rgba(53,100,232,0.2)] motion-reduce:transition-none disabled:opacity-100 disabled:text-[var(--q-muted)] disabled:shadow-[inset_0_0_0_1px_var(--q-line)] disabled:[background:var(--q-wash)]"
 							>
 								{primaryLabel}
 								{allAnswered

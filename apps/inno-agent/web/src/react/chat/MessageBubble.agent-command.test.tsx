@@ -28,13 +28,13 @@ describe("sent Agent command bubbles", () => {
 	it("renders a user-side skill command bubble immediately after sending", () => {
 		const chip = renderCommand("/skill:backwards-design-unit-planner");
 
-		expect(chip?.textContent).toContain("backwards-design-unit-planner");
+		expect(chip?.textContent).toContain("逆向单元设计");
 	});
 
 	it("renders persisted expanded skill messages as the same compact bubble", () => {
 		const chip = renderCommand('<skill name="backwards-design-unit-planner" location="/tmp/SKILL.md">\nbody\n</skill>\n\n请帮我规划课程');
 
-		expect(chip?.textContent).toContain("backwards-design-unit-planner");
+		expect(chip?.textContent).toContain("逆向单元设计");
 		expect(document.querySelector(".inno-smart-agent-ref-args")?.textContent).toBe("请帮我规划课程");
 	});
 
@@ -68,7 +68,7 @@ describe("sent Agent command bubbles", () => {
 		);
 
 		fireEvent.click(screen.getByRole("button", { name: /^展开工作过程/ }));
-		fireEvent.click(screen.getByRole("button", { name: /展开.*backwards-design-unit-planner/ }));
+		fireEvent.click(screen.getByRole("button", { name: /展开.*逆向单元设计/ }));
 		fireEvent.click(screen.getByRole("button", { name: "打开 Skills 面板" }));
 		expect(openedSkill).toBe("backwards-design-unit-planner");
 	});

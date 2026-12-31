@@ -666,7 +666,7 @@ export const EnhancedCodeRenderer = memo(function EnhancedCodeRenderer({ code, l
 						<div
 							data-streamdown="code-block-header"
 							data-language={language || "text"}
-							className={cn(MARKDOWN_CONTENT_HEADER_CLASS, collapsed && "border-b-0")}
+							className={cn(MARKDOWN_CONTENT_HEADER_CLASS, collapsed && "border-b-transparent")}
 						>
 							<CardTitleToggle
 								language={language || "text"}

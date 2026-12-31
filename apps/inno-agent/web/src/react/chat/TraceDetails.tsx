@@ -1,6 +1,8 @@
 import { memo, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import type { TFunction } from "i18next";
+import { useTranslation } from "react-i18next";
 import { ChevronRight, Copy } from "lucide-react";
+import { resolveSkillDisplayLabel } from "../../i18n/skill-descriptions.js";
 import type { ChatTraceStep } from "../../types/chat.js";
 import { MarkdownArtifact } from "../MarkdownArtifact.js";
 import { Button, IconButton, TabPanel, Tabs, getTabTriggerId } from "../ui/index.js";
@@ -188,13 +190,18 @@ export const TraceDetails = memo(function TraceDetails({
 	step,
 	expanded,
 	onOpenSkill,
+	skillLabel,
 	t,
 }: {
 	step: ChatTraceStep;
 	expanded: boolean;
 	onOpenSkill?: (skillName: string) => void;
+	skillLabel?: string;
 	t: TFunction;
 }) {
+	const { i18n } = useTranslation();
+	const skillSlug = step.kind === "skill" ? step.skillName : undefined;
+	const resolvedSkillLabel = skillLabel ?? (skillSlug ? resolveSkillDisplayLabel(skillSlug, undefined, i18n?.language ?? "zh-CN") : undefined);
 	if (step.kind === "thinking") {
 		return <ThinkingTraceDetails step={step} expanded={expanded} t={t} />;
 	}
@@ -213,7 +220,7 @@ export const TraceDetails = memo(function TraceDetails({
 			: undefined;
 		return (
 			<div className="inno-trace-skill-details grid gap-1">
-				{step.skillName ? <div><span className="inno-trace-detail-label inline-block mr-2 text-xs text-inno-text-subtle">{t("chat.trace.details.skill", "技能")}</span>{step.skillName}</div> : null}
+				{step.skillName ? <div><span className="inno-trace-detail-label inline-block mr-2 text-xs text-inno-text-subtle">{t("chat.trace.details.skill", "技能")}</span>{resolvedSkillLabel}</div> : null}
 				{step.skillSource ? <div><span className="inno-trace-detail-label inline-block mr-2 text-xs text-inno-text-subtle">{t("chat.trace.details.source", "来源")}</span>{step.skillSource}</div> : null}
 				{step.skillPath ? <div className="break-all"><span className="inno-trace-detail-label inline-block mr-2 text-xs text-inno-text-subtle">{t("chat.trace.details.path", "路径")}</span>{step.skillPath}</div> : null}
 				{step.skillDescription ? <div><span className="inno-trace-detail-label inline-block mr-2 text-xs text-inno-text-subtle">{t("chat.trace.details.description", "说明")}</span>{step.skillDescription}</div> : null}

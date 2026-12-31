@@ -529,8 +529,8 @@ export function MermaidArtifactRenderer({ code, isIncomplete }: CustomRendererPr
 
 		return (
 			<Fragment>
-				<div data-inno-mermaid-preview="" data-inno-content-block="mermaid" className={cn("inno-markdown-content-block inno-markdown-content-block--mermaid relative flex min-h-[calc(20rem+var(--inno-content-header-height))] flex-col [background:var(--inno-content-muted-surface)] shadow-none [.inno-markdown--compact_&]:min-h-[calc(16.25rem+var(--inno-content-header-height))] @container/card", loading && "is-loading")}>
-					<div className={cn(MARKDOWN_CONTENT_HEADER_CLASS, "@max-[720px]/card:gap-0.5 @max-[355px]/card:h-auto @max-[355px]/card:flex-wrap @max-[355px]/card:py-1.5", collapsed && "border-b-0")}>
+				<div data-inno-mermaid-preview="" data-inno-content-block="mermaid" className={cn("inno-markdown-content-block inno-markdown-content-block--mermaid relative flex flex-col [background:var(--inno-content-muted-surface)] shadow-none @container/card", loading && "is-loading")}>
+					<div className={cn(MARKDOWN_CONTENT_HEADER_CLASS, "@max-[720px]/card:gap-0.5 @max-[355px]/card:h-auto @max-[355px]/card:flex-wrap @max-[355px]/card:py-1.5", collapsed && "border-b-transparent")}>
 						<CardTitleToggle
 							leadingIcon={<Workflow size={15} strokeWidth={1.8} className="shrink-0 text-inno-text-muted" aria-hidden="true" />}
 							title={t("markdown.mermaidLabel", "Mermaid 图表")}

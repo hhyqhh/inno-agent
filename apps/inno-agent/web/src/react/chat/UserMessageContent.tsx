@@ -10,6 +10,7 @@ import { PopoverSurface } from "../ui/PopoverSurface.js";
 import { Button, Tooltip } from "../ui/index.js";
 import { computeSmartPanelPosition } from "./smart-input/drag-utils.js";
 import { KIND_LABEL_KEYS } from "./smart-input/kinds.js";
+import { resolveSkillDisplayLabel } from "../../i18n/skill-descriptions.js";
 
 export type AttachmentUrlResolver = (file: AttachmentRef) => string | undefined;
 export type AttachmentOpenHandler = (file: AttachmentRef) => void;
@@ -28,10 +29,11 @@ function AgentCommandIcon({ command }: { command: string }) {
 	return <TerminalSquare size={12} aria-hidden="true" />;
 }
 
-function AgentCommandBubbleChip({ command, onOpenSkill }: { command: string; onOpenSkill?: (skillName: string) => void }) {
-	const { t } = useTranslation();
-	const displayName = command.startsWith("skill:")
-		? command.slice("skill:".length)
+function AgentCommandBubbleChip({ command, onOpenSkill, resolveSkillLabel }: { command: string; onOpenSkill?: (skillName: string) => void; resolveSkillLabel?: (skillName: string) => string }) {
+	const { t, i18n } = useTranslation();
+	const skillName = command.startsWith("skill:") ? command.slice("skill:".length) : "";
+	const displayName = skillName
+		? (resolveSkillLabel ? resolveSkillLabel(skillName) : resolveSkillDisplayLabel(skillName, undefined, i18n?.language ?? "zh-CN"))
 		: command === "recall"
 			? t("chat.smartInput.agentCommandRecall", "回顾对话")
 			: command === "remember"
@@ -47,7 +49,6 @@ function AgentCommandBubbleChip({ command, onOpenSkill }: { command: string; onO
 				? t("chat.smartInput.agentCommandWikiHint", "在知识库中查找相关资料")
 				: "";
 
-	const skillName = command.startsWith("skill:") ? command.slice("skill:".length) : "";
 	const bubbleClassName = "inno-smart-ref-word inno-smart-agent-ref-bubble inno-smart-agent-surface inline-flex items-center align-middle mx-px box-border h-5 gap-[3px] pl-1.5 pr-[7px] rounded-full border border-[color-mix(in_srgb,var(--smart-bc,var(--inno-smart-agent-bc,#8b5cf6))_60%,transparent)] bg-[color-mix(in_srgb,var(--smart-bc,var(--inno-smart-agent-bc,#8b5cf6))_12%,var(--inno-surface))] text-inno-micro font-medium leading-[18px] whitespace-nowrap text-[color-mix(in_srgb,var(--smart-bc,var(--inno-smart-agent-bc,#8b5cf6))_78%,var(--inno-text))] shadow-[0_1px_2px_color-mix(in_srgb,var(--inno-text)_8%,transparent)] max-w-[min(100%,38rem)] transition-[background,border-color] duration-[var(--inno-dur-fast)] ease-inno-out [&>svg]:shrink-0 [&>svg]:w-[11px] [&>svg]:h-[11px] hover:bg-[color-mix(in_srgb,var(--smart-bc,var(--inno-smart-agent-bc,#8b5cf6))_18%,var(--inno-surface))] hover:border-[var(--smart-bc,var(--inno-smart-agent-bc,#8b5cf6))]";
 	const chipContent = (
 		<>
@@ -290,6 +291,7 @@ export function UserMessageContent({
 	resolveUrl,
 	onOpenFile,
 	onOpenSkill,
+	resolveSkillLabel,
 	onOpenSession,
 	onOpenMcp,
 	collapseToFirstLine = false,
@@ -299,6 +301,7 @@ export function UserMessageContent({
 	resolveUrl?: AttachmentUrlResolver;
 	onOpenFile?: AttachmentOpenHandler;
 	onOpenSkill?: (skillName: string) => void;
+	resolveSkillLabel?: (skillName: string) => string;
 	onOpenSession?: (sessionId: string) => void;
 	onOpenMcp?: (serverName: string) => void;
 	collapseToFirstLine?: boolean;
@@ -355,7 +358,7 @@ export function UserMessageContent({
 		const args = parsed.segments[1]?.kind === "text" ? parsed.segments[1].text.trim() : "";
 		return (
 			<span className="inno-smart-ref-inline inno-smart-agent-ref-content inline-flex max-w-full items-center gap-1.5 flex-wrap align-middle whitespace-normal">
-				<AgentCommandBubbleChip command={parsed.segments[0].command} onOpenSkill={onOpenSkill} />
+				<AgentCommandBubbleChip command={parsed.segments[0].command} onOpenSkill={onOpenSkill} resolveSkillLabel={resolveSkillLabel} />
 				{args ? <span className="inno-smart-agent-ref-args min-w-0 max-w-full [overflow-wrap:anywhere] whitespace-pre-wrap">{args}</span> : null}
 			</span>
 		);
@@ -418,7 +421,7 @@ export function UserMessageContent({
 				}
 				return (
 					<span key={`agent-${segment.command}-${index}`} className="inno-smart-ref-inline inline whitespace-normal">
-						<AgentCommandBubbleChip command={segment.command} onOpenSkill={onOpenSkill} />
+						<AgentCommandBubbleChip command={segment.command} onOpenSkill={onOpenSkill} resolveSkillLabel={resolveSkillLabel} />
 					</span>
 				);
 			})}

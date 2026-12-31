@@ -1,9 +1,10 @@
 import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { AlertTriangle, Check, GraduationCap, Plus, RotateCcw, SlidersHorizontal, Sparkles, X } from "lucide-react";
+import { AlertTriangle, Check, GraduationCap, Plus, RotateCcw, SlidersHorizontal, X } from "lucide-react";
 import { generateLearnerSummary } from "../../api/learner.js";
 import type { LearningDirection } from "../../types/learner.js";
 import {
+	AIActionButton,
 	Button,
 	ConfirmCard,
 	Dialog,
@@ -94,11 +95,10 @@ function SummaryField({
 						? t("profile.bioEditor.directionSummary", { name: direction.name })
 						: t("profile.bioEditor.summaryLabel")}
 				</label>
-				<Button
-					variant="ghost"
-					size="xs"
-					shape="pill"
-					disabled={generating || saving}
+				<AIActionButton
+					icon={original !== null ? RotateCcw : undefined}
+					busy={generating}
+					disabled={saving}
 					onClick={() => {
 						if (original !== null) {
 							onChange(original);
@@ -107,15 +107,13 @@ function SummaryField({
 							void generate();
 						}
 					}}
-					className="shrink-0 gap-1.5 text-xs text-inno-accent enabled:hover:bg-inno-accent-soft enabled:hover:text-inno-accent"
 				>
-					{generating ? <Spinner size={13} /> : original !== null ? <RotateCcw size={13} /> : <Sparkles size={13} />}
 					{generating
 						? t("profile.summary.generating")
 						: original !== null
 							? t("profile.bioEditor.restoreOriginal")
 							: t("profile.bioEditor.generateSummary")}
-				</Button>
+				</AIActionButton>
 			</div>
 			<div className="rounded-xl border border-transparent bg-inno-surface-muted px-4 pt-3 pb-2 focus-within:border-inno-border-strong">
 				<Textarea

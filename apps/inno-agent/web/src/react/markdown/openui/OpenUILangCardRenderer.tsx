@@ -10,7 +10,7 @@ import { usePluginsStore } from "../../../stores/plugins-store.js";
 import { useSessionsStore } from "../../../stores/sessions-store.js";
 import { useThemeStore } from "../../../stores/theme-store.js";
 import { createWebLogger } from "../../../utils/logger.js";
-import { Button, pushNotice, useCopyText, WorkingLogo } from "../../ui/index.js";
+import { AIActionButton, pushNotice, useCopyText, WorkingLogo } from "../../ui/index.js";
 import {
 	MarkdownFullscreenDialog,
 	MarkdownToolbar,
@@ -419,15 +419,9 @@ export function OpenUILangCardRenderer(props: CustomRendererProps) {
 				>
 					<span>{t("markdown.openuiNotice", "部分内容无法渲染，已显示可渲染的部分。")}</span>
 					<span className="min-w-0 break-all font-mono text-[11px] opacity-80">{errorDetails[0]}</span>
-					<Button
-						size="xs"
-						variant="secondary"
-						disabled={isSending}
-						onClick={handleRepair}
-						className="ml-auto shrink-0"
-					>
+					<AIActionButton disabled={isSending} onClick={handleRepair} className="ml-auto">
 						{t("markdown.openuiRepair", "让 AI 修复")}
-					</Button>
+					</AIActionButton>
 				</div>
 			) : null}
 			<div className={showBuildingCard ? "relative min-h-[24rem]" : "relative"}>

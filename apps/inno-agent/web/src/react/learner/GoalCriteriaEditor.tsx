@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from "react";
-import { Plus, Sparkles, X } from "lucide-react";
+import { Plus, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { suggestGoalCriteria } from "../../api/learner.js";
 import type { GoalType } from "../../types/learner.js";
-import { Button, IconButton, Spinner, Textarea } from "../ui/index.js";
+import { AIActionButton, Button, IconButton, Textarea } from "../ui/index.js";
 
 export function GoalCriteriaEditor({
 	title,
@@ -84,18 +84,14 @@ export function GoalCriteriaEditor({
 					{t("profile.goals.successCriteria")}
 					<span className="text-xs font-normal text-inno-text-subtle">{t("profile.goals.successCriteriaHint")}</span>
 				</h4>
-				<Button
-					variant="ghost"
-					size="xs"
-					shape="pill"
-					disabled={generating || disabled || !title.trim()}
+				<AIActionButton
+					busy={generating}
+					disabled={disabled || !title.trim()}
 					title={!title.trim() ? t("profile.goals.fillTitleFirst") : undefined}
 					onClick={() => void generate()}
-					className="gap-1.5 bg-inno-accent-soft px-3 text-inno-accent enabled:hover:bg-inno-accent-soft enabled:hover:text-inno-accent"
 				>
-					{generating ? <Spinner size={13} /> : <Sparkles size={14} aria-hidden="true" />}
 					{t(generating ? "profile.goals.generating" : "profile.goals.aiAssist")}
-				</Button>
+				</AIActionButton>
 			</div>
 			<div className="divide-y divide-inno-border rounded-xl border border-transparent bg-inno-surface-muted px-3 focus-within:border-inno-border-strong">
 				{rows.map((line, index) => (

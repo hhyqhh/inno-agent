@@ -611,17 +611,22 @@ export function ChannelsSettings({ settings }: { settings: InnoSettings }) {
 
 			{/* Bridge Token (used by QQ sidecar) */}
 			{QQ_CHANNEL_READY && qqEnabled && (
-				<div className="rounded-lg bg-[var(--inno-surface)] p-4">
-					<div className="text-xs font-medium text-[var(--inno-text)] mb-1">{t("settings.channels.bridgeToken")}</div>
-					<div className="text-xs text-[var(--inno-text-subtle)] mb-2">{t("settings.channels.bridgeTokenHint")}</div>
-					<Input
-						size="sm"
-						type="password"
-						placeholder={settings.bridge?.token ? t("settings.channels.bridgeTokenPlaceholder") ?? "" : ""}
-						value={bridgeToken}
-						onChange={(e) => setBridgeToken(e.target.value)}
-					/>
-					{settings.bridge?.token && <div className="mt-1 text-xs text-[var(--inno-text-subtle)]">({settings.bridge.token})</div>}
+				<div className="space-y-1.5">
+					<SettingsFieldTile label={t("settings.channels.bridgeToken")}>
+						<Input
+							size="sm"
+							variant="bare"
+							className="w-full"
+							type="password"
+							placeholder={settings.bridge?.token ? t("settings.channels.bridgeTokenPlaceholder") ?? "" : ""}
+							value={bridgeToken}
+							onChange={(e) => setBridgeToken(e.target.value)}
+						/>
+					</SettingsFieldTile>
+					<p className="text-xs text-inno-text-subtle">
+						{t("settings.channels.bridgeTokenHint")}
+						{settings.bridge?.token && ` (${settings.bridge.token})`}
+					</p>
 				</div>
 			)}
 

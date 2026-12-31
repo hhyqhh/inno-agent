@@ -16,6 +16,9 @@ import type { SmartInputRule, SmartInputSettings } from "../../types/settings.js
  * format, and optionally carry a separate exclusion list.
  */
 
+const KEYWORD_INPUT_CLASS =
+	"inno-smart-set-keyword-input h-7 w-[min(150px,42vw)] border-b border-inno-border-strong px-1 text-xs font-semibold leading-5 focus:border-inno-text-muted focus:outline-none";
+
 const EXT_PATTERN = /^\.[a-z0-9]+$/i;
 
 function normalizeExt(raw: string): string | null {
@@ -186,7 +189,9 @@ export function SmartInputContent() {
 				<Input
 					size="sm"
 					ref={keywordInputRef}
-					className="inno-smart-set-keyword-input box-border h-7 w-[min(150px,42vw)] rounded-full border border-inno-border bg-inno-surface px-2.5 py-[3px] text-xs font-semibold leading-5 text-inno-text shadow-none outline-none"
+					variant="bare"
+					aria-label={t("settings.smartInput.newKeywordPlaceholder", "关键词")}
+					className={KEYWORD_INPUT_CLASS}
 					value={keywordInput}
 					spellCheck={false}
 					onChange={(event) => setKeywordInput(event.target.value)}
@@ -408,12 +413,14 @@ export function SmartInputContent() {
 	);
 
 	const renderNewRuleRow = () => newRule ? (
-		<div data-new-row="true" className="inno-smart-set-row is-new group/row grid min-w-0 gap-2.5 rounded-xl border border-[color-mix(in_srgb,var(--inno-accent)_35%,transparent)] bg-[color-mix(in_srgb,var(--inno-accent-soft)_36%,var(--inno-surface))] px-3.5 py-3 shadow-inno-settings-control transition-[border-color,background] duration-[var(--inno-dur-fast)] ease-inno-out hover:border-inno-border-strong">
+		<div data-new-row="true" className="inno-smart-set-row is-new group/row grid min-w-0 gap-2.5 rounded-xl bg-inno-settings-control px-3.5 py-3 shadow-inno-settings-control">
 			<div className="inno-smart-set-row-head flex min-w-0 items-center justify-between gap-2.5 max-[640px]:flex-wrap max-[640px]:items-start">
 				<Input
 					size="sm"
 					ref={newKeywordRef}
-					className="inno-smart-set-keyword-input is-primary box-border h-7 w-[min(150px,42vw)] flex-[0_1_150px] rounded-full border border-inno-border bg-inno-surface px-2.5 py-[3px] text-xs font-semibold leading-5 text-inno-text shadow-none outline-none"
+					variant="bare"
+					aria-label={t("settings.smartInput.newKeywordPlaceholder", "关键词")}
+					className={`${KEYWORD_INPUT_CLASS} is-primary flex-[0_1_150px]`}
 					placeholder={t("settings.smartInput.newKeywordPlaceholder", "关键词")}
 					value={newRule.keyword}
 					spellCheck={false}

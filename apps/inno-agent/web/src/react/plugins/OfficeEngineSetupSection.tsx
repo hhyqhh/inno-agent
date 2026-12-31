@@ -270,7 +270,7 @@ export function OfficeEngineSetupSection({
 			) : null}
 
 			{/* Manual soffice path configuration */}
-			<div className="space-y-2.5 rounded-xl border border-[var(--inno-border)] bg-[var(--inno-surface)] p-4">
+			<div className="space-y-2.5">
 				<div className="text-sm font-medium text-[var(--inno-text)]">
 					{t("plugins.officeEngine.manualPathTitle", "手动指定 soffice 路径")}
 				</div>
@@ -280,16 +280,17 @@ export function OfficeEngineSetupSection({
 						"如果你将 LibreOffice 安装在自定义目录，可以直接填入 soffice 可执行文件路径，系统会先校验版本再保存。",
 					)}
 				</p>
-				<div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+				<div className="flex flex-wrap items-center gap-2">
 					<Input
 						size="sm"
+						aria-label={t("plugins.officeEngine.manualPathTitle", "手动指定 soffice 路径")}
 						value={customPath}
 						onChange={(e) => {
 							setCustomPath(e.target.value);
 							if (pathError) setPathError("");
 						}}
 						placeholder={guide.pathPlaceholder}
-						className="min-w-0 flex-1 font-mono text-xs"
+						className="min-w-0 flex-1 basis-52 font-mono text-xs"
 						autoComplete="off"
 					/>
 					<div className="flex shrink-0 items-center gap-2">

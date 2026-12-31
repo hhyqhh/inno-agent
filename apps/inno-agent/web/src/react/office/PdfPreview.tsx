@@ -5,7 +5,8 @@ import { ChevronDown, ChevronUp, ListTree, Maximize, Minus, Plus, RotateCcw } fr
 import { getDocument, GlobalWorkerOptions, type PDFDocumentProxy } from "pdfjs-dist";
 import { EventBus, PDFLinkService, PDFViewer } from "pdfjs-dist/web/pdf_viewer.mjs";
 import workerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
-import { Button, IconButton, Input, WorkingLogo } from "../ui/index.js";
+import { Button, IconButton, WorkingLogo } from "../ui/index.js";
+import { PreviewPageInput } from "./PreviewPageInput.js";
 import { isLiveLayoutResizing, subscribeLiveLayoutResizeEnd } from "../hooks.js";
 import PdfNavigation, { type PdfOutlineItem } from "./PdfNavigation.js";
 import "pdfjs-dist/web/pdf_viewer.css";
@@ -260,9 +261,7 @@ export default function PdfPreview({ url, name }: { url: string; name: string })
 						<div className="inno-pdf-toolbar-divider w-px h-[14px] mx-0.5 bg-inno-border-strong shrink-0" aria-hidden="true" />
 						<div className="inno-pdf-control-group flex items-center gap-0.5">
 							<IconButton size="xs" shape="pill" aria-label={t("preview.previousPage")} title={t("preview.previousPage")} disabled={!ready || failed || page <= 1} onClick={() => goToPage(page - 1)}><ChevronUp size={15} /></IconButton>
-							<Input size="sm" className="inno-pdf-page-input w-[40px] h-[24px] px-1 text-center tabular-nums rounded-full @max-[461px]:w-[34px]" aria-label={t("preview.currentPage")} inputMode="numeric" value={pageInput} disabled={!ready || failed}
-								onChange={(event) => setPageInput(event.target.value)} onFocus={(event) => event.target.select()} onBlur={() => goToPage(Number(pageInput))}
-								onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); goToPage(Number(pageInput)); } if (event.key === "Escape") setPageInput(String(page)); }} />
+							<PreviewPageInput value={pageInput} page={page} onChange={setPageInput} onNavigate={goToPage} disabled={!ready || failed} />
 							<span className="inno-pdf-page-count min-w-[24px] text-inno-text-subtle tabular-nums text-xs @max-[461px]:min-w-[22px]" aria-live="polite">/ {pageCount || "—"}</span>
 							<IconButton size="xs" shape="pill" aria-label={t("preview.nextPage")} title={t("preview.nextPage")} disabled={!ready || failed || page >= pageCount} onClick={() => goToPage(page + 1)}><ChevronDown size={15} /></IconButton>
 						</div>

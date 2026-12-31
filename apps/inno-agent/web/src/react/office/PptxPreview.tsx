@@ -20,11 +20,11 @@ import {
 	DropdownMenuSeparator,
 	DropdownMenuTrigger,
 	IconButton,
-	Input,
 	ShadowSvg,
 	Spinner,
 	WorkingLogo,
 } from "../ui/index.js";
+import { PreviewPageInput } from "./PreviewPageInput.js";
 import { useWorkspaceFileBarLeading } from "../WorkspaceFileBar.js";
 import { createOoxmlFontSources } from "./ooxml-preview-utils.js";
 
@@ -418,20 +418,7 @@ const PptxPreview = memo(function PptxPreview({ file }: { file: WorkspaceFileDet
 								>
 									<ChevronUp size={15} />
 								</IconButton>
-								<Input
-									size="sm"
-									className="inno-pdf-page-input w-[40px] h-[24px] px-1 text-center tabular-nums rounded-full @max-[461px]:w-[34px]"
-									aria-label={t("preview.currentPage")}
-									inputMode="numeric"
-									value={slideInput}
-									onChange={(event) => setSlideInput(event.target.value)}
-									onFocus={(event) => event.target.select()}
-									onBlur={() => goToSlide(Number(slideInput))}
-									onKeyDown={(event) => {
-										if (event.key === "Enter") { event.preventDefault(); goToSlide(Number(slideInput)); }
-										if (event.key === "Escape") setSlideInput(String(slide));
-									}}
-								/>
+								<PreviewPageInput value={slideInput} page={slide} onChange={setSlideInput} onNavigate={goToSlide} />
 								<span className="inno-pdf-page-count min-w-[24px] text-inno-text-subtle tabular-nums text-xs @max-[461px]:min-w-[22px]" aria-live="polite">/ {slideCount || "—"}</span>
 								<IconButton
 									size="xs"

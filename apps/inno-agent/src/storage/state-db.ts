@@ -25,6 +25,35 @@ import {
 	runLegacyJsonImportSync,
 } from "./state-db-legacy-import.js";
 import {
+	queryOperation,
+	queryOperationsBySession,
+	queryOperationStatusCounts,
+	removeCompletedOperationsBefore,
+	removeOperationsForSession,
+	writeOperationCompleted,
+	writeOperationPending,
+} from "./state-db-operations.js";
+import {
+	queryAllSessionArchives,
+	queryAllSessionChannels,
+	queryAllSessionQuestions,
+	queryAllSessionTopics,
+	querySessionChannel,
+	querySessionContextUsage,
+	queryWorkspaceActivityForSession,
+	removeSessionChannel,
+	removeSessionContextUsage,
+	removeSessionTopic,
+	removeWorkspaceActivity,
+	updateSessionQuestionsTx,
+	writeSessionArchived,
+	writeSessionChannel,
+	writeSessionContextUsage,
+	writeSessionTopic,
+	writeWorkspaceFileAccess,
+	writeWorkspaceTrackingIncomplete,
+} from "./state-db-sessions.js";
+import {
 	queryLatestInterruptedTurn,
 	queryLatestUnfinishedTurnsBySession,
 	queryRecentInterruptedTurns,
@@ -33,10 +62,7 @@ import {
 } from "./state-db-turn-queries.js";
 import {
 	DEFAULT_INTERRUPTED_REASON,
-	hashOperationId,
-	mapOperationLedgerRow,
 	mapTurnLedgerRow,
-	parseJsonSafe,
 	SCHEMA_V1,
 	SCHEMA_V2,
 	SCHEMA_V3,
@@ -58,7 +84,6 @@ import {
 	type TurnLedgerRow,
 	type WorkspaceActivitySessionRow,
 	type WorkspaceFileAccessKind,
-	type WorkspaceFileActivityRow,
 } from "./state-db-schema.js";
 
 export {
@@ -167,7 +192,7 @@ export class StateDb {
 	}
 
 	getSchemaVersion(): number {
-		const row = this.db.prepare("SELECT MAX(version) AS v FROM schema_migrations").get() as { v?: number } | undefined;
+		const row = this.stmt("SELECT MAX(version) AS v FROM schema_migrations").get() as { v?: number } | undefined;
 		return typeof row?.v === "number" ? row.v : STATE_DB_SCHEMA_VERSION;
 	}
 
@@ -255,8 +280,7 @@ export class StateDb {
 		const now = input.createdAt || new Date().toISOString();
 		const preview = input.promptPreview.slice(0, 200);
 		this.runInWriteTransaction(() => {
-			this.db
-				.prepare(`
+			this.stmt(`
 					INSERT INTO turn_ledger(
 						turn_id, session_id, client_request_id, workspace_id, status,
 						created_at, prompt_preview, persisted, updated_at
@@ -280,8 +304,7 @@ export class StateDb {
 
 	markTurnRunning(turnId: string, startedAt = new Date().toISOString()): void {
 		this.runInWriteTransaction(() => {
-			this.db
-				.prepare(`
+			this.stmt(`
 					UPDATE turn_ledger
 					SET status = 'running', started_at = COALESCE(started_at, ?), updated_at = ?
 					WHERE turn_id = ? AND status = 'queued'
@@ -297,8 +320,7 @@ export class StateDb {
 	): void {
 		const now = new Date().toISOString();
 		this.runInWriteTransaction(() => {
-			this.db
-				.prepare(`
+			this.stmt(`
 					UPDATE turn_ledger
 					SET pending_question_id = ?, pending_question_json = ?, updated_at = ?
 					WHERE turn_id = ? AND status IN ('queued', 'running')
@@ -353,8 +375,7 @@ export class StateDb {
 	recoverInterruptedTurns(reason = DEFAULT_INTERRUPTED_REASON): { count: number; turns: TurnLedgerRow[] } {
 		const now = new Date().toISOString();
 		return this.runInWriteTransaction(() => {
-			const stale = this.db
-				.prepare(`
+			const stale = this.stmt(`
 					SELECT * FROM turn_ledger
 					WHERE status IN ('queued', 'running')
 					ORDER BY created_at DESC
@@ -362,8 +383,7 @@ export class StateDb {
 				.all();
 			if (stale.length === 0) return { count: 0, turns: [] };
 
-			this.db
-				.prepare(`
+			this.stmt(`
 					UPDATE turn_ledger
 					SET
 						status = 'interrupted',
@@ -394,8 +414,7 @@ export class StateDb {
 	pruneOldTurns(keepLimit = 1_000): number {
 		const safeLimit = Math.max(1, Math.floor(keepLimit));
 		return this.runInWriteTransaction(() => {
-			const result = this.db
-				.prepare(`
+			const result = this.stmt(`
 					DELETE FROM turn_ledger
 					WHERE status NOT IN ('queued', 'running')
 					  AND turn_id NOT IN (
@@ -410,7 +429,7 @@ export class StateDb {
 	}
 
 	getTurn(turnId: string): TurnLedgerRow | null {
-		const row = this.db.prepare("SELECT * FROM turn_ledger WHERE turn_id = ?").get(turnId);
+		const row = this.stmt("SELECT * FROM turn_ledger WHERE turn_id = ?").get(turnId);
 		return row ? mapTurnLedgerRow(row) : null;
 	}
 
@@ -420,21 +439,19 @@ export class StateDb {
 	 * interruptions are no longer surfaced as active recovery prompts.
 	 */
 	getLatestInterruptedTurn(sessionId: string): TurnLedgerRow | null {
-		return queryLatestInterruptedTurn(this.db, sessionId);
+		return queryLatestInterruptedTurn(this.cachedStmt, sessionId);
 	}
 
 	listRecentInterruptedTurns(limit = 10): TurnLedgerRow[] {
-		return queryRecentInterruptedTurns(this.db, limit);
+		return queryRecentInterruptedTurns(this.cachedStmt, limit);
 	}
 
 	getLatestUnfinishedTurnsBySession(): Record<string, { turnId: string; status: UnfinishedTurnStatus }> {
-		return queryLatestUnfinishedTurnsBySession(this.db);
+		return queryLatestUnfinishedTurnsBySession(this.cachedStmt);
 	}
 
 	getTurnStatusCounts(): Record<string, number> {
-		const rows = this.db
-			.prepare("SELECT status, COUNT(*) AS cnt FROM turn_ledger GROUP BY status")
-			.all();
+		const rows = this.stmt("SELECT status, COUNT(*) AS cnt FROM turn_ledger GROUP BY status").all();
 		const counts: Record<string, number> = {};
 		for (const row of rows) {
 			counts[String(row.status)] = Number(row.cnt ?? 0);
@@ -443,129 +460,42 @@ export class StateDb {
 	}
 
 	// =========================================================================
-	// Session Metadata (topics, channels, questions, archives)
+	// Session Metadata (topics, channels, questions, archives) & Workspace Activity
 	// =========================================================================
 
+	private readonly cachedStmt = (sql: string) => this.stmt(sql);
+	private readonly runTx = <T>(fn: () => T): T => this.runInWriteTransaction(fn);
+
 	getAllSessionTopics(): Record<string, SessionTopicRow> {
-		const rows = this.db
-			.prepare("SELECT session_id, topic, generated, upgraded, updated_at FROM session_topics")
-			.all();
-		const out: Record<string, SessionTopicRow> = {};
-		for (const row of rows) {
-			const upgraded = Number(row.upgraded ?? 0) === 1;
-			out[String(row.session_id)] = {
-				topic: String(row.topic),
-				generated: Number(row.generated ?? 0) === 1,
-				updatedAt: String(row.updated_at),
-				...(upgraded ? { upgraded: true } : {}),
-			};
-		}
-		return out;
+		return queryAllSessionTopics(this.cachedStmt);
 	}
 
 	upsertSessionTopic(sessionId: string, entry: SessionTopicRow): void {
-		this.runInWriteTransaction(() => {
-			this.db
-				.prepare(`
-					INSERT INTO session_topics(session_id, topic, generated, upgraded, updated_at)
-					VALUES (?, ?, ?, ?, ?)
-					ON CONFLICT(session_id) DO UPDATE SET
-						topic = excluded.topic,
-						generated = excluded.generated,
-						upgraded = excluded.upgraded,
-						updated_at = excluded.updated_at
-				`)
-				.run(
-					sessionId,
-					entry.topic,
-					entry.generated ? 1 : 0,
-					entry.upgraded ? 1 : 0,
-					entry.updatedAt,
-				);
-		});
+		writeSessionTopic(this.cachedStmt, this.runTx, sessionId, entry);
 	}
 
 	deleteSessionTopic(sessionId: string): void {
-		this.runInWriteTransaction(() => {
-			this.db.prepare("DELETE FROM session_topics WHERE session_id = ?").run(sessionId);
-		});
+		removeSessionTopic(this.cachedStmt, this.runTx, sessionId);
 	}
 
 	getAllSessionChannels(): Record<string, SessionChannelRow> {
-		const rows = this.db
-			.prepare("SELECT session_id, origin, channels_json, updated_at FROM session_channels")
-			.all();
-		const out: Record<string, SessionChannelRow> = {};
-		for (const row of rows) {
-			const parsedChannels = parseJsonSafe<unknown[]>(typeof row.channels_json === "string" ? row.channels_json : "[]", []);
-			const channels = parsedChannels.filter((c): c is string => typeof c === "string");
-			out[String(row.session_id)] = {
-				channels,
-				...(typeof row.origin === "string" && row.origin ? { origin: row.origin } : {}),
-				updatedAt: String(row.updated_at),
-			};
-		}
-		return out;
+		return queryAllSessionChannels(this.cachedStmt);
 	}
 
 	getSessionChannel(sessionId: string): SessionChannelRow | null {
-		const row = this.db
-			.prepare("SELECT origin, channels_json, updated_at FROM session_channels WHERE session_id = ?")
-			.get(sessionId);
-		if (!row) return null;
-		const parsedChannels = parseJsonSafe<unknown[]>(typeof row.channels_json === "string" ? row.channels_json : "[]", []);
-		return {
-			channels: parsedChannels.filter((c): c is string => typeof c === "string"),
-			...(typeof row.origin === "string" && row.origin ? { origin: row.origin } : {}),
-			updatedAt: String(row.updated_at),
-		};
+		return querySessionChannel(this.cachedStmt, sessionId);
 	}
 
 	upsertSessionChannel(sessionId: string, entry: SessionChannelRow): void {
-		this.runInWriteTransaction(() => {
-			this.db
-				.prepare(`
-					INSERT INTO session_channels(session_id, origin, channels_json, updated_at)
-					VALUES (?, ?, ?, ?)
-					ON CONFLICT(session_id) DO UPDATE SET
-						origin = excluded.origin,
-						channels_json = excluded.channels_json,
-						updated_at = excluded.updated_at
-				`)
-				.run(
-					sessionId,
-					entry.origin ?? null,
-					JSON.stringify(entry.channels),
-					entry.updatedAt,
-				);
-		});
+		writeSessionChannel(this.cachedStmt, this.runTx, sessionId, entry);
 	}
 
 	deleteSessionChannel(sessionId: string): void {
-		this.runInWriteTransaction(() => {
-			this.db.prepare("DELETE FROM session_channels WHERE session_id = ?").run(sessionId);
-		});
+		removeSessionChannel(this.cachedStmt, this.runTx, sessionId);
 	}
 
 	getAllSessionQuestions(): Record<string, SessionQuestionRow> {
-		const rows = this.db
-			.prepare("SELECT session_id, pending_json, archived_json FROM session_questions")
-			.all();
-		const out: Record<string, SessionQuestionRow> = {};
-		for (const row of rows) {
-			const entry: SessionQuestionRow = {};
-			if (typeof row.pending_json === "string" && row.pending_json) {
-				entry.pending = parseJsonSafe<unknown>(row.pending_json, undefined);
-			}
-			// Reuse `archived_json` to persist `SessionQuestions.cancelled` without a schema migration.
-			if (typeof row.archived_json === "string" && row.archived_json) {
-				entry.cancelled = parseJsonSafe<unknown>(row.archived_json, undefined);
-			}
-			if (entry.pending !== undefined || entry.cancelled !== undefined) {
-				out[String(row.session_id)] = entry;
-			}
-		}
-		return out;
+		return queryAllSessionQuestions(this.cachedStmt);
 	}
 
 	/**
@@ -575,80 +505,19 @@ export class StateDb {
 	updateSessionQuestionsInTransaction<T extends Record<string, SessionQuestionRow>>(
 		updater: (current: T) => T,
 	): T {
-		return this.runInWriteTransaction(() => {
-			const current = this.getAllSessionQuestions() as T;
-			const next = updater(current);
-			const now = new Date().toISOString();
-			const deleteStmt = this.db.prepare("DELETE FROM session_questions WHERE session_id = ?");
-			const upsertStmt = this.db.prepare(`
-				INSERT INTO session_questions(session_id, pending_json, archived_json, updated_at)
-				VALUES (?, ?, ?, ?)
-				ON CONFLICT(session_id) DO UPDATE SET
-					pending_json = excluded.pending_json,
-					archived_json = excluded.archived_json,
-					updated_at = excluded.updated_at
-			`);
-
-			for (const sessionId of Object.keys(current)) {
-				const nextEntry = next[sessionId];
-				if (!nextEntry || (nextEntry.pending === undefined && nextEntry.cancelled === undefined)) {
-					deleteStmt.run(sessionId);
-				}
-			}
-			for (const [sessionId, entry] of Object.entries(next)) {
-				if (!entry || (entry.pending === undefined && entry.cancelled === undefined)) continue;
-				const prev = current[sessionId];
-				const nextPendingJson = entry.pending !== undefined ? JSON.stringify(entry.pending) : null;
-				const nextArchivedJson = entry.cancelled !== undefined ? JSON.stringify(entry.cancelled) : null;
-				const prevPendingJson = prev?.pending !== undefined ? JSON.stringify(prev.pending) : null;
-				const prevArchivedJson = prev?.cancelled !== undefined ? JSON.stringify(prev.cancelled) : null;
-				if (prevPendingJson === nextPendingJson && prevArchivedJson === nextArchivedJson) continue;
-				upsertStmt.run(sessionId, nextPendingJson, nextArchivedJson, now);
-			}
-			return next;
-		});
+		return updateSessionQuestionsTx(this.cachedStmt, this.runTx, updater);
 	}
 
 	getAllSessionArchives(): Record<string, boolean> {
-		const rows = this.db
-			.prepare("SELECT session_id FROM session_archives WHERE archived = 1")
-			.all();
-		const out: Record<string, boolean> = {};
-		for (const row of rows) {
-			out[String(row.session_id)] = true;
-		}
-		return out;
+		return queryAllSessionArchives(this.cachedStmt);
 	}
 
 	setSessionArchived(sessionId: string, archived: boolean): void {
-		const now = new Date().toISOString();
-		this.runInWriteTransaction(() => {
-			if (archived) {
-				this.db
-					.prepare(`
-						INSERT INTO session_archives(session_id, archived, updated_at)
-						VALUES (?, 1, ?)
-						ON CONFLICT(session_id) DO UPDATE SET
-							archived = 1,
-							updated_at = excluded.updated_at
-					`)
-					.run(sessionId, now);
-			} else {
-				this.db.prepare("DELETE FROM session_archives WHERE session_id = ?").run(sessionId);
-			}
-		});
+		writeSessionArchived(this.cachedStmt, this.runTx, sessionId, archived);
 	}
 
 	getSessionContextUsage(sessionId: string): SessionContextUsageRow | null {
-		const row = this.db
-			.prepare("SELECT model_key, payload_json, updated_at FROM session_context_usage WHERE session_id = ?")
-			.get(sessionId);
-		if (!row || typeof row.payload_json !== "string") return null;
-		return {
-			...(typeof row.model_key === "string" && row.model_key ? { modelKey: row.model_key } : {}),
-			payloadJson: row.payload_json,
-			updatedAt: String(row.updated_at),
-		};
+		return querySessionContextUsage(this.cachedStmt, sessionId);
 	}
 
 	upsertSessionContextUsage(
@@ -657,29 +526,12 @@ export class StateDb {
 		modelKey?: string | null,
 		updatedAt = new Date().toISOString(),
 	): void {
-		this.runInWriteTransaction(() => {
-			this.db
-				.prepare(`
-					INSERT INTO session_context_usage(session_id, model_key, payload_json, updated_at)
-					VALUES (?, ?, ?, ?)
-					ON CONFLICT(session_id) DO UPDATE SET
-						model_key = excluded.model_key,
-						payload_json = excluded.payload_json,
-						updated_at = excluded.updated_at
-				`)
-				.run(sessionId, modelKey ?? null, payloadJson, updatedAt);
-		});
+		writeSessionContextUsage(this.cachedStmt, this.runTx, sessionId, payloadJson, modelKey, updatedAt);
 	}
 
 	deleteSessionContextUsage(sessionId: string): void {
-		this.runInWriteTransaction(() => {
-			this.db.prepare("DELETE FROM session_context_usage WHERE session_id = ?").run(sessionId);
-		});
+		removeSessionContextUsage(this.cachedStmt, this.runTx, sessionId);
 	}
-
-	// =========================================================================
-	// Workspace Activity
-	// =========================================================================
 
 	upsertWorkspaceFileAccess(input: {
 		sessionId: string;
@@ -688,200 +540,49 @@ export class StateDb {
 		access: WorkspaceFileAccessKind;
 		seenAt: string;
 	}): void {
-		if (!input.sessionId || !input.workspaceId || input.paths.length === 0) return;
-		this.runInWriteTransaction(() => {
-			this.db
-				.prepare(`
-					INSERT INTO workspace_activity_sessions(session_id, tracking_incomplete, updated_at)
-					VALUES (?, 0, ?)
-					ON CONFLICT(session_id) DO UPDATE SET updated_at = excluded.updated_at
-				`)
-				.run(input.sessionId, input.seenAt);
-
-			const fileStmt = this.db.prepare(`
-				INSERT INTO workspace_file_activities(
-					session_id, workspace_id, path, access, first_seen_at, last_seen_at
-				) VALUES (?, ?, ?, ?, ?, ?)
-				ON CONFLICT(session_id, workspace_id, path) DO UPDATE SET
-					access = CASE
-						WHEN workspace_file_activities.access = excluded.access THEN workspace_file_activities.access
-						ELSE 'read_write'
-					END,
-					last_seen_at = excluded.last_seen_at
-			`);
-			for (const path of input.paths) {
-				fileStmt.run(
-					input.sessionId,
-					input.workspaceId,
-					path,
-					input.access,
-					input.seenAt,
-					input.seenAt,
-				);
-			}
-		});
+		writeWorkspaceFileAccess(this.cachedStmt, this.runTx, input);
 	}
 
 	markWorkspaceTrackingIncomplete(sessionId: string): void {
-		if (!sessionId) return;
-		const now = new Date().toISOString();
-		this.runInWriteTransaction(() => {
-			this.db
-				.prepare(`
-					INSERT INTO workspace_activity_sessions(session_id, tracking_incomplete, updated_at)
-					VALUES (?, 1, ?)
-					ON CONFLICT(session_id) DO UPDATE SET
-						tracking_incomplete = 1,
-						updated_at = excluded.updated_at
-				`)
-				.run(sessionId, now);
-		});
+		writeWorkspaceTrackingIncomplete(this.cachedStmt, this.runTx, sessionId);
 	}
 
 	clearWorkspaceActivity(sessionId: string): void {
-		if (!sessionId) return;
-		this.runInWriteTransaction(() => {
-			this.db.prepare("DELETE FROM workspace_file_activities WHERE session_id = ?").run(sessionId);
-			this.db.prepare("DELETE FROM workspace_activity_sessions WHERE session_id = ?").run(sessionId);
-		});
+		removeWorkspaceActivity(this.cachedStmt, this.runTx, sessionId);
 	}
 
 	getWorkspaceActivityForSession(sessionId: string): WorkspaceActivitySessionRow | null {
-		const sessionRow = this.db
-			.prepare("SELECT tracking_incomplete FROM workspace_activity_sessions WHERE session_id = ?")
-			.get(sessionId);
-		const fileRows = this.db
-			.prepare(`
-				SELECT session_id, workspace_id, path, access, first_seen_at, last_seen_at
-				FROM workspace_file_activities
-				WHERE session_id = ?
-				ORDER BY last_seen_at DESC
-			`)
-			.all(sessionId);
-		if (!sessionRow && fileRows.length === 0) return null;
-		const files: WorkspaceFileActivityRow[] = fileRows.map((row) => ({
-			sessionId: String(row.session_id),
-			workspaceId: String(row.workspace_id),
-			path: String(row.path),
-			access: String(row.access) as WorkspaceFileAccessKind,
-			firstSeenAt: String(row.first_seen_at),
-			lastSeenAt: String(row.last_seen_at),
-		}));
-		return {
-			files,
-			...(Number(sessionRow?.tracking_incomplete ?? 0) === 1 ? { trackingIncomplete: true } : {}),
-		};
+		return queryWorkspaceActivityForSession(this.cachedStmt, sessionId);
 	}
 
 	listWorkspaceWriteActivity(
 		workspaceId: string,
 		limit = 40,
 	): { files: Array<{ path: string; lastSeenAt: string; sessionId?: string }>; trackingIncomplete: boolean } {
-		return queryWorkspaceWriteActivity((sql) => this.stmt(sql), workspaceId, limit);
+		return queryWorkspaceWriteActivity(this.cachedStmt, workspaceId, limit);
 	}
 	// =========================================================================
 	// Operation Ledger (durable question/permission decisions & channel outbox)
 	// =========================================================================
 
 	getOperation(kind: OperationKind, sessionId: string, operationId: string): OperationLedgerRow | null {
-		const row = this.db
-			.prepare(
-				`SELECT kind, session_id, op_hash, operation_id, status, payload_json,
-					result_json, created_at, updated_at, completed_at
-				FROM operation_ledger
-				WHERE kind = ? AND session_id = ? AND op_hash = ?`,
-			)
-			.get(kind, sessionId, hashOperationId(operationId));
-		if (!row) return null;
-		const mapped = mapOperationLedgerRow(row);
-		return mapped.operationId === operationId ? mapped : null;
+		return queryOperation(this.cachedStmt, kind, sessionId, operationId);
 	}
 
 	upsertOperationPending(input: OperationLedgerUpsertInput): void {
-		const now = input.createdAt ?? new Date().toISOString();
-		const opHash = hashOperationId(input.operationId);
-		this.runInWriteTransaction(() => {
-			this.db
-				.prepare(
-					`INSERT INTO operation_ledger (
-						kind, session_id, op_hash, operation_id, status, payload_json,
-						result_json, created_at, updated_at, completed_at
-					) VALUES (?, ?, ?, ?, 'pending', ?, NULL, ?, ?, NULL)
-					ON CONFLICT(kind, session_id, op_hash) DO UPDATE SET
-						payload_json = excluded.payload_json,
-						updated_at = excluded.updated_at
-					WHERE operation_ledger.status = 'pending'`,
-				)
-				.run(input.kind, input.sessionId, opHash, input.operationId, input.payloadJson, now, now);
-		});
+		writeOperationPending(this.cachedStmt, this.runTx, input);
 	}
 
 	completeOperation(input: OperationLedgerCompleteInput): void {
-		const completedAt = input.completedAt ?? new Date().toISOString();
-		const opHash = hashOperationId(input.operationId);
-		this.runInWriteTransaction(() => {
-			this.db
-				.prepare(
-					`INSERT INTO operation_ledger (
-						kind, session_id, op_hash, operation_id, status, payload_json,
-						result_json, created_at, updated_at, completed_at
-					) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-					ON CONFLICT(kind, session_id, op_hash) DO UPDATE SET
-						status = excluded.status,
-						payload_json = CASE
-							WHEN ? IS NOT NULL THEN excluded.payload_json
-							ELSE operation_ledger.payload_json
-						END,
-						result_json = excluded.result_json,
-						updated_at = excluded.updated_at,
-						completed_at = excluded.completed_at`,
-				)
-				.run(
-					input.kind,
-					input.sessionId,
-					opHash,
-					input.operationId,
-					input.status,
-					input.payloadJson ?? "{}",
-					input.resultJson,
-					completedAt,
-					completedAt,
-					completedAt,
-					input.payloadJson ?? null,
-				);
-		});
+		writeOperationCompleted(this.cachedStmt, this.runTx, input);
 	}
 
 	listOperationsBySession(sessionId: string, kind?: OperationKind): OperationLedgerRow[] {
-		const rows = kind
-			? this.db
-				.prepare(
-					`SELECT kind, session_id, op_hash, operation_id, status, payload_json,
-						result_json, created_at, updated_at, completed_at
-					FROM operation_ledger
-					WHERE session_id = ? AND kind = ?
-					ORDER BY created_at DESC`,
-				)
-				.all(sessionId, kind)
-			: this.db
-				.prepare(
-					`SELECT kind, session_id, op_hash, operation_id, status, payload_json,
-						result_json, created_at, updated_at, completed_at
-					FROM operation_ledger
-					WHERE session_id = ?
-					ORDER BY created_at DESC`,
-				)
-				.all(sessionId);
-		return rows.map(mapOperationLedgerRow);
+		return queryOperationsBySession(this.cachedStmt, sessionId, kind);
 	}
 
 	deleteOperationsForSession(sessionId: string): number {
-		return this.runInWriteTransaction(() => {
-			const res = this.db
-				.prepare("DELETE FROM operation_ledger WHERE session_id = ?")
-				.run(sessionId);
-			return res.changes;
-		});
+		return removeOperationsForSession(this.cachedStmt, this.runTx, sessionId);
 	}
 
 	/**
@@ -890,26 +591,11 @@ export class StateDb {
 	 * or interrupted work.
 	 */
 	pruneCompletedOperations(completedBeforeIso: string): number {
-		return this.runInWriteTransaction(() => {
-			const res = this.db
-				.prepare(
-					`DELETE FROM operation_ledger
-					WHERE status != 'pending' AND completed_at IS NOT NULL AND completed_at <= ?`,
-				)
-				.run(completedBeforeIso);
-			return res.changes;
-		});
+		return removeCompletedOperationsBefore(this.cachedStmt, this.runTx, completedBeforeIso);
 	}
 
 	getOperationStatusCounts(): Record<string, number> {
-		const rows = this.db
-			.prepare("SELECT status, COUNT(*) AS cnt FROM operation_ledger GROUP BY status")
-			.all();
-		const counts: Record<string, number> = {};
-		for (const row of rows) {
-			counts[String(row.status)] = Number(row.cnt ?? 0);
-		}
-		return counts;
+		return queryOperationStatusCounts(this.cachedStmt);
 	}
 }
 

@@ -7,30 +7,32 @@
 import {
 	isValidRelativeActivityPath,
 	mapTurnLedgerRow,
-	type SqliteDatabase,
 	type SqliteStatement,
 	type TurnLedgerRow,
 } from "./state-db-schema.js";
 
 export type UnfinishedTurnStatus = "interrupted" | "error" | "aborted";
 
-export function queryLatestInterruptedTurn(db: SqliteDatabase, sessionId: string): TurnLedgerRow | null {
-	const row = db
-		.prepare(`
+export function queryLatestInterruptedTurn(
+	stmt: (sql: string) => SqliteStatement,
+	sessionId: string,
+): TurnLedgerRow | null {
+	const row = stmt(`
 			SELECT * FROM turn_ledger
 			WHERE session_id = ?
 			ORDER BY created_at DESC, rowid DESC
 			LIMIT 1
-		`)
-		.get(sessionId);
+		`).get(sessionId);
 	if (!row || String(row.status) !== "interrupted") return null;
 	return mapTurnLedgerRow(row);
 }
 
-export function queryRecentInterruptedTurns(db: SqliteDatabase, limit = 10): TurnLedgerRow[] {
+export function queryRecentInterruptedTurns(
+	stmt: (sql: string) => SqliteStatement,
+	limit = 10,
+): TurnLedgerRow[] {
 	const safeLimit = Math.max(1, Math.floor(limit));
-	return db
-		.prepare(`
+	return stmt(`
 			SELECT * FROM turn_ledger
 			WHERE status = 'interrupted'
 			ORDER BY updated_at DESC, rowid DESC
@@ -46,10 +48,9 @@ export function queryRecentInterruptedTurns(db: SqliteDatabase, limit = 10): Tur
  * so manually stopping a reply never lights up an unread marker.
  */
 export function queryLatestUnfinishedTurnsBySession(
-	db: SqliteDatabase,
+	stmt: (sql: string) => SqliteStatement,
 ): Record<string, { turnId: string; status: UnfinishedTurnStatus }> {
-	const rows = db
-		.prepare(`
+	const rows = stmt(`
 			SELECT session_id, turn_id, status, terminal_reason
 			FROM (
 				SELECT
@@ -64,8 +65,7 @@ export function queryLatestUnfinishedTurnsBySession(
 				FROM turn_ledger
 			)
 			WHERE rn = 1 AND status IN ('interrupted', 'error', 'aborted')
-		`)
-		.all();
+		`).all();
 	const result: Record<string, { turnId: string; status: UnfinishedTurnStatus }> = {};
 	for (const row of rows) {
 		const status = String(row.status);

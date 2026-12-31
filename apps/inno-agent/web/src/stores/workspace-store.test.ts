@@ -521,4 +521,34 @@ describe("workspace preview tabs", () => {
 		expect(activeTab(store)?.isEditing).toBe(false);
 		expect(activeTab(store)?.error).toBe("");
 	});
+
+	it("removes closed preview keys from tabOrder on batch close operations", async () => {
+		const store = createWorkspaceStore();
+		await store.getState().selectFile("a.ts");
+		await store.getState().selectFile("b.md");
+		await store.getState().selectFile("docs/c.ts");
+		const keyA = previewTabKey({ path: "a.ts" });
+		const keyB = previewTabKey({ path: "b.md" });
+		const keyC = previewTabKey({ path: "docs/c.ts" });
+		// Seed unified tabOrder with a BTW tab placed after the three previews.
+		expect(store.getState().syncTabOrder([keyA, keyB, keyC, "btw:tab-1"])).toEqual([
+			keyA,
+			keyB,
+			keyC,
+			"btw:tab-1",
+		]);
+
+		store.getState().closePreviewsToRight(keyA);
+		// Reopening b.md must append after btw:tab-1 rather than reviving stale slot #2.
+		await store.getState().selectFile("b.md");
+		expect(store.getState().syncTabOrder([keyA, keyB, "btw:tab-1"])).toEqual([keyA, "btw:tab-1", keyB]);
+
+		store.getState().closeOtherPreviews(keyB);
+		await store.getState().selectFile("a.ts");
+		expect(store.getState().syncTabOrder([keyA, keyB, "btw:tab-1"])).toEqual(["btw:tab-1", keyB, keyA]);
+
+		store.getState().closeAllPreviews();
+		await store.getState().selectFile("a.ts");
+		expect(store.getState().syncTabOrder([keyA, "btw:tab-1"])).toEqual(["btw:tab-1", keyA]);
+	});
 });

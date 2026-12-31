@@ -13,175 +13,49 @@ import {
 	uploadWorkspaceSkill,
 	inlineWorkspaceHtml,
 } from "../api/workspace.js";
-import type { WorkspaceActivity, WorkspaceFileDetail, WorkspaceTree } from "../types/workspace.js";
 import { DEFAULT_UPLOAD_MAX_BYTES, getOversizedFiles, UploadLimitError } from "../utils/upload-limits.js";
 import { workspacePinBucketKey } from "./workspace-pins.js";
 import { createWorkspacePinHelpers, isValidRecentFile, languageFromPath, readRecentFiles, RECENT_FILES_KEY } from "./workspace-store-helpers.js";
-export { workspacePinBucketKey };
-
-export interface StreamingWorkspacePreview {
-	id: string;
-	title: string;
-	path?: string;
-	language: string;
-	content: string;
-	status: "streaming" | "done" | "error";
-	stage?: string;
-	source: "assistant" | "tool";
-	createdAt: number;
-	updatedAt: number;
-}
-
-interface FilePreviewState {
-	file: WorkspaceFileDetail | null;
-	isLoading: boolean;
-	isEditing: boolean;
-	editBuffer: string;
-	isSaving: boolean;
-	error: string;
-	requestId: number;
-}
-
-export interface WorkspacePreviewTab extends FilePreviewState {
-	path: string;
-	name: string;
-	/** File ownership survives navigation; undefined denotes the default workspace. */
-	workspaceId?: string | null;
-}
-
-export function previewTabKey(tab: Pick<WorkspacePreviewTab, "path" | "workspaceId">): string {
-	if (isStartTabKey(tab.path)) return tab.path;
-	return !tab.workspaceId ? tab.path : JSON.stringify([tab.workspaceId, tab.path]);
-}
-
-// Workspace file paths are relative; this absolute key cannot collide with one.
-// It is also the prefix of every start-tab key: the tab strip's "+" mints a new
-// key (`<prefix>#<n>`) per click so multiple start pages can coexist.
-const WORKSPACE_START_TAB = "/__inno_start__";
-export const WORKSPACE_CONVERSATION_TAB = "/__inno_conversation__";
-const WORKSPACE_BTW_TAB_PREFIX = "/__inno_btw__/";
-export function btwTabKey(tabId: string): string { return `${WORKSPACE_BTW_TAB_PREFIX}${tabId}`; }
-export function isBtwTabKey(key: string): boolean { return key.startsWith(WORKSPACE_BTW_TAB_PREFIX); }
-export function btwTabIdFromKey(key: string): string { return key.slice(WORKSPACE_BTW_TAB_PREFIX.length); }
-const WORKSPACE_TERMINAL_TAB_PREFIX = "/__inno_terminal__/";
-export function terminalTabKey(tabId: string): string { return `${WORKSPACE_TERMINAL_TAB_PREFIX}${tabId}`; }
-export function isTerminalTabKey(key: string): boolean { return key.startsWith(WORKSPACE_TERMINAL_TAB_PREFIX); }
-export function terminalTabIdFromKey(key: string): string { return key.slice(WORKSPACE_TERMINAL_TAB_PREFIX.length); }
-
-export function isStartTabKey(key: string | null | undefined): boolean {
-	return typeof key === "string" && key.startsWith(WORKSPACE_START_TAB);
-}
-
-export function isStartTab(tab: Pick<WorkspacePreviewTab, "path">): boolean {
-	return isStartTabKey(tab.path);
-}
-
-export interface RecentWorkspaceFile {
-	workspaceId: string | null;
-	path: string;
-	name: string;
-	openedAt: number;
-}
-
-type WorkspaceSurface = "conversation" | "preview" | "btw" | "terminal";
-type WordEditCloseGuard = (tabKey: string) => boolean;
-
-const emptyFilePreview = (): FilePreviewState => ({
-	file: null,
-	isLoading: false,
-	isEditing: false,
-	editBuffer: "",
-	isSaving: false,
-	error: "",
-	requestId: 0,
-});
-
-export function getActivePreviewTab(
-	state: Pick<WorkspaceStoreState, "previewTabs" | "activePreviewPath">,
-): WorkspacePreviewTab | null {
-	if (!state.activePreviewPath) return null;
-	return state.previewTabs.find((tab) => previewTabKey(tab) === state.activePreviewPath) ?? null;
-}
-
-export function hasUnsavedWorkspaceTextEdits(
-	state: Pick<WorkspaceStoreState, "previewTabs">,
-): boolean {
-	return state.previewTabs.some((tab) => tab.isEditing && tab.file != null && tab.editBuffer !== (tab.file.content ?? ""));
-}
-
-export interface WorkspaceStoreState {
-	tree: WorkspaceTree | null;
-	previewTabs: WorkspacePreviewTab[];
-	/** Persist only bounded open-history metadata; drafts remain owned by tabs. */
-	recentFiles: RecentWorkspaceFile[];
-	/** Live map of workspace bucket key -> pinned keys (`file:<path>`) synced between sidebar and start page. */
-	pinnedKeysByWorkspace: Record<string, string[]>;
-	activity: WorkspaceActivity;
-	activityError: string;
-	/** Opaque tab key (workspace + relative path), not a filesystem path. */
-	activePreviewPath: string | null;
-	/** Fullscreen surface selection; file tabs continue owning their drafts. */
-	activeSurface: WorkspaceSurface;
-	isLoadingTree: boolean;
-	isMutating: boolean;
-	error: string;
-	streamingPreview: StreamingWorkspacePreview | null;
-	/** The workspace currently shown in the panel. null → server default. */
-	activeWorkspaceId: string | null;
-
-	setActiveSurface: (surface: WorkspaceSurface) => void;
-	setWordEditCloseGuard: (guard: WordEditCloseGuard | null) => void;
-	clearWordEditCloseGuard: (guard?: WordEditCloseGuard) => void;
-	syncTabOrder: (liveKeys: readonly string[]) => string[];
-	openStartPage: () => void;
-	newStartPage: () => void;
-	hydrateRecentFiles: (serverFiles: unknown) => void;
-	ensurePinsLoaded: (workspaceId: string | null) => string[];
-	togglePinnedFile: (workspaceId: string | null, path: string) => boolean;
-	renamePinnedFile: (workspaceId: string | null, oldPath: string, newPath: string) => void;
-	activatePreview: (path: string) => void;
-	closePreview: (path: string) => void;
-	closeOtherPreviews: (path: string) => void;
-	closePreviewsToRight: (path: string) => void;
-	closeAllPreviews: () => void;
-	setActiveWorkspace: (workspaceId: string | null) => Promise<void>;
-	loadActivity: () => Promise<void>;
-	loadTree: (isCurrent?: () => boolean) => Promise<void>;
-	selectFile: (
-		path: string,
-		isCurrent?: () => boolean,
-		ownerWorkspaceId?: string | null,
-		options?: { replaceStartTab?: boolean },
-	) => Promise<void>;
-	startStreamingPreview: (input: {
-		id: string;
-		title: string;
-		path?: string;
-		language?: string;
-		content?: string;
-		stage?: string;
-		source?: StreamingWorkspacePreview["source"];
-	}) => void;
-	updateStreamingPreview: (
-		id: string,
-		patch: Partial<Pick<StreamingWorkspacePreview, "title" | "path" | "language" | "content" | "status" | "stage">>,
-	) => void;
-	finishStreamingPreview: (id: string, status?: "done" | "error") => void;
-	clearStreamingPreview: (id?: string) => void;
-	openAsText: () => Promise<void>;
-	startEditing: () => void;
-	updateEditBuffer: (value: string) => void;
-	cancelEditing: () => void;
-	isTabTextDirty: (path?: string) => boolean;
-	hasUnsavedTextEdits: () => boolean;
-	saveFile: () => Promise<boolean>;
-	createItem: (parentPath: string, name: string, type: "file" | "directory") => Promise<void>;
-	renameItem: (oldPath: string, newName: string) => Promise<void>;
-	deleteItem: (path: string) => Promise<void>;
-	moveItem: (sourcePath: string, targetDir: string) => Promise<void>;
-	uploadFiles: (parentPath: string, fileList: FileList | File[]) => Promise<void>;
-	uploadSkillPackage: (file: File) => Promise<void>;
-}
+import {
+	btwTabIdFromKey,
+	btwTabKey,
+	emptyFilePreview,
+	getActivePreviewTab,
+	hasUnsavedWorkspaceTextEdits,
+	isBtwTabKey,
+	isStartTab,
+	isStartTabKey,
+	isTerminalTabKey,
+	previewTabKey,
+	terminalTabIdFromKey,
+	terminalTabKey,
+	WORKSPACE_CONVERSATION_TAB,
+	WORKSPACE_START_TAB,
+	type RecentWorkspaceFile,
+	type StreamingWorkspacePreview,
+	type WordEditCloseGuard,
+	type WorkspacePreviewTab,
+	type WorkspaceStoreState,
+} from "./workspace-store-types.js";
+export {
+	btwTabIdFromKey,
+	btwTabKey,
+	getActivePreviewTab,
+	hasUnsavedWorkspaceTextEdits,
+	isBtwTabKey,
+	isStartTab,
+	isStartTabKey,
+	isTerminalTabKey,
+	previewTabKey,
+	terminalTabIdFromKey,
+	terminalTabKey,
+	WORKSPACE_CONVERSATION_TAB,
+	workspacePinBucketKey,
+	type RecentWorkspaceFile,
+	type StreamingWorkspacePreview,
+	type WorkspacePreviewTab,
+	type WorkspaceStoreState,
+};
 
 export function createWorkspaceStore() {
 	let tabOrder: string[] = [];
@@ -563,9 +437,14 @@ export function createWorkspaceStore() {
 				const state = get();
 				if (!state.previewTabs.some((tab) => previewTabKey(tab) === path)) return;
 				// Guarded tabs survive the bulk close; only unvetoed tabs are removed.
-				const nextTabs = state.previewTabs.filter(
-					(tab) => previewTabKey(tab) === path || !!wordEditCloseGuard?.(previewTabKey(tab)),
-				);
+				const removedKeys = new Set<string>();
+				const nextTabs = state.previewTabs.filter((tab) => {
+					const key = previewTabKey(tab);
+					const keep = key === path || !!wordEditCloseGuard?.(key);
+					if (!keep) removedKeys.add(key);
+					return keep;
+				});
+				removeTabOrderKeys(removedKeys);
 				const nextActive = nextTabs.some((tab) => previewTabKey(tab) === state.activePreviewPath)
 					? state.activePreviewPath
 					: path;
@@ -577,9 +456,14 @@ export function createWorkspaceStore() {
 				const index = state.previewTabs.findIndex((tab) => previewTabKey(tab) === path);
 				if (index < 0 || index === state.previewTabs.length - 1) return;
 				// Tabs up to `path` are never touched; later tabs close unless vetoed.
-				const nextTabs = state.previewTabs.filter(
-					(tab, position) => position <= index || !!wordEditCloseGuard?.(previewTabKey(tab)),
-				);
+				const removedKeys = new Set<string>();
+				const nextTabs = state.previewTabs.filter((tab, position) => {
+					const key = previewTabKey(tab);
+					const keep = position <= index || !!wordEditCloseGuard?.(key);
+					if (!keep) removedKeys.add(key);
+					return keep;
+				});
+				removeTabOrderKeys(removedKeys);
 				const nextActive = nextTabs.some((tab) => previewTabKey(tab) === state.activePreviewPath)
 					? state.activePreviewPath
 					: path;
@@ -589,7 +473,14 @@ export function createWorkspaceStore() {
 			closeAllPreviews: () => {
 				const state = get();
 				if (!state.previewTabs.length) return;
-				const nextTabs = state.previewTabs.filter((tab) => !!wordEditCloseGuard?.(previewTabKey(tab)));
+				const removedKeys = new Set<string>();
+				const nextTabs = state.previewTabs.filter((tab) => {
+					const key = previewTabKey(tab);
+					const keep = !!wordEditCloseGuard?.(key);
+					if (!keep) removedKeys.add(key);
+					return keep;
+				});
+				removeTabOrderKeys(removedKeys);
 				const nextActive = nextTabs.some((tab) => previewTabKey(tab) === state.activePreviewPath)
 					? state.activePreviewPath
 					: (nextTabs[nextTabs.length - 1] ? previewTabKey(nextTabs[nextTabs.length - 1]) : null);

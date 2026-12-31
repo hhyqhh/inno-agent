@@ -1,9 +1,10 @@
 import { create } from "zustand";
 import { useSettingsStore } from "./settings-store.js";
-import { askBtwStream, bringBackBtw, getBtwState, saveBtwState, type BtwAskOptions, type BtwStreamEvent } from "../api/btw.js";
+import { askBtwStream, bringBackBtw, type BtwAskOptions, type BtwStreamEvent } from "../api/btw.js";
 import { diffModelConfigs, resolveEffectiveModelConfig } from "../utils/model-switch.js";
-import { pruneLruMap, touchLruMap } from "../utils/bounded-cache.js";
-import type { BtwExchange, BtwSessionState, BtwStateResponse, BtwTabState, BtwThreadTurn } from "../types/btw.js";
+import { touchLruMap } from "../utils/bounded-cache.js";
+import type { BtwExchange, BtwSessionState, BtwTabState, BtwThreadTurn } from "../types/btw.js";
+import { createBtwPersistenceController, createBtwStreamEmitter } from "./btw-store-persistence.js";
 import {
 	applyBtwStreamEvent,
 	applyBtwTabModelOverride,
@@ -18,7 +19,6 @@ import {
 	EMPTY_EXCHANGES,
 	EMPTY_SESSION,
 	EMPTY_TABS,
-	normalizeSession,
 } from "./btw-store-helpers.js";
 
 export type { BtwStoreState };
@@ -39,13 +39,10 @@ export function createBtwStore() {
 	const hydratedSessions = new Set<string>();
 	const hydrationRequests = new Map<string, Promise<void>>();
 	const hydrationFailures = new Map<string, string>();
-	const persistTimers = new Map<string, ReturnType<typeof setTimeout>>();
-	let persistQueue: Promise<void> = Promise.resolve();
 	const requestControllers = new Map<string, AbortController>();
 	const userStoppedExchanges = new Set<string>();
-	let bootInitialized = false;
-	let streamEmitTimer: ReturnType<typeof setTimeout> | null = null;
-	let lastStreamEmitAt = -BTW_STREAM_EMIT_MS;
+	const exchangeWorkspaceIds = new Map<string, string | null | undefined>();
+	let dockedInitialized = false;
 	const dockedFilterCache = new WeakMap<BtwTabState[], { floatingId: string; result: BtwTabState[] }>();
 
 	let panelOpen = false;
@@ -107,82 +104,6 @@ export function createBtwStore() {
 		return Boolean(targetId && panelOpen && !minimized && tabFor(activeSessionId, targetId));
 	};
 
-	const hasActiveExchange = (session: BtwSessionState): boolean =>
-		session.tabs.some((tab) => tab.exchanges.some((exchange) => requestControllers.has(exchange.id)));
-
-	const canEvictSession = (sessionId: string, session: BtwSessionState): boolean =>
-		sessionId !== GLOBAL_BTW_SESSION_ID
-		&& sessionId !== activeSessionId
-		&& !hydrationRequests.has(sessionId)
-		&& !persistTimers.has(sessionId)
-		&& !hasActiveExchange(session);
-
-	const evictInactiveSessions = (): void => {
-		const evicted = pruneLruMap(sessions, MAX_CACHED_BTW_SESSIONS, canEvictSession);
-		for (const id of evicted) {
-			hydratedSessions.delete(id);
-			hydrationFailures.delete(id);
-		}
-		pruneLruMap(
-			hydrationFailures,
-			MAX_CACHED_BTW_SESSIONS,
-			(id) => id !== GLOBAL_BTW_SESSION_ID && id !== activeSessionId && !hydrationRequests.has(id),
-		);
-	};
-
-	const setSession = (sessionId: string, next: BtwSessionState): void => {
-		sessions.delete(sessionId);
-		sessions.set(sessionId, next);
-		evictInactiveSessions();
-	};
-
-	const sessionGenerations = new Map<string, number>();
-	const exchangeWorkspaceIds = new Map<string, string | null | undefined>();
-	let dockedInitialized = false;
-
-	const persistNow = (sessionId: string): void => {
-		if (hydrationFailures.has(sessionId) || !sessions.has(sessionId)) return;
-		const expectedGen = sessionGenerations.get(sessionId) ?? 0;
-		const payload: BtwStateResponse = {
-			session: cloneSession(sessionFor(sessionId)),
-			window: { ...windowGeometry },
-			windowInitialized,
-			minimized,
-			docked,
-		};
-		persistQueue = persistQueue
-			.catch(() => undefined)
-			.then(() => {
-				// Skip writing back if this session was forgotten/deleted while queued.
-				if ((sessionGenerations.get(sessionId) ?? 0) !== expectedGen || !sessions.has(sessionId)) return;
-				return saveBtwState(sessionId, payload);
-			})
-			.then(() => undefined)
-			.catch(() => undefined);
-	};
-
-	const schedulePersist = (sessionId: string | null, delay = 180): void => {
-		// Never write a session whose remote state we failed to load: any local
-		// state would be fabricated and the full-session PUT would clobber the
-		// persisted history.
-		if (!sessionId || !sessions.has(sessionId) || hydrationFailures.has(sessionId)) return;
-		const previous = persistTimers.get(sessionId);
-		if (previous) clearTimeout(previous);
-		const timer = setTimeout(() => {
-			persistTimers.delete(sessionId);
-			persistNow(sessionId);
-		}, delay);
-		persistTimers.set(sessionId, timer);
-	};
-
-	const flushPersistence = (sessionId = activeSessionId): void => {
-		if (!sessionId) return;
-		const timer = persistTimers.get(sessionId);
-		if (timer) clearTimeout(timer);
-		persistTimers.delete(sessionId);
-		persistNow(sessionId);
-	};
-
 	return create<BtwStoreState>()((set) => {
 		const publish = () => {
 			revision += 1;
@@ -200,29 +121,47 @@ export function createBtwStore() {
 			});
 		};
 
-		const clearStreamEmit = () => {
-			if (streamEmitTimer !== null) {
-				clearTimeout(streamEmitTimer);
-				streamEmitTimer = null;
-			}
+		const persistence = createBtwPersistenceController({
+			globalSessionId: GLOBAL_BTW_SESSION_ID,
+			maxCachedSessions: MAX_CACHED_BTW_SESSIONS,
+			sessions,
+			hydratedSessions,
+			hydrationRequests,
+			hydrationFailures,
+			requestControllers,
+			getActiveSessionId: () => activeSessionId,
+			sessionFor,
+			snapshotWindowState: () => ({ window: windowGeometry, windowInitialized, minimized, docked }),
+			onBootHydrate: () => {
+				// Persisted tabs are restored silently; the learner explicitly restores
+				// the window with the main composer button.
+				panelOpen = false;
+				minimized = true;
+			},
+			onRemoteStateLoaded: (sessionId, remote, normalized) => {
+				setSession(sessionId, normalized);
+				if (remote.windowInitialized && !windowInitialized) {
+					windowGeometry = { ...remote.window };
+					windowInitialized = true;
+				}
+				// Only initialize the global dock preference once so hydrating
+				// another session never overrides the user's current dock state.
+				if (typeof remote.docked === "boolean" && !dockedInitialized) {
+					docked = remote.docked;
+					dockedInitialized = true;
+				}
+			},
+			publish,
+		});
+		const { evictInactiveSessions, schedulePersist, flushPersistence, hydrateSession } = persistence;
+
+		const setSession = (sessionId: string, next: BtwSessionState): void => {
+			sessions.delete(sessionId);
+			sessions.set(sessionId, next);
+			evictInactiveSessions();
 		};
 
-		const scheduleStreamEmit = () => {
-			const now = typeof performance !== "undefined" ? performance.now() : Date.now();
-			const elapsed = now - lastStreamEmitAt;
-			if (elapsed >= BTW_STREAM_EMIT_MS && streamEmitTimer === null) {
-				lastStreamEmitAt = now;
-				publish();
-				return;
-			}
-			if (streamEmitTimer !== null) return;
-			const delay = Math.max(0, BTW_STREAM_EMIT_MS - elapsed);
-			streamEmitTimer = setTimeout(() => {
-				streamEmitTimer = null;
-				lastStreamEmitAt = typeof performance !== "undefined" ? performance.now() : Date.now();
-				publish();
-			}, delay);
-		};
+		const { clear: clearStreamEmit, schedule: scheduleStreamEmit } = createBtwStreamEmitter(publish, BTW_STREAM_EMIT_MS);
 
 		const updateTab = (
 			sessionId: string,
@@ -315,7 +254,9 @@ export function createBtwStore() {
 				if (!current) return;
 				const applied = applyBtwStreamEvent(current, event);
 				if (!applied) return;
-				updateExchangeTransient(sessionId, tabId, exchangeId, (ex) => applyBtwStreamEvent(ex, event)?.next ?? ex, applied.throttle);
+				// Apply the already-reduced `applied.next` directly instead of reducing
+				// every streaming delta twice on the hot path.
+				updateExchangeTransient(sessionId, tabId, exchangeId, () => applied.next, applied.throttle);
 			};
 
 			try {
@@ -350,64 +291,6 @@ export function createBtwStore() {
 				requestControllers.delete(exchangeId);
 				userStoppedExchanges.delete(exchangeId);
 			}
-		};
-
-		const hydrateSession = async (sessionId: string): Promise<void> => {
-			if (!sessionId) return;
-			if (hydratedSessions.has(sessionId)) {
-				touchLruMap(sessions, sessionId);
-				return;
-			}
-			const existing = hydrationRequests.get(sessionId);
-			if (existing) return existing;
-
-			let request!: Promise<void>;
-			request = (async () => {
-				if (!bootInitialized) {
-					bootInitialized = true;
-					// Persisted tabs are restored silently; the learner explicitly restores
-					// the window with the main composer button.
-					panelOpen = false;
-					minimized = true;
-				}
-				try {
-					const remote = await getBtwState(sessionId);
-					if (hydrationRequests.get(sessionId) !== request) return;
-					setSession(sessionId, normalizeSession(remote.session));
-					if (remote.windowInitialized && !windowInitialized) {
-						windowGeometry = { ...remote.window };
-						windowInitialized = true;
-					}
-					// Only initialize the global dock preference once so hydrating
-					// another session never overrides the user's current dock state.
-					if (typeof remote.docked === "boolean" && !dockedInitialized) {
-						docked = remote.docked;
-						dockedInitialized = true;
-					}
-					hydrationFailures.delete(sessionId);
-					hydratedSessions.add(sessionId);
-				} catch (err) {
-					if (hydrationRequests.get(sessionId) !== request) return;
-					// A failed GET says nothing about whether the server holds history.
-					// Record the failure and leave the session unloaded (retryable via
-					// hydrateSession/openOrRestore) instead of fabricating an empty
-					// state that a later full-session PUT would persist over the real
-					// tabs, drafts and exchanges.
-					hydrationFailures.set(sessionId, err instanceof Error ? err.message : "Failed to load");
-					evictInactiveSessions();
-				}
-				if (hydrationRequests.get(sessionId) === request) {
-					hydrationRequests.delete(sessionId);
-				}
-				publish();
-			})().catch((err) => {
-				if (hydrationRequests.get(sessionId) === request) {
-					hydrationRequests.delete(sessionId);
-				}
-				throw err;
-			});
-			hydrationRequests.set(sessionId, request);
-			return request;
 		};
 
 		const createTab = (sessionId: string, options?: { scope?: "session" | "global"; investigate?: boolean }): string | null => {
@@ -742,10 +625,14 @@ export function createBtwStore() {
 				const tabId = maybeExchangeId ? tabIdOrExchangeId : activeTabFor(sessionId)?.id;
 				const exchangeId = maybeExchangeId ?? tabIdOrExchangeId;
 				if (!tabId) return;
-				const exchange = exchangeFor(sessionId, tabId, exchangeId);
-				if (!exchange || exchange.status !== "error") return;
+				if (requestControllers.has(exchangeId)) return;
 				const tab = tabFor(sessionId, tabId);
 				if (!tab) return;
+				// Serialize retries per tab so concurrent clicks cannot overlap streams.
+				if (tab.exchanges.some((item) => item.status === "pending")) return;
+				const exchangeIndex = tab.exchanges.findIndex((item) => item.id === exchangeId);
+				const exchange = exchangeIndex >= 0 ? tab.exchanges[exchangeIndex] : undefined;
+				if (!exchange || exchange.status !== "error") return;
 				const startedAt = new Date().toISOString();
 				updateExchange(sessionId, tabId, exchangeId, {
 					status: "pending",
@@ -769,8 +656,11 @@ export function createBtwStore() {
 						thinkingLevelOverride: tab.thinkingLevelOverride ?? undefined,
 					}
 					: undefined;
+				// Only include completed exchanges strictly BEFORE the retried exchange
+				// so later exchanges never leak backward into an earlier prompt's history.
 				const retryHistory = tab.exchanges
-					.filter((item) => item.status === "done" && item.id !== exchangeId)
+					.slice(0, exchangeIndex)
+					.filter((item) => item.status === "done")
 					.map((item) => ({ question: item.question, answer: item.answer }));
 				await runExchangeStream(sessionId, tabId, exchangeId, exchange.question, retryHistory, startedAt, controller, askOptions);
 			},
@@ -807,7 +697,11 @@ export function createBtwStore() {
 				const index = current.tabs.findIndex((tab) => tab.id === tabId);
 				if (index < 0) return;
 				const tab = current.tabs[index];
-				for (const exchange of tab.exchanges) requestControllers.get(exchange.id)?.abort();
+				for (const exchange of tab.exchanges) {
+					requestControllers.get(exchange.id)?.abort();
+					userStoppedExchanges.delete(exchange.id);
+					exchangeWorkspaceIds.delete(exchange.id);
+				}
 				const tabs = compactTabNumbers(current.tabs.filter((tabItem) => tabItem.id !== tabId));
 				const nextActive = tabs.length === 0
 					? null
@@ -829,10 +723,7 @@ export function createBtwStore() {
 
 			forgetSession: (sessionId) => {
 				if (!sessionId || sessionId === GLOBAL_BTW_SESSION_ID) return;
-				sessionGenerations.set(sessionId, (sessionGenerations.get(sessionId) ?? 0) + 1);
-				const timer = persistTimers.get(sessionId);
-				if (timer) clearTimeout(timer);
-				persistTimers.delete(sessionId);
+				persistence.invalidateSession(sessionId);
 				const current = sessions.get(sessionId);
 				if (current) {
 					for (const tab of current.tabs) {

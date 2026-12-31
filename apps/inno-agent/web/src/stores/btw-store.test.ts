@@ -565,4 +565,41 @@ describe("BtwStore", () => {
 			expect.objectContaining({ activeWorkspaceId: "ws-42", investigate: true }),
 		);
 	});
+
+	it("serializes retry per tab and slices history strictly before the retried exchange", async () => {
+		let resolveRetry!: (res: { answer: string }) => void;
+		mocks.askBtwStream
+			.mockResolvedValueOnce({ answer: "第一答" })
+			.mockRejectedValueOnce(new Error("second failed"))
+			.mockResolvedValueOnce({ answer: "第三答" })
+			.mockImplementationOnce(() => new Promise((resolve) => { resolveRetry = resolve; }));
+
+		const tabId = store.getState().createTab("s1")!;
+		await store.getState().ask("s1", tabId, "问题一");
+		await store.getState().ask("s1", tabId, "问题二");
+		await store.getState().ask("s1", tabId, "问题三");
+
+		const exchanges = store.getState().tabFor("s1", tabId)!.exchanges;
+		expect(exchanges.map((e) => e.status)).toEqual(["done", "error", "done"]);
+
+		// Overlapping retry clicks on the same tab must be ignored while pending.
+		const firstRetry = store.getState().retry("s1", tabId, exchanges[1].id);
+		const duplicateRetry = store.getState().retry("s1", tabId, exchanges[1].id);
+		await Promise.resolve();
+		expect(mocks.askBtwStream).toHaveBeenCalledTimes(4);
+		// History for retrying exchange #2 must contain only exchange #1, not #3.
+		expect(mocks.askBtwStream).toHaveBeenLastCalledWith(
+			"s1",
+			"问题二",
+			[{ question: "问题一", answer: "第一答" }],
+			expect.any(Function),
+			expect.any(AbortSignal),
+		);
+		resolveRetry({ answer: "第二答重试成功" });
+		await Promise.all([firstRetry, duplicateRetry]);
+		expect(store.getState().tabFor("s1", tabId)!.exchanges[1]).toMatchObject({
+			status: "done",
+			answer: "第二答重试成功",
+		});
+	});
 });

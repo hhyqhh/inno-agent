@@ -129,12 +129,40 @@ function constantTimeEquals(a: string, b: string): boolean {
 }
 
 /**
+ * Routes where browsers cannot attach an `Authorization` header (EventSource,
+ * WebSocket upgrades, raw asset `<img src>`/`<iframe>` loads, and direct file
+ * downloads) and therefore legitimately authenticate via `?token=` on GET/HEAD.
+ */
+const QUERY_TOKEN_ALLOWED_PATHS = [
+	/^\/api\/chat\/events\/[^/]+$/,
+	/^\/api\/btw\/[^/]+\/stream$/,
+	/^\/api\/terminal\/ws$/,
+	/^\/api\/workspace\/(?:raw|download-folder|word-preview|pptx-preview)$/,
+	/^\/api\/skills\/[^/]+\/raw$/,
+	/^\/api\/diagnostics\/bundle$/,
+	/^\/api\/(?:office|runtime|content-hub)\/.*\/stream$/,
+];
+
+function isQueryTokenAllowedRequest(req: Pick<IncomingMessage, "url" | "method">): boolean {
+	const method = (req.method ?? "GET").toUpperCase();
+	if (method !== "GET" && method !== "HEAD") return false;
+	if (typeof req.url !== "string") return false;
+	try {
+		const pathname = new URL(req.url, "http://localhost").pathname;
+		return QUERY_TOKEN_ALLOWED_PATHS.some((pattern) => pattern.test(pathname));
+	} catch {
+		return false;
+	}
+}
+
+/**
  * Optional Bearer token authentication for non-loopback / containerized
  * deployments (enabled when `INNO_API_TOKEN` is configured). Accepts
- * `Authorization: Bearer <token>` or `?token=<token>` (for EventSource/WS).
+ * `Authorization: Bearer <token>` on all routes, and `?token=<token>` strictly
+ * on read-only EventSource/WebSocket/media/download endpoints.
  */
 export function validateApiToken(
-	req: Pick<IncomingMessage, "headers" | "url">,
+	req: Pick<IncomingMessage, "headers" | "url" | "method">,
 	expectedToken: string | undefined,
 ): RequestSecurityResult {
 	const expected = expectedToken?.trim();
@@ -144,7 +172,7 @@ export function validateApiToken(
 	let candidate = "";
 	if (/^bearer\s+/i.test(authHeader)) {
 		candidate = authHeader.replace(/^bearer\s+/i, "").trim();
-	} else if (typeof req.url === "string" && req.url.includes("token=")) {
+	} else if (typeof req.url === "string" && req.url.includes("token=") && isQueryTokenAllowedRequest(req)) {
 		try {
 			candidate = new URL(req.url, "http://localhost").searchParams.get("token")?.trim() ?? "";
 		} catch {

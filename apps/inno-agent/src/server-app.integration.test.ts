@@ -85,14 +85,34 @@ describe("createServerApp HTTP integration (probes, diagnostics, auth, streaming
 
 	it("keeps diagnostics bundles pre-bootstrap and propagates oversized POSTs", async () => {
 		const { app, baseUrl } = await startTestApp({ apiToken: "diagnostic" });
-		const url = baseUrl + "/api/diagnostics/bundle?token=diagnostic";
-		const res = await fetch(url, { method: "POST", body: JSON.stringify({ clientLogs: [] }) });
+		const url = baseUrl + "/api/diagnostics/bundle";
+		// Query-string `?token=` is restricted to read-only GET/HEAD downloads and rejected on POST.
+		expect((await fetch(url + "?token=diagnostic", { method: "POST", body: JSON.stringify({ clientLogs: [] }) })).status).toBe(401);
+		const getRes = await fetch(url + "?token=diagnostic");
+		expect(getRes.status).toBe(200);
+		expect(await getRes.json()).toMatchObject({ schemaVersion: 1 });
+
+		const res = await fetch(url, {
+			method: "POST",
+			headers: { Authorization: "Bearer diagnostic" },
+			body: JSON.stringify({ clientLogs: [] }),
+		});
 		expect(res.status).toBe(200);
 		expect(res.headers.get("content-disposition")).toContain("attachment");
 		expect(await res.json()).toMatchObject({ schemaVersion: 1 });
 		const { request } = await import("node:http");
 		const tooLarge = await new Promise<import("node:http").IncomingMessage>((resolve, reject) => {
-			const req = request(url, { method: "POST", headers: { "Content-Length": 33 * 1024 * 1024 } }, resolve);
+			const req = request(
+				url,
+				{
+					method: "POST",
+					headers: {
+						Authorization: "Bearer diagnostic",
+						"Content-Length": 33 * 1024 * 1024,
+					},
+				},
+				resolve,
+			);
 			req.on("error", reject);
 			req.flushHeaders();
 		});

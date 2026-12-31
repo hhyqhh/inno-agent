@@ -50,7 +50,8 @@
  * template for the chosen PermissionPolicyMode.
  */
 
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { randomBytes } from "node:crypto";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { PermissionPolicyMode } from "../config.js";
@@ -330,6 +331,12 @@ function hardenPermissionPolicyAgainstSecretConfigReads(policy: Record<string, u
 	return changed;
 }
 
+function writeFileAtomicSync(targetPath: string, content: string): void {
+	const tmpPath = `${targetPath}.${process.pid}.${randomBytes(4).toString("hex")}.tmp`;
+	writeFileSync(tmpPath, content, "utf-8");
+	renameSync(tmpPath, targetPath);
+}
+
 function migrateExistingPermissionConfig(configPath: string): void {
 	const dir = dirname(configPath);
 	const gitMarkerPath = join(dir, GIT_HARDENING_MARKER);
@@ -357,10 +364,10 @@ function migrateExistingPermissionConfig(configPath: string): void {
 		logger.warn({ configPath }, "migrated pi-permission-system policy: denied reads of web-search.json, pi-literature-review/config.json, and models.json");
 	}
 	if (changed) {
-		writeFileSync(configPath, JSON.stringify(parsed, null, 2) + "\n", "utf-8");
+		writeFileAtomicSync(configPath, JSON.stringify(parsed, null, 2) + "\n");
 	}
-	if (needGitMigration) writeFileSync(gitMarkerPath, "", "utf-8");
-	if (needSecretMigration) writeFileSync(secretMarkerPath, "", "utf-8");
+	if (needGitMigration) writeFileAtomicSync(gitMarkerPath, "");
+	if (needSecretMigration) writeFileAtomicSync(secretMarkerPath, "");
 }
 
 /**
@@ -376,9 +383,9 @@ export function ensurePermissionSystemConfig(configDir: string): void {
 			return;
 		}
 		mkdirSync(dirname(configPath), { recursive: true });
-		writeFileSync(configPath, JSON.stringify(MANAGED_DEFAULT, null, 2) + "\n", "utf-8");
-		writeFileSync(join(dirname(configPath), GIT_HARDENING_MARKER), "", "utf-8");
-		writeFileSync(join(dirname(configPath), SECRET_PATHS_HARDENING_MARKER), "", "utf-8");
+		writeFileAtomicSync(configPath, JSON.stringify(MANAGED_DEFAULT, null, 2) + "\n");
+		writeFileAtomicSync(join(dirname(configPath), GIT_HARDENING_MARKER), "");
+		writeFileAtomicSync(join(dirname(configPath), SECRET_PATHS_HARDENING_MARKER), "");
 		logger.info({ configPath }, "wrote managed pi-permission-system default config");
 	} catch (err) {
 		// Non-fatal: the plugin still loads with its own (least-privilege)

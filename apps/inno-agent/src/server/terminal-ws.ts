@@ -174,6 +174,7 @@ export function bindTerminalWs(
 		checkBackpressure();
 	};
 
+	const MAX_PENDING_OUTPUT_BYTES = 2 * 1024 * 1024;
 	const emitOutput = (cleaned: string) => {
 		if (!coalesceTimer && !ptyPaused && !pendingOutput) {
 			sendTerminal(ws, { type: "output", data: cleaned });
@@ -186,6 +187,11 @@ export function bindTerminalWs(
 			return;
 		}
 		pendingOutput += cleaned;
+		if (pendingOutput.length > MAX_PENDING_OUTPUT_BYTES) {
+			const marker = "\r\n[terminal output truncated due to slow client]\r\n";
+			const keep = Math.max(0, MAX_PENDING_OUTPUT_BYTES - marker.length);
+			pendingOutput = marker + pendingOutput.slice(-keep);
+		}
 		if (!ptyPaused && pendingOutput.length >= OUTPUT_FLUSH_BYTES) {
 			flushPendingOutput();
 			return;

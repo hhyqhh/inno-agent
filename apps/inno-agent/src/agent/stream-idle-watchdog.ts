@@ -57,6 +57,16 @@ export class StreamIdleWatchdog {
 		if (this.tripped) return;
 
 		switch (event.type) {
+			case "turn_start": {
+				// Arm before the provider returns HTTP response headers so pre-header
+				// network blackholes cannot bypass the first-delta timeout budget.
+				this.activeStream = true;
+				this.receivedAnyDelta = false;
+				this.deltaCount = 0;
+				this.lastEventType = "turn_start";
+				this.arm(this.firstDeltaTimeoutMs);
+				return;
+			}
 			case "message_start": {
 				const role = (event.message as { role?: string } | undefined)?.role;
 				if (role === "assistant") {
@@ -65,7 +75,7 @@ export class StreamIdleWatchdog {
 					this.deltaCount = 0;
 					this.lastEventType = "message_start";
 					this.arm(this.firstDeltaTimeoutMs);
-				} else {
+				} else if (role !== "user" && role !== "toolResult") {
 					this.disarm();
 				}
 				return;
@@ -97,7 +107,13 @@ export class StreamIdleWatchdog {
 				this.arm(this.receivedAnyDelta ? this.idleTimeoutMs : this.firstDeltaTimeoutMs);
 				return;
 			}
-			case "message_end":
+			case "message_end": {
+				const role = (event.message as { role?: string } | undefined)?.role;
+				if (role === undefined || role === "assistant") {
+					this.disarm();
+				}
+				return;
+			}
 			case "tool_execution_start":
 			case "auto_retry_start":
 			case "compaction_start":

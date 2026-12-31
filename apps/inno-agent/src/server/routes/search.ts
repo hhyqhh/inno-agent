@@ -274,6 +274,10 @@ export async function searchWorkspaceFiles(
 		Boolean(signal?.aborted) || visitedEntries >= maxEntries || Date.now() >= deadline;
 
 	const workspaces = await ctx.workspaceRegistry.listWorkspacesAsync();
+	// Reserve a fair per-workspace quota and max traversal depth so one huge
+	// monorepo workspace cannot exhaust `maxEntries` and starve other workspaces.
+	const perWorkspaceLimit = Math.max(500, Math.floor(maxEntries / Math.max(1, workspaces.length)));
+	const MAX_WALK_DEPTH = 24;
 	const perWorkspace = await mapWithLimit(workspaces, 4, async (workspace) => {
 		if (shouldStop()) return [] as Array<SearchResult & { rank: number }>;
 		const root = await ctx.workspaceRegistry.resolveWorkspaceDirAsync(workspace);
@@ -292,12 +296,13 @@ export async function searchWorkspaceFiles(
 		} else {
 			files = [];
 			const visited = new Set<string>([realRoot]);
+			let workspaceVisited = 0;
 			let stopped = false;
-			// Search is not limited by the file tree's display depth; containment
-			// checks, visited set, and entry/time budgets stop escapes, cycles, and
-			// unbounded I/O storms on large workspaces.
-			const walk = async (dir: string, dirReal: string): Promise<void> => {
-				if (shouldStop()) {
+			const shouldStopWorkspace = (): boolean => shouldStop() || workspaceVisited >= perWorkspaceLimit;
+			// Containment checks, visited set, max depth, and per-workspace + global
+			// entry/time budgets stop escapes, cycles, and single-workspace starvation.
+			const walk = async (dir: string, dirReal: string, depth: number): Promise<void> => {
+				if (depth > MAX_WALK_DEPTH || shouldStopWorkspace()) {
 					stopped = true;
 					return;
 				}
@@ -309,12 +314,13 @@ export async function searchWorkspaceFiles(
 				}
 				const subdirs: Array<{ fullPath: string; realPath: string }> = [];
 				await mapWithLimit(entries, 16, async (entry) => {
-					if (shouldStop()) {
+					if (shouldStopWorkspace()) {
 						stopped = true;
 						return;
 					}
 					if (WORKSPACE_IGNORES.has(entry.name)) return;
 					visitedEntries += 1;
+					workspaceVisited += 1;
 					const isSymlink = entry.isSymbolicLink();
 					let fullPath: string;
 					let realPath: string;
@@ -355,10 +361,10 @@ export async function searchWorkspaceFiles(
 					});
 				});
 				if (!stopped && subdirs.length > 0) {
-					await mapWithLimit(subdirs, 8, (sub) => walk(sub.fullPath, sub.realPath));
+					await mapWithLimit(subdirs, 8, (sub) => walk(sub.fullPath, sub.realPath, depth + 1));
 				}
 			};
-			await walk(root, realRoot);
+			await walk(root, realRoot, 0);
 			if (allowCache && !stopped && !shouldStop()) {
 				setWorkspaceFilesCached(realRoot, files, Date.now());
 			}

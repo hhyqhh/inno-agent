@@ -324,6 +324,13 @@ describe("WorkerPoolExecutor rescue persistence & maintenance serialization", ()
 		const afterSyncOut = await pool2.runPromptInSession(join(dir2, "aff2.jsonl"), "after-sync");
 		expect(Number(afterSyncOut.split("pid=")[1])).toBe(pid2);
 
+		// Back-to-back syncConfig + refreshConfiguredProviders (provider save path)
+		// must serialize and keep the warm worker alive instead of marking it stale.
+		pool2.syncConfig(createMinimalConfig());
+		await pool2.refreshConfiguredProviders(createMinimalConfig());
+		const afterProviderSaveOut = await pool2.runPromptInSession(join(dir2, "aff2.jsonl"), "after-provider-save");
+		expect(Number(afterProviderSaveOut.split("pid=")[1])).toBe(pid2);
+
 		const seq = readEvents2().filter((e) => e.pid === pid2);
 		const reloadDoneIdx = seq.findIndex((e) => e.type === "session:op:done" && e.op === "reload");
 		const afterReloadTurnIdx = seq.findIndex((e) => e.type === "turn:run" && e.prompt === "after-reload");

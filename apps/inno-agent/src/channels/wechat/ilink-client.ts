@@ -172,6 +172,14 @@ export class ILinkClient {
 		logger.info({ botId: this.botId }, "[wechat] QR login confirmed");
 	}
 
+	async confirmLoginAsync(status: ILinkQrStatus): Promise<void> {
+		this.token = status.bot_token ?? "";
+		this.botId = status.ilink_bot_id ?? "";
+		this.updatesBuf = "";
+		await this.saveAsync({ login_time: new Date().toISOString() });
+		logger.info({ botId: this.botId }, "[wechat] QR login confirmed");
+	}
+
 	async getUpdates(timeout = 30, signal?: AbortSignal): Promise<ILinkMessage[]> {
 		let resp: Record<string, unknown>;
 		try {

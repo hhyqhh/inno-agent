@@ -76,26 +76,27 @@ describe("HTTP app boundaries", () => {
 		}
 		expect((await app.request("/api/health")).status).toBe(200);
 		expect((await app.request("/api/health", { method: "HEAD" })).status).toBe(401);
-		expect((await app.request("/api/health?token=test", { method: "HEAD" })).status).toBe(404);
+		expect((await app.request("/api/health", { method: "HEAD", headers: { authorization: "Bearer test" } })).status).toBe(404);
 		expect((await app.request("/api/commands")).status).toBe(401);
 		expect((await app.request("/api/diagnostics/bundle")).status).toBe(401);
 		expect((await app.request("/%61pi/commands")).status).toBe(400);
 		expect((await app.request("/api%2Fcommands")).status).toBe(400);
-		expect((await app.request("/api/diagnostics?token=test", { method: "HEAD" })).status).toBe(404);
+		expect((await app.request("/api/diagnostics", { method: "HEAD", headers: { authorization: "Bearer test" } })).status).toBe(404);
 		expect(diagnostics).not.toHaveBeenCalled();
-		expect((await app.request("/api/diagnostics?token=test")).status).toBe(200);
+		expect((await app.request("/api/diagnostics", { headers: { authorization: "Bearer test" } })).status).toBe(200);
 		expect(diagnostics).toHaveBeenCalledOnce();
 		expect(bootstrap).not.toHaveBeenCalled();
-		expect((await app.request("/api/commands?token=test", { method: "HEAD" })).status).toBe(404);
+		expect((await app.request("/api/commands", { method: "HEAD", headers: { authorization: "Bearer test" } })).status).toBe(404);
 		expect(bootstrap).not.toHaveBeenCalled();
 		expect(get).not.toHaveBeenCalled();
 		expect(ready).not.toHaveBeenCalled();
 		expect((await app.request("/api/workspace/raw?token=test", { method: "HEAD" })).status).toBe(200);
 		expect(headRaw).toHaveBeenCalledExactlyOnceWith("HEAD");
-		expect((await app.request("/api/sessions?token=test")).status).toBe(200);
+		expect((await app.request("/api/sessions?token=test")).status).toBe(401);
+		expect((await app.request("/api/sessions", { headers: { authorization: "Bearer test" } })).status).toBe(200);
 		expect(sessions).toHaveBeenCalledOnce();
 		expect(ready).not.toHaveBeenCalled();
-		expect((await app.request("/api/commands?token=test")).status).toBe(200);
+		expect((await app.request("/api/commands", { headers: { authorization: "Bearer test" } })).status).toBe(200);
 		expect((await app.request("/api/bridge/messages", { method: "POST", headers: { authorization: "Bearer test" } })).status).toBe(200);
 		expect(ready).toHaveBeenCalledTimes(2);
 		expect(get).toHaveBeenCalledOnce();
@@ -113,8 +114,9 @@ describe("HTTP app boundaries", () => {
 		authApp.use("/api/*", createApiTokenGuard("secret"), apiHeadMethodGuard);
 		authApp.get("/api/data", (c) => honoJson(c, 200, { ok: true }));
 		expect((await authApp.request("/api/data")).status).toBe(401);
-		expect((await authApp.request("/api/data?token=secret", { method: "HEAD" })).status).toBe(404);
-		expect((await authApp.request("/api/data?token=secret")).status).toBe(200);
+		expect((await authApp.request("/api/data?token=secret")).status).toBe(401);
+		expect((await authApp.request("/api/data", { method: "HEAD", headers: { authorization: "Bearer secret" } })).status).toBe(404);
+		expect((await authApp.request("/api/data", { headers: { authorization: "Bearer secret" } })).status).toBe(200);
 
 		const ensureBootstrapped = vi.fn(async () => {});
 		const ensureAgentReady = vi.fn(async () => {});
@@ -210,11 +212,11 @@ describe("HTTP app boundaries", () => {
 			// /api/health: GET 200, HEAD 401 without token and 404 after auth.
 			expect((await fetch(`${baseUrl}/api/health`)).status).toBe(200);
 			expect((await fetch(`${baseUrl}/api/health`, { method: "HEAD" })).status).toBe(401);
-			expect((await fetch(`${baseUrl}/api/health?token=test`, { method: "HEAD" })).status).toBe(404);
+			expect((await fetch(`${baseUrl}/api/health`, { method: "HEAD", headers: { authorization: "Bearer test" } })).status).toBe(404);
 
 			// /api/diagnostics: GET 200, HEAD 404.
-			expect((await fetch(`${baseUrl}/api/diagnostics?token=test`)).status).toBe(200);
-			expect((await fetch(`${baseUrl}/api/diagnostics?token=test`, { method: "HEAD" })).status).toBe(404);
+			expect((await fetch(`${baseUrl}/api/diagnostics`, { headers: { authorization: "Bearer test" } })).status).toBe(200);
+			expect((await fetch(`${baseUrl}/api/diagnostics`, { method: "HEAD", headers: { authorization: "Bearer test" } })).status).toBe(404);
 
 			// Three download endpoints support both GET and HEAD.
 			for (const path of ["/api/workspace/raw", "/api/workspace/download-folder", "/api/workspace/word-preview"]) {
@@ -396,7 +398,7 @@ describe("HTTP app boundaries", () => {
 			const closed = new Promise<void>((resolve) => {
 				server.once("request", (_req, res) => res.once("close", resolve));
 			});
-			const req = request({ host: "127.0.0.1", port, path: "/api/commands?token=test" });
+			const req = request({ host: "127.0.0.1", port, path: "/api/commands", headers: { authorization: "Bearer test" } });
 			req.on("error", () => { /* expected client reset */ });
 			req.end();
 			await vi.waitFor(() => expect(bootstrap).toHaveBeenCalledOnce());
@@ -418,8 +420,11 @@ describe("HTTP app boundaries", () => {
 		try {
 			const res = await new Promise<import("node:http").IncomingMessage>((resolve, reject) => {
 				const req = request({
-					host: "127.0.0.1", port, path: "/api/body?token=test", method: "POST",
-					headers: declared ? { "Content-Length": 100 } : { "Transfer-Encoding": "chunked" },
+					host: "127.0.0.1", port, path: "/api/body", method: "POST",
+					headers: {
+						authorization: "Bearer test",
+						...(declared ? { "Content-Length": 100 } : { "Transfer-Encoding": "chunked" }),
+					},
 				}, resolve);
 				req.on("error", reject);
 				req.flushHeaders();

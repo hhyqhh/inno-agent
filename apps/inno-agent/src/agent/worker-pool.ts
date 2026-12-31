@@ -29,15 +29,16 @@ import {
 	sendDirectWorkerSessionOp,
 	sendWorkerConfigSync,
 	sendWorkerMessage,
-	shutdownWorkerRecords,
 	spawnWorkerProcess,
 	steerWorkerTurn,
 	terminateWorkerProcess,
 } from "./worker-pool-ipc.js";
 import {
+	createPoolMaintenanceQueue,
 	dispatchPoolMaintenance,
 	executeWorkerRescueOp,
 	pickIdleWorker,
+	shutdownWorkerRecords,
 	waitForAvailableWorker,
 	waitForWorkerReady,
 } from "./worker-pool-maintenance.js";
@@ -97,6 +98,7 @@ export class WorkerPoolExecutor implements AgentExecutor {
 	private readonly onTurnFinished?: (sessionId: string, sessionPath: string) => void | Promise<void>;
 	private readonly contextUsageCache: SessionContextUsageCache;
 	private readonly restartGuard = new WorkerRestartGuard();
+	private readonly maintenanceQueue = createPoolMaintenanceQueue();
 	private readonly qBridge: QuestionBridge;
 	private readonly pBridge: PermissionBridge;
 	private readonly hostRpc: HostRpcDispatchFn;
@@ -725,37 +727,24 @@ export class WorkerPoolExecutor implements AgentExecutor {
 
 	syncConfig(config: InnoConfig): void {
 		this.restartGuard.reset();
-		dispatchPoolMaintenance(
-			this.workers.values(),
-			this.maintenanceHost(),
-			(worker) => sendWorkerConfigSync(worker, config, false, 15_000),
-			"config:sync",
-		);
+		void this.maintenanceQueue.enqueueLatestSync(() => Promise.allSettled(
+			dispatchPoolMaintenance(this.workers.values(), this.maintenanceHost(), (w) => sendWorkerConfigSync(w, config, false, 15_000), "config:sync"),
+		).then(() => undefined));
 	}
 
 	async refreshConfiguredProviders(config: InnoConfig): Promise<void> {
 		this.restartGuard.reset();
 		if (this.onRefreshMasterProviders) await this.onRefreshMasterProviders(config);
-		await Promise.allSettled(
-			dispatchPoolMaintenance(
-				this.workers.values(),
-				this.maintenanceHost(),
-				(worker) => sendWorkerConfigSync(worker, config, true, 30_000),
-				"refreshConfiguredProviders",
-			),
-		);
+		await this.maintenanceQueue.enqueue(() => Promise.allSettled(
+			dispatchPoolMaintenance(this.workers.values(), this.maintenanceHost(), (w) => sendWorkerConfigSync(w, config, true, 30_000), "refreshConfiguredProviders"),
+		).then(() => undefined));
 	}
 
 	async reloadResources(): Promise<void> {
 		this.restartGuard.reset();
-		await Promise.allSettled(
-			dispatchPoolMaintenance(
-				this.workers.values(),
-				this.maintenanceHost(),
-				(worker) => sendDirectWorkerSessionOp(worker, "reload", undefined, 30_000),
-				"reloadResources",
-			),
-		);
+		await this.maintenanceQueue.enqueue(() => Promise.allSettled(
+			dispatchPoolMaintenance(this.workers.values(), this.maintenanceHost(), (w) => sendDirectWorkerSessionOp(w, "reload", undefined, 30_000), "reloadResources"),
+		).then(() => undefined));
 	}
 
 	async quiesceSession(sessionId: string): Promise<void> {

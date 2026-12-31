@@ -122,14 +122,23 @@ describe("validateApiToken", () => {
 		expect(validateApiToken({ headers: {}, url: "/api/sessions" }, "   ")).toEqual({ ok: true });
 	});
 
-	it("accepts matching Bearer headers or query tokens and rejects missing/invalid tokens with 401", () => {
-		expect(validateApiToken({ headers: { authorization: "Bearer secret-123" }, url: "/api/sessions" }, "secret-123"))
+	it("accepts matching Bearer headers, restricts query tokens to SSE/WS/media/download GET routes, and rejects invalid tokens with 401", () => {
+		expect(validateApiToken({ headers: { authorization: "Bearer secret-123" }, url: "/api/sessions", method: "GET" }, "secret-123"))
 			.toEqual({ ok: true });
-		expect(validateApiToken({ headers: {}, url: "/api/chat/events/s1?token=secret-123" }, "secret-123"))
+		expect(validateApiToken({ headers: {}, url: "/api/chat/events/s1?token=secret-123", method: "GET" }, "secret-123"))
 			.toEqual({ ok: true });
-		expect(validateApiToken({ headers: {}, url: "/api/sessions" }, "secret-123"))
+		expect(validateApiToken({ headers: {}, url: "/api/workspace/raw?path=a.png&token=secret-123", method: "GET" }, "secret-123"))
+			.toEqual({ ok: true });
+		expect(validateApiToken({ headers: {}, url: "/api/terminal/ws?token=secret-123", method: "GET" }, "secret-123"))
+			.toEqual({ ok: true });
+		// Query tokens must be rejected on regular REST routes and mutating methods.
+		expect(validateApiToken({ headers: {}, url: "/api/sessions?token=secret-123", method: "GET" }, "secret-123"))
 			.toMatchObject({ ok: false, statusCode: 401 });
-		expect(validateApiToken({ headers: { authorization: "Bearer wrong" }, url: "/api/sessions" }, "secret-123"))
+		expect(validateApiToken({ headers: {}, url: "/api/chat/events/s1?token=secret-123", method: "POST" }, "secret-123"))
+			.toMatchObject({ ok: false, statusCode: 401 });
+		expect(validateApiToken({ headers: {}, url: "/api/sessions", method: "GET" }, "secret-123"))
+			.toMatchObject({ ok: false, statusCode: 401 });
+		expect(validateApiToken({ headers: { authorization: "Bearer wrong" }, url: "/api/sessions", method: "GET" }, "secret-123"))
 			.toMatchObject({ ok: false, statusCode: 401 });
 	});
 });

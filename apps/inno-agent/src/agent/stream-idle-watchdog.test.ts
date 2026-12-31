@@ -123,4 +123,25 @@ describe("StreamIdleWatchdog", () => {
 		vi.advanceTimersByTime(20_000);
 		expect(trips).toHaveLength(0);
 	});
+
+	it("arms at turn_start and stays armed across synchronous user message events to catch pre-header stalls", () => {
+		const trips: StreamIdleTrip[] = [];
+		const watchdog = new StreamIdleWatchdog({
+			firstDeltaTimeoutMs: 180_000,
+			idleTimeoutMs: 90_000,
+			onTimeout: (trip) => trips.push(trip),
+		});
+
+		watchdog.observe({ type: "turn_start" } as unknown as AgentSessionEvent);
+		watchdog.observe({ type: "message_start", message: { role: "user" } } as unknown as AgentSessionEvent);
+		watchdog.observe({ type: "message_end", message: { role: "user" } } as unknown as AgentSessionEvent);
+
+		vi.advanceTimersByTime(179_999);
+		expect(trips).toHaveLength(0);
+		vi.advanceTimersByTime(1);
+		expect(trips).toHaveLength(1);
+		expect(trips[0]).toMatchObject({ timeoutMs: 180_000, receivedAnyDelta: false, lastEventType: "turn_start" });
+
+		watchdog.dispose();
+	});
 });

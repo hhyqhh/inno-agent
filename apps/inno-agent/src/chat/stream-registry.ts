@@ -535,13 +535,16 @@ export class StreamRegistry {
 		let healthy = true;
 		let replayed = 0;
 		for (const event of state.history) {
-			if (event.eventId > after) {
-				if (!notifySubscriber(state, subscriber, event)) {
-					healthy = false;
-					break;
-				}
-				replayed += 1;
+			if (event.eventId <= after) continue;
+			// Skip coalesced prefix blocks that already include `after` to avoid
+			// replaying duplicate prefix text when a very stale cursor lands inside one.
+			const mergedFrom = mergedBlockStartIds.get(event);
+			if (mergedFrom !== undefined && after >= mergedFrom) continue;
+			if (!notifySubscriber(state, subscriber, event)) {
+				healthy = false;
+				break;
 			}
+			replayed += 1;
 		}
 		if (replayed > 0) incCounter("inno_stream_replay_events_total", replayed);
 		if (healthy && !state.terminalEventPublished) state.subscribers.add(subscriber);
@@ -575,7 +578,10 @@ export class StreamRegistry {
 			const finishedAt = Date.parse(state.finishedAt ?? "");
 			if (!Number.isFinite(finishedAt) || now - finishedAt < ttlMs) continue;
 			this.streamsByTurn.delete(turnId);
-			if (this.latestTurnBySession.get(state.sessionId) === turnId) this.latestTurnBySession.delete(state.sessionId);
+			if (this.latestTurnBySession.get(state.sessionId) === turnId) {
+				this.latestTurnBySession.delete(state.sessionId);
+				disableGenerativeUiSessions.delete(state.sessionId);
+			}
 			removed++;
 		}
 		return removed;
@@ -587,9 +593,15 @@ export const streamRegistry = new StreamRegistry();
 // Single-turn opt-out flags for automatic plain-Markdown fallback retries when
 // an OpenUI card fails fatally on the previous turn. Keyed by sessionId (which
 // is mutually exclusive per active turn in `chat-stream.ts`).
+const MAX_DISABLE_GENUI_SESSIONS = 256;
 const disableGenerativeUiSessions = new Set<string>();
+const mergedBlockStartIds = new WeakMap<StreamEventEnvelope, number>();
 
 export function markDisableGenerativeUi(sessionId: string): void {
+	if (disableGenerativeUiSessions.size >= MAX_DISABLE_GENUI_SESSIONS) {
+		const oldest = disableGenerativeUiSessions.values().next().value;
+		if (oldest !== undefined) disableGenerativeUiSessions.delete(oldest);
+	}
 	disableGenerativeUiSessions.add(sessionId);
 }
 
@@ -666,6 +678,9 @@ function trimStreamHistory(state: SessionStreamState): void {
 			&& typeof prev.event[prevField] === "string"
 			&& typeof item.event[field] === "string"
 		) {
+			if (!mergedBlockStartIds.has(prev)) {
+				mergedBlockStartIds.set(prev, prev.eventId);
+			}
 			prev.eventId = item.eventId;
 			prev.occurredAt = item.occurredAt;
 			prev.event = { ...prev.event, [field]: (prev.event[prevField] as string) + (item.event[field] as string) };

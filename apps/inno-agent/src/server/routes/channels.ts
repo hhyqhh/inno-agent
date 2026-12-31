@@ -218,7 +218,7 @@ export function registerChannelsRoutes(app: HttpApp, ctx: ChannelsRouteContext) 
 		try {
 			const status = await wechatChannel.getClient().getQrCodeStatus(qrId);
 			if (status.status === "confirmed" && status.bot_token) {
-				wechatChannel.getClient().confirmLogin(status);
+				await wechatChannel.getClient().confirmLoginAsync(status);
 				// Start polling if not already running
 				const dispatcher = ctx.getDispatcher();
 				if (!wechatChannel.isConnected && dispatcher) {

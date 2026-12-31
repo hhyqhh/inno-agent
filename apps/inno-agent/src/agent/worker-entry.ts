@@ -58,10 +58,16 @@ import type {
 
 installFetchLogger();
 
-function sendToMaster(msg: WorkerToMasterMessage): void {
+function sendToMaster(msg: WorkerToMasterMessage): boolean {
 	if (typeof process.send === "function" && process.connected) {
-		process.send(msg);
+		try {
+			process.send(msg);
+			return true;
+		} catch {
+			return false;
+		}
 	}
+	return false;
 }
 
 let workerId = "worker-unknown";
@@ -93,7 +99,7 @@ class WorkerQuestionBridgeProxy extends QuestionBridge {
 		const questionId = randomUUID();
 		return new Promise<QuestionBridgeResult>((resolve) => {
 			pendingQuestions.set(questionId, resolve);
-			sendToMaster({
+			const sent = sendToMaster({
 				type: "bridge:question_ask",
 				turnId: turn.turnId,
 				sessionId: turn.sessionId,
@@ -101,6 +107,10 @@ class WorkerQuestionBridgeProxy extends QuestionBridge {
 				params,
 				toolCallId,
 			});
+			if (!sent) {
+				pendingQuestions.delete(questionId);
+				resolve({ answers: [], cancelled: true, error: "ipc_disconnected" });
+			}
 		});
 	}
 }
@@ -121,13 +131,17 @@ class WorkerPermissionBridgeProxy extends PermissionBridge {
 		const requestId = typeof details.requestId === "string" && details.requestId ? details.requestId : randomUUID();
 		return new Promise<AuthorizerVerdict>((resolve) => {
 			pendingPermissions.set(requestId, resolve);
-			sendToMaster({
+			const sent = sendToMaster({
 				type: "bridge:permission_ask",
 				turnId: turn.turnId,
 				sessionId: turn.sessionId,
 				requestId,
 				details: { ...details, requestId },
 			});
+			if (!sent) {
+				pendingPermissions.delete(requestId);
+				resolve({ kind: "deny", reason: "Worker IPC channel disconnected." });
+			}
 		});
 	}
 }

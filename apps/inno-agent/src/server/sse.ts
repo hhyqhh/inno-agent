@@ -1,9 +1,11 @@
-import { ReadableStream, type ReadableStreamDefaultController } from "node:stream/web";
+import { ByteLengthQueuingStrategy, ReadableStream, type ReadableStreamDefaultController } from "node:stream/web";
 import { createLogger } from "../logger.js";
 import type { HttpContext } from "./hono-helpers.js";
 
 const log = createLogger("sse");
 const encoder = new TextEncoder();
+/** Maximum unread bytes buffered per SSE client before closing a stalled consumer. */
+const MAX_SSE_BUFFER_BYTES = 4 * 1024 * 1024;
 
 export interface SseStream {
 	readonly response: Response;
@@ -26,7 +28,7 @@ export function openSse(c: HttpContext, protocol: "default" | "install" = "defau
 	const body = new ReadableStream<Uint8Array>({
 		start(target) { controller = target; },
 		cancel: () => close(true),
-	});
+	}, new ByteLengthQueuingStrategy({ highWaterMark: MAX_SSE_BUFFER_BYTES }));
 
 	function cleanup(fn: () => void) {
 		try { fn(); } catch (err) { log.warn({ err }, "SSE cleanup failed"); }
@@ -53,6 +55,11 @@ export function openSse(c: HttpContext, protocol: "default" | "install" = "defau
 	// same FIFO. close() drains queued frames before the reader observes EOF.
 	function write(frame: () => string) {
 		if (closed) return false;
+		if (controller.desiredSize !== null && controller.desiredSize <= 0) {
+			log.warn({ desiredSize: controller.desiredSize }, "SSE client buffer exceeded high-water mark; closing slow consumer");
+			close(true);
+			return false;
+		}
 		try {
 			controller.enqueue(encoder.encode(frame()));
 			return true;

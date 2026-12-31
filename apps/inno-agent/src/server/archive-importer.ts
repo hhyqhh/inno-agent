@@ -55,6 +55,9 @@ async function assertExtractedTreeSafeAsync(
 		if (info.isDirectory()) {
 			await assertExtractedTreeSafeAsync(fullPath, totals);
 		} else if (info.isFile()) {
+			if (info.nlink > 1) {
+				throw new Error(`Unsafe archive entry: hard links are not allowed (${entry.name})`);
+			}
 			totals.files += 1;
 			totals.bytes += info.size;
 			if (totals.files > MAX_ARCHIVE_FILES) {
@@ -63,6 +66,8 @@ async function assertExtractedTreeSafeAsync(
 			if (totals.bytes > MAX_ARCHIVE_BYTES) {
 				throw new Error(`Archive exceeds maximum extracted size (${Math.round(MAX_ARCHIVE_BYTES / (1024 * 1024))} MB)`);
 			}
+		} else {
+			throw new Error(`Unsafe archive entry: unsupported file type (${entry.name})`);
 		}
 	}
 }
@@ -163,11 +168,20 @@ async function validateZipEntriesAsync(zipPath: string): Promise<void> {
 			throw new Error(`Archive exceeds maximum file count (${MAX_ARCHIVE_FILES})`);
 		}
 	}
+	let cumulativeBytes = 0;
 	for (const line of detailStdout.split("\n")) {
 		const trimmed = line.trim();
 		if (!trimmed) continue;
-		if (/^l[-dl?rwxstST]{9}\s/.test(trimmed)) {
-			throw new Error("Unsafe archive entry: symbolic links are not allowed");
+		if (/^[lcbps][-dl?rwxstST]{9}\s/.test(trimmed)) {
+			throw new Error("Unsafe archive entry: symbolic links and special files are not allowed");
+		}
+		// Standard `unzip -Z` entry line: `<perms> <ver> <os> <uncompressed_bytes> ...`
+		const entrySizeMatch = /^[-d][-dl?rwxstST]{9}\s+\S+\s+\S+\s+(\d+)\s+/.exec(trimmed);
+		if (entrySizeMatch) {
+			cumulativeBytes += Number.parseInt(entrySizeMatch[1], 10);
+			if (cumulativeBytes > MAX_ARCHIVE_BYTES) {
+				throw new Error(`Archive exceeds maximum extracted size (${Math.round(MAX_ARCHIVE_BYTES / (1024 * 1024))} MB)`);
+			}
 		}
 		const summary = /^(\d+)\s+files?,\s+(\d+)\s+bytes uncompressed/i.exec(trimmed);
 		if (summary) {

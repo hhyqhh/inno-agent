@@ -18,6 +18,7 @@ import { serveWeb } from "./static-serve.js";
 
 export interface HttpAppOptions extends Pick<ServerApp, "getReadiness" | "getDiagnostics" | "ensureBootstrapped" | "ensureAgentReady" | "loopbackOnly"> {
 	apiToken?: string;
+	bootNonce?: string;
 	logDir: string;
 	webDistDir: string;
 	getConfig: ConfigStore["get"];
@@ -39,6 +40,7 @@ const HEAD_API_PATHS = new Set([
 function toSecurityRequest(c: HttpContext) {
 	return c.env?.incoming ?? {
 		url: c.req.url,
+		method: c.req.method,
 		headers: { ...c.req.header(), host: c.req.header("host") ?? new URL(c.req.url).host },
 	};
 }
@@ -94,9 +96,19 @@ export function createHttpApp(options: HttpAppOptions): HttpApp {
 
 	// 1. Unauthenticated liveness probes (bypass Host/Origin security checks).
 	// Restrict to GET so Hono's HEAD->GET fallback continues through normal guards.
-	const livenessProbe: HttpMiddleware = async (c, next) => (
-		c.req.method === "GET" ? honoJson(c, 200, { status: "ok" }) : await next()
-	);
+	// When Electron presents a valid Bearer token, echo the per-launch `bootNonce`
+	// so the desktop shell can verify it is talking to its own child server rather
+	// than a local port-squatter.
+	const livenessProbe: HttpMiddleware = async (c, next) => {
+		if (c.req.method !== "GET") return await next();
+		const includeNonce = Boolean(
+			options.bootNonce
+			&& options.apiToken?.trim()
+			&& /^bearer\s+/i.test(c.req.header("authorization") ?? "")
+			&& validateApiToken(toSecurityRequest(c), options.apiToken).ok,
+		);
+		return honoJson(c, 200, includeNonce ? { status: "ok", bootNonce: options.bootNonce } : { status: "ok" });
+	};
 	app.get("/health", livenessProbe);
 	app.get("/healthz", livenessProbe);
 

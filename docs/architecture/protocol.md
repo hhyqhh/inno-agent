@@ -8,11 +8,11 @@
 
 由 `apps/inno-agent/src/server/http-app.ts`（`createHttpApp`）统一装配：
 
-1. **无鉴权存活探针**：`GET /health`、`GET /healthz`（绕过 Host/Origin 校验，限 GET）。
+1. **无鉴权存活探针**：`GET /health`、`GET /healthz`（绕过 Host/Origin 校验，限 GET）；当桌面端传入 `INNO_DESKTOP_BOOT_NONCE` 时，`/health` 仅在携带合法 `Authorization: Bearer` 凭据时回显 `bootNonce`，用于防止本机端口抢占。
 2. **Host/Origin DNS 重绑定守卫**：`createSecurityGuard` 拦截非法 Host / Origin（其余所有路由均经过）。
 3. **无 Token 就绪与状态探针**：`GET /readyz`（`?strict=1` 校验 `agentReady`）、`GET /api/health`。
 4. **认证与方法门禁（`/api/*`）**：
-   - `createApiTokenGuard` 校验 `INNO_API_TOKEN`（Bearer 或 query token；桌面端由 `electron/server-process.js` 为每次启动生成随机回环密钥）；
+   - `createApiTokenGuard` 校验 `INNO_API_TOKEN`（默认要求 `Authorization: Bearer`；query `?token=` 仅限 `GET`/`HEAD` 且命中 SSE/WS/raw/download 白名单端点；桌面端由 `electron/server-process.js` 为每次启动生成随机回环密钥）；
    - `apiHeadMethodGuard` 仅放行 `HEAD` 至 `/api/workspace/raw`、`/api/workspace/download-folder`、`/api/workspace/word-preview`，其余 `HEAD` 返回 `404`。
 5. **诊断端点（即使启动未完成也可达）**：
    - `GET /api/diagnostics`（支持 `?format=prometheus`）；

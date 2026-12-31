@@ -257,19 +257,47 @@ function dispatchWorkerMessage(
 			return;
 		}
 		case "bridge:question_ask": {
-			void host.qBridge
-				.askForTurn({ sessionId: msg.sessionId, turnId: msg.turnId }, msg.params, msg.toolCallId, msg.questionId)
-				.then((result) => {
-					sendWorkerMessage(worker, { type: "bridge:question_response", questionId: msg.questionId, result });
-				});
+			void Promise.resolve()
+				.then(() => host.qBridge.askForTurn(
+					{ sessionId: msg.sessionId, turnId: msg.turnId },
+					msg.params,
+					msg.toolCallId,
+					msg.questionId,
+				))
+				.then(
+					(result) => {
+						sendWorkerMessage(worker, { type: "bridge:question_response", questionId: msg.questionId, result });
+					},
+					(err) => {
+						logger.warn({ err, workerId: worker.id, questionId: msg.questionId }, "bridge:question_ask failed; replying cancelled");
+						sendWorkerMessage(worker, {
+							type: "bridge:question_response",
+							questionId: msg.questionId,
+							result: { answers: [], cancelled: true, error: err instanceof Error ? err.message : "bridge_error" },
+						});
+					},
+				);
 			return;
 		}
 		case "bridge:permission_ask": {
-			void host.pBridge
-				.authorizeForTurn({ sessionId: msg.sessionId, turnId: msg.turnId }, msg.details)
-				.then((verdict) => {
-					sendWorkerMessage(worker, { type: "bridge:permission_response", requestId: msg.requestId, verdict });
-				});
+			void Promise.resolve()
+				.then(() => host.pBridge.authorizeForTurn(
+					{ sessionId: msg.sessionId, turnId: msg.turnId },
+					msg.details,
+				))
+				.then(
+					(verdict) => {
+						sendWorkerMessage(worker, { type: "bridge:permission_response", requestId: msg.requestId, verdict });
+					},
+					(err) => {
+						logger.warn({ err, workerId: worker.id, requestId: msg.requestId }, "bridge:permission_ask failed; replying deny");
+						sendWorkerMessage(worker, {
+							type: "bridge:permission_response",
+							requestId: msg.requestId,
+							verdict: { kind: "deny", reason: err instanceof Error ? err.message : "Permission bridge error" },
+						});
+					},
+				);
 			return;
 		}
 		case "host_rpc:call": {
@@ -746,43 +774,4 @@ export function terminateWorkerProcess(worker: WorkerRecord, reason: string, shu
 		}
 	}, shutdownGraceMs);
 	killTimer.unref?.();
-}
-
-export async function shutdownWorkerRecords(
-	workers: Iterable<WorkerRecord>,
-	shutdownGraceMs: number,
-): Promise<void> {
-	const live: WorkerRecord[] = [];
-	for (const worker of workers) {
-		if (worker.activeTurn && !worker.activeTurn.abortController.signal.aborted) {
-			worker.activeTurn.abortController.abort("pool_shutdown");
-		}
-		if (!worker.exited) live.push(worker);
-	}
-	if (live.length === 0) return;
-
-	await Promise.all(
-		live.map(
-			(worker) =>
-				new Promise<void>((resolve) => {
-					if (worker.exited) {
-						resolve();
-						return;
-					}
-					const done = () => {
-						clearTimeout(timer);
-						resolve();
-					};
-					worker.child.once("exit", done);
-					const timer = setTimeout(() => {
-						if (!worker.exited) {
-							killWorkerProcessTree(worker.child);
-						}
-						resolve();
-					}, shutdownGraceMs);
-					timer.unref?.();
-					sendWorkerMessage(worker, { type: "worker:shutdown", reason: "master_shutdown" });
-				}),
-		),
-	);
 }

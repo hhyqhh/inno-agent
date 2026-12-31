@@ -1,13 +1,52 @@
 import { logger } from "../logger.js";
 import { QueueTaskCancelledError } from "./prompt-queue.js";
-import { sendDirectWorkerSessionOp } from "./worker-pool-ipc.js";
-import { sessionIdFromPath, type WorkerRecord, type WorkerWaiter } from "./worker-pool-types.js";
+import { sendDirectWorkerSessionOp, sendWorkerMessage } from "./worker-pool-ipc.js";
+import { killWorkerProcessTree, sessionIdFromPath, type WorkerRecord, type WorkerWaiter } from "./worker-pool-types.js";
 import type { SessionOpKind } from "./worker-protocol.js";
 
 export interface PoolMaintenanceHost {
 	markBusy: (worker: WorkerRecord) => void;
 	releaseWorker: (worker: WorkerRecord) => void;
 	terminateWorker: (worker: WorkerRecord, reason: string) => void;
+}
+
+/**
+ * Serializes pool-level maintenance operations (`config:sync`,
+ * `refreshConfiguredProviders`, `reloadResources`) so back-to-back mutations
+ * (such as `configStore.mutate` firing `syncConfig` microseconds before
+ * `refreshConfiguredProviders`) wait for idle workers to release instead of
+ * misclassifying them as busy and wiping the entire warm pool.
+ */
+export interface PoolMaintenanceQueue {
+	enqueue(run: () => Promise<void>): Promise<void>;
+	enqueueLatestSync(run: () => Promise<void>): Promise<void>;
+}
+
+export function createPoolMaintenanceQueue(): PoolMaintenanceQueue {
+	let tail: Promise<void> = Promise.resolve();
+	let latestSyncToken = 0;
+
+	const chain = (fn: () => Promise<void>): Promise<void> => {
+		const next = tail.then(fn, fn);
+		tail = next.then(() => undefined, () => undefined);
+		return next;
+	};
+
+	return {
+		enqueue(run) {
+			// Supersede any queued (not yet started) plain syncConfig before a full
+			// refresh/reload runs.
+			latestSyncToken += 1;
+			return chain(run);
+		},
+		enqueueLatestSync(run) {
+			const token = ++latestSyncToken;
+			return chain(async () => {
+				if (token !== latestSyncToken) return;
+				await run();
+			});
+		},
+	};
 }
 
 /**
@@ -107,6 +146,45 @@ export async function executeWorkerRescueOp(
 		logger.debug({ err, sessionId, op }, `worker ${op} failed (best effort)`);
 		return false;
 	}
+}
+
+export async function shutdownWorkerRecords(
+	workers: Iterable<WorkerRecord>,
+	shutdownGraceMs: number,
+): Promise<void> {
+	const live: WorkerRecord[] = [];
+	for (const worker of workers) {
+		if (worker.activeTurn && !worker.activeTurn.abortController.signal.aborted) {
+			worker.activeTurn.abortController.abort("pool_shutdown");
+		}
+		if (!worker.exited) live.push(worker);
+	}
+	if (live.length === 0) return;
+
+	await Promise.all(
+		live.map(
+			(worker) =>
+				new Promise<void>((resolve) => {
+					if (worker.exited) {
+						resolve();
+						return;
+					}
+					const done = () => {
+						clearTimeout(timer);
+						resolve();
+					};
+					worker.child.once("exit", done);
+					const timer = setTimeout(() => {
+						if (!worker.exited) {
+							killWorkerProcessTree(worker.child);
+						}
+						resolve();
+					}, shutdownGraceMs);
+					timer.unref?.();
+					sendWorkerMessage(worker, { type: "worker:shutdown", reason: "master_shutdown" });
+				}),
+		),
+	);
 }
 
 /** Pick an idle non-stale worker, preferring one with session affinity. */

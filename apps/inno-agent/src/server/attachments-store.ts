@@ -268,14 +268,22 @@ export function mergeSessionAttachments(
 	return applyAttachmentEntries(entries, messages);
 }
 
+export async function readSessionAttachmentsAsync(
+	dataDir: string,
+	sessionId: string,
+): Promise<SessionAttachmentEntry[]> {
+	if (!sessionId) return [];
+	const db = getOpenStateDb(dataDir) ?? await openStateDb(dataDir);
+	if (db) {
+		return db.sessionExtras.listAttachments(sessionId).map(fromStateRow).filter((item): item is SessionAttachmentEntry => item !== null);
+	}
+	return (await readAttachmentsMetadataFallbackAsync(dataDir))[sessionId] ?? [];
+}
+
 export async function mergeSessionAttachmentsAsync(
 	dataDir: string,
 	sessionId: string,
 	messages: SessionMessageSummary[],
 ): Promise<SessionMessageSummary[]> {
-	const db = getOpenStateDb(dataDir) ?? await openStateDb(dataDir);
-	const entries = db
-		? db.sessionExtras.listAttachments(sessionId).map(fromStateRow).filter((item): item is SessionAttachmentEntry => item !== null)
-		: (await readAttachmentsMetadataFallbackAsync(dataDir))[sessionId];
-	return applyAttachmentEntries(entries, messages);
+	return applyAttachmentEntries(await readSessionAttachmentsAsync(dataDir, sessionId), messages);
 }

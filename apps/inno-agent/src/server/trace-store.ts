@@ -175,7 +175,7 @@ function nextShardGen(shardPath: string): number {
 }
 
 /** Read traces for a single session from its shard file (auto-migrating from legacy `traces.json` if needed). */
-export function readSessionTraces(dataDir: string, sessionId: string): SessionTraceEntry[] {
+function readSessionTraces(dataDir: string, sessionId: string): SessionTraceEntry[] {
 	if (!sessionId) return [];
 	const shardPath = traceSessionPath(dataDir, sessionId);
 	if (deletedShardPaths.has(shardPath)) return [];

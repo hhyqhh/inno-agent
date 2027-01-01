@@ -1,11 +1,11 @@
 import { isAbsolute, relative, resolve } from "node:path";
 import { getFileRevision, getFileRevisionAsync, hasPendingJsonWrite, readJson, readJsonAsync, scheduleJsonUpdate, updateJsonLockedAsync } from "../storage/file-store.js";
-import { closeAllStateDbs, closeStateDb, getOpenStateDb, getOrOpenStateDbSync } from "../storage/state-db.js";
+import { closeAllStateDbs, closeStateDb, getOpenStateDb, getOrOpenStateDbSync, openStateDb, stateDbPath } from "../storage/state-db.js";
 import { isWithin, resolveContainedPathAsync } from "../utils/path-safety.js";
 import { normalizeWorkspaceRelativePath, WORKSPACE_IGNORES } from "../utils/file-helpers.js";
 import type { ChatAttachments } from "./attachments.js";
-import { readAttachmentsMetadata } from "./attachments-store.js";
-import { readSessionTraces } from "./trace-store.js";
+import { readSessionAttachmentsAsync } from "./attachments-store.js";
+import { readSessionTracesAsync } from "./trace-store.js";
 
 /**
  * The workspace activity sidecar deliberately stores metadata only.  It never
@@ -378,13 +378,26 @@ function addEphemeralActivity(
 	current.lastSeenAt = current.lastSeenAt > entry.lastSeenAt ? current.lastSeenAt : entry.lastSeenAt;
 }
 
-function legacyTraceActivities(
+async function readMetadataAsync(dataDir: string): Promise<WorkspaceActivityMetadata> {
+	const path = workspaceActivityMetadataPath(dataDir);
+	const diskRev = await getFileRevisionAsync(path);
+	if (cache?.dataDir === dataDir && (hasPendingJsonWrite(path) || cache.revision === diskRev)) {
+		return cache.metadata;
+	}
+	const loaded = await readJsonAsync<WorkspaceActivityMetadata>(path, {});
+	if (!hasPendingJsonWrite(path)) {
+		cache = { dataDir, revision: diskRev, metadata: loaded };
+	}
+	return cache?.dataDir === dataDir ? cache.metadata : loaded;
+}
+
+async function legacyTraceActivitiesAsync(
 	dataDir: string,
 	sessionId: string,
 	workspaceId: string,
 	workspaceRoot: string,
-): { files: WorkspaceFileActivity[]; incomplete: boolean; hasTrace: boolean } {
-	const entries = readSessionTraces(dataDir, sessionId);
+): Promise<{ files: WorkspaceFileActivity[]; incomplete: boolean; hasTrace: boolean }> {
+	const entries = await readSessionTracesAsync(dataDir, sessionId);
 	const map = new Map<string, WorkspaceFileActivity>();
 	let incomplete = false;
 	for (const entry of entries) {
@@ -466,14 +479,13 @@ function legacyTraceActivities(
 	return { files: [...map.values()], incomplete, hasTrace: entries.length > 0 };
 }
 
-function legacyAttachmentActivities(
+async function legacyAttachmentActivitiesAsync(
 	dataDir: string,
 	sessionId: string,
 	workspaceId: string,
 	workspaceRoot: string,
-): { files: WorkspaceFileActivity[]; incomplete: boolean; hasAttachments: boolean } {
-	const metadata = readAttachmentsMetadata(dataDir);
-	const entries = metadata[sessionId] ?? [];
+): Promise<{ files: WorkspaceFileActivity[]; incomplete: boolean; hasAttachments: boolean }> {
+	const entries = await readSessionAttachmentsAsync(dataDir, sessionId);
 	const map = new Map<string, WorkspaceFileActivity>();
 	let incomplete = false;
 	for (const entry of entries) {
@@ -496,28 +508,34 @@ function legacyAttachmentActivities(
 }
 
 /**
- * Read current and best-effort legacy activity for a session/workspace.  The
- * legacy fallback intentionally reports incomplete tracking because old
- * traces did not persist the workspace binding for every tool call.
+ * Non-blocking read of current and best-effort legacy activity for a session/workspace.
+ * Legacy fallbacks report incomplete tracking because old traces did not persist
+ * workspace bindings for every tool call.
  */
-export function getWorkspaceFileActivities(
-	dataDir: string,	input: {
+export async function getWorkspaceFileActivitiesAsync(
+	dataDir: string,
+	input: {
 		sessionId: string;
 		workspaceId: string;
 		workspaceRoot: string;
 		hasSessionHistory?: boolean;
 	},
-): { files: WorkspaceFileActivity[]; trackingIncomplete: boolean } {
+): Promise<{ files: WorkspaceFileActivity[]; trackingIncomplete: boolean }> {
 	const map = new Map<string, WorkspaceFileActivity>();
-	const db = getOpenStateDb(dataDir) ?? getOrOpenStateDbSync(dataDir, { createIfMissing: false });
+	let db = getOpenStateDb(dataDir);
+	if (!db && (await getFileRevisionAsync(stateDbPath(dataDir))) !== "missing") {
+		db = await openStateDb(dataDir);
+	}
 	const current = db
 		? db.getWorkspaceActivityForSession(input.sessionId) ?? undefined
-		: readMetadata(dataDir)[input.sessionId];
+		: (await readMetadataAsync(dataDir))[input.sessionId];
 	const currentFiles = current?.files.filter((entry) => entry.workspaceId === input.workspaceId) ?? [];
 	for (const entry of currentFiles) addEphemeralActivity(map, entry);
-	const legacyTrace = legacyTraceActivities(dataDir, input.sessionId, input.workspaceId, input.workspaceRoot);
+	const [legacyTrace, legacyAttachments] = await Promise.all([
+		legacyTraceActivitiesAsync(dataDir, input.sessionId, input.workspaceId, input.workspaceRoot),
+		legacyAttachmentActivitiesAsync(dataDir, input.sessionId, input.workspaceId, input.workspaceRoot),
+	]);
 	for (const entry of legacyTrace.files) addEphemeralActivity(map, entry);
-	const legacyAttachments = legacyAttachmentActivities(dataDir, input.sessionId, input.workspaceId, input.workspaceRoot);
 	for (const entry of legacyAttachments.files) addEphemeralActivity(map, entry);
 	const currentIncomplete = current?.trackingIncomplete === true;
 	// New turns have both the trace and this sidecar.  Only treat trace or

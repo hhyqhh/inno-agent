@@ -7,7 +7,7 @@ import {
 	WORKSPACE_IGNORES,
 	normalizeWorkspaceRelativePath,
 } from "../utils/file-helpers.js";
-import { getWorkspaceFileActivities } from "./workspace-activity-store.js";
+import { getWorkspaceFileActivitiesAsync } from "./workspace-activity-store.js";
 
 type WorkspaceFileAccess = "read" | "write" | "read_write";
 export type WorkspaceSwitchFileAction = "move" | "copy" | "none";
@@ -119,7 +119,7 @@ export async function buildWorkspaceSwitchPreview(input: {
 	if (!sourceRoot || !targetRoot || !(await isSafeWorkspaceRoot(sourceRoot)) || !(await isSafeWorkspaceRoot(targetRoot))) {
 		throw new Error("Workspace path is not available or safe");
 	}
-	const activity = getWorkspaceFileActivities(input.dataDir, {
+	const activity = await getWorkspaceFileActivitiesAsync(input.dataDir, {
 		sessionId: input.sessionId,
 		workspaceId: sourceWorkspace.id,
 		workspaceRoot: sourceRoot,

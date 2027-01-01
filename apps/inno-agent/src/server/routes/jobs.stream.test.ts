@@ -183,4 +183,110 @@ describe("POST /api/jobs/:id/run/stream unified TurnOrchestrator SSE lifecycle",
 		expect(releaseOccurrenceClaim).toHaveBeenCalledWith("job-err:2026-12-25T13:00:00.000Z");
 		expect(streamRegistry.hasActiveSessionWork(sessionId)).toBe(false);
 	});
+
+	it("aborts preparedState if executeJob returns { success: false } before entering TurnOrchestrator", async () => {
+		const sessionId = "job-early-false.jsonl";
+		const releaseOccurrenceClaim = vi.fn();
+		const checkInStore = {
+			getOccurrence: () => ({
+				occurrenceId: "job-early:2026-12-25T13:00:00.000Z",
+				jobId: "job-early",
+				jobName: "EarlyFalse",
+				taskType: "daily_review",
+				scheduledAt: "2026-12-25T13:00:00.000Z",
+				status: "pending" as const,
+			}),
+			resolveOccurrence: () => ({
+				occurrenceId: "job-early:2026-12-25T13:00:00.000Z",
+				jobId: "job-early",
+				jobName: "EarlyFalse",
+				taskType: "daily_review",
+				scheduledAt: "2026-12-25T13:00:00.000Z",
+				status: "pending" as const,
+			}),
+			isOccurrenceClaimed: () => false,
+			claimOccurrence: () => true,
+			releaseOccurrenceClaim,
+			isCheckedInToday: () => false,
+			recordOccurrence: vi.fn(),
+		} as unknown as CheckInStore;
+
+		vi.mocked(executeJob).mockResolvedValueOnce({
+			jobId: "job-early",
+			runId: "run-early",
+			success: false,
+			error: "Selected learning schedule slot is no longer available.",
+		});
+
+		const app = routeTestApp((router) => registerJobsRoutes(router, {
+			jobStore: { getAsync: async () => ({ id: "job-early", name: "EarlyFalse", cron: "0 9 * * *", taskType: "daily_review", prompt: "run", enabled: true }) } as unknown as JobStore,
+			channelRegistry: {} as ChannelRegistry,
+			checkInStore,
+			resolveSessionPath: () => `/tmp/${sessionId}`,
+		}));
+
+		const res = await app.request("/api/jobs/job-early/run/stream", {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({
+				sessionId,
+				occurrenceId: "job-early:2026-12-25T13:00:00.000Z",
+			}),
+		});
+		expect(res.status).toBe(200);
+		const bodyText = await res.text();
+		expect(bodyText).toContain('"type":"aborted"');
+		expect(bodyText).toContain("Selected learning schedule slot is no longer available.");
+		expect(bodyText).toContain("data: [DONE]");
+		expect(releaseOccurrenceClaim).toHaveBeenCalledWith("job-early:2026-12-25T13:00:00.000Z");
+		expect(streamRegistry.hasActiveSessionWork(sessionId)).toBe(false);
+	});
+
+	it("guards POST /api/jobs/:id/run against premature channel tagging and cleans up early-false preparedState", async () => {
+		const sessionId = "job-sync-run.jsonl";
+		const recordJobRunSession = vi.fn();
+		const active = streamRegistry.createTurn({
+			sessionId,
+			clientRequestId: "busy-req",
+			workspaceId: "",
+			workspaceRoot: "",
+			inputSnapshot: { prompt: "busy", submittedAt: new Date().toISOString(), images: [] },
+			baselineMessageCount: 0,
+			baselineSessionRevision: "0:0",
+		});
+
+		const app = routeTestApp((router) => registerJobsRoutes(router, {
+			jobStore: { getAsync: async () => ({ id: "job-sync", name: "SyncRun", cron: "0 9 * * *", taskType: "daily_review", prompt: "run", enabled: true }) } as unknown as JobStore,
+			channelRegistry: {} as ChannelRegistry,
+			recordJobRunSession,
+			resolveSessionPath: () => `/tmp/${sessionId}`,
+		}));
+
+		try {
+			const busyRes = await app.request("/api/jobs/job-sync/run", {
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify({ sessionId }),
+			});
+			expect(busyRes.status).toBe(409);
+			expect(recordJobRunSession).not.toHaveBeenCalled();
+		} finally {
+			streamRegistry.finishTurn(active, "aborted", { type: "aborted", message: "done" }, { persisted: false });
+		}
+
+		vi.mocked(executeJob).mockResolvedValueOnce({
+			jobId: "job-sync",
+			runId: "run-sync-early",
+			success: false,
+			error: "slot unavailable",
+		});
+		const freeRes = await app.request("/api/jobs/job-sync/run", {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({ sessionId }),
+		});
+		expect(freeRes.status).toBe(200);
+		expect(recordJobRunSession).toHaveBeenCalledWith(sessionId);
+		expect(streamRegistry.hasActiveSessionWork(sessionId)).toBe(false);
+	});
 });

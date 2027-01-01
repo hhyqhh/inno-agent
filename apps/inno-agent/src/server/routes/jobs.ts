@@ -132,25 +132,73 @@ export function registerJobsRoutes(app: HttpApp, ctx: JobsRouteContext) {
 					}
 				}
 			}
-			if (sessionId) ctx.recordJobRunSession?.(sessionId);
-			const result = await executeJob(
-				job,
-				jobStore,
-				channelRegistry,
-				"api",
-				ctx.checkInStore,
-				sessionPath || effectiveOccurrenceId
-					? {
-						sessionPath: sessionPath || undefined,
-						occurrenceId: effectiveOccurrenceId || undefined,
-						lane: "background",
-						interactiveUi: false,
-						conflictPolicy: sessionId ? "reject" : undefined,
+			let preparedState: SessionStreamState | undefined;
+			const isReminder = job.taskType === "push_reminder" || job.taskType === "check_in_reminder";
+			if (sessionPath && !isReminder) {
+				const turnDeps = ctx.turnSessionDeps;
+				const workspaceId = turnDeps
+					? await turnDeps.workspaceRegistry.getSessionWorkspaceIdAsync(sessionId)
+					: (job.workspaceId ?? "");
+				const workspaceRoot = turnDeps
+					? ((await turnDeps.workspaceRegistry.resolveWorkspaceDirByIdAsync(workspaceId)) ?? "")
+					: "";
+				try {
+					preparedState = getTurnOrchestrator().prepareTurn({
+						sessionId,
+						clientRequestId: `job-${randomUUID()}`,
+						workspaceId,
+						workspaceRoot,
+						inputSnapshot: {
+							prompt: job.prompt,
+							submittedAt: new Date().toISOString(),
+							images: [],
+						},
+						baselineMessageCount: 0,
+						baselineSessionRevision: "managed",
+					});
+				} catch (err) {
+					if (err instanceof TurnConflictError) {
+						return honoJson(c, 409, { error: "Session already has an active chat or job turn" });
 					}
-					: undefined,
-			);
-			if (claimedOccurrenceId && result.success) claimedOccurrenceId = "";
-			return honoJson(c, 200, result);
+					throw err;
+				}
+				ctx.recordJobRunSession?.(sessionId);
+				if (turnDeps) {
+					await recordAgentCommandIfPresentAsync(turnDeps.dataDir, sessionId, job.prompt);
+				}
+			}
+			try {
+				const result = await executeJob(
+					job,
+					jobStore,
+					channelRegistry,
+					"api",
+					ctx.checkInStore,
+					sessionPath || effectiveOccurrenceId
+						? {
+							sessionPath: sessionPath || undefined,
+							occurrenceId: effectiveOccurrenceId || undefined,
+							lane: "background",
+							interactiveUi: false,
+							conflictPolicy: sessionId ? "reject" : undefined,
+							preparedState,
+						}
+						: undefined,
+				);
+				if (preparedState && !preparedState.terminalEventPublished) {
+					getTurnOrchestrator().abortPreparedTurn(preparedState, result.error || "Job run ended before execution");
+				}
+				if (claimedOccurrenceId && result.success) claimedOccurrenceId = "";
+				return honoJson(c, 200, result);
+			} catch (runErr) {
+				if (preparedState && !preparedState.terminalEventPublished) {
+					getTurnOrchestrator().abortPreparedTurn(
+						preparedState,
+						runErr instanceof Error ? runErr.message : String(runErr),
+					);
+				}
+				throw runErr;
+			}
 		} catch (err) {
 			if (err instanceof TurnConflictError) {
 				return honoJson(c, 409, { error: "Session already has an active chat or job turn" });
@@ -324,6 +372,9 @@ export function registerJobsRoutes(app: HttpApp, ctx: JobsRouteContext) {
 					logger.info({ jobId: job.id, sessionId, turnId: activeState.turnId, runId: result.runId, success: result.success }, "Manual job run stream finished");
 					if (!result.success) {
 						await releaseOccurrenceClaim();
+					}
+					if (!activeState.terminalEventPublished) {
+						orchestrator.abortPreparedTurn(activeState, result.error || "Manual job run ended before execution");
 					}
 				} catch (err) {
 					logger.error({ err, jobId: job.id, sessionId, turnId: activeState.turnId }, "Manual job run stream failed");

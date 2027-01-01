@@ -70,6 +70,7 @@ export interface AgentRuntimeBootstrapDeps {
 			options?: { setOriginIfEmpty?: boolean },
 		) => void;
 		maybeAutoGenerateTopic: (sessionPath: string) => void;
+		readSessionChannel?: (id: string) => SessionChannelMetadata[string] | undefined;
 		readSessionChannelMetadata: () => SessionChannelMetadata;
 		writeSessionContextUsage?: (usage: SessionContextUsage, modelKey?: string) => void;
 		deleteSessionContextUsage?: (id: string) => void;
@@ -154,7 +155,7 @@ export async function initializeAgentRuntime(
 			const db = getStateDb();
 			const record = db && !db.isClosed()
 				? db.getSessionChannel(sid)
-				: sessionMetaStore.readSessionChannelMetadata()[sid];
+				: (sessionMetaStore.readSessionChannel?.(sid) ?? sessionMetaStore.readSessionChannelMetadata()[sid]);
 			if (!record) return undefined;
 			const candidates = [...record.channels].reverse();
 			if (record.origin) candidates.push(record.origin);
@@ -240,10 +241,11 @@ export async function initializeAgentRuntime(
 					linkedWorkspaces,
 					relatedSessionIds: wsContext?.relatedSessionIds ?? [],
 					hasLinkedWorkspaces: Boolean(wsContext?.workspace.linkedWorkspaceIds?.length || linkedWorkspaces.length),
-					// Session metadata is written by this process, so a synchronous
-					// read here is consistent with it. Undefined for sessions created
-					// before the channel was recorded; the next turn picks it up.
-					origin: sessionMetaStore.readSessionChannelMetadata()[sessionId]?.origin,
+					// Session metadata is written by this process, so a single-row read
+					// here stays consistent while avoiding full-table channel scans.
+					origin: (sessionMetaStore.readSessionChannel
+						? sessionMetaStore.readSessionChannel(sessionId)
+						: sessionMetaStore.readSessionChannelMetadata()[sessionId])?.origin,
 					...(consumeDisableGenerativeUi(sessionId) ? { disableGenerativeUi: true } : {}),
 					...(latestRunSummary ? { latestRunSummary } : {}),
 				};

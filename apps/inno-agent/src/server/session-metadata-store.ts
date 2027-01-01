@@ -382,6 +382,13 @@ export function createSessionMetadataStore(deps: SessionMetadataStoreDeps) {
 		return channelMetadataCache;
 	}
 
+	function readSessionChannel(id: string): SessionChannelMetadata[string] | undefined {
+		if (!id) return undefined;
+		const db = resolveDbForReadSync();
+		if (db) return (db.getSessionChannel(id) as SessionChannelMetadata[string] | null) ?? undefined;
+		return readSessionChannelMetadata()[id];
+	}
+
 	async function readSessionChannelMetadataAsync(): Promise<SessionChannelMetadata> {
 		const db = resolveDbForReadSync();
 		if (db) return db.getAllSessionChannels() as SessionChannelMetadata;
@@ -678,6 +685,7 @@ ${excerpt}
 		readSessionQuestionMetadata,
 		updateSessionQuestionMetadata,
 		sessionChannelMetadataPath,
+		readSessionChannel,
 		readSessionChannelMetadata,
 		readSessionChannelMetadataAsync,
 		deleteSessionChannel,

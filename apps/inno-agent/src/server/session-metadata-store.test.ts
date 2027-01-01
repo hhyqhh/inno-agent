@@ -49,6 +49,8 @@ describe("SessionMetadataStore", () => {
 		closeStateDb(dataDir);
 		const reloaded = createStore();
 		expect(reloaded.readSessionTopicMetadata()["s1.jsonl"]?.topic).toBe("测试标题");
+		expect(reloaded.readSessionChannel("s1.jsonl")?.origin).toBe("scheduler");
+		expect(reloaded.readSessionChannel("missing.jsonl")).toBeUndefined();
 		expect(reloaded.readSessionChannelMetadata()["s1.jsonl"]?.origin).toBe("scheduler");
 		expect((await reloaded.readSessionArchiveMetadataAsync())["s1.jsonl"]).toBe(true);
 
@@ -56,6 +58,7 @@ describe("SessionMetadataStore", () => {
 		reloaded.deleteSessionChannel("s1.jsonl");
 		await reloaded.deleteSessionArchiveAsync("s1.jsonl");
 		expect(reloaded.readSessionTopicMetadata()["s1.jsonl"]).toBeUndefined();
+		expect(reloaded.readSessionChannel("s1.jsonl")).toBeUndefined();
 		expect(reloaded.readSessionChannelMetadata()["s1.jsonl"]).toBeUndefined();
 		expect((await reloaded.readSessionArchiveMetadataAsync())["s1.jsonl"]).toBeUndefined();
 	});

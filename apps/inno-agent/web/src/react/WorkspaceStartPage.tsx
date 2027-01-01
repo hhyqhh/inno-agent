@@ -62,6 +62,27 @@ function writeViewMode(mode: "list" | "grid"): void {
 export const WorkspaceStartPage = memo(function WorkspaceStartPage({ onToggleTree, treeOpen }: { onToggleTree?: () => void; treeOpen?: boolean } = {}) {
 	const { t, i18n } = useTranslation();
 	const uploadInputRef = useRef<HTMLInputElement | null>(null);
+	const pageRef = useRef<HTMLDivElement>(null);
+	useEffect(() => {
+		const page = pageRef.current;
+		const panel = page?.closest<HTMLElement>(".workspace-panel");
+		if (!page || !panel) return;
+		// Keep the scrollport and grids at the panel's actual width. Only drop
+		// expensive decoration while the edge moves, including rapid reversals.
+		const onSlide = (event: TransitionEvent) => {
+			if (event.target !== panel || event.propertyName !== "width") return;
+			page.toggleAttribute("data-panel-sliding", event.type === "transitionrun");
+		};
+		panel.addEventListener("transitionrun", onSlide);
+		panel.addEventListener("transitionend", onSlide);
+		panel.addEventListener("transitioncancel", onSlide);
+		return () => {
+			panel.removeEventListener("transitionrun", onSlide);
+			panel.removeEventListener("transitionend", onSlide);
+			panel.removeEventListener("transitioncancel", onSlide);
+			page.removeAttribute("data-panel-sliding");
+		};
+	}, []);
 	const [query, setQuery] = useState("");
 	const [searchOpen, setSearchOpen] = useState(false);
 	const [scope, setScope] = useState<"current" | "all">("current");
@@ -498,7 +519,8 @@ export const WorkspaceStartPage = memo(function WorkspaceStartPage({ onToggleTre
 
 	return (
 		<div
-			className="inno-workspace-start inno-ws-start-page inno-centered-scroll relative h-full overflow-y-auto bg-[var(--inno-background)] text-[var(--inno-text)]"
+			ref={pageRef}
+			className="inno-workspace-start inno-ws-start-page inno-centered-scroll relative h-full overflow-x-hidden overflow-y-auto bg-[var(--inno-background)] text-[var(--inno-text)]"
 			onDragOver={(event) => {
 				if (event.dataTransfer.types.includes("Files") || event.dataTransfer.types.includes("application/x-inno-start-file")) {
 					event.preventDefault();

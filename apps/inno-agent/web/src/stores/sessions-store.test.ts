@@ -16,7 +16,6 @@ const mocks = vi.hoisted(() => ({
 	chatSetLoadingHistory: vi.fn(),
 	chatShowError: vi.fn(),
 	chatRestorePendingQuestion: vi.fn(),
-	btwForgetSession: vi.fn(),
 }));
 
 vi.mock("../api/sessions.js", () => ({
@@ -50,9 +49,6 @@ vi.mock("./chat-store.js", () => {
 	};
 	return { useChatStore: { getState: () => chatState } };
 });
-vi.mock("./btw-store.js", () => ({
-	useBtwStore: { getState: () => ({ forgetSession: mocks.btwForgetSession }) },
-}));
 vi.mock("./workspace-store.js", () => ({ useWorkspaceStore: { getState: () => ({ setActiveWorkspace: vi.fn() }) } }));
 vi.mock("./workspaces-store.js", () => {
 	const load = vi.fn();
@@ -383,7 +379,6 @@ describe("SessionsStore navigation", () => {
 		expect(mocks.chatDetach).toHaveBeenCalled();
 		expect(mocks.chatLoadHistory).toHaveBeenLastCalledWith([]);
 		expect(mocks.chatForgetSession).toHaveBeenCalledWith("active.jsonl");
-		expect(mocks.btwForgetSession).toHaveBeenCalledWith("active.jsonl");
 	});
 
 	it("bounds messageCache and pendingQuestionCache with LRU eviction and notifies session delete listeners", async () => {

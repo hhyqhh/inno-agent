@@ -1,9 +1,6 @@
 import { create } from "zustand";
 import {
-	activateSession,
 	archiveSession as apiArchiveSession,
-	createSession,
-	deleteSession,
 	generateSessionName,
 	getSession,
 	listSessions,
@@ -12,57 +9,18 @@ import {
 	type CreateSessionInput,
 	type SessionMeta,
 } from "../api/sessions.js";
-import { getSessionWorkspace } from "../api/workspaces.js";
 import { abortChat, getChatStatus } from "../api/chat.js";
-import { createWebLogger } from "../utils/logger.js";
-import { ApiError, withTimeout } from "../api/client.js";
 import { useChatStore } from "./chat-store.js";
-import { useBtwStore } from "./btw-store.js";
-import type { ChatMessage, PendingQuestion } from "../types/chat.js";
-import { useWorkspaceStore } from "./workspace-store.js";
-import { useWorkspacesStore } from "./workspaces-store.js";
-import { useTerminalStore } from "./terminal-store.js";
-import { setLruMap, touchLruMap } from "../utils/bounded-cache.js";
-import { hasMermaidFence, preloadMermaidMarkdownRuntime } from "../utils/mermaid-runtime.js";
-import { notifySessionDeleted } from "../utils/session-lifecycle.js";
-import { syncNavigationHistory } from "./navigation-history.js";
+import type { PendingQuestion } from "../types/chat.js";
+import { createSessionLifecycleCoordinator, type HistoryMode } from "./session-lifecycle-coordinator.js";
 
-const sessionsLogger = createWebLogger("sessions");
+export type { HistoryMode };
 
 export const MAX_SESSION_MESSAGE_CACHE_ENTRIES = 20;
 export const MAX_PENDING_QUESTION_CACHE_ENTRIES = 32;
 
-export type HistoryMode = "push" | "replace" | "none";
-
 /** Backoff for refreshUntilTopic (~62s total, covering slow topic models). */
 const TOPIC_REFRESH_DELAYS_MS = [2_000, 4_000, 8_000, 16_000, 32_000] as const;
-
-function hasMermaidMessage(messages: ChatMessage[]): boolean {
-	return messages.some((message) => hasMermaidFence(message.content));
-}
-
-async function waitForMermaidRuntime(messages: ChatMessage[]): Promise<void> {
-	if (!hasMermaidMessage(messages)) return;
-	try {
-		// Bound the wait: a hung chunk request must not pin history loading the
-		// way a stuck getSession would (#124); the catch below degrades to the
-		// plain-markdown path instead.
-		await withTimeout(preloadMermaidMarkdownRuntime(), 10_000, "Mermaid runtime load timed out");
-	} catch {
-		// MarkdownErrorBoundary will fall back to plain text if the optional
-		// renderer chunk cannot be loaded.
-	}
-}
-
-function syncSessionUrl(sessionId: string | null, mode: HistoryMode): void {
-	if (mode === "none" || typeof window === "undefined") return;
-	const nextUrl = new URL(window.location.href);
-	if (sessionId) nextUrl.searchParams.set("session", sessionId);
-	else nextUrl.searchParams.delete("session");
-	const current = new URL(window.location.href);
-	if (nextUrl.href === current.href) return;
-	syncNavigationHistory(nextUrl, mode);
-}
 
 export function filterSessions(sessions: SessionMeta[], searchQuery: string): SessionMeta[] {
 	if (!searchQuery) return sessions;
@@ -131,7 +89,37 @@ export function createSessionsStore() {
 	 *  reconciles it afterwards). Keyed by session id. */
 	const pendingQuestionCache = new Map<string, PendingQuestion>();
 
-	return create<SessionsState>()((set, get) => ({
+	return create<SessionsState>()((set, get) => {
+		const coordinator = createSessionLifecycleCoordinator({
+			getState: () => ({ currentSessionId: get().currentSessionId, sessions: get().sessions }),
+			setState: (patch) => set(patch),
+			getOpenRequestId: () => openRequestId,
+			nextOpenRequestId: () => ++openRequestId,
+			abortActivation: () => {
+				activationController?.abort();
+				activationController = null;
+			},
+			setActivationController: (controller) => {
+				activationController = controller;
+			},
+			onSessionActivated: () => {
+				set((state) => ({ contextUsageRevision: state.contextUsageRevision + 1 }));
+			},
+			invalidateListRequest: () => {
+				listRequestId += 1;
+			},
+			refresh: () => get().refresh(),
+			messageCache,
+			pendingQuestionCache,
+			topicPollGeneration,
+			maxMessageCacheEntries: MAX_SESSION_MESSAGE_CACHE_ENTRIES,
+			maxPendingQuestionCacheEntries: MAX_PENDING_QUESTION_CACHE_ENTRIES,
+			setLastCreateInput: (input) => {
+				lastCreateInput = input;
+			},
+		});
+
+		return ({
 		sessions: [],
 		currentSessionId: null,
 		isLoading: false,
@@ -249,212 +237,13 @@ export function createSessionsStore() {
 			set({ currentSessionId: id });
 		},
 
-		async openSession(id: string, options: { historyMode?: HistoryMode } = {}): Promise<void> {
-			const requestId = ++openRequestId;
-			activationController?.abort();
-			activationController = null;
-			const prevSessionId = get().currentSessionId;
+		openSession: coordinator.openSession,
+		showWelcomeFromHistory: coordinator.showWelcomeFromHistory,
+		beginNewSession: coordinator.beginNewSession,
 
-			if (prevSessionId && prevSessionId !== id) {
-				// Replay restores a detached turn and its history together. Caching
-				// the draft here used to mount history again when replay arrived.
-				messageCache.delete(prevSessionId);
-				// Preserve an unanswered question card so it can be restored on
-				// return. This applies to streaming sessions (live card) and to
-				// restored-but-unanswered cards alike.
-				const currentPendingQuestion = useChatStore.getState().pendingQuestion;
-				if (currentPendingQuestion) {
-					setLruMap(pendingQuestionCache, prevSessionId, currentPendingQuestion, MAX_PENDING_QUESTION_CACHE_ENTRIES);
-				} else {
-					pendingQuestionCache.delete(prevSessionId);
-				}
-			}
-
-			useChatStore.getState().acknowledgeSessionCompletion(id);
-			syncSessionUrl(id, options.historyMode ?? "push");
-			set({
-				currentSessionId: id,
-				openingSessionId: id,
-				pendingNewSession: false,
-			});
-
-			// Detach from the current stream without stopping the backend task.
-			useChatStore.getState().detach();
-			// Drop any terminal bound to the previous session.
-			void useTerminalStore.getState().disconnect();
-
-			const cached = touchLruMap(messageCache, id);
-			if (cached) {
-				// Mermaid history must not paint before its runtime chunk arrives, or
-				// the trace rows render first and the diagram pops in a frame later.
-				// Wait for the same preload the fresh-fetch path uses, then commit
-				// the cache — no need to refetch the whole session to get ordering.
-				await waitForMermaidRuntime(cached);
-				if (requestId !== openRequestId) return;
-				useChatStore.getState().loadHistory(cached, id);
-			} else {
-				useChatStore.getState().loadHistory([], id);
-				useChatStore.getState().setLoadingHistory(true);
-			}
-
-			// Sync workspace binding for this session (fire and forget; UI updates via store).
-			void getSessionWorkspace(id)
-				.then((info) => {
-					if (requestId === openRequestId) {
-						void useWorkspaceStore.getState().setActiveWorkspace(info.workspaceId || null);
-					}
-				})
-				.catch((err) => {
-					sessionsLogger.warn(`failed to load workspace for ${id}`, err instanceof Error ? err.message : err);
-				});
-
-			try {
-				// Hard bound on history load: without it a stuck request would pin
-				// isLoadingHistory forever ("正在加载会话…" with no way out, #124).
-				const session = await withTimeout(getSession(id), 15_000, "加载会话超时，请重试");
-				if (requestId !== openRequestId) return;
-				// History is committed atomically with the optional Mermaid runtime.
-				// Otherwise the trace rows render first and the markdown body appears
-				// on a later frame when the lazy chunk finishes loading.
-				const mermaidRuntimeReady = waitForMermaidRuntime(session.messages);
-				const chatStatus = await getChatStatus(id).catch((error) => {
-					sessionsLogger.warn(`failed to load chat status for ${id}`, error instanceof Error ? error.message : error);
-					return { found: false } as Awaited<ReturnType<typeof getChatStatus>>;
-				});
-				if (requestId !== openRequestId) return;
-				await mermaidRuntimeReady;
-				if (requestId !== openRequestId) return;
-				if (chatStatus.stream?.status === "completed") {
-					useChatStore.getState().acknowledgeSessionCompletion(id, chatStatus.stream.turnId);
-				}
-
-				setLruMap(messageCache, id, session.messages, MAX_SESSION_MESSAGE_CACHE_ENTRIES);
-				const isLiveStream = Boolean(chatStatus.stream && ["queued", "running"].includes(chatStatus.stream.status));
-				if (!isLiveStream) {
-					useChatStore.getState().loadHistory(session.messages, id);
-				}
-
-				// History is disk-backed and must render while the Agent initializes.
-				// Publish runtime-dependent usage only after activation, and ignore a
-				// late completion after the user has navigated to another conversation.
-				const activation = new AbortController();
-				activationController = activation;
-				void activateSession(id, activation.signal).then(() => {
-					if (requestId === openRequestId && get().currentSessionId === id) {
-						set((state) => ({ contextUsageRevision: state.contextUsageRevision + 1 }));
-					}
-				}).catch((err) => {
-					if (activation.signal.aborted) return;
-					sessionsLogger.warn(`failed to activate ${id}`, err instanceof Error ? err.message : String(err));
-				});
-
-				if (isLiveStream && chatStatus.stream) {
-					// The turn is live: combine history + resumed stream state in one
-					// atomic update instead of flashing settled history before resuming.
-					void useChatStore.getState().resumeStream(id, chatStatus.stream, session.messages);
-				} else {
-					// No live turn (e.g. after a full restart or after the turn was
-					// auto-aborted on switch): only restore a question card when the
-					// server still has a persisted pendingQuestion for this session.
-					// Otherwise drop any stale local cache so an already-aborted card
-					// never resurrects as a dead "ghost" card.
-					if (session.pendingQuestion) {
-						const cachedQuestion = touchLruMap(pendingQuestionCache, id);
-						if (cachedQuestion && cachedQuestion.questionId === session.pendingQuestion.questionId) {
-							useChatStore.getState().restorePendingQuestion({
-								...cachedQuestion,
-								createdAt: session.pendingQuestion.createdAt,
-								restored: true,
-							});
-						} else {
-							useChatStore.getState().restorePendingQuestion({
-								questionId: session.pendingQuestion.questionId,
-								params: session.pendingQuestion.params as PendingQuestion["params"],
-								sessionId: session.pendingQuestion.sessionId,
-								turnId: session.pendingQuestion.turnId,
-								createdAt: session.pendingQuestion.createdAt,
-								restored: true,
-							});
-						}
-					} else {
-						pendingQuestionCache.delete(id);
-					}
-				}
-			} catch (error) {
-				if (requestId !== openRequestId) return;
-				messageCache.delete(id);
-				useChatStore.getState().detach();
-				useChatStore.getState().loadHistory([]);
-				useChatStore.getState().showError(error instanceof Error ? `无法打开会话：${error.message}` : "无法打开会话");
-				syncSessionUrl(null, "replace");
-				set({ currentSessionId: null, pendingNewSession: true });
-			} finally {
-				if (requestId === openRequestId) {
-					useChatStore.getState().setLoadingHistory(false);
-					set({ openingSessionId: null });
-				}
-			}
-		},
-
-		/** Apply a browser back/forward navigation to the welcome page. */
-		showWelcomeFromHistory(): void {
-			openRequestId++;
-			activationController?.abort();
-			activationController = null;
-			useChatStore.getState().detach();
-			useChatStore.getState().loadHistory([]);
-			void useTerminalStore.getState().disconnect();
-			set({
-				currentSessionId: null,
-				openingSessionId: null,
-				pendingNewSession: true,
-				preselectedWorkspaceId: undefined,
-			});
-		},
-
-		/**
-		 * Enter "new session" mode without yet creating a backend session.
-		 * The actual session is created when the user chooses a workspace.
-		 *
-		 * Also detaches from any in-flight chat stream so a stuck/streaming turn
-		 * can't keep `useChatStore.getState().isSending` true and block the chooser / input.
-		 */
-		beginNewSession(workspaceId?: string | null): void {
-			// Invalidate any in-flight openSession so its late completion can't
-			// clobber the new-session state (load old messages into it, or leave
-			// isLoadingHistory stuck on). Matches showWelcomeFromHistory.
-			openRequestId++;
-			activationController?.abort();
-			activationController = null;
-			useChatStore.getState().setLoadingHistory(false);
-			const prevSessionId = get().currentSessionId;
-			if (prevSessionId) {
-				messageCache.delete(prevSessionId);
-				const prevPending = useChatStore.getState().pendingQuestion;
-				if (prevPending) {
-					setLruMap(pendingQuestionCache, prevSessionId, prevPending, MAX_PENDING_QUESTION_CACHE_ENTRIES);
-				} else {
-					pendingQuestionCache.delete(prevSessionId);
-				}
-			}
-			syncSessionUrl(null, "replace");
-			useChatStore.getState().detach();
-			useChatStore.getState().clear();
-			void useTerminalStore.getState().disconnect();
-			set({
-				currentSessionId: null,
-				pendingNewSession: true,
-				preselectedWorkspaceId: workspaceId,
-			});
-		},
-
-		/**
-		 * Enter "new session" mode pre-bound to a specific workspace (from the
-		 * sidebar). ChatCenter's chooser reads `preselectedWorkspaceId` to default to
-		 * that workspace and previews it immediately.
-		 */
+		/** Enter new-session mode with a workspace preselected by the sidebar. */
 		beginNewSessionIn(workspaceId: string | null): void {
-			get().beginNewSession(workspaceId);
+			coordinator.beginNewSession(workspaceId);
 		},
 
 		setPreselectedWorkspace(workspaceId?: string | null): void {
@@ -462,80 +251,7 @@ export function createSessionsStore() {
 			set({ preselectedWorkspaceId: workspaceId });
 		},
 
-		/**
-		 * Create a session bound to a specific workspace (or new workspace), then open it.
-		 */
-		async createSessionWith(input: CreateSessionInput = {}): Promise<string | null> {
-			const requestId = ++openRequestId;
-			activationController?.abort();
-			activationController = null;
-			const prevSessionId = get().currentSessionId;
-			// Make sure no previous stream / terminal lingers.
-			if (prevSessionId) {
-				const chatState = useChatStore.getState();
-				if (chatState.isSending) messageCache.delete(prevSessionId);
-				if (chatState.pendingQuestion) {
-					setLruMap(pendingQuestionCache, prevSessionId, chatState.pendingQuestion, MAX_PENDING_QUESTION_CACHE_ENTRIES);
-				} else {
-					pendingQuestionCache.delete(prevSessionId);
-				}
-			}
-			useChatStore.getState().detach();
-			void useTerminalStore.getState().disconnect();
-			set({ pendingNewSession: false, preselectedWorkspaceId: undefined });
-			try {
-				// Server answers 409 session_busy within ~8s when another session's
-				// turn holds the queue; the 45s ceiling is only a last-resort guard
-				// (first-time preset downloads can legitimately take a while).
-				const created = await withTimeout(createSession(input), 45_000, "创建会话超时，请重试");
-				// Refresh side panels so the new session/workspace shows up even if the user switched away.
-				void useWorkspacesStore.getState().load();
-				// If the user switched away or started another navigation while
-				// creation was in flight, do not clobber the active session.
-				if (requestId !== openRequestId) {
-					void get().refresh();
-					return null;
-				}
-				lastCreateInput = null;
-				messageCache.delete(created.id);
-				useChatStore.getState().clear();
-				set({ busyBlocker: null });
-				// Session creation is a background transition for the sidebar. Keep its
-				// current rows visible while syncing instead of replacing them with the
-				// full-page loading state used during initial load.
-				await get().refresh();
-				if (requestId !== openRequestId) return null;
-				syncSessionUrl(created.id, "replace");
-				if (created.workspaceId) {
-					void useWorkspaceStore.getState().setActiveWorkspace(created.workspaceId);
-				}
-				set({ currentSessionId: created.id });
-				return created.id;
-			} catch (err) {
-				if (requestId !== openRequestId) return null;
-				const blocking = err instanceof ApiError && err.status === 409
-					? (err.data?.blocking as { sessionId: string; turnId: string; questionPending?: boolean } | undefined)
-					: undefined;
-				if (blocking?.sessionId && blocking.turnId) {
-					// Another session's turn holds the queue — offer to stop it and retry.
-					lastCreateInput = input;
-					set({
-						busyBlocker: {
-							sessionId: blocking.sessionId,
-							turnId: blocking.turnId,
-							questionPending: blocking.questionPending === true,
-						},
-					});
-				} else {
-					// ChatWelcome's preset cards own the inline error and stale-card
-					// removal. Re-throw preset failures so they can distinguish them
-					// from generic session errors.
-					if (input.presetId) throw err;
-					useChatStore.getState().showError(err instanceof Error ? err.message : "创建会话失败");
-				}
-				return null;
-			}
-		},
+		createSessionWith: coordinator.createSessionWith,
 
 		/** Stop the turn holding the prompt queue, then retry the session creation it blocked. */
 		async stopBusyBlockerAndRetry(): Promise<void> {
@@ -613,29 +329,9 @@ export function createSessionsStore() {
 			}));
 		},
 
-		async deleteSession(id: string): Promise<void> {
-			await deleteSession(id);
-			listRequestId += 1;
-			topicPollGeneration.delete(id);
-			messageCache.delete(id);
-			pendingQuestionCache.delete(id);
-			const wasCurrent = get().currentSessionId === id;
-			set((state) => ({
-				sessions: state.sessions.filter((session) => session.id !== id),
-			}));
-			if (wasCurrent) {
-				// Detach any active stream owner for the deleted session BEFORE calling
-				// `forgetSession(id)` so per-session caches (retry input, follow-ups,
-				// seen turn maps) are not short-circuited by the active-owner guard.
-				syncSessionUrl(null, "replace");
-				get().showWelcomeFromHistory();
-			}
-			useChatStore.getState().acknowledgeSessionCompletion?.(id);
-			useChatStore.getState().forgetSession?.(id);
-			useBtwStore.getState().forgetSession?.(id);
-			notifySessionDeleted(id);
-		},
-	}));
+		deleteSession: coordinator.deleteSession,
+		});
+	});
 }
 
 export const useSessionsStore = createSessionsStore();

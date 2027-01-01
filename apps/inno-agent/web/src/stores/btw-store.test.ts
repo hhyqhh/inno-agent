@@ -16,8 +16,9 @@ vi.mock("../api/btw.js", () => ({
 	saveBtwState: mocks.saveBtwState,
 }));
 
-import { createBtwStore, GLOBAL_BTW_SESSION_ID, MAX_CACHED_BTW_SESSIONS } from "./btw-store.js";
+import { createBtwStore, GLOBAL_BTW_SESSION_ID, MAX_CACHED_BTW_SESSIONS, useBtwStore } from "./btw-store.js";
 import { useSettingsStore } from "./settings-store.js";
+import { notifySessionDeleted } from "../utils/session-lifecycle.js";
 
 describe("BtwStore", () => {
 	let store: ReturnType<typeof createBtwStore>;
@@ -488,6 +489,25 @@ describe("BtwStore", () => {
 		});
 		await pending;
 		expect(store.getState().tabsFor("s-del")).toEqual([]);
+	});
+
+	it("subscribes only the singleton store to session deletion events", () => {
+		const isolated = createBtwStore();
+		const isolatedSessionId = "event-isolated";
+		const singletonSessionId = "event-singleton";
+		isolated.getState().createTab(isolatedSessionId);
+		useBtwStore.getState().createTab(singletonSessionId);
+
+		try {
+			notifySessionDeleted(isolatedSessionId);
+			expect(isolated.getState().tabsFor(isolatedSessionId)).toHaveLength(1);
+
+			notifySessionDeleted(singletonSessionId);
+			expect(useBtwStore.getState().tabsFor(singletonSessionId)).toEqual([]);
+		} finally {
+			isolated.getState().forgetSession(isolatedSessionId);
+			useBtwStore.getState().forgetSession(singletonSessionId);
+		}
 	});
 
 	it("cancels queued persistence when a session is forgotten before the write executes", async () => {

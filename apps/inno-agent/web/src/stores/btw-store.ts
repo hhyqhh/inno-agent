@@ -3,6 +3,7 @@ import { useSettingsStore } from "./settings-store.js";
 import { askBtwStream, bringBackBtw, type BtwAskOptions, type BtwStreamEvent } from "../api/btw.js";
 import { diffModelConfigs, resolveEffectiveModelConfig } from "../utils/model-switch.js";
 import { touchLruMap } from "../utils/bounded-cache.js";
+import { onSessionDeleted } from "../utils/session-lifecycle.js";
 import type { BtwExchange, BtwSessionState, BtwTabState, BtwThreadTurn } from "../types/btw.js";
 import { createBtwPersistenceController, createBtwStreamEmitter } from "./btw-store-persistence.js";
 import {
@@ -753,3 +754,9 @@ export function createBtwStore() {
 }
 
 export const useBtwStore = createBtwStore();
+
+// The singleton store owns the production Btw session cache. Isolated stores
+// created by tests or previews remain independent and do not subscribe here.
+onSessionDeleted((sessionId) => {
+	useBtwStore.getState().forgetSession(sessionId);
+});

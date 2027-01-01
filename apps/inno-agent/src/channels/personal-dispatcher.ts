@@ -33,7 +33,7 @@ export interface PersonalChannelDispatcherOptions {
 	/** Fire-and-forget: auto-generate a topic for a session if it lacks one. */
 	maybeAutoGenerateTopic?: (sessionId: string) => void;
 	/** Called after a new session is created for a channel chat. */
-	onSessionCreated?: (sessionId: string, channel: string) => void;
+	onSessionCreated?: (sessionId: string, channel: string) => void | Promise<void>;
 	channelsDataDir: string;
 	sessionDir: string;
 }
@@ -91,7 +91,7 @@ export class PersonalChannelDispatcher {
 		if (NEW_SESSION_COMMANDS.has(rawText)) {
 			try {
 				const newSessionId = await this.opts.createNewSession();
-				this.opts.onSessionCreated?.(newSessionId, msg.channel);
+				await this.opts.onSessionCreated?.(newSessionId, msg.channel);
 				this.opts.recordSessionChannel(msg.channel, newSessionId);
 				// Bind this chatId to the new session
 				if (chatKey) {
@@ -249,7 +249,7 @@ export class PersonalChannelDispatcher {
 			return resolve(join(this.opts.sessionDir, newSessionId));
 		}
 		const tempSessionId = await this.opts.createNewSession();
-		this.opts.onSessionCreated?.(tempSessionId, channel);
+		await this.opts.onSessionCreated?.(tempSessionId, channel);
 		this.opts.recordSessionChannel(channel, tempSessionId);
 		logger.info({ channel, tempSessionId }, "dispatcher created ephemeral session for message without chatId");
 		return resolve(join(this.opts.sessionDir, tempSessionId));
@@ -260,7 +260,7 @@ export class PersonalChannelDispatcher {
 		if (existing) return existing;
 		const createPromise = (async () => {
 			const newSessionId = await this.opts.createNewSession();
-			this.opts.onSessionCreated?.(newSessionId, channel);
+			await this.opts.onSessionCreated?.(newSessionId, channel);
 			this.setChatSession(chatKey, newSessionId);
 			this.opts.recordSessionChannel(channel, newSessionId);
 			logger.info({ chatKey, newSessionId }, "dispatcher auto-created session");

@@ -158,8 +158,8 @@ export function createPracticeTools(deps: PracticeToolDeps): ToolDefinition[] {
 				workspaceRoot = resolved.workspaceRoot;
 			} else if (deps.registry && deps.getCurrentSessionId) {
 				const sessionId = deps.getCurrentSessionId();
-				workspaceId = deps.registry.getSessionWorkspaceId(sessionId);
-				workspaceRoot = deps.registry.resolveWorkspaceDir(workspaceId);
+				workspaceId = await deps.registry.getSessionWorkspaceIdAsync(sessionId);
+				workspaceRoot = await deps.registry.resolveWorkspaceDirByIdAsync(workspaceId);
 			} else {
 				workspaceId = "unknown";
 				workspaceRoot = null;

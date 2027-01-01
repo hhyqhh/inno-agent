@@ -49,7 +49,6 @@ describe("workspaces security routes", () => {
 		context = {
 			workspaceRegistry: {
 				resolveWorkspaceDirByIdAsync: async (id: string) => (id === "owner" ? wsDir : null),
-				resolveWorkspaceDir: (id: string) => (id === "owner" ? wsDir : null),
 				resolveWorkspaceDirAsync: async (ws: { id: string }) => (ws.id === "owner" ? wsDir : null),
 			},
 			dataDir: join(root, "data"),

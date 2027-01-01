@@ -44,7 +44,7 @@ export function registerPracticeRoutes(app: HttpApp, ctx: PracticeRouteContext) 
 			return honoJson(c, 400, { error: "Invalid terminal dimensions" });
 		}
 		try {
-			const ts = ctx.terminalManager.create({ sessionId, workspaceId: requestedWs, clientTabId, cols, rows });
+			const ts = await ctx.terminalManager.createAsync({ sessionId, workspaceId: requestedWs, clientTabId, cols, rows });
 			return honoJson(c, 201, { id: ts.id, sessionId: ts.sessionId, workspaceId: ts.workspaceId, cwd: ts.cwd, status: "ready" });
 		} catch (err) {
 			logger.error({ err }, "failed to create terminal session");

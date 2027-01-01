@@ -24,7 +24,7 @@ import {
 import { logger } from "../../logger.js";
 import type { RuntimePaths } from "../../runtime.js";
 import {
-	resolveActiveWorkspaceDir,
+	resolveActiveWorkspaceDirAsync,
 	resolveAllowedReadDirs,
 	type WorkspaceContextDeps,
 } from "./workspace-context.js";
@@ -94,7 +94,7 @@ export function registerDomainTools(
 	}
 
 	if (configHolder.current.plugins?.officeEngine?.enabled !== false) {
-		const officeTools = createOfficeTools(() => resolveActiveWorkspaceDir(paths, deps), deps?.unoCaller);
+		const officeTools = createOfficeTools(() => resolveActiveWorkspaceDirAsync(paths, deps), deps?.unoCaller);
 		for (const tool of officeTools) {
 			pi.registerTool(tool);
 		}

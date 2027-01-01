@@ -22,7 +22,7 @@ export interface SqliteDatabase {
 export type DatabaseSyncCtor = new (path: string) => SqliteDatabase;
 
 export const STATE_DB_FILENAME = "state.db";
-export const STATE_DB_SCHEMA_VERSION = 3;
+export const STATE_DB_SCHEMA_VERSION = 4;
 export const DEFAULT_INTERRUPTED_REASON = "Server restarted before turn completed";
 
 export type StateDbWarnHandler = (message: string, err?: unknown) => void;
@@ -106,6 +106,21 @@ export interface WorkspaceFileActivityRow {
 export interface WorkspaceActivitySessionRow {
 	files: WorkspaceFileActivityRow[];
 	trackingIncomplete?: boolean;
+}
+
+export interface WorkspaceStateRow {
+	id: string;
+	name: string;
+	relPath: string;
+	externalPath?: string;
+	icon?: string;
+	purpose?: string;
+	skillNames?: string[];
+	skillScope?: "all" | "selected";
+	linkedWorkspaceIds?: string[];
+	createdAt: string;
+	updatedAt: string;
+	isTemp: boolean;
 }
 
 export type OperationKind = "question" | "permission" | "channel_outbox";
@@ -251,6 +266,37 @@ CREATE TABLE IF NOT EXISTS session_context_usage (
 	session_id TEXT PRIMARY KEY,
 	model_key TEXT,
 	payload_json TEXT NOT NULL,
+	updated_at TEXT NOT NULL
+);
+`;
+
+export const SCHEMA_V4 = `
+CREATE TABLE IF NOT EXISTS workspaces (
+	workspace_id TEXT PRIMARY KEY,
+	name TEXT NOT NULL,
+	rel_path TEXT NOT NULL DEFAULT '',
+	external_path TEXT,
+	icon TEXT,
+	purpose TEXT,
+	skill_names_json TEXT,
+	skill_scope TEXT,
+	linked_workspace_ids_json TEXT,
+	is_temp INTEGER NOT NULL DEFAULT 0,
+	created_at TEXT NOT NULL,
+	updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS session_workspaces (
+	session_id TEXT PRIMARY KEY,
+	workspace_id TEXT NOT NULL,
+	updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_session_workspaces_workspace
+	ON session_workspaces(workspace_id);
+
+CREATE TABLE IF NOT EXISTS workspace_flags (
+	key TEXT PRIMARY KEY,
+	value TEXT NOT NULL,
 	updated_at TEXT NOT NULL
 );
 `;

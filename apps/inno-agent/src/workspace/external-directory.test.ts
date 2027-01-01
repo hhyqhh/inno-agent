@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, 
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { closeStateDb } from "../storage/state-db.js";
 import {
 	copyManagedWorkspaceFilesAsync,
 	DesktopDirectoryGrantStore,
@@ -28,6 +29,7 @@ describe("external-directory guards and migration", () => {
 	});
 
 	afterEach(() => {
+		closeStateDb(dataDir);
 		rmSync(root, { recursive: true, force: true });
 	});
 
@@ -124,7 +126,7 @@ describe("external-directory guards and migration", () => {
 		const registry = new WorkspaceRegistry(workspaceDir, dataDir);
 
 		writeFileSync(join(externalDir, "00_总控台.md"), "keep me");
-		const ws = registry.createWorkspace({ name: "高考", externalPath: externalDir });
+		const ws = await registry.createWorkspaceAsync({ name: "高考", externalPath: externalDir });
 		expect(ws.externalPath).toBe(externalDir);
 
 		const resolved = await registry.resolveWorkspaceDirAsync(ws);
@@ -139,7 +141,7 @@ describe("external-directory guards and migration", () => {
 	it("rebinds managed workspace to external directory and back to managed", async () => {
 		const registry = new WorkspaceRegistry(workspaceDir, dataDir);
 
-		const ws = registry.createWorkspace({ name: "备课" });
+		const ws = await registry.createWorkspaceAsync({ name: "备课" });
 		expect(ws.externalPath).toBeUndefined();
 
 		const bound = await registry.updateWorkspaceLocationAsync(ws.id, externalDir);

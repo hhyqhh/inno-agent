@@ -32,7 +32,6 @@ interface TurnExecutorHost {
 	acquireWorker(sessionId: string, turnId: string, signal: AbortSignal, lane?: ExecutionLane): Promise<WorkerLease>;
 	turns: Pick<TurnController, "registerPending" | "clearPending" | "activate" | "clearActive">;
 	resolveWorkspaceSnapshot?: WorkerPoolOptions["resolveWorkspaceSnapshot"];
-	resolveCwd?: WorkerPoolOptions["resolveCwd"];
 	resolveTargetModel(sessionId: string): TurnTargetModel | undefined;
 }
 
@@ -92,7 +91,7 @@ export class TurnExecutor {
 				: null;
 			if (signal.aborted || lifecycle?.isCancellationRequested?.()) return cancelledBeforeStart();
 
-			const cwd = cwdOverride ?? snapshot?.workspaceDir ?? this.host.resolveCwd?.(sessionPath) ?? undefined;
+			const cwd = cwdOverride ?? snapshot?.workspaceDir ?? undefined;
 			const targetModel = this.host.resolveTargetModel(sessionId);
 			return await this.dispatch(lease.worker, input, {
 				mode: input.mode,

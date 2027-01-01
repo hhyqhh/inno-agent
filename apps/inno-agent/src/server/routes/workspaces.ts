@@ -409,7 +409,7 @@ export function registerWorkspacesRoutes(app: HttpApp, ctx: WorkspacesRouteConte
 				validatedExternalPath = validation.realPath;
 			}
 			const copyFromExternal = Boolean(body.copyFromExternal && validatedExternalPath);
-			const ws = ctx.workspaceRegistry.createWorkspace({
+			const ws = await ctx.workspaceRegistry.createWorkspaceAsync({
 				...settings,
 				name,
 				isTemp,
@@ -445,7 +445,7 @@ export function registerWorkspacesRoutes(app: HttpApp, ctx: WorkspacesRouteConte
 			const name = body.name;
 			if (name !== undefined && (typeof name !== "string" || !name.trim())) throw new Error("Missing name");
 			if (name === undefined && Object.keys(settings).length === 0) throw new Error("Missing workspace changes");
-			const updated = ctx.workspaceRegistry.updateWorkspace(c.req.param("id"), { ...settings, name });
+			const updated = await ctx.workspaceRegistry.updateWorkspaceAsync(c.req.param("id"), { ...settings, name });
 			if (!updated) return honoJson(c, 404, { error: "Workspace not found" });
 			return honoJson(c, 200, updated);
 		} catch (error) {
@@ -534,7 +534,7 @@ export function registerWorkspacesRoutes(app: HttpApp, ctx: WorkspacesRouteConte
 
 		// Bind before touching any file. If the live agent cannot adopt the new
 		// cwd, restore the old binding and leave both workspaces untouched.
-		if (!ctx.workspaceRegistry.bindSession(sessionId, targetWorkspaceId)) {
+		if (!(await ctx.workspaceRegistry.bindSessionAsync(sessionId, targetWorkspaceId))) {
 			return honoJson(c, 404, { error: "Target workspace not found" });
 		}
 
@@ -565,7 +565,7 @@ export function registerWorkspacesRoutes(app: HttpApp, ctx: WorkspacesRouteConte
 		const body = await parseHonoValidatedBody(c, JsonObjectSchema);
 		const workspaceId = typeof body.workspaceId === "string" ? body.workspaceId.trim() : "";
 		if (!workspaceId) return honoJson(c, 400, { error: "Missing workspaceId" });
-		const ok = ctx.workspaceRegistry.bindSession(sessionId, workspaceId);
+		const ok = await ctx.workspaceRegistry.bindSessionAsync(sessionId, workspaceId);
 		if (!ok) return honoJson(c, 404, { error: "Workspace not found" });
 		return honoJson(c, 200, { sessionId, workspaceId });
 	});

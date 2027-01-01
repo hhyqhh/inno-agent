@@ -12,6 +12,7 @@ import { closeL2Memory, getL2Memory } from "../../memory/l2/l2-memory.js";
 import { closeL3Memory, getL3Memory } from "../../memory/l3/l3-memory.js";
 import { WorkspaceRegistry } from "../../workspace/workspace-registry.js";
 import { flushAllJsonWrites } from "../../storage/file-store.js";
+import { closeStateDb, openStateDb } from "../../storage/state-db.js";
 import { resetAgentCommandStoreForTests } from "../../shared/agent-command-store.js";
 import type { SearchResponse } from "../../shared/search.js";
 import {
@@ -35,15 +36,15 @@ describe("global search", () => {
 		writeFileSync(join(ctx.paths.sessionDir, id), entries.map((entry) => JSON.stringify(entry)).join("\n"));
 	};
 
-	beforeEach(() => {
+	beforeEach(async () => {
 		dir = mkdtempSync(join(tmpdir(), "inno-search-"));
 		const paths = resolveRuntimePaths({ home: dir, dataDir: join(dir, "data"), workspaceDir: join(dir, "workspaces") });
 		mkdirSync(paths.sessionDir, { recursive: true });
 		mkdirSync(join(paths.l2DataDir, "wiki", "concepts"), { recursive: true });
 		const workspaceRegistry = new WorkspaceRegistry(paths.workspaceDir, paths.dataDir);
-		workspaceRegistry.ensureBootstrapped();
-		const ws = workspaceRegistry.createWorkspace({ name: "Needle workspace" });
-		workspace = workspaceRegistry.resolveWorkspaceDir(ws.id)!;
+		await workspaceRegistry.ensureBootstrappedAsync();
+		const ws = await workspaceRegistry.createWorkspaceAsync({ name: "Needle workspace" });
+		workspace = (await workspaceRegistry.resolveWorkspaceDirAsync(ws))!;
 		ctx = { dataDir: paths.dataDir, paths, workspaceRegistry };
 		resetAgentCommandStoreForTests();
 	});
@@ -53,8 +54,9 @@ describe("global search", () => {
 		closeL2Memory(ctx.paths.l2DataDir);
 		closeL3Memory(ctx.paths.l3DataDir);
 		resetAgentCommandStoreForTests();
-		// Drain async scheduleJsonWrite calls (e.g. workspaceRegistry.createWorkspace) before removing temp dir.
+		// Drain async scheduleJsonWrite calls before removing temp dir.
 		await flushAllJsonWrites();
+		closeStateDb(ctx.dataDir);
 		rmSync(dir, { recursive: true, force: true });
 	});
 
@@ -68,7 +70,8 @@ describe("global search", () => {
 
 	it("finds actual content across all four categories, including archived conversations", async () => {
 		writeSession("visible.jsonl", [message("q", null, "Needle conversation")]);
-		writeFileSync(join(ctx.paths.sessionDir, "archives.json"), JSON.stringify({ "visible.jsonl": true }));
+		const db = await openStateDb(ctx.dataDir);
+		db!.setSessionArchived("visible.jsonl", true);
 		writeFileSync(join(workspace, "needle.txt"), "file");
 		writeFileSync(join(ctx.paths.l2DataDir, "wiki/concepts/needle.md"), "---\ntitle: Needle knowledge\ntags: [needle]\n---\nNeedle body");
 		const { results } = await search("needle");
@@ -77,8 +80,8 @@ describe("global search", () => {
 	});
 
 	it("ranks exact names first and exposes every match through category pagination", async () => {
-		ctx.workspaceRegistry.createWorkspace({ name: "needle" });
-		for (let i = 0; i < 15; i++) ctx.workspaceRegistry.createWorkspace({ name: `needle ${i}` });
+		await ctx.workspaceRegistry.createWorkspaceAsync({ name: "needle" });
+		for (let i = 0; i < 15; i++) await ctx.workspaceRegistry.createWorkspaceAsync({ name: `needle ${i}` });
 		const { results, total, nextOffset } = await search("  NEEDLE  ", "workspace");
 		expect(results).toHaveLength(12);
 		expect(total).toBe(17);
@@ -159,11 +162,13 @@ describe("global search", () => {
 		expect(results.map((result) => result.path)).toEqual(["needle-visible.txt"]);
 	});
 
-	it("uses asynchronous registry reads even when synchronous registry access is forbidden", async () => {
-		vi.spyOn(ctx.workspaceRegistry, "listWorkspaces").mockImplementation(() => { throw new Error("synchronous read"); });
-		vi.spyOn(ctx.workspaceRegistry, "resolveWorkspaceDir").mockImplementation(() => { throw new Error("synchronous read"); });
+	it("uses asynchronous registry reads when searching workspace files", async () => {
+		const listSpy = vi.spyOn(ctx.workspaceRegistry, "listWorkspacesAsync");
+		const resolveDirSpy = vi.spyOn(ctx.workspaceRegistry, "resolveWorkspaceDirAsync");
 		writeFileSync(join(workspace, "needle.txt"), "file");
 		expect((await search("needle", "file")).results).toHaveLength(1);
+		expect(listSpy).toHaveBeenCalled();
+		expect(resolveDirSpy).toHaveBeenCalled();
 	});
 
 	it("performs the first complete search without synchronous filesystem calls", async () => {
@@ -252,8 +257,8 @@ describe("global search", () => {
 		let now = 1_000_000;
 		vi.spyOn(Date, "now").mockImplementation(() => now);
 		for (let i = 0; i < 40; i++) {
-			const ws = ctx.workspaceRegistry.createWorkspace({ name: `ws-${i}` });
-			const wsDir = ctx.workspaceRegistry.resolveWorkspaceDir(ws.id)!;
+			const ws = await ctx.workspaceRegistry.createWorkspaceAsync({ name: `ws-${i}` });
+			const wsDir = (await ctx.workspaceRegistry.resolveWorkspaceDirAsync(ws))!;
 			writeFileSync(join(wsDir, `needle-${i}.txt`), "x");
 		}
 		await searchWorkspaceFiles(ctx, "needle");
@@ -261,8 +266,8 @@ describe("global search", () => {
 		expect(stats.workspaceFiles).toBeLessThanOrEqual(32);
 
 		now += 4_000;
-		const single = ctx.workspaceRegistry.createWorkspace({ name: "fresh" });
-		const singleDir = ctx.workspaceRegistry.resolveWorkspaceDir(single.id)!;
+		const single = await ctx.workspaceRegistry.createWorkspaceAsync({ name: "fresh" });
+		const singleDir = (await ctx.workspaceRegistry.resolveWorkspaceDirAsync(single))!;
 		writeFileSync(join(singleDir, "fresh-needle.txt"), "x");
 		vi.spyOn(ctx.workspaceRegistry, "listWorkspacesAsync").mockResolvedValueOnce([{ ...single, sessionIds: [] }]);
 		await searchWorkspaceFiles(ctx, "fresh-needle");

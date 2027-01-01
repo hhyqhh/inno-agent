@@ -6,7 +6,8 @@ import { promisify } from "node:util";
 import { logger } from "../logger.js";
 import { parseSkillFrontmatter } from "../shared/skill-frontmatter.js";
 import { readTextAsync, writeTextAsync } from "../storage/file-store.js";
-import { safeJoinReal, slugifySkillName } from "../utils/file-helpers.js";
+import { slugifySkillName } from "../utils/file-helpers.js";
+import { resolveContainedPathAsync } from "../utils/path-safety.js";
 import type { WorkspaceMeta, WorkspaceRegistry } from "../workspace/workspace-registry.js";
 
 const execFileAsync = promisify(execFile);
@@ -232,7 +233,7 @@ export async function installSkillFromExtractedDir(
 	const skillRoot = dirname(skillFile);
 	const rawSkillContent = await readTextAsync(skillFile);
 	const skill = ensureSkillDocument(rawSkillContent, fallbackName);
-	const targetDir = safeJoinReal(targetRoot, skill.name);
+	const targetDir = await resolveContainedPathAsync(targetRoot, skill.name);
 	if (!targetDir) {
 		throw new Error(`Unsafe skill target name: ${skill.name}`);
 	}
@@ -270,7 +271,7 @@ export async function installSkillMarkdown(
 	targetRoot: string,
 ): Promise<{ name: string; filePath: string }> {
 	const skill = ensureSkillDocument(data.toString("utf-8"), basename(fileName, extname(fileName)));
-	const skillDir = safeJoinReal(targetRoot, skill.name);
+	const skillDir = await resolveContainedPathAsync(targetRoot, skill.name);
 	if (!skillDir) {
 		throw new Error(`Unsafe skill target name: ${skill.name}`);
 	}
@@ -359,16 +360,16 @@ export async function importWorkspaceZip(
 			|| presetName
 			|| (contentRoot !== extractDir ? basename(contentRoot).trim() : "")
 			|| fallbackName;
-		const ws = workspaceRegistry.createWorkspace({ name: wsName });
+		const ws = await workspaceRegistry.createWorkspaceAsync({ name: wsName });
 		try {
-			const destDir = workspaceRegistry.resolveWorkspaceDir(ws.id);
+			const destDir = await workspaceRegistry.resolveWorkspaceDirAsync(ws);
 			if (!destDir) {
 				throw new Error(`Failed to resolve workspace dir for ${ws.id}`);
 			}
 			await copyWorkspaceImportContentsAsync(contentRoot, destDir);
 		} catch (err) {
 			// Roll back the newly registered workspace if file copy fails so no orphan entry remains.
-			workspaceRegistry.deleteWorkspace(ws.id, { removeFiles: true });
+			await workspaceRegistry.deleteWorkspaceAsync(ws.id, { removeFiles: true });
 			throw err;
 		}
 		logger.info({ workspaceId: ws.id, fileName }, "imported workspace from zip archive");

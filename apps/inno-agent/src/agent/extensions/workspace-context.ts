@@ -60,15 +60,15 @@ export interface WorkspaceContextDeps {
  * Server: maps the current session id → workspace via the registry.
  * CLI / no registry: falls back to the runtime workspace root.
  */
-export function resolveActiveWorkspaceDir(paths: RuntimePaths, deps?: WorkspaceContextDeps): string {
+export async function resolveActiveWorkspaceDirAsync(paths: RuntimePaths, deps?: WorkspaceContextDeps): Promise<string> {
 	const snapshotDir = deps?.getTurnWorkspaceSnapshot?.()?.workspaceDir;
 	if (snapshotDir) return snapshotDir;
 	if (deps?.workspaceRegistry && deps.getCurrentSessionId) {
 		try {
 			const sessionId = deps.getCurrentSessionId();
 			if (sessionId) {
-				const workspaceId = deps.workspaceRegistry.getSessionWorkspaceId(sessionId);
-				const dir = deps.workspaceRegistry.resolveWorkspaceDir(workspaceId);
+				const workspaceId = await deps.workspaceRegistry.getSessionWorkspaceIdAsync(sessionId);
+				const dir = await deps.workspaceRegistry.resolveWorkspaceDirByIdAsync(workspaceId);
 				if (dir) return dir;
 			}
 		} catch (err) {
@@ -79,7 +79,7 @@ export function resolveActiveWorkspaceDir(paths: RuntimePaths, deps?: WorkspaceC
 }
 
 export async function resolveAllowedReadDirs(paths: RuntimePaths, deps?: WorkspaceContextDeps): Promise<string[]> {
-	const activeDir = resolveActiveWorkspaceDir(paths, deps);
+	const activeDir = await resolveActiveWorkspaceDirAsync(paths, deps);
 	const dirs = [
 		activeDir,
 		join(paths.dataDir, "downloads"),
@@ -474,7 +474,7 @@ export function registerWorkspaceContextHook(
 		//    as a hidden `custom` message appended after the current turn's user
 		//    message so `[Tools + System + Historical Messages 1..N-1]` remains
 		//    byte-identical and preserves upstream LLM KV prefix caches.
-		const workspaceDir = resolveActiveWorkspaceDir(paths, deps);
+		const workspaceDir = await resolveActiveWorkspaceDirAsync(paths, deps);
 		const activeWorkspaceContext = await buildWorkspaceContextSectionsAsync(workspaceDir);
 
 		const snapshot = deps?.getTurnWorkspaceSnapshot?.() ?? null;
@@ -518,7 +518,7 @@ export function registerWorkspaceContextHook(
 		// Generative UI activates for any model when explicitly switched on in
 		// a web session (unless this turn is an automatic plain-Markdown
 		// fallback retry after a fatal card failure). Keep the static system
-		// prompt light (~450 B) and toggle `openui_guide` / `validate_openui`
+		// prompt light and toggle `openui_guide` / `render_openui`
 		// dynamically so idle or non-web turns pay zero tool-schema overhead.
 		const generativeUiEnabled = isGenerativeUiEnabled(configHolder.current);
 		const allowGenerativeUi =

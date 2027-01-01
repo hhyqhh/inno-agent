@@ -10,7 +10,7 @@
   - **Cache invalidation**: `size:mtimeMs` stamps (`getFileRevision`, `getFileRevisionAsync`).
   - **Hot-path constraint**: Request-time routes and helpers must use `*Async` APIs only (guarded by `server/routes/no-sync-fs.test.ts` and Biome `noRestrictedImports`).
 - **`state-db.ts`** (`StateDb` over `node:sqlite`, `<dataDir>/state.db`):
-  - Unified Master-owned runtime SQLite database (with one-time legacy JSON sidecar import), persisting: `turn_ledger` (in-flight turn tracking & crash recovery `recoverInterruptedTurns()`), `operation_ledger` (idempotent settlement for `question` / `permission` / channel outbox), `session_topics`, `session_channels`, `session_archives`, `session_context_usage`, and `workspace_file_access`.
+  - Unified Master-owned runtime SQLite database (with one-time legacy JSON sidecar import), persisting: `turn_ledger` (in-flight turn tracking & crash recovery `recoverInterruptedTurns()`), `operation_ledger` (idempotent settlement for `question` / `permission` / channel outbox), `workspaces`, `session_workspaces`, `workspace_flags`, `session_topics`, `session_channels`, `session_questions`, `session_archives`, `session_context_usage`, and `workspace_activity_sessions` / `workspace_file_activities`.
   - `StateDb` is operational runtime state, **not** a fourth memory layer.
 
 ---

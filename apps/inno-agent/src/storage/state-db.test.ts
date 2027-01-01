@@ -324,4 +324,69 @@ describe("StateDb (node:sqlite)", () => {
 		db.deleteSessionContextUsage("s1.jsonl");
 		expect(db.getSessionContextUsage("s1.jsonl")).toBeNull();
 	});
+
+	it("imports legacy workspace registry and session mappings and mutates workspaces atomically", async () => {
+		mkdirSync(join(dataDir, "workspaces"), { recursive: true });
+		mkdirSync(join(dataDir, "sessions"), { recursive: true });
+		writeFileSync(
+			join(dataDir, "workspaces", "registry.json"),
+			JSON.stringify({
+				workspaces: [
+					{
+						id: "ws-legacy",
+						name: "Legacy Workspace",
+						relPath: "legacy-a1b2c3d4",
+						icon: "book",
+						skillScope: "selected",
+						skillNames: ["notes"],
+						linkedWorkspaceIds: ["ws-linked"],
+						isTemp: false,
+						createdAt: "2026-01-01T00:00:00.000Z",
+						updatedAt: "2026-01-02T00:00:00.000Z",
+					},
+					{
+						id: "ws-linked",
+						name: "Linked Workspace",
+						relPath: "linked-11223344",
+						isTemp: false,
+						createdAt: "2026-01-01T00:00:00.000Z",
+						updatedAt: "2026-01-01T00:00:00.000Z",
+					},
+				],
+				migratedUnboundToDefault: true,
+			}),
+		);
+		writeFileSync(
+			join(dataDir, "sessions", "workspaces.json"),
+			JSON.stringify({
+				"s-legacy.jsonl": "ws-legacy",
+				"s-linked.jsonl": "ws-linked",
+			}),
+		);
+
+		const db = await openStateDb(dataDir);
+		expect(db).not.toBeNull();
+		if (!db) return;
+
+		expect(db.hasLegacyImport("workspaces/registry.json")).toBe(true);
+		expect(db.hasLegacyImport("sessions/workspaces.json")).toBe(true);
+		expect(db.workspaces.get("ws-legacy")).toMatchObject({
+			name: "Legacy Workspace",
+			icon: "book",
+			skillScope: "selected",
+			skillNames: ["notes"],
+			linkedWorkspaceIds: ["ws-linked"],
+		});
+		expect(db.workspaces.getSessionWorkspaceId("s-legacy.jsonl")).toBe("ws-legacy");
+
+		// Re-binding fails cleanly when workspace does not exist.
+		expect(db.workspaces.bindSession("s-x.jsonl", "missing-ws")).toBe(false);
+		expect(db.workspaces.hasSessionMapping("s-x.jsonl")).toBe(false);
+
+		// Deleting linked workspace clears both dangling linkedWorkspaceIds and bound sessions atomically.
+		const deleted = db.workspaces.deleteAtomic("ws-linked");
+		expect(deleted?.id).toBe("ws-linked");
+		expect(db.workspaces.get("ws-legacy")?.linkedWorkspaceIds).toEqual([]);
+		expect(db.workspaces.getSessionWorkspaceId("s-linked.jsonl")).toBeNull();
+	});
 });

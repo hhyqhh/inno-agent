@@ -86,10 +86,10 @@ const OFFICE_NAMESPACE = {
 const DEFAULT_OFFICE_OUTLINE_MAX_CHARS = 24_000;
 const HARD_MAX_OFFICE_OUTLINE_CHARS = 80_000;
 
-export function createOfficeTools(getWorkspaceDir: () => string, unoCaller?: UnoCaller): ToolDefinition[] {
+export function createOfficeTools(getWorkspaceDir: () => Promise<string> | string, unoCaller?: UnoCaller): ToolDefinition[] {
 	const getUno = (): UnoCaller => unoCaller ?? getUnoSidecar();
 	async function resolveWorkspacePath(filePath: string): Promise<{ path: string } | { error: string }> {
-		const resolvedPath = filePath.trim() ? await resolveContainedPathAsync(getWorkspaceDir(), filePath) : null;
+		const resolvedPath = filePath.trim() ? await resolveContainedPathAsync(await getWorkspaceDir(), filePath) : null;
 		if (!resolvedPath) return { error: `路径不在当前工作区内，已拒绝：${filePath}。请使用当前工作区内的路径。` };
 		return { path: resolvedPath };
 	}
@@ -99,7 +99,7 @@ export function createOfficeTools(getWorkspaceDir: () => string, unoCaller?: Uno
 	const owned = new Map<string, { workspace: string; path: string }>();
 	async function checkHandle(docId: string): Promise<boolean> {
 		const entry = owned.get(docId);
-		return !!entry && entry.workspace === getWorkspaceDir()
+		return !!entry && entry.workspace === (await getWorkspaceDir())
 			&& !!(await resolveContainedPathAsync(entry.workspace, entry.path));
 	}
 	function handleRejected() {
@@ -223,7 +223,7 @@ export function createOfficeTools(getWorkspaceDir: () => string, unoCaller?: Uno
 			const resolved = await resolveWorkspacePath(String(rawPath ?? ""));
 			if ("error" in resolved) return textResult(resolved.error, { error: "path_rejected" });
 			const sidecar = getUno();
-			const workspace = getWorkspaceDir();
+			const workspace = await getWorkspaceDir();
 			const opened = await sidecar.call<{ docId: string; kind: string; path: string }>(
 				"open", { path: resolved.path, readOnly: readOnly === true });
 			if (!opened.ok) return textResult(formatFailure("open", opened), { error: opened.error });

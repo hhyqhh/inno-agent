@@ -1,39 +1,42 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { flushAllJsonWrites } from "../storage/file-store.js";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { closeStateDb, openStateDb } from "../storage/state-db.js";
 import { TEMP_WORKSPACE_ID, WorkspaceRegistry } from "./workspace-registry.js";
 
-describe("WorkspaceRegistry linked workspaces", () => {
+describe("WorkspaceRegistry StateDb & async lifecycle", () => {
 	let root: string;
+	let dataDir: string;
 	let registry: WorkspaceRegistry;
 
-	beforeEach(() => {
+	beforeEach(async () => {
 		root = mkdtempSync(join(tmpdir(), "inno-ws-links-"));
-		registry = new WorkspaceRegistry(join(root, "workspaces"), join(root, "data"));
-		registry.ensureBootstrapped();
+		dataDir = join(root, "data");
+		registry = new WorkspaceRegistry(join(root, "workspaces"), dataDir);
+		await registry.ensureBootstrappedAsync();
 	});
 
-	afterEach(async () => {
-		await flushAllJsonWrites();
+	afterEach(() => {
+		vi.restoreAllMocks();
+		closeStateDb(dataDir);
 		rmSync(root, { recursive: true, force: true });
 	});
 
 	it("resolves linked workspace directories and related session IDs for a session", async () => {
-		const bank = registry.createWorkspace({ name: "题库", purpose: "历年真题与例题" });
-		const templates = registry.createWorkspace({ name: "模板" });
-		const unrelated = registry.createWorkspace({ name: "无关空间" });
-		const main = registry.createWorkspace({
+		const bank = await registry.createWorkspaceAsync({ name: "题库", purpose: "历年真题与例题" });
+		const templates = await registry.createWorkspaceAsync({ name: "模板" });
+		const unrelated = await registry.createWorkspaceAsync({ name: "无关空间" });
+		const main = await registry.createWorkspaceAsync({
 			name: "数学备课",
 			purpose: "准备课堂练习",
 			linkedWorkspaceIds: [bank.id, templates.id],
 		});
 
-		registry.bindSession("s-active.jsonl", main.id);
-		registry.bindSession("s-main-old.jsonl", main.id);
-		registry.bindSession("s-bank.jsonl", bank.id);
-		registry.bindSession("s-unrelated.jsonl", unrelated.id);
+		expect(await registry.bindSessionAsync("s-active.jsonl", main.id)).toBe(true);
+		expect(await registry.bindSessionAsync("s-main-old.jsonl", main.id)).toBe(true);
+		expect(await registry.bindSessionAsync("s-bank.jsonl", bank.id)).toBe(true);
+		expect(await registry.bindSessionAsync("s-unrelated.jsonl", unrelated.id)).toBe(true);
 
 		const ctx = await registry.getSessionWorkspaceContext("s-active.jsonl");
 		expect(ctx).toBeDefined();
@@ -42,91 +45,134 @@ describe("WorkspaceRegistry linked workspaces", () => {
 			{ id: bank.id, name: "题库", purpose: "历年真题与例题" },
 			{ id: templates.id, name: "模板", purpose: undefined },
 		]);
-		expect(ctx!.linkedWorkspaces[0].absDir).toBe(registry.resolveWorkspaceDir(bank.id));
+		expect(ctx!.linkedWorkspaces[0].absDir).toBe(await registry.resolveWorkspaceDirAsync(bank));
 		expect(new Set(ctx!.relatedSessionIds)).toEqual(new Set(["s-main-old.jsonl", "s-bank.jsonl"]));
 	});
 
 	it("cleans dangling linkedWorkspaceIds when a referenced workspace is deleted", async () => {
-		const bank = registry.createWorkspace({ name: "题库" });
-		const templates = registry.createWorkspace({ name: "模板" });
-		const main = registry.createWorkspace({
+		const bank = await registry.createWorkspaceAsync({ name: "题库" });
+		const templates = await registry.createWorkspaceAsync({ name: "模板" });
+		const main = await registry.createWorkspaceAsync({
 			name: "数学备课",
 			linkedWorkspaceIds: [bank.id, templates.id],
 		});
-		registry.bindSession("s-active.jsonl", main.id);
+		await registry.bindSessionAsync("s-active.jsonl", main.id);
 
-		expect(registry.deleteWorkspace(bank.id)).toBe(true);
+		expect(await registry.deleteWorkspaceAsync(bank.id)).toBe(true);
 
-		const updated = registry.getWorkspace(main.id);
+		const updated = await registry.getWorkspaceAsync(main.id);
 		expect(updated?.linkedWorkspaceIds).toEqual([templates.id]);
 
 		const ctx = await registry.getSessionWorkspaceContext("s-active.jsonl");
 		expect(ctx?.linkedWorkspaces.map((w) => w.id)).toEqual([templates.id]);
 	});
 
-	it("persists cached mutations asynchronously so a fresh registry reloads them", async () => {
-		const ws = registry.createWorkspace({ name: "物理实验" });
-		registry.bindSession("s-cache.jsonl", ws.id);
-		expect(registry.getSessionWorkspaceId("s-cache.jsonl")).toBe(ws.id);
+	it("awaits persistence directly so fresh registry instances immediately read committed mutations", async () => {
+		const ws = await registry.createWorkspaceAsync({ name: "物理实验" });
+		expect(await registry.bindSessionAsync("s-cache.jsonl", ws.id)).toBe(true);
+		expect(await registry.getSessionWorkspaceIdAsync("s-cache.jsonl")).toBe(ws.id);
 
-		await flushAllJsonWrites();
-		const reloaded = new WorkspaceRegistry(join(root, "workspaces"), join(root, "data"));
-		expect(reloaded.getSessionWorkspaceId("s-cache.jsonl")).toBe(ws.id);
-		expect(reloaded.getWorkspace(ws.id)?.name).toBe("物理实验");
+		const externalDir = join(root, "ext-physics");
+		mkdirSync(externalDir, { recursive: true });
+		const moved = await registry.updateWorkspaceLocationAsync(ws.id, externalDir);
+		expect(moved?.externalPath).toBe(externalDir);
+
+		const reloaded = new WorkspaceRegistry(join(root, "workspaces"), dataDir);
+		expect(await reloaded.getSessionWorkspaceIdAsync("s-cache.jsonl")).toBe(ws.id);
+		expect(await reloaded.getWorkspaceAsync(ws.id)).toMatchObject({
+			name: "物理实验",
+			externalPath: externalDir,
+		});
 	});
 
-	it("preserves concurrent updates across separate WorkspaceRegistry instances and reloads external writes", async () => {
-		await flushAllJsonWrites();
-		const peer = new WorkspaceRegistry(join(root, "workspaces"), join(root, "data"));
-		const wsA = registry.createWorkspace({ name: "进程A空间" });
-		const wsB = peer.createWorkspace({ name: "进程B空间" });
-		registry.bindSession("s-a.jsonl", wsA.id);
-		peer.bindSession("s-b.jsonl", wsB.id);
+	it("shares committed updates immediately across separate WorkspaceRegistry instances", async () => {
+		const peer = new WorkspaceRegistry(join(root, "workspaces"), dataDir);
+		const wsA = await registry.createWorkspaceAsync({ name: "进程A空间" });
+		const wsB = await peer.createWorkspaceAsync({ name: "进程B空间" });
+		await registry.bindSessionAsync("s-a.jsonl", wsA.id);
+		await peer.bindSessionAsync("s-b.jsonl", wsB.id);
 
-		await flushAllJsonWrites();
-
-		// Both registries must see both workspaces and both session bindings via revision invalidation.
-		expect(registry.getWorkspace(wsB.id)?.name).toBe("进程B空间");
-		expect(peer.getWorkspace(wsA.id)?.name).toBe("进程A空间");
-		expect(registry.getSessionWorkspaceId("s-b.jsonl")).toBe(wsB.id);
-		expect(peer.getSessionWorkspaceId("s-a.jsonl")).toBe(wsA.id);
+		expect((await registry.getWorkspaceAsync(wsB.id))?.name).toBe("进程B空间");
+		expect((await peer.getWorkspaceAsync(wsA.id))?.name).toBe("进程A空间");
+		expect(await registry.getSessionWorkspaceIdAsync("s-b.jsonl")).toBe(wsB.id);
+		expect(await peer.getSessionWorkspaceIdAsync("s-a.jsonl")).toBe(wsA.id);
 	});
 
-	it("falls back dangling session bindings to tmp across sync/async lookups and listings", async () => {
-		const active = registry.createWorkspace({ name: "有效工作区" });
-		registry.bindSession("s-valid.jsonl", active.id);
-		await flushAllJsonWrites();
+	it("falls back dangling session bindings to tmp across legacy import and live lists", async () => {
+		const legacyRoot = mkdtempSync(join(tmpdir(), "inno-ws-legacy-"));
+		const legacyDataDir = join(legacyRoot, "data");
+		const legacyWsDir = join(legacyRoot, "workspaces");
+		try {
+			mkdirSync(join(legacyDataDir, "workspaces"), { recursive: true });
+			mkdirSync(join(legacyDataDir, "sessions"), { recursive: true });
+			writeFileSync(
+				join(legacyDataDir, "workspaces", "registry.json"),
+				JSON.stringify({
+					workspaces: [{
+						id: "ws-valid",
+						name: "有效工作区",
+						relPath: "valid-1234",
+						createdAt: "2026-01-01T00:00:00.000Z",
+						updatedAt: "2026-01-01T00:00:00.000Z",
+						isTemp: false,
+					}],
+				}),
+				"utf8",
+			);
+			writeFileSync(
+				join(legacyDataDir, "sessions", "workspaces.json"),
+				JSON.stringify({ "s-valid.jsonl": "ws-valid", "s-dangling.jsonl": "deleted-ws" }),
+				"utf8",
+			);
 
-		// Simulate a crash/manual edit leaving a session bound to a non-existent workspace id.
-		const sessionsDir = join(root, "data", "sessions");
-		mkdirSync(sessionsDir, { recursive: true });
-		writeFileSync(
-			join(sessionsDir, "workspaces.json"),
-			JSON.stringify({ "s-valid.jsonl": active.id, "s-dangling.jsonl": "deleted-ws" }),
-			"utf8",
-		);
+			const fresh = new WorkspaceRegistry(legacyWsDir, legacyDataDir);
+			await fresh.ensureBootstrappedAsync();
+			expect(await fresh.getSessionWorkspaceIdAsync("s-valid.jsonl")).toBe("ws-valid");
+			expect(await fresh.getSessionWorkspaceIdAsync("s-dangling.jsonl")).toBe(TEMP_WORKSPACE_ID);
 
-		const fresh = new WorkspaceRegistry(join(root, "workspaces"), join(root, "data"));
-		expect(fresh.getSessionWorkspaceId("s-dangling.jsonl")).toBe(TEMP_WORKSPACE_ID);
-		expect(await fresh.getSessionWorkspaceIdAsync("s-dangling.jsonl")).toBe(TEMP_WORKSPACE_ID);
-
-		const allSessionIds = ["s-valid.jsonl", "s-dangling.jsonl", "s-unbound.jsonl"];
-		const syncTmp = fresh.listWorkspaces(allSessionIds).find((w) => w.id === TEMP_WORKSPACE_ID);
-		const asyncTmp = (await fresh.listWorkspacesAsync(allSessionIds)).find((w) => w.id === TEMP_WORKSPACE_ID);
-		expect(syncTmp?.sessionIds).toEqual(["s-dangling.jsonl", "s-unbound.jsonl"]);
-		expect(asyncTmp?.sessionIds).toEqual(["s-dangling.jsonl", "s-unbound.jsonl"]);
+			const allSessionIds = ["s-valid.jsonl", "s-dangling.jsonl", "s-unbound.jsonl"];
+			const tmpRow = (await fresh.listWorkspacesAsync(allSessionIds)).find((w) => w.id === TEMP_WORKSPACE_ID);
+			expect(tmpRow?.sessionIds).toEqual(["s-dangling.jsonl", "s-unbound.jsonl"]);
+		} finally {
+			closeStateDb(legacyDataDir);
+			rmSync(legacyRoot, { recursive: true, force: true });
+		}
 	});
 
 	it("persists workspace icon on create/update and rejects invalid or temp icon ids", async () => {
-		const ws = registry.createWorkspace({ name: "论文精读", icon: "book" });
+		const ws = await registry.createWorkspaceAsync({ name: "论文精读", icon: "book" });
 		expect(ws.icon).toBe("book");
-		expect(registry.updateWorkspace(ws.id, { icon: "cube" })?.icon).toBe("cube");
-		expect(registry.updateWorkspace(ws.id, { icon: "classic-plan" })?.icon).toBe("classic-plan");
-		expect(() => registry.createWorkspace({ name: "Bad", icon: "temp" as never })).toThrow(/icon/);
-		expect(() => registry.updateWorkspace(ws.id, { icon: "invalid" as never })).toThrow(/icon/);
+		expect((await registry.updateWorkspaceAsync(ws.id, { icon: "cube" }))?.icon).toBe("cube");
+		expect((await registry.updateWorkspaceAsync(ws.id, { icon: "classic-plan" }))?.icon).toBe("classic-plan");
+		await expect(registry.createWorkspaceAsync({ name: "Bad", icon: "temp" as never })).rejects.toThrow(/icon/);
+		await expect(registry.updateWorkspaceAsync(ws.id, { icon: "invalid" as never })).rejects.toThrow(/icon/);
 
-		await flushAllJsonWrites();
-		const reloaded = new WorkspaceRegistry(join(root, "workspaces"), join(root, "data"));
-		expect(reloaded.getWorkspace(ws.id)?.icon).toBe("classic-plan");
+		const reloaded = new WorkspaceRegistry(join(root, "workspaces"), dataDir);
+		expect((await reloaded.getWorkspaceAsync(ws.id))?.icon).toBe("classic-plan");
+	});
+
+	it("surfaces persistence failures instead of returning false-positive success", async () => {
+		// 1. StateDb write failure propagates directly from bindSessionAsync.
+		const ws = await registry.createWorkspaceAsync({ name: "FailSafe" });
+		const db = await openStateDb(dataDir);
+		expect(db).not.toBeNull();
+		const spy = vi.spyOn(db!.workspaces, "bindSession").mockImplementationOnce(() => {
+			throw new Error("SQLITE_READONLY");
+		});
+		await expect(registry.bindSessionAsync("s-fail.jsonl", ws.id)).rejects.toThrow(/SQLITE_READONLY/);
+		expect(spy).toHaveBeenCalledTimes(1);
+		expect(await registry.getSessionWorkspaceIdAsync("s-fail.jsonl")).toBe(TEMP_WORKSPACE_ID);
+
+		// 2. Fallback JSON persistence failure when dataDir cannot be written also rejects cleanly.
+		const blockedRoot = mkdtempSync(join(tmpdir(), "inno-ws-unwritable-"));
+		const blockedDataPath = join(blockedRoot, "data-is-a-file");
+		writeFileSync(blockedDataPath, "blocker", "utf8");
+		try {
+			const broken = new WorkspaceRegistry(join(blockedRoot, "workspaces"), blockedDataPath);
+			await expect(broken.createWorkspaceAsync({ name: "Blocked" })).rejects.toThrow();
+		} finally {
+			closeStateDb(blockedDataPath);
+			rmSync(blockedRoot, { recursive: true, force: true });
+		}
 	});
 });

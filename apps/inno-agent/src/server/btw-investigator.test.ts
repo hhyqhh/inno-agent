@@ -46,14 +46,14 @@ describe("btw-investigator", () => {
 		await mkdir(paths.workspaceDir, { recursive: true });
 
 		const registry = new WorkspaceRegistry(paths.workspaceDir, paths.dataDir);
-		registry.ensureBootstrapped();
-		const wsOther = registry.createWorkspace({ name: "Other Project" });
-		const wsLinked = registry.createWorkspace({ name: "Linked Reference" });
-		const wsCurrent = registry.createWorkspace({ name: "Current Study" });
+		await registry.ensureBootstrappedAsync();
+		const wsOther = await registry.createWorkspaceAsync({ name: "Other Project" });
+		const wsLinked = await registry.createWorkspaceAsync({ name: "Linked Reference" });
+		const wsCurrent = await registry.createWorkspaceAsync({ name: "Current Study" });
 
-		const dirOther = registry.resolveWorkspaceDir(wsOther.id)!;
-		const dirLinked = registry.resolveWorkspaceDir(wsLinked.id)!;
-		const dirCurrent = registry.resolveWorkspaceDir(wsCurrent.id)!;
+		const dirOther = (await registry.resolveWorkspaceDirAsync(wsOther))!;
+		const dirLinked = (await registry.resolveWorkspaceDirAsync(wsLinked))!;
+		const dirCurrent = (await registry.resolveWorkspaceDirAsync(wsCurrent))!;
 
 		await writeFile(join(dirOther, "bayesian-notes.md"), "OTHER_WORKSPACE_CONTENT", "utf-8");
 		await writeFile(join(dirLinked, "bayesian-guide.md"), "LINKED_WORKSPACE_CONTENT", "utf-8");

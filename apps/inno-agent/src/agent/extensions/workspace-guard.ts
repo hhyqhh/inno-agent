@@ -23,7 +23,7 @@ import { isGuardedSubagentTool } from "../../shared/subagent-tools.js";
 import { logger } from "../../logger.js";
 import type { RuntimePaths } from "../../runtime.js";
 import { findExistingAncestor, isWithin } from "../../utils/path-safety.js";
-import { resolveActiveWorkspaceDir, type WorkspaceContextDeps } from "./workspace-context.js";
+import { resolveActiveWorkspaceDirAsync, type WorkspaceContextDeps } from "./workspace-context.js";
 
 export interface WorkspaceGuardDeps extends WorkspaceContextDeps {
 	permissionBridge?: PermissionBridge;
@@ -153,7 +153,10 @@ export function registerWorkspaceGuards(
 		// `web-search.json`, `pi-literature-review/config.json`, `mcp-adapter.json`,
 		// `auth.json`, `models.json`) under any custom `INNO_CONFIG_DIR` from `read`.
 		if (event.toolName === "read" && typeof event.input?.path === "string") {
-			const workspaceDir = resolveActiveWorkspaceDir(paths, deps);
+			const workspaceDir = deps?.getTurnWorkspaceSnapshot?.()?.workspaceDir
+				?? (deps?.workspaceRegistry && deps?.getCurrentSessionId
+					? await resolveActiveWorkspaceDirAsync(paths, deps)
+					: paths.workspaceDir);
 			if (isPathInsideConfigDir(paths.configDir, workspaceDir, event.input.path)) {
 				logger.warn({ toolName: "read" }, "blocked direct read inside runtime configDir");
 				return {
@@ -212,7 +215,10 @@ export function registerWorkspaceGuards(
 			return { block: true, reason: targets.reason };
 		}
 
-		const workspaceDir = resolveActiveWorkspaceDir(paths, deps);
+		const workspaceDir = deps?.getTurnWorkspaceSnapshot?.()?.workspaceDir
+			?? (deps?.workspaceRegistry && deps?.getCurrentSessionId
+				? await resolveActiveWorkspaceDirAsync(paths, deps)
+				: paths.workspaceDir);
 		const dangerousRelativePaths: Array<{ relativePath: string; reason?: string }> = [];
 
 		for (const requestedPath of targets.paths) {

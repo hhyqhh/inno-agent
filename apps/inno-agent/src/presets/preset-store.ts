@@ -1,7 +1,6 @@
-import { readdir } from "node:fs/promises";
+import { mkdir, readdir, readFile, stat, writeFile } from "node:fs/promises";
 import { readTextAsync } from "../storage/file-store.js";
 import { resolveContainedPathAsync } from "../utils/path-safety.js";
-import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import type { RuntimePaths } from "../runtime.js";
 import type { WorkspaceMeta, WorkspaceRegistry } from "../workspace/workspace-registry.js";
@@ -91,10 +90,19 @@ function parsePresetMeta(rawText: string, id: string): PresetMeta | null {
 	}
 }
 
-function readPresetMeta(dir: string, id: string): PresetMeta | null {
-	const metaPath = join(dir, "preset.json");
-	if (!existsSync(metaPath)) return null;
-	return parsePresetMeta(readFileSync(metaPath, "utf-8"), id);
+async function pathExistsAsync(path: string): Promise<boolean> {
+	try {
+		await stat(path);
+		return true;
+	} catch {
+		return false;
+	}
+}
+
+async function readPresetMetaAsync(dir: string, id: string): Promise<PresetMeta | null> {
+	const text = await readTextAsync(join(dir, "preset.json"));
+	if (text === null) return null;
+	return parsePresetMeta(text, id);
 }
 
 async function listPresetsFromRoots(roots: string[]): Promise<PresetMeta[]> {
@@ -193,14 +201,14 @@ async function ensurePresetCached(
 	}
 	const root = presetsDir(paths);
 	const cacheDir = join(root, id);
-	const cachedMetaExists = existsSync(join(cacheDir, "preset.json"));
+	const cachedMetaExists = await pathExistsAsync(join(cacheDir, "preset.json"));
 	if (cachedMetaExists && !forceRefresh) {
 		return cacheDir;
 	}
 	// Try the remote hub first.
 	try {
 		await source.downloadItem("presets", id, cacheDir);
-		if (!existsSync(join(cacheDir, "preset.json"))) {
+		if (!(await pathExistsAsync(join(cacheDir, "preset.json")))) {
 			throw new Error(`Preset "${id}" did not provide a preset.json`);
 		}
 		logger.info({ presetId: id, cacheDir }, "cached remote preset");
@@ -209,10 +217,10 @@ async function ensurePresetCached(
 		// Fall back to a preset bundled with the app, if one exists. Lets the
 		// shipped templates work offline / before the hub has them.
 		const bundledDir = join(bundledPresetsDir(paths), id);
-		if (existsSync(join(bundledDir, "preset.json"))) {
-			copyPresetContents(bundledDir, cacheDir);
-			// copyPresetContents skips preset.json, so copy it explicitly.
-			writeFileSync(join(cacheDir, "preset.json"), readFileSync(join(bundledDir, "preset.json")));
+		if (await pathExistsAsync(join(bundledDir, "preset.json"))) {
+			await copyPresetContentsAsync(bundledDir, cacheDir);
+			// copyPresetContentsAsync skips preset.json, so copy it explicitly.
+			await writeFile(join(cacheDir, "preset.json"), await readFile(join(bundledDir, "preset.json")));
 			logger.info({ presetId: id, cacheDir }, "seeded preset from bundled copy (remote unavailable)");
 			return cacheDir;
 		}
@@ -272,16 +280,16 @@ export async function ensurePresetAvailable(
  * Uses file-by-file read/write (not cpSync) for robustness against
  * asar-unpacked paths in Electron packaged builds. Skips `preset.json`.
  */
-function copyPresetContents(sourceDir: string, targetDir: string): void {
-	if (!existsSync(targetDir)) mkdirSync(targetDir, { recursive: true });
-	for (const entry of readdirSync(sourceDir, { withFileTypes: true })) {
+async function copyPresetContentsAsync(sourceDir: string, targetDir: string): Promise<void> {
+	await mkdir(targetDir, { recursive: true });
+	for (const entry of await readdir(sourceDir, { withFileTypes: true })) {
 		if (entry.name === "__MACOSX" || entry.name === ".DS_Store" || entry.name === "preset.json") continue;
 		const source = join(sourceDir, entry.name);
 		const target = join(targetDir, entry.name);
 		if (entry.isDirectory()) {
-			copyPresetContents(source, target);
+			await copyPresetContentsAsync(source, target);
 		} else if (entry.isFile()) {
-			writeFileSync(target, readFileSync(source));
+			await writeFile(target, await readFile(source));
 		}
 	}
 }
@@ -293,11 +301,11 @@ function copyPresetContents(sourceDir: string, targetDir: string): void {
  * together. The preset must already be present in the local cache (call
  * `ensurePresetCached` first). Throws on an unknown/invalid preset.
  */
-export function instantiatePreset(
+export async function instantiatePresetAsync(
 	paths: RuntimePaths,
 	registry: WorkspaceRegistry,
 	presetId: string,
-): WorkspaceMeta {
+): Promise<WorkspaceMeta> {
 	const id = presetId.trim();
 	if (!isValidPresetId(id)) {
 		throw new Error(`Invalid preset id: ${presetId}`);
@@ -306,23 +314,29 @@ export function instantiatePreset(
 	const srcDir = join(root, id);
 	// Confirm the resolved dir stays under the cache root (defence in depth).
 	const rel = relative(root, srcDir);
-	if (rel.startsWith("..") || !existsSync(srcDir) || !statSync(srcDir).isDirectory()) {
+	let isDirectory = false;
+	try {
+		isDirectory = !rel.startsWith("..") && (await stat(srcDir)).isDirectory();
+	} catch {
+		isDirectory = false;
+	}
+	if (!isDirectory) {
 		throw new Error(`Preset not found in cache: ${presetId}`);
 	}
-	const meta = readPresetMeta(srcDir, id);
+	const meta = await readPresetMetaAsync(srcDir, id);
 	if (!meta) {
 		throw new Error(`Preset metadata invalid: ${presetId}`);
 	}
 
-	const { ws, created } = registry.ensurePresetWorkspace(id, meta.name);
-	const destDir = registry.resolveWorkspaceDir(ws.id);
+	const { ws, created } = await registry.ensurePresetWorkspaceAsync(id, meta.name);
+	const destDir = await registry.resolveWorkspaceDirAsync(ws);
 	if (!destDir) {
 		throw new Error(`Failed to resolve workspace dir for ${ws.id}`);
 	}
 	// Only seed the preset's files on first creation so later opens don't clobber
 	// the user's edits / conversation artifacts in that workspace.
 	if (created) {
-		copyPresetContents(srcDir, destDir);
+		await copyPresetContentsAsync(srcDir, destDir);
 		logger.info({ presetId: id, workspaceId: ws.id }, "instantiated preset workspace");
 	} else {
 		logger.info({ presetId: id, workspaceId: ws.id }, "reused existing preset workspace");

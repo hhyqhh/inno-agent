@@ -79,7 +79,6 @@ export class WorkerPoolExecutor implements AgentExecutor {
 			turns: this.turns,
 			acquireWorker: (sid, turnId, signal, lane) => this.pool.acquire(sid, { turnId, signal, lane }),
 			resolveWorkspaceSnapshot: options.resolveWorkspaceSnapshot,
-			resolveCwd: options.resolveCwd,
 			resolveTargetModel: (sid) => this.resolveTargetModelForSession(sid),
 		});
 	}

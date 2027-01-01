@@ -43,8 +43,6 @@ export interface WorkerPoolOptions {
 	waitTimeoutMs?: number;
 	/** Override worker script path (defaults to compiled `agent/worker-entry.js`). */
 	workerEntryPath?: string;
-	/** Optional resolver mapping sessionPath -> workspace cwd when caller omits cwdOverride. */
-	resolveCwd?: (sessionPath: string) => string | null;
 	/** Optional Master-side resolver supplying an immutable per-turn workspace security snapshot. */
 	resolveWorkspaceSnapshot?: (
 		sessionId: string,

@@ -17,7 +17,7 @@ export interface SkillGeneratorToolDeps {
 	skillsDir: string;
 	l3Memory: L3Memory;
 	isL3Enabled: () => boolean;
-	getWorkspaceDir: () => string;
+	getWorkspaceDir: () => Promise<string> | string;
 	onSkillsChanged?: () => void;
 }
 
@@ -49,7 +49,7 @@ const SKILL_GENERATOR_NAMESPACE = {
 } as const;
 
 export function createSkillGeneratorTools(deps: SkillGeneratorToolDeps): ToolDefinition[] {
-	const rootFor = (scope: SkillScope) => scope === "workspace" ? join(deps.getWorkspaceDir(), ".skills") : deps.skillsDir;
+	const rootFor = async (scope: SkillScope) => scope === "workspace" ? join(await deps.getWorkspaceDir(), ".skills") : deps.skillsDir;
 
 	const inspectTool = defineInnoTool({
 		name: "skill_generator_inspect",
@@ -64,7 +64,7 @@ export function createSkillGeneratorTools(deps: SkillGeneratorToolDeps): ToolDef
 		}),
 		async execute(_toolCallId, params) {
 			const scope = params.scope ?? "global";
-			const rootDir = rootFor(scope);
+			const rootDir = await rootFor(scope);
 			if (!params.name) {
 				const names = listSkillNames(rootDir);
 				return textResult([
@@ -158,7 +158,7 @@ export function createSkillGeneratorTools(deps: SkillGeneratorToolDeps): ToolDef
 			const operation = params.operation ?? (params.method === "evolution" ? "revise" : "create");
 			try {
 				const result = saveGeneratedSkill({
-					rootDir: rootFor(scope), name: params.name, content: params.content, method: params.method,
+					rootDir: await rootFor(scope), name: params.name, content: params.content, method: params.method,
 					operation, confirmed: true, evidence: params.evidence, feedback: params.feedback, changeSummary: params.changeSummary,
 				});
 				try { deps.onSkillsChanged?.(); } catch { /* reload remains available from the skills panel */ }

@@ -122,13 +122,13 @@ export interface ChannelToolsDeps {
  * Resolve the active session's workspace directory. Falls back to the runtime
  * workspace root when no registry/session mapping is available (CLI mode).
  */
-function resolveWorkspaceDir(deps: ChannelToolsDeps): string {
+async function resolveWorkspaceDirAsync(deps: ChannelToolsDeps): Promise<string> {
 	if (deps.workspaceRegistry && deps.getCurrentSessionId) {
 		try {
 			const sessionId = deps.getCurrentSessionId();
 			if (sessionId) {
-				const workspaceId = deps.workspaceRegistry.getSessionWorkspaceId(sessionId);
-				const dir = deps.workspaceRegistry.resolveWorkspaceDir(workspaceId);
+				const workspaceId = await deps.workspaceRegistry.getSessionWorkspaceIdAsync(sessionId);
+				const dir = await deps.workspaceRegistry.resolveWorkspaceDirByIdAsync(workspaceId);
 				if (dir) return dir;
 			}
 		} catch (err) {
@@ -256,7 +256,7 @@ export function createChannelTools(deps: ChannelToolsDeps): ToolDefinition[] {
 			}
 
 			// Resolve and validate the file path within the workspace (including symlink containment).
-			const workspaceDir = resolveWorkspaceDir(deps);
+			const workspaceDir = await resolveWorkspaceDirAsync(deps);
 			const resolved = params.filePath.trim()
 				? await resolveContainedPathAsync(workspaceDir, params.filePath.trim())
 				: null;

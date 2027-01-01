@@ -48,7 +48,7 @@ import {
 	buildLinkedWorkspaceSkillsSection,
 	formatLinkedWorkspacesSection,
 	registerWorkspaceContextHook,
-	resolveActiveWorkspaceDir,
+	resolveActiveWorkspaceDirAsync,
 	resolveAllowedReadDirs,
 } from "./extensions/workspace-context.js";
 import { registerWorkspaceGuards } from "./extensions/workspace-guard.js";
@@ -209,7 +209,7 @@ export function createInnoExtension(
 			getCurrentSessionId: deps?.getCurrentSessionId,
 			recordChannelInteraction: deps?.recordChannelInteraction,
 			onSkillsChanged: deps?.onSkillsChanged,
-			getActiveWorkspaceDir: () => resolveActiveWorkspaceDir(paths, deps),
+			getActiveWorkspaceDir: () => resolveActiveWorkspaceDirAsync(paths, deps),
 			getAllowedReadDirs: () => resolveAllowedReadDirs(paths, deps),
 			l2IndexWriter: deps?.l2IndexWriter,
 		});
@@ -235,7 +235,7 @@ export function createInnoExtension(
 			description: bashDescription,
 			parameters: bashParameters as unknown as typeof baseBashTool.parameters,
 			execute: async (id, params, signal, onUpdate, ctx) => {
-				const effectiveCwd = ctx?.cwd || resolveActiveWorkspaceDir(paths, deps);
+				const effectiveCwd = ctx?.cwd || await resolveActiveWorkspaceDirAsync(paths, deps);
 				const scopedBash = effectiveCwd === paths.workspaceDir
 					? baseBashTool
 					: createBashTool(effectiveCwd, { spawnHook: bashEnvHook });

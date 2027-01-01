@@ -18,7 +18,7 @@ export interface AgentCapabilityContext {
 	getCurrentSessionId?: () => string;
 	recordChannelInteraction?: (channel: ChannelName) => void;
 	onSkillsChanged?: () => void;
-	getActiveWorkspaceDir: () => string;
+	getActiveWorkspaceDir: () => Promise<string> | string;
 	getAllowedReadDirs?: () => Promise<string[]> | string[];
 	/** Optional L2 retrieval-index writer override (Master HostRpc proxy in workers). */
 	l2IndexWriter?: L2IndexWriter;

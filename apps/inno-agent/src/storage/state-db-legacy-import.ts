@@ -17,6 +17,8 @@ const LEGACY_IMPORT_SOURCES = [
 	"sessions/questions.json",
 	"sessions/archives.json",
 	"sessions/workspace-activity.json",
+	"workspaces/registry.json",
+	"sessions/workspaces.json",
 ] as const;
 
 export type WriteTransactionRunner = <T>(fn: () => T) => T;
@@ -161,6 +163,68 @@ function importLegacyWorkspaceActivityObject(db: SqliteDatabase, data: unknown):
 	return count;
 }
 
+function importLegacyWorkspacesRegistryObject(db: SqliteDatabase, data: unknown): number {
+	if (!isPlainRecord(data)) return 0;
+	let count = 0;
+	const now = new Date().toISOString();
+	const wsStmt = db.prepare(`
+		INSERT OR IGNORE INTO workspaces (
+			workspace_id, name, rel_path, external_path, icon, purpose,
+			skill_names_json, skill_scope, linked_workspace_ids_json,
+			is_temp, created_at, updated_at
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	`);
+	const items = Array.isArray(data.workspaces) ? data.workspaces : [];
+	for (const raw of items) {
+		if (!isPlainRecord(raw) || typeof raw.id !== "string" || !raw.id || typeof raw.name !== "string") continue;
+		const skillNames = Array.isArray(raw.skillNames)
+			? raw.skillNames.filter((s): s is string => typeof s === "string")
+			: null;
+		const linkedIds = Array.isArray(raw.linkedWorkspaceIds)
+			? raw.linkedWorkspaceIds.filter((s): s is string => typeof s === "string")
+			: null;
+		const skillScope = raw.skillScope === "all" || raw.skillScope === "selected" ? raw.skillScope : null;
+		const createdAt = typeof raw.createdAt === "string" && raw.createdAt ? raw.createdAt : now;
+		const updatedAt = typeof raw.updatedAt === "string" && raw.updatedAt ? raw.updatedAt : createdAt;
+		const res = wsStmt.run(
+			raw.id,
+			raw.name,
+			typeof raw.relPath === "string" ? raw.relPath : "",
+			typeof raw.externalPath === "string" && raw.externalPath ? raw.externalPath : null,
+			typeof raw.icon === "string" && raw.icon ? raw.icon : null,
+			typeof raw.purpose === "string" ? raw.purpose : null,
+			skillNames !== null ? JSON.stringify(skillNames) : null,
+			skillScope,
+			linkedIds !== null ? JSON.stringify(linkedIds) : null,
+			raw.isTemp === true ? 1 : 0,
+			createdAt,
+			updatedAt,
+		);
+		count += res.changes;
+	}
+	if (data.migratedUnboundToDefault === true) {
+		db.prepare("INSERT OR IGNORE INTO workspace_flags(key, value, updated_at) VALUES (?, ?, ?)")
+			.run("migrated_unbound_to_default", "1", now);
+	}
+	return count;
+}
+
+function importLegacySessionWorkspacesObject(db: SqliteDatabase, data: unknown): number {
+	if (!isPlainRecord(data)) return 0;
+	let count = 0;
+	const now = new Date().toISOString();
+	const stmt = db.prepare(`
+		INSERT OR IGNORE INTO session_workspaces(session_id, workspace_id, updated_at)
+		VALUES (?, ?, ?)
+	`);
+	for (const [sessionId, workspaceId] of Object.entries(data)) {
+		if (!sessionId || typeof workspaceId !== "string" || !workspaceId) continue;
+		const res = stmt.run(sessionId, workspaceId, now);
+		count += res.changes;
+	}
+	return count;
+}
+
 function applyLegacyImport(
 	db: SqliteDatabase,
 	runInWriteTransaction: WriteTransactionRunner,
@@ -186,6 +250,12 @@ function applyLegacyImport(
 				break;
 			case "sessions/workspace-activity.json":
 				count = importLegacyWorkspaceActivityObject(db, parsed);
+				break;
+			case "workspaces/registry.json":
+				count = importLegacyWorkspacesRegistryObject(db, parsed);
+				break;
+			case "sessions/workspaces.json":
+				count = importLegacySessionWorkspacesObject(db, parsed);
 				break;
 		}
 		recordLegacyImport(db, sourceKey, count);

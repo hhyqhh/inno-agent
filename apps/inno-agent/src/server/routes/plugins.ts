@@ -104,7 +104,7 @@ async function isForbiddenOfficeEnginePath(
 	if (workspaceRegistry) {
 		try {
 			for (const ws of await workspaceRegistry.listWorkspacesAsync()) {
-				const dir = workspaceRegistry.resolveWorkspaceDir(ws.id);
+				const dir = await workspaceRegistry.resolveWorkspaceDirAsync(ws);
 				if (dir) roots.add(dir);
 			}
 		} catch {
@@ -301,7 +301,7 @@ async function buildPluginsOverview(
 			restartRequired: false,
 			activation: "immediate",
 			tools: [...GENERATIVE_UI_TOOL_NAMES],
-			surfaces: ["openui-lang-fence"],
+			surfaces: ["openui-tool-card", "openui-lang-fence"],
 			source: {
 				project: "OpenUI (@openuidev/intelligent-ui-library)",
 				author: "Thesys",

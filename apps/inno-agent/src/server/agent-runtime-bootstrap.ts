@@ -200,17 +200,12 @@ export async function initializeAgentRuntime(
 			remoteTools: remoteToolDescriptors,
 			mcpTools: () => mcpHub?.getRemoteToolDescriptors() ?? [],
 			onRefreshMasterProviders: (nextConfig) => refreshConfiguredProviders(nextConfig),
-			resolveCwd: (sessionPath) => {
-				const sessionId = basename(sessionPath);
-				const wsId = workspaceRegistry.getSessionWorkspaceId(sessionId);
-				return workspaceRegistry.resolveWorkspaceDir(wsId) ?? null;
-			},
 			resolveWorkspaceSnapshot: async (sessionId, _sessionPath, cwdOverride): Promise<TurnWorkspaceSnapshot> => {
 				const wsContext = await workspaceRegistry.getSessionWorkspaceContext(sessionId);
-				const workspaceId = wsContext?.workspace.id ?? workspaceRegistry.getSessionWorkspaceId(sessionId);
+				const workspaceId = wsContext?.workspace.id ?? await workspaceRegistry.getSessionWorkspaceIdAsync(sessionId);
 				const resolvedDir = cwdOverride
 					?? (wsContext ? await workspaceRegistry.resolveWorkspaceDirAsync(wsContext.workspace) : null)
-					?? workspaceRegistry.resolveWorkspaceDir(workspaceId)
+					?? await workspaceRegistry.resolveWorkspaceDirByIdAsync(workspaceId)
 					?? paths.workspaceDir;
 				let latestRunSummary: string | undefined;
 				try {
@@ -326,10 +321,10 @@ export async function initializeAgentRuntime(
 		await mkdir(channelsDataDir, { recursive: true });
 		const dispatcher = new PersonalChannelDispatcher({
 			channelRegistry,
-			runPromptInSession: (sessionPath, prompt, images) => {
+			runPromptInSession: async (sessionPath, prompt, images) => {
 				const sid = basename(sessionPath);
-				const wsId = workspaceRegistry.getSessionWorkspaceId(sid);
-				const wsRoot = workspaceRegistry.resolveWorkspaceDir(wsId) ?? paths.workspaceDir;
+				const wsId = await workspaceRegistry.getSessionWorkspaceIdAsync(sid);
+				const wsRoot = await workspaceRegistry.resolveWorkspaceDirByIdAsync(wsId) ?? paths.workspaceDir;
 				return getTurnOrchestrator().runManagedTurn({
 					source: "channel",
 					sessionPath,
@@ -339,10 +334,10 @@ export async function initializeAgentRuntime(
 					workspaceRoot: wsRoot,
 				});
 			},
-			runPromptStreamingInSession: (sessionPath, prompt, onEvent, images) => {
+			runPromptStreamingInSession: async (sessionPath, prompt, onEvent, images) => {
 				const sid = basename(sessionPath);
-				const wsId = workspaceRegistry.getSessionWorkspaceId(sid);
-				const wsRoot = workspaceRegistry.resolveWorkspaceDir(wsId) ?? paths.workspaceDir;
+				const wsId = await workspaceRegistry.getSessionWorkspaceIdAsync(sid);
+				const wsRoot = await workspaceRegistry.resolveWorkspaceDirByIdAsync(wsId) ?? paths.workspaceDir;
 				return getTurnOrchestrator().runManagedTurn({
 					source: "channel",
 					sessionPath,
@@ -359,10 +354,10 @@ export async function initializeAgentRuntime(
 			createNewSession: () => createEmptySessionFile({ sessionDir: paths.sessionDir, cwd: paths.workspaceDir }),
 			recordSessionChannel: (ch, sid?) => sessionMetaStore.recordCurrentSessionChannel(ch as SessionChannel, sid, { setOriginIfEmpty: true }),
 			maybeAutoGenerateTopic: sessionMetaStore.maybeAutoGenerateTopic,
-			onSessionCreated: (sessionId, channel) => {
+			onSessionCreated: async (sessionId, channel) => {
 				try {
-					const ws = workspaceRegistry.ensureChannelWorkspace(channel);
-					workspaceRegistry.bindSession(sessionId, ws.id);
+					const ws = await workspaceRegistry.ensureChannelWorkspaceAsync(channel);
+					await workspaceRegistry.bindSessionAsync(sessionId, ws.id);
 				} catch (err) {
 					logger.warn({ err }, `[sessions] failed to bind channel session ${sessionId}`);
 				}
@@ -374,14 +369,14 @@ export async function initializeAgentRuntime(
 
 		configureJobSessionCreator(async (job) => {
 			const requestedWorkspaceId = typeof job.workspaceId === "string" ? job.workspaceId.trim() : "";
-			if (requestedWorkspaceId && !workspaceRegistry.getWorkspace(requestedWorkspaceId)) {
+			if (requestedWorkspaceId && !(await workspaceRegistry.getWorkspaceAsync(requestedWorkspaceId))) {
 				throw new Error(`指定的工作区（${requestedWorkspaceId}）已不存在，请在定时任务设置中重新选择工作区。`);
 			}
 			const targetWorkspaceId = requestedWorkspaceId
-				|| (workspaceRegistry.getWorkspace(DEFAULT_WORKSPACE_ID) ? DEFAULT_WORKSPACE_ID : TEMP_WORKSPACE_ID);
-			const cwd = workspaceRegistry.resolveWorkspaceDir(targetWorkspaceId) ?? paths.workspaceDir;
+				|| ((await workspaceRegistry.getWorkspaceAsync(DEFAULT_WORKSPACE_ID)) ? DEFAULT_WORKSPACE_ID : TEMP_WORKSPACE_ID);
+			const cwd = await workspaceRegistry.resolveWorkspaceDirByIdAsync(targetWorkspaceId) ?? paths.workspaceDir;
 			const sessionId = await createEmptySessionFile({ sessionDir: paths.sessionDir, cwd });
-			workspaceRegistry.bindSession(sessionId, targetWorkspaceId);
+			await workspaceRegistry.bindSessionAsync(sessionId, targetWorkspaceId);
 			sessionMetaStore.recordCurrentSessionChannel("scheduler", sessionId, { setOriginIfEmpty: true });
 			return resolve(join(paths.sessionDir, sessionId));
 		});
@@ -393,15 +388,15 @@ export async function initializeAgentRuntime(
 			checkInStore,
 			createSession: async (job) => {
 				const requestedWorkspaceId = typeof job.workspaceId === "string" ? job.workspaceId.trim() : "";
-				if (requestedWorkspaceId && !workspaceRegistry.getWorkspace(requestedWorkspaceId)) {
+				if (requestedWorkspaceId && !(await workspaceRegistry.getWorkspaceAsync(requestedWorkspaceId))) {
 					throw new Error(`指定的工作区（${requestedWorkspaceId}）已不存在，请在定时任务设置中重新选择工作区。`);
 				}
 				try {
 					const id = await createEmptySessionFile({ sessionDir: paths.sessionDir, cwd: paths.workspaceDir });
 					const targetWorkspaceId = requestedWorkspaceId
-						|| (workspaceRegistry.getWorkspace(DEFAULT_WORKSPACE_ID) ? DEFAULT_WORKSPACE_ID : "");
+						|| ((await workspaceRegistry.getWorkspaceAsync(DEFAULT_WORKSPACE_ID)) ? DEFAULT_WORKSPACE_ID : "");
 					if (targetWorkspaceId) {
-						workspaceRegistry.bindSession(id, targetWorkspaceId);
+						await workspaceRegistry.bindSessionAsync(id, targetWorkspaceId);
 					}
 					sessionMetaStore.recordCurrentSessionChannel("scheduler", id, { setOriginIfEmpty: true });
 					const sessionPath = sessionFileFromId(paths.sessionDir, id);

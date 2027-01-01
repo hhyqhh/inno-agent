@@ -91,7 +91,7 @@ describe("POST /api/runs/:id/archive L2 indexing", () => {
 	});
 
 	it("validates terminal session cols and rows bounds", async () => {
-		const create = vi.fn((opts: { sessionId: string; workspaceId: string }) => ({
+		const createAsync = vi.fn(async (opts: { sessionId: string; workspaceId: string }) => ({
 			id: "term-1",
 			sessionId: opts.sessionId,
 			workspaceId: opts.workspaceId,
@@ -99,7 +99,7 @@ describe("POST /api/runs/:id/archive L2 indexing", () => {
 		}));
 		const app = routeTestApp((router) => registerPracticeRoutes(router, {
 			l2DataDir,
-			terminalManager: { create } as unknown as TerminalSessionManager,
+			terminalManager: { createAsync } as unknown as TerminalSessionManager,
 			runRecordStore: {} as RunRecordStore,
 			workspaceRegistry: { getSessionWorkspaceIdAsync: async () => "ws-1" } as unknown as WorkspaceRegistry,
 		}));
@@ -114,10 +114,10 @@ describe("POST /api/runs/:id/archive L2 indexing", () => {
 			const res = await requestJson(app, "POST", "/api/terminal/sessions", invalid);
 			expect(res.status).toBe(400);
 		}
-		expect(create).not.toHaveBeenCalled();
+		expect(createAsync).not.toHaveBeenCalled();
 
 		const ok = await requestJson(app, "POST", "/api/terminal/sessions", { sessionId: "s1", cols: 120, rows: 30 });
 		expect(ok.status).toBe(201);
-		expect(create).toHaveBeenCalledWith(expect.objectContaining({ cols: 120, rows: 30 }));
+		expect(createAsync).toHaveBeenCalledWith(expect.objectContaining({ cols: 120, rows: 30 }));
 	});
 });

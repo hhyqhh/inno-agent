@@ -316,12 +316,12 @@ export function createServerApp(options: ServerAppOptions): ServerApp {
 			checkInStore = new CheckInStore(dataDir, config.scheduler?.timezone, jobStore);
 			channelRegistry = new ChannelRegistry(join(dataDir, "channels", "default-targets.json"));
 			workspaceRegistry = new WorkspaceRegistry(paths.workspaceDir, dataDir);
-			workspaceRegistry.ensureBootstrapped();
+			await workspaceRegistry.ensureBootstrappedAsync();
 			try {
 				const sessionFiles = await readdir(paths.sessionDir)
 					.then((entries) => entries.filter((f) => f.endsWith(".jsonl")))
 					.catch(() => [] as string[]);
-				workspaceRegistry.migrateUnboundSessions(sessionFiles, DEFAULT_WORKSPACE_ID);
+				await workspaceRegistry.migrateUnboundSessionsAsync(sessionFiles, DEFAULT_WORKSPACE_ID);
 			} catch (err) {
 				logger.warn({ err }, "[sessions] unbound-session migration failed");
 			}
@@ -471,7 +471,7 @@ export function createServerApp(options: ServerAppOptions): ServerApp {
 			const sessionPath = await sessionFileFromIdAsync(paths.sessionDir, sessionId);
 			return sessionPath && await fileExistsAsync(sessionPath) ? sessionPath : null;
 		},
-		workspaceExists: (workspaceId) => Boolean(workspaceRegistry.getWorkspace(workspaceId)),
+		workspaceExists: async (workspaceId) => Boolean(await workspaceRegistry.getWorkspaceAsync(workspaceId)),
 		recordJobRunSession: sessionMetaStore.recordJobRunSession,
 		turnSessionDeps: {
 			get workspaceRegistry() { return workspaceRegistry; },

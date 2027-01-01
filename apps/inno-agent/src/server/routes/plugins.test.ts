@@ -171,7 +171,7 @@ describe("plugins routes", () => {
 			plugins: Array<{ id: string; enabled: boolean; tools: string[]; config?: { generativeUiCapabilities?: Record<string, boolean> } }>;
 		};
 		expect(before.plugins.find((p) => p.id === "generative-ui")?.enabled).toBe(false);
-		expect(before.plugins.find((p) => p.id === "generative-ui")?.tools).toEqual(["openui_guide", "validate_openui"]);
+		expect(before.plugins.find((p) => p.id === "generative-ui")?.tools).toEqual(["openui_guide", "render_openui"]);
 		expect(before.plugins.find((p) => p.id === "generative-ui")?.config?.generativeUiCapabilities).toEqual({
 			htmlView: false,
 			externalMedia: false,
@@ -312,7 +312,7 @@ describe("plugins routes", () => {
 			scheduleSkillsReload: vi.fn(),
 			workspaceRegistry: {
 				listWorkspacesAsync: async () => [{ id: "ws-1" }],
-				resolveWorkspaceDir: (id: string) => (id === "ws-1" ? "/test/workspaces/ws-1" : ""),
+				resolveWorkspaceDirAsync: async (ws: { id: string }) => (ws.id === "ws-1" ? "/test/workspaces/ws-1" : null),
 			} as unknown as import("../../workspace/workspace-registry.js").WorkspaceRegistry,
 		}));
 

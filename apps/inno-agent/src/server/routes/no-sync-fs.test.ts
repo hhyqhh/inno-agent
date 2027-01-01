@@ -60,9 +60,14 @@ describe("request-path sync I/O guard", () => {
 		join(SERVER_DIR, "attachments-store.ts"),
 		join(SERVER_DIR, "trace-store.ts"),
 		join(SERVER_DIR, "session-metadata-store.ts"),
+		join(SERVER_DIR, "sessions-helpers.ts"),
+		join(SERVER_DIR, "archive-importer.ts"),
 		join(SERVER_DIR, "btw-store.ts"),
 		join(SRC_DIR, "content-source", "bundle-source.ts"),
 		join(SRC_DIR, "mcp", "mcp-config-store.ts"),
+		join(SRC_DIR, "presets", "preset-store.ts"),
+		join(SRC_DIR, "workspace", "workspace-registry.ts"),
+		join(SRC_DIR, "workspace", "workspace-registry-helpers.ts"),
 	];
 
 	const BANNED_SYNC_CONFIG_HELPERS = [
@@ -89,6 +94,22 @@ describe("request-path sync I/O guard", () => {
 		"writeBtwState",
 		"clearSessionBtw",
 		"loadedSkillsForTrace",
+		"instantiatePreset",
+		"ensureBootstrapped",
+		"ensureChannelWorkspace",
+		"ensurePresetWorkspace",
+		"migrateUnboundSessions",
+		"createWorkspace",
+		"updateWorkspace",
+		"deleteWorkspace",
+		"listWorkspaces",
+		"getWorkspace",
+		"resolveWorkspaceDir",
+		"getSessionWorkspaceId",
+		"isSessionBound",
+		"bindSession",
+		"unbindSession",
+		"touchWorkspace",
 	];
 	const BANNED_SYNC_ROUTE_CALL_PATTERN = new RegExp(`\\b(${BANNED_SYNC_ROUTE_STORE_CALLS.join("|")})\\s*\\(`, "g");
 

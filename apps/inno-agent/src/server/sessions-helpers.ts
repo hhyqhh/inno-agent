@@ -173,9 +173,16 @@ function fallbackChannelFromWorkspace(boundWorkspaceId?: string): SessionChannel
 	return "web";
 }
 
-export function boundWorkspaceIdFor(workspaceRegistry: WorkspaceRegistry, sessionId: string): string | undefined {
-	return workspaceRegistry.isSessionBound(sessionId)
-		? workspaceRegistry.getSessionWorkspaceId(sessionId)
+export async function boundWorkspaceIdForAsync(
+	workspaceRegistry: WorkspaceRegistry,
+	sessionId: string,
+	sessionWorkspaceMap?: Record<string, string> | null,
+): Promise<string | undefined> {
+	if (sessionWorkspaceMap && typeof sessionWorkspaceMap === "object") {
+		return Object.hasOwn(sessionWorkspaceMap, sessionId) ? sessionWorkspaceMap[sessionId] : undefined;
+	}
+	return await workspaceRegistry.isSessionBoundAsync(sessionId)
+		? workspaceRegistry.getSessionWorkspaceIdAsync(sessionId)
 		: undefined;
 }
 
@@ -210,12 +217,19 @@ export function withRecordedTopic(summary: SessionSummary, metadata: SessionTopi
 	return { ...summary, name: topic, hasTopic: true, topicPendingUpgrade };
 }
 
-export function bindCliSessionWorkspace(workspaceRegistry: WorkspaceRegistry, summary: SessionSummary): SessionSummary {
+export async function bindCliSessionWorkspaceAsync(
+	workspaceRegistry: WorkspaceRegistry,
+	summary: SessionSummary,
+	sessionWorkspaceMap?: Record<string, string> | null,
+): Promise<SessionSummary> {
 	if (summary.origin !== "cli") return summary;
 	try {
-		if (!workspaceRegistry.isSessionBound(summary.id)) {
-			const ws = workspaceRegistry.ensureChannelWorkspace("cli");
-			workspaceRegistry.bindSession(summary.id, ws.id);
+		const alreadyBound = sessionWorkspaceMap && typeof sessionWorkspaceMap === "object"
+			? Object.hasOwn(sessionWorkspaceMap, summary.id)
+			: await workspaceRegistry.isSessionBoundAsync(summary.id);
+		if (!alreadyBound) {
+			const ws = await workspaceRegistry.ensureChannelWorkspaceAsync("cli");
+			await workspaceRegistry.bindSessionAsync(summary.id, ws.id);
 		}
 	} catch {
 		// best-effort — never fail the listing on a binding hiccup

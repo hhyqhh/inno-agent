@@ -90,10 +90,9 @@ it("keeps separate queued sessions in the listing while an older session waits f
 	const queuedSessionIds: string[] = [];
 	const ctx = {
 		workspaceRegistry: {
-			getSessionWorkspaceId: () => TEMP_WORKSPACE_ID,
 			getSessionWorkspaceIdAsync: async () => TEMP_WORKSPACE_ID,
-			isSessionBound: () => false,
-			resolveWorkspaceDir: () => dir,
+			isSessionBoundAsync: async () => false,
+			getSessionMapSnapshotAsync: async () => ({}),
 			resolveWorkspaceDirByIdAsync: async () => dir,
 		},
 		dataDir: dir,
@@ -247,10 +246,9 @@ it("surfaces unfinished turns on /api/chat/queue and /api/sessions while excludi
 
 	const ctx = {
 		workspaceRegistry: {
-			getSessionWorkspaceId: () => TEMP_WORKSPACE_ID,
 			getSessionWorkspaceIdAsync: async () => TEMP_WORKSPACE_ID,
-			isSessionBound: () => false,
-			resolveWorkspaceDir: () => dir,
+			isSessionBoundAsync: async () => false,
+			getSessionMapSnapshotAsync: async () => ({}),
 			resolveWorkspaceDirByIdAsync: async () => dir,
 		},
 		dataDir: dir,

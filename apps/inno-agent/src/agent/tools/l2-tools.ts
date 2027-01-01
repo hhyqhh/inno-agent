@@ -84,7 +84,7 @@ export function createL2Tools(
 	l2DataDir: string,
 	isEnabled?: () => boolean,
 	l2Memory: L2Memory = getL2Memory(l2DataDir),
-	getActiveWorkspaceDir?: () => string,
+	getActiveWorkspaceDir?: () => Promise<string> | string,
 	getAllowedReadDirs?: () => Promise<readonly string[]> | readonly string[],
 	indexWriter: L2IndexWriter = l2Memory,
 ): ToolDefinition[] {
@@ -149,7 +149,7 @@ export function createL2Tools(
 
 			if (isFileType && params.filePath) {
 				// File-based: parse with LiteParse
-				const workspaceDir = getActiveWorkspaceDir?.() || process.env.INNO_WORKSPACE_DIR || process.cwd();
+				const workspaceDir = (await getActiveWorkspaceDir?.()) || process.env.INNO_WORKSPACE_DIR || process.cwd();
 				const extraDirs = getAllowedReadDirs ? await getAllowedReadDirs() : [];
 				const containedPath = await resolveAllowedReadPathAsync(params.filePath, [workspaceDir, ...extraDirs]);
 				if (!containedPath) {

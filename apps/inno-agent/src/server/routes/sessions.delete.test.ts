@@ -24,10 +24,10 @@ beforeEach(() => {
 		deleteSessionChannel: vi.fn(),
 		updateSessionQuestionMetadata: vi.fn(async () => {}),
 		workspaceRegistry: {
-			getSessionWorkspaceId: vi.fn(() => null),
+			getSessionWorkspaceIdAsync: vi.fn(async () => null),
 			isOnlyTempSessionOwner: vi.fn(() => false),
-			unbindSession: vi.fn(),
-			deleteWorkspaceAsync: vi.fn(),
+			unbindSessionAsync: vi.fn(async () => {}),
+			deleteWorkspaceAsync: vi.fn(async () => true),
 		},
 	} as unknown as SessionsRouteContext;
 });

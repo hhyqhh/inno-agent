@@ -14,7 +14,7 @@ import {
 	PRESET_UNAVAILABLE_CODE,
 	PresetUnavailableError,
 	ensurePresetAvailable,
-	instantiatePreset,
+	instantiatePresetAsync,
 } from "../../presets/preset-store.js";
 import type { RuntimePaths } from "../../runtime.js";
 import type { SessionContextUsage } from "../../shared/context-usage.js";
@@ -56,8 +56,8 @@ import {
 	type UpdateSessionQuestionMetadata,
 } from "../../shared/session-model.js";
 import {
-	bindCliSessionWorkspace,
-	boundWorkspaceIdFor,
+	bindCliSessionWorkspaceAsync,
+	boundWorkspaceIdForAsync,
 	fileExistsAsync,
 	mapWithLimit,
 	readSessionArchiveMetadataFallbackAsync,
@@ -239,14 +239,19 @@ export function registerSessionsRoutes(app: HttpApp, ctx: SessionsRouteContext) 
 			}
 			return (await resolveParsedSession(filePath))?.summary;
 		});
-		const sessions = rawSummaries
-			.filter((summary): summary is SessionSummary => Boolean(summary))
-			.map((summary) => withRecordedChannels(
-				summary,
-				channelMetadata,
-				sessionWorkspaceMap ? sessionWorkspaceMap[summary.id] : boundWorkspaceIdFor(ctx.workspaceRegistry, summary.id),
-			))
-			.map((summary) => bindCliSessionWorkspace(ctx.workspaceRegistry, summary))
+		const withChannels = await Promise.all(
+			rawSummaries
+				.filter((summary): summary is SessionSummary => Boolean(summary))
+				.map(async (summary) => withRecordedChannels(
+					summary,
+					channelMetadata,
+					await boundWorkspaceIdForAsync(ctx.workspaceRegistry, summary.id, sessionWorkspaceMap),
+				)),
+		);
+		const cliBound = await Promise.all(
+			withChannels.map((summary) => bindCliSessionWorkspaceAsync(ctx.workspaceRegistry, summary, sessionWorkspaceMap)),
+		);
+		const sessions = cliBound
 			.map((summary) => withRecordedTopic(summary, topicMetadata))
 			.map((summary) => {
 				// A queued first message hasn't reached the session file yet.
@@ -289,7 +294,7 @@ export function registerSessionsRoutes(app: HttpApp, ctx: SessionsRouteContext) 
 			resolveTopicMetadata(),
 		]);
 		const summary = withRecordedTopic(
-			withRecordedChannels(parsed.summary, channelMetadata, boundWorkspaceIdFor(ctx.workspaceRegistry, parsed.summary.id)),
+			withRecordedChannels(parsed.summary, channelMetadata, await boundWorkspaceIdForAsync(ctx.workspaceRegistry, parsed.summary.id)),
 			topicMetadata,
 		);
 		const md = sessionToMarkdown(summary, parsed.messages);
@@ -375,7 +380,7 @@ export function registerSessionsRoutes(app: HttpApp, ctx: SessionsRouteContext) 
 		const withAttachments = await mergeSessionAttachmentsAsync(dataDir, sessionId, parsed.messages);
 		const withTraces = await mergeSessionTracesAsync(dataDir, sessionId, withAttachments);
 		const summary = withRecordedTopic(
-			withRecordedChannels(parsed.summary, channelMetadata, boundWorkspaceIdFor(ctx.workspaceRegistry, sessionId)),
+			withRecordedChannels(parsed.summary, channelMetadata, await boundWorkspaceIdForAsync(ctx.workspaceRegistry, sessionId)),
 			topicMetadata,
 		);
 		return honoJson(c, 200, {
@@ -411,7 +416,7 @@ export function registerSessionsRoutes(app: HttpApp, ctx: SessionsRouteContext) 
 			resolveTopicMetadata(),
 		]);
 		const summary = withRecordedTopic(
-			withRecordedChannels(parsed.summary, channelMetadata, boundWorkspaceIdFor(ctx.workspaceRegistry, parsed.summary.id)),
+			withRecordedChannels(parsed.summary, channelMetadata, await boundWorkspaceIdForAsync(ctx.workspaceRegistry, parsed.summary.id)),
 			topicMetadata,
 		);
 		return honoJson(c, 200, summary);
@@ -473,7 +478,7 @@ export function registerSessionsRoutes(app: HttpApp, ctx: SessionsRouteContext) 
 			resolveTopicMetadata(),
 		]);
 		const summary = withRecordedTopic(
-			withRecordedChannels(parsed.summary, channelMetadata, boundWorkspaceIdFor(ctx.workspaceRegistry, parsed.summary.id)),
+			withRecordedChannels(parsed.summary, channelMetadata, await boundWorkspaceIdForAsync(ctx.workspaceRegistry, parsed.summary.id)),
 			topicMetadata,
 		);
 		return honoJson(c, 200, summary);
@@ -554,11 +559,11 @@ export function registerSessionsRoutes(app: HttpApp, ctx: SessionsRouteContext) 
 				if (existingPresetWorkspace) {
 					workspaceId = existingPresetWorkspace.id;
 				} else {
-					const created = instantiatePreset(paths, ctx.workspaceRegistry, presetId);
+					const created = await instantiatePresetAsync(paths, ctx.workspaceRegistry, presetId);
 					workspaceId = created.id;
 				}
 			} else if (newWorkspaceSpec) {
-				const created = ctx.workspaceRegistry.createWorkspace({
+				const created = await ctx.workspaceRegistry.createWorkspaceAsync({
 					name: typeof newWorkspaceSpec.name === "string" ? newWorkspaceSpec.name : undefined,
 					isTemp: Boolean(newWorkspaceSpec.isTemp),
 				});
@@ -566,7 +571,7 @@ export function registerSessionsRoutes(app: HttpApp, ctx: SessionsRouteContext) 
 			} else if (explicitWorkspaceId && await ctx.workspaceRegistry.getWorkspaceAsync(explicitWorkspaceId)) {
 				workspaceId = explicitWorkspaceId;
 			}
-			ctx.workspaceRegistry.bindSession(id, workspaceId);
+			await ctx.workspaceRegistry.bindSessionAsync(id, workspaceId);
 		} catch (err) {
 			logger.warn({ err }, `failed to bind workspace for session ${id}`);
 		}
@@ -589,7 +594,7 @@ export function registerSessionsRoutes(app: HttpApp, ctx: SessionsRouteContext) 
 
 		// If this session is the sole owner of a temp workspace, remove the
 		// workspace folder + registry entry as well.
-		const boundWorkspaceId = ctx.workspaceRegistry.getSessionWorkspaceId(sessionId);
+		const boundWorkspaceId = await ctx.workspaceRegistry.getSessionWorkspaceIdAsync(sessionId);
 		const shouldDropTempWorkspace = ctx.workspaceRegistry.isOnlyTempSessionOwner(sessionId, boundWorkspaceId);
 
 		try {
@@ -640,7 +645,7 @@ export function registerSessionsRoutes(app: HttpApp, ctx: SessionsRouteContext) 
 			deleteSessionOperations?.(sessionId);
 			executor.clearSessionContextUsage?.(sessionId);
 			deleteSessionContextUsage?.(sessionId);
-			ctx.workspaceRegistry.unbindSession(sessionId);
+			await ctx.workspaceRegistry.unbindSessionAsync(sessionId);
 			if (shouldDropTempWorkspace) {
 				await ctx.workspaceRegistry.deleteWorkspaceAsync(boundWorkspaceId, { removeFiles: true });
 			}

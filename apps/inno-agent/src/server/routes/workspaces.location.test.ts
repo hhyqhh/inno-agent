@@ -1,8 +1,9 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { desktopDirectoryGrantStore } from "../../workspace/external-directory.js";
+import { closeStateDb } from "../../storage/state-db.js";
 import { WorkspaceRegistry } from "../../workspace/workspace-registry.js";
 import { requestJson, routeTestApp } from "../http-test-helpers.js";
 import { registerWorkspacesRoutes, type WorkspacesRouteContext } from "./workspaces.js";
@@ -43,6 +44,7 @@ describe("workspace copyFromExternal routes", () => {
 	});
 
 	afterEach(() => {
+		closeStateDb(dataDir);
 		rmSync(root, { recursive: true, force: true });
 	});
 
@@ -71,7 +73,7 @@ describe("workspace copyFromExternal routes", () => {
 	});
 
 	it("detaches an external workspace into a managed copy and preserves existing managed files on conflict", async () => {
-		const externalWs = registry.createWorkspace({ name: "Bound WS", externalPath: externalDir });
+		const externalWs = await registry.createWorkspaceAsync({ name: "Bound WS", externalPath: externalDir });
 		const detachGrant = desktopDirectoryGrantStore.issueGrant(externalDir);
 		const detachRes = await requestJson(app, "PATCH", `/api/workspaces/${externalWs.id}/location`, {
 			externalPath: externalDir,
@@ -89,7 +91,7 @@ describe("workspace copyFromExternal routes", () => {
 		expect(readFileSync(join(workspaceDir, detachBody.workspace.relPath, "notes.md"), "utf8")).toBe("original-notes");
 		expect(existsSync(join(externalDir, "notes.md"))).toBe(true);
 
-		const managedWs = registry.createWorkspace({ name: "Managed WS" });
+		const managedWs = await registry.createWorkspaceAsync({ name: "Managed WS" });
 		const managedDir = join(workspaceDir, managedWs.relPath);
 		writeFileSync(join(managedDir, "notes.md"), "keep-existing");
 		const copyGrant = desktopDirectoryGrantStore.issueGrant(externalDir);
@@ -106,7 +108,7 @@ describe("workspace copyFromExternal routes", () => {
 	});
 
 	it("rejects combining migrateFiles and copyFromExternal or missing grant tokens", async () => {
-		const ws = registry.createWorkspace({ name: "Guard WS" });
+		const ws = await registry.createWorkspaceAsync({ name: "Guard WS" });
 		const bothRes = await requestJson(app, "PATCH", `/api/workspaces/${ws.id}/location`, {
 			externalPath: externalDir,
 			grantToken: desktopDirectoryGrantStore.issueGrant(externalDir),
@@ -120,5 +122,14 @@ describe("workspace copyFromExternal routes", () => {
 			copyFromExternal: true,
 		});
 		expect(unauthRes.status).toBe(403);
+	});
+
+	it("returns error instead of 200 on PUT /api/sessions/:id/workspace when persistence fails", async () => {
+		const ws = await registry.createWorkspaceAsync({ name: "BindTarget" });
+		vi.spyOn(registry, "bindSessionAsync").mockRejectedValueOnce(new Error("SQLITE_READONLY"));
+		const res = await requestJson(app, "PUT", "/api/sessions/sess-1.jsonl/workspace", {
+			workspaceId: ws.id,
+		});
+		expect(res.status).toBe(500);
 	});
 });

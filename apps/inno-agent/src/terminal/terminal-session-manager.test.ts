@@ -30,7 +30,7 @@ function makeFakePty(id: string) {
 describe("TerminalSessionManager caps and idle reaping", () => {
 	let seq = 0;
 	let manager: TerminalSessionManager;
-	const registry = { resolveWorkspaceDir: vi.fn(() => "/tmp") } as unknown as WorkspaceRegistry;
+	const registry = { resolveWorkspaceDirByIdAsync: vi.fn(async () => "/tmp") } as unknown as WorkspaceRegistry;
 	const runs = {
 		start: vi.fn((input) => ({ id: `run_${++seq}`, ...input, startedAt: new Date().toISOString(), logPath: `/tmp/run_${seq}.log`, outputBytes: 0 })),
 		appendOutput: vi.fn(),
@@ -55,16 +55,16 @@ describe("TerminalSessionManager caps and idle reaping", () => {
 		vi.clearAllMocks();
 	});
 
-	it("enforces global PTY cap across sessions", () => {
-		manager.create({ sessionId: "s1", workspaceId: "w1", clientTabId: "t1" });
-		manager.create({ sessionId: "s1", workspaceId: "w1", clientTabId: "t2" });
-		manager.create({ sessionId: "s2", workspaceId: "w1", clientTabId: "t1" });
-		expect(() => manager.create({ sessionId: "s2", workspaceId: "w1", clientTabId: "t2" }))
-			.toThrow(/Too many open terminals globally/);
+	it("enforces global PTY cap across sessions", async () => {
+		await manager.createAsync({ sessionId: "s1", workspaceId: "w1", clientTabId: "t1" });
+		await manager.createAsync({ sessionId: "s1", workspaceId: "w1", clientTabId: "t2" });
+		await manager.createAsync({ sessionId: "s2", workspaceId: "w1", clientTabId: "t1" });
+		await expect(manager.createAsync({ sessionId: "s2", workspaceId: "w1", clientTabId: "t2" }))
+			.rejects.toThrow(/Too many open terminals globally/);
 	});
 
 	it("reaps detached idle PTYs after TTL while keeping attached PTYs alive", async () => {
-		const ts = manager.create({ sessionId: "s1", workspaceId: "w1", clientTabId: "t1" });
+		const ts = await manager.createAsync({ sessionId: "s1", workspaceId: "w1", clientTabId: "t1" });
 		manager.attachClient(ts);
 		await vi.advanceTimersByTimeAsync(1_500);
 		expect(manager.get(ts.id)).toBeDefined();
@@ -81,7 +81,7 @@ describe("TerminalSessionManager caps and idle reaping", () => {
 	});
 
 	it("defers reaping detached PTY while an active run is in flight", async () => {
-		const ts = manager.create({ sessionId: "s1", workspaceId: "w1", clientTabId: "t1" });
+		const ts = await manager.createAsync({ sessionId: "s1", workspaceId: "w1", clientTabId: "t1" });
 		manager.startRun(ts, "sleep 1");
 		await vi.advanceTimersByTimeAsync(600);
 		expect(manager.get(ts.id)).toBeDefined();

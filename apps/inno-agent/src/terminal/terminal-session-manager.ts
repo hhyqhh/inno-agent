@@ -92,8 +92,8 @@ export class TerminalSessionManager {
 		return `${sessionId}::${clientTabId}`;
 	}
 
-	create(input: TerminalCreateInput): TerminalSession {
-		const cwd = this.registry.resolveWorkspaceDir(input.workspaceId);
+	async createAsync(input: TerminalCreateInput): Promise<TerminalSession> {
+		const cwd = await this.registry.resolveWorkspaceDirByIdAsync(input.workspaceId);
 		if (!cwd) throw new Error(`Workspace not found: ${input.workspaceId}`);
 
 		const clientTabId = input.clientTabId?.trim() || "default";

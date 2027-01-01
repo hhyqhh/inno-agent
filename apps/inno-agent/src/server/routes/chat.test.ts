@@ -37,7 +37,7 @@ describe("POST /api/chat standalone session & TurnOrchestrator behavior", () => 
 		await mkdir(paths.sessionDir, { recursive: true });
 		await mkdir(paths.workspaceDir, { recursive: true });
 		const workspaceRegistry = new WorkspaceRegistry(paths.workspaceDir, paths.dataDir);
-		workspaceRegistry.ensureBootstrapped();
+		await workspaceRegistry.ensureBootstrappedAsync();
 
 		const recordedChannels: Array<{ channel: string; sessionId?: string; setOriginIfEmpty?: boolean }> = [];
 		const topicCalls: string[] = [];
@@ -101,7 +101,7 @@ describe("POST /api/chat standalone session & TurnOrchestrator behavior", () => 
 
 		expect(runStreaming).toHaveBeenCalledTimes(1);
 		expect(basename(runStreaming.mock.calls[0]![0])).toBe(body.sessionId);
-		expect(workspaceRegistry.getSessionWorkspaceId(body.sessionId)).toBe(TEMP_WORKSPACE_ID);
+		expect(await workspaceRegistry.getSessionWorkspaceIdAsync(body.sessionId)).toBe(TEMP_WORKSPACE_ID);
 		expect(recordedChannels).toEqual([{ channel: "web", sessionId: body.sessionId, setOriginIfEmpty: true }]);
 		expect(topicCalls).toEqual([body.sessionId]);
 		expect(streamRegistry.getActiveForSession(body.sessionId)).toBeUndefined();

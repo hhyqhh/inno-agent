@@ -66,6 +66,7 @@ import {
 	SCHEMA_V1,
 	SCHEMA_V2,
 	SCHEMA_V3,
+	SCHEMA_V4,
 	STATE_DB_FILENAME,
 	STATE_DB_SCHEMA_VERSION,
 	type DatabaseSyncCtor,
@@ -84,7 +85,9 @@ import {
 	type TurnLedgerRow,
 	type WorkspaceActivitySessionRow,
 	type WorkspaceFileAccessKind,
+	type WorkspaceStateRow,
 } from "./state-db-schema.js";
+import { createWorkspaceStateStore } from "./state-db-workspaces.js";
 
 export {
 	STATE_DB_SCHEMA_VERSION,
@@ -103,6 +106,7 @@ export {
 	type TurnLedgerRow,
 	type WorkspaceActivitySessionRow,
 	type WorkspaceFileAccessKind,
+	type WorkspaceStateRow,
 };
 
 let cachedSqliteCtor: DatabaseSyncCtor | null | undefined;
@@ -172,6 +176,7 @@ export class StateDb {
 		this.db.exec(SCHEMA_V1);
 		this.db.exec(SCHEMA_V2);
 		this.db.exec(SCHEMA_V3);
+		this.db.exec(SCHEMA_V4);
 		const applied = this.db
 			.prepare("SELECT version FROM schema_migrations WHERE version = ?")
 			.get(STATE_DB_SCHEMA_VERSION);
@@ -597,6 +602,9 @@ export class StateDb {
 	getOperationStatusCounts(): Record<string, number> {
 		return queryOperationStatusCounts(this.cachedStmt);
 	}
+
+	/** Transactional workspace registry and session binding store (`SCHEMA_V4`). */
+	readonly workspaces = createWorkspaceStateStore(this.cachedStmt, this.runTx);
 }
 
 // =============================================================================

@@ -54,7 +54,7 @@ beforeEach(async () => {
 		recordCurrentSessionChannel: vi.fn(),
 		workspaceRegistry: {
 			getWorkspaceAsync: vi.fn(async () => null),
-			bindSession: vi.fn(),
+			bindSessionAsync: vi.fn(async () => true),
 		},
 	} as unknown as SessionsRouteContext;
 });

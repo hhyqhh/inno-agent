@@ -108,13 +108,13 @@ export function registerChatRoutes(app: HttpApp, ctx: ChatRouteContext) {
 			targetSessionId = await createEmptySessionFile({ sessionDir: sessionsDir, cwd: paths.workspaceDir });
 			createdTempSession = true;
 			targetSessionPath = (await sessionFileFromId(sessionsDir, targetSessionId)) ?? join(sessionsDir, targetSessionId);
-			ctx.workspaceRegistry?.bindSession?.(targetSessionId, TEMP_WORKSPACE_ID);
+			await ctx.workspaceRegistry?.bindSessionAsync?.(targetSessionId, TEMP_WORKSPACE_ID);
 		}
 
 		const cleanupTempSession = async () => {
 			if (!createdTempSession || !targetSessionPath) return;
 			await rm(targetSessionPath, { force: true }).catch(() => {});
-			ctx.workspaceRegistry?.unbindSession?.(targetSessionId);
+			await ctx.workspaceRegistry?.unbindSessionAsync?.(targetSessionId);
 		};
 
 		const rawImages = body.images ?? [];

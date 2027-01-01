@@ -127,9 +127,9 @@ describe("dual-protocol streaming upload routes", () => {
 		const workspacesDir = join(root, "workspaces");
 		await mkdir(dataDir, { recursive: true });
 		await mkdir(workspacesDir, { recursive: true });
-		const registry = new WorkspaceRegistry(dataDir, workspacesDir);
-		const ws = registry.createWorkspace({ name: "Streaming Demo" });
-		const wsDir = registry.resolveWorkspaceDir(ws.id)!;
+		const registry = new WorkspaceRegistry(workspacesDir, dataDir);
+		const ws = await registry.createWorkspaceAsync({ name: "Streaming Demo" });
+		const wsDir = (await registry.resolveWorkspaceDirAsync(ws))!;
 
 		const importWorkspaceZip = vi.fn(async (_fileName: string, _data: Buffer, name?: string) => ({
 			...ws,

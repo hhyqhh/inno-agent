@@ -6,6 +6,7 @@ import { recordWorkspaceFileAccess, resetWorkspaceActivityStoreForTests } from "
 import { buildWorkspaceSwitchPreview, transferWorkspaceFiles } from "./workspace-switch.js";
 import { WorkspaceRegistry } from "../workspace/workspace-registry.js";
 import { flushAllJsonWrites } from "../storage/file-store.js";
+import { closeStateDb } from "../storage/state-db.js";
 
 let dir: string;
 let dataDir: string;
@@ -15,17 +16,17 @@ let sessionPath: string;
 let sourceRoot: string;
 let targetRoot: string;
 
-beforeEach(() => {
+beforeEach(async () => {
 	dir = mkdtempSync(join(tmpdir(), "workspace-switch-"));
 	dataDir = join(dir, "data");
 	workspaceDir = join(dir, "workspaces");
 	registry = new WorkspaceRegistry(workspaceDir, dataDir);
-	registry.ensureBootstrapped();
-	const source = registry.createWorkspace({ name: "源" });
-	const target = registry.createWorkspace({ name: "目标" });
-	registry.bindSession("session-1.jsonl", source.id);
-	sourceRoot = registry.resolveWorkspaceDir(source.id)!;
-	targetRoot = registry.resolveWorkspaceDir(target.id)!;
+	await registry.ensureBootstrappedAsync();
+	const source = await registry.createWorkspaceAsync({ name: "源" });
+	const target = await registry.createWorkspaceAsync({ name: "目标" });
+	await registry.bindSessionAsync("session-1.jsonl", source.id);
+	sourceRoot = (await registry.resolveWorkspaceDirAsync(source))!;
+	targetRoot = (await registry.resolveWorkspaceDirAsync(target))!;
 	sessionPath = join(dataDir, "sessions", "session-1.jsonl");
 	mkdirSync(join(dataDir, "sessions"), { recursive: true });
 	writeFileSync(sessionPath, "history\n");
@@ -34,12 +35,14 @@ beforeEach(() => {
 
 afterEach(async () => {
 	await flushAllJsonWrites();
+	closeStateDb(dataDir);
 	resetWorkspaceActivityStoreForTests();
 	rmSync(dir, { recursive: true, force: true });
 });
 
-function preview() {
-	const target = registry.listWorkspaces().find((workspace) => workspace.id !== registry.getSessionWorkspaceId("session-1.jsonl") && !workspace.isTemp);
+async function preview() {
+	const currentWs = await registry.getSessionWorkspaceIdAsync("session-1.jsonl");
+	const target = (await registry.listWorkspacesAsync()).find((workspace) => workspace.id !== currentWs && !workspace.isTemp);
 	if (!target) throw new Error("target workspace missing");
 	return buildWorkspaceSwitchPreview({
 		dataDir,
@@ -53,7 +56,7 @@ function preview() {
 describe("workspace switch file safety", () => {
 	it("copies and moves selected files while preserving relative paths", async () => {
 		writeFileSync(join(sourceRoot, "nested.md"), "hello");
-		recordWorkspaceFileAccess(dataDir, { sessionId: "session-1.jsonl", workspaceId: registry.getSessionWorkspaceId("session-1.jsonl"), workspaceRoot: sourceRoot, paths: ["nested.md"], access: "read" });
+		recordWorkspaceFileAccess(dataDir, { sessionId: "session-1.jsonl", workspaceId: await registry.getSessionWorkspaceIdAsync("session-1.jsonl"), workspaceRoot: sourceRoot, paths: ["nested.md"], access: "read" });
 		const currentPreview = await preview();
 		const copied = await transferWorkspaceFiles({ preview: currentPreview, sourceRoot, targetRoot, fileActions: { "nested.md": "copy" } });
 		expect(copied[0]?.status).toBe("copied");
@@ -69,7 +72,7 @@ describe("workspace switch file safety", () => {
 		writeFileSync(join(sourceRoot, "copy.md"), "copy me");
 		writeFileSync(join(sourceRoot, "move.md"), "move me");
 		writeFileSync(join(sourceRoot, "keep.md"), "keep me");
-		const sourceId = registry.getSessionWorkspaceId("session-1.jsonl");
+		const sourceId = await registry.getSessionWorkspaceIdAsync("session-1.jsonl");
 		recordWorkspaceFileAccess(dataDir, { sessionId: "session-1.jsonl", workspaceId: sourceId, workspaceRoot: sourceRoot, paths: ["copy.md", "move.md", "keep.md"], access: "read_write" });
 		const currentPreview = await preview();
 		const result = await transferWorkspaceFiles({
@@ -94,7 +97,7 @@ describe("workspace switch file safety", () => {
 		const outside = join(dir, "outside.txt");
 		writeFileSync(outside, "outside");
 		symlinkSync(outside, join(sourceRoot, "link.txt"));
-		const sourceId = registry.getSessionWorkspaceId("session-1.jsonl");
+		const sourceId = await registry.getSessionWorkspaceIdAsync("session-1.jsonl");
 		recordWorkspaceFileAccess(dataDir, { sessionId: "session-1.jsonl", workspaceId: sourceId, workspaceRoot: sourceRoot, paths: ["same.md", "folder", "link.txt"], access: "write" });
 		const currentPreview = await preview();
 		expect(currentPreview.files.find((file) => file.path === "same.md")?.selectable).toBe(true);

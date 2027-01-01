@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { InnoConfig } from "../config.js";
+import { DEFAULT_CONTENT_HUB, type InnoConfig } from "../config.js";
 
 const mocks = vi.hoisted(() => ({
 	executorSyncConfig: vi.fn(),
@@ -52,6 +52,45 @@ describe("createWorkerConfigSyncTracker", () => {
 		const withThinking = baseConfig();
 		withThinking.providers.deepseek.models[0].chatThinkingLevel = "xhigh";
 		tracker.onConfigSync(withThinking);
+		expect(mocks.executorSyncConfig).toHaveBeenCalledTimes(1);
+	});
+
+	it("skips worker syncConfig when Master-only github, contentHub, or disabled local mcp fields change", () => {
+		const tracker = createWorkerConfigSyncTracker({
+			getMcpHub: () => null,
+			getWorkerPool: () => ({ disableLocalMcp: true }) as never,
+		});
+		const initial = baseConfig({
+			github: { token: "gh-1" },
+			contentHub: { ...DEFAULT_CONTENT_HUB, baseUrl: "https://hub.example/v1" },
+			mcp: { enabled: false },
+		});
+		tracker.setPoolExtensionBaseline(initial, true);
+
+		tracker.onConfigSync(
+			baseConfig({
+				github: { token: "gh-2" },
+				contentHub: { ...DEFAULT_CONTENT_HUB, baseUrl: "https://hub.example/v2" },
+				mcp: { enabled: true },
+			}),
+		);
+		expect(mocks.masterSyncConfig).toHaveBeenCalledTimes(1);
+		expect(mocks.executorSyncConfig).not.toHaveBeenCalled();
+
+		// When workers run local MCP (disableLocalMcp: false), mcp changes do sync.
+		const localMcpTracker = createWorkerConfigSyncTracker({
+			getMcpHub: () => null,
+			getWorkerPool: () => null,
+			disableLocalMcp: false,
+		});
+		localMcpTracker.setPoolExtensionBaseline(initial, true);
+		localMcpTracker.onConfigSync(
+			baseConfig({
+				github: { token: "gh-2" },
+				contentHub: { ...DEFAULT_CONTENT_HUB, baseUrl: "https://hub.example/v2" },
+				mcp: { enabled: true },
+			}),
+		);
 		expect(mocks.executorSyncConfig).toHaveBeenCalledTimes(1);
 	});
 });

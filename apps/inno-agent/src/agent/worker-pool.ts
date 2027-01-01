@@ -87,6 +87,10 @@ export class WorkerPoolExecutor implements AgentExecutor {
 		this.pool.warmUp();
 	}
 
+	get disableLocalMcp(): boolean {
+		return this.options.disableLocalMcp === true;
+	}
+
 	stats(): AgentExecutorStats {
 		return this.pool.stats();
 	}

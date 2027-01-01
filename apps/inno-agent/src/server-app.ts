@@ -10,6 +10,7 @@ import { applyProviderProxyBypass } from "./utils/proxy-bypass.js";
 import { flushAllJsonWrites, readText } from "./storage/file-store.js";
 import { closeStateDb, openStateDb, type StateDb } from "./storage/state-db.js";
 import { closeL2Memory } from "./memory/l2/l2-memory.js";
+import { closeL3MemoryAsync, getL3Memory } from "./memory/l3/l3-memory.js";
 import {
 	completePromptOnce,
 	getLoadedSkills,
@@ -155,6 +156,7 @@ export function createServerApp(options: ServerAppOptions): ServerApp {
 	const workerConfigSync = createWorkerConfigSyncTracker({
 		getMcpHub: () => mcpHub,
 		getWorkerPool: () => ownedWorkerPool,
+		disableLocalMcp: true,
 	});
 
 	const configStore = createFileConfigStore(paths.configPath, {
@@ -225,25 +227,7 @@ export function createServerApp(options: ServerAppOptions): ServerApp {
 	let runRecordStore!: RunRecordStore;
 	let terminalManager!: TerminalSessionManager;
 
-	// Long-lived Master L3 SQLite handle reused across worker turn_done indexing
-	// instead of reopening/closing the database on every completed turn.
-	let masterL3StorePromise: Promise<import("./memory/l3/sqlite-store.js").L3Store | null> | null = null;
-	function getMasterL3Store(): Promise<import("./memory/l3/sqlite-store.js").L3Store | null> {
-		if (!masterL3StorePromise) {
-			masterL3StorePromise = import("./memory/l3/sqlite-store.js")
-				.then(({ openL3Store }) => openL3Store(paths.l3DataDir))
-				.then((store) => { if (!store) masterL3StorePromise = null; return store; })
-				.catch((err) => { masterL3StorePromise = null; logger.warn({ err }, "[inno-server] failed to open Master L3 store"); return null; });
-		}
-		return masterL3StorePromise;
-	}
-	async function closeMasterL3Store(): Promise<void> {
-		const pending = masterL3StorePromise;
-		masterL3StorePromise = null;
-		if (!pending) return;
-		const store = await pending.catch(() => null);
-		store?.close();
-	}
+	const getMasterL3Memory = () => getL3Memory(paths.l3DataDir, paths.sessionDir);
 
 	let scheduler: CronScheduler | null = null;
 
@@ -398,7 +382,7 @@ export function createServerApp(options: ServerAppOptions): ServerApp {
 				sessionMetaStore,
 				channelLifecycle,
 				scheduleSkillsReload,
-				getMasterL3Store,
+				getMasterL3Memory,
 				sessionFileFromId,
 				onSubagentEvent: (sessionId, eventType, hint) => {
 					subagentEventHub.publish(sessionId, eventType, hint);
@@ -585,7 +569,7 @@ export function createServerApp(options: ServerAppOptions): ServerApp {
 						catch (err) { logger.warn({ err, sessionId }, "[inno-server] failed to delete session operation ledger rows"); }
 					},
 					deleteSessionL3Index: async (sessionId) => {
-						try { (await getMasterL3Store())?.deleteSession(sessionId); }
+						try { await getMasterL3Memory().deleteSession(sessionId); }
 						catch (err) { logger.warn({ err, sessionId }, "[inno-server] failed to delete session L3 index rows"); }
 					},
 					readSessionContextUsage: sessionMetaStore.readSessionContextUsage,
@@ -677,7 +661,7 @@ export function createServerApp(options: ServerAppOptions): ServerApp {
 
 		const asyncCleanups: Promise<unknown>[] = [
 			getAgentExecutor().shutdown(), ...(activeHub ? [activeHub.shutdown()] : []),
-			disposeSharedUnoSidecar(), closeMasterL3Store(), closeWordPreviews(), flushAllJsonWrites(),
+			disposeSharedUnoSidecar(), closeL3MemoryAsync(paths.l3DataDir), closeWordPreviews(), flushAllJsonWrites(),
 			...(bootstrapped && runRecordStore ? [runRecordStore.flush()] : []),
 			...channelLifecycle.stopRealtimeChannels(),
 		];

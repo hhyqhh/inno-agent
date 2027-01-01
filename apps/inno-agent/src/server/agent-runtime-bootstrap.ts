@@ -33,8 +33,7 @@ import { setDefaultModel } from "../config.js";
 import { logger } from "../logger.js";
 import { PiMcpAdapterHub, type McpHub } from "../mcp/mcp-hub.js";
 import { getL2Memory } from "../memory/l2/l2-memory.js";
-import { indexAllSessions } from "../memory/l3/indexer.js";
-import type { L3Store } from "../memory/l3/sqlite-store.js";
+import type { L3Memory } from "../memory/l3/l3-memory.js";
 import type { RuntimePaths } from "../runtime.js";
 import { CronScheduler } from "../scheduler/cron-scheduler.js";
 import { configureDeferredRuns } from "../scheduler/deferred-runs.js";
@@ -79,7 +78,7 @@ export interface AgentRuntimeBootstrapDeps {
 		attachDispatcher: (dispatcher: PersonalChannelDispatcher) => void;
 	};
 	scheduleSkillsReload: () => void;
-	getMasterL3Store: () => Promise<L3Store | null>;
+	getMasterL3Memory: () => L3Memory;
 	sessionFileFromId: (sessionDir: string, id: string) => string | null;
 	onSubagentEvent?: (sessionId: string, eventType: SubagentEventKind, hint: SubagentEventHint) => void;
 	/** Publish partially created handles immediately so concurrent `app.close()` can clean them up. */
@@ -114,7 +113,7 @@ export async function initializeAgentRuntime(
 		sessionMetaStore,
 		channelLifecycle,
 		scheduleSkillsReload,
-		getMasterL3Store,
+		getMasterL3Memory,
 		sessionFileFromId,
 		onSubagentEvent,
 		onHandlesChanged,
@@ -307,11 +306,7 @@ export async function initializeAgentRuntime(
 			onTurnFinished: async (sessionId) => {
 				if (configStore.get().memory?.l3Enabled === false) return;
 				try {
-					const store = await getMasterL3Store();
-					if (!store) return;
-					const { indexSession } = await import("../memory/l3/indexer.js");
-					const filePath = sessionFileFromId(paths.sessionDir, sessionId);
-					if (filePath) await indexSession(store, filePath);
+					await getMasterL3Memory().indexById(sessionId);
 				} catch (err) {
 					logger.warn({ err, sessionId }, "[inno-server] Master L3 turn_done indexing failed (non-fatal)");
 				}
@@ -324,9 +319,7 @@ export async function initializeAgentRuntime(
 		// Master owns one-time startup L2/L3 index backfill so workers never
 		// contend on SQLite WAL writes during boot.
 		void getL2Memory(paths.l2DataDir).backfill();
-		void getMasterL3Store()
-			.then((store) => (store ? indexAllSessions(store, paths.sessionDir) : undefined))
-			.catch((err) => logger.warn({ err }, "[inno-server] Master L3 boot backfill failed (non-fatal)"));
+		void getMasterL3Memory().backfill();
 		logger.info("[inno-server] multi-process WorkerPoolExecutor enabled (Master standalone + shared McpHub)");
 
 		const channelsDataDir = join(dataDir, "channels");

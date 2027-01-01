@@ -7,6 +7,7 @@
 import { getAgentExecutor } from "../agent/executor.js";
 import { reloadResources, syncConfig } from "../agent/pi-runner.js";
 import type { WorkerPoolExecutor } from "../agent/worker-pool.js";
+import { sanitizeConfigForWorker } from "../agent/worker/worker-types.js";
 import {
 	isCodemodeEnabled,
 	isComputerUseEnabled,
@@ -33,20 +34,8 @@ function buildWorkerExtensionFingerprint(config: InnoConfig): string {
 	});
 }
 
-function buildWorkerRuntimeConfigFingerprint(config: InnoConfig): string {
-	// Exclude UI-only and Master-only fields (sidebarState, theme, modelOrder,
-	// channels, server, maxConcurrentSessions) so cosmetic saves never dispatch
-	// redundant worker config:sync calls or mark busy workers stale.
-	const {
-		ui: _ui,
-		server: _server,
-		feishu: _feishu,
-		channels: _channels,
-		bridge: _bridge,
-		maxConcurrentSessions: _maxConcurrentSessions,
-		...workerConfig
-	} = config;
-	return JSON.stringify(workerConfig);
+function buildWorkerRuntimeConfigFingerprint(config: InnoConfig, disableLocalMcp: boolean): string {
+	return JSON.stringify(sanitizeConfigForWorker(config, { disableLocalMcp }));
 }
 
 export interface WorkerConfigSyncTracker {
@@ -59,10 +48,12 @@ export interface WorkerConfigSyncTracker {
 export function createWorkerConfigSyncTracker(deps: {
 	getMcpHub: () => McpHub | null;
 	getWorkerPool: () => WorkerPoolExecutor | null;
+	disableLocalMcp?: boolean;
 }): WorkerConfigSyncTracker {
 	let lastMcpEnabled: boolean | undefined;
 	let lastExtensionFingerprint: string | undefined;
 	let lastWorkerConfigFingerprint: string | undefined;
+	const isLocalMcpDisabled = () => deps.getWorkerPool()?.disableLocalMcp ?? deps.disableLocalMcp ?? false;
 
 	return {
 		setMcpEnabledBaseline(enabled: boolean | undefined): void {
@@ -70,11 +61,11 @@ export function createWorkerConfigSyncTracker(deps: {
 		},
 		setPoolExtensionBaseline(config: InnoConfig, active: boolean): void {
 			lastExtensionFingerprint = active ? buildWorkerExtensionFingerprint(config) : undefined;
-			lastWorkerConfigFingerprint = active ? buildWorkerRuntimeConfigFingerprint(config) : undefined;
+			lastWorkerConfigFingerprint = active ? buildWorkerRuntimeConfigFingerprint(config, isLocalMcpDisabled()) : undefined;
 		},
 		onConfigSync(next: InnoConfig): void {
 			syncConfig(next);
-			const nextWorkerFingerprint = buildWorkerRuntimeConfigFingerprint(next);
+			const nextWorkerFingerprint = buildWorkerRuntimeConfigFingerprint(next, isLocalMcpDisabled());
 			const shouldSyncWorkers = lastWorkerConfigFingerprint === undefined || nextWorkerFingerprint !== lastWorkerConfigFingerprint;
 			if (shouldSyncWorkers) {
 				lastWorkerConfigFingerprint = nextWorkerFingerprint;

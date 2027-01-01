@@ -211,6 +211,33 @@ async function readLinearTailEntries(filePath: string, offset: number, fileSize:
 	}
 }
 
+async function confirmFileUnchangedBeforeCommit(
+	store: L3Store,
+	sessionId: string,
+	filePath: string,
+	expectedSize: number,
+	expectedMtimeMs: number,
+): Promise<"commit" | "deleted" | "changed"> {
+	let currentStat;
+	try {
+		currentStat = await statFile(filePath);
+	} catch (err) {
+		if ((err as NodeJS.ErrnoException)?.code === "ENOENT") {
+			store.deleteSession(sessionId);
+			return "deleted";
+		}
+		return "changed";
+	}
+	if (!currentStat.isFile() || currentStat.size === 0) {
+		store.deleteSession(sessionId);
+		return "deleted";
+	}
+	if (currentStat.size !== expectedSize || Math.floor(currentStat.mtimeMs) !== expectedMtimeMs) {
+		return "changed";
+	}
+	return "commit";
+}
+
 /**
  * Index a single session file into the store. Skips work when the file's mtime
  * is unchanged since the last index. Uses incremental tail indexing when the
@@ -218,60 +245,81 @@ async function readLinearTailEntries(filePath: string, offset: number, fileSize:
  * on branch/truncation/version changes. Returns the number of chunks written.
  */
 export async function indexSession(store: L3Store, filePath: string): Promise<number> {
-	let stat;
-	try {
-		stat = await statFile(filePath);
-	} catch {
-		logger.warn("failed to stat session file for indexing");
-		return 0;
-	}
-	if (!stat.isFile() || stat.size === 0) return 0;
-
 	const sessionId = basename(filePath);
-	const mtimeMs = Math.floor(stat.mtimeMs);
-	const prev = store.getIndexState(sessionId);
-	if (
-		prev
-		&& prev.lastMtimeMs === mtimeMs
-		&& prev.lastOffset === stat.size
-		&& prev.indexVersion === SESSION_INDEX_VERSION
-	) return 0; // unchanged
 
-	// Fast path: linear tail append on an already-indexed session.
-	if (
-		prev
-		&& prev.indexVersion === SESSION_INDEX_VERSION
-		&& prev.lastOffset > 0
-		&& stat.size > prev.lastOffset
-	) {
-		const tailEntries = await readLinearTailEntries(filePath, prev.lastOffset, stat.size);
-		if (tailEntries !== null) {
-			const tailMessages = extractMessages(tailEntries);
-			const newChunks = buildChunks(sessionId, tailMessages, prev.chunkCount);
-			store.appendSessionChunksAtomic(
-				sessionId,
-				newChunks,
-				stat.size,
-				mtimeMs,
-				prev.chunkCount + newChunks.length,
-				SESSION_INDEX_VERSION,
-			);
-			return newChunks.length;
+	for (let attempt = 0; attempt < 2; attempt++) {
+		let stat;
+		try {
+			stat = await statFile(filePath);
+		} catch (err) {
+			if ((err as NodeJS.ErrnoException)?.code === "ENOENT") {
+				store.deleteSession(sessionId);
+				return 0;
+			}
+			logger.warn("failed to stat session file for indexing");
+			return 0;
 		}
+		if (!stat.isFile() || stat.size === 0) return 0;
+
+		const mtimeMs = Math.floor(stat.mtimeMs);
+		const prev = store.getIndexState(sessionId);
+		if (
+			prev
+			&& prev.lastMtimeMs === mtimeMs
+			&& prev.lastOffset === stat.size
+			&& prev.indexVersion === SESSION_INDEX_VERSION
+		) return 0; // unchanged
+
+		// Fast path: linear tail append on an already-indexed session.
+		if (
+			prev
+			&& prev.indexVersion === SESSION_INDEX_VERSION
+			&& prev.lastOffset > 0
+			&& stat.size > prev.lastOffset
+		) {
+			const tailEntries = await readLinearTailEntries(filePath, prev.lastOffset, stat.size);
+			if (tailEntries !== null) {
+				const tailMessages = extractMessages(tailEntries);
+				const newChunks = buildChunks(sessionId, tailMessages, prev.chunkCount);
+				const status = await confirmFileUnchangedBeforeCommit(store, sessionId, filePath, stat.size, mtimeMs);
+				if (status === "deleted") return 0;
+				if (status === "changed") continue;
+				store.appendSessionChunksAtomic(
+					sessionId,
+					newChunks,
+					stat.size,
+					mtimeMs,
+					prev.chunkCount + newChunks.length,
+					SESSION_INDEX_VERSION,
+				);
+				return newChunks.length;
+			}
+		}
+
+		let messages: ExtractedMessage[];
+		try {
+			messages = extractMessages(await readJsonlAsync<Record<string, unknown>>(filePath));
+		} catch (err) {
+			if ((err as NodeJS.ErrnoException)?.code === "ENOENT") {
+				store.deleteSession(sessionId);
+				return 0;
+			}
+			logger.warn("[L3] failed to read session for indexing");
+			return 0;
+		}
+
+		const status = await confirmFileUnchangedBeforeCommit(store, sessionId, filePath, stat.size, mtimeMs);
+		if (status === "deleted") return 0;
+		if (status === "changed") continue;
+
+		const chunks = buildChunks(sessionId, messages);
+		// Full atomic re-index in a single transaction (delete + upsert + index_state).
+		store.replaceSessionAtomic(sessionId, chunks, stat.size, mtimeMs, SESSION_INDEX_VERSION);
+		return chunks.length;
 	}
 
-	let messages: ExtractedMessage[];
-	try {
-		messages = extractMessages(await readJsonlAsync<Record<string, unknown>>(filePath));
-	} catch {
-		logger.warn("[L3] failed to read session for indexing");
-		return 0;
-	}
-
-	const chunks = buildChunks(sessionId, messages);
-	// Full atomic re-index in a single transaction (delete + upsert + index_state).
-	store.replaceSessionAtomic(sessionId, chunks, stat.size, mtimeMs, SESSION_INDEX_VERSION);
-	return chunks.length;
+	logger.warn({ sessionId }, "[L3] skipped indexing after concurrent file updates");
+	return 0;
 }
 
 /**
@@ -288,10 +336,8 @@ export async function indexAllSessions(store: L3Store, sessionDir: string): Prom
 	}
 	let sessions = 0;
 	let chunks = 0;
-	const liveSessionIds = new Set<string>();
 	for (const name of entries) {
 		if (!name.endsWith(".jsonl")) continue;
-		liveSessionIds.add(name);
 		const path = await resolveContainedPathAsync(sessionDir, name);
 		if (!path) continue;
 		const written = await indexSession(store, path);
@@ -300,7 +346,15 @@ export async function indexAllSessions(store: L3Store, sessionDir: string): Prom
 			chunks += written;
 		}
 	}
-	// Prune orphaned sessions whose JSONL files were deleted from disk.
+	// Refresh the live directory snapshot immediately before pruning so a session
+	// created while the scan was running is never treated as an orphan.
+	let pruneEntries: string[];
+	try {
+		pruneEntries = await readdir(sessionDir);
+	} catch {
+		pruneEntries = entries;
+	}
+	const liveSessionIds = new Set(pruneEntries.filter((name) => name.endsWith(".jsonl")));
 	for (const indexedId of store.listIndexedSessionIds()) {
 		if (!liveSessionIds.has(indexedId)) {
 			store.deleteSession(indexedId);

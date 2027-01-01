@@ -127,6 +127,30 @@ describe("Desktop sidebar message/file navigation", () => {
 		expect(notebookPanel.getAttribute("aria-hidden")).toBe("true");
 	});
 
+	it("reveals the current conversation from a fullscreen start tab without reloading the session", () => {
+		const previous = useWorkspaceStore.getState();
+		const openSession = vi.fn(async () => undefined);
+		useAppStore.setState({ workspaceMode: "full" });
+		useSessionsStore.setState({
+			currentSessionId: "current",
+			sessions: [makeSession("current", "Current chat", "2026-01-01T00:00:00Z")],
+			openSession,
+		});
+		try {
+			useWorkspaceStore.getState().openStartPage();
+			const start = useWorkspaceStore.getState().activePreviewPath;
+			const { container } = render(<Layout />);
+			fireEvent.click(screen.getByText("Current chat"));
+			expect(useWorkspaceStore.getState().activeSurface).toBe("conversation");
+			expect(container.querySelector(".inno-desktop-workbench.is-conversation-active")).toBeTruthy();
+			expect(useWorkspaceStore.getState().activePreviewPath).toBe(start);
+			expect(openSession).not.toHaveBeenCalled();
+		} finally {
+			cleanup();
+			useWorkspaceStore.setState(previous, true);
+		}
+	});
+
 	it("keeps the chat/files segment expanded when moving from chat preview to another rail icon until leaving the rail", async () => {
 		vi.useFakeTimers();
 		try {
@@ -157,6 +181,23 @@ describe("Desktop sidebar message/file navigation", () => {
 			expect(screen.queryByRole("radio", { name: "nav.files" })).toBeNull();
 		} finally {
 			vi.useRealTimers();
+		}
+	});
+
+	it("hides the inactive workbench and restores the same chat DOM after navigation", () => {
+		const { container } = render(<Layout />);
+		const chat = screen.getByText("Chat");
+		const workbenchSlot = container.querySelector<HTMLElement>(".inno-desktop-workbench")?.parentElement;
+		expect(workbenchSlot?.style.display).toBe("flex");
+		expect(workbenchSlot?.style.height).toBe("100%");
+		expect(workbenchSlot?.style.minHeight).toBe("0px");
+		for (const page of ["notebook", "skills", "jobs"] as const) {
+			setPage(page);
+			expect(chat.isConnected).toBe(true);
+			expect(container.querySelector<HTMLElement>(".inno-desktop-workbench")?.parentElement?.hidden).toBe(true);
+			setPage("chat");
+			expect(screen.getByText("Chat")).toBe(chat);
+			expect(container.querySelector<HTMLElement>(".inno-desktop-workbench")?.parentElement?.hidden).toBe(false);
 		}
 	});
 

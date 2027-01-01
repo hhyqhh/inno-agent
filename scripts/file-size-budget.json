@@ -11,7 +11,7 @@
 		"apps/inno-agent/src/showcase/case-exporter.ts": 884,
 		"apps/inno-agent/web/src/react/chat/ChatComposerSection.tsx": 931,
 		"apps/inno-agent/web/src/react/chat/ChatConversation.tsx": 950,
-		"apps/inno-agent/web/src/react/SessionSidebar.tsx": 1048,
+		"apps/inno-agent/web/src/react/SessionSidebar.tsx": 1011,
 		"apps/inno-agent/web/src/react/ui/NoticeHost.tsx": 904
 	}
 }

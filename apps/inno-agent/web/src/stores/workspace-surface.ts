@@ -234,3 +234,16 @@ export function reconcileWorkspaceAfterTabRemoved(
 		useAppStore.getState().setWorkspaceMode("collapsed");
 	}
 }
+
+/**
+ * Bring the conversation surface back in front of a full-screen workspace when a
+ * session is opened from the sidebar. Returns false when that session is already
+ * the mounted conversation, so the caller skips re-opening it and keeps its live
+ * stream attached.
+ */
+export function revealConversationForSession(sessionId: string): boolean {
+	if (useAppStore.getState().workspaceMode !== "full") return true;
+	useWorkspaceStore.getState().setActiveSurface("conversation");
+	const sessions = useSessionsStore.getState();
+	return sessions.currentSessionId !== sessionId || sessions.isWelcomeView();
+}

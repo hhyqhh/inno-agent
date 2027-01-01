@@ -45,6 +45,7 @@ import { filterSessions, useSessionsStore } from "../stores/sessions-store.js";
 import { useSkillsStore } from "../stores/skills-store.js";
 import { useWorkspacesStore } from "../stores/workspaces-store.js";
 import { useWorkspaceStore } from "../stores/workspace-store.js";
+import { revealConversationForSession } from "../stores/workspace-surface.js";
 import type { WorkspaceMeta } from "../api/workspaces.js";
 import { triggerDownload } from "../api/workspace.js";
 import { exportSessionShowcase, type SessionMeta } from "../api/sessions.js";
@@ -450,12 +451,9 @@ export const SessionSidebar = memo(function SessionSidebar({ collapsed, overlayO
 	const openSession = useCallback((session: SessionMeta) => {
 		useAppStore.getState().setPage("chat");
 		if (!workbenchSidebar) useAppStore.getState().setSidebarCollapsed(true);
-		if ((!isDesktopWindow || overlayOpen) && useAppStore.getState().workspaceMode === "full") {
-			useWorkspaceStore.getState().setActiveSurface("conversation");
-		}
 		onDismissOverlay?.();
-		void useSessionsStore.getState().openSession(session.id);
-	}, [isDesktopWindow, onDismissOverlay, overlayOpen, workbenchSidebar]);
+		if (revealConversationForSession(session.id)) void useSessionsStore.getState().openSession(session.id);
+	}, [onDismissOverlay, workbenchSidebar]);
 
 	const startSessionRename = useCallback((session: SessionMeta) => {
 		setRenameTarget({ kind: "session", id: session.id, name: session.name });
@@ -626,6 +624,7 @@ export const SessionSidebar = memo(function SessionSidebar({ collapsed, overlayO
 
 	const workbenchContent = chatContent || notebookContent ? (
 		<div
+			hidden={page !== "chat" && !notebookContent}
 			className={`inno-desktop-chat-shell inno-desktop-panel-surface ${collapsed ? "is-collapsed" : "is-expanded"}${isSidebarGridTransitioning || startingSidebarGridTransition ? " is-sidebar-grid-transitioning" : ""}`}
 			onTransitionEnd={(event) => {
 				if (event.target === event.currentTarget && event.propertyName === "grid-template-columns") {
@@ -645,18 +644,24 @@ export const SessionSidebar = memo(function SessionSidebar({ collapsed, overlayO
 				aria-hidden="true"
 				inert
 			/>
-			{chatContent ? (
+			<div
+				hidden={page !== "chat"}
+				aria-hidden={page !== "chat" || undefined}
+				inert={page !== "chat" || undefined}
+				style={{ display: page === "chat" ? "flex" : undefined, flexDirection: "column", height: "100%", minHeight: 0 }}
+			>
 				<DesktopWorkbench
 					mode={layout.workspaceMode}
 					conversationActive={wsActive.activeSurface === "conversation" && Boolean(state.currentSessionId) && !state.isWelcome}
 					chatContent={chatContent}
 					workspaceContent={workspaceContent}
 				/>
-			) : (
+			</div>
+			{notebookContent ? (
 				<main className="inno-desktop-notebook-content col-start-2 flex flex-col min-w-0 min-h-0 overflow-hidden bg-inno-chat">
 					{notebookContent}
 				</main>
-			)}
+			) : null}
 		</div>
 	) : null;
 
@@ -887,7 +892,7 @@ export const SessionSidebar = memo(function SessionSidebar({ collapsed, overlayO
 						</div>
 					) : null}
 				</DesktopSidebarPreview>
-				{hasOpenedNotebook ? (
+				{hasOpenedNotebook || page === "notebook" ? (
 					<DesktopSidebarPreview
 						id="notebook-sidebar-panel"
 						panelRef={notebookPanelRef}

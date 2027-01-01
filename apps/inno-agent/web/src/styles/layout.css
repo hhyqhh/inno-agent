@@ -125,7 +125,7 @@ body[data-window-resizing], body[data-window-resizing] * {
 	z-index: 3;
 }
 
-.app-layout > :nth-child(2) {
+.app-layout > :is(.inno-desktop-chat-shell, .inno-feature-page) {
 	left: var(--sidebar-w);
 	right: var(--workspace-w);
 	overflow: hidden;
@@ -640,7 +640,9 @@ body[data-window-resizing], body[data-window-resizing] * {
 .inno-desktop-workbench {
 	position: relative;
 	grid-column: 2;
+	grid-row: 1;
 	display: flex;
+	height: 100%;
 	min-width: 0;
 	min-height: 0;
 	overflow: hidden;
@@ -815,7 +817,7 @@ body[data-window-resizing], body[data-window-resizing] * {
 	background: var(--inno-chat-bg);
 }
 
-.app-layout > :nth-child(3) {
+.app-layout > .workspace-panel {
 	right: 0;
 	width: var(--workspace-w);
 	overflow: hidden;
@@ -823,7 +825,7 @@ body[data-window-resizing], body[data-window-resizing] * {
 	transition: width var(--inno-workspace-width-duration, 220ms) cubic-bezier(0.4, 0, 0.2, 1);
 }
 
-.app-layout--workspace-collapsed > :nth-child(3) {
+.app-layout--workspace-collapsed > .workspace-panel {
 	overflow: visible;
 	z-index: 3;
 }
@@ -1593,7 +1595,7 @@ body:not(.workspace-resizing)[data-window-layout-resizing] .app-layout--desktop.
 @media (max-width: 960px) {
 	/* Browser drawers overlay full-width content. Keep desktop feature pages
 	   inset from the persistent icon rail so narrow windows cannot cover it. */
-	.app-layout--browser > :nth-child(2) {
+	.app-layout--browser > :is(.inno-desktop-chat-shell, .inno-feature-page) {
 		left: 0;
 		right: 0;
 	}

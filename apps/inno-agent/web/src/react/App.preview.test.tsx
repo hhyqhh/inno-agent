@@ -20,9 +20,9 @@ vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: (key: string) => k
 vi.mock("./ChatCenter.js", async () => {
 	const { memo } = await import("react");
 	return {
-		ChatCenter: memo(({ searchTarget }: import("react").ComponentProps<typeof ChatCenter>) => {
+		ChatCenter: memo(({ searchTarget, introReady }: import("react").ComponentProps<typeof ChatCenter>) => {
 			mocks.chatRenders();
-			return <output data-testid="chat-search-target">{searchTarget?.entryId}</output>;
+			return <output data-testid="chat-search-target" data-intro={introReady}>{searchTarget?.entryId}</output>;
 		}),
 	};
 });
@@ -117,6 +117,19 @@ afterEach(() => {
 	useWorkspaceStore.setState(previousWorkspace);
 	vi.restoreAllMocks();
 	vi.unstubAllGlobals();
+});
+
+it("keeps the home subtree and consumes the startup intro even when leaving immediately", () => {
+	render(<App />);
+	const home = screen.getByTestId("chat-search-target");
+	expect(home.dataset.intro).toBe("true");
+	for (const page of ["notebook", "skills"] as const) {
+		act(() => useAppStore.getState().setPage(page, "none"));
+		expect(home.isConnected).toBe(true);
+		act(() => useAppStore.getState().setPage("chat", "none"));
+		expect(screen.getByTestId("chat-search-target")).toBe(home);
+		expect(home.dataset.intro).toBe("false");
+	}
 });
 
 it("routes a search hit to the open chat without reloading its session", () => {

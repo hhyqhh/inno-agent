@@ -596,9 +596,7 @@ function MainApp() {
 	}, [app.workspaceMode, setWorkspaceMode]);
 	const setWorkspaceWidth = useCallback((width: number) => useAppStore.getState().setWorkspaceWidth(width), []);
 
-	// Feature pages occupy the whole center column; the right workspace panel is
-	// a chat-only surface. Its mode/width state is preserved (not mutated) so
-	// returning to chat restores the exact previous layout.
+	// Feature pages leave the saved workspace mode and width intact.
 	const chatVisible = app.page === "chat";
 	const notebookVisible = app.page === "notebook";
 	const notebookPageCount = useNotebookStore((s) => (workbenchLayout && notebookVisible ? s.pages.length : 0));
@@ -606,10 +604,12 @@ function MainApp() {
 	const layoutWorkspaceMode = chatVisible ? app.workspaceMode : "collapsed";
 	const workspaceSurface = useWorkspaceStore((s) => (!isDesktopWindow ? s.activeSurface : "preview"));
 	const browserFullscreen = !workbenchLayout && layoutWorkspaceMode === "full";
+	// Leaving during startup consumes the one-shot intro. Keep this as a ref so
+	// the navigation itself does not add a cascading state update.
+	const initialChatRef = useRef(chatVisible);
+	if (!chatVisible) initialChatRef.current = false;
 	const chatElement = useMemo(() => (
-		chatVisible
-			? <ChatCenter onPreviewFile={openFilePreview} desktopHeaderHost={workbenchLayout ? desktopHeaderHost : undefined} searchTarget={searchTarget} onSearchTargetHandled={clearSearchTarget} introReady={startupRevealed} />
-			: undefined
+		<ChatCenter onPreviewFile={openFilePreview} desktopHeaderHost={workbenchLayout ? desktopHeaderHost : undefined} searchTarget={searchTarget} onSearchTargetHandled={clearSearchTarget} introReady={startupRevealed && initialChatRef.current} />
 	), [chatVisible, openFilePreview, workbenchLayout, desktopHeaderHost, searchTarget, clearSearchTarget, startupRevealed]);
 	const workspaceTabsElement = useMemo(() => (
 		workbenchLayout ? <WorkspacePreviewTabs resizing={workspaceResizing || sidebarResizing} /> : undefined

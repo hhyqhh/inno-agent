@@ -22,6 +22,7 @@ function makeEngine(
 	allowAgentCommands = false,
 	onOpenAgentPicker: (keyword: KwRange, anchor: HTMLElement) => void = () => undefined,
 	onAgentBubbleClick: (slot: Slot, anchor: HTMLElement) => void = () => undefined,
+	onChange: () => void = () => undefined,
 ): { engine: SmartInputEngine; textarea: HTMLTextAreaElement; mirror: HTMLDivElement; hitLayer: HTMLDivElement } {
 	const textarea = document.createElement("textarea");
 	const mirror = document.createElement("div");
@@ -42,7 +43,7 @@ function makeEngine(
 			returnAttachment: onReturnAttachment,
 		},
 		callbacks: {
-			onChange: () => undefined,
+			onChange,
 			onSlotsSnapshot: () => undefined,
 			onOpenStatusPanel,
 			onOpenFillMenu,
@@ -72,6 +73,64 @@ function clipboardEvent(type: "copy" | "cut" | "paste", values: Map<string, stri
 }
 
 describe("SmartInputEngine token editing", () => {
+	it("keeps plain occurrences in the binding index and drops unknown tokens before the next frame", () => {
+		const currentSlot = slot();
+		currentSlot.files = [{ uid: 1, name: "a.pdf", path: "a.pdf", source: "workspace", state: "workspace", pct: 100 }];
+		const token = `{${slotChar(currentSlot.id)}}`;
+		const { engine, textarea, mirror, hitLayer } = makeEngine(`pdf 和 ${token}`, currentSlot);
+		try {
+			engine.attach();
+			textarea.value += `{${slotChar(2)}}`;
+			textarea.dispatchEvent(new InputEvent("input", { inputType: "insertText" }));
+			expect(engine.buildOutgoing()).toMatchObject({
+				visibleText: "pdf 和 pdf",
+				readyBindings: [{ word: "pdf", wordIndex: 1 }],
+			});
+		} finally {
+			engine.detach();
+			textarea.remove();
+			mirror.remove();
+			hitLayer.remove();
+		}
+	});
+
+	it("does not repaint stale selection ranges over a new bubble", async () => {
+		const { engine, textarea, mirror, hitLayer } = makeEngine("abc");
+		try {
+			engine.attach();
+			textarea.focus();
+			textarea.setSelectionRange(0, 2);
+			document.dispatchEvent(new Event("selectionchange"));
+			engine.insertSessionAsBubble({ id: "s", name: "test" }, "test", 0, 2);
+			await new Promise<void>((resolve) => window.requestAnimationFrame(() => resolve()));
+			expect(mirror.querySelector(".inno-smart-slot-tok")).not.toBeNull();
+		} finally {
+			engine.detach();
+			textarea.remove();
+			mirror.remove();
+			hitLayer.remove();
+		}
+	});
+
+	it("does not notify React for a geometry-only resync", () => {
+		const onChange = vi.fn();
+		const { engine, textarea, mirror, hitLayer } = makeEngine("plain text", undefined, undefined, true, [makeRule()], undefined, undefined, false, undefined, undefined, onChange);
+		try {
+			engine.attach();
+			onChange.mockClear();
+			engine.syncNow();
+			expect(onChange).not.toHaveBeenCalled();
+			textarea.value = "plain text updated";
+			engine.syncNow();
+			expect(onChange).toHaveBeenCalledTimes(1);
+		} finally {
+			engine.detach();
+			textarea.remove();
+			mirror.remove();
+			hitLayer.remove();
+		}
+	});
+
 	it("refocuses after bubble insertion without scrolling the page", () => {
 		const { engine, textarea, mirror, hitLayer } = makeEngine("", undefined, undefined, true, [makeRule()], undefined, undefined, true);
 		const focus = vi.spyOn(textarea, "focus");

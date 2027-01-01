@@ -130,12 +130,13 @@ export function buildClipboardPayload(
 	const effectiveEnd = Math.max(selectedEnd, ranges[ranges.length - 1]![1]);
 	const clipboardId = nextClipboardId();
 	const cachedFiles = new Map<string, File>();
+	const slotById = new Map(slots.map((slot) => [slot.id, slot]));
 	const bubbles: SmartBubbleClipboardBubble[] = [];
 	let text = "";
 	let cursor = effectiveStart;
 	let cacheIndex = 0;
 	for (const [start, end, slotId] of ranges) {
-		const slot = slots.find((entry) => entry.id === slotId);
+		const slot = slotById.get(slotId);
 		if (!slot) continue;
 		text += value.slice(cursor, start);
 		const isAgent = slot.bubbleType === "agent";

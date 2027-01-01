@@ -28,9 +28,20 @@ export interface TokenAtomicityHost {
  */
 export class TokenAtomicityController {
 	private readonly host: TokenAtomicityHost;
+	private cachedValue: string | null = null;
+	private cachedRanges: Array<[number, number, number]> = [];
 
 	constructor(host: TokenAtomicityHost) {
 		this.host = host;
+	}
+
+	private tokenRanges(): Array<[number, number, number]> {
+		const value = this.host.textarea.value;
+		if (value !== this.cachedValue) {
+			this.cachedValue = value;
+			this.cachedRanges = tokenRangesIn(value);
+		}
+		return this.cachedRanges;
 	}
 
 	deleteTokenSelection(selectionStart: number, selectionEnd: number, touched: Array<[number, number, number]>): void {
@@ -72,7 +83,7 @@ export class TokenAtomicityController {
 		const ta = this.host.textarea;
 		const selectionStart = ta.selectionStart ?? 0;
 		const selectionEnd = ta.selectionEnd ?? selectionStart;
-		const touched = tokenRangesIn(ta.value).filter(([start, end]) => {
+		const touched = this.tokenRanges().filter(([start, end]) => {
 			if (selectionStart !== selectionEnd) return selectionStart < end && selectionEnd > start;
 			if (event.inputType.toLowerCase().includes("forward")) return selectionStart >= start && selectionStart < end;
 			return selectionStart > start && selectionStart <= end;
@@ -93,7 +104,7 @@ export class TokenAtomicityController {
 		const ta = this.host.textarea;
 		const selectionStart = ta.selectionStart ?? 0;
 		const selectionEnd = ta.selectionEnd ?? selectionStart;
-		const ranges = tokenRangesIn(ta.value);
+		const ranges = this.tokenRanges();
 		if (event.shiftKey && (event.key === "ArrowLeft" || event.key === "ArrowRight")) {
 			const collapsed = selectionStart === selectionEnd;
 			const backward = collapsed ? event.key === "ArrowLeft" : ta.selectionDirection === "backward";
@@ -167,7 +178,7 @@ export class TokenAtomicityController {
 		const ta = this.host.textarea;
 		if (ta.selectionStart !== ta.selectionEnd) return;
 		const pos = ta.selectionStart;
-		for (const [start, end] of tokenRangesIn(ta.value)) {
+		for (const [start, end] of this.tokenRanges()) {
 			if (pos > start && pos < end) {
 				const target = pos <= (start + end) / 2 ? start : end;
 				ta.setSelectionRange(target, target);

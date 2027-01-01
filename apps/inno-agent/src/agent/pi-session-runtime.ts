@@ -1,19 +1,10 @@
 import {
-	createAgentSessionFromServices,
-	createAgentSessionRuntime,
-	createAgentSessionServices,
 	getAgentDir,
 	initTheme,
 	loadSkillsFromDir,
-	ModelRegistry,
-	type ModelRuntime,
-	SessionManager,
-	SettingsManager,
 	type AgentSession,
 	type AgentSessionEvent,
 	type AgentSessionRuntime,
-	type AgentSessionRuntimeDiagnostic,
-	type SessionStartEvent,
 } from "@earendil-works/pi-coding-agent";
 import type { ImageContent, Model, UserMessage } from "@earendil-works/pi-ai";
 import { basename, resolve } from "node:path";
@@ -32,14 +23,12 @@ import { DEFAULT_CHAT_THINKING_LEVEL, resolveChatThinkingLevel } from "../shared
 import { ensureDir } from "../storage/file-store.js";
 import { runManualCompactionWithDeps } from "./compaction-runner.js";
 import type { ConfigHolder } from "./config-holder.js";
-import { assembleSessionExtensionFactories } from "./extensions/session-extensions.js";
 import type { InnoExtensionDeps } from "./inno-extension.js";
 import { executeSessionPrompt } from "./session-prompt-runner.js";
 import { ModelRuntimeProvider } from "./model-runtime-provider.js";
 import { obsLogger } from "./observability-extension.js";
 import { TurnSteerTracker } from "./steer-queue.js";
 import { clearSharedPluginLoaderCache } from "./plugin-loader.js";
-import { applyDefaultProviderTimeoutAsync, syncProgressiveDefaultToolsAsync } from "./pi-settings-sync.js";
 import { createPromptQueue, finalizePromptRun, type PromptRunLifecycle, type PromptRunOutcome } from "./prompt-queue.js";
 import { SessionEditError, buildAssistantNotificationMessage, buildInterruptedAssistantPlaceholder, createEmptySessionFileAt } from "./session-file-ops.js";
 import {
@@ -50,6 +39,7 @@ import {
 	type SideThinking,
 } from "./side-completion.js";
 import type { TurnTargetModel } from "./worker-protocol.js";
+import { createSessionRuntime } from "./session-runtime-factory.js";
 
 export interface SlashCommandItem {
 	/** Command name without the leading slash. Skills use the `skill:<name>` form. */
@@ -69,16 +59,6 @@ export interface SlashCommandItem {
  * Callback type for streaming events from the AgentSession.
  */
 export type StreamEventCallback = (event: AgentSessionEvent) => void;
-
-/**
- * pi >= 0.80.8 removed `modelRegistry` from AgentSession/AgentSessionServices
- * in favour of the async `modelRuntime`. `ModelRegistry` remains as the
- * synchronous facade the SDK itself exposes to extensions, so we wrap the
- * runtime on demand — it is a stateless delegate, cheap to construct.
- */
-function registryOf(source: { modelRuntime: ModelRuntime }): ModelRegistry {
-	return new ModelRegistry(source.modelRuntime);
-}
 
 /**
  * Instantiable PI agent runtime encapsulating one `AgentSessionRuntime`, its
@@ -261,120 +241,27 @@ export class PiSessionRuntime {
 		this.skillsDir = paths.skillsDir;
 		const agentDir = getAgentDir();
 		const configHolder: ConfigHolder = { current: config };
-		const {
-			extensionFactories,
-			codemodeEnabled,
-			progressiveSearchEnabled,
-		} = await assembleSessionExtensionFactories({
-			configHolder,
+		const { runtime } = await createSessionRuntime({
 			paths,
+			cwd,
+			agentDir,
+			configHolder,
 			channelRegistry,
-			deps: options?.extensionDeps,
+			extensionDeps: options?.extensionDeps,
 			disableLocalMcp: options?.disableLocalMcp,
 			sandbox: options?.sandbox,
+			modelProvider: this.modelProvider,
+			switchToSession: this.switchToSession,
+			beforeBind: options?.sandbox
+				? () => {
+					try {
+						initTheme();
+					} catch {
+						// Cosmetic only — the theme exists so extension UI calls don't throw.
+					}
+				}
+				: undefined,
 		});
-
-		const DEFAULT_PROVIDER_TIMEOUT_MS = 600_000; // 10 min
-		await applyDefaultProviderTimeoutAsync(agentDir, DEFAULT_PROVIDER_TIMEOUT_MS);
-		await syncProgressiveDefaultToolsAsync(agentDir, {
-			codemode: codemodeEnabled,
-			toolSearch: progressiveSearchEnabled,
-		});
-		const settingsManager = SettingsManager.create(cwd, agentDir);
-		this.modelProvider.reset();
-
-		const createRuntime = async ({
-			cwd,
-			agentDir,
-			sessionManager,
-			sessionStartEvent,
-		}: {
-			cwd: string;
-			agentDir: string;
-			sessionManager: SessionManager;
-			sessionStartEvent?: SessionStartEvent;
-		}) => {
-			const services = await createAgentSessionServices({
-				cwd,
-				agentDir,
-				settingsManager,
-				resourceLoaderOptions: {
-					extensionFactories,
-					additionalSkillPaths: [paths.skillsDir],
-					noSkills: true,
-					noPromptTemplates: true,
-					noThemes: true,
-				},
-			});
-			const currentConfig = configHolder.current;
-			const registry = registryOf(services);
-			this.modelProvider.syncProvidersInto(registry, currentConfig);
-			await registry.refresh();
-			const defaultModel = registry.find(currentConfig.defaultProvider, currentConfig.defaultModel);
-			const created = await createAgentSessionFromServices({
-				services,
-				sessionManager,
-				sessionStartEvent,
-				model: defaultModel,
-			});
-			const diagnostics: AgentSessionRuntimeDiagnostic[] = [...services.diagnostics];
-			return {
-				...created,
-				services,
-				diagnostics,
-			};
-		};
-
-		const sessionManager = SessionManager.create(cwd, paths.sessionDir);
-		const runtime = await createAgentSessionRuntime(createRuntime, {
-			cwd,
-			agentDir,
-			sessionManager,
-		});
-		const session = runtime.session;
-
-		const bindSessionExtensions = async (target: AgentSession): Promise<void> => {
-			const model = target.model;
-			const chatLevel = model ? resolveChatThinkingLevel(configHolder.current, model) : undefined;
-			if (chatLevel !== undefined) target.setThinkingLevel(chatLevel);
-			await target.bindExtensions({
-				commandContextActions: {
-					waitForIdle: () => target.agent.waitForIdle(),
-					newSession: async () => {
-						await runtime.newSession();
-						return { cancelled: false };
-					},
-					fork: async () => ({ cancelled: true }),
-					navigateTree: async () => ({ cancelled: true }),
-					switchSession: async (sessionPath) => {
-						await this.switchToSession(sessionPath);
-						return { cancelled: false };
-					},
-					reload: async () => {
-						await runtime.session.reload();
-					},
-				},
-				onError: (err) => {
-					logger.error({ err }, "agent extension error");
-				},
-			});
-			// Activate built-in read-only discovery tools (ls/find/grep) alongside default
-			// coding tools so read-only linked workspaces can still browse files when bash is blocked.
-			const activeNames = target.getActiveToolNames();
-			const readOnlyDiscoveryTools = ["ls", "find", "grep"];
-			if (readOnlyDiscoveryTools.some((name) => !activeNames.includes(name))) {
-				target.setActiveToolsByName([...new Set([...activeNames, ...readOnlyDiscoveryTools])]);
-			}
-		};
-		if (options?.sandbox) {
-			try {
-				initTheme();
-			} catch {
-				// Cosmetic only — the theme exists so extension UI calls don't throw.
-			}
-		}
-		await bindSessionExtensions(session);
-		runtime.setRebindSession(bindSessionExtensions);
 
 		this.runtime = runtime;
 		this.configHolder = configHolder;

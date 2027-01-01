@@ -151,6 +151,15 @@ describe("Desktop sidebar message/file navigation", () => {
 		}
 	});
 
+	it("reveals home when a fullscreen start page is covering an empty chat", () => {
+		useAppStore.setState({ workspaceMode: "full" });
+		useSessionsStore.setState({ currentSessionId: null });
+		const { container } = render(<Layout />);
+		fireEvent.click(screen.getByRole("radio", { name: "nav.chat" }));
+		expect(useAppStore.getState().workspaceMode).toBe("collapsed");
+		expect(container.querySelector(".inno-desktop-workbench")).toBeTruthy();
+	});
+
 	it("keeps the chat/files segment expanded when moving from chat preview to another rail icon until leaving the rail", async () => {
 		vi.useFakeTimers();
 		try {

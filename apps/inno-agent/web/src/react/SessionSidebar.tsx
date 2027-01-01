@@ -406,10 +406,15 @@ export const SessionSidebar = memo(function SessionSidebar({ collapsed, overlayO
 		setPreviewSource("chat");
 		if (view === "files") setHasOpenedFiles(true);
 		if (!workbenchSidebar) return;
+		// The rail's messages entry is also the home surface when no conversation
+		// is selected. Do not leave a fullscreen start-page tab covering it.
+		if (view === "messages" && (!state.currentSessionId || state.isWelcome)) {
+			useAppStore.getState().setWorkspaceMode("collapsed");
+		}
 		if (!collapsed || !isDesktopWindow) preview.closePreview();
 		navigateTo("chat");
 		if (!isDesktopWindow && collapsed) onExpandSidebar?.();
-	}, [collapsed, isDesktopWindow, workbenchSidebar, navigateTo, onExpandSidebar, preview.closePreview, updateSidebarView]);
+	}, [collapsed, isDesktopWindow, workbenchSidebar, navigateTo, onExpandSidebar, preview.closePreview, state.currentSessionId, state.isWelcome, updateSidebarView]);
 	const forceReturnHome = useCallback(() => {
 		updateSidebarView("messages");
 		setPreviewView("messages");

@@ -3,7 +3,6 @@ export const DISCLOSURE_TOP_GUTTER_PX = 16;
 const USER_SCROLL_GESTURE_WINDOW_MS = 1200;
 export const DISCLOSURE_ANIM_START_EVENT = "inno:disclosure-anim-start";
 export const DISCLOSURE_ANIM_END_EVENT = "inno:disclosure-anim-end";
-export const OPENUI_CARD_REVEAL_EVENT = "inno:openui-card-reveal";
 
 /**
  * True while a user-initiated scroll gesture is still active. Gestures that

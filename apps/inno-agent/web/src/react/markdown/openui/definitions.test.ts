@@ -38,8 +38,8 @@ describe("generative UI definitions (intelligent-ui-library)", () => {
 		expect(Buffer.byteLength(GENERATIVE_UI_SHORT_HINT, "utf8")).toBeLessThan(1_000);
 		expect(Buffer.byteLength(GENERATIVE_UI_PROMPT, "utf8")).toBeLessThan(26_000);
 		expect(GENERATIVE_UI_SHORT_HINT).toContain("openui_guide");
-		expect(GENERATIVE_UI_SHORT_HINT).toContain("validate_openui");
-		expect(GENERATIVE_UI_PROMPT).toContain("validate_openui");
+		expect(GENERATIVE_UI_SHORT_HINT).toContain("render_openui");
+		expect(GENERATIVE_UI_PROMPT).toContain("render_openui");
 		expect(GENERATIVE_UI_PROMPT).toContain("Additional available functions");
 
 		const runtimeLib = buildGenerativeUiLibrary(DEFAULT_GENERATIVE_UI_CAPABILITIES);

@@ -159,7 +159,7 @@ function getPartialFieldPattern(fieldName: string): RegExp {
 	return pattern;
 }
 
-function extractPartialJsonStringField(source: string, fieldNames: string[]): string | undefined {
+export function extractPartialJsonStringField(source: string, fieldNames: string[]): string | undefined {
 	for (const fieldName of fieldNames) {
 		const match = getPartialFieldPattern(fieldName).exec(source);
 		if (!match) continue;

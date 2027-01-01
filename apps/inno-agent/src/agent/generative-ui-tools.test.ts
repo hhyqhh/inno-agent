@@ -8,10 +8,10 @@ import {
 import {
 	classifyValidationErrors,
 	createGenerativeUiTools,
-	executeValidateOpenUi,
+	executeRenderOpenUi,
 	OPENUI_GUIDE_TOOL_NAME,
 	stripOpenUiFence,
-	VALIDATE_OPENUI_TOOL_NAME,
+	RENDER_OPENUI_TOOL_NAME,
 } from "./generative-ui-tools.js";
 
 const DEFAULT_CAPS: ResolvedGenerativeUiCapabilities = {
@@ -20,7 +20,7 @@ const DEFAULT_CAPS: ResolvedGenerativeUiCapabilities = {
 	forms: false,
 };
 
-describe("generative-ui local tools (openui_guide / validate_openui)", () => {
+describe("generative-ui local tools (openui_guide / render_openui)", () => {
 	it("strips optional markdown openui-lang fences", () => {
 		expect(stripOpenUiFence("```openui-lang\nroot = Col([])\n```")).toBe("root = Col([])");
 		expect(stripOpenUiFence("```\nroot = Col([])\n```")).toBe("root = Col([])");
@@ -40,7 +40,7 @@ describe("generative-ui local tools (openui_guide / validate_openui)", () => {
 			"```",
 		].join("\n");
 
-		const res = executeValidateOpenUi(code, DEFAULT_CAPS);
+		const res = executeRenderOpenUi(code, DEFAULT_CAPS);
 		expect(res.ok).toBe(true);
 		expect(res.errors).toEqual([]);
 		expect(res.warnings).toEqual([]);
@@ -49,27 +49,27 @@ describe("generative-ui local tools (openui_guide / validate_openui)", () => {
 	});
 
 	it("rejects empty programs, missing root, and unclosed brackets", () => {
-		expect(executeValidateOpenUi("   ", DEFAULT_CAPS).ok).toBe(false);
+		expect(executeRenderOpenUi("   ", DEFAULT_CAPS).ok).toBe(false);
 
-		const noRoot = executeValidateOpenUi('title = Title("Hi", "md")', DEFAULT_CAPS);
+		const noRoot = executeRenderOpenUi('title = Title("Hi", "md")', DEFAULT_CAPS);
 		expect(noRoot.ok).toBe(false);
 		expect(noRoot.errors.some((e) => e.includes("Missing root statement"))).toBe(true);
 
-		const unclosed = executeValidateOpenUi('root = Col([Title("Hi", "md")', DEFAULT_CAPS);
+		const unclosed = executeRenderOpenUi('root = Col([Title("Hi", "md")', DEFAULT_CAPS);
 		expect(unclosed.ok).toBe(false);
 		expect(unclosed.errors.some((e) => e.includes("unclosed"))).toBe(true);
 	});
 
 	it("rejects strict schema violations (Card numeric 2nd arg, Text xl, non-SVG Svg child)", () => {
-		const badCard = executeValidateOpenUi('root = Col([Card([Text("Hi")], 4)])', DEFAULT_CAPS);
+		const badCard = executeRenderOpenUi('root = Col([Card([Text("Hi")], 4)])', DEFAULT_CAPS);
 		expect(badCard.ok).toBe(false);
 		expect(badCard.errors.some((e) => e.includes("/variant"))).toBe(true);
 
-		const badText = executeValidateOpenUi('root = Col([Text("Hi", "xl")])', DEFAULT_CAPS);
+		const badText = executeRenderOpenUi('root = Col([Text("Hi", "xl")])', DEFAULT_CAPS);
 		expect(badText.ok).toBe(false);
 		expect(badText.errors.some((e) => e.includes("/size"))).toBe(true);
 
-		const badSvg = executeValidateOpenUi(
+		const badSvg = executeRenderOpenUi(
 			'root = Col([Svg([Circle(10, 10, 5), "oops"], "0 0 100 100", "demo")])',
 			DEFAULT_CAPS,
 		);
@@ -78,11 +78,11 @@ describe("generative-ui local tools (openui_guide / validate_openui)", () => {
 	});
 
 	it("catches undefined references and $Func(...) typos without false positives inside strings", () => {
-		const unresolved = executeValidateOpenUi('root = Col([Badge(status, "info")])', DEFAULT_CAPS);
+		const unresolved = executeRenderOpenUi('root = Col([Badge(status, "info")])', DEFAULT_CAPS);
 		expect(unresolved.ok).toBe(false);
 		expect(unresolved.errors.some((e) => e.includes('Undefined reference "status"'))).toBe(true);
 
-		const dollarTypo = executeValidateOpenUi(
+		const dollarTypo = executeRenderOpenUi(
 			'root = Col([Text("Price ($USD)"), Text($Abs(-2) + "")])',
 			DEFAULT_CAPS,
 		);
@@ -91,7 +91,7 @@ describe("generative-ui local tools (openui_guide / validate_openui)", () => {
 		expect(dollarTypo.errors[0]).toContain("$Abs(...)");
 		expect(dollarTypo.errors[0]).toContain("@Abs(...)");
 
-		const validStringOnly = executeValidateOpenUi(
+		const validStringOnly = executeRenderOpenUi(
 			'root = Col([Text("Price ($USD) and ($Abs)")])',
 			DEFAULT_CAPS,
 		);
@@ -100,24 +100,24 @@ describe("generative-ui local tools (openui_guide / validate_openui)", () => {
 
 	it("enforces optional capability gates for HtmlView, Image/YouTube, Form, and @ToAssistant", () => {
 		const htmlCode = 'root = Col([HtmlView("<p>hi</p>", 120, "Demo")])';
-		const htmlBlocked = executeValidateOpenUi(htmlCode, DEFAULT_CAPS);
+		const htmlBlocked = executeRenderOpenUi(htmlCode, DEFAULT_CAPS);
 		expect(htmlBlocked.ok).toBe(false);
 		expect(htmlBlocked.errors[0]).toContain("HtmlView is disabled in plugin settings");
-		expect(executeValidateOpenUi(htmlCode, { ...DEFAULT_CAPS, htmlView: true }).ok).toBe(true);
+		expect(executeRenderOpenUi(htmlCode, { ...DEFAULT_CAPS, htmlView: true }).ok).toBe(true);
 
 		const mediaCode = 'root = Col([Image("https://example.com/a.png", "A")])';
-		expect(executeValidateOpenUi(mediaCode, DEFAULT_CAPS).ok).toBe(false);
-		expect(executeValidateOpenUi(mediaCode, { ...DEFAULT_CAPS, externalMedia: true }).ok).toBe(true);
+		expect(executeRenderOpenUi(mediaCode, DEFAULT_CAPS).ok).toBe(false);
+		expect(executeRenderOpenUi(mediaCode, { ...DEFAULT_CAPS, externalMedia: true }).ok).toBe(true);
 
 		const formCode = 'root = Col([Form([Button("Send", @ToAssistant("go"))])])';
-		const formBlocked = executeValidateOpenUi(formCode, DEFAULT_CAPS);
+		const formBlocked = executeRenderOpenUi(formCode, DEFAULT_CAPS);
 		expect(formBlocked.ok).toBe(false);
 		expect(formBlocked.errors.some((e) => e.includes("Form is disabled"))).toBe(true);
 		expect(formBlocked.errors.some((e) => e.includes("@ToAssistant is disabled"))).toBe(true);
-		expect(executeValidateOpenUi(formCode, { ...DEFAULT_CAPS, forms: true }).ok).toBe(true);
+		expect(executeRenderOpenUi(formCode, { ...DEFAULT_CAPS, forms: true }).ok).toBe(true);
 
 		const bareToAssistant = 'root = Col([Button("Send", @ToAssistant("go"))])';
-		expect(executeValidateOpenUi(bareToAssistant, DEFAULT_CAPS).ok).toBe(false);
+		expect(executeRenderOpenUi(bareToAssistant, DEFAULT_CAPS).ok).toBe(false);
 	});
 
 	it("reports unreferenced statements as warnings while keeping ok=true", () => {
@@ -126,7 +126,7 @@ describe("generative-ui local tools (openui_guide / validate_openui)", () => {
 			'head = Title("Hello", "md")',
 			'unused = Text("Orphan", "sm")',
 		].join("\n");
-		const res = executeValidateOpenUi(code, DEFAULT_CAPS);
+		const res = executeRenderOpenUi(code, DEFAULT_CAPS);
 		expect(res.ok).toBe(true);
 		expect(res.warnings).toHaveLength(1);
 		expect(res.warnings[0]).toContain("unused");
@@ -140,7 +140,7 @@ describe("generative-ui local tools (openui_guide / validate_openui)", () => {
 			'ctrl = Card([Slider($w0, -4, 6, 0.5, "Start"), Button("Reset", @Set($w, $w0))])',
 			'visual = Card([Text("w = " + $w)])',
 		].join("\n");
-		const deadRes = executeValidateOpenUi(deadSlider, DEFAULT_CAPS);
+		const deadRes = executeRenderOpenUi(deadSlider, DEFAULT_CAPS);
 		expect(deadRes.ok).toBe(false);
 		expect(deadRes.errors.some((e) => e.includes('Slider bound to "$w0"'))).toBe(true);
 
@@ -151,7 +151,7 @@ describe("generative-ui local tools (openui_guide / validate_openui)", () => {
 			'pts = @Each(@Range(0, 4), "k", Circle(10 + k * 20, 80 - $lr * 20, 3))',
 			'visual = Card([Svg(pts, "0 0 100 100", "plot")])',
 		].join("\n");
-		expect(executeValidateOpenUi(liveDerivedSlider, DEFAULT_CAPS).ok).toBe(true);
+		expect(executeRenderOpenUi(liveDerivedSlider, DEFAULT_CAPS).ok).toBe(true);
 
 		const htmlDataSlider = [
 			"root = Col([ctrl, view])",
@@ -159,14 +159,14 @@ describe("generative-ui local tools (openui_guide / validate_openui)", () => {
 			'ctrl = Slider($speed, 1, 10, 1, "Speed")',
 			'view = HtmlView("<canvas></canvas>", 200, "Sim", {speed: $speed})',
 		].join("\n");
-		expect(executeValidateOpenUi(htmlDataSlider, { ...DEFAULT_CAPS, htmlView: true }).ok).toBe(true);
+		expect(executeRenderOpenUi(htmlDataSlider, { ...DEFAULT_CAPS, htmlView: true }).ok).toBe(true);
 
 		const formSlider = [
 			"root = Col([form])",
 			"$rating = 4",
 			'form = Form([Slider($rating, 1, 5, 1, "Rating"), Button("Submit", @ToAssistant("Rate"))])',
 		].join("\n");
-		expect(executeValidateOpenUi(formSlider, { ...DEFAULT_CAPS, forms: true }).ok).toBe(true);
+		expect(executeRenderOpenUi(formSlider, { ...DEFAULT_CAPS, forms: true }).ok).toBe(true);
 	});
 
 	it("catches direct nested @Each inside Svg/G arrays while allowing @Concat and bare @Each", () => {
@@ -175,7 +175,7 @@ describe("generative-ui local tools (openui_guide / validate_openui)", () => {
 			"pts = [{x: 10, y: 20}]",
 			'plot = Svg([Line(0, 0, 10, 10), @Each(pts, "p", Circle(p.x, p.y, 3))], "0 0 100 100", "demo")',
 		].join("\n");
-		const nestedRes = executeValidateOpenUi(nestedInSvg, DEFAULT_CAPS);
+		const nestedRes = executeRenderOpenUi(nestedInSvg, DEFAULT_CAPS);
 		expect(nestedRes.ok).toBe(false);
 		expect(nestedRes.errors.some((e) => e.includes("@Concat"))).toBe(true);
 
@@ -186,14 +186,14 @@ describe("generative-ui local tools (openui_guide / validate_openui)", () => {
 			'dots = @Each(pts, "p", Circle(p.x, p.y, 3))',
 			'plot = Svg(@Concat(base, dots), "0 0 100 100", "demo")',
 		].join("\n");
-		expect(executeValidateOpenUi(flattenedSvg, DEFAULT_CAPS).ok).toBe(true);
+		expect(executeRenderOpenUi(flattenedSvg, DEFAULT_CAPS).ok).toBe(true);
 
 		const bareEachSvg = [
 			"root = Col([plot])",
 			"pts = [{x: 10, y: 20}]",
 			'plot = Svg(@Each(pts, "p", Circle(p.x, p.y, 3)), "0 0 100 100", "demo")',
 		].join("\n");
-		expect(executeValidateOpenUi(bareEachSvg, DEFAULT_CAPS).ok).toBe(true);
+		expect(executeRenderOpenUi(bareEachSvg, DEFAULT_CAPS).ok).toBe(true);
 	});
 
 	it("catches single-backslash LaTeX escape corruption inside Math(...) strings", () => {
@@ -202,13 +202,13 @@ describe("generative-ui local tools (openui_guide / validate_openui)", () => {
 		const badNabla = `root = Col([Math("${bs}nabla f(w)")])`;
 		const badTheta = `root = Col([Math("${bs}theta + ${bs}beta")])`;
 		for (const bad of [badFrac, badNabla, badTheta]) {
-			const res = executeValidateOpenUi(bad, DEFAULT_CAPS);
+			const res = executeRenderOpenUi(bad, DEFAULT_CAPS);
 			expect(res.ok).toBe(false);
 			expect(res.errors.some((e) => e.includes("Math(...)"))).toBe(true);
 		}
 
 		const goodMath = `root = Col([Math("${bs}${bs}frac{1}{2} + ${bs}${bs}nabla f(${bs}${bs}theta) + ${bs}${bs}beta")])`;
-		expect(executeValidateOpenUi(goodMath, DEFAULT_CAPS).ok).toBe(true);
+		expect(executeRenderOpenUi(goodMath, DEFAULT_CAPS).ok).toBe(true);
 	});
 
 	it("registers defaultActive=false read-only tools and reads live capabilities from configHolder", async () => {
@@ -219,7 +219,7 @@ describe("generative-ui local tools (openui_guide / validate_openui)", () => {
 			} as InnoConfig,
 		};
 		const tools = createGenerativeUiTools(configHolder);
-		expect(tools.map((t) => t.name)).toEqual([OPENUI_GUIDE_TOOL_NAME, VALIDATE_OPENUI_TOOL_NAME]);
+		expect(tools.map((t) => t.name)).toEqual([OPENUI_GUIDE_TOOL_NAME, RENDER_OPENUI_TOOL_NAME]);
 
 		for (const tool of tools) {
 			expect(tool.defaultActive).toBe(false);
@@ -231,8 +231,8 @@ describe("generative-ui local tools (openui_guide / validate_openui)", () => {
 			});
 		}
 
-		const [guideTool, validateTool] = tools;
-		const baseGuide = await guideTool.execute("call-1", {}, undefined, undefined, {} as never);
+		const [guideTool, renderTool] = tools;
+		const baseGuide = await guideTool.execute("call-1", { scene: "full" }, undefined, undefined, {} as never);
 		const baseText = (baseGuide.content[0] as { text: string }).text;
 		expect(baseText).toBe(GENERATIVE_UI_PROMPT);
 
@@ -240,12 +240,12 @@ describe("generative-ui local tools (openui_guide / validate_openui)", () => {
 			providers: {},
 			plugins: { generativeUi: { enabled: true, capabilities: { htmlView: true } } },
 		} as InnoConfig;
-		const htmlGuide = await guideTool.execute("call-2", {}, undefined, undefined, {} as never);
+		const htmlGuide = await guideTool.execute("call-2", { scene: "html" }, undefined, undefined, {} as never);
 		const htmlText = (htmlGuide.content[0] as { text: string }).text;
 		expect(htmlText).toContain(GENERATIVE_UI_CAPABILITY_PROMPTS.htmlView);
 		expect(htmlText).not.toContain(GENERATIVE_UI_CAPABILITY_PROMPTS.forms);
 
-		const valRes = await validateTool.execute(
+		const valRes = await renderTool.execute(
 			"call-3",
 			{ code: 'root = Col([HtmlView("<p>ok</p>")])' },
 			undefined,
@@ -254,7 +254,7 @@ describe("generative-ui local tools (openui_guide / validate_openui)", () => {
 		);
 		expect((valRes.details as { ok: boolean }).ok).toBe(true);
 
-		const failRes = await validateTool.execute(
+		const failRes = await renderTool.execute(
 			"call-4",
 			{
 				code: [
@@ -272,7 +272,7 @@ describe("generative-ui local tools (openui_guide / validate_openui)", () => {
 			dead_slider: 1,
 			dollar_func_typo: 1,
 			undefined_ref: 1,
-			schema: 2,
+			schema: 1,
 		});
 		expect(
 			classifyValidationErrors([

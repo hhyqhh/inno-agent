@@ -28,7 +28,6 @@ import {
 import type { ChatTraceStep } from "../../types/chat.js";
 import { FileTypeIcon } from "../FileTypeIcon.js";
 import { MarkdownArtifact } from "../MarkdownArtifact.js";
-import { isThinkingPlanningOpenUi } from "../markdown/openui/streaming-signal.js";
 import { IconButton, Tooltip, useUITransition, WorkingLogo } from "../ui/index.js";
 import { extensionOf, kindFromName } from "./smart-input/kinds.js";
 import { UserMessageContent, type AttachmentOpenHandler, type AttachmentUrlResolver } from "./UserMessageContent.js";
@@ -140,7 +139,6 @@ function ShimmerText({ text, fullLine = false }: { text: string; fullLine?: bool
 function TraceRowSummaryContent({
 	step,
 	isCurrentLiveStep,
-	openUiThinkingHint = false,
 	expanded,
 	inPreview = false,
 	skillLabel,
@@ -148,7 +146,6 @@ function TraceRowSummaryContent({
 }: {
 	step: ChatTraceStep;
 	isCurrentLiveStep: boolean;
-	openUiThinkingHint?: boolean;
 	expanded: boolean;
 	inPreview?: boolean;
 	skillLabel?: string;
@@ -163,15 +160,6 @@ function TraceRowSummaryContent({
 	// streaming line instead (matching ZCode's ReasoningTrigger).
 	const durationMs = isThinking && isLive && !expanded ? undefined : stepDuration(step, now);
 	const display = describeTraceRow(step, durationMs, t, skillLabel);
-	const isPlanningOpenUi = Boolean(
-		openUiThinkingHint
-		&& isThinking
-		&& isLive
-		&& isThinkingPlanningOpenUi(step.text ?? ""),
-	);
-	const verbLabel = isPlanningOpenUi
-		? t("chat.trace.thinking.planningOpenUi", "思考中 · 构思交互界面…")
-		: display.verb;
 	const streamingThinkingSummary = isThinking && isLive && !expanded
 		? resolveThinkingStreamingSummary(step.text)
 		: null;
@@ -207,7 +195,7 @@ function TraceRowSummaryContent({
 								: "text-inno-text-subtle group-hover/trace-row:text-inno-text"
 					}`}
 				>
-					{isShimmering ? <ShimmerText text={verbLabel} /> : verbLabel}
+					{isShimmering ? <ShimmerText text={display.verb} /> : display.verb}
 				</span>
 				{display.target ? (
 					<span
@@ -254,7 +242,6 @@ export const TraceRow = memo(function TraceRow({
 	rowId,
 	step,
 	isCurrentLiveStep,
-	openUiThinkingHint = false,
 	expanded,
 	onToggleId,
 	t,
@@ -264,7 +251,6 @@ export const TraceRow = memo(function TraceRow({
 	rowId: string;
 	step: ChatTraceStep;
 	isCurrentLiveStep: boolean;
-	openUiThinkingHint?: boolean;
 	expanded: boolean;
 	onToggleId: (id: string) => void;
 	t: TFunction;
@@ -319,7 +305,6 @@ export const TraceRow = memo(function TraceRow({
 				<TraceRowSummaryContent
 					step={step}
 					isCurrentLiveStep={isCurrentLiveStep}
-					openUiThinkingHint={openUiThinkingHint}
 					expanded={expanded}
 					skillLabel={skillLabel}
 					t={t}
@@ -351,11 +336,11 @@ export const TraceBody = memo(function TraceBody({ content }: { content: string 
  * can momentarily render shorter and bounce the timeline. Pin the container
  * only while this block is receiving text. A finished block can reflow while
  * the turn waits for a questionnaire or continues with more work. */
-export const LiveTraceBody = memo(function LiveTraceBody({ content, stabilizeHeight, animate }: { content: string; stabilizeHeight: boolean; animate: boolean }) {
+export const LiveTraceBody = memo(function LiveTraceBody({ content, streaming, animate }: { content: string; streaming: boolean; animate: boolean }) {
 	const trimmed = content.trim();
 
 	const bodyRef = useCallback((el: HTMLDivElement | null) => {
-		if (!el || !stabilizeHeight || typeof ResizeObserver === "undefined") return;
+		if (!el || !streaming || typeof ResizeObserver === "undefined") return;
 		let tallestHeight = 0;
 		let measuredWidth: number | undefined;
 		let frame: number | null = null;
@@ -403,12 +388,12 @@ export const LiveTraceBody = memo(function LiveTraceBody({ content, stabilizeHei
 			if (frame !== null && typeof cancelAnimationFrame === "function") cancelAnimationFrame(frame);
 			el.style.minHeight = "";
 		};
-	}, [stabilizeHeight]);
+	}, [streaming]);
 
 	if (!trimmed) return null;
 	return (
 		<div ref={bodyRef} className="inno-trace-body">
-			<MarkdownArtifact content={trimmed} streaming animate={animate} />
+			<MarkdownArtifact content={trimmed} streaming={streaming} animate={animate} />
 		</div>
 	);
 });
@@ -539,7 +524,7 @@ export const TraceLiveFooter = memo(function TraceLiveFooter({
 	const durationMs = liveDuration(startedAtMs, undefined, now);
 	return (
 		<motion.div
-			className="inno-trace-live-footer flex w-fit items-center gap-2 min-w-0 mt-2 py-[3px] text-inno-text-subtle text-sm leading-[var(--inno-trace-row-line-height,22px)] tabular-nums"
+			className="inno-trace-live-footer [.inno-trace-timeline:has([data-inno-openui-building])_&]:hidden flex w-fit items-center gap-2 min-w-0 mt-2 py-[3px] text-inno-text-subtle text-sm leading-[var(--inno-trace-row-line-height,22px)] tabular-nums"
 			role="status"
 			initial={{ opacity: 0 }}
 			animate={{ opacity: 1 }}

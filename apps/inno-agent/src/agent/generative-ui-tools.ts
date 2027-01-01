@@ -1,13 +1,7 @@
-/**
- * Local read-only tools for Generative UI (OpenUI):
- * - `openui_guide`: returns the compacted OpenUI Lang reference + any enabled
- *   optional capability addenda on demand (keeping idle turns ~99% lighter).
- * - `validate_openui`: parses and validates a draft openui-lang program locally
- *   via pure-JS `@openuidev/lang-core` against the frozen strict JSON Schema so
- *   models fix schema/reference/typo bugs before emitting a ```openui-lang fence.
- */
+/** Local card guide and submission. Only the receipt enters model context. */
+import { StringEnum } from "@earendil-works/pi-ai";
 import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
-import { str } from "@earendil-works/pi-schema";
+import { arr, opt, str } from "@earendil-works/pi-schema";
 import {
 	createParser,
 	dataSources,
@@ -23,7 +17,9 @@ import {
 import { createLogger } from "../logger.js";
 import { defineInnoTool, toolObj } from "../shared/define-inno-tool.js";
 import type { ConfigHolder } from "./config-holder.js";
-import { buildGenerativeUiPromptForCapabilities } from "./generative-ui-prompt.js";
+import { buildOpenUiGuide, getOpenUiSymbolCapability, OPENUI_SCENES } from "./generative-ui-guide.js";
+import { checkComponent, checkProgram, type OpenUiSample } from "./generative-ui-checks.js";
+import { normalizeOpenUiProgram } from "./generative-ui-normalize.js";
 import {
 	buildGenerativeUiSchemaForCapabilities,
 	GENERATIVE_UI_BASE_SCHEMA,
@@ -31,10 +27,10 @@ import {
 } from "./generative-ui-schema.js";
 
 export const OPENUI_GUIDE_TOOL_NAME = "openui_guide";
-export const VALIDATE_OPENUI_TOOL_NAME = "validate_openui";
+export const RENDER_OPENUI_TOOL_NAME = "render_openui";
 export const GENERATIVE_UI_TOOL_NAMES = [
 	OPENUI_GUIDE_TOOL_NAME,
-	VALIDATE_OPENUI_TOOL_NAME,
+	RENDER_OPENUI_TOOL_NAME,
 ] as const;
 
 const openuiLogger = createLogger("generative-ui");
@@ -44,7 +40,7 @@ const TOKEN_LPAREN = 1;
 const TOKEN_STATE_VAR = 18;
 const TOKEN_BUILTIN_CALL = 35;
 
-const MAX_REPORTED_ERRORS = 12;
+const MAX_REPORTED_ERRORS = 4;
 
 const CORE_BUILTINS = [
 	"Count",
@@ -77,13 +73,6 @@ const KNOWN_AT_FUNCTIONS_BY_LOWER: ReadonlyMap<string, string> = (() => {
 	}
 	return map;
 })();
-
-const CAPABILITY_COMPONENT_OWNER: Readonly<Record<string, keyof ResolvedGenerativeUiCapabilities>> = {
-	HtmlView: "htmlView",
-	Image: "externalMedia",
-	YouTube: "externalMedia",
-	Form: "forms",
-};
 
 const parserCache = new Map<number, Parser>();
 
@@ -210,6 +199,7 @@ function inspectSemanticHazards(result: ParseResult): string[] {
 		}
 	};
 
+	const samples: OpenUiSample[] = [];
 	const componentTypeById = new Map<string, string>();
 	const sliderIdsOutsideForm = new Set<string>();
 	const visited = new Set<unknown>();
@@ -224,6 +214,7 @@ function inspectSemanticHazards(result: ParseResult): string[] {
 
 		if (isElementNode(node)) {
 			const typeName = node.typeName;
+			checkComponent(typeName, node.props, insideForm, result, samples, pushUnique);
 			const compId = (node as { componentId?: unknown }).componentId;
 			if (typeof compId === "string" && compId) {
 				componentTypeById.set(compId, typeName);
@@ -276,6 +267,7 @@ function inspectSemanticHazards(result: ParseResult): string[] {
 	if (result.root) visit(result.root, false);
 	if (result.rootExpression) visit(result.rootExpression, false);
 
+	checkProgram(result, samples, pushUnique);
 	const sources = dataSources(result);
 	if (sources && sliderIdsOutsideForm.size > 0) {
 		const observedByDisplay = new Set<string>();
@@ -304,7 +296,7 @@ function inspectSemanticHazards(result: ParseResult): string[] {
 	return issues;
 }
 
-export interface ValidateOpenUiResult {
+export interface RenderOpenUiResult {
 	ok: boolean;
 	errors: string[];
 	warnings: string[];
@@ -312,26 +304,39 @@ export interface ValidateOpenUiResult {
 	summaryText: string;
 }
 
+function rejectedProgram(message: string): RenderOpenUiResult {
+	return {
+		ok: false,
+		errors: [message],
+		warnings: [],
+		statementCount: 0,
+		summaryText: formatValidationSummary([message], [], 0),
+	};
+}
+
 /**
- * Pure local validator for `validate_openui`, decoupled from `ConfigHolder`
- * and PI wrappers so unit tests and callers can invoke it directly.
+ * Pure local executor for `render_openui`: strips an accidental fence, validates
+ * against the active capabilities and produces the receipt the model sees.
+ * Decoupled from `ConfigHolder` and PI wrappers so unit tests and callers can
+ * invoke it directly.
  */
-export function executeValidateOpenUi(
+export function executeRenderOpenUi(
 	rawCode: string,
 	capabilities: ResolvedGenerativeUiCapabilities,
-): ValidateOpenUiResult {
+): RenderOpenUiResult {
 	const code = stripOpenUiFence(rawCode);
-	if (!code) {
-		const errors = ["Program is empty. Provide a complete openui-lang program starting with `root = Col(...)`."];
-		return {
-			ok: false,
-			errors,
-			warnings: [],
-			statementCount: 0,
-			summaryText: formatValidationSummary(errors, [], 0),
-		};
+	if (!code) return rejectedProgram("Program is empty. Provide a complete program starting with `root = Col(...)`.");
+	try {
+		return validateProgram(code, capabilities);
+	} catch (error) {
+		// Malformed or deeply nested model output must never become a successful receipt.
+		// Parser exceptions can quote the program, so only the error class reaches the log.
+		openuiLogger.warn({ errorName: error instanceof Error ? error.name : typeof error }, "render_openui validation threw");
+		return rejectedProgram("Could not parse the program. Simplify the expressions and check syntax.");
 	}
+}
 
+function validateProgram(code: string, capabilities: ResolvedGenerativeUiCapabilities): RenderOpenUiResult {
 	const parser = getParserForCapabilities(capabilities);
 	const result = parser.parse(code);
 	const errors: string[] = [];
@@ -347,7 +352,7 @@ export function executeValidateOpenUi(
 	for (const err of result.meta.errors) {
 		const prefix = [err.statementId, err.component, err.path].filter(Boolean).join(" ");
 		let line = prefix ? `${prefix}: ${err.message}` : err.message;
-		const owner = err.code === "unknown-component" ? CAPABILITY_COMPONENT_OWNER[err.component] : undefined;
+		const owner = err.code === "unknown-component" ? getOpenUiSymbolCapability(err.component) : undefined;
 		if (owner && !capabilities[owner]) {
 			line += ` (${err.component} is disabled in plugin settings; use Svg, Chart, or standard local components instead.)`;
 		}
@@ -391,26 +396,11 @@ function formatValidationSummary(
 	statementCount: number,
 ): string {
 	if (errors.length === 0) {
-		if (warnings.length === 0) {
-			return `OK (${statementCount} statements). Safe to output inside a \`\`\`openui-lang fenced block.`;
-		}
-		const warningLines = warnings.map((item) => `- ${item}`).join("\n");
-		return [
-			`OK (${statementCount} statements), with ${warnings.length} warning(s):`,
-			warningLines,
-			"You may output the ```openui-lang fence, or wire/remove the unreferenced statement(s) first.",
-		].join("\n");
+		const note = warnings.length ? " " + warnings[0].slice(0, 160) : "";
+		return `OK (${statementCount} statements). Card displayed. Do not repeat the code.${note}`;
 	}
-
-	const shown = errors.slice(0, MAX_REPORTED_ERRORS).map((item) => `- ${item}`);
-	if (errors.length > MAX_REPORTED_ERRORS) {
-		shown.push(`- ... and ${errors.length - MAX_REPORTED_ERRORS} more error(s)`);
-	}
-	return [
-		`Validation failed (${errors.length} error(s)):`,
-		...shown,
-		"Fix every error above and call validate_openui again until ok=true before outputting a ```openui-lang fence.",
-	].join("\n");
+	const shown = errors.slice(0, MAX_REPORTED_ERRORS).map((item) => "- " + item.slice(0, 240));
+	return [`Rejected (${errors.length} errors). Fix and retry render_openui.`, ...shown].join("\n");
 }
 
 /** Classify validation errors into stable, low-cardinality categories for structured logging. */
@@ -439,14 +429,19 @@ export function createGenerativeUiTools(configHolder: ConfigHolder): ToolDefinit
 	const guideTool = defineInnoTool({
 		name: OPENUI_GUIDE_TOOL_NAME,
 		label: "OpenUI Guide",
-		description:
-			"Read the OpenUI Lang syntax rules, component signatures, built-in functions, examples, and currently enabled optional capabilities (HtmlView / External Media / Forms). Call this once before writing a ```openui-lang interactive card.",
-		parameters: toolObj({}),
+		description: "Get one reusable card example and signatures. Combine needs in one call. Reuse previous results, reserve full for catalogue inspection.",
+		parameters: toolObj({
+			scene: opt(StringEnum(OPENUI_SCENES, { description: "Main example. drawing covers interactive math, SVG and Chart. chart for data only. Default basic." })),
+			include: opt(arr(str({ minLength: 1, maxLength: 40 }), {
+				maxItems: 16,
+				description: 'Extra scene names or exact symbols, e.g. ["study","Math","@Abs"]. Omit scene for a signatures-only lookup by symbol.',
+			})),
+		}),
 		defaultActive: false,
 		annotations: { readOnly: true, idempotent: true, destructive: false, external: false },
-		async execute() {
+		async execute(_toolCallId, params) {
 			const capabilities = getGenerativeUiCapabilities(configHolder.current);
-			const text = buildGenerativeUiPromptForCapabilities(capabilities);
+			const text = buildOpenUiGuide(capabilities, params.scene, params.include);
 			return {
 				content: [{ type: "text", text }],
 				details: {
@@ -457,43 +452,26 @@ export function createGenerativeUiTools(configHolder: ConfigHolder): ToolDefinit
 		},
 	});
 
-	const validateTool = defineInnoTool({
-		name: VALIDATE_OPENUI_TOOL_NAME,
-		label: "Validate OpenUI",
-		description:
-			"Validate a complete openui-lang program locally against the active component catalog before outputting a ```openui-lang fence. Returns OK when valid, or exact schema, unresolved-reference, and syntax diagnostics to fix.",
+	const renderTool = defineInnoTool({
+		name: RENDER_OPENUI_TOOL_NAME,
+		label: "Render OpenUI",
+		description: "Validate and display one interactive card. On success it is already visible. Never repeat code in the answer. Correct rejected drafts at most twice.",
 		parameters: toolObj({
-			code: str({
-				description: "Complete openui-lang program (starting with `root = Col(...)`) to validate.",
-			}),
+			code: str({ description: "Complete OpenUI program starting with root = Col(...), without Markdown fences." }),
 		}),
 		defaultActive: false,
 		annotations: { readOnly: true, idempotent: true, destructive: false, external: false },
 		async execute(_toolCallId, params) {
 			const capabilities = getGenerativeUiCapabilities(configHolder.current);
-			const result = executeValidateOpenUi(params.code, capabilities);
+			const code = normalizeOpenUiProgram(stripOpenUiFence(params.code));
+			// The stream registry compacts serialized tool results above 64k.
+			// Keep space for the receipt and metadata, including JSON escaping.
+			const result = JSON.stringify(code).length > 60_000
+				? rejectedProgram("Program too large. Simplify the card.")
+				: executeRenderOpenUi(code, capabilities);
 			const categories = result.ok ? {} : classifyValidationErrors(result.errors);
-			if (result.ok) {
-				openuiLogger.debug(
-					{
-						statementCount: result.statementCount,
-						warningCount: result.warnings.length,
-					},
-					"validate_openui passed",
-				);
-			} else {
-				openuiLogger.warn(
-					{
-						errorCount: result.errors.length,
-						warningCount: result.warnings.length,
-						statementCount: result.statementCount,
-						categories,
-						sampleErrors: result.errors.slice(0, 3).map((item) =>
-							item.length > 160 ? `${item.slice(0, 159)}…` : item,
-						),
-					},
-					"validate_openui rejected draft",
-				);
+			if (!result.ok) {
+				openuiLogger.warn({ categories, errorCount: result.errors.length }, "render_openui rejected draft");
 			}
 			return {
 				content: [{ type: "text", text: result.summaryText }],
@@ -502,11 +480,11 @@ export function createGenerativeUiTools(configHolder: ConfigHolder): ToolDefinit
 					errorCount: result.errors.length,
 					warningCount: result.warnings.length,
 					statementCount: result.statementCount,
-					...(result.ok ? {} : { categories }),
+					...(result.ok ? { code } : { categories }),
 				},
 			};
 		},
 	});
 
-	return [guideTool, validateTool];
+	return [guideTool, renderTool];
 }

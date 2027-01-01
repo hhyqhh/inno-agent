@@ -3,7 +3,7 @@ import type { InlineImage } from "../api/chat.js";
 import type { ChatAttachments, ChatMessage } from "../types/chat.js";
 import { ChatFilePreviewCoordinator } from "./chat-file-preview-coordinator.js";
 import { createChatFollowUpSlice } from "./chat-followup-slice.js";
-import { createClientRequestId, lastRetryableUserMessage, withTraceMessages } from "./chat-history-helpers.js";
+import { lastRetryableUserMessage, withTraceMessages } from "./chat-history-helpers.js";
 import { createChatInteractionSlice } from "./chat-interaction-slice.js";
 import {
 	SEEN_COMPLETED_TURNS_STORAGE_KEY,

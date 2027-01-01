@@ -10,7 +10,7 @@ type GenerativeUiLibrary = ReturnType<typeof buildGenerativeUiLibrary>;
 // instance per capability bitmask (at most 8 combinations).
 const LIBRARY_CACHE = new Map<number, GenerativeUiLibrary>();
 
-function capabilityMask(capabilities: GenerativeUiCapabilities): number {
+export function capabilityMask(capabilities: GenerativeUiCapabilities): number {
 	return (capabilities.htmlView ? 1 : 0)
 		| (capabilities.externalMedia ? 2 : 0)
 		| (capabilities.forms ? 4 : 0);

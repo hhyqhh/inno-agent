@@ -762,18 +762,29 @@ export function traceStepsFromLegacy(
 				text: thinking,
 		});
 	}
+	// JSONL keeps the character offset of each call. Preserve the placement
+	// of displayable cards even when a session has no trace sidecar.
+	let offset = 0;
+	const appendText = (end: number) => {
+		const text = content.slice(offset, end);
+		if (text.trim()) {
+			steps.push({
+				id: end === content.length ? "legacy:answer" : `legacy:progress:${offset}`,
+				kind: end === content.length ? "answer" : "progress",
+				status: "completed",
+				title: "回复",
+				titleKey: "chat.trace.steps.reply",
+				text,
+			});
+		}
+		offset = end;
+	};
 	for (const tool of tools ?? []) {
+		if (tool.toolName === "render_openui" && tool.contentOffset !== undefined && tool.contentOffset > offset) {
+			appendText(Math.min(content.length, tool.contentOffset));
+		}
 		steps.push(legacyStepFromToolRecord(tool));
 	}
-	if (content.trim()) {
-		steps.push({
-			id: "legacy:answer",
-			kind: "answer",
-			status: "completed",
-			title: "回复",
-			titleKey: "chat.trace.steps.reply",
-			text: content,
-		});
-	}
+	appendText(content.length);
 	return steps;
 }

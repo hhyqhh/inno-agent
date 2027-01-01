@@ -1,27 +1,16 @@
 /**
- * Pure detection helpers for OpenUI streaming state and thinking-phase hints.
- *
- * Kept intentionally strict so ordinary conversations mentioning "OpenUI"
- * (status checks, docs questions, config debugging) never trigger the
- * "思考中 · 构思交互界面…" hint.
+ * Streamdown selects a renderer on each chunk, including while the language
+ * token is still arriving. Hold a short prefix and keep the "openui" alias
+ * stable through "-lang". Never rewrite completed lines or stored Markdown.
  */
-
-const OPENUI_FENCE_RE = /```\s*openui(?:-lang)?(?:\s|$)/i;
-const OPENUI_ROOT_PROGRAM_RE = /\broot\s*=\s*(?:Col|Card)\s*\(/;
-const OPENUI_LANG_PLAN_RE = /(?:build|emit|render|create|design|generate|use|write|output|构思|构建|生成|制作|输出|画|做|用)[\s\S]{0,40}\bopenui-lang\b|\bopenui-lang\b[\s\S]{0,40}(?:build|emit|render|create|design|generate|interactive|card|dashboard|diagram|flashcard|slider|chart|构思|构建|生成|制作|输出|交互|卡片|面板|演示|滑块|图表|受力)/i;
-
-/** True once the assistant text has started emitting an `openui` / `openui-lang` fence. */
-export function hasOpenUiFence(text: string): boolean {
-	return Boolean(text) && OPENUI_FENCE_RE.test(text);
-}
-
-/**
- * True only when live thinking text shows strong intent to emit an OpenUI
- * program (fence/root syntax or `openui-lang` paired with generation terms).
- */
-export function isThinkingPlanningOpenUi(thinkingText: string): boolean {
-	if (!thinkingText) return false;
-	return OPENUI_FENCE_RE.test(thinkingText)
-		|| OPENUI_ROOT_PROGRAM_RE.test(thinkingText)
-		|| OPENUI_LANG_PLAN_RE.test(thinkingText);
+export function stabilizeOpenUiHeader(content: string): string {
+	const tail = content.slice(-32);
+	const start = tail.lastIndexOf("\n") + 1;
+	if (start === 0 && content.length > tail.length) return content;
+	const match = /^ {0,3}(?:`{3,}|~{3,})[ \t]*(o[a-z-]*)$/i.exec(tail.slice(start));
+	if (!match) return content;
+	const language = match[1].toLowerCase();
+	if (!"openui-lang".startsWith(language)) return content;
+	if (language.length < "openui".length) return content.slice(0, -match[0].length);
+	return content.slice(0, -language.length) + "openui";
 }

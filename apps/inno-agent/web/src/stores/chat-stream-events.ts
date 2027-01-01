@@ -280,7 +280,8 @@ export function createChatStreamEventHandler(host: ChatStreamEventsHost) {
 							// beyond 24 items by appending a string marker and folds depth>=4 fields
 							// like blockedBy, which causes TodoWidget's parseTasks to reject the
 							// entire snapshot and stall live progress updates.
-							result: event.toolName === "ask_user_question" || event.toolName === "todo"
+							// OpenUI replay also needs the complete approved program.
+							result: event.toolName === "ask_user_question" || event.toolName === "todo" || event.toolName === "render_openui"
 								? event.result
 								: isSubagentToolName(event.toolName)
 									? compactSubagentToolPayload(event.result)

@@ -73,7 +73,7 @@
 | 页面大标题 | `--text-xl` / `text-xl` | 20px | 18px |
 | 统计/展示标题 | `--text-2xl` / `text-2xl` | 24px | 22px |
 
-新增界面必须复用上表变量或 Tailwind 字号类以联动界面密度，**禁止新增硬编码 `text-[11px]`、`text-[13px]` 等一次性像素字号**（`web/src/` 非测试文件中的存量 `text-[Npx]` / 小数像素字号目前仍有 9 处待收口：`WorkspaceSwitcher.tsx`、`PluginsPanel.tsx`、`PluginRowCard.tsx`、`QuestionDialog.tsx`、`AnsweredQuestionCard.tsx`、`CancelledQuestionCard.tsx`、`PermissionModeControl.tsx`、`OverviewView.tsx`、`OpenUILangCardRenderer.tsx`，均视为**待收口存量、禁止新增**）；`--inno-font-size-2xs` 仅用于纯英文/数字/符号徽章与键帽，中文可见文本最低 `11px`（`--inno-font-size-micro`）。
+新增界面必须复用上表变量或 Tailwind 字号类以联动界面密度，**禁止新增硬编码 `text-[11px]`、`text-[13px]` 等一次性像素字号**（`web/src/` 非测试文件中的存量 `text-[Npx]` / 小数像素字号待收口项包括：`WorkspaceSwitcher.tsx`、`PluginsPanel.tsx`、`PluginRowCard.tsx`、`QuestionDialog.tsx`、`AnsweredQuestionCard.tsx`、`CancelledQuestionCard.tsx`、`PermissionModeControl.tsx`、`OverviewView.tsx`，均视为**待收口存量、禁止新增**）；`--inno-font-size-2xs` 仅用于纯英文/数字/符号徽章与键帽，中文可见文本最低 `11px`（`--inno-font-size-micro`）。
 
 - **字重、等宽回退与对比度**：
   - 全站仅使用 `400` / `500` / `600` 标准整数字重（`--inno-font-weight-*` 已联动 Tailwind `--font-weight-*`；非测试文件中 `font-bold` 已清零），禁止 `550` / `620` / `650` 等非标字重、小字 `700`、中文斜体（`font-style: italic`）以及在 Tab / 筛选胶囊 / 分段控件选中态切换字重引起位移。

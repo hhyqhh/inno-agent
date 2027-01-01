@@ -27,12 +27,12 @@ afterEach(() => {
 });
 
 describe("ActiveAssistantTurn plugins cold-start loading", () => {
-	it("loads plugins lazily on a live turn when plugins have not been loaded yet", () => {
+	it("does not load plugin settings to infer a thinking label", () => {
 		const load = vi.fn(async () => {});
 		usePluginsStore.setState({ hasLoaded: false, load });
 
 		render(<ActiveAssistantTurn isLive />);
-		expect(load).toHaveBeenCalledTimes(1);
+		expect(load).not.toHaveBeenCalled();
 	});
 
 	it("does not trigger plugin loading on settled turns or after plugins are loaded", () => {

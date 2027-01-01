@@ -302,7 +302,7 @@ const AssistantTimelineContent = memo(function AssistantTimelineContent({ conten
 	);
 });
 
-export const MessageBubble = memo(function MessageBubble({ message, showChannel, collapseUserToFirstLine = false, availableModels, taskProcessDisplay, onCancelPendingSteer, resolveAttachmentUrl, onOpenAttachment, onOpenSkill, resolveSkillLabel, onOpenSession, onOpenMcp, onInspectSubagent, subagentOverview, onEdit, showRetry, showActions = true, restoredQuestionContext = false, resumedQuestionTurn = false, hidePreloadedSkills = false, interruptedAt, prependedTraceSteps, cancelledQuestions, answeredQuestionnaires: suppliedQuestionnaires, animateEntry = true, animateStreamingText = true, liveBodies = false, animateSettleOnMount = false, renderSettledSteers = false, isStreaming = false, isQueued = false, openUiEnabled = false, pendingQuestion, trailingCard, resultContent, onRetry }: {
+export const MessageBubble = memo(function MessageBubble({ message, showChannel, collapseUserToFirstLine = false, availableModels, taskProcessDisplay, onCancelPendingSteer, resolveAttachmentUrl, onOpenAttachment, onOpenSkill, resolveSkillLabel, onOpenSession, onOpenMcp, onInspectSubagent, subagentOverview, onEdit, showRetry, showActions = true, restoredQuestionContext = false, resumedQuestionTurn = false, hidePreloadedSkills = false, interruptedAt, prependedTraceSteps, cancelledQuestions, answeredQuestionnaires: suppliedQuestionnaires, animateEntry = true, animateStreamingText = true, liveBodies = false, animateSettleOnMount = false, renderSettledSteers = false, isStreaming = false, isQueued = false, pendingQuestion, trailingCard, resultContent, onRetry }: {
 	message: ChatMessage;
 	showChannel?: boolean;
 	/** Render user messages as their first line only (job-prompt turns in
@@ -361,8 +361,6 @@ export const MessageBubble = memo(function MessageBubble({ message, showChannel,
 	 *  assistant bubble without unmounting the prose DOM tree. */
 	isStreaming?: boolean;
 	isQueued?: boolean;
-	/** True when live OpenUI hints are permitted for this session (plugin enabled). */
-	openUiEnabled?: boolean;
 	/** Live interactive question card anchored inside the active trace timeline. */
 	pendingQuestion?: {
 		questionId: string;
@@ -623,7 +621,6 @@ export const MessageBubble = memo(function MessageBubble({ message, showChannel,
 							steps={traceSteps}
 							isSending={isStreaming}
 							isQueued={isQueued}
-							openUiEnabled={openUiEnabled}
 							startedAt={message.traceStartedAt}
 							finishedAt={message.traceFinishedAt}
 							error={message.error}

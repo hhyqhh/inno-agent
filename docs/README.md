@@ -65,7 +65,7 @@
 - [workspace-and-office-editors.md](./features/workspace-and-office-editors.md) — 起始页、最近文件、Open With 与 Excel/PPT 保存链路
 - [LITERATURE_REVIEW.md](./LITERATURE_REVIEW.md) — 可选文献检索、开放获取 PDF 与带页码引用问答
 - [chat-and-notebook.md](./features/chat-and-notebook.md) — 欢迎页、时间线、问卷恢复、模型面板与知识图谱
-- [generative-ui.md](./features/generative-ui.md) — 生成式卡片：OpenUI Lang 围栏、组件目录、按需能力门控与降级行为
+- [generative-ui.md](./features/generative-ui.md) — 生成式卡片：OpenUI 场景指南、流式提交、组件权限与历史回放
 
 ## 部署与发版（`docs/deployment/`）
 

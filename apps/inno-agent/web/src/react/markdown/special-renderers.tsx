@@ -1,8 +1,11 @@
 import { RotateCcw } from "lucide-react";
-import { Component, lazy, Suspense, useContext, useEffect, useState, type ComponentType, type ReactNode } from "react";
+import { Component, lazy, memo, Suspense, useContext, useEffect, useState, type ComponentType, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { StreamdownContext, type CustomRenderer, type CustomRendererProps } from "streamdown";
+import { Button } from "../ui/index.js";
 import { EnhancedCodeRenderer } from "./EnhancedCodeRenderer.js";
+import { OpenUiFence, OpenUiProgress, useOpenUiPreviewCode } from "./openui/OpenUiFence.js";
+import { MarkdownStreamingContext } from "./streaming-context.js";
 import {
 	MARKDOWN_ARTIFACT_SOURCE_CLASS,
 	MARKDOWN_CONTENT_HEADER_CLASS,
@@ -25,6 +28,7 @@ function lazyRenderer(
 	loader: () => Promise<{ default: ComponentType<CustomRendererProps> }>,
 	Fallback: ComponentType<FallbackComponentProps>,
 	LoadingFallback: ComponentType<CustomRendererProps> = Fallback,
+	resetCode: (props: CustomRendererProps) => string = (props) => props.code,
 ): ComponentType<CustomRendererProps> {
 	// Recreate the lazy wrapper on retry because React.lazy permanently caches
 	// a rejected promise for its lifetime.
@@ -38,7 +42,7 @@ function lazyRenderer(
 		return (
 			<RendererErrorBoundary
 				fallback={<Fallback {...props} onRetry={handleRetry} />}
-				resetKey={`${props.language}\u0000${props.code}\u0000${attempt}`}
+				resetKey={`${props.language}\u0000${resetCode(props)}\u0000${attempt}`}
 			>
 				<Suspense fallback={<LoadingFallback {...props} />}>
 					<LazyComponent {...props} />
@@ -228,25 +232,46 @@ const EChartsArtifactRenderer = lazyRenderer(() => import("./ArtifactRenderers.j
 const CsvArtifactRenderer = lazyRenderer(() => import("./DataDocumentRenderers.js").then((module) => ({ default: module.CsvArtifactRenderer })), ArtifactRendererFallback, ArtifactRendererLoadingFallback);
 const MarkdownFenceArtifactRenderer = lazyRenderer(() => import("./DataDocumentRenderers.js").then((module) => ({ default: module.MarkdownFenceArtifactRenderer })), ArtifactRendererFallback, ArtifactRendererLoadingFallback);
 const MermaidArtifactRenderer = lazyRenderer(() => import("./MermaidArtifactRenderer.js").then((module) => ({ default: module.MermaidArtifactRenderer })), MermaidSourceFallback, MermaidRendererFallback);
-// A bare OpenUI card has no header, so while its chunk loads it reserves the
-// space and shows a single status line; if the chunk fails, the program is
-// shown as a plain code block.
-function OpenUILoadingFallback() {
+function OpenUiLoadFailure({ code, isIncomplete, onRetry }: FallbackComponentProps) {
 	const { t } = useTranslation();
-	const [visible, setVisible] = useState(false);
-	useEffect(() => {
-		const timer = setTimeout(() => setVisible(true), ARTIFACT_LOADING_DELAY_MS);
-		return () => clearTimeout(timer);
-	}, []);
+	const streaming = useContext(MarkdownStreamingContext);
+	const [source, setSource] = useState(false);
+	if (isIncomplete && streaming) return <OpenUiProgress />;
 	return (
-		<div className="my-[0.9rem] min-h-[4rem]">
-			{visible ? <div className={MARKDOWN_PREVIEW_STATUS_CLASS} role="status">{t("markdown.loadingPreview", "正在加载预览…")}</div> : null}
+		<div className="p-3 text-xs text-inno-text-muted">
+			<div role="alert" className="flex flex-wrap items-center justify-between gap-2">
+				<span>{t("markdown.openuiEmpty", "这张交互卡片暂时无法显示。")}</span>
+				<Button size="xs" variant="secondary" onClick={onRetry} aria-label={t("markdown.retryPreview", "重试预览")}>
+					<RotateCcw size={14} aria-hidden />
+					{t("markdown.retryPreview", "重试预览")}
+				</Button>
+			</div>
+			<details onToggle={(event) => setSource(event.currentTarget.open)}>
+				<summary className="cursor-pointer">{t("markdown.viewSource", "查看源码")}</summary>
+				{source ? <pre className={`${MARKDOWN_ARTIFACT_SOURCE_CLASS} inno-stable-scroll`}>{code}</pre> : null}
+			</details>
 		</div>
 	);
 }
 
-// Stays in its own chunk: `@openuidev/react-lang` is only needed once a model emits an OpenUI fence.
-const OpenUILangCardRenderer = lazyRenderer(() => import("./openui/OpenUILangCardRenderer.js").then((module) => ({ default: module.OpenUILangCardRenderer })), CodeRendererFallback, OpenUILoadingFallback);
+// Start loading the SDK while the fence streams, but keep the frame outside Suspense.
+const DeferredOpenUi = memo(lazyRenderer(
+	() => import("./openui/OpenUILangCardRenderer.js").then((module) => ({ default: module.OpenUILangCardRenderer })),
+	OpenUiLoadFailure,
+	OpenUiProgress,
+	// A failed chunk import should only retry on completion or explicit retry.
+	({ code, isIncomplete }) => isIncomplete ? "" : code,
+));
+
+export function OpenUILangCardRenderer(props: CustomRendererProps) {
+	const streaming = useContext(MarkdownStreamingContext);
+	const code = useOpenUiPreviewCode(props.code, streaming && props.isIncomplete);
+	return (
+		<OpenUiFence incomplete={props.isIncomplete}>
+			<DeferredOpenUi {...props} code={code} />
+		</OpenUiFence>
+	);
+}
 
 const ECHARTS_SERIES_TYPES = new Set([
 	"bar",

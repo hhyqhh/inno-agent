@@ -1960,7 +1960,7 @@
 			"generative-ui": {
 				"name": "Generative UI (OpenUI)",
 				"desc": "Lets the model render interactive OpenUI components (charts, tables, flashcards, SVG diagrams, sliders) in replies.",
-				"detailDesc": "When on, web sessions enable ```openui-lang rendering for all models with @openuidev/intelligent-ui-library, themed via Inno tokens. Off by default; output quality varies across models and some may fail to generate renderable UI. Higher-risk component groups (HtmlView, external media, Form) stay off until opted in below."
+				"detailDesc": "The model loads a guide for the selected scene. A read-only preview becomes interactive after local validation. Quality varies by model. HTML, external media and forms require separate opt-in."
 			}
 		},
 		"generativeUi": {
@@ -3440,11 +3440,11 @@
 				"openuiGuideFailed": "Failed to read UI guide",
 				"validateOpenuiRunning": "Validating interactive UI",
 				"validateOpenui": "Validate interactive UI",
-				"validateOpenuiFailed": "UI validation failed"
+				"validateOpenuiFailed": "UI validation failed",
+				"renderOpenuiFailed": "Interactive card generation failed"
 			},
 			"thinking": {
 				"inProgress": "Thinking",
-				"planningOpenUi": "Thinking · Planning interactive UI…",
 				"completed": "Thought"
 			},
 			"status": {
@@ -4072,11 +4072,12 @@
 		"invalidSvg": "SVG format error",
 		"plantumlSyntaxError": "PlantUML syntax error; the diagram could not be generated.",
 		"openuiCard": "OpenUI card",
-		"openuiBuilding": "Building interactive UI…",
-		"openuiEmpty": "Could not build an interactive view; showing the source instead.",
+		"openuiBuilding": "Generating card…",
+		"openuiEmpty": "Couldn’t display this interactive card.",
+		"openuiDetails": "Error details",
 		"openuiNotice": "Some of this could not be rendered; showing the parts that could.",
 		"openuiRepair": "Fix with AI",
-		"openuiRepairPrompt": "Please fix the validation errors in the previous OpenUI card{{hint}} ({{errors}}) and return a complete ```openui-lang program defining root = Col(...).",
+		"openuiRepairPrompt": "Fix the previous OpenUI card{{hint}} ({{errors}}). Submit the complete program via render_openui once and omit the code from your reply.",
 		"openuiFallbackPrompt": "The interactive card in the previous reply failed to render. Do not use ```openui-lang; answer my previous question completely in plain Markdown (prose, math, tables, or lists).",
 		"openuiFallbackPromptWithQuestion": "The interactive card in the previous reply failed to render. Do not use ```openui-lang; answer my previous question completely in plain Markdown (prose, math, tables, or lists):\n\n{{question}}",
 		"openuiFormCopied": "Form submission copied",

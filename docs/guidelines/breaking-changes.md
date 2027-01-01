@@ -21,6 +21,13 @@
 
 ## 未发布变更（Unreleased）
 
+### openui-tool-submission
+
+- **变更**：Web 会话的模型工具由 `validate_openui` 迁移为 `render_openui({code})`，校验通过的程序直接展示为卡片；`openui_guide` 不传 `scene` 时返回基础指南，完整目录需显式传 `{scene: "full"}`。
+- **影响面**：模型侧工具契约。自定义提示词或直接调用这两个工具的调用方受影响；原有 Markdown 围栏与历史对话无需迁移。
+- **迁移操作**：自定义调用方改为用 `render_openui({code})` 提交一次完整程序，成功后省略 Markdown 源码；配套前后端应一起升级。
+- **参考**：[生成式卡片](../features/generative-ui.md)。
+
 ### manual-job-stream-unified-sse
 
 - **变更**：`POST /api/jobs/:id/run/stream` 收敛到对话主干道的 `StreamEventEnvelope`（以 `stream_state: queued` 起步，携带 `turnId` 与 `clientRequestId`），移除自定义 `job_state` / `job_result` SSE 事件与 `POST /api/jobs/run/stop` 接口，取消统一改走 `POST /api/chat/:sessionId/:turnId/abort`，断线重连改走 `GET /api/chat/events/:id`；提醒类任务（`push_reminder` / `check_in_reminder`）调用 `/run/stream` 返回 `400`。同时用户主动停止定时任务时不再误记成功，改为落盘 `status: "error"`（`aborted: true`、`CheckInStore` 记 `"error"` 可重试）。

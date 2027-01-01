@@ -21,7 +21,7 @@ import { z } from "zod/v4";
  * capability addendum (`src/agent/generative-ui-prompt.ts`), and the strict
  * component JSON Schema (`src/agent/generative-ui-schema.ts`) so it never loads
  * React or `@openuidev/intelligent-ui-library` at runtime (only pure-JS
- * `@openuidev/lang-core` for `validate_openui`). `definitions.test.ts`
+ * `@openuidev/lang-core` for `render_openui`). `definitions.test.ts`
  * regenerates both artifacts and fails on any drift.
  */
 
@@ -57,7 +57,7 @@ const RISKY_RULE_PATTERNS: Record<GenerativeUiCapabilityKey, RegExp> = {
 };
 
 const PREAMBLE =
-	"OpenUI interactive card guide. Output a ```openui-lang fenced block only when the user asks for something visual or interactive; use plain Markdown otherwise. Always call `validate_openui(code)` before outputting a fence and fix every reported issue until `ok: true`.";
+	"Submit one complete program via render_openui({code}). Success displays the card. Do not repeat it in Markdown or a second call. On rejection, correct the reported issues and resubmit.";
 
 const CARD_DESCRIPTION =
 	'Panel with a border; soft is a filled panel for summaries. Pass gap as the 3rd arg (`Card([children], null, 4)`), never the 2nd (`variant`).';
@@ -118,8 +118,7 @@ const INTERACTIVE_SVG_EXAMPLE = [
 
 // Concise, high-signal rules replacing 7.7 KB of repetitive upstream prose.
 const BASE_RULES = [
-	"Every ```openui-lang fence must be a COMPLETE program starting with `root = Col(...)` (never output partial diffs; earlier interactive state is not sent back to you).",
-	"Before outputting any ```openui-lang fence, call `validate_openui(code)` and fix every reported error or unresolved variable until `ok: true`. Verify every referenced variable is defined in this program.",
+	"Start the program with root = Col(...). Define all references in this program. After two rejected corrections, explain the answer in ordinary Markdown.",
 	'Keep cards compact and scannable: `Title "md"` for card headings (`"xl"`/`"2xl"` for page title or hero KPI), `Text "sm"` for short copy, `Badge` rows for quick facts, and `Row([Caption, Spacer, Text])` for label/value rows.',
 	'Spacing tiers: leave `gap` unset on root `Col` and default `Card`; use gap 1-2 for tight pairs, 3-4 for groups. In `Card(children, variant?, gap?, padding?)`, `variant` (`"outline"` | `"soft"`) is arg 2, `gap` is arg 3, `padding` is arg 4 — never write `Card([...], 4)` (use `Card([...], null, 4)` or `Card([...])`).',
 	'`Text` only accepts `size` `"xs"`, `"sm"`, `"md"` or `"lg"` (never `"xl"`, `"2xl"` or `"3xl"`); use `Title` for larger text.',
@@ -560,7 +559,7 @@ export interface GenerativeUiCapabilitySchemaPart {
 
 /**
  * Strict JSON Schema parts frozen into `src/agent/generative-ui-schema.ts` so
- * the backend `validate_openui` tool validates against the exact prompt
+ * the backend `render_openui` tool validates against the exact prompt
  * contract using pure-JS `@openuidev/lang-core` without loading React.
  */
 export function buildGenerativeUiSchemaParts(): {

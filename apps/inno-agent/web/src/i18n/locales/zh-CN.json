@@ -1958,7 +1958,7 @@
 			"generative-ui": {
 				"name": "生成式界面（OpenUI）",
 				"desc": "允许模型在回答中渲染 OpenUI 交互组件（图表、表格、闪卡、SVG 绘图、滑块等）。",
-				"detailDesc": "开启后，Web 会话对所有模型通用，使用 @openuidev/intelligent-ui-library 渲染 ```openui-lang 围栏，并通过 ThemeProvider 对齐 Inno 主题变量。默认关闭；不同模型生成质量存在差异，部分模型可能无法稳定生成。HtmlView、外部媒体与交互表单需在下方按需单独开启。"
+				"detailDesc": "启用后，模型会按场景读取组件指南，生成过程中可查看只读预览。卡片通过本地校验后即可操作。不同模型的生成质量会有差异。HTML、外部媒体和表单需要单独启用。"
 			}
 		},
 		"generativeUi": {
@@ -3428,11 +3428,11 @@
 				"openuiGuideFailed": "查阅交互界面规范失败",
 				"validateOpenuiRunning": "正在校验交互界面",
 				"validateOpenui": "校验交互界面",
-				"validateOpenuiFailed": "校验交互界面失败"
+				"validateOpenuiFailed": "校验交互界面失败",
+				"renderOpenuiFailed": "生成交互卡片失败"
 			},
 			"thinking": {
 				"inProgress": "正在思考",
-				"planningOpenUi": "思考中 · 构思交互界面…",
 				"completed": "思考"
 			},
 			"status": {
@@ -4058,11 +4058,12 @@
 		"invalidSvg": "SVG 格式有误",
 		"plantumlSyntaxError": "PlantUML 语法有误，无法生成图表。",
 		"openuiCard": "OpenUI 卡片",
-		"openuiBuilding": "正在构建交互界面…",
-		"openuiEmpty": "未能生成可交互的内容，已显示源码。",
+		"openuiBuilding": "正在生成卡片…",
+		"openuiEmpty": "这张交互卡片暂时无法显示。",
+		"openuiDetails": "错误详情",
 		"openuiNotice": "部分内容无法渲染，已显示可渲染的部分。",
 		"openuiRepair": "让 AI 修复",
-		"openuiRepairPrompt": "请修复上一条 OpenUI 卡片{{hint}}的校验错误（{{errors}}），返回完整的 ```openui-lang 程序（必须定义 root = Col(...)）。",
+		"openuiRepairPrompt": "请修复上一条 OpenUI 卡片{{hint}}的错误（{{errors}}），通过 render_openui 提交完整程序，成功后无需重复输出源码。",
 		"openuiFallbackPrompt": "上一条回答中的交互卡片未能成功渲染。请不要再使用 ```openui-lang，直接用清晰的 Markdown（文字、公式、表格或列表）完整回答我刚才的问题。",
 		"openuiFallbackPromptWithQuestion": "上一条回答中的交互卡片未能成功渲染。请不要再使用 ```openui-lang，直接用清晰的 Markdown（文字、公式、表格或列表）完整回答我刚才的问题：\n\n{{question}}",
 		"openuiFormCopied": "已复制表单内容",

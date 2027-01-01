@@ -10,7 +10,7 @@ export interface GenerativeUiCapabilitySchemaPart {
  * Frozen strict JSON Schema parts mirrored from
  * `buildGenerativeUiSchemaParts()` in
  * `web/src/react/markdown/openui/definitions.ts`. Used by the local
- * `validate_openui` tool via pure-JS `@openuidev/lang-core` without loading
+ * `render_openui` tool via pure-JS `@openuidev/lang-core` without loading
  * React or `@openuidev/intelligent-ui-library`. Do not edit by hand:
  * `definitions.test.ts` verifies exact equality on every test run.
  */

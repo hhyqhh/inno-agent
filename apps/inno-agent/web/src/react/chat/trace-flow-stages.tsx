@@ -5,7 +5,7 @@ import type { SubagentSessionOverview } from "../../types/subagent.js";
 import { isOpenStatus, isTextKind } from "../../utils/chat-trace.js";
 import type { AnsweredQuestionnaireView } from "../../utils/questionnaire.js";
 import type { TraceFlowItem } from "../../utils/trace-summary.js";
-import { hasOpenUiFence } from "../markdown/openui/streaming-signal.js";
+import { OpenUiToolCard } from "../markdown/openui/OpenUiToolCard.js";
 import { AnsweredQuestionCard } from "./AnsweredQuestionCard.js";
 import { renderSubagentStepCard, type SubagentCardProps } from "./SubagentCard.js";
 import { TraceCollapsible } from "./trace-motion.js";
@@ -39,15 +39,11 @@ interface BuildTraceFlowStagesParams {
 	steerContext: TraceSteerRenderContext;
 	foldedFlow: readonly TraceFlowItem[];
 	flowItemKeys: readonly string[];
-	flowSteps: readonly ChatTraceStep[];
 	textOrdinalByIndex: ReadonlyMap<number, number>;
 	isSending: boolean;
 	liveBodies: boolean;
 	animateStreamingText: boolean;
-	openUiEnabled: boolean;
 	showText: boolean;
-	showFallbackText: boolean;
-	fallbackText?: string;
 	currentLiveStep?: ChatTraceStep;
 	hasBlockingInteraction: boolean;
 	expanded: ReadonlySet<string>;
@@ -130,15 +126,11 @@ export function buildTraceFlowStages({
 	steerContext,
 	foldedFlow,
 	flowItemKeys,
-	flowSteps,
 	textOrdinalByIndex,
 	isSending,
 	liveBodies,
 	animateStreamingText,
-	openUiEnabled,
 	showText,
-	showFallbackText,
-	fallbackText,
 	currentLiveStep,
 	hasBlockingInteraction,
 	expanded,
@@ -162,13 +154,16 @@ export function buildTraceFlowStages({
 } {
 	const renderStepRow = (step: ChatTraceStep, index: number, insideRun = false): ReactNode => {
 		if (isTextKind(step.kind)) {
+			if (step.toolName === "render_openui") {
+				return <OpenUiToolCard key={`openui:${step.toolCallId}:${step.attempt ?? 1}`} step={step} />;
+			}
 			const bodyKey = `trace-body:${textOrdinalByIndex.get(index) ?? index}`;
 			if (isSending || liveBodies) {
 				return (
 					<LiveTraceBody
 						key={bodyKey}
 						content={step.text ?? ""}
-						stabilizeHeight={isSending && isOpenStatus(step.status)}
+						streaming={isSending && isOpenStatus(step.status)}
 						animate={isSending && animateStreamingText}
 					/>
 				);
@@ -183,27 +178,11 @@ export function buildTraceFlowStages({
 		const questionnaire = showText && step.kind === "tool" && step.toolCallId
 			? questionnaireByToolCallId.get(step.toolCallId)
 			: undefined;
-		const hasTrailingOpenUiFence = Boolean(
-			openUiEnabled
-			&& isSending
-			&& (
-				(showFallbackText && hasOpenUiFence(fallbackText ?? ""))
-				|| flowSteps.slice(index + 1).some((later) => isTextKind(later.kind) && hasOpenUiFence(later.text ?? ""))
-			),
-		);
-		const allowOpenUiThinkingHint = Boolean(
-			openUiEnabled
-			&& isSending
-			&& step === currentLiveStep
-			&& step.kind === "thinking"
-			&& !hasTrailingOpenUiFence,
-		);
 		const rowNode = (
 			<TraceRow
 				rowId={rowId}
 				step={step}
 				isCurrentLiveStep={step === currentLiveStep}
-				openUiThinkingHint={allowOpenUiThinkingHint}
 				expanded={expanded.has(rowId)}
 				onToggleId={onToggleId}
 				t={t}

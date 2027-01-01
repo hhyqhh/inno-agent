@@ -402,6 +402,12 @@ const TOOL_VERB_SPECS: Record<string, ToolVerbSpec> = {
 		failedKey: "chat.trace.tools.openuiGuideFailed", failedFallback: "查阅交互界面规范失败",
 		targetKeys: [],
 	},
+	render_openui: {
+		runningKey: "markdown.openuiBuilding", runningFallback: "正在生成卡片…",
+		completedKey: "markdown.openuiCard", completedFallback: "OpenUI 卡片",
+		failedKey: "chat.trace.tools.renderOpenuiFailed", failedFallback: "生成交互卡片失败",
+		targetKeys: [],
+	},
 	validate_openui: {
 		runningKey: "chat.trace.tools.validateOpenuiRunning", runningFallback: "正在校验交互界面",
 		completedKey: "chat.trace.tools.validateOpenui", completedFallback: "校验交互界面",

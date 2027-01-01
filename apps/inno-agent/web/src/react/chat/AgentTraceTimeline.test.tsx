@@ -1570,43 +1570,17 @@ describe("AgentTraceTimeline", () => {
 		}
 	});
 
-	it("shows the OpenUI planning hint only during live thinking with strong intent, and hands off once the fence starts", () => {
-		const planning: ChatTraceStep = {
+	it("keeps the thinking label factual even if the model mentions an OpenUI program", () => {
+		const thinking: ChatTraceStep = {
 			id: "t-openui",
 			kind: "thinking",
 			status: "active",
 			title: "思考",
 			text: "I will use openui-lang to build an interactive slope diagram.",
 		};
-		const view = render(<AgentTraceTimeline isSending openUiEnabled steps={[planning]} />);
-		expect(document.body.textContent).toContain("思考中 · 构思交互界面…");
-
-		// Disabled plugin suppresses the hint even with strong text.
-		view.rerender(<AgentTraceTimeline isSending openUiEnabled={false} steps={[planning]} />);
-		expect(document.body.textContent).not.toContain("思考中 · 构思交互界面…");
-
-		// Ordinary discussion of OpenUI does not trigger a false positive.
-		const chatAboutOpenUi: ChatTraceStep = { ...planning, text: "用户问的是 OpenUI 现在什么进度，以及怎么关闭。" };
-		view.rerender(<AgentTraceTimeline isSending openUiEnabled steps={[chatAboutOpenUi]} />);
-		expect(document.body.textContent).not.toContain("思考中 · 构思交互界面…");
-
-		// Once prose begins emitting an ```openui-lang fence, hand off cleanly.
-		view.rerender(
-			<AgentTraceTimeline
-				isSending
-				openUiEnabled
-				showText
-				steps={[
-					planning,
-					{ id: "a-openui", kind: "answer", status: "active", title: "回答", text: "```openui-lang\nroot = Col([])" },
-				]}
-			/>,
-		);
-		expect(document.body.textContent).not.toContain("思考中 · 构思交互界面…");
-
-		// Settled turns never retain the live planning label.
-		view.rerender(<AgentTraceTimeline isSending={false} openUiEnabled steps={[{ ...planning, status: "completed" }]} />);
-		expect(document.body.textContent).not.toContain("思考中 · 构思交互界面…");
+		const view = render(<AgentTraceTimeline isSending steps={[thinking]} />);
+		expect(view.container.querySelector(".inno-trace-row-verb")?.textContent).toContain("正在思考");
+		expect(view.container.textContent).not.toContain("构思交互界面");
 	});
 
 	it("renders localized labels for openui_guide and validate_openui tool steps", () => {

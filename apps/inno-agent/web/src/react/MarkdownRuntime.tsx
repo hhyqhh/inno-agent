@@ -23,6 +23,7 @@ import { STREAMDOWN_ICON_OVERRIDES } from "./markdown/shared.js";
 import { cn } from "./ui/index.js";
 import { useSettingsStore } from "../stores/settings-store.js";
 import { useThemeStore } from "../stores/theme-store.js";
+import { stabilizeOpenUiHeader } from "./markdown/openui/streaming-signal.js";
 import { MarkdownStreamingContext } from "./markdown/streaming-context.js";
 
 export interface MarkdownRuntimeProps {
@@ -301,6 +302,10 @@ export const MarkdownRuntime = memo(function MarkdownRuntime({ content, streamin
 		return () => window.clearTimeout(timer);
 	}, [isSettling]);
 	const shouldAnimate = requestedAnimate || isSettling;
+	// Keep fence detection for the first commit after stop, even with reduced
+	// motion. Otherwise an unclosed fence looks complete on the very same tick.
+	const [wasStreaming, setWasStreaming] = useState(streaming);
+	useEffect(() => setWasStreaming(streaming), [streaming]);
 	const hasRtl = useMemo(() => RTL_CHAR_RE.test(content), [content]);
 	return (
 		<MarkdownStreamingContext.Provider value={streaming}>
@@ -308,7 +313,9 @@ export const MarkdownRuntime = memo(function MarkdownRuntime({ content, streamin
 				mode={everStreamedRef.current || shouldAnimate ? "streaming" : "static"}
 				parseIncompleteMarkdown={streaming}
 				normalizeHtmlIndentation
-				isAnimating={shouldAnimate}
+				// Streamdown gates its incomplete-fence signal on isAnimating.
+				// The animated prop independently controls character effects.
+				isAnimating={streaming || wasStreaming || shouldAnimate}
 				animated={shouldAnimate ? STREAMING_ANIMATION : false}
 				dir={hasRtl ? "auto" : undefined}
 				plugins={plugins}
@@ -327,7 +334,7 @@ export const MarkdownRuntime = memo(function MarkdownRuntime({ content, streamin
 				mermaid={MERMAID_OPTIONS}
 				className={`inno-markdown${streaming ? " inno-markdown--streaming" : ""}${compact ? " inno-markdown--compact" : ""}${className ? ` ${className}` : ""}`}
 			>
-				{content}
+				{streaming && !plainCode ? stabilizeOpenUiHeader(content) : content}
 			</Streamdown>
 		</MarkdownStreamingContext.Provider>
 	);

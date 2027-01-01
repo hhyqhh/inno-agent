@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, render, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("react-i18next", () => ({
@@ -31,6 +31,14 @@ vi.mock("./ArtifactRenderers.js", () => ({
 	HtmlArtifactRenderer: () => { throw artifactMocks.error(); },
 }));
 
+const openUiMocks = vi.hoisted(() => ({ failed: true }));
+vi.mock("./openui/OpenUILangCardRenderer.js", () => ({
+	OpenUILangCardRenderer: () => {
+		if (openUiMocks.failed) throw new Error("simulated OpenUI load failure");
+		return <span>已恢复交互界面</span>;
+	},
+}));
+
 vi.mock("./EnhancedCodeRenderer.js", () => ({
 	EnhancedCodeRenderer: () => { throw new Error("simulated cold-start code renderer failure"); },
 }));
@@ -46,6 +54,22 @@ afterEach(() => {
 });
 
 describe("special markdown renderer failures", () => {
+	it("retries a failed OpenUI preview in the same frame without dumping the program", async () => {
+		vi.spyOn(console, "error").mockImplementation(() => undefined);
+		const partial = '前文\n\n```openui-lang\nroot = Col([Text("测试")])';
+		const view = render(<MarkdownArtifact content={partial} streaming />);
+		const frame = view.container.querySelector("[data-inno-openui-card]");
+		await waitFor(() => expect(recoveryMocks.recover).toHaveBeenCalled());
+		expect(frame?.querySelector("pre")).toBeNull();
+		view.rerender(<MarkdownArtifact content={partial + "\n```"} />);
+		const retry = await view.findByLabelText("重试预览");
+		expect(frame?.querySelector("pre")).toBeNull();
+		expect(view.container.textContent).toContain("前文");
+		openUiMocks.failed = false;
+		fireEvent.click(retry);
+		await waitFor(() => expect(frame?.textContent).toContain("已恢复交互界面"));
+	});
+
 	it("keeps surrounding Markdown when the generic code renderer fails", async () => {
 		const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
 		const source = [

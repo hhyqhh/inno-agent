@@ -65,6 +65,12 @@
 - **状态与排队查询**：`GET /api/chat/queue`、`GET /api/chat/status/:sessionId`。
 - **重启恢复**：`StateDb`（`state.db`）通过 `TurnLedgerAdapter` 记录 turn 生命周期；服务重启执行 `recoverInterruptedTurns()` 将未结算 turn 标为 `interrupted`，并在历史会话中恢复待回答卡片（冷启动恢复卡片通过重新提交新 turn 消费持久化状态）。
 
+### 2.4 OpenUI tool results
+
+`render_openui` 复用现有工具事件。前端按 `toolCallId` 聚合 `tool_call_delta.argsDelta`，从参数 `code` 生成只读预览。`tool_call_end` 与 `tool_start` 仍是草稿阶段。只有成功的 `tool_end` 携带 `result.details.ok === true` 和非空的 `result.details.code` 时，才启用卡片交互。拒绝时返回 `ok: false` 和错误分类，模型从 `result.content` 读取简短诊断。中断、缺少结果或校验失败都不会把参数直接当作最终程序。
+
+事件回放沿用同一逻辑。没有事件记录时，`parseSessionContent` 从 PI 的 `toolResult.details` 还原程序，按 `contentOffset` 放回正文。为避免 `StreamRegistry` 裁剪结果，提交时对 JSON 转义后的程序预留元数据空间，过大的卡片会收到精简提示。参见[生成式卡片](../features/generative-ui.md)。
+
 ---
 
 ## 3. 提问与权限多槽桥梁

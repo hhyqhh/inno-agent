@@ -382,9 +382,8 @@ export interface InnoConfig {
 		smartCompact?: { enabled?: boolean };
 		literatureReview?: { enabled?: boolean };
 		/**
-		 * Generative UI (```openui-lang fences backed by `@openuidev/intelligent-ui-library`).
-		 * Default-OFF and an explicit opt-in; also only activates on validated
-		 * models and in web sessions. Higher-risk component groups under
+		 * Generative UI (render_openui submissions and legacy OpenUI fences).
+		 * Only active in explicitly opted-in Web sessions. Component groups under
 		 * `capabilities` stay off individually until opted in.
 		 */
 		generativeUi?: {

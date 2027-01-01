@@ -1,6 +1,6 @@
-# Generative UI (OpenUI Lang fences)
+# Generative UI (OpenUI cards)
 
-Generative UI lets the model emit an interactive card inside a Markdown reply: an `openui-lang` fenced program that the web client renders directly with `@openuidev/intelligent-ui-library` and OpenUI's `Renderer` (`@openuidev/react-lang`), wrapped in the library's scoped `ThemeProvider` mapped onto Inno's `--inno-*` tokens.
+The model submits one complete program to `render_openui`. The Web client previews the incoming arguments and uses the approved program for interaction and history. Existing `openui-lang` and `openui` Markdown fences still render.
 
 The feature is **off by default** and only activates when both of these hold:
 
@@ -9,14 +9,35 @@ The feature is **off by default** and only activates when both of these hold:
 | `plugins.generativeUi.enabled === true` (explicit opt-in; the plugin panel toggle writes it after showing a model-compatibility and token-cost confirmation dialog) | `isGenerativeUiEnabled` in `src/config.ts`; `PUT /api/plugins/generative-ui` in `src/server/routes/plugins.ts` |
 | The session was created from the web client (`TurnWorkspaceSnapshot.origin === "web"`) | `resolveWorkspaceSnapshot` in `src/server/agent-runtime-bootstrap.ts` fills `origin` from the session metadata store |
 
-There is no hard model allowlist: any model in a web session gets Generative UI access once the user enables the plugin, and the Plugins UI warns that weaker/untested models may fail to produce valid interactive cards and recommends high thinking effort. The gate lives in the `before_agent_start` hook (`src/agent/extensions/workspace-context.ts`): when enabled in a web session (and not a Scheme B fallback retry), it appends a compact static hint (`GENERATIVE_UI_SHORT_HINT`, ~450 B) into the static prefix and activates two read-only local tools (`openui_guide` and `validate_openui`, registered with `defaultActive: false` in `src/agent/extensions/domain-tools.ts`) via `pi.setActiveTools`. Toggling the switch or any optional capability takes effect on the next turn; no reload or restart. IM sessions (Feishu, QQ, …), CLI sessions, disabled states, and fallback retries hide both tools and omit the hint completely.
+The `before_agent_start` hook in `src/agent/extensions/workspace-context.ts` adds `GENERATIVE_UI_SHORT_HINT` and activates `openui_guide` and `render_openui` for eligible Web turns. All models can use the tools. Plain Markdown retry turns, IM, CLI and disabled sessions omit both tools and the hint. Settings take effect on the next turn.
 
-## On-demand guide & local pre-output validation
+## Choosing a guide
 
-Instead of injecting the full OpenUI catalogue on every chat turn, the model loads the guide and validates drafts through two local read-only tools (`src/agent/generative-ui-tools.ts`), surfaced in the chat trace timeline (`trace-format.ts`) as 「查阅交互界面规范」 and 「校验交互界面」:
+The Web prompt asks the model to introduce the interaction in one sentence before calling tools, unless it already did so or the user requested just the card. This is a model instruction. The client never invents an introduction. Ordinary text replies need no guide.
 
-- **`openui_guide`**: Returns `buildGenerativeUiPromptForCapabilities(capabilities)` — a compacted safe base guide (`GENERATIVE_UI_PROMPT`, ~24.7 KB vs ~38.6 KB upstream, listing the 15 highest-frequency library `@functions` + 14 core builtins in full and indexing the remaining 44 on one compact line, with concise rules and a compact interactive `Grid + Slider + Svg(@Concat)` example) plus any enabled capability addenda (`htmlView`, `externalMedia`, `forms`). Idle text turns pay only the ~450 B static hint.
-- **`validate_openui({ code })`**: Parses and validates a complete draft program locally using pure-JS `@openuidev/lang-core` against the frozen strict JSON Schema in `src/agent/generative-ui-schema.ts` (never loading React or `@openuidev/intelligent-ui-library` in the backend). It catches missing `root`, unclosed brackets/strings, strict schema mismatches (`Card([...], 4)`, `Text(..., "xl")`, non-SVG children in `Svg`), undefined references, disabled capability components (`HtmlView`, `Image`, `YouTube`, `Form`, `@ToAssistant`), `$Func(...)` typos (e.g. `$Abs(...)` via `tokenize`, without false-positiving inside string literals), dead `Slider` bindings outside `Form` (via `dataSources`), direct `@Each` nesting inside `Svg`/`G` child arrays, and single-backslash control-character corruption inside `Math(...)`, plus reports unreferenced (`orphaned`) statements as warnings so the model repairs issues before emitting a `openui-lang` fence.
+`openui_guide({scene, include})` selects signatures from the frozen catalogue. Use one main scene for its example. Add other scene names or exact symbols to `include` in the same call. Shared signatures appear once. Reuse the guide while capabilities are unchanged.
+
+- `openui_guide({scene:"drawing"})` covers a slider, formula, coordinate plot and iteration markers. The example uses one coordinate system for the curve and the points.
+- `openui_guide({scene:"study", include:["calculator","Timer"]})` combines the study example with numeric controls and a timer signature.
+- `openui_guide({include:["Math","@Abs","@Set"]})` looks up missing symbols without repeating the base guide or example. Names are case-sensitive. A lowercase scene name selects a group and, if no main scene was specified, the first group supplies the example. A disabled capability stays unavailable for all forms of lookup. Use `scene:"full"` only when the entire catalogue is needed.
+
+| Scene | Contents |
+| --- | --- |
+| `basic` (default) | Layout, text, lists and tables |
+| `study` | Flashcards, checklists and math |
+| `calculator` | Bound controls, formulas and live numerical results |
+| `chart` | Data charts, tables and a slider-driven series |
+| `drawing` | SVG geometry, charts, math, controls and an interactive plot |
+| `html`, `media`, `forms` | Corresponding optional capability when enabled. Disabled requests return safe alternatives. |
+| `full` | Full base catalogue and all enabled addenda |
+
+## Submitting a card
+
+`render_openui({code})` accepts the program as a string without a Markdown wrapper. The first statement should be `root = Col(...)`. The tool strips an accidental outer fence and normalizes two literal shorthands before validation. A two-argument `Card(children, 4)` becomes `Card(children, null, 4)`. A Text size of `"xl"`, `"2xl"` or `"3xl"` becomes `"lg"`. Ambiguous calls still require correction.
+
+The backend uses `@openuidev/lang-core` with the strict schema and active capabilities. It checks references, empty cards, malformed math, nested SVG arrays, slider bindings and defaults, missing button actions and chart keys. Arithmetic probes cover known scalar operands at the initial state and up to 24 individual slider endpoints. They catch zero divisors, non-finite arithmetic and out-of-range literal array reads. They skip unresolved branches and never execute embedded HTML. Passing these checks cannot guarantee correct formulas, browser layout or behavior at every input combination.
+
+The model receives a short receipt on success or up to four diagnostics on rejection. Only a success carries the approved code in the tool result details. The prompt asks for at most two corrections before falling back to prose. The model does not need to echo a program after success. See the [stream and history contract](../architecture/protocol.md#24-openui-tool-results).
 
 ## Component catalogue and on-demand capability gates
 
@@ -31,7 +52,7 @@ The catalogue comes directly from `@openuidev/intelligent-ui-library` (`root = C
 | `externalMedia` | `Image`, `YouTube` | Renders HTTPS image URLs and embedded YouTube videos referenced in the conversation; makes outbound network requests. |
 | `forms` | `Form` | Enables validated `Form` containers. `@ToAssistant` actions do **not** silently start a new agent turn: `OpenUILangCardRenderer` copies the formatted message and form values to the clipboard and shows a toast for user review. |
 
-Toggle these from the plugin detail view (`GenerativeUiCapabilitiesSection`) or via `PUT /api/plugins/generative-ui` with `{ capabilities: { htmlView?, externalMedia?, forms? } }`. When a capability is off, its components are removed from the runtime `createLibrary(...)`, the `openui_guide` output, and the `validate_openui` JSON Schema.
+Toggle these from the plugin detail view (`GenerativeUiCapabilitiesSection`) or via `PUT /api/plugins/generative-ui` with `{ capabilities: { htmlView?, externalMedia?, forms? } }`. When a capability is off, its components are removed from the runtime `createLibrary(...)`, the `openui_guide` output, and the `render_openui` JSON Schema.
 
 ## Frozen backend prompt & schema sync
 
@@ -39,24 +60,26 @@ Toggle these from the plugin detail view (`GenerativeUiCapabilitiesSection`) or 
 - `src/agent/generative-ui-schema.ts` holds frozen strict JSON Schema parts (`GENERATIVE_UI_BASE_SCHEMA` and `GENERATIVE_UI_CAPABILITY_SCHEMAS`) assembled by `buildGenerativeUiSchemaForCapabilities`.
 - `definitions.test.ts` regenerates all prompt strings and JSON Schema parts from `web/src/react/markdown/openui/definitions.ts` and fails on any drift.
 
-> **Benchmark status:** Prior P1 numbers (`glm-5.4` 100%, `deepseek-flash` 97%) were measured against the old 5-component, 5.8 KB custom catalogue. Re-run a real multi-model benchmark against the on-demand `openui_guide` + `validate_openui` flow before turning the plugin on by default.
+> **Benchmark status:** Prior P1 numbers (`glm-5.4` 100%, `deepseek-flash` 97%) were measured against the old 5-component, 5.8 KB custom catalogue. Re-run a real multi-model benchmark against the on-demand `openui_guide` + `render_openui` flow before turning the plugin on by default.
 
 ## Rendering, theming and fallbacks
 
-`OpenUILangCardRenderer` renders the fence as a **bare inline card** inside the library's scoped `ThemeProvider`:
+The card sits in the reply with a light border, compact controls and a right-aligned toolbar. Its title comes from the program. The scoped `ThemeProvider` uses Inno Agent's color and typography tokens through `web/src/react/markdown/openui/theme.ts`.
 
-- `web/src/react/markdown/openui/theme.ts` maps `--openui-*` and `--intelligent-*` tokens onto `--inno-*` CSS variables and follows `useThemeStore((s) => s.current)` live across light/dark switches (including Radix portals via `portalThemeClassName`).
-- A subtle right-aligned toolbar sits below the card content (brightening on hover or keyboard focus) offering view source / preview, copy, download and fullscreen (`size="wide"` with `p-6` body padding), honouring `controls.code` and hiding while streaming.
-- The inline `Renderer` stays mounted with the HTML `hidden` attribute while viewing source so dragged `$variable` values survive toggles and leave tab order/a11y. Opening fullscreen seeds the dialog `Renderer` with current `$` bindings; closing writes changes back if any binding was modified.
-- While building (fence incomplete and turn still streaming): `<Renderer>` is not mounted at all (preventing per-chunk re-parsing and half-streamed `HtmlView` iframe execution) behind a calm fixed-height dashed placeholder card showing `WorkingLogo` and a building status label; once the fence closes or the turn ends, `<Renderer>` mounts once and the finished card cross-fades in place without height collapse.
-- Fatal failure (no valid `root` after parse settles, or a render exception caught by `OpenUiErrorBoundary`): the card hides silently (`null`, no source dump or error banner). When a freshly streamed, properly closed fence fails fatally, the client automatically sends **at most one** plain-Markdown fallback retry with `disableGenerativeUi: true` (stripping the OpenUI prompt for that turn on the backend via `TurnWorkspaceSnapshot.disableGenerativeUi`). Historical loads and aborted/unclosed fences never auto-retry.
-- Partial validation errors (valid `root`, non-fatal errors): valid parts remain rendered alongside the compact warning banner (`errorDetails[0]`) and a manual **Fix with AI** (`让 AI 修复`) button that sends a compact repair prompt (card title hint + up to 2 error lines, without dumping full source code).
+- During streaming, `MarkdownRuntime` holds unfinished language names so a split `openui-lang` header does not flash a code block. The stored reply remains unchanged.
+- `OpenUiFence` keeps a single frame while the SDK loads, the model writes the program and the renderer parses it. The first plugin load determines available capabilities. If that load fails, the renderer uses the safe base library. If the SDK itself fails to load, **Retry preview** reloads the renderer in place. Source stays collapsed until requested.
+- The timeline keeps its standard thinking label. Submitted cards sit in the answer, outside the collapsible process. Rejected submissions appear as failed tool steps. The active card shows its own progress in place of the generic processing footer. Cards follow the same scroll rules as prose. A conversation at the bottom follows the card and any trailing text through completion. Scrolling up out of the follow zone keeps the reading position.
+- The draft uses the SDK streaming parser with the base library. It batches text updates for 100 ms and displays resolved components as a read-only preview. Optional HTML, external media and forms stay outside the draft library. A draft never offers actions, error prompts or source controls.
+- An approved receipt bypasses batching and renders the normalized program with fresh bindings and the configured capabilities. Interrupted tool drafts never become active. For legacy Markdown cards, closing the fence or ending the turn triggers the final render. The first preview has measurable dimensions so an embedded canvas can initialize. Switching to source hides the preview and preserves its controls. Fullscreen starts with the inline bindings and writes edited values back on close. Replacing the program or changing capabilities starts a fresh renderer.
+- The toolbar follows `controls.code` and offers source, copy, download and fullscreen. Failed cards retain source access and omit fullscreen.
+- `OpenUiNotice` keeps valid content visible for partial errors. A missing root, empty root column or render failure leaves a compact notice in place. Details are collapsed. **Fix with AI** sends an optional title and up to two abbreviated errors.
+- When an initially streamed legacy fence closes and fails on first render, the client waits for the reply to finish before requesting a plain Markdown answer with `disableGenerativeUi: true`. The retry is limited to one per originating turn and requires the same session and user message. Historical cards, unclosed fences and later interaction failures do not trigger it.
 - No `toolProvider` is passed to `Renderer`. `onAction` is only wired when `capabilities.forms === true` (copy + toast only).
 - In development (`NODE_ENV=development`) `@openuidev/react-lang` mounts its Inspect overlay automatically; upstream has no switch for it. It is not part of production builds.
 
 ## Dependency notes
 
-- `@openuidev/lang-core` and `@openuidev/react-lang` are pinned to the same exact version (`1.4.3`) in `apps/inno-agent/web/package.json` alongside `@openuidev/intelligent-ui-library` (`0.0.8`); `apps/inno-agent/package.json` pins the same `@openuidev/lang-core` (`1.4.3`) purely for local `validate_openui` parsing without pulling React into the backend. They share a module-level `WeakSet` for reactive props, so two copies of `lang-core` would silently break bindings.
+- `@openuidev/lang-core` and `@openuidev/react-lang` are pinned to the same exact version (`1.4.3`) in `apps/inno-agent/web/package.json` alongside `@openuidev/intelligent-ui-library` (`0.0.8`); `apps/inno-agent/package.json` pins the same `@openuidev/lang-core` (`1.4.3`) purely for local `render_openui` parsing without pulling React into the backend. They share a module-level `WeakSet` for reactive props, so two copies of `lang-core` would silently break bindings.
 - `@openuidev/react-components` declares `zustand: ^4.5.5` as a peer dependency, while its code only imports `create` and `zustand/react/shallow`'s `useShallow` (compatible with Zustand v5). The root `package.json` `overrides` entry aligns `@openuidev/react-components`'s `zustand` to `^5.1.1`, and aligns `lucide-react` across `@openuidev/react-components`, `@openuidev/intelligent-ui-library`, and `@openuidev/devtools` to `^1.85.0` (avoiding 3 nested `0.562`/`0.575` copies; all static icon imports and `dynamicIconImports.mjs` match v1, with only the 19 brand icons dropped upstream in lucide v1 omitted). `react-day-picker ^9` is a regular dependency and nests safely inside `node_modules`.
 - `@openuidev/react-ui` and `@openuidev/react-headless` remain excluded because they heavily duplicate the existing chat shell and add ~18 MB unpacked + 363 KB CSS.
 - `zod` imports from web sources are pinned to the repo-root copy via `web/vite.zod-alias.ts` (`vite.config.ts`, root `vitest.config.ts`, `web/tsconfig.json`). `definitions.test.ts` fails if web code and `lang-core` ever load different zod versions.

@@ -405,7 +405,7 @@ export function parseSessionContent(filePath: string, raw: string, fallbackTime:
 				const pending = ensureAssistant(ts);
 				const toolCallId = typeof message.toolCallId === "string" ? message.toolCallId : "";
 				const toolName = typeof message.toolName === "string" ? message.toolName : "tool";
-				const result = (toolName === "ask_user_question" || toolName === "todo") && message.details !== undefined
+				const result = (toolName === "ask_user_question" || toolName === "todo" || toolName === "render_openui") && message.details !== undefined
 					? message.details
 					: textFromContent(message.content) || message.content;
 				const isError = Boolean(message.isError);

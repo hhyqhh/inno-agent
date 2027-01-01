@@ -32,14 +32,13 @@ import {
 	visibleTraceSteps,
 	type ChatTraceTerminalState,
 } from "../../utils/chat-trace.js";
+import { projectOpenUiStep } from "../markdown/openui/OpenUiToolCard.js";
 import { foldTraceFlow, formatCompactDuration } from "../../utils/trace-summary.js";
 
 export interface AgentTraceTimelineProps {
 	steps: ChatTraceStep[];
 	isSending?: boolean;
 	isQueued?: boolean;
-	/** Enables the live "思考中 · 构思交互界面…" hint when OpenUI is active. */
-	openUiEnabled?: boolean;
 	startedAt?: string | null;
 	finishedAt?: string | null;
 	error?: string;
@@ -103,7 +102,6 @@ export const AgentTraceTimeline = memo(function AgentTraceTimeline({
 	steps,
 	isSending = false,
 	isQueued = false,
-	openUiEnabled = false,
 	startedAt,
 	finishedAt,
 	error,
@@ -186,7 +184,7 @@ export const AgentTraceTimeline = memo(function AgentTraceTimeline({
 	}, [cancellingSteerIds, onCancelPendingSteer, t]);
 
 	const visibleSteps = useMemo(() => {
-		const nextSteps = visibleTraceSteps(steps);
+		const nextSteps = visibleTraceSteps(steps).map((step) => projectOpenUiStep(step, isSending));
 		const normalizedError = error?.trim().toLowerCase();
 		const hasMatchingError = normalizedError
 			? nextSteps.some((step) => [step.text, step.title, step.summary, step.eventType]
@@ -204,7 +202,7 @@ export const AgentTraceTimeline = memo(function AgentTraceTimeline({
 			} satisfies ChatTraceStep];
 		}
 		return nextSteps;
-	}, [error, steps]);
+	}, [error, steps, isSending]);
 	// Show steer bubbles while live, or in settled state when ChatConversation
 	// delegated the steered user message to this timeline (so it can glide
 	// smoothly between the collapsed top slot and its chronological trace slot).
@@ -416,15 +414,11 @@ export const AgentTraceTimeline = memo(function AgentTraceTimeline({
 		steerContext,
 		foldedFlow,
 		flowItemKeys,
-		flowSteps,
 		textOrdinalByIndex,
 		isSending,
 		liveBodies,
 		animateStreamingText,
-		openUiEnabled,
 		showText,
-		showFallbackText,
-		fallbackText,
 		currentLiveStep,
 		hasBlockingInteraction,
 		expanded,
@@ -530,7 +524,7 @@ export const AgentTraceTimeline = memo(function AgentTraceTimeline({
 				) : null}
 				{showFallbackText ? (
 					isSending || liveBodies ? (
-						<LiveTraceBody key="trace-body:0" content={fallbackText ?? ""} stabilizeHeight={isSending} animate={isSending && animateStreamingText} />
+						<LiveTraceBody key="trace-body:0" content={fallbackText ?? ""} streaming={isSending} animate={isSending && animateStreamingText} />
 					) : (
 						<div className="inno-trace-fallback-body contents">
 							<TraceBody content={fallbackText ?? ""} />

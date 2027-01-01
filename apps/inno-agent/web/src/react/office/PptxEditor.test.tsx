@@ -5,7 +5,6 @@ import PptxEditor from "./PptxEditor.js";
 import type { OfficeEditorHandle } from "./office-editor-handle.js";
 import type { WorkspaceFileDetail } from "../../types/workspace.js";
 
-const snapshot = { slides: [] };
 const file = { path: "deck.pptx", name: "deck.pptx", format: "pptx", url: "/deck?workspaceId=owner" } as WorkspaceFileDetail;
 afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals(); vi.clearAllMocks(); });
 async function setup() {
@@ -25,7 +24,7 @@ async function setup() {
 it("waits for completed import and accepts immediate changes only from its iframe", async () => {
 	const { ready, dirty, message } = await setup();
 	expect(ready).not.toHaveBeenCalledWith(true);
-	await message({ type: "pptist:loaded", snapshot });
+	await message({ type: "pptist:loaded", slideCount: 26 });
 	expect(ready).toHaveBeenCalledWith(true);
 	await message({ type: "pptist:change" }, window);
 	await message({ type: "pptist:change" }, null, "https://other.example");
@@ -35,7 +34,7 @@ it("waits for completed import and accepts immediate changes only from its ifram
 });
 it("does not let a late timed-out export satisfy the next save", async () => {
 	const { ref, message, post } = await setup();
-	await message({ type: "pptist:loaded", snapshot });
+	await message({ type: "pptist:loaded", slideCount: 26 });
 	vi.useFakeTimers();
 	const first = ref.current!.exportBytes().catch((error) => error);
 	const firstId = (post.mock.calls.at(-1)![0] as { requestId: number }).requestId;
@@ -49,7 +48,7 @@ it("does not let a late timed-out export satisfy the next save", async () => {
 });
 it("settles a pending save when the editor is unmounted", async () => {
 	const { ref, message, mounted } = await setup();
-	await message({ type: "pptist:loaded", snapshot });
+	await message({ type: "pptist:loaded", slideCount: 26 });
 	const saved = ref.current!.exportBytes().catch((error) => error);
 	mounted.unmount();
 	expect(await saved).toBeInstanceOf(Error);

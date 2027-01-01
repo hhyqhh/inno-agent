@@ -1,13 +1,166 @@
+diff --git i/shapeLayers.test.mjs w/shapeLayers.test.mjs
+new file mode 100644
+index 0000000..b1b99bc
+--- /dev/null
++++ w/shapeLayers.test.mjs
+@@ -0,0 +1,86 @@
++import assert from 'node:assert/strict'
++import { test } from 'node:test'
++import { scheduleThumbnail, cancelThumbnail } from './src/views/components/ThumbnailSlide/scheduleThumbnail.ts'
++import { canvasLayers, unpaintedShape, hasShapeText, isTextBox } from './src/utils/shapeLayers.ts'
++
++const blank = id => ({
++  id, type: 'shape', width: 960, height: 125, left: 0, top: 0, rotate: 0,
++  fill: '#ffffff00', outline: { width: 0 }, path: 'M0 0 H960 V125 Z', viewBox: [960, 125],
++  text: { content: '<p style="text-align: left"><span style="font-size: 24px"> </span></p>' },
++})
++
++test('stacked transparent placeholders keep one live target without changing the deck', () => {
++  const layers = Array.from({ length: 1152 }, (_, i) => blank(String(i)))
++  const top = layers.at(-1)
++  assert.deepEqual(canvasLayers(layers, [], []), [top])
++  assert.equal(layers.length, 1152)
++  assert.deepEqual(canvasLayers(layers, ['0'], []), [layers[0], top])
++  assert.deepEqual(canvasLayers(layers, [], [top.id]), [layers.at(-2), top])
++  top.left++
++  assert.deepEqual(canvasLayers(layers, [], []), [layers.at(-2), top])
++  top.left--
++  top.text.content = '<p>New text</p>'
++  assert.deepEqual(canvasLayers(layers, [], []), [layers.at(-2), top])
++})
++
++test('preserves visible, distinct and interactive shapes', () => {
++  const base = blank('a')
++  assert.equal(unpaintedShape(base), true)
++  assert.equal(hasShapeText('<p><br></p>'), false)
++  assert.equal(hasShapeText('<p>&nbsp;</p>'), false)
++  for (const props of [
++    { fill: '#ffffff' }, { fill: '#FFFFFF01' }, { gradient: {} }, { pattern: 'x' },
++    { outline: { width: 1 } }, { shadow: {} }, { groupId: 'a' }, { lock: true },
++    { link: {} }, { type: 'text' }, { text: { content: '<p>0</p>' } },
++    { text: { content: '<span style="background-color:red"> </span>' } },
++    { text: { content: '<ul><li> </li></ul>' } },
++  ]) assert.equal(unpaintedShape({ ...base, ...props }), false)
++  for (const props of [{ path: 'M0 0 H2' }, { rotate: 90 }, { flipH: true }, { width: 10 }]) {
++    assert.equal(canvasLayers([base, { ...blank('b'), ...props }], [], []).length, 2)
++  }
++})
++
++test('only plain text rectangles need no second geometry on export', () => {
++  const label = { ...blank('a'), pptxShapeType: 'rect', text: { content: '<p>Label</p>' } }
++  assert.equal(isTextBox(label), true)
++  for (const change of [
++    { pptxShapeType: 'ellipse' }, { fill: '#FFFFFF' }, { outline: { width: 1 } },
++    { link: {} }, { flipH: true }, { text: { content: '<p> </p>' } },
++  ]) assert.equal(isTextBox({ ...label, ...change }), false)
++})
++
++test('a burst of thumbnail intersections mounts one page per frame and drops stale work', () => {
++  const callbacks = new Map()
++  let id = 0
++  globalThis.requestAnimationFrame = fn => { callbacks.set(++id, fn); return id }
++  globalThis.cancelAnimationFrame = key => callbacks.delete(key)
++  const paint = () => {
++    const [key, run] = callbacks.entries().next().value
++    callbacks.delete(key)
++    run()
++  }
++  try {
++    const mounted = []
++    const pages = [1, 2, 3].map(n => () => mounted.push(n))
++    pages.forEach(scheduleThumbnail)
++    scheduleThumbnail(pages[0])
++    assert.equal(callbacks.size, 1)
++    globalThis.frameElement = { closest: () => ({}) }
++    paint()
++    assert.deepEqual(mounted, [])
++    delete globalThis.frameElement
++    paint()
++    assert.deepEqual(mounted, [1])
++    cancelThumbnail(pages[1])
++    paint()
++    assert.deepEqual(mounted, [1, 3])
++    scheduleThumbnail(pages[2])
++    cancelThumbnail(pages[2])
++    assert.equal(callbacks.size, 0)
++  }
++  finally {
++    delete globalThis.frameElement
++    delete globalThis.requestAnimationFrame
++    delete globalThis.cancelAnimationFrame
++  }
++})
+diff --git i/slideRevisions.test.mjs w/slideRevisions.test.mjs
+new file mode 100644
+index 0000000..e94539f
+--- /dev/null
++++ w/slideRevisions.test.mjs
+@@ -0,0 +1,55 @@
++import assert from 'node:assert/strict'
++import { test } from 'node:test'
++import { ref } from 'vue'
++
++import { trackSlides, revisionOf, restoreSlides } from './src/store/slideRevisions.ts'
++
++const page = id => ({ id, elements: [{ content: { text: id } }] })
++
++test('nested changes are synchronous and never visit an unrelated page', () => {
++  let reads = 0
++  let changes = 0
++  const other = { ...page('b'), get label() { reads++; return 'B' } }
++  const deck = ref([page('a'), other])
++  const tracking = trackSlides(() => changes++)
++  deck.value.forEach(tracking.prepare)
++  tracking.start(() => deck.value)
++  const before = deck.value.map(revisionOf)
++  assert.equal(changes, 0)
++  reads = 0
++  deck.value[0].elements[0].content.text = 'edited'
++  assert.equal(changes, 1)
++  const saved = deck.value.map(revisionOf)
++  assert.equal(reads, 0)
++  assert.equal(saved[1], before[1])
++  assert.equal(before[0].elements[0].content.text, 'a')
++  assert.equal(saved[0].elements[0].content.text, 'edited')
++  const untouched = deck.value[1]
++  deck.value = restoreSlides(before, deck.value)
++  assert.equal(deck.value[1], untouched)
++  deck.value[0].elements[0].content.text = 'new branch'
++  assert.equal(before[0].elements[0].content.text, 'a')
++  deck.value = restoreSlides(saved, deck.value)
++  assert.equal(deck.value[0].elements[0].content.text, 'edited')
++  tracking.stop()
++})
++
++test('reorder, replacement, removal and teardown keep exactly one observer per live page', () => {
++  const deck = ref([page('a'), page('b')])
++  let changes = 0
++  const tracking = trackSlides(() => changes++)
++  tracking.start(() => deck.value)
++  const removed = deck.value[0]
++  deck.value = [deck.value[1], removed]
++  assert.equal(changes, 1)
++  deck.value.splice(1, 1, page('c'))
++  assert.equal(changes, 2)
++  removed.elements[0].content.text = 'obsolete'
++  assert.equal(changes, 2)
++  deck.value[1].elements.push({ content: { text: 'new' } })
++  assert.equal(changes, 3)
++  tracking.stop()
++  deck.value[0].elements = []
++  deck.value.pop()
++  assert.equal(changes, 3)
++})
 diff --git i/src/App.vue w/src/App.vue
 index 660741e..34a2a1a 100644
 --- i/src/App.vue
 +++ w/src/App.vue
 @@ -33,6 +33,7 @@ const { slides } = storeToRefs(slidesStore)
  const { screening } = storeToRefs(screenStore)
- 
+
  const isAudienceMode = new URLSearchParams(window.location.search).get('mode') === 'audience'
 +const isEmbed = new URLSearchParams(window.location.search).has('embed')
- 
+
  if (import.meta.env.MODE !== 'development') {
    window.onbeforeunload = () => false
 @@ -46,6 +47,12 @@ onMounted(async () => {
@@ -18,21 +171,22 @@ index 660741e..34a2a1a 100644
 +    // Embedded mode keeps the blank deck the embed bridge set at startup;
 +    // the bundled demo slides must not be fetched and overwrite it.
 +    await deleteDiscardedDB()
-+    snapshotStore.initSnapshotDatabase()
++    // The embedded importer initializes history from the real deck, not the placeholder.
 +  }
    else {
      const slides = await api.getMockData('slides')
      slidesStore.setSlides(slides)
 diff --git i/src/embed.ts w/src/embed.ts
 new file mode 100644
-index 0000000..21dfaf6
+index 0000000..7e9bad9
 --- /dev/null
 +++ w/src/embed.ts
-@@ -0,0 +1,62 @@
+@@ -0,0 +1,67 @@
 +/** Same-origin embed bridge. Import completion comes from the importer. */
 +import useImport from '@/hooks/useImport'
 +import useExport from '@/hooks/useExport'
-+import { useSlidesStore } from '@/store'
++import { useSlidesStore, useSnapshotStore } from '@/store'
++import { trackSlides } from '@/store/slideRevisions'
 +import { watch } from 'vue'
 +import { nanoid } from 'nanoid'
 +
@@ -44,13 +198,10 @@ index 0000000..21dfaf6
 +  let importing = false
 +  const send = (data: Record<string, unknown>, transfer: Transferable[] = []) => window.parent.postMessage(data, origin, transfer)
 +  const store = useSlidesStore()
-+  const snapshot = () => JSON.parse(JSON.stringify({ slides: store.slides, theme: store.theme, viewportSize: store.viewportSize, viewportRatio: store.viewportRatio }))
 +  store.setSlides([{ id: nanoid(10), elements: [] }])
 +  // Immediate mutation reporting avoids the old 2.5s/800ms blind windows,
 +  // where early edits or an immediate tab close silently lost a draft.
-+  watch(() => [store.slides, store.theme, store.viewportSize, store.viewportRatio], () => {
-+    if (loaded && !importing) send({ type: 'pptist:change' })
-+  }, { deep: true, flush: 'sync' })
++  let stopTracking: (() => void) | undefined
 +  window.addEventListener('keydown', (event) => {
 +    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {
 +      event.preventDefault()
@@ -62,20 +213,27 @@ index 0000000..21dfaf6
 +    const data = event.data
 +    if (!data || typeof data !== 'object') return
 +    if (data.type === 'pptist:load' && data.buffer instanceof ArrayBuffer && !importing) {
++      stopTracking?.()
 +      importing = true
 +      loaded = false
-+      const file = new File([data.buffer], data.name || 'deck.pptx')
-+      useImport().importPPTXFile([file], {
++      const notify = () => send({ type: 'pptist:change' })
++      const tracking = trackSlides(notify)
++      useImport().importPPTXFile(data.buffer, {
 +        cover: true,
++        onSlide: slide => {
++          for (const el of slide.elements) if (el.type === 'text') el.fixedHeight = true
++          tracking.prepare(slide)
++        },
 +        onComplete: () => {
-+          // Keep original text boxes fixed: automatic DOM measurement otherwise
-+          // changes geometry merely by mounting the incomplete imported view.
-+          for (const slide of store.slides) for (const el of slide.elements) if (el.type === 'text') el.fixedHeight = true
++          tracking.start(() => store.slides)
++          useSnapshotStore().initSnapshotDatabase()
 +          importing = false
 +          loaded = true
-+          send({ type: 'pptist:loaded', snapshot: snapshot() })
++          const stopSettings = watch(() => [store.theme, store.viewportSize, store.viewportRatio], notify, { deep: true, flush: 'sync' })
++          stopTracking = () => { tracking.stop(); stopSettings() }
++          send({ type: 'pptist:loaded', slideCount: store.slides.length })
 +        },
-+        onError: (error) => { importing = false; send({ type: 'pptist:error', error: String(error) }) },
++        onError: (error) => { tracking.stop(); importing = false; send({ type: 'pptist:error', error: String(error) }) },
 +      })
 +    }
 +    if (data.type === 'pptist:export' && loaded) {
@@ -91,14 +249,62 @@ index 0000000..21dfaf6
 +  })
 +  send({ type: 'pptist:ready' })
 +}
+diff --git i/src/hooks/parsePptx.worker.ts w/src/hooks/parsePptx.worker.ts
+new file mode 100644
+index 0000000..386a1b9
+--- /dev/null
++++ w/src/hooks/parsePptx.worker.ts
+@@ -0,0 +1,16 @@
++import { parse } from 'pptxtojson'
++
++self.onmessage = async ({ data }: MessageEvent<ArrayBuffer>) => {
++  try {
++    const deck = await parse(data, {
++      imageMode: 'base64',
++      videoMode: 'blob',
++      audioMode: 'blob',
++      singleLineSpacingFactor: 1.15,
++    })
++    self.postMessage(deck)
++  }
++  catch {
++    self.postMessage(null)
++  }
++}
+diff --git i/src/hooks/useCanvasElementList.ts w/src/hooks/useCanvasElementList.ts
+index 85059b5..636ec4c 100644
+--- i/src/hooks/useCanvasElementList.ts
++++ w/src/hooks/useCanvasElementList.ts
+@@ -1,3 +1,4 @@
++import { cloneDeep } from 'lodash'
+ import { computed, ref, watchEffect, type Ref } from 'vue'
+ import type { PPTElement, Slide } from '@/types/slides'
+ import { isSameLineConnection, resolveLineConnections } from '@/utils/element'
+@@ -23,7 +24,7 @@ export default (currentSlide: Ref<Slide | undefined>) => {
+   const localElements = ref<PPTElement[]>([])
+
+   watchEffect(() => {
+-    localElements.value = currentSlide.value ? JSON.parse(JSON.stringify(currentSlide.value.elements)) : []
++    localElements.value = currentSlide.value ? cloneDeep(currentSlide.value.elements) : []
+   })
+
+   const elementList = computed({
 diff --git i/src/hooks/useExport.ts w/src/hooks/useExport.ts
-index 8a8128d..b762065 100644
+index 8a8128d..a2c7ebc 100644
 --- i/src/hooks/useExport.ts
 +++ w/src/hooks/useExport.ts
-@@ -30,27 +30,21 @@ export default () => {
- 
+@@ -3,6 +3,7 @@ import { storeToRefs } from 'pinia'
+ import { saveAs } from 'file-saver'
+ import pptxgen from 'pptxgenjs'
+ import tinycolor from 'tinycolor2'
++import { hasShapeText, isTextBox } from '@/utils/shapeLayers'
+ import { toPng, toJpeg } from 'html-to-image'
+ import { useSlidesStore } from '@/store'
+ import { CLIPPATHS, ClipPathTypes } from '@/configs/imageClip'
+@@ -30,27 +31,21 @@ export default () => {
+
    const defaultFontSize = 16
- 
+
 -  const ratioPx2Inch = computed(() => {
 -    return 96 * (viewportSize.value / 960)
 -  })
@@ -109,9 +315,9 @@ index 8a8128d..b762065 100644
 +  // so 13.333x7.5 in widescreen decks are not compressed to 10x5.625 in on save.
 +  const ratioPx2Inch = computed(() => 96)
 +  const ratioPx2Pt = computed(() => 96 / 72)
- 
+
    const exporting = ref(false)
- 
+
    const setPPTXLayout = (pptx: pptxgen) => {
 -    if (viewportRatio.value === 0.625) pptx.layout = 'LAYOUT_16x10'
 -    else if (viewportRatio.value === 0.75) pptx.layout = 'LAYOUT_4x3'
@@ -132,18 +338,18 @@ index 8a8128d..b762065 100644
 +    })
 +    pptx.layout = layoutName
    }
- 
+
    // 导出图片
-@@ -262,7 +256,7 @@ export default () => {
+@@ -262,7 +257,7 @@ export default () => {
            const options: pptxgen.TextPropsOptions = {}
- 
+
            if (styleObj['font-size']) {
 -            options.fontSize = parseInt(styleObj['font-size']) / ratioPx2Pt.value
 +            options.fontSize = parseFloat(styleObj['font-size']) / ratioPx2Pt.value
            }
            if (styleObj['color']) {
              options.color = formatColor(styleObj['color']).color
-@@ -297,7 +291,7 @@ export default () => {
+@@ -297,7 +292,7 @@ export default () => {
              if (styleObj['vertical-align'] === 'sub') options.subscript = true
            }
            if (styleObj['text-align']) options.align = styleObj['text-align'] as pptxgen.HAlign
@@ -152,16 +358,16 @@ index 8a8128d..b762065 100644
            if (styleObj['font-style']) options.italic = styleObj['font-style'] === 'italic'
            if (styleObj['font-family']) options.fontFace = styleObj['font-family']
            if (styleObj['href']) options.hyperlink = { url: styleObj['href'] }
-@@ -483,7 +477,7 @@ export default () => {
+@@ -483,7 +478,7 @@ export default () => {
    }
- 
+
    // 导出PPTX文件
 -  const exportPPTX = (_slides: Slide[], masterOverwrite: boolean, ignoreMedia: boolean) => {
 +  const exportPPTX = (_slides: Slide[], masterOverwrite: boolean, ignoreMedia: boolean, asBuffer = false) => {
      exporting.value = true
      const pptx = new pptxgen()
      setPPTXLayout(pptx)
-@@ -559,12 +553,10 @@ export default () => {
+@@ -559,12 +554,10 @@ export default () => {
              color: '#000000',
              valign: el.vAlign || 'top',
              margin: [inset[3], inset[1], inset[2], inset[0]].map(item => item / ratioPx2Pt.value) as [number, number, number, number],
@@ -175,10 +381,10 @@ index 8a8128d..b762065 100644
            if (el.fill) {
              const c = formatColor(el.fill)
              const opacity = el.opacity === undefined ? 1 : el.opacity
-@@ -607,18 +599,23 @@ export default () => {
+@@ -607,18 +600,23 @@ export default () => {
              const [startX, startY] = start
              const [endX, endY] = end
- 
+
 -            const originW = el.width / ((endX - startX) / ratioPx2Inch.value)
 -            const originH = el.height / ((endY - startY) / ratioPx2Inch.value)
 +            // clip.range is 0-100 percent of the original image (same
@@ -188,10 +394,10 @@ index 8a8128d..b762065 100644
 +            // imported with any other slide width.
 +            const originW = el.width / ((endX - startX) / 100)
 +            const originH = el.height / ((endY - startY) / 100)
- 
+
              options.w = originW / ratioPx2Inch.value
              options.h = originH / ratioPx2Inch.value
- 
+
              options.sizing = {
                type: 'crop',
 -              x: startX / ratioPx2Inch.value * originW / ratioPx2Inch.value,
@@ -204,17 +410,19 @@ index 8a8128d..b762065 100644
 +              h: (endY - startY) / 100 * originH / ratioPx2Inch.value,
              }
            }
- 
-@@ -695,12 +692,15 @@ export default () => {
+
+@@ -694,13 +692,16 @@ export default () => {
+
              pptxSlide.addImage(options)
            }
-           else {
+-          else {
 -            const scale = {
 -              x: el.width / el.viewBox[0],
 -              y: el.height / el.viewBox[1],
 -            }
 -            const points = formatPoints(toPoints(el.path), scale)
 -  
++          else if (!isTextBox(el)) {
 +            const presetShapes = new Set([
 +              'rect', 'roundRect', 'ellipse', 'triangle', 'rtTriangle', 'diamond',
 +              'pentagon', 'hexagon', 'heptagon', 'octagon', 'parallelogram', 'trapezoid',
@@ -227,7 +435,7 @@ index 8a8128d..b762065 100644
              let fillColor = formatColor(el.fill)
              if (el.gradient) {
                const colors = el.gradient.colors
-@@ -711,14 +711,13 @@ export default () => {
+@@ -711,14 +712,13 @@ export default () => {
              }
              if (el.pattern) fillColor = formatColor('#00000000')
              const opacity = el.opacity === undefined ? 1 : el.opacity
@@ -243,10 +451,10 @@ index 8a8128d..b762065 100644
              }
              if (el.flipH) options.flipH = el.flipH
              if (el.flipV) options.flipV = el.flipV
-@@ -730,29 +729,20 @@ export default () => {
+@@ -730,29 +730,20 @@ export default () => {
                if (linkOption) options.hyperlink = linkOption
              }
- 
+
 -            pptxSlide.addShape('custGeom' as pptxgen.ShapeType, options)
 -          }
 -          if (el.text) {
@@ -286,7 +494,7 @@ index 8a8128d..b762065 100644
            }
            if (el.pattern) {
              const options: pptxgen.ImageProps = {
-@@ -763,7 +753,7 @@ export default () => {
+@@ -763,7 +754,7 @@ export default () => {
              }
              if (isBase64Image(el.pattern)) options.data = el.pattern
              else options.path = el.pattern
@@ -295,11 +503,13 @@ index 8a8128d..b762065 100644
              if (el.flipH) options.flipH = el.flipH
              if (el.flipV) options.flipV = el.flipV
              if (el.rotate) options.rotate = el.rotate
-@@ -774,6 +764,33 @@ export default () => {
- 
+@@ -774,6 +765,35 @@ export default () => {
+
              pptxSlide.addImage(options)
            }
-+          if (el.text) {
++          // A separate textbox for a whitespace-only placeholder would turn
++          // into another transparent shape on every save and reimport.
++          if (el.text && hasShapeText(el.text.content)) {
 +            const textProps = formatHTML(el.text.content)
 +            if (textProps.length) {
 +              const inset = el.text.inset || [10, 10, 10, 10]
@@ -327,12 +537,12 @@ index 8a8128d..b762065 100644
 +            }
 +          }
          }
- 
+
          else if (el.type === 'line') {
-@@ -1046,6 +1063,12 @@ export default () => {
+@@ -1046,6 +1066,12 @@ export default () => {
        }
      }
- 
+
 +    if (asBuffer) {
 +      // Await archive/media serialization and propagate failures to the host.
 +      // A successful message must carry actual PPTX bytes, not a model snapshot.
@@ -343,56 +553,104 @@ index 8a8128d..b762065 100644
        pptx.writeFile({ fileName: `${title.value}.pptx` }).then(() => exporting.value = false).catch(() => {
          exporting.value = false
 diff --git i/src/hooks/useImport.ts w/src/hooks/useImport.ts
-index 793ea41..04d15e0 100644
+index 793ea41..6de0a9b 100644
 --- i/src/hooks/useImport.ts
 +++ w/src/hooks/useImport.ts
-@@ -292,7 +292,7 @@ const normalizeIndentValue = (indent: string, ratio: number) => {
- const convertTextContent = (html: string, ratio: number) => {
-   if (!html) return ''
+@@ -2,3 +2,4 @@ import { ref } from 'vue'
+ import { storeToRefs } from 'pinia'
+-import { parse, type Shape, type BaseElement, type Chart, type ChartItem, type Element, type ScatterSeries } from 'pptxtojson'
++import { type parse, type Shape, type BaseElement, type Chart, type ChartItem, type Element, type ScatterSeries } from 'pptxtojson'
++import { registerImage } from '@/utils/displayImage'
+ import { nanoid } from 'nanoid'
+@@ -294,3 +295,3 @@ const convertTextContent = (html: string, ratio: number) => {
    const processedHtml = html.replace(/font-size:\s*([\d.]+)pt/g, (match, p1) => {
 -    return `font-size: ${Math.floor(parseFloat(p1) * ratio)}px`
 +    return `font-size: ${+(parseFloat(p1) * ratio).toFixed(2)}px`
    }).replace(/&nbsp;/g, ' ').replace(/style="([^"]*)"/g, (match, styleStr: string) => {
-     let newStyle = styleStr
-     const gradientMatch = styleStr.match(/background:\s*(linear-gradient\([^)]+\))/)
-@@ -817,7 +817,7 @@ export default () => {
-   }
- 
+@@ -451,2 +452,24 @@ const getParagraphMetrics = (html: string, ratio: number) => {
+
++const hasMedia = (el: Element): boolean => {
++  if (el.type === 'group' || el.type === 'diagram') return el.elements.some(hasMedia)
++  return el.type === 'audio' || el.type === 'video'
++}
++
++// Parsing zip/XML and encoding images must not block the host animation.
++// Keep the worker alive for the lifetime of the embedded media blob URLs.
++function parseDeck(worker: Worker, bytes: ArrayBuffer) {
++  return new Promise<Awaited<ReturnType<typeof parse>>>((resolve, reject) => {
++    const fail = () => {
++      reject(new Error('Unable to parse presentation'))
++    }
++    worker.onerror = worker.onmessageerror = fail
++    worker.onmessage = ({ data }) => {
++      if (!data) return fail()
++      worker.onmessage = worker.onerror = worker.onmessageerror = null
++      resolve(data)
++    }
++    worker.postMessage(bytes, [bytes])
++  })
++}
++
+ export default () => {
+@@ -819,3 +842,3 @@ export default () => {
    // 导入PPTX文件
 -  const importPPTXFile = (files: FileList | File[], options?: { cover?: boolean; fixedViewport?: boolean }) => {
-+  const importPPTXFile = (files: FileList | File[], options?: { cover?: boolean; fixedViewport?: boolean; onComplete?: () => void; onError?: (error: unknown) => void }) => {
++  const importPPTXFile = (files: FileList | File[] | ArrayBuffer, options?: { cover?: boolean; fixedViewport?: boolean; onSlide?: (slide: Slide) => void; onComplete?: () => void; onError?: (error: unknown) => void }) => {
      const defaultOptions = {
-       cover: false,
-       fixedViewport: false, 
-@@ -835,7 +835,9 @@ export default () => {
-     }
+@@ -826,3 +849,3 @@ export default () => {
+
+-    const file = files[0]
++    const file = files instanceof ArrayBuffer ? files : files[0]
+     if (!file) return
+@@ -836,16 +859,14 @@ export default () => {
      
-     const reader = new FileReader()
-+    reader.onerror = () => { exporting.value = false; options?.onError?.(reader.error) }
-     reader.onload = async e => {
-+      try {
+-    const reader = new FileReader()
+-    reader.onload = async e => {
++    const readDeck = async () => {
++      const worker = new Worker(new URL('./parsePptx.worker.ts', import.meta.url), { type: 'module' })
        let json: Awaited<ReturnType<typeof parse>>
        try {
-         json = await parse(e.target!.result as ArrayBuffer, {
-@@ -848,6 +850,7 @@ export default () => {
+-        json = await parse(e.target!.result as ArrayBuffer, {
+-          imageMode: 'base64',
+-          videoMode: 'blob',
+-          audioMode: 'blob',
+-          singleLineSpacingFactor: 1.15,
+-        })
++        const bytes = file instanceof ArrayBuffer ? file : await file.arrayBuffer()
++        json = await parseDeck(worker, bytes)
+       }
        catch {
++        worker.terminate()
          exporting.value = false
          message.error('无法正确读取 / 解析该文件')
 +        options?.onError?.(new Error('Unable to parse presentation'))
          return
-       }
- 
-@@ -951,7 +954,6 @@ export default () => {
-                 defaultFontName: theme.value.fontName,
-                 defaultColor: theme.value.fontColor,
+@@ -853,3 +874,10 @@ export default () => {
+
+-      if (json.usedFonts && json.usedFonts.length) loadGoogleFonts(json.usedFonts)
++      // Audio and video URLs belong to the worker that created them.
++      if (json.slides.some(slide => [...slide.elements, ...slide.layoutElements].some(hasMedia))) {
++        window.addEventListener('pagehide', () => worker.terminate(), { once: true })
++      }
++      else worker.terminate()
++
++      // The embedded CSP only permits installed fonts.
++      if (!options?.onComplete && json.usedFonts?.length) loadGoogleFonts(json.usedFonts)
+
+@@ -867,2 +895,3 @@ export default () => {
+       const slides: Slide[] = []
++      let batchStart = performance.now()
+       for (const item of json.slides) {
+@@ -874,3 +903,3 @@ export default () => {
+             image: {
+-              src: value.base64,
++              src: registerImage(value.base64),
+               size: 'cover',
+@@ -953,3 +982,2 @@ export default () => {
                  content: convertTextContent(el.content, textRatio),
 -                lineHeight: 1,
                  outline: {
-                   color: el.borderColor,
-                   width: +(el.borderWidth * ratio).toFixed(2),
-@@ -973,7 +975,12 @@ export default () => {
-                 }
-               }
+@@ -975,3 +1003,8 @@ export default () => {
                if (el.link) textEl.link = { type: 'web', target: el.link }
 -              if (el.textInset) textEl.inset = [el.textInset.t, el.textInset.r, el.textInset.b, el.textInset.l]
 +              if (el.textInset) textEl.inset = [
@@ -402,11 +660,12 @@ index 793ea41..04d15e0 100644
 +                +(el.textInset.l * ratio).toFixed(2),
 +              ]
                if (metrics.lineHeight) textEl.lineHeight = metrics.lineHeight
-               if (metrics.margin) textEl.paragraphSpace = metrics.margin
-               slide.elements.push(textEl)
-@@ -1141,7 +1148,12 @@ export default () => {
-                   flipV: el.isFlipV,
-                 }
+@@ -984,3 +1017,3 @@ export default () => {
+                 id: nanoid(10),
+-                src: el.base64,
++                src: registerImage(el.base64),
+                 width: el.width,
+@@ -1143,3 +1176,8 @@ export default () => {
                  if (el.link) element.link = { type: 'web', target: el.link }
 -                if (el.textInset) element.text!.inset = [el.textInset.t, el.textInset.r, el.textInset.b, el.textInset.l]
 +                if (el.textInset) element.text!.inset = [
@@ -416,33 +675,120 @@ index 793ea41..04d15e0 100644
 +                  +(el.textInset.l * ratio).toFixed(2),
 +                ]
                  if (metrics.lineHeight) element.text!.lineHeight = metrics.lineHeight
-                 if (metrics.margin) element.text!.paragraphSpace = metrics.margin
- 
-@@ -1159,6 +1171,7 @@ export default () => {
-                 if (shape) {
-                   element.path = shape.path
+@@ -1161,2 +1199,3 @@ export default () => {
                    element.viewBox = shape.viewBox
 +                  if (el.shapType) element.pptxShapeType = el.shapType
      
-                   if (shape.pathFormula) {
-                     element.pathFormula = shape.pathFormula
-@@ -1232,6 +1245,7 @@ export default () => {
-                       element.viewBox = [sourceBox.width, sourceBox.height]
-                       delete element.pathFormula
+@@ -1234,2 +1273,3 @@ export default () => {
                        delete element.keypoints
 +                      delete element.pptxShapeType
                      }
-                   }
-                 }
-@@ -1482,6 +1496,8 @@ export default () => {
-       else addSlidesFromData(slides)
- 
+@@ -1467,3 +1507,17 @@ export default () => {
+         parseElements([...item.elements, ...item.layoutElements])
++        options?.onSlide?.(slide)
+         slides.push(slide)
++        if (options?.onSlide && performance.now() - batchStart >= 6) {
++          await new Promise(resolve => setTimeout(resolve, 0))
++          batchStart = performance.now()
++        }
++      }
++
++      // Parsing may finish after the host started a slide. Wait before
++      // mounting the imported model and all of its editable elements.
++      if (options?.onComplete) {
++        const panel = window.frameElement?.closest('.workspace-panel')
++        const transitions = panel?.getAnimations().filter(animation =>
++          'transitionProperty' in animation && animation.transitionProperty === 'width')
++        if (transitions?.length) await Promise.allSettled(transitions.map(animation => animation.finished))
+       }
+@@ -1474,3 +1528,3 @@ export default () => {
+         if (aspectRatio !== viewportRatio.value) slidesStore.setViewportRatio(aspectRatio)
+-        addHistorySnapshot()
++        if (!options?.onComplete) addHistorySnapshot()
+       }
+@@ -1484,4 +1538,8 @@ export default () => {
        exporting.value = false
 +      options?.onComplete?.()
-+      } catch (error) { exporting.value = false; options?.onError?.(error) }
      }
-     reader.readAsArrayBuffer(file)
+-    reader.readAsArrayBuffer(file)
++    void readDeck().catch(error => {
++      exporting.value = false
++      options?.onError?.(error)
++    })
    }
+diff --git i/src/hooks/useSlideBackgroundStyle.ts w/src/hooks/useSlideBackgroundStyle.ts
+index ba18225..e830a82 100644
+--- i/src/hooks/useSlideBackgroundStyle.ts
++++ w/src/hooks/useSlideBackgroundStyle.ts
+@@ -1,3 +1,4 @@
++import { displayImage } from '@/utils/displayImage'
+ import { type Ref, computed } from 'vue'
+ import type { SlideBackground } from '@/types/slides'
+
+@@ -23,13 +24,13 @@ export default (background: Ref<SlideBackground | undefined>) => {
+       if (!src) return { backgroundColor: '#fff' }
+       if (size === 'repeat') {
+         return {
+-          backgroundImage: `url(${src}`,
++          backgroundImage: `url(${displayImage(src)})`,
+           backgroundRepeat: 'repeat',
+           backgroundSize: 'contain',
+         }
+       }
+       return {
+-        backgroundImage: `url(${src}`,
++        backgroundImage: `url(${displayImage(src)})`,
+         backgroundRepeat: 'no-repeat',
+         backgroundSize: size || 'cover',
+       }
+diff --git i/src/hooks/useSlideHandler.ts w/src/hooks/useSlideHandler.ts
+index 4f50b90..c0afdf2 100644
+--- i/src/hooks/useSlideHandler.ts
++++ w/src/hooks/useSlideHandler.ts
+@@ -1,3 +1,4 @@
++import { cloneDeep } from 'lodash'
+ import { computed } from 'vue'
+ import { storeToRefs } from 'pinia'
+ import { nanoid } from 'nanoid'
+@@ -110,7 +111,7 @@ export default () => {
+
+   // 将当前页复制一份到下一页
+   const copyAndPasteSlide = () => {
+-    const slide = JSON.parse(JSON.stringify(currentSlide.value))
++    const slide = cloneDeep(currentSlide.value)
+     addSlidesFromData([slide])
+   }
+
+@@ -152,16 +153,17 @@ export default () => {
+     flushHistorySnapshots()
+     const currentSlideId = currentSlide.value.id
+     const previousSlideIndex = slideIndex.value
+-    const _slides: Slide[] = JSON.parse(JSON.stringify(slides.value))
++    const _slides = slides.value.slice()
+
+     // 移动节首页时，将节标记交给该节第一张未移动的页面；该节被移空则移除。
+     for (let i = 0; i < _slides.length; i++) {
+       const section = _slides[i].sectionTag
+       if (!section || !movingIndices.has(i)) continue
++      _slides[i] = { ..._slides[i] }
+       delete _slides[i].sectionTag
+       for (let j = i + 1; j < _slides.length && !_slides[j].sectionTag; j++) {
+         if (!movingIndices.has(j)) {
+-          _slides[j].sectionTag = section
++          _slides[j] = { ..._slides[j], sectionTag: section }
+           break
+         }
+       }
+@@ -170,7 +172,8 @@ export default () => {
+     const moving = _slides.filter((_, index) => movingIndices.has(index))
+     const remaining = _slides.filter((_, index) => !movingIndices.has(index))
+     if (insertIndex === 0 && remaining[0]?.sectionTag) {
+-      moving[0].sectionTag = remaining[0].sectionTag
++      moving[0] = { ...moving[0], sectionTag: remaining[0].sectionTag }
++      remaining[0] = { ...remaining[0] }
+       delete remaining[0].sectionTag
+     }
+     remaining.splice(insertIndex, 0, ...moving)
 diff --git i/src/main.ts w/src/main.ts
 index c18fad9..2a780d6 100644
 --- i/src/main.ts
@@ -453,15 +799,188 @@ index c18fad9..2a780d6 100644
  import '@/assets/styles/global.scss'
 -import '@/assets/styles/font.scss'
 +// Embedded builds use installed fonts; avoid downloading 37MB of webfonts.
- 
+
  import Directive from '@/directive'
 +import { setupEmbed } from './embed'
- 
+
  const app = createApp(App)
  app.use(Directive)
  app.use(createPinia())
  app.mount('#app')
 +setupEmbed()
+diff --git i/src/store/slideRevisions.ts w/src/store/slideRevisions.ts
+new file mode 100644
+index 0000000..f6f83b2
+--- /dev/null
++++ w/src/store/slideRevisions.ts
+@@ -0,0 +1,76 @@
++import cloneDeep from 'lodash/cloneDeep.js'
++import { effectScope, reactive, toRaw, watch } from 'vue'
++import type { Slide } from '@/types/slides'
++
++// Each iframe owns a single document. History only retains detached copies.
++// Unchanged pages share a revision across snapshots, never a live Vue object.
++const revisions = new WeakMap<Slide, Slide>()
++
++export function revisionOf(slide: Slide) {
++  const raw = toRaw(slide)
++  let revision = revisions.get(raw)
++  if (!revision) {
++    revision = cloneDeep(raw)
++    revisions.set(raw, revision)
++  }
++  return revision
++}
++
++export function restoreSlides(saved: Slide[], current: Slide[]) {
++  const unchanged = new Map<Slide, Slide>()
++  for (const slide of current) {
++    const revision = revisions.get(toRaw(slide))
++    if (revision) unchanged.set(revision, slide)
++  }
++  return saved.map(revision => {
++    const existing = unchanged.get(revision)
++    if (existing) return existing
++    const copy = cloneDeep(revision)
++    revisions.set(copy, revision)
++    return copy
++  })
++}
++
++// Track the ordering separately. A keystroke must visit only the changed page,
++// including nested table/shape edits and edits to a non-selected slide.
++export function trackSlides(notify: () => void) {
++  const scope = effectScope(true)
++  const stops = new Map<Slide, () => void>()
++  const observe = (slide: Slide) => {
++    const raw = toRaw(slide)
++    if (stops.has(raw)) return
++    const stop = scope.run(() => watch(reactive(raw), () => {
++      revisions.delete(raw)
++      notify()
++    }, { flush: 'sync' }))!
++    stops.set(raw, stop)
++  }
++  const sync = (slides: Slide[]) => {
++    const live = new Set(slides.map(slide => toRaw(slide)))
++    for (const [slide, stop] of stops) {
++      if (!live.has(slide)) {
++        stop()
++        stops.delete(slide)
++      }
++    }
++    for (const slide of live) observe(slide)
++  }
++  return {
++    prepare(slide: Slide) {
++      // Spread the initial traversal and snapshot over the import batches.
++      observe(slide)
++      revisionOf(slide)
++    },
++    start(getSlides: () => Slide[]) {
++      sync(getSlides())
++      scope.run(() => watch(getSlides, slides => {
++        sync(slides)
++        notify()
++      }, { deep: 1, flush: 'sync' }))
++    },
++    stop() {
++      scope.stop()
++      stops.clear()
++    },
++  }
++}
+diff --git i/src/store/slides.ts w/src/store/slides.ts
+index c84e3fb..ede10a9 100644
+--- i/src/store/slides.ts
++++ w/src/store/slides.ts
+@@ -133,3 +133,6 @@ export const useSlidesStore = defineStore('slides', {
+     setSlides(slides: Slide[], themeProps?: Partial<SlideTheme>) {
+-      this.slides = slides.map(slide => ({ ...slide, elements: resolveLineConnections(slide.elements) }))
++      this.slides = slides.map(slide => {
++        const elements = resolveLineConnections(slide.elements)
++        return elements === slide.elements ? slide : { ...slide, elements }
++      })
+       if (themeProps) this.setTheme(themeProps)
+@@ -170,3 +173,3 @@ export const useSlidesStore = defineStore('slides', {
+       const slidesId = Array.isArray(slideId) ? slideId : [slideId]
+-      const slides: Slide[] = JSON.parse(JSON.stringify(this.slides))
++      const slides = this.slides.slice()
+   
+@@ -181,4 +184,3 @@ export const useSlidesStore = defineStore('slides', {
+           if (handleSlideNext && !handleSlideNext.sectionTag) {
+-            delete slides[index].sectionTag
+-            slides[index + 1].sectionTag = deletedSlideSection
++            slides[index + 1] = { ...handleSlideNext, sectionTag: deletedSlideSection }
+           }
+diff --git i/src/store/snapshot.ts w/src/store/snapshot.ts
+index 6cb4862..5c8f1f0 100644
+--- i/src/store/snapshot.ts
++++ w/src/store/snapshot.ts
+@@ -1,2 +1,3 @@
+ import { defineStore } from 'pinia'
++import { restoreSlides, revisionOf } from './slideRevisions'
+ import type { IndexableTypeArray } from 'dexie'
+@@ -7,2 +8,24 @@ import { useMainStore } from './main'
+
++// The embedded editor has one isolated iframe per open deck. Its undo
++// history lives only for this iframe's lifetime. Clone mutable slide objects
++// but share immutable media strings, which can exceed 100 MB per snapshot.
++const history = new URLSearchParams(location.search).has('embed')
++  ? [] as Array<Pick<Snapshot, 'index' | 'slides'>>
++  : null
++
++function capture() {
++  const store = useSlidesStore()
++  return { index: store.slideIndex, slides: store.slides.map(revisionOf) }
++}
++
++async function readSnapshot(cursor: number) {
++  if (history) {
++    const { index, slides } = history[cursor]
++    return { index, slides: restoreSlides(slides, useSlidesStore().slides) }
++  }
++  const snapshot = await db.snapshots.orderBy('id').offset(cursor).first()
++  if (!snapshot) throw new Error('Missing slide history')
++  return snapshot
++}
++
+ export interface ScreenState {
+@@ -36,2 +59,8 @@ export const useSnapshotStore = defineStore('snapshot', {
+     async initSnapshotDatabase() {
++      if (history) {
++        history.splice(0, history.length, capture())
++        this.setSnapshotCursor(0)
++        this.setSnapshotLength(1)
++        return
++      }
+       const slidesStore = useSlidesStore()
+@@ -48,2 +77,13 @@ export const useSnapshotStore = defineStore('snapshot', {
+     async addSnapshot(previousSlideIndex?: number) {
++      if (history) {
++        const previous = history[this.snapshotCursor]
++        const snapshot = capture()
++        if (previous) previous.index = previousSlideIndex ?? snapshot.index
++        history.splice(this.snapshotCursor + 1)
++        history.push(snapshot)
++        if (history.length > 20) history.shift()
++        this.setSnapshotLength(history.length)
++        this.setSnapshotCursor(history.length - 1)
++        return
++      }
+       const slidesStore = useSlidesStore()
+@@ -103,4 +143,3 @@ export const useSnapshotStore = defineStore('snapshot', {
+       const snapshotCursor = this.snapshotCursor - 1
+-      const snapshots: Snapshot[] = await db.snapshots.orderBy('id').toArray()
+-      const snapshot = snapshots[snapshotCursor]
++      const snapshot = await readSnapshot(snapshotCursor)
+       const { index, slides } = snapshot
+@@ -122,4 +161,3 @@ export const useSnapshotStore = defineStore('snapshot', {
+       const snapshotCursor = this.snapshotCursor + 1
+-      const snapshots: Snapshot[] = await db.snapshots.orderBy('id').toArray()
+-      const snapshot = snapshots[snapshotCursor]
++      const snapshot = await readSnapshot(snapshotCursor)
+       const { index, slides } = snapshot
 diff --git i/src/types/slides.ts w/src/types/slides.ts
 index 1d60b48..c3492a6 100644
 --- i/src/types/slides.ts
@@ -472,8 +991,236 @@ index 1d60b48..c3492a6 100644
    keypoints?: number[]
 +  pptxShapeType?: string
  }
- 
- 
+
+
+diff --git i/src/utils/displayImage.ts w/src/utils/displayImage.ts
+new file mode 100644
+index 0000000..9577d96
+--- /dev/null
++++ w/src/utils/displayImage.ts
+@@ -0,0 +1,46 @@
++import type { Slide } from '@/types/slides'
++
++// Keep portable image data in the document for copy/paste and export. Mount
++// short, reusable object URLs in the canvas and thumbnail DOM instead of
++// making Chromium parse multi-megabyte data URLs on every page change.
++const urls = new Map<string, string>()
++
++// pptxtojson's 'both' mode inflates each ZIP entry twice. Decode only large
++// data URLs during the existing import batches, once per unique image.
++export function registerImage(src: string) {
++  if (!src || src.length < 128 * 1024 || urls.has(src)) return src
++  const header = /^data:(image\/[^;]+);base64,/.exec(src)
++  if (header && 'fromBase64' in Uint8Array && typeof Uint8Array.fromBase64 === 'function') {
++    const bytes = Uint8Array.fromBase64(src.slice(header[0].length))
++    urls.set(src, URL.createObjectURL(new Blob([bytes], { type: header[1] })))
++  }
++  return src
++}
++
++export function displayImage(src: string) {
++  return urls.get(src) || src
++}
++
++// A thumbnail only warms Chromium's downsampled decode. The first full-size
++// paint can still stall a compositor commit. Warm one page in the direction
++// of travel, one image at a time, and drop stale work on rapid navigation.
++export function warmNextSlide(slide: Slide) {
++  let cancelled = false
++  const start = window.setTimeout(async () => {
++    const sources = new Set<string>()
++    if (slide.background?.image) sources.add(slide.background.image.src)
++    for (const el of slide.elements) if (el.type === 'image') sources.add(el.src)
++    for (const src of sources) {
++      if (cancelled) return
++      const url = urls.get(src)
++      if (!url) continue
++      const image = new Image()
++      image.src = url
++      await image.decode().catch(() => undefined)
++    }
++  }, 80)
++  return () => {
++    cancelled = true
++    clearTimeout(start)
++  }
++}
+diff --git i/src/utils/shapeLayers.ts w/src/utils/shapeLayers.ts
+new file mode 100644
+index 0000000..e267e7c
+--- /dev/null
++++ w/src/utils/shapeLayers.ts
+@@ -0,0 +1,46 @@
++import type { PPTElement, PPTShapeElement } from '@/types/slides'
++
++// PPTX placeholders can contain a single space inside styled paragraphs.
++// Preserve decorations, lists, links, inline media and unknown markup.
++export function hasShapeText(html?: string) {
++  if (!html) return false
++  if (/background|text-decoration|border/i.test(html)) return true
++  return !!html.replace(/<\/?(?:p|span|div|br)\b[^>]*>/gi, '').replace(/&nbsp;/gi, ' ').trim()
++}
++
++function hasNoShapePaint(el: PPTShapeElement) {
++  return !el.outline?.width && !el.gradient && !el.pattern &&
++    !el.shadow && !el.special && !el.link && !el.groupId && !el.lock &&
++    (!el.fill || /^#[a-f\d]{6}00$/i.test(el.fill))
++}
++
++export function unpaintedShape(el: PPTElement): el is PPTShapeElement {
++  return el.type === 'shape' && hasNoShapePaint(el) && !hasShapeText(el.text?.content)
++}
++
++// Imported text boxes can be represented as transparent rects. Writing both
++// the rect and its text as shapes would add another layer on every round trip.
++export function isTextBox(el: PPTShapeElement) {
++  return el.pptxShapeType === 'rect' && !el.flipH && !el.flipV &&
++    hasNoShapePaint(el) && hasShapeText(el.text?.content)
++}
++
++// Keep the original array for exports, history, hit testing and layer order.
++// Only the frontmost of coincident empty shapes can receive a pointer. Moving
++// it, selecting another copy or changing its paint reveals the next target.
++export function canvasLayers(elements: PPTElement[], active: string[], hidden: string[]) {
++  const keep = new Set([...active, ...hidden])
++  const covered = new Set<string>()
++  const result: PPTElement[] = []
++  for (let i = elements.length - 1; i >= 0; i--) {
++    const el = elements[i]
++    if (!keep.has(el.id) && unpaintedShape(el)) {
++      const key = [el.left, el.top, el.width, el.height, el.rotate, el.flipH, el.flipV,
++        ...el.viewBox, el.path, !!el.text?.content].join('|')
++      if (covered.has(key)) continue
++      covered.add(key)
++    }
++    result.push(el)
++  }
++  return result.reverse()
++}
+diff --git i/src/views/Editor/Canvas/hooks/useDragElement.ts w/src/views/Editor/Canvas/hooks/useDragElement.ts
+index 4456ec7..a43bfa7 100644
+--- i/src/views/Editor/Canvas/hooks/useDragElement.ts
++++ w/src/views/Editor/Canvas/hooks/useDragElement.ts
+@@ -1 +1,2 @@
++import { cloneDeep } from 'lodash'
+ import type { Ref } from 'vue'
+@@ -33,3 +34,3 @@ export default (
+
+-    const originElementList: PPTElement[] = JSON.parse(JSON.stringify(elementList.value))
++    const originElementList: PPTElement[] = cloneDeep(elementList.value)
+     let originActiveElementList = originElementList.filter(el => activeElementIdList.value.includes(el.id))
+@@ -122,3 +123,3 @@ export default (
+       // 拷贝源元素，单选时仅复制目标元素，多选时复制所有选中元素
+-      const sourceElements = JSON.parse(JSON.stringify(dragSingleElement ? [dragTargetElement] : originActiveElementList)) as PPTElement[]
++      const sourceElements = cloneDeep(dragSingleElement ? [dragTargetElement] : originActiveElementList) as PPTElement[]
+
+diff --git i/src/views/Editor/Canvas/hooks/useRotateGroupElement.ts w/src/views/Editor/Canvas/hooks/useRotateGroupElement.ts
+index 9fb5fde..266a2a1 100644
+--- i/src/views/Editor/Canvas/hooks/useRotateGroupElement.ts
++++ w/src/views/Editor/Canvas/hooks/useRotateGroupElement.ts
+@@ -1,3 +1,4 @@
++import { cloneDeep } from 'lodash'
+ import type { Ref, ShallowRef } from 'vue'
+ import { useSlidesStore } from '@/store'
+ import type { PPTElement, PPTLineElement } from '@/types/slides'
+@@ -53,7 +54,7 @@ export default (
+     let deltaAngle = 0
+
+     const selectedElementIdList = elements.map(element => element.id)
+-    const originElementList: PPTElement[] = JSON.parse(JSON.stringify(elementList.value))
++    const originElementList: PPTElement[] = cloneDeep(elementList.value)
+     const originElementMap = new Map(originElementList.map(element => [element.id, element]))
+     const groupRotationReference = getGroupRotationReference(elements)
+     const center = getGroupElementCenter(elements, groupRotationReference ?? 0)
+diff --git i/src/views/Editor/Canvas/hooks/useScaleElement.ts w/src/views/Editor/Canvas/hooks/useScaleElement.ts
+index 781e240..723e2a6 100644
+--- i/src/views/Editor/Canvas/hooks/useScaleElement.ts
++++ w/src/views/Editor/Canvas/hooks/useScaleElement.ts
+@@ -1,3 +1,4 @@
++import { cloneDeep } from 'lodash'
+ import type { Ref } from 'vue'
+ import { storeToRefs } from 'pinia'
+ import { useMainStore, useSlidesStore, useKeyboardStore } from '@/store'
+@@ -569,7 +570,7 @@ export default (
+     const startPageX = e.pageX
+     const startPageY = e.pageY
+
+-    const originElementList: PPTElement[] = JSON.parse(JSON.stringify(elementList.value))
++    const originElementList: PPTElement[] = cloneDeep(elementList.value)
+
+     document.onmousemove = e => {
+       if (!isMouseDown) return
+diff --git i/src/views/Editor/Canvas/index.vue w/src/views/Editor/Canvas/index.vue
+index c33e969..72e7bbf 100644
+--- i/src/views/Editor/Canvas/index.vue
++++ w/src/views/Editor/Canvas/index.vue
+@@ -47,10 +47,10 @@
+           :rotateGroupElement="rotateGroupElement"
+         />
+         <Operate
+-          v-for="element in elementList" 
++          v-for="element in selectedElements"
+           :key="element.id"
+           :elementInfo="element"
+-          :isSelected="activeElementIdList.includes(element.id)"
++          :isSelected="true"
+           :isActive="handleElementId === element.id"
+           :isActiveGroupElement="activeGroupElementId === element.id"
+           :isMultiSelect="activeElementIdList.length > 1"
+@@ -83,7 +83,7 @@
+           :quadrant="mouseSelectionQuadrant"
+         />      
+         <EditableElement 
+-          v-for="(element, index) in elementList" 
++          v-for="(element, index) in paintedElements"
+           :key="element.id"
+           :elementInfo="element"
+           :elementIndex="index + 1"
+@@ -109,7 +109,7 @@
+ </template>
+
+ <script lang="ts" setup>
+-import { nextTick, onMounted, onUnmounted, provide, ref, watch, useTemplateRef } from 'vue'
++import { computed, nextTick, onMounted, onUnmounted, provide, ref, watch, useTemplateRef } from 'vue'
+ import { throttle } from 'lodash'
+ import { storeToRefs } from 'pinia'
+ import { useMainStore, useSlidesStore, useKeyboardStore } from '@/store'
+@@ -139,6 +139,8 @@ import useScaleCanvas from '@/hooks/useScaleCanvas'
+ import useScreening from '@/hooks/useScreening'
+ import useSlideHandler from '@/hooks/useSlideHandler'
+ import useCreateElement from '@/hooks/useCreateElement'
++import { canvasLayers } from '@/utils/shapeLayers'
++import { warmNextSlide } from '@/utils/displayImage'
+ import useCanvasElementList from '@/hooks/useCanvasElementList'
+
+ import EditableElement from './EditableElement.vue'
+@@ -171,7 +173,11 @@ const {
+   canvasScale,
+   textFormatPainter,
+ } = storeToRefs(mainStore)
+-const { currentSlide } = storeToRefs(useSlidesStore())
++const { currentSlide, slideIndex, slides } = storeToRefs(useSlidesStore())
++watch([slideIndex, () => slides.value.length], ([index], [previous], onCleanup) => {
++  const next = slides.value[index + (index < previous ? -1 : 1)]
++  if (next) onCleanup(warmNextSlide(next))
++}, { flush: 'post' })
+ const { ctrlKeyState, spaceKeyState } = storeToRefs(useKeyboardStore())
+
+ const viewportRef = useTemplateRef<HTMLElement>('viewportRef')
+@@ -185,6 +191,13 @@ watch(handleElementId, () => {
+ })
+
+ const { elementList } = useCanvasElementList(currentSlide)
++const paintedElements = computed(() => canvasLayers(elementList.value, activeElementIdList.value, hiddenElementIdList.value))
++// Only selected elements have handles. Empty wrappers subscribed to every
++// zoom and resize even when hundreds of objects were unselected.
++const selectedElements = computed(() => {
++  const ids = new Set(activeElementIdList.value)
++  return ids.size ? elementList.value.filter(element => ids.has(element.id)) : []
++})
+
+ const canvasRef = useTemplateRef<HTMLElement>('canvasRef')
+ const { dragViewport, viewportStyles } = useViewportSize(canvasRef)
 diff --git i/src/views/Editor/EditorHeader/index.vue w/src/views/Editor/EditorHeader/index.vue
 index ad6ea2a..2dd3511 100644
 --- i/src/views/Editor/EditorHeader/index.vue
@@ -512,7 +1259,7 @@ index c7eaf74..5a80fbb 100644
 @@ -65,9 +65,13 @@ const hideMenuInstance = () => {
    if (menuInstance.value) menuInstance.value.hide()
  }
- 
+
 -const handleInput = debounce(function() {
 +const updateModel = function() {
    emit('update', editorView.dom.innerHTML)
@@ -522,11 +1269,32 @@ index c7eaf74..5a80fbb 100644
 +// the single slide store synchronously, before a model snapshot is requested.
 +const handleInput = new URLSearchParams(location.search).has('embed')
 +  ? updateModel : debounce(updateModel, 300, { trailing: true })
- 
+
  const handleFocus = () => {
    mainStore.setDisableHotkeysState(true)
+diff --git i/src/views/Editor/Toolbar/SlideDesignPanel/index.vue w/src/views/Editor/Toolbar/SlideDesignPanel/index.vue
+index ecb9124..dcaca8a 100644
+--- i/src/views/Editor/Toolbar/SlideDesignPanel/index.vue
++++ w/src/views/Editor/Toolbar/SlideDesignPanel/index.vue
+@@ -51,7 +51,7 @@
+     <div class="background-image-wrapper" v-if="background.type === 'image'">
+       <FileInput @change="files => uploadBackgroundImage(files)">
+         <div class="background-image">
+-          <div class="content" :style="{ backgroundImage: `url(${background.image?.src})` }">
++          <div class="content" :style="{ backgroundImage: `url(${displayImage(background.image?.src || '')})` }">
+             <i-icon-park-outline:plus />
+           </div>
+         </div>
+@@ -317,6 +317,7 @@
+ </template>
+
+ <script lang="ts" setup>
++import { displayImage } from '@/utils/displayImage'
+ import { computed, ref, watch } from 'vue'
+ import { storeToRefs } from 'pinia'
+ import { useSlidesStore } from '@/store'
 diff --git i/src/views/Editor/index.vue w/src/views/Editor/index.vue
-index cdb05c9..1c669b7 100644
+index cdb05c9..b9fc474 100644
 --- i/src/views/Editor/index.vue
 +++ w/src/views/Editor/index.vue
 @@ -1,7 +1,7 @@
@@ -541,28 +1309,180 @@ index cdb05c9..1c669b7 100644
          <CanvasTool class="center-top" />
 @@ -26,7 +26,7 @@
    <LatexEditorDialog />
- 
+
    <Modal
 -    :visible="!!dialogForExport" 
-+    :visible="!isEmbed && !!dialogForExport" 
++    :visible="!isEmbed && !!dialogForExport"
      :width="680"
      @closed="closeExportDialog()"
    >
 @@ -71,6 +71,9 @@ import ImageLibPanel from './ImageLibPanel.vue'
  import AIPPTDialog from './AIPPTDialog.vue'
  import Modal from '@/components/Modal.vue'
- 
+
 +// Embedded file actions belong to the host. The bridge returns the complete
 +// export bytes, avoiding a separate browser download as a second save path.
 +const isEmbed = new URLSearchParams(location.search).has('embed')
  const mainStore = useMainStore()
  const {
    dialogForExport,
+diff --git i/src/views/components/ThumbnailSlide/index.vue w/src/views/components/ThumbnailSlide/index.vue
+index 78294c6..3b7a575 100644
+--- i/src/views/components/ThumbnailSlide/index.vue
++++ w/src/views/components/ThumbnailSlide/index.vue
+@@ -1,5 +1,5 @@
+ <template>
+-  <div class="thumbnail-slide"
++  <div class="thumbnail-slide" ref="host"
+     :style="{
+       width: size + 'px',
+       height: size * viewportRatio + 'px',
+@@ -12,11 +12,11 @@
+         height: viewportSize * viewportRatio + 'px',
+         transform: `scale(${scale})`,
+       }"
+-      v-if="visible"
++      v-if="visible && nearViewport"
+     >
+       <div class="background" :style="backgroundStyle"></div>
+       <ThumbnailElement
+-        v-for="(element, index) in slide.elements"
++        v-for="(element, index) in thumbnailElements"
+         :key="element.id"
+         :elementInfo="element"
+         :elementIndex="index + 1"
+@@ -27,14 +27,16 @@
+ </template>
+
+ <script lang="ts" setup>
+-import { computed, provide } from 'vue'
++import { computed, provide, ref, onMounted, onUnmounted } from 'vue'
+ import { storeToRefs } from 'pinia'
+ import { useSlidesStore } from '@/store'
+ import type { Slide } from '@/types/slides'
++import { unpaintedShape } from '@/utils/shapeLayers'
+ import { injectKeySlideScale } from '@/types/injectKey'
+ import useSlideBackgroundStyle from '@/hooks/useSlideBackgroundStyle'
+
+ import ThumbnailElement from './ThumbnailElement.vue'
++import { scheduleThumbnail, cancelThumbnail } from './scheduleThumbnail'
+
+ const props = withDefaults(defineProps<{
+   slide: Slide
+@@ -44,8 +46,35 @@ const props = withDefaults(defineProps<{
+   visible: true,
+ })
+
++// Only the scrolling editor rail needs virtualization. Export and print
++// surfaces must always mount their complete slide content.
++const host = ref<HTMLElement>()
++const nearViewport = ref(!new URLSearchParams(location.search).has('embed'))
++let observer: IntersectionObserver | undefined
++const mountThumbnail = () => { nearViewport.value = true }
++onMounted(() => {
++  const rail = host.value?.closest('.thumbnail-list')
++  if (nearViewport.value || !rail || !host.value) {
++    nearViewport.value = true
++    return
++  }
++  observer = new IntersectionObserver(entries => {
++    if (entries[entries.length - 1].isIntersecting) scheduleThumbnail(mountThumbnail)
++    else {
++      cancelThumbnail(mountThumbnail)
++      nearViewport.value = false
++    }
++  }, { root: rail, rootMargin: '160px 0px' })
++  observer.observe(host.value)
++})
++onUnmounted(() => {
++  observer?.disconnect()
++  cancelThumbnail(mountThumbnail)
++})
++
+ const { viewportRatio, viewportSize } = storeToRefs(useSlidesStore())
+
++const thumbnailElements = computed(() => props.slide.elements.filter(el => !unpaintedShape(el)))
+ const background = computed(() => props.slide.background)
+ const { backgroundStyle } = useSlideBackgroundStyle(background)
+
+diff --git i/src/views/components/ThumbnailSlide/scheduleThumbnail.ts w/src/views/components/ThumbnailSlide/scheduleThumbnail.ts
+new file mode 100644
+index 0000000..a6ad437
+--- /dev/null
++++ w/src/views/components/ThumbnailSlide/scheduleThumbnail.ts
+@@ -0,0 +1,32 @@
++// Chromium delivers the entire rail's IntersectionObserver callbacks in one
++// task. Limit mounting to one page per paint, even across multiple observers.
++const pending = new Set<() => void>()
++let frame = 0
++
++function mountNext() {
++  frame = 0
++  const next = pending.values().next().value
++  if (!next) return
++  // Filling the rail can start a dozen full-size image decodes. Keep already
++  // painted thumbnails in place and let the canvas finish its resize first.
++  if (globalThis.frameElement?.closest('.workspace-panel[data-animate-width="pptx"]')) {
++    frame = requestAnimationFrame(mountNext)
++    return
++  }
++  pending.delete(next)
++  next()
++  if (pending.size) frame = requestAnimationFrame(mountNext)
++}
++
++export function scheduleThumbnail(mount: () => void) {
++  pending.add(mount)
++  if (!frame) frame = requestAnimationFrame(mountNext)
++}
++
++export function cancelThumbnail(mount: () => void) {
++  pending.delete(mount)
++  if (frame && !pending.size) {
++    cancelAnimationFrame(frame)
++    frame = 0
++  }
++}
+diff --git i/src/views/components/element/ImageElement/BaseImageElement.vue w/src/views/components/element/ImageElement/BaseImageElement.vue
+index d55dbe0..e735cc6 100644
+--- i/src/views/components/element/ImageElement/BaseImageElement.vue
++++ w/src/views/components/element/ImageElement/BaseImageElement.vue
+@@ -24,4 +24,4 @@
+         <div class="image-content" :style="{ clipPath: clipShape.style }">
+-          <img 
+-            :src="elementInfo.src" 
++          <img decoding="async"
++            :src="displayImage(elementInfo.src)"
+             :draggable="false" 
+@@ -49,2 +49,3 @@
+ <script lang="ts" setup>
++import { displayImage } from '@/utils/displayImage'
+ import { computed } from 'vue'
+diff --git i/src/views/components/element/ImageElement/index.vue w/src/views/components/element/ImageElement/index.vue
+index fcf4107..0855532 100644
+--- i/src/views/components/element/ImageElement/index.vue
++++ w/src/views/components/element/ImageElement/index.vue
+@@ -17,3 +17,3 @@
+         v-if="isCliping"
+-        :src="elementInfo.src"
++        :src="displayImage(elementInfo.src)"
+         :clipData="elementInfo.clip"
+@@ -41,4 +41,4 @@
+         <div class="image-content" :style="{ clipPath: clipShape.style }">
+-          <img 
+-            :src="elementInfo.src" 
++          <img decoding="async"
++            :src="displayImage(elementInfo.src)"
+             :draggable="false" 
+@@ -67,2 +67,3 @@
+ <script lang="ts" setup>
++import { displayImage } from '@/utils/displayImage'
+ import { computed } from 'vue'
 diff --git i/src/views/components/element/ProsemirrorEditor.vue w/src/views/components/element/ProsemirrorEditor.vue
-index 1b4798f..c1e87e9 100644
+index 1b4798f..0318a03 100644
 --- i/src/views/components/element/ProsemirrorEditor.vue
 +++ w/src/views/components/element/ProsemirrorEditor.vue
-@@ -56,13 +56,17 @@ let editorView: EditorView
+@@ -56,13 +56,18 @@ let editorView: EditorView
  // 聚焦时取消全局快捷键事件
  // 输入文字时同步数据到vuex
  // 点击鼠标和键盘时同步富文本状态到工具栏
@@ -577,18 +1497,56 @@ index 1b4798f..c1e87e9 100644
 +}
 +// The host can save/close immediately after input. Embedded edits must reach
 +// the single slide store synchronously, before a model snapshot is requested.
-+const handleInput = new URLSearchParams(location.search).has('embed')
++const embedded = new URLSearchParams(location.search).has('embed')
++const handleInput = embedded
 +  ? updateModel : debounce(updateModel, 300, { trailing: true })
- 
+
  const handleFocus = () => {
    // 多选且按下了ctrl或shift键时，不禁用全局快捷键
-@@ -295,6 +299,14 @@ onMounted(() => {
+@@ -92,7 +97,7 @@ const handleKeydown = (editorView: EditorView, e: KeyboardEvent) => {
+   
+   const isHanldeHistory = ctrlActive && (key === KEYS.Z || key === KEYS.Y)
+
+-  handleInput(isHanldeHistory)
++  if (!embedded) handleInput(isHanldeHistory)
+   handleClick()
+ }
+
+@@ -100,10 +105,16 @@ const handleKeydown = (editorView: EditorView, e: KeyboardEvent) => {
+ const textContent = computed(() => props.value)
+ watch(textContent, () => {
+   if (!editorView) return
+-  if (editorView.hasFocus()) return
++  if (editorView.composing || (!embedded && editorView.hasFocus())) return
++  if (embedded && editorView.dom.innerHTML === textContent.value) return
+
++  // Model-to-view sync (notably deck undo) must never echo through the
++  // input dispatcher and replace the redo branch with a fresh snapshot.
+   const { doc, tr } = editorView.state
+-  editorView.dispatch(tr.replaceRangeWith(0, doc.content.size, createDocument(textContent.value)))
++  const content = createDocument(textContent.value)
++  if (doc.eq(content)) return
++  tr.replaceWith(0, doc.content.size, content.content).setMeta('addToHistory', false)
++  editorView.updateState(editorView.state.apply(tr))
+ })
+
+ // 打开/关闭编辑器的编辑模式
+@@ -265,7 +276,7 @@ const execCommand = ({ target, action }: RichTextCommand) => {
+   }
+
+   editorView.focus()
+-  handleInput()
++  if (!embedded) handleInput()
+   handleClick()
+ }
+
+@@ -295,6 +306,14 @@ onMounted(() => {
        click: handleClick,
        mouseup: handleMouseup,
      },
 +    // A keydown happens before its text transaction. Publish after applying
 +    // the transaction so immediate saves include the final character and IME.
-+    ...(new URLSearchParams(location.search).has('embed') ? {
++    ...(embedded ? {
 +      dispatchTransaction: (transaction) => {
 +        editorView.updateState(editorView.state.apply(transaction))
 +        if (transaction.docChanged) handleInput()

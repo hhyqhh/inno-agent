@@ -13,7 +13,7 @@ import { logger } from "../../logger.js";
 import { getTurnOrchestrator, TurnConflictError } from "../../agent/turn-orchestrator.js";
 import { streamRegistry, type SessionStreamState } from "../../chat/stream-registry.js";
 import { cancelDeferredRun, cancelDeferredRunsForJob, isDeferredExecuting } from "../../scheduler/deferred-runs.js";
-import { readSessionBaselineAsync, recordAgentCommandIfPresent } from "../chat-helpers.js";
+import { readSessionBaselineAsync, recordAgentCommandIfPresentAsync } from "../chat-helpers.js";
 import { createChatTurnHooks, subscribeToTurn, type TurnSessionHelpers } from "../chat-turn-hooks.js";
 import type { WorkspaceRegistry } from "../../workspace/workspace-registry.js";
 
@@ -271,7 +271,7 @@ export function registerJobsRoutes(app: HttpApp, ctx: JobsRouteContext) {
 
 			ctx.recordJobRunSession?.(sessionId);
 			if (turnDeps) {
-				recordAgentCommandIfPresent(turnDeps.dataDir, sessionId, job.prompt);
+				await recordAgentCommandIfPresentAsync(turnDeps.dataDir, sessionId, job.prompt);
 			}
 			orchestrator.announceQueued(preparedState);
 

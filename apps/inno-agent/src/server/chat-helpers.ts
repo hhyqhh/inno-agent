@@ -9,7 +9,7 @@ import {
 	type StreamPersistence,
 } from "../chat/stream-registry.js";
 import { logger } from "../logger.js";
-import { recordSessionAgentCommand } from "../shared/agent-command-store.js";
+import { recordSessionAgentCommandAsync } from "../shared/agent-command-store.js";
 import { extractSkillInvocations } from "../shared/inline-skills.js";
 import type { SessionMessageSummary, SessionSummary } from "../shared/session-model.js";
 import type { CachedSessionSummary } from "../shared/session-parser.js";
@@ -98,10 +98,10 @@ export function prependImagePathsHint(prompt: string, imagePaths: string[]): str
 	);
 }
 
-export function recordAgentCommandIfPresent(dataDir: string, sessionId: string, prompt: string): void {
+export async function recordAgentCommandIfPresentAsync(dataDir: string, sessionId: string, prompt: string): Promise<void> {
 	const expandedContent = expandInnoSlashCommand(prompt);
 	if (!expandedContent) return;
-	recordSessionAgentCommand(dataDir, sessionId, {
+	await recordSessionAgentCommandAsync(dataDir, sessionId, {
 		commandContent: prompt,
 		expandedContent,
 	});

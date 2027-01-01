@@ -25,7 +25,7 @@ import {
 	persistInlineImagesAsync,
 	prependImagePathsHint,
 	readSessionBaselineAsync,
-	recordAgentCommandIfPresent,
+	recordAgentCommandIfPresentAsync,
 } from "../chat-helpers.js";
 import { createChatTurnHooks, subscribeToTurn } from "../chat-turn-hooks.js";
 import { HttpError } from "../http-helpers.js";
@@ -186,7 +186,7 @@ async function startChatStream(c: HttpContext, ctx: ChatRouteContext) {
 	}
 	// Accepted — record sidecar metadata for the session-detail merge. Even
 	// if this turn later fails, an unmatched entry is inert.
-	recordAgentCommandIfPresent(dataDir, requestedSessionId, prompt);
+	await recordAgentCommandIfPresentAsync(dataDir, requestedSessionId, prompt);
 	if (streamAttachments) {
 		await recordSessionAttachmentsAsync(dataDir, requestedSessionId, {
 			promptContent: prompt,

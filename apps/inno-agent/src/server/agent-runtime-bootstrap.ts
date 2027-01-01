@@ -362,6 +362,7 @@ export async function initializeAgentRuntime(
 					logger.warn({ err }, `[sessions] failed to bind channel session ${sessionId}`);
 				}
 			},
+			dataDir,
 			channelsDataDir,
 			sessionDir: join(dataDir, "sessions"),
 		});

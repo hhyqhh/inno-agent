@@ -22,7 +22,7 @@ export interface SqliteDatabase {
 export type DatabaseSyncCtor = new (path: string) => SqliteDatabase;
 
 export const STATE_DB_FILENAME = "state.db";
-export const STATE_DB_SCHEMA_VERSION = 4;
+export const STATE_DB_SCHEMA_VERSION = 5;
 export const DEFAULT_INTERRUPTED_REASON = "Server restarted before turn completed";
 
 export type StateDbWarnHandler = (message: string, err?: unknown) => void;
@@ -121,6 +121,18 @@ export interface WorkspaceStateRow {
 	createdAt: string;
 	updatedAt: string;
 	isTemp: boolean;
+}
+
+export interface SessionAgentCommandRow {
+	commandContent: string;
+	expandedContent: string;
+}
+
+export interface SessionAttachmentStateRow {
+	promptContent: string;
+	attachmentsJson: string;
+	timestamp: number;
+	workspaceId?: string;
 }
 
 export type OperationKind = "question" | "permission" | "channel_outbox";
@@ -299,6 +311,37 @@ CREATE TABLE IF NOT EXISTS workspace_flags (
 	value TEXT NOT NULL,
 	updated_at TEXT NOT NULL
 );
+`;
+
+export const SCHEMA_V5 = `
+CREATE TABLE IF NOT EXISTS session_agent_commands (
+	id INTEGER PRIMARY KEY AUTOINCREMENT,
+	session_id TEXT NOT NULL,
+	command_content TEXT NOT NULL,
+	expanded_content TEXT NOT NULL,
+	created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_session_agent_commands_session
+	ON session_agent_commands(session_id, id);
+
+CREATE TABLE IF NOT EXISTS session_attachments (
+	id INTEGER PRIMARY KEY AUTOINCREMENT,
+	session_id TEXT NOT NULL,
+	prompt_content TEXT NOT NULL,
+	attachments_json TEXT NOT NULL,
+	timestamp INTEGER NOT NULL,
+	workspace_id TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_session_attachments_session
+	ON session_attachments(session_id, id);
+
+CREATE TABLE IF NOT EXISTS channel_chat_sessions (
+	chat_key TEXT PRIMARY KEY,
+	session_id TEXT NOT NULL,
+	updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_channel_chat_sessions_session
+	ON channel_chat_sessions(session_id);
 `;
 
 export function hashOperationId(operationId: string): string {

@@ -10,6 +10,7 @@ import {
 	readJsonAsync,
 	scheduleJsonUpdate,
 	scheduleJsonWrite,
+	updateJsonLockedAsync,
 } from "../storage/file-store.js";
 import type { BtwReference, BtwTraceStepState } from "./btw-investigator.js";
 import type { ModelSwitchNotice, TurnModelConfig } from "../shared/session-model.js";
@@ -392,6 +393,26 @@ function removeLegacySession(dataDir: string, sessionId: string, globalPath: str
 	);
 }
 
+async function removeLegacySessionAsync(dataDir: string, sessionId: string, globalPath: string): Promise<void> {
+	const legacyPath = btwStatePath(dataDir);
+	const merged = await updateJsonLockedAsync<BtwPersistedState>(
+		legacyPath,
+		defaultState(),
+		(diskRaw) => {
+			const normalized = normalizeState(diskRaw, false);
+			if (!(sessionId in normalized.sessions)) return normalized;
+			const sessions = { ...normalized.sessions };
+			delete sessions[sessionId];
+			return { ...normalized, sessions };
+		},
+		{ compact: true },
+	);
+	if (Object.keys(merged.sessions).length === 0) {
+		await flushJsonWrite(globalPath);
+		await unlink(legacyPath).catch(() => {});
+	}
+}
+
 function readGlobal(dataDir: string): BtwGlobalState {
 	const globalPath = btwGlobalStatePath(dataDir);
 	const diskRev = getFileRevision(globalPath);
@@ -644,7 +665,7 @@ export async function clearSessionBtwAsync(dataDir: string, sessionId: string): 
 		}
 	}
 	if ((await getFileRevisionAsync(btwStatePath(dataDir))) !== "missing") {
-		removeLegacySession(dataDir, sessionId, btwGlobalStatePath(dataDir));
+		await removeLegacySessionAsync(dataDir, sessionId, btwGlobalStatePath(dataDir));
 	}
 }
 

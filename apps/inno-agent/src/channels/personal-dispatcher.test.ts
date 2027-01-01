@@ -1,8 +1,9 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { flushAllJsonWrites, readJson } from "../storage/file-store.js";
+import { closeAllStateDbs, openStateDb } from "../storage/state-db.js";
 import type { ChatChannel, ChannelStreamEvent, StreamingReplyChannel, StreamingReplyHandle } from "./channel.js";
 import { ChannelRegistry } from "./channel.js";
 import { PersonalChannelDispatcher, type PersonalChannelDispatcherOptions } from "./personal-dispatcher.js";
@@ -17,6 +18,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+	closeAllStateDbs();
 	rmSync(channelsDataDir, { recursive: true, force: true });
 	rmSync(sessionDir, { recursive: true, force: true });
 });
@@ -393,5 +395,61 @@ describe("PersonalChannelDispatcher concurrency & session attribution", () => {
 		expect(probe.recordedChannels.length).toBeGreaterThanOrEqual(1);
 		expect(probe.recordedChannels.every((entry) => entry.channel === "feishu" && entry.sessionId === "sess_1.jsonl")).toBe(true);
 		expect(topicCalls).toEqual(["sess_1.jsonl"]);
+	});
+});
+
+describe("PersonalChannelDispatcher StateDb persistence", () => {
+	it("persists IM chat bindings in StateDb, imports legacy JSON, and sees atomic session deletion immediately", async () => {
+		const dataRoot = mkdtempSync(join(tmpdir(), "inno-disp-db-"));
+		try {
+			const legacyChannelsDir = join(dataRoot, "channels");
+			const legacySessionsDir = join(dataRoot, "sessions");
+			mkdirSync(legacyChannelsDir, { recursive: true });
+			mkdirSync(legacySessionsDir, { recursive: true });
+			writeFileSync(join(legacySessionsDir, "legacy.jsonl"), "{}\n", "utf-8");
+			writeFileSync(
+				join(legacyChannelsDir, "chat-sessions.json"),
+				JSON.stringify({ "feishu:legacy_chat": "legacy.jsonl" }),
+			);
+
+			const db = await openStateDb(dataRoot);
+			expect(db).not.toBeNull();
+			expect(db?.hasLegacyImport("channels/chat-sessions.json")).toBe(true);
+
+			const probe = makeOpts();
+			probe.opts.dataDir = dataRoot;
+			probe.opts.channelsDataDir = legacyChannelsDir;
+			probe.opts.sessionDir = legacySessionsDir;
+			probe.opts.createNewSession = async () => {
+				const id = `sess_${++probe.nextSessionId.current}.jsonl`;
+				probe.createdSessions.push(id);
+				writeFileSync(join(legacySessionsDir, id), "{}\n", "utf-8");
+				return id;
+			};
+
+			const dispatcher = new PersonalChannelDispatcher(probe.opts);
+			const { channel } = fakeChannel();
+
+			// Legacy binding from StateDb is reused immediately without creating a new session.
+			await dispatcher.handle(channel, msg({ chatId: "legacy_chat", text: "继续legacy" }));
+			expect(probe.createdSessions).toEqual([]);
+			expect(probe.inSession[0]?.sessionPath).toBe(join(legacySessionsDir, "legacy.jsonl"));
+
+			// Deleting the session atomically in StateDb drops the IM binding with no stale cache.
+			db!.deleteSessionStateAtomic("legacy.jsonl");
+			await dispatcher.handle(channel, msg({ chatId: "legacy_chat", text: "删后重建" }));
+			expect(probe.createdSessions).toEqual(["sess_1.jsonl"]);
+			expect(probe.inSession[1]?.sessionPath).toBe(join(legacySessionsDir, "sess_1.jsonl"));
+
+			// Survives dispatcher reload purely via StateDb (no chat-sessions.json rewrite needed).
+			const reloadedDispatcher = new PersonalChannelDispatcher(probe.opts);
+			await reloadedDispatcher.handle(channel, msg({ chatId: "legacy_chat", text: "重开后复用" }));
+			expect(probe.createdSessions).toEqual(["sess_1.jsonl"]);
+			expect(probe.inSession[2]?.sessionPath).toBe(join(legacySessionsDir, "sess_1.jsonl"));
+			expect(existsSync(join(legacyChannelsDir, "chat-sessions.json"))).toBe(true);
+		} finally {
+			closeAllStateDbs();
+			rmSync(dataRoot, { recursive: true, force: true });
+		}
 	});
 });

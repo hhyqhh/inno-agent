@@ -1,5 +1,5 @@
 import { isAbsolute, relative, resolve } from "node:path";
-import { getFileRevision, getFileRevisionAsync, hasPendingJsonWrite, readJson, readJsonAsync, scheduleJsonUpdate } from "../storage/file-store.js";
+import { getFileRevision, getFileRevisionAsync, hasPendingJsonWrite, readJson, readJsonAsync, scheduleJsonUpdate, updateJsonLockedAsync } from "../storage/file-store.js";
 import { closeAllStateDbs, closeStateDb, getOpenStateDb, getOrOpenStateDbSync } from "../storage/state-db.js";
 import { isWithin, resolveContainedPathAsync } from "../utils/path-safety.js";
 import { normalizeWorkspaceRelativePath, WORKSPACE_IGNORES } from "../utils/file-helpers.js";
@@ -121,21 +121,28 @@ export async function listWorkspaceWriteActivity(dataDir: string, workspaceId: s
 }
 
 /** Remove metadata for a deleted session without touching any workspace file. */
-export function clearWorkspaceActivity(dataDir: string, sessionId: string): void {
+export async function clearWorkspaceActivityAsync(dataDir: string, sessionId: string): Promise<void> {
 	if (!sessionId) return;
 	const db = getOpenStateDb(dataDir) ?? getOrOpenStateDbSync(dataDir, { createIfMissing: false });
 	if (db) {
 		db.clearWorkspaceActivity(sessionId);
 		return;
 	}
-	const metadata = readMetadata(dataDir);
-	if (!metadata[sessionId]) return;
-	mutateMetadata(dataDir, (current) => {
-		if (!current[sessionId]) return current;
-		const next = { ...current };
-		delete next[sessionId];
-		return next;
-	});
+	const path = workspaceActivityMetadataPath(dataDir);
+	if ((await getFileRevisionAsync(path)) === "missing" && !(cache?.dataDir === dataDir && sessionId in cache.metadata)) {
+		return;
+	}
+	const saved = await updateJsonLockedAsync<WorkspaceActivityMetadata>(
+		path,
+		{},
+		(disk) => {
+			if (!(sessionId in disk)) return disk;
+			const next = { ...disk };
+			delete next[sessionId];
+			return next;
+		},
+	);
+	cache = { dataDir, revision: await getFileRevisionAsync(path), metadata: saved };
 }
 
 function normalizeRecordedPath(workspaceRoot: string, rawPath: string): string | null {

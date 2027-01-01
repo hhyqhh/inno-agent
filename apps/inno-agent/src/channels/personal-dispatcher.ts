@@ -5,11 +5,12 @@ import type { IncomingMessage } from "./types.js";
 import type { ImageContent } from "@earendil-works/pi-ai";
 import { DedupeStore } from "./dedupe-store.js";
 import { ChannelRunLog, generateRunId } from "./run-log.js";
-import { existsSync } from "node:fs";
+import { stat } from "node:fs/promises";
 import { basename, join, resolve } from "node:path";
 import { channelsLogger as logger, runWithLogContext } from "../logger.js";
 import { telemetry } from "../telemetry/local-telemetry.js";
-import { readJson, scheduleJsonUpdate } from "../storage/file-store.js";
+import { getFileRevisionAsync, readJsonAsync, updateJsonLockedAsync } from "../storage/file-store.js";
+import { getOpenStateDb, openStateDb, type StateDb } from "../storage/state-db.js";
 
 const NEW_SESSION_COMMANDS = new Set(["/new", "新建对话", "新建会话"]);
 const MAX_TEXT_LENGTH = 20_000;
@@ -34,6 +35,8 @@ export interface PersonalChannelDispatcherOptions {
 	maybeAutoGenerateTopic?: (sessionId: string) => void;
 	/** Called after a new session is created for a channel chat. */
 	onSessionCreated?: (sessionId: string, channel: string) => void | Promise<void>;
+	/** Unified StateDb root `<dataDir>`; optional for isolated channel-dir unit tests. */
+	dataDir?: string;
 	channelsDataDir: string;
 	sessionDir: string;
 }
@@ -41,11 +44,21 @@ export interface PersonalChannelDispatcherOptions {
 /** Persisted mapping from channel chatId to sessionId (filename). */
 type ChatSessionMap = Record<string, string>;
 
+async function sessionFileExistsAsync(filePath: string): Promise<boolean> {
+	try {
+		await stat(filePath);
+		return true;
+	} catch {
+		return false;
+	}
+}
+
 export class PersonalChannelDispatcher {
 	private dedupeStore: DedupeStore;
 	private runLog: ChannelRunLog;
 	private opts: PersonalChannelDispatcherOptions;
-	private chatSessionMap: ChatSessionMap;
+	/** Lazy fallback map used only when `dataDir` / `node:sqlite` is unavailable. */
+	private fallbackChatSessionMap: ChatSessionMap | null = null;
 	private chatSessionMapPath: string;
 	/** Coalesce concurrent first-time session creations for the same chatKey. */
 	private pendingSessionCreates = new Map<string, Promise<string>>();
@@ -56,7 +69,6 @@ export class PersonalChannelDispatcher {
 		this.dedupeStore = new DedupeStore(`${opts.channelsDataDir}/dedupe.jsonl`);
 		this.runLog = new ChannelRunLog(`${opts.channelsDataDir}/runs.jsonl`);
 		this.chatSessionMapPath = join(opts.channelsDataDir, "chat-sessions.json");
-		this.chatSessionMap = this.loadChatSessionMap();
 
 		this.cleanupTimer = setInterval(() => this.dedupeStore.cleanup(), 60 * 60 * 1000);
 		this.cleanupTimer.unref();
@@ -95,7 +107,7 @@ export class PersonalChannelDispatcher {
 				this.opts.recordSessionChannel(msg.channel, newSessionId);
 				// Bind this chatId to the new session
 				if (chatKey) {
-					this.setChatSession(chatKey, newSessionId);
+					await this.setChatSessionAsync(chatKey, newSessionId);
 					logger.info({ chatKey, newSessionId }, "dispatcher bound chat to session");
 				}
 				await channel.reply(msg, `已新建会话：${newSessionId}\n后续消息将在新会话中继续。`);
@@ -135,7 +147,7 @@ export class PersonalChannelDispatcher {
 
 		const runId = generateRunId();
 		const startedAt = new Date();
-		const boundSessionId = this.peekBoundSessionId(chatKey);
+		const boundSessionId = await this.peekBoundSessionIdAsync(chatKey);
 
 		return runWithLogContext({ runId, ...(boundSessionId ? { sessionId: boundSessionId } : {}) }, () => telemetry.startSpan(
 			{ name: "channel.turn", attributes: { channel: msg.channel, runId } },
@@ -217,35 +229,56 @@ export class PersonalChannelDispatcher {
 		return `${msg.channel}:${msg.chatId}`;
 	}
 
+	private async resolveDb(): Promise<StateDb | null> {
+		if (!this.opts.dataDir) return null;
+		return getOpenStateDb(this.opts.dataDir) ?? await openStateDb(this.opts.dataDir);
+	}
+
+	private async loadFallbackMapAsync(): Promise<ChatSessionMap> {
+		if (this.fallbackChatSessionMap === null) {
+			this.fallbackChatSessionMap = await readJsonAsync<ChatSessionMap>(this.chatSessionMapPath, {});
+		}
+		return this.fallbackChatSessionMap;
+	}
+
+	private async getBoundSessionIdAsync(chatKey: string | null): Promise<string | null> {
+		if (!chatKey) return null;
+		const db = await this.resolveDb();
+		if (db) {
+			return db.sessionExtras.getChatSession(chatKey);
+		}
+		const map = await this.loadFallbackMapAsync();
+		return map[chatKey] ?? null;
+	}
+
 	/**
 	 * Resolve the session file path for the given chatKey.
 	 * Returns null if no binding exists or the file is gone.
 	 */
-	private resolveSessionPath(chatKey: string | null): string | null {
+	private async resolveSessionPathAsync(chatKey: string | null): Promise<string | null> {
 		if (!chatKey) return null;
-		const targetSessionId = this.chatSessionMap[chatKey];
+		const targetSessionId = await this.getBoundSessionIdAsync(chatKey);
 		if (!targetSessionId) return null;
 		const sessionPath = resolve(join(this.opts.sessionDir, targetSessionId));
-		if (!existsSync(sessionPath)) {
+		if (!(await sessionFileExistsAsync(sessionPath))) {
 			// Session was deleted — remove stale mapping
-			this.deleteChatSession(chatKey);
+			await this.deleteChatSessionAsync(chatKey);
 			return null;
 		}
 		return sessionPath;
 	}
 
-	private peekBoundSessionId(chatKey: string | null): string | undefined {
-		if (!chatKey) return undefined;
-		return this.chatSessionMap[chatKey];
+	private async peekBoundSessionIdAsync(chatKey: string | null): Promise<string | undefined> {
+		return (await this.getBoundSessionIdAsync(chatKey)) ?? undefined;
 	}
 
 	private async ensureTargetSessionPath(chatKey: string | null, channel: string): Promise<string> {
-		const existingPath = this.resolveSessionPath(chatKey);
+		const existingPath = await this.resolveSessionPathAsync(chatKey);
 		if (existingPath) return existingPath;
 		if (chatKey) {
 			const newSessionId = await this.getOrCreateChatSession(chatKey, channel);
-			// Build path directly — don't use resolveSessionPath which checks
-			// existsSync (PI SDK creates session files lazily).
+			// Build path directly — don't use resolveSessionPathAsync which checks
+			// file existence (PI SDK creates session files lazily).
 			return resolve(join(this.opts.sessionDir, newSessionId));
 		}
 		const tempSessionId = await this.opts.createNewSession();
@@ -261,7 +294,7 @@ export class PersonalChannelDispatcher {
 		const createPromise = (async () => {
 			const newSessionId = await this.opts.createNewSession();
 			await this.opts.onSessionCreated?.(newSessionId, channel);
-			this.setChatSession(chatKey, newSessionId);
+			await this.setChatSessionAsync(chatKey, newSessionId);
 			this.opts.recordSessionChannel(channel, newSessionId);
 			logger.info({ chatKey, newSessionId }, "dispatcher auto-created session");
 			return newSessionId;
@@ -274,26 +307,31 @@ export class PersonalChannelDispatcher {
 		return createPromise;
 	}
 
-	private loadChatSessionMap(): ChatSessionMap {
-		return readJson<ChatSessionMap>(this.chatSessionMapPath, {});
-	}
-
-	private setChatSession(chatKey: string, sessionId: string): void {
-		this.chatSessionMap = { ...this.chatSessionMap, [chatKey]: sessionId };
-		void scheduleJsonUpdate<ChatSessionMap>(
+	private async setChatSessionAsync(chatKey: string, sessionId: string): Promise<void> {
+		const db = await this.resolveDb();
+		if (db) {
+			db.sessionExtras.setChatSession(chatKey, sessionId);
+			return;
+		}
+		const persisted = await updateJsonLockedAsync<ChatSessionMap>(
 			this.chatSessionMapPath,
 			{},
 			(disk) => ({ ...disk, [chatKey]: sessionId }),
-			(merged) => { this.chatSessionMap = merged; },
+			{ compact: true },
 		);
+		this.fallbackChatSessionMap = persisted;
 	}
 
-	private deleteChatSession(chatKey: string): void {
-		if (!(chatKey in this.chatSessionMap)) return;
-		const next = { ...this.chatSessionMap };
-		delete next[chatKey];
-		this.chatSessionMap = next;
-		void scheduleJsonUpdate<ChatSessionMap>(
+	private async deleteChatSessionAsync(chatKey: string): Promise<void> {
+		const db = await this.resolveDb();
+		if (db) {
+			db.sessionExtras.deleteChatSession(chatKey);
+			return;
+		}
+		if ((await getFileRevisionAsync(this.chatSessionMapPath)) === "missing" && !(this.fallbackChatSessionMap && chatKey in this.fallbackChatSessionMap)) {
+			return;
+		}
+		const persisted = await updateJsonLockedAsync<ChatSessionMap>(
 			this.chatSessionMapPath,
 			{},
 			(disk) => {
@@ -302,8 +340,9 @@ export class PersonalChannelDispatcher {
 				delete updated[chatKey];
 				return updated;
 			},
-			(merged) => { this.chatSessionMap = merged; },
+			{ compact: true },
 		);
+		this.fallbackChatSessionMap = persisted;
 	}
 
 	private async safeReply(channel: ChatChannel, msg: IncomingMessage, text: string): Promise<void> {

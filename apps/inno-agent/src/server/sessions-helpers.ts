@@ -9,7 +9,7 @@ import {
 	type SessionSummary,
 	type SessionTopicMetadata,
 } from "../shared/session-model.js";
-import { readJsonAsync, scheduleJsonUpdate } from "../storage/file-store.js";
+import { getFileRevisionAsync, readJsonAsync, updateJsonLockedAsync } from "../storage/file-store.js";
 import { getOpenStateDb, getOrOpenStateDbSync, openStateDb } from "../storage/state-db.js";
 import type { WorkspaceRegistry } from "../workspace/workspace-registry.js";
 
@@ -32,9 +32,8 @@ export async function setSessionArchivedFallbackAsync(dataDir: string, id: strin
 		return;
 	}
 	const path = sessionArchiveMetadataPath(dataDir);
-	const current = await readJsonAsync<Record<string, boolean>>(path, {});
-	if (!archived && !(id in current)) return;
-	void scheduleJsonUpdate<Record<string, boolean>>(
+	if (!archived && (await getFileRevisionAsync(path)) === "missing") return;
+	await updateJsonLockedAsync<Record<string, boolean>>(
 		path,
 		{},
 		(disk) => {

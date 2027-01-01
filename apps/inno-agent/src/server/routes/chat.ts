@@ -46,7 +46,7 @@ import {
 	persistInlineImagesAsync,
 	prependImagePathsHint,
 	readSessionBaselineAsync,
-	recordAgentCommandIfPresent,
+	recordAgentCommandIfPresentAsync,
 } from "../chat-helpers.js";
 
 export { confirmCompactionPersistence };
@@ -204,7 +204,7 @@ export function registerChatRoutes(app: HttpApp, ctx: ChatRouteContext) {
 				access: "write",
 			});
 		}
-		recordAgentCommandIfPresent(dataDir, targetSessionId, prompt);
+		await recordAgentCommandIfPresentAsync(dataDir, targetSessionId, prompt);
 		if (effectiveAttachments) {
 			await recordSessionAttachmentsAsync(dataDir, targetSessionId, {
 				promptContent: prompt,
@@ -421,7 +421,7 @@ export function registerChatRoutes(app: HttpApp, ctx: ChatRouteContext) {
 		if (steerResult.kind === "not_found") return honoJson(c, 404, { error: "Chat turn not found" });
 		if (steerResult.kind === "not_running") return honoJson(c, 409, { error: "Chat turn is not actively running" });
 		if (steerResult.kind === "executor_rejected") return honoJson(c, 409, { error: "Turn is no longer active in executor" });
-		recordAgentCommandIfPresent(dataDir, sessionId, effectivePrompt);
+		await recordAgentCommandIfPresentAsync(dataDir, sessionId, effectivePrompt);
 		if (steerAttachments) {
 			await recordSessionAttachmentsAsync(dataDir, sessionId, {
 				promptContent: effectivePrompt,

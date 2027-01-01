@@ -19,6 +19,9 @@ const LEGACY_IMPORT_SOURCES = [
 	"sessions/workspace-activity.json",
 	"workspaces/registry.json",
 	"sessions/workspaces.json",
+	"sessions/agent-commands.json",
+	"sessions/attachments.json",
+	"channels/chat-sessions.json",
 ] as const;
 
 export type WriteTransactionRunner = <T>(fn: () => T) => T;
@@ -225,6 +228,64 @@ function importLegacySessionWorkspacesObject(db: SqliteDatabase, data: unknown):
 	return count;
 }
 
+function importLegacyAgentCommandsObject(db: SqliteDatabase, data: unknown): number {
+	if (!isPlainRecord(data)) return 0;
+	let count = 0;
+	const now = new Date().toISOString();
+	const existsStmt = db.prepare("SELECT 1 AS ok FROM session_agent_commands WHERE session_id = ? LIMIT 1");
+	const insertStmt = db.prepare(`
+		INSERT INTO session_agent_commands(session_id, command_content, expanded_content, created_at)
+		VALUES (?, ?, ?, ?)
+	`);
+	for (const [sessionId, entries] of Object.entries(data)) {
+		if (!sessionId || !Array.isArray(entries) || existsStmt.get(sessionId)) continue;
+		for (const raw of entries) {
+			if (!isPlainRecord(raw)) continue;
+			if (typeof raw.commandContent !== "string" || typeof raw.expandedContent !== "string") continue;
+			insertStmt.run(sessionId, raw.commandContent, raw.expandedContent, now);
+			count += 1;
+		}
+	}
+	return count;
+}
+
+function importLegacyAttachmentsObject(db: SqliteDatabase, data: unknown): number {
+	if (!isPlainRecord(data)) return 0;
+	let count = 0;
+	const existsStmt = db.prepare("SELECT 1 AS ok FROM session_attachments WHERE session_id = ? LIMIT 1");
+	const insertStmt = db.prepare(`
+		INSERT INTO session_attachments(session_id, prompt_content, attachments_json, timestamp, workspace_id)
+		VALUES (?, ?, ?, ?, ?)
+	`);
+	for (const [sessionId, entries] of Object.entries(data)) {
+		if (!sessionId || !Array.isArray(entries) || existsStmt.get(sessionId)) continue;
+		for (const raw of entries) {
+			if (!isPlainRecord(raw) || typeof raw.promptContent !== "string" || !isPlainRecord(raw.attachments)) continue;
+			const ts = typeof raw.timestamp === "number" && Number.isFinite(raw.timestamp) ? raw.timestamp : 0;
+			const wsId = typeof raw.workspaceId === "string" && raw.workspaceId ? raw.workspaceId : null;
+			insertStmt.run(sessionId, raw.promptContent, JSON.stringify(raw.attachments), ts, wsId);
+			count += 1;
+		}
+	}
+	return count;
+}
+
+function importLegacyChannelChatSessionsObject(db: SqliteDatabase, data: unknown): number {
+	if (!isPlainRecord(data)) return 0;
+	let count = 0;
+	const now = new Date().toISOString();
+	const stmt = db.prepare(`
+		INSERT OR IGNORE INTO channel_chat_sessions(chat_key, session_id, updated_at)
+		VALUES (?, ?, ?)
+	`);
+	for (const [chatKey, sessionId] of Object.entries(data)) {
+		if (!chatKey || typeof sessionId !== "string" || !sessionId) continue;
+		const res = stmt.run(chatKey, sessionId, now);
+		count += res.changes;
+	}
+	return count;
+}
+
 function applyLegacyImport(
 	db: SqliteDatabase,
 	runInWriteTransaction: WriteTransactionRunner,
@@ -256,6 +317,15 @@ function applyLegacyImport(
 				break;
 			case "sessions/workspaces.json":
 				count = importLegacySessionWorkspacesObject(db, parsed);
+				break;
+			case "sessions/agent-commands.json":
+				count = importLegacyAgentCommandsObject(db, parsed);
+				break;
+			case "sessions/attachments.json":
+				count = importLegacyAttachmentsObject(db, parsed);
+				break;
+			case "channels/chat-sessions.json":
+				count = importLegacyChannelChatSessionsObject(db, parsed);
 				break;
 		}
 		recordLegacyImport(db, sourceKey, count);

@@ -31,17 +31,17 @@ import {
 	invalidateSessionSummaryCache,
 	type CachedSessionSummary,
 } from "../../shared/session-parser.js";
-import { scheduleJsonUpdate } from "../../storage/file-store.js";
+import { getFileRevisionAsync, updateJsonLockedAsync } from "../../storage/file-store.js";
 import { TEMP_WORKSPACE_ID, type WorkspaceRegistry } from "../../workspace/workspace-registry.js";
 import {
 	clearSessionAttachmentsAsync,
 	mergeSessionAttachmentsAsync,
 } from "../attachments-store.js";
-import { clearSessionAgentCommands } from "../../shared/agent-command-store.js";
+import { clearSessionAgentCommandsAsync } from "../../shared/agent-command-store.js";
 import { clearSessionTracesAsync, mergeSessionTracesAsync } from "../trace-store.js";
 import { clearSessionBtwAsync } from "../btw-store.js";
 import { contentDispositionAttachment } from "../../utils/file-helpers.js";
-import { clearWorkspaceActivity } from "../workspace-activity-store.js";
+import { clearWorkspaceActivityAsync } from "../workspace-activity-store.js";
 import { BranchBeforeMessageSchema, UpdateSessionTopicSchema } from "../route-schemas.js";
 import { readUnfinishedTurnsBySession, withSessionListFlags } from "../session-list-flags.js";
 import {
@@ -101,6 +101,7 @@ export interface SessionsRouteContext {
 	setSessionArchivedAsync?: (id: string, archived: boolean) => Promise<void>;
 	deleteSessionArchiveAsync?: (id: string) => Promise<void>;
 	deleteSessionOperations?: (id: string) => void; deleteSessionL3Index?: (id: string) => Promise<void> | void;
+	deleteSessionStateAtomic?: (id: string) => boolean | Promise<boolean>;
 	readSessionContextUsage?: (id: string, expectedModelKey?: string) => SessionContextUsage | null;
 	deleteSessionContextUsage?: (id: string) => void;
 	getCurrentModelKey?: () => string | undefined;
@@ -135,6 +136,7 @@ export function registerSessionsRoutes(app: HttpApp, ctx: SessionsRouteContext) 
 		setSessionArchivedAsync: setSessionArchivedOverride,
 		deleteSessionArchiveAsync: deleteSessionArchiveOverride,
 		deleteSessionOperations, deleteSessionL3Index,
+		deleteSessionStateAtomic,
 		readSessionContextUsage,
 		deleteSessionContextUsage,
 		getCurrentModelKey,
@@ -585,72 +587,117 @@ export function registerSessionsRoutes(app: HttpApp, ctx: SessionsRouteContext) 
 			return honoJson(c, 409, { error: "Cannot delete a session with an active chat turn" });
 		}
 		const sessionPath = await sessionFileFromId(join(dataDir, "sessions"), id);
-		if (!sessionPath || !(await fileExistsAsync(sessionPath))) {
+		if (!sessionPath) {
 			return honoJson(c, 404, { error: "Session not found" });
 		}
 		const sessionId = basename(sessionPath);
+		if (streamRegistry.hasActiveSessionWork(sessionId)) {
+			return honoJson(c, 409, { error: "Cannot delete a session with an active chat turn" });
+		}
+		if (!(await fileExistsAsync(sessionPath))) {
+			return honoJson(c, 404, { error: "Session not found" });
+		}
 		const executor = getAgentExecutor();
 		await executor.quiesceSession(sessionId);
 
-		// If this session is the sole owner of a temp workspace, remove the
-		// workspace folder + registry entry as well.
-		const boundWorkspaceId = await ctx.workspaceRegistry.getSessionWorkspaceIdAsync(sessionId);
-		const shouldDropTempWorkspace = ctx.workspaceRegistry.isOnlyTempSessionOwner(sessionId, boundWorkspaceId);
+		// Keep the session quiesced across file deletion, DB cleanup, external
+		// shards/L3, and optional temp workspace removal so concurrent turns
+		// or background indexers cannot recreate state mid-delete.
+		try {
+			const boundWorkspaceId = await ctx.workspaceRegistry.getSessionWorkspaceIdAsync(sessionId);
+			const shouldDropTempWorkspace = ctx.workspaceRegistry.isOnlyTempSessionOwner(sessionId, boundWorkspaceId);
 
-		try {
 			await rm(sessionPath, { force: true });
-		} catch (err) {
-			executor.resumeSession(sessionId);
-			throw err;
-		}
-		executor.resumeSession(sessionId);
-		permissionBridge.clearSessionApprovals(sessionId);
-		invalidateSessionSummaryCache(sessionPath);
-		// Clean sidecar metadata via serialized async updaters (no sync writeJson fallback).
-		try {
-			if (deleteSessionTopic) {
-				deleteSessionTopic(sessionId);
-			} else {
-				void scheduleJsonUpdate<SessionTopicMetadata>(sessionTopicMetadataPath(), {}, (disk) => {
-					if (!(sessionId in disk)) return disk;
-					const next = { ...disk };
-					delete next[sessionId];
-					return next;
-				});
-			}
-			if (deleteSessionChannel) {
-				deleteSessionChannel(sessionId);
-			} else {
-				void scheduleJsonUpdate<SessionChannelMetadata>(sessionChannelMetadataPath(), {}, (disk) => {
-					if (!(sessionId in disk)) return disk;
-					const next = { ...disk };
-					delete next[sessionId];
-					return next;
-				});
-			}
-			await deleteArchived(sessionId);
-			await updateSessionQuestionMetadata((questionMeta) => {
-				if (!questionMeta[sessionId]) return questionMeta;
-				const next = { ...questionMeta };
-				delete next[sessionId];
-				return next;
-			});
-			await Promise.all([
-				clearSessionAttachmentsAsync(dataDir, sessionId),
-				clearSessionTracesAsync(dataDir, sessionId),
-				clearSessionBtwAsync(dataDir, sessionId),
-				deleteSessionL3Index?.(sessionId),
-			]);
-			clearSessionAgentCommands(dataDir, sessionId); clearWorkspaceActivity(dataDir, sessionId);
-			deleteSessionOperations?.(sessionId);
+			permissionBridge.clearSessionApprovals(sessionId);
+			invalidateSessionSummaryCache(sessionPath);
 			executor.clearSessionContextUsage?.(sessionId);
-			deleteSessionContextUsage?.(sessionId);
-			await ctx.workspaceRegistry.unbindSessionAsync(sessionId);
-			if (shouldDropTempWorkspace) {
-				await ctx.workspaceRegistry.deleteWorkspaceAsync(boundWorkspaceId, { removeFiles: true });
+
+			const runCleanupStep = async (step: string, fn: () => unknown) => {
+				try {
+					await fn();
+				} catch (err) {
+					logger.warn({ err, sessionId, step }, "session delete cleanup step failed");
+				}
+			};
+
+			let dbStateDeleted = false;
+			if (deleteSessionStateAtomic) {
+				await runCleanupStep("state_db_atomic", async () => {
+					dbStateDeleted = (await deleteSessionStateAtomic(sessionId)) === true;
+				});
 			}
-		} catch (err) {
-			logger.warn({ err }, "session delete cleanup failed");
+
+			if (!dbStateDeleted) {
+				await runCleanupStep("topic", async () => {
+					if (deleteSessionTopic) {
+						deleteSessionTopic(sessionId);
+					} else {
+						const topicPath = sessionTopicMetadataPath();
+						if ((await getFileRevisionAsync(topicPath)) !== "missing") {
+							await updateJsonLockedAsync<SessionTopicMetadata>(
+								topicPath,
+								{},
+								(disk) => {
+									if (!(sessionId in disk)) return disk;
+									const next = { ...disk };
+									delete next[sessionId];
+									return next;
+								},
+								{ compact: true },
+							);
+						}
+					}
+				});
+				await runCleanupStep("channel", async () => {
+					if (deleteSessionChannel) {
+						deleteSessionChannel(sessionId);
+					} else {
+						const chPath = sessionChannelMetadataPath();
+						if ((await getFileRevisionAsync(chPath)) !== "missing") {
+							await updateJsonLockedAsync<SessionChannelMetadata>(
+								chPath,
+								{},
+								(disk) => {
+									if (!(sessionId in disk)) return disk;
+									const next = { ...disk };
+									delete next[sessionId];
+									return next;
+								},
+								{ compact: true },
+							);
+						}
+					}
+				});
+				await runCleanupStep("archive", () => deleteArchived(sessionId));
+				await runCleanupStep("questions", () =>
+					updateSessionQuestionMetadata((questionMeta) => {
+						if (!questionMeta[sessionId]) return questionMeta;
+						const next = { ...questionMeta };
+						delete next[sessionId];
+						return next;
+					}),
+				);
+				await runCleanupStep("attachments", () => clearSessionAttachmentsAsync(dataDir, sessionId));
+				await runCleanupStep("agent_commands", () => clearSessionAgentCommandsAsync(dataDir, sessionId));
+				await runCleanupStep("workspace_activity", () => clearWorkspaceActivityAsync(dataDir, sessionId));
+				await runCleanupStep("operations", () => deleteSessionOperations?.(sessionId));
+				await runCleanupStep("context_usage", () => deleteSessionContextUsage?.(sessionId));
+				await runCleanupStep("workspace_unbind", () => ctx.workspaceRegistry.unbindSessionAsync(sessionId));
+			}
+
+			await Promise.all([
+				runCleanupStep("traces", () => clearSessionTracesAsync(dataDir, sessionId)),
+				runCleanupStep("btw", () => clearSessionBtwAsync(dataDir, sessionId)),
+				deleteSessionL3Index ? runCleanupStep("l3_index", () => deleteSessionL3Index(sessionId)) : Promise.resolve(),
+			]);
+
+			if (shouldDropTempWorkspace) {
+				await runCleanupStep("temp_workspace", () =>
+					ctx.workspaceRegistry.deleteWorkspaceAsync(boundWorkspaceId, { removeFiles: true }),
+				);
+			}
+		} finally {
+			executor.resumeSession(sessionId);
 		}
 		return honoJson(c, 200, { id: sessionId, deleted: true, newActiveId: null });
 	});

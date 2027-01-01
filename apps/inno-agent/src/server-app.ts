@@ -569,14 +569,16 @@ export function createServerApp(options: ServerAppOptions): ServerApp {
 					readSessionArchiveMetadataAsync: sessionMetaStore.readSessionArchiveMetadataAsync,
 					setSessionArchivedAsync: sessionMetaStore.setSessionArchivedAsync,
 					deleteSessionArchiveAsync: sessionMetaStore.deleteSessionArchiveAsync,
+					deleteSessionStateAtomic: (sessionId) => {
+						if (!stateDb || stateDb.isClosed()) return false;
+						stateDb.deleteSessionStateAtomic(sessionId);
+						return true;
+					},
 					deleteSessionOperations: (sessionId) => {
 						try { if (stateDb && !stateDb.isClosed()) stateDb.deleteOperationsForSession(sessionId); }
 						catch (err) { logger.warn({ err, sessionId }, "[inno-server] failed to delete session operation ledger rows"); }
 					},
-					deleteSessionL3Index: async (sessionId) => {
-						try { await getMasterL3Memory().deleteSession(sessionId); }
-						catch (err) { logger.warn({ err, sessionId }, "[inno-server] failed to delete session L3 index rows"); }
-					},
+					deleteSessionL3Index: (sessionId) => getMasterL3Memory().deleteSession(sessionId),
 					readSessionContextUsage: sessionMetaStore.readSessionContextUsage,
 					deleteSessionContextUsage: sessionMetaStore.deleteSessionContextUsage,
 					getCurrentModelKey: () => {

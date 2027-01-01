@@ -67,6 +67,7 @@ import {
 	SCHEMA_V2,
 	SCHEMA_V3,
 	SCHEMA_V4,
+	SCHEMA_V5,
 	STATE_DB_FILENAME,
 	STATE_DB_SCHEMA_VERSION,
 	type DatabaseSyncCtor,
@@ -74,6 +75,7 @@ import {
 	type OperationLedgerCompleteInput,
 	type OperationLedgerRow,
 	type OperationLedgerUpsertInput,
+	type SessionAttachmentStateRow,
 	type SessionChannelRow,
 	type SessionContextUsageRow,
 	type SessionQuestionRow,
@@ -87,6 +89,7 @@ import {
 	type WorkspaceFileAccessKind,
 	type WorkspaceStateRow,
 } from "./state-db-schema.js";
+import { createSessionExtrasStore } from "./state-db-session-extras.js";
 import { createWorkspaceStateStore } from "./state-db-workspaces.js";
 
 export {
@@ -95,6 +98,7 @@ export {
 	type OperationLedgerCompleteInput,
 	type OperationLedgerRow,
 	type OperationLedgerUpsertInput,
+	type SessionAttachmentStateRow,
 	type SessionChannelRow,
 	type SessionContextUsageRow,
 	type SessionQuestionRow,
@@ -177,6 +181,7 @@ export class StateDb {
 		this.db.exec(SCHEMA_V2);
 		this.db.exec(SCHEMA_V3);
 		this.db.exec(SCHEMA_V4);
+		this.db.exec(SCHEMA_V5);
 		const applied = this.db
 			.prepare("SELECT version FROM schema_migrations WHERE version = ?")
 			.get(STATE_DB_SCHEMA_VERSION);
@@ -605,6 +610,14 @@ export class StateDb {
 
 	/** Transactional workspace registry and session binding store (`SCHEMA_V4`). */
 	readonly workspaces = createWorkspaceStateStore(this.cachedStmt, this.runTx);
+
+	/** Transactional session command/attachment and IM channel binding store (`SCHEMA_V5`). */
+	readonly sessionExtras = createSessionExtrasStore(this.cachedStmt, this.runTx);
+
+	/** Atomically remove all session-scoped rows in `state.db` within a single transaction. */
+	deleteSessionStateAtomic(sessionId: string): void {
+		this.sessionExtras.deleteAllForSession(sessionId);
+	}
 }
 
 // =============================================================================

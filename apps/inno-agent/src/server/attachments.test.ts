@@ -16,8 +16,12 @@ import {
 } from "./attachments.js";
 import {
 	clearSessionAttachments,
+	clearSessionAttachmentsAsync,
 	mergeSessionAttachments,
+	mergeSessionAttachmentsAsync,
+	readAttachmentsMetadata,
 	recordSessionAttachments,
+	recordSessionAttachmentsAsync,
 	resetAttachmentsStoreForTests,
 } from "./attachments-store.js";
 
@@ -225,8 +229,8 @@ describe("attachments sidecar store", () => {
 
 	afterEach(async () => {
 		await flushAllJsonWrites();
+		resetAttachmentsStoreForTests(dataDir);
 		rmSync(dataDir, { recursive: true, force: true });
-		resetAttachmentsStoreForTests();
 	});
 
 	const attachments: ChatAttachments = {
@@ -336,5 +340,34 @@ describe("attachments sidecar store", () => {
 		const context = buildAttachmentContext(validated);
 		expect(context).toContain("MCP 服务");
 		expect(context.match(/- github/g)).toHaveLength(1);
+	});
+
+	it("persists and clears attachment metadata in StateDb across restarts", async () => {
+		await recordSessionAttachmentsAsync(dataDir, "s-db.jsonl", {
+			promptContent: "review this",
+			attachments,
+			timestamp: 100,
+			workspaceId: "ws-1",
+		});
+		await recordSessionAttachmentsAsync(dataDir, "s-other.jsonl", {
+			promptContent: "keep this",
+			attachments,
+			timestamp: 200,
+		});
+
+		resetAttachmentsStoreForTests(dataDir);
+
+		const merged = await mergeSessionAttachmentsAsync(dataDir, "s-db.jsonl", [
+			{ role: "user", content: "review this", timestamp: 100 },
+		]);
+		expect(merged[0].attachments).toEqual(attachments);
+		expect(readAttachmentsMetadata(dataDir)["s-db.jsonl"]).toHaveLength(1);
+
+		await clearSessionAttachmentsAsync(dataDir, "s-db.jsonl");
+		const afterClear = await mergeSessionAttachmentsAsync(dataDir, "s-db.jsonl", [
+			{ role: "user", content: "review this", timestamp: 100 },
+		]);
+		expect(afterClear[0].attachments).toBeUndefined();
+		expect(readAttachmentsMetadata(dataDir)["s-other.jsonl"]).toHaveLength(1);
 	});
 });

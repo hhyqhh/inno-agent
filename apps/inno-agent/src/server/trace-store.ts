@@ -12,6 +12,7 @@ import {
 	readJsonAsync,
 	scheduleJsonUpdate,
 	scheduleJsonWrite,
+	updateJsonLockedAsync,
 } from "../storage/file-store.js";
 import { resolveContainedPath, resolveContainedPathAsync } from "../utils/path-safety.js";
 
@@ -127,6 +128,24 @@ function removeLegacySessionKey(dataDir: string, sessionId: string): void {
 		},
 		{ compact: true },
 	);
+}
+
+async function removeLegacySessionKeyAsync(dataDir: string, sessionId: string): Promise<void> {
+	const legacyPath = traceMetadataPath(dataDir);
+	const merged = await updateJsonLockedAsync<SessionTraceMetadata>(
+		legacyPath,
+		{},
+		(disk) => {
+			if (!(sessionId in disk)) return disk;
+			const next = { ...disk };
+			delete next[sessionId];
+			return next;
+		},
+		{ compact: true },
+	);
+	if (Object.keys(merged).length === 0) {
+		await unlink(legacyPath).catch(() => {});
+	}
 }
 
 function migrateLegacyEntriesToShard(
@@ -516,6 +535,6 @@ export async function clearSessionTracesAsync(dataDir: string, sessionId: string
 		}
 	}
 	if ((await getFileRevisionAsync(traceMetadataPath(dataDir))) !== "missing") {
-		removeLegacySessionKey(dataDir, sessionId);
+		await removeLegacySessionKeyAsync(dataDir, sessionId);
 	}
 }

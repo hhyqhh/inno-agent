@@ -389,4 +389,104 @@ describe("StateDb (node:sqlite)", () => {
 		expect(db.workspaces.get("ws-legacy")?.linkedWorkspaceIds).toEqual([]);
 		expect(db.workspaces.getSessionWorkspaceId("s-linked.jsonl")).toBeNull();
 	});
+
+	it("imports legacy commands, attachments, and IM chat sessions (SCHEMA_V5) and deletes all session state atomically", async () => {
+		mkdirSync(join(dataDir, "sessions"), { recursive: true });
+		mkdirSync(join(dataDir, "channels"), { recursive: true });
+		writeFileSync(
+			join(dataDir, "sessions", "agent-commands.json"),
+			JSON.stringify({
+				"s-del.jsonl": [{ commandContent: "/recall", expandedContent: "expanded recall" }],
+				"s-keep.jsonl": [{ commandContent: "/wiki", expandedContent: "expanded wiki" }],
+			}),
+		);
+		writeFileSync(
+			join(dataDir, "sessions", "attachments.json"),
+			JSON.stringify({
+				"s-del.jsonl": [{ promptContent: "see doc", attachments: { bindings: [], loose: [] }, timestamp: 100 }],
+				"s-keep.jsonl": [{ promptContent: "keep doc", attachments: { bindings: [], loose: [] }, timestamp: 200 }],
+			}),
+		);
+		writeFileSync(
+			join(dataDir, "channels", "chat-sessions.json"),
+			JSON.stringify({
+				"feishu:chat-del": "s-del.jsonl",
+				"feishu:chat-keep": "s-keep.jsonl",
+			}),
+		);
+
+		const db = await openStateDb(dataDir);
+		expect(db).not.toBeNull();
+		if (!db) return;
+
+		expect(db.hasLegacyImport("sessions/agent-commands.json")).toBe(true);
+		expect(db.hasLegacyImport("sessions/attachments.json")).toBe(true);
+		expect(db.hasLegacyImport("channels/chat-sessions.json")).toBe(true);
+		expect(db.sessionExtras.listAgentCommands("s-del.jsonl")).toHaveLength(1);
+		expect(db.sessionExtras.listAttachments("s-del.jsonl")).toHaveLength(1);
+		expect(db.sessionExtras.getChatSession("feishu:chat-del")).toBe("s-del.jsonl");
+
+		// Seed every remaining session-scoped table for both sessions.
+		const ws = db.workspaces.createAtomic(() => ({
+			id: "ws-shared",
+			name: "Shared",
+			relPath: "shared",
+			createdAt: "2026-01-01T00:00:00Z",
+			updatedAt: "2026-01-01T00:00:00Z",
+			isTemp: false,
+		}));
+		for (const sid of ["s-del.jsonl", "s-keep.jsonl"]) {
+			db.upsertTurnCreated({
+				turnId: `turn-${sid}`,
+				sessionId: sid,
+				clientRequestId: `req-${sid}`,
+				workspaceId: ws.id,
+				createdAt: "2026-01-01T00:00:00Z",
+				promptPreview: "hello",
+			});
+			db.upsertOperationPending({ kind: "question", sessionId: sid, operationId: `op-${sid}`, payloadJson: "{}" });
+			db.upsertSessionTopic(sid, { topic: `Topic ${sid}`, generated: false, updatedAt: "2026-01-01T00:00:00Z" });
+			db.upsertSessionChannel(sid, { origin: "feishu", channels: ["feishu"], updatedAt: "2026-01-01T00:00:00Z" });
+			db.updateSessionQuestionsInTransaction((cur) => ({ ...cur, [sid]: { pending: { id: "q1" } } }));
+			db.setSessionArchived(sid, true);
+			db.upsertSessionContextUsage(sid, JSON.stringify({ status: "ready", tokens: 100 }), "m1");
+			db.upsertWorkspaceFileAccess({
+				sessionId: sid,
+				workspaceId: ws.id,
+				paths: ["note.md"],
+				access: "write",
+				seenAt: "2026-01-01T00:00:00Z",
+			});
+			db.workspaces.bindSession(sid, ws.id);
+		}
+
+		db.deleteSessionStateAtomic("s-del.jsonl");
+
+		expect(db.getTurn("turn-s-del.jsonl")).toBeNull();
+		expect(db.listOperationsBySession("s-del.jsonl")).toEqual([]);
+		expect(db.getAllSessionTopics()["s-del.jsonl"]).toBeUndefined();
+		expect(db.getSessionChannel("s-del.jsonl")).toBeNull();
+		expect(db.getAllSessionQuestions()["s-del.jsonl"]).toBeUndefined();
+		expect(db.getAllSessionArchives()["s-del.jsonl"]).toBeUndefined();
+		expect(db.getSessionContextUsage("s-del.jsonl")).toBeNull();
+		expect(db.getWorkspaceActivityForSession("s-del.jsonl")).toBeNull();
+		expect(db.workspaces.getSessionWorkspaceId("s-del.jsonl")).toBeNull();
+		expect(db.sessionExtras.listAgentCommands("s-del.jsonl")).toEqual([]);
+		expect(db.sessionExtras.listAttachments("s-del.jsonl")).toEqual([]);
+		expect(db.sessionExtras.getChatSession("feishu:chat-del")).toBeNull();
+
+		// Other session state must remain completely untouched.
+		expect(db.getTurn("turn-s-keep.jsonl")?.sessionId).toBe("s-keep.jsonl");
+		expect(db.listOperationsBySession("s-keep.jsonl")).toHaveLength(1);
+		expect(db.getAllSessionTopics()["s-keep.jsonl"]?.topic).toBe("Topic s-keep.jsonl");
+		expect(db.getSessionChannel("s-keep.jsonl")?.origin).toBe("feishu");
+		expect(db.getAllSessionQuestions()["s-keep.jsonl"]).toBeDefined();
+		expect(db.getAllSessionArchives()["s-keep.jsonl"]).toBe(true);
+		expect(db.getSessionContextUsage("s-keep.jsonl")).not.toBeNull();
+		expect(db.getWorkspaceActivityForSession("s-keep.jsonl")?.files).toHaveLength(1);
+		expect(db.workspaces.getSessionWorkspaceId("s-keep.jsonl")).toBe(ws.id);
+		expect(db.sessionExtras.listAgentCommands("s-keep.jsonl")).toHaveLength(1);
+		expect(db.sessionExtras.listAttachments("s-keep.jsonl")).toHaveLength(1);
+		expect(db.sessionExtras.getChatSession("feishu:chat-keep")).toBe("s-keep.jsonl");
+	});
 });

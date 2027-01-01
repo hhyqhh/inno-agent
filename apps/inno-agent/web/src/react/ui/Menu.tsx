@@ -316,7 +316,12 @@ export const DropdownMenuSubContent = forwardRef<ComponentRef<typeof DropdownMen
 			<DropdownMenuPrimitive.Portal>
 				<DropdownMenuPrimitive.SubContent
 					ref={ref}
-					className={cn(MENU_CONTENT_BASE, className)}
+					className={cn(
+						MENU_CONTENT_BASE,
+						// Long option labels must shrink to the space beside the parent menu, even below its usual minimum.
+						"min-w-[min(160px,var(--radix-dropdown-menu-content-available-width))] max-w-[var(--radix-dropdown-menu-content-available-width)]",
+						className,
+					)}
 					collisionPadding={withMacTopCollisionPadding(collisionPadding)}
 					sideOffset={sideOffset}
 					{...props}

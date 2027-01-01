@@ -83,6 +83,22 @@ describe("Sidebar workspace browser", () => {
 		vi.unstubAllGlobals();
 	});
 
+	it("prepares start cards without fetching data or creating a tab until reveal", () => {
+		const loadActivity = vi.fn(async () => undefined);
+		const ensurePinsLoaded = vi.fn(() => []);
+		useWorkspaceStore.setState({ loadActivity, ensurePinsLoaded });
+		const view = render(<Browser variant="preview" />);
+		const page = view.container.querySelector(".inno-workspace-start");
+		expect(page).toBeTruthy();
+		expect(useWorkspaceStore.getState().previewTabs).toHaveLength(0);
+		expect(loadActivity).not.toHaveBeenCalled();
+		expect(ensurePinsLoaded).not.toHaveBeenCalled();
+		act(() => useWorkspaceStore.getState().openStartPage());
+		expect(view.container.querySelector(".inno-workspace-start")).toBe(page);
+		expect(loadActivity).toHaveBeenCalledOnce();
+		expect(ensurePinsLoaded).toHaveBeenCalledOnce();
+	});
+
 	it.each([300, 900])("shows the desktop preview without a duplicate file tree at %spx", (width) => {
 		vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue({ width, height: 700 } as DOMRect);
 		setActiveTestFile({

@@ -1,5 +1,5 @@
 import { Folder } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type DragEvent } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type DragEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { useShallow } from "zustand/react/shallow";
 import { resolveBtwSessionId, useBtwStore } from "../stores/btw-store.js";
@@ -59,7 +59,7 @@ function writeViewMode(mode: "list" | "grid"): void {
  * - Subdued unsaved drafts bar & collapsible 2-col "置顶文件" real-data cover grid
  * - "最近文件" with toggleable search, scope/folder/drafts filter popover, list/grid toggle & single-row type pills
  */
-export function WorkspaceStartPage({ onToggleTree, treeOpen }: { onToggleTree?: () => void; treeOpen?: boolean } = {}) {
+export const WorkspaceStartPage = memo(function WorkspaceStartPage({ onToggleTree, treeOpen }: { onToggleTree?: () => void; treeOpen?: boolean } = {}) {
 	const { t, i18n } = useTranslation();
 	const uploadInputRef = useRef<HTMLInputElement | null>(null);
 	const [query, setQuery] = useState("");
@@ -68,6 +68,7 @@ export function WorkspaceStartPage({ onToggleTree, treeOpen }: { onToggleTree?: 
 	const [kind, setKind] = useState<FileFilter>("all");
 	const [folderFilter, setFolderFilter] = useState<string | null>(null);
 	const [draftsOnly, setDraftsOnly] = useState(false);
+	const [aiOnly, setAiOnly] = useState(false);
 	const [viewMode, setViewMode] = useState<"list" | "grid">(readInitialViewMode);
 	const [pinsExpanded, setPinsExpanded] = useState(true);
 	const [expanded, setExpanded] = useState(false);
@@ -84,7 +85,6 @@ export function WorkspaceStartPage({ onToggleTree, treeOpen }: { onToggleTree?: 
 	const state = useWorkspaceStore(
 		useShallow((s) => ({
 			tree: s.tree,
-			tabs: s.previewTabs,
 			recent: s.recentFiles,
 			workspaceId: s.activeWorkspaceId,
 			loading: s.isLoadingTree,
@@ -93,6 +93,11 @@ export function WorkspaceStartPage({ onToggleTree, treeOpen }: { onToggleTree?: 
 			activityError: s.activityError,
 		})),
 	);
+	// Creating a start tab doesn't change any draft or cover. Reuse the
+	// prepared cards until a tab with actual file contents changes.
+	const previewTabs = useWorkspaceStore((s) => s.previewTabs);
+	const filteredTabs = useMemo(() => previewTabs.filter((tab) => tab.file), [previewTabs]);
+	const fileTabs = useShallow((tabs: typeof filteredTabs) => tabs)(filteredTabs);
 	const workspaces = useWorkspacesStore((s) => s.workspaces);
 	const sessionSnapshot = useSessionsStore(
 		useShallow((s) => ({
@@ -138,7 +143,7 @@ export function WorkspaceStartPage({ onToggleTree, treeOpen }: { onToggleTree?: 
 
 	useEffect(() => {
 		setExpanded(false);
-	}, [query, scope, kind, folderFilter, draftsOnly]);
+	}, [query, scope, kind, folderFilter, draftsOnly, aiOnly]);
 
 	const workspaceName = useCallback(
 		(id: string | null) =>
@@ -177,6 +182,7 @@ export function WorkspaceStartPage({ onToggleTree, treeOpen }: { onToggleTree?: 
 
 	const matches = useCallback((file: StartFile) => {
 		const activityEntry = file.workspaceId === state.workspaceId ? aiByPath.get(file.path) : undefined;
+		if (aiOnly && !activityEntry) return false;
 		const sessionLabel = activityEntry?.sessionId ? (sessionTitleById.get(activityEntry.sessionId) ?? "") : "";
 		return matchesStartFileFilter(file, {
 			query,
@@ -187,26 +193,26 @@ export function WorkspaceStartPage({ onToggleTree, treeOpen }: { onToggleTree?: 
 			workspaceLabel: workspaceName(file.workspaceId),
 			sessionLabel,
 		});
-	}, [aiByPath, folderFilter, kind, query, scope, sessionTitleById, state.workspaceId, workspaceName]);
+	}, [aiByPath, aiOnly, folderFilter, kind, query, scope, sessionTitleById, state.workspaceId, workspaceName]);
 
 	const allDrafts = useMemo(
-		() => state.tabs
+		() => fileTabs
 			.filter((tab) => tab.file && tab.isEditing && tab.editBuffer !== (tab.file.content ?? ""))
 			.map((tab) => ({ ...tab, workspaceId: tab.workspaceId ?? null })),
-		[state.tabs],
+		[fileTabs],
 	);
 	const drafts = useMemo(() => allDrafts.filter(matches), [allDrafts, matches]);
 	const draftKeys = useMemo(() => new Set(allDrafts.map(previewTabKey)), [allDrafts]);
 
 	const previewTextByPath = useMemo(() => {
 		const map = new Map<string, string>();
-		for (const tab of state.tabs) {
+		for (const tab of fileTabs) {
 			if ((tab.workspaceId ?? null) !== state.workspaceId) continue;
 			const content = tab.isEditing ? tab.editBuffer : tab.file?.content;
 			if (content) map.set(tab.path, content);
 		}
 		return map;
-	}, [state.tabs, state.workspaceId]);
+	}, [fileTabs, state.workspaceId]);
 
 	const files = useMemo(
 		() => mergeRecentWorkspaceFiles({
@@ -266,7 +272,7 @@ export function WorkspaceStartPage({ onToggleTree, treeOpen }: { onToggleTree?: 
 		return result;
 	}, [aiByPath, draftKeys, sessionTitleById, state.workspaceId, treeFiles]);
 
-	const hasActiveFilter = scope === "all" || Boolean(folderFilter) || draftsOnly || kind !== "all" || Boolean(query.trim());
+	const hasActiveFilter = scope === "all" || Boolean(folderFilter) || draftsOnly || aiOnly || kind !== "all" || Boolean(query.trim());
 
 	const recent = useMemo(() => {
 		if (draftsOnly) {
@@ -320,6 +326,7 @@ export function WorkspaceStartPage({ onToggleTree, treeOpen }: { onToggleTree?: 
 		setScope("current");
 		setFolderFilter(null);
 		setDraftsOnly(false);
+		setAiOnly(false);
 		setKind("all");
 	};
 
@@ -583,6 +590,8 @@ export function WorkspaceStartPage({ onToggleTree, treeOpen }: { onToggleTree?: 
 							onFolderFilterChange={setFolderFilter}
 							draftsOnly={draftsOnly}
 							onDraftsOnlyChange={setDraftsOnly}
+							aiOnly={aiOnly}
+							onAiOnlyChange={setAiOnly}
 							searchOpen={searchOpen}
 							onSearchOpenChange={setSearchOpen}
 							query={query}
@@ -699,4 +708,4 @@ export function WorkspaceStartPage({ onToggleTree, treeOpen }: { onToggleTree?: 
 			) : null}
 		</div>
 	);
-}
+});

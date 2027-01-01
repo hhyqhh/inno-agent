@@ -256,7 +256,6 @@ const RAW_BUTTON_CEILING: Readonly<Record<string, number>> = {
 	"react/workspace/PrivateSkillDetailModal.tsx": 3,
 	"react/workspace/PrivateSkillsSection.tsx": 6,
 	"react/workspace/StartPageFileItems.tsx": 2,
-	"react/workspace/StartPageFilterBar.tsx": 7,
 	"react/workspace/StartPageLaunchpad.tsx": 3,
 	"react/workspace/StartPagePinnedGrid.tsx": 4,
 	"react/workspace/WorkspaceBrowserTreePane.tsx": 1,

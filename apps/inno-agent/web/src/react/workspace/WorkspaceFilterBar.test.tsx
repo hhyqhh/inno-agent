@@ -55,9 +55,11 @@ describe("WorkspaceFilterBar", () => {
 
 	it("renders soft accent pill active styling and adapts smoothly from comfortable -> compact -> icon without wrapping", () => {
 		const onChange = vi.fn();
+		const measure = vi.spyOn(HTMLElement.prototype, "offsetWidth", "get");
 		const { container } = render(
 			<WorkspaceFilterBar isSidebar value="all" onChange={onChange} />,
 		);
+		expect(measure).not.toHaveBeenCalled();
 
 		const bar = container.querySelector<HTMLElement>(".inno-workspace-filter-bar")!;
 		const comfortableProbe = container.querySelector<HTMLElement>('[data-filter-probe="comfortable"]')!;
@@ -133,6 +135,8 @@ describe("WorkspaceFilterBar", () => {
 				onFolderFilterChange={vi.fn()}
 				draftsOnly={false}
 				onDraftsOnlyChange={vi.fn()}
+				aiOnly={false}
+				onAiOnlyChange={vi.fn()}
 				searchOpen={false}
 				onSearchOpenChange={vi.fn()}
 				query=""
@@ -145,7 +149,7 @@ describe("WorkspaceFilterBar", () => {
 			/>,
 		);
 
-		const typeBar = container.querySelector<HTMLElement>(".inno-ws-type-list")!;
+		const typeBar = container.querySelector<HTMLElement>("[data-filter-mode]")!;
 		expect(typeBar.firstElementChild?.classList.contains("justify-center")).toBe(false);
 		const comfortableProbe = typeBar.querySelector<HTMLElement>('[data-filter-probe="comfortable"]')!;
 		const compactProbe = typeBar.querySelector<HTMLElement>('[data-filter-probe="compact"]')!;
@@ -175,6 +179,11 @@ describe("WorkspaceFilterBar", () => {
 
 		fireEvent.click(screen.getByRole("button", { name: "workspaceStart.types.code" }));
 		expect(onKindChange).toHaveBeenCalledWith("code");
+
+		fireEvent.keyDown(screen.getByRole("button", { name: "workspaceStart.filter" }), { key: "Enter" });
+		expect(screen.getByRole("menuitemradio", { name: "workspaceStart.scopeCurrent", checked: true })).toBeTruthy();
+		expect(screen.queryByRole("menuitem", { name: "workspaceStart.folder" })).toBeNull();
+		expect(screen.getByRole("menuitemcheckbox", { name: "workspaceStart.aiGenerated", checked: false })).toBeTruthy();
 	});
 
 	it("defers mode updates while live window resizing is active and flushes on resize end", () => {

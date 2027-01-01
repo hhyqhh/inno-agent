@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { isLiveLayoutResizing, subscribeLiveLayoutResizeEnd } from "../hooks.js";
 import { Button, filterPillClass, Tooltip } from "../ui/index.js";
@@ -51,21 +51,6 @@ function resolveFilterBarMode(
 	return "icon";
 }
 
-function useUiScale(): string {
-	const [scale, setScale] = useState(
-		() => (typeof document !== "undefined" ? (document.documentElement.dataset.uiScale ?? "") : ""),
-	);
-	useEffect(() => {
-		if (typeof document === "undefined") return;
-		const root = document.documentElement;
-		const sync = () => setScale(root.dataset.uiScale ?? "");
-		const observer = new MutationObserver(sync);
-		observer.observe(root, { attributes: true, attributeFilter: ["data-ui-scale"] });
-		return () => observer.disconnect();
-	}, []);
-	return scale;
-}
-
 export interface AdaptiveFilterBarProps<T extends string> {
 	items: ReadonlyArray<AdaptiveFilterItem<T>>;
 	value: T;
@@ -86,7 +71,6 @@ export function AdaptiveFilterBar<T extends string>({
 	align = "start",
 	className,
 }: AdaptiveFilterBarProps<T>) {
-	const uiScale = useUiScale();
 	const containerRef = useRef<HTMLDivElement>(null);
 	const comfortableProbeRef = useRef<HTMLDivElement>(null);
 	const compactProbeRef = useRef<HTMLDivElement>(null);
@@ -94,24 +78,8 @@ export function AdaptiveFilterBar<T extends string>({
 	const availableWidthRef = useRef(0);
 	const [mode, setMode] = useState<WorkspaceFilterBarMode>("comfortable");
 
-	const labelsKey = items.map((item) => item.label).join("\0");
-
-	// Re-measure the hidden text probes only when locale text or UI scale changes,
-	// avoiding forced synchronous layout reads on every ResizeObserver tick.
-	useLayoutEffect(() => {
-		const comfortable = comfortableProbeRef.current?.offsetWidth ?? 0;
-		const compact = compactProbeRef.current?.offsetWidth ?? 0;
-		if (comfortable > 0) requiredWidthsRef.current.comfortable = comfortable;
-		if (compact > 0) requiredWidthsRef.current.compact = compact;
-		setMode(
-			resolveFilterBarMode(
-				availableWidthRef.current,
-				requiredWidthsRef.current.comfortable,
-				requiredWidthsRef.current.compact,
-			),
-		);
-	}, [labelsKey, uiScale]);
-
+	// Observe both probes as well as the bar. This also catches locale and
+	// font changes without forcing layout during the start page's first commit.
 	useLayoutEffect(() => {
 		const el = containerRef.current;
 		const comfortableEl = comfortableProbeRef.current;

@@ -73,6 +73,11 @@ afterEach(() => {
 	window.localStorage.clear();
 });
 
+function openFilters() {
+	fireEvent.keyDown(screen.getByRole("button", { name: "workspaceStart.filter" }), { key: "Enter" });
+	return within(screen.getByRole("menu", { name: "workspaceStart.filter" }));
+}
+
 describe("WorkspaceStartPage v2", () => {
 	it.each(["light", "dark"])("merges recent and modified files and preserves subdued drafts in %s mode", (theme) => {
 		document.documentElement.dataset.theme = theme;
@@ -118,25 +123,24 @@ describe("WorkspaceStartPage v2", () => {
 		expect(screen.getByText(/budget - 副本/)).toBeTruthy();
 	});
 
-	it("filters by expandable search, unified filter popover (directory/draftsOnly), and hides dot/internal folders", () => {
+	it("filters by expandable search, shared filter menu (directory/draftsOnly), and hides dot/internal folders", () => {
 		render(<WorkspaceStartPage />);
-		const filterTrigger = screen.getByRole("button", { name: "workspaceStart.filter" });
-		fireEvent.click(filterTrigger);
-		const panel = screen.getByRole("dialog", { name: "workspaceStart.filter" });
-		const currentScopeOption = within(panel).getByRole("button", { name: "workspaceStart.scopeCurrent" });
-		expect(currentScopeOption.getAttribute("aria-pressed")).toBe("true");
-		expect(currentScopeOption.className).not.toContain("bg-inno-accent-soft");
-		expect(currentScopeOption.className).not.toContain("text-inno-accent");
-		expect(within(panel).queryByRole("button", { name: ".skills" })).toBeNull();
-		expect(within(panel).queryByRole("button", { name: "__REACT_ARBORIST_INTERNAL_ROOT__" })).toBeNull();
-		const docsButton = within(panel).getByRole("button", { name: "docs" });
+		const panel = openFilters();
+		expect(panel.getByRole("menuitemradio", { name: "workspaceStart.scopeCurrent", checked: true })).toBeTruthy();
+		expect(panel.getByRole("menuitemradio", { name: "workspaceStart.scopeAll", checked: false })).toBeTruthy();
+		fireEvent.click(panel.getByRole("menuitem", { name: "workspaceStart.folder" }));
+		const allFolders = screen.getByRole("menuitemradio", { name: "workspaceStart.allFolders", checked: true });
+		expect(allFolders.className).not.toContain("bg-inno-accent-soft");
+		expect(allFolders.className).not.toContain("text-inno-accent");
+		expect(screen.queryByRole("menuitemradio", { name: ".skills" })).toBeNull();
+		expect(screen.queryByRole("menuitemradio", { name: "__REACT_ARBORIST_INTERNAL_ROOT__" })).toBeNull();
+		const docsButton = screen.getByRole("menuitemradio", { name: "docs" });
 		fireEvent.click(docsButton);
 		expect(screen.queryByRole("button", { name: /recent\.ts/ })).toBeNull();
 		expect(screen.getByRole("button", { name: /newer\.md/ })).toBeTruthy();
 
 		fireEvent.click(screen.getByRole("button", { name: "workspaceStart.resetFilter" }));
-		fireEvent.click(filterTrigger);
-		fireEvent.click(within(screen.getByRole("dialog", { name: "workspaceStart.filter" })).getByRole("button", { name: "workspaceStart.draftsOnly" }));
+		fireEvent.click(openFilters().getByRole("menuitemcheckbox", { name: "workspaceStart.draftsOnly", checked: false }));
 		expect(screen.queryByRole("button", { name: /newer\.md/ })).toBeNull();
 		expect(screen.getAllByRole("button", { name: /draft\.md/ }).length).toBeGreaterThanOrEqual(1);
 
@@ -149,13 +153,52 @@ describe("WorkspaceStartPage v2", () => {
 		expect(screen.getByRole("status").textContent).toBe("workspaceStart.noMatches");
 	});
 
+	it("returns to all folders from the shared submenu without clearing the file type", () => {
+		render(<WorkspaceStartPage />);
+		fireEvent.click(screen.getByRole("button", { name: "workspaceStart.types.code" }));
+		fireEvent.click(openFilters().getByRole("menuitem", { name: "workspaceStart.folder" }));
+		fireEvent.click(screen.getByRole("menuitemradio", { name: "docs" }));
+		expect(screen.queryByRole("button", { name: /recent\.ts/ })).toBeNull();
+		fireEvent.click(openFilters().getByRole("menuitem", { name: "workspaceStart.folder" }));
+		expect(screen.getByRole("menuitemradio", { name: "docs", checked: true })).toBeTruthy();
+		fireEvent.click(screen.getByRole("menuitemradio", { name: "workspaceStart.allFolders" }));
+		expect(screen.getByRole("button", { name: /recent\.ts/ })).toBeTruthy();
+		expect(screen.queryByRole("button", { name: /newer\.md/ })).toBeNull();
+	});
+
+	it("filters by current workspace AI writes, intersects with drafts, and resets both checkboxes", () => {
+		useWorkspaceStore.setState({
+			activity: {
+				files: [
+					{ path: "docs/older.md", lastSeenAt: "2026-10-24T10:00:00Z" },
+					{ path: "missing.md", lastSeenAt: "2026-10-24T10:00:00Z" },
+				],
+				trackingIncomplete: false,
+			},
+		});
+		render(<WorkspaceStartPage />);
+		fireEvent.click(openFilters().getByRole("menuitemradio", { name: "workspaceStart.scopeAll" }));
+		fireEvent.click(openFilters().getByRole("menuitemcheckbox", { name: "workspaceStart.aiGenerated", checked: false }));
+		expect(screen.getByRole("button", { name: /older\.md/ })).toBeTruthy();
+		expect(screen.queryByText(/newer\.md|missing\.md|private\.md|draft\.md/)).toBeNull();
+		const filters = openFilters();
+		expect(filters.getByRole("menuitemradio", { name: "workspaceStart.scopeCurrent", checked: true })).toBeTruthy();
+		fireEvent.click(filters.getByRole("menuitemcheckbox", { name: "workspaceStart.draftsOnly" }));
+		expect(screen.getByRole("status").textContent).toBe("workspaceStart.noMatches");
+		fireEvent.click(openFilters().getByRole("menuitem", { name: "workspaceStart.resetFilter" }));
+		expect(screen.getByRole("button", { name: /newer\.md/ })).toBeTruthy();
+		const reset = openFilters();
+		expect(reset.getByRole("menuitemcheckbox", { name: "workspaceStart.aiGenerated", checked: false })).toBeTruthy();
+		expect(reset.getByRole("menuitemcheckbox", { name: "workspaceStart.draftsOnly", checked: false })).toBeTruthy();
+	});
+
 	it("uploads dropped files into the currently selected folder", async () => {
 		const upload = vi.fn(async () => undefined);
 		useWorkspaceStore.setState({ uploadFiles: upload });
 		render(<WorkspaceStartPage />);
-		fireEvent.click(screen.getByRole("button", { name: "workspaceStart.filter" }));
-		const panel = screen.getByRole("dialog", { name: "workspaceStart.filter" });
-		fireEvent.click(within(panel).getByRole("button", { name: "docs" }));
+		const panel = openFilters();
+		fireEvent.click(panel.getByRole("menuitem", { name: "workspaceStart.folder" }));
+		fireEvent.click(screen.getByRole("menuitemradio", { name: "docs" }));
 		const file = new File(["hello"], "notes.md", { type: "text/markdown" });
 		const region = screen.getByRole("region", { name: "workspaceStart.recent" });
 		fireEvent.drop(region, { dataTransfer: { files: [file], types: ["Files"] } });
@@ -199,8 +242,7 @@ describe("WorkspaceStartPage v2", () => {
 		useWorkspaceStore.setState({ selectFile: select });
 		render(<WorkspaceStartPage />);
 		expect(screen.queryByText(/private\.md/)).toBeNull();
-		fireEvent.click(screen.getByRole("button", { name: "workspaceStart.filter" }));
-		fireEvent.click(within(screen.getByRole("dialog", { name: "workspaceStart.filter" })).getByRole("button", { name: "workspaceStart.scopeAll" }));
+		fireEvent.click(openFilters().getByRole("menuitemradio", { name: "workspaceStart.scopeAll" }));
 		fireEvent.click(screen.getByRole("button", { name: /private\.md/ }));
 		expect(select).toHaveBeenCalledWith("private.md", undefined, "other", { replaceStartTab: true });
 	});

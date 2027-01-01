@@ -475,7 +475,7 @@ export const SessionCard = memo(function SessionCard({
 		: "w-6 min-h-6 [html[data-ui-scale=compact]_&]:w-[22px] [html[data-ui-scale=compact]_&]:min-h-[22px]";
 	const timeSlot = (
 		<div className="inno-session-time relative min-w-[26px] flex-none whitespace-nowrap text-right text-inno-micro font-normal leading-[18px] tabular-nums text-inno-text-subtle [html[data-ui-scale=compact]_&]:leading-[16px]">
-			<span>{formatTime(session.updatedAt, t)}</span>
+			<span className="inno-session-clock">{formatTime(session.updatedAt, t)}</span>
 			<div className="inno-sidebar-session-actions pointer-events-none absolute top-1/2 -right-1 flex -translate-y-1/2 items-center gap-0.5 opacity-0 transition-opacity duration-[var(--inno-dur-ui)] ease-inno-out group-data-[row-mode=double]/scard:h-[18px] group-data-[row-mode=double]/scard:transition-none [html[data-ui-scale=compact]_&]:group-data-[row-mode=double]/scard:h-4">
 				{rowMode === "double" ? (
 					<Tooltip label={pinLabel} side="top">

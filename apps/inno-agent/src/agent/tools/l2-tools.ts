@@ -21,6 +21,7 @@ import {
 } from "../../memory/l2/wiki-maintainer.js";
 import { queryWikiHybridDetailed } from "../../memory/l2/wiki-query.js";
 import { summarizeContent } from "../../memory/l2/summarizer.js";
+import { snapshotWikiPageVersions } from "../../memory/l2/wiki-page-store.js";
 import { generateRichWikiPages } from "../../memory/l2/wiki-generator.js";
 import { maintainLinkedWikiPages } from "../../memory/l2/wiki-linker.js";
 import { fileExists, readText } from "../../storage/file-store.js";
@@ -83,7 +84,7 @@ export interface L2IndexWriter {
 export function createL2Tools(
 	l2DataDir: string,
 	isEnabled?: () => boolean,
-	l2Memory: L2Memory = getL2Memory(l2DataDir),
+	l2Memory: Pick<L2Memory, "dataDir" | "search"> & L2IndexWriter = getL2Memory(l2DataDir),
 	getActiveWorkspaceDir?: () => Promise<string> | string,
 	getAllowedReadDirs?: () => Promise<readonly string[]> | readonly string[],
 	indexWriter: L2IndexWriter = l2Memory,
@@ -273,6 +274,8 @@ export function createL2Tools(
 				};
 				try {
 						throwIfAborted(signal);
+					wikiPagePath = getSourcePagePath(entry, promptSourceIdentity);
+					const pageVersions = await snapshotWikiPageVersions(l2DataDir, [wikiPagePath, ...entry.wikiPages]);
 					// Create wiki source page (with LLM summary)
 					const extractedContent = readText(join(l2DataDir, extractedPath));
 						const wikiContext = [
@@ -305,7 +308,6 @@ export function createL2Tools(
 						summaryBody = summary.analysis;
 						generationSourceContext = summary.sourceContext;
 					}
-					wikiPagePath = getSourcePagePath(entry, promptSourceIdentity);
 					if (completer) reportProgress("正在生成 Wiki 页面", "generating");
 					const rich = completer
 						? await generateRichWikiPages(
@@ -314,6 +316,7 @@ export function createL2Tools(
 							summaryBody,
 							generationSourceContext,
 							{
+								pageVersions,
 								schema: maintenanceContext.schema,
 								purpose: maintenanceContext.purpose,
 								index: maintenanceContext.index,
@@ -332,9 +335,6 @@ export function createL2Tools(
 						reviewCount = rich.reviews;
 					}
 					reportProgress("正在保存 Wiki 页面", "writing");
-					if (!rich) {
-						createSourcePage(l2DataDir, entry, summaryBody, extractedPath, promptSourceIdentity);
-					}
 					linkMaintenance = rich
 						? {
 							created: rich.created,
@@ -351,8 +351,8 @@ export function createL2Tools(
 							summaryBody,
 							completer,
 						);
-					if (!rich && linkMaintenance.sourcePageBody !== summaryBody) {
-						createSourcePage(l2DataDir, entry, linkMaintenance.sourcePageBody, extractedPath, promptSourceIdentity);
+					if (!rich) {
+						await createSourcePage(l2DataDir, entry, linkMaintenance.sourcePageBody, extractedPath, promptSourceIdentity, pageVersions.get(wikiPagePath));
 					}
 						throwIfAborted(signal);
 						entry.wikiPages = uniquePaths([
@@ -497,10 +497,8 @@ export function createL2Tools(
 		}),
 		async execute(_toolCallId, params) {
 			if (isEnabled && !isEnabled()) return l2DisabledResult();
-			ensureL2Directories(l2DataDir);
 			const query = params.query ?? "";
 			const result = await queryWikiHybridDetailed(l2Memory, query);
-			await appendLogAsync(l2DataDir, "query", query, "- L2 query executed through l2_query.");
 			return {
 				content: [{ type: "text" as const, text: result.text }],
 				details: { disabled: false, mode: result.mode, hits: result.hits },

@@ -1,7 +1,8 @@
 import type { ModelThinkingLevel } from "@earendil-works/pi-ai";
 import { chmodSync, readFileSync } from "node:fs";
+import { chmod } from "node:fs/promises";
 import { join } from "node:path";
-import { getFileRevision, updateJsonLockedAsync, writeJson } from "./storage/file-store.js";
+import { getFileRevision, getFileRevisionAsync, readJsonStrictAsync, updateJsonLockedAsync, writeJson } from "./storage/file-store.js";
 import type { InnoConfig, InnoProviderConfig, LegacyInnoConfig } from "./config-types.js";
 import { normalizeConfig, normalizeProviderConfig, normalizeUiConfig } from "./config-normalize.js";
 import { sameHttpOrigin } from "./utils/network-safety.js";
@@ -58,6 +59,19 @@ export function readConfiguredServerHost(configPathOrDir: string): string | unde
 
 export function getConfigFileRevision(configPathOrDir: string): string {
 	return getFileRevision(resolveConfigFilePath(configPathOrDir));
+}
+
+export function getConfigFileRevisionAsync(configPathOrDir: string): Promise<string> {
+	return getFileRevisionAsync(resolveConfigFilePath(configPathOrDir));
+}
+
+/** Lazy HTTP bootstrap must not block on filesystem access, including permission repair. */
+export async function loadConfigAsync(configPathOrDir: string): Promise<InnoConfig> {
+	const path = resolveConfigFilePath(configPathOrDir);
+	const raw = await readJsonStrictAsync<LegacyInnoConfig | undefined>(path, undefined);
+	if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new Error("Missing or invalid Inno config");
+	await chmod(path, 0o600).catch(() => { /* Read-only volume or Windows. */ });
+	return normalizeConfig(raw);
 }
 
 export function saveConfig(configPathOrDir: string, config: InnoConfig): InnoConfig {

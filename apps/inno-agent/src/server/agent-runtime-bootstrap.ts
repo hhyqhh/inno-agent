@@ -47,6 +47,7 @@ import type {
 } from "../shared/subagent-protocol.js";
 import type { SessionContextUsage } from "../shared/context-usage.js";
 import type { SessionChannel, SessionChannelMetadata } from "../shared/session-model.js";
+import { extractSessionTrace } from "../skill-generator/trace.js";
 import type { StateDb } from "../storage/state-db.js";
 import type { RunRecordStore } from "../terminal/run-record-store.js";
 import { DEFAULT_WORKSPACE_ID, TEMP_WORKSPACE_ID, type WorkspaceRegistry } from "../workspace/workspace-registry.js";
@@ -272,15 +273,47 @@ export async function initializeAgentRuntime(
 					}
 					throw new Error(`Unknown config HostRpc method: ${method}`);
 				},
-				onSkillsCall: async (method) => {
+				onSkillsCall: async (method, params) => {
+					if (method === "extractSessionTrace") {
+						if (typeof params?.sessionId !== "string") throw new Error("Missing sessionId");
+						// Presentation parsing resolves command sidecars from Master's StateDb.
+						return extractSessionTrace(dataDir, paths.sessionDir, params.sessionId);
+					}
 					if (method === "notifyChanged") {
 						scheduleSkillsReload();
 						return { ok: true };
 					}
 					throw new Error(`Unknown skills HostRpc method: ${method}`);
 				},
+				onL3Call: async (method, params) => {
+					if (method !== "recall" && method !== "searchLexical") throw new Error(`Unknown L3 HostRpc method: ${method}`);
+					if (configStore.get().memory?.l3Enabled === false) return [];
+					if (typeof params?.query !== "string" || !params.query.trim()) throw new Error("Missing query");
+					const memory = getMasterL3Memory();
+					if (method === "searchLexical") {
+						const limit = params.limit;
+						if (typeof limit !== "number" || !Number.isSafeInteger(limit) || limit < 1 || limit > 40) {
+							throw new Error("Invalid search limit");
+						}
+						return memory.searchLexical(params.query, limit);
+					}
+					const ids = params.preferredSessionIds;
+					if (ids !== undefined && (!Array.isArray(ids) || !ids.every((id) => typeof id === "string"))) {
+						throw new Error("Invalid preferredSessionIds");
+					}
+					return memory.recall(
+						params.query,
+						typeof params.excludeSessionId === "string" ? params.excludeSessionId : undefined,
+						ids ? { preferredSessionIds: new Set<string>(ids) } : undefined,
+					);
+				},
 				onL2Call: async (method, params) => {
 					const l2 = getL2Memory(paths.l2DataDir);
+					if (method === "search") {
+						if (configStore.get().memory?.l2Enabled === false) return [];
+						if (typeof params?.query !== "string" || !params.query.trim()) throw new Error("Missing query");
+						return l2.search(params.query, 5);
+					}
 					if (method === "indexPageByPath") {
 						const wikiPath = typeof params?.wikiPath === "string" ? params.wikiPath.trim() : "";
 						if (!wikiPath) throw new Error("Missing wikiPath");

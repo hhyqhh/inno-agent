@@ -21,7 +21,7 @@ import {
 	PopoverSurface,
 	Tooltip,
 } from "../../ui/index.js";
-import { useTitleMarquee } from "../../hooks.js";
+import { observePanelPosition, useTitleMarquee } from "../../hooks.js";
 import { getFriendlySkillDescription, resolveSkillDisplayLabel } from "../../../i18n/skill-descriptions.js";
 import { useSkillsStore } from "../../../stores/skills-store.js";
 import { useWorkspaceStore } from "../../../stores/workspace-store.js";
@@ -295,18 +295,7 @@ export function SmartInputOverlay({ engine, panel, onClose, onOpenPanel, workspa
 		const composer = chip?.closest<HTMLElement>(".inno-composer")
 			?? document.querySelector<HTMLElement>(".inno-composer");
 		const attachments = composer?.querySelector<HTMLElement>(".inno-composer-attachments");
-		const resizeObserver = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(repositionPanel);
-		const observed = new Set<Element>();
-		for (const target of [panelRef.current, chip, composer, attachments]) {
-			if (!target || observed.has(target)) continue;
-			observed.add(target);
-			resizeObserver?.observe(target);
-		}
-		window.addEventListener("resize", repositionPanel);
-		return () => {
-			resizeObserver?.disconnect();
-			window.removeEventListener("resize", repositionPanel);
-		};
+		return observePanelPosition(repositionPanel, [panelRef.current, chip, composer, attachments]);
 	}, [activePanel, boundFileCount, engine, multiSelect, refreshKey, repositionPanel]);
 
 	// Reset transient state when the panel closes.

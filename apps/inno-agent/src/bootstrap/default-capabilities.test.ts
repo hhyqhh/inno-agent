@@ -1,7 +1,7 @@
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { InnoConfig } from "../config.js";
 import { resolveRuntimePaths } from "../runtime.js";
 import { ONBOARDING_GUIDE } from "../agent/system-prompt.js";
@@ -42,6 +42,45 @@ describe("createDefaultCapabilities session-scoped L1 prompt snapshot", () => {
 
 	afterEach(() => {
 		rmSync(dir, { recursive: true, force: true });
+	});
+
+	it("keeps Worker recall and skill trace queries off local SQLite handles", async () => {
+		const paths = resolveRuntimePaths({ home: dir, dataDir: join(dir, "data"), workspaceDir: join(dir, "workspace") });
+		mkdirSync(paths.sessionDir, { recursive: true });
+		writeFileSync(join(paths.sessionDir, "demo.jsonl"), "{}\n");
+		const workerHost = {
+			l2: {
+				search: vi.fn().mockResolvedValue([]),
+				reconcile: vi.fn(),
+				indexPageByPath: vi.fn(),
+			},
+			l3: {
+				recall: vi.fn().mockResolvedValue([]),
+				searchLexical: vi.fn().mockResolvedValue([{ sessionId: "demo.jsonl" }]),
+			},
+			extractSessionTrace: vi.fn().mockResolvedValue(null),
+		};
+		const capabilities = createDefaultCapabilities({
+			configHolder: { current: { providers: {} } as InnoConfig },
+			paths,
+			workerHost,
+			getActiveWorkspaceDir: () => paths.workspaceDir,
+		});
+		const trace = capabilities.tools.find((tool) => tool.name === "skill_trace_extract")!;
+		const query = capabilities.tools.find((tool) => tool.name === "l2_query")!;
+		await query.execute("l2", { query: "term" }, undefined, undefined, {} as never);
+		await trace.execute("t", { query: "term" }, undefined, undefined, { sessionManager: {} } as never);
+		await trace.execute("t", { sessionId: "demo.jsonl" }, undefined, undefined, { sessionManager: {} } as never);
+		await capabilities.getTurnRecallSections!({ prompt: "term", sessionId: "active.jsonl" });
+		expect(workerHost.l2.search).toHaveBeenCalledWith("term", 5);
+		expect(existsSync(paths.l2DataDir)).toBe(false);
+		expect(workerHost.l3.searchLexical).toHaveBeenCalledWith("term", 8);
+		expect(workerHost.l3.recall).toHaveBeenCalledWith("term", "active.jsonl", undefined);
+		expect(workerHost.extractSessionTrace).toHaveBeenCalledTimes(2);
+		expect(existsSync(paths.l3DataDir)).toBe(false);
+		expect(existsSync(join(paths.dataDir, "state.db"))).toBe(false);
+		expect(capabilities.onBoot).toBeUndefined();
+		expect(capabilities.onAgentEnd).toBeUndefined();
 	});
 
 	it("pins L1 context pack across turns in a session and refreshes after invalidateSessionSnapshot", async () => {

@@ -7,6 +7,7 @@
 - **`file-store.ts`** (sole JSON/JSONL persistence layer):
   - **Atomic writes**: Unique `<path>.<pid>.<uuid>.tmp` + `rename` (`writeJson`, `writeText`, `writeJsonAsync`, `writeTextAsync`), with optional `mode` (e.g., `0o600` for credential files).
   - **Cross-process file locking**: Cooperative `O_CREAT | O_EXCL` `.lock` files via `withFileLockAsync` and `updateJsonLockedAsync` / `scheduleJsonUpdate` so CLI, HTTP server, and Electron safely share `INNO_HOME` / `dataDir`.
+  - **Damaged snapshots**: Locked and queued JSON updates initialize defaults only for missing files. Invalid or empty JSON is preserved for recovery. Repair the original file or restore a known-good backup before retrying.
   - **Cache invalidation**: `size:mtimeMs` stamps (`getFileRevision`, `getFileRevisionAsync`).
   - **Hot-path constraint**: Request-time routes and helpers must use `*Async` APIs only (guarded by `server/routes/no-sync-fs.test.ts` and Biome `noRestrictedImports`).
 - **`state-db.ts`** (`StateDb` over `node:sqlite`, `<dataDir>/state.db`):
@@ -20,10 +21,14 @@
 All three layers store state under `dataDir` and are gated individually by `memory.l1Enabled`, `memory.l2Enabled`, and `memory.l3Enabled`:
 
 1. **L1 Learner Profile (`src/memory/learner/`)**
+   - `profile-store.ts` keeps rotated `events.jsonl.*.archive` segments alongside the active ledger. Rebuilds and `dedupe_key` checks read all retained segments in order. Context packs read only a bounded tail.
+   - Structured evidence writes take the profile lock before the event lock. A retry or a subsequent write repairs missing evidence IDs across concepts before publishing the projection. Replaying a completed key leaves the profile version unchanged.
    - Evidence-driven profile + immutable event ledger (`profile-store.ts`, `profile-updater.ts`, `auto-profile.ts`) with deterministic projection & rebuild (`projection-store.ts`, `review-policy.ts`, `clock.ts`, `evidence.ts`, `state-engine.ts`, `prerequisite-store.ts`, `prerequisite-resolver.ts`, `teaching-entry-gate.ts`).
    - Summarized into a `ContextPack` (`context-pack.ts`) injected before every turn; editable directly by the learner (`PATCH /api/learner/profile/knowledge/:conceptId` records auditable `manual_override` events).
    - **v2 Agent Tools & HTTP API**: `record_learning_evidence` and `assess_learning_prerequisites` drive structured updates; `patch_learner_profile` no longer exposes `mastery_delta` (`ProfilePatch.mastery_delta` is deprecated and converted into a `manual_override` event for legacy callers). HTTP API exposes `/api/learner/{profile,state,review-queue,concepts/:id/evidence,evidence,prerequisites/:id,prerequisite-assessment,rebuild}` (including active learning directions & per-direction preference overrides via `directions` and `hero_theme_id`) consumed by `LearnerProfilePanel.tsx` (`OverviewView.tsx`, `KnowledgeListView.tsx`, `ConceptDetailDialog.tsx`, `BioEditorDialog.tsx`, `LaunchWorkspaceDialog.tsx`); see [learner-state-v2-rfc.md](../archive/learner-state-v2-rfc.md) and [migration-roadmap.md](../guidelines/migration-roadmap.md).
 2. **L2 Wiki Memory (`src/memory/l2/`)**
+   - `wiki-page-store.ts` coordinates Web edits, generated pages, linked concepts and practice archives. Writers validate the wiki boundary and commit atomically under a per-page lock. Model calls run outside the lock. A changed base version fails the generated write and leaves the source retryable. A missing source block can only create a new page.
+   - The notebook retains the opening content hash and sends it on save. A stale or deleted page returns HTTP 409 and the editor retains its draft. See [the HTTP protocol](./protocol.md) for the request fields.
    - Structured markdown wiki with frontmatter (`manifest-store.ts`, `raw-store.ts`, `wiki-maintainer.ts`, `wiki-linker.ts`, `wiki-links.ts`, `wiki-query.ts`, `l2-lint.ts`).
    - Knowledge graph via `graphology` + community detection via `graphology-communities-louvain` (`wiki-graph.ts`), with logical forward-slash path helpers (`wiki-paths.ts`) for cross-platform safety.
    - Indexing & retrieval (`l2-index-store.ts`, `l2-indexer.ts`, `l2-search.ts`, `l2-memory.ts`, async file walk in `wiki-page-files.ts`); ingestion converters (`summarizer.ts`, `source-converter.ts`, `document-parser.ts`); agent tools in `agent/tools/l2-tools.ts`; HTTP API under `/api/wiki/*`.

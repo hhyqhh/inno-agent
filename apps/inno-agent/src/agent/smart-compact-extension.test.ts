@@ -172,6 +172,11 @@ describe("Smart Compact loading", () => {
 		expect(existsSync(getSmartCompactSettingsPath())).toBe(true);
 	});
 
+	it("loads the extension in Workers without seeding shared settings", async () => {
+		expect(typeof await loadSmartCompactExtension(enabledConfig, { managedByHost: true })).toBe("function");
+		expect(existsSync(getSmartCompactSettingsPath())).toBe(false);
+	});
+
 	it("skips loading and settings writes when explicitly disabled", async () => {
 		const extension = await loadSmartCompactExtension({ plugins: { smartCompact: { enabled: false } } } as InnoConfig);
 		expect(extension).toBeNull();

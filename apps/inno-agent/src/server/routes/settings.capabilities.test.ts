@@ -84,6 +84,14 @@ describe("settings capability routes (subagents, codemode, permissions)", () => 
 		expect(toggleReadOnly.body.codemode).toEqual({ enabled: false, readOnly: true });
 	});
 
+	it("keeps the previous mode and does not publish a reload on a failed policy write", async () => {
+		writePermissionPolicyConfigAsync.mockRejectedValueOnce(new Error("disk full"));
+		const response = await requestJson(createApp(), "PUT", "/api/settings/permissions", { mode: "default" });
+		expect(response.status).toBe(500);
+		expect(configStore.get().plugins?.permissionSystem?.mode).toBe("auto");
+		expect(scheduleSkillsReload).not.toHaveBeenCalled();
+	});
+
 	it("updates permissionSystem.enabled without rewriting policy and preserves enabled when changing mode", async () => {
 		const app = createApp();
 		expect((await requestJson(app, "PUT", "/api/settings/permissions", {})).status).toBe(400);

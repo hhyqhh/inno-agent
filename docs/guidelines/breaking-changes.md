@@ -21,6 +21,14 @@
 
 ## 未发布变更（Unreleased）
 
+### 工作区文件写入校验
+
+`PUT /api/workspace/file` 现在会拒绝缺少内容、同时提供两种内容或内容类型错误的 JSON 请求，返回 400 并保留原文件。自定义客户端请只传字符串 `content` 或 `contentBase64`。需要清空文件时显式传入空字符串。详见[文件保存与冲突处理](../architecture/protocol.md#文件保存与冲突处理)。
+
+### 模型请求日志仅保留元数据
+
+旧环境变量 `LOG_LLM_BODY` 不再启用请求和响应正文记录。可从启动配置中删除该变量。排查请求时请使用请求标识、耗时、状态码和字节数。已有日志不会自动重写。详见[模型调用日志](../architecture/agent-and-plugins.md#boot-time-network-helpers)。
+
 ### openui-tool-submission
 
 - **变更**：Web 会话的模型工具由 `validate_openui` 迁移为 `render_openui({code})`，校验通过的程序直接展示为卡片；`openui_guide` 不传 `scene` 时返回基础指南，完整目录需显式传 `{scene: "full"}`。

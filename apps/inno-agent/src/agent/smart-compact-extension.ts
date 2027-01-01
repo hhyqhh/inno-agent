@@ -97,8 +97,7 @@ function readSmartCompactFile(): SmartCompactFile | null {
 	}
 }
 
-async function readSmartCompactFileAsync(): Promise<SmartCompactFile | null> {
-	const settingsPath = getSmartCompactSettingsPath();
+async function readSmartCompactFileAsync(settingsPath = getSmartCompactSettingsPath()): Promise<SmartCompactFile | null> {
 	try {
 		const raw = await readFile(settingsPath, "utf-8");
 		return parseSmartCompactFile(raw);
@@ -192,10 +191,9 @@ export function syncSmartCompactDefaults(): void {
 }
 
 /** Cross-process locked atomic variant symmetric with `updateSmartCompactPresetAsync`. */
-export async function syncSmartCompactDefaultsAsync(): Promise<void> {
-	const settingsPath = getSmartCompactSettingsPath();
+export async function syncSmartCompactDefaultsAsync(settingsPath = getSmartCompactSettingsPath()): Promise<void> {
 	await withFileLockAsync(settingsPath, async () => {
-		const file = await readSmartCompactFileAsync();
+		const file = await readSmartCompactFileAsync(settingsPath);
 		if (!file) {
 			logger.warn({ settingsPath }, "Invalid PI or Smart Compact settings; leaving the global file unchanged");
 			return;
@@ -222,6 +220,7 @@ export async function syncSmartCompactDefaultsAsync(): Promise<void> {
  */
 export async function loadSmartCompactExtension(
 	config: InnoConfig,
+	options?: { managedByHost: boolean },
 ): Promise<ExtensionFactory | null> {
 	if (!isSmartCompactEnabled(config)) {
 		smartCompactLoaded = false;
@@ -233,7 +232,7 @@ export async function loadSmartCompactExtension(
 		return null;
 	}
 	try {
-		await syncSmartCompactDefaultsAsync();
+		if (!options?.managedByHost) await syncSmartCompactDefaultsAsync();
 		const mod = await import("pi-smart-compact");
 		if (typeof mod.default !== "function") throw new TypeError("pi-smart-compact has no default extension factory");
 		smartCompactLoaded = true;

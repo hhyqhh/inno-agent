@@ -1,3 +1,4 @@
+import { parseSync } from "vite";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -18,18 +19,25 @@ function collectTsFiles(dir: string): string[] {
 	return files;
 }
 
-function extractRelativeImports(filePath: string): string[] {
-	const source = readFileSync(filePath, "utf-8")
-		.replace(/\/\*[\s\S]*?\*\//g, "")
-		.replace(/(^|[^:\\])\/\/.*$/gm, "$1");
-	const imports: string[] = [];
-	const re = /\b(?:import|export)\s+(?:type\s+)?(?:[\s\S]*?\s+from\s+)?["'](\.\.?\/[^"']+)["']/g;
-	for (const match of source.matchAll(re)) {
-		const spec = match[1];
-		const resolved = resolve(dirname(filePath), spec).replace(/\.js$/, ".ts");
-		imports.push(relative(SRC_DIR, resolved).replaceAll("\\", "/"));
+function extractRelativeImports(filePath: string, source = readFileSync(filePath, "utf-8")): string[] {
+	const { program, errors } = parseSync(filePath, source);
+	if (errors.length) throw new Error(`Could not parse ${filePath}: ${errors[0].message}`);
+	const imports = new Set<string>();
+	function visit(node: unknown): void {
+		if (!node || typeof node !== "object") return;
+		const { type, source: target } = node as { type?: string; source?: { value?: unknown; type?: string; quasis?: { value: { cooked?: string } }[] } };
+		if (type && ["ImportDeclaration", "ExportNamedDeclaration", "ExportAllDeclaration", "ImportExpression", "TSImportType"].includes(type)) {
+			const spec = target?.type === "TemplateLiteral" && target.quasis?.length === 1
+				? target.quasis[0].value.cooked : target?.value;
+			if (typeof spec === "string" && /^\.{1,2}\//.test(spec)) {
+				const resolved = resolve(dirname(filePath), spec).replace(/\.js$/, ".ts");
+				imports.add(relative(SRC_DIR, resolved).replaceAll("\\", "/"));
+			}
+		}
+		for (const child of Object.values(node)) visit(child);
 	}
-	return imports;
+	visit(program);
+	return [...imports];
 }
 
 interface ArchitectureRule {
@@ -112,14 +120,27 @@ const BACKEND_ARCHITECTURE_POLICY: readonly ArchitectureRule[] = [
 ];
 
 describe("backend declarative architecture policy", () => {
-	const files = collectTsFiles(SRC_DIR);
+	const files = collectTsFiles(SRC_DIR).map((file) => ({ file, imports: extractRelativeImports(file) }));
+
+	it("captures literal dynamic imports, type imports and side effects without matching comments", () => {
+		const source = [
+			'// import "./ignored.js"',
+			'import "./effect.js";',
+			'export { run } from "./reexport.js";',
+			'const mod = import("../server/app.js");',
+			'type Settings = import("../config.js").InnoConfig;',
+		].join("\n");
+		expect(extractRelativeImports(join(SRC_DIR, "agent", "sample.ts"), source)).toEqual([
+			"agent/effect.ts", "agent/reexport.ts", "server/app.ts", "config.ts",
+		]);
+	});
 
 	function violationsFor(rule: ArchitectureRule): string[] {
 		const violations: string[] = [];
-		for (const file of files) {
+		for (const { file, imports } of files) {
 			const rel = relative(SRC_DIR, file).replaceAll("\\", "/");
 			if (!rule.from(rel)) continue;
-			for (const target of extractRelativeImports(file)) {
+			for (const target of imports) {
 				const edge = `${rel} -> ${target}`;
 				if (rule.allowedExceptions?.has(edge)) continue;
 				const violated = rule.allowOnlyTarget

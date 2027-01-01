@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
-import { access, mkdir, rename, rm, stat, writeFile } from "node:fs/promises";
-import { basename, extname, join, relative, sep } from "node:path";
+import { access, mkdir, rename, stat, writeFile } from "node:fs/promises";
+import { basename, extname, join } from "node:path";
 import { logger } from "../../logger.js";
 import { getL2Memory } from "../../memory/l2/l2-memory.js";
 import { readManifestAsync, removeWikiPathFromManifestAsync } from "../../memory/l2/manifest-store.js";
@@ -10,10 +10,9 @@ import type { WikiIngestReview } from "../../memory/l2/wiki-generator.js";
 import { readJsonlAsync, readTextAsync } from "../../storage/file-store.js";
 import {
 	ContainedFileEscapeError,
-	isWithin,
+	ContainedFileChangedError,
 	openContainedFileAsync,
 	resolveContainedPathAsync,
-	writeContainedFileAsync,
 } from "../../utils/path-safety.js";
 import {
 	requestBodyStream,
@@ -30,6 +29,7 @@ import {
 	UPLOAD_MAX_BINARY_BYTES,
 	UPLOAD_MAX_BODY_BYTES,
 } from "../http-helpers.js";
+import { commitWikiPage, deleteWikiPage, resolveWikiPageTargetAsync, wikiContentHash } from "../../memory/l2/wiki-page-store.js";
 import { listWikiPagePathsAsync } from "../../memory/l2/wiki-page-files.js";
 
 const WIKI_ROUTE_CONCURRENCY = 16;
@@ -97,32 +97,6 @@ function uploadExtension(fileName: string, mimeType: string): string {
  */
 const MAX_WIKI_PAGE_BYTES = 2 * 1024 * 1024;
 
-/**
- * Confine `/api/wiki/page` strictly to Markdown files inside `<l2DataDir>/wiki/`.
- * Prevents reading, overwriting, or deleting internal L2 store metadata
- * (`manifest.json`, `reviews.jsonl`) or arbitrarily large `raw/` uploads.
- */
-async function resolveWikiPageTargetAsync(
-	l2DataDir: string,
-	rawPath: string,
-): Promise<{ wikiRoot: string; relUnderWiki: string; wikiPath: string; fullPath: string } | null> {
-	const normalized = rawPath.trim().replaceAll("\\", "/").replace(/^\/+/, "");
-	if (!normalized || normalized.includes("\0") || !normalized.startsWith("wiki/")) return null;
-	if (!normalized.toLowerCase().endsWith(".md")) return null;
-	// Resolve against l2DataDir (which exists even before the first wiki page
-	// creates `<l2DataDir>/wiki/`), then verify the canonical path stays inside
-	// `<canonicalL2DataDir>/wiki/` so missing pages return 404 while traversal
-	// and symlink escapes still fail closed with 400.
-	const canonicalL2Root = await resolveContainedPathAsync(l2DataDir, ".");
-	if (!canonicalL2Root) return null;
-	const fullPath = await resolveContainedPathAsync(l2DataDir, normalized);
-	const wikiRoot = join(canonicalL2Root, "wiki");
-	if (!fullPath || !isWithin(wikiRoot, fullPath) || fullPath === wikiRoot) return null;
-	const relUnderWiki = relative(wikiRoot, fullPath).split(sep).join("/");
-	if (!relUnderWiki || !relUnderWiki.toLowerCase().endsWith(".md")) return null;
-	return { wikiRoot, relUnderWiki, wikiPath: `wiki/${relUnderWiki}`, fullPath };
-}
-
 async function fileExistsAsync(filePath: string): Promise<boolean> {
 	try {
 		await access(filePath);
@@ -173,7 +147,7 @@ export function registerWikiRoutes(app: HttpApp, { l2DataDir }: WikiRouteContext
 					return honoJson(c, 413, { error: "Wiki page exceeds maximum allowed size" });
 				}
 				const content = await opened.handle.readFile({ encoding: "utf-8" });
-				return honoJson(c, 200, { path: target.wikiPath, content });
+				return honoJson(c, 200, { path: target.wikiPath, content, contentHash: wikiContentHash(content) });
 			} finally {
 				await opened.handle.close();
 			}
@@ -195,9 +169,16 @@ export function registerWikiRoutes(app: HttpApp, { l2DataDir }: WikiRouteContext
 		if (Buffer.byteLength(content, "utf-8") > MAX_WIKI_PAGE_BYTES) {
 			return honoJson(c, 413, { error: "Wiki page exceeds maximum allowed size" });
 		}
+		const expectedHash = body.expectedContentHash;
+		if (expectedHash !== undefined && !/^[a-f0-9]{64}$/.test(expectedHash)) {
+			return honoJson(c, 400, { error: "Invalid source content hash" });
+		}
 		try {
-			await writeContainedFileAsync(target.wikiRoot, target.relUnderWiki, content, { createParents: true });
+			await commitWikiPage(target, content, expectedHash);
 		} catch (err) {
+			if (err instanceof ContainedFileChangedError) {
+				return honoJson(c, 409, { code: "FILE_CHANGED", error: "Wiki page changed. Keep your draft and reload the page before saving." });
+			}
 			if (err instanceof ContainedFileEscapeError) return honoJson(c, 400, { error: "Invalid wiki path" });
 			throw err;
 		}
@@ -208,7 +189,10 @@ export function registerWikiRoutes(app: HttpApp, { l2DataDir }: WikiRouteContext
 		} catch (err) {
 			logger.warn({ err, path: target.wikiPath }, "failed to rebuild wiki index after page update");
 		}
-		return honoJson(c, 200, { path: target.wikiPath, saved: true });
+		return honoJson(c, 200, {
+			path: target.wikiPath, saved: true,
+			...(expectedHash !== undefined ? { contentHash: wikiContentHash(content) } : {}),
+		});
 	});
 
 	app.delete("/api/wiki/page", async (c) => {
@@ -218,7 +202,7 @@ export function registerWikiRoutes(app: HttpApp, { l2DataDir }: WikiRouteContext
 		if (!target) return honoJson(c, 400, { error: "Invalid wiki path" });
 		if (!(await fileExistsAsync(target.fullPath))) return honoJson(c, 404, { error: "Wiki page not found" });
 		try {
-			await rm(target.fullPath);
+			await deleteWikiPage(target);
 			invalidateWikiGraphCache(l2DataDir);
 			await removeWikiPathFromManifestAsync(l2DataDir, target.wikiPath);
 			await getL2Memory(l2DataDir).removePage(target.wikiPath);
@@ -229,6 +213,8 @@ export function registerWikiRoutes(app: HttpApp, { l2DataDir }: WikiRouteContext
 			}
 			return honoJson(c, 200, { path: target.wikiPath, deleted: true });
 		} catch (err) {
+			if (err instanceof ContainedFileEscapeError) return honoJson(c, 400, { error: "Invalid wiki path" });
+			if ((err as NodeJS.ErrnoException).code === "ENOENT") return honoJson(c, 404, { error: "Wiki page not found" });
 			logger.warn({ err }, "failed to delete wiki page");
 			return honoJson(c, 500, { error: "Failed to delete wiki page" });
 		}

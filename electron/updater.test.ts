@@ -54,6 +54,7 @@ describe("electron/updater", () => {
 		fetchMock = vi.fn();
 		vi.stubGlobal("fetch", fetchMock);
 		mockAutoUpdater.checkForUpdates.mockReset();
+		mockAutoUpdater.on.mockClear();
 		mockAutoUpdater.downloadUpdate.mockReset();
 		mockAutoUpdater.quitAndInstall.mockReset();
 	});
@@ -75,6 +76,23 @@ describe("electron/updater", () => {
 		expect(state.status).toBe("error");
 		expect(state.error).toContain("Signature verification failed");
 		expect(fetchMock).not.toHaveBeenCalled();
+	});
+
+	it.each(["throw", "event"])("leaves the app usable when native installation fails by %s", async (failure) => {
+		const app = makeApp(userDataDir, { isPackaged: true });
+		const onInstallAborted = vi.fn();
+		const updater = createDesktopUpdater({ app, shell: { openPath: vi.fn() }, onInstallAborted });
+		await updater.checkForUpdates();
+		const emit = (name: string, value: unknown) => mockAutoUpdater.on.mock.calls.find(([event]) => event === name)![1](value);
+		emit("update-downloaded", { version: "2.0.0" });
+		mockAutoUpdater.quitAndInstall.mockImplementationOnce(() => {
+			if (failure === "throw") throw new Error("install failed");
+			emit("error", new Error("install failed"));
+		});
+		expect(await updater.installUpdate()).toBe(false);
+		expect(onInstallAborted).toHaveBeenCalledOnce();
+		expect(app.quit).not.toHaveBeenCalled();
+		expect(updater.getState()).toMatchObject({ status: "error", error: "install failed" });
 	});
 
 	it("falls back to GitHub API only when update manifest YAML is missing", async () => {

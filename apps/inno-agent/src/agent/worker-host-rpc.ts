@@ -12,6 +12,7 @@ import { getUnoSidecar } from "../office/uno-sidecar.js";
 import { logger } from "../logger.js";
 import type { UnoCaller } from "./office-tools.js";
 import type { L2IndexWriter } from "./tools/l2-tools.js";
+import type { WorkerHostServices } from "./capabilities.js";
 import type {
 	HostRpcService,
 	MasterToWorkerMessage,
@@ -90,6 +91,24 @@ export function createMasterHostRpcDispatcher(deps: MasterHostRpcDeps = {}): Hos
 			default:
 				throw new Error(`Unknown HostRpc service: ${String(service)}`);
 		}
+	};
+}
+
+export function createRemoteWorkerHost(client: WorkerHostRpcClient): WorkerHostServices {
+	return {
+		l2: {
+			...createRemoteL2IndexWriter(client),
+			search: (query, limit = 5) => client.call("l2", "search", { query, limit }),
+		},
+		l3: {
+			recall: (query, excludeSessionId, options) => client.call("l3", "recall", {
+				query,
+				excludeSessionId,
+				preferredSessionIds: options?.preferredSessionIds ? [...options.preferredSessionIds] : undefined,
+			}),
+			searchLexical: (query, limit = 40) => client.call("l3", "searchLexical", { query, limit }),
+		},
+		extractSessionTrace: (sessionId) => client.call("skills", "extractSessionTrace", { sessionId }),
 	};
 }
 

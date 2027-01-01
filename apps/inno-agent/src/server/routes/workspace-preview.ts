@@ -146,15 +146,16 @@ export function registerWorkspacePreviewRoutes(app: HttpApp, ctx: WorkspacePrevi
 			return honoJson(c, 413, { error: "File is too large to preview as text" });
 		}
 		const normalized = normalizeWorkspaceRelativePath(requestedPath);
-		const textContent = await readContainedFileAsync(root, normalized, { encoding: "utf-8" });
+		const bytes = await readContainedFileAsync(root, normalized);
 		return honoJson(c, 200, {
 			path: workspaceRelativePath(root, filePath),
 			name: basename(filePath),
 			kind: forceText ? "text" : kind,
 			mimeType: forceText ? "text/plain; charset=utf-8" : contentType,
-			size: fileStat.size,
+			size: bytes.length,
 			updatedAt: fileStat.mtime.toISOString(),
-			content: textContent,
+			content: bytes.toString("utf-8"),
+			contentHash: createHash("sha256").update(bytes).digest("hex"),
 		});
 	});
 

@@ -142,7 +142,7 @@ describe("electron/server-process", () => {
 		expect(child.kill).toHaveBeenNthCalledWith(2, "SIGKILL");
 	});
 
-	it("waits for graceful backend exit on before-quit and clears startup poll timer", async () => {
+	it("waits for graceful backend exit on will-quit and clears startup poll timer", async () => {
 		vi.useFakeTimers();
 		const child = createFakeChildProcess();
 		const appQuit = vi.fn();
@@ -168,9 +168,15 @@ describe("electron/server-process", () => {
 		await manager.start(vi.fn());
 		quitting = true;
 		const event = { preventDefault: vi.fn() };
-		expect(manager.handleBeforeQuit(event)).toBe(true);
+		expect(manager.handleWillQuit(event)).toBe(true);
 		expect(event.preventDefault).toHaveBeenCalledOnce();
 		expect(child.kill).toHaveBeenCalledExactlyOnceWith();
+
+		// A second quit must still be held while the first shutdown is draining.
+		const duplicate = { preventDefault: vi.fn() };
+		expect(manager.handleWillQuit(duplicate)).toBe(true);
+		expect(duplicate.preventDefault).toHaveBeenCalledOnce();
+		expect(child.kill).toHaveBeenCalledTimes(1);
 
 		// Quitting during startup must stop /health polling immediately.
 		await vi.advanceTimersByTimeAsync(1000);
@@ -211,7 +217,7 @@ describe("electron/server-process", () => {
 		await manager.start(vi.fn());
 		quitting = true;
 		const event = { preventDefault: vi.fn() };
-		manager.handleBeforeQuit(event);
+		manager.handleWillQuit(event);
 
 		await vi.advanceTimersByTimeAsync(4500);
 		expect(child.kill).toHaveBeenNthCalledWith(1);
@@ -292,7 +298,7 @@ describe("electron/server-process", () => {
 		expect(manager.getProcess()).toBeNull();
 	});
 
-	it("sends stdin shutdown on Windows before-quit without abrupt proc.kill(), escalating to synchronous taskkill if hung", async () => {
+	it("sends stdin shutdown on Windows will-quit without abrupt proc.kill(), escalating to synchronous taskkill if hung", async () => {
 		vi.useFakeTimers();
 		const child = createFakeChildProcess({ withStdin: true });
 		const spawnImpl = vi.fn(() => child) as any;
@@ -318,7 +324,7 @@ describe("electron/server-process", () => {
 
 		await manager.start(vi.fn());
 		quitting = true;
-		expect(manager.handleBeforeQuit({ preventDefault: vi.fn() })).toBe(true);
+		expect(manager.handleWillQuit({ preventDefault: vi.fn() })).toBe(true);
 		expect(child.stdin?.end).toHaveBeenCalledExactlyOnceWith("shutdown\n");
 		expect(child.kill).not.toHaveBeenCalled();
 
@@ -331,7 +337,7 @@ describe("electron/server-process", () => {
 		expect(appQuit).toHaveBeenCalledOnce();
 	});
 
-	it("stops cleanly via stop() so subsequent before-quit does not preventDefault", async () => {
+	it("releases a later will-quit after the backend has drained", async () => {
 		vi.useFakeTimers();
 		const child = createFakeChildProcess();
 		const manager = createServerProcessManager({
@@ -341,7 +347,7 @@ describe("electron/server-process", () => {
 			innoHome: "/tmp/.inno-agent",
 			configDir: "/tmp/.inno-agent/config",
 			configPath: "/tmp/.inno-agent/config/config.json",
-			isQuitting: () => true,
+			isQuitting: () => false,
 			spawnImpl: vi.fn(() => child) as any,
 			fetchImpl: vi.fn().mockResolvedValue({ ok: true }) as any,
 			selectPortImpl: async () => 3000,
@@ -349,13 +355,12 @@ describe("electron/server-process", () => {
 		});
 
 		await manager.start(vi.fn());
-		const stopPromise = manager.stop();
+		expect(manager.handleWillQuit({ preventDefault: vi.fn() })).toBe(true);
 		child.exitCode = 0;
 		child.emit("exit", 0, null);
-		await stopPromise;
 
 		const event = { preventDefault: vi.fn() };
-		expect(manager.handleBeforeQuit(event)).toBe(false);
+		expect(manager.handleWillQuit(event)).toBe(false);
 		expect(event.preventDefault).not.toHaveBeenCalled();
 	});
 

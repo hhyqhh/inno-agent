@@ -10,7 +10,7 @@ export interface L3RecallParams {
 }
 
 export interface L3RecallDeps {
-	memory: L3Memory;
+	memory: Pick<L3Memory, "recall">;
 	currentSessionId?: string;
 	isEnabled?: () => boolean;
 }
@@ -51,7 +51,7 @@ export async function executeL3Recall(params: L3RecallParams, deps: L3RecallDeps
  * its memory of past conversations (separate from the automatic injection).
  */
 export function createL3Tools(
-	memory: L3Memory,
+	memory: Pick<L3Memory, "recall">,
 	getCurrentSessionId?: () => string,
 	isEnabled?: () => boolean,
 ): ToolDefinition[] {

@@ -1,6 +1,5 @@
 import { isCloseDialogCopy } from "./ipc-security.js";
-import { chmodSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
-import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
 
 const CLOSE_REQUEST_ACK_TIMEOUT_MS = 600;
 
@@ -68,22 +67,9 @@ export function createCloseBehaviorController({
 			if (response.ok) return;
 			throw new Error(`settings request failed with status ${response.status}`);
 		} catch (error) {
-			try {
-				const raw = JSON.parse(readFileSync(configPath, "utf-8"));
-				const ui = raw?.ui && typeof raw.ui === "object" && !Array.isArray(raw.ui) ? raw.ui : {};
-				raw.ui = { ...ui, closeBehavior };
-				const tmpPath = `${configPath}.${process.pid}.${randomUUID()}.tmp`;
-				try {
-					writeFileSync(tmpPath, `${JSON.stringify(raw, null, 2)}\n`, { encoding: "utf-8", mode: 0o600 });
-					renameSync(tmpPath, configPath);
-					try { chmodSync(configPath, 0o600); } catch { /* best-effort on Windows */ }
-				} catch (writeErr) {
-					try { unlinkSync(tmpPath); } catch { /* best-effort cleanup */ }
-					throw writeErr;
-				}
-			} catch (fallbackError) {
-				desktopLogger.warn("failed to remember close behavior", { err: error, fallbackError });
-			}
+			// A timeout may arrive after ConfigStore committed this preference.
+			// Never replace unrelated settings with a stale main-process snapshot.
+			desktopLogger.warn("failed to remember close behavior", { err: error });
 		}
 	};
 

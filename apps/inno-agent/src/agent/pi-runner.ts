@@ -24,10 +24,7 @@ import {
 	type SlashCommandItem,
 	type StreamEventCallback,
 } from "./pi-session-runtime.js";
-import {
-	syncCodemodeDefaultTools,
-	syncProgressiveDefaultToolsAsync,
-} from "./pi-settings-sync.js";
+import { syncProgressiveDefaultToolsAsync } from "./pi-settings-sync.js";
 import {
 	finalizePromptRun,
 	type PromptRunLifecycle,
@@ -43,7 +40,6 @@ export {
 	isOversizedPayloadError,
 	nativeImageModelKey,
 	SessionEditError,
-	syncCodemodeDefaultTools,
 	syncProgressiveDefaultToolsAsync,
 	type PromptRunLifecycle,
 	type PromptRunOutcome,

@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -58,6 +58,50 @@ describe("async path containment", () => {
 		const saved = await writeContainedFileAsync(root, "nested/hello.txt", "short");
 		expect(saved.size).toBe(5);
 		expect(await readContainedFileAsync(root, "nested/hello.txt", { encoding: "utf-8" })).toBe("short");
+	});
+
+	it("replaces a symlink's in-root target while preserving its permissions and exclusive-create semantics", async () => {
+		const file = join(root, "note.txt");
+		writeFileSync(file, "original", { mode: 0o600 });
+		symlinkSync(file, join(root, "alias.txt"));
+		await writeContainedFileAsync(root, "alias.txt", "saved");
+		expect(lstatSync(join(root, "alias.txt")).isSymbolicLink()).toBe(true);
+		expect(readFileSync(file, "utf8")).toBe("saved");
+		if (process.platform !== "win32") expect(statSync(file).mode & 0o777).toBe(0o600);
+		await expect(writeContainedFileAsync(root, "alias.txt", "other", { createOnly: true })).rejects.toMatchObject({ code: "EEXIST" });
+		expect(readFileSync(file, "utf8")).toBe("saved");
+	});
+
+	it("refuses to overwrite an external edit made during staging", async () => {
+		const file = join(root, "note.txt");
+		writeFileSync(file, "original");
+		await expect(writeContainedFileAsync(root, "note.txt", async (handle) => {
+			await handle.writeFile("draft");
+			writeFileSync(file, "concurrent edit");
+		})).rejects.toMatchObject({ code: "FILE_CHANGED" });
+		expect(readFileSync(file, "utf8")).toBe("concurrent edit");
+		expect(readdirSync(root)).toEqual(["note.txt"]);
+	});
+
+	it("never replaces a concurrent creator when publishing a new file", async () => {
+		const file = join(root, "note.txt");
+		await expect(writeContainedFileAsync(root, "note.txt", async (handle) => {
+			await handle.writeFile("draft");
+			writeFileSync(file, "winner");
+		}, { createOnly: true })).rejects.toMatchObject({ code: "EEXIST" });
+		expect(readFileSync(file, "utf8")).toBe("winner");
+		expect(readdirSync(root)).toEqual(["note.txt"]);
+	});
+
+	it("discards a staged file when cancelled before publication", async () => {
+		const controller = new AbortController();
+		writeFileSync(join(root, "note.txt"), "original");
+		await expect(writeContainedFileAsync(root, "note.txt", async (handle) => {
+			await handle.writeFile("draft");
+			controller.abort();
+		}, { signal: controller.signal })).rejects.toMatchObject({ name: "AbortError" });
+		expect(readFileSync(join(root, "note.txt"), "utf8")).toBe("original");
+		expect(readdirSync(root)).toEqual(["note.txt"]);
 	});
 
 	it("blocks symlink escapes without truncating external files", async () => {

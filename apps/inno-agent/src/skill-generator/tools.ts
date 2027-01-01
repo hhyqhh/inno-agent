@@ -15,7 +15,8 @@ export interface SkillGeneratorToolDeps {
 	dataDir: string;
 	sessionDir: string;
 	skillsDir: string;
-	l3Memory: L3Memory;
+	l3Memory: Pick<L3Memory, "searchLexical">;
+	extractTrace?: (sessionId: string) => Promise<SkillTrace | null>;
 	isL3Enabled: () => boolean;
 	getWorkspaceDir: () => Promise<string> | string;
 	onSkillsChanged?: () => void;
@@ -123,7 +124,9 @@ export function createSkillGeneratorTools(deps: SkillGeneratorToolDeps): ToolDef
 			if (candidateIds.length === 0) return textResult("没有可分析的会话轨迹。请先完成一次演示，或提供历史检索关键词/会话 ID。", { traces: [] });
 			const traces: SkillTrace[] = [];
 			for (const id of candidateIds) {
-				const trace = await extractSessionTrace(deps.dataDir, deps.sessionDir, id);
+				const trace = deps.extractTrace
+					? await deps.extractTrace(id)
+					: await extractSessionTrace(deps.dataDir, deps.sessionDir, id);
 				if (trace && trace.steps.length > 0) traces.push(trace);
 			}
 			traces.sort((a, b) => b.score - a.score || b.updatedAt.localeCompare(a.updatedAt));

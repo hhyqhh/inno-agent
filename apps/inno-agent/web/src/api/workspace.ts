@@ -77,10 +77,15 @@ export async function moveWorkspaceItem(sourcePath: string, targetDir: string, w
 	});
 }
 
-export async function saveWorkspaceFile(path: string, content: string, workspaceId?: string): Promise<{ path: string; saved: boolean; size: number; updatedAt: string }> {
+export async function saveWorkspaceFile(
+	path: string,
+	content: string,
+	workspaceId: string | undefined,
+	version: { expectedContentHash: string } | { expectedUpdatedAt: string } | { createOnly: true },
+): Promise<{ path: string; saved: boolean; size: number; updatedAt: string; contentHash: string }> {
 	return apiFetch("/api/workspace/file", {
 		method: "PUT",
-		body: JSON.stringify(withWorkspace({ path, content }, workspaceId)),
+		body: JSON.stringify(withWorkspace({ path, content, ...version }, workspaceId)),
 	});
 }
 

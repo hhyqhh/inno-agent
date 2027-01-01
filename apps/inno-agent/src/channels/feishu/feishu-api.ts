@@ -326,10 +326,7 @@ export class FeishuAPI {
 				content: JSON.stringify(card),
 			},
 		});
-		if ((resp as any).code !== 0) {
-			const r = resp as any;
-			logger.warn({ code: r.code, apiMsg: r.msg, messageId }, "Feishu card patch failed");
-		}
+		if (resp.code !== 0) throw new Error(`Feishu card patch failed (code: ${resp.code})`);
 	}
 
 	/**

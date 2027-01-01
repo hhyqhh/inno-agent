@@ -21,14 +21,21 @@ export const WORKSPACE_PRIVATE_SKILLS_DIR = ".skills";
 // request never backs up partial bytes from an in-flight write.
 const pendingFileSaves = new Map<string, Promise<void>>();
 export async function serializeFileSave(path: string, write: () => Promise<void>): Promise<void> {
-	const prior = pendingFileSaves.get(path) ?? Promise.resolve();
+	// In-root aliases must share the same validation and publication queue.
+	// Missing destinations are committed with an exclusive link.
+	const key = await realpath(path).catch((err) => {
+		const code = (err as NodeJS.ErrnoException).code;
+		if (code === "ENOENT" || code === "ENOTDIR") return path;
+		throw err;
+	});
+	const prior = pendingFileSaves.get(key) ?? Promise.resolve();
 	const saving = prior.then(write);
 	const settled = saving.then(() => {}, () => {});
-	pendingFileSaves.set(path, settled);
+	pendingFileSaves.set(key, settled);
 	try {
 		await saving;
 	} finally {
-		if (pendingFileSaves.get(path) === settled) pendingFileSaves.delete(path);
+		if (pendingFileSaves.get(key) === settled) pendingFileSaves.delete(key);
 	}
 }
 

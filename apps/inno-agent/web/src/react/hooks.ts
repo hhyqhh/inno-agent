@@ -123,6 +123,58 @@ export function observeSharedResize(el: Element, cb: ResizeCallback): () => void
 	};
 }
 
+/** Batch portal positioning across ResizeObserver, viewport and scroll events. */
+export function observePanelPosition(
+	measure: ResizeCallback,
+	targets: (Element | null | undefined)[],
+	trackScroll = false,
+): () => void {
+	let frame: number | undefined;
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	let stopped = false;
+	const viewport = window.visualViewport;
+	function run() {
+		frame = undefined;
+		timer = undefined;
+		if (stopped) return;
+		if (isLiveLayoutResizing() || document.querySelector(".app-layout[data-window-expanding]")) {
+			timer = setTimeout(run, 100);
+			return;
+		}
+		measure();
+	}
+	function schedule() {
+		if (stopped || frame !== undefined || timer !== undefined) return;
+		if (typeof requestAnimationFrame === "function") frame = requestAnimationFrame(run);
+		else timer = setTimeout(run, 16);
+	}
+	const stopResizeEnd = subscribeLiveLayoutResizeEnd(() => {
+		if (timer === undefined) return;
+		clearTimeout(timer);
+		timer = undefined;
+		schedule();
+	});
+	const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(schedule);
+	for (const target of new Set(targets)) if (target) observer?.observe(target);
+	window.addEventListener("resize", schedule);
+	viewport?.addEventListener("resize", schedule);
+	if (trackScroll) {
+		window.addEventListener("scroll", schedule, true);
+		viewport?.addEventListener("scroll", schedule);
+	}
+	return () => {
+		stopped = true;
+		observer?.disconnect();
+		stopResizeEnd();
+		if (frame !== undefined) cancelAnimationFrame(frame);
+		if (timer !== undefined) clearTimeout(timer);
+		window.removeEventListener("resize", schedule);
+		viewport?.removeEventListener("resize", schedule);
+		window.removeEventListener("scroll", schedule, true);
+		viewport?.removeEventListener("scroll", schedule);
+	};
+}
+
 export function useTitleMarquee<T extends HTMLElement>(name: string, hovered: boolean, enabled = true) {
 	const titleViewportRef = useRef<T>(null);
 	const titleMeasureRef = useRef<HTMLSpanElement>(null);

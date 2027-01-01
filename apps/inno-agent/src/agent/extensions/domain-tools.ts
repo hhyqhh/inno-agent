@@ -7,7 +7,7 @@
  */
 import type { ExtensionAPI, ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { isSmartCompactEnabled } from "../../config.js";
-import type { AgentCapabilityBundle } from "../capabilities.js";
+import type { AgentCapabilityBundle, WorkerHostServices } from "../capabilities.js";
 import type { ConfigHolder } from "../config-holder.js";
 import { createDocumentTools } from "../document-tools.js";
 import { createGenerativeUiTools } from "../generative-ui-tools.js";
@@ -33,7 +33,7 @@ export interface DomainToolsOptions {
 	extraTools?: ToolDefinition[];
 	unoCaller?: UnoCaller;
 	/** In worker-pool mode, Master owns L3 indexing after `turn:done` to avoid SQLITE_BUSY. */
-	disableL3TurnIndexing?: boolean;
+	workerHost?: WorkerHostServices;
 }
 
 export function registerDomainTools(
@@ -48,7 +48,7 @@ export function registerDomainTools(
 	}
 	// In worker-pool mode, Master owns startup L2/L3 index backfill so newly
 	// spawned workers never contend on SQLite WAL writes during boot.
-	if (!deps?.disableL3TurnIndexing) {
+	if (!deps?.workerHost) {
 		capabilities.onBoot?.();
 	}
 
@@ -117,7 +117,7 @@ export function registerDomainTools(
 		}
 	}
 
-	if (!deps?.disableL3TurnIndexing) {
+	if (!deps?.workerHost) {
 		pi.on("turn_end", async (_event, ctx) => {
 			try {
 				const sessionFile = ctx.sessionManager.getSessionFile?.();

@@ -1,6 +1,5 @@
-import { mkdirSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { randomBytes } from "node:crypto";
+import { writeJsonAsync } from "../storage/file-store.js";
 import type { ExtensionAPI, ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { isLiteratureReviewEnabled, type InnoConfig } from "../config.js";
 import type { RuntimePaths } from "../runtime.js";
@@ -35,7 +34,7 @@ export function upstreamEmbeddingBaseUrl(baseUrl: string | undefined): string {
  * never read an unrelated user-level pi-literature-review config: its default
  * (or an old generateModel entry) could route generation to Ollama.
  */
-export function prepareLiteratureReviewEnvironment(config: InnoConfig, paths: LiteraturePaths): string {
+export async function syncLiteratureReviewConfigAsync(config: InnoConfig, paths: LiteraturePaths): Promise<void> {
 	const literature = config.literatureReview;
 	const embedding = literature?.embedding;
 	const embedBaseUrl = upstreamEmbeddingBaseUrl(embedding?.baseUrl);
@@ -57,11 +56,18 @@ export function prepareLiteratureReviewEnvironment(config: InnoConfig, paths: Li
 			apiKey: embedding?.apiKey || undefined,
 		},
 	};
-	mkdirSync(configHome, { recursive: true });
-	const payload = JSON.stringify(managed, null, 2) + "\n";
-	const tmpPath = `${configPath}.${process.pid}.${randomBytes(4).toString("hex")}.tmp`;
-	writeFileSync(tmpPath, payload, { encoding: "utf8", mode: 0o600 });
-	renameSync(tmpPath, configPath);
+	await writeJsonAsync(configPath, managed, { mode: 0o600 });
+}
+
+export async function prepareLiteratureReviewEnvironment(
+	config: InnoConfig,
+	paths: LiteraturePaths,
+	options?: { managedByHost: boolean },
+): Promise<string> {
+	if (!options?.managedByHost) await syncLiteratureReviewConfigAsync(config, paths);
+	const literature = config.literatureReview;
+	const embedding = literature?.embedding;
+	const embedBaseUrl = upstreamEmbeddingBaseUrl(embedding?.baseUrl);
 
 	// Upstream resolves its config through these process-wide variables. This
 	// is intentional: tool execution reads them lazily, after registration.
@@ -77,7 +83,7 @@ export function prepareLiteratureReviewEnvironment(config: InnoConfig, paths: Li
 	process.env.PI_LITERATURE_REVIEW_EMBED_API = "openai";
 	process.env.PI_LITERATURE_REVIEW_EMBED_URL = embedBaseUrl;
 	process.env.PI_LITERATURE_REVIEW_EMBED_MODEL = embedding?.model ?? "";
-	return configPath;
+	return join(paths.configDir, "pi-literature-review", "config.json");
 }
 
 const SEARCH_DESCRIPTION =
@@ -193,9 +199,10 @@ export async function loadLiteratureReviewExtension(
 	pi: ExtensionAPI,
 	config: InnoConfig,
 	paths: LiteraturePaths,
+	options?: { managedByHost: boolean },
 ): Promise<boolean> {
 	if (!isLiteratureReviewEnabled(config) || !isLiteratureReviewRuntimeSupported()) return false;
-	prepareLiteratureReviewEnvironment(config, paths);
+	await prepareLiteratureReviewEnvironment(config, paths, options);
 	const jiti = await getSharedPluginLoader();
 	const load = async (subpath: string): Promise<LiteratureModule> => {
 		const module = await jiti.import(`pi-literature-review/${subpath}`, { default: true }) as unknown;

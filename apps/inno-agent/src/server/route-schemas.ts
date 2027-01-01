@@ -105,6 +105,18 @@ export const ModelOrderRequestSchema = openObj({
 
 // --- Workspace mutation routes ---
 
+export const WorkspaceFileSaveSchema = openObj({
+	workspaceId: opt(nullable(str())),
+	path: str(),
+	content: opt(str()),
+	contentBase64: opt(str()),
+	createOnly: opt(bool()),
+	confirmOverwrite: opt(bool()),
+	backupOriginal: opt(bool()),
+	expectedUpdatedAt: opt(str()),
+	expectedContentHash: opt(str()),
+});
+
 export const WorkspaceCreateItemSchema = openObj({
 	workspaceId: opt(nullable(str())),
 	path: opt(str()),
@@ -276,6 +288,7 @@ export const ArchiveRunRequestSchema = openObj({
 });
 
 export const WikiPageWriteSchema = openObj({
+	expectedContentHash: opt(str()),
 	path: opt(str()),
 	content: opt(str()),
 });

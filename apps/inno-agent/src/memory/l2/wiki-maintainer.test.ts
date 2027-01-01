@@ -98,7 +98,7 @@ describe("L2 wiki maintenance", () => {
 		const root = makeTempDir();
 		ensureL2Directories(root);
 		const source = entry();
-		const pagePath = createSourcePage(root, source, "## 摘要\n\n核心结论。", source.extractedPath);
+		const pagePath = await createSourcePage(root, source, "## 摘要\n\n核心结论。", source.extractedPath);
 		source.wikiPages = [pagePath];
 		await rebuildIndex(root, [source]);
 
@@ -110,11 +110,11 @@ describe("L2 wiki maintenance", () => {
 		expect(readFileSync(join(root, "wiki", "index.md"), "utf8")).toContain(`[[${pagePath.replace(/^wiki\//, "").replace(/\.md$/, "")}]]`);
 	});
 
-	it("materializes the target first-ingest index shape", () => {
+	it("materializes the target first-ingest index shape", async () => {
 		const root = makeTempDir();
 		ensureL2Directories(root);
 		const source = entry();
-		const pagePath = createSourcePage(root, source, "## 摘要\n\n核心结论。", source.extractedPath);
+		const pagePath = await createSourcePage(root, source, "## 摘要\n\n核心结论。", source.extractedPath);
 
 		expect(readMaintenanceContext(root).index).toBe("");
 		expect(updateIndexAfterIngest(root, [pagePath])).toBe(true);
@@ -127,11 +127,11 @@ describe("L2 wiki maintenance", () => {
 		].join("\n"));
 	});
 
-	it("updates the ingest index incrementally and preserves existing sections", () => {
+	it("updates the ingest index incrementally and preserves existing sections", async () => {
 		const root = makeTempDir();
 		ensureL2Directories(root);
 		const source = entry();
-		const pagePath = createSourcePage(root, source, "## 摘要\n\n核心结论。", source.extractedPath);
+		const pagePath = await createSourcePage(root, source, "## 摘要\n\n核心结论。", source.extractedPath);
 		const indexPath = join(root, "wiki", "index.md");
 		const existing = `${readFileSync(indexPath, "utf8").trimEnd()}\n\n## Custom\n- Keep me\n`;
 		writeFileSync(indexPath, existing, "utf8");
@@ -165,7 +165,7 @@ describe("L2 wiki maintenance", () => {
 			title: `资料 ${i}`,
 			contentHash: `hash_${i}`,
 		}));
-		const pagePaths = entries.map((item) => createSourcePage(root, item, `## 摘要\n\n内容 ${item.id}`, item.extractedPath));
+		const pagePaths = await Promise.all(entries.map((item) => createSourcePage(root, item, `## 摘要\n\n内容 ${item.id}`, item.extractedPath)));
 
 		await Promise.all(entries.map((item, idx) => upsertManifestAsync(root, { ...item, wikiPages: [pagePaths[idx]] })));
 		await Promise.all(pagePaths.map((pagePath) => updateIndexAfterIngestAsync(root, [pagePath])));

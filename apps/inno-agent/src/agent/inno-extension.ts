@@ -13,7 +13,7 @@ import { toolObj } from "../shared/define-inno-tool.js";
 import { createBashEnvSpawnHook } from "../utils/subprocess-env.js";
 import { setDefaultModel, updateConfigAsync } from "../config.js";
 import { createDefaultCapabilities } from "../bootstrap/default-capabilities.js";
-import type { AgentCapabilityFactory } from "./capabilities.js";
+import type { AgentCapabilityFactory, WorkerHostServices } from "./capabilities.js";
 import type { ConfigHolder } from "./config-holder.js";
 import type { UnoCaller } from "./office-tools.js";
 import type { PermissionBridge } from "./permission-bridge.js";
@@ -112,10 +112,8 @@ export interface InnoExtensionDeps {
 	/** Optional scoped bridges (defaults to process singletons in single-process mode). */
 	questionBridge?: QuestionBridge;
 	permissionBridge?: PermissionBridge;
-	/** Disable in-worker L3 turn_end indexing when Master owns serialized L3 writes. */
-	disableL3TurnIndexing?: boolean;
-	/** Optional L2 retrieval-index writer override (HostRpc proxy in worker-pool mode). */
-	l2IndexWriter?: import("./tools/l2-tools.js").L2IndexWriter;
+	/** Present only in Agent Workers. Master owns the shared databases and plugin settings. */
+	workerHost?: WorkerHostServices;
 	/** Per-turn immutable workspace snapshot supplied by Master in worker-pool mode. */
 	getTurnWorkspaceSnapshot?: () => TurnWorkspaceSnapshot | null;
 	/** Fail closed in workspace guards when active workspace context is unavailable (worker-pool mode). */
@@ -211,7 +209,7 @@ export function createInnoExtension(
 			onSkillsChanged: deps?.onSkillsChanged,
 			getActiveWorkspaceDir: () => resolveActiveWorkspaceDirAsync(paths, deps),
 			getAllowedReadDirs: () => resolveAllowedReadDirs(paths, deps),
-			l2IndexWriter: deps?.l2IndexWriter,
+			workerHost: deps?.workerHost,
 		});
 
 		// Strip Inno/PI runtime boundary env vars (Layer A) and parent-only

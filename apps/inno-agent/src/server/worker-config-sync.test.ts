@@ -38,6 +38,17 @@ describe("createWorkerConfigSyncTracker", () => {
 		vi.clearAllMocks();
 	});
 
+	it("retires workers on a mode-only change before another turn can use stale rules", () => {
+		const markWorkersStale = vi.fn();
+		const tracker = createWorkerConfigSyncTracker({
+			getMcpHub: () => null,
+			getWorkerPool: () => ({ markWorkersStale }) as never,
+		});
+		tracker.setPoolExtensionBaseline(baseConfig({ plugins: { permissionSystem: { mode: "auto" } } }), true);
+		tracker.onConfigSync(baseConfig({ plugins: { permissionSystem: { mode: "default" } } }));
+		expect(markWorkersStale).toHaveBeenCalledOnce();
+	});
+
 	it("skips worker syncConfig on UI-only config updates but syncs on thinking level changes", () => {
 		const tracker = createWorkerConfigSyncTracker({ getMcpHub: () => null, getWorkerPool: () => null });
 		const initial = baseConfig();

@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -170,7 +170,7 @@ describe("literature review extension adapter", () => {
 	});
 
 	it("writes isolated remote-only upstream configuration and normalizes embeddings URLs", async () => {
-		const configPath = prepareLiteratureReviewEnvironment(makeConfig(), {
+		const configPath = await prepareLiteratureReviewEnvironment(makeConfig(), {
 			configDir: join(home, "config"),
 			dataDir: join(home, "data"),
 			workspaceDir: join(home, "workspace"),
@@ -189,6 +189,13 @@ describe("literature review extension adapter", () => {
 		expect(process.env.PI_LITERATURE_REVIEW_HOME).toBe(join(home, "data", "literature-review"));
 		expect(process.env.PI_LITERATURE_REVIEW_EMBED_URL).toBe("https://embed.example.com");
 		expect(upstreamEmbeddingBaseUrl("https://example.com/api/v1/")).toBe("https://example.com/api");
+	});
+
+	it("only binds environment variables in a Worker, leaving config persistence to Master", async () => {
+		const paths = { configDir: join(home, "config"), dataDir: join(home, "data"), workspaceDir: home };
+		const configPath = await prepareLiteratureReviewEnvironment(makeConfig(), paths, { managedByHost: true });
+		expect(process.env.PI_LITERATURE_REVIEW_EMBED_URL).toBe("https://embed.example.com");
+		expect(existsSync(configPath)).toBe(false);
 	});
 
 	it("does not load anything when the integration is disabled", async () => {

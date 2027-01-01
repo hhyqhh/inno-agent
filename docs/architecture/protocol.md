@@ -27,6 +27,12 @@
 
 ---
 
+### 文件保存与冲突处理
+
+- `GET /api/workspace/file` 的文本响应和 `GET /api/wiki/page` 返回原始内容的 SHA-256 摘要 `contentHash`。保存时将打开文件时的摘要作为 `expectedContentHash` 提交。版本不匹配返回 `409 FILE_CHANGED`，编辑器保留草稿。
+- `PUT /api/workspace/file` 的 JSON 请求必须且只能提供字符串 `content` 或 `contentBase64` 之一。显式 `content: ""` 表示清空文件。二进制流仍使用 `application/octet-stream`。仅提供 `expectedUpdatedAt` 时校验修改时间，摘要优先。成功响应携带新摘要，`createOnly` 碰到同名文件时返回 `409 FILE_EXISTS`。
+- `PUT /api/wiki/page` 接受可选的 `expectedContentHash`，带摘要保存成功后返回新摘要。两类端点继续支持旧客户端省略版本条件，此时无法检测打开后、提交前发生的编辑。
+
 ## 2. 对话流式主链路与断线重放
 
 ### 2.1 提交与订阅
@@ -37,6 +43,8 @@
 | `POST /api/jobs/:id/run/stream` | 手动流式执行定时 Agent 任务 | 复用同一 `TurnOrchestrator` + `StreamRegistry` 流契约（`stream_state` 起步、互动策略 `interactive`）；拒绝提醒类任务（`400`），断线重连走 `GET /api/chat/events/:id`，中止走 `POST /api/chat/:sessionId/:turnId/abort`，并在 `executeJob()` 结算后关闭 SSE |
 | `GET /api/chat/events/:id` | 订阅或断线重连 SSE 流 | 查询参数 `turnId` 与非负整数 `after`；按 `after` 重放 `StreamRegistry` 内存环形历史并接续实时推送，在 `done` / `error` / `aborted` 后结束连接 |
 | `POST /api/chat` | 非流式同步问答 | 无头调用；遇到 `ask` 权限或提问卡按 fail-closed 策略处理 |
+
+长轮次会合并历史中的连续增量。若 `after` 落在一个仍保留的合并块中，服务端只重放其未消费的文本、思考内容或工具参数，沿用块末尾的 `eventId`。内存历史仍有容量和保留时间上限。
 
 ### 2.2 `StreamEventEnvelope` 与 `ChatStreamEvent`
 
@@ -82,7 +90,7 @@
 - **权限决策策略（Fail-Closed）**：
   - 决策枚举：`allow_once` | `allow_session` | `deny`；
   - 缺少绑定 turn、超时或取消一律返回 `deny`（附带可供 Agent 自我纠正的说明）；
-  - `allow_session` 仅在 Master 进程内存中按 `(surface, value)` 缓存，重启后重新询问；跨重启幂等记录落 `state.db` 的 `operation_ledger`（`PermissionBridgePersistence` / `QuestionBridgePersistence`）。
+  - `allow_session` 仅在 Master 进程内存中按 `(sessionId, surface, value)` 缓存，重启后重新询问；跨重启幂等记录落 `state.db` 的 `operation_ledger`（`PermissionBridgePersistence` / `QuestionBridgePersistence`）。
 
 ---
 
@@ -104,7 +112,7 @@ Master（`WorkerPoolExecutor`）与子进程（`worker-entry.ts`）通过 Node `
 | **Worker → Master** | `turn:steer_result` / `turn:cancel_steer_result` / `session:op_result` / `config:sync_result` | 返回异步控制及带 `reqId` 的 `config:sync`（`ok` / `error`）操作结果 |
 | **Worker → Master** | `subagent:rpc_result` / `subagent:event` | 返回经路径脱敏与 64 KB 裁剪的 `subagent:rpc` 结果及轻量生命周期提示（`async_started` / `child_status` / `async_complete` / `process_terminal` / `foreground_lifecycle`） |
 | **Worker → Master** | `bridge:question_ask` / `bridge:permission_ask` | 请求 Master 向对应 `(sessionId, turnId)` 推送提问或审批卡片 |
-| **Worker → Master** | `host_rpc:call` | 代理调用 Master 共享服务：`uno`、`channel`、`host_tool`、`mcp`、`config`、`skills`、`l2`（`indexPageByPath` / `reconcile` 单写收归 Master）、`l3`、`mcp_status` |
+| **Worker → Master** | `host_rpc:call` | 代理调用 Master 共享服务：`uno`、`channel`、`host_tool`、`mcp`、`config`、`skills`（含 `extractSessionTrace`）、`l2`（`search` / `indexPageByPath` / `reconcile`）、`l3`（`recall` / `searchLexical`）、`mcp_status` |
 
 ### 并发与生命周期约定
 

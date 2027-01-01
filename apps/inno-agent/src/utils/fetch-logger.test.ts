@@ -8,7 +8,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 /**
  * Privacy tests for the LLM fetch logger (issue #162): by default, request
  * and response bodies must NOT be written to the log file — only metadata.
- * LOG_LLM_BODY=1 opts back into (truncated) body logging.
+ * Even a legacy LOG_LLM_BODY=1 environment must not disclose content.
  *
  * The logger resolves its log directory lazily from INNO_DATA_DIR on each
  * write, so pointing that env var at a tmp dir captures this file's output.
@@ -90,7 +90,7 @@ describe("fetch logger privacy", () => {
 		expect(log).not.toContain('"responseBody"');
 	});
 
-	it("logs truncated bodies when LOG_LLM_BODY=1", async () => {
+	it("keeps logs metadata-only with a legacy LOG_LLM_BODY=1 environment", async () => {
 		process.env.LOG_LLM_BODY = "1";
 		try {
 			await fetch(`${baseUrl}/v1/chat/completions`, {
@@ -100,10 +100,9 @@ describe("fetch logger privacy", () => {
 			});
 
 			const log = await waitForLog((l) => (l.match(/RESP ←/g) ?? []).length >= 2);
-			expect(log).toContain(BODY_MARKER);
-			// Even when LOG_LLM_BODY=1 is enabled, value-level secret redaction still scrubs API keys.
+			expect(log).not.toContain(BODY_MARKER);
 			expect(log).not.toContain(SECRET_TOKEN);
-			expect(log).toContain("[REDACTED]");
+			expect(log).toContain("requestBodyBytes");
 		} finally {
 			delete process.env.LOG_LLM_BODY;
 		}
@@ -119,7 +118,7 @@ describe("fetch logger privacy", () => {
 		expect(isLlmApiUrl("https://open.feishu.cn/open-apis/im/v1/messages")).toBe(false);
 	});
 
-	it("truncates oversized streaming responses in logs without truncating the caller response", async () => {
+	it("never samples streaming responses or truncates the caller response", async () => {
 		process.env.LOG_LLM_BODY = "1";
 		try {
 			const res = await fetch(`${baseUrl}/v1/responses/large`, {
@@ -130,8 +129,9 @@ describe("fetch logger privacy", () => {
 			const callerBody = await res.text();
 			expect(callerBody.length).toBeGreaterThan(6000);
 
-			const log = await waitForLog((l) => l.includes("/v1/responses/large") && l.includes("...[truncated]"));
-			expect(log).toContain("...[truncated]");
+			const log = await waitForLog((l) => l.includes("/v1/responses/large"));
+			expect(log).toContain("/v1/responses/large");
+			expect(log).not.toContain("x".repeat(60));
 		} finally {
 			delete process.env.LOG_LLM_BODY;
 		}

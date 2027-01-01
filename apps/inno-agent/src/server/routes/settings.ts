@@ -473,26 +473,25 @@ export function registerSettingsRoutes(app: HttpApp, ctx: SettingsRouteContext) 
 		if (hasMode && mode !== "default" && mode !== "auto" && mode !== "yolo") {
 			return honoJson(c, 400, { error: "mode must be one of: default, auto, yolo" });
 		}
-		const updatedConfig = await configStore.mutate((current) => ({
-			...current,
-			plugins: {
-				...current.plugins,
-				permissionSystem: {
-					...current.plugins?.permissionSystem,
-					...(hasEnabled ? { enabled: body.enabled as boolean } : {}),
-					...(hasMode ? { mode: mode as PermissionPolicyMode } : {}),
+		const selectedMode = hasMode ? mode as PermissionPolicyMode : undefined;
+		let updatedConfig: InnoConfig;
+		try {
+			updatedConfig = await configStore.mutate((current) => ({
+				...current,
+				plugins: {
+					...current.plugins,
+					permissionSystem: {
+						...current.plugins?.permissionSystem,
+						...(hasEnabled ? { enabled: body.enabled as boolean } : {}),
+						...(selectedMode ? { mode: selectedMode } : {}),
+					},
 				},
-			},
-		}));
-		if (hasMode) {
-			try {
-				await writePermissionPolicyConfigAsync(paths.configDir, mode as PermissionPolicyMode);
-			} catch (err) {
-				logger.warn({ err }, "failed to write permission policy config");
-				return honoJson(c, 500, { error: "Failed to write permission policy config" });
-			}
-			ctx.scheduleSkillsReload();
+			}), selectedMode ? () => writePermissionPolicyConfigAsync(paths.configDir, selectedMode) : undefined);
+		} catch {
+			logger.warn("Failed to commit permission settings");
+			return honoJson(c, 500, { error: "Failed to write permission policy config" });
 		}
+		if (selectedMode) ctx.scheduleSkillsReload();
 		return honoJson(c, 200, await buildSafeSettings(updatedConfig));
 	});
 

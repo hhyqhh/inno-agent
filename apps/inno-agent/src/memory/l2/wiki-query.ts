@@ -161,7 +161,10 @@ function queryWiki(l2DataDir: string, query: string): string {
  * Query wiki via indexed retrieval (BM25 + graph), falling back to
  * the substring {@link queryWiki} when the index store is unavailable.
  */
-export async function queryWikiHybridDetailed(l2Memory: L2Memory, query: string): Promise<WikiQueryDetailedResult> {
+export async function queryWikiHybridDetailed(
+	l2Memory: Pick<L2Memory, "dataDir" | "search">,
+	query: string,
+): Promise<WikiQueryDetailedResult> {
 	const l2DataDir = l2Memory.dataDir;
 	const trimmed = (query ?? "").trim();
 

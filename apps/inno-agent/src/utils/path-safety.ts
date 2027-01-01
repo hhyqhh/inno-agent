@@ -18,8 +18,9 @@
  * throws, which fails closed.
  */
 
-import { constants, lstatSync, realpathSync } from "node:fs";
-import { lstat, mkdir, open, realpath, stat, type FileHandle } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
+import { constants, lstatSync, realpathSync, type Stats } from "node:fs";
+import { link, lstat, mkdir, open, realpath, rename, stat, unlink, type FileHandle } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
 export function isWithin(root: string, target: string): boolean {
@@ -175,6 +176,8 @@ export type ContainedFileOpenMode = "read" | "write" | "create" | "readwrite";
 export interface OpenContainedFileOptions {
 	/** Create missing intermediate directories inside `baseDir` (only for `"write"` / `"create"`). */
 	createParents?: boolean;
+	/** Applied only on creation, before any bytes are visible. */
+	createMode?: number;
 	signal?: AbortSignal;
 }
 
@@ -262,7 +265,7 @@ export async function openContainedFileAsync(
 
 	let handle: FileHandle;
 	try {
-		handle = await open(real, flags);
+		handle = await open(real, flags, options.createMode);
 	} catch (err) {
 		if ((err as NodeJS.ErrnoException).code === "ELOOP") {
 			throw new ContainedFileEscapeError("Refused to follow symlink during file open");
@@ -314,28 +317,105 @@ export async function readContainedFileAsync(
 	}
 }
 
-/**
- * Write a file inside `baseDir` using `openContainedFileAsync` without
- * truncating before symlink/inode verification completes.
- */
+export class ContainedFileChangedError extends Error {
+	readonly code = "FILE_CHANGED";
+	constructor() {
+		super("File changed during save");
+	}
+}
+
+interface ContainedWriteOptions extends OpenContainedFileOptions {
+	encoding?: BufferEncoding;
+	createOnly?: boolean;
+	requireExisting?: boolean;
+	beforeReplace?: (original: OpenedContainedFile, info: Stats) => Promise<void>;
+}
+
+function sameFile(a: Stats, b: Stats): boolean {
+	return a.dev === b.dev && a.ino === b.ino;
+}
+
+export function isContainedStagingName(name: string): boolean {
+	return /^\.inno-[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}\.tmp$/.test(name);
+}
+
+/** Stage all bytes beside the canonical target so a failed save never modifies the original. */
 export async function writeContainedFileAsync(
 	baseDir: string,
 	userPath: string,
-	data: string | Uint8Array,
-	options: OpenContainedFileOptions & { encoding?: BufferEncoding } = {},
+	data: string | Uint8Array | ((handle: FileHandle) => Promise<void>),
+	options: ContainedWriteOptions = {},
 ): Promise<{ resolvedPath: string; size: number; mtime: Date }> {
-	const bytes = typeof data === "string" ? Buffer.from(data, options.encoding ?? "utf-8") : Buffer.from(data);
-	const opened = await openContainedFileAsync(baseDir, userPath, "write", options);
+	options.signal?.throwIfAborted();
+	const resolvedPath = await resolveContainedPathAsync(baseDir, userPath);
+	if (!resolvedPath) throw new ContainedFileEscapeError();
+	if (options.createParents) await mkdir(dirname(resolvedPath), { recursive: true });
+	const base = await realpath(baseDir);
+	let destination: string;
+	let prior: Stats | undefined;
+	let original: OpenedContainedFile | undefined;
 	try {
-		let offset = 0;
-		while (offset < bytes.length) {
-			const res = await opened.handle.write(bytes, offset, bytes.length - offset, offset);
-			offset += res.bytesWritten;
+		if (options.createOnly) {
+			// A collision must be reported even if the existing file is read-only.
+			await lstat(resolvedPath);
+			throw Object.assign(new Error("File already exists"), { code: "EEXIST" });
 		}
-		await opened.handle.truncate(bytes.length);
-		const info = await opened.handle.stat();
-		return { resolvedPath: opened.resolvedPath, size: info.size, mtime: info.mtime };
+		original = await openContainedFileAsync(base, resolvedPath, "readwrite", options);
+	} catch (error) {
+		if (options.requireExisting || (error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+	}
+	if (original) {
+		try {
+			destination = original.realPath;
+			prior = await original.handle.stat();
+			if (!prior.isFile()) throw Object.assign(new Error("Expected a regular file"), { code: "EISDIR" });
+			await options.beforeReplace?.(original, prior);
+		} finally {
+			await original.handle.close();
+		}
+	} else {
+		destination = join(await realpath(dirname(resolvedPath)), basename(resolvedPath));
+	}
+	if (!isWithin(base, destination)) throw new ContainedFileEscapeError();
+	const temp = join(dirname(destination), `.inno-${randomUUID()}.tmp`);
+	const staged = await openContainedFileAsync(base, temp, "create", { createMode: 0o600 });
+	let publishedByRename = false;
+	try {
+		let info: Stats;
+		try {
+			if (typeof data === "function") await data(staged.handle);
+			else await staged.handle.writeFile(data, { encoding: options.encoding, signal: options.signal });
+			const mode = prior ? prior.mode & 0o777 : (options.createMode ?? 0o666) & ~process.umask();
+			await staged.handle.chmod(mode);
+			await staged.handle.sync();
+			info = await staged.handle.stat();
+		} finally {
+			await staged.handle.close();
+		}
+
+		// Recheck aliases and file identity after a potentially long streaming write.
+		const [realTemp, stagedInfo, parent] = await Promise.all([realpath(temp), lstat(temp), realpath(dirname(destination))]);
+		if (realTemp !== staged.realPath || parent !== dirname(destination) || !sameFile(stagedInfo, info)) {
+			throw new ContainedFileEscapeError();
+		}
+		options.signal?.throwIfAborted();
+		if (prior) {
+			const [current, target] = await Promise.all([lstat(destination), realpath(resolvedPath)]);
+			if (target !== destination || !sameFile(prior, current) || prior.size !== current.size
+				|| prior.mtimeMs !== current.mtimeMs || prior.ctimeMs !== current.ctimeMs) {
+				throw new ContainedFileChangedError();
+			}
+			await rename(temp, destination);
+			publishedByRename = true;
+		} else {
+			// Atomic no-replace, even if another writer created the destination during staging.
+			if (await realpath(dirname(resolvedPath)) !== parent) throw new ContainedFileEscapeError();
+			await link(temp, destination);
+		}
+		return { resolvedPath, size: info.size, mtime: info.mtime };
 	} finally {
-		await opened.handle.close();
+		if (!publishedByRename && await realpath(temp).catch(() => null) === staged.realPath) {
+			await unlink(temp).catch(() => { /* A successful hard-link commit is already visible. */ });
+		}
 	}
 }

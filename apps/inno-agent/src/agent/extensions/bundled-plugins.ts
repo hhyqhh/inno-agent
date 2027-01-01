@@ -17,7 +17,8 @@ import {
 	type PermissionAskDetails,
 	type PermissionBridge,
 } from "../permission-bridge.js";
-import { ensurePermissionSystemConfig, INNO_WEB_AUTHORIZER_NAME, resolvePluginFile } from "../permission-system-config.js";
+import { assertManagedPermissionModeAsync, ensurePermissionSystemConfigAsync, INNO_WEB_AUTHORIZER_NAME, resolvePluginFile } from "../permission-system-config.js";
+import type { WorkerHostServices } from "../capabilities.js";
 import { getSharedPluginLoader, importTsPlugin } from "../plugin-loader.js";
 import { syncProvidersForSubagentsAsync } from "../provider-sync.js";
 import { questionBridge as defaultQuestionBridge, type QuestionBridge } from "../question-bridge.js";
@@ -32,6 +33,7 @@ export interface SubagentEventBus {
 }
 
 export interface BundledPluginsDeps {
+	workerHost?: WorkerHostServices;
 	questionBridge?: QuestionBridge;
 	permissionBridge?: PermissionBridge;
 	/** Called after `pi-subagents` registers so host observability bridges can attach to `pi.events`. */
@@ -158,8 +160,13 @@ async function registerPermissionSystemPlugin(
 	configHolder: ConfigHolder,
 	paths: RuntimePaths,
 	pBridge: PermissionBridge,
+	managedByHost: boolean,
 ): Promise<void> {
-	ensurePermissionSystemConfig(paths.configDir);
+	if (managedByHost) {
+		await assertManagedPermissionModeAsync(paths.configDir, configHolder.current.plugins?.permissionSystem?.mode ?? "default");
+	} else {
+		await ensurePermissionSystemConfigAsync(paths.configDir, configHolder.current.plugins?.permissionSystem?.mode);
+	}
 	const permExtensionEntry = resolvePluginFile(import.meta.url, "@gotgenes/pi-permission-system", "src/index.ts");
 	const permServiceEntry = resolvePluginFile(import.meta.url, "@gotgenes/pi-permission-system", "src/service.ts");
 	const [mod, serviceMod] = await Promise.all([
@@ -287,10 +294,11 @@ export async function registerBundledPlugins(
 	const config = configHolder.current;
 	const qBridge = deps?.questionBridge ?? defaultQuestionBridge;
 	const pBridge = deps?.permissionBridge ?? defaultPermissionBridge;
+	const managedByHost = Boolean(deps?.workerHost);
 
 	if (config.subagents?.enabled) {
 		try {
-			await syncProvidersForSubagentsAsync(config);
+			if (!managedByHost) await syncProvidersForSubagentsAsync(config, paths.configDir);
 			const mod = (await import("pi-subagents")).default as unknown;
 			if (typeof mod === "function") {
 				(mod as (pi: ExtensionAPI) => void)(pi);
@@ -320,7 +328,7 @@ export async function registerBundledPlugins(
 
 	if (config.plugins?.webAccess?.enabled !== false) {
 		try {
-			await ensureWebAccessConfigAsync(paths.configDir);
+			if (!managedByHost) await ensureWebAccessConfigAsync(paths.configDir);
 			const webAccessEntry = "pi-web-access/dist/index.js";
 			const mod = ((await import(webAccessEntry)) as { default?: unknown }).default;
 			if (typeof mod === "function") {
@@ -333,7 +341,7 @@ export async function registerBundledPlugins(
 
 	if (config.plugins?.permissionSystem?.enabled !== false) {
 		try {
-			await registerPermissionSystemPlugin(pi, configHolder, paths, pBridge);
+			await registerPermissionSystemPlugin(pi, configHolder, paths, pBridge, managedByHost);
 		} catch (err) {
 			logger.error({ err }, "Failed to load pi-permission-system extension; installing fail-closed tool guard");
 			installPermissionFailClosedGuard(pi);
@@ -353,7 +361,7 @@ export async function registerBundledPlugins(
 	}
 
 	try {
-		await loadLiteratureReviewExtension(pi, config, paths);
+		await loadLiteratureReviewExtension(pi, config, paths, { managedByHost });
 	} catch (err) {
 		logger.warn({ err }, "Failed to load pi-literature-review extension");
 	}

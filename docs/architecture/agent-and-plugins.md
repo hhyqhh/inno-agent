@@ -23,7 +23,7 @@ Inno Agent builds on `@earendil-works/pi-coding-agent` without modifying the ups
 
 ### Boot-time Network Helpers
 
-- **LLM Fetch Logger (`src/utils/fetch-logger.ts`)**: Wraps `globalThis.fetch` at startup in both `cli.ts` and `server.ts` with request correlation IDs (`seq/unixTimestamp`). Logs metadata only by default; request/response bodies (truncated to 8000/4000 chars) require `LOG_LLM_BODY=1`.
+- **LLM Fetch Logger (`src/utils/fetch-logger.ts`)**: Wraps `globalThis.fetch` at startup in both `cli.ts` and `server.ts` with request correlation IDs (`seq/unixTimestamp`). Logs only URL origin and path, size metadata where available, status and timing. Request and response bodies are never sampled.
 - **Proxy Bypass (`src/utils/proxy-bypass.ts`)**: Updates `NO_PROXY` at startup for providers configured with `bypassProxy: true`.
 
 ---
@@ -39,6 +39,10 @@ Compiled plugins (`pi-smart-compact`, `pi-web-access`, `pi-subagents`) load via 
 - Modes (`plugins.permissionSystem.mode`): `default` / `auto` / `yolo`. Updating via `PUT /api/settings/permissions` writes the policy file asynchronously and triggers a resource reload (`config:sync` in `worker-pool`). See [permissions-and-sandbox.md](../features/permissions-and-sandbox.md).
 
 ### Extension Lifecycle (`worker-pool`)
+
+Master prepares PI and plugin files before publishing a configuration snapshot. Workers read the effective PI settings into an in-memory `SettingsManager` so model and thinking-level changes stay local. Malformed files are left untouched when initializing `defaultTools` and provider timeouts.
+
+Master tracks the Providers it exports for subagents with `__inno_managed` on individual entries in `models.json`. Deleting a managed Provider or disabling subagents removes the managed copies, including credentials. User entries survive. A legacy file-wide marker alone cannot establish ownership of a deleted Provider. Review legacy entries manually if the original Provider has already been removed from `config.json`.
 
 - Via `GET /api/plugins` (`server/routes/plugins.ts`), `office-engine`, `computer-use`, and `codemode` report `activation: "session-reload"` and `restartRequired: false`. `server-app.ts` tracks a worker extension fingerprint (`officeEngine`, `computerUse`, `codemode`, `smartCompact`, `literatureReview`, `todo`, `webAccess`, `permissionSystem`, `subagents`) inside `configStore.onSync` and invokes `WorkerPoolExecutor.markWorkersStale()`, immediately recycling idle workers and retiring busy workers after their active turn; `worker-entry.ts` also syncs LibreOffice configured paths on init/`config:sync`, while `McpHub.reload()` already handles `mcp.enabled` changes.
 

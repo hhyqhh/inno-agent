@@ -11,7 +11,7 @@
 | **Execution Mode（执行模式）** | 服务端统一采用 `worker-pool` 多进程池（`WorkerPoolExecutor` + `TurnOrchestrator`），提供按会话隔离的并发执行与崩溃恢复（旧 `in-process` 单队列模式已退役） | 把已退役的 `in-process` 单队列当成现行模式 |
 | **Master（主控进程）** | 运行 `server-app.ts` 的唯一控制面进程，持有 HTTP/SSE、WebSocket 终端、`StateDb`、`ChannelRegistry`、`CronScheduler`、`PiMcpAdapterHub` 与 `UnoSidecar`；也是所有持久化 Sidecar 与 `state.db` 的唯一写入者 | — |
 | **Agent Worker（代理工作进程）** | 由 `WorkerPoolExecutor` 通过 `child_process.fork()` 派生的隔离执行子进程（`worker-entry.ts`），按 `sessionId` 亲和调度并执行 turn 与会话内工具 | 子代理（Subagent）——那是模型工具级概念 |
-| **HostRpc** | Worker 通过 IPC 回调 Master 执行宿主机共享资源（`uno`、`channel`、`host_tool`、`mcp`、`config`、`skills`、`l3`、`mcp_status`）的唯一代理通道 | 直接在 Worker 重连或直写共享资源 |
+| **HostRpc** | Worker 通过 IPC 回调 Master 执行宿主机共享资源（`uno`、`channel`、`host_tool`、`mcp`、`config`、`skills`、`l2`、`l3`、`mcp_status`）的唯一代理通道 | 直接在 Worker 重连或直写共享资源 |
 | **TurnOrchestrator（轮次编排器）** | Web、IM 渠道与 Cron 调度共用的轮次调度与事件归一化入口（`turn-orchestrator.ts`） | 各路由/渠道各自维护一套编排循环 |
 | **StateDb（本地状态库）** | 位于 `<dataDir>/state.db` 的统一 SQLite 数据库（`storage/state-db.ts`），承载 `StreamRegistry` 轮次账本、崩溃恢复记录、`operation_ledger`、会话元数据缓存与工作区访问记录；**不是第四层记忆** | L4 记忆 |
 | **Session Reload（会话重载）** | 热刷新配置或技能后等待当前 turn 结算再重建 Worker/运行时上下文（不中断正在运行的轮次） | 进程整重启（Process Restart） |

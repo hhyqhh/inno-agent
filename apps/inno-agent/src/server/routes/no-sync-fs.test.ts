@@ -48,6 +48,7 @@ describe("request-path sync I/O guard", () => {
 	const checkedFiles = [
 		...routeFiles,
 		join(SERVER_DIR, "http-app.ts"),
+		join(SERVER_DIR, "config-store.ts"),
 		join(SERVER_DIR, "http-helpers.ts"),
 		join(SERVER_DIR, "hono-helpers.ts"),
 		join(SERVER_DIR, "sse.ts"),
@@ -73,6 +74,8 @@ describe("request-path sync I/O guard", () => {
 	];
 
 	const BANNED_SYNC_CONFIG_HELPERS = [
+		"loadConfig",
+		"getConfigFileRevision",
 		"writePermissionPolicyConfig",
 		"getWebAccessSettingsView",
 		"updateWebAccessSettings",
@@ -134,7 +137,7 @@ describe("request-path sync I/O guard", () => {
 
 	it("forbids importing synchronous config helpers in HTTP route handlers", () => {
 		const violations: string[] = [];
-		for (const filePath of routeFiles) {
+		for (const filePath of [...routeFiles, join(SERVER_DIR, "config-store.ts")]) {
 			const cleaned = stripComments(readFileSync(filePath, "utf-8"));
 			const matches = [...cleaned.matchAll(BANNED_SYNC_HELPER_PATTERN)].map((m) => m[1]);
 			if (matches.length > 0) {

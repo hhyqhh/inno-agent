@@ -38,7 +38,9 @@ describe("render_openui timeline", () => {
 		expect(view.getByText(intro).compareDocumentPosition(plot()!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 		expect(plot()?.querySelector("polyline")?.getAttribute("points")?.split(" ")).toHaveLength(41);
 		const nextX = () => plot()?.querySelectorAll("circle")[1]?.getAttribute("cx");
-		expect(nextX()).toBe("210");
+		// The SVG can mount with placeholder coordinates before the renderer
+		// applies both declared slider defaults. Wait for the computed value.
+		await waitFor(() => expect(nextX()).toBe("210"));
 		fireEvent.change(view.container.querySelector("input")!, { target: { value: "0.3" } });
 		await waitFor(() => expect(nextX()).toBe("198"));
 	});

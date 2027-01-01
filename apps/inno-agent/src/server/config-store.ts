@@ -1,33 +1,24 @@
 import {
-	getConfigFileRevision,
-	loadConfig,
+	getConfigFileRevisionAsync,
+	loadConfigAsync,
 	updateConfigAsync,
 	type InnoConfig,
 } from "../config.js";
-import { logger } from "../logger.js";
 
-type ConfigUpdater = (
-	current: InnoConfig,
-) => InnoConfig | void | Promise<InnoConfig | void>;
+type ConfigUpdater = (current: InnoConfig) => InnoConfig | void | Promise<InnoConfig | void>;
+type PrepareCommit = () => Promise<void | (() => Promise<void>)>;
 
-/**
- * Single authoritative owner of InnoConfig reads and serialized writes within
- * the server process. Eliminates ad-hoc `let config` + `setConfig` overrides
- * across routes so concurrent async handlers cannot clobber each other.
- */
 export interface ConfigStore {
-	/** Load the initial config from backing storage (called once at bootstrap). */
-	load(): InnoConfig;
-	/** Return the current config, reloading from disk if modified externally. */
+	/** Read or refresh the authoritative snapshot before entering request handlers. */
+	load(): Promise<InnoConfig>;
+	/** A synchronous snapshot, with no filesystem access. */
 	get(): InnoConfig;
-	/**
-	 * Apply `updater` strictly after all prior mutations, under a cross-process
-	 * file lock on disk-backed stores, and sync the resulting config to runtime.
-	 */
-	mutate(updater: ConfigUpdater): Promise<InnoConfig>;
+	/** Prepare any dependent policy within the same queue and roll it back if config commit fails. */
+	mutate(updater: ConfigUpdater, prepare?: PrepareCommit): Promise<InnoConfig>;
 }
 
 export interface FileConfigStoreOptions {
+	beforePublish?: (next: InnoConfig, previous?: InnoConfig) => Promise<void>;
 	onSync?: (config: InnoConfig) => void;
 }
 
@@ -35,52 +26,60 @@ export function createFileConfigStore(
 	configPath: string,
 	options: FileConfigStoreOptions = {},
 ): ConfigStore {
-	let cached!: InnoConfig;
-	let loaded = false;
+	let cached: InnoConfig | undefined;
 	let revision = "";
-	let mutationChain: Promise<void> = Promise.resolve();
+	let chain = Promise.resolve();
+	let loading: Promise<InnoConfig> | undefined;
 
-	const sync = (next: InnoConfig) => {
-		options.onSync?.(next);
-	};
+	function enqueue(run: () => Promise<InnoConfig>) {
+		const promise = chain.then(run);
+		chain = promise.then(() => undefined, () => undefined);
+		return promise;
+	}
+
+	async function publish(next: InnoConfig, nextRevision: string, notify: boolean) {
+		await options.beforePublish?.(next, cached);
+		cached = next;
+		revision = nextRevision;
+		if (notify) options.onSync?.(next);
+		return next;
+	}
 
 	return {
-		load(): InnoConfig {
-			cached = loadConfig(configPath);
-			revision = getConfigFileRevision(configPath);
-			loaded = true;
-			return cached;
-		},
-
-		get(): InnoConfig {
-			if (!loaded) {
-				return this.load();
-			}
-			const diskRevision = getConfigFileRevision(configPath);
-			if (diskRevision !== "missing" && diskRevision !== revision) {
-				try {
-					cached = loadConfig(configPath);
-					revision = diskRevision;
-					sync(cached);
-				} catch (err) {
-					logger.warn({ err }, "[config-store] failed to reload externally modified config.json; keeping cached copy");
-				}
-			}
-			return cached;
-		},
-
-		mutate(updater: ConfigUpdater): Promise<InnoConfig> {
-			const run = mutationChain.then(async () => {
-				const fallback = loaded ? cached : undefined;
-				const next = await updateConfigAsync(configPath, updater, fallback);
-				cached = next;
-				loaded = true;
-				revision = getConfigFileRevision(configPath);
-				sync(next);
-				return next;
+		load() {
+			if (loading) return loading;
+			const pending = enqueue(async () => {
+				const diskRevision = await getConfigFileRevisionAsync(configPath);
+				if (cached && (diskRevision === revision || diskRevision === "missing")) return cached;
+				const next = await loadConfigAsync(configPath);
+				return publish(next, diskRevision, Boolean(cached));
+			}).finally(() => {
+				if (loading === pending) loading = undefined;
 			});
-			mutationChain = run.then(() => undefined, () => undefined);
-			return run;
+			loading = pending;
+			return pending;
+		},
+		get() {
+			if (!cached) throw new Error("Configuration has not been loaded");
+			return cached;
+		},
+		mutate(updater, prepare) {
+			loading = undefined;
+			return enqueue(async () => {
+				let rollback: (() => Promise<void>) | undefined;
+				let next: InnoConfig;
+				try {
+					next = await updateConfigAsync(configPath, async (current) => {
+						const draft = await updater(current);
+						rollback = (await prepare?.()) || undefined;
+						return draft;
+					}, cached);
+				} catch (err) {
+					await rollback?.();
+					throw err;
+				}
+				return publish(next, await getConfigFileRevisionAsync(configPath), true);
+			});
 		},
 	};
 }
@@ -97,11 +96,12 @@ export function createMemoryConfigStore(
 	let mutationChain: Promise<void> = Promise.resolve();
 
 	return {
-		load: () => current,
+		load: async () => current,
 		get: () => current,
-		mutate(updater: ConfigUpdater): Promise<InnoConfig> {
+		mutate(updater: ConfigUpdater, prepare?: PrepareCommit): Promise<InnoConfig> {
 			const run = mutationChain.then(async () => {
 				const draft = await updater(current);
+				await prepare?.();
 				current = draft ?? current;
 				options.onSync?.(current);
 				return current;

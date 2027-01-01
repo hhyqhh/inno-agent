@@ -200,11 +200,3 @@ export async function closeL3MemoryAsync(l3DataDir: string): Promise<void> {
 	registry.delete(l3DataDir);
 	await mem.closeAsync();
 }
-
-/** Close and drop every open L3Memory singleton (e.g. worker shutdown). */
-export function closeAllL3Memory(): void {
-	for (const [dir, mem] of registry) {
-		mem.close();
-		registry.delete(dir);
-	}
-}

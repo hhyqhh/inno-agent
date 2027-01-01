@@ -187,8 +187,17 @@ export function writeJson<T>(filePath: string, data: T, options?: JsonWriteOptio
  * (unique tmp + rename). Used to compact live-state logs such as dedupe.jsonl,
  * where rotation is unsafe (it would drop still-live entries).
  */
+function serializeJsonl(records: readonly unknown[]): string {
+	return records.map((record) => JSON.stringify(record)).join("\n") + (records.length ? "\n" : "");
+}
+
 export function writeJsonl<T>(filePath: string, records: T[]): void {
-	writeTextSyncAtomic(filePath, records.map((r) => JSON.stringify(r)).join("\n") + (records.length > 0 ? "\n" : ""));
+	writeTextSyncAtomic(filePath, serializeJsonl(records));
+}
+
+/** Atomic snapshot replacement. Read-modify-write callers hold the file lock. */
+export function writeJsonlAsync<T>(filePath: string, records: T[]): Promise<void> {
+	return writeTextAsync(filePath, serializeJsonl(records));
 }
 
 /**
@@ -361,12 +370,34 @@ export async function readTextAsync(filePath: string, defaultValue = ""): Promis
 	}
 }
 
-export async function readJsonAsync<T>(filePath: string, defaultValue: T): Promise<T> {
-	const raw = await readTextAsync(filePath);
-	if (!raw) return defaultValue;
+export class InvalidJsonError extends Error {
+	constructor() {
+		// JSON.parse errors can quote the source, including credentials.
+		super("Invalid JSON in persisted file");
+	}
+}
+
+/** Only absence is safe to initialize. A damaged snapshot must survive a failed mutation. */
+export async function readJsonStrictAsync<T>(filePath: string, defaultValue: T): Promise<T> {
+	let raw: string;
+	try {
+		raw = await readFile(filePath, "utf-8");
+	} catch (err) {
+		if ((err as NodeJS.ErrnoException).code === "ENOENT") return defaultValue;
+		throw err;
+	}
 	try {
 		return JSON.parse(raw) as T;
 	} catch {
+		throw new InvalidJsonError();
+	}
+}
+
+export async function readJsonAsync<T>(filePath: string, defaultValue: T): Promise<T> {
+	try {
+		return await readJsonStrictAsync(filePath, defaultValue);
+	} catch (err) {
+		if (!(err instanceof InvalidJsonError)) throw err;
 		warnLogger("failed to parse JSON file");
 		return defaultValue;
 	}
@@ -436,7 +467,7 @@ export async function updateJsonLockedAsync<T>(
 			}
 		}
 		await withFileLockAsync(filePath, async () => {
-			const disk = await readJsonAsync(filePath, defaultValue);
+			const disk = await readJsonStrictAsync(filePath, defaultValue);
 			result = await updater(disk);
 			await writeJsonPayloadAtomic(filePath, serializeJsonPayload(result, options?.compact), options?.mode);
 		}, options?.lock);
@@ -543,7 +574,7 @@ function drainScheduledJsonWrite(filePath: string): Promise<void> {
 			try {
 				let persisted!: unknown;
 				await withFileLockAsync(filePath, async () => {
-					let current = await readJsonAsync(filePath, updates[0]!.defaultValue);
+					let current = await readJsonStrictAsync(filePath, updates[0]!.defaultValue);
 					for (const item of updates) {
 						try {
 							current = item.updater(current);
@@ -566,7 +597,7 @@ function drainScheduledJsonWrite(filePath: string): Promise<void> {
 			} catch (err) {
 				const newer = pendingJsonOps.get(filePath);
 				const superseded = Boolean(newer?.some((op) => op.kind === "write"));
-				const retryable = superseded
+				const retryable = superseded || err instanceof InvalidJsonError
 					? []
 					: updates
 						.map((item) => ({ ...item, attempts: item.attempts + 1 }))

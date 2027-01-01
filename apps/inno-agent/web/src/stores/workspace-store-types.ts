@@ -157,6 +157,7 @@ export interface WorkspaceStoreState {
 	hasUnsavedTextEdits: () => boolean;
 	saveFile: () => Promise<boolean>;
 	createItem: (parentPath: string, name: string, type: "file" | "directory") => Promise<void>;
+	createTextFile: (path: string, content: string) => Promise<void>;
 	renameItem: (oldPath: string, newName: string) => Promise<void>;
 	deleteItem: (path: string) => Promise<void>;
 	moveItem: (sourcePath: string, targetDir: string) => Promise<void>;

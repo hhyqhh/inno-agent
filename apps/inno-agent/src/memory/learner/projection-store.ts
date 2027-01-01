@@ -1,7 +1,7 @@
 import { applyLearningEventToProfile, inferDomain, titleFromConceptId } from "./auto-profile.js";
 import { systemLearnerClock, type LearnerClock } from "./clock.js";
 import { collectLearningEvidence, createLearningEvidenceEvent, type NewLearningEvidence } from "./evidence.js";
-import { loadEventsAsync, loadProfileAsync, recordEventAsync, updateProfileLockedAsync } from "./profile-store.js";
+import { loadEventsAsync, loadProfileAsync, recordEventWithSnapshotAsync, updateProfileLockedAsync } from "./profile-store.js";
 import {
 	applyEvidenceToLinkedMisconception,
 	projectLearnerKnowledge,
@@ -23,9 +23,6 @@ export interface RecordEvidenceOptions {
 	clock?: LearnerClock;
 	conceptName?: string;
 	domain?: string;
-	preserveDiagnosis?: string;
-	preserveNextActions?: string[];
-	preserveMeta?: boolean;
 }
 
 export interface RecordEvidenceResult {
@@ -79,6 +76,12 @@ function stampProjectionMeta(
 	return meta;
 }
 
+/** Older profiles could advance the global cursor past an uncommitted concept. */
+function missingEvidenceEvents(profile: LearnerProfile, events: LearningEvent[]): LearningEvent[] {
+	const applied = new Map(profile.knowledge_states.map((item) => [item.concept_id, new Set(item.evidence_ids)]));
+	return events.filter(({ evidence }) => evidence && !applied.get(evidence.concept_id)?.has(evidence.evidence_id));
+}
+
 /**
  * Append a structured v2 learning evidence event (with dedupe_key guard) and
  * deterministically fold the resulting state-engine projection into `profile.json`.
@@ -89,69 +92,58 @@ export async function recordEvidenceAndProjectAsync(
 	input: NewLearningEvidence,
 	options: RecordEvidenceOptions = {},
 ): Promise<RecordEvidenceResult> {
-	const asOf = (options.clock ?? systemLearnerClock).now();
-
-	if (input.dedupe_key) {
-		const duplicate = (await loadEventsAsync(dataDir)).find((item) => item.dedupe_key === input.dedupe_key);
-		if (duplicate) {
-			const [profile, events] = await Promise.all([loadProfileAsync(dataDir), loadEventsAsync(dataDir)]);
-			const state = projectLearnerKnowledge(profile, events, asOf).find(
-				(item) => item.concept_id === input.concept_id,
-			);
-			return {
-				recorded: false,
-				duplicate: true,
-				event: duplicate,
-				evidence: duplicate.evidence,
-				state,
-				profile,
-			};
-		}
-	}
-
-	const event = createLearningEvidenceEvent(learnerId, input, asOf);
-	const appended = await recordEventAsync(dataDir, event);
-	if (!appended && input.dedupe_key) {
-		const [profile, events] = await Promise.all([loadProfileAsync(dataDir), loadEventsAsync(dataDir)]);
-		const duplicate = events.find((item) => item.dedupe_key === input.dedupe_key) ?? event;
-		const state = projectLearnerKnowledge(profile, events, asOf).find(
-			(item) => item.concept_id === input.concept_id,
-		);
-		return {
-			recorded: false,
-			duplicate: true,
-			event: duplicate,
-			evidence: duplicate.evidence,
-			state,
-			profile,
-		};
-	}
-
+	let recorded = false;
+	let event!: LearningEvent;
 	let projectedState: DerivedKnowledgeState | undefined;
 	const updatedProfile = await updateProfileLockedAsync(dataDir, async (profile) => {
-		const events = await loadEventsAsync(dataDir);
-		const existingState = profile.knowledge_states.find((item) => item.concept_id === input.concept_id);
-		applyLearningEventToProfile(profile, event);
-		if (event.evidence) {
-			applyEvidenceToLinkedMisconception(profile, event.evidence);
+		// Lock order is profile → events, shared with full rebuilds. A crash after
+		// the append leaves immutable evidence for the next write or retry.
+		const asOf = (options.clock ?? systemLearnerClock).now();
+		const candidate = createLearningEvidenceEvent(learnerId, {
+			...input,
+			metadata: {
+				...input.metadata,
+				...(options.conceptName ? { concept_name: options.conceptName } : {}),
+				...(options.domain ? { domain: options.domain } : {}),
+			},
+		}, asOf);
+		const snapshot = await recordEventWithSnapshotAsync(dataDir, candidate);
+		({ recorded, event } = snapshot);
+		const { events } = snapshot;
+		const pending = missingEvidenceEvents(profile, events);
+		const byConcept = new Map<string, LearningEvidence>();
+		for (const item of pending) {
+			const evidence = item.evidence!;
+			if (Date.parse(evidence.occurred_at) > asOf.getTime()) continue;
+			applyLearningEventToProfile(profile, item);
+			applyEvidenceToLinkedMisconception(profile, evidence);
+			byConcept.set(evidence.concept_id, evidence);
 		}
-		const states = projectLearnerKnowledge(profile, events, asOf);
-		projectedState = states.find((item) => item.concept_id === input.concept_id);
-		if (projectedState) {
-			upsertDerivedKnowledgeState(profile, projectedState, {
-				conceptName: options.conceptName ?? existingState?.concept_name ?? titleFromConceptId(input.concept_id),
-				domain: options.domain ?? existingState?.domain ?? inferDomain(input.concept_id),
-			});
-			const target = profile.knowledge_states.find((item) => item.concept_id === input.concept_id);
-			if (target && options.preserveDiagnosis !== undefined) {
-				target.diagnosis = options.preserveDiagnosis;
-			} else if (target && options.preserveMeta && existingState?.diagnosis && input.kind === "manual_override") {
-				target.diagnosis = existingState.diagnosis;
-			}
-			if (target && options.preserveNextActions !== undefined) {
-				target.next_actions = [...options.preserveNextActions];
-			} else if (target && options.preserveMeta && existingState?.next_actions && input.kind === "manual_override") {
-				target.next_actions = [...existingState.next_actions];
+		// Project touched concepts from the same clean prior as rebuild. Seeding
+		// from auto-profile shells would inflate confidence and apply delayed
+		// evidence out of timestamp order. Unrelated manual edits stay intact.
+		const states = projectLearnerKnowledge({
+			...profile,
+			knowledge_states: profile.knowledge_states.filter((state) => !byConcept.has(state.concept_id)),
+		}, events, asOf);
+		projectedState = states.find((item) => item.concept_id === (event.evidence?.concept_id ?? input.concept_id));
+		if (!recorded && byConcept.size === 0) return null;
+		for (const state of states) {
+			const evidence = byConcept.get(state.concept_id);
+			if (!evidence) continue;
+			const prior = profile.knowledge_states.find((item) => item.concept_id === state.concept_id);
+			const metadata = evidence.metadata;
+			state.concept_name = typeof metadata?.concept_name === "string" ? metadata.concept_name : prior?.concept_name ?? state.concept_name;
+			state.domain = typeof metadata?.domain === "string" ? metadata.domain : prior?.domain ?? state.domain;
+			const manual = evidence.kind === "manual_override";
+			const diagnosis = manual && typeof metadata?.diagnosis === "string" ? metadata.diagnosis : prior?.diagnosis;
+			const nextActions = manual && Array.isArray(metadata?.next_actions)
+				? metadata.next_actions.filter((item): item is string => typeof item === "string")
+				: prior?.next_actions;
+			upsertDerivedKnowledgeState(profile, state, { conceptName: state.concept_name, domain: state.domain });
+			if (manual && prior) {
+				if (diagnosis !== undefined) prior.diagnosis = diagnosis;
+				if (nextActions !== undefined) prior.next_actions = [...nextActions];
 			}
 		}
 		stampProjectionMeta(profile, events, asOf);
@@ -159,8 +151,8 @@ export async function recordEvidenceAndProjectAsync(
 	});
 
 	return {
-		recorded: true,
-		duplicate: false,
+		recorded,
+		duplicate: !recorded,
 		event,
 		evidence: event.evidence,
 		state: projectedState,
@@ -211,9 +203,6 @@ export async function recordManualMasteryOverrideAsync(
 			clock: options.clock,
 			conceptName,
 			domain,
-			preserveDiagnosis: input.diagnosis,
-			preserveNextActions: input.nextActions,
-			preserveMeta: true,
 		},
 	);
 }
@@ -393,7 +382,7 @@ export async function rebuildLearnerProfileFromEventsAsync(
 			}
 		}
 
-		stampProjectionMeta(rebuilt, events, asOf);
+		stampProjectionMeta(rebuilt, rawEvents, asOf);
 		return rebuilt;
 	});
 
@@ -410,7 +399,7 @@ export function isProjectionStale(profile: LearnerProfile, events: LearningEvent
 	if (!profile.projection) return events.length > 0;
 	if (profile.projection.schema_version !== 2) return true;
 	if (profile.projection.model_version !== LEARNER_MODEL_VERSION) return true;
-	const latestEventId = events.at(-1)?.event_id;
-	if (latestEventId && profile.projection.last_event_id !== latestEventId) return true;
-	return false;
+	if (profile.projection.last_event_count !== events.length) return true;
+	if (profile.projection.last_event_id !== events.at(-1)?.event_id) return true;
+	return missingEvidenceEvents(profile, events).length > 0;
 }

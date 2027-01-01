@@ -10,10 +10,7 @@
  * request and response log lines can be correlated even when concurrent
  * calls produce interleaved output.
  *
- * Privacy: by default only metadata (URL, status, elapsed time, body sizes)
- * is logged. Request/response bodies — which contain the system prompt,
- * learner profile, user messages and model output — are only logged when
- * LOG_LLM_BODY=1 is set explicitly.
+ * Logs metadata only. Neither payloads nor exception text are safe to persist.
  */
 
 import { logger } from "../logger.js";
@@ -39,24 +36,6 @@ export function isLlmApiUrl(url: string): boolean {
   return LLM_API_PATTERNS.some((p) => url.includes(p));
 }
 
-/** Maximum characters of the request body to log (avoid blowing up log files). */
-const MAX_BODY_LENGTH = 8000;
-
-/** Maximum characters of the response body to log. */
-const MAX_RESPONSE_BODY_LENGTH = 4000;
-
-/**
- * Body logging is opt-in: request bodies contain the system prompt, learner
- * profile, user messages and uploaded document contents, and response bodies
- * contain model output — all of it private learning data that should not sit
- * in `log/server-*.log` by default. Set LOG_LLM_BODY=1 (or "true") to include
- * truncated bodies when actively debugging a provider issue. Read dynamically
- * so the toggle works without a restart (and stays testable).
- */
-function shouldLogBodies(): boolean {
-	return /^(1|true|yes)$/i.test(process.env.LOG_LLM_BODY ?? "");
-}
-
 type FetchFn = typeof globalThis.fetch;
 
 /** Monotonically-increasing sequence number for LLM request correlation. */
@@ -79,7 +58,7 @@ function sanitizeUrlForLog(rawUrl: string): string {
     const parsed = new URL(rawUrl);
     return `${parsed.origin}${parsed.pathname}`;
   } catch {
-    return rawUrl.split("?", 1)[0] ?? rawUrl;
+    return "[invalid URL]";
   }
 }
 
@@ -98,15 +77,10 @@ export function installFetchLogger(): void {
     const startTime = isLlmCall ? Date.now() : 0;
 
     if (isLlmCall) {
-      const bodyStr = extractBodyString(init?.body);
-      // Default: metadata only (see shouldLogBodies). Strip query params/userinfo
-      // from logged URLs so `?key=...` credentials are never persisted to logs.
-      const fields: Record<string, unknown> = { reqId, url: safeUrl, requestBodyBytes: bodyStr.length };
-      if (shouldLogBodies()) {
-        fields.requestBody = bodyStr.length > MAX_BODY_LENGTH
-          ? bodyStr.slice(0, MAX_BODY_LENGTH) + "...[truncated]"
-          : bodyStr;
-      }
+      const body = init?.body;
+      const requestBodyBytes = typeof body === "string" ? Buffer.byteLength(body)
+        : body instanceof ArrayBuffer || ArrayBuffer.isView(body) ? body.byteLength : undefined;
+      const fields = { reqId, url: safeUrl, requestBodyBytes };
       logger.info(fields, `[LLM ${reqId}] REQ → POST ${safeUrl}`);
     }
 
@@ -120,14 +94,8 @@ export function installFetchLogger(): void {
     } catch (err) {
       if (isLlmCall) {
         const elapsedMs = Date.now() - startTime;
-        const error = err instanceof Error
-          ? {
-              name: err.name,
-              message: err.message,
-              stack: err.stack,
-              cause: formatErrorCause(err.cause),
-            }
-          : { name: "Error", message: String(err), stack: undefined };
+        const error = err instanceof Error && (err.name === "TimeoutError" || err.name === "AbortError")
+          ? err.name : "FetchError";
         logger.warn(
           { reqId, url: safeUrl, elapsedMs, error },
           `[LLM ${reqId}] FETCH ERROR after ${elapsedMs}ms`,
@@ -139,9 +107,14 @@ export function installFetchLogger(): void {
     // Log response for LLM API calls
     if (isLlmCall) {
       const elapsedMs = Date.now() - startTime;
-      logResponse(reqId, safeUrl, response, elapsedMs).catch(() => {
-        // Silently ignore logging errors to avoid breaking the caller.
-      });
+      const { status } = response;
+      const level = status >= 400 ? "warn" : "info";
+      const contentLength = response.headers.get("content-length");
+      const responseBodyBytes = contentLength ? Number.parseInt(contentLength, 10) : undefined;
+      logger[level](
+        { reqId, url: safeUrl, status, elapsedMs, responseBodyBytes },
+        "[LLM " + reqId + "] RESP ← " + status + " (" + elapsedMs + "ms)",
+      );
     }
 
     return response;
@@ -160,112 +133,4 @@ function resolveURL(input: Parameters<FetchFn>[0]): string {
     return String((input as { url: unknown }).url);
   }
   return String(input);
-}
-
-function formatErrorCause(cause: unknown): Record<string, unknown> | undefined {
-  if (cause == null) return undefined;
-  if (cause instanceof Error) {
-    return {
-      name: cause.name,
-      message: cause.message,
-      stack: cause.stack,
-      ...("code" in cause ? { code: cause.code } : {}),
-    };
-  }
-  if (typeof cause === "object") {
-    return Object.fromEntries(
-      Object.entries(cause as Record<string, unknown>)
-        .filter(([, value]) => typeof value !== "function"),
-    );
-  }
-  return { message: String(cause) };
-}
-
-function extractBodyString(
-  body: NonNullable<Parameters<FetchFn>[1]>["body"],
-): string {
-  if (body == null) return "";
-  if (typeof body === "string") return body;
-  if (body instanceof Uint8Array || body instanceof ArrayBuffer) {
-    return new TextDecoder().decode(body);
-  }
-  // ReadableStream / FormData / URLSearchParams / Blob — skip.
-  return "[non-text body]";
-}
-
-/**
- * Read at most `maxChars` characters from a cloned response stream, cancelling
- * the cloned reader immediately once the cap is reached so SSE streams are not
- * buffered in full in memory when `LOG_LLM_BODY=1`.
- */
-async function readBoundedResponseText(cloned: Response, maxChars: number): Promise<string> {
-  const reader = cloned.body?.getReader();
-  if (!reader) {
-    const text = await cloned.text();
-    return text.length > maxChars ? text.slice(0, maxChars) + "...[truncated]" : text;
-  }
-  const decoder = new TextDecoder();
-  let collected = "";
-  let truncated = false;
-  try {
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      if (value) {
-        collected += decoder.decode(value, { stream: true });
-        if (collected.length > maxChars) {
-          collected = collected.slice(0, maxChars);
-          truncated = true;
-          await reader.cancel().catch(() => {});
-          break;
-        }
-      }
-    }
-    if (!truncated) {
-      collected += decoder.decode();
-    }
-  } finally {
-    reader.releaseLock();
-  }
-  return truncated ? collected + "...[truncated]" : collected;
-}
-
-async function logResponse(
-  reqId: string,
-  url: string,
-  response: Response,
-  elapsedMs: number,
-): Promise<void> {
-  const status = response.status;
-  let bodyStr = "";
-
-  if (shouldLogBodies()) {
-    try {
-      // Clone so we can sample a bounded prefix without consuming the caller's stream.
-      const cloned = response.clone();
-      bodyStr = await readBoundedResponseText(cloned, MAX_RESPONSE_BODY_LENGTH);
-    } catch {
-      bodyStr = "[unable to read response body]";
-    }
-  } else {
-    // Content-Length keeps response-size observability without reading
-    // (and persisting) the body itself.
-    bodyStr = "";
-  }
-
-  const level = status >= 400 ? "warn" : "info";
-  const elapsed = elapsedMs >= 1000
-    ? `${(elapsedMs / 1000).toFixed(1)}s`
-    : `${elapsedMs}ms`;
-  const fields: Record<string, unknown> = { reqId, url, status, elapsedMs };
-  if (shouldLogBodies()) {
-    fields.responseBody = bodyStr;
-  } else {
-    const contentLength = response.headers.get("content-length");
-    if (contentLength) fields.responseBodyBytes = Number.parseInt(contentLength, 10);
-  }
-  logger[level](
-    fields,
-    `[LLM ${reqId}] RESP ← ${status} (${elapsed})`,
-  );
 }

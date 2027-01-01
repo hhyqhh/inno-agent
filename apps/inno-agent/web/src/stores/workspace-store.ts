@@ -625,7 +625,7 @@ export function createWorkspaceStore() {
 
 			saveFile: async () => {
 				const target = getActivePreviewTab(get());
-				if (!target?.file || target.isSaving) return false;
+				if (!target?.file || !target.isEditing || target.isSaving) return false;
 				const tabKey = previewTabKey(target);
 				const path = target.file.path;
 				const workspaceId = target.workspaceId ?? undefined;
@@ -638,15 +638,22 @@ export function createWorkspaceStore() {
 				try {
 					// Capture the owning tab before awaiting: switching tabs during save
 					// must never write the response or clear the draft of another file.
-					await saveWorkspaceFile(path, content, workspaceId);
+					const version = target.file.contentHash
+						? { expectedContentHash: target.file.contentHash }
+						: { expectedUpdatedAt: target.file.updatedAt };
+					const saved = await saveWorkspaceFile(path, content, workspaceId, version);
 					if (!valid()) return true;
+					// A draft edited during save is based on our committed bytes. A later
+					// external write must not become its baseline via the preview readback.
+					const committed = { ...target.file, content, size: saved.size, updatedAt: saved.updatedAt, contentHash: saved.contentHash };
+					updateTabByKey(tabKey, (tab) => ({ ...tab, file: committed }));
 					const file = await getWorkspaceFile(path, workspaceId);
 					if (!valid()) return true;
 					updateTabByKey(tabKey, (tab) => {
 						if (tab.requestId !== requestId) return tab;
 						return {
 							...tab,
-							file,
+							file: tab.editBuffer === content ? file : committed,
 							...(tab.editBuffer === content ? { isEditing: false, editBuffer: "" } : {}),
 						};
 					});
@@ -660,6 +667,15 @@ export function createWorkspaceStore() {
 				} finally {
 					updateTabByKey(tabKey, (tab) => (tab.requestId === requestId ? { ...tab, isSaving: false } : tab));
 				}
+			},
+
+			createTextFile: async (path, content) => {
+				const { activeWorkspaceId, activePreviewPath } = get();
+				await saveWorkspaceFile(path, content, activeWorkspaceId ?? undefined, { createOnly: true });
+				if (get().activeWorkspaceId !== activeWorkspaceId) return;
+				await loadTree();
+				const current = () => get().activeWorkspaceId === activeWorkspaceId && get().activePreviewPath === activePreviewPath;
+				if (current()) await selectFile(path, undefined, activeWorkspaceId);
 			},
 
 			createItem: async (parentPath, name, type) => {

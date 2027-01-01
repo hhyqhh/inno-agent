@@ -1,9 +1,10 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { appendFileSync, mkdtempSync, readdirSync, renameSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { createFixedLearnerClock } from "./clock.js";
-import { loadEventsAsync, loadProfileAsync, recordEventAsync, saveProfile } from "./profile-store.js";
+import { createLearningEvidenceEvent } from "./evidence.js";
+import { loadEvents, loadEventsAsync, loadProfileAsync, recordEventAsync, saveProfile } from "./profile-store.js";
 import { patchProfileAsync } from "./profile-updater.js";
 import {
 	isProjectionStale,
@@ -29,6 +30,57 @@ afterEach(() => {
 });
 
 describe("learner projection store", () => {
+	const evidence = {
+		concept_id: "physics.velocity",
+		kind: "application",
+		result: "correct",
+		evaluator: "teacher",
+		evaluator_confidence: 1,
+		dedupe_key: "velocity-once",
+	} as const;
+
+	it.each(["retry", "next concept"])("repairs a committed event after an interrupted projection on %s", async (mode) => {
+		const dir = makeTempDir();
+		const clock = createFixedLearnerClock("2026-08-15T12:00:00.000Z");
+		const original = createLearningEvidenceEvent("student", evidence, clock.now());
+		await recordEventAsync(dir, original);
+		const next = mode === "retry" ? evidence : { ...evidence, concept_id: "physics.mass", dedupe_key: "mass" };
+		const result = await recordEvidenceAndProjectAsync(dir, "student", next, { clock });
+		expect(result.duplicate).toBe(mode === "retry");
+		const persisted = await loadProfileAsync(dir);
+		const velocity = persisted.knowledge_states.find((state) => state.concept_id === evidence.concept_id);
+		expect(velocity?.evidence_ids).toEqual([original.evidence!.evidence_id]);
+		expect(velocity?.retrieval_count).toBe(1);
+		expect(isProjectionStale(persisted, await loadEventsAsync(dir))).toBe(false);
+		const retry = await recordEvidenceAndProjectAsync(dir, "student", evidence, { clock });
+		expect(retry.profile.version).toBe(persisted.version);
+		expect(retry.event.event_id).toBe(original.event_id);
+		const rebuilt = await rebuildLearnerProfileFromEventsAsync(dir, { clock });
+		expect(rebuilt.profile.knowledge_states).toEqual(persisted.knowledge_states);
+	});
+
+	it("replays and deduplicates every archived segment after rotation without pruning old evidence", async () => {
+		const dir = makeTempDir();
+		const clock = createFixedLearnerClock("2026-08-15T12:00:00.000Z");
+		const active = join(dir, "events.jsonl");
+		for (let n = 0; n < 6; n++) {
+			const event = createLearningEvidenceEvent("student", { ...evidence, dedupe_key: `key-${n}` }, clock.now());
+			await recordEventAsync(dir, event);
+			renameSync(active, `${active}.2026-01-0${n + 1}T00-00-00-000-aabbcc.archive`);
+		}
+		await recordEventAsync(dir, createLearningEvidenceEvent("student", evidence, clock.now()));
+		appendFileSync(active, " ".repeat(10 * 1024 * 1024) + "\n");
+		await recordEventAsync(dir, createLearningEvidenceEvent("student", { ...evidence, dedupe_key: "latest" }, clock.now()));
+		expect(readdirSync(dir).filter((name) => name.endsWith(".archive"))).toHaveLength(7);
+		expect(loadEvents(dir)).toHaveLength(8);
+		const rebuilt = await rebuildLearnerProfileFromEventsAsync(dir, { clock });
+		expect(rebuilt.event_count).toBe(8);
+		expect(rebuilt.states[0].retrieval_count).toBe(8);
+		const replay = await recordEvidenceAndProjectAsync(dir, "student", { ...evidence, dedupe_key: "key-0" }, { clock });
+		expect(replay.duplicate).toBe(true);
+		expect(await loadEventsAsync(dir)).toHaveLength(8);
+	});
+
 	it("records structured evidence with dedupe_key idempotency and stamps projection metadata", async () => {
 		const dir = makeTempDir();
 		const t1 = createFixedLearnerClock("2026-09-01T10:00:00.000Z");

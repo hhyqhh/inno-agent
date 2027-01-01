@@ -28,6 +28,8 @@ function buildWorkerExtensionFingerprint(config: InnoConfig): string {
 		todoEnabled: config.plugins?.todo?.enabled !== false,
 		webAccessEnabled: config.plugins?.webAccess?.enabled !== false,
 		permissionSystemEnabled: config.plugins?.permissionSystem?.enabled !== false,
+		permissionMode: config.plugins?.permissionSystem?.mode ?? "default",
+		codemodeReadOnly: config.plugins?.codemode?.readOnly !== false,
 		subagentsEnabled: config.subagents?.enabled === true,
 		literatureReviewEnabled: isLiteratureReviewEnabled(config),
 		literatureReviewConfig: config.literatureReview ?? null,

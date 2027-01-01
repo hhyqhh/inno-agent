@@ -166,20 +166,7 @@ export class PersonalChannelDispatcher {
 				isStreamingChannel(channel) &&
 				this.opts.runPromptStreamingInSession
 			) {
-				try {
-					output = await this.handleStreaming(channel, msg, targetSessionPath, prompt, images);
-				} catch (streamErr: any) {
-					// If streaming card creation itself failed (e.g. bot lacks interactive card
-					// permissions), fall back to non-streaming. We detect this by checking if
-					// the error came from beginStreamingReply (before prompt execution started).
-					if (streamErr?._streamingInitFailed) {
-						logger.warn({ err: streamErr }, "[dispatcher] streaming card init failed, falling back to non-streaming");
-						output = await this.opts.runPromptInSession(targetSessionPath, prompt, images.length > 0 ? images : undefined);
-						await this.safeReply(channel, msg, output);
-					} else {
-						throw streamErr;
-					}
-				}
+				output = await this.handleStreaming(channel, msg, targetSessionPath, prompt, images);
 			} else {
 				output = await this.opts.runPromptInSession(targetSessionPath, prompt, images.length > 0 ? images : undefined);
 				await this.safeReply(channel, msg, output);
@@ -372,14 +359,18 @@ export class PersonalChannelDispatcher {
 		let handle: import("./channel.js").StreamingReplyHandle;
 		try {
 			handle = await channel.beginStreamingReply(msg);
-		} catch (err: any) {
-			// Tag the error so the caller can detect streaming init failure vs prompt failure
-			err._streamingInitFailed = true;
-			throw err;
+		} catch {
+			// Only initialization failure is safe to retry as a plain response. Once
+			// the agent starts, another prompt could repeat tool side effects.
+			logger.warn("[dispatcher] streaming card init failed, falling back to non-streaming");
+			const output = await this.opts.runPromptInSession(sessionPath, prompt, images.length ? images : undefined);
+			await this.safeReply(channel, msg, output);
+			return output;
 		}
 
+		let output: string;
 		try {
-			const output = await this.opts.runPromptStreamingInSession!(
+			output = await this.opts.runPromptStreamingInSession!(
 				sessionPath,
 				prompt,
 				(event: ChannelStreamEvent) => {
@@ -387,15 +378,15 @@ export class PersonalChannelDispatcher {
 				},
 				images.length > 0 ? images : undefined,
 			);
-			await handle.finalize();
-			return output;
 		} catch (err) {
 			handle.onEvent({
 				type: "error",
 				message: err instanceof Error ? err.message : String(err),
 			});
-			await handle.finalize();
+			await handle.finalize().catch(() => logger.warn("[dispatcher] could not deliver the error card"));
 			throw err;
 		}
+		await handle.finalize();
+		return output;
 	}
 }

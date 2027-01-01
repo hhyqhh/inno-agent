@@ -1,3 +1,4 @@
+import { observePanelPosition } from "../hooks.js";
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { ArrowUpDown, Gauge, Timer, X, Zap } from "lucide-react";
@@ -132,19 +133,7 @@ export function ContextUsage({ sessionId, streaming, revision, modelKey, activat
 			});
 		};
 		update();
-		const observer = new ResizeObserver(update);
-		if (panel.current) observer.observe(panel.current);
-		window.addEventListener("resize", update);
-		window.addEventListener("scroll", update, true);
-		window.visualViewport?.addEventListener("resize", update);
-		window.visualViewport?.addEventListener("scroll", update);
-		return () => {
-			observer.disconnect();
-			window.removeEventListener("resize", update);
-			window.removeEventListener("scroll", update, true);
-			window.visualViewport?.removeEventListener("resize", update);
-			window.visualViewport?.removeEventListener("scroll", update);
-		};
+		return observePanelPosition(update, [panel.current, trigger.current], true);
 	}, [open, hint, known]);
 
 	useEffect(() => {

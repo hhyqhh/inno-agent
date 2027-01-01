@@ -1,3 +1,4 @@
+import { observePanelPosition } from "../hooks.js";
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
@@ -210,22 +211,9 @@ function SentBindingPanel({ binding, anchor, onOpenFile }: { binding: Attachment
 			el.style.top = `${pos.top}px`;
 		};
 		position();
-		const resizeObserver = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(position);
-		const observed = new Set<Element>();
-		const conversationContent = anchor.closest<HTMLElement>("[data-conversation-content]");
-		const scrollContainer = anchor.closest<HTMLElement>(".inno-chat-scroll");
-		for (const target of [panelRef.current, anchor, conversationContent, scrollContainer]) {
-			if (!target || observed.has(target)) continue;
-			observed.add(target);
-			resizeObserver?.observe(target);
-		}
-		window.addEventListener("resize", position);
-		document.addEventListener("scroll", position, true);
-		return () => {
-			resizeObserver?.disconnect();
-			window.removeEventListener("resize", position);
-			document.removeEventListener("scroll", position, true);
-		};
+		return observePanelPosition(position, [
+			panelRef.current, anchor, anchor.closest("[data-conversation-content]"), anchor.closest(".inno-chat-scroll"),
+		], true);
 	}, [anchor]);
 
 	if (!anchor) return null;

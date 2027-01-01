@@ -15,6 +15,7 @@ import type {
 import { logger } from "../../logger.js";
 import { resolveContainedPathAsync } from "../../utils/path-safety.js";
 import { readManifestAsync } from "./manifest-store.js";
+import { commitWikiPage, wikiPageTarget } from "./wiki-page-store.js";
 import { listWikiPagePathsAsync } from "./wiki-page-files.js";
 
 // ============================================================================
@@ -372,16 +373,15 @@ export function getSourcePagePath(entry: Pick<ManifestEntry, "title" | "id">, so
  * @param extractedPath - relative path to the full extracted file, for reference
  * Returns the relative path from l2DataDir.
  */
-export function createSourcePage(
+export async function createSourcePage(
 	l2DataDir: string,
 	entry: ManifestEntry,
 	summaryBody: string,
 	extractedPath?: string,
 	sourceIdentity?: string,
-): string {
-	const dir = join(l2DataDir, "wiki", "sources");
-	ensureDir(dir);
-	const filename = basename(getSourcePagePath(entry, sourceIdentity));
+	expectedHash: string | null = null,
+): Promise<string> {
+	const target = await wikiPageTarget(l2DataDir, getSourcePagePath(entry, sourceIdentity));
 	const fm: WikiPageFrontmatter = {
 		title: entry.title,
 		created: new Date().toISOString().slice(0, 10),
@@ -395,8 +395,8 @@ export function createSourcePage(
 	};
 	const ref = extractedPath ? `\n## 来源\n\n完整提取文本: \`${extractedPath}\`\n` : "";
 	const body = `\n# ${entry.title}\n\n${summaryBody}\n${ref}`;
-	writeText(join(dir, filename), serializeFrontmatter(fm) + body);
-	return wikiPathJoin("wiki", "sources", filename);
+	await commitWikiPage(target, serializeFrontmatter(fm) + body, expectedHash);
+	return target.wikiPath;
 }
 
 // ============================================================================

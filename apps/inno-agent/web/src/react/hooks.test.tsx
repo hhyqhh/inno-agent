@@ -1,6 +1,6 @@
 import { act, cleanup, render } from "@testing-library/react";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { flushSharedResizeCallbacks, isLiveLayoutResizing, subscribeLiveLayoutResizeEnd, useHorizontalOverflow, useTitleMarquee } from "./hooks.js";
+import { flushSharedResizeCallbacks, isLiveLayoutResizing, subscribeLiveLayoutResizeEnd, observePanelPosition, useHorizontalOverflow, useTitleMarquee } from "./hooks.js";
 
 class MockResizeObserver {
 	static instances: MockResizeObserver[] = [];
@@ -106,6 +106,35 @@ describe("useTitleMarquee & useHorizontalOverflow", () => {
 		});
 
 		expect(viewport.getAttribute("data-overflowing")).toBe("false");
+	});
+
+	it("coalesces window measurements, waits for resize end and cancels on unmount", () => {
+		vi.useFakeTimers();
+		const measure = vi.fn();
+		const stop = observePanelPosition(measure, []);
+		try {
+			window.dispatchEvent(new Event("resize"));
+			window.dispatchEvent(new Event("resize"));
+			expect(measure).not.toHaveBeenCalled();
+			vi.advanceTimersByTime(20);
+			expect(measure).toHaveBeenCalledOnce();
+			document.body.setAttribute("data-window-resizing", "");
+			window.dispatchEvent(new Event("resize"));
+			vi.advanceTimersByTime(30);
+			expect(measure).toHaveBeenCalledOnce();
+			document.body.removeAttribute("data-window-resizing");
+			flushSharedResizeCallbacks();
+			vi.advanceTimersByTime(20);
+			expect(measure).toHaveBeenCalledTimes(2);
+			window.dispatchEvent(new Event("resize"));
+			stop();
+			vi.runOnlyPendingTimers();
+			expect(measure).toHaveBeenCalledTimes(2);
+		} finally {
+			document.body.removeAttribute("data-window-resizing");
+			stop();
+			vi.useRealTimers();
+		}
 	});
 
 	it("tracks subtitle horizontal overflow dynamically when container width shrinks", () => {

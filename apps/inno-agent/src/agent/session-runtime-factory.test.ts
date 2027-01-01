@@ -8,6 +8,7 @@ const mocks = vi.hoisted(() => ({
 	applyTimeout: vi.fn(),
 	syncProgressive: vi.fn(),
 	settingsCreate: vi.fn(),
+	settingsInMemory: vi.fn(),
 	modelReset: vi.fn(),
 	modelSync: vi.fn(),
 	bindExtensions: vi.fn(),
@@ -33,7 +34,7 @@ vi.mock("@earendil-works/pi-coding-agent", () => {
 		createAgentSessionServices: mocks.createServices,
 		ModelRegistry: FakeModelRegistry,
 		SessionManager: { create: vi.fn(() => ({ sessionManager: true })) },
-		SettingsManager: { create: mocks.settingsCreate },
+		SettingsManager: { create: mocks.settingsCreate, inMemory: mocks.settingsInMemory },
 	};
 });
 vi.mock("./extensions/session-extensions.js", () => ({ assembleSessionExtensionFactories: mocks.assembleExtensions }));
@@ -104,6 +105,25 @@ describe("createSessionRuntime", () => {
 		const rebind = mocks.setRebindSession.mock.calls[0][0] as (session: unknown) => Promise<void>;
 		await rebind(makeSession(["read", "ls", "find", "grep"]));
 		expect(mocks.bindExtensions).toHaveBeenCalledTimes(2);
+	});
+
+	it("keeps Worker model and thinking changes in an isolated SDK settings snapshot", async () => {
+		const snapshot = { theme: "dark", defaultTools: ["+tool_search"] };
+		mocks.settingsCreate.mockReturnValue({ getSettings: () => snapshot });
+		mocks.settingsInMemory.mockReturnValue({ isolated: true });
+		await createSessionRuntime({
+			paths: { sessionDir: "/sessions", skillsDir: "/skills" } as never,
+			cwd: "/workspace",
+			agentDir: "/agent",
+			configHolder: { current: { defaultProvider: "default", defaultModel: "model" } as never },
+			modelProvider: { reset: mocks.modelReset, syncProvidersInto: mocks.modelSync } as never,
+			extensionDeps: { workerHost: {} as never },
+			switchToSession: vi.fn(async () => undefined),
+		});
+		expect(mocks.applyTimeout).not.toHaveBeenCalled();
+		expect(mocks.syncProgressive).not.toHaveBeenCalled();
+		expect(mocks.settingsInMemory).toHaveBeenCalledWith(snapshot);
+		expect(mocks.createServices).toHaveBeenCalledWith(expect.objectContaining({ settingsManager: { isolated: true } }));
 	});
 
 	it("keeps the existing extension command actions wired to the owning runtime", async () => {

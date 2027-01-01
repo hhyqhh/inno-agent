@@ -20,6 +20,7 @@ const mocks = vi.hoisted(() => ({
 	windows: [] as any[],
 	views: [] as any[],
 	appHandlers: new Map<string, (...args: any[]) => void>(),
+	nativeUpdater: { on: vi.fn() },
 	handlers: new Map<string, (...args: any[]) => unknown>(),
 	listeners: new Map<string, (...args: any[]) => void>(),
 }));
@@ -65,6 +66,7 @@ vi.mock("electron", async () => {
 		}
 		loadURL = vi.fn(); loadFile = vi.fn();
 		show = vi.fn(() => { this.visible = true; this.emit("show"); });
+		hide = vi.fn(() => { this.visible = false; });
 		focus = vi.fn(); restore = vi.fn();
 		isDestroyed = () => this.destroyed; isMinimized = () => false; isVisible = () => this.visible;
 		destroy = vi.fn(() => { this.destroyed = true; this.emit("closed"); });
@@ -79,6 +81,7 @@ vi.mock("electron", async () => {
 		setBackgroundColor = vi.fn(); close = vi.fn(() => { this.emit("closed"); });
 	}
 	return {
+		autoUpdater: mocks.nativeUpdater,
 		app: { getFileIcon: mocks.fileIcon, isPackaged: false, commandLine: { appendSwitch: vi.fn() }, isReady: () => true,
 			whenReady: () => new Promise(() => {}), on: (name: string, fn: (...args: any[]) => void) => mocks.appHandlers.set(name, fn) },
 		nativeTheme: Object.defineProperty(Object.assign(new EventEmitter(), { themeSource: "system" }), "shouldUseDarkColors", { get() { return this.themeSource === "dark" || (this.themeSource === "system" && mocks.systemDark); } }),
@@ -113,6 +116,7 @@ describe("desktop search IPC", () => {
 		mocks.reveal.mockReset();
 		mocks.fileIcon.mockReset().mockRejectedValue(new Error("No file icon"));
 		mocks.createThumbnail.mockReset();
+		mocks.nativeUpdater.on.mockReset();
 		mocks.appHandlers.clear(); mocks.handlers.clear(); mocks.listeners.clear();
 		await import("./main.js");
 		mocks.appHandlers.get("activate")!();
@@ -122,6 +126,52 @@ describe("desktop search IPC", () => {
 		mocks.handlers.get("inno-open-search-window")!(trustedEvent(mocks.windows[0]), "dark");
 		return mocks.windows[1];
 	};
+
+	it("never rewrites config.json if the server cannot persist a close preference", async () => {
+		const configDir = join(mocks.homeDir, ".inno-agent", "config");
+		await mkdir(configDir, { recursive: true });
+		const file = join(configDir, "config.json");
+		const original = JSON.stringify({ ui: { closeBehavior: "ask" }, providers: { example: {} } });
+		await writeFile(file, original);
+		const request = vi.fn().mockRejectedValue(new Error("timeout"));
+		vi.stubGlobal("fetch", request);
+		const win = mocks.windows[0];
+		await mocks.handlers.get("inno-close-response")!(trustedEvent(win), { action: "hide", remember: true });
+		expect(request).toHaveBeenCalledOnce();
+		expect(readFileSync(file, "utf8")).toBe(original);
+		expect(win.hide).toHaveBeenCalledOnce();
+	});
+
+	it.each(["normal", "update"])("keeps the backend available when a %s quit is blocked by unsaved work", async (kind) => {
+		const win = mocks.windows[0];
+		const dir = join(mocks.homeDir, ".inno-agent", "config");
+		await mkdir(dir, { recursive: true });
+		await writeFile(join(dir, "config.json"), JSON.stringify({ ui: { closeBehavior: "hide" } }));
+		const before = { preventDefault: vi.fn() };
+		if (kind === "normal") mocks.appHandlers.get("before-quit")!(before);
+		else mocks.nativeUpdater.on.mock.calls.find(([name]) => name === "before-quit-for-update")![1]();
+		expect(win.contentView.children).toHaveLength(1);
+		win.emit("close", before);
+		expect(before.preventDefault).not.toHaveBeenCalled();
+		const veto = { preventDefault: vi.fn() };
+		win.webContents.emit("will-prevent-unload", veto);
+		expect(veto.preventDefault).not.toHaveBeenCalled();
+		win.emit("close", before);
+		expect(before.preventDefault).toHaveBeenCalledOnce();
+		expect(win.hide).toHaveBeenCalledOnce();
+	});
+
+	it("does not start teardown until every renderer accepts shutdown", () => {
+		const win = mocks.windows[0];
+		const event = { preventDefault: vi.fn() };
+		mocks.appHandlers.get("before-quit")!(event);
+		expect(win.contentView.children).toHaveLength(1);
+		mocks.appHandlers.get("will-quit")!(event);
+		expect(win.contentView.children).toHaveLength(0);
+		win.emit("closed");
+		mocks.appHandlers.get("activate")!();
+		expect(mocks.windows).toHaveLength(1);
+	});
 
 	it("blocks untrusted frames, executable paths, and foreign navigations", async () => {
 		const main = mocks.windows[0];

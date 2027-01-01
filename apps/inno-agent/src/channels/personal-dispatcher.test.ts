@@ -278,7 +278,7 @@ describe("PersonalChannelDispatcher routing", () => {
 });
 
 describe("PersonalChannelDispatcher streaming", () => {
-	function fakeStreamingChannel(opts: { failInit?: boolean } = {}) {
+	function fakeStreamingChannel(opts: { failInit?: boolean; failFinalize?: boolean } = {}) {
 		const replies: string[] = [];
 		const finalized: boolean[] = [];
 		const handleEvents: ChannelStreamEvent[] = [];
@@ -299,6 +299,7 @@ describe("PersonalChannelDispatcher streaming", () => {
 					},
 					finalize: async () => {
 						finalized.push(true);
+						if (opts.failFinalize) throw new Error("terminal delivery failed");
 					},
 				};
 			},
@@ -320,6 +321,18 @@ describe("PersonalChannelDispatcher streaming", () => {
 		expect(replies).toHaveLength(0);
 		const runs = dispatcher.getRunLog().list();
 		expect(runs[0].status).toBe("success");
+	});
+
+	it("never reruns the turn or finalizes twice after a terminal delivery failure", async () => {
+		const probe = makeOpts();
+		const dispatcher = new PersonalChannelDispatcher(probe.opts);
+		const { channel, finalized, handleEvents } = fakeStreamingChannel({ failFinalize: true });
+		await dispatcher.handle(channel, msg());
+		expect(finalized).toHaveLength(1);
+		expect(probe.streaming).toHaveLength(1);
+		expect(probe.inSession).toHaveLength(0);
+		expect(handleEvents.some((event) => event.type === "error")).toBe(false);
+		expect(dispatcher.getRunLog().list()[0].status).toBe("error");
 	});
 
 	it("falls back to a plain reply when streaming-card init fails", async () => {

@@ -65,7 +65,7 @@ describe("workspace preview tabs", () => {
 		api.getWorkspaceTree.mockResolvedValue(TREE);
 		api.getWorkspaceActivity.mockResolvedValue({ files: [], trackingIncomplete: false });
 		api.getWorkspaceFile.mockImplementation(async (path: string) => fileDetail(path, `content of ${path}`));
-		api.saveWorkspaceFile.mockResolvedValue({ path: "", saved: true, size: 0, updatedAt: "" });
+		api.saveWorkspaceFile.mockResolvedValue({ path: "", saved: true, size: 0, updatedAt: "2026-01-02T00:00:00.000Z", contentHash: "d".repeat(64) });
 		await useWorkspaceStore.getState().setActiveWorkspace(null);
 	});
 
@@ -320,7 +320,7 @@ describe("workspace preview tabs", () => {
 		useWorkspaceStore.getState().updateEditBuffer("second workspace draft");
 		await useWorkspaceStore.getState().setActiveWorkspace("ws-3");
 		await useWorkspaceStore.getState().saveFile();
-		expect(api.saveWorkspaceFile).toHaveBeenCalledWith("a.ts", "second workspace draft", "ws-2");
+		expect(api.saveWorkspaceFile).toHaveBeenCalledWith("a.ts", "second workspace draft", "ws-2", { expectedUpdatedAt: "2026-01-01T00:00:00.000Z" });
 		useWorkspaceStore.getState().activatePreview("a.ts");
 		expect(activeTab()?.editBuffer).toBe("original workspace draft");
 		useWorkspaceStore.getState().closePreview(previewTabKey({ path: "a.ts", workspaceId: "ws-2" }));
@@ -394,6 +394,59 @@ describe("workspace preview tabs", () => {
 		expect(useWorkspaceStore.getState().activity.files).toEqual([]);
 	});
 
+	it("does not save an inactive text buffer as an empty file", async () => {
+		await useWorkspaceStore.getState().selectFile("a.ts");
+		expect(await useWorkspaceStore.getState().saveFile()).toBe(false);
+		expect(api.saveWorkspaceFile).not.toHaveBeenCalled();
+	});
+
+	it("creates a note only in the original workspace and leaves a newly selected tab alone", async () => {
+		await useWorkspaceStore.getState().setActiveWorkspace("one");
+		const write = deferred<unknown>();
+		api.saveWorkspaceFile.mockReturnValueOnce(write.promise);
+		const saving = useWorkspaceStore.getState().createTextFile("note.md", "answer");
+		await useWorkspaceStore.getState().setActiveWorkspace("two");
+		await useWorkspaceStore.getState().selectFile("a.ts");
+		write.resolve({ saved: true });
+		await saving;
+		expect(api.saveWorkspaceFile).toHaveBeenCalledWith("note.md", "answer", "one", { createOnly: true });
+		expect(activeTab()?.file?.path).toBe("a.ts");
+	});
+
+	it("propagates a note name collision and keeps the old editor intact", async () => {
+		await useWorkspaceStore.getState().selectFile("a.ts");
+		useWorkspaceStore.getState().startEditing();
+		useWorkspaceStore.getState().updateEditBuffer("unsaved");
+		api.saveWorkspaceFile.mockRejectedValueOnce(new Error("File already exists"));
+		await expect(useWorkspaceStore.getState().createTextFile("a.ts", "answer")).rejects.toThrow("File already exists");
+		expect(activeTab()).toMatchObject({ isEditing: true, editBuffer: "unsaved" });
+	});
+
+	it("uses the original text hash and retains the edited buffer on a conflict", async () => {
+		const contentHash = "a".repeat(64);
+		api.getWorkspaceFile.mockResolvedValueOnce({ ...fileDetail("a.ts", "original"), contentHash });
+		await useWorkspaceStore.getState().selectFile("a.ts");
+		useWorkspaceStore.getState().startEditing();
+		useWorkspaceStore.getState().updateEditBuffer("draft");
+		api.saveWorkspaceFile.mockRejectedValueOnce(new Error("File changed"));
+		expect(await useWorkspaceStore.getState().saveFile()).toBe(false);
+		expect(api.saveWorkspaceFile).toHaveBeenCalledWith("a.ts", "draft", undefined, { expectedContentHash: contentHash });
+		expect(activeTab()).toMatchObject({ isEditing: true, editBuffer: "draft", isSaving: false, error: "File changed" });
+	});
+
+	it("keeps the saved hash when the draft and external file both change before readback", async () => {
+		const contentHash = "b".repeat(64);
+		await useWorkspaceStore.getState().selectFile("a.ts");
+		useWorkspaceStore.getState().startEditing();
+		useWorkspaceStore.getState().updateEditBuffer("first");
+		api.saveWorkspaceFile.mockResolvedValueOnce({ saved: true, size: 5, updatedAt: "saved", contentHash });
+		api.getWorkspaceFile.mockResolvedValueOnce({ ...fileDetail("a.ts", "external"), contentHash: "c".repeat(64) });
+		const saving = useWorkspaceStore.getState().saveFile();
+		useWorkspaceStore.getState().updateEditBuffer("second");
+		await saving;
+		expect(activeTab()).toMatchObject({ isEditing: true, editBuffer: "second", file: { contentHash, content: "first" } });
+	});
+
 	it("keeps a save owned by its tab when the user switches away mid-save", async () => {
 		await useWorkspaceStore.getState().selectFile("a.ts");
 		await useWorkspaceStore.getState().selectFile("b.md");
@@ -444,7 +497,7 @@ describe("workspace preview tabs", () => {
 		expect(activeTab()?.isEditing).toBe(true);
 		expect(activeTab()?.isSaving).toBe(false);
 		await useWorkspaceStore.getState().saveFile();
-		expect(api.saveWorkspaceFile).toHaveBeenLastCalledWith(newPath, "saved draft", undefined);
+		expect(api.saveWorkspaceFile).toHaveBeenLastCalledWith(newPath, "saved draft", undefined, { expectedContentHash: "d".repeat(64) });
 	});
 
 	it("does not read the old path when a rename completes while the save request is pending", async () => {

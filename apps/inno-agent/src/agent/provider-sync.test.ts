@@ -51,6 +51,16 @@ describe("provider-sync", () => {
 		expect(settings).toMatchObject({ theme: "dark", defaultProvider: "openai", defaultModel: "gpt-4o" });
 	});
 
+	it("removes credentials of deleted managed providers without deleting user providers", async () => {
+		const path = join(agentDir, "models.json");
+		writeFileSync(path, JSON.stringify({ __inno_managed: true, providers: { custom: { apiKey: "user-key" } } }));
+		await syncProvidersForSubagentsAsync(sampleConfig());
+		await syncProvidersForSubagentsAsync({ ...sampleConfig(), providers: {} });
+		const models = JSON.parse(readFileSync(path, "utf-8"));
+		expect(models.providers).toEqual({ custom: { apiKey: "user-key" } });
+		expect(readFileSync(path, "utf-8")).not.toContain("sk-test-1234");
+	});
+
 	it("leaves corrupt global models.json and settings.json untouched instead of clobbering them", async () => {
 		mkdirSync(agentDir, { recursive: true });
 		writeFileSync(join(agentDir, "models.json"), "{ invalid json");

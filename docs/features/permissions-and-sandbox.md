@@ -16,7 +16,9 @@ Inno Agent 有两道相互独立的防线控制 agent 的工具执行。**权限
 
 ### 三档模式
 
-输入框工具栏的盾牌按钮(🛡)随聊随切,立即生效、无需重启;档位持久化在主配置 `config.json` 的 `plugins.permissionSystem.mode`:
+输入框工具栏的盾牌按钮可切换权限模式。Master 先准备策略，再提交 `config.json` 的 `plugins.permissionSystem.mode` 并发布配置。空闲 Worker 立即回收，忙碌 Worker 完成本轮后退出。新轮次使用已提交的模式，无需重启应用。
+
+策略写入失败时主配置保持不变。主配置提交失败时尝试恢复原策略。服务重启时，Master 会按主配置重新协调受管模板，保留用户自定义规则。Worker 检测到受管模板与模式不符时，会阻止高风险工具执行。
 
 | 档位 | 值 | 行为 |
 |---|---|---|
@@ -33,7 +35,7 @@ Inno Agent 有两道相互独立的防线控制 agent 的工具执行。**权限
 ask 命中的命令在 web UI 弹出审批卡片,三个选项:
 
 - **仅此次**(`allow_once`):只放行这一次
-- **本会话允许**(`allow_session`):同一命令模式进程内缓存,不再弹卡;重启后重新询问
+- **本会话允许**(`allow_session`):仅在当前会话中按 `sessionId`、`surface` 和 `value` 缓存，重启后重新询问
 - **拒绝**(`deny`):拒绝并带教学性说明返回给 agent
 
 无头场景(定时任务、IM 渠道、非流式 API)没有卡片可弹,ask 一律 fail-closed 拒绝——要让它跑通,只能把对应命令加进 allow 规则或切换到自动审批档。

@@ -55,6 +55,7 @@ import {
 } from "./server/archive-importer.js";
 import { createChannelLifecycle } from "./server/channel-lifecycle.js";
 import { createFileConfigStore } from "./server/config-store.js";
+import { prepareMasterSettings } from "./server/managed-settings.js";
 import { createSessionMetadataStore } from "./server/session-metadata-store.js";
 import { createSkillRegistry } from "./server/skill-registry.js";
 import { attachTerminalWebSocket } from "./server/terminal-ws.js";
@@ -160,6 +161,7 @@ export function createServerApp(options: ServerAppOptions): ServerApp {
 	});
 
 	const configStore = createFileConfigStore(paths.configPath, {
+		beforePublish: (next, previous) => prepareMasterSettings(paths, next, previous),
 		onSync: (next) => workerConfigSync.onConfigSync(next),
 	});
 
@@ -259,14 +261,17 @@ export function createServerApp(options: ServerAppOptions): ServerApp {
 	 * bootstrap is still in-flight all await the same promise.
 	 */
 	async function ensureBootstrapped(): Promise<void> {
-		if (bootstrapped) return;
+		if (bootstrapped) {
+			await configStore.load();
+			return;
+		}
 		if (bootstrapPromise) return bootstrapPromise;
 
 		bootstrapError = undefined;
 		bootstrapPromise = (async () => {
 			logger.info("[inno-server] first meaningful request — bootstrapping...");
 
-			const config = configStore.load();
+			const config = await configStore.load();
 			capturePluginRuntimeBaseline(config);
 			setManagedLibreOfficeDir(getManagedLibreOfficeRoot(dataDir));
 			setConfiguredLibreOfficePath(config.plugins?.officeEngine?.path);
@@ -522,7 +527,7 @@ export function createServerApp(options: ServerAppOptions): ServerApp {
 
 	const httpApp = createHttpApp({
 		loopbackOnly, apiToken, bootNonce: options.bootNonce, webDistDir, logDir: join(dataDir, "log"),
-		getReadiness, getDiagnostics, getConfig: () => configStore.get(),
+		getReadiness, getDiagnostics, getConfig: () => configStore.load(),
 		ensureBootstrapped, ensureAgentReady,
 		registerRoutes(app) {
 			// Lazy getters defer store access until after `ensureBootstrapped()` runs on first request.

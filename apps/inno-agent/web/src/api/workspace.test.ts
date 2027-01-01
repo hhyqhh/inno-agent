@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
 	inlineWorkspaceHtml,
 	normalizeWorkspaceRelativePath,
+	saveWorkspaceFile,
 	saveWorkspaceFileBinary,
 	uploadWorkspaceFiles,
 	uploadWorkspaceSkill,
@@ -156,10 +157,19 @@ describe("workspace file paths", () => {
 	});
 });
 
-describe("binary streaming workspace uploads", () => {
+describe("workspace file writes", () => {
 	afterEach(() => {
 		vi.unstubAllGlobals();
 	});
+
+	it.each([{ expectedContentHash: "b".repeat(64) }, { expectedUpdatedAt: "2026-01-01T00:00:00.000Z" }, { createOnly: true } as const])(
+		"passes text save preconditions through to the server %j", async (version) => {
+			const fetchMock = vi.fn(async (_input: string | URL | Request, _init?: RequestInit) => Response.json({ saved: true }));
+			vi.stubGlobal("fetch", fetchMock);
+			await saveWorkspaceFile("note.md", "", "ws", version);
+			expect(JSON.parse(String(fetchMock.mock.calls[0][1]?.body))).toEqual({ path: "note.md", content: "", workspaceId: "ws", ...version });
+		},
+	);
 
 	it("sends raw application/octet-stream on saveWorkspaceFileBinary, uploadWorkspaceFiles, and uploadWorkspaceSkill", async () => {
 		const fetchMock = vi.fn(async (input: string | URL | Request, _init?: RequestInit) => {

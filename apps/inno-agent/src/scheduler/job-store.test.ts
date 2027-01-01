@@ -29,6 +29,15 @@ function createJob(overrides: Partial<Parameters<JobStore["create"]>[0]> = {}) {
 	});
 }
 
+describe("JobStore startup", () => {
+	it.each(["", "  ", '[{"id":"recoverable"},{"id":', "null", "{}"])("never overwrites damaged jobs: %j", async (raw) => {
+		const path = join(dir, "jobs.json");
+		writeFileSync(path, raw);
+		await expect(store.normalizePersistedJobsAsync()).rejects.toThrow();
+		expect(readFileSync(path, "utf8")).toBe(raw);
+	});
+});
+
 describe("JobStore.create", () => {
 	it("applies defaults: Asia/Shanghai timezone, counters, computed nextRunAt", () => {
 		const job = createJob();

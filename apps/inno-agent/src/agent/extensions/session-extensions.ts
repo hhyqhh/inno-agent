@@ -42,7 +42,7 @@ export async function assembleSessionExtensionFactories(params: {
 		innoExtension,
 	];
 
-	const smartCompact = await loadSmartCompactExtension(config);
+	const smartCompact = await loadSmartCompactExtension(config, { managedByHost: Boolean(params.deps?.workerHost) });
 	if (smartCompact) extensionFactories.push(smartCompact);
 
 	if (!params.disableLocalMcp) {

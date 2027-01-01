@@ -1,5 +1,5 @@
 import { basename, extname } from "node:path";
-import { canonicalContainmentRoot, resolveContainedPath } from "./path-safety.js";
+import { canonicalContainmentRoot, isContainedStagingName, resolveContainedPath } from "./path-safety.js";
 
 /**
  * Pure stateless file/path helpers shared across server routes, content-source,
@@ -26,8 +26,11 @@ export function slugifySkillName(value: string): string {
 
 export const WORKSPACE_TREE_MAX_DEPTH = 8;
 
-/** Directories never shown in workspace/skill trees or change monitors. */
-export const WORKSPACE_IGNORES = new Set([".git", ".office-backups", "node_modules", "dist", ".DS_Store", ".next", ".vite", "coverage"]);
+const ignoredNames = new Set([".git", ".office-backups", "node_modules", "dist", ".DS_Store", ".next", ".vite", "coverage"]);
+/** Never attribute temporary save bytes to a tool, a recent file or a search result. */
+export const WORKSPACE_IGNORES = {
+	has: (name: string) => ignoredNames.has(name) || isContainedStagingName(name),
+};
 
 export function contentDispositionAttachment(fileName: string): string {
 	const asciiFallback = fileName.replace(/[^\x20-\x7e]/g, "_").replace(/["\\]/g, "_");

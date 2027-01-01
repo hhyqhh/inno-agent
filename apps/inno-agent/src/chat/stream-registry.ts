@@ -521,11 +521,7 @@ export class StreamRegistry {
 		let replayed = 0;
 		for (const event of state.history) {
 			if (event.eventId <= after) continue;
-			// Skip coalesced prefix blocks that already include `after` to avoid
-			// replaying duplicate prefix text when a very stale cursor lands inside one.
-			const mergedFrom = mergedBlockStartIds.get(event);
-			if (mergedFrom !== undefined && after >= mergedFrom) continue;
-			if (!notifySubscriber(state, subscriber, event)) {
+			if (!notifySubscriber(state, subscriber, unseenSuffix(event, after))) {
 				healthy = false;
 				break;
 			}
@@ -580,7 +576,19 @@ export const streamRegistry = new StreamRegistry();
 // is mutually exclusive per active turn in `chat-stream.ts`).
 const MAX_DISABLE_GENUI_SESSIONS = 256;
 const disableGenerativeUiSessions = new Set<string>();
-const mergedBlockStartIds = new WeakMap<StreamEventEnvelope, number>();
+// Each entry stores the UTF-16 end offset for one consecutive original event.
+// Keep boundaries private so reconnects can slice a block without changing wire format.
+const mergedEnds = new WeakMap<StreamEventEnvelope, number[]>();
+
+function unseenSuffix(envelope: StreamEventEnvelope, after: number): StreamEventEnvelope {
+	const ends = mergedEnds.get(envelope);
+	if (!ends) return envelope;
+	const index = after - (envelope.eventId - ends.length + 1);
+	if (index < 0) return envelope;
+	const field = MERGEABLE_DELTA_FIELDS[envelope.event.type];
+	const value = envelope.event[field] as string;
+	return { ...envelope, event: { ...envelope.event, [field]: value.slice(ends[index]) } };
+}
 
 export function markDisableGenerativeUi(sessionId: string): void {
 	if (disableGenerativeUiSessions.size >= MAX_DISABLE_GENUI_SESSIONS) {
@@ -658,17 +666,21 @@ function trimStreamHistory(state: SessionStreamState): void {
 		const prevField = prev ? MERGEABLE_DELTA_FIELDS[prev.event.type] : undefined;
 		if (
 			field && prev && prev.event.type === item.event.type && prevField === field
+			&& prev.eventId + 1 === item.eventId && !mergedEnds.has(item)
+			&& (mergedEnds.get(prev)?.length ?? 1) < MAX_STREAM_HISTORY_EVENTS
 			&& prev.event.contentIndex === item.event.contentIndex
 			&& (item.event.type !== "tool_call_delta" || (prev.event as { toolCallId?: string }).toolCallId === (item.event as { toolCallId?: string }).toolCallId)
 			&& typeof prev.event[prevField] === "string"
 			&& typeof item.event[field] === "string"
 		) {
-			if (!mergedBlockStartIds.has(prev)) {
-				mergedBlockStartIds.set(prev, prev.eventId);
-			}
-			prev.eventId = item.eventId;
-			prev.occurredAt = item.occurredAt;
-			prev.event = { ...prev.event, [field]: (prev.event[prevField] as string) + (item.event[field] as string) };
+			const prefix = prev.event[prevField] as string;
+			const ends = mergedEnds.get(prev) ?? [prefix.length];
+			const value = prefix + (item.event[field] as string);
+			ends.push(value.length);
+			// A live subscriber may still hold the original envelope.
+			const merged = { ...item, event: { ...prev.event, [field]: value } };
+			mergedEnds.set(merged, ends);
+			compacted[compacted.length - 1] = merged;
 			continue;
 		}
 		compacted.push(item);

@@ -1,7 +1,6 @@
-import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { logger } from "../logger.js";
-import { readTextAsync, withFileLockAsync, writeJson, writeTextAsync } from "../storage/file-store.js";
+import { readJsonStrictAsync, withFileLockAsync, writeTextAsync } from "../storage/file-store.js";
 
 function computeManagedToolUpdate(
 	settings: Record<string, unknown>,
@@ -48,37 +47,16 @@ function computeManagedToolUpdate(
 	return updated;
 }
 
-function readSettingsRecordSync(settingsPath: string): Record<string, unknown> {
-	if (!existsSync(settingsPath)) return {};
+/** Missing settings may be initialized. An unreadable or malformed PI file must never be replaced. */
+export async function readPiConfigObjectAsync<T extends object>(path: string, initial: T): Promise<T | null> {
 	try {
-		const parsed = JSON.parse(readFileSync(settingsPath, "utf-8")) as unknown;
-		return parsed && typeof parsed === "object" && !Array.isArray(parsed)
-			? (parsed as Record<string, unknown>)
-			: {};
-	} catch {
-		return {};
+		const parsed = await readJsonStrictAsync(path, initial);
+		if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) return parsed;
+		logger.warn({ path }, "PI configuration must be an object, skipping synchronization");
+	} catch (err) {
+		logger.warn({ path, err }, "Cannot read PI configuration, skipping synchronization");
 	}
-}
-
-async function readSettingsRecordAsync(settingsPath: string): Promise<Record<string, unknown>> {
-	const raw = await readTextAsync(settingsPath, "");
-	if (!raw.trim()) return {};
-	try {
-		const parsed = JSON.parse(raw) as unknown;
-		return parsed && typeof parsed === "object" && !Array.isArray(parsed)
-			? (parsed as Record<string, unknown>)
-			: {};
-	} catch {
-		return {};
-	}
-}
-
-export function syncCodemodeDefaultTools(agentDir: string, enabled: boolean): void {
-	const settingsPath = join(agentDir, "settings.json");
-	const updated = computeManagedToolUpdate(readSettingsRecordSync(settingsPath), { codemode: enabled });
-	if (!updated) return;
-	writeJson(settingsPath, updated);
-	logger.info({ enabled, path: settingsPath }, "codemode defaultTools synced");
+	return null;
 }
 
 /**
@@ -91,7 +69,9 @@ export async function syncProgressiveDefaultToolsAsync(
 ): Promise<void> {
 	const settingsPath = join(agentDir, "settings.json");
 	await withFileLockAsync(settingsPath, async () => {
-		const updated = computeManagedToolUpdate(await readSettingsRecordAsync(settingsPath), toggles);
+		const settings = await readPiConfigObjectAsync<Record<string, unknown>>(settingsPath, {});
+		if (!settings) return;
+		const updated = computeManagedToolUpdate(settings, toggles);
 		if (!updated) return;
 		await writeTextAsync(settingsPath, JSON.stringify(updated, null, 2) + "\n");
 		logger.info({ toggles, path: settingsPath }, "progressive defaultTools synced");
@@ -108,49 +88,12 @@ function applyTimeoutIfMissing(settings: Record<string, unknown>, defaultMs: num
 	return false;
 }
 
-/**
- * Write a default `retry.provider.timeoutMs` into the PI SDK settings file when
- * none is configured yet so stalled LLM connections have a hard deadline.
- * Existing explicit values and malformed user files are left untouched.
- */
-export function applyDefaultProviderTimeout(agentDir: string, defaultMs: number): void {
-	const settingsPath = join(agentDir, "settings.json");
-	let settings: Record<string, unknown> = {};
-	if (existsSync(settingsPath)) {
-		try {
-			const parsed = JSON.parse(readFileSync(settingsPath, "utf-8")) as Record<string, unknown>;
-			if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return;
-			settings = parsed;
-		} catch {
-			logger.warn({ path: settingsPath }, "corrupt settings.json; skipping default provider timeout write");
-			return;
-		}
-	}
-	if (applyTimeoutIfMissing(settings, defaultMs)) {
-		writeJson(settingsPath, settings);
-		logger.info(
-			{ timeoutMs: defaultMs, path: settingsPath },
-			"provider retry timeoutMs set to default",
-		);
-	}
-}
-
 /** Cross-process locked async variant for server initialization. */
 export async function applyDefaultProviderTimeoutAsync(agentDir: string, defaultMs: number): Promise<void> {
 	const settingsPath = join(agentDir, "settings.json");
 	await withFileLockAsync(settingsPath, async () => {
-		const raw = await readTextAsync(settingsPath, "");
-		let settings: Record<string, unknown> = {};
-		if (raw.trim()) {
-			try {
-				const parsed = JSON.parse(raw) as Record<string, unknown>;
-				if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return;
-				settings = parsed;
-			} catch {
-				logger.warn({ path: settingsPath }, "corrupt settings.json; skipping default provider timeout write");
-				return;
-			}
-		}
+		const settings = await readPiConfigObjectAsync<Record<string, unknown>>(settingsPath, {});
+		if (!settings) return;
 		if (applyTimeoutIfMissing(settings, defaultMs)) {
 			await writeTextAsync(settingsPath, JSON.stringify(settings, null, 2) + "\n");
 			logger.info(

@@ -106,11 +106,13 @@ export async function executeTavilySearch(
 			} as Record<string, unknown>,
 		};
 	} catch (err) {
-		logger.warn({ err, query }, "web_search: tavily search failed");
-		const msg = err instanceof Error ? err.message : String(err);
+		// Provider exceptions may echo the query and authorization headers.
+		const timedOut = err instanceof Error && (err.name === "TimeoutError" || err.name === "AbortError");
+		logger.warn({ timedOut, queryLength: query.length }, "web_search: tavily search failed");
+		const msg = timedOut ? "搜索超时" : "搜索服务暂不可用";
 		return {
 			content: [{ type: "text" as const, text: `联网搜索失败：${msg}` }],
-			details: { error: "search_failed", query, message: msg } as Record<string, unknown>,
+			details: { error: "search_failed", message: msg } as Record<string, unknown>,
 		};
 	}
 }

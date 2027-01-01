@@ -67,7 +67,10 @@ describe("POST /api/runs/:id/archive L2 indexing", () => {
 		};
 
 		const app = routeTestApp((router) => registerPracticeRoutes(router, ctx));
-		const first = await requestJson(app, "POST", "/api/runs/run-abc/archive", { title: "Gravity Check", note: "verified" });
+		const submissions = await Promise.all(Array.from({ length: 4 }, () =>
+			requestJson(app, "POST", "/api/runs/run-abc/archive", { title: "Gravity Check", note: "verified" })));
+		expect(submissions.map((response) => response.status).sort()).toEqual([201, 409, 409, 409]);
+		const first = submissions.find((response) => response.status === 201)!;
 		expect(first.status).toBe(201);
 		expect(first.body).toEqual({
 			path: "wiki/analysis/run-run-abc.md",

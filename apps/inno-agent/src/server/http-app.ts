@@ -21,7 +21,7 @@ export interface HttpAppOptions extends Pick<ServerApp, "getReadiness" | "getDia
 	bootNonce?: string;
 	logDir: string;
 	webDistDir: string;
-	getConfig: ConfigStore["get"];
+	getConfig: ConfigStore["get"] | ConfigStore["load"];
 	registerRoutes: (app: HttpApp) => void;
 }
 
@@ -162,7 +162,7 @@ export function createHttpApp(options: HttpAppOptions): HttpApp {
 		const { fileName, jsonText } = await buildDiagnosticsBundle({
 			logDir: options.logDir,
 			diagnostics: options.getDiagnostics(),
-			config: options.getConfig(),
+			config: await options.getConfig(),
 			clientLogs,
 			days: Number.isFinite(days) ? days : undefined,
 		});

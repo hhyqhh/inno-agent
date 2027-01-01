@@ -1,13 +1,11 @@
-import { access, mkdir } from "node:fs/promises";
 import { honoJson, type HttpApp, parseHonoValidatedBody } from "../hono-helpers.js";
 import { ArchiveRunRequestSchema, CreateTerminalSessionSchema } from "../route-schemas.js";
-import { resolveContainedPathAsync } from "../../utils/path-safety.js";
-import { dirname, extname } from "node:path";
+import { commitWikiPage, resolveWikiPageTargetAsync } from "../../memory/l2/wiki-page-store.js";
+import { extname } from "node:path";
 import { wikiPathJoin } from "../../memory/l2/wiki-paths.js";
 import { logger } from "../../logger.js";
 import { getL2Memory } from "../../memory/l2/l2-memory.js";
 import { rebuildIndex, serializeFrontmatter } from "../../memory/l2/wiki-maintainer.js";
-import { writeTextAsync } from "../../storage/file-store.js";
 import type { RunRecordStore } from "../../terminal/run-record-store.js";
 import type { TerminalSessionManager } from "../../terminal/terminal-session-manager.js";
 import type { WorkspaceRegistry } from "../../workspace/workspace-registry.js";
@@ -86,19 +84,8 @@ export function registerPracticeRoutes(app: HttpApp, ctx: PracticeRouteContext) 
 
 		const now = new Date().toISOString();
 		const wikiRelPath = wikiPathJoin("wiki", "analysis", `run-${record.id}.md`);
-		const fullPath = await resolveContainedPathAsync(l2DataDir, wikiRelPath);
-		if (!fullPath) return honoJson(c, 403, { error: "Invalid archive path" });
-		let alreadyExists = false;
-		try {
-			await access(fullPath);
-			alreadyExists = true;
-		} catch {
-			alreadyExists = false;
-		}
-		if (alreadyExists) {
-			return honoJson(c, 409, { error: "Run already archived", path: wikiRelPath });
-		}
-		await mkdir(dirname(fullPath), { recursive: true });
+		const target = await resolveWikiPageTargetAsync(l2DataDir, wikiRelPath);
+		if (!target) return honoJson(c, 403, { error: "Invalid archive path" });
 
 		const tags = ["run", "code-execution"];
 		if (ws) tags.push(`workspace:${ws.name}`);
@@ -146,7 +133,14 @@ export function registerPracticeRoutes(app: HttpApp, ctx: PracticeRouteContext) 
 		}
 
 		const content = `${frontmatter}\n\n${bodyLines.join("\n")}\n`;
-		await writeTextAsync(fullPath, content);
+		try {
+			await commitWikiPage(target, content, null);
+		} catch (err) {
+			if ((err as NodeJS.ErrnoException).code === "EEXIST") {
+				return honoJson(c, 409, { error: "Run already archived", path: wikiRelPath });
+			}
+			throw err;
+		}
 		try {
 			await getL2Memory(l2DataDir).indexPageByPath(wikiRelPath);
 		} catch (err) {

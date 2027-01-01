@@ -4,25 +4,20 @@
  * can use the same providers as the parent agent.
  */
 
-import { homedir } from "node:os";
+import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import { join } from "node:path";
 import type { InnoConfig } from "../config.js";
 import { logger } from "../logger.js";
-import { readTextAsync, withFileLockAsync, writeTextAsync } from "../storage/file-store.js";
+import { withFileLockAsync, writeTextAsync } from "../storage/file-store.js";
+import { readPiConfigObjectAsync } from "./pi-settings-sync.js";
 import { toSdkModel, type SdkModelConfig } from "./model-registration.js";
 
 const INNO_MANAGED_MARKER = "__inno_managed";
 
-function getAgentDir(): string {
-	const configured = process.env.PI_CODING_AGENT_DIR;
-	if (configured === "~") return homedir();
-	if (configured?.startsWith("~/")) return join(homedir(), configured.slice(2));
-	return configured || join(homedir(), ".pi", "agent");
-}
-
 interface PiModelsJson {
 	[INNO_MANAGED_MARKER]?: boolean;
 	providers: Record<string, {
+		[INNO_MANAGED_MARKER]?: boolean;
 		baseUrl?: string;
 		apiKey?: string;
 		api?: string;
@@ -39,9 +34,22 @@ interface PiSettingsJson {
 }
 
 function buildSyncedModels(existing: PiModelsJson, config: InnoConfig): PiModelsJson {
-	const next: PiModelsJson = { ...existing, providers: { ...(existing.providers ?? {}) } };
+	const next: PiModelsJson = { ...existing, providers: { ...existing.providers } };
+	// The legacy file-wide marker also covered manually configured providers.
+	// Only adopt a matching legacy copy. Never delete unmarked user entries.
+	delete next[INNO_MANAGED_MARKER];
+	for (const [id, previous] of Object.entries(existing.providers)) {
+		if (previous?.[INNO_MANAGED_MARKER] === true) delete next.providers[id];
+	}
 	for (const [providerId, providerConfig] of Object.entries(config.providers)) {
+		const previous = next.providers[providerId];
+		if (Object.hasOwn(next.providers, providerId) && !(
+			existing[INNO_MANAGED_MARKER] === true
+			&& previous?.baseUrl === providerConfig.baseUrl
+			&& previous.apiKey === providerConfig.apiKey
+		)) continue;
 		next.providers[providerId] = {
+			[INNO_MANAGED_MARKER]: true,
 			baseUrl: providerConfig.baseUrl,
 			apiKey: providerConfig.apiKey,
 			api: providerConfig.api,
@@ -55,60 +63,43 @@ function buildSyncedModels(existing: PiModelsJson, config: InnoConfig): PiModels
 			}),
 		};
 	}
-	next[INNO_MANAGED_MARKER] = true;
 	return next;
 }
 
 /** Cross-process locked async variant for server/agent initialization. */
-export async function syncProvidersForSubagentsAsync(config: InnoConfig): Promise<void> {
-	const agentDir = getAgentDir();
+export async function syncProvidersForSubagentsAsync(
+	config: InnoConfig,
+	agentDir = getAgentDir(),
+	enabled = true,
+): Promise<void> {
 	const modelsPath = join(agentDir, "models.json");
 	let providerCount = 0;
-
+	let removedDefault = false;
 	await withFileLockAsync(modelsPath, async () => {
-		const raw = await readTextAsync(modelsPath, "");
-		let existing: PiModelsJson | null = { providers: {} };
-		if (raw.trim()) {
-			try {
-				const parsed = JSON.parse(raw) as PiModelsJson;
-				existing = parsed && typeof parsed === "object" && !Array.isArray(parsed)
-					? { ...parsed, providers: parsed.providers ?? {} }
-					: null;
-			} catch (err) {
-				logger.warn({ err }, "Failed to parse existing models.json; leaving untouched");
-				existing = null;
-			}
-		}
-		if (!existing) return;
-		const merged = buildSyncedModels(existing, config);
-		const serialized = `${JSON.stringify(merged, null, 2)}\n`;
-		if (serialized !== raw) {
-			await writeTextAsync(modelsPath, serialized, { mode: 0o600 });
-		}
+		const existing = await readPiConfigObjectAsync<PiModelsJson>(modelsPath, { providers: {} });
+		if (!existing || !existing.providers || typeof existing.providers !== "object" || Array.isArray(existing.providers)) return;
+		if (!enabled && !Object.values(existing.providers).some((item) => item?.[INNO_MANAGED_MARKER] === true)) return;
+		const merged = buildSyncedModels(existing, enabled ? config : { ...config, providers: {} });
+		removedDefault = !enabled && existing.providers[config.defaultProvider]?.[INNO_MANAGED_MARKER] === true;
+		await writeTextAsync(modelsPath, JSON.stringify(merged, null, 2) + "\n", { mode: 0o600 });
 		providerCount = Object.keys(merged.providers).length;
 	});
 
+	if (!enabled && !removedDefault) return;
 	const settingsPath = join(agentDir, "settings.json");
 	await withFileLockAsync(settingsPath, async () => {
-		const raw = await readTextAsync(settingsPath, "");
-		let settings: PiSettingsJson | null = {};
-		if (raw.trim()) {
-			try {
-				const parsed = JSON.parse(raw) as PiSettingsJson;
-				settings = parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : null;
-			} catch (err) {
-				logger.warn({ err }, "Failed to parse existing settings.json; leaving untouched");
-				settings = null;
-			}
-		}
+		const settings = await readPiConfigObjectAsync<PiSettingsJson>(settingsPath, {});
 		if (!settings) return;
-		settings.defaultProvider = config.defaultProvider;
-		settings.defaultModel = config.defaultModel;
-		const serialized = `${JSON.stringify(settings, null, 2)}\n`;
-		if (serialized !== raw) {
-			await writeTextAsync(settingsPath, serialized);
+		if (enabled) {
+			if (settings.defaultProvider === config.defaultProvider && settings.defaultModel === config.defaultModel) return;
+			settings.defaultProvider = config.defaultProvider;
+			settings.defaultModel = config.defaultModel;
+		} else {
+			if (settings.defaultProvider !== config.defaultProvider || settings.defaultModel !== config.defaultModel) return;
+			delete settings.defaultProvider;
+			delete settings.defaultModel;
 		}
+		await writeTextAsync(settingsPath, JSON.stringify(settings, null, 2) + "\n");
 	});
-
-	logger.info({ providerCount, agentDir }, "Subagent providers synced");
+	logger.info({ providerCount }, "Subagent providers synced");
 }

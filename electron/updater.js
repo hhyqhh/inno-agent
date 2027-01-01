@@ -272,6 +272,8 @@ export function createDesktopUpdater({ app, shell, onBeforeInstall, onInstallAbo
           });
 
           updater.on("error", (err) => {
+            // Install failures can be emitted instead of thrown by native updaters.
+            if (state.status === "downloaded") onInstallAborted?.();
             // Do not overwrite during a silent background check or while falling back to GitHub API.
             if (currentCheckSilent) {
               logger?.warn?.("silent auto-update check failed", { err });
@@ -546,8 +548,8 @@ export function createDesktopUpdater({ app, shell, onBeforeInstall, onInstallAbo
         try {
           const updater = await getAutoUpdater();
           await onBeforeInstall?.();
-          updater.quitAndInstall(false, true);
-          return true;
+          await updater.quitAndInstall(false, true);
+          return state.status !== "error";
         } catch (err) {
           onInstallAborted?.();
           setState({
@@ -573,16 +575,17 @@ export function createDesktopUpdater({ app, shell, onBeforeInstall, onInstallAbo
           setState({ status: "error", error: err instanceof Error ? err.message : "Failed to verify downloaded installer" });
           return false;
         }
-        // Open the installer BEFORE flagging quit/stopping the backend so a failed
-        // `shell.openPath` never strands `isQuitting = true` or kills the live server.
-        const openErr = await shell.openPath(downloadedFilePath);
-        if (openErr) {
-          setState({ status: "error", error: openErr });
+        try {
+          const openErr = await shell.openPath(downloadedFilePath);
+          if (openErr) throw new Error(openErr);
+          await onBeforeInstall?.();
+          app.quit();
+          return true;
+        } catch (err) {
+          onInstallAborted?.();
+          setState({ status: "error", error: err instanceof Error ? err.message : String(err || "Install failed") });
           return false;
         }
-        await onBeforeInstall?.();
-        app.quit();
-        return true;
       }
       return false;
     },

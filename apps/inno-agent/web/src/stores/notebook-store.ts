@@ -10,6 +10,7 @@ import {
 } from "../api/wiki.js";
 import type {
 	WikiPageSummary,
+	WikiPageDetail,
 	WikiPageType,
 	WikiGraphNode,
 	WikiGraphEdge,
@@ -43,7 +44,7 @@ export interface NotebookState {
 	edges: WikiGraphEdge[];
 	communities: WikiGraphCommunities | null;
 	reviews: WikiReview[];
-	currentPage: { path: string; content: string } | null;
+	currentPage: WikiPageDetail | null;
 	isLoadingPages: boolean;
 	hasLoadedPages: boolean;
 	isLoadingGraph: boolean;
@@ -293,17 +294,20 @@ function createNotebookStore() {
 			if (!currentPage || isSavingPage) return false;
 			set({ isSavingPage: true, pageError: null });
 			try {
-				await updateWikiPage(currentPage.path, editBuffer);
+				const saved = await updateWikiPage(currentPage.path, editBuffer, currentPage.contentHash);
 				set((state) => (
-					state.currentPage?.path === currentPage.path
-						? { currentPage: { ...state.currentPage, content: editBuffer }, isEditing: false }
+					state.currentPage === currentPage
+						? {
+							currentPage: { ...currentPage, content: editBuffer, contentHash: saved.contentHash },
+							isEditing: state.isEditing && state.editBuffer !== editBuffer,
+						}
 						: {}
 				));
 				await Promise.all([get().loadPages(), get().loadGraph()]);
 				return true;
 			} catch (err) {
 				notebookLogger.error("Failed to save wiki page", err);
-				if (get().currentPage?.path === currentPage.path) {
+				if (get().currentPage === currentPage) {
 					set({ pageError: err instanceof Error ? err.message : String(err) });
 				}
 				return false;

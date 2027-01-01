@@ -9,7 +9,7 @@ import { registerWorkspacesRoutes, type WorkspacesRouteContext } from "./workspa
 
 vi.mock("node:fs/promises", async (original) => {
     const actual = await original<typeof import("node:fs/promises")>();
-    return { ...actual, copyFile: vi.fn(actual.copyFile) };
+    return { ...actual, copyFile: vi.fn(actual.copyFile), open: vi.fn(actual.open) };
 });
 vi.mock("../../agent/pi-runner.js", () => ({ applyWorkspaceCwd: vi.fn(), getCurrentSessionId: vi.fn() }));
 let root: string;
@@ -27,8 +27,76 @@ beforeEach(async () => {
 	root = await mkdtemp(join(tmpdir(), "office-save-"));
 	context = { workspaceRegistry: { listWorkspacesAsync: async () => [{ id: "tmp" }], resolveWorkspaceDirAsync: async () => root, resolveWorkspaceDirByIdAsync: async () => root } } as unknown as WorkspacesRouteContext;
 });
-afterEach(async () => { vi.restoreAllMocks(); await rm(root, { recursive: true, force: true }); });
+afterEach(async () => { vi.mocked(fs.open).mockReset(); vi.restoreAllMocks(); await rm(root, { recursive: true, force: true }); });
 describe("workspace in-place saves", () => {
+	it.each([{}, { content: null }, { content: 3 }, { contentBase64: false }, { content: "a", contentBase64: "Yg==" }])(
+		"rejects missing, invalid or ambiguous file contents %j without changing the target",
+		async (body) => {
+			await writeFile(join(root, "note.txt"), "original");
+			expect((await put({ path: "note.txt", ...body })).status).toBe(400);
+			expect(await readFile(join(root, "note.txt"), "utf8")).toBe("original");
+		},
+	);
+
+	it("accepts an explicit empty text file", async () => {
+		await writeFile(join(root, "note.txt"), "original");
+		expect((await put({ path: "note.txt", content: "" })).status).toBe(200);
+		expect(await readFile(join(root, "note.txt"), "utf8")).toBe("");
+	});
+
+	it.each(["replace", "create", "upload"])("does not publish partial bytes when %s runs out of space", async (operation) => {
+		const { open } = await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises");
+		const file = join(root, "note.txt");
+		if (operation !== "create") await writeFile(file, "original");
+		let injected = false;
+		vi.mocked(fs.open).mockImplementation(async (...args) => {
+			const handle = await open(...args);
+			vi.spyOn(handle, "write").mockImplementation(async () => {
+				await handle.writeFile("NE");
+				injected = true;
+				throw Object.assign(new Error("disk full"), { code: "ENOSPC" });
+			});
+			return handle;
+		});
+		const result = operation === "upload"
+			? await routeTestApp((app) => registerWorkspacesRoutes(app, context)).request("/api/workspace/upload", {
+				method: "POST", headers: { "content-type": "application/json" },
+				body: JSON.stringify({ files: [{ path: "note.txt", dataBase64: "TkVX" }] }),
+			})
+			: await put({ path: "note.txt", content: "NEW", createOnly: operation === "create" });
+		expect(injected).toBe(true);
+		expect(result.status).toBe(500);
+		expect(await fs.readdir(root)).toEqual(operation === "create" ? [] : ["note.txt"]);
+		if (operation !== "create") expect(await readFile(file, "utf8")).toBe("original");
+	});
+
+	it("returns the hash of the actual preview bytes and rejects stale text edits", async () => {
+		const file = join(root, "note.txt");
+		await writeFile(file, "original");
+		const app = routeTestApp((router) => registerWorkspacesRoutes(router, context));
+		const preview = await (await app.request("/api/workspace/file?path=note.txt")).json() as { contentHash: string };
+		expect(preview.contentHash).toBe(createHash("sha256").update("original").digest("hex"));
+		await writeFile(file, "external");
+		const result = await put({ path: "note.txt", expectedContentHash: preview.contentHash, content: "stale" });
+		expect(result.status).toBe(409);
+		expect(await readFile(file, "utf8")).toBe("external");
+	});
+	it("reports an upload conflict when a new file is created during staging", async () => {
+		const { open } = await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises");
+		const file = join(root, "note.txt");
+		vi.mocked(fs.open).mockImplementation(async (...args) => {
+			const handle = await open(...args);
+			if (String(args[0]).endsWith(".tmp")) await writeFile(file, "winner");
+			return handle;
+		});
+		const app = routeTestApp((router) => registerWorkspacesRoutes(router, context));
+		const result = await app.request("/api/workspace/upload", {
+			method: "POST", headers: { "content-type": "application/json" },
+			body: JSON.stringify({ files: [{ path: "note.txt", dataBase64: "TkVX" }] }),
+		});
+		expect(result.status).toBe(409);
+		expect(await readFile(file, "utf8")).toBe("winner");
+	});
 	it.each(["deck.pptx", "budget.xlsx"])("saves multi-megabyte %s exports without overflowing the validator stack", async (path) => {
 		await writeFile(join(root, path), "original");
 		const bytes = Buffer.alloc(8 * 1024 * 1024, 0xa5);
@@ -77,6 +145,28 @@ describe("workspace in-place saves", () => {
 		const expectedContentHash = createHash("sha256").update("original").digest("hex");
 		const results = await Promise.all(["YQ==", "Yg=="].map(contentBase64 => put({ path: "budget.xlsx", contentBase64, confirmOverwrite: true, expectedContentHash })));
 		expect(results.map(result => result.status).sort()).toEqual([200, 409]);
+	});
+	it("serializes competing saves through an in-root alias and the real file", async () => {
+		await writeFile(join(root, "note.txt"), "original");
+		await symlink(join(root, "note.txt"), join(root, "alias.txt"));
+		const expectedContentHash = createHash("sha256").update("original").digest("hex");
+		const results = await Promise.all(["note.txt", "alias.txt"].map(path => put({ path, content: path, expectedContentHash })));
+		expect(results.map(result => result.status).sort()).toEqual([200, 409]);
+		expect((await fs.lstat(join(root, "alias.txt"))).isSymbolicLink()).toBe(true);
+	});
+
+	it("stages binary streams without truncating or duplicating chunks", async () => {
+		const file = join(root, "report.docx");
+		await writeFile(file, "original");
+		const bytes = Buffer.alloc(256 * 1024 + 3);
+		for (let i = 0; i < bytes.length; i++) bytes[i] = i % 251;
+		const app = routeTestApp((router) => registerWorkspacesRoutes(router, context));
+		const result = await app.request("/api/workspace/file?path=report.docx", {
+			method: "PUT", headers: { "Content-Type": "application/octet-stream" }, body: bytes,
+		});
+		expect(result.status).toBe(200);
+		expect((await readFile(file)).equals(bytes)).toBe(true);
+		expect(await fs.readdir(root)).toEqual(["report.docx"]);
 	});
 	it.each(["report.docx", "budget.xlsx", "deck.pptx"])("saves binary bytes to %s without leaving old trailing bytes", async (path) => {
 		await writeFile(join(root, path), "a much longer old document");

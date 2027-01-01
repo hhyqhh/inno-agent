@@ -4,11 +4,13 @@
  * prompts describe the desired page behavior without exposing storage fields
  * to the model.
  */
-import { basename, dirname, join, normalize } from "node:path";
-import { existsSync } from "node:fs";
+import { basename, normalize } from "node:path";
+import { randomUUID } from "node:crypto";
+import { ContainedFileChangedError, resolveContainedPathAsync, writeContainedFileAsync } from "../../utils/path-safety.js";
+import { commitWikiPage, readWikiPageSnapshot, snapshotWikiPageVersions, wikiContentHash, wikiPageTarget } from "./wiki-page-store.js";
 import type { LlmCompleter } from "../../shared/llm-completer.js";
 
-import { ensureDir, readJsonl, readText, writeJsonl, writeText } from "../../storage/file-store.js";
+import { readJsonlAsync, withFileLockAsync, writeJsonlAsync } from "../../storage/file-store.js";
 import { logger } from "../../logger.js";
 import type { ManifestEntry } from "./types.js";
 import { appendRawLogBlockAsync, getSourcePagePath, parseFrontmatter } from "./wiki-maintainer.js";
@@ -294,10 +296,14 @@ function parseGeneratedReviewBlocks(text: string, entry: Pick<ManifestEntry, "id
 	return reviews;
 }
 
-function replaceSourceReviews(l2DataDir: string, entry: ManifestEntry, reviews: WikiIngestReview[]): void {
-	const reviewPath = join(l2DataDir, "reviews.jsonl");
-	const retained = readJsonl<WikiIngestReview>(reviewPath).filter((review) => review.sourceId !== entry.id);
-	writeJsonl(reviewPath, [...retained, ...reviews]);
+async function replaceSourceReviews(l2DataDir: string, entry: ManifestEntry, reviews: WikiIngestReview[]): Promise<void> {
+	const reviewPath = await resolveContainedPathAsync(l2DataDir, "reviews.jsonl");
+	if (!reviewPath) throw new Error("Invalid review path");
+	await withFileLockAsync(reviewPath, async () => {
+		const current = await readJsonlAsync<WikiIngestReview>(reviewPath);
+		const retained = current.filter((review) => review.sourceId !== entry.id);
+		await writeJsonlAsync(reviewPath, [...retained, ...reviews]);
+	});
 }
 
 function countGeneratedFileBlocks(text: string): number {
@@ -459,6 +465,7 @@ async function writeGeneratedFileBlocks(
 	entry: ManifestEntry,
 	sourceIdentity: string,
 	sourcePagePath: string,
+	versions: ReadonlyMap<string, string | null>,
 	routing: WikiSchemaRouting,
 	completer: LlmCompleter,
 	signal?: AbortSignal,
@@ -505,28 +512,27 @@ async function writeGeneratedFileBlocks(
 		}
 
 		try {
-			const abs = join(l2DataDir, rel);
-			ensureDir(dirname(abs));
-			if (existsSync(abs)) {
-				const existing = readText(abs);
+			const target = await wikiPageTarget(l2DataDir, rel);
+			const existing = await readWikiPageSnapshot(target);
+			const initial = versions.get(target.wikiPath);
+			const version = existing === null ? null : wikiContentHash(existing);
+			if (initial !== undefined && initial !== version) throw new ContainedFileChangedError();
+			if (existing !== null) {
 				const oldPage = parseFrontmatter(existing);
 				const ownedOnlyByCurrentSource = Boolean(
 					oldPage.frontmatter?.source_ids.length
 					&& oldPage.frontmatter.source_ids.every((sourceId) => sourceId === entry.id),
 				);
-				if (ownedOnlyByCurrentSource) {
-					backupExistingPage(l2DataDir, rel, existing);
-					writeText(abs, normalized);
-				} else {
-					const merged = await mergeWikiPageContent(existing, normalized, sourceIdentity, completer, signal);
-					if (merged.usedFallback) {
-						backupExistingPage(l2DataDir, rel, existing);
-					}
-					writeText(abs, merged.content);
+				const merged = ownedOnlyByCurrentSource
+					? { content: normalized, usedFallback: false }
+					: await mergeWikiPageContent(existing, normalized, sourceIdentity, completer, signal);
+				if (ownedOnlyByCurrentSource || merged.usedFallback) {
+					await backupExistingPage(l2DataDir, rel, existing);
 				}
+				await commitWikiPage(target, merged.content, version, signal);
 				updated.push(rel);
 			} else {
-				writeText(abs, normalized);
+				await commitWikiPage(target, normalized, null, signal);
 				created.push(rel);
 			}
 			pages.push(rel);
@@ -542,12 +548,13 @@ async function writeGeneratedFileBlocks(
 	return { created, updated, pages, aggregateWrites, completedInputPaths, warnings, hardFailures };
 }
 
-function backupExistingPage(l2DataDir: string, wikiPath: string, content: string): void {
-	const historyDir = join(l2DataDir, "page-history");
-	ensureDir(historyDir);
+async function backupExistingPage(l2DataDir: string, wikiPath: string, content: string): Promise<void> {
 	const stamp = new Date().toISOString().replace(/[:.]/g, "-");
 	const name = wikiPath.replaceAll("/", "_").replace(/\.md$/i, "");
-	writeText(join(historyDir, `${name}-${stamp}.md`), content);
+	await writeContainedFileAsync(l2DataDir, `page-history/${name}-${stamp}-${randomUUID()}.md`, content, {
+		createParents: true,
+		createOnly: true,
+	});
 }
 
 function stampGeneratedLogDate(content: string, date: string): string {
@@ -561,7 +568,7 @@ export async function generateRichWikiPages(
 	entry: ManifestEntry,
 	analysis: string,
 	sourceContent: string,
-	context: { schema: string; purpose?: string; index: string; overview?: string; sourceIdentity?: string },
+	context: { schema: string; purpose?: string; index: string; overview?: string; sourceIdentity?: string; pageVersions?: ReadonlyMap<string, string | null> },
 	completer: LlmCompleter,
 	signal?: AbortSignal,
 ): Promise<RichGenerationResult | null> {
@@ -570,6 +577,7 @@ export async function generateRichWikiPages(
 		const maxTokens = computeWikiGenerationMaxTokens(maxContextSize);
 		const sourceIdentity = context.sourceIdentity ?? entry.rawPath;
 		const sourcePagePath = getSourcePagePath(entry, context.sourceIdentity);
+		const versions = context.pageVersions ?? await snapshotWikiPageVersions(l2DataDir, [sourcePagePath, ...entry.wikiPages]);
 		const routing = parseWikiSchemaRouting(context.schema);
 		const generationSourceContext = sourceContent;
 		const response = await completer.complete({
@@ -607,7 +615,7 @@ export async function generateRichWikiPages(
 		}
 		const parsedOutput = parseGeneratedFileBlocks(generated);
 		const warnings = [...parsedOutput.warnings];
-		const initialWrite = await writeGeneratedFileBlocks(l2DataDir, parsedOutput.blocks, entry, sourceIdentity, sourcePagePath, routing, completer, signal);
+		const initialWrite = await writeGeneratedFileBlocks(l2DataDir, parsedOutput.blocks, entry, sourceIdentity, sourcePagePath, versions, routing, completer, signal);
 		warnings.push(...initialWrite.warnings);
 		const created = [...initialWrite.created];
 		const updated = [...initialWrite.updated];
@@ -636,7 +644,7 @@ export async function generateRichWikiPages(
 				const filteredRepair = filterTruncatedRepairOutput(repairResponse.text.trim(), unrecoveredTruncatedPaths);
 				warnings.push(...filteredRepair.warnings);
 				const repairBlocks = parseGeneratedFileBlocks(filteredRepair.text).blocks;
-				const repairWrite = await writeGeneratedFileBlocks(l2DataDir, repairBlocks, entry, sourceIdentity, sourcePagePath, routing, completer, signal);
+				const repairWrite = await writeGeneratedFileBlocks(l2DataDir, repairBlocks, entry, sourceIdentity, sourcePagePath, versions, routing, completer, signal);
 				warnings.push(...repairWrite.warnings);
 				created.push(...repairWrite.created);
 				updated.push(...repairWrite.updated);
@@ -659,21 +667,31 @@ export async function generateRichWikiPages(
 		}
 
 		// Keep a valid source page as a fallback when the model omits that FILE block.
-		if (!pages.includes(sourcePagePath)) {
+		if (!pages.includes(sourcePagePath) && !hardFailures.includes(sourcePagePath)) {
 			throwIfAborted(signal);
 			const fallback = normalizeGeneratedPage([
 				"---", "type: source", `title: ${JSON.stringify(`Source: ${sourceIdentity}`)}`, "tags: []", "related: []",
 				`sources: [${JSON.stringify(sourceIdentity)}]`, `source_ids: [${JSON.stringify(entry.id)}]`, "---", `# Source: ${sourceIdentity}`, "", analysis || "(Analysis not available)",
 			].join("\n"), entry, sourceIdentity);
 			try {
-				const abs = join(l2DataDir, sourcePagePath);
-				ensureDir(dirname(abs));
-				writeText(abs, fallback);
-				created.push(sourcePagePath);
+				const target = await wikiPageTarget(l2DataDir, sourcePagePath);
+				if (versions.get(sourcePagePath) != null) {
+					// A concurrent deletion is intentional and must not be undone by a fallback.
+					if (await readWikiPageSnapshot(target) === null) throw new ContainedFileChangedError();
+				} else {
+					await commitWikiPage(target, fallback, null, signal);
+					created.push(sourcePagePath);
+				}
 				pages.push(sourcePagePath);
 			} catch (err) {
-				const message = `Failed to write fallback source summary "${sourcePagePath}": ${err instanceof Error ? err.message : String(err)}`;
-				warnings.push(message);
+				throwIfAborted(signal);
+				if ((err as NodeJS.ErrnoException).code === "EEXIST") {
+					// The omitted block conveys no authority to replace existing notes.
+					pages.push(sourcePagePath);
+				} else {
+					hardFailures.push(sourcePagePath);
+					warnings.push(`Failed to write fallback source summary "${sourcePagePath}": ${err instanceof Error ? err.message : String(err)}`);
+				}
 			}
 		}
 
@@ -682,7 +700,7 @@ export async function generateRichWikiPages(
 			throwIfAborted(signal);
 			const reviewItems = parseGeneratedReviewBlocks(reviewText, entry);
 			try {
-				replaceSourceReviews(l2DataDir, entry, reviewItems);
+				await replaceSourceReviews(l2DataDir, entry, reviewItems);
 				reviews = reviewItems.length;
 			} catch (err) {
 				warnings.push(`Review persistence failed: ${err instanceof Error ? err.message : String(err)}`);

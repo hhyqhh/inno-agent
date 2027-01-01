@@ -21,6 +21,7 @@ import { createSkillGeneratorTools } from "../skill-generator/tools.js";
 import type { ConfigHolder } from "./config-holder.js";
 import type { L3Memory } from "../memory/l3/l3-memory.js";
 import type { InnoConfig } from "../config.js";
+import { logger } from "../logger.js";
 
 describe("domain tool pure async kernels and annotations", () => {
 	const tempDirs: string[] = [];
@@ -41,6 +42,21 @@ describe("domain tool pure async kernels and annotations", () => {
 
 		const missing = await executeParseDocument({ filePath: "missing.txt" }, { workspaceDir: dir });
 		expect(missing.details.error).toBe("file_not_found");
+	});
+
+	it("does not log user queries or provider error bodies on search failure", async () => {
+		const warn = vi.spyOn(logger, "warn").mockImplementation(() => {});
+		try {
+			await executeTavilySearch({ query: "private text" }, {
+				apiKey: "synthetic",
+				clientFactory: () => { throw Object.assign(new Error("private text"), { body: "sensitive payload" }); },
+			});
+			expect(warn).toHaveBeenCalledOnce();
+			expect(JSON.stringify(warn.mock.calls)).not.toMatch(/private text|sensitive payload/);
+			expect(warn.mock.calls[0][0]).not.toHaveProperty("err");
+		} finally {
+			warn.mockRestore();
+		}
 	});
 
 	it("runs executeTavilySearch with injected apiKey and clientFactory", async () => {

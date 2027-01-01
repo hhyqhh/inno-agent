@@ -53,6 +53,8 @@ export interface WorkspaceFileDetail {
 	size: number;
 	updatedAt: string;
 	content?: string;
+	/** SHA-256 of the original bytes, before text decoding. */
+	contentHash?: string;
 	url?: string;
 	/** Word: converted PDF bytes. PPTX: per-slide SVG JSON. */
 	previewUrl?: string;

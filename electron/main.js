@@ -7,7 +7,7 @@ import { createDesktopLogger, redactDesktopText } from "./logger.js";
 import { createServerProcessManager, DEFAULT_SERVER_PORT } from "./server-process.js";
 import { registerDesktopIpc } from "./desktop-ipc.js";
 import { createCloseBehaviorController } from "./close-behavior.js";
-import { app, BrowserWindow, WebContentsView, Tray, Menu, shell, dialog, nativeImage, nativeTheme, ipcMain, screen, session } from "electron";
+import { app, autoUpdater, BrowserWindow, WebContentsView, Tray, Menu, shell, dialog, nativeImage, nativeTheme, ipcMain, screen, session } from "electron";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { homedir } from "node:os";
@@ -79,12 +79,19 @@ function ensureConfig() {
     subagents: { enabled: false },
     ui: { theme: "light", closeBehavior: "ask" },
   };
-  writeFileSync(configPath, JSON.stringify(defaults, null, 2) + "\n", { mode: 0o600 });
+  try {
+    writeFileSync(configPath, JSON.stringify(defaults, null, 2) + "\n", { mode: 0o600, flag: "wx" });
+  } catch (error) {
+    if (error?.code !== "EEXIST") throw error;
+  }
 }
 
 // ── 全局状态 ──────────────────────────────────────────────────────────────────
 let mainWindow = null;
 let tray = null;
+// The renderer can veto a quit while saving. Do not stop or suppress backend
+// recovery until Electron confirms all windows have actually closed.
+let closingWindows = false;
 let isQuitting = false;
 // The renderer's default is light. Leaving nativeTheme on its system default
 // gave a light app macOS's dark window outline when the OS was dark.
@@ -117,8 +124,7 @@ ipcMain.handle("inno-set-theme-preference", (event, preference) => {
 
 const desktopUpdater = createDesktopUpdater({
   app, shell, logger: desktopLogger,
-  async onBeforeInstall() { isQuitting = true; await serverProcessManager.stop(); },
-  onInstallAborted() { isQuitting = false; },
+  onInstallAborted() { closingWindows = false; },
   onStateChange(nextState) {
     if (mainWindow && !mainWindow.isDestroyed()) {
       mainWindow.webContents.send("inno-update-state", nextState);
@@ -274,7 +280,6 @@ ipcMain.on("inno-startup-ready", (event) => {
 
 // ── 主窗口 ────────────────────────────────────────────────────────────────────
 function quitApplication() {
-  isQuitting = true;
   // If called from the window's `close` event, wait until the current event
   // finishes before asking Electron to close the window again.
   setImmediate(() => app.quit());
@@ -328,6 +333,12 @@ function openMainWindow({ showLoadingOverlay = false, deferShow = false } = {}) 
   });
   mainWindow.on("blur", () => { desktopIpc.resetWindowResize(); });
   mainWindow.on("maximize", () => { desktopIpc.resetWindowResize(); });
+  mainWindow.webContents.on("will-prevent-unload", () => {
+    if (!closingWindows) return;
+    closingWindows = false;
+    closeBehavior.resetState();
+    showMainWindow();
+  });
   mainWindow.webContents.on("render-process-gone", () => {
     desktopIpc.resetWindowResize();
     closeBehavior.resetState();
@@ -386,7 +397,7 @@ function openMainWindow({ showLoadingOverlay = false, deferShow = false } = {}) 
 
   // 关闭按钮的行为由跨平台设置决定：询问、隐藏窗口或退出应用。
   mainWindow.on("close", (event) => {
-    if (isQuitting) return;
+    if (closingWindows || isQuitting) return;
 
     const behavior = closeBehavior.getConfiguredCloseBehavior();
     if (behavior === "hide") {
@@ -422,6 +433,7 @@ function openMainWindow({ showLoadingOverlay = false, deferShow = false } = {}) 
 }
 
 function showMainWindow() {
+  if (isQuitting) return;
   if (!mainWindow) {
     openMainWindow({ showLoadingOverlay: !serverProcessManager.isReady() });
     return;
@@ -520,14 +532,22 @@ app.on("activate", () => {
   showMainWindow();
 });
 
-app.on("before-quit", (event) => {
+// Native updater quits can emit before-quit only after closing windows.
+autoUpdater?.on("before-quit-for-update", () => { closingWindows = true; });
+app.on("before-quit", () => { closingWindows = true; });
+
+app.on("will-quit", (event) => {
+  if (isQuitting) {
+    serverProcessManager.handleWillQuit(event);
+    return;
+  }
   isQuitting = true;
   closeBehavior.clearCloseRequestAckTimer();
   windowState.flush();
   loadingOverlay.destroy();
   desktopLogger.info("desktop app shutting down");
   void desktopLogger.flush();
-  serverProcessManager.handleBeforeQuit(event);
+  serverProcessManager.handleWillQuit(event);
 });
 
 if (!globalThis.__innoElectronErrorHandlersInstalled) {

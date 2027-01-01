@@ -32,6 +32,13 @@ describe("createDirectoryZipFile", () => {
 		await expect(createDirectoryZipFile(root, { maxSourceBytes: 8 })).rejects.toBeInstanceOf(ZipArchiveTooLargeError);
 	});
 
+	it("hides only Inno-owned staging names from the workspace tree", async () => {
+		await writeFile(join(root, ".inno-15d303b0-d90a-45ac-9032-a223a7beefdc.tmp"), "partial");
+		await writeFile(join(root, ".inno-notes.tmp"), "user file");
+		const tree = await readWorkspaceTreeWithMeta(root);
+		expect(tree.children.map((entry) => entry.name)).toEqual([".inno-notes.tmp"]);
+	});
+
 	it("enforces global maxNodes budget and reports truncation across nested dirs (P6)", async () => {
 		await mkdir(join(root, "dirA"), { recursive: true });
 		await mkdir(join(root, "dirB"), { recursive: true });

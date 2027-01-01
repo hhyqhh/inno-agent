@@ -9,10 +9,10 @@ export async function getWikiPage(path: string): Promise<WikiPageDetail> {
 	return apiFetch<WikiPageDetail>(`/api/wiki/page?path=${encodeURIComponent(path)}`);
 }
 
-export async function updateWikiPage(path: string, content: string): Promise<void> {
-	await apiFetch("/api/wiki/page", {
+export async function updateWikiPage(path: string, content: string, expectedContentHash?: string): Promise<{ contentHash?: string }> {
+	return apiFetch("/api/wiki/page", {
 		method: "PUT",
-		body: JSON.stringify({ path, content }),
+		body: JSON.stringify({ path, content, expectedContentHash }),
 	});
 }
 

@@ -179,6 +179,19 @@ describe("serialized async JSON writes", () => {
 		expect(readdirSync(dir)).toEqual(["concurrent.txt"]);
 	});
 
+	it("refuses to replace corrupt JSON during both queued and locked updates", async () => {
+		const file = join(dir, "broken.json");
+		const raw = '{"partial":"private marker"';
+		writeFileSync(file, raw);
+		let runs = 0;
+		const update = () => ({ count: ++runs });
+		await expect(updateJsonLockedAsync(file, { count: 0 }, update)).rejects.toThrow(/invalid JSON/i);
+		await scheduleJsonUpdate(file, { count: 0 }, update);
+		await flushJsonWrite(file);
+		expect(readFileSync(file, "utf8")).toBe(raw);
+		expect(runs).toBe(0);
+	});
+
 	it("merges scheduleJsonUpdate onto the latest on-disk JSON so external process writes are preserved", async () => {
 		const file = join(dir, "channels.json");
 		// Simulate another process having already written s1 and s2 to disk.

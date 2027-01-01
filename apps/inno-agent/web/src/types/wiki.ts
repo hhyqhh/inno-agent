@@ -26,6 +26,7 @@ export interface WikiPageSummary {
 }
 
 export interface WikiPageDetail {
+	contentHash?: string;
 	path: string;
 	content: string;
 }

@@ -19,6 +19,22 @@ function create(registry: StreamRegistry, sessionId = "session.jsonl") {
 }
 
 describe("StreamRegistry", () => {
+	it.each(["text_delta", "thinking_delta", "tool_call_delta"])("resumes %s inside a repeatedly compacted block", (type) => {
+		const registry = new StreamRegistry();
+		const state = create(registry);
+		registry.publishStreamEvent(state, { type: "stream_state", status: "running" });
+		const field = type === "tool_call_delta" ? "argsDelta" : "delta";
+		const chunks = Array.from({ length: 16_100 }, (_, i) => i % 3 ? "测" : "🧪a");
+		for (const delta of chunks) {
+			registry.publishStreamEvent(state, { type, contentIndex: 0, toolCallId: "t", [field]: delta });
+		}
+		for (const count of [0, 1, 100, 6_999, 10_200, 16_099]) {
+			const replay: string[] = [];
+			registry.subscribe(state, count + 1, (env) => replay.push(String(env.event[field])))();
+			expect(replay.join("")).toBe(chunks.slice(count).join(""));
+		}
+	});
+
 	it("assigns monotonic event ids and replays only events after the cursor", () => {
 		const registry = new StreamRegistry();
 		const state = create(registry);

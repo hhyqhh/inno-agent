@@ -69,13 +69,17 @@ export async function createSessionRuntime(options: CreateSessionRuntimeOptions)
 		sandbox,
 	});
 
-	const DEFAULT_PROVIDER_TIMEOUT_MS = 600_000; // 10 min
-	await applyDefaultProviderTimeoutAsync(agentDir, DEFAULT_PROVIDER_TIMEOUT_MS);
-	await syncProgressiveDefaultToolsAsync(agentDir, {
-		codemode: codemodeEnabled,
-		toolSearch: progressiveSearchEnabled,
-	});
-	const settingsManager = SettingsManager.create(cwd, agentDir);
+	if (!extensionDeps?.workerHost) {
+		await applyDefaultProviderTimeoutAsync(agentDir, 600_000);
+		await syncProgressiveDefaultToolsAsync(agentDir, {
+			codemode: codemodeEnabled,
+			toolSearch: progressiveSearchEnabled,
+		});
+	}
+	// PI persists model and thinking changes through its settings manager. Keep
+	// the SDK's effective project/global values without handing Workers a writer.
+	const settings = SettingsManager.create(cwd, agentDir);
+	const settingsManager = extensionDeps?.workerHost ? SettingsManager.inMemory(settings.getSettings()) : settings;
 	modelProvider.reset();
 
 	const createRuntime = async ({

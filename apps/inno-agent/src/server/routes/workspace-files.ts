@@ -13,9 +13,11 @@ import {
 import { logger } from "../../logger.js";
 import { normalizeWorkspaceRelativePath } from "../../utils/file-helpers.js";
 import {
+	ContainedFileChangedError,
 	ContainedFileEscapeError,
 	openContainedFileAsync,
 	resolveContainedPathAsync,
+	writeContainedFileAsync,
 } from "../../utils/path-safety.js";
 import {
 	serializeFileSave,
@@ -36,6 +38,7 @@ import {
 import {
 	WorkspaceCreateItemSchema,
 	WorkspaceDeleteItemSchema,
+	WorkspaceFileSaveSchema,
 	WorkspaceMoveItemSchema,
 	WorkspaceRenameItemSchema,
 	WorkspaceUploadRequestSchema,
@@ -43,46 +46,38 @@ import {
 } from "../route-schemas.js";
 import { registerWorkspacePrivateSkillRoutes } from "./workspace-private-skills.js";
 
-async function writeBufferToFileHandle(handle: FileHandle, data: Uint8Array): Promise<number> {
+class OfficeBackupError extends Error {}
+
+const FILE_CHANGED = {
+	error: "原文件已被其他操作修改，请保存副本或重新打开。 / Original changed; save a copy or reopen.",
+	code: "FILE_CHANGED",
+};
+
+async function writeBufferToFileHandle(handle: FileHandle, data: Uint8Array): Promise<void> {
 	let offset = 0;
 	while (offset < data.length) {
-		const res = await handle.write(data, offset, data.length - offset, offset);
+		const res = await handle.write(data, offset, data.length - offset, null);
+		if (!res.bytesWritten) throw new Error("Could not write file data");
 		offset += res.bytesWritten;
 	}
-	return offset;
 }
 
-async function writeStreamToFileHandle(handle: FileHandle, sourcePath: string): Promise<number> {
-	let offset = 0;
+async function writeStreamToFileHandle(handle: FileHandle, sourcePath: string): Promise<void> {
 	for await (const chunk of createReadStream(sourcePath)) {
-		const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
-		let written = 0;
-		while (written < buf.length) {
-			const res = await handle.write(buf, written, buf.length - written, offset);
-			written += res.bytesWritten;
-			offset += res.bytesWritten;
-		}
+		await writeBufferToFileHandle(handle, Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
 	}
-	return offset;
 }
 
 async function writeUploadedContainedFile(
 	root: string,
 	fullPath: string,
 	normalizedPath: string,
-	writeToHandle: (handle: FileHandle) => Promise<number>,
+	writeToHandle: (handle: FileHandle) => Promise<void>,
 ): Promise<{ size: number; updatedAt: string }> {
 	let result!: { size: number; updatedAt: string };
 	await serializeFileSave(fullPath, async () => {
-		const opened = await openContainedFileAsync(root, normalizedPath, "write", { createParents: true });
-		try {
-			const totalBytes = await writeToHandle(opened.handle);
-			await opened.handle.truncate(totalBytes);
-			const fileStat = await opened.handle.stat();
-			result = { size: fileStat.size, updatedAt: fileStat.mtime.toISOString() };
-		} finally {
-			await opened.handle.close();
-		}
+		const info = await writeContainedFileAsync(root, normalizedPath, writeToHandle, { createParents: true });
+		result = { size: info.size, updatedAt: info.mtime.toISOString() };
 	});
 	return result;
 }
@@ -128,8 +123,8 @@ export function registerWorkspaceFileRoutes(app: HttpApp, ctx: WorkspaceFilesRou
 		let contentBase64: string | null = null;
 		let content = "";
 		let createOnly = false;
-		let expectedContentHash: unknown;
-		let expectedUpdatedAt: unknown;
+		let expectedContentHash: string | undefined;
+		let expectedUpdatedAt: string | undefined;
 		let confirmOverwrite = false;
 		let backupOriginal = true;
 
@@ -146,12 +141,15 @@ export function registerWorkspaceFileRoutes(app: HttpApp, ctx: WorkspaceFilesRou
 			// contentBase64 writes carry office-editor exports; base64 inflates by
 			// 4/3, so this endpoint shares the upload cap (192 MB wire ≈ 144 MB
 			// binary) instead of the chat/CRUD default.
-			const body = await parseHonoValidatedBody(c, JsonObjectSchema, { maxBytes: UPLOAD_MAX_BODY_BYTES });
+			const body = await parseHonoValidatedBody(c, WorkspaceFileSaveSchema, { maxBytes: UPLOAD_MAX_BODY_BYTES });
+			if ((body.content === undefined) === (body.contentBase64 === undefined)) {
+				return honoJson(c, 400, { error: "Provide exactly one of content or contentBase64" });
+			}
 			wsId = workspaceIdFromBody(body);
-			filePath = typeof body.path === "string" ? body.path.trim() : "";
+			filePath = body.path.trim();
 			// Binary writes (WYSIWYG office editors) send base64; text edits send content.
-			contentBase64 = typeof body.contentBase64 === "string" ? body.contentBase64 : null;
-			content = typeof body.content === "string" ? body.content : "";
+			contentBase64 = body.contentBase64 ?? null;
+			content = body.content ?? "";
 			createOnly = body.createOnly === true;
 			expectedContentHash = body.expectedContentHash;
 			expectedUpdatedAt = body.expectedUpdatedAt;
@@ -168,11 +166,11 @@ export function registerWorkspaceFileRoutes(app: HttpApp, ctx: WorkspaceFilesRou
 		const normalized = normalizeWorkspaceRelativePath(filePath);
 		const fullPath = root && !normalized.startsWith("/") && !/^[A-Za-z]:/.test(normalized)
 			? await resolveContainedPathAsync(root, normalized) : null;
-		if (!fullPath) return failEarly(403, { error: "Path outside workspace" });
+		if (!root || !fullPath) return failEarly(403, { error: "Path outside workspace" });
 		if (contentBase64 !== null && !isValidBase64(contentBase64)) {
 			return honoJson(c, 400, { error: "Invalid base64 content" });
 		}
-		if (expectedContentHash !== undefined && (typeof expectedContentHash !== "string" || !/^[a-f0-9]{64}$/.test(expectedContentHash))) {
+		if (expectedContentHash !== undefined && !/^[a-f0-9]{64}$/.test(expectedContentHash)) {
 			return failEarly(400, { error: "Invalid source content hash" });
 		}
 		const isBinaryWrite = binaryUpload || contentBase64 !== null;
@@ -191,77 +189,67 @@ export function registerWorkspaceFileRoutes(app: HttpApp, ctx: WorkspaceFilesRou
 		try {
 			let outcome: { status: number; payload: unknown } = { status: 500, payload: { error: "Internal server error" } };
 			await serializeFileSave(fullPath, async () => {
-				let output;
+				let backupPath: string | undefined;
+				let savedHash: string | undefined;
 				try {
-					const opened = await openContainedFileAsync(root!, normalized, createOnly ? "create" : "readwrite");
-					output = opened.handle;
-				} catch (error) {
-					if (error instanceof ContainedFileEscapeError) { outcome = { status: 403, payload: { error: "Path outside workspace" } }; return; }
-					// Exclusive creation makes Save copy incapable of replacing an existing file,
-					// including concurrent saves choosing the same destination.
-					if (createOnly && (error as NodeJS.ErrnoException).code === "EEXIST") { outcome = { status: 409, payload: { error: "File already exists", code: "FILE_EXISTS" } }; return; }
-					if (["ENOENT", "EISDIR", "ENOTDIR"].includes((error as NodeJS.ErrnoException).code ?? "")) { outcome = { status: 404, payload: { error: "File not found" } }; return; }
-					throw error;
-				}
-				try {
-					const originalInfo = await output.stat();
-					if (!originalInfo.isFile()) { outcome = { status: 404, payload: { error: "File not found" } }; return; }
-					let contentChanged = false;
-					if (!createOnly && typeof expectedContentHash === "string") {
-						const hash = createHash("sha256");
-						// An explicit position leaves the write handle's offset at zero.
-						for await (const chunk of output.createReadStream({ start: 0, autoClose: false })) hash.update(chunk);
-						contentChanged = hash.digest("hex") !== expectedContentHash;
-					} else if (!createOnly && typeof expectedUpdatedAt === "string") {
-						contentChanged = expectedUpdatedAt !== originalInfo.mtime.toISOString();
-					}
-					if (contentChanged) {
-						outcome = { status: 409, payload: { error: "原文件已被其他操作修改，请保存副本或重新打开。 / Original changed; save a copy or reopen.", code: "FILE_CHANGED" } };
-						return;
-					}
-					let backupPath: string | undefined;
-					if (needsOfficeBackup && backupOriginal) {
-						const extension = extname(normalized);
-						// Keep recovery files out of document/recent-file listings. The
-						// save route remains the only owner of backups and source writes.
-						backupPath = `.office-backups/${normalized.slice(0, -extension.length)}.backup-${Date.now()}-${randomUUID()}${extension}`;
-						const backupFile = await resolveContainedPathAsync(root!, backupPath);
-						try {
-							if (!backupFile) throw new Error("Invalid backup path");
-							await mkdir(dirname(backupFile), { recursive: true });
-							await copyFile(fullPath, backupFile, fsConstants.COPYFILE_EXCL);
-						} catch {
-							logger.warn("Office backup failed; overwrite cancelled");
-							outcome = { status: 500, payload: { error: "Backup failed. The original file was not overwritten.", code: "OFFICE_BACKUP_FAILED" } };
-							return;
-						}
-					}
-					let savedHash: string | undefined;
-					if (streamed) {
-						const totalWritten = await writeStreamToFileHandle(output, streamed.tempPath);
-						await output.truncate(totalWritten);
-						savedHash = streamed.sha256;
-					} else {
-						const bytes = contentBase64 !== null ? Buffer.from(contentBase64, "base64") : Buffer.from(content, "utf-8");
-						const totalWritten = await writeBufferToFileHandle(output, bytes);
-						await output.truncate(totalWritten);
-						if (contentBase64 !== null) {
+					const info = await writeContainedFileAsync(root, normalized, async (handle) => {
+						if (streamed) {
+							await writeStreamToFileHandle(handle, streamed.tempPath);
+							savedHash = streamed.sha256;
+						} else {
+							const bytes = contentBase64 !== null ? Buffer.from(contentBase64, "base64") : Buffer.from(content, "utf-8");
+							await writeBufferToFileHandle(handle, bytes);
 							savedHash = createHash("sha256").update(bytes).digest("hex");
 						}
-					}
-					const info = await output.stat();
+					}, {
+						createOnly,
+						requireExisting: !createOnly,
+						beforeReplace: async (original, originalInfo) => {
+							if (typeof expectedContentHash === "string") {
+								const hash = createHash("sha256");
+								for await (const chunk of original.handle.createReadStream({ start: 0, autoClose: false })) hash.update(chunk);
+								if (hash.digest("hex") !== expectedContentHash) throw new ContainedFileChangedError();
+							} else if (typeof expectedUpdatedAt === "string" && expectedUpdatedAt !== originalInfo.mtime.toISOString()) {
+								throw new ContainedFileChangedError();
+							}
+							if (!needsOfficeBackup || !backupOriginal) return;
+							const extension = extname(normalized);
+							backupPath = `.office-backups/${normalized.slice(0, -extension.length)}.backup-${Date.now()}-${randomUUID()}${extension}`;
+							const backupFile = await resolveContainedPathAsync(root, backupPath);
+							try {
+								if (!backupFile) throw new Error("Invalid backup path");
+								await mkdir(dirname(backupFile), { recursive: true });
+								await copyFile(original.realPath, backupFile, fsConstants.COPYFILE_EXCL);
+							} catch {
+								throw new OfficeBackupError();
+							}
+						},
+					});
 					outcome = {
 						status: 200,
 						payload: {
-							path: filePath,
-							saved: true,
-							size: info.size,
-							updatedAt: info.mtime.toISOString(),
-							...(savedHash ? { contentHash: savedHash } : {}),
+							path: filePath, saved: true, size: info.size, updatedAt: info.mtime.toISOString(),
+							contentHash: savedHash,
 							...(backupPath ? { backupPath } : {}),
 						},
 					};
-				} finally { await output.close(); }
+				} catch (error) {
+					const code = (error as NodeJS.ErrnoException).code;
+					if (error instanceof ContainedFileChangedError) {
+						outcome = { status: 409, payload: FILE_CHANGED };
+					} else if (error instanceof OfficeBackupError) {
+						logger.warn("Office backup failed; overwrite cancelled");
+						outcome = { status: 500, payload: { error: "Backup failed. The original file was not overwritten.", code: "OFFICE_BACKUP_FAILED" } };
+					} else if (error instanceof ContainedFileEscapeError) {
+						outcome = { status: 403, payload: { error: "Path outside workspace" } };
+					} else if (code === "EEXIST") {
+						outcome = { status: 409, payload: { error: "File already exists", code: "FILE_EXISTS" } };
+					} else if (code === "ENOENT" || code === "EISDIR" || code === "ENOTDIR") {
+						outcome = { status: 404, payload: { error: "File not found" } };
+					} else {
+						throw error;
+					}
+				}
 			});
 			return honoJson(c, outcome.status, outcome.payload);
 		} finally {
@@ -328,6 +316,7 @@ export function registerWorkspaceFileRoutes(app: HttpApp, ctx: WorkspaceFilesRou
 					return honoJson(c, 403, { error: "Path outside workspace" });
 				}
 				const code = (err as NodeJS.ErrnoException).code;
+				if (err instanceof ContainedFileChangedError || code === "EEXIST") return honoJson(c, 409, FILE_CHANGED);
 				if (code === "EISDIR" || code === "ENOTDIR") {
 					return honoJson(c, 400, { error: "Target path is not a regular file" });
 				}
@@ -402,6 +391,7 @@ export function registerWorkspaceFileRoutes(app: HttpApp, ctx: WorkspaceFilesRou
 					continue;
 				}
 				const code = (err as NodeJS.ErrnoException).code;
+				if (err instanceof ContainedFileChangedError || code === "EEXIST") return honoJson(c, 409, FILE_CHANGED);
 				if (code === "EISDIR" || code === "ENOTDIR") {
 					return honoJson(c, 400, { error: "Target path is not a regular file" });
 				}

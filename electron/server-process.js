@@ -101,6 +101,7 @@ export function createServerProcessManager({
   let startupKillTimer = null;
   let restartTimer = null;
   let quitServerWaitDone = false;
+  let draining = false;
   const recentCrashTimestamps = [];
 
   function clearRestartTimer() {
@@ -275,7 +276,7 @@ export function createServerProcessManager({
       if (serverProcess === proc) {
         serverProcess = null;
       }
-      if (isQuitting() || quitServerWaitDone) return;
+      if (isQuitting() || draining || quitServerWaitDone) return;
       if (wasReady && maxAutoRestarts > 0) {
         const now = Date.now();
         while (recentCrashTimestamps.length > 0 && now - recentCrashTimestamps[0] > restartWindowMs) {
@@ -370,11 +371,15 @@ export function createServerProcessManager({
   }
 
   /**
-   * Handle Electron's `before-quit` event: stop readiness polling immediately
+   * Handle Electron's `will-quit` event: stop readiness polling immediately
    * and delay exit briefly so the backend can finish graceful shutdown before
    * falling back to SIGKILL.
    */
-  function handleBeforeQuit(event) {
+  function handleWillQuit(event) {
+    if (draining) {
+      event.preventDefault();
+      return true;
+    }
     // Clear the /health poll timer unconditionally so quitting during startup
     // cannot leave an orphan interval running past app shutdown.
     clearPoll();
@@ -384,14 +389,15 @@ export function createServerProcessManager({
     if (!proc || proc.exitCode !== null || quitServerWaitDone) return false;
 
     event?.preventDefault?.();
-    quitServerWaitDone = true;
+    draining = true;
     let settled = false;
     const finishQuit = () => {
       if (settled) return;
       settled = true;
+      draining = false;
+      quitServerWaitDone = true;
       clearTimeout(forceKillTimer);
-      // Use app.quit() rather than app.exit(0) so Electron emits will-quit/quit
-      // and autoUpdater.autoInstallOnAppQuit / quitAndInstall() can still run.
+      // Resume Electron quit so autoInstallOnAppQuit still runs.
       if (typeof app.quit === "function") app.quit();
       else if (typeof app.exit === "function") app.exit(0);
     };
@@ -403,46 +409,10 @@ export function createServerProcessManager({
 
     proc.once("exit", finishQuit);
     if (!requestGracefulStop(proc)) {
+      forceKillProcessTree(proc);
       finishQuit();
     }
     return true;
-  }
-
-  /**
-   * Gracefully stop the backend server and wait until it exits (or force-kill
-   * at `forceKillTimeoutMs`). Marks `quitServerWaitDone` so a subsequent
-   * `before-quit` (e.g. from `autoUpdater.quitAndInstall`) will not call
-   * `event.preventDefault()`.
-   */
-  function stop() {
-    clearPoll();
-    clearStartupKillTimer();
-    clearRestartTimer();
-    const proc = serverProcess;
-    if (!proc || proc.exitCode !== null) {
-      quitServerWaitDone = true;
-      return Promise.resolve();
-    }
-    quitServerWaitDone = true;
-    return new Promise((resolve) => {
-      let settled = false;
-      const done = () => {
-        if (settled) return;
-        settled = true;
-        clearTimeout(forceKillTimer);
-        resolve();
-      };
-      const forceKillTimer = setTimeout(() => {
-        forceKillProcessTree(proc);
-        done();
-      }, forceKillTimeoutMs);
-      forceKillTimer.unref?.();
-
-      proc.once("exit", done);
-      if (!requestGracefulStop(proc)) {
-        done();
-      }
-    });
   }
 
   return {
@@ -452,7 +422,6 @@ export function createServerProcessManager({
     isReady: () => serverReady,
     getProcess: () => serverProcess,
     start,
-    stop,
-    handleBeforeQuit,
+    handleWillQuit,
   };
 }

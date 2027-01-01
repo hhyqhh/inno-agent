@@ -301,14 +301,9 @@ function BtwPanelContent({ mode }: { mode: "floating" | "docked" }) {
 		setSavingNoteId(exchange.id);
 		try {
 			const slug = exchange.question.trim().replace(/[\\/:*?"<>|\s]+/g, "-").slice(0, 24) || "note";
-			const fileName = `问问笔记-${slug}-${Date.now().toString().slice(-4)}.md`;
-			const workspace = useWorkspaceStore.getState();
-			await workspace.createItem("", fileName, "file");
-			await workspace.selectFile(fileName, undefined, useWorkspaceStore.getState().activeWorkspaceId);
+			const fileName = `问问笔记-${slug}-${Date.now()}.md`;
 			const markdown = `# ${exchange.question.trim()}\n\n${exchange.answer.trim()}\n`;
-			useWorkspaceStore.getState().startEditing();
-			useWorkspaceStore.getState().updateEditBuffer(markdown);
-			await useWorkspaceStore.getState().saveFile();
+			await useWorkspaceStore.getState().createTextFile(fileName, markdown);
 			pushNotice({
 				id: "btw-save-note",
 				scope: "workspace",

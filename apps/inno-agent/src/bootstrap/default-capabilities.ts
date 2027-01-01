@@ -58,7 +58,8 @@ export const createDefaultCapabilities: AgentCapabilityFactory = (
 	}
 
 	// 3. L2 Wiki memory tools
-	const l2Memory = getL2Memory(paths.l2DataDir);
+	const host = ctx.workerHost;
+	const l2Memory = host ? { dataDir: paths.l2DataDir, ...host.l2 } : getL2Memory(paths.l2DataDir);
 	tools.push(
 		...createL2Tools(
 			paths.l2DataDir,
@@ -66,12 +67,11 @@ export const createDefaultCapabilities: AgentCapabilityFactory = (
 			l2Memory,
 			ctx.getActiveWorkspaceDir,
 			ctx.getAllowedReadDirs,
-			ctx.l2IndexWriter,
 		),
 	);
 
 	// 4. L3 cross-conversation memory (sqlite-backed recall)
-	const l3Memory = getL3Memory(paths.l3DataDir, paths.sessionDir);
+	const l3Memory = host ? host.l3 : getL3Memory(paths.l3DataDir, paths.sessionDir);
 	tools.push(...createL3Tools(l3Memory, ctx.getCurrentSessionId, isL3Enabled));
 
 	// 5. Skill-generator tools
@@ -81,6 +81,7 @@ export const createDefaultCapabilities: AgentCapabilityFactory = (
 			sessionDir: paths.sessionDir,
 			skillsDir: paths.skillsDir,
 			l3Memory,
+			extractTrace: host?.extractSessionTrace,
 			isL3Enabled,
 			getWorkspaceDir: ctx.getActiveWorkspaceDir,
 			onSkillsChanged: ctx.onSkillsChanged,
@@ -129,11 +130,11 @@ export const createDefaultCapabilities: AgentCapabilityFactory = (
 
 	return {
 		tools,
-		onBoot() {
+		onBoot: host ? undefined : () => {
 			// Backfill retrieval indexes in the background; never block boot.
 			// Index sync runs even when L2/L3 is disabled so re-enabling has no gap.
-			void l2Memory.backfill();
-			void l3Memory.backfill();
+			void getL2Memory(paths.l2DataDir).backfill();
+			void getL3Memory(paths.l3DataDir, paths.sessionDir).backfill();
 		},
 		async getSystemContextSections(input) {
 			const sessionKey = input?.sessionId?.trim() || ctx.getCurrentSessionId?.()?.trim() || "";
@@ -193,8 +194,8 @@ export const createDefaultCapabilities: AgentCapabilityFactory = (
 				return [];
 			}
 		},
-		async onAgentEnd(sessionId: string) {
-			if (sessionId) await l3Memory.indexById(sessionId);
+		onAgentEnd: host ? undefined : async (sessionId: string) => {
+			if (sessionId) await getL3Memory(paths.l3DataDir, paths.sessionDir).indexById(sessionId);
 		},
 	};
 };

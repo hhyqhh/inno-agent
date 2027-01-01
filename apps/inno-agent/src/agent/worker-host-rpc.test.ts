@@ -3,6 +3,7 @@ import {
 	createMasterHostRpcDispatcher,
 	createRemoteHostTools,
 	createRemoteL2IndexWriter,
+	createRemoteWorkerHost,
 	createWorkerHostRpcClient,
 } from "./worker-host-rpc.js";
 import type { WorkerToMasterMessage } from "./worker-protocol.js";
@@ -49,6 +50,29 @@ describe("WorkerHostRpcClient cancellation & turn scoping", () => {
 
 		client.handleResult({ type: "host_rpc:result", rpcId: rpcIdB, ok: true, data: { ok: true } });
 		await expect(pB).resolves.toEqual({ ok: true });
+	});
+});
+
+describe("Worker memory HostRpc", () => {
+	it("forwards searches, preferred sessions and trace extraction without a local write service", async () => {
+		const sent: WorkerToMasterMessage[] = [];
+		const client = createWorkerHostRpcClient((msg) => sent.push(msg));
+		const host = createRemoteWorkerHost(client);
+		const results = [
+			host.l3.recall("momentum", "active", { preferredSessionIds: new Set(["related"]) }),
+			host.l3.searchLexical("term", 8),
+			host.extractSessionTrace("abc.jsonl"),
+		];
+		expect(sent).toMatchObject([
+			{ service: "l3", method: "recall", params: { query: "momentum", excludeSessionId: "active", preferredSessionIds: ["related"] } },
+			{ service: "l3", method: "searchLexical", params: { query: "term", limit: 8 } },
+			{ service: "skills", method: "extractSessionTrace", params: { sessionId: "abc.jsonl" } },
+		]);
+		for (const msg of sent) {
+			if (msg.type !== "host_rpc:call") throw new Error("Expected HostRpc call");
+			client.handleResult({ type: "host_rpc:result", rpcId: msg.rpcId, ok: true, data: msg.service === "l3" ? [] : null });
+		}
+		expect(await Promise.all(results)).toEqual([[], [], null]);
 	});
 });
 

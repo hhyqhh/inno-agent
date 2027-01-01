@@ -13,10 +13,8 @@ import type { AgentSessionEvent } from "@earendil-works/pi-coding-agent";
 import { sanitizeDisplayPiEvent } from "../utils/display-sanitize.js";
 import { setConfiguredLibreOfficePath, setManagedLibreOfficeDir } from "../office/engine-locator.js";
 import { getManagedLibreOfficeRoot } from "../office/libreoffice-installer.js";
-import { closeAllL2Memory } from "../memory/l2/l2-memory.js";
-import { closeAllL3Memory } from "../memory/l3/l3-memory.js";
-import { closeStateDb } from "../storage/state-db.js";
 import { logger, runWithLogContext } from "../logger.js";
+import { applyRuntimeEnvironment } from "../runtime.js";
 import { installFetchLogger } from "../utils/fetch-logger.js";
 import { applyProviderProxyBypass } from "../utils/proxy-bypass.js";
 import {
@@ -48,8 +46,8 @@ import { QuestionBridge, type QuestionBridgeResult } from "./question-bridge.js"
 import { SessionEditError } from "./session-file-ops.js";
 import {
 	createRemoteHostTools,
-	createRemoteL2IndexWriter,
 	createRemoteUnoCaller,
+	createRemoteWorkerHost,
 	createWorkerHostRpcClient,
 } from "./worker-host-rpc.js";
 import type {
@@ -80,7 +78,6 @@ function sendToMaster(msg: WorkerToMasterMessage): boolean {
 }
 
 let workerId = "worker-unknown";
-let workerDataDir: string | null = null;
 let workerSessionDir: string | null = null;
 let workerShuttingDown = false;
 let currentLoadedSessionId: string | null = null;
@@ -225,9 +222,11 @@ async function handleMasterMessage(msg: MasterToWorkerMessage): Promise<void> {
 		case "worker:init": {
 			const startedAt = Date.now();
 			workerId = msg.workerId;
-			workerDataDir = msg.paths.dataDir;
 			workerSessionDir = msg.paths.sessionDir;
 			try {
+				// Programmatic server hosts may have unrelated PI defaults in their
+				// environment. Bind the SDK and plugin loaders to Master's exact paths.
+				await applyRuntimeEnvironment(msg.paths);
 				applyProviderProxyBypass(msg.config);
 				setManagedLibreOfficeDir(getManagedLibreOfficeRoot(msg.paths.dataDir));
 				setConfiguredLibreOfficePath(msg.config.plugins?.officeEngine?.path);
@@ -257,10 +256,8 @@ async function handleMasterMessage(msg: MasterToWorkerMessage): Promise<void> {
 						persistDefaultModel: async (provider, model) => {
 							await rpcClient.call("config", "persistDefaultModel", { provider, model });
 						},
-						// Master owns serialized L3 indexing on `turn:done` and L2 index writes
-						// via `host_rpc: l2` to prevent cross-process SQLITE_BUSY stalls.
-						l2IndexWriter: createRemoteL2IndexWriter(rpcClient),
-						disableL3TurnIndexing: true,
+						// Even searches can initialize schemas or backfill. Only Master opens SQLite.
+						workerHost: createRemoteWorkerHost(rpcClient),
 						onSubagentEventBus: (events) => subagentBridge.attach(events),
 					},
 				});
@@ -599,11 +596,6 @@ async function handleMasterMessage(msg: MasterToWorkerMessage): Promise<void> {
 						});
 				});
 			}
-			if (workerDataDir) {
-				try { closeStateDb(workerDataDir); } catch { /* best effort */ }
-			}
-			try { closeAllL2Memory(); } catch { /* best effort */ }
-			try { closeAllL3Memory(); } catch { /* best effort */ }
 			process.exit(0);
 		}
 	}
@@ -621,11 +613,6 @@ process.on("disconnect", () => {
 	subagentBridge.detach();
 	rejectAllPendingBridges("parent_disconnected");
 	rpcClient.failAll("parent_disconnected");
-	if (workerDataDir) {
-		try { closeStateDb(workerDataDir); } catch { /* best effort */ }
-	}
-	try { closeAllL2Memory(); } catch { /* best effort */ }
-	try { closeAllL3Memory(); } catch { /* best effort */ }
 	// When forked into our own detached POSIX process group, reap descendant
 	// bash/sandbox/subagent trees before exiting so no grandchildren survive Master's crash.
 	if (process.platform !== "win32" && process.env.INNO_WORKER_DETACHED_PGID === "1" && process.pid > 1) {

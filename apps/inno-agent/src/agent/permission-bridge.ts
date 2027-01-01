@@ -10,9 +10,9 @@
  * abort, or turn end all resolve to `deny` with a teaching reason the agent
  * can read and self-correct from.
  *
- * `allow_session` answers are cached in-process by (surface, value) so a
+ * `allow_session` answers are cached in-process by (sessionId, surface, value) so a
  * repeat ask for the same command/path is approved without a second card.
- * The cache is deliberately session-of-the-process scoped (not persisted) —
+ * Approvals stay in Master memory for the current session only —
  * a restart re-prompts, which matches the plugin's own session-approval
  * semantics.
  */

@@ -1,9 +1,9 @@
+import { readdirSync, type Dirent } from "node:fs";
+import { readdir } from "node:fs/promises";
 import { join } from "node:path";
 import {
 	appendJsonl,
 	appendJsonlAsync,
-	getFileRevision,
-	getFileRevisionAsync,
 	readJson,
 	readJsonAsync,
 	readJsonl,
@@ -21,12 +21,14 @@ const PROFILE_FILE = "profile.json";
 const EVENTS_FILE = "events.jsonl";
 
 /** events.jsonl is rolled to a timestamped archive once it exceeds this size. */
-const EVENTS_MAX_BYTES = 10 * 1024 * 1024;
+// Archives are part of the learning ledger. The general log retention cap would
+// permanently remove evidence needed for rebuilds and retry deduplication.
+const EVENT_ROTATION = { maxBytes: 10 * 1024 * 1024, maxArchives: -1 };
 
 /**
  * Tail window for `loadRecentEvents`. Events are small JSON records, so this
  * holds far more than the handful a context pack needs — while never
- * re-reading the whole (up to EVENTS_MAX_BYTES) log.
+ * re-reading the whole log.
  */
 const EVENTS_TAIL_BYTES = 256 * 1024;
 
@@ -75,68 +77,51 @@ export async function updateProfileLockedAsync(
 	return changed ? finalProfile : await loadProfileAsync(dataDir);
 }
 
-const dedupeKeyCache = new Map<string, { revision: string; keys: Set<string> }>();
-
-function setDedupeCache(eventsPath: string, revision: string, keys: Set<string>): void {
-	if (dedupeKeyCache.size >= 16 && !dedupeKeyCache.has(eventsPath)) {
-		const oldest = dedupeKeyCache.keys().next().value;
-		if (oldest !== undefined) dedupeKeyCache.delete(oldest);
-	}
-	dedupeKeyCache.set(eventsPath, { revision, keys });
+function ledgerSegments(entries: Dirent[]): string[] {
+	const archives = entries
+		.filter((entry) => entry.isFile() && entry.name.startsWith(`${EVENTS_FILE}.`) && entry.name.endsWith(".archive"))
+		.map((entry) => entry.name)
+		.sort();
+	return [...archives, EVENTS_FILE];
 }
 
-/**
- * Record a learning event by appending to events.jsonl. The log is rotated at
- * EVENTS_MAX_BYTES; `loadEvents` (and therefore `rebuildProfileFromEvents`)
- * only replays the current segment — older segments stay on disk as archives.
- */
-export function recordEvent(dataDir: string, event: LearningEvent): boolean {
-	const eventsPath = join(dataDir, EVENTS_FILE);
-	if (event.dedupe_key) {
-		const rev = getFileRevision(eventsPath);
-		let cached = dedupeKeyCache.get(eventsPath);
-		if (!cached || cached.revision !== rev) {
-			const keys = new Set<string>();
-			for (const item of readJsonl<LearningEvent>(eventsPath)) {
-				if (item.dedupe_key) keys.add(item.dedupe_key);
-			}
-			cached = { revision: rev, keys };
-			setDedupeCache(eventsPath, rev, keys);
-		}
-		if (cached.keys.has(event.dedupe_key)) return false;
-		appendJsonl(eventsPath, event, { maxBytes: EVENTS_MAX_BYTES });
-		cached.keys.add(event.dedupe_key);
-		cached.revision = getFileRevision(eventsPath);
-		return true;
+/** Caller owns the event lock across directory enumeration and the active segment read. */
+async function readLedgerAsync(dataDir: string): Promise<LearningEvent[]> {
+	const entries = await readdir(dataDir, { withFileTypes: true });
+	const events: LearningEvent[] = [];
+	for (const name of ledgerSegments(entries)) {
+		for (const event of await readJsonlAsync<LearningEvent>(join(dataDir, name))) events.push(event);
 	}
-	appendJsonl(eventsPath, event, { maxBytes: EVENTS_MAX_BYTES });
+	return events;
+}
+
+export function recordEvent(dataDir: string, event: LearningEvent): boolean {
+	if (event.dedupe_key && loadEvents(dataDir).some((item) => item.dedupe_key === event.dedupe_key)) return false;
+	appendJsonl(join(dataDir, EVENTS_FILE), event, EVENT_ROTATION);
 	return true;
 }
 
-/** Cross-process locked & non-blocking event append with atomic dedupe_key guard. */
-export async function recordEventAsync(dataDir: string, event: LearningEvent): Promise<boolean> {
+/** Deduplication and the projection snapshot must see exactly the same ledger prefix. */
+export async function recordEventWithSnapshotAsync(
+	dataDir: string,
+	event: LearningEvent,
+): Promise<{ recorded: boolean; event: LearningEvent; events: LearningEvent[] }> {
 	const eventsPath = join(dataDir, EVENTS_FILE);
 	return withFileLockAsync(eventsPath, async () => {
-		if (event.dedupe_key) {
-			const rev = await getFileRevisionAsync(eventsPath);
-			let cached = dedupeKeyCache.get(eventsPath);
-			if (!cached || cached.revision !== rev) {
-				const keys = new Set<string>();
-				for (const item of await readJsonlAsync<LearningEvent>(eventsPath)) {
-					if (item.dedupe_key) keys.add(item.dedupe_key);
-				}
-				cached = { revision: rev, keys };
-				setDedupeCache(eventsPath, rev, keys);
-			}
-			if (cached.keys.has(event.dedupe_key)) return false;
-			await appendJsonlAsync(eventsPath, event, { maxBytes: EVENTS_MAX_BYTES });
-			cached.keys.add(event.dedupe_key);
-			cached.revision = await getFileRevisionAsync(eventsPath);
-			return true;
-		}
-		await appendJsonlAsync(eventsPath, event, { maxBytes: EVENTS_MAX_BYTES });
-		return true;
+		const events = await readLedgerAsync(dataDir);
+		const duplicate = event.dedupe_key && events.find((item) => item.dedupe_key === event.dedupe_key);
+		if (duplicate) return { recorded: false, event: duplicate, events };
+		await appendJsonlAsync(eventsPath, event, EVENT_ROTATION);
+		events.push(event);
+		return { recorded: true, event, events };
 	});
+}
+
+export async function recordEventAsync(dataDir: string, event: LearningEvent): Promise<boolean> {
+	if (event.dedupe_key) return (await recordEventWithSnapshotAsync(dataDir, event)).recorded;
+	const eventsPath = join(dataDir, EVENTS_FILE);
+	await withFileLockAsync(eventsPath, () => appendJsonlAsync(eventsPath, event, EVENT_ROTATION));
+	return true;
 }
 
 /**
@@ -185,18 +170,25 @@ export function isProfileEmpty(profile: LearnerProfile): boolean {
  * `rebuildProfileFromEvents`. Per-turn callers should use `loadRecentEvents`.
  */
 export function loadEvents(dataDir: string): LearningEvent[] {
-	return readJsonl<LearningEvent>(join(dataDir, EVENTS_FILE));
+	let entries: Dirent[];
+	try {
+		entries = readdirSync(dataDir, { withFileTypes: true });
+	} catch (err) {
+		if ((err as NodeJS.ErrnoException).code === "ENOENT") return [];
+		throw err;
+	}
+	return ledgerSegments(entries).flatMap((name) => readJsonl<LearningEvent>(join(dataDir, name)));
 }
 
 export async function loadEventsAsync(dataDir: string): Promise<LearningEvent[]> {
-	return readJsonlAsync<LearningEvent>(join(dataDir, EVENTS_FILE));
+	// A rotation between listing archives and reading events.jsonl would skip a segment.
+	return withFileLockAsync(join(dataDir, EVENTS_FILE), () => readLedgerAsync(dataDir));
 }
 
 /**
  * Load only the most recent learning events, read from the tail of
  * events.jsonl. The per-turn context pack needs just the last few events, so
- * it must not re-read and re-parse the whole (rotated, up to EVENTS_MAX_BYTES)
- * log on every turn.
+ * it must not re-read and re-parse the whole ledger on every turn.
  */
 export function loadRecentEvents(dataDir: string, count: number, tailBytes: number = EVENTS_TAIL_BYTES): LearningEvent[] {
 	return readJsonlTail<LearningEvent>(join(dataDir, EVENTS_FILE), tailBytes).slice(-count);

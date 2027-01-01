@@ -406,9 +406,7 @@ body[data-window-resizing], body[data-window-resizing] * {
 	box-shadow: none;
 	transition:
 		border-color var(--inno-dur-modal) cubic-bezier(0.22, 1, 0.36, 1),
-		box-shadow var(--inno-dur-modal) cubic-bezier(0.22, 1, 0.36, 1),
 		background-color var(--inno-dur-modal) ease,
-		opacity var(--inno-dur-modal) ease,
 		visibility 0s linear var(--inno-dur-modal);
 }
 
@@ -454,8 +452,7 @@ body[data-window-resizing], body[data-window-resizing] * {
 	animation: inno-sidebar-content-out 220ms cubic-bezier(0.4, 0, 0.2, 1) forwards;
 }
 
-/* Fade the preview as one GPU-composited surface, with only a small horizontal
-   drift. Keep its floating card radius and shadow since it is transient. */
+/* Fade the floating frame and its contents together, separate from Motion layout transforms. */
 .inno-desktop-sidebar-panel.is-preview {
 	position: fixed;
 	inset: calc(var(--inno-windows-titlebar-height, 0px) + var(--inno-window-chrome-height) + 6px) auto 6px calc(var(--sidebar-rail-w, 52px) + 4px);
@@ -466,29 +463,32 @@ body[data-window-resizing], body[data-window-resizing] * {
 	opacity: 0;
 	visibility: hidden;
 	pointer-events: none;
-	transform: translate3d(-8px, 0, 0);
-	will-change: opacity, transform;
+	translate: -4px 0;
+	will-change: opacity, translate;
 	contain: layout style;
 	transition:
-		opacity var(--inno-dur-modal) cubic-bezier(0.4, 0, 1, 1),
-		transform var(--inno-dur-modal) cubic-bezier(0.4, 0, 1, 1),
+		opacity var(--inno-dur-ui) ease-out,
+		translate var(--inno-dur-ui) ease-out,
 		background-color 180ms ease,
 		border-color 180ms ease,
-		visibility 0s linear var(--inno-dur-modal);
+		visibility 0s linear var(--inno-dur-ui);
 }
 
 .inno-desktop-sidebar-panel.is-preview.is-visible {
 	opacity: 1;
-	transform: translate3d(0, 0, 0);
+	translate: 0 0;
 	visibility: visible;
 	pointer-events: auto;
-	transition-timing-function: cubic-bezier(0, 0, 0.2, 1);
+	transition-timing-function: var(--inno-ease-out);
 	transition-delay: 0s;
 }
 
-.inno-desktop-sidebar-panel.is-immediate-dismiss {
+.inno-desktop-sidebar-panel.is-preview:not(.is-visible):not(.is-exiting) {
 	transition: none !important;
 }
+
+/* Docked panels never retain the floating card shadow after a direct click. */
+.inno-desktop-sidebar-panel.is-pinned { box-shadow: none; }
 
 /* Finish the pinned collapse without starting the preview's opacity fade. */
 .inno-desktop-sidebar-panel.is-collapse-settled {
@@ -516,11 +516,11 @@ body[data-window-resizing], body[data-window-resizing] * {
 
 /* Fully hidden desktop sidebar panels skip subtree layout, paint and GPU
    compositor layer retention while preserving DOM and scrollTop state. */
-.inno-desktop-sidebar-panel:not(.is-visible):not(.is-collapsing):not(.is-expanding) {
+.inno-desktop-sidebar-panel:not(.is-visible):not(.is-exiting):not(.is-collapsing):not(.is-expanding) {
 	will-change: auto;
 }
 
-.inno-desktop-sidebar-panel:not(.is-visible):not(.is-collapsing):not(.is-expanding) .inno-sidebar-view {
+.inno-desktop-sidebar-panel:not(.is-visible):not(.is-exiting):not(.is-collapsing):not(.is-expanding) .inno-sidebar-view {
 	content-visibility: hidden;
 }
 
@@ -1463,10 +1463,9 @@ body:not(.workspace-resizing)[data-window-layout-resizing] .app-layout--desktop.
 	.app-layout--browser .inno-workspace-panel-header {
 		transition: none;
 	}
-	.inno-desktop-sidebar-panel.is-preview {
-		transition-duration: 0.01ms;
-		transition-delay: 0s;
-	}
+	.inno-desktop-sidebar-panel.is-preview,
+	.inno-desktop-sidebar-panel.is-preview.is-visible { transition: none; }
+	.inno-sidebar-view { animation: none; }
 	.workspace-panel > .inno-ui-tab-panel,
 	.inno-desktop-chat-content,
 	.inno-desktop-workbench > .workspace-panel--merged,

@@ -262,7 +262,7 @@ describe("window resize paint and clip-path guards", () => {
 		expect(css).toMatch(/:is\(\[data-window-resizing\],\s*\[data-window-layout-resizing\]\)\s+\.inno-home-card\s*\{[^}]*box-shadow:\s*none;[^}]*transition:\s*none/);
 		expect(css).toMatch(/\.app-layout--desktop\.app-layout--workspace-collapsed\s+\.inno-desktop-chat-content[\s\S]*?clip-path:\s*none/);
 		expect(css).toMatch(/\.inno-desktop-sidebar-panel\.is-pinned\s*\{[^}]*clip-path:\s*none/);
-		expect(css).toMatch(/\.inno-desktop-sidebar-panel:not\(\.is-visible\):not\(\.is-collapsing\):not\(\.is-expanding\)\s+\.inno-sidebar-view\s*\{[^}]*content-visibility:\s*hidden/);
+		expect(css).toMatch(/\.inno-desktop-sidebar-panel:not\(\.is-visible\):not\(\.is-exiting\):not\(\.is-collapsing\):not\(\.is-expanding\)\s+\.inno-sidebar-view\s*\{[^}]*content-visibility:\s*hidden/);
 	});
 });
 
@@ -611,7 +611,7 @@ describe("desktop sidebar divider", () => {
 		const sidebarItemsTsx = await readFile(new URL("./react/sidebar/SidebarItems.tsx", import.meta.url), "utf8");
 		expect(pinnedSidebarRule).toContain("border: 1px solid transparent;");
 		expect(pinnedSidebarRule).toContain("border-radius: 0;");
-		expect(pinnedSidebarRule).toContain("box-shadow var(--inno-dur-modal) cubic-bezier(0.22, 1, 0.36, 1)");
+		expect(pinnedSidebarRule).toContain("box-shadow: none;");
 		expect(pinnedSidebarRule).not.toMatch(/\b(?:top|bottom|left|border-radius)\s+var\(--inno-dur-modal\)/);
 		// Keep transition-delay: 0s unlayered after .is-pinned so visibility flips
 		// immediately instead of stalling hidden for 220ms on expand / page switch.

@@ -20,7 +20,7 @@ import {
 } from "./chat/composer/composer-runtime.js";
 import { renderWithTooltipProvider as render } from "./test-utils.js";
 import { NoticeHost, PromptHost, clearNotices } from "./ui/index.js";
-import { SIDEBAR_PREVIEW_CLOSE_DELAY } from "./use-sidebar-preview.js";
+import { SIDEBAR_PREVIEW_CLOSE_DELAY, SIDEBAR_PREVIEW_OPEN_DELAY } from "./use-sidebar-preview.js";
 
 vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: (key: string) => key, i18n: { language: "zh-CN" } }) }));
 vi.mock("../i18n/index.js", () => ({ setLocale: vi.fn() }));
@@ -50,6 +50,17 @@ function Layout({ onPreviewFile = vi.fn(), onResizingChange, onSidebarViewChange
 
 function setPage(page: AppPage) {
 	act(() => useAppStore.getState().setPage(page, "none"));
+}
+
+function mockPreviewFade(panel: HTMLElement) {
+	const fade = Promise.withResolvers<void>();
+	class PreviewTransition {
+		transitionProperty = "opacity";
+		finished = fade.promise;
+	}
+	vi.stubGlobal("CSSTransition", PreviewTransition);
+	Object.defineProperty(panel, "getAnimations", { value: () => [new PreviewTransition()] });
+	return fade;
 }
 
 function pointer(target: HTMLElement | Window, type: string, clientX: number) {
@@ -147,6 +158,46 @@ describe("Desktop sidebar message/file navigation", () => {
 		} finally {
 			vi.useRealTimers();
 		}
+	});
+
+	it("keeps the hovered files painted and inert until the preview fades, without committing the view", async () => {
+		useAppStore.setState({ page: "skills" });
+		const { container } = render(<Layout />);
+		const panel = container.querySelector<HTMLElement>("#session-sidebar-panel")!;
+		const fade = mockPreviewFade(panel);
+		const messages = screen.getByRole("radio", { name: "nav.chat" });
+		fireEvent.pointerEnter(messages);
+		fireEvent.pointerEnter(screen.getByRole("radio", { name: "nav.files" }));
+		const files = (await screen.findByRole("article", { name: "Sidebar files" })).closest<HTMLElement>(".inno-sidebar-view")!;
+		fireEvent.keyDown(panel, { key: "Escape" });
+		expect(panel.hasAttribute("inert")).toBe(true);
+		expect(panel.classList.contains("is-exiting")).toBe(true);
+		expect(files.hidden).toBe(false);
+		await act(async () => fade.resolve());
+		expect(panel.classList.contains("is-exiting")).toBe(false);
+		expect(files.hidden).toBe(true);
+	});
+
+	it.each(["chat", "notebook"])("reverses a fading %s preview without another hover delay", async (source) => {
+		useAppStore.setState({ page: "skills" });
+		const { container } = render(<Layout previewOpenDelay={SIDEBAR_PREVIEW_OPEN_DELAY} />);
+		const trigger = source === "chat"
+			? screen.getByRole("radio", { name: "nav.chat" })
+			: screen.getByRole("button", { name: "nav.notebook" });
+		vi.useFakeTimers();
+		fireEvent.pointerEnter(trigger);
+		act(() => vi.advanceTimersByTime(SIDEBAR_PREVIEW_OPEN_DELAY));
+		const panel = container.querySelector<HTMLElement>(source === "chat" ? "#session-sidebar-panel" : "#notebook-sidebar-panel")!;
+		const fade = mockPreviewFade(panel);
+		fireEvent.pointerLeave(trigger);
+		act(() => vi.advanceTimersByTime(SIDEBAR_PREVIEW_CLOSE_DELAY));
+		expect(panel.classList.contains("is-exiting")).toBe(true);
+		fireEvent.pointerEnter(trigger);
+		expect(panel.getAttribute("aria-hidden")).toBe("false");
+		await act(async () => fade.reject(new Error("Transition reversed")));
+		expect(panel.classList.contains("is-visible")).toBe(true);
+		expect(panel.classList.contains("is-exiting")).toBe(false);
+		expect(useAppStore.getState().page).toBe("skills");
 	});
 
 	it("pins the notebook sidebar and overlays chat preview without unmounting the pinned panel", async () => {

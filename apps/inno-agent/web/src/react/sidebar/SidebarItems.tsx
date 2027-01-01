@@ -58,7 +58,7 @@ export interface DesktopSidebarPreviewProps {
 	label: string;
 	panelRef: RefObject<HTMLElement | null>;
 	isPreview: boolean;
-	isImmediateDismiss: boolean;
+	isExiting: boolean;
 	isCollapsing: boolean;
 	isCollapseSettled: boolean;
 	isExpanding?: boolean;
@@ -77,7 +77,7 @@ export function DesktopSidebarPreview({
 	label,
 	panelRef,
 	isPreview,
-	isImmediateDismiss,
+	isExiting,
 	isCollapsing,
 	isCollapseSettled,
 	isExpanding = false,
@@ -94,9 +94,9 @@ export function DesktopSidebarPreview({
 	// Run Motion FLIP strictly when morphing geometry between floating preview and
 	// pinned column while visible. Disabling it during collapse/expand/resize avoids
 	// snapshot conflicts with the CSS clip-path curtain and grid track transitions.
-	const enableMorphFlip = visible && !isCollapsing && !isExpanding && !isCollapseSettled && !isImmediateDismiss;
+	const enableMorphFlip = visible && !isCollapsing && !isExpanding && !isCollapseSettled;
 	const morphTransition = { duration: reducedMotion ? 0 : 0.22, ease: [0.22, 1, 0.36, 1] as const };
-	const skipMotion = reducedMotion || isImmediateDismiss || isCollapseSettled;
+	const skipMotion = reducedMotion || !visible || isCollapseSettled;
 	return (
 		<motion.section
 			ref={panelRef}
@@ -106,7 +106,7 @@ export function DesktopSidebarPreview({
 			layoutDependency={isPreview}
 			animate={{ borderRadius: isPreview ? 12 : 0 }}
 			transition={{ layout: morphTransition, borderRadius: skipMotion ? { duration: 0 } : morphTransition }}
-			className={`inno-desktop-sidebar-panel${visible ? " is-visible" : ""}${isPreview ? " is-preview" : " is-pinned"}${isImmediateDismiss ? " is-immediate-dismiss" : ""}${isCollapsing ? " is-collapsing" : ""}${isCollapseSettled ? " is-collapse-settled" : ""}${isExpanding ? " is-expanding" : ""}`}
+			className={`inno-desktop-sidebar-panel${visible ? " is-visible" : ""}${isPreview ? " is-preview" : " is-pinned"}${isExiting ? " is-exiting" : ""}${isCollapsing ? " is-collapsing" : ""}${isCollapseSettled ? " is-collapse-settled" : ""}${isExpanding ? " is-expanding" : ""}`}
 			aria-label={label}
 			aria-hidden={!visible}
 			inert={!visible}

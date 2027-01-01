@@ -13,6 +13,7 @@ import {
 	SegmentedControl,
 	Tooltip,
 	hasOpenModalDialog,
+	PanelErrorBoundary,
 	promptAlert,
 	promptConfirm,
 	useScrollEdgeFade,
@@ -47,7 +48,7 @@ import { useWorkspaceStore } from "../stores/workspace-store.js";
 import type { WorkspaceMeta } from "../api/workspaces.js";
 import { triggerDownload } from "../api/workspace.js";
 import { exportSessionShowcase, type SessionMeta } from "../api/sessions.js";
-import { useSidebarPreview } from "./use-sidebar-preview.js";
+import { usePreviewExit, useSidebarPreview, useSidebarPreviewTriggers, type PreviewSource } from "./use-sidebar-preview.js";
 import { DesktopWorkbench } from "./DesktopWorkbench.js";
 import {
 	SESSIONS_PAGE_SIZE,
@@ -71,7 +72,6 @@ import {
 
 const SidebarWorkspaceBrowser = lazy(() => import("./WorkspaceBrowser.js").then((module) => ({ default: module.WorkspaceBrowser })));
 const DesktopNotebookSidebar = lazy(() => import("./notebook/NotebookSidebar.js").then((module) => ({ default: module.NotebookSidebar })));
-type PreviewSource = "chat" | "notebook";
 
 export function startNewChat(): void {
 	void (async () => {
@@ -194,7 +194,6 @@ export const SessionSidebar = memo(function SessionSidebar({ collapsed, overlayO
 	const previousWorkspaceMode = useRef(layout.workspaceMode);
 	const previousPreviewOpenRef = useRef(false);
 	const lastPreviewOpenAtRef = useRef(0);
-	const immediateDismissFrameRef = useRef<number | null>(null);
 	const sidebarGridTimerRef = useRef<number | null>(null);
 	const collapseTransitionEndsRef = useRef({ panel: false, chatTrack: false });
 	const hasPinnedSidebar = page === "chat" || page === "notebook";
@@ -208,7 +207,6 @@ export const SessionSidebar = memo(function SessionSidebar({ collapsed, overlayO
 		&& collapsed !== previousCollapsed.current
 		&& layout.workspaceMode === previousWorkspaceMode.current;
 	const [suppressSidebarFade, setSuppressSidebarFade] = useState(false);
-	const [isImmediateSidebarDismiss, setIsImmediateSidebarDismiss] = useState(false);
 
 	useEffect(() => {
 		if (page === "notebook") setHasOpenedNotebook(true);
@@ -246,6 +244,9 @@ export const SessionSidebar = memo(function SessionSidebar({ collapsed, overlayO
 		|| notebookOverlayOpen
 		|| page !== "notebook"
 		|| (collapsed && !isCollapsing && !suppressSidebarFade);
+	const chatExit = usePreviewExit(desktopPanelRef, chatPanelVisible, chatPanelPreview, visibleSidebarView);
+	const notebookExit = usePreviewExit(notebookPanelRef, notebookPanelVisible, notebookPanelPreview, "notebook");
+	const panelView = chatExit ?? visibleSidebarView;
 	const getMaximumChatSidebarWidth = useCallback(() => {
 		const occupiedWorkspaceWidth = page === "chat" && (layout.workspaceMode === "half" || layout.workspaceMode === "quarter")
 			? getEffectiveWorkspaceWidth(useAppStore.getState().workspaceWidth, layout.workspaceMode) : 0;
@@ -253,44 +254,10 @@ export const SessionSidebar = memo(function SessionSidebar({ collapsed, overlayO
 	}, [chatPanelPreview, layout.workspaceMode, page]);
 	const maximumNotebookSidebarWidth = getMaximumSidebarWidth(typeof window === "undefined" ? 1440 : window.innerWidth, 0, notebookPanelPreview);
 
-	const openChatPreview = useCallback(() => {
-		if (!canPreviewChat) {
-			if (!sidebarResizingRef.current) preview.schedulePointerClose();
-			return;
-		}
-		setPreviewSource("chat");
-		preview.scheduleOpen();
-	}, [canPreviewChat, preview.scheduleOpen, preview.schedulePointerClose]);
-	const openChatPreviewForFocus = useCallback((event: React.FocusEvent<HTMLElement>) => {
-		const target = event.target;
-		let isKeyboardFocus = false;
-		if (target instanceof HTMLElement) {
-			try { isKeyboardFocus = target.matches(":focus-visible"); } catch { isKeyboardFocus = false; }
-		}
-		if (!isKeyboardFocus || !canPreviewChat) return;
-		setPreviewSource("chat");
-		preview.openPreview();
-	}, [canPreviewChat, preview.openPreview]);
-	const openNotebookPreview = useCallback(() => {
-		if (!canPreviewNotebook) {
-			if (!sidebarResizingRef.current) preview.schedulePointerClose();
-			return;
-		}
-		setHasOpenedNotebook(true);
-		setPreviewSource("notebook");
-		preview.scheduleOpen();
-	}, [canPreviewNotebook, preview.scheduleOpen, preview.schedulePointerClose]);
-	const openNotebookPreviewForFocus = useCallback((event: React.FocusEvent<HTMLElement>) => {
-		const target = event.target;
-		let isKeyboardFocus = false;
-		if (target instanceof HTMLElement) {
-			try { isKeyboardFocus = target.matches(":focus-visible"); } catch { isKeyboardFocus = false; }
-		}
-		if (!isKeyboardFocus || !canPreviewNotebook) return;
-		setHasOpenedNotebook(true);
-		setPreviewSource("notebook");
-		preview.openPreview();
-	}, [canPreviewNotebook, preview.openPreview]);
+	const { openChat: openChatPreview, openChatForFocus: openChatPreviewForFocus, openNotebook: openNotebookPreview, openNotebookForFocus: openNotebookPreviewForFocus } = useSidebarPreviewTriggers({
+		preview, canPreviewChat, canPreviewNotebook, chatExiting: chatExit !== null, notebookExiting: notebookExit !== null,
+		previewView, resizingRef: sidebarResizingRef, onSource: setPreviewSource, setFilesOpened: setHasOpenedFiles, setNotebookOpened: setHasOpenedNotebook,
+	});
 
 	useEffect(() => {
 		if (!workbenchSidebar) return;
@@ -375,23 +342,6 @@ export const SessionSidebar = memo(function SessionSidebar({ collapsed, overlayO
 		if (enteringPinnedPage) {
 			setSuppressSidebarFade(collapsed && !preview.previewOpen);
 		}
-		if (immediateDismissFrameRef.current !== null) {
-			window.cancelAnimationFrame(immediateDismissFrameRef.current);
-			immediateDismissFrameRef.current = null;
-		}
-
-		if (wasPinnedPage && !samePinnedPage && !collapsed) {
-			setIsImmediateSidebarDismiss(true);
-			immediateDismissFrameRef.current = window.requestAnimationFrame(() => {
-				immediateDismissFrameRef.current = window.requestAnimationFrame(() => {
-					immediateDismissFrameRef.current = null;
-					setIsImmediateSidebarDismiss(false);
-				});
-			});
-		} else {
-			setIsImmediateSidebarDismiss(false);
-		}
-
 		if (workbenchSidebar && collapsed && !wasCollapsed && hasPinnedSidebar) {
 			collapseTransitionEndsRef.current = { panel: false, chatTrack: false };
 			setIsCollapsing(true);
@@ -428,7 +378,6 @@ export const SessionSidebar = memo(function SessionSidebar({ collapsed, overlayO
 	}, [preview.previewOpen]);
 
 	useEffect(() => () => {
-		if (immediateDismissFrameRef.current !== null) window.cancelAnimationFrame(immediateDismissFrameRef.current);
 		if (sidebarGridTimerRef.current !== null) window.clearTimeout(sidebarGridTimerRef.current);
 		if (expandTimerRef.current !== null) window.clearTimeout(expandTimerRef.current);
 	}, []);
@@ -672,7 +621,7 @@ export const SessionSidebar = memo(function SessionSidebar({ collapsed, overlayO
 		</IconButton>
 	);
 
-	const sidebarDndVisible = !workbenchSidebar || chatPanelVisible;
+	const sidebarDndVisible = !workbenchSidebar || chatPanelVisible || chatExit !== null;
 	const compactNewChatSectionSpacing = workbenchSidebar;
 
 	const workbenchContent = chatContent || notebookContent ? (
@@ -876,9 +825,11 @@ export const SessionSidebar = memo(function SessionSidebar({ collapsed, overlayO
 	);
 
 	const sidebarFiles = (
-		<Suspense fallback={<div className="flex h-full items-center justify-center"><Spinner size={18} /></div>}>
-			<SidebarWorkspaceBrowser variant="sidebar" onPreviewFile={openSidebarFile} />
-		</Suspense>
+		<PanelErrorBoundary resetKey="sidebar-files">
+			<Suspense fallback={<div className="flex h-full items-center justify-center"><Spinner size={18} /></div>}>
+				<SidebarWorkspaceBrowser variant="sidebar" onPreviewFile={openSidebarFile} />
+			</Suspense>
+		</PanelErrorBoundary>
 	);
 	const isHomePage = page === "chat" && state.isWelcome;
 	const chatLongPressHint = !isHomePage ? t("nav.chatLongPressHome") : undefined;
@@ -903,7 +854,7 @@ export const SessionSidebar = memo(function SessionSidebar({ collapsed, overlayO
 					panelRef={desktopPanelRef}
 					label={t(visibleSidebarView === "files" ? "nav.files" : "nav.chat")}
 					isPreview={chatPanelPreview}
-					isImmediateDismiss={isImmediateSidebarDismiss && page !== "chat"}
+					isExiting={chatExit !== null}
 					isCollapsing={isCollapsing && page === "chat"}
 					isCollapseSettled={suppressSidebarFade && collapsed && page === "chat" && !isCollapsing && !chatPreviewOpen && !chatOverlayOpen}
 					isExpanding={isExpanding && page === "chat"}
@@ -927,11 +878,11 @@ export const SessionSidebar = memo(function SessionSidebar({ collapsed, overlayO
 						/>
 					) : null}
 				>
-					<div className="inno-sidebar-view inno-session-view flex w-full h-full min-h-0 flex-col overflow-hidden [animation:inno-sidebar-view-in_var(--inno-dur-ui)_var(--inno-ease-out)] [&[hidden]]:hidden text-inno-text" data-sidebar-row-mode={groupState.rowMode} hidden={visibleSidebarView !== "messages"}>
+					<div className="inno-sidebar-view inno-session-view flex w-full h-full min-h-0 flex-col overflow-hidden [animation:inno-sidebar-view-in_var(--inno-dur-ui)_var(--inno-ease-out)] [&[hidden]]:hidden text-inno-text" data-sidebar-row-mode={groupState.rowMode} hidden={panelView !== "messages"}>
 						{sidebarContent}
 					</div>
 					{hasOpenedFiles ? (
-						<div className="inno-sidebar-view flex w-full h-full min-h-0 flex-col overflow-hidden [animation:inno-sidebar-view-in_var(--inno-dur-ui)_var(--inno-ease-out)] [&[hidden]]:hidden" hidden={visibleSidebarView !== "files"}>
+						<div className="inno-sidebar-view flex w-full h-full min-h-0 flex-col overflow-hidden [animation:inno-sidebar-view-in_var(--inno-dur-ui)_var(--inno-ease-out)] [&[hidden]]:hidden" hidden={panelView !== "files"}>
 							{sidebarFiles}
 						</div>
 					) : null}
@@ -942,7 +893,7 @@ export const SessionSidebar = memo(function SessionSidebar({ collapsed, overlayO
 						panelRef={notebookPanelRef}
 						label={t("nav.notebook")}
 						isPreview={notebookPanelPreview}
-						isImmediateDismiss={isImmediateSidebarDismiss && page !== "notebook"}
+						isExiting={notebookExit !== null}
 						isCollapsing={isCollapsing && page === "notebook"}
 						isCollapseSettled={suppressSidebarFade && collapsed && page === "notebook" && !isCollapsing && !notebookPreviewOpen && !notebookOverlayOpen}
 						isExpanding={isExpanding && page === "notebook"}
@@ -967,9 +918,11 @@ export const SessionSidebar = memo(function SessionSidebar({ collapsed, overlayO
 						) : null}
 					>
 						<div className="inno-sidebar-view flex w-full h-full min-h-0 flex-col overflow-hidden [animation:inno-sidebar-view-in_var(--inno-dur-ui)_var(--inno-ease-out)] [&[hidden]]:hidden">
-							<Suspense fallback={<div className="flex h-full items-center justify-center"><Spinner size={18} /></div>}>
-								<DesktopNotebookSidebar visible={notebookPanelVisible} onSelectPage={openNotebookPageFromSidebar} />
-							</Suspense>
+							<PanelErrorBoundary resetKey="sidebar-notebook">
+								<Suspense fallback={<div className="flex h-full items-center justify-center"><Spinner size={18} /></div>}>
+									<DesktopNotebookSidebar visible={notebookPanelVisible || notebookExit !== null} onSelectPage={openNotebookPageFromSidebar} />
+								</Suspense>
+							</PanelErrorBoundary>
 						</div>
 					</DesktopSidebarPreview>
 				) : null}

@@ -338,6 +338,18 @@ describe("desktop search IPC", () => {
 		expect(main.setBounds).toHaveBeenLastCalledWith({ x: 254, y: 100, width: 858, height: 800 }, true);
 	});
 
+	it("reports the native fullscreen state to the trusted main frame only", () => {
+		const main = mocks.windows[0];
+		const isFullScreen = mocks.handlers.get("inno-is-full-screen")!;
+		expect(isFullScreen(trustedEvent(main))).toBe(false);
+		main.isFullScreen.mockReturnValue(true);
+		expect(isFullScreen(trustedEvent(main))).toBe(true);
+		expect(isFullScreen(trustedEvent(openSearch()))).toBe(false);
+		expect(isFullScreen({ sender: {} })).toBe(false);
+		main.destroyed = true;
+		expect(isFullScreen(trustedEvent(main))).toBe(false);
+	});
+
 	it("follows OS appearance updates for native surfaces and rejects foreign theme changes", () => {
 		const main = mocks.windows[0]; const search = openSearch();
 		const setTheme = mocks.handlers.get("inno-set-theme-preference")!;

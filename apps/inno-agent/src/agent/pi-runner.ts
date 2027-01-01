@@ -21,7 +21,6 @@ import {
 } from "./native-image-fallback.js";
 import {
 	PiSessionRuntime,
-	type RuntimeChannelHint,
 	type SlashCommandItem,
 	type StreamEventCallback,
 } from "./pi-session-runtime.js";
@@ -48,7 +47,6 @@ export {
 	syncProgressiveDefaultToolsAsync,
 	type PromptRunLifecycle,
 	type PromptRunOutcome,
-	type RuntimeChannelHint,
 	type SlashCommandItem,
 	type StreamEventCallback,
 };
@@ -115,6 +113,10 @@ export function getCurrentSessionId(): string {
 	return defaultPiRuntime.getCurrentSessionId();
 }
 
+export function getSessionDir(): string {
+	return defaultPiRuntime.getSessionDir();
+}
+
 export function getAvailableModels(): Model<any>[] {
 	return defaultPiRuntime.getAvailableModels();
 }
@@ -125,10 +127,6 @@ export function switchModel(provider: string, modelId: string): Promise<void> {
 
 export function applyChatThinkingLevel(provider: string, modelId: string): void {
 	defaultPiRuntime.applyChatThinkingLevel(provider, modelId);
-}
-
-export function getCurrentSessionChannelHint(): RuntimeChannelHint {
-	return defaultPiRuntime.getCurrentSessionChannelHint();
 }
 
 export function appendAssistantNotificationInSession(
@@ -191,25 +189,12 @@ export function branchSessionBeforeUserMessage(
 	return defaultPiRuntime.branchSessionBeforeUserMessage(sessionPath, entryId, opts);
 }
 
-export function createNewSession(opts?: { signal?: AbortSignal }): Promise<string> {
-	return defaultPiRuntime.createNewSession(opts);
-}
-
 export function createEmptySessionFile(opts?: { cwd?: string; sessionDir?: string }): Promise<string> {
 	return defaultPiRuntime.createEmptySessionFile(opts);
 }
 
 export function getLoadedSkills() {
 	return defaultPiRuntime.getLoadedSkills();
-}
-
-export function runPromptSerialized(
-	prompt: string,
-	images?: ImageContent[],
-	imageFallbackPrompt?: string,
-	attachmentContext?: string,
-): Promise<string> {
-	return defaultPiRuntime.runPromptSerialized(prompt, images, imageFallbackPrompt, attachmentContext);
 }
 
 export function runPromptStreamingInSession(

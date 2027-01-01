@@ -51,8 +51,6 @@ import {
 } from "./side-completion.js";
 import type { TurnTargetModel } from "./worker-protocol.js";
 
-export type RuntimeChannelHint = "web" | "feishu" | "wechat" | "qq" | "scheduler" | "cli" | "unknown";
-
 export interface SlashCommandItem {
 	/** Command name without the leading slash. Skills use the `skill:<name>` form. */
 	name: string;
@@ -502,6 +500,10 @@ export class PiSessionRuntime {
 		return sessionFile ? basename(sessionFile) : "";
 	}
 
+	getSessionDir(): string {
+		return this.sessionDir;
+	}
+
 	getAvailableModels(): Model<any>[] {
 		return this.modelProvider.getAvailableModels();
 	}
@@ -530,28 +532,6 @@ export class PiSessionRuntime {
 		const chatLevel = resolveChatThinkingLevel(this.configHolder.current, session.model) ?? DEFAULT_CHAT_THINKING_LEVEL;
 		session.setThinkingLevel(chatLevel);
 		this.markSessionFileLoaded();
-	}
-
-	getCurrentSessionChannelHint(): RuntimeChannelHint {
-		// In worker-pool standalone mode Master has no local AgentSession; return
-		// "unknown" instead of throwing `Session not initialized` during cron ticks.
-		const session = this.getSessionIfInitialized();
-		if (!session) return "unknown";
-		const entries = session.sessionManager.getBranch();
-		for (let i = entries.length - 1; i >= 0; i--) {
-			const entry = entries[i];
-			if (entry.type !== "message") continue;
-			const message = entry.message;
-			if (message.role !== "user") continue;
-			const asText = JSON.stringify(message).toLowerCase();
-			if (asText.includes("[消息来源渠道: feishu]")) return "feishu";
-			if (asText.includes("[消息来源渠道: wechat]")) return "wechat";
-			if (asText.includes("[消息来源渠道: qq]")) return "qq";
-			if (asText.includes("[消息来源渠道: web]")) return "web";
-			if (asText.includes("附件已下载到")) return "feishu";
-			if (asText.includes("\"source\":\"web\"") || asText.includes("\"channel\":\"web\"")) return "web";
-		}
-		return "unknown";
 	}
 
 	appendAssistantNotification = (text: string, model = "scheduler"): void => {
@@ -773,7 +753,7 @@ export class PiSessionRuntime {
 		});
 	}
 
-	async runPrompt(
+	private async runPrompt(
 		prompt: string,
 		images?: ImageContent[],
 		imageFallbackPrompt?: string,
@@ -795,15 +775,6 @@ export class PiSessionRuntime {
 			obsLogger.warn({ event: "empty_output", fn: "runPrompt" }, "runPrompt returned empty output — the model may have produced no text or an API error may have been swallowed");
 		}
 		return output.trim();
-	}
-
-	runPromptSerialized(
-		prompt: string,
-		images?: ImageContent[],
-		imageFallbackPrompt?: string,
-		attachmentContext?: string,
-	): Promise<string> {
-		return this.enqueue(() => this.runPrompt(prompt, images, imageFallbackPrompt, attachmentContext));
 	}
 
 	private async alignConfiguredModelToSession(targetModel?: TurnTargetModel): Promise<void> {

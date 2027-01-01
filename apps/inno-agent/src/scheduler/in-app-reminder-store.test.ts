@@ -11,9 +11,7 @@ import { JobStore } from "./job-store.js";
 
 const piRunnerMocks = vi.hoisted(() => ({
 	createEmptySessionFile: vi.fn(),
-	getCurrentSessionChannelHint: vi.fn(() => "unknown"),
-	getSessionIfInitialized: vi.fn(() => null),
-	runPromptSerialized: vi.fn(),
+	getSessionDir: vi.fn(() => ""),
 }));
 
 vi.mock("../agent/pi-runner.js", () => piRunnerMocks);
@@ -100,7 +98,6 @@ describe("InAppReminderStore & reminder delivery", () => {
 		expect(result.success).toBe(true);
 		expect(result.output).toBe("今日学习打卡尚未完成，记得抽空完成学习计划。");
 		expect(piRunnerMocks.createEmptySessionFile).not.toHaveBeenCalled();
-		expect(piRunnerMocks.runPromptSerialized).not.toHaveBeenCalled();
 
 		const reminders = await jobStore.inAppReminders.listAsync();
 		expect(reminders).toHaveLength(1);

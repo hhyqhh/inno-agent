@@ -5,6 +5,7 @@ import { defineInnoTool, toolObj } from "../shared/define-inno-tool.js";
 import { JobStore } from "./job-store.js";
 import type { ScheduledJob } from "./types.js";
 import type { ChannelRegistry } from "../channels/channel.js";
+import type { ChannelName } from "../channels/types.js";
 import { validateCron } from "./cron-utils.js";
 import { isLearningJob, type CheckInStorePort } from "../shared/checkin-contract.js";
 
@@ -57,11 +58,21 @@ const SCHEDULER_NAMESPACE = {
 } as const;
 const MAX_SCHEDULED_JOB_OUTPUT_CHARS = 16_000;
 
+export interface SchedulerToolsOptions {
+	/** Resolve the calling session's IM channel preference (e.g. from `StateDb.session_channels`). */
+	resolveSessionChannel?: () => ChannelName | undefined;
+}
+
 /**
  * Create scheduler tools that allow the agent to manage scheduled jobs.
  * Works in both CLI and server contexts.
  */
-export function createSchedulerTools(jobStore: JobStore, channelRegistry?: ChannelRegistry, checkInStore?: CheckInStorePort): ToolDefinition[] {
+export function createSchedulerTools(
+	jobStore: JobStore,
+	channelRegistry?: ChannelRegistry,
+	checkInStore?: CheckInStorePort,
+	options?: SchedulerToolsOptions,
+): ToolDefinition[] {
 	const createJobTool = defineInnoTool({
 		name: "create_scheduled_job",
 		label: "Create Scheduled Job",
@@ -102,16 +113,20 @@ export function createSchedulerTools(jobStore: JobStore, channelRegistry?: Chann
 					details: { error: "invalid_cron" } as Record<string, unknown>,
 				};
 			}
-			if (params.channel && !channelRegistry?.get(params.channel)) {
+			const inferredChannel = !params.channel && params.taskType === "push_reminder"
+				? options?.resolveSessionChannel?.()
+				: undefined;
+			const resolvedChannel = params.channel ?? (inferredChannel && channelRegistry?.get(inferredChannel) ? inferredChannel : undefined);
+			if (resolvedChannel && !channelRegistry?.get(resolvedChannel)) {
 				return {
 					content: [{
 						type: "text" as const,
-						text: `频道「${params.channel}」尚未注册（用户未启用该 channel）。请提示用户先在设置里启用并配置 ${params.channel}，或者把任务改为不指定 channel（仅站内提醒）。`,
+						text: `频道「${resolvedChannel}」尚未注册（用户未启用该 channel）。请提示用户先在设置里启用并配置 ${resolvedChannel}，或者把任务改为不指定 channel（仅站内提醒）。`,
 					}],
-					details: { error: "channel_not_registered", channel: params.channel } as Record<string, unknown>,
+					details: { error: "channel_not_registered", channel: resolvedChannel } as Record<string, unknown>,
 				};
 			}
-			const defaultTarget = params.channel ? channelRegistry?.getDefaultTarget(params.channel) : undefined;
+			const defaultTarget = resolvedChannel ? channelRegistry?.getDefaultTarget(resolvedChannel) : undefined;
 			const job = await jobStore.createAsync({
 				name: params.name,
 				cron: params.cron,
@@ -119,9 +134,9 @@ export function createSchedulerTools(jobStore: JobStore, channelRegistry?: Chann
 				enabled: true,
 				taskType: params.taskType,
 				prompt: params.prompt,
-				channel: params.channel,
-				target: params.channel && params.chatId
-					? { channel: params.channel, chatId: params.chatId }
+				channel: resolvedChannel,
+				target: resolvedChannel && params.chatId
+					? { channel: resolvedChannel, chatId: params.chatId }
 					: defaultTarget,
 			});
 

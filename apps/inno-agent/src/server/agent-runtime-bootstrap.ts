@@ -8,18 +8,16 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
-import { basename, join } from "node:path";
+import { basename, join, resolve } from "node:path";
 import {
 	getAgentExecutor,
 	resetAgentExecutor,
 	setAgentExecutor,
 } from "../agent/executor.js";
 import {
-	createNewSession,
-	getCurrentSessionId,
+	createEmptySessionFile,
 	initStandaloneRuntime,
 	refreshConfiguredProviders,
-	runPromptSerialized,
 	syncConfig,
 } from "../agent/pi-runner.js";
 import { piEventToChannelStreamEvent } from "../agent/turn-events.js";
@@ -40,8 +38,10 @@ import type { L3Store } from "../memory/l3/sqlite-store.js";
 import type { RuntimePaths } from "../runtime.js";
 import { CronScheduler } from "../scheduler/cron-scheduler.js";
 import { configureDeferredRuns } from "../scheduler/deferred-runs.js";
+import { configureJobSessionCreator } from "../scheduler/job-runner.js";
 import type { JobStore } from "../scheduler/job-store.js";
 import { createSchedulerTools } from "../scheduler/scheduler-tools.js";
+import type { ChannelName } from "../channels/types.js";
 import type {
 	SubagentEventHint,
 	SubagentEventKind,
@@ -50,7 +50,7 @@ import type { SessionContextUsage } from "../shared/context-usage.js";
 import type { SessionChannel, SessionChannelMetadata } from "../shared/session-model.js";
 import type { StateDb } from "../storage/state-db.js";
 import type { RunRecordStore } from "../terminal/run-record-store.js";
-import { DEFAULT_WORKSPACE_ID, type WorkspaceRegistry } from "../workspace/workspace-registry.js";
+import { DEFAULT_WORKSPACE_ID, TEMP_WORKSPACE_ID, type WorkspaceRegistry } from "../workspace/workspace-registry.js";
 import type { ConfigStore } from "./config-store.js";
 
 export interface AgentRuntimeBootstrapDeps {
@@ -149,12 +149,31 @@ export async function initializeAgentRuntime(
 		// Bind the calling Worker turn's sessionId per async HostRpc execution so
 		// concurrent sessions invoking `send_file_to_channel` never cross-contaminate.
 		const hostToolSessionStorage = new AsyncLocalStorage<string>();
+		const resolveSchedulerSessionChannel = (): ChannelName | undefined => {
+			const sid = hostToolSessionStorage.getStore();
+			if (!sid) return undefined;
+			const db = getStateDb();
+			const record = db && !db.isClosed()
+				? db.getSessionChannel(sid)
+				: sessionMetaStore.readSessionChannelMetadata()[sid];
+			if (!record) return undefined;
+			const candidates = [...record.channels].reverse();
+			if (record.origin) candidates.push(record.origin);
+			for (const ch of candidates) {
+				if (ch === "feishu" || ch === "wechat" || ch === "qq" || ch === "wecom") {
+					return ch;
+				}
+			}
+			return undefined;
+		};
 		const masterHostTools = [
-			...createSchedulerTools(jobStore, channelRegistry, checkInStore),
+			...createSchedulerTools(jobStore, channelRegistry, checkInStore, {
+				resolveSessionChannel: resolveSchedulerSessionChannel,
+			}),
 			...createChannelTools({
 				channelRegistry,
 				workspaceRegistry,
-				getCurrentSessionId: () => hostToolSessionStorage.getStore() || getCurrentSessionId(),
+				getCurrentSessionId: () => hostToolSessionStorage.getStore() ?? "",
 				workspaceDir: paths.workspaceDir,
 				recordChannelInteraction: (channel) => {
 					const sid = hostToolSessionStorage.getStore() || undefined;
@@ -314,7 +333,6 @@ export async function initializeAgentRuntime(
 		await mkdir(channelsDataDir, { recursive: true });
 		const dispatcher = new PersonalChannelDispatcher({
 			channelRegistry,
-			runPrompt: runPromptSerialized,
 			runPromptInSession: (sessionPath, prompt, images) => {
 				const sid = basename(sessionPath);
 				const wsId = workspaceRegistry.getSessionWorkspaceId(sid);
@@ -345,8 +363,7 @@ export async function initializeAgentRuntime(
 					},
 				});
 			},
-			createNewSession,
-			getCurrentSessionId,
+			createNewSession: () => createEmptySessionFile({ sessionDir: paths.sessionDir, cwd: paths.workspaceDir }),
 			recordSessionChannel: (ch, sid?) => sessionMetaStore.recordCurrentSessionChannel(ch as SessionChannel, sid, { setOriginIfEmpty: true }),
 			maybeAutoGenerateTopic: sessionMetaStore.maybeAutoGenerateTopic,
 			onSessionCreated: (sessionId, channel) => {
@@ -362,6 +379,20 @@ export async function initializeAgentRuntime(
 		});
 		channelLifecycle.attachDispatcher(dispatcher);
 
+		configureJobSessionCreator(async (job) => {
+			const requestedWorkspaceId = typeof job.workspaceId === "string" ? job.workspaceId.trim() : "";
+			if (requestedWorkspaceId && !workspaceRegistry.getWorkspace(requestedWorkspaceId)) {
+				throw new Error(`指定的工作区（${requestedWorkspaceId}）已不存在，请在定时任务设置中重新选择工作区。`);
+			}
+			const targetWorkspaceId = requestedWorkspaceId
+				|| (workspaceRegistry.getWorkspace(DEFAULT_WORKSPACE_ID) ? DEFAULT_WORKSPACE_ID : TEMP_WORKSPACE_ID);
+			const cwd = workspaceRegistry.resolveWorkspaceDir(targetWorkspaceId) ?? paths.workspaceDir;
+			const sessionId = await createEmptySessionFile({ sessionDir: paths.sessionDir, cwd });
+			workspaceRegistry.bindSession(sessionId, targetWorkspaceId);
+			sessionMetaStore.recordCurrentSessionChannel("scheduler", sessionId, { setOriginIfEmpty: true });
+			return resolve(join(paths.sessionDir, sessionId));
+		});
+
 		const scheduler = new CronScheduler(jobStore, channelRegistry, checkInStore);
 		configureDeferredRuns({
 			jobStore,
@@ -373,7 +404,7 @@ export async function initializeAgentRuntime(
 					throw new Error(`指定的工作区（${requestedWorkspaceId}）已不存在，请在定时任务设置中重新选择工作区。`);
 				}
 				try {
-					const id = await createNewSession({});
+					const id = await createEmptySessionFile({ sessionDir: paths.sessionDir, cwd: paths.workspaceDir });
 					const targetWorkspaceId = requestedWorkspaceId
 						|| (workspaceRegistry.getWorkspace(DEFAULT_WORKSPACE_ID) ? DEFAULT_WORKSPACE_ID : "");
 					if (targetWorkspaceId) {
@@ -396,6 +427,7 @@ export async function initializeAgentRuntime(
 
 		return { mcpHub, lastMcpEnabled, ownedWorkerPool, scheduler };
 	} catch (err) {
+		configureJobSessionCreator(null);
 		// Roll back partially started worker-pool/McpHub resources on init failure
 		// so a subsequent retry never leaks orphaned workers or MCP subprocesses.
 		const failedHub = mcpHub;

@@ -21,6 +21,7 @@ import { permissionBridge } from "./agent/permission-bridge.js";
 import { questionBridge } from "./agent/question-bridge.js";
 import { streamRegistry, type TurnLedgerAdapter } from "./chat/stream-registry.js";
 import { cancelAllDeferredRuns } from "./scheduler/deferred-runs.js";
+import { configureJobSessionCreator } from "./scheduler/job-runner.js";
 import { ChannelRegistry } from "./channels/channel.js";
 import { JobStore } from "./scheduler/job-store.js";
 import { CheckInStore } from "./checkins/check-in-store.js";
@@ -661,6 +662,7 @@ export function createServerApp(options: ServerAppOptions): ServerApp {
 		permissionBridge.setPersistence(null);
 		try { scheduler?.stop(); } catch { /* best effort */ }
 		try { cancelAllDeferredRuns(); } catch { /* best effort */ }
+		configureJobSessionCreator(null);
 		channelLifecycle.stopDispatcher();
 		try { if (bootstrapped) terminalManager.closeAll(); } catch { /* best effort */ }
 		try { server.closeIdleConnections?.(); } catch { /* best effort */ }

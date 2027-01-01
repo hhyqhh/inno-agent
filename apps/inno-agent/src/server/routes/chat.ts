@@ -1,13 +1,16 @@
+import { RESPONSE_ALREADY_SENT } from "@hono/node-server/utils/response";
+import { randomUUID } from "node:crypto";
+import { rm } from "node:fs/promises";
 import { join } from "node:path";
 import { getAgentExecutor } from "../../agent/executor.js";
-import { getCurrentSessionId, runPromptSerialized } from "../../agent/pi-runner.js";
+import { createEmptySessionFile } from "../../agent/pi-runner.js";
 import { questionBridge, type QuestionBridgeResult } from "../../agent/question-bridge.js";
 import { permissionBridge, type PermissionDecision } from "../../agent/permission-bridge.js";
-import { getTurnOrchestrator } from "../../agent/turn-orchestrator.js";
-import { streamRegistry } from "../../chat/stream-registry.js";
+import { getTurnOrchestrator, TurnConflictError } from "../../agent/turn-orchestrator.js";
+import { streamRegistry, type SessionStreamState } from "../../chat/stream-registry.js";
 import { logger } from "../../logger.js";
 import type { RuntimePaths } from "../../runtime.js";
-import type { WorkspaceRegistry } from "../../workspace/workspace-registry.js";
+import { TEMP_WORKSPACE_ID, type WorkspaceRegistry } from "../../workspace/workspace-registry.js";
 import {
 	buildAttachmentContext,
 	parseChatAttachments,
@@ -42,6 +45,7 @@ import {
 	loadedSkillsForTraceAsync,
 	persistInlineImagesAsync,
 	prependImagePathsHint,
+	readSessionBaselineAsync,
 	recordAgentCommandIfPresent,
 } from "../chat-helpers.js";
 
@@ -85,80 +89,180 @@ export function registerChatRoutes(app: HttpApp, ctx: ChatRouteContext) {
 		const body = await parseHonoValidatedBody(c, ChatRequestSchema);
 		const prompt = body.prompt;
 		if (!prompt) return honoJson(c, 400, { error: "Missing prompt" });
+
+		const sessionsDir = join(dataDir, "sessions");
+		const requestedSessionId = typeof body.sessionId === "string" ? body.sessionId.trim() : "";
+		let targetSessionId = requestedSessionId;
+		let targetSessionPath: string | null = null;
+		let createdTempSession = false;
+
+		if (requestedSessionId) {
+			targetSessionPath = await sessionFileFromId(sessionsDir, requestedSessionId);
+			if (!targetSessionPath || !(await fileExistsAsync(targetSessionPath))) {
+				return honoJson(c, 404, { error: "Session not found" });
+			}
+			if (streamRegistry.hasActiveSessionWork(requestedSessionId)) {
+				return honoJson(c, 409, { error: "Session already has an active chat turn" });
+			}
+		} else {
+			targetSessionId = await createEmptySessionFile({ sessionDir: sessionsDir, cwd: paths.workspaceDir });
+			createdTempSession = true;
+			targetSessionPath = (await sessionFileFromId(sessionsDir, targetSessionId)) ?? join(sessionsDir, targetSessionId);
+			ctx.workspaceRegistry?.bindSession?.(targetSessionId, TEMP_WORKSPACE_ID);
+		}
+
+		const cleanupTempSession = async () => {
+			if (!createdTempSession || !targetSessionPath) return;
+			await rm(targetSessionPath, { force: true }).catch(() => {});
+			ctx.workspaceRegistry?.unbindSession?.(targetSessionId);
+		};
+
 		const rawImages = body.images ?? [];
 		const images = rawImages
 			.filter((img): img is { data: string; mimeType: string } =>
 				Boolean(img && typeof (img as { data?: unknown }).data === "string" && typeof (img as { mimeType?: unknown }).mimeType === "string"))
 			.map((img) => ({ type: "image" as const, data: img.data, mimeType: img.mimeType }));
-		const requestedSessionId = typeof body.sessionId === "string" ? body.sessionId : null;
-		const imageSessionId = requestedSessionId || getCurrentSessionId();
-		const imageWorkspaceId = await ctx.workspaceRegistry.getSessionWorkspaceIdAsync(imageSessionId);
-		const imageWorkspaceRoot = (await ctx.workspaceRegistry.resolveWorkspaceDirByIdAsync(imageWorkspaceId)) ?? paths.workspaceDir;
-		const imagePaths = await persistInlineImagesAsync(images, imageWorkspaceRoot);
-		recordWorkspaceFileAccess(dataDir, {
-			sessionId: imageSessionId,
-			workspaceId: imageWorkspaceId,
-			workspaceRoot: imageWorkspaceRoot,
-			paths: imagePaths,
-			access: "write",
-		});
+		const workspaceId = createdTempSession
+			? TEMP_WORKSPACE_ID
+			: (ctx.workspaceRegistry?.getSessionWorkspaceIdAsync
+				? await ctx.workspaceRegistry.getSessionWorkspaceIdAsync(targetSessionId)
+				: TEMP_WORKSPACE_ID);
+		const workspaceRoot = (ctx.workspaceRegistry?.resolveWorkspaceDirByIdAsync
+			? await ctx.workspaceRegistry.resolveWorkspaceDirByIdAsync(workspaceId)
+			: null) ?? paths.workspaceDir;
+		const imagePaths = await persistInlineImagesAsync(images, workspaceRoot);
+		const cleanupOrphanImages = async () => {
+			if (imagePaths.length === 0) return;
+			await Promise.all(imagePaths.map((rel) => rm(join(workspaceRoot, rel), { force: true }).catch(() => {})));
+		};
 		// Sent only when the images can't reach the model natively (text-only
 		// model or provider rejection); vision turns get the raw prompt so
 		// they aren't steered toward ocr_image.
 		const imageFallbackPrompt = prependImagePathsHint(prompt, imagePaths);
-		recordAgentCommandIfPresent(dataDir, imageSessionId, prompt);
 		const parsedAttachments = parseChatAttachments(body.attachments);
-		const attachments = parsedAttachments ? await validateChatAttachmentsAsync(parsedAttachments, imageWorkspaceRoot) : null;
+		const attachments = parsedAttachments ? await validateChatAttachmentsAsync(parsedAttachments, workspaceRoot) : null;
 		const effectiveAttachments = hasChatAttachments(attachments) ? attachments : null;
 		const nonStreamSkills = extractSkillInvocations(prompt).length > 0
-			? await loadedSkillsForTraceAsync(imageWorkspaceRoot)
+			? await loadedSkillsForTraceAsync(workspaceRoot)
 			: [];
 		const inlineSkillsContext = await buildInlineSkillsContextAsync(prompt, nonStreamSkills);
 		const attachmentContext = [
 			effectiveAttachments ? buildAttachmentContext(effectiveAttachments) : "",
 			inlineSkillsContext,
 		].filter(Boolean).join("\n\n");
+
+		const baseline = (ctx.parseSessionSummaryAsync || ctx.parseSessionFile)
+			? await readSessionBaselineAsync({
+				parseSessionFile: ctx.parseSessionFile ?? (() => null),
+				parseSessionSummaryAsync: ctx.parseSessionSummaryAsync,
+				sessionRevision: ctx.sessionRevision ?? (() => "initial"),
+				sessionRevisionAsync: ctx.sessionRevisionAsync,
+			}, targetSessionPath)
+			: { messageCount: 0, revision: "initial" };
+
+		if (c.req.raw.signal.aborted) {
+			await cleanupOrphanImages();
+			await cleanupTempSession();
+			return RESPONSE_ALREADY_SENT;
+		}
+
+		const orchestrator = getTurnOrchestrator();
+		let state: SessionStreamState;
+		try {
+			state = orchestrator.prepareTurn({
+				sessionId: targetSessionId,
+				clientRequestId: `http-${randomUUID()}`,
+				workspaceId,
+				workspaceRoot,
+				inputSnapshot: {
+					prompt,
+					submittedAt: new Date().toISOString(),
+					images: imagePaths.map((workspacePath, index) => ({
+						mimeType: images[index]?.mimeType ?? "image/png",
+						workspacePath,
+					})),
+					attachments: effectiveAttachments ?? undefined,
+				},
+				baselineMessageCount: baseline.messageCount,
+				baselineSessionRevision: baseline.revision,
+			});
+		} catch (err) {
+			await cleanupOrphanImages();
+			await cleanupTempSession();
+			if (err instanceof TurnConflictError) {
+				return honoJson(c, 409, { error: "Session already has an active chat turn" });
+			}
+			throw err;
+		}
+
+		if (imagePaths.length > 0) {
+			recordWorkspaceFileAccess(dataDir, {
+				sessionId: targetSessionId,
+				workspaceId,
+				workspaceRoot,
+				paths: imagePaths,
+				access: "write",
+			});
+		}
+		recordAgentCommandIfPresent(dataDir, targetSessionId, prompt);
 		if (effectiveAttachments) {
-			await recordSessionAttachmentsAsync(dataDir, imageSessionId, {
+			await recordSessionAttachmentsAsync(dataDir, targetSessionId, {
 				promptContent: prompt,
 				attachments: effectiveAttachments,
 				timestamp: Date.now(),
-				workspaceId: imageWorkspaceId,
+				workspaceId,
 			});
 			recordWorkspaceAttachmentActivity(dataDir, {
-				sessionId: imageSessionId,
-				workspaceId: imageWorkspaceId,
-				workspaceRoot: imageWorkspaceRoot,
+				sessionId: targetSessionId,
+				workspaceId,
+				workspaceRoot,
 				attachments: effectiveAttachments,
 			});
 		}
-		// Record web origin before Turn 1 runs so worker snapshots see it
+		// Record web origin before the turn runs so worker snapshots see it
 		// immediately while preserving any existing non-web origin.
-		if (requestedSessionId) {
-			recordCurrentSessionChannel("web", requestedSessionId, { setOriginIfEmpty: true });
-		}
-		// Use atomic switch+prompt when a specific session is requested.
-		let output: string;
+		recordCurrentSessionChannel?.("web", targetSessionId, { setOriginIfEmpty: true });
+
 		try {
-			if (requestedSessionId) {
-				const sessionPath = await sessionFileFromId(join(dataDir, "sessions"), requestedSessionId);
-				if (sessionPath && (await fileExistsAsync(sessionPath))) {
-					output = await getAgentExecutor().runPromptInSession(sessionPath, prompt, images.length ? images : undefined, imageFallbackPrompt, attachmentContext || undefined);
-				} else {
-					output = await runPromptSerialized(prompt, images.length ? images : undefined, imageFallbackPrompt, attachmentContext || undefined);
-				}
-			} else {
-				output = await runPromptSerialized(prompt, images.length ? images : undefined, imageFallbackPrompt, attachmentContext || undefined);
-			}
+			const output = await orchestrator.executeTrackedTurn(state, {
+				source: "web",
+				sessionPath: targetSessionPath,
+				prompt,
+				images: images.length ? images : undefined,
+				cwdOverride: workspaceRoot,
+				imageFallbackPrompt,
+				attachmentContext: attachmentContext || undefined,
+				interactiveUi: false,
+				rethrowOnError: true,
+				rescueInterruptedTurn: true,
+				hooks: {
+					onBeforeRunning: async (runningState) => {
+						if (!ctx.parseSessionSummaryAsync && !ctx.parseSessionFile) return;
+						try {
+							const freshBaseline = await readSessionBaselineAsync({
+								parseSessionFile: ctx.parseSessionFile ?? (() => null),
+								parseSessionSummaryAsync: ctx.parseSessionSummaryAsync,
+								sessionRevision: ctx.sessionRevision ?? (() => "initial"),
+								sessionRevisionAsync: ctx.sessionRevisionAsync,
+							}, targetSessionPath);
+							runningState.baselineMessageCount = freshBaseline.messageCount;
+							runningState.baselineSessionRevision = freshBaseline.revision;
+						} catch (err) {
+							logger.warn({ err, sessionId: runningState.sessionId, turnId: runningState.turnId }, "failed to refresh session baseline on turn start");
+						}
+					},
+					onAfterTerminalEvent: (finishingState, outcome, persistence) => {
+						if (outcome.type === "completed" && persistence.persisted) {
+							maybeAutoGenerateTopic?.(finishingState.sessionId);
+						}
+					},
+				},
+			});
+			return honoJson(c, 200, { response: output, sessionId: targetSessionId });
 		} catch (err) {
-			logger.error({ err, sessionId: requestedSessionId }, "Non-streaming chat LLM call failed");
+			logger.error({ err, sessionId: targetSessionId }, "Non-streaming chat LLM call failed");
 			return honoJson(c, 500, { error: err instanceof Error ? err.message : "LLM API call failed" });
 		}
-		if (!requestedSessionId) {
-			recordCurrentSessionChannel("web", undefined, { setOriginIfEmpty: true });
-		}
-		maybeAutoGenerateTopic(requestedSessionId || getCurrentSessionId());
-		return honoJson(c, 200, { response: output });
 	});
 
 	app.post("/api/chat/question-response", async (c) => {

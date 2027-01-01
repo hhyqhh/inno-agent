@@ -19,8 +19,6 @@ type StreamEventCallback = (event: ChannelStreamEvent) => void;
 
 export interface PersonalChannelDispatcherOptions {
 	channelRegistry: ChannelRegistry;
-	/** Plain runPrompt (runs in the current global session). */
-	runPrompt: (prompt: string, images?: ImageContent[]) => Promise<string>;
 	/** Atomically switch to sessionPath and run prompt in one enqueue slot. */
 	runPromptInSession: (sessionPath: string, prompt: string, images?: ImageContent[]) => Promise<string>;
 	/** Streaming variant: runs prompt and forwards events via callback. */
@@ -31,7 +29,6 @@ export interface PersonalChannelDispatcherOptions {
 		images?: ImageContent[],
 	) => Promise<string>;
 	createNewSession: () => Promise<string>;
-	getCurrentSessionId: () => string;
 	recordSessionChannel: (channel: string, explicitSessionId?: string) => void;
 	/** Fire-and-forget: auto-generate a topic for a session if it lacks one. */
 	maybeAutoGenerateTopic?: (sessionId: string) => void;
@@ -136,40 +133,26 @@ export class PersonalChannelDispatcher {
 			}
 		}
 
-		// Resolve target session for this chat (if any).
-		let targetSessionPath = this.resolveSessionPath(chatKey);
-
-		// If this chatKey has no session binding yet, create a dedicated session
-		// so channel messages never piggy-back on the current web/global session.
-		// Coalesce concurrent arrivals for the same chatKey so two simultaneous
-		// messages do not create duplicate orphan sessions.
-		if (!targetSessionPath && chatKey) {
-			try {
-				const newSessionId = await this.getOrCreateChatSession(chatKey, msg.channel);
-				// Build path directly — don't use resolveSessionPath which checks
-				// existsSync (PI SDK creates session files lazily).
-				targetSessionPath = resolve(join(this.opts.sessionDir, newSessionId));
-			} catch (err) {
-				logger.error({ err }, "dispatcher failed to auto-create session");
-				// Fall through to global session as last resort
-			}
-		}
-
 		const runId = generateRunId();
 		const startedAt = new Date();
-		const boundSessionId = targetSessionPath ? basename(targetSessionPath) : undefined;
+		const boundSessionId = this.peekBoundSessionId(chatKey);
 
-		return runWithLogContext({ runId, sessionId: boundSessionId }, () => telemetry.startSpan(
+		return runWithLogContext({ runId, ...(boundSessionId ? { sessionId: boundSessionId } : {}) }, () => telemetry.startSpan(
 			{ name: "channel.turn", attributes: { channel: msg.channel, runId } },
 			async () => {
 		try {
+			// Resolve or allocate a dedicated session inside the error-logged turn
+			// boundary so missing chatIds get an ephemeral session and session
+			// creation failures fail cleanly instead of crashing on a removed global
+			// single-instance runtime.
+			const targetSessionPath = await this.ensureTargetSessionPath(chatKey, msg.channel);
+			const sessionId = basename(targetSessionPath);
 			let output: string;
 
 			// Use streaming path if channel supports it and streaming function is available
 			if (
 				isStreamingChannel(channel) &&
-				this.opts.runPromptStreamingInSession &&
-				targetSessionPath
+				this.opts.runPromptStreamingInSession
 			) {
 				try {
 					output = await this.handleStreaming(channel, msg, targetSessionPath, prompt, images);
@@ -186,18 +169,12 @@ export class PersonalChannelDispatcher {
 					}
 				}
 			} else {
-				output = targetSessionPath
-					? await this.opts.runPromptInSession(targetSessionPath, prompt, images.length > 0 ? images : undefined)
-					: await this.opts.runPrompt(prompt, images.length > 0 ? images : undefined);
+				output = await this.opts.runPromptInSession(targetSessionPath, prompt, images.length > 0 ? images : undefined);
 				await this.safeReply(channel, msg, output);
 			}
 
 			// Attribute the channel tag and topic generation to the session that
-			// actually ran this turn — never read the mutable global active session,
-			// which a concurrent Web switch/detach may have changed while awaiting.
-			const sessionId = targetSessionPath
-				? basename(targetSessionPath)
-				: this.opts.getCurrentSessionId();
+			// actually ran this turn.
 			this.opts.recordSessionChannel(msg.channel, sessionId);
 			this.opts.maybeAutoGenerateTopic?.(sessionId);
 
@@ -255,6 +232,27 @@ export class PersonalChannelDispatcher {
 			return null;
 		}
 		return sessionPath;
+	}
+
+	private peekBoundSessionId(chatKey: string | null): string | undefined {
+		if (!chatKey) return undefined;
+		return this.chatSessionMap[chatKey];
+	}
+
+	private async ensureTargetSessionPath(chatKey: string | null, channel: string): Promise<string> {
+		const existingPath = this.resolveSessionPath(chatKey);
+		if (existingPath) return existingPath;
+		if (chatKey) {
+			const newSessionId = await this.getOrCreateChatSession(chatKey, channel);
+			// Build path directly — don't use resolveSessionPath which checks
+			// existsSync (PI SDK creates session files lazily).
+			return resolve(join(this.opts.sessionDir, newSessionId));
+		}
+		const tempSessionId = await this.opts.createNewSession();
+		this.opts.onSessionCreated?.(tempSessionId, channel);
+		this.opts.recordSessionChannel(channel, tempSessionId);
+		logger.info({ channel, tempSessionId }, "dispatcher created ephemeral session for message without chatId");
+		return resolve(join(this.opts.sessionDir, tempSessionId));
 	}
 
 	private getOrCreateChatSession(chatKey: string, channel: string): Promise<string> {

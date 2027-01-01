@@ -1,12 +1,11 @@
+import { join, resolve } from "node:path";
 import type { ScheduledJob } from "./types.js";
 import type { JobStore } from "./job-store.js";
 import type { ChannelNotificationCard, ChannelRegistry } from "../channels/channel.js";
 import { getTurnOrchestrator } from "../agent/turn-orchestrator.js";
 import {
 	createEmptySessionFile,
-	getCurrentSessionChannelHint,
-	getSessionIfInitialized,
-	runPromptSerialized,
+	getSessionDir,
 	type StreamEventCallback,
 } from "../agent/pi-runner.js";
 import { computeNextRunAt, isOneShotCron } from "./cron-utils.js";
@@ -45,6 +44,18 @@ export interface JobExecutionOptions {
 	scheduledAt?: string;
 	/** Set when the caller already reserved the session via `streamRegistry.acquireSessionRun()`. */
 	externalSessionRun?: boolean;
+}
+
+export type JobSessionCreator = (job: ScheduledJob) => Promise<string>;
+let configuredJobSessionCreator: JobSessionCreator | null = null;
+
+/**
+ * Register the server-owned session allocator for non-reminder scheduled runs
+ * so newly created sessions inherit workspace bindings and `"scheduler"` origin
+ * without coupling `scheduler/` to `server/` or `workspace/`.
+ */
+export function configureJobSessionCreator(creator: JobSessionCreator | null): void {
+	configuredJobSessionCreator = creator;
 }
 
 /**
@@ -164,10 +175,12 @@ export async function executeJob(
 	// Reminder jobs never write to chat sessions (they deliver via external
 	// channels or the persistent in-app banner store), so only resolve a session
 	// path for agent-executed tasks.
-	const resolveScheduledSessionPath = async (): Promise<string | undefined> => {
+	const resolveScheduledSessionPath = async (): Promise<string> => {
 		if (options?.sessionPath) return options.sessionPath;
-		if (getSessionIfInitialized()) return undefined;
-		return createEmptySessionFile();
+		if (configuredJobSessionCreator) return configuredJobSessionCreator(job);
+		const sessionId = await createEmptySessionFile();
+		const sessionDir = typeof getSessionDir === "function" ? getSessionDir() : "";
+		return sessionDir ? resolve(join(sessionDir, sessionId)) : sessionId;
 	};
 
 	const targetSessionPath = isReminderJob ? undefined : await resolveScheduledSessionPath();
@@ -176,17 +189,15 @@ export async function executeJob(
 			? formatReminderOutput(job.prompt)
 			: isCheckInReminder
 				? formatCheckInReminderOutput(job.prompt)
-			: targetSessionPath
-				? await getTurnOrchestrator().runManagedTurn({
+				: await getTurnOrchestrator().runManagedTurn({
 					source: "scheduler",
-					sessionPath: targetSessionPath,
+					sessionPath: targetSessionPath!,
 					prompt: job.prompt,
 					workspaceId: job.workspaceId ?? undefined,
 					onPiEvent: options?.onEvent,
 					externalSessionRun: options?.externalSessionRun === true,
 					externalLifecycle: streamLifecycle,
-				})
-				: await runPromptSerialized(job.prompt);
+				});
 
 		let pushedToChannel: string | undefined;
 		let pushSkippedReason: string | undefined;
@@ -503,13 +514,8 @@ function inferChannel(job: ScheduledJob, channelRegistry: ChannelRegistry): Sche
 	if (job.delivery === "in_app") return undefined;
 	if (job.channel) return job.channel;
 	if (job.taskType === "push_reminder") {
-		const hinted = getCurrentSessionChannelHint();
-		if (hinted !== "unknown" && hinted !== "web" && hinted !== "cli" && hinted !== "scheduler") {
-			const ch = hinted as ScheduledJob["channel"];
-			if (ch && channelRegistry.get(ch)) return ch;
-		}
 		// Fallback: any channel with a default target
-		for (const name of ["feishu", "wechat", "qq"] as const) {
+		for (const name of ["feishu", "wechat", "qq", "wecom"] as const) {
 			if (channelRegistry.getDefaultTarget(name)) return name;
 		}
 	}
@@ -529,7 +535,7 @@ export async function pushThroughDefaultChannel(
 	scope: { jobId: string; runId: string },
 	card?: ChannelNotificationCard,
 ): Promise<string | undefined> {
-	for (const name of ["feishu", "wechat", "qq"] as const) {
+	for (const name of ["feishu", "wechat", "qq", "wecom"] as const) {
 		const channel = channelRegistry.get(name);
 		const target = channelRegistry.getDefaultTarget(name);
 		if (!channel || !target) continue;

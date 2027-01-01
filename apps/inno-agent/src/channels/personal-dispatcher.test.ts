@@ -37,7 +37,6 @@ function fakeChannel(name: "feishu" | "qq" | "wechat" = "feishu") {
 
 interface OptsProbe {
 	opts: PersonalChannelDispatcherOptions;
-	prompts: string[];
 	inSession: { sessionPath: string; prompt: string }[];
 	streaming: { sessionPath: string; prompt: string; events: ChannelStreamEvent[] }[];
 	createdSessions: string[];
@@ -48,7 +47,6 @@ interface OptsProbe {
 
 function makeOpts(): OptsProbe {
 	const probe: OptsProbe = {
-		prompts: [],
 		inSession: [],
 		streaming: [],
 		createdSessions: [],
@@ -59,14 +57,6 @@ function makeOpts(): OptsProbe {
 	};
 	probe.opts = {
 		channelRegistry: new ChannelRegistry(),
-		runPrompt: async (prompt) => {
-			probe.prompts.push(prompt);
-			if (probe.failNextPrompt.current) {
-				probe.failNextPrompt.current = false;
-				throw new Error("LLM exploded");
-			}
-			return "global reply";
-		},
 		runPromptInSession: async (sessionPath, prompt) => {
 			probe.inSession.push({ sessionPath, prompt });
 			if (probe.failNextPrompt.current) {
@@ -91,7 +81,6 @@ function makeOpts(): OptsProbe {
 			probe.createdSessions.push(id);
 			return id;
 		},
-		getCurrentSessionId: () => "current.jsonl",
 		recordSessionChannel: (channel, sessionId) => {
 			probe.recordedChannels.push({ channel, sessionId });
 		},
@@ -133,7 +122,6 @@ describe("PersonalChannelDispatcher routing", () => {
 
 		await dispatcher.handle(channel, msg({ text: "   ", attachments: [] }));
 
-		expect(probe.prompts).toHaveLength(0);
 		expect(probe.inSession).toHaveLength(0);
 		expect(replies).toHaveLength(0);
 	});
@@ -158,7 +146,6 @@ describe("PersonalChannelDispatcher routing", () => {
 		expect(probe.createdSessions).toEqual(["sess_1.jsonl"]);
 		expect(replies[0]).toContain("已新建会话");
 		// A /new command must not run any prompt.
-		expect(probe.prompts).toHaveLength(0);
 		expect(probe.inSession).toHaveLength(0);
 		expect(probe.streaming).toHaveLength(0);
 	});
@@ -198,16 +185,41 @@ describe("PersonalChannelDispatcher routing", () => {
 		expect(probe.inSession[0].sessionPath).toBe(join(sessionDir, "sess_2.jsonl"));
 	});
 
-	it("falls back to the global session for messages without a chatId", async () => {
+	it("creates an ephemeral dedicated session for messages without a chatId", async () => {
 		const probe = makeOpts();
+		const createdHook: Array<{ sessionId: string; channel: string }> = [];
+		probe.opts.onSessionCreated = (sessionId, channel) => {
+			createdHook.push({ sessionId, channel });
+		};
 		const dispatcher = new PersonalChannelDispatcher(probe.opts);
 		const { channel, replies } = fakeChannel();
 
 		await dispatcher.handle(channel, msg({ chatId: undefined }));
 
-		expect(probe.prompts).toHaveLength(1);
+		expect(probe.createdSessions).toEqual(["sess_1.jsonl"]);
+		expect(createdHook).toEqual([{ sessionId: "sess_1.jsonl", channel: "feishu" }]);
+		expect(probe.inSession).toHaveLength(1);
+		expect(probe.inSession[0].sessionPath).toBe(join(sessionDir, "sess_1.jsonl"));
+		expect(probe.recordedChannels.every((entry) => entry.channel === "feishu" && entry.sessionId === "sess_1.jsonl")).toBe(true);
+		expect(replies).toEqual(["session reply"]);
+	});
+
+	it("fails cleanly without fallback when session allocation throws", async () => {
+		const probe = makeOpts();
+		probe.opts.createNewSession = async () => {
+			throw new Error("disk full");
+		};
+		const dispatcher = new PersonalChannelDispatcher(probe.opts);
+		const { channel, replies } = fakeChannel();
+
+		await dispatcher.handle(channel, msg({ chatId: "chat_err" }));
+		await dispatcher.handle(channel, msg({ chatId: undefined }));
+
 		expect(probe.inSession).toHaveLength(0);
-		expect(replies).toEqual(["global reply"]);
+		expect(replies).toEqual(["这次处理失败了，请稍后重试。", "这次处理失败了，请稍后重试。"]);
+		const runs = dispatcher.getRunLog().list();
+		expect(runs).toHaveLength(2);
+		expect(runs.every((r) => r.status === "error" && r.error?.includes("disk full"))).toBe(true);
 	});
 
 	it("replies with a failure notice and logs an error run when the prompt throws", async () => {
@@ -365,16 +377,12 @@ describe("PersonalChannelDispatcher concurrency & session attribution", () => {
 
 	it("attributes recordSessionChannel and auto-topic to the actual target session even when active Web session switches mid-turn", async () => {
 		const probe = makeOpts();
-		let currentGlobalSession = "web_a.jsonl";
 		const topicCalls: string[] = [];
-		probe.opts.getCurrentSessionId = () => currentGlobalSession;
 		probe.opts.maybeAutoGenerateTopic = (sessionId: string) => {
 			topicCalls.push(sessionId);
 		};
 		probe.opts.runPromptInSession = async (sessionPath, prompt) => {
 			probe.inSession.push({ sessionPath, prompt });
-			// Simulate the Web UI switching to another session while this Feishu turn is running.
-			currentGlobalSession = "web_switched_elsewhere.jsonl";
 			return "feishu reply";
 		};
 		const dispatcher = new PersonalChannelDispatcher(probe.opts);

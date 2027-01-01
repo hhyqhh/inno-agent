@@ -10,6 +10,8 @@ import type { DocumentChange, EditorFontError } from "@docx-editor.dev/core/cont
 import { defineFontResolver, type FontResolver } from "@docx-editor.dev/core/editor";
 import zhCN from "@docx-editor.dev/i18n/zh-CN";
 import "@docx-editor.dev/core/styles/editor.css";
+import { watchWordSlide } from "./word-slide.js";
+import { waitForWorkspaceSlide } from "./workspace-slide.js";
 import { loadWordEditorFonts } from "./word-editor-fonts.js";
 import type { WorkspaceFileDetail } from "../../types/workspace.js";
 import { useThemeStore } from "../../stores/theme-store.js";
@@ -56,6 +58,7 @@ interface WordEditorProps {
 const WordEditor = memo(forwardRef<WordEditorHandle, WordEditorProps>(function WordEditor({ file, workspaceId, active = true, onClose }: WordEditorProps, ref) {
 	const { t, i18n } = useTranslation();
 	const theme = useThemeStore((s) => s.current);
+	const stageRef = useRef<HTMLDivElement>(null);
 	const editorRef = useRef<DocxEditorRef | null>(null);
 	const [documentBytes, setDocumentBytes] = useState<Uint8Array>();
 	const [fonts, setFonts] = useState<FontResolver>();
@@ -112,6 +115,7 @@ const WordEditor = memo(forwardRef<WordEditorHandle, WordEditorProps>(function W
 				// Keep the resolver branded and stable for this editor session.
 				const resolver = defineFontResolver(async (request) => {
 					const result = await loadedFonts.configuration(request);
+					if (!controller.signal.aborted) await waitForWorkspaceSlide(stageRef.current);
 					return result;
 				});
 				setFonts(() => resolver);
@@ -128,6 +132,12 @@ const WordEditor = memo(forwardRef<WordEditorHandle, WordEditorProps>(function W
 		})();
 		return () => controller.abort();
 	}, [file.url, attempt]);
+
+	useEffect(() => {
+		if (!active || !ready || !stageRef.current) return;
+		const editor = editorRef.current?.getEditor();
+		if (editor) return watchWordSlide(stageRef.current, editor);
+	}, [active, ready]);
 
 	const onReady = useCallback(() => { setReady(true); setLoading(false); }, []);
 	const onFontError = useCallback((fontError: EditorFontError) => {
@@ -273,7 +283,7 @@ const WordEditor = memo(forwardRef<WordEditorHandle, WordEditorProps>(function W
 			</WorkspaceFileBar>
 			{error ? <div role="alert" className="inno-word-notice flex shrink-0 items-center justify-between gap-3 border-b border-inno-border bg-inno-surface-muted px-5 py-2 text-sm text-inno-text-muted"><span>{error}</span>{!documentBytes ? <Button size="xs" shape="pill" onClick={() => setAttempt((value) => value + 1)}>{t("wordEditor.retry")}</Button> : null}</div> : null}
 			{fontWarning ? <div role="status" className="inno-word-notice flex shrink-0 items-center justify-between gap-3 border-b border-inno-border bg-inno-surface-muted px-5 py-2 text-sm text-inno-text-muted" data-font-error-code={fontFailureCode} data-font-error-detail={fontFailureDetail}>{t("wordEditor.fontWarning")}</div> : null}
-			<div className="inno-word-stage relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden" aria-busy={loading}>
+			<div ref={stageRef} className="inno-word-stage relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden" aria-busy={loading}>
 			{/* Loading must overlay the engine: a flex sibling consumed half the
 			    pane while onReady was pending and pushed its toolbar downward. */}
 			{documentBytes ? <DocxEditor

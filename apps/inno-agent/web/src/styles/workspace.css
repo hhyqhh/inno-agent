@@ -198,10 +198,12 @@
 	--doc-primary: var(--inno-accent);
 	--doc-link: var(--inno-accent);
 }
-/* Word permits synthetic bold on regular-only faces such as SimSun. */
+/* EigenPal sizes every page explicitly. Skip offscreen layout during refits. */
+.inno-word-docx .docx-page { content-visibility: auto; }
 .inno-word-docx .layout-run { font-synthesis-weight: auto; }
+:is([data-window-resizing], [data-window-layout-resizing]) .inno-word-docx .docx-pages { content-visibility: hidden; }
 /* Hide the engine's internal titlebar and redundant mode picker; workspace owns both. */
-.inno-word-docx > div:first-child > div:first-child { display: none !important; }
+.inno-word-docx > div:nth-child(1 of *) > div:first-child { display: none !important; }
 .inno-word-docx [data-slot="review.editingMode"] { display: none; }
 
 /* Preview-pane container queries: collapse file-bar labels & save status in narrow panes. */
@@ -212,7 +214,7 @@
 @container (max-width: 380px) {
 	.inno-workspace-filebar .inno-word-save-state { display: none; }
 }
-.inno-ws-start-page { container-type: inline-size; container-name: ws-files; }
+.inno-ws-start-page { container-type: inline-size; container-name: ws-files; contain: layout paint; }
 .inno-ws-ask-line { background: var(--inno-ask-gradient) padding-box, var(--inno-ask-border-gradient) border-box; }
 :is([data-window-resizing], [data-window-layout-resizing], .workspace-resizing) .inno-ws-file-card { box-shadow: none; transition: none; }
 :is([data-window-resizing], [data-window-layout-resizing], .workspace-resizing) .inno-ws-ask-line { box-shadow: none; }

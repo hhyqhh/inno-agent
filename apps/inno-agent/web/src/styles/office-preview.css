@@ -2,9 +2,22 @@
  * attached via React JSX classes (paper box-sizing, CJK textLayer selection
  * compositing, and symmetric both-edges scrollbars asserted by app.css.test.ts).
  */
+/* Shell geometry is never consumed by PDF.js. Stop changes at the viewer
+   boundary so thousands of text spans keep their computed styles. */
+.inno-pdf-js {
+	--workspace-w: initial;
+	--inno-workspace-width: initial;
+	--inno-chat-reserved-width: initial;
+	contain: layout style paint;
+}
 .inno-pdf-preview .pdfViewer { padding: 12px 0 64px; }
-.inno-pdf-preview .pdfViewer .page { box-sizing: content-box; border-color: transparent; box-shadow: var(--inno-shadow-soft); }
-.inno-pdf-preview .textLayer { opacity: 0.25; }
+.inno-pdf-preview .pdfViewer .page { contain: layout style paint; box-sizing: content-box; border-color: transparent; box-shadow: var(--inno-shadow-soft); }
+/* PDF.js paints the text on canvas. Skip only the transparent selection
+   overlay until the pages have their final scale. */
+:is(.workspace-resizing, .workspace-panel[data-animate-width]) .inno-pdf-scroll .textLayer {
+	content-visibility: hidden;
+}
+.inno-pdf-preview .textLayer { contain: strict; opacity: 0.25; }
 .inno-pdf-preview .textLayer ::selection { background: var(--inno-accent); }
 .inno-pdf-preview .textLayer ::-moz-selection { background: var(--inno-accent); }
 .inno-pdf-preview .textLayer br::selection { background: transparent; }
@@ -37,6 +50,7 @@
 
 /* Suspend expensive 16px backdrop blur on the floating PDF/Office toolbar
  * while a live resize moves pages underneath. */
+.workspace-panel[data-animate-width] .inno-pdf-toolbar,
 :is(.workspace-resizing, .inno-ui-resizing-columns, [data-window-resizing], [data-window-layout-resizing]) .inno-pdf-toolbar {
 	-webkit-backdrop-filter: none;
 	backdrop-filter: none;

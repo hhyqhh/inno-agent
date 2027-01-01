@@ -20,6 +20,7 @@ import {
 	Spinner,
 	WorkingLogo,
 } from "../ui/index.js";
+import { createScrollFit, PAGE_PADDING } from "./ooxml-fit.js";
 import { PreviewPageInput } from "./PreviewPageInput.js";
 import { useWorkspaceFileBarLeading } from "../WorkspaceFileBar.js";
 import { createOoxmlFontSources, normalizeDocxForOoxmlPreview } from "./ooxml-preview-utils.js";
@@ -216,6 +217,7 @@ function OoxmlDocxPreview({
 
 	const hostRef = useRef<HTMLDivElement>(null);
 	const viewerRef = useRef<DocxScrollViewer | null>(null);
+	const fitRef = useRef<(() => void) | null>(null);
 	const sourceUrl = useMemo(() => versionedSourceUrl(file), [file.url, file.updatedAt, file.size]);
 
 	useEffect(() => {
@@ -234,6 +236,7 @@ function OoxmlDocxPreview({
 		setPageCount(0);
 		setScale(1);
 
+		const fit = createScrollFit(container);
 		const viewer = new DocxScrollViewer(container, {
 			math,
 			fonts: createOoxmlFontSources(),
@@ -246,13 +249,13 @@ function OoxmlDocxPreview({
 			overscan: 3,
 			enableTextSelection: true,
 			enableZoom: true,
-			refitOnResize: true,
+			refitOnResize: false,
 			background: "transparent",
 			gap: 16,
 			paddingTop: 16,
 			paddingBottom: 72,
-			paddingLeft: 16,
-			paddingRight: 16,
+			paddingLeft: PAGE_PADDING,
+			paddingRight: PAGE_PADDING,
 			onVisiblePageChange: (topIndex, total) => {
 				if (disposed) return;
 				const nextPage = topIndex + 1;
@@ -261,6 +264,7 @@ function OoxmlDocxPreview({
 				if (total > 0) setPageCount(total);
 			},
 			onScaleChange: (nextScale) => {
+				fit.onScaleChange();
 				if (!disposed && Number.isFinite(nextScale)) setScale(nextScale);
 			},
 			onError: (err) => {
@@ -268,6 +272,7 @@ function OoxmlDocxPreview({
 			},
 		});
 		viewerRef.current = viewer;
+		fitRef.current = fit.fitWidth;
 
 		void apiRawFetch(sourceUrl, { signal: controller.signal })
 			.then(async (res) => {
@@ -284,6 +289,7 @@ function OoxmlDocxPreview({
 				setPageCount(total);
 				setPage(current);
 				setPageInput(String(current));
+				fit.attach(viewer);
 				const currentScale = viewer.getScale();
 				if (Number.isFinite(currentScale) && currentScale > 0) setScale(currentScale);
 				setReady(true);
@@ -296,6 +302,8 @@ function OoxmlDocxPreview({
 		return () => {
 			disposed = true;
 			controller.abort();
+			fit.disconnect();
+			fitRef.current = null;
 			viewerRef.current = null;
 			viewer.destroy();
 		};
@@ -314,7 +322,7 @@ function OoxmlDocxPreview({
 	const zoomIn = useCallback(() => { viewerRef.current?.zoomIn(); }, []);
 	const zoomOut = useCallback(() => { viewerRef.current?.zoomOut(); }, []);
 	const resetZoom = useCallback(() => { viewerRef.current?.setScale(1); }, []);
-	const fitWidth = useCallback(() => { viewerRef.current?.fitWidth(); }, []);
+	const fitWidth = useCallback(() => { fitRef.current?.(); }, []);
 
 	const handleKeyDown = (event: KeyboardEvent<HTMLElement>) => {
 		if (!ready || error || event.defaultPrevented || event.altKey || event.nativeEvent.isComposing) return;

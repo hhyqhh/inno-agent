@@ -53,6 +53,20 @@ describe("conversation footer", () => {
 });
 
 describe("fullscreen preview toolbar layout", () => {
+	it("anchors top-level panes by semantic classes instead of child order", async () => {
+		const css = await readAppCss();
+
+		const mainPane = css.match(/\.app-layout > :is\(\.inno-desktop-chat-shell, \.inno-feature-page\)\s*\{([^}]*)\}/)?.[1] ?? "";
+		const workbench = css.match(/\.inno-desktop-workbench\s*\{([^}]*)\}/)?.[1] ?? "";
+		expect(mainPane).toContain("right: 0;");
+		expect(workbench).toContain("grid-row: 1;");
+		expect(workbench).toContain("height: 100%;");
+		expect(css).toContain(".app-layout > .workspace-panel");
+		expect(css).toContain(".app-layout--workspace-collapsed > .workspace-panel");
+		expect(css).not.toContain(".app-layout > :nth-child(3)");
+		expect(css).not.toContain(".app-layout--workspace-collapsed > :nth-child(3)");
+	});
+
 	it("keeps macOS preview tabs outside the title safe area", async () => {
 		const appCss = await readAppCss();
 		const fullModeLayout = appCss.match(/\.app-layout--desktop:not\(\.app-layout--windows\)\.app-layout--workspace-full \.inno-window-chrome\s*\{([^}]*)\}/)?.[1] ?? "";
@@ -133,8 +147,46 @@ describe("fullscreen preview toolbar layout", () => {
 		// strip and drag line by a frame.
 		const chatContent = appCss.match(/\.workspace-resizing \.app-layout--desktop\.app-layout--chat \.inno-desktop-workbench > \.inno-desktop-chat-content\s*\{([^}]*)\}/)?.[1] ?? "";
 		expect(chatContent).toContain("width: max(0px, calc(100% - var(--inno-workspace-live-width, var(--workspace-w))))");
+		// This rule must outrank the later default grid transition, including on PPT.
+		const grid = appCss.match(/\.workspace-resizing \.app-layout--desktop\.app-layout--chat > \.inno-window-chrome\.inno-window-chrome--chat-grid\s*\{([^}]*)\}/)?.[1] ?? "";
+		expect(grid).toContain("--inno-chrome-right-col: calc(100% - var(--inno-workspace-drag-left))");
+		expect(grid).toContain("transition: none");
+		expect(appCss).not.toContain("--inno-workspace-drag-offset");
+		// Only the transparent selection layer may skip layout. The canvas stays painted.
+		expect(appCss).toMatch(/:is\(\.workspace-resizing, \.workspace-panel\[data-animate-width\]\) \.inno-pdf-scroll \.textLayer\s*\{\s*content-visibility: hidden;/);
 		// Floating PDF/Office toolbar drops its 16px backdrop blur while resizing.
 		expect(appCss).toMatch(/:is\(\.workspace-resizing,\s*\.inno-ui-resizing-columns,\s*\[data-window-resizing\],\s*\[data-window-layout-resizing\]\)\s+\.inno-pdf-toolbar\s*\{[^}]*backdrop-filter:\s*none/);
+	});
+
+	it("disables the browser workspace width transition during a live splitter drag", async () => {
+		const appCss = await readAppCss();
+		const rule = [...appCss.matchAll(/([^{}]+)\{([^{}]*)\}/g)].find(([, selectors, body]) =>
+			selectors.includes(".workspace-resizing .app-layout--browser .inno-desktop-workbench > .workspace-panel")
+				&& body.includes("transition: none"),
+		);
+		expect(rule).toBeDefined();
+		expect(rule![1]).toContain(".workspace-resizing .app-layout > .workspace-panel");
+		expect(rule![2]).toContain("transition: none");
+	});
+
+	it("disables the browser shell edge transition during a live workspace drag", async () => {
+		const appCss = await readAppCss();
+		const rule = [...appCss.matchAll(/([^{}]+)\{([^{}]*)\}/g)].find(([, selectors, body]) =>
+			selectors.includes(".workspace-resizing .app-layout--browser > :is(.inno-desktop-chat-shell, .inno-feature-page)")
+				&& body.includes("transition: none"),
+		);
+		expect(rule).toBeDefined();
+		expect(rule![2]).toContain("transition: none");
+	});
+
+	it("keeps the workspace start page grid on the pointer timeline during a drag", async () => {
+		const appCss = await readAppCss();
+		const rule = [...appCss.matchAll(/([^{}]+)\{([^{}]*)\}/g)].find(([, selectors, body]) =>
+			selectors.includes(".workspace-resizing .inno-workspace-browser")
+				&& body.includes("transition: none"),
+		);
+		expect(rule).toBeDefined();
+		expect(rule![2]).toContain("transition: none");
 	});
 
 	it("moves the toolbar and body directly while dragging the sidebar", async () => {
@@ -222,6 +274,12 @@ describe("fullscreen preview toolbar layout", () => {
 		expect(fullChat).not.toContain("clip-path:");
 		expect(activeChat).toContain("opacity: 1");
 		expect(activeChat).toContain("visibility: visible");
+		// The conversation composer is z-10. At opacity 1, the chat must still
+		// own its stacking context so the z-2 preview covers every chat child.
+		expect(baseChat).toContain("isolation: isolate");
+		const liveEditor = css.match(/\.inno-desktop-chat-content:has\(\+ \.workspace-panel:is\(\[data-animate-width="pptx"\], \[data-animate-width="word"\]\)\)\s*\{([^}]*)\}/)?.[1] ?? "";
+		expect(liveEditor).toContain("opacity: 1");
+		expect(liveEditor).toContain("visibility: visible");
 	});
 
 	it("keeps the document visible until its owner has slid closed", async () => {
@@ -232,6 +290,11 @@ describe("fullscreen preview toolbar layout", () => {
 		expect(content).toContain("transition: visibility 0s");
 		expect(closed).toContain("visibility: hidden");
 		expect(closed).toContain("transition-delay: var(--inno-dur-modal)");
+	});
+
+	it("skips paginated Word layout during native edge resizing", async () => {
+		const css = await readAppCss();
+		expect(css).toMatch(/:is\(\[data-window-resizing\], \[data-window-layout-resizing\]\) \.inno-word-docx \.docx-pages\s*\{[\s\S]*?content-visibility:\s*hidden/);
 	});
 });
 

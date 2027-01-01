@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useAppStore } from "../../stores/app-store.js";
 import { usePluginsStore } from "../../stores/plugins-store.js";
@@ -13,14 +13,15 @@ const mockInstances: Array<{
 	scrollToPage: ReturnType<typeof vi.fn>;
 	zoomIn: ReturnType<typeof vi.fn>;
 	zoomOut: ReturnType<typeof vi.fn>;
-	setScale: ReturnType<typeof vi.fn>;
+	setScale: (scale: number) => void;
 	fitWidth: ReturnType<typeof vi.fn>;
-	getScale: ReturnType<typeof vi.fn>;
+	getScale: () => number;
 	pageCount: number;
 	topVisiblePage: number;
 	opts: Record<string, unknown>;
 }> = [];
 
+let initialScale = 1;
 let nextLoadImpl: ((source: string | ArrayBuffer) => Promise<void>) | null = null;
 
 vi.mock("./ooxml-preview-utils.js", () => ({
@@ -30,6 +31,7 @@ vi.mock("./ooxml-preview-utils.js", () => ({
 vi.mock("@silurus/ooxml/math", () => ({ math: { __mockMath: true } }));
 vi.mock("@silurus/ooxml/docx", () => ({
 	DocxScrollViewer: vi.fn().mockImplementation(function (this: unknown, _container: HTMLElement, opts: Record<string, unknown> = {}) {
+		let scale = initialScale;
 		const inst = {
 			pageCount: 5,
 			topVisiblePage: 0,
@@ -46,9 +48,12 @@ vi.mock("@silurus/ooxml/docx", () => ({
 			scrollToPage: vi.fn(),
 			zoomIn: vi.fn(),
 			zoomOut: vi.fn(),
-			setScale: vi.fn(),
+			setScale: vi.fn((value: number) => {
+				scale = value;
+				(opts.onScaleChange as (scale: number) => void)(value);
+			}),
 			fitWidth: vi.fn(),
-			getScale: vi.fn(() => 1),
+			getScale: vi.fn(() => scale),
 		};
 		mockInstances.push(inst);
 		return inst;
@@ -113,6 +118,7 @@ function setOfficePluginStatus(status: "available" | "missing") {
 
 beforeEach(() => {
 	mockInstances.length = 0;
+	initialScale = 1;
 	nextLoadImpl = null;
 	useAppStore.getState().setPage("chat", "none");
 	setOfficePluginStatus("available");
@@ -141,6 +147,36 @@ describe("Word preview (@silurus/ooxml + LibreOffice PDF fallback)", () => {
 		expect(mockInstances[0].load).toHaveBeenCalledWith(expect.any(ArrayBuffer));
 		expect(fetch).toHaveBeenCalledWith(expect.stringContaining("/api/workspace/raw?path=report.docx&v="), expect.any(Object));
 		expect(fetch).not.toHaveBeenCalledWith(expect.stringContaining("/api/workspace/word-preview"), expect.anything());
+	});
+
+	it("keeps Word fit below 100% on wide windows and leaves manual zoom alone", async () => {
+		initialScale = 1.9;
+		let resize = () => {};
+		vi.stubGlobal("ResizeObserver", class {
+			constructor(callback: () => void) { resize = callback; }
+			observe() {}
+			disconnect() {}
+		});
+		const { container } = render(<DocxPreview file={docxFile} />);
+		const host = container.querySelector<HTMLElement>(".inno-ooxml-host")!;
+		let width = 1552;
+		Object.defineProperty(host, "clientWidth", { get: () => width });
+		await waitFor(() => expect(screen.getByText("/ 5")).toBeTruthy());
+		const viewer = mockInstances[0];
+		expect(viewer.getScale()).toBe(1);
+		expect(viewer.opts.enableTextSelection).toBe(true);
+		width = 432;
+		act(() => resize());
+		expect(viewer.getScale()).toBeCloseTo(0.5);
+		width = 1552;
+		act(() => resize());
+		expect(viewer.getScale()).toBe(1);
+		act(() => viewer.setScale(1.2));
+		width = 512;
+		act(() => resize());
+		expect(viewer.getScale()).toBe(1.2);
+		fireEvent.click(screen.getByRole("button", { name: "preview.fitWidth" }));
+		expect(viewer.getScale()).toBeCloseTo(0.6);
 	});
 
 	it("destroys the previous viewer and reloads after the same .docx is saved", async () => {

@@ -6,6 +6,7 @@ import { getDocument, GlobalWorkerOptions, type PDFDocumentProxy } from "pdfjs-d
 import { EventBus, PDFLinkService, PDFViewer } from "pdfjs-dist/web/pdf_viewer.mjs";
 import workerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 import { Button, IconButton, WorkingLogo } from "../ui/index.js";
+import { createTextLayerRestorer } from "./pdf-text-layers.js";
 import { PreviewPageInput } from "./PreviewPageInput.js";
 import { isLiveLayoutResizing, subscribeLiveLayoutResizeEnd } from "../hooks.js";
 import PdfNavigation, { type PdfOutlineItem } from "./PdfNavigation.js";
@@ -23,6 +24,7 @@ export default function PdfPreview({ url, name }: { url: string; name: string })
 	const containerRef = useRef<HTMLDivElement>(null);
 	const pagesRef = useRef<HTMLDivElement>(null);
 	const viewerRef = useRef<PDFViewer | null>(null);
+	const zoomRef = useRef<{ zoom: (factor: number) => void; reset: () => void; fit: () => void } | null>(null);
 	const linkRef = useRef<PDFLinkService | null>(null);
 	const [pdfDocument, setPdfDocument] = useState<PDFDocumentProxy | null>(null);
 	const [outline, setOutline] = useState<PdfOutlineItem[] | null>(null);
@@ -48,26 +50,59 @@ export default function PdfPreview({ url, name }: { url: string; name: string })
 		setOutline(null);
 		const scrollContainer = containerRef.current!;
 		const pagesHost = pagesRef.current!;
+		const viewport = scrollContainer.parentElement!;
+		const controller = new AbortController();
+		const textLayers = createTextLayerRestorer(pagesHost);
+		for (const event of ["pointerdown", "keydown", "beforematch", "copy"]) {
+			scrollContainer.addEventListener(event, textLayers.finish, { capture: true, signal: controller.signal });
+		}
 		const eventBus = new EventBus();
 		const linkService = new PDFLinkService({ eventBus, externalLinkTarget: 2, externalLinkRel: "noopener noreferrer" });
-		const viewer = new PDFViewer({ container: scrollContainer, viewer: pagesHost, eventBus, linkService });
+		// PDF.js 6 accepts abortSignal for its own scroll and resize listeners.
+		const viewerOptions = { container: scrollContainer, viewer: pagesHost, eventBus, linkService, abortSignal: controller.signal };
+		const viewer = new PDFViewer(viewerOptions);
 		viewerRef.current = viewer;
 		linkRef.current = linkService;
 		linkService.setViewer(viewer);
-		let lastSettledWidth = 0;
-		let lastObservedWidth = 0;
-		let dragPreviewActive = false;
-		let dragPreviewBaseWidth = 0;
-		let dragPreviewScrollTop = 0;
-		let pendingLiveResize = false;
+		let fitting = true;
+		let settledWidth = 0;
+		let observedWidth = 0;
+		let displayScale = 1;
+		let previewTop: number | null = null;
+		let pendingResize = false;
+
+		// Keep PDF.js at 100% in fit mode. Scaling the scrollport and its hit
+		// targets together preserves the native canvas, text ranges, page offsets
+		// and links. PDF.js still sees its own unscaled scroll coordinates.
+		const fitScale = (width: number) => {
+			const page = viewer.getPageView(viewer.currentPageNumber - 1);
+			if (!page || width <= PDF_SCROLLBAR_PADDING_PX) return 1;
+			return Math.min(1, (width - PDF_SCROLLBAR_PADDING_PX) * page.scale / page.width);
+		};
+		const sizeScrollport = (ratio: number) => {
+			const size = ratio === 1 ? "" : `${100 / ratio}%`;
+			scrollContainer.style.width = size;
+			scrollContainer.style.height = size;
+			scrollContainer.style.transform = ratio === 1 ? "" : `scale(${ratio})`;
+		};
+		const clearPreview = () => {
+			if (previewTop === null) return;
+			previewTop = null;
+			pagesHost.style.transform = "";
+			pagesHost.style.width = "";
+			pagesHost.style.willChange = "";
+			scrollContainer.style.overflowX = "";
+		};
+		const applyFit = (width: number) => {
+			if (!viewer.pagesCount || width <= 0) return;
+			settledWidth = observedWidth = width;
+			displayScale = fitScale(width);
+			sizeScrollport(displayScale);
+			setScale(displayScale);
+		};
 		const initialized = () => {
 			if (disposed) return;
-			viewer.currentScaleValue = "page-width";
-			const initialWidth = scrollContainer.clientWidth;
-			if (initialWidth > 0) {
-				lastSettledWidth = initialWidth;
-				lastObservedWidth = initialWidth;
-			}
+			applyFit(viewport.clientWidth);
 			setPageCount(viewer.pagesCount);
 			setReady(true);
 		};
@@ -76,106 +111,83 @@ export default function PdfPreview({ url, name }: { url: string; name: string })
 			setPage(pageNumber);
 			setPageInput(String(pageNumber));
 		};
-		const scaleChanged = ({ scale: nextScale, presetValue }: { scale: number; presetValue?: string }) => {
-			if (disposed) return;
+		const scaleChanged = ({ scale: nextScale }: { scale: number }) => {
+			if (disposed || (fitting && nextScale === 1)) return;
+			// An outline destination can carry its own explicit zoom.
+			if (fitting) {
+				fitting = false;
+				setFitWidth(false);
+				clearPreview();
+				sizeScrollport(1);
+			}
+			displayScale = nextScale;
 			setScale(nextScale);
-			setFitWidth(presetValue === "page-width");
+		};
+		const manualZoom = (next: number) => {
+			fitting = false;
+			setFitWidth(false);
+			clearPreview();
+			sizeScrollport(1);
+			displayScale = Math.min(4, Math.max(0.25, next));
+			setScale(displayScale);
+			viewer.currentScale = displayScale;
+		};
+		const zoom = (factor: number) => manualZoom(displayScale * factor);
+		zoomRef.current = {
+			zoom,
+			reset: () => manualZoom(1),
+			fit: () => {
+				fitting = true;
+				setFitWidth(true);
+				clearPreview();
+				applyFit(viewport.clientWidth);
+				if (viewer.currentScale !== 1) viewer.currentScale = 1;
+				else viewer.update();
+			},
 		};
 		const renderFailed = ({ error }: { error?: unknown }) => { if (error && !disposed) setFailed(true); };
 		eventBus.on("pagesinit", initialized);
 		eventBus.on("pagechanging", pageChanged);
 		eventBus.on("scalechanging", scaleChanged);
 		eventBus.on("pagerendered", renderFailed);
-		const refreshViewer = () => {
-			// Recompute fit-width when the split pane changes, preserving explicit zoom.
-			// PDFViewer.#setScaleUpdatePages already runs update() when scale changes;
-			// avoid a second redundant update pass that re-triggers rendering work.
-			if (viewer.currentScaleValue === "page-width") {
-				const prevScale = viewer.currentScale;
-				viewer.currentScaleValue = "page-width";
-				if (viewer.currentScale === prevScale) viewer.update();
-			} else {
-				viewer.update();
-			}
-		};
-		const applyDragPreviewTransform = (nextWidth: number) => {
-			if (!viewer.pagesCount || viewer.currentScaleValue !== "page-width" || nextWidth <= 0) return;
-			if (!dragPreviewActive) {
-				const baseWidth = lastSettledWidth > 0 ? lastSettledWidth : scrollContainer.clientWidth;
-				if (baseWidth <= 0) return;
-				dragPreviewActive = true;
-				dragPreviewBaseWidth = baseWidth;
-				dragPreviewScrollTop = scrollContainer.scrollTop;
-				// Pin .pdfViewer to its pre-drag layout width once so every subsequent
-				// drag frame only updates a composited transform with zero internal relayout.
-				pagesHost.style.width = `${baseWidth}px`;
-				pagesHost.style.transformOrigin = "0 0";
+		const previewResize = (width: number) => {
+			if (!fitting || !settledWidth || !viewer.pagesCount) return;
+			if (previewTop === null) {
+				previewTop = scrollContainer.scrollTop;
+				pagesHost.style.width = `${settledWidth / displayScale}px`;
 				pagesHost.style.willChange = "transform";
 				scrollContainer.style.overflowX = "hidden";
 			}
-			const baseWidth = dragPreviewBaseWidth;
-			const effectiveBase = baseWidth - PDF_SCROLLBAR_PADDING_PX;
-			const effectiveNext = nextWidth - PDF_SCROLLBAR_PADDING_PX;
-			const rawRatio = effectiveBase > PDF_SCROLLBAR_PADDING_PX && effectiveNext > PDF_SCROLLBAR_PADDING_PX
-				? effectiveNext / effectiveBase
-				: nextWidth / baseWidth;
-			const ratio = Math.max(0.2, Math.min(4, rawRatio));
-			const tx = (nextWidth - baseWidth * ratio) / 2;
-			// Anchor the vertical transform around the viewport's current top line so
-			// mid-document pages stay fixed in view while scaling.
-			const ty = dragPreviewScrollTop * (1 - ratio);
+			const ratio = fitScale(width) / displayScale;
+			const tx = (width - settledWidth * ratio) / (2 * displayScale);
+			const ty = previewTop * (1 - ratio);
 			pagesHost.style.transform = `translate3d(${tx}px, ${ty}px, 0) scale(${ratio})`;
 		};
-		const clearDragPreviewTransform = () => {
-			if (!dragPreviewActive) return;
-			dragPreviewActive = false;
-			dragPreviewBaseWidth = 0;
-			pagesHost.style.transform = "";
-			pagesHost.style.transformOrigin = "";
-			pagesHost.style.willChange = "";
-			pagesHost.style.width = "";
-			scrollContainer.style.overflowX = "";
+		const commitResize = (width: number) => {
+			if (pendingResize) textLayers.restore(viewer.currentPageNumber);
+			pendingResize = false;
+			clearPreview();
+			observedWidth = width;
+			if (width <= 0 || !viewer.pagesCount || Math.abs(width - settledWidth) < 0.5) return;
+			if (fitting) applyFit(width);
+			else settledWidth = width;
+			// Only newly visible pages need rendering. Changing PDF.js scale here
+			// would clear selection and rebuild every loaded text layer.
+			viewer.update();
 		};
-		const settleLiveResize = () => {
-			if (disposed || (!dragPreviewActive && !pendingLiveResize)) return;
-			const wasFitWidthPreview = dragPreviewActive;
-			pendingLiveResize = false;
-			clearDragPreviewTransform();
-			const settledWidth = scrollContainer.clientWidth || lastObservedWidth;
-			// Cancelling a drag (e.g. Escape) returns to the pre-drag width; removing
-			// the GPU transform already restores the crisp canvas without re-rastering.
-			if (wasFitWidthPreview && lastSettledWidth > 0 && Math.abs(settledWidth - lastSettledWidth) < 0.5) {
-				lastObservedWidth = settledWidth;
-				return;
-			}
-			if (settledWidth > 0) {
-				lastSettledWidth = settledWidth;
-				lastObservedWidth = settledWidth;
-			}
-			refreshViewer();
-		};
-		const unsubscribeResizeEnd = subscribeLiveLayoutResizeEnd(settleLiveResize);
-		const resize = new ResizeObserver((entries) => {
-			// Page re-rasters change the height at constant width; only real width
-			// deltas need a fit pass.
-			const entry = entries?.[entries.length - 1];
-			const width = entry?.contentRect.width ?? scrollContainer.clientWidth ?? 0;
-			if (entry && Math.abs(width - lastObservedWidth) < 0.5) return;
-			lastObservedWidth = width;
-			// During a live splitter drag or window resize, skip PDF.js page resets
-			// and canvas/textLayer re-rasterization completely; use a GPU-composited
-			// transform preview and re-render crisply once on release.
-			if (isLiveLayoutResizing()) {
-				pendingLiveResize = true;
-				applyDragPreviewTransform(width);
-				return;
-			}
-			pendingLiveResize = false;
-			clearDragPreviewTransform();
-			if (width > 0) lastSettledWidth = width;
-			refreshViewer();
+		const unsubscribeResizeEnd = subscribeLiveLayoutResizeEnd(() => {
+			if (!disposed && pendingResize) commitResize(viewport.clientWidth);
 		});
-		resize.observe(scrollContainer);
+		const resize = new ResizeObserver((entries) => {
+			const width = entries?.at(-1)?.contentRect.width ?? viewport.clientWidth;
+			if (width <= 0 || Math.abs(width - observedWidth) < 0.5) return;
+			observedWidth = width;
+			if (isLiveLayoutResizing() || viewport.closest("[data-animate-width]")) {
+				pendingResize = true;
+				previewResize(width);
+			} else commitResize(width);
+		});
+		resize.observe(viewport);
 		// React wheel listeners are passive. A local non-passive listener keeps
 		// Ctrl+wheel/trackpad pinch inside the document rather than zooming app UI.
 		const wheelZoom = (event: WheelEvent) => {
@@ -183,7 +195,7 @@ export default function PdfPreview({ url, name }: { url: string; name: string })
 			event.preventDefault();
 			event.stopPropagation();
 			const delta = event.deltaY * (event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? scrollContainer.clientHeight : 1);
-			viewer.currentScale = Math.min(4, Math.max(0.25, viewer.currentScale * Math.exp(-delta * 0.002)));
+			zoom(Math.exp(-delta * 0.002));
 		};
 		scrollContainer.addEventListener("wheel", wheelZoom, { passive: false });
 		// Keep URL loading so PDF.js can range-fetch large converted documents.
@@ -200,7 +212,11 @@ export default function PdfPreview({ url, name }: { url: string; name: string })
 		return () => {
 			disposed = true;
 			unsubscribeResizeEnd();
-			clearDragPreviewTransform();
+			controller.abort();
+			textLayers.finish();
+			zoomRef.current = null;
+			clearPreview();
+			sizeScrollport(1);
 			resize.disconnect();
 			scrollContainer.removeEventListener("wheel", wheelZoom);
 			eventBus.off("pagesinit", initialized);
@@ -223,10 +239,8 @@ export default function PdfPreview({ url, name }: { url: string; name: string })
 		viewerRef.current.currentPageNumber = value;
 		setPageInput(String(value));
 	};
-	const zoom = (factor: number) => {
-		if (viewerRef.current) viewerRef.current.currentScale = Math.min(4, Math.max(0.25, viewerRef.current.currentScale * factor));
-	};
-	const resetZoom = () => { if (viewerRef.current) viewerRef.current.currentScale = 1; };
+	const zoom = (factor: number) => zoomRef.current?.zoom(factor);
+	const resetZoom = () => zoomRef.current?.reset();
 	const handleKeyDown = (event: KeyboardEvent<HTMLElement>) => {
 		if (!ready || failed || event.defaultPrevented || event.altKey || event.nativeEvent.isComposing) return;
 		const target = event.target as HTMLElement;
@@ -246,12 +260,12 @@ export default function PdfPreview({ url, name }: { url: string; name: string })
 		event.preventDefault();
 		event.stopPropagation();
 	};
-	return <section className="inno-pdf-preview @container relative flex flex-col h-full min-h-0 text-inno-text bg-inno-workspace" aria-label={name} onKeyDownCapture={handleKeyDown}>
+	return <section className="inno-pdf-preview inno-pdf-js @container relative flex flex-col h-full min-h-0 text-inno-text bg-inno-workspace" aria-label={name} onKeyDownCapture={handleKeyDown}>
 		<div className="inno-pdf-body relative flex flex-1 min-h-0">
 			{navigationOpen && pdfDocument ? <PdfNavigation document={pdfDocument} outline={outline} page={page} navigate={goToPage} close={() => setNavigationOpen(false)} navigateOutline={(item) => { if (item.dest) void linkRef.current?.goToDestination(item.dest).catch(() => undefined); }} /> : null}
 			<div className="inno-pdf-main relative flex-1 min-w-0">
-				<div ref={containerRef} className="inno-pdf-scroll workspace-scroll absolute inset-0 overflow-auto overscroll-contain pb-16 focus-visible:outline-2 focus-visible:outline-inno-accent focus-visible:-outline-offset-2" tabIndex={0} aria-label={t("preview.documentPages")}>
-					<div ref={pagesRef} className="pdfViewer" />
+				<div ref={containerRef} className="inno-pdf-scroll workspace-scroll origin-top-left absolute inset-0 overflow-auto overscroll-contain pb-16 focus-visible:outline-2 focus-visible:outline-inno-accent focus-visible:-outline-offset-2" tabIndex={0} aria-label={t("preview.documentPages")}>
+					<div ref={pagesRef} className="pdfViewer origin-top-left" />
 				</div>
 				{!failed ? (
 					<div className="inno-pdf-toolbar absolute bottom-4 left-1/2 -translate-x-1/2 z-20 inline-flex flex-nowrap items-center gap-1 max-w-[calc(100%-24px)] px-2 py-1 rounded-full border border-inno-border-strong bg-[color-mix(in_srgb,var(--inno-surface)_84%,transparent)] backdrop-blur-[16px] backdrop-saturate-150 shadow-[var(--inno-shadow-panel,var(--inno-shadow-soft))] text-xs @max-[461px]:px-1.5 @max-[461px]:py-[3px] @max-[461px]:gap-0.5" role="group" aria-label={t("preview.pdfControls")}>
@@ -270,7 +284,7 @@ export default function PdfPreview({ url, name }: { url: string; name: string })
 							<IconButton size="xs" shape="pill" aria-label={t("preview.zoomOut")} title={`${t("preview.zoomOut")} (Ctrl/⌘ −)`} aria-keyshortcuts="Control+- Meta+-" disabled={!ready || failed || scale <= 0.25} onClick={() => zoom(1 / 1.2)}><Minus size={14} /></IconButton>
 							<Button variant="ghost" size="xs" shape="pill" className="inno-pdf-zoom min-w-[44px] text-center text-inno-text-muted tabular-nums @max-[461px]:min-w-[38px]" aria-label={t("preview.resetZoom")} title={`${t("preview.resetZoom")} (Ctrl/⌘ 0)`} aria-keyshortcuts="Control+0 Meta+0" disabled={!ready || failed} onClick={resetZoom}>{ready ? `${Math.round(scale * 100)}%` : "—"}</Button>
 							<IconButton size="xs" shape="pill" aria-label={t("preview.zoomIn")} title={`${t("preview.zoomIn")} (Ctrl/⌘ +)`} aria-keyshortcuts="Control+= Meta+=" disabled={!ready || failed || scale >= 4} onClick={() => zoom(1.2)}><Plus size={14} /></IconButton>
-							<IconButton size="xs" shape="pill" aria-label={t("preview.fitWidth")} title={t("preview.fitWidth")} aria-pressed={fitWidth} disabled={!ready || failed} onClick={() => { if (viewerRef.current) viewerRef.current.currentScaleValue = "page-width"; }}>
+							<IconButton size="xs" shape="pill" aria-label={t("preview.fitWidth")} title={t("preview.fitWidth")} aria-pressed={fitWidth} disabled={!ready || failed} onClick={() => zoomRef.current?.fit()}>
 								<Maximize size={14} />
 							</IconButton>
 						</div>

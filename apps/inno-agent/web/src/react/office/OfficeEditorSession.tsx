@@ -6,6 +6,7 @@ import { saveWorkspaceFileBinary, triggerDownload, workspaceFileUrl } from "../.
 import { useWorkspaceStore, previewTabKey } from "../../stores/workspace-store.js";
 import { reconcileWorkspaceAfterTabRemoved } from "../../stores/workspace-surface.js";
 import type { WorkspaceFileDetail } from "../../types/workspace.js";
+import { OfficeEditorLayer } from "./OfficeEditorLayer.js";
 import { WorkspaceFileBar } from "../WorkspaceFileBar.js";
 import {
 	Button,
@@ -147,7 +148,7 @@ export const OfficeEditorSession = memo(forwardRef<OfficeSessionHandle, {
     }, [active, save]);
 
     return <>
-        <div className={`inno-editor-layer [contain:layout_style_paint] absolute inset-0 flex flex-col ${active ? "" : "invisible"}`} inert={!active || undefined} aria-hidden={!active || undefined}>
+        <OfficeEditorLayer active={active}>
             <WorkspaceFileBar
                 name={file.name}
                 path={file.path}
@@ -208,7 +209,7 @@ export const OfficeEditorSession = memo(forwardRef<OfficeSessionHandle, {
             <Suspense fallback={<div role="status" className="flex flex-1 items-center justify-center gap-2 text-sm text-[var(--inno-text-muted)]"><WorkingLogo />{t("preview.loadingFile")}</div>}>
                 {file.format === "pptx" ? <PptxEditor ref={editor} onSaveRequest={() => void save()} file={file} onReadyChange={setReady} onInteract={markDirty} /> : <XlsxEditor ref={editor} file={file} onReadyChange={setReady} onInteract={markDirty} />}
             </Suspense>
-        </div>
+        </OfficeEditorLayer>
         {leave ? (
             <Dialog scoped label={t("wordEditor.closeTitle")} className="inno-word-confirm-dialog p-0" onClose={() => { if (!saving) setLeave(null); }}>
                 <ConfirmCard

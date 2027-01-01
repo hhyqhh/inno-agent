@@ -10,7 +10,7 @@ import { isStartTabKey, useWorkspaceStore } from "../stores/workspace-store.js";
 import { ensureWorkspaceOpenSurface } from "../stores/workspace-surface.js";
 import { useAppStore, WORKSPACE_WIDTH_STORAGE_KEY, type WorkspaceMode } from "../stores/app-store.js";
 import { useSettingsStore } from "../stores/settings-store.js";
-import { DESKTOP_SPLIT_BORDER_WIDTH, getSidebarLayoutWidth, getEffectiveWorkspaceWidth, getMaximumWorkspaceWidth } from "../stores/app-layout.js";
+import { DESKTOP_SPLIT_BORDER_WIDTH, getEffectiveWorkspaceWidth, getSidebarLayoutWidth, getMaximumWorkspaceWidth } from "../stores/app-layout.js";
 import { DesktopWindowChrome } from "./DesktopWindowChrome.js";
 import { WorkspacePanel } from "./WorkspacePanel.js";
 import { WorkspacePreviewTabs } from "./WorkspacePreviewTabs.js";
@@ -167,7 +167,7 @@ describe("Workspace header controls", () => {
 		expect(separator?.isConnected).toBe(true);
 	});
 
-	it("pins the editor content to the settled width during the open slide, then releases it", async () => {
+	it("pins the start page to the settled width during the open slide, then releases it", async () => {
 		render(<Layout />);
 		fireEvent.click(screen.getByRole("button", { name: "workspace.openWorkspace" }));
 		const tabPanel = document.querySelector<HTMLElement>("#workspace-preview .inno-ui-tab-panel")!;
@@ -176,41 +176,129 @@ describe("Workspace header controls", () => {
 		// inner TabPanel width (workspaceWidth - 1px border-left) with 0px shift.
 		const expected = Math.max(0, getEffectiveWorkspaceWidth(useAppStore.getState().workspaceWidth, "half") - DESKTOP_SPLIT_BORDER_WIDTH);
 		expect(tabPanel.style.width).toBe(`${expected}px`);
+		expect(tabPanel.classList.contains("self-center")).toBe(false);
+		expect(tabPanel.style.willChange).toBe("");
 		expect(tabPanel.classList.contains("hidden")).toBe(false);
 		await act(async () => { await new Promise((resolve) => setTimeout(resolve, 320)); });
 		expect(tabPanel.style.width).toBe("");
 		expect(tabPanel.classList.contains("hidden")).toBe(false);
 	});
 
-	it("keeps PPT content at a stable width through fullscreen and restore animations", async () => {
+	it("prepares an inert desktop preview without creating a tab and reveals the same browser on first open", async () => {
+		render(<Layout />);
+		const panel = document.querySelector<HTMLElement>("#workspace-preview")!;
+		const browser = await screen.findByLabelText("File preview");
+		expect(panel.hasAttribute("inert")).toBe(true);
+		expect(browser.style.display).toBe("none");
+		expect(useWorkspaceStore.getState().previewTabs).toHaveLength(0);
+		act(() => useWorkspaceStore.getState().openStartPage());
+		expect(panel.contains(browser)).toBe(true);
+		fireEvent.click(screen.getByRole("button", { name: "workspace.openWorkspace" }));
+		expect(screen.getByRole("article", { name: "File preview" })).toBe(browser);
+		expect(panel.hasAttribute("inert")).toBe(false);
+		expect(useWorkspaceStore.getState().previewTabs).toHaveLength(1);
+	});
+
+	it.each(["pptx", "word"])("fits the desktop %s editor throughout maximize, restore and reversal", async (kind) => {
 		render(<Layout />);
 		fireEvent.click(screen.getByRole("button", { name: "workspace.openWorkspace" }));
 		const preview = await screen.findByRole("article", { name: "File preview" });
-		preview.setAttribute("data-pptx-viewport", "");
+		if (kind === "pptx") preview.setAttribute("data-pptx-viewport", "");
+		else preview.classList.add("inno-word-editor");
 		const content = preview.closest<HTMLElement>(".inno-ui-tab-panel")!;
 		const panel = content.closest("aside")!;
-		const finishWidthTransition = () => {
-			const event = new Event("transitionend", { bubbles: true });
-			Object.defineProperty(event, "propertyName", { value: "width" });
-			fireEvent(panel, event);
-		};
-		finishWidthTransition();
-		vi.spyOn(panel.parentElement!, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 1000, 700));
-		vi.spyOn(panel, "clientLeft", "get").mockReturnValue(1);
-
-		fireEvent.click(screen.getByRole("button", { name: "workspace.full" }));
-		expect(content.style.width).toBe("999px");
-		expect(panel.hasAttribute("data-animate-width")).toBe(true);
-		finishWidthTransition();
-		expect(content.style.width).toBe("");
-
-		fireEvent.click(screen.getByRole("button", { name: "workspace.half" }));
-		expect(content.style.width).toBe("999px");
-		expect(panel.hasAttribute("data-animate-width")).toBe(true);
-		finishWidthTransition();
-		expect(content.style.width).toBe("");
+		vi.spyOn(panel, "clientWidth", "get").mockReturnValue(717);
+		for (const action of ["full", "half", "full"]) {
+			fireEvent.click(screen.getByRole("button", { name: `workspace.${action}` }));
+			expect(panel.getAttribute("data-animate-width")).toBe(kind);
+			expect(content.style.width).toBe("");
+			expect(content.classList.contains("self-center")).toBe(false);
+			expect(screen.getByRole("article", { name: "File preview" })).toBe(preview);
+		}
+		fireEvent(panel, Object.assign(new Event("transitionend", { bubbles: true }), { propertyName: "width" }));
 		expect(panel.hasAttribute("data-animate-width")).toBe(false);
-		expect(screen.getByRole("article", { name: "File preview" })).toBe(preview);
+	});
+
+	it.each(["inno-ooxml-host", "inno-ooxml-single-stage"])("keeps %s on its original live-width transition", async (kind) => {
+		render(<Layout />);
+		fireEvent.click(screen.getByRole("button", { name: "workspace.openWorkspace" }));
+		const preview = await screen.findByRole("article", { name: "File preview" });
+		preview.classList.add("inno-pdf-preview");
+		preview.appendChild(document.createElement("div")).className = kind;
+		const content = preview.closest<HTMLElement>(".inno-ui-tab-panel")!;
+		for (const action of ["full", "half"]) {
+			fireEvent.click(screen.getByRole("button", { name: `workspace.${action}` }));
+			expect(content.style.width).toBe("");
+			expect(content.classList.contains("self-center")).toBe(false);
+			expect(content.closest("aside")?.hasAttribute("data-animate-width")).toBe(false);
+		}
+	});
+
+	it("lets PDF.js scale its existing pages throughout a fullscreen reversal and splitter drag", async () => {
+		render(<Layout />);
+		fireEvent.click(screen.getByRole("button", { name: "workspace.openWorkspace" }));
+		const preview = await screen.findByRole("article", { name: "File preview" });
+		preview.classList.add("inno-pdf-preview");
+		preview.appendChild(document.createElement("div")).className = "inno-pdf-scroll";
+		const content = preview.closest<HTMLElement>(".inno-ui-tab-panel")!;
+		const panel = content.closest("aside")!;
+		for (const action of ["full", "half"]) {
+			fireEvent.click(screen.getByRole("button", { name: `workspace.${action}` }));
+			expect(panel.hasAttribute("data-animate-width")).toBe(true);
+			expect(content.style.width).toBe("");
+			expect(content.style.flex).toBe("");
+		}
+		resizePointer(screen.getByRole("separator", { name: "workspace.resize" }), "pointerdown", 800);
+		expect(content.style.width).toBe("");
+		expect(content.style.flex).toBe("");
+		resizePointer(window, "pointercancel", 800);
+		expect(panel.hasAttribute("data-animate-width")).toBe(false);
+	});
+
+	it("settles PDF once at the end of the panel transition, before revealing its text layer", async () => {
+		render(<Layout />);
+		fireEvent.click(screen.getByRole("button", { name: "workspace.openWorkspace" }));
+		const preview = await screen.findByRole("article", { name: "File preview" });
+		preview.classList.add("inno-pdf-preview");
+		preview.appendChild(document.createElement("div")).className = "inno-pdf-scroll";
+		const panel = preview.closest("aside")!;
+		const settle = vi.fn(() => panel.hasAttribute("data-animate-width"));
+		const unsubscribe = subscribeLiveLayoutResizeEnd(settle);
+		try {
+			fireEvent.click(screen.getByRole("button", { name: "workspace.full" }));
+			const end = new Event("transitionend", { bubbles: true });
+			Object.defineProperty(end, "propertyName", { value: "width" });
+			fireEvent(preview, end);
+			expect(settle).not.toHaveBeenCalled();
+			fireEvent(panel, end);
+			expect(settle).toHaveBeenCalledTimes(1);
+			expect(settle).toHaveReturnedWith(true);
+			expect(panel.hasAttribute("data-animate-width")).toBe(false);
+		} finally { unsubscribe(); }
+	});
+
+	it("releases a PDF resize interrupted by collapse after the workspace reopens", async () => {
+		render(<Layout />);
+		fireEvent.click(screen.getByRole("button", { name: "workspace.openWorkspace" }));
+		const preview = await screen.findByRole("article", { name: "File preview" });
+		preview.classList.add("inno-pdf-preview");
+		preview.appendChild(document.createElement("div")).className = "inno-pdf-scroll";
+		const panel = preview.closest("aside")!;
+		const content = preview.closest<HTMLElement>(".inno-ui-tab-panel")!;
+		fireEvent.click(screen.getByRole("button", { name: "workspace.full" }));
+		fireEvent.click(screen.getByRole("button", { name: "workspace.collapseWorkspace" }));
+		expect(parseFloat(content.style.width)).toBeGreaterThan(0);
+		const settle = vi.fn();
+		const unsubscribe = subscribeLiveLayoutResizeEnd(settle);
+		try {
+			fireEvent.click(screen.getByRole("button", { name: "workspace.openWorkspace" }));
+			const end = new Event("transitionend", { bubbles: true });
+			Object.defineProperty(end, "propertyName", { value: "width" });
+			fireEvent(panel, end);
+			expect(settle).toHaveBeenCalledTimes(1);
+			expect(content.style.width).toBe("");
+			expect(preview.isConnected).toBe(true);
+		} finally { unsubscribe(); }
 	});
 
 	it("pins the browser PPT through restore even if the previous width transition ends late", async () => {
@@ -260,7 +348,7 @@ describe("Workspace header controls", () => {
 		expect(expand.getAttribute("title")).toBeNull();
 	});
 
-	it("preserves a positive editor viewport through collapse and rapid reopen", async () => {
+	it("keeps the start-page grid at its fixed width through collapse and rapid reopen", async () => {
 		render(<Layout />);
 		fireEvent.click(screen.getByRole("button", { name: "workspace.openWorkspace" }));
 		const preview = await screen.findByRole("article", { name: "File preview" });
@@ -380,6 +468,22 @@ describe("Workspace drag to fullscreen", () => {
 		expect(layout.style.getPropertyValue("--inno-workspace-drag-width")).toBe("");
 		expect(layout.style.getPropertyValue("--inno-workspace-drag-left")).toBe("");
 		expect(screen.queryByRole("tooltip")).toBeNull();
+	});
+
+	it("resolves the last pointer position before restoring transitions on a same-frame release", () => {
+		const { panel, layout, onWidthChange } = startDrag();
+		const edges: string[] = [];
+		vi.spyOn(panel, "offsetWidth", "get").mockImplementation(() => {
+			if (document.body.classList.contains("workspace-resizing")) {
+				edges.push(layout.style.getPropertyValue("--inno-workspace-drag-left"));
+			}
+			return 570;
+		});
+		resizePointer(window, "pointermove", 760);
+		resizePointer(window, "pointerup", 750);
+		expect(edges).toEqual(["750px"]);
+		expect(onWidthChange).toHaveBeenCalledExactlyOnceWith(570);
+		expect(document.body.classList.contains("workspace-resizing")).toBe(false);
 	});
 
 	it("updates live geometry without committing width until release", async () => {
@@ -693,6 +797,22 @@ describe("Workspace resize render and persistence cost", () => {
 		} finally { unsubscribe(); }
 	});
 
+	it("keeps the start page live during a splitter drag", async () => {
+		render(<PersistentLayout />);
+		const preview = await screen.findByRole("article", { name: "File preview" });
+		const content = preview.closest<HTMLElement>(".inno-ui-tab-panel")!;
+		const handle = screen.getByRole("separator", { name: "workspace.resize" });
+		resizePointer(handle, "pointerdown", 800);
+		expect(content.style.flex).toBe("");
+		expect(content.style.width).toBe("");
+		resizePointer(window, "pointermove", 740);
+		await flushFrame();
+		expect(content.style.width).toBe("");
+		resizePointer(window, "pointerup", 740);
+		expect(content.style.flex).toBe("");
+		expect(content.style.width).toBe("");
+	});
+
 	it("scopes live width to the workspace and chat panes without mutating .app-layout", async () => {
 		const width = useAppStore.getState().workspaceWidth;
 		const commit = vi.fn((next: number) => useAppStore.getState().setWorkspaceWidth(next));
@@ -782,6 +902,7 @@ describe("Workspace resize render and persistence cost", () => {
 		resizePointer(handle, "pointerdown", 800);
 		// PPT inner viewport stays pinned during the drag so SVG/iframe avoids per-frame reflows.
 		expect(content.style.width).not.toBe("");
+		expect(content.style.flex).toBe("");
 		for (const x of [760, 845, 720]) {
 			resizePointer(window, "pointermove", x);
 			await flushFrame();

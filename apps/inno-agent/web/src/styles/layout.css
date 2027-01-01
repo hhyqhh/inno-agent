@@ -127,7 +127,7 @@ body[data-window-resizing], body[data-window-resizing] * {
 
 .app-layout > :is(.inno-desktop-chat-shell, .inno-feature-page) {
 	left: var(--sidebar-w);
-	right: var(--workspace-w);
+	right: 0;
 	overflow: hidden;
 	transition: left 220ms cubic-bezier(0.4, 0, 0.2, 1),
 		right 220ms cubic-bezier(0.4, 0, 0.2, 1);
@@ -583,6 +583,7 @@ body[data-window-resizing], body[data-window-resizing] * {
 }
 
 .inno-desktop-chat-content {
+	isolation: isolate;
 	flex: 0 0 auto;
 	width: max(0px, calc(100% - var(--inno-chat-reserved-width, 0px)));
 	height: 100%;
@@ -601,18 +602,13 @@ body[data-window-resizing], body[data-window-resizing] * {
 		visibility 0s;
 }
 
-/* Keep the chat content free of a full-viewport clip-path RenderSurface in
-   collapsed and split modes; fullscreen also relies on the opaque preview
-   panel sliding over it rather than clip-path. */
+/* Avoid a viewport-sized clip surface while the preview slides over chat. */
 .app-layout--desktop.app-layout--workspace-collapsed .inno-desktop-chat-content,
 :is([data-window-resizing], [data-window-layout-resizing]) .app-layout--desktop:not(.app-layout--workspace-full) .inno-desktop-chat-content {
 	clip-path: none;
 }
 
-/* Let the opaque preview panel slide across the fixed-width chat while gently
-   fading it out, then hide it once covered. Avoid clip-path: none -> inset(...)
-   because CSS treats that pair as discrete and blanks the chat on frame 0.
-   Keep it mounted so returning from fullscreen preserves drafts and scroll. */
+/* Hide the mounted chat after the panel covers it, preserving drafts and scroll. */
 .app-layout--workspace-full .inno-desktop-chat-content {
 	opacity: 0;
 	visibility: hidden;
@@ -649,6 +645,7 @@ body[data-window-resizing], body[data-window-resizing] * {
 }
 
 .inno-desktop-workbench > .workspace-panel--merged {
+	--inno-chat-reserved-width: initial;
 	position: absolute;
 	inset: 0 0 0 auto;
 	z-index: 2;
@@ -691,8 +688,10 @@ body[data-window-resizing], body[data-window-resizing] * {
    independent right tween. Keep the normal exit once fitting closes preview;
    suppressing that width transition made a minimum-width preview disappear. */
 .workspace-resizing .inno-desktop-workbench > .workspace-panel--merged,
+.workspace-resizing .app-layout--browser .inno-desktop-workbench > .workspace-panel,
+.workspace-resizing .app-layout > .workspace-panel,
+.workspace-resizing .app-layout--browser > :is(.inno-desktop-chat-shell, .inno-feature-page),
 .workspace-resizing .inno-desktop-chat-content,
-.workspace-resizing .inno-window-chrome--chat-grid,
 .workspace-resizing .inno-window-chrome-preview-divider,
 .workspace-resizing .inno-window-chrome-preview-terminal,
 .workspace-resizing .inno-window-chrome-preview-tabs,
@@ -700,6 +699,7 @@ body[data-window-resizing], body[data-window-resizing] * {
 .workspace-resizing .app-layout--desktop.app-layout--notebook > .inno-desktop-chat-shell,
 .workspace-resizing .app-layout--desktop.app-layout--chat > .inno-desktop-chat-shell,
 .workspace-resizing .app-layout--desktop.app-layout--chat .inno-window-chrome-chat-header > .inno-conversation-header,
+.workspace-resizing .inno-workspace-browser,
 :is([data-window-resizing], [data-window-layout-resizing]) .app-layout--desktop:not(.app-layout--workspace-collapsed) :is(
 	.inno-desktop-workbench > .workspace-panel--merged,
 	.inno-desktop-chat-content,
@@ -783,16 +783,18 @@ body[data-window-resizing], body[data-window-resizing] * {
 	transition: none !important;
 }
 
-/* Prevent the PPTist iframe from stealing pointer events while dragging the splitter. */
-.workspace-resizing [data-pptx-viewport] iframe {
-	pointer-events: none;
+/* Clip a centered, fixed-size editor to the moving edge while it is pinned. */
+.inno-desktop-workbench > .workspace-panel--merged:is([data-animate-width], .workspace-resize-preview-active) {
+	overflow: clip;
 }
 
-/* Only animate PPT panel widths when the document viewport is pinned, on
-   splitter release or a mode change. Other width changes apply immediately.
-   Toggled via a plain attribute from WorkspacePanel on tab/mode changes so
-   the root .app-layout avoids expensive per-frame :has() scans while typing
-   or streaming. */
+/* Keep the conversation painted beneath the moving Office panel. */
+.inno-desktop-chat-content:has(+ .workspace-panel:is([data-animate-width="pptx"], [data-animate-width="word"])) {
+	opacity: 1;
+	visibility: visible;
+	transition: visibility 0s;
+}
+
 :is(.app-layout--workspace-half, .app-layout--workspace-quarter)[data-pptx-instant-width] {
 	--inno-workspace-width-duration: 0s;
 }
@@ -838,7 +840,7 @@ body[data-window-resizing], body[data-window-resizing] * {
 	--sidebar-w: var(--sidebar-rail-w);
 }
 
-.app-layout--workspace-collapsed {
+.app-layout--workspace-collapsed:not(.app-layout--desktop.app-layout--chat) {
 	--workspace-w: 0px;
 }
 
@@ -850,11 +852,9 @@ body[data-window-resizing], body[data-window-resizing] * {
 	--workspace-w: clamp(320px, var(--inno-workspace-width), 920px);
 }
 
-.app-layout--workspace-full {
-	/* Full file view takes over the chat column, but keeps the session sidebar
-	   in place so the window still has the same navigation anchor as the
-	   reference layout. When the sidebar is already collapsed this naturally
-	   becomes a true edge-to-edge view. */
+/* Desktop already fills the workbench with width: 100%. Changing the inherited
+   split width there would invalidate every document node on each toggle. */
+.app-layout--workspace-full:not(.app-layout--desktop) {
 	--workspace-w: calc(100% - var(--sidebar-w));
 }
 
@@ -1279,15 +1279,14 @@ body:not(.workspace-resizing)[data-window-layout-resizing] .app-layout--desktop:
 body:not(.workspace-resizing)[data-window-layout-resizing] .app-layout--desktop.app-layout--chat:is(.app-layout--workspace-half, .app-layout--workspace-quarter) .inno-desktop-workbench > .inno-desktop-chat-content { width: max(0px, calc(100% - var(--inno-workspace-live-width, var(--workspace-w)))); }
 body:not(.workspace-resizing)[data-window-layout-resizing] .app-layout--desktop.app-layout--chat:is(.app-layout--workspace-half, .app-layout--workspace-quarter) > .inno-window-chrome { --workspace-w: var(--inno-workspace-live-width, var(--inno-workspace-width)); }
 
-/* Drive the entire moving chrome boundary (divider, tabs, terminal, ask) by
-   moving the right Grid track directly to the measured split edge. */
+/* Override the grid transition at the same specificity as the live edge.
+   Moving the entire slot would displace the fixed buttons at the right. */
 .workspace-resizing .app-layout--desktop.app-layout--chat > .inno-window-chrome.inno-window-chrome--chat-grid {
 	--inno-chrome-right-col: calc(100% - var(--inno-workspace-drag-left));
+	transition: none;
 }
 
-/* A deferred drag overlays the right controls above the chat title instead of
-   squeezing it before the native window expands. Span the title across cols 2-3
-   while the translucent plate backs the sliding controls above it. */
+/* A deferred drag overlays the right controls above the chat title. */
 .workspace-resizing .app-layout--desktop.app-layout--chat[data-workspace-resize-overlay] .inno-window-chrome-chat-header {
 	grid-column: 2 / 4;
 }
@@ -1306,11 +1305,7 @@ body:not(.workspace-resizing)[data-window-layout-resizing] .app-layout--desktop.
 	z-index: 3;
 }
 
-/* The shared conversation header carries z-index: 5 for the browser layout.
-   During a drag that level floats the whole title row above the plate and
-   the moving controls. Drop it to tree order so the plate covers it; the
-   trailing actions keep their z-index: 3 lift above the plate because this
-   header no longer creates a stacking context. */
+/* Keep the chat title below the drag plate and its actions above it. */
 .workspace-resizing .app-layout--desktop.app-layout--chat .inno-window-chrome-chat-header {
 	z-index: auto;
 }
@@ -1319,11 +1314,7 @@ body:not(.workspace-resizing)[data-window-layout-resizing] .app-layout--desktop.
 	z-index: auto;
 }
 
-/* Painting on the tab track hid same-level siblings and changed its width.
-   A separate, non-interactive surface sits between the title and controls,
-   measured through the new-tab button so short lists leave no blank slab.
-   Keep the normal track's right inset so narrow/multiple tabs still scroll
-   before reaching the fixed maximize and workspace-toggle buttons. */
+/* Back the moving tabs through the add button without covering fixed controls. */
 .inno-window-chrome-drag-plate {
 	display: none;
 	position: absolute;
@@ -1722,10 +1713,3 @@ body:not(.workspace-resizing)[data-window-layout-resizing] .app-layout--desktop.
 		display: none;
 	}
 }
-
-/* Disable transitions while the user is dragging the resize handle */
-.workspace-resizing .app-layout > :nth-child(2),
-.workspace-resizing .app-layout > :nth-child(3) {
-	transition: none;
-}
-

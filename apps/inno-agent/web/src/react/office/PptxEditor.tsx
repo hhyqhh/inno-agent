@@ -2,6 +2,7 @@
 import { forwardRef, memo, useEffect, useImperativeHandle, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { apiRawFetch } from "../../api/client.js";
+import { waitForWorkspaceSlide } from "./workspace-slide.js";
 import type { OfficeEditorHandle, OfficeEditorProps } from "./office-editor-handle.js";
 
 interface PendingExport {
@@ -42,8 +43,11 @@ const PptxEditor = memo(forwardRef<OfficeEditorHandle, OfficeEditorProps>(functi
                     const response = await apiRawFetch(file.url ?? "", { signal: abort.signal });
                     if (!response.ok) throw new Error(`${tRef.current("officeEditor.pptxLoadFailed", "演示文稿加载失败")} (${response.status})`);
                     const buffer = await response.arrayBuffer();
-                    if (!cancelled) source.current = new Uint8Array(buffer.slice(0));
-                    if (!cancelled) iframe.current?.contentWindow?.postMessage({ type: "pptist:load", buffer, name: file.name }, origin, [buffer]);
+                    if (cancelled) return;
+                    await waitForWorkspaceSlide(iframe.current);
+                    if (cancelled) return;
+                    source.current = new Uint8Array(buffer.slice(0));
+                    iframe.current?.contentWindow?.postMessage({ type: "pptist:load", buffer, name: file.name }, origin, [buffer]);
                 } catch (err) { if (!cancelled) setError(err instanceof Error ? err.message : String(err)); }
             }
             if (data.type === "pptist:loaded" && source.current && Number.isSafeInteger(data.slideCount) && data.slideCount > 0) {

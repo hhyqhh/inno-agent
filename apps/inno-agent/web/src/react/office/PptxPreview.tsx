@@ -24,6 +24,7 @@ import {
 	Spinner,
 	WorkingLogo,
 } from "../ui/index.js";
+import { createScrollFit, createSingleFit, PAGE_PADDING } from "./ooxml-fit.js";
 import { PreviewPageInput } from "./PreviewPageInput.js";
 import { useWorkspaceFileBarLeading } from "../WorkspaceFileBar.js";
 import { createOoxmlFontSources } from "./ooxml-preview-utils.js";
@@ -71,6 +72,8 @@ const PptxPreview = memo(function PptxPreview({ file }: { file: WorkspaceFileDet
 	const singleHostRef = useRef<HTMLDivElement>(null);
 	const scrollViewerRef = useRef<PptxScrollViewer | null>(null);
 	const singleViewerRef = useRef<PptxViewer | null>(null);
+	const fitRef = useRef<(() => void) | null>(null);
+	const manualRef = useRef<(() => void) | null>(null);
 
 	const pluginState = usePluginsStore(
 		useShallow((s) => ({
@@ -113,6 +116,7 @@ const PptxPreview = memo(function PptxPreview({ file }: { file: WorkspaceFileDet
 		if (fastViewMode === "scroll") {
 			const container = scrollHostRef.current;
 			if (!container) return;
+			const fit = createScrollFit(container);
 			const viewer = new PptxScrollViewer(container, {
 				math,
 				fonts: createOoxmlFontSources(),
@@ -125,13 +129,13 @@ const PptxPreview = memo(function PptxPreview({ file }: { file: WorkspaceFileDet
 				overscan: 4,
 				enableTextSelection: true,
 				enableZoom: true,
-				refitOnResize: true,
+				refitOnResize: false,
 				background: "transparent",
 				gap: 16,
 				paddingTop: 16,
 				paddingBottom: 72,
-				paddingLeft: 16,
-				paddingRight: 16,
+				paddingLeft: PAGE_PADDING,
+				paddingRight: PAGE_PADDING,
 				onVisibleSlideChange: (topIndex, total) => {
 					if (disposed) return;
 					const nextSlide = topIndex + 1;
@@ -140,6 +144,7 @@ const PptxPreview = memo(function PptxPreview({ file }: { file: WorkspaceFileDet
 					if (total > 0) setSlideCount(total);
 				},
 				onScaleChange: (nextScale) => {
+					fit.onScaleChange();
 					if (!disposed && Number.isFinite(nextScale)) setScale(nextScale);
 				},
 				onError: (err) => {
@@ -147,6 +152,7 @@ const PptxPreview = memo(function PptxPreview({ file }: { file: WorkspaceFileDet
 				},
 			});
 			scrollViewerRef.current = viewer;
+			fitRef.current = fit.fitWidth;
 			void viewer.load(sourceUrl)
 				.then(() => {
 					if (disposed) return;
@@ -155,6 +161,7 @@ const PptxPreview = memo(function PptxPreview({ file }: { file: WorkspaceFileDet
 					setSlideCount(total);
 					setSlide(current);
 					setSlideInput(String(current));
+					fit.attach(viewer);
 					const currentScale = viewer.getScale();
 					if (Number.isFinite(currentScale) && currentScale > 0) setScale(currentScale);
 					setReady(true);
@@ -165,6 +172,8 @@ const PptxPreview = memo(function PptxPreview({ file }: { file: WorkspaceFileDet
 				});
 			return () => {
 				disposed = true;
+				fit.disconnect();
+				fitRef.current = null;
 				scrollViewerRef.current = null;
 				viewer.destroy();
 			};
@@ -177,7 +186,9 @@ const PptxPreview = memo(function PptxPreview({ file }: { file: WorkspaceFileDet
 		// switching back to continuous scroll.
 		const canvas = document.createElement("canvas");
 		host.replaceChildren(canvas);
+		let fit: ReturnType<typeof createSingleFit> | undefined;
 		const viewer = new PptxViewer(canvas, {
+			get zoomMax() { return fit?.zoomMax ?? 4; },
 			math,
 			fonts: createOoxmlFontSources(),
 			cjkFallback: "sc",
@@ -203,7 +214,12 @@ const PptxPreview = memo(function PptxPreview({ file }: { file: WorkspaceFileDet
 		void viewer.load(sourceUrl)
 			.then(async () => {
 				if (disposed) return;
-				await viewer.fitWidth().catch(() => undefined);
+				fit = createSingleFit(host, viewer, (error) => {
+					if (!disposed) setError(error instanceof Error ? error.message : "PPTX_FAILED");
+				});
+				fitRef.current = fit.fitWidth;
+				manualRef.current = fit.manual;
+				await fit.fitWidth();
 				if (disposed) return;
 				setReady(true);
 			})
@@ -213,6 +229,9 @@ const PptxPreview = memo(function PptxPreview({ file }: { file: WorkspaceFileDet
 			});
 		return () => {
 			disposed = true;
+			fit?.disconnect();
+			fitRef.current = null;
+			manualRef.current = null;
 			singleViewerRef.current = null;
 			viewer.destroy();
 			canvas.remove();
@@ -239,10 +258,10 @@ const PptxPreview = memo(function PptxPreview({ file }: { file: WorkspaceFileDet
 	}, [slide, slideCount, fastViewMode]);
 
 	const activeViewer = fastViewMode === "scroll" ? scrollViewerRef.current : singleViewerRef.current;
-	const zoomIn = useCallback(() => { void activeViewer?.zoomIn(); }, [activeViewer]);
-	const zoomOut = useCallback(() => { void activeViewer?.zoomOut(); }, [activeViewer]);
-	const resetZoom = useCallback(() => { void activeViewer?.setScale(1); }, [activeViewer]);
-	const fitWidth = useCallback(() => { void activeViewer?.fitWidth(); }, [activeViewer]);
+	const zoomIn = useCallback(() => { manualRef.current?.(); void activeViewer?.zoomIn(); }, [activeViewer]);
+	const zoomOut = useCallback(() => { manualRef.current?.(); void activeViewer?.zoomOut(); }, [activeViewer]);
+	const resetZoom = useCallback(() => { manualRef.current?.(); void activeViewer?.setScale(1); }, [activeViewer]);
+	const fitWidth = useCallback(() => { fitRef.current?.(); }, []);
 
 	const handleKeyDown = (event: KeyboardEvent<HTMLElement>) => {
 		if (!ready || error || event.defaultPrevented || event.altKey || event.nativeEvent.isComposing) return;

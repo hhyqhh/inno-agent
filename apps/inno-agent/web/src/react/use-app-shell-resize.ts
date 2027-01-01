@@ -27,6 +27,8 @@ interface AppShellResizeOptions {
 export function useAppShellResize({ page, isDesktopWindow, setWorkbenchLayout }: AppShellResizeOptions) {
 	useEffect(() => {
 		let previousWidth = window.innerWidth;
+		let resizeFrame = 0;
+		let pendingWidth = previousWidth;
 		const enforceChatOnly = () => {
 			const appState = useAppStore.getState();
 			const sidebarBreakpoint = isDesktopWindow
@@ -74,19 +76,36 @@ export function useAppShellResize({ page, isDesktopWindow, setWorkbenchLayout }:
 				useAppStore.getState().setWorkspaceWidth(fitted.workspaceWidth, undefined, false);
 			}
 		};
-		const onResize = () => {
-			if (previousWidth === window.innerWidth) return;
-			previousWidth = window.innerWidth;
-			setWorkbenchLayout(hasWorkbenchSidebar(previousWidth, isDesktopWindow));
+		const applyResize = () => {
+			resizeFrame = 0;
+			const width = pendingWidth;
+			if (previousWidth === width) return;
+			previousWidth = width;
+			setWorkbenchLayout(hasWorkbenchSidebar(width, isDesktopWindow));
 			// Do not fight an in-flight programmatic window expansion that has
 			// already revealed the target panel into the growing window edge.
 			if (isProgrammaticWindowExpanding()) return;
 			enforceChatOnly();
 			fitCurrentLayout();
 		};
+		const onResize = () => {
+			pendingWidth = window.innerWidth;
+			// Office engines have their own paginated layout. Let their ResizeObserver
+			// coalesce the visual scale first, then refit the app once per frame.
+			// Lightweight start/chat layouts retain the immediate breakpoint update.
+			const activeHeavySurface = document.querySelector(":is([data-pptx-viewport], .inno-pdf-scroll, .inno-word-editor):not([inert], :scope [inert] *)");
+			if (!activeHeavySurface) {
+				applyResize();
+				return;
+			}
+			if (resizeFrame === 0) resizeFrame = window.requestAnimationFrame(applyResize);
+		};
 		enforceChatOnly();
 		fitCurrentLayout();
 		window.addEventListener("resize", onResize);
-		return () => window.removeEventListener("resize", onResize);
+		return () => {
+			window.removeEventListener("resize", onResize);
+			if (resizeFrame) window.cancelAnimationFrame(resizeFrame);
+		};
 	}, [page, isDesktopWindow, setWorkbenchLayout]);
 }

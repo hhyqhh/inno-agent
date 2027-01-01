@@ -1,4 +1,4 @@
-import { lazy, memo, Suspense, useCallback, useEffect, useRef, useState } from "react";
+import { Activity, lazy, memo, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ArrowLeft, Check, Pencil } from "lucide-react";
 import { getDesktopBridge } from "../../platform/desktop-bridge.js";
@@ -10,6 +10,7 @@ import { RunButton } from "../terminal/RunButton.js";
 import type { WorkspaceFileDetail } from "../../types/workspace.js";
 import { Button, promptConfirm, pushNotice, WorkingLogo } from "../ui/index.js";
 import { WorkspaceOpenWithMenu } from "../WorkspaceOpenWithMenu.js";
+import { OfficeEditorLayer } from "../office/OfficeEditorLayer.js";
 import { WorkspaceFileBar, WorkspaceFileBarLeadingContext, type WorkspaceFileBarLeadingEntry } from "../WorkspaceFileBar.js";
 import type { WordEditorHandle } from "../office/WordEditor.js";
 import { OfficeEditorSession, type OfficeSessionHandle } from "../office/OfficeEditorSession.js";
@@ -24,6 +25,19 @@ export interface WordEditingSession {
 }
 
 const updateEditBuffer = (value: string) => useWorkspaceStore.getState().updateEditBuffer(value);
+
+// Prepare at most one start page behind the empty pane or an Office layer.
+// Hidden Activity postpones the tree, activity and thumbnail effects. Reset
+// local filters and open dialogs when leaving, as a fresh mount would.
+function StartPageSlot({ active, ...props }: { active: boolean; onToggleTree?: () => void; treeOpen: boolean }) {
+	const [page, setPage] = useState({ active, key: 0 });
+	if (active !== page.active) setPage({ active, key: active ? page.key : page.key + 1 });
+	return (
+		<Activity mode={active ? "visible" : "hidden"}>
+			<WorkspaceStartPage key={page.key} {...props} />
+		</Activity>
+	);
+}
 
 export const FileContentPane = memo(function FileContentPane({
 	onToggleSidebar,
@@ -136,13 +150,12 @@ export const FileContentPane = memo(function FileContentPane({
 	if (state.streamingPreview) {
 		return <StreamingPreviewPane key={state.streamingPreview.id} preview={state.streamingPreview} onToggleSidebar={onToggleSidebar} sidebarOpen={sidebarOpen} />;
 	}
-	if (isStartTabKey(state.activePreviewPath)) return <WorkspaceStartPage onToggleTree={onToggleSidebar} treeOpen={sidebarOpen} />;
-	if (emptyWhenUnselected && !state.activePreviewPath && !state.file) return null;
-	// While the inline DOCX editor owns this tab it also renders the shared file
-	// bar; a second bar underneath would duplicate the title and actions. Same
-	// for the pptx/xlsx edit layer, which lives in the parent alongside it.
-	if (wordEditing) return null;
-	if (officeEditingActive) return null;
+	const start = isStartTabKey(state.activePreviewPath);
+	const covered = Boolean(wordEditing || officeEditingActive);
+	if (start || (emptyWhenUnselected && (covered || !state.activePreviewPath))) {
+		return <StartPageSlot active={start} onToggleTree={onToggleSidebar} treeOpen={sidebarOpen} />;
+	}
+	if (covered) return null;
 
 	if (state.isEditing && state.file) {
 		const isMd = state.file.kind === "markdown";
@@ -281,7 +294,7 @@ export const MountedWordEditorLayer = memo(function MountedWordEditorLayer({
 		onCloseKey(tabKey);
 	}, [onCloseKey, tabKey]);
 	return (
-		<div className={`inno-editor-layer [contain:layout_style_paint] absolute inset-0 flex flex-col ${active ? "" : "invisible"}`} inert={!active || undefined} aria-hidden={!active || undefined}>
+		<OfficeEditorLayer active={active}>
 			<Suspense fallback={<div role="status" className="flex flex-1 items-center justify-center gap-2 text-sm text-[var(--inno-text-muted)]"><WorkingLogo />{loadingLabel}</div>}>
 				<WordEditor
 					ref={handleRef}
@@ -291,7 +304,7 @@ export const MountedWordEditorLayer = memo(function MountedWordEditorLayer({
 					onClose={handleClose}
 				/>
 			</Suspense>
-		</div>
+		</OfficeEditorLayer>
 	);
 });
 

@@ -19,7 +19,7 @@ vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: (key: string) => k
 vi.mock("@docx-editor.dev/react", () => ({
 	DocxEditor: forwardRef(function MockEditor(props: DocxEditorProps, ref) {
 		engine.props = props;
-		useImperativeHandle(ref, () => ({ save: engine.save }));
+		useImperativeHandle(ref, () => ({ save: engine.save, getEditor: () => null }));
 		useEffect(() => {
 			engine.mounts();
 			props.onChange?.({ source: "load", revision: 0 });

@@ -33,6 +33,7 @@ vi.mock("pdfjs-dist/web/pdf_viewer.mjs", () => ({
 		update = vi.fn();
 		setDocument = vi.fn((document: unknown) => { if (document) this.bus.dispatch("pagesinit"); });
 		constructor({ container, eventBus }: any) { this.container = container; this.bus = eventBus; state.viewers.push(this); }
+		getPageView() { return { width: 800 * this.scale, scale: this.scale }; }
 		get currentPageNumber() { return this.page; }
 		set currentPageNumber(value: number) { this.page = value; this.bus.dispatch("pagechanging", { pageNumber: value }); }
 		get currentScale() { return this.scale; }
@@ -52,6 +53,9 @@ import { getDocument } from "pdfjs-dist";
 beforeEach(() => {
 	state.viewers = [];
 	state.tasks = [];
+	vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockImplementation(function (this: HTMLElement) {
+		return this.classList.contains("inno-pdf-main") ? 576 : 0;
+	});
 	vi.stubGlobal("ResizeObserver", class {
 		constructor(callback: (entries?: ResizeObserverEntry[]) => void) { state.resize = callback; }
 		observe() {}
@@ -59,7 +63,7 @@ beforeEach(() => {
 	});
 	vi.stubGlobal("IntersectionObserver", class { observe() {} disconnect() {} });
 });
-afterEach(() => { cleanup(); document.body.classList.remove("workspace-resizing", "inno-ui-resizing-columns"); vi.clearAllMocks(); vi.unstubAllGlobals(); delete document.documentElement.dataset.theme; });
+afterEach(() => { cleanup(); vi.restoreAllMocks(); document.body.classList.remove("workspace-resizing", "inno-ui-resizing-columns"); vi.clearAllMocks(); vi.unstubAllGlobals(); delete document.documentElement.dataset.theme; });
 
 async function open() {
 	const view = render(<PdfPreview url="/preview.pdf" name="report.docx" />);
@@ -98,14 +102,14 @@ it("keeps fit-width on resize, preserves explicit zoom and restores fit-width", 
 	await open();
 	const viewer = state.viewers[0];
 	act(() => state.resize?.());
-	expect(viewer.currentScaleValue).toBe("page-width");
+	expect(screen.getByRole("button", { name: "preview.fitWidth" }).getAttribute("aria-pressed")).toBe("true");
 	fireEvent.click(screen.getByRole("button", { name: "preview.zoomIn" }));
 	expect(viewer.currentScale).toBeCloseTo(0.804);
 	expect(screen.getByRole("button", { name: "preview.fitWidth" }).getAttribute("aria-pressed")).toBe("false");
 	act(() => state.resize?.());
 	expect(viewer.currentScale).toBeCloseTo(0.804);
 	fireEvent.click(screen.getByRole("button", { name: "preview.fitWidth" }));
-	expect(viewer.currentScaleValue).toBe("page-width");
+	expect(screen.getByRole("button", { name: "preview.fitWidth" }).getAttribute("aria-pressed")).toBe("true");
 	act(() => viewer.bus.dispatch("scalechanging", { scale: 4 }));
 	expect(screen.getByRole("button", { name: "preview.zoomIn" }).hasAttribute("disabled")).toBe(true);
 });
@@ -163,7 +167,7 @@ it("keeps text editing, directory tab navigation and shortcuts outside the previ
 	expect(event.defaultPrevented).toBe(false);
 	fireEvent.keyDown(document.body, { key: "=", ctrlKey: true });
 	fireEvent.keyDown(screen.getByLabelText("preview.documentPages"), { key: "=", ctrlKey: true, altKey: true });
-	expect(state.viewers[0].currentScale).toBe(0.67);
+	expect(screen.getByText("67%")).toBeTruthy();
 	fireEvent.click(screen.getByRole("button", { name: "preview.documentNavigation" }));
 	fireEvent.keyDown(screen.getByRole("tab", { name: "preview.documentOutline" }), { key: "End" });
 	expect(state.viewers[0].currentPageNumber).toBe(1);
@@ -188,7 +192,7 @@ it("zooms the document with Ctrl+wheel, preserves normal scrolling and removes t
 	const normal = new WheelEvent("wheel", { deltaY: -100, bubbles: true, cancelable: true });
 	fireEvent(viewport, normal);
 	expect(normal.defaultPrevented).toBe(false);
-	expect(state.viewers[0].currentScale).toBe(0.67);
+	expect(screen.getByText("67%")).toBeTruthy();
 	const modified = new WheelEvent("wheel", { deltaY: -100, ctrlKey: true, bubbles: true, cancelable: true });
 	fireEvent(viewport, modified);
 	expect(modified.defaultPrevented).toBe(true);
@@ -198,91 +202,135 @@ it("zooms the document with Ctrl+wheel, preserves normal scrolling and removes t
 	viewport.dispatchEvent(afterUnmount);
 	expect(afterUnmount.defaultPrevented).toBe(false);
 });
-it("uses GPU transform scaling during live splitter drag and re-renders once on release", async () => {
+it.each(["drag", "fullscreen"])("keeps the native PDF canvas and selectable text through %s in both directions", async (gesture) => {
 	const view = await open();
 	const viewer = state.viewers[0];
-	const scrollContainer = screen.getByLabelText("preview.documentPages");
-	const pagesHost = view.container.querySelector<HTMLElement>(".pdfViewer")!;
-	let currentWidth = 540;
-	Object.defineProperty(scrollContainer, "clientWidth", { configurable: true, get: () => currentWidth });
-	Object.defineProperty(scrollContainer, "scrollTop", { configurable: true, writable: true, value: 400 });
-
-	// Settle initial measured width at 540px.
-	act(() => state.resize?.([{ contentRect: { width: 540 } } as ResizeObserverEntry]));
-	viewer.scaleValueCalls.length = 0;
-	viewer.update.mockClear();
-
-	// Drag across several widths: PDF.js must not re-rasterize mid-drag.
-	document.body.classList.add("workspace-resizing");
-	for (const nextWidth of [600, 680, 740]) {
-		currentWidth = nextWidth;
-		act(() => state.resize?.([{ contentRect: { width: nextWidth } } as ResizeObserverEntry]));
-	}
+	const scroll = screen.getByLabelText("preview.documentPages");
+	const pages = view.container.querySelector<HTMLElement>(".pdfViewer")!;
+	const viewport = scroll.parentElement!;
+	const select = document.createElement("span");
+	select.textContent = "selectable";
+	pages.append(select);
+	scroll.scrollTop = 400;
+	const resize = (width: number) => {
+		Object.defineProperty(viewport, "clientWidth", { configurable: true, value: width });
+		act(() => state.resize?.([{ contentRect: { width } } as ResizeObserverEntry]));
+	};
+	const slide = (width: number) => {
+		viewer.update.mockClear();
+		if (gesture === "drag") document.body.classList.add("workspace-resizing");
+		else view.container.setAttribute("data-animate-width", "");
+		resize(740);
+		resize(width);
+		expect(viewer.update).not.toHaveBeenCalled();
+		expect(pages.style.transform).toContain("scale(");
+		document.body.classList.remove("workspace-resizing");
+		view.container.removeAttribute("data-animate-width");
+		act(() => flushSharedResizeCallbacks());
+		expect(viewer.update).toHaveBeenCalledTimes(1);
+		expect(pages.style.transform).toBe("");
+		expect(viewer.currentScale).toBe(1);
+		expect(select.isConnected).toBe(true);
+		expect(scroll.scrollTop).toBe(400);
+	};
+	slide(1560);
+	expect(screen.getByText("100%")).toBeTruthy();
+	expect(scroll.style.transform).toBe("");
+	slide(576);
+	expect(screen.getByText("67%")).toBeTruthy();
+	expect(scroll.style.transform).toBe("scale(0.67)");
 	expect(viewer.scaleValueCalls).toHaveLength(0);
-	expect(viewer.update).not.toHaveBeenCalled();
-	expect(pagesHost.style.width).toBe("540px");
-	expect(pagesHost.style.transformOrigin).toMatch(/^0(px)? 0(px)?$/);
-	expect(pagesHost.style.willChange).toBe("transform");
-	expect(scrollContainer.style.overflowX).toBe("hidden");
-	// ratio = (740 - 40) / (540 - 40) = 1.4; tx = (740 - 540 * 1.4) / 2 = -8; ty = 400 * (1 - 1.4) = -160
-	expect(pagesHost.style.transform).toMatch(/^translate3d\(-8px, -160px, 0(px)?\) scale\(1\.4\)$/);
-
-	// Release: clear GPU transform and run a single fit-width refresh (no duplicate update()).
-	document.body.classList.remove("workspace-resizing");
-	act(() => flushSharedResizeCallbacks());
-	expect(pagesHost.style.transform).toBe("");
-	expect(pagesHost.style.width).toBe("");
-	expect(pagesHost.style.willChange).toBe("");
-	expect(scrollContainer.style.overflowX).toBe("");
-	expect(viewer.scaleValueCalls).toEqual(["page-width"]);
-	expect(viewer.update).not.toHaveBeenCalled();
 });
-it("skips PDF re-rasterization when a live drag cancels back to the starting width", async () => {
-	const view = await open();
+
+it("caps automatic fit at 100% without limiting manual zoom and refits when requested", async () => {
+	await open();
 	const viewer = state.viewers[0];
-	const scrollContainer = screen.getByLabelText("preview.documentPages");
-	const pagesHost = view.container.querySelector<HTMLElement>(".pdfViewer")!;
-	let currentWidth = 540;
-	Object.defineProperty(scrollContainer, "clientWidth", { configurable: true, get: () => currentWidth });
-
-	act(() => state.resize?.([{ contentRect: { width: 540 } } as ResizeObserverEntry]));
-	viewer.scaleValueCalls.length = 0;
-	viewer.update.mockClear();
-
-	document.body.classList.add("workspace-resizing");
-	currentWidth = 700;
-	act(() => state.resize?.([{ contentRect: { width: 700 } } as ResizeObserverEntry]));
-	expect(pagesHost.style.transform).toContain("scale(");
-
-	// Cancel back to 540px and release.
-	currentWidth = 540;
-	document.body.classList.remove("workspace-resizing");
-	act(() => flushSharedResizeCallbacks());
-	expect(pagesHost.style.transform).toBe("");
-	expect(viewer.scaleValueCalls).toHaveLength(0);
-	expect(viewer.update).not.toHaveBeenCalled();
-});
-it("preserves explicit zoom without GPU scaling during drag and refreshes once on release", async () => {
-	const view = await open();
-	const viewer = state.viewers[0];
-	const scrollContainer = screen.getByLabelText("preview.documentPages");
-	const pagesHost = view.container.querySelector<HTMLElement>(".pdfViewer")!;
-	let currentWidth = 540;
-	Object.defineProperty(scrollContainer, "clientWidth", { configurable: true, get: () => currentWidth });
-
-	act(() => state.resize?.([{ contentRect: { width: 540 } } as ResizeObserverEntry]));
+	const scroll = screen.getByLabelText("preview.documentPages");
+	const viewport = scroll.parentElement!;
+	const resize = (width: number) => {
+		Object.defineProperty(viewport, "clientWidth", { configurable: true, value: width });
+		act(() => state.resize?.([{ contentRect: { width } } as ResizeObserverEntry]));
+	};
+	resize(1560);
+	expect(screen.getByText("100%")).toBeTruthy();
 	fireEvent.click(screen.getByRole("button", { name: "preview.zoomIn" }));
-	viewer.scaleValueCalls.length = 0;
+	resize(480);
+	expect(viewer.currentScale).toBe(1.2);
+	expect(screen.getByText("120%")).toBeTruthy();
+	fireEvent.click(screen.getByRole("button", { name: "preview.fitWidth" }));
+	expect(screen.getByText("55%")).toBeTruthy();
+	expect(viewer.currentScale).toBe(1);
+	resize(1560);
+	expect(screen.getByText("100%")).toBeTruthy();
+	expect(scroll.style.transform).toBe("");
+});
+
+it("cancels the live transform without re-rendering when width returns to its start", async () => {
+	await open();
+	const viewer = state.viewers[0];
+	const pages = document.querySelector<HTMLElement>(".pdfViewer")!;
 	viewer.update.mockClear();
-
 	document.body.classList.add("workspace-resizing");
-	currentWidth = 680;
-	act(() => state.resize?.([{ contentRect: { width: 680 } } as ResizeObserverEntry]));
-	expect(pagesHost.style.transform).toBe("");
-	expect(viewer.update).not.toHaveBeenCalled();
-
+	act(() => state.resize?.([{ contentRect: { width: 700 } } as ResizeObserverEntry]));
+	expect(pages.style.transform).toContain("scale(");
 	document.body.classList.remove("workspace-resizing");
 	act(() => flushSharedResizeCallbacks());
-	expect(viewer.scaleValueCalls).toHaveLength(0);
-	expect(viewer.update).toHaveBeenCalledTimes(1);
+	expect(pages.style.transform).toBe("");
+	expect(viewer.update).not.toHaveBeenCalled();
+});
+
+it("restores the reading page first and prioritizes immediate cross-page selection", async () => {
+	const view = await open();
+	const pages = view.container.querySelector<HTMLElement>(".pdfViewer")!;
+	const scroll = screen.getByLabelText("preview.documentPages");
+	const layers = [1, 2, 3].map((pageNumber) => {
+		const page = pages.appendChild(document.createElement("div"));
+		page.className = "page";
+		page.dataset.pageNumber = String(pageNumber);
+		const layer = page.appendChild(document.createElement("div"));
+		layer.className = "textLayer";
+		return layer;
+	});
+	act(() => { state.viewers[0].currentPageNumber = 2; });
+	view.container.setAttribute("data-animate-width", "");
+	act(() => state.resize?.([{ contentRect: { width: 730 } } as ResizeObserverEntry]));
+	act(() => flushSharedResizeCallbacks());
+	view.container.removeAttribute("data-animate-width");
+	expect(layers.map((layer) => layer.style.contentVisibility)).toEqual(["hidden", "", "hidden"]);
+	fireEvent.pointerDown(scroll);
+	expect(layers.every((layer) => !layer.style.contentVisibility)).toBe(true);
+});
+
+it("restores a cached selection layer when scrolling to its page and clears pending layers on unmount", async () => {
+	const view = await open();
+	const pages = view.container.querySelector<HTMLElement>(".pdfViewer")!;
+	const layers = [1, 2, 3].map((number) => {
+		const page = pages.appendChild(document.createElement("div"));
+		page.className = "page";
+		page.dataset.pageNumber = String(number);
+		const layer = page.appendChild(document.createElement("div"));
+		layer.className = "textLayer";
+		return layer;
+	});
+	let enter!: (target: HTMLElement) => void;
+	const disconnect = vi.fn();
+	vi.stubGlobal("IntersectionObserver", class {
+		constructor(callback: (entries: { target: Element; isIntersecting: boolean }[], source: object) => void, options: IntersectionObserverInit) {
+			expect(options.root).toBe(pages.parentElement);
+			expect(options.rootMargin ?? "0px").toBe("0px");
+			enter = (target) => callback([{ target, isIntersecting: true }], this);
+		}
+		observe() {}
+		unobserve() {}
+		disconnect = disconnect;
+	});
+	document.body.classList.add("workspace-resizing");
+	act(() => state.resize?.([{ contentRect: { width: 740 } } as ResizeObserverEntry]));
+	document.body.classList.remove("workspace-resizing");
+	act(() => flushSharedResizeCallbacks());
+	enter(layers[1]);
+	expect(layers.map((layer) => layer.style.contentVisibility)).toEqual(["", "", "hidden"]);
+	view.unmount();
+	expect(disconnect).toHaveBeenCalled();
+	expect(layers[2].style.contentVisibility).toBe("");
 });

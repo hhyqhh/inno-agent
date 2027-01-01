@@ -19,6 +19,8 @@ const ALLOWED_RESIZE_LISTENER_FILES = new Set([
 	"sidebar/SidebarChrome.tsx",
 	"ui/NoticeHost.tsx",
 	"ui/Tooltip.tsx",
+	// Shell breakpoints depend on viewport width. The hook also cancels pending Office refits on cleanup.
+	"use-app-shell-resize.ts",
 ]);
 
 async function listProductionReactFiles(dir: string): Promise<string[]> {

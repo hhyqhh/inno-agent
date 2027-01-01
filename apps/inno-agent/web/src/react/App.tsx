@@ -31,10 +31,9 @@ import { DesktopWindowChrome } from "./DesktopWindowChrome.js";
 import { WindowsTitleBar } from "./WindowsTitleBar.js";
 import { FeaturePage, PageSkeleton } from "./FeaturePage.js";
 import { scheduleIdlePagePreload } from "./page-prefetch.js";
+import { useAppShellResize } from "./use-app-shell-resize.js";
 import { NoticeHost, PromptHost, pushNotice } from "./ui/index.js";
 import {
-	CHAT_ONLY_BP,
-	CHAT_BASELINE_WIDTH,
 	DESKTOP_SIDEBAR_RAIL_WIDTH,
 	DESKTOP_SPLIT_BORDER_WIDTH,
 	canPinDesktopSidebar,
@@ -45,7 +44,7 @@ import {
 	getSidebarLayoutWidth,
 	WORKSPACE_MIN_WIDTH,
 } from "../stores/app-layout.js";
-import { ensureWindowForPanel, isProgrammaticWindowExpanding, type WindowExpansionSide } from "../stores/window-expansion.js";
+import { ensureWindowForPanel, type WindowExpansionSide } from "../stores/window-expansion.js";
 import {
 	getNavigationAvailability,
 	initializeNavigationHistory,
@@ -253,75 +252,8 @@ function MainApp() {
 		shellMainWidth?: number;
 	} | null>(null);
 
-	// At narrow widths keep the icon rail but fold the optional Chat panel so it
-	// cannot squeeze the conversation. Browser sizing switches an open preview to a full-width surface.
-	// We intentionally do not restore either column when the window widens again;
-	// reopening a panel is an explicit user action. Also refit an open workspace
-	// panel when the window narrows so chat is never squeezed beside an oversized preview.
-	useEffect(() => {
-		let previousWidth = window.innerWidth;
-		const enforceChatOnly = () => {
-			const appState = useAppStore.getState();
-			const sidebarBreakpoint = isDesktopWindow
-				? CHAT_BASELINE_WIDTH + getSidebarLayoutWidth(false, true, appState.sidebarWidth) - 1 : CHAT_ONLY_BP;
-			if (window.innerWidth > sidebarBreakpoint) return;
-			if (!appState.sidebarCollapsed) {
-				appState.setSidebarCollapsed(true);
-			}
-			// The browser's narrow overlay keeps the same open files. Desktop
-			// fitting owns its split minimum, including the native window rail.
-			const mode = useAppStore.getState().workspaceMode;
-			if (!isDesktopWindow && (mode === "half" || mode === "quarter")) {
-				useAppStore.getState().setWorkspaceMode("full");
-			}
-		};
-		const fitCurrentLayout = () => {
-			if (useAppStore.getState().page !== "chat") return;
-			const hasRail = hasWorkbenchSidebar(window.innerWidth, isDesktopWindow);
-			if (hasRail && !useAppStore.getState().sidebarCollapsed
-				&& window.innerWidth < CHAT_BASELINE_WIDTH + getSidebarLayoutWidth(false, true, useAppStore.getState().sidebarWidth)) {
-				useAppStore.getState().setSidebarCollapsed(true);
-			}
-			const current = useAppStore.getState();
-			const currentMode = current.workspaceMode;
-			if (currentMode === "collapsed" || currentMode === "full") return;
-			const fitted = fitPanelLayout(
-				window.innerWidth,
-				current.sidebarCollapsed,
-				currentMode,
-				current.workspaceWidth,
-				hasRail,
-				current.sidebarWidth,
-			);
-			if (!fitted) {
-				useAppStore.getState().setWorkspaceMode("collapsed");
-				return;
-			}
-			if (fitted.sidebarCollapsed !== useAppStore.getState().sidebarCollapsed) {
-				useAppStore.getState().setSidebarCollapsed(fitted.sidebarCollapsed);
-			}
-			if (fitted.workspaceMode !== useAppStore.getState().workspaceMode) {
-				useAppStore.getState().setWorkspaceMode(fitted.workspaceMode);
-			}
-			if (fitted.workspaceWidth !== useAppStore.getState().workspaceWidth) {
-				useAppStore.getState().setWorkspaceWidth(fitted.workspaceWidth, undefined, false);
-			}
-		};
-		const onResize = () => {
-			if (previousWidth === window.innerWidth) return;
-			previousWidth = window.innerWidth;
-			setWorkbenchLayout(hasWorkbenchSidebar(previousWidth, isDesktopWindow));
-			// Do not fight an in-flight programmatic window expansion that has
-			// already revealed the target panel into the growing window edge.
-			if (isProgrammaticWindowExpanding()) return;
-			enforceChatOnly();
-			fitCurrentLayout();
-		};
-		enforceChatOnly();
-		fitCurrentLayout();
-		window.addEventListener("resize", onResize);
-		return () => window.removeEventListener("resize", onResize);
-	}, [app.page, isDesktopWindow]);
+	// Refit the shell when the window narrows or the page changes (see the hook).
+	useAppShellResize({ page: app.page, isDesktopWindow, setWorkbenchLayout });
 
 	// Keep the app shell matched to the *visual* viewport. On iOS the virtual
 	// keyboard shrinks the visual viewport without touching the layout viewport,

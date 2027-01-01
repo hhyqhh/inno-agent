@@ -10,7 +10,6 @@
 	"overrides": {
 		"apps/inno-agent/src/agent/pi-session-runtime.ts": 930,
 		"apps/inno-agent/src/showcase/case-exporter.ts": 884,
-		"apps/inno-agent/web/src/react/App.tsx": 818,
 		"apps/inno-agent/web/src/react/chat/ChatComposerSection.tsx": 946,
 		"apps/inno-agent/web/src/react/chat/ChatConversation.tsx": 972,
 		"apps/inno-agent/web/src/react/chat/smart-input/engine.ts": 1082,

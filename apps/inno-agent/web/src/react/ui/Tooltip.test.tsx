@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import { act, cleanup, fireEvent, render as rawRender, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { renderWithTooltipProvider as render } from "../test-utils.js";
@@ -23,6 +25,20 @@ describe("Tooltip focus restoration", () => {
 });
 
 describe("Tooltip portal", () => {
+	it("keeps body-portaled hints above the context panel and dialog overlays", () => {
+		const source = (file: string) => readFileSync(path.resolve(import.meta.dirname, file), "utf8");
+		const css = source("../../styles/ui-overlays.css");
+		const tooltipZ = Number(css.match(/\.inno-tooltip-content\s*\{[^}]*z-index:\s*(\d+)/)?.[1]);
+		const panelZ = Number(source("../chat/ContextUsage.tsx").match(/inno-context-panel[^"]*z-\[(\d+)\]/)?.[1]);
+		const dialogLayers = [...source("Dialog.tsx").matchAll(/inno-dialog-overlay[^"]*z-\[(\d+)\]/g)];
+		expect(dialogLayers.length).toBeGreaterThan(0);
+		expect(tooltipZ).toBeGreaterThan(Math.max(panelZ, ...dialogLayers.map((match) => Number(match[1]))));
+
+		render(<Tooltip label="Token count" open><span>5%</span></Tooltip>);
+		const content = screen.getByRole("tooltip").closest(".inno-tooltip-content");
+		expect(content?.className).not.toMatch(/\bz-(?:\[|\d|auto)/);
+	});
+
 	it.each(["light", "dark"])("renders at the dialog root in %s", (theme) => {
 		document.documentElement.dataset.theme = theme;
 		render(<dialog open aria-label="Workspace settings">

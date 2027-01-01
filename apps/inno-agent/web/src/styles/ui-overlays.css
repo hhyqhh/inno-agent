@@ -15,8 +15,8 @@
 	.inno-popover-surface[data-side="left"] { --inno-popover-shift-x: 6px; --inno-popover-shift-y: 0px; }
 	.inno-popover-surface[data-side="right"] { --inno-popover-shift-x: -6px; --inno-popover-shift-y: 0px; }
 	.inno-popover-surface[data-state="closed"] { animation: inno-popover-exit var(--inno-dur-fast) var(--inno-ease-out) both; }
-	/* Tooltip z-index (inherited by imperative .inno-smart-tooltip & asserted by shared.test.tsx) + fade */
-	.inno-tooltip-content { z-index: 110; animation: inno-tooltip-enter var(--inno-dur-fast) var(--inno-ease-out); }
+	/* Body portals must clear dialog overlays. React and smart-input tooltips share this layer. */
+	.inno-tooltip-content { z-index: 300; animation: inno-tooltip-enter var(--inno-dur-fast) var(--inno-ease-out); }
 	.inno-tooltip-content[data-state="closed"] { animation: inno-tooltip-exit var(--inno-dur-fast) var(--inno-ease-out) both; }
 	/* Menu z-index contract (asserted by shared.test.tsx) */
 	.inno-ui-menu-content { z-index: 100; }

@@ -141,7 +141,7 @@
 		transparent 100%);
 }
 
-/* Keep drag feedback above the preview line (z-index: 999) and standard tooltips (110). */
+/* Keep drag feedback above the preview line (z-index: 999) and standard tooltips. */
 .workspace-resize-tooltip {
 	z-index: 1000;
 }

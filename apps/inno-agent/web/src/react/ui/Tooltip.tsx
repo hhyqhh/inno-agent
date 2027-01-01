@@ -295,7 +295,7 @@ export function Tooltip({
 			<TooltipPrimitive.Portal container={portalContainer ?? undefined}>
 				<TooltipPrimitive.Content
 					className={cn(
-						"inno-tooltip-content relative z-[110] flex max-w-[min(320px,calc(100vw-16px))] items-center gap-3",
+						"inno-tooltip-content relative flex max-w-[min(320px,calc(100vw-16px))] items-center gap-3",
 						!hoverable && "pointer-events-none",
 						"px-2.5 py-2 border border-inno-border rounded-lg bg-inno-surface-raised shadow-inno-soft",
 						"text-inno-text text-xs leading-[1.45]",

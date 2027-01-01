@@ -212,6 +212,13 @@ describe("workspace-context prefix-cache ordering", () => {
 		expect(disabledOut.systemPrompt).not.toContain(OFFICE_PROMPT_HINT);
 		expect(disabledOut.systemPrompt).not.toContain(TODO_PROMPT_HINT.trim());
 		expect(disabledOut.systemPrompt).not.toContain(WEB_ACCESS_PROMPT_HINT.trim());
+
+		// User-facing updates must remain available even without the todo plugin.
+		for (const { systemPrompt } of [defaultOut, disabledOut]) {
+			expect(systemPrompt).toContain("首次调用工具前");
+			expect(systemPrompt).toContain("汇报后直接继续");
+			expect(systemPrompt).not.toContain("仅在进入明显新阶段");
+		}
 	});
 
 	it("injects only the compact generative UI hint and dynamically gates openui tools in web sessions", async () => {

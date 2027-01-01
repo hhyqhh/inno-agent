@@ -145,6 +145,17 @@ describe("Workspace header controls", () => {
 		fireEvent.click(screen.getByRole("button", { name: "workspace.openWorkspace" }));
 		const tab = screen.getByRole("tab", { name: "workspaceStart.tab" });
 		const track = tab.closest(".inno-window-chrome-preview-tabs")!;
+		const actions = screen.getByRole("button", { name: "workspace.full" }).closest(".inno-window-chrome-preview-actions")!;
+		expect(actions.contains(screen.getByRole("button", { name: "workspace.collapseWorkspace" }))).toBe(true);
+		expect(actions.classList).toContain("absolute");
+		expect(actions.classList).toContain("right-0");
+		expect(actions.classList).toContain("w-max");
+		expect(actions.classList).toContain("max-w-full");
+		expect(actions.classList).toContain("[-webkit-app-region:no-drag]");
+		expect(actions.classList).not.toContain("inset-0");
+		expect(actions.classList).toContain("justify-end");
+		expect(actions.classList).toContain("pr-4");
+		expect(actions.contains(track)).toBe(false);
 		const separator = track.querySelector(".inno-window-chrome-preview-divider");
 		expect(separator?.parentElement).toBe(track);
 		const plate = document.querySelector(".inno-window-chrome-drag-plate")!;

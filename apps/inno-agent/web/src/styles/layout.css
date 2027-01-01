@@ -936,6 +936,7 @@ body[data-window-resizing], body[data-window-resizing] * {
    native traffic lights remain above it. */
 .app-layout > .inno-window-chrome {
 	--inno-window-chrome-action-gap: 4px;
+	--inno-preview-actions-width: calc(16px + 2 * (var(--inno-window-chrome-control-size) + var(--inno-window-chrome-action-gap)));
 	position: absolute;
 	inset: 0;
 	width: auto;
@@ -1161,7 +1162,7 @@ body[data-window-resizing], body[data-window-resizing] * {
 	transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease, box-shadow 140ms ease, transform 100ms ease;
 }
 
-.inno-window-chrome-preview-slot > .inno-window-chrome-workspace-button { position: static; }
+.inno-window-chrome-preview-actions > .inno-window-chrome-workspace-button { position: static; }
 
 .inno-window-chrome-workspace-button:hover {
 	background: var(--inno-surface-muted);
@@ -1234,7 +1235,7 @@ body[data-window-resizing], body[data-window-resizing] * {
 	/* Keep the -11px divider aligned pixel-for-pixel with .workspace-panel--merged's
 	   1px left border directly below the toolbar horizontal hairline. */
 	margin-left: 11px;
-	margin-right: 4px;
+	margin-right: calc(var(--inno-preview-actions-width) + 4px);
 	display: flex;
 	align-items: center;
 	/* The strip floats above the workspace panel edge where the resize handle
@@ -1299,8 +1300,7 @@ body:not(.workspace-resizing)[data-window-layout-resizing] .app-layout--desktop.
    action rendered through the conversation-header portal. */
 .workspace-resizing .inno-window-chrome-preview-tabs,
 .workspace-resizing .inno-window-chrome-preview-terminal,
-.workspace-resizing .inno-window-chrome-preview-fullscreen,
-.workspace-resizing .inno-window-chrome-workspace-button,
+.workspace-resizing .inno-window-chrome-preview-actions,
 .workspace-resizing .inno-conversation-header-actions {
 	z-index: 3;
 }
@@ -1399,8 +1399,8 @@ body:not(.workspace-resizing)[data-window-layout-resizing] .app-layout--desktop.
 	pointer-events: none;
 }
 
-.app-layout--workspace-full .inno-window-chrome-preview-tabs { margin-left: 0; margin-right: 0; }
-.app-layout--desktop.app-layout--chat.app-layout--workspace-full .inno-window-chrome.has-conversation-tabs .inno-window-chrome-preview-tabs { margin-right: calc(var(--inno-window-chrome-control-size) + var(--inno-window-chrome-action-gap)); }
+.app-layout--workspace-full .inno-window-chrome-preview-tabs { margin-left: 0; margin-right: var(--inno-preview-actions-width); }
+.app-layout--desktop.app-layout--chat.app-layout--workspace-full .inno-window-chrome.has-conversation-tabs .inno-window-chrome-preview-tabs { margin-right: calc(var(--inno-preview-actions-width) + var(--inno-window-chrome-control-size) + var(--inno-window-chrome-action-gap)); }
 
 .app-layout--desktop:not(.app-layout--windows).app-layout--workspace-full .inno-window-chrome {
 	/* Both welcome and open conversations share the tab row. The live title

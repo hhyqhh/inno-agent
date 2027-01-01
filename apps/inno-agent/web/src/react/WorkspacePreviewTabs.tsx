@@ -250,7 +250,7 @@ export const WorkspacePreviewTabs = memo(function WorkspacePreviewTabs({ resizin
 		}
 	}, [mode, hasConversation, btwTabVisible, terminalTabVisible, subagentTabVisible, state.surface]);
 	useEffect(() => {
-		if (resizing || isLiveLayoutResizing()) return;
+		if (resizing || isLiveLayoutResizing() || (orderedTabKeys.length === 1 && isStartTabKey(value))) return;
 		if (typeof document !== "undefined" && document.querySelector(".app-layout[data-window-expanding]")) return;
 		const strip = root.current?.querySelector<HTMLElement>(".inno-workspace-tabs-strip");
 		const activeEl = strip?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]');
@@ -304,7 +304,8 @@ export const WorkspacePreviewTabs = memo(function WorkspacePreviewTabs({ resizin
 			strip.scrollLeft += event.deltaY;
 			updateFade();
 		};
-		updateFade();
+		// The initial ResizeObserver delivery already measures the strip.
+		// Reading scrollWidth on mount forces layout of the opening workspace.
 		strip.addEventListener("scroll", scheduleFade, { passive: true });
 		strip.addEventListener("wheel", onWheel, { passive: false });
 		let resizeObserver: ResizeObserver | null = null;
@@ -312,6 +313,7 @@ export const WorkspacePreviewTabs = memo(function WorkspacePreviewTabs({ resizin
 			resizeObserver = new ResizeObserver(scheduleFade);
 			resizeObserver.observe(strip);
 		} else {
+			scheduleFade();
 			window.addEventListener("resize", scheduleFade);
 		}
 		return () => {

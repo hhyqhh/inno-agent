@@ -125,7 +125,7 @@ export const DesktopWindowChrome = memo(function DesktopWindowChrome({
 		<Tooltip label={workspaceCollapsed ? workspaceOpenLabel : workspaceCollapseLabel} side="bottom">
 			<button
 				type="button"
-				className={`inno-window-chrome-button inno-window-chrome-workspace-button${isChatGrid ? " order-4 ml-auto z-[1] shrink-0 basis-[var(--inno-window-chrome-control-size)]" : ""}`}
+				className="inno-window-chrome-button inno-window-chrome-workspace-button"
 				aria-label={workspaceCollapsed ? workspaceOpenLabel : workspaceCollapseLabel}
 				aria-expanded={!workspaceCollapsed}
 				onClick={onToggleWorkspace}
@@ -146,7 +146,7 @@ export const DesktopWindowChrome = memo(function DesktopWindowChrome({
 					    on the tab track covered the earlier question/terminal buttons. */}
 					<div className="inno-window-chrome-drag-plate" aria-hidden="true" />
 					{showWorkspaceControl && workspaceMode ? (
-						<div className="inno-window-chrome-preview-slot relative col-start-3 row-start-1 box-border flex h-full min-w-0 items-center gap-[var(--inno-window-chrome-action-gap)] pr-4 pointer-events-none">
+						<div className="inno-window-chrome-preview-slot relative col-start-3 row-start-1 box-border flex h-full min-w-0 items-center pointer-events-none">
 							{btwControl ? (
 								<div className="inno-conversation-header-actions">
 									{btwControl}
@@ -164,19 +164,24 @@ export const DesktopWindowChrome = memo(function DesktopWindowChrome({
 									{workspaceTabs}
 								</div>
 							</div>
-							{!workspaceCollapsed ? (
-								<IconButton
-									size="xs"
-									className="inno-window-chrome-preview-fullscreen order-3 z-[1] w-[var(--inno-window-chrome-control-size)] min-h-[var(--inno-window-chrome-control-size)] shrink-0 basis-[var(--inno-window-chrome-control-size)] border-0 rounded-lg bg-transparent text-inno-text-subtle pointer-events-auto [-webkit-app-region:no-drag] enabled:hover:bg-inno-surface-muted enabled:hover:text-inno-text aria-[pressed=true]:bg-transparent aria-[pressed=true]:text-inno-text-subtle aria-[pressed=true]:enabled:hover:bg-inno-surface-muted aria-[pressed=true]:enabled:hover:text-inno-text"
-									title={workspaceMode === "full" ? workspaceRestoreLabel ?? "Restore preview" : workspaceFullLabel ?? "Maximize preview"}
-									aria-label={workspaceMode === "full" ? workspaceRestoreLabel ?? "Restore preview" : workspaceFullLabel ?? "Maximize preview"}
-									aria-pressed={workspaceMode === "full"}
-									onClick={() => onWorkspaceModeChange?.(workspaceMode === "full" ? "half" : "full")}
-								>
-									{workspaceMode === "full" ? <Minimize2 size={15} /> : <Maximize2 size={15} />}
-								</IconButton>
-							) : null}
-							{workspaceButton}
+							{/* Electron evaluates native drag regions independently of pointer
+							    events. Keep this layer entirely off the tabs and clip its left
+							    edge while the opening column is narrower than the controls. */}
+							<div className="inno-window-chrome-preview-actions pointer-events-none absolute inset-y-0 right-0 z-[1] flex w-max max-w-full items-center justify-end gap-[var(--inno-window-chrome-action-gap)] overflow-clip pr-4 [-webkit-app-region:no-drag]">
+								{!workspaceCollapsed ? (
+									<IconButton
+										size="xs"
+										className="inno-window-chrome-preview-fullscreen w-[var(--inno-window-chrome-control-size)] min-h-[var(--inno-window-chrome-control-size)] shrink-0 basis-[var(--inno-window-chrome-control-size)] border-0 rounded-lg bg-transparent text-inno-text-subtle pointer-events-auto [-webkit-app-region:no-drag] enabled:hover:bg-inno-surface-muted enabled:hover:text-inno-text aria-[pressed=true]:bg-transparent aria-[pressed=true]:text-inno-text-subtle aria-[pressed=true]:enabled:hover:bg-inno-surface-muted aria-[pressed=true]:enabled:hover:text-inno-text"
+										title={workspaceMode === "full" ? workspaceRestoreLabel ?? "Restore preview" : workspaceFullLabel ?? "Maximize preview"}
+										aria-label={workspaceMode === "full" ? workspaceRestoreLabel ?? "Restore preview" : workspaceFullLabel ?? "Maximize preview"}
+										aria-pressed={workspaceMode === "full"}
+										onClick={() => onWorkspaceModeChange?.(workspaceMode === "full" ? "half" : "full")}
+									>
+										{workspaceMode === "full" ? <Minimize2 size={15} /> : <Maximize2 size={15} />}
+									</IconButton>
+								) : null}
+								{workspaceButton}
+							</div>
 						</div>
 					) : null}
 				</>

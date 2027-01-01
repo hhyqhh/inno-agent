@@ -7,6 +7,17 @@
  * retired; stored legacy values migrate to light in theme-store.
  */
 
+/* Opposite edges of the track carry broad, overlapping pools of color.
+   Both ellipses fade before the tile boundary so the loop has no visible seam. */
+:root {
+	--inno-slider-aurora-base: #5056cb;
+	--inno-slider-aurora-blue: #409ef3;
+	--inno-slider-aurora-violet: #9972ed;
+	--inno-slider-aurora:
+		radial-gradient(ellipse 34% 155% at 35% 105%, var(--inno-slider-aurora-blue) 8%, transparent 100%),
+		radial-gradient(ellipse 32% 165% at 67% -5%, var(--inno-slider-aurora-violet) 8%, transparent 100%);
+}
+
 /* ─── Light (default) ─── */
 :root[data-theme="light"] {
 	--inno-background: #ffffff;
@@ -62,7 +73,7 @@
 	--inno-slider-thumb-end: #f6f8fc;
 	--inno-slider-core-peak: #a78bfa;
 	--inno-slider-seat-glow: rgba(104, 70, 255, 0.28);
-	--inno-thinking-max-gradient: linear-gradient(90deg, #007cf0 0%, #7c3aed 48%, #f43f5e 100%);
+	--inno-thinking-max-gradient: linear-gradient(90deg, #2367ca 0%, #7143c9 100%);
 	--inno-switch-on: var(--inno-accent);
 	--inno-switch-off: rgba(31, 31, 31, 0.16);
 
@@ -142,7 +153,7 @@
 	--inno-terminal-tab-active-bg: #ffffff;
 	--inno-terminal-tab-hover-bg: rgba(15, 23, 42, 0.045);
 	--inno-terminal-divider: rgba(15, 23, 42, 0.07);
-	--inno-thinking-max-gradient: linear-gradient(90deg, #007cf0 0%, #7c3aed 48%, #f43f5e 100%);
+	--inno-thinking-max-gradient: linear-gradient(90deg, #2367ca 0%, #7143c9 100%);
 	--inno-smart-agent-bc: #8b5cf6;
 	--inno-smart-session-bc: var(--smart-type-session, #0ea5e9);
 	--inno-smart-mcp-bc: var(--smart-type-mcp, #10b981);
@@ -225,11 +236,14 @@
 	--inno-slider-fill-mid-start: #437be8;
 	--inno-slider-fill-mid-end: #6e64f5;
 	--inno-slider-fill-max: #8b6cf5;
+	--inno-slider-aurora-base: #515ac3;
+	--inno-slider-aurora-blue: #63b6f4;
+	--inno-slider-aurora-violet: #ac8af8;
 	--inno-slider-thumb: #ffffff;
 	--inno-slider-thumb-end: #eceff6;
 	--inno-slider-core-peak: #c4b5fd;
 	--inno-slider-seat-glow: rgba(139, 108, 245, 0.36);
-	--inno-thinking-max-gradient: linear-gradient(90deg, #38bdf8 0%, #a78bfa 48%, #fb7185 100%);
+	--inno-thinking-max-gradient: linear-gradient(90deg, #83c5ff 0%, #c1a6ff 100%);
 	--inno-switch-on: #4a86e8;
 	--inno-switch-off: rgba(255, 255, 255, 0.18);
 

@@ -226,7 +226,7 @@ export function Slider<Value extends string>({
 									// Keep initial offset on `transform` (not Tailwind `-translate-x-1/2`, which uses
 									// standalone CSS `translate:` and stacks on top of `@keyframes` `transform: translate3d`).
 									"inno-ui-slider__fill-max absolute top-0 bottom-0 left-0 w-[200%] will-change-transform [transform:translate3d(-50%,0,0)]",
-									"bg-[linear-gradient(90deg,var(--inno-slider-fill)_0%,var(--inno-slider-fill-max)_25%,var(--inno-slider-fill)_50%,var(--inno-slider-fill-max)_75%,var(--inno-slider-fill)_100%)]",
+									"bg-[var(--inno-slider-aurora-base)] bg-[image:var(--inno-slider-aurora)] bg-size-[50%_100%]",
 									showMaxMotion && "is-flowing",
 								)}
 							/>

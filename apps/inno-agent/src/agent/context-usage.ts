@@ -1,4 +1,4 @@
-import { estimateTokens, type AgentSession } from "@earendil-works/pi-coding-agent";
+import { estimateTokens, type AgentSession, type AgentSessionEvent, type ContextUsage } from "@earendil-works/pi-coding-agent";
 import type { SessionCacheMetrics, SessionContextUsage, SessionSpeedMetrics } from "../shared/context-usage.js";
 
 type ContextSession = Pick<AgentSession, "getContextUsage" | "systemPrompt" | "messages" | "getAllTools" | "getActiveToolNames">;
@@ -155,8 +155,9 @@ export function buildContextUsage(
 	session: ContextSession,
 	speedOverride?: SessionSpeedMetrics,
 	contextWindowOverride?: number,
+	contextUsageOverride?: ContextUsage,
 ): SessionContextUsage {
-	const usage = session.getContextUsage();
+	const usage = contextUsageOverride ?? session.getContextUsage();
 	const contextWindow =
 		typeof contextWindowOverride === "number" && Number.isFinite(contextWindowOverride) && contextWindowOverride > 0
 			? contextWindowOverride
@@ -202,7 +203,7 @@ export function buildContextUsage(
 	// when the SDK reports tokens: null), estimate from system prompt, schemas,
 	// and current messages so the breakdown reflects actual context occupancy.
 	const cache = summarizeCacheMetrics(session.messages);
-	const hasUsage = Boolean(usage && !postCompaction && cache !== undefined);
+	const hasUsage = Boolean(usage && !postCompaction && (cache !== undefined || contextUsageOverride !== undefined));
 	const rawTotal = hasUsage ? usage!.tokens! : weightTotal;
 	if (!Number.isFinite(rawTotal) || rawTotal < 0) return unavailableContextUsage(sessionId, "unavailable");
 	const tokens = Math.round(rawTotal);
@@ -223,5 +224,32 @@ export function buildContextUsage(
 		breakdown: parts.map(({ id, tokens }) => ({ id, tokens, percent: tokens / contextWindow * 100 })),
 		...(cache ? { cache } : {}),
 		...(speed ? { speed } : {}),
+	};
+}
+
+/**
+ * Cadence for the live context snapshots a worker attaches to `turn:event`
+ * while the assistant streams. The Web client only reads these from the
+ * master's in-memory cache, polling at `STREAMING_REFRESH_INTERVAL_MS` in
+ * `useContextUsage.ts`; sampling any faster spends worker CPU on snapshots
+ * nobody observes, because every sample re-estimates the system prompt, all
+ * active tool schemas and every message to allocate the breakdown.
+ */
+const LIVE_CONTEXT_USAGE_INTERVAL_MS = 500;
+
+const LIVE_CONTEXT_USAGE_EVENT_TYPES = new Set<AgentSessionEvent["type"]>(["turn_start", "message_update", "tool_execution_end"]);
+
+/**
+ * Per-turn gate deciding which streamed events carry a live context snapshot.
+ * `turn_start` always samples so the ring reflects the prompt immediately;
+ * the high-frequency streaming events are throttled to the interval.
+ */
+export function createLiveContextUsageSampler(intervalMs = LIVE_CONTEXT_USAGE_INTERVAL_MS) {
+	let lastSampleAt = Number.NEGATIVE_INFINITY;
+	return (eventType: AgentSessionEvent["type"], now = Date.now()): boolean => {
+		if (!LIVE_CONTEXT_USAGE_EVENT_TYPES.has(eventType)) return false;
+		if (eventType !== "turn_start" && now - lastSampleAt < intervalMs) return false;
+		lastSampleAt = now;
+		return true;
 	};
 }

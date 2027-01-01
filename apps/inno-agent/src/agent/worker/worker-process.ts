@@ -21,7 +21,7 @@ interface WorkerMessageHost {
 	onSubagentEvent?: (sessionId: string, eventType: SubagentEventKind, hint: SubagentEventHint) => void;
 	onTurnFinished?: (sessionId: string, sessionPath: string) => void | Promise<void>;
 	onHealthyTurnCompleted?: () => void;
-	cacheSessionContextUsage: (sessionId: string, usage: SessionContextUsage, modelKey?: string) => void;
+	cacheSessionContextUsage: (sessionId: string, usage: SessionContextUsage, modelKey?: string, persist?: boolean) => void;
 	qBridge: QuestionBridge;
 	pBridge: PermissionBridge;
 	hostRpc: HostRpcDispatchFn;
@@ -563,6 +563,9 @@ export class WorkerProcess implements WorkerRecord {
 			case "turn:event": {
 				const handle = this.currentTurn;
 				if (!handle || handle.turnId !== msg.turnId) return;
+				if (msg.contextUsage) {
+					host.cacheSessionContextUsage(msg.sessionId, msg.contextUsage, handle.modelKey, false);
+				}
 				try {
 					host.onPromptEvent?.(msg.event as AgentSessionEvent, msg.sessionPath);
 				} catch (err) {

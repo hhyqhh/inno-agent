@@ -61,6 +61,43 @@ process.on("message", async (msg) => {
     if (msg.prompt === "CRASH_NOW") {
       process.exit(137);
     }
+    if (msg.prompt === "LIVE_USAGE") {
+      process.send({
+        type: "turn:event",
+        turnId: msg.turnId,
+        sessionId: msg.sessionId,
+        sessionPath: msg.sessionPath,
+        event: { type: "message_update", assistantMessageEvent: { type: "text_delta", delta: "live" } },
+        contextUsage: {
+          sessionId: msg.sessionId,
+          status: "ready",
+          source: "sdk",
+          tokens: 2222,
+          contextWindow: 100000,
+          percent: 2.222,
+          breakdown: [{ id: "messages", tokens: 2222, percent: 2.222 }],
+        },
+      });
+      await new Promise((resolve) => setTimeout(resolve, 250));
+      process.send({
+        type: "turn:done",
+        turnId: msg.turnId,
+        sessionId: msg.sessionId,
+        sessionPath: msg.sessionPath,
+        status: "completed",
+        fullText: "live",
+        contextUsage: {
+          sessionId: msg.sessionId,
+          status: "ready",
+          source: "sdk",
+          tokens: 3333,
+          contextWindow: 100000,
+          percent: 3.333,
+          breakdown: [{ id: "messages", tokens: 3333, percent: 3.333 }],
+        },
+      });
+      return;
+    }
     if (msg.prompt === "WAIT_FOR_SUBAGENT") return;
 
     if (msg.prompt === "ASK_QUESTION") {
@@ -799,6 +836,35 @@ describe("WorkerPoolExecutor (multi-process concurrency)", () => {
 			expect.objectContaining({ sessionId: "sess-rpc.jsonl" }),
 		);
 		expect(toolRaw).toContain("send_file_to_channel:report.pdf:sess-rpc.jsonl");
+	});
+
+	it("serves live context usage from turn events before the turn completes", async () => {
+		const workerEntryPath = createFakeWorkerPath();
+		const persistedUpdates: Array<{ sessionId: string; tokens: number | null }> = [];
+		const pool = new WorkerPoolExecutor({
+			getConfig: () => minimalConfig,
+			paths: minimalPaths,
+			maxWorkers: 1,
+			warmWorkers: 0,
+			workerEntryPath,
+			onContextUsageUpdated: (sessionId, usage) => {
+				persistedUpdates.push({ sessionId, tokens: usage.tokens });
+			},
+		});
+		cleanups.push(() => pool.shutdown());
+
+		const turn = pool.runPromptStreamingInSession("/tmp/live.jsonl", "LIVE_USAGE", () => {}, undefined, {
+			token: "live-usage",
+			onFinish: () => {},
+			onFinalizeFailure: () => {},
+		});
+		await vi.waitFor(() => {
+			expect(pool.getSessionContextUsage("live.jsonl")).toMatchObject({ tokens: 2222 });
+		}, { timeout: 3_000 });
+		expect(persistedUpdates).toEqual([]);
+		await turn;
+		expect(pool.getSessionContextUsage("live.jsonl")).toMatchObject({ tokens: 3333 });
+		expect(persistedUpdates).toEqual([{ sessionId: "live.jsonl", tokens: 3333 }]);
 	});
 
 	it("forwards disableLocalMcp/mcpTools, caches worker contextUsage, and propagates turn:abort signal to Master mcp HostRpc", async () => {

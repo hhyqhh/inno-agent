@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { buildContextUsage, clearSessionSpeedMetrics, getSessionSpeedMetrics, recordSessionSpeedSample } from "./context-usage.js";
+import { buildContextUsage, clearSessionSpeedMetrics, createLiveContextUsageSampler, getSessionSpeedMetrics, recordSessionSpeedSample } from "./context-usage.js";
 import { createPromptObserver } from "./observability-extension.js";
 
 type Input = Parameters<typeof buildContextUsage>[1];
@@ -121,6 +121,47 @@ describe("buildContextUsage", () => {
 		expect(cold.status).toBe("ready");
 		expect(cold.source).toBe("estimated");
 		expect(cold.contextWindow).toBe(128000);
+	});
+	it("uses cumulative provider usage from a partial assistant message while streaming", () => {
+		const result = buildContextUsage(
+			"s-live",
+			fixture({ messages: [], getContextUsage: () => ({ tokens: 65700, contextWindow: 262144, percent: 25.06 }) }),
+			undefined,
+			262144,
+			{ tokens: 68120, contextWindow: 262144, percent: 25.98 },
+		);
+		expect(result.tokens).toBe(68120);
+		expect(result.percent).toBeCloseTo(25.9857, 3);
+	});
+});
+
+describe("createLiveContextUsageSampler", () => {
+	it("samples every turn_start and ignores events that do not change the context", () => {
+		const shouldSample = createLiveContextUsageSampler();
+		expect(shouldSample("turn_start", 1_000)).toBe(true);
+		expect(shouldSample("turn_start", 1_001)).toBe(true);
+		expect(shouldSample("agent_start", 10_000)).toBe(false);
+		expect(shouldSample("tool_execution_start", 10_000)).toBe(false);
+		expect(shouldSample("message_end", 10_000)).toBe(false);
+	});
+
+	it("throttles streaming events to the default cadence without delaying the first sample", () => {
+		const shouldSample = createLiveContextUsageSampler();
+		// Default must stay aligned with the Web client's streaming poll.
+		expect(shouldSample("message_update", 10_000)).toBe(true);
+		expect(shouldSample("message_update", 10_499)).toBe(false);
+		expect(shouldSample("tool_execution_end", 10_499)).toBe(false);
+		expect(shouldSample("message_update", 10_500)).toBe(true);
+		// A throttled event does not push the window forward.
+		expect(shouldSample("message_update", 10_999)).toBe(false);
+		expect(shouldSample("message_update", 11_000)).toBe(true);
+	});
+
+	it("is a fresh per-turn gate, so a new turn samples its first streaming event immediately", () => {
+		const firstTurn = createLiveContextUsageSampler(60_000);
+		expect(firstTurn("message_update", 10_000)).toBe(true);
+		expect(firstTurn("message_update", 30_000)).toBe(false);
+		expect(createLiveContextUsageSampler(60_000)("message_update", 30_001)).toBe(true);
 	});
 });
 

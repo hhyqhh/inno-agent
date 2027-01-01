@@ -69,7 +69,7 @@ export class WorkerPoolExecutor implements AgentExecutor {
 				onSubagentEvent: options.onSubagentEvent,
 				onTurnFinished: options.onTurnFinished,
 				onHealthyTurnCompleted,
-				cacheSessionContextUsage: (sid, usage, key) => this.contextUsageCache.cache(sid, usage, key, true),
+				cacheSessionContextUsage: (sid, usage, key, persist = true) => this.contextUsageCache.cache(sid, usage, key, persist),
 				qBridge: options.questionBridge ?? defaultQuestionBridge,
 				pBridge: options.permissionBridge ?? defaultPermissionBridge,
 				hostRpc,

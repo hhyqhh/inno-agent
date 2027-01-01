@@ -185,6 +185,8 @@ export type WorkerToMasterMessage =
 			sessionId: string;
 			sessionPath: string;
 			event: unknown;
+			/** Throttled aggregate context snapshot while the assistant is streaming. */
+			contextUsage?: SessionContextUsage;
 	  }
 	| {
 			type: "turn:done";

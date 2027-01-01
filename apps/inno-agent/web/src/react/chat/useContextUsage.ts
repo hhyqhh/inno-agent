@@ -7,6 +7,7 @@ const CACHE_TTL_MS = 24 * 60 * 60 * 1000;
 const MAX_CACHE_ENTRIES = 50;
 const INACTIVE_RETRY_DELAY_MS = 500;
 const MAX_INACTIVE_RETRIES = 12;
+const STREAMING_REFRESH_INTERVAL_MS = 500;
 
 type CachedContextUsage = {
 	sessionId: string;
@@ -192,7 +193,7 @@ export function useContextUsage(sessionId: string, streaming: boolean, revision:
 		};
 		refreshRef.current = refresh;
 		void refresh();
-		const interval = window.setInterval(() => { void refresh(); }, streaming ? 3_000 : 15_000);
+		const interval = window.setInterval(() => { void refresh(); }, streaming ? STREAMING_REFRESH_INTERVAL_MS : 15_000);
 		document.addEventListener("visibilitychange", refresh);
 		return () => {
 			disposed = true;

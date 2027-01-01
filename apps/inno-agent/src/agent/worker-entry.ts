@@ -9,6 +9,7 @@
 import "source-map-support/register.js";
 import { randomUUID } from "node:crypto";
 import type { ImageContent } from "@earendil-works/pi-ai";
+import type { AgentSessionEvent } from "@earendil-works/pi-coding-agent";
 import { sanitizeDisplayPiEvent } from "../utils/display-sanitize.js";
 import { setConfiguredLibreOfficePath, setManagedLibreOfficeDir } from "../office/engine-locator.js";
 import { getManagedLibreOfficeRoot } from "../office/libreoffice-installer.js";
@@ -36,7 +37,7 @@ import {
 	switchSessionFile,
 	syncConfig,
 } from "./pi-runner.js";
-import { buildContextUsage } from "./context-usage.js";
+import { buildContextUsage, createLiveContextUsageSampler } from "./context-usage.js";
 import { SubagentHostBridge } from "./subagent-bridge.js";
 import {
 	PermissionBridge,
@@ -188,6 +189,37 @@ function resolveTargetModelContextWindow(target?: TurnTargetModel): number | und
 		: undefined;
 }
 
+/** Build the live snapshot for one already-selected event; callers gate sampling via `createLiveContextUsageSampler`. */
+function liveContextUsageForEvent(
+	sessionId: string,
+	targetModel: TurnTargetModel | undefined,
+	event: AgentSessionEvent,
+): ReturnType<typeof buildContextUsage> | undefined {
+	const session = getSessionIfInitialized();
+	if (!session) return undefined;
+	const current = session.getContextUsage();
+	const contextWindow = resolveTargetModelContextWindow(targetModel) ?? current?.contextWindow;
+	if (!contextWindow) return undefined;
+
+	let contextUsageOverride: Parameters<typeof buildContextUsage>[4];
+	if (event.type === "message_update" && event.message.role === "assistant") {
+		const usage = event.message.usage;
+		const totalTokens = usage.totalTokens > 0
+			? usage.totalTokens
+			: usage.input + usage.output + usage.cacheRead + usage.cacheWrite;
+		if (Number.isFinite(totalTokens) && totalTokens > 0) {
+			contextUsageOverride = {
+				tokens: totalTokens,
+				contextWindow,
+				percent: totalTokens / contextWindow * 100,
+			};
+		}
+	}
+
+	const result = buildContextUsage(sessionId, session, undefined, contextWindow, contextUsageOverride);
+	return result.status === "ready" ? result : undefined;
+}
+
 async function handleMasterMessage(msg: MasterToWorkerMessage): Promise<void> {
 	switch (msg.type) {
 		case "worker:init": {
@@ -262,18 +294,24 @@ async function handleMasterMessage(msg: MasterToWorkerMessage): Promise<void> {
 					};
 					activeTurn = turnState;
 					currentLoadedSessionId = msg.sessionId;
+					const shouldSampleLiveUsage = createLiveContextUsageSampler();
 					try {
 						const runner = msg.mode === "compact" ? runManualCompactionInSession : runPromptStreamingInSession;
 						const fullText = await runner(
 							msg.sessionPath,
 							msg.prompt,
 							(event) => {
+								let liveContextUsage: ReturnType<typeof buildContextUsage> | undefined;
+								if (msg.mode === "prompt" && shouldSampleLiveUsage(event.type)) {
+									liveContextUsage = liveContextUsageForEvent(msg.sessionId, msg.targetModel, event);
+								}
 								sendToMaster({
 									type: "turn:event",
 									turnId: msg.turnId,
 									sessionId: msg.sessionId,
 									sessionPath: msg.sessionPath,
 									event: sanitizeDisplayPiEvent(event),
+									...(liveContextUsage ? { contextUsage: liveContextUsage } : {}),
 								});
 							},
 							msg.images,

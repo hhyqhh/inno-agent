@@ -1,10 +1,14 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { mkdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { basename, join, resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { TurnController } from "../agent/execution/turn-controller.js";
+import { TurnExecutor } from "../agent/execution/turn-executor.js";
 import { createIdleAgentExecutor, getAgentExecutor, setAgentExecutor, type AgentExecutor } from "../agent/executor.js";
+import { fakeWorker } from "../agent/worker/worker-test-helpers.js";
 import type { ChannelRegistry, ChatChannel } from "../channels/channel.js";
+import type { CheckInStorePort, RecordCheckInOccurrenceInput } from "../shared/checkin-contract.js";
 import { openStateDb, closeStateDb } from "../storage/state-db.js";
 import { JobStore } from "./job-store.js";
 import { configureJobSessionCreator, executeJob } from "./job-runner.js";
@@ -135,5 +139,126 @@ describe("job-runner & scheduler-tools standalone session/channel wiring", () =>
 		expect(result.success).toBe(true);
 		expect(result.pushedToChannel).toBe("wecom");
 		expect(pushNotification).toHaveBeenCalledTimes(1);
+	});
+
+	it("records an aborted TurnExecutor worker run as failed instead of check-in success", async () => {
+		const jobsDir = join(dir, "jobs");
+		const sessionsDir = join(dir, "sessions");
+		await mkdir(jobsDir, { recursive: true });
+		await mkdir(sessionsDir, { recursive: true });
+
+		const jobStore = new JobStore(jobsDir, "Asia/Shanghai");
+		const job = await jobStore.createAsync({
+			name: "一次性学习任务",
+			cron: "0 21 * * *",
+			runAt: "2099-01-01T13:00:00.000Z",
+			timezone: "Asia/Shanghai",
+			enabled: true,
+			taskType: "daily_review",
+			prompt: "复盘今日笔记",
+		});
+
+		const recordedCheckIns: RecordCheckInOccurrenceInput[] = [];
+		const occurrenceId = `${job.id}:2099-01-01T13:00:00.000Z`;
+		const checkInStore: CheckInStorePort = {
+			getOccurrence: () => ({
+				occurrenceId,
+				jobId: job.id,
+				jobName: job.name,
+				taskType: job.taskType,
+				scheduledAt: "2099-01-01T13:00:00.000Z",
+				status: "pending",
+			}),
+			resolveOccurrence: () => ({
+				occurrenceId,
+				jobId: job.id,
+				jobName: job.name,
+				taskType: job.taskType,
+				scheduledAt: "2099-01-01T13:00:00.000Z",
+				status: "pending",
+			}),
+			isOccurrenceClaimed: () => false,
+			claimOccurrence: () => true,
+			releaseOccurrenceClaim: () => {},
+			isCheckedInToday: () => false,
+			recordOccurrence: (input) => {
+				recordedCheckIns.push(input);
+				return {
+					justCompleted: false,
+					status: {
+						today: "2099-01-01",
+						timezone: "Asia/Shanghai",
+						dayStatus: "pending",
+						todayCheckedIn: false,
+						requiredCount: 1,
+						completedCount: 0,
+						remainingCount: 1,
+						failedCount: 1,
+						skippedCount: 0,
+						currentStreak: 0,
+						longestStreak: 0,
+						totalCount: 1,
+						jobs: [],
+					},
+				};
+			},
+		};
+
+		const turns = new TurnController();
+		const worker = fakeWorker("aborted-worker", {
+			runTurn: async () => ({ status: "aborted" as const, reason: "job_aborted", fullText: "partial notes" }),
+		});
+		const turnExecutor = new TurnExecutor({
+			turns,
+			acquireWorker: async () => ({ worker, release: () => {} }),
+			resolveTargetModel: () => undefined,
+		});
+		setAgentExecutor({
+			...createIdleAgentExecutor(),
+			runPromptStreamingInSession: (sessionPath, prompt, onEvent, images, lifecycle, cwdOverride, imageFallbackPrompt, attachmentContext) =>
+				turnExecutor.run({
+					mode: "prompt",
+					sessionId: basename(sessionPath),
+					sessionPath,
+					prompt,
+					onEvent,
+					images,
+					lifecycle,
+					cwdOverride,
+					imageFallbackPrompt,
+					attachmentContext,
+				}),
+		});
+
+		const push = vi.fn(async () => {});
+		const result = await executeJob(
+			job,
+			jobStore,
+			makeRegistry({ feishu: { name: "feishu", push } }),
+			"api",
+			checkInStore,
+			{ sessionPath: resolve(join(sessionsDir, "manual-job.jsonl")), occurrenceId, externalSessionRun: true },
+		);
+
+		expect(result.success).toBe(false);
+		expect(result.aborted).toBe(true);
+		expect(result.error).toBe("Stopped by user");
+		expect(result.output).toBe("partial notes");
+		expect(push).not.toHaveBeenCalled();
+
+		expect(recordedCheckIns).toHaveLength(1);
+		expect(recordedCheckIns[0]?.status).toBe("error");
+		expect(recordedCheckIns[0]?.error).toBe("Stopped by user");
+
+		const runs = await jobStore.listRunsAsync(job.id);
+		expect(runs[0]?.status).toBe("error");
+		expect(runs[0]?.outputPreview).toBe("partial notes");
+
+		const updatedJob = await jobStore.getAsync(job.id);
+		expect(updatedJob?.lastStatus).toBe("error");
+		expect(updatedJob?.lastError).toBe("Stopped by user");
+		expect(updatedJob?.enabled).toBe(true);
+		expect(updatedJob?.runCount).toBe(1);
+		expect(updatedJob?.failureCount).toBe(1);
 	});
 });

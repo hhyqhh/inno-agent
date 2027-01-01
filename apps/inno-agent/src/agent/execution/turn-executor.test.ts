@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { QueueTaskCancelledError } from "../prompt-queue.js";
 import { fakeWorker } from "../worker/worker-test-helpers.js";
 import { TurnController } from "./turn-controller.js";
 import { TurnExecutor } from "./turn-executor.js";
@@ -61,5 +62,44 @@ describe("TurnExecutor", () => {
 		});
 		expect(runTurn).toHaveBeenCalledWith(expect.objectContaining({ mode: "compact", turnId: "compact-b" }), expect.any(Function));
 		expect(onFinish).toHaveBeenCalledExactlyOnceWith({ type: "aborted", reason: "cancelled", fullText: "partial" });
+	});
+
+	it("aborts a queued job waiting for a worker via TurnController.abortJob(sessionId)", async () => {
+		const turns = new TurnController();
+		let acquireSignal!: AbortSignal;
+		let rejectWaiter!: (err: Error) => void;
+		const executor = new TurnExecutor({
+			turns,
+			acquireWorker: (_sid, _turnId, signal) => {
+				acquireSignal = signal;
+				return new Promise((_, reject) => {
+					rejectWaiter = reject;
+					signal.addEventListener("abort", () => reject(new QueueTaskCancelledError()), { once: true });
+				});
+			},
+			resolveTargetModel: () => undefined,
+		});
+		const onFinish = vi.fn();
+		const runPromise = executor.run({
+			mode: "prompt",
+			sessionId: "queued-job.jsonl",
+			sessionPath: "/tmp/queued-job.jsonl",
+			prompt: "daily review",
+			onEvent: () => {},
+			lifecycle: { token: "queued-job-turn", lane: "background", onFinish, onFinalizeFailure: vi.fn() },
+		});
+		await vi.waitFor(() => expect(acquireSignal).toBeDefined());
+		expect(rejectWaiter).toBeDefined();
+
+		expect(turns.abortJob("queued-job.jsonl")).toBe(true);
+		expect(acquireSignal.aborted).toBe(true);
+		expect(await runPromise).toBe("");
+		expect(onFinish).toHaveBeenCalledExactlyOnceWith({
+			type: "aborted",
+			reason: "cancelled_before_start",
+			fullText: "",
+		});
+		// Subsequent abort returns false because the pending slot was cleared.
+		expect(turns.abortJob("queued-job.jsonl")).toBe(false);
 	});
 });

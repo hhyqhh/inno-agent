@@ -15,6 +15,8 @@ import type { TurnController } from "./turn-controller.js";
 
 interface TurnInput {
 	mode: "prompt" | "compact";
+	turnId?: string;
+	startup?: AbortController;
 	sessionId: string;
 	sessionPath: string;
 	prompt: string;
@@ -50,9 +52,9 @@ export class TurnExecutor {
 	}
 
 	async run(input: TurnInput): Promise<string> {
-		const turnId = input.lifecycle?.token || randomUUID();
-		const startup = new AbortController();
-		this.host.turns.registerPending(turnId, startup);
+		const turnId = input.turnId || input.lifecycle?.token || randomUUID();
+		const startup = input.startup ?? new AbortController();
+		this.host.turns.registerPending(turnId, startup, input.sessionId);
 		let outcome: PromptRunOutcome;
 		try {
 			outcome = await this.acquireAndRun(input, turnId, startup.signal);

@@ -3,6 +3,9 @@ import type { ChatMessage, ChatStreamEvent, ChatTraceStep, PendingPermission, Pe
 import type { JobRunStreamEvent } from "../types/jobs.js";
 import { applyChatTraceEvent, finalizeTraceSteps } from "../utils/chat-trace.js";
 
+const STOP_RETRY_DELAY_MS = 120;
+const STOP_STREAM_DRAIN_TIMEOUT_MS = 3_000;
+
 export interface JobStreamAdapterHost {
 	getCurrentSessionId: () => string | null;
 	createClientRequestId: () => string;
@@ -32,6 +35,9 @@ export class ChatJobStreamAdapter {
 	error = "";
 	private userMessageId: string | null = null;
 	private controller: AbortController | null = null;
+	private runGeneration = 0;
+	private cancelling = false;
+	private stopFallbackTimer: ReturnType<typeof setTimeout> | null = null;
 
 	constructor(private readonly host: JobStreamAdapterHost) {}
 
@@ -45,6 +51,9 @@ export class ChatJobStreamAdapter {
 
 	begin(sessionId: string): void {
 		if (!sessionId || this.host.getCurrentSessionId() !== sessionId) return;
+		this.clearStopFallbackTimer();
+		this.runGeneration += 1;
+		this.cancelling = false;
 		this.controller?.abort();
 		this.streaming = true;
 		this.sessionId = sessionId;
@@ -58,9 +67,59 @@ export class ChatJobStreamAdapter {
 
 	cancel(): void {
 		const sessionId = this.sessionId;
-		this.controller?.abort();
-		if (sessionId) {
-			void stopJobRun(sessionId).catch(() => {});
+		if (!this.streaming || !sessionId || this.cancelling) return;
+		const generation = this.runGeneration;
+		this.cancelling = true;
+		if (this.error) {
+			this.error = "";
+			this.host.emitChange();
+		}
+		void this.requestServerStop(sessionId, generation);
+	}
+
+	private clearStopFallbackTimer(): void {
+		if (!this.stopFallbackTimer) return;
+		clearTimeout(this.stopFallbackTimer);
+		this.stopFallbackTimer = null;
+	}
+
+	private async requestServerStop(sessionId: string, generation: number): Promise<void> {
+		const isCurrent = () =>
+			this.streaming && this.sessionId === sessionId && this.runGeneration === generation;
+		try {
+			let res = await stopJobRun(sessionId);
+			if (!isCurrent()) return;
+			if (!res.stopped) {
+				// Retry once in case the stream request was still entering TurnController.
+				await new Promise<void>((resolve) => {
+					const timer = setTimeout(resolve, STOP_RETRY_DELAY_MS);
+					if (typeof (timer as { unref?: () => void }).unref === "function") {
+						(timer as { unref: () => void }).unref();
+					}
+				});
+				if (!isCurrent()) return;
+				res = await stopJobRun(sessionId);
+				if (!isCurrent()) return;
+			}
+			if (res.stopped) {
+				this.clearStopFallbackTimer();
+				this.stopFallbackTimer = setTimeout(() => {
+					this.stopFallbackTimer = null;
+					if (isCurrent()) this.controller?.abort();
+				}, STOP_STREAM_DRAIN_TIMEOUT_MS);
+				if (typeof (this.stopFallbackTimer as { unref?: () => void }).unref === "function") {
+					(this.stopFallbackTimer as { unref: () => void }).unref();
+				}
+				return;
+			}
+			this.cancelling = false;
+			this.error = "未能停止后台任务，任务可能仍在排队或刚刚结束";
+			this.host.emitChange();
+		} catch (err) {
+			if (!isCurrent()) return;
+			this.cancelling = false;
+			this.error = err instanceof Error && err.message ? err.message : "停止任务请求失败";
+			this.host.emitChange();
 		}
 	}
 
@@ -165,6 +224,9 @@ export class ChatJobStreamAdapter {
 	}
 
 	private clearLiveNamespace(sessionId: string | null): void {
+		this.clearStopFallbackTimer();
+		this.runGeneration += 1;
+		this.cancelling = false;
 		this.sessionId = null;
 		this.controller = null;
 		this.trace = [];

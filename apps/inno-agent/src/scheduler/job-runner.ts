@@ -18,6 +18,7 @@ import { registerJobExecutor } from "./scheduler-tools.js";
 export interface JobRunResult {
 	jobId: string;
 	success: boolean;
+	aborted?: boolean;
 	output?: string;
 	error?: string;
 	pushedToChannel?: string;
@@ -185,19 +186,80 @@ export async function executeJob(
 
 	const targetSessionPath = isReminderJob ? undefined : await resolveScheduledSessionPath();
 
-	const output = job.taskType === "push_reminder"
-			? formatReminderOutput(job.prompt)
-			: isCheckInReminder
-				? formatCheckInReminderOutput(job.prompt)
-				: await getTurnOrchestrator().runManagedTurn({
-					source: "scheduler",
-					sessionPath: targetSessionPath!,
-					prompt: job.prompt,
-					workspaceId: job.workspaceId ?? undefined,
-					onPiEvent: options?.onEvent,
-					externalSessionRun: options?.externalSessionRun === true,
-					externalLifecycle: streamLifecycle,
-				});
+	let output = "";
+	let abortedReason: string | undefined;
+	if (job.taskType === "push_reminder") {
+		output = formatReminderOutput(job.prompt);
+	} else if (isCheckInReminder) {
+		output = formatCheckInReminderOutput(job.prompt);
+	} else {
+		const turnResult = await getTurnOrchestrator().runManagedTurnResult({
+			source: "scheduler",
+			sessionPath: targetSessionPath!,
+			prompt: job.prompt,
+			workspaceId: job.workspaceId ?? undefined,
+			onPiEvent: options?.onEvent,
+			externalSessionRun: options?.externalSessionRun === true,
+			externalLifecycle: streamLifecycle,
+		});
+		output = turnResult.output;
+		if (turnResult.status === "aborted") {
+			abortedReason = turnResult.reason || "cancelled";
+		} else if (turnResult.status === "error") {
+			throw turnResult.error instanceof Error
+				? turnResult.error
+				: new Error(String(turnResult.error || "Job turn failed"));
+		}
+	}
+
+	if (abortedReason !== undefined) {
+		const finishedAt = new Date();
+		const isUserStop = abortedReason === "cancelled"
+			|| abortedReason === "job_aborted"
+			|| abortedReason === "cancelled_before_start"
+			|| abortedReason === "turn_aborted";
+		const error = isUserStop ? "Stopped by user" : `Job aborted: ${abortedReason}`;
+		logger.info({ jobId: job.id, runId, trigger, reason: abortedReason }, "Job run aborted");
+		jobStore.appendRun({
+			id: runId,
+			jobId: job.id,
+			jobName: job.name,
+			...checkInRunFields(checkInOccurrence),
+			status: "error",
+			startedAt: startedAt.toISOString(),
+			finishedAt: finishedAt.toISOString(),
+			durationMs: finishedAt.getTime() - startedAt.getTime(),
+			...(output ? { outputPreview: output.slice(0, 1000) } : {}),
+			error,
+			trigger,
+		});
+		const checkInStatus = await reconcileCheckIn(
+			checkInStore,
+			checkInOccurrence,
+			runId,
+			"error",
+			finishedAt,
+			error,
+		);
+		await jobStore.mutate(job.id, (current) => ({
+			lastRunAt: finishedAt.toISOString(),
+			lastStatus: "error",
+			lastError: error,
+			// Keep interrupted non-reminder one-shot jobs enabled so users can retry.
+			enabled: disableOnFailure && current.runAt === job.runAt && current.cron === job.cron ? false : current.enabled,
+			runCount: current.runCount + 1,
+			failureCount: current.failureCount + 1,
+		}));
+		return {
+			jobId: job.id,
+			runId,
+			success: false,
+			aborted: true,
+			output,
+			error,
+			checkInStatus,
+		};
+	}
 
 		let pushedToChannel: string | undefined;
 		let pushSkippedReason: string | undefined;

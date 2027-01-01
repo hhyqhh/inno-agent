@@ -110,7 +110,7 @@ export async function runJobInConversation(job: ScheduledJob, t: Translate, occu
 			}
 			throw err;
 		});
-		if (result === null) {
+		if (result === null || result.aborted) {
 			// Keep the process timeline (tool rows + partial answer) as the
 			// visible record instead of collapsing it into plain text.
 			useChatStore.getState().settleJobStreamStopped(job.id, t("jobs.chat.stopped"));

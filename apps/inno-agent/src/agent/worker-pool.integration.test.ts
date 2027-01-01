@@ -959,6 +959,29 @@ describe("WorkerPoolExecutor (multi-process concurrency)", () => {
 		expect(cancelledOutcome).toBe("aborted");
 		expect(pool.stats().queuedWaiters).toBe(0);
 
+		// Queued jobs aborted by sessionPath via abortJobPromptInSession must also cancel immediately.
+		const queuedJobOnStart = vi.fn();
+		let queuedJobOutcome: string | undefined;
+		const queuedJobToCancel = pool.runPromptStreamingInSession(
+			"/tmp/dyn-cancel-job.jsonl",
+			"should-never-run-job",
+			() => {},
+			undefined,
+			{
+				token: "queued-job-cancel",
+				lane: "background",
+				onStart: queuedJobOnStart,
+				onFinish: (outcome) => { queuedJobOutcome = outcome.type; },
+				onFinalizeFailure: () => {},
+			},
+		);
+		await vi.waitFor(() => expect(pool.stats().queuedWaiters).toBe(1), { timeout: 3_000 });
+		expect(await pool.abortJobPromptInSession("/tmp/dyn-cancel-job.jsonl")).toBe(true);
+		await queuedJobToCancel;
+		expect(queuedJobOnStart).not.toHaveBeenCalled();
+		expect(queuedJobOutcome).toBe("aborted");
+		expect(pool.stats().queuedWaiters).toBe(0);
+
 		// 3. Queue a third turn, then expand maxWorkers to Infinity -> waiter dispatches immediately.
 		const queuedToRun = pool.runPromptInSession("/tmp/dyn-2.jsonl", "SLEEP:60:second");
 		await vi.waitFor(() => expect(pool.stats().queuedWaiters).toBe(1), { timeout: 3_000 });

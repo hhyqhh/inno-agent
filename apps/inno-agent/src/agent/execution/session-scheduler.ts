@@ -8,10 +8,10 @@ export class SessionScheduler {
 	private readonly quiesceDepth = new Map<string, number>();
 	private readonly executingTurn = new AsyncLocalStorage<string>();
 
-	enqueueTurn<T>(sessionId: string, run: () => Promise<T>): Promise<T> {
+	enqueueTurn<T>(sessionId: string, run: () => Promise<T>, signal?: AbortSignal): Promise<T> {
 		this.assertWritable(sessionId);
 		// Rescue writes in onFinish must not queue behind the turn awaiting them.
-		return this.enqueue(sessionId, () => this.executingTurn.run(sessionId, run));
+		return this.enqueue(sessionId, () => this.executingTurn.run(sessionId, run), signal);
 	}
 
 	isInsideTurn(sessionId: string): boolean {

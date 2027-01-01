@@ -156,4 +156,20 @@ describe("runJobInConversation", () => {
 		expect(mocks.refresh).toHaveBeenCalledTimes(1);
 		expect(mocks.showPendingSession).toHaveBeenNthCalledWith(2, "s-job.jsonl", job.prompt);
 	});
+
+	it("settles the job bubble as stopped when the server returns aborted=true", async () => {
+		mocks.runStreaming.mockResolvedValueOnce({
+			jobId: "job-1",
+			runId: "run-aborted",
+			success: false,
+			aborted: true,
+			output: "partial output",
+			error: "Stopped by user",
+		});
+
+		await runJobInConversation(job, (key: string) => key);
+
+		expect(mocks.settleJobStreamStopped).toHaveBeenCalledWith("job-1", "jobs.chat.stopped");
+		expect(mocks.settleJobStream).not.toHaveBeenCalled();
+	});
 });

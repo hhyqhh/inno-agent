@@ -365,7 +365,7 @@ describe("TurnOrchestrator", () => {
 		expect(state.history[resolvedIdx]?.event).toMatchObject({ type: "question_resolved", cancelled: true });
 	});
 
-	it("bypasses StreamRegistry reservation when externalSessionRun is already held", async () => {
+	it("bypasses StreamRegistry reservation while keeping scheduler lane when externalSessionRun is held", async () => {
 		const registry = new StreamRegistry();
 		const executor = createFakeExecutor();
 		const orchestrator = new TurnOrchestrator({
@@ -384,8 +384,44 @@ describe("TurnOrchestrator", () => {
 		});
 		registry.releaseSessionRun("job-1.jsonl", "ext-run-1");
 
-		expect(output).toBe("non-stream-ok");
-		expect(executor.runPromptInSession).toHaveBeenCalledOnce();
+		expect(output).toBe("hello");
+		expect(executor.runPromptStreamingInSession).toHaveBeenCalledOnce();
+		expect(vi.mocked(executor.runPromptStreamingInSession).mock.calls[0]?.[4]?.lane).toBe("background");
+	});
+
+	it("returns structured aborted outcome from runManagedTurnResult for both tracked and external runs", async () => {
+		const registry = new StreamRegistry();
+		const executor = createFakeExecutor({
+			runPromptStreamingInSession: vi.fn(async (_path, _prompt, _onEvent, _images, lifecycle) => {
+				await lifecycle?.onStart?.();
+				const outcome: PromptRunOutcome = { type: "aborted", reason: "job_aborted", fullText: "partial-text" };
+				await lifecycle?.onFinish?.(outcome);
+				return "partial-text";
+			}),
+		});
+		const orchestrator = new TurnOrchestrator({
+			getExecutor: () => executor,
+			streamRegistry: registry,
+			questionBridge: new QuestionBridge(),
+			permissionBridge: new PermissionBridge(),
+		});
+
+		const tracked = await orchestrator.runManagedTurnResult({
+			source: "scheduler",
+			sessionPath: "/tmp/sessions/job-tracked.jsonl",
+			prompt: "review",
+		});
+		expect(tracked).toEqual({ status: "aborted", reason: "job_aborted", output: "partial-text" });
+
+		expect(registry.acquireSessionRun("job-ext.jsonl", "ext-1")).toBe(true);
+		const external = await orchestrator.runManagedTurnResult({
+			source: "scheduler",
+			sessionPath: "/tmp/sessions/job-ext.jsonl",
+			prompt: "review",
+			externalSessionRun: true,
+		});
+		registry.releaseSessionRun("job-ext.jsonl", "ext-1");
+		expect(external).toEqual({ status: "aborted", reason: "job_aborted", output: "partial-text" });
 	});
 
 	it("releases StreamRegistry slot when executor throws before lifecycle finalization (e.g. quiesced session)", async () => {

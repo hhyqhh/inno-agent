@@ -70,6 +70,7 @@ export interface ScheduledJob {
 export interface JobRunResult {
 	jobId: string;
 	success: boolean;
+	aborted?: boolean;
 	output?: string;
 	error?: string;
 	pushedToChannel?: string;

@@ -9,6 +9,7 @@ const mocks = vi.hoisted(() => ({
 	submitChatPermission: vi.fn(),
 	steerChat: vi.fn(),
 	cancelSteerChat: vi.fn(),
+	stopJobRun: vi.fn(),
 	getSession: vi.fn(),
 	refresh: vi.fn(),
 	refreshUntilTopic: vi.fn(),
@@ -32,6 +33,10 @@ vi.mock("../api/chat.js", () => ({
 	submitChatPermission: mocks.submitChatPermission,
 	steerChat: mocks.steerChat,
 	cancelSteerChat: mocks.cancelSteerChat,
+}));
+
+vi.mock("../api/jobs.js", () => ({
+	stopJobRun: mocks.stopJobRun,
 }));
 
 vi.mock("../api/sessions.js", () => ({ getSession: mocks.getSession }));
@@ -112,6 +117,7 @@ describe("ChatStore stream ownership", () => {
 		vi.clearAllMocks();
 		vi.spyOn(globalThis.crypto, "randomUUID").mockReturnValue(CLIENT_REQUEST_ID);
 		mocks.abortChat.mockResolvedValue(undefined);
+		mocks.stopJobRun.mockResolvedValue({ stopped: true });
 		mocks.submitChatQuestion.mockResolvedValue({ accepted: true });
 		mocks.submitChatPermission.mockResolvedValue({ accepted: true });
 		mocks.steerChat.mockResolvedValue({ queued: true, steerId: "steer-1" });
@@ -236,6 +242,40 @@ describe("ChatStore stream ownership", () => {
 		store.getState().settleJobStream("job-1", "完成");
 		store.getState().applyJobStreamEvent({ type: "text_delta", delta: "迟到" });
 		expect(store.getState().jobStreamText).toBe("");
+	});
+
+	it("keeps the job SSE open until stopJobRun acknowledges stopped=true and surfaces failure when stopped=false", async () => {
+		const store = createChatStore();
+		store.getState().loadHistory([], "session.jsonl");
+		store.getState().beginJobStream("session.jsonl");
+		const initialSignal = store.getState().jobStreamSignal!;
+		expect(initialSignal.aborted).toBe(false);
+
+		let resolveStop!: (value: { stopped: boolean }) => void;
+		mocks.stopJobRun.mockImplementationOnce(() => new Promise((resolve) => { resolveStop = resolve; }));
+
+		store.getState().cancelJobStream();
+		expect(mocks.stopJobRun).toHaveBeenCalledWith("session.jsonl");
+		// Must NOT abort the SSE controller prematurely before server acknowledgment.
+		expect(initialSignal.aborted).toBe(false);
+
+		resolveStop({ stopped: true });
+		await vi.waitFor(() => expect(mocks.stopJobRun).toHaveBeenCalledTimes(1));
+		// Leave the SSE connection open so server-sent `job_result` can arrive.
+		expect(initialSignal.aborted).toBe(false);
+		store.getState().settleJobStreamStopped("job-1", "Stopped by user");
+		expect(store.getState().jobStreaming).toBe(false);
+
+		// When server refuses both initial stop and retry, surface the failure instead of faking abort.
+		mocks.stopJobRun.mockResolvedValue({ stopped: false });
+		store.getState().beginJobStream("session.jsonl");
+		const retrySignal = store.getState().jobStreamSignal!;
+		store.getState().cancelJobStream();
+		await vi.waitFor(() => expect(mocks.stopJobRun).toHaveBeenCalledTimes(3));
+		expect(retrySignal.aborted).toBe(false);
+		expect(store.getState().jobStreaming).toBe(true);
+		expect(store.getState().jobStreamError).toContain("未能停止后台任务");
+		store.getState().discardJobStream();
 	});
 
 	it("uses the last cursor for transient reconnect without clearing accumulated text", async () => {

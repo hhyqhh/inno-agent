@@ -68,8 +68,8 @@ export function streamJobRun(id: string, sessionId: string, signal?: AbortSignal
 }
 
 /** Ask the server to abort the in-flight manual job run for a session. */
-export async function stopJobRun(sessionId: string): Promise<void> {
-	await apiFetch(`/api/jobs/run/stop`, {
+export async function stopJobRun(sessionId: string): Promise<{ stopped: boolean }> {
+	return apiFetch<{ stopped: boolean }>(`/api/jobs/run/stop`, {
 		method: "POST",
 		body: JSON.stringify({ sessionId }),
 	});

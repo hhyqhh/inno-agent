@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import type { ImageContent } from "@earendil-works/pi-ai";
 import type { InnoConfig } from "../config.js";
 import type { SessionContextUsage } from "../shared/context-usage.js";
@@ -8,7 +9,7 @@ import { TurnExecutor } from "./execution/turn-executor.js";
 import type { AgentExecutor, AgentExecutorStats, ExecutionMode } from "./executor.js";
 import { permissionBridge as defaultPermissionBridge } from "./permission-bridge.js";
 import type { StreamEventCallback } from "./pi-runner.js";
-import { QueueTaskCancelledError, type PromptRunLifecycle } from "./prompt-queue.js";
+import { finalizePromptRun, isQueueTaskCancelled, QueueTaskCancelledError, type PromptRunLifecycle } from "./prompt-queue.js";
 import { questionBridge as defaultQuestionBridge } from "./question-bridge.js";
 import { createMasterHostRpcDispatcher } from "./worker-host-rpc.js";
 import { SessionContextUsageCache } from "./worker/worker-context-usage.js";
@@ -160,18 +161,48 @@ export class WorkerPoolExecutor implements AgentExecutor {
 		attachmentContext?: string,
 	): Promise<string> {
 		const sessionId = sessionIdFromPath(sessionPath);
-		return this.sessions.enqueueTurn(sessionId, () => this.turnExecutor.run({
-			mode,
+		this.sessions.assertWritable(sessionId);
+		const turnId = lifecycle?.token || randomUUID();
+		const startup = new AbortController();
+		// Only cancel the SessionScheduler wait before `turnExecutor.run` begins;
+		// once `turnExecutor.run` owns the slot, `startup` alone drives abort so
+		// `finalizePromptRun` never fires twice.
+		const preQueue = new AbortController();
+		const onStartupAbort = () => preQueue.abort(startup.signal.reason);
+		startup.signal.addEventListener("abort", onStartupAbort, { once: true });
+		let startedInSessionQueue = false;
+		this.turns.registerPending(turnId, startup, sessionId);
+		return this.sessions.enqueueTurn(
 			sessionId,
-			sessionPath,
-			prompt,
-			onEvent,
-			images,
-			lifecycle,
-			cwdOverride,
-			imageFallbackPrompt,
-			attachmentContext,
-		}));
+			() => {
+				startup.signal.removeEventListener("abort", onStartupAbort);
+				startedInSessionQueue = true;
+				return this.turnExecutor.run({
+					mode,
+					turnId,
+					startup,
+					sessionId,
+					sessionPath,
+					prompt,
+					onEvent,
+					images,
+					lifecycle,
+					cwdOverride,
+					imageFallbackPrompt,
+					attachmentContext,
+				});
+			},
+			preQueue.signal,
+		).catch(async (error) => {
+			if (isQueueTaskCancelled(error) && !startedInSessionQueue) {
+				await finalizePromptRun({ type: "aborted", reason: "cancelled_before_start", fullText: "" }, lifecycle, sessionPath);
+				return "";
+			}
+			throw error;
+		}).finally(() => {
+			startup.signal.removeEventListener("abort", onStartupAbort);
+			this.turns.clearPending(turnId);
+		});
 	}
 
 	runPromptInSession(

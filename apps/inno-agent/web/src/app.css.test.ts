@@ -397,9 +397,9 @@ describe("markdown and modal animation layout-stability guards", () => {
 		expect(css).toMatch(/\.inno-markdown\s+\[data-streamdown="mermaid-block"\]\s*\{[^}]*overflow:\s*hidden;/);
 		expect(css).toMatch(/\.inno-markdown-content-block,\s*\.inno-markdown\s+\[data-streamdown="code-block"\]\s*\{[^}]*overflow:\s*hidden;/);
 		expect(css).toMatch(/\.inno-markdown\s+\[data-streamdown="code-block"\]\s*\{[^}]*content-visibility:\s*visible\s*!important;[^}]*contain-intrinsic-size:\s*none\s*!important/);
-		expect(css).toMatch(/:where\(\.inno-markdown\s*>\s*div\[dir\]:not\(\[data-streamdown="code-block"\]\):not\(:last-child\)\s*>\s*:last-child\)\s*\{[^}]*margin-block-end:\s*1rem/);
-		expect(css).toMatch(/\.inno-markdown\s*>\s*div\[dir\]:not\(\[data-streamdown="code-block"\]\):first-child\s*>\s*:first-child\s*\{[^}]*margin-top:\s*0/);
-		expect(css).toMatch(/\.inno-markdown\s*>\s*div\[dir\]:not\(\[data-streamdown="code-block"\]\):last-child\s*>\s*:last-child\s*\{[^}]*margin-bottom:\s*0/);
+		expect(css).toMatch(/:where\(\.inno-markdown\s*>\s*div\[dir\]:not\(\[data-streamdown="code-block"\]\):not\(:nth-last-child\(1 of \*\)\)\s*>\s*:last-child\)\s*\{[^}]*margin-block-end:\s*1rem/);
+		expect(css).toMatch(/\.inno-markdown\s*>\s*div\[dir\]:not\(\[data-streamdown="code-block"\]\):nth-child\(1 of \*\)\s*>\s*:first-child\s*\{[^}]*margin-top:\s*0/);
+		expect(css).toMatch(/\.inno-markdown\s*>\s*div\[dir\]:not\(\[data-streamdown="code-block"\]\):nth-last-child\(1 of \*\)\s*>\s*:last-child\s*\{[^}]*margin-bottom:\s*0/);
 		expect(css).toMatch(/\.inno-markdown\s+\[data-streamdown="code-block-actions"\]\s*\{[^}]*-webkit-backdrop-filter:\s*none;[^}]*backdrop-filter:\s*none;/);
 		expect(css).toMatch(/\.inno-markdown,\s*\.inno-markdown-fullscreen\s*\{[^}]*--inno-content-control-size:/);
 		const svgFrameTsx = await readFile(new URL("./react/markdown/SvgPreviewFrame.tsx", import.meta.url), "utf8");

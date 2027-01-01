@@ -9,22 +9,20 @@
 
 /* When RTL auto-direction wraps each streaming block in a display:contents div,
  * margin on the wrapper itself is ignored by CSS layout. Put the .space-y-4
- * forwarding rule in @layer utilities at zero specificity so Tailwind utilities
- * like heading `mb-2` keep winning just as they do in static mode. Exclude
- * Streamdown's stock code block container (`dir="ltr"` directly under
- * `.inno-markdown` for bare/unknown fences); otherwise forwarding 1rem onto
- * `code-block-body` inside its flex column exposes the container background. */
+ * forwarding rule at zero specificity and exclude code blocks. "of *" keeps
+ * the minifier from producing nested :last-child selectors that invalidate
+ * the whole app when a document measurement node is appended to body. */
 @layer utilities {
-	:where(.inno-markdown > div[dir]:not([data-streamdown="code-block"]):not(:last-child) > :last-child) {
+	:where(.inno-markdown > div[dir]:not([data-streamdown="code-block"]):not(:nth-last-child(1 of *)) > :last-child) {
 		margin-block-end: 1rem;
 	}
 }
 
-.inno-markdown > div[dir]:not([data-streamdown="code-block"]):first-child > :first-child {
+.inno-markdown > div[dir]:not([data-streamdown="code-block"]):nth-child(1 of *) > :first-child {
 	margin-top: 0;
 }
 
-.inno-markdown > div[dir]:not([data-streamdown="code-block"]):last-child > :last-child {
+.inno-markdown > div[dir]:not([data-streamdown="code-block"]):nth-last-child(1 of *) > :last-child {
 	margin-bottom: 0;
 }
 

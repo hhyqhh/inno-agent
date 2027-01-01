@@ -166,9 +166,10 @@ export function buildOptimisticUserMessage(params: {
 	clientRequestId: string;
 	images?: InlineImage[];
 	attachments?: ChatAttachments;
+	channel?: string;
 	settings: InnoSettings | null | undefined;
 }): ChatMessage {
-	const { prevMessages, prompt, clientRequestId, images, attachments, settings } = params;
+	const { prevMessages, prompt, clientRequestId, images, attachments, channel, settings } = params;
 	const isManualCompactionPrompt = prompt.trim() === "/compact-now";
 	let previousModelConfig: ChatMessage["modelConfig"];
 	if (!isManualCompactionPrompt) {
@@ -196,6 +197,7 @@ export function buildOptimisticUserMessage(params: {
 			mimeType,
 		})),
 		attachments,
+		...(channel ? { channel } : {}),
 		...(currentModelConfig ? { modelConfig: currentModelConfig } : {}),
 		...(modelSwitch ? { modelSwitch } : {}),
 		transient: true,

@@ -50,9 +50,7 @@ vi.mock("../../stores/chat-store.js", () => ({
 	useChatStore: {
 		getState: () => ({
 			isSending: false,
-			jobStreaming: false,
 			cancel: vi.fn(),
-			cancelJobStream: vi.fn(),
 		}),
 	},
 }));

@@ -5,7 +5,6 @@ import { ChatFilePreviewCoordinator } from "./chat-file-preview-coordinator.js";
 import { createChatFollowUpSlice } from "./chat-followup-slice.js";
 import { createClientRequestId, lastRetryableUserMessage, withTraceMessages } from "./chat-history-helpers.js";
 import { createChatInteractionSlice } from "./chat-interaction-slice.js";
-import { ChatJobStreamAdapter } from "./chat-job-stream-adapter.js";
 import {
 	SEEN_COMPLETED_TURNS_STORAGE_KEY,
 	SEEN_UNFINISHED_TURNS_STORAGE_KEY,
@@ -67,7 +66,6 @@ export function createChatStore() {
 		 * subscribers when an immediate or flushed boundary commits.
 		 */
 		let pendingPatch: Partial<ChatStateFields> = {};
-		let jobStreamDirty = false;
 
 		let streamEvents!: ReturnType<typeof createChatStreamEventHandler>;
 		let streamController!: ReturnType<typeof createChatStreamController>;
@@ -81,19 +79,7 @@ export function createChatStore() {
 
 		const setCurrentSessionContext = (sessionId: string | null): void => {
 			currentSessionContext = sessionId;
-			jobStreamDirty = true;
 		};
-
-		const jobStreamSnapshot = (): Partial<ChatStateFields> => ({
-			jobStreaming: jobStream.streaming,
-			jobStreamSessionId: jobStream.sessionId,
-			jobStreamTrace: jobStream.trace,
-			jobStreamText: jobStream.text,
-			jobStreamStartedAt: jobStream.startedAt,
-			jobStreamError: jobStream.error,
-			jobStreamInCurrentSession: jobStream.inCurrentSession,
-			jobStreamSignal: jobStream.signal,
-		});
 
 		const commit = (extra?: Partial<ChatStateFields>): void => {
 			// Flush buffered trace deltas before reading `pendingPatch` so a direct
@@ -101,11 +87,9 @@ export function createChatStore() {
 			streamEvents?.flushPendingTraceDelta();
 			const merged: Partial<ChatStateFields> = {
 				...pendingPatch,
-				...(jobStreamDirty ? jobStreamSnapshot() : {}),
 				...extra,
 			};
 			pendingPatch = {};
-			jobStreamDirty = false;
 			if (!streamEvents?.hasPendingTraceDelta() && streamChangeTimer) {
 				clearTimeout(streamChangeTimer);
 				streamChangeTimer = null;
@@ -194,35 +178,6 @@ export function createChatStore() {
 			});
 		};
 
-		const jobStream = new ChatJobStreamAdapter({
-			getCurrentSessionId: () => currentSessionContext,
-			createClientRequestId,
-			getPendingQuestion: () => read("pendingQuestion"),
-			setPendingQuestion: (q) => stage({ pendingQuestion: q }),
-			getPendingPermission: () => read("pendingPermission"),
-			setPendingPermission: (p) => stage({ pendingPermission: p }),
-			hasAnsweredPermission: (id) => answeredPermissionIds.has(id),
-			appendMessage: (msg) => stage({ messages: [...read("messages"), msg] }),
-			removeTransientMessageByTurnId: (turnId) => {
-				const msgs = read("messages");
-				const index = msgs.findIndex((message) => message.turnId === turnId && message.transient);
-				if (index < 0) return;
-				stage({ messages: [...msgs.slice(0, index), ...msgs.slice(index + 1)] });
-			},
-			emitChange: () => {
-				jobStreamDirty = true;
-				commit();
-			},
-			scheduleStreamChange: () => {
-				jobStreamDirty = true;
-				scheduleStreamChange();
-			},
-			flushStreamChange: () => {
-				jobStreamDirty = true;
-				flushStreamChange();
-			},
-		});
-
 		const followUpSlice = createChatFollowUpSlice(runtime);
 		const queueSlice = createChatQueueSlice(runtime);
 		const interactionSlice = createChatInteractionSlice(runtime);
@@ -282,14 +237,6 @@ export function createChatStore() {
 			pendingComposerFiles: null,
 			isResumedStream: false,
 			isRestoringQuestionTurn: false,
-			jobStreaming: false,
-			jobStreamSessionId: null,
-			jobStreamTrace: [],
-			jobStreamText: "",
-			jobStreamStartedAt: null,
-			jobStreamError: "",
-			jobStreamInCurrentSession: false,
-			jobStreamSignal: null,
 			followUpQueues: new Map<string, FollowUpItem[]>(),
 			followUpPausedSessions: new Set<string>(),
 
@@ -300,41 +247,6 @@ export function createChatStore() {
 
 			bindSessionsBridge: (bridge) => {
 				sessionsBridge = bridge;
-			},
-
-			beginJobStream: (sessionId) => {
-				jobStreamDirty = true;
-				jobStream.begin(sessionId);
-			},
-
-			cancelJobStream: () => {
-				jobStream.cancel();
-			},
-
-			applyJobStreamEvent: (event) => {
-				jobStreamDirty = true;
-				jobStream.applyEvent(event);
-			},
-
-			appendJobUserMessage: (sessionId, content) => {
-				jobStreamDirty = true;
-				return jobStream.appendUserMessage(sessionId, content);
-			},
-
-			discardJobStream: () => {
-				jobStreamDirty = true;
-				jobStream.discard();
-				commit();
-			},
-
-			settleJobStreamStopped: (jobId, stoppedLabel) => {
-				jobStreamDirty = true;
-				jobStream.settleStopped(jobId, stoppedLabel);
-			},
-
-			settleJobStream: (jobId, content) => {
-				jobStreamDirty = true;
-				jobStream.settle(jobId, content);
 			},
 
 			clear: () => {

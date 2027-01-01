@@ -9,7 +9,6 @@ vi.mock("react-i18next", () => {
 	return { useTranslation: () => ({ t }) };
 });
 vi.mock("../MarkdownArtifact.js", () => ({ MarkdownArtifact: ({ content }: { content: string }) => <div>{content}</div> }));
-vi.mock("./JobStreamBubbles.js", () => ({ JobStreamBubbles: () => null }));
 vi.mock("../terminal/TerminalDrawer.js", () => ({ TerminalDrawer: () => null }));
 vi.mock("./TodoWidget.js", () => ({ TodoWidget: () => null, extractTodoTasks: () => null }));
 vi.mock("../ConversationMinimap.js", async (importOriginal) => ({
@@ -36,7 +35,7 @@ it.each(["light", "dark"])("places final cards above the time/actions in %s, aft
 				] },
 				{ role: "assistant", content: "已完成", timestamp: 3 },
 			],
-			isSending: true, isLoadingHistory: false, jobStreaming: false, jobStreamInCurrentSession: false,
+			isSending: true, isLoadingHistory: false,
 			activeTools: [], completedTools: [], pendingQuestion: null,
 		},
 		scrollRef: { current: null }, onScroll: vi.fn(), onPauseAutoScroll: vi.fn(), showLatestButton: false,
@@ -83,7 +82,7 @@ it("shows clickable file cards for non-Office generated files such as simple.svg
 					],
 				},
 			],
-			isSending: false, isLoadingHistory: false, jobStreaming: false, jobStreamInCurrentSession: false,
+			isSending: false, isLoadingHistory: false,
 			activeTools: [], completedTools: [], pendingQuestion: null,
 		},
 		scrollRef: { current: null }, onScroll: vi.fn(), onPauseAutoScroll: vi.fn(), showLatestButton: false,

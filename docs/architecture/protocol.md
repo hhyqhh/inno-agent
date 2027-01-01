@@ -34,6 +34,7 @@
 | 端点 | 用途 | 关键语义 |
 | --- | --- | --- |
 | `POST /api/chat/stream` | 发起一轮流式对话或 `/compact-now` | 必填 `prompt`、`sessionId`、`clientRequestId`；若该会话已有活跃 turn 返回 `409` |
+| `POST /api/jobs/:id/run/stream` | 手动流式执行定时 Agent 任务 | 复用同一 `TurnOrchestrator` + `StreamRegistry` 流契约（`stream_state` 起步、互动策略 `interactive`）；拒绝提醒类任务（`400`），断线重连走 `GET /api/chat/events/:id`，中止走 `POST /api/chat/:sessionId/:turnId/abort`，并在 `executeJob()` 结算后关闭 SSE |
 | `GET /api/chat/events/:id` | 订阅或断线重连 SSE 流 | 查询参数 `turnId` 与非负整数 `after`；按 `after` 重放 `StreamRegistry` 内存环形历史并接续实时推送，在 `done` / `error` / `aborted` 后结束连接 |
 | `POST /api/chat` | 非流式同步问答 | 无头调用；遇到 `ask` 权限或提问卡按 fail-closed 策略处理 |
 
@@ -60,7 +61,7 @@
 
 ### 2.3 轮中操作与崩溃恢复
 
-- **Steer / Abort**：`POST /api/chat/:sessionId/:turnId/steer`、`DELETE /api/chat/:sessionId/:turnId/steer/:steerId`、`POST /api/chat/:sessionId/:turnId/abort`、`POST /api/chat/abort`。
+- **Steer / Abort**：`POST /api/chat/:sessionId/:turnId/steer`、`DELETE /api/chat/:sessionId/:turnId/steer/:steerId`、`POST /api/chat/:sessionId/:turnId/abort`、`POST /api/chat/abort`（手动定时任务与普通对话共用同一 `turnId` 中止路径；旧 `POST /api/jobs/run/stop` 已下线）。
 - **状态与排队查询**：`GET /api/chat/queue`、`GET /api/chat/status/:sessionId`。
 - **重启恢复**：`StateDb`（`state.db`）通过 `TurnLedgerAdapter` 记录 turn 生命周期；服务重启执行 `recoverInterruptedTurns()` 将未结算 turn 标为 `interrupted`，并在历史会话中恢复待回答卡片（冷启动恢复卡片通过重新提交新 turn 消费持久化状态）。
 

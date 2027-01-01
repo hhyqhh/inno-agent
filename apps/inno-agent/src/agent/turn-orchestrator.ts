@@ -13,7 +13,7 @@ import { logger } from "../logger.js";
 import type { ChatAttachments } from "../shared/attachments.js";
 import { getAgentExecutor, type AgentExecutor } from "./executor.js";
 import { permissionBridge as defaultPermissionBridge, type PermissionBridge } from "./permission-bridge.js";
-import type { PromptRunLifecycle, PromptRunOutcome } from "./prompt-queue.js";
+import type { ExecutionLane, PromptRunOutcome } from "./prompt-queue.js";
 import { questionBridge as defaultQuestionBridge, type QuestionBridge } from "./question-bridge.js";
 import type { StreamEventCallback } from "./pi-session-runtime.js";
 import { logPiEvent } from "./turn-event-logger.js";
@@ -35,7 +35,7 @@ interface TurnPersistenceConfirmation<TMeta = undefined> {
 	metadata?: TMeta;
 }
 
-interface TrackedTurnHooks<TMeta = undefined> {
+export interface TrackedTurnHooks<TMeta = undefined> {
 	/** Called on every raw PI SDK event before it is mapped to SSE. */
 	onPiEvent?: StreamEventCallback;
 	/** Called inside onStart before publishing `stream_state: running` (e.g. refresh baseline). */
@@ -76,6 +76,8 @@ interface TrackedTurnHooks<TMeta = undefined> {
 
 export interface ExecuteTrackedTurnParams<TMeta = undefined> {
 	source: TurnSource;
+	/** Explicit scheduling lane override (defaults to `"background"` for scheduler, `"interactive"` otherwise). */
+	lane?: ExecutionLane;
 	sessionPath: string;
 	prompt: string;
 	images?: ImageContent[];
@@ -101,6 +103,7 @@ export interface ExecuteTrackedTurnParams<TMeta = undefined> {
 
 export interface ManagedTurnParams {
 	source: Exclude<TurnSource, "web">;
+	lane?: ExecutionLane;
 	sessionPath: string;
 	prompt: string;
 	images?: ImageContent[];
@@ -116,14 +119,11 @@ export interface ManagedTurnParams {
 	 */
 	conflictPolicy?: "reject" | "wait";
 	interactiveUi?: boolean;
+	/** Pre-prepared `StreamRegistry` state owned by an HTTP SSE route before streaming starts. */
+	preparedState?: SessionStreamState;
 	onPiEvent?: StreamEventCallback;
-	/**
-	 * Set when the caller already reserved the session via
-	 * `streamRegistry.acquireSessionRun()` (e.g. manual job SSE runs) and manages
-	 * its own stream lifecycle.
-	 */
-	externalSessionRun?: boolean;
-	externalLifecycle?: PromptRunLifecycle;
+	/** Optional lifecycle hooks (e.g. shared chat baseline, trace, and workspace monitor hooks). */
+	hooks?: TrackedTurnHooks;
 }
 
 export type AbortTurnResult =
@@ -167,7 +167,6 @@ export interface TurnOrchestratorDeps {
 }
 
 const DEFAULT_INTERACTIVE_TIMEOUT_MS = 30 * 60_000;
-const EXTERNAL_RUN_POLL_INTERVAL_MS = 50;
 
 /**
  * Unified turn orchestration service shared across Web chat, IM channels,
@@ -253,6 +252,7 @@ export class TurnOrchestrator {
 	): Promise<ManagedTurnResult> {
 		const {
 			source,
+			lane,
 			sessionPath,
 			prompt,
 			images,
@@ -317,7 +317,7 @@ export class TurnOrchestrator {
 				images,
 				{
 					token: state.turnId,
-					lane: source === "scheduler" ? "background" : "interactive",
+					lane: lane ?? (source === "scheduler" ? "background" : "interactive"),
 					shouldStart: () => !state.cancelRequested,
 					isCancellationRequested: () => state.cancelRequested,
 					onStart: async () => {
@@ -497,33 +497,26 @@ export class TurnOrchestrator {
 	}
 
 	/**
-	 * Wait until the given session has no active `StreamRegistry` turn or external run.
-	 * Uses event subscription (zero polling) for tracked turns and falls back to a
-	 * lightweight poll only for externally reserved runs.
+	 * Wait until the given session has no active `StreamRegistry` turn via
+	 * zero-polling event subscription.
 	 */
 	private async waitForSessionIdle(sessionId: string): Promise<void> {
-		while (this.streamRegistry.hasActiveSessionWork(sessionId)) {
+		while (true) {
 			const active = this.streamRegistry.getActiveForSession(sessionId);
-			if (active && !active.terminalEventPublished) {
-				await new Promise<void>((resolve) => {
-					let unsub: () => void = () => {};
-					unsub = this.streamRegistry.subscribe(active, active.lastEventId, (envelope) => {
-						if (["done", "error", "aborted"].includes(envelope.event.type)) {
-							unsub();
-							resolve();
-						}
-					});
-					if (active.terminalEventPublished) {
+			if (!active || active.terminalEventPublished) return;
+			await new Promise<void>((resolve) => {
+				let unsub: () => void = () => {};
+				unsub = this.streamRegistry.subscribe(active, active.lastEventId, (envelope) => {
+					if (["done", "error", "aborted"].includes(envelope.event.type)) {
 						unsub();
 						resolve();
 					}
 				});
-			} else {
-				await new Promise<void>((resolve) => {
-					const timer = setTimeout(resolve, EXTERNAL_RUN_POLL_INTERVAL_MS);
-					timer.unref();
-				});
-			}
+				if (active.terminalEventPublished) {
+					unsub();
+					resolve();
+				}
+			});
 		}
 	}
 
@@ -542,6 +535,7 @@ export class TurnOrchestrator {
 	async runManagedTurnResult(params: ManagedTurnParams): Promise<ManagedTurnResult> {
 		const {
 			source,
+			lane,
 			sessionPath,
 			prompt,
 			images,
@@ -553,42 +547,41 @@ export class TurnOrchestrator {
 			clientRequestId,
 			conflictPolicy = "wait",
 			interactiveUi = false,
+			preparedState,
 			onPiEvent,
-			externalSessionRun = false,
-			externalLifecycle,
+			hooks,
 		} = params;
 
-		// Manual job SSE endpoints already hold an `externalSessionRun` reservation
-		// and drive their own custom SSE wire protocol (`job_state` / `job_result`).
-		if (externalSessionRun) {
-			const executor = this.getExecutor();
-			const lane = source === "scheduler" ? "background" : "interactive";
-			let capturedOutcome: PromptRunOutcome | null = null;
-			const lifecycleWithLane: PromptRunLifecycle = {
-				...externalLifecycle,
-				lane: externalLifecycle?.lane ?? lane,
-				onFinish: async (outcome) => {
-					capturedOutcome = outcome;
-					await externalLifecycle?.onFinish(outcome);
-				},
-				onFinalizeFailure: async (outcome, error) => {
-					capturedOutcome = outcome;
-					await externalLifecycle?.onFinalizeFailure(outcome, error);
-				},
-			};
-			// Always use `runPromptStreamingInSession` so `lifecycleWithLane`
-			// (lane + outcome capture) applies even when `onPiEvent` is omitted.
-			const output = await executor.runPromptStreamingInSession(
+		const trackedHooks: TrackedTurnHooks | undefined = hooks
+			? (onPiEvent
+				? {
+					...hooks,
+					onPiEvent: (event) => {
+						onPiEvent(event);
+						hooks.onPiEvent?.(event);
+					},
+				}
+				: hooks)
+			: (onPiEvent ? { onPiEvent } : undefined);
+
+		const runWithState = (state: SessionStreamState): Promise<ManagedTurnResult> =>
+			this.executeTrackedTurnResult(state, {
+				source,
+				lane,
 				sessionPath,
 				prompt,
-				onPiEvent ?? (() => {}),
 				images,
-				lifecycleWithLane,
-				cwdOverride,
+				cwdOverride: cwdOverride || workspaceRoot || undefined,
 				imageFallbackPrompt,
 				attachmentContext,
-			);
-			return outcomeToManagedResult(capturedOutcome, output);
+				interactiveUi,
+				rethrowOnError: true,
+				rescueInterruptedTurn: true,
+				hooks: trackedHooks,
+			});
+
+		if (preparedState) {
+			return runWithState(preparedState);
 		}
 
 		const sessionId = basename(sessionPath);
@@ -610,19 +603,7 @@ export class TurnOrchestrator {
 				baselineSessionRevision: "managed",
 			});
 
-			return this.executeTrackedTurnResult(state, {
-				source,
-				sessionPath,
-				prompt,
-				images,
-				cwdOverride: cwdOverride || workspaceRoot || undefined,
-				imageFallbackPrompt,
-				attachmentContext,
-				interactiveUi,
-				rethrowOnError: true,
-				rescueInterruptedTurn: true,
-				hooks: onPiEvent ? { onPiEvent } : undefined,
-			});
+			return runWithState(state);
 		};
 
 		if (conflictPolicy !== "wait") {

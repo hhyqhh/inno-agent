@@ -171,7 +171,7 @@ export class WorkerPoolExecutor implements AgentExecutor {
 		const onStartupAbort = () => preQueue.abort(startup.signal.reason);
 		startup.signal.addEventListener("abort", onStartupAbort, { once: true });
 		let startedInSessionQueue = false;
-		this.turns.registerPending(turnId, startup, sessionId);
+		this.turns.registerPending(turnId, startup);
 		return this.sessions.enqueueTurn(
 			sessionId,
 			() => {
@@ -250,10 +250,6 @@ export class WorkerPoolExecutor implements AgentExecutor {
 
 	cancelSteerForTurnToken(token: string, steerId: string): Promise<boolean> {
 		return this.turns.cancelSteer(token, steerId);
-	}
-
-	async abortJobPromptInSession(sessionPath: string): Promise<boolean> {
-		return this.turns.abortJob(sessionIdFromPath(sessionPath));
 	}
 
 	callSubagentRpc(sessionId: string, sessionPath: string, method: SubagentRpcMethod, params?: Record<string, unknown>, opts?: { timeoutMs?: number }): Promise<SubagentRpcResult> {

@@ -21,4 +21,9 @@
 
 ## 未发布变更（Unreleased）
 
-暂无新增待发布条目。引入外部可感知破坏性变更时，请在同一 PR 中补充到本节。
+### manual-job-stream-unified-sse
+
+- **变更**：`POST /api/jobs/:id/run/stream` 收敛到对话主干道的 `StreamEventEnvelope`（以 `stream_state: queued` 起步，携带 `turnId` 与 `clientRequestId`），移除自定义 `job_state` / `job_result` SSE 事件与 `POST /api/jobs/run/stop` 接口，取消统一改走 `POST /api/chat/:sessionId/:turnId/abort`，断线重连改走 `GET /api/chat/events/:id`；提醒类任务（`push_reminder` / `check_in_reminder`）调用 `/run/stream` 返回 `400`。同时用户主动停止定时任务时不再误记成功，改为落盘 `status: "error"`（`aborted: true`、`CheckInStore` 记 `"error"` 可重试）。
+- **影响面**：HTTP / SSE 契约与 Web 前端状态订阅（`apps/inno-agent/web` 及直接消费 `/api/jobs/:id/run/stream` 的客户端）。
+- **迁移操作**：使用仓库配套前端构建产物无需额外配置；外部调用方若直接消费 `POST /api/jobs/:id/run/stream`，需按标准 `StreamEventEnvelope` 解析事件，并在终止时改用 `POST /api/chat/:sessionId/:turnId/abort`（提醒类任务继续使用 `POST /api/jobs/:id/run`）。
+- **参考**：[protocol.md](../architecture/protocol.md)、[memory-and-scheduler.md](../architecture/memory-and-scheduler.md)。

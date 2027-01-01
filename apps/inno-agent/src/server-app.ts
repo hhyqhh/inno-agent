@@ -473,10 +473,15 @@ export function createServerApp(options: ServerAppOptions): ServerApp {
 		},
 		workspaceExists: (workspaceId) => Boolean(workspaceRegistry.getWorkspace(workspaceId)),
 		recordJobRunSession: sessionMetaStore.recordJobRunSession,
-		abortJobRun: async (sessionId) => {
-			const sessionPath = await sessionFileFromIdAsync(paths.sessionDir, sessionId);
-			if (!sessionPath || !await fileExistsAsync(sessionPath)) return false;
-			return getAgentExecutor().abortJobPromptInSession(sessionPath);
+		turnSessionDeps: {
+			get workspaceRegistry() { return workspaceRegistry; },
+			dataDir,
+			maybeAutoGenerateTopic: sessionMetaStore.maybeAutoGenerateTopic,
+			parseSessionFile,
+			parseSessionFileAsync: (filePath) => parseSessionFileAsync(dataDir, filePath),
+			parseSessionSummaryAsync: (filePath) => parseSessionSummaryCachedAsync(dataDir, filePath),
+			sessionRevision,
+			sessionRevisionAsync,
 		},
 	};
 	const btwCtx: BtwRouteContext = {

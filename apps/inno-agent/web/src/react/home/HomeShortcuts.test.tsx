@@ -38,7 +38,6 @@ vi.mock("../../api/jobs.js", () => ({
 	createJob: (...args: unknown[]) => mockCreateJob(...args),
 	updateJob: vi.fn(),
 	deleteJob: vi.fn(),
-	streamJobRun: vi.fn(),
 	completeReminder: (...args: unknown[]) => mockCompleteReminder(...args),
 	undoCompleteReminder: (...args: unknown[]) => mockUndoCompleteReminder(...args),
 }));

@@ -4,6 +4,7 @@ import { ArrowUpDown, CalendarClock, Plus, RefreshCw, X } from "lucide-react";
 import { useShallow } from "zustand/react/shallow";
 import { useChatStore } from "../stores/chat-store.js";
 import { useJobsStore } from "../stores/jobs-store.js";
+import { useSessionsStore } from "../stores/sessions-store.js";
 import { useWorkspacesStore } from "../stores/workspaces-store.js";
 import { skipOccurrence } from "../api/checkins.js";
 import { listJobRuns, runJob } from "../api/jobs.js";
@@ -145,9 +146,9 @@ export function JobsPanel() {
 			isLoading: s.isLoading,
 			hasLoaded: s.hasLoaded,
 			runningJobId: s.runningJobId,
+			runningJobSessionId: s.runningJobSessionId,
 		})),
 	);
-	const jobStreaming = useChatStore((s) => s.jobStreaming);
 
 	const allWorkspaces = useWorkspacesStore((s) => s.workspaces);
 	const workspacesHasLoaded = useWorkspacesStore((s) => s.hasLoaded);
@@ -315,7 +316,17 @@ export function JobsPanel() {
 
 	const handleOpenDetail = useCallback((target: ScheduledJob) => setDetailJobId(target.id), []);
 	const handleRunItem = useCallback((target: ScheduledJob) => { void handleRunJob(target); }, [handleRunJob]);
-	const handleStopJobStream = useCallback(() => useChatStore.getState().cancelJobStream(), []);
+	const handleStopJobStream = useCallback(() => {
+		const chat = useChatStore.getState();
+		const runningSessionId = useJobsStore.getState().runningJobSessionId;
+		if (chat.isSending && runningSessionId && useSessionsStore.getState().currentSessionId === runningSessionId) {
+			chat.cancel();
+			return;
+		}
+		if (runningSessionId) {
+			void useJobsStore.getState().abortJobSession(runningSessionId);
+		}
+	}, []);
 	const handleSkipItem = useCallback((target: ScheduledJob, occ: CheckInOccurrence) => { void handleSkipJobSlot(target, occ); }, [handleSkipJobSlot]);
 	const handleEditItem = useCallback((target: ScheduledJob) => jobFormRef.current?.openEdit(target), []);
 	const handleToggleItem = useCallback((target: ScheduledJob, enabled: boolean) => { void useJobsStore.getState().update(target.id, { enabled }); }, []);
@@ -665,7 +676,7 @@ export function JobsPanel() {
 														actionableOccurrence={item.actionableOccurrence}
 														displayStatus={displayStatus}
 														isRunning={state.runningJobId === item.job.id}
-														canStop={state.runningJobId === item.job.id && jobStreaming}
+														canStop={state.runningJobId === item.job.id && Boolean(state.runningJobSessionId)}
 														isSkipping={skippingJobId === item.job.id}
 														onOpenDetail={handleOpenDetail}
 														onRun={handleRunItem}

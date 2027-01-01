@@ -1,7 +1,8 @@
 import { ApiError } from "../api/client.js";
 import { abortChat, getChatStatus, streamChat, streamSessionEvents, type InlineImage } from "../api/chat.js";
+import { streamJobRun } from "../api/jobs.js";
 import { getSession } from "../api/sessions.js";
-import type { ChatAttachments, ChatStreamEvent, StreamEventEnvelope, StreamSnapshot } from "../types/chat.js";
+import type { ChatAttachments, ChatStreamEvent, StreamEventEnvelope } from "../types/chat.js";
 import { delay } from "../utils/chat-tool-stream.js";
 import { setLruMap, touchLruMap } from "../utils/bounded-cache.js";
 import {
@@ -21,18 +22,24 @@ import {
 	type ChatStoreRuntimeContext,
 	type TerminalChatStreamEvent,
 } from "./chat-store-types.js";
+import {
+	RECONNECT_DELAYS_MS,
+	bindOwnerFromStatusWithBackoff,
+	hasPersistedTurnInSession,
+	reloadCanonicalHistoryWithBackoff,
+	terminalFromSnapshot,
+} from "./chat-stream-recovery.js";
 import { useNotebookStore } from "./notebook-store.js";
 import { useSettingsStore } from "./settings-store.js";
 
 const QUESTION_REPLAY_TIMEOUT_MS = 5_000;
-const RECONNECT_DELAYS_MS = [250, 500, 1_000, 2_000] as const;
 
 /** A stream with no events for this long after a page resume is presumed dead. */
 const STREAM_STALE_AFTER_RESUME_MS = 10_000;
 
 type StreamControllerActions = Pick<
 	ChatState,
-	"send" | "resumeStream" | "cancel" | "detach" | "retry" | "reconnect" | "handleAppResume"
+	"send" | "runJobStream" | "resumeStream" | "cancel" | "detach" | "retry" | "reconnect" | "handleAppResume"
 >;
 
 interface ChatStreamControllerHost {
@@ -76,21 +83,15 @@ export function createChatStreamController(host: ChatStreamControllerHost): {
 		activeOwner === owner && activeOwner.generation === owner.generation;
 
 	const bindOwnerFromStatus = async (owner: ActiveStreamOwner): Promise<boolean> => {
-		for (let attempt = 0; attempt < RECONNECT_DELAYS_MS.length; attempt++) {
-			if (!owns(owner)) return false;
-			try {
-				const status = await getChatStatus(owner.sessionId);
-				if (status.stream?.clientRequestId === owner.clientRequestId) {
-					owner.turnId = status.stream.turnId;
-					owner.baselineMessageCount = status.stream.baselineMessageCount;
-					return true;
-				}
-			} catch {
-				// A just-submitted request may not be visible yet; retry below.
-			}
-			if (attempt < RECONNECT_DELAYS_MS.length - 1) await delay(RECONNECT_DELAYS_MS[attempt]);
-		}
-		return false;
+		const matched = await bindOwnerFromStatusWithBackoff(
+			owner.sessionId,
+			owner.clientRequestId,
+			() => owns(owner),
+		);
+		if (!matched || !owns(owner)) return false;
+		owner.turnId = matched.turnId;
+		owner.baselineMessageCount = matched.baselineMessageCount;
+		return true;
 	};
 
 	const publishResumedQuestionTurn = (owner: ActiveStreamOwner): void => {
@@ -164,80 +165,20 @@ export function createChatStreamController(host: ChatStreamControllerHost): {
 		runtime.commit({ messages: mergeCanonicalMessages(runtime.read("messages"), history) });
 	};
 
-	const terminalFromSnapshot = (stream: StreamSnapshot): TerminalChatStreamEvent | null => {
-		if (stream.status === "completed") {
-			if (
-				stream.persisted === true
-				&& typeof stream.finalMessageCount === "number"
-				&& typeof stream.finalSessionRevision === "string"
-			) {
-				return {
-					type: "done",
-					fullText: "",
-					persisted: true,
-					finalMessageCount: stream.finalMessageCount,
-					finalSessionRevision: stream.finalSessionRevision,
-				};
-			}
-			return {
-				type: "error",
-				message: "最终记录尚未确认",
-				persisted: false,
-				finalMessageCount: stream.finalMessageCount,
-				finalSessionRevision: stream.finalSessionRevision,
-			};
-		}
-		if (stream.status === "aborted") {
-			return {
-				type: "aborted",
-				message: "任务已停止",
-				persisted: stream.persisted,
-				finalMessageCount: stream.finalMessageCount,
-				finalSessionRevision: stream.finalSessionRevision,
-			};
-		}
-		if (stream.status === "error") {
-			return {
-				type: "error",
-				message: "任务执行失败",
-				persisted: stream.persisted,
-				finalMessageCount: stream.finalMessageCount,
-				finalSessionRevision: stream.finalSessionRevision,
-			};
-		}
-		return null;
-	};
-
-	const hasPersistedTurnInSession = (
-		owner: ActiveStreamOwner,
-		session: Awaited<ReturnType<typeof getSession>>,
-	): boolean => {
-		const baseline = owner.baselineMessageCount ?? 0;
-		if (session.messageCount >= baseline + 2) return true;
-		return session.messages.slice(baseline).some((message) => message.role === "assistant");
-	};
-
 	const reloadCanonicalHistory = async (
 		owner: ActiveStreamOwner,
 		finalMessageCount?: number,
 		finalRevision?: string,
 	): Promise<boolean> => {
-		for (let attempt = 0; attempt < RECONNECT_DELAYS_MS.length; attempt++) {
-			try {
-				const session = await getSession(owner.sessionId);
-				if (!owns(owner)) return false;
-				const countMatches = finalMessageCount !== undefined && session.messageCount >= finalMessageCount;
-				const revisionMatches = Boolean(finalRevision) && session.sessionRevision === finalRevision;
-				if (countMatches || revisionMatches) {
-					applyCanonicalSessionHistory(session.messages);
-					return true;
-				}
-			} catch {
-				// The JSONL write may not be visible to this request yet.
-			}
-			if (attempt < RECONNECT_DELAYS_MS.length - 1) await delay(RECONNECT_DELAYS_MS[attempt]);
-		}
-		return false;
+		const messages = await reloadCanonicalHistoryWithBackoff({
+			sessionId: owner.sessionId,
+			finalMessageCount,
+			finalRevision,
+			shouldContinue: () => owns(owner),
+		});
+		if (!messages || !owns(owner)) return false;
+		applyCanonicalSessionHistory(messages);
+		return true;
 	};
 
 	const recoverAndFinalizeOwner = async (owner: ActiveStreamOwner, fallbackMessage: string): Promise<void> => {
@@ -275,7 +216,7 @@ export function createChatStreamController(host: ChatStreamControllerHost): {
 		try {
 			const session = await getSession(owner.sessionId);
 			if (!owns(owner)) return;
-			if (hasPersistedTurnInSession(owner, session)) {
+			if (hasPersistedTurnInSession(owner.baselineMessageCount, session)) {
 				applyCanonicalSessionHistory(session.messages);
 				finalizeOwner(owner);
 				return;
@@ -460,6 +401,165 @@ export function createChatStreamController(host: ChatStreamControllerHost): {
 		}
 	};
 
+	const runOwnedStream = async (params: {
+		targetSessionId: string;
+		prompt: string;
+		images?: InlineImage[];
+		attachments?: ChatAttachments;
+		channel?: string;
+		openStream: (clientRequestId: string, signal: AbortSignal) => AsyncGenerator<StreamEventEnvelope>;
+		onEventEnvelope?: (envelope: StreamEventEnvelope) => void;
+		rethrowPreStartError?: boolean;
+	}): Promise<void> => {
+		const {
+			targetSessionId,
+			prompt,
+			images,
+			attachments,
+			channel,
+			openStream,
+			onEventEnvelope,
+			rethrowPreStartError = false,
+		} = params;
+		host.setCurrentSessionContext(targetSessionId);
+		if (runtime.pendingSendBySession.delete(targetSessionId)) {
+			runtime.stage({ pendingBlockedSessionIds: new Set(runtime.pendingSendBySession.keys()) });
+		}
+		setLruMap(host.retryInputBySession, targetSessionId, { prompt, images, attachments }, CHAT_RETRY_INPUT_CACHE_LIMIT);
+		const clientRequestId = createClientRequestId();
+		const prevMessages = runtime.read("messages");
+		const nextMessages = [
+			...prevMessages,
+			buildOptimisticUserMessage({
+				prevMessages,
+				prompt,
+				clientRequestId,
+				images,
+				attachments,
+				channel,
+				settings: useSettingsStore.getState().settings,
+			}),
+		];
+		host.resetTransientStreamState();
+		wikiInvalidated = false;
+		const controller = new AbortController();
+		const owner: ActiveStreamOwner = {
+			sessionId: targetSessionId,
+			clientRequestId,
+			turnId: null,
+			generation: ++ownerGeneration,
+			baselineMessageCount: prevMessages.filter((message) => !message.transient).length,
+			controller,
+			lastAppliedEventId: 0,
+			cancellationRequested: false,
+			phase: "submitting",
+		};
+		activeOwner = owner;
+		lastStreamActivityAt = Date.now();
+		host.setStreamingActivity("等待执行");
+		runtime.commit({
+			messages: nextMessages,
+			queueBlocker: null,
+			blockerResolved: false,
+			lastUserPrompt: prompt,
+			lastImages: images,
+			isSending: true,
+			isResumedStream: false,
+			isRestoringQuestionTurn: false,
+		});
+
+		try {
+			const stream = openStream(owner.clientRequestId, controller.signal);
+			liveStreamConnection = { owner, controller };
+			try {
+				for await (const envelope of stream) {
+					onEventEnvelope?.(envelope);
+					await handleStreamEnvelope(owner, envelope);
+				}
+			} finally {
+				if (liveStreamConnection?.controller === controller) liveStreamConnection = null;
+			}
+			// `readSSEStream` returns cleanly when aborted (e.g. superseded by
+			// `handleAppResume -> reconnectOwner`), so check local `controller.signal`.
+			if (owns(owner) && !controller.signal.aborted && !owner.terminalEvent) {
+				await reconnectOwner(owner, new Error("实时连接提前结束"));
+			}
+		} catch (err) {
+			if (!owns(owner) || controller.signal.aborted || owner.terminalEvent) return;
+			if (err instanceof ApiError && err.status === 409 && err.data?.error === "session_busy") {
+				const blocking = err.data.blocking as { sessionId?: string; turnId?: string; questionPending?: boolean } | undefined;
+				if (blocking?.sessionId && blocking.turnId) {
+					// Keep the user's optimistic message visible in this session and
+					// persist it per-session so navigating away to check/answer the
+					// blocking session and returning does not blank out this chat.
+					const currentMessages = runtime.read("messages");
+					const optimisticMsg = currentMessages[currentMessages.length - 1];
+					const blockerInfo = {
+						sessionId: blocking.sessionId,
+						turnId: blocking.turnId,
+						questionPending: blocking.questionPending === true,
+					};
+					activeOwner = null;
+					host.resetTransientStreamState();
+					if (optimisticMsg && optimisticMsg.role === "user") {
+						runtime.pendingSendBySession.set(targetSessionId, {
+							prompt,
+							images,
+							sessionId: targetSessionId,
+							attachments,
+							blocking: blockerInfo,
+							message: optimisticMsg,
+						});
+					}
+					runtime.commit({
+						isSending: false,
+						canReconnect: false,
+						isResumedStream: false,
+						isRestoringQuestionTurn: false,
+						queueBlocker: blockerInfo,
+						blockerResolved: false,
+						pendingBlockedSessionIds: new Set(runtime.pendingSendBySession.keys()),
+					});
+					void runtime.get().refreshQueue();
+					return;
+				}
+			}
+			if (rethrowPreStartError && err instanceof ApiError && err.status >= 400 && err.status < 500) {
+				activeOwner = null;
+				host.resetTransientStreamState();
+				runtime.commit({
+					messages: prevMessages,
+					isSending: false,
+					canReconnect: false,
+					isResumedStream: false,
+					isRestoringQuestionTurn: false,
+				});
+				throw err;
+			}
+			const bound = await bindOwnerFromStatus(owner);
+			if (!owns(owner)) return;
+			if (!bound) {
+				if (rethrowPreStartError) {
+					activeOwner = null;
+					host.resetTransientStreamState();
+					runtime.commit({
+						messages: prevMessages,
+						isSending: false,
+						canReconnect: false,
+						isResumedStream: false,
+						isRestoringQuestionTurn: false,
+					});
+					throw err;
+				}
+				const message = err instanceof Error ? err.message : "提交请求失败";
+				materializeTransientTurn(owner, message);
+				finalizeOwner(owner);
+				return;
+			}
+			await reconnectOwner(owner, err);
+		}
+	};
+
 	const actions: StreamControllerActions = {
 		send: async (prompt, images, sessionIdOverride, attachments, options) => {
 			if ((!prompt.trim() && !images?.length && !hasAttachmentFiles(attachments)) || runtime.get().isSending) return;
@@ -467,123 +567,31 @@ export function createChatStreamController(host: ChatStreamControllerHost): {
 				? (runtime.getSessionsBridge()?.currentSessionId ?? null)
 				: sessionIdOverride;
 			if (!targetSessionId || runtime.get().isSending) return;
-
-			host.setCurrentSessionContext(targetSessionId);
-			if (runtime.pendingSendBySession.delete(targetSessionId)) {
-				runtime.stage({ pendingBlockedSessionIds: new Set(runtime.pendingSendBySession.keys()) });
-			}
-			setLruMap(host.retryInputBySession, targetSessionId, { prompt, images, attachments }, CHAT_RETRY_INPUT_CACHE_LIMIT);
-			const clientRequestId = createClientRequestId();
-			const prevMessages = runtime.read("messages");
-			const nextMessages = [
-				...prevMessages,
-				buildOptimisticUserMessage({
-					prevMessages,
-					prompt,
-					clientRequestId,
-					images,
-					attachments,
-					settings: useSettingsStore.getState().settings,
-				}),
-			];
-			host.resetTransientStreamState();
-			wikiInvalidated = false;
-			const controller = new AbortController();
-			const owner: ActiveStreamOwner = {
-				sessionId: targetSessionId,
-				clientRequestId,
-				turnId: null,
-				generation: ++ownerGeneration,
-				baselineMessageCount: prevMessages.filter((message) => !message.transient).length,
-				controller,
-				lastAppliedEventId: 0,
-				cancellationRequested: false,
-				phase: "submitting",
-			};
-			activeOwner = owner;
-			lastStreamActivityAt = Date.now();
-			host.setStreamingActivity("等待执行");
-			runtime.commit({
-				messages: nextMessages,
-				queueBlocker: null,
-				blockerResolved: false,
-				lastUserPrompt: prompt,
-				lastImages: images,
-				isSending: true,
-				isResumedStream: false,
-				isRestoringQuestionTurn: false,
+			await runOwnedStream({
+				targetSessionId,
+				prompt,
+				images,
+				attachments,
+				openStream: (clientRequestId, signal) => options?.takeover || options?.disableGenerativeUi
+					? streamChat(prompt, targetSessionId, clientRequestId, signal, images, attachments, options)
+					: streamChat(prompt, targetSessionId, clientRequestId, signal, images, attachments),
 			});
-
-			try {
-				const stream = options?.takeover || options?.disableGenerativeUi
-					? streamChat(prompt, targetSessionId, owner.clientRequestId, controller.signal, images, attachments, options)
-					: streamChat(prompt, targetSessionId, owner.clientRequestId, controller.signal, images, attachments);
-				liveStreamConnection = { owner, controller };
-				try {
-					for await (const envelope of stream) {
-						await handleStreamEnvelope(owner, envelope);
-					}
-				} finally {
-					if (liveStreamConnection?.controller === controller) liveStreamConnection = null;
-				}
-				// `readSSEStream` returns cleanly when aborted (e.g. superseded by
-				// `handleAppResume -> reconnectOwner`), so check local `controller.signal`.
-				if (owns(owner) && !controller.signal.aborted && !owner.terminalEvent) {
-					await reconnectOwner(owner, new Error("实时连接提前结束"));
-				}
-			} catch (err) {
-				if (!owns(owner) || controller.signal.aborted || owner.terminalEvent) return;
-				if (err instanceof ApiError && err.status === 409 && err.data?.error === "session_busy") {
-					const blocking = err.data.blocking as { sessionId?: string; turnId?: string; questionPending?: boolean } | undefined;
-					if (blocking?.sessionId && blocking.turnId) {
-						// Keep the user's optimistic message visible in this session and
-						// persist it per-session so navigating away to check/answer the
-						// blocking session and returning does not blank out this chat.
-						const currentMessages = runtime.read("messages");
-						const optimisticMsg = currentMessages[currentMessages.length - 1];
-						const blockerInfo = {
-							sessionId: blocking.sessionId,
-							turnId: blocking.turnId,
-							questionPending: blocking.questionPending === true,
-						};
-						activeOwner = null;
-						host.resetTransientStreamState();
-						if (optimisticMsg && optimisticMsg.role === "user") {
-							runtime.pendingSendBySession.set(targetSessionId, {
-								prompt,
-								images,
-								sessionId: targetSessionId,
-								attachments,
-								blocking: blockerInfo,
-								message: optimisticMsg,
-							});
-						}
-						runtime.commit({
-							isSending: false,
-							canReconnect: false,
-							isResumedStream: false,
-							isRestoringQuestionTurn: false,
-							queueBlocker: blockerInfo,
-							blockerResolved: false,
-							pendingBlockedSessionIds: new Set(runtime.pendingSendBySession.keys()),
-						});
-						void runtime.get().refreshQueue();
-						return;
-					}
-				}
-				const bound = await bindOwnerFromStatus(owner);
-				if (!owns(owner)) return;
-				if (!bound) {
-					const message = err instanceof Error ? err.message : "提交请求失败";
-					materializeTransientTurn(owner, message);
-					finalizeOwner(owner);
-					return;
-				}
-				await reconnectOwner(owner, err);
-			}
 		},
 
-		resumeStream: async (sessionId, snapshot, historyMessages) => {
+		runJobStream: async ({ jobId, prompt, sessionId, occurrenceId, onEventEnvelope }) => {
+			if (!sessionId || runtime.get().isSending) return;
+			await runOwnedStream({
+				targetSessionId: sessionId,
+				prompt,
+				channel: "scheduler",
+				rethrowPreStartError: true,
+				onEventEnvelope,
+				openStream: (clientRequestId, signal) =>
+					streamJobRun(jobId, sessionId, clientRequestId, signal, occurrenceId),
+			});
+		},
+
+		resumeStream: async (sessionId, snapshot, historyMessages, options) => {
 			if (runtime.get().isSending) return;
 			const generationAtStart = ownerGeneration;
 			const sessionAtStart = runtime.getCurrentSessionContext();
@@ -592,7 +600,27 @@ export function createChatStreamController(host: ChatStreamControllerHost): {
 			if (!snapshot && (runtime.get().isSending || ownerGeneration !== generationAtStart || (sessionAtStart !== null && currentContext !== sessionAtStart && currentContext !== sessionId))) {
 				return;
 			}
-			if (!stream || !["queued", "running"].includes(stream.status)) return;
+			const expectedTurnId = options?.expectedTurnId;
+			if (!stream || (expectedTurnId && stream.turnId !== expectedTurnId)) {
+				if (expectedTurnId) {
+					try {
+						const session = await getSession(sessionId);
+						const activeCtx = runtime.getCurrentSessionContext();
+						if (runtime.get().isSending || ownerGeneration !== generationAtStart || (activeCtx !== null && activeCtx !== sessionId)) {
+							return;
+						}
+						runtime.commit({
+							isLoadingHistory: false,
+							messages: withTraceMessages(session.messages),
+						});
+					} catch {
+						// Best-effort history refresh.
+					}
+				}
+				return;
+			}
+			const isTerminalStatus = stream.status === "completed" || stream.status === "aborted" || stream.status === "error";
+			if (!isTerminalStatus && stream.status !== "queued" && stream.status !== "running") return;
 			if (!Number.isInteger(stream.baselineMessageCount) || stream.baselineMessageCount < 0) {
 				runtime.set({ streamingError: "该任务缺少恢复基线，无法安全恢复实时内容" });
 				return;
@@ -612,7 +640,7 @@ export function createChatStreamController(host: ChatStreamControllerHost): {
 				lastAppliedEventId: 0,
 				replayUntilEventId: stream.lastEventId > 0 ? stream.lastEventId : undefined,
 				cancellationRequested: stream.cancelRequested,
-				phase: "reconnecting",
+				phase: isTerminalStatus ? "reloading_history" : "reconnecting",
 			};
 			activeOwner = owner;
 			lastStreamActivityAt = Date.now();
@@ -621,7 +649,7 @@ export function createChatStreamController(host: ChatStreamControllerHost): {
 			// its prompt before replay mounts a processing row, then shifts the
 			// viewport again when the trace and questionnaire arrive.
 			let restoringQuestionTurn = false;
-			if (stream.pendingQuestion && !runtime.answeredQuestionIds.has(stream.pendingQuestion.questionId) && owner.replayUntilEventId) {
+			if (!isTerminalStatus && stream.pendingQuestion && !runtime.answeredQuestionIds.has(stream.pendingQuestion.questionId) && owner.replayUntilEventId) {
 				restoringQuestionTurn = true;
 				owner.questionReplay = {
 					messages: resumedMessages,
@@ -635,12 +663,22 @@ export function createChatStreamController(host: ChatStreamControllerHost): {
 			runtime.commit({
 				...(historyMessages ? { isLoadingHistory: false } : {}),
 				...(restoringQuestionTurn ? {} : { messages: resumedMessages }),
-				streamingStartedAt: stream.status === "running" ? stream.startedAt ?? new Date().toISOString() : null,
+				streamingStartedAt: stream.status === "running" || isTerminalStatus ? stream.startedAt ?? new Date().toISOString() : null,
 				isSending: true,
 				isResumedStream: true,
 				isRestoringQuestionTurn: restoringQuestionTurn,
-				streamingActivity: stream.status === "queued" ? "等待执行" : "正在恢复生成",
+				streamingActivity: stream.status === "queued"
+					? "等待执行"
+					: isTerminalStatus
+						? "正在恢复结果"
+						: "正在恢复生成",
 			});
+
+			const snapshotTerminal = isTerminalStatus ? terminalFromSnapshot(stream) : null;
+			if (isTerminalStatus && stream.lastEventId <= 0 && snapshotTerminal) {
+				await handleTerminal(owner, snapshotTerminal);
+				return;
+			}
 
 			try {
 				liveStreamConnection = { owner, controller };
@@ -652,11 +690,19 @@ export function createChatStreamController(host: ChatStreamControllerHost): {
 					if (liveStreamConnection?.controller === controller) liveStreamConnection = null;
 				}
 				if (owns(owner) && !controller.signal.aborted && !owner.terminalEvent) {
-					await reconnectOwner(owner, new Error("恢复连接提前结束"));
+					if (snapshotTerminal) {
+						await handleTerminal(owner, snapshotTerminal);
+					} else {
+						await reconnectOwner(owner, new Error("恢复连接提前结束"));
+					}
 				}
 			} catch (err) {
 				if (owns(owner) && !controller.signal.aborted && !owner.terminalEvent) {
-					await reconnectOwner(owner, err);
+					if (snapshotTerminal) {
+						await handleTerminal(owner, snapshotTerminal);
+					} else {
+						await reconnectOwner(owner, err);
+					}
 				}
 			} finally {
 				// Only clear `replayUntilEventId` if this connection was not aborted

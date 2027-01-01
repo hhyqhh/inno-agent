@@ -2,7 +2,7 @@ import type { ImageContent } from "@earendil-works/pi-ai";
 import { DEFAULT_STEER_TIMEOUT_MS, type WorkerRecord } from "../worker/worker-types.js";
 
 type TurnTarget =
-	| { kind: "pending"; sessionId: string; controller: AbortController }
+	| { kind: "pending"; controller: AbortController }
 	| { kind: "active"; worker: WorkerRecord };
 
 /** Routes control requests from acquisition through dispatch, completion or worker exit. */
@@ -11,8 +11,8 @@ export class TurnController {
 
 	constructor(private readonly steerTimeoutMs = DEFAULT_STEER_TIMEOUT_MS) {}
 
-	readonly registerPending = (turnId: string, controller: AbortController, sessionId = ""): void => {
-		this.targets.set(turnId, { kind: "pending", sessionId, controller });
+	readonly registerPending = (turnId: string, controller: AbortController): void => {
+		this.targets.set(turnId, { kind: "pending", controller });
 	};
 
 	readonly clearPending = (turnId: string): void => {
@@ -58,22 +58,6 @@ export class TurnController {
 			return true;
 		}
 		return this.abortActive(turnId, "cancelled");
-	}
-
-	abortJob(sessionId: string): boolean {
-		if (!sessionId) return false;
-		let aborted = false;
-		for (const target of this.targets.values()) {
-			if (target.kind === "pending" && target.sessionId === sessionId && !target.controller.signal.aborted) {
-				target.controller.abort("job_aborted");
-				aborted = true;
-			}
-		}
-		const turnId = this.activeTurnId(sessionId);
-		if (turnId !== undefined && this.abortActive(turnId, "job_aborted")) {
-			aborted = true;
-		}
-		return aborted;
 	}
 
 	private abortActive(turnId: string, reason: "cancelled" | "job_aborted"): boolean {

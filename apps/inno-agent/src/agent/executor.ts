@@ -71,7 +71,6 @@ export interface AgentExecutor {
 	abortPromptForTurnToken(token: string): Promise<boolean>;
 	steerPromptForTurnToken(token: string, prompt: string, images?: ImageContent[], attachmentContext?: string, steerId?: string): Promise<boolean>;
 	cancelSteerForTurnToken(token: string, steerId: string): Promise<boolean>;
-	abortJobPromptInSession(sessionPath: string): Promise<boolean>;
 	callSubagentRpc?(
 		sessionId: string,
 		sessionPath: string,
@@ -130,10 +129,6 @@ class IdleAgentExecutor implements AgentExecutor {
 	}
 
 	async cancelSteerForTurnToken(): Promise<boolean> {
-		return false;
-	}
-
-	async abortJobPromptInSession(): Promise<boolean> {
 		return false;
 	}
 

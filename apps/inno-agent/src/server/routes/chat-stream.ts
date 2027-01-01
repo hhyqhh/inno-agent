@@ -6,19 +6,13 @@ import { getTurnOrchestrator, TurnConflictError } from "../../agent/turn-orchest
 import {
 	clearDisableGenerativeUi,
 	markDisableGenerativeUi,
-	resolveTurnAssistantIndex,
 	streamRegistry,
 	type SessionStreamState,
 } from "../../chat/stream-registry.js";
-import { createWorkspaceChangeMonitor } from "../../chat/workspace-change-monitor.js";
 import { logger } from "../../logger.js";
 import { hasChatAttachments } from "../../shared/attachments.js";
 import { buildInlineSkillsContextAsync } from "../../shared/inline-skills.js";
-import {
-	withoutPendingSessionQuestion,
-	type SessionMessageSummary,
-	type SessionSummary,
-} from "../../shared/session-model.js";
+import { withoutPendingSessionQuestion } from "../../shared/session-model.js";
 import {
 	buildAttachmentContext,
 	parseChatAttachments,
@@ -26,24 +20,18 @@ import {
 } from "../attachments.js";
 import { recordSessionAttachmentsAsync } from "../attachments-store.js";
 import {
-	evaluateCompactionPersistence,
-	evaluateTurnPersistence,
-	explicitSkillEvents,
 	fileExistsAsync,
 	loadedSkillsForTraceAsync,
-	matchSkillReadEvent,
 	persistInlineImagesAsync,
 	prependImagePathsHint,
 	readSessionBaselineAsync,
 	recordAgentCommandIfPresent,
 } from "../chat-helpers.js";
+import { createChatTurnHooks, subscribeToTurn } from "../chat-turn-hooks.js";
 import { HttpError } from "../http-helpers.js";
 import { honoJson, type HttpApp, type HttpContext, parseHonoValidatedBody, requireAgent } from "../hono-helpers.js";
-import { openSse, type SseStream } from "../sse.js";
 import { ChatStreamRequestSchema } from "../route-schemas.js";
-import { recordSessionTraceAsync } from "../trace-store.js";
 import {
-	markWorkspaceTrackingIncomplete,
 	recordWorkspaceAttachmentActivity,
 	recordWorkspaceFileAccess,
 } from "../workspace-activity-store.js";
@@ -65,18 +53,6 @@ export function registerChatStreamRoutes(app: HttpApp, ctx: ChatRouteContext) {
 	});
 }
 
-function subscribeToTurn(c: HttpContext, state: SessionStreamState, after: number): SseStream {
-	const stream = openSse(c);
-	if (stream.closed) return stream;
-	stream.onClose(streamRegistry.subscribe(state, after, (envelope) => {
-		if (!stream.send(envelope)) return;
-		if (["done", "error", "aborted"].includes(envelope.event.type)) stream.finish();
-	}));
-	// A reconnect may already have consumed the terminal event.
-	if (state.terminalEventPublished) stream.finish();
-	return stream;
-}
-
 async function startChatStream(c: HttpContext, ctx: ChatRouteContext) {
 	const {
 		workspaceRegistry,
@@ -91,11 +67,6 @@ async function startChatStream(c: HttpContext, ctx: ChatRouteContext) {
 		sessionRevision,
 		sessionRevisionAsync: sessionRevisionAsyncOverride,
 	} = ctx;
-
-	const resolveParsedSession = (filePath: string) =>
-		parseSessionFileAsyncOverride ? parseSessionFileAsyncOverride(filePath) : Promise.resolve(parseSessionFile(filePath));
-	const resolveSessionRevision = (filePath: string) =>
-		sessionRevisionAsyncOverride ? sessionRevisionAsyncOverride(filePath) : Promise.resolve(sessionRevision(filePath));
 
 	const body = await parseHonoValidatedBody(c, ChatStreamRequestSchema);
 	if (c.req.raw.signal.aborted) return RESPONSE_ALREADY_SENT;
@@ -235,17 +206,20 @@ async function startChatStream(c: HttpContext, ctx: ChatRouteContext) {
 	// A queued turn belongs to the orchestrator. Detaching this view must not
 	// stop persistence, workspace tracking or a later replay of its events.
 	const stream = subscribeToTurn(c, state, 0);
-	let workspaceChangeMonitor: ReturnType<typeof createWorkspaceChangeMonitor> = null;
-	let activeTraceSkills = streamLoadedSkills;
-	const detectedSkillToolCalls = new Set<string>();
-	const closeWorkspaceChangeMonitor = () => {
-		try {
-			workspaceChangeMonitor?.close();
-		} catch (err) {
-			logger.warn({ err }, "failed to close workspace change monitor");
-		}
-		workspaceChangeMonitor = null;
-	};
+	const { hooks, closeMonitor } = createChatTurnHooks({
+		dataDir,
+		sessionPath: targetSessionPath,
+		workspaceRoot: streamWorkspaceRoot,
+		prompt,
+		manualCompaction,
+		preloadedSkills: streamLoadedSkills,
+		maybeAutoGenerateTopic,
+		parseSessionFile,
+		parseSessionFileAsync: parseSessionFileAsyncOverride,
+		parseSessionSummaryAsync,
+		sessionRevision,
+		sessionRevisionAsync: sessionRevisionAsyncOverride,
+	});
 
 	if (body.disableGenerativeUi === true) {
 		markDisableGenerativeUi(requestedSessionId);
@@ -254,7 +228,7 @@ async function startChatStream(c: HttpContext, ctx: ChatRouteContext) {
 	// immediately observes origin="web" (setOriginIfEmpty preserves non-web
 	// origins such as feishu/scheduler when resuming those sessions).
 	recordCurrentSessionChannel("web", requestedSessionId, { setOriginIfEmpty: true });
-	void orchestrator.executeTrackedTurn<{ summary: SessionSummary; messages: SessionMessageSummary[] } | null>(state, {
+	void orchestrator.executeTrackedTurn(state, {
 		source: "web",
 		sessionPath: targetSessionPath,
 		prompt,
@@ -266,154 +240,13 @@ async function startChatStream(c: HttpContext, ctx: ChatRouteContext) {
 		interactiveUi: true,
 		rethrowOnError: false,
 		rescueInterruptedTurn: true,
-		hooks: {
-			onPiEvent: (event) => {
-				if (event.type === "tool_execution_start") {
-					workspaceChangeMonitor?.noteToolStart?.();
-					if (!manualCompaction && !state.terminalEventPublished && state.status === "running" && !detectedSkillToolCalls.has(event.toolCallId)) {
-						const skillEvent = matchSkillReadEvent(event.toolName, event.args, activeTraceSkills, streamWorkspaceRoot, event.toolCallId);
-						if (skillEvent) {
-							detectedSkillToolCalls.add(event.toolCallId);
-							streamRegistry.publishStreamEvent(state, skillEvent);
-						}
-					}
-				} else if (event.type === "tool_execution_end") {
-					workspaceChangeMonitor?.noteToolEnd(event.toolCallId, event.toolName);
-				}
-			},
-			onBeforeRunning: async (runningState) => {
-				// Refresh the baseline once this turn actually acquires the session slot,
-				// so messages written while queued (e.g. channel/scheduler/non-streaming)
-				// do not skew persistence checks or trace attribution.
-				try {
-					const freshBaseline = await readSessionBaselineAsync({
-						parseSessionFile,
-						parseSessionSummaryAsync,
-						sessionRevision,
-						sessionRevisionAsync: sessionRevisionAsyncOverride,
-					}, targetSessionPath);
-					runningState.baselineMessageCount = freshBaseline.messageCount;
-					runningState.baselineSessionRevision = freshBaseline.revision;
-				} catch (err) {
-					logger.warn({ err, sessionId: runningState.sessionId, turnId: runningState.turnId }, "failed to refresh session baseline on turn start");
-				}
-			},
-			onRunningStarted: async (runningState) => {
-				// Manual compaction is not a model turn; skip preloaded/invoked skill
-				// events entirely. For normal turns, only surface "已预载 N 个技能" on
-				// a new conversation's first turn (baselineMessageCount === 0).
-				if (!manualCompaction) {
-					const traceSkills = streamLoadedSkills.length > 0
-						? streamLoadedSkills
-						: await loadedSkillsForTraceAsync(streamWorkspaceRoot);
-					activeTraceSkills = traceSkills;
-					if (runningState.baselineMessageCount === 0) {
-						streamRegistry.publishStreamEvent(runningState, {
-							type: "skill_loaded",
-							count: traceSkills.length,
-							skills: traceSkills,
-						});
-					}
-					for (const skillEvent of explicitSkillEvents(prompt, traceSkills)) {
-						streamRegistry.publishStreamEvent(runningState, skillEvent);
-					}
-				}
-				workspaceChangeMonitor = createWorkspaceChangeMonitor(streamWorkspaceRoot, (event) => {
-					const changeEvent = event as { type?: string; changes?: Array<{ path?: unknown }> };
-					if ((event as { truncated?: unknown }).truncated === true) {
-						markWorkspaceTrackingIncomplete(dataDir, runningState.sessionId);
-					}
-					const paths = (changeEvent.changes ?? [])
-						.map((change) => typeof change.path === "string" ? change.path : "")
-						.filter(Boolean);
-					if (paths.length > 0) {
-						recordWorkspaceFileAccess(dataDir, {
-							sessionId: runningState.sessionId,
-							workspaceId: runningState.workspaceId,
-							workspaceRoot: runningState.workspaceRoot,
-							paths,
-							access: "write",
-						});
-					}
-					streamRegistry.publishStreamEvent(runningState, { ...event as { type: string }, workspaceId: runningState.workspaceId });
-				});
-			},
-			confirmPersistence: async (finishingState, outcome) => {
-				// Parse the session file once and reuse the parsed messages for both
-				// persistence confirmation and trace sidecar attribution.
-				const needsParseAfterTurn = !manualCompaction || outcome.type === "completed";
-				const [parsedAfterTurn, revisionAfterTurn] = await Promise.all([
-					needsParseAfterTurn ? resolveParsedSession(targetSessionPath) : Promise.resolve(null),
-					resolveSessionRevision(targetSessionPath),
-				]);
-				const persistence = manualCompaction && outcome.type === "completed"
-					? evaluateCompactionPersistence(parsedAfterTurn, revisionAfterTurn, finishingState, outcome.fullText)
-					: manualCompaction
-						? { persisted: false, finalSessionRevision: revisionAfterTurn }
-						: evaluateTurnPersistence(parsedAfterTurn, revisionAfterTurn, finishingState, outcome);
-				return { persistence, metadata: parsedAfterTurn };
-			},
-			onBeforeTerminalEvent: () => {
-				closeWorkspaceChangeMonitor();
-			},
-			onAfterTerminalEvent: (finishingState, outcome, persistence, parsedAfterTurn) => {
-				if (outcome.type === "completed" && persistence.persisted && !manualCompaction) {
-					maybeAutoGenerateTopic(finishingState.sessionId);
-				}
-				// Record the trace after the terminal event is published so historical
-				// messages can distinguish a normal completion from an abort or error.
-				// Completed manual compaction already embeds its duration in the
-				// centered divider pill and does not need a trace sidecar attached.
-				if (persistence.persisted && finishingState.history.length > 0 && !(manualCompaction && outcome.type === "completed")) {
-					try {
-						const persistedMessages = parsedAfterTurn?.messages ?? [];
-						const assistantIndex = manualCompaction
-							? persistedMessages.length - 1
-							: resolveTurnAssistantIndex(persistedMessages, finishingState.baselineMessageCount);
-						const assistantMessage = persistedMessages[assistantIndex];
-						const traceHistory = outcome.type === "completed"
-							&& !finishingState.history.some((env) => env.event?.type === "done")
-							? [
-								...finishingState.history,
-								{
-									eventId: finishingState.lastEventId + 1,
-									sessionId: finishingState.sessionId,
-									turnId: finishingState.turnId,
-									clientRequestId: finishingState.clientRequestId,
-									traceId: finishingState.turnId,
-									occurredAt: finishingState.finishedAt ?? new Date().toISOString(),
-									event: { type: "done", fullText: outcome.fullText ?? "" },
-								},
-							]
-							: finishingState.history;
-						void recordSessionTraceAsync(dataDir, finishingState.sessionId, {
-							assistantIndex,
-							turnBaselineIndex: finishingState.baselineMessageCount,
-							assistantMessageId: assistantMessage?.role === "assistant" ? assistantMessage.entryId : undefined,
-							startedAt: finishingState.startedAt,
-							finishedAt: finishingState.finishedAt ?? new Date().toISOString(),
-							workspaceId: finishingState.workspaceId,
-							events: traceHistory,
-						}).catch((err) => {
-							logger.warn({ err, sessionId: finishingState.sessionId, turnId: finishingState.turnId }, "chat trace sidecar write failed");
-						});
-					} catch (err) {
-						// Trace is observability metadata. Never turn a successful PI
-						// response into a failed chat turn because the sidecar is unwritable.
-						logger.warn({ err, sessionId: finishingState.sessionId, turnId: finishingState.turnId }, "chat trace sidecar write failed");
-					}
-				}
-			},
-			onFinalizeFailureCleanup: () => {
-				closeWorkspaceChangeMonitor();
-			},
-		},
+		hooks,
 	}).catch((err) => {
 		logger.error({ err, turnId: state.turnId }, "chat stream execution failed");
 		orchestrator.abortPreparedTurn(state, "Chat turn failed");
 	}).finally(() => {
 		clearDisableGenerativeUi(requestedSessionId);
-		closeWorkspaceChangeMonitor();
+		closeMonitor();
 		stream.finish();
 	});
 	return stream.response;

@@ -51,6 +51,7 @@ describe("request-path sync I/O guard", () => {
 		join(SERVER_DIR, "http-helpers.ts"),
 		join(SERVER_DIR, "hono-helpers.ts"),
 		join(SERVER_DIR, "sse.ts"),
+		join(SERVER_DIR, "chat-turn-hooks.ts"),
 		join(SERVER_DIR, "static-serve.ts"),
 		join(SERVER_DIR, "skill-display-copy.ts"),
 		join(SERVER_DIR, "skill-registry.ts"),

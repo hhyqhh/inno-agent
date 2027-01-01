@@ -64,7 +64,7 @@ describe("TurnExecutor", () => {
 		expect(onFinish).toHaveBeenCalledExactlyOnceWith({ type: "aborted", reason: "cancelled", fullText: "partial" });
 	});
 
-	it("aborts a queued job waiting for a worker via TurnController.abortJob(sessionId)", async () => {
+	it("aborts a queued job waiting for a worker via TurnController.abort(turnId)", async () => {
 		const turns = new TurnController();
 		let acquireSignal!: AbortSignal;
 		let rejectWaiter!: (err: Error) => void;
@@ -91,7 +91,7 @@ describe("TurnExecutor", () => {
 		await vi.waitFor(() => expect(acquireSignal).toBeDefined());
 		expect(rejectWaiter).toBeDefined();
 
-		expect(turns.abortJob("queued-job.jsonl")).toBe(true);
+		expect(turns.abort("queued-job-turn")).toBe(true);
 		expect(acquireSignal.aborted).toBe(true);
 		expect(await runPromise).toBe("");
 		expect(onFinish).toHaveBeenCalledExactlyOnceWith({
@@ -100,6 +100,6 @@ describe("TurnExecutor", () => {
 			fullText: "",
 		});
 		// Subsequent abort returns false because the pending slot was cleared.
-		expect(turns.abortJob("queued-job.jsonl")).toBe(false);
+		expect(turns.abort("queued-job-turn")).toBe(false);
 	});
 });

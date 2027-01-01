@@ -2,12 +2,13 @@ import { join, resolve } from "node:path";
 import type { ScheduledJob } from "./types.js";
 import type { JobStore } from "./job-store.js";
 import type { ChannelNotificationCard, ChannelRegistry } from "../channels/channel.js";
-import { getTurnOrchestrator } from "../agent/turn-orchestrator.js";
+import type { ExecutionLane } from "../agent/prompt-queue.js";
+import { getTurnOrchestrator, type TrackedTurnHooks } from "../agent/turn-orchestrator.js";
 import {
 	createEmptySessionFile,
 	getSessionDir,
-	type StreamEventCallback,
 } from "../agent/pi-runner.js";
+import type { SessionStreamState } from "../chat/stream-registry.js";
 import { computeNextRunAt, isOneShotCron } from "./cron-utils.js";
 import { randomUUID } from "node:crypto";
 import { logger, runWithLogContext } from "../logger.js";
@@ -31,20 +32,20 @@ export type JobRunTrigger = "scheduled" | "manual" | "api";
 export interface JobExecutionOptions {
 	/** Explicit session target for a manual run initiated from the Web UI. */
 	sessionPath?: string;
-	/** Forward model events to a caller-owned stream for live UI updates. */
-	onEvent?: StreamEventCallback;
-	/** Optional turn token propagated to pi-runner when streaming. */
-	turnToken?: string;
-	/** Invoked once the run actually acquires the pi-runner queue slot. */
-	onStart?: () => void | Promise<void>;
-	/** Invoked before the run releases the pi-runner queue slot. */
-	onFinish?: () => void | Promise<void>;
 	/** Explicit daily plan slot selected by the check-in UI. */
 	occurrenceId?: string;
 	/** Scheduled instant used to derive a daily plan slot. */
 	scheduledAt?: string;
-	/** Set when the caller already reserved the session via `streamRegistry.acquireSessionRun()`. */
-	externalSessionRun?: boolean;
+	/** Explicit execution lane (manual runs use `"interactive"`, cron uses `"background"`). */
+	lane?: ExecutionLane;
+	/** Whether interactive question/permission bridges should bind for this turn. */
+	interactiveUi?: boolean;
+	/** Conflict handling when targeting a session (`"wait"` for cron, `"reject"` for manual API runs). */
+	conflictPolicy?: "reject" | "wait";
+	/** Pre-prepared `StreamRegistry` state owned by an HTTP SSE route before streaming starts. */
+	preparedState?: SessionStreamState;
+	/** Optional lifecycle hooks (e.g. shared chat baseline, trace, and workspace monitor hooks). */
+	hooks?: TrackedTurnHooks;
 }
 
 export type JobSessionCreator = (job: ScheduledJob) => Promise<string>;
@@ -164,15 +165,6 @@ export async function executeJob(
 		return { jobId: job.id, runId, success: true, output };
 	}
 
-	const streamLifecycle = options?.onEvent && (options.onStart || options.onFinish || options.turnToken)
-			? {
-				token: options.turnToken,
-				onStart: options.onStart,
-				onFinish: async () => { await options.onFinish?.(); },
-				onFinalizeFailure: async () => { await options.onFinish?.(); },
-			}
-			: undefined;
-
 	// Reminder jobs never write to chat sessions (they deliver via external
 	// channels or the persistent in-app banner store), so only resolve a session
 	// path for agent-executed tasks.
@@ -195,12 +187,14 @@ export async function executeJob(
 	} else {
 		const turnResult = await getTurnOrchestrator().runManagedTurnResult({
 			source: "scheduler",
+			lane: options?.lane,
 			sessionPath: targetSessionPath!,
 			prompt: job.prompt,
 			workspaceId: job.workspaceId ?? undefined,
-			onPiEvent: options?.onEvent,
-			externalSessionRun: options?.externalSessionRun === true,
-			externalLifecycle: streamLifecycle,
+			interactiveUi: options?.interactiveUi,
+			conflictPolicy: options?.conflictPolicy,
+			preparedState: options?.preparedState,
+			hooks: options?.hooks,
 		});
 		output = turnResult.output;
 		if (turnResult.status === "aborted") {

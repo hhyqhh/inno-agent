@@ -1,5 +1,6 @@
 import { apiFetch, streamSSE } from "./client.js";
-import type { CompleteReminderResult, CreateJobInput, InAppReminder, JobRunRecord, JobRunResult, JobRunStreamEvent, ReminderCompleteSnapshot, ScheduledJob, UpdateJobInput } from "../types/jobs.js";
+import type { StreamEventEnvelope } from "../types/chat.js";
+import type { CompleteReminderResult, CreateJobInput, InAppReminder, JobRunRecord, JobRunResult, ReminderCompleteSnapshot, ScheduledJob, UpdateJobInput } from "../types/jobs.js";
 
 export async function listJobs(): Promise<ScheduledJob[]> {
 	return apiFetch<ScheduledJob[]>("/api/jobs");
@@ -59,18 +60,16 @@ export async function dismissInAppReminder(id: string): Promise<void> {
 	});
 }
 
-export function streamJobRun(id: string, sessionId: string, signal?: AbortSignal, occurrenceId?: string): AsyncGenerator<JobRunStreamEvent> {
-	return streamSSE<JobRunStreamEvent>(
+export function streamJobRun(
+	id: string,
+	sessionId: string,
+	clientRequestId: string,
+	signal?: AbortSignal,
+	occurrenceId?: string,
+): AsyncGenerator<StreamEventEnvelope> {
+	return streamSSE<StreamEventEnvelope>(
 		`/api/jobs/${encodeURIComponent(id)}/run/stream`,
-		{ sessionId, occurrenceId: occurrenceId || undefined },
+		{ sessionId, clientRequestId, occurrenceId: occurrenceId || undefined },
 		signal,
 	);
-}
-
-/** Ask the server to abort the in-flight manual job run for a session. */
-export async function stopJobRun(sessionId: string): Promise<{ stopped: boolean }> {
-	return apiFetch<{ stopped: boolean }>(`/api/jobs/run/stop`, {
-		method: "POST",
-		body: JSON.stringify({ sessionId }),
-	});
 }

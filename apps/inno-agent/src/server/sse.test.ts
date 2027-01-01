@@ -7,10 +7,9 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { InnoConfig } from "../config.js";
 import { streamRegistry } from "../chat/stream-registry.js";
-import { questionBridge } from "../agent/question-bridge.js";
 import { streamSideQuestion } from "../agent/pi-runner.js";
 import * as installer from "../office/libreoffice-installer.js";
-import { executeJob, type JobRunResult } from "../scheduler/job-runner.js";
+import { executeJob, type JobExecutionOptions, type JobRunResult } from "../scheduler/job-runner.js";
 import type { ChannelRegistry } from "../channels/channel.js";
 import type { JobStore } from "../scheduler/job-store.js";
 import { TEMP_WORKSPACE_ID } from "../workspace/workspace-registry.js";
@@ -265,32 +264,32 @@ describe("SSE helper & real HTTP transport", () => {
 		}
 	});
 
-	it("keeps manual job execution running on disconnect while unbinding interactive prompts", async () => {
+	it("keeps manual job execution and StreamRegistry turn alive on SSE client disconnect", async () => {
 		const sessionId = "job-disconnect.jsonl";
 		let finishJob!: (result: JobRunResult) => void;
-		let startJob!: () => void;
+		let capturedOpts: JobExecutionOptions | undefined;
 		vi.mocked(executeJob).mockImplementation((_job, _store, _channels, _trigger, _checkIn, opts) => {
-			startJob = () => opts?.onStart?.();
+			capturedOpts = opts;
 			return new Promise<JobRunResult>((resolve) => { finishJob = resolve; });
 		});
 		const srv = await listen((app) => registerJobsRoutes(app, {
-			jobStore: { getAsync: async () => ({ id: "job-d", name: "Long", cron: "0 9 * * *", prompt: "run", enabled: true }) } as unknown as JobStore,
+			jobStore: { getAsync: async () => ({ id: "job-d", name: "Long", cron: "0 9 * * *", taskType: "daily_review", prompt: "run", enabled: true }) } as unknown as JobStore,
 			channelRegistry: {} as ChannelRegistry,
 			resolveSessionPath: async () => `/tmp/${sessionId}`,
 		}));
 		try {
-			const conn = await openHttpStream(srv.port, "POST", "/api/jobs/job-d/run/stream", { sessionId });
+			const conn = await openHttpStream(srv.port, "POST", "/api/jobs/job-d/run/stream", { sessionId, clientRequestId: "req-d" });
 			expect(conn.res.statusCode).toBe(200);
 			const reader = createStreamReader(conn.res);
 			await reader.waitFor('"status":"queued"');
-			await vi.waitFor(() => expect(startJob).toBeDefined());
-			startJob();
+			await vi.waitFor(() => expect(capturedOpts?.preparedState).toBeDefined());
+			const state = capturedOpts!.preparedState!;
+			streamRegistry.publishStreamEvent(state, { type: "stream_state", status: "running" });
 			await reader.waitFor('"status":"running"');
-			const pendingQuestion = questionBridge.ask({ title: "Will disconnect" });
 			conn.req.destroy();
 			conn.res.destroy();
-			expect((await pendingQuestion).error).toBe("client_disconnected");
 			expect(streamRegistry.hasActiveSessionWork(sessionId)).toBe(true);
+			streamRegistry.finishTurn(state, "completed", { type: "done", fullText: "ok" }, { persisted: true });
 			finishJob({ runId: "run-d", jobId: "job-d", success: true, output: "ok" });
 			await vi.waitFor(() => expect(streamRegistry.hasActiveSessionWork(sessionId)).toBe(false));
 		} finally {

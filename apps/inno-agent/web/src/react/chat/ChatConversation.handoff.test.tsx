@@ -28,7 +28,6 @@ vi.mock("../MarkdownArtifact.js", () => ({
 		</div>
 	),
 }));
-vi.mock("./JobStreamBubbles.js", () => ({ JobStreamBubbles: () => null }));
 vi.mock("../terminal/TerminalDrawer.js", () => ({ TerminalDrawer: () => null }));
 vi.mock("./TodoWidget.js", () => ({ TodoWidget: () => null, extractTodoTasks: () => null }));
 vi.mock("../ConversationMinimap.js", async (importOriginal) => ({
@@ -71,8 +70,6 @@ function baseProps(overrides?: Partial<ComponentProps<typeof ChatConversation>["
 			messages: [{ role: "user", content: "你好", timestamp: 1000 }],
 			isSending: false,
 			isLoadingHistory: false,
-			jobStreaming: false,
-			jobStreamInCurrentSession: false,
 			activeTools: [],
 			completedTools: [],
 			pendingQuestion: null,
@@ -870,16 +867,6 @@ it("shows a looping progress ring on the jump-to-latest button while streaming o
 	view.rerender(<ChatConversation {...baseProps({ isSending: true })} showLatestButton />);
 	expect(button().getAttribute("data-active")).toBe("true");
 	expect(button().querySelector(".inno-latest-ring svg")?.getAttribute("width")).toBe("30");
-
-	// Job streaming in current session
-	view.rerender(
-		<ChatConversation
-			{...baseProps({ isSending: false, jobStreaming: true, jobStreamInCurrentSession: true })}
-			showLatestButton
-		/>,
-	);
-	expect(button().getAttribute("data-active")).toBe("true");
-	expect(button().querySelector(".inno-latest-ring")).toBeTruthy();
 
 	// Waiting for user answer (e.g. pending question after turn pauses or restores)
 	view.rerender(

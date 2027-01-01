@@ -37,7 +37,7 @@ All three layers store state under `dataDir` and are gated individually by `memo
 ## Scheduler & Check-ins (`src/scheduler/`, `src/checkins/`)
 
 - **`JobStore`**: Persists `jobs.json` and appends execution history to `runs.jsonl`. On boot, `normalizePersistedJobs` backfills `nextRunAt`/`lastStatus`/`runCount` and `migrateReminderChannels` repoints legacy `push_reminder` jobs to the default Feishu target.
-- **`CronScheduler`**: Uses `cron-parser` to trigger `job-runner.executeJob`. Manual runs (`/api/jobs/:id/run`, `/api/jobs/:id/run/stream`, or `run_scheduled_job` tool) always create a conversation with a scheduler badge; `POST /api/jobs/run/stop` aborts an in-flight manual run.
+- **`CronScheduler`**: Uses `cron-parser` to trigger `job-runner.executeJob`. Manual agent runs (`/api/jobs/:id/run`, `/api/jobs/:id/run/stream`, or `run_scheduled_job` tool) create a scheduler-badged conversation; `/api/jobs/:id/run/stream` executes via `TurnOrchestrator` + `StreamRegistry` (rejecting reminder-only jobs with `400`), emits standard `StreamEventEnvelope` events, reconnects via `GET /api/chat/events/:id`, aborts via `POST /api/chat/:sessionId/:turnId/abort`, and persists user-stopped runs as `status: "error"` (`aborted: true`, retryable check-in) once `executeJob` settles.
 - **`CheckInStore`**: Derives today's learning plan from learning jobs (`checkins.json` + `occurrences.json`), fulfilled automatically on successful job runs, exposed read-only via `GET /api/checkins/today`.
 - **Notifications**: Scheduled learning job completions/failures push a short notice best-effort via the first registered default channel (`feishu` → `wechat` → `qq`).
 

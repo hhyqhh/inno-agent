@@ -1,4 +1,4 @@
-import { memo, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { motion } from "motion/react";
 import { ArrowDown, RotateCcw, Sparkles } from "lucide-react";
@@ -24,7 +24,6 @@ import { AiDisclaimer } from "./AiDisclaimer.js";
 import { ActiveAssistantTurn } from "./ActiveAssistantTurn.js";
 import { QuestionDialog } from "../QuestionDialog.js";
 import { MessageBubble } from "./MessageBubble.js";
-import { JobStreamBubbles } from "./JobStreamBubbles.js";
 import { ComposerStatusPillRow, useInspectSubagent, useSubagentOverview } from "./LiveSubagentStatusPill.js";
 import type { SubagentCardProps } from "./SubagentCard.js";
 import type { SubagentSessionOverview } from "../../types/subagent.js";
@@ -43,11 +42,6 @@ interface ChatConversationProps {
 		isSending: boolean;
 		isLoadingHistory: boolean;
 		isRestoringQuestionTurn?: boolean;
-		/** A manual job run is streaming into this conversation — the empty
-		 *  session placeholder must not cover the live job timeline. */
-		jobStreaming: boolean;
-		/** Whether the manual job stream belongs to this conversation. */
-		jobStreamInCurrentSession: boolean;
 		activeTools?: ChatToolRecord[];
 		completedTools?: ChatToolRecord[];
 		pendingQuestion: PendingQuestion | null;
@@ -237,7 +231,7 @@ export const ChatConversation = memo(function ChatConversation({
 		? (firstMessage.renderKey ?? firstMessage.entryId ?? firstMessage.timestamp)
 		: null;
 	// Keep room for the resumed stream's own Markdown and layout work.
-	const historyBatchSize = chat.isSending || chat.jobStreamInCurrentSession ? LIVE_HISTORY_TURNS_PER_FRAME : HISTORY_TURNS_PER_FRAME;
+	const historyBatchSize = chat.isSending ? LIVE_HISTORY_TURNS_PER_FRAME : HISTORY_TURNS_PER_FRAME;
 	const initialFirstTurn = Math.max(0, conversationTurns.length - historyBatchSize);
 	const [historyWindow, setHistoryWindow] = useState({ scopeKey: historyScopeKey, firstTurn: initialFirstTurn });
 	if (historyWindow.scopeKey !== historyScopeKey) {
@@ -373,10 +367,8 @@ export const ChatConversation = memo(function ChatConversation({
 		}
 		return indexes;
 	}, [chat.messages, conversationTurns]);
-	const liveChatTurn = chat.isSending && !chat.isRestoringQuestionTurn && !chat.jobStreamInCurrentSession;
-	const liveJobTurn = chat.jobStreaming && chat.jobStreamInCurrentSession;
-	const showLatestActivityRing = liveChatTurn || liveJobTurn || Boolean(chat.pendingQuestion) || Boolean(chat.pendingPermission);
-	const settledLiveJobTurn = useDeferredValue(liveJobTurn);
+	const liveChatTurn = chat.isSending && !chat.isRestoringQuestionTurn;
+	const showLatestActivityRing = liveChatTurn || Boolean(chat.pendingQuestion) || Boolean(chat.pendingPermission);
 	const prevTraceArraysRef = useRef(createTraceTurnArrayCache());
 	const prevDocumentsRef = useRef(new Map<number, OfficeDeliverable[]>());
 	const traceTurnPresentation = useMemo(() => {
@@ -620,7 +612,6 @@ export const ChatConversation = memo(function ChatConversation({
 			if (!validStarts.has(turnStart)) handedOffTurnStartsRef.current.delete(turnStart);
 		}
 	}, [conversationTurns, traceTurnPresentation.steeredAnchorStartByTurnStart]);
-	const activeTurnStartMessage = settledLiveJobTurn ? lastTurn?.startMessageIndex : undefined;
 	// The message that carries "regenerate": the last visible assistant record of
 	// the final turn. A trailing record folded into the trace timeline (e.g. a
 	// scheduler push merged into the previous turn) renders nothing, so anchoring
@@ -730,7 +721,7 @@ export const ChatConversation = memo(function ChatConversation({
 							</div>
 						) : null}
 
-						{!chat.isLoadingHistory && chat.messages.length === 0 && !chat.isSending && !chat.jobStreamInCurrentSession ? (
+						{!chat.isLoadingHistory && chat.messages.length === 0 && !chat.isSending ? (
 							<div className="flex flex-col items-center justify-center pt-20 text-center text-[var(--inno-text-muted)]">
 								<div className="mb-3 flex h-10 w-10 items-center justify-center rounded-full bg-[var(--inno-surface-muted)] text-[var(--inno-text-subtle)]"><Sparkles size={18} /></div>
 								<p className="text-sm font-medium text-[var(--inno-text)]">{t("chat.emptySessionTitle")}</p>
@@ -755,11 +746,9 @@ export const ChatConversation = memo(function ChatConversation({
 								if (message.notificationKind === "scheduler") return;
 								if (message.role === "user" && traceTurnPresentation.coveredUserIndexes.has(index)) return;
 								if (message.role === "assistant" && traceTurnPresentation.coveredAssistantIndexes.has(index)) return;
-								if (settledLiveJobTurn && index === chat.messages.length - 1 && message.role === "assistant") return;
-								const isActiveTurnAssistant = activeTurnStartMessage !== undefined && index >= activeTurnStartMessage && message.role === "assistant";
 								const isTurnActionOwner = lastAssistantMessageIndexes.has(index) || traceTurnPresentation.actionOwnerIndexes.has(index);
-								const showActions = message.role === "user" || (isTurnActionOwner && !isActiveTurnAssistant);
-								const documents = !isActiveTurnAssistant ? documentsByOwner.get(index) ?? EMPTY_DOCUMENTS : EMPTY_DOCUMENTS;
+								const showActions = message.role === "user" || isTurnActionOwner;
+								const documents = documentsByOwner.get(index) ?? EMPTY_DOCUMENTS;
 								const effectiveTurnAnchor = turnStart !== undefined
 									? (traceTurnPresentation.steeredAnchorStartByTurnStart.get(turnStart) ?? turnStart)
 									: undefined;
@@ -767,8 +756,7 @@ export const ChatConversation = memo(function ChatConversation({
 									&& turnStart !== undefined
 									&& effectiveTurnAnchor !== undefined
 									&& assistantOwnerIndexByTurnStart.get(turnStart) === index
-									&& handedOffTurnStartsRef.current.has(effectiveTurnAnchor)
-									&& !isActiveTurnAssistant;
+									&& handedOffTurnStartsRef.current.has(effectiveTurnAnchor);
 								if (isHandedOffAssistant) {
 									const isLiveTurn = liveChatTurn && effectiveTurnAnchor === lastTurnAnchor;
 									if (isLiveTurn) renderedLiveTurnInList = true;
@@ -796,7 +784,7 @@ export const ChatConversation = memo(function ChatConversation({
 											prependedTraceSteps={traceTurnPresentation.prependedStepsByOwner.get(index)}
 											cancelledQuestions={traceTurnPresentation.cancelledQuestionsByOwner.get(index)}
 											answeredQuestionnaires={traceTurnPresentation.questionnairesByOwner.get(index)}
-											pendingQuestion={!liveChatTurn && !liveJobTurn && index === lastTurnAssistantOwnerIndex ? chat.pendingQuestion : undefined}
+											pendingQuestion={!liveChatTurn && index === lastTurnAssistantOwnerIndex ? chat.pendingQuestion : undefined}
 											documents={documents}
 											onOpenDocument={onOpenDocument}
 											onRetry={onRetry}
@@ -834,7 +822,7 @@ export const ChatConversation = memo(function ChatConversation({
 										prependedTraceSteps={traceTurnPresentation.prependedStepsByOwner.get(index)}
 										cancelledQuestions={traceTurnPresentation.cancelledQuestionsByOwner.get(index)}
 										answeredQuestionnaires={traceTurnPresentation.questionnairesByOwner.get(index)}
-										pendingQuestion={!liveChatTurn && !liveJobTurn && index === lastTurnAssistantOwnerIndex ? chat.pendingQuestion : undefined}
+										pendingQuestion={!liveChatTurn && index === lastTurnAssistantOwnerIndex ? chat.pendingQuestion : undefined}
 										documents={documents}
 										onOpenDocument={onOpenDocument}
 										onRetry={onRetry}
@@ -866,7 +854,6 @@ export const ChatConversation = memo(function ChatConversation({
 							const lastMessage = chat.messages.at(-1);
 							const showUnansweredUserNotice = Boolean(
 								!liveChatTurn
-								&& !liveJobTurn
 								&& !chat.isSending
 								&& !chat.isLoadingHistory
 								&& !chat.pendingQuestion
@@ -900,14 +887,12 @@ export const ChatConversation = memo(function ChatConversation({
 											) : null}
 										</div>
 									) : null}
-									{!liveChatTurn && !liveJobTurn && lastTurnAssistantOwnerIndex < 0 && chat.pendingQuestion ? (
+									{!liveChatTurn && lastTurnAssistantOwnerIndex < 0 && chat.pendingQuestion ? (
 										<QuestionDialog pending={chat.pendingQuestion} />
 									) : null}
 								</>
 							);
 						})()}
-
-						<JobStreamBubbles holdCompleted={settledLiveJobTurn} />
 					</div>
 				</div>
 				<ConversationMinimap turns={conversationTurns} firstVisibleTurn={firstVisibleTurn} scrollContainerRef={scrollRef} onNavigateStart={onPauseAutoScroll} />

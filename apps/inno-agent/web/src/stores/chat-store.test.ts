@@ -9,7 +9,7 @@ const mocks = vi.hoisted(() => ({
 	submitChatPermission: vi.fn(),
 	steerChat: vi.fn(),
 	cancelSteerChat: vi.fn(),
-	stopJobRun: vi.fn(),
+	streamJobRun: vi.fn(),
 	getSession: vi.fn(),
 	refresh: vi.fn(),
 	refreshUntilTopic: vi.fn(),
@@ -36,7 +36,7 @@ vi.mock("../api/chat.js", () => ({
 }));
 
 vi.mock("../api/jobs.js", () => ({
-	stopJobRun: mocks.stopJobRun,
+	streamJobRun: mocks.streamJobRun,
 }));
 
 vi.mock("../api/sessions.js", () => ({ getSession: mocks.getSession }));
@@ -117,7 +117,6 @@ describe("ChatStore stream ownership", () => {
 		vi.clearAllMocks();
 		vi.spyOn(globalThis.crypto, "randomUUID").mockReturnValue(CLIENT_REQUEST_ID);
 		mocks.abortChat.mockResolvedValue(undefined);
-		mocks.stopJobRun.mockResolvedValue({ stopped: true });
 		mocks.submitChatQuestion.mockResolvedValue({ accepted: true });
 		mocks.submitChatPermission.mockResolvedValue({ accepted: true });
 		mocks.steerChat.mockResolvedValue({ queued: true, steerId: "steer-1" });
@@ -200,82 +199,139 @@ describe("ChatStore stream ownership", () => {
 		expect(store.getState().messages.at(-1)).toMatchObject({ role: "assistant", transient: true, complete: false });
 	});
 
-	it("streams a manual job run through the live trace namespace", () => {
-		vi.useFakeTimers();
-		try {
-			const store = createChatStore();
-			store.getState().loadHistory([], "session.jsonl");
+	it("streams a manual job run through runJobStream, tags scheduler user message, and cancels via turnId", async () => {
+		let releaseTerminal!: () => void;
+		const terminalReady = new Promise<void>((resolve) => { releaseTerminal = resolve; });
+		const receivedTypes: string[] = [];
+		mocks.streamJobRun.mockImplementationOnce(async function* (id, sessionId, clientRequestId, _signal, occurrenceId) {
+			expect(id).toBe("job-1");
+			expect(sessionId).toBe("session.jsonl");
+			expect(clientRequestId).toBe(CLIENT_REQUEST_ID);
+			expect(occurrenceId).toBe("job-1:2026-12-25");
+			yield envelope(1, { type: "stream_state", status: "queued" });
+			yield envelope(2, { type: "stream_state", status: "running" });
+			yield envelope(3, { type: "text_delta", delta: "已开始" });
+			await terminalReady;
+			yield envelope(4, { type: "aborted", message: "任务已停止", persisted: false });
+		});
 
-			store.getState().beginJobStream("session.jsonl");
-			expect(store.getState().jobStreaming).toBe(true);
-			expect(store.getState().jobStreamStartedAt).toBeTruthy();
-
-			store.getState().applyJobStreamEvent({ type: "tool_start", toolCallId: "t1", toolName: "bash" });
-			store.getState().applyJobStreamEvent({ type: "tool_end", toolCallId: "t1", toolName: "bash", result: "ok", isError: false });
-			store.getState().applyJobStreamEvent({ type: "thinking_delta", delta: "思考" });
-			store.getState().applyJobStreamEvent({ type: "text_delta", delta: "今天复习了 10 个单词。" });
-			store.getState().applyJobStreamEvent({ type: "job_state", status: "running" });
-			vi.advanceTimersByTime(50);
-			expect(store.getState().jobStreamTrace.some((step) => step.kind === "tool" && step.toolName === "bash" && step.status === "completed")).toBe(true);
-			expect(store.getState().jobStreamTrace.some((step) => step.kind === "thinking")).toBe(true);
-			expect(store.getState().jobStreamText).toBe("今天复习了 10 个单词。");
-
-			store.getState().settleJobStream("job-1", "任务完成");
-			expect(store.getState().jobStreaming).toBe(false);
-			expect(store.getState().jobStreamTrace).toEqual([]);
-			expect(store.getState().messages.at(-1)).toMatchObject({
-				role: "assistant",
-				content: "任务完成",
-				channel: "scheduler",
-				transient: false,
-				complete: true,
-			});
-		} finally {
-			vi.useRealTimers();
-		}
-	});
-
-	it("ignores job stream events after the run settles", () => {
 		const store = createChatStore();
 		store.getState().loadHistory([], "session.jsonl");
-		store.getState().beginJobStream("session.jsonl");
-		store.getState().settleJobStream("job-1", "完成");
-		store.getState().applyJobStreamEvent({ type: "text_delta", delta: "迟到" });
-		expect(store.getState().jobStreamText).toBe("");
+		const running = store.getState().runJobStream({
+			jobId: "job-1",
+			prompt: "每日复习",
+			sessionId: "session.jsonl",
+			occurrenceId: "job-1:2026-12-25",
+			onEventEnvelope: (env) => { receivedTypes.push(env.event.type); },
+		});
+
+		await vi.waitFor(() => expect(store.getState().streamingText).toBe("已开始"));
+		expect(store.getState().isSending).toBe(true);
+		expect(store.getState().messages[0]).toMatchObject({
+			role: "user",
+			content: "每日复习",
+			channel: "scheduler",
+		});
+		expect(receivedTypes).toEqual(["stream_state", "stream_state", "text_delta"]);
+
+		store.getState().cancel();
+		await vi.waitFor(() => expect(mocks.abortChat).toHaveBeenCalledWith("session.jsonl", "turn-1"));
+		releaseTerminal();
+		await running;
+
+		expect(store.getState().isSending).toBe(false);
+		expect(store.getState().messages.at(-1)).toMatchObject({
+			role: "assistant",
+			content: "已开始",
+			transient: true,
+			complete: false,
+		});
 	});
 
-	it("keeps the job SSE open until stopJobRun acknowledges stopped=true and surfaces failure when stopped=false", async () => {
+	it("rolls back optimistic user message and rethrows 4xx pre-start ApiError in runJobStream", async () => {
+		const error = new ApiError(400, "提醒类任务不支持流式执行", { error: "reminder_not_streamable" });
+		mocks.streamJobRun.mockImplementationOnce(async function* () {
+			throw error;
+		});
+
 		const store = createChatStore();
-		store.getState().loadHistory([], "session.jsonl");
-		store.getState().beginJobStream("session.jsonl");
-		const initialSignal = store.getState().jobStreamSignal!;
-		expect(initialSignal.aborted).toBe(false);
+		store.getState().loadHistory([{ role: "user", content: "old", timestamp: 100 }], "session.jsonl");
+		await expect(
+			store.getState().runJobStream({
+				jobId: "job-reminder",
+				prompt: "提醒我喝水",
+				sessionId: "session.jsonl",
+			}),
+		).rejects.toBe(error);
 
-		let resolveStop!: (value: { stopped: boolean }) => void;
-		mocks.stopJobRun.mockImplementationOnce(() => new Promise((resolve) => { resolveStop = resolve; }));
+		expect(store.getState().isSending).toBe(false);
+		expect(store.getState().messages).toEqual([{ role: "user", content: "old", timestamp: 100 }]);
+	});
 
-		store.getState().cancelJobStream();
-		expect(mocks.stopJobRun).toHaveBeenCalledWith("session.jsonl");
-		// Must NOT abort the SSE controller prematurely before server acknowledgment.
-		expect(initialSignal.aborted).toBe(false);
+	it("resumes already-terminal turns in resumeStream and handles expectedTurnId mismatch cleanly", async () => {
+		const store = createChatStore();
 
-		resolveStop({ stopped: true });
-		await vi.waitFor(() => expect(mocks.stopJobRun).toHaveBeenCalledTimes(1));
-		// Leave the SSE connection open so server-sent `job_result` can arrive.
-		expect(initialSignal.aborted).toBe(false);
-		store.getState().settleJobStreamStopped("job-1", "Stopped by user");
-		expect(store.getState().jobStreaming).toBe(false);
+		// 1. expectedTurnId mismatch refreshes canonical history without attaching SSE.
+		mocks.getSession.mockResolvedValueOnce({
+			messages: [{ role: "assistant", content: "已落盘结果", timestamp: 200 }],
+			messageCount: 1,
+			sessionRevision: "1:1",
+		});
+		await store.getState().resumeStream(
+			"session.jsonl",
+			{ ...activeSnapshot().stream, turnId: "turn-other" },
+			undefined,
+			{ expectedTurnId: "turn-expected" },
+		);
+		expect(mocks.streamSessionEvents).not.toHaveBeenCalled();
+		expect(store.getState().isSending).toBe(false);
+		expect(store.getState().messages).toEqual([{ role: "assistant", content: "已落盘结果", timestamp: 200 }]);
 
-		// When server refuses both initial stop and retry, surface the failure instead of faking abort.
-		mocks.stopJobRun.mockResolvedValue({ stopped: false });
-		store.getState().beginJobStream("session.jsonl");
-		const retrySignal = store.getState().jobStreamSignal!;
-		store.getState().cancelJobStream();
-		await vi.waitFor(() => expect(mocks.stopJobRun).toHaveBeenCalledTimes(3));
-		expect(retrySignal.aborted).toBe(false);
-		expect(store.getState().jobStreaming).toBe(true);
-		expect(store.getState().jobStreamError).toContain("未能停止后台任务");
-		store.getState().discardJobStream();
+		// 2. Terminal completed snapshot with lastEventId=0 reloads persisted canonical history directly.
+		mocks.getSession.mockResolvedValueOnce({
+			messages: [
+				{ role: "user", content: "hello", timestamp: 1 },
+				{ role: "assistant", content: "已结束结果", timestamp: 2 },
+			],
+			messageCount: 2,
+			sessionRevision: "2:2",
+		});
+		await store.getState().resumeStream(
+			"session.jsonl",
+			{
+				...activeSnapshot().stream,
+				status: "completed",
+				lastEventId: 0,
+				persisted: true,
+				finalMessageCount: 2,
+				finalSessionRevision: "2:2",
+			},
+			[],
+			{ expectedTurnId: "turn-1" },
+		);
+		expect(mocks.streamSessionEvents).not.toHaveBeenCalled();
+		expect(store.getState().isSending).toBe(false);
+		expect(store.getState().messages.at(-1)).toMatchObject({ role: "assistant", content: "已结束结果" });
+
+		// 3. Terminal aborted snapshot with buffered events replays history and settles via snapshotTerminal.
+		mocks.streamSessionEvents.mockImplementationOnce(async function* () {
+			yield envelope(1, { type: "stream_state", status: "running" });
+			yield envelope(2, { type: "text_delta", delta: "半截" });
+		});
+		await store.getState().resumeStream(
+			"session.jsonl",
+			{
+				...activeSnapshot().stream,
+				status: "aborted",
+				lastEventId: 2,
+				persisted: false,
+			},
+			[],
+			{ expectedTurnId: "turn-1" },
+		);
+		expect(mocks.streamSessionEvents).toHaveBeenCalledWith("session.jsonl", "turn-1", 0, expect.any(AbortSignal));
+		expect(store.getState().isSending).toBe(false);
+		expect(store.getState().messages.at(-1)).toMatchObject({ role: "assistant", content: "半截", transient: true });
 	});
 
 	it("uses the last cursor for transient reconnect without clearing accumulated text", async () => {

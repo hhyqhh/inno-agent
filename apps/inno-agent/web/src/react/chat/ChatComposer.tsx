@@ -54,9 +54,6 @@ export interface ChatComposerProps {
 	chatIsSending: boolean;
 	/** Default mid-turn submit action: queue follow-up ("queue") or inject steering ("steer"). */
 	interactionBehavior?: InteractionBehavior;
-	/** A manual job run is streaming — shows the stop button without locking
-	 *  the composer the way a normal chat turn does. */
-	jobStreaming?: boolean;
 	canReconnect: boolean;
 	isUploading: boolean;
 	hasSendableContent: boolean;
@@ -115,7 +112,6 @@ export function ChatComposer({
 	hitRef,
 	chatIsSending,
 	interactionBehavior = "queue",
-	jobStreaming = false,
 	canReconnect,
 	isUploading,
 	hasSendableContent,
@@ -419,9 +415,9 @@ export function ChatComposer({
 						</IconButton>
 						{conversationMode ? contextUsageControl : null}
 						{conversationMode ? renderModelPicker() : null}
-						{(chatIsSending || jobStreaming) ? (
+						{chatIsSending ? (
 							<>
-								{canReconnect && !jobStreaming ? (
+								{canReconnect ? (
 									<IconButton
 										variant="ghost"
 										size="md"
@@ -434,7 +430,7 @@ export function ChatComposer({
 										<RotateCcw size={16} />
 									</IconButton>
 								) : null}
-								{chatIsSending && !jobStreaming && hasSendableContent && !isUploading ? (
+								{hasSendableContent && !isUploading ? (
 									<IconButton
 										variant="primary"
 										size="sm"

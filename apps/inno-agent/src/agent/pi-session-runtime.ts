@@ -486,15 +486,6 @@ export class PiSessionRuntime {
 		return this.steerTracker.cancel(this.runtime.session, steerId);
 	}
 
-	async abortJobPromptInSession(sessionPath: string): Promise<boolean> {
-		if (this.activePromptToken !== null) return false;
-		const session = this.getSession();
-		const activeFile = session.sessionFile;
-		if (!activeFile || basename(activeFile) !== basename(sessionPath)) return false;
-		await this.abortCurrentPrompt();
-		return true;
-	}
-
 	getCurrentSessionId(): string {
 		const sessionFile = this.getSessionIfInitialized()?.sessionFile;
 		return sessionFile ? basename(sessionFile) : "";

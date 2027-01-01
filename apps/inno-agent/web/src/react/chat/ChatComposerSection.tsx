@@ -88,7 +88,6 @@ export const ChatComposerSection = memo(forwardRef<ChatComposerSectionHandle, Ch
 			chatIsSending,
 			chatIsLoadingHistory,
 			chatMessageCount,
-			jobStreaming,
 			canReconnect,
 			hasPendingQuestion,
 			workspaceControl,
@@ -685,12 +684,7 @@ export const ChatComposerSection = memo(forwardRef<ChatComposerSectionHandle, Ch
 			: handleSend;
 
 		const handleStop = useCallback(() => {
-			const chat = useChatStore.getState();
-			if (chat.jobStreaming) {
-				chat.cancelJobStream();
-				return;
-			}
-			chat.cancel();
+			useChatStore.getState().cancel();
 		}, []);
 		const handleReconnect = useCallback(() => void useChatStore.getState().reconnect(), []);
 
@@ -863,7 +857,7 @@ export const ChatComposerSection = memo(forwardRef<ChatComposerSectionHandle, Ch
 							sessionId={currentSessionId}
 							modelKey={`${currentModel?.provider ?? ""}:${currentModel?.id ?? ""}`}
 							activating={openingSessionId === currentSessionId}
-							streaming={chatIsSending || jobStreaming}
+							streaming={chatIsSending}
 							revision={`${chatMessageCount}:${chatIsLoadingHistory}:${contextUsageRevision}`}
 						/>
 					) : null}
@@ -877,7 +871,6 @@ export const ChatComposerSection = memo(forwardRef<ChatComposerSectionHandle, Ch
 					hitRef={hitRef}
 					chatIsSending={chatIsSending}
 					interactionBehavior={interactionBehavior}
-					jobStreaming={jobStreaming}
 					canReconnect={canReconnect}
 					isUploading={isUploading}
 					hasSendableContent={hasSendableContent}

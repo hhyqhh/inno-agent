@@ -3,120 +3,19 @@ import { randomUUID } from "node:crypto";
 import type { ChannelRegistry } from "../../channels/channel.js";
 import type { JobStore } from "../../scheduler/job-store.js";
 import type { ScheduledJob } from "../../scheduler/types.js";
-import { executeJob, type JobRunResult } from "../../scheduler/job-runner.js";
+import { executeJob } from "../../scheduler/job-runner.js";
 import { computeNextRunAt, resolveReminderRunAt, validateCron } from "../../scheduler/cron-utils.js";
 import { honoJson, type HttpApp, parseHonoValidatedBody, requireAgent } from "../hono-helpers.js";
 import { JsonObjectSchema } from "../route-schemas.js";
-import { openSse, type SseStream } from "../sse.js";
 import type { CheckInStore } from "../../checkins/check-in-store.js";
 import { isLearningJob, resolveSlotReferenceDate } from "../../shared/checkin-contract.js";
 import { logger } from "../../logger.js";
-import { questionBridge } from "../../agent/question-bridge.js";
-import { permissionBridge } from "../../agent/permission-bridge.js";
-import { streamRegistry } from "../../chat/stream-registry.js";
+import { getTurnOrchestrator, TurnConflictError } from "../../agent/turn-orchestrator.js";
+import { streamRegistry, type SessionStreamState } from "../../chat/stream-registry.js";
 import { cancelDeferredRun, cancelDeferredRunsForJob, isDeferredExecuting } from "../../scheduler/deferred-runs.js";
-
-type JobRunStreamEvent =
-	| { type: "job_state"; status: "queued" | "running" }
-	| { type: "text_start"; contentIndex?: number }
-	| { type: "text_delta"; delta: string; contentIndex?: number }
-	| { type: "text_end"; contentIndex?: number }
-	| { type: "thinking_start"; contentIndex?: number }
-	| { type: "thinking_delta"; delta: string; contentIndex?: number }
-	| { type: "thinking_end"; contentIndex?: number }
-	| { type: "tool_start"; toolCallId: string; toolName: string; args?: unknown }
-	| { type: "tool_update"; toolCallId: string; toolName: string; args?: unknown; partialResult?: unknown }
-	| { type: "tool_end"; toolCallId: string; toolName: string; result?: unknown; isError?: boolean }
-	| { type: "question"; questionId: string; params: unknown; turnId?: string; toolCallId?: string }
-	| { type: "question_resolved"; questionId: string; cancelled?: boolean; error?: string }
-	| { type: "permission_request"; requestId: string; turnId?: string; [key: string]: unknown }
-	| { type: "permission_resolved"; requestId: string; decision?: string; allowed?: boolean }
-	| { type: "job_result"; result: JobRunResult }
-	| { type: "error"; message: string };
-
-const MAX_TOOL_PAYLOAD = 8_000;
-
-/** Tool args/results can be huge (file reads, command output); keep the SSE frame small. */
-function compactToolPayload(value: unknown): unknown {
-	if (typeof value === "string") {
-		return value.length > MAX_TOOL_PAYLOAD ? `${value.slice(0, MAX_TOOL_PAYLOAD)}…[truncated]` : value;
-	}
-	if (value === undefined || value === null) return undefined;
-	try {
-		const json = JSON.stringify(value);
-		if (typeof json === "string" && json.length > MAX_TOOL_PAYLOAD) {
-			return { truncated: true, preview: json.slice(0, MAX_TOOL_PAYLOAD) };
-		}
-	} catch {
-		return String(value).slice(0, MAX_TOOL_PAYLOAD);
-	}
-	return value;
-}
-
-/**
- * Map a raw pi AgentSessionEvent to the job-run SSE vocabulary. Returns null
- * for events the job chat bubble does not render. Exported for tests.
- */
-export function jobStreamEventFromAgent(event: unknown): JobRunStreamEvent | null {
-	if (!event || typeof event !== "object") return null;
-	const record = event as Record<string, unknown>;
-	if (typeof record.toolCallId === "string" && record.toolCallId) {
-		const toolName = typeof record.toolName === "string" && record.toolName ? record.toolName : "tool";
-		if (record.type === "tool_execution_start") {
-			const args = compactToolPayload(record.args);
-			return { type: "tool_start", toolCallId: record.toolCallId, toolName, ...(args === undefined ? {} : { args }) };
-		}
-		if (record.type === "tool_execution_update") {
-			const args = compactToolPayload(record.args);
-			const partialResult = compactToolPayload(record.partialResult);
-			return {
-				type: "tool_update",
-				toolCallId: record.toolCallId,
-				toolName,
-				...(args === undefined ? {} : { args }),
-				...(partialResult === undefined ? {} : { partialResult }),
-			};
-		}
-		if (record.type === "tool_execution_end") {
-			const result = compactToolPayload(record.result);
-			return {
-				type: "tool_end",
-				toolCallId: record.toolCallId,
-				toolName,
-				...(result === undefined ? {} : { result }),
-				isError: record.isError === true,
-			};
-		}
-	}
-	const assistantMessageEvent = record.assistantMessageEvent as {
-		type?: unknown;
-		delta?: unknown;
-		contentIndex?: unknown;
-	} | undefined;
-	if (record.type !== "message_update" || !assistantMessageEvent) return null;
-	const assistant = assistantMessageEvent;
-	const contentIndex = typeof assistant.contentIndex === "number" ? assistant.contentIndex : undefined;
-	switch (assistant.type) {
-		case "text_start":
-			return { type: "text_start", ...(contentIndex === undefined ? {} : { contentIndex }) };
-		case "text_delta":
-			return typeof assistant.delta === "string"
-				? { type: "text_delta", delta: assistant.delta, ...(contentIndex === undefined ? {} : { contentIndex }) }
-				: null;
-		case "text_end":
-			return { type: "text_end", ...(contentIndex === undefined ? {} : { contentIndex }) };
-		case "thinking_start":
-			return { type: "thinking_start", ...(contentIndex === undefined ? {} : { contentIndex }) };
-		case "thinking_delta":
-			return typeof assistant.delta === "string"
-				? { type: "thinking_delta", delta: assistant.delta, ...(contentIndex === undefined ? {} : { contentIndex }) }
-				: null;
-		case "thinking_end":
-			return { type: "thinking_end", ...(contentIndex === undefined ? {} : { contentIndex }) };
-		default:
-			return null;
-	}
-}
+import { readSessionBaselineAsync, recordAgentCommandIfPresent } from "../chat-helpers.js";
+import { createChatTurnHooks, subscribeToTurn, type TurnSessionHelpers } from "../chat-turn-hooks.js";
+import type { WorkspaceRegistry } from "../../workspace/workspace-registry.js";
 
 export interface JobsRouteContext {
 	jobStore: JobStore;
@@ -127,8 +26,10 @@ export interface JobsRouteContext {
 	workspaceExists?: (workspaceId: string) => boolean | Promise<boolean>;
 	/** Tag the target session as scheduler-born so the sidebar badges it. */
 	recordJobRunSession?: (sessionId: string) => void;
-	/** Abort the in-flight manual job run streaming into this session. */
-	abortJobRun?: (sessionId: string) => Promise<boolean>;
+	/** Optional shared chat baseline/trace/workspace helpers for unified streaming job runs. */
+	turnSessionDeps?: TurnSessionHelpers & {
+		workspaceRegistry: Pick<WorkspaceRegistry, "getSessionWorkspaceIdAsync" | "resolveWorkspaceDirByIdAsync">;
+	};
 }
 
 /**
@@ -175,16 +76,6 @@ export function registerJobsRoutes(app: HttpApp, ctx: JobsRouteContext) {
 		return honoJson(c, 201, job);
 	});
 
-	app.post("/api/jobs/run/stop", async (c) => {
-		const body = await parseHonoValidatedBody(c, JsonObjectSchema);
-		const sessionId = typeof body.sessionId === "string" ? body.sessionId.trim() : "";
-		if (!sessionId) return honoJson(c, 400, { error: "sessionId is required" });
-		const stopped = ctx.abortJobRun ? await ctx.abortJobRun(sessionId) : false;
-		if (stopped) logger.info({ sessionId }, "Manual job run stop requested");
-		else logger.warn({ sessionId }, "Job stop request not applied: no matching in-flight run");
-		return honoJson(c, 200, { stopped });
-	});
-
 	app.get("/api/jobs/:id/runs", async (c) => honoJson(c, 200, await ctx.jobStore.listRunsAsync(c.req.param("id"))));
 
 	app.post("/api/jobs/:id/run", requireAgent, async (c) => {
@@ -199,8 +90,7 @@ export function registerJobsRoutes(app: HttpApp, ctx: JobsRouteContext) {
 		const explicitOccurrenceId = typeof body.occurrenceId === "string" ? body.occurrenceId.trim() : "";
 		const sessionPath = sessionId ? await ctx.resolveSessionPath?.(sessionId) : undefined;
 		if (sessionId && !sessionPath) return honoJson(c, 404, { error: "Session not found" });
-		const runTurnId = sessionId ? randomUUID() : "";
-		if (sessionId && !streamRegistry.acquireSessionRun(sessionId, runTurnId)) {
+		if (sessionId && streamRegistry.hasActiveSessionWork(sessionId)) {
 			return honoJson(c, 409, { error: "Session already has an active chat or job turn" });
 		}
 		const checkIns = isLearningJob(job) ? ctx.checkInStore : undefined;
@@ -253,18 +143,24 @@ export function registerJobsRoutes(app: HttpApp, ctx: JobsRouteContext) {
 					? {
 						sessionPath: sessionPath || undefined,
 						occurrenceId: effectiveOccurrenceId || undefined,
-						externalSessionRun: Boolean(sessionId),
+						lane: "background",
+						interactiveUi: false,
+						conflictPolicy: sessionId ? "reject" : undefined,
 					}
 					: undefined,
 			);
 			if (claimedOccurrenceId && result.success) claimedOccurrenceId = "";
 			return honoJson(c, 200, result);
+		} catch (err) {
+			if (err instanceof TurnConflictError) {
+				return honoJson(c, 409, { error: "Session already has an active chat or job turn" });
+			}
+			throw err;
 		} finally {
 			if (claimedOccurrenceId) {
 				if (checkIns?.releaseOccurrenceClaimAsync) await checkIns.releaseOccurrenceClaimAsync(claimedOccurrenceId);
 				else checkIns?.releaseOccurrenceClaim(claimedOccurrenceId);
 			}
-			if (sessionId) streamRegistry.releaseSessionRun(sessionId, runTurnId);
 		}
 	});
 
@@ -273,6 +169,9 @@ export function registerJobsRoutes(app: HttpApp, ctx: JobsRouteContext) {
 		const job = await jobStore.getAsync(c.req.param("id"));
 		if (!job) {
 			return honoJson(c, 404, { error: "Job not found" });
+		}
+		if (job.taskType === "push_reminder" || job.taskType === "check_in_reminder") {
+			return honoJson(c, 400, { error: "Reminder jobs must run via POST /api/jobs/:id/run" });
 		}
 		if (job.workspaceId && ctx.workspaceExists && !await ctx.workspaceExists(job.workspaceId)) {
 			return honoJson(c, 409, { error: "该任务指定的工作区已不存在，请在编辑任务中重新选择工作区。" });
@@ -283,24 +182,31 @@ export function registerJobsRoutes(app: HttpApp, ctx: JobsRouteContext) {
 			return honoJson(c, 400, { error: "sessionId is required for streaming job runs" });
 		}
 		const explicitOccurrenceId = typeof body.occurrenceId === "string" ? body.occurrenceId.trim() : "";
-		// Resolve the target session BEFORE claiming the slot: a 404 here must
-		// not leak the claim, which would wedge the occurrence (auto-exec is
-		// blocked by isOccurrenceClaimed, manual retries 409) until restart.
+		const clientRequestId = typeof body.clientRequestId === "string" && body.clientRequestId.trim()
+			? body.clientRequestId.trim()
+			: `job-${randomUUID()}`;
+		// Resolve the target session BEFORE claiming the slot so a 404 never leaks a claim.
 		const sessionPath = await ctx.resolveSessionPath?.(sessionId);
 		if (!sessionPath) {
 			return honoJson(c, 404, { error: "Session not found" });
 		}
 		if (c.req.raw.signal.aborted) return RESPONSE_ALREADY_SENT;
-
-		// Reserve the session before claiming its occurrence. Until execution takes
-		// ownership, every early exit must release both reservations.
-		const runTurnId = randomUUID();
-		if (!streamRegistry.acquireSessionRun(sessionId, runTurnId)) {
+		if (streamRegistry.hasActiveSessionWork(sessionId)) {
 			return honoJson(c, 409, { error: "Session already has an active chat or job turn" });
 		}
+
+		const turnDeps = ctx.turnSessionDeps;
+		const workspaceId = turnDeps
+			? await turnDeps.workspaceRegistry.getSessionWorkspaceIdAsync(sessionId)
+			: (job.workspaceId ?? "");
+		const workspaceRoot = turnDeps
+			? ((await turnDeps.workspaceRegistry.resolveWorkspaceDirByIdAsync(workspaceId)) ?? "")
+			: "";
 		const checkIns = isLearningJob(job) ? ctx.checkInStore : undefined;
+		const orchestrator = getTurnOrchestrator();
 		let occurrenceId = explicitOccurrenceId;
 		let claimed = false;
+		let preparedState: SessionStreamState | null = null;
 		let started = false;
 		try {
 			if (!occurrenceId && checkIns) {
@@ -337,101 +243,107 @@ export function registerJobsRoutes(app: HttpApp, ctx: JobsRouteContext) {
 					}
 				}
 			}
+			const baseline = turnDeps
+				? await readSessionBaselineAsync(turnDeps, sessionPath)
+				: { messageCount: 0, revision: "job" };
+			if (c.req.raw.signal.aborted) return RESPONSE_ALREADY_SENT;
+
+			try {
+				preparedState = orchestrator.prepareTurn({
+					sessionId,
+					clientRequestId,
+					workspaceId,
+					workspaceRoot,
+					inputSnapshot: {
+						prompt: job.prompt,
+						submittedAt: new Date().toISOString(),
+						images: [],
+					},
+					baselineMessageCount: baseline.messageCount,
+					baselineSessionRevision: baseline.revision,
+				});
+			} catch (err) {
+				if (err instanceof TurnConflictError) {
+					return honoJson(c, 409, { error: "Session already has an active chat or job turn" });
+				}
+				throw err;
+			}
+
 			ctx.recordJobRunSession?.(sessionId);
-			const stream = openSse(c);
-			if (stream.closed) return stream.response;
+			if (turnDeps) {
+				recordAgentCommandIfPresent(turnDeps.dataDir, sessionId, job.prompt);
+			}
+			orchestrator.announceQueued(preparedState);
+
+			// Hold SSE `[DONE]` until `executeJob()` finishes settling `jobStore` and
+			// check-in occurrences so post-stream client refreshes read settled state.
+			const stream = subscribeToTurn(c, preparedState, 0, { autoFinishOnTerminal: false });
+			const sharedHooks = turnDeps
+				? createChatTurnHooks({
+					dataDir: turnDeps.dataDir,
+					sessionPath,
+					workspaceRoot,
+					prompt: job.prompt,
+					maybeAutoGenerateTopic: turnDeps.maybeAutoGenerateTopic,
+					parseSessionFile: turnDeps.parseSessionFile,
+					parseSessionFileAsync: turnDeps.parseSessionFileAsync,
+					parseSessionSummaryAsync: turnDeps.parseSessionSummaryAsync,
+					sessionRevision: turnDeps.sessionRevision,
+					sessionRevisionAsync: turnDeps.sessionRevisionAsync,
+				})
+				: undefined;
+
 			started = true;
-			void run(stream, job, sessionPath);
+			const activeState = preparedState;
+			const activeOccurrenceId = occurrenceId;
+			const releaseOccurrenceClaim = async () => {
+				if (!claimed || !activeOccurrenceId) return;
+				if (checkIns?.releaseOccurrenceClaimAsync) await checkIns.releaseOccurrenceClaimAsync(activeOccurrenceId);
+				else checkIns?.releaseOccurrenceClaim(activeOccurrenceId);
+			};
+
+			logger.info({ jobId: job.id, sessionId, turnId: activeState.turnId }, "Manual job run stream opened");
+			void (async () => {
+				try {
+					const result = await executeJob(
+						job,
+						jobStore,
+						channelRegistry,
+						"api",
+						ctx.checkInStore,
+						{
+							sessionPath,
+							occurrenceId: activeOccurrenceId || undefined,
+							lane: "interactive",
+							interactiveUi: true,
+							conflictPolicy: "reject",
+							preparedState: activeState,
+							hooks: sharedHooks?.hooks,
+						},
+					);
+					logger.info({ jobId: job.id, sessionId, turnId: activeState.turnId, runId: result.runId, success: result.success }, "Manual job run stream finished");
+					if (!result.success) {
+						await releaseOccurrenceClaim();
+					}
+				} catch (err) {
+					logger.error({ err, jobId: job.id, sessionId, turnId: activeState.turnId }, "Manual job run stream failed");
+					await releaseOccurrenceClaim();
+					orchestrator.abortPreparedTurn(activeState, err instanceof Error ? err.message : String(err));
+				} finally {
+					sharedHooks?.closeMonitor();
+					if (!stream.closed) stream.finish();
+				}
+			})();
 			return stream.response;
 		} finally {
 			if (!started) {
+				if (preparedState && !preparedState.terminalEventPublished) {
+					orchestrator.abortPreparedTurn(preparedState, "Manual job run cancelled before start");
+				}
 				if (claimed) {
 					if (checkIns?.releaseOccurrenceClaimAsync) await checkIns.releaseOccurrenceClaimAsync(occurrenceId);
 					else checkIns?.releaseOccurrenceClaim(occurrenceId);
 				}
-				streamRegistry.releaseSessionRun(sessionId, runTurnId);
-			}
-		}
-
-		async function run(stream: SseStream, job: ScheduledJob, sessionPath: string) {
-			const send = (event: JobRunStreamEvent) => stream.send(event);
-			send({ type: "job_state", status: "queued" });
-			logger.info({ jobId: job.id, sessionId }, "Manual job run stream opened");
-			// Bind question/permission bridges ONLY when this run actually acquires
-			// the pi-runner queue slot (onStart). Binding earlier while queued would
-			// supersede and cancel a currently active chat turn's pending card.
-			const bindInteractiveBridges = () => {
-				if (!send({ type: "job_state", status: "running" })) return;
-				questionBridge.bindTurn({
-					sessionId,
-					turnId: runTurnId,
-					timeoutMs: 30 * 60_000,
-					emit: (event) => {
-						const forwarded = event.type === "question" ? { ...event, turnId: runTurnId } : event;
-						send(forwarded as JobRunStreamEvent);
-					},
-				}, { concurrent: true });
-				permissionBridge.bindTurn({
-					sessionId,
-					turnId: runTurnId,
-					timeoutMs: 30 * 60_000,
-					emit: (event) => {
-						const forwarded = event.type === "permission_request" ? { ...event, turnId: runTurnId } : event;
-						send(forwarded as JobRunStreamEvent);
-					},
-				}, { concurrent: true });
-			};
-			const unbindInteractiveBridges = (reason: string) => {
-				questionBridge.unbindTurn({ sessionId, turnId: runTurnId, reason });
-				permissionBridge.unbindTurn({ sessionId, turnId: runTurnId, reason });
-			};
-			stream.onClose(() => {
-				if (!stream.signal.aborted) return;
-				// The job continues, but nobody can answer a prompt on a detached view.
-				logger.info({ jobId: job.id, sessionId }, "Manual job run stream disconnected");
-				unbindInteractiveBridges("client_disconnected");
-			});
-			try {
-				const result = await executeJob(
-					job,
-					jobStore,
-					channelRegistry,
-					"api",
-					ctx.checkInStore,
-					{
-						sessionPath,
-						occurrenceId: occurrenceId || undefined,
-						turnToken: runTurnId,
-						externalSessionRun: true,
-						onStart: bindInteractiveBridges,
-						onFinish: () => unbindInteractiveBridges("finished"),
-						onEvent: (event) => {
-							const normalized = jobStreamEventFromAgent(event);
-							if (normalized) send(normalized);
-						},
-					},
-				);
-				logger.info({ jobId: job.id, sessionId, runId: result.runId, success: result.success }, "Manual job run stream finished");
-				// A fulfilled slot keeps its claim; a failed one is released so the
-				// check-in card can retry it.
-				if (claimed && !result.success) {
-					if (checkIns?.releaseOccurrenceClaimAsync) await checkIns.releaseOccurrenceClaimAsync(occurrenceId);
-					else checkIns?.releaseOccurrenceClaim(occurrenceId);
-				}
-				if (!stream.closed) send({ type: "job_result", result });
-			} catch (err) {
-				logger.error({ err, jobId: job.id, sessionId }, "Manual job run stream failed");
-				if (claimed) {
-					if (checkIns?.releaseOccurrenceClaimAsync) await checkIns.releaseOccurrenceClaimAsync(occurrenceId);
-					else checkIns?.releaseOccurrenceClaim(occurrenceId);
-				}
-				if (!stream.closed) {
-					send({ type: "error", message: err instanceof Error ? err.message : String(err) });
-				}
-			} finally {
-				unbindInteractiveBridges("finished");
-				streamRegistry.releaseSessionRun(sessionId, runTurnId);
-				stream.finish();
 			}
 		}
 	});

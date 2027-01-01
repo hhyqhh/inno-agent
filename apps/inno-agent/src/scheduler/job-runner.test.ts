@@ -213,9 +213,18 @@ describe("job-runner & scheduler-tools standalone session/channel wiring", () =>
 			acquireWorker: async () => ({ worker, release: () => {} }),
 			resolveTargetModel: () => undefined,
 		});
-		setAgentExecutor({
-			...createIdleAgentExecutor(),
-			runPromptStreamingInSession: (sessionPath, prompt, onEvent, images, lifecycle, cwdOverride, imageFallbackPrompt, attachmentContext) =>
+		const baseExecutor = createIdleAgentExecutor();
+		setAgentExecutor(Object.assign(baseExecutor, {
+			runPromptStreamingInSession: (
+				sessionPath: string,
+				prompt: string,
+				onEvent: AgentExecutor["runPromptStreamingInSession"] extends (...args: infer A) => unknown ? A[2] : never,
+				images: Parameters<AgentExecutor["runPromptStreamingInSession"]>[3],
+				lifecycle: Parameters<AgentExecutor["runPromptStreamingInSession"]>[4],
+				cwdOverride: Parameters<AgentExecutor["runPromptStreamingInSession"]>[5],
+				imageFallbackPrompt: Parameters<AgentExecutor["runPromptStreamingInSession"]>[6],
+				attachmentContext: Parameters<AgentExecutor["runPromptStreamingInSession"]>[7],
+			) =>
 				turnExecutor.run({
 					mode: "prompt",
 					sessionId: basename(sessionPath),
@@ -228,7 +237,7 @@ describe("job-runner & scheduler-tools standalone session/channel wiring", () =>
 					imageFallbackPrompt,
 					attachmentContext,
 				}),
-		});
+		}));
 
 		const push = vi.fn(async () => {});
 		const result = await executeJob(
@@ -237,7 +246,7 @@ describe("job-runner & scheduler-tools standalone session/channel wiring", () =>
 			makeRegistry({ feishu: { name: "feishu", push } }),
 			"api",
 			checkInStore,
-			{ sessionPath: resolve(join(sessionsDir, "manual-job.jsonl")), occurrenceId, externalSessionRun: true },
+			{ sessionPath: resolve(join(sessionsDir, "manual-job.jsonl")), occurrenceId, lane: "interactive", interactiveUi: true, conflictPolicy: "reject" },
 		);
 
 		expect(result.success).toBe(false);

@@ -54,7 +54,7 @@ export class TurnExecutor {
 	async run(input: TurnInput): Promise<string> {
 		const turnId = input.turnId || input.lifecycle?.token || randomUUID();
 		const startup = input.startup ?? new AbortController();
-		this.host.turns.registerPending(turnId, startup, input.sessionId);
+		this.host.turns.registerPending(turnId, startup);
 		let outcome: PromptRunOutcome;
 		try {
 			outcome = await this.acquireAndRun(input, turnId, startup.signal);

@@ -118,7 +118,6 @@ export function ScheduledRunBanner() {
 		try {
 			const chat = useChatStore.getState();
 			if (chat.isSending) chat.cancel();
-			if (chat.jobStreaming) chat.cancelJobStream();
 			const job = await findJobById(run.jobId);
 			if (!job) {
 				activeNoticeIdsRef.current.delete(run.occurrenceId);

@@ -1,93 +1,53 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { getAgentExecutor, setAgentExecutor } from "../../agent/executor.js";
-import { questionBridge } from "../../agent/question-bridge.js";
-import { permissionBridge } from "../../agent/permission-bridge.js";
+import { getTurnOrchestrator, TurnOrchestrator } from "../../agent/turn-orchestrator.js";
 import { streamRegistry } from "../../chat/stream-registry.js";
 import type { ChannelRegistry } from "../../channels/channel.js";
-import type { JobStore } from "../../scheduler/job-store.js";
+import type { CheckInStore } from "../../checkins/check-in-store.js";
 import { executeJob, type JobExecutionOptions, type JobRunResult } from "../../scheduler/job-runner.js";
+import type { JobStore } from "../../scheduler/job-store.js";
 import { routeTestApp } from "../http-test-helpers.js";
-import { jobStreamEventFromAgent, registerJobsRoutes } from "./jobs.js";
+import { registerJobsRoutes } from "./jobs.js";
 
 vi.mock("../../scheduler/job-runner.js", () => ({
 	executeJob: vi.fn(),
 }));
 
-/** The manual job run must forward every live agent event the chat bubble
- * renders — text, thinking and the tool lifecycle — otherwise the run looks
- * frozen until the final result arrives. */
-describe("jobStreamEventFromAgent", () => {
-	it("maps text and thinking deltas", () => {
-		expect(jobStreamEventFromAgent({
-			type: "message_update",
-			assistantMessageEvent: { type: "text_delta", delta: "你好", contentIndex: 0 },
-		})).toEqual({ type: "text_delta", delta: "你好", contentIndex: 0 });
-		expect(jobStreamEventFromAgent({
-			type: "message_update",
-			assistantMessageEvent: { type: "thinking_delta", delta: "思考" },
-		})).toEqual({ type: "thinking_delta", delta: "思考" });
-		expect(jobStreamEventFromAgent({
-			type: "message_update",
-			assistantMessageEvent: { type: "text_start", contentIndex: 1 },
-		})).toEqual({ type: "text_start", contentIndex: 1 });
-	});
-
-	it("maps the tool execution lifecycle", () => {
-		expect(jobStreamEventFromAgent({
-			type: "tool_execution_start",
-			toolCallId: "t1",
-			toolName: "read_file",
-			args: { path: "a.md" },
-		})).toEqual({ type: "tool_start", toolCallId: "t1", toolName: "read_file", args: { path: "a.md" } });
-		expect(jobStreamEventFromAgent({
-			type: "tool_execution_update",
-			toolCallId: "t1",
-			toolName: "read_file",
-			partialResult: "chunk",
-		})).toEqual({ type: "tool_update", toolCallId: "t1", toolName: "read_file", partialResult: "chunk" });
-		expect(jobStreamEventFromAgent({
-			type: "tool_execution_end",
-			toolCallId: "t1",
-			toolName: "read_file",
-			result: "ok",
-			isError: true,
-		})).toEqual({ type: "tool_end", toolCallId: "t1", toolName: "read_file", result: "ok", isError: true });
-	});
-
-	it("ignores events the job bubble does not render", () => {
-		expect(jobStreamEventFromAgent({ type: "auto_retry_start", attempt: 1 })).toBeNull();
-		expect(jobStreamEventFromAgent({ type: "message_update" })).toBeNull();
-		expect(jobStreamEventFromAgent(null)).toBeNull();
-	});
-
-	it("truncates oversized tool payloads so SSE frames stay small", () => {
-		const event = jobStreamEventFromAgent({
-			type: "tool_execution_end",
-			toolCallId: "t2",
-			toolName: "bash",
-			result: "x".repeat(20_000),
-			isError: false,
-		}) as { result: string };
-		expect(event.result.length).toBeLessThan(10_000);
-		expect(event.result.endsWith("…[truncated]")).toBe(true);
-	});
-});
-
-describe("POST /api/jobs/:id/run/stream lifecycle & bridge safety", () => {
-	const originalExecutor = getAgentExecutor();
-
+describe("POST /api/jobs/:id/run/stream unified TurnOrchestrator SSE lifecycle", () => {
 	afterEach(() => {
-		setAgentExecutor(originalExecutor);
 		vi.clearAllMocks();
 	});
 
-	it("returns 409 when the target session already has an active turn", async () => {
+	it("rejects reminder jobs from the conversational streaming endpoint", async () => {
+		const app = routeTestApp((router) => registerJobsRoutes(router, {
+			jobStore: {
+				getAsync: async () => ({ id: "job-rem", name: "Reminder", cron: "0 9 * * *", taskType: "push_reminder", prompt: "drink water", enabled: true }),
+			} as unknown as JobStore,
+			channelRegistry: {} as ChannelRegistry,
+			resolveSessionPath: () => "/tmp/rem.jsonl",
+		}));
+		const res = await app.request("/api/jobs/job-rem/run/stream", {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({ sessionId: "rem.jsonl" }),
+		});
+		expect(res.status).toBe(400);
+		expect(executeJob).not.toHaveBeenCalled();
+	});
+
+	it("returns 409 when the target session already has an active StreamRegistry turn", async () => {
 		const sessionId = "busy-job-session.jsonl";
-		const acquired = streamRegistry.acquireSessionRun(sessionId, "existing-run");
-		expect(acquired).toBe(true);
+		const existing = streamRegistry.createTurn({
+			sessionId,
+			clientRequestId: "existing-req",
+			workspaceId: "",
+			workspaceRoot: "",
+			inputSnapshot: { prompt: "hi", submittedAt: new Date().toISOString(), images: [] },
+			baselineMessageCount: 0,
+			baselineSessionRevision: "0:0",
+		});
 		try {
 			const app = routeTestApp((router) => registerJobsRoutes(router, {
-				jobStore: { getAsync: async () => ({ id: "job-1", name: "Daily", cron: "0 9 * * *", prompt: "hi", enabled: true }) } as unknown as JobStore,
+				jobStore: { getAsync: async () => ({ id: "job-1", name: "Daily", cron: "0 9 * * *", taskType: "daily_review", prompt: "hi", enabled: true }) } as unknown as JobStore,
 				channelRegistry: {} as ChannelRegistry,
 				resolveSessionPath: () => `/tmp/${sessionId}`,
 			}));
@@ -99,27 +59,12 @@ describe("POST /api/jobs/:id/run/stream lifecycle & bridge safety", () => {
 			expect(res.status).toBe(409);
 			expect(executeJob).not.toHaveBeenCalled();
 		} finally {
-			streamRegistry.releaseSessionRun(sessionId, "existing-run");
+			streamRegistry.finishTurn(existing, "aborted", { type: "aborted", message: "cleanup" }, { persisted: false });
 		}
 	});
 
-	it("defers bridge binding until executeJob onStart so queued jobs do not supersede an active chat question", async () => {
-		const chatSessionId = "active-chat.jsonl";
-		const jobSessionId = "job-target.jsonl";
-		const chatTurnId = "chat-turn-1";
-		const chatEvents: Array<Record<string, unknown>> = [];
-		questionBridge.bindTurn({
-			sessionId: chatSessionId,
-			turnId: chatTurnId,
-			timeoutMs: 60_000,
-			emit: (ev) => chatEvents.push(ev),
-		});
-		let chatQuestionSettled = false;
-		const pendingChatQuestion = questionBridge.ask({ title: "Still waiting" }).then((r) => {
-			chatQuestionSettled = true;
-			return r;
-		});
-
+	it("creates a StreamRegistry turn, streams StreamEventEnvelopes with turnId, and holds [DONE] until executeJob settles", async () => {
+		const sessionId = "job-unified.jsonl";
 		let capturedOpts: JobExecutionOptions | undefined;
 		let finishJob!: (result: JobRunResult) => void;
 		vi.mocked(executeJob).mockImplementation((_job, _store, _channels, _trigger, _checkIn, opts) => {
@@ -130,17 +75,18 @@ describe("POST /api/jobs/:id/run/stream lifecycle & bridge safety", () => {
 		});
 
 		const app = routeTestApp((router) => registerJobsRoutes(router, {
-			jobStore: { getAsync: async () => ({ id: "job-2", name: "Report", cron: "0 9 * * *", prompt: "run", enabled: true }) } as unknown as JobStore,
+			jobStore: { getAsync: async () => ({ id: "job-2", name: "Report", cron: "0 9 * * *", taskType: "daily_review", prompt: "run", enabled: true }) } as unknown as JobStore,
 			channelRegistry: {} as ChannelRegistry,
-			resolveSessionPath: () => `/tmp/${jobSessionId}`,
+			resolveSessionPath: () => `/tmp/${sessionId}`,
 		}));
 		const res = await app.request("/api/jobs/job-2/run/stream", {
 			method: "POST",
 			headers: { "content-type": "application/json" },
-			body: JSON.stringify({ sessionId: jobSessionId }),
+			body: JSON.stringify({ sessionId, clientRequestId: "job-req-1" }),
 		});
 		expect(res.status).toBe(200);
 		expect(res.headers.get("content-type")).toBe("text/event-stream");
+
 		const reader = res.body!.getReader();
 		const decoder = new TextDecoder();
 		let output = "";
@@ -153,149 +99,88 @@ describe("POST /api/jobs/:id/run/stream lifecycle & bridge safety", () => {
 			output += decoder.decode();
 		})();
 
-		await vi.waitFor(() => expect(capturedOpts).toBeDefined());
+		await vi.waitFor(() => expect(capturedOpts?.preparedState).toBeDefined());
+		expect(capturedOpts?.lane).toBe("interactive");
+		expect(capturedOpts?.interactiveUi).toBe(true);
+		expect(capturedOpts?.conflictPolicy).toBe("reject");
 
-		// While the job is queued (before onStart), the active chat question must NOT be superseded.
-		await vi.waitFor(() => expect(output).toContain('"status":"queued"'));
-		expect(chatQuestionSettled).toBe(false);
-		expect(streamRegistry.hasActiveSessionWork(jobSessionId)).toBe(true);
-		expect(output).not.toContain('"status":"running"');
+		const preparedState = capturedOpts!.preparedState!;
+		await vi.waitFor(() => expect(output).toContain(`"turnId":"${preparedState.turnId}"`));
+		expect(output).toContain('"clientRequestId":"job-req-1"');
+		expect(output).toContain('"status":"queued"');
+		expect(streamRegistry.hasActiveSessionWork(sessionId)).toBe(true);
 
-		// Chat turn completes cleanly before the job acquires the pi-runner queue slot.
-		questionBridge.unbindTurn({ sessionId: chatSessionId, turnId: chatTurnId, reason: "finished" });
-		const chatRes = await pendingChatQuestion;
-		expect(chatRes.error).toBe("finished");
+		streamRegistry.publishStreamEvent(preparedState, { type: "stream_state", status: "running" });
+		streamRegistry.publishStreamEvent(preparedState, { type: "text_delta", delta: "summary" });
+		streamRegistry.finishTurn(preparedState, "completed", { type: "done", fullText: "summary" }, { persisted: true });
 
-		// Now pi-runner starts the job turn.
-		capturedOpts!.onStart?.();
-		await vi.waitFor(() => expect(output).toContain('"status":"running"'));
-
-		// Questions raised during the running job must stream onto the job SSE response with turnToken.
-		const jobQuestion = questionBridge.ask({ title: "Approve job step?" });
-		await vi.waitFor(() => expect(output).toContain('"type":"question"'));
-		expect(output).toContain(capturedOpts!.turnToken!);
-		expect(permissionBridge).toBeDefined();
-
-		capturedOpts!.onFinish?.();
-		const jobQuestionResult = await jobQuestion;
-		expect(jobQuestionResult.cancelled).toBe(true);
+		await vi.waitFor(() => expect(output).toContain('"type":"done"'));
+		// SSE `[DONE]` stays open until `executeJob()` finishes settling JobStore/CheckIn.
+		expect(output).not.toContain("data: [DONE]");
 
 		finishJob({
 			runId: "run-1",
 			jobId: "job-2",
 			success: true,
-			output: "done",
+			output: "summary",
 		});
 
 		await drain;
-		expect(streamRegistry.hasActiveSessionWork(jobSessionId)).toBe(false);
-		expect(output).toContain('"type":"job_result"');
+		expect(streamRegistry.hasActiveSessionWork(sessionId)).toBe(false);
 		expect(output).toContain("data: [DONE]");
+		expect(getTurnOrchestrator()).toBeInstanceOf(TurnOrchestrator);
 	});
 
-	it("binds question and permission bridges concurrently in worker-pool mode without superseding active chat turns", async () => {
-		setAgentExecutor({ ...originalExecutor, mode: "worker-pool" });
-		const chatSessionId = "active-chat-worker.jsonl";
-		const jobSessionId = "job-worker.jsonl";
-		const chatTurnId = "chat-turn-worker";
+	it("aborts prepared turn and releases occurrence claim if executeJob throws unexpectedly", async () => {
+		const sessionId = "job-throw.jsonl";
+		const releaseOccurrenceClaim = vi.fn();
+		const checkInStore = {
+			getOccurrence: () => ({
+				occurrenceId: "job-err:2026-12-25T13:00:00.000Z",
+				jobId: "job-err",
+				jobName: "ErrJob",
+				taskType: "daily_review",
+				scheduledAt: "2026-12-25T13:00:00.000Z",
+				status: "pending" as const,
+			}),
+			resolveOccurrence: () => ({
+				occurrenceId: "job-err:2026-12-25T13:00:00.000Z",
+				jobId: "job-err",
+				jobName: "ErrJob",
+				taskType: "daily_review",
+				scheduledAt: "2026-12-25T13:00:00.000Z",
+				status: "pending" as const,
+			}),
+			isOccurrenceClaimed: () => false,
+			claimOccurrence: () => true,
+			releaseOccurrenceClaim,
+			isCheckedInToday: () => false,
+			recordOccurrence: vi.fn(),
+		} as unknown as CheckInStore;
 
-		questionBridge.bindTurn({
-			sessionId: chatSessionId,
-			turnId: chatTurnId,
-			timeoutMs: 60_000,
-			emit: () => {},
-		}, { concurrent: true });
-		permissionBridge.bindTurn({
-			sessionId: chatSessionId,
-			turnId: chatTurnId,
-			timeoutMs: 60_000,
-			emit: () => {},
-		}, { concurrent: true });
-
-		let chatQuestionSettled = false;
-		let chatPermissionSettled = false;
-		const pendingChatQuestion = questionBridge.askForTurn(
-			{ sessionId: chatSessionId, turnId: chatTurnId },
-			{ title: "Chat still open?" },
-		).then((r) => {
-			chatQuestionSettled = true;
-			return r;
-		});
-		const pendingChatPermission = permissionBridge.authorizeForTurn(
-			{ sessionId: chatSessionId, turnId: chatTurnId },
-			{ toolName: "bash", command: "ls", surface: "bash", value: "ls" },
-		).then((r) => {
-			chatPermissionSettled = true;
-			return r;
-		});
-
-		let capturedOpts: JobExecutionOptions | undefined;
-		let finishJob!: (result: JobRunResult) => void;
-		vi.mocked(executeJob).mockImplementation((_job, _store, _channels, _trigger, _checkIn, opts) => {
-			capturedOpts = opts;
-			return new Promise<JobRunResult>((resolve) => {
-				finishJob = resolve;
-			});
-		});
+		vi.mocked(executeJob).mockRejectedValueOnce(new Error("boom before worker"));
 
 		const app = routeTestApp((router) => registerJobsRoutes(router, {
-			jobStore: { getAsync: async () => ({ id: "job-worker", name: "Worker", cron: "0 9 * * *", prompt: "run", enabled: true }) } as unknown as JobStore,
+			jobStore: { getAsync: async () => ({ id: "job-err", name: "ErrJob", cron: "0 9 * * *", taskType: "daily_review", prompt: "run", enabled: true }) } as unknown as JobStore,
 			channelRegistry: {} as ChannelRegistry,
-			resolveSessionPath: () => `/tmp/${jobSessionId}`,
+			checkInStore,
+			resolveSessionPath: () => `/tmp/${sessionId}`,
 		}));
-		const res = await app.request("/api/jobs/job-worker/run/stream", {
+
+		const res = await app.request("/api/jobs/job-err/run/stream", {
 			method: "POST",
 			headers: { "content-type": "application/json" },
-			body: JSON.stringify({ sessionId: jobSessionId }),
+			body: JSON.stringify({
+				sessionId,
+				occurrenceId: "job-err:2026-12-25T13:00:00.000Z",
+			}),
 		});
 		expect(res.status).toBe(200);
-		const reader = res.body!.getReader();
-		const decoder = new TextDecoder();
-		let output = "";
-		const drain = (async () => {
-			for (;;) {
-				const { done, value } = await reader.read();
-				if (done) break;
-				output += decoder.decode(value, { stream: true });
-			}
-			output += decoder.decode();
-		})();
-
-		await vi.waitFor(() => expect(capturedOpts).toBeDefined());
-		capturedOpts!.onStart?.();
-		await vi.waitFor(() => expect(output).toContain('"status":"running"'));
-
-		// Active chat question & permission cards must remain bound concurrently.
-		expect(chatQuestionSettled).toBe(false);
-		expect(chatPermissionSettled).toBe(false);
-
-		const jobQuestion = questionBridge.askForTurn(
-			{ sessionId: jobSessionId, turnId: capturedOpts!.turnToken! },
-			{ title: "Job concurrent question?" },
-		);
-		const jobPermission = permissionBridge.authorizeForTurn(
-			{ sessionId: jobSessionId, turnId: capturedOpts!.turnToken! },
-			{ toolName: "bash", command: "pwd", surface: "bash", value: "pwd" },
-		);
-		await vi.waitFor(() => {
-			expect(output).toContain('"type":"question"');
-			expect(output).toContain('"type":"permission_request"');
-		});
-
-		capturedOpts!.onFinish?.();
-		expect((await jobQuestion).cancelled).toBe(true);
-		expect((await jobPermission).kind).toBe("deny");
-
-		// Clean up the still-live chat turn after the job finished.
-		expect(chatQuestionSettled).toBe(false);
-		expect(chatPermissionSettled).toBe(false);
-		questionBridge.unbindTurn({ sessionId: chatSessionId, turnId: chatTurnId, reason: "finished" });
-		permissionBridge.unbindTurn({ sessionId: chatSessionId, turnId: chatTurnId, reason: "finished" });
-		expect((await pendingChatQuestion).error).toBe("finished");
-		expect((await pendingChatPermission).kind).toBe("deny");
-
-		finishJob({ runId: "run-worker", jobId: "job-worker", success: true, output: "done" });
-		await drain;
-		expect(output).toContain("data: [DONE]");
+		const bodyText = await res.text();
+		expect(bodyText).toContain('"type":"aborted"');
+		expect(bodyText).toContain("boom before worker");
+		expect(bodyText).toContain("data: [DONE]");
+		expect(releaseOccurrenceClaim).toHaveBeenCalledWith("job-err:2026-12-25T13:00:00.000Z");
+		expect(streamRegistry.hasActiveSessionWork(sessionId)).toBe(false);
 	});
 });

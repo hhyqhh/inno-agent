@@ -9,9 +9,9 @@ import type {
 	PendingQuestion,
 	PermissionDecisionKind,
 	QuestionnaireResult,
+	StreamEventEnvelope,
 	StreamSnapshot,
 } from "../types/chat.js";
-import type { JobRunStreamEvent } from "../types/jobs.js";
 import type { StreamingTarget } from "./chat-file-preview-coordinator.js";
 
 export type TerminalChatStreamEvent = Extract<ChatStreamEvent, { type: "done" | "error" | "aborted" }>;
@@ -122,14 +122,6 @@ export interface ChatStateFields {
 	pendingComposerFiles: string[] | null;
 	isResumedStream: boolean;
 	isRestoringQuestionTurn: boolean;
-	jobStreaming: boolean;
-	jobStreamSessionId: string | null;
-	jobStreamTrace: ChatTraceStep[];
-	jobStreamText: string;
-	jobStreamStartedAt: string | null;
-	jobStreamError: string;
-	jobStreamInCurrentSession: boolean;
-	jobStreamSignal: AbortSignal | null;
 	/** Per-session follow-up capsules queued while the active turn is streaming. */
 	followUpQueues: ReadonlyMap<string, FollowUpItem[]>;
 	/** Sessions whose follow-up auto-dispatch paused after an abort/error. */
@@ -165,13 +157,13 @@ export interface ChatState extends ChatStateFields {
 		attachments?: ChatAttachments,
 		options?: { takeover?: boolean; disableGenerativeUi?: boolean },
 	) => Promise<void>;
-	beginJobStream: (sessionId: string) => void;
-	cancelJobStream: () => void;
-	applyJobStreamEvent: (event: JobRunStreamEvent) => void;
-	appendJobUserMessage: (sessionId: string, content: string) => string | null;
-	discardJobStream: () => void;
-	settleJobStreamStopped: (jobId: string, stoppedLabel: string) => void;
-	settleJobStream: (jobId: string, content: string) => void;
+	runJobStream: (params: {
+		jobId: string;
+		prompt: string;
+		sessionId: string;
+		occurrenceId?: string;
+		onEventEnvelope?: (envelope: StreamEventEnvelope) => void;
+	}) => Promise<void>;
 	cancel: () => void;
 	detach: () => void;
 	hasPendingBlockedSend: (sessionId: string) => boolean;
@@ -181,7 +173,12 @@ export interface ChatState extends ChatStateFields {
 	takeoverQueueBlocker: () => Promise<void>;
 	cancelPendingBlockedSend: () => void;
 	dismissQueueBlocker: () => void;
-	resumeStream: (sessionId: string, snapshot?: StreamSnapshot, historyMessages?: ChatMessage[]) => Promise<void>;
+	resumeStream: (
+		sessionId: string,
+		snapshot?: StreamSnapshot,
+		historyMessages?: ChatMessage[],
+		options?: { expectedTurnId?: string },
+	) => Promise<void>;
 	retry: () => Promise<void>;
 	reconnect: () => Promise<void>;
 	handleAppResume: () => Promise<void>;

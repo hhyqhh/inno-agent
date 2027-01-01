@@ -906,10 +906,10 @@ describe("WorkerPoolExecutor (multi-process concurrency)", () => {
 		const chat = start("chat", "interactive");
 		const job = start("job", "background");
 		await vi.waitFor(() => expect(signals.size).toBe(2), { timeout: 3_000 });
-		expect(await pool.abortJobPromptInSession("/tmp/job.jsonl")).toBe(true);
+		expect(await pool.abortPromptForTurnToken("job")).toBe(true);
 		await job;
-		expect(signals.get("job")?.reason).toBe("job_aborted");
-		expect(await pool.abortJobPromptInSession("/tmp/job.jsonl")).toBe(false);
+		expect(signals.get("job")?.reason).toBe("turn_aborted");
+		expect(await pool.abortPromptForTurnToken("job")).toBe(false);
 		expect(await pool.steerPromptForTurnToken("job", "late")).toBe(false);
 		expect(signals.get("chat")?.aborted).toBe(false);
 		expect(await pool.steerPromptForTurnToken("chat", "update", undefined, undefined, "edit")).toBe(true);
@@ -959,7 +959,7 @@ describe("WorkerPoolExecutor (multi-process concurrency)", () => {
 		expect(cancelledOutcome).toBe("aborted");
 		expect(pool.stats().queuedWaiters).toBe(0);
 
-		// Queued jobs aborted by sessionPath via abortJobPromptInSession must also cancel immediately.
+		// Queued background jobs aborted via abortPromptForTurnToken must also cancel immediately.
 		const queuedJobOnStart = vi.fn();
 		let queuedJobOutcome: string | undefined;
 		const queuedJobToCancel = pool.runPromptStreamingInSession(
@@ -976,7 +976,7 @@ describe("WorkerPoolExecutor (multi-process concurrency)", () => {
 			},
 		);
 		await vi.waitFor(() => expect(pool.stats().queuedWaiters).toBe(1), { timeout: 3_000 });
-		expect(await pool.abortJobPromptInSession("/tmp/dyn-cancel-job.jsonl")).toBe(true);
+		expect(await pool.abortPromptForTurnToken("queued-job-cancel")).toBe(true);
 		await queuedJobToCancel;
 		expect(queuedJobOnStart).not.toHaveBeenCalled();
 		expect(queuedJobOutcome).toBe("aborted");

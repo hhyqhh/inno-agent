@@ -78,25 +78,6 @@ export interface JobRunResult {
 	checkInStatus?: CheckInStatus;
 }
 
-/** Normalized events emitted while a manual job run is streaming to chat. */
-export type JobRunStreamEvent =
-	| { type: "job_state"; status: "queued" | "running" }
-	| { type: "text_start"; contentIndex?: number }
-	| { type: "text_delta"; delta: string; contentIndex?: number }
-	| { type: "text_end"; contentIndex?: number }
-	| { type: "thinking_start"; contentIndex?: number }
-	| { type: "thinking_delta"; delta: string; contentIndex?: number }
-	| { type: "thinking_end"; contentIndex?: number }
-	| { type: "tool_start"; toolCallId: string; toolName: string; args?: unknown }
-	| { type: "tool_update"; toolCallId: string; toolName: string; args?: unknown; partialResult?: unknown }
-	| { type: "tool_end"; toolCallId: string; toolName: string; result?: unknown; isError?: boolean }
-	| { type: "question"; questionId: string; params: { questions: import("./chat.js").QuestionData[] }; turnId?: string; toolCallId?: string }
-	| { type: "question_resolved"; questionId: string; cancelled?: boolean; error?: string }
-	| { type: "permission_request"; requestId: string; source?: string; surface?: string | null; value?: string | null; toolName?: string | null; command?: string | null; path?: string | null; agentName?: string | null; forwardedFrom?: string | null; preview?: string | null; turnId?: string }
-	| { type: "permission_resolved"; requestId: string; decision?: string; allowed?: boolean }
-	| { type: "job_result"; result: JobRunResult }
-	| { type: "error"; message: string };
-
 export interface ReminderCompleteSnapshot {
 	previousEnabled: boolean;
 	previousNextRunAt: string | null;

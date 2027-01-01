@@ -1,25 +1,22 @@
 import { create } from "zustand";
-import { listJobs, createJob, updateJob, deleteJob, streamJobRun, completeReminder, undoCompleteReminder } from "../api/jobs.js";
-import type { CompleteReminderResult, CreateJobInput, JobRunResult, JobRunStreamEvent, ReminderCompleteSnapshot, ScheduledJob, UpdateJobInput } from "../types/jobs.js";
+import { abortChat, getChatStatus } from "../api/chat.js";
+import { listJobs, createJob, updateJob, deleteJob, completeReminder, undoCompleteReminder } from "../api/jobs.js";
+import type { CompleteReminderResult, CreateJobInput, ReminderCompleteSnapshot, ScheduledJob, UpdateJobInput } from "../types/jobs.js";
 
 export interface JobsState {
 	jobs: ScheduledJob[];
 	isLoading: boolean;
 	hasLoaded: boolean;
 	runningJobId: string | null;
+	runningJobSessionId: string | null;
 	load: () => Promise<void>;
 	create: (input: CreateJobInput) => Promise<ScheduledJob>;
 	update: (id: string, patch: UpdateJobInput) => Promise<ScheduledJob>;
 	completeReminder: (id: string) => Promise<CompleteReminderResult>;
 	undoCompleteReminder: (id: string, snapshot: ReminderCompleteSnapshot) => Promise<ScheduledJob>;
 	remove: (id: string) => Promise<void>;
-	runStreaming: (
-		id: string,
-		sessionId: string,
-		onEvent: (event: JobRunStreamEvent) => void,
-		signal?: AbortSignal,
-		occurrenceId?: string,
-	) => Promise<JobRunResult>;
+	setRunningJob: (jobId: string | null, sessionId?: string | null) => void;
+	abortJobSession: (sessionId: string) => Promise<void>;
 }
 
 export const useJobsStore = create<JobsState>()((set, get) => ({
@@ -27,6 +24,7 @@ export const useJobsStore = create<JobsState>()((set, get) => ({
 	isLoading: false,
 	hasLoaded: false,
 	runningJobId: null,
+	runningJobSessionId: null,
 
 	async load(): Promise<void> {
 		if (get().isLoading) return;
@@ -70,32 +68,15 @@ export const useJobsStore = create<JobsState>()((set, get) => ({
 		set((state) => ({ jobs: state.jobs.filter((j) => j.id !== id) }));
 	},
 
-	async runStreaming(
-		id: string,
-		sessionId: string,
-		onEvent: (event: JobRunStreamEvent) => void,
-		signal?: AbortSignal,
-		occurrenceId?: string,
-	): Promise<JobRunResult> {
-		set({ runningJobId: id });
-		try {
-			let result: JobRunResult | null = null;
-			for await (const event of streamJobRun(id, sessionId, signal, occurrenceId)) {
-				if (event.type === "job_result") result = event.result;
-				else onEvent(event);
-			}
-			if (!result) {
-				if (signal?.aborted) {
-					const stopped = new Error("任务已手动停止");
-					stopped.name = "AbortError";
-					throw stopped;
-				}
-				throw new Error("任务流提前结束，未收到执行结果");
-			}
-			await get().load();
-			return result;
-		} finally {
-			set({ runningJobId: null });
+	setRunningJob(jobId: string | null, sessionId: string | null = null): void {
+		set({ runningJobId: jobId, runningJobSessionId: jobId ? sessionId : null });
+	},
+
+	async abortJobSession(sessionId: string): Promise<void> {
+		if (!sessionId) return;
+		const status = await getChatStatus(sessionId);
+		if (status.stream?.turnId && (status.stream.status === "queued" || status.stream.status === "running")) {
+			await abortChat(sessionId, status.stream.turnId);
 		}
 	},
 }));

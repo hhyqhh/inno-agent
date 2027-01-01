@@ -30,7 +30,6 @@ export interface ChatComposerSectionProps {
 	chatIsSending: boolean;
 	chatIsLoadingHistory: boolean;
 	chatMessageCount: number;
-	jobStreaming: boolean;
 	canReconnect: boolean;
 	hasPendingQuestion: boolean;
 	workspaceControl?: ReactNode;

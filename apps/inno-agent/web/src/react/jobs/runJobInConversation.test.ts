@@ -5,21 +5,19 @@ import type { SessionMeta } from "../../api/sessions.js";
 const mocks = vi.hoisted(() => ({
 	setPage: vi.fn(),
 	loadHistory: vi.fn(),
-	beginJobStream: vi.fn(),
-	appendJobUserMessage: vi.fn(),
-	applyJobStreamEvent: vi.fn(),
-	settleJobStream: vi.fn(),
-	settleJobStreamStopped: vi.fn(),
-	discardJobStream: vi.fn(),
+	runJobStream: vi.fn(),
+	showError: vi.fn(),
+	setRunningJob: vi.fn(),
+	jobsLoad: vi.fn(),
 	createSessionWith: vi.fn(),
 	refresh: vi.fn(),
 	refreshUntilTopic: vi.fn(),
 	showPendingSession: vi.fn(),
 	deleteSession: vi.fn(),
-	runStreaming: vi.fn(),
 	getCheckInStatus: vi.fn(),
 	workspacesLoad: vi.fn(),
 	getById: vi.fn(),
+	pushNotice: vi.fn(),
 }));
 
 const sessionsState: { currentSessionId: string | null; preselectedWorkspaceId: string | null | undefined; sessions: SessionMeta[] } = {
@@ -34,20 +32,20 @@ vi.mock("../../stores/app-store.js", () => ({
 vi.mock("../../stores/chat-store.js", () => ({
 	useChatStore: {
 		getState: () => ({
-			jobStreaming: true,
-			jobStreamSignal: null,
 			loadHistory: mocks.loadHistory,
-			beginJobStream: mocks.beginJobStream,
-			appendJobUserMessage: mocks.appendJobUserMessage,
-			applyJobStreamEvent: mocks.applyJobStreamEvent,
-			settleJobStream: mocks.settleJobStream,
-			settleJobStreamStopped: mocks.settleJobStreamStopped,
-			discardJobStream: mocks.discardJobStream,
+			runJobStream: mocks.runJobStream,
+			showError: mocks.showError,
 		}),
 	},
 }));
 vi.mock("../../stores/jobs-store.js", () => ({
-	useJobsStore: { getState: () => ({ jobs: [], load: vi.fn(), runStreaming: mocks.runStreaming }) },
+	useJobsStore: {
+		getState: () => ({
+			jobs: [],
+			load: mocks.jobsLoad,
+			setRunningJob: mocks.setRunningJob,
+		}),
+	},
 }));
 vi.mock("../../stores/sessions-store.js", () => ({
 	useSessionsStore: {
@@ -71,6 +69,9 @@ vi.mock("../../stores/workspaces-store.js", () => ({
 }));
 vi.mock("../../api/checkins.js", () => ({
 	getCheckInStatus: mocks.getCheckInStatus,
+}));
+vi.mock("../ui/index.js", () => ({
+	pushNotice: mocks.pushNotice,
 }));
 
 import { runJobInConversation } from "./runJobInConversation.js";
@@ -103,11 +104,23 @@ describe("runJobInConversation", () => {
 		mocks.refreshUntilTopic.mockResolvedValue(undefined);
 	});
 
-	it("shows the pending session immediately, skips job_state refresh, and preserves the row if disk is still empty", async () => {
-		mocks.runStreaming.mockImplementation(async (_id, _sessionId, onEvent) => {
+	it("shows the pending session immediately, skips stream_state refresh, and preserves the row if disk is still empty", async () => {
+		mocks.runJobStream.mockImplementation(async ({ onEventEnvelope }) => {
 			// Synthetic queued/running events arrive before the prompt lands on disk.
-			onEvent({ type: "job_state", status: "queued" });
-			onEvent({ type: "job_state", status: "running" });
+			onEventEnvelope?.({
+				eventId: 1,
+				sessionId: "s-job.jsonl",
+				turnId: "turn-job-1",
+				clientRequestId: "req-1",
+				event: { type: "stream_state", status: "queued" },
+			});
+			onEventEnvelope?.({
+				eventId: 2,
+				sessionId: "s-job.jsonl",
+				turnId: "turn-job-1",
+				clientRequestId: "req-1",
+				event: { type: "stream_state", status: "running" },
+			});
 			expect(mocks.refresh).not.toHaveBeenCalled();
 
 			// First real agent event triggers refresh, and an empty server row restores the optimistic entry.
@@ -124,30 +137,42 @@ describe("runJobInConversation", () => {
 					hasTopic: false,
 				}];
 			});
-			onEvent({ type: "text_delta", delta: "I'll look at your notes." });
+			onEventEnvelope?.({
+				eventId: 3,
+				sessionId: "s-job.jsonl",
+				turnId: "turn-job-1",
+				clientRequestId: "req-1",
+				event: { type: "text_delta", delta: "I'll look at your notes." },
+			});
 			await Promise.resolve();
 			await Promise.resolve();
-
-			return { jobId: "job-1", runId: "run-1", success: true, output: "done" };
 		});
 
 		await runJobInConversation(job, (key: string) => key);
 
+		expect(mocks.setRunningJob).toHaveBeenNthCalledWith(1, "job-1", "s-job.jsonl");
+		expect(mocks.setRunningJob).toHaveBeenLastCalledWith(null);
 		expect(mocks.showPendingSession).toHaveBeenNthCalledWith(1, "s-job.jsonl", job.prompt);
 		expect(mocks.refresh).toHaveBeenCalledTimes(1);
 		expect(mocks.showPendingSession).toHaveBeenNthCalledWith(2, "s-job.jsonl", job.prompt);
+		expect(mocks.jobsLoad).toHaveBeenCalledTimes(1);
 		expect(mocks.refreshUntilTopic).toHaveBeenCalledWith("s-job.jsonl");
 	});
 
 	it("restores the optimistic sidebar row when refresh() omits the newly created session", async () => {
-		mocks.runStreaming.mockImplementation(async (_id, _sessionId, onEvent) => {
+		mocks.runJobStream.mockImplementation(async ({ onEventEnvelope }) => {
 			mocks.refresh.mockImplementationOnce(async () => {
 				sessionsState.sessions = [];
 			});
-			onEvent({ type: "text_delta", delta: "Starting..." });
+			onEventEnvelope?.({
+				eventId: 1,
+				sessionId: "s-job.jsonl",
+				turnId: "turn-job-2",
+				clientRequestId: "req-2",
+				event: { type: "text_delta", delta: "Starting..." },
+			});
 			await Promise.resolve();
 			await Promise.resolve();
-			return { jobId: "job-1", runId: "run-2", success: true, output: "done" };
 		});
 
 		await runJobInConversation(job, (key: string) => key);
@@ -157,19 +182,23 @@ describe("runJobInConversation", () => {
 		expect(mocks.showPendingSession).toHaveBeenNthCalledWith(2, "s-job.jsonl", job.prompt);
 	});
 
-	it("settles the job bubble as stopped when the server returns aborted=true", async () => {
-		mocks.runStreaming.mockResolvedValueOnce({
-			jobId: "job-1",
-			runId: "run-aborted",
-			success: false,
-			aborted: true,
-			output: "partial output",
-			error: "Stopped by user",
-		});
+	it("cleans up the empty orphan session on pre-start slot or missing-workspace failures", async () => {
+		mocks.deleteSession.mockResolvedValue(undefined);
+		mocks.runJobStream.mockRejectedValueOnce(new Error("Occurrence is no longer pending"));
+
+		await runJobInConversation(job, (key: string) => key, "job-1:2026-12-25");
+
+		expect(mocks.deleteSession).toHaveBeenCalledWith("s-job.jsonl");
+		expect(mocks.showError).not.toHaveBeenCalled();
+		expect(mocks.setRunningJob).toHaveBeenLastCalledWith(null);
+
+		mocks.deleteSession.mockClear();
+		mocks.runJobStream.mockRejectedValueOnce(new Error("工作区已不存在"));
 
 		await runJobInConversation(job, (key: string) => key);
 
-		expect(mocks.settleJobStreamStopped).toHaveBeenCalledWith("job-1", "jobs.chat.stopped");
-		expect(mocks.settleJobStream).not.toHaveBeenCalled();
+		expect(mocks.deleteSession).toHaveBeenCalledWith("s-job.jsonl");
+		expect(mocks.pushNotice).toHaveBeenCalledWith(expect.objectContaining({ tone: "danger", description: "工作区已不存在" }));
+		expect(mocks.setRunningJob).toHaveBeenLastCalledWith(null);
 	});
 });

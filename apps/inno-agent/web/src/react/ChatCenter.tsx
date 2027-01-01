@@ -63,8 +63,6 @@ export const ChatCenter = memo(function ChatCenter({
 			isSending: s.isSending,
 			isLoadingHistory: s.isLoadingHistory || s.isRestoringQuestionTurn,
 			isRestoringQuestionTurn: s.isRestoringQuestionTurn,
-			jobStreaming: s.jobStreaming,
-			jobStreamInCurrentSession: s.jobStreamInCurrentSession,
 			canReconnect: s.canReconnect,
 			lastUserPrompt: s.lastUserPrompt,
 			pendingQuestion: s.isRestoringQuestionTurn ? null : s.pendingQuestion,
@@ -184,7 +182,7 @@ export const ChatCenter = memo(function ChatCenter({
 		preselectedWorkspaceId: sessions.preselectedWorkspaceId,
 		workspaces: workspaces.list,
 		activeWorkspaceId,
-		isBusy: chat.isSending || chat.jobStreaming || hasConversationStatus,
+		isBusy: chat.isSending || hasConversationStatus,
 		isUploading,
 	});
 
@@ -267,7 +265,7 @@ export const ChatCenter = memo(function ChatCenter({
 	const headerWorkspaceId = activeWorkspaceId ?? tempWorkspaceId ?? null;
 	const headerWorkspace = workspaces.list.find((workspace) => workspace.id === headerWorkspaceId);
 	const headerWorkspaceBusy = isSwitchingWorkspace || Boolean(workspaceSwitchPreview);
-	const headerWorkspaceDisabled = chat.isSending || chat.jobStreaming || isUploading || Boolean(chat.pendingQuestion) || Boolean(chat.pendingPermission) || Boolean(sessions.busyBlocker);
+	const headerWorkspaceDisabled = chat.isSending || isUploading || Boolean(chat.pendingQuestion) || Boolean(chat.pendingPermission) || Boolean(sessions.busyBlocker);
 	const headerWorkspaceKind = headerWorkspace?.isTemp ? "temp" : "workspace";
 	const headerWorkspaceControl = useMemo(() => sessions.currentSessionId ? (
 		<WorkspaceSwitcher
@@ -328,7 +326,6 @@ export const ChatCenter = memo(function ChatCenter({
 			chatIsSending={chat.isSending}
 			chatIsLoadingHistory={chat.isLoadingHistory}
 			chatMessageCount={chatMessageCount}
-			jobStreaming={chat.jobStreaming}
 			canReconnect={chat.canReconnect}
 			hasPendingQuestion={hasPendingQuestion}
 			workspaceControl={workspaceContext}
@@ -358,7 +355,6 @@ export const ChatCenter = memo(function ChatCenter({
 		chat.isSending,
 		chat.isLoadingHistory,
 		chatMessageCount,
-		chat.jobStreaming,
 		chat.canReconnect,
 		hasPendingQuestion,
 		workspaceContext,

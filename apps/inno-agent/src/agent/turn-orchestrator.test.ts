@@ -33,7 +33,6 @@ function createFakeExecutor(overrides: Partial<AgentExecutor> = {}): AgentExecut
 		abortPromptForTurnToken: vi.fn(async () => true),
 		steerPromptForTurnToken: vi.fn(async () => true),
 		cancelSteerForTurnToken: vi.fn(async () => true),
-		abortJobPromptInSession: vi.fn(async () => false),
 		branchSessionBeforeUserMessage: vi.fn(async () => ({ replacedEntryId: "a", branchMarkerId: "b" })),
 		appendAssistantNotificationInSession: vi.fn(async () => {}),
 		persistPendingUserTurn: vi.fn(() => true),
@@ -365,36 +364,70 @@ describe("TurnOrchestrator", () => {
 		expect(state.history[resolvedIdx]?.event).toMatchObject({ type: "question_resolved", cancelled: true });
 	});
 
-	it("bypasses StreamRegistry reservation while keeping scheduler lane when externalSessionRun is held", async () => {
+	it("supports explicit interactive lane/UI for manual scheduler turns and pre-prepared StreamRegistry states", async () => {
 		const registry = new StreamRegistry();
-		const executor = createFakeExecutor();
+		const qBridge = new QuestionBridge();
+		const executor = createFakeExecutor({
+			runPromptStreamingInSession: vi.fn(async (_path, _prompt, onEvent, _images, lifecycle) => {
+				await lifecycle?.onStart?.();
+				const ask = qBridge.ask({ questions: [{ question: "Confirm?" }] });
+				const active = registry.getLatest("job-prepared.jsonl");
+				const qEvent = active?.history.find((e) => e.event.type === "question");
+				expect(qEvent).toBeDefined();
+				qBridge.respond({
+					sessionId: "job-prepared.jsonl",
+					turnId: active!.turnId,
+					questionId: String(qEvent!.event.questionId),
+					result: { answers: [], cancelled: false },
+				});
+				expect(await ask).toMatchObject({ cancelled: false });
+				onEvent({
+					type: "message_update",
+					message: {} as never,
+					assistantMessageEvent: { type: "text_delta", contentIndex: 0, delta: "manual-ok", partial: {} as never },
+				} as AgentSessionEvent);
+				await lifecycle?.onFinish?.({ type: "completed", fullText: "manual-ok" });
+				return "manual-ok";
+			}),
+		});
 		const orchestrator = new TurnOrchestrator({
 			getExecutor: () => executor,
 			streamRegistry: registry,
-			questionBridge: new QuestionBridge(),
+			questionBridge: qBridge,
 			permissionBridge: new PermissionBridge(),
 		});
 
-		expect(registry.acquireSessionRun("job-1.jsonl", "ext-run-1")).toBe(true);
-		const output = await orchestrator.runManagedTurn({
-			source: "scheduler",
-			sessionPath: "/tmp/sessions/job-1.jsonl",
-			prompt: "daily digest",
-			externalSessionRun: true,
+		const prepared = orchestrator.prepareTurn({
+			sessionId: "job-prepared.jsonl",
+			clientRequestId: "job-req-1",
+			workspaceId: "ws-1",
+			workspaceRoot: "/tmp/ws-1",
+			inputSnapshot: { prompt: "daily digest", submittedAt: new Date().toISOString(), images: [] },
+			baselineMessageCount: 0,
+			baselineSessionRevision: "0:0",
 		});
-		registry.releaseSessionRun("job-1.jsonl", "ext-run-1");
 
-		expect(output).toBe("hello");
-		expect(executor.runPromptStreamingInSession).toHaveBeenCalledOnce();
-		expect(vi.mocked(executor.runPromptStreamingInSession).mock.calls[0]?.[4]?.lane).toBe("background");
+		const result = await orchestrator.runManagedTurnResult({
+			source: "scheduler",
+			lane: "interactive",
+			interactiveUi: true,
+			preparedState: prepared,
+			sessionPath: "/tmp/sessions/job-prepared.jsonl",
+			prompt: "daily digest",
+		});
+
+		expect(result).toEqual({ status: "completed", output: "manual-ok" });
+		expect(vi.mocked(executor.runPromptStreamingInSession).mock.calls[0]?.[4]?.lane).toBe("interactive");
+		expect(registry.getLatest("job-prepared.jsonl")?.turnId).toBe(prepared.turnId);
+		expect(registry.getLatest("job-prepared.jsonl")?.status).toBe("completed");
 	});
 
-	it("returns structured aborted outcome from runManagedTurnResult for both tracked and external runs", async () => {
+	it("returns structured aborted outcome from runManagedTurnResult for scheduled turns", async () => {
 		const registry = new StreamRegistry();
 		const executor = createFakeExecutor({
 			runPromptStreamingInSession: vi.fn(async (_path, _prompt, _onEvent, _images, lifecycle) => {
 				await lifecycle?.onStart?.();
-				const outcome: PromptRunOutcome = { type: "aborted", reason: "job_aborted", fullText: "partial-text" };
+				const outcome: PromptRunOutcome = { type: "aborted", reason: "cancelled", fullText: "partial-text" };
 				await lifecycle?.onFinish?.(outcome);
 				return "partial-text";
 			}),
@@ -411,17 +444,8 @@ describe("TurnOrchestrator", () => {
 			sessionPath: "/tmp/sessions/job-tracked.jsonl",
 			prompt: "review",
 		});
-		expect(tracked).toEqual({ status: "aborted", reason: "job_aborted", output: "partial-text" });
-
-		expect(registry.acquireSessionRun("job-ext.jsonl", "ext-1")).toBe(true);
-		const external = await orchestrator.runManagedTurnResult({
-			source: "scheduler",
-			sessionPath: "/tmp/sessions/job-ext.jsonl",
-			prompt: "review",
-			externalSessionRun: true,
-		});
-		registry.releaseSessionRun("job-ext.jsonl", "ext-1");
-		expect(external).toEqual({ status: "aborted", reason: "job_aborted", output: "partial-text" });
+		expect(tracked).toEqual({ status: "aborted", reason: "cancelled", output: "partial-text" });
+		expect(vi.mocked(executor.runPromptStreamingInSession).mock.calls[0]?.[4]?.lane).toBe("background");
 	});
 
 	it("releases StreamRegistry slot when executor throws before lifecycle finalization (e.g. quiesced session)", async () => {

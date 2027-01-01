@@ -105,7 +105,7 @@ const SAMPLE_PLUGINS: PluginDescriptor[] = [
 			author: "EigenPal",
 			website: "https://docx-editor.dev",
 			license: "Apache-2.0",
-			version: "2.42.0",
+			version: "2.47.0",
 		},
 	},
 	{

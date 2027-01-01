@@ -28,6 +28,13 @@
 - **迁移操作**：自定义调用方改为用 `render_openui({code})` 提交一次完整程序，成功后省略 Markdown 源码；配套前后端应一起升级。
 - **参考**：[生成式卡片](../features/generative-ui.md)。
 
+### word-editor-custom-vml-shapes
+
+- **变更**：Word 编辑器随 EigenPal DOCX Editor 2.42.0 → 2.47.0 升级移除 VML 路径兼容变换后，文档内自定义的 `v:shapetype` 模板与带 `path` 属性的自定义 VML 图形不再渲染（此前显示为 SVG 轮廓）；预设形状（`rect` / `roundrect` / `oval` / `line`）与内置模板不受影响。
+- **影响面**：Web 端 Word 编辑器的显示与编辑视图。DOCX 源文件与保存结果不变。
+- **迁移操作**：无需手动配置。需要查看这些图形的文档请在 Word 中打开。
+- **参考**：[word-editor.md](../features/word-editor.md)。
+
 ### manual-job-stream-unified-sse
 
 - **变更**：`POST /api/jobs/:id/run/stream` 收敛到对话主干道的 `StreamEventEnvelope`（以 `stream_state: queued` 起步，携带 `turnId` 与 `clientRequestId`），移除自定义 `job_state` / `job_result` SSE 事件与 `POST /api/jobs/run/stop` 接口，取消统一改走 `POST /api/chat/:sessionId/:turnId/abort`，断线重连改走 `GET /api/chat/events/:id`；提醒类任务（`push_reminder` / `check_in_reminder`）调用 `/run/stream` 返回 `400`。同时用户主动停止定时任务时不再误记成功，改为落盘 `status: "error"`（`aborted: true`、`CheckInStore` 记 `"error"` 可重试）。

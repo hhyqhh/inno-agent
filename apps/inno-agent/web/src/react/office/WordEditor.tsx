@@ -7,7 +7,7 @@ import { apiRawFetch } from "../../api/client.js";
 import { saveWorkspaceFileBinary } from "../../api/workspace.js";
 import { DocxEditor, type DocxEditorRef } from "@docx-editor.dev/react";
 import type { DocumentChange, EditorFontError } from "@docx-editor.dev/core/contracts/editor";
-import type { FontResolver } from "@docx-editor.dev/core/editor";
+import { defineFontResolver, type FontResolver } from "@docx-editor.dev/core/editor";
 import zhCN from "@docx-editor.dev/i18n/zh-CN";
 import "@docx-editor.dev/core/styles/editor.css";
 import { loadWordEditorFonts } from "./word-editor-fonts.js";
@@ -108,7 +108,13 @@ const WordEditor = memo(forwardRef<WordEditorHandle, WordEditorProps>(function W
 				if (!res.ok) throw new Error(`${t("officeEditor.docLoadFailed", "文档加载失败")} (${res.status})`);
 				const buf = await res.arrayBuffer();
 				if (controller.signal.aborted) return;
-				setFonts(() => loadedFonts.configuration);
+				// Resolving the last face hands control to synchronous document layout.
+				// Keep the resolver branded and stable for this editor session.
+				const resolver = defineFontResolver(async (request) => {
+					const result = await loadedFonts.configuration(request);
+					return result;
+				});
+				setFonts(() => resolver);
 				setFontWarning(loadedFonts.degraded);
 				// Stable input bytes keep selection and undo history across host
 				// status updates, theme changes and background-tab switches.

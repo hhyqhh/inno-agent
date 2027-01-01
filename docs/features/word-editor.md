@@ -1,6 +1,6 @@
 # Word 文档编辑
 
-工作区 DOCX 的「编辑」在当前预览面板中打开 **EigenPal DOCX Editor 2.42.0**，使用 `@docx-editor.dev/react` 与 `@docx-editor.dev/core`（Apache-2.0）。不需要 ONLYOFFICE Document Server、容器或外部文档上传。旧 DOC 文件继续使用 PDF 预览，编辑前需另存为 DOCX。
+工作区 DOCX 的「编辑」在当前预览面板中打开 **EigenPal DOCX Editor 2.47.0**，使用 `@docx-editor.dev/react` 与 `@docx-editor.dev/core`（Apache-2.0）。不需要 ONLYOFFICE Document Server、容器或外部文档上传。旧 DOC 文件继续使用 PDF 预览，编辑前需另存为 DOCX。
 
 ## 接入与界面
 
@@ -26,7 +26,11 @@
 
 `GET /api/settings/fonts` 提供字体元数据，`GET /api/settings/fonts/<opaque-id>` 只读取已枚举且仍位于字体目录内的文件，不接受客户端文件路径。没有安装的字体仍由随包提供的西文/CJK 字体替代，无字体 CDN 请求。只有单个字重的中文字体会优先替代为同一家族的现有字面；这仍可能与 Word 的合成粗体有所不同，原生字体提示会保留此差异。
 
-EigenPal 2.42.0 上游已原生处理 `m:d` 伸缩定界符、上下标基线、多槽 `rFonts` 与 `szCs`；`word-editor-math-compat.ts` 的有界公式投影仅保留剩余缺口：脚本参数内的 `m:ctrlPr`、`rFonts` hint、`eqArr`/`func`/`acc`/`m` 结构、Word 的 `#(整数)` 公式编号分隔符（单独的井号保留），以及格式化公式所需的节点预算。多行阵列和矩阵参与真实几何布局。兼容变换只修改显示投影，不改原始 OOXML；新增结构禁止有损的紧凑公式改写。Vite 在开发与构建中应用同一变换，上游代码变化会使构建明确失败，升级时必须复核。
+EigenPal 2.47.0 已原生处理公式数组、分数、重音、矩阵、伸缩定界符、上下标基线、多槽 `rFonts` 与 `szCs`。`word-editor-math-compat.ts` 只为带有 `m:ctrlPr` 或旧版 `maxDist` 的公式提供有界重试，并在显示投影中处理 Word 的 `#(整数)` 公式编号分隔符。兼容变换只修改显示投影，不改原始 OOXML。Vite 在开发与构建中应用同一变换，上游代码变化会使构建明确失败，升级时必须复核。
+
+TTC 字面提取与「只载入渲染内容使用的字体家族」同样是 2.47.0 的原生行为，不再需要兼容变换；`word-editor-fonts-native.test.ts` 对未打补丁的引擎锁定这两点。
+
+VML 图形按 2.47.0 的原生边界显示：预设形状（`rect`、`roundrect`、`oval`、`line`、`group`）和四个内置 `v:shapetype` 模板可以投影；文档内自定义的 `v:shapetype` 模板与带 `path` 属性的自定义路径（旧版 Word 绘制的三角形、云形、星形等）被引擎拒绝，页面上不出现对应图形，源文件不变。引擎只提供针对文字路径（`#_x0000_t136`–`#_x0000_t175`）的 `DrawingRenderers.legacyTextArt` 钩子，没有自定义矢量几何的扩展点，因此不再维护改写引擎的 VML 兼容变换。`word-editor-vml-native.test.ts` 用一份含 12 个 VML 图形的工单文档锁定该边界（4 个预设形状可投影，8 个自定义形状为空）；升级后边界移动时该测试失败，需同步更新本节。
 
 已有文件如果曾经被旧转换链写坏，字体解析不会恢复已经丢失的段落属性、表格属性或原生公式。应从原件/备份另建恢复副本，不能自动覆盖可能包含新修改的文件。
 
@@ -36,7 +40,7 @@ EigenPal 2.42.0 上游已原生处理 `m:d` 伸缩定界符、上下标基线、
 
 ```bash
 npm run build
-npx vitest run apps/inno-agent/web/src/react/office/WordEditor.test.tsx apps/inno-agent/web/src/react/office/word-editor-fonts.test.ts apps/inno-agent/web/src/react/office/word-editor-math-compat.test.ts apps/inno-agent/src/office/system-fonts.test.ts apps/inno-agent/src/server/routes/fonts.test.ts apps/inno-agent/web/src/react/WorkspaceBrowser.word-editor.test.tsx
+npx vitest run apps/inno-agent/web/src/react/office/WordEditor.test.tsx apps/inno-agent/web/src/react/office/word-editor-fonts.test.ts apps/inno-agent/web/src/react/office/word-editor-math-compat.test.ts apps/inno-agent/web/src/react/office/word-editor-fonts-native.test.ts apps/inno-agent/web/src/react/office/word-editor-vml-native.test.ts apps/inno-agent/src/office/system-fonts.test.ts apps/inno-agent/src/server/routes/fonts.test.ts apps/inno-agent/web/src/react/WorkspaceBrowser.word-editor.test.tsx
 ```
 
 组件测试覆盖直接载入字节、加载事件与真实编辑的区分、输入路径不导出、状态更新不重新挂载、保存确认/失败/并发输入、工作区归属、未保存关闭确认、后台页签快捷键、重试与请求取消。真实分页、输入和 DOCX 往返另用浏览器样本验证。

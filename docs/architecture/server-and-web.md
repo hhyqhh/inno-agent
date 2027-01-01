@@ -36,7 +36,7 @@ React 19 + Tailwind 4 application (`main.tsx` → `react/App.tsx`), using React-
 
 ### Vite Config (`apps/inno-agent/web/vite.config.ts`)
 
-- **`patchWordEditor*`**: Pre-transforms (`word-editor-vml-compat`, `word-editor-render-compat`, `word-editor-math-compat`) applied identically in dev and build for `@docx-editor.dev/*`.
+- **`patchWordEditor*`**: Pre-transforms (`word-editor-render-compat`, `word-editor-math-compat`) applied identically in dev and build for `@docx-editor.dev/*`.
 - **`precompressStaticAssetsPlugin`**: Generates `.br`/`.gz` siblings when `INNO_PRECOMPRESS=1` (off in local dev for speed; on in `Dockerfile`).
 - **`manualChunks`**: Splits `markdown-editor`, `cytoscape`, `katex`, and `xlsx` (Vite 8 Rolldown).
 - **IPv4 Proxy Gotcha**: Dev server on `:5173` proxies `/api` and `/health` to `http://127.0.0.1:3000` (literal IPv4 rather than `localhost`, preserving `Host` header without `changeOrigin` so backend Origin/Host checks pass).

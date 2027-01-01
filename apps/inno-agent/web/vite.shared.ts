@@ -2,7 +2,6 @@ import { execFileSync } from "node:child_process";
 import type { Plugin } from "vite";
 import { patchWordEditorMath } from "./src/react/office/word-editor-math-compat.js";
 import { patchWordEditorRendering } from "./src/react/office/word-editor-render-compat.js";
-import { patchWordEditorVml } from "./src/react/office/word-editor-vml-compat.js";
 
 const COMMIT_SHA_RE = /^[0-9a-f]{7,40}$/i;
 
@@ -51,14 +50,6 @@ export function resolveBuildInfo(repoRoot: string): Record<string, string> {
 /** Compatibility transforms required by the bundled DOCX editor across web and showcase. */
 export function createWordEditorCompatPlugins(): Plugin[] {
 	return [
-		{
-			name: "inno-docx-vml-compat",
-			enforce: "pre",
-			transform: async (code, id) => {
-				const patched = await patchWordEditorVml(code, id);
-				return patched === null ? null : { code: patched, map: null };
-			},
-		},
 		{
 			name: "inno-docx-render-compat",
 			enforce: "pre",

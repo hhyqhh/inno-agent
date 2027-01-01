@@ -2,6 +2,7 @@ import { composeFontConfiguration, createFontSource, defineFontResolver, type Fo
 import { packagedFonts } from "@docx-editor.dev/fonts";
 import { cjkFonts } from "@docx-editor.dev/fonts-cjk/browser";
 import type { FontSource } from "@docx-editor.dev/core/contracts/editor";
+import { prepareWordFont } from "./word-font-source.js";
 import { apiRawFetch } from "../../api/client.js";
 import { createByteBudgetLruCache } from "../../utils/bounded-cache.js";
 
@@ -74,7 +75,7 @@ export async function resolveLocalFonts(request: FontResolutionRequest, catalog:
 				// Keep the document's own spelling on the first source. Renaming
 				// 宋体 to its metadata alias SimSun triggered a false substitution
 				// notice even though the exact installed glyphs were admitted.
-				const result = existing ? { source: existing } : createFontSource(await read(face), { family, weight: face.weight, style: face.style, faceIndex: face.faceIndex }, { id: `local:${face.id}` });
+				const result = existing ? { source: existing } : await prepareWordFont(await read(face), { family, weight: face.weight, style: face.style, faceIndex: face.faceIndex }, `local:${face.id}`);
 				if ("source" in result) {
 					if (!existing) { sources.push(result.source); physicalSources.set(sourceKey, result.source); }
 					admitted.push({ face, source: result.source }); seen.add(key);
@@ -104,11 +105,15 @@ function loadMathDelimiterFaces(): Promise<FontSource[] | null> {
 	const request = (async (): Promise<FontSource[] | null> => {
 		try {
 			const sources: FontSource[] = [];
-			for (const [index, family] of MATH_DELIM_FAMILIES.entries()) {
+			const faces = await Promise.all(MATH_DELIM_FAMILIES.map(async (_, index) => {
 				const response = await apiRawFetch(`/fonts/math/KaTeX_Size${index + 1}-Regular.ttf`);
-				if (!response.ok) return null;
+				return response.ok ? new Uint8Array(await response.arrayBuffer()) : null;
+			}));
+			for (const [index, family] of MATH_DELIM_FAMILIES.entries()) {
+				const bytes = faces[index];
+				if (!bytes) return null;
 				const created = createFontSource(
-					new Uint8Array(await response.arrayBuffer()),
+					bytes,
 					{ family, weight: 400, style: "normal" },
 					{ id: `math-delims-${index + 1}` },
 				);

@@ -84,7 +84,7 @@ ask 命中的命令在 web UI 弹出审批卡片,三个选项:
 
 用 `--sandbox` 启动(`npm run server:sandbox`)后:
 
-- **bash 命令**被 `sandbox-exec`(macOS)/ `bubblewrap`(Linux)包裹执行,文件系统与网络按配置约束,越界报 `Operation not permitted`;同时经 `sandbox-bash-adapter.ts` 保留敏感环境变量清理(`scrub`)与 60s 默认/600s 上限超时。若启用 `--sandbox` 但 `pi-sandbox` 加载失败,会话直接 fail-closed 拒绝启动。
+- **bash 命令**被 `sandbox-exec`(macOS)/ `bubblewrap`(Linux)包裹执行,文件系统与网络按配置约束,越界报 `Operation not permitted`;同时经 `sandbox-bash-adapter.ts` 保留敏感环境变量清理(`scrub`)与 60s 默认/600s 上限超时。若启用 `--sandbox` 但 `pi-sandbox` 加载失败或导出无效，CLI 和 Agent Worker 都会停止启动该会话。
 - **read/write/edit 工具**由插件在 Node 层做同样的路径策略(这些工具不走子进程,OS 沙箱管不到)
 - 越界时 TUI 会弹交互提示;**server 模式是无头的,提示自动视为 abort**——即拦截即拒绝,无卡片
 

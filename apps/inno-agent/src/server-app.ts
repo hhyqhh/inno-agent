@@ -9,7 +9,7 @@ import { disposeSharedUnoSidecar, getSharedUnoSidecarDiagnostics } from "./offic
 import { applyProviderProxyBypass } from "./utils/proxy-bypass.js";
 import { flushAllJsonWrites, readText } from "./storage/file-store.js";
 import { closeStateDb, openStateDb, type StateDb } from "./storage/state-db.js";
-import { closeL2Memory } from "./memory/l2/l2-memory.js";
+import { closeL2MemoryAsync } from "./memory/l2/l2-memory.js";
 import { closeL3MemoryAsync, getL3Memory } from "./memory/l3/l3-memory.js";
 import {
 	completePromptOnce,
@@ -56,6 +56,7 @@ import {
 import { createChannelLifecycle } from "./server/channel-lifecycle.js";
 import { createFileConfigStore } from "./server/config-store.js";
 import { prepareMasterSettings } from "./server/managed-settings.js";
+import { revokeManagedProvidersAsync } from "./agent/managed-agent-settings.js";
 import { createSessionMetadataStore } from "./server/session-metadata-store.js";
 import { createSkillRegistry } from "./server/skill-registry.js";
 import { attachTerminalWebSocket } from "./server/terminal-ws.js";
@@ -161,6 +162,7 @@ export function createServerApp(options: ServerAppOptions): ServerApp {
 	});
 
 	const configStore = createFileConfigStore(paths.configPath, {
+		beforeCommit: (next, previous) => revokeManagedProvidersAsync(next, paths, previous),
 		beforePublish: (next, previous) => prepareMasterSettings(paths, next, previous),
 		onSync: (next) => workerConfigSync.onConfigSync(next),
 	});
@@ -673,7 +675,7 @@ export function createServerApp(options: ServerAppOptions): ServerApp {
 
 		const asyncCleanups: Promise<unknown>[] = [
 			getAgentExecutor().shutdown(), ...(activeHub ? [activeHub.shutdown()] : []),
-			disposeSharedUnoSidecar(), closeL3MemoryAsync(paths.l3DataDir), closeWordPreviews(), flushAllJsonWrites(),
+			disposeSharedUnoSidecar(), closeWordPreviews(),
 			...(bootstrapped && runRecordStore ? [runRecordStore.flush()] : []),
 			...channelLifecycle.stopRealtimeChannels(),
 		];
@@ -685,7 +687,8 @@ export function createServerApp(options: ServerAppOptions): ServerApp {
 		turnLedgerAdapter = null;
 		// Always invoke closeStateDb(dataDir) so an in-flight openStateDb()
 		// racing with shutdown also observes the close generation and closes cleanly.
-		closeL2Memory(l2DataDir);
+		// A final turn:done may still need the same index while Workers are draining.
+		await Promise.allSettled([closeL2MemoryAsync(l2DataDir), closeL3MemoryAsync(paths.l3DataDir), flushAllJsonWrites()]);
 		closeStateDb(dataDir);
 		stateDb = null;
 		await flushAllLoggers();

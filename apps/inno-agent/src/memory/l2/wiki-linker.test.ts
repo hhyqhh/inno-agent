@@ -53,7 +53,7 @@ afterEach(() => {
 describe("L2 wiki link maintenance", () => {
 	it("does not apply a stale plan over a concurrent concept edit", async () => {
 		const root = makeTempDir();
-		ensureL2Directories(root);
+		await ensureL2Directories(root);
 		const source = entry();
 		const summary = "## 关键概念\n\n- [[Alpha]]";
 		const sourcePath = await createSourcePage(root, source, summary);
@@ -74,7 +74,7 @@ describe("L2 wiki link maintenance", () => {
 
 	it("closes summary links when the planner omits candidates and adds only validated peer links", async () => {
 		const root = makeTempDir();
-		ensureL2Directories(root);
+		await ensureL2Directories(root);
 		const source = entry();
 		const summary = "## 关键概念\n\n- [[Alpha]]\n- [[Beta]]\n- [[Planner Omitted]]";
 		const sourcePath = await createSourcePage(root, source, summary, source.extractedPath);
@@ -154,7 +154,7 @@ describe("L2 wiki link maintenance", () => {
 
 	it("reuses an existing page type when extraction classifies a shared title differently", async () => {
 		const root = makeTempDir();
-		ensureL2Directories(root);
+		await ensureL2Directories(root);
 		const source = entry();
 		const summary = "## 关键概念\n\n- [[Shared Memory]]";
 		const sourcePath = await createSourcePage(root, source, summary, source.extractedPath);

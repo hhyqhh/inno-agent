@@ -1,6 +1,5 @@
-import { join } from "node:path";
-import { readText, fileExists } from "../../storage/file-store.js";
-import { readManifest } from "./manifest-store.js";
+import { readManifestAsync } from "./manifest-store.js";
+import { readWikiPageSnapshot, wikiPageTarget } from "./wiki-page-store.js";
 import type { ManifestEntry } from "./types.js";
 import type { L2Memory } from "./l2-memory.js";
 import type { L2SearchResult } from "./l2-search.js";
@@ -86,75 +85,40 @@ export interface WikiQueryDetailedResult {
 	hits: WikiQueryHit[];
 }
 
-/**
- * Read the wiki index.
- */
-function readIndex(l2DataDir: string): string {
-	const indexPath = join(l2DataDir, "wiki", "index.md");
-	if (!fileExists(indexPath)) return "L2 Wiki 尚未初始化，暂无索引。";
-	return readText(indexPath);
+async function readWikiPage(l2DataDir: string, path: string): Promise<string | null> {
+	return readWikiPageSnapshot(await wikiPageTarget(l2DataDir, path));
 }
 
-/**
- * Read a specific wiki page by relative path.
- */
-function readWikiPage(l2DataDir: string, relativePath: string): string | null {
-	const absPath = join(l2DataDir, relativePath);
-	if (!fileExists(absPath)) return null;
-	return readText(absPath);
-}
-
-/**
- * Search manifest entries by keyword.
- * Searches title, tags, AND wiki page body content for full recall.
- */
-function searchEntries(l2DataDir: string, query: string): ManifestEntry[] {
-	const entries = readManifest(l2DataDir);
+async function searchEntries(l2DataDir: string, query: string): Promise<ManifestEntry[]> {
+	const entries = await readManifestAsync(l2DataDir);
 	const keywords = query.toLowerCase().split(/\s+/).filter(Boolean);
-	return entries.filter((entry) => {
-		// Search title + tags first (fast path)
+	const matches: ManifestEntry[] = [];
+	for (const entry of entries) {
 		const metaText = [entry.title, ...entry.tags].join(" ").toLowerCase();
-		if (keywords.some((kw) => metaText.includes(kw))) return true;
-		// Fall back to searching wiki page body content
-		for (const wikiPath of entry.wikiPages) {
-			const content = readWikiPage(l2DataDir, wikiPath);
-			if (content && keywords.some((kw) => content.toLowerCase().includes(kw))) return true;
+		if (keywords.some((kw) => metaText.includes(kw))) {
+			matches.push(entry);
+			continue;
 		}
-		return false;
-	});
-}
-
-/**
- * Query wiki: return index on empty query, or budgeted matched page contents.
- */
-function queryWiki(l2DataDir: string, query: string): string {
-	const trimmed = (query ?? "").trim();
-
-	// Empty query → return the index overview (budgeted).
-	if (!trimmed) {
-		return formatIndexOverview(readIndex(l2DataDir));
-	}
-
-	const matches = searchEntries(l2DataDir, trimmed);
-
-	if (matches.length === 0) {
-		return formatNoMatch(trimmed);
-	}
-
-	const pages: Array<{ title: string; path: string; content: string }> = [];
-	for (const entry of matches.slice(0, 5)) {
-		for (const wikiPath of entry.wikiPages) {
-			const content = readWikiPage(l2DataDir, wikiPath);
-			if (content) {
-				pages.push({ title: entry.title, path: wikiPath, content });
+		for (const path of entry.wikiPages) {
+			const content = await readWikiPage(l2DataDir, path);
+			if (content && keywords.some((kw) => content.toLowerCase().includes(kw))) {
+				matches.push(entry);
+				break;
 			}
 		}
 	}
+	return matches;
+}
 
-	if (pages.length === 0) {
-		return formatNoMatch(trimmed);
+async function queryWiki(l2DataDir: string, trimmed: string, matches: ManifestEntry[]): Promise<string> {
+	const pages: Array<{ title: string; path: string; content: string }> = [];
+	for (const entry of matches.slice(0, 5)) {
+		for (const wikiPath of entry.wikiPages) {
+			const content = await readWikiPage(l2DataDir, wikiPath);
+			if (content) pages.push({ title: entry.title, path: wikiPath, content });
+		}
 	}
-	return formatMatchedPages(trimmed, pages);
+	return pages.length ? formatMatchedPages(trimmed, pages) : formatNoMatch(trimmed);
 }
 
 /**
@@ -170,7 +134,7 @@ export async function queryWikiHybridDetailed(
 
 	if (!trimmed) {
 		return {
-			text: formatIndexOverview(readIndex(l2DataDir)),
+			text: formatIndexOverview(await readWikiPage(l2DataDir, "wiki/index.md") ?? "L2 Wiki 尚未初始化，暂无索引。"),
 			mode: "indexed",
 			hits: [],
 		};
@@ -178,9 +142,9 @@ export async function queryWikiHybridDetailed(
 
 	const results = await l2Memory.search(trimmed, 5);
 	if (results === null) {
-		const matches = searchEntries(l2DataDir, trimmed);
+		const matches = await searchEntries(l2DataDir, trimmed);
 		return {
-			text: queryWiki(l2DataDir, query),
+			text: await queryWiki(l2DataDir, trimmed, matches),
 			mode: "substring",
 			hits: matches.slice(0, 5).flatMap((entry) => entry.wikiPages.map((path) => ({
 				path,
@@ -201,7 +165,7 @@ export async function queryWikiHybridDetailed(
 
 	const pages: Array<{ title: string; path: string; viaLabel: string; content: string }> = [];
 	for (const r of results) {
-		const content = readWikiPage(l2DataDir, r.path);
+		const content = await readWikiPage(l2DataDir, r.path);
 		if (content) {
 			pages.push({
 				title: r.title,

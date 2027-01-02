@@ -19,7 +19,7 @@ import { createSchedulerTools } from "./scheduler/scheduler-tools.js";
 import { installProcessFallbacks } from "./utils/process-fallback.js";
 // Register the scheduled-job executor so `run_scheduled_job` works in CLI mode too.
 import "./scheduler/job-runner.js";
-import { logger } from "./logger.js";
+import { loadRequiredSandboxExtension } from "./agent/extensions/sandbox-loader.js";
 
 // Set process title
 process.title = "inno";
@@ -82,28 +82,7 @@ extensionFactories.push(createMcpStatusExtension());
 const mcpAdapter = await loadMcpAdapterExtension(config, paths);
 if (mcpAdapter) extensionFactories.push(mcpAdapter);
 
-if (parsed.options.sandbox) {
-	try {
-		const { createJiti } = await import("jiti/static");
-		const jiti = createJiti(import.meta.url, {
-			moduleCache: false,
-			alias: {
-				"@mariozechner/pi-coding-agent": "@earendil-works/pi-coding-agent",
-				"@mariozechner/pi-tui": "@earendil-works/pi-tui",
-			},
-		});
-		const mod = await jiti.import("pi-sandbox", { default: true });
-		const sandboxExtension = mod as ExtensionFactory;
-		if (typeof sandboxExtension === "function") {
-			extensionFactories.push(sandboxExtension);
-			logger.info("[inno] Sandbox extension loaded");
-		}
-	} catch (err) {
-		// pi-sandbox ships TS source only and is loaded via jiti — a version
-		// bump can break loading; it is pinned in package.json for that reason.
-		logger.warn({ err }, "[inno] Failed to load pi-sandbox (TS-source package loaded via jiti; check that the pinned version in package.json was not changed)");
-	}
-}
+if (parsed.options.sandbox) extensionFactories.push(await loadRequiredSandboxExtension());
 
 const hasCliModel = parsed.rest.some((arg) => arg === "--model" || arg.startsWith("--model="));
 const hasCliProvider = parsed.rest.some((arg) => arg === "--provider" || arg.startsWith("--provider="));

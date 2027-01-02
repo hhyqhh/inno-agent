@@ -18,10 +18,8 @@ export interface WikiPageTarget {
 	fullPath: string;
 }
 
-/** Check both boundaries. An alias into raw/ is within L2 but outside the wiki. */
-export async function resolveWikiPageTargetAsync(l2DataDir: string, rawPath: string): Promise<WikiPageTarget | null> {
-	const normalized = toWikiPath(rawPath.trim()).replace(/^\/+/, "");
-	if (!normalized.startsWith("wiki/") || normalized.includes("\0") || !normalized.toLowerCase().endsWith(".md")) return null;
+/** The wiki root itself cannot redirect navigation into a sibling L2 store. */
+export async function resolveWikiRootAsync(l2DataDir: string): Promise<string | null> {
 	const wikiRoot = await resolveContainedPathAsync(l2DataDir, "wiki");
 	if (!wikiRoot) return null;
 	try {
@@ -29,6 +27,15 @@ export async function resolveWikiPageTargetAsync(l2DataDir: string, rawPath: str
 	} catch (err) {
 		if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
 	}
+	return wikiRoot;
+}
+
+/** Check both boundaries. An alias into raw/ is within L2 but outside the wiki. */
+export async function resolveWikiPageTargetAsync(l2DataDir: string, rawPath: string): Promise<WikiPageTarget | null> {
+	const normalized = toWikiPath(rawPath.trim()).replace(/^\/+/, "");
+	if (!normalized.startsWith("wiki/") || normalized.includes("\0") || !normalized.toLowerCase().endsWith(".md")) return null;
+	const wikiRoot = await resolveWikiRootAsync(l2DataDir);
+	if (!wikiRoot) return null;
 	const path = normalized.slice("wiki/".length).replace(/^\/+/, "");
 	if (/^[a-z]:/i.test(path)) return null;
 	const fullPath = await resolveContainedPathAsync(wikiRoot, path);
@@ -79,26 +86,49 @@ export async function commitWikiPage(
 	expectedHash: string | null | undefined,
 	signal?: AbortSignal,
 ): Promise<void> {
-	await withFileLockAsync(target.fullPath, async () => {
-		try {
-			await writeContainedFileAsync(target.wikiRoot, target.relUnderWiki, content, {
-				createParents: true,
-				createOnly: expectedHash === null,
-				requireExisting: typeof expectedHash === "string",
-				signal,
-				beforeReplace: async ({ handle }) => {
-					if (typeof expectedHash === "string" && wikiContentHash(await handle.readFile()) !== expectedHash) {
-						throw new ContainedFileChangedError();
-					}
-				},
-			});
-		} catch (err) {
-			if (typeof expectedHash === "string" && (err as NodeJS.ErrnoException).code === "ENOENT") {
-				throw new ContainedFileChangedError();
-			}
-			throw err;
-		}
+	await withFileLockAsync(target.fullPath, () => writeWikiPageLocked(target, content, expectedHash, signal));
+}
+
+/** Navigation maintenance reads and updates the same snapshot under one lock.
+ * Returning null leaves the file untouched, including its modification time.
+ */
+export async function updateWikiPageAsync(
+	target: WikiPageTarget,
+	transform: (current: string | null) => string | null | Promise<string | null>,
+): Promise<boolean> {
+	return withFileLockAsync(target.fullPath, async () => {
+		const current = await readWikiPageSnapshot(target);
+		const next = await transform(current);
+		if (next === null || next === current) return false;
+		await writeWikiPageLocked(target, next, current === null ? null : wikiContentHash(current));
+		return true;
 	});
+}
+
+async function writeWikiPageLocked(
+	target: WikiPageTarget,
+	content: string,
+	expectedHash: string | null | undefined,
+	signal?: AbortSignal,
+): Promise<void> {
+	try {
+		await writeContainedFileAsync(target.wikiRoot, target.relUnderWiki, content, {
+			createParents: true,
+			createOnly: expectedHash === null,
+			requireExisting: typeof expectedHash === "string",
+			signal,
+			beforeReplace: async ({ handle }) => {
+				if (typeof expectedHash === "string" && wikiContentHash(await handle.readFile()) !== expectedHash) {
+					throw new ContainedFileChangedError();
+				}
+			},
+		});
+	} catch (err) {
+		if (typeof expectedHash === "string" && (err as NodeJS.ErrnoException).code === "ENOENT") {
+			throw new ContainedFileChangedError();
+		}
+		throw err;
+	}
 }
 
 export async function deleteWikiPage(target: WikiPageTarget): Promise<void> {

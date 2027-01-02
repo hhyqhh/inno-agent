@@ -21,6 +21,14 @@
 
 ## 未发布变更（Unreleased）
 
+### CLI 沙箱启动失败
+
+启用 `--sandbox` 时，CLI 在沙箱扩展缺失或导出无效时终止启动。依赖该参数的脚本应处理启动失败，恢复项目锁定的依赖后再试。详见[权限与沙箱](../features/permissions-and-sandbox.md)。
+
+### 子代理模型配置与凭据
+
+子代理配置 `models.json` 通过每个 Provider 的 `__inno_managed` 标记识别受管副本。旧文件中只有文件级标记的条目，需要与当前主配置的 ID、地址、密钥匹配才会被接管。请检查无法确认归属的旧凭据。若自定义条目与受管 Provider 同名，请先解决冲突，再从设置中重新开启子代理。详见[插件生命周期](../architecture/agent-and-plugins.md)。
+
 ### 工作区文件写入校验
 
 `PUT /api/workspace/file` 现在会拒绝缺少内容、同时提供两种内容或内容类型错误的 JSON 请求，返回 400 并保留原文件。自定义客户端请只传字符串 `content` 或 `contentBase64`。需要清空文件时显式传入空字符串。详见[文件保存与冲突处理](../architecture/protocol.md#文件保存与冲突处理)。

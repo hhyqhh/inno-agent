@@ -1,9 +1,8 @@
-import { access } from "node:fs/promises";
-import { basename, join } from "node:path";
+import { mkdir } from "node:fs/promises";
+import { basename } from "node:path";
 import { wikiPathJoin } from "./wiki-paths.js";
 import { currentWikiDate } from "./wiki-date.js";
 import { parse as parseYaml, Document as YamlDocument } from "yaml";
-import { ensureDir, writeText, readText, appendText, fileExists, readTextAsync, withFileLockAsync, writeTextAsync } from "../../storage/file-store.js";
 import type {
 	WikiPageFrontmatter,
 	WikiPageType,
@@ -13,9 +12,9 @@ import type {
 	WikiPrerequisite,
 } from "./types.js";
 import { logger } from "../../logger.js";
-import { resolveContainedPathAsync } from "../../utils/path-safety.js";
+import { ContainedFileEscapeError, resolveContainedPathAsync } from "../../utils/path-safety.js";
 import { readManifestAsync } from "./manifest-store.js";
-import { commitWikiPage, wikiPageTarget } from "./wiki-page-store.js";
+import { commitWikiPage, readWikiPageSnapshot, resolveWikiRootAsync, updateWikiPageAsync, wikiPageTarget } from "./wiki-page-store.js";
 import { listWikiPagePathsAsync } from "./wiki-page-files.js";
 
 // ============================================================================
@@ -281,42 +280,26 @@ function initialLogContent(): string {
 	].join("\n");
 }
 
-function ensureSchema(l2DataDir: string): void {
-	const schemaPath = join(l2DataDir, "wiki", "SCHEMA.md");
-	if (!fileExists(schemaPath)) {
-		writeText(schemaPath, defaultSchemaContent());
-	}
+async function ensureNavigationPage(l2DataDir: string, name: string, seed: () => string): Promise<void> {
+	const target = await wikiPageTarget(l2DataDir, wikiPathJoin("wiki", name));
+	await updateWikiPageAsync(target, (current) => current === null ? seed() : null);
 }
 
-function ensurePurpose(l2DataDir: string): void {
-	const purposePath = join(l2DataDir, "wiki", "PURPOSE.md");
-	if (!fileExists(purposePath)) writeText(purposePath, defaultPurposeContent());
+async function readPageText(l2DataDir: string, path: string): Promise<string> {
+	const target = await wikiPageTarget(l2DataDir, path);
+	return (await readWikiPageSnapshot(target)) ?? "";
 }
 
-function ensureNavigationFiles(l2DataDir: string): void {
-	const wikiDir = join(l2DataDir, "wiki");
-	ensureDir(wikiDir);
-	ensureSchema(l2DataDir);
-	ensurePurpose(l2DataDir);
-	const indexPath = join(wikiDir, "index.md");
-	if (!fileExists(indexPath)) writeText(indexPath, initialIndexContent());
-	const logPath = join(wikiDir, "log.md");
-	// Do not seed model-visible log content before the first ingest.
-	// Keep the storage file present, but let rich generation write the first entry.
-	if (!fileExists(logPath)) writeText(logPath, "");
-}
-
-export function readMaintenanceContext(l2DataDir: string): { schema: string; purpose: string; index: string; overview: string; recentLog: string } {
-	ensureNavigationFiles(l2DataDir);
-	const schema = readText(join(l2DataDir, "wiki", "SCHEMA.md"));
-	const purpose = readText(join(l2DataDir, "wiki", "PURPOSE.md"));
-	const storedIndex = readText(join(l2DataDir, "wiki", "index.md"));
-	// Keep an index file for Inno's storage/UI APIs, while giving the first
-	// ingest the same empty index context used before the first index write.
+export async function readMaintenanceContext(l2DataDir: string) {
+	await ensureL2Directories(l2DataDir);
+	const [schema, purpose, storedIndex, overview, log] = await Promise.all([
+		readPageText(l2DataDir, "wiki/SCHEMA.md"),
+		readPageText(l2DataDir, "wiki/PURPOSE.md"),
+		readPageText(l2DataDir, "wiki/index.md"),
+		readPageText(l2DataDir, "wiki/analysis/overview.md"),
+		readPageText(l2DataDir, "wiki/log.md"),
+	]);
 	const index = storedIndex === initialIndexContent() ? "" : storedIndex;
-	const overviewPath = join(l2DataDir, "wiki", "analysis", "overview.md");
-	const overview = fileExists(overviewPath) ? readText(overviewPath) : "";
-	const log = readText(join(l2DataDir, "wiki", "log.md"));
 	const recentLog = log.split("\n").slice(-80).join("\n");
 	return { schema, purpose, index, overview, recentLog };
 }
@@ -408,8 +391,7 @@ async function readWikiPageIndexItem(
 	fallbackTitle: string,
 	wikiPath: string,
 ): Promise<{ type: WikiPageType; title: string; path: string }> {
-	const fullPath = await resolveContainedPathAsync(l2DataDir, wikiPath);
-	const content = fullPath ? await readTextAsync(fullPath) : "";
+	const content = await readPageText(l2DataDir, wikiPath);
 	const { frontmatter } = parseFrontmatter(content);
 	if (frontmatter) {
 		return { type: frontmatter.type, title: frontmatter.title || fallbackTitle, path: wikiPath };
@@ -427,20 +409,12 @@ async function readWikiPageIndexItem(
  * Rebuild wiki/index.md from all manifest entries, grouped by page frontmatter type.
  */
 export async function rebuildIndex(l2DataDir: string, entries?: ManifestEntry[]): Promise<void> {
-	const indexPath = await resolveContainedPathAsync(l2DataDir, "wiki/index.md");
-	const schemaPath = await resolveContainedPathAsync(l2DataDir, "wiki/SCHEMA.md");
-	if (!indexPath || !schemaPath) throw new Error("Invalid wiki directory");
+	const target = await wikiPageTarget(l2DataDir, "wiki/index.md");
+	await ensureNavigationPage(l2DataDir, "SCHEMA.md", defaultSchemaContent);
 	// Concurrent archives and page edits must not publish an older snapshot last.
-	await withFileLockAsync(indexPath, async () => {
-		try {
-			await access(schemaPath);
-		} catch (err) {
-			if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
-			await writeTextAsync(schemaPath, defaultSchemaContent());
-		}
+	await updateWikiPageAsync(target, async () => {
 		const manifest = entries ?? await readManifestAsync(l2DataDir);
-		const pages = await listWikiPagesForIndex(l2DataDir, manifest);
-		await writeTextAsync(indexPath, renderIndex(manifest, pages));
+		return renderIndex(manifest, await listWikiPagesForIndex(l2DataDir, manifest));
 	});
 }
 
@@ -494,44 +468,14 @@ function updateBoundedRecentIndexSection(index: string, additions: string[]): st
 }
 
 /** Update the deterministic wiki index after an ingest. */
-export function updateIndexAfterIngest(l2DataDir: string, writtenPaths: string[]): boolean {
-	const candidates = Array.from(new Set(writtenPaths.map((path) => path.replaceAll("\\", "/"))))
-		.filter((path) => path.startsWith("wiki/") && path.endsWith(".md")
-			&& !["wiki/index.md", "wiki/overview.md", "wiki/log.md"].includes(path));
-	if (candidates.length === 0) return false;
-
-	const indexPath = join(l2DataDir, "wiki", "index.md");
-	const index = fileExists(indexPath) ? readText(indexPath) : "# Wiki Index\n";
-	const knownTargets = new Set(
-		Array.from(index.matchAll(/\[\[([^\]|#]+)(?:#[^\]|]+)?(?:\|[^\]]+)?\]\]/g))
-			.map((match) => normalizeIndexTarget(match[1])),
-	);
-	const additions: string[] = [];
-	for (const path of candidates) {
-		const target = path.replace(/^wiki\//, "").replace(/\.md$/i, "");
-		if (knownTargets.has(normalizeIndexTarget(target))) continue;
-		const fullPath = join(l2DataDir, path);
-		const content = fileExists(fullPath) ? readText(fullPath) : "";
-		const parsed = parseFrontmatter(content);
-		const title = parsed.frontmatter?.title?.trim() || basename(path).replace(/\.md$/i, "");
-		additions.push(`- [[${target}]] — ${title}`);
-	}
-	if (additions.length === 0) return false;
-
-	writeText(indexPath, updateBoundedRecentIndexSection(index, additions));
-	return true;
-}
-
-/** Cross-process lock-protected async variant of deterministic post-ingest index update. */
 export async function updateIndexAfterIngestAsync(l2DataDir: string, writtenPaths: string[]): Promise<boolean> {
 	const candidates = Array.from(new Set(writtenPaths.map((path) => path.replaceAll("\\", "/"))))
 		.filter((path) => path.startsWith("wiki/") && path.endsWith(".md")
 			&& !["wiki/index.md", "wiki/overview.md", "wiki/log.md"].includes(path));
 	if (candidates.length === 0) return false;
 
-	const indexPath = join(l2DataDir, "wiki", "index.md");
-	return withFileLockAsync(indexPath, async () => {
-		const rawIndex = await readTextAsync(indexPath);
+	const indexPage = await wikiPageTarget(l2DataDir, "wiki/index.md");
+	return updateWikiPageAsync(indexPage, async (rawIndex) => {
 		const index = rawIndex || "# Wiki Index\n";
 		const knownTargets = new Set(
 			Array.from(index.matchAll(/\[\[([^\]|#]+)(?:#[^\]|]+)?(?:\|[^\]]+)?\]\]/g))
@@ -541,15 +485,12 @@ export async function updateIndexAfterIngestAsync(l2DataDir: string, writtenPath
 		for (const path of candidates) {
 			const target = path.replace(/^wiki\//, "").replace(/\.md$/i, "");
 			if (knownTargets.has(normalizeIndexTarget(target))) continue;
-			const content = await readTextAsync(join(l2DataDir, path));
+			const content = await readPageText(l2DataDir, path);
 			const parsed = parseFrontmatter(content);
 			const title = parsed.frontmatter?.title?.trim() || basename(path).replace(/\.md$/i, "");
 			additions.push(`- [[${target}]] — ${title}`);
 		}
-		if (additions.length === 0) return false;
-
-		await writeTextAsync(indexPath, updateBoundedRecentIndexSection(index, additions));
-		return true;
+		return additions.length > 0 ? updateBoundedRecentIndexSection(index, additions) : null;
 	});
 }
 
@@ -557,84 +498,57 @@ export async function updateIndexAfterIngestAsync(l2DataDir: string, writtenPath
 // Log maintenance
 // ============================================================================
 
-/**
- * Append an entry to wiki/log.md.
- */
-export function appendLog(l2DataDir: string, action: string, title: string, details?: string): void {
-	const logPath = join(l2DataDir, "wiki", "log.md");
-	ensureDir(join(l2DataDir, "wiki"));
-	if (!fileExists(logPath) || !readText(logPath).trim()) {
-		writeText(logPath, initialLogContent());
-	}
-	const today = currentWikiDate();
-	let entry = `\n## [${today}] ${action} | ${title}\n`;
-	if (details) entry += `${details.trim()}\n`;
-	appendText(logPath, entry);
+async function updateWikiLog(l2DataDir: string, append: (existing: string) => string): Promise<void> {
+	const target = await wikiPageTarget(l2DataDir, "wiki/log.md");
+	await updateWikiPageAsync(target, (current) => append(current ?? ""));
 }
 
-/** Cross-process lock-protected async variant of wiki/log.md append. */
 export async function appendLogAsync(l2DataDir: string, action: string, title: string, details?: string): Promise<void> {
-	const logPath = join(l2DataDir, "wiki", "log.md");
-	await withFileLockAsync(logPath, async () => {
-		const existing = await readTextAsync(logPath);
+	await updateWikiLog(l2DataDir, (existing) => {
 		const base = existing.trim() ? existing : initialLogContent();
-		const today = currentWikiDate();
-		let entry = `\n## [${today}] ${action} | ${title}\n`;
+		let entry = `\n## [${currentWikiDate()}] ${action} | ${title}\n`;
 		if (details) entry += `${details.trim()}\n`;
-		await writeTextAsync(logPath, `${base}${entry}`);
+		return `${base}${entry}`;
 	});
 }
 
-/** Cross-process lock-protected async variant of deterministic ingest log append. */
 export async function appendDeterministicIngestLogAsync(l2DataDir: string, sourceIdentity: string): Promise<void> {
-	const logPath = join(l2DataDir, "wiki", "log.md");
-	await withFileLockAsync(logPath, async () => {
-		const existing = await readTextAsync(logPath);
+	await updateWikiLog(l2DataDir, (existing) => {
 		const entry = `## [${currentWikiDate()}] ingest | ${sourceIdentity}`;
-		const next = existing.trim()
+		return existing.trim()
 			? `${existing.trimEnd()}\n\n${entry}\n`
 			: `# Wiki Log\n\n${entry}\n`;
-		await writeTextAsync(logPath, next);
 	});
 }
 
-/** Cross-process lock-protected append of a pre-formatted rich-generation log block. */
 export async function appendRawLogBlockAsync(l2DataDir: string, rawBlock: string): Promise<void> {
 	const content = rawBlock.trim();
 	if (!content) return;
-	const logPath = join(l2DataDir, "wiki", "log.md");
-	await withFileLockAsync(logPath, async () => {
-		const existing = (await readTextAsync(logPath)).trim();
-		await writeTextAsync(logPath, existing ? `${existing}\n\n${content}` : content);
-	});
+	await updateWikiLog(l2DataDir, (existing) => existing.trim() ? `${existing.trim()}\n\n${content}` : content);
 }
 
 // ============================================================================
 // Directory initialization
 // ============================================================================
 
-/**
- * Ensure all L2 data directories exist.
- */
-export function ensureL2Directories(l2DataDir: string): void {
-	const dirs = [
-		"raw/uploads",
-		"raw/web",
-		"raw/conversations",
-		"raw/research",
-		"extracted",
-		"wiki/sources",
-		"wiki/entities",
-		"wiki/concepts",
-		"wiki/queries",
-		"wiki/comparisons",
-		"wiki/synthesis",
-		"wiki/analysis",
-	];
-	for (const dir of dirs) {
-		ensureDir(join(l2DataDir, dir));
+export async function ensureL2Directories(l2DataDir: string): Promise<void> {
+	const wikiRoot = await resolveWikiRootAsync(l2DataDir);
+	if (!wikiRoot) throw new ContainedFileEscapeError("Invalid wiki root");
+	const directories = await Promise.all([
+		...["raw/uploads", "raw/web", "raw/conversations", "raw/research", "extracted"]
+			.map((path) => resolveContainedPathAsync(l2DataDir, path)),
+		...["sources", "entities", "concepts", "queries", "comparisons", "synthesis", "analysis"]
+			.map((path) => resolveContainedPathAsync(wikiRoot, path)),
+	]);
+	for (const directory of directories) {
+		if (!directory) throw new ContainedFileEscapeError("Invalid L2 directory");
+		await mkdir(directory, { recursive: true });
 	}
-	ensureNavigationFiles(l2DataDir);
+	await ensureNavigationPage(l2DataDir, "SCHEMA.md", defaultSchemaContent);
+	await ensureNavigationPage(l2DataDir, "PURPOSE.md", defaultPurposeContent);
+	await ensureNavigationPage(l2DataDir, "index.md", initialIndexContent);
+	// The first ingest owns the first model-visible log entry.
+	await ensureNavigationPage(l2DataDir, "log.md", () => "");
 }
 
 function mergeUniqueTags(...tagGroups: string[][]): string[] {

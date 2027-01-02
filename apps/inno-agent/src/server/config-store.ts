@@ -18,6 +18,7 @@ export interface ConfigStore {
 }
 
 export interface FileConfigStoreOptions {
+	beforeCommit?: (next: InnoConfig, previous: InnoConfig) => Promise<void>;
 	beforePublish?: (next: InnoConfig, previous?: InnoConfig) => Promise<void>;
 	onSync?: (config: InnoConfig) => void;
 }
@@ -70,7 +71,11 @@ export function createFileConfigStore(
 				let next: InnoConfig;
 				try {
 					next = await updateConfigAsync(configPath, async (current) => {
+						// Some mutators edit providers in place. Revocation must compare
+						// against the locked disk snapshot, including external changes.
+						const previous = options.beforeCommit && structuredClone(current);
 						const draft = await updater(current);
+						if (previous) await options.beforeCommit?.(draft ?? current, previous);
 						rollback = (await prepare?.()) || undefined;
 						return draft;
 					}, cached);
@@ -100,9 +105,12 @@ export function createMemoryConfigStore(
 		get: () => current,
 		mutate(updater: ConfigUpdater, prepare?: PrepareCommit): Promise<InnoConfig> {
 			const run = mutationChain.then(async () => {
-				const draft = await updater(current);
+				const copy = structuredClone(current);
+				const draft = (await updater(copy)) ?? copy;
+				await options.beforeCommit?.(draft, current);
 				await prepare?.();
-				current = draft ?? current;
+				await options.beforePublish?.(draft, current);
+				current = draft;
 				options.onSync?.(current);
 				return current;
 			});

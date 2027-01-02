@@ -1,5 +1,4 @@
-import { extname } from "node:path";
-import { fileURLToPath } from "node:url";
+import { loadRequiredSandboxExtension } from "./sandbox-loader.js";
 import {
 	createCodemodeExtension,
 	createToolSearchExtension,
@@ -7,16 +6,13 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import type { ChannelRegistry } from "../../channels/channel.js";
 import { isCodemodeEnabled, isCodemodeReadOnly, type InnoConfig } from "../../config.js";
-import { logger } from "../../logger.js";
 import type { RuntimePaths } from "../../runtime.js";
 import { createCodemodeReadOnlyGuardExtension } from "../codemode-guard.js";
 import type { ConfigHolder } from "../config-holder.js";
 import { createInnoExtension, type InnoExtensionDeps } from "../inno-extension.js";
 import { createMcpStatusExtension, loadMcpAdapterExtension } from "../mcp-extension.js";
 import { createObservabilityExtension } from "../observability-extension.js";
-import { importTsPlugin } from "../plugin-loader.js";
 import { loadSmartCompactExtension } from "../smart-compact-extension.js";
-import { wrapSandboxExtension } from "./sandbox-bash-adapter.js";
 
 export async function assembleSessionExtensionFactories(params: {
 	configHolder: ConfigHolder;
@@ -65,33 +61,7 @@ export async function assembleSessionExtensionFactories(params: {
 		);
 	}
 
-	if (params.sandbox) {
-		const ext = extname(fileURLToPath(import.meta.url));
-		const sandboxAdapterPath = fileURLToPath(new URL(`./sandbox-bash-adapter${ext}`, import.meta.url));
-		let sandboxExtension: ExtensionFactory;
-		try {
-			const loaded = await importTsPlugin<unknown>("pi-sandbox", {
-				default: true,
-				alias: {
-					"@earendil-works/pi-coding-agent": sandboxAdapterPath,
-					"@mariozechner/pi-coding-agent": sandboxAdapterPath,
-					"@mariozechner/pi-tui": "@earendil-works/pi-tui",
-				},
-			});
-			if (typeof loaded !== "function") {
-				throw new Error("pi-sandbox default export is not an ExtensionFactory");
-			}
-			sandboxExtension = loaded as ExtensionFactory;
-		} catch (err) {
-			logger.error({ err }, "[inno-server] Required pi-sandbox extension failed to load; refusing to run unconfined");
-			throw new Error(
-				`Required pi-sandbox extension failed to load (fail-closed): ${err instanceof Error ? err.message : String(err)}`,
-				{ cause: err },
-			);
-		}
-		extensionFactories.push(wrapSandboxExtension(sandboxExtension));
-		logger.info("[inno-server] Sandbox extension loaded with bash env scrubbing and timeout guard");
-	}
+	if (params.sandbox) extensionFactories.push(await loadRequiredSandboxExtension());
 
 	return { extensionFactories, codemodeEnabled, progressiveSearchEnabled };
 }

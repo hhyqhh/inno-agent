@@ -71,4 +71,19 @@ describe("provider-sync", () => {
 		expect(readFileSync(join(agentDir, "models.json"), "utf-8")).toBe("{ invalid json");
 		expect(readFileSync(join(agentDir, "settings.json"), "utf-8")).toBe("{ invalid json");
 	});
+
+	it("removes only matching legacy copies on the first boot with subagents disabled", async () => {
+		const path = join(agentDir, "models.json");
+		const config = sampleConfig();
+		const owned = config.providers.openai;
+		const custom = { baseUrl: owned.baseUrl, apiKey: "manual", models: [] };
+		writeFileSync(path, JSON.stringify({
+			__inno_managed: true,
+			providers: { openai: owned, custom, unknown: { apiKey: "user" } },
+		}));
+		config.providers.custom = { ...owned };
+		await syncProvidersForSubagentsAsync(config, agentDir, false);
+		expect(JSON.parse(readFileSync(path, "utf8")).providers).toEqual({ custom, unknown: { apiKey: "user" } });
+		expect(readFileSync(path, "utf8")).not.toContain(owned.apiKey);
+	});
 });

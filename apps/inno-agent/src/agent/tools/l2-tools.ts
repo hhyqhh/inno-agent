@@ -16,7 +16,6 @@ import {
 	updateIndexAfterIngestAsync,
 	appendLogAsync,
 	appendDeterministicIngestLogAsync,
-	ensureL2Directories,
 	readMaintenanceContext,
 } from "../../memory/l2/wiki-maintainer.js";
 import { queryWikiHybridDetailed } from "../../memory/l2/wiki-query.js";
@@ -137,8 +136,7 @@ export function createL2Tools(
 				reportProgress("等待归档队列", "queued");
 				return enqueueArchive(l2DataDir, async () => {
 				throwIfAborted(signal);
-			ensureL2Directories(l2DataDir);
-			const maintenanceContext = readMaintenanceContext(l2DataDir);
+			const maintenanceContext = await readMaintenanceContext(l2DataDir);
 
 			const sourceType = params.sourceType as RawSourceType;
 			const isFileType = sourceType === "pdf" || sourceType === "word" || sourceType === "image";

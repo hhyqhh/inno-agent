@@ -1,11 +1,36 @@
 import { describe, expect, it, vi } from "vitest";
 import type { ExtensionAPI, ToolDefinition } from "@earendil-works/pi-coding-agent";
+import { normalizeConfig } from "../../config.js";
+import { resolveRuntimePaths } from "../../runtime.js";
+import * as providers from "../provider-sync.js";
 import {
 	buildInnoQuestionParamsSchema,
 	INNO_QUESTION_MAX_HEADER_LENGTH,
 	installPermissionFailClosedGuard,
+	registerBundledPlugins,
 } from "./bundled-plugins.js";
 import { wrapSandboxExtension } from "./sandbox-bash-adapter.js";
+
+const registerSubagents = vi.hoisted(() => vi.fn());
+vi.mock("pi-subagents", () => ({ default: registerSubagents }));
+
+it("skips CLI subagent registration on provider conflicts without skipping other plugins", async () => {
+	const current = normalizeConfig({
+		providers: {},
+		subagents: { enabled: true },
+		plugins: { todo: { enabled: false }, webAccess: { enabled: false }, permissionSystem: { enabled: false } },
+	});
+	const registerTool = vi.fn();
+	const sync = vi.spyOn(providers, "syncProvidersForSubagentsAsync").mockResolvedValue(false);
+	try {
+		await registerBundledPlugins({ registerTool } as unknown as ExtensionAPI, { current }, resolveRuntimePaths());
+		expect(sync).toHaveBeenCalledOnce();
+		expect(registerSubagents).not.toHaveBeenCalled();
+		expect(registerTool).toHaveBeenCalledWith(expect.objectContaining({ name: "ask_user_question" }));
+	} finally {
+		sync.mockRestore();
+	}
+});
 
 describe("buildInnoQuestionParamsSchema", () => {
 	it("tightens header maxLength and description without mutating the upstream schema", () => {

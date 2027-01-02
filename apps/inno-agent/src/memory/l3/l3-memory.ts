@@ -44,7 +44,6 @@ export class L3Memory {
 				(store) => {
 					if (openGen !== this.lifecycleGen) {
 						store?.close();
-						this.opening = null;
 						return null;
 					}
 					this.store = store;
@@ -52,7 +51,7 @@ export class L3Memory {
 					return store;
 				},
 				(err) => {
-					this.opening = null;
+					if (openGen === this.lifecycleGen) this.opening = null;
 					logger.warn({ err }, "[L3] unexpected error opening sqlite store");
 					return null;
 				},
@@ -99,9 +98,11 @@ export class L3Memory {
 
 	/** Full-text UI search over the visible user/assistant conversation branch. */
 	async searchLexical(query: string, limit = 40): Promise<L3SearchHit[] | null> {
+		const generation = this.lifecycleGen;
 		await this.backfill();
+		if (generation !== this.lifecycleGen) return null;
 		const store = await this.ensureStore();
-		return store ? store.searchLexical(query, limit, 1) : null;
+		return store && generation === this.lifecycleGen ? store.searchLexical(query, limit, 1) : null;
 	}
 
 	/** Incrementally (re)index a single session file by id. */
@@ -197,6 +198,6 @@ export function closeL3Memory(l3DataDir: string): void {
 export async function closeL3MemoryAsync(l3DataDir: string): Promise<void> {
 	const mem = registry.get(l3DataDir);
 	if (!mem) return;
-	registry.delete(l3DataDir);
 	await mem.closeAsync();
+	if (registry.get(l3DataDir) === mem) registry.delete(l3DataDir);
 }

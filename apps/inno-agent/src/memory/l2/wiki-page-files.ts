@@ -1,7 +1,8 @@
-import { readdirSync, type Dirent } from "node:fs";
+import { lstatSync, readdirSync, type Dirent } from "node:fs";
 import { readdir } from "node:fs/promises";
 import { resolveContainedPathAsync } from "../../utils/path-safety.js";
 import { join } from "node:path";
+import { resolveWikiRootAsync } from "./wiki-page-store.js";
 
 const ROOT_NON_PAGE_FILES = new Set([
 	"wiki/index.md",
@@ -18,6 +19,12 @@ const ROOT_NON_PAGE_FILES = new Set([
  */
 export function listWikiPagePaths(l2DataDir: string): string[] {
 	const root = join(l2DataDir, "wiki");
+	try {
+		if (!lstatSync(root).isDirectory()) return [];
+	} catch (err) {
+		if ((err as NodeJS.ErrnoException).code === "ENOENT") return [];
+		throw err;
+	}
 	const paths: string[] = [];
 	const visit = (absoluteDir: string, relativeDir: string): void => {
 		let entries: Dirent[];
@@ -42,8 +49,10 @@ export function listWikiPagePaths(l2DataDir: string): string[] {
 /** Non-blocking enumeration for HTTP search and index backfill. */
 export async function listWikiPagePathsAsync(l2DataDir: string): Promise<string[]> {
 	const paths: string[] = [];
+	const root = await resolveWikiRootAsync(l2DataDir);
+	if (!root) return paths;
 	const visit = async (relativeDir: string): Promise<void> => {
-		const dir = await resolveContainedPathAsync(l2DataDir, relativeDir);
+		const dir = await resolveContainedPathAsync(root, relativeDir.slice("wiki/".length) || ".");
 		if (!dir) return;
 		let entries: Dirent[];
 		try { entries = await readdir(dir, { withFileTypes: true }); } catch { return; }

@@ -298,7 +298,9 @@ export async function registerBundledPlugins(
 
 	if (config.subagents?.enabled) {
 		try {
-			if (!managedByHost) await syncProvidersForSubagentsAsync(config, paths.configDir);
+			if (!managedByHost && !await syncProvidersForSubagentsAsync(config, paths.configDir)) {
+				throw new Error("Subagent providers unavailable, check PI models.json");
+			}
 			const mod = (await import("pi-subagents")).default as unknown;
 			if (typeof mod === "function") {
 				(mod as (pi: ExtensionAPI) => void)(pi);

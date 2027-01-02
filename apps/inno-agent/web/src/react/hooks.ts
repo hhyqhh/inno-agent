@@ -1,5 +1,18 @@
 import { useEffect, useRef, useState } from "react";
 
+/** The desktop main process keeps the backend alive when a renderer vetoes quit. */
+export function useUnsavedChangesGuard(active: boolean): void {
+	useEffect(() => {
+		if (!active) return;
+		const guard = (event: BeforeUnloadEvent) => {
+			event.preventDefault();
+			event.returnValue = "";
+		};
+		window.addEventListener("beforeunload", guard);
+		return () => window.removeEventListener("beforeunload", guard);
+	}, [active]);
+}
+
 const TITLE_MARQUEE_SPEED_PX_PER_SECOND = 28;
 // Keep minimal trailing padding (2px) so marquee end aligns naturally with the row's gap-1.5.
 const TITLE_MARQUEE_END_PADDING_PX = 2;

@@ -13,6 +13,7 @@ import "@docx-editor.dev/core/styles/editor.css";
 import { watchWordSlide } from "./word-slide.js";
 import { waitForWorkspaceSlide } from "./workspace-slide.js";
 import { loadWordEditorFonts } from "./word-editor-fonts.js";
+import { hashOfficeBytes } from "./office-editor-handle.js";
 import type { WorkspaceFileDetail } from "../../types/workspace.js";
 import { useThemeStore } from "../../stores/theme-store.js";
 import {
@@ -78,6 +79,7 @@ const WordEditor = memo(forwardRef<WordEditorHandle, WordEditorProps>(function W
 	const saveBusy = useRef<Promise<boolean> | null>(null);
 	const justSavedTimer = useRef<number | null>(null);
 	const editVersion = useRef(0);
+	const sourceVersion = useRef<{ expectedContentHash: string } | { expectedUpdatedAt: string } | null>(null);
 
 	useEffect(() => () => {
 		if (justSavedTimer.current !== null) window.clearTimeout(justSavedTimer.current);
@@ -96,6 +98,7 @@ const WordEditor = memo(forwardRef<WordEditorHandle, WordEditorProps>(function W
 
 	useEffect(() => {
 		const controller = new AbortController();
+		sourceVersion.current = null;
 		setError(""); setLoading(true); setReady(false); setDocumentBytes(undefined);
 		setDirty(false); dirtyRef.current = false; editVersion.current = 0; setSavedAt(null);
 		setFontWarning(false);
@@ -109,8 +112,15 @@ const WordEditor = memo(forwardRef<WordEditorHandle, WordEditorProps>(function W
 					loadWordEditorFonts(),
 				]);
 				if (!res.ok) throw new Error(`${t("officeEditor.docLoadFailed", "文档加载失败")} (${res.status})`);
-				const buf = await res.arrayBuffer();
+				const imported = new Uint8Array(await res.arrayBuffer());
 				if (controller.signal.aborted) return;
+				// Freeze the exact import before giving the engine access to its bytes.
+				// Non-secure browser origins lack Web Crypto and use the server's mtime check.
+				const baseline = globalThis.crypto?.subtle
+					? { expectedContentHash: await hashOfficeBytes(imported) }
+					: { expectedUpdatedAt: file.updatedAt };
+				if (controller.signal.aborted) return;
+				sourceVersion.current = baseline;
 				// Resolving the last face hands control to synchronous document layout.
 				// Keep the resolver branded and stable for this editor session.
 				const resolver = defineFontResolver(async (request) => {
@@ -122,7 +132,7 @@ const WordEditor = memo(forwardRef<WordEditorHandle, WordEditorProps>(function W
 				setFontWarning(loadedFonts.degraded);
 				// Stable input bytes keep selection and undo history across host
 				// status updates, theme changes and background-tab switches.
-				setDocumentBytes(new Uint8Array(buf));
+				setDocumentBytes(imported);
 			} catch (err) {
 				if (!controller.signal.aborted) {
 					setError(err instanceof Error ? err.message : String(err));
@@ -152,7 +162,8 @@ const WordEditor = memo(forwardRef<WordEditorHandle, WordEditorProps>(function W
 
 	const save = useCallback((): Promise<boolean> => {
 		if (saveBusy.current) return saveBusy.current;
-		if (!editorRef.current || !ready) return Promise.resolve(false);
+		const baseline = sourceVersion.current;
+		if (!editorRef.current || !ready || !baseline) return Promise.resolve(false);
 		const editor = editorRef.current;
 		const version = editVersion.current;
 		setSaving(true);
@@ -160,8 +171,12 @@ const WordEditor = memo(forwardRef<WordEditorHandle, WordEditorProps>(function W
 			try {
 				const bytes = await editor.save();
 				if (!bytes) throw new Error(t("officeEditor.noDocToSave", "没有可保存的文档内容"));
-				const result = await saveWorkspaceFileBinary(file.path, bytes, workspaceId ?? undefined);
+				const result = await saveWorkspaceFileBinary(file.path, bytes, workspaceId ?? undefined, baseline);
 				if (!result.saved) throw new Error(t("common.saveFailed", "保存失败"));
+				if (sourceVersion.current !== baseline) return false;
+				sourceVersion.current = result.contentHash
+					? { expectedContentHash: result.contentHash }
+					: { expectedUpdatedAt: result.updatedAt };
 				// A late save acknowledgement covers only the serialized revision.
 				// Edits made while saving must still block save-and-close.
 				const clean = editVersion.current === version;
@@ -169,6 +184,7 @@ const WordEditor = memo(forwardRef<WordEditorHandle, WordEditorProps>(function W
 				setDirty(!clean);
 				setSavedAt(new Date());
 				setError("");
+				if (!clean) return false;
 				setJustSaved(true);
 				if (justSavedTimer.current !== null) window.clearTimeout(justSavedTimer.current);
 				justSavedTimer.current = window.setTimeout(() => { setJustSaved(false); justSavedTimer.current = null; }, 1600);

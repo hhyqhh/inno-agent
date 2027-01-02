@@ -17,7 +17,8 @@ import { useChatStore } from "../stores/chat-store.js";
 import { useTerminalStore } from "../stores/terminal-store.js";
 import { useWorkspaceStore } from "../stores/workspace-store.js";
 import { ensureWorkspaceOpenSurface, reconcileWorkspaceAfterTabRemoved } from "../stores/workspace-surface.js";
-import { useNotebookStore } from "../stores/notebook-store.js";
+import { hasNotebookUnsavedChanges, useNotebookStore } from "../stores/notebook-store.js";
+import { useUnsavedChangesGuard } from "./hooks.js";
 import type { SearchResult } from "../../../src/shared/search.js";
 import { ChatCenter } from "./ChatCenter.js";
 import { DesktopBtwControl, DesktopTerminalControl } from "./DesktopWindowControls.js";
@@ -58,6 +59,8 @@ const SearchPanel = lazy(() => import("./SearchPanel.js").then((module) => ({ de
 
 function MainApp() {
 	const { t } = useTranslation();
+	// Wiki drafts live in the store even when the notebook view is unmounted.
+	useUnsavedChangesGuard(useNotebookStore((s) => s.isSavingPage || hasNotebookUnsavedChanges(s)));
 	const isDesktopWindow = isDesktopApp();
 	const [startupRevealed, setStartupRevealed] = useState(() => !(
 		document.documentElement.dataset.innoElectronOverlay === "1"

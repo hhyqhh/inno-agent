@@ -1,13 +1,15 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
 import type { ManifestEntry, WikiPageFrontmatter } from "./types.js";
 import { readManifestAsync, upsertManifestAsync } from "./manifest-store.js";
+import { listWikiPagePathsAsync } from "./wiki-page-files.js";
+import { queryWikiHybridDetailed } from "./wiki-query.js";
 import {
-	appendLog,
 	appendLogAsync,
+	appendRawLogBlockAsync,
 	createSourcePage,
 	ensureL2Directories,
 	getSourcePagePath,
@@ -15,7 +17,6 @@ import {
 	readMaintenanceContext,
 	rebuildIndex,
 	serializeFrontmatter,
-	updateIndexAfterIngest,
 	updateIndexAfterIngestAsync,
 } from "./wiki-maintainer.js";
 
@@ -50,6 +51,59 @@ afterEach(() => {
 });
 
 describe("L2 wiki maintenance", () => {
+	it("keeps index queries and navigation listings inside the same wiki boundary", async () => {
+		const root = makeTempDir();
+		const privateDir = join(root, "private");
+		mkdirSync(privateDir);
+		writeFileSync(join(privateDir, "index.md"), "private index");
+		writeFileSync(join(privateDir, "notes.md"), "private notes");
+		symlinkSync(privateDir, join(root, "wiki"), "junction");
+		const memory = { dataDir: root, search: async () => [] };
+		await expect(queryWikiHybridDetailed(memory, "")).rejects.toMatchObject({ code: "EPERM" });
+		expect(await listWikiPagePathsAsync(root)).toEqual([]);
+	});
+
+	it("rejects a wiki root alias before initializing any navigation file", async () => {
+		const root = makeTempDir();
+		const privateDir = join(root, "private");
+		mkdirSync(privateDir);
+		symlinkSync(privateDir, join(root, "wiki"), "junction");
+		await expect(ensureL2Directories(root)).rejects.toMatchObject({ code: "EPERM" });
+		expect(readdirSync(privateDir)).toEqual([]);
+	});
+
+	it("refuses a navigation directory that resolves outside the canonical wiki", async () => {
+		const root = makeTempDir();
+		mkdirSync(join(root, "wiki"));
+		mkdirSync(join(root, "private"));
+		symlinkSync(join(root, "private"), join(root, "wiki", "analysis"), "junction");
+		await expect(ensureL2Directories(root)).rejects.toMatchObject({ code: "EPERM" });
+		await expect(readMaintenanceContext(root)).rejects.toMatchObject({ code: "EPERM" });
+	});
+
+	it("validates the root for every index and log update, even outside ingestion", async () => {
+		const root = makeTempDir();
+		const privateDir = join(root, "private");
+		mkdirSync(privateDir);
+		symlinkSync(privateDir, join(root, "wiki"), "junction");
+		await expect(appendRawLogBlockAsync(root, "test")).rejects.toMatchObject({ code: "EPERM" });
+		await expect(updateIndexAfterIngestAsync(root, ["wiki/concepts/test.md"])).rejects.toMatchObject({ code: "EPERM" });
+		await expect(rebuildIndex(root)).rejects.toMatchObject({ code: "EPERM" });
+		expect(readdirSync(privateDir)).toEqual([]);
+	});
+
+	it("never reseeds previously edited navigation files during concurrent initialization", async () => {
+		const root = makeTempDir();
+		mkdirSync(join(root, "wiki"));
+		for (const name of ["PURPOSE.md", "SCHEMA.md", "index.md", "log.md"]) {
+			writeFileSync(join(root, "wiki", name), `custom ${name}`);
+		}
+		await Promise.all(Array.from({ length: 4 }, () => ensureL2Directories(root)));
+		expect(await readMaintenanceContext(root)).toMatchObject({
+			purpose: "custom PURPOSE.md", schema: "custom SCHEMA.md", index: "custom index.md", recentLog: "custom log.md",
+		});
+	});
+
 	it("uses portable logical paths for source pages", () => {
 		for (const pagePath of [
 			getSourcePagePath(entry()),
@@ -79,24 +133,24 @@ describe("L2 wiki maintenance", () => {
 		expect(parsed.body).toBe("正文");
 	});
 
-	it("creates navigation and schema files without user setup", () => {
+	it("creates navigation and schema files without user setup", async () => {
 		const root = makeTempDir();
-		ensureL2Directories(root);
+		await ensureL2Directories(root);
 
 		expect(readFileSync(join(root, "wiki", "SCHEMA.md"), "utf8")).toContain("# Wiki Schema");
 		const purpose = readFileSync(join(root, "wiki", "PURPOSE.md"), "utf8");
 		expect(purpose).toContain("## Scope\n\n**In scope:**\n-");
 		expect(purpose).not.toContain("What is in scope? What is explicitly out of scope?");
 		expect(readFileSync(join(root, "wiki", "index.md"), "utf8")).toBe("# Wiki Index\n");
-		expect(readMaintenanceContext(root).index).toBe("");
+		expect((await readMaintenanceContext(root)).index).toBe("");
 		expect(readFileSync(join(root, "wiki", "log.md"), "utf8")).toBe("");
-		appendLog(root, "ingest", "Fallback");
+		await appendLogAsync(root, "ingest", "Fallback");
 		expect(readFileSync(join(root, "wiki", "log.md"), "utf8")).toContain("# L2 Wiki Log");
 	});
 
 	it("keeps source provenance in the page and rebuilt index", async () => {
 		const root = makeTempDir();
-		ensureL2Directories(root);
+		await ensureL2Directories(root);
 		const source = entry();
 		const pagePath = await createSourcePage(root, source, "## 摘要\n\n核心结论。", source.extractedPath);
 		source.wikiPages = [pagePath];
@@ -112,12 +166,12 @@ describe("L2 wiki maintenance", () => {
 
 	it("materializes the target first-ingest index shape", async () => {
 		const root = makeTempDir();
-		ensureL2Directories(root);
+		await ensureL2Directories(root);
 		const source = entry();
 		const pagePath = await createSourcePage(root, source, "## 摘要\n\n核心结论。", source.extractedPath);
 
-		expect(readMaintenanceContext(root).index).toBe("");
-		expect(updateIndexAfterIngest(root, [pagePath])).toBe(true);
+		expect((await readMaintenanceContext(root)).index).toBe("");
+		expect(await updateIndexAfterIngestAsync(root, [pagePath])).toBe(true);
 		expect(readFileSync(join(root, "wiki", "index.md"), "utf8")).toBe([
 			"# Wiki Index",
 			"",
@@ -129,23 +183,23 @@ describe("L2 wiki maintenance", () => {
 
 	it("updates the ingest index incrementally and preserves existing sections", async () => {
 		const root = makeTempDir();
-		ensureL2Directories(root);
+		await ensureL2Directories(root);
 		const source = entry();
 		const pagePath = await createSourcePage(root, source, "## 摘要\n\n核心结论。", source.extractedPath);
 		const indexPath = join(root, "wiki", "index.md");
 		const existing = `${readFileSync(indexPath, "utf8").trimEnd()}\n\n## Custom\n- Keep me\n`;
 		writeFileSync(indexPath, existing, "utf8");
 
-		expect(updateIndexAfterIngest(root, [pagePath])).toBe(true);
+		expect(await updateIndexAfterIngestAsync(root, [pagePath])).toBe(true);
 		const updated = readFileSync(indexPath, "utf8");
 		expect(updated).toContain("## Custom\n- Keep me");
 		expect(updated).toContain(`[[${pagePath.replace(/^wiki\//, "").replace(/\.md$/, "")}]]`);
-		expect(updateIndexAfterIngest(root, [pagePath])).toBe(false);
+		expect(await updateIndexAfterIngestAsync(root, [pagePath])).toBe(false);
 	});
 
 	it("preserves schema-defined directories when rebuilding the index", async () => {
 		const root = makeTempDir();
-		ensureL2Directories(root);
+		await ensureL2Directories(root);
 		mkdirSync(join(root, "wiki", "methods"), { recursive: true });
 		writeFileSync(join(root, "wiki", "methods", "custom.md"), `${serializeFrontmatter({
 			title: "Custom method", created: "2026-07-30", type: "method", tags: [], sources: [], source_ids: [],
@@ -158,7 +212,7 @@ describe("L2 wiki maintenance", () => {
 
 	it("serializes concurrent async manifest, index, and log updates via file locks (B7)", async () => {
 		const root = makeTempDir();
-		ensureL2Directories(root);
+		await ensureL2Directories(root);
 
 		const entries = Array.from({ length: 6 }, (_, i) => entry({
 			id: `l2src_concurrent_${i}`,

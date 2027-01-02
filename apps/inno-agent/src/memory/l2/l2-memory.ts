@@ -24,22 +24,30 @@ export class L2Memory {
 	private indexQueue: Promise<unknown> = Promise.resolve();
 	private backfilled = false;
 	private backfillPromise: Promise<void> | null = null;
+	private generation = 0;
+	private closing = false;
 
 	constructor(private readonly l2DataDir: string) {}
 
 	private async ensureStore(): Promise<L2IndexStore | null> {
+		if (this.closing) return null;
 		if (this.store) return this.store;
 		// Concurrent searches await the same open; clear `opening` on null/error
 		// so a transient SQLITE_BUSY does not permanently disable L2 for the process.
 		if (!this.opening) {
+			const generation = this.generation;
 			this.opening = openL2IndexStore(this.l2DataDir).then(
 				(store) => {
+					if (generation !== this.generation) {
+						store?.close();
+						return null;
+					}
 					this.store = store;
 					if (!store) this.opening = null;
 					return store;
 				},
 				(err) => {
-					this.opening = null;
+					if (generation === this.generation) this.opening = null;
 					logger.warn({ err }, "[L2] unexpected error opening sqlite index");
 					return null;
 				},
@@ -84,11 +92,12 @@ export class L2Memory {
 	}
 
 	private async runBackfill(): Promise<void> {
+		const generation = this.generation;
 		const store = await this.ensureStore();
-		if (!store) return;
+		if (!store || generation !== this.generation) return;
 		try {
 			const { indexed, pruned } = await this.enqueueIndex(() => indexAllPages(store, this.l2DataDir));
-			this.backfilled = true;
+			if (generation === this.generation) this.backfilled = true;
 			if (indexed > 0 || pruned > 0) logger.info(`[L2] backfill indexed ${indexed} page(s), pruned ${pruned}.`);
 		} catch (err) {
 			logger.warn({ err }, `[L2] backfill failed: ${err instanceof Error ? err.message : String(err)}`);
@@ -152,12 +161,21 @@ export class L2Memory {
 	 * index.db locked and temp-dir cleanup fails with EBUSY.
 	 */
 	close(): void {
+		this.generation += 1;
 		this.store?.close();
 		this.store = null;
 		this.opening = null;
 		this.indexQueue = Promise.resolve();
 		this.backfilled = false;
 		this.backfillPromise = null;
+	}
+
+	async closeAsync(): Promise<void> {
+		this.closing = true;
+		await Promise.allSettled([this.opening, this.backfillPromise]);
+		await this.indexQueue;
+		this.close();
+		this.closing = false;
 	}
 }
 
@@ -183,4 +201,11 @@ export function closeL2Memory(l2DataDir: string): void {
 	if (!mem) return;
 	mem.close();
 	registry.delete(l2DataDir);
+}
+
+export async function closeL2MemoryAsync(l2DataDir: string): Promise<void> {
+	const mem = registry.get(l2DataDir);
+	if (!mem) return;
+	await mem.closeAsync();
+	if (registry.get(l2DataDir) === mem) registry.delete(l2DataDir);
 }

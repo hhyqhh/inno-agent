@@ -6,6 +6,7 @@ import { useShallow } from "zustand/react/shallow";
 import { getActivePreviewTab, hasUnsavedWorkspaceTextEdits, isStartTabKey, previewTabKey, useWorkspaceStore } from "../../stores/workspace-store.js";
 import { useSettingsStore } from "../../stores/settings-store.js";
 import { WorkspaceStartPage } from "../WorkspaceStartPage.js";
+import { useUnsavedChangesGuard } from "../hooks.js";
 import { RunButton } from "../terminal/RunButton.js";
 import type { WorkspaceFileDetail } from "../../types/workspace.js";
 import { Button, promptConfirm, pushNotice, WorkingLogo } from "../ui/index.js";
@@ -124,15 +125,7 @@ export const FileContentPane = memo(function FileContentPane({
 		return () => window.removeEventListener("keydown", onKeyDown);
 	}, [handleSaveTextFile, isEditorActive]);
 
-	useEffect(() => {
-		if (!state.hasUnsavedTextEdits) return;
-		const onBeforeUnload = (event: BeforeUnloadEvent) => {
-			event.preventDefault();
-			event.returnValue = "";
-		};
-		window.addEventListener("beforeunload", onBeforeUnload);
-		return () => window.removeEventListener("beforeunload", onBeforeUnload);
-	}, [state.hasUnsavedTextEdits]);
+	useUnsavedChangesGuard(state.hasUnsavedTextEdits);
 
 	const handleCancelEditing = useCallback(async () => {
 		if (isTextDirty) {

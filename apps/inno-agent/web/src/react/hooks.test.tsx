@@ -1,6 +1,32 @@
-import { act, cleanup, render } from "@testing-library/react";
+import { act, cleanup, render, renderHook } from "@testing-library/react";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { flushSharedResizeCallbacks, isLiveLayoutResizing, subscribeLiveLayoutResizeEnd, observePanelPosition, useHorizontalOverflow, useTitleMarquee } from "./hooks.js";
+import { flushSharedResizeCallbacks, isLiveLayoutResizing, subscribeLiveLayoutResizeEnd, observePanelPosition, useHorizontalOverflow, useTitleMarquee, useUnsavedChangesGuard } from "./hooks.js";
+import { hasNotebookUnsavedChanges, useNotebookStore } from "../stores/notebook-store.js";
+
+it("protects a Wiki draft or pending save across views and releases the guard on cleanup", () => {
+	const initial = useNotebookStore.getInitialState();
+	const blocked = () => !window.dispatchEvent(new Event("beforeunload", { cancelable: true }));
+	const { unmount } = renderHook(() => {
+		useUnsavedChangesGuard(useNotebookStore((s) => s.isSavingPage || hasNotebookUnsavedChanges(s)));
+	});
+	try {
+		expect(blocked()).toBe(false);
+		act(() => useNotebookStore.setState({
+			currentPage: { path: "wiki/notes.md", content: "base" }, editBuffer: "draft", isEditing: true,
+		}));
+		expect(blocked()).toBe(true);
+		act(() => useNotebookStore.setState({ editBuffer: "base", isSavingPage: true }));
+		expect(blocked()).toBe(true);
+		act(() => useNotebookStore.setState({ isSavingPage: false }));
+		expect(blocked()).toBe(false);
+		act(() => useNotebookStore.setState({ editBuffer: "draft" }));
+		unmount();
+		expect(blocked()).toBe(false);
+	} finally {
+		cleanup();
+		useNotebookStore.setState(initial, true);
+	}
+});
 
 class MockResizeObserver {
 	static instances: MockResizeObserver[] = [];

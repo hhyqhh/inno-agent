@@ -72,6 +72,23 @@ describe("ConfigStore", () => {
 		expect(onSync).not.toHaveBeenCalled();
 	});
 
+	it("checks the original disk values before an in-place mutation can commit", async () => {
+		const beforeCommit = vi.fn(async (next: InnoConfig, previous: InnoConfig) => {
+			expect(next.ui?.theme).toBe("dark");
+			expect(previous.ui?.theme).toBe("light");
+			throw new Error("could not revoke prior settings");
+		});
+		const store = createFileConfigStore(configPath, { beforeCommit });
+		await store.load();
+		const prior = readFileSync(configPath, "utf8");
+		await expect(store.mutate((config) => {
+			config.ui!.theme = "dark";
+		})).rejects.toThrow("could not revoke prior settings");
+		expect(beforeCommit).toHaveBeenCalledOnce();
+		expect(store.get().ui?.theme).toBe("light");
+		expect(readFileSync(configPath, "utf8")).toBe(prior);
+	});
+
 	it("restores the exact prior policy when the primary config cannot be committed", async () => {
 		const store = createFileConfigStore(configPath);
 		const initial = await store.load();

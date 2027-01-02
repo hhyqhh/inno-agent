@@ -1,8 +1,10 @@
 import { act, cleanup, fireEvent, render as renderView, screen, waitFor } from "@testing-library/react";
+import { createHash, webcrypto } from "node:crypto";
 import { createRef, forwardRef, useEffect, useImperativeHandle, type ReactElement } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { DocxEditorProps } from "@docx-editor.dev/react";
 import type { WorkspaceFileDetail } from "../../types/workspace.js";
+import { ApiError } from "../../api/client.js";
 import { useThemeStore } from "../../stores/theme-store.js";
 import WordEditor, { type WordEditorHandle } from "./WordEditor.js";
 import { TooltipProvider } from "../ui/index.js";
@@ -12,7 +14,11 @@ const render = (ui: ReactElement) => renderView(ui, {
 });
 
 const engine = vi.hoisted(() => ({ autoReady: true, save: vi.fn(), props: null as DocxEditorProps | null, mounts: vi.fn(), unmounts: vi.fn() }));
-const storage = vi.hoisted(() => ({ save: vi.fn() }));
+const storage = vi.hoisted(() => ({ save: vi.fn(), notify: vi.fn() }));
+vi.mock("../ui/index.js", async (original) => ({
+	...await original<typeof import("../ui/index.js")>(),
+	pushNotice: storage.notify,
+}));
 vi.mock("../../api/workspace.js", () => ({ saveWorkspaceFileBinary: storage.save }));
 vi.mock("./word-editor-fonts.js", () => ({ loadWordEditorFonts: vi.fn(async () => ({ configuration: async () => ({ sources: [] }), degraded: false })) }));
 vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: (key: string) => key, i18n: { language: "zh-CN" } }) }));
@@ -33,6 +39,7 @@ vi.mock("@docx-editor.dev/react", () => ({
 const file: WorkspaceFileDetail = { name: "report.docx", path: "reports/report.docx", format: "docx", kind: "office", size: 100, mimeType: "", updatedAt: "now", url: "/api/workspace/raw?path=reports/report.docx&workspaceId=owner" };
 const saved = { saved: true, path: file.path, size: 4, updatedAt: "now" };
 const bytes = new Uint8Array([80, 75, 3, 4]).buffer;
+const initialHash = createHash("sha256").update(new Uint8Array(bytes)).digest("hex");
 
 async function open(props: Partial<React.ComponentProps<typeof WordEditor>> = {}) {
 	const ref = createRef<WordEditorHandle>();
@@ -45,6 +52,7 @@ async function open(props: Partial<React.ComponentProps<typeof WordEditor>> = {}
 
 beforeEach(() => {
 	vi.clearAllMocks();
+	vi.stubGlobal("crypto", webcrypto);
 	engine.props = null;
 	engine.autoReady = true;
 	engine.save.mockResolvedValue(bytes);
@@ -119,10 +127,49 @@ describe("EigenPal inline Word editor", () => {
 		fireEvent.click(screen.getByRole("button", { name: "Type character" }));
 		let operation!: Promise<boolean>;
 		act(() => { operation = ref.current!.save(); });
-		await waitFor(() => expect(storage.save).toHaveBeenCalledWith(file.path, bytes, "owner"));
+		await waitFor(() => expect(storage.save).toHaveBeenCalledWith(file.path, bytes, "owner", { expectedContentHash: initialHash }));
 		expect(ref.current!.isDirty()).toBe(true);
 		await act(async () => { acknowledge(saved); expect(await operation).toBe(true); });
 		expect(ref.current!.isDirty()).toBe(false);
+	});
+
+	it("uses the imported bytes and then the acknowledged hash for successive DOCX saves", async () => {
+		const exported = new Uint8Array([7, 6, 5]).buffer;
+		engine.save.mockResolvedValue(exported);
+		storage.save.mockResolvedValueOnce({ ...saved, contentHash: "c".repeat(64) });
+		const { ref } = await open({ file: { ...file, contentHash: "a".repeat(64) } });
+		for (let edit = 0; edit < 2; edit++) {
+			fireEvent.click(screen.getByRole("button", { name: "Type character" }));
+			await act(async () => { expect(await ref.current!.save()).toBe(true); });
+		}
+		expect(storage.save).toHaveBeenNthCalledWith(1, file.path, exported, "owner", { expectedContentHash: initialHash });
+		expect(storage.save).toHaveBeenNthCalledWith(2, file.path, exported, "owner", { expectedContentHash: "c".repeat(64) });
+	});
+
+	it("still checks the imported timestamp without Web Crypto and upgrades to the returned hash", async () => {
+		vi.stubGlobal("crypto", { randomUUID: () => webcrypto.randomUUID() });
+		storage.save.mockResolvedValueOnce({ ...saved, contentHash: "e".repeat(64) });
+		const { ref } = await open();
+		await act(async () => { await ref.current!.save(); await ref.current!.save(); });
+		expect(storage.save).toHaveBeenNthCalledWith(1, file.path, bytes, "owner", { expectedUpdatedAt: file.updatedAt });
+		expect(storage.save).toHaveBeenNthCalledWith(2, file.path, bytes, "owner", { expectedContentHash: "e".repeat(64) });
+	});
+
+	it("keeps the editor and original baseline after a conflict during save-and-close", async () => {
+		const { ref, onClose } = await open();
+		const conflict = new ApiError(409, "External edit", { code: "FILE_CHANGED" });
+		storage.save.mockRejectedValue(conflict);
+		fireEvent.click(screen.getByRole("button", { name: "Type character" }));
+		fireEvent.click(screen.getByRole("button", { name: "wordEditor.back" }));
+		fireEvent.click(screen.getByRole("button", { name: "wordEditor.saveAndClose" }));
+		await waitFor(() => expect(screen.getByRole("alert").textContent).toContain("External edit"));
+		expect(screen.getByText("wordEditor.unsaved")).toBeTruthy();
+		expect(ref.current!.isDirty()).toBe(true);
+		expect(engine.unmounts).not.toHaveBeenCalled();
+		expect(onClose).not.toHaveBeenCalled();
+		await act(async () => { expect(await ref.current!.save()).toBe(false); });
+		expect(storage.save).toHaveBeenNthCalledWith(2, file.path, bytes, "owner", { expectedContentHash: initialHash });
+		expect(storage.notify).not.toHaveBeenCalled();
 	});
 
 	it("keeps later edits dirty when a previous revision finishes saving", async () => {
@@ -136,6 +183,7 @@ describe("EigenPal inline Word editor", () => {
 		fireEvent.click(screen.getByRole("button", { name: "Type character" }));
 		await act(async () => { acknowledge(saved); expect(await operation).toBe(false); });
 		expect(ref.current!.isDirty()).toBe(true);
+		expect(storage.notify).not.toHaveBeenCalled();
 	});
 
 	it("deduplicates simultaneous saves", async () => {
@@ -167,7 +215,7 @@ describe("EigenPal inline Word editor", () => {
 		expect(onClose).not.toHaveBeenCalled();
 		fireEvent.click(screen.getByRole("button", { name: "wordEditor.saveAndClose" }));
 		await waitFor(() => expect(onClose).toHaveBeenCalledOnce());
-		expect(storage.save).toHaveBeenCalledWith(file.path, bytes, "owner");
+		expect(storage.save).toHaveBeenCalledWith(file.path, bytes, "owner", { expectedContentHash: initialHash });
 	});
 
 	it("does not intercept Save while the editor tab is inactive", async () => {

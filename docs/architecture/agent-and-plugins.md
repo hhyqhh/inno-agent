@@ -44,6 +44,8 @@ Master prepares PI and plugin files before publishing a configuration snapshot. 
 
 Master tracks the Providers it exports for subagents with `__inno_managed` on individual entries in `models.json`. Deleting a managed Provider or disabling subagents removes the managed copies, including credentials. User entries survive. A legacy file-wide marker alone cannot establish ownership of a deleted Provider. Review legacy entries manually if the original Provider has already been removed from `config.json`.
 
+When a settings request revokes credentials, Master removes the managed copies before committing the new configuration. A removal failure leaves the previous configuration in place so the request can be retried. If an external edit, an unreadable file or a conflicting user-owned Provider ID prevents synchronization, Master disables subagents in the runtime snapshot and preserves the on-disk setting. The CLI skips subagent registration. Repair `models.json` or resolve the ID conflict, then re-enable subagents in Settings.
+
 - Via `GET /api/plugins` (`server/routes/plugins.ts`), `office-engine`, `computer-use`, and `codemode` report `activation: "session-reload"` and `restartRequired: false`. `server-app.ts` tracks a worker extension fingerprint (`officeEngine`, `computerUse`, `codemode`, `smartCompact`, `literatureReview`, `todo`, `webAccess`, `permissionSystem`, `subagents`) inside `configStore.onSync` and invokes `WorkerPoolExecutor.markWorkersStale()`, immediately recycling idle workers and retiring busy workers after their active turn; `worker-entry.ts` also syncs LibreOffice configured paths on init/`config:sync`, while `McpHub.reload()` already handles `mcp.enabled` changes.
 
 ### Computer Use (`@injaneity/pi-computer-use`)
@@ -84,6 +86,8 @@ Master tracks the Providers it exports for subagents with `__inno_managed` on in
 - Managed through `GET /api/mcp` and `PUT/PATCH/DELETE /api/mcp/servers/:name` with cross-process file locking (`withFileLockAsync`).
 
 ### Sandbox (`pi-sandbox`)
+
+The CLI and Agent Worker use [loadRequiredSandboxExtension](../../apps/inno-agent/src/agent/extensions/sandbox-loader.ts). With `--sandbox`, a missing package or invalid extension export stops session startup before PI runs.
 
 - Optional OS-level isolation enabled via `--sandbox` (requires `ripgrep`). Reads `<configDir>/sandbox.json` (global) and `<workspaceDir>/.pi/sandbox.json` (project override) via `PI_CODING_AGENT_DIR`. See [permissions-and-sandbox.md](../features/permissions-and-sandbox.md).
 

@@ -66,7 +66,7 @@ import { buildSafeSettings } from "./server/routes/settings.js";
 import { capturePluginRuntimeBaseline } from "./server/routes/plugins.js";
 import { createSkillsReloadScheduler, createWorkerConfigSyncTracker } from "./server/worker-config-sync.js";
 import { setConfiguredLibreOfficePath, setManagedLibreOfficeDir } from "./office/engine-locator.js";
-import { getManagedLibreOfficeRoot } from "./office/libreoffice-installer.js";
+import { cancelLibreOfficeInstall, getManagedLibreOfficeRoot, shutdownLibreOfficeInstall } from "./office/libreoffice-installer.js";
 import type { WorkspacesRouteContext } from "./server/routes/workspaces.js";
 import type { ChatRouteContext } from "./server/routes/chat.js";
 import type { BtwRouteContext } from "./server/routes/btw.js";
@@ -658,6 +658,7 @@ export function createServerApp(options: ServerAppOptions): ServerApp {
 		permissionBridge.setPersistence(null);
 		try { scheduler?.stop(); } catch { /* best effort */ }
 		try { cancelAllDeferredRuns(); } catch { /* best effort */ }
+		try { cancelLibreOfficeInstall(); } catch { /* best effort */ }
 		configureJobSessionCreator(null);
 		channelLifecycle.stopDispatcher();
 		try { if (bootstrapped) terminalManager.closeAll(); } catch { /* best effort */ }
@@ -673,7 +674,7 @@ export function createServerApp(options: ServerAppOptions): ServerApp {
 
 		const asyncCleanups: Promise<unknown>[] = [
 			getAgentExecutor().shutdown(), ...(activeHub ? [activeHub.shutdown()] : []),
-			disposeSharedUnoSidecar(), closeWordPreviews(),
+			disposeSharedUnoSidecar(), closeWordPreviews(), shutdownLibreOfficeInstall(),
 			...(bootstrapped && runRecordStore ? [runRecordStore.flush()] : []),
 			...channelLifecycle.stopRealtimeChannels(),
 		];

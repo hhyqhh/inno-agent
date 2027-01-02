@@ -142,6 +142,26 @@ describe("workspaces security routes", () => {
 		}
 	});
 
+	it("refuses renaming or moving a directory into its own descendant without creating nested folders", async () => {
+		const app = routeTestApp((router) => registerWorkspacesRoutes(router, context));
+		const renameSelf = await requestJson(app, "POST", "/api/workspace/rename", {
+			workspaceId: "owner",
+			oldPath: "sub",
+			newPath: "sub/nested/moved",
+		});
+		expect(renameSelf.status).toBe(400);
+		expect(existsSync(join(wsDir, "sub", "nested"))).toBe(false);
+
+		const moveSelf = await requestJson(app, "POST", "/api/workspace/move", {
+			workspaceId: "owner",
+			sourcePath: "sub",
+			targetDir: "sub/nested",
+		});
+		expect(moveSelf.status).toBe(400);
+		expect(existsSync(join(wsDir, "sub", "nested"))).toBe(false);
+		expect(readFileSync(join(wsDir, "sub", "keep.txt"), "utf8")).toBe("keep");
+	});
+
 	it("validates POST /api/workspace/upload JSON schema items, writes contained files, and blocks symlink escapes", async () => {
 		const app = routeTestApp((router) => registerWorkspacesRoutes(router, context));
 

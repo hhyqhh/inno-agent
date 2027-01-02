@@ -147,12 +147,12 @@ describe("EigenPal inline Word editor", () => {
 		expect(storage.save).toHaveBeenNthCalledWith(2, file.path, exported, "owner", { expectedContentHash: "c".repeat(64) });
 	});
 
-	it("still checks the imported timestamp without Web Crypto and upgrades to the returned hash", async () => {
+	it("still hashes the imported bytes without Web Crypto and upgrades to the returned hash", async () => {
 		vi.stubGlobal("crypto", { randomUUID: () => webcrypto.randomUUID() });
 		storage.save.mockResolvedValueOnce({ ...saved, contentHash: "e".repeat(64) });
 		const { ref } = await open();
 		await act(async () => { await ref.current!.save(); await ref.current!.save(); });
-		expect(storage.save).toHaveBeenNthCalledWith(1, file.path, bytes, "owner", { expectedUpdatedAt: file.updatedAt });
+		expect(storage.save).toHaveBeenNthCalledWith(1, file.path, bytes, "owner", { expectedContentHash: initialHash });
 		expect(storage.save).toHaveBeenNthCalledWith(2, file.path, bytes, "owner", { expectedContentHash: "e".repeat(64) });
 	});
 

@@ -125,6 +125,14 @@ export function isBlockedProbeHost(rawHost: string): boolean {
 }
 
 /**
+ * Return true when a host targets loopback, private RFC1918/ULA/CGNAT ranges,
+ * `.localhost`/`.local`/`.internal`, or cloud metadata/link-local addresses.
+ */
+export function isBlockedPublicOnlyHost(rawHost: string): boolean {
+	return isBlockedOutboundHost(rawHost, "public-only");
+}
+
+/**
  * Return the lowercased `http(s)` origin for `rawUrl`, or `null` when missing,
  * invalid, non-HTTP(S), or containing embedded URL credentials.
  */

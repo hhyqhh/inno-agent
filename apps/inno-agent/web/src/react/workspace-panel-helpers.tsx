@@ -256,7 +256,7 @@ export class WorkspaceContentErrorBoundary extends Component<
 	}
 
 	private readonly handleRetry = () => {
-		if (recoverFromDynamicImportError(this.state.error)) return;
+		if (recoverFromDynamicImportError(this.state.error, { manual: true })) return;
 		this.setState({ error: null });
 		this.props.onRetry();
 	};

@@ -132,7 +132,7 @@ export class PanelErrorBoundary extends Component<PanelErrorBoundaryProps, Panel
 	}
 
 	private readonly handleRetry = () => {
-		if (recoverFromDynamicImportError(this.state.error)) return;
+		if (recoverFromDynamicImportError(this.state.error, { manual: true })) return;
 		this.setState({ hasError: false, error: null, retryToken: ++nextRetryToken });
 		this.props.onRetry?.();
 	};

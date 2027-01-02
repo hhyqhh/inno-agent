@@ -15,6 +15,7 @@ import { normalizeWorkspaceRelativePath } from "../../utils/file-helpers.js";
 import {
 	ContainedFileChangedError,
 	ContainedFileEscapeError,
+	isWithin,
 	openContainedFileAsync,
 	resolveContainedPathAsync,
 	writeContainedFileAsync,
@@ -516,6 +517,9 @@ export function registerWorkspaceFileRoutes(app: HttpApp, ctx: WorkspaceFilesRou
 		if (fullOld === resolve(root) || fullNew === resolve(root)) {
 			return honoJson(c, 400, { error: "Cannot rename workspace root" });
 		}
+		if (isWithin(fullOld, fullNew)) {
+			return honoJson(c, 400, { error: "Cannot rename a directory into itself" });
+		}
 		if (!(await pathExistsAsync(fullOld))) return honoJson(c, 404, { error: "Source not found" });
 		if (await pathExistsAsync(fullNew)) return honoJson(c, 409, { error: "Target already exists" });
 		await mkdir(dirname(fullNew), { recursive: true });
@@ -562,6 +566,7 @@ export function registerWorkspaceFileRoutes(app: HttpApp, ctx: WorkspaceFilesRou
 		if (!(await pathExistsAsync(fullSource))) return honoJson(c, 404, { error: "Source not found" });
 		const newFullPath = await resolveContainedPathAsync(fullTargetDir, basename(fullSource));
 		if (!newFullPath) return honoJson(c, 400, { error: "Invalid path" });
+		if (isWithin(fullSource, newFullPath)) return honoJson(c, 400, { error: "Cannot move a directory into itself" });
 		if (await pathExistsAsync(newFullPath)) return honoJson(c, 409, { error: "Target already exists" });
 		await mkdir(fullTargetDir, { recursive: true });
 		await rename(fullSource, newFullPath);

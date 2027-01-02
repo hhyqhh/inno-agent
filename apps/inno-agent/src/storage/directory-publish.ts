@@ -10,6 +10,7 @@ export async function publishDirectoryAsync(staged: string, target: string, sign
 		signal?.throwIfAborted();
 		const previous = join(dirname(target), `.previous-${randomUUID()}`);
 		let moved = false;
+		let promoted = false;
 		try {
 			await renameWithRetryAsync(target, previous);
 			moved = true;
@@ -19,12 +20,18 @@ export async function publishDirectoryAsync(staged: string, target: string, sign
 		try {
 			signal?.throwIfAborted();
 			await renameWithRetryAsync(staged, target);
+			promoted = true;
 			if (signal?.aborted) {
 				await renameWithRetryAsync(target, staged);
+				promoted = false;
 				signal.throwIfAborted();
 			}
 		} catch (err) {
-			if (moved) await renameWithRetryAsync(previous, target);
+			if (moved && !promoted) {
+				await renameWithRetryAsync(previous, target).catch(() => undefined);
+			} else if (moved && promoted) {
+				await rm(previous, { recursive: true, force: true }).catch(() => undefined);
+			}
 			throw err;
 		}
 		if (moved) await rm(previous, { recursive: true, force: true }).catch(() => undefined);

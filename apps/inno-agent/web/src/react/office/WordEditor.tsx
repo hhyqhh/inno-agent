@@ -118,10 +118,8 @@ const WordEditor = memo(forwardRef<WordEditorHandle, WordEditorProps>(function W
 				const imported = new Uint8Array(await res.arrayBuffer());
 				if (controller.signal.aborted) return;
 				// Freeze the exact import before giving the engine access to its bytes.
-				// Non-secure browser origins lack Web Crypto and use the server's mtime check.
-				const baseline = globalThis.crypto?.subtle
-					? { expectedContentHash: await hashOfficeBytes(imported) }
-					: { expectedUpdatedAt: file.updatedAt };
+				// hashOfficeBytes falls back to fast-sha256 on non-secure LAN origins.
+				const baseline = { expectedContentHash: await hashOfficeBytes(imported) };
 				if (controller.signal.aborted) return;
 				sourceVersion.current = baseline;
 				// Resolving the last face hands control to synchronous document layout.

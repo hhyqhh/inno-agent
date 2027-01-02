@@ -53,6 +53,14 @@ describe("libreoffice-installer HTTPS redirect and SHA-256 verification (B3)", (
 				fetchImpl: metadataRedirectFetch,
 			}),
 		).rejects.toThrow(/blocked/i);
+
+		for (const privateLocation of ["https://127.0.0.1/file.dmg", "https://192.168.1.10/file.dmg", "https://localhost/file.dmg"]) {
+			await expect(
+				fetchHttpsWithSafeRedirects("https://download.documentfoundation.org/file.dmg", ac.signal, {
+					fetchImpl: async () => new Response(null, { status: 302, headers: { location: privateLocation } }),
+				}),
+			).rejects.toThrow(/blocked/i);
+		}
 	});
 
 	it("refuses checksum redirects off trusted Document Foundation hosts", async () => {
@@ -139,5 +147,40 @@ describe("libreoffice-installer HTTPS redirect and SHA-256 verification (B3)", (
 			),
 		).rejects.toThrow(/SHA-256 checksum mismatch/i);
 		expect(existsSync(badDest)).toBe(false);
+	});
+
+	it("rejects downloads exceeding maxBytes by header or streamed body and removes partial files", async () => {
+		const dir = makeTempDir();
+		const ac = new AbortController();
+
+		const headerDest = join(dir, "too-big-header.dmg");
+		await expect(
+			downloadFileWithProgress(
+				"https://download.documentfoundation.org/LibreOffice.dmg",
+				headerDest,
+				ac.signal,
+				() => {},
+				{
+					maxBytes: 8,
+					fetchImpl: async () => new Response("1234567890", { headers: { "content-length": "10" } }),
+				},
+			),
+		).rejects.toThrow(/maximum allowed download size/i);
+		expect(existsSync(headerDest)).toBe(false);
+
+		const streamDest = join(dir, "too-big-stream.dmg");
+		await expect(
+			downloadFileWithProgress(
+				"https://download.documentfoundation.org/LibreOffice.dmg",
+				streamDest,
+				ac.signal,
+				() => {},
+				{
+					maxBytes: 8,
+					fetchImpl: async () => new Response("1234567890"),
+				},
+			),
+		).rejects.toThrow(/maximum allowed download size/i);
+		expect(existsSync(streamDest)).toBe(false);
 	});
 });

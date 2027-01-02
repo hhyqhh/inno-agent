@@ -149,6 +149,7 @@ function SessionRunsPanel({ sessionId, onClose, embedded = false }: RunsPanelPro
 						return (
 							<button
 								key={r.id}
+								type="button"
 								onClick={() => { setError(""); setSelectedId(r.id); }}
 								className={`flex w-full items-start gap-2 px-2 py-1.5 text-left text-[length:var(--inno-font-size-micro)] transition-colors ${selected ? "bg-[var(--inno-surface)] ring-1 ring-inset ring-[var(--inno-border)]" : "hover:bg-[var(--inno-surface)]"}`}
 							>

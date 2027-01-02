@@ -8,7 +8,7 @@ import type { ReadableStream as NodeReadableStream } from "node:stream/web";
 import { basename, dirname, join } from "node:path";
 import { logger } from "../logger.js";
 import { publishDirectoryAsync } from "../storage/directory-publish.js";
-import { isBlockedProbeHost, readBoundedResponseText } from "../utils/network-safety.js";
+import { isBlockedPublicOnlyHost, readBoundedResponseText } from "../utils/network-safety.js";
 import { isWithin, resolveContainedPathAsync } from "../utils/path-safety.js";
 import { inspectOfficeEngine, setManagedLibreOfficeDir } from "./engine-locator.js";
 
@@ -16,6 +16,7 @@ export const LIBREOFFICE_INSTALL_VERSION = "26.8.3";
 
 const MAX_DOWNLOAD_REDIRECTS = 5;
 const MAX_CHECKSUM_RESPONSE_BYTES = 16 * 1024;
+const MAX_INSTALLER_DOWNLOAD_BYTES = 1024 * 1024 * 1024;
 const TRUSTED_CHECKSUM_HOSTS = new Set([
 	"download.documentfoundation.org",
 	"downloadarchive.documentfoundation.org",
@@ -179,7 +180,7 @@ function assertSafeHttpsDownloadUrl(
 	if (parsed.username || parsed.password) {
 		throw new Error(`Refusing ${label} URL with embedded credentials`);
 	}
-	if (isBlockedProbeHost(parsed.hostname)) {
+	if (isBlockedPublicOnlyHost(parsed.hostname)) {
 		throw new Error(`Refusing blocked ${label} host (${parsed.hostname})`);
 	}
 	if (allowedHosts && !allowedHosts.has(parsed.hostname.toLowerCase())) {
@@ -269,8 +270,9 @@ export async function downloadFileWithProgress(
 	destPath: string,
 	signal: AbortSignal,
 	onChunk: (receivedBytes: number, totalBytes: number | null) => void,
-	options?: { expectedSha256?: string; fetchImpl?: typeof fetch },
+	options?: { expectedSha256?: string; fetchImpl?: typeof fetch; maxBytes?: number },
 ): Promise<{ sha256: string; receivedBytes: number }> {
+	const maxBytes = options?.maxBytes ?? MAX_INSTALLER_DOWNLOAD_BYTES;
 	const response = await fetchHttpsWithSafeRedirects(url, signal, {
 		label: "LibreOffice installer",
 		fetchImpl: options?.fetchImpl,
@@ -282,14 +284,22 @@ export async function downloadFileWithProgress(
 	const contentLengthHeader = response.headers.get("content-length");
 	const parsedLength = contentLengthHeader ? Number.parseInt(contentLengthHeader, 10) : NaN;
 	const totalBytes = Number.isFinite(parsedLength) && parsedLength > 0 ? parsedLength : null;
+	if (totalBytes !== null && totalBytes > maxBytes) {
+		await response.body.cancel().catch(() => {});
+		throw new Error(`LibreOffice installer exceeds maximum allowed download size (${maxBytes} bytes)`);
+	}
 
 	const hash = createHash("sha256");
 	let receivedBytes = 0;
 	let lastReportedAt = 0;
 	const progress = new Transform({
 		transform(chunk: Buffer, _encoding, callback) {
-			hash.update(chunk);
 			receivedBytes += chunk.byteLength;
+			if (receivedBytes > maxBytes) {
+				callback(new Error(`LibreOffice installer exceeds maximum allowed download size (${maxBytes} bytes)`));
+				return;
+			}
+			hash.update(chunk);
 			const now = Date.now();
 			if (now - lastReportedAt >= 150) {
 				lastReportedAt = now;
@@ -344,10 +354,11 @@ async function extractMacDmg(
 ): Promise<string> {
 	const mountDir = join(tmpDir, "mnt");
 	await mkdir(mountDir, { recursive: true });
-	let attached = false;
+	let attachAttempted = false;
 	try {
+		// Mark before spawning so cancellation racing with mount completion still attempts detach.
+		attachAttempted = true;
 		await runProcess("hdiutil", ["attach", "-readonly", "-nobrowse", "-mountpoint", mountDir, dmgPath], signal);
-		attached = true;
 
 		const stagingApp = join(tmpDir, "LibreOffice.app");
 		await runProcess("cp", ["-R", join(mountDir, "LibreOffice.app"), stagingApp], signal);
@@ -407,7 +418,7 @@ async function extractMacDmg(
 
 		return stagingApp;
 	} finally {
-		if (attached) {
+		if (attachAttempted) {
 			await runProcess("hdiutil", ["detach", mountDir, "-quiet"], new AbortController().signal).catch(() => undefined);
 		}
 	}
@@ -575,6 +586,25 @@ export function cancelLibreOfficeInstall(): boolean {
 	if (!activeInstall || ["done", "cancelled", "error"].includes(currentProgress.stage)) return false;
 	activeInstall.abort.abort();
 	return true;
+}
+
+/** Cancel any in-flight LibreOffice install during server shutdown and wait briefly for child exit/detach. */
+export async function shutdownLibreOfficeInstall(timeoutMs = 800): Promise<void> {
+	const install = activeInstall;
+	if (!install) return;
+	install.abort.abort();
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	try {
+		await Promise.race([
+			install.finished,
+			new Promise<void>((resolve) => {
+				timer = setTimeout(resolve, timeoutMs);
+				timer.unref?.();
+			}),
+		]);
+	} finally {
+		if (timer) clearTimeout(timer);
+	}
 }
 
 export function uninstallManagedLibreOffice(dataDir: string): Promise<void> {

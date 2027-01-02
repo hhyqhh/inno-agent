@@ -27,11 +27,25 @@ export function isDynamicImportError(error: unknown): boolean {
 
 /**
  * A Vite build can replace a hashed lazy chunk while an existing page is
- * still open. Reload once so the page gets the current index and chunk graph;
- * a cooldown prevents an unavailable asset from creating an infinite reload.
+ * still open. Automatic recovery reloads at most once per cooldown window;
+ * explicit user retries (`manual: true`) bypass the cooldown while online so
+ * clicking Retry can always recover from a stale chunk.
  */
-export function recoverFromDynamicImportError(error: unknown): boolean {
+export function recoverFromDynamicImportError(
+	error: unknown,
+	options?: { manual?: boolean },
+): boolean {
 	if (!isDynamicImportError(error) || typeof window === "undefined" || window.navigator.onLine === false) return false;
+
+	if (options?.manual) {
+		try {
+			window.sessionStorage.setItem(RECOVERY_SESSION_KEY, String(Date.now()));
+		} catch {
+			// Best-effort timestamp update; an explicit user click cannot form an automatic loop.
+		}
+		window.location.reload();
+		return true;
+	}
 
 	try {
 		const previousAttempt = Number(window.sessionStorage.getItem(RECOVERY_SESSION_KEY));

@@ -7,7 +7,7 @@ import { join, relative } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
 	cancelLibreOfficeInstall, getLibreOfficeInstallProgress, getManagedLibreOfficeRoot,
-	startLibreOfficeInstall, subscribeLibreOfficeInstall, uninstallManagedLibreOffice,
+	shutdownLibreOfficeInstall, startLibreOfficeInstall, subscribeLibreOfficeInstall, uninstallManagedLibreOffice,
 } from "./libreoffice-installer.js";
 
 const mocks = vi.hoisted(() => ({
@@ -162,4 +162,27 @@ it("does not replace a working macOS bundle when the staged executable fails ver
 	expect(await start()).toBe("error");
 	expect(mocks.inspect).toHaveBeenCalledWith(expect.stringContaining("soffice"));
 	expect(await readFile(join(mac, "soffice"), "utf8")).toBe("old");
+});
+
+it("attempts hdiutil detach even if cancellation happens while attach is in flight", async () => {
+	Object.defineProperty(process, "platform", { value: "darwin", configurable: true });
+	const spawnedCommands: Array<{ command: string; args: string[] }> = [];
+	const attachChild = Object.assign(new EventEmitter(), {
+		kill: vi.fn(() => {
+			queueMicrotask(() => attachChild.emit("close", 1));
+		}),
+	});
+	mocks.spawn.mockImplementation((command: string, args: string[]) => {
+		spawnedCommands.push({ command, args });
+		if (command === "hdiutil" && args[0] === "attach") return attachChild;
+		const child = new EventEmitter();
+		queueMicrotask(() => child.emit("close", 0));
+		return child;
+	});
+	const finished = start();
+	await vi.waitFor(() => expect(spawnedCommands.some((entry) => entry.command === "hdiutil" && entry.args[0] === "attach")).toBe(true));
+	await shutdownLibreOfficeInstall(1_000);
+	expect(await finished).toBe("cancelled");
+	expect(attachChild.kill).toHaveBeenCalledOnce();
+	expect(spawnedCommands.some((entry) => entry.command === "hdiutil" && entry.args[0] === "detach")).toBe(true);
 });

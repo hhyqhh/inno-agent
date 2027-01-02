@@ -139,7 +139,7 @@ describe("PanelErrorBoundary", () => {
 	it.each([
 		"Failed to fetch dynamically imported module: https://app.local/assets/NotebookSidebar-old.js",
 		"Unable to preload CSS for /assets/NotebookSidebar-old.css",
-	])("reloads only once during the cooldown for %s", (message) => {
+	])("caps automatic reloads during cooldown while allowing explicit online retry for %s", (message) => {
 		function StaleAsset(): never { throw new TypeError(message); }
 		const panel = (key: number) => (
 			<PanelErrorBoundary resetKey={key} retryLabel="重试"><StaleAsset /></PanelErrorBoundary>
@@ -147,11 +147,14 @@ describe("PanelErrorBoundary", () => {
 		const { rerender } = render(panel(1));
 		expect(reload).toHaveBeenCalledOnce();
 		rerender(panel(2));
-		fireEvent.click(screen.getByRole("button", { name: "重试" }));
+		// Automatic catch during the 15s cooldown does not trigger another reload.
 		expect(reload).toHaveBeenCalledOnce();
+		// An explicit user click while online bypasses the automatic cooldown.
+		fireEvent.click(screen.getByRole("button", { name: "重试" }));
+		expect(reload).toHaveBeenCalledTimes(2);
 		vi.spyOn(Date, "now").mockReturnValue(Date.now() + 16_000);
 		rerender(panel(3));
-		expect(reload).toHaveBeenCalledTimes(2);
+		expect(reload).toHaveBeenCalledTimes(3);
 	});
 
 	it("retries offline module failures locally and preserves the next online recovery", () => {

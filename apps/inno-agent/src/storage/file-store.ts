@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { chmodSync, closeSync, existsSync, fstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, renameSync, statSync, unlinkSync, writeFileSync, appendFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
-import { appendFile, chmod, mkdir, open, readdir, readFile, rename, stat, unlink, writeFile } from "node:fs/promises";
+import { appendFile, chmod, mkdir, open, readdir, readFile, stat, unlink, writeFile } from "node:fs/promises";
 import { renameWithRetryAsync, withFileLockAsync, type FileLockOptions } from "./file-lock.js";
 
 export { withFileLockAsync, type FileLockOptions };
@@ -318,7 +318,7 @@ export async function appendJsonlAsync<T>(
 		try {
 			if ((await stat(filePath)).size >= options.maxBytes) {
 				const stamp = new Date().toISOString().replace(/[:.]/g, "-");
-				await rename(filePath, `${filePath}.${stamp}-${randomUUID().slice(0, 6)}.archive`);
+				await renameWithRetryAsync(filePath, `${filePath}.${stamp}-${randomUUID().slice(0, 6)}.archive`);
 				await pruneJsonlArchivesAsync(filePath, options);
 			}
 		} catch (err) {

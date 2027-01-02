@@ -80,6 +80,22 @@ describe("libreoffice-installer HTTPS redirect and SHA-256 verification (B3)", (
 			.toThrow(/Unable to parse official SHA-256/i);
 	});
 
+	it("closes a stalled download and removes the partial file when cancelled", async () => {
+		const path = join(makeTempDir(), "partial.dmg");
+		const abort = new AbortController();
+		let cancelled = false;
+		const body = new ReadableStream<Uint8Array>({
+			start(controller) { controller.enqueue(new Uint8Array([1, 2, 3])); },
+			cancel() { cancelled = true; },
+		});
+		await expect(downloadFileWithProgress(
+			"https://download.documentfoundation.org/LibreOffice.dmg", path, abort.signal,
+			() => abort.abort(), { fetchImpl: async () => new Response(body) },
+		)).rejects.toMatchObject({ name: "AbortError" });
+		expect(cancelled).toBe(true);
+		expect(existsSync(path)).toBe(false);
+	});
+
 	it("verifies downloaded payload SHA-256 and deletes tampered artifacts on mismatch", async () => {
 		const dir = makeTempDir();
 		const payload = Buffer.from("fake-libreoffice-dmg-payload");

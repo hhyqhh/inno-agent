@@ -27,10 +27,9 @@ import {
 import type { RuntimePaths } from "../../runtime.js";
 import { resolveContainedPathAsync } from "../../utils/path-safety.js";
 import type { WorkspaceRegistry } from "../../workspace/workspace-registry.js";
-import { honoJson, parseHonoJsonBody, parseHonoValidatedBody, type HttpApp } from "../hono-helpers.js";
+import { honoJson, parseOptionalObjectBody, parseHonoValidatedBody, type HttpApp } from "../hono-helpers.js";
 import { JsonObjectSchema } from "../route-schemas.js";
 import { openSse } from "../sse.js";
-import { HttpError } from "../http-helpers.js";
 
 type PluginCategory = "office" | "agent";
 type PluginActivation = "immediate" | "session-reload" | "restart";
@@ -338,10 +337,7 @@ export function registerPluginsRoutes(app: HttpApp, ctx: PluginsRouteContext) {
 	});
 
 	app.post("/api/plugins/office-engine/check", async (c) => {
-		const body = (await parseHonoJsonBody(c).catch((err) => {
-			if (err instanceof HttpError && err.statusCode === 400) return {};
-			throw err;
-		})) as Record<string, unknown>;
+		const body = await parseOptionalObjectBody(c);
 		const candidatePath = typeof body.path === "string" ? body.path.trim() : undefined;
 		if (candidatePath && await isForbiddenOfficeEnginePath(candidatePath, paths, ctx.workspaceRegistry)) {
 			return honoJson(c, 400, { error: "Office engine path must not point inside workspace or data directories" });

@@ -1,7 +1,10 @@
 import { mkdir, writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { dirname } from "node:path";
 import type { InnoContentHubConfig } from "../config.js";
 import { logger } from "../logger.js";
+import { stageDirectoryAsync } from "../storage/directory-publish.js";
+import { readBoundedResponseBytes } from "../utils/network-safety.js";
+import { resolveContainedPathAsync } from "../utils/path-safety.js";
 import {
 	CATEGORY_MARKER,
 	isSafeItemName,
@@ -15,6 +18,7 @@ import {
 interface GitTreeEntry {
 	path: string;
 	type: "blob" | "tree";
+	size?: number;
 	url: string;
 }
 
@@ -26,6 +30,7 @@ interface GitTreeResponse {
 /** Directories that are never installable items (assets, macOS cruft). */
 const IGNORE_DIRS = new Set(["assets", "__MACOSX"]);
 
+const MAX_BLOB_BYTES = 100 * 1024 * 1024;
 const TREE_CACHE_TTL_MS = 5 * 60 * 1000;
 
 /**
@@ -60,7 +65,7 @@ export class GitHubContentSource implements RemoteContentSource {
 	}
 
 	private async getJson<T>(url: string): Promise<T> {
-		const res = await fetch(url, { headers: this.headers() });
+		const res = await fetch(url, { headers: this.headers(), signal: AbortSignal.timeout(30_000) });
 		if (!res.ok) {
 			// Surface rate-limit exhaustion with a clearer hint than a raw 403.
 			if (res.status === 403 && res.headers.get("x-ratelimit-remaining") === "0") {
@@ -104,12 +109,13 @@ export class GitHubContentSource implements RemoteContentSource {
 		let lastErr: unknown;
 		for (let attempt = 0; attempt < attempts; attempt++) {
 			try {
-				const res = await fetch(url, { headers });
+				const res = await fetch(url, { headers, signal: AbortSignal.timeout(60_000) });
 				if (res.status !== 429 && res.status < 500) return res;
 				if (attempt === attempts - 1) return res;
+				await res.body?.cancel().catch(() => {});
 				const retryAfter = Number(res.headers.get("retry-after"));
 				const delayMs = Number.isFinite(retryAfter) && retryAfter > 0
-					? retryAfter * 1000
+					? Math.min(60_000, retryAfter * 1000)
 					: Math.min(2000, 250 * 2 ** attempt);
 				logger.warn({ url, status: res.status, attempt, delayMs }, "content-source: retrying throttled raw fetch");
 				await new Promise((resolve) => setTimeout(resolve, delayMs));
@@ -132,6 +138,7 @@ export class GitHubContentSource implements RemoteContentSource {
 			`https://api.github.com/repos/${this.hub.owner}/${this.hub.repo}` +
 			`/git/trees/${this.hub.ref}?recursive=1`;
 		const data = await this.getJson<GitTreeResponse>(url);
+		if (data.truncated) throw new Error("GitHub returned a truncated repository tree");
 		this.treeCache = { entries: data.tree, fetchedAt: now };
 		return data.tree;
 	}
@@ -178,19 +185,28 @@ export class GitHubContentSource implements RemoteContentSource {
 		const tree = await this.getTree();
 		const dirPrefix = `${this.prefixFor(category)}${name}/`;
 		const blobs = tree.filter((e) => e.type === "blob" && e.path.startsWith(dirPrefix));
-		if (blobs.length === 0) {
+		if (!blobs.some((blob) => blob.path === dirPrefix + CATEGORY_MARKER[category])) {
 			throw new Error(`"${name}" not found in the ${category} library`);
 		}
-		await mkdir(targetDir, { recursive: true });
-		await mapWithConcurrency(blobs, 6, async (blob) => {
-			const rel = blob.path.slice(dirPrefix.length);
-			if (!rel || rel.includes("..")) return;
-			const localPath = join(targetDir, rel);
-			const res = await this.fetchWithRetry(this.rawUrl(blob.path), this.rawHeaders());
-			if (!res.ok) throw new Error(`Failed to download ${blob.path} (${res.status})`);
-			const buf = Buffer.from(await res.arrayBuffer());
-			await mkdir(dirname(localPath), { recursive: true });
-			await writeFile(localPath, buf);
+		await stageDirectoryAsync(targetDir, async (staged) => {
+			await mapWithConcurrency(blobs, 6, async (blob) => {
+				const rel = blob.path.slice(dirPrefix.length);
+				const localPath = await resolveContainedPathAsync(staged, rel);
+				if (!localPath || rel.includes("\\") || rel.split("/").some((part) => !part || part === "." || part === "..")) {
+					throw new Error("Invalid path in GitHub item");
+				}
+				const res = await this.fetchWithRetry(this.rawUrl(blob.path), this.rawHeaders());
+				if (!res.ok) {
+					await res.body?.cancel().catch(() => {});
+					throw new Error(`Failed to download ${blob.path} (${res.status})`);
+				}
+				const bytes = await readBoundedResponseBytes(res, MAX_BLOB_BYTES);
+				if (blob.size !== undefined && bytes.byteLength !== blob.size) {
+					throw new Error(`Downloaded file size differs from the GitHub tree for ${blob.path}`);
+				}
+				await mkdir(dirname(localPath), { recursive: true });
+				await writeFile(localPath, bytes, { flag: "wx" });
+			});
 		});
 	}
 

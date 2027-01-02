@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
+import { commitWikiPage, wikiContentHash, wikiPageTarget } from "./wiki-page-store.js";
 import { setWikiFrontmatterScalar } from "./wiki-page-model-view.js";
 import type { ManifestEntry, WikiPageFrontmatter } from "./types.js";
 import { readManifestAsync, upsertManifestAsync } from "./manifest-store.js";
@@ -16,6 +17,7 @@ import {
 	getSourcePagePath,
 	parseFrontmatter,
 	readMaintenanceContext,
+	resolveSourcePage,
 	rebuildIndex,
 	serializeFrontmatter,
 	updateIndexAfterIngestAsync,
@@ -52,6 +54,23 @@ afterEach(() => {
 });
 
 describe("L2 wiki maintenance", () => {
+	it("reads CRLF source metadata without changing the body or the revision bytes", async () => {
+		const root = makeTempDir();
+		const source = entry();
+		const identity = "assignment.md";
+		const path = getSourcePagePath(source, identity);
+		const target = await wikiPageTarget(root, path);
+		const lf = "---\ntitle: 测试资料\nsource_ids: [l2src_source1]\ntags: [标签]\n---\n第一行\n第二行\n";
+		const crlf = lf.replaceAll("\n", "\r\n");
+		await commitWikiPage(target, crlf, null);
+		expect(parseFrontmatter(crlf)).toEqual({ frontmatter: parseFrontmatter(lf).frontmatter, body: "第一行\r\n第二行\r\n" });
+		expect(await resolveSourcePage(root, source, identity)).toEqual({ path, version: wikiContentHash(crlf) });
+		await expect(commitWikiPage(target, "wrong revision", wikiContentHash(lf))).rejects.toMatchObject({ code: "FILE_CHANGED" });
+		expect(readFileSync(target.fullPath, "utf8")).toBe(crlf);
+		await commitWikiPage(target, lf, wikiContentHash(crlf));
+		expect(readFileSync(target.fullPath, "utf8")).toBe(lf);
+	});
+
 	it("keeps index queries and navigation listings inside the same wiki boundary", async () => {
 		const root = makeTempDir();
 		const privateDir = join(root, "private");

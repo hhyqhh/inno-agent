@@ -254,3 +254,25 @@ it("keeps the PPTX draft and close prompt when overwriting after a copy fails", 
     fireEvent.click(screen.getByRole("button", { name: "wordEditor.continueEditing" }));
     expect(screen.getByText("wordEditor.unsaved")).toBeTruthy();
 });
+
+it.each([file, pptxFile])("checks $format revisions and retains conflicts without Web Crypto", async (document) => {
+    vi.stubGlobal("crypto", {});
+    vi.mocked(saveWorkspaceFileBinary)
+        .mockRejectedValueOnce(new ApiError(409, "changed externally", { code: "FILE_CHANGED" }))
+        .mockResolvedValue({ path: document.path, saved: true, size: 2, updatedAt: "now" });
+    render(<OfficeEditorSession file={document} workspaceId="owner" active onClose={vi.fn()} />);
+    const edit = await screen.findByRole("button", { name: document.path + " edit" });
+    const save = screen.getByRole("button", { name: "wordEditor.save" });
+    fireEvent.click(edit);
+    fireEvent.click(save);
+    expect((await screen.findByRole("alert")).textContent).toBe("changed externally");
+    expect(screen.getByText("wordEditor.unsaved")).toBeTruthy();
+    fireEvent.click(save);
+    await screen.findByText("wordEditor.saved");
+    fireEvent.click(edit);
+    fireEvent.click(save);
+    await waitFor(() => expect(saveWorkspaceFileBinary).toHaveBeenCalledTimes(3));
+    const hash = (bytes: number[]) => createHash("sha256").update(new Uint8Array(bytes)).digest("hex");
+    expect(vi.mocked(saveWorkspaceFileBinary).mock.calls.map(call => call[3]?.expectedContentHash))
+        .toEqual([hash([9, 8]), hash([9, 8]), hash([1, 2])]);
+});

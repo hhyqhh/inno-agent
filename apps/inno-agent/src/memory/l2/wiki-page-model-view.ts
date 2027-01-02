@@ -6,8 +6,9 @@ const STORAGE_FIELDS = ["source_ids", "status", "confidence", "contested", "cont
 
 interface FrontmatterParts {
 	prefix: string;
-	body: string;
+	yaml: string;
 	suffix: string;
+	markdown: string;
 }
 
 export interface WikiPageStorageMetadata {
@@ -18,13 +19,14 @@ export interface WikiPageStorageMetadata {
 	contradictions?: string[];
 }
 
-function splitFrontmatter(content: string): FrontmatterParts | null {
+export function splitFrontmatter(content: string): FrontmatterParts | null {
 	const match = content.match(/^(---\r?\n)([\s\S]*?)(\r?\n---(?:\r?\n|$))/);
 	if (!match) return null;
 	return {
 		prefix: match[1],
-		body: match[2],
-		suffix: `${match[3]}${content.slice(match[0].length)}`,
+		yaml: match[2],
+		suffix: match[3],
+		markdown: content.slice(match[0].length),
 	};
 }
 
@@ -58,7 +60,7 @@ function pairRanges(body: string, fields: ReadonlySet<string>): Array<{ start: n
 function replaceFrontmatterBody(content: string, transform: (body: string) => string): string {
 	const parts = splitFrontmatter(content);
 	if (!parts) return content;
-	return `${parts.prefix}${transform(parts.body)}${parts.suffix}`;
+	return `${parts.prefix}${transform(parts.yaml)}${parts.suffix}${parts.markdown}`;
 }
 
 function removeFields(content: string, fieldNames: readonly string[]): string {
@@ -76,7 +78,7 @@ function removeFields(content: string, fieldNames: readonly string[]): string {
 function rawFrontmatter(content: string): Record<string, unknown> | null {
 	const parts = splitFrontmatter(content);
 	if (!parts) return null;
-	const document = parseBody(parts.body);
+	const document = parseBody(parts.yaml);
 	if (!document) return null;
 	const value = document.toJS() as unknown;
 	return value && typeof value === "object" ? value as Record<string, unknown> : null;

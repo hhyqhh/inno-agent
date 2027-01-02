@@ -28,6 +28,21 @@ describe("plugins routes", () => {
 		});
 	});
 
+	it("rejects null without inspecting the engine and accepts an omitted body", async () => {
+		const app = routeTestApp((router) => registerPluginsRoutes(router, {
+			paths: { configDir: "/test" } as RuntimePaths,
+			configStore: createMemoryConfigStore({ providers: {} } as InnoConfig),
+			scheduleSkillsReload: vi.fn(),
+		}));
+		const path = "/api/plugins/office-engine/check";
+		expect(await requestJson(app, "POST", path, null)).toMatchObject({
+			status: 400, body: { error: expect.stringContaining("Invalid request body") },
+		});
+		expect(inspectOfficeEngine).not.toHaveBeenCalled();
+		expect((await app.request(path, { method: "POST" })).status).toBe(200);
+		expect(inspectOfficeEngine).toHaveBeenCalledOnce();
+	});
+
 	it("returns all 6 real plugins with office engine inspection", async () => {
 		const configStore = createMemoryConfigStore({ providers: {} } as InnoConfig);
 		const app = routeTestApp((router) => registerPluginsRoutes(router, {

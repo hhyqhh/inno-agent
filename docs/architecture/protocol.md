@@ -28,6 +28,12 @@
 
 ---
 
+### 可选请求体与参数错误
+
+- `POST /api/plugins/office-engine/check`、`POST /api/sessions` 和 `POST /api/sessions/:id/showcase-export` 接受 JSON 对象。没有选项时可以省略请求体或发送 `{}`。显式发送 `null`、数组、字符串、数字或布尔值会返回 `400`，不会触发引擎检查、会话创建或案例导出。为兼容旧客户端，这三个接口仍把无法解析的 JSON 视为空选项。请求体超限返回 `413` 并关闭连接。
+- `POST /api/settings/model` 缺少提供方或模型 ID 时返回 `400`。配置中找不到对应模型时返回 `404`，保留当前模型和默认配置。
+- `POST /api/workspace/rename` 的源路径或目标路径解析为工作区根目录时返回 `400`，不会创建目标父目录。
+
 ### 文件保存与冲突处理
 
 - `GET /api/workspace/file` 的文本响应和 `GET /api/wiki/page` 返回原始内容的 SHA-256 摘要 `contentHash`。保存时将打开文件时的摘要作为 `expectedContentHash` 提交。版本不匹配返回 `409 FILE_CHANGED`，编辑器保留草稿。

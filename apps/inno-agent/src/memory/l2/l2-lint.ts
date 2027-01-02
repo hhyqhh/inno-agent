@@ -6,6 +6,7 @@ import { readManifest } from "./manifest-store.js";
 import type { WikiPageFrontmatter, WikiPageType } from "./types.js";
 import { buildAliasIndex, extractOutgoingLinks } from "./wiki-links.js";
 import { parseFrontmatter } from "./wiki-maintainer.js";
+import { splitFrontmatter } from "./wiki-page-model-view.js";
 import { listWikiPagePaths } from "./wiki-page-files.js";
 import { parseWikiSchemaRouting, validateWikiPageRouting, type WikiSchemaRouting } from "./wiki-schema-routing.js";
 
@@ -74,8 +75,8 @@ function wikiPagePaths(l2DataDir: string): string[] {
 
 function readPage(l2DataDir: string, path: string, findings: L2LintFinding[], routing: WikiSchemaRouting): PageRecord {
 	const content = readText(join(l2DataDir, path));
-	const match = content.match(/^---\n([\s\S]*?)\n---\n?([\s\S]*)$/);
-	if (!match) {
+	const parts = splitFrontmatter(content);
+	if (!parts) {
 		findings.push(finding("missing_frontmatter", "error", path, "Page has no complete YAML frontmatter block."));
 		return {
 			path,
@@ -88,7 +89,7 @@ function readPage(l2DataDir: string, path: string, findings: L2LintFinding[], ro
 
 	let rawFrontmatter: Record<string, unknown> | null = null;
 	try {
-		const parsed = parseYaml(match[1]) as unknown;
+		const parsed = parseYaml(parts.yaml) as unknown;
 		if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("frontmatter must be a mapping");
 		rawFrontmatter = parsed as Record<string, unknown>;
 	} catch (error) {
@@ -97,7 +98,7 @@ function readPage(l2DataDir: string, path: string, findings: L2LintFinding[], ro
 		return {
 			path,
 			title: basename(path, extname(path)),
-			body: match[2],
+			body: parts.markdown,
 			frontmatter: null,
 			rawFrontmatter: null,
 		};

@@ -512,6 +512,10 @@ export function registerWorkspaceFileRoutes(app: HttpApp, ctx: WorkspaceFilesRou
 		const fullOld = await resolveWorkspacePath(root, oldPath);
 		const fullNew = await resolveWorkspacePath(root, newPath);
 		if (!fullOld || !fullNew) return honoJson(c, 400, { error: "Invalid path" });
+		// Normalization can turn either path into the workspace root.
+		if (fullOld === resolve(root) || fullNew === resolve(root)) {
+			return honoJson(c, 400, { error: "Cannot rename workspace root" });
+		}
 		if (!(await pathExistsAsync(fullOld))) return honoJson(c, 404, { error: "Source not found" });
 		if (await pathExistsAsync(fullNew)) return honoJson(c, 409, { error: "Target already exists" });
 		await mkdir(dirname(fullNew), { recursive: true });

@@ -28,6 +28,12 @@ export class HttpError extends Error {
 	}
 }
 
+export class InvalidJsonBodyError extends HttpError {
+	constructor() {
+		super(400, "Invalid JSON body");
+	}
+}
+
 /**
  * Default request body cap (32 MB). Chat messages carry base64-encoded
  * images and skill/L2 uploads carry base64-encoded archives, so the limit
@@ -238,7 +244,7 @@ export function readBody(req: BodyStream, options?: { maxBytes?: number }): Prom
 				const data = chunks.length > 0 ? Buffer.concat(chunks).toString("utf-8") : "";
 				resolve(data ? JSON.parse(data) : {});
 			} catch {
-				reject(new HttpError(400, "Invalid JSON body"));
+				reject(new InvalidJsonBodyError());
 			}
 		};
 
@@ -292,7 +298,10 @@ export async function readValidatedBody<T extends Schema>(
 	schema: T,
 	options?: { maxBytes?: number },
 ): Promise<Static<T>> {
-	const raw = await readBody(req, options);
+	return validateBody(await readBody(req, options), schema);
+}
+
+export function validateBody<T extends Schema>(raw: unknown, schema: T): Static<T> {
 	const result = getValidator(schema).validate(raw);
 	if (!result.ok) {
 		const first = result.errors[0];

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Archive, ChevronRight, RefreshCw, X } from "lucide-react";
 import { archiveRun, getRun, listRuns } from "../../api/terminal.js";
@@ -31,40 +31,68 @@ function formatTime(iso: string): string {
 	return d.toLocaleTimeString();
 }
 
-export function RunsPanel({ sessionId, onClose, embedded = false }: RunsPanelProps) {
+export function RunsPanel(props: RunsPanelProps) {
+	// A session change must drop the previous selection and output before paint.
+	return <SessionRunsPanel key={props.sessionId} {...props} />;
+}
+
+function SessionRunsPanel({ sessionId, onClose, embedded = false }: RunsPanelProps) {
 	const { t } = useTranslation();
 	const [runs, setRuns] = useState<RunRecord[]>([]);
 	const [loading, setLoading] = useState(false);
 	const [selectedId, setSelectedId] = useState<string | null>(null);
-	const [detail, setDetail] = useState<RunRecord | null>(null);
+	const [loadedRun, setDetail] = useState<RunRecord | null>(null);
 	const [error, setError] = useState("");
 	const [archiveBusy, setArchiveBusy] = useState(false);
 	const [archiveMsg, setArchiveMsg] = useState("");
 
+	const listRequest = useRef<AbortController | null>(null);
+	const detail = loadedRun?.id === selectedId ? loadedRun : null;
+
 	const load = useCallback(async () => {
 		if (!sessionId) return;
+		listRequest.current?.abort();
+		const request = new AbortController();
+		listRequest.current = request;
 		setLoading(true);
+		setError("");
 		try {
-			const list = await listRuns(sessionId, 30);
-			setRuns(list);
-			if (list.length > 0 && !selectedId) setSelectedId(list[0].id);
+			const list = await listRuns(sessionId, 30, request.signal);
+			if (request.signal.aborted) return;
+			const current = list.filter((run) => run.sessionId === sessionId);
+			setRuns(current);
+			setSelectedId((id) => current.some((run) => run.id === id) ? id : current[0]?.id ?? null);
 		} catch (err) {
-			setError(err instanceof Error ? err.message : t("terminal.runs.loadFailed"));
+			if (!request.signal.aborted) setError(err instanceof Error ? err.message : t("terminal.runs.loadFailed"));
 		} finally {
-			setLoading(false);
+			if (!request.signal.aborted) setLoading(false);
 		}
-	}, [sessionId, selectedId, t]);
-
-	useEffect(() => { void load(); /* eslint-disable-line react-hooks/exhaustive-deps */ }, [sessionId]);
+	}, [sessionId, t]);
 
 	useEffect(() => {
-		if (!selectedId) { setDetail(null); return; }
-		let cancelled = false;
-		void getRun(selectedId, 500)
-			.then((d) => { if (!cancelled) setDetail(d); })
-			.catch((err) => { if (!cancelled) setError(err instanceof Error ? err.message : t("terminal.runs.loadDetailFailed")); });
-		return () => { cancelled = true; };
-	}, [selectedId, t]);
+		void load();
+		return () => listRequest.current?.abort();
+	}, [load]);
+
+	useEffect(() => {
+		setDetail(null);
+		setArchiveMsg("");
+		if (!selectedId) return;
+		const request = new AbortController();
+		void getRun(selectedId, 500, request.signal)
+			.then((run) => {
+				if (request.signal.aborted) return;
+				if (run.sessionId !== sessionId || run.id !== selectedId) {
+					setError(t("terminal.runs.loadDetailFailed"));
+					return;
+				}
+				setDetail(run);
+			})
+			.catch((err) => {
+				if (!request.signal.aborted) setError(err instanceof Error ? err.message : t("terminal.runs.loadDetailFailed"));
+			});
+		return () => request.abort();
+	}, [selectedId, sessionId, t]);
 
 	const handleArchive = useCallback(async () => {
 		if (!detail) return;
@@ -121,7 +149,7 @@ export function RunsPanel({ sessionId, onClose, embedded = false }: RunsPanelPro
 						return (
 							<button
 								key={r.id}
-								onClick={() => setSelectedId(r.id)}
+								onClick={() => { setError(""); setSelectedId(r.id); }}
 								className={`flex w-full items-start gap-2 px-2 py-1.5 text-left text-[length:var(--inno-font-size-micro)] transition-colors ${selected ? "bg-[var(--inno-surface)] ring-1 ring-inset ring-[var(--inno-border)]" : "hover:bg-[var(--inno-surface)]"}`}
 							>
 								<span className={`shrink-0 rounded px-1 py-0.5 font-mono ${badge.cls}`}>{badge.text}</span>

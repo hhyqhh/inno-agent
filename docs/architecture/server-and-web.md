@@ -20,7 +20,7 @@ Thin process entrypoint (`src/server.ts`, handling CLI args, proxy dispatcher, s
 ## Workspaces & Terminal / Practice Lab
 
 - **Workspace Management (`src/workspace/workspace-registry.ts`)**: Persists `WorkspaceMeta` (`id`, `name`, `path`, `temp`) in `workspaces.json`. Default workspace is invocation CWD; temp workspaces are cleaned up after one-off tasks.
-- **Terminal & Practice Lab (`src/terminal/`)**: `terminal-session-manager.ts` manages PTY sessions via `node-pty` (`local-pty-backend.ts`), and `run-record-store.ts` persists command outputs readable by `agent/practice-tools.ts`. `web/src/react/terminal/RunButton.tsx` maps file extensions to default run commands.
+- **Terminal & Practice Lab (`src/terminal/`)**: `terminal-session-manager.ts` manages PTY sessions via `node-pty` (`local-pty-backend.ts`), and `run-record-store.ts` persists command outputs readable by `agent/practice-tools.ts`. `web/src/react/terminal/RunButton.tsx` maps file extensions to default run commands. Switching sessions clears the run selection and output and cancels outstanding list and detail requests. The panel accepts details only for the selected run in the current session.
 
 ---
 

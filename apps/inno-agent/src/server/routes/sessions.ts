@@ -1,8 +1,7 @@
 import { RESPONSE_ALREADY_SENT } from "@hono/node-server/utils/response";
 import { readdir, rm } from "node:fs/promises";
 import { basename, join } from "node:path";
-import { honoJson, type HttpApp, parseHonoJsonBody, parseHonoValidatedBody, requireAgent } from "../hono-helpers.js";
-import { HttpError } from "../http-helpers.js";
+import { honoJson, type HttpApp, parseOptionalObjectBody, parseHonoValidatedBody, requireAgent } from "../hono-helpers.js";
 import { unavailableContextUsage } from "../../agent/context-usage.js";
 import { getAgentExecutor } from "../../agent/executor.js";
 import { permissionBridge } from "../../agent/permission-bridge.js";
@@ -315,11 +314,7 @@ export function registerSessionsRoutes(app: HttpApp, ctx: SessionsRouteContext) 
 		if (!sessionPath || !(await fileExistsAsync(sessionPath))) {
 			return honoJson(c, 404, { error: "Session not found" });
 		}
-		const body = await parseHonoJsonBody(c).catch((err: unknown) => {
-			// Only missing/malformed JSON is treated as {}; preserve 413 and unexpected errors.
-			if (err instanceof HttpError && err.statusCode === 400) return {};
-			throw err;
-		}) as Record<string, unknown>;
+		const body = await parseOptionalObjectBody(c);
 		const sessionFile = basename(sessionPath);
 		const parsed = await resolveParsedSession(sessionPath);
 		const str = (v: unknown) => (typeof v === "string" ? v.trim() : "");
@@ -489,11 +484,7 @@ export function registerSessionsRoutes(app: HttpApp, ctx: SessionsRouteContext) 
 	});
 
 	app.post("/api/sessions", requireAgent, async (c) => {
-		const body = await parseHonoJsonBody(c).catch((err: unknown) => {
-			// Only missing/malformed JSON is treated as {}; preserve 413 and unexpected errors.
-			if (err instanceof HttpError && err.statusCode === 400) return {};
-			throw err;
-		}) as Record<string, unknown>;
+		const body = await parseOptionalObjectBody(c);
 		const explicitWorkspaceId = typeof body.workspaceId === "string" ? body.workspaceId.trim() : "";
 		const presetId = typeof body.presetId === "string" ? body.presetId.trim() : "";
 		const newWorkspaceSpec = body.newWorkspace && typeof body.newWorkspace === "object"

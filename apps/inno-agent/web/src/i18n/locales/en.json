@@ -3912,6 +3912,7 @@
 		"saveCopy": "Save backup",
 		"copySaved": "Backup saved",
 		"copyPath": "Backup file:",
+		"pptxEmpty": "This presentation contains no slides.",
 		"pptxLoadTimeout": "Presentation loading timed out",
 		"pptxLoadFailed": "Failed to load presentation",
 		"pptxFailed": "Presentation editor error",

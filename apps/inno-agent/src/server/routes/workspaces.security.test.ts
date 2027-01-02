@@ -116,6 +116,16 @@ describe("workspaces security routes", () => {
 		}
 	});
 
+	it.each([".", "./", "sub/../"])("refuses renaming from or to the workspace root %s without creating directories", async (alias) => {
+		const app = routeTestApp((router) => registerWorkspacesRoutes(router, context));
+		for (const paths of [{ oldPath: alias, newPath: "new/target" }, { oldPath: "sub", newPath: alias }]) {
+			const res = await requestJson(app, "POST", "/api/workspace/rename", { workspaceId: "owner", ...paths });
+			expect(res.status).toBe(400);
+			expect(existsSync(join(wsDir, "new"))).toBe(false);
+			expect(readFileSync(join(wsDir, "sub", "keep.txt"), "utf8")).toBe("keep");
+		}
+	});
+
 	it("refuses to delete or move the workspace root directory", async () => {
 		const app = routeTestApp((router) => registerWorkspacesRoutes(router, context));
 		for (const badPath of ["", ".", "./", "sub/../"]) {

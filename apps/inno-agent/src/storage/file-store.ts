@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { chmodSync, closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, renameSync, statSync, unlinkSync, writeFileSync, appendFileSync } from "node:fs";
+import { chmodSync, closeSync, existsSync, fstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, renameSync, statSync, unlinkSync, writeFileSync, appendFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { appendFile, chmod, mkdir, open, readdir, readFile, rename, stat, unlink, writeFile } from "node:fs/promises";
 import { renameWithRetryAsync, withFileLockAsync, type FileLockOptions } from "./file-lock.js";
@@ -249,58 +249,62 @@ export function readJsonl<T>(filePath: string): T[] {
 	return parseJsonlLines(readFileSync(filePath, "utf-8"));
 }
 
-/**
- * Read only the last `maxBytes` of a JSONL file. The first line of the window
- * may be truncated mid-record and is dropped. Use for append-only logs whose
- * consumers only need recent history.
- */
-export function readJsonlTail<T>(filePath: string, maxBytes: number): T[] {
-	if (!existsSync(filePath)) {
-		return [];
-	}
-	const size = statSync(filePath).size;
-	if (size <= maxBytes) {
-		return parseJsonlLines(readFileSync(filePath, "utf-8"));
-	}
-	const start = size - maxBytes;
-	const fd = openSync(filePath, "r");
-	let raw: string;
-	try {
-		const buf = Buffer.alloc(maxBytes);
-		readSync(fd, buf, 0, maxBytes, start);
-		raw = buf.toString("utf-8");
-	} finally {
-		closeSync(fd);
-	}
-	const lines = raw.split("\n");
-	lines.shift(); // drop the possibly-partial first line of the window
-	return parseJsonlLines(lines.join("\n"));
+/** Use the same open file for size and data even if a writer rotates the log.
+ * One byte of lookbehind distinguishes a whole first record from a suffix. */
+function tailWindow(size: number, maxBytes: number) {
+	const start = Math.max(0, size - maxBytes - 1);
+	return { start, buffer: Buffer.alloc(size - start), lookBehind: size > maxBytes };
 }
 
-export async function readJsonlTailAsync<T>(filePath: string, maxBytes: number): Promise<T[]> {
-	let size: number;
+function parseTail<T>(buffer: Buffer, used: number, lookBehind: boolean): T[] {
+	const data = buffer.subarray(0, used);
+	const offset = lookBehind ? data.indexOf(0x0a) + 1 : 0;
+	if (lookBehind && !offset) return [];
+	return parseJsonlLines(data.toString("utf8", offset));
+}
+
+export function readJsonlTail<T>(filePath: string, maxBytes: number): T[] {
+	if (maxBytes <= 0) return [];
+	let fd: number;
 	try {
-		size = (await stat(filePath)).size;
+		fd = openSync(filePath, "r");
 	} catch (err) {
 		if ((err as NodeJS.ErrnoException).code === "ENOENT") return [];
 		throw err;
 	}
-	if (size <= maxBytes) {
-		return parseJsonlLines(await readFile(filePath, "utf-8"));
-	}
-	const start = size - maxBytes;
-	const handle = await open(filePath, "r");
-	let raw: string;
 	try {
-		const buf = Buffer.alloc(maxBytes);
-		await handle.read(buf, 0, maxBytes, start);
-		raw = buf.toString("utf-8");
+		const { start, buffer, lookBehind } = tailWindow(fstatSync(fd).size, maxBytes);
+		let used = 0;
+		while (used < buffer.length) {
+			const count = readSync(fd, buffer, used, buffer.length - used, start + used);
+			if (!count) break;
+			used += count;
+		}
+		return parseTail<T>(buffer, used, lookBehind);
+	} finally {
+		closeSync(fd);
+	}
+}
+
+export async function readJsonlTailAsync<T>(filePath: string, maxBytes: number): Promise<T[]> {
+	if (maxBytes <= 0) return [];
+	const handle = await open(filePath, "r").catch((err: NodeJS.ErrnoException) => {
+		if (err.code === "ENOENT") return null;
+		throw err;
+	});
+	if (!handle) return [];
+	try {
+		const { start, buffer, lookBehind } = tailWindow((await handle.stat()).size, maxBytes);
+		let used = 0;
+		while (used < buffer.length) {
+			const { bytesRead } = await handle.read(buffer, used, buffer.length - used, start + used);
+			if (!bytesRead) break;
+			used += bytesRead;
+		}
+		return parseTail<T>(buffer, used, lookBehind);
 	} finally {
 		await handle.close();
 	}
-	const lines = raw.split("\n");
-	lines.shift();
-	return parseJsonlLines(lines.join("\n"));
 }
 
 /** Non-blocking JSONL append with size-based archive rotation for async/locked writers. */

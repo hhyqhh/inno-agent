@@ -2,7 +2,7 @@ import { routeTestApp, requestJson } from "../http-test-helpers.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { InnoConfig } from "../../config.js";
 import { getAgentExecutor, setAgentExecutor } from "../../agent/executor.js";
-import { applyChatThinkingLevel, refreshConfiguredProviders, syncConfig } from "../../agent/pi-runner.js";
+import { applyChatThinkingLevel, refreshConfiguredProviders, switchModel, syncConfig } from "../../agent/pi-runner.js";
 import { createMemoryConfigStore } from "../config-store.js";
 import { registerSettingsProviderRoutes } from "./settings-providers.js";
 import { buildSafeSettings, registerSettingsRoutes } from "./settings.js";
@@ -58,6 +58,14 @@ describe("thinking level settings route", () => {
 	}
 
 	const stored = (id: string) => config.providers.deepseek.models.find((model) => model.id === id);
+
+	it.each(["deepseek", "missing", "constructor"])("rejects unknown model for %s before switching or saving", async (provider) => {
+		const result = await request("POST", "/api/settings/model", { provider, model: "unknown" });
+		expect(result).toMatchObject({ status: 404, payload: { error: expect.stringContaining("not found") } });
+		expect(config.defaultModel).toBe("deepseek-flash");
+		expect(switchModel).not.toHaveBeenCalled();
+		expect(syncConfig).not.toHaveBeenCalled();
+	});
 
 	it("stores the chat level and applies it after the save", async () => {
 		const result = await request("POST", "/api/settings/thinking-level", { provider: "deepseek", model: "deepseek-flash", level: "xhigh" });

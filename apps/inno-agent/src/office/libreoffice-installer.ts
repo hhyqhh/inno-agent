@@ -1,10 +1,13 @@
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { createWriteStream } from "node:fs";
-import { mkdir, mkdtemp, readdir, rename, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, mkdtemp, readdir, rm } from "node:fs/promises";
+import { Readable, Transform } from "node:stream";
+import { pipeline } from "node:stream/promises";
+import type { ReadableStream as NodeReadableStream } from "node:stream/web";
 import { basename, dirname, join } from "node:path";
 import { logger } from "../logger.js";
+import { publishDirectoryAsync } from "../storage/directory-publish.js";
 import { isBlockedProbeHost, readBoundedResponseText } from "../utils/network-safety.js";
 import { isWithin, resolveContainedPathAsync } from "../utils/path-safety.js";
 import { inspectOfficeEngine, setManagedLibreOfficeDir } from "./engine-locator.js";
@@ -40,7 +43,8 @@ export interface LibreOfficeInstallProgress {
 type ProgressListener = (progress: LibreOfficeInstallProgress) => void;
 
 const listeners = new Set<ProgressListener>();
-let activeAbort: AbortController | null = null;
+let activeInstall: { abort: AbortController; finished: Promise<void> } | null = null;
+let uninstalling: Promise<void> | null = null;
 let currentProgress: LibreOfficeInstallProgress = {
 	stage: "idle",
 	percent: 0,
@@ -127,33 +131,32 @@ function runProcess(
 			return;
 		}
 		const child = spawn(command, args, {
-			stdio: ["ignore", "pipe", "pipe"],
+			stdio: ["ignore", "ignore", "pipe"],
 			windowsHide: true,
 		});
+		let processError: Error | undefined;
 		let stderr = "";
 		child.stderr?.on("data", (chunk: Buffer) => {
 			if (stderr.length < 2048) stderr += chunk.toString("utf8");
 		});
+		// Wait for close before cleaning up files that the extractor may still hold.
 		const onAbort = () => {
 			try {
 				child.kill("SIGTERM");
 			} catch {
 				// Process may have already exited.
 			}
-			reject(new Error("INSTALL_CANCELLED"));
 		};
 		signal.addEventListener("abort", onAbort, { once: true });
-		child.on("error", (err) => {
-			signal.removeEventListener("abort", onAbort);
-			reject(err);
-		});
+		child.on("error", (err) => { processError = err; });
 		child.on("close", (code) => {
 			signal.removeEventListener("abort", onAbort);
 			if (signal.aborted) {
 				reject(new Error("INSTALL_CANCELLED"));
 				return;
 			}
-			if (code === 0) resolve();
+			if (processError) reject(processError);
+			else if (code === 0) resolve();
 			else reject(new Error(stderr.trim() || `${command} exited with code ${code ?? "unknown"}`));
 		});
 	});
@@ -280,53 +283,39 @@ export async function downloadFileWithProgress(
 	const parsedLength = contentLengthHeader ? Number.parseInt(contentLengthHeader, 10) : NaN;
 	const totalBytes = Number.isFinite(parsedLength) && parsedLength > 0 ? parsedLength : null;
 
-	const reader = response.body.getReader();
-	const out = createWriteStream(destPath);
 	const hash = createHash("sha256");
 	let receivedBytes = 0;
 	let lastReportedAt = 0;
-
-	try {
-		while (true) {
-			if (signal.aborted) throw new Error("INSTALL_CANCELLED");
-			const { done, value } = await reader.read();
-			if (done) break;
-			if (value && value.byteLength > 0) {
-				hash.update(value);
-				receivedBytes += value.byteLength;
-				if (!out.write(value)) {
-					await new Promise<void>((resolve, reject) => {
-						out.once("drain", resolve);
-						out.once("error", reject);
-					});
-				}
-				const now = Date.now();
-				if (now - lastReportedAt >= 150) {
-					lastReportedAt = now;
-					onChunk(receivedBytes, totalBytes);
-				}
+	const progress = new Transform({
+		transform(chunk: Buffer, _encoding, callback) {
+			hash.update(chunk);
+			receivedBytes += chunk.byteLength;
+			const now = Date.now();
+			if (now - lastReportedAt >= 150) {
+				lastReportedAt = now;
+				onChunk(receivedBytes, totalBytes);
 			}
-		}
+			callback(null, chunk);
+		},
+	});
+	try {
+		await pipeline(
+			Readable.fromWeb(response.body as NodeReadableStream<Uint8Array>),
+			progress, createWriteStream(destPath), { signal },
+		);
 		onChunk(receivedBytes, totalBytes);
-		await new Promise<void>((resolve, reject) => {
-			out.end(() => resolve());
-			out.on("error", reject);
-		});
+		signal.throwIfAborted();
 		const actualSha256 = hash.digest("hex");
 		const expectedSha256 = options?.expectedSha256?.trim().toLowerCase();
 		if (expectedSha256 && actualSha256 !== expectedSha256) {
-			await rm(destPath, { force: true }).catch(() => undefined);
 			throw new Error(
 				`LibreOffice installer SHA-256 checksum mismatch (expected ${expectedSha256}, got ${actualSha256})`,
 			);
 		}
 		return { sha256: actualSha256, receivedBytes };
 	} catch (err) {
-		out.destroy();
 		await rm(destPath, { force: true }).catch(() => undefined);
 		throw err;
-	} finally {
-		reader.releaseLock();
 	}
 }
 
@@ -351,9 +340,8 @@ async function findFileRecursive(rootDir: string, targetName: string, maxDepth =
 async function extractMacDmg(
 	dmgPath: string,
 	tmpDir: string,
-	destRoot: string,
 	signal: AbortSignal,
-): Promise<void> {
+): Promise<string> {
 	const mountDir = join(tmpDir, "mnt");
 	await mkdir(mountDir, { recursive: true });
 	let attached = false;
@@ -361,10 +349,7 @@ async function extractMacDmg(
 		await runProcess("hdiutil", ["attach", "-readonly", "-nobrowse", "-mountpoint", mountDir, dmgPath], signal);
 		attached = true;
 
-		const stagingApp = join(destRoot, "LibreOffice.app.staging");
-		const finalApp = join(destRoot, "LibreOffice.app");
-		await rm(stagingApp, { recursive: true, force: true });
-		await mkdir(destRoot, { recursive: true });
+		const stagingApp = join(tmpDir, "LibreOffice.app");
 		await runProcess("cp", ["-R", join(mountDir, "LibreOffice.app"), stagingApp], signal);
 
 		emitProgress({
@@ -378,11 +363,11 @@ async function extractMacDmg(
 		const resourcesDir = join(stagingApp, "Contents", "Resources");
 		const keepLocales = new Set(["en.lproj", "zh_CN.lproj", "zh_TW.lproj", "Base.lproj"]);
 		const resourceEntries = await readdir(resourcesDir, { withFileTypes: true }).catch(() => []);
-		await Promise.all(
-			resourceEntries
-				.filter((entry) => entry.isDirectory() && entry.name.endsWith(".lproj") && !keepLocales.has(entry.name))
-				.map((entry) => rm(join(resourcesDir, entry.name), { recursive: true, force: true })),
-		);
+		for (const entry of resourceEntries) {
+			if (!entry.isDirectory() || !entry.name.endsWith(".lproj") || keepLocales.has(entry.name)) continue;
+			signal.throwIfAborted();
+			await rm(join(resourcesDir, entry.name), { recursive: true, force: true });
+		}
 
 		// Mark LibreOffice.app and its nested Python.app as background agent
 		// bundles (LSUIElement=true) so headless soffice / uno-bridge never
@@ -420,8 +405,7 @@ async function extractMacDmg(
 		}
 		await runProcess("codesign", ["--sign", "-", "--force", stagingApp], signal).catch(() => undefined);
 
-		await rm(finalApp, { recursive: true, force: true });
-		await rename(stagingApp, finalApp);
+		return stagingApp;
 	} finally {
 		if (attached) {
 			await runProcess("hdiutil", ["detach", mountDir, "-quiet"], new AbortController().signal).catch(() => undefined);
@@ -432,9 +416,8 @@ async function extractMacDmg(
 async function extractWindowsMsi(
 	msiPath: string,
 	tmpDir: string,
-	destRoot: string,
 	signal: AbortSignal,
-): Promise<void> {
+): Promise<string> {
 	const extractDir = join(tmpDir, "extract");
 	await mkdir(extractDir, { recursive: true });
 	await runProcess("msiexec.exe", ["/a", msiPath, "/qn", `TARGETDIR=${extractDir}`], signal);
@@ -449,11 +432,7 @@ async function extractWindowsMsi(
 	if (!soffice) {
 		throw new Error("Extracted LibreOffice archive did not contain program/soffice.exe");
 	}
-	const officeRoot = dirname(dirname(soffice));
-	const finalDir = join(destRoot, "LibreOffice");
-	await mkdir(destRoot, { recursive: true });
-	await rm(finalDir, { recursive: true, force: true });
-	await rename(officeRoot, finalDir);
+	return dirname(dirname(soffice));
 }
 
 async function runInstallPipeline(dataDir: string, abort: AbortController): Promise<void> {
@@ -475,7 +454,9 @@ async function runInstallPipeline(dataDir: string, abort: AbortController): Prom
 
 	let tmpDir: string | null = null;
 	try {
-		tmpDir = await mkdtemp(join(tmpdir(), "inno-lo-install-"));
+		await mkdir(destRoot, { recursive: true });
+		tmpDir = await mkdtemp(join(destRoot, ".install-"));
+		abort.signal.throwIfAborted();
 		const archivePath = join(tmpDir, spec.filename);
 
 		emitProgress({
@@ -518,11 +499,11 @@ async function runInstallPipeline(dataDir: string, abort: AbortController): Prom
 			percent: 78,
 		});
 
-		if (spec.kind === "dmg") {
-			await extractMacDmg(archivePath, tmpDir, destRoot, abort.signal);
-		} else {
-			await extractWindowsMsi(archivePath, tmpDir, destRoot, abort.signal);
-		}
+		const mac = spec.kind === "dmg";
+		const staged = mac
+			? await extractMacDmg(archivePath, tmpDir, abort.signal)
+			: await extractWindowsMsi(archivePath, tmpDir, abort.signal);
+		abort.signal.throwIfAborted();
 
 		emitProgress({
 			...currentProgress,
@@ -530,11 +511,16 @@ async function runInstallPipeline(dataDir: string, abort: AbortController): Prom
 			percent: 96,
 		});
 
-		const inspection = await inspectOfficeEngine();
+		// A configured or system engine must not mask a broken new installation.
+		const candidate = await resolveContainedPathAsync(staged, mac ? "Contents/MacOS/soffice" : "program/soffice.exe");
+		if (!candidate) throw new Error("Invalid LibreOffice installation path");
+		abort.signal.throwIfAborted();
+		const inspection = await inspectOfficeEngine(candidate);
 		if (inspection.status !== "available") {
 			throw new Error("LibreOffice installation completed, but engine verification failed.");
 		}
 
+		await publishDirectoryAsync(staged, join(destRoot, mac ? "LibreOffice.app" : "LibreOffice"), abort.signal);
 		emitProgress({
 			...currentProgress,
 			stage: "done",
@@ -563,18 +549,18 @@ async function runInstallPipeline(dataDir: string, abort: AbortController): Prom
 		if (tmpDir) {
 			await rm(tmpDir, { recursive: true, force: true }).catch(() => undefined);
 		}
-		if (activeAbort === abort) {
-			activeAbort = null;
-		}
 	}
 }
 
 export function startLibreOfficeInstall(dataDir: string): LibreOfficeInstallProgress {
-	if (activeAbort) {
+	if (activeInstall || uninstalling) {
 		return getLibreOfficeInstallProgress();
 	}
 	const abort = new AbortController();
-	activeAbort = abort;
+	const finished = Promise.resolve().then(() => runInstallPipeline(dataDir, abort)).finally(() => {
+		activeInstall = null;
+	});
+	activeInstall = { abort, finished };
 	emitProgress({
 		stage: "downloading",
 		percent: 0,
@@ -582,19 +568,25 @@ export function startLibreOfficeInstall(dataDir: string): LibreOfficeInstallProg
 		totalBytes: null,
 		version: LIBREOFFICE_INSTALL_VERSION,
 	});
-	void runInstallPipeline(dataDir, abort);
 	return getLibreOfficeInstallProgress();
 }
 
 export function cancelLibreOfficeInstall(): boolean {
-	if (!activeAbort) return false;
-	activeAbort.abort();
+	if (!activeInstall || ["done", "cancelled", "error"].includes(currentProgress.stage)) return false;
+	activeInstall.abort.abort();
 	return true;
 }
 
-export async function uninstallManagedLibreOffice(dataDir: string): Promise<void> {
-	if (activeAbort) {
-		activeAbort.abort();
+export function uninstallManagedLibreOffice(dataDir: string): Promise<void> {
+	uninstalling ??= removeManagedInstallation(dataDir).finally(() => { uninstalling = null; });
+	return uninstalling;
+}
+
+async function removeManagedInstallation(dataDir: string): Promise<void> {
+	const install = activeInstall;
+	if (install) {
+		install.abort.abort();
+		await install.finished;
 	}
 	const destRoot = getManagedLibreOfficeRoot(dataDir);
 	await rm(destRoot, { recursive: true, force: true });

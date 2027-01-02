@@ -139,7 +139,10 @@ export function registerSettingsProviderRoutes(app: HttpApp, deps: SettingsProvi
 		}
 
 		// Validate against current config before switching the live runtime model.
-		setDefaultModel({ ...configStore.get() }, provider, model);
+		const { providers } = configStore.get();
+		if (!Object.hasOwn(providers, provider) || !providers[provider].models.some((item) => item.id === model)) {
+			return honoJson(c, 404, { error: `Model ${provider}/${model} not found in config` });
+		}
 		if (getSessionIfInitialized()) await switchModel(provider, model);
 		await configStore.mutate((current) => setDefaultModel({ ...current }, provider, model));
 		const currentModel = getSessionIfInitialized()?.model;

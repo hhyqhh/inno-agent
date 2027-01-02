@@ -7,7 +7,8 @@ import type { ContentfulStatusCode } from "hono/utils/http-status";
 import type { Schema } from "@earendil-works/pi-schema";
 import { createLogger } from "../logger.js";
 import { ContainedFileEscapeError } from "../utils/path-safety.js";
-import { HttpError, readBody, readValidatedBody, rejectBinaryUpload, type RequestBodyStream } from "./http-helpers.js";
+import { HttpError, InvalidJsonBodyError, readBody, readValidatedBody, validateBody, rejectBinaryUpload, type RequestBodyStream } from "./http-helpers.js";
+import { JsonObjectSchema } from "./route-schemas.js";
 
 const log = createLogger("http");
 type HttpEnv = {
@@ -102,6 +103,16 @@ export function rejectEarlyUpload(c: HttpContext, status: number, data: unknown)
 
 export function parseHonoJsonBody(c: HttpContext, options?: { maxBytes?: number }) {
 	return readBody(requestBodyStream(c), options);
+}
+
+/** These legacy endpoints accept missing or malformed JSON as empty options.
+ * Validate the parsed value separately so an explicit null never takes that path. */
+export async function parseOptionalObjectBody(c: HttpContext) {
+	const raw = await parseHonoJsonBody(c).catch((err: unknown) => {
+		if (err instanceof InvalidJsonBodyError) return {};
+		throw err;
+	});
+	return validateBody(raw, JsonObjectSchema);
 }
 
 export function parseHonoValidatedBody<T extends Schema>(c: HttpContext, schema: T, options?: { maxBytes?: number }) {

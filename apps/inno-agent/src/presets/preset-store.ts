@@ -1,4 +1,5 @@
 import { mkdir, readdir, readFile, stat, writeFile } from "node:fs/promises";
+import { stageDirectoryAsync } from "../storage/directory-publish.js";
 import { readTextAsync } from "../storage/file-store.js";
 import { resolveContainedPathAsync } from "../utils/path-safety.js";
 import { join, relative } from "node:path";
@@ -89,18 +90,9 @@ function parsePresetMeta(rawText: string, id: string): PresetMeta | null {
 	}
 }
 
-async function pathExistsAsync(path: string): Promise<boolean> {
-	try {
-		await stat(path);
-		return true;
-	} catch {
-		return false;
-	}
-}
-
 async function readPresetMetaAsync(dir: string, id: string): Promise<PresetMeta | null> {
 	const text = await readTextAsync(join(dir, "preset.json"));
-	if (text === null) return null;
+	if (!text) return null;
 	return parsePresetMeta(text, id);
 }
 
@@ -193,33 +185,32 @@ async function ensurePresetCached(
 	if (!isValidPresetId(id)) {
 		throw new Error(`Invalid preset id: ${presetId}`);
 	}
-	const root = presetsDir(paths);
-	const cacheDir = join(root, id);
-	const cachedMetaExists = await pathExistsAsync(join(cacheDir, "preset.json"));
-	if (cachedMetaExists && !forceRefresh) {
-		return cacheDir;
+	const cacheDir = await resolveContainedPathAsync(presetsDir(paths), id);
+	if (!cacheDir) throw new Error("Invalid preset cache path");
+	// Older downloads wrote preset.json before the other files. A lone
+	// metadata file cannot establish that the previous download completed.
+	if (!forceRefresh && await readPresetMetaAsync(cacheDir, id)) {
+		const entries = await readdir(cacheDir);
+		if (entries.some(name => name !== "preset.json")) return cacheDir;
 	}
-	// Try the remote hub first.
+
 	try {
-		await source.downloadItem("presets", id, cacheDir);
-		if (!(await pathExistsAsync(join(cacheDir, "preset.json")))) {
-			throw new Error(`Preset "${id}" did not provide a preset.json`);
-		}
-		logger.info({ presetId: id, cacheDir }, "cached remote preset");
-		return cacheDir;
+		await stageDirectoryAsync(cacheDir, async (staged) => {
+			await source.downloadItem("presets", id, staged);
+			if (!(await readPresetMetaAsync(staged, id))) {
+				throw new Error(`Preset "${id}" did not provide a preset.json with valid metadata`);
+			}
+		});
 	} catch (err) {
-		// Fall back to a preset bundled with the app, if one exists. Lets the
-		// shipped templates work offline after the availability check.
-		const bundledDir = join(bundledPresetsDir(paths), id);
-		if (await pathExistsAsync(join(bundledDir, "preset.json"))) {
-			await copyPresetContentsAsync(bundledDir, cacheDir);
-			// copyPresetContentsAsync skips preset.json, so copy it explicitly.
-			await writeFile(join(cacheDir, "preset.json"), await readFile(join(bundledDir, "preset.json")));
-			logger.info({ presetId: id, cacheDir }, "seeded preset from bundled copy (remote unavailable)");
-			return cacheDir;
-		}
-		throw err;
+		const bundledDir = await resolveContainedPathAsync(bundledPresetsDir(paths), id);
+		if (!bundledDir || !(await readPresetMetaAsync(bundledDir, id))) throw err;
+		// Never overlay bundled files on the remains of a failed remote download.
+		await stageDirectoryAsync(cacheDir, async (staged) => {
+			await copyPresetContentsAsync(bundledDir, staged);
+			await writeFile(join(staged, "preset.json"), await readFile(join(bundledDir, "preset.json")));
+		});
 	}
+	return cacheDir;
 }
 
 function isMissingPresetError(err: unknown): boolean {

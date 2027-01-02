@@ -3898,6 +3898,7 @@
 		"saveCopy": "保存备份",
 		"copySaved": "备份已保存",
 		"copyPath": "备份文件：",
+		"pptxEmpty": "演示文稿中没有幻灯片",
 		"pptxLoadTimeout": "演示文稿加载超时",
 		"pptxLoadFailed": "演示文稿加载失败",
 		"pptxFailed": "演示文稿编辑器异常",

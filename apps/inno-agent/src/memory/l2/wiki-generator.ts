@@ -19,6 +19,7 @@ import { mergeWikiPageContent } from "./wiki-page-merge.js";
 import { currentWikiDate } from "./wiki-date.js";
 import {
 	applyWikiPageStorageMetadata,
+	splitFrontmatter,
 	readWikiPageStorageMetadata,
 	setWikiFrontmatterScalar,
 	writeWikiFrontmatterArray,
@@ -141,8 +142,7 @@ function unique(values: string[]): string[] {
 
 /** Ensure generated page bodies use the configured Chinese target language. */
 function contentMatchesChineseTarget(content: string): boolean {
-	const frontmatterEnd = content.indexOf("\n---\n", 3);
-	let body = frontmatterEnd > 0 ? content.slice(frontmatterEnd + 5) : content;
+	let body = splitFrontmatter(content)?.markdown ?? content;
 	body = body
 		.replace(/```[\s\S]*?```/g, "")
 		.replace(/\$\$[\s\S]*?\$\$/g, "")

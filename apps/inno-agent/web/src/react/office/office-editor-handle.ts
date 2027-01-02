@@ -8,8 +8,13 @@ export interface OfficeEditorHandle {
 }
 
 export async function hashOfficeBytes(bytes: Uint8Array): Promise<string> {
-	const digest = await crypto.subtle.digest("SHA-256", bytes.slice().buffer as ArrayBuffer);
-	return Array.from(new Uint8Array(digest), value => value.toString(16).padStart(2, "0")).join("");
+	// Insecure LAN origins may lack SubtleCrypto. Keep the same SHA-256
+	// revision as the server instead of skipping overwrite protection.
+	const subtle = globalThis.crypto?.subtle;
+	const digest = subtle
+		? new Uint8Array(await subtle.digest("SHA-256", bytes.slice()))
+		: (await import("fast-sha256")).default(bytes);
+	return Array.from(digest, value => value.toString(16).padStart(2, "0")).join("");
 }
 
 export interface OfficeEditorProps {

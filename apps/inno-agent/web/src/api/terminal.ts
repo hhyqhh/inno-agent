@@ -23,12 +23,12 @@ export function terminalWsUrl(id: string): string {
 	return `${proto}//${location.host}/api/terminal/sessions/${encodeURIComponent(id)}/ws`;
 }
 
-export async function listRuns(sessionId: string, limit = 20): Promise<RunRecord[]> {
-	return apiFetch<RunRecord[]>(`/api/runs?sessionId=${encodeURIComponent(sessionId)}&limit=${limit}`);
+export async function listRuns(sessionId: string, limit = 20, signal?: AbortSignal): Promise<RunRecord[]> {
+	return apiFetch<RunRecord[]>(`/api/runs?sessionId=${encodeURIComponent(sessionId)}&limit=${limit}`, { signal });
 }
 
-export async function getRun(runId: string, lines = 200): Promise<RunRecord> {
-	return apiFetch<RunRecord>(`/api/runs/${encodeURIComponent(runId)}?lines=${lines}`);
+export async function getRun(runId: string, lines = 200, signal?: AbortSignal): Promise<RunRecord> {
+	return apiFetch<RunRecord>(`/api/runs/${encodeURIComponent(runId)}?lines=${lines}`, { signal });
 }
 
 export interface ArchiveRunResult {

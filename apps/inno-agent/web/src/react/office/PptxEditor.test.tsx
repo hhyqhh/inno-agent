@@ -68,3 +68,56 @@ it("applies sandbox attributes on the PPT editor iframe", async () => {
     const frame = screen.getByTitle("deck.pptx") as HTMLIFrameElement;
     expect(frame.getAttribute("sandbox")).toBe("allow-scripts allow-same-origin");
 });
+
+it.each(["bridge", "empty", "timeout"])("finishes a failed %s import once and ignores late messages", async (mode) => {
+	vi.useFakeTimers();
+	const { message, ready, dirty } = await setup();
+	if (mode === "bridge") await message({ type: "pptist:error", error: "invalid archive" });
+	else if (mode === "empty") await message({ type: "pptist:loaded", slideCount: 0 });
+	else await act(async () => { await vi.advanceTimersByTimeAsync(90_000); });
+	const error = screen.getByRole("alert").textContent;
+	if (mode === "empty") expect(error).toMatch(/没有幻灯片|no slides/i);
+	if (mode === "bridge") expect(error).toBe("invalid archive");
+	await act(async () => { await vi.advanceTimersByTimeAsync(90_000); });
+	expect(screen.getByRole("alert").textContent).toBe(error);
+	await message({ type: "pptist:loaded", slideCount: 2 });
+	await message({ type: "pptist:change" });
+	expect(ready).not.toHaveBeenCalledWith(true);
+	expect(dirty).not.toHaveBeenCalled();
+});
+
+it("keeps the original fetch error past the import deadline", async () => {
+	vi.useFakeTimers();
+	vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new Error("download failed")));
+	render(<PptxEditor file={file} />);
+	const frame = screen.getByTitle(file.name) as HTMLIFrameElement;
+	await act(async () => {
+		window.dispatchEvent(new MessageEvent("message", {
+			data: { type: "pptist:ready" }, source: frame.contentWindow, origin: window.location.origin,
+		}));
+	});
+	expect(screen.getByRole("alert").textContent).toBe("download failed");
+	await act(async () => { await vi.advanceTimersByTimeAsync(90_000); });
+	expect(screen.getByRole("alert").textContent).toBe("download failed");
+});
+
+it("cancels the import timer on unmount", async () => {
+	vi.useFakeTimers();
+	const { mounted } = await setup();
+	const before = vi.getTimerCount();
+	mounted.unmount();
+	expect(vi.getTimerCount()).toBeLessThan(before);
+});
+
+it("keeps the editor ready after a correlated export error", async () => {
+	const { message, ref, post, ready } = await setup();
+	await message({ type: "pptist:loaded", slideCount: 1 });
+	const failed = ref.current!.exportBytes().catch(err => err);
+	const requestId = (post.mock.calls.at(-1)![0] as { requestId: number }).requestId;
+	await message({ type: "pptist:error", requestId, error: "cannot export" });
+	expect(await failed).toMatchObject({ message: "cannot export" });
+	expect(ready).toHaveBeenLastCalledWith(true);
+	const retried = ref.current!.exportBytes();
+	await message({ type: "pptist:exported", requestId: requestId + 1, buffer: new Uint8Array([2]).buffer });
+	expect(await retried).toEqual(new Uint8Array([2]));
+});

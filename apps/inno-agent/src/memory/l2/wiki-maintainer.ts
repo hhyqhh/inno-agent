@@ -15,6 +15,7 @@ import { logger } from "../../logger.js";
 import { ContainedFileEscapeError, resolveContainedPathAsync } from "../../utils/path-safety.js";
 import { readManifestAsync } from "./manifest-store.js";
 import { commitWikiPage, readWikiPageSnapshot, resolveWikiRootAsync, updateWikiPageAsync, wikiContentHash, wikiPageTarget } from "./wiki-page-store.js";
+import { splitFrontmatter } from "./wiki-page-model-view.js";
 import { listWikiPagePathsAsync } from "./wiki-page-files.js";
 
 // ============================================================================
@@ -59,13 +60,13 @@ export function serializeFrontmatter(fm: WikiPageFrontmatter): string {
 }
 
 export function parseFrontmatter(content: string): { frontmatter: WikiPageFrontmatter | null; body: string } {
-	const match = content.match(/^---\n([\s\S]*?)\n---\n?([\s\S]*)$/);
-	if (!match) return { frontmatter: null, body: content };
+	const parts = splitFrontmatter(content);
+	if (!parts) return { frontmatter: null, body: content };
 
-	const body = match[2];
+	const body = parts.markdown;
 	let raw: Record<string, unknown>;
 	try {
-		const parsed = parseYaml(match[1]) as unknown;
+		const parsed = parseYaml(parts.yaml) as unknown;
 		raw = parsed && typeof parsed === "object" ? (parsed as Record<string, unknown>) : {};
 	} catch (err) {
 		logger.warn({ err }, "failed to parse wiki frontmatter YAML");

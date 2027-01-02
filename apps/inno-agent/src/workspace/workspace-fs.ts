@@ -301,6 +301,27 @@ async function assertDirectoryZipBudgetAsync(
 	}
 }
 
+const WINDOWS_CREATE_ZIP_SCRIPT = [
+	"$ErrorActionPreference = 'Stop';",
+	"Add-Type -AssemblyName System.IO.Compression,System.IO.Compression.FileSystem;",
+	"$root = (Get-Item -LiteralPath $env:INNO_ZIP_SRC -Force).FullName.TrimEnd('\\');",
+	"$zip = [System.IO.Compression.ZipFile]::Open($env:INNO_ZIP_OUT, [System.IO.Compression.ZipArchiveMode]::Create);",
+	"try {",
+	"  function Add-Dir($d) {",
+	"    foreach ($e in [System.IO.Directory]::GetFileSystemEntries($d)) {",
+	"      $attr = [System.IO.File]::GetAttributes($e);",
+	"      if ($attr.HasFlag([System.IO.FileAttributes]::ReparsePoint)) { continue }",
+	"      if ($attr.HasFlag([System.IO.FileAttributes]::Directory)) { Add-Dir $e }",
+	"      else {",
+	"        $rel = $e.Substring($root.Length + 1).Replace('\\', '/');",
+	"        [System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip, $e, $rel) | Out-Null;",
+	"      }",
+	"    }",
+	"  }",
+	"  Add-Dir $root;",
+	"} finally { $zip.Dispose() }",
+].join(" ");
+
 /**
  * Zip a directory into a bounded temporary archive on disk so callers can
  * stream it to HTTP clients without buffering the entire archive in RAM.
@@ -328,29 +349,22 @@ export async function createDirectoryZipFile(
 		if (process.platform === "win32") {
 			// Walk via .NET ZipFile skipping ReparsePoint (symlinks/junctions) so Windows
 			// matches Unix `zip -y` and cannot escape the workspace root or 500MB budget.
-			const escapedSrc = dirPath.replace(/'/g, "''");
-			const escapedZip = zipPath.replace(/'/g, "''");
-			const ps = [
-				"Add-Type -AssemblyName System.IO.Compression,System.IO.Compression.FileSystem;",
-				`$root = (Get-Item -LiteralPath '${escapedSrc}').FullName.TrimEnd('\\');`,
-				`$zip = [System.IO.Compression.ZipFile]::Open('${escapedZip}', [System.IO.Compression.ZipArchiveMode]::Create);`,
-				"try {",
-				"  function Add-Dir($d) {",
-				"    foreach ($e in [System.IO.Directory]::GetFileSystemEntries($d)) {",
-				"      $attr = [System.IO.File]::GetAttributes($e);",
-				"      if ($attr.HasFlag([System.IO.FileAttributes]::ReparsePoint)) { continue }",
-				"      if ($attr.HasFlag([System.IO.FileAttributes]::Directory)) { Add-Dir $e }",
-				"      else {",
-				"        $rel = $e.Substring($root.Length + 1).Replace('\\', '/');",
-				"        [System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip, $e, $rel) | Out-Null;",
-				"      }",
-				"    }",
-				"  }",
-				"  Add-Dir $root;",
-				"} finally { $zip.Dispose() }",
-			].join(" ");
+			// Pass paths solely via env variables (never interpolated into PowerShell source)
+			// because PowerShell treats Unicode curly single quotes (U+2018..U+201B) as string
+			// delimiters, making naive `'` escaping injectable.
 			try {
-				await execFileAsync("powershell.exe", ["-NoProfile", "-Command", ps], execOptions);
+				await execFileAsync(
+					"powershell.exe",
+					["-NoProfile", "-NonInteractive", "-Command", WINDOWS_CREATE_ZIP_SCRIPT],
+					{
+						...execOptions,
+						env: {
+							...process.env,
+							INNO_ZIP_SRC: dirPath,
+							INNO_ZIP_OUT: zipPath,
+						},
+					},
+				);
 			} catch (err) {
 				const stderr = (err as { stderr?: string }).stderr;
 				throw new Error((stderr || "").trim() || "Unable to create zip archive");

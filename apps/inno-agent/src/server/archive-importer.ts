@@ -16,6 +16,24 @@ const ZIP_MAX_BUFFER_BYTES = 10 * 1024 * 1024;
 const MAX_ARCHIVE_FILES = 5_000;
 const MAX_ARCHIVE_BYTES = 500 * 1024 * 1024;
 
+// Keep Windows PowerShell scripts static and pass filesystem paths exclusively
+// through env vars so PowerShell quoting rules (including Unicode curly quotes)
+// can never interpret path data as script source.
+const WINDOWS_LIST_ZIP_ENTRIES_SCRIPT = [
+	"$ErrorActionPreference = 'Stop';",
+	"Add-Type -AssemblyName System.IO.Compression.FileSystem;",
+	"$zip = [System.IO.Compression.ZipFile]::OpenRead($env:INNO_ZIP_PATH);",
+	"try {",
+	"  $zip.Entries | ForEach-Object { $mode = ($_.ExternalAttributes -shr 16) -band 0xF000; ($mode, $_.Length, $_.FullName) -join [char]9 }",
+	"} finally { $zip.Dispose() }",
+].join(" ");
+
+const WINDOWS_EXTRACT_ZIP_SCRIPT = [
+	"$ErrorActionPreference = 'Stop';",
+	"Add-Type -AssemblyName System.IO.Compression.FileSystem;",
+	"[System.IO.Compression.ZipFile]::ExtractToDirectory($env:INNO_ZIP_PATH, $env:INNO_ZIP_DEST);",
+].join(" ");
+
 /**
  * Async skill-package and workspace-archive importers extracted from server.ts.
  * Uses non-blocking `fs/promises` + promisified `execFile` so large archives
@@ -107,14 +125,21 @@ async function findSkillFileAsync(dir: string): Promise<string | null> {
 }
 
 async function validateZipEntriesAsync(zipPath: string): Promise<void> {
-	const execOptions = { encoding: "utf-8" as const, timeout: ZIP_EXEC_TIMEOUT_MS, maxBuffer: ZIP_MAX_BUFFER_BYTES };
+	const execOptions = { encoding: "utf-8" as const, timeout: ZIP_EXEC_TIMEOUT_MS, maxBuffer: ZIP_MAX_BUFFER_BYTES, windowsHide: true };
 	if (process.platform === "win32") {
-		const ps = `Add-Type -AssemblyName System.IO.Compression.FileSystem; ` +
-			`$zip = [System.IO.Compression.ZipFile]::OpenRead('${zipPath.replace(/'/g, "''")}'); ` +
-			`try { $zip.Entries | ForEach-Object { $mode = ($_.ExternalAttributes -shr 16) -band 0xF000; "$mode\t$($_.Length)\t$($_.FullName)" } } finally { $zip.Dispose() }`;
 		let stdout: string;
 		try {
-			({ stdout } = await execFileAsync("powershell.exe", ["-NoProfile", "-Command", ps], execOptions));
+			({ stdout } = await execFileAsync(
+				"powershell.exe",
+				["-NoProfile", "-NonInteractive", "-Command", WINDOWS_LIST_ZIP_ENTRIES_SCRIPT],
+				{
+					...execOptions,
+					env: {
+						...process.env,
+						INNO_ZIP_PATH: zipPath,
+					},
+				},
+			));
 		} catch (err) {
 			const stderr = (err as { stderr?: string }).stderr;
 			throw new Error((stderr || "").trim() || "Unable to inspect zip file");
@@ -199,13 +224,21 @@ async function validateZipEntriesAsync(zipPath: string): Promise<void> {
 }
 
 async function extractZipAsync(zipPath: string, extractDir: string, errorMessage: string): Promise<void> {
-	const execOptions = { encoding: "utf-8" as const, timeout: ZIP_EXEC_TIMEOUT_MS, maxBuffer: ZIP_MAX_BUFFER_BYTES };
+	const execOptions = { encoding: "utf-8" as const, timeout: ZIP_EXEC_TIMEOUT_MS, maxBuffer: ZIP_MAX_BUFFER_BYTES, windowsHide: true };
 	if (process.platform === "win32") {
-		const ps = `Add-Type -AssemblyName System.IO.Compression.FileSystem; ` +
-			`[System.IO.Compression.ZipFile]::ExtractToDirectory(` +
-			`'${zipPath.replace(/'/g, "''")}', '${extractDir.replace(/'/g, "''")}')`;
 		try {
-			await execFileAsync("powershell.exe", ["-NoProfile", "-Command", ps], execOptions);
+			await execFileAsync(
+				"powershell.exe",
+				["-NoProfile", "-NonInteractive", "-Command", WINDOWS_EXTRACT_ZIP_SCRIPT],
+				{
+					...execOptions,
+					env: {
+						...process.env,
+						INNO_ZIP_PATH: zipPath,
+						INNO_ZIP_DEST: extractDir,
+					},
+				},
+			);
 		} catch (err) {
 			const stderr = (err as { stderr?: string }).stderr;
 			throw new Error((stderr || "").trim() || errorMessage);

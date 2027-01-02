@@ -557,8 +557,7 @@ describe("menu option data-disabled compatibility", () => {
 		expect(css).toMatch(/@layer\s+components\b/);
 		const componentBlocks: string[] = [];
 		const layerRe = /@layer\s+components\s*\{/g;
-		let match: RegExpExecArray | null;
-		while ((match = layerRe.exec(css)) !== null) {
+		while (layerRe.exec(css) !== null) {
 			let depth = 1;
 			let i = layerRe.lastIndex;
 			const start = i;

@@ -1,9 +1,6 @@
 import { apiFetch } from "./client.js";
 import type {
 	ConceptEvidenceResponse,
-	EvidenceEvaluator,
-	EvidenceKind,
-	EvidenceResult,
 	KnowledgeState,
 	LearnerPreferences,
 	LearnerProfile,
@@ -105,26 +102,6 @@ export async function getConceptEvidence(
 	return apiFetch<ConceptEvidenceResponse>(
 		`/api/learner/concepts/${encodeURIComponent(conceptId)}/evidence?limit=${limit}`,
 	);
-}
-
-export async function recordLearnerEvidence(input: {
-	concept_id: string;
-	concept_name?: string;
-	domain?: string;
-	kind: EvidenceKind;
-	result: EvidenceResult;
-	score?: number;
-	hint_level?: 0 | 1 | 2 | 3;
-	delay_seconds?: number;
-	evaluator: EvidenceEvaluator;
-	evaluator_confidence: number;
-	misconception_id?: string;
-	dedupe_key?: string;
-}): Promise<{ recorded: boolean; duplicate: boolean }> {
-	return apiFetch(`/api/learner/evidence`, {
-		method: "POST",
-		body: JSON.stringify(input),
-	});
 }
 
 export async function getConceptPrerequisites(

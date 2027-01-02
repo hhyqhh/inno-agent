@@ -121,7 +121,7 @@ export function resolveWorkspaceResizeSnapshot(
 }
 
 /** Measure the toolbar drag plate bounds when a deferred preview crosses into chat. */
-export function syncDeferredWorkspaceDragPlate(
+function syncDeferredWorkspaceDragPlate(
 	layout: HTMLElement,
 	chrome: HTMLElement,
 	edgeX: number,

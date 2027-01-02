@@ -135,7 +135,7 @@ export function sanitizeOptimizedPrompt(raw: string, placeholders: string[] = []
 	return cleaned;
 }
 
-export function buildPredictSystemPrompt(): string {
+function buildPredictSystemPrompt(): string {
 	return [
 		"你是输入框“下一次输入预测器”。请站在用户第一人称视角，预测用户看完助手刚才的回复后，最可能紧接着手动输入的下一句话。",
 		"检验标准：用户看到预测文本时，会觉得“我正准备打这句话”。",
@@ -148,7 +148,7 @@ export function buildPredictSystemPrompt(): string {
 	].join("\n");
 }
 
-export function buildOptimizeSystemPrompt(placeholders: string[] = []): string {
+function buildOptimizeSystemPrompt(placeholders: string[] = []): string {
 	const rules = [
 		"你是提示词优化助手。请把用户在输入框里写的草稿改写得更清晰、具体、易于 AI 准确执行，同时严格忠于用户原意。",
 		"规则：",

@@ -5,11 +5,11 @@ import { Separator } from "./Separator.js";
 export interface ResizePoint { clientX: number; clientY: number }
 
 /** Over-drag distance past a panel's minimum size that collapses it while dragging. */
-export const RESIZE_COLLAPSE_THRESHOLD = 100;
+const RESIZE_COLLAPSE_THRESHOLD = 100;
 
 /** Outward pull-back buffer required to un-collapse after snapping shut so
  * minor pointer jitter on release does not accidentally undo a collapse. */
-export const RESIZE_COLLAPSE_HYSTERESIS = 20;
+const RESIZE_COLLAPSE_HYSTERESIS = 20;
 
 /** Track the turning point for one gesture. After deep overshoot, requiring
  * a return all the way to the original threshold creates a large dead zone.

@@ -721,14 +721,6 @@ export async function readJsonlAsync<T>(filePath: string): Promise<T[]> {
 }
 
 /**
- * Append text to a file.
- */
-export function appendText(filePath: string, content: string): void {
-	ensureDir(dirname(filePath));
-	appendFileSync(filePath, content, "utf-8");
-}
-
-/**
  * Check if a file exists.
  */
 export function fileExists(filePath: string): boolean {

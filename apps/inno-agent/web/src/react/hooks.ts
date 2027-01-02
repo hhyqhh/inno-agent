@@ -120,7 +120,7 @@ function getSharedResizeObserver(): ResizeObserver | null {
 	return sharedResizeObserver;
 }
 
-export function observeSharedResize(el: Element, cb: ResizeListener): () => void {
+function observeSharedResize(el: Element, cb: ResizeListener): () => void {
 	const observer = getSharedResizeObserver();
 	if (!observer) return () => {};
 	let listeners = sharedResizeListeners.get(el);

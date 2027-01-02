@@ -1,4 +1,4 @@
-import type { AttachmentBinding, ChatAttachments, McpReference, SessionReference } from "../types/chat.js";
+import type { AttachmentBinding, ChatAttachments, CommandReference, McpReference, SessionReference } from "../types/chat.js";
 import { skillMessageFromContent } from "./skill-message-collapse.js";
 
 /**
@@ -9,8 +9,10 @@ import { skillMessageFromContent } from "./skill-message-collapse.js";
  *   1. File bindings (`attachments.bindings`)
  *   2. Referenced conversations (`attachments.sessionRefs`)
  *   3. Targeted MCP servers (`attachments.mcpRefs`)
- *   4. Agent / skill commands (`/skill:<name>` anywhere in the prompt, plus
- *      leading `/command` tokens such as `/recall`, `/remember`, `/wiki`)
+ *   4. Recorded slash commands (`attachments.commandRefs`, captured at send time)
+ *   5. Fallback built-in/skill slash commands (`/skill:<name>` or known Inno
+ *      commands such as `/recall`, `/remember`, `/wiki`, `/skill-create`,
+ *      `/compact-now`) for legacy or non-web messages without recorded metadata
  *
  * Pure and store-free so `MessageBubble`, `AgentTraceTimeline`, smart-input
  * edit restoration, and `apps/showcase` replay can all share it.
@@ -40,7 +42,13 @@ export interface AgentCommandRange {
 	raw: string;
 }
 
+export interface FindAgentCommandOptions {
+	/** Optional set of registered command names (without leading `/`) allowed at offset 0. */
+	allowedCommands?: ReadonlySet<string>;
+}
+
 const KNOWN_INLINE_COMMANDS = new Set(["recall", "remember", "wiki", "skill-create", "compact-now"]);
+const SKILL_COMMAND_RE = /^skill:[^\s/\\<>"]+$/;
 const LEADING_COMMAND_RE = /^\/([^\s]+)(?=\s|$)/;
 const INLINE_COMMAND_RE = /\/(skill:[^\s/\\<>"]+|recall|remember|wiki|skill-create|compact-now)(?=\s|$)/g;
 
@@ -56,6 +64,21 @@ function nthIndexOf(text: string, needle: string, occurrence: number): number {
 }
 
 /**
+ * Count non-overlapping occurrences of `needle` before `offset` in `text`,
+ * matching the `wordIndex` semantics produced by `buildOutgoing()`.
+ */
+export function countCommandOccurrencesBefore(text: string, needle: string, offset: number): number {
+	if (!needle || offset <= 0) return 0;
+	let count = 0;
+	let index = text.indexOf(needle);
+	while (index !== -1 && index < offset) {
+		count++;
+		index = text.indexOf(needle, index + needle.length);
+	}
+	return count;
+}
+
+/**
  * Collapse a persisted PI `<skill …>…</skill>` envelope back to the compact
  * `/skill:<name>[ args]` form so all downstream wordIndex lookups align with
  * the composer's original `visibleText`.
@@ -67,20 +90,31 @@ export function normalizeUserMessageContent(content: string): string {
 	return collapsed.args ? `/skill:${collapsed.skillName} ${collapsed.args}` : `/skill:${collapsed.skillName}`;
 }
 
+function isRecognizedLeadingCommand(command: string, allowedCommands?: ReadonlySet<string>): boolean {
+	if (!command || command.startsWith("/")) return false;
+	if (SKILL_COMMAND_RE.test(command)) return true;
+	if (KNOWN_INLINE_COMMANDS.has(command)) return true;
+	if (allowedCommands?.has(command)) return true;
+	return false;
+}
+
 /**
  * Find all Agent command token ranges in `text`:
- * - Any leading `/<command>` token at offset 0 (preserving legacy slash-command support)
- * - Any `/skill:<name>` or known Inno slash command sitting at start or after whitespace
+ * - A leading `/<command>` at offset 0 ONLY when it is `/skill:<slug>`, a known
+ *   built-in Inno command, or explicitly listed in `options.allowedCommands`
+ *   (plain slash text like `/2026`, `/的的的的`, and paths like `/tmp/test`
+ *   remain ordinary text).
+ * - Any `/skill:<name>` or known Inno slash command sitting at start or after whitespace.
  */
-export function findAgentCommandRanges(text: string): AgentCommandRange[] {
+export function findAgentCommandRanges(text: string, options?: FindAgentCommandOptions): AgentCommandRange[] {
 	if (!text) return [];
 	const ranges: AgentCommandRange[] = [];
 
 	const leading = LEADING_COMMAND_RE.exec(text);
 	if (leading) {
 		const raw = leading[0];
-		const command = leading[1].replace(/^\/+/, "");
-		if (command && (command.startsWith("skill:") || KNOWN_INLINE_COMMANDS.has(command) || !command.includes("/"))) {
+		const command = leading[1]!;
+		if (isRecognizedLeadingCommand(command, options?.allowedCommands)) {
 			ranges.push({ start: 0, end: raw.length, command, raw });
 		}
 	}
@@ -99,29 +133,53 @@ export function findAgentCommandRanges(text: string): AgentCommandRange[] {
 	return ranges;
 }
 
+/**
+ * Locate recorded send-time `CommandReference` entries within `text`.
+ * Used first for historical messages so command rendering and edit restoration
+ * do not depend on whether a custom command is still registered later.
+ */
+export function findRecordedCommandRanges(
+	text: string,
+	commandRefs?: readonly CommandReference[] | null,
+): AgentCommandRange[] {
+	if (!text || !commandRefs?.length) return [];
+	const ranges: AgentCommandRange[] = [];
+	for (const ref of commandRefs) {
+		const command = ref.command.trim().replace(/^\/+/, "");
+		if (!command || !ref.word) continue;
+		const start = nthIndexOf(text, ref.word, ref.wordIndex);
+		if (start === -1) continue;
+		ranges.push({ start, end: start + ref.word.length, command, raw: ref.word });
+	}
+	ranges.sort((a, b) => a.start - b.start || a.end - b.end);
+	return ranges;
+}
+
 export function hasAnyAttachments(attachments?: ChatAttachments | null): boolean {
 	if (!attachments) return false;
 	return attachments.bindings.length > 0
 		|| attachments.loose.length > 0
 		|| (attachments.sessionRefs?.length ?? 0) > 0
-		|| (attachments.mcpRefs?.length ?? 0) > 0;
+		|| (attachments.mcpRefs?.length ?? 0) > 0
+		|| (attachments.commandRefs?.length ?? 0) > 0;
 }
 
 /**
  * Parse a user message into an ordered list of text and inline bubble segments.
- * Explicit metadata placements (`bindings`, `sessionRefs`) win on overlap over
- * regex-detected command tokens.
+ * Explicit metadata placements (`bindings`, `sessionRefs`, `mcpRefs`, recorded
+ * `commandRefs`) win on overlap over fallback regex-detected command tokens.
  */
 export function parseUserMessageSegments(
 	content: string,
 	attachments?: ChatAttachments | null,
+	options?: FindAgentCommandOptions,
 ): UserMessageParseResult {
 	const normalizedText = normalizeUserMessageContent(content);
 	type Placement =
 		| { start: number; end: number; priority: 0; kind: "binding"; binding: AttachmentBinding }
 		| { start: number; end: number; priority: 0; kind: "sessionRef"; sessionRef: SessionReference }
 		| { start: number; end: number; priority: 0; kind: "mcpRef"; mcpRef: McpReference }
-		| { start: number; end: number; priority: 1; kind: "agent"; command: string; raw: string };
+		| { start: number; end: number; priority: 1 | 2; kind: "agent"; command: string; raw: string };
 
 	const placements: Placement[] = [];
 	const unplacedBindings: AttachmentBinding[] = [];
@@ -155,8 +213,12 @@ export function parseUserMessageSegments(
 		placements.push({ start, end: start + mcpRef.word.length, priority: 0, kind: "mcpRef", mcpRef });
 	}
 
-	for (const cmd of findAgentCommandRanges(normalizedText)) {
-		placements.push({ start: cmd.start, end: cmd.end, priority: 1, kind: "agent", command: cmd.command, raw: cmd.raw });
+	for (const recorded of findRecordedCommandRanges(normalizedText, attachments?.commandRefs)) {
+		placements.push({ start: recorded.start, end: recorded.end, priority: 1, kind: "agent", command: recorded.command, raw: recorded.raw });
+	}
+
+	for (const cmd of findAgentCommandRanges(normalizedText, options)) {
+		placements.push({ start: cmd.start, end: cmd.end, priority: 2, kind: "agent", command: cmd.command, raw: cmd.raw });
 	}
 
 	placements.sort((a, b) => a.start - b.start || a.priority - b.priority || a.end - b.end);

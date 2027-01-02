@@ -93,11 +93,21 @@ export interface McpReference {
 	wordIndex: number;
 }
 
+export interface CommandReference {
+	/** Slash command name without the leading `/` (e.g. `wiki`, `skill:ppt`, or a registered prompt template). */
+	command: string;
+	/** Exact visible token placed in the prompt (e.g. `/wiki` or `/skill:ppt`). */
+	word: string;
+	/** Occurrence index of `word` in the visible message text (0-based). */
+	wordIndex: number;
+}
+
 export interface ChatAttachments {
 	bindings: AttachmentBinding[];
 	loose: AttachmentRef[];
 	sessionRefs?: SessionReference[];
 	mcpRefs?: McpReference[];
+	commandRefs?: CommandReference[];
 }
 
 export interface ChatToolRecord {

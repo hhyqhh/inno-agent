@@ -62,7 +62,7 @@ const PREAMBLE =
 const CARD_DESCRIPTION =
 	'Panel with a border; soft is a filled panel for summaries. Pass gap as the 3rd arg (`Card([children], null, 4)`), never the 2nd (`variant`).';
 const BUTTON_DESCRIPTION =
-	"icon is a lucide name. Pass a local action (@Set, @Reset or @OpenUrl); buttons without an action do nothing unless the Forms capability is enabled.";
+	"icon is a lucide name. Pass a local action (@Set, @Reset, or @OpenUrl with an http(s) URL); buttons without an action do nothing unless the Forms capability is enabled.";
 const TEXT_SIZE_NOTE = ' Max size is "lg" (use Title for "xl"-"3xl").';
 const LOCAL_ACTION_SECTION = [
 	"## Action — Button Behavior",
@@ -70,7 +70,7 @@ const LOCAL_ACTION_SECTION = [
 	'An action wires a button click to local operations. Pass one @-prefixed step bare, e.g. Button("Reset", @Reset($count)). Put several steps in Action([...]), e.g. Button("Apply", Action([@Set($mode, "pro"), @Set($done, false)])). Steps execute in order.',
 	"",
 	"Available steps:",
-	"- @OpenUrl(url: string) — Navigate to a URL",
+	"- @OpenUrl(url: string) — Open an http(s) URL in a new tab",
 	"- @Set(variable: $variable, value: any) — Set a $variable to a specific value",
 	'- @Reset(variable: $variable) — Reset $variables to their declared defaults; pass several to reset each (e.g. @Reset($title, $priority) restores $title="" and $priority="medium")',
 	"",

@@ -1,7 +1,7 @@
-import type { AttachmentBinding, AttachmentRef, McpReference, SessionReference } from "../../../types/chat.js";
+import type { AttachmentBinding, AttachmentRef, CommandReference, McpReference, SessionReference } from "../../../types/chat.js";
 import type { SmartInputRule } from "../../../types/settings.js";
 import { getOversizedFiles } from "../../../utils/upload-limits.js";
-import { findAgentCommandRanges } from "../../../utils/user-message-segments.js";
+import { findAgentCommandRanges, findRecordedCommandRanges } from "../../../utils/user-message-segments.js";
 import { kindFromName, nameMatchesRule } from "./kinds.js";
 import {
 	agentRule,
@@ -233,13 +233,16 @@ export class SlotBindingsController {
 		options?: {
 			sessionRefs?: SessionReference[];
 			mcpRefs?: McpReference[];
+			commandRefs?: CommandReference[];
+			allowedCommands?: ReadonlySet<string>;
 			restoreAgentCommands?: boolean;
 		},
 	): AttachmentRef[] {
 		const sessionRefs = options?.sessionRefs ?? [];
 		const mcpRefs = options?.mcpRefs ?? [];
+		const commandRefs = options?.commandRefs ?? [];
 		const restoreAgentCommands = options?.restoreAgentCommands === true;
-		if (bindings.length === 0 && sessionRefs.length === 0 && mcpRefs.length === 0 && !restoreAgentCommands) return [];
+		if (bindings.length === 0 && sessionRefs.length === 0 && mcpRefs.length === 0 && commandRefs.length === 0 && !restoreAgentCommands) return [];
 		const currentSlots = this.host.getSlots();
 		if (currentSlots.length > 0) {
 			this.host.restoreAllTokens();
@@ -266,7 +269,7 @@ export class SlotBindingsController {
 			| { start: number; end: number; priority: 0; kind: "binding"; binding: AttachmentBinding }
 			| { start: number; end: number; priority: 0; kind: "session"; sessionRef: SessionReference }
 			| { start: number; end: number; priority: 0; kind: "mcp"; mcpRef: McpReference }
-			| { start: number; end: number; priority: 1; kind: "agent"; command: string };
+			| { start: number; end: number; priority: 1 | 2; kind: "agent"; command: string };
 
 		const placements: Placement[] = [];
 		const unplaced: AttachmentRef[] = [];
@@ -289,8 +292,11 @@ export class SlotBindingsController {
 			placements.push({ start, end: start + mcpRef.word.length, priority: 0, kind: "mcp", mcpRef });
 		}
 		if (restoreAgentCommands) {
-			for (const range of findAgentCommandRanges(value)) {
-				placements.push({ start: range.start, end: range.end, priority: 1, kind: "agent", command: range.command });
+			for (const recorded of findRecordedCommandRanges(value, commandRefs)) {
+				placements.push({ start: recorded.start, end: recorded.end, priority: 1, kind: "agent", command: recorded.command });
+			}
+			for (const range of findAgentCommandRanges(value, { allowedCommands: options?.allowedCommands })) {
+				placements.push({ start: range.start, end: range.end, priority: 2, kind: "agent", command: range.command });
 			}
 		}
 		if (placements.length === 0) return unplaced;
@@ -383,6 +389,7 @@ export class SlotBindingsController {
 			map.set(slot.id, {
 				word: slot.word,
 				bubbleType: slot.bubbleType,
+				agentCommand: slot.agentCommand,
 				sessionRef: slot.sessionRef,
 				mcpRef: slot.mcpRef,
 				files: slot.files.map((file) => ({

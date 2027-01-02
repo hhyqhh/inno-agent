@@ -40,11 +40,21 @@ export interface McpReference {
 	wordIndex: number;
 }
 
+export interface CommandReference {
+	/** Slash command name without the leading `/` (e.g. `wiki`, `skill:ppt`, or a registered prompt template). */
+	command: string;
+	/** Exact visible token placed in the prompt (e.g. `/wiki` or `/skill:ppt`). */
+	word: string;
+	/** Occurrence index of `word` in the visible message text (0-based). */
+	wordIndex: number;
+}
+
 export interface ChatAttachments {
 	bindings: AttachmentBinding[];
 	loose: AttachmentRef[];
 	sessionRefs?: SessionReference[];
 	mcpRefs?: McpReference[];
+	commandRefs?: CommandReference[];
 }
 
 export function hasChatAttachments(attachments?: ChatAttachments | null): boolean {
@@ -52,5 +62,6 @@ export function hasChatAttachments(attachments?: ChatAttachments | null): boolea
 	return attachments.bindings.length > 0
 		|| attachments.loose.length > 0
 		|| (attachments.sessionRefs?.length ?? 0) > 0
-		|| (attachments.mcpRefs?.length ?? 0) > 0;
+		|| (attachments.mcpRefs?.length ?? 0) > 0
+		|| (attachments.commandRefs?.length ?? 0) > 0;
 }

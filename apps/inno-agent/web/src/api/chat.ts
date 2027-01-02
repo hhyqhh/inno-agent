@@ -17,7 +17,7 @@ export function streamChat(
 	options?: { takeover?: boolean; disableGenerativeUi?: boolean },
 ): AsyncGenerator<StreamEventEnvelope> {
 	const hasAttachments = Boolean(
-		attachments && (attachments.bindings.length || attachments.loose.length || attachments.sessionRefs?.length || attachments.mcpRefs?.length),
+		attachments && (attachments.bindings.length || attachments.loose.length || attachments.sessionRefs?.length || attachments.mcpRefs?.length || attachments.commandRefs?.length),
 	);
 	return streamSSE<StreamEventEnvelope>("/api/chat/stream", {
 		prompt,
@@ -52,7 +52,7 @@ export async function steerChat(
 	attachments?: ChatAttachments,
 ): Promise<{ ok: boolean; steered: boolean; steerId?: string }> {
 	const hasAttachments = Boolean(
-		attachments && (attachments.bindings.length || attachments.loose.length || attachments.sessionRefs?.length || attachments.mcpRefs?.length),
+		attachments && (attachments.bindings.length || attachments.loose.length || attachments.sessionRefs?.length || attachments.mcpRefs?.length || attachments.commandRefs?.length),
 	);
 	return apiFetch<{ ok: boolean; steered: boolean; steerId?: string }>(
 		`/api/chat/${encodeURIComponent(sessionId)}/${encodeURIComponent(turnId)}/steer`,

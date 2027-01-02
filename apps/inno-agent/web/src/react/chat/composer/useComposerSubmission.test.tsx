@@ -26,6 +26,7 @@ function setupSubmission(options: {
 	uploads: PendingUpload[];
 	chatIsSending?: boolean;
 	uploadWorkspaceId?: string | null;
+	slashCommands?: Array<{ name: string; source: "extension" | "prompt" | "skill"; webSafe?: boolean }>;
 }) {
 	const runtime = createComposerRuntime("session:s1");
 	runtime.uploads = options.uploads;
@@ -52,6 +53,7 @@ function setupSubmission(options: {
 			pasteBlocks: [],
 			smartInputEnabled: false,
 			allowAgentCommands: false,
+			slashCommands: options.slashCommands,
 			buildSessionInput: () => ({ workspaceId: "ws-teaching" }),
 			onWsError,
 			onPinBottomForSend: vi.fn(),
@@ -354,5 +356,38 @@ describe("useComposerSubmission attachment workspace behavior", () => {
 		await waitFor(() => expect(sendSpy).toHaveBeenCalledOnce());
 		expect(dismissQuestionSpy).toHaveBeenCalledWith("q-restored");
 		expect(callOrder).toEqual(["dismiss", "send"]);
+	});
+
+	it("records commandRefs only for real slash commands and ignores plain slash text and paths", async () => {
+		const slashCommands = [
+			{ name: "wiki", source: "extension" as const, webSafe: true },
+			{ name: "review", source: "prompt" as const },
+			{ name: "todos", source: "extension" as const, webSafe: false },
+		];
+
+		for (const plain of ["/2026", "/的的的的", "/tmp/test", "/todos"]) {
+			sendSpy.mockClear();
+			const { result, runtime } = setupSubmission({ uploads: [], slashCommands });
+			runtime.draftRef.current = plain;
+			await act(async () => { result.current.handleSend(); });
+			await waitFor(() => expect(sendSpy).toHaveBeenCalledOnce());
+			expect(sendSpy).toHaveBeenCalledWith(plain, undefined, "s1", undefined);
+		}
+
+		for (const [text, expectedCommand, expectedWord] of [
+			["/wiki 量子力学", "wiki", "/wiki"],
+			["/review src/app.ts", "review", "/review"],
+		] as const) {
+			sendSpy.mockClear();
+			const { result, runtime } = setupSubmission({ uploads: [], slashCommands });
+			runtime.draftRef.current = text;
+			await act(async () => { result.current.handleSend(); });
+			await waitFor(() => expect(sendSpy).toHaveBeenCalledOnce());
+			expect(sendSpy).toHaveBeenCalledWith(text, undefined, "s1", {
+				bindings: [],
+				loose: [],
+				commandRefs: [{ command: expectedCommand, word: expectedWord, wordIndex: 0 }],
+			});
+		}
 	});
 });

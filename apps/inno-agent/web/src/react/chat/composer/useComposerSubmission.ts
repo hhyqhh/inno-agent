@@ -1,12 +1,18 @@
 import { useCallback, type MutableRefObject, type RefObject, type SetStateAction } from "react";
 import { useTranslation } from "react-i18next";
+import type { SlashCommandItem } from "../../../api/commands.js";
 import { branchSessionBeforeMessage, type CreateSessionInput } from "../../../api/sessions.js";
 import { uploadWorkspaceFileWithProgress } from "../../../api/workspace.js";
 import { useChatStore } from "../../../stores/chat-store.js";
 import { useSessionsStore } from "../../../stores/sessions-store.js";
 import { useWorkspaceStore } from "../../../stores/workspace-store.js";
-import type { AttachmentRef, ChatAttachments, ChatMessage } from "../../../types/chat.js";
-import { hasAnyAttachments, normalizeUserMessageContent } from "../../../utils/user-message-segments.js";
+import type { AttachmentRef, ChatAttachments, ChatMessage, CommandReference } from "../../../types/chat.js";
+import {
+	countCommandOccurrencesBefore,
+	findAgentCommandRanges,
+	hasAnyAttachments,
+	normalizeUserMessageContent,
+} from "../../../utils/user-message-segments.js";
 import { promptConfirm } from "../../ui/index.js";
 import { clearPendingQuestionDismiss, markPendingQuestionDismiss } from "../QuestionPrimitives.js";
 import type { PendingPasteBlock, PendingUpload, PreparedInlineImage } from "../composer-utils.js";
@@ -37,6 +43,7 @@ export interface UseComposerSubmissionOptions {
 	smartInputEnabled: boolean;
 	allowAgentCommands: boolean;
 	allowMcpKeywords?: boolean;
+	slashCommands?: readonly SlashCommandItem[];
 	buildSessionInput: () => CreateSessionInput | { __error: string };
 	onWsError: (error: string) => void;
 	onPinBottomForSend: () => void;
@@ -68,6 +75,7 @@ export function useComposerSubmission({
 	smartInputEnabled,
 	allowAgentCommands,
 	allowMcpKeywords = true,
+	slashCommands = [],
 	buildSessionInput,
 	onWsError,
 	onPinBottomForSend,
@@ -126,11 +134,13 @@ export function useComposerSubmission({
 		const bindings = item.attachments?.bindings ?? [];
 		const sessionRefs = item.attachments?.sessionRefs ?? [];
 		const mcpRefs = item.attachments?.mcpRefs ?? [];
+		const commandRefs = item.attachments?.commandRefs ?? [];
 		const bindingFiles = bindings.flatMap((binding) => binding.files);
 		const unplacedBindings = engine
 			? engine.restoreBindings(bindings, {
 				sessionRefs,
 				mcpRefs: allowMcpKeywords ? mcpRefs : undefined,
+				commandRefs: allowAgentCommands ? commandRefs : undefined,
 				restoreAgentCommands: allowAgentCommands,
 			})
 			: bindingFiles;
@@ -194,6 +204,7 @@ export function useComposerSubmission({
 		pendingUploads: PendingUpload[];
 		outgoing: ReturnType<SmartInputEngine["buildOutgoing"]> | null;
 		fallbackEngine: SmartInputEngine | null;
+		promptText: string;
 	}): Promise<{
 		attachments: ChatAttachments | undefined;
 		hasFileAttachments: boolean;
@@ -276,8 +287,32 @@ export function useComposerSubmission({
 			: [];
 		const sessionRefs = outgoing?.sessionRefs ?? [];
 		const mcpRefs = outgoing?.mcpRefs ?? [];
-		const attachments: ChatAttachments | undefined = (bindings.length > 0 || loose.length > 0 || sessionRefs.length > 0 || mcpRefs.length > 0)
-			? { bindings, loose, ...(sessionRefs.length > 0 ? { sessionRefs } : {}), ...(mcpRefs.length > 0 ? { mcpRefs } : {}) }
+		const commandRefs: CommandReference[] = [...(outgoing?.commandRefs ?? [])];
+		const trimmedPrompt = params.promptText.trim();
+		if (trimmedPrompt) {
+			const allowedCommands = new Set<string>();
+			for (const cmd of slashCommands) {
+				if (cmd.source === "extension" && cmd.webSafe !== true) continue;
+				const normalized = cmd.name.trim().replace(/^\/+/, "");
+				if (normalized) allowedCommands.add(normalized);
+			}
+			const seenCommandKeys = new Set(commandRefs.map((ref) => `${ref.word}#${ref.wordIndex}`));
+			for (const range of findAgentCommandRanges(trimmedPrompt, { allowedCommands })) {
+				const wordIndex = countCommandOccurrencesBefore(trimmedPrompt, range.raw, range.start);
+				const key = `${range.raw}#${wordIndex}`;
+				if (seenCommandKeys.has(key)) continue;
+				seenCommandKeys.add(key);
+				commandRefs.push({ command: range.command, word: range.raw, wordIndex });
+			}
+		}
+		const attachments: ChatAttachments | undefined = (bindings.length > 0 || loose.length > 0 || sessionRefs.length > 0 || mcpRefs.length > 0 || commandRefs.length > 0)
+			? {
+				bindings,
+				loose,
+				...(sessionRefs.length > 0 ? { sessionRefs } : {}),
+				...(mcpRefs.length > 0 ? { mcpRefs } : {}),
+				...(commandRefs.length > 0 ? { commandRefs } : {}),
+			}
 			: undefined;
 		const hasFileAttachments = Boolean(
 			attachments && (
@@ -287,7 +322,7 @@ export function useComposerSubmission({
 		);
 		const skippedTotal = failedNames.length + engineSkipped + (outgoing?.skippedCount ?? 0);
 		return { attachments, hasFileAttachments, skippedTotal };
-	}, [engineRef, runtime, setUploads, t]);
+	}, [engineRef, runtime, setUploads, slashCommands, t]);
 
 	const handleSteerFromComposer = useCallback(() => {
 		if (!chatIsSending || isWelcome || !currentSessionId || isUploading) return;
@@ -310,6 +345,7 @@ export function useComposerSubmission({
 					pendingUploads,
 					outgoing,
 					fallbackEngine: engine,
+					promptText: input,
 				});
 				if (!ownsComposer(currentSessionId)) return;
 				const imagesForSteer = pendingImages.length > 0
@@ -398,6 +434,7 @@ export function useComposerSubmission({
 						pendingUploads,
 						outgoing,
 						fallbackEngine: engine,
+						promptText: input,
 					});
 					if (!ownsComposer(currentSessionId)) return;
 					const imagesForFollowUp = pendingImages.length > 0
@@ -461,6 +498,7 @@ export function useComposerSubmission({
 					pendingUploads,
 					outgoing,
 					fallbackEngine: engine,
+					promptText: input,
 				});
 				if (!ownsComposer(targetSessionId) || useChatStore.getState().isSending) return;
 
@@ -569,6 +607,7 @@ export function useComposerSubmission({
 		const bindings = attachments?.bindings ?? [];
 		const sessionRefs = attachments?.sessionRefs ?? [];
 		const mcpRefs = attachments?.mcpRefs ?? [];
+		const commandRefs = attachments?.commandRefs ?? [];
 		const bindingFiles = bindings.flatMap((binding) => binding.files);
 		const hasAttachments = hasAnyAttachments(attachments);
 		if (!normalizedContent && !hasAttachments) return;
@@ -584,6 +623,7 @@ export function useComposerSubmission({
 				? engine.restoreBindings(bindings, {
 					sessionRefs,
 					mcpRefs: allowMcpKeywords ? mcpRefs : undefined,
+					commandRefs: allowAgentCommands ? commandRefs : undefined,
 					restoreAgentCommands: allowAgentCommands,
 				})
 				: bindingFiles;

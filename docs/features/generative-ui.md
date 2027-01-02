@@ -74,7 +74,7 @@ The card sits in the reply with a light border, compact controls and a right-ali
 - The toolbar follows `controls.code` and offers source, copy, download and fullscreen. Failed cards retain source access and omit fullscreen.
 - `OpenUiNotice` keeps valid content visible for partial errors. A missing root, empty root column or render failure leaves a compact notice in place. Details are collapsed. **Fix with AI** sends an optional title and up to two abbreviated errors.
 - When an initially streamed legacy fence closes and fails on first render, the client waits for the reply to finish before requesting a plain Markdown answer with `disableGenerativeUi: true`. The retry is limited to one per originating turn and requires the same session and user message. Historical cards, unclosed fences and later interaction failures do not trigger it.
-- No `toolProvider` is passed to `Renderer`. `onAction` is only wired when `capabilities.forms === true` (copy + toast only).
+- No `toolProvider` is passed to `Renderer`. `onAction` opens validated `http(s)` `@OpenUrl` actions in a new tab regardless of the Forms setting, and copies `@ToAssistant` form submissions to the clipboard with a toast only when `capabilities.forms === true`.
 - In development (`NODE_ENV=development`) `@openuidev/react-lang` mounts its Inspect overlay automatically; upstream has no switch for it. It is not part of production builds.
 
 ## Dependency notes

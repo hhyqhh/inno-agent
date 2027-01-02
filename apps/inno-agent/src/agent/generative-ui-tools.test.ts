@@ -1,18 +1,35 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { InnoConfig, ResolvedGenerativeUiCapabilities } from "../config.js";
 import { getInnoToolAnnotations } from "../shared/define-inno-tool.js";
 import {
 	GENERATIVE_UI_CAPABILITY_PROMPTS,
 	GENERATIVE_UI_PROMPT,
 } from "./generative-ui-prompt.js";
+import { normalizeOpenUiProgram } from "./generative-ui-normalize.js";
 import {
 	classifyValidationErrors,
 	createGenerativeUiTools,
 	executeRenderOpenUi,
+	MAX_OPENUI_PROGRAM_JSON_CHARS,
 	OPENUI_GUIDE_TOOL_NAME,
 	stripOpenUiFence,
 	RENDER_OPENUI_TOOL_NAME,
 } from "./generative-ui-tools.js";
+
+const normalizeSpy = vi.hoisted(() => ({
+	fn: null as ReturnType<typeof vi.fn> | null,
+}));
+
+vi.mock("./generative-ui-normalize.js", async (importOriginal) => {
+	const actual = await importOriginal<typeof import("./generative-ui-normalize.js")>();
+	const wrapped = vi.fn((code: string) => actual.normalizeOpenUiProgram(code));
+	normalizeSpy.fn = wrapped;
+	return { ...actual, normalizeOpenUiProgram: wrapped };
+});
+
+afterEach(() => {
+	normalizeSpy.fn?.mockClear();
+});
 
 const DEFAULT_CAPS: ResolvedGenerativeUiCapabilities = {
 	htmlView: false,
@@ -280,12 +297,76 @@ describe("generative-ui local tools (openui_guide / render_openui)", () => {
 				"Missing root statement: every program must define `root = Col(...)`.",
 				'Math(...) contains a single-backslash control character.',
 				"Svg children array directly nests @Each(...) or a sub-array.",
+				"@OpenUrl(...) only accepts absolute http:// or https:// URLs.",
 			]),
 		).toEqual({
 			empty: 1,
 			missing_root: 1,
 			math_backslash: 1,
 			nested_svg_each: 1,
+			unsafe_url: 1,
 		});
+	});
+
+	it("validates @OpenUrl schemes and rejects non-http(s) URLs", () => {
+		expect(executeRenderOpenUi('root = Col([Button("Docs", @OpenUrl("https://example.com/docs"))])', DEFAULT_CAPS).ok).toBe(true);
+		expect(executeRenderOpenUi('root = Col([Button("Local", @OpenUrl("http://example.com/page"))])', DEFAULT_CAPS).ok).toBe(true);
+
+		for (const bad of [
+			'root = Col([Button("XSS", @OpenUrl("javascript:alert(1)"))])',
+			'root = Col([Button("File", @OpenUrl("file:///etc/passwd"))])',
+			'root = Col([Button("Data", @OpenUrl("data:text/html,<script>alert(1)</script>"))])',
+			'root = Col([Button("Rel", @OpenUrl("/api/config"))])',
+			'root = Col([Button("Proto", @OpenUrl("//evil.example/x"))])',
+			'root = Col([Button("Act", Action([@Set($x, 1), @OpenUrl("javascript:void(0)")]))])\n$x = 0',
+			'root = Col([Button("State", @OpenUrl($u))])\n$u = "javascript:alert(1)"',
+		]) {
+			const res = executeRenderOpenUi(bad, DEFAULT_CAPS);
+			expect(res.ok, bad).toBe(false);
+			expect(res.errors.some((e) => e.includes("@OpenUrl(...)")), bad).toBe(true);
+		}
+	});
+
+	it("enforces size limit BEFORE calling normalizeOpenUiProgram and catches normalization errors", async () => {
+		const configHolder = {
+			current: { providers: {}, plugins: { generativeUi: { enabled: true } } } as InnoConfig,
+		};
+		const [, renderTool] = createGenerativeUiTools(configHolder);
+
+		// 1. Raw length > 60_000 (including fenced input) must reject BEFORE normalizeOpenUiProgram runs.
+		const rawOversized = `\`\`\`openui-lang\nroot = Col([Card([Text("${"a".repeat(MAX_OPENUI_PROGRAM_JSON_CHARS + 500)}")], 4)])\n\`\`\``;
+		const rawRes = await renderTool.execute("big-raw", { code: rawOversized }, undefined, undefined, {} as never);
+		expect(rawRes.details).toMatchObject({ ok: false });
+		expect(rawRes.details).not.toHaveProperty("code");
+		expect(normalizeOpenUiProgram).not.toHaveBeenCalled();
+
+		// 2. Raw length <= 60_000 but JSON-escaped length > 60_000 (many quotes/newlines) must also reject BEFORE normalizeOpenUiProgram.
+		const escapedOversized = `root = Col([Text("${'\\n'.repeat(35_000)}")])`;
+		expect(escapedOversized.length).toBeGreaterThan(MAX_OPENUI_PROGRAM_JSON_CHARS);
+		const escapedQuoteHeavy = `root = Col([Text("${'"'.repeat(35_000)}")])`;
+		expect(escapedQuoteHeavy.length).toBeLessThan(MAX_OPENUI_PROGRAM_JSON_CHARS);
+		expect(JSON.stringify(escapedQuoteHeavy).length).toBeGreaterThan(MAX_OPENUI_PROGRAM_JSON_CHARS);
+		const quoteRes = await renderTool.execute("big-escaped", { code: escapedQuoteHeavy }, undefined, undefined, {} as never);
+		expect(quoteRes.details).toMatchObject({ ok: false });
+		expect(normalizeOpenUiProgram).not.toHaveBeenCalled();
+
+		// 3. Input just under 60_000 that expands over 60_000 after Card(..., 4) -> Card(..., null, 4) normalization is also rejected.
+		const suffix = ', Card([Text("x")], 4)])';
+		const prefix = 'root = Col([Text("';
+		const padLen = MAX_OPENUI_PROGRAM_JSON_CHARS - JSON.stringify(`${prefix}${suffix}`).length - 2;
+		const borderline = `${prefix}${"a".repeat(padLen)}"${suffix}`;
+		expect(JSON.stringify(borderline).length).toBeLessThanOrEqual(MAX_OPENUI_PROGRAM_JSON_CHARS);
+		const expandRes = await renderTool.execute("big-post-norm", { code: borderline }, undefined, undefined, {} as never);
+		expect(normalizeOpenUiProgram).toHaveBeenCalledTimes(1);
+		expect(expandRes.details).toMatchObject({ ok: false });
+		expect(expandRes.details).not.toHaveProperty("code");
+
+		// 4. An unexpected error thrown inside normalizeOpenUiProgram returns a clean rejected receipt instead of throwing.
+		normalizeSpy.fn?.mockImplementationOnce(() => {
+			throw new RangeError("Maximum call stack size exceeded");
+		});
+		const throwRes = await renderTool.execute("norm-throw", { code: 'root = Col([Text("ok")])' }, undefined, undefined, {} as never);
+		expect(throwRes.details).toMatchObject({ ok: false });
+		expect((throwRes.content[0] as { text: string }).text).toContain("Could not parse the program");
 	});
 });

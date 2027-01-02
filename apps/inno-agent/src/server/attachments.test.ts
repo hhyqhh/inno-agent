@@ -342,6 +342,35 @@ describe("attachments sidecar store", () => {
 		expect(context.match(/- github/g)).toHaveLength(1);
 	});
 
+	it("parses and validates commandRefs without injecting extra attachment context", async () => {
+		const parsed = parseChatAttachments({
+			bindings: [],
+			loose: [],
+			commandRefs: [
+				{ command: "wiki", word: "/wiki", wordIndex: 0 },
+				{ command: "skill:ppt", word: "/skill:ppt", wordIndex: 0 },
+				{ command: "review", word: "/review", wordIndex: 1 },
+				{ command: "skill:", word: "/skill:", wordIndex: 0 },
+				{ command: "tmp/test", word: "/tmp/test", wordIndex: 0 },
+				{ command: "wiki", word: "//wiki", wordIndex: 0 },
+				{ command: "bad\ncmd", word: "/bad", wordIndex: 0 },
+			],
+		});
+		expect(parsed).toEqual({
+			bindings: [],
+			loose: [],
+			commandRefs: [
+				{ command: "wiki", word: "/wiki", wordIndex: 0 },
+				{ command: "skill:ppt", word: "/skill:ppt", wordIndex: 0 },
+				{ command: "review", word: "/review", wordIndex: 1 },
+			],
+		});
+
+		const validated = await validateChatAttachmentsAsync(parsed!, dataDir);
+		expect(validated.commandRefs).toEqual(parsed!.commandRefs);
+		expect(buildAttachmentContext(validated)).toBe("");
+	});
+
 	it("persists and clears attachment metadata in StateDb across restarts", async () => {
 		await recordSessionAttachmentsAsync(dataDir, "s-db.jsonl", {
 			promptContent: "review this",

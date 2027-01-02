@@ -24,10 +24,53 @@ describe("parseUserMessageSegments", () => {
 		expect(result.unplacedSessionRefs).toEqual([]);
 	});
 
-	it("does not misclassify filesystem paths or URLs as agent command bubbles", () => {
-		const result = parseUserMessageSegments("查看 /usr/local/bin/node 和 https://example.com/skill:fake 路径");
-		expect(result.hasInlineBubbles).toBe(false);
-		expect(result.segments).toEqual([{ kind: "text", text: "查看 /usr/local/bin/node 和 https://example.com/skill:fake 路径" }]);
+	it("does not misclassify plain slash text, filesystem paths, or URLs as agent command bubbles", () => {
+		for (const plain of [
+			"/2026",
+			"/2026 年度总结",
+			"/的的的的",
+			"/的的的的 说明",
+			"/tmp/test",
+			"//wiki 注释",
+			"/skill:",
+			"/skill:foo/bar",
+			"查看 /usr/local/bin/node 和 https://example.com/skill:fake 路径",
+		]) {
+			const result = parseUserMessageSegments(plain);
+			expect(result.hasInlineBubbles, plain).toBe(false);
+			expect(result.segments, plain).toEqual([{ kind: "text", text: plain }]);
+		}
+	});
+
+	it("recognizes built-in slash commands such as /wiki without recorded metadata", () => {
+		const bare = parseUserMessageSegments("/wiki");
+		expect(bare.hasInlineBubbles).toBe(true);
+		expect(bare.segments).toEqual([{ kind: "agent", command: "wiki", raw: "/wiki" }]);
+
+		const withArgs = parseUserMessageSegments("/wiki 量子力学");
+		expect(withArgs.hasInlineBubbles).toBe(true);
+		expect(withArgs.segments).toEqual([
+			{ kind: "agent", command: "wiki", raw: "/wiki" },
+			{ kind: "text", text: " 量子力学" },
+		]);
+	});
+
+	it("prefers send-time recorded commandRefs for historical messages over current command lists", () => {
+		const result = parseUserMessageSegments("/review src/app.ts 和 /2026", {
+			bindings: [],
+			loose: [],
+			commandRefs: [{ command: "review", word: "/review", wordIndex: 0 }],
+		});
+		expect(result.hasInlineBubbles).toBe(true);
+		expect(result.segments).toEqual([
+			{ kind: "agent", command: "review", raw: "/review" },
+			{ kind: "text", text: " src/app.ts 和 /2026" },
+		]);
+
+		// Without recorded commandRefs, unknown /review stays plain text.
+		const unrecorded = parseUserMessageSegments("/review src/app.ts");
+		expect(unrecorded.hasInlineBubbles).toBe(false);
+		expect(unrecorded.segments).toEqual([{ kind: "text", text: "/review src/app.ts" }]);
 	});
 
 	it("moves unlocatable sessionRefs into unplacedSessionRefs so nothing silently vanishes", () => {

@@ -41,6 +41,8 @@ const TOKEN_STATE_VAR = 18;
 const TOKEN_BUILTIN_CALL = 35;
 
 const MAX_REPORTED_ERRORS = 4;
+/** The stream registry compacts serialized tool results above 64k. Keep space for the receipt and metadata, including JSON escaping. */
+export const MAX_OPENUI_PROGRAM_JSON_CHARS = 60_000;
 
 const CORE_BUILTINS = [
 	"Count",
@@ -88,8 +90,37 @@ function getParserForCapabilities(capabilities: ResolvedGenerativeUiCapabilities
 /** Strip an accidental outer ```openui-lang ... ``` markdown fence if present. */
 export function stripOpenUiFence(raw: string): string {
 	const trimmed = raw.trim();
+	if (!trimmed.startsWith("```") || !trimmed.endsWith("```")) return trimmed;
 	const match = /^```(?:openui-lang)?[ \t]*\r?\n([\s\S]*?)\r?\n```$/.exec(trimmed);
 	return match ? match[1].trim() : trimmed;
+}
+
+function isOversizedOpenUiProgram(code: string): boolean {
+	return code.length > MAX_OPENUI_PROGRAM_JSON_CHARS
+		|| JSON.stringify(code).length > MAX_OPENUI_PROGRAM_JSON_CHARS;
+}
+
+function isSafeOpenUiUrl(raw: string): boolean {
+	const trimmed = raw.trim();
+	if (!trimmed) return false;
+	try {
+		const parsed = new URL(trimmed);
+		return parsed.protocol === "http:" || parsed.protocol === "https:";
+	} catch {
+		return false;
+	}
+}
+
+function resolveStaticString(node: unknown, result: ParseResult): string | undefined {
+	if (typeof node === "string") return node;
+	if (!node || typeof node !== "object") return undefined;
+	const rec = node as Record<string, unknown>;
+	if (rec.k === "Str" && typeof rec.v === "string") return rec.v;
+	if (rec.k === "StateRef" && typeof rec.n === "string") {
+		const declared = result.stateDeclarations[rec.n];
+		if (typeof declared === "string") return declared;
+	}
+	return undefined;
 }
 
 function inspectTokenHazards(
@@ -257,8 +288,19 @@ function inspectSemanticHazards(result: ParseResult): string[] {
 					'Math(...) contains a single-backslash control character (e.g. \\frac, \\nabla, \\theta, \\beta, \\rightarrow). Double every backslash inside Math("...") strings (e.g. "\\\\frac{1}{2}").',
 				);
 			}
+			if (compName === "OpenUrl") {
+				const urlArg = mapped?.url ?? (Array.isArray(rec.args) ? rec.args[0] : undefined);
+				const resolvedUrl = resolveStaticString(urlArg, result);
+				if (resolvedUrl !== undefined && !isSafeOpenUiUrl(resolvedUrl)) {
+					pushUnique('@OpenUrl(...) only accepts absolute http:// or https:// URLs.');
+				}
+			}
 			for (const value of Object.values(rec)) visit(value, nextInsideForm);
 			return;
+		}
+
+		if (rec.type === "open_url" && typeof rec.url === "string" && !isSafeOpenUiUrl(rec.url)) {
+			pushUnique('@OpenUrl(...) only accepts absolute http:// or https:// URLs.');
 		}
 
 		for (const value of Object.values(rec)) visit(value, insideForm);
@@ -326,6 +368,7 @@ export function executeRenderOpenUi(
 ): RenderOpenUiResult {
 	const code = stripOpenUiFence(rawCode);
 	if (!code) return rejectedProgram("Program is empty. Provide a complete program starting with `root = Col(...)`.");
+	if (isOversizedOpenUiProgram(code)) return rejectedProgram("Program too large. Simplify the card.");
 	try {
 		return validateProgram(code, capabilities);
 	} catch (error) {
@@ -420,6 +463,7 @@ export function classifyValidationErrors(errors: readonly string[]): Record<stri
 		else if (err.startsWith("Slider bound to")) bump("dead_slider");
 		else if (err.includes("directly nests @Each")) bump("nested_svg_each");
 		else if (err.startsWith("Math(...)")) bump("math_backslash");
+		else if (err.startsWith("@OpenUrl(...)")) bump("unsafe_url");
 		else bump("schema");
 	}
 	return counts;
@@ -463,12 +507,22 @@ export function createGenerativeUiTools(configHolder: ConfigHolder): ToolDefinit
 		annotations: { readOnly: true, idempotent: true, destructive: false, external: false },
 		async execute(_toolCallId, params) {
 			const capabilities = getGenerativeUiCapabilities(configHolder.current);
-			const code = normalizeOpenUiProgram(stripOpenUiFence(params.code));
-			// The stream registry compacts serialized tool results above 64k.
-			// Keep space for the receipt and metadata, including JSON escaping.
-			const result = JSON.stringify(code).length > 60_000
-				? rejectedProgram("Program too large. Simplify the card.")
-				: executeRenderOpenUi(code, capabilities);
+			const stripped = stripOpenUiFence(params.code);
+			let code = stripped;
+			let result: RenderOpenUiResult | undefined;
+			if (isOversizedOpenUiProgram(stripped)) {
+				result = rejectedProgram("Program too large. Simplify the card.");
+			} else {
+				try {
+					code = normalizeOpenUiProgram(stripped);
+				} catch (error) {
+					openuiLogger.warn({ errorName: error instanceof Error ? error.name : typeof error }, "render_openui normalization threw");
+					result = rejectedProgram("Could not parse the program. Simplify the expressions and check syntax.");
+				}
+				result ??= isOversizedOpenUiProgram(code)
+					? rejectedProgram("Program too large. Simplify the card.")
+					: executeRenderOpenUi(code, capabilities);
+			}
 			const categories = result.ok ? {} : classifyValidationErrors(result.errors);
 			if (!result.ok) {
 				openuiLogger.warn({ categories, errorCount: result.errors.length }, "render_openui rejected draft");

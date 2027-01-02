@@ -1,4 +1,5 @@
 import { ThemeProvider } from "@openuidev/intelligent-ui-library";
+import { BuiltinActionType } from "@openuidev/lang-core";
 import { Renderer, type ActionEvent, type OpenUIError, type ParseResult } from "@openuidev/react-lang";
 import { Code, Copy, Download, Eye, Maximize2 } from "lucide-react";
 import { Component, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
@@ -50,6 +51,18 @@ export class OpenUiErrorBoundary extends Component<
 function formatOpenUiError(error: OpenUIError): string {
 	const target = [error.statementId, error.component, error.path].filter(Boolean).join(" ");
 	return target ? `${target}: ${error.message}` : error.message;
+}
+
+function parseSafeOpenUiWebUrl(raw: unknown): URL | null {
+	if (typeof raw !== "string") return null;
+	const trimmed = raw.trim();
+	if (!trimmed) return null;
+	try {
+		const url = new URL(trimmed);
+		return url.protocol === "http:" || url.protocol === "https:" ? url : null;
+	} catch {
+		return null;
+	}
 }
 
 export function OpenUILangCardRenderer({ code, isIncomplete }: CustomRendererProps) {
@@ -144,11 +157,32 @@ function OpenUiProgram({ code, capabilities, closed, draft }: {
 		expanded.current = null;
 	};
 
-	const handleFormAction = useCallback((event: ActionEvent) => {
-		const message = event.humanFriendlyMessage?.trim() || event.type;
-		const payload = event.formState && Object.keys(event.formState).length > 0
-			? `${message}\n\n${JSON.stringify(event.formState, null, 2)}`
-			: message;
+	const handleAction = useCallback((event: ActionEvent) => {
+		if (event.type === BuiltinActionType.OpenUrl) {
+			const url = parseSafeOpenUiWebUrl(event.params?.url);
+			if (!url) {
+				openuiLogger.warn("Blocked unsafe OpenUI @OpenUrl target");
+				return;
+			}
+			window.open(url.href, "_blank", "noopener,noreferrer");
+			return;
+		}
+		if (event.type !== BuiltinActionType.ContinueConversation || !capabilities.forms) {
+			return;
+		}
+		const message = event.humanFriendlyMessage?.trim() || "";
+		const parts: string[] = [];
+		if (message) parts.push(message);
+		if (event.formState && Object.keys(event.formState).length > 0) {
+			parts.push(JSON.stringify(event.formState, null, 2));
+		}
+		if (event.params?.context !== undefined) {
+			parts.push(typeof event.params.context === "string"
+				? event.params.context
+				: JSON.stringify(event.params.context, null, 2));
+		}
+		const payload = parts.join("\n\n");
+		if (!payload) return;
 		void copyText(payload);
 		pushNotice({
 			kind: "toast",
@@ -156,7 +190,7 @@ function OpenUiProgram({ code, capabilities, closed, draft }: {
 			title: t("markdown.openuiFormCopied", "已复制表单内容"),
 			description: t("markdown.openuiFormCopiedDesc", "为避免静默发送新回合，提交内容已复制到剪贴板，请确认后粘贴发送。"),
 		});
-	}, [copyText, t]);
+	}, [capabilities.forms, copyText, t]);
 
 	function handleCrash() {
 		// A later interaction must never silently start another conversation turn.
@@ -180,7 +214,7 @@ function OpenUiProgram({ code, capabilities, closed, draft }: {
 								if (dialog) expanded.current = bindings(next);
 								else inline.current = bindings(next);
 							}}
-							onAction={capabilities.forms ? handleFormAction : undefined}
+							onAction={draft ? undefined : handleAction}
 						/>
 					</ThemeProvider>
 				</div>

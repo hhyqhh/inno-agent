@@ -526,7 +526,9 @@
 			"text": "Text",
 			"binary": "Binary"
 		},
-		"windowTooNarrow": "Not enough window width to open the workspace — widen the window and try again"
+		"windowTooNarrow": "Not enough window width to open the workspace — widen the window and try again",
+		"discardUnsavedChanges": "This file has unsaved changes. Discard them and continue?",
+		"locationUpdateError": "Failed to select folder. Please try again."
 	},
 	"common": {
 		"movePanel": "Move the {{name}} panel",
@@ -571,6 +573,7 @@
 		"forward": "Forward",
 		"expandSidebar": "Expand sidebar",
 		"collapseSidebar": "Collapse sidebar",
+		"collapse": "Collapse",
 		"pasteCardCharCount": "{{count}} chars",
 		"pasteCardRemove": "Remove pasted content",
 		"questionPendingStop": "Cancel questionnaire",
@@ -829,6 +832,12 @@
 		"openAsText": "Open as Text",
 		"emptyTable": "Empty table",
 		"tableRows": "{{count}} rows",
+		"csvColumnsTruncated_one": "Too many columns — showing only the first {{count}} column",
+		"csvColumnsTruncated_other": "Too many columns — showing only the first {{count}} columns",
+		"htmlScriptsEnabled": "Scripts enabled in an isolated sandbox (no network or host access)",
+		"htmlScriptsBlocked": "Scripts are disabled by default in safe preview. Enable manually for interactive content.",
+		"disableScripts": "Disable scripts",
+		"enableScripts": "Enable scripts",
 		"officeParsing": "Extracting document text…",
 		"officeNote": "Text extracted for preview · formatting may differ",
 		"officeUnavailable": "Preview unavailable",
@@ -1720,6 +1729,9 @@
 	},
 	"skills": {
 		"title": "Skill Store",
+		"backToWarehouse": "Skill Store",
+		"fileCount_one": "{{count}} file",
+		"fileCount_other": "{{count}} files",
 		"reload": "Reload",
 		"generate": "Generate skill",
 		"generating": "Starting…",
@@ -2778,6 +2790,8 @@
 				"ended": "Ended ({{count}})"
 			}
 		},
+		"reconnect": "Reconnect",
+		"noModelSelected": "No model selected",
 		"welcomePlaceholder": "What would you like to learn or build? Send a message to start…",
 		"unavailableSkillRemovedNotice": "Removed skill unavailable in this workspace: {{name}}",
 		"unavailableSkillsRemovedNotice": "Removed skills unavailable in this workspace: {{names}}",
@@ -3532,6 +3546,7 @@
 		"moveWorkspaceDown": "Move workspace down",
 		"noMatch": "No matching results",
 		"noSessions": "No conversations yet",
+		"untitled": "Untitled conversation",
 		"confirmDeleteSession": "Delete conversation \"{{name}}\"? This cannot be undone.",
 		"confirmDeleteWorkspace": "Delete workspace \"{{name}}\"?\n{{detail}}",
 		"deleteWsWithSessions": "Its {{count}} conversation(s) will be unbound (moved to the temp workspace); conversation records and files will not be deleted.",
@@ -3708,6 +3723,7 @@
 		"tableTools": "Table tools",
 		"artifactView": "Artifact view",
 		"artifactTools": "Artifact tools",
+		"artifact": "Artifact",
 		"wrapText": "Wrap text",
 		"disableWrapText": "Disable wrap",
 		"applyChanges": "Apply changes",
@@ -3758,6 +3774,8 @@
 		"svgImage": "SVG image",
 		"graphvizChart": "Graphviz diagram",
 		"plantumlChart": "PlantUML diagram (rendered by the public service)",
+		"plantumlConsentHint": "PlantUML preview sends the diagram source to the public service plantuml.com for rendering.",
+		"plantumlRenderAction": "Send & render PlantUML",
 		"echartsChart": "ECharts chart",
 		"csvPreview": "Table preview",
 		"csvEmpty": "No table data to preview",

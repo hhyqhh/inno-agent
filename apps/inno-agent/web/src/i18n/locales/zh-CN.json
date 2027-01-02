@@ -526,7 +526,9 @@
 			"text": "文本",
 			"binary": "二进制"
 		},
-		"windowTooNarrow": "窗口宽度不足，无法展开工作区，请扩大窗口后重试"
+		"windowTooNarrow": "窗口宽度不足，无法展开工作区，请扩大窗口后重试",
+		"discardUnsavedChanges": "当前文件有未保存的修改，确定放弃并关闭吗？",
+		"locationUpdateError": "选择文件夹失败，请重试"
 	},
 	"common": {
 		"movePanel": "移动{{name}}面板",
@@ -571,6 +573,7 @@
 		"forward": "前进",
 		"expandSidebar": "展开侧栏",
 		"collapseSidebar": "收起侧栏",
+		"collapse": "收起",
 		"pasteCardCharCount": "{{count}} 字",
 		"pasteCardRemove": "移除粘贴内容",
 		"questionPendingStop": "取消问卷",
@@ -829,6 +832,11 @@
 		"openAsText": "以文本打开",
 		"emptyTable": "空表格",
 		"tableRows": "{{count}} 行",
+		"csvColumnsTruncated": "列数过多，仅展示前 {{count}} 列",
+		"htmlScriptsEnabled": "已在隔离沙盒中启用脚本（无网络/宿主访问权限）",
+		"htmlScriptsBlocked": "安全预览已默认禁用脚本，如需交互请手动启用",
+		"disableScripts": "停用脚本",
+		"enableScripts": "启用脚本",
 		"officeParsing": "正在提取文档文本…",
 		"officeNote": "已提取文本用于预览 · 排版可能与原文不同",
 		"officeUnavailable": "无法预览",
@@ -1718,6 +1726,8 @@
 	},
 	"skills": {
 		"title": "技能仓库",
+		"backToWarehouse": "技能仓库",
+		"fileCount": "{{count}} 个文件",
 		"reload": "重新加载",
 		"generate": "生成技能",
 		"generating": "正在启动…",
@@ -2777,6 +2787,8 @@
 			}
 		},
 		"welcomePlaceholder": "有什么想学习或实践的？发送消息开始…",
+		"reconnect": "重新连接",
+		"noModelSelected": "未选择模型",
 		"unavailableSkillRemovedNotice": "已移除当前工作区不可用的技能「{{name}}」",
 		"unavailableSkillsRemovedNotice": "已移除当前工作区不可用的技能：{{names}}",
 		"btwBroughtIn": {
@@ -3519,6 +3531,7 @@
 		"moveWorkspaceDown": "下移工作区",
 		"noMatch": "无匹配结果",
 		"noSessions": "暂无对话记录",
+		"untitled": "未命名对话",
 		"confirmDeleteSession": "删除会话「{{name}}」？此操作不可撤回。",
 		"confirmDeleteWorkspace": "删除工作区「{{name}}」？\n{{detail}}",
 		"deleteWsWithSessions": "其中的 {{count}} 个会话将解绑（归入临时工作区），会话记录与文件不会被删除。",
@@ -3694,6 +3707,7 @@
 		"tableTools": "表格工具",
 		"artifactView": "Artifact 视图",
 		"artifactTools": "Artifact 工具",
+		"artifact": "Artifact",
 		"wrapText": "自动换行",
 		"disableWrapText": "取消自动换行",
 		"applyChanges": "应用更改",
@@ -3744,6 +3758,8 @@
 		"svgImage": "SVG 图像",
 		"graphvizChart": "Graphviz 图表",
 		"plantumlChart": "PlantUML 图表（公共服务渲染）",
+		"plantumlConsentHint": "PlantUML 预览需要将图表源码发送至公共服务 plantuml.com 渲染。",
+		"plantumlRenderAction": "发送并渲染 PlantUML",
 		"echartsChart": "ECharts 图表",
 		"csvPreview": "表格预览",
 		"csvEmpty": "暂无可预览的表格数据",

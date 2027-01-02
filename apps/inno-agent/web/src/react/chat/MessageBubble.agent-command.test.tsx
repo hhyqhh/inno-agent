@@ -46,6 +46,39 @@ describe("sent Agent command bubbles", () => {
 		await waitFor(() => expect(screen.getByRole("tooltip").textContent).toContain("查找并回顾以前的对话"));
 	});
 
+	it("keeps plain slash text and paths as verbatim text without rendering a command chip", () => {
+		for (const sample of ["/2026", "/的的的的", "/tmp/test"]) {
+			cleanup();
+			const chip = renderCommand(sample);
+			expect(chip, sample).toBeNull();
+			expect(document.querySelector(".inno-user-message")?.textContent, sample).toBe(sample);
+		}
+	});
+
+	it("renders /wiki and historical messages with recorded commandRefs as command bubbles", () => {
+		const wikiChip = renderCommand("/wiki 量子力学");
+		expect(wikiChip?.textContent).toContain("查阅知识库");
+		expect(document.querySelector(".inno-smart-agent-ref-args")?.textContent).toBe("量子力学");
+
+		cleanup();
+		render(
+			<MessageBubble
+				message={{
+					role: "user",
+					content: "/review src/app.ts",
+					timestamp: Date.now(),
+					attachments: {
+						bindings: [],
+						loose: [],
+						commandRefs: [{ command: "review", word: "/review", wordIndex: 0 }],
+					},
+				}}
+			/>,
+		);
+		expect(document.querySelector(".inno-smart-agent-ref-bubble")?.textContent).toContain("review");
+		expect(document.querySelector(".inno-smart-agent-ref-args")?.textContent).toBe("src/app.ts");
+	});
+
 	it("opens the skill detail panel from the assistant timeline row", () => {
 		let openedSkill = "";
 		render(

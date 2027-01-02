@@ -596,6 +596,7 @@ export const ChatComposerSection = memo(forwardRef<ChatComposerSectionHandle, Ch
 			pasteBlocks,
 			smartInputEnabled,
 			allowAgentCommands: smartSettings?.allowAgentCommands !== false, allowMcpKeywords: smartSettings?.allowMcpKeywords !== false,
+			slashCommands,
 			buildSessionInput,
 			onWsError,
 			onPinBottomForSend,

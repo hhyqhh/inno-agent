@@ -826,6 +826,44 @@ describe("SmartInputEngine token editing", () => {
 			word: "参考对话「架构评审记录」",
 			wordIndex: 0,
 		}]);
+		expect(outgoing.commandRefs).toEqual([
+			{ command: "skill:ppt", word: "/skill:ppt", wordIndex: 0 },
+			{ command: "skill:excel", word: "/skill:excel", wordIndex: 0 },
+		]);
+	});
+
+	it("keeps plain slash text and paths untouched on edit backfill while restoring /wiki and recorded commandRefs", () => {
+		for (const sample of ["/2026", "/的的的的", "/tmp/test"]) {
+			const { engine, textarea } = makeEngine(sample);
+			engine.attach();
+			engine.restoreBindings([], { restoreAgentCommands: true });
+			expect(engine.slots, sample).toEqual([]);
+			expect(textarea.value, sample).toBe(sample);
+			expect(engine.buildOutgoing().commandRefs, sample).toEqual([]);
+		}
+
+		const wiki = makeEngine("/wiki 量子力学");
+		wiki.engine.attach();
+		wiki.engine.restoreBindings([], { restoreAgentCommands: true });
+		expect(wiki.engine.slots).toHaveLength(1);
+		expect(wiki.engine.slots[0]).toMatchObject({ bubbleType: "agent", agentCommand: "wiki", word: "/wiki" });
+		expect(wiki.engine.buildOutgoing()).toMatchObject({
+			visibleText: "/wiki 量子力学",
+			commandRefs: [{ command: "wiki", word: "/wiki", wordIndex: 0 }],
+		});
+
+		const recorded = makeEngine("/review src/app.ts");
+		recorded.engine.attach();
+		recorded.engine.restoreBindings([], {
+			commandRefs: [{ command: "review", word: "/review", wordIndex: 0 }],
+			restoreAgentCommands: true,
+		});
+		expect(recorded.engine.slots).toHaveLength(1);
+		expect(recorded.engine.slots[0]).toMatchObject({ bubbleType: "agent", agentCommand: "review", word: "/review" });
+		expect(recorded.engine.buildOutgoing()).toMatchObject({
+			visibleText: "/review src/app.ts",
+			commandRefs: [{ command: "review", word: "/review", wordIndex: 0 }],
+		});
 	});
 
 	it("inserts, switches, removes, and restores MCP bubbles alongside other bubble types", () => {

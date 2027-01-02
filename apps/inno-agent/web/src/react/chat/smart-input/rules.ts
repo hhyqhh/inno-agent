@@ -288,6 +288,7 @@ export interface OutgoingSlot {
 	word: string;
 	files: OutgoingFile[];
 	bubbleType?: "file" | "agent" | "session" | "mcp";
+	agentCommand?: string;
 	sessionRef?: { id: string; name: string };
 	mcpRef?: { name: string };
 }
@@ -305,6 +306,12 @@ interface OutgoingMcpRef {
 	wordIndex: number;
 }
 
+interface OutgoingCommandRef {
+	command: string;
+	word: string;
+	wordIndex: number;
+}
+
 export interface BuildOutgoingResult {
 	/** Visible text with every token replaced back by its plain word. */
 	visibleText: string;
@@ -316,6 +323,8 @@ export interface BuildOutgoingResult {
 	sessionRefs: OutgoingSessionRef[];
 	/** Targeted MCP servers captured from MCP bubbles. */
 	mcpRefs: OutgoingMcpRef[];
+	/** Slash commands explicitly captured from Agent command bubbles. */
+	commandRefs: OutgoingCommandRef[];
 	/** Upload-in-progress or failed files that will not ship with the message. */
 	skippedCount: number;
 }
@@ -364,8 +373,20 @@ export function buildOutgoing(value: string, slots: Map<number, OutgoingSlot>): 
 	const pendingFiles: BuildOutgoingResult["pendingFiles"] = [];
 	const sessionRefs: BuildOutgoingResult["sessionRefs"] = [];
 	const mcpRefs: BuildOutgoingResult["mcpRefs"] = [];
+	const commandRefs: BuildOutgoingResult["commandRefs"] = [];
 	let skippedCount = 0;
 	for (const { slot, wordIndex } of placed) {
+		if (slot.bubbleType === "agent") {
+			const command = normalizeAgentCommand(slot.agentCommand ?? slot.word);
+			if (command) {
+				commandRefs.push({
+					command,
+					word: slot.word,
+					wordIndex,
+				});
+			}
+			continue;
+		}
 		if (slot.bubbleType === "session" && slot.sessionRef?.id && slot.sessionRef?.name) {
 			sessionRefs.push({
 				sessionId: slot.sessionRef.id,
@@ -399,5 +420,5 @@ export function buildOutgoing(value: string, slots: Map<number, OutgoingSlot>): 
 			}
 		}
 	}
-	return { visibleText: visible, readyBindings, pendingFiles, sessionRefs, mcpRefs, skippedCount };
+	return { visibleText: visible, readyBindings, pendingFiles, sessionRefs, mcpRefs, commandRefs, skippedCount };
 }

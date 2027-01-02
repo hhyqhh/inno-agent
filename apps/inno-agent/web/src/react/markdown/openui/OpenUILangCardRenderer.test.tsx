@@ -388,6 +388,62 @@ describe("OpenUI Lang card renderer (intelligent-ui-library)", () => {
 		expect(String(writeText.mock.calls[0]?.[0])).toContain("Send profile");
 	});
 
+	it("opens validated http(s) @OpenUrl links regardless of forms capability and never copies literal open_url", async () => {
+		const openSpy = vi.spyOn(window, "open").mockImplementation(() => null);
+		const writeText = vi.fn<(text: string) => Promise<void>>(async () => {});
+		Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+
+		const linkCard = [
+			"```openui-lang",
+			"root = Col([okBtn, badJsBtn, badRelBtn])",
+			'okBtn = Button("Open Docs", @OpenUrl("https://example.com/docs"))',
+			'badJsBtn = Button("Bad JS", @OpenUrl("javascript:alert(1)"))',
+			'badRelBtn = Button("Bad Rel", @OpenUrl("/api/config"))',
+			"```",
+		].join("\n");
+
+		for (const forms of [false, true]) {
+			cleanup();
+			openSpy.mockClear();
+			writeText.mockClear();
+			setCapabilities({ forms });
+			const view = render(<MarkdownArtifact content={linkCard} />);
+			await waitFor(() => expect(card(view.container).querySelectorAll("button").length).toBeGreaterThanOrEqual(3));
+
+			const findBtn = (label: string) => Array.from(card(view.container).querySelectorAll("button"))
+				.find((btn) => btn.textContent?.includes(label));
+
+			fireEvent.click(findBtn("Open Docs")!);
+			expect(openSpy, `forms=${forms}`).toHaveBeenCalledTimes(1);
+			expect(openSpy, `forms=${forms}`).toHaveBeenCalledWith("https://example.com/docs", "_blank", "noopener,noreferrer");
+
+			fireEvent.click(findBtn("Bad JS")!);
+			fireEvent.click(findBtn("Bad Rel")!);
+			expect(openSpy, `forms=${forms}`).toHaveBeenCalledTimes(1);
+			expect(writeText, `forms=${forms}`).not.toHaveBeenCalled();
+		}
+
+		// With forms disabled, @ToAssistant must never copy to clipboard or open a window.
+		cleanup();
+		openSpy.mockClear();
+		writeText.mockClear();
+		setCapabilities({ forms: false });
+		const toAssistantCard = [
+			"```openui-lang",
+			"root = Col([btn])",
+			'btn = Button("Ask AI", @ToAssistant("Hidden prompt"))',
+			"```",
+		].join("\n");
+		const blockedView = render(<MarkdownArtifact content={toAssistantCard} />);
+		await waitFor(() => expect(card(blockedView.container).textContent).toContain("Ask AI"));
+		const askBtn = Array.from(card(blockedView.container).querySelectorAll("button"))
+			.find((btn) => btn.textContent?.includes("Ask AI"));
+		expect(askBtn).toBeDefined();
+		fireEvent.click(askBtn!);
+		expect(writeText).not.toHaveBeenCalled();
+		expect(openSpy).not.toHaveBeenCalled();
+	});
+
 	it("shows a compact status in the same frame while no root has streamed yet", async () => {
 		const { container } = render(<MarkdownArtifact content={'前置说明\n\n```openui-lang\ntitle = Title("预'} streaming />);
 		await waitFor(() => expect(container.querySelector("[data-inno-openui-card]")).not.toBeNull());

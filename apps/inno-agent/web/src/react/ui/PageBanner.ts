@@ -1,5 +1,5 @@
 // Share geometry with loading placeholders without imposing a wrapper on interactive banners.
-const frame = "relative isolate w-full min-w-0 overflow-hidden rounded-2xl border border-inno-border";
+const frame = "relative isolate w-full min-w-0 overflow-hidden inno-corner-card border border-inno-border";
 const standard = `${frame} min-h-[184px] py-5 @max-[620px]:min-h-[160px] @max-[620px]:py-4`;
 const compact = `${frame} min-h-[144px]`;
 

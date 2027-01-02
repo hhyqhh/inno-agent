@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { useReducedMotion } from "motion/react";
+import { useReducedMotionConfig } from "motion/react";
 import { cn } from "./cn.js";
 
 export type RollingLabelDirection = "up" | "down";
@@ -12,6 +12,10 @@ export type RollingLabelDirection = "up" | "down";
  * Uses CSS grid stacking with monotonic keys instead of AnimatePresence
  * popLayout so rapid slider scrubbing (including revisiting the same stop)
  * can never leave the active label stuck at opacity 0 or clipped out.
+ * The leaving item sits in `position: absolute` inside grid cell `1/1` so a
+ * wider outgoing label never props the container open until `animationend`,
+ * while `overflow-y-clip` clips only the vertical roll without slicing wider
+ * outgoing text horizontally.
  */
 export function RollingLabel({
 	label,
@@ -24,7 +28,7 @@ export function RollingLabel({
 	className?: string;
 	textClassName?: string;
 }) {
-	const reduced = useReducedMotion();
+	const reduced = useReducedMotionConfig();
 	const [track, setTrack] = useState<{
 		current: { id: number; text: string; textClassName: string };
 		previous: { id: number; text: string; textClassName: string } | null;
@@ -67,7 +71,7 @@ export function RollingLabel({
 	return (
 		<span
 			className={cn(
-				"inno-ui-rolling-label relative inline-grid min-w-0 h-[1.3em] items-center justify-items-end overflow-hidden leading-[1.25]",
+				"inno-ui-rolling-label relative inline-grid min-w-0 h-[1.3em] items-center justify-items-end overflow-x-visible overflow-y-clip leading-[1.25]",
 				className,
 			)}
 			data-direction={track.direction}
@@ -76,7 +80,7 @@ export function RollingLabel({
 			{track.previous && previousId !== null ? (
 				<span
 					key={`prev-${previousId}`}
-					className="inno-ui-rolling-label__item is-leaving [grid-area:1/1] inline-block whitespace-nowrap pointer-events-none"
+					className="inno-ui-rolling-label__item is-leaving pointer-events-none absolute [grid-area:1/1] inline-block whitespace-nowrap"
 					aria-hidden="true"
 					onAnimationEnd={() => clearPrevious(previousId)}
 				>

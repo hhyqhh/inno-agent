@@ -1,5 +1,5 @@
 import { memo, useEffect, useRef, useState, type ReactNode } from "react";
-import { useReducedMotion } from "motion/react";
+import { useReducedMotionConfig } from "motion/react";
 
 const COLLAPSE_FALLBACK_MS = {
 	ui: 180,
@@ -41,7 +41,7 @@ export const Collapsible = memo(function Collapsible({
 	children,
 }: CollapsibleProps) {
 	const resolvedFallbackMs = fallbackMs ?? COLLAPSE_FALLBACK_MS[duration];
-	const reduced = useReducedMotion();
+	const reduced = useReducedMotionConfig();
 	const rootRef = useRef<HTMLDivElement | null>(null);
 	const [mounted, setMounted] = useState(open);
 	const [state, setState] = useState<"open" | "closed">(open && !animateOnMount ? "open" : "closed");

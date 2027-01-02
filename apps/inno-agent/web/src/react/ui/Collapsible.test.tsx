@@ -2,11 +2,6 @@ import { act, cleanup, render } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Collapsible } from "./Collapsible.js";
 
-vi.mock("motion/react", async () => {
-	const actual = await vi.importActual<typeof import("motion/react")>("motion/react");
-	return { ...actual, useReducedMotion: () => false };
-});
-
 afterEach(() => {
 	cleanup();
 	vi.useRealTimers();

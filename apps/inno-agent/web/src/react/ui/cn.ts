@@ -9,8 +9,10 @@ const twMerge = extendTailwindMerge({
 	extend: {
 		classGroups: {
 			"font-size": [{ text: ["inno-2xs", "inno-micro", "inno-caption"] }],
-			shadow: [{ shadow: ["inno-soft", "inno-panel", "inno-ring", "inno-settings-control"] }],
+			shadow: [{ shadow: ["inno-soft", "inno-card", "inno-panel", "inno-ring", "inno-settings-control"] }],
 			ease: [{ ease: ["inno-out", "inno-in-out"] }],
+			rounded: ["inno-corner-sm", "inno-corner-md", "inno-corner-card", "inno-corner-dialog"],
+			"rounded-t": ["inno-corner-card-t"],
 		},
 	},
 });

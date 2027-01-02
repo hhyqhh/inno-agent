@@ -1,4 +1,4 @@
-import { useReducedMotion, type Transition } from "motion/react";
+import { useReducedMotionConfig, type Transition } from "motion/react";
 import { useLayoutEffect, useRef } from "react";
 import { isReducedMotionPreferred, subscribeReducedMotionChange } from "../../utils/reduce-motion.js";
 
@@ -10,7 +10,7 @@ const MODAL_MS = 220;
 // Workbench layout projections share the sidebar grid's easing. Mixing this
 // with the modal curve makes nested tabs and the new-tab button reverse course.
 export function useUITransition(kind: "ui" | "modal" | "layout" = "ui"): Transition {
-	const reduced = useReducedMotion();
+	const reduced = useReducedMotionConfig();
 	return { duration: reduced ? 0 : (kind === "ui" ? UI_MS : MODAL_MS) / 1000, ease: kind === "layout" ? [0.4, 0, 0.2, 1] : [0.77, 0, 0.175, 1] };
 }
 
@@ -24,20 +24,25 @@ export function animateView(root: HTMLElement, effect: ViewEffect, direction: nu
 	const animations: Animation[] = [];
 	const enter = (element: Element, first: Keyframe, duration: number, delay = 0) => {
 		// No forwards fill: a finished animation must not leave a containing block
-		// around sticky headers, menus or drag overlays.
-		animations.push(element.animate([first, { opacity: 1, translate: "0 0", scale: 1 }], {
+		// around sticky headers, menus or drag overlays. Only include `scale: 1`
+		// when the caller explicitly scales an icon-only lead element so text views
+		// avoid Chromium's post-scale subpixel rasterization snap.
+		const target: Keyframe = { opacity: 1 };
+		if ("translate" in first) target.translate = "0 0";
+		if ("scale" in first) target.scale = 1;
+		animations.push(element.animate([first, target], {
 			duration, easing: easeOut, delay, fill: "backwards",
 		}));
 	};
 
 	if (effect === "shuffle") {
 		Array.from(root.children).slice(0, 3).forEach((tile, index) => {
-			enter(tile, { opacity: 0.15, translate: "0 7px", scale: 0.985 }, MODAL_MS, index * 24);
+			enter(tile, { opacity: 0.15, translate: "0 7px" }, MODAL_MS, index * 24);
 		});
 	} else if (effect === "next" || effect === "previous") {
 		enter(root, { opacity: 0.25, translate: effect === "next" ? "9px 0" : "-9px 0" }, UI_MS);
 	} else if (effect === "sheet") {
-		enter(root, { opacity: 0.25, translate: direction > 0 ? "0 12px" : "0 -6px", scale: 0.994 }, MODAL_MS);
+		enter(root, { opacity: 0.25, translate: direction > 0 ? "0 12px" : "0 -6px" }, MODAL_MS);
 		const body = root.querySelector("[data-view-body]");
 		if (body && direction > 0) enter(body, { opacity: 0.35, translate: "0 7px" }, MODAL_MS, 32);
 	} else if (effect === "page" && direction !== 0) {

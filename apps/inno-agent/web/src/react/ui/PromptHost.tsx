@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState } from "react";
-import { AlertTriangle, CheckCircle2, Info } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { ConfirmCard, PromptButton } from "./ConfirmCard.js";
 import { Dialog } from "./Dialog.js";
@@ -93,24 +92,6 @@ export function promptAlert(input: PromptAlertOptions | string): Promise<void> {
 	});
 }
 
-function promptIcon(item: QueueItem) {
-	if (item.kind === "alert") {
-		if (item.danger || item.variant === "danger") {
-			return <AlertTriangle size={20} className="shrink-0 text-[var(--inno-danger)]" />;
-		}
-		if (item.variant === "success") {
-			return <CheckCircle2 size={20} className="shrink-0 text-[var(--inno-success,var(--inno-accent))]" />;
-		}
-		return <Info size={20} className="shrink-0 text-[var(--inno-accent)]" />;
-	}
-	return (
-		<AlertTriangle
-			size={20}
-			className={`shrink-0 ${item.danger ? "text-[var(--inno-danger)]" : "text-[var(--inno-warning,var(--inno-accent))]"}`}
-		/>
-	);
-}
-
 /** Global host rendering imperative `promptConfirm` and `promptAlert` modals. */
 export function PromptHost() {
 	const { t } = useTranslation();
@@ -155,7 +136,6 @@ export function PromptHost() {
 			onClose={() => settleCurrent(false)}
 		>
 			<ConfirmCard
-				icon={promptIcon(current)}
 				title={title}
 				description={<span className="whitespace-pre-line">{current.message}</span>}
 				actions={

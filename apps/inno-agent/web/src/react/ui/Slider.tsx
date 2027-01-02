@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent } from "react";
-import { useReducedMotion } from "motion/react";
+import { useReducedMotionConfig } from "motion/react";
 import { cn } from "./cn.js";
 
 export interface SliderOption<Value extends string> {
@@ -78,7 +78,7 @@ export function Slider<Value extends string>({
 	className = "",
 }: SliderProps<Value>) {
 	const inert = disabled || busy;
-	const reducedMotion = Boolean(useReducedMotion());
+	const reducedMotion = Boolean(useReducedMotionConfig());
 	const arrowGradId = useId();
 	const count = options.length;
 	const optionsKey = options.map((option) => option.value).join("\u0000");

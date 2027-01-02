@@ -1,14 +1,24 @@
 import { forwardRef, type ButtonHTMLAttributes, type MouseEventHandler, type ReactNode } from "react";
+import { X } from "lucide-react";
+import { cn } from "./cn.js";
+import { IconButton } from "./Button.js";
 
-export type PromptButtonVariant = "secondary" | "danger" | "primary";
+export type PromptButtonVariant = "secondary" | "danger" | "primary" | "ghost" | "ghost-danger";
 
-// Follow DESIGN.md: neutral high-contrast primary CTA (--inno-primary-bg/fg) and
-// theme-adaptive foreground (--inno-primary-fg) on solid danger so dark mode
-// (--inno-danger: #f39a92) never pairs light pink with white text.
+// Aligns with DESIGN.md Layer 1 workbench dialogs (crisp outlined Cancel +
+// high-contrast neutral primary CTA + solid accessible danger red, plus quiet
+// far-left ghost / ghost-danger actions for 3-button save sheets).
 const PROMPT_BUTTON_VARIANTS: Record<PromptButtonVariant, string> = {
-	secondary: "bg-[var(--inno-surface-muted)] text-[var(--inno-text)] hover:bg-[var(--inno-border)]",
-	danger: "bg-[var(--inno-danger)] font-medium text-[var(--inno-primary-fg)] transition-opacity hover:opacity-90",
-	primary: "bg-[var(--inno-primary-bg)] font-medium text-[var(--inno-primary-fg)] hover:bg-[var(--inno-primary-bg-hover)]",
+	secondary:
+		"border border-inno-border-strong bg-inno-surface text-inno-text hover:bg-inno-surface-muted",
+	danger:
+		"border border-transparent bg-[var(--inno-danger-solid,#cf3438)] font-medium text-white hover:bg-[var(--inno-danger-solid-hover,#b7272b)]",
+	primary:
+		"border border-transparent bg-inno-primary font-medium text-inno-primary-fg hover:bg-inno-primary-hover",
+	ghost:
+		"border border-transparent bg-transparent px-3 text-inno-text-muted hover:bg-inno-surface-muted hover:text-inno-text",
+	"ghost-danger":
+		"border border-transparent bg-transparent px-3 text-inno-danger hover:bg-inno-danger-bg",
 };
 
 /** Pill-shaped action button shared by confirmation/prompt dialogs. */
@@ -20,7 +30,11 @@ export const PromptButton = forwardRef<
 		<button
 			ref={ref}
 			type={type}
-			className={`inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-full px-5 py-2 text-sm transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${PROMPT_BUTTON_VARIANTS[variant]} ${className}`}
+			className={cn(
+				"inline-flex min-h-[34px] [html[data-ui-scale=compact]_&]:min-h-[30px] cursor-pointer items-center justify-center gap-1.5 rounded-full px-4 text-inno-caption transition-colors duration-[var(--inno-dur-ui)] ease-inno-out focus-visible:outline-none focus-visible:shadow-inno-ring disabled:cursor-not-allowed disabled:opacity-45",
+				PROMPT_BUTTON_VARIANTS[variant],
+				className,
+			)}
 			{...props}
 		>
 			{children}
@@ -29,9 +43,9 @@ export const PromptButton = forwardRef<
 });
 
 /**
- * Unified visual card for prompt/confirmation dialogs, modeled after the
- * risk confirmation modal (rounded-20 surface, leading status icon, clear
- * hierarchy, and pill action buttons).
+ * Unified visual card for confirmation/prompt dialogs: pure neutral surface,
+ * Apple continuous corners (`inno-corner-dialog`), clean typography-first header,
+ * and seamless pill action row (no boxed wireframe icons or heavy divider chrome).
  */
 export function ConfirmCard({
 	icon,
@@ -40,11 +54,13 @@ export function ConfirmCard({
 	description,
 	children,
 	actions,
-	className = "w-[min(460px,88vw)]",
+	className = "w-[min(440px,88vw)]",
 	role,
 	ariaModal,
 	ariaLabel,
 	ariaLabelledBy,
+	onClose,
+	closeLabel,
 	onClick,
 }: {
 	icon?: ReactNode;
@@ -58,6 +74,8 @@ export function ConfirmCard({
 	ariaModal?: boolean;
 	ariaLabel?: string;
 	ariaLabelledBy?: string;
+	onClose?: () => void;
+	closeLabel?: string;
 	onClick?: MouseEventHandler<HTMLDivElement>;
 }) {
 	return (
@@ -66,18 +84,49 @@ export function ConfirmCard({
 			aria-modal={ariaModal}
 			aria-label={ariaLabel}
 			aria-labelledby={ariaLabelledBy}
-			className={`rounded-xl border border-[var(--inno-border)] bg-[var(--inno-surface)] p-6 text-[var(--inno-text)] shadow-[var(--inno-shadow-panel)] ${className}`}
+			className={cn(
+				"relative inno-corner-dialog border border-inno-border bg-inno-surface px-6 pt-5 pb-5 [html[data-ui-scale=compact]_&]:px-5 [html[data-ui-scale=compact]_&]:pt-4 [html[data-ui-scale=compact]_&]:pb-4 text-inno-text shadow-inno-panel",
+				className,
+			)}
 			onClick={onClick}
 		>
-			<div className="mb-3 flex items-center gap-2.5 text-base font-semibold text-[var(--inno-text)]">
-				{icon}
-				<span id={titleId}>{title}</span>
+			{icon ? (
+				<div className="mb-3 flex items-start justify-between gap-3">
+					<div className="shrink-0">{icon}</div>
+					{onClose ? (
+						<IconButton
+							size="xs"
+							shape="pill"
+							aria-label={closeLabel ?? "关闭"}
+							className="-mr-1 -mt-0.5 shrink-0 text-inno-text-subtle"
+							onClick={onClose}
+						>
+							<X size={15} />
+						</IconButton>
+					) : null}
+				</div>
+			) : null}
+			<div className="flex items-center justify-between gap-3">
+				<h3 id={titleId} className="min-w-0 text-base font-semibold leading-snug tracking-[-0.015em] text-inno-text">
+					{title}
+				</h3>
+				{!icon && onClose ? (
+					<IconButton
+						size="xs"
+						shape="pill"
+						aria-label={closeLabel ?? "关闭"}
+						className="-mr-1 shrink-0 text-inno-text-subtle"
+						onClick={onClose}
+					>
+						<X size={15} />
+					</IconButton>
+				) : null}
 			</div>
 			{description ? (
-				<p className="mb-4 text-sm leading-relaxed text-[var(--inno-text-muted)]">{description}</p>
+				<div className="mt-1.5 text-inno-caption leading-relaxed text-inno-text-muted">{description}</div>
 			) : null}
-			{children}
-			{actions ? <div className="mt-5 flex flex-wrap justify-end gap-2.5">{actions}</div> : null}
+			{children ? <div className="mt-4">{children}</div> : null}
+			{actions ? <div className="mt-5 flex flex-wrap justify-end gap-2">{actions}</div> : null}
 		</div>
 	);
 }

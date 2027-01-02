@@ -55,4 +55,17 @@ describe("RollingLabel", () => {
 		expect(enteringText?.textContent).toBe("高");
 		expect(enteringText?.className).not.toContain("max-gradient-class");
 	});
+
+	it("takes the leaving label out of layout flow and clips only vertically so wider leaving text does not prop open or slice", () => {
+		const { container, rerender } = render(<RollingLabel label="XHigh" className="justify-items-center" />);
+		rerender(<RollingLabel label="Max" className="justify-items-center" />);
+
+		const root = container.querySelector(".inno-ui-rolling-label");
+		const leaving = container.querySelector(".inno-ui-rolling-label__item.is-leaving");
+		expect(root?.className).toContain("overflow-y-clip");
+		expect(root?.className).toContain("overflow-x-visible");
+		expect(root?.className).not.toContain("overflow-hidden");
+		expect(leaving?.className).toContain("absolute");
+		expect(leaving?.className).toContain("[grid-area:1/1]");
+	});
 });

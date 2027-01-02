@@ -89,19 +89,12 @@
 	mask-image: none;
 }
 
-/* Suspend the 2-layer corner mask while trace disclosures animate height so
-   Chromium does not recomposite/re-rasterize a full-viewport masked RenderSurface
-   every frame (Chrome 160 A/B cut RasterTask.maxMs from 1.15ms to 0.11ms). */
-.inno-scroll-corner-fade[data-disclosure-animating="true"] {
-	-webkit-mask-image: none;
-	mask-image: none;
-}
-
-/* Straight headers never need top feathering; drop the mask whenever the bottom-right corner is square. */
-:is(.chat-scroll, .inno-feature-page-scroll).inno-scroll-corner-fade,
+/* Chat uses a 10x16px `.conversation-stage::after` corner overlay instead of
+   applying this full-viewport 2-layer mask to `.chat-scroll`. Straight headers
+   never need top feathering; drop the mask whenever the bottom-right corner is square. */
+.inno-feature-page-scroll.inno-scroll-corner-fade,
 .inno-settings-dialog .inno-scroll-corner-fade { --inno-scroll-corner-fade-top: 0px; }
-:is(.app-layout:not(.app-layout--macos), .app-layout--macos-fullscreen) :is(.chat-scroll, .inno-feature-page-scroll).inno-scroll-corner-fade,
-:is(.app-layout--workspace-half, .app-layout--workspace-quarter) .chat-scroll.inno-scroll-corner-fade,
+:is(.app-layout:not(.app-layout--macos), .app-layout--macos-fullscreen) .inno-feature-page-scroll.inno-scroll-corner-fade,
 .inno-settings-dialog .inno-scroll-corner-fade:has(+ :not(:empty)) { -webkit-mask-image: none; mask-image: none; }
 @media (max-width: 440px) {
 	.inno-settings-dialog .inno-scroll-corner-fade { -webkit-mask-image: none; mask-image: none; }
@@ -470,7 +463,7 @@ select:focus-visible {
 	}
 }
 
-@property --inno-conversation-inset { syntax: "<length>"; inherits: false; initial-value: 16px; }
+@property --inno-conversation-composer-height { syntax: "<length>"; inherits: false; initial-value: 0px; }
 .chat-scroll {
 	scrollbar-gutter: stable both-edges;
 	overflow-anchor: none;

@@ -112,7 +112,7 @@ export const Checkbox = forwardRef<HTMLInputElement, CheckboxProps>(function Che
 			type="checkbox"
 			className={cn(
 				"inno-ui-checkbox appearance-none inline-grid place-content-center w-[15px] h-[15px] flex-none",
-				"border border-inno-border-strong rounded bg-inno-surface cursor-pointer bg-center bg-no-repeat bg-[length:11px_11px]",
+				"border border-inno-border-strong rounded-[5px] bg-inno-surface cursor-pointer bg-center bg-no-repeat bg-[length:11px_11px]",
 				"transition-[background-color,border-color,box-shadow] duration-[var(--inno-dur-fast)] ease-inno-out",
 				"[&:hover:not(:disabled):not(:checked):not([aria-checked=true]):not([aria-checked=mixed])]:border-inno-text-subtle",
 				"checked:border-inno-switch-on checked:bg-inno-switch-on",

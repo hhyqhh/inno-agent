@@ -3,20 +3,33 @@ import { describe, expect, it } from "vitest";
 import { readAppCss } from "./read-app-css.test-helper.js";
 
 describe("message actions", () => {
-	it("reveals the timestamp on hover or visible focus within the action row", async () => {
+	it("reveals the timestamp on hover or visible focus via single-property color without layer-promotion prose flicker", async () => {
 		const bubbleTsx = await readFile(new URL("./react/chat/MessageBubble.tsx", import.meta.url), "utf8");
+		const btwItemTsx = await readFile(new URL("./react/btw/BtwExchangeItem.tsx", import.meta.url), "utf8");
 		const actionsClass = bubbleTsx.match(/const USER_MESSAGE_ACTIONS_CLASS =\s*"([^"]+)";/)?.[1] ?? "";
 		const assistantActionsClass = bubbleTsx.match(/const ASSISTANT_MESSAGE_ACTIONS_CLASS =\s*"([^"]+)";/)?.[1] ?? "";
 		const buttonClass = bubbleTsx.match(/const MESSAGE_ACTION_BUTTON_CLASS =\s*"([^"]+)";/)?.[1] ?? "";
 
-		expect(actionsClass).toContain("group-hover/msg:text-inno-text-muted");
-		expect(actionsClass).toContain("has-[:focus-visible]:text-inno-text-muted");
+		for (const rowClass of [actionsClass, assistantActionsClass]) {
+			expect(rowClass).toContain("text-transparent");
+			expect(rowClass).toContain("transition-[color]");
+			expect(rowClass).toContain("duration-0");
+			expect(rowClass).toContain("group-hover/msg:text-inno-text-muted");
+			expect(rowClass).toContain("has-[:focus-visible]:text-inno-text-muted");
+			expect(rowClass).toContain("motion-reduce:transition-none");
+			expect(rowClass).not.toContain("duration-[var(--inno-dur-ui)]");
+			expect(rowClass).not.toContain("opacity-0");
+			expect(rowClass).not.toContain("transition-opacity");
+			expect(rowClass).not.toContain("transition-colors");
+			expect(rowClass).not.toContain("focus-within");
+		}
+		expect(bubbleTsx).not.toContain("group group/msg");
+		expect(btwItemTsx).not.toContain("group group/msg");
 		expect(actionsClass).toContain("top-full");
 		expect(actionsClass).toContain("pt-0.5");
-		expect(actionsClass).not.toContain("focus-within");
-		expect(assistantActionsClass).toContain("group-hover/msg:text-inno-text-muted");
-		expect(assistantActionsClass).toContain("has-[:focus-visible]:text-inno-text-muted");
-		expect(assistantActionsClass).not.toContain("focus-within");
+		expect(btwItemTsx).toContain("transition-[color] duration-0");
+		expect(btwItemTsx).toContain("group-hover/msg:text-inno-text-muted");
+		expect(btwItemTsx).not.toContain("transition-opacity");
 		expect(buttonClass).toContain("transition-[background-color]");
 		expect(buttonClass).not.toMatch(/transition-\[[^\]]*(?<![-\w])color\b/);
 		expect(buttonClass).toContain("enabled:hover:text-inherit");
@@ -33,6 +46,8 @@ describe("message actions", () => {
 		expect(primitivesTsx).toContain("has-[:focus-visible]:opacity-100");
 		expect(primitivesTsx).toContain("has-[:focus-visible]:pointer-events-auto");
 		expect(primitivesTsx).toContain("inno-steer-message-actions-pill inline-flex items-center gap-1 whitespace-nowrap p-0 border-0 bg-transparent shadow-none");
+		const messageRule = css.match(/\.inno-message\s*\{([^}]*)\}/)?.[1] ?? "";
+		expect(messageRule).not.toContain("box-shadow");
 		const settledOverflowRule = css.match(/\.inno-ui-collapsible\[data-state="open"\]\[data-settled="true"\]\s*>\s*\.inno-ui-collapsible-inner\s*\{([^}]*)\}/);
 		expect(settledOverflowRule?.[1]).toContain("overflow: visible");
 	});
@@ -153,7 +168,7 @@ describe("fullscreen preview toolbar layout", () => {
 		expect(grid).toContain("transition: none");
 		expect(appCss).not.toContain("--inno-workspace-drag-offset");
 		// Only the transparent selection layer may skip layout. The canvas stays painted.
-		expect(appCss).toMatch(/:is\(\.workspace-resizing, \.workspace-panel\[data-animate-width\]\) \.inno-pdf-scroll \.textLayer\s*\{\s*content-visibility: hidden;/);
+		expect(appCss).toMatch(/:is\(\.workspace-resizing, \[data-window-layout-resizing\], \.workspace-panel\[inert\], \.workspace-panel\[data-animate-width\]\) \.inno-pdf-scroll \.textLayer\s*\{\s*content-visibility: hidden;/);
 		// Floating PDF/Office toolbar drops its 16px backdrop blur while resizing.
 		expect(appCss).toMatch(/:is\(\.workspace-resizing,\s*\.inno-ui-resizing-columns,\s*\[data-window-resizing\],\s*\[data-window-layout-resizing\]\)\s+\.inno-pdf-toolbar\s*\{[^}]*backdrop-filter:\s*none/);
 	});
@@ -191,6 +206,8 @@ describe("fullscreen preview toolbar layout", () => {
 
 	it("moves the toolbar and body directly while dragging the sidebar", async () => {
 		const css = await readAppCss();
+		expect(css).toContain('.app-layout--sidebar-collapsed > [id="session-sidebar"]');
+		expect(css).not.toMatch(/\.app-layout--sidebar-(?:expanded|collapsed)\s*>\s*:nth-child\(1\)/);
 		const rule = Array.from(css.matchAll(/([^{}]+)\{([^{}]*)\}/g)).find(([, selectors, body]) =>
 			selectors.includes(".inno-ui-resizing-columns .inno-desktop-sidebar-panel") && body.includes("transition: none"));
 		expect(rule?.[1]).toContain(".inno-ui-resizing-columns .inno-desktop-chat-content");
@@ -200,6 +217,11 @@ describe("fullscreen preview toolbar layout", () => {
 		expect(rule?.[1]).toContain(".inno-ui-resizing-columns .inno-window-chrome-divider");
 		expect(rule?.[1]).toContain(".inno-ui-resizing-columns .inno-window-chrome-chat-header > .inno-conversation-header");
 		expect(css).toContain(".inno-desktop-chat-shell.is-sidebar-grid-transitioning");
+		// Reversible drag-collapse preview & regret-restore transitions remain active on both panes while dragging.
+		expect(css).toContain("[data-sidebar-drag-collapsed]");
+		expect(css).toContain("[data-sidebar-drag-restoring]");
+		expect(css).toContain("[data-workspace-drag-collapsed]");
+		expect(css).toContain("[data-workspace-drag-restoring]");
 	});
 
 	it("keeps toolbar and body geometry synchronous throughout native window resizing", async () => {
@@ -292,9 +314,11 @@ describe("fullscreen preview toolbar layout", () => {
 		expect(closed).toContain("transition-delay: var(--inno-dur-modal)");
 	});
 
-	it("skips paginated Word layout during native edge resizing", async () => {
+	it("isolates document styles from sidebar geometry without hiding Word pages", async () => {
 		const css = await readAppCss();
-		expect(css).toMatch(/:is\(\[data-window-resizing\], \[data-window-layout-resizing\]\) \.inno-word-docx \.docx-pages\s*\{[\s\S]*?content-visibility:\s*hidden/);
+		expect(css).toContain('@source not inline("container lg:flex");');
+		expect(css).not.toMatch(/\.inno-word-docx \.docx-pages\s*\{[^}]*content-visibility:\s*hidden/);
+		expect(css).toMatch(/\.inno-desktop-workbench, \.inno-sidebar-view\s*\{[^}]*--sidebar-content-w: initial;[^}]*--sidebar-w: initial;/);
 	});
 });
 
@@ -330,8 +354,9 @@ describe("window resize paint and clip-path guards", () => {
 });
 
 describe("scrollbar corner feathering", () => {
-	it("feathers only the right scrollbar lane at top and bottom corners without dimming body content", async () => {
+	it("feathers the chat scrollbar corner with a tiny overlay instead of a full-viewport mask on .chat-scroll", async () => {
 		const css = await readAppCss();
+		const conversationTsx = await readFile(new URL("./react/chat/ChatConversation.tsx", import.meta.url), "utf8");
 		const cornerRule = css.match(/\.inno-scroll-corner-fade\s*\{([^}]*)\}/)?.[1] ?? "";
 		expect(cornerRule).toContain("--inno-scroll-corner-fade-width: 10px;");
 		expect(cornerRule).toContain("--inno-scroll-corner-fade-size: 16px;");
@@ -340,9 +365,10 @@ describe("scrollbar corner feathering", () => {
 		expect(cornerRule).toContain("var(--inno-scroll-corner-fade-width) 100%");
 		expect(cornerRule).toContain("mask-position: 0 0, 100% 0;");
 		expect(cornerRule).toContain("mask-repeat: no-repeat, no-repeat;");
-		expect(css).toMatch(/\.inno-scroll-corner-fade\[data-disclosure-animating="true"\]\s*\{[^}]*-webkit-mask-image:\s*none;[^}]*mask-image:\s*none;/);
-		expect(css).toMatch(/:is\(\.chat-scroll,\s*\.inno-feature-page-scroll\)\.inno-scroll-corner-fade,\s*\.inno-settings-dialog\s+\.inno-scroll-corner-fade\s*\{[^}]*--inno-scroll-corner-fade-top:\s*0px;/);
-		expect(css).toMatch(/:is\(\.app-layout--workspace-half,\s*\.app-layout--workspace-quarter\)\s+\.chat-scroll\.inno-scroll-corner-fade[\s\S]*?mask-image:\s*none;/);
+		expect(conversationTsx).not.toContain("chat-scroll inno-scroll-corner-fade");
+		expect(conversationTsx).toContain("after:content-none after:pointer-events-none after:absolute after:right-0 after:bottom-0 after:z-10 after:h-4 after:w-2.5 after:[background:linear-gradient(to_bottom,transparent,var(--inno-chat-bg))]");
+		expect(conversationTsx).toContain("[.app-layout--macos:not(.app-layout--macos-fullscreen):not(.app-layout--workspace-half):not(.app-layout--workspace-quarter)_&]:after:content-['']");
+		expect(css).toMatch(/\.inno-feature-page-scroll\.inno-scroll-corner-fade,\s*\.inno-settings-dialog\s+\.inno-scroll-corner-fade\s*\{[^}]*--inno-scroll-corner-fade-top:\s*0px;/);
 		expect(css).toMatch(/\.inno-settings-dialog\s+\.inno-scroll-corner-fade:has\(\+\s*:not\(:empty\)\)[\s\S]*?mask-image:\s*none;/);
 	});
 });
@@ -358,6 +384,21 @@ describe("global default scrollbar styling", () => {
 });
 
 describe("office preview scrollbar alignment", () => {
+	it("reserves gutters only on the inner workbench and Office scrollports", async () => {
+		const css = await readAppCss();
+		expect(css).not.toMatch(/\.inno-feature-page-scroll\s*\{[^}]*scrollbar-gutter:/);
+		for (const [file, host] of [
+			["FeaturePage", "inno-feature-page-scroll"],
+			["office/DocxPreview", "inno-ooxml-host"],
+			["office/PptxPreview", "inno-ooxml-host"],
+		]) {
+			const source = await readFile(new URL(`./react/${file}.tsx`, import.meta.url), "utf8");
+			const classes = source.match(new RegExp(`className="(${host}[^"]*)"`))?.[1];
+			expect(classes).toContain("overflow-hidden");
+			expect(classes).not.toMatch(/inno-stable-scroll|workspace-scroll|inno-centered-scroll/);
+		}
+	});
+
 	it("uses symmetric both-edges scrollbar guttering and themed scrollbars on preview containers", async () => {
 		const css = await readAppCss();
 		const scrollRule = css.match(/\.inno-pdf-scroll,\s*\.inno-ooxml-single-stage,\s*\.inno-ooxml-host > div > div\s*\{([^}]*)\}/)?.[1] ?? "";
@@ -370,6 +411,15 @@ describe("office preview scrollbar alignment", () => {
 });
 
 describe("agent trace timeline row alignment and height stability", () => {
+	it("aligns the last timeline as a unit and keeps composer height changes local to the scroller", async () => {
+		const css = await readAppCss();
+		const last = css.match(/\.chat-scroll\[data-bottom-pinned\] \[data-conversation-content\] > :last-child \.inno-trace-timeline\s*\{([^}]*)\}/)?.[1] ?? "";
+		expect(last).toContain("height: calc-size(auto, round(up, size, 1px))");
+		expect(last).toContain("align-content: end");
+		expect(css).not.toMatch(/\.chat-scroll \[data-conversation-content\] > :last-child \.inno-trace-timeline\s*\{[^}]*align-content:\s*end/);
+		expect(css).toMatch(/@property --inno-conversation-composer-height\s*\{[^}]*inherits:\s*false/);
+	});
+
 	it("flex-centers streaming summaries, preserves tail scroll width, and locks integer single-line row heights", async () => {
 		const css = await readAppCss();
 		const rollRule = css.match(/\.inno-trace-roll,\s*\.inno-trace-roll-static\s*\{([^}]*)\}/)?.[1] ?? "";
@@ -447,12 +497,21 @@ describe("hidden desktop sidebar drag-region guard", () => {
 });
 
 describe("markdown and modal animation layout-stability guards", () => {
-	it("avoids scale() on modal entry keyframes so Markdown prose never snaps at animation end", async () => {
+	it("avoids scale() on modal, popover, and task-card entry keyframes so text never snaps at animation end", async () => {
 		const css = await readAppCss();
 		const modalKeyframes = css.match(/@keyframes\s+inno-modal-panel-in\s*\{([\s\S]*?)\n\}/)?.[1] ?? "";
 		expect(modalKeyframes).toContain("translateY(6px)");
 		expect(modalKeyframes).toContain("translateY(0)");
 		expect(modalKeyframes).not.toContain("scale(");
+
+		const popoverEnter = css.match(/@keyframes\s+inno-popover-enter\s*\{([\s\S]*?)\n\}/)?.[1] ?? "";
+		const popoverExit = css.match(/@keyframes\s+inno-popover-exit\s*\{([\s\S]*?)\n\}/)?.[1] ?? "";
+		const taskDeckRise = css.match(/@keyframes\s+innoTaskDeckRise\s*\{([^}]*\{[^}]*\}[^}]*\{[^}]*\})\s*\}/)?.[1] ?? "";
+		expect(popoverEnter).toContain("translate(");
+		expect(popoverEnter).not.toContain("scale(");
+		expect(popoverExit).not.toContain("scale(");
+		expect(taskDeckRise).toContain("translateY(7px)");
+		expect(taskDeckRise).not.toContain("scale(");
 	});
 
 	it("disables Streamdown's 200px content-visibility placeholder for all code blocks and preserves RTL block spacing", async () => {
@@ -463,6 +522,12 @@ describe("markdown and modal animation layout-stability guards", () => {
 		expect(css).toMatch(/:where\(\.inno-markdown\s*>\s*div\[dir\]:not\(\[data-streamdown="code-block"\]\):not\(:nth-last-child\(1 of \*\)\)\s*>\s*:last-child\)\s*\{[^}]*margin-block-end:\s*1rem/);
 		expect(css).toMatch(/\.inno-markdown\s*>\s*div\[dir\]:not\(\[data-streamdown="code-block"\]\):nth-child\(1 of \*\)\s*>\s*:first-child\s*\{[^}]*margin-top:\s*0/);
 		expect(css).toMatch(/\.inno-markdown\s*>\s*div\[dir\]:not\(\[data-streamdown="code-block"\]\):nth-last-child\(1 of \*\)\s*>\s*:last-child\s*\{[^}]*margin-bottom:\s*0/);
+		expect(css).toMatch(/@layer\s+components\s*\{[\s\S]*?\.inno-markdown-content-block,\s*\.inno-markdown\s+\[data-streamdown="mermaid-block"\]\s*\{[^}]*margin-block:\s*1rem;/);
+		expect(css).not.toMatch(/\.inno-markdown\s+\[data-streamdown="code-block"\]\s*\{[^}]*margin-block:/);
+		expect(css).not.toMatch(/\.inno-markdown\s+\[data-streamdown="mermaid-block"\]\s*\{[^}]*overflow:\s*hidden;[^}]*margin-block:|margin-block:[^}]*overflow:\s*hidden;/);
+		const codeRendererTsx = await readFile(new URL("./react/markdown/EnhancedCodeRenderer.tsx", import.meta.url), "utf8");
+		expect(codeRendererTsx).toContain('className={cn("@container/card my-4"');
+		expect(codeRendererTsx).toContain('<CodeBlockContainer dir="ltr" language={language || "text"} isIncomplete={isIncomplete} className="my-0">');
 		expect(css).toMatch(/\.inno-markdown\s+\[data-streamdown="code-block-actions"\]\s*\{[^}]*-webkit-backdrop-filter:\s*none;[^}]*backdrop-filter:\s*none;/);
 		expect(css).toMatch(/\.inno-markdown,\s*\.inno-markdown-fullscreen\s*\{[^}]*--inno-content-control-size:/);
 		const svgFrameTsx = await readFile(new URL("./react/markdown/SvgPreviewFrame.tsx", import.meta.url), "utf8");
@@ -743,6 +808,19 @@ describe("welcome vertical positioning", () => {
 		expect(css).not.toMatch(/@media\s*\(max-height:\s*745px\)\s*\{\s*\.inno-chat-welcome-layout--brief/);
 		expect(css).not.toMatch(/@media\s*\(max-width:\s*730px\)\s*\{\s*\.inno-chat-welcome-layout--brief/);
 	});
+
+	it("uses reversible parallax hover transitions without stroke-erasing redraws or sheen sweeps", async () => {
+		const homeCss = await readFile(new URL("./styles/home.css", import.meta.url), "utf8");
+		expect(homeCss).not.toContain("innoWelcomeStrokeRedraw");
+		expect(homeCss).not.toContain("innoWelcomeTriangleBreath");
+		expect(homeCss).not.toContain("innoWelcomeTwinkle");
+		expect(homeCss).not.toContain("inno-welcome-mark-sheen");
+		expect(homeCss).not.toContain("inno-welcome-accent-sheen");
+		expect(homeCss).toContain(".inno-welcome-mark:hover .inno-welcome-mark-facet");
+		expect(homeCss).toContain(".inno-welcome-mark:hover .inno-welcome-mark-star");
+		expect(homeCss).toContain(".inno-welcome-mark:hover + span .inno-welcome-accent-line");
+		expect(homeCss).toContain(".inno-welcome-accent:hover .inno-welcome-accent-line");
+	});
 });
 
 describe("desktop narrow-window workspace width", () => {
@@ -799,18 +877,18 @@ describe("smart-input placeholder selection visibility", () => {
 });
 
 describe("conversation minimap inset alignment", () => {
-	it("interpolates a non-inheriting inset variable gated on 800px and visible minimap overflow", async () => {
+	it("keeps the same 16px inset for messages and composer regardless of minimap visibility", async () => {
 		const baseCss = await readFile(new URL("./styles/base.css", import.meta.url), "utf8");
 		const conversationTsx = await readFile(new URL("./react/chat/ChatConversation.tsx", import.meta.url), "utf8");
 		const minimapTsx = await readFile(new URL("./react/ConversationMinimap.tsx", import.meta.url), "utf8");
 
-		expect(baseCss).toMatch(/@property --inno-conversation-inset\s*\{[^}]*syntax:\s*"<length>"[^}]*inherits:\s*false[^}]*initial-value:\s*16px/);
-		expect(conversationTsx).toContain("group/conversation-stage");
-		expect(conversationTsx).toContain("@min-[800px]/conversation-stage:group-has-[>[data-minimap-visible]]/conversation-stage:[--inno-conversation-inset:48px]");
-		expect(conversationTsx).toContain("motion-safe:transition-[--inno-conversation-inset]");
-		expect(conversationTsx).not.toContain("@min-[800px]/conversation-stage:px-12");
-		expect(conversationTsx).not.toContain("@min-[800px]/conversation-stage:w-[calc(100%-6rem)]");
-		expect(minimapTsx).toContain('data-minimap-visible={hasOverflow ? "true" : undefined}');
+		expect(baseCss).not.toContain("@property --inno-conversation-inset");
+		expect(conversationTsx.match(/\[--inno-conversation-inset:[^\]]+\]/g)).toEqual(["[--inno-conversation-inset:16px]"]);
+		expect(conversationTsx).not.toContain("data-minimap-visible");
+		expect(conversationTsx).toMatch(/chat-scroll [^"]*px-\[var\(--inno-conversation-inset\)\]/);
+		expect(conversationTsx).toMatch(/inno-conversation-composer-layer [^"]*px-\[var\(--inno-conversation-inset\)\]/);
+		expect(conversationTsx).toMatch(/inno-conversation-composer-content [^"]*mx-auto w-full max-w-6xl/);
+		expect(minimapTsx).toMatch(/conversation-minimap [^"]*absolute [^"]*left-0 [^"]*w-\[var\(--inno-conversation-inset\)\]/);
 		expect(minimapTsx).toContain("@min-[800px]/conversation-stage:visible");
 		expect(minimapTsx).not.toContain("@min-[42rem]/conversation-stage");
 	});

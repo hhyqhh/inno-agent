@@ -2,7 +2,7 @@ import { forwardRef, type ButtonHTMLAttributes, type ReactNode } from "react";
 import { cn, cva } from "./cn.js";
 import { Tooltip, type TooltipTier } from "./Tooltip.js";
 
-export type ButtonVariant = "primary" | "secondary" | "ghost" | "danger" | "link";
+export type ButtonVariant = "primary" | "brand" | "secondary" | "ghost" | "danger" | "link";
 export type ButtonSize = "compact" | "xs" | "sm" | "md";
 export type ButtonShape = "default" | "pill";
 
@@ -27,6 +27,10 @@ const buttonVariants = cva(
 				primary: [
 					"inno-primary-button border-transparent bg-inno-primary text-inno-primary-fg shadow-inno-soft",
 					"enabled:hover:bg-inno-primary-hover enabled:hover:text-inno-primary-fg enabled:hover:shadow-[0_2px_8px_rgba(15,23,42,0.12)]",
+				],
+				brand: [
+					"inno-brand-button border-transparent [background:var(--inno-brand-btn-bg)] text-white shadow-[var(--inno-brand-btn-shadow)]",
+					"enabled:hover:[background:var(--inno-brand-btn-bg-hover)] enabled:hover:text-white enabled:hover:shadow-[var(--inno-brand-btn-shadow-hover)]",
 				],
 				secondary: [
 					"inno-secondary-button border-inno-border bg-inno-surface text-inno-text-muted",

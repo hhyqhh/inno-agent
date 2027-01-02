@@ -10,12 +10,47 @@
 /* Opposite edges of the track carry broad, overlapping pools of color.
    Both ellipses fade before the tile boundary so the loop has no visible seam. */
 :root {
+	/* Apple continuous corners (squircle / superellipse) progressive enhancement.
+	   Fallback radii render cleanly in engines without corner-shape; Chromium/Electron
+	   upgrades to concentric superellipse curves without JS or clip-path hacks. */
+	--inno-radius-sm: 8px;
+	--inno-radius-md: 10px;
+	--inno-radius-card: 18px;
+	--inno-radius-dialog: 18px;
+	--inno-corner-sm: round;
+	--inno-corner-md: round;
+	--inno-corner-card: round;
+	--inno-corner-dialog: round;
+
+	/* Shared focus-surface tokens (light fallback when data-theme is unset). */
+	--inno-shadow-card: 0 8px 28px -12px rgba(15, 23, 42, 0.08), 0 1px 3px rgba(15, 23, 42, 0.04);
+	--inno-focus-card-wash:
+		radial-gradient(ellipse 68% 115% at 0 0, color-mix(in srgb, #6b93ff 12%, transparent), transparent),
+		radial-gradient(ellipse 64% 100% at 100% 0, color-mix(in srgb, #584cff 8%, transparent), transparent);
+	--inno-brand-btn-bg: linear-gradient(120deg, #4783ff, #4265f6);
+	--inno-brand-btn-bg-hover: linear-gradient(120deg, #548eff, #4e70ff);
+	--inno-brand-btn-shadow: 0 3px 10px -2px rgba(64, 106, 245, 0.28);
+	--inno-brand-btn-shadow-hover: 0 4px 14px -2px rgba(64, 106, 245, 0.36);
+
 	--inno-slider-aurora-base: #5056cb;
 	--inno-slider-aurora-blue: #409ef3;
 	--inno-slider-aurora-violet: #9972ed;
 	--inno-slider-aurora:
 		radial-gradient(ellipse 34% 155% at 35% 105%, var(--inno-slider-aurora-blue) 8%, transparent 100%),
 		radial-gradient(ellipse 32% 165% at 67% -5%, var(--inno-slider-aurora-violet) 8%, transparent 100%);
+}
+
+@supports (corner-shape: superellipse(1.5)) {
+	:root {
+		--inno-radius-sm: 10px;
+		--inno-radius-md: 12px;
+		--inno-radius-card: 22px;
+		--inno-radius-dialog: 20px;
+		--inno-corner-sm: superellipse(1.5);
+		--inno-corner-md: superellipse(1.5);
+		--inno-corner-card: superellipse(1.6);
+		--inno-corner-dialog: superellipse(1.55);
+	}
 }
 
 /* ─── Light (default) ─── */
@@ -55,8 +90,18 @@
 	/* Keep >= 4.5:1 WCAG AA contrast on #dde3ea, #f1f4f9, #f8fafd, #e9eef6, #f7f7f8. */
 	--inno-warning: #9a5200;
 	--inno-danger: #be1f1c;
+	--inno-danger-solid: #cf3438;
+	--inno-danger-solid-hover: #b7272b;
 	--inno-shadow-soft: 0 1px 2px rgba(60, 64, 67, 0.06), 0 8px 24px rgba(60, 64, 67, 0.08);
+	--inno-shadow-card: 0 8px 28px -12px rgba(15, 23, 42, 0.08), 0 1px 3px rgba(15, 23, 42, 0.04);
 	--inno-shadow-panel: 0 0 0 1px rgba(60, 64, 67, 0.08), 0 0 6px rgba(60, 64, 67, 0.08), 0 2px 6px rgba(60, 64, 67, 0.08);
+	--inno-focus-card-wash:
+		radial-gradient(ellipse 68% 115% at 0 0, color-mix(in srgb, var(--inno-brand-1) 12%, transparent), transparent),
+		radial-gradient(ellipse 64% 100% at 100% 0, color-mix(in srgb, var(--inno-brand-2) 8%, transparent), transparent);
+	--inno-brand-btn-bg: linear-gradient(120deg, #4783ff, #4265f6);
+	--inno-brand-btn-bg-hover: linear-gradient(120deg, #548eff, #4e70ff);
+	--inno-brand-btn-shadow: 0 3px 10px -2px rgba(64, 106, 245, 0.28);
+	--inno-brand-btn-shadow-hover: 0 4px 14px -2px rgba(64, 106, 245, 0.36);
 	--inno-ring: 0 0 0 3px rgba(11, 87, 208, 0.14);
 	--inno-scrollbar-thumb: rgba(60, 64, 67, 0.16);
 	--inno-scrollbar-thumb-hover: rgba(60, 64, 67, 0.28);
@@ -220,8 +265,18 @@
 	--inno-success: #8bd3a0;
 	--inno-warning: #f7bd55;
 	--inno-danger: #f39a92;
+	--inno-danger-solid: #d94347;
+	--inno-danger-solid-hover: #e55559;
 	--inno-shadow-soft: 0 1px 2px rgba(0, 0, 0, 0.28), 0 8px 24px rgba(0, 0, 0, 0.24);
+	--inno-shadow-card: 0 10px 30px -12px rgba(0, 0, 0, 0.44), 0 1px 3px rgba(0, 0, 0, 0.24);
 	--inno-shadow-panel: 0 6px 20px rgba(0, 0, 0, 0.16);
+	--inno-focus-card-wash:
+		radial-gradient(ellipse 68% 115% at 0 0, color-mix(in srgb, var(--inno-brand-1) 14%, transparent), transparent),
+		radial-gradient(ellipse 64% 100% at 100% 0, color-mix(in srgb, var(--inno-brand-2) 11%, transparent), transparent);
+	--inno-brand-btn-bg: linear-gradient(120deg, #4d87ff, #506ef8);
+	--inno-brand-btn-bg-hover: linear-gradient(120deg, #5c93ff, #607cff);
+	--inno-brand-btn-shadow: 0 3px 10px -2px rgba(40, 82, 224, 0.42);
+	--inno-brand-btn-shadow-hover: 0 4px 14px -2px rgba(56, 98, 240, 0.52);
 	--inno-shadow-composer: 0 1px 2px rgba(0, 0, 0, 0.24);
 	--inno-ring: 0 0 0 3px rgba(174, 203, 250, 0.28);
 	--inno-scrollbar-thumb: rgba(232, 234, 237, 0.18);
@@ -346,6 +401,92 @@
 	--inno-qq-scarf: #f67878;
 }
 
+/* Permission approval card per-scenario accent palette (DESIGN.md local exception). */
+:root .inno-permission-card {
+	--inno-perm-tone: #5289ff;
+	--inno-perm-ink: #2952cc;
+	--inno-perm-btn-bg: #3567e9;
+	--inno-perm-btn-hover: #2956d6;
+	--inno-perm-btn-shadow: color-mix(in srgb, #3567e9 34%, transparent);
+	--inno-perm-border: color-mix(in srgb, var(--inno-perm-tone) 16%, var(--inno-border));
+	--inno-perm-soft-bg: color-mix(in srgb, var(--inno-perm-tone) 5%, var(--inno-surface-muted));
+	--inno-perm-glow: radial-gradient(ellipse 62% 115% at 0 0, color-mix(in srgb, var(--inno-perm-tone) 13%, transparent), transparent);
+	--inno-perm-badge-bg: color-mix(in srgb, var(--inno-perm-tone) 12%, var(--inno-surface));
+	--inno-perm-danger-soft-bg: color-mix(in srgb, #f26462 11%, var(--inno-surface));
+	--inno-perm-danger-soft-hover: color-mix(in srgb, #f26462 18%, var(--inno-surface));
+}
+:root .inno-permission-card[data-perm-kind="read"] {
+	--inno-perm-tone: #15b99b;
+	--inno-perm-ink: #087563;
+	--inno-perm-btn-bg: #07836f;
+	--inno-perm-btn-hover: #066f5e;
+	--inno-perm-btn-shadow: color-mix(in srgb, #07836f 34%, transparent);
+}
+:root .inno-permission-card[data-perm-kind="computer"] {
+	--inno-perm-tone: #0ea5e9;
+	--inno-perm-ink: #0369a1;
+	--inno-perm-btn-bg: #0284c7;
+	--inno-perm-btn-hover: #0369a1;
+	--inno-perm-btn-shadow: color-mix(in srgb, #0284c7 34%, transparent);
+}
+:root .inno-permission-card[data-perm-kind="skill"] {
+	--inno-perm-tone: #9666f5;
+	--inno-perm-ink: #6130bd;
+	--inno-perm-btn-bg: #7850d4;
+	--inno-perm-btn-hover: #6740c2;
+	--inno-perm-btn-shadow: color-mix(in srgb, #7850d4 34%, transparent);
+}
+:root .inno-permission-card[data-perm-kind="overwrite"] {
+	--inno-perm-tone: #f69e2c;
+	--inno-perm-ink: #934506;
+	--inno-perm-btn-bg: #b35a08;
+	--inno-perm-btn-hover: #9a4c07;
+	--inno-perm-btn-shadow: color-mix(in srgb, #b35a08 32%, transparent);
+}
+:root .inno-permission-card[data-perm-kind="danger"] {
+	--inno-perm-tone: #f26462;
+	--inno-perm-ink: #ba343e;
+	--inno-perm-btn-bg: #cf4044;
+	--inno-perm-btn-hover: #b83236;
+	--inno-perm-btn-shadow: color-mix(in srgb, #cf4044 36%, transparent);
+}
+:root[data-theme="dark"] .inno-permission-card {
+	--inno-perm-ink: #93c5fd;
+	--inno-perm-btn-bg: #3b6ff0;
+	--inno-perm-btn-hover: #4e80f5;
+	--inno-perm-border: color-mix(in srgb, var(--inno-perm-tone) 22%, var(--inno-border));
+	--inno-perm-soft-bg: color-mix(in srgb, var(--inno-perm-tone) 6%, var(--inno-surface-muted));
+	--inno-perm-glow: radial-gradient(ellipse 62% 115% at 0 0, color-mix(in srgb, var(--inno-perm-tone) 17%, transparent), transparent);
+	--inno-perm-badge-bg: color-mix(in srgb, var(--inno-perm-tone) 18%, var(--inno-surface));
+	--inno-perm-danger-soft-bg: color-mix(in srgb, #f26462 16%, var(--inno-surface));
+	--inno-perm-danger-soft-hover: color-mix(in srgb, #f26462 24%, var(--inno-surface));
+}
+:root[data-theme="dark"] .inno-permission-card[data-perm-kind="read"] {
+	--inno-perm-ink: #77f3cf;
+	--inno-perm-btn-bg: #0a8f79;
+	--inno-perm-btn-hover: #0fa38a;
+}
+:root[data-theme="dark"] .inno-permission-card[data-perm-kind="computer"] {
+	--inno-perm-ink: #7dd3fc;
+	--inno-perm-btn-bg: #0284c7;
+	--inno-perm-btn-hover: #0ea5e9;
+}
+:root[data-theme="dark"] .inno-permission-card[data-perm-kind="skill"] {
+	--inno-perm-ink: #d8b4fe;
+	--inno-perm-btn-bg: #7c56d9;
+	--inno-perm-btn-hover: #8d69e3;
+}
+:root[data-theme="dark"] .inno-permission-card[data-perm-kind="overwrite"] {
+	--inno-perm-ink: #fcd34d;
+	--inno-perm-btn-bg: #b9600a;
+	--inno-perm-btn-hover: #cf6d10;
+}
+:root[data-theme="dark"] .inno-permission-card[data-perm-kind="danger"] {
+	--inno-perm-ink: #fca5a5;
+	--inno-perm-btn-bg: #d9484c;
+	--inno-perm-btn-hover: #e55b5f;
+}
+
 /* Tailwind variants follow the app's effective appearance and motion settings. */
 @custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
 @custom-variant motion-reduce (&:where([data-effective-motion="reduce"], [data-effective-motion="reduce"] *));
@@ -391,6 +532,7 @@
 	--color-inno-settings-control: var(--inno-settings-control-bg);
 	--color-inno-settings-divider: var(--inno-settings-divider);
 	--shadow-inno-soft: var(--inno-shadow-soft);
+	--shadow-inno-card: var(--inno-shadow-card);
 	--shadow-inno-panel: var(--inno-shadow-panel);
 	--shadow-inno-ring: var(--inno-ring);
 	--shadow-inno-settings-control: var(--inno-settings-control-shadow);
@@ -420,4 +562,27 @@
 	--color-accent: var(--accent);
 	--color-accent-foreground: var(--accent-foreground);
 	--color-destructive: var(--destructive);
+}
+
+/* Concentric Apple continuous-corner utilities (never apply to rounded-full pills/circles). */
+@utility inno-corner-sm {
+	border-radius: var(--inno-radius-sm);
+	corner-shape: var(--inno-corner-sm);
+}
+@utility inno-corner-md {
+	border-radius: var(--inno-radius-md);
+	corner-shape: var(--inno-corner-md);
+}
+@utility inno-corner-card {
+	border-radius: var(--inno-radius-card);
+	corner-shape: var(--inno-corner-card);
+}
+@utility inno-corner-card-t {
+	border-top-left-radius: var(--inno-radius-card);
+	border-top-right-radius: var(--inno-radius-card);
+	corner-shape: var(--inno-corner-card);
+}
+@utility inno-corner-dialog {
+	border-radius: var(--inno-radius-dialog);
+	corner-shape: var(--inno-corner-dialog);
 }

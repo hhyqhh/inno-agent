@@ -1,5 +1,5 @@
 import { memo, useEffect, useId, useRef } from "react";
-import { useReducedMotion } from "motion/react";
+import { useReducedMotionConfig } from "motion/react";
 import { cn } from "./cn.js";
 
 const CYCLE_DURATION_MS = 5200;
@@ -127,7 +127,18 @@ function sampleCurve(segments: readonly CubicSegment[]): { at: (k: number) => Po
 	const lengths: number[] = [0];
 	for (const seg of segments) {
 		for (let j = 1; j <= CURVE_SAMPLES_PER_SEG; j++) {
-			const q = splitCubic(seg, j / CURVE_SAMPLES_PER_SEG)[0][3];
+			// Sample the cubic directly. Splitting it here creates two unused
+			// curve segments and six temporary points per sample.
+			const t = j / CURVE_SAMPLES_PER_SEG;
+			const u = 1 - t;
+			const a = u * u * u;
+			const b = 3 * u * u * t;
+			const c = 3 * u * t * t;
+			const d = t * t * t;
+			const q: Point2D = [
+				a * seg[0][0] + b * seg[1][0] + c * seg[2][0] + d * seg[3][0],
+				a * seg[0][1] + b * seg[1][1] + c * seg[2][1] + d * seg[3][1],
+			];
 			const last = points[points.length - 1]!;
 			length += Math.hypot(q[0] - last[0], q[1] - last[1]);
 			lengths.push(length);
@@ -397,12 +408,66 @@ function computeSatinPose(t: number): readonly WorkingLogoPathFrame[] {
 
 const INITIAL_FRAME = computeSatinPose(0);
 
+// A long task can display several marks at once. Their ribbon geometry is
+// identical, so compute it once per display frame for all visible instances.
+type PaintLogo = (frame: readonly WorkingLogoPathFrame[]) => void;
+const visibleLogos = new Set<PaintLogo>();
+let logoFrame: number | null = null;
+let logoTime = 0;
+let lastLogoTick = 0;
+
+function tickLogos(now: number) {
+	logoFrame = null;
+	if (document.hidden || !visibleLogos.size) return;
+	logoTime = (logoTime + Math.max(0, now - lastLogoTick)) % CYCLE_DURATION_MS;
+	lastLogoTick = now;
+	const pose = computeSatinPose(logoTime / CYCLE_DURATION_MS);
+	for (const paint of visibleLogos) paint(pose);
+	logoFrame = requestAnimationFrame(tickLogos);
+}
+
+function syncLogoPlayback() {
+	if (document.hidden || !visibleLogos.size) {
+		if (logoFrame !== null) cancelAnimationFrame(logoFrame);
+		logoFrame = null;
+	} else if (logoFrame === null) {
+		lastLogoTick = performance.now();
+		logoFrame = requestAnimationFrame(tickLogos);
+	}
+}
+
+function observeLogo(svg: SVGSVGElement, paint: PaintLogo) {
+	let disposed = false;
+	const setVisible = (visible: boolean) => {
+		if (visible) {
+			if (!visibleLogos.size) document.addEventListener("visibilitychange", syncLogoPlayback);
+			visibleLogos.add(paint);
+		} else if (visibleLogos.delete(paint) && !visibleLogos.size) {
+			document.removeEventListener("visibilitychange", syncLogoPlayback);
+		}
+		syncLogoPlayback();
+	};
+	const observer = typeof IntersectionObserver === "function"
+		? new IntersectionObserver((entries) => {
+			// A queued observation may still arrive after disconnect.
+			if (!disposed && entries.length) setVisible(entries[entries.length - 1].isIntersecting);
+		})
+		: null;
+	if (observer) observer.observe(svg);
+	else setVisible(true);
+	return () => {
+		disposed = true;
+		observer?.disconnect();
+		setVisible(false);
+	};
+}
+
 /**
  * Animated satin ribbon `/A <-> ∞` working mark, updating 9 SVG `<path>`
  * elements directly inside one rAF loop without React re-renders.
  */
 export const WorkingLogo = memo(function WorkingLogo({ className = "" }: { className?: string }) {
-	const reduceMotion = useReducedMotion();
+	const reduceMotion = useReducedMotionConfig();
 	const rawId = useId();
 	const gradientPrefix = `inno-satin-${rawId.replace(/:/g, "")}`;
 	const oceanId = `${gradientPrefix}-ocean`;
@@ -416,65 +481,23 @@ export const WorkingLogo = memo(function WorkingLogo({ className = "" }: { class
 		const pathNodes = Array.from(svg.querySelectorAll("path"));
 		if (pathNodes.length !== INITIAL_FRAME.length) return;
 
-		const applyFrame = (frame: readonly WorkingLogoPathFrame[]) => {
+		let previous: readonly WorkingLogoPathFrame[] | undefined;
+		const applyFrame: PaintLogo = (frame) => {
 			for (let i = 0; i < pathNodes.length; i++) {
 				const node = pathNodes[i]!;
 				const next = frame[i]!;
-				if (next.o > 0 && next.d) {
+				const last = previous?.[i];
+				if (next.o > 0 && next.d && (!last?.o || last.d !== next.d)) {
 					node.setAttribute("d", next.d);
 				}
-				node.setAttribute("opacity", String(next.o));
+				if (last?.o !== next.o) node.setAttribute("opacity", String(next.o));
 			}
-		};
-
-		if (reduceMotion || typeof requestAnimationFrame !== "function") {
-			applyFrame(INITIAL_FRAME);
-			return;
-		}
-
-		let elapsed = 0;
-		let last = typeof performance !== "undefined" ? performance.now() : 0;
-		let frameId: number | null = null;
-
-		const tick = (now: number) => {
-			frameId = null;
-			if (typeof document !== "undefined" && document.hidden) return;
-			elapsed += Math.max(0, now - last);
-			last = now;
-			applyFrame(computeSatinPose((elapsed % CYCLE_DURATION_MS) / CYCLE_DURATION_MS));
-			frameId = requestAnimationFrame(tick);
-		};
-
-		const start = () => {
-			if (frameId !== null) return;
-			if (typeof document !== "undefined" && document.hidden) return;
-			last = typeof performance !== "undefined" ? performance.now() : 0;
-			frameId = requestAnimationFrame(tick);
-		};
-
-		const stop = () => {
-			if (frameId !== null) {
-				cancelAnimationFrame(frameId);
-				frameId = null;
-			}
-		};
-
-		const onVisibilityChange = () => {
-			if (document.hidden) stop();
-			else start();
+			previous = frame;
 		};
 
 		applyFrame(INITIAL_FRAME);
-		start();
-		if (typeof document !== "undefined") {
-			document.addEventListener("visibilitychange", onVisibilityChange);
-		}
-		return () => {
-			stop();
-			if (typeof document !== "undefined") {
-				document.removeEventListener("visibilitychange", onVisibilityChange);
-			}
-		};
+		if (reduceMotion || typeof requestAnimationFrame !== "function") return;
+		return observeLogo(svg, applyFrame);
 	}, [reduceMotion]);
 
 	return (

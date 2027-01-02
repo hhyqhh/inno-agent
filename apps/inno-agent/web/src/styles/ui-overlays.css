@@ -47,21 +47,9 @@
 }
 
 /* Global body-class cursor lock & layout transition freeze while dragging splitters */
-.inno-ui-resizing-columns,
-.inno-ui-resizing-columns * {
-	cursor: col-resize !important;
-	user-select: none !important;
-}
-
-.inno-ui-resizing-rows,
-.inno-ui-resizing-rows * {
-	cursor: row-resize !important;
-	user-select: none !important;
-}
-
-.inno-ui-resizing-columns iframe {
-	pointer-events: none !important;
-}
+.inno-ui-resizing-columns, .inno-ui-resizing-columns * { cursor: col-resize !important; user-select: none !important; }
+.inno-ui-resizing-rows, .inno-ui-resizing-rows * { cursor: row-resize !important; user-select: none !important; }
+.inno-ui-resizing-columns iframe { pointer-events: none !important; }
 
 .inno-ui-resizing-columns .app-layout--desktop > .inno-desktop-sidebar,
 .inno-ui-resizing-columns .app-layout--desktop > .inno-desktop-chat-shell,
@@ -74,16 +62,27 @@
 .inno-ui-resizing-columns .inno-window-chrome-chat-header > .inno-conversation-header {
 	transition: none !important;
 }
+.inno-ui-resizing-columns .app-layout--desktop:is(.app-layout--chat, .app-layout--notebook).app-layout--sidebar-expanded .inno-desktop-sidebar-panel.is-pinned:not([data-drag-collapsed="true"]) { clip-path: inset(0 -8px 0 0); }
+.app-layout--desktop:is(.app-layout--chat, .app-layout--notebook) .inno-desktop-sidebar-panel.is-pinned.is-visible[data-drag-collapsed="true"] { clip-path: inset(0 100% 0 0); opacity: 0; }
+.inno-desktop-sidebar-panel.is-pinned[data-drag-collapsed="true"] > .inno-sidebar-scope { transform: translate3d(-10px, 0, 0); }
+.inno-desktop-sidebar-panel.is-preview.is-visible[data-drag-collapsed="true"] { opacity: 0; translate: -12px 0; }
+.app-layout--desktop:is(.app-layout--chat, .app-layout--notebook) .inno-desktop-sidebar-panel.is-pinned.is-collapsing[data-drag-collapsed="true"] { animation: none; transition: clip-path 220ms cubic-bezier(0.4, 0, 0.2, 1), opacity 160ms ease-out; }
+.app-layout--desktop:is(.app-layout--chat, .app-layout--notebook) .inno-desktop-sidebar-panel.is-pinned.is-collapsing[data-drag-collapsed="true"] > .inno-sidebar-scope { animation: none; transition: transform 220ms cubic-bezier(0.4, 0, 0.2, 1); }
+:root:not([data-effective-motion="reduce"]) .inno-ui-resizing-columns .app-layout--desktop:is([data-sidebar-drag-collapsed], [data-sidebar-drag-restoring]) > :is(.inno-desktop-chat-shell, .inno-window-chrome--chat-grid) { transition: grid-template-columns 220ms cubic-bezier(0.4, 0, 0.2, 1) !important; }
+:root:not([data-effective-motion="reduce"]) .inno-ui-resizing-columns .inno-desktop-sidebar-panel.is-pinned:is([data-drag-collapsed="true"], [data-drag-restoring="true"]) { transition: clip-path 220ms cubic-bezier(0.4, 0, 0.2, 1), opacity 160ms ease-out !important; }
+:root:not([data-effective-motion="reduce"]) .inno-ui-resizing-columns .inno-desktop-sidebar-panel.is-pinned:is([data-drag-collapsed="true"], [data-drag-restoring="true"]) > .inno-sidebar-scope { transition: transform 220ms cubic-bezier(0.4, 0, 0.2, 1) !important; }
+:root:not([data-effective-motion="reduce"]) .inno-ui-resizing-columns .inno-desktop-sidebar-panel.is-preview:is([data-drag-collapsed="true"], [data-drag-restoring="true"]) { transition: opacity var(--inno-dur-ui) ease-out, translate var(--inno-dur-ui) ease-out !important; }
 
 /* ─── Overlay & Modal Keyframes ─── */
+/* Translate + opacity only (no scale): avoids subpixel text snap on layer demotion. */
 @keyframes inno-popover-enter {
-	from { opacity: 0; transform: translate(var(--inno-popover-shift-x, 0px), var(--inno-popover-shift-y, 6px)) scale(0.96); }
-	to { opacity: 1; transform: translate(0, 0) scale(1); }
+	from { opacity: 0; transform: translate(var(--inno-popover-shift-x, 0px), var(--inno-popover-shift-y, 6px)); }
+	to { opacity: 1; transform: translate(0, 0); }
 }
 
 @keyframes inno-popover-exit {
-	from { opacity: 1; transform: translate(0, 0) scale(1); }
-	to { opacity: 0; transform: translate(var(--inno-popover-shift-x, 0px), var(--inno-popover-shift-y, 6px)) scale(0.97); }
+	from { opacity: 1; transform: translate(0, 0); }
+	to { opacity: 0; transform: translate(var(--inno-popover-shift-x, 0px), var(--inno-popover-shift-y, 6px)); }
 }
 
 @keyframes inno-tooltip-enter {

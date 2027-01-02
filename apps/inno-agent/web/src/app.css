@@ -1,9 +1,5 @@
-/* Entry stylesheet for InnoAgent Web UI.
- * Keep this file as an import-only manifest: do not append feature rules here.
- * Styling rule: all feature/component stylesheets live under ./styles/ and are
- * imported here in explicit cascade order (with ./themes.css as the sole global
- * theme token sheet). Do not co-locate CSS files inside ./react/.
- */
+/* Import-only manifest in cascade order. Keep feature styles in ./styles/
+ * and global tokens in ./themes.css. */
 @import "streamdown/styles.css";
 @import "katex/dist/katex.min.css";
 @import "remark-github-blockquote-alert/alert.css";
@@ -28,3 +24,8 @@
 @source "../../../../node_modules/@streamdown/math/dist/*.js";
 @source "../../../../node_modules/@streamdown/mermaid/dist/*.js";
 @source "../../../../node_modules/@streamdown/cjk/dist/*.js";
+
+/* Plain identifiers and negative test fixtures otherwise emit unused viewport
+ * breakpoints that invalidate the entire document during wide window drags.
+ * Panel layouts use @container queries, which are separate utilities. */
+@source not inline("container lg:flex");

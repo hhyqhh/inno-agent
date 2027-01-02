@@ -1,4 +1,4 @@
-import { lazy, Suspense } from "react";
+import { Suspense } from "react";
 import { useTranslation } from "react-i18next";
 import type { AppPage } from "../stores/app-store.js";
 import {
@@ -8,6 +8,7 @@ import {
 	NotebookPageBodySkeleton,
 	PanelErrorBoundary,
 	PluginsBodySkeleton,
+	retryableLazy,
 	Skeleton,
 	SkillsBodySkeleton,
 	WORKBENCH_PAGE_SCROLL_CLASS,
@@ -15,11 +16,11 @@ import {
 	WORKBENCH_PAGE_STICKY_TOPBAR_CLASS,
 } from "./ui/index.js";
 
-const Notebook = lazy(() => import("./Notebook.js").then((mod) => ({ default: mod.Notebook })));
-const JobsPanel = lazy(() => import("./JobsPanel.js").then((mod) => ({ default: mod.JobsPanel })));
-const LearnerProfilePanel = lazy(() => import("./LearnerProfilePanel.js").then((mod) => ({ default: mod.LearnerProfilePanel })));
-const SkillsPanel = lazy(() => import("./SkillsPanel.js").then((mod) => ({ default: mod.SkillsPanel })));
-const PluginsPanel = lazy(() => import("./PluginsPanel.js").then((mod) => ({ default: mod.PluginsPanel })));
+const Notebook = retryableLazy(() => import("./Notebook.js").then((mod) => ({ default: mod.Notebook })));
+const JobsPanel = retryableLazy(() => import("./JobsPanel.js").then((mod) => ({ default: mod.JobsPanel })));
+const LearnerProfilePanel = retryableLazy(() => import("./LearnerProfilePanel.js").then((mod) => ({ default: mod.LearnerProfilePanel })));
+const SkillsPanel = retryableLazy(() => import("./SkillsPanel.js").then((mod) => ({ default: mod.SkillsPanel })));
+const PluginsPanel = retryableLazy(() => import("./PluginsPanel.js").then((mod) => ({ default: mod.PluginsPanel })));
 
 export type FeaturePageId = Exclude<AppPage, "chat">;
 

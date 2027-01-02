@@ -9,7 +9,7 @@ export type FeaturePageId = Exclude<AppPage, "chat">;
 type PreloadableModuleId = FeaturePageId | "settings" | "search";
 
 const MODULE_LOADERS: Record<PreloadableModuleId, () => Promise<unknown>> = {
-	notebook: () => import("./Notebook.js"),
+	notebook: () => Promise.all([import("./Notebook.js"), import("./notebook/NotebookSidebar.js")]),
 	skills: () => import("./SkillsPanel.js"),
 	plugins: () => import("./PluginsPanel.js"),
 	learner: () => import("./LearnerProfilePanel.js"),

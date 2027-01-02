@@ -8,8 +8,17 @@ vi.mock("../stores/plugins-store.js", () => ({ usePluginsStore: {} }));
 vi.mock("../stores/skills-store.js", () => ({ useSkillsStore: {} }));
 
 const modules = [
-	"./Notebook.js", "./SkillsPanel.js", "./PluginsPanel.js", "./LearnerProfilePanel.js",
+	"./Notebook.js", "./notebook/NotebookSidebar.js", "./SkillsPanel.js", "./PluginsPanel.js", "./LearnerProfilePanel.js",
 	"./JobsPanel.js", "./settings/SettingsOverlay.js", "./SearchPanel.js",
+];
+const expectedIdleSteps = [
+	["./Notebook.js", "./notebook/NotebookSidebar.js"],
+	["./SkillsPanel.js"],
+	["./PluginsPanel.js"],
+	["./LearnerProfilePanel.js"],
+	["./JobsPanel.js"],
+	["./settings/SettingsOverlay.js"],
+	["./SearchPanel.js"],
 ];
 const loaded: string[] = [];
 
@@ -62,10 +71,12 @@ describe("idle page preloading", () => {
 		const { scheduleIdlePagePreload } = await import("./page-prefetch.js");
 		scheduleIdlePagePreload();
 		scheduleIdlePagePreload();
-		for (let i = 0; i < modules.length; i++) {
+		const expectedLoaded: string[] = [];
+		for (const step of expectedIdleSteps) {
 			win.runNext();
 			await vi.dynamicImportSettled();
-			expect(loaded).toEqual(modules.slice(0, i + 1));
+			expectedLoaded.push(...step);
+			expect(loaded).toEqual(expectedLoaded);
 		}
 		expect(win.pending.size).toBe(0);
 		expect(loadNotebook).not.toHaveBeenCalled();
@@ -97,12 +108,12 @@ describe("idle page preloading", () => {
 		cancel();
 		notebook.resolve();
 		await vi.dynamicImportSettled();
-		expect(loaded).toEqual([]);
+		expect(loaded).toEqual(["./notebook/NotebookSidebar.js"]);
 		expect(win.pending.size).toBe(0);
 		scheduleIdlePagePreload();
 		win.runNext();
 		await vi.dynamicImportSettled();
-		expect(loaded).toEqual(["./SkillsPanel.js"]);
+		expect(loaded).toEqual(["./notebook/NotebookSidebar.js", "./SkillsPanel.js"]);
 	});
 
 	it.each([true, false])("releases a cancelled schedule for later remount (idle callback available: %s)", async (withIdle) => {
@@ -116,7 +127,7 @@ describe("idle page preloading", () => {
 		cancel();
 		win.runNext();
 		await vi.dynamicImportSettled();
-		expect(loaded).toEqual(["./Notebook.js"]);
+		expect(loaded).toEqual(["./Notebook.js", "./notebook/NotebookSidebar.js"]);
 		stop();
 		expect(win.pending.size).toBe(0);
 	});
@@ -130,7 +141,7 @@ describe("idle page preloading", () => {
 		await vi.dynamicImportSettled();
 		win.runNext();
 		await vi.dynamicImportSettled();
-		expect(loaded).toEqual(["./SkillsPanel.js"]);
+		expect(loaded).toEqual(["./notebook/NotebookSidebar.js", "./SkillsPanel.js"]);
 		vi.doMock("./Notebook.js", () => {
 			loaded.push("./Notebook.js");
 			return {};
@@ -138,7 +149,7 @@ describe("idle page preloading", () => {
 		prefetchPage("notebook");
 		await vi.dynamicImportSettled();
 		expect(loadNotebook).toHaveBeenCalledOnce();
-		expect(loaded).toEqual(["./SkillsPanel.js", "./Notebook.js"]);
+		expect(loaded).toEqual(["./notebook/NotebookSidebar.js", "./SkillsPanel.js", "./Notebook.js"]);
 		cancel();
 	});
 });

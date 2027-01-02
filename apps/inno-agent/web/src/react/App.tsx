@@ -34,7 +34,7 @@ import { WindowsTitleBar } from "./WindowsTitleBar.js";
 import { FeaturePage, PageSkeleton } from "./FeaturePage.js";
 import { scheduleIdlePagePreload } from "./page-prefetch.js";
 import { useAppShellResize } from "./use-app-shell-resize.js";
-import { NoticeHost, PanelErrorBoundary, PromptHost, pushNotice } from "./ui/index.js";
+import { NoticeHost, PanelErrorBoundary, PromptHost, pushNotice, retryableLazy } from "./ui/index.js";
 import {
 	DESKTOP_SIDEBAR_RAIL_WIDTH,
 	DESKTOP_SPLIT_BORDER_WIDTH,
@@ -55,7 +55,7 @@ import {
 } from "../stores/navigation-history.js";
 
 const SettingsOverlay = lazy(() => import("./settings/SettingsOverlay.js").then((module) => ({ default: module.SettingsOverlay })));
-const Notebook = lazy(() => import("./Notebook.js").then((module) => ({ default: module.Notebook })));
+const Notebook = retryableLazy(() => import("./Notebook.js").then((module) => ({ default: module.Notebook })));
 const SearchPanel = lazy(() => import("./SearchPanel.js").then((module) => ({ default: module.SearchPanel })));
 
 function MainApp() {

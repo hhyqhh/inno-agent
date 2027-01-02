@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import { Suspense, useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 import {
@@ -26,9 +26,9 @@ import { useAppStore } from "../../stores/app-store.js";
 import { useSettingsStore } from "../../stores/settings-store.js";
 import { WORKSPACE_MIN_WIDTH } from "../../stores/app-layout.js";
 import { ensureWindowForPanel } from "../../stores/window-expansion.js";
-import { Collapsible, IconButton, PanelErrorBoundary, Tooltip } from "../ui/index.js";
+import { Collapsible, IconButton, PanelErrorBoundary, retryableLazy, Tooltip } from "../ui/index.js";
 
-const TerminalView = lazy(() => import("./TerminalView.js").then((module) => ({ default: module.TerminalView })));
+const TerminalView = retryableLazy(() => import("./TerminalView.js").then((module) => ({ default: module.TerminalView })));
 
 const DRAWER_HEIGHT_STORAGE_KEY = "inno.terminal.drawerHeight";
 const DEFAULT_DRAWER_HEIGHT = 240;

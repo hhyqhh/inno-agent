@@ -554,6 +554,7 @@
 		"clear": "Clear",
 		"clearSearch": "Clear search",
 		"retry": "Retry",
+		"panelRenderError": "Failed to render this section. Please try again.",
 		"reset": "Reset",
 		"error": "Error",
 		"copyFailed": "Failed to copy",

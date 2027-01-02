@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
+import { Suspense, useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
 import { useTranslation } from "react-i18next";
 import { PanelLeftClose, PanelLeftOpen } from "lucide-react";
 import { useShallow } from "zustand/react/shallow";
@@ -9,6 +9,7 @@ import {
 	IconButton,
 	PanelErrorBoundary,
 	promptConfirm,
+	retryableLazy,
 	TabPanel,
 	Tooltip,
 	workbenchPageTabClass,
@@ -19,7 +20,7 @@ import { NotebookSidebar } from "./notebook/NotebookSidebar.js";
 import { PageView } from "./notebook/PageView.js";
 import { ReviewView } from "./notebook/ReviewView.js";
 
-const GraphView = lazy(() => import("./notebook/GraphView.js").then((mod) => ({ default: mod.GraphView })));
+const GraphView = retryableLazy(() => import("./notebook/GraphView.js").then((mod) => ({ default: mod.GraphView })));
 
 export interface NotebookProps {
 	/**

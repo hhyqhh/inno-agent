@@ -16,10 +16,11 @@ import {
 	PanelErrorBoundary,
 	promptAlert,
 	promptConfirm,
+	retryableLazy,
 	useScrollEdgeFade,
 	type ResizePoint,
 } from "./ui/index.js";
-import { lazy, memo, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { memo, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import {
 	Home,
@@ -71,8 +72,8 @@ import {
 	deleteComposerRuntime,
 } from "./chat/composer/composer-runtime.js";
 
-const SidebarWorkspaceBrowser = lazy(() => import("./WorkspaceBrowser.js").then((module) => ({ default: module.WorkspaceBrowser })));
-const DesktopNotebookSidebar = lazy(() => import("./notebook/NotebookSidebar.js").then((module) => ({ default: module.NotebookSidebar })));
+const SidebarWorkspaceBrowser = retryableLazy(() => import("./WorkspaceBrowser.js").then((module) => ({ default: module.WorkspaceBrowser })));
+const DesktopNotebookSidebar = retryableLazy(() => import("./notebook/NotebookSidebar.js").then((module) => ({ default: module.NotebookSidebar })));
 
 export function startNewChat(): void {
 	void (async () => {
@@ -927,7 +928,7 @@ export const SessionSidebar = memo(function SessionSidebar({ collapsed, overlayO
 						) : null}
 					>
 						<div className="inno-sidebar-view flex w-full h-full min-h-0 flex-col overflow-hidden [animation:inno-sidebar-view-in_var(--inno-dur-ui)_var(--inno-ease-out)] [&[hidden]]:hidden">
-							<PanelErrorBoundary resetKey="sidebar-notebook">
+							<PanelErrorBoundary resetKey={`sidebar-notebook:${page}`}>
 								<Suspense fallback={<div className="flex h-full items-center justify-center"><Spinner size={18} /></div>}>
 									<DesktopNotebookSidebar visible={notebookPanelVisible || notebookExit !== null} onSelectPage={openNotebookPageFromSidebar} />
 								</Suspense>

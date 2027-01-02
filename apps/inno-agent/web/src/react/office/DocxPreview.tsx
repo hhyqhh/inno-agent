@@ -1,12 +1,13 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { ArrowRight, ChevronDown, ChevronUp, FileText, Maximize, Minus, Plus, RotateCcw, Sparkles, Zap } from "lucide-react";
 import { DocxScrollViewer } from "@silurus/ooxml/docx";
 import { math } from "@silurus/ooxml/math";
-import { appStore } from "../../stores/app-store.js";
-import { pluginsStore } from "../../stores/plugins-store.js";
+import { useShallow } from "zustand/react/shallow";
+import { apiRawFetch } from "../../api/client.js";
+import { useAppStore } from "../../stores/app-store.js";
+import { usePluginsStore } from "../../stores/plugins-store.js";
 import type { WorkspaceFileDetail } from "../../types/workspace.js";
-import { useStoreSnapshot } from "../hooks.js";
 import {
 	Button,
 	DropdownMenu,
@@ -16,16 +17,19 @@ import {
 	DropdownMenuRadioGroup,
 	DropdownMenuTrigger,
 	IconButton,
-	Input,
 	Spinner,
+	WorkingLogo,
 } from "../ui/index.js";
+import { createScrollFit, PAGE_PADDING } from "./ooxml-fit.js";
+import { PreviewPageInput } from "./PreviewPageInput.js";
 import { useWorkspaceFileBarLeading } from "../WorkspaceFileBar.js";
-import { createOoxmlFontSources, normalizeDocxForOoxmlPreview } from "./ooxml-preview-utils.js";
-import PdfPreview from "./PdfPreview.js";
+import { createOoxmlFontSources } from "./ooxml-preview-utils.js";
+
+const PdfPreview = lazy(() => import("./PdfPreview.js"));
 
 function jumpToOfficeEngineInstall(): void {
-	pluginsStore.requestOfficeEngineInstall();
-	appStore.setPage("plugins");
+	usePluginsStore.getState().requestOfficeEngineInstall();
+	useAppStore.getState().setPage("plugins");
 }
 
 function isLegacyDocFile(file: WorkspaceFileDetail): boolean {
@@ -53,16 +57,19 @@ export default function DocxPreview({ file }: { file: WorkspaceFileDetail }) {
 	const [pdfModeKey, setPdfModeKey] = useState<string | null>(null);
 	const usePdfMode = legacyDoc || !file.url || pdfModeKey === fileKey;
 
-	const pluginState = useStoreSnapshot(pluginsStore, () => ({
-		hasLoaded: pluginsStore.hasLoaded,
-		officeAvailable: pluginsStore.isOfficeAvailable(),
-		installing: pluginsStore.isOfficeInstalling(),
-		installPercent: pluginsStore.officeInstallProgress?.percent ?? 0,
-	}));
+	const pluginState = usePluginsStore(
+		useShallow((s) => ({
+			hasLoaded: s.hasLoaded,
+			officeAvailable: s.isOfficeAvailable(),
+			installing: s.isOfficeInstalling(),
+			installPercent: s.officeInstallProgress?.percent ?? 0,
+		})),
+	);
 
 	useEffect(() => {
-		if (!pluginsStore.hasLoaded && !pluginsStore.isLoading) {
-			void pluginsStore.load().catch(() => undefined);
+		const plugins = usePluginsStore.getState();
+		if (!plugins.hasLoaded && !plugins.isLoading) {
+			void plugins.load().catch(() => undefined);
 		}
 	}, []);
 
@@ -167,7 +174,7 @@ export default function DocxPreview({ file }: { file: WorkspaceFileDetail }) {
 	if (usePdfMode) {
 		return (
 			<div className="flex h-full min-h-0 flex-col">
-				{!hostedInFileBar && leadingControl ? <div className="inno-doc-standalone-bar">{leadingControl}</div> : null}
+				{!hostedInFileBar && leadingControl ? <div className="inno-doc-standalone-bar flex items-center justify-start px-3 py-1.5 border-b border-inno-border bg-inno-surface">{leadingControl}</div> : null}
 				<div className="min-h-0 flex-1">
 					<WordPdfPreview
 						file={file}
@@ -181,7 +188,7 @@ export default function DocxPreview({ file }: { file: WorkspaceFileDetail }) {
 	}
 	return (
 		<div className="flex h-full min-h-0 flex-col">
-			{!hostedInFileBar && leadingControl ? <div className="inno-doc-standalone-bar">{leadingControl}</div> : null}
+			{!hostedInFileBar && leadingControl ? <div className="inno-doc-standalone-bar flex items-center justify-start px-3 py-1.5 border-b border-inno-border bg-inno-surface">{leadingControl}</div> : null}
 			<div className="min-h-0 flex-1">
 				<OoxmlDocxPreview
 					file={file}
@@ -210,6 +217,7 @@ function OoxmlDocxPreview({
 
 	const hostRef = useRef<HTMLDivElement>(null);
 	const viewerRef = useRef<DocxScrollViewer | null>(null);
+	const fitRef = useRef<(() => void) | null>(null);
 	const sourceUrl = useMemo(() => versionedSourceUrl(file), [file.url, file.updatedAt, file.size]);
 
 	useEffect(() => {
@@ -228,6 +236,7 @@ function OoxmlDocxPreview({
 		setPageCount(0);
 		setScale(1);
 
+		const fit = createScrollFit(container);
 		const viewer = new DocxScrollViewer(container, {
 			math,
 			fonts: createOoxmlFontSources(),
@@ -240,13 +249,13 @@ function OoxmlDocxPreview({
 			overscan: 3,
 			enableTextSelection: true,
 			enableZoom: true,
-			refitOnResize: true,
+			refitOnResize: false,
 			background: "transparent",
 			gap: 16,
 			paddingTop: 16,
 			paddingBottom: 72,
-			paddingLeft: 16,
-			paddingRight: 16,
+			paddingLeft: PAGE_PADDING,
+			paddingRight: PAGE_PADDING,
 			onVisiblePageChange: (topIndex, total) => {
 				if (disposed) return;
 				const nextPage = topIndex + 1;
@@ -255,6 +264,7 @@ function OoxmlDocxPreview({
 				if (total > 0) setPageCount(total);
 			},
 			onScaleChange: (nextScale) => {
+				fit.onScaleChange();
 				if (!disposed && Number.isFinite(nextScale)) setScale(nextScale);
 			},
 			onError: (err) => {
@@ -262,14 +272,14 @@ function OoxmlDocxPreview({
 			},
 		});
 		viewerRef.current = viewer;
+		fitRef.current = fit.fitWidth;
 
-		void fetch(sourceUrl, { signal: controller.signal })
+		void apiRawFetch(sourceUrl, { signal: controller.signal })
 			.then(async (res) => {
 				if (!res.ok) throw new Error(res.statusText || "DOCX_FAILED");
 				const raw = await res.arrayBuffer();
 				if (disposed || controller.signal.aborted) return;
-				const normalized = normalizeDocxForOoxmlPreview(raw);
-				await viewer.load(normalized);
+				await viewer.load(raw);
 			})
 			.then(() => {
 				if (disposed || controller.signal.aborted) return;
@@ -278,6 +288,7 @@ function OoxmlDocxPreview({
 				setPageCount(total);
 				setPage(current);
 				setPageInput(String(current));
+				fit.attach(viewer);
 				const currentScale = viewer.getScale();
 				if (Number.isFinite(currentScale) && currentScale > 0) setScale(currentScale);
 				setReady(true);
@@ -290,6 +301,8 @@ function OoxmlDocxPreview({
 		return () => {
 			disposed = true;
 			controller.abort();
+			fit.disconnect();
+			fitRef.current = null;
 			viewerRef.current = null;
 			viewer.destroy();
 		};
@@ -308,7 +321,7 @@ function OoxmlDocxPreview({
 	const zoomIn = useCallback(() => { viewerRef.current?.zoomIn(); }, []);
 	const zoomOut = useCallback(() => { viewerRef.current?.zoomOut(); }, []);
 	const resetZoom = useCallback(() => { viewerRef.current?.setScale(1); }, []);
-	const fitWidth = useCallback(() => { viewerRef.current?.fitWidth(); }, []);
+	const fitWidth = useCallback(() => { fitRef.current?.(); }, []);
 
 	const handleKeyDown = (event: KeyboardEvent<HTMLElement>) => {
 		if (!ready || error || event.defaultPrevented || event.altKey || event.nativeEvent.isComposing) return;
@@ -331,13 +344,13 @@ function OoxmlDocxPreview({
 	};
 
 	return (
-		<section className="inno-pdf-preview" aria-label={file.name} onKeyDownCapture={handleKeyDown}>
-			<div className="inno-pdf-body">
-				<div className="inno-pdf-main">
-					<div ref={hostRef} className="inno-ooxml-host workspace-scroll" tabIndex={0} aria-label={t("preview.documentPages")} />
+		<section className="inno-pdf-preview @container relative flex flex-col h-full min-h-0 text-inno-text bg-inno-workspace" aria-label={file.name} onKeyDownCapture={handleKeyDown}>
+			<div className="inno-pdf-body relative flex flex-1 min-h-0">
+				<div className="inno-pdf-main relative flex-1 min-w-0">
+					<div ref={hostRef} className="inno-ooxml-host absolute inset-0 overflow-hidden focus-visible:outline-2 focus-visible:outline-inno-accent focus-visible:-outline-offset-2" tabIndex={0} aria-label={t("preview.documentPages")} />
 					{ready && !error ? (
-						<div className="inno-pdf-toolbar" role="group" aria-label={t("preview.pdfControls")}>
-							<div className="inno-pdf-control-group">
+						<div className="inno-pdf-toolbar absolute bottom-4 left-1/2 -translate-x-1/2 z-20 inline-flex flex-nowrap items-center gap-1 max-w-[calc(100%-24px)] px-2 py-1 rounded-full border border-inno-border-strong bg-[color-mix(in_srgb,var(--inno-surface)_84%,transparent)] backdrop-blur-[16px] backdrop-saturate-150 shadow-[var(--inno-shadow-panel,var(--inno-shadow-soft))] text-xs @max-[461px]:px-1.5 @max-[461px]:py-[3px] @max-[461px]:gap-0.5" role="group" aria-label={t("preview.pdfControls")}>
+							<div className="inno-pdf-control-group flex items-center gap-0.5">
 								<IconButton
 									size="xs"
 									shape="pill"
@@ -348,21 +361,8 @@ function OoxmlDocxPreview({
 								>
 									<ChevronUp size={15} />
 								</IconButton>
-								<Input
-									size="sm"
-									className="inno-pdf-page-input"
-									aria-label={t("preview.currentPage")}
-									inputMode="numeric"
-									value={pageInput}
-									onChange={(event) => setPageInput(event.target.value)}
-									onFocus={(event) => event.target.select()}
-									onBlur={() => goToPage(Number(pageInput))}
-									onKeyDown={(event) => {
-										if (event.key === "Enter") { event.preventDefault(); goToPage(Number(pageInput)); }
-										if (event.key === "Escape") setPageInput(String(page));
-									}}
-								/>
-								<span className="inno-pdf-page-count" aria-live="polite">/ {pageCount || "—"}</span>
+								<PreviewPageInput value={pageInput} page={page} onChange={setPageInput} onNavigate={goToPage} />
+								<span className="inno-pdf-page-count min-w-[24px] text-inno-text-subtle tabular-nums text-xs @max-[461px]:min-w-[22px]" aria-live="polite">/ {pageCount || "—"}</span>
 								<IconButton
 									size="xs"
 									shape="pill"
@@ -374,8 +374,8 @@ function OoxmlDocxPreview({
 									<ChevronDown size={15} />
 								</IconButton>
 							</div>
-							<div className="inno-pdf-toolbar-divider" aria-hidden="true" />
-							<div className="inno-pdf-control-group">
+							<div className="inno-pdf-toolbar-divider w-px h-[14px] mx-0.5 bg-inno-border-strong shrink-0" aria-hidden="true" />
+							<div className="inno-pdf-control-group flex items-center gap-0.5">
 								<IconButton
 									size="xs"
 									shape="pill"
@@ -391,7 +391,7 @@ function OoxmlDocxPreview({
 									variant="ghost"
 									size="xs"
 									shape="pill"
-									className="inno-pdf-zoom"
+									className="inno-pdf-zoom min-w-[44px] text-center text-inno-text-muted tabular-nums @max-[461px]:min-w-[38px]"
 									aria-label={t("preview.resetZoom")}
 									title={`${t("preview.resetZoom")} (Ctrl/⌘ 0)`}
 									aria-keyshortcuts="Control+0 Meta+0"
@@ -423,13 +423,13 @@ function OoxmlDocxPreview({
 						</div>
 					) : null}
 					{!ready && !error ? (
-						<div role="status" className="inno-pdf-status">
-							<Spinner size={16} />
+						<div role="status" className="inno-pdf-status absolute inset-0 flex items-center justify-center flex-wrap gap-2 p-6 bg-inno-workspace text-inno-text-muted text-sm">
+							<WorkingLogo />
 							{t("preview.wordOpening")}
 						</div>
 					) : null}
 					{error ? (
-						<div role="alert" className="inno-pdf-status flex-col text-center">
+						<div role="alert" className="inno-pdf-status absolute inset-0 flex items-center justify-center flex-wrap gap-2 p-6 bg-inno-workspace text-inno-text-muted text-sm flex-col text-center">
 							<div className="font-medium text-[var(--inno-text)]">{file.name}</div>
 							<div>{t("preview.docxFailed")}</div>
 							<div className="flex flex-wrap justify-center gap-2">
@@ -475,7 +475,7 @@ function WordPdfPreview({
 		(async () => {
 			try {
 				if (!file.previewUrl) throw new Error("WORD_PREVIEW_FAILED");
-				const response = await fetch(`${file.previewUrl}&metadata=1`, { signal: controller.signal, cache: "no-store" });
+				const response = await apiRawFetch(`${file.previewUrl}&metadata=1`, { signal: controller.signal, cache: "no-store" });
 				if (!response.ok) {
 					const body = await response.json().catch(() => ({})) as { code?: string };
 					throw new Error(body.code ?? "WORD_PREVIEW_FAILED");
@@ -497,7 +497,7 @@ function WordPdfPreview({
 	if (result.key !== key) {
 		return (
 			<div role="status" className="flex h-full items-center justify-center gap-2 text-sm text-[var(--inno-text-muted)]">
-				<Spinner size={16} />
+				<WorkingLogo />
 				{t("preview.wordOpening")}
 			</div>
 		);
@@ -530,7 +530,7 @@ function WordPdfPreview({
 								variant="primary"
 								size="xs"
 								shape="pill"
-								className="inno-filebar-edit-pill"
+								className="inno-filebar-edit-pill border-transparent bg-inno-text px-3 text-inno-surface enabled:hover:bg-inno-text enabled:hover:text-inno-surface enabled:hover:opacity-[0.88]"
 								onClick={jumpToOfficeEngineInstall}
 							>
 								{t("preview.wordInstallEngine", "前往安装 LibreOffice")}
@@ -554,7 +554,9 @@ function WordPdfPreview({
 	return (
 		<div className="flex h-full min-h-0 flex-col">
 			<div className="min-h-0 flex-1">
-				<PdfPreview key={key} url={result.url} name={file.name} />
+				<Suspense fallback={<div role="status" className="flex h-full items-center justify-center gap-2 text-sm text-[var(--inno-text-muted)]"><WorkingLogo /></div>}>
+					<PdfPreview key={key} url={result.url} name={file.name} />
+				</Suspense>
 			</div>
 		</div>
 	);

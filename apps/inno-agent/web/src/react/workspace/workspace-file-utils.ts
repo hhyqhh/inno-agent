@@ -65,15 +65,130 @@ export function isCsvName(name: string): boolean {
 	return lower.endsWith(".csv") || lower.endsWith(".tsv");
 }
 
-export type ArtifactFilter = "all" | "docs" | "sheets" | "images";
+export type ArtifactFilter = "all" | "docs" | "ppt" | "sheets" | "images" | "code";
 
-export const FILTER_ORDER: ArtifactFilter[] = ["all", "docs", "sheets", "images"];
+export const FILTER_ORDER: ArtifactFilter[] = ["all", "docs", "ppt", "sheets", "images", "code"];
 
 export const FILTER_EXTS: Record<Exclude<ArtifactFilter, "all">, string[]> = {
-	docs: [".md", ".markdown", ".txt", ".pdf", ".doc", ".docx", ".html", ".htm"],
-	sheets: [".csv", ".tsv", ".xlsx"],
-	images: [".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".bmp"],
+	docs: [".md", ".markdown", ".txt", ".pdf", ".doc", ".docx", ".rtf"],
+	ppt: [".ppt", ".pptx"],
+	sheets: [".csv", ".tsv", ".xls", ".xlsx"],
+	images: [".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".bmp", ".tiff"],
+	code: [
+		".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".py", ".rb", ".go", ".rs",
+		".java", ".kt", ".swift", ".c", ".cpp", ".h", ".hpp", ".cs", ".php",
+		".css", ".scss", ".less", ".html", ".htm", ".xml", ".json", ".jsonl",
+		".yaml", ".yml", ".toml", ".sh", ".bash", ".zsh", ".sql", ".graphql",
+	],
 };
+
+export type WorkspaceTreeSortMode = "default" | "recent" | "name";
+
+const BACKUP_FILE_RE = /\.backup-\d{13}-[a-f0-9-]{36}\.(xlsx|pptx)$/i;
+const ZH_COLLATOR = new Intl.Collator("zh-CN");
+const folderFileCountCache = new WeakMap<ArboristNode, number>();
+
+export function isSystemTreeNode(node: Pick<ArboristNode, "name">): boolean {
+	return node.name.startsWith(".") || node.name.startsWith("__");
+}
+
+function isBackupTreeNode(node: Pick<ArboristNode, "name" | "path">): boolean {
+	return node.path.split("/").includes(".office-backups") || BACKUP_FILE_RE.test(node.name);
+}
+
+export function formatParentDir(path: string): string {
+	const slash = path.lastIndexOf("/");
+	return slash > 0 ? path.slice(0, slash) : "";
+}
+
+function parseNodeTimestamp(value?: string): number {
+	if (!value) return 0;
+	const ms = Date.parse(value);
+	return Number.isFinite(ms) ? ms : 0;
+}
+
+export function sortArboristNodes(
+	nodes: ArboristNode[],
+	sortMode: WorkspaceTreeSortMode,
+): ArboristNode[] {
+	const sorted = [...nodes].sort((a, b) => {
+		if (sortMode === "default") {
+			const dirDiff = Number(a.isLeaf) - Number(b.isLeaf);
+			if (dirDiff !== 0) return dirDiff;
+			return ZH_COLLATOR.compare(a.name, b.name);
+		}
+		if (sortMode === "recent") {
+			const timeDiff = parseNodeTimestamp(b.updatedAt) - parseNodeTimestamp(a.updatedAt);
+			if (timeDiff !== 0) return timeDiff;
+			return ZH_COLLATOR.compare(a.name, b.name);
+		}
+		return ZH_COLLATOR.compare(a.name, b.name);
+	});
+	return sorted.map((node) => (
+		node.children ? { ...node, children: sortArboristNodes(node.children, sortMode) } : node
+	));
+}
+
+export function filterArboristTree(
+	nodes: ArboristNode[],
+	showSystemDirs: boolean,
+): ArboristNode[] {
+	const result: ArboristNode[] = [];
+	for (const node of nodes) {
+		if (isBackupTreeNode(node)) continue;
+		if (!showSystemDirs && isSystemTreeNode(node)) continue;
+		if (!node.isLeaf && node.children) {
+			result.push({
+				...node,
+				children: filterArboristTree(node.children, showSystemDirs),
+			});
+		} else {
+			result.push(node);
+		}
+	}
+	return result;
+}
+
+export function countFilesRecursive(node: ArboristNode): number {
+	if (node.isLeaf) return 1;
+	const cached = folderFileCountCache.get(node);
+	if (cached !== undefined) return cached;
+	if (!node.children) return 0;
+	let total = 0;
+	for (const child of node.children) {
+		total += countFilesRecursive(child);
+	}
+	folderFileCountCache.set(node, total);
+	return total;
+}
+
+export function countFilesAndFolders(nodes: ArboristNode[]): { files: number; folders: number } {
+	let files = 0;
+	let folders = 0;
+	for (const node of nodes) {
+		if (node.isLeaf) {
+			files += 1;
+		} else {
+			folders += 1;
+			if (node.children) {
+				const inner = countFilesAndFolders(node.children);
+				files += inner.files;
+				folders += inner.folders;
+			}
+		}
+	}
+	return { files, folders };
+}
+
+export function collectFolders(nodes: ArboristNode[], out: ArboristNode[] = []): ArboristNode[] {
+	for (const node of nodes) {
+		if (!node.isLeaf) {
+			out.push(node);
+			if (node.children) collectFolders(node.children, out);
+		}
+	}
+	return out;
+}
 
 export function collectFilesByExtension(nodes: ArboristNode[], exts?: string[], out: ArboristNode[] = []): ArboristNode[] {
 	for (const node of nodes) {
@@ -85,6 +200,54 @@ export function collectFilesByExtension(nodes: ArboristNode[], exts?: string[], 
 		}
 	}
 	return out;
+}
+
+export const EMPTY_DIRTY_PATHS: ReadonlySet<string> = new Set();
+
+export interface DirtyPathTabInput {
+	path: string;
+	workspaceId?: string | null;
+	isEditing: boolean;
+	editBuffer: string;
+	file: { content?: string } | null;
+}
+
+/**
+ * Derive dirty file paths for a workspace while reusing the previous Set
+ * reference whenever membership is unchanged (so editor keystrokes do not
+ * broadcast new Context values to every WorkspaceTreeNode).
+ */
+export function selectStableDirtyPaths(
+	tabs: readonly DirtyPathTabInput[],
+	activeWorkspaceId: string | null,
+	prev: ReadonlySet<string>,
+): ReadonlySet<string> {
+	let count = 0;
+	for (const tab of tabs) {
+		if ((tab.workspaceId ?? null) === activeWorkspaceId && tab.isEditing && tab.file && tab.editBuffer !== (tab.file.content ?? "")) {
+			count += 1;
+		}
+	}
+	if (count === 0) return EMPTY_DIRTY_PATHS;
+	if (prev.size === count) {
+		let same = true;
+		for (const tab of tabs) {
+			if ((tab.workspaceId ?? null) === activeWorkspaceId && tab.isEditing && tab.file && tab.editBuffer !== (tab.file.content ?? "")) {
+				if (!prev.has(tab.path)) {
+					same = false;
+					break;
+				}
+			}
+		}
+		if (same) return prev;
+	}
+	const next = new Set<string>();
+	for (const tab of tabs) {
+		if ((tab.workspaceId ?? null) === activeWorkspaceId && tab.isEditing && tab.file && tab.editBuffer !== (tab.file.content ?? "")) {
+			next.add(tab.path);
+		}
+	}
+	return next;
 }
 
 export function artifactToneForName(name: string): { bg: string; fg: string } {
@@ -116,10 +279,14 @@ export function parseDelimited(text: string, delimiter: string): string[][] {
 			}
 			continue;
 		}
-		if (ch === '"') { inQuotes = true; continue; }
+		if (ch === '"' && field.length === 0) { inQuotes = true; continue; }
 		if (ch === delimiter) { row.push(field); field = ""; continue; }
 		if (ch === "\n") { row.push(field); rows.push(row); row = []; field = ""; continue; }
-		if (ch === "\r") continue;
+		if (ch === "\r") {
+			if (text[i + 1] === "\n") i++;
+			row.push(field); rows.push(row); row = []; field = "";
+			continue;
+		}
 		field += ch;
 	}
 	if (field.length > 0 || row.length > 0) { row.push(field); rows.push(row); }

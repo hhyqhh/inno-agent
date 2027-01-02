@@ -4,11 +4,14 @@ import { proposeWorkspaceDraft, readWorkspaceConfiguration } from "./workspace-d
 describe("workspace configuration", () => {
 	it("preserves omitted fields and explicit empty lists", () => {
 		expect(readWorkspaceConfiguration({ name: "New name" })).toEqual({});
-		expect(readWorkspaceConfiguration({ linkedWorkspaceIds: [], skillNames: [" lesson ", "lesson"] }))
-			.toEqual({ linkedWorkspaceIds: [], skillNames: ["lesson"] });
+		expect(readWorkspaceConfiguration({ icon: "bolt", linkedWorkspaceIds: [], skillNames: [" lesson ", "lesson"] }))
+			.toEqual({ icon: "bolt", linkedWorkspaceIds: [], skillNames: ["lesson"] });
+		expect(readWorkspaceConfiguration({ icon: "classic-lab" })).toEqual({ icon: "classic-lab" });
 	});
 
 	it("rejects malformed configuration fields", () => {
+		expect(() => readWorkspaceConfiguration({ icon: "temp" })).toThrow(/icon/);
+		expect(() => readWorkspaceConfiguration({ icon: "unknown" })).toThrow(/icon/);
 		expect(() => readWorkspaceConfiguration({ purpose: 123 })).toThrow(/purpose/);
 		expect(() => readWorkspaceConfiguration({ linkedWorkspaceIds: ["lesson", null] })).toThrow(/linkedWorkspaceIds/);
 	});

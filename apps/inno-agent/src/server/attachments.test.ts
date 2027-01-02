@@ -16,8 +16,12 @@ import {
 } from "./attachments.js";
 import {
 	clearSessionAttachments,
+	clearSessionAttachmentsAsync,
 	mergeSessionAttachments,
+	mergeSessionAttachmentsAsync,
+	readAttachmentsMetadata,
 	recordSessionAttachments,
+	recordSessionAttachmentsAsync,
 	resetAttachmentsStoreForTests,
 } from "./attachments-store.js";
 
@@ -42,6 +46,7 @@ describe("normalizeSmartInputConfig", () => {
 		expect(config.allowDrag).toBe(true);
 		expect(config.allowRightClick).toBe(true);
 		expect(config.allowAgentCommands).toBe(true);
+		expect(config.allowMcpKeywords).toBe(true);
 		expect(config.rules).toEqual(DEFAULT_SMART_INPUT_RULES);
 	});
 
@@ -52,6 +57,11 @@ describe("normalizeSmartInputConfig", () => {
 	it("keeps Agent command bubbles enabled unless explicitly disabled", () => {
 		expect(normalizeSmartInputConfig({ allowAgentCommands: true }).allowAgentCommands).toBe(true);
 		expect(normalizeSmartInputConfig({ allowAgentCommands: false }).allowAgentCommands).toBe(false);
+	});
+
+	it("keeps MCP keyword bubbles enabled unless explicitly disabled", () => {
+		expect(normalizeSmartInputConfig({ allowMcpKeywords: true }).allowMcpKeywords).toBe(true);
+		expect(normalizeSmartInputConfig({ allowMcpKeywords: false }).allowMcpKeywords).toBe(false);
 	});
 
 	it("dedupes keywords, normalizes extensions and keeps an intentionally empty rule list", () => {
@@ -219,8 +229,8 @@ describe("attachments sidecar store", () => {
 
 	afterEach(async () => {
 		await flushAllJsonWrites();
+		resetAttachmentsStoreForTests(dataDir);
 		rmSync(dataDir, { recursive: true, force: true });
-		resetAttachmentsStoreForTests();
 	});
 
 	const attachments: ChatAttachments = {
@@ -258,5 +268,135 @@ describe("attachments sidecar store", () => {
 		expect(merged[0].attachments).toBeUndefined();
 		const kept = mergeSessionAttachments(dataDir, "s2", [{ role: "user", content: "p", timestamp: 2 }]);
 		expect(kept[0].attachments).toEqual(attachments);
+	});
+
+	it("matches attachments after PI SDK expands a leading /skill:<name> prompt on reload", () => {
+		const skillWithAttachments: ChatAttachments = {
+			bindings: [{ word: "pdf", wordIndex: 0, files: [{ path: "report.pdf", kind: "pdf", source: "workspace" }] }],
+			loose: [],
+			sessionRefs: [{ sessionId: "sess-1.jsonl", name: "架构评审", word: "参考对话「架构评审」", wordIndex: 0 }],
+		};
+		recordSessionAttachments(dataDir, "s-skill", {
+			promptContent: "/skill:ppt 分析这份 pdf 和 参考对话「架构评审」",
+			attachments: skillWithAttachments,
+			timestamp: 10,
+		});
+
+		const merged = mergeSessionAttachments(dataDir, "s-skill", [{
+			role: "user",
+			content: '<skill name="ppt" location="/tmp/ppt/SKILL.md">\n# PPT body\n</skill>\n\n分析这份 pdf 和 参考对话「架构评审」',
+			timestamp: 10,
+		}]);
+
+		expect(merged[0].attachments).toEqual(skillWithAttachments);
+	});
+
+	it("parses, validates, and formats sessionRefs alongside file attachments", async () => {
+		const parsed = parseChatAttachments({
+			bindings: [],
+			loose: [],
+			sessionRefs: [
+				{ sessionId: "2026-07-12_abc.jsonl", name: "Python print常见误区练习", word: "参考对话「Python print常见误区练习」", wordIndex: 0 },
+				{ sessionId: "../evil.jsonl", name: "Bad", word: "Bad", wordIndex: 0 },
+			],
+		});
+		expect(parsed).toEqual({
+			bindings: [],
+			loose: [],
+			sessionRefs: [
+				{ sessionId: "2026-07-12_abc.jsonl", name: "Python print常见误区练习", word: "参考对话「Python print常见误区练习」", wordIndex: 0 },
+			],
+		});
+
+		const validated = await validateChatAttachmentsAsync(parsed!, dataDir);
+		expect(validated.sessionRefs).toEqual(parsed!.sessionRefs);
+		const context = buildAttachmentContext(validated);
+		expect(context).toContain("Python print常见误区练习");
+		expect(context).toContain("2026-07-12_abc.jsonl");
+	});
+
+	it("parses, validates, deduplicates, and formats mcpRefs with soft-guidance context", async () => {
+		const parsed = parseChatAttachments({
+			bindings: [],
+			loose: [],
+			mcpRefs: [
+				{ serverName: "github", word: "使用 MCP「github」", wordIndex: 0 },
+				{ serverName: "github", word: "使用 MCP「github」", wordIndex: 1 },
+				{ serverName: "bad\nname", word: "bad", wordIndex: 0 },
+				{ serverName: "bad[name]", word: "bad", wordIndex: 0 },
+			],
+		});
+		expect(parsed).toEqual({
+			bindings: [],
+			loose: [],
+			mcpRefs: [
+				{ serverName: "github", word: "使用 MCP「github」", wordIndex: 0 },
+				{ serverName: "github", word: "使用 MCP「github」", wordIndex: 1 },
+			],
+		});
+
+		const validated = await validateChatAttachmentsAsync(parsed!, dataDir);
+		expect(validated.mcpRefs).toEqual(parsed!.mcpRefs);
+		const context = buildAttachmentContext(validated);
+		expect(context).toContain("MCP 服务");
+		expect(context.match(/- github/g)).toHaveLength(1);
+	});
+
+	it("parses and validates commandRefs without injecting extra attachment context", async () => {
+		const parsed = parseChatAttachments({
+			bindings: [],
+			loose: [],
+			commandRefs: [
+				{ command: "wiki", word: "/wiki", wordIndex: 0 },
+				{ command: "skill:ppt", word: "/skill:ppt", wordIndex: 0 },
+				{ command: "review", word: "/review", wordIndex: 1 },
+				{ command: "skill:", word: "/skill:", wordIndex: 0 },
+				{ command: "tmp/test", word: "/tmp/test", wordIndex: 0 },
+				{ command: "wiki", word: "//wiki", wordIndex: 0 },
+				{ command: "bad\ncmd", word: "/bad", wordIndex: 0 },
+			],
+		});
+		expect(parsed).toEqual({
+			bindings: [],
+			loose: [],
+			commandRefs: [
+				{ command: "wiki", word: "/wiki", wordIndex: 0 },
+				{ command: "skill:ppt", word: "/skill:ppt", wordIndex: 0 },
+				{ command: "review", word: "/review", wordIndex: 1 },
+			],
+		});
+
+		const validated = await validateChatAttachmentsAsync(parsed!, dataDir);
+		expect(validated.commandRefs).toEqual(parsed!.commandRefs);
+		expect(buildAttachmentContext(validated)).toBe("");
+	});
+
+	it("persists and clears attachment metadata in StateDb across restarts", async () => {
+		await recordSessionAttachmentsAsync(dataDir, "s-db.jsonl", {
+			promptContent: "review this",
+			attachments,
+			timestamp: 100,
+			workspaceId: "ws-1",
+		});
+		await recordSessionAttachmentsAsync(dataDir, "s-other.jsonl", {
+			promptContent: "keep this",
+			attachments,
+			timestamp: 200,
+		});
+
+		resetAttachmentsStoreForTests(dataDir);
+
+		const merged = await mergeSessionAttachmentsAsync(dataDir, "s-db.jsonl", [
+			{ role: "user", content: "review this", timestamp: 100 },
+		]);
+		expect(merged[0].attachments).toEqual(attachments);
+		expect(readAttachmentsMetadata(dataDir)["s-db.jsonl"]).toHaveLength(1);
+
+		await clearSessionAttachmentsAsync(dataDir, "s-db.jsonl");
+		const afterClear = await mergeSessionAttachmentsAsync(dataDir, "s-db.jsonl", [
+			{ role: "user", content: "review this", timestamp: 100 },
+		]);
+		expect(afterClear[0].attachments).toBeUndefined();
+		expect(readAttachmentsMetadata(dataDir)["s-other.jsonl"]).toHaveLength(1);
 	});
 });

@@ -5,8 +5,10 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { flushAllJsonWrites } from "../storage/file-store.js";
 import {
 	clearSessionAgentCommands,
+	clearSessionAgentCommandsAsync,
 	mergeSessionAgentCommands,
 	recordSessionAgentCommand,
+	recordSessionAgentCommandAsync,
 	resetAgentCommandStoreForTests,
 } from "../shared/agent-command-store.js";
 
@@ -20,7 +22,7 @@ describe("Agent command sidecar store", () => {
 	});
 
 	afterEach(async () => {
-		resetAgentCommandStoreForTests();
+		resetAgentCommandStoreForTests(dataDir);
 		// Drain async scheduleJsonWrite calls before removing the temporary directory.
 		await flushAllJsonWrites();
 		rmSync(dataDir, { recursive: true, force: true });
@@ -75,5 +77,30 @@ describe("Agent command sidecar store", () => {
 		expect(merged[0].content).toBe("/recall");
 		expect(merged[1].content).toBe("/remember 喜欢用图示学习");
 		expect(merged[2].content).toBe("普通文本");
+	});
+
+	it("persists and clears Agent commands across StateDb reopen via async helpers", async () => {
+		await recordSessionAgentCommandAsync(dataDir, "s-async.jsonl", {
+			commandContent: "/recall",
+			expandedContent: "expanded async command",
+		});
+		await recordSessionAgentCommandAsync(dataDir, "s-keep.jsonl", {
+			commandContent: "/wiki",
+			expandedContent: "expanded keep command",
+		});
+
+		resetAgentCommandStoreForTests(dataDir);
+
+		expect(mergeSessionAgentCommands(dataDir, "s-async.jsonl", [
+			{ role: "user", content: "expanded async command", timestamp: 1 },
+		])[0].content).toBe("/recall");
+
+		await clearSessionAgentCommandsAsync(dataDir, "s-async.jsonl");
+		expect(mergeSessionAgentCommands(dataDir, "s-async.jsonl", [
+			{ role: "user", content: "expanded async command", timestamp: 1 },
+		])[0].content).toBe("expanded async command");
+		expect(mergeSessionAgentCommands(dataDir, "s-keep.jsonl", [
+			{ role: "user", content: "expanded keep command", timestamp: 1 },
+		])[0].content).toBe("/wiki");
 	});
 });

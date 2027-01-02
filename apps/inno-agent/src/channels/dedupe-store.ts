@@ -1,5 +1,7 @@
 import { statSync } from "node:fs";
-import { readJsonl, appendJsonl, writeJsonl } from "../storage/file-store.js";
+import { stat } from "node:fs/promises";
+import { channelsLogger as logger } from "../logger.js";
+import { readJsonl, appendJsonl, appendJsonlAsync, writeJsonl, writeTextAsync } from "../storage/file-store.js";
 
 interface DedupeEntry {
 	key: string;
@@ -18,12 +20,15 @@ const DEFAULT_MAX_BYTES = 1024 * 1024;
 
 export class DedupeStore {
 	private seen = new Map<string, number>();
+	private writeChain: Promise<void> = Promise.resolve();
+	private nextCompactAtBytes: number;
 
 	constructor(
 		private filePath: string,
 		private ttlMs = DEFAULT_TTL_MS,
 		private maxBytes = DEFAULT_MAX_BYTES,
 	) {
+		this.nextCompactAtBytes = maxBytes;
 		const now = Date.now();
 		let total = 0;
 		for (const entry of readJsonl<DedupeEntry>(filePath)) {
@@ -56,7 +61,42 @@ export class DedupeStore {
 			expiresAt: expiresAt.toISOString(),
 		});
 		// Long-running processes never reboot, so bound the file here too.
-		if (statSync(this.filePath).size > this.maxBytes) this.compact();
+		if (statSync(this.filePath).size > this.nextCompactAtBytes) this.compact();
+	}
+
+	/**
+	 * Non-blocking mark for hot request/channel paths: updates in-memory dedupe
+	 * map synchronously so immediate duplicate deliveries are caught, then
+	 * serializes disk append/compaction asynchronously.
+	 */
+	markAsync(channel: string, messageId: string): Promise<void> {
+		const key = `${channel}:${messageId}`;
+		const now = new Date();
+		const expiresAt = new Date(now.getTime() + this.ttlMs);
+		this.seen.set(key, expiresAt.getTime());
+		const entry: DedupeEntry = {
+			key,
+			seenAt: now.toISOString(),
+			expiresAt: expiresAt.toISOString(),
+		};
+		const task = this.writeChain.then(async () => {
+			await appendJsonlAsync(this.filePath, entry);
+			try {
+				if ((await stat(this.filePath)).size > this.nextCompactAtBytes) {
+					await this.compactAsync();
+				}
+			} catch (err) {
+				logger.warn({ err }, "dedupe-store async size check failed");
+			}
+		});
+		this.writeChain = task.catch((err) => {
+			logger.warn({ err }, "dedupe-store async persist failed");
+		});
+		return task;
+	}
+
+	flush(): Promise<void> {
+		return this.writeChain;
 	}
 
 	cleanup(): void {
@@ -66,8 +106,7 @@ export class DedupeStore {
 		}
 	}
 
-	/** Rewrite the log with live entries only (atomic via writeJsonl). */
-	private compact(): void {
+	private collectLiveEntries(): DedupeEntry[] {
 		const now = Date.now();
 		const live: DedupeEntry[] = [];
 		for (const [key, expires] of this.seen) {
@@ -81,6 +120,22 @@ export class DedupeStore {
 				expiresAt: new Date(expires).toISOString(),
 			});
 		}
+		return live;
+	}
+
+	/** Rewrite the log with live entries only (atomic via writeJsonl). */
+	private compact(): void {
+		const live = this.collectLiveEntries();
 		writeJsonl(this.filePath, live);
+		const payload = live.map((r) => JSON.stringify(r)).join("\n") + (live.length > 0 ? "\n" : "");
+		// Geometric backoff avoids O(N^2) rewrites when all entries remain live past maxBytes.
+		this.nextCompactAtBytes = Math.max(this.maxBytes, Buffer.byteLength(payload, "utf-8") * 2);
+	}
+
+	private async compactAsync(): Promise<void> {
+		const live = this.collectLiveEntries();
+		const payload = live.map((r) => JSON.stringify(r)).join("\n") + (live.length > 0 ? "\n" : "");
+		await writeTextAsync(this.filePath, payload);
+		this.nextCompactAtBytes = Math.max(this.maxBytes, Buffer.byteLength(payload, "utf-8") * 2);
 	}
 }

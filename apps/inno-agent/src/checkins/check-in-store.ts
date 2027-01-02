@@ -5,8 +5,14 @@ import type { JobRunRecord, ScheduledJob } from "../scheduler/types.js";
 import {
 	dateKeyForTimeZone,
 	DEFAULT_SCHEDULER_TIMEZONE,
-	getCronOccurrencesForDate,
+	isOneShotCron,
 } from "../scheduler/cron-utils.js";
+import {
+	calculateCurrentStreak,
+	calculateLongestStreak,
+	createNeutralGapDayChecker,
+	scheduledOccurrencesForDate,
+} from "./streak-utils.js";
 
 import {
 	isLearningJob,
@@ -25,7 +31,16 @@ import {
 
 const CHECKINS_FILE = "checkins.json";
 const OCCURRENCES_FILE = "occurrences.json";
+const CLAIMS_FILE = "claims.json";
 const DATE_KEY_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+interface OccurrenceClaimRecord {
+	pid: number;
+	kind: "reserved" | "claimed";
+	updatedAt: number;
+	expiresAt?: number;
+}
+type OccurrenceClaimMap = Record<string, OccurrenceClaimRecord>;
 
 export interface CheckInRecord {
 	date: string;
@@ -46,6 +61,7 @@ interface OccurrenceRecord extends RecordCheckInOccurrenceInput {
 export class CheckInStore implements CheckInStorePort {
 	private readonly filePath: string;
 	private readonly occurrencesFilePath: string;
+	private readonly claimsFilePath: string;
 	readonly timezone: string;
 
 	constructor(
@@ -57,6 +73,7 @@ export class CheckInStore implements CheckInStorePort {
 		ensureDir(checkinsDir);
 		this.filePath = join(checkinsDir, CHECKINS_FILE);
 		this.occurrencesFilePath = join(checkinsDir, OCCURRENCES_FILE);
+		this.claimsFilePath = join(checkinsDir, CLAIMS_FILE);
 		this.timezone = timezone || DEFAULT_SCHEDULER_TIMEZONE;
 	}
 
@@ -85,6 +102,16 @@ export class CheckInStore implements CheckInStorePort {
 	): CheckInHistoryDay[] {
 		const today = dateKeyForTimeZone(now, this.timezone);
 		const checkInByDate = new Map(checkInRecords.map((record) => [record.date, record]));
+		// Align today's read-only history entry with the live daily plan so a stale
+		// record cannot show as checked in before status() reconciles it (mirrors
+		// reconcileCheckInRecords: all-skipped days are not completed).
+		const todayPlan = this.buildTodayPlan(now, occurrenceRecords, jobs);
+		const todayOccurrences = todayPlan.jobs.flatMap((job) => job.occurrences);
+		const todayCompletedCount = todayOccurrences.filter((occ) => occ.status === "success").length;
+		const todaySkippedCount = todayOccurrences.filter((occ) => occ.status === "skipped").length;
+		const todayRequiredCount = todayOccurrences.length - todaySkippedCount;
+		const todayCompleted = todayOccurrences.length > 0 && todayRequiredCount > 0 && todayCompletedCount === todayRequiredCount;
+		if (!todayCompleted) checkInByDate.delete(today);
 		const jobNameById = new Map<string, string>();
 		// Backfill historical job names from run records so deleted jobs still show their original title.
 		for (const run of runs) {
@@ -169,10 +196,21 @@ export class CheckInStore implements CheckInStorePort {
 		const today = dateKeyForTimeZone(now, this.timezone);
 		const occurrenceRecords = new Map(occurrenceRecordsList.map((record) => [record.occurrenceId, record]));
 		const jobs = allJobs
-			.filter((job) => job.enabled && isLearningJob(job))
+			.filter((job) => isLearningJob(job))
 			.map((job): CheckInJobStatus | null => {
-				const scheduledAt = getCronOccurrencesForDate(job.cron, job.timezone, today, this.timezone);
+				const isOneShot = Boolean(job.runAt) || isOneShotCron(job.cron);
+				const scheduledAt = scheduledOccurrencesForDate(job, today, this.timezone);
 				if (scheduledAt.length === 0) return null;
+				// A settled one-shot learning job auto-disables so it will not repeat
+				// next year; keep it visible in today's plan so today's check-in stays intact.
+				if (!job.enabled) {
+					if (!isOneShot) return null;
+					const hasSettled = scheduledAt.some((at) => {
+						const status = occurrenceRecords.get(occurrenceIdFor(job.id, at))?.status;
+						return status === "success" || status === "skipped";
+					});
+					if (!hasSettled) return null;
+				}
 				return {
 					jobId: job.id,
 					jobName: job.name,
@@ -277,6 +315,8 @@ export class CheckInStore implements CheckInStorePort {
 	private buildCheckInStatus(
 		plan: TodayLearningPlan,
 		reconciled: ReturnType<CheckInStore["reconcileCheckInRecords"]>,
+		allJobs: ScheduledJob[],
+		occurrenceRecordsList: OccurrenceRecord[],
 	): CheckInStatus {
 		const validDates = reconciled.records
 			.filter((record) => record.date <= plan.today)
@@ -284,6 +324,7 @@ export class CheckInStore implements CheckInStorePort {
 			.map((record) => record.date)
 			.sort()
 			.reverse();
+		const isNeutralGapDay = createNeutralGapDayChecker(allJobs, occurrenceRecordsList, this.timezone);
 
 		return {
 			today: plan.today,
@@ -296,38 +337,59 @@ export class CheckInStore implements CheckInStorePort {
 			remainingCount: reconciled.remainingCount,
 			failedCount: reconciled.failedCount,
 			skippedCount: reconciled.skippedCount,
-			currentStreak: calculateCurrentStreak(validDates, plan.today),
-			longestStreak: calculateLongestStreak(validDates),
+			currentStreak: calculateCurrentStreak(validDates, plan.today, isNeutralGapDay),
+			longestStreak: calculateLongestStreak(validDates, isNeutralGapDay),
 			totalCount: validDates.length,
 			jobs: plan.jobs,
 		};
 	}
 
 	status(now: Date = new Date()): CheckInStatus {
-		const plan = this.getTodayPlan(now);
+		const occurrenceRecordsList = this.listOccurrenceRecords();
+		const allJobs = this.jobStore.list();
+		const plan = this.buildTodayPlan(now, occurrenceRecordsList, allJobs);
 		const reconciled = this.reconcileCheckInRecords(now, plan, this.list());
 		if (reconciled.changed) {
 			writeJson(this.filePath, reconciled.records);
 		}
-		return this.buildCheckInStatus(plan, reconciled);
+		return this.buildCheckInStatus(plan, reconciled, allJobs, occurrenceRecordsList);
 	}
 
 	async statusAsync(now: Date = new Date()): Promise<CheckInStatus> {
-		const plan = await this.getTodayPlanAsync(now);
-		const currentRecords = await this.listAsync();
+		const [occurrenceRecordsList, allJobs, currentRecords] = await Promise.all([
+			this.listOccurrenceRecordsAsync(),
+			this.jobStore.listAsync(),
+			this.listAsync(),
+		]);
+		const plan = this.buildTodayPlan(now, occurrenceRecordsList, allJobs);
 		const preview = this.reconcileCheckInRecords(now, plan, currentRecords);
 		if (!preview.changed) {
-			return this.buildCheckInStatus(plan, preview);
+			return this.buildCheckInStatus(plan, preview, allJobs, occurrenceRecordsList);
 		}
+		// Re-read occurrences and jobs inside the lock so a stale precomputed plan
+		// can never erase a check-in completed while waiting for the lock.
+		let finalOccurrences = occurrenceRecordsList;
+		let finalJobs = allJobs;
+		let finalPlan = plan;
 		let finalResult!: ReturnType<CheckInStore["reconcileCheckInRecords"]>;
-		await updateJsonLockedAsync<unknown>(this.filePath, [], (diskRaw) => {
-			const diskRecords = Array.isArray(diskRaw)
-				? diskRaw.map(parseCheckInRecord).filter((r): r is CheckInRecord => r !== undefined)
-				: [];
-			finalResult = this.reconcileCheckInRecords(now, plan, diskRecords);
-			return finalResult.records;
-		});
-		return this.buildCheckInStatus(plan, finalResult);
+		await updateJsonLockedAsync<unknown>(
+			this.filePath,
+			[],
+			async (diskRaw) => {
+				const diskRecords = Array.isArray(diskRaw)
+					? diskRaw.map(parseCheckInRecord).filter((r): r is CheckInRecord => r !== undefined)
+					: [];
+				[finalOccurrences, finalJobs] = await Promise.all([
+					this.listOccurrenceRecordsAsync(),
+					this.jobStore.listAsync(),
+				]);
+				finalPlan = this.buildTodayPlan(now, finalOccurrences, finalJobs);
+				finalResult = this.reconcileCheckInRecords(now, finalPlan, diskRecords);
+				return finalResult.changed ? finalResult.records : diskRecords;
+			},
+			{ shouldWrite: () => finalResult.changed },
+		);
+		return this.buildCheckInStatus(finalPlan, finalResult, finalJobs, finalOccurrences);
 	}
 
 	isCheckedInToday(now: Date = new Date()): boolean {
@@ -338,9 +400,20 @@ export class CheckInStore implements CheckInStorePort {
 		return (await this.statusAsync(now)).todayCheckedIn;
 	}
 
-	private claimedOccurrences = new Set<string>();
+	private static readonly MAX_MEMORY_CLAIMED_OCCURRENCES = 2_000;
+	private claimedOccurrences = new Map<string, number>();
 	/** Short-lived handoff locks from POST /api/checkins/claim until the stream starts. */
 	private reservedOccurrences = new Map<string, number>();
+
+	private recordMemoryClaim(occurrenceId: string, nowMs: number = Date.now()): void {
+		this.claimedOccurrences.delete(occurrenceId);
+		this.claimedOccurrences.set(occurrenceId, nowMs);
+		while (this.claimedOccurrences.size > CheckInStore.MAX_MEMORY_CLAIMED_OCCURRENCES) {
+			const oldest = this.claimedOccurrences.keys().next().value;
+			if (oldest === undefined) break;
+			this.claimedOccurrences.delete(oldest);
+		}
+	}
 
 	private pruneExpiredReservations(nowMs: number = Date.now()): void {
 		for (const [id, expiresAt] of this.reservedOccurrences) {
@@ -372,7 +445,7 @@ export class CheckInStore implements CheckInStorePort {
 		this.pruneExpiredReservations();
 		if (this.claimedOccurrences.has(occurrenceId)) return false;
 		this.reservedOccurrences.delete(occurrenceId);
-		this.claimedOccurrences.add(occurrenceId);
+		this.recordMemoryClaim(occurrenceId);
 		return true;
 	}
 
@@ -386,6 +459,73 @@ export class CheckInStore implements CheckInStorePort {
 		return this.claimedOccurrences.has(occurrenceId) || this.reservedOccurrences.has(occurrenceId);
 	}
 
+	async reserveOccurrenceAsync(occurrenceId: string, ttlMs = 30_000): Promise<boolean> {
+		const nowMs = Date.now();
+		let acquired = false;
+		await updateJsonLockedAsync<OccurrenceClaimMap>(this.claimsFilePath, {}, (diskRaw) => {
+			const claims = pruneOccurrenceClaims(parseOccurrenceClaimMap(diskRaw), nowMs);
+			if (claims[occurrenceId]) return claims;
+			claims[occurrenceId] = {
+				pid: process.pid,
+				kind: "reserved",
+				updatedAt: nowMs,
+				expiresAt: nowMs + ttlMs,
+			};
+			acquired = true;
+			return claims;
+		});
+		if (acquired) {
+			this.reservedOccurrences.set(occurrenceId, nowMs + ttlMs);
+		}
+		return acquired;
+	}
+
+	/**
+	 * Cross-process atomic claim backed by claims.json so multiple server
+	 * instances sharing the same dataDir cannot auto-execute or manually start
+	 * the same occurrenceId concurrently.
+	 */
+	async claimOccurrenceAsync(occurrenceId: string): Promise<boolean> {
+		const nowMs = Date.now();
+		let acquired = false;
+		await updateJsonLockedAsync<OccurrenceClaimMap>(this.claimsFilePath, {}, (diskRaw) => {
+			const claims = pruneOccurrenceClaims(parseOccurrenceClaimMap(diskRaw), nowMs);
+			const existing = claims[occurrenceId];
+			if (existing?.kind === "claimed") return claims;
+			if (existing?.kind === "reserved" && existing.pid !== process.pid) return claims;
+			claims[occurrenceId] = { pid: process.pid, kind: "claimed", updatedAt: nowMs };
+			acquired = true;
+			return claims;
+		});
+		if (acquired) {
+			this.reservedOccurrences.delete(occurrenceId);
+			this.recordMemoryClaim(occurrenceId, nowMs);
+		}
+		return acquired;
+	}
+
+	async releaseOccurrenceClaimAsync(occurrenceId: string): Promise<void> {
+		const nowMs = Date.now();
+		await updateJsonLockedAsync<OccurrenceClaimMap>(this.claimsFilePath, {}, (diskRaw) => {
+			const claims = pruneOccurrenceClaims(parseOccurrenceClaimMap(diskRaw), nowMs);
+			const existing = claims[occurrenceId];
+			// Never drop an active claim owned by another live process.
+			if (existing && existing.pid === process.pid) {
+				delete claims[occurrenceId];
+			}
+			return claims;
+		});
+		this.claimedOccurrences.delete(occurrenceId);
+		this.reservedOccurrences.delete(occurrenceId);
+	}
+
+	async isOccurrenceClaimedAsync(occurrenceId: string): Promise<boolean> {
+		if (this.isOccurrenceClaimed(occurrenceId)) return true;
+		const nowMs = Date.now();
+		const claims = pruneOccurrenceClaims(parseOccurrenceClaimMap(await readJsonAsync<unknown>(this.claimsFilePath, {})), nowMs);
+		return Boolean(claims[occurrenceId]);
+	}
+
 	/**
 	 * Find a user-selected occurrence, or the first pending/failed occurrence
 	 * for the legacy generic "Run now" action. Skipped and successful slots are
@@ -393,6 +533,17 @@ export class CheckInStore implements CheckInStorePort {
 	 */
 	resolveOccurrence(jobId: string, occurrenceId?: string, now: Date = new Date()): CheckInOccurrence | undefined {
 		const candidates = this.getTodayPlan(now).jobs
+			.find((job) => job.jobId === jobId)
+			?.occurrences ?? [];
+		if (occurrenceId) {
+			const selected = candidates.find((occurrence) => occurrence.occurrenceId === occurrenceId);
+			return selected && selected.status !== "success" && selected.status !== "skipped" ? selected : undefined;
+		}
+		return candidates.find((occurrence) => occurrence.status === "pending" || occurrence.status === "error");
+	}
+
+	async resolveOccurrenceAsync(jobId: string, occurrenceId?: string, now: Date = new Date()): Promise<CheckInOccurrence | undefined> {
+		const candidates = (await this.getTodayPlanAsync(now)).jobs
 			.find((job) => job.jobId === jobId)
 			?.occurrences ?? [];
 		if (occurrenceId) {
@@ -523,48 +674,48 @@ function isOccurrenceRecord(value: unknown): value is OccurrenceRecord {
 		&& typeof record.updatedAt === "string";
 }
 
+function isPidAlive(pid: number): boolean {
+	if (!Number.isInteger(pid) || pid <= 0) return false;
+	try {
+		process.kill(pid, 0);
+		return true;
+	} catch (err) {
+		return (err as NodeJS.ErrnoException).code === "EPERM";
+	}
+}
+
+function parseOccurrenceClaimMap(value: unknown): OccurrenceClaimMap {
+	if (!value || typeof value !== "object" || Array.isArray(value)) return {};
+	const result: OccurrenceClaimMap = {};
+	for (const [id, raw] of Object.entries(value as Record<string, unknown>)) {
+		if (!raw || typeof raw !== "object") continue;
+		const entry = raw as Partial<OccurrenceClaimRecord>;
+		if (typeof entry.pid !== "number" || !Number.isInteger(entry.pid) || entry.pid <= 0) continue;
+		if (entry.kind !== "reserved" && entry.kind !== "claimed") continue;
+		if (typeof entry.updatedAt !== "number") continue;
+		result[id] = {
+			pid: entry.pid,
+			kind: entry.kind,
+			updatedAt: entry.updatedAt,
+			...(typeof entry.expiresAt === "number" ? { expiresAt: entry.expiresAt } : {}),
+		};
+	}
+	return result;
+}
+
+function pruneOccurrenceClaims(claims: OccurrenceClaimMap, nowMs: number): OccurrenceClaimMap {
+	const next: OccurrenceClaimMap = {};
+	for (const [id, entry] of Object.entries(claims)) {
+		if (entry.kind === "reserved" && (entry.expiresAt ?? 0) <= nowMs) continue;
+		if (entry.kind === "claimed" && !isPidAlive(entry.pid)) continue;
+		next[id] = entry;
+	}
+	return next;
+}
+
 function areSameStrings(a: string[], b: string[]): boolean {
 	if (a.length !== b.length) return false;
 	const left = [...a].sort();
 	const right = [...b].sort();
 	return left.every((value, index) => value === right[index]);
-}
-
-function previousDateKey(date: string): string {
-	const [year, month, day] = date.split("-").map(Number);
-	const previous = new Date(Date.UTC(year, month - 1, day - 1));
-	return [previous.getUTCFullYear(), previous.getUTCMonth() + 1, previous.getUTCDate()]
-		.map((part) => String(part).padStart(2, "0"))
-		.join("-");
-}
-
-function calculateCurrentStreak(dates: string[], today: string): number {
-	if (dates.length === 0) return 0;
-	const start = dates[0] === today || dates[0] === previousDateKey(today) ? dates[0] : "";
-	if (!start) return 0;
-
-	let streak = 1;
-	let expectedPrevious = previousDateKey(start);
-	for (const date of dates.slice(1)) {
-		if (date !== expectedPrevious) break;
-		streak++;
-		expectedPrevious = previousDateKey(date);
-	}
-	return streak;
-}
-
-function calculateLongestStreak(datesDescending: string[]): number {
-	if (datesDescending.length === 0) return 0;
-	const dates = [...datesDescending].reverse();
-	let longest = 1;
-	let current = 1;
-	for (let i = 1; i < dates.length; i++) {
-		if (dates[i - 1] === previousDateKey(dates[i])) {
-			current++;
-			longest = Math.max(longest, current);
-		} else {
-			current = 1;
-		}
-	}
-	return longest;
 }

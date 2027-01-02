@@ -4,10 +4,34 @@ import { randomUUID } from "node:crypto";
 // Learner Profile Types
 // ============================================================================
 
+export interface LearnerStateProjectionMeta {
+	schema_version: 2;
+	model_version: string;
+	projected_at: string;
+	last_event_id?: string;
+	last_event_count?: number;
+}
+
+export interface LearningDirection {
+	direction_id: string;
+	name: string;
+	theme_id: string;
+	active: boolean;
+	summary?: string;
+	/** Per-dimension preference overrides; omitted or empty dimensions inherit global `profile.preferences`. `null` inherits all. */
+	preferences?: Partial<LearnerPreferences> | null;
+	/** Optional domain keys linked to this learning direction. */
+	domain_keys?: string[];
+	updated_at: string;
+}
+
 export interface LearnerProfile {
 	learner_id: string;
 	version: number;
 	updated_at: string;
+	projection?: LearnerStateProjectionMeta;
+	hero_theme_id?: string;
+	directions?: LearningDirection[];
 	goals: LearningGoal[];
 	knowledge_states: KnowledgeState[];
 	misconceptions: Misconception[];
@@ -31,9 +55,7 @@ export interface KnowledgeState {
 	concept_name: string;
 	domain: string;
 	/**
-	 * Heuristic score in [0,1] accumulated from fixed per-event increments
-	 * (see MASTERY_DELTAS in auto-profile.ts). NOT a calibrated probability —
-	 * use for relative ordering (what to review first), not absolute claims.
+	 * Evidence-projected mastery score in [0,1] computed by state-engine.ts.
 	 */
 	mastery: number;
 	/** Heuristic: how much evidence backs the mastery score. Not statistical confidence. */
@@ -158,6 +180,26 @@ export interface DerivedKnowledgeState {
 	next_actions: string[];
 }
 
+export type ReviewQueueAction = "diagnose" | "retrieve" | "repair" | "teach" | "transfer";
+
+export interface LearnerReviewQueueItem {
+	concept_id: string;
+	concept_name: string;
+	domain: string;
+	state_label: KnowledgeStateLabel;
+	action: ReviewQueueAction;
+	reason: string;
+	priority_score: number;
+	mastery: number;
+	retrievability?: number;
+	estimate_confidence: number;
+	stability_days: number;
+	next_review_at?: string;
+	active_misconception_ids: string[];
+	diagnosis: string;
+	next_actions: string[];
+}
+
 export interface LearningEvent {
 	schema_version?: 1 | 2;
 	event_id: string;
@@ -173,7 +215,6 @@ export interface LearningEvent {
 	dedupe_key?: string;
 	evidence?: LearningEvidence;
 	derived_signals?: {
-		mastery_delta?: number;
 		misconception_candidates?: string[];
 		affect?: string;
 		preference_candidates?: string[];
@@ -186,6 +227,11 @@ export interface LearningEvent {
 
 export interface LearnerContextPack {
 	active_goal?: string;
+	active_directions?: {
+		name: string;
+		summary?: string;
+		preferences_override?: string[];
+	}[];
 	relevant_concepts: {
 		concept_id: string;
 		mastery: number;

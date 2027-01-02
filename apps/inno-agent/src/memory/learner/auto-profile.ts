@@ -7,10 +7,6 @@ import type {
 	Misconception,
 } from "./types.js";
 
-function clamp01(value: number): number {
-	return Math.max(0, Math.min(1, value));
-}
-
 function uniqueStrings(values: string[]): string[] {
 	return Array.from(new Set(values.map((v) => v.trim()).filter(Boolean)));
 }
@@ -155,12 +151,12 @@ function archiveMatchingKnowledge(profile: LearnerProfile, targetText: string): 
 	return changed;
 }
 
-function titleFromConceptId(conceptId: string): string {
+export function titleFromConceptId(conceptId: string): string {
 	const last = conceptId.split(/[._/]/).filter(Boolean).at(-1) ?? conceptId;
 	return last.replace(/[_-]+/g, " ");
 }
 
-function inferDomain(conceptId: string): string {
+export function inferDomain(conceptId: string): string {
 	const parts = conceptId.split(".");
 	return parts.length > 1 ? parts.slice(0, -1).join(".") : "general";
 }
@@ -234,52 +230,40 @@ function ensureKnowledgeState(profile: LearnerProfile, conceptId: string): Knowl
 	return state;
 }
 
-/**
- * Fixed mastery increments per event type, applied only when an event carries
- * no explicit `derived_signals.mastery_delta`.
- *
- * HONESTY NOTE: these are hand-tuned heuristics, not a calibrated model
- * (no forgetting curve, no item difficulty). `mastery` / `confidence` /
- * `stability` in the profile should be read as relative ordering signals
- * ("which concept needs review first"), never as probabilities.
- */
-export const MASTERY_DELTAS: Partial<Record<LearningEvent["event_type"], number>> = {
-	exercise_attempt: 0.03,
-	milestone_reached: 0.02,
-	self_assessed: 0.01,
-};
-
-function updateKnowledgeFromEvent(profile: LearnerProfile, event: LearningEvent): boolean {
+function updateKnowledgeFromEvent(
+	profile: LearnerProfile,
+	event: LearningEvent,
+): boolean {
 	const conceptIds = event.context.concept_ids ?? [];
 	if (conceptIds.length === 0) return false;
 
-	// Being shown an explanation is exposure, not evidence that the learner can
-	// retrieve or apply the concept. Keep accepting mastery_delta on legacy
-	// events for compatibility, but never let concept_explained promote mastery.
-	const delta =
-		event.event_type === "concept_explained"
-			? 0
-			: typeof event.derived_signals?.mastery_delta === "number"
-				? event.derived_signals.mastery_delta
-				: (MASTERY_DELTAS[event.event_type] ?? 0);
+	// Structured v2 evidence and manual_override events are projected authoritatively
+	// by state-engine.ts; auto-profile only guarantees concept shells exist.
+	if (event.event_type === "learning_evidence" || event.evidence?.kind === "manual_override") {
+		let created = false;
+		for (const conceptId of conceptIds) {
+			const beforeLen = profile.knowledge_states.length;
+			ensureKnowledgeState(profile, conceptId);
+			if (profile.knowledge_states.length !== beforeLen) created = true;
+		}
+		return created;
+	}
 
 	let changed = false;
 	for (const conceptId of conceptIds) {
 		const state = ensureKnowledgeState(profile, conceptId);
-		const hasSeenEvidence = state.evidence_ids.includes(event.event_id);
-		const eventIsNewer =
-			!state.last_practiced_at || Date.parse(event.timestamp) >= Date.parse(state.last_practiced_at);
 		if (!state.evidence_ids.includes(event.event_id)) {
 			state.evidence_ids.push(event.event_id);
 			changed = true;
 		}
-
-		if (delta !== 0 && !hasSeenEvidence) {
-			state.mastery = clamp01(state.mastery + delta);
-			state.confidence = clamp01(Math.max(state.confidence, 0.45) + Math.abs(delta) * 0.2);
-			state.stability = clamp01(state.stability + Math.max(0, delta) * 0.15);
-			changed = true;
-		}
+		// Never let heuristic v1 events overwrite state-engine v2 projections
+		// (`review_due_at`, `diagnosis`, `next_actions`, `last_practiced_at`).
+		const isV2Projected = state.last_evidence_at !== undefined
+			|| state.estimate_confidence !== undefined
+			|| state.state_label !== undefined;
+		if (isV2Projected) continue;
+		const eventIsNewer =
+			!state.last_practiced_at || Date.parse(event.timestamp) >= Date.parse(state.last_practiced_at);
 
 		if (eventIsNewer && state.last_practiced_at !== event.timestamp) {
 			state.last_practiced_at = event.timestamp;

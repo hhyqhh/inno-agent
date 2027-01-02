@@ -6,6 +6,8 @@ export interface TokRect {
 	end: number;
 	x0: number;
 	x1: number;
+	y0: number;
+	y1: number;
 }
 
 export interface TokenAtomicityHost {
@@ -26,9 +28,20 @@ export interface TokenAtomicityHost {
  */
 export class TokenAtomicityController {
 	private readonly host: TokenAtomicityHost;
+	private cachedValue: string | null = null;
+	private cachedRanges: Array<[number, number, number]> = [];
 
 	constructor(host: TokenAtomicityHost) {
 		this.host = host;
+	}
+
+	private tokenRanges(): Array<[number, number, number]> {
+		const value = this.host.textarea.value;
+		if (value !== this.cachedValue) {
+			this.cachedValue = value;
+			this.cachedRanges = tokenRangesIn(value);
+		}
+		return this.cachedRanges;
 	}
 
 	deleteTokenSelection(selectionStart: number, selectionEnd: number, touched: Array<[number, number, number]>): void {
@@ -70,7 +83,7 @@ export class TokenAtomicityController {
 		const ta = this.host.textarea;
 		const selectionStart = ta.selectionStart ?? 0;
 		const selectionEnd = ta.selectionEnd ?? selectionStart;
-		const touched = tokenRangesIn(ta.value).filter(([start, end]) => {
+		const touched = this.tokenRanges().filter(([start, end]) => {
 			if (selectionStart !== selectionEnd) return selectionStart < end && selectionEnd > start;
 			if (event.inputType.toLowerCase().includes("forward")) return selectionStart >= start && selectionStart < end;
 			return selectionStart > start && selectionStart <= end;
@@ -91,7 +104,30 @@ export class TokenAtomicityController {
 		const ta = this.host.textarea;
 		const selectionStart = ta.selectionStart ?? 0;
 		const selectionEnd = ta.selectionEnd ?? selectionStart;
-		const ranges = tokenRangesIn(ta.value);
+		const ranges = this.tokenRanges();
+		if (event.shiftKey && (event.key === "ArrowLeft" || event.key === "ArrowRight")) {
+			const collapsed = selectionStart === selectionEnd;
+			const backward = collapsed ? event.key === "ArrowLeft" : ta.selectionDirection === "backward";
+			const anchor = backward ? selectionEnd : selectionStart;
+			const focus = backward ? selectionStart : selectionEnd;
+			for (const [start, end] of ranges) {
+				if (event.key === "ArrowLeft" && (focus === end || (focus > start && focus < end))) {
+					event.preventDefault();
+					const nextStart = Math.min(anchor, start);
+					const nextEnd = Math.max(anchor, start);
+					ta.setSelectionRange(nextStart, nextEnd, start < anchor ? "backward" : "forward");
+					return;
+				}
+				if (event.key === "ArrowRight" && (focus === start || (focus > start && focus < end))) {
+					event.preventDefault();
+					const nextStart = Math.min(anchor, end);
+					const nextEnd = Math.max(anchor, end);
+					ta.setSelectionRange(nextStart, nextEnd, end < anchor ? "backward" : "forward");
+					return;
+				}
+			}
+			return;
+		}
 		if (selectionStart !== selectionEnd) {
 			if (event.key === "Backspace" || event.key === "Delete") {
 				const touched = ranges.filter(([start, end]) => selectionStart < end && selectionEnd > start);
@@ -142,7 +178,7 @@ export class TokenAtomicityController {
 		const ta = this.host.textarea;
 		if (ta.selectionStart !== ta.selectionEnd) return;
 		const pos = ta.selectionStart;
-		for (const [start, end] of tokenRangesIn(ta.value)) {
+		for (const [start, end] of this.tokenRanges()) {
 			if (pos > start && pos < end) {
 				const target = pos <= (start + end) / 2 ? start : end;
 				ta.setSelectionRange(target, target);
@@ -154,12 +190,18 @@ export class TokenAtomicityController {
 	handleMouseDown = (event: MouseEvent): void => {
 		const mirrorRect = this.host.mirror.getBoundingClientRect();
 		const x = event.clientX - mirrorRect.left;
+		const y = event.clientY - mirrorRect.top;
 		for (const rect of this.host.getTokRects()) {
+			if (y < rect.y0 || y > rect.y1) continue;
 			let target: number | null = null;
 			if (x < rect.x0 && rect.x0 - x <= this.host.seamPx) target = rect.start;
 			else if (x > rect.x1 && x - rect.x1 <= this.host.seamPx) target = rect.end;
 			if (target !== null) {
-				requestAnimationFrame(() => this.host.textarea.setSelectionRange(target, target));
+				requestAnimationFrame(() => {
+					// Preserve drag-selections started near a token seam.
+					if (this.host.textarea.selectionStart !== this.host.textarea.selectionEnd) return;
+					this.host.textarea.setSelectionRange(target, target);
+				});
 				return;
 			}
 		}

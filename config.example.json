@@ -57,6 +57,10 @@
 		"l2Enabled": true,
 		"l3Enabled": true
 	},
+	"promptAssist": {
+		"predictEnabled": true,
+		"optimizeEnabled": true
+	},
 	"mcp": {
 		"enabled": false
 	},
@@ -89,6 +93,14 @@
 		"webAccess": { "enabled": true },
 		"smartCompact": { "enabled": true },
 		"literatureReview": { "enabled": false },
-		"codemode": { "enabled": false }
+		"codemode": { "enabled": false },
+		"generativeUi": {
+			"enabled": false,
+			"capabilities": {
+				"htmlView": false,
+				"externalMedia": false,
+				"forms": false
+			}
+		}
 	}
 }

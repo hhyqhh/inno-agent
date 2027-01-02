@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 80 80" width="80" height="80">
+<defs>
+<linearGradient id="sun" x1=".25" x2=".55" y2="1"><stop offset="0" stop-color="#fff8bc"/><stop offset="0.5" stop-color="#ffd55e"/><stop offset="1" stop-color="#ff942e"/></linearGradient>
+<linearGradient id="left" x1=".25" x2=".55" y2="1"><stop offset="0" stop-color="#e7d6ff"/><stop offset="0.3333333333333333" stop-color="#bb95ff"/><stop offset="0.6666666666666666" stop-color="#9257f8"/><stop offset="1" stop-color="#6945eb"/></linearGradient>
+<linearGradient id="right" x1=".25" x2=".55" y2="1"><stop offset="0" stop-color="#d7cdff"/><stop offset="0.3333333333333333" stop-color="#a28aff"/><stop offset="0.6666666666666666" stop-color="#7963f9"/><stop offset="1" stop-color="#4a49d9"/></linearGradient>
+<linearGradient id="flow" x1=".25" x2=".55" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset="0.5" stop-color="#e7dcff"/><stop offset="1" stop-color="#c5baff"/></linearGradient>
+<path id="lobe" d="M37.8 17C37 6 22 6 20 18C12 19 8 26 10 33C2 40 5 53 13 55C13 66 24 68 27 67C33 74 39 68 39 61V21Z"/>
+</defs>
+<use href="#lobe" transform="translate(0 2.7)" fill="#6940d9"/>
+<use href="#lobe" transform="translate(80 2.7) scale(-1 1)" fill="#5145c9"/>
+<use href="#lobe" fill="url(#left)"/>
+<use href="#lobe" transform="translate(80 0) scale(-1 1)" fill="url(#right)"/>
+<g fill="none" stroke="#4b29be" stroke-width="5" opacity=".21" stroke-linecap="round">
+<path d="M21 19Q21 27 29 28M12 34Q21 35 21 43M14 55Q15 47 23 48T32 41M27 66Q23 60 29 57"/>
+<path d="M59 19Q59 27 51 28M68 34Q59 35 59 43M66 55Q65 47 57 48T48 41M53 66Q57 60 51 57"/>
+</g>
+<g fill="none" stroke="url(#flow)" stroke-width="2.8" stroke-linecap="round" opacity=".83">
+<path d="M21 18Q21 27 29 27M11 32Q21 33 21 41M13 54Q15 46 23 46T32 39M27 65Q23 59 29 55"/>
+<path d="M59 18Q59 27 51 27M69 32Q59 33 59 41M67 54Q65 46 57 46T48 39M53 65Q57 59 51 55"/>
+</g>
+<path d="M39.7 16V62" stroke="#eee8ff" stroke-width="2.2" stroke-linecap="round"/>
+<path d="M65 2Q66 12 76 13Q66 14 65 24Q64 14 54 13Q64 12 65 2" fill="url(#sun)" stroke="#fff" stroke-width="1"/>
+<circle cx="74" cy="26" r="2.2" fill="#e0acff"/>
+</svg>

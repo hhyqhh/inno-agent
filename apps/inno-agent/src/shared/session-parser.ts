@@ -2,7 +2,7 @@ import { stat } from "node:fs/promises";
 import { basename } from "node:path";
 import { readTextAsync } from "../storage/file-store.js";
 import { loadSessionAgentCommandsAsync, mergeSessionAgentCommands } from "./agent-command-store.js";
-import { selectActiveSessionEntries, type SessionChannel, type SessionMessageSummary, type SessionSummary } from "./session-model.js";
+import { selectActiveSessionEntries, type ModelSwitchNotice, type SessionChannel, type SessionMessageSummary, type SessionSummary, type TurnModelConfig } from "./session-model.js";
 
 export interface ParsedSession {
 	summary: SessionSummary;
@@ -18,6 +18,33 @@ export interface CachedSessionSummary {
 const SESSION_SUMMARY_CACHE_MAX = 2000;
 const sessionSummaryCache = new Map<string, CachedSessionSummary>();
 
+const PARSED_SESSION_CACHE_MAX = 8;
+const PARSED_SESSION_CACHE_MAX_BYTES = 24 * 1024 * 1024;
+const parsedSessionCache = new Map<string, { revision: string; bytes: number; parsed: ParsedSession }>();
+let parsedSessionCacheBytes = 0;
+
+function evictParsedSessionEntry(filePath: string): void {
+	const existing = parsedSessionCache.get(filePath);
+	if (!existing) return;
+	parsedSessionCache.delete(filePath);
+	parsedSessionCacheBytes = Math.max(0, parsedSessionCacheBytes - existing.bytes);
+}
+
+function cacheParsedSession(filePath: string, revision: string, bytes: number, parsed: ParsedSession): void {
+	if (!filePath || revision === "missing" || bytes > PARSED_SESSION_CACHE_MAX_BYTES) return;
+	evictParsedSessionEntry(filePath);
+	while (
+		parsedSessionCache.size >= PARSED_SESSION_CACHE_MAX
+		|| (parsedSessionCache.size > 0 && parsedSessionCacheBytes + bytes > PARSED_SESSION_CACHE_MAX_BYTES)
+	) {
+		const oldestKey = parsedSessionCache.keys().next().value;
+		if (oldestKey === undefined) break;
+		evictParsedSessionEntry(oldestKey);
+	}
+	parsedSessionCache.set(filePath, { revision, bytes, parsed });
+	parsedSessionCacheBytes += bytes;
+}
+
 export async function sessionRevisionAsync(filePath: string): Promise<string> {
 	try {
 		const info = await stat(filePath);
@@ -30,12 +57,15 @@ export async function sessionRevisionAsync(filePath: string): Promise<string> {
 export function invalidateSessionSummaryCache(filePath?: string): void {
 	if (filePath) {
 		sessionSummaryCache.delete(filePath);
+		evictParsedSessionEntry(filePath);
 	} else {
 		sessionSummaryCache.clear();
+		parsedSessionCache.clear();
+		parsedSessionCacheBytes = 0;
 	}
 }
 
-export function cacheSessionSummary(filePath: string, revision: string, parsed: ParsedSession): CachedSessionSummary {
+function cacheSessionSummary(filePath: string, revision: string, parsed: ParsedSession): CachedSessionSummary {
 	const entry: CachedSessionSummary = {
 		revision,
 		summary: parsed.summary,
@@ -90,15 +120,31 @@ export async function parseSessionSummaryCachedAsync(
 /** Use the same presentation parser for HTTP search, session endpoints, and skill traces. */
 export async function parseSessionFileAsync(dataDir: string, filePath: string): Promise<ParsedSession | null> {
 	try {
-		const [raw, info] = await Promise.all([readTextAsync(filePath), stat(filePath)]);
-		await loadSessionAgentCommandsAsync(dataDir);
-		const parsed = parseSessionContent(filePath, raw, info.mtime.toISOString(),
-			(messages) => mergeSessionAgentCommands(dataDir, basename(filePath), messages));
-		if (parsed) {
-			cacheSessionSummary(filePath, `${info.size}:${info.mtimeMs}`, parsed);
+		const info = await stat(filePath);
+		const revision = `${info.size}:${info.mtimeMs}`;
+		const cached = parsedSessionCache.get(filePath);
+		if (cached && cached.revision === revision) {
+			parsedSessionCache.delete(filePath);
+			parsedSessionCache.set(filePath, cached);
+			await loadSessionAgentCommandsAsync(dataDir);
+			return {
+				summary: { ...cached.parsed.summary },
+				messages: mergeSessionAgentCommands(dataDir, basename(filePath), cached.parsed.messages),
+			};
 		}
-		return parsed;
+		const raw = await readTextAsync(filePath);
+		await loadSessionAgentCommandsAsync(dataDir);
+		const baseParsed = parseSessionContent(filePath, raw, info.mtime.toISOString(), (messages) => messages);
+		if (!baseParsed) return null;
+		cacheParsedSession(filePath, revision, info.size, baseParsed);
+		const merged: ParsedSession = {
+			summary: baseParsed.summary,
+			messages: mergeSessionAgentCommands(dataDir, basename(filePath), baseParsed.messages),
+		};
+		cacheSessionSummary(filePath, revision, merged);
+		return merged;
 	} catch {
+		evictParsedSessionEntry(filePath);
 		return null;
 	}
 }
@@ -137,6 +183,32 @@ function imagesFromContent(content: unknown): Array<{ previewUrl: string; mimeTy
 	return result;
 }
 
+function diffTurnModelSwitch(
+	from: TurnModelConfig | null,
+	to: TurnModelConfig | undefined,
+): ModelSwitchNotice | undefined {
+	if (!from || !to) return undefined;
+	const modelChanged = Boolean(
+		from.modelId
+		&& to.modelId
+		&& (from.provider !== to.provider || from.modelId !== to.modelId),
+	);
+	const thinkingChanged = Boolean(
+		from.thinkingLevel
+		&& to.thinkingLevel
+		&& from.thinkingLevel !== to.thinkingLevel,
+	);
+	if (!modelChanged && !thinkingChanged) return undefined;
+	return {
+		...(from.provider ? { fromProvider: from.provider } : {}),
+		...(from.modelId ? { fromModelId: from.modelId } : {}),
+		...(from.thinkingLevel ? { fromThinkingLevel: from.thinkingLevel } : {}),
+		...(to.provider ? { toProvider: to.provider } : {}),
+		...(to.modelId ? { toModelId: to.modelId } : {}),
+		...(to.thinkingLevel ? { toThinkingLevel: to.thinkingLevel } : {}),
+	};
+}
+
 export function parseSessionContent(filePath: string, raw: string, fallbackTime: string, restoreCommands: (messages: SessionMessageSummary[]) => SessionMessageSummary[]): ParsedSession | null {
 	try {
 		const lines = raw.split("\n").filter((line) => line.trim().length > 0);
@@ -145,6 +217,12 @@ export function parseSessionContent(filePath: string, raw: string, fallbackTime:
 		const channels = new Set<SessionChannel>();
 		let createdAt = "";
 		let lastMessageAt = "";
+		let currentProvider: string | undefined;
+		let currentModelId: string | undefined;
+		let currentThinkingLevel: string | undefined;
+		let prevUserModelConfig: TurnModelConfig | null = null;
+		let lastUserModelConfig: TurnModelConfig | null = null;
+		let lastUserMessage: SessionMessageSummary | null = null;
 
 		let pendingAssistant: SessionMessageSummary | null = null;
 		const finalizeAssistant = () => {
@@ -165,6 +243,15 @@ export function parseSessionContent(filePath: string, raw: string, fallbackTime:
 		for (const entry of entries) {
 			const timestamp = typeof entry.timestamp === "string" ? entry.timestamp : "";
 			if (!createdAt && timestamp) createdAt = timestamp;
+			if (entry.type === "model_change") {
+				if (typeof entry.provider === "string" && entry.provider) currentProvider = entry.provider;
+				if (typeof entry.modelId === "string" && entry.modelId) currentModelId = entry.modelId;
+				continue;
+			}
+			if (entry.type === "thinking_level_change") {
+				if (typeof entry.thinkingLevel === "string" && entry.thinkingLevel) currentThinkingLevel = entry.thinkingLevel;
+				continue;
+			}
 			let entryChannel: SessionChannel | undefined;
 			const msgObj = entry.type === "message" && entry.message && typeof entry.message === "object"
 				? entry.message as Record<string, unknown>
@@ -212,6 +299,15 @@ export function parseSessionContent(filePath: string, raw: string, fallbackTime:
 				const content = textFromContent(message.content);
 				if (!content) continue;
 				const images = imagesFromContent(message.content);
+				const turnConfig: TurnModelConfig | undefined = (currentProvider || currentModelId || currentThinkingLevel)
+					? {
+						...(currentProvider ? { provider: currentProvider } : {}),
+						...(currentModelId ? { modelId: currentModelId } : {}),
+						...(currentThinkingLevel ? { thinkingLevel: currentThinkingLevel } : {}),
+					}
+					: undefined;
+				prevUserModelConfig = lastUserModelConfig;
+				const modelSwitch = diffTurnModelSwitch(prevUserModelConfig, turnConfig);
 				const msg: SessionMessageSummary = {
 					role: "user",
 					content,
@@ -219,13 +315,49 @@ export function parseSessionContent(filePath: string, raw: string, fallbackTime:
 					channel: entryChannel,
 					entryId: typeof entry.id === "string" ? entry.id : undefined,
 					parentEntryId: typeof entry.parentId === "string" ? entry.parentId : null,
+					...(turnConfig ? { modelConfig: turnConfig } : {}),
+					...(modelSwitch ? { modelSwitch } : {}),
 				};
 				if (images.length > 0) msg.images = images;
 				messages.push(msg);
+				lastUserMessage = msg;
+				if (turnConfig) lastUserModelConfig = { ...turnConfig };
 				continue;
 			}
 
 			if (role === "assistant") {
+				// Reconcile the active model against real assistant responses so a
+				// stale/missing `model_change` entry never pins subsequent user turns
+				// to an old model and triggers repeated switch dividers.
+				if (apiField !== "inno-background") {
+					const msgProvider = typeof msgObj.provider === "string" && msgObj.provider ? msgObj.provider : undefined;
+					const msgModel = modelField || undefined;
+					const msgThinkingLevel = typeof msgObj.thinkingLevel === "string" && msgObj.thinkingLevel ? msgObj.thinkingLevel : undefined;
+					if (msgModel) {
+						currentProvider = msgProvider ?? currentProvider;
+						currentModelId = msgModel;
+						if (msgThinkingLevel) currentThinkingLevel = msgThinkingLevel;
+						const prevConfig = lastUserMessage?.modelConfig;
+						const needsReconcile = lastUserMessage && (
+							prevConfig?.modelId !== msgModel
+							|| (msgProvider !== undefined && prevConfig?.provider !== msgProvider)
+							|| (msgThinkingLevel !== undefined && prevConfig?.thinkingLevel !== msgThinkingLevel)
+						);
+						if (lastUserMessage && needsReconcile) {
+							const reconciled: TurnModelConfig = {
+								...(prevConfig ?? {}),
+								...(msgProvider ? { provider: msgProvider } : {}),
+								modelId: msgModel,
+								...(msgThinkingLevel ? { thinkingLevel: msgThinkingLevel } : {}),
+							};
+							lastUserMessage.modelConfig = reconciled;
+							lastUserModelConfig = { ...reconciled };
+							const nextSwitch = diffTurnModelSwitch(prevUserModelConfig, reconciled);
+							if (nextSwitch) lastUserMessage.modelSwitch = nextSwitch;
+							else delete lastUserMessage.modelSwitch;
+						}
+					}
+				}
 				// Standalone background notifications (btw, compaction, scheduler) must
 				// never merge into an unfinished preceding assistant message.
 				if (notificationKind) finalizeAssistant();
@@ -273,7 +405,7 @@ export function parseSessionContent(filePath: string, raw: string, fallbackTime:
 				const pending = ensureAssistant(ts);
 				const toolCallId = typeof message.toolCallId === "string" ? message.toolCallId : "";
 				const toolName = typeof message.toolName === "string" ? message.toolName : "tool";
-				const result = (toolName === "ask_user_question" || toolName === "todo") && message.details !== undefined
+				const result = (toolName === "ask_user_question" || toolName === "todo" || toolName === "render_openui") && message.details !== undefined
 					? message.details
 					: textFromContent(message.content) || message.content;
 				const isError = Boolean(message.isError);

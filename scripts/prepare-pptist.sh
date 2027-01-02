@@ -23,6 +23,7 @@ tar -xzf "$TMP_DIR/source.tar.gz" -C "$TMP_DIR"
 cd "$TMP_DIR/PPTist-$PPTIST_COMMIT"
 git apply "$REPO_ROOT/scripts/patches/pptist-embed.patch"
 npm ci --ignore-scripts --no-audit --no-fund
+node --test slideRevisions.test.mjs shapeLayers.test.mjs
 npx vite build
 cp LICENSE dist/LICENSE
 cat > dist/SOURCE.md <<SOURCE
@@ -34,7 +35,11 @@ Source archive: https://codeload.github.com/pipipi-pikachu/PPTist/tar.gz/$PPTIST
 Inno Agent modifications: https://github.com/hhyqhh/inno-agent/blob/refactor/scripts/patches/pptist-embed.patch
 Rebuild: run scripts/prepare-pptist.sh from the Inno Agent repository.
 The upstream lockfile pins dependencies; the patch adds the host bridge,
-import completion/error signals, correlated full PPTX byte exports and embedded save shortcuts,
+worker-based import, completion/error signals, viewport-based thumbnails,
+per-slide change tracking and session-local undo history (20 revisions),
+full-resolution image reuse, next-slide decoding, redundant transparent layer culling,
+and prevention of duplicate transparent text boxes on repeated saves,
+correlated full PPTX byte exports and embedded save shortcuts,
 fixed imported text boxes, immediate model updates, host-owned file actions,
 and export fidelity fixes (crop range, physical slide dimensions, text inset/line-height/weight, preset shapes).
 SOURCE

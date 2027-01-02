@@ -12,24 +12,33 @@
  * documents do not survive a restart and callers see a clear error.
  */
 
-import { spawn, type ChildProcess } from "node:child_process";
+import { officeScriptPath } from "./office-script-path.js";
+import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { createInterface, type Interface } from "node:readline";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { logger } from "../logger.js";
+import { sanitizeSubprocessEnv } from "../utils/subprocess-env.js";
 import { findOfficePython, getOfficeEngine } from "./engine-locator.js";
 
-const BRIDGE_SCRIPT = join(
-	dirname(fileURLToPath(import.meta.url)),
-	"..",
-	"..",
-	"scripts",
-	"uno-bridge.py",
-);
+const BRIDGE_SCRIPT = officeScriptPath(join(dirname(fileURLToPath(import.meta.url)), "..", ".."), "uno-bridge.py");
 
 const START_TIMEOUT_MS = 90_000;
 const CALL_TIMEOUT_MS = 60_000;
+const DISPOSE_SHUTDOWN_TIMEOUT_MS = 800;
 const MAX_PENDING = 32;
+const DEFAULT_IDLE_TTL_MS = 10 * 60_000;
+const DEFAULT_CIRCUIT_THRESHOLD = 3;
+const DEFAULT_CIRCUIT_COOLDOWN_MS = 60_000;
+
+export interface UnoSidecarOptions {
+	/** Idle timeout before recycling the soffice bridge process (0 disables; default 10 min). */
+	idleTtlMs?: number;
+	/** Consecutive startup failures before opening the circuit breaker (default 3). */
+	circuitThreshold?: number;
+	/** Circuit breaker cooldown window in ms (default 60s). */
+	circuitCooldownMs?: number;
+}
 
 export interface UnoCallResult<T = unknown> {
 	ok: boolean;
@@ -37,7 +46,7 @@ export interface UnoCallResult<T = unknown> {
 	error?: string;
 }
 
-export class UnoEngineUnavailableError extends Error {
+class UnoEngineUnavailableError extends Error {
 	constructor(message: string) {
 		super(message);
 		this.name = "UnoEngineUnavailableError";
@@ -48,6 +57,16 @@ interface PendingCall {
 	id: number;
 	resolve: (value: UnoCallResult) => void;
 	timer: NodeJS.Timeout;
+}
+
+export interface UnoSidecarDiagnostics {
+	initialized: boolean;
+	running: boolean;
+	ready: boolean;
+	inFlight: boolean;
+	circuitOpen: boolean;
+	circuitRemainingMs: number;
+	consecutiveStartFailures: number;
 }
 
 export class UnoSidecar {
@@ -61,9 +80,40 @@ export class UnoSidecar {
 	private queue: Promise<unknown> = Promise.resolve();
 	private queued = 0;
 	private stopped = false;
+	private idleTimer: ReturnType<typeof setTimeout> | null = null;
+	private consecutiveStartFailures = 0;
+	private circuitOpenUntil = 0;
+	private readonly idleTtlMs: number;
+	private readonly circuitThreshold: number;
+	private readonly circuitCooldownMs: number;
 
 	/** Base port for the UNO socket; offset per restart to dodge TIME_WAIT. */
 	private port = 20073 + (process.pid % 100) * 10;
+
+	constructor(options: UnoSidecarOptions = {}) {
+		this.idleTtlMs = options.idleTtlMs ?? DEFAULT_IDLE_TTL_MS;
+		this.circuitThreshold = Math.max(1, options.circuitThreshold ?? DEFAULT_CIRCUIT_THRESHOLD);
+		this.circuitCooldownMs = Math.max(1_000, options.circuitCooldownMs ?? DEFAULT_CIRCUIT_COOLDOWN_MS);
+	}
+
+	private clearIdleTimer(): void {
+		if (this.idleTimer) {
+			clearTimeout(this.idleTimer);
+			this.idleTimer = null;
+		}
+	}
+
+	private scheduleIdleRecycle(): void {
+		this.clearIdleTimer();
+		if (this.idleTtlMs <= 0 || this.stopped || !this.ready || !this.proc) return;
+		this.idleTimer = setTimeout(() => {
+			this.idleTimer = null;
+			if (this.stopped || this.queued > 0 || this.pending.size > 0 || !this.proc) return;
+			logger.info({ idleTtlMs: this.idleTtlMs }, "uno-sidecar: recycling idle soffice process");
+			void this.dispose();
+		}, this.idleTtlMs);
+		this.idleTimer.unref?.();
+	}
 
 	/** Resolve engine + python, throwing UnoEngineUnavailableError with
 	 * actionable guidance when the machine has no usable LibreOffice. The
@@ -101,7 +151,12 @@ export class UnoSidecar {
 		if (this.stopped) throw new Error("UNO sidecar is closed");
 		this.port += 1;
 		logger.info({ port: this.port }, "uno-sidecar: starting bridge");
+		const officeEnv = sanitizeSubprocessEnv(process.env, {
+			mode: "strict",
+			allowlist: ["FONTCONFIG_FILE", "FONTCONFIG_PATH", "UNO_PATH", "URE_BOOTSTRAP", "PYTHONPATH", "PYTHONHOME", "LD_LIBRARY_PATH", "DYLD_LIBRARY_PATH", "XDG_RUNTIME_DIR", "DISPLAY", "SAL_USE_VCLPLUGIN"],
+		}).env;
 		const proc = spawn(python, [BRIDGE_SCRIPT, "--soffice", soffice, "--port", String(this.port)], {
+			env: officeEnv,
 			stdio: ["pipe", "pipe", "pipe"],
 			windowsHide: true,
 		});
@@ -128,6 +183,7 @@ export class UnoSidecar {
 				settled = true;
 				rejectReady(new Error(`uno-bridge did not become ready within ${START_TIMEOUT_MS}ms`));
 			}, START_TIMEOUT_MS);
+			timer.unref?.();
 			// spawn errors emit `error`, without necessarily emitting `exit`.
 			proc.once("error", (error) => {
 				if (settled) return;
@@ -174,7 +230,9 @@ export class UnoSidecar {
 		await readyPromise;
 	}
 
-	private handleExit(): void {
+	private handleExit(expectedProc?: ChildProcess): void {
+		if (expectedProc && this.proc !== expectedProc) return;
+		this.clearIdleTimer();
 		const wasReady = this.ready;
 		this.ready = false;
 		this.proc = null;
@@ -208,9 +266,31 @@ export class UnoSidecar {
 	private async ensureStarted(): Promise<void> {
 		if (this.stopped) throw new Error("UNO sidecar is closed");
 		if (this.ready && this.proc) return;
+		const now = Date.now();
+		if (now < this.circuitOpenUntil) {
+			const remainSec = Math.max(1, Math.ceil((this.circuitOpenUntil - now) / 1000));
+			throw new UnoEngineUnavailableError(
+				`LibreOffice 引擎连续启动失败，已进入熔断冷却（约 ${remainSec} 秒后自动重试）。`,
+			);
+		}
 		if (!this.starting) {
 			this.starting = this.start()
+				.then(() => {
+					this.consecutiveStartFailures = 0;
+					this.circuitOpenUntil = 0;
+				})
 				.catch((err) => {
+					this.consecutiveStartFailures += 1;
+					if (this.consecutiveStartFailures >= this.circuitThreshold) {
+						this.circuitOpenUntil = Date.now() + this.circuitCooldownMs;
+						logger.warn(
+							{
+								failures: this.consecutiveStartFailures,
+								cooldownMs: this.circuitCooldownMs,
+							},
+							"uno-sidecar: opening startup circuit breaker",
+						);
+					}
 					this.proc?.kill();
 					this.handleExit();
 					throw err;
@@ -231,6 +311,7 @@ export class UnoSidecar {
 		// Count queued requests too; serialized calls only ever put one item
 		// in `pending`, so checking that map did not bound the actual queue.
 		if (this.queued >= MAX_PENDING) return Promise.resolve({ ok: false, error: "UNO bridge 请求队列已满，请稍后再试。" });
+		this.clearIdleTimer();
 		this.queued++;
 		const run = async (): Promise<UnoCallResult<T>> => {
 			try {
@@ -243,17 +324,21 @@ export class UnoSidecar {
 			}
 			return await new Promise<UnoCallResult<T>>((resolveCall) => {
 				const id = this.nextId++;
+				const callProc = this.proc;
 				const timer = setTimeout(() => {
 					// A timed-out UNO operation can still be running. Retire that
 					// process before another queued edit can use its uncertain state.
 					this.pending.delete(id);
-					this.proc?.kill();
-					this.handleExit();
+					if (callProc && this.proc === callProc) {
+						try { callProc.kill(); } catch { /* already gone */ }
+						this.handleExit(callProc);
+					}
 					resolveCall({ ok: false, error: `UNO 调用 ${cmd} 超时，文档句柄已失效，请重新打开。` });
 				}, CALL_TIMEOUT_MS);
+				timer.unref?.();
 				this.pending.set(id, { id, resolve: resolveCall as (v: UnoCallResult) => void, timer });
 				try {
-					this.proc!.stdin!.write(JSON.stringify({ id, cmd, ...payload }) + "\n");
+					callProc!.stdin!.write(JSON.stringify({ id, cmd, ...payload }) + "\n");
 				} catch (err) {
 					this.pending.delete(id);
 					clearTimeout(timer);
@@ -261,21 +346,82 @@ export class UnoSidecar {
 				}
 			});
 		};
-		const result = this.queue.then(run, run).finally(() => { this.queued--; });
+		const result = this.queue.then(run, run).finally(() => {
+			this.queued--;
+			if (this.queued === 0 && cmd !== "shutdown") {
+				this.scheduleIdleRecycle();
+			}
+		});
 		this.queue = result.catch(() => undefined);
 		return result as Promise<UnoCallResult<T>>;
 	}
 
-	async dispose(): Promise<void> {
-		if (!this.proc) return;
-		try {
-			await this.call("shutdown");
-		} catch {
-			/* best effort */
+	/** Permanent server shutdown cannot wait behind a long-running conversion. */
+	async shutdown(): Promise<void> {
+		this.stopped = true;
+		if (this.pending.size || this.queued || !this.ready || !this.proc?.stdin) {
+			this.killSync();
+			return;
 		}
-		this.proc?.kill();
-		this.proc = null;
-		this.ready = false;
+		await this.dispose();
+	}
+
+	async dispose(): Promise<void> {
+		this.clearIdleTimer();
+		const targetProc = this.proc;
+		if (!targetProc) return;
+		// Serialize disposal through the RPC queue and bind it to `targetProc` so
+		// we never spawn a fresh process just to shut it down, never kill a newer
+		// respawned bridge, and always close `readline.Interface` via `handleExit`.
+		const runDispose = async (): Promise<void> => {
+			if (this.proc !== targetProc) return;
+			try {
+				if (this.ready && targetProc.stdin && !targetProc.stdin.destroyed) {
+					await new Promise<void>((resolve) => {
+						const id = this.nextId++;
+						const timer = setTimeout(() => {
+							this.pending.delete(id);
+							resolve();
+						}, DISPOSE_SHUTDOWN_TIMEOUT_MS);
+						timer.unref?.();
+						this.pending.set(id, {
+							id,
+							resolve: () => resolve(),
+							timer,
+						});
+						try {
+							targetProc.stdin!.write(JSON.stringify({ id, cmd: "shutdown" }) + "\n");
+						} catch {
+							this.pending.delete(id);
+							clearTimeout(timer);
+							resolve();
+						}
+					});
+				}
+			} finally {
+				if (this.proc === targetProc) {
+					killSidecarProcessTree(targetProc);
+					this.handleExit(targetProc);
+				}
+			}
+		};
+		const done = this.queue.then(runDispose, runDispose);
+		this.queue = done.catch(() => undefined);
+		await done;
+	}
+
+	/** Read-only status snapshot for `/api/diagnostics` without starting soffice. */
+	getDiagnostics(now = Date.now()): UnoSidecarDiagnostics {
+		const circuitRemainingMs = Math.max(0, this.circuitOpenUntil - now);
+		return {
+			initialized: true,
+			running: Boolean(this.proc && !this.stopped),
+			ready: this.ready,
+			inFlight: this.pending.size > 0 || this.queued > 0,
+			circuitOpen: circuitRemainingMs > 0,
+			circuitRemainingMs,
+			consecutiveStartFailures: this.consecutiveStartFailures,
+		};
 	}
 
 	/**
@@ -287,11 +433,7 @@ export class UnoSidecar {
 		const proc = this.proc;
 		this.handleExit();
 		if (!proc) return;
-		try {
-			proc.kill("SIGTERM");
-		} catch {
-			/* already gone */
-		}
+		killSidecarProcessTree(proc);
 	}
 }
 
@@ -303,10 +445,52 @@ export function getUnoSidecar(): UnoSidecar {
 	return shared;
 }
 
-/** Best-effort synchronous teardown of the shared sidecar (server shutdown). */
-export function killSharedUnoSidecar(): void {
+function killSidecarProcessTree(proc: ChildProcess): void {
+	if (process.platform === "win32" && typeof proc.pid === "number" && proc.pid > 0) {
+		try {
+			const res = spawnSync("taskkill", ["/T", "/F", "/PID", String(proc.pid)], {
+				stdio: "ignore",
+				windowsHide: true,
+				timeout: 1_500,
+			});
+			if (!res.error && res.status === 0) return;
+		} catch {
+			// Fall back to direct kill below.
+		}
+	}
+	try { proc.kill("SIGTERM"); } catch { /* already gone */ }
+}
+
+/** Graceful asynchronous teardown of the shared sidecar (shuts down soffice cleanly on Windows too). */
+export async function disposeSharedUnoSidecar(): Promise<void> {
+	const current = shared;
+	if (!current) return;
+	try {
+		await current.shutdown();
+	} finally {
+		if (shared === current) shared = null;
+	}
+}
+
+export function killSharedUnoSidecarSync(): void {
 	shared?.killSync();
 	shared = null;
+}
+
+/** Read-only diagnostics for the shared sidecar without lazily creating it. */
+export function getSharedUnoSidecarDiagnostics(): UnoSidecarDiagnostics {
+	if (!shared) {
+		return {
+			initialized: false,
+			running: false,
+			ready: false,
+			inFlight: false,
+			circuitOpen: false,
+			circuitRemainingMs: 0,
+			consecutiveStartFailures: 0,
+		};
+	}
+	return shared.getDiagnostics();
 }
 
 /** For tests: reset the shared instance. */

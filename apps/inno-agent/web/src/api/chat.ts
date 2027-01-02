@@ -14,15 +14,19 @@ export function streamChat(
 	signal?: AbortSignal,
 	images?: InlineImage[],
 	attachments?: ChatAttachments,
-	options?: { takeover?: boolean },
+	options?: { takeover?: boolean; disableGenerativeUi?: boolean },
 ): AsyncGenerator<StreamEventEnvelope> {
+	const hasAttachments = Boolean(
+		attachments && (attachments.bindings.length || attachments.loose.length || attachments.sessionRefs?.length || attachments.mcpRefs?.length || attachments.commandRefs?.length),
+	);
 	return streamSSE<StreamEventEnvelope>("/api/chat/stream", {
 		prompt,
 		sessionId,
 		clientRequestId,
 		images: images?.length ? images : undefined,
-		attachments: attachments && (attachments.bindings.length || attachments.loose.length) ? attachments : undefined,
+		attachments: hasAttachments ? attachments : undefined,
 		takeover: options?.takeover ? true : undefined,
+		disableGenerativeUi: options?.disableGenerativeUi ? true : undefined,
 		restoredQuestionId: readRestoredQuestionPrompt(prompt)?.questionId,
 	}, signal);
 }
@@ -34,6 +38,50 @@ export function streamChat(
  */
 export async function abortChat(sessionId: string, turnId: string): Promise<void> {
 	await apiFetch(`/api/chat/${encodeURIComponent(sessionId)}/${encodeURIComponent(turnId)}/abort`, { method: "POST" });
+}
+
+/**
+ * Inject a live steering instruction into the currently running turn without
+ * aborting it (backed by PI SDK's native `session.steer()`).
+ */
+export async function steerChat(
+	sessionId: string,
+	turnId: string,
+	prompt: string,
+	images?: InlineImage[],
+	attachments?: ChatAttachments,
+): Promise<{ ok: boolean; steered: boolean; steerId?: string }> {
+	const hasAttachments = Boolean(
+		attachments && (attachments.bindings.length || attachments.loose.length || attachments.sessionRefs?.length || attachments.mcpRefs?.length || attachments.commandRefs?.length),
+	);
+	return apiFetch<{ ok: boolean; steered: boolean; steerId?: string }>(
+		`/api/chat/${encodeURIComponent(sessionId)}/${encodeURIComponent(turnId)}/steer`,
+		{
+			method: "POST",
+			body: JSON.stringify({
+				prompt,
+				images: images?.map((img) => ({ data: img.data, mimeType: img.mimeType })),
+				...(hasAttachments ? { attachments } : {}),
+			}),
+		},
+	);
+}
+
+/** Withdraw an unconsumed mid-turn steer before the agent loop drains it. */
+export async function cancelSteerChat(
+	sessionId: string,
+	turnId: string,
+	steerId: string,
+): Promise<boolean> {
+	try {
+		const res = await apiFetch<{ ok: boolean; cancelled: boolean }>(
+			`/api/chat/${encodeURIComponent(sessionId)}/${encodeURIComponent(turnId)}/steer/${encodeURIComponent(steerId)}`,
+			{ method: "DELETE" },
+		);
+		return res.cancelled === true;
+	} catch {
+		return false;
+	}
 }
 
 /**
@@ -57,7 +105,12 @@ export interface ChatQueueItem {
 	createdAt: string;
 }
 
-export async function getChatQueue(): Promise<{ active: ChatQueueItem[]; completed?: Array<{ sessionId: string; turnId: string }> }> {
+export async function getChatQueue(): Promise<{
+	active: ChatQueueItem[];
+	completed?: Array<{ sessionId: string; turnId: string }>;
+	unfinished?: Array<{ sessionId: string; turnId: string; status: "error" | "aborted" }>;
+	maxConcurrentSessions?: number | "unlimited";
+}> {
 	return apiFetch("/api/chat/queue");
 }
 

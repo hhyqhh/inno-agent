@@ -8,7 +8,7 @@ import { applyProviderProxyBypass } from "./utils/proxy-bypass.js";
 import { createInnoExtension } from "./agent/inno-extension.js";
 import { createMcpStatusExtension, loadMcpAdapterExtension } from "./agent/mcp-extension.js";
 import { loadSmartCompactExtension } from "./agent/smart-compact-extension.js";
-import { syncCodemodeDefaultToolsAsync } from "./agent/pi-runner.js";
+import { syncProgressiveDefaultToolsAsync } from "./agent/pi-runner.js";
 import { ensureDir } from "./storage/file-store.js";
 import { seedManagedMcpConfig } from "./mcp/mcp-config-store.js";
 import { applyRuntimeEnvironment, parseRuntimeArgs, resolveRuntimePaths } from "./runtime.js";
@@ -19,7 +19,7 @@ import { createSchedulerTools } from "./scheduler/scheduler-tools.js";
 import { installProcessFallbacks } from "./utils/process-fallback.js";
 // Register the scheduled-job executor so `run_scheduled_job` works in CLI mode too.
 import "./scheduler/job-runner.js";
-import { logger } from "./logger.js";
+import { loadRequiredSandboxExtension } from "./agent/extensions/sandbox-loader.js";
 
 // Set process title
 process.title = "inno";
@@ -48,10 +48,14 @@ applyProviderProxyBypass(config);
 // reference server when the file doesn't exist yet. No-op afterwards.
 await seedManagedMcpConfig(paths);
 
-// Codemode activation: in CLI mode main() auto-registers the built-in
-// codemode extension; the settings.json defaultTools entry decides whether
-// the tool starts active. Kept in sync with plugins.codemode.enabled.
-await syncCodemodeDefaultToolsAsync(paths.configDir, isCodemodeEnabled(config));
+// Codemode & progressive tool_search activation: in CLI mode main() auto-registers
+// both built-in extensions; the settings.json defaultTools entry decides whether
+// they start active. `tool_search` stays enabled by default for deferred domain tools.
+const codemodeEnabled = isCodemodeEnabled(config);
+await syncProgressiveDefaultToolsAsync(paths.configDir, {
+	codemode: codemodeEnabled,
+	toolSearch: true,
+});
 
 // Ensure data directories exist
 ensureDir(paths.learnerDataDir);
@@ -78,28 +82,7 @@ extensionFactories.push(createMcpStatusExtension());
 const mcpAdapter = await loadMcpAdapterExtension(config, paths);
 if (mcpAdapter) extensionFactories.push(mcpAdapter);
 
-if (parsed.options.sandbox) {
-	try {
-		const { createJiti } = await import("jiti/static");
-		const jiti = createJiti(import.meta.url, {
-			moduleCache: false,
-			alias: {
-				"@mariozechner/pi-coding-agent": "@earendil-works/pi-coding-agent",
-				"@mariozechner/pi-tui": "@earendil-works/pi-tui",
-			},
-		});
-		const mod = await jiti.import("pi-sandbox", { default: true });
-		const sandboxExtension = mod as ExtensionFactory;
-		if (typeof sandboxExtension === "function") {
-			extensionFactories.push(sandboxExtension);
-			logger.info("[inno] Sandbox extension loaded");
-		}
-	} catch (err) {
-		// pi-sandbox ships TS source only and is loaded via jiti — a version
-		// bump can break loading; it is pinned in package.json for that reason.
-		logger.warn({ err }, "[inno] Failed to load pi-sandbox (TS-source package loaded via jiti; check that the pinned version in package.json was not changed)");
-	}
-}
+if (parsed.options.sandbox) extensionFactories.push(await loadRequiredSandboxExtension());
 
 const hasCliModel = parsed.rest.some((arg) => arg === "--model" || arg.startsWith("--model="));
 const hasCliProvider = parsed.rest.some((arg) => arg === "--provider" || arg.startsWith("--provider="));

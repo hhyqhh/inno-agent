@@ -1,0 +1,80 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 219 168" fill="none">
+  <defs>
+    <linearGradient id="jb" x2=".85" y2="1">
+      <stop stop-color="#89ddff"/>
+      <stop offset=".44" stop-color="#4b9fff"/>
+      <stop offset="1" stop-color="#3d58f9"/>
+    </linearGradient>
+    <linearGradient id="jc" x2=".23" y2="1">
+      <stop stop-color="#fff"/>
+      <stop offset=".72" stop-color="#f7fcff"/>
+      <stop offset="1" stop-color="#d3e8ff"/>
+    </linearGradient>
+    <linearGradient id="je" x2="1" y2=".2">
+      <stop stop-color="#83acff"/>
+      <stop offset=".22" stop-color="#bfdafe"/>
+      <stop offset=".87" stop-color="#ccddff"/>
+      <stop offset="1" stop-color="#818eff"/>
+    </linearGradient>
+    <linearGradient id="jp" x2=".25" y2="1">
+      <stop stop-color="#b8aaff"/>
+      <stop offset=".62" stop-color="#7f6dfb"/>
+      <stop offset="1" stop-color="#6241de"/>
+    </linearGradient>
+    <linearGradient id="jg" x2=".3" y2="1">
+      <stop stop-color="#ffe993"/>
+      <stop offset=".45" stop-color="#ffc44a"/>
+      <stop offset="1" stop-color="#ff8934"/>
+    </linearGradient>
+    <radialGradient id="jh">
+      <stop stop-color="#5a80ff" stop-opacity=".47"/>
+      <stop offset="1" stop-color="#8cb4ff" stop-opacity="0"/>
+    </radialGradient>
+    <path id="jl" d="M0 0v-10c0-12 13-12 13-2v4" stroke-width="5.8" stroke-linecap="round"/>
+    <g id="jk">
+      <circle cy="1" r="5.7" fill="#2b66eb"/>
+      <use href="#jl" stroke="#4878db" transform="translate(1 1)"/>
+      <use href="#jl" stroke="url(#jc)"/>
+      <path d="M-1-2v-8q0-7 6-8" stroke="white" stroke-linecap="round" stroke-width="2"/>
+    </g>
+    <g id="jr">
+      <rect width="13" height="9" rx="3"/>
+      <rect x="20" width="13" height="9" rx="3"/>
+      <rect x="40" width="13" height="9" rx="3"/>
+      <rect x="60" width="13" height="9" rx="3"/>
+    </g>
+    <path id="star" d="M0-11Q2-1 10 0Q2 2 0 11Q-2 2-10 0Q-2-1 0-11Z"/>
+  </defs>
+  <ellipse cx="110" cy="139" rx="92" ry="17" fill="url(#jh)"/>
+  <g transform="rotate(-11 103 87)">
+    <rect x="45" y="39" width="116" height="94" rx="16" fill="url(#jb)"/>
+    <rect x="42" y="36" width="114" height="93" rx="14" fill="url(#je)"/>
+    <rect x="40" y="30" width="113" height="94" rx="14" fill="url(#jc)" stroke="white"/>
+    <path d="M40 61V44Q40 30 54 30H139Q153 30 153 44V61Z" fill="url(#jb)"/>
+    <path d="M41 44Q41 31 55 31H138" stroke="#abdaff" stroke-width="1.7"/>
+    <use href="#jk" x="62" y="41"/>
+    <use href="#jk" x="92" y="41"/>
+    <use href="#jk" x="122" y="41"/>
+    <g fill="#c4d9ff">
+      <use href="#jr" x="57" y="72"/>
+      <use href="#jr" x="57" y="88"/>
+      <use href="#jr" x="57" y="104"/>
+    </g>
+    <rect x="74" y="84" width="19" height="17" rx="5" fill="url(#jb)"/>
+    <path d="M79 92l3 3 6-6" stroke="white" stroke-linecap="round" stroke-linejoin="round" stroke-width="2.4"/>
+  </g>
+  <g transform="translate(149 108)">
+    <ellipse cx="3" cy="32" rx="47" ry="9" fill="url(#jh)"/>
+    <circle cx="4" cy="3" r="35" fill="url(#jp)"/>
+    <circle r="35" fill="url(#jp)" stroke="#ddd8ff"/>
+    <circle r="28" fill="url(#jc)" stroke="#7778ec" stroke-width="1.6"/>
+    <path d="M0-23v3M0 20v3M-23 0h3M20 0h3" stroke="#9187f7" stroke-width="2.4" stroke-linecap="round"/>
+    <path d="M-10-8L0 0L12-13" stroke="#5444bb" stroke-width="3.8" stroke-linecap="round" stroke-linejoin="round"/>
+    <circle r="4" fill="url(#jg)"/>
+  </g>
+  <use href="#star" x="31" y="41" fill="url(#jg)"/>
+  <use href="#star" x="172" y="39" fill="url(#jb)"/>
+  <use href="#star" transform="translate(193 87) scale(.6)" fill="url(#jg)"/>
+  <circle cx="24" cy="108" r="5" fill="url(#jp)"/>
+  <circle cx="165" cy="23" r="3" fill="white"/>
+</svg>

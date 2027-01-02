@@ -1,22 +1,27 @@
 import { describe, expect, it, vi } from "vitest";
-import type { ServerResponse } from "node:http";
-import { handleFontRoutes } from "./fonts.js";
+import { routeTestApp } from "../http-test-helpers.js";
+import { registerFontRoutes } from "./fonts.js";
 
 describe("local font routes", () => {
-	it("exposes metadata without paths and serves only opaque font ids", async () => {
-		const id = "a".repeat(64), writeHead = vi.fn(), end = vi.fn();
-		const res = { writeHead, end } as unknown as ServerResponse;
+	it("exposes metadata and serves bytes only for opaque font ids", async () => {
+		const id = "a".repeat(64);
 		const fonts = { list: vi.fn().mockResolvedValue([{ family: "SimSun", id }]), read: vi.fn().mockResolvedValue(Buffer.from([0, 1])) };
-		expect(await handleFontRoutes(res, "GET", "/api/settings/fonts", fonts)).toBe(true);
-		expect(JSON.parse(end.mock.calls[0][0]).faces[0]).toEqual({ family: "SimSun", id });
-		expect(await handleFontRoutes(res, "GET", `/api/settings/fonts/${id}`, fonts)).toBe(true);
+		const app = routeTestApp((router) => registerFontRoutes(router, fonts));
+		expect(await (await app.request("/api/settings/fonts")).json()).toEqual({ faces: [{ family: "SimSun", id }] });
+		const res = await app.request("/api/settings/fonts/" + id);
+		expect(res.headers.get("content-type")).toBe("application/octet-stream");
+		expect(res.headers.get("cache-control")).toBe("private, max-age=86400");
+		expect(res.headers.get("content-length")).toBe("2");
+		expect(new Uint8Array(await res.arrayBuffer())).toEqual(new Uint8Array([0, 1]));
 		expect(fonts.read).toHaveBeenCalledWith(id);
-		expect(await handleFontRoutes(res, "GET", "/api/settings/fonts/../../etc/passwd", fonts)).toBe(false);
-		expect(await handleFontRoutes(res, "POST", "/api/settings/fonts", fonts)).toBe(false);
+		for (const value of ["../../etc/passwd", id.toUpperCase(), id.slice(1), id + "0"]) {
+			expect((await app.request("/api/settings/fonts/" + value)).status).toBe(404);
+		}
+		expect((await app.request("/api/settings/fonts", { method: "POST" })).status).toBe(404);
+		expect(fonts.read).toHaveBeenCalledOnce();
 	});
 	it("returns a 404 for an unavailable catalog entry", async () => {
-		const writeHead = vi.fn(), end = vi.fn();
-		await handleFontRoutes({ writeHead, end } as unknown as ServerResponse, "GET", `/api/settings/fonts/${"b".repeat(64)}`, { list: vi.fn(), read: vi.fn().mockResolvedValue(null) });
-		expect(writeHead).toHaveBeenCalledWith(404, expect.anything());
+		const app = routeTestApp((router) => registerFontRoutes(router, { list: vi.fn(), read: vi.fn().mockResolvedValue(null) }));
+		expect((await app.request("/api/settings/fonts/" + "b".repeat(64))).status).toBe(404);
 	});
 });

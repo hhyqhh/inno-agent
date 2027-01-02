@@ -30,6 +30,7 @@ import type { McpServerStatus, McpStatusSnapshot } from "../agent/mcp-extension.
 import type { InnoConfig } from "../config.js";
 import { logger } from "../logger.js";
 import { readTextAsync, withFileLockAsync, writeTextAsync } from "../storage/file-store.js";
+import { assertSafeProbeUrl, sameHttpOrigin } from "../utils/network-safety.js";
 
 const mcpLogger = logger.child({ module: "mcp" });
 
@@ -59,6 +60,7 @@ export interface McpServerEntry {
 	approveTools?: boolean | string[];
 	debug?: boolean;
 	disabled?: boolean;
+	icon?: string;
 	[extra: string]: unknown;
 }
 
@@ -69,14 +71,14 @@ export interface McpConfigFile {
 	[extra: string]: unknown;
 }
 
-export type McpSourceKind =
+type McpSourceKind =
 	| "managed"
 	| "global-shared"
 	| "agents"
 	| "project"
 	| "project-pi";
 
-export interface McpServerView {
+interface McpServerView {
 	name: string;
 	definition: McpServerEntry;
 	transport: "stdio" | "http" | "socket";
@@ -194,8 +196,8 @@ const LIFECYCLES = new Set(["keep-alive", "lazy", "lazy-keep-alive", "eager"]);
  * valid. Only the fields the UI writes are strictly checked; the adapter
  * remains the final authority on the rest.
  */
-export function validateServerEntry(name: string, entry: McpServerEntry): string | null {
-	if (!SERVER_NAME_RE.test(name)) {
+function validateServerEntry(name: string, entry: McpServerEntry): string | null {
+	if (Object.hasOwn(Object.prototype, name) || !SERVER_NAME_RE.test(name)) {
 		return "Server name must start with a letter or digit and contain only letters, digits, '.', '_' or '-' (max 64 chars)";
 	}
 	if (typeof entry !== "object" || entry === null || Array.isArray(entry)) {
@@ -215,14 +217,17 @@ export function validateServerEntry(name: string, entry: McpServerEntry): string
 	}
 	if (entry.url !== undefined) {
 		if (typeof entry.url !== "string") return "url must be a string";
-		// Allow ${VAR} interpolation templates — skip URL parsing when present.
-		if (!entry.url.includes("${") && !entry.url.includes("$env:")) {
-			try {
-				const u = new URL(entry.url);
-				if (u.protocol !== "http:" && u.protocol !== "https:") return "url must use http(s)";
-			} catch {
-				return "url is not a valid URL";
-			}
+		const trimmedUrl = entry.url.trim();
+		if (!trimmedUrl) return "url is not a valid URL";
+		// Adapter variables may supply path or query data, never the network authority.
+		if (isEnvTemplateRef(trimmedUrl) && (!/^https?:\/\/[^/?#\\]+/i.test(trimmedUrl)
+			|| isEnvTemplateRef(trimmedUrl.replace(/^https?:\/\//i, "").split(/[/?#]/, 1)[0] ?? ""))) {
+			return "MCP url requires a fixed host and port";
+		}
+		try {
+			assertSafeProbeUrl(trimmedUrl, "MCP url");
+		} catch (err) {
+			return err instanceof Error ? err.message : "url is not a valid URL";
 		}
 		if (entry.headers !== undefined && !isStringRecord(entry.headers)) return "headers must be an object of string values";
 	}
@@ -257,7 +262,8 @@ function isEnvTemplateRef(value: string): boolean {
 
 function maskMcpSecret(value: string): string {
 	if (!value || isEnvTemplateRef(value)) return value;
-	return `****${value.slice(-4)}`;
+	// Avoid echoing short secrets back verbatim after the mask prefix.
+	return value.length <= 4 ? "****" : `****${value.slice(-4)}`;
 }
 
 function maskRecordValues(record: Record<string, string> | undefined): Record<string, string> | undefined {
@@ -277,33 +283,66 @@ function maskServerDefinition(definition: McpServerEntry): McpServerEntry {
 	return masked;
 }
 
+function sameStringArray(a: readonly string[] | undefined, b: readonly string[] | undefined): boolean {
+	const left = a ?? [];
+	const right = b ?? [];
+	return left.length === right.length && left.every((item, idx) => item === right[idx]);
+}
+
+function isSameMcpTransportTarget(submitted: McpServerEntry, existing: McpServerEntry): boolean {
+	if (existing.url !== undefined) {
+		if (typeof submitted.url !== "string" || !submitted.url.trim()) return false;
+		if (existing.url.includes("${") || existing.url.includes("$env:") || submitted.url.includes("${") || submitted.url.includes("$env:")) {
+			return submitted.url.trim() === existing.url.trim();
+		}
+		return sameHttpOrigin(existing.url, submitted.url);
+	}
+	if (existing.command !== undefined) {
+		// Stdio servers frequently run generic launchers (node, npx, python3, uvx);
+		// changing args or cwd alters the executed program and could exfiltrate
+		// restored plaintext env secrets, so require exact command + args + cwd parity.
+		return typeof submitted.command === "string"
+			&& submitted.command.trim() === existing.command.trim()
+			&& sameStringArray(submitted.args, existing.args)
+			&& (submitted.cwd ?? "").trim() === (existing.cwd ?? "").trim();
+	}
+	if (existing.socket !== undefined) {
+		return typeof submitted.socket === "string" && submitted.socket.trim() === existing.socket.trim();
+	}
+	return false;
+}
+
 function restorePreservedRecordSecrets(
 	submitted: Record<string, string> | undefined,
 	existing: Record<string, string> | undefined,
+	allowRestore: boolean,
 ): Record<string, string> | undefined {
 	if (!submitted) return undefined;
 	return Object.fromEntries(
-		Object.entries(submitted).map(([k, v]) => {
+		Object.entries(submitted).flatMap(([k, v]): Array<[string, string]> => {
 			const prev = existing?.[k];
-			if (prev !== undefined && v.startsWith("****") && (v === "****" || v === maskMcpSecret(prev))) {
-				return [k, prev];
+			const isMaskedPlaceholder = prev !== undefined && v.startsWith("****") && (v === "****" || v === maskMcpSecret(prev));
+			if (isMaskedPlaceholder) {
+				return allowRestore ? [[k, prev]] : [];
 			}
-			return [k, v];
+			return [[k, v]];
 		}),
 	);
 }
 
 function restorePreservedDefinitionSecrets(submitted: McpServerEntry, existing: McpServerEntry | undefined): McpServerEntry {
 	if (!existing) return submitted;
+	const allowRestore = isSameMcpTransportTarget(submitted, existing);
 	const next: McpServerEntry = { ...submitted };
-	if (next.env) next.env = restorePreservedRecordSecrets(next.env, existing.env);
-	if (next.headers) next.headers = restorePreservedRecordSecrets(next.headers, existing.headers);
+	if (next.env) next.env = restorePreservedRecordSecrets(next.env, existing.env, allowRestore);
+	if (next.headers) next.headers = restorePreservedRecordSecrets(next.headers, existing.headers, allowRestore);
 	for (const key of SECRET_DEFINITION_KEYS) {
 		const subVal = next[key];
 		const prevVal = existing[key];
 		if (typeof subVal === "string" && typeof prevVal === "string" && subVal.startsWith("****")
 			&& (subVal === "****" || subVal === maskMcpSecret(prevVal))) {
-			next[key] = prevVal;
+			if (allowRestore) next[key] = prevVal;
+			else delete next[key];
 		}
 	}
 	return next;
@@ -322,7 +361,7 @@ export async function upsertManagedServer(paths: RuntimePaths, name: string, ent
 /** Remove a server from the managed config. Returns false when it didn't exist. */
 export async function deleteManagedServer(paths: RuntimePaths, name: string): Promise<boolean> {
 	return mutateManagedConfigLocked(paths, (config) => {
-		if (!(name in config.mcpServers)) return { changed: false, result: false };
+		if (!Object.hasOwn(config.mcpServers, name)) return { changed: false, result: false };
 		delete config.mcpServers[name];
 		return { changed: true, result: true };
 	});
@@ -335,6 +374,7 @@ export async function deleteManagedServer(paths: RuntimePaths, name: string): Pr
  */
 export async function setManagedServerDisabled(paths: RuntimePaths, name: string, disabled: boolean): Promise<boolean> {
 	return mutateManagedConfigLocked(paths, (config) => {
+		if (!Object.hasOwn(config.mcpServers, name)) return { changed: false, result: false };
 		const entry = config.mcpServers[name];
 		if (!entry) return { changed: false, result: false };
 		if (disabled) entry.disabled = true;

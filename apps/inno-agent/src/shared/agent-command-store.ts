@@ -1,19 +1,28 @@
-import { getFileRevision, getFileRevisionAsync, hasPendingJsonWrite, readJson, readJsonAsync, scheduleJsonUpdate } from "../storage/file-store.js";
+import {
+	getFileRevision,
+	getFileRevisionAsync,
+	hasPendingJsonWrite,
+	readJson,
+	readJsonAsync,
+	scheduleJsonUpdate,
+	updateJsonLockedAsync,
+} from "../storage/file-store.js";
+import { closeAllStateDbs, closeStateDb, getOpenStateDb, getOrOpenStateDbSync, openStateDb } from "../storage/state-db.js";
 import { collapseInnoSlashCommand } from "./inno-slash-commands.js";
 import type { SessionMessageSummary } from "./session-model.js";
 
 /**
  * The runtime expands Inno's Agent commands before the PI SDK persists a user
- * message. Keep the original command in a small session sidecar so the web UI
- * can render the sent message as an atomic command bubble while the model
- * still receives the expanded instruction.
+ * message. Keep the original command in durable session state so the web UI can
+ * render the sent message as an atomic command bubble while the model still
+ * receives the expanded instruction.
  */
 export interface SessionAgentCommandEntry {
 	commandContent: string;
 	expandedContent: string;
 }
 
-export type SessionAgentCommandsMetadata = Record<string, SessionAgentCommandEntry[]>;
+type SessionAgentCommandsMetadata = Record<string, SessionAgentCommandEntry[]>;
 
 interface AgentCommandCache {
 	dataDir: string;
@@ -23,7 +32,7 @@ interface AgentCommandCache {
 
 let cache: AgentCommandCache | null = null;
 
-function read(dataDir: string): SessionAgentCommandsMetadata {
+function readFallback(dataDir: string): SessionAgentCommandsMetadata {
 	const path = agentCommandsMetadataPath(dataDir);
 	const diskRev = getFileRevision(path);
 	if (!cache || cache.dataDir !== dataDir || (!hasPendingJsonWrite(path) && diskRev !== cache.revision)) {
@@ -32,12 +41,12 @@ function read(dataDir: string): SessionAgentCommandsMetadata {
 	return cache.metadata;
 }
 
-function mutateAgentCommands(
+function mutateAgentCommandsFallbackSync(
 	dataDir: string,
 	updater: (current: SessionAgentCommandsMetadata) => SessionAgentCommandsMetadata,
 ): void {
 	const path = agentCommandsMetadataPath(dataDir);
-	const current = read(dataDir);
+	const current = readFallback(dataDir);
 	const next = updater(current);
 	cache = { dataDir, revision: cache?.revision ?? getFileRevision(path), metadata: next };
 	void scheduleJsonUpdate<SessionAgentCommandsMetadata>(
@@ -52,12 +61,17 @@ function mutateAgentCommands(
 	);
 }
 
-export function agentCommandsMetadataPath(dataDir: string): string {
+function agentCommandsMetadataPath(dataDir: string): string {
 	return `${dataDir}/sessions/agent-commands.json`.replaceAll("\\", "/");
 }
 
-export function resetAgentCommandStoreForTests(): void {
+export function resetAgentCommandStoreForTests(dataDir?: string): void {
 	cache = null;
+	if (dataDir) {
+		closeStateDb(dataDir);
+	} else {
+		closeAllStateDbs();
+	}
 }
 
 export function recordSessionAgentCommand(
@@ -66,21 +80,79 @@ export function recordSessionAgentCommand(
 	entry: SessionAgentCommandEntry,
 ): void {
 	if (!sessionId) return;
-	mutateAgentCommands(dataDir, (current) => ({
+	const db = getOpenStateDb(dataDir) ?? getOrOpenStateDbSync(dataDir, { createIfMissing: true });
+	if (db) {
+		db.sessionExtras.appendAgentCommand(sessionId, entry);
+		return;
+	}
+	mutateAgentCommandsFallbackSync(dataDir, (current) => ({
 		...current,
 		[sessionId]: [...(current[sessionId] ?? []), entry],
 	}));
 }
 
+export async function recordSessionAgentCommandAsync(
+	dataDir: string,
+	sessionId: string,
+	entry: SessionAgentCommandEntry,
+): Promise<void> {
+	if (!sessionId) return;
+	const db = getOpenStateDb(dataDir) ?? await openStateDb(dataDir);
+	if (db) {
+		db.sessionExtras.appendAgentCommand(sessionId, entry);
+		return;
+	}
+	const path = agentCommandsMetadataPath(dataDir);
+	const saved = await updateJsonLockedAsync<SessionAgentCommandsMetadata>(
+		path,
+		{},
+		(disk) => ({
+			...disk,
+			[sessionId]: [...(disk[sessionId] ?? []), entry],
+		}),
+	);
+	cache = { dataDir, revision: await getFileRevisionAsync(path), metadata: saved };
+}
+
 export function clearSessionAgentCommands(dataDir: string, sessionId: string): void {
-	const metadata = read(dataDir);
+	if (!sessionId) return;
+	const db = getOpenStateDb(dataDir) ?? getOrOpenStateDbSync(dataDir, { createIfMissing: false });
+	if (db) {
+		db.sessionExtras.deleteAgentCommands(sessionId);
+		return;
+	}
+	const metadata = readFallback(dataDir);
 	if (!(sessionId in metadata)) return;
-	mutateAgentCommands(dataDir, (current) => {
+	mutateAgentCommandsFallbackSync(dataDir, (current) => {
 		if (!(sessionId in current)) return current;
 		const next = { ...current };
 		delete next[sessionId];
 		return next;
 	});
+}
+
+export async function clearSessionAgentCommandsAsync(dataDir: string, sessionId: string): Promise<void> {
+	if (!sessionId) return;
+	const db = getOpenStateDb(dataDir) ?? getOrOpenStateDbSync(dataDir, { createIfMissing: false });
+	if (db) {
+		db.sessionExtras.deleteAgentCommands(sessionId);
+		return;
+	}
+	const path = agentCommandsMetadataPath(dataDir);
+	if ((await getFileRevisionAsync(path)) === "missing" && !(cache?.dataDir === dataDir && sessionId in cache.metadata)) {
+		return;
+	}
+	const saved = await updateJsonLockedAsync<SessionAgentCommandsMetadata>(
+		path,
+		{},
+		(disk) => {
+			if (!(sessionId in disk)) return disk;
+			const next = { ...disk };
+			delete next[sessionId];
+			return next;
+		},
+	);
+	cache = { dataDir, revision: await getFileRevisionAsync(path), metadata: saved };
 }
 
 /**
@@ -93,10 +165,16 @@ export function mergeSessionAgentCommands(
 	sessionId: string,
 	messages: SessionMessageSummary[],
 ): SessionMessageSummary[] {
-	return restoreCommands(messages, read(dataDir)[sessionId] ?? []);
+	const db = getOpenStateDb(dataDir) ?? getOrOpenStateDbSync(dataDir, { createIfMissing: false });
+	const entries = db
+		? db.sessionExtras.listAgentCommands(sessionId)
+		: (readFallback(dataDir)[sessionId] ?? []);
+	return restoreCommands(messages, entries);
 }
 
 export async function loadSessionAgentCommandsAsync(dataDir: string): Promise<void> {
+	const db = getOpenStateDb(dataDir) ?? await openStateDb(dataDir);
+	if (db) return;
 	const path = agentCommandsMetadataPath(dataDir);
 	const diskRev = await getFileRevisionAsync(path);
 	// Share the existing owner/cache; a concurrent synchronous write wins over this read.

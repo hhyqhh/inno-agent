@@ -21,15 +21,15 @@ function props(): ChatComposerProps {
 	return {
 		inputRef: createRef(), fileInputRef: createRef(), imageInputRef: createRef(),
 		mirrorRef: createRef(), hitRef: createRef(), placeholder: "Message", defaultValue: "",
-		inlineImages: [], pasteBlocks: [], uploadChips: null,
+		attachments: null,
 		modelState: { models: [model], defaultProvider: model.provider, defaultModel: model.id,
 			currentModelSupportsNativeImages: false, isSavingModel: false },
 		modelOptions: [model], currentModel: model, modelPickerOpen: true, attachMenuOpen: false,
 		workspaceFiles: [], smartInputEnabled: false, chatIsSending: false, canReconnect: false,
 		isUploading: false, hasSendableContent: false, hasPendingQuestion: false,
 		onInput: vi.fn(), onCompositionStart: vi.fn(), onCompositionEnd: vi.fn(), onKeyDown: vi.fn(),
-		onPaste: vi.fn(), onFiles: vi.fn(), onImageFiles: vi.fn(), onRemoveInlineImage: vi.fn(),
-		onShowPasteInTextField: vi.fn(), onRemovePasteBlock: vi.fn(), onToggleModelPicker: vi.fn(),
+		onPaste: vi.fn(), onFiles: vi.fn(), onImageFiles: vi.fn(),
+		onToggleModelPicker: vi.fn(),
 		onCloseModelPicker: vi.fn(), onModelSelect: vi.fn(), onOpenModelSettings: vi.fn(),
 		onToggleAttachMenu: vi.fn(), onCloseAttachMenu: vi.fn(), onPickWorkspaceFiles: vi.fn(),
 		onDropFiles: vi.fn(), onSend: vi.fn(), onStop: vi.fn(), onReconnect: vi.fn(),
@@ -59,13 +59,14 @@ describe("ChatComposer portaled model panel", () => {
 	it("keeps the panel open after a pick so the thinking level can follow", () => {
 		const p = props();
 		render(<ChatComposer {...p} />);
-		const option = screen.getByRole("option", { name: "Test model" });
+		const option = screen.getByRole("option", { name: /Test model/ });
 		fireEvent.pointerDown(option);
 		expect(p.onCloseModelPicker).not.toHaveBeenCalled();
 		fireEvent.click(option);
 		expect(p.onModelSelect).toHaveBeenCalledWith(model);
 		expect(p.onCloseModelPicker).not.toHaveBeenCalled();
 		expect(screen.getByRole("listbox", { name: "chat.selectModel" })).toBeTruthy();
+		expect(screen.getByRole("heading", { name: "chat.selectModel" })).toBeTruthy();
 		fireEvent.click(screen.getByRole("button", { name: "chat.manageModels" }));
 		expect(p.onOpenModelSettings).toHaveBeenCalledTimes(1);
 	});
@@ -115,7 +116,7 @@ describe("ChatComposer portaled model panel", () => {
 		const { rerender } = render(<ChatComposer {...p} modelOptions={[]} />);
 		expect(screen.queryByRole("listbox")).toBeNull();
 		rerender(<ChatComposer {...p} chatIsSending />);
-		fireEvent.click(screen.getByRole("option", { name: "Test model" }));
+		fireEvent.click(screen.getByRole("option", { name: /Test model/ }));
 		expect(p.onModelSelect).not.toHaveBeenCalled();
 	});
 });
@@ -161,11 +162,15 @@ describe("ChatComposer thinking-level slider", () => {
 		fireEvent.change(slider, { target: { value: "3" } });
 		expect(rollingTitle()).toBe("settings.thinking.levels.max");
 		expect(valueEl.getAttribute("data-max")).toBe("true");
+		expect(valueEl.getAttribute("data-tier")).toBe("max");
+		expect(valueEl.querySelector(".inno-ui-rolling-label")?.getAttribute("data-direction")).toBe("up");
 		expect(onThinkingLevelChange).not.toHaveBeenCalled();
 
 		fireEvent.change(slider, { target: { value: "0" } });
 		expect(rollingTitle()).toBe("settings.thinking.levels.off");
 		expect(valueEl.getAttribute("data-max")).toBeNull();
+		expect(valueEl.getAttribute("data-tier")).toBe("off");
+		expect(valueEl.querySelector(".inno-ui-rolling-label")?.getAttribute("data-direction")).toBe("down");
 		expect(onThinkingLevelChange).not.toHaveBeenCalled();
 
 		fireEvent.pointerUp(slider);
@@ -205,11 +210,62 @@ describe("ChatComposer thinking-level slider", () => {
 			onModelSelect,
 			modelState: { ...props().modelState, models: [thinkingModel], defaultModel: thinkingModel.id, activeThinkingLevel: "xhigh", isSavingModel: true },
 		}));
-		const option = screen.getByRole("option", { name: "DeepSeek Flash" });
+		const option = screen.getByRole("option", { name: /DeepSeek Flash/ });
 		expect(option.getAttribute("aria-disabled")).toBeNull();
 		fireEvent.click(option);
 		expect(onModelSelect).not.toHaveBeenCalled();
 		expect(document.querySelector(".inno-ui-slider")?.getAttribute("data-disabled")).toBeNull();
 		expect(document.querySelector(".inno-ui-slider")?.getAttribute("data-max")).toBe("true");
+	});
+
+	it("labels the mid-turn submit button according to interactionBehavior", () => {
+		const p = props();
+		const { rerender } = render(
+			<ChatComposer
+				{...p}
+				modelPickerOpen={false}
+				chatIsSending={true}
+				hasSendableContent={true}
+				interactionBehavior="queue"
+			/>,
+		);
+		expect(screen.getByRole("button", { name: "chat.followUp.enqueue" })).toBeTruthy();
+
+		rerender(
+			<ChatComposer
+				{...p}
+				modelPickerOpen={false}
+				chatIsSending={true}
+				hasSendableContent={true}
+				interactionBehavior="steer"
+			/>,
+		);
+		expect(screen.getByRole("button", { name: "chat.followUp.steerNowNoShortcut" })).toBeTruthy();
+
+		rerender(
+			<ChatComposer
+				{...p}
+				modelPickerOpen={false}
+				chatIsSending={true}
+				hasSendableContent={true}
+				hasPendingQuestion={true}
+				interactionBehavior="steer"
+			/>,
+		);
+		expect(screen.getByRole("button", { name: "chat.followUp.steerQuestion" })).toBeTruthy();
+		expect((screen.getByRole("textbox") as HTMLTextAreaElement).disabled).toBe(false);
+
+		rerender(
+			<ChatComposer
+				{...p}
+				modelPickerOpen={false}
+				chatIsSending={true}
+				hasSendableContent={true}
+				hasPendingQuestion={true}
+				interactionBehavior="queue"
+			/>,
+		);
+		expect(screen.getByRole("button", { name: "chat.followUp.enqueue" })).toBeTruthy();
+		expect((screen.getByRole("textbox") as HTMLTextAreaElement).disabled).toBe(false);
 	});
 });

@@ -1,3 +1,4 @@
+import { wikiPathJoin } from "./wiki-paths.js";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { ensureDir, writeText } from "../../storage/file-store.js";
@@ -24,7 +25,7 @@ export function convertToExtracted(
 		.slice(0, 50);
 	const filename = `${slug}-${randomUUID().slice(0, 6)}.md`;
 	writeText(join(dir, filename), markdown);
-	return join("extracted", filename);
+	return wikiPathJoin("extracted", filename);
 }
 
 function convertContent(content: string, sourceType: RawSourceType): string {

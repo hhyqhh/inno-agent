@@ -1,45 +1,64 @@
 # Agent Instructions
 
-## 核心原则
+本文件是仓库的**最高优先级全局开发规范**。前后端技术栈细则分别下沉到 [apps/inno-agent/AGENTS.md](./apps/inno-agent/AGENTS.md) 与 [apps/inno-agent/web/AGENTS.md](./apps/inno-agent/web/AGENTS.md)，修改对应目录前必先阅读。
 
-- 修改行为前先定位原因:结合源码、日志和运行时证据,区分已确认原因与待验证假设;用户未明确要求修改代码时只调查不修改。
-- 单一所有者、单一写入路径:每份持久化状态(会话 sidecar、trace、workspace-activity、各类注册表)只允许一个组件写;不为已有职责新建平行的辅助实现。
-- 保留与任务无关的本地改动;不顺手修复范围外的问题、不重构无关代码,除非用户明确要求。
-- 修复 bug 时在注释中说明原因和依据;发现设计缺陷先与用户对齐,不持续堆兜底分支。
+---
 
-## 命令与仓库结构
+## 1. 全局不可变红线（Hard Invariants）
 
-以下命令从仓库根目录执行(npm workspaces):
+1. **先理解、先核实、再动手**：定位问题先结合真实源码、日志与运行时证据区分“已确认原因”与“待验证假设”；用户未明确要求改代码时只调查不修改。动手前先读取真实目标文件与契约，不凭猜测编造 API、配置项或文件路径。
+2. **绝不修改 PI SDK 内核**：所有学习与产品能力通过注册工具、扩展钩子与外围服务实现，不修改 `@earendil-works/pi-*` 源码。
+3. **单一所有者、单一写入路径**：每份持久化状态（`state.db`、会话 JSONL、sidecar 元数据、L1/L2/L3、配置 `config.ts`、运行路径 `runtime.ts`）只允许一个所有者写入；不为已有职责新建平行辅助实现，Web 请求、IM 渠道与 Worker 不得各自直写同一共享文件。
+4. **禁止重复造轮子**：优先复用仓库已有组件与工具；仓库未覆盖时优先选用成熟开源库并遵守前后端 `AGENTS.md` 选型白名单；冻结的存量遗留项（见 [migration-roadmap.md](./docs/guidelines/migration-roadmap.md)）禁止继续扩写。
+5. **保留无关改动、拒绝兜底堆砌**：保留与当前任务无关的本地改动，不顺手重构范围外代码；发现设计缺陷先与用户对齐，不通过持续叠加兜底分支掩盖根因。
 
-| 用途             | 命令                    |
-| ---------------- | ----------------------- |
-| 构建(后端+前端) | `npm run build`         |
-| 全量测试         | `npm test`              |
-| 单个测试文件     | `npx vitest run <path>` |
-| 后端服务         | `npm run dev:server`    |
-| 前端开发         | `npm run web:dev`       |
-| 一键重启开发环境 | `bash restart-dev.sh`   |
+---
 
-- `apps/inno-agent/src/`:后端(Node16 ESM,相对导入带 `.js` 扩展名)。入口 `server.ts` / `cli.ts` / `runtime.ts`(运行期路径统一在 `runtime.ts` 管理,不硬编码);子目录包括 `server/`(HTTP 辅助与 `server/routes/` 路由域)、`chat/`(SSE 映射与流注册表)、`agent/`(pi-runner 会话编排与工具装配)、`memory/`(l1/l2/l3 三层记忆,l3 用 sqlite)、`channels/`(飞书/微信渠道)、`scheduler/`、`checkins/`、`content-source/`、`presets/`、`workspace/`、`terminal/`、`office/`(LibreOffice UNO / PDF 渲染)、`skill-generator/`、`mcp/`、`shared/`、`storage/`(file-store,唯一的 JSON/JSONL IO 层,无对外依赖)、`utils/`(path-safety、process-fallback 等)。
-- `apps/inno-agent/web/src/`:React 前端。新组件放在 `react/`;共享控件在 `react/ui/`,统一从 `react/ui/index.ts` 导入;语义 token 与主题变量在 `app.css` / `themes.css` / `styles/*.css`。
-- `electron/`:桌面壳(main.js / preload.cjs);`apps/showcase/`:案例回放站。
-- `DESIGN.md`:全局 GUI 设计规范(Tokens、共享控件、动效与文案红线)。修改 `web/src/` 下任何界面前先读它,具体页面交互细节按需查阅 `docs/features/` 下对应规格;复用 `react/ui/index.ts` 与语义 token,不在业务组件手写按钮/输入/菜单样式,不新增裸色值和一次性字号,light/dark 两套主题都要验证。UI 改动涉及视觉、交互或组件变更,或涉及跨模块性能约束与公开状态流转的重量级改动时,与用户确认后同步更新对应专题文档。
-- `CLAUDE.md` 与 `docs/`:AI 助手精简工作入口及专题文档索引(`docs/README.md`)。按需阅读 `docs/architecture/`、`docs/features/`、`docs/deployment/`;不要在根目录文档中堆砌或重复已有专题详情,不写入易腐烂的静态测试数/文件行数,一次性审查报告只留在 PR 评论或只读归档 `docs/archive/`。
+## 2. 通用工程与代码纪律
 
-## 实现与验证
+- **类型与运行时安全**：开启 `strict: true`，避免无理由 `as any`；判别联合优先用显式标签字段（`type`/`kind`），`in` 仅用于不可信边界或兼容冻结存储格式；仅在不可信外部边界（HTTP body、配置、文件、IPC、工具入参）做 schema 校验。
+- **外部 I/O 与性能卫生**：路径解析走 `runtime.ts`、JSON/JSONL 走 `storage/file-store.ts`、路径拼接走 `utils/path-safety.ts`；热路径禁用 `JSON.stringify` 做值比较或大对象无意义拷贝。
+- **文件规模预算**：新增生产源文件 ≤ **800 行**（`npm run check:file-size` 棘轮守卫，禁扩写 `scripts/file-size-budget.json`）；超限时按职责拆分内聚子模块，禁止通过压缩换行、合并同行硬凑行数过关，确无法拆分时先与用户说明对齐。
+- **日志与脱敏**：后端用 `src/logger.ts`（Pino），前端用 `web/src/utils/logger.ts`，禁残留 `console.log`；主链路经 `runWithLogContext` 透传 `requestId` / `sessionId` / `traceId` / `turnId`；本机路径经 `sanitizeHomePath` 脱敏，严禁明文记录凭据或用户内容。修 bug 时注释写清 *why*，仅在日志不足复原现场时补 1–2 条 `warn`/`debug`。
 
-- 代码改动完成后自动执行 `npm run build`,失败则修复后重跑,并如实报告最终结果。
-- 行为有改动时补对应测试(`*.test.ts` 与源码同目录);报告真实测试结果,不把失败写成通过,未执行的验证如实说明。
-- 请求路径与其他热路径禁止同步文件 API(`readFileSync` / `writeFileSync` / `spawnSync` / 递归 `rmSync` / 逐文件 `copyFileSync` 循环);使用 `fs/promises`,或将工作移出请求路径。
-- JSON/JSONL 读写统一走 `storage/file-store.ts`(热路径必须选用其中的 `*Async` API),不直接调 node:fs;路径拼接必须经过 `utils/path-safety.ts` 的 safeJoin 系列。
-- 跨模块依赖保持单向:`storage` 不依赖任何兄弟模块;`memory` / `agent` / `channels` / `scheduler` 不得依赖 `server/`;新的跨模块共享逻辑放 `shared/` 或 `utils/`,不放 `server/`。
-- 新增 SSE 端点必须带心跳、监听 `res` 的 close 与 error 并在断开时清理订阅和定时器;新增 WebSocket 端点必须在关闭时释放对应资源。
-- 修改持久化文件时确认并发安全:同一文件的读-改-写只保留一条写入路径,Web 请求与渠道 dispatcher 不得各自直写同一 sidecar。
-- 高频窗口/分栏几何尺寸(如 `--inno-workspace-width`、`--inno-chat-reserved-width`、`--sidebar-content-w`)通过 CSS 变量直接写入 DOM 节点,禁止接入 React `useStoreSnapshot` 或作为高频 props 触发全树重渲染;缩放过程使用防抖/非持久化写入(`persist = false`),避免逐像素同步写 `localStorage`。
-- 业务组件避免新增会同步读取布局属性(`getComputedStyle` / `getBoundingClientRect` / `scrollWidth` / `scrollHeight`)的 `window` `resize` 监听器;自适应测量应使用布局后 `ResizeObserver`,并在 `isLiveLayoutResizing()` 或 `[data-window-expanding]` 期间防抖或推迟状态更新。
+---
 
-## 日志
+## 3. 命令与统一验证门禁
 
-- 统一使用 `src/logger` 导出的 logger(`debug` / `info` / `warn` / `fatal`),不直接用 `console.log`。
-- `debug` 用于高频诊断(流式 chunk、逐条工具事件),生产不落盘;`info` 用于进程与会话生命周期、一次性初始化;`warn` 用于可恢复异常;`fatal` 仅用于进程无法继续的故障。
-- 日志不写入凭据、用户内容明文或含用户名的本机绝对路径。
+所有命令从仓库根目录执行；本地与 GitHub CI（`.github/workflows/ci.yml`）共用 `scripts/verify.mjs` 作为唯一门禁真源：
+
+| 用途 | 命令 |
+| --- | --- |
+| 统一校验门禁 | `npm run verify -- --profile quick\|full\|ci` |
+| 代码检查（Biome） | `npm run lint` |
+| 全量构建（后端 + 前端） | `npm run build` |
+| 单元测试（node + jsdom） | `npm test` |
+| 集成测试 | `npm run test:integration` |
+| 单个测试文件 | `npx vitest run <path>` |
+| 预算 / 翻译 / 死码 / 文档检查 | `npm run check:file-size` / `check:css-budget` / `check:translations` / `check:docs` / `knip` |
+| 开发环境启停 | `npm run dev:server` / `npm run web:dev` / `bash restart-dev.sh` |
+
+- 代码改动后必须运行 `npm run build` 与相关测试，行为变更时同步补单测/集成测试（详见 [testing.md](./docs/guidelines/testing.md)），并如实报告运行范围与未覆盖边界。
+
+---
+
+## 4. 文档与配置同步准则
+
+- 术语、架构边界、CLI/环境变量、API 协议或配置变化时，**同次提交同步更新**对应文档与 `.env.example` / `config.example.json`。
+- **文档规范与破坏性变更**：遵守 [documentation-standard.md](./docs/guidelines/documentation-standard.md)（单一事实归属、先跑再写、反 PR/审稿腔）；外部可感知的破坏性变更同 PR 更新 [breaking-changes.md](./docs/guidelines/breaking-changes.md)。
+- **禁止行号引用与易腐烂统计**：仅引文件路径与符号名（`npm run check:docs` 守卫链接、禁 `#L` 与常驻字节预算）；只读归档留 `docs/archive/`，隐蔽/系统性事故沉淀至 `docs/postmortem/`。
+
+---
+
+## 5. 按目录与任务导航（When doing X, read Y）
+
+| 任务 / 目录范围 | 必读文档 |
+| --- | --- |
+| 后端开发（`apps/inno-agent/src/`） | [apps/inno-agent/AGENTS.md](./apps/inno-agent/AGENTS.md) |
+| 前端开发（`apps/inno-agent/web/src/`） | [apps/inno-agent/web/AGENTS.md](./apps/inno-agent/web/AGENTS.md) 与 [DESIGN.md](./DESIGN.md) |
+| 统一术语与命名裁决 | [CONTEXT.md](./CONTEXT.md) |
+| HTTP / SSE / IPC / Bridge 通信协议 | [docs/architecture/protocol.md](./docs/architecture/protocol.md) |
+| 存量遗留冻结与替换规则 | [docs/guidelines/migration-roadmap.md](./docs/guidelines/migration-roadmap.md) |
+| 测试编写、反向用例与验证边界 | [docs/guidelines/testing.md](./docs/guidelines/testing.md) |
+| Showcase 回放站（`apps/showcase/`） | [apps/showcase/README.md](./apps/showcase/README.md) |
+| 完整专题文档索引 | [docs/README.md](./docs/README.md) |

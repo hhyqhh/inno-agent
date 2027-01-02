@@ -38,7 +38,7 @@ export function validateWikiPageRouting(
 	const actualDir = dirname(normalizedPath).replaceAll("\\", "/");
 	const expectedDir = routing.typeDirs[type];
 	if (expectedDir && actualDir !== expectedDir) {
-		return { message: `Page type \"${type}\" must be under \"${expectedDir}/\". Current directory: \"${actualDir}\".` };
+		return { message: `Page type "${type}" must be under "${expectedDir}/". Current directory: "${actualDir}".` };
 	}
 	// Inno's pre-existing storage uses source-summary while its default schema
 	// has always named that same route source. Keep legacy pages readable while
@@ -46,7 +46,7 @@ export function validateWikiPageRouting(
 	if (type === "source-summary" && routing.typeDirs.source === actualDir) return null;
 	for (const [schemaType, schemaDir] of Object.entries(routing.typeDirs)) {
 		if (schemaDir === actualDir && schemaType !== type) {
-			return { message: `Pages under \"${actualDir}/\" must use type \"${schemaType}\", but found \"${type}\".` };
+			return { message: `Pages under "${actualDir}/" must use type "${schemaType}", but found "${type}".` };
 		}
 	}
 	return null;

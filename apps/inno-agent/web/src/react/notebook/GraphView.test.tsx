@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises";
 import { act, cleanup, fireEvent, screen } from "@testing-library/react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import "../../i18n/index.js";
-import { notebookStore } from "../../stores/notebook-store.js";
+import { useNotebookStore } from "../../stores/notebook-store.js";
 import { renderWithTooltipProvider } from "../test-utils.js";
 import { GraphView } from "./GraphView.js";
 
@@ -41,7 +41,8 @@ beforeEach(() => {
 	themeStyle = document.createElement("style");
 	themeStyle.textContent = themeCss;
 	document.head.appendChild(themeStyle);
-	Object.assign(notebookStore, {
+	useNotebookStore.setState(useNotebookStore.getInitialState(), true);
+	useNotebookStore.setState({
 		nodes: [
 			{ id: "a", title: "Page A", type: "source", tags: [], community: 0 },
 			{ id: "b", title: "Page B", type: "entity", tags: [], community: 0 },
@@ -61,6 +62,7 @@ beforeEach(() => {
 
 afterEach(() => {
 	cleanup();
+	useNotebookStore.setState(useNotebookStore.getInitialState(), true);
 	renderer.cy = null;
 	themeStyle.remove();
 	document.documentElement.removeAttribute("data-theme");
@@ -76,6 +78,32 @@ function settle() {
 }
 
 describe("graph viewport interactions", () => {
+	it("tracks live positions without rediscovering the connected components on every frame", () => {
+		renderWithTooltipProvider(<GraphView />);
+		const cy = renderer.cy!;
+		const initial = { ...cy.pan() };
+		const elements = vi.spyOn(cy, "elements");
+		act(() => vi.advanceTimersByTime(160));
+		expect(cy.pan()).not.toEqual(initial);
+		expect(elements.mock.calls.filter(([selector]) => selector === ":visible")).toHaveLength(0);
+
+		act(() => useNotebookStore.getState().selectNode("isolate"));
+		act(() => vi.advanceTimersByTime(160));
+		expect(cy.getElementById("isolate").renderedPosition()).toEqual({ x: 213, y: 300 });
+		act(() => useNotebookStore.getState().selectNode(null));
+		act(() => vi.advanceTimersByTime(160));
+		expect(cy.getElementById("isolate").renderedPosition().x).not.toBeCloseTo(213);
+	});
+
+	it("restores graph selection when refreshed data replaces the canvas", () => {
+		useNotebookStore.setState({ selectedNodeId: "b" });
+		renderWithTooltipProvider(<GraphView />);
+		const initial = renderer.cy!;
+		act(() => useNotebookStore.setState((s) => ({ edges: s.edges.slice(1) })));
+		expect(renderer.cy).not.toBe(initial);
+		expect(renderer.cy!.getElementById("b").selected()).toBe(true);
+	});
+
 	it("recenters after the force layout settles and does so only once", () => {
 		renderWithTooltipProvider(<GraphView />);
 		const cy = renderer.cy!;
@@ -114,7 +142,7 @@ describe("graph viewport interactions", () => {
 	});
 
 	it("centers an existing selection after the layout settles", () => {
-		notebookStore.selectedNodeId = "isolate";
+		useNotebookStore.setState({ selectedNodeId: "isolate" });
 		renderWithTooltipProvider(<GraphView />);
 		settle();
 		expect(renderer.cy!.getElementById("isolate").renderedPosition()).toEqual({ x: 213, y: 300 });
@@ -122,7 +150,7 @@ describe("graph viewport interactions", () => {
 
 	it("responds immediately to an external selection while the layout is running", () => {
 		renderWithTooltipProvider(<GraphView />);
-		act(() => notebookStore.selectNode("isolate"));
+		act(() => useNotebookStore.getState().selectNode("isolate"));
 		expect(renderer.cy!.getElementById("isolate").renderedPosition()).toEqual({ x: 213, y: 300 });
 		settle();
 		expect(renderer.cy!.getElementById("isolate").renderedPosition()).toEqual({ x: 213, y: 300 });
@@ -155,11 +183,12 @@ describe("graph viewport interactions", () => {
 	});
 
 	it("selects a node on single tap without leaving graph, and opens page on dbltap", () => {
-		const selectPageSpy = vi.spyOn(notebookStore, "selectPage").mockResolvedValue();
+		const selectPageSpy = vi.fn(async () => undefined);
+		useNotebookStore.setState({ selectPage: selectPageSpy });
 		renderWithTooltipProvider(<GraphView />);
 		const cy = renderer.cy!;
 		act(() => cy.getElementById("a").emit("tap"));
-		expect(notebookStore.selectedNodeId).toBe("a");
+		expect(useNotebookStore.getState().selectedNodeId).toBe("a");
 		expect(selectPageSpy).not.toHaveBeenCalled();
 		expect(screen.getByText("Page A")).toBeTruthy();
 
@@ -168,11 +197,13 @@ describe("graph viewport interactions", () => {
 	});
 
 	it("keeps query nodes visible by default and preserves search highlight after mouseout", () => {
-		notebookStore.nodes = [
-			...notebookStore.nodes,
-			{ id: "q1", title: "Research Question", type: "query", tags: ["research"], community: 0 },
-		];
-		notebookStore.searchQuery = "Research";
+		useNotebookStore.setState((state) => ({
+			nodes: [
+				...state.nodes,
+				{ id: "q1", title: "Research Question", type: "query", tags: ["research"], community: 0 },
+			],
+			searchQuery: "Research",
+		}));
 		renderWithTooltipProvider(<GraphView />);
 		const cy = renderer.cy!;
 		expect(cy.getElementById("q1").hasClass("hidden")).toBe(false);
@@ -255,5 +286,25 @@ describe("graph viewport interactions", () => {
 		expect(fakeRenderer.render).toHaveBeenCalledTimes(1);
 		expect(fakeRenderer.render).toHaveBeenCalledWith(fakeRenderer.renderOptions);
 		expect(fakeRenderer.requestedFrame).toBe(false);
+	});
+
+	it("preserves the Cytoscape instance and user viewport across inactive/active tab switches", () => {
+		const { rerender } = renderWithTooltipProvider(<GraphView active />);
+		const initialCy = renderer.cy!;
+		settle();
+		act(() => {
+			initialCy.viewport({ zoom: 0.65, pan: { x: 42, y: 84 } });
+			initialCy.emit("dragpan");
+		});
+
+		rerender(<GraphView active={false} />);
+		expect(initialCy.destroyed()).toBe(false);
+		expect(renderer.cy).toBe(initialCy);
+
+		rerender(<GraphView active />);
+		expect(initialCy.destroyed()).toBe(false);
+		expect(renderer.cy).toBe(initialCy);
+		expect(initialCy.zoom()).toBe(0.65);
+		expect(initialCy.pan()).toEqual({ x: 42, y: 84 });
 	});
 });

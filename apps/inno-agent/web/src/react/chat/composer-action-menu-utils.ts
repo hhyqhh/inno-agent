@@ -1,7 +1,8 @@
 import type { SessionMeta } from "../../api/sessions.js";
 import type { WorkspaceMeta } from "../../api/workspaces.js";
+import type { McpServerRuntimeStatus } from "../../types/mcp.js";
 
-export type InlineComposerTriggerKind = "@" | "$";
+type InlineComposerTriggerKind = "@" | "$" | "#";
 
 export interface InlineComposerTrigger {
 	trigger: InlineComposerTriggerKind;
@@ -33,31 +34,87 @@ export interface ComposerSessionItem {
 	createdAt: string;
 }
 
-export type ComposerActionGroup = "add" | "skills" | "files" | "sessions";
+export interface ComposerMcpItem {
+	name: string;
+	transport: "stdio" | "http" | "socket";
+	status?: McpServerRuntimeStatus;
+	toolCount?: number;
+}
+
+export type ComposerActionMenuMode = "plus" | "context" | "skill" | "mcp";
+
+export type ComposerActionGroup = "add" | "skills" | "mcp" | "files" | "sessions";
 
 export type ComposerActionEntry =
 	| { key: "add:attachment"; group: "add"; kind: "attachment" }
+	| { key: "add:paste"; group: "add"; kind: "paste" }
+	| { key: "add:manage-attachments"; group: "add"; kind: "manage-attachments"; count: number }
 	| { key: string; group: "skills"; kind: "skill"; skill: ComposerSkillItem }
+	| { key: string; group: "mcp"; kind: "mcp"; server: ComposerMcpItem }
+	| { key: "mcp:manage"; group: "mcp"; kind: "mcp-settings" }
 	| { key: string; group: "files"; kind: "file"; file: ComposerFileItem }
-	| { key: string; group: "sessions"; kind: "session"; session: ComposerSessionItem };
+	| { key: string; group: "sessions"; kind: "session"; session: ComposerSessionItem }
+	| {
+		key: string;
+		group: ComposerActionGroup;
+		kind: "group-toggle";
+		expanded: boolean;
+		hiddenCount: number;
+		shownCount: number;
+		totalCount: number;
+	};
 
-const DEFAULT_EMPTY_LIMIT = 10;
-const DEFAULT_SEARCH_LIMIT = 20;
+export const GROUP_COLLAPSED_LIMITS: Record<ComposerActionMenuMode, number> = {
+	plus: 3,
+	context: 5,
+	skill: 6,
+	mcp: 6,
+};
+
+const MAX_EXPANDED_GROUP_ITEMS = 50;
+
+function appendCollapsibleGroup(
+	target: ComposerActionEntry[],
+	group: ComposerActionGroup,
+	items: ComposerActionEntry[],
+	collapsedLimit: number,
+	expandedGroups: ReadonlySet<ComposerActionGroup> | undefined,
+): void {
+	const totalCount = items.length;
+	// Avoid replacing a single trailing item with a same-height "Show 1 more" row.
+	const isCollapsible = totalCount > collapsedLimit + 1;
+	if (!isCollapsible) {
+		target.push(...items);
+		return;
+	}
+	const isExpanded = expandedGroups?.has(group) ?? false;
+	const visibleItems = isExpanded ? items.slice(0, MAX_EXPANDED_GROUP_ITEMS) : items.slice(0, collapsedLimit);
+	target.push(...visibleItems);
+	target.push({
+		key: `toggle:${group}`,
+		group,
+		kind: "group-toggle",
+		expanded: isExpanded,
+		hiddenCount: totalCount - visibleItems.length,
+		shownCount: visibleItems.length,
+		totalCount,
+	});
+}
 
 /**
- * Detect an active `@` (context) or `$` / `¥` / `￥` (skill) mention trigger
- * immediately preceding `caret`. Trigger must sit at the start of the text or
- * after whitespace, with no whitespace between the trigger and `caret`.
+ * Detect an active `@` (context), `$` / `¥` / `￥` (skill), or `#` (MCP)
+ * mention trigger immediately preceding `caret`. Trigger must sit at the start
+ * of the text or after whitespace, with no whitespace between the trigger and `caret`.
  */
 export function detectInlineTrigger(draft: string, caret: number): InlineComposerTrigger | null {
 	const safeCaret = Math.max(0, Math.min(caret, draft.length));
 	const before = draft.slice(0, safeCaret);
-	const match = /(?:^|\s)([@$¥￥])([^\s]*)$/.exec(before);
+	const match = /(?:^|\s)([@$¥￥#])([^\s]*)$/.exec(before);
 	if (!match) return null;
 	const rawSymbol = match[1];
 	const query = match[2] ?? "";
 	const start = safeCaret - query.length - rawSymbol.length;
-	const trigger: InlineComposerTriggerKind = rawSymbol === "@" ? "@" : "$";
+	const trigger: InlineComposerTriggerKind = rawSymbol === "@" ? "@" : rawSymbol === "#" ? "#" : "$";
 	return { trigger, query, start, end: safeCaret };
 }
 
@@ -124,26 +181,96 @@ export function selectWorkspaceSessions(options: {
 		}));
 }
 
-/** Build ordered entries for the `+` action menu: Add -> Skills -> Files -> Sessions. */
+/** Build ordered entries for the `+` action menu: Add -> Skills -> MCP -> Files -> Sessions. */
 export function buildPlusMenuEntries(options: {
+	attachmentCount?: number;
 	skills: ComposerSkillItem[];
+	mcpServers?: ComposerMcpItem[];
 	files: ComposerFileItem[];
 	sessions: ComposerSessionItem[];
+	expandedGroups?: ReadonlySet<ComposerActionGroup>;
+	groupLimit?: number;
 	fileLimit?: number;
 	sessionLimit?: number;
 }): ComposerActionEntry[] {
-	const { skills, files, sessions, fileLimit = DEFAULT_EMPTY_LIMIT, sessionLimit = DEFAULT_EMPTY_LIMIT } = options;
-	const entries: ComposerActionEntry[] = [{ key: "add:attachment", group: "add", kind: "attachment" }];
-	for (const skill of skills) {
-		entries.push({ key: `skill:${skill.name}`, group: "skills", kind: "skill", skill });
+	const {
+		skills,
+		mcpServers = [],
+		files,
+		sessions,
+		expandedGroups,
+		groupLimit = GROUP_COLLAPSED_LIMITS.plus,
+		fileLimit,
+		sessionLimit,
+	} = options;
+	const entries: ComposerActionEntry[] = [
+		{ key: "add:attachment", group: "add", kind: "attachment" },
+		{ key: "add:paste", group: "add", kind: "paste" },
+	];
+	if (options.attachmentCount && options.attachmentCount > 0) {
+		entries.push({ key: "add:manage-attachments", group: "add", kind: "manage-attachments", count: options.attachmentCount });
 	}
-	const sortedFiles = [...files].sort((a, b) => a.path.localeCompare(b.path)).slice(0, fileLimit);
-	for (const file of sortedFiles) {
-		entries.push({ key: `file:${file.path}`, group: "files", kind: "file", file });
+	const skillItems: ComposerActionEntry[] = skills.map((skill) => ({
+		key: `skill:${skill.name}`,
+		group: "skills",
+		kind: "skill",
+		skill,
+	}));
+	appendCollapsibleGroup(entries, "skills", skillItems, groupLimit, expandedGroups);
+
+	if (mcpServers.length > 0) {
+		const mcpItems: ComposerActionEntry[] = mcpServers.map((server) => ({
+			key: `mcp:${server.name}`,
+			group: "mcp",
+			kind: "mcp",
+			server,
+		}));
+		appendCollapsibleGroup(entries, "mcp", mcpItems, groupLimit, expandedGroups);
+	} else {
+		entries.push({ key: "mcp:manage", group: "mcp", kind: "mcp-settings" });
 	}
-	for (const session of sessions.slice(0, sessionLimit)) {
-		entries.push({ key: `session:${session.id}`, group: "sessions", kind: "session", session });
+
+	const sortedFiles = [...files].sort((a, b) => a.path.localeCompare(b.path));
+	const cappedFiles = fileLimit !== undefined ? sortedFiles.slice(0, fileLimit) : sortedFiles;
+	const fileItems: ComposerActionEntry[] = cappedFiles.map((file) => ({
+		key: `file:${file.path}`,
+		group: "files",
+		kind: "file",
+		file,
+	}));
+	appendCollapsibleGroup(entries, "files", fileItems, fileLimit ?? groupLimit, expandedGroups);
+
+	const cappedSessions = sessionLimit !== undefined ? sessions.slice(0, sessionLimit) : sessions;
+	const sessionItems: ComposerActionEntry[] = cappedSessions.map((session) => ({
+		key: `session:${session.id}`,
+		group: "sessions",
+		kind: "session",
+		session,
+	}));
+	appendCollapsibleGroup(entries, "sessions", sessionItems, sessionLimit ?? groupLimit, expandedGroups);
+
+	return entries;
+}
+
+/** Build ordered entries for `#` MCP server picker. */
+export function buildMcpMentionEntries(options: {
+	servers: ComposerMcpItem[];
+	query: string;
+	expandedGroups?: ReadonlySet<ComposerActionGroup>;
+	groupLimit?: number;
+}): ComposerActionEntry[] {
+	const needle = options.query.trim().toLowerCase();
+	const mcpItems: ComposerActionEntry[] = [];
+	for (const server of options.servers) {
+		if (includesNeedle(server.name, needle) || includesNeedle(server.transport, needle)) {
+			mcpItems.push({ key: `mcp:${server.name}`, group: "mcp", kind: "mcp", server });
+		}
 	}
+	if (mcpItems.length === 0 && !needle) {
+		return [{ key: "mcp:manage", group: "mcp", kind: "mcp-settings" }];
+	}
+	const entries: ComposerActionEntry[] = [];
+	appendCollapsibleGroup(entries, "mcp", mcpItems, options.groupLimit ?? GROUP_COLLAPSED_LIMITS.mcp, options.expandedGroups);
 	return entries;
 }
 
@@ -152,25 +279,23 @@ export function buildContextMentionEntries(options: {
 	files: ComposerFileItem[];
 	sessions: ComposerSessionItem[];
 	query: string;
+	expandedGroups?: ReadonlySet<ComposerActionGroup>;
+	groupLimit?: number;
 }): ComposerActionEntry[] {
 	const needle = options.query.trim().toLowerCase();
-	const limit = needle ? DEFAULT_SEARCH_LIMIT : DEFAULT_EMPTY_LIMIT;
+	const limit = options.groupLimit ?? GROUP_COLLAPSED_LIMITS.context;
 	const entries: ComposerActionEntry[] = [];
 
-	const matchedFiles = options.files
+	const fileItems: ComposerActionEntry[] = options.files
 		.filter((file) => includesNeedle(file.name, needle) || includesNeedle(file.path, needle))
 		.sort((a, b) => a.path.localeCompare(b.path))
-		.slice(0, limit);
-	for (const file of matchedFiles) {
-		entries.push({ key: `file:${file.path}`, group: "files", kind: "file", file });
-	}
+		.map((file) => ({ key: `file:${file.path}`, group: "files", kind: "file", file }));
+	appendCollapsibleGroup(entries, "files", fileItems, limit, options.expandedGroups);
 
-	const matchedSessions = options.sessions
+	const sessionItems: ComposerActionEntry[] = options.sessions
 		.filter((session) => includesNeedle(session.name, needle))
-		.slice(0, limit);
-	for (const session of matchedSessions) {
-		entries.push({ key: `session:${session.id}`, group: "sessions", kind: "session", session });
-	}
+		.map((session) => ({ key: `session:${session.id}`, group: "sessions", kind: "session", session }));
+	appendCollapsibleGroup(entries, "sessions", sessionItems, limit, options.expandedGroups);
 
 	return entries;
 }
@@ -179,17 +304,21 @@ export function buildContextMentionEntries(options: {
 export function buildSkillMentionEntries(options: {
 	skills: ComposerSkillItem[];
 	query: string;
+	expandedGroups?: ReadonlySet<ComposerActionGroup>;
+	groupLimit?: number;
 }): ComposerActionEntry[] {
 	const needle = options.query.trim().toLowerCase();
-	const entries: ComposerActionEntry[] = [];
+	const skillItems: ComposerActionEntry[] = [];
 	for (const skill of options.skills) {
 		if (
 			includesNeedle(skill.name, needle)
 			|| includesNeedle(skill.displayName, needle)
 			|| includesNeedle(skill.description, needle)
 		) {
-			entries.push({ key: `skill:${skill.name}`, group: "skills", kind: "skill", skill });
+			skillItems.push({ key: `skill:${skill.name}`, group: "skills", kind: "skill", skill });
 		}
 	}
+	const entries: ComposerActionEntry[] = [];
+	appendCollapsibleGroup(entries, "skills", skillItems, options.groupLimit ?? GROUP_COLLAPSED_LIMITS.skill, options.expandedGroups);
 	return entries;
 }

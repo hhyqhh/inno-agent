@@ -6,7 +6,7 @@ import { renderWithTooltipProvider as render } from "../test-utils.js";
 import { OfficeEditorSession, type OfficeSessionHandle } from "./OfficeEditorSession.js";
 import { ApiError } from "../../api/client.js";
 import { saveWorkspaceFileBinary } from "../../api/workspace.js";
-import { workspaceStore } from "../../stores/workspace-store.js";
+import { useWorkspaceStore } from "../../stores/workspace-store.js";
 import type { WorkspaceFileDetail } from "../../types/workspace.js";
 
 const exported = vi.hoisted(() => ({ run: vi.fn() }));
@@ -26,16 +26,17 @@ vi.mock("./PptxEditor.js", () => ({ default: forwardRef(function FakePptxEditor(
     </>;
 }) }));
 const file: WorkspaceFileDetail = { path: "budget.xlsx", name: "budget.xlsx", kind: "office", format: "xlsx", mimeType: "application/octet-stream", size: 1, updatedAt: "now", url: "/budget.xlsx?workspaceId=owner" };
+const pptxFile: WorkspaceFileDetail = { ...file, path: "deck.pptx", name: "deck.pptx", format: "pptx", url: "/deck.pptx?workspaceId=owner" };
 beforeEach(() => {
     vi.stubGlobal("crypto", webcrypto);
     vi.mocked(saveWorkspaceFileBinary).mockReset().mockResolvedValue({ path: "budget.xlsx", backupPath: "budget.backup-original.xlsx", saved: true, size: 1, updatedAt: "now" });
     exported.run.mockReset().mockResolvedValue(new Uint8Array([1, 2]));
-    vi.spyOn(workspaceStore, "loadTree").mockResolvedValue();
+    useWorkspaceStore.setState({ loadTree: vi.fn(async () => undefined) });
     Object.defineProperty(HTMLDialogElement.prototype, "show", { configurable: true, value() { this.setAttribute("open", ""); } });
     Object.defineProperty(HTMLDialogElement.prototype, "showModal", { configurable: true, value() { this.setAttribute("open", ""); } });
     Object.defineProperty(HTMLDialogElement.prototype, "close", { configurable: true, value() { this.removeAttribute("open"); } });
 });
-afterEach(() => { cleanup(); delete document.documentElement.dataset.theme; vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+afterEach(() => { cleanup(); delete document.documentElement.dataset.theme; useWorkspaceStore.setState(useWorkspaceStore.getInitialState(), true); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 async function setup() {
     const ref = createRef<OfficeSessionHandle>();
     const close = vi.fn();
@@ -129,7 +130,8 @@ it.each(["light", "dark"])("saves the current draft as a new file in the %s them
     const { ref } = await setup();
     fireEvent.click(screen.getByRole("button", { name: "budget.xlsx edit" }));
     await clickSaveCopy();
-    await screen.findByText("officeEditor.copySaved");
+    await screen.findByRole("note");
+    expect(screen.getByText("wordEditor.unsaved")).toBeTruthy();
     const [path, bytes, owner, options] = vi.mocked(saveWorkspaceFileBinary).mock.calls[0];
     expect(path).toBe("budget - officeEditor.copyName.xlsx");
     expect(path).not.toBe(file.path);
@@ -138,8 +140,28 @@ it.each(["light", "dark"])("saves the current draft as a new file in the %s them
     expect(options).toEqual({ createOnly: true });
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(screen.getByText(/officeEditor.copyPath/).textContent).toContain(path);
-    act(() => { expect(ref.current!.requestCloseTab()).toBe(false); });
+    act(() => { expect(ref.current!.requestCloseTab()).toBe(true); });
+    fireEvent.click(screen.getByRole("button", { name: "wordEditor.saveAndClose" }));
+    await waitFor(() => expect(saveWorkspaceFileBinary).toHaveBeenCalledTimes(2));
+    expect(vi.mocked(saveWorkspaceFileBinary).mock.calls[1][0]).toBe(file.path);
 });
+it("allows downloading the saved copy until the draft changes again", async () => {
+    await setup();
+    const edit = screen.getByRole("button", { name: "budget.xlsx edit" });
+    fireEvent.click(edit);
+    await clickSaveCopy();
+    await screen.findByRole("note");
+    const openDownload = async () => {
+        fireEvent.pointerDown(screen.getByRole("button", { name: "wordEditor.moreActions" }));
+        return screen.findByRole("menuitem", { name: "wordEditor.downloadCopy" });
+    };
+    const download = await openDownload();
+    expect(download.getAttribute("aria-disabled")).not.toBe("true");
+    fireEvent.keyDown(download, { key: "Escape" });
+    fireEvent.click(edit);
+    expect((await openDownload()).getAttribute("aria-disabled")).toBe("true");
+});
+
 it("keeps a draft unsaved when preserving export refuses an unsupported edit", async () => {
     exported.run.mockRejectedValue(new Error("Cannot preserve this edit"));
     const { ref } = await setup();
@@ -169,7 +191,6 @@ it("uses the latest successful overwrite version for the next save", async () =>
 });
 
 it("blocks overwriting an unmodified pptx while still allowing save-as-copy and post-edit save", async () => {
-    const pptxFile: WorkspaceFileDetail = { ...file, path: "deck.pptx", name: "deck.pptx", format: "pptx", url: "/deck.pptx?workspaceId=owner" };
     vi.mocked(saveWorkspaceFileBinary).mockImplementation(async (path) => ({ path, saved: true, size: 2, updatedAt: "now" }));
     render(<OfficeEditorSession file={pptxFile} workspaceId="owner" active onClose={vi.fn()} />);
     await screen.findByRole("button", { name: "deck.pptx edit" });
@@ -194,4 +215,64 @@ it("blocks overwriting an unmodified pptx while still allowing save-as-copy and 
     fireEvent.click(saveButton);
     await waitFor(() => expect(saveWorkspaceFileBinary).toHaveBeenCalledTimes(2));
     expect(vi.mocked(saveWorkspaceFileBinary).mock.calls[1][0]).toBe("deck.pptx");
+});
+
+it("writes a copy then the original PPTX without requiring another edit", async () => {
+    vi.mocked(saveWorkspaceFileBinary).mockImplementation(async path => ({ path, saved: true, size: 2, updatedAt: "now" }));
+    const ref = createRef<OfficeSessionHandle>();
+    render(<OfficeEditorSession ref={ref} file={pptxFile} workspaceId="owner" active onClose={vi.fn()} />);
+    fireEvent.click(await screen.findByRole("button", { name: "deck.pptx edit" }));
+    await clickSaveCopy();
+    await screen.findByRole("note");
+    const saveButton = screen.getByRole<HTMLButtonElement>("button", { name: "wordEditor.save" });
+    expect(saveButton.disabled).toBe(false);
+    expect(window.dispatchEvent(new Event("beforeunload", { cancelable: true }))).toBe(false);
+    fireEvent.click(saveButton);
+    await waitFor(() => expect(vi.mocked(saveWorkspaceFileBinary).mock.calls.map(([path]) => path)).toEqual([
+        "deck - officeEditor.copyName.pptx", "deck.pptx",
+    ]));
+    expect(vi.mocked(saveWorkspaceFileBinary).mock.calls[1][3]?.expectedContentHash)
+        .toBe(createHash("sha256").update(new Uint8Array([9, 8])).digest("hex"));
+    await screen.findByText("wordEditor.saved");
+    expect(ref.current!.requestCloseTab()).toBe(false);
+    expect(saveButton.disabled).toBe(true);
+});
+
+it("keeps the PPTX draft and close prompt when overwriting after a copy fails", async () => {
+    const close = vi.fn();
+    vi.mocked(saveWorkspaceFileBinary)
+        .mockImplementationOnce(async path => ({ path, saved: true, size: 2, updatedAt: "now" }))
+        .mockRejectedValueOnce(new Error("version conflict"));
+    render(<OfficeEditorSession file={pptxFile} workspaceId="owner" active onClose={close} />);
+    fireEvent.click(await screen.findByRole("button", { name: "deck.pptx edit" }));
+    await clickSaveCopy();
+    await screen.findByRole("note");
+    fireEvent.click(screen.getByRole("button", { name: "wordEditor.back" }));
+    fireEvent.click(screen.getByRole("button", { name: "wordEditor.saveAndClose" }));
+    expect((await within(screen.getByRole("dialog")).findByRole("alert")).textContent).toBe("version conflict");
+    expect(close).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "wordEditor.continueEditing" }));
+    expect(screen.getByText("wordEditor.unsaved")).toBeTruthy();
+});
+
+it.each([file, pptxFile])("checks $format revisions and retains conflicts without Web Crypto", async (document) => {
+    vi.stubGlobal("crypto", {});
+    vi.mocked(saveWorkspaceFileBinary)
+        .mockRejectedValueOnce(new ApiError(409, "changed externally", { code: "FILE_CHANGED" }))
+        .mockResolvedValue({ path: document.path, saved: true, size: 2, updatedAt: "now" });
+    render(<OfficeEditorSession file={document} workspaceId="owner" active onClose={vi.fn()} />);
+    const edit = await screen.findByRole("button", { name: document.path + " edit" });
+    const save = screen.getByRole("button", { name: "wordEditor.save" });
+    fireEvent.click(edit);
+    fireEvent.click(save);
+    expect((await screen.findByRole("alert")).textContent).toBe("changed externally");
+    expect(screen.getByText("wordEditor.unsaved")).toBeTruthy();
+    fireEvent.click(save);
+    await screen.findByText("wordEditor.saved");
+    fireEvent.click(edit);
+    fireEvent.click(save);
+    await waitFor(() => expect(saveWorkspaceFileBinary).toHaveBeenCalledTimes(3));
+    const hash = (bytes: number[]) => createHash("sha256").update(new Uint8Array(bytes)).digest("hex");
+    expect(vi.mocked(saveWorkspaceFileBinary).mock.calls.map(call => call[3]?.expectedContentHash))
+        .toEqual([hash([9, 8]), hash([9, 8]), hash([1, 2])]);
 });

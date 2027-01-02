@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
-	getWorkspaceFileActivities,
+	getWorkspaceFileActivitiesAsync,
 	listWorkspaceWriteActivity,
 	recordToolWorkspaceActivity,
 	recordWorkspaceAttachmentActivity,
@@ -12,7 +12,9 @@ import {
 	workspaceActivityMetadataPath,
 } from "./workspace-activity-store.js";
 import { traceMetadataPath } from "./trace-store.js";
+import { recordSessionAttachmentsAsync, resetAttachmentsStoreForTests } from "./attachments-store.js";
 import { flushAllJsonWrites } from "../storage/file-store.js";
+import { stateDbPath } from "../storage/state-db.js";
 
 let dir: string;
 let root: string;
@@ -26,7 +28,8 @@ beforeEach(() => {
 
 afterEach(async () => {
 	await flushAllJsonWrites();
-	resetWorkspaceActivityStoreForTests();
+	resetAttachmentsStoreForTests(dir);
+	resetWorkspaceActivityStoreForTests(dir);
 	rmSync(dir, { recursive: true, force: true });
 });
 
@@ -54,9 +57,10 @@ describe("workspace activity sidecar", () => {
 			attachments: { bindings: [], loose: [{ path: "notes.md", kind: "file", source: "workspace" }] },
 		});
 		await flushAllJsonWrites();
-		const body = readFileSync(workspaceActivityMetadataPath(dir), "utf8");
-		expect(body).not.toContain("secret content");
-		expect(getWorkspaceFileActivities(dir, { sessionId: "s1", workspaceId: "w1", workspaceRoot: root })).toMatchObject({
+		const persistedPath = existsSync(stateDbPath(dir)) ? stateDbPath(dir) : workspaceActivityMetadataPath(dir);
+		const body = readFileSync(persistedPath);
+		expect(body.includes(Buffer.from("secret content"))).toBe(false);
+		expect(await getWorkspaceFileActivitiesAsync(dir, { sessionId: "s1", workspaceId: "w1", workspaceRoot: root })).toMatchObject({
 			trackingIncomplete: false,
 			files: [{ sessionId: "s1", workspaceId: "w1", path: "notes.md", access: "read_write" }],
 		});
@@ -67,14 +71,14 @@ describe("workspace activity sidecar", () => {
 		writeFileSync(join(root, "node_modules", "ignored.js"), "x");
 		recordToolWorkspaceActivity(dir, { sessionId: "s1", workspaceId: "w1", workspaceRoot: root, toolName: "bash", args: { command: "cat notes.md" } });
 		recordWorkspaceFileAccess(dir, { sessionId: "s1", workspaceId: "w1", workspaceRoot: root, paths: ["node_modules/ignored.js", "agent.md"], access: "read" });
-		const activity = getWorkspaceFileActivities(dir, { sessionId: "s1", workspaceId: "w1", workspaceRoot: root });
+		const activity = await getWorkspaceFileActivitiesAsync(dir, { sessionId: "s1", workspaceId: "w1", workspaceRoot: root });
 		expect(activity.trackingIncomplete).toBe(true);
 		expect(activity.files.map((file) => file.path)).toEqual(["agent.md"]);
 		await flushAllJsonWrites();
-		expect(existsSync(workspaceActivityMetadataPath(dir))).toBe(true);
+		expect(existsSync(stateDbPath(dir)) || existsSync(workspaceActivityMetadataPath(dir))).toBe(true);
 	});
 
-	it("recovers explicit paths from legacy traces and marks the estimate incomplete", () => {
+	it("recovers explicit paths from legacy traces and marks the estimate incomplete", async () => {
 		writeFileSync(join(root, "legacy.md"), "old");
 		mkdirSync(join(dir, "sessions"), { recursive: true });
 		writeFileSync(traceMetadataPath(dir), JSON.stringify({
@@ -86,7 +90,7 @@ describe("workspace activity sidecar", () => {
 				}],
 			}],
 		}));
-		const activity = getWorkspaceFileActivities(dir, {
+		const activity = await getWorkspaceFileActivitiesAsync(dir, {
 			sessionId: "s1",
 			workspaceId: "w1",
 			workspaceRoot: root,
@@ -96,7 +100,7 @@ describe("workspace activity sidecar", () => {
 		expect(activity.trackingIncomplete).toBe(true);
 	});
 
-	it("does not attribute unscoped or other-workspace legacy traces", () => {
+	it("does not attribute unscoped or other-workspace legacy traces", async () => {
 		writeFileSync(join(root, "same.md"), "current workspace");
 		mkdirSync(join(dir, "sessions"), { recursive: true });
 		writeFileSync(traceMetadataPath(dir), JSON.stringify({
@@ -115,13 +119,33 @@ describe("workspace activity sidecar", () => {
 			}],
 		}));
 
-		const activity = getWorkspaceFileActivities(dir, {
+		const activity = await getWorkspaceFileActivitiesAsync(dir, {
 			sessionId: "s1",
 			workspaceId: "w1",
 			workspaceRoot: root,
 			hasSessionHistory: true,
 		});
 		expect(activity.files).toEqual([]);
+		expect(activity.trackingIncomplete).toBe(true);
+	});
+
+	it("recovers attachment activity asynchronously from StateDb without creating missing state.db on trace-only sessions", async () => {
+		writeFileSync(join(root, "brief.pdf"), "pdf");
+		await recordSessionAttachmentsAsync(dir, "s-att.jsonl", {
+			promptContent: "read brief.pdf",
+			attachments: { bindings: [], loose: [{ path: "brief.pdf", kind: "pdf", source: "workspace" }] },
+			timestamp: 1_700_000_000_000,
+			workspaceId: "w1",
+		});
+
+		const activity = await getWorkspaceFileActivitiesAsync(dir, {
+			sessionId: "s-att.jsonl",
+			workspaceId: "w1",
+			workspaceRoot: root,
+		});
+		expect(activity.files).toEqual([
+			expect.objectContaining({ sessionId: "s-att.jsonl", workspaceId: "w1", path: "brief.pdf", access: "read" }),
+		]);
 		expect(activity.trackingIncomplete).toBe(true);
 	});
 });

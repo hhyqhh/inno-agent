@@ -1,6 +1,7 @@
 import * as TooltipPrimitive from "@radix-ui/react-tooltip";
-import { cloneElement, createContext, useCallback, useContext, useEffect, useRef, useState, type ComponentPropsWithoutRef, type ReactElement, type ReactNode } from "react";
+import { cloneElement, createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ComponentPropsWithoutRef, type ReactElement, type ReactNode } from "react";
 import { isLiveLayoutResizing } from "../hooks.js";
+import { cn } from "./cn.js";
 
 export type TooltipTier = "action" | "info" | "passive";
 
@@ -11,6 +12,8 @@ const TOOLTIP_TIER_DELAY_MS: Record<TooltipTier, number> = {
 };
 
 interface TooltipConfigContextValue {
+	/** True when rendered inside a mounted TooltipProvider. */
+	hasProvider?: boolean;
 	/** Base delay configured on the nearest TooltipProvider (0 in tests disables tier delays). */
 	baseDelayDuration?: number;
 }
@@ -21,8 +24,12 @@ export type TooltipProviderProps = ComponentPropsWithoutRef<typeof TooltipPrimit
 
 /** Root provider that also shares base delay settings with tiered/custom tooltips. */
 export function TooltipProvider({ delayDuration = TOOLTIP_TIER_DELAY_MS.action, skipDelayDuration = 0, ...props }: TooltipProviderProps) {
+	const configValue = useMemo<TooltipConfigContextValue>(
+		() => ({ hasProvider: true, baseDelayDuration: delayDuration }),
+		[delayDuration],
+	);
 	return (
-		<TooltipConfigContext.Provider value={{ baseDelayDuration: delayDuration }}>
+		<TooltipConfigContext.Provider value={configValue}>
 			<TooltipPrimitive.Provider delayDuration={delayDuration} skipDelayDuration={skipDelayDuration} {...props} />
 		</TooltipConfigContext.Provider>
 	);
@@ -130,6 +137,9 @@ export interface TooltipProps {
 	delayDuration?: number;
 	/** Only open the tooltip when the trigger text is actually truncated/overflowing. */
 	onlyWhenTruncated?: boolean;
+	/** Allow moving the pointer across the gap into a rich preview. */
+	hoverable?: boolean;
+	disabled?: boolean;
 	/** Keep feedback visible for an active gesture, independently of hover. */
 	open?: boolean;
 }
@@ -147,8 +157,11 @@ export function Tooltip({
 	tier = "action",
 	delayDuration,
 	onlyWhenTruncated = false,
+	hoverable = false,
+	disabled = false,
 	open: controlledOpen,
 }: TooltipProps) {
+	const { hasProvider } = useContext(TooltipConfigContext);
 	const [open, setOpen] = useState(false);
 	const [portalContainer, setPortalContainer] = useState<HTMLDialogElement | null>(null);
 	const triggerNodeRef = useRef<HTMLElement | null>(null);
@@ -213,7 +226,7 @@ export function Tooltip({
 		},
 		onPointerLeave: (event: React.PointerEvent<HTMLElement>) => {
 			childProps.onPointerLeave?.(event);
-			setOpen(false);
+			if (!hoverable) setOpen(false);
 		},
 		onPointerMove: (event: React.PointerEvent<HTMLElement>) => {
 			// Avoid forced synchronous layout (getBoundingClientRect) on every
@@ -225,6 +238,10 @@ export function Tooltip({
 			childProps.onPointerMove?.(event);
 		},
 	} as never);
+
+	useEffect(() => {
+		if (disabled) setOpen(false);
+	}, [disabled]);
 
 	useEffect(() => {
 		if (!watchPointerMovement) return;
@@ -261,12 +278,15 @@ export function Tooltip({
 		return () => window.removeEventListener("blur", dismissOnWindowBlur);
 	}, [controlledOpen, open]);
 
+	if (!hasProvider) return children;
+
 	return (
 		<TooltipPrimitive.Root
 			delayDuration={resolvedDelayDuration}
-			open={controlledOpen ?? open}
+			disableHoverableContent={!hoverable}
+			open={!disabled && (controlledOpen ?? open)}
 			onOpenChange={(nextOpen) => {
-				if (nextOpen && (suppressTooltipRef.current || !tooltipWindowFocused || suppressTooltipUntilInteraction || isLiveLayoutResizing())) return;
+				if (nextOpen && (disabled || suppressTooltipRef.current || !tooltipWindowFocused || suppressTooltipUntilInteraction || isLiveLayoutResizing())) return;
 				if (nextOpen && onlyWhenTruncated && !isElementTruncated(triggerNodeRef.current)) return;
 				setOpen(nextOpen);
 			}}
@@ -274,17 +294,27 @@ export function Tooltip({
 			<TooltipPrimitive.Trigger asChild ref={setTrigger}>{trigger}</TooltipPrimitive.Trigger>
 			<TooltipPrimitive.Portal container={portalContainer ?? undefined}>
 				<TooltipPrimitive.Content
-					className={`inno-tooltip-content${contentClassName ? ` ${contentClassName}` : ""}`}
+					className={cn(
+						"inno-tooltip-content relative flex max-w-[min(320px,calc(100vw-16px))] items-center gap-3",
+						!hoverable && "pointer-events-none",
+						"px-2.5 py-2 border border-inno-border rounded-lg bg-inno-surface-raised shadow-inno-soft",
+						"text-inno-text text-xs leading-[1.45]",
+						contentClassName,
+					)}
 					side={side}
 					align={align}
 					sideOffset={sideOffset}
 					collisionPadding={8}
 				>
-					<div className="inno-tooltip-content__copy">
-						<div className="inno-tooltip-content__label">{label}</div>
-						{description ? <div className="inno-tooltip-content__description">{description}</div> : null}
+					<div className="inno-tooltip-content__copy min-w-0 [overflow-wrap:anywhere]">
+						<div className="inno-tooltip-content__label font-medium">{label}</div>
+						{description ? <div className="inno-tooltip-content__description mt-0.5 text-inno-text-muted">{description}</div> : null}
 					</div>
-					{shortcut ? <kbd className="inno-tooltip-content__shortcut">{shortcut}</kbd> : null}
+					{shortcut ? (
+						<kbd className="inno-tooltip-content__shortcut flex-none px-[5px] py-px border border-inno-border rounded bg-inno-surface-muted text-inno-text-muted [font:inherit] text-inno-2xs whitespace-nowrap">
+							{shortcut}
+						</kbd>
+					) : null}
 				</TooltipPrimitive.Content>
 			</TooltipPrimitive.Portal>
 		</TooltipPrimitive.Root>

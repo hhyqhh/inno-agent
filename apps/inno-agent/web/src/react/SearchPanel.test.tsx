@@ -56,6 +56,53 @@ describe("SearchPanel", () => {
 		expect(screen.queryByText("stale result")).toBeNull();
 	});
 
+	it("cannot open or paginate the previous results during a new query or category debounce", async () => {
+		mocks.search.mockResolvedValue({ results: [result("old")], total: 5, counts: { workspace: 5 }, nextOffset: 1 });
+		const navigate = vi.fn();
+		render(<SearchPanel onClose={vi.fn()} onNavigate={navigate} />);
+		const input = screen.getByRole("combobox");
+		type("old"); await flush();
+		expect(screen.getByText("old")).toBeTruthy();
+		type("new");
+		fireEvent.keyDown(input, { key: "Enter" });
+		expect(navigate).not.toHaveBeenCalled();
+		expect(screen.queryByRole("option")).toBeNull();
+		expect(screen.queryByText("globalSearch.loadMore")).toBeNull();
+		await flush();
+		fireEvent.click(screen.getByRole("tab", { name: "globalSearch.tabs.file" }));
+		fireEvent.keyDown(input, { key: "Enter" });
+		expect(navigate).not.toHaveBeenCalled();
+		expect(screen.queryByRole("option")).toBeNull();
+		expect(screen.queryByText("globalSearch.loadMore")).toBeNull();
+	});
+
+	it("resets the keyboard selection when opening the complete category", async () => {
+		mocks.search.mockResolvedValueOnce({ results: [result("first"), result("second")], total: 3, counts: { workspace: 3 } })
+			.mockResolvedValueOnce({ results: [result("only")], total: 1, counts: { workspace: 1 } });
+		const navigate = vi.fn();
+		render(<SearchPanel onClose={vi.fn()} onNavigate={navigate} />);
+		type("needle"); await flush();
+		const input = screen.getByRole("combobox");
+		fireEvent.keyDown(input, { key: "ArrowDown" });
+		fireEvent.click(screen.getByRole("button", { name: "globalSearch.viewAll" }));
+		await flush();
+		fireEvent.keyDown(input, { key: "Enter" });
+		expect(navigate).toHaveBeenCalledExactlyOnceWith(result("only"));
+	});
+
+	it("does not reformat unchanged conversation rows when moving the keyboard highlight", async () => {
+		const timestamp = "2026-10-01T12:00:00.000Z";
+		const results = Array.from({ length: 80 }, (_, i) => ({ ...result(String(i)), category: "conversation", subtitle: timestamp }));
+		mocks.search.mockResolvedValueOnce({ results, total: results.length, counts: { conversation: results.length } });
+		render(<SearchPanel onClose={vi.fn()} onNavigate={vi.fn()} />);
+		type("needle"); await flush();
+		const input = screen.getByRole("combobox");
+		const parse = vi.spyOn(Date, "parse");
+		fireEvent.keyDown(input, { key: "ArrowDown" });
+		expect(parse.mock.calls.filter(([value]) => value === timestamp).length).toBeLessThanOrEqual(2);
+		expect(screen.getAllByRole("option")[1].getAttribute("aria-selected")).toBe("true");
+	});
+
 	it("opens the keyboard selection without letting hover change it or IME Enter activate it", async () => {
 		const navigate = vi.fn();
 		render(<SearchPanel onClose={vi.fn()} onNavigate={navigate} />);
@@ -89,10 +136,12 @@ describe("SearchPanel", () => {
 		render(<SearchPanel onClose={vi.fn()} onNavigate={vi.fn()} />);
 		const tabs = screen.getAllByRole("tab");
 		fireEvent.keyDown(tabs[0], { key: "End" });
+		await act(async () => { await vi.advanceTimersByTimeAsync(0); });
 		expect(document.activeElement).toBe(tabs[4]);
 		expect(tabs[4].getAttribute("aria-selected")).toBe("true");
 		expect(screen.getByRole("tabpanel").getAttribute("aria-labelledby")).toBe(tabs[4].id);
 		fireEvent.keyDown(tabs[4], { key: "Home" });
+		await act(async () => { await vi.advanceTimersByTimeAsync(0); });
 		expect(document.activeElement).toBe(tabs[0]);
 		type("needle");
 		const input = screen.getByRole("combobox") as HTMLInputElement;
@@ -151,6 +200,18 @@ describe("SearchPanel", () => {
 		expect(navigate).toHaveBeenCalledExactlyOnceWith(result("second"));
 	});
 
+	it("renders clear and view-all text buttons at size xs instead of compact", async () => {
+		mocks.search.mockResolvedValueOnce({ results: [result("first")], total: 2, counts: { workspace: 2 } });
+		render(<SearchPanel onClose={vi.fn()} onNavigate={vi.fn()} />);
+		type("needle"); await flush();
+		const clearBtn = screen.getByRole("button", { name: "globalSearch.clear" });
+		const viewAllBtn = screen.getByRole("button", { name: "globalSearch.viewAll" });
+		expect(clearBtn.classList.contains("inno-ui-button--xs")).toBe(true);
+		expect(viewAllBtn.classList.contains("inno-ui-button--xs")).toBe(true);
+		expect(clearBtn.classList.contains("inno-ui-button--compact")).toBe(false);
+		expect(viewAllBtn.classList.contains("inno-ui-button--compact")).toBe(false);
+	});
+
 	it("keeps loaded results after a page failure and lets the user retry", async () => {
 		mocks.search.mockResolvedValueOnce({ results: [result("first")], total: 2, counts: { workspace: 2 }, nextOffset: 1 })
 			.mockRejectedValueOnce(new Error("Page unavailable"))
@@ -206,14 +267,40 @@ describe("SearchPanel", () => {
 		expect(navigate.mock.calls).toEqual([[hit], [hit]]);
 	});
 
-	it("closes the browser modal on Escape, native cancel and backdrop click", () => {
+	it("centers loading, error, and no-results status states inside the full results panel", async () => {
+		let finishSearch!: (value: { results: SearchResult[]; total: number; counts: {} }) => void;
+		mocks.search
+			.mockReturnValueOnce(new Promise((resolve) => { finishSearch = resolve; }))
+			.mockRejectedValueOnce(new Error("Search unavailable"));
+		render(<SearchPanel standalone macTitlebarInset onClose={vi.fn()} onNavigate={vi.fn()} />);
+
+		type("你好");
+		await flush();
+		const loadingStatus = screen.getByRole("status");
+		expect(loadingStatus.textContent).toContain("globalSearch.loading");
+		expect(loadingStatus.className).toContain("absolute inset-0");
+		expect(loadingStatus.className).toContain("items-center justify-center");
+
+		await act(async () => { finishSearch({ results: [], total: 0, counts: {} }); });
+		const emptyResults = screen.getByText("globalSearch.noResults");
+		expect(emptyResults.className).toContain("absolute inset-0");
+		expect(emptyResults.className).toContain("items-center justify-center");
+
+		type("报错");
+		await flush();
+		const alertStatus = screen.getByRole("alert");
+		expect(alertStatus.className).toContain("absolute inset-0");
+		expect(alertStatus.className).toContain("items-center justify-center");
+	});
+
+	it("closes the browser modal on Escape and backdrop click", () => {
 		const close = vi.fn();
 		render(<SearchPanel onClose={close} onNavigate={vi.fn()} />);
 		fireEvent.keyDown(screen.getByRole("combobox"), { key: "Escape" });
 		expect(close).toHaveBeenCalledTimes(1);
-		fireEvent(screen.getByRole("dialog"), new Event("cancel", { cancelable: true }));
+		const overlay = document.querySelector(".inno-dialog-overlay") as HTMLElement;
+		fireEvent.pointerDown(overlay);
+		fireEvent.click(overlay, { detail: 1 });
 		expect(close).toHaveBeenCalledTimes(2);
-		fireEvent.click(screen.getByRole("dialog"));
-		expect(close).toHaveBeenCalledTimes(3);
 	});
 });

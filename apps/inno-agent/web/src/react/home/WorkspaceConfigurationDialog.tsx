@@ -1,77 +1,225 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { ArrowLeft, ChevronDown, Folder, FolderPlus, Lock, Plus, Search, SlidersHorizontal, Sparkles, X } from "lucide-react";
-import { motion, useReducedMotion } from "motion/react";
+import { getDesktopBridge } from "../../platform/desktop-bridge.js";
+import { motion } from "motion/react";
+import {
+	ArrowLeft, ArrowRight, ArrowUpRight, BookOpenText, FolderCog, FolderPlus,
+	NotebookPen, RotateCcw, Sparkles, Terminal, X,
+} from "lucide-react";
 import { ApiError } from "../../api/client.js";
-import { generateWorkspaceDraft, type WorkspaceMeta } from "../../api/workspaces.js";
-import { listSkillLibrary, listSkills } from "../../api/skills.js";
-import { getFriendlySkillDescription, getFriendlySkillName } from "../../i18n/skill-descriptions.js";
-import type { SkillInfo } from "../../types/skills.js";
-import { skillsStore } from "../../stores/skills-store.js";
-import { workspacesStore } from "../../stores/workspaces-store.js";
-import { SkillBadge } from "../skills/SkillGlyph.js";
-import { WorkingLogo } from "../ui/index.js";
-import { Button, Checkbox, Dialog, IconButton, Input, SegmentedControl, Spinner, Textarea, Tooltip, useScrollEdgeFade } from "../ui/index.js";
+import {
+	generateWorkspaceDraft,
+	getWorkspaceLocation,
+	type WorkspaceLocationInfo,
+	type WorkspaceMeta,
+} from "../../api/workspaces.js";
+import { getSkillContent, getSkillLibraryContent, listSkillLibrary, listSkills } from "../../api/skills.js";
+import type { SkillDisplayCopies } from "../../types/skills.js";
+import { stripSkillFrontmatter } from "../../utils/skill-markdown.js";
+import { useSkillsStore } from "../../stores/skills-store.js";
+import { useWorkspaceStore } from "../../stores/workspace-store.js";
+import { useWorkspacesStore } from "../../stores/workspaces-store.js";
+import {
+	Button,
+	cn,
+	Dialog,
+	getTabTriggerId,
+	IconButton,
+	pushNotice,
+	Textarea,
+	useScrollEdgeFade,
+	useUITransition,
+	WorkingLogo,
+} from "../ui/index.js";
+import { WorkspaceLinks } from "./WorkspaceChoices.js";
+import {
+	folderBaseName,
+	initialDrafts,
+	WorkspaceGeneralSection,
+	WorkspaceSkillDetailSection,
+	WorkspaceSkillsSection,
+	type SkillFilter,
+	type WorkspaceConfigDrafts as Drafts,
+	type WorkspaceConfigForm as Form,
+	type WorkspaceConfigSkill as Skill,
+} from "./WorkspaceDialogPanels.js";
+import {
+	WorkspaceEditFooter,
+	WorkspaceFolderPickDialog,
+	WorkspaceIllustration,
+	WorkspaceLocationConfirmDialog,
+	WorkspaceStepNav,
+	workspaceSteps,
+	type PendingLocationChange,
+	type WorkspaceStep,
+} from "./WorkspaceSetup.js";
 
-type Page = "describe" | "manual" | "loading" | "review";
-type SkillFilter = "all" | "recommended" | "ready" | "library";
-type Skill = Pick<SkillInfo, "name" | "description" | "category"> & {
-	status: "ready" | "disabled" | "library";
-	importedFrom?: string;
-};
+type NavSection = "ai" | WorkspaceStep;
 
-const STARTER_KEYS = ["home.starterLesson", "home.starterPaper", "home.starterCoding"] as const;
+const starters = [
+	{ key: "starterLesson", icon: NotebookPen },
+	{ key: "starterPaper", icon: BookOpenText },
+	{ key: "starterCoding", icon: Terminal },
+] as const;
 
-export function WorkspaceConfigurationDialog({ workspace, workspaces, onClose, onSaved }: {
-	workspace?: WorkspaceMeta;
+export function WorkspaceConfigurationDialog({ workspace, initialName, workspaces, onClose, onSaved }: {
+	workspace?: WorkspaceMeta; initialName?: string;
 	workspaces: WorkspaceMeta[];
 	onClose: () => void;
 	onSaved: (workspace: WorkspaceMeta, pin: boolean) => void;
 }) {
 	const { t, i18n } = useTranslation();
 	const language = i18n?.language ?? "zh-CN";
-	const displayCopies = skillsStore.displayCopies ?? {};
-	const reduceMotion = useReducedMotion();
-	const [page, setPage] = useState<Page>(workspace ? "manual" : "describe");
+	const [displayCopies, setDisplayCopies] = useState<SkillDisplayCopies>(() => useSkillsStore.getState?.()?.displayCopies ?? {});
+
+	// Create mode starts on AI one-line description by default; edit mode or a prefilled name opens directly on General.
+	const [section, setSection] = useState<NavSection>(workspace || initialName?.trim() ? "general" : "ai");
+	const [isGenerating, setIsGenerating] = useState(false);
 	const [description, setDescription] = useState("");
-	const [name, setName] = useState(workspace?.name ?? "");
-	const [purpose, setPurpose] = useState(workspace?.purpose ?? "");
-	const [skillNames, setSkillNames] = useState(workspace?.skillNames ?? []);
-	const [links, setLinks] = useState(workspace?.linkedWorkspaceIds ?? []);
-	const [pin, setPin] = useState(!workspace);
+	// Keep manual choices independent of AI suggestions, including the native folder grant.
+	const [drafts, setDrafts] = useState(() => initialDrafts(workspaces, workspace, initialName));
+	const [undo, setUndo] = useState<{ drafts: Drafts; description: string; section: NavSection }>();
+	const { name, icon, iconAutoAssigned, purpose, skillNames, skillScope, links, pin, locationMode, pickedDirectory, copyFromExternal,
+		suggestedSkills, alternativeSkillNames, skillFilter, query } = drafts[drafts.active];
+	const update = useCallback((changes: Partial<Form> | ((form: Form) => Partial<Form>)) => {
+		setDrafts((current) => {
+			const form = current[current.active];
+			return { ...current, [current.active]: { ...form, ...(typeof changes === "function" ? changes(form) : changes) } };
+		});
+	}, []);
+	const generatedReview = drafts.active === "generated";
+	const canResume = !!drafts.prompt && drafts.prompt === description.trim();
+	const tabsId = useId();
+	const transition = useUITransition("ui");
+	// Use fast-starting ease-out (--inno-ease-out) so step content stays in sync with the header indicator.
+	const stepTransition = { ...transition, ease: [0.23, 1, 0.32, 1] as const };
+	// Only animate navigation within the dialog. Radix already handles the initial entrance.
+	const [direction, setDirection] = useState(0);
+
 	const [skills, setSkills] = useState<Skill[]>([]);
-	const [showSkills, setShowSkills] = useState(false);
-	const [skillFilter, setSkillFilter] = useState<SkillFilter>("all");
-	const [query, setQuery] = useState("");
 	const [catalogState, setCatalogState] = useState<"loading" | "complete" | "partial">("loading");
 	const [importing, setImporting] = useState<string>();
-	const [suggestedSkills, setSuggestedSkills] = useState<string[]>([]);
-	const [alternativeSkillNames, setAlternativeSkillNames] = useState<string[]>([]);
 	const [showInlineAi, setShowInlineAi] = useState(false);
 	const [inlineAiPrompt, setInlineAiPrompt] = useState("");
 	const [inlineAiLoading, setInlineAiLoading] = useState(false);
+	const [detailSkillName, setDetailSkillName] = useState<string | null>(null);
+	const [detailBody, setDetailBody] = useState<{ status: "loading" | "ready" | "error"; content: string }>({ status: "loading", content: "" });
+
 	const [error, setError] = useState("");
 	const [saving, setSaving] = useState(false);
+
+	const canPickFolder = Boolean(getDesktopBridge()?.pickWorkspaceDirectory);
+	const canOpenFolder = Boolean(getDesktopBridge()?.openWorkspaceFolder);
+	const [locationInfo, setLocationInfo] = useState<WorkspaceLocationInfo | null>(
+		workspace?.externalPath
+			? { id: workspace.id, absolutePath: workspace.externalPath, isExternal: true, hasFiles: false }
+			: null,
+	);
+	const displayedLocationPath = workspace
+		? locationInfo?.absolutePath || workspace.externalPath || workspace.relPath
+		: "";
+	const [pendingCreateDirectory, setPendingCreateDirectory] = useState<{ path: string; grantToken: string } | null>(null);
+	const [pendingLocationChange, setPendingLocationChange] = useState<PendingLocationChange | null>(null);
+	const [changingLocation, setChangingLocation] = useState(false);
+	const [pickingFolder, setPickingFolder] = useState(false);
+
 	const request = useRef<AbortController | null>(null);
 	const submit = useRef(false);
-	const heading = useRef<HTMLHeadingElement>(null);
 	const scrollBodyRef = useScrollEdgeFade<HTMLDivElement>();
 	const describeInputRef = useRef<HTMLTextAreaElement>(null);
+	const nameInputRef = useRef<HTMLInputElement>(null);
 	const inlineAiInputRef = useRef<HTMLInputElement>(null);
+
 	const title = workspace ? t("home.editWorkspace") : t("workspace.newWorkspace");
 	const privateSkillNames = workspace?.privateSkillNames ?? [];
 	const privateSkillSet = new Set(privateSkillNames);
 	const availableLinks = workspaces.filter((item) => !item.isTemp && !item.id.startsWith("channel-") && item.id !== workspace?.id);
 	const hasRecommendations = suggestedSkills.length > 0 || alternativeSkillNames.length > 0;
-	const totalSelectedSkills = privateSkillNames.length + skillNames.filter((key) => !privateSkillSet.has(key)).length;
 	const selectedPublicSkills = skillNames.filter((key) => !privateSkillSet.has(key));
-	const skillDescriptionByName = new Map(skills.map((skill) => [skill.name, skill.description]));
+	const totalSelectedSkills = privateSkillNames.length + selectedPublicSkills.length;
+	const allSkills = skillScope === "all";
+	const activeFilter: SkillFilter = skillFilter === "recommended" && !hasRecommendations ? "all" : skillFilter;
+
+	useEffect(() => {
+		const initial = useSkillsStore.getState?.()?.displayCopies;
+		if (initial) setDisplayCopies((prev) => (prev === initial ? prev : initial));
+		const unsubscribe = typeof useSkillsStore.subscribe === "function"
+			? useSkillsStore.subscribe((next, prev) => {
+				if (next.displayCopies !== prev.displayCopies) setDisplayCopies(next.displayCopies);
+			})
+			: undefined;
+		const currentSkills = useSkillsStore.getState?.();
+		if (typeof currentSkills?.load === "function" && Object.keys(currentSkills.displayCopies ?? {}).length === 0) {
+			void currentSkills.load();
+		}
+		return () => { unsubscribe?.(); };
+	}, []);
+
+	const detailSkill = detailSkillName ? skills.find((item) => item.name === detailSkillName) ?? null : null;
+	const detailSkillStatusRef = useRef(detailSkill?.status);
+	detailSkillStatusRef.current = detailSkill?.status;
+
+	useEffect(() => {
+		if (!detailSkillName) return;
+		let active = true;
+		setDetailBody({ status: "loading", content: "" });
+		const fetcher = detailSkillStatusRef.current === "library"
+			? getSkillLibraryContent(detailSkillName)
+			: getSkillContent(detailSkillName);
+		void fetcher.then((res) => {
+			if (!active) return;
+			const stripped = stripSkillFrontmatter(res.content ?? "").trim();
+			setDetailBody({ status: "ready", content: stripped });
+		}).catch(() => {
+			if (!active) return;
+			setDetailBody({ status: "error", content: "" });
+		});
+		return () => { active = false; };
+	}, [detailSkillName]);
 
 	useEffect(() => () => request.current?.abort(), []);
-	useEffect(() => { heading.current?.focus({ preventScroll: true }); }, [page]);
+	useEffect(() => {
+		if (!workspace || (!canPickFolder && !canOpenFolder)) return;
+		let active = true;
+		void getWorkspaceLocation(workspace.id).then((info) => {
+			if (!active) return;
+			setLocationInfo(info);
+			update({ locationMode: info.isExternal ? "external" : "managed" });
+		}).catch(() => {
+			// Keep fallback metadata if location query fails transiently.
+		});
+		return () => { active = false; };
+	}, [workspace, canPickFolder, canOpenFolder, update]);
+
+	useEffect(() => {
+		if (scrollBodyRef.current) scrollBodyRef.current.scrollTop = 0;
+		if (section === "ai" && !isGenerating) describeInputRef.current?.focus();
+	}, [section, isGenerating, scrollBodyRef, detailSkillName, skillScope, activeFilter, query]);
+
+	function navigate(to: NavSection) {
+		const order: NavSection[] = ["ai", ...workspaceSteps];
+		setDirection(Math.sign(order.indexOf(to) - order.indexOf(section)));
+		setDetailSkillName(null);
+		setError("");
+		setSection(to);
+	}
+
+	function openDraft(active: Drafts["active"]) {
+		setUndo(undefined);
+		setDrafts((current) => ({ ...current, active }));
+		navigate("general");
+		requestAnimationFrame(() => nameInputRef.current?.focus());
+	}
+
+	function generateOrResume() {
+		if (canResume) openDraft("generated");
+		else void runDraftRequest(description, false);
+	}
+
 	useEffect(() => {
 		if (showInlineAi) inlineAiInputRef.current?.focus();
 	}, [showInlineAi]);
+
 	useEffect(() => {
 		let active = true;
 		void Promise.allSettled([listSkills(), listSkillLibrary()]).then(([installed, library]) => {
@@ -83,7 +231,6 @@ export function WorkspaceConfigurationDialog({ workspace, workspaces, onClose, o
 				for (const item of installed.status === "fulfilled" ? installed.value : []) {
 					catalog.set(item.name, { ...item, status: item.enabled && item.loaded ? "ready" : "disabled" });
 				}
-				// The draft and its imports may finish before the initial catalog request.
 				for (const item of current) {
 					if (item.importedFrom) catalog.delete(item.importedFrom);
 					if (item.status !== "library" || !catalog.has(item.name)) catalog.set(item.name, item);
@@ -97,39 +244,13 @@ export function WorkspaceConfigurationDialog({ workspace, workspaces, onClose, o
 
 	const toggle = (names: string[], value: string) => names.includes(value) ? names.filter((item) => item !== value) : [...names, value];
 
-	const showSkillBrowser = showSkills || hasRecommendations;
-	const activeFilter: SkillFilter = skillFilter === "recommended" && !hasRecommendations ? "all" : skillFilter;
-	const visibleSkills = skills.filter((skill) => {
-		if (privateSkillSet.has(skill.name)) return false;
-		if (!showSkills) {
-			return suggestedSkills.includes(skill.name) || alternativeSkillNames.includes(skill.name);
-		}
-		if (activeFilter === "recommended" && !suggestedSkills.includes(skill.name) && !alternativeSkillNames.includes(skill.name)) return false;
-		if (activeFilter === "ready" && skill.status === "library") return false;
-		if (activeFilter === "library" && skill.status !== "library") return false;
-		if (query.trim()) {
-			const displayCopy = displayCopies[skill.name];
-			const friendlyName = getFriendlySkillName(skill.name, language, displayCopy);
-			const friendlyDescription = getFriendlySkillDescription(skill.name, language, displayCopy);
-			return `${skill.name} ${friendlyName} ${skill.category ?? ""} ${skill.description} ${friendlyDescription}`.toLowerCase().includes(query.trim().toLowerCase());
-		}
-		return true;
-	}).sort((a, b) => {
-		const recRank = (item: Skill) => suggestedSkills.includes(item.name) ? 2 : alternativeSkillNames.includes(item.name) ? 1 : 0;
-		const recDiff = recRank(b) - recRank(a);
-		if (recDiff) return recDiff;
-		const selectedDiff = Number(skillNames.includes(b.name)) - Number(skillNames.includes(a.name));
-		if (selectedDiff) return selectedDiff;
-		return a.name.localeCompare(b.name);
-	});
-
 	async function runDraftRequest(prompt: string, inline: boolean) {
 		if (!prompt.trim() || request.current) return;
 		const controller = new AbortController();
 		request.current = controller;
 		setError("");
 		if (inline) setInlineAiLoading(true);
-		else setPage("loading");
+		else setIsGenerating(true);
 		try {
 			const draft = await generateWorkspaceDraft(prompt.trim(), workspace?.id, controller.signal);
 			if (controller.signal.aborted) return;
@@ -137,50 +258,184 @@ export function WorkspaceConfigurationDialog({ workspace, workspaces, onClose, o
 			const alternatives = draft.alternativeSkills ?? [];
 			const nextSuggested = [...draft.skillNames, ...librarySkills.map((skill) => skill.name)];
 			const nextAlternatives = alternatives.map((skill) => skill.name);
-			setSuggestedSkills(nextSuggested);
-			setAlternativeSkillNames(nextAlternatives);
+
 			setSkills((current) => [
 				...current,
-				...[...librarySkills, ...alternatives].filter((skill) => !current.some((item) => item.name === skill.name))
+				...[...librarySkills, ...alternatives]
+					.filter((skill) => !current.some((item) => item.name === skill.name))
 					.map<Skill>((skill) => ({ ...skill, status: skill.installed ? "ready" : "library" })),
 			]);
-			if (nextSuggested.length > 0 || nextAlternatives.length > 0) {
-				setSkillFilter("recommended");
-			}
-			if (!workspace) {
-				setName(draft.name);
-				setPurpose(draft.purpose);
-				setSkillNames(draft.skillNames);
-				setLinks(draft.linkedWorkspaceIds);
-				setPage("review");
+			const recommendations = {
+				suggestedSkills: nextSuggested,
+				alternativeSkillNames: nextAlternatives,
+				skillFilter: (nextSuggested.length || nextAlternatives.length ? "recommended" : "all") as SkillFilter,
+			};
+			// Inline requests only filter skills, even for an unsaved manual workspace.
+			if (!inline) {
+				setDrafts((current) => ({
+					...current,
+					prompt: prompt.trim(),
+					generated: {
+						...current.generated, ...recommendations, query: "",
+						name: draft.name, purpose: draft.purpose, skillNames: draft.skillNames,
+						skillScope: nextSuggested.length ? "selected" : "all",
+						links: draft.linkedWorkspaceIds,
+					},
+				}));
+				openDraft("generated");
 			} else {
 				setShowInlineAi(false);
-				setShowSkills(true);
+				update({ ...recommendations, skillScope: "selected", query: "" });
+				navigate("skills");
 			}
 		} catch (err) {
 			if (!controller.signal.aborted) {
 				const reason = err instanceof ApiError && typeof err.data?.reason === "string" ? err.data.reason : "";
 				setError(reason ? `${t("home.generateError")} (${reason})` : t("home.generateError"));
-				if (!inline) setPage("describe");
 			}
 		} finally {
-			if (request.current === controller) request.current = null;
-			if (inline) setInlineAiLoading(false);
+			// A cancelled request can settle after a retry. Only its owner may stop the spinner.
+			if (request.current === controller) {
+				request.current = null;
+				setIsGenerating(false);
+				setInlineAiLoading(false);
+			}
+		}
+	}
+
+	async function pickFolderForCreate() {
+		const pickWorkspaceDirectory = getDesktopBridge()?.pickWorkspaceDirectory;
+		if (!pickWorkspaceDirectory || busy || pickingFolder) return;
+		setError("");
+		setPickingFolder(true);
+		try {
+			const picked = await pickWorkspaceDirectory({
+				defaultPath: pickedDirectory?.path,
+			});
+			if (picked.canceled) return;
+			if ("error" in picked) {
+				setError(picked.error);
+				return;
+			}
+			setPendingCreateDirectory({ path: picked.path, grantToken: picked.grantToken });
+		} catch {
+			setError(t("workspace.locationUpdateError", "选择文件夹失败，请重试"));
+		} finally {
+			setPickingFolder(false);
+		}
+	}
+
+	function confirmCreateDirectory(copy: boolean) {
+		if (!pendingCreateDirectory) return;
+		const picked = pendingCreateDirectory;
+		setPendingCreateDirectory(null);
+		update((form) => ({
+			pickedDirectory: picked,
+			locationMode: "external",
+			copyFromExternal: copy,
+			name: form.name.trim() ? form.name : folderBaseName(picked.path),
+		}));
+	}
+
+	async function pickFolderForRebind() {
+		const pickWorkspaceDirectory = getDesktopBridge()?.pickWorkspaceDirectory;
+		if (!workspace || !pickWorkspaceDirectory || busy || pickingFolder) return;
+		setError("");
+		setPickingFolder(true);
+		try {
+			const picked = await pickWorkspaceDirectory({
+				defaultPath: locationInfo?.absolutePath ?? workspace.externalPath,
+			});
+			if (picked.canceled) return;
+			if ("error" in picked) {
+				setError(picked.error);
+				return;
+			}
+			setPendingLocationChange({ kind: "external", path: picked.path, grantToken: picked.grantToken });
+		} catch {
+			setError(t("workspace.locationUpdateError", "选择文件夹失败，请重试"));
+		} finally {
+			setPickingFolder(false);
+		}
+	}
+
+	async function confirmLocationChange(options: { migrateFiles?: boolean; copyFromExternal?: boolean }) {
+		if (!workspace || !pendingLocationChange || changingLocation) return;
+		setChangingLocation(true);
+		setError("");
+		try {
+			const payload = pendingLocationChange.kind === "external"
+				? {
+					externalPath: pendingLocationChange.path,
+					grantToken: pendingLocationChange.grantToken,
+					...(options.copyFromExternal ? { copyFromExternal: true } : { migrateFiles: Boolean(options.migrateFiles) }),
+				}
+				: { externalPath: null };
+			const result = await useWorkspacesStore.getState().updateLocation(workspace.id, payload);
+			const refreshed = await getWorkspaceLocation(workspace.id).catch(() => ({
+				id: workspace.id,
+				absolutePath: result.workspace.externalPath ?? "",
+				isExternal: Boolean(result.workspace.externalPath),
+				hasFiles: false,
+			}));
+			setLocationInfo(refreshed);
+			update({ locationMode: refreshed.isExternal ? "external" : "managed" });
+			setPendingLocationChange(null);
+			if (useWorkspaceStore.getState().activeWorkspaceId === workspace.id) {
+				void useWorkspaceStore.getState().loadTree();
+			}
+			if (result.migration) {
+				const { copied, skippedConflicts, failed } = result.migration;
+				const noticeBase = options.copyFromExternal
+					? (skippedConflicts.length > 0
+						? t("workspace.locationCopiedFromExternalWithConflictsNotice", { copied, skipped: skippedConflicts.length })
+						: t("workspace.locationCopiedFromExternalNotice", { copied }))
+					: (skippedConflicts.length > 0
+						? t("workspace.locationMigratedWithConflictsNotice", { copied, skipped: skippedConflicts.length })
+						: t("workspace.locationMigratedNotice", { copied }));
+				const title = failed > 0 ? `${noticeBase}${t("workspace.locationCopyFailedSuffix", { failed })}` : noticeBase;
+				pushNotice({ id: "workspace-location-updated", scope: "workspace", tone: failed > 0 ? "warning" : "success", title, duration: 3600 });
+			} else {
+				pushNotice({ id: "workspace-location-updated", scope: "workspace", tone: "success", title: t("workspace.locationUpdatedNotice"), duration: 2400 });
+			}
+		} catch (err) {
+			setError(err instanceof ApiError && typeof err.data?.error === "string"
+				? err.data.error
+				: t("home.saveError"));
+			setPendingLocationChange(null);
+		} finally {
+			setChangingLocation(false);
 		}
 	}
 
 	async function save() {
-		if (!name.trim() || submit.current || importing || inlineAiLoading) return;
+		if (submit.current || busy) return;
+		if (!validGeneral()) return;
 		submit.current = true;
 		setSaving(true);
 		setError("");
 		try {
 			const validLinks = new Set(availableLinks.map((item) => item.id));
-			const input = { name: name.trim(), purpose, skillNames, linkedWorkspaceIds: links.filter((id) => validLinks.has(id)) };
-			const saved = workspace ? await workspacesStore.update(workspace.id, input) : await workspacesStore.create(input);
+			const baseInput = { name: name.trim(), ...(icon ? { icon } : {}), purpose, skillNames, skillScope, linkedWorkspaceIds: links.filter((id) => validLinks.has(id)) };
+			const shouldCopy = !workspace && canPickFolder && locationMode === "external" && Boolean(pickedDirectory) && copyFromExternal;
+			const saved = workspace
+				? await useWorkspacesStore.getState().update(workspace.id, baseInput)
+				: await useWorkspacesStore.getState().create(
+					canPickFolder && locationMode === "external" && pickedDirectory
+						? { ...baseInput, externalPath: pickedDirectory.path, grantToken: pickedDirectory.grantToken, ...(copyFromExternal ? { copyFromExternal: true } : {}) }
+						: baseInput,
+				);
+			if (!workspace) {
+				pushNotice({
+					tone: "success",
+					title: t(shouldCopy ? "workspace.createdCopyNotice" : "workspace.createdNotice", { name: saved.name || baseInput.name }),
+				});
+			}
 			onSaved(saved, pin);
-		} catch {
-			setError(t("home.saveError"));
+		} catch (err) {
+			setError(err instanceof ApiError && typeof err.data?.error === "string"
+				? err.data.error
+				: t("home.saveError"));
 		} finally {
 			submit.current = false;
 			setSaving(false);
@@ -192,15 +447,19 @@ export function WorkspaceConfigurationDialog({ workspace, workspaces, onClose, o
 		setImporting(skill.name);
 		setError("");
 		try {
-			const installed = await skillsStore.importFromLibrary(skill.name);
+			const installed = await useSkillsStore.getState().importFromLibrary(skill.name);
 			if (!installed?.enabled) throw new Error("Imported skill unavailable");
 			setSkills((previous) => [
 				...previous.filter((item) => item.name !== skill.name && item.name !== installed.name),
 				{ ...installed, status: "ready", importedFrom: skill.name },
 			]);
-			setSuggestedSkills((previous) => previous.map((item) => item === skill.name ? installed.name : item));
-			setAlternativeSkillNames((previous) => previous.map((item) => item === skill.name ? installed.name : item));
-			setSkillNames((previous) => [...new Set([...previous, installed.name])]);
+			const resolveName = (item: string) => item === skill.name ? installed.name : item;
+			update((form) => ({
+				suggestedSkills: form.suggestedSkills.map(resolveName),
+				alternativeSkillNames: form.alternativeSkillNames.map(resolveName),
+				skillNames: [...new Set([...form.skillNames, installed.name])],
+			}));
+			setDetailSkillName((current) => current === skill.name ? installed.name : current);
 		} catch {
 			setError(t("home.importError"));
 		} finally {
@@ -211,11 +470,43 @@ export function WorkspaceConfigurationDialog({ workspace, workspaces, onClose, o
 	function stopGeneration() {
 		request.current?.abort();
 		request.current = null;
+		setIsGenerating(false);
 		setInlineAiLoading(false);
-		if (!workspace) setPage("describe");
+	}
+
+	function resetDraft() {
+		setShowInlineAi(false);
+		setInlineAiPrompt("");
+		setUndo({ drafts, section, description });
+		setDrafts(initialDrafts(workspaces));
+		setDescription("");
+		navigate("ai");
+	}
+
+	function undoReset() {
+		if (!undo) return;
+		setDrafts(undo.drafts);
+		setDescription(undo.description);
+		navigate(undo.section);
+		setUndo(undefined);
+	}
+
+	function validGeneral() {
+		const missingFolder = !workspace && canPickFolder && locationMode === "external" && !pickedDirectory;
+		if (name.trim() && !missingFolder) return true;
+		navigate("general");
+		if (!name.trim()) requestAnimationFrame(() => nameInputRef.current?.focus());
+		setError(!name.trim() ? t("workspace.nameRequired") : t("workspace.locationRequiredError"));
+		return false;
+	}
+
+	function goToNextStep() {
+		if (!nextCreateSection || busy || (section === "general" && !validGeneral())) return;
+		navigate(nextCreateSection);
 	}
 
 	function applyStarter(prompt: string) {
+		setUndo(undefined);
 		setDescription(prompt);
 		setError("");
 		requestAnimationFrame(() => {
@@ -226,419 +517,268 @@ export function WorkspaceConfigurationDialog({ workspace, workspaces, onClose, o
 		});
 	}
 
-	const editingForm = page === "manual" || page === "review";
-	const busy = saving || Boolean(importing) || inlineAiLoading;
+	const busy = saving || isGenerating || Boolean(importing) || inlineAiLoading || changingLocation || pickingFolder;
+	const nextCreateSection: NavSection | null = !workspace
+		? section === "general"
+			? "skills"
+			: section === "skills"
+				? "links"
+				: null
+		: null;
+	const skillNavMeta = skillScope === "all" ? t("home.skillScopeAll") : t("home.skillCount", { count: totalSelectedSkills });
 
 	return (
-		<Dialog label={title} className="inno-confirm-dialog inno-home-dialog inno-ws-dialog" onClose={() => { if (!submit.current && !importing && !inlineAiLoading) onClose(); }}>
-			<header className="inno-home-dialog-header inno-ws-dialog-header">
-				<div className="inno-ws-dialog-title-group">
-					<span className="inno-ws-dialog-icon" aria-hidden="true">
-						{workspace ? <SlidersHorizontal size={16} /> : <FolderPlus size={16} />}
-					</span>
-					<div className="inno-ws-dialog-titles">
-						<h2 ref={heading} tabIndex={-1} className="text-base font-semibold leading-tight">{title}</h2>
-						<p className="inno-ws-dialog-subtitle text-xs">
-							{t(workspace ? "home.editWorkspaceSubtitle" : "home.newWorkspaceSubtitle")}
-						</p>
-					</div>
-				</div>
-				{!workspace && (page === "manual" || page === "describe") ? (
-					<div className="inno-ws-dialog-mode-switch">
-						<SegmentedControl<Page> shape="pill" size="compact" value={page} ariaLabel={t("home.configurationMode")} onValueChange={(next) => { setError(""); setPage(next); }} items={[
-							{ value: "describe", label: t("home.describe") },
-							{ value: "manual", label: t("home.manual") },
-						]} />
-					</div>
-				) : null}
-				<IconButton className="inno-ws-dialog-close" shape="pill" aria-label={t("common.close")} title={t("common.close")} disabled={busy} onClick={onClose}><X size={16} /></IconButton>
+		<Dialog
+			label={title}
+			className={cn(
+				"inno-confirm-dialog inno-home-dialog inno-ws-dialog flex flex-col w-[min(760px,100%)] max-h-full overflow-hidden border border-inno-border rounded-2xl text-inno-text shadow-inno-panel",
+				section === "ai"
+					? "is-intro h-[min(584px,100%)] [background:radial-gradient(ellipse_68%_40%_at_84%_0%,var(--inno-accent-soft),transparent),var(--inno-background)]"
+					: "h-[min(680px,100%)] bg-inno-bg",
+			)}
+			onClose={() => { if (!submit.current && !busy) onClose(); }}
+		>
+			<header className={cn(
+				"inno-home-dialog-header inno-ws-dialog-header flex flex-none items-center justify-between gap-2 flex-nowrap max-[641px]:gap-1 max-[641px]:px-2",
+				section === "ai" ? "border-b-0 py-4 px-5" : "border-b border-inno-border py-3 px-4",
+			)}>
+				{section === "ai" ? (
+					<motion.h2 className="flex items-center gap-2 text-base font-semibold"
+						initial={direction ? { opacity: 0 } : false} animate={{ opacity: 1 }} transition={stepTransition}>
+						<FolderPlus size={20} className="text-[var(--inno-accent)]" />{title}
+					</motion.h2>
+				) : (
+					<>
+						{!workspace && <IconButton aria-label={t("home.reviseDescription")} title={t("home.reviseDescription")}
+							disabled={busy} onClick={() => navigate("ai")}><ArrowLeft size={18} /></IconButton>}
+						<WorkspaceStepNav id={tabsId} section={section} editing={!!workspace} disabled={busy}
+							name={name} icon={icon} toneKey={workspace?.id} skillsList={[...skillNames, ...privateSkillNames]} ready={!!name.trim() && (locationMode === "managed" || !!pickedDirectory)}
+							skills={skillNavMeta} links={links.length} onChange={navigate} />
+					</>
+				)}
+				<IconButton className="inno-ws-dialog-close flex-none" aria-label={t("common.close")} title={t("common.close")} disabled={busy} onClick={onClose}><X size={16} /></IconButton>
 			</header>
-			<form className="inno-home-dialog-form" onSubmit={(event) => {
-				event.preventDefault();
-				if (page === "describe") void runDraftRequest(description, false);
-				else if (editingForm) void save();
-			}}>
-				<div ref={scrollBodyRef} className="inno-ws-dialog-body inno-scroll-edge-fade">
-					<motion.div key={page} initial={reduceMotion ? false : { opacity: 0, y: 4 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.16 }}>
-						{page === "describe" ? (
-							<div className="inno-ws-describe">
-								<div className="inno-ws-describe-intro">
-									<div className="text-sm font-medium">{t("home.describeHeading")}</div>
-									<p className="text-xs text-[var(--inno-text-subtle)]">{t("home.describeHelper")}</p>
-								</div>
-								<div>
-									<Textarea
-										ref={describeInputRef}
-										aria-label={t("home.description")}
-										autoFocus
-										rows={5}
-										maxLength={4000}
-										placeholder={t("home.workspacePrompt")}
-										className="resize-none rounded-xl px-3.5 py-2.5"
-										value={description}
-										onChange={(event) => setDescription(event.target.value)}
-										onKeyDown={(event) => {
-											if ((event.metaKey || event.ctrlKey) && event.key === "Enter" && description.trim()) {
-												event.preventDefault();
-												void runDraftRequest(description, false);
-											}
-										}}
-									/>
-									<div className="inno-ws-describe-meta text-xs">
-										<span>{t("home.describeHint")}</span>
-										<span className="tabular-nums">{description.length} / 4000</span>
-									</div>
-								</div>
-								<div className="inno-ws-starters">
-									<div className="text-xs font-medium text-[var(--inno-text-subtle)]">{t("home.starterHeading")}</div>
-									<div className="inno-ws-starter-list">
-										{STARTER_KEYS.map((key) => {
-											const text = t(key);
-											return (
-												<button key={key} type="button" className="inno-ws-starter-chip text-xs" onClick={() => applyStarter(text)}>
-													{text}
-												</button>
-											);
-										})}
-									</div>
-								</div>
-							</div>
-						) : null}
 
-						{page === "loading" ? (
-							<div className="inno-home-loading" role="status">
-								<WorkingLogo className="inno-ws-loading-logo" />
+			<form className="inno-home-dialog-form flex flex-col flex-1 min-h-0" onSubmit={(event) => {
+				event.preventDefault();
+				if (busy) return;
+				if (section === "ai") generateOrResume();
+				else if (nextCreateSection) goToNextStep();
+				else void save();
+			}}>
+				<div
+					ref={scrollBodyRef}
+					className={cn(
+						"inno-ws-main inno-scroll-edge-fade flex flex-col flex-1 min-w-0 min-h-0 overflow-x-hidden overflow-y-auto [scrollbar-gutter:stable] has-[.inno-ws-catalog]:pt-0 has-[.inno-ws-catalog]:[--inno-scroll-fade-top:0px]",
+						section === "ai" ? "px-8 pt-0 pb-3 max-[641px]:p-4" : "py-5 px-8 max-[641px]:p-4",
+					)}
+					role={section === "ai" ? undefined : "tabpanel"} id={`${tabsId}-panel`}
+					aria-labelledby={section === "ai" ? undefined : getTabTriggerId(tabsId, section)}>
+					<motion.div className="inno-ws-stage flex flex-col flex-[1_0_auto] min-w-0" key={isGenerating ? "loading" : section}
+						initial={!direction ? false : undo ? { opacity: 0, scale: .97 } : { opacity: 0, x: direction * 12 }}
+						animate={{ opacity: 1, x: 0, scale: 1 }} transition={stepTransition}>
+						{isGenerating ? (
+							<div className="inno-home-loading flex-1 min-h-[224px] grid place-content-center justify-items-center gap-3 text-center text-inno-text-muted" role="status">
+								<WorkingLogo className="inno-ws-loading-logo w-[56px] h-[42px] text-inno-text" />
 								<div className="text-sm font-medium text-[var(--inno-text)]">{t("home.generating")}</div>
 								<p className="text-xs text-[var(--inno-text-subtle)]">{t("home.generatingDetail")}</p>
 							</div>
-						) : null}
-
-						{editingForm ? (
-							<div className="inno-ws-form-sections">
-								{page === "review" ? (
-									<div className="inno-ws-review-banner text-xs" role="status">
-										<Sparkles size={14} className="inno-ws-review-banner-icon" aria-hidden="true" />
-										<div>
-											<span className="font-medium">{t("home.reviewBannerTitle")}</span>
-											<span className="text-[var(--inno-text-muted)]"> — {t("home.reviewBannerBody")}</span>
-										</div>
+						) : section === "ai" ? (
+							<div className="inno-ws-describe flex flex-col gap-4">
+								<div className="inno-ws-hero flex items-center justify-between gap-3 max-[641px]:mt-3">
+									<div className="min-w-0">
+										<h3 className="text-xl font-semibold">{t("home.describeHeading")}</h3>
+										<p className="mt-1 text-[length:var(--inno-font-size-caption)] text-[var(--inno-text-subtle)]">{t("home.describeHelper")}</p>
 									</div>
-								) : null}
-
-								<section className="inno-ws-section">
-									<label className="inno-ws-field">
-										<span className="text-sm font-medium">
-											{t("home.name")}<span className="inno-ws-required" aria-hidden="true">*</span>
-										</span>
-										<Input className="h-10 rounded-xl px-3.5" value={name} maxLength={120} placeholder={t("home.namePlaceholder")} onChange={(event) => setName(event.target.value)} required />
-									</label>
-
-									<label className="inno-ws-field">
-										<span className="inno-ws-field-header">
-											<span className="text-sm font-medium">{t("home.purpose")}</span>
-											<span className="text-xs text-[var(--inno-text-subtle)]">{t("home.optional")} · {t("home.purposeHint")}</span>
-										</span>
-										<Textarea className="resize-none rounded-xl px-3.5 py-2.5" rows={2} maxLength={2000} placeholder={t("home.purposePlaceholder")} value={purpose} onChange={(event) => setPurpose(event.target.value)} />
-									</label>
-								</section>
-
-								<fieldset className="inno-ws-section">
-									<div className="inno-ws-section-header">
-										<div className="inno-ws-section-title">
-											<legend className="text-sm font-medium">{t("home.skills")}</legend>
-											<span className="inno-ws-count-pill text-xs">{t("home.selectedCount", { count: totalSelectedSkills })}</span>
+									<WorkspaceIllustration />
+								</div>
+								<div className="inno-ws-composer flex flex-col p-4 gap-3 border border-inno-border rounded-2xl bg-inno-surface shadow-[var(--inno-shadow-composer)] focus-within:border-inno-border-strong">
+									<Textarea
+										ref={describeInputRef}
+										aria-label={t("home.description")}
+										variant="bare"
+										autoFocus
+										rows={4}
+										maxLength={4000}
+										placeholder={t("home.workspacePrompt")}
+										className="resize-none text-sm"
+										value={description}
+										onChange={(event) => { setDescription(event.target.value); setError(""); setUndo(undefined); }}
+										onKeyDown={(event) => {
+											if (!event.nativeEvent.isComposing && (event.metaKey || event.ctrlKey) && event.key === "Enter" && description.trim()) {
+												event.preventDefault();
+												generateOrResume();
+											}
+										}}
+									/>
+									<div className="inno-ws-describe-meta flex items-center justify-between flex-wrap gap-2 text-inno-text-subtle text-xs">
+										<div className="flex items-center gap-1">
+											<span className="tabular-nums">{description.length} / 4000</span>
+											{description && <IconButton size="xs" aria-label={t("workspace.clearDescription")} onClick={() => applyStarter("")}><X size={14} /></IconButton>}
 										</div>
-										<div className="inno-ws-section-actions">
-											{workspace ? (
-												<Button variant={showInlineAi ? "primary" : "ghost"} size="xs" shape="pill" aria-pressed={showInlineAi} disabled={busy} onClick={() => setShowInlineAi((prev) => !prev)}>
-													<Sparkles size={13} />{t("home.aiRecommendSkills")}
-												</Button>
-											) : null}
-											<Button variant="secondary" size="xs" shape="pill" aria-expanded={showSkills} onClick={() => {
-												const next = !showSkills;
-												setShowSkills(next);
-												if (next && activeFilter === "recommended" && !hasRecommendations) setSkillFilter("all");
-											}}>
-												{t(showSkills ? "home.showSelected" : "home.browseSkills")}
-												<ChevronDown size={13} style={{ transform: showSkills ? "rotate(180deg)" : undefined, transition: "transform var(--inno-dur-fast) var(--inno-ease-out)" }} />
-											</Button>
-										</div>
+										<Button type="submit" size="md" shape="pill" variant="primary" className="inno-ws-generate-btn px-[18px] bg-[color-mix(in_srgb,var(--inno-accent)_82%,var(--inno-surface))] text-inno-primary-fg shadow-[0_2px_8px_color-mix(in_srgb,var(--inno-accent)_16%,transparent)] enabled:hover:bg-[color-mix(in_srgb,var(--inno-accent)_92%,var(--inno-surface))] enabled:hover:text-inno-primary-fg enabled:hover:shadow-[0_3px_10px_color-mix(in_srgb,var(--inno-accent)_22%,transparent)]" title={t("home.describeShortcut")} disabled={!description.trim() || busy}>
+											<Sparkles size={16} />{canResume ? t("workspace.resume") : t("home.generate")}
+										</Button>
 									</div>
-
-									{workspace && showInlineAi ? (
-										<div className="inno-ws-ai-inline">
-											<div className="text-xs font-medium">{t("home.aiRecommendHeading")}</div>
-											<div className="inno-ws-ai-inline-row">
-												<Input
-													ref={inlineAiInputRef}
-													size="sm"
-													aria-label={t("home.description")}
-													placeholder={t("home.skillPrompt")}
-													value={inlineAiPrompt}
-													disabled={inlineAiLoading}
-													onChange={(event) => setInlineAiPrompt(event.target.value)}
-													onKeyDown={(event) => {
-														if (event.key === "Enter") {
-															event.preventDefault();
-															void runDraftRequest(inlineAiPrompt, true);
-														}
-													}}
-												/>
-												{inlineAiLoading ? (
-													<Button variant="secondary" size="xs" shape="pill" onClick={stopGeneration}>{t("common.cancel")}</Button>
-												) : (
-													<Button variant="primary" size="xs" shape="pill" disabled={!inlineAiPrompt.trim()} onClick={() => void runDraftRequest(inlineAiPrompt, true)}>
-														<Sparkles size={13} />{t("home.aiRecommendAction")}
-													</Button>
-												)}
-											</div>
-											{inlineAiLoading ? (
-												<div className="flex items-center gap-2 text-xs text-[var(--inno-text-subtle)]" role="status">
-													<WorkingLogo />
-													<span>{t("home.aiRecommending")}</span>
-												</div>
-											) : null}
-										</div>
-									) : null}
-
-									{totalSelectedSkills > 0 ? (
-										<div className="inno-ws-selected-skills">
-											{privateSkillNames.map((key) => (
-												<span className="inno-ws-skill-tag inno-ws-skill-tag--private text-xs" key={`private:${key}`}>
-													<Lock size={11} className="inno-ws-skill-tag-lock" aria-hidden="true" />
-													<span className="font-medium">{key}</span>
-													<span className="inno-ws-skill-tag-meta">{t("home.privateSkill")}</span>
+								</div>
+								<div className="inno-ws-starters grid gap-2.5">
+									<div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--inno-text-subtle)]">
+										<span>{t("home.starterHeading")}</span>
+										{undo && <span role="status" className="flex items-center gap-1">
+											{t("workspace.resetDone")}
+											<Button variant="ghost" size="xs" onClick={undoReset}>{t("workspace.undoReset")}</Button>
+										</span>}
+									</div>
+									<div className="inno-ws-starter-list grid grid-cols-3 gap-3 max-[641px]:grid-cols-[minmax(0,1fr)] max-[641px]:gap-1.5">
+										{starters.map(({ key, icon: Icon }) => (
+											<Button key={key} variant="secondary" className="group/ex" title={t(`home.${key}`)} onClick={() => applyStarter(t(`home.${key}`))}>
+												<span className="inno-ws-example grid grid-cols-[auto_minmax(0,1fr)_auto] w-full gap-2 items-center py-3 text-start whitespace-normal leading-[1.4]">
+													<Icon size={18} strokeWidth={1.65} aria-hidden="true" />
+													<span className="font-semibold">{t(`home.${key}Title`)}</span>
+													<ArrowUpRight size={15} className="ml-auto text-[var(--inno-text-subtle)] motion-safe:transition-transform motion-safe:duration-[var(--inno-dur-ui)] motion-safe:ease-inno-out motion-safe:group-hover/ex:[transform:translate(2px,-2px)]" />
+													<span className="inno-ws-example-hint col-span-full max-[641px]:hidden text-xs text-[var(--inno-text-subtle)]">{t(`home.${key}Hint`)}</span>
 												</span>
-											))}
-											{selectedPublicSkills.map((key) => {
-												const desc = skillDescriptionByName.get(key);
-												const tag = (
-													<span className="inno-ws-skill-tag text-xs" key={`selected:${key}`}>
-														<span className="font-medium">{key}</span>
-														<button
-															type="button"
-															className="inno-ws-skill-tag-remove"
-															aria-label={t("home.removeSkill", { name: key })}
-															disabled={busy}
-															onClick={() => setSkillNames(toggle(skillNames, key))}
-														>
-															<X size={12} />
-														</button>
-													</span>
-												);
-												return desc ? (
-													<Tooltip key={`selected:${key}`} label={key} description={desc} side="top" tier="info" contentClassName="inno-ws-skill-tooltip">
-														{tag}
-													</Tooltip>
-												) : tag;
-											})}
-										</div>
-									) : (
-										<div className="inno-ws-empty-skills text-xs">
-											<span>{t("home.noSkillsSelected")}</span>
-											{!showSkills ? (
-												<Button variant="ghost" size="xs" shape="pill" onClick={() => setShowSkills(true)}>
-													{t("home.selectSkillsAction")}
-												</Button>
-											) : null}
-										</div>
-									)}
-
-									{showSkillBrowser ? (
-										<div className="inno-ws-skill-browser">
-											{showSkills ? (
-												<div className="inno-ws-skill-browser-head">
-													<div className="inno-ws-search-wrap">
-														<Search size={14} className="inno-ui-input-leading-adornment" aria-hidden="true" />
-														<Input
-															size="sm"
-															hasLeadingAdornment
-															hasTrailingAdornment={Boolean(query)}
-															aria-label={t("home.searchSkills")}
-															placeholder={t("home.searchSkills")}
-															value={query}
-															onChange={(event) => setQuery(event.target.value)}
-															onKeyDown={(event) => {
-																if (event.key === "Enter") event.preventDefault();
-															}}
-														/>
-														{query ? (
-															<IconButton
-																size="compact"
-																className="inno-ws-search-clear"
-																aria-label={t("home.clearSearch")}
-																onClick={() => setQuery("")}
-															>
-																<X size={12} />
-															</IconButton>
-														) : null}
-													</div>
-													<div className="inno-ws-filter-pills">
-														{([
-															{ id: "all", label: t("home.skillFilterAll") },
-															...(hasRecommendations ? [{ id: "recommended" as const, label: t("home.skillFilterRecommended") }] : []),
-															{ id: "ready", label: t("home.skillFilterReady") },
-															{ id: "library", label: t("home.skillFilterLibrary") },
-														] as const).map((tab) => (
-															<Button
-																key={tab.id}
-																size="xs"
-																shape="pill"
-																variant={activeFilter === tab.id ? "primary" : "secondary"}
-																aria-pressed={activeFilter === tab.id}
-																onClick={() => setSkillFilter(tab.id)}
-															>
-																{tab.label}
-															</Button>
-														))}
-													</div>
-												</div>
-											) : null}
-
-											{catalogState !== "complete" ? (
-												<p className="px-3 py-2 text-xs text-[var(--inno-text-muted)] border-b border-[var(--inno-border)]" role="status">
-													{t(catalogState === "loading" ? "home.loadingSkills" : "home.partialSkills")}
-												</p>
-											) : null}
-
-											<div className="inno-ws-skill-list">
-												{visibleSkills.length === 0 ? (
-													<div className="inno-ws-skill-empty text-xs">{t("home.noMatchingSkills")}</div>
-												) : visibleSkills.map((skill) => {
-													const badge = suggestedSkills.includes(skill.name) ? t("home.recommended")
-														: alternativeSkillNames.includes(skill.name) ? t("home.alternativeSkill") : null;
-													const isRecommended = suggestedSkills.includes(skill.name);
-													const isChecked = skillNames.includes(skill.name);
-													const isDisabled = skill.status === "disabled" && !isChecked;
-
-													const displayCopy = displayCopies[skill.name];
-													const friendlyName = getFriendlySkillName(skill.name, language, displayCopy);
-													const friendlyDescription = getFriendlySkillDescription(skill.name, language, displayCopy) || skill.description;
-
-													const rowMain = (
-														<div className="inno-ws-skill-row-main">
-															<div className="inno-ws-skill-row-top">
-																<span className="inno-ws-skill-name text-sm" title={skill.name}>{friendlyName}</span>
-																{skill.category ? <span className="inno-ws-badge text-xs">{skill.category}</span> : null}
-																{skill.status !== "library" && badge ? (
-																	<span className={`inno-ws-badge text-xs${isRecommended ? " inno-ws-badge--accent" : ""}`}>{badge}</span>
-																) : null}
-																{skill.status === "disabled" ? <span className="inno-ws-badge text-xs">{t("common.disabled")}</span> : null}
-															</div>
-															{friendlyDescription ? <p className="inno-ws-skill-desc text-xs">{friendlyDescription}</p> : null}
-														</div>
-													);
-													const rowMainWithTooltip = friendlyDescription ? (
-														<Tooltip label={friendlyName === skill.name ? skill.name : `${friendlyName} (${skill.name})`} description={friendlyDescription} side="top" align="start" tier="info" contentClassName="inno-ws-skill-tooltip">
-															{rowMain}
-														</Tooltip>
-													) : rowMain;
-
-													if (skill.status === "library") {
-														return (
-															<div className="inno-ws-skill-row" key={skill.name}>
-																<SkillBadge name={skill.name} category={skill.category} size="sm" />
-																{rowMainWithTooltip}
-																{badge ? <span className={`inno-ws-badge text-xs${isRecommended ? " inno-ws-badge--accent" : ""}`}>{badge}</span> : null}
-																<Button
-																	variant="secondary"
-																	size="xs"
-																	shape="pill"
-																	className="whitespace-nowrap shrink-0"
-																	disabled={Boolean(importing)}
-																	aria-label={t("home.importSkill", { name: skill.name })}
-																	onClick={() => void importSkill(skill)}
-																>
-																	{importing === skill.name ? <Spinner size={12} /> : <Plus size={13} />}
-																	{t(importing === skill.name ? "home.importingAction" : "home.importAction")}
-																</Button>
-															</div>
-														);
-													}
-
-													return (
-														<label
-															className={`inno-ws-skill-row inno-ws-skill-row--selectable${isDisabled ? " inno-ws-skill-row--disabled" : ""}`}
-															key={skill.name}
-														>
-															<Checkbox
-																aria-label={badge ? `${skill.name} ${badge}` : skill.name}
-																checked={isChecked}
-																disabled={isDisabled}
-																onChange={() => setSkillNames(toggle(skillNames, skill.name))}
-															/>
-															{rowMainWithTooltip}
-														</label>
-													);
-												})}
-											</div>
-										</div>
-									) : null}
-								</fieldset>
-
-								{availableLinks.length ? (
-									<fieldset className="inno-ws-section">
-										<div className="inno-ws-section-header">
-											<div className="inno-ws-section-title">
-												<legend className="text-sm font-medium">{t("home.links")}</legend>
-												{links.length > 0 ? <span className="inno-ws-count-pill text-xs">{links.length}</span> : null}
-											</div>
-											<span className="text-xs text-[var(--inno-text-subtle)]">{t("home.optional")} · {t("home.linksHint")}</span>
-										</div>
-										<div className="inno-ws-link-grid">
-											{availableLinks.map((item) => {
-												const count = (item.skillNames?.length ?? 0) + (item.privateSkillNames?.length ?? 0);
-												return (
-													<label className="inno-ws-link-card" key={item.id}>
-														<span className="inno-ws-link-icon" aria-hidden="true"><Folder size={14} /></span>
-														<span className="inno-ws-link-info">
-															<span className="inno-ws-link-name text-sm">{item.name}</span>
-															{count > 0 ? <span className="inno-ws-link-meta text-xs">{t("home.skillCount", { count })}</span> : null}
-														</span>
-														<Checkbox checked={links.includes(item.id)} onChange={() => setLinks(toggle(links, item.id))} />
-													</label>
-												);
-											})}
-										</div>
-									</fieldset>
-								) : null}
+											</Button>
+										))}
+									</div>
+								</div>
 							</div>
-						) : null}
+						) : section === "general" ? (
+							<WorkspaceGeneralSection
+								workspace={workspace}
+								title={title}
+								generatedReview={generatedReview}
+								name={name}
+								purpose={purpose}
+								icon={icon}
+								iconAutoAssigned={iconAutoAssigned}
+								locationMode={locationMode}
+								pickedDirectoryPath={pickedDirectory?.path}
+								copyFromExternal={copyFromExternal}
+								pin={pin}
+								displayedLocationPath={displayedLocationPath}
+								canPickFolder={canPickFolder}
+								canOpenFolder={canOpenFolder}
+								busy={busy}
+								nameInputRef={nameInputRef}
+								onUpdate={update}
+								onClearError={() => setError("")}
+								onPickFolderForCreate={() => void pickFolderForCreate()}
+								onPickFolderForRebind={() => void pickFolderForRebind()}
+								onSwitchToManaged={setPendingLocationChange}
+							/>
+						) : section === "skills" && detailSkillName ? (
+							<WorkspaceSkillDetailSection
+								detailSkillName={detailSkillName}
+								detailSkill={detailSkill}
+								detailBody={detailBody}
+								isPrivate={privateSkillSet.has(detailSkillName)}
+								isSelected={skillNames.includes(detailSkillName)}
+								skillScope={skillScope}
+								displayCopies={displayCopies}
+								language={language}
+								importing={importing}
+								busy={busy}
+								onBack={() => setDetailSkillName(null)}
+								onImport={(skill) => void importSkill(skill)}
+								onToggleSelected={() => update({ skillNames: toggle(skillNames, detailSkillName) })}
+							/>
+						) : section === "skills" ? (
+							<WorkspaceSkillsSection
+								tabsId={tabsId}
+								canRecommendSkills={!generatedReview}
+								busy={busy}
+								skillScope={skillScope}
+								allSkills={allSkills}
+								skills={skills}
+								privateSkillNames={privateSkillNames}
+								selectedPublicCount={selectedPublicSkills.length}
+								hasRecommendations={hasRecommendations}
+								activeFilter={activeFilter}
+								query={query}
+								catalogState={catalogState}
+								showInlineAi={showInlineAi}
+								inlineAiPrompt={inlineAiPrompt}
+								inlineAiLoading={inlineAiLoading}
+								inlineAiInputRef={inlineAiInputRef}
+								skillNames={skillNames}
+								suggestedSkills={suggestedSkills}
+								alternativeSkillNames={alternativeSkillNames}
+								displayCopies={displayCopies}
+								language={language}
+								importing={importing}
+								onShowInlineAiChange={setShowInlineAi}
+								onInlineAiPromptChange={setInlineAiPrompt}
+								onRunInlineAi={() => void runDraftRequest(inlineAiPrompt, true)}
+								onStopGeneration={stopGeneration}
+								onScopeChange={(scope) => update({ skillScope: scope, query: "" })}
+								onQueryChange={(value) => update({ query: value })}
+								onFilterChange={(tab) => update({ skillFilter: tab })}
+								onOpenSkillDetail={setDetailSkillName}
+								onImportSkill={(skill) => void importSkill(skill)}
+								onToggleSkill={(key) => update({ skillNames: toggle(skillNames, key) })}
+							/>
+						) : (
+							<WorkspaceLinks workspaces={availableLinks} selected={links}
+								onToggle={(id) => update({ links: toggle(links, id) })} />
+						)}
 					</motion.div>
-					{error ? <p role="alert" className="text-sm text-[var(--inno-danger)]">{error}</p> : null}
+					{error ? <p role="alert" className="mt-3 text-sm text-[var(--inno-danger)]">{error}</p> : null}
 				</div>
 
-				<footer className="inno-home-dialog-footer inno-ws-dialog-footer">
-					<div className="inno-ws-dialog-footer-left">
-						{page === "review" ? (
-							<Button variant="ghost" size="sm" shape="pill" disabled={busy} onClick={() => setPage("describe")}>
-								<ArrowLeft size={14} />{t("home.reviseDescription")}
-							</Button>
-						) : null}
-						{!workspace && editingForm ? (
-							<label className="inno-ws-pin-label text-sm">
-								<Checkbox checked={pin} onChange={(event) => setPin(event.target.checked)} />
-								<span>{t("home.pin")}</span>
-							</label>
-						) : null}
-						{!workspace && page === "describe" ? (
-							<span className="text-xs text-[var(--inno-text-subtle)]">{t("home.describeShortcut")}</span>
-						) : null}
-					</div>
-					<div className="inno-ws-dialog-footer-right">
-						{page === "loading" ? (
-							<Button shape="pill" onClick={stopGeneration}>{t("common.cancel")}</Button>
-						) : (
-							<>
-								<Button shape="pill" disabled={busy} onClick={onClose}>{t("common.cancel")}</Button>
-								<Button type="submit" variant="primary" shape="pill" disabled={page === "describe" ? !description.trim() : !name.trim() || busy}>
-									{page === "describe" ? <><Sparkles size={15} />{t("home.generate")}</> : workspace ? t("common.save") : title}
+				<footer className={cn(
+					"inno-home-dialog-footer inno-ws-dialog-footer flex flex-none flex-wrap items-center justify-between gap-2 border-t border-inno-border [&_.inno-ui-button]:flex-none",
+					section === "ai" && "bg-inno-surface-raised",
+					!isGenerating && section === "ai" ? "p-0" : "py-3.5 px-6 max-[641px]:p-3",
+				)}>
+					{isGenerating ? (
+						<Button className="ml-auto" shape="pill" onClick={stopGeneration}>{t("common.cancel")}</Button>
+					) : section === "ai" ? (
+						<Button className="inno-ws-manual-action group/manual w-full h-auto py-5 px-7 max-[641px]:p-4 rounded-none focus-visible:outline-2 focus-visible:outline-inno-accent focus-visible:-outline-offset-[3px]" variant="ghost" onClick={() => openDraft("manual")}>
+							<span className="inno-ws-manual flex w-full items-center gap-3 whitespace-normal text-start">
+								<FolderCog size={18} strokeWidth={1.65} className="shrink-0 text-[var(--inno-text-muted)]" aria-hidden="true" />
+								<span className="flex-1">
+									<span className="block text-sm font-semibold">{t("workspace.customize")}</span>
+									<span className="block text-xs text-[var(--inno-text-subtle)]">{t("workspace.manualHint")}</span>
+								</span>
+								<ArrowRight size={18} className="motion-safe:transition-transform motion-safe:duration-[var(--inno-dur-ui)] motion-safe:ease-inno-out motion-safe:group-hover/manual:[transform:translateX(4px)]" aria-hidden="true" />
+							</span>
+						</Button>
+					) : workspace ? (
+						<WorkspaceEditFooter showLinksSummary={section === "links"} workspaces={availableLinks} selectedLinks={links}
+							busy={busy} canSave={Boolean(name.trim())} onToggleLink={(id) => update({ links: toggle(links, id) })}
+							onClearLinks={() => update({ links: [] })} onClose={onClose} />
+					) : (
+						<>
+							<Button variant="ghost" shape="pill" disabled={busy} onClick={resetDraft}><RotateCcw size={14} />{t("workspace.resetDraft")}</Button>
+							<div className="inno-ws-dialog-footer-right flex items-center justify-end flex-wrap gap-2 ms-auto">
+								{nextCreateSection && <Button variant="ghost" shape="pill" disabled={!name.trim() || busy} onClick={() => void save()}>
+									{t("workspace.createDirectly")}
+								</Button>}
+								<Button shape="pill" disabled={busy} onClick={() => navigate(section === "general" ? "ai" : section === "skills" ? "general" : "skills")}>
+									<ArrowLeft size={14} />{section === "general" ? t("workspace.backToStart") : t("workspace.prevStep")}
 								</Button>
-							</>
-						)}
-					</div>
+								<Button type="submit" variant="primary" shape="pill" disabled={busy || (section === "general" && !name.trim())}>
+									{nextCreateSection ? <>{t("workspace.nextStep")}<ArrowRight size={14} /></> : title}
+								</Button>
+							</div>
+						</>
+					)}
 				</footer>
 			</form>
+
+			{!workspace && pendingCreateDirectory ? (
+				<WorkspaceFolderPickDialog path={pendingCreateDirectory.path} busy={busy}
+					onCancel={() => setPendingCreateDirectory(null)}
+					onConfirmCopy={() => confirmCreateDirectory(true)}
+					onConfirmBind={() => confirmCreateDirectory(false)} />
+			) : null}
+			{workspace && pendingLocationChange ? (
+				<WorkspaceLocationConfirmDialog change={pendingLocationChange}
+					isCurrentlyExternal={Boolean(locationInfo?.isExternal)} hasFiles={Boolean(locationInfo?.hasFiles)}
+					busy={changingLocation} onCancel={() => setPendingLocationChange(null)}
+					onConfirm={(options) => void confirmLocationChange(options)} />
+			) : null}
 		</Dialog>
 	);
 }

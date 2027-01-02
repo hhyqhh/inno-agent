@@ -1,11 +1,11 @@
 import type { SmartInputRule } from "../../../types/settings.js";
 import type { Slot } from "./types.js";
-import { agentRule, normalizeAgentCommand, sessionRule } from "./rules.js";
+import { agentRule, mcpRule, normalizeAgentCommand, sessionRule } from "./rules.js";
 
 export const SMART_BUBBLE_CLIPBOARD_TYPE = "application/x-inno-agent-smart-bubble";
-export const SMART_BUBBLE_CLIPBOARD_VERSION = 1;
+const SMART_BUBBLE_CLIPBOARD_VERSION = 1;
 
-export interface SmartBubbleClipboardFile {
+interface SmartBubbleClipboardFile {
 	name: string;
 	path: string;
 	/** Workspace files can be rebound by path; local files need the in-memory cache when available. */
@@ -13,16 +13,17 @@ export interface SmartBubbleClipboardFile {
 	cacheKey?: string;
 }
 
-export interface SmartBubbleClipboardBubble {
+interface SmartBubbleClipboardBubble {
 	start: number;
 	end: number;
 	word: string;
 	rule: SmartInputRule;
 	files: SmartBubbleClipboardFile[];
-	/** Agent command / session reference bubbles carry metadata instead of file bindings. */
-	bubbleType?: "file" | "agent" | "session";
+	/** Agent command / session / MCP bubbles carry metadata instead of file bindings. */
+	bubbleType?: "file" | "agent" | "session" | "mcp";
 	agentCommand?: string;
 	sessionRef?: { id: string; name: string };
+	mcpRef?: { name: string };
 }
 
 export interface SmartBubbleClipboardPayload {
@@ -86,11 +87,11 @@ export function encodeClipboardPayloadHtml(fallbackText: string, raw: string): s
 	return `<span data-inno-smart-bubble="${escapeAttr(raw)}">${escapeAttr(fallbackText)}</span>`;
 }
 
-export function nextClipboardId(): string {
+function nextClipboardId(): string {
 	return `smart-bubble-${Date.now()}-${smartBubbleClipboardSequence++}`;
 }
 
-export function rememberClipboardFiles(clipboardId: string, files: Map<string, File>): void {
+function rememberClipboardFiles(clipboardId: string, files: Map<string, File>): void {
 	if (files.size === 0) return;
 	smartBubbleClipboardFiles.set(clipboardId, files);
 	while (smartBubbleClipboardFiles.size > 16) {
@@ -129,22 +130,25 @@ export function buildClipboardPayload(
 	const effectiveEnd = Math.max(selectedEnd, ranges[ranges.length - 1]![1]);
 	const clipboardId = nextClipboardId();
 	const cachedFiles = new Map<string, File>();
+	const slotById = new Map(slots.map((slot) => [slot.id, slot]));
 	const bubbles: SmartBubbleClipboardBubble[] = [];
 	let text = "";
 	let cursor = effectiveStart;
 	let cacheIndex = 0;
 	for (const [start, end, slotId] of ranges) {
-		const slot = slots.find((entry) => entry.id === slotId);
+		const slot = slotById.get(slotId);
 		if (!slot) continue;
 		text += value.slice(cursor, start);
 		const isAgent = slot.bubbleType === "agent";
 		const isSession = slot.bubbleType === "session";
+		const isMcp = slot.bubbleType === "mcp";
 		const command = isAgent ? normalizeAgentCommand(slot.agentCommand ?? slot.word) : null;
 		if (isAgent && (!command || /\s/.test(command))) continue;
 		if (isSession && (!slot.sessionRef?.id || !slot.sessionRef?.name)) continue;
+		if (isMcp && !slot.mcpRef?.name) continue;
 		const bubbleStart = text.length;
 		text += slot.word;
-		const files = (isAgent || isSession) ? [] : slot.files.map((file) => {
+		const files = (isAgent || isSession || isMcp) ? [] : slot.files.map((file) => {
 			const isWorkspace = file.state === "workspace";
 			const cacheKey = !isWorkspace && file.file ? String(cacheIndex++) : undefined;
 			if (cacheKey && file.file) cachedFiles.set(cacheKey, file.file);
@@ -163,6 +167,7 @@ export function buildClipboardPayload(
 			files,
 			...(isAgent ? { bubbleType: "agent" as const, agentCommand: command! } : {}),
 			...(isSession ? { bubbleType: "session" as const, sessionRef: { id: slot.sessionRef!.id, name: slot.sessionRef!.name } } : {}),
+			...(isMcp ? { bubbleType: "mcp" as const, mcpRef: { name: slot.mcpRef!.name } } : {}),
 		});
 		cursor = end;
 	}
@@ -181,7 +186,7 @@ export function buildClipboardPayload(
 export function parseClipboardPayload(
 	raw: string,
 	resolveRule: (raw: unknown, word: string) => SmartInputRule | null,
-	options: { allowAgentBubbles?: boolean } = {},
+	options: { allowAgentBubbles?: boolean; allowMcpBubbles?: boolean } = {},
 ): SmartBubbleClipboardPayload | null {
 	try {
 		const parsed = JSON.parse(raw) as Partial<SmartBubbleClipboardPayload>;
@@ -201,7 +206,9 @@ export function parseClipboardPayload(
 					? "agent"
 					: bubble.bubbleType === "session"
 						? "session"
-						: "file";
+						: bubble.bubbleType === "mcp"
+							? "mcp"
+							: "file";
 				const command = bubbleType === "agent"
 					? normalizeAgentCommand(typeof bubble.agentCommand === "string" ? bubble.agentCommand : word)
 					: null;
@@ -215,13 +222,22 @@ export function parseClipboardPayload(
 					? { id: bubble.sessionRef.id, name: bubble.sessionRef.name }
 					: null;
 				if (bubbleType === "session" && !sessionRef) return null;
+				const mcpRef = bubbleType === "mcp"
+					&& bubble.mcpRef
+					&& typeof bubble.mcpRef.name === "string"
+					&& bubble.mcpRef.name.trim()
+					? { name: bubble.mcpRef.name.trim() }
+					: null;
+				if (bubbleType === "mcp" && (options.allowMcpBubbles === false || !mcpRef)) return null;
 				const rule = bubbleType === "agent"
 					? agentRule(command!)
 					: bubbleType === "session"
 						? sessionRule(sessionRef!.id, word)
-						: resolveRule(bubble.rule, word);
+						: bubbleType === "mcp"
+							? mcpRule(mcpRef!.name, word)
+							: resolveRule(bubble.rule, word);
 				if (!rule) return null;
-				const files = (bubbleType === "agent" || bubbleType === "session") ? [] : Array.isArray(bubble.files)
+				const files = (bubbleType === "agent" || bubbleType === "session" || bubbleType === "mcp") ? [] : Array.isArray(bubble.files)
 					? bubble.files.flatMap((rawFile) => {
 						if (!rawFile || typeof rawFile !== "object") return [];
 						const file = rawFile as Partial<SmartBubbleClipboardFile>;
@@ -242,6 +258,7 @@ export function parseClipboardPayload(
 					files,
 					...(bubbleType === "agent" ? { bubbleType: "agent" as const, agentCommand: command! } : {}),
 					...(bubbleType === "session" ? { bubbleType: "session" as const, sessionRef: sessionRef! } : {}),
+					...(bubbleType === "mcp" ? { bubbleType: "mcp" as const, mcpRef: mcpRef! } : {}),
 				};
 			})
 			.filter((bubble): bubble is SmartBubbleClipboardBubble => bubble !== null)

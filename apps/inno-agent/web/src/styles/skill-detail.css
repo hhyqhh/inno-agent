@@ -1,0 +1,67 @@
+/* Editorial Markdown prose overrides & parent `:has()` scroll rule for SkillDetailView.
+ * Color palette now reuses global `themes.css` `--inno-*` semantic tokens directly.
+ */
+
+/* SkillDetailView owns its own single scroll container; suppress the outer
+   feature-page gutter so its canvas sits flush with the panel edges. */
+.inno-feature-page-scroll:has(> .inno-skill-detail-canvas) {
+	overflow: hidden;
+	scrollbar-gutter: auto;
+}
+
+/* Editorial Markdown prose overrides inside the Document Sheet. */
+.sd-prose > .inno-markdown {
+	max-width: 820px;
+}
+
+.sd-prose .inno-markdown {
+	color: var(--inno-text);
+	font-size: var(--inno-font-size-body-sm);
+	line-height: 1.68;
+}
+
+:root[data-ui-scale="compact"] .sd-prose .inno-markdown {
+	line-height: 1.62;
+}
+
+.sd-prose .inno-markdown > :first-child {
+	margin-top: 0;
+}
+
+.sd-prose .inno-markdown :where(h1) {
+	font-size: calc(var(--inno-ui-font-size) + 6px);
+	font-weight: 600;
+	letter-spacing: -0.015em;
+	color: var(--inno-text);
+	border-bottom: 0;
+	padding-bottom: 0;
+	margin-bottom: 0.7em;
+}
+
+.sd-prose .inno-markdown :where(h2) {
+	font-size: var(--inno-font-size-body-md);
+	font-weight: 600;
+	letter-spacing: 0;
+	color: var(--inno-text);
+	border-bottom: 1px solid color-mix(in srgb, var(--inno-border) 82%, transparent);
+	padding-bottom: 0.35em;
+	margin-top: 1.75em;
+	margin-bottom: 0.75em;
+}
+
+.sd-prose .inno-markdown :where(h3) {
+	font-size: calc(var(--inno-ui-font-size) + 1px);
+	font-weight: 600;
+	color: var(--inno-text);
+	margin-top: 1.4em;
+	margin-bottom: 0.5em;
+}
+
+.sd-prose .inno-markdown :where(p),
+.sd-prose .inno-markdown :where(ul, ol) {
+	margin-block: 0.75em;
+}
+
+.sd-prose .inno-markdown :where(li) {
+	margin-block: 0.32em;
+}

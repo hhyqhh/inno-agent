@@ -1,7 +1,9 @@
+import { useRef, useState } from "react";
 import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { renderWithTooltipProvider as render } from "../test-utils.js";
-import { afterEach, expect, it } from "vitest";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "./Menu.js";
+import { afterEach, expect, it, vi } from "vitest";
+import { ContextMenu } from "./ContextMenu.js";
+import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuItem, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from "./Menu.js";
 import { Popover, PopoverClose, PopoverContent, PopoverTrigger } from "./Popover.js";
 import { Select, SelectContent, SelectOption, SelectTrigger, SelectValue } from "./Select.js";
 
@@ -95,4 +97,58 @@ it("restores focus silently when a select closes on Escape", async () => {
 
 	await waitFor(() => expect(document.activeElement).toBe(trigger));
 	expect(screen.queryByRole("tooltip")).toBeNull();
+});
+
+it("ignores outside clicks on triggerRef in ContextMenu while closing on other outside targets", async () => {
+	const onClose = vi.fn();
+	function Harness() {
+		const triggerRef = useRef<HTMLButtonElement>(null);
+		const [open, setOpen] = useState(true);
+		return (
+			<>
+				<button ref={triggerRef} type="button">More</button>
+				<button type="button">Outside</button>
+				{open ? (
+					<ContextMenu
+						x={10}
+						y={10}
+						triggerRef={triggerRef}
+						items={[{ label: "Rename", onSelect: vi.fn() }]}
+						onClose={() => { onClose(); setOpen(false); }}
+					/>
+				) : null}
+			</>
+		);
+	}
+	render(<Harness />);
+	expect(screen.getByRole("menuitem", { name: "Rename" })).toBeTruthy();
+
+	await act(() => new Promise<void>((resolve) => setTimeout(resolve, 0)));
+	fireEvent.pointerDown(screen.getByRole("button", { name: "More" }), { button: 0, pointerType: "mouse" });
+	expect(onClose).not.toHaveBeenCalled();
+
+	fireEvent.pointerDown(screen.getByRole("button", { name: "Outside" }), { button: 0, pointerType: "mouse" });
+	expect(onClose).toHaveBeenCalledTimes(1);
+});
+
+it("keeps checked menu radio and checkbox items free of accent background fills", () => {
+	render(
+		<DropdownMenu open>
+			<DropdownMenuTrigger>Options</DropdownMenuTrigger>
+			<DropdownMenuContent>
+				<DropdownMenuRadioGroup value="a">
+					<DropdownMenuRadioItem value="a">Option A</DropdownMenuRadioItem>
+				</DropdownMenuRadioGroup>
+				<DropdownMenuCheckboxItem checked>Hide installed</DropdownMenuCheckboxItem>
+			</DropdownMenuContent>
+		</DropdownMenu>,
+	);
+	const radio = screen.getByRole("menuitemradio", { name: "Option A" });
+	const checkbox = screen.getByRole("menuitemcheckbox", { name: "Hide installed" });
+	for (const item of [radio, checkbox]) {
+		expect(item.className).not.toContain("bg-inno-accent-soft");
+		expect(item.className).not.toContain("text-inno-accent");
+		expect(item.className).toContain("data-[state=checked]:bg-transparent");
+		expect(item.className).toContain("data-[state=checked]:text-inno-text");
+	}
 });

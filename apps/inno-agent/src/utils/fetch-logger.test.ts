@@ -8,7 +8,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 /**
  * Privacy tests for the LLM fetch logger (issue #162): by default, request
  * and response bodies must NOT be written to the log file — only metadata.
- * LOG_LLM_BODY=1 opts back into (truncated) body logging.
+ * Even a legacy LOG_LLM_BODY=1 environment must not disclose content.
  *
  * The logger resolves its log directory lazily from INNO_DATA_DIR on each
  * write, so pointing that env var at a tmp dir captures this file's output.
@@ -16,7 +16,8 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
  * every fetch below goes through the wrapper.
  */
 
-const SECRET_MARKER = "sk-super-secret-prompt-content";
+const BODY_MARKER = "private-prompt-content-marker";
+const SECRET_TOKEN = "sk-super-secret-prompt-content";
 
 let dataDir: string;
 let server: Server;
@@ -49,8 +50,14 @@ beforeAll(async () => {
 	server = createServer((req, res) => {
 		req.resume();
 		req.on("end", () => {
+			if (req.url === "/v1/responses/large") {
+				res.writeHead(200, { "Content-Type": "text/event-stream" });
+				const payload = `data: ${"x".repeat(6000)}\n\n`;
+				res.end(payload);
+				return;
+			}
 			res.writeHead(200, { "Content-Type": "application/json" });
-			res.end(JSON.stringify({ ok: true, echo: SECRET_MARKER }));
+			res.end(JSON.stringify({ ok: true, echo: `${BODY_MARKER} ${SECRET_TOKEN}` }));
 		});
 	});
 	await new Promise<void>((resolveListen) => server.listen(0, "127.0.0.1", resolveListen));
@@ -70,29 +77,61 @@ describe("fetch logger privacy", () => {
 		await fetch(`${baseUrl}/v1/chat/completions`, {
 			method: "POST",
 			headers: { "Content-Type": "application/json" },
-			body: JSON.stringify({ messages: [{ role: "user", content: SECRET_MARKER }] }),
+			body: JSON.stringify({ messages: [{ role: "user", content: `${BODY_MARKER} ${SECRET_TOKEN}` }] }),
 		});
 
 		const log = await waitForLog((l) => l.includes("RESP"));
 		expect(log).toContain("REQ →");
 		expect(log).toContain("RESP ← 200");
-		expect(log).not.toContain(SECRET_MARKER);
+		expect(log).not.toContain(BODY_MARKER);
+		expect(log).not.toContain(SECRET_TOKEN);
 		// Quoted field names — requestBodyBytes/responseBodyBytes are allowed.
 		expect(log).not.toContain('"requestBody"');
 		expect(log).not.toContain('"responseBody"');
 	});
 
-	it("logs truncated bodies when LOG_LLM_BODY=1", async () => {
+	it("keeps logs metadata-only with a legacy LOG_LLM_BODY=1 environment", async () => {
 		process.env.LOG_LLM_BODY = "1";
 		try {
 			await fetch(`${baseUrl}/v1/chat/completions`, {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify({ messages: [{ role: "user", content: SECRET_MARKER }] }),
+				body: JSON.stringify({ messages: [{ role: "user", content: `${BODY_MARKER} ${SECRET_TOKEN}` }] }),
 			});
 
 			const log = await waitForLog((l) => (l.match(/RESP ←/g) ?? []).length >= 2);
-			expect(log).toContain(SECRET_MARKER);
+			expect(log).not.toContain(BODY_MARKER);
+			expect(log).not.toContain(SECRET_TOKEN);
+			expect(log).toContain("requestBodyBytes");
+		} finally {
+			delete process.env.LOG_LLM_BODY;
+		}
+	});
+
+	it("matches OpenAI Responses and Gemini endpoints while excluding Feishu /open-apis/ messages", async () => {
+		const { isLlmApiUrl } = await import("./fetch-logger.js");
+		expect(isLlmApiUrl("https://api.openai.com/v1/chat/completions")).toBe(true);
+		expect(isLlmApiUrl("https://api.openai.com/v1/responses")).toBe(true);
+		expect(isLlmApiUrl("https://api.anthropic.com/v1/messages")).toBe(true);
+		expect(isLlmApiUrl("https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-pro:streamGenerateContent?alt=sse")).toBe(true);
+		expect(isLlmApiUrl("https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-pro:generateContent")).toBe(true);
+		expect(isLlmApiUrl("https://open.feishu.cn/open-apis/im/v1/messages")).toBe(false);
+	});
+
+	it("never samples streaming responses or truncates the caller response", async () => {
+		process.env.LOG_LLM_BODY = "1";
+		try {
+			const res = await fetch(`${baseUrl}/v1/responses/large`, {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({ input: "hello" }),
+			});
+			const callerBody = await res.text();
+			expect(callerBody.length).toBeGreaterThan(6000);
+
+			const log = await waitForLog((l) => l.includes("/v1/responses/large"));
+			expect(log).toContain("/v1/responses/large");
+			expect(log).not.toContain("x".repeat(60));
 		} finally {
 			delete process.env.LOG_LLM_BODY;
 		}

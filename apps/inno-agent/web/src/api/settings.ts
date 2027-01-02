@@ -1,5 +1,5 @@
 import { apiFetch } from "./client.js";
-import type { AppUpdateState, InnoSettings, InnoThinkingLevel, SmartInputSettings, UpsertProviderRequest, ChannelsSettingsPayload, WindowCloseBehavior, NarrowWindowPanelMode, UiScale, TaskProcessDisplay, WebAccessSettings, WebAccessSettingsPayload, PermissionPolicyMode, SmartCompactSettingsPatch, LiteratureReviewSettings, LiteratureReviewSettingsPatch, LiteratureReviewProbeResult } from "../types/settings.js";
+import type { AppUpdateState, InnoSettings, InnoThinkingLevel, PromptAssistSettings, SmartInputSettings, UpsertProviderRequest, ChannelsSettingsPayload, WindowCloseBehavior, NarrowWindowPanelMode, UiScale, ReduceMotionPreference, TaskProcessDisplay, InteractionBehavior, SendKeyBehavior, MaxConcurrentSessions, WebAccessSettings, WebAccessSettingsPayload, PermissionPolicyMode, SmartCompactSettingsPatch, LiteratureReviewSettings, LiteratureReviewSettingsPatch, LiteratureReviewProbeResult } from "../types/settings.js";
 
 export async function getSettings(): Promise<InnoSettings> {
 	return apiFetch<InnoSettings>("/api/settings");
@@ -40,6 +40,18 @@ export async function deleteModelApi(providerId: string, modelId: string): Promi
 	);
 }
 
+export interface ModelOrderPayload {
+	modelOrder?: string[];
+	providerOrder?: string[];
+}
+
+export async function saveModelOrderApi(payload: ModelOrderPayload): Promise<InnoSettings> {
+	return apiFetch<InnoSettings>("/api/settings/model-order", {
+		method: "PUT",
+		body: JSON.stringify(payload),
+	});
+}
+
 export interface ProbeModelsRequest {
 	baseUrl: string;
 	apiKey?: string;
@@ -75,10 +87,26 @@ export async function saveMemorySettings(patch: MemorySettingsPatch): Promise<In
 	});
 }
 
-export async function savePermissionMode(mode: PermissionPolicyMode): Promise<InnoSettings> {
+export interface PermissionSettingsPatch {
+	enabled?: boolean;
+	mode?: PermissionPolicyMode;
+}
+
+export async function savePermissionSettings(patch: PermissionSettingsPatch): Promise<InnoSettings> {
 	return apiFetch<InnoSettings>("/api/settings/permissions", {
 		method: "PUT",
-		body: JSON.stringify({ mode }),
+		body: JSON.stringify(patch),
+	});
+}
+
+export async function savePermissionMode(mode: PermissionPolicyMode): Promise<InnoSettings> {
+	return savePermissionSettings({ mode });
+}
+
+export async function saveSubagentsSettings(enabled: boolean): Promise<InnoSettings> {
+	return apiFetch<InnoSettings>("/api/settings/subagents", {
+		method: "PUT",
+		body: JSON.stringify({ enabled }),
 	});
 }
 
@@ -93,6 +121,13 @@ export async function saveCodemodeSettings(enabled: boolean): Promise<InnoSettin
 	return apiFetch<InnoSettings>("/api/settings/codemode", {
 		method: "PUT",
 		body: JSON.stringify({ enabled }),
+	});
+}
+
+export async function saveCodemodeReadOnlySettings(readOnly: boolean): Promise<InnoSettings> {
+	return apiFetch<InnoSettings>("/api/settings/codemode", {
+		method: "PUT",
+		body: JSON.stringify({ readOnly }),
 	});
 }
 
@@ -119,6 +154,13 @@ export async function probeLiteratureReviewSettings(patch: LiteratureReviewSetti
 
 export async function saveSmartInputSettings(payload: SmartInputSettings): Promise<InnoSettings> {
 	return apiFetch<InnoSettings>("/api/settings/smart-input", {
+		method: "PUT",
+		body: JSON.stringify(payload),
+	});
+}
+
+export async function savePromptAssistSettings(payload: PromptAssistSettings): Promise<InnoSettings> {
+	return apiFetch<InnoSettings>("/api/settings/prompt-assist", {
 		method: "PUT",
 		body: JSON.stringify(payload),
 	});
@@ -212,6 +254,13 @@ export async function saveNarrowWindowPanelMode(narrowWindowPanelMode: NarrowWin
 	});
 }
 
+export async function saveRememberWindowBounds(rememberWindowBounds: boolean): Promise<InnoSettings> {
+	return apiFetch<InnoSettings>("/api/settings/window-bounds-preference", {
+		method: "PUT",
+		body: JSON.stringify({ rememberWindowBounds }),
+	});
+}
+
 export async function saveUiScale(uiScale: UiScale): Promise<InnoSettings> {
 	return apiFetch<InnoSettings>("/api/settings/ui-scale", {
 		method: "PUT",
@@ -219,10 +268,38 @@ export async function saveUiScale(uiScale: UiScale): Promise<InnoSettings> {
 	});
 }
 
+export async function saveReduceMotion(reduceMotion: ReduceMotionPreference): Promise<InnoSettings> {
+	return apiFetch<InnoSettings>("/api/settings/reduce-motion", {
+		method: "PUT",
+		body: JSON.stringify({ reduceMotion }),
+	});
+}
+
 export async function saveTaskProcessDisplay(taskProcessDisplay: TaskProcessDisplay): Promise<InnoSettings> {
 	return apiFetch<InnoSettings>("/api/settings/task-process-display", {
 		method: "PUT",
 		body: JSON.stringify({ taskProcessDisplay }),
+	});
+}
+
+export async function saveInteractionBehavior(interactionBehavior: InteractionBehavior): Promise<InnoSettings> {
+	return apiFetch<InnoSettings>("/api/settings/interaction-behavior", {
+		method: "PUT",
+		body: JSON.stringify({ interactionBehavior }),
+	});
+}
+
+export async function saveSendKeyBehavior(sendKeyBehavior: SendKeyBehavior): Promise<InnoSettings> {
+	return apiFetch<InnoSettings>("/api/settings/send-key-behavior", {
+		method: "PUT",
+		body: JSON.stringify({ sendKeyBehavior }),
+	});
+}
+
+export async function saveMaxConcurrentSessions(maxConcurrentSessions: MaxConcurrentSessions): Promise<InnoSettings> {
+	return apiFetch<InnoSettings>("/api/settings/max-concurrent-sessions", {
+		method: "PUT",
+		body: JSON.stringify({ maxConcurrentSessions }),
 	});
 }
 
@@ -237,6 +314,25 @@ export async function saveHomeShortcuts(cards: Array<{ key: string; size: "stand
 	return apiFetch<InnoSettings>("/api/settings/home-shortcuts", {
 		method: "PUT",
 		body: JSON.stringify({ cards }),
+	});
+}
+
+export async function saveHomeQuickSkills(
+	workspaceKey: string,
+	skills: string[] | null,
+): Promise<InnoSettings> {
+	return apiFetch<InnoSettings>("/api/settings/home-quick-skills", {
+		method: "PUT",
+		body: JSON.stringify({ workspaceKey, skills }),
+	});
+}
+
+export async function syncHomeQuickSkillsMap(
+	homeQuickSkills: Record<string, string[]>,
+): Promise<InnoSettings> {
+	return apiFetch<InnoSettings>("/api/settings/home-quick-skills", {
+		method: "PUT",
+		body: JSON.stringify({ homeQuickSkills }),
 	});
 }
 
@@ -281,4 +377,25 @@ export async function wechatQrStatus(qrId: string): Promise<{ status: string; bo
 
 export async function wechatStatus(): Promise<{ configured: boolean; connected: boolean; botId?: string; loggedIn?: boolean }> {
 	return apiFetch<{ configured: boolean; connected: boolean; botId?: string; loggedIn?: boolean }>("/api/channels/wechat/status");
+}
+
+export async function fetchDiagnosticsBundle(
+	clientLogs?: Array<{ time: string; level: string; scope: string; message: string; detail?: string }>,
+	days = 3,
+): Promise<{ blob: Blob; fileName: string }> {
+	const res = await fetch(`/api/diagnostics/bundle?days=${encodeURIComponent(String(days))}`, {
+		method: "POST",
+		headers: { "Content-Type": "application/json" },
+		body: JSON.stringify({ clientLogs: clientLogs ?? [] }),
+	});
+	if (!res.ok) {
+		const raw = await res.text().catch(() => "");
+		throw new Error(raw.trim().slice(0, 200) || res.statusText || `HTTP ${res.status}`);
+	}
+	const disposition = res.headers.get("content-disposition") ?? "";
+	const match = /filename="([^"]+)"/i.exec(disposition);
+	const fallbackName = `inno-agent-diagnostics-${new Date().toISOString().slice(0, 10)}.json`;
+	const fileName = match?.[1] || fallbackName;
+	const blob = await res.blob();
+	return { blob, fileName };
 }

@@ -1,4 +1,4 @@
-import { Fragment, type ReactNode } from "react";
+import { Fragment, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { DropdownMenu, DropdownMenuActionItem, DropdownMenuContent, DropdownMenuSeparator, DropdownMenuTrigger } from "./Menu.js";
 
@@ -14,11 +14,13 @@ interface ContextMenuProps {
 	x: number;
 	y: number;
 	items: ContextMenuItem[];
+	/** Optional toggle trigger so clicking it dismisses cleanly instead of closing on pointerdown and reopening on click. */
+	triggerRef?: RefObject<HTMLElement | null>;
 	onClose: () => void;
 }
 
 /** Fixed-coordinate context actions using the shared menu behavior and styling. */
-export function ContextMenu({ x, y, items, onClose }: ContextMenuProps) {
+export function ContextMenu({ x, y, items, triggerRef, onClose }: ContextMenuProps) {
 	// Portal the fixed-position trigger anchor to document.body: callers pass
 	// viewport coordinates (clientX/clientY), while ancestors such as
 	// .inno-desktop-sidebar-panel use `contain: layout` / `transform` and would
@@ -30,7 +32,7 @@ export function ContextMenu({ x, y, items, onClose }: ContextMenuProps) {
 					type="button"
 					aria-hidden="true"
 					tabIndex={-1}
-					className="inno-context-menu-anchor"
+					className="inno-context-menu-anchor pointer-events-none fixed h-px w-px border-0 p-0 opacity-0"
 					style={{ left: x, top: y }}
 				/>
 			</DropdownMenuTrigger>
@@ -39,8 +41,13 @@ export function ContextMenu({ x, y, items, onClose }: ContextMenuProps) {
 				side="bottom"
 				sideOffset={0}
 				collisionPadding={8}
-				className="inno-smart-menu"
+				className="inno-smart-menu min-w-[180px]"
 				onCloseAutoFocus={(event) => event.preventDefault()}
+				onInteractOutside={(event) => {
+					if (triggerRef?.current && event.target instanceof Node && triggerRef.current.contains(event.target)) {
+						event.preventDefault();
+					}
+				}}
 			>
 				{items.map((item, index) => (
 					<Fragment key={index}>
@@ -49,7 +56,7 @@ export function ContextMenu({ x, y, items, onClose }: ContextMenuProps) {
 							icon={item.icon}
 							label={item.label}
 							variant={item.danger ? "danger" : "default"}
-							className="inno-smart-menu-item"
+							className="inno-smart-menu-item min-h-8 px-2.5 py-1.5 text-xs"
 							onSelect={item.onSelect}
 						/>
 					</Fragment>

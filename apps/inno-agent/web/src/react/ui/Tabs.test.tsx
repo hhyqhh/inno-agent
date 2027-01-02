@@ -37,7 +37,34 @@ it("passes right-clicks on a tab trigger to the item's context menu handler", ()
 	expect(onContextMenu).toHaveBeenCalledTimes(1);
 });
 
-it("excludes collapsed rail options from keyboard navigation and hover until reopened", () => {
+it("renders the ghost variant with borderless sizing, closable padding, and hover-reveal close button", () => {
+	renderWithTooltipProvider(
+		<Tabs
+			id="ghost-tabs"
+			ariaLabel="Ghost tabs"
+			variant="ghost"
+			value="a"
+			onValueChange={vi.fn()}
+			items={[
+				{ value: "a", label: "File A", close: { label: "Close A", onClose: vi.fn() } },
+				{ value: "b", label: "File B" },
+			]}
+		/>,
+	);
+	const list = screen.getByRole("tablist", { name: "Ghost tabs" });
+	expect(list.className).toContain("inno-ui-tabs--ghost");
+	const closableTab = screen.getByRole("tab", { name: "File A" });
+	const plainTab = screen.getByRole("tab", { name: "File B" });
+	expect(closableTab.className).toContain("max-w-full");
+	expect(closableTab.className).toContain("pr-[24px]");
+	expect(closableTab.className).toContain("group/tab");
+	expect(plainTab.className).toContain("pr-[10px]");
+	const closeBtn = closableTab.querySelector("[data-inno-tab-close]");
+	expect(closeBtn?.className).toContain("opacity-0");
+	expect(closeBtn?.className).toContain("group-aria-[selected=true]/tab:opacity-100");
+});
+
+it("excludes collapsed rail options from keyboard navigation and hover until reopened", async () => {
 	const onValueChange = vi.fn();
 	const onValuePreview = vi.fn();
 	const props = {
@@ -65,7 +92,7 @@ it("excludes collapsed rail options from keyboard navigation and hover until reo
 	expect(hiddenFiles.disabled).toBe(false);
 	expect(hiddenFiles.hasAttribute("inert")).toBe(false);
 	fireEvent.keyDown(messages, { key: "ArrowDown" });
-	expect(document.activeElement).toBe(hiddenFiles);
+	await waitFor(() => expect(document.activeElement).toBe(hiddenFiles));
 	expect(onValueChange).toHaveBeenLastCalledWith("files");
 });
 
@@ -151,4 +178,71 @@ it("cancels long-press on early release or pointer leave and supports resting sh
 	} finally {
 		vi.useRealTimers();
 	}
+});
+
+it("applies the full-width modifier class only when fullWidth is enabled", () => {
+	const props = {
+		value: "current",
+		ariaLabel: "Scope",
+		onValueChange: vi.fn(),
+		items: [{ value: "current", label: "Current" }, { value: "all", label: "All" }],
+	};
+	const { rerender } = render(<SegmentedControl {...props} />);
+	const group = screen.getByRole("radiogroup", { name: "Scope" });
+	expect(group.classList.contains("inno-ui-segmented-control--full-width")).toBe(false);
+
+	rerender(<SegmentedControl {...props} fullWidth />);
+	expect(group.classList.contains("inno-ui-segmented-control--full-width")).toBe(true);
+});
+
+it("renders sliding indicators for underline/pill Tabs and supports Delete/close without activating inactive tabs", async () => {
+	const onValueChange = vi.fn();
+	const onCloseSecond = vi.fn();
+	const { container, rerender } = renderWithTooltipProvider(
+		<Tabs
+			id="demo-tabs"
+			ariaLabel="Demo"
+			variant="underline"
+			value="first"
+			onValueChange={onValueChange}
+			items={[
+				{ value: "first", label: "First" },
+				{ value: "second", label: "Second", close: { label: "Close second", onClose: onCloseSecond } },
+			]}
+		/>,
+	);
+	expect(container.querySelector(".inno-ui-tabs__indicator")).toBeTruthy();
+	expect(container.querySelector(".inno-ui-tabs__pill-indicator")).toBeNull();
+
+	const secondTab = screen.getByRole("tab", { name: "Second" });
+	const closeBtn = secondTab.querySelector("[data-inno-tab-close]")!;
+	fireEvent.mouseDown(closeBtn);
+	fireEvent.click(closeBtn);
+	expect(onCloseSecond).toHaveBeenCalledTimes(1);
+	expect(onValueChange).not.toHaveBeenCalled();
+
+	fireEvent.keyDown(secondTab, { key: "Delete" });
+	expect(onCloseSecond).toHaveBeenCalledTimes(2);
+
+	const firstTab = screen.getByRole("tab", { name: "First" });
+	firstTab.focus();
+	fireEvent.keyDown(firstTab, { key: "ArrowRight" });
+	await waitFor(() => expect(document.activeElement).toBe(secondTab));
+	expect(onValueChange).toHaveBeenCalledWith("second");
+
+	rerender(
+		<Tabs
+			id="demo-tabs"
+			ariaLabel="Demo"
+			variant="pill"
+			value="first"
+			onValueChange={onValueChange}
+			items={[
+				{ value: "first", label: "First" },
+				{ value: "second", label: "Second" },
+			]}
+		/>,
+	);
+	expect(container.querySelector(".inno-ui-tabs__pill-indicator")).toBeTruthy();
+	expect(container.querySelector(".inno-ui-tabs__indicator")).toBeNull();
 });

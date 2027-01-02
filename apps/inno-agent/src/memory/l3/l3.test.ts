@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { indexAllSessions, indexSession } from "./indexer.js";
 import { formatRecallForPrompt, recall } from "./recall.js";
 import { openL3Store, segmentForFts, type L3Store } from "./sqlite-store.js";
@@ -272,5 +272,116 @@ describe.skipIf(!nodeSqliteFts5Available())("L3 store + recall (node:sqlite + FT
 		expect(store!.getIndexState("legacy")).toMatchObject({ indexVersion: 0, chunkCount: 1 });
 		store!.upsertChunk({ id: "new:0", sessionId: "new", role: "user", text: "needle migrated content", ts: 1, entryId: "entry" });
 		expect(store!.searchLexical("migrated")[0].entryId).toBe("entry");
+	});
+
+	it("indexAllSessions prunes orphaned indexed sessions deleted from disk", async () => {
+		const livePath = writeSession("live.jsonl", [messageEvent("user", "保留会话中的机器学习笔记")]);
+		const doomedPath = writeSession("doomed.jsonl", [messageEvent("user", "已删除会话中的秘密关键词")]);
+		await indexAllSessions(store!, sessionDir);
+		expect(store!.searchLexical("秘密关键词")).toHaveLength(1);
+
+		rmSync(doomedPath);
+		await indexAllSessions(store!, sessionDir);
+		expect(store!.searchLexical("秘密关键词")).toHaveLength(0);
+		expect(store!.getIndexState("doomed.jsonl")).toBeNull();
+		expect(store!.searchLexical("机器学习")).toHaveLength(1);
+		expect(livePath).toBeTruthy();
+	});
+
+	it("cleans up prior index entries when indexSession runs after file deletion", async () => {
+		const path = writeSession("deleted-race.jsonl", [messageEvent("user", "待删除会话里的独有检索词")]);
+		expect(await indexSession(store!, path)).toBe(1);
+		expect(store!.searchLexical("独有检索词")).toHaveLength(1);
+
+		rmSync(path);
+		expect(await indexSession(store!, path)).toBe(0);
+		expect(store!.searchLexical("独有检索词")).toHaveLength(0);
+		expect(store!.getIndexState("deleted-race.jsonl")).toBeNull();
+	});
+
+	it("does not prune a new session created while indexAllSessions is scanning", async () => {
+		writeSession("existing.jsonl", [messageEvent("user", "旧会话内容")]);
+		const origReplace = store!.replaceSessionAtomic.bind(store!);
+		let injected = false;
+		const spy = vi.spyOn(store!, "replaceSessionAtomic").mockImplementation((...args) => {
+			origReplace(...args);
+			if (!injected) {
+				injected = true;
+				writeSession("mid-scan.jsonl", [messageEvent("user", "扫描途中新建的会话内容")]);
+				origReplace(
+					"mid-scan.jsonl",
+					[{ id: "mid-scan.jsonl:0", sessionId: "mid-scan.jsonl", role: "user", text: "扫描途中新建的会话内容", ts: Date.now() }],
+					100,
+					Date.now(),
+					3,
+				);
+			}
+		});
+
+		try {
+			await indexAllSessions(store!, sessionDir);
+			expect(store!.searchLexical("扫描途中新建")).toHaveLength(1);
+			expect(store!.getIndexState("mid-scan.jsonl")).not.toBeNull();
+		} finally {
+			spy.mockRestore();
+		}
+	});
+
+	it("closes the raw SQLite handle when opening a corrupt memory database fails", async () => {
+		const corruptDir = mkdtempSync(join(tmpdir(), "inno-l3-corrupt-"));
+		writeFileSync(join(corruptDir, "memory.db"), "NOT_A_SQLITE_DB");
+		const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite") as {
+			DatabaseSync: { prototype: { close: () => void } };
+		};
+		const closeSpy = vi.spyOn(DatabaseSync.prototype, "close");
+		try {
+			await expect(openL3Store(corruptDir)).resolves.toBeNull();
+			expect(closeSpy).toHaveBeenCalledTimes(1);
+		} finally {
+			closeSpy.mockRestore();
+			rmSync(corruptDir, { recursive: true, force: true });
+		}
+	});
+
+	it("reindexes fully and drops abandoned chunks on an unmarked PI-native branch", async () => {
+		const path = writeSession("native-branch.jsonl", [
+			{ type: "session", version: 3, id: "s1", timestamp: "2026-08-01T10:00:00Z", cwd: sessionDir },
+			{ ...messageEvent("user", "question root"), id: "e1", parentId: null },
+			{ ...messageEvent("assistant", "answer root", "stop"), id: "e2", parentId: "e1" },
+			{ ...messageEvent("user", "abandoned oldbranchxyz"), id: "e3", parentId: "e2" },
+			{ ...messageEvent("assistant", "abandoned oldbranchxyz", "stop"), id: "e4", parentId: "e3" },
+		]);
+		await indexSession(store!, path);
+		expect(store!.searchLexical("oldbranchxyz")).toHaveLength(2);
+
+		writeFileSync(
+			path,
+			[
+				{ type: "session", version: 3, id: "s1", timestamp: "2026-08-01T10:00:00Z", cwd: sessionDir },
+				{ ...messageEvent("user", "question root"), id: "e1", parentId: null },
+				{ ...messageEvent("assistant", "answer root", "stop"), id: "e2", parentId: "e1" },
+				{ ...messageEvent("user", "abandoned oldbranchxyz"), id: "e3", parentId: "e2" },
+				{ ...messageEvent("assistant", "abandoned oldbranchxyz", "stop"), id: "e4", parentId: "e3" },
+				{ ...messageEvent("user", "chosen newbranchabc"), id: "e5", parentId: "e2" },
+				{ ...messageEvent("assistant", "chosen newbranchabc", "stop"), id: "e6", parentId: "e5" },
+			].map((l) => JSON.stringify(l)).join("\n") + "\n",
+			"utf-8",
+		);
+		await indexSession(store!, path);
+		expect(store!.searchLexical("oldbranchxyz")).toHaveLength(0);
+		expect(store!.searchLexical("newbranchabc")).toHaveLength(2);
+	});
+
+	it("preserves the original error when SQLite auto-rolls back inside replaceSessionAtomic", () => {
+		const rawDb = (store as unknown as { db: { exec: (sql: string) => void } }).db;
+		rawDb.exec("CREATE TRIGGER auto_rb BEFORE INSERT ON chunks BEGIN SELECT RAISE(ROLLBACK, 'simulated_auto_rollback'); END;");
+		expect(() => store!.replaceSessionAtomic(
+			"rb.jsonl",
+			[{ id: "rb.jsonl:0", sessionId: "rb.jsonl", role: "user", text: "hello world", ts: 1 }],
+			10,
+			1,
+			3,
+			"e1",
+		)).toThrow("simulated_auto_rollback");
 	});
 });

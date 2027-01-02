@@ -1,6 +1,6 @@
 export type PluginCategory = "office" | "agent";
-export type PluginActivation = "immediate" | "restart";
-export type PluginRuntimeKind = "local-engine" | "builtin-editor" | "agent-extension";
+type PluginActivation = "immediate" | "session-reload" | "restart";
+type PluginRuntimeKind = "local-engine" | "builtin-editor" | "agent-extension";
 
 export type PluginId =
 	| "office-engine"
@@ -8,11 +8,12 @@ export type PluginId =
 	| "xlsx-editor"
 	| "pptx-editor"
 	| "computer-use"
-	| "codemode";
+	| "codemode"
+	| "generative-ui";
 
-export type OfficeEngineSource = "env" | "configured" | "managed" | "bundled" | "staged" | "system" | "path";
+type OfficeEngineSource = "env" | "configured" | "managed" | "bundled" | "staged" | "system" | "path";
 
-export type LibreOfficeInstallStage =
+type LibreOfficeInstallStage =
 	| "idle"
 	| "downloading"
 	| "extracting"
@@ -42,12 +43,18 @@ export interface OfficeEngineInspection {
 	reason?: string;
 }
 
-export interface PluginSourceMeta {
+interface PluginSourceMeta {
 	project: string;
 	author: string;
 	website: string;
 	license: string;
 	version?: string;
+}
+
+export interface GenerativeUiCapabilities {
+	htmlView: boolean;
+	externalMedia: boolean;
+	forms: boolean;
 }
 
 export interface PluginDescriptor {
@@ -66,6 +73,7 @@ export interface PluginDescriptor {
 		officeInstallProgress?: LibreOfficeInstallProgress;
 		computerUseExplicit?: boolean | null;
 		isDesktop?: boolean;
+		generativeUiCapabilities?: GenerativeUiCapabilities;
 	};
 }
 
@@ -77,4 +85,5 @@ export interface PluginsOverviewResponse {
 export interface UpdatePluginPayload {
 	enabled?: boolean;
 	path?: string | null;
+	capabilities?: Partial<GenerativeUiCapabilities>;
 }

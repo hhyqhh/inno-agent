@@ -1,24 +1,25 @@
+import { join, resolve } from "node:path";
 import type { ScheduledJob } from "./types.js";
 import type { JobStore } from "./job-store.js";
 import type { ChannelNotificationCard, ChannelRegistry } from "../channels/channel.js";
+import type { ExecutionLane } from "../agent/prompt-queue.js";
+import { getTurnOrchestrator, type TrackedTurnHooks } from "../agent/turn-orchestrator.js";
 import {
-	appendAssistantNotification,
-	appendAssistantNotificationInSession,
-	getCurrentSessionChannelHint,
-	runPromptInSession,
-	runPromptStreamingInSession,
-	runPromptSerialized,
-	type StreamEventCallback,
+	createEmptySessionFile,
+	getSessionDir,
 } from "../agent/pi-runner.js";
+import type { SessionStreamState } from "../chat/stream-registry.js";
 import { computeNextRunAt, isOneShotCron } from "./cron-utils.js";
 import { randomUUID } from "node:crypto";
-import { logger } from "../logger.js";
-import { occurrenceIdFor, type CheckInOccurrence, type CheckInStatus, type CheckInStorePort } from "../shared/checkin-contract.js";
+import { logger, runWithLogContext } from "../logger.js";
+import { telemetry } from "../telemetry/local-telemetry.js";
+import { occurrenceIdFor, resolveSlotReferenceDate, type CheckInOccurrence, type CheckInStatus, type CheckInStorePort } from "../shared/checkin-contract.js";
 import { registerJobExecutor } from "./scheduler-tools.js";
 
 export interface JobRunResult {
 	jobId: string;
 	success: boolean;
+	aborted?: boolean;
 	output?: string;
 	error?: string;
 	pushedToChannel?: string;
@@ -31,18 +32,32 @@ export type JobRunTrigger = "scheduled" | "manual" | "api";
 export interface JobExecutionOptions {
 	/** Explicit session target for a manual run initiated from the Web UI. */
 	sessionPath?: string;
-	/** Forward model events to a caller-owned stream for live UI updates. */
-	onEvent?: StreamEventCallback;
-	/** Optional turn token propagated to pi-runner when streaming. */
-	turnToken?: string;
-	/** Invoked once the run actually acquires the pi-runner queue slot. */
-	onStart?: () => void | Promise<void>;
-	/** Invoked before the run releases the pi-runner queue slot. */
-	onFinish?: () => void | Promise<void>;
 	/** Explicit daily plan slot selected by the check-in UI. */
 	occurrenceId?: string;
 	/** Scheduled instant used to derive a daily plan slot. */
 	scheduledAt?: string;
+	/** Explicit execution lane (manual runs use `"interactive"`, cron uses `"background"`). */
+	lane?: ExecutionLane;
+	/** Whether interactive question/permission bridges should bind for this turn. */
+	interactiveUi?: boolean;
+	/** Conflict handling when targeting a session (`"wait"` for cron, `"reject"` for manual API runs). */
+	conflictPolicy?: "reject" | "wait";
+	/** Pre-prepared `StreamRegistry` state owned by an HTTP SSE route before streaming starts. */
+	preparedState?: SessionStreamState;
+	/** Optional lifecycle hooks (e.g. shared chat baseline, trace, and workspace monitor hooks). */
+	hooks?: TrackedTurnHooks;
+}
+
+export type JobSessionCreator = (job: ScheduledJob) => Promise<string>;
+let configuredJobSessionCreator: JobSessionCreator | null = null;
+
+/**
+ * Register the server-owned session allocator for non-reminder scheduled runs
+ * so newly created sessions inherit workspace bindings and `"scheduler"` origin
+ * without coupling `scheduler/` to `server/` or `workspace/`.
+ */
+export function configureJobSessionCreator(creator: JobSessionCreator | null): void {
+	configuredJobSessionCreator = creator;
 }
 
 /**
@@ -60,17 +75,32 @@ export async function executeJob(
 	options?: JobExecutionOptions,
 ): Promise<JobRunResult> {
 	const runId = `run_${randomUUID().slice(0, 8)}`;
+	return runWithLogContext(
+		{ runId, ...(job.channel ? { channel: job.channel } : {}) },
+		() => telemetry.startSpan(
+			{ name: "scheduler.job", attributes: { jobId: job.id, trigger } },
+			async () => {
 	const startedAt = new Date();
 	const isCheckInReminder = job.taskType === "check_in_reminder";
 	const isReminderJob = job.taskType === "push_reminder" || isCheckInReminder;
-	const oneShot = isReminderJob && (Boolean(job.runAt) || isOneShotCron(job.cron));
+	// One-shot semantics cover both reminders and learning tasks; failed learning
+	// jobs stay enabled so the user can retry today, while settled runs disable.
+	const oneShot = Boolean(job.runAt) || isOneShotCron(job.cron);
+	const disableOnFailure = oneShot && isReminderJob;
 	const requestedOccurrenceId = options?.occurrenceId
 		?? (options?.scheduledAt ? occurrenceIdFor(job.id, options.scheduledAt) : undefined);
+	// Post-midnight follow-up reminders execute under the original day's slot ID;
+	// resolve against that slot's date (within ±24h) rather than `startedAt`.
+	const explicitScheduledDate = options?.scheduledAt ? new Date(options.scheduledAt) : undefined;
+	const slotReferenceDate = (explicitScheduledDate && Number.isFinite(explicitScheduledDate.getTime())
+		? explicitScheduledDate
+		: (requestedOccurrenceId ? resolveSlotReferenceDate(requestedOccurrenceId, startedAt) : undefined))
+		?? startedAt;
 	const requestedOccurrence = !isReminderJob && checkInStore && requestedOccurrenceId
-		? checkInStore.getOccurrence(job.id, requestedOccurrenceId, startedAt)
+		? checkInStore.getOccurrence(job.id, requestedOccurrenceId, slotReferenceDate)
 		: undefined;
 	const checkInOccurrence = !isReminderJob && checkInStore
-		? checkInStore.resolveOccurrence(job.id, requestedOccurrenceId, startedAt)
+		? checkInStore.resolveOccurrence(job.id, requestedOccurrenceId, slotReferenceDate)
 		: undefined;
 	// A selected slot must still belong to today's live plan. The route also
 	// validates this before execution, but keeping the guard here prevents an
@@ -124,9 +154,6 @@ export async function executeJob(
 				outputPreview: output,
 				trigger,
 			});
-			if (options?.sessionPath) {
-				await appendAssistantNotificationInSession(options.sessionPath, output);
-			}
 			await jobStore.mutate(job.id, (current) => ({
 				lastRunAt: finishedAt.toISOString(),
 				lastStatus: "skipped",
@@ -138,34 +165,101 @@ export async function executeJob(
 		return { jobId: job.id, runId, success: true, output };
 	}
 
-	const streamLifecycle = options?.onEvent && (options.onStart || options.onFinish || options.turnToken)
-			? {
-				token: options.turnToken,
-				onStart: options.onStart,
-				onFinish: async () => { await options.onFinish?.(); },
-				onFinalizeFailure: async () => { await options.onFinish?.(); },
-			}
-			: undefined;
+	// Reminder jobs never write to chat sessions (they deliver via external
+	// channels or the persistent in-app banner store), so only resolve a session
+	// path for agent-executed tasks.
+	const resolveScheduledSessionPath = async (): Promise<string> => {
+		if (options?.sessionPath) return options.sessionPath;
+		if (configuredJobSessionCreator) return configuredJobSessionCreator(job);
+		const sessionId = await createEmptySessionFile();
+		const sessionDir = typeof getSessionDir === "function" ? getSessionDir() : "";
+		return sessionDir ? resolve(join(sessionDir, sessionId)) : sessionId;
+	};
 
-	const output = job.taskType === "push_reminder"
-			? formatReminderOutput(job.prompt)
-			: isCheckInReminder
-				? formatCheckInReminderOutput(job.prompt)
-			: options?.sessionPath
-				? options.onEvent
-					? await runPromptStreamingInSession(options.sessionPath, job.prompt, options.onEvent, undefined, streamLifecycle)
-					: await runPromptInSession(options.sessionPath, job.prompt)
-				: await runPromptSerialized(job.prompt);
-		if (isReminderJob) {
-			if (options?.sessionPath) await appendAssistantNotificationInSession(options.sessionPath, output);
-			else appendAssistantNotification(output);
+	const targetSessionPath = isReminderJob ? undefined : await resolveScheduledSessionPath();
+
+	let output = "";
+	let abortedReason: string | undefined;
+	if (job.taskType === "push_reminder") {
+		output = formatReminderOutput(job.prompt);
+	} else if (isCheckInReminder) {
+		output = formatCheckInReminderOutput(job.prompt);
+	} else {
+		const turnResult = await getTurnOrchestrator().runManagedTurnResult({
+			source: "scheduler",
+			lane: options?.lane,
+			sessionPath: targetSessionPath!,
+			prompt: job.prompt,
+			workspaceId: job.workspaceId ?? undefined,
+			interactiveUi: options?.interactiveUi,
+			conflictPolicy: options?.conflictPolicy,
+			preparedState: options?.preparedState,
+			hooks: options?.hooks,
+		});
+		output = turnResult.output;
+		if (turnResult.status === "aborted") {
+			abortedReason = turnResult.reason || "cancelled";
+		} else if (turnResult.status === "error") {
+			throw turnResult.error instanceof Error
+				? turnResult.error
+				: new Error(String(turnResult.error || "Job turn failed"));
 		}
+	}
+
+	if (abortedReason !== undefined) {
+		const finishedAt = new Date();
+		const isUserStop = abortedReason === "cancelled"
+			|| abortedReason === "job_aborted"
+			|| abortedReason === "cancelled_before_start"
+			|| abortedReason === "turn_aborted";
+		const error = isUserStop ? "Stopped by user" : `Job aborted: ${abortedReason}`;
+		logger.info({ jobId: job.id, runId, trigger, reason: abortedReason }, "Job run aborted");
+		jobStore.appendRun({
+			id: runId,
+			jobId: job.id,
+			jobName: job.name,
+			...checkInRunFields(checkInOccurrence),
+			status: "error",
+			startedAt: startedAt.toISOString(),
+			finishedAt: finishedAt.toISOString(),
+			durationMs: finishedAt.getTime() - startedAt.getTime(),
+			...(output ? { outputPreview: output.slice(0, 1000) } : {}),
+			error,
+			trigger,
+		});
+		const checkInStatus = await reconcileCheckIn(
+			checkInStore,
+			checkInOccurrence,
+			runId,
+			"error",
+			finishedAt,
+			error,
+		);
+		await jobStore.mutate(job.id, (current) => ({
+			lastRunAt: finishedAt.toISOString(),
+			lastStatus: "error",
+			lastError: error,
+			// Keep interrupted non-reminder one-shot jobs enabled so users can retry.
+			enabled: disableOnFailure && current.runAt === job.runAt && current.cron === job.cron ? false : current.enabled,
+			runCount: current.runCount + 1,
+			failureCount: current.failureCount + 1,
+		}));
+		return {
+			jobId: job.id,
+			runId,
+			success: false,
+			aborted: true,
+			output,
+			error,
+			checkInStatus,
+		};
+	}
 
 		let pushedToChannel: string | undefined;
 		let pushSkippedReason: string | undefined;
 		const target = job.channel ? (job.target ?? channelRegistry.getDefaultTarget(job.channel)) : undefined;
 		if (job.delivery === "in_app") {
-			// The conversation notification above is the configured destination.
+			// Delivered via the persistent in-app reminder banner below.
 		} else if (job.channel && target) {
 			const channel = channelRegistry.get(job.channel);
 			if (channel) {
@@ -220,6 +314,20 @@ export async function executeJob(
 				},
 			);
 			if (notified) pushedToChannel = notified;
+		}
+
+		// Persist an in-app banner for pure in-app reminders (or reminders without
+		// a configured external channel). External pushes that succeeded do not
+		// duplicate into the in-app banner.
+		if (isReminderJob && (job.delivery === "in_app" || (!pushedToChannel && !job.channel))) {
+			const reminderTaskType = isCheckInReminder ? "check_in_reminder" : "push_reminder";
+			await jobStore.inAppReminders.upsertAsync({
+				jobId: job.id,
+				jobName: job.name || (isCheckInReminder ? "今日学习打卡提醒" : "定时提醒"),
+				taskType: reminderTaskType,
+				body: output,
+			});
+			logger.info({ jobId: job.id, runId, taskType: reminderTaskType }, "In-app reminder persisted");
 		}
 
 		// For reminder jobs with an explicitly configured channel, delivery is
@@ -288,7 +396,7 @@ export async function executeJob(
 		// after that slot rather than after the wall-clock completion time.
 		// This keeps a daily 21:00 task from showing 21:00 today after an
 		// early manual completion at (for example) 16:52.
-		const nextRunAt = checkInOccurrence
+		const nextRunAt = !oneShot && checkInOccurrence
 			? computeNextRunAt(job.cron, job.timezone, new Date(checkInOccurrence.scheduledAt))
 			: undefined;
 		await jobStore.mutate(job.id, (current) => ({
@@ -330,36 +438,51 @@ export async function executeJob(
 			);
 		}
 		const finishedAt = new Date();
-		jobStore.appendRun({
-			id: runId,
-			jobId: job.id,
-			jobName: job.name,
-			...checkInRunFields(checkInOccurrence),
-			status: "error",
-			startedAt: startedAt.toISOString(),
-			finishedAt: finishedAt.toISOString(),
-			durationMs: finishedAt.getTime() - startedAt.getTime(),
-			error,
-			trigger,
-		});
-		const checkInStatus = await reconcileCheckIn(
-			checkInStore,
-			checkInOccurrence,
-			runId,
-			"error",
-			finishedAt,
-			error,
-		);
-		await jobStore.mutate(job.id, (current) => ({
-			lastRunAt: finishedAt.toISOString(),
-			lastStatus: "error",
-			lastError: error,
-			enabled: oneShot && current.runAt === job.runAt && current.cron === job.cron ? false : current.enabled,
-			runCount: current.runCount + 1,
-			failureCount: current.failureCount + 1,
-		}));
+		let finalizedJobStatus = false;
+		let checkInStatus: Awaited<ReturnType<typeof reconcileCheckIn>> | undefined;
+		try {
+			jobStore.appendRun({
+				id: runId,
+				jobId: job.id,
+				jobName: job.name,
+				...checkInRunFields(checkInOccurrence),
+				status: "error",
+				startedAt: startedAt.toISOString(),
+				finishedAt: finishedAt.toISOString(),
+				durationMs: finishedAt.getTime() - startedAt.getTime(),
+				error,
+				trigger,
+			});
+			checkInStatus = await reconcileCheckIn(
+				checkInStore,
+				checkInOccurrence,
+				runId,
+				"error",
+				finishedAt,
+				error,
+			);
+		} finally {
+			try {
+				await jobStore.mutate(job.id, (current) => ({
+					lastRunAt: finishedAt.toISOString(),
+					lastStatus: "error",
+					lastError: error,
+					enabled: disableOnFailure && current.runAt === job.runAt && current.cron === job.cron ? false : current.enabled,
+					runCount: current.runCount + 1,
+					failureCount: current.failureCount + 1,
+				}));
+				finalizedJobStatus = true;
+			} catch (mutateErr) {
+				logger.warn({ err: mutateErr, jobId: job.id, runId }, "Failed to clear running job status after error");
+			}
+		}
+		if (!finalizedJobStatus) {
+			logger.warn({ jobId: job.id, runId }, "Job status mutation did not complete cleanly after error");
+		}
 		return { jobId: job.id, runId, success: false, error, checkInStatus };
 	}
+		}),
+	);
 }
 
 function checkInRunFields(occurrence: CheckInOccurrence | undefined): Pick<JobRunResult, never> & { occurrenceId?: string; scheduledAt?: string } {
@@ -377,7 +500,8 @@ async function skipCompletedScheduledOccurrence(
 	const startedAt = new Date();
 	const finishedAt = new Date();
 	const output = "计划时段已完成，跳过重复执行。";
-	const nextRunAt = computeNextRunAt(job.cron, job.timezone, new Date(occurrence.scheduledAt));
+	const oneShot = Boolean(job.runAt) || isOneShotCron(job.cron);
+	const nextRunAt = oneShot ? undefined : computeNextRunAt(job.cron, job.timezone, new Date(occurrence.scheduledAt));
 	jobStore.appendRun({
 		id: runId,
 		jobId: job.id,
@@ -394,6 +518,7 @@ async function skipCompletedScheduledOccurrence(
 		lastRunAt: finishedAt.toISOString(),
 		lastStatus: "skipped",
 		lastError: undefined,
+		enabled: oneShot && current.runAt === job.runAt && current.cron === job.cron ? false : current.enabled,
 		runCount: current.runCount + 1,
 		...(nextRunAt ? { nextRunAt } : {}),
 	}));
@@ -439,22 +564,27 @@ function formatReminderOutput(prompt: string): string {
 		.trim() || trimmed;
 }
 
+const LEGACY_CHECK_IN_REMINDER_PROMPTS = new Set([
+	"检查今日学习打卡状态，若未完成则发送温和提醒。",
+	"Check today's study check-in status and send a gentle reminder if incomplete.",
+]);
+
 function formatCheckInReminderOutput(prompt: string): string {
 	const trimmed = prompt.trim();
-	return trimmed || "今天还有学习任务未完成。完成今日计划后，学习打卡会自动完成。";
+	// Map legacy instruction-style preset prompts to user-facing reminder text
+	// because check_in_reminder delivers directly without invoking the LLM.
+	if (!trimmed || LEGACY_CHECK_IN_REMINDER_PROMPTS.has(trimmed)) {
+		return "今日学习打卡尚未完成，记得抽空完成学习计划。";
+	}
+	return trimmed;
 }
 
 function inferChannel(job: ScheduledJob, channelRegistry: ChannelRegistry): ScheduledJob["channel"] | undefined {
 	if (job.delivery === "in_app") return undefined;
 	if (job.channel) return job.channel;
 	if (job.taskType === "push_reminder") {
-		const hinted = getCurrentSessionChannelHint();
-		if (hinted !== "unknown" && hinted !== "web" && hinted !== "cli" && hinted !== "scheduler") {
-			const ch = hinted as ScheduledJob["channel"];
-			if (ch && channelRegistry.get(ch)) return ch;
-		}
 		// Fallback: any channel with a default target
-		for (const name of ["feishu", "wechat", "qq"] as const) {
+		for (const name of ["feishu", "wechat", "qq", "wecom"] as const) {
 			if (channelRegistry.getDefaultTarget(name)) return name;
 		}
 	}
@@ -474,7 +604,7 @@ export async function pushThroughDefaultChannel(
 	scope: { jobId: string; runId: string },
 	card?: ChannelNotificationCard,
 ): Promise<string | undefined> {
-	for (const name of ["feishu", "wechat", "qq"] as const) {
+	for (const name of ["feishu", "wechat", "qq", "wecom"] as const) {
 		const channel = channelRegistry.get(name);
 		const target = channelRegistry.getDefaultTarget(name);
 		if (!channel || !target) continue;

@@ -1,8 +1,9 @@
+import { observePanelPosition } from "../hooks.js";
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { X } from "lucide-react";
+import { ArrowUpDown, Gauge, Timer, X, Zap } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import { Tooltip, useTooltipDelay } from "../ui/index.js";
+import { IconButton, Tooltip, useTooltipDelay } from "../ui/index.js";
 import { useContextUsage } from "./useContextUsage.js";
 
 export function formatContextTokens(value: number): string {
@@ -11,11 +12,30 @@ export function formatContextTokens(value: number): string {
 	return String(Math.round(value));
 }
 
+export function formatLatencyMs(ms: number): string {
+	if (ms >= 10_000) return `${(ms / 1_000).toFixed(1)}s`;
+	if (ms >= 1_000) return `${(ms / 1_000).toFixed(2).replace(/0$/, "")}s`;
+	return `${Math.round(ms)}ms`;
+}
+
+export function formatTokensPerSec(rate: number): string {
+	if (rate >= 100) return String(Math.round(rate));
+	return rate.toFixed(1);
+}
+
 function formatSummaryTokens(value: number): string {
 	if (value >= 1_000_000) return `${Math.round(value / 1_000_000)}M`;
 	if (value >= 1_000) return `${Math.round(value / 1_000)}k`;
 	return String(Math.round(value));
 }
+
+const CONTEXT_CATEGORY_BG: Record<string, string> = {
+	system: "bg-[#08b99a]",
+	tools: "bg-[#e9b563]",
+	messages: "bg-[#8657ff]",
+	mcp: "bg-[#27c4d8]",
+	skills: "bg-[#5383ff]",
+};
 
 /** Mount with a session/model key so an old session's numbers can never flash. */
 export function ContextUsage({ sessionId, streaming, revision, modelKey, activating = false }: { sessionId: string; streaming: boolean; revision: string; modelKey?: string; activating?: boolean }) {
@@ -99,7 +119,7 @@ export function ContextUsage({ sessionId, streaming, revision, modelKey, activat
 			const viewportWidth = view?.width ?? window.innerWidth;
 			const width = Math.min(open ? 336 : known ? 240 : 180, viewportWidth - 16);
 			const maxHeight = Math.max(0, (view?.height ?? window.innerHeight) - 16);
-			const height = Math.min(panel.current?.offsetHeight || (open ? 380 : 40), maxHeight);
+			const height = Math.min(panel.current?.offsetHeight || (open ? 480 : 40), maxHeight);
 			const maxTop = viewportTop + maxHeight + 8 - height;
 			const above = rect.top - height - 10;
 			const maxLeft = viewportLeft + viewportWidth - width - 8;
@@ -113,19 +133,7 @@ export function ContextUsage({ sessionId, streaming, revision, modelKey, activat
 			});
 		};
 		update();
-		const observer = new ResizeObserver(update);
-		if (panel.current) observer.observe(panel.current);
-		window.addEventListener("resize", update);
-		window.addEventListener("scroll", update, true);
-		window.visualViewport?.addEventListener("resize", update);
-		window.visualViewport?.addEventListener("scroll", update);
-		return () => {
-			observer.disconnect();
-			window.removeEventListener("resize", update);
-			window.removeEventListener("scroll", update, true);
-			window.visualViewport?.removeEventListener("resize", update);
-			window.visualViewport?.removeEventListener("scroll", update);
-		};
+		return observePanelPosition(update, [panel.current, trigger.current], true);
 	}, [open, hint, known]);
 
 	useEffect(() => {
@@ -148,8 +156,56 @@ export function ContextUsage({ sessionId, streaming, revision, modelKey, activat
 	}, [open]);
 
 	const fill = known ? Math.max(0, Math.min(100, percent)) : 0;
+	const cache = data?.status === "ready" ? data.cache : undefined;
+	const speed = data?.status === "ready" ? data.speed : undefined;
+	const hasMetrics = Boolean(known && (cache || speed));
+	const cacheHit = cache?.hitPercent ?? null;
+	const latestCacheHit = cache?.latestHitPercent ?? null;
+	const cacheTone = cacheHit === null ? "muted" : cacheHit >= 70 ? "good" : cacheHit < 30 ? "warn" : "neutral";
+	const totalInputAll = cache ? cache.inputTokens + cache.readTokens + cache.writeTokens : 0;
+	const totalCumulative = cache ? totalInputAll + cache.outputTokens : 0;
+
+	const tooltipPerfParts: string[] = [];
+	if (cacheHit !== null) {
+		tooltipPerfParts.push(t("contextUsage.tooltipCache", { percent: `${cacheHit.toFixed(1)}%` }));
+	}
+	if (speed?.latestTokensPerSec != null) {
+		tooltipPerfParts.push(t("contextUsage.tooltipSpeed", { speed: formatTokensPerSec(speed.latestTokensPerSec) }));
+	}
+	const tooltipPerfLine = tooltipPerfParts.join(" · ");
+
+	// Only render token breakdown tooltip when cache telemetry was actually reported;
+	// otherwise let the Tooltip fall back to `noCacheReported`.
+	const cacheTooltipText = cache && cacheHit !== null
+		? t("contextUsage.metrics.cacheDetail", {
+			read: cache.readTokens.toLocaleString(),
+			write: cache.writeTokens.toLocaleString(),
+			fresh: cache.inputTokens.toLocaleString(),
+		})
+		: "";
+	const cumulativeTooltipText = cache
+		? t("contextUsage.metrics.cumulativeDetail", {
+			input: totalInputAll.toLocaleString(),
+			cached: cache.readTokens.toLocaleString(),
+			output: cache.outputTokens.toLocaleString(),
+		})
+		: "";
+
+	const cachePrimaryToneClass =
+		cacheTone === "good"
+			? "font-semibold text-inno-success"
+			: cacheTone === "warn"
+				? "font-semibold text-inno-warning"
+				: cacheTone === "muted"
+					? "font-normal text-inno-text-subtle"
+					: "font-medium text-inno-text";
+
 	return <>
-		<button ref={trigger} type="button" className="inno-context-trigger" aria-label={`${t("contextUsage.title")} · ${summary}`}
+		<button
+			ref={trigger}
+			type="button"
+			className="inno-context-trigger inline-flex items-center justify-center shrink-0 w-9 h-9 border-0 rounded-full bg-transparent text-inno-text-muted cursor-pointer transition-[background-color,color] duration-[120ms] ease-out motion-reduce:transition-none focus-visible:outline-2 focus-visible:outline-inno-accent focus-visible:outline-offset-2 active:bg-[radial-gradient(circle_14px,var(--inno-surface-muted)_0_100%,transparent_100%)] [@media(hover:hover)_and_(pointer:fine)]:hover:bg-[radial-gradient(circle_14px,var(--inno-surface-muted)_0_100%,transparent_100%)] [@media(hover:hover)_and_(pointer:fine)]:hover:text-inno-text"
+			aria-label={`${t("contextUsage.title")} · ${summary}`}
 			aria-haspopup={known ? "dialog" : undefined} aria-expanded={known ? open : undefined} aria-controls={open ? id : undefined}
 			onClick={handleClick} onMouseEnter={scheduleHint} onMouseLeave={hideHint}
 			onFocus={() => {
@@ -166,21 +222,117 @@ export function ContextUsage({ sessionId, streaming, revision, modelKey, activat
 					strokeWidth="2.5" strokeLinecap="round" pathLength="100" strokeDasharray={`${fill} 100`} transform="rotate(-90 12 12)" opacity={fill ? 1 : 0} />
 			</svg>
 		</button>
-		{(open || hint) && createPortal(open ? <div ref={panel} id={id} role="dialog" aria-labelledby={`${id}-title`} className="inno-popover-surface inno-context-panel" data-side={side} style={position}>
-			<div className="inno-context-header"><h3 id={`${id}-title`}>{t("contextUsage.title")}</h3>
-				<button ref={closeButton} type="button" className="inno-context-close" aria-label={t("contextUsage.close")} onClick={close}><X size={18} /></button>
+		{(open || hint) && createPortal(open ? <div ref={panel} id={id} role="dialog" aria-labelledby={`${id}-title`} className="inno-popover-surface border border-inno-border rounded-xl bg-inno-bg shadow-inno-soft text-inno-text inno-context-panel inno-stable-scroll fixed z-[180] box-border overflow-auto p-[18px] origin-bottom data-[side=bottom]:origin-top" data-side={side} style={position}>
+			<div className="inno-context-header flex items-center justify-between gap-3 mb-3">
+				<h3 id={`${id}-title`} className="m-0 text-sm font-medium text-inno-text">{t("contextUsage.title")}</h3>
+				<IconButton ref={closeButton} size="xs" shape="pill" className="inno-context-close -mr-1.5" aria-label={t("contextUsage.close")} onClick={close}><X size={18} /></IconButton>
 			</div>
-			<div className="inno-context-total"><strong>{percentage}</strong><span>{known ? t("contextUsage.used", { amount }) : t(`contextUsage.${status}`)}</span></div>
-			<div className="inno-context-bar" role="meter" aria-label={t("contextUsage.title")} aria-valuemin={0} aria-valuemax={100}
+			<div className="inno-context-total flex flex-wrap items-baseline gap-2.5 tabular-nums">
+				<strong className="text-[calc(var(--inno-ui-font-size)*2+2px)] leading-[1.2] font-semibold tracking-[-1px]">{percentage}</strong>
+				<span className="text-inno-text-muted text-xs">{known ? t("contextUsage.used", { amount }) : t(`contextUsage.${status}`)}</span>
+			</div>
+			<div className="inno-context-bar flex h-2 mt-3 overflow-hidden rounded-full bg-inno-surface-muted [&>span]:shrink-0 [&>span+span]:shadow-[-1px_0_0_var(--inno-surface)]" role="meter" aria-label={t("contextUsage.title")} aria-valuemin={0} aria-valuemax={100}
 				aria-valuenow={known ? fill : undefined} aria-valuetext={summary}>
-				{known && data?.breakdown.map((part) => <span key={part.id} className={`inno-context-color-${part.id}`}
+				{known && data?.breakdown.map((part) => <span key={part.id} className={`inno-context-color-${part.id} ${CONTEXT_CATEGORY_BG[part.id] ?? ""}`}
 					style={{ width: `${part.percent * (percent > 100 ? 100 / percent : 1)}%` }} />)}
 			</div>
-			{known && <ul className="inno-context-breakdown">{data?.breakdown.map((part) => <li key={part.id}>
-				<span className={`inno-context-dot inno-context-color-${part.id}`} /><span>{t(`contextUsage.categories.${part.id}`)}</span>
-				<Tooltip label={`${part.tokens.toLocaleString()} tokens`} tier="passive"><span className="inno-context-part-value">{part.percent.toFixed(1)}%</span></Tooltip>
+			{known && <ul className="inno-context-breakdown list-none p-0 mt-3.5 mb-0">{data?.breakdown.map((part) => <li key={part.id} className="flex items-center gap-2.5 py-[5px] text-sm">
+				<span className={`inno-context-dot inno-context-color-${part.id} w-2 h-2 rounded-full shrink-0 ${CONTEXT_CATEGORY_BG[part.id] ?? ""}`} /><span>{t(`contextUsage.categories.${part.id}`)}</span>
+				<Tooltip label={`${part.tokens.toLocaleString()} tokens`} tier="passive"><span className="inno-context-part-value ml-auto text-inno-text-muted tabular-nums">{part.percent.toFixed(1)}%</span></Tooltip>
 			</li>)}</ul>}
-			<p className="inno-context-note">{known ? t(data?.source === "estimated" ? "contextUsage.estimatedNote" : "contextUsage.note") : t("contextUsage.unknownNote")}</p>
-		</div> : <div ref={panel} role="tooltip" className="inno-context-tooltip" style={position}>{summary}</div>, document.body)}
+			{hasMetrics && <section className="inno-context-metrics mt-3 pt-3 border-t border-inno-border" aria-labelledby={`${id}-metrics-title`}>
+				<div className="inno-context-metrics-head flex items-center justify-between gap-2 mb-2">
+					<h3 id={`${id}-metrics-title`} className="m-0 text-sm font-medium text-inno-text">{t("contextUsage.metrics.sectionTitle")}</h3>
+					{cache && cache.turns > 0 && <span className="inno-context-metrics-turns text-inno-micro font-normal text-inno-text-subtle tabular-nums">{t("contextUsage.metrics.turns", { count: cache.turns })}</span>}
+				</div>
+				<ul className="inno-context-metrics-list list-none m-0 p-0">
+					<li className="inno-context-metric-row flex items-center justify-between gap-2.5 py-[5px] text-sm" data-tone={cacheTone}>
+						<span className="inno-context-metric-label inline-flex items-center gap-2 min-w-0 text-inno-text">
+							<Zap size={13} className="shrink-0 text-inno-text-subtle" aria-hidden="true" />
+							<span>{t("contextUsage.metrics.cacheHit")}</span>
+						</span>
+						<Tooltip label={cacheTooltipText || t("contextUsage.metrics.noCacheReported")} tier="passive">
+							<span className="inno-context-metric-values inline-flex items-baseline gap-1.5 ml-auto tabular-nums whitespace-nowrap">
+								<span className={`inno-context-metric-primary text-sm ${cachePrimaryToneClass}`}>
+									{cacheHit !== null ? `${cacheHit.toFixed(1)}%` : "—"}
+								</span>
+								{latestCacheHit !== null && <span className="inno-context-metric-secondary text-inno-micro text-inno-text-subtle">
+									{t("contextUsage.metrics.latestHit", { percent: `${latestCacheHit.toFixed(1)}%` })}
+								</span>}
+							</span>
+						</Tooltip>
+					</li>
+
+					<li className="inno-context-metric-row flex items-center justify-between gap-2.5 py-[5px] text-sm">
+						<span className="inno-context-metric-label inline-flex items-center gap-2 min-w-0 text-inno-text">
+							<Gauge size={13} className="shrink-0 text-inno-text-subtle" aria-hidden="true" />
+							<span>{t("contextUsage.metrics.outputSpeed")}</span>
+						</span>
+						<Tooltip label={speed?.latestTokensPerSec == null ? t("contextUsage.metrics.awaitingNext") : ""} tier="passive" disabled={speed?.latestTokensPerSec != null}>
+							<span className="inno-context-metric-values inline-flex items-baseline gap-1.5 ml-auto tabular-nums whitespace-nowrap">
+								{speed?.latestTokensPerSec != null ? <>
+									<span className="inno-context-metric-primary text-sm font-medium text-inno-text">
+										{formatTokensPerSec(speed.latestTokensPerSec)}
+										<span className="inno-context-metric-unit text-inno-micro font-normal text-inno-text-muted"> tok/s</span>
+									</span>
+									{speed.avgTokensPerSec != null && speed.samples > 1 && <span className="inno-context-metric-secondary text-inno-micro text-inno-text-subtle">
+										{t("contextUsage.metrics.avgSpeed", { speed: formatTokensPerSec(speed.avgTokensPerSec) })}
+									</span>}
+								</> : <span className="inno-context-metric-primary inno-context-metric-empty text-sm font-normal text-inno-text-subtle">—</span>}
+							</span>
+						</Tooltip>
+					</li>
+
+					<li className="inno-context-metric-row flex items-center justify-between gap-2.5 py-[5px] text-sm">
+						<span className="inno-context-metric-label inline-flex items-center gap-2 min-w-0 text-inno-text">
+							<Timer size={13} className="shrink-0 text-inno-text-subtle" aria-hidden="true" />
+							<span>{t("contextUsage.metrics.ttft")}</span>
+						</span>
+						<Tooltip label={speed?.latestTtftMs == null ? t("contextUsage.metrics.awaitingNext") : ""} tier="passive" disabled={speed?.latestTtftMs != null}>
+							<span className="inno-context-metric-values inline-flex items-baseline gap-1.5 ml-auto tabular-nums whitespace-nowrap">
+								{speed?.latestTtftMs != null ? <>
+									<span className="inno-context-metric-primary text-sm font-medium text-inno-text">
+										{formatLatencyMs(speed.latestTtftMs)}
+									</span>
+									{speed.avgTtftMs != null && speed.samples > 1 && <span className="inno-context-metric-secondary text-inno-micro text-inno-text-subtle">
+										{t("contextUsage.metrics.avgTtft", { latency: formatLatencyMs(speed.avgTtftMs) })}
+									</span>}
+								</> : <span className="inno-context-metric-primary inno-context-metric-empty text-sm font-normal text-inno-text-subtle">—</span>}
+							</span>
+						</Tooltip>
+					</li>
+
+					<li className="inno-context-metric-row flex items-center justify-between gap-2.5 py-[5px] text-sm">
+						<span className="inno-context-metric-label inline-flex items-center gap-2 min-w-0 text-inno-text">
+							<ArrowUpDown size={13} className="shrink-0 text-inno-text-subtle" aria-hidden="true" />
+							<span>{t("contextUsage.metrics.cumulative")}</span>
+						</span>
+						<Tooltip label={cumulativeTooltipText || t("contextUsage.metrics.awaitingNext")} tier="passive">
+							<span className="inno-context-metric-values inline-flex items-baseline gap-1.5 ml-auto tabular-nums whitespace-nowrap">
+								{cache ? <>
+									<span className="inno-context-metric-primary text-sm font-medium text-inno-text">
+										{formatContextTokens(totalCumulative)}
+									</span>
+									<span className="inno-context-metric-secondary text-inno-micro text-inno-text-subtle">
+										↑{formatContextTokens(totalInputAll)} ↓{formatContextTokens(cache.outputTokens)}
+									</span>
+								</> : <span className="inno-context-metric-primary inno-context-metric-empty text-sm font-normal text-inno-text-subtle">—</span>}
+							</span>
+						</Tooltip>
+					</li>
+				</ul>
+			</section>}
+			<p className="inno-context-note mt-3 mb-0 text-inno-micro leading-[1.55] text-inno-text-muted">{known
+				? t(data?.postCompaction
+					? "contextUsage.postCompactionNote"
+					: data?.source === "estimated"
+						? "contextUsage.estimatedNote"
+						: "contextUsage.note")
+				: t("contextUsage.unknownNote")}</p>
+		</div> : <div ref={panel} role="tooltip" className="inno-context-tooltip fixed z-[180] box-border overflow-auto border border-inno-border bg-inno-surface text-inno-text shadow-inno-soft px-3 py-[9px] rounded-lg text-xs leading-[1.45] text-center whitespace-pre-line pointer-events-none" style={position}>
+			<div>{summary}</div>
+			{data?.postCompaction && <div className="inno-context-tooltip-perf mt-1.5 pt-1.5 border-t border-inno-border text-inno-micro text-inno-text-muted tabular-nums">{t("contextUsage.postCompactionTooltipHint")}</div>}
+			{tooltipPerfLine && <div className="inno-context-tooltip-perf mt-1.5 pt-1.5 border-t border-inno-border text-inno-micro text-inno-text-muted tabular-nums">{tooltipPerfLine}</div>}
+		</div>, document.body)}
 	</>;
 }

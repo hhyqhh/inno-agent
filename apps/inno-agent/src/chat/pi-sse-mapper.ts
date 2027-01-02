@@ -3,15 +3,16 @@
  * Extracted from `server/routes/chat.ts` so event normalization stays decoupled
  * from HTTP request handling.
  */
+import { sanitizeDisplayToolResult } from "../utils/display-sanitize.js";
 
-export function phaseForPiEvent(type: string): "start" | "update" | "end" | undefined {
+function phaseForPiEvent(type: string): "start" | "update" | "end" | undefined {
 	if (type.endsWith("_start")) return "start";
 	if (type.endsWith("_end")) return "end";
 	if (type.endsWith("_update")) return "update";
 	return undefined;
 }
 
-export function piEventSummary(event: any): string | undefined {
+function piEventSummary(event: any): string | undefined {
 	if (!event || typeof event !== "object") return undefined;
 	if (event.type === "agent_settled" && typeof event.aborted === "boolean") {
 		return event.aborted ? "aborted" : "settled";
@@ -25,7 +26,7 @@ export function piEventSummary(event: any): string | undefined {
 	return undefined;
 }
 
-export function piEventDetail(event: any): Record<string, unknown> | undefined {
+function piEventDetail(event: any): Record<string, unknown> | undefined {
 	if (!event || typeof event !== "object") return undefined;
 	const detail: Record<string, unknown> = {};
 	for (const key of [
@@ -38,7 +39,7 @@ export function piEventDetail(event: any): Record<string, unknown> | undefined {
 	return Object.keys(detail).length > 0 ? detail : undefined;
 }
 
-export function systemEventFromPi(event: any, eventType = typeof event?.type === "string" ? event.type : "pi_event"): unknown {
+function systemEventFromPi(event: any, eventType = typeof event?.type === "string" ? event.type : "pi_event"): unknown {
 	const attempt = typeof event?.attempt === "number" ? event.attempt : undefined;
 	return {
 		type: "system_event",
@@ -51,15 +52,25 @@ export function systemEventFromPi(event: any, eventType = typeof event?.type ===
 	};
 }
 
-export function toolCallStreamEventFromAssistantEvent(ev: any): unknown | null {
+function toolCallStreamEventFromAssistantEvent(ev: any): unknown | null {
 	const content = Array.isArray(ev.partial?.content) ? ev.partial.content : [];
 	const block = typeof ev.contentIndex === "number" ? content[ev.contentIndex] : undefined;
-	if (!block || typeof block !== "object" || block.type !== "toolCall") return null;
-	const toolCallId = typeof block.id === "string" && block.id ? block.id : `content-${ev.contentIndex}`;
-	const toolName = typeof block.name === "string" ? block.name : "";
+	const hasPartialToolCall = Boolean(block && typeof block === "object" && block.type === "toolCall");
+	const hasDirectToolCall = Boolean(
+		typeof ev.toolName === "string"
+		|| (ev.toolCall && typeof ev.toolCall === "object"),
+	);
+	if (!hasPartialToolCall && !hasDirectToolCall) return null;
+	const toolCallId = (typeof ev.toolCallId === "string" && ev.toolCallId)
+		|| (typeof block?.id === "string" && block.id)
+		|| (typeof ev.toolCall?.id === "string" && ev.toolCall.id)
+		|| `content-${ev.contentIndex}`;
+	const toolName = (typeof ev.toolName === "string" && ev.toolName)
+		|| (typeof block?.name === "string" && block.name)
+		|| (typeof ev.toolCall?.name === "string" ? ev.toolCall.name : "");
 	if (!toolName) return null;
 	const args = ev.type === "toolcall_end"
-		? ev.toolCall?.arguments ?? block.arguments
+		? ev.toolCall?.arguments ?? block?.arguments
 		: undefined;
 	return {
 		type: ev.type === "toolcall_start" ? "tool_call_start" : ev.type === "toolcall_end" ? "tool_call_end" : "tool_call_delta",
@@ -106,10 +117,16 @@ export function piEventToSseEvent(event: any): unknown | null {
 				toolCallId: event.toolCallId,
 				toolName: event.toolName,
 				args: event.args,
-				partialResult: event.partialResult,
+				partialResult: sanitizeDisplayToolResult(event.partialResult),
 			};
 		case "tool_execution_end":
-			return { type: "tool_end", toolCallId: event.toolCallId, toolName: event.toolName, result: event.result, isError: event.isError };
+			return {
+				type: "tool_end",
+				toolCallId: event.toolCallId,
+				toolName: event.toolName,
+				result: sanitizeDisplayToolResult(event.result),
+				isError: event.isError,
+			};
 		default:
 			return systemEventFromPi(event);
 	}

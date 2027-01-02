@@ -72,12 +72,12 @@ describe("linked workspace prompt context", () => {
 	it("blocks unconfined execution in a linked session while allowing reads and local writes", async () => {
 		const paths = resolveRuntimePaths({ home: root, dataDir: join(root, "data"), workspaceDir: join(root, "workspaces") });
 		const registry = new WorkspaceRegistry(paths.workspaceDir, paths.dataDir);
-		registry.ensureBootstrapped();
-		const reference = registry.createWorkspace({ name: "Reference" });
-		const current = registry.createWorkspace({ name: "Current", linkedWorkspaceIds: [reference.id] });
+		await registry.ensureBootstrappedAsync();
+		const reference = await registry.createWorkspaceAsync({ name: "Reference" });
+		const current = await registry.createWorkspaceAsync({ name: "Current", linkedWorkspaceIds: [reference.id] });
 		let sessionId = "linked.jsonl";
-		registry.bindSession(sessionId, current.id);
-		registry.bindSession("unlinked.jsonl", reference.id);
+		await registry.bindSessionAsync(sessionId, current.id);
+		await registry.bindSessionAsync("unlinked.jsonl", reference.id);
 		const config = {
 			providers: {},
 			memory: { l2: { enabled: false }, l3: { enabled: false } },
@@ -101,7 +101,7 @@ describe("linked workspace prompt context", () => {
 			await createInnoExtension({ current: config }, paths, undefined, {
 				workspaceRegistry: registry, getCurrentSessionId: () => sessionId,
 			})(pi);
-			const target = join(registry.resolveWorkspaceDir(reference.id)!, "notes.md");
+			const target = join((await registry.resolveWorkspaceDirAsync(reference))!, "notes.md");
 			expect(await call("bash", { command: "pwd" })).toMatchObject({ block: true });
 			expect(await call("subagent", {})).toMatchObject({ block: true });
 			expect(await call("write", { path: target })).toMatchObject({ block: true });

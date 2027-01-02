@@ -7,41 +7,124 @@
  * retired; stored legacy values migrate to light in theme-store.
  */
 
+/* Opposite edges of the track carry broad, overlapping pools of color.
+   Both ellipses fade before the tile boundary so the loop has no visible seam. */
+:root {
+	/* Apple continuous corners (squircle / superellipse) progressive enhancement.
+	   Fallback radii render cleanly in engines without corner-shape; Chromium/Electron
+	   upgrades to concentric superellipse curves without JS or clip-path hacks. */
+	--inno-radius-sm: 8px;
+	--inno-radius-md: 10px;
+	--inno-radius-card: 18px;
+	--inno-radius-dialog: 18px;
+	--inno-corner-sm: round;
+	--inno-corner-md: round;
+	--inno-corner-card: round;
+	--inno-corner-dialog: round;
+
+	/* Shared focus-surface tokens (light fallback when data-theme is unset). */
+	--inno-shadow-card: 0 8px 28px -12px rgba(15, 23, 42, 0.08), 0 1px 3px rgba(15, 23, 42, 0.04);
+	--inno-focus-card-wash:
+		radial-gradient(ellipse 68% 115% at 0 0, color-mix(in srgb, #6b93ff 12%, transparent), transparent),
+		radial-gradient(ellipse 64% 100% at 100% 0, color-mix(in srgb, #584cff 8%, transparent), transparent);
+	--inno-brand-btn-bg: linear-gradient(120deg, #4783ff, #4265f6);
+	--inno-brand-btn-bg-hover: linear-gradient(120deg, #548eff, #4e70ff);
+	--inno-brand-btn-shadow: 0 3px 10px -2px rgba(64, 106, 245, 0.28);
+	--inno-brand-btn-shadow-hover: 0 4px 14px -2px rgba(64, 106, 245, 0.36);
+
+	--inno-slider-aurora-base: #5056cb;
+	--inno-slider-aurora-blue: #409ef3;
+	--inno-slider-aurora-violet: #9972ed;
+	--inno-slider-aurora:
+		radial-gradient(ellipse 34% 155% at 35% 105%, var(--inno-slider-aurora-blue) 8%, transparent 100%),
+		radial-gradient(ellipse 32% 165% at 67% -5%, var(--inno-slider-aurora-violet) 8%, transparent 100%);
+}
+
+@supports (corner-shape: superellipse(1.5)) {
+	:root {
+		--inno-radius-sm: 10px;
+		--inno-radius-md: 12px;
+		--inno-radius-card: 22px;
+		--inno-radius-dialog: 20px;
+		--inno-corner-sm: superellipse(1.5);
+		--inno-corner-md: superellipse(1.5);
+		--inno-corner-card: superellipse(1.6);
+		--inno-corner-dialog: superellipse(1.55);
+	}
+}
+
 /* ─── Light (default) ─── */
 :root[data-theme="light"] {
 	--inno-background: #ffffff;
 	--inno-surface: #ffffff;
+	--inno-att-blue: #4285ee;
+	--inno-att-teal: #169e94;
+	--inno-att-purple: #8954df;
+	--inno-att-orange: #e58228;
+	--inno-att-pink: #e04b76;
+	--inno-att-neutral: #79859a;
 	--inno-surface-muted: #f1f4f9;
 	--inno-surface-raised: #fbfcfe;
-	--inno-sidebar-bg: #f8fafd;
-	--inno-sidebar-expanded-bg: #f8fafd;
-	--inno-sidebar-preview-bg: #f5f7fa;
-	--inno-sidebar-active: #dde3ea;
-	--inno-chat-bg: #fdfdfe;
-	--inno-window-chrome-bg: #f8fafd;
-	--inno-workspace-bg: #f8fafd;
-	--inno-workspace-chrome: #f1f4f9;
+	--inno-sidebar-bg: #fcfdff;
+	--inno-sidebar-expanded-bg: #fcfdff;
+	--inno-sidebar-preview-bg: #fafbfe;
+	--inno-sidebar-active: #f0f4f9;
+	--inno-sidebar-title-rest: #34373a;
+	--inno-sidebar-title-active: #000000;
+	--inno-chat-bg: #ffffff;
+	/* Title bar and left icon rail always share one unified chrome surface. */
+	--inno-window-chrome-bg: #fafbfd;
+	--inno-sidebar-rail-bg: var(--inno-window-chrome-bg);
+	--inno-workspace-bg: #ffffff;
+	--inno-workspace-chrome: #f4f6fa;
+	--inno-private-skill-bg-a: #f3f2ff;
+	--inno-private-skill-bg-b: #f4f9ff;
+	--inno-private-skill-soft: #eae4ff;
+	--inno-private-skill-border: color-mix(in srgb, #5b43c4 32%, transparent);
+	--inno-private-skill-fg: #5b43c4;
+	--inno-private-skill-on-fg: #ffffff;
 	--inno-border: #e5e9f0;
 	--inno-border-strong: #d5dae2;
 	--inno-text: #1f1f1f;
 	--inno-text-muted: #444746;
 	--inno-text-subtle: #5f6368;
+	--inno-text-faint: #7c8187;
 	--inno-accent: #0b57d0;
 	--inno-accent-soft: #e8f0fe;
 	--inno-tech: #0b57d0;
 	--inno-success: #137333;
-	--inno-warning: #b06000;
-	--inno-danger: #c5221f;
+	/* Keep >= 4.5:1 WCAG AA contrast on #dde3ea, #f1f4f9, #f8fafd, #e9eef6, #f7f7f8. */
+	--inno-warning: #9a5200;
+	--inno-danger: #be1f1c;
+	--inno-danger-solid: #cf3438;
+	--inno-danger-solid-hover: #b7272b;
 	--inno-shadow-soft: 0 1px 2px rgba(60, 64, 67, 0.06), 0 8px 24px rgba(60, 64, 67, 0.08);
+	--inno-shadow-card: 0 8px 28px -12px rgba(15, 23, 42, 0.08), 0 1px 3px rgba(15, 23, 42, 0.04);
 	--inno-shadow-panel: 0 0 0 1px rgba(60, 64, 67, 0.08), 0 0 6px rgba(60, 64, 67, 0.08), 0 2px 6px rgba(60, 64, 67, 0.08);
+	--inno-focus-card-wash:
+		radial-gradient(ellipse 68% 115% at 0 0, color-mix(in srgb, var(--inno-brand-1) 12%, transparent), transparent),
+		radial-gradient(ellipse 64% 100% at 100% 0, color-mix(in srgb, var(--inno-brand-2) 8%, transparent), transparent);
+	--inno-brand-btn-bg: linear-gradient(120deg, #4783ff, #4265f6);
+	--inno-brand-btn-bg-hover: linear-gradient(120deg, #548eff, #4e70ff);
+	--inno-brand-btn-shadow: 0 3px 10px -2px rgba(64, 106, 245, 0.28);
+	--inno-brand-btn-shadow-hover: 0 4px 14px -2px rgba(64, 106, 245, 0.36);
 	--inno-ring: 0 0 0 3px rgba(11, 87, 208, 0.14);
 	--inno-scrollbar-thumb: rgba(60, 64, 67, 0.16);
 	--inno-scrollbar-thumb-hover: rgba(60, 64, 67, 0.28);
 	--inno-selection-bg: rgba(11, 87, 208, 0.12);
 	--inno-grid-color: rgba(31, 35, 40, 0.025);
+	--inno-slider-track-bg: #eef1f6;
 	--inno-slider-fill: var(--inno-accent);
-	--inno-slider-fill-max: var(--inno-brand-2);
+	--inno-slider-fill-low-start: #3b82f6;
+	--inno-slider-fill-low-end: #1d64e6;
+	--inno-slider-fill-mid-start: #1b5ed9;
+	--inno-slider-fill-mid-end: #4854f0;
+	--inno-slider-fill-max: #6846ff;
 	--inno-slider-thumb: #ffffff;
+	--inno-slider-thumb-end: #f6f8fc;
+	--inno-slider-core-peak: #a78bfa;
+	--inno-slider-seat-glow: rgba(104, 70, 255, 0.28);
+	--inno-thinking-max-gradient: linear-gradient(90deg, #2367ca 0%, #7143c9 100%);
 	--inno-switch-on: var(--inno-accent);
 	--inno-switch-off: rgba(31, 31, 31, 0.16);
 
@@ -57,6 +140,8 @@
 
 	/* Brand & decorative tokens (InnoSpark harness) */
 	--inno-brand-1: #6b93ff;
+	--inno-art-gold: var(--color-amber-500);
+	--inno-art-mint: var(--color-teal-600);
 	--inno-brand-2: #584cff;
 	--inno-user-bubble-bg: #e9eef6;
 	--inno-card-bg: #ffffff;
@@ -67,48 +152,165 @@
 	--inno-send-bg: #1f1f1f;
 	--inno-send-fg: #ffffff;
 	--inno-send-bg-hover: #000000;
+	--inno-welcome-send-bg: #386ff5;
+	--inno-welcome-send-fg: #ffffff;
+	--inno-welcome-send-bg-hover: #255ce3;
 	--inno-shadow-composer: 0 1px 2px rgba(15, 23, 42, 0.05);
+	--inno-terminal-bg: #f8fafc;
+	--inno-terminal-header-bg: #f8fafc;
+	--inno-terminal-tab-active-bg: #ffffff;
+	--inno-terminal-tab-hover-bg: rgba(15, 23, 42, 0.045);
+	--inno-terminal-divider: rgba(15, 23, 42, 0.07);
+	--inno-welcome-halo-1: #e7f5ff;
+	--inno-welcome-halo-2: #f3efff;
+	--inno-welcome-halo-3: #fff3eb;
+	--inno-welcome-glide-1: rgba(131, 207, 255, 0.29);
+	--inno-welcome-glide-2: rgba(196, 173, 255, 0.25);
+	--inno-composer-accent-line: linear-gradient(114deg, rgba(154, 203, 255, 0.42), rgba(156, 175, 245, 0.45) 43%, rgba(176, 160, 255, 0.44) 74%, rgba(255, 191, 148, 0.42));
+	--inno-composer-rim-start: rgba(81, 159, 255, 0.93);
+	--inno-composer-rim-mid: rgba(131, 138, 255, 0.79);
+	--inno-composer-rim-end: rgba(204, 147, 248, 0.56);
+	--inno-reminder-bg-start: color-mix(in srgb, #ffb154 8%, var(--inno-surface));
+	--inno-reminder-bg-end: color-mix(in srgb, #ffc6a1 4%, var(--inno-surface));
+	--inno-reminder-border: color-mix(in srgb, #ffb154 25%, var(--inno-surface));
+	--inno-reminder-stack-1-bg: color-mix(in srgb, #ffbe70 14%, var(--inno-surface));
+	--inno-reminder-stack-1-border: color-mix(in srgb, #f8ac50 32%, var(--inno-surface));
+	--inno-reminder-stack-2-bg: color-mix(in srgb, #ffc46c 7%, var(--inno-surface));
+	--inno-reminder-stack-2-border: color-mix(in srgb, #fea948 19%, var(--inno-surface));
+	--inno-reminder-tear-start: #ffa64d;
+	--inno-reminder-tear-end: #ff865c;
+	--inno-reminder-check: #d4a26a;
+	--inno-reminder-check-hover: rgba(255, 219, 152, 0.22);
+	--inno-ask-gradient: linear-gradient(113deg, color-mix(in srgb, #e7f5ff 50%, var(--inno-surface)), var(--inno-surface) 46%, color-mix(in srgb, #f3efff 52%, var(--inno-surface)));
+	--inno-ask-border-gradient: linear-gradient(105deg, rgba(143, 202, 254, 0.52), rgba(186, 172, 250, 0.46), rgba(228, 204, 252, 0.5));
+	--inno-cover-slide-bg: radial-gradient(circle at 85% 42%, #c2e0ff, transparent 54%), linear-gradient(130deg, #f1f8ff, #d6eaff);
+	--inno-cover-slide-fg: #164490;
+	--inno-cover-slide-muted: #477bc8;
+	--inno-cover-chart-bg: linear-gradient(130deg, #ecfbf6, #c8f1e6);
+	--inno-cover-chart-paper: #ffffff;
+	--inno-cover-chart-fg: #155544;
+	--inno-cover-chart-accent: #16af85;
+	--inno-cover-doc-bg: #ebeff8;
+	--inno-cover-doc-paper: #ffffff;
+	--inno-cover-doc-fg: #304264;
+	--inno-cover-doc-line: #cdd7e5;
 	color-scheme: light;
+}
+
+/* Fallback light terminal + inline smart-bubble tokens when data-theme is unset. */
+:root {
+	--inno-terminal-bg: #f8fafc;
+	--inno-terminal-header-bg: #f8fafc;
+	--inno-terminal-tab-active-bg: #ffffff;
+	--inno-terminal-tab-hover-bg: rgba(15, 23, 42, 0.045);
+	--inno-terminal-divider: rgba(15, 23, 42, 0.07);
+	--inno-thinking-max-gradient: linear-gradient(90deg, #2367ca 0%, #7143c9 100%);
+	--inno-smart-agent-bc: #8b5cf6;
+	--inno-smart-session-bc: var(--smart-type-session, #0ea5e9);
+	--inno-smart-mcp-bc: var(--smart-type-mcp, #10b981);
+
+	/* Fallback shadcn/Streamdown semantic CSS variables mapped to Inno tokens
+	   so portals and utilities outside `.inno-markdown` still resolve cleanly. */
+	--background: var(--inno-surface);
+	--foreground: var(--inno-text);
+	--card: var(--inno-surface-raised);
+	--card-foreground: var(--inno-text);
+	--popover: var(--inno-surface-raised);
+	--popover-foreground: var(--inno-text);
+	--muted: var(--inno-surface-muted);
+	--muted-foreground: var(--inno-text-muted);
+	--sidebar: var(--inno-sidebar-muted, var(--inno-sidebar-bg));
+	--sidebar-foreground: var(--inno-text);
+	--border: var(--inno-border);
+	--input: var(--inno-border);
+	--primary: var(--inno-accent);
+	--primary-foreground: var(--inno-surface);
+	--secondary: var(--inno-surface-muted);
+	--secondary-foreground: var(--inno-text);
+	--accent: var(--inno-accent-soft);
+	--accent-foreground: var(--inno-text);
+	--destructive: var(--inno-danger);
+	--radius: 0.55rem;
 }
 
 /* ─── Dark ─── */
 :root[data-theme="dark"] {
-	--inno-background: #171717;
+	--inno-background: #161616;
 	--inno-surface: #303030;
+	--inno-att-blue: #78acff;
+	--inno-att-teal: #4cd5bc;
+	--inno-att-purple: #b790ff;
+	--inno-att-orange: #ffab60;
+	--inno-att-pink: #ff799f;
+	--inno-att-neutral: #a5b3c7;
 	--inno-surface-muted: #3a3a3a;
 	--inno-surface-raised: #383838;
-	--inno-sidebar-bg: #202020;
-	--inno-sidebar-expanded-bg: #202020;
-	--inno-sidebar-preview-bg: #202020;
-	--inno-sidebar-rail-bg: #282828;
-	--inno-sidebar-active: #3a3a3a;
-	--inno-chat-bg: #171717;
-	--inno-window-chrome-bg: #282828;
-	--inno-workspace-bg: #202020;
-	--inno-workspace-chrome: #2c2c2c;
+	--inno-sidebar-bg: #1c1c1c;
+	--inno-sidebar-expanded-bg: #1c1c1c;
+	--inno-sidebar-preview-bg: #1c1c1c;
+	/* Softened active pill matched to the #1c1c1c sidebar base. */
+	--inno-sidebar-active: #333333;
+	--inno-sidebar-title-rest: #b8b8b8;
+	--inno-sidebar-title-active: #ffffff;
+	--inno-chat-bg: #161616;
+	/* Title bar and left icon rail always share one unified chrome surface. */
+	--inno-window-chrome-bg: #222222;
+	--inno-sidebar-rail-bg: var(--inno-window-chrome-bg);
+	--inno-workspace-bg: #161616;
+	--inno-workspace-chrome: #242424;
+	--inno-private-skill-bg-a: #242138;
+	--inno-private-skill-bg-b: #1e2636;
+	--inno-private-skill-soft: #352f52;
+	--inno-private-skill-border: color-mix(in srgb, #cabaff 36%, transparent);
+	--inno-private-skill-fg: #cabaff;
+	--inno-private-skill-on-fg: #1b1530;
 	--inno-border: #3b3b3b;
 	--inno-border-strong: #555555;
 	--inno-text: #ececec;
 	--inno-text-muted: #c5c5c5;
-	--inno-text-subtle: #979797;
+	/* Raised from #979797 to >= 4.59:1 on #3f3f3f / >= 4.95:1 on #3a3a3a / >= 5.11:1 on #383838. */
+	--inno-text-subtle: #ababab;
+	--inno-text-faint: #969696;
 	--inno-accent: #aecbfa;
 	--inno-accent-soft: #2d333c;
 	--inno-tech: #aecbfa;
 	--inno-success: #8bd3a0;
 	--inno-warning: #f7bd55;
 	--inno-danger: #f39a92;
+	--inno-danger-solid: #d94347;
+	--inno-danger-solid-hover: #e55559;
 	--inno-shadow-soft: 0 1px 2px rgba(0, 0, 0, 0.28), 0 8px 24px rgba(0, 0, 0, 0.24);
+	--inno-shadow-card: 0 10px 30px -12px rgba(0, 0, 0, 0.44), 0 1px 3px rgba(0, 0, 0, 0.24);
 	--inno-shadow-panel: 0 6px 20px rgba(0, 0, 0, 0.16);
+	--inno-focus-card-wash:
+		radial-gradient(ellipse 68% 115% at 0 0, color-mix(in srgb, var(--inno-brand-1) 14%, transparent), transparent),
+		radial-gradient(ellipse 64% 100% at 100% 0, color-mix(in srgb, var(--inno-brand-2) 11%, transparent), transparent);
+	--inno-brand-btn-bg: linear-gradient(120deg, #4d87ff, #506ef8);
+	--inno-brand-btn-bg-hover: linear-gradient(120deg, #5c93ff, #607cff);
+	--inno-brand-btn-shadow: 0 3px 10px -2px rgba(40, 82, 224, 0.42);
+	--inno-brand-btn-shadow-hover: 0 4px 14px -2px rgba(56, 98, 240, 0.52);
 	--inno-shadow-composer: 0 1px 2px rgba(0, 0, 0, 0.24);
 	--inno-ring: 0 0 0 3px rgba(174, 203, 250, 0.28);
 	--inno-scrollbar-thumb: rgba(232, 234, 237, 0.18);
 	--inno-scrollbar-thumb-hover: rgba(232, 234, 237, 0.3);
 	--inno-selection-bg: rgba(174, 203, 250, 0.25);
 	--inno-grid-color: rgba(255, 255, 255, 0.035);
-	/* Medium-saturation brand blues: the dark theme's accent is too pale for a white thumb. */
+	/* Medium-saturation brand blues: the dark theme's accent is too pale for white pillars. */
+	--inno-slider-track-bg: #14161b;
 	--inno-slider-fill: #4a86e8;
+	--inno-slider-fill-low-start: #3574df;
+	--inno-slider-fill-low-end: #4d8df5;
+	--inno-slider-fill-mid-start: #437be8;
+	--inno-slider-fill-mid-end: #6e64f5;
 	--inno-slider-fill-max: #8b6cf5;
+	--inno-slider-aurora-base: #515ac3;
+	--inno-slider-aurora-blue: #63b6f4;
+	--inno-slider-aurora-violet: #ac8af8;
 	--inno-slider-thumb: #ffffff;
+	--inno-slider-thumb-end: #eceff6;
+	--inno-slider-core-peak: #c4b5fd;
+	--inno-slider-seat-glow: rgba(139, 108, 245, 0.36);
+	--inno-thinking-max-gradient: linear-gradient(90deg, #83c5ff 0%, #c1a6ff 100%);
 	--inno-switch-on: #4a86e8;
 	--inno-switch-off: rgba(255, 255, 255, 0.18);
 
@@ -124,6 +326,8 @@
 
 	/* Brand & decorative tokens (InnoSpark harness) */
 	--inno-brand-1: #8ab4f8;
+	--inno-art-gold: var(--color-amber-400);
+	--inno-art-mint: var(--color-teal-400);
 	--inno-brand-2: #c58af9;
 	--inno-user-bubble-bg: #303030;
 	--inno-card-bg: #2a2a2a;
@@ -134,5 +338,263 @@
 	--inno-send-bg: #e8eaed;
 	--inno-send-fg: #1d2024;
 	--inno-send-bg-hover: #ffffff;
+	--inno-welcome-send-bg: #4b83f7;
+	--inno-welcome-send-fg: #ffffff;
+	--inno-welcome-send-bg-hover: #3b74eb;
+	--inno-terminal-bg: #171717;
+	--inno-terminal-header-bg: #171717;
+	--inno-terminal-tab-active-bg: #262626;
+	--inno-terminal-tab-hover-bg: rgba(255, 255, 255, 0.06);
+	--inno-terminal-divider: rgba(255, 255, 255, 0.08);
+	--inno-welcome-halo-1: #172738;
+	--inno-welcome-halo-2: #2a243a;
+	--inno-welcome-halo-3: #342432;
+	--inno-welcome-glide-1: rgba(96, 165, 250, 0.22);
+	--inno-welcome-glide-2: rgba(167, 139, 250, 0.2);
+	--inno-composer-accent-line: linear-gradient(115deg, rgba(49, 102, 145, 0.8), rgba(104, 82, 156, 0.78), rgba(136, 99, 84, 0.78));
+	--inno-composer-rim-start: rgba(125, 170, 255, 0.85);
+	--inno-composer-rim-mid: rgba(167, 139, 250, 0.72);
+	--inno-composer-rim-end: rgba(244, 165, 130, 0.55);
+	--inno-reminder-bg-start: color-mix(in srgb, #f59e0b 14%, var(--inno-surface));
+	--inno-reminder-bg-end: color-mix(in srgb, #fb923c 8%, var(--inno-surface));
+	--inno-reminder-border: color-mix(in srgb, #fbbf24 28%, var(--inno-surface));
+	--inno-reminder-stack-1-bg: color-mix(in srgb, #f59e0b 10%, var(--inno-surface));
+	--inno-reminder-stack-1-border: color-mix(in srgb, #fbbf24 22%, var(--inno-surface));
+	--inno-reminder-stack-2-bg: color-mix(in srgb, #f59e0b 6%, var(--inno-surface));
+	--inno-reminder-stack-2-border: color-mix(in srgb, #fbbf24 14%, var(--inno-surface));
+	--inno-reminder-tear-start: #e68a2e;
+	--inno-reminder-tear-end: #e06b42;
+	--inno-reminder-check: #e5b378;
+	--inno-reminder-check-hover: rgba(245, 158, 11, 0.2);
+	--inno-ask-gradient: linear-gradient(113deg, color-mix(in srgb, #172738 56%, var(--inno-surface)), var(--inno-surface) 48%, color-mix(in srgb, #2a243a 56%, var(--inno-surface)));
+	--inno-ask-border-gradient: linear-gradient(105deg, rgba(96, 165, 250, 0.35), rgba(167, 139, 250, 0.35), rgba(244, 165, 130, 0.28));
+	--inno-cover-slide-bg: radial-gradient(circle at 85% 42%, #24406b, transparent 58%), linear-gradient(130deg, #1b283d, #22324d);
+	--inno-cover-slide-fg: #dceaff;
+	--inno-cover-slide-muted: #93b8f5;
+	--inno-cover-chart-bg: linear-gradient(130deg, #192d27, #1f3b32);
+	--inno-cover-chart-paper: #25292d;
+	--inno-cover-chart-fg: #d1fae5;
+	--inno-cover-chart-accent: #34d399;
+	--inno-cover-doc-bg: #242830;
+	--inno-cover-doc-paper: #2f333c;
+	--inno-cover-doc-fg: #e2e8f0;
+	--inno-cover-doc-line: #4b5563;
 	color-scheme: dark;
+}
+
+/* Session live-status and channel indicator accents only; surface, border, and
+   text tokens inherit the unified light/dark desktop sidebar palette. */
+:root :is(.inno-session-view, .inno-session-preview, .inno-desktop-sidebar-rail) {
+	--inno-session-completed: #197951;
+	--inno-session-incomplete: #c2410c;
+	--inno-session-waiting: #0ea5e9;
+	--inno-session-waiting-beacon: #ff5a36;
+	--inno-session-waiting-restored: #b2b9c2;
+	--inno-session-running: #3969c4;
+	--inno-session-queued: #5c6394;
+	--inno-session-pending: #7055a9;
+	--inno-session-draft: #b45309;
+	--inno-wechat-icon: #0b944e;
+	--inno-feishu-wing: #00a995;
+	--inno-qq-scarf: #d9423e;
+}
+:root[data-theme="dark"] :is(.inno-session-view, .inno-session-preview, .inno-desktop-sidebar-rail) {
+	--inno-session-completed: #84dcb1;
+	--inno-session-incomplete: #fb923c;
+	--inno-session-waiting: #38bdf8;
+	--inno-session-waiting-beacon: #ff7a59;
+	--inno-session-waiting-restored: #6b7280;
+	--inno-session-running: #94bcff;
+	--inno-session-queued: #b6bce3;
+	--inno-session-pending: #c8b7ef;
+	--inno-session-draft: #fbbf24;
+	--inno-wechat-icon: #6bda99;
+	--inno-feishu-wing: #70dbc7;
+	--inno-qq-scarf: #f67878;
+}
+
+/* Permission approval card per-scenario accent palette (DESIGN.md local exception). */
+:root .inno-permission-card {
+	--inno-perm-tone: #5289ff;
+	--inno-perm-ink: #2952cc;
+	--inno-perm-btn-bg: #3567e9;
+	--inno-perm-btn-hover: #2956d6;
+	--inno-perm-btn-shadow: color-mix(in srgb, #3567e9 34%, transparent);
+	--inno-perm-border: color-mix(in srgb, var(--inno-perm-tone) 16%, var(--inno-border));
+	--inno-perm-soft-bg: color-mix(in srgb, var(--inno-perm-tone) 5%, var(--inno-surface-muted));
+	--inno-perm-glow: radial-gradient(ellipse 62% 115% at 0 0, color-mix(in srgb, var(--inno-perm-tone) 13%, transparent), transparent);
+	--inno-perm-badge-bg: color-mix(in srgb, var(--inno-perm-tone) 12%, var(--inno-surface));
+	--inno-perm-danger-soft-bg: color-mix(in srgb, #f26462 11%, var(--inno-surface));
+	--inno-perm-danger-soft-hover: color-mix(in srgb, #f26462 18%, var(--inno-surface));
+}
+:root .inno-permission-card[data-perm-kind="read"] {
+	--inno-perm-tone: #15b99b;
+	--inno-perm-ink: #087563;
+	--inno-perm-btn-bg: #07836f;
+	--inno-perm-btn-hover: #066f5e;
+	--inno-perm-btn-shadow: color-mix(in srgb, #07836f 34%, transparent);
+}
+:root .inno-permission-card[data-perm-kind="computer"] {
+	--inno-perm-tone: #0ea5e9;
+	--inno-perm-ink: #0369a1;
+	--inno-perm-btn-bg: #0284c7;
+	--inno-perm-btn-hover: #0369a1;
+	--inno-perm-btn-shadow: color-mix(in srgb, #0284c7 34%, transparent);
+}
+:root .inno-permission-card[data-perm-kind="skill"] {
+	--inno-perm-tone: #9666f5;
+	--inno-perm-ink: #6130bd;
+	--inno-perm-btn-bg: #7850d4;
+	--inno-perm-btn-hover: #6740c2;
+	--inno-perm-btn-shadow: color-mix(in srgb, #7850d4 34%, transparent);
+}
+:root .inno-permission-card[data-perm-kind="overwrite"] {
+	--inno-perm-tone: #f69e2c;
+	--inno-perm-ink: #934506;
+	--inno-perm-btn-bg: #b35a08;
+	--inno-perm-btn-hover: #9a4c07;
+	--inno-perm-btn-shadow: color-mix(in srgb, #b35a08 32%, transparent);
+}
+:root .inno-permission-card[data-perm-kind="danger"] {
+	--inno-perm-tone: #f26462;
+	--inno-perm-ink: #ba343e;
+	--inno-perm-btn-bg: #cf4044;
+	--inno-perm-btn-hover: #b83236;
+	--inno-perm-btn-shadow: color-mix(in srgb, #cf4044 36%, transparent);
+}
+:root[data-theme="dark"] .inno-permission-card {
+	--inno-perm-ink: #93c5fd;
+	--inno-perm-btn-bg: #3b6ff0;
+	--inno-perm-btn-hover: #4e80f5;
+	--inno-perm-border: color-mix(in srgb, var(--inno-perm-tone) 22%, var(--inno-border));
+	--inno-perm-soft-bg: color-mix(in srgb, var(--inno-perm-tone) 6%, var(--inno-surface-muted));
+	--inno-perm-glow: radial-gradient(ellipse 62% 115% at 0 0, color-mix(in srgb, var(--inno-perm-tone) 17%, transparent), transparent);
+	--inno-perm-badge-bg: color-mix(in srgb, var(--inno-perm-tone) 18%, var(--inno-surface));
+	--inno-perm-danger-soft-bg: color-mix(in srgb, #f26462 16%, var(--inno-surface));
+	--inno-perm-danger-soft-hover: color-mix(in srgb, #f26462 24%, var(--inno-surface));
+}
+:root[data-theme="dark"] .inno-permission-card[data-perm-kind="read"] {
+	--inno-perm-ink: #77f3cf;
+	--inno-perm-btn-bg: #0a8f79;
+	--inno-perm-btn-hover: #0fa38a;
+}
+:root[data-theme="dark"] .inno-permission-card[data-perm-kind="computer"] {
+	--inno-perm-ink: #7dd3fc;
+	--inno-perm-btn-bg: #0284c7;
+	--inno-perm-btn-hover: #0ea5e9;
+}
+:root[data-theme="dark"] .inno-permission-card[data-perm-kind="skill"] {
+	--inno-perm-ink: #d8b4fe;
+	--inno-perm-btn-bg: #7c56d9;
+	--inno-perm-btn-hover: #8d69e3;
+}
+:root[data-theme="dark"] .inno-permission-card[data-perm-kind="overwrite"] {
+	--inno-perm-ink: #fcd34d;
+	--inno-perm-btn-bg: #b9600a;
+	--inno-perm-btn-hover: #cf6d10;
+}
+:root[data-theme="dark"] .inno-permission-card[data-perm-kind="danger"] {
+	--inno-perm-ink: #fca5a5;
+	--inno-perm-btn-bg: #d9484c;
+	--inno-perm-btn-hover: #e55b5f;
+}
+
+/* Tailwind variants follow the app's effective appearance and motion settings. */
+@custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
+@custom-variant motion-reduce (&:where([data-effective-motion="reduce"], [data-effective-motion="reduce"] *));
+@custom-variant motion-safe (&:where([data-effective-motion="full"], [data-effective-motion="full"] *));
+
+/* Tailwind v4 semantic token bridge: lets JSX use bg-inno-surface, text-inno-text,
+   border-inno-border, shadow-inno-soft, text-inno-caption, etc. while automatically
+   tracking light/dark [data-theme] and comfortable/compact [data-ui-scale]. */
+@theme inline {
+	--color-inno-bg: var(--inno-background);
+	--color-inno-surface: var(--inno-surface);
+	--color-inno-surface-muted: var(--inno-surface-muted);
+	--color-inno-surface-raised: var(--inno-surface-raised);
+	--color-inno-sidebar: var(--inno-sidebar-bg);
+	--color-inno-sidebar-active: var(--inno-sidebar-active);
+	--color-inno-chat: var(--inno-chat-bg);
+	--color-inno-workspace: var(--inno-workspace-bg);
+	--color-inno-border: var(--inno-border);
+	--color-inno-border-strong: var(--inno-border-strong);
+	--color-inno-text: var(--inno-text);
+	--color-inno-text-muted: var(--inno-text-muted);
+	--color-inno-text-subtle: var(--inno-text-subtle);
+	--color-inno-text-faint: var(--inno-text-faint);
+	--color-inno-accent: var(--inno-accent);
+	--color-inno-accent-soft: var(--inno-accent-soft);
+	--color-inno-success: var(--inno-success);
+	--color-inno-success-bg: var(--inno-success-bg);
+	--color-inno-warning: var(--inno-warning);
+	--color-inno-warning-bg: var(--inno-warning-bg);
+	--color-inno-danger: var(--inno-danger);
+	--color-inno-danger-bg: var(--inno-danger-bg);
+	--color-inno-danger-border: var(--inno-danger-border);
+	--color-inno-card: var(--inno-card-bg);
+	--color-inno-chip: var(--inno-chip-bg);
+	--color-inno-primary: var(--inno-primary-bg);
+	--color-inno-primary-fg: var(--inno-primary-fg);
+	--color-inno-primary-hover: var(--inno-primary-bg-hover);
+	--color-inno-switch-on: var(--inno-switch-on);
+	--color-inno-switch-off: var(--inno-switch-off);
+	--color-inno-settings-bg: var(--inno-settings-bg);
+	--color-inno-settings-card: var(--inno-settings-card-bg);
+	--color-inno-settings-card-hover: var(--inno-settings-card-hover);
+	--color-inno-settings-control: var(--inno-settings-control-bg);
+	--color-inno-settings-divider: var(--inno-settings-divider);
+	--shadow-inno-soft: var(--inno-shadow-soft);
+	--shadow-inno-card: var(--inno-shadow-card);
+	--shadow-inno-panel: var(--inno-shadow-panel);
+	--shadow-inno-ring: var(--inno-ring);
+	--shadow-inno-settings-control: var(--inno-settings-control-shadow);
+	--text-inno-2xs: var(--inno-font-size-2xs);
+	--text-inno-micro: var(--inno-font-size-micro);
+	--text-inno-caption: var(--inno-font-size-caption);
+	--ease-inno-out: var(--inno-ease-out);
+	--ease-inno-in-out: var(--inno-ease-in-out);
+
+	/* Tailwind v4 semantic utilities consumed by Streamdown and markdown code blocks. */
+	--color-background: var(--background);
+	--color-foreground: var(--foreground);
+	--color-card: var(--card);
+	--color-card-foreground: var(--card-foreground);
+	--color-popover: var(--popover);
+	--color-popover-foreground: var(--popover-foreground);
+	--color-muted: var(--muted);
+	--color-muted-foreground: var(--muted-foreground);
+	--color-sidebar: var(--sidebar);
+	--color-sidebar-foreground: var(--sidebar-foreground);
+	--color-border: var(--border);
+	--color-input: var(--input);
+	--color-primary: var(--primary);
+	--color-primary-foreground: var(--primary-foreground);
+	--color-secondary: var(--secondary);
+	--color-secondary-foreground: var(--secondary-foreground);
+	--color-accent: var(--accent);
+	--color-accent-foreground: var(--accent-foreground);
+	--color-destructive: var(--destructive);
+}
+
+/* Concentric Apple continuous-corner utilities (never apply to rounded-full pills/circles). */
+@utility inno-corner-sm {
+	border-radius: var(--inno-radius-sm);
+	corner-shape: var(--inno-corner-sm);
+}
+@utility inno-corner-md {
+	border-radius: var(--inno-radius-md);
+	corner-shape: var(--inno-corner-md);
+}
+@utility inno-corner-card {
+	border-radius: var(--inno-radius-card);
+	corner-shape: var(--inno-corner-card);
+}
+@utility inno-corner-card-t {
+	border-top-left-radius: var(--inno-radius-card);
+	border-top-right-radius: var(--inno-radius-card);
+	corner-shape: var(--inno-corner-card);
+}
+@utility inno-corner-dialog {
+	border-radius: var(--inno-radius-dialog);
+	corner-shape: var(--inno-corner-dialog);
 }

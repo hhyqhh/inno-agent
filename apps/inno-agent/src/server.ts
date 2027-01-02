@@ -1,104 +1,17 @@
-import { warmWordPreviews, stopWordPreviews, closeWordPreviews } from "./office/word-preview.js";
-import { killSharedUnoSidecar } from "./office/uno-sidecar.js";
 // Register source-map-support so that compiled JS stack traces and
 // pino-caller call sites map back to the original TS source locations.
 import "source-map-support/register.js";
 
-import { createServer } from "node:http";
-import { randomUUID } from "node:crypto";
-import { existsSync, statSync } from "node:fs";
-import { mkdir, readdir } from "node:fs/promises";
-import { basename, join } from "node:path";
 import { EnvHttpProxyAgent, setGlobalDispatcher } from "undici";
-import { readConfiguredServerHost, setDefaultModel } from "./config.js";
+import { readConfiguredServerHost } from "./config.js";
+import { killSharedUnoSidecarSync } from "./office/uno-sidecar.js";
+import { stopWordPreviews } from "./office/word-preview.js";
+import { applyRuntimeEnvironment, isEagerBootEnabled, isUnauthenticatedNonLoopbackAllowed, parseRuntimeArgs, resolveRuntimePaths, resolveServerHost } from "./runtime.js";
+import { createServerApp } from "./server-app.js";
 import { installFetchLogger } from "./utils/fetch-logger.js";
-import { applyProviderProxyBypass } from "./utils/proxy-bypass.js";
-import { flushAllJsonWrites, readText } from "./storage/file-store.js";
-import {
-	abortJobPromptInSession,
-	completePromptOnce,
-	createNewSession,
-	getCurrentSessionId,
-	getLoadedSkills,
-	getSession,
-	initSession,
-	refreshConfiguredProviders,
-	reloadResources,
-	runPromptInSession,
-	runPromptSerialized,
-	runPromptStreamingInSession,
-	setPromptEventObserver,
-	setWorkspaceCwdResolver,
-	switchModel,
-	syncConfig,
-} from "./agent/pi-runner.js";
-import { cancelAllDeferredRuns, configureDeferredRuns } from "./scheduler/deferred-runs.js";
-import { ChannelRegistry, type ChannelStreamEvent } from "./channels/channel.js";
-import { PersonalChannelDispatcher } from "./channels/personal-dispatcher.js";
-import { JobStore } from "./scheduler/job-store.js";
-import { createSchedulerTools } from "./scheduler/scheduler-tools.js";
-import { CheckInStore } from "./checkins/check-in-store.js";
-import { listBundledPresets, listRemotePresets } from "./presets/preset-store.js";
-import { seedManagedMcpConfig } from "./mcp/mcp-config-store.js";
-import { CronScheduler } from "./scheduler/cron-scheduler.js";
-import { HttpError, json } from "./server/http-helpers.js";
-import { isLoopbackHost, validateHttpRequestSecurity } from "./server/http-security.js";
-import { serveStatic } from "./server/static-serve.js";
-import { createRouteDispatcher, requiresAgent } from "./server/route-dispatch.js";
-import { safeJoinReal } from "./utils/file-helpers.js";
-import {
-	importWorkspaceZip as importWorkspaceZipArchive,
-	installSkillMarkdown as installSkillMarkdownArchive,
-	installSkillZip as installSkillZipArchive,
-} from "./server/archive-importer.js";
-import { createChannelLifecycle } from "./server/channel-lifecycle.js";
-import { createFileConfigStore } from "./server/config-store.js";
-import { getQueueBlocker, releaseQueueFromQuestionBlockedTurn, runQueueOpWithTimeout } from "./server/queue-guard.js";
-import { createSessionMetadataStore } from "./server/session-metadata-store.js";
-import { createSkillRegistry } from "./server/skill-registry.js";
-import { attachTerminalWebSocket } from "./server/terminal-ws.js";
-import { handleChannelsRoutes } from "./server/routes/channels.js";
-import { handleJobsRoutes } from "./server/routes/jobs.js";
-import { handleCheckInsRoutes } from "./server/routes/checkins.js";
-import { handleMcpRoutes } from "./server/routes/mcp.js";
-import { handleSettingsRoutes } from "./server/routes/settings.js";
-import { handleSkillsRoutes } from "./server/routes/skills.js";
-import { capturePluginRuntimeBaseline, handlePluginsRoutes } from "./server/routes/plugins.js";
-import { prependLibreOfficeToPath, setConfiguredLibreOfficePath, setManagedLibreOfficeDir } from "./office/engine-locator.js";
-import { getManagedLibreOfficeRoot } from "./office/libreoffice-installer.js";
-import { handleWorkspacesRoutes } from "./server/routes/workspaces.js";
-import { handleSessionsRoutes } from "./server/routes/sessions.js";
-import { handleSearchRoutes } from "./server/routes/search.js";
-import { handleLearnerRoutes } from "./server/routes/learner.js";
-import { handleWikiRoutes } from "./server/routes/wiki.js";
-import { handlePresetsRoutes } from "./server/routes/presets.js";
-import { handlePracticeRoutes } from "./server/routes/practice.js";
-import { handleChatRoutes } from "./server/routes/chat.js";
-import { handleCommandsRoutes } from "./server/routes/commands.js";
-import { handleBtwRoutes } from "./server/routes/btw.js";
-import { SkillDisplayCopyService } from "./server/skill-display-copy.js";
-import {
-	parseSessionContent,
-	parseSessionFileAsync,
-	parseSessionSummaryCachedAsync,
-	sessionRevisionAsync,
-	type ParsedSession,
-} from "./shared/session-parser.js";
-import { mergeSessionAgentCommands } from "./shared/agent-command-store.js";
-import { recordToolWorkspaceActivity } from "./server/workspace-activity-store.js";
-import { withoutPendingSessionQuestion, type SessionChannel } from "./shared/session-model.js";
-import { logger } from "./logger.js";
-import { applyRuntimeEnvironment, isEagerBootEnabled, parseRuntimeArgs, resolveRuntimePaths, resolveServerHost } from "./runtime.js";
+import { logger, sanitizeHomePath } from "./logger.js";
 import { createGracefulShutdownHandler, installProcessFallbacks } from "./utils/process-fallback.js";
-import { questionBridge } from "./agent/question-bridge.js";
-import { DEFAULT_WORKSPACE_ID, WorkspaceRegistry } from "./workspace/workspace-registry.js";
-import { ContentHubCatalog } from "./content-source/catalog-service.js";
-import { RunRecordStore } from "./terminal/run-record-store.js";
-import { TerminalSessionManager } from "./terminal/terminal-session-manager.js";
-
-// ---------------------------------------------------------------------------
-// Bootstrap & composition root
-// ---------------------------------------------------------------------------
+import { acquireRuntimeOwnerLease } from "./utils/runtime-owner-lease.js";
 
 // bodyTimeout: 15 min safety net for LLM provider requests.
 // headersTimeout: keep undici's 300s default so a hung provider cannot stall forever.
@@ -107,7 +20,23 @@ installFetchLogger();
 
 const parsed = parseRuntimeArgs(process.argv.slice(2));
 const paths = resolveRuntimePaths(parsed.options);
-await applyRuntimeEnvironment(paths, { prepareEnvironment: prependLibreOfficeToPath });
+// Defer LibreOffice PATH scanning until after the HTTP server is listening so
+// cold startup is not blocked by walking every directory in PATH.
+await applyRuntimeEnvironment(paths);
+
+// Acquire an exclusive long-lived owner lease for `dataDir` before opening
+// StateDb, CronScheduler, or WorkerPoolExecutor so two server instances on
+// different ports cannot corrupt the same data directory.
+let ownerLease: Awaited<ReturnType<typeof acquireRuntimeOwnerLease>>;
+try {
+	ownerLease = await acquireRuntimeOwnerLease(paths.dataDir);
+} catch (err) {
+	logger.error(
+		{ err, dataDir: sanitizeHomePath(paths.dataDir) },
+		"Refusing to start: failed to acquire runtime owner lease",
+	);
+	process.exit(1);
+}
 
 // Port and host are resolved before lazy bootstrap (`--host > INNO_HOST > server.host > 127.0.0.1`).
 const port = parsed.options.port
@@ -117,598 +46,124 @@ const host = resolveServerHost(
 	parsed.options,
 	parsed.options.host || process.env.INNO_HOST?.trim() ? undefined : readConfiguredServerHost(paths.configPath),
 );
-const loopbackOnly = isLoopbackHost(host);
-
-const configStore = createFileConfigStore(paths.configPath, {
-	onSync: (next) => syncConfig(next),
-});
-
-const { dataDir, l2DataDir, skillsDir, webDistDir } = paths;
-
-function sessionRevision(filePath: string): string {
-	try {
-		const stat = statSync(filePath);
-		return `${stat.size}:${stat.mtimeMs}`;
-	} catch {
-		return "missing";
-	}
-}
-
-function sessionFileFromId(sessionDir: string, id: string): string | null {
-	const fileName = basename(id);
-	if (fileName !== id || !fileName.endsWith(".jsonl")) return null;
-	return safeJoinReal(sessionDir, fileName);
-}
-
-function parseSessionFile(filePath: string): ParsedSession | null {
-	try {
-		return parseSessionContent(
-			filePath,
-			readText(filePath),
-			statSync(filePath).mtime.toISOString(),
-			(messages) => mergeSessionAgentCommands(dataDir, basename(filePath), messages),
-		);
-	} catch {
-		return null;
-	}
-}
-
-const skillDisplayCopyService = new SkillDisplayCopyService(
-	join(dataDir, "skill-display-copy.json"),
-	completePromptOnce,
-);
-const contentHubCatalog = new ContentHubCatalog({
-	dataDir,
-	paths,
-	skillsDir,
-	getConfig: () => configStore.get(),
-	listBundledPresets,
-	listRemotePresets,
-});
-const skillRegistry = createSkillRegistry({
-	paths,
-	getLoadedSkills,
-	getContentSource: () => contentHubCatalog.getSource(),
-});
-const sessionMetaStore = createSessionMetadataStore({
-	dataDir,
-	getActiveSessionFile: () => getSession().sessionFile,
-	resolveSessionFile: sessionFileFromId,
-	completePromptOnce,
-});
-
-let jobStore!: JobStore;
-let checkInStore!: CheckInStore;
-let channelRegistry!: ChannelRegistry;
-let workspaceRegistry!: WorkspaceRegistry;
-let runRecordStore!: RunRecordStore;
-let terminalManager!: TerminalSessionManager;
-let scheduler: CronScheduler | null = null;
-
-const channelLifecycle = createChannelLifecycle({
-	dataDir,
-	configStore,
-	getChannelRegistry: () => channelRegistry,
-});
-
-let bootstrapped = false;
-let bootstrapPromise: Promise<void> | null = null;
-let agentReadyPromise: Promise<void> | null = null;
+const apiToken = process.env.INNO_API_TOKEN?.trim() || undefined;
+const desktopGrantSecret = process.env.INNO_DESKTOP_GRANT_SECRET?.trim() || undefined;
+const bootNonce = process.env.INNO_DESKTOP_BOOT_NONCE?.trim() || undefined;
+// Strip control-plane secrets from Master's process.env immediately after reading
+// so no child process (Agent Worker, LibreOffice/UNO, Python, MCP, bash, PTY)
+// can inherit them via environment inheritance.
+delete process.env.INNO_API_TOKEN;
+delete process.env.INNO_DESKTOP_GRANT_SECRET;
+delete process.env.INNO_DESKTOP_BOOT_NONCE;
+const allowUnauthenticatedNonLoopback = isUnauthenticatedNonLoopbackAllowed();
 const eagerBoot = isEagerBootEnabled(parsed.options);
 
-function scheduleSkillsReload(): void {
-	void ensureAgentReady().then(() => reloadResources()).catch((err) => {
-		logger.warn({ err }, "[inno-server] skills reload failed");
-	});
-}
-
-function piEventToChannelStreamEvent(event: any): ChannelStreamEvent | null {
-	switch (event.type) {
-		case "message_update": {
-			const ev = event.assistantMessageEvent;
-			if (ev.type === "text_delta") return { type: "text_delta", delta: ev.delta };
-			if (ev.type === "thinking_delta") return { type: "thinking_delta", delta: ev.delta };
-			if (ev.type === "error") return { type: "error", message: ev.error?.errorMessage || "LLM API error" };
-			return null;
-		}
-		case "message_end": {
-			const msg = event.message;
-			if (msg && typeof msg === "object" && "stopReason" in msg && msg.stopReason === "error") {
-				return { type: "error", message: msg.errorMessage || "The model request failed." };
-			}
-			return null;
-		}
-		case "tool_execution_start":
-			return { type: "tool_start", toolCallId: event.toolCallId, toolName: event.toolName };
-		case "tool_execution_end": {
-			const summary = typeof event.result === "string" ? event.result.slice(0, 80) : undefined;
-			return { type: "tool_end", toolCallId: event.toolCallId, toolName: event.toolName, isError: event.isError, summary };
-		}
-		default:
-			return null;
-	}
-}
-
-/**
- * One-shot lazy bootstrap. Idempotent — concurrent requests while the first
- * bootstrap is still in-flight all await the same promise.
- */
-async function ensureBootstrapped(): Promise<void> {
-	if (bootstrapped) return;
-	if (bootstrapPromise) return bootstrapPromise;
-
-	bootstrapPromise = (async () => {
-		logger.info("[inno-server] first meaningful request — bootstrapping...");
-
-		const config = configStore.load();
-		capturePluginRuntimeBaseline(config);
-		setManagedLibreOfficeDir(getManagedLibreOfficeRoot(dataDir));
-		setConfiguredLibreOfficePath(config.plugins?.officeEngine?.path);
-		applyProviderProxyBypass(config);
-		await seedManagedMcpConfig(paths);
-
-		await Promise.all([
-			mkdir(paths.learnerDataDir, { recursive: true }),
-			mkdir(paths.sessionDir, { recursive: true }),
-			mkdir(paths.jobsDir, { recursive: true }),
-			mkdir(paths.skillsDir, { recursive: true }),
-			mkdir(paths.workspaceDir, { recursive: true }),
-		]);
-
-		jobStore = new JobStore(paths.jobsDir, config.scheduler?.timezone);
-		await jobStore.normalizePersistedJobsAsync();
-		checkInStore = new CheckInStore(dataDir, config.scheduler?.timezone, jobStore);
-		channelRegistry = new ChannelRegistry(join(dataDir, "channels", "default-targets.json"));
-		workspaceRegistry = new WorkspaceRegistry(paths.workspaceDir, dataDir);
-		workspaceRegistry.ensureBootstrapped();
-		try {
-			const sessionFiles = await readdir(paths.sessionDir)
-				.then((entries) => entries.filter((f) => f.endsWith(".jsonl")))
-				.catch(() => [] as string[]);
-			workspaceRegistry.migrateUnboundSessions(sessionFiles, DEFAULT_WORKSPACE_ID);
-		} catch (err) {
-			logger.warn({ err }, "[sessions] unbound-session migration failed");
-		}
-
-		runRecordStore = new RunRecordStore(join(dataDir, "runs"));
-		terminalManager = new TerminalSessionManager(workspaceRegistry, runRecordStore);
-
-		setWorkspaceCwdResolver((sessionPath: string) => {
-			const id = basename(sessionPath);
-			const workspaceId = workspaceRegistry.getSessionWorkspaceId(id);
-			return workspaceRegistry.resolveWorkspaceDir(workspaceId);
-		});
-		setPromptEventObserver((event, sessionPath) => {
-			if (event.type !== "tool_execution_start" && event.type !== "tool_execution_update") return;
-			if (event.type === "tool_execution_update" && event.args === undefined) return;
-			const sessionId = sessionPath ? basename(sessionPath) : getCurrentSessionId();
-			if (!sessionId) return;
-			const workspaceId = workspaceRegistry.getSessionWorkspaceId(sessionId);
-			const workspaceRoot = workspaceRegistry.resolveWorkspaceDir(workspaceId);
-			if (!workspaceRoot) return;
-			recordToolWorkspaceActivity(dataDir, {
-				sessionId,
-				workspaceId,
-				workspaceRoot,
-				toolName: event.toolName,
-				args: event.args,
-			});
-		});
-
-		await skillRegistry.migrateLegacyPiSkills();
-		channelLifecycle.initializeFromConfig();
-
-		// Backfill legacy push_reminder jobs with the persisted default Feishu target.
-		const defaultFeishuTarget = channelRegistry.getDefaultTarget("feishu");
-		if (defaultFeishuTarget) {
-			for (const job of await jobStore.listAsync()) {
-				if (job.taskType !== "push_reminder" || job.channel) continue;
-				await jobStore.mutate(job.id, () => ({ channel: "feishu", target: defaultFeishuTarget }));
-			}
-		}
-
-		bootstrapped = true;
-		logger.info("[inno-server] application bootstrap complete");
-		void contentHubCatalog.warm();
-		void ensureAgentReady().catch((err) => {
-			logger.warn({ err }, "[inno-server] background agent initialization failed");
-		});
-	})().catch((err) => {
-		logger.error({ err }, "[inno-server] application bootstrap failed");
-		bootstrapPromise = null;
-		throw err;
-	});
-	return bootstrapPromise;
-}
-
-/** Only runtime operations wait here; failed Agent startup leaves data APIs usable. */
-function ensureAgentReady(): Promise<void> {
-	if (agentReadyPromise) return agentReadyPromise;
-	agentReadyPromise = (async () => {
-		await new Promise<void>((resolve) => setImmediate(resolve));
-		await ensureBootstrapped();
-		logger.info("[inno-server] initializing agent session...");
-		const initialConfig = configStore.get();
-		await initSession(initialConfig, paths, channelRegistry, {
-			sandbox: parsed.options.sandbox,
-			extensionDeps: {
-				workspaceRegistry,
-				runRecordStore,
-				extraTools: createSchedulerTools(jobStore, channelRegistry, checkInStore),
-				getCurrentSessionId,
-				recordChannelInteraction: (channel) => sessionMetaStore.recordCurrentSessionChannel(channel as SessionChannel),
-				onSkillsChanged: scheduleSkillsReload,
-				persistDefaultModel: async (provider, model) => {
-					await configStore.mutate((current) => setDefaultModel(current, provider, model));
-				},
-			},
-		});
-
-		const latestConfig = configStore.get();
-		syncConfig(latestConfig);
-		if (latestConfig !== initialConfig) {
-			await refreshConfiguredProviders(latestConfig);
-			const activeModel = getSession().model;
-			if (activeModel?.provider !== latestConfig.defaultProvider || activeModel?.id !== latestConfig.defaultModel) {
-				await switchModel(latestConfig.defaultProvider, latestConfig.defaultModel);
-			}
-		}
-
-		const channelsDataDir = join(dataDir, "channels");
-		await mkdir(channelsDataDir, { recursive: true });
-		const dispatcher = new PersonalChannelDispatcher({
-			channelRegistry,
-			runPrompt: runPromptSerialized,
-			runPromptInSession,
-			runPromptStreamingInSession: (sessionPath, prompt, onEvent, images) =>
-				runPromptStreamingInSession(sessionPath, prompt, (piEvent: any) => {
-					const channelEvent = piEventToChannelStreamEvent(piEvent);
-					if (channelEvent) onEvent(channelEvent);
-				}, images),
-			createNewSession,
-			getCurrentSessionId,
-			recordSessionChannel: (ch, sid?) => sessionMetaStore.recordCurrentSessionChannel(ch as SessionChannel, sid, { setOriginIfEmpty: true }),
-			maybeAutoGenerateTopic: sessionMetaStore.maybeAutoGenerateTopic,
-			onSessionCreated: (sessionId, channel) => {
-				try {
-					const ws = workspaceRegistry.ensureChannelWorkspace(channel);
-					workspaceRegistry.bindSession(sessionId, ws.id);
-				} catch (err) {
-					logger.warn({ err }, `[sessions] failed to bind channel session ${sessionId}`);
-				}
-			},
-			channelsDataDir,
-			sessionDir: join(dataDir, "sessions"),
-		});
-		channelLifecycle.attachDispatcher(dispatcher);
-
-		scheduler = new CronScheduler(jobStore, channelRegistry, checkInStore);
-		configureDeferredRuns({
-			jobStore,
-			channelRegistry,
-			checkInStore,
-			createSession: async (job) => {
-				const requestedWorkspaceId = typeof job.workspaceId === "string" ? job.workspaceId.trim() : "";
-				if (requestedWorkspaceId && !workspaceRegistry.getWorkspace(requestedWorkspaceId)) {
-					throw new Error(`指定的工作区（${requestedWorkspaceId}）已不存在，请在定时任务设置中重新选择工作区。`);
-				}
-				try {
-					const id = await createNewSession({});
-					const targetWorkspaceId = requestedWorkspaceId
-						|| (workspaceRegistry.getWorkspace(DEFAULT_WORKSPACE_ID) ? DEFAULT_WORKSPACE_ID : "");
-					if (targetWorkspaceId) {
-						workspaceRegistry.bindSession(id, targetWorkspaceId);
-					}
-					sessionMetaStore.recordCurrentSessionChannel("scheduler", id, { setOriginIfEmpty: true });
-					const sessionPath = sessionFileFromId(paths.sessionDir, id);
-					return sessionPath && existsSync(sessionPath) ? sessionPath : null;
-				} catch (err) {
-					logger.error({ err }, "deferred run session creation failed");
-					return null;
-				}
-			},
-		});
-		scheduler.start();
-
-		logger.info({ channels: channelRegistry.all().map((c) => c.name).join(", ") || "none" }, "[inno-server] channels");
-		logger.info({ jobCount: (await jobStore.listAsync()).length }, "[inno-server] jobs loaded");
-		logger.info("[inno-server] agent initialization complete");
-	})().catch((err) => {
-		agentReadyPromise = null;
-		throw err;
-	});
-	return agentReadyPromise;
-}
-
-// ---------------------------------------------------------------------------
-// Route composition & HTTP/WS server
-// ---------------------------------------------------------------------------
-
-const installSkillZip = (fileName: string, data: Buffer, targetRoot: string = skillsDir) =>
-	installSkillZipArchive(fileName, data, targetRoot);
-const installSkillMarkdown = (fileName: string, data: Buffer, targetRoot: string = skillsDir) =>
-	installSkillMarkdownArchive(fileName, data, targetRoot);
-const importWorkspaceZip = (fileName: string, data: Buffer, name?: string) =>
-	importWorkspaceZipArchive(workspaceRegistry, fileName, data, name);
-
-const { dispatch: dispatchRoutes } = createRouteDispatcher({
-	checkins: (req, res, method, url) => handleCheckInsRoutes(req, res, method, url, { checkInStore, jobStore }),
-	jobs: (req, res, method, url) => handleJobsRoutes(req, res, method, url, {
-		jobStore,
-		channelRegistry,
-		checkInStore,
-		resolveSessionPath: (sessionId) => {
-			const sessionPath = sessionFileFromId(paths.sessionDir, sessionId);
-			return sessionPath && existsSync(sessionPath) ? sessionPath : null;
-		},
-		workspaceExists: (workspaceId) => Boolean(workspaceRegistry.getWorkspace(workspaceId)),
-		recordJobRunSession: sessionMetaStore.recordJobRunSession,
-		abortJobRun: async (sessionId) => {
-			const sessionPath = sessionFileFromId(paths.sessionDir, sessionId);
-			if (!sessionPath || !existsSync(sessionPath)) return false;
-			return abortJobPromptInSession(sessionPath);
-		},
-	}),
-	channels: (req, res, method, url) => handleChannelsRoutes(req, res, method, url, {
-		channelRegistry,
-		dataDir,
-		configPath: paths.configPath,
-		configStore,
-		getDispatcher: channelLifecycle.getDispatcher,
-		getBridgeToken: () => configStore.get().bridge?.token,
-		reloadFeishuChannel: channelLifecycle.reloadFeishuChannel,
-		getWechatChannel: channelLifecycle.getWechatChannel,
-		setWechatChannel: channelLifecycle.setWechatChannel,
-	}),
-	skills: (req, res, method, url) => handleSkillsRoutes(req, res, method, url, {
-		skillsDir,
-		scheduleSkillsReload,
-		listProjectSkills: skillRegistry.listProjectSkills,
-		setSkillEnabled: skillRegistry.setSkillEnabled,
-		installSkillZip,
-		installSkillMarkdown,
-		listSkillLibrary: (forceRefresh?: boolean) => contentHubCatalog.listSkillLibrary(forceRefresh),
-		getSkillLibraryContent: skillRegistry.getSkillLibraryContent,
-		importSkillFromLibrary: skillRegistry.importSkillFromLibrary,
-		polishSkills: (items) => skillDisplayCopyService.getCopies(items),
-	}),
-	sessions: (req, res, method, url) => handleSessionsRoutes(req, res, method, url, {
-		workspaceRegistry, dataDir, paths,
-		getContentSource: () => contentHubCatalog.getSource(),
-		getCachedPresetAvailability: (presetId) => contentHubCatalog.getCachedPresetAvailability(presetId),
-		parseSessionFile,
-		parseSessionFileAsync: (filePath) => parseSessionFileAsync(dataDir, filePath),
-		parseSessionSummaryAsync: (filePath) => parseSessionSummaryCachedAsync(dataDir, filePath),
-		sessionRevision,
-		sessionRevisionAsync,
-		readSessionChannelMetadata: sessionMetaStore.readSessionChannelMetadata,
-		readSessionChannelMetadataAsync: sessionMetaStore.readSessionChannelMetadataAsync,
-		sessionChannelMetadataPath: sessionMetaStore.sessionChannelMetadataPath,
-		deleteSessionChannel: sessionMetaStore.deleteSessionChannel,
-		readSessionTopicMetadata: sessionMetaStore.readSessionTopicMetadata,
-		readSessionTopicMetadataAsync: sessionMetaStore.readSessionTopicMetadataAsync,
-		sessionTopicMetadataPath: sessionMetaStore.sessionTopicMetadataPath,
-		writeSessionTopic: sessionMetaStore.writeSessionTopic,
-		deleteSessionTopic: sessionMetaStore.deleteSessionTopic,
-		readSessionQuestionMetadata: sessionMetaStore.readSessionQuestionMetadata,
-		updateSessionQuestionMetadata: sessionMetaStore.updateSessionQuestionMetadata,
-		recordCurrentSessionChannel: sessionMetaStore.recordCurrentSessionChannel,
-		generateSessionTopic: sessionMetaStore.generateSessionTopic,
-		sessionFileFromId,
-		releaseQueueFromQuestionBlockedTurn,
-		runQueueOpWithTimeout,
-	}),
-	search: (req, res, method, url) => handleSearchRoutes(req, res, method, url, { dataDir, paths, workspaceRegistry }),
-	wiki: (req, res, method, url) => handleWikiRoutes(req, res, method, url, { l2DataDir }),
-	learner: (req, res, method, url) => handleLearnerRoutes(req, res, method, url, { paths, completePromptOnce }),
-	workspaces: (req, res, method, url) => handleWorkspacesRoutes(req, res, method, url, {
-		workspaceRegistry, dataDir, paths,
-		installSkillZip, installSkillMarkdown, scheduleSkillsReload, importWorkspaceZip,
-		listSkillLibrary: (forceRefresh?: boolean) => contentHubCatalog.listSkillLibrary(forceRefresh),
-		sessionFileFromId,
-		releaseQueueFromQuestionBlockedTurn,
-		runQueueOpWithTimeout,
-	}),
-	presets: (req, res, method, url) => handlePresetsRoutes(req, res, method, url, {
-		paths,
-		listPresetLibrary: (forceRefresh) => contentHubCatalog.listPresetLibrary(forceRefresh),
-	}),
-	practice: (req, res, method, url) => handlePracticeRoutes(req, res, method, url, {
-		workspaceRegistry, l2DataDir, terminalManager, runRecordStore,
-	}),
-	plugins: (req, res, method, url) => handlePluginsRoutes(req, res, method, url, {
-		paths, configStore, scheduleSkillsReload,
-	}),
-	settings: (req, res, method, url) => handleSettingsRoutes(req, res, method, url, {
-		paths,
-		configStore,
-		reloadFeishuChannel: channelLifecycle.reloadFeishuChannel,
-		reloadChannels: channelLifecycle.reloadChannels,
-		scheduleSkillsReload,
-		invalidateContentSource: () => {
-			contentHubCatalog.invalidate();
-			skillRegistry.invalidateLibraryContentCache();
-		},
-	}),
-	mcp: (req, res, method, url) => handleMcpRoutes(req, res, method, url, {
-		paths, configStore, scheduleSkillsReload,
-	}),
-	commands: (_req, res, method, url) => handleCommandsRoutes(res, method, url),
-	btw: (req, res, method, url) => handleBtwRoutes(req, res, method, url, {
-		dataDir, paths, workspaceRegistry, sessionFileFromId, parseSessionFile,
-		parseSessionFileAsync: (filePath) => parseSessionFileAsync(dataDir, filePath),
-	}),
-	chat: (req, res, method, url) => handleChatRoutes(req, res, method, url, {
-		workspaceRegistry, dataDir, paths,
-		sessionFileFromId, releaseQueueFromQuestionBlockedTurn, getQueueBlocker,
-		updateSessionQuestionMetadata: sessionMetaStore.updateSessionQuestionMetadata,
-		recordCurrentSessionChannel: sessionMetaStore.recordCurrentSessionChannel,
-		maybeAutoGenerateTopic: sessionMetaStore.maybeAutoGenerateTopic,
-		parseSessionFile,
-		parseSessionFileAsync: (filePath) => parseSessionFileAsync(dataDir, filePath),
-		parseSessionSummaryAsync: (filePath) => parseSessionSummaryCachedAsync(dataDir, filePath),
-		sessionRevision,
-		sessionRevisionAsync,
-	}),
-});
-
-const PPTIST_CSP = [
-	"default-src 'self'",
-	"script-src 'self'",
-	"style-src 'self' 'unsafe-inline'",
-	"img-src 'self' data: blob:",
-	"font-src 'self' data:",
-	"connect-src 'self' data: blob:",
-	"worker-src 'self' blob:",
-	"object-src 'none'",
-	"base-uri 'none'",
-	"form-action 'none'",
-	"frame-ancestors 'self'",
-].join("; ");
-const requestIdSymbol = Symbol("requestId");
-const server = createServer(async (req, response) => {
-	const startedAt = performance.now();
-	const requestId = randomUUID();
-	const res = Object.assign(response, { [requestIdSymbol]: requestId });
-	res.setHeader("x-request-id", requestId);
-	const url = req.url ?? "/";
-	const method = req.method ?? "GET";
-	const path = url.split("?", 1)[0];
-	const logLevel = path.startsWith("/api/") && path !== "/api/health" ? "info" : "debug";
-
-	res.once("error", (err) => logger.debug({ err, requestId }, "HTTP response stream error"));
-	let accessLogged = false;
-	const logAccess = () => {
-		if (accessLogged) return;
-		accessLogged = true;
-		logger[logLevel]({
-			method,
-			path,
-			statusCode: res.statusCode,
-			durationMs: Math.round(performance.now() - startedAt),
-			requestId,
-			outcome: res.writableFinished ? "finished" : "disconnected",
-		}, "HTTP request");
-	};
-	res.once("finish", logAccess);
-	res.once("close", logAccess);
-
-	try {
-		if (method === "GET" && path === "/health") {
-			json(res, 200, { status: "ok" });
-			return;
-		}
-
-		const securityCheck = validateHttpRequestSecurity(req, { loopbackOnly });
-		if (!securityCheck.ok) {
-			json(res, securityCheck.statusCode ?? 403, { error: securityCheck.error ?? "Forbidden" });
-			return;
-		}
-
-		if (method === "GET" && path === "/api/health") {
-			json(res, 200, { status: "ok" });
-			return;
-		}
-
-		if (url.startsWith("/api/")) {
-			await ensureBootstrapped();
-			if (requiresAgent(method, url)) await ensureAgentReady();
-			if (res.destroyed) return;
-		}
-
-		if (await dispatchRoutes(req, res, method, url)) return;
-
-		if (method === "GET" || method === "HEAD") {
-			const urlPath = decodeURIComponent(url.split("?")[0]);
-			const staticPath = safeJoinReal(webDistDir, urlPath.replace(/^\/+/, ""));
-			const sendBody = method === "GET";
-			const pptistHeaders = urlPath.startsWith("/pptist/") && urlPath.endsWith(".html")
-				? { "Content-Security-Policy": PPTIST_CSP, "X-Content-Type-Options": "nosniff" }
-				: undefined;
-			if (staticPath && await serveStatic(req, res, staticPath, sendBody, webDistDir, pptistHeaders)) return;
-			const isAssetRequest = urlPath === "/assets" || urlPath.startsWith("/assets/");
-			if (!isAssetRequest && urlPath !== "/api" && !urlPath.startsWith("/api/") && await serveStatic(req, res, join(webDistDir, "index.html"), sendBody, webDistDir)) return;
-		}
-
-		json(res, 404, { error: "Not found" });
-	} catch (err) {
-		logger.error({ err, requestId }, "unhandled error in HTTP handler");
-		if (res.headersSent) {
-			try { res.end(); } catch { /* best effort */ }
-			return;
-		}
-		if (err instanceof HttpError) {
-			if (err.statusCode === 413) res.setHeader("Connection", "close");
-			json(res, err.statusCode, { error: err.message });
-			return;
-		}
-		json(res, 500, { error: "Internal server error" });
-	}
-});
-
-const { wss } = attachTerminalWebSocket(server, () => (bootstrapped ? terminalManager : null), { loopbackOnly });
-
-questionBridge.setPersistence({
-	save: (sessionId, question) => sessionMetaStore.updateSessionQuestionMetadata((meta) => ({
-		...meta, [sessionId]: { ...meta[sessionId], pending: question },
-	})).catch(() => logger.warn("Failed to persist pending question")),
-	remove: (sessionId) => {
-		void sessionMetaStore.updateSessionQuestionMetadata((meta) => meta[sessionId]?.pending
-			? withoutPendingSessionQuestion(meta, sessionId)
-			: meta).catch(() => logger.warn("Failed to clear pending question"));
-	},
+const app = createServerApp({
+	paths,
+	host,
+	port,
+	sandbox: parsed.options.sandbox,
+	eagerBoot,
+	apiToken,
+	desktopGrantSecret,
+	bootNonce,
+	allowUnauthenticatedNonLoopback,
 });
 
 installProcessFallbacks({
 	onFatal: () => {
-		try { server.close(); } catch { /* best effort */ }
-		try { wss.close(); } catch { /* best effort */ }
+		clearParentWatchdog();
+		killSharedUnoSidecarSync();
+		try { app.cleanupSync(); } catch { /* best effort */ }
+		try { ownerLease.releaseSync(); } catch { /* best effort */ }
+		try { app.server.close(); } catch { /* best effort */ }
+		try { app.wss.close(); } catch { /* best effort */ }
 	},
 });
 
+// Layered shutdown time budgets (Desktop: 1.5s + 2.2s = 3.7s < Electron 4.5s;
+// Non-desktop/Docker: 4.0s + 3.5s = 7.5s < 10s). Inner worker shutdown grace
+// (1.2s / 2.0s) stays strictly below exitDeadlineMs so workers are reaped and
+// pending JSON writes finish before Master forces exit.
+const isDesktopShutdown = process.env.INNO_DESKTOP === "1";
+const serverCloseTimeoutMs = isDesktopShutdown ? 1_500 : 4_000;
+const exitDeadlineMs = isDesktopShutdown ? 2_200 : 3_500;
+
 const gracefulShutdown = createGracefulShutdownHandler({
-	server,
-	wss,
-	exitTimeoutMs: process.env.INNO_DESKTOP === "1" ? 2_500 : 8_000,
+	server: app.server,
+	wss: app.wss,
+	exitTimeoutMs: serverCloseTimeoutMs,
 	cleanup: () => {
-		try { scheduler?.stop(); } catch { /* best effort */ }
-		try { cancelAllDeferredRuns(); } catch { /* best effort */ }
-		channelLifecycle.stopDispatcher();
-		try { if (bootstrapped) terminalManager.closeAll(); } catch { /* best effort */ }
-		try { server.closeIdleConnections?.(); } catch { /* best effort */ }
-		killSharedUnoSidecar();
+		clearParentWatchdog();
+		app.cleanupSync();
 	},
 	exit: (code) => {
-		const deadline = setTimeout(() => process.exit(code), 1_500);
+		const deadline = setTimeout(() => process.exit(code), exitDeadlineMs);
 		deadline.unref();
-		const asyncCleanups: Promise<unknown>[] = [
-			closeWordPreviews(),
-			flushAllJsonWrites(),
-			...channelLifecycle.stopRealtimeChannels(),
-		];
-		void Promise.allSettled(asyncCleanups).finally(() => process.exit(code));
+		void app.cleanupAsync()
+			.finally(() => ownerLease.release())
+			.finally(() => process.exit(code));
 	},
 });
-process.once("exit", stopWordPreviews);
+
+// Desktop Electron spawns server.js detached so force-kill can reap the whole
+// process group. Watch INNO_PARENT_PID so an abrupt parent crash/SIGKILL cannot
+// leave an orphan backend running CronScheduler against the shared dataDir.
+const parentPidRaw = isDesktopShutdown ? Number.parseInt(process.env.INNO_PARENT_PID ?? "", 10) : Number.NaN;
+const parentPid = Number.isInteger(parentPidRaw) && parentPidRaw > 0 ? parentPidRaw : null;
+let parentWatchTimer: ReturnType<typeof setInterval> | null = null;
+function clearParentWatchdog(): void {
+	if (parentWatchTimer !== null) {
+		clearInterval(parentWatchTimer);
+		parentWatchTimer = null;
+	}
+}
+function isParentProcessGone(pid: number): boolean {
+	if (process.platform !== "win32" && process.ppid !== pid) return true;
+	try {
+		process.kill(pid, 0);
+		return false;
+	} catch (err) {
+		return (err as NodeJS.ErrnoException).code === "ESRCH";
+	}
+}
+if (parentPid !== null) {
+	parentWatchTimer = setInterval(() => {
+		if (!isParentProcessGone(parentPid)) return;
+		clearParentWatchdog();
+		logger.warn({ parentPid, ppid: process.ppid }, "Parent desktop process exited; shutting down backend");
+		gracefulShutdown();
+	}, 2_000);
+	parentWatchTimer.unref();
+}
+
+if (isDesktopShutdown && process.env.INNO_STDIN_SHUTDOWN === "1") {
+	let stdinBuf = "";
+	const onStdinData = (chunk: Buffer | string) => {
+		stdinBuf = `${stdinBuf}${chunk.toString()}`.slice(-64);
+		if (/(?:^|\r?\n)shutdown(?:\r?\n|$)/.test(stdinBuf)) {
+			clearParentWatchdog();
+			gracefulShutdown();
+		}
+	};
+	const onStdinEnd = () => {
+		clearParentWatchdog();
+		gracefulShutdown();
+	};
+	process.stdin.on("data", onStdinData);
+	process.stdin.once("end", onStdinEnd);
+	process.stdin.on("error", () => {});
+	process.stdin.resume();
+	(process.stdin as NodeJS.ReadStream & { unref?: () => void }).unref?.();
+}
+
+process.once("exit", () => {
+	clearParentWatchdog();
+	killSharedUnoSidecarSync();
+	stopWordPreviews();
+	ownerLease.releaseSync();
+});
 process.on("SIGTERM", gracefulShutdown);
 process.on("SIGINT", gracefulShutdown);
 
-server.listen(port, host, () => {
-	const addr = server.address();
-	const boundPort = addr && typeof addr === "object" ? addr.port : port;
-	const boundHost = addr && typeof addr === "object" ? addr.address : host;
-	const displayHost = boundHost.includes(":") ? `[${boundHost}]` : boundHost;
-	void warmWordPreviews(paths.dataDir).catch(() => logger.debug("Word preview engine not prewarmed"));
-	logger.info({ host: boundHost, port: boundPort, eagerBoot }, `[inno-server] listening on http://${displayHost}:${boundPort}`);
-	if (!isLoopbackHost(boundHost)) {
-		logger.warn(
-			{ host: boundHost, port: boundPort },
-			"[inno-server] listening on a non-loopback address without authentication; ensure access is protected by a firewall, VPN, or authenticated reverse proxy",
-		);
-	}
-	if (eagerBoot) {
-		void ensureBootstrapped().catch((err) => {
-			logger.warn({ err }, "[inno-server] eager bootstrap failed");
-		});
-	}
-});
+await app.listen();

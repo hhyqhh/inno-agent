@@ -53,6 +53,13 @@ describe("skill trace extraction", () => {
 
 	it("redacts common inline secrets and bounds output", () => {
 		expect(sanitizeTraceText("password = 'secret-value'")).toBe("password = [REDACTED]");
+		expect(sanitizeTraceText('password="my synthetic secret"')).toBe("password=[REDACTED]");
+		expect(sanitizeTraceText('{"api_key":"sk-synthetic-12345","password":"pw-synthetic","authorization":"Basic dXNlcjpwYXNz"}')).toBe(
+			'{"api_key":[REDACTED],"password":[REDACTED],"authorization":[REDACTED]}',
+		);
+		expect(sanitizeTraceText("Authorization: Basic dXNlcjpwYXNz\nCookie: sid=synthetic_cookie_val; theme=dark")).toBe(
+			"Authorization: [REDACTED]\nCookie: [REDACTED]",
+		);
 		expect(sanitizeTraceText("x".repeat(30), 10)).toContain("truncated");
 	});
 });

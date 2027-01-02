@@ -5,6 +5,7 @@ import {
 	type InnoProviderConfig,
 } from "../config.js";
 import { logger } from "../logger.js";
+import { assertSafeProbeUrl, readBoundedResponseText, safeOutboundFetch, sameHttpOrigin } from "../utils/network-safety.js";
 
 export interface LiteratureReviewSettingsView {
 	enabled: boolean;
@@ -35,7 +36,9 @@ export interface LiteratureReviewSettingsPatch {
 }
 
 function maskSecret(value: string | undefined): string {
-	return value ? `****${value.slice(-4)}` : "";
+	if (!value) return "";
+	// Avoid echoing short secrets back verbatim after the mask prefix.
+	return value.length <= 4 ? "****" : `****${value.slice(-4)}`;
 }
 
 function stringValue(value: unknown, field: string): string | undefined {
@@ -84,9 +87,13 @@ function assertModelSelection(config: InnoConfig, provider: string, model: strin
 	}
 }
 
-function applySecret(current: string | undefined, incoming: string | undefined): string | undefined {
-	if (incoming === undefined) return current;
-	if (incoming.startsWith("****")) return current;
+function applySecret(
+	current: string | undefined,
+	incoming: string | undefined,
+	allowPreserve = true,
+): string | undefined {
+	if (incoming === undefined) return allowPreserve ? current : undefined;
+	if (incoming.startsWith("****")) return allowPreserve ? current : undefined;
 	return incoming || undefined;
 }
 
@@ -97,6 +104,7 @@ function applySecret(current: string | undefined, incoming: string | undefined):
 export function applyLiteratureReviewSettingsPatch(
 	config: InnoConfig,
 	patch: LiteratureReviewSettingsPatch,
+	options?: { deferEmbeddingUrlSafetyCheck?: boolean },
 ): InnoConfig {
 	if (patch.enabled !== undefined && typeof patch.enabled !== "boolean") {
 		throw new Error("enabled must be a boolean");
@@ -110,13 +118,24 @@ export function applyLiteratureReviewSettingsPatch(
 		throw new Error("embedding must be an object");
 	}
 	const embeddingBaseUrl = stringValue(patch.embedding?.baseUrl, "embedding.baseUrl") ?? current.embedding?.baseUrl ?? "";
-	if (embeddingBaseUrl && !/^https?:\/\//i.test(embeddingBaseUrl)) {
-		throw new Error("embedding.baseUrl must start with http(s)://");
+	if (embeddingBaseUrl) {
+		if (!/^https?:\/\//i.test(embeddingBaseUrl)) {
+			throw new Error("embedding.baseUrl must start with http(s)://");
+		}
+		if (!options?.deferEmbeddingUrlSafetyCheck) {
+			assertSafeProbeUrl(embeddingBaseUrl, "embedding.baseUrl");
+		}
 	}
 	const embeddingModel = stringValue(patch.embedding?.model, "embedding.model") ?? current.embedding?.model ?? "";
+	// Only preserve the stored embedding API key when the target origin is
+	// unchanged so changing embedding.baseUrl in a save or test probe cannot
+	// exfiltrate the stored secret to a different host.
+	const embeddingSameOrigin = !embeddingBaseUrl
+		|| sameHttpOrigin(current.embedding?.baseUrl, embeddingBaseUrl);
 	const embeddingApiKey = applySecret(
 		current.embedding?.apiKey,
 		stringValue(patch.embedding?.apiKey, "embedding.apiKey"),
+		embeddingSameOrigin,
 	);
 	const semanticScholarApiKey = applySecret(
 		current.semanticScholarApiKey,
@@ -151,13 +170,13 @@ export function applyLiteratureReviewSettingsPatch(
 	};
 }
 
-export interface ResolvedLiteratureModel {
+interface ResolvedLiteratureModel {
 	providerId: string;
 	modelId: string;
 	provider: InnoProviderConfig;
 }
 
-export function resolveLiteratureModel(config: InnoConfig): ResolvedLiteratureModel {
+function resolveLiteratureModel(config: InnoConfig): ResolvedLiteratureModel {
 	const settings = config.literatureReview;
 	const providerId = settings?.chatProvider || config.defaultProvider;
 	const modelId = settings?.chatModel || config.defaultModel;
@@ -174,6 +193,7 @@ export interface LiteratureReviewProbeResult {
 }
 
 const PROBE_TIMEOUT_MS = 15_000;
+const MAX_PROBE_RESPONSE_BYTES = 2 * 1024 * 1024;
 
 function apiEndpoint(baseUrl: string, path: "/chat/completions" | "/messages" | "/embeddings"): string {
 	const root = baseUrl.trim().replace(/\/+$/, "");
@@ -182,8 +202,15 @@ function apiEndpoint(baseUrl: string, path: "/chat/completions" | "/messages" | 
 }
 
 async function probeFetch(url: string, init: RequestInit): Promise<Response> {
+	assertSafeProbeUrl(url, "连接测试");
 	try {
-		return await fetch(url, { ...init, signal: AbortSignal.timeout(PROBE_TIMEOUT_MS) });
+		// Reject redirects and verify DNS-resolved IPs so 3xx or DNS aliases
+		// cannot leak credentials or pivot into cloud metadata / link-local ranges.
+		return await safeOutboundFetch(
+			url,
+			{ ...init, signal: AbortSignal.timeout(PROBE_TIMEOUT_MS) },
+			{ policy: "probe", label: "连接测试" },
+		);
 	} catch (err) {
 		logger.warn({ url, err }, "literature review connection probe failed");
 		throw new Error("无法连接，请检查 Base URL、网络与代理设置");
@@ -218,7 +245,7 @@ async function probeChat(config: InnoConfig): Promise<LiteratureReviewProbeResul
 			: { model: modelId, max_tokens: 8, stream: false, messages: [{ role: "user", content: "Reply with OK." }] };
 		const res = await probeFetch(url, { method: "POST", headers, body: JSON.stringify(body) });
 		await assertProbeResponse(res);
-		await res.arrayBuffer();
+		await readBoundedResponseText(res, MAX_PROBE_RESPONSE_BYTES);
 		return { ok: true, message: `连接成功（${modelId}）` };
 	} catch (err) {
 		return { ok: false, message: err instanceof Error ? err.message : String(err) };
@@ -240,7 +267,8 @@ async function probeEmbedding(config: InnoConfig): Promise<LiteratureReviewProbe
 			body: JSON.stringify({ model: embedding.model, input: "Literature review connection test." }),
 		});
 		await assertProbeResponse(res);
-		const body = await res.json() as { data?: Array<{ embedding?: unknown }> };
+		const rawBody = await readBoundedResponseText(res, MAX_PROBE_RESPONSE_BYTES);
+		const body = JSON.parse(rawBody) as { data?: Array<{ embedding?: unknown }> };
 		const vector = body.data?.[0]?.embedding;
 		if (!Array.isArray(vector) || vector.length === 0 || !vector.every((value) => typeof value === "number")) {
 			throw new Error("接口未返回有效的 embedding 向量");
@@ -256,7 +284,7 @@ export async function probeLiteratureReviewConnections(
 	config: InnoConfig,
 	patch: LiteratureReviewSettingsPatch,
 ): Promise<LiteratureReviewProbeResult> {
-	const draft = applyLiteratureReviewSettingsPatch(config, patch);
+	const draft = applyLiteratureReviewSettingsPatch(config, patch, { deferEmbeddingUrlSafetyCheck: true });
 	const [chat, embedding] = await Promise.all([probeChat(draft), probeEmbedding(draft)]);
 	return { chat, embedding };
 }

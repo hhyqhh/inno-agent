@@ -3,6 +3,7 @@ import { AppWindow, ChevronDown, Download, ExternalLink, FolderOpen, MoreHorizon
 import { useTranslation } from "react-i18next";
 import type { FileApplication, FileApplications } from "../../../src/shared/desktop-files.js";
 import { triggerDownload, workspaceFileUrl } from "../api/workspace.js";
+import { getDesktopBridge } from "../platform/desktop-bridge.js";
 import { readFileOpenPreference, rememberFileOpenPreference } from "../utils/file-open-preference.js";
 import { Button, DropdownMenu, DropdownMenuActionItem, DropdownMenuContent, DropdownMenuSeparator, DropdownMenuTrigger, Spinner } from "./ui/index.js";
 
@@ -52,7 +53,7 @@ export function WorkspaceOpenWithMenu({ path, workspaceId, disabled = false, all
 	const [listing, setListing] = useState<{ key: string; value: FileApplications } | null>(null);
 	const cacheKey = JSON.stringify([workspaceId, path]);
 	const result = listing?.key === cacheKey ? listing.value : null;
-	const desktop = window.innoDesktop;
+	const desktop = getDesktopBridge();
 	const canOpenNative = !!desktop?.openWorkspaceFile;
 	useEffect(() => {
 		if (!open || !desktop?.openWorkspaceFile) return;
@@ -121,7 +122,7 @@ export function WorkspaceOpenWithMenu({ path, workspaceId, disabled = false, all
 		<div className="flex items-center gap-1">
 			<DropdownMenu open={open} onOpenChange={(value) => { if (!busy) setOpen(value); }}>
 				<DropdownMenuTrigger asChild>
-					<Button variant="ghost" size="xs" aria-label={triggerLabel} title={triggerLabel} disabled={disabled || busy}>
+					<Button variant="ghost" size="xs" shape="pill" aria-label={triggerLabel} title={triggerLabel} disabled={disabled || busy}>
 						{busy ? <Spinner size={14} /> : compact ? null : canOpenNative ? <ExternalLink size={14} /> : <MoreHorizontal size={14} />}
 						{compact ? <>{triggerLabel}<ChevronDown size={14} /></> : <span className="inno-filebar-action-label">{triggerLabel}</span>}
 					</Button>
@@ -139,7 +140,7 @@ export function WorkspaceOpenWithMenu({ path, workspaceId, disabled = false, all
 					{allowDownload ? <DropdownMenuActionItem disabled={busy} icon={<Download size={16} />} label={t("preview.downloadCopy", "下载副本")} onSelect={() => triggerDownload(workspaceFileUrl(path, workspaceId ?? undefined, true))} /> : null}
 				</DropdownMenuContent>
 			</DropdownMenu>
-			{compact ? <Button variant="secondary" size="xs" disabled={disabled || busy} aria-label={t("common.open", "打开")} onClick={openPreferred}>
+			{compact ? <Button variant="ghost" size="xs" shape="pill" disabled={disabled || busy} aria-label={t("common.open", "打开")} onClick={openPreferred}>
 				{t("common.open", "打开")}
 			</Button> : null}
 		</div>

@@ -7,10 +7,11 @@ import { vendorIconForModel } from "../settings/vendor-icons.js";
  * without one (a custom endpoint) shows the mark of the vendor the model id
  * belongs to; a model nobody recognizes falls back to the robot mark.
  */
-export function ModelProviderIcon({ provider, modelId, size = 16 }: { provider: string; modelId?: string; size?: number }) {
-	const preset = findPreset(provider);
+export function ModelProviderIcon({ provider, baseUrl, modelId, size = 16 }: { provider: string; baseUrl?: string; modelId?: string; size?: number }) {
+	const preset = findPreset(provider, baseUrl);
+	const providerIcon = preset?.iconSrc ? { src: preset.iconSrc, darkSrc: preset.iconDarkSrc } : undefined;
 	const icon = preset
-		? (preset.iconSrc ? { src: preset.iconSrc, darkSrc: preset.iconDarkSrc } : undefined)
+		? (preset.preferModelIcon ? (vendorIconForModel(modelId) ?? providerIcon) : providerIcon)
 		: vendorIconForModel(modelId);
 	if (icon) return <BrandIcon icon={icon} size={size} />;
 	if (preset) return null;

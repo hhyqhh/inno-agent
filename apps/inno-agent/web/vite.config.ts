@@ -1,43 +1,97 @@
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
-import { readdir, readFile, stat, writeFile } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
+import { mkdir, readdir, readFile, rename, rm, rmdir, stat, writeFile } from "node:fs/promises";
 import { cpus } from "node:os";
-import { extname, join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { dirname, extname, join, resolve } from "node:path";
 import { promisify } from "node:util";
+import { fileURLToPath } from "node:url";
 import { brotliCompress, constants as zlibConstants, gzip } from "node:zlib";
 import { defineConfig, type Plugin, type ResolvedConfig } from "vite";
-import { patchWordEditorMath } from "./src/react/office/word-editor-math-compat.js";
-import { patchWordEditorRendering } from "./src/react/office/word-editor-render-compat.js";
-import { patchWordEditorVml } from "./src/react/office/word-editor-vml-compat.js";
-import { linkKatexFontsPlugin, patchMiniLitMarkedPlugin, stubLmStudioPlugin } from "./vite-shared-plugins.js";
+import { createOfficeCompatPlugins, resolveBuildInfo, SHARED_OPTIMIZE_DEPS_EXCLUDE } from "./vite.shared.js";
+import { zodRootAliasPlugin } from "./vite.zod-alias.js";
 
-const __dirname = fileURLToPath(new URL(".", import.meta.url));
-const monoRoot = resolve(__dirname, "../../..");
+const webDir = fileURLToPath(new URL(".", import.meta.url));
+const repoRoot = resolve(webDir, "..", "..", "..");
+
 const COMPRESSIBLE_EXTENSIONS = new Set([".js", ".mjs", ".css", ".html", ".json", ".svg"]);
 const HEAVY_LAZY_CHUNK_PATTERNS = [
-	"pi-web-ui",
 	"PromptDialog",
 	"markdown-editor",
 	"codemirror",
 	"cytoscape",
 	"xlsx",
-	"docx-preview",
 	"ooxml",
 ];
 
 const brotliCompressAsync = promisify(brotliCompress);
 const gzipAsync = promisify(gzip);
 
-/**
- * Precompress static assets into `.br` / `.gz` siblings for `server/static-serve.ts`.
- * Disabled by default because compressing ~45 MB of bundles with Brotli adds ~46s to
- * every local build, while Electron and local dev serve over loopback. Set
- * `INNO_PRECOMPRESS=1` (used in `Dockerfile`) to enable concurrent precompression.
- */
-function precompressStaticAssetsPlugin(thresholdBytes = 10 * 1024): Plugin {
-	let resolvedConfig: ResolvedConfig;
+const RETRYABLE_RENAME_CODES = new Set(["EPERM", "EBUSY", "EACCES"]);
+const SWAP_LOCK_TIMEOUT_MS = 15_000;
+const SWAP_LOCK_STALE_MS = 60_000;
 
+async function sleep(ms: number): Promise<void> {
+	await new Promise((r) => setTimeout(r, ms));
+}
+
+async function renameWithRetry(from: string, to: string): Promise<void> {
+	for (let attempt = 0; attempt < 5; attempt++) {
+		try {
+			await rename(from, to);
+			return;
+		} catch (err) {
+			const code = (err as NodeJS.ErrnoException).code;
+			if (!code || !RETRYABLE_RENAME_CODES.has(code) || attempt === 4) throw err;
+			await sleep(50 * (attempt + 1));
+		}
+	}
+}
+
+function isProcessAlive(pid: number): boolean {
+	try {
+		process.kill(pid, 0);
+		return true;
+	} catch (err) {
+		return (err as NodeJS.ErrnoException).code === "EPERM";
+	}
+}
+
+async function acquireSwapLock(lockDir: string): Promise<void> {
+	const ownerFile = join(lockDir, "owner.json");
+	await mkdir(dirname(lockDir), { recursive: true });
+	const deadline = Date.now() + SWAP_LOCK_TIMEOUT_MS;
+	for (;;) {
+		try {
+			await mkdir(lockDir);
+			await writeFile(ownerFile, JSON.stringify({ pid: process.pid, createdAt: Date.now() }), "utf8").catch(() => {});
+			return;
+		} catch (err) {
+			if ((err as NodeJS.ErrnoException).code !== "EEXIST") throw err;
+			let isStale = false;
+			try {
+				const raw = await readFile(ownerFile, "utf8");
+				const parsed = JSON.parse(raw) as { pid?: unknown; createdAt?: unknown };
+				const dead = typeof parsed.pid === "number" && Number.isInteger(parsed.pid) && parsed.pid > 0 && !isProcessAlive(parsed.pid);
+				const expired = typeof parsed.createdAt === "number" && Date.now() - parsed.createdAt > SWAP_LOCK_STALE_MS;
+				isStale = dead || expired;
+			} catch {
+				const info = await stat(lockDir).catch(() => null);
+				isStale = Boolean(info && Date.now() - info.mtimeMs > SWAP_LOCK_STALE_MS);
+			}
+			if (isStale) {
+				await rm(lockDir, { recursive: true, force: true }).catch(() => {});
+				continue;
+			}
+			if (Date.now() >= deadline) {
+				throw new Error(`Timed out waiting for web dist swap lock: ${lockDir}`);
+			}
+			await sleep(50);
+		}
+	}
+}
+
+async function precompressDirectory(targetDir: string, thresholdBytes: number): Promise<void> {
 	async function compressFile(filePath: string): Promise<void> {
 		const source = await readFile(filePath);
 		// Quality 6 + level 6 gives near-optimal web ratios at ~10x faster throughput than quality 11.
@@ -75,64 +129,159 @@ function precompressStaticAssetsPlugin(thresholdBytes = 10 * 1024): Plugin {
 		}
 	}
 
+	const files: string[] = [];
+	await collectFiles(targetDir, files);
+	const concurrency = Math.max(2, Math.min(8, cpus().length));
+	let index = 0;
+	async function worker(): Promise<void> {
+		while (index < files.length) {
+			const file = files[index++];
+			await compressFile(file);
+		}
+	}
+	await Promise.all(Array.from({ length: Math.min(concurrency, files.length) }, () => worker()));
+}
+
+/**
+ * Stage Vite builds into a sibling directory under `.dist-tmp/` and swap into
+ * `dist/` only after bundle write (and optional precompression) succeeds.
+ * Keeping precompression inside the same `closeBundle` hook avoids Vite 8's
+ * parallel `closeBundle` race, while running Electron / local servers never see
+ * an emptied or partially written `dist/`.
+ */
+function atomicDistBuildPlugin(thresholdBytes = 10 * 1024): Plugin {
+	let resolvedConfig: ResolvedConfig;
+	let useAtomicSwap = false;
+	let finalDir = "";
+	let tmpRoot = "";
+	let stagingDir = "";
+	let backupDir = "";
+	let lockDir = "";
+	let buildFailed = false;
+	let writeSucceeded = false;
+
 	return {
-		name: "inno-precompress-static-assets",
+		name: "inno-atomic-dist-build",
 		apply(_config, { command }) {
-			return command === "build" && process.env.INNO_PRECOMPRESS === "1";
+			return command === "build";
+		},
+		config(userConfig) {
+			const explicitlyTargeted = Boolean(userConfig.build?.outDir);
+			const watchMode = Boolean(userConfig.build?.watch);
+			const disabled = process.env.INNO_ATOMIC_DIST === "0";
+			if (explicitlyTargeted || watchMode || userConfig.build?.write === false || disabled) {
+				useAtomicSwap = false;
+				return null;
+			}
+			const rootDir = resolve(userConfig.root ?? webDir);
+			const token = `${process.pid}-${randomUUID()}`;
+			useAtomicSwap = true;
+			finalDir = resolve(rootDir, "dist");
+			tmpRoot = resolve(dirname(finalDir), ".dist-tmp");
+			const relStaging = `.dist-tmp/staging-${token}`;
+			stagingDir = resolve(rootDir, relStaging);
+			backupDir = join(tmpRoot, `backup-${token}`);
+			lockDir = join(tmpRoot, "swap.lock");
+			return {
+				build: {
+					outDir: relStaging,
+					emptyOutDir: true,
+				},
+			};
 		},
 		configResolved(config) {
 			resolvedConfig = config;
 		},
-		async closeBundle() {
-			const files: string[] = [];
-			await collectFiles(resolve(resolvedConfig.root, resolvedConfig.build.outDir), files);
-			const concurrency = Math.max(2, Math.min(8, cpus().length));
-			let index = 0;
-			async function worker(): Promise<void> {
-				while (index < files.length) {
-					const file = files[index++];
-					await compressFile(file);
+		buildStart() {
+			buildFailed = false;
+			writeSucceeded = false;
+		},
+		buildEnd(error) {
+			if (error) buildFailed = true;
+		},
+		renderError() {
+			buildFailed = true;
+		},
+		writeBundle: {
+			order: "post",
+			handler() {
+				writeSucceeded = true;
+			},
+		},
+		async closeBundle(error) {
+			const shouldPrecompress = process.env.INNO_PRECOMPRESS === "1";
+			if (!useAtomicSwap) {
+				if (!error && !buildFailed && writeSucceeded && shouldPrecompress) {
+					await precompressDirectory(resolve(resolvedConfig.root, resolvedConfig.build.outDir), thresholdBytes);
 				}
+				return;
 			}
-			await Promise.all(Array.from({ length: Math.min(concurrency, files.length) }, () => worker()));
+
+			if (error || buildFailed || !writeSucceeded) {
+				await rm(stagingDir, { recursive: true, force: true }).catch(() => {});
+				await rmdir(tmpRoot).catch(() => {});
+				return;
+			}
+
+			try {
+				if (shouldPrecompress) {
+					await precompressDirectory(stagingDir, thresholdBytes);
+				}
+				// Guard against swapping an empty directory if an upstream plugin swallowed an error.
+				await stat(join(stagingDir, "index.html"));
+
+				await acquireSwapLock(lockDir);
+				let movedExisting = false;
+				try {
+					const existing = await stat(finalDir).catch((err: NodeJS.ErrnoException) => {
+						if (err.code === "ENOENT") return null;
+						throw err;
+					});
+					if (existing) {
+						await renameWithRetry(finalDir, backupDir);
+						movedExisting = true;
+					}
+					try {
+						await renameWithRetry(stagingDir, finalDir);
+					} catch (swapErr) {
+						if (movedExisting) {
+							await renameWithRetry(backupDir, finalDir).catch((rollbackErr) => {
+								resolvedConfig.logger.error(`[inno-atomic-dist-build] rollback failed: ${String(rollbackErr)}`);
+							});
+						}
+						throw swapErr;
+					}
+				} finally {
+					await rm(lockDir, { recursive: true, force: true }).catch(() => {});
+				}
+
+				if (movedExisting) {
+					await rm(backupDir, { recursive: true, force: true }).catch((cleanupErr) => {
+						resolvedConfig.logger.warn(`[inno-atomic-dist-build] backup cleanup failed: ${String(cleanupErr)}`);
+					});
+				}
+				await rmdir(tmpRoot).catch(() => {});
+			} catch (finalizeErr) {
+				await rm(stagingDir, { recursive: true, force: true }).catch(() => {});
+				await rmdir(tmpRoot).catch(() => {});
+				throw finalizeErr;
+			}
 		},
 	};
 }
 
 export default defineConfig({
+	define: resolveBuildInfo(repoRoot),
 	optimizeDeps: {
-		// Serve mini-lit as plain ESM so patchMiniLitMarkedPlugin's transform
-		// hook sees MarkdownBlock.js in dev mode (prebundled deps skip transforms).
 		// Keep the pinned math projector visible to the compatibility transform,
 		// and keep @silurus/ooxml unbundled so its WASM/worker assets resolve.
-		exclude: ["@mariozechner/mini-lit", "@docx-editor.dev/core", "@docx-editor.dev/react", "@silurus/ooxml"],
-		// mini-lit is deliberately excluded, but both it and pi-web-ui import
-		// highlight.js. Its ESM facade default-imports a CommonJS core module;
-		// serving that facade raw makes browsers fail with "does not provide an
-		// export named default" when the first assistant Markdown is rendered.
-		// Prebundle highlight.js so Vite supplies the required CJS interop wrapper.
-		include: [
-			"highlight.js",
-			"highlight.js/lib/core",
-			"highlight.js/lib/languages/bash",
-			"highlight.js/lib/languages/css",
-			"highlight.js/lib/languages/javascript",
-			"highlight.js/lib/languages/json",
-			"highlight.js/lib/languages/python",
-			"highlight.js/lib/languages/sql",
-			"highlight.js/lib/languages/typescript",
-			"highlight.js/lib/languages/xml",
-		],
+		exclude: SHARED_OPTIMIZE_DEPS_EXCLUDE,
 	},
 	plugins: [
-		{ name: "inno-docx-vml-compat", enforce: "pre", transform: async (code, id) => { const patched = await patchWordEditorVml(code, id); return patched === null ? null : { code: patched, map: null }; } },
-		{ name: "inno-docx-render-compat", enforce: "pre", transform: (code, id) => { const patched = patchWordEditorRendering(code, id); return patched === null ? null : { code: patched, map: null }; } },
-		{ name: "inno-docx-math-compat", enforce: "pre", transform: (code, id) => { const patched = patchWordEditorMath(code, id); return patched === null ? null : { code: patched, map: null }; } },
-		stubLmStudioPlugin,
-		patchMiniLitMarkedPlugin,
+		...createOfficeCompatPlugins(),
 		react(),
-		linkKatexFontsPlugin(monoRoot),
-		precompressStaticAssetsPlugin(),
+		zodRootAliasPlugin(webDir),
+		atomicDistBuildPlugin(),
 		tailwindcss(),
 	],
 	server: {
@@ -168,31 +317,23 @@ export default defineConfig({
 		},
 		rollupOptions: {
 			output: {
-				// Vite 8 (Rolldown) assigns only modules explicitly matched by manualChunks
-				// (Rollup's legacy `onlyExplicitManualChunks` option does not exist in Rolldown).
+				// Vite 8 (Rolldown) assigns modules explicitly matched by manualChunks.
+				// Isolate the React runtime in its own vendor chunk and let
+				// `LazyMarkdownEditor.tsx`'s dynamic `import("@uiw/react-md-editor")`
+				// form a natural async boundary; otherwise Rolldown absorbs CJS `react`
+				// into a forced `markdown-editor` chunk and makes the initial boot
+				// entry synchronously import 1+ MB of editor JS and CSS.
 				manualChunks(id) {
 					if (id.includes("vite/preload-helper")) {
 						return "vite-preload-helper";
 					}
 					if (!id.includes("node_modules")) return undefined;
 					if (
-						id.includes("/node_modules/@uiw/react-md-editor/") ||
-						id.includes("/node_modules/@uiw/react-markdown-preview/")
+						id.includes("/node_modules/react/") ||
+						id.includes("/node_modules/react-dom/") ||
+						id.includes("/node_modules/scheduler/")
 					) {
-						return "markdown-editor";
-					}
-					// NOTE: @mariozechner/mini-lit is deliberately NOT assigned here.
-					// main.tsx statically imports mini-lit/dist/MarkdownBlock.js (needed by
-					// QuestionDialog), so forcing all of mini-lit into the pi-web-ui chunk
-					// would make that chunk a static dependency of the entry and defeat the
-					// lazy loading of pi-web-ui (and its katex/docx-preview/xlsx deps).
-					// Leaving mini-lit unassigned lets Rollup put only MarkdownBlock's
-					// closure into the entry graph; the rest stays inside the lazy chunk.
-					if (
-						id.includes("/node_modules/@earendil-works/pi-web-ui/") ||
-						id.includes("/node_modules/@juicesharp/")
-					) {
-						return "pi-web-ui";
+						return "react-vendor";
 					}
 					// Match Cytoscape itself, not related packages such as
 					// cytoscape-cose-bilkent/cytoscape-fcose. Those extensions are
@@ -204,9 +345,6 @@ export default defineConfig({
 					}
 					if (id.includes("/node_modules/katex/")) {
 						return "katex";
-					}
-					if (id.includes("/node_modules/docx-preview/")) {
-						return "docx-preview";
 					}
 					if (id.includes("/node_modules/xlsx/")) {
 						return "xlsx";

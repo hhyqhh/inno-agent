@@ -37,6 +37,8 @@ describe("model icons", () => {
 		["Ling-3.2-flash", "ling"],
 		["ling-flash-2.0", "ling"],
 		["LongCat-2.5", "longcat"],
+		["innospark-v1", "innospark"],
+		["InnoSpark-Pro", "innospark"],
 		// Aggregators prefix the vendor.
 		["openrouter/anthropic/claude-opus-5-5", "claude"],
 		["anthropic/claude-sonnet-4-6", "claude"],
@@ -44,6 +46,7 @@ describe("model icons", () => {
 		["stepfun-ai/Step-3.5-Flash", "stepfun"],
 		["tencent/Hunyuan-A13B-Instruct", "hunyuan"],
 		["inclusionAI/Ling-flash-2.0", "ling"],
+		["litellm/innospark-chat", "innospark"],
 	])("%s → %s", (modelId, key) => {
 		expect(vendorIconForModel(modelId)).toBe(MODEL_ICONS[key]);
 	});
@@ -52,7 +55,7 @@ describe("model icons", () => {
 	// and StepFun's speech models ("step-tts", "stepaudio") are not chat models.
 	it.each([
 		"llama-3-70b", "mistral-large", "phi-4", "deepcoder", "gptx", "claudex", "grokky", "qwenencoder", "minimaxx", "glmco",
-		"step-tts-2", "stepaudio-2.5-chat", "hyena-70b", "ernies-v2", "lingua-model", "longcats", "oss", "",
+		"step-tts-2", "stepaudio-2.5-chat", "hyena-70b", "ernies-v2", "lingua-model", "longcats", "innosparks", "oss", "",
 	])(
 		"returns nothing for a model nobody recognizes: %j",
 		(modelId) => {

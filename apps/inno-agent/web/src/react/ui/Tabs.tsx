@@ -1,6 +1,11 @@
-import { forwardRef, useEffect, useLayoutEffect, useRef, useState, type HTMLAttributes, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
+import * as TabsPrimitive from "@radix-ui/react-tabs";
+import { motion } from "motion/react";
+import { forwardRef, type HTMLAttributes, type MouseEvent, type ReactNode } from "react";
 import { X } from "lucide-react";
+import { cn, cva } from "./cn.js";
+import { useUITransition } from "./motion.js";
 import { Tooltip } from "./Tooltip.js";
+export { SegmentedControl, type SegmentedControlProps } from "./SegmentedControl.js";
 
 export interface TabItem<Value extends string> {
 	value: Value;
@@ -24,70 +29,117 @@ export interface TabItem<Value extends string> {
 	className?: string;
 }
 
-interface SelectableControlProps<Value extends string> {
+export interface TabsProps<Value extends string> {
+	/** Stable prefix used to associate each tab with its tab panel. */
+	id: string;
 	value: Value;
 	onValueChange: (value: Value) => void;
 	items: readonly TabItem<Value>[];
 	ariaLabel: string;
 	className?: string;
-}
-
-export interface TabsProps<Value extends string> extends SelectableControlProps<Value> {
-	/** Stable prefix used to associate each tab with its tab panel. */
-	id: string;
 	size?: "compact" | "sm";
 	spacing?: "compact" | "comfortable";
-	variant?: "underline" | "pill" | "browser";
+	variant?: "underline" | "pill" | "browser" | "ghost" | "steps";
 }
 
 export function getTabTriggerId(id: string, value: string): string {
 	return `${id}-tab-${value}`;
 }
 
-type ButtonRefs = { current: Array<HTMLButtonElement | null> };
+const tabsListVariants = cva("inno-ui-tabs flex min-w-0 items-stretch", {
+	variants: {
+		variant: {
+			underline: "inno-ui-tabs--underline items-center",
+			pill: "inno-ui-tabs--pill items-center",
+			browser: "inno-ui-tabs--browser items-center",
+			ghost: "inno-ui-tabs--ghost h-full items-center gap-0.5 m-0 px-0.5 py-0",
+			steps: "inno-ui-tabs--steps grid grid-flow-col auto-cols-[minmax(0,1fr)]",
+		},
+		size: {
+			sm: "inno-ui-tabs--size-sm",
+			compact: "inno-ui-tabs--size-compact",
+		},
+		spacing: {
+			compact: "inno-ui-tabs--spacing-compact gap-1",
+			comfortable: "inno-ui-tabs--spacing-comfortable gap-4",
+		},
+	},
+	defaultVariants: {
+		variant: "underline",
+		size: "sm",
+		spacing: "compact",
+	},
+});
 
-function moveToNextEnabled<Value extends string>(
-	event: KeyboardEvent<HTMLButtonElement>,
-	items: readonly TabItem<Value>[],
-	currentIndex: number,
-	buttons: ButtonRefs,
-	onValueChange: (value: Value) => void,
-	includeVerticalKeys = true,
-) {
-	let nextIndex: number | null = null;
-	if (event.key === "Home") nextIndex = items.findIndex((item) => !item.disabled);
-	else if (event.key === "End") {
-		for (let index = items.length - 1; index >= 0; index -= 1) {
-			if (!items[index]?.disabled) {
-				nextIndex = index;
-				break;
-			}
-		}
-	} else if (event.key === "ArrowRight" || (includeVerticalKeys && event.key === "ArrowDown")) {
-		for (let offset = 1; offset <= items.length; offset += 1) {
-			const index = (currentIndex + offset) % items.length;
-			if (!items[index]?.disabled) {
-				nextIndex = index;
-				break;
-			}
-		}
-	} else if (event.key === "ArrowLeft" || (includeVerticalKeys && event.key === "ArrowUp")) {
-		for (let offset = 1; offset <= items.length; offset += 1) {
-			const index = (currentIndex - offset + items.length) % items.length;
-			if (!items[index]?.disabled) {
-				nextIndex = index;
-				break;
-			}
-		}
-	}
+const tabTriggerVariants = cva(
+	[
+		"inno-ui-tabs__trigger relative inline-flex min-w-0 items-center justify-center gap-1.5",
+		"bg-transparent text-inno-text-muted font-medium leading-none whitespace-nowrap cursor-pointer",
+		"transition-[background-color,border-color,color] duration-[var(--inno-dur-ui)] ease-inno-out",
+		"enabled:hover:text-inno-text",
+		"disabled:cursor-not-allowed disabled:opacity-[0.56]",
+	],
+	{
+		variants: {
+			size: {
+				sm: "min-h-[36px] px-2.5 text-sm",
+				compact: "min-h-[28px] px-2 text-inno-caption",
+			},
+			variant: {
+				underline: [
+					"rounded-md text-inno-text-subtle",
+					"enabled:hover:bg-[color-mix(in_srgb,var(--inno-text)_4.5%,transparent)]",
+					"aria-[selected=true]:text-inno-text aria-[selected=true]:enabled:hover:bg-transparent",
+				],
+				steps: [
+					"border-0 rounded-xl min-h-[60px] p-1.5 whitespace-normal",
+					"aria-[selected=true]:text-inno-accent",
+					"[&:hover:not([aria-selected=true]):not(:disabled)]:bg-[color-mix(in_srgb,var(--inno-surface-muted)_65%,transparent)]",
+				],
+				pill: [
+					"max-w-full justify-start border border-transparent rounded-full bg-transparent text-inno-text-muted font-normal",
+					"enabled:hover:bg-[color-mix(in_srgb,var(--inno-text)_5%,transparent)] enabled:hover:text-inno-text",
+					"aria-[selected=true]:border-transparent aria-[selected=true]:bg-transparent aria-[selected=true]:text-inno-text aria-[selected=true]:font-medium",
+					"aria-[selected=true]:enabled:hover:border-transparent aria-[selected=true]:enabled:hover:bg-transparent aria-[selected=true]:enabled:hover:text-inno-text",
+				],
+				browser: [
+					"flex-none min-h-[26px] justify-start py-0 pr-1 pl-2 border-0 rounded-lg bg-transparent",
+					"text-inno-text-muted text-xs font-normal [-webkit-app-region:no-drag]",
+					"enabled:hover:bg-inno-surface-muted enabled:hover:text-inno-text",
+					"aria-[selected=true]:bg-inno-surface aria-[selected=true]:shadow-[inset_0_0_0_1px_var(--inno-border)] aria-[selected=true]:text-inno-text",
+					"aria-[selected=true]:enabled:hover:bg-inno-surface aria-[selected=true]:enabled:hover:text-inno-text",
+				],
+				ghost: [
+					"group/tab flex-none max-w-full h-[26px] min-h-[26px] m-0 justify-start py-0 pl-[9px] pr-[24px] border-0 rounded-[6px] bg-transparent shadow-none",
+					"text-inno-text-subtle text-[length:var(--inno-font-size-body-xs)] font-medium [-webkit-app-region:no-drag]",
+					"transition-[background-color,color] duration-[140ms] ease-[ease]",
+					"enabled:hover:bg-[color-mix(in_srgb,var(--inno-text)_5%,transparent)] enabled:hover:text-inno-text",
+					"aria-[selected=true]:bg-[color-mix(in_srgb,var(--inno-text)_8%,transparent)] aria-[selected=true]:text-inno-text",
+					"aria-[selected=true]:enabled:hover:bg-[color-mix(in_srgb,var(--inno-text)_10.5%,transparent)] aria-[selected=true]:enabled:hover:text-inno-text",
+				],
+			},
+			closable: {
+				true: "inno-ui-tabs__trigger--closable gap-0.5 pr-[3px]",
+				false: "",
+			},
+		},
+		compoundVariants: [
+			{ variant: "ghost", closable: true, className: "gap-1.5 pr-[24px]" },
+			{ variant: "ghost", closable: false, className: "pr-[10px]" },
+		],
+		defaultVariants: {
+			size: "sm",
+			variant: "underline",
+			closable: false,
+		},
+	},
+);
 
-	if (nextIndex === null || nextIndex < 0 || nextIndex === currentIndex) return;
-	event.preventDefault();
-	buttons.current[nextIndex]?.focus();
-	const nextItem = items[nextIndex];
-	if (nextItem) onValueChange(nextItem.value);
-}
-
+/**
+ * Accessible tab strip backed by `@radix-ui/react-tabs`, with `motion` sliding
+ * indicators for `underline` and `pill` variants while keeping `TabPanel`
+ * decoupled so triggers and panels can live in separate layout containers.
+ */
 export function Tabs<Value extends string>({
 	id,
 	value,
@@ -97,74 +149,123 @@ export function Tabs<Value extends string>({
 	size = "sm",
 	spacing = "compact",
 	variant = "underline",
-	className = "",
+	className,
 }: TabsProps<Value>) {
-	const buttons = useRef<Array<HTMLButtonElement | null>>([]);
+	const indicatorTransition = useUITransition("ui");
 	const selectedIndex = items.findIndex((item) => item.value === value && !item.disabled);
-	const firstEnabledIndex = items.findIndex((item) => !item.disabled);
 
 	return (
-		<div
-			id={`${id}-list`}
-			role="tablist"
-			aria-label={ariaLabel}
-			className={`inno-ui-tabs inno-ui-tabs--${variant} inno-ui-tabs--size-${size} inno-ui-tabs--spacing-${spacing}${className ? ` ${className}` : ""}`}
+		<TabsPrimitive.Root
+			asChild
+			value={value}
+			onValueChange={(nextValue) => onValueChange(nextValue as Value)}
+			orientation="horizontal"
+			activationMode="automatic"
 		>
-			{items.map((item, index) => {
-				const selected = index === selectedIndex;
-				const trigger = (
-					<button
-						key={item.value}
-						ref={(element) => { buttons.current[index] = element; }}
-						type="button"
-						id={getTabTriggerId(id, item.value)}
-						role="tab"
-						aria-selected={selected}
-						aria-controls={item.panelId ?? `${id}-panel`}
-						aria-label={item.ariaLabel}
-						aria-keyshortcuts={item.close ? "Delete" : undefined}
-						tabIndex={selected || (selectedIndex < 0 && index === firstEnabledIndex) ? 0 : -1}
-						disabled={item.disabled}
-						title={item.disabled ? item.title : undefined}
-						className={`inno-ui-tabs__trigger${item.close ? " inno-ui-tabs__trigger--closable" : ""}${item.className ? ` ${item.className}` : ""}`}
-						onClick={(event) => {
-							if (event.target instanceof Element && event.target.closest("[data-inno-tab-close]")) {
-								event.preventDefault();
-								event.currentTarget.focus({ preventScroll: true });
-								item.close?.onClose();
-								return;
-							}
-							onValueChange(item.value);
-						}}
-						onKeyDown={(event) => {
-							if (event.key === "Delete" && item.close) {
-								event.preventDefault();
-								item.close.onClose();
-								return;
-							}
-							moveToNextEnabled(event, items, index, buttons, onValueChange, false);
-						}}
-						onContextMenu={item.onContextMenu}
-					>
-						<span className="inno-ui-tabs__label">{item.label}</span>
-						{item.close ? (
-							<Tooltip label={item.close.label}>
-								<span data-inno-tab-close="" aria-hidden="true" className="inno-ui-tabs__close"
-									onPointerMove={(event) => {
-										// The close hint is nested in the tab hint. Bubbling this
-										// move arms both Radix triggers and opens overlapping hints.
-										event.stopPropagation();
-									}}
-								>
-									<X size={12} />
-								</span>
-							</Tooltip>
-						) : null}
-					</button>
-				);
-				return item.title && !item.disabled ? <Tooltip key={item.value} label={item.title} tier="info">{trigger}</Tooltip> : trigger;
-			})}
-		</div>
+			<TabsPrimitive.List
+				id={`${id}-list`}
+				loop
+				aria-label={ariaLabel}
+				className={cn(tabsListVariants({ variant, size, spacing }), className)}
+			>
+				{items.map((item, index) => {
+					const selected = index === selectedIndex;
+					const hasCustomItemClass = Boolean(item.className);
+					const showUnderlineIndicator = variant === "underline" && selected && !hasCustomItemClass;
+					const showPillIndicator = variant === "pill" && selected && !hasCustomItemClass;
+					const trigger = (
+						<TabsPrimitive.Trigger
+							key={item.value}
+							value={item.value}
+							id={getTabTriggerId(id, item.value)}
+							aria-controls={item.panelId ?? `${id}-panel`}
+							aria-label={item.ariaLabel}
+							aria-keyshortcuts={item.close ? "Delete" : undefined}
+							disabled={item.disabled}
+							title={item.disabled ? item.title : undefined}
+							className={cn(tabTriggerVariants({ size, variant, closable: Boolean(item.close) }), item.className)}
+							onMouseDown={(event) => {
+								// Prevent Radix TabsTrigger from activating an inactive tab when
+								// the user presses on its nested close button.
+								if (event.target instanceof Element && event.target.closest("[data-inno-tab-close]")) {
+									event.preventDefault();
+								}
+							}}
+							onClick={(event) => {
+								if (event.target instanceof Element && event.target.closest("[data-inno-tab-close]")) {
+									event.preventDefault();
+									event.currentTarget.focus({ preventScroll: true });
+									item.close?.onClose();
+								}
+							}}
+							onKeyDown={(event) => {
+								if (event.key === "Delete" && item.close) {
+									event.preventDefault();
+									item.close.onClose();
+								}
+							}}
+							onContextMenu={item.onContextMenu}
+						>
+							{showPillIndicator ? (
+								<motion.span
+									aria-hidden="true"
+									layoutId={`${id}-pill-indicator`}
+									transition={indicatorTransition}
+									className="inno-ui-tabs__pill-indicator pointer-events-none absolute inset-0 z-0 rounded-full border border-inno-border bg-inno-surface shadow-[0_1px_2px_rgba(0,0,0,0.06)]"
+								/>
+							) : null}
+							<span
+								className={cn(
+									"inno-ui-tabs__label relative z-[1] inline-flex items-center gap-1.5 min-w-0 overflow-hidden text-ellipsis whitespace-nowrap",
+									variant === "steps" && "overflow-visible whitespace-normal leading-[1.25] gap-2.5",
+									variant === "ghost" && "flex-[0_1_auto] min-w-0 overflow-hidden [&_>_svg]:shrink-0",
+									item.close && (variant === "browser" || variant === "ghost" ? "max-w-[160px]" : "max-w-[144px]"),
+								)}
+							>
+								{item.label}
+							</span>
+							{item.close ? (
+								<Tooltip label={item.close.label}>
+									<span
+										data-inno-tab-close=""
+										aria-hidden="true"
+										className={cn(
+											"inno-ui-tabs__close relative z-[1] inline-flex w-5 h-5 flex-[0_0_20px] items-center justify-center rounded text-inno-text-subtle cursor-pointer",
+											"transition-[background-color,color] duration-[var(--inno-dur-ui)] ease-inno-out hover:bg-inno-surface hover:text-inno-text",
+											variant === "browser" && "w-[18px] h-[18px] flex-[0_0_18px] hover:bg-inno-surface-muted",
+											variant === "ghost" && [
+												"absolute right-[5px] top-1/2 -translate-y-1/2 w-[18px] h-[18px] flex-[0_0_18px] rounded-[5px] bg-transparent text-inno-text-subtle opacity-0 pointer-events-none",
+												"transition-[opacity,background-color,color] duration-[120ms] ease-[ease]",
+												"hover:bg-[color-mix(in_srgb,var(--inno-text)_10%,transparent)] hover:text-inno-text",
+												"group-hover/tab:opacity-100 group-hover/tab:pointer-events-auto",
+												"group-aria-[selected=true]/tab:opacity-100 group-aria-[selected=true]/tab:pointer-events-auto",
+												"group-focus-within/tab:opacity-100 group-focus-within/tab:pointer-events-auto",
+											],
+										)}
+										onPointerMove={(event) => {
+											// The close hint is nested in the tab hint. Bubbling this
+											// move arms both Radix triggers and opens overlapping hints.
+											event.stopPropagation();
+										}}
+									>
+										<X size={12} />
+									</span>
+								</Tooltip>
+							) : null}
+							{showUnderlineIndicator ? (
+								<motion.span
+									aria-hidden="true"
+									layoutId={`${id}-underline-indicator`}
+									transition={indicatorTransition}
+									className="inno-ui-tabs__indicator pointer-events-none absolute inset-x-2 bottom-0 z-[1] h-[2px] rounded-full bg-inno-accent"
+								/>
+							) : null}
+						</TabsPrimitive.Trigger>
+					);
+					return item.title && !item.disabled ? <Tooltip key={item.value} label={item.title} tier="info">{trigger}</Tooltip> : trigger;
+				})}
+			</TabsPrimitive.List>
+		</TabsPrimitive.Root>
 	);
 }
 
@@ -188,204 +289,3 @@ export const TabPanel = forwardRef<HTMLDivElement, TabPanelProps>(function TabPa
 		/>
 	);
 });
-
-export type SegmentedControlProps<Value extends string> = SelectableControlProps<Value> & {
-	variant?: "default" | "toolbar" | "rail";
-	shape?: "default" | "pill";
-	size?: "default" | "compact";
-	disabled?: boolean;
-	orientation?: "horizontal" | "vertical";
-	/** Rail only: keep trailing options mounted while collapsing to the first. */
-	collapsed?: boolean;
-	/** Preview an option without committing navigation or a persistent selection. */
-	onValuePreview?: (value: Value) => void;
-	tooltipSide?: "top" | "right" | "bottom" | "left";
-	tooltipSideOffset?: number;
-	/** Hide resting hover tooltips (e.g. while a rail preview popover is open). */
-	suppressTooltip?: boolean;
-};
-
-/** Single-choice control with radio semantics and arrow-key selection. */
-export function SegmentedControl<Value extends string>({
-	value,
-	onValueChange,
-	items,
-	ariaLabel,
-	variant = "default",
-	shape,
-	size = "default",
-	disabled = false,
-	orientation = "horizontal",
-	collapsed = false,
-	onValuePreview,
-	tooltipSide,
-	tooltipSideOffset,
-	suppressTooltip = false,
-	className = "",
-}: SegmentedControlProps<Value>) {
-	const groupRef = useRef<HTMLDivElement | null>(null);
-	const buttons = useRef<Array<HTMLButtonElement | null>>([]);
-	const longPressHintTimerRef = useRef<number | null>(null);
-	const longPressTimerRef = useRef<number | null>(null);
-	const suppressClickValueRef = useRef<Value | null>(null);
-	const [longPressHintValue, setLongPressHintValue] = useState<Value | null>(null);
-	const [thumb, setThumb] = useState<{ left: number; width: number } | null>(null);
-
-	const clearLongPress = () => {
-		if (longPressHintTimerRef.current !== null) {
-			window.clearTimeout(longPressHintTimerRef.current);
-			longPressHintTimerRef.current = null;
-		}
-		if (longPressTimerRef.current !== null) {
-			window.clearTimeout(longPressTimerRef.current);
-			longPressTimerRef.current = null;
-		}
-		setLongPressHintValue(null);
-	};
-
-	useEffect(() => () => {
-		if (longPressHintTimerRef.current !== null) {
-			window.clearTimeout(longPressHintTimerRef.current);
-		}
-		if (longPressTimerRef.current !== null) {
-			window.clearTimeout(longPressTimerRef.current);
-		}
-	}, []);
-
-	// Removing the file option on hover close cut off its fade before the rail
-	// finished shrinking. Keep its node, but exclude it from all interaction.
-	const visibleItems = variant === "rail" && collapsed ? items.slice(0, 1) : items;
-	const selectedIndex = visibleItems.findIndex((item) => item.value === value && (disabled || !item.disabled));
-	const firstEnabledIndex = disabled ? -1 : visibleItems.findIndex((item) => !item.disabled);
-
-	// Measure the active option so CSS can glide the pill thumb smoothly on default horizontal controls.
-	useLayoutEffect(() => {
-		if (variant !== "default" || orientation !== "horizontal" || selectedIndex < 0) {
-			setThumb(null);
-			return;
-		}
-		const measure = () => {
-			const btn = buttons.current[selectedIndex];
-			if (!btn || btn.offsetWidth === 0) {
-				setThumb(null);
-				return;
-			}
-			setThumb((prev) =>
-				prev && prev.left === btn.offsetLeft && prev.width === btn.offsetWidth
-					? prev
-					: { left: btn.offsetLeft, width: btn.offsetWidth },
-			);
-		};
-		measure();
-		const el = groupRef.current;
-		if (!el || typeof ResizeObserver === "undefined") return;
-		const observer = new ResizeObserver(measure);
-		observer.observe(el);
-		return () => observer.disconnect();
-	}, [variant, orientation, selectedIndex, items.length]);
-
-	const resolvedShape = shape ?? (variant === "default" ? "pill" : "default");
-
-	return (
-		<div
-			ref={groupRef}
-			role="radiogroup"
-			aria-label={ariaLabel}
-			aria-orientation={orientation}
-			aria-disabled={disabled || undefined}
-			data-option-count={visibleItems.length}
-			data-selected-index={selectedIndex}
-			data-has-thumb={thumb ? "true" : undefined}
-			className={`inno-ui-segmented-control inno-ui-segmented-control--${variant}${resolvedShape === "pill" ? " inno-ui-segmented-control--pill" : ""}${size === "compact" ? " inno-ui-segmented-control--compact" : ""}${className ? ` ${className}` : ""}`}
-		>
-			{thumb ? (
-				<span
-					aria-hidden="true"
-					className="inno-ui-segmented-control__thumb"
-					style={{ transform: `translateX(${thumb.left}px)`, width: `${thumb.width}px` }}
-				/>
-			) : null}
-			{items.map((item, index) => {
-				const selected = index === selectedIndex;
-				const collapsedOption = index >= visibleItems.length;
-				const longPressMs = item.longPressMs ?? 550;
-				const isLongPressHint = longPressHintValue === item.value;
-				const option = (
-					<button
-						key={item.value}
-						ref={(element) => { buttons.current[index] = element; }}
-						type="button"
-						role="radio"
-						aria-checked={selected}
-						aria-label={item.ariaLabel}
-						aria-hidden={collapsedOption || undefined}
-						inert={collapsedOption || undefined}
-						tabIndex={!disabled && !collapsedOption && (selected || (selectedIndex < 0 && index === firstEnabledIndex)) ? 0 : -1}
-						disabled={disabled || item.disabled || collapsedOption}
-						title={disabled || item.disabled ? item.title : undefined}
-						data-long-press-hint={isLongPressHint ? "true" : undefined}
-						className="inno-ui-segmented-control__option"
-						onPointerEnter={() => { if (!collapsedOption) onValuePreview?.(item.value); }}
-						onFocus={() => { if (!collapsedOption) onValuePreview?.(item.value); }}
-						onPointerDown={(event) => {
-							if (collapsedOption || item.disabled || !item.onLongPress || event.button !== 0) return;
-							clearLongPress();
-							suppressClickValueRef.current = null;
-							const hintDelay = Math.min(150, Math.max(0, longPressMs - 100));
-							longPressHintTimerRef.current = window.setTimeout(() => {
-								longPressHintTimerRef.current = null;
-								setLongPressHintValue(item.value);
-							}, hintDelay);
-							longPressTimerRef.current = window.setTimeout(() => {
-								longPressTimerRef.current = null;
-								suppressClickValueRef.current = item.value;
-								setLongPressHintValue(null);
-								item.onLongPress?.();
-							}, longPressMs);
-						}}
-						onPointerUp={clearLongPress}
-						onPointerLeave={clearLongPress}
-						onPointerCancel={clearLongPress}
-						onClick={(event) => {
-							if (disabled || item.disabled) return;
-							if (suppressClickValueRef.current === item.value) {
-								suppressClickValueRef.current = null;
-								event.preventDefault();
-								return;
-							}
-							onValueChange(item.value);
-						}}
-						onKeyDown={(event) => {
-							if (disabled) return;
-							moveToNextEnabled(event, visibleItems, index, buttons, onValueChange);
-						}}
-					>
-						{item.longPressLabel ? (
-							<span
-								className="inno-ui-segmented-control__label-stack"
-								data-show-hint={isLongPressHint || item.showLongPressLabel ? "true" : undefined}
-							>
-								<span className="inno-ui-segmented-control__label--default">{item.label}</span>
-								<span className="inno-ui-segmented-control__label--hint" aria-hidden="true">{item.longPressLabel}</span>
-							</span>
-						) : item.label}
-					</button>
-				);
-				const tooltipLabel = isLongPressHint && item.longPressHintTitle ? item.longPressHintTitle : item.title;
-				// Keep Tooltip mounted when an option collapses so React reuses the button DOM node for exit transitions.
-				const tooltipOpen = collapsedOption
-					? false
-					: isLongPressHint && item.longPressHintTitle
-						? true
-						: suppressTooltip
-							? false
-							: undefined;
-				return tooltipLabel && !item.disabled ? (
-					<Tooltip key={item.value} label={tooltipLabel} side={tooltipSide} sideOffset={tooltipSideOffset} tier="info" open={tooltipOpen}>
-						{option}
-					</Tooltip>
-				) : option;
-			})}
-		</div>
-	);
-}

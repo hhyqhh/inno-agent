@@ -21,6 +21,9 @@ export interface TerminalSession {
 	cwd: string;
 	pty: PtySession;
 	createdAt: number;
+	lastActivityAt: number;
+	attachedClients: number;
+	idleTimer: ReturnType<typeof setTimeout> | null;
 	// In-flight Run state used to slice pty output into a run record.
 	activeRun?: RunRecord;
 	// Sentinel-scanner state for the active run only.
@@ -49,6 +52,16 @@ function escapeRegex(value: string): string {
 
 /** Upper bound of concurrent PTYs per inno session to prevent runaway shell leaks. */
 const MAX_TERMINALS_PER_SESSION = 8;
+/** Global upper bound of concurrent PTYs across all sessions. */
+const MAX_GLOBAL_TERMINALS = 32;
+/** Default idle timeout before reaping a detached PTY without an active run. */
+const DEFAULT_DETACHED_IDLE_TTL_MS = 10 * 60_000;
+
+export interface TerminalSessionManagerOptions {
+	maxPerSession?: number;
+	maxGlobal?: number;
+	detachedIdleTtlMs?: number;
+}
 
 /**
  * Manages live PTY sessions keyed by (innoSessionId, clientTabId).
@@ -61,18 +74,26 @@ export class TerminalSessionManager {
 	private bySlotKey = new Map<string, TerminalSession>();
 	private bySessionIds = new Map<string, Set<string>>();
 	private byTerminalId = new Map<string, TerminalSession>();
+	private readonly maxPerSession: number;
+	private readonly maxGlobal: number;
+	private readonly detachedIdleTtlMs: number;
 
 	constructor(
 		private readonly registry: WorkspaceRegistry,
 		private readonly runs: RunRecordStore,
-	) {}
+		options: TerminalSessionManagerOptions = {},
+	) {
+		this.maxPerSession = Math.max(1, options.maxPerSession ?? MAX_TERMINALS_PER_SESSION);
+		this.maxGlobal = Math.max(1, options.maxGlobal ?? MAX_GLOBAL_TERMINALS);
+		this.detachedIdleTtlMs = options.detachedIdleTtlMs ?? DEFAULT_DETACHED_IDLE_TTL_MS;
+	}
 
 	private slotKey(sessionId: string, clientTabId: string): string {
 		return `${sessionId}::${clientTabId}`;
 	}
 
-	create(input: TerminalCreateInput): TerminalSession {
-		const cwd = this.registry.resolveWorkspaceDir(input.workspaceId);
+	async createAsync(input: TerminalCreateInput): Promise<TerminalSession> {
+		const cwd = await this.registry.resolveWorkspaceDirByIdAsync(input.workspaceId);
 		if (!cwd) throw new Error(`Workspace not found: ${input.workspaceId}`);
 
 		const clientTabId = input.clientTabId?.trim() || "default";
@@ -83,8 +104,11 @@ export class TerminalSessionManager {
 		if (previous) this.close(previous.id);
 
 		const existingIds = this.bySessionIds.get(input.sessionId);
-		if (existingIds && existingIds.size >= MAX_TERMINALS_PER_SESSION) {
-			throw new Error(`Too many open terminals for session (max ${MAX_TERMINALS_PER_SESSION})`);
+		if (existingIds && existingIds.size >= this.maxPerSession) {
+			throw new Error(`Too many open terminals for session (max ${this.maxPerSession})`);
+		}
+		if (this.byTerminalId.size >= this.maxGlobal) {
+			throw new Error(`Too many open terminals globally (max ${this.maxGlobal})`);
 		}
 
 		const pty = localPtyBackend.create({
@@ -106,6 +130,9 @@ export class TerminalSessionManager {
 			cwd,
 			pty,
 			createdAt: Date.now(),
+			lastActivityAt: Date.now(),
+			attachedClients: 0,
+			idleTimer: null,
 			sentinelBuffer: "",
 			sentinelDone: false,
 		};
@@ -122,8 +149,58 @@ export class TerminalSessionManager {
 			// Auto-cleanup when the shell process dies on its own.
 			this.unlink(ts);
 		});
+		// Arm idle reap immediately so a created PTY that never attaches a WS cannot leak forever.
+		this.scheduleIdleReap(ts);
 
 		return ts;
+	}
+
+	private clearIdleTimer(ts: TerminalSession): void {
+		if (ts.idleTimer) {
+			clearTimeout(ts.idleTimer);
+			ts.idleTimer = null;
+		}
+	}
+
+	private scheduleIdleReap(ts: TerminalSession): void {
+		this.clearIdleTimer(ts);
+		if (this.detachedIdleTtlMs <= 0 || ts.attachedClients > 0) return;
+		const remaining = this.detachedIdleTtlMs - (Date.now() - ts.lastActivityAt);
+		// Re-arm for a full TTL when an active run kept the PTY past the initial window
+		// so the callback never busy-loops on a 0ms timer.
+		const delay = remaining > 0 ? remaining : this.detachedIdleTtlMs;
+		ts.idleTimer = setTimeout(() => {
+			ts.idleTimer = null;
+			if (!this.byTerminalId.has(ts.id) || ts.attachedClients > 0) return;
+			if (ts.activeRun || Date.now() - ts.lastActivityAt < this.detachedIdleTtlMs) {
+				this.scheduleIdleReap(ts);
+				return;
+			}
+			logger.info({ terminalId: ts.id, sessionId: ts.sessionId, idleTtlMs: this.detachedIdleTtlMs }, "reaping idle detached PTY");
+			this.close(ts.id);
+		}, delay);
+		ts.idleTimer.unref?.();
+	}
+
+	touch(ts: TerminalSession): void {
+		ts.lastActivityAt = Date.now();
+		if (ts.attachedClients === 0 && ts.idleTimer) {
+			this.scheduleIdleReap(ts);
+		}
+	}
+
+	attachClient(ts: TerminalSession): void {
+		ts.attachedClients += 1;
+		this.clearIdleTimer(ts);
+		ts.lastActivityAt = Date.now();
+	}
+
+	detachClient(ts: TerminalSession): void {
+		ts.attachedClients = Math.max(0, ts.attachedClients - 1);
+		ts.lastActivityAt = Date.now();
+		if (ts.attachedClients === 0 && this.byTerminalId.has(ts.id)) {
+			this.scheduleIdleReap(ts);
+		}
 	}
 
 	get(id: string): TerminalSession | undefined {
@@ -138,6 +215,7 @@ export class TerminalSessionManager {
 	}
 
 	private unlink(ts: TerminalSession): void {
+		this.clearIdleTimer(ts);
 		this.byTerminalId.delete(ts.id);
 		const key = this.slotKey(ts.sessionId, ts.clientTabId);
 		if (this.bySlotKey.get(key)?.id === ts.id) {
@@ -186,6 +264,7 @@ export class TerminalSessionManager {
 		ts.sentinelBuffer = "";
 		ts.sentinelTag = `${SENTINEL_PREFIX}${record.id}`;
 		ts.sentinelDone = false;
+		this.touch(ts);
 
 		const wrapped = process.platform === "win32"
 			? `& { ${command} }; Write-Host ("\`n{0} {1}" -f "${ts.sentinelTag}", $LASTEXITCODE)`
@@ -265,6 +344,7 @@ export class TerminalSessionManager {
 		ts.sentinelBuffer = "";
 		ts.sentinelTag = undefined;
 		ts.sentinelDone = false;
+		this.touch(ts);
 		return this.runs.finish(run, { exitCode, signal });
 	}
 }

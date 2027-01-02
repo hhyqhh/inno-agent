@@ -9,12 +9,14 @@ import {
 	type WorkspaceSwitchPreview,
 	type WorkspaceSwitchResult,
 } from "../../api/workspaces.js";
-import { sessionsStore } from "../../stores/sessions-store.js";
-import { workspaceStore } from "../../stores/workspace-store.js";
-import { workspacesStore } from "../../stores/workspaces-store.js";
+import { useSessionsStore } from "../../stores/sessions-store.js";
+import { useWorkspaceStore } from "../../stores/workspace-store.js";
+import { useWorkspacesStore } from "../../stores/workspaces-store.js";
+import { pushNotice } from "../ui/index.js";
 import type { WorkspaceChoice } from "../WorkspaceSwitcher.js";
 
 export type WsMode = "temp" | "existing";
+export type WorkspaceConfigurationTarget = WorkspaceMeta | { kind: "new"; initialName?: string };
 
 const LAST_WS_MODE_KEY = "inno.lastWorkspaceMode";
 const LAST_WS_ID_KEY = "inno.lastWorkspaceId";
@@ -34,6 +36,7 @@ export function rememberWsChoice(mode: WsMode, existingId: string): void {
 	if (typeof window === "undefined") return;
 	window.localStorage.setItem(LAST_WS_MODE_KEY, mode === "existing" ? "existing" : "temp");
 	if (mode === "existing" && existingId) window.localStorage.setItem(LAST_WS_ID_KEY, existingId);
+	else window.localStorage.removeItem(LAST_WS_ID_KEY);
 }
 
 export interface UseChatWorkspaceParams {
@@ -61,7 +64,7 @@ export function useChatWorkspace({
 }: UseChatWorkspaceParams) {
 	const { t } = useTranslation();
 	const [wsMode, setWsMode] = useState<WsMode>(() => readLastWsMode());
-	const [configurationWorkspace, setConfigurationWorkspace] = useState<WorkspaceMeta | "new" | null>(null);
+	const [configurationWorkspace, setConfigurationWorkspace] = useState<WorkspaceConfigurationTarget | null>(null);
 	const [wsExistingId, setWsExistingId] = useState(() => readLastWsId());
 	const [wsError, setWsError] = useState("");
 	const [isSwitchingWorkspace, setIsSwitchingWorkspace] = useState(false);
@@ -86,7 +89,7 @@ export function useChatWorkspace({
 		: activeWorkspaceId;
 
 	useEffect(() => {
-		if (isWelcome && workspaces.length === 0) void workspacesStore.load();
+		if (isWelcome && workspaces.length === 0) void useWorkspacesStore.getState().load();
 	}, [isWelcome, workspaces.length]);
 
 	useEffect(() => {
@@ -94,6 +97,7 @@ export function useChatWorkspace({
 			if (!selectableWorkspaces.some((workspace) => workspace.id === wsExistingId)) {
 				setWsMode("temp");
 				setWsExistingId("");
+				rememberWsChoice("temp", "");
 			}
 		}
 	}, [wsMode, wsExistingId, workspaces.length, selectableWorkspaces]);
@@ -105,25 +109,30 @@ export function useChatWorkspace({
 	}, [preselectedWorkspaceId]);
 
 	useEffect(() => {
-		if (isWelcome && wsMode === "existing" && wsExistingId) {
-			void workspaceStore.setActiveWorkspace(wsExistingId);
+		if (!isWelcome) return;
+		if (wsMode === "existing" && wsExistingId) {
+			void useWorkspaceStore.getState().setActiveWorkspace(wsExistingId);
+		} else if (wsMode === "temp") {
+			// Returning to the welcome page or falling back from a deleted workspace
+			// must also sync the file panel back to the shared temporary workspace.
+			void useWorkspaceStore.getState().setActiveWorkspace(tempWorkspaceId ?? null);
 		}
-	}, [isWelcome, wsMode, wsExistingId]);
+	}, [isWelcome, wsMode, wsExistingId, tempWorkspaceId]);
 
 	const handleWorkspaceChange = useCallback(async (choice: WorkspaceChoice) => {
 		setWsError("");
 		if (isWelcome) {
-			if (choice.kind !== "new") sessionsStore.setPreselectedWorkspace();
+			if (choice.kind !== "new") useSessionsStore.getState().setPreselectedWorkspace();
 			if (choice.kind === "temp") {
 				setWsMode("temp");
 				setWsExistingId("");
 				const tempWorkspace = workspaces.find((workspace) => workspace.isTemp);
-				void workspaceStore.setActiveWorkspace(tempWorkspace?.id ?? null);
+				void useWorkspaceStore.getState().setActiveWorkspace(tempWorkspace?.id ?? null);
 			} else if (choice.kind === "workspace") {
 				setWsMode("existing");
 				setWsExistingId(choice.workspaceId);
 			} else {
-				setConfigurationWorkspace("new");
+				setConfigurationWorkspace({ kind: "new", initialName: choice.name });
 			}
 			return;
 		}
@@ -201,8 +210,8 @@ export function useChatWorkspace({
 			if (workspaceSwitchRequestRef.current !== requestId) return;
 			setWorkspaceSwitchResult(result);
 			if (result.switched) {
-				await workspaceStore.setActiveWorkspace(result.targetWorkspace.id);
-				await workspacesStore.load();
+				await useWorkspaceStore.getState().setActiveWorkspace(result.targetWorkspace.id);
+				await useWorkspacesStore.getState().load();
 			}
 		} catch (error) {
 			if (workspaceSwitchRequestRef.current === requestId) setWsError(error instanceof Error ? error.message : t("chat.workspaceSwitchFailed"));
@@ -223,8 +232,12 @@ export function useChatWorkspace({
 		}
 		setIsSwitchingWorkspace(true);
 		try {
-			const ws = await workspacesStore.importFromZip(file);
+			const ws = await useWorkspacesStore.getState().importFromZip(file);
 			await handleWorkspaceChange({ kind: "workspace", workspaceId: ws.id });
+			pushNotice({
+				tone: "success",
+				title: t("workspace.importedNotice", { name: ws.name }),
+			});
 		} catch (error) {
 			setWsError(error instanceof Error ? error.message : t("chat.workspaceSwitchFailed"));
 		} finally {

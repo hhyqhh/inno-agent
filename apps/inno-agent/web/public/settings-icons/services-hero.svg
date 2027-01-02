@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 166" fill="none">
+<defs>
+ <linearGradient id="orbit" x1="0" y1=".2" x2="1" y2=".55">
+  <stop stop-color="#97cdff" stop-opacity="0"/><stop offset=".25" stop-color="#83b7ff" stop-opacity=".56"/><stop offset=".78" stop-color="#a399ff" stop-opacity=".65"/><stop offset="1" stop-color="#b59afa" stop-opacity=".12"/>
+ </linearGradient>
+ <linearGradient id="lid" x1=".3" y1="0" x2=".7" y2="1">
+  <stop stop-color="white"/><stop offset=".46" stop-color="#f6fbff"/><stop offset=".79" stop-color="#e6edff"/><stop offset="1" stop-color="#fcfdff"/>
+ </linearGradient>
+ <linearGradient id="bevel"><stop stop-color="#96ccff"/><stop offset=".045" stop-color="#d9edff"/><stop offset=".43" stop-color="#c2d9ff"/><stop offset=".51" stop-color="#f6faff"/><stop offset=".56" stop-color="#ccd8ff"/><stop offset=".93" stop-color="#bcbcff"/><stop offset="1" stop-color="#e0deff"/></linearGradient>
+ <linearGradient id="sky" x2=".82" y2=".8"><stop stop-color="#87e2ff"/><stop offset=".4" stop-color="#63caff"/><stop offset="1" stop-color="#7188ff"/></linearGradient>
+ <linearGradient id="sapphire"><stop stop-color="#3d9dfa"/><stop offset=".06" stop-color="#79cfff"/><stop offset=".45" stop-color="#398efa"/><stop offset=".5" stop-color="#80c7ff"/><stop offset=".6" stop-color="#406dfe"/><stop offset=".94" stop-color="#5a66f2"/><stop offset="1" stop-color="#9098ff"/></linearGradient>
+ <linearGradient id="violet" x2=".85" y2=".68"><stop stop-color="#758eff"/><stop offset="1" stop-color="#a28bff"/></linearGradient>
+ <linearGradient id="iris"><stop stop-color="#846eff"/><stop offset=".06" stop-color="#a4afff"/><stop offset=".47" stop-color="#7c8bfb"/><stop offset=".52" stop-color="#aeaeff"/><stop offset=".63" stop-color="#7865f6"/><stop offset=".96" stop-color="#8557e8"/><stop offset="1" stop-color="#c4a5ff"/></linearGradient>
+ <radialGradient id="aqua" cx=".3" cy=".15" r=".86"><stop stop-color="#ecffff"/><stop offset=".5" stop-color="#6bdcfc"/><stop offset="1" stop-color="#269fec"/></radialGradient>
+ <radialGradient id="peach" cx=".3" cy=".15" r=".86"><stop stop-color="#fff8ce"/><stop offset=".5" stop-color="#ffca72"/><stop offset="1" stop-color="#ff9250"/></radialGradient>
+ <radialGradient id="lilac" cx=".3" cy=".15" r=".86"><stop stop-color="#fdf6ff"/><stop offset=".5" stop-color="#b5a2ff"/><stop offset="1" stop-color="#7b58f2"/></radialGradient>
+ <filter id="shade" x="-60%" y="-120%" width="220%" height="340%"><feGaussianBlur stdDeviation="7"/></filter>
+ <path id="surface" d="M-55 -6 -11 -29Q0 -35 11 -29L55 -6Q66 0 55 6L11 29Q0 35 -11 29L-55 6Q-66 0 -55 -6Z"/>
+ <path id="edge" d="M-60.5 0H60.5V8Q60.5 11 55 14L11 37Q0 43 -11 37L-55 14Q-60.5 11 -60.5 8Z"/>
+ <path id="spark" d="M0 -7Q1 -1 7 0Q1 1 0 7Q-1 1 -7 0Q-1 -1 0 -7"/>
+</defs>
+<g transform="translate(173 87) rotate(-17)" stroke="url(#orbit)" stroke-width=".9">
+ <ellipse rx="160" ry="56" opacity=".5"/><ellipse rx="124" ry="43"/><ellipse rx="85" ry="29" opacity=".82"/>
+</g>
+<ellipse cx="182" cy="134" rx="53" ry="12" fill="#7154dc" opacity=".2" filter="url(#shade)"/>
+<g transform="translate(177 101)">
+ <use href="#edge" fill="url(#iris)"/><use href="#surface" fill="url(#violet)" stroke="#ddd8ff" stroke-width="1"/>
+ <use href="#surface" fill="#5543c9" opacity=".54" transform="translate(0 -6) scale(.81)" filter="url(#shade)"/>
+</g>
+<g transform="translate(177 81)">
+ <use href="#edge" fill="url(#sapphire)"/><use href="#surface" fill="url(#sky)" stroke="#b2edff" stroke-width="1.2"/>
+ <use href="#surface" fill="#2864de" opacity=".6" transform="translate(0 -6) scale(.82)" filter="url(#shade)"/>
+</g>
+<g transform="translate(177 60)">
+ <use href="#edge" fill="url(#bevel)"/><use href="#surface" fill="url(#lid)" stroke="#fff" stroke-width="1.8"/>
+ <g transform="scale(1.04 .544) rotate(45) translate(-26 -20.5)"><defs><linearGradient id="iaInk" x1="1" y1="7" x2="45" y2="38" gradientUnits="userSpaceOnUse"><stop stop-color="#28a5fc"/><stop offset=".52" stop-color="#397bff"/><stop offset="1" stop-color="#6159f4"/></linearGradient></defs><path d="M4.5 36.6 17.8 8.3M17 36.6 28.95 11.15Q30.65 7.55 32.35 11.15L44.3 36.6" fill="none" stroke="url(#iaInk)" stroke-width="5.65" stroke-linecap="round" stroke-linejoin="round"/><path fill="#5680ff" d="M29.18 27.9Q30.65 25.15 32.12 27.9L36.08 35.8Q37.15 38.05 34.58 38.05H26.72Q24.15 38.05 25.22 35.8Z"/><path fill="#6b6bfa" d="M43.6 1.5Q44 .25 44.4 1.5Q45.45 6.3 50.35 7.55Q51.55 7.99 50.35 8.4Q45.45 9.65 44.4 14.45Q44 15.7 43.6 14.45Q42.4 9.65 37.65 8.4Q36.45 8 37.65 7.55Q42.4 6.3 43.6 1.5Z"/></g>
+</g>
+<path d="M52 123C66 144 134 143 216 111C269 91 302 67 291 51" stroke="url(#orbit)" stroke-width="1.1"/>
+<circle cx="89" cy="86" r="7" fill="url(#aqua)"/><circle cx="258" cy="36" r="9.2" fill="url(#lilac)"/><circle cx="242" cy="100" r="6" fill="url(#peach)"/>
+<circle cx="98" cy="137" r="3.8" fill="url(#lilac)"/><circle cx="285" cy="84" r="2.8" fill="url(#aqua)"/>
+<use href="#spark" x="112" y="42" fill="#7395ff"/><use href="#spark" x="266" y="119" fill="#a38dfd"/>
+<use href="#spark" transform="translate(102 52) scale(.48)" fill="#92b8ff"/>
+</svg>

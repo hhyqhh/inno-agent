@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState } from "react";
-import { AlertTriangle, CheckCircle2, Info } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { ConfirmCard, PromptButton } from "./ConfirmCard.js";
 import { Dialog } from "./Dialog.js";
@@ -22,6 +21,7 @@ export interface PromptAlertOptions {
 
 type QueueItem =
 	| {
+			id: number;
 			kind: "confirm";
 			title?: string;
 			message: string;
@@ -31,6 +31,7 @@ type QueueItem =
 			resolve: (confirmed: boolean) => void;
 	  }
 	| {
+			id: number;
 			kind: "alert";
 			title?: string;
 			message: string;
@@ -43,6 +44,7 @@ type QueueItem =
 const queue: QueueItem[] = [];
 const listeners = new Set<() => void>();
 let hostMountedCount = 0;
+let nextPromptId = 1;
 
 function notifyListeners() {
 	for (const listener of listeners) listener();
@@ -71,7 +73,7 @@ export function promptConfirm(input: PromptConfirmOptions | string): Promise<boo
 		return Promise.resolve(typeof window === "undefined" ? true : window.confirm(opts.message));
 	}
 	return new Promise<boolean>((resolve) => {
-		enqueue({ kind: "confirm", ...opts, resolve });
+		enqueue({ id: nextPromptId++, kind: "confirm", ...opts, resolve });
 	});
 }
 
@@ -86,26 +88,8 @@ export function promptAlert(input: PromptAlertOptions | string): Promise<void> {
 		return Promise.resolve();
 	}
 	return new Promise<void>((resolve) => {
-		enqueue({ kind: "alert", ...opts, resolve });
+		enqueue({ id: nextPromptId++, kind: "alert", ...opts, resolve });
 	});
-}
-
-function promptIcon(item: QueueItem) {
-	if (item.kind === "alert") {
-		if (item.danger || item.variant === "danger") {
-			return <AlertTriangle size={20} className="shrink-0 text-[var(--inno-danger)]" />;
-		}
-		if (item.variant === "success") {
-			return <CheckCircle2 size={20} className="shrink-0 text-[var(--inno-success,var(--inno-accent))]" />;
-		}
-		return <Info size={20} className="shrink-0 text-[var(--inno-accent)]" />;
-	}
-	return (
-		<AlertTriangle
-			size={20}
-			className={`shrink-0 ${item.danger ? "text-[var(--inno-danger)]" : "text-[var(--inno-warning,var(--inno-accent))]"}`}
-		/>
-	);
 }
 
 /** Global host rendering imperative `promptConfirm` and `promptAlert` modals. */
@@ -124,46 +108,13 @@ export function PromptHost() {
 	}, []);
 
 	const current = queue[0] ?? null;
-	const overlayRef = useRef<HTMLDivElement | null>(null);
+	const currentId = current?.id;
+	const confirmBtnRef = useRef<HTMLButtonElement | null>(null);
 
 	useEffect(() => {
-		if (!current) return;
-		const previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-		const container = overlayRef.current;
-		const focusables = () => Array.from(
-			container?.querySelectorAll<HTMLElement>('button:not(:disabled), [href], input:not(:disabled), [tabindex]:not([tabindex="-1"])') ?? [],
-		);
-		focusables().at(-1)?.focus();
-
-		const onKeyDown = (event: KeyboardEvent) => {
-			if (event.key === "Escape") {
-				// Capture phase + stopImmediatePropagation prevents Escape from also
-				// closing an underlying scoped <Dialog> beneath PromptHost.
-				event.preventDefault();
-				event.stopImmediatePropagation();
-				settleCurrent(false);
-				return;
-			}
-			if (event.key === "Tab") {
-				const list = focusables();
-				if (list.length === 0) return;
-				const first = list[0];
-				const last = list[list.length - 1];
-				if (event.shiftKey && document.activeElement === first) {
-					event.preventDefault();
-					last.focus();
-				} else if (!event.shiftKey && document.activeElement === last) {
-					event.preventDefault();
-					first.focus();
-				}
-			}
-		};
-		window.addEventListener("keydown", onKeyDown, true);
-		return () => {
-			window.removeEventListener("keydown", onKeyDown, true);
-			previousFocus?.focus?.();
-		};
-	}, [current]);
+		if (currentId === undefined) return;
+		confirmBtnRef.current?.focus();
+	}, [currentId]);
 
 	if (!current || typeof document === "undefined") return null;
 
@@ -175,8 +126,8 @@ export function PromptHost() {
 		(current.kind === "confirm" ? t("common.confirm", "确认") : t("common.ok", "知道了"));
 	const cancelLabel = current.kind === "confirm" ? (current.cancelLabel ?? t("common.cancel", "取消")) : "";
 
-	// Render via shared <Dialog> (native top-layer showModal) so imperative
-	// prompts always stack above open <Dialog> modals such as AddProviderWizard.
+	// Render via shared <Dialog> (Radix Dialog) for focus trapping, focus
+	// restoration, Escape handling, and stacking above open dialogs.
 	return (
 		<Dialog
 			role={current.danger ? "alertdialog" : "dialog"}
@@ -184,28 +135,27 @@ export function PromptHost() {
 			className="inno-prompt-dialog"
 			onClose={() => settleCurrent(false)}
 		>
-			<div ref={overlayRef}>
-				<ConfirmCard
-					icon={promptIcon(current)}
-					title={title}
-					description={<span className="whitespace-pre-line">{current.message}</span>}
-					actions={
-						<>
-							{current.kind === "confirm" ? (
-								<PromptButton variant="secondary" onClick={() => settleCurrent(false)}>
-									{cancelLabel}
-								</PromptButton>
-							) : null}
-							<PromptButton
-								variant={current.danger ? "danger" : "primary"}
-								onClick={() => settleCurrent(true)}
-							>
-								{confirmLabel}
+			<ConfirmCard
+				title={title}
+				description={<span className="whitespace-pre-line">{current.message}</span>}
+				actions={
+					<>
+						{current.kind === "confirm" ? (
+							<PromptButton variant="secondary" onClick={() => settleCurrent(false)}>
+								{cancelLabel}
 							</PromptButton>
-						</>
-					}
-				/>
-			</div>
+						) : null}
+						<PromptButton
+							ref={confirmBtnRef}
+							data-autofocus
+							variant={current.danger ? "danger" : "primary"}
+							onClick={() => settleCurrent(true)}
+						>
+							{confirmLabel}
+						</PromptButton>
+					</>
+				}
+			/>
 		</Dialog>
 	);
 }

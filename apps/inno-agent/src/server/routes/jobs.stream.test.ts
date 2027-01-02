@@ -1,153 +1,70 @@
-import { EventEmitter } from "node:events";
-import { Readable } from "node:stream";
-import type { IncomingMessage, ServerResponse } from "node:http";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { questionBridge } from "../../agent/question-bridge.js";
-import { permissionBridge } from "../../agent/permission-bridge.js";
+import { getTurnOrchestrator, TurnOrchestrator } from "../../agent/turn-orchestrator.js";
 import { streamRegistry } from "../../chat/stream-registry.js";
 import type { ChannelRegistry } from "../../channels/channel.js";
-import type { JobStore } from "../../scheduler/job-store.js";
+import type { CheckInStore } from "../../checkins/check-in-store.js";
 import { executeJob, type JobExecutionOptions, type JobRunResult } from "../../scheduler/job-runner.js";
-import { handleJobsRoutes, jobStreamEventFromAgent } from "./jobs.js";
+import type { JobStore } from "../../scheduler/job-store.js";
+import { routeTestApp } from "../http-test-helpers.js";
+import { registerJobsRoutes } from "./jobs.js";
 
 vi.mock("../../scheduler/job-runner.js", () => ({
 	executeJob: vi.fn(),
 }));
 
-/** The manual job run must forward every live agent event the chat bubble
- * renders — text, thinking and the tool lifecycle — otherwise the run looks
- * frozen until the final result arrives. */
-describe("jobStreamEventFromAgent", () => {
-	it("maps text and thinking deltas", () => {
-		expect(jobStreamEventFromAgent({
-			type: "message_update",
-			assistantMessageEvent: { type: "text_delta", delta: "你好", contentIndex: 0 },
-		})).toEqual({ type: "text_delta", delta: "你好", contentIndex: 0 });
-		expect(jobStreamEventFromAgent({
-			type: "message_update",
-			assistantMessageEvent: { type: "thinking_delta", delta: "思考" },
-		})).toEqual({ type: "thinking_delta", delta: "思考" });
-		expect(jobStreamEventFromAgent({
-			type: "message_update",
-			assistantMessageEvent: { type: "text_start", contentIndex: 1 },
-		})).toEqual({ type: "text_start", contentIndex: 1 });
-	});
-
-	it("maps the tool execution lifecycle", () => {
-		expect(jobStreamEventFromAgent({
-			type: "tool_execution_start",
-			toolCallId: "t1",
-			toolName: "read_file",
-			args: { path: "a.md" },
-		})).toEqual({ type: "tool_start", toolCallId: "t1", toolName: "read_file", args: { path: "a.md" } });
-		expect(jobStreamEventFromAgent({
-			type: "tool_execution_update",
-			toolCallId: "t1",
-			toolName: "read_file",
-			partialResult: "chunk",
-		})).toEqual({ type: "tool_update", toolCallId: "t1", toolName: "read_file", partialResult: "chunk" });
-		expect(jobStreamEventFromAgent({
-			type: "tool_execution_end",
-			toolCallId: "t1",
-			toolName: "read_file",
-			result: "ok",
-			isError: true,
-		})).toEqual({ type: "tool_end", toolCallId: "t1", toolName: "read_file", result: "ok", isError: true });
-	});
-
-	it("ignores events the job bubble does not render", () => {
-		expect(jobStreamEventFromAgent({ type: "auto_retry_start", attempt: 1 })).toBeNull();
-		expect(jobStreamEventFromAgent({ type: "message_update" })).toBeNull();
-		expect(jobStreamEventFromAgent(null)).toBeNull();
-	});
-
-	it("truncates oversized tool payloads so SSE frames stay small", () => {
-		const event = jobStreamEventFromAgent({
-			type: "tool_execution_end",
-			toolCallId: "t2",
-			toolName: "bash",
-			result: "x".repeat(20_000),
-			isError: false,
-		}) as { result: string };
-		expect(event.result.length).toBeLessThan(10_000);
-		expect(event.result.endsWith("…[truncated]")).toBe(true);
-	});
-});
-
-class MockSseResponse extends EventEmitter {
-	statusCode = 0;
-	body = "";
-	writableEnded = false;
-	destroyed = false;
-
-	writeHead(status: number): void {
-		this.statusCode = status;
-	}
-
-	write(chunk: string): boolean {
-		this.body += chunk;
-		return true;
-	}
-
-	end(chunk?: string): void {
-		if (chunk) this.body += chunk;
-		this.writableEnded = true;
-	}
-}
-
-function makeReq(body: unknown): IncomingMessage {
-	const req = Readable.from([Buffer.from(JSON.stringify(body))]) as IncomingMessage;
-	req.headers = {};
-	return req;
-}
-
-describe("POST /api/jobs/:id/run/stream lifecycle & bridge safety", () => {
+describe("POST /api/jobs/:id/run/stream unified TurnOrchestrator SSE lifecycle", () => {
 	afterEach(() => {
 		vi.clearAllMocks();
 	});
 
-	it("returns 409 when the target session already has an active turn", async () => {
+	it("rejects reminder jobs from the conversational streaming endpoint", async () => {
+		const app = routeTestApp((router) => registerJobsRoutes(router, {
+			jobStore: {
+				getAsync: async () => ({ id: "job-rem", name: "Reminder", cron: "0 9 * * *", taskType: "push_reminder", prompt: "drink water", enabled: true }),
+			} as unknown as JobStore,
+			channelRegistry: {} as ChannelRegistry,
+			resolveSessionPath: () => "/tmp/rem.jsonl",
+		}));
+		const res = await app.request("/api/jobs/job-rem/run/stream", {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({ sessionId: "rem.jsonl" }),
+		});
+		expect(res.status).toBe(400);
+		expect(executeJob).not.toHaveBeenCalled();
+	});
+
+	it("returns 409 when the target session already has an active StreamRegistry turn", async () => {
 		const sessionId = "busy-job-session.jsonl";
-		const acquired = streamRegistry.acquireSessionRun(sessionId, "existing-run");
-		expect(acquired).toBe(true);
+		const existing = streamRegistry.createTurn({
+			sessionId,
+			clientRequestId: "existing-req",
+			workspaceId: "",
+			workspaceRoot: "",
+			inputSnapshot: { prompt: "hi", submittedAt: new Date().toISOString(), images: [] },
+			baselineMessageCount: 0,
+			baselineSessionRevision: "0:0",
+		});
 		try {
-			const res = new MockSseResponse();
-			const handled = await handleJobsRoutes(
-				makeReq({ sessionId }),
-				res as unknown as ServerResponse,
-				"POST",
-				"/api/jobs/job-1/run/stream",
-				{
-					jobStore: { get: () => ({ id: "job-1", name: "Daily", cron: "0 9 * * *", prompt: "hi", enabled: true }) } as unknown as JobStore,
-					channelRegistry: {} as ChannelRegistry,
-					resolveSessionPath: () => `/tmp/${sessionId}`,
-				},
-			);
-			expect(handled).toBe(true);
-			expect(res.statusCode).toBe(409);
+			const app = routeTestApp((router) => registerJobsRoutes(router, {
+				jobStore: { getAsync: async () => ({ id: "job-1", name: "Daily", cron: "0 9 * * *", taskType: "daily_review", prompt: "hi", enabled: true }) } as unknown as JobStore,
+				channelRegistry: {} as ChannelRegistry,
+				resolveSessionPath: () => `/tmp/${sessionId}`,
+			}));
+			const res = await app.request("/api/jobs/job-1/run/stream", {
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify({ sessionId }),
+			});
+			expect(res.status).toBe(409);
 			expect(executeJob).not.toHaveBeenCalled();
 		} finally {
-			streamRegistry.releaseSessionRun(sessionId, "existing-run");
+			streamRegistry.finishTurn(existing, "aborted", { type: "aborted", message: "cleanup" }, { persisted: false });
 		}
 	});
 
-	it("defers bridge binding until executeJob onStart so queued jobs do not supersede an active chat question", async () => {
-		const chatSessionId = "active-chat.jsonl";
-		const jobSessionId = "job-target.jsonl";
-		const chatTurnId = "chat-turn-1";
-		const chatEvents: Array<Record<string, unknown>> = [];
-		questionBridge.bindTurn({
-			sessionId: chatSessionId,
-			turnId: chatTurnId,
-			timeoutMs: 60_000,
-			emit: (ev) => chatEvents.push(ev),
-		});
-		let chatQuestionSettled = false;
-		const pendingChatQuestion = questionBridge.ask({ title: "Still waiting" }).then((r) => {
-			chatQuestionSettled = true;
-			return r;
-		});
-
+	it("creates a StreamRegistry turn, streams StreamEventEnvelopes with turnId, and holds [DONE] until executeJob settles", async () => {
+		const sessionId = "job-unified.jsonl";
 		let capturedOpts: JobExecutionOptions | undefined;
 		let finishJob!: (result: JobRunResult) => void;
 		vi.mocked(executeJob).mockImplementation((_job, _store, _channels, _trigger, _checkIn, opts) => {
@@ -157,57 +74,219 @@ describe("POST /api/jobs/:id/run/stream lifecycle & bridge safety", () => {
 			});
 		});
 
-		const res = new MockSseResponse();
-		const routePromise = handleJobsRoutes(
-			makeReq({ sessionId: jobSessionId }),
-			res as unknown as ServerResponse,
-			"POST",
-			"/api/jobs/job-2/run/stream",
-			{
-				jobStore: { get: () => ({ id: "job-2", name: "Report", cron: "0 9 * * *", prompt: "run", enabled: true }) } as unknown as JobStore,
-				channelRegistry: {} as ChannelRegistry,
-				resolveSessionPath: () => `/tmp/${jobSessionId}`,
-			},
-		);
+		const app = routeTestApp((router) => registerJobsRoutes(router, {
+			jobStore: { getAsync: async () => ({ id: "job-2", name: "Report", cron: "0 9 * * *", taskType: "daily_review", prompt: "run", enabled: true }) } as unknown as JobStore,
+			channelRegistry: {} as ChannelRegistry,
+			resolveSessionPath: () => `/tmp/${sessionId}`,
+		}));
+		const res = await app.request("/api/jobs/job-2/run/stream", {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({ sessionId, clientRequestId: "job-req-1" }),
+		});
+		expect(res.status).toBe(200);
+		expect(res.headers.get("content-type")).toBe("text/event-stream");
 
-		await vi.waitFor(() => expect(capturedOpts).toBeDefined());
+		const reader = res.body!.getReader();
+		const decoder = new TextDecoder();
+		let output = "";
+		const drain = (async () => {
+			for (;;) {
+				const { done, value } = await reader.read();
+				if (done) break;
+				output += decoder.decode(value, { stream: true });
+			}
+			output += decoder.decode();
+		})();
 
-		// While the job is queued (before onStart), the active chat question must NOT be superseded.
-		await Promise.resolve();
-		expect(chatQuestionSettled).toBe(false);
-		expect(streamRegistry.hasActiveSessionWork(jobSessionId)).toBe(true);
-		expect(res.body).toContain('"status":"queued"');
-		expect(res.body).not.toContain('"status":"running"');
+		await vi.waitFor(() => expect(capturedOpts?.preparedState).toBeDefined());
+		expect(capturedOpts?.lane).toBe("interactive");
+		expect(capturedOpts?.interactiveUi).toBe(true);
+		expect(capturedOpts?.conflictPolicy).toBe("reject");
 
-		// Chat turn completes cleanly before the job acquires the pi-runner queue slot.
-		questionBridge.unbindTurn({ sessionId: chatSessionId, turnId: chatTurnId, reason: "finished" });
-		const chatRes = await pendingChatQuestion;
-		expect(chatRes.error).toBe("finished");
+		const preparedState = capturedOpts!.preparedState!;
+		await vi.waitFor(() => expect(output).toContain(`"turnId":"${preparedState.turnId}"`));
+		expect(output).toContain('"clientRequestId":"job-req-1"');
+		expect(output).toContain('"status":"queued"');
+		expect(streamRegistry.hasActiveSessionWork(sessionId)).toBe(true);
 
-		// Now pi-runner starts the job turn.
-		capturedOpts!.onStart?.();
-		expect(res.body).toContain('"status":"running"');
+		streamRegistry.publishStreamEvent(preparedState, { type: "stream_state", status: "running" });
+		streamRegistry.publishStreamEvent(preparedState, { type: "text_delta", delta: "summary" });
+		streamRegistry.finishTurn(preparedState, "completed", { type: "done", fullText: "summary" }, { persisted: true });
 
-		// Questions raised during the running job must stream onto the job SSE response with turnToken.
-		const jobQuestion = questionBridge.ask({ title: "Approve job step?" });
-		expect(res.body).toContain('"type":"question"');
-		expect(res.body).toContain(capturedOpts!.turnToken!);
-		expect(permissionBridge).toBeDefined();
-
-		capturedOpts!.onFinish?.();
-		const jobQuestionResult = await jobQuestion;
-		expect(jobQuestionResult.cancelled).toBe(true);
+		await vi.waitFor(() => expect(output).toContain('"type":"done"'));
+		// SSE `[DONE]` stays open until `executeJob()` finishes settling JobStore/CheckIn.
+		expect(output).not.toContain("data: [DONE]");
 
 		finishJob({
 			runId: "run-1",
 			jobId: "job-2",
 			success: true,
-			output: "done",
+			output: "summary",
 		});
 
-		expect(await routePromise).toBe(true);
-		expect(streamRegistry.hasActiveSessionWork(jobSessionId)).toBe(false);
-		expect(res.body).toContain('"type":"job_result"');
-		expect(res.body).toContain("data: [DONE]");
+		await drain;
+		expect(streamRegistry.hasActiveSessionWork(sessionId)).toBe(false);
+		expect(output).toContain("data: [DONE]");
+		expect(getTurnOrchestrator()).toBeInstanceOf(TurnOrchestrator);
+	});
+
+	it("aborts prepared turn and releases occurrence claim if executeJob throws unexpectedly", async () => {
+		const sessionId = "job-throw.jsonl";
+		const releaseOccurrenceClaim = vi.fn();
+		const checkInStore = {
+			getOccurrence: () => ({
+				occurrenceId: "job-err:2026-12-25T13:00:00.000Z",
+				jobId: "job-err",
+				jobName: "ErrJob",
+				taskType: "daily_review",
+				scheduledAt: "2026-12-25T13:00:00.000Z",
+				status: "pending" as const,
+			}),
+			resolveOccurrence: () => ({
+				occurrenceId: "job-err:2026-12-25T13:00:00.000Z",
+				jobId: "job-err",
+				jobName: "ErrJob",
+				taskType: "daily_review",
+				scheduledAt: "2026-12-25T13:00:00.000Z",
+				status: "pending" as const,
+			}),
+			isOccurrenceClaimed: () => false,
+			claimOccurrence: () => true,
+			releaseOccurrenceClaim,
+			isCheckedInToday: () => false,
+			recordOccurrence: vi.fn(),
+		} as unknown as CheckInStore;
+
+		vi.mocked(executeJob).mockRejectedValueOnce(new Error("boom before worker"));
+
+		const app = routeTestApp((router) => registerJobsRoutes(router, {
+			jobStore: { getAsync: async () => ({ id: "job-err", name: "ErrJob", cron: "0 9 * * *", taskType: "daily_review", prompt: "run", enabled: true }) } as unknown as JobStore,
+			channelRegistry: {} as ChannelRegistry,
+			checkInStore,
+			resolveSessionPath: () => `/tmp/${sessionId}`,
+		}));
+
+		const res = await app.request("/api/jobs/job-err/run/stream", {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({
+				sessionId,
+				occurrenceId: "job-err:2026-12-25T13:00:00.000Z",
+			}),
+		});
+		expect(res.status).toBe(200);
+		const bodyText = await res.text();
+		expect(bodyText).toContain('"type":"aborted"');
+		expect(bodyText).toContain("boom before worker");
+		expect(bodyText).toContain("data: [DONE]");
+		expect(releaseOccurrenceClaim).toHaveBeenCalledWith("job-err:2026-12-25T13:00:00.000Z");
+		expect(streamRegistry.hasActiveSessionWork(sessionId)).toBe(false);
+	});
+
+	it("aborts preparedState if executeJob returns { success: false } before entering TurnOrchestrator", async () => {
+		const sessionId = "job-early-false.jsonl";
+		const releaseOccurrenceClaim = vi.fn();
+		const checkInStore = {
+			getOccurrence: () => ({
+				occurrenceId: "job-early:2026-12-25T13:00:00.000Z",
+				jobId: "job-early",
+				jobName: "EarlyFalse",
+				taskType: "daily_review",
+				scheduledAt: "2026-12-25T13:00:00.000Z",
+				status: "pending" as const,
+			}),
+			resolveOccurrence: () => ({
+				occurrenceId: "job-early:2026-12-25T13:00:00.000Z",
+				jobId: "job-early",
+				jobName: "EarlyFalse",
+				taskType: "daily_review",
+				scheduledAt: "2026-12-25T13:00:00.000Z",
+				status: "pending" as const,
+			}),
+			isOccurrenceClaimed: () => false,
+			claimOccurrence: () => true,
+			releaseOccurrenceClaim,
+			isCheckedInToday: () => false,
+			recordOccurrence: vi.fn(),
+		} as unknown as CheckInStore;
+
+		vi.mocked(executeJob).mockResolvedValueOnce({
+			jobId: "job-early",
+			runId: "run-early",
+			success: false,
+			error: "Selected learning schedule slot is no longer available.",
+		});
+
+		const app = routeTestApp((router) => registerJobsRoutes(router, {
+			jobStore: { getAsync: async () => ({ id: "job-early", name: "EarlyFalse", cron: "0 9 * * *", taskType: "daily_review", prompt: "run", enabled: true }) } as unknown as JobStore,
+			channelRegistry: {} as ChannelRegistry,
+			checkInStore,
+			resolveSessionPath: () => `/tmp/${sessionId}`,
+		}));
+
+		const res = await app.request("/api/jobs/job-early/run/stream", {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({
+				sessionId,
+				occurrenceId: "job-early:2026-12-25T13:00:00.000Z",
+			}),
+		});
+		expect(res.status).toBe(200);
+		const bodyText = await res.text();
+		expect(bodyText).toContain('"type":"aborted"');
+		expect(bodyText).toContain("Selected learning schedule slot is no longer available.");
+		expect(bodyText).toContain("data: [DONE]");
+		expect(releaseOccurrenceClaim).toHaveBeenCalledWith("job-early:2026-12-25T13:00:00.000Z");
+		expect(streamRegistry.hasActiveSessionWork(sessionId)).toBe(false);
+	});
+
+	it("guards POST /api/jobs/:id/run against premature channel tagging and cleans up early-false preparedState", async () => {
+		const sessionId = "job-sync-run.jsonl";
+		const recordJobRunSession = vi.fn();
+		const active = streamRegistry.createTurn({
+			sessionId,
+			clientRequestId: "busy-req",
+			workspaceId: "",
+			workspaceRoot: "",
+			inputSnapshot: { prompt: "busy", submittedAt: new Date().toISOString(), images: [] },
+			baselineMessageCount: 0,
+			baselineSessionRevision: "0:0",
+		});
+
+		const app = routeTestApp((router) => registerJobsRoutes(router, {
+			jobStore: { getAsync: async () => ({ id: "job-sync", name: "SyncRun", cron: "0 9 * * *", taskType: "daily_review", prompt: "run", enabled: true }) } as unknown as JobStore,
+			channelRegistry: {} as ChannelRegistry,
+			recordJobRunSession,
+			resolveSessionPath: () => `/tmp/${sessionId}`,
+		}));
+
+		try {
+			const busyRes = await app.request("/api/jobs/job-sync/run", {
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify({ sessionId }),
+			});
+			expect(busyRes.status).toBe(409);
+			expect(recordJobRunSession).not.toHaveBeenCalled();
+		} finally {
+			streamRegistry.finishTurn(active, "aborted", { type: "aborted", message: "done" }, { persisted: false });
+		}
+
+		vi.mocked(executeJob).mockResolvedValueOnce({
+			jobId: "job-sync",
+			runId: "run-sync-early",
+			success: false,
+			error: "slot unavailable",
+		});
+		const freeRes = await app.request("/api/jobs/job-sync/run", {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({ sessionId }),
+		});
+		expect(freeRes.status).toBe(200);
+		expect(recordJobRunSession).toHaveBeenCalledWith(sessionId);
+		expect(streamRegistry.hasActiveSessionWork(sessionId)).toBe(false);
 	});
 });

@@ -4,8 +4,9 @@ import type { ITheme } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import { WebLinksAddon } from "@xterm/addon-web-links";
 import "@xterm/xterm/css/xterm.css";
-import { terminalStore } from "../../stores/terminal-store.js";
-import { themeStore, type ThemeId } from "../../stores/theme-store.js";
+import { useTerminalStore } from "../../stores/terminal-store.js";
+import { useThemeStore, type ThemeId } from "../../stores/theme-store.js";
+import { isLiveLayoutResizing, subscribeLiveLayoutResizeEnd } from "../hooks.js";
 
 interface TerminalViewProps {
 	tabId: string;
@@ -66,11 +67,15 @@ const TERMINAL_THEMES: Record<ThemeId, ITheme> = {
 };
 
 /** Resolve live CSS theme tokens for xterm surface/foreground/cursor so terminal stays synced with themes.css. */
-function resolveTerminalTheme(themeId: ThemeId): ITheme {
+export function resolveTerminalTheme(themeId: ThemeId): ITheme {
 	const base = TERMINAL_THEMES[themeId];
 	if (typeof window === "undefined" || typeof document === "undefined") return base;
 	const styles = getComputedStyle(document.documentElement);
-	const cssBg = styles.getPropertyValue("--inno-workspace-bg").trim() || styles.getPropertyValue("--inno-background").trim();
+	// Prefer `--inno-terminal-bg` so xterm's canvas matches `.inno-terminal-canvas-wrap`
+	// and never paints a mismatched rectangle inside the padded terminal container.
+	const cssBg = styles.getPropertyValue("--inno-terminal-bg").trim()
+		|| styles.getPropertyValue("--inno-workspace-bg").trim()
+		|| styles.getPropertyValue("--inno-background").trim();
 	const cssFg = styles.getPropertyValue("--inno-text").trim();
 	const cssAccent = styles.getPropertyValue("--inno-accent").trim();
 	return {
@@ -103,7 +108,7 @@ export function TerminalView({ tabId, innoSessionId, workspaceId, className }: T
 			cursorWidth: 2,
 			cursorBlink: true,
 			convertEol: true,
-			theme: resolveTerminalTheme(themeStore.current),
+			theme: resolveTerminalTheme(useThemeStore.getState().current),
 			scrollback: 5000,
 		});
 		const fit = new FitAddon();
@@ -114,65 +119,96 @@ export function TerminalView({ tabId, innoSessionId, workspaceId, className }: T
 		try { fit.fit(); } catch { /* container may not have layout yet */ }
 
 		// Replay buffered output before subscribing to live chunks.
-		const buffered = terminalStore.getBuffer(tabId);
+		const terminal = useTerminalStore.getState();
+		const buffered = terminal.getBuffer(tabId);
 		if (buffered) {
 			term.write(buffered);
 		}
 
 		// Input → server
 		const inputSub = term.onData((data) => {
-			terminalStore.input(data, tabId);
+			useTerminalStore.getState().input(data, tabId);
 		});
 
 		// Server → xterm
-		const offOutput = terminalStore.on("tab-output", (event) => {
+		const offOutput = terminal.onTabOutput((event) => {
 			if (event.tabId === tabId) term.write(event.data);
 		});
 
-		const offClear = terminalStore.on("tab-clear", (event) => {
+		const offClear = terminal.onTabClear((event) => {
 			if (event.tabId === tabId) term.clear();
 		});
 
 		// Connect (idempotent if this tab is already wired to the same session).
-		void terminalStore.connectTab(tabId, innoSessionId, workspaceId, term.cols, term.rows);
+		void terminal.connectTab(tabId, innoSessionId, workspaceId, term.cols, term.rows);
+
+		// The socket drops sends during the handshake. Reconcile the current
+		// grid on ready, including after a reconnect or a drawer/dock switch.
+		let sent: { id: string; cols: number; rows: number } | undefined;
+		const syncGrid = () => {
+			const state = useTerminalStore.getState();
+			const tab = state.tabs.find((item) => item.id === tabId);
+			if (!tab?.terminalId || tab.innoSessionId !== innoSessionId || (tab.status !== "connected" && tab.status !== "running")) {
+				sent = undefined;
+				return;
+			}
+			const { cols, rows } = term;
+			if (sent?.id === tab.terminalId && sent.cols === cols && sent.rows === rows) return;
+			state.resize(cols, rows, tabId);
+			sent = { id: tab.terminalId, cols, rows };
+		};
+		const offConnection = useTerminalStore.subscribe((state, previous) => {
+			if (state.tabs !== previous.tabs) syncGrid();
+		});
 
 		// Resize tracking. A splitter drag resizes the host every frame; refitting
 		// xterm (DOM measure + canvas redraw + WS resize) at that rate drops
 		// frames, so refresh periodically mid-drag.
 		let resizeTimer = 0;
 		const refit = () => {
+			if (resizeTimer !== 0) window.clearTimeout(resizeTimer);
+			resizeTimer = 0;
 			try {
 				fit.fit();
-				terminalStore.resize(term.cols, term.rows, tabId);
+				syncGrid();
 			} catch {
 				// ignore transient layout errors
 			}
 		};
-		const ro = new ResizeObserver(() => {
-			if (
-				document.body.classList.contains("workspace-resizing")
-				|| document.body.classList.contains("inno-ui-resizing-columns")
-				|| document.body.classList.contains("terminal-resizing")
-			) {
-				if (resizeTimer === 0) resizeTimer = window.setTimeout(() => { resizeTimer = 0; refit(); }, 150);
+		const offResizeEnd = subscribeLiveLayoutResizeEnd(() => {
+			if (resizeTimer !== 0) refit();
+		});
+		const ro = new ResizeObserver(([entry]) => {
+			if (entry && (!entry.contentRect.width || !entry.contentRect.height)) {
+				// Hidden hosts would otherwise shrink the PTY to a 2x1 grid.
+				window.clearTimeout(resizeTimer);
+				resizeTimer = 0;
 				return;
 			}
-			if (resizeTimer !== 0) {
-				clearTimeout(resizeTimer);
-				resizeTimer = 0;
+			if (
+				isLiveLayoutResizing()
+				|| document.body.classList.contains("terminal-resizing")
+				|| host.closest("[data-window-expanding], [data-animate-width]")
+			) {
+				if (resizeTimer === 0) resizeTimer = window.setTimeout(refit, 150);
+				return;
 			}
 			refit();
 		});
 		ro.observe(host);
 
 		// React to theme switches live.
-		const offTheme = themeStore.on("change", () => {
-			term.options.theme = resolveTerminalTheme(themeStore.current);
+		const offTheme = useThemeStore.subscribe((state, prev) => {
+			if (state.current !== prev.current) {
+				term.options.theme = resolveTerminalTheme(state.current);
+			}
 		});
 
 		return () => {
 			if (resizeTimer !== 0) clearTimeout(resizeTimer);
 			ro.disconnect();
+			offResizeEnd();
+			offConnection();
 			offOutput();
 			offClear();
 			offTheme();
@@ -184,8 +220,11 @@ export function TerminalView({ tabId, innoSessionId, workspaceId, className }: T
 	}, [tabId, innoSessionId, workspaceId]);
 
 	return (
-		<div className={`inno-terminal-canvas-wrap ${className ?? ""}`}>
-			<div ref={hostRef} className="inno-terminal-host" />
+		<div className={`inno-terminal-canvas-wrap relative flex-1 min-h-0 pt-2 px-3.5 pb-3 bg-[var(--inno-terminal-bg)] overflow-hidden ${className ?? ""}`}>
+			<div
+				ref={hostRef}
+				className="inno-terminal-host w-full h-full overflow-hidden [&_.xterm]:h-full [&_.xterm]:p-0 [&_.xterm-viewport]:bg-transparent! [&_.xterm-viewport]:[scrollbar-width:thin] [&_.xterm-viewport]:[scrollbar-color:var(--inno-scrollbar-thumb)_transparent] [&_.xterm-viewport::-webkit-scrollbar]:w-1.5 [&_.xterm-viewport::-webkit-scrollbar]:h-1.5 [&_.xterm-viewport::-webkit-scrollbar-track]:bg-transparent [&_.xterm-viewport::-webkit-scrollbar-thumb]:bg-[var(--inno-scrollbar-thumb)] [&_.xterm-viewport::-webkit-scrollbar-thumb]:rounded-full [&_.xterm-viewport::-webkit-scrollbar-thumb:hover]:bg-[var(--inno-scrollbar-thumb-hover)]"
+			/>
 		</div>
 	);
 }

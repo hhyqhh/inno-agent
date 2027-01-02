@@ -132,7 +132,7 @@ export class SystemFontService {
 		for (const root of await this.roots()) await visit(root);
 		return result;
 	}
-	async read(id: string): Promise<Buffer | null> {
+	async read(id: string): Promise<Buffer<ArrayBuffer> | null> {
 		await this.list();
 		const file = this.files.get(id);
 		if (!file) return null;

@@ -1,7 +1,10 @@
 import * as Lark from "@larksuiteoapi/node-sdk";
-import { readFileSync } from "node:fs";
+import { readFile, stat } from "node:fs/promises";
 import { basename, extname } from "node:path";
-import { logger } from "../../logger.js";
+import { channelsLogger as logger } from "../../logger.js";
+
+/** Feishu IM file upload/download limit (30 MB) to bound memory and event-loop impact. */
+export const MAX_FEISHU_FILE_BYTES = 30 * 1024 * 1024;
 
 export interface FeishuConfig {
 	appId: string;
@@ -18,7 +21,7 @@ export interface StreamingCardState {
 	error?: string;
 }
 
-export type CardHeaderTemplate =
+type CardHeaderTemplate =
 	| "blue" | "wathet" | "turquoise" | "green" | "yellow"
 	| "orange" | "red" | "carmine" | "violet" | "purple"
 	| "indigo" | "grey";
@@ -94,7 +97,7 @@ export class FeishuAPI {
 				},
 			});
 			if (resp.code !== 0) {
-				logger.error({ code: resp.code, msg: resp.msg, part: i + 1, total: posts.length }, "Feishu reply error");
+				logger.error({ code: resp.code, apiMsg: resp.msg, part: i + 1, total: posts.length }, "Feishu reply error");
 				throw new Error(`Feishu reply failed: ${resp.msg} (code: ${resp.code})`);
 			}
 		}
@@ -121,7 +124,7 @@ export class FeishuAPI {
 				},
 			});
 			if (resp.code !== 0) {
-				logger.error({ code: resp.code, msg: resp.msg, part: i + 1, total: posts.length }, "Feishu push send error");
+				logger.error({ code: resp.code, apiMsg: resp.msg, part: i + 1, total: posts.length }, "Feishu push send error");
 				throw new Error(`Feishu send failed: ${resp.msg} (code: ${resp.code})`);
 			}
 		}
@@ -134,7 +137,11 @@ export class FeishuAPI {
 	 */
 	async sendFile(chatId: string, filePath: string, fileName?: string): Promise<void> {
 		const name = fileName ?? basename(filePath);
-		const buffer = readFileSync(filePath);
+		const info = await stat(filePath);
+		if (info.size > MAX_FEISHU_FILE_BYTES) {
+			throw new Error(`Feishu file exceeds ${Math.round(MAX_FEISHU_FILE_BYTES / (1024 * 1024))} MB limit (${info.size} bytes)`);
+		}
+		const buffer = await readFile(filePath);
 
 		if (isImageFile(name)) {
 			const upload = await this.client.im.v1.image.create({
@@ -326,10 +333,7 @@ export class FeishuAPI {
 				content: JSON.stringify(card),
 			},
 		});
-		if ((resp as any).code !== 0) {
-			const r = resp as any;
-			logger.warn({ code: r.code, msg: r.msg, messageId }, "Feishu card patch failed");
-		}
+		if (resp.code !== 0) throw new Error(`Feishu card patch failed (code: ${resp.code})`);
 	}
 
 	/**

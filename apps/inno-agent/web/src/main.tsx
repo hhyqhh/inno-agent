@@ -1,21 +1,14 @@
 import "./app.css";
 import "./i18n/index.js";
 import "./stores/theme-store.js";
-// Register <markdown-block> explicitly — QuestionDialog depends on it.
-import "@mariozechner/mini-lit/dist/MarkdownBlock.js";
 
-import { Component, StrictMode, useEffect, type ErrorInfo, type ReactNode } from "react";
+import { Component, StrictMode, type ErrorInfo, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "./react/App.js";
+import { ReduceMotionProvider } from "./react/ReduceMotionProvider.js";
 import { TooltipProvider } from "./react/ui/index.js";
 import { recoverFromDynamicImportError } from "./utils/dynamic-import-recovery.js";
-
-function StartupReadyNotifier() {
-	useEffect(() => {
-		window.dispatchEvent(new Event("inno-react-startup-ready"));
-	}, []);
-	return null;
-}
+import { webLogger } from "./utils/logger.js";
 
 interface AppErrorBoundaryState {
 	error: Error | null;
@@ -30,7 +23,9 @@ class AppErrorBoundary extends Component<{ children: ReactNode }, AppErrorBounda
 
 	componentDidCatch(error: Error, info: ErrorInfo): void {
 		if (recoverFromDynamicImportError(error)) return;
-		console.error("[inno-web] uncaught render error", error, info.componentStack);
+		// Dismiss the HTML #loading mask immediately so the recovery card is never hidden behind it.
+		window.dispatchEvent(new Event("inno-react-startup-ready"));
+		webLogger.error("uncaught render error", error, info.componentStack);
 	}
 
 	render() {
@@ -47,7 +42,7 @@ class AppErrorBoundary extends Component<{ children: ReactNode }, AppErrorBounda
 					</pre>
 					<button
 						type="button"
-						className="inno-primary-button mt-4 rounded-md px-3 py-1.5 text-sm text-white"
+						className="inno-primary-button mt-4 rounded-md bg-inno-primary px-3 py-1.5 text-sm font-medium text-inno-primary-fg shadow-inno-soft transition-colors hover:bg-inno-primary-hover"
 						onClick={() => window.location.reload()}
 					>
 						刷新页面
@@ -64,12 +59,13 @@ if (!rootEl) throw new Error("Missing #root element");
 createRoot(rootEl).render(
 	<StrictMode>
 		<AppErrorBoundary>
-			<StartupReadyNotifier />
-			<TooltipProvider delayDuration={220} skipDelayDuration={0}>
-				<App />
-			</TooltipProvider>
+			<ReduceMotionProvider>
+				<TooltipProvider delayDuration={220} skipDelayDuration={0}>
+					<App />
+				</TooltipProvider>
+			</ReduceMotionProvider>
 		</AppErrorBoundary>
 	</StrictMode>,
 );
 
-console.log("[inno-web] React initialized");
+webLogger.info("React initialized");

@@ -6,11 +6,15 @@ import {
 	hasMermaidFence,
 	preloadMermaidMarkdownRuntime,
 } from "../utils/mermaid-runtime.js";
-import { settingsStore } from "../stores/settings-store.js";
-import { useStoreSnapshot } from "./hooks.js";
+import { useSettingsStore } from "../stores/settings-store.js";
 import { MarkdownRuntime, type MarkdownRuntimeProps } from "./MarkdownRuntime.js";
+import { MarkdownRelativeLinkContext, type MarkdownRelativeLinkHandler } from "./markdown/EnhancedLink.js";
+import { MARKDOWN_PREVIEW_STATUS_CLASS } from "./markdown/shared.js";
 import { recoverFromDynamicImportError } from "../utils/dynamic-import-recovery.js";
+import { createWebLogger } from "../utils/logger.js";
 import { useTranslation } from "react-i18next";
+
+const markdownLogger = createWebLogger("markdown");
 
 export interface MarkdownArtifactProps {
 	content: string;
@@ -22,6 +26,8 @@ export interface MarkdownArtifactProps {
 	compact?: boolean;
 	/** Use native code elements for fences in compact trace details. */
 	plainCode?: boolean;
+	/** Optional handler for relative Markdown links (e.g. navigating between skill docs). */
+	relativeLinks?: MarkdownRelativeLinkHandler;
 	className?: string;
 }
 
@@ -124,7 +130,7 @@ interface MarkdownErrorBoundaryProps {
  * replace react-i18next entirely. */
 function MarkdownRetryStatus() {
 	const { t } = useTranslation();
-	return <div className="inno-markdown-retry-status inno-markdown-preview-status" role="status" aria-live="polite">{t("markdown.retryingRender", "正在恢复 Markdown 渲染…")}</div>;
+	return <div className={`inno-markdown-retry-status ${MARKDOWN_PREVIEW_STATUS_CLASS}`} role="status" aria-live="polite">{t("markdown.retryingRender", "正在恢复 Markdown 渲染…")}</div>;
 }
 
 interface MarkdownErrorBoundaryState {
@@ -145,7 +151,7 @@ class MarkdownErrorBoundary extends Component<MarkdownErrorBoundaryProps, Markdo
 	}
 
 	componentDidCatch(error: unknown) {
-		console.error("[inno] Markdown rendering failed; falling back to plain text", error);
+		markdownLogger.error("Markdown rendering failed; falling back to plain text", error);
 		// A stale or unavailable Vite chunk needs a fresh module graph. Reuse the
 		// app-wide guarded recovery so this path does not leave the message in a
 		// permanent source-only state.
@@ -198,8 +204,8 @@ class MarkdownErrorBoundary extends Component<MarkdownErrorBoundaryProps, Markdo
 	}
 }
 
-export const MarkdownArtifact = memo(function MarkdownArtifact({ content, streaming = false, animate, compact = false, plainCode = false, className }: MarkdownArtifactProps) {
-	const mathSingleDollar = useStoreSnapshot(settingsStore, () => settingsStore.settings?.ui?.mathSingleDollar === true);
+export const MarkdownArtifact = memo(function MarkdownArtifact({ content, streaming = false, animate, compact = false, plainCode = false, relativeLinks, className }: MarkdownArtifactProps) {
+	const mathSingleDollar = useSettingsStore((s) => s.settings?.ui?.mathSingleDollar === true);
 	const skipStreamingWholeDocTransforms = streaming && content.length > MAX_STREAMING_TRANSFORM_LENGTH;
 	const unwrappedContent = useMemo(
 		() => skipStreamingWholeDocTransforms ? content : unwrapRedundantEChartsFence(wrapRawSvgBlocks(content)),
@@ -239,31 +245,32 @@ export const MarkdownArtifact = memo(function MarkdownArtifact({ content, stream
 		plainCode,
 		className,
 	};
-	// Do not key the error boundary on `streaming`: flipping streaming from true
-	// to false when a turn settles must update Streamdown in place instead of
-	// unmounting/remounting code blocks, charts, and prose DOM.
-	const resetKey = [
-		compact ? "compact" : "full",
-		hasMermaid ? (mermaidRuntime ? "mermaid-ready" : mermaidRuntimeFailed ? "mermaid-failed" : "mermaid-loading") : "plain",
-	].join("\u0000");
+	// Keep the error boundary key independent of `streaming` and async Mermaid
+	// chunk loading so live answers never unmount/blank mid-stream when a
+	// ```mermaid fence first appears.
+	const resetKey = compact ? "compact" : "full";
 
-	return (
+	const body = (
 		<MarkdownErrorBoundary key={resetKey} content={normalizedContent} className={className}>
-			{hasMermaid ? (
+			{hasMermaid && MermaidMarkdownRuntime ? (
 				// Reserve the diagram height only in full mode; compact surfaces
 				// (thinking cards) must stay as short as their content.
 				<div className={`inno-mermaid-frame w-full${compact ? "" : " min-h-[288px]"}`}>
-					{MermaidMarkdownRuntime ? (
-						<MermaidMarkdownRuntime {...runtimeProps} />
-					) : mermaidRuntimeFailed ? (
-						<MarkdownRuntime {...runtimeProps} />
-					) : (
-						<div className="inno-mermaid-suspense-placeholder" aria-hidden="true" />
-					)}
+					<MermaidMarkdownRuntime {...runtimeProps} />
+				</div>
+			) : hasMermaid && !mermaidRuntimeFailed && !streaming ? (
+				<div className={`inno-mermaid-frame w-full${compact ? "" : " min-h-[288px]"}`}>
+					<div className="inno-mermaid-suspense-placeholder relative box-border my-3 min-h-[22rem] overflow-hidden rounded-[0.72rem] border border-[var(--inno-border)] bg-[var(--inno-surface-muted)] shadow-[var(--inno-shadow-soft)] before:absolute before:inset-0 before:bg-[color-mix(in_srgb,var(--inno-surface)_48%,transparent)] before:opacity-[0.65] before:content-[''] before:[animation:inno-mermaid-loading-shimmer_1.8s_ease-in-out_infinite] after:absolute after:top-1/2 after:left-1/2 after:h-6 after:w-6 after:-translate-x-1/2 after:-translate-y-1/2 after:rounded-full after:border-2 after:border-[color-mix(in_srgb,var(--inno-accent)_18%,transparent)] after:border-t-[var(--inno-accent)] after:content-[''] after:[animation:inno-mermaid-loading-spin_0.9s_linear_infinite]" aria-hidden="true" />
 				</div>
 			) : (
 				<MarkdownRuntime {...runtimeProps} />
 			)}
 		</MarkdownErrorBoundary>
 	);
+
+	return relativeLinks ? (
+		<MarkdownRelativeLinkContext.Provider value={relativeLinks}>
+			{body}
+		</MarkdownRelativeLinkContext.Provider>
+	) : body;
 });

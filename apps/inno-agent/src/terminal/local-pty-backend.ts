@@ -3,6 +3,7 @@ import { createRequire } from "node:module";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { spawn, type IPty } from "node-pty";
+import { sanitizeSubprocessEnv } from "../utils/subprocess-env.js";
 
 /**
  * node-pty ships its macOS/Linux `spawn-helper` binary without the executable
@@ -44,7 +45,7 @@ function ensureSpawnHelperExecutable(): void {
 	}
 }
 
-export interface PtySpawnOptions {
+interface PtySpawnOptions {
 	cwd: string;
 	cols: number;
 	rows: number;
@@ -57,6 +58,8 @@ export interface PtySession {
 	pty: IPty;
 	write(data: string): void;
 	resize(cols: number, rows: number): void;
+	pause?(): void;
+	resume?(): void;
 	onData(cb: (chunk: string) => void): () => void;
 	onExit(cb: (e: { exitCode: number; signal?: number }) => void): () => void;
 	kill(): void;
@@ -73,23 +76,13 @@ function defaultShell(): string {
 }
 
 /**
- * Sanitize the env handed to the child shell. Strips obvious API-key style
- * variables so they aren't leaked into user-run processes.
+ * Sanitize the env handed to the child shell. Applies Layer A (runtime
+ * boundary keys like INNO_API_TOKEN / INNO_CONFIG_DIR / ELECTRON_RUN_AS_NODE)
+ * plus Layer B (`strict` secret scrub) so user-run terminal processes cannot
+ * steal parent runtime tokens or API credentials.
  */
 function sanitizeEnv(base: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
-	const out: NodeJS.ProcessEnv = { ...base };
-	for (const key of Object.keys(out)) {
-		const upper = key.toUpperCase();
-		if (
-			upper.includes("API_KEY") ||
-			upper.includes("APIKEY") ||
-			upper.includes("SECRET") ||
-			upper.includes("TOKEN") ||
-			upper.includes("PASSWORD")
-		) {
-			delete out[key];
-		}
-	}
+	const { env: out } = sanitizeSubprocessEnv(base, { mode: "strict" });
 	// Make sure the child shell is not interactive in a way that breaks parsing.
 	out.TERM = base.TERM || "xterm-256color";
 	out.LANG = base.LANG || "en_US.UTF-8";
@@ -98,7 +91,7 @@ function sanitizeEnv(base: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
 
 let _seq = 0;
 
-export class LocalPtyBackend {
+class LocalPtyBackend {
 	create(opts: PtySpawnOptions): PtySession {
 		ensureSpawnHelperExecutable();
 		const shell = opts.shell || defaultShell();
@@ -128,6 +121,20 @@ export class LocalPtyBackend {
 					pty.resize(cols, rows);
 				} catch {
 					// pty closed mid-resize; ignore
+				}
+			},
+			pause() {
+				try {
+					pty.pause();
+				} catch {
+					// pty closed or pause unsupported on backend; ignore
+				}
+			},
+			resume() {
+				try {
+					pty.resume();
+				} catch {
+					// pty closed or resume unsupported on backend; ignore
 				}
 			},
 			onData(cb) {

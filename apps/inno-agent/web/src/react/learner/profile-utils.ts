@@ -1,4 +1,12 @@
-import type { GoalType } from "../../types/learner.js";
+import type {
+	GoalType,
+	KnowledgeState,
+	KnowledgeStateLabel,
+	LearnerPreferences,
+	LearnerProfile,
+	LearningDirection,
+	ReviewQueueAction,
+} from "../../types/learner.js";
 
 export const GOAL_TYPES: GoalType[] = ["skill", "concept", "project", "exam", "habit"];
 
@@ -29,8 +37,12 @@ export interface ParsedRecord {
 export const EVENT_TYPE_LABELS: Record<string, { label: string; tone: BadgeTone }> = {
 	goal_declared: { label: "设定目标", tone: "accent" },
 	preference_stated: { label: "表达偏好", tone: "neutral" },
+	concept_explained: { label: "概念讲解", tone: "accent" },
 	exercise_attempt: { label: "练习尝试", tone: "warning" },
 	learning_evidence: { label: "学习进展", tone: "success" },
+	self_assessed: { label: "掌握度自评", tone: "accent" },
+	feedback_received: { label: "学习反馈", tone: "neutral" },
+	milestone_reached: { label: "阶段里程碑", tone: "success" },
 	misconception_detected: { label: "发现易错点", tone: "danger" },
 	misconception_repaired: { label: "纠正易错点", tone: "success" },
 	review_completed: { label: "完成复习", tone: "success" },
@@ -329,4 +341,196 @@ export function toneBadgeClass(tone: BadgeTone): string {
 		default:
 			return "bg-[var(--inno-surface-muted)] text-[var(--inno-text-muted)]";
 	}
+}
+
+export function stateLabelTone(label?: KnowledgeStateLabel): BadgeTone {
+	switch (label) {
+		case "misconception":
+			return "danger";
+		case "review_due":
+			return "warning";
+		case "fragile":
+			return "accent";
+		case "stable":
+			return "success";
+		default:
+			return "neutral";
+	}
+}
+
+export function reviewActionTone(action: ReviewQueueAction): BadgeTone {
+	switch (action) {
+		case "repair":
+			return "danger";
+		case "retrieve":
+			return "warning";
+		case "transfer":
+			return "success";
+		case "diagnose":
+			return "accent";
+		default:
+			return "neutral";
+	}
+}
+
+export const BIO_MAX_LENGTH = 160;
+
+export function joinProfileSummary(bio: string, rawRecordLines: string[] = []): string {
+	return [bio.trim(), ...rawRecordLines].filter(Boolean).join("\n");
+}
+
+export const PREFERENCE_KEYS: readonly (keyof LearnerPreferences)[] = [
+	"explanation_style",
+	"practice_style",
+	"feedback_tone",
+	"avoid",
+];
+
+export function arePreferencesEqual(a: LearnerPreferences, b: LearnerPreferences): boolean {
+	return PREFERENCE_KEYS.every((key) => {
+		const left = a[key];
+		const right = b[key];
+		return left.length === right.length && left.every((val, idx) => val === right[idx]);
+	});
+}
+
+export function compactDirectionPreferences(
+	dirPrefs?: Partial<LearnerPreferences> | null,
+	globalPrefs?: LearnerPreferences,
+): Partial<LearnerPreferences> | null {
+	if (!dirPrefs) return null;
+	const out: Partial<LearnerPreferences> = {};
+	let hasAny = false;
+	for (const key of PREFERENCE_KEYS) {
+		const raw = dirPrefs[key];
+		if (!raw || raw.length === 0) continue;
+		const cleaned = Array.from(new Set(raw.map((v) => v.trim()).filter(Boolean)));
+		if (cleaned.length === 0) continue;
+		if (globalPrefs) {
+			const g = globalPrefs[key];
+			if (cleaned.length === g.length && cleaned.every((v, idx) => v === g[idx])) {
+				continue;
+			}
+		}
+		out[key] = cleaned;
+		hasAny = true;
+	}
+	return hasAny ? out : null;
+}
+
+export function getDirectionOverrideKeys(
+	dirPrefs?: Partial<LearnerPreferences> | null,
+	globalPrefs?: LearnerPreferences,
+): Array<keyof LearnerPreferences> {
+	const compacted = compactDirectionPreferences(dirPrefs, globalPrefs);
+	if (!compacted) return [];
+	return PREFERENCE_KEYS.filter((key) => (compacted[key]?.length ?? 0) > 0);
+}
+
+export function hasDirectionPreferenceOverrides(
+	dirPrefs?: Partial<LearnerPreferences> | null,
+	globalPrefs?: LearnerPreferences,
+): boolean {
+	return getDirectionOverrideKeys(dirPrefs, globalPrefs).length > 0;
+}
+
+export function resolveEffectivePreferences(
+	globalPrefs: LearnerPreferences,
+	dirPrefs?: Partial<LearnerPreferences> | null,
+): LearnerPreferences {
+	return {
+		explanation_style:
+			dirPrefs?.explanation_style && dirPrefs.explanation_style.length > 0
+				? dirPrefs.explanation_style
+				: globalPrefs.explanation_style,
+		practice_style:
+			dirPrefs?.practice_style && dirPrefs.practice_style.length > 0
+				? dirPrefs.practice_style
+				: globalPrefs.practice_style,
+		feedback_tone:
+			dirPrefs?.feedback_tone && dirPrefs.feedback_tone.length > 0
+				? dirPrefs.feedback_tone
+				: globalPrefs.feedback_tone,
+		avoid:
+			dirPrefs?.avoid && dirPrefs.avoid.length > 0
+				? dirPrefs.avoid
+				: globalPrefs.avoid,
+	};
+}
+
+export function arePartialPreferencesEqual(
+	a?: Partial<LearnerPreferences> | null,
+	b?: Partial<LearnerPreferences> | null,
+): boolean {
+	const ca = compactDirectionPreferences(a);
+	const cb = compactDirectionPreferences(b);
+	if (ca === null && cb === null) return true;
+	if (ca === null || cb === null) return false;
+	return PREFERENCE_KEYS.every((key) => {
+		const left = ca[key] ?? [];
+		const right = cb[key] ?? [];
+		return left.length === right.length && left.every((val, idx) => val === right[idx]);
+	});
+}
+
+export function matchesDirection(
+	concept: Pick<KnowledgeState, "concept_name" | "domain">,
+	direction: Pick<LearningDirection, "name" | "domain_keys">,
+	language = "zh",
+): boolean {
+	const domain = (concept.domain ?? "").trim();
+	const lowerDomain = domain.toLowerCase();
+	if (direction.domain_keys?.some((key) => key.trim().toLowerCase() === lowerDomain)) {
+		return true;
+	}
+	const dirName = direction.name.trim().toLowerCase();
+	if (!dirName) return false;
+	const domainLabel = formatDomainLabel(domain, language).toLowerCase();
+	if (domainLabel === dirName || lowerDomain === dirName) return true;
+	if (domainLabel && (domainLabel.includes(dirName) || dirName.includes(domainLabel))) return true;
+	return concept.concept_name.toLowerCase().includes(dirName);
+}
+
+export function deriveEffectiveDirections(
+	profile: LearnerProfile,
+	resolveThemeId: (name: string) => string,
+	language = "zh",
+): LearningDirection[] {
+	if (profile.directions && profile.directions.length > 0) {
+		return profile.directions;
+	}
+	const entries: Array<{ name: string; domainKeys: string[]; leaf: string }> = [];
+	for (const concept of profile.knowledge_states) {
+		const rawDomain = concept.domain?.trim();
+		if (!rawDomain) continue;
+		const label = formatDomainLabel(rawDomain, language) || rawDomain;
+		const lowerLabel = label.toLowerCase();
+		const leaf = label.split("·").at(-1)?.trim().toLowerCase() || lowerLabel;
+
+		// Merge overlapping derived domains such as "Python" and "编程 · Python"
+		// so learners don't have to guess which duplicate direction holds preferences.
+		const existing = entries.find(
+			(item) =>
+				item.name.toLowerCase() === lowerLabel
+				|| item.leaf === leaf,
+		);
+		if (existing) {
+			if (!existing.domainKeys.includes(rawDomain)) existing.domainKeys.push(rawDomain);
+			// Prefer the more concise standalone leaf name (e.g. "Python" over "编程 · Python")
+			if (label.length < existing.name.length) {
+				existing.name = label;
+			}
+		} else {
+			entries.push({ name: label, domainKeys: [rawDomain], leaf });
+		}
+	}
+	const nowIso = profile.updated_at || new Date().toISOString();
+	return entries.map((item, idx) => ({
+		direction_id: `derived_${idx}_${item.domainKeys[0] ?? "general"}`,
+		name: item.name,
+		theme_id: resolveThemeId(`${item.name} ${item.domainKeys.join(" ")}`),
+		active: true,
+		domain_keys: item.domainKeys,
+		updated_at: nowIso,
+	}));
 }

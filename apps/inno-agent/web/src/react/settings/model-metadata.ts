@@ -64,7 +64,7 @@ const RULES: ModelMetaRule[] = [
 	{ pattern: /grok-4/i, contextWindow: 256000, maxTokens: 32768, reasoning: true, supportsImages: true },
 ];
 
-export const DEFAULT_MODEL_METADATA: ModelMetadata = {
+const DEFAULT_MODEL_METADATA: ModelMetadata = {
 	contextWindow: 128000,
 	maxTokens: 8192,
 	reasoning: false,

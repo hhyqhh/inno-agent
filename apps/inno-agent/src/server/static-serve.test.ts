@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import { brotliCompressSync, gzipSync } from "node:zlib";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { serveStatic } from "./static-serve.js";
+import { serveStatic, serveWeb } from "./static-serve.js";
 
 function fakeReq(acceptEncoding?: string | string[], method = "GET"): HttpReq & PassThrough {
 	const stream = new PassThrough() as HttpReq & PassThrough;
@@ -78,6 +78,7 @@ describe("serveStatic", () => {
 			"Content-Type": contentType,
 			"Content-Length": source.length,
 			"Cache-Control": cacheControl,
+			ETag: expect.stringMatching(/^W\/"/),
 		});
 		expect(res.body()).toEqual(source);
 	});
@@ -95,6 +96,7 @@ describe("serveStatic", () => {
 			"Content-Type": "application/javascript; charset=utf-8",
 			"Content-Length": content.length,
 			"Cache-Control": "public, max-age=31536000, immutable",
+			ETag: expect.stringMatching(/^W\/"/),
 			"Content-Encoding": encoding,
 			Vary: "Accept-Encoding",
 		});
@@ -175,6 +177,22 @@ describe("serveStatic", () => {
 		expect(res.body()).toEqual(source);
 	});
 
+	it("returns 304 for comma-separated If-None-Match lists and wildcard *", async () => {
+		const initial = fakeRes();
+		expect(await serveStatic(fakeReq(), initial, filePath, true, staticRoot)).toBe(true);
+		const etag = String(initial.headers.ETag);
+
+		for (const header of [`W/"other", ${etag}`, "*"]) {
+			const req = fakeReq();
+			req.headers["if-none-match"] = header;
+			const res = fakeRes();
+			expect(await serveStatic(req, res, filePath, true, staticRoot)).toBe(true);
+			expect(res.statusCode).toBe(304);
+			expect(res.ended).toBe(true);
+			expect(res.body()).toBeUndefined();
+		}
+	});
+
 	it("waits for the asynchronous read before writing the response", async () => {
 		const res = fakeRes();
 
@@ -183,5 +201,31 @@ describe("serveStatic", () => {
 		expect(res.ended).toBe(false);
 		expect(await pending).toBe(true);
 		expect(res.body()).toEqual(source);
+	});
+
+	it("applies strict PPTist CSP without connect-src 'self' on mixed-case and non-canonical paths", async () => {
+		const pptistDir = join(staticRoot, "PPTist");
+		mkdirSync(pptistDir, { recursive: true });
+		const pptistHtml = join(pptistDir, "index.HTML");
+		writeFileSync(pptistHtml, "<!doctype html><html><body>pptist</body></html>");
+
+		for (const reqPath of ["/PPTist/index.HTML", "/assets/../PPTist/index.HTML"]) {
+			const res = fakeRes();
+			expect(await serveWeb(fakeReq(), res, staticRoot, reqPath)).toBe(true);
+			expect(res.statusCode).toBe(200);
+			expect(res.headers["X-Content-Type-Options"]).toBe("nosniff");
+			const csp = String(res.headers["Content-Security-Policy"] ?? "");
+			expect(csp).toContain("connect-src data: blob:");
+			expect(csp).not.toContain("connect-src 'self'");
+		}
+	});
+});
+
+describe("static fallback boundaries", () => {
+	it.each(["/Z:/foo", "/Z%3A/foo", "/assets", "/assets/missing", "/api", "/api/missing"])("never serves the SPA for %s", async (path) => {
+		writeFileSync(join(staticRoot, "index.html"), "SPA");
+		const res = fakeRes();
+		expect(await serveWeb(fakeReq(), res, staticRoot, decodeURIComponent(path))).toBe(false);
+		expect(res.ended).toBe(false);
 	});
 });

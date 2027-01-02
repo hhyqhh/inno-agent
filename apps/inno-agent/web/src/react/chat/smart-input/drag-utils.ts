@@ -1,3 +1,4 @@
+import { POPOVER_SURFACE_CLASS } from "../../ui/PopoverSurface.js";
 import type { EngineAttachmentItem } from "./types.js";
 
 export type DropMatchState = "match" | "mismatch" | "partial";
@@ -175,32 +176,38 @@ export function buildDragFilePanel(
 	snapshot = false,
 ): HTMLElement {
 	const panel = document.createElement("div");
-	panel.className = `inno-drag-follower${items.length > 1 ? " is-multi" : ""}${snapshot ? " is-snapshot" : ""}`;
+	// Reuse POPOVER_SURFACE_CLASS so imperative drag previews stay visually aligned
+	// with anchored/portal popovers; use raw box-shadow for stacked multi-file sheets
+	// so CSS expands var(--inno-shadow-soft) cleanly.
+	const multiShadow = items.length > 1
+		? "is-multi [box-shadow:3px_3px_0_-1px_var(--inno-bg),3px_3px_0_0_var(--inno-border),6px_6px_0_-1px_var(--inno-bg),6px_6px_0_0_var(--inno-border),var(--inno-shadow-soft)]"
+		: "";
+	panel.className = `inno-drag-follower ${POPOVER_SURFACE_CLASS} fixed z-[220] box-border flex max-w-[260px] flex-col gap-1 px-2 py-[5px] text-xs leading-[18px] pointer-events-none ${multiShadow}${snapshot ? " is-snapshot" : ""}`;
 	panel.setAttribute("aria-hidden", "true");
 	if (items.length === 0) return panel;
 
 	const files = document.createElement("div");
-	files.className = "inno-drag-follower-files";
+	files.className = "inno-drag-follower-files flex min-w-0 flex-col gap-0.5";
 	// Multi-file drags collapse to one row (first file + count pill); a
 	// stacked list reads as clutter next to the cursor.
 	const shown = items.length > 1 ? items.slice(0, 1) : items.slice(0, 3);
 	for (const item of shown) {
 		const row = document.createElement("div");
-		row.className = "inno-drag-follower-file";
+		row.className = "inno-drag-follower-file flex min-w-0 max-w-[240px] items-center gap-1.5 whitespace-nowrap";
 		const ext = document.createElement("span");
-		ext.className = "inno-drag-follower-ext";
+		ext.className = "inno-drag-follower-ext inline-flex h-4 min-w-[26px] flex-none items-center justify-center rounded border border-inno-border bg-inno-surface-muted px-1 text-inno-2xs font-semibold tracking-[0.03em] text-inno-text-subtle [&.is-hidden-by-dwell]:hidden";
 		const dot = item.name.lastIndexOf(".");
 		ext.textContent = dot > 0 ? item.name.slice(dot + 1).toUpperCase().slice(0, 4) : "FILE";
 		row.appendChild(ext);
 		const name = document.createElement("span");
-		name.className = "inno-drag-follower-name";
+		name.className = "inno-drag-follower-name min-w-0 overflow-hidden text-ellipsis";
 		name.textContent = item.name;
 		row.appendChild(name);
 		files.appendChild(row);
 	}
 	if (items.length > 1) {
 		const count = document.createElement("span");
-		count.className = "inno-drag-follower-count";
+		count.className = "inno-drag-follower-count ml-auto inline-flex h-4 min-w-[24px] flex-none items-center justify-center rounded-full bg-inno-accent-soft px-1.5 text-inno-2xs font-semibold leading-none text-inno-accent";
 		count.textContent = `×${items.length}`;
 		files.querySelector(".inno-drag-follower-file")!.appendChild(count);
 	}

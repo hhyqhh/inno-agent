@@ -1,5 +1,5 @@
 import { basename, extname } from "node:path";
-import { canonicalContainmentRoot, resolveContainedPath } from "./path-safety.js";
+import { canonicalContainmentRoot, isContainedStagingName, resolveContainedPath } from "./path-safety.js";
 
 /**
  * Pure stateless file/path helpers shared across server routes, content-source,
@@ -26,8 +26,11 @@ export function slugifySkillName(value: string): string {
 
 export const WORKSPACE_TREE_MAX_DEPTH = 8;
 
-/** Directories never shown in workspace/skill trees or change monitors. */
-export const WORKSPACE_IGNORES = new Set([".git", ".office-backups", "node_modules", "dist", ".DS_Store", ".next", ".vite", "coverage"]);
+const ignoredNames = new Set([".git", ".office-backups", "node_modules", "dist", ".DS_Store", ".next", ".vite", "coverage"]);
+/** Never attribute temporary save bytes to a tool, a recent file or a search result. */
+export const WORKSPACE_IGNORES = {
+	has: (name: string) => ignoredNames.has(name) || isContainedStagingName(name),
+};
 
 export function contentDispositionAttachment(fileName: string): string {
 	const asciiFallback = fileName.replace(/[^\x20-\x7e]/g, "_").replace(/["\\]/g, "_");
@@ -75,7 +78,7 @@ export interface WorkspaceTreeNode {
 	children?: WorkspaceTreeNode[];
 }
 
-export const TEXT_PREVIEW_EXTENSIONS = new Set([
+const TEXT_PREVIEW_EXTENSIONS = new Set([
 	".txt", ".md", ".markdown", ".json", ".jsonl", ".ts", ".tsx", ".js", ".jsx",
 	".mjs", ".cjs", ".css", ".html", ".htm", ".xml", ".yaml", ".yml", ".csv",
 	".log", ".py", ".rb", ".go", ".rs", ".java", ".kt", ".kts", ".swift", ".c",
@@ -87,9 +90,9 @@ export const TEXT_PREVIEW_EXTENSIONS = new Set([
 	".cmake", ".makefile", ".dockerfile",
 ]);
 
-export const TEXT_NOEXT_NAMES = new Set(["makefile", "dockerfile", "gemfile", "rakefile", "procfile", "vagrantfile"]);
+const TEXT_NOEXT_NAMES = new Set(["makefile", "dockerfile", "gemfile", "rakefile", "procfile", "vagrantfile"]);
 
-export const OFFICE_PREVIEW_EXTENSIONS = new Set([".doc", ".docx", ".xlsx", ".pptx"]);
+const OFFICE_PREVIEW_EXTENSIONS = new Set([".doc", ".docx", ".xlsx", ".pptx"]);
 
 export function officeFormat(filePath: string): "doc" | "docx" | "xlsx" | "pptx" | undefined {
 	const ext = extname(filePath).toLowerCase();
@@ -100,7 +103,7 @@ export function officeFormat(filePath: string): "doc" | "docx" | "xlsx" | "pptx"
 	return undefined;
 }
 
-export function isDotfileText(filePath: string): boolean {
+function isDotfileText(filePath: string): boolean {
 	return basename(filePath).startsWith(".");
 }
 

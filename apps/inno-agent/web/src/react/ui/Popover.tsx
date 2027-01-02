@@ -1,5 +1,7 @@
 import * as PopoverPrimitive from "@radix-ui/react-popover";
 import { forwardRef, type ComponentPropsWithoutRef, type ComponentRef } from "react";
+import { cn } from "./cn.js";
+import { POPOVER_SURFACE_CLASS, withMacTopCollisionPadding } from "./PopoverSurface.js";
 import { Tooltip, suppressTooltipForFocusRestoration } from "./Tooltip.js";
 
 export const Popover = PopoverPrimitive.Root;
@@ -21,13 +23,17 @@ type PopoverContentProps = ComponentPropsWithoutRef<typeof PopoverPrimitive.Cont
 };
 
 export const PopoverContent = forwardRef<ComponentRef<typeof PopoverPrimitive.Content>, PopoverContentProps>(
-	function PopoverContent({ className = "", collisionPadding = 8, sideOffset = 8, container, onCloseAutoFocus, ...props }, ref) {
+	function PopoverContent({ className, collisionPadding = 8, sideOffset = 8, container, onCloseAutoFocus, ...props }, ref) {
 		return (
 			<PopoverPrimitive.Portal container={container ?? undefined}>
 				<PopoverPrimitive.Content
 					ref={ref}
-					className={`inno-popover-surface inno-ui-popover-content${className ? ` ${className}` : ""}`}
-					collisionPadding={collisionPadding}
+					className={cn(
+						POPOVER_SURFACE_CLASS,
+						"inno-ui-popover-content z-[100] max-w-[min(480px,calc(100vw-16px))] [transform-origin:var(--radix-popover-content-transform-origin,center)]",
+						className,
+					)}
+					collisionPadding={withMacTopCollisionPadding(collisionPadding)}
 					sideOffset={sideOffset}
 					onCloseAutoFocus={(event) => {
 						suppressTooltipForFocusRestoration();

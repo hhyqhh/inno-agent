@@ -1,6 +1,8 @@
 /** PPTist bridge with correlated exports and deterministic teardown. */
 import { forwardRef, memo, useEffect, useImperativeHandle, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { apiRawFetch } from "../../api/client.js";
+import { waitForWorkspaceSlide } from "./workspace-slide.js";
 import type { OfficeEditorHandle, OfficeEditorProps } from "./office-editor-handle.js";
 
 interface PendingExport {
@@ -25,37 +27,70 @@ const PptxEditor = memo(forwardRef<OfficeEditorHandle, OfficeEditorProps>(functi
     const url = `/pptist/index.html?embed=1&parentOrigin=${encodeURIComponent(origin)}`;
 
     useEffect(() => {
-        let cancelled = false;
         let importStarted = false;
+        let importComplete = false;
         const abort = new AbortController();
-        const loadTimer = setTimeout(() => setError(tRef.current("officeEditor.pptxLoadTimeout", "演示文稿加载超时")), 90_000);
+        // A failed import is terminal. Late iframe events must not make a
+        // timed-out document writable or replace the original error.
+        const failImport = (message: string) => {
+            if (abort.signal.aborted || importComplete) return;
+            clearTimeout(loadTimer);
+            abort.abort();
+            source.current = null;
+            setError(message);
+        };
+        const loadTimer = setTimeout(() => failImport(tRef.current("officeEditor.pptxLoadTimeout", "演示文稿加载超时")), 90_000);
+        setError("");
         setLoaded(false);
         callbacks.current.onReadyChange?.(false);
         const onMessage = async (event: MessageEvent) => {
-            if (event.origin !== origin || event.source !== iframe.current?.contentWindow) return;
+            if (abort.signal.aborted || event.origin !== origin || event.source !== iframe.current?.contentWindow) return;
             const data = event.data;
             if (!data || typeof data !== "object") return;
             if (data.type === "pptist:ready" && !importStarted) {
                 importStarted = true;
                 try {
-                    const response = await fetch(file.url ?? "", { signal: abort.signal });
+                    const response = await apiRawFetch(file.url ?? "", { signal: abort.signal });
                     if (!response.ok) throw new Error(`${tRef.current("officeEditor.pptxLoadFailed", "演示文稿加载失败")} (${response.status})`);
                     const buffer = await response.arrayBuffer();
-                    if (!cancelled) source.current = new Uint8Array(buffer.slice(0));
-                    if (!cancelled) iframe.current?.contentWindow?.postMessage({ type: "pptist:load", buffer, name: file.name }, origin, [buffer]);
-                } catch (err) { if (!cancelled) setError(err instanceof Error ? err.message : String(err)); }
+                    if (abort.signal.aborted) return;
+                    await waitForWorkspaceSlide(iframe.current);
+                    if (abort.signal.aborted) return;
+                    source.current = new Uint8Array(buffer.slice(0));
+                    iframe.current?.contentWindow?.postMessage({ type: "pptist:load", buffer, name: file.name }, origin, [buffer]);
+                } catch (err) {
+                    failImport(err instanceof Error ? err.message : String(err));
+                }
+                return;
             }
-            if (data.type === "pptist:loaded" && source.current && Array.isArray(data.snapshot?.slides)) {
+            if (data.type === "pptist:loaded" && source.current && !importComplete) {
+                if (!Number.isSafeInteger(data.slideCount) || data.slideCount < 0) {
+                    failImport(tRef.current("officeEditor.pptxLoadFailed", "演示文稿加载失败"));
+                    return;
+                }
+                if (data.slideCount === 0) {
+                    failImport(tRef.current("officeEditor.pptxEmpty", "演示文稿中没有幻灯片"));
+                    return;
+                }
+                importComplete = true;
                 clearTimeout(loadTimer);
                 setLoaded(true);
                 callbacks.current.onReadyChange?.(true);
             }
             if (data.type === "pptist:save-request") callbacks.current.onSaveRequest?.();
-            if (data.type === "pptist:change") callbacks.current.onInteract?.();
+            if (data.type === "pptist:change" && importComplete) callbacks.current.onInteract?.();
             if (data.type === "pptist:error") {
-                setError(String(data.error ?? tRef.current("officeEditor.pptxFailed", "演示文稿编辑器异常")));
+                const message = String(data.error || tRef.current("officeEditor.pptxFailed", "演示文稿编辑器异常"));
                 const call = pending.current;
-                if (call && call.id === data.requestId) { clearTimeout(call.timer); pending.current = null; call.reject(new Error(String(data.error))); }
+                if (data.requestId === undefined) {
+                    if (importComplete) setError(message);
+                    else failImport(message);
+                } else if (call && call.id === data.requestId) {
+                    clearTimeout(call.timer);
+                    pending.current = null;
+                    call.reject(new Error(message));
+                }
+                return;
             }
             const call = pending.current;
             if (data.type === "pptist:exported" && call && data.requestId === call.id && data.buffer instanceof ArrayBuffer) {
@@ -66,7 +101,6 @@ const PptxEditor = memo(forwardRef<OfficeEditorHandle, OfficeEditorProps>(functi
         };
         window.addEventListener("message", onMessage);
         return () => {
-            cancelled = true;
             abort.abort();
             source.current = null;
             clearTimeout(loadTimer);

@@ -25,9 +25,27 @@
 					document.documentElement.setAttribute("data-theme", t);
 					document.documentElement.style.colorScheme = t;
 					if (t === "dark") document.documentElement.classList.add("dark");
+					var uiScale = localStorage.getItem("inno-ui-scale");
+					document.documentElement.dataset.uiScale = uiScale === "compact" ? "compact" : "comfortable";
+					var rm = localStorage.getItem("inno-reduce-motion");
+					if (rm === "on" || rm === "off") document.documentElement.dataset.reduceMotion = rm;
+					var osRm = matchMedia("(prefers-reduced-motion: reduce)").matches;
+					document.documentElement.dataset.effectiveMotion = rm === "on" || (rm !== "off" && osRm) ? "reduce" : "full";
 					// Electron 搜索窗或上层有 WebContentsView 启动遮罩时，跳过内部 #loading 避免双层遮挡
 					if (windowKind === "search" || isElectronOverlay) {
 						document.documentElement.classList.add("inno-skip-startup");
+					}
+					if (isElectronOverlay) {
+						document.documentElement.dataset.innoElectronOverlay = "1";
+					}
+					// Strip one-shot Electron startup query params synchronously before module
+					// scripts run so an early reload (e.g. stale lazy chunk recovery) never
+					// re-enters `inno-skip-startup` after the native overlay is gone.
+					if (params.has("electronShell") || params.has("startupTheme")) {
+						var cleanUrl = new URL(window.location.href);
+						cleanUrl.searchParams.delete("electronShell");
+						cleanUrl.searchParams.delete("startupTheme");
+						window.history.replaceState(window.history.state, "", cleanUrl.toString());
 					}
 				} catch (e) {}
 			})();
@@ -58,13 +76,13 @@
 				display: flex;
 				align-items: center;
 				justify-content: center;
-				background: #f8fafd;
+				background: #fafbfd;
 				user-select: none;
 				transition: opacity 0.12s cubic-bezier(0.23, 1, 0.32, 1);
 			}
 
 			html[data-theme="dark"] #loading {
-				background: #202020;
+				background: #222222;
 			}
 
 			body.inno-startup-ready #loading {

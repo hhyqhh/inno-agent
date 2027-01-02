@@ -24,6 +24,11 @@ permissions:
 jobs:
   build-mac:
     runs-on: macos-15   # Apple Silicon runner; macos-14 retired on 2026-11-02
+    env:
+      ELECTRON_MIRROR: https://github.com/electron/electron/releases/download/
+      ELECTRON_BUILDER_BINARIES_MIRROR: https://github.com/electron-userland/electron-builder-binaries/releases/download/
+      npm_config_electron_mirror: https://github.com/electron/electron/releases/download/
+      npm_config_electron_builder_binaries_mirror: https://github.com/electron-userland/electron-builder-binaries/releases/download/
 
     steps:
       # ── 1. 检出代码 ──────────────────────────────────────────────────────────
@@ -48,33 +53,19 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      # ── 4.5 跑测试（vitest + 发版/版本同步校验，作为发版门禁）────────────────
-      - name: Run tests
-        run: |
-          npm test
-          npm run test:release
-          node scripts/sync-version.cjs --check
-
-      # ── 5. 编译后端 TypeScript ───────────────────────────────────────────────
-      - name: Build backend (tsc)
-        run: npm --workspace inno-agent run build
-
-      # ── 6. 编译前端（Vite）+ Showcase CI 门禁 ──────────────────────────────
-      - name: Build frontend (vite)
-        env:
-          NODE_OPTIONS: --max-old-space-size=4096
-        run: npm --workspace inno-agent-web run build
-
-      - name: Build showcase (CI gate)
-        env:
-          NODE_OPTIONS: --max-old-space-size=4096
-        run: npm run showcase:build
+      # ── 5. 统一验证与全量构建门禁（lint + knip + unit/integration/release + builds）──
+      - name: Run unified CI verification & builds
+        run: npm run verify -- --profile ci
 
       - name: Stage bundled LibreOffice for Word previews
         env:
           LO_SHA256: ${{ inputs.lo_sha256 || vars.LO_MAC_SHA256 }}
-          LO_REQUIRE_SHA256: ${{ vars.LO_REQUIRE_SHA256 || '0' }}
+          LO_REQUIRE_SHA256: ${{ vars.LO_REQUIRE_SHA256 || '1' }}
           NOTO_CJK_REF: ${{ vars.NOTO_CJK_REF || 'main' }}
+          NOTO_SANS_REGULAR_SHA256: ${{ vars.NOTO_SANS_REGULAR_SHA256 }}
+          NOTO_SANS_BOLD_SHA256: ${{ vars.NOTO_SANS_BOLD_SHA256 }}
+          NOTO_SERIF_REGULAR_SHA256: ${{ vars.NOTO_SERIF_REGULAR_SHA256 }}
+          NOTO_SERIF_BOLD_SHA256: ${{ vars.NOTO_SERIF_BOLD_SHA256 }}
         run: bash scripts/prepare-libreoffice.sh
 
       # ── 7. 签名、公证，并验证 DMG 内的实际应用；失败时禁止上传 ───────────────

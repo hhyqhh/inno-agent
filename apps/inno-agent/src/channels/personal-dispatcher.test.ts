@@ -1,8 +1,9 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { flushAllJsonWrites, readJson } from "../storage/file-store.js";
+import { closeAllStateDbs, openStateDb } from "../storage/state-db.js";
 import type { ChatChannel, ChannelStreamEvent, StreamingReplyChannel, StreamingReplyHandle } from "./channel.js";
 import { ChannelRegistry } from "./channel.js";
 import { PersonalChannelDispatcher, type PersonalChannelDispatcherOptions } from "./personal-dispatcher.js";
@@ -17,6 +18,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+	closeAllStateDbs();
 	rmSync(channelsDataDir, { recursive: true, force: true });
 	rmSync(sessionDir, { recursive: true, force: true });
 });
@@ -37,7 +39,6 @@ function fakeChannel(name: "feishu" | "qq" | "wechat" = "feishu") {
 
 interface OptsProbe {
 	opts: PersonalChannelDispatcherOptions;
-	prompts: string[];
 	inSession: { sessionPath: string; prompt: string }[];
 	streaming: { sessionPath: string; prompt: string; events: ChannelStreamEvent[] }[];
 	createdSessions: string[];
@@ -48,7 +49,6 @@ interface OptsProbe {
 
 function makeOpts(): OptsProbe {
 	const probe: OptsProbe = {
-		prompts: [],
 		inSession: [],
 		streaming: [],
 		createdSessions: [],
@@ -59,14 +59,6 @@ function makeOpts(): OptsProbe {
 	};
 	probe.opts = {
 		channelRegistry: new ChannelRegistry(),
-		runPrompt: async (prompt) => {
-			probe.prompts.push(prompt);
-			if (probe.failNextPrompt.current) {
-				probe.failNextPrompt.current = false;
-				throw new Error("LLM exploded");
-			}
-			return "global reply";
-		},
 		runPromptInSession: async (sessionPath, prompt) => {
 			probe.inSession.push({ sessionPath, prompt });
 			if (probe.failNextPrompt.current) {
@@ -91,7 +83,6 @@ function makeOpts(): OptsProbe {
 			probe.createdSessions.push(id);
 			return id;
 		},
-		getCurrentSessionId: () => "current.jsonl",
 		recordSessionChannel: (channel, sessionId) => {
 			probe.recordedChannels.push({ channel, sessionId });
 		},
@@ -133,7 +124,6 @@ describe("PersonalChannelDispatcher routing", () => {
 
 		await dispatcher.handle(channel, msg({ text: "   ", attachments: [] }));
 
-		expect(probe.prompts).toHaveLength(0);
 		expect(probe.inSession).toHaveLength(0);
 		expect(replies).toHaveLength(0);
 	});
@@ -158,7 +148,6 @@ describe("PersonalChannelDispatcher routing", () => {
 		expect(probe.createdSessions).toEqual(["sess_1.jsonl"]);
 		expect(replies[0]).toContain("已新建会话");
 		// A /new command must not run any prompt.
-		expect(probe.prompts).toHaveLength(0);
 		expect(probe.inSession).toHaveLength(0);
 		expect(probe.streaming).toHaveLength(0);
 	});
@@ -198,16 +187,41 @@ describe("PersonalChannelDispatcher routing", () => {
 		expect(probe.inSession[0].sessionPath).toBe(join(sessionDir, "sess_2.jsonl"));
 	});
 
-	it("falls back to the global session for messages without a chatId", async () => {
+	it("creates an ephemeral dedicated session for messages without a chatId", async () => {
 		const probe = makeOpts();
+		const createdHook: Array<{ sessionId: string; channel: string }> = [];
+		probe.opts.onSessionCreated = (sessionId, channel) => {
+			createdHook.push({ sessionId, channel });
+		};
 		const dispatcher = new PersonalChannelDispatcher(probe.opts);
 		const { channel, replies } = fakeChannel();
 
 		await dispatcher.handle(channel, msg({ chatId: undefined }));
 
-		expect(probe.prompts).toHaveLength(1);
+		expect(probe.createdSessions).toEqual(["sess_1.jsonl"]);
+		expect(createdHook).toEqual([{ sessionId: "sess_1.jsonl", channel: "feishu" }]);
+		expect(probe.inSession).toHaveLength(1);
+		expect(probe.inSession[0].sessionPath).toBe(join(sessionDir, "sess_1.jsonl"));
+		expect(probe.recordedChannels.every((entry) => entry.channel === "feishu" && entry.sessionId === "sess_1.jsonl")).toBe(true);
+		expect(replies).toEqual(["session reply"]);
+	});
+
+	it("fails cleanly without fallback when session allocation throws", async () => {
+		const probe = makeOpts();
+		probe.opts.createNewSession = async () => {
+			throw new Error("disk full");
+		};
+		const dispatcher = new PersonalChannelDispatcher(probe.opts);
+		const { channel, replies } = fakeChannel();
+
+		await dispatcher.handle(channel, msg({ chatId: "chat_err" }));
+		await dispatcher.handle(channel, msg({ chatId: undefined }));
+
 		expect(probe.inSession).toHaveLength(0);
-		expect(replies).toEqual(["global reply"]);
+		expect(replies).toEqual(["这次处理失败了，请稍后重试。", "这次处理失败了，请稍后重试。"]);
+		const runs = dispatcher.getRunLog().list();
+		expect(runs).toHaveLength(2);
+		expect(runs.every((r) => r.status === "error" && r.error?.includes("disk full"))).toBe(true);
 	});
 
 	it("replies with a failure notice and logs an error run when the prompt throws", async () => {
@@ -264,7 +278,7 @@ describe("PersonalChannelDispatcher routing", () => {
 });
 
 describe("PersonalChannelDispatcher streaming", () => {
-	function fakeStreamingChannel(opts: { failInit?: boolean } = {}) {
+	function fakeStreamingChannel(opts: { failInit?: boolean; failFinalize?: boolean } = {}) {
 		const replies: string[] = [];
 		const finalized: boolean[] = [];
 		const handleEvents: ChannelStreamEvent[] = [];
@@ -285,6 +299,7 @@ describe("PersonalChannelDispatcher streaming", () => {
 					},
 					finalize: async () => {
 						finalized.push(true);
+						if (opts.failFinalize) throw new Error("terminal delivery failed");
 					},
 				};
 			},
@@ -306,6 +321,18 @@ describe("PersonalChannelDispatcher streaming", () => {
 		expect(replies).toHaveLength(0);
 		const runs = dispatcher.getRunLog().list();
 		expect(runs[0].status).toBe("success");
+	});
+
+	it("never reruns the turn or finalizes twice after a terminal delivery failure", async () => {
+		const probe = makeOpts();
+		const dispatcher = new PersonalChannelDispatcher(probe.opts);
+		const { channel, finalized, handleEvents } = fakeStreamingChannel({ failFinalize: true });
+		await dispatcher.handle(channel, msg());
+		expect(finalized).toHaveLength(1);
+		expect(probe.streaming).toHaveLength(1);
+		expect(probe.inSession).toHaveLength(0);
+		expect(handleEvents.some((event) => event.type === "error")).toBe(false);
+		expect(dispatcher.getRunLog().list()[0].status).toBe("error");
 	});
 
 	it("falls back to a plain reply when streaming-card init fails", async () => {
@@ -365,16 +392,12 @@ describe("PersonalChannelDispatcher concurrency & session attribution", () => {
 
 	it("attributes recordSessionChannel and auto-topic to the actual target session even when active Web session switches mid-turn", async () => {
 		const probe = makeOpts();
-		let currentGlobalSession = "web_a.jsonl";
 		const topicCalls: string[] = [];
-		probe.opts.getCurrentSessionId = () => currentGlobalSession;
 		probe.opts.maybeAutoGenerateTopic = (sessionId: string) => {
 			topicCalls.push(sessionId);
 		};
 		probe.opts.runPromptInSession = async (sessionPath, prompt) => {
 			probe.inSession.push({ sessionPath, prompt });
-			// Simulate the Web UI switching to another session while this Feishu turn is running.
-			currentGlobalSession = "web_switched_elsewhere.jsonl";
 			return "feishu reply";
 		};
 		const dispatcher = new PersonalChannelDispatcher(probe.opts);
@@ -385,5 +408,61 @@ describe("PersonalChannelDispatcher concurrency & session attribution", () => {
 		expect(probe.recordedChannels.length).toBeGreaterThanOrEqual(1);
 		expect(probe.recordedChannels.every((entry) => entry.channel === "feishu" && entry.sessionId === "sess_1.jsonl")).toBe(true);
 		expect(topicCalls).toEqual(["sess_1.jsonl"]);
+	});
+});
+
+describe("PersonalChannelDispatcher StateDb persistence", () => {
+	it("persists IM chat bindings in StateDb, imports legacy JSON, and sees atomic session deletion immediately", async () => {
+		const dataRoot = mkdtempSync(join(tmpdir(), "inno-disp-db-"));
+		try {
+			const legacyChannelsDir = join(dataRoot, "channels");
+			const legacySessionsDir = join(dataRoot, "sessions");
+			mkdirSync(legacyChannelsDir, { recursive: true });
+			mkdirSync(legacySessionsDir, { recursive: true });
+			writeFileSync(join(legacySessionsDir, "legacy.jsonl"), "{}\n", "utf-8");
+			writeFileSync(
+				join(legacyChannelsDir, "chat-sessions.json"),
+				JSON.stringify({ "feishu:legacy_chat": "legacy.jsonl" }),
+			);
+
+			const db = await openStateDb(dataRoot);
+			expect(db).not.toBeNull();
+			expect(db?.hasLegacyImport("channels/chat-sessions.json")).toBe(true);
+
+			const probe = makeOpts();
+			probe.opts.dataDir = dataRoot;
+			probe.opts.channelsDataDir = legacyChannelsDir;
+			probe.opts.sessionDir = legacySessionsDir;
+			probe.opts.createNewSession = async () => {
+				const id = `sess_${++probe.nextSessionId.current}.jsonl`;
+				probe.createdSessions.push(id);
+				writeFileSync(join(legacySessionsDir, id), "{}\n", "utf-8");
+				return id;
+			};
+
+			const dispatcher = new PersonalChannelDispatcher(probe.opts);
+			const { channel } = fakeChannel();
+
+			// Legacy binding from StateDb is reused immediately without creating a new session.
+			await dispatcher.handle(channel, msg({ chatId: "legacy_chat", text: "继续legacy" }));
+			expect(probe.createdSessions).toEqual([]);
+			expect(probe.inSession[0]?.sessionPath).toBe(join(legacySessionsDir, "legacy.jsonl"));
+
+			// Deleting the session atomically in StateDb drops the IM binding with no stale cache.
+			db!.deleteSessionStateAtomic("legacy.jsonl");
+			await dispatcher.handle(channel, msg({ chatId: "legacy_chat", text: "删后重建" }));
+			expect(probe.createdSessions).toEqual(["sess_1.jsonl"]);
+			expect(probe.inSession[1]?.sessionPath).toBe(join(legacySessionsDir, "sess_1.jsonl"));
+
+			// Survives dispatcher reload purely via StateDb (no chat-sessions.json rewrite needed).
+			const reloadedDispatcher = new PersonalChannelDispatcher(probe.opts);
+			await reloadedDispatcher.handle(channel, msg({ chatId: "legacy_chat", text: "重开后复用" }));
+			expect(probe.createdSessions).toEqual(["sess_1.jsonl"]);
+			expect(probe.inSession[2]?.sessionPath).toBe(join(legacySessionsDir, "sess_1.jsonl"));
+			expect(existsSync(join(legacyChannelsDir, "chat-sessions.json"))).toBe(true);
+		} finally {
+			closeAllStateDbs();
+			rmSync(dataRoot, { recursive: true, force: true });
+		}
 	});
 });

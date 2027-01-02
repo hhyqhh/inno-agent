@@ -109,4 +109,32 @@ describe("DedupeStore", () => {
 		expect(reloaded.isDuplicate("feishu", "msg-live")).toBe(true);
 		expect(reloaded.isDuplicate("feishu", "msg-live-2")).toBe(true);
 	});
+
+	it("marks in-memory immediately and persists asynchronously via markAsync()", async () => {
+		const store = new DedupeStore(file, 60_000, 200);
+		const p = store.markAsync("feishu", "async-1");
+		// Immediate synchronous duplicate detection before disk I/O finishes.
+		expect(store.isDuplicate("feishu", "async-1")).toBe(true);
+		await p;
+		await store.flush();
+
+		const reloaded = new DedupeStore(file);
+		expect(reloaded.isDuplicate("feishu", "async-1")).toBe(true);
+	});
+
+	it("backs off compaction geometrically instead of rewriting on every markAsync past maxBytes", async () => {
+		const store = new DedupeStore(file, 24 * 60 * 60 * 1000, 1024);
+		let rewrites = 0;
+		const origCompact = (store as unknown as { compactAsync: () => Promise<void> }).compactAsync.bind(store);
+		(store as unknown as { compactAsync: () => Promise<void> }).compactAsync = async () => {
+			rewrites += 1;
+			return origCompact();
+		};
+		for (let i = 0; i < 60; i++) {
+			await store.markAsync("feishu", `live-${i}`);
+		}
+		expect(rewrites).toBeLessThan(6);
+		expect(store.isDuplicate("feishu", "live-0")).toBe(true);
+		expect(store.isDuplicate("feishu", "live-59")).toBe(true);
+	});
 });

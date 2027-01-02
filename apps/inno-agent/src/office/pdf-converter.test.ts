@@ -60,4 +60,33 @@ describe("resident Office converter", () => {
 		await converter.warm(); await converter.dispose(); expect(process.kill).toHaveBeenCalledWith(987654, "SIGTERM");
 		await expect(converter.warm()).rejects.toThrow("Preview service stopped");
 	});
+	it("recycles the resident engine after idle timeout and restarts lazily on next conversion", async () => {
+		const idleConverter = new OfficePdfConverter(root, { idleTtlMs: 80 });
+		try {
+			await idleConverter.convert(Buffer.from("a"), ".docx", join(root, "idle-a.pdf"));
+			expect(spawn).toHaveBeenCalledTimes(1);
+			// Wait past idle TTL so the resident soffice process is recycled.
+			await new Promise((resolve) => setTimeout(resolve, 140));
+			expect(process.kill).toHaveBeenCalledWith(987654, "SIGTERM");
+			// Next conversion should lazily start a fresh engine.
+			await idleConverter.convert(Buffer.from("b"), ".docx", join(root, "idle-b.pdf"));
+			expect(spawn).toHaveBeenCalledTimes(2);
+		} finally {
+			await idleConverter.dispose();
+		}
+	});
+	it("escalates SIGTERM to SIGKILL and removes the runtime directory on stop()", async () => {
+		const quickConverter = new OfficePdfConverter(root, { stopGraceMs: 40 });
+		await quickConverter.warm();
+		const runtimeDir = quickConverter.getActiveRuntimePath();
+		expect(runtimeDir).toContain("runtime-");
+		quickConverter.stop();
+		expect(quickConverter.getActiveRuntimePath()).toBe("");
+		await vi.waitFor(async () => {
+			expect(process.kill).toHaveBeenCalledWith(987654, "SIGTERM");
+			expect(process.kill).toHaveBeenCalledWith(987654, "SIGKILL");
+			await expect(stat(runtimeDir)).rejects.toMatchObject({ code: "ENOENT" });
+		}, { timeout: 1_000 });
+		await quickConverter.dispose();
+	});
 });

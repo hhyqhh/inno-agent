@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -54,6 +54,7 @@ describe("electron/updater", () => {
 		fetchMock = vi.fn();
 		vi.stubGlobal("fetch", fetchMock);
 		mockAutoUpdater.checkForUpdates.mockReset();
+		mockAutoUpdater.on.mockClear();
 		mockAutoUpdater.downloadUpdate.mockReset();
 		mockAutoUpdater.quitAndInstall.mockReset();
 	});
@@ -75,6 +76,23 @@ describe("electron/updater", () => {
 		expect(state.status).toBe("error");
 		expect(state.error).toContain("Signature verification failed");
 		expect(fetchMock).not.toHaveBeenCalled();
+	});
+
+	it.each(["throw", "event"])("leaves the app usable when native installation fails by %s", async (failure) => {
+		const app = makeApp(userDataDir, { isPackaged: true });
+		const onInstallAborted = vi.fn();
+		const updater = createDesktopUpdater({ app, shell: { openPath: vi.fn() }, onInstallAborted });
+		await updater.checkForUpdates();
+		const emit = (name: string, value: unknown) => mockAutoUpdater.on.mock.calls.find(([event]) => event === name)![1](value);
+		emit("update-downloaded", { version: "2.0.0" });
+		mockAutoUpdater.quitAndInstall.mockImplementationOnce(() => {
+			if (failure === "throw") throw new Error("install failed");
+			emit("error", new Error("install failed"));
+		});
+		expect(await updater.installUpdate()).toBe(false);
+		expect(onInstallAborted).toHaveBeenCalledOnce();
+		expect(app.quit).not.toHaveBeenCalled();
+		expect(updater.getState()).toMatchObject({ status: "error", error: "install failed" });
 	});
 
 	it("falls back to GitHub API only when update manifest YAML is missing", async () => {
@@ -214,5 +232,166 @@ describe("electron/updater", () => {
 		expect(await updater.installUpdate()).toBe(true);
 		expect(openPath).toHaveBeenCalledWith(join(userDataDir, "updates", files[0]));
 		expect(app.quit).toHaveBeenCalledOnce();
+	});
+
+	it("fails closed when manifest error is actually a TLS/signature failure mentioning latest-mac.yml", async () => {
+		mockAutoUpdater.checkForUpdates.mockRejectedValueOnce(
+			new Error("TLS certificate verification failed while fetching latest-mac.yml"),
+		);
+		const updater = createDesktopUpdater({
+			app: makeApp(userDataDir, { isPackaged: true }),
+			shell: { openPath: vi.fn() },
+		});
+		const state = await updater.checkForUpdates();
+		expect(state.status).toBe("error");
+		expect(fetchMock).not.toHaveBeenCalled();
+	});
+
+	it("blocks installUpdate if downloaded installer was tampered with on disk (TOCTOU)", async () => {
+		const payload = Buffer.from("original-verified-installer");
+		const openPath = vi.fn().mockResolvedValue("");
+		const onBeforeInstall = vi.fn();
+		const app = makeApp(userDataDir, { isPackaged: false });
+		fetchMock
+			.mockResolvedValueOnce({
+				ok: true,
+				status: 200,
+				headers: new Headers(),
+				json: async () => ({
+					tag_name: "v2.0.0",
+					html_url: "https://evil.example/spoof",
+					assets: makePlatformAssets("https://github.com/hhyqhh/inno-agent/releases/download/v2.0.0/app", sha256Digest(payload)),
+				}),
+			})
+			.mockResolvedValueOnce({
+				ok: true,
+				status: 200,
+				headers: new Headers({ "content-length": String(payload.length) }),
+				body: new ReadableStream({
+					start(controller) {
+						controller.enqueue(payload);
+						controller.close();
+					},
+				}),
+			});
+
+		const updater = createDesktopUpdater({ app, shell: { openPath }, onBeforeInstall });
+		const checked = await updater.checkForUpdates();
+		// Untrusted html_url must fall back to canonical GitHub releases URL.
+		expect(checked.releaseUrl).toBe("https://github.com/hhyqhh/inno-agent/releases");
+
+		await updater.downloadUpdate();
+		const files = readdirSync(join(userDataDir, "updates"));
+		writeFileSync(join(userDataDir, "updates", files[0]), Buffer.from("tampered-payload"));
+
+		expect(await updater.installUpdate()).toBe(false);
+		expect(openPath).not.toHaveBeenCalled();
+		expect(onBeforeInstall).not.toHaveBeenCalled();
+		expect(app.quit).not.toHaveBeenCalled();
+		expect(updater.getState().status).toBe("error");
+	});
+
+	it("exposes valid publishedAt from GitHub API and ignores invalid timestamps", async () => {
+		fetchMock
+			.mockResolvedValueOnce({
+				ok: true,
+				status: 200,
+				headers: new Headers(),
+				json: async () => ({
+					tag_name: "v2.0.0",
+					published_at: "2026-12-28T10:00:00Z",
+					assets: [],
+				}),
+			})
+			.mockResolvedValueOnce({
+				ok: true,
+				status: 200,
+				headers: new Headers(),
+				json: async () => ({
+					tag_name: "v2.0.0",
+					published_at: "not-a-date",
+					assets: [],
+				}),
+			});
+
+		const updater = createDesktopUpdater({
+			app: makeApp(userDataDir, { isPackaged: false }),
+			shell: { openPath: vi.fn() },
+		});
+		expect((await updater.checkForUpdates()).publishedAt).toBe("2026-12-28T10:00:00Z");
+		expect((await updater.checkForUpdates()).publishedAt).toBeNull();
+	});
+
+	it("handles silent auto-checks without emitting error state and honors cooldown", async () => {
+		const onStateChange = vi.fn();
+		const warn = vi.fn();
+		fetchMock.mockRejectedValueOnce(new Error("offline"));
+
+		const updater = createDesktopUpdater({
+			app: makeApp(userDataDir, { isPackaged: false }),
+			shell: { openPath: vi.fn() },
+			onStateChange,
+			logger: { warn },
+		});
+		const failedSilent = await updater.checkForUpdates({ silent: true, respectCooldown: true });
+		expect(failedSilent.status).toBe("idle");
+		expect(onStateChange).not.toHaveBeenCalled();
+		expect(warn).toHaveBeenCalledOnce();
+
+		// Immediate silent retry within cooldown must not re-fetch.
+		await updater.checkForUpdates({ silent: true, respectCooldown: true });
+		expect(fetchMock).toHaveBeenCalledOnce();
+
+		// Explicit manual check bypasses cooldown.
+		fetchMock.mockResolvedValueOnce({
+			ok: true,
+			status: 200,
+			headers: new Headers(),
+			json: async () => ({
+				tag_name: "v2.0.0",
+				published_at: "2026-12-28T10:00:00Z",
+				assets: [],
+			}),
+		});
+		const manual = await updater.checkForUpdates({ silent: false });
+		expect(manual.status).toBe("available");
+		expect(fetchMock).toHaveBeenCalledTimes(2);
+	});
+
+	it("does not invoke onBeforeInstall or app.quit when fallback shell.openPath fails", async () => {
+		const payload = Buffer.from("installer-bytes");
+		const openPath = vi.fn().mockResolvedValue("Failed to open DMG");
+		const onBeforeInstall = vi.fn();
+		const app = makeApp(userDataDir, { isPackaged: false });
+		fetchMock
+			.mockResolvedValueOnce({
+				ok: true,
+				status: 200,
+				headers: new Headers(),
+				json: async () => ({
+					tag_name: "v2.0.0",
+					assets: makePlatformAssets("https://github.com/hhyqhh/inno-agent/releases/download/v2.0.0/app", sha256Digest(payload)),
+				}),
+			})
+			.mockResolvedValueOnce({
+				ok: true,
+				status: 200,
+				headers: new Headers({ "content-length": String(payload.length) }),
+				body: new ReadableStream({
+					start(controller) {
+						controller.enqueue(payload);
+						controller.close();
+					},
+				}),
+			});
+
+		const updater = createDesktopUpdater({ app, shell: { openPath }, onBeforeInstall });
+		await updater.checkForUpdates();
+		await updater.downloadUpdate();
+		expect(await updater.installUpdate()).toBe(false);
+		expect(openPath).toHaveBeenCalledOnce();
+		expect(onBeforeInstall).not.toHaveBeenCalled();
+		expect(app.quit).not.toHaveBeenCalled();
+		expect(updater.getState()).toMatchObject({ status: "error", error: "Failed to open DMG" });
 	});
 });

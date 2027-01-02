@@ -10,7 +10,7 @@ const SECRET_KEY_RE = /(?:api[-_]?key|access[-_]?token|refresh[-_]?token|passwor
 const CORRECTION_RE = /(?:不对|错了|不正确|应该|改成|改为|不要|修正|更正|重来|实际上|instead|actually|wrong|incorrect|fix|correct|should not|don't)/i;
 const COMPLETION_RE = /(?:已完成|已生成|已保存|已创建|成功|完成了|done|completed|created|saved|success)/i;
 
-export interface SkillTraceStep {
+interface SkillTraceStep {
 	ref: string;
 	kind: "intent" | "feedback" | "action" | "tool" | "outcome";
 	text: string;
@@ -39,7 +39,16 @@ export function sanitizeTraceText(input: string, maxChars = MAX_TEXT_CHARS): str
 	const redacted = input
 		.replace(/-----BEGIN [^-]+-----[\s\S]*?-----END [^-]+-----/g, "[REDACTED_PRIVATE_KEY]")
 		.replace(/\bBearer\s+[A-Za-z0-9._~+/=-]+/gi, "Bearer [REDACTED]")
-		.replace(/\b(api[-_]?key|access[-_]?token|refresh[-_]?token|password|passwd|secret)(\s*[:=]\s*)(["']?)[^\s,"']+\3/gi, "$1$2[REDACTED]");
+		// Redact HTTP header-style Authorization / Cookie values (spaces and `;` allowed; stop at quotes/newlines).
+		.replace(
+			/\b((?:proxy-)?authorization|set-cookie|cookie)(\s*:\s*)(?:"(?:\\.|[^"\\\r\n])*"|'(?:\\.|[^'\\\r\n])*'|[^\r\n"']+)/gi,
+			"$1$2[REDACTED]",
+		)
+		// Redact JSON-quoted keys and inline key=value / key: value secrets, including quoted values with spaces.
+		.replace(
+			/(["']?)\b(api[-_]?key|access[-_]?token|refresh[-_]?token|password|passwd|secret|credential|authorization|cookie)\b\1(\s*[:=]\s*)(?!\[REDACTED\b)(?:"(?:\\.|[^"\\\r\n])*"|'(?:\\.|[^'\\\r\n])*'|[^\s,"';}\]]+)/gi,
+			"$1$2$1$3[REDACTED]",
+		);
 	if (redacted.length <= maxChars) return redacted.trim();
 	return `${redacted.slice(0, maxChars).trim()}…[truncated]`;
 }
@@ -135,6 +144,11 @@ export function createSkillTrace(session: ParsedSession): SkillTrace {
 		steps,
 		truncated,
 	};
+}
+
+export function isCurrentTraceSession(requested: string, current: string | undefined): boolean {
+	const normalized = (id: string) => id.endsWith(".jsonl") ? id : id + ".jsonl";
+	return !!current && normalized(requested.trim()) === normalized(current);
 }
 
 export async function extractSessionTrace(dataDir: string, sessionDir: string, sessionId: string): Promise<SkillTrace | null> {

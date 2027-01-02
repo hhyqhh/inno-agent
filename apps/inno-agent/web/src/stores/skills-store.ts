@@ -1,340 +1,477 @@
-import { EventEmitter } from "./event-emitter.js";
+import { create } from "zustand";
 import { deleteSkill, listSkills, reloadSkills, inlineSkillHtml, updateSkill, uploadSkill, getSkillTree, getSkillFile, saveSkillFile, listSkillLibrary, importSkillFromLibrary, polishSkills } from "../api/skills.js";
 import type { SkillDisplayCopies, SkillInfo, SkillLibraryItem } from "../types/skills.js";
 import { getFriendlySkillDescription } from "../i18n/skill-descriptions.js";
 import type { WorkspaceTreeNode, WorkspaceFileDetail } from "../types/workspace.js";
 
-interface SkillsStoreEvents {
-	change: void;
+interface BatchSkillUpdateResult {
+	updated: string[];
+	failed: Array<{ name: string; error: string }>;
 }
 
-export class SkillsStoreImpl extends EventEmitter<SkillsStoreEvents> {
-	skills: SkillInfo[] = [];
+export interface SkillsState {
+	skills: SkillInfo[];
 	/** AI-polished metadata for skills added after the bundled initial copy. */
-	displayCopies: SkillDisplayCopies = {};
-	isLoading = false;
-	hasLoaded = false;
-	isUploading = false;
-	error: string | null = null;
-	private loadPromise: Promise<void> | null = null;
+	displayCopies: SkillDisplayCopies;
+	isLoading: boolean;
+	hasLoaded: boolean;
+	isUploading: boolean;
+	error: string | null;
 
 	// Detail / file browsing state
-	selectedSkill: string | null = null;
-	skillTree: WorkspaceTreeNode[] | null = null;
-	isLoadingTree = false;
-	currentFile: WorkspaceFileDetail | null = null;
-	isLoadingFile = false;
-	isEditing = false;
-	editBuffer = "";
-	isSaving = false;
+	selectedSkill: string | null;
+	/** Pending skill name to open in the lightweight detail modal (e.g. from chat). */
+	previewSkill: string | null;
+	skillTree: WorkspaceTreeNode[] | null;
+	isLoadingTree: boolean;
+	currentFile: WorkspaceFileDetail | null;
+	isLoadingFile: boolean;
+	isEditing: boolean;
+	editBuffer: string;
+	isSaving: boolean;
 
 	// Remote skill library state
-	library: SkillLibraryItem[] = [];
-	isLoadingLibrary = false;
-	libraryError: string | null = null;
+	library: SkillLibraryItem[];
+	isLoadingLibrary: boolean;
+	libraryError: string | null;
 	/** Names currently being imported (for per-row spinners). */
-	importing = new Set<string>();
+	importing: Set<string>;
 	/** Transient success notice (e.g. library import finished); auto-clears. */
-	notice: string | null = null;
-	private noticeTimer: ReturnType<typeof setTimeout> | null = null;
-	private treeRequestId = 0;
-	private fileRequestId = 0;
-	private displayCopyRequests = new Set<string>();
+	notice: string | null;
 
-	private ensureDisplayCopies(items: Array<Pick<SkillInfo, "name" | "description">>) {
-		const missing = items.filter((item) =>
-			!getFriendlySkillDescription(item.name, "en")
-			&& !this.displayCopies[item.name]
-			&& !this.displayCopyRequests.has(item.name)
-		);
-		if (!missing.length) return;
-		for (const item of missing) this.displayCopyRequests.add(item.name);
-		void this.requestDisplayCopies(missing);
-	}
-
-	private async requestDisplayCopies(items: Array<Pick<SkillInfo, "name" | "description">>) {
-		try {
-			for (let offset = 0; offset < items.length; offset += 20) {
-				const copies = await polishSkills(items.slice(offset, offset + 20));
-				this.displayCopies = { ...this.displayCopies, ...copies };
-				this.emit("change", undefined);
-			}
-		} catch {
-			// Silent best-effort metadata: the next list load may retry failures.
-		} finally {
-			for (const item of items) this.displayCopyRequests.delete(item.name);
-		}
-	}
-
-	private showNotice(message: string) {
-		this.notice = message;
-		if (this.noticeTimer !== null) clearTimeout(this.noticeTimer);
-		this.noticeTimer = setTimeout(() => {
-			this.notice = null;
-			this.noticeTimer = null;
-			this.emit("change", undefined);
-		}, 3000);
-	}
-
-	async load() {
-		// Deduplicate concurrent loads (e.g. hover prefetch + page mount) and
-		// keep cached skills visible while revalidating in the background.
-		if (this.loadPromise) return this.loadPromise;
-		const showLoading = !this.hasLoaded;
-		if (showLoading) {
-			this.isLoading = true;
-			this.error = null;
-			this.emit("change", undefined);
-		}
-		this.loadPromise = (async () => {
-			try {
-				this.skills = await listSkills();
-				this.error = null;
-				this.hasLoaded = true;
-				this.ensureDisplayCopies(this.skills);
-			} catch (err) {
-				if (!this.hasLoaded) {
-					this.error = err instanceof Error ? err.message : "Failed to load skills";
-					this.skills = [];
-				}
-			} finally {
-				this.isLoading = false;
-				this.loadPromise = null;
-				this.emit("change", undefined);
-			}
-		})();
-		return this.loadPromise;
-	}
-
-	async upload(file: File) {
-		this.isUploading = true;
-		this.error = null;
-		this.emit("change", undefined);
-		try {
-			const skill = await uploadSkill(file);
-			this.skills = [skill, ...this.skills.filter((item) => item.name !== skill.name)].sort((a, b) => a.name.localeCompare(b.name));
-			this.ensureDisplayCopies([skill]);
-		} catch (err) {
-			this.error = err instanceof Error ? err.message : "Failed to upload skill";
-		} finally {
-			this.isUploading = false;
-			this.emit("change", undefined);
-		}
-	}
-
-	async setEnabled(name: string, enabled: boolean) {
-		const skill = await updateSkill(name, enabled);
-		this.skills = this.skills.map((item) => (item.name === name ? skill : item));
-		this.emit("change", undefined);
-	}
-
-	async remove(name: string) {
-		await deleteSkill(name);
-		this.skills = this.skills.filter((item) => item.name !== name);
-		if (this.selectedSkill === name) {
-			this.treeRequestId++;
-			this.fileRequestId++;
-			this.selectedSkill = null;
-			this.skillTree = null;
-			this.currentFile = null;
-			this.isLoadingTree = false;
-			this.isLoadingFile = false;
-			this.isEditing = false;
-		}
-		this.emit("change", undefined);
-	}
-
-	async reload() {
-		const result = await reloadSkills();
-		this.skills = result.skills;
-		this.ensureDisplayCopies(this.skills);
-		this.emit("change", undefined);
-	}
-
-	/* --- Remote skill library --- */
-
-	async loadLibrary(forceRefresh = false) {
-		this.isLoadingLibrary = true;
-		this.libraryError = null;
-		this.emit("change", undefined);
-		try {
-			this.library = await listSkillLibrary(forceRefresh);
-			this.ensureDisplayCopies(this.library);
-		} catch (err) {
-			this.libraryError = err instanceof Error ? err.message : "Failed to load skill library";
-			this.library = [];
-		} finally {
-			this.isLoadingLibrary = false;
-			this.emit("change", undefined);
-		}
-	}
-
-	async importFromLibrary(name: string) {
-		if (this.importing.has(name)) return;
-		// Replace the Set reference so useStoreSnapshot's shallow equality sees importing state changes.
-		this.importing = new Set([...this.importing, name]);
-		this.libraryError = null;
-		this.emit("change", undefined);
-		try {
-			const skill = await importSkillFromLibrary(name);
-			this.skills = [skill, ...this.skills.filter((item) => item.name !== skill.name)].sort((a, b) => a.name.localeCompare(b.name));
-			this.library = this.library.map((item) => (item.name === name ? { ...item, installed: true } : item));
-			this.ensureDisplayCopies([skill]);
-			this.showNotice(skill.name);
-			return skill;
-		} catch (err) {
-			this.libraryError = err instanceof Error ? err.message : "Failed to import skill";
-		} finally {
-			const next = new Set(this.importing);
-			next.delete(name);
-			this.importing = next;
-			this.emit("change", undefined);
-		}
-	}
-
-	/* --- File browsing --- */
-
-	async selectSkill(name: string) {
-		const requestId = ++this.treeRequestId;
-		this.fileRequestId++;
-		this.selectedSkill = name;
-		this.currentFile = null;
-		this.isLoadingFile = false;
-		this.isEditing = false;
-		this.isLoadingTree = true;
-		this.emit("change", undefined);
-		try {
-			const data = await getSkillTree(name);
-			if (requestId === this.treeRequestId && this.selectedSkill === name) {
-				this.skillTree = data.children;
-			}
-		} catch {
-			if (requestId === this.treeRequestId && this.selectedSkill === name) {
-				this.skillTree = [];
-			}
-		} finally {
-			if (requestId === this.treeRequestId && this.selectedSkill === name) {
-				this.isLoadingTree = false;
-				this.emit("change", undefined);
-			}
-		}
-	}
-
-	deselectSkill() {
-		this.treeRequestId++;
-		this.fileRequestId++;
-		this.selectedSkill = null;
-		this.skillTree = null;
-		this.currentFile = null;
-		this.isLoadingTree = false;
-		this.isLoadingFile = false;
-		this.isEditing = false;
-		this.emit("change", undefined);
-	}
-
-	async selectFile(path: string) {
-		const skillName = this.selectedSkill;
-		if (!skillName) return;
-		const requestId = ++this.fileRequestId;
-		this.isEditing = false;
-		this.isLoadingFile = true;
-		this.emit("change", undefined);
-		try {
-			const file = await getSkillFile(skillName, path);
-			if (requestId !== this.fileRequestId || this.selectedSkill !== skillName) return;
-			if (file && file.kind === "html" && file.content) {
-				file.content = await inlineSkillHtml(skillName, file.content, file.path);
-				if (requestId !== this.fileRequestId || this.selectedSkill !== skillName) return;
-			}
-			this.currentFile = file;
-		} catch {
-			if (requestId === this.fileRequestId && this.selectedSkill === skillName) {
-				this.currentFile = null;
-			}
-		} finally {
-			if (requestId === this.fileRequestId && this.selectedSkill === skillName) {
-				this.isLoadingFile = false;
-				this.emit("change", undefined);
-			}
-		}
-	}
-
-	startEditing() {
-		if (!this.currentFile?.content) return;
-		this.isEditing = true;
-		this.editBuffer = this.currentFile.content;
-		this.emit("change", undefined);
-	}
-
-	/** Re-fetch the current file forcing text mode (for binary files the user wants to edit). */
-	async openAsText() {
-		const skillName = this.selectedSkill;
-		const currentFile = this.currentFile;
-		if (!skillName || !currentFile) return;
-		const requestId = ++this.fileRequestId;
-		this.isLoadingFile = true;
-		this.emit("change", undefined);
-		try {
-			const file = await getSkillFile(skillName, currentFile.path, true);
-			if (requestId === this.fileRequestId && this.selectedSkill === skillName) {
-				this.currentFile = file;
-			}
-		} catch {
-			// keep current file on failure
-		} finally {
-			if (requestId === this.fileRequestId && this.selectedSkill === skillName) {
-				this.isLoadingFile = false;
-				this.emit("change", undefined);
-			}
-		}
-	}
-
-	updateEditBuffer(value: string) {
-		this.editBuffer = value;
-		this.emit("change", undefined);
-	}
-
-	cancelEditing() {
-		this.isEditing = false;
-		this.emit("change", undefined);
-	}
-
-	async saveFile() {
-		if (!this.selectedSkill || !this.currentFile) return;
-		this.isSaving = true;
-		this.emit("change", undefined);
-		try {
-			await saveSkillFile(this.selectedSkill, this.currentFile.path, this.editBuffer);
-			this.currentFile = { ...this.currentFile, content: this.editBuffer };
-			this.isEditing = false;
-		} finally {
-			this.isSaving = false;
-			this.emit("change", undefined);
-		}
-	}
-
-	async refreshTree() {
-		const skillName = this.selectedSkill;
-		if (!skillName) return;
-		const requestId = ++this.treeRequestId;
-		this.isLoadingTree = true;
-		this.emit("change", undefined);
-		try {
-			const data = await getSkillTree(skillName);
-			if (requestId === this.treeRequestId && this.selectedSkill === skillName) {
-				this.skillTree = data.children;
-			}
-		} catch {
-			if (requestId === this.treeRequestId && this.selectedSkill === skillName) {
-				this.skillTree = [];
-			}
-		} finally {
-			if (requestId === this.treeRequestId && this.selectedSkill === skillName) {
-				this.isLoadingTree = false;
-				this.emit("change", undefined);
-			}
-		}
-	}
+	load: () => Promise<void>;
+	upload: (file: File) => Promise<void>;
+	setEnabled: (name: string, enabled: boolean) => Promise<void>;
+	remove: (name: string) => Promise<void>;
+	reload: () => Promise<void>;
+	loadLibrary: (forceRefresh?: boolean) => Promise<void>;
+	importFromLibrary: (name: string) => Promise<SkillInfo | undefined>;
+	updateSkillsBatch: (names: string[]) => Promise<BatchSkillUpdateResult>;
+	openSkillPreview: (name: string) => void;
+	clearSkillPreview: () => void;
+	selectSkill: (name: string) => Promise<void>;
+	deselectSkill: () => void;
+	selectFile: (path: string) => Promise<void>;
+	startEditing: () => void;
+	openAsText: () => Promise<void>;
+	updateEditBuffer: (value: string) => void;
+	cancelEditing: () => void;
+	saveFile: () => Promise<void>;
+	refreshTree: () => Promise<void>;
 }
 
-export const skillsStore = new SkillsStoreImpl();
+export function createSkillsStore() {
+	let loadPromise: Promise<void> | null = null;
+	let noticeTimer: ReturnType<typeof setTimeout> | null = null;
+	let treeRequestId = 0;
+	let fileRequestId = 0;
+	const displayCopyRequests = new Set<string>();
+
+	return create<SkillsState>()((set, get) => {
+		const requestDisplayCopies = async (items: Array<Pick<SkillInfo, "name" | "description">>) => {
+			try {
+				for (let offset = 0; offset < items.length; offset += 20) {
+					const copies = await polishSkills(items.slice(offset, offset + 20));
+					set((state) => ({ displayCopies: { ...state.displayCopies, ...copies } }));
+				}
+			} catch {
+				// Silent best-effort metadata: the next list load may retry failures.
+			} finally {
+				for (const item of items) displayCopyRequests.delete(item.name);
+			}
+		};
+
+		const ensureDisplayCopies = (items: Array<Pick<SkillInfo, "name" | "description">>) => {
+			const copies = get().displayCopies;
+			const missing = items.filter((item) =>
+				!getFriendlySkillDescription(item.name, "en")
+				&& !copies[item.name]
+				&& !displayCopyRequests.has(item.name),
+			);
+			if (!missing.length) return;
+			for (const item of missing) displayCopyRequests.add(item.name);
+			void requestDisplayCopies(missing);
+		};
+
+		const showNotice = (message: string) => {
+			if (noticeTimer !== null) clearTimeout(noticeTimer);
+			set({ notice: message });
+			noticeTimer = setTimeout(() => {
+				noticeTimer = null;
+				set({ notice: null });
+			}, 3000);
+		};
+
+		const runImportFromLibrary = async (
+			name: string,
+			opts?: { silentNotice?: boolean; suppressErrorBanner?: boolean },
+		): Promise<SkillInfo | undefined> => {
+			if (get().importing.has(name)) return undefined;
+			set((state) => ({
+				importing: new Set([...state.importing, name]),
+				...(opts?.suppressErrorBanner ? {} : { libraryError: null }),
+			}));
+			try {
+				const skill = await importSkillFromLibrary(name);
+				set((state) => ({
+					skills: [skill, ...state.skills.filter((item) => item.name !== skill.name)]
+						.sort((a, b) => a.name.localeCompare(b.name)),
+					library: state.library.map((item) =>
+						item.name === name
+							? {
+								...item,
+								installed: true,
+								hasUpdate: false,
+								localModified: false,
+								localVersion: item.remoteVersion ?? item.localVersion,
+							}
+							: item,
+					),
+				}));
+				ensureDisplayCopies([skill]);
+				if (!opts?.silentNotice) showNotice(skill.name);
+				if (get().selectedSkill === skill.name) {
+					void get().refreshTree();
+				}
+				return skill;
+			} catch (err) {
+				if (!opts?.suppressErrorBanner) {
+					set({ libraryError: err instanceof Error ? err.message : "Failed to import skill" });
+					return undefined;
+				}
+				throw err;
+			} finally {
+				set((state) => {
+					const next = new Set(state.importing);
+					next.delete(name);
+					return { importing: next };
+				});
+			}
+		};
+
+		return {
+			skills: [],
+			displayCopies: {},
+			isLoading: false,
+			hasLoaded: false,
+			isUploading: false,
+			error: null,
+
+			selectedSkill: null,
+			previewSkill: null,
+			skillTree: null,
+			isLoadingTree: false,
+			currentFile: null,
+			isLoadingFile: false,
+			isEditing: false,
+			editBuffer: "",
+			isSaving: false,
+
+			library: [],
+			isLoadingLibrary: false,
+			libraryError: null,
+			importing: new Set<string>(),
+			notice: null,
+
+			async load() {
+				// Deduplicate concurrent loads (e.g. hover prefetch + page mount) and
+				// keep cached skills visible while revalidating in the background.
+				if (loadPromise) return loadPromise;
+				if (!get().hasLoaded) {
+					set({ isLoading: true, error: null });
+				}
+				loadPromise = (async () => {
+					try {
+						const skills = await listSkills();
+						set({ skills, error: null, hasLoaded: true });
+						ensureDisplayCopies(skills);
+					} catch (err) {
+						if (!get().hasLoaded) {
+							set({
+								error: err instanceof Error ? err.message : "Failed to load skills",
+								skills: [],
+							});
+						}
+					} finally {
+						loadPromise = null;
+						set({ isLoading: false });
+					}
+				})();
+				return loadPromise;
+			},
+
+			async upload(file: File) {
+				set({ isUploading: true, error: null });
+				try {
+					const skill = await uploadSkill(file);
+					set((state) => ({
+						skills: [skill, ...state.skills.filter((item) => item.name !== skill.name)]
+							.sort((a, b) => a.name.localeCompare(b.name)),
+					}));
+					ensureDisplayCopies([skill]);
+				} catch (err) {
+					set({ error: err instanceof Error ? err.message : "Failed to upload skill" });
+				} finally {
+					set({ isUploading: false });
+				}
+			},
+
+			async setEnabled(name: string, enabled: boolean) {
+				const skill = await updateSkill(name, enabled);
+				set((state) => ({
+					skills: state.skills.map((item) => (item.name === name ? skill : item)),
+				}));
+			},
+
+			async remove(name: string) {
+				await deleteSkill(name);
+				const state = get();
+				const clearingSelected = state.selectedSkill === name;
+				if (clearingSelected) {
+					treeRequestId++;
+					fileRequestId++;
+				}
+				set((prev) => ({
+					skills: prev.skills.filter((item) => item.name !== name),
+					previewSkill: prev.previewSkill === name ? null : prev.previewSkill,
+					...(clearingSelected
+						? {
+							selectedSkill: null,
+							skillTree: null,
+							currentFile: null,
+							isLoadingTree: false,
+							isLoadingFile: false,
+							isEditing: false,
+						}
+						: {}),
+				}));
+			},
+
+			async reload() {
+				const result = await reloadSkills();
+				set({ skills: result.skills });
+				ensureDisplayCopies(result.skills);
+			},
+
+			/* --- Remote skill library --- */
+
+			async loadLibrary(forceRefresh = false) {
+				set({ isLoadingLibrary: true, libraryError: null });
+				try {
+					const library = await listSkillLibrary(forceRefresh);
+					set({ library });
+					ensureDisplayCopies(library);
+				} catch (err) {
+					set({
+						libraryError: err instanceof Error ? err.message : "Failed to load skill library",
+						library: [],
+					});
+				} finally {
+					set({ isLoadingLibrary: false });
+				}
+			},
+
+			async importFromLibrary(name: string) {
+				return runImportFromLibrary(name);
+			},
+
+			async updateSkillsBatch(names: string[]) {
+				const pending = Array.from(new Set(names)).filter((name) => !get().importing.has(name));
+				if (pending.length === 0) return { updated: [], failed: [] };
+				set({ libraryError: null });
+				const updated: string[] = [];
+				const failed: Array<{ name: string; error: string }> = [];
+				let nextIndex = 0;
+				const concurrency = Math.min(3, pending.length);
+				await Promise.all(
+					Array.from({ length: concurrency }, async () => {
+						while (nextIndex < pending.length) {
+							const name = pending[nextIndex++];
+							try {
+								const skill = await runImportFromLibrary(name, {
+									silentNotice: true,
+									suppressErrorBanner: true,
+								});
+								if (skill) updated.push(name);
+							} catch (err) {
+								failed.push({
+									name,
+									error: err instanceof Error ? err.message : "Failed to update skill",
+								});
+							}
+						}
+					}),
+				);
+				if (updated.length === 0 && failed.length > 0) {
+					set({ libraryError: failed[0].error });
+				}
+				return { updated, failed };
+			},
+
+			/* --- File browsing --- */
+
+			/** Request the Skills Warehouse to open the lightweight detail modal for a skill. */
+			openSkillPreview(name: string) {
+				if (get().selectedSkill !== null) {
+					treeRequestId++;
+					fileRequestId++;
+					set({
+						selectedSkill: null,
+						skillTree: null,
+						currentFile: null,
+						isLoadingTree: false,
+						isLoadingFile: false,
+						isEditing: false,
+						previewSkill: name,
+					});
+					return;
+				}
+				set({ previewSkill: name });
+			},
+
+			clearSkillPreview() {
+				if (get().previewSkill === null) return;
+				set({ previewSkill: null });
+			},
+
+			async selectSkill(name: string) {
+				const requestId = ++treeRequestId;
+				fileRequestId++;
+				set({
+					selectedSkill: name,
+					previewSkill: null,
+					currentFile: null,
+					isLoadingFile: false,
+					isEditing: false,
+					isLoadingTree: true,
+				});
+				try {
+					const data = await getSkillTree(name);
+					if (requestId === treeRequestId && get().selectedSkill === name) {
+						set({ skillTree: data.children });
+					}
+				} catch {
+					if (requestId === treeRequestId && get().selectedSkill === name) {
+						set({ skillTree: [] });
+					}
+				} finally {
+					if (requestId === treeRequestId && get().selectedSkill === name) {
+						set({ isLoadingTree: false });
+					}
+				}
+			},
+
+			deselectSkill() {
+				treeRequestId++;
+				fileRequestId++;
+				set({
+					selectedSkill: null,
+					skillTree: null,
+					currentFile: null,
+					isLoadingTree: false,
+					isLoadingFile: false,
+					isEditing: false,
+				});
+			},
+
+			async selectFile(path: string) {
+				const skillName = get().selectedSkill;
+				if (!skillName) return;
+				const requestId = ++fileRequestId;
+				set({ isEditing: false, isLoadingFile: true });
+				try {
+					const file = await getSkillFile(skillName, path);
+					if (requestId !== fileRequestId || get().selectedSkill !== skillName) return;
+					if (file && file.kind === "html" && file.content) {
+						file.content = await inlineSkillHtml(skillName, file.content, file.path);
+						if (requestId !== fileRequestId || get().selectedSkill !== skillName) return;
+					}
+					set({ currentFile: file });
+				} catch {
+					if (requestId === fileRequestId && get().selectedSkill === skillName) {
+						set({ currentFile: null });
+					}
+				} finally {
+					if (requestId === fileRequestId && get().selectedSkill === skillName) {
+						set({ isLoadingFile: false });
+					}
+				}
+			},
+
+			startEditing() {
+				const content = get().currentFile?.content;
+				if (content == null) return;
+				set({ isEditing: true, editBuffer: content, error: null });
+			},
+
+			/** Re-fetch the current file forcing text mode (for binary files the user wants to edit). */
+			async openAsText() {
+				const { selectedSkill: skillName, currentFile } = get();
+				if (!skillName || !currentFile) return;
+				const requestId = ++fileRequestId;
+				set({ isLoadingFile: true });
+				try {
+					const file = await getSkillFile(skillName, currentFile.path, true);
+					if (requestId === fileRequestId && get().selectedSkill === skillName) {
+						set({ currentFile: file });
+					}
+				} catch {
+					// keep current file on failure
+				} finally {
+					if (requestId === fileRequestId && get().selectedSkill === skillName) {
+						set({ isLoadingFile: false });
+					}
+				}
+			},
+
+			updateEditBuffer(value: string) {
+				set({ editBuffer: value });
+			},
+
+			cancelEditing() {
+				set({ isEditing: false });
+			},
+
+			async saveFile() {
+				const { selectedSkill, currentFile, editBuffer } = get();
+				if (!selectedSkill || !currentFile || !get().isEditing || get().isSaving) return;
+				const requestId = fileRequestId;
+				const stillOpen = () => requestId === fileRequestId && get().selectedSkill === selectedSkill && get().currentFile === currentFile;
+				set({ isSaving: true, error: null });
+				try {
+					await saveSkillFile(selectedSkill, currentFile.path, editBuffer);
+					if (!stillOpen()) return;
+					// Only the submitted snapshot is committed. Later edits still need a save.
+					set({ currentFile: { ...currentFile, content: editBuffer }, isEditing: get().isEditing && get().editBuffer !== editBuffer });
+				} catch (err) {
+					if (stillOpen()) set({ error: err instanceof Error ? err.message : String(err) });
+				} finally {
+					set({ isSaving: false });
+				}
+			},
+
+			async refreshTree() {
+				const skillName = get().selectedSkill;
+				if (!skillName) return;
+				const requestId = ++treeRequestId;
+				set({ isLoadingTree: true });
+				try {
+					const data = await getSkillTree(skillName);
+					if (requestId === treeRequestId && get().selectedSkill === skillName) {
+						set({ skillTree: data.children });
+					}
+				} catch {
+					if (requestId === treeRequestId && get().selectedSkill === skillName) {
+						set({ skillTree: [] });
+					}
+				} finally {
+					if (requestId === treeRequestId && get().selectedSkill === skillName) {
+						set({ isLoadingTree: false });
+					}
+				}
+			},
+		};
+	});
+}
+
+export const useSkillsStore = createSkillsStore();

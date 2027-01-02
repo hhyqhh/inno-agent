@@ -3,12 +3,18 @@ import { access, cp, mkdir, readdir, readFile, rm, stat } from "node:fs/promises
 import { tmpdir } from "node:os";
 import { join, relative, resolve } from "node:path";
 import type { RemoteContentSource } from "../content-source/index.js";
+import {
+	computeSkillContentHash,
+	SKILL_SOURCE_META_FILE,
+	type SkillSourceMeta,
+} from "../content-source/skill-update.js";
 import type { RuntimePaths } from "../runtime.js";
 import { extractFrontmatterFields } from "../shared/skill-frontmatter.js";
 import {
 	readJsonAsync,
 	readTextAsync,
 	updateJsonLockedAsync,
+	writeJsonAsync,
 	writeTextAsync,
 } from "../storage/file-store.js";
 import { slugifySkillName } from "../utils/file-helpers.js";
@@ -18,7 +24,7 @@ interface SkillRegistryFile {
 	disabled: string[];
 }
 
-export interface LoadedSkillsSnapshot {
+interface LoadedSkillsSnapshot {
 	skills: Array<{ filePath: string }>;
 	diagnostics: Array<{ path?: string; message: string }>;
 }
@@ -49,6 +55,8 @@ async function pathExists(filePath: string): Promise<boolean> {
 		return false;
 	}
 }
+
+const MAX_LIBRARY_SKILL_CONTENT_CACHE = 64;
 
 /**
  * Single owner of skill enablement state (`<configDir>/skills.json` +
@@ -186,7 +194,12 @@ export function createSkillRegistry(deps: SkillRegistryDeps) {
 
 	async function getSkillLibraryContent(skillName: string): Promise<string> {
 		const cached = librarySkillContentCache.get(skillName);
-		if (cached !== undefined) return cached;
+		if (cached !== undefined) {
+			// Refresh LRU recency on hit.
+			librarySkillContentCache.delete(skillName);
+			librarySkillContentCache.set(skillName, cached);
+			return cached;
+		}
 		const source = getContentSource();
 		const tempRoot = join(tmpdir(), `inno-libskill-preview-${Date.now()}-${Math.random().toString(36).slice(2)}`);
 		const extractDir = join(tempRoot, "extract");
@@ -194,6 +207,12 @@ export function createSkillRegistry(deps: SkillRegistryDeps) {
 		try {
 			await source.downloadItem("skills", skillName, extractDir);
 			const content = await readFile(join(extractDir, "SKILL.md"), "utf-8");
+			librarySkillContentCache.delete(skillName);
+			while (librarySkillContentCache.size >= MAX_LIBRARY_SKILL_CONTENT_CACHE) {
+				const oldest = librarySkillContentCache.keys().next().value;
+				if (oldest === undefined) break;
+				librarySkillContentCache.delete(oldest);
+			}
 			librarySkillContentCache.set(skillName, content);
 			return content;
 		} finally {
@@ -208,7 +227,25 @@ export function createSkillRegistry(deps: SkillRegistryDeps) {
 		await mkdir(extractDir, { recursive: true });
 		try {
 			await source.downloadItem("skills", skillName, extractDir);
-			return await installSkillFromExtractedDir(extractDir, slugifySkillName(skillName), skillsDir);
+			const installed = await installSkillFromExtractedDir(extractDir, slugifySkillName(skillName), skillsDir);
+			librarySkillContentCache.delete(skillName);
+			try {
+				const installedContent = await readFile(installed.filePath, "utf-8");
+				const remoteSourceContent = installed.rawSkillContent || installedContent;
+				const remoteFields = extractFrontmatterFields(remoteSourceContent);
+				const meta: SkillSourceMeta = {
+					source: "library",
+					skillName,
+					...(remoteFields.version ? { remoteVersion: remoteFields.version } : {}),
+					remoteHash: computeSkillContentHash(remoteSourceContent),
+					installedHash: computeSkillContentHash(installedContent),
+					installedAt: new Date().toISOString(),
+				};
+				await writeJsonAsync(join(skillsDir, installed.name, SKILL_SOURCE_META_FILE), meta);
+			} catch {
+				// Best-effort source metadata; never fail skill installation.
+			}
+			return { name: installed.name, filePath: installed.filePath };
 		} finally {
 			await rm(tempRoot, { recursive: true, force: true });
 		}

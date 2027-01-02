@@ -53,6 +53,11 @@ export interface SkillLibraryItem {
 	description: string;
 	installed: boolean;
 	category?: string;
+	remoteVersion?: string;
+	remoteHash?: string;
+	localVersion?: string;
+	hasUpdate?: boolean;
+	localModified?: boolean;
 }
 
 /** The marker file that identifies a directory as an item of each category. */
@@ -79,12 +84,22 @@ export async function mapWithConcurrency<T, R>(
 ): Promise<R[]> {
 	const results = new Array<R>(items.length);
 	let next = 0;
+	let failed = false;
 	const workers = Array.from({ length: Math.min(limit, items.length) }, async () => {
-		while (next < items.length) {
+		while (!failed && next < items.length) {
 			const index = next++;
-			results[index] = await fn(items[index], index);
+			try {
+				results[index] = await fn(items[index], index);
+			} catch (error) {
+				failed = true;
+				throw error;
+			}
 		}
 	});
-	await Promise.all(workers);
+	// A failed download must not outlive its staging directory.
+	const settled = await Promise.allSettled(workers);
+	for (const worker of settled) {
+		if (worker.status === "rejected") throw worker.reason;
+	}
 	return results;
 }

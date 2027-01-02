@@ -35,7 +35,28 @@ describe("useSidebarGroups pinned workspace drag", () => {
 	});
 
 	afterEach(() => {
+		vi.restoreAllMocks();
 		localStorage.clear();
+	});
+
+	it("parses each timestamp at most once and reuses sorted sessions when reordering workspaces", () => {
+		const sessions = Array.from({ length: 200 }, (_, i) => ({
+			...makeSession(`temp-${i}`),
+			updatedAt: new Date(Date.UTC(2026, 11, 1, 0, (i * 17) % 200)).toISOString(),
+		}));
+		const workspaces = [makeWorkspace("pin-1", "Pinned 1"), makeWorkspace("pin-2", "Pinned 2")];
+		const parse = vi.spyOn(Date, "parse");
+		const { result } = renderHook(() => useSidebarGroups({
+			workspaces, filteredSessions: sessions, isLoading: false, currentSessionId: null,
+			activeWorkspaceId: null, searchQuery: "", sessionListScrollRef: { current: null },
+		}));
+		expect(result.current.recentSessions[0].updatedAt).toBe(new Date(Date.UTC(2026, 11, 1, 0, 199)).toISOString());
+		expect(parse.mock.calls.length).toBeLessThanOrEqual(sessions.length);
+		const previous = result.current.recentSessions;
+		act(() => result.current.movePinnedWorkspace("pin-2", "pin-1"));
+		expect(result.current.pinnedGroups.map((group) => group.id)).toEqual(["pin-2", "pin-1"]);
+		expect(result.current.recentSessions).toBe(previous);
+		expect(parse.mock.calls.length).toBeLessThanOrEqual(sessions.length);
 	});
 
 	it("collapses all pinned workspaces on drag start and restores expansion state on drop or cancel", () => {

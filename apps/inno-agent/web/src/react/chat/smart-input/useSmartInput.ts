@@ -1,5 +1,9 @@
 import { useEffect, useRef, type MutableRefObject, type RefObject } from "react";
 import { useTranslation } from "react-i18next";
+import { resolveSkillDisplayLabel } from "../../../i18n/skill-descriptions.js";
+import { useSkillsStore } from "../../../stores/skills-store.js";
+import { getWorkspacePrivateSkillLabel } from "../../../stores/workspace-store-helpers.js";
+import { useWorkspaceStore } from "../../../stores/workspace-store.js";
 import { SmartInputEngine, type EngineAttachmentItem, type EngineCallbacks, type EngineSnapshot } from "./engine.js";
 import type { SmartInputRule, SmartInputSettings } from "../../../types/settings.js";
 
@@ -7,6 +11,8 @@ export interface UseSmartInputOptions {
 	enabled: boolean;
 	/** Changes when the composer DOM remounts (welcome ↔ conversation view). */
 	remountKey: string;
+	/** Optional external ref so the live engine pointer stays single-owned across hook lifecycles. */
+	engineRef?: MutableRefObject<SmartInputEngine | null>;
 	/** Optional external ref so stashed slots survive unmounting/remounting the hook owner. */
 	stashedSlotsRef?: MutableRefObject<SmartInputEngine["slots"]>;
 	textareaRef: RefObject<HTMLTextAreaElement | null>;
@@ -20,10 +26,13 @@ export interface UseSmartInputOptions {
 	onOpenStatusPanel: EngineCallbacks["onOpenStatusPanel"];
 	onOpenFillMenu: EngineCallbacks["onOpenFillMenu"];
 	onOpenAgentPicker?: EngineCallbacks["onOpenAgentPicker"];
+	onOpenMcpPicker?: EngineCallbacks["onOpenMcpPicker"];
 	onAgentBubbleClick?: EngineCallbacks["onAgentBubbleClick"];
+	onMcpBubbleClick?: EngineCallbacks["onMcpBubbleClick"];
 	onBubbleContextMenu: EngineCallbacks["onBubbleContextMenu"];
 	onBubbleClose?: EngineCallbacks["onBubbleClose"];
 	onChipHover?: EngineCallbacks["onChipHover"];
+	isPanelOpen?: EngineCallbacks["isPanelOpen"];
 	onUploadLimitExceeded?: EngineCallbacks["onUploadLimitExceeded"];
 	onWorkspaceHighlight: EngineCallbacks["onWorkspaceHighlight"];
 }
@@ -35,8 +44,9 @@ export interface UseSmartInputOptions {
  * only affect future input).
  */
 export function useSmartInput(options: UseSmartInputOptions) {
-	const { t } = useTranslation();
-	const engineRef = useRef<SmartInputEngine | null>(null);
+	const { t, i18n } = useTranslation();
+	const internalEngineRef = useRef<SmartInputEngine | null>(null);
+	const engineRef = options.engineRef ?? internalEngineRef;
 	// Slot list survives composer remounts: tokens in the draft keep their PUA
 	// ids, so a fresh engine instance adopts the previous slots.
 	const internalStashedSlots = useRef<SmartInputEngine["slots"]>([]);
@@ -60,13 +70,20 @@ export function useSmartInput(options: UseSmartInputOptions) {
 				case "recall": return t("chat.smartInput.agentCommandRecall", "回顾对话");
 				case "remember": return t("chat.smartInput.agentCommandRemember", "记忆信息");
 				case "wiki": return t("chat.smartInput.agentCommandWiki", "查阅知识库");
-				default: return command.startsWith("skill:") ? command.slice("skill:".length) : command;
+				default: {
+					if (!command.startsWith("skill:")) return command;
+					const slug = command.slice("skill:".length);
+					const privateLabel = getWorkspacePrivateSkillLabel(useWorkspaceStore.getState().activeWorkspaceId, slug);
+					const copy = useSkillsStore.getState().displayCopies[slug];
+					return resolveSkillDisplayLabel(slug, privateLabel, i18n?.language ?? "zh-CN", copy);
+				}
 			}
 		};
 
 		const labels = () => ({
 			kwHitTitle: t("chat.smartInput.kwHitTitle", "点击转为文件气泡，或拖文件悬停 1 秒自动转换"),
 			agentKwHitTitle: t("chat.smartInput.agentKwHitTitle", "点击选择 Agent 命令"),
+			mcpKwHitTitle: t("chat.smartInput.mcpKwHitTitle", "点击选择 MCP 服务"),
 			agentCommandRecallHint: t("chat.smartInput.agentCommandRecallHint", "查找并回顾以前的对话"),
 			agentCommandRememberHint: t("chat.smartInput.agentCommandRememberHint", "将关于你的信息保存到记忆中"),
 			agentCommandWikiHint: t("chat.smartInput.agentCommandWikiHint", "在知识库中查找相关资料"),
@@ -92,7 +109,8 @@ export function useSmartInput(options: UseSmartInputOptions) {
 						enabled: settings?.enabled ?? false,
 						allowDrag: settings?.allowDrag !== false,
 						allowRightClick: settings?.allowRightClick !== false,
-						allowAgentCommands: settings?.allowAgentCommands === true,
+						allowAgentCommands: settings?.allowAgentCommands !== false,
+						allowMcpKeywords: settings?.allowMcpKeywords !== false,
 					};
 				},
 				getRules: (): SmartInputRule[] => optionsRef.current.getSettings()?.rules ?? [],
@@ -105,10 +123,13 @@ export function useSmartInput(options: UseSmartInputOptions) {
 				onOpenStatusPanel: (...args) => optionsRef.current.onOpenStatusPanel(...args),
 				onOpenFillMenu: (...args) => optionsRef.current.onOpenFillMenu(...args),
 				onOpenAgentPicker: (...args) => optionsRef.current.onOpenAgentPicker?.(...args),
+				onOpenMcpPicker: (...args) => optionsRef.current.onOpenMcpPicker?.(...args),
 				onAgentBubbleClick: (...args) => optionsRef.current.onAgentBubbleClick?.(...args),
+				onMcpBubbleClick: (...args) => optionsRef.current.onMcpBubbleClick?.(...args),
 				onBubbleContextMenu: (...args) => optionsRef.current.onBubbleContextMenu(...args),
 				onBubbleClose: (...args) => optionsRef.current.onBubbleClose?.(...args),
 				onChipHover: (...args) => optionsRef.current.onChipHover?.(...args),
+				isPanelOpen: () => optionsRef.current.isPanelOpen?.() === true,
 				onUploadLimitExceeded: (...args) => optionsRef.current.onUploadLimitExceeded?.(...args),
 				onWorkspaceHighlight: (paths) => optionsRef.current.onWorkspaceHighlight(paths),
 			},
@@ -179,9 +200,9 @@ export function useSmartInput(options: UseSmartInputOptions) {
 				engine.detachForRemount();
 				stashedSlots.current = engine.slots;
 			}
-			engineRef.current = null;
+			if (engineRef.current === engine) engineRef.current = null;
 		};
-	}, [enabled, remountKey, t]);
+	}, [enabled, engineRef, i18n?.language, remountKey, t]);
 
 	return engineRef;
 }

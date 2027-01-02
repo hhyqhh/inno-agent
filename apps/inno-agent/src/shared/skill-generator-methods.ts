@@ -1,4 +1,4 @@
-export const SKILL_GENERATOR_METHODS = [
+const SKILL_GENERATOR_METHODS = [
 	{
 		id: "guided",
 		name: "引导式生成",

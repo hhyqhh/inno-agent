@@ -117,6 +117,9 @@ CREATE TABLE IF NOT EXISTS index_state (
 );
 `;
 
+/** Cached once when the runtime genuinely lacks `node:sqlite`; transient open failures remain retryable. */
+let l2SqliteModuleUnavailable = false;
+
 /**
  * The L2 index store. Construct via {@link openL2IndexStore}, which returns
  * null when node:sqlite is unavailable so callers can degrade gracefully.
@@ -130,6 +133,7 @@ export class L2IndexStore {
 	}
 
 	static async open(l2DataDir: string): Promise<L2IndexStore | null> {
+		if (l2SqliteModuleUnavailable) return null;
 		let DatabaseSync: (new (path: string) => SqliteDatabase) | undefined;
 		try {
 			const mod = (await import("node:sqlite")) as unknown as {
@@ -137,91 +141,127 @@ export class L2IndexStore {
 			};
 			DatabaseSync = mod.DatabaseSync;
 		} catch (err) {
+			l2SqliteModuleUnavailable = true;
 			logger.warn({ err }, "[L2] node:sqlite not available on this runtime");
 			return null;
 		}
-		if (!DatabaseSync) return null;
+		if (!DatabaseSync) {
+			l2SqliteModuleUnavailable = true;
+			return null;
+		}
+		let db: SqliteDatabase | null = null;
 		try {
 			await mkdir(l2DataDir, { recursive: true });
-			const db = new DatabaseSync(join(l2DataDir, "index.db"));
-			db.exec("PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000; PRAGMA foreign_keys = ON;");
+			db = new DatabaseSync(join(l2DataDir, "index.db"));
+			// Set busy_timeout BEFORE journal_mode=WAL so concurrent openers wait
+			// instead of failing immediately with SQLITE_BUSY during WAL handshake.
+			db.exec("PRAGMA busy_timeout = 5000; PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA temp_store = MEMORY; PRAGMA cache_size = -16000; PRAGMA foreign_keys = ON;");
 			return new L2IndexStore(db);
 		} catch (err) {
+			try {
+				db?.close();
+			} catch {
+				// Avoid masking the open failure when closing a corrupt handle.
+			}
 			logger.warn({ err }, `[L2] failed to open sqlite index: ${err instanceof Error ? err.message : String(err)}`);
 			return null;
 		}
 	}
 
 	private _revision = 0;
+	private _txDepth = 0;
 
 	/** Monotonically increasing counter bumped on page mutations for graph caching. */
 	get revision(): number {
 		return this._revision;
 	}
 
-	/** Insert or replace a page and its FTS row. */
+	/**
+	 * Execute multiple index writes inside a single SQLite transaction.
+	 * Uses `SAVEPOINT` when already inside an outer transaction so nested
+	 * helpers (such as `deletePage()` called from `indexAllPages()`) never
+	 * crash with `cannot start a transaction within a transaction`.
+	 */
+	runInTransaction(fn: () => void): void {
+		const nested = this._txDepth > 0;
+		const sp = nested ? `l2_sp_${this._txDepth}` : null;
+		this.db.exec(nested ? `SAVEPOINT ${sp}` : "BEGIN IMMEDIATE");
+		this._txDepth += 1;
+		try {
+			fn();
+			this.db.exec(nested ? `RELEASE SAVEPOINT ${sp}` : "COMMIT");
+		} catch (err) {
+			try {
+				if (nested) {
+					this.db.exec(`ROLLBACK TO SAVEPOINT ${sp}`);
+					this.db.exec(`RELEASE SAVEPOINT ${sp}`);
+				} else {
+					this.db.exec("ROLLBACK");
+				}
+			} catch {
+				// Avoid masking the original error if SQLite already rolled back.
+			}
+			throw err;
+		} finally {
+			this._txDepth = Math.max(0, this._txDepth - 1);
+		}
+	}
+
+	/** Insert or replace a page and its FTS row atomically. */
 	upsertPage(doc: L2PageDoc): void {
 		this._revision += 1;
-		const existing = this.db
-			.prepare("SELECT rowid FROM pages WHERE path = ?")
-			.get(doc.path) as { rowid?: number } | undefined;
+		this.runInTransaction(() => {
+			const existing = this.db
+				.prepare("SELECT rowid FROM pages WHERE path = ?")
+				.get(doc.path) as { rowid?: number } | undefined;
 
-		const tokens = segmentForFts([doc.title, doc.tags.join(" "), doc.body].join(" "));
-		const tagsJson = JSON.stringify(doc.tags);
-		const idsJson = JSON.stringify(doc.sourceIds);
-		const now = Date.now();
+			const tokens = segmentForFts([doc.title, doc.tags.join(" "), doc.body].join(" "));
+			const tagsJson = JSON.stringify(doc.tags);
+			const idsJson = JSON.stringify(doc.sourceIds);
+			const now = Date.now();
 
-		if (existing && typeof existing.rowid === "number") {
-			this.db
+			if (existing && typeof existing.rowid === "number") {
+				this.db
+					.prepare(
+						"UPDATE pages SET title=?, type=?, tags=?, source_ids=?, body=?, content_hash=?, mtime_ms=?, updated_at=? WHERE path=?",
+					)
+					.run(doc.title, doc.type, tagsJson, idsJson, doc.body, doc.contentHash, doc.mtimeMs, now, doc.path);
+				this.db.prepare("DELETE FROM pages_fts WHERE rowid = ?").run(existing.rowid);
+				this.db.prepare("INSERT INTO pages_fts(rowid, tokens) VALUES (?, ?)").run(existing.rowid, tokens);
+				return;
+			}
+
+			const info = this.db
 				.prepare(
-					"UPDATE pages SET title=?, type=?, tags=?, source_ids=?, body=?, content_hash=?, mtime_ms=?, updated_at=? WHERE path=?",
+					"INSERT INTO pages(path,title,type,tags,source_ids,body,content_hash,mtime_ms,updated_at) VALUES (?,?,?,?,?,?,?,?,?)",
 				)
-				.run(doc.title, doc.type, tagsJson, idsJson, doc.body, doc.contentHash, doc.mtimeMs, now, doc.path);
-			this.db.prepare("DELETE FROM pages_fts WHERE rowid = ?").run(existing.rowid);
-			this.db.prepare("INSERT INTO pages_fts(rowid, tokens) VALUES (?, ?)").run(existing.rowid, tokens);
-			return;
-		}
-
-		const info = this.db
-			.prepare(
-				"INSERT INTO pages(path,title,type,tags,source_ids,body,content_hash,mtime_ms,updated_at) VALUES (?,?,?,?,?,?,?,?,?)",
-			)
-			.run(doc.path, doc.title, doc.type, tagsJson, idsJson, doc.body, doc.contentHash, doc.mtimeMs, now);
-		const rowid = Number(info.lastInsertRowid);
-		this.db.prepare("INSERT INTO pages_fts(rowid, tokens) VALUES (?, ?)").run(rowid, tokens);
+				.run(doc.path, doc.title, doc.type, tagsJson, idsJson, doc.body, doc.contentHash, doc.mtimeMs, now);
+			const rowid = Number(info.lastInsertRowid);
+			this.db.prepare("INSERT INTO pages_fts(rowid, tokens) VALUES (?, ?)").run(rowid, tokens);
+		});
 	}
 
 	/** Insert many pages inside a single transaction. */
 	upsertPages(docs: L2PageDoc[]): void {
 		if (docs.length === 0) return;
-		this.db.exec("BEGIN");
-		try {
+		this.runInTransaction(() => {
 			for (const d of docs) this.upsertPage(d);
-			this.db.exec("COMMIT");
-		} catch (err) {
-			this.db.exec("ROLLBACK");
-			throw err;
-		}
+		});
 	}
 
 	/** Remove a page, its FTS row, and index state. */
 	deletePage(path: string): void {
 		this._revision += 1;
-		const row = this.db.prepare("SELECT rowid FROM pages WHERE path = ?").get(path) as
-			| { rowid?: number }
-			| undefined;
-		this.db.exec("BEGIN");
-		try {
+		this.runInTransaction(() => {
+			const row = this.db.prepare("SELECT rowid FROM pages WHERE path = ?").get(path) as
+				| { rowid?: number }
+				| undefined;
 			if (row && typeof row.rowid === "number") {
 				this.db.prepare("DELETE FROM pages_fts WHERE rowid = ?").run(row.rowid);
 			}
 			this.db.prepare("DELETE FROM pages WHERE path = ?").run(path);
 			this.db.prepare("DELETE FROM index_state WHERE path = ?").run(path);
-			this.db.exec("COMMIT");
-		} catch (err) {
-			this.db.exec("ROLLBACK");
-			throw err;
-		}
+		});
 	}
 
 	/** Lexical search over indexed pages, ordered by bm25 (most relevant first). */

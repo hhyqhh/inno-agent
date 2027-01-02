@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32">
+  <defs>
+    <linearGradient id="inno-rev-confirm" x1="0" y1="0" x2=".35" y2="1">
+      <stop stop-color="#c294ff"/>
+      <stop offset="1" stop-color="#8656e3"/>
+    </linearGradient>
+  </defs>
+  <rect x="2" y="2" width="28" height="28" rx="10" fill="url(#inno-rev-confirm)"/>
+  <path d="M10 17L15 22L23 11" stroke="#ffffff" stroke-width="3" fill="none" stroke-linejoin="round" stroke-linecap="round"/>
+</svg>

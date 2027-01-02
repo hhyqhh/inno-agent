@@ -3,7 +3,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { logger } from "../logger.js";
 
-export const DEFAULT_UPDATE_REPO = "hhyqhh/inno-agent";
+const DEFAULT_UPDATE_REPO = "hhyqhh/inno-agent";
 
 export interface VersionCheckResult {
 	status: "available" | "not-available" | "skipped" | "error";
@@ -21,7 +21,7 @@ export interface VersionCheckResult {
 let cachedVersionPromise: Promise<string> | null = null;
 
 /** Read app version from apps/inno-agent/package.json once and cache it. */
-export function getAppVersion(): Promise<string> {
+function getAppVersion(): Promise<string> {
 	if (!cachedVersionPromise) {
 		const pkgPath = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "package.json");
 		cachedVersionPromise = readFile(pkgPath, "utf8")

@@ -4,6 +4,7 @@ import { randomUUID } from "node:crypto";
 import { appendJsonl, readJson, readJsonAsync, readJsonlTail, readJsonlTailAsync, updateJsonLockedAsync, writeJson, ensureDir } from "../storage/file-store.js";
 import type { JobRunRecord, ScheduledJob } from "./types.js";
 import { computeNextRunAt, DEFAULT_SCHEDULER_TIMEZONE } from "./cron-utils.js";
+import { InAppReminderStore } from "./in-app-reminder-store.js";
 
 const JOBS_FILE = "jobs.json";
 const RUNS_FILE = "runs.jsonl";
@@ -22,6 +23,8 @@ export class JobStore {
 	private runsFilePath: string;
 	/** Fallback timezone for jobs that don't pin their own. */
 	readonly defaultTimezone: string;
+	/** Persistent store for undismissed in-app reminder banners. */
+	readonly inAppReminders: InAppReminderStore;
 	/**
 	 * Per-job serialization chains for `mutate`: each mutation re-reads the
 	 * current state inside the chain, so concurrent runs (cron + manual + the
@@ -36,6 +39,7 @@ export class JobStore {
 		this.filePath = join(jobsDir, JOBS_FILE);
 		this.runsFilePath = join(jobsDir, RUNS_FILE);
 		this.defaultTimezone = defaultTimezone;
+		this.inAppReminders = new InAppReminderStore(jobsDir);
 	}
 
 	list(): ScheduledJob[] {
@@ -64,8 +68,17 @@ export class JobStore {
 		return normalized.map((job) => ({ ...job }));
 	}
 
+	private clearStaleRunningStatus(job: ScheduledJob): ScheduledJob {
+		if (job.lastStatus !== "running") return job;
+		return {
+			...job,
+			lastStatus: "error",
+			lastError: job.lastError ?? "Interrupted by server restart",
+		};
+	}
+
 	normalizePersistedJobs(): ScheduledJob[] {
-		const jobs = this.list();
+		const jobs = this.list().map((job) => this.clearStaleRunningStatus(job));
 		writeJson(this.filePath, jobs);
 		this.asyncListCache = null;
 		return jobs;
@@ -73,7 +86,7 @@ export class JobStore {
 
 	async normalizePersistedJobsAsync(): Promise<ScheduledJob[]> {
 		const normalized = await updateJsonLockedAsync<Partial<ScheduledJob>[]>(this.filePath, [], (rawJobs) =>
-			rawJobs.map((job) => this.normalizeJob(job)),
+			rawJobs.map((job) => this.clearStaleRunningStatus(this.normalizeJob(job))),
 		);
 		const jobs = normalized.map((job) => this.normalizeJob(job));
 		this.asyncListCache = null;
@@ -158,6 +171,9 @@ export class JobStore {
 				const current = jobs[idx];
 				const patch = mutator(current);
 				const merged = { ...current, ...patch, updatedAt: new Date().toISOString() };
+				if (merged.cron !== current.cron || merged.runAt !== current.runAt || merged.timezone !== current.timezone) {
+					merged.reminderCycle = undefined;
+				}
 				if (patch.enabled === false) {
 					merged.nextRunAt = undefined;
 				} else if ("nextRunAt" in patch) {
@@ -175,9 +191,15 @@ export class JobStore {
 			return updatedJob;
 		});
 		// Keep the chain alive even if this mutation rejects; swallow in the
-		// stored link so later mutations still run. The caller gets the real
-		// promise (with its rejection) as the return value.
-		this.mutationChains.set(id, next.then(() => undefined, () => undefined));
+		// stored link so later mutations still run. Drop settled tail entries
+		// only if no newer mutation replaced this tail.
+		const tail = next.then(() => undefined, () => undefined);
+		this.mutationChains.set(id, tail);
+		void tail.finally(() => {
+			if (this.mutationChains.get(id) === tail) {
+				this.mutationChains.delete(id);
+			}
+		});
 		return next;
 	}
 
@@ -200,6 +222,7 @@ export class JobStore {
 		});
 		if (removed) {
 			this.asyncListCache = null;
+			await this.inAppReminders.dismissForJobAsync(id);
 		}
 		return removed;
 	}
@@ -283,6 +306,7 @@ export class JobStore {
 			taskType: job.taskType ?? "custom_prompt",
 			prompt: job.prompt ?? "",
 			lastRunAt: job.lastRunAt,
+			reminderCycle: job.reminderCycle,
 			nextRunAt: enabled ? (job.runAt ?? job.nextRunAt ?? computeNextRunAt(job.cron ?? "0 9 * * *", timezone)) : undefined,
 			lastStatus: job.lastStatus,
 			lastError: job.lastError,

@@ -16,6 +16,21 @@ export interface PersistedQuestion {
  * server routes, L3 memory indexer, and skill-generator trace extraction.
  */
 
+export interface TurnModelConfig {
+	provider?: string;
+	modelId?: string;
+	thinkingLevel?: string;
+}
+
+export interface ModelSwitchNotice {
+	fromProvider?: string;
+	fromModelId?: string;
+	fromThinkingLevel?: string;
+	toProvider?: string;
+	toModelId?: string;
+	toThinkingLevel?: string;
+}
+
 export interface SessionMessageSummary {
 	role: "user" | "assistant";
 	content: string;
@@ -38,6 +53,9 @@ export interface SessionMessageSummary {
 	}>;
 	/** Normalized PI stream records restored from the UI-only trace sidecar. */
 	traceEvents?: SessionTraceEvent[];
+	/** Message count before this turn started; lets the UI deterministically fold
+	 *  intermediate assistant/user records created by mid-turn `steer` calls. */
+	traceBaselineIndex?: number;
 	traceStartedAt?: string;
 	traceFinishedAt?: string;
 	cancelledQuestions?: CancelledSessionQuestion[];
@@ -45,6 +63,11 @@ export interface SessionMessageSummary {
 	/** Distinguishes background-appended notifications (in-app scheduled reminders,
 	 *  manual context compaction receipts, or brought-back btw Q/A notes) from normal assistant replies. */
 	notificationKind?: "scheduler" | "compaction" | "btw";
+	/** Active model/thinking configuration recorded for this user turn. */
+	modelConfig?: TurnModelConfig;
+	/** Set on user turns (turn 2+) when the effective model or thinking level
+	 *  changed compared to the previous user turn on the active branch. */
+	modelSwitch?: ModelSwitchNotice;
 	images?: Array<{ previewUrl: string; mimeType: string }>;
 	/** Structured chat attachments (bubble bindings + loose files) merged in
 	 * from the attachments sidecar; not stored in the session JSONL itself. */
@@ -78,6 +101,13 @@ export interface SessionSummary {
 	topicPendingUpgrade?: boolean;
 	/** True when this session has an unanswered persisted ask_user_question card. */
 	hasPendingQuestion?: boolean;
+	/** Latest turn when it ended abnormally (crash/restart interruption, error, or non-user abort). */
+	lastUnfinishedTurn?: UnfinishedTurnSummary;
+}
+
+export interface UnfinishedTurnSummary {
+	turnId: string;
+	status: "interrupted" | "error" | "aborted";
 }
 
 export type SessionTopicMetadata = Record<string, { topic: string; updatedAt: string; generated?: boolean; upgraded?: boolean }>;
@@ -88,7 +118,7 @@ export interface CancelledSessionQuestion extends PersistedQuestion {
 	anchorEntryId?: string;
 }
 
-export interface SessionQuestions {
+interface SessionQuestions {
 	pending?: PersistedQuestion;
 	cancelled?: CancelledSessionQuestion[];
 }

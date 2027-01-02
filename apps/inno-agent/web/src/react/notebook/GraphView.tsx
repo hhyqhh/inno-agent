@@ -2,12 +2,22 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 import { Check, ChevronDown, Filter, Focus, Minus, Network, Plus, RefreshCw, Scan, Shuffle, Tag, X } from "lucide-react";
-import cytoscape, { type Core, type ElementDefinition } from "cytoscape";
-import { ForceSimulation, type SimLink, type SimNode } from "./force-simulation.js";
+import cytoscape, { type Core } from "cytoscape";
+import { ForceSimulation } from "./force-simulation.js";
 import { focusDefaultGraph } from "./graph-viewport.js";
-import type { WikiGraphEdge, WikiGraphNode } from "../../types/wiki.js";
-import { notebookStore } from "../../stores/notebook-store.js";
-import { useStoreSnapshot } from "../hooks.js";
+import {
+	applySearchHighlight,
+	applySimPositions,
+	buildElements,
+	communityColor,
+	cyStyle,
+	flushPendingGraphRender,
+	readGraphTheme,
+	syncSimulation,
+	type GraphColorMode,
+} from "./graph-view-helpers.js";
+import { useShallow } from "zustand/react/shallow";
+import { computeNotebookHighlightSet, useNotebookStore } from "../../stores/notebook-store.js";
 import {
 	Button,
 	IconButton,
@@ -15,377 +25,17 @@ import {
 	PopoverContent,
 	PopoverTrigger,
 	SegmentedControl,
-	Spinner,
 	Tooltip,
+	WorkingLogo,
 } from "../ui/index.js";
 import {
 	ALL_GRAPH_CATEGORIES,
-	COMMUNITY_COLORS,
 	DEFAULT_VISIBLE_GRAPH_CATEGORIES,
 	getTypeBadgeStyle,
 	graphCategory,
 	TYPE_COLORS,
 	type GraphNodeCategory,
 } from "./wiki-type-meta.js";
-
-type GraphColorMode = "type" | "community";
-
-function communityColor(node: WikiGraphNode): string {
-	if (node.type === "tag") return TYPE_COLORS.tag;
-	return COMMUNITY_COLORS[(node.community ?? 0) % COMMUNITY_COLORS.length] ?? TYPE_COLORS.tag;
-}
-
-function deduplicateEdges(edges: WikiGraphEdge[]): WikiGraphEdge[] {
-	const byPair = new Map<string, WikiGraphEdge>();
-	for (const edge of edges) {
-		const endpoints = edge.type === "link"
-			? [edge.source, edge.target].sort()
-			: [edge.source, edge.target];
-		const key = `${edge.type}\u0000${endpoints[0]}\u0000${endpoints[1]}`;
-		const existing = byPair.get(key);
-		if (!existing || (edge.weight ?? 1) > (existing.weight ?? 1)) byPair.set(key, edge);
-	}
-	return [...byPair.values()];
-}
-
-function truncateLabel(label: string, maxLength = 16): string {
-	return label.length <= maxLength ? label : `${label.slice(0, maxLength - 1)}…`;
-}
-
-/**
- * Chrome colors (labels, outlines, edges, selection) read from the live CSS
- * variables so the canvas follows the active theme. Categorical node colors
- * (TYPE_COLORS / COMMUNITY_COLORS) are mid-tone and work on both themes.
- */
-interface GraphTheme {
-	labelColor: string;
-	textOutline: string;
-	nodeBorder: string;
-	edgeColor: string;
-	tagEdgeColor: string;
-	accent: string;
-	hl: string;
-}
-
-function readGraphTheme(): GraphTheme {
-	const cs = getComputedStyle(document.documentElement);
-	const v = (name: string, fallback: string) => cs.getPropertyValue(name).trim() || fallback;
-	const canvasBg = v("--inno-chat-bg", v("--inno-background", "#ffffff"));
-	return {
-		labelColor: v("--inno-text-muted", "#5f6368"),
-		textOutline: canvasBg,
-		nodeBorder: canvasBg,
-		edgeColor: v("--inno-text-subtle", "#64748b"),
-		tagEdgeColor: v("--inno-border-strong", "#94a3b8"),
-		accent: v("--inno-accent", "#2563eb"),
-		hl: v("--inno-warning", "#f59e0b"),
-	};
-}
-
-function cyStyle(theme: GraphTheme): cytoscape.StylesheetJson {
-	return [
-		{
-			selector: "node",
-			style: {
-				"background-color": "data(color)",
-				label: "data(label)",
-				color: theme.labelColor,
-				"font-size": 12,
-				// At overview scale, suppress unreadable text rather than rendering
-				// a cloud of tiny labels. Hover/selection still reveals the title.
-				"min-zoomed-font-size": 10,
-				"text-wrap": "ellipsis",
-				"text-max-width": "132px",
-				"text-margin-y": 5,
-				"text-valign": "bottom",
-				"text-halign": "center",
-				"text-outline-width": 2.5,
-				"text-outline-color": theme.textOutline,
-				"text-outline-opacity": 0.92,
-				width: "data(size)" as unknown as number,
-				height: "data(size)" as unknown as number,
-				"border-color": theme.nodeBorder,
-				"border-width": 1.5,
-				"overlay-opacity": 0,
-				"transition-property": "opacity, border-color, border-width",
-				"transition-duration": 150,
-			},
-		},
-		{
-			selector: "node:selected",
-			style: {
-				"border-color": theme.accent,
-				"border-width": 3,
-				label: "data(fullLabel)",
-				"min-zoomed-font-size": 0,
-				"text-wrap": "wrap",
-				"text-max-width": "220px",
-			},
-		},
-		{
-			selector: "node.dim",
-			style: { opacity: 0.16 },
-		},
-		{
-			selector: "node.hl",
-			style: {
-				"border-color": theme.hl,
-				"border-width": 3,
-			},
-		},
-		{
-			selector: "node.focus",
-			style: {
-				label: "data(fullLabel)",
-				"min-zoomed-font-size": 0,
-				"text-wrap": "wrap",
-				"text-max-width": "220px",
-			},
-		},
-		{
-			selector: "node.hidden, edge.hidden",
-			style: { display: "none" },
-		},
-		{
-			selector: "edge",
-			style: {
-				width: "data(edgeWidth)" as unknown as number,
-				"line-color": theme.edgeColor,
-				"curve-style": "straight",
-				opacity: "data(edgeOpacity)" as unknown as number,
-				"transition-property": "opacity, line-color, width",
-				"transition-duration": 150,
-			},
-		},
-		{
-			selector: "edge[edgeType = 'tag']",
-			style: { "line-color": theme.tagEdgeColor, "line-style": "dashed", opacity: 0.24 },
-		},
-		{
-			selector: "edge.dim",
-			style: { opacity: 0.08 },
-		},
-		{
-			selector: "edge.hl",
-			style: { "line-color": theme.accent, width: 2.2, opacity: 0.92 },
-		},
-	];
-}
-
-function buildCommunitySeedPositions(nodes: WikiGraphNode[]): Map<string, { x: number; y: number }> {
-	const groups = new Map<number, WikiGraphNode[]>();
-	for (const node of nodes) {
-		const community = node.type === "tag" ? -1 : (node.community ?? 0);
-		const group = groups.get(community) ?? [];
-		group.push(node);
-		groups.set(community, group);
-	}
-
-	const orderedGroups = [...groups.entries()].sort(([a], [b]) => a - b);
-	const columns = Math.max(1, Math.ceil(Math.sqrt(orderedGroups.length)));
-	const positions = new Map<string, { x: number; y: number }>();
-	const goldenAngle = Math.PI * (3 - Math.sqrt(5));
-
-	orderedGroups.forEach(([, group], groupIndex) => {
-		const centerX = (groupIndex % columns) * 540;
-		const centerY = Math.floor(groupIndex / columns) * 440;
-		group.sort((a, b) => a.id.localeCompare(b.id)).forEach((node, nodeIndex) => {
-			const radius = nodeIndex === 0 ? 0 : 48 + Math.sqrt(nodeIndex) * 28;
-			const angle = nodeIndex * goldenAngle;
-			positions.set(node.id, {
-				x: centerX + Math.cos(angle) * radius,
-				y: centerY + Math.sin(angle) * radius,
-			});
-		});
-	});
-
-	return positions;
-}
-
-function buildElements(nodes: WikiGraphNode[], edges: WikiGraphEdge[]): ElementDefinition[] {
-	const uniqueEdges = deduplicateEdges(edges);
-	const degree = new Map<string, number>();
-	for (const e of uniqueEdges) {
-		degree.set(e.source, (degree.get(e.source) ?? 0) + 1);
-		degree.set(e.target, (degree.get(e.target) ?? 0) + 1);
-	}
-	const pageDegrees = nodes
-		.filter((node) => node.type !== "tag")
-		.map((node) => degree.get(node.id) ?? node.degree ?? 0)
-		.sort((a, b) => a - b);
-	const labelThreshold = Math.max(3, pageDegrees[Math.floor(pageDegrees.length * 0.8)] ?? 3);
-	const communityHubs = new Map<number, WikiGraphNode>();
-	for (const node of nodes) {
-		if (node.type === "tag") continue;
-		const community = node.community ?? 0;
-		const hub = communityHubs.get(community);
-		if (!hub || (degree.get(node.id) ?? node.degree ?? 0) > (degree.get(hub.id) ?? hub.degree ?? 0)) {
-			communityHubs.set(community, node);
-		}
-	}
-	const maxWeight = Math.max(...uniqueEdges.filter((edge) => edge.type === "link").map((edge) => edge.weight ?? 1), 1);
-	const nodeIds = new Set(nodes.map((n) => n.id));
-	const nodeCommunities = new Map(nodes.map((node) => [node.id, node.community ?? 0]));
-	const seedPositions = buildCommunitySeedPositions(nodes);
-	const els: ElementDefinition[] = nodes.map((n) => {
-		const nodeDegree = degree.get(n.id) ?? n.degree ?? 0;
-		const fullLabel = n.title || n.id;
-		const showLabel = n.type === "analysis" || nodeDegree >= labelThreshold
-			|| communityHubs.get(n.community ?? 0)?.id === n.id;
-		const seed = seedPositions.get(n.id) ?? { x: 0, y: 0 };
-		const category = graphCategory(n.type);
-		return {
-			data: {
-				id: n.id,
-				label: showLabel ? truncateLabel(fullLabel) : "",
-				fullLabel,
-				type: category,
-				typeColor: TYPE_COLORS[category] ?? TYPE_COLORS.tag,
-				communityColor: communityColor(n),
-				color: TYPE_COLORS[category] ?? TYPE_COLORS.tag,
-				community: n.community ?? 0,
-				degree: nodeDegree,
-				size: 10 + Math.min(20, Math.sqrt(nodeDegree) * 3.5),
-				seedX: seed.x,
-				seedY: seed.y,
-			},
-			position: seed,
-		};
-	});
-	for (const e of uniqueEdges) {
-		if (!nodeIds.has(e.source) || !nodeIds.has(e.target)) continue;
-		const normalizedWeight = e.type === "tag" ? 0 : Math.min(1, (e.weight ?? 1) / maxWeight);
-		const sameCommunity = e.type === "link"
-			&& nodeCommunities.get(e.source) === nodeCommunities.get(e.target);
-		// Keep edges clearly readable on both light and dark canvases (previous 0.035 opacity + 0.15px width was invisible).
-		const baseOpacity = e.type === "tag" ? 0.2 : 0.28 + Math.pow(normalizedWeight, 1.2) * 0.4;
-		const communityEdgeOpacity = sameCommunity ? baseOpacity : Math.max(0.15, baseOpacity * 0.55);
-		const endpoints = e.type === "link" ? [e.source, e.target].sort() : [e.source, e.target];
-		els.push({
-			data: {
-				id: `${endpoints[0]}__${endpoints[1]}__${e.type}`,
-				source: e.source,
-				target: e.target,
-				edgeType: e.type,
-				weight: e.weight ?? 1,
-				normalizedWeight,
-				sameCommunity,
-				edgeWidth: e.type === "tag" ? 0.85 : 0.95 + Math.pow(normalizedWeight, 1.2) * 1.35,
-				edgeOpacity: communityEdgeOpacity,
-				communityEdgeOpacity,
-				typeEdgeOpacity: baseOpacity,
-			},
-		});
-	}
-	return els;
-}
-
-function syncSimulation(cy: Core, sim: ForceSimulation, mode: GraphColorMode): cytoscape.NodeSingular[] {
-	const cyNodes: cytoscape.NodeSingular[] = [];
-	const simNodes: SimNode[] = [];
-	const indexById = new Map<string, number>();
-	cy.nodes(":visible").forEach((node) => {
-		const pos = node.position();
-		indexById.set(node.id(), simNodes.length);
-		cyNodes.push(node);
-		simNodes.push({
-			id: node.id(),
-			x: pos.x,
-			y: pos.y,
-			vx: 0,
-			vy: 0,
-			radius: (Number(node.data("size")) || 14) / 2,
-			fixed: node.grabbed(),
-			group: Number(node.data("community")) || 0,
-		});
-	});
-
-	const degree = new Map<number, number>();
-	const rawLinks: { source: number; target: number; tag: boolean; weight: number }[] = [];
-	cy.edges(":visible").forEach((edge) => {
-		const source = indexById.get(edge.source().id());
-		const target = indexById.get(edge.target().id());
-		if (source === undefined || target === undefined || source === target) return;
-		degree.set(source, (degree.get(source) ?? 0) + 1);
-		degree.set(target, (degree.get(target) ?? 0) + 1);
-		rawLinks.push({
-			source,
-			target,
-			tag: edge.data("edgeType") === "tag",
-			weight: Number(edge.data("normalizedWeight")) || 0,
-		});
-	});
-	const links: SimLink[] = rawLinks.map((link) => {
-		const minDegree = Math.max(1, Math.min(degree.get(link.source) ?? 1, degree.get(link.target) ?? 1));
-		const strength = Math.min(0.42, (link.tag ? 0.18 : 0.62) / minDegree + 0.035);
-		return {
-			source: link.source,
-			target: link.target,
-			length: link.tag ? 280 : 155 + (1 - link.weight) * 105,
-			strength,
-		};
-	});
-
-	sim.setGraph(simNodes, links);
-	sim.options.groupStrength = mode === "community" ? 0.025 : 0;
-	if (simNodes.length > 0) {
-		let cx = 0;
-		let cyy = 0;
-		for (const node of simNodes) {
-			cx += node.x;
-			cyy += node.y;
-		}
-		sim.setCenter(cx / simNodes.length, cyy / simNodes.length);
-	}
-	return cyNodes;
-}
-
-function applySimPositions(cy: Core, sim: ForceSimulation, cyNodes: cytoscape.NodeSingular[]): void {
-	cy.batch(() => {
-		for (let i = 0; i < cyNodes.length; i++) {
-			const simNode = sim.getNode(cyNodes[i].id());
-			if (!simNode || simNode.fixed) continue;
-			cyNodes[i].position({ x: simNode.x, y: simNode.y });
-		}
-	});
-}
-
-function applySearchHighlight(cy: Core, searchQuery: string, highlight: Set<string>): void {
-	cy.elements().removeClass("dim").removeClass("hl").removeClass("focus");
-	if (!searchQuery || highlight.size === 0) return;
-	cy.nodes(":visible").forEach((n) => {
-		if (highlight.has(n.id())) {
-			n.addClass("hl");
-		} else {
-			n.addClass("dim");
-		}
-	});
-	cy.edges(":visible").addClass("dim");
-}
-
-interface CytoscapeRendererLike {
-	destroyed?: boolean;
-	requestedFrame?: boolean;
-	renderOptions?: unknown;
-	render?: (options?: unknown) => void;
-}
-
-interface CytoscapeInternal {
-	headless?: () => boolean;
-	batching?: () => boolean;
-	renderer?: () => CytoscapeRendererLike | null;
-}
-
-function flushPendingGraphRender(cy: Core): void {
-	const internal = cy as unknown as CytoscapeInternal;
-	if (internal.headless?.() || internal.batching?.()) return;
-	const renderer = internal.renderer?.();
-	if (!renderer || renderer.destroyed || !renderer.requestedFrame || typeof renderer.render !== "function") {
-		return;
-	}
-	renderer.requestedFrame = false;
-	renderer.render(renderer.renderOptions);
-}
 
 export interface GraphViewProps {
 	/** When false (another Notebook tab is active), pause rAF ticks without destroying Cytoscape. */
@@ -396,18 +46,22 @@ export interface GraphViewProps {
 
 export function GraphView({ active = true, headerActionsHost = null }: GraphViewProps = {}) {
 	const { t } = useTranslation();
-	const state = useStoreSnapshot(
-		notebookStore,
-		() => ({
-			nodes: notebookStore.nodes,
-			edges: notebookStore.edges,
-			isLoading: notebookStore.isLoadingGraph,
-			selectedNodeId: notebookStore.selectedNodeId,
-			searchQuery: notebookStore.searchQuery,
-			highlight: notebookStore.highlightSet,
-			communities: notebookStore.communities,
-		}),
-		active,
+	// Always keep store references stable across tab switches so toggling
+	// `active` pauses/resumes rAF ticks without clearing `elements` and
+	// destroying/rebuilding the Cytoscape instance.
+	const state = useNotebookStore(
+		useShallow((s) => ({
+			nodes: s.nodes,
+			edges: s.edges,
+			isLoading: s.isLoadingGraph,
+			selectedNodeId: s.selectedNodeId,
+			searchQuery: s.searchQuery,
+			communities: s.communities,
+		})),
+	);
+	const highlight = useMemo(
+		() => computeNotebookHighlightSet(state.nodes, state.searchQuery),
+		[state.nodes, state.searchQuery],
 	);
 
 	const containerRef = useRef<HTMLDivElement | null>(null);
@@ -416,13 +70,13 @@ export function GraphView({ active = true, headerActionsHost = null }: GraphView
 	if (!simRef.current) simRef.current = new ForceSimulation();
 	const simNodesRef = useRef<cytoscape.NodeSingular[]>([]);
 	const rafRef = useRef<number | null>(null);
-	const pendingDefaultViewRef = useRef(false);
+	const followViewRef = useRef<(() => void) | null>(null);
 	const activeRef = useRef(active);
 	activeRef.current = active;
 	const selectedNodeIdRef = useRef(state.selectedNodeId);
 	selectedNodeIdRef.current = state.selectedNodeId;
-	const searchRef = useRef({ query: state.searchQuery, highlight: state.highlight });
-	searchRef.current = { query: state.searchQuery, highlight: state.highlight };
+	const searchRef = useRef({ query: state.searchQuery, highlight });
+	searchRef.current = { query: state.searchQuery, highlight };
 
 	const [visibleCategories, setVisibleCategories] = useState<Set<GraphNodeCategory>>(
 		() => new Set(DEFAULT_VISIBLE_GRAPH_CATEGORIES),
@@ -509,25 +163,26 @@ export function GraphView({ active = true, headerActionsHost = null }: GraphView
 		};
 
 		cy.on("dragpan scrollzoom pinchzoom tapstart grab", () => {
-			pendingDefaultViewRef.current = false;
+			followViewRef.current = null;
 		});
 
 		// Single click selects the node and keeps the user in the graph so they can
 		// inspect neighbors/tags in the preview card. Double-click opens the page.
 		cy.on("tap", "node", (evt) => {
 			const id = evt.target.id() as string;
-			notebookStore.selectNode(id);
+			useNotebookStore.getState().selectNode(id);
 			if (coarsePointer) highlightNeighborhood(evt.target as cytoscape.NodeSingular);
 		});
 		cy.on("dbltap", "node", (evt) => {
 			const id = evt.target.id() as string;
-			const node = notebookStore.nodes.find((n) => n.id === id);
+			const notebook = useNotebookStore.getState();
+			const node = notebook.nodes.find((n) => n.id === id);
 			if (!node || node.type === "tag") return;
-			void notebookStore.selectPage(id);
+			void notebook.selectPage(id);
 		});
 		cy.on("tap", (evt) => {
 			if (evt.target === cy) {
-				notebookStore.selectNode(null);
+				useNotebookStore.getState().selectNode(null);
 				restoreBaselineHighlight();
 			}
 		});
@@ -543,9 +198,9 @@ export function GraphView({ active = true, headerActionsHost = null }: GraphView
 			if (rafRef.current !== null || !activeRef.current) return;
 			const frame = () => {
 				if (!cyRef.current || !activeRef.current || !sim.running) {
-					if (cyRef.current && activeRef.current && pendingDefaultViewRef.current && !sim.running) {
-						pendingDefaultViewRef.current = false;
-						focusDefaultGraph(cy, selectedNodeIdRef.current);
+					if (cyRef.current && activeRef.current && followViewRef.current && !sim.running) {
+						followViewRef.current();
+						followViewRef.current = null;
 					}
 					rafRef.current = null;
 					return;
@@ -554,9 +209,7 @@ export function GraphView({ active = true, headerActionsHost = null }: GraphView
 				applySimPositions(cy, sim, simNodesRef.current);
 				// Keep the viewport gently following the settling subject so the
 				// final recenter on cooldown does not visibly teleport/jump.
-				if (pendingDefaultViewRef.current) {
-					focusDefaultGraph(cy, selectedNodeIdRef.current);
-				}
+				followViewRef.current?.();
 				rafRef.current = requestAnimationFrame(frame);
 			};
 			rafRef.current = requestAnimationFrame(frame);
@@ -607,7 +260,7 @@ export function GraphView({ active = true, headerActionsHost = null }: GraphView
 				rafRef.current = null;
 			}
 			sim.stop();
-			pendingDefaultViewRef.current = false;
+			followViewRef.current = null;
 			simNodesRef.current = [];
 			cy.destroy();
 			cyRef.current = null;
@@ -658,8 +311,7 @@ export function GraphView({ active = true, headerActionsHost = null }: GraphView
 			}
 		});
 		simNodesRef.current = syncSimulation(cy, sim, colorMode);
-		focusDefaultGraph(cy, selectedNodeIdRef.current);
-		pendingDefaultViewRef.current = true;
+		followViewRef.current = focusDefaultGraph(cy, selectedNodeIdRef.current);
 		sim.reheat(colorMode === "community" ? 0.35 : 0.6);
 		(cy.scratch("innoStartTicking") as (() => void) | undefined)?.();
 	}, [colorMode, elements, visibleCategories]);
@@ -667,42 +319,38 @@ export function GraphView({ active = true, headerActionsHost = null }: GraphView
 	useEffect(() => {
 		const cy = cyRef.current;
 		if (!cy) return;
-		cy.elements().unselect();
-		if (state.selectedNodeId) {
-			const ele = cy.getElementById(state.selectedNodeId);
-			if (ele.nonempty()) {
-				ele.select();
-				if (pendingDefaultViewRef.current) {
-					focusDefaultGraph(cy, state.selectedNodeId);
-				} else {
-					cy.animate({ center: { eles: ele }, duration: 250 });
-				}
-			}
+		cy.elements(":selected").unselect();
+		const selected = state.selectedNodeId ? cy.getElementById(state.selectedNodeId) : null;
+		if (selected?.nonempty()) selected.select();
+		if (followViewRef.current) {
+			followViewRef.current = focusDefaultGraph(cy, state.selectedNodeId);
+		} else if (selected?.nonempty()) {
+			cy.animate({ center: { eles: selected }, duration: 250 });
 		}
-	}, [state.selectedNodeId]);
+	}, [state.selectedNodeId, elements]);
 
 	useEffect(() => {
 		const cy = cyRef.current;
 		if (!cy) return;
-		applySearchHighlight(cy, state.searchQuery, state.highlight);
-	}, [state.searchQuery, state.highlight]);
+		applySearchHighlight(cy, state.searchQuery, highlight);
+	}, [state.searchQuery, highlight, elements, visibleCategories]);
 
 	function fit() {
-		pendingDefaultViewRef.current = false;
+		followViewRef.current = null;
 		cyRef.current?.fit(cyRef.current.elements(":visible"), 32);
 	}
 
 	function resetView() {
 		const cy = cyRef.current;
 		if (!cy) return;
-		focusDefaultGraph(cy, state.selectedNodeId);
-		pendingDefaultViewRef.current = Boolean(simRef.current?.running);
+		const follow = focusDefaultGraph(cy, state.selectedNodeId);
+		followViewRef.current = simRef.current?.running ? follow : null;
 	}
 
 	function zoomBy(factor: number) {
 		const cy = cyRef.current;
 		if (!cy) return;
-		pendingDefaultViewRef.current = false;
+		followViewRef.current = null;
 		const nextZoom = Math.max(cy.minZoom(), Math.min(cy.maxZoom(), cy.zoom() * factor));
 		cy.zoom({
 			level: nextZoom,
@@ -722,8 +370,7 @@ export function GraphView({ active = true, headerActionsHost = null }: GraphView
 			});
 		}
 		simNodesRef.current = syncSimulation(cy, sim, colorMode);
-		focusDefaultGraph(cy, state.selectedNodeId);
-		pendingDefaultViewRef.current = true;
+		followViewRef.current = focusDefaultGraph(cy, state.selectedNodeId);
 		sim.reheat(0.8);
 		(cy.scratch("innoStartTicking") as (() => void) | undefined)?.();
 	}
@@ -939,7 +586,7 @@ export function GraphView({ active = true, headerActionsHost = null }: GraphView
 						shape="pill"
 						aria-label={t("notebook.graph.refresh")}
 						title={t("notebook.graph.refresh")}
-						onClick={() => void notebookStore.loadGraph()}
+						onClick={() => void useNotebookStore.getState().loadGraph()}
 					>
 						<RefreshCw size={13} />
 					</IconButton>
@@ -987,7 +634,7 @@ export function GraphView({ active = true, headerActionsHost = null }: GraphView
 								shape="pill"
 								aria-label={t("common.close", "关闭")}
 								title={t("common.close", "关闭")}
-								onClick={() => notebookStore.selectNode(null)}
+								onClick={() => useNotebookStore.getState().selectNode(null)}
 							>
 								<X size={12} />
 							</IconButton>
@@ -1028,7 +675,7 @@ export function GraphView({ active = true, headerActionsHost = null }: GraphView
 									size="xs"
 									shape="pill"
 									className="shrink-0"
-									onClick={() => void notebookStore.selectPage(selectedNode.id)}
+									onClick={() => void useNotebookStore.getState().selectPage(selectedNode.id)}
 								>
 									{t("notebook.inspector.openPage")}
 								</Button>
@@ -1040,7 +687,7 @@ export function GraphView({ active = true, headerActionsHost = null }: GraphView
 
 			{state.isLoading ? (
 				<div className="absolute inset-0 z-30 flex items-center justify-center bg-[color-mix(in_srgb,var(--inno-chat-bg)_55%,transparent)] text-sm text-[var(--inno-text-muted)]">
-					<Spinner size={16} className="mr-2" />
+					<WorkingLogo className="mr-2" />
 					{t("common.loading")}
 				</div>
 			) : null}

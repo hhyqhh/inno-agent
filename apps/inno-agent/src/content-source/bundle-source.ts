@@ -6,6 +6,12 @@ import { promisify } from "node:util";
 import type { InnoContentHubConfig } from "../config.js";
 import { logger } from "../logger.js";
 import {
+	assertSafeProbeUrl,
+	readBoundedResponseBytes,
+	readBoundedResponseText,
+	safeOutboundFetch,
+} from "../utils/network-safety.js";
+import {
 	isSafeItemName,
 	type ContentCategory,
 	type ListOpts,
@@ -18,26 +24,60 @@ const INDEX_FETCH_TIMEOUT_MS = 30_000;
 const BUNDLE_FETCH_TIMEOUT_MS = 60_000;
 const TAR_EXEC_TIMEOUT_MS = 60_000;
 const TAR_MAX_BUFFER_BYTES = 10 * 1024 * 1024;
+const MAX_INDEX_RESPONSE_BYTES = 10 * 1024 * 1024;
 const MAX_BUNDLE_DOWNLOAD_BYTES = 100 * 1024 * 1024;
 const MAX_BUNDLE_FILES = 5_000;
 const MAX_BUNDLE_BYTES = 500 * 1024 * 1024;
 
 async function validateTarEntriesAsync(tarPath: string): Promise<void> {
-	const { stdout } = await execFileAsync("tar", ["-tvzf", tarPath], {
-		encoding: "utf-8",
+	const execOpts = {
+		encoding: "utf-8" as const,
 		timeout: TAR_EXEC_TIMEOUT_MS,
 		maxBuffer: TAR_MAX_BUFFER_BYTES,
-	});
+	};
+	const [{ stdout: nameStdout }, { stdout: detailStdout }] = await Promise.all([
+		execFileAsync("tar", ["-tzf", tarPath], execOpts),
+		execFileAsync("tar", ["-tvzf", tarPath], execOpts),
+	]);
+
+	let nameCount = 0;
+	for (const rawLine of nameStdout.split(/\r?\n/)) {
+		const entry = rawLine.trim();
+		if (!entry) continue;
+		if (
+			entry.startsWith("/")
+			|| entry.startsWith("\\")
+			|| /^[A-Za-z]:/.test(entry)
+			|| entry.includes("\\")
+			|| entry.split("/").some((segment) => segment === "..")
+		) {
+			throw new Error(`Unsafe bundle archive entry path: ${entry}`);
+		}
+		nameCount += 1;
+		if (nameCount > MAX_BUNDLE_FILES) {
+			throw new Error(`Bundle archive exceeds maximum entry count (${MAX_BUNDLE_FILES})`);
+		}
+	}
+
 	let count = 0;
-	for (const rawLine of stdout.split(/\r?\n/)) {
+	let totalBytes = 0;
+	for (const rawLine of detailStdout.split(/\r?\n/)) {
 		const trimmed = rawLine.trim();
 		if (!trimmed) continue;
 		const typeChar = trimmed[0];
 		if (typeChar !== "-" && typeChar !== "d") {
 			throw new Error(`Unsafe bundle archive entry type: ${typeChar}`);
 		}
-		if (/(?:^|[\s/])\.\.(?:\/|$)/.test(trimmed) || trimmed.includes(" -> ")) {
-			throw new Error("Unsafe bundle archive path traversal");
+		if (/(?:^|[\s/])\.\.(?:\/|$)/.test(trimmed) || trimmed.includes(" -> ") || trimmed.includes(" link to ")) {
+			throw new Error("Unsafe bundle archive path traversal or link entry");
+		}
+		// Parse size column from GNU (`perms owner/group size ...`) or BSD (`perms links owner group size ...`) `tar -tv` output.
+		const sizeMatch = /^[-d]\S+\s+(?:\d+\s+\S+\s+\S+|\S+)\s+(\d+)\s+/.exec(trimmed);
+		if (sizeMatch) {
+			totalBytes += Number.parseInt(sizeMatch[1], 10);
+			if (totalBytes > MAX_BUNDLE_BYTES) {
+				throw new Error("Bundle archive exceeds extracted file/size limits");
+			}
 		}
 		count += 1;
 		if (count > MAX_BUNDLE_FILES) {
@@ -59,11 +99,16 @@ async function assertExtractedBundleSafeAsync(
 		if (info.isDirectory()) {
 			await assertExtractedBundleSafeAsync(fullPath, totals);
 		} else if (info.isFile()) {
+			if (info.nlink > 1) {
+				throw new Error(`Unsafe bundle entry: hard links are not allowed (${entry.name})`);
+			}
 			totals.files += 1;
 			totals.bytes += info.size;
 			if (totals.files > MAX_BUNDLE_FILES || totals.bytes > MAX_BUNDLE_BYTES) {
 				throw new Error("Bundle archive exceeds extracted file/size limits");
 			}
+		} else {
+			throw new Error(`Unsafe bundle entry: unsupported file type (${entry.name})`);
 		}
 	}
 }
@@ -134,14 +179,19 @@ export class BundleServiceSource implements RemoteContentSource {
 		if (!forceRefresh && this.indexCache && now - this.indexCache.fetchedAt < INDEX_CACHE_TTL_MS) {
 			return this.indexCache.index;
 		}
-		const res = await fetch(`${this.base}/index.json`, {
-			headers: this.headers(),
-			signal: AbortSignal.timeout(INDEX_FETCH_TIMEOUT_MS),
-		});
+		assertSafeProbeUrl(this.base, "contentHub.baseUrl");
+		const res = await safeOutboundFetch(
+			`${this.base}/index.json`,
+			{
+				headers: this.headers(),
+				signal: AbortSignal.timeout(INDEX_FETCH_TIMEOUT_MS),
+			},
+			{ policy: "probe", label: "contentHub.baseUrl" },
+		);
 		if (!res.ok) {
 			throw new Error(`Bundle service index request failed (${res.status} ${res.statusText})`);
 		}
-		const body = await res.text();
+		const body = await readBoundedResponseText(res, MAX_INDEX_RESPONSE_BYTES);
 		const index = JSON.parse(body) as BundleIndex;
 		this.indexCache = { index, fetchedAt: now };
 		return index;
@@ -173,22 +223,20 @@ export class BundleServiceSource implements RemoteContentSource {
 
 	async downloadItem(category: ContentCategory, name: string, targetDir: string): Promise<void> {
 		if (!isSafeItemName(name)) throw new Error(`Invalid item name: ${name}`);
+		assertSafeProbeUrl(this.base, "contentHub.baseUrl");
 		const url = `${this.base}/${category}/${encodeURIComponent(name)}.tar.gz`;
-		const res = await fetch(url, {
-			headers: this.headers(),
-			signal: AbortSignal.timeout(BUNDLE_FETCH_TIMEOUT_MS),
-		});
+		const res = await safeOutboundFetch(
+			url,
+			{
+				headers: this.headers(),
+				signal: AbortSignal.timeout(BUNDLE_FETCH_TIMEOUT_MS),
+			},
+			{ policy: "probe", label: "contentHub.baseUrl" },
+		);
 		if (!res.ok) {
 			throw new Error(`Failed to download ${category}/${name} (${res.status} ${res.statusText})`);
 		}
-		const contentLength = Number.parseInt(res.headers.get("content-length") ?? "", 10);
-		if (Number.isFinite(contentLength) && contentLength > MAX_BUNDLE_DOWNLOAD_BYTES) {
-			throw new Error(`Bundle archive exceeds maximum size (${MAX_BUNDLE_DOWNLOAD_BYTES} bytes)`);
-		}
-		const buf = Buffer.from(await res.arrayBuffer());
-		if (buf.length > MAX_BUNDLE_DOWNLOAD_BYTES) {
-			throw new Error(`Bundle archive exceeds maximum size (${MAX_BUNDLE_DOWNLOAD_BYTES} bytes)`);
-		}
+		const buf = Buffer.from(await readBoundedResponseBytes(res, MAX_BUNDLE_DOWNLOAD_BYTES));
 		const tmpRoot = join(tmpdir(), `inno-bundle-${Date.now()}-${Math.random().toString(36).slice(2)}`);
 		const tarPath = join(tmpRoot, "item.tar.gz");
 		const extractDir = join(tmpRoot, "extract");

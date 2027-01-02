@@ -1,9 +1,14 @@
-import type { IncomingMessage as HttpReq, ServerResponse } from "node:http";
+import { resolve } from "node:path";
 import {
+	getGenerativeUiCapabilities,
 	isCodemodeEnabled,
 	isComputerUseEnabled,
+	isGenerativeUiEnabled,
 	type InnoConfig,
+	type ResolvedGenerativeUiCapabilities,
 } from "../../config.js";
+import { getAgentExecutor, type ExecutionMode } from "../../agent/executor.js";
+import { GENERATIVE_UI_TOOL_NAMES } from "../../agent/generative-ui-tools.js";
 import type { ConfigStore } from "../config-store.js";
 import {
 	inspectOfficeEngine,
@@ -20,11 +25,15 @@ import {
 	type LibreOfficeInstallProgress,
 } from "../../office/libreoffice-installer.js";
 import type { RuntimePaths } from "../../runtime.js";
-import { json, matchRoute, readBody } from "../http-helpers.js";
+import { resolveContainedPathAsync } from "../../utils/path-safety.js";
+import type { WorkspaceRegistry } from "../../workspace/workspace-registry.js";
+import { honoJson, parseOptionalObjectBody, parseHonoValidatedBody, type HttpApp } from "../hono-helpers.js";
+import { JsonObjectSchema } from "../route-schemas.js";
+import { openSse } from "../sse.js";
 
-export type PluginCategory = "office" | "agent";
-export type PluginActivation = "immediate" | "restart";
-export type PluginRuntimeKind = "local-engine" | "builtin-editor" | "agent-extension";
+type PluginCategory = "office" | "agent";
+type PluginActivation = "immediate" | "session-reload" | "restart";
+type PluginRuntimeKind = "local-engine" | "builtin-editor" | "agent-extension";
 
 export type PluginId =
 	| "office-engine"
@@ -32,9 +41,10 @@ export type PluginId =
 	| "xlsx-editor"
 	| "pptx-editor"
 	| "computer-use"
-	| "codemode";
+	| "codemode"
+	| "generative-ui";
 
-export interface PluginSourceMeta {
+interface PluginSourceMeta {
 	/** Upstream project or npm package name. */
 	project: string;
 	/** Author or maintaining organization. */
@@ -47,12 +57,12 @@ export interface PluginSourceMeta {
 	version?: string;
 }
 
-export interface PluginDescriptor {
+interface PluginDescriptor {
 	id: PluginId;
 	category: PluginCategory;
 	runtimeKind: PluginRuntimeKind;
 	enabled: boolean;
-	/** True only when a restart-scoped plugin's persisted state differs from the running process baseline. */
+	/** True when a restart-scoped plugin requires a full process restart (`in-process` mode). */
 	restartRequired: boolean;
 	activation: PluginActivation;
 	tools: string[];
@@ -65,6 +75,7 @@ export interface PluginDescriptor {
 		officeInstallProgress?: LibreOfficeInstallProgress;
 		computerUseExplicit?: boolean | null;
 		isDesktop?: boolean;
+		generativeUiCapabilities?: ResolvedGenerativeUiCapabilities;
 	};
 }
 
@@ -77,6 +88,33 @@ export interface PluginsRouteContext {
 	paths: RuntimePaths;
 	configStore: ConfigStore;
 	scheduleSkillsReload: () => void;
+	getExecutionMode?: () => ExecutionMode;
+	workspaceRegistry?: WorkspaceRegistry;
+}
+
+async function isForbiddenOfficeEnginePath(
+	candidatePath: string,
+	paths: RuntimePaths,
+	workspaceRegistry?: WorkspaceRegistry,
+): Promise<boolean> {
+	const roots = new Set<string>();
+	if (paths.workspaceDir) roots.add(paths.workspaceDir);
+	if (paths.dataDir) roots.add(paths.dataDir);
+	if (workspaceRegistry) {
+		try {
+			for (const ws of await workspaceRegistry.listWorkspacesAsync()) {
+				const dir = await workspaceRegistry.resolveWorkspaceDirAsync(ws);
+				if (dir) roots.add(dir);
+			}
+		} catch {
+			// Best-effort workspace root enumeration.
+		}
+	}
+	const resolvedCandidate = resolve(candidatePath);
+	for (const root of roots) {
+		if (await resolveContainedPathAsync(root, resolvedCandidate)) return true;
+	}
+	return false;
 }
 
 const VALID_PLUGIN_IDS = new Set<PluginId>([
@@ -86,6 +124,7 @@ const VALID_PLUGIN_IDS = new Set<PluginId>([
 	"pptx-editor",
 	"computer-use",
 	"codemode",
+	"generative-ui",
 ]);
 
 function isPluginId(value: string): value is PluginId {
@@ -118,12 +157,20 @@ export function resetPluginRuntimeBaselineForTest(): void {
 	runtimeBaseline = null;
 }
 
-export async function buildPluginsOverview(config: InnoConfig): Promise<PluginsOverviewResponse> {
+async function buildPluginsOverview(
+	config: InnoConfig,
+	options?: { executionMode?: ExecutionMode },
+): Promise<PluginsOverviewResponse> {
 	const officeInspection = await inspectOfficeEngine();
 	if (!runtimeBaseline) {
 		runtimeBaseline = resolveRestartScopedStates(config);
 	}
 	const currentRestartStates = resolveRestartScopedStates(config);
+	const executionMode = options?.executionMode ?? getAgentExecutor().mode;
+	const usesWorkerPoolReload = executionMode === "worker-pool";
+	const extensionActivation: PluginActivation = usesWorkerPoolReload ? "session-reload" : "restart";
+	const needsRestart = (id: RestartScopedPluginId): boolean =>
+		usesWorkerPoolReload ? false : currentRestartStates[id] !== runtimeBaseline![id];
 
 	const plugins: PluginDescriptor[] = [
 		{
@@ -131,8 +178,8 @@ export async function buildPluginsOverview(config: InnoConfig): Promise<PluginsO
 			category: "office",
 			runtimeKind: "local-engine",
 			enabled: currentRestartStates["office-engine"],
-			restartRequired: currentRestartStates["office-engine"] !== runtimeBaseline["office-engine"],
-			activation: "restart",
+			restartRequired: needsRestart("office-engine"),
+			activation: extensionActivation,
 			tools: [
 				"office_engine_status",
 				"office_create_document",
@@ -211,8 +258,8 @@ export async function buildPluginsOverview(config: InnoConfig): Promise<PluginsO
 			category: "agent",
 			runtimeKind: "agent-extension",
 			enabled: currentRestartStates["computer-use"],
-			restartRequired: currentRestartStates["computer-use"] !== runtimeBaseline["computer-use"],
-			activation: "restart",
+			restartRequired: needsRestart("computer-use"),
+			activation: extensionActivation,
 			tools: ["find_roots", "observe_ui", "search_ui", "act_ui"],
 			surfaces: [],
 			source: {
@@ -232,8 +279,8 @@ export async function buildPluginsOverview(config: InnoConfig): Promise<PluginsO
 			category: "agent",
 			runtimeKind: "agent-extension",
 			enabled: currentRestartStates.codemode,
-			restartRequired: currentRestartStates.codemode !== runtimeBaseline.codemode,
-			activation: "restart",
+			restartRequired: needsRestart("codemode"),
+			activation: extensionActivation,
 			tools: ["codemode"],
 			surfaces: [],
 			source: {
@@ -242,6 +289,27 @@ export async function buildPluginsOverview(config: InnoConfig): Promise<PluginsO
 				website: "https://github.com/earendil-works/pi",
 				license: "MIT",
 				version: "1.7.0",
+			},
+		},
+		{
+			id: "generative-ui",
+			category: "agent",
+			runtimeKind: "agent-extension",
+			enabled: isGenerativeUiEnabled(config),
+			// Read from config on every turn, so no reload is needed.
+			restartRequired: false,
+			activation: "immediate",
+			tools: [...GENERATIVE_UI_TOOL_NAMES],
+			surfaces: ["openui-tool-card", "openui-lang-fence"],
+			source: {
+				project: "OpenUI (@openuidev/intelligent-ui-library)",
+				author: "Thesys",
+				website: "https://github.com/thesysdev/openui",
+				license: "MIT",
+				version: "0.0.8",
+			},
+			config: {
+				generativeUiCapabilities: getGenerativeUiCapabilities(config),
 			},
 		},
 	];
@@ -257,127 +325,79 @@ export async function buildPluginsOverview(config: InnoConfig): Promise<PluginsO
  * LibreOffice), and unified persistence to config.plugins via the shared
  * single-writer saveConfig path.
  */
-export async function handlePluginsRoutes(
-	req: HttpReq,
-	res: ServerResponse,
-	method: string,
-	url: string,
-	ctx: PluginsRouteContext,
-): Promise<boolean> {
+export function registerPluginsRoutes(app: HttpApp, ctx: PluginsRouteContext) {
 	const { paths, configStore } = ctx;
+	const resolveMode = (): ExecutionMode => ctx.getExecutionMode?.() ?? getAgentExecutor().mode;
 	const applyConfigUpdate = (
 		updater: (current: InnoConfig) => InnoConfig | void,
 	): Promise<InnoConfig> => configStore.mutate(updater);
 
-	const pathname = url.split("?", 1)[0];
+	app.get("/api/plugins", async (c) => {
+		return honoJson(c, 200, await buildPluginsOverview(configStore.get(), { executionMode: resolveMode() }));
+	});
 
-	if (method === "GET" && pathname === "/api/plugins") {
-		const overview = await buildPluginsOverview(configStore.get());
-		json(res, 200, overview);
-		return true;
-	}
-
-	if (method === "POST" && pathname === "/api/plugins/office-engine/check") {
-		const body = (await readBody(req).catch(() => ({}))) as Record<string, unknown>;
+	app.post("/api/plugins/office-engine/check", async (c) => {
+		const body = await parseOptionalObjectBody(c);
 		const candidatePath = typeof body.path === "string" ? body.path.trim() : undefined;
-		const inspection = await inspectOfficeEngine(candidatePath);
-		json(res, 200, { inspection });
-		return true;
-	}
-
-	if (method === "POST" && pathname === "/api/plugins/office-engine/install") {
-		const progress = startLibreOfficeInstall(paths.dataDir);
-		json(res, 200, { progress });
-		return true;
-	}
-
-	if (method === "POST" && pathname === "/api/plugins/office-engine/install/cancel") {
-		const cancelled = cancelLibreOfficeInstall();
-		json(res, 200, { cancelled, progress: getLibreOfficeInstallProgress() });
-		return true;
-	}
-
-	if (method === "DELETE" && pathname === "/api/plugins/office-engine/managed") {
-		await uninstallManagedLibreOffice(paths.dataDir);
-		const overview = await buildPluginsOverview(configStore.get());
-		json(res, 200, { overview });
-		return true;
-	}
-
-	if (method === "GET" && pathname === "/api/plugins/office-engine/install/stream") {
-		res.writeHead(200, {
-			"Content-Type": "text/event-stream; charset=utf-8",
-			"Cache-Control": "no-cache, no-transform",
-			Connection: "keep-alive",
-		});
-
-		let closed = false;
-		let unsubscribe: (() => void) | null = null;
-		const cleanup = () => {
-			if (closed) return;
-			closed = true;
-			clearInterval(heartbeat);
-			unsubscribe?.();
-			unsubscribe = null;
-		};
-		const safeWrite = (chunk: string): boolean => {
-			if (closed || res.writableEnded || res.destroyed) return false;
-			try {
-				res.write(chunk);
-				return true;
-			} catch {
-				cleanup();
-				return false;
-			}
-		};
-		const heartbeat = setInterval(() => {
-			safeWrite(": ping\n\n");
-		}, 20_000);
-
-		res.on("close", cleanup);
-		res.on("error", cleanup);
-
-		const sendEvent = (event: string, data: unknown) => {
-			safeWrite(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
-		};
-
-		const handleProgress = (progress: LibreOfficeInstallProgress) => {
-			sendEvent("progress", progress);
-			if (progress.stage === "done" || progress.stage === "cancelled" || progress.stage === "error") {
-				void buildPluginsOverview(configStore.get())
-					.then((overview) => {
-						sendEvent("complete", { progress, overview });
-					})
-					.catch(() => {
-						sendEvent("complete", { progress });
-					})
-					.finally(() => {
-						cleanup();
-						if (!res.writableEnded && !res.destroyed) {
-							try { res.end(); } catch { /* stream already closed */ }
-						}
-					});
-			}
-		};
-
-		unsubscribe = subscribeLibreOfficeInstall(handleProgress);
-		// Emit initial snapshot immediately so reconnecting clients sync right away.
-		handleProgress(getLibreOfficeInstallProgress());
-		return true;
-	}
-
-	const pluginMatch = matchRoute("PUT", method, url, "/api/plugins/:id");
-	if (pluginMatch) {
-		const id = pluginMatch.id;
-		if (!isPluginId(id)) {
-			json(res, 404, { error: "Unknown plugin" });
-			return true;
+		if (candidatePath && await isForbiddenOfficeEnginePath(candidatePath, paths, ctx.workspaceRegistry)) {
+			return honoJson(c, 400, { error: "Office engine path must not point inside workspace or data directories" });
 		}
-		const body = (await readBody(req)) as Record<string, unknown>;
+		return honoJson(c, 200, { inspection: await inspectOfficeEngine(candidatePath) });
+	});
+
+	app.post("/api/plugins/office-engine/install", (c) => {
+		return honoJson(c, 200, { progress: startLibreOfficeInstall(paths.dataDir) });
+	});
+
+	app.post("/api/plugins/office-engine/install/cancel", (c) => {
+		const cancelled = cancelLibreOfficeInstall();
+		return honoJson(c, 200, { cancelled, progress: getLibreOfficeInstallProgress() });
+	});
+
+	app.get("/api/plugins/office-engine/install/stream", (c) => {
+		const stream = openSse(c, "install");
+		if (stream.closed) return stream.response;
+
+		let completing = false;
+		const complete = async (progress: LibreOfficeInstallProgress) => {
+			let overview: PluginsOverviewResponse | undefined;
+			try {
+				overview = await buildPluginsOverview(configStore.get(), { executionMode: resolveMode() });
+			} catch {
+				// The installer result remains useful even if engine inspection fails.
+			}
+			if (stream.closed) return;
+			stream.send({ progress, overview }, "complete");
+			stream.finish();
+		};
+		const handleProgress = (progress: LibreOfficeInstallProgress) => {
+			if (completing || !stream.send(progress, "progress")) return;
+			if (progress.stage === "done" || progress.stage === "cancelled" || progress.stage === "error") {
+				completing = true;
+				void complete(progress);
+			}
+		};
+
+		stream.onClose(subscribeLibreOfficeInstall(handleProgress));
+		// Reconnecting clients need the current snapshot before the next update.
+		handleProgress(getLibreOfficeInstallProgress());
+		return stream.response;
+	});
+
+	app.delete("/api/plugins/office-engine/managed", async (c) => {
+		await uninstallManagedLibreOffice(paths.dataDir);
+		return honoJson(c, 200, {
+			overview: await buildPluginsOverview(configStore.get(), { executionMode: resolveMode() }),
+		});
+	});
+
+	app.put("/api/plugins/:id", async (c) => {
+		const id = c.req.param("id");
+		if (!isPluginId(id)) return honoJson(c, 404, { error: "Unknown plugin" });
+		const body = await parseHonoValidatedBody(c, JsonObjectSchema);
 		const hasEnabled = body.enabled !== undefined;
 		if (hasEnabled && typeof body.enabled !== "boolean") {
-			json(res, 400, { error: "enabled must be a boolean" });
-			return true;
+			return honoJson(c, 400, { error: "enabled must be a boolean" });
 		}
 
 		let officePathUpdate: { kind: "clear" } | { kind: "set"; path: string } | null = null;
@@ -386,24 +406,43 @@ export async function handlePluginsRoutes(
 				officePathUpdate = { kind: "clear" };
 			} else if (typeof body.path === "string") {
 				const trimmed = body.path.trim();
+				if (await isForbiddenOfficeEnginePath(trimmed, paths, ctx.workspaceRegistry)) {
+					return honoJson(c, 400, { error: "Office engine path must not point inside workspace or data directories" });
+				}
 				const inspection = await inspectOfficeEngine(trimmed);
 				if (inspection.status !== "available") {
-					json(res, 400, {
+					return honoJson(c, 400, {
 						error: inspection.reason === "version_26_8_0_regression"
 							? "LibreOffice 26.8.0 has a known CJK layout regression; please install 26.8.1 or newer"
 							: "Executable soffice binary not found or failed version check at the specified path",
 						inspection,
 					});
-					return true;
 				}
 				officePathUpdate = { kind: "set", path: trimmed };
 			} else {
-				json(res, 400, { error: "path must be a string or null" });
-				return true;
+				return honoJson(c, 400, { error: "path must be a string or null" });
 			}
 		}
 
-		const configChanged = hasEnabled || officePathUpdate !== null;
+		let generativeUiCapabilitiesUpdate: Partial<ResolvedGenerativeUiCapabilities> | null = null;
+		if (id === "generative-ui" && body.capabilities !== undefined) {
+			if (!body.capabilities || typeof body.capabilities !== "object" || Array.isArray(body.capabilities)) {
+				return honoJson(c, 400, { error: "capabilities must be an object" });
+			}
+			const parsedCaps: Partial<ResolvedGenerativeUiCapabilities> = {};
+			for (const [key, value] of Object.entries(body.capabilities as Record<string, unknown>)) {
+				if (key !== "htmlView" && key !== "externalMedia" && key !== "forms") {
+					return honoJson(c, 400, { error: `Unknown generative-ui capability: ${key}` });
+				}
+				if (typeof value !== "boolean") {
+					return honoJson(c, 400, { error: `capabilities.${key} must be a boolean` });
+				}
+				parsedCaps[key] = value;
+			}
+			generativeUiCapabilitiesUpdate = parsedCaps;
+		}
+
+		const configChanged = hasEnabled || officePathUpdate !== null || generativeUiCapabilitiesUpdate !== null;
 		let latestConfig = configStore.get();
 		if (configChanged) {
 			// Apply plugin mutations onto the freshest config *after* async validation
@@ -434,18 +473,27 @@ export async function handlePluginsRoutes(
 					case "codemode":
 						if (hasEnabled) nextPlugins.codemode = { ...nextPlugins.codemode, enabled: body.enabled as boolean };
 						break;
-				}
+					case "generative-ui": {
+						const prevGenUi = nextPlugins.generativeUi;
+						const nextGenUi = {
+							...prevGenUi,
+							...(hasEnabled ? { enabled: body.enabled as boolean } : {}),
+							...(generativeUiCapabilitiesUpdate
+								? { capabilities: { ...prevGenUi?.capabilities, ...generativeUiCapabilitiesUpdate } }
+								: {}),
+						};
+						nextPlugins.generativeUi = nextGenUi;
+						break;
+					}
+					}
 				return { ...current, plugins: nextPlugins };
 			});
 			if (officePathUpdate?.kind === "clear") setConfiguredLibreOfficePath(null);
 			else if (officePathUpdate?.kind === "set") setConfiguredLibreOfficePath(officePathUpdate.path);
 		}
 
-		const overview = await buildPluginsOverview(latestConfig);
+		const overview = await buildPluginsOverview(latestConfig, { executionMode: resolveMode() });
 		const updated = overview.plugins.find((p) => p.id === id);
-		json(res, 200, { plugin: updated, overview });
-		return true;
-	}
-
-	return false;
+		return honoJson(c, 200, { plugin: updated, overview });
+	});
 }

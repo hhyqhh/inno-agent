@@ -1,16 +1,17 @@
 import * as Lark from "@larksuiteoapi/node-sdk";
 import { basename, join } from "node:path";
-import { mkdirSync } from "node:fs";
-import { readFile } from "node:fs/promises";
+import { createWriteStream, mkdirSync } from "node:fs";
+import { readFile, stat, unlink } from "node:fs/promises";
 import type { RealtimeChatChannel, MessageHandler, StreamingReplyChannel, StreamingReplyHandle, ChannelStreamEvent } from "../channel.js";
 import type { IncomingMessage, PushTarget, MessageAttachment } from "../types.js";
 import type { PersonalChannelConfig } from "../../config.js";
-import { FeishuAPI, type FeishuConfig } from "./feishu-api.js";
+import { FeishuAPI, MAX_FEISHU_FILE_BYTES, type FeishuConfig } from "./feishu-api.js";
 import { createStreamingCardSession } from "./streaming-card.js";
 import { resolveContainedPathAsync } from "../../utils/path-safety.js";
-import { logger } from "../../logger.js";
+import { channelsLogger as logger } from "../../logger.js";
 
 const SUPPORTED_TYPES = new Set(["text", "image", "file", "post"]);
+const MAX_FEISHU_IMAGE_BYTES = 20 * 1024 * 1024;
 
 export class FeishuChannel implements RealtimeChatChannel, StreamingReplyChannel {
 	readonly name = "feishu";
@@ -94,7 +95,7 @@ export class FeishuChannel implements RealtimeChatChannel, StreamingReplyChannel
 				params: { page_size: 20 },
 			});
 			if (resp.code !== 0) {
-				logger.warn({ code: resp.code, msg: resp.msg }, "[feishu] chat.list failed");
+				logger.warn({ code: resp.code, apiMsg: resp.msg }, "[feishu] chat.list failed");
 				return null;
 			}
 			const items = resp.data?.items;
@@ -141,8 +142,10 @@ export class FeishuChannel implements RealtimeChatChannel, StreamingReplyChannel
 			const senderId = ((sender as Record<string, unknown>)?.sender_id as Record<string, unknown>)
 				?.open_id as string | undefined;
 
-			if (this.allowedUserIds && senderId && !this.allowedUserIds.has(senderId)) {
-				logger.debug({ senderId }, "[feishu] ignoring message from non-allowed user");
+			// Fail closed when an allowlist is configured: missing/empty senderId
+			// must never bypass allowedUserIds.
+			if (this.allowedUserIds && (!senderId || !this.allowedUserIds.has(senderId))) {
+				logger.debug({ senderId: senderId ?? null }, "[feishu] ignoring message from non-allowed user");
 				return null;
 			}
 
@@ -220,10 +223,18 @@ export class FeishuChannel implements RealtimeChatChannel, StreamingReplyChannel
 			if (type === "image") {
 				const stream = resp.getReadableStream();
 				const chunks: Buffer[] = [];
+				let totalBytes = 0;
 				for await (const chunk of stream) {
-					chunks.push(Buffer.from(chunk as Uint8Array));
+					const buf = Buffer.from(chunk as Uint8Array);
+					totalBytes += buf.byteLength;
+					if (totalBytes > MAX_FEISHU_IMAGE_BYTES) {
+						(stream as { destroy?: () => void }).destroy?.();
+						logger.warn({ channel: "feishu", fileKey, totalBytes }, "Feishu image exceeds size cap; skipping");
+						return null;
+					}
+					chunks.push(buf);
 				}
-				const buffer = Buffer.concat(chunks);
+				const buffer = Buffer.concat(chunks, totalBytes);
 				const data = buffer.toString("base64");
 
 				return {
@@ -243,24 +254,66 @@ export class FeishuChannel implements RealtimeChatChannel, StreamingReplyChannel
 				logger.warn({ channel: "feishu" }, "rejected unsafe downloaded filename");
 				return null;
 			}
-			await resp.writeFile(filePath);
+			if (typeof resp.getReadableStream === "function") {
+				const stream = resp.getReadableStream();
+				const writer = createWriteStream(filePath);
+				let totalBytes = 0;
+				try {
+					for await (const chunk of stream) {
+						const buf = Buffer.from(chunk as Uint8Array);
+						totalBytes += buf.byteLength;
+						if (totalBytes > MAX_FEISHU_FILE_BYTES) {
+							(stream as { destroy?: () => void }).destroy?.();
+							writer.destroy();
+							await unlink(filePath).catch(() => undefined);
+							logger.warn({ channel: "feishu", fileKey, totalBytes }, "Feishu file exceeds size cap; skipping");
+							return null;
+						}
+						if (!writer.write(buf)) {
+							await new Promise<void>((resolve, reject) => {
+								writer.once("drain", resolve);
+								writer.once("error", reject);
+							});
+						}
+					}
+					await new Promise<void>((resolve, reject) => {
+						writer.end(() => resolve());
+						writer.once("error", reject);
+					});
+				} catch (streamErr) {
+					writer.destroy();
+					await unlink(filePath).catch(() => undefined);
+					throw streamErr;
+				}
+			} else {
+				await resp.writeFile(filePath);
+				const writtenInfo = await stat(filePath).catch(() => null);
+				if (writtenInfo && writtenInfo.size > MAX_FEISHU_FILE_BYTES) {
+					await unlink(filePath).catch(() => undefined);
+					logger.warn({ channel: "feishu", fileKey, totalBytes: writtenInfo.size }, "Feishu file exceeds size cap; skipping");
+					return null;
+				}
+			}
 
 			const ext = safeName.toLowerCase().split(".").pop() ?? "";
 			const imageExts = new Set(["png", "jpg", "jpeg", "gif", "webp", "bmp"]);
 
 			if (imageExts.has(ext)) {
-				const buffer = await readFile(filePath);
-				const mimeMap: Record<string, string> = {
-					png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg",
-					gif: "image/gif", webp: "image/webp", bmp: "image/bmp",
-				};
-				return {
-					type: "image",
-					fileName: safeName,
-					mimeType: mimeMap[ext] ?? "image/png",
-					data: buffer.toString("base64"),
-					filePath,
-				};
+				const fileInfo = await stat(filePath).catch(() => null);
+				if (fileInfo && fileInfo.size <= MAX_FEISHU_IMAGE_BYTES) {
+					const buffer = await readFile(filePath);
+					const mimeMap: Record<string, string> = {
+						png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg",
+						gif: "image/gif", webp: "image/webp", bmp: "image/bmp",
+					};
+					return {
+						type: "image",
+						fileName: safeName,
+						mimeType: mimeMap[ext] ?? "image/png",
+						data: buffer.toString("base64"),
+						filePath,
+					};
+				}
 			}
 
 			return {

@@ -4,8 +4,10 @@ import {
 	DISCLOSURE_TOP_GUTTER_PX,
 	STICK_TO_BOTTOM_THRESHOLD_PX,
 	clampPinToDisclosureAnchor,
+	computeExpandDownScrollTop,
 	distanceFromScrollBottom,
 	findConversationDisclosureAnchorTarget,
+	isUserScrollGestureActive,
 	resolveChatScrollUpdate,
 } from "./chat-scroll.js";
 
@@ -112,6 +114,53 @@ describe("clampPinToDisclosureAnchor", () => {
 	});
 });
 
+describe("computeExpandDownScrollTop", () => {
+	it("keeps scrollTop fixed while the expanded card fits above the bottom clearance", () => {
+		expect(
+			computeExpandDownScrollTop({
+				scrollTop: 600,
+				anchorTopOffset: 120,
+				anchorBottomOffset: 340,
+				minAnchorTopOffset: DISCLOSURE_TOP_GUTTER_PX,
+				visibleBottomOffset: 380,
+			}),
+		).toEqual({
+			scrolled: false,
+			nextScrollTop: 600,
+		});
+	});
+
+	it("scrolls up only by the bottom overflow when the card extends below the clearance", () => {
+		expect(
+			computeExpandDownScrollTop({
+				scrollTop: 600,
+				anchorTopOffset: 180,
+				anchorBottomOffset: 430,
+				minAnchorTopOffset: DISCLOSURE_TOP_GUTTER_PX,
+				visibleBottomOffset: 380,
+			}),
+		).toEqual({
+			scrolled: true,
+			nextScrollTop: 650,
+		});
+	});
+
+	it("clamps upward shift so a taller-than-viewport card keeps its header at the top gutter", () => {
+		expect(
+			computeExpandDownScrollTop({
+				scrollTop: 600,
+				anchorTopOffset: 96,
+				anchorBottomOffset: 620,
+				minAnchorTopOffset: DISCLOSURE_TOP_GUTTER_PX,
+				visibleBottomOffset: 380,
+			}),
+		).toEqual({
+			scrolled: true,
+			nextScrollTop: 680,
+		});
+	});
+});
+
 describe("resolveChatScrollUpdate", () => {
 	it("does not re-pin on non-gesture scroll events after disclosure expansion paused auto-stick", () => {
 		expect(
@@ -171,5 +220,56 @@ describe("resolveChatScrollUpdate", () => {
 
 	it("calculates distance from scroll bottom", () => {
 		expect(distanceFromScrollBottom({ scrollHeight: 1200, scrollTop: 500, clientHeight: 500 })).toBe(200);
+	});
+});
+
+describe("isUserScrollGestureActive", () => {
+	it("suppresses pre-click gestures during and after disclosure expansion", () => {
+		expect(
+			isUserScrollGestureActive({
+				now: 1400,
+				lastGestureAt: 1000,
+				disclosureGestureCutoffAt: 1200,
+				scrollbarDragging: false,
+			}),
+		).toBe(false);
+		expect(
+			isUserScrollGestureActive({
+				now: 1200,
+				lastGestureAt: 1200,
+				disclosureGestureCutoffAt: 1200,
+				scrollbarDragging: false,
+			}),
+		).toBe(false);
+	});
+
+	it("honors post-click scroll gestures and active scrollbar drags immediately", () => {
+		expect(
+			isUserScrollGestureActive({
+				now: 1400,
+				lastGestureAt: 1300,
+				disclosureGestureCutoffAt: 1200,
+				scrollbarDragging: false,
+			}),
+		).toBe(true);
+		expect(
+			isUserScrollGestureActive({
+				now: 1400,
+				lastGestureAt: 0,
+				disclosureGestureCutoffAt: 1200,
+				scrollbarDragging: true,
+			}),
+		).toBe(true);
+	});
+
+	it("expires stale gestures after the gesture window", () => {
+		expect(
+			isUserScrollGestureActive({
+				now: 2500,
+				lastGestureAt: 1300,
+				disclosureGestureCutoffAt: 0,
+				scrollbarDragging: false,
+			}),
+		).toBe(false);
 	});
 });

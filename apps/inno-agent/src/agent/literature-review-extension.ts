@@ -1,5 +1,5 @@
-import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { writeJsonAsync } from "../storage/file-store.js";
 import type { ExtensionAPI, ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { isLiteratureReviewEnabled, type InnoConfig } from "../config.js";
 import type { RuntimePaths } from "../runtime.js";
@@ -8,12 +8,12 @@ import {
 	hasLiteratureReviewEmbedding,
 	isLiteratureReviewRuntimeSupported,
 } from "./literature-review-config.js";
-import { resolvePiAiJitiAliases } from "./web-access-config.js";
+import { getSharedPluginLoader } from "./plugin-loader.js";
 import { loadLiteratureCitationTool } from "./literature-citation-tool.js";
 
-export const LITERATURE_SEARCH_TOOL = "pi-literature-search";
-export const LITERATURE_SELECTION_TOOL = "pi-literature-selection";
-export const LITERATURE_SYNTHESIS_TOOL = "pi-literature-synthesis";
+const LITERATURE_SEARCH_TOOL = "pi-literature-search";
+const LITERATURE_SELECTION_TOOL = "pi-literature-selection";
+const LITERATURE_SYNTHESIS_TOOL = "pi-literature-synthesis";
 
 type LiteraturePaths = Pick<RuntimePaths, "configDir" | "dataDir" | "workspaceDir">;
 type LiteratureModule = (pi: ExtensionAPI) => void | Promise<void>;
@@ -34,7 +34,7 @@ export function upstreamEmbeddingBaseUrl(baseUrl: string | undefined): string {
  * never read an unrelated user-level pi-literature-review config: its default
  * (or an old generateModel entry) could route generation to Ollama.
  */
-export function prepareLiteratureReviewEnvironment(config: InnoConfig, paths: LiteraturePaths): string {
+export async function syncLiteratureReviewConfigAsync(config: InnoConfig, paths: LiteraturePaths): Promise<void> {
 	const literature = config.literatureReview;
 	const embedding = literature?.embedding;
 	const embedBaseUrl = upstreamEmbeddingBaseUrl(embedding?.baseUrl);
@@ -56,11 +56,54 @@ export function prepareLiteratureReviewEnvironment(config: InnoConfig, paths: Li
 			apiKey: embedding?.apiKey || undefined,
 		},
 	};
-	mkdirSync(configHome, { recursive: true });
-	writeFileSync(configPath, JSON.stringify(managed, null, 2) + "\n", { encoding: "utf8", mode: 0o600 });
+	await writeJsonAsync(configPath, managed, { mode: 0o600 });
+}
+
+const LITERATURE_ENV_KEYS = [
+	"XDG_CONFIG_HOME",
+	"APPDATA",
+	"PI_LITERATURE_REVIEW_HOME",
+	"PI_LITERATURE_REVIEW_PDF_FOLDERS",
+	"PI_LITERATURE_REVIEW_MAILTO",
+	"PI_LITERATURE_REVIEW_S2_API_KEY",
+	"PI_LITERATURE_REVIEW_LLM_API",
+	"PI_LITERATURE_REVIEW_LLM_URL",
+	"PI_LITERATURE_REVIEW_LLM_API_KEY",
+	"PI_LITERATURE_REVIEW_EMBED_API",
+	"PI_LITERATURE_REVIEW_EMBED_URL",
+	"PI_LITERATURE_REVIEW_EMBED_MODEL",
+] as const;
+
+let savedLiteratureEnv: Map<string, string | undefined> | null = null;
+
+function captureLiteratureEnvOnce(): void {
+	if (savedLiteratureEnv) return;
+	savedLiteratureEnv = new Map(LITERATURE_ENV_KEYS.map((key) => [key, process.env[key]]));
+}
+
+/** Restore process-wide env vars mutated for upstream `pi-literature-review` when disabled. */
+function restoreLiteratureReviewEnvironment(): void {
+	if (!savedLiteratureEnv) return;
+	for (const [key, value] of savedLiteratureEnv) {
+		if (value === undefined) delete process.env[key];
+		else process.env[key] = value;
+	}
+	savedLiteratureEnv = null;
+}
+
+export async function prepareLiteratureReviewEnvironment(
+	config: InnoConfig,
+	paths: LiteraturePaths,
+	options?: { managedByHost?: boolean },
+): Promise<string> {
+	if (!options?.managedByHost) await syncLiteratureReviewConfigAsync(config, paths);
+	const literature = config.literatureReview;
+	const embedding = literature?.embedding;
+	const embedBaseUrl = upstreamEmbeddingBaseUrl(embedding?.baseUrl);
 
 	// Upstream resolves its config through these process-wide variables. This
 	// is intentional: tool execution reads them lazily, after registration.
+	captureLiteratureEnvOnce();
 	process.env.XDG_CONFIG_HOME = paths.configDir;
 	if (process.platform === "win32") process.env.APPDATA = paths.configDir;
 	process.env.PI_LITERATURE_REVIEW_HOME = join(paths.dataDir, "literature-review");
@@ -73,7 +116,7 @@ export function prepareLiteratureReviewEnvironment(config: InnoConfig, paths: Li
 	process.env.PI_LITERATURE_REVIEW_EMBED_API = "openai";
 	process.env.PI_LITERATURE_REVIEW_EMBED_URL = embedBaseUrl;
 	process.env.PI_LITERATURE_REVIEW_EMBED_MODEL = embedding?.model ?? "";
-	return configPath;
+	return join(paths.configDir, "pi-literature-review", "config.json");
 }
 
 const SEARCH_DESCRIPTION =
@@ -95,7 +138,7 @@ const SYNTHESIS_DESCRIPTION =
 	"pass exact filenames in papers, or library:true for all papers. Relay the grounded answer and [n] citations exactly. " +
 	"Do not pass a generator model override. This integration does not expose upstream terminal wizards or HTML report commands.";
 
-function toolWithoutGeneratorOverride(tool: ToolDefinition, config: InnoConfig): ToolDefinition {
+function toolWithoutGeneratorOverride(tool: ToolDefinition, getConfig: () => InnoConfig): ToolDefinition {
 	const properties = (tool.parameters as unknown as { properties?: Record<string, unknown> }).properties;
 	const parameters = properties
 		? {
@@ -109,6 +152,7 @@ function toolWithoutGeneratorOverride(tool: ToolDefinition, config: InnoConfig):
 		promptSnippet: "Ground local-PDF Q&A and cross-paper comparisons in page-level citations through the PI model",
 		parameters,
 		execute: async (toolCallId, params, signal, onUpdate, ctx) => {
+			const config = getConfig();
 			const explicitProvider = config.literatureReview?.chatProvider;
 			const explicitModel = config.literatureReview?.chatModel;
 			let model = ctx.model;
@@ -128,26 +172,42 @@ function toolWithoutGeneratorOverride(tool: ToolDefinition, config: InnoConfig):
 	};
 }
 
-function adaptedExtensionApi(pi: ExtensionAPI, config: InnoConfig): ExtensionAPI {
+const LITERATURE_NAMESPACE = {
+	name: "literature",
+	description: "Academic literature search, download, citation snowballing, and PDF synthesis",
+} as const;
+
+function adaptedExtensionApi(pi: ExtensionAPI, getConfig: () => InnoConfig): ExtensionAPI {
 	return new Proxy(pi, {
 		get(target, property, receiver) {
 			if (property === "registerCommand") return () => undefined;
 			if (property === "registerTool") {
 				return (tool: ToolDefinition) => {
+					const deferredMeta = { exposure: "deferred" as const, namespace: LITERATURE_NAMESPACE };
 					if (tool.name === LITERATURE_SYNTHESIS_TOOL) {
-						if (!hasLiteratureReviewEmbedding(config)) return;
-						target.registerTool(toolWithoutGeneratorOverride(tool, config));
+						if (!hasLiteratureReviewEmbedding(getConfig())) return;
+						target.registerTool({ ...toolWithoutGeneratorOverride(tool, getConfig), ...deferredMeta });
 						return;
 					}
 					if (tool.name === LITERATURE_SEARCH_TOOL) {
-						target.registerTool({ ...tool, description: SEARCH_DESCRIPTION, promptSnippet: "Search and verify academic papers across scholarly sources" });
+						target.registerTool({
+							...tool,
+							...deferredMeta,
+							description: SEARCH_DESCRIPTION,
+							promptSnippet: "Search and verify academic papers across scholarly sources",
+						});
 						return;
 					}
 					if (tool.name === LITERATURE_SELECTION_TOOL) {
-						target.registerTool({ ...tool, description: SELECTION_DESCRIPTION, promptSnippet: "Download selected papers from legal open-access sources into the literature library" });
+						target.registerTool({
+							...tool,
+							...deferredMeta,
+							description: SELECTION_DESCRIPTION,
+							promptSnippet: "Download selected papers from legal open-access sources into the literature library",
+						});
 						return;
 					}
-					target.registerTool(tool);
+					target.registerTool({ ...tool, ...deferredMeta });
 				};
 			}
 			const value = Reflect.get(target, property, receiver) as unknown;
@@ -161,11 +221,12 @@ export async function registerLiteratureReviewModules(
 	pi: ExtensionAPI,
 	config: InnoConfig,
 	modules: LiteratureReviewModules,
+	getConfig: () => InnoConfig = () => config,
 ): Promise<void> {
-	const scoped = adaptedExtensionApi(pi, config);
+	const scoped = adaptedExtensionApi(pi, getConfig);
 	await modules.search(scoped);
 	await modules.selection(scoped);
-	if (modules.synthesis && hasLiteratureReviewEmbedding(config)) await modules.synthesis(scoped);
+	if (modules.synthesis && hasLiteratureReviewEmbedding(getConfig())) await modules.synthesis(scoped);
 }
 
 /** Load the pinned TS-only upstream package without its standalone browser app. */
@@ -173,11 +234,14 @@ export async function loadLiteratureReviewExtension(
 	pi: ExtensionAPI,
 	config: InnoConfig,
 	paths: LiteraturePaths,
+	options?: { managedByHost?: boolean; getConfig?: () => InnoConfig },
 ): Promise<boolean> {
-	if (!isLiteratureReviewEnabled(config) || !isLiteratureReviewRuntimeSupported()) return false;
-	prepareLiteratureReviewEnvironment(config, paths);
-	const { createJiti } = await import("jiti/static");
-	const jiti = createJiti(import.meta.url, { alias: resolvePiAiJitiAliases(import.meta.url) });
+	if (!isLiteratureReviewEnabled(config) || !isLiteratureReviewRuntimeSupported()) {
+		restoreLiteratureReviewEnvironment();
+		return false;
+	}
+	await prepareLiteratureReviewEnvironment(config, paths, options);
+	const jiti = await getSharedPluginLoader();
 	const load = async (subpath: string): Promise<LiteratureModule> => {
 		const module = await jiti.import(`pi-literature-review/${subpath}`, { default: true }) as unknown;
 		if (typeof module !== "function") throw new Error(`Invalid pi-literature-review module: ${subpath}`);
@@ -188,7 +252,7 @@ export async function loadLiteratureReviewExtension(
 		selection: await load("extensions/selection.ts"),
 		...(hasLiteratureReviewEmbedding(config) ? { synthesis: await load("extensions/synthesis.ts") } : {}),
 	};
-	await registerLiteratureReviewModules(pi, config, modules);
+	await registerLiteratureReviewModules(pi, config, modules, options?.getConfig ?? (() => config));
 	pi.registerTool(await loadLiteratureCitationTool((subpath) => jiti.import(`pi-literature-review/${subpath}`)));
 	logger.info({ synthesis: hasLiteratureReviewEmbedding(config) }, "pi-literature-review tools registered");
 	return true;

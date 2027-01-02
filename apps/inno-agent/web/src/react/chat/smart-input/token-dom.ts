@@ -1,4 +1,4 @@
-import { PUA_BASE, slotChar, TOKEN_RE, tokenRegexFor, type KwRange } from "./rules.js";
+import { PUA_BASE, slotChar, TOKEN_RE, type KwRange } from "./rules.js";
 import type { Slot } from "./types.js";
 
 export function escapeHtml(text: string): string {
@@ -43,10 +43,52 @@ export function repairBrokenTokensIn(ta: HTMLTextAreaElement, slots: Slot[]): st
 		let start = markerIndex;
 		let end = markerIndex + 1;
 		if (start > 0 && original[start - 1] === "{") start -= 1;
+		if (start > 0 && original[start - 1] === "\u200B") start -= 1;
 		if (original[end] === "}") end += 1;
-		while (original[end] === "\u00A0") end += 1;
+		while (original[end] === "\u00A0" || original[end] === "\u200B") end += 1;
 		return { start, end };
 	};
+
+	// Single-pass token + PUA scan avoids O(S * L) regex loops across 50-500 bubbles.
+	const firstValidById = new Map<number, { start: number; end: number; markerIndex: number }>();
+	TOKEN_RE.lastIndex = 0;
+	let tokenMatch: RegExpExecArray | null;
+	while ((tokenMatch = TOKEN_RE.exec(original))) {
+		const id = tokenMatch[1].codePointAt(0)! - PUA_BASE;
+		if (!firstValidById.has(id)) {
+			const markerIndex = original.indexOf(tokenMatch[1], tokenMatch.index);
+			firstValidById.set(id, { start: tokenMatch.index, end: tokenMatch.index + tokenMatch[0].length, markerIndex });
+		}
+	}
+	const markerRe = /[\uE000-\uF8FF]/g;
+	const orphanSyntaxRe = /(?:\{\}|\{|\})\u00A0+/g;
+	let puaCount = 0;
+	let marker: RegExpExecArray | null;
+	while ((marker = markerRe.exec(original))) {
+		puaCount += 1;
+		if (puaCount > slots.length) break;
+	}
+	if (puaCount === slots.length) {
+		let allSlotsValid = true;
+		for (const slot of slots) {
+			if (!firstValidById.has(slot.id)) {
+				allSlotsValid = false;
+				break;
+			}
+		}
+		if (allSlotsValid && !orphanSyntaxRe.test(original)) return original;
+	}
+	const allMarkers: Array<{ index: number; id: number }> = [];
+	markerRe.lastIndex = 0;
+	while ((marker = markerRe.exec(original))) {
+		allMarkers.push({ index: marker.index, id: marker[0].codePointAt(0)! - PUA_BASE });
+	}
+	orphanSyntaxRe.lastIndex = 0;
+
+	const firstMarkerById = new Map<number, number>();
+	for (const entry of allMarkers) {
+		if (!firstMarkerById.has(entry.id)) firstMarkerById.set(entry.id, entry.index);
+	}
 
 	const replacements: Array<{ start: number; end: number; text: string }> = [];
 	const protectedRanges: Array<{ start: number; end: number }> = [];
@@ -55,14 +97,13 @@ export function repairBrokenTokensIn(ta: HTMLTextAreaElement, slots: Slot[]): st
 		protectedRanges.some((range) => index >= range.start && index < range.end);
 
 	for (const slot of slots) {
-		const tokenMatch = tokenRegexFor(slot.id).exec(original);
-		if (tokenMatch) {
-			const markerIndex = original.indexOf(slotChar(slot.id), tokenMatch.index);
-			if (markerIndex !== -1) protectedRanges.push(fragmentFor(markerIndex));
+		const valid = firstValidById.get(slot.id);
+		if (valid) {
+			protectedRanges.push(fragmentFor(valid.markerIndex));
 			continue;
 		}
-		const markerIndex = original.indexOf(slotChar(slot.id));
-		if (markerIndex === -1) continue;
+		const markerIndex = firstMarkerById.get(slot.id);
+		if (markerIndex === undefined) continue;
 		const fragment = fragmentFor(markerIndex);
 		replacements.push({ ...fragment, text: slot.word });
 	}
@@ -70,11 +111,9 @@ export function repairBrokenTokensIn(ta: HTMLTextAreaElement, slots: Slot[]): st
 	// A stale slot can survive a remount or a selection edit. It has no word
 	// to restore, so remove its marker and any adjacent token syntax instead
 	// of rendering a private-use glyph to the user.
-	const markerRe = /[\uE000-\uF8FF]/g;
-	let marker: RegExpExecArray | null;
-	while ((marker = markerRe.exec(original))) {
-		if (!covered(marker.index)) {
-			const fragment = fragmentFor(marker.index);
+	for (const entry of allMarkers) {
+		if (!covered(entry.index)) {
+			const fragment = fragmentFor(entry.index);
 			replacements.push({ ...fragment, text: "" });
 		}
 	}
@@ -82,7 +121,6 @@ export function repairBrokenTokensIn(ta: HTMLTextAreaElement, slots: Slot[]): st
 	// leave only `{`/`}` plus the internal NBSP padding. Those NBSPs are not
 	// user text, so this narrow cleanup is safe and removes the last visible
 	// piece of a broken token without touching ordinary braces or spaces.
-	const orphanSyntaxRe = /(?:\{\}|\{|\})\u00A0+/g;
 	let orphanSyntax: RegExpExecArray | null;
 	while ((orphanSyntax = orphanSyntaxRe.exec(original))) {
 		if (!covered(orphanSyntax.index)) {
@@ -121,7 +159,7 @@ export function buildMirrorHtml(
 	value: string,
 	kws: KwRange[],
 	slots: Array<{ start: number; end: number; slotId: number }>,
-	allSlots: Slot[],
+	_allSlots: Slot[],
 	selection: { start: number; end: number } | null,
 ): string {
 	const appendRange = (start: number, end: number, className?: string, attributes = ""): string => {
@@ -151,19 +189,20 @@ export function buildMirrorHtml(
 	for (const range of ranges) {
 		html += appendRange(pos, range.start);
 		if (range.kind === "kw") {
+			const kindClass = range.kw?.kind === "mcp" ? " is-mcp" : range.kw?.kind === "agent" ? " is-agent" : "";
 			html += appendRange(
 				range.start,
 				range.end,
-				`inno-smart-kw${range.kw?.hi ? " is-hi" : ""}`,
+				`inno-smart-kw${range.kw?.hi ? " is-hi" : ""}${kindClass}`,
 				` data-smart-kw-start="${range.start}" data-smart-kw-end="${range.end}"`,
 			);
 		} else {
-			const slot = allSlots.find((entry) => entry.id === range.slotId);
-			// _w is measured once at buildToken; probing here would force a
-			// synchronous reflow for every slot on every keystroke.
-			const width = slot?._w ?? 48;
 			const selected = selection !== null && selection.start < range.end && selection.end > range.start;
-			html += `<span class="inno-smart-slot-tok${selected ? " is-selected" : ""}" data-slot-id="${range.slotId ?? ""}" style="width:${width}px">${escapeHtml(value.slice(range.start, range.end))}</span>`;
+			// Let the mirror span size naturally from the exact `{PUA}\u00A0*`
+			// token text instead of pinning a cached pixel width. Pinning a
+			// Canvas-measured width diverges from native textarea layout under
+			// page zoom or PUA fallback glyphs, shifting line wraps and caret.
+			html += `<span class="inno-smart-slot-tok${selected ? " is-selected" : ""}" data-slot-id="${range.slotId ?? ""}">${escapeHtml(value.slice(range.start, range.end))}</span>`;
 		}
 		pos = range.end;
 	}
@@ -201,6 +240,7 @@ export function paintSelectionRects(mirror: HTMLElement): void {
 		bottom: number;
 	}
 	const rows: RowBox[] = [];
+	const rowBuckets = new Map<number, RowBox[]>();
 	const pushRect = (rect: DOMRect) => {
 		if (rect.width <= 0 || rect.height <= 0) return;
 		const left = rect.left - mirrorRect.left;
@@ -208,14 +248,29 @@ export function paintSelectionRects(mirror: HTMLElement): void {
 		const top = rect.top - mirrorRect.top;
 		const bottom = rect.bottom - mirrorRect.top;
 		const centerY = (top + bottom) / 2;
-		const existing = rows.find((row) => Math.abs((row.top + row.bottom) / 2 - centerY) < lineHeight * 0.5);
+		const bucket = Math.round(centerY / lineHeight);
+		let existing: RowBox | undefined;
+		for (let b = bucket - 1; b <= bucket + 1 && !existing; b += 1) {
+			const list = rowBuckets.get(b);
+			if (!list) continue;
+			for (const row of list) {
+				if (Math.abs((row.top + row.bottom) / 2 - centerY) < lineHeight * 0.5) {
+					existing = row;
+					break;
+				}
+			}
+		}
 		if (existing) {
 			existing.minLeft = Math.min(existing.minLeft, left);
 			existing.maxRight = Math.max(existing.maxRight, right);
 			existing.top = Math.min(existing.top, top);
 			existing.bottom = Math.max(existing.bottom, bottom);
 		} else {
-			rows.push({ minLeft: left, maxRight: right, top, bottom });
+			const created = { minLeft: left, maxRight: right, top, bottom };
+			rows.push(created);
+			const list = rowBuckets.get(bucket);
+			if (list) list.push(created);
+			else rowBuckets.set(bucket, [created]);
 		}
 	};
 
@@ -259,6 +314,43 @@ export function paintSelectionRects(mirror: HTMLElement): void {
 	mirror.prepend(layer);
 }
 
+/** Check whether keyword and slot ranges match the last full mirror render. */
+export function sameKeywordAndSlotRanges(
+	kws: KwRange[],
+	prevKws: KwRange[],
+	slots: Array<{ start: number; end: number; slotId: number }>,
+	prevSlots: Array<{ start: number; end: number; slotId: number }>,
+): boolean {
+	if (kws.length !== prevKws.length || slots.length !== prevSlots.length) return false;
+	for (let i = 0; i < slots.length; i += 1) {
+		const a = slots[i]!;
+		const b = prevSlots[i]!;
+		if (a.start !== b.start || a.end !== b.end || a.slotId !== b.slotId) return false;
+	}
+	for (let i = 0; i < kws.length; i += 1) {
+		const a = kws[i]!;
+		const b = prevKws[i]!;
+		if (a.start !== b.start || a.end !== b.end || a.hi !== b.hi || a.kind !== b.kind || a.rule.id !== b.rule.id || a.word !== b.word) return false;
+	}
+	return true;
+}
+
+/** Cache the trailing Text node after a full mirror render so tail typing avoids innerHTML rebuilds. */
+export function captureMirrorTail(
+	mirror: HTMLElement,
+	value: string,
+	kws: KwRange[],
+	slots: Array<{ start: number; end: number; slotId: number }>,
+	selection: { start: number; end: number } | null,
+): { node: Text; prefix: string; rangeEnd: number } | null {
+	if (selection !== null || (kws.length === 0 && slots.length === 0) || mirror.lastChild?.nodeType !== 3) return null;
+	const rangeEnd = Math.max(
+		kws.length > 0 ? kws[kws.length - 1]!.end : 0,
+		slots.length > 0 ? slots[slots.length - 1]!.end : 0,
+	);
+	return { node: mirror.lastChild as Text, prefix: value.slice(0, rangeEnd), rangeEnd };
+}
+
 interface ProbeStyleMetrics {
 	font: string;
 	chrome: number;
@@ -266,6 +358,7 @@ interface ProbeStyleMetrics {
 }
 
 interface HitLayerProbeCache {
+	uiScale: string;
 	chipStyle?: ProbeStyleMetrics;
 	taStyle?: ProbeStyleMetrics;
 	widths: Map<string, number>;
@@ -274,6 +367,19 @@ interface HitLayerProbeCache {
 const PROBE_CACHE_LIMIT = 512;
 const probeCaches = new WeakMap<HTMLElement, HitLayerProbeCache>();
 let measureCanvasCtx: CanvasRenderingContext2D | null | undefined;
+
+function getHitLayerProbeCache(hitLayer: HTMLElement): HitLayerProbeCache {
+	// Key cached metrics on uiScale + devicePixelRatio so toggling
+	// comfortable <-> compact or browser/Electron zoom refreshes measurements.
+	const uiScale = typeof document !== "undefined" ? (document.documentElement.dataset.uiScale ?? "") : "";
+	const dpr = typeof window !== "undefined" && Number.isFinite(window.devicePixelRatio) ? window.devicePixelRatio : 1;
+	const cacheKey = `${uiScale}@${dpr}`;
+	const existing = probeCaches.get(hitLayer);
+	if (existing && existing.uiScale === cacheKey) return existing;
+	const fresh: HitLayerProbeCache = { uiScale: cacheKey, widths: new Map() };
+	probeCaches.set(hitLayer, fresh);
+	return fresh;
+}
 
 function getMeasureCanvasContext(): CanvasRenderingContext2D | null {
 	if (measureCanvasCtx !== undefined) return measureCanvasCtx;
@@ -291,11 +397,7 @@ function getMeasureCanvasContext(): CanvasRenderingContext2D | null {
 }
 
 function getProbeStyleMetrics(hitLayer: HTMLElement, chip: boolean): ProbeStyleMetrics {
-	let cache = probeCaches.get(hitLayer);
-	if (!cache) {
-		cache = { widths: new Map() };
-		probeCaches.set(hitLayer, cache);
-	}
+	const cache = getHitLayerProbeCache(hitLayer);
 	const existing = chip ? cache.chipStyle : cache.taStyle;
 	if (existing) return existing;
 
@@ -335,18 +437,17 @@ function getProbeStyleMetrics(hitLayer: HTMLElement, chip: boolean): ProbeStyleM
 }
 
 export function probeTextWidth(hitLayer: HTMLElement, text: string, chip: boolean): number {
-	let cache = probeCaches.get(hitLayer);
-	if (!cache) {
-		cache = { widths: new Map() };
-		probeCaches.set(hitLayer, cache);
-	}
+	const cache = getHitLayerProbeCache(hitLayer);
 	const key = `${chip ? "c" : "t"}:${text}`;
 	const cached = cache.widths.get(key);
 	if (cached !== undefined) return cached;
 
 	const metrics = getProbeStyleMetrics(hitLayer, chip);
+	// Only PUA markers require a DOM probe (for fallback glyph width); NBSP
+	// and chip labels use Canvas when available to avoid per-bubble reflows.
+	const needsDomProbe = !chip && /[\uE000-\uF8FF]/.test(text);
 	let width: number;
-	if (metrics.canUseCanvas) {
+	if (metrics.canUseCanvas && !needsDomProbe) {
 		const ctx = getMeasureCanvasContext()!;
 		ctx.font = metrics.font;
 		width = ctx.measureText(text).width + metrics.chrome;
@@ -374,15 +475,96 @@ export function computeTokenLayout(
 	// NBSPs are internal caret padding only. TOKEN_RE deliberately excludes
 	// ordinary spaces, so a user-entered space after the bubble stays outside
 	// the token and cannot stretch it.
-	const iconWidth = (slot.bubbleType === "agent" || slot.bubbleType === "session") ? 16 : 0;
-	const chipWidth = Math.max(36, probeTextWidth(hitLayer, chipText, true) + iconWidth);
+	const isSpecialChip = slot.bubbleType === "agent" || slot.bubbleType === "session" || slot.bubbleType === "mcp";
+	// Reserve room for the chip's icon/circular slot cap plus gap/padding delta
+	// over `.inno-smart-chip-probe` so the rendered chip never overflows its
+	// right seam into the caret.
+	const adornmentWidth = isSpecialChip ? 18 : 16;
+	const minChipWidth = isSpecialChip ? 36 : 44;
+	const chipWidth = Math.max(minChipWidth, probeTextWidth(hitLayer, chipText, true) + adornmentWidth);
 	const targetWidth = chipWidth + seamPx * 2;
 	const coreWidth = probeTextWidth(hitLayer, core, false);
 	const spaceWidth = probeTextWidth(hitLayer, "\u00A0", false) || 4.6;
 	const padding = Math.max(0, Math.ceil((targetWidth - coreWidth) / spaceWidth));
-	const token = core + "\u00A0".repeat(padding);
-	// The textarea caret follows this real text width, not the CSS width of
-	// the mirror span. Use the measured token width for both sides so the
-	// caret seam is symmetric even when NBSP width rounds differently.
-	return { token, width: probeTextWidth(hitLayer, token, false) };
+	// Wrap with zero-width spaces so adjacent bubbles always have valid line-break
+	// boundaries and never get split mid-bubble or overlap when wrapping.
+	const token = `\u200B${core}${"\u00A0".repeat(padding)}\u200B`;
+	// Derive width from cached core + NBSP metrics without another DOM reflow.
+	return { token, width: coreWidth + padding * spaceWidth };
+}
+
+export function tokenMetricKey(ta: HTMLTextAreaElement): string {
+	const uiScale = typeof document !== "undefined" ? (document.documentElement.dataset.uiScale ?? "") : "";
+	const dpr = typeof window !== "undefined" && Number.isFinite(window.devicePixelRatio) ? window.devicePixelRatio : 1;
+	const fontSize = typeof window !== "undefined" && typeof window.getComputedStyle === "function"
+		? (window.getComputedStyle(ta).fontSize || "")
+		: "";
+	return `${uiScale}@${dpr}@${fontSize}`;
+}
+
+export function rebuildStaleSlotTokens(
+	ta: HTMLTextAreaElement,
+	slots: Slot[],
+	getChipText: (slot: Slot) => string,
+	buildToken: (slot: Slot) => { token: string },
+): void {
+	const stale = slots.filter((slot) => slot._chipText !== undefined && slot._chipText !== getChipText(slot));
+	if (stale.length > 0) rebuildTokensInTextarea(ta, stale, buildToken);
+}
+
+export function rebuildTokensInTextarea(
+	ta: HTMLTextAreaElement,
+	slots: Slot[],
+	buildToken: (slot: Slot) => { token: string },
+): void {
+	if (slots.length === 0) return;
+	const original = ta.value;
+	const firstTokenById = new Map<number, { start: number; end: number; raw: string }>();
+	TOKEN_RE.lastIndex = 0;
+	let match: RegExpExecArray | null;
+	while ((match = TOKEN_RE.exec(original))) {
+		const id = match[1].codePointAt(0)! - PUA_BASE;
+		if (!firstTokenById.has(id)) {
+			firstTokenById.set(id, { start: match.index, end: match.index + match[0].length, raw: match[0] });
+		}
+	}
+	const replacements: Array<{ start: number; end: number; token: string }> = [];
+	for (const slot of slots) {
+		const found = firstTokenById.get(slot.id);
+		if (!found) continue;
+		const { token } = buildToken(slot);
+		if (token !== found.raw) replacements.push({ start: found.start, end: found.end, token });
+	}
+	if (replacements.length === 0) return;
+	replacements.sort((a, b) => a.start - b.start);
+	let selectionStart = ta.selectionStart ?? original.length;
+	let selectionEnd = ta.selectionEnd ?? selectionStart;
+	let deltaSoFar = 0;
+	const origSelStart = selectionStart;
+	const origSelEnd = selectionEnd;
+	const chunks: string[] = [];
+	let cursor = 0;
+	for (const rep of replacements) {
+		chunks.push(original.slice(cursor, rep.start), rep.token);
+		const delta = rep.token.length - (rep.end - rep.start);
+		if (origSelStart > rep.start) {
+			selectionStart = origSelStart >= rep.end ? selectionStart + delta : rep.start + deltaSoFar + rep.token.length;
+		}
+		if (origSelEnd > rep.start) {
+			selectionEnd = origSelEnd >= rep.end ? selectionEnd + delta : rep.start + deltaSoFar + rep.token.length;
+		}
+		deltaSoFar += delta;
+		cursor = rep.end;
+	}
+	chunks.push(original.slice(cursor));
+	const value = chunks.join("");
+	const previousScrollTop = ta.scrollTop;
+	ta.value = value;
+	if (document.activeElement === ta) {
+		ta.setSelectionRange(
+			Math.max(0, Math.min(value.length, selectionStart)),
+			Math.max(0, Math.min(value.length, selectionEnd)),
+		);
+	}
+	ta.scrollTop = previousScrollTop;
 }

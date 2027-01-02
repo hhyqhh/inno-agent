@@ -6,6 +6,7 @@ import { completeWikiLlm } from "./pi-llm-completer.js";
 import {
 	getConfiguredThinkingLevel,
 	manualThinkingLevelMap,
+	manualThinkingLevelMapFor,
 	parseThinkingLevel,
 	resolveChatThinkingLevel,
 	resolveDefaultThinkingLevel,
@@ -48,6 +49,9 @@ describe("optional manual thinking preference", () => {
 		expect(manualThinkingLevelMap()).toBeUndefined();
 		expect(manualThinkingLevelMap("low")).toBeUndefined();
 		expect(manualThinkingLevelMap("max")).toEqual({ max: "max" });
+		expect(manualThinkingLevelMapFor({})).toBeUndefined();
+		expect(manualThinkingLevelMapFor({ chatThinkingLevel: "xhigh" })).toEqual({ xhigh: "xhigh" });
+		expect(manualThinkingLevelMapFor({ thinkingLevel: "xhigh", chatThinkingLevel: "max" })).toEqual({ xhigh: "xhigh", max: "max" });
 	});
 });
 

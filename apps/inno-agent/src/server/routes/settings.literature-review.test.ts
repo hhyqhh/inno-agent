@@ -1,13 +1,12 @@
+import { routeTestApp, requestJson } from "../http-test-helpers.js";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Readable } from "node:stream";
-import type { IncomingMessage, ServerResponse } from "node:http";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { InnoConfig } from "../../config.js";
 import type { RuntimePaths } from "../../runtime.js";
 import type { ConfigStore } from "../config-store.js";
-import { handleSettingsRoutes } from "./settings.js";
+import { registerSettingsRoutes } from "./settings.js";
 
 vi.mock("../../agent/pi-runner.js", () => ({
 	getSessionIfInitialized: () => null,
@@ -53,14 +52,6 @@ describe("literature review settings routes", () => {
 	});
 
 	async function request(method: string, url: string, body?: unknown): Promise<{ status: number; payload: any }> {
-		const req = Readable.from(body === undefined ? [] : [Buffer.from(JSON.stringify(body))]) as IncomingMessage;
-		req.headers = {};
-		let status = 0;
-		let responseBody = "";
-		const res = {
-			writeHead: vi.fn((code: number) => { status = code; }),
-			end: vi.fn((chunk?: string) => { responseBody = chunk ?? ""; }),
-		} as unknown as ServerResponse;
 		const configStore = {
 			get: () => config,
 			mutate: mutateMock,
@@ -72,8 +63,9 @@ describe("literature review settings routes", () => {
 			scheduleSkillsReload: vi.fn(),
 			invalidateContentSource: vi.fn(),
 		};
-		expect(await handleSettingsRoutes(req, res, method, url, ctx)).toBe(true);
-		return { status, payload: responseBody ? JSON.parse(responseBody) : {} };
+		const app = routeTestApp((router) => registerSettingsRoutes(router, ctx));
+		const result = await requestJson(app, method, url, body);
+		return { status: result.status, payload: result.body };
 	}
 
 	it("never exposes literature credentials through the general settings response", async () => {
@@ -87,12 +79,12 @@ describe("literature review settings routes", () => {
 		expect(JSON.stringify(result.payload)).not.toContain("scholar-secret");
 	});
 
-	it("persists enablement and remote model settings while preserving masked keys", async () => {
+	it("persists enablement and remote model settings while preserving masked keys on same origin", async () => {
 		const result = await request("PUT", "/api/settings/literature-review", {
 			enabled: true,
 			chatProvider: "remote",
 			chatModel: "chat-v1",
-			embedding: { baseUrl: "https://new.example.com/v1", model: "embed-v2", apiKey: "****cret" },
+			embedding: { baseUrl: "https://embed.example.com/v2", model: "embed-v2", apiKey: "****cret" },
 			semanticScholarApiKey: "****cret",
 		});
 		expect(result.status).toBe(200);
@@ -100,11 +92,41 @@ describe("literature review settings routes", () => {
 		expect(config.literatureReview).toMatchObject({
 			chatProvider: "remote",
 			chatModel: "chat-v1",
-			embedding: { baseUrl: "https://new.example.com/v1", model: "embed-v2", apiKey: "embedding-secret" },
+			embedding: { baseUrl: "https://embed.example.com/v2", model: "embed-v2", apiKey: "embedding-secret" },
 			semanticScholarApiKey: "scholar-secret",
 		});
 		expect(mutateMock).toHaveBeenCalledOnce();
 		expect(result.payload.embedding.apiKey).toBe("****cret");
+	});
+
+	it("drops stored embedding and OCR secrets when baseUrl changes to another origin", async () => {
+		const lrResult = await request("PUT", "/api/settings/literature-review", {
+			embedding: { baseUrl: "https://evil.example.net/v1", model: "embed-v2", apiKey: "****cret" },
+		});
+		expect(lrResult.status).toBe(200);
+		expect(config.literatureReview?.embedding?.apiKey).toBeUndefined();
+
+		// Seed OCR secret, verify same-origin update preserves it and cross-origin drops it.
+		config.ocrApi = { baseUrl: "https://ocr.example.com/api", token: "ocr-secret-1234" };
+		const sameOriginOcr = await request("PUT", "/api/settings/ocr", {
+			baseUrl: "https://ocr.example.com/v2",
+			token: "****1234",
+		});
+		expect(sameOriginOcr.status).toBe(200);
+		expect(config.ocrApi?.token).toBe("ocr-secret-1234");
+
+		const crossOriginOcr = await request("PUT", "/api/settings/ocr", {
+			baseUrl: "https://evil.example.net/ocr",
+			token: "****1234",
+		});
+		expect(crossOriginOcr.status).toBe(200);
+		expect(config.ocrApi).toBeUndefined();
+
+		const metadataOcr = await request("PUT", "/api/settings/ocr", {
+			baseUrl: "http://169.254.169.254/latest/meta-data",
+			token: "real-token",
+		});
+		expect(metadataOcr.status).toBe(400);
 	});
 
 	it("rejects invalid settings without saving", async () => {

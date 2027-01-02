@@ -13,9 +13,22 @@
 
 .inno-scroll-edge-fade {
 	--inno-scroll-fade-size: 24px;
-	--inno-scroll-bottom-fade-size: var(--inno-scroll-fade-size);
+	--inno-scroll-bottom-fade-size: var(--inno-scroll-fade-bottom-size, var(--inno-scroll-fade-size));
 	--inno-scroll-fade-top: 0px;
 	--inno-scroll-fade-bottom: 0px;
+	scroll-padding-block-start: var(--inno-scroll-fade-top);
+	scroll-padding-block-end: var(--inno-scroll-fade-bottom);
+}
+
+.inno-scroll-edge-fade[data-scroll-fade-top="true"] {
+	--inno-scroll-fade-top: var(--inno-scroll-fade-top-size, var(--inno-scroll-fade-size));
+}
+
+.inno-scroll-edge-fade[data-scroll-fade-bottom="true"] {
+	--inno-scroll-fade-bottom: var(--inno-scroll-fade-bottom-size, var(--inno-scroll-fade-size));
+}
+
+.inno-scroll-edge-fade:is([data-scroll-fade-top="true"], [data-scroll-fade-bottom="true"]) {
 	mask-image: linear-gradient(
 		to bottom,
 		transparent 0,
@@ -25,49 +38,107 @@
 	);
 }
 
-.inno-scroll-edge-fade[data-scroll-fade-top="true"] {
-	--inno-scroll-fade-top: var(--inno-scroll-fade-size);
-}
-
-.inno-scroll-edge-fade[data-scroll-fade-bottom="true"] {
-	--inno-scroll-fade-bottom: var(--inno-scroll-fade-size);
-}
-
+.inno-scroll-edge-fade:focus-visible,
+.inno-scroll-edge-fade:has(:focus-visible),
 :is([data-window-resizing], [data-window-layout-resizing]) .inno-scroll-edge-fade {
 	mask-image: none;
+}
+
+/* Feather only the rightmost vertical scrollbar lane near the top-right and
+   bottom-right corners so the thumb can travel to 100% without looking clipped
+   by rounded panel bezels. Use strictly on transparent-bg scroll containers
+   whose parent paints the surface; keep fade height <= panel radius (16px) so
+   short thumbs remain visible and draggable at scroll extremes. */
+.inno-scroll-corner-fade {
+	--inno-scroll-corner-fade-width: 10px;
+	--inno-scroll-corner-fade-size: 16px;
+	--inno-scroll-corner-fade-top: var(--inno-scroll-corner-fade-size);
+	--inno-scroll-corner-fade-bottom: var(--inno-scroll-corner-fade-size);
+	-webkit-mask-image:
+		linear-gradient(#000, #000),
+		linear-gradient(
+			to bottom,
+			transparent 0,
+			#000 var(--inno-scroll-corner-fade-top),
+			#000 calc(100% - var(--inno-scroll-corner-fade-bottom)),
+			transparent 100%
+		);
+	mask-image:
+		linear-gradient(#000, #000),
+		linear-gradient(
+			to bottom,
+			transparent 0,
+			#000 var(--inno-scroll-corner-fade-top),
+			#000 calc(100% - var(--inno-scroll-corner-fade-bottom)),
+			transparent 100%
+		);
+	-webkit-mask-size:
+		calc(100% - var(--inno-scroll-corner-fade-width)) 100%,
+		var(--inno-scroll-corner-fade-width) 100%;
+	mask-size:
+		calc(100% - var(--inno-scroll-corner-fade-width)) 100%,
+		var(--inno-scroll-corner-fade-width) 100%;
+	-webkit-mask-position: 0 0, 100% 0;
+	mask-position: 0 0, 100% 0;
+	-webkit-mask-repeat: no-repeat, no-repeat;
+	mask-repeat: no-repeat, no-repeat;
+}
+
+:is([data-window-resizing], [data-window-layout-resizing]) .inno-scroll-corner-fade {
+	-webkit-mask-image: none;
+	mask-image: none;
+}
+
+/* Chat uses a 10x16px `.conversation-stage::after` corner overlay instead of
+   applying this full-viewport 2-layer mask to `.chat-scroll`. Straight headers
+   never need top feathering; drop the mask whenever the bottom-right corner is square. */
+.inno-feature-page-scroll.inno-scroll-corner-fade,
+.inno-settings-dialog .inno-scroll-corner-fade { --inno-scroll-corner-fade-top: 0px; }
+:is(.app-layout:not(.app-layout--macos), .app-layout--macos-fullscreen) .inno-feature-page-scroll.inno-scroll-corner-fade,
+.inno-settings-dialog .inno-scroll-corner-fade:has(+ :not(:empty)) { -webkit-mask-image: none; mask-image: none; }
+@media (max-width: 440px) {
+	.inno-settings-dialog .inno-scroll-corner-fade { -webkit-mask-image: none; mask-image: none; }
 }
 
 :root {
 	/* UI typography scale — single source of truth following ZCode's --ui-font-size
 	   pattern. Never mutate html { font-size }; scale interface text strictly via
-	   --inno-ui-font-size so layout chrome, canvas editors, and terminals stay stable.
-	   Comfortable ("舒适", default) matches ZCode's 14px baseline (10/11/12/13/14/16/18px);
-	   Compact ("高效") tightens uniformly by 1px to 13px (9/10/11/12/13/15/17px). */
+	   --inno-ui-font-size and explicit integer-px tokens so layout chrome, canvas
+	   editors, and terminals stay stable without subpixel drift or shrinking small
+	   CJK below an 11px floor. */
 	--inno-ui-font-size: 14px;
 	/* CJK-first UI font stack: PingFang SC on macOS, Microsoft YaHei UI on Windows,
 	   and Noto Sans CJK SC on Linux before falling back to system UI fonts so
 	   Chinese and Latin/digit glyphs share consistent metrics and weight. */
 	--inno-font-family-body: "PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans CJK SC", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI Variable Text", "Segoe UI", sans-serif;
 	--inno-font-family-heading: var(--inno-font-family-body);
-	--inno-font-size-2xs: calc(var(--inno-ui-font-size) - 4px);
-	--inno-font-size-micro: calc(var(--inno-ui-font-size) - 3px);
-	--inno-font-size-body-xs: calc(var(--inno-ui-font-size) - 2px);
-	--inno-font-size-caption: calc(var(--inno-ui-font-size) - 1px);
-	--inno-font-size-body-sm: var(--inno-ui-font-size);
-	--inno-font-size-body-md: calc(var(--inno-ui-font-size) + 2px);
-	--inno-font-size-body-lg: calc(var(--inno-ui-font-size) + 4px);
-	--inno-line-height-body-xs: calc(var(--inno-ui-font-size) + 6px);
-	--inno-line-height-body-sm: calc(var(--inno-ui-font-size) + 10px);
-	--inno-line-height-body-md: calc(var(--inno-ui-font-size) + 10px);
-	--inno-line-height-body-lg: calc(var(--inno-ui-font-size) + 14px);
+	/* 2xs is reserved for pure Latin/digit badges or kbd caps; CJK stays >= 11px. */
+	--inno-font-size-2xs: 10px;
+	--inno-font-size-micro: 11px;
+	--inno-font-size-body-xs: 12px;
+	--inno-font-size-caption: 13px;
+	--inno-font-size-body-sm: 14px;
+	--inno-font-size-body-md: 16px;
+	--inno-font-size-body-lg: 18px;
+	--inno-line-height-body-xs: 16px;
+	--inno-line-height-body-sm: 20px;
+	--inno-line-height-body-md: 24px;
+	--inno-line-height-body-lg: 26px;
 	--inno-font-weight-regular: 400;
 	--inno-font-weight-medium: 500;
 	--inno-font-weight-semibold: 600;
 	--inno-font-weight-bold: 700;
 
-	/* Route Tailwind's common text utilities through the same scale. */
+	/* Route Tailwind font, weight, mono CJK fallback, and text utilities through
+	   unlayered :root so they beat Tailwind's @layer theme defaults. */
 	--font-sans: var(--inno-font-family-body);
 	--default-font-family: var(--inno-font-family-body);
+	--font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", "PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans CJK SC", monospace;
+	--default-mono-font-family: var(--font-mono);
+	--font-weight-normal: var(--inno-font-weight-regular);
+	--font-weight-medium: var(--inno-font-weight-medium);
+	--font-weight-semibold: var(--inno-font-weight-semibold);
+	--font-weight-bold: var(--inno-font-weight-bold);
 	--text-xs: var(--inno-font-size-body-xs);
 	--text-xs--line-height: var(--inno-line-height-body-xs);
 	--text-sm: var(--inno-font-size-body-sm);
@@ -76,12 +147,29 @@
 	--text-base--line-height: var(--inno-line-height-body-md);
 	--text-lg: var(--inno-font-size-body-lg);
 	--text-lg--line-height: var(--inno-line-height-body-lg);
-	--text-xl: calc(var(--inno-ui-font-size) + 6px);
-	--text-xl--line-height: calc(var(--inno-ui-font-size) + 14px);
+	--text-xl: 20px;
+	--text-xl--line-height: 28px;
+	--text-2xl: 24px;
+	--text-2xl--line-height: 32px;
 }
 
 :root[data-ui-scale="compact"] {
 	--inno-ui-font-size: 13px;
+	--inno-font-size-2xs: 10px;
+	--inno-font-size-micro: 11px;
+	--inno-font-size-body-xs: 11px;
+	--inno-font-size-caption: 12px;
+	--inno-font-size-body-sm: 13px;
+	--inno-font-size-body-md: 15px;
+	--inno-font-size-body-lg: 16px;
+	--inno-line-height-body-xs: 16px;
+	--inno-line-height-body-sm: 19px;
+	--inno-line-height-body-md: 22px;
+	--inno-line-height-body-lg: 22px;
+	--text-xl: 18px;
+	--text-xl--line-height: 24px;
+	--text-2xl: 22px;
+	--text-2xl--line-height: 28px;
 }
 
 :root {
@@ -90,26 +178,32 @@
 	--inno-surface: #ffffff;
 	--inno-surface-muted: #f1f4f9;
 	--inno-surface-raised: #fbfcfe;
-	--inno-sidebar-bg: #f8fafd;
-	--inno-sidebar-expanded-bg: #f8fafd;
-	--inno-sidebar-preview-bg: #f5f7fa;
-	--inno-sidebar-active: #dde3ea;
-	--inno-chat-bg: #fdfdfe;
-	--inno-window-chrome-bg: #f8fafd;
-	--inno-workspace-bg: #f8fafd;
-	--inno-workspace-chrome: #f1f4f9;
+	--inno-sidebar-bg: #fcfdff;
+	--inno-sidebar-expanded-bg: #fcfdff;
+	--inno-sidebar-preview-bg: #fafbfe;
+	--inno-sidebar-active: #f0f4f9;
+	--inno-sidebar-title-rest: #34373a;
+	--inno-sidebar-title-active: #000000;
+	--inno-chat-bg: #ffffff;
+	--inno-window-chrome-bg: #fafbfd;
+	--inno-sidebar-rail-bg: var(--inno-window-chrome-bg);
+	--inno-workspace-bg: #ffffff;
+	--inno-workspace-chrome: #f4f6fa;
 	--inno-border: #e5e9f0;
 	--inno-border-strong: #d5dae2;
 	--inno-text: #1f1f1f;
 	--inno-text-muted: #444746;
 	--inno-text-subtle: #5f6368;
+	--inno-text-faint: #7c8187;
 	--inno-accent: #0b57d0;
 	--inno-accent-soft: #e8f0fe;
 	--inno-tech: #0b57d0;
 	--inno-success: #137333;
-	--inno-warning: #b06000;
-	--inno-danger: #c5221f;
-	--inno-workspace-width: 520px;
+	/* Darkened slightly from #b06000 / #c5221f to keep WCAG AA >= 4.5:1 on
+	   light muted/sidebar-active surfaces (#dde3ea, #f1f4f9, #e9eef6). */
+	--inno-warning: #9a5200;
+	--inno-danger: #be1f1c;
+	--inno-workspace-width: 420px;
 	--inno-shadow-soft: 0 1px 2px rgba(60, 64, 67, 0.06), 0 8px 24px rgba(60, 64, 67, 0.08);
 	--inno-ring: 0 0 0 3px rgba(11, 87, 208, 0.14);
 	--inno-selection-bg: rgba(11, 87, 208, 0.12);
@@ -130,10 +224,10 @@
 	--inno-send-fg: #ffffff;
 	--inno-send-bg-hover: #000000;
 	--inno-shadow-composer: 0 1px 2px rgba(15, 23, 42, 0.05);
-	--inno-window-chrome-height: 40px;
+	--inno-window-chrome-height: 44px;
 	--inno-window-chrome-control-left: 80px;
 	--inno-window-chrome-control-size: 30px;
-	--inno-window-chrome-control-top: calc((var(--inno-window-chrome-height) - var(--inno-window-chrome-control-size)) / 2 + 5px);
+	--inno-window-chrome-control-top: calc((var(--inno-window-chrome-height) - var(--inno-window-chrome-control-size)) / 2);
 	--inno-window-chrome-title-inset: 136px;
 
 	/* Transition tokens — custom cubic-bezier per Emil's design engineering.
@@ -154,11 +248,20 @@
 	--inno-warning-border: color-mix(in srgb, var(--inno-warning) 22%, transparent);
 	--inno-focus-border: var(--inno-border-strong);
 
-	/* Slider — a brand-blue fill with a white thumb and stops. The dark theme
-	   deepens the fill so white stays readable on it. */
+	/* Slider — squircle recessed channel with machined cap and pure 2-color
+	   brand aurora on the top stop. The dark theme lifts the fills so white
+	   pillars and the cap stay crisp. */
+	--inno-slider-track-bg: #eef1f6;
 	--inno-slider-fill: var(--inno-accent);
-	--inno-slider-fill-max: var(--inno-brand-2);
+	--inno-slider-fill-low-start: #3b82f6;
+	--inno-slider-fill-low-end: #1d64e6;
+	--inno-slider-fill-mid-start: #1b5ed9;
+	--inno-slider-fill-mid-end: #4854f0;
+	--inno-slider-fill-max: #6846ff;
 	--inno-slider-thumb: #ffffff;
+	--inno-slider-thumb-end: #f6f8fc;
+	--inno-slider-core-peak: #a78bfa;
+	--inno-slider-seat-glow: rgba(104, 70, 255, 0.28);
 	--inno-switch-on: var(--inno-accent);
 	--inno-switch-off: rgba(31, 31, 31, 0.16);
 
@@ -201,6 +304,9 @@ body {
 	font-family: var(--inno-font-family-body);
 	font-size: var(--inno-font-size-body-sm);
 	font-weight: var(--inno-font-weight-regular);
+	/* Default UI chrome to tabular figures so timestamps, badges, counters, and
+	   file sizes align without per-component repetition; prose resets below. */
+	font-variant-numeric: tabular-nums;
 	line-height: var(--inno-line-height-body-sm);
 	-webkit-font-smoothing: antialiased;
 	-moz-osx-font-smoothing: grayscale;
@@ -227,8 +333,10 @@ h6 {
 
 	/* Native buttons and custom action roles otherwise keep the browser's arrow
 	   unless a page supplies a cursor. The base layer and zero specificity let
-	   drag/resize utilities, busy and disabled controls retain their own rules. */
-	:where(button, [role="button"], [role="tab"], [role="menuitem"], [role="menuitemradio"], [role="menuitemcheckbox"], [role="option"], [role="switch"], [role="checkbox"], [role="radio"], summary, a[href]):where(:not(:disabled):not([aria-disabled="true"]):not([data-disabled])) {
+	   drag/resize utilities, busy and disabled controls retain their own rules.
+	   Match only data-disabled="" (Radix) and data-disabled="true" (cmdk) so
+	   enabled cmdk options carrying data-disabled="false" keep pointer cursor. */
+	:where(button, [role="button"], [role="tab"], [role="menuitem"], [role="menuitemradio"], [role="menuitemcheckbox"], [role="option"], [role="switch"], [role="checkbox"], [role="radio"], summary, a[href]):where(:not(:disabled):not([aria-disabled="true"]):not([data-disabled=""]):not([data-disabled="true"])) {
 		cursor: pointer;
 	}
 }
@@ -287,12 +395,19 @@ select:focus-visible {
 	max-width: 100%;
 	color: var(--inno-text);
 	font-size: inherit;
-	line-height: 1.72;
+	/* Restore proportional figures for flowing Markdown prose; tables opt back
+	   into tabular-nums in markdown.css. */
+	font-variant-numeric: normal;
+	/* Align with ZCode's leading-[1.75] using nearest integer px
+	   (14*1.75=24.5 -> 25px, 13*1.75=22.75 -> 23px) so TraceCollapsible sweeps
+	   never oscillate line gaps by 1 device px at DPR=2. */
+	line-height: 25px;
 	overflow-wrap: anywhere;
 }
 
-
-/* Provider brand marks. Marks that follow the text color ship a dark-theme
+:root[data-ui-scale="compact"] .inno-markdown {
+	line-height: 23px;
+}/* Provider brand marks. Marks that follow the text color ship a dark-theme
    twin; show the one matching the theme. Colored marks have no twin. */
 .inno-vendor-icon-dark {
 	display: none;
@@ -304,4 +419,99 @@ select:focus-visible {
 
 [data-theme="dark"] .inno-vendor-icon-dark {
 	display: inline-block;
+}
+
+/* Global scroll gutters, custom WebKit scrollbars, and conversation search highlight
+   (consolidated from removed chat-stage.css). */
+::highlight(conversation-search) {
+	background-color: var(--inno-accent);
+	color: var(--inno-surface);
+}
+
+/* Default thin transparent-track scrollbars across all scrollable surfaces
+   (including textareas, popovers, code blocks, and third-party virtual lists)
+   so "always show scrollbars" systems never fall back to chrome-bordered
+   native tracks. Keep these rules in @layer base so Tailwind utilities such as
+   [scrollbar-width:none] / [&::-webkit-scrollbar]:hidden and unlayered classes
+   (.sidebar-scroll, .inno-ooxml-host) can override cleanly. */
+@layer base {
+	* {
+		scrollbar-width: thin;
+		scrollbar-color: var(--inno-scrollbar-thumb) transparent;
+	}
+
+	*::-webkit-scrollbar {
+		width: 8px;
+		height: 8px;
+	}
+
+	*::-webkit-scrollbar-track,
+	*::-webkit-scrollbar-corner {
+		background: transparent;
+	}
+
+	*::-webkit-scrollbar-thumb {
+		border: 2px solid transparent;
+		border-radius: 999px;
+		background: var(--inno-scrollbar-thumb);
+		background-clip: padding-box;
+	}
+
+	*::-webkit-scrollbar-thumb:hover {
+		background: var(--inno-scrollbar-thumb-hover);
+		background-clip: padding-box;
+	}
+}
+
+@property --inno-conversation-composer-height { syntax: "<length>"; inherits: false; initial-value: 0px; }
+.chat-scroll {
+	scrollbar-gutter: stable both-edges;
+	overflow-anchor: none;
+	padding-bottom: calc(var(--inno-conversation-composer-height, 0px) + var(--inno-conversation-composer-bottom) + 8px);
+}
+
+.skills-panel-scroll,
+.inno-centered-scroll {
+	scrollbar-gutter: stable both-edges;
+}
+
+.workspace-scroll,
+.inno-stable-scroll {
+	scrollbar-gutter: stable;
+}
+
+.sidebar-scroll {
+	scrollbar-width: thin;
+	scrollbar-color: transparent transparent;
+	scrollbar-gutter: stable;
+}
+
+.sidebar-scroll:is(:hover, :focus-within) {
+	scrollbar-color: var(--inno-scrollbar-thumb) transparent;
+}
+
+.sidebar-scroll::-webkit-scrollbar {
+	width: 6px;
+	height: 6px;
+}
+
+.sidebar-scroll::-webkit-scrollbar-track {
+	background: transparent;
+}
+
+.sidebar-scroll::-webkit-scrollbar-thumb {
+	border: 1.5px solid transparent;
+	border-radius: 999px;
+	background: transparent;
+	background-clip: padding-box;
+}
+
+.sidebar-scroll:is(:hover, :focus-within)::-webkit-scrollbar-thumb {
+	background: var(--inno-scrollbar-thumb);
+	background-clip: padding-box;
+}
+
+.sidebar-scroll::-webkit-scrollbar-thumb:hover {
+	background: var(--inno-scrollbar-thumb-hover);
+	background-clip: padding-box;
 }

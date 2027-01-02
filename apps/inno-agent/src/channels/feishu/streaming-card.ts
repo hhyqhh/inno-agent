@@ -3,7 +3,7 @@
  * Handles throttled updates, state accumulation, and graceful finalization.
  */
 import { FeishuAPI, type StreamingCardState } from "./feishu-api.js";
-import { logger } from "../../logger.js";
+import { channelsLogger as logger } from "../../logger.js";
 
 const UPDATE_INTERVAL_MS = 800; // throttle card patches to avoid rate limits (5 QPS)
 const MIN_DELTA_CHARS = 20; // don't update for trivial deltas
@@ -39,30 +39,39 @@ export function createStreamingCardSession(
 
 	let updateTimer: ReturnType<typeof setTimeout> | null = null;
 	let lastUpdateLen = 0;
-	let updateInFlight = false;
+	let updating: Promise<void> | undefined;
+	let dirty = false;
+	let finalizing: Promise<void> | undefined;
 
-	async function flushUpdate(): Promise<void> {
-		if (updateInFlight) return;
-		updateInFlight = true;
-		try {
-			const card = api.buildStreamingCard(state);
-			await api.patchCard(cardMessageId, card);
-			lastUpdateLen = state.answerText.length + state.thinkingText.length;
-		} catch (err) {
-			logger.warn({ err, cardMessageId }, "[feishu-streaming] card patch failed");
-		} finally {
-			updateInFlight = false;
+	// Coalesce intermediate patches, but never let an old in-flight snapshot
+	// arrive after the terminal card. Only acknowledge the length actually sent.
+	function flushUpdate(): void {
+		if (state.isComplete) return;
+		if (updating) {
+			dirty = true;
+			return;
 		}
+		const length = state.answerText.length + state.thinkingText.length;
+		updating = api.patchCard(cardMessageId, api.buildStreamingCard(state))
+			.then(() => { lastUpdateLen = length; })
+			.catch(() => { logger.warn({ cardMessageId }, "[feishu-streaming] card patch failed"); })
+			.finally(() => {
+				updating = undefined;
+				if (dirty) {
+					dirty = false;
+					flushUpdate();
+				}
+			});
 	}
 
 	function scheduleUpdate(): void {
-		if (updateTimer) return;
+		if (state.isComplete || updateTimer) return;
 		const currentLen = state.answerText.length + state.thinkingText.length;
 		if (currentLen - lastUpdateLen < MIN_DELTA_CHARS) return;
 
 		updateTimer = setTimeout(() => {
 			updateTimer = null;
-			void flushUpdate();
+			flushUpdate();
 		}, UPDATE_INTERVAL_MS);
 	}
 
@@ -82,7 +91,7 @@ export function createStreamingCardSession(
 			state.toolCalls.push({ name, status: "running" });
 			if (id) toolIdMap.set(id, idx);
 			// Tool start is important — flush immediately
-			void flushUpdate();
+			flushUpdate();
 		},
 
 		toolEnd(id: string, isError?: boolean, summary?: string): void {
@@ -91,28 +100,21 @@ export function createStreamingCardSession(
 				state.toolCalls[idx].status = isError ? "error" : "done";
 				if (summary) state.toolCalls[idx].summary = summary;
 			}
-			void flushUpdate();
+			flushUpdate();
 		},
 
 		setError(message: string): void {
 			state.error = message;
-			void flushUpdate();
+			flushUpdate();
 		},
 
-		async finalize(): Promise<void> {
-			// Clear any pending timer
-			if (updateTimer) {
-				clearTimeout(updateTimer);
-				updateTimer = null;
-			}
+		finalize(): Promise<void> {
+			if (finalizing) return finalizing;
+			if (updateTimer) clearTimeout(updateTimer);
 			state.isComplete = true;
-			// Final update
-			try {
-				const card = api.buildStreamingCard(state);
-				await api.patchCard(cardMessageId, card);
-			} catch (err) {
-				logger.warn({ err, cardMessageId }, "[feishu-streaming] final card patch failed");
-			}
+			const card = api.buildStreamingCard(state);
+			finalizing = Promise.resolve(updating).then(() => api.patchCard(cardMessageId, card));
+			return finalizing;
 		},
 	};
 }

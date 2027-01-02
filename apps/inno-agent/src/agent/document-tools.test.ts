@@ -67,4 +67,79 @@ describe("parse_document", () => {
 			rmSync(secretDir, { recursive: true, force: true });
 		}
 	});
+
+	it("avoids duplicating full text when includePageDetails=true and supports startPage/maxPages/maxChars pagination", async () => {
+		workspaceDir = mkdtempSync(join(tmpdir(), "inno-document-tool-"));
+		const filePath = join(workspaceDir, "long.pdf");
+		writeFileSync(filePath, "placeholder");
+		const pages = [
+			{ pageNumber: 1, text: "PAGE1_BODY" },
+			{ pageNumber: 2, text: "PAGE2_BODY" },
+			{ pageNumber: 3, text: "PAGE3_BODY" },
+		];
+		parser.parseDocument.mockResolvedValue({
+			pageCount: 3,
+			text: pages.map((p) => p.text).join("\n"),
+			pages,
+		});
+
+		const tool = createDocumentTools()[0];
+		const paged = await tool.execute(
+			"call-paged",
+			{ filePath: "long.pdf", includePageDetails: true, startPage: 2, maxPages: 1 },
+			undefined,
+			undefined,
+			{ cwd: workspaceDir } as never,
+		);
+		const pagedText = (paged.content[0] as { text: string }).text;
+		expect(pagedText).toContain("[第 2 页]\nPAGE2_BODY");
+		expect(pagedText).not.toContain("PAGE1_BODY");
+		expect(pagedText).not.toContain("PAGE3_BODY");
+		// Page 2 body must appear exactly once (no duplicate merged full text).
+		expect(pagedText.split("PAGE2_BODY").length - 1).toBe(1);
+		expect(paged.details).toMatchObject({ nextPage: 3, startPage: 2, truncated: false });
+
+		const bigText = "X".repeat(2000);
+		parser.parseDocument.mockResolvedValue({
+			pageCount: 1,
+			text: bigText,
+			pages: [{ pageNumber: 1, text: bigText }],
+		});
+		const capped = await tool.execute(
+			"call-capped",
+			{ filePath: "long.pdf", maxChars: 600 },
+			undefined,
+			undefined,
+			{ cwd: workspaceDir } as never,
+		);
+		expect(capped.details).toMatchObject({ truncated: true, returnedChars: 600 });
+		expect((capped.content[0] as { text: string }).text).toContain("[分页提示]");
+	});
+
+	it("bounds screenshot page counts and reports nextScreenshotPage", async () => {
+		workspaceDir = mkdtempSync(join(tmpdir(), "inno-document-tool-"));
+		const filePath = join(workspaceDir, "slides.pdf");
+		writeFileSync(filePath, "placeholder");
+		const pages = Array.from({ length: 12 }, (_, i) => ({ pageNumber: i + 1, text: `Slide ${i + 1}` }));
+		parser.parseDocument.mockResolvedValue({
+			pageCount: 12,
+			text: pages.map((p) => p.text).join("\n"),
+			pages,
+		});
+		parser.screenshotDocument.mockResolvedValue([
+			{ pageNum: 1, imageBuffer: Buffer.from("png1") },
+			{ pageNum: 2, imageBuffer: Buffer.from("png2") },
+		]);
+
+		const tool = createDocumentTools()[0];
+		const res = await tool.execute(
+			"call-shots",
+			{ filePath: "slides.pdf", includeScreenshots: true, startPage: 1, maxPages: 2 },
+			undefined,
+			undefined,
+			{ cwd: workspaceDir } as never,
+		);
+		expect(parser.screenshotDocument).toHaveBeenCalledWith(filePath, [1, 2]);
+		expect(res.details).toMatchObject({ renderedScreenshots: 2, nextScreenshotPage: 3 });
+	});
 });

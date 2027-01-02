@@ -10,7 +10,7 @@ export interface CaseMeta {
 	messageCount: number;
 }
 
-export interface WorkspaceInitFile {
+interface WorkspaceInitFile {
 	path: string;
 	content?: string;
 	asset?: string;
@@ -18,7 +18,7 @@ export interface WorkspaceInitFile {
 	updatedAt: string;
 }
 
-export interface WorkspaceKeyframe {
+interface WorkspaceKeyframe {
 	atMessage: number;
 	toolCallId: string;
 	path: string;
@@ -31,7 +31,7 @@ export interface WorkspaceKeyframe {
 	change: "created" | "modified";
 }
 
-export interface WikiKeyframe {
+interface WikiKeyframe {
 	atMessage: number;
 	toolCallId: string;
 	page: { path: string; title: string; content: string };
@@ -60,7 +60,7 @@ export type CaseStreamSegment =
 /** ChatMessage as exported by scripts/export-showcase-cases.ts. */
 export type CaseMessage = ChatMessage & { stream?: CaseStreamSegment[] };
 
-export interface CasePanels {
+interface CasePanels {
 	workspace: {
 		workspaceId: string;
 		name: string;

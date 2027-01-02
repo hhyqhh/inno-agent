@@ -5,6 +5,7 @@ import {
 	compressObject,
 	foldTraceFlow,
 	formatCompactDuration,
+	summarizeExpandedTraceRun,
 	summarizeTraceRun,
 } from "./trace-summary.js";
 
@@ -69,6 +70,47 @@ describe("summarizeTraceRun", () => {
 
 	it("reads targets from streamed argsText when args are not parsed yet", () => {
 		expect(summarizeTraceRun([tool("read", undefined, { argsText: '{"path":"docs/x.md"}' })], t).text).toBe("读取 x.md");
+	});
+});
+
+describe("summarizeExpandedTraceRun", () => {
+	it("uses ongoing tense for unclosed live runs and past tense for closed runs", () => {
+		const steps = [
+			tool("bash", { command: "git status", description: "Show status" }),
+			thinking,
+			tool("bash", { command: "git log" }),
+			tool("read", { path: "/skills/docx/references/create.md" }),
+			tool("read", { path: "/skills/docx/references/design-system.md" }),
+			tool("read", { path: "/skills/docx/references/common-rules.md" }),
+			thinking,
+		];
+		const live = summarizeExpandedTraceRun(steps, t, { closed: false });
+		expect(live.text).toBe("查阅 3 项, 执行 2 命令");
+		expect(live.icon).toBe("read");
+
+		const closed = summarizeExpandedTraceRun(steps, t, { closed: true });
+		expect(closed.text).toBe("已查阅 3 项, 已执行 2 命令");
+		expect(closed.icon).toBe("read");
+	});
+
+	it("merges read/list/search/diagnostics into explore, deduplicates modified file paths, and falls back for thinking-only runs", () => {
+		expect(summarizeExpandedTraceRun([
+			tool("ls", { path: ".skills" }),
+			tool("grep", { pattern: "foo" }),
+			tool("web_search", { query: "bar" }),
+			tool("office_render_document", { path: "a.docx" }),
+			tool("bash", { command: "pwd" }),
+			tool("edit", { path: "src/a.ts" }),
+			tool("edit", { path: "./src/a.ts" }),
+			tool("write", { path: "src/b.ts" }),
+		], t, { closed: false }).text).toBe("查阅 4 项, 执行 1 命令, 修改 2 文件");
+
+		expect(summarizeExpandedTraceRun([
+			tool("record_learning_evidence"),
+			tool("edit", { path: "src/a.ts" }),
+		], t, { closed: true }).text).toBe("已修改 1 文件, 已记录 1 项");
+
+		expect(summarizeExpandedTraceRun([thinking, thinking], t).text).toBe("思考过程");
 	});
 });
 
@@ -150,5 +192,10 @@ describe("formatCompactDuration", () => {
 		expect(formatCompactDuration(300_000)).toBe("5m");
 		expect(formatCompactDuration(3_900_000)).toBe("1h5m");
 		expect(formatCompactDuration(3_600_000)).toBe("1h");
+		expect(formatCompactDuration(42_000, "zh-CN")).toBe("42 秒");
+		expect(formatCompactDuration(85_000, "zh-CN")).toBe("1 分 25 秒");
+		expect(formatCompactDuration(300_000, "zh-CN")).toBe("5 分");
+		expect(formatCompactDuration(3_900_000, "zh-CN")).toBe("1 小时 5 分");
+		expect(formatCompactDuration(3_600_000, "zh-CN")).toBe("1 小时");
 	});
 });

@@ -2,6 +2,9 @@ import { composeFontConfiguration, createFontSource, defineFontResolver, type Fo
 import { packagedFonts } from "@docx-editor.dev/fonts";
 import { cjkFonts } from "@docx-editor.dev/fonts-cjk/browser";
 import type { FontSource } from "@docx-editor.dev/core/contracts/editor";
+import { prepareWordFont } from "./word-font-source.js";
+import { apiRawFetch } from "../../api/client.js";
+import { createByteBudgetLruCache } from "../../utils/bounded-cache.js";
 
 export interface LocalFontFace {
 	family: string;
@@ -12,16 +15,30 @@ export interface LocalFontFace {
 	faceIndex: number;
 }
 
+const MAX_CACHED_FONT_BYTES = 128 * 1024 * 1024;
+export const MAX_CACHED_FONT_FACES = 16;
+
 const normalize = (name: string) => name.trim().toLowerCase();
-const faceBytes = new Map<string, Promise<Uint8Array>>();
+// Bound raw local font binaries (CJK TTCs can be 18+ MiB each) so opening
+// many documents does not pin installed fonts in renderer RAM indefinitely.
+const faceBytes = createByteBudgetLruCache<Promise<Uint8Array>>({
+	maxBytes: MAX_CACHED_FONT_BYTES,
+	maxEntries: MAX_CACHED_FONT_FACES,
+});
 function readFace(face: LocalFontFace): Promise<Uint8Array> {
 	let pending = faceBytes.get(face.id);
 	if (!pending) {
-		pending = fetch(`/api/settings/fonts/${encodeURIComponent(face.id)}`).then(async response => {
+		const request = apiRawFetch(`/api/settings/fonts/${encodeURIComponent(face.id)}`).then(async response => {
 			if (!response.ok) throw new Error("Local font unavailable");
-			return new Uint8Array(await response.arrayBuffer());
-		}).catch(error => { faceBytes.delete(face.id); throw error; });
-		faceBytes.set(face.id, pending);
+			const bytes = new Uint8Array(await response.arrayBuffer());
+			faceBytes.updateBytes(face.id, request, bytes.byteLength);
+			return bytes;
+		}).catch(error => {
+			faceBytes.deleteValue(face.id, request);
+			throw error;
+		});
+		pending = request;
+		faceBytes.set(face.id, request, 0);
 	}
 	return pending;
 }
@@ -58,7 +75,7 @@ export async function resolveLocalFonts(request: FontResolutionRequest, catalog:
 				// Keep the document's own spelling on the first source. Renaming
 				// 宋体 to its metadata alias SimSun triggered a false substitution
 				// notice even though the exact installed glyphs were admitted.
-				const result = existing ? { source: existing } : createFontSource(await read(face), { family, weight: face.weight, style: face.style, faceIndex: face.faceIndex }, { id: `local:${face.id}` });
+				const result = existing ? { source: existing } : await prepareWordFont(await read(face), { family, weight: face.weight, style: face.style, faceIndex: face.faceIndex }, `local:${face.id}`);
 				if ("source" in result) {
 					if (!existing) { sources.push(result.source); physicalSources.set(sourceKey, result.source); }
 					admitted.push({ face, source: result.source }); seen.add(key);
@@ -84,14 +101,19 @@ export async function resolveLocalFonts(request: FontResolutionRequest, catalog:
 const MATH_DELIM_FAMILIES = ["InnoMathDelim1", "InnoMathDelim2", "InnoMathDelim3", "InnoMathDelim4"];
 let mathDelimFaces: Promise<FontSource[] | null> | undefined;
 function loadMathDelimiterFaces(): Promise<FontSource[] | null> {
-	return mathDelimFaces ??= (async () => {
+	if (mathDelimFaces) return mathDelimFaces;
+	const request = (async (): Promise<FontSource[] | null> => {
 		try {
 			const sources: FontSource[] = [];
+			const faces = await Promise.all(MATH_DELIM_FAMILIES.map(async (_, index) => {
+				const response = await apiRawFetch(`/fonts/math/KaTeX_Size${index + 1}-Regular.ttf`);
+				return response.ok ? new Uint8Array(await response.arrayBuffer()) : null;
+			}));
 			for (const [index, family] of MATH_DELIM_FAMILIES.entries()) {
-				const response = await fetch(`/fonts/math/KaTeX_Size${index + 1}-Regular.ttf`);
-				if (!response.ok) return null;
+				const bytes = faces[index];
+				if (!bytes) return null;
 				const created = createFontSource(
-					new Uint8Array(await response.arrayBuffer()),
+					bytes,
 					{ family, weight: 400, style: "normal" },
 					{ id: `math-delims-${index + 1}` },
 				);
@@ -105,14 +127,20 @@ function loadMathDelimiterFaces(): Promise<FontSource[] | null> {
 		} catch {
 			return null;
 		}
-	})();
+	})().then((result) => {
+		// Clear failed/null cache so transient font fetch errors can retry on next open.
+		if (!result && mathDelimFaces === request) mathDelimFaces = undefined;
+		return result;
+	});
+	mathDelimFaces = request;
+	return request;
 }
 
 async function loadFonts() {
 	let degraded = false;
 	const onFailure = () => { degraded = true; pending = undefined; };
 	const western = packagedFonts({ onFailure });
-	const catalog = await fetch("/api/settings/fonts").then(async response => {
+	const catalog = await apiRawFetch("/api/settings/fonts").then(async response => {
 			if (!response.ok) return [] as LocalFontFace[];
 			return (await response.json() as { faces: LocalFontFace[] }).faces;
 		}).catch(() => [] as LocalFontFace[]);

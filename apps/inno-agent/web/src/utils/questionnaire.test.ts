@@ -110,6 +110,17 @@ describe("answeredQuestionnaireFromTool", () => {
 		]);
 	});
 
+	it("keeps missing headers empty so UI tabs render a short ordinal fallback", () => {
+		const recovered = answeredQuestionnaireFromTool({
+			toolCallId: "missing-header",
+			toolName: "ask_user_question",
+			args: { questions: [{ question: "A very long question prompt?", options: [{ label: "A", description: "" }, { label: "B", description: "" }] }] },
+			result: { answers: [{ questionIndex: 0, question: "A very long question prompt?", kind: "option", answer: "A" }], cancelled: false },
+		});
+
+		expect(recovered?.questions[0]?.header).toBe("");
+	});
+
 	it("returns null when no answer marker matches the questions", () => {
 		expect(answeredQuestionnaireFromTool(tool("User declined to answer questions"))).toBeNull();
 	});

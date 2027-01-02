@@ -1,3 +1,18 @@
+export interface TurnModelConfig {
+	provider?: string;
+	modelId?: string;
+	thinkingLevel?: string;
+}
+
+export interface ModelSwitchNotice {
+	fromProvider?: string;
+	fromModelId?: string;
+	fromThinkingLevel?: string;
+	toProvider?: string;
+	toModelId?: string;
+	toThinkingLevel?: string;
+}
+
 export interface ChatMessage {
 	role: "user" | "assistant";
 	content: string;
@@ -16,11 +31,15 @@ export interface ChatMessage {
 	/** Raw normalized stream records persisted in the UI sidecar. Kept separate
 	 * from `trace` so the same reducer can rebuild live and historical rows. */
 	traceEvents?: ChatTraceEventRecord[];
+	/** Message count before this turn started (marks the start of a steer-split span). */
+	traceBaselineIndex?: number;
 	traceStartedAt?: string;
 	traceFinishedAt?: string;
 	cancelledQuestions?: CancelledQuestion[];
 	channel?: string;
 	notificationKind?: "scheduler" | "compaction" | "btw";
+	modelConfig?: TurnModelConfig;
+	modelSwitch?: ModelSwitchNotice;
 	images?: Array<{ previewUrl: string; mimeType: string }>;
 	/** Structured attachments sent with this user turn (keyword-bubble
 	 * bindings + loosely attached files). Renders as inline ref-chips. */
@@ -54,9 +73,41 @@ export interface AttachmentBinding {
 	files: AttachmentRef[];
 }
 
+export interface SessionReference {
+	/** Referenced historical session ID (e.g. `2026-07-12_abc.jsonl`). */
+	sessionId: string;
+	/** Session display title captured when the bubble was sent. */
+	name: string;
+	/** Exact visible text placed in the prompt (e.g. `参考对话「...」`). */
+	word: string;
+	/** Occurrence index of `word` in the visible message text (0-based). */
+	wordIndex: number;
+}
+
+export interface McpReference {
+	/** Configured MCP server name (e.g. `github` or `weather`). */
+	serverName: string;
+	/** Exact visible text placed in the prompt (e.g. `使用 MCP「github」`). */
+	word: string;
+	/** Occurrence index of `word` in the visible message text (0-based). */
+	wordIndex: number;
+}
+
+export interface CommandReference {
+	/** Slash command name without the leading `/` (e.g. `wiki`, `skill:ppt`, or a registered prompt template). */
+	command: string;
+	/** Exact visible token placed in the prompt (e.g. `/wiki` or `/skill:ppt`). */
+	word: string;
+	/** Occurrence index of `word` in the visible message text (0-based). */
+	wordIndex: number;
+}
+
 export interface ChatAttachments {
 	bindings: AttachmentBinding[];
 	loose: AttachmentRef[];
+	sessionRefs?: SessionReference[];
+	mcpRefs?: McpReference[];
+	commandRefs?: CommandReference[];
 }
 
 export interface ChatToolRecord {
@@ -76,7 +127,7 @@ export interface WorkspaceFileChange {
 	change: "created" | "modified" | "deleted";
 }
 
-export type ChatTraceStepKind = "thinking" | "progress" | "answer" | "tool" | "skill" | "system" | "error";
+export type ChatTraceStepKind = "thinking" | "progress" | "answer" | "tool" | "skill" | "system" | "steer" | "error";
 export type ChatTraceStepStatus = "active" | "preparing" | "running" | "waiting" | "completed" | "error";
 
 /** One visible, expandable row in the PI process timeline. */
@@ -111,6 +162,10 @@ export interface ChatTraceStep {
 	eventPhase?: "start" | "update" | "end";
 	eventDetail?: unknown;
 	workspaceChanges?: WorkspaceFileChange[];
+	/** Server-assigned identifier for a live mid-turn steer instruction. */
+	steerId?: string;
+	/** Structured attachments/sessionRefs carried by a mid-turn steer message. */
+	attachments?: ChatAttachments;
 	attempt?: number;
 	contentIndex?: number;
 	preparationStartedAt?: number;
@@ -121,7 +176,7 @@ export interface ChatTraceStep {
 
 // --- Question types ---
 
-export interface QuestionOption {
+interface QuestionOption {
 	label: string;
 	description: string;
 	preview?: string;
@@ -190,9 +245,9 @@ export interface QuestionnaireResult {
 	error?: string;
 }
 
-export type StreamStatus = "queued" | "running" | "completed" | "error" | "aborted";
+type StreamStatus = "queued" | "running" | "completed" | "error" | "aborted";
 
-export interface StreamInputSnapshot {
+interface StreamInputSnapshot {
 	prompt: string;
 	submittedAt: string;
 	images: Array<{ mimeType: string; workspacePath: string; previewUrl?: string }>;
@@ -253,8 +308,10 @@ export type ChatStreamEvent = (
 	| { type: "permission_request"; requestId: string; source?: string; surface?: string | null; value?: string | null; toolName?: string | null; command?: string | null; path?: string | null; agentName?: string | null; forwardedFrom?: string | null; preview?: string | null; turnId?: string }
 	| { type: "permission_resolved"; requestId: string; decision?: string; allowed?: boolean }
 	| { type: "skill_loaded"; count: number; skills?: Array<{ name: string; description?: string; path?: string; source?: string }> }
-	| { type: "skill_invoked"; skillName: string; args?: string; source?: string; path?: string; description?: string }
+	| { type: "skill_invoked"; skillName: string; args?: string; source?: string; path?: string; description?: string; toolCallId?: string }
 	| { type: "system_event"; eventType: string; phase?: "start" | "update" | "end"; summary?: string; detail?: unknown; attempt?: number; success?: boolean }
+	| { type: "turn_steered"; steerId?: string; prompt: string; imageCount?: number; attachments?: ChatAttachments }
+	| { type: "turn_steer_cancelled"; steerId: string }
 	| { type: "done"; fullText: string; persisted: true; finalMessageCount: number; finalSessionRevision: string }
 	| { type: "error"; message: string; code?: string; persisted: boolean; finalMessageCount?: number; finalSessionRevision?: string }
 	| { type: "aborted"; message?: string; persisted: boolean; finalMessageCount?: number; finalSessionRevision?: string }

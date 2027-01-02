@@ -1,10 +1,23 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import { useTranslation } from "react-i18next";
-import { PanelLeftClose, RefreshCw, Search, Trash2, X } from "lucide-react";
-import { notebookStore } from "../../stores/notebook-store.js";
-import { useStoreSnapshot } from "../hooks.js";
-import { Button, IconButton, Input, promptConfirm, Spinner } from "../ui/index.js";
+import { PanelLeftClose, RefreshCw, Trash2 } from "lucide-react";
+import { useShallow } from "zustand/react/shallow";
+import { filterNotebookPages, useNotebookStore, type NotebookView } from "../../stores/notebook-store.js";
+import type { WikiPageSummary, WikiPageType } from "../../types/wiki.js";
+import { Button, filterPillClass, IconButton, NotebookSidebarSkeleton, promptConfirm, SearchInput, useScrollEdgeFade } from "../ui/index.js";
 import { getTypeBadgeStyle, getTypeColor, graphCategory, SIDEBAR_FILTER_TYPES } from "./wiki-type-meta.js";
+import { isReducedMotionPreferred } from "../../utils/reduce-motion.js";
+
+const HIDDEN_SIDEBAR_STATE = {
+	allPages: [] as WikiPageSummary[],
+	filterType: "all" as WikiPageType | "all",
+	searchQuery: "",
+	currentPagePath: null as string | null,
+	selectedNodeId: null as string | null,
+	view: "page" as NotebookView,
+	isLoadingPages: false,
+	isDeletingPage: false,
+};
 
 export interface NotebookSidebarProps {
 	/** Called after a page is selected (e.g. navigate to notebook & close preview). */
@@ -24,26 +37,31 @@ export function NotebookSidebar({
 	visible = true,
 }: NotebookSidebarProps) {
 	const { t } = useTranslation();
-	const [listScrolled, setListScrolled] = useState(false);
-	const listScrollRef = useRef<HTMLDivElement | null>(null);
+	const listScrollRef = useScrollEdgeFade<HTMLDivElement>();
 	const lastRevealedPathRef = useRef<string | null>(null);
 
-	const state = useStoreSnapshot(
-		notebookStore,
-		() => ({
-			pages: notebookStore.filteredPages,
-			allPages: notebookStore.pages,
-			totalPages: notebookStore.pages.length,
-			filterType: notebookStore.filterType,
-			searchQuery: notebookStore.searchQuery,
-			currentPagePath: notebookStore.currentPage?.path ?? null,
-			selectedNodeId: notebookStore.selectedNodeId,
-			view: notebookStore.view,
-			isLoadingPages: notebookStore.isLoadingPages,
-			isDeletingPage: notebookStore.isDeletingPage,
-		}),
-		visible,
+	const state = useNotebookStore(
+		useShallow((s) =>
+			visible
+				? {
+					allPages: s.pages,
+					filterType: s.filterType,
+					searchQuery: s.searchQuery,
+					currentPagePath: s.currentPage?.path ?? null,
+					selectedNodeId: s.selectedNodeId,
+					view: s.view,
+					isLoadingPages: s.isLoadingPages,
+					isDeletingPage: s.isDeletingPage,
+				}
+				: HIDDEN_SIDEBAR_STATE,
+		),
 	);
+
+	const pages = useMemo(
+		() => filterNotebookPages(state.allPages, state.filterType, state.searchQuery),
+		[state.allPages, state.filterType, state.searchQuery],
+	);
+	const totalPages = state.allPages.length;
 
 	const typeCounts = useMemo(() => {
 		const counts: Record<string, number> = { all: state.allPages.length };
@@ -67,7 +85,7 @@ export function NotebookSidebar({
 			lastRevealedPathRef.current = null;
 			return;
 		}
-		if (!state.pages.some((p) => p.path === activePath)) return;
+		if (!pages.some((p) => p.path === activePath)) return;
 		if (lastRevealedPathRef.current === activePath) return;
 		lastRevealedPathRef.current = activePath;
 
@@ -92,10 +110,7 @@ export function NotebookSidebar({
 				&& targetRect.bottom <= containerRect.bottom;
 			if (comfortablyVisible) return;
 
-			const reducedMotion = typeof window !== "undefined"
-				&& typeof window.matchMedia === "function"
-				&& window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-			const behavior: ScrollBehavior = reducedMotion ? "auto" : "smooth";
+			const behavior: ScrollBehavior = isReducedMotionPreferred() ? "auto" : "smooth";
 
 			// Mirror SessionSidebar: center the selected row in the sidebar viewport,
 			// clamping cleanly to the scroll bounds.
@@ -122,16 +137,17 @@ export function NotebookSidebar({
 		return () => {
 			if (frameId !== null) window.cancelAnimationFrame(frameId);
 		};
-	}, [visible, activePath, state.pages]);
+	}, [visible, activePath, pages]);
 
 	useEffect(() => {
-		if (visible && notebookStore.pages.length === 0 && !notebookStore.isLoadingPages) {
-			void notebookStore.loadPages();
+		const notebook = useNotebookStore.getState();
+		if (visible && notebook.pages.length === 0 && !notebook.isLoadingPages) {
+			void notebook.loadPages();
 		}
 	}, [visible]);
 
 	async function confirmDiscardIfDirty(): Promise<boolean> {
-		if (!notebookStore.hasUnsavedChanges) return true;
+		if (!useNotebookStore.getState().hasUnsavedChanges()) return true;
 		return promptConfirm({
 			message: t("notebook.page.unsavedConfirm", "当前笔记有未保存的修改，确定放弃并切换吗？"),
 			confirmLabel: t("common.confirm", "确定"),
@@ -147,27 +163,28 @@ export function NotebookSidebar({
 		});
 		if (!ok) return;
 		try {
-			await notebookStore.deletePage(path);
+			await useNotebookStore.getState().deletePage(path);
 		} catch {
 			// store logs the error; nothing else to do
 		}
 	}
 
 	function handleSelect(path: string, forceOpenPage = false) {
-		if (!forceOpenPage && notebookStore.view === "graph") {
-			notebookStore.selectNode(path);
+		const notebook = useNotebookStore.getState();
+		if (!forceOpenPage && notebook.view === "graph") {
+			notebook.selectNode(path);
 			onSelectPage?.(path);
 			return;
 		}
-		if (notebookStore.currentPage?.path !== path && notebookStore.hasUnsavedChanges) {
+		if (notebook.currentPage?.path !== path && notebook.hasUnsavedChanges()) {
 			void confirmDiscardIfDirty().then((ok) => {
 				if (!ok) return;
-				void notebookStore.selectPage(path);
+				void useNotebookStore.getState().selectPage(path);
 				onSelectPage?.(path);
 			});
 			return;
 		}
-		void notebookStore.selectPage(path);
+		void notebook.selectPage(path);
 		onSelectPage?.(path);
 	}
 
@@ -177,34 +194,14 @@ export function NotebookSidebar({
 		<div className="inno-sidebar-scope flex h-full min-h-0 flex-col overflow-hidden bg-[var(--inno-sidebar-panel-bg,var(--inno-sidebar-bg))]">
 			{/* Compact search + action toolbar (title moved to persistent Notebook topbar) */}
 			<div className="flex items-center gap-1.5 px-2.5 pt-2.5 pb-2">
-				<div className="relative min-w-0 flex-1">
-					<Search
-						size={14}
-						aria-hidden="true"
-						className="inno-ui-input-leading-adornment"
-					/>
-					<Input
-						size="sm"
-						hasLeadingAdornment
-						hasTrailingAdornment={Boolean(state.searchQuery)}
-						className="w-full min-w-0 rounded-full bg-[var(--inno-surface)] text-xs"
-						placeholder={t("notebook.search") ?? ""}
-						value={state.searchQuery}
-						onChange={(event) => notebookStore.setSearchQuery(event.target.value)}
-					/>
-					{state.searchQuery ? (
-						<IconButton
-							size="compact"
-							shape="pill"
-							className="absolute right-1.5 top-1/2 -translate-y-1/2"
-							title={t("common.clear", "清空")}
-							aria-label={t("common.clear", "清空")}
-							onClick={() => notebookStore.setSearchQuery("")}
-						>
-							<X size={12} />
-						</IconButton>
-					) : null}
-				</div>
+				<SearchInput
+					containerClassName="min-w-0 flex-1"
+					placeholder={t("notebook.search") ?? ""}
+					value={state.searchQuery}
+					onChange={(event) => useNotebookStore.getState().setSearchQuery(event.target.value)}
+					onClear={() => useNotebookStore.getState().setSearchQuery("")}
+					clearLabel={t("common.clear", "清空")}
+				/>
 				<div className="flex shrink-0 items-center gap-0.5">
 					<IconButton
 						size="xs"
@@ -212,7 +209,7 @@ export function NotebookSidebar({
 						title={t("common.refresh", "刷新")}
 						aria-label={t("common.refresh", "刷新")}
 						disabled={state.isLoadingPages}
-						onClick={() => void notebookStore.loadAll({ force: true })}
+						onClick={() => void useNotebookStore.getState().loadAll({ force: true })}
 					>
 						<RefreshCw size={14} className={state.isLoadingPages ? "animate-spin" : undefined} />
 					</IconButton>
@@ -230,7 +227,7 @@ export function NotebookSidebar({
 				</div>
 			</div>
 
-			{/* Lightweight filter pills aligned with SkillsPanel / JobsPanel (secondary active, ghost idle) */}
+			{/* Lightweight soft-accent filter pills aligned across workbench panels */}
 			<div className="flex flex-wrap gap-1 px-2.5 pb-2">
 				{SIDEBAR_FILTER_TYPES.map((type) => {
 					const active = state.filterType === type;
@@ -239,17 +236,13 @@ export function NotebookSidebar({
 					return (
 						<Button
 							key={type}
-							variant={active ? "secondary" : "ghost"}
+							variant="ghost"
 							size="compact"
 							shape="pill"
-							className={`inno-filter-button shrink-0 gap-1 !px-2.5 text-xs ${
-								active
-									? "!font-semibold text-[var(--inno-text)]"
-									: "!font-normal text-[var(--inno-text-subtle)] hover:text-[var(--inno-text)]"
-							}`}
+							className={`inno-filter-button shrink-0 gap-1 !px-2.5 text-xs ${filterPillClass(active)}`}
 							aria-label={label}
 							aria-pressed={active}
-							onClick={() => notebookStore.setFilterType(type)}
+							onClick={() => useNotebookStore.getState().setFilterType(type)}
 						>
 							{type !== "all" ? (
 								<span
@@ -260,7 +253,7 @@ export function NotebookSidebar({
 							) : null}
 							<span>{label}</span>
 							{count > 0 ? (
-								<span aria-hidden="true" className="tabular-nums opacity-60">
+								<span aria-hidden="true" className={`tabular-nums ${active ? "opacity-75" : "opacity-60"}`}>
 									{count}
 								</span>
 							) : null}
@@ -270,116 +263,103 @@ export function NotebookSidebar({
 			</div>
 
 			{/* Page list aligned with SessionCard rows */}
-			<div className="relative min-h-0 flex-1">
-				{listScrolled ? (
-					<div
-						aria-hidden="true"
-						className="pointer-events-none absolute inset-x-0 top-0 z-10 h-px bg-[var(--inno-border)]"
-					/>
-				) : null}
-				<div
-					ref={listScrollRef}
-					className="h-full overflow-y-auto px-2 pt-0.5 pb-[var(--inno-scroll-bottom-fade-size)] sidebar-scroll inno-scroll-bottom-fade"
-					onScroll={(event) => {
-						const scrolled = event.currentTarget.scrollTop > 0;
-						if (scrolled !== listScrolled) setListScrolled(scrolled);
-					}}
-				>
-					{state.isLoadingPages && state.totalPages === 0 ? (
-						<div className="flex items-center justify-center py-8">
-							<Spinner size={16} className="text-[var(--inno-border-strong)]" />
-						</div>
-					) : state.pages.length === 0 ? (
-						<div className="flex flex-col items-center gap-2 px-3 py-10 text-center">
-							<p className="text-xs text-[var(--inno-text-subtle)]">
-								{isFiltered ? t("notebook.noMatchingPages", "当前筛选条件下暂无笔记") : t("notebook.noPages")}
-							</p>
-							{isFiltered ? (
-								<Button
-									variant="secondary"
-									size="xs"
-									shape="pill"
-									onClick={() => {
-										notebookStore.setFilterType("all");
-										notebookStore.setSearchQuery("");
-									}}
+			<div
+				ref={listScrollRef}
+				className="min-h-0 flex-1 overflow-y-auto px-2 pt-0.5 pb-[var(--inno-scroll-bottom-fade-size)] sidebar-scroll inno-scroll-edge-fade [--inno-scroll-fade-top-size:16px]"
+			>
+				{state.isLoadingPages && totalPages === 0 ? (
+					<NotebookSidebarSkeleton />
+				) : pages.length === 0 ? (
+					<div className="flex flex-col items-center gap-2 px-3 py-10 text-center">
+						<p className="text-xs text-[var(--inno-text-subtle)]">
+							{isFiltered ? t("notebook.noMatchingPages", "当前筛选条件下暂无笔记") : t("notebook.noPages")}
+						</p>
+						{isFiltered ? (
+							<Button
+								variant="secondary"
+								size="xs"
+								shape="pill"
+								onClick={() => {
+									const notebook = useNotebookStore.getState();
+									notebook.setFilterType("all");
+									notebook.setSearchQuery("");
+								}}
+							>
+								{t("notebook.clearFilters", "清空筛选")}
+							</Button>
+						) : null}
+					</div>
+				) : (
+					<div className="flex flex-col">
+						{pages.map((page) => {
+							const selected = state.view === "graph"
+								? state.selectedNodeId === page.path
+								: state.currentPagePath === page.path || state.selectedNodeId === page.path;
+							const title = page.frontmatter?.title || page.path;
+							const badgeStyle = getTypeBadgeStyle(page.frontmatter?.type);
+							const dotColor = getTypeColor(page.frontmatter?.type);
+							return (
+								<div
+									key={page.path}
+									data-notebook-page={page.path}
+									className={`group/card relative mb-0.5 flex w-full items-stretch rounded-lg transition-colors duration-150 ${
+										selected
+											? "bg-[var(--inno-sidebar-active)]"
+											: "hover:bg-[color-mix(in_srgb,var(--inno-sidebar-active)_50%,var(--inno-sidebar-panel-bg,var(--inno-sidebar-bg)))]"
+									}`}
 								>
-									{t("notebook.clearFilters", "清空筛选")}
-								</Button>
-							) : null}
-						</div>
-					) : (
-						<div className="flex flex-col">
-							{state.pages.map((page) => {
-								const selected = state.view === "graph"
-									? state.selectedNodeId === page.path
-									: state.currentPagePath === page.path || state.selectedNodeId === page.path;
-								const title = page.frontmatter?.title || page.path;
-								const badgeStyle = getTypeBadgeStyle(page.frontmatter?.type);
-								const dotColor = getTypeColor(page.frontmatter?.type);
-								return (
-									<div
-										key={page.path}
-										data-notebook-page={page.path}
-										className={`group/card relative mb-0.5 flex w-full items-stretch rounded-lg transition-colors duration-150 ${
-											selected
-												? "bg-[var(--inno-sidebar-active)]"
-												: "hover:bg-[var(--inno-surface-muted)]"
-										}`}
+									<button
+										type="button"
+										aria-current={selected ? "page" : undefined}
+										className="min-w-0 flex-1 cursor-pointer select-none rounded-lg px-2 py-1.5 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--inno-accent)]"
+										onClick={() => void handleSelect(page.path, false)}
+										onDoubleClick={() => void handleSelect(page.path, true)}
 									>
-										<button
-											type="button"
-											aria-current={selected ? "page" : undefined}
-											className="min-w-0 flex-1 cursor-pointer select-none rounded-lg px-2.5 py-2 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--inno-accent)]"
-											onClick={() => void handleSelect(page.path, false)}
-											onDoubleClick={() => void handleSelect(page.path, true)}
-										>
-											<div className="truncate text-sm font-medium leading-snug text-[var(--inno-text)]">
-												{title}
-											</div>
-											<div className="mt-1 flex min-w-0 items-center justify-between gap-2">
-												<span
-													className="inline-flex shrink-0 items-center gap-1 rounded-md px-1.5 py-0.5 text-xs font-medium leading-tight"
-													style={badgeStyle}
-												>
-													<span
-														aria-hidden="true"
-														className="inline-block h-1.5 w-1.5 shrink-0 rounded-full"
-														style={{ backgroundColor: dotColor }}
-													/>
-													{page.frontmatter?.type
-														? t(`notebook.types.${page.frontmatter.type}`, { defaultValue: page.frontmatter.type })
-														: t("notebook.types.unknown")}
-												</span>
-												{page.frontmatter?.updated ? (
-													<span className="truncate text-xs tabular-nums text-[var(--inno-text-subtle)] transition-opacity duration-150 group-hover/card:opacity-0 group-focus-within/card:opacity-0 max-md:hidden">
-														{page.frontmatter.updated}
-													</span>
-												) : null}
-											</div>
-										</button>
-										<div className="pointer-events-none absolute right-2 bottom-2 opacity-0 transition-opacity duration-150 group-hover/card:pointer-events-auto group-hover/card:opacity-100 group-focus-within/card:pointer-events-auto group-focus-within/card:opacity-100 max-md:pointer-events-auto max-md:opacity-100">
-											<IconButton
-												variant="danger"
-												size="compact"
-												shape="pill"
-												title={t("notebook.delete.button")}
-												aria-label={t("notebook.delete.button")}
-												disabled={state.isDeletingPage}
-												onClick={(event) => {
-													event.stopPropagation();
-													void handleDelete(page.path, title);
-												}}
-											>
-												<Trash2 size={12} />
-											</IconButton>
+										<div className="truncate text-inno-caption font-medium leading-[18px] text-[var(--inno-text)] [html[data-ui-scale=compact]_&]:leading-[16px]">
+											{title}
 										</div>
+										<div className="mt-1 flex min-w-0 items-center justify-between gap-2">
+											<span
+												className="inline-flex shrink-0 items-center gap-1 rounded-md px-1.5 py-0.5 text-inno-micro font-medium leading-tight"
+												style={badgeStyle}
+											>
+												<span
+													aria-hidden="true"
+													className="inline-block h-1.5 w-1.5 shrink-0 rounded-full"
+													style={{ backgroundColor: dotColor }}
+												/>
+												{page.frontmatter?.type
+													? t(`notebook.types.${page.frontmatter.type}`, { defaultValue: page.frontmatter.type })
+													: t("notebook.types.unknown")}
+											</span>
+											{page.frontmatter?.updated ? (
+												<span className="truncate text-inno-micro tabular-nums text-[var(--inno-text-subtle)] transition-opacity duration-150 group-hover/card:opacity-0 group-focus-within/card:opacity-0 max-md:hidden">
+													{page.frontmatter.updated}
+												</span>
+											) : null}
+										</div>
+									</button>
+									<div className="pointer-events-none absolute right-2 bottom-1.5 opacity-0 transition-opacity duration-150 group-hover/card:pointer-events-auto group-hover/card:opacity-100 group-focus-within/card:pointer-events-auto group-focus-within/card:opacity-100 max-md:pointer-events-auto max-md:opacity-100">
+										<IconButton
+											variant="danger"
+											size="compact"
+											shape="pill"
+											title={t("notebook.delete.button")}
+											aria-label={t("notebook.delete.button")}
+											disabled={state.isDeletingPage}
+											onClick={(event) => {
+												event.stopPropagation();
+												void handleDelete(page.path, title);
+											}}
+										>
+											<Trash2 size={12} />
+										</IconButton>
 									</div>
-								);
-							})}
-						</div>
-					)}
-				</div>
+								</div>
+							);
+						})}
+					</div>
+				)}
 			</div>
 		</div>
 	);

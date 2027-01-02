@@ -1,3 +1,4 @@
+import { wikiPathJoin } from "./wiki-paths.js";
 import { join, extname } from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import { copyFileSync } from "node:fs";
@@ -55,7 +56,7 @@ export function saveRaw(
 	ensureDir(dir);
 	const filename = generateFilename(title, sourceType);
 	writeText(join(dir, filename), rawFrontmatter(content, sourceType, sourceUrl) + content);
-	return join("raw", subdir, filename);
+	return wikiPathJoin("raw", subdir, filename);
 }
 
 /**
@@ -81,5 +82,5 @@ export function saveRawFile(
 	const ext = extname(originalFilePath);
 	const filename = `${date}-${slug}-${randomUUID().slice(0, 6)}${ext}`;
 	copyFileSync(originalFilePath, join(dir, filename));
-	return join("raw", subdir, filename);
+	return wikiPathJoin("raw", subdir, filename);
 }

@@ -1,8 +1,8 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Archive, ChevronRight, RefreshCw, X } from "lucide-react";
 import { archiveRun, getRun, listRuns } from "../../api/terminal.js";
-import { notebookStore } from "../../stores/notebook-store.js";
+import { useNotebookStore } from "../../stores/notebook-store.js";
 import type { RunRecord } from "../../types/terminal.js";
 import { Button, IconButton, Tooltip } from "../ui/index.js";
 
@@ -31,40 +31,68 @@ function formatTime(iso: string): string {
 	return d.toLocaleTimeString();
 }
 
-export function RunsPanel({ sessionId, onClose, embedded = false }: RunsPanelProps) {
+export function RunsPanel(props: RunsPanelProps) {
+	// A session change must drop the previous selection and output before paint.
+	return <SessionRunsPanel key={props.sessionId} {...props} />;
+}
+
+function SessionRunsPanel({ sessionId, onClose, embedded = false }: RunsPanelProps) {
 	const { t } = useTranslation();
 	const [runs, setRuns] = useState<RunRecord[]>([]);
 	const [loading, setLoading] = useState(false);
 	const [selectedId, setSelectedId] = useState<string | null>(null);
-	const [detail, setDetail] = useState<RunRecord | null>(null);
+	const [loadedRun, setDetail] = useState<RunRecord | null>(null);
 	const [error, setError] = useState("");
 	const [archiveBusy, setArchiveBusy] = useState(false);
 	const [archiveMsg, setArchiveMsg] = useState("");
 
+	const listRequest = useRef<AbortController | null>(null);
+	const detail = loadedRun?.id === selectedId ? loadedRun : null;
+
 	const load = useCallback(async () => {
 		if (!sessionId) return;
+		listRequest.current?.abort();
+		const request = new AbortController();
+		listRequest.current = request;
 		setLoading(true);
+		setError("");
 		try {
-			const list = await listRuns(sessionId, 30);
-			setRuns(list);
-			if (list.length > 0 && !selectedId) setSelectedId(list[0].id);
+			const list = await listRuns(sessionId, 30, request.signal);
+			if (request.signal.aborted) return;
+			const current = list.filter((run) => run.sessionId === sessionId);
+			setRuns(current);
+			setSelectedId((id) => current.some((run) => run.id === id) ? id : current[0]?.id ?? null);
 		} catch (err) {
-			setError(err instanceof Error ? err.message : t("terminal.runs.loadFailed"));
+			if (!request.signal.aborted) setError(err instanceof Error ? err.message : t("terminal.runs.loadFailed"));
 		} finally {
-			setLoading(false);
+			if (!request.signal.aborted) setLoading(false);
 		}
-	}, [sessionId, selectedId, t]);
-
-	useEffect(() => { void load(); /* eslint-disable-line react-hooks/exhaustive-deps */ }, [sessionId]);
+	}, [sessionId, t]);
 
 	useEffect(() => {
-		if (!selectedId) { setDetail(null); return; }
-		let cancelled = false;
-		void getRun(selectedId, 500)
-			.then((d) => { if (!cancelled) setDetail(d); })
-			.catch((err) => { if (!cancelled) setError(err instanceof Error ? err.message : t("terminal.runs.loadDetailFailed")); });
-		return () => { cancelled = true; };
-	}, [selectedId, t]);
+		void load();
+		return () => listRequest.current?.abort();
+	}, [load]);
+
+	useEffect(() => {
+		setDetail(null);
+		setArchiveMsg("");
+		if (!selectedId) return;
+		const request = new AbortController();
+		void getRun(selectedId, 500, request.signal)
+			.then((run) => {
+				if (request.signal.aborted) return;
+				if (run.sessionId !== sessionId || run.id !== selectedId) {
+					setError(t("terminal.runs.loadDetailFailed"));
+					return;
+				}
+				setDetail(run);
+			})
+			.catch((err) => {
+				if (!request.signal.aborted) setError(err instanceof Error ? err.message : t("terminal.runs.loadDetailFailed"));
+			});
+		return () => request.abort();
+	}, [selectedId, sessionId, t]);
 
 	const handleArchive = useCallback(async () => {
 		if (!detail) return;
@@ -74,7 +102,7 @@ export function RunsPanel({ sessionId, onClose, embedded = false }: RunsPanelPro
 			const r = await archiveRun(detail.id, { title: `Run: ${detail.command.slice(0, 40)}` });
 			setArchiveMsg(t("terminal.runs.archivedTo", { path: r.path }));
 			// Refresh the Notebook tab so the new page shows up immediately.
-			void notebookStore.loadAll();
+			void useNotebookStore.getState().loadAll();
 		} catch (err) {
 			setArchiveMsg(err instanceof Error ? err.message : t("terminal.runs.archiveFailed"));
 		} finally {
@@ -121,7 +149,8 @@ export function RunsPanel({ sessionId, onClose, embedded = false }: RunsPanelPro
 						return (
 							<button
 								key={r.id}
-								onClick={() => setSelectedId(r.id)}
+								type="button"
+								onClick={() => { setError(""); setSelectedId(r.id); }}
 								className={`flex w-full items-start gap-2 px-2 py-1.5 text-left text-[length:var(--inno-font-size-micro)] transition-colors ${selected ? "bg-[var(--inno-surface)] ring-1 ring-inset ring-[var(--inno-border)]" : "hover:bg-[var(--inno-surface)]"}`}
 							>
 								<span className={`shrink-0 rounded px-1 py-0.5 font-mono ${badge.cls}`}>{badge.text}</span>
@@ -129,7 +158,7 @@ export function RunsPanel({ sessionId, onClose, embedded = false }: RunsPanelPro
 									<Tooltip label={r.command}>
 										<div className="truncate font-mono text-[var(--inno-text)]">{r.command}</div>
 									</Tooltip>
-									<div className="truncate text-[length:var(--inno-font-size-2xs)] text-[var(--inno-text-subtle)]">{formatTime(r.startedAt)} · {formatDuration(r.startedAt, r.endedAt)}{r.sourceFile ? ` · ${r.sourceFile}` : ""}</div>
+									<div className="truncate text-[length:var(--inno-font-size-micro)] text-[var(--inno-text-subtle)]">{formatTime(r.startedAt)} · {formatDuration(r.startedAt, r.endedAt)}{r.sourceFile ? ` · ${r.sourceFile}` : ""}</div>
 								</div>
 								<ChevronRight size={12} className="mt-0.5 shrink-0 text-[var(--inno-text-subtle)]" />
 							</button>
@@ -147,20 +176,21 @@ export function RunsPanel({ sessionId, onClose, embedded = false }: RunsPanelPro
 									exit={detail.exitCode ?? "(none)"} · {formatDuration(detail.startedAt, detail.endedAt)} · {detail.sourceFile ? t("terminal.runs.source", { file: detail.sourceFile }) : t("terminal.runs.noSource")}
 								</div>
 								<Tooltip label={`cwd: ${detail.cwd}`}>
-									<div className="truncate text-[length:var(--inno-font-size-2xs)] text-[var(--inno-text-subtle)]">cwd: {detail.cwd}</div>
+									<div className="truncate text-[length:var(--inno-font-size-micro)] text-[var(--inno-text-subtle)]">cwd: {detail.cwd}</div>
 								</Tooltip>
 							</div>
 							<div className="flex items-center gap-2 border-b border-[var(--inno-border)] bg-[var(--inno-surface)] px-2 py-1">
 								<Button
 									size="xs"
 									variant="primary"
+									shape="pill"
 									onClick={() => void handleArchive()}
 									disabled={archiveBusy}
 								>
 									<Archive size={12} />
 									{archiveBusy ? t("terminal.runs.archiving") : t("terminal.runs.archiveAsNote")}
 								</Button>
-								{archiveMsg ? <span className="text-[length:var(--inno-font-size-2xs)] text-[var(--inno-text-muted)]">{archiveMsg}</span> : null}
+								{archiveMsg ? <span className="text-[length:var(--inno-font-size-micro)] text-[var(--inno-text-muted)]">{archiveMsg}</span> : null}
 							</div>
 							<pre className="inno-stable-scroll min-h-0 flex-1 overflow-auto whitespace-pre-wrap break-words bg-[var(--inno-surface-muted)] p-3 font-mono text-[length:var(--inno-font-size-micro)] leading-snug text-[var(--inno-text)]">
 								{detail.outputTail || t("terminal.runs.noOutput")}

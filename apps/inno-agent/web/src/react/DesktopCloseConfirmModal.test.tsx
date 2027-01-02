@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DesktopCloseConfirmModal } from "./DesktopCloseConfirmModal.js";
-import { settingsStore } from "../stores/settings-store.js";
+import { useSettingsStore } from "../stores/settings-store.js";
 
 vi.mock("react-i18next", () => ({
 	useTranslation: () => ({ t: (key: string) => key }),
@@ -10,11 +10,14 @@ vi.mock("react-i18next", () => ({
 describe("DesktopCloseConfirmModal", () => {
 	let closeListener: (() => void) | null = null;
 	const respondCloseRequest = vi.fn();
+	const loadSettings = vi.fn(async () => undefined);
 
 	beforeEach(() => {
 		closeListener = null;
 		respondCloseRequest.mockReset();
-		vi.spyOn(settingsStore, "load").mockResolvedValue();
+		loadSettings.mockReset();
+		useSettingsStore.setState(useSettingsStore.getInitialState(), true);
+		useSettingsStore.setState({ load: loadSettings });
 		vi.stubGlobal("innoDesktop", {
 			onCloseRequest: (callback: () => void) => {
 				closeListener = callback;
@@ -26,6 +29,7 @@ describe("DesktopCloseConfirmModal", () => {
 
 	afterEach(() => {
 		cleanup();
+		useSettingsStore.setState(useSettingsStore.getInitialState(), true);
 		vi.restoreAllMocks();
 		vi.unstubAllGlobals();
 	});
@@ -41,14 +45,15 @@ describe("DesktopCloseConfirmModal", () => {
 		fireEvent.click(screen.getByRole("button", { name: "desktop.closeDialog.buttons.hide" }));
 
 		expect(respondCloseRequest).toHaveBeenCalledWith("hide", true);
-		expect(settingsStore.load).toHaveBeenCalledOnce();
+		expect(loadSettings).toHaveBeenCalledOnce();
 		expect(screen.queryByRole("dialog")).toBeNull();
 	});
 
-	it("submits quit and supports Escape cancellation", () => {
+	it("submits quit after selecting the quit option and supports Escape cancellation", () => {
 		render(<DesktopCloseConfirmModal />);
 
 		act(() => { closeListener?.(); });
+		fireEvent.click(screen.getByRole("radio", { name: /desktop\.closeDialog\.buttons\.quit/ }));
 		fireEvent.click(screen.getByRole("button", { name: "desktop.closeDialog.buttons.quit" }));
 		expect(respondCloseRequest).toHaveBeenCalledWith("quit", false);
 
@@ -67,9 +72,9 @@ describe("DesktopCloseConfirmModal", () => {
 		fireEvent.click(screen.getByRole("checkbox"));
 		fireEvent.click(screen.getByRole("button", { name: "desktop.closeDialog.buttons.hide" }));
 
-		expect(settingsStore.load).not.toHaveBeenCalled();
+		expect(loadSettings).not.toHaveBeenCalled();
 		finishSave();
 		await act(async () => { await Promise.resolve(); });
-		expect(settingsStore.load).toHaveBeenCalledOnce();
+		expect(loadSettings).toHaveBeenCalledOnce();
 	});
 });

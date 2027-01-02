@@ -10,14 +10,15 @@ const ALLOWED_RESIZE_LISTENER_FILES = new Set([
 	"DesktopWindowResizeHandles.tsx",
 	"WorkspacePanel.tsx",
 	"WorkspacePreviewTabs.tsx",
-	"chat/ContextUsage.tsx",
-	"chat/MessageBubble.tsx",
-	"chat/smart-input/SmartInputOverlay.tsx",
+	"hooks.ts",
+	"chat/QuestionPrimitives.tsx",
 	"chat/smart-input/engine.ts",
 	"home/HomeShortcuts.tsx",
 	"sidebar/SidebarChrome.tsx",
 	"ui/NoticeHost.tsx",
 	"ui/Tooltip.tsx",
+	// Shell breakpoints depend on viewport width. The hook also cancels pending Office refits on cleanup.
+	"use-app-shell-resize.ts",
 ]);
 
 async function listProductionReactFiles(dir: string): Promise<string[]> {
@@ -38,9 +39,11 @@ async function listProductionReactFiles(dir: string): Promise<string[]> {
 	return files;
 }
 
-function extractAppStoreSnapshots(content: string): string[] {
+function extractAppStoreHookCalls(content: string): string[] {
 	const results: string[] = [];
-	const needle = /useStoreSnapshot\(\s*appStore\b/g;
+	// Match React hook subscriptions `useAppStore(...)` while ignoring imperative
+	// `useAppStore.getState()` / `useAppStore.subscribe(...)` calls.
+	const needle = /\buseAppStore\s*\(/g;
 	for (const match of content.matchAll(needle)) {
 		let index = match.index ?? 0;
 		let depth = 0;
@@ -62,14 +65,14 @@ function extractAppStoreSnapshots(content: string): string[] {
 }
 
 describe("window resize render and reflow hygiene", () => {
-	it("never subscribes production React components to appStore.workspaceWidth via useStoreSnapshot", async () => {
+	it("never subscribes production React components to appStore.workspaceWidth or appStore.sidebarWidth via useAppStore", async () => {
 		const files = await listProductionReactFiles(REACT_ROOT);
 		const offenders: string[] = [];
 
 		for (const file of files) {
 			const content = await readFile(file, "utf8");
-			for (const call of extractAppStoreSnapshots(content)) {
-				if (/\bworkspaceWidth\b/.test(call)) {
+			for (const call of extractAppStoreHookCalls(content)) {
+				if (/^useAppStore\s*\(\s*\)$/.test(call) || /\b(?:workspaceWidth|sidebarWidth)\b/.test(call)) {
 					offenders.push(relative(REACT_ROOT, file));
 				}
 			}

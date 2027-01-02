@@ -1,6 +1,6 @@
 import { useTranslation } from "react-i18next";
 import type { ScheduleSpec, Frequency } from "../../utils/schedule.js";
-import { Button, DatePicker, Input, Select, SelectContent, SelectOption, SelectTrigger, SelectValue, TimePicker } from "../ui/index.js";
+import { Button, DatePicker, filterPillClass, Input, Select, SelectContent, SelectOption, SelectTrigger, SelectValue, TimePicker } from "../ui/index.js";
 
 interface ScheduleEditorProps {
 	value: ScheduleSpec;
@@ -53,10 +53,11 @@ export function ScheduleEditor({ value, onChange, error, selectContainer }: Sche
 							return (
 							<Button
 								key={d}
-								variant={active ? "primary" : "secondary"}
+								variant="ghost"
 								size="xs"
 								shape="pill"
 								aria-pressed={active}
+								className={filterPillClass(active)}
 								onClick={() => {
 										const next = active
 											? value.weekdays.filter((x) => x !== d)

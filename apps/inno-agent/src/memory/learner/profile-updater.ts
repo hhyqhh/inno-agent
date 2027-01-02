@@ -1,17 +1,21 @@
 import type {
 	LearnerProfile,
+	LearningDirection,
 	LearningGoal,
 	KnowledgeState,
 	Misconception,
 	LearnerPreferences,
 } from "./types.js";
-import { loadProfile, saveProfile, updateProfileLockedAsync } from "./profile-store.js";
+import { loadProfileAsync, updateProfileLockedAsync } from "./profile-store.js";
+import { recordManualMasteryOverrideAsync } from "./projection-store.js";
 
 /**
  * Describes a partial update to the learner profile.
  * Array fields are merged by ID; simple fields are overwritten.
  */
 export interface ProfileUpdate {
+	hero_theme_id?: string | null;
+	directions?: LearningDirection[];
 	goals?: LearningGoal[];
 	knowledge_states?: KnowledgeState[];
 	misconceptions?: Misconception[];
@@ -23,7 +27,6 @@ export interface ProfilePatch {
 	concept_id?: string;
 	concept_name?: string;
 	domain?: string;
-	mastery_delta?: number;
 	mastery?: number;
 	confidence?: number;
 	stability_delta?: number;
@@ -76,6 +79,20 @@ function mergeById<T>(
  * After updating, saves the profile and refreshes the context cache.
  */
 function applyProfileUpdate(profile: LearnerProfile, update: ProfileUpdate): LearnerProfile {
+	if (update.hero_theme_id === null || update.hero_theme_id === "" || update.hero_theme_id === "auto") {
+		delete profile.hero_theme_id;
+	} else if (typeof update.hero_theme_id === "string" && update.hero_theme_id.trim()) {
+		profile.hero_theme_id = update.hero_theme_id.trim();
+	}
+
+	if (update.directions) {
+		profile.directions = mergeById<LearningDirection>(
+			profile.directions ?? [],
+			update.directions,
+			"direction_id",
+		);
+	}
+
 	if (update.goals) {
 		profile.goals = mergeById<LearningGoal>(profile.goals, update.goals, "goal_id");
 	}
@@ -110,12 +127,6 @@ function applyProfileUpdate(profile: LearnerProfile, update: ProfileUpdate): Lea
 	return profile;
 }
 
-export function updateProfile(dataDir: string, update: ProfileUpdate): LearnerProfile {
-	const profile = applyProfileUpdate(loadProfile(dataDir), update);
-	saveProfile(dataDir, profile);
-	return profile;
-}
-
 export async function updateProfileAsync(dataDir: string, update: ProfileUpdate): Promise<LearnerProfile> {
 	return updateProfileLockedAsync(dataDir, (profile) => applyProfileUpdate(profile, update));
 }
@@ -140,8 +151,6 @@ function applyProfilePatch(profile: LearnerProfile, patch: ProfilePatch): Learne
 
 		if (patch.concept_name) state.concept_name = patch.concept_name;
 		if (patch.domain) state.domain = patch.domain;
-		if (typeof patch.mastery === "number") state.mastery = clamp01(patch.mastery);
-		if (typeof patch.mastery_delta === "number") state.mastery = clamp01(state.mastery + patch.mastery_delta);
 		if (typeof patch.confidence === "number") state.confidence = clamp01(patch.confidence);
 		if (typeof patch.stability_delta === "number") state.stability = clamp01(state.stability + patch.stability_delta);
 		if (patch.diagnosis) state.diagnosis = patch.diagnosis;
@@ -184,12 +193,43 @@ function applyProfilePatch(profile: LearnerProfile, patch: ProfilePatch): Learne
 	return profile;
 }
 
-export function patchProfile(dataDir: string, patch: ProfilePatch): LearnerProfile {
-	const profile = applyProfilePatch(loadProfile(dataDir), patch);
-	saveProfile(dataDir, profile);
-	return profile;
-}
-
 export async function patchProfileAsync(dataDir: string, patch: ProfilePatch): Promise<LearnerProfile> {
+	const hasMasteryOverride = Boolean(patch.concept_id) && typeof patch.mastery === "number";
+
+	if (hasMasteryOverride && patch.concept_id && typeof patch.mastery === "number") {
+		const current = await loadProfileAsync(dataDir);
+		const targetMastery = clamp01(patch.mastery);
+
+		const overrideResult = await recordManualMasteryOverrideAsync(dataDir, {
+			learnerId: current.learner_id || "default",
+			conceptId: patch.concept_id,
+			conceptName: patch.concept_name,
+			domain: patch.domain,
+			mastery: targetMastery,
+			diagnosis: patch.diagnosis,
+			reason: "manual_override",
+			source: "tool",
+		});
+
+		const remainingPatch: ProfilePatch = {
+			...patch,
+			mastery: undefined,
+		};
+		const hasRemaining = Boolean(
+			typeof remainingPatch.confidence === "number"
+			|| typeof remainingPatch.stability_delta === "number"
+			|| remainingPatch.next_actions_append?.length
+			|| remainingPatch.evidence_ids_append?.length
+			|| remainingPatch.last_practiced_at
+			|| remainingPatch.review_due_at
+			|| remainingPatch.preferences_append
+			|| remainingPatch.profile_summary_append?.trim(),
+		);
+		if (!hasRemaining) {
+			return overrideResult.profile;
+		}
+		return updateProfileLockedAsync(dataDir, (profile) => applyProfilePatch(profile, remainingPatch));
+	}
+
 	return updateProfileLockedAsync(dataDir, (profile) => applyProfilePatch(profile, patch));
 }

@@ -1,14 +1,15 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { lazy, memo, Suspense, useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { ArrowRight, ChevronDown, ChevronUp, Download, FileText, GalleryVertical, Maximize, Minus, Plus, Presentation, RotateCcw, Sparkles } from "lucide-react";
 import { PptxScrollViewer, PptxViewer } from "@silurus/ooxml/pptx";
 import { math } from "@silurus/ooxml/math";
-import { appStore } from "../../stores/app-store.js";
-import { pluginsStore } from "../../stores/plugins-store.js";
+import { useShallow } from "zustand/react/shallow";
+import { useAppStore } from "../../stores/app-store.js";
+import { usePluginsStore } from "../../stores/plugins-store.js";
 import type { PptxPreviewResult, PptxSlide, WorkspaceFileDetail } from "../../types/workspace.js";
+import { apiRawFetch } from "../../api/client.js";
 import { triggerDownload } from "../../api/workspace.js";
 import { sanitizeSvgMarkup } from "../../utils/sanitize-markup.js";
-import { useStoreSnapshot } from "../hooks.js";
 import {
 	Button,
 	DropdownMenu,
@@ -19,19 +20,23 @@ import {
 	DropdownMenuSeparator,
 	DropdownMenuTrigger,
 	IconButton,
-	Input,
+	ShadowSvg,
 	Spinner,
+	WorkingLogo,
 } from "../ui/index.js";
+import { createScrollFit, createSingleFit, PAGE_PADDING } from "./ooxml-fit.js";
+import { PreviewPageInput } from "./PreviewPageInput.js";
 import { useWorkspaceFileBarLeading } from "../WorkspaceFileBar.js";
 import { createOoxmlFontSources } from "./ooxml-preview-utils.js";
-import PdfPreview from "./PdfPreview.js";
+
+const PdfPreview = lazy(() => import("./PdfPreview.js"));
 
 type PptxFastViewMode = "scroll" | "single";
 type PptxViewMode = PptxFastViewMode | "pdf";
 
 function jumpToOfficeEngineInstall(): void {
-	pluginsStore.requestOfficeEngineInstall();
-	appStore.setPage("plugins");
+	usePluginsStore.getState().requestOfficeEngineInstall();
+	useAppStore.getState().setPage("plugins");
 }
 
 function versionedSourceUrl(file: WorkspaceFileDetail): string {
@@ -67,17 +72,22 @@ const PptxPreview = memo(function PptxPreview({ file }: { file: WorkspaceFileDet
 	const singleHostRef = useRef<HTMLDivElement>(null);
 	const scrollViewerRef = useRef<PptxScrollViewer | null>(null);
 	const singleViewerRef = useRef<PptxViewer | null>(null);
+	const fitRef = useRef<(() => void) | null>(null);
+	const manualRef = useRef<(() => void) | null>(null);
 
-	const pluginState = useStoreSnapshot(pluginsStore, () => ({
-		hasLoaded: pluginsStore.hasLoaded,
-		officeAvailable: pluginsStore.isOfficeAvailable(),
-		installing: pluginsStore.isOfficeInstalling(),
-		installPercent: pluginsStore.officeInstallProgress?.percent ?? 0,
-	}));
+	const pluginState = usePluginsStore(
+		useShallow((s) => ({
+			hasLoaded: s.hasLoaded,
+			officeAvailable: s.isOfficeAvailable(),
+			installing: s.isOfficeInstalling(),
+			installPercent: s.officeInstallProgress?.percent ?? 0,
+		})),
+	);
 
 	useEffect(() => {
-		if (!pluginsStore.hasLoaded && !pluginsStore.isLoading) {
-			void pluginsStore.load().catch(() => undefined);
+		const plugins = usePluginsStore.getState();
+		if (!plugins.hasLoaded && !plugins.isLoading) {
+			void plugins.load().catch(() => undefined);
 		}
 	}, []);
 
@@ -106,6 +116,7 @@ const PptxPreview = memo(function PptxPreview({ file }: { file: WorkspaceFileDet
 		if (fastViewMode === "scroll") {
 			const container = scrollHostRef.current;
 			if (!container) return;
+			const fit = createScrollFit(container);
 			const viewer = new PptxScrollViewer(container, {
 				math,
 				fonts: createOoxmlFontSources(),
@@ -118,13 +129,13 @@ const PptxPreview = memo(function PptxPreview({ file }: { file: WorkspaceFileDet
 				overscan: 4,
 				enableTextSelection: true,
 				enableZoom: true,
-				refitOnResize: true,
+				refitOnResize: false,
 				background: "transparent",
 				gap: 16,
 				paddingTop: 16,
 				paddingBottom: 72,
-				paddingLeft: 16,
-				paddingRight: 16,
+				paddingLeft: PAGE_PADDING,
+				paddingRight: PAGE_PADDING,
 				onVisibleSlideChange: (topIndex, total) => {
 					if (disposed) return;
 					const nextSlide = topIndex + 1;
@@ -133,6 +144,7 @@ const PptxPreview = memo(function PptxPreview({ file }: { file: WorkspaceFileDet
 					if (total > 0) setSlideCount(total);
 				},
 				onScaleChange: (nextScale) => {
+					fit.onScaleChange();
 					if (!disposed && Number.isFinite(nextScale)) setScale(nextScale);
 				},
 				onError: (err) => {
@@ -140,6 +152,7 @@ const PptxPreview = memo(function PptxPreview({ file }: { file: WorkspaceFileDet
 				},
 			});
 			scrollViewerRef.current = viewer;
+			fitRef.current = fit.fitWidth;
 			void viewer.load(sourceUrl)
 				.then(() => {
 					if (disposed) return;
@@ -148,6 +161,7 @@ const PptxPreview = memo(function PptxPreview({ file }: { file: WorkspaceFileDet
 					setSlideCount(total);
 					setSlide(current);
 					setSlideInput(String(current));
+					fit.attach(viewer);
 					const currentScale = viewer.getScale();
 					if (Number.isFinite(currentScale) && currentScale > 0) setScale(currentScale);
 					setReady(true);
@@ -158,6 +172,8 @@ const PptxPreview = memo(function PptxPreview({ file }: { file: WorkspaceFileDet
 				});
 			return () => {
 				disposed = true;
+				fit.disconnect();
+				fitRef.current = null;
 				scrollViewerRef.current = null;
 				viewer.destroy();
 			};
@@ -170,7 +186,9 @@ const PptxPreview = memo(function PptxPreview({ file }: { file: WorkspaceFileDet
 		// switching back to continuous scroll.
 		const canvas = document.createElement("canvas");
 		host.replaceChildren(canvas);
+		let fit: ReturnType<typeof createSingleFit> | undefined;
 		const viewer = new PptxViewer(canvas, {
+			get zoomMax() { return fit?.zoomMax ?? 4; },
 			math,
 			fonts: createOoxmlFontSources(),
 			cjkFallback: "sc",
@@ -196,7 +214,12 @@ const PptxPreview = memo(function PptxPreview({ file }: { file: WorkspaceFileDet
 		void viewer.load(sourceUrl)
 			.then(async () => {
 				if (disposed) return;
-				await viewer.fitWidth().catch(() => undefined);
+				fit = createSingleFit(host, viewer, (error) => {
+					if (!disposed) setError(error instanceof Error ? error.message : "PPTX_FAILED");
+				});
+				fitRef.current = fit.fitWidth;
+				manualRef.current = fit.manual;
+				await fit.fitWidth();
 				if (disposed) return;
 				setReady(true);
 			})
@@ -206,6 +229,9 @@ const PptxPreview = memo(function PptxPreview({ file }: { file: WorkspaceFileDet
 			});
 		return () => {
 			disposed = true;
+			fit?.disconnect();
+			fitRef.current = null;
+			manualRef.current = null;
 			singleViewerRef.current = null;
 			viewer.destroy();
 			canvas.remove();
@@ -232,10 +258,10 @@ const PptxPreview = memo(function PptxPreview({ file }: { file: WorkspaceFileDet
 	}, [slide, slideCount, fastViewMode]);
 
 	const activeViewer = fastViewMode === "scroll" ? scrollViewerRef.current : singleViewerRef.current;
-	const zoomIn = useCallback(() => { void activeViewer?.zoomIn(); }, [activeViewer]);
-	const zoomOut = useCallback(() => { void activeViewer?.zoomOut(); }, [activeViewer]);
-	const resetZoom = useCallback(() => { void activeViewer?.setScale(1); }, [activeViewer]);
-	const fitWidth = useCallback(() => { void activeViewer?.fitWidth(); }, [activeViewer]);
+	const zoomIn = useCallback(() => { manualRef.current?.(); void activeViewer?.zoomIn(); }, [activeViewer]);
+	const zoomOut = useCallback(() => { manualRef.current?.(); void activeViewer?.zoomOut(); }, [activeViewer]);
+	const resetZoom = useCallback(() => { manualRef.current?.(); void activeViewer?.setScale(1); }, [activeViewer]);
+	const fitWidth = useCallback(() => { fitRef.current?.(); }, []);
 
 	const handleKeyDown = (event: KeyboardEvent<HTMLElement>) => {
 		if (!ready || error || event.defaultPrevented || event.altKey || event.nativeEvent.isComposing) return;
@@ -376,7 +402,7 @@ const PptxPreview = memo(function PptxPreview({ file }: { file: WorkspaceFileDet
 	if (usePdfMode && file.pdfPreviewUrl) {
 		return (
 			<div className="flex h-full min-h-0 flex-col">
-				{!hostedInFileBar ? <div className="inno-doc-standalone-bar">{leadingControl}</div> : null}
+				{!hostedInFileBar ? <div className="inno-doc-standalone-bar flex items-center justify-start px-3 py-1.5 border-b border-inno-border bg-inno-surface">{leadingControl}</div> : null}
 				<div className="min-h-0 flex-1">
 					<PptxPdfPreview
 						file={file}
@@ -389,18 +415,18 @@ const PptxPreview = memo(function PptxPreview({ file }: { file: WorkspaceFileDet
 	}
 
 	return (
-		<section className="inno-pdf-preview" aria-label={file.name} onKeyDownCapture={handleKeyDown}>
-			{!hostedInFileBar ? <div className="inno-doc-standalone-bar">{leadingControl}</div> : null}
-			<div className="inno-pdf-body">
-				<div className="inno-pdf-main">
+		<section className="inno-pdf-preview @container relative flex flex-col h-full min-h-0 text-inno-text bg-inno-workspace" aria-label={file.name} onKeyDownCapture={handleKeyDown}>
+			{!hostedInFileBar ? <div className="inno-doc-standalone-bar flex items-center justify-start px-3 py-1.5 border-b border-inno-border bg-inno-surface">{leadingControl}</div> : null}
+			<div className="inno-pdf-body relative flex flex-1 min-h-0">
+				<div className="inno-pdf-main relative flex-1 min-w-0">
 					{fastViewMode === "scroll" ? (
-						<div key="scroll" ref={scrollHostRef} className="inno-ooxml-host workspace-scroll" tabIndex={0} aria-label={t("preview.documentPages")} />
+						<div key="scroll" ref={scrollHostRef} className="inno-ooxml-host absolute inset-0 overflow-hidden focus-visible:outline-2 focus-visible:outline-inno-accent focus-visible:-outline-offset-2" tabIndex={0} aria-label={t("preview.documentPages")} />
 					) : (
-						<div key="single" ref={singleHostRef} className="inno-ooxml-single-stage workspace-scroll" tabIndex={0} aria-label={t("preview.documentPages")} />
+						<div key="single" ref={singleHostRef} className="inno-ooxml-single-stage workspace-scroll absolute inset-0 flex items-center justify-center overflow-auto px-4 pt-4 pb-[68px] overscroll-contain focus-visible:outline-2 focus-visible:outline-inno-accent focus-visible:-outline-offset-2 [&_canvas]:block [&_canvas]:max-w-full [&_canvas]:shadow-inno-soft" tabIndex={0} aria-label={t("preview.documentPages")} />
 					)}
 					{ready && !error ? (
-						<div className="inno-pdf-toolbar" role="group" aria-label={t("preview.pdfControls")}>
-							<div className="inno-pdf-control-group">
+						<div className="inno-pdf-toolbar absolute bottom-4 left-1/2 -translate-x-1/2 z-20 inline-flex flex-nowrap items-center gap-1 max-w-[calc(100%-24px)] px-2 py-1 rounded-full border border-inno-border-strong bg-[color-mix(in_srgb,var(--inno-surface)_84%,transparent)] backdrop-blur-[16px] backdrop-saturate-150 shadow-[var(--inno-shadow-panel,var(--inno-shadow-soft))] text-xs @max-[461px]:px-1.5 @max-[461px]:py-[3px] @max-[461px]:gap-0.5" role="group" aria-label={t("preview.pdfControls")}>
+							<div className="inno-pdf-control-group flex items-center gap-0.5">
 								<IconButton
 									size="xs"
 									shape="pill"
@@ -411,21 +437,8 @@ const PptxPreview = memo(function PptxPreview({ file }: { file: WorkspaceFileDet
 								>
 									<ChevronUp size={15} />
 								</IconButton>
-								<Input
-									size="sm"
-									className="inno-pdf-page-input"
-									aria-label={t("preview.currentPage")}
-									inputMode="numeric"
-									value={slideInput}
-									onChange={(event) => setSlideInput(event.target.value)}
-									onFocus={(event) => event.target.select()}
-									onBlur={() => goToSlide(Number(slideInput))}
-									onKeyDown={(event) => {
-										if (event.key === "Enter") { event.preventDefault(); goToSlide(Number(slideInput)); }
-										if (event.key === "Escape") setSlideInput(String(slide));
-									}}
-								/>
-								<span className="inno-pdf-page-count" aria-live="polite">/ {slideCount || "—"}</span>
+								<PreviewPageInput value={slideInput} page={slide} onChange={setSlideInput} onNavigate={goToSlide} />
+								<span className="inno-pdf-page-count min-w-[24px] text-inno-text-subtle tabular-nums text-xs @max-[461px]:min-w-[22px]" aria-live="polite">/ {slideCount || "—"}</span>
 								<IconButton
 									size="xs"
 									shape="pill"
@@ -437,8 +450,8 @@ const PptxPreview = memo(function PptxPreview({ file }: { file: WorkspaceFileDet
 									<ChevronDown size={15} />
 								</IconButton>
 							</div>
-							<div className="inno-pdf-toolbar-divider" aria-hidden="true" />
-							<div className="inno-pdf-control-group">
+							<div className="inno-pdf-toolbar-divider w-px h-[14px] mx-0.5 bg-inno-border-strong shrink-0" aria-hidden="true" />
+							<div className="inno-pdf-control-group flex items-center gap-0.5">
 								<IconButton
 									size="xs"
 									shape="pill"
@@ -454,7 +467,7 @@ const PptxPreview = memo(function PptxPreview({ file }: { file: WorkspaceFileDet
 									variant="ghost"
 									size="xs"
 									shape="pill"
-									className="inno-pdf-zoom"
+									className="inno-pdf-zoom min-w-[44px] text-center text-inno-text-muted tabular-nums @max-[461px]:min-w-[38px]"
 									aria-label={t("preview.resetZoom")}
 									title={`${t("preview.resetZoom")} (Ctrl/⌘ 0)`}
 									aria-keyshortcuts="Control+0 Meta+0"
@@ -497,35 +510,35 @@ const PptxPreview = memo(function PptxPreview({ file }: { file: WorkspaceFileDet
 						</div>
 					) : null}
 					{!ready && !error ? (
-						<div role="status" className="inno-pdf-status">
-							<Spinner size={16} />
+						<div role="status" className="inno-pdf-status absolute inset-0 flex items-center justify-center flex-wrap gap-2 p-6 bg-inno-workspace text-inno-text-muted text-sm">
+							<WorkingLogo />
 							{t("preview.pptxLoading", "Rendering slides...")}
 						</div>
 					) : null}
 					{error ? (
-						<div role="alert" className="inno-pdf-status flex-col text-center">
+						<div role="alert" className="inno-pdf-status absolute inset-0 flex items-center justify-center flex-wrap gap-2 p-6 bg-inno-workspace text-inno-text-muted text-sm flex-col text-center">
 							<div className="font-medium text-[var(--inno-text)]">{file.name}</div>
 							<div className="text-xs text-[var(--inno-danger)]">
 								{error === "PPTX_FAILED" ? t("preview.pptxFailed", "Failed to render presentation") : error}
 							</div>
 							<div className="flex flex-wrap justify-center gap-2">
-								<Button size="xs" onClick={() => setAttempt((value) => value + 1)}>
+								<Button size="xs" shape="pill" onClick={() => setAttempt((value) => value + 1)}>
 									<RotateCcw size={14} />
 									{t("preview.wordRetry")}
 								</Button>
 								{file.pdfPreviewUrl ? (
-									<Button variant="secondary" size="xs" onClick={() => handleSelectMode("pdf")}>
+									<Button variant="secondary" size="xs" shape="pill" onClick={() => handleSelectMode("pdf")}>
 										<FileText size={14} />
 										{t("preview.wordPdfView")}
 									</Button>
 								) : null}
 								{file.previewUrl ? (
-									<Button variant="secondary" size="xs" onClick={() => setUseLegacyFallback(true)}>
+									<Button variant="secondary" size="xs" shape="pill" onClick={() => setUseLegacyFallback(true)}>
 										{t("preview.pptxUseLegacySvg")}
 									</Button>
 								) : null}
 								{file.url ? (
-									<Button variant="secondary" size="xs" onClick={downloadOriginal}>
+									<Button variant="secondary" size="xs" shape="pill" onClick={downloadOriginal}>
 										<Download size={14} />
 										{t("files.download", "Download")}
 									</Button>
@@ -562,7 +575,7 @@ function PptxPdfPreview({
 		(async () => {
 			try {
 				const sep = pdfPreviewUrl.includes("?") ? "&" : "?";
-				const response = await fetch(`${pdfPreviewUrl}${sep}metadata=1`, { signal: controller.signal, cache: "no-store" });
+				const response = await apiRawFetch(`${pdfPreviewUrl}${sep}metadata=1`, { signal: controller.signal, cache: "no-store" });
 				if (!response.ok) {
 					const body = await response.json().catch(() => ({})) as { code?: string };
 					throw new Error(body.code ?? "WORD_PREVIEW_FAILED");
@@ -583,7 +596,7 @@ function PptxPdfPreview({
 	if (result.key !== key) {
 		return (
 			<div role="status" className="flex h-full items-center justify-center gap-2 text-sm text-[var(--inno-text-muted)]">
-				<Spinner size={16} />
+				<WorkingLogo />
 				{t("preview.pptxLoading", "Rendering slides...")}
 			</div>
 		);
@@ -614,7 +627,7 @@ function PptxPdfPreview({
 								variant="primary"
 								size="xs"
 								shape="pill"
-								className="inno-filebar-edit-pill"
+								className="inno-filebar-edit-pill border-transparent bg-inno-text px-3 text-inno-surface enabled:hover:bg-inno-text enabled:hover:text-inno-surface enabled:hover:opacity-[0.88]"
 								onClick={jumpToOfficeEngineInstall}
 							>
 								{t("preview.wordInstallEngine", "前往安装 LibreOffice")}
@@ -636,7 +649,9 @@ function PptxPdfPreview({
 	return (
 		<div className="flex h-full min-h-0 flex-col">
 			<div className="min-h-0 flex-1">
-				<PdfPreview key={key} url={result.url} name={file.name} />
+				<Suspense fallback={<div role="status" className="flex h-full items-center justify-center gap-2 text-sm text-[var(--inno-text-muted)]"><WorkingLogo /></div>}>
+					<PdfPreview key={key} url={result.url} name={file.name} />
+				</Suspense>
 			</div>
 		</div>
 	);
@@ -656,11 +671,11 @@ function LegacySvgPptxPreview({ file, onExitFallback }: { file: WorkspaceFileDet
 			setLoading(false);
 			return;
 		}
-		let cancelled = false;
+		const controller = new AbortController();
 		setLoading(true);
 		setError("");
 		setSlides([]);
-		fetch(file.previewUrl)
+		apiRawFetch(file.previewUrl, { signal: controller.signal })
 			.then(async (res) => {
 				if (!res.ok) {
 					const body = await res.json().catch(() => ({}));
@@ -669,15 +684,15 @@ function LegacySvgPptxPreview({ file, onExitFallback }: { file: WorkspaceFileDet
 				return res.json() as Promise<PptxPreviewResult>;
 			})
 			.then((res) => {
-				if (cancelled) return;
+				if (controller.signal.aborted) return;
 				setSlides(res.slides);
 				if (res.canvasPx && res.canvasPx[1] > 0) setAspect(res.canvasPx[0] / res.canvasPx[1]);
 			})
 			.catch((e) => {
-				if (!cancelled) setError(e instanceof Error ? e.message : t("preview.pptxFailed", "Failed to render presentation"));
+				if (!controller.signal.aborted) setError(e instanceof Error ? e.message : t("preview.pptxFailed", "Failed to render presentation"));
 			})
-			.finally(() => { if (!cancelled) setLoading(false); });
-		return () => { cancelled = true; };
+			.finally(() => { if (!controller.signal.aborted) setLoading(false); });
+		return () => controller.abort();
 	}, [file.previewUrl]);
 
 	const downloadOriginal = () => {
@@ -687,7 +702,7 @@ function LegacySvgPptxPreview({ file, onExitFallback }: { file: WorkspaceFileDet
 	if (loading) {
 		return (
 			<div role="status" className="flex h-full items-center justify-center gap-2 text-sm text-[var(--inno-text-muted)]">
-				<Spinner size={16} />
+				<WorkingLogo />
 				{t("preview.pptxLoading", "Rendering slides...")}
 			</div>
 		);
@@ -698,8 +713,8 @@ function LegacySvgPptxPreview({ file, onExitFallback }: { file: WorkspaceFileDet
 				<div className="font-medium text-[var(--inno-text)]">{file.name}</div>
 				<div className="text-xs text-[var(--inno-danger)]">{error}</div>
 				<div className="flex flex-wrap justify-center gap-2">
-					<Button size="xs" onClick={onExitFallback}>{t("preview.wordSwitchToFast")}</Button>
-					<Button variant="secondary" size="xs" onClick={downloadOriginal}>
+					<Button size="xs" shape="pill" onClick={onExitFallback}>{t("preview.wordSwitchToFast")}</Button>
+					<Button variant="secondary" size="xs" shape="pill" onClick={downloadOriginal}>
 						<Download size={14} />
 						{t("files.download", "Download")}
 					</Button>
@@ -715,10 +730,10 @@ function LegacySvgPptxPreview({ file, onExitFallback }: { file: WorkspaceFileDet
 					{t("preview.pptxCount", "{{count}} slides", { count: slides.length })}
 				</div>
 				<div className="flex items-center gap-2">
-					<Button variant="ghost" size="xs" onClick={onExitFallback}>
+					<Button variant="ghost" size="xs" shape="pill" onClick={onExitFallback}>
 						{t("preview.wordSwitchToFast")}
 					</Button>
-					<Button variant="secondary" size="xs" onClick={downloadOriginal}>
+					<Button variant="secondary" size="xs" shape="pill" onClick={downloadOriginal}>
 						<Download size={14} />
 						{t("files.download", "Download")}
 					</Button>
@@ -749,6 +764,13 @@ function LegacySvgPptxPreview({ file, onExitFallback }: { file: WorkspaceFileDet
 }
 
 const PptxSlideSvg = memo(function PptxSlideSvg({ svg, aspect }: { svg: string; aspect: number }) {
-	const markup = useMemo(() => ({ __html: sanitizeSvgMarkup(svg) ?? "" }), [svg]);
-	return <div className="pptx-slide w-full bg-white" style={{ aspectRatio: String(aspect) }} dangerouslySetInnerHTML={markup} />;
+	const sanitized = useMemo(() => sanitizeSvgMarkup(svg) ?? "", [svg]);
+	return (
+		<ShadowSvg
+			svg={sanitized}
+			shadowCss="svg{display:block;width:100%;height:100%;}"
+			className="pptx-slide w-full bg-white"
+			style={{ aspectRatio: String(aspect) }}
+		/>
+	);
 });

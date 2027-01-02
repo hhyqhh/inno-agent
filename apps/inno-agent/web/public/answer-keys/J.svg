@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64"><defs>
+ <linearGradient id="face" gradientUnits="userSpaceOnUse" x1="19" y1="4" x2="38" y2="53"><stop stop-color="#a2f6e5"/><stop offset=".5" stop-color="#3cd9b5"/><stop offset="1" stop-color="#12b499"/></linearGradient>
+ <linearGradient id="depth" gradientUnits="userSpaceOnUse" x1="9" y1="0" x2="53" y2="0"><stop stop-color="#12b499"/><stop offset=".35" stop-color="#018874"/><stop offset=".72" stop-color="#12b499"/><stop offset="1" stop-color="#018874"/></linearGradient>
+ <linearGradient id="gloss" x1="0" x2=".6" y1="0" y2="1"><stop stop-color="#fff" stop-opacity=".72"/><stop offset=".8" stop-color="#fff" stop-opacity="0"/></linearGradient></defs>
+ <g fill="none" stroke-linecap="round" stroke-linejoin="round">
+ <path transform="translate(0 6)" d="M24 10H46V34C46 52 22 54 16 40" stroke="#018874" stroke-width="11.9" opacity=".1"/><path transform="translate(0 4.3)" d="M24 10H46V34C46 52 22 54 16 40" stroke="url(#depth)" stroke-width="11.6" /><path transform="translate(0 2.2)" d="M24 10H46V34C46 52 22 54 16 40" stroke="url(#depth)" stroke-width="11.6" /><path transform="translate(0 0)" d="M24 10H46V34C46 52 22 54 16 40" stroke="url(#face)" stroke-width="11.6" /><path transform="translate(0 -0.55)" d="M24 10H46V34C46 52 22 54 16 40" stroke="url(#gloss)" stroke-width="10" opacity=".56"/><path transform="translate(0 0.3)" d="M24 10H46V34C46 52 22 54 16 40" stroke="url(#face)" stroke-width="9.2" />
+ </g></svg>

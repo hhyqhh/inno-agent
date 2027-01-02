@@ -105,18 +105,24 @@ export class DragFollowerController {
 		current?.remove();
 
 		const status = document.createElement("div");
-		status.className = `inno-drag-follower-status is-${state}`;
+		const stateTone = state === "match"
+			? "text-inno-success"
+			: state === "partial"
+				? "text-inno-warning"
+				: "text-inno-danger";
+		// Keep square corners so border-t renders a flat divider instead of curving downward.
+		status.className = `inno-drag-follower-status is-${state} inline-flex min-h-[22px] items-center gap-1.5 px-1 py-0.5 text-inno-micro font-semibold whitespace-nowrap ${stateTone} [.has-status_&]:mt-0.5 [.has-status_&]:border-t [.has-status_&]:border-inno-border [.has-status_&]:pt-[5px]`;
 		status.dataset.slotId = String(target.id);
 		status.dataset.state = state;
 		status.appendChild(this.buildDropStatusIcon(state, { id: target.id }));
 
 		const name = document.createElement("span");
-		name.className = "inno-drag-follower-word";
+		name.className = "inno-drag-follower-word min-w-0 overflow-hidden text-ellipsis";
 		name.textContent = target.word;
 		status.appendChild(name);
 
 		const label = document.createElement("span");
-		label.className = "inno-drag-follower-label";
+		label.className = "inno-drag-follower-label font-medium text-inno-text-subtle";
 		label.textContent = statusLabel;
 		status.appendChild(label);
 
@@ -162,7 +168,7 @@ export class DragFollowerController {
 
 	private buildDropStatusIcon(state: DropMatchState, target: { id: number }): HTMLElement {
 		const icon = document.createElement("span");
-		icon.className = `inno-drag-follower-icon is-${state}`;
+		icon.className = `inno-drag-follower-icon is-${state} inline-flex h-4 w-4 flex-none items-center justify-center text-xs leading-none [&>svg]:h-3.5 [&>svg]:w-3.5 [&_.is-positive]:text-inno-success [&_.is-negative]:text-inno-danger`;
 		if (state === "partial") {
 			const svgNamespace = "http://www.w3.org/2000/svg";
 			const svg = document.createElementNS(svgNamespace, "svg");

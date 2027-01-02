@@ -1,10 +1,11 @@
+import { setTimeout as delay } from "node:timers/promises";
 import { join } from "node:path";
 import type { RealtimeChatChannel, MessageHandler } from "../channel.js";
 import { FileSendNotSupportedError } from "../channel.js";
 import type { IncomingMessage, PushTarget } from "../types.js";
 import type { PersonalChannelConfig } from "../../config.js";
 import { ILinkClient, AuthExpiredError, type ILinkMessage } from "./ilink-client.js";
-import { logger } from "../../logger.js";
+import { channelsLogger as logger } from "../../logger.js";
 
 export class WeChatChannel implements RealtimeChatChannel {
 	readonly name = "wechat";
@@ -24,6 +25,10 @@ export class WeChatChannel implements RealtimeChatChannel {
 			? new Set(channelConfig.allowedUserIds)
 			: null;
 
+	}
+
+	private startCleanup(): void {
+		if (this.cleanupTimer) return;
 		this.cleanupTimer = setInterval(() => {
 			if (this.processedMessages.size > 5000) {
 				const arr = [...this.processedMessages];
@@ -60,9 +65,10 @@ export class WeChatChannel implements RealtimeChatChannel {
 		}
 		if (this.running) return;
 		this.running = true;
+		this.startCleanup();
 		this.pollAbort = new AbortController();
 		logger.info({ botId: this.client.botId }, "[wechat] starting message loop");
-		void this.pollLoop();
+		void this.pollLoop(this.pollAbort.signal);
 	}
 
 	async stop(): Promise<void> {
@@ -75,42 +81,34 @@ export class WeChatChannel implements RealtimeChatChannel {
 		}
 	}
 
-	private async pollLoop(): Promise<void> {
-		while (this.running) {
-			const signal = this.pollAbort?.signal;
+	private async pollLoop(signal: AbortSignal): Promise<void> {
+		let failures = 0;
+		while (!signal.aborted) {
 			try {
-				const msgs = await this.client.getUpdates(30, signal);
-				if (!this.running) break;
-				for (const msg of msgs) {
-					if (!ILinkClient.isUserMessage(msg)) continue;
-					if (this.processedMessages.has(msg.message_id)) continue;
-					this.processedMessages.add(msg.message_id);
-
+				const { messages, cursor } = await this.client.getUpdates(30, signal);
+				for (const msg of messages) {
+					if (signal.aborted) return;
+					if (!ILinkClient.isUserMessage(msg) || this.processedMessages.has(msg.message_id)) continue;
 					const parsed = this.parseMessage(msg);
-					if (parsed && this.messageHandler) {
-						this.messageHandler(parsed);
+					if (parsed) {
+						if (!this.messageHandler) throw new Error("WeChat dispatcher unavailable");
+						await this.messageHandler(parsed);
 					}
+					this.processedMessages.add(msg.message_id);
 				}
+				// Advance only after the entire batch was accepted. A failed dispatch is retried.
+				if (!signal.aborted && cursor) await this.client.acknowledgeUpdates(cursor);
+				failures = 0;
 			} catch (err) {
-				if (!this.running || signal?.aborted) return;
+				if (signal.aborted) return;
 				if (err instanceof AuthExpiredError) {
 					logger.error({ err }, "WeChat auth expired, stopping poll loop");
-					this.running = false;
+					await this.stop();
 					return;
 				}
 				logger.error({ err }, "WeChat poll error");
-				await new Promise<void>((resolve) => {
-					const timer = setTimeout(resolve, 5000);
-					const onAbort = () => {
-						clearTimeout(timer);
-						resolve();
-					};
-					if (signal?.aborted) {
-						onAbort();
-						return;
-					}
-					signal?.addEventListener("abort", onAbort, { once: true });
-				});
+				const backoff = Math.min(60_000, 5_000 * 2 ** Math.min(failures++, 4));
+				await delay(backoff, undefined, { signal }).catch(() => undefined);
 			}
 		}
 	}
@@ -118,7 +116,9 @@ export class WeChatChannel implements RealtimeChatChannel {
 	private parseMessage(msg: ILinkMessage): IncomingMessage | null {
 		const userId = msg.from_user_id;
 
-		if (this.allowedUserIds && userId && !this.allowedUserIds.has(userId)) {
+		// Fail closed when an allowlist is configured: missing/empty userId
+		// must never bypass allowedUserIds.
+		if (this.allowedUserIds && (!userId || !this.allowedUserIds.has(userId))) {
 			return null;
 		}
 

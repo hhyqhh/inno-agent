@@ -34,21 +34,29 @@
  *    and side-effect tools (`act_ui`, `launch_browser`, `navigate_browser`,
  *    `evaluate_browser`) which are `ask` here, so every click / keystroke /
  *    navigation / in-page JS evaluation gets an approval card. Existing
- *    installs keep their current file (ensurePermissionSystemConfig never
+ *    installs keep their current file (ensurePermissionSystemConfigAsync never
  *    overwrites); the rules land on first run or the next mode switch.
+ * 5. `codemode` stays off by default (`plugins.codemode.enabled`). When opted
+ *    in, Inno's `codemode-guard.ts` enforces a fail-closed read-only allowlist
+ *    by default (`plugins.codemode.readOnly !== false`), so read-only scripts
+ *    need no extra `ask` prompt here. If a user explicitly opts into
+ *    `readOnly: false`, nested `bash`, `path`, and computer-use calls still run
+ *    through `ctx.executeTool()` and remain governed by this policy's ask/deny
+ *    rules.
  *
- * The file is only written when absent — user edits are never clobbered —
+ * Managed templates are reconciled on boot. User edits are preserved
  * except by an explicit mode switch from the settings UI
- * (writePermissionPolicyConfig), which regenerates the file from the
+ * (writePermissionPolicyConfigAsync), which regenerates the file from the
  * template for the chosen PermissionPolicyMode.
  */
 
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync } from "node:fs";
+import { isDeepStrictEqual } from "node:util";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { PermissionPolicyMode } from "../config.js";
 import { logger } from "../logger.js";
-import { writeJsonAsync } from "../storage/file-store.js";
+import { InvalidJsonError, getFileRevisionAsync, readJsonStrictAsync, readTextAsync, withFileLockAsync, writeJsonAsync, writeTextAsync } from "../storage/file-store.js";
 
 /**
  * Resolve a file inside an installed package to an absolute path, walking up
@@ -96,6 +104,14 @@ function buildGitMetadataDenies(): Record<(typeof GIT_METADATA_PATTERNS)[number]
 /** Marker written next to the policy file once the Git hardening migration
  *  has run, so a later deliberate user edit is not reverted on every boot. */
 const GIT_HARDENING_MARKER = ".inno-git-hardening-v1";
+/** Marker written once secret-bearing runtime config path denies are migrated. */
+const SECRET_PATHS_HARDENING_MARKER = ".inno-secret-paths-hardening-v2";
+
+const SECRET_CONFIG_PATH_DENIES = {
+	"**/web-search.json": { action: "deny", reason: "web-search.json contains search provider API keys." },
+	"**/pi-literature-review/config.json": { action: "deny", reason: "pi-literature-review config.json contains API keys." },
+	"**/models.json": { action: "deny", reason: "models.json may contain model provider API keys." },
+} as const;
 
 const MANAGED_DEFAULT = {
 	authorizerChain: [INNO_WEB_AUTHORIZER_NAME],
@@ -135,8 +151,25 @@ const MANAGED_DEFAULT = {
 			"*": "allow",
 			"*.env": { action: "deny", reason: ".env files may contain credentials; ask the learner to handle them directly." },
 			"*.env.*": { action: "deny", reason: ".env files may contain credentials; ask the learner to handle them directly." },
+			// Protect Inno Agent's own secret-bearing runtime configuration files
+			// (LLM API keys, channel appSecrets, MCP tokens) from unprompted reads.
+			"**/config/config.json": { action: "deny", reason: "Inno Agent config.json contains API keys and channel secrets." },
+			"**/.inno-agent/config/*": { action: "deny", reason: "Inno Agent runtime config files contain secrets." },
+			"**/mcp-adapter.json": { action: "deny", reason: "MCP configuration may contain server credentials and tokens." },
+			"**/auth.json": { action: "deny", reason: "auth.json contains authentication tokens." },
+			...SECRET_CONFIG_PATH_DENIES,
+			// Host credential and shell history files (aligned with minimax-code fs-permission.ts).
 			"~/.ssh/*": "deny",
 			"~/.aws/*": "deny",
+			"~/.kube/*": "deny",
+			"~/.docker/*": "deny",
+			"~/.gnupg/*": "deny",
+			"~/.netrc": "deny",
+			"~/.git-credentials": "deny",
+			"~/.pgpass": "deny",
+			"~/.pypirc": "deny",
+			"~/.bash_history": "deny",
+			"~/.zsh_history": "deny",
 			"*.pem": "deny",
 			"*.key": "deny",
 		},
@@ -201,23 +234,14 @@ export function buildPermissionPolicy(mode: PermissionPolicyMode): ManagedPermis
 	return MANAGED_DEFAULT;
 }
 
-/**
- * Overwrite the plugin config file with the managed policy for `mode`. Unlike
- * ensurePermissionSystemConfig this is an explicit user action (settings UI),
- * so it intentionally clobbers hand edits to the file.
- */
-export function writePermissionPolicyConfig(configDir: string, mode: PermissionPolicyMode): void {
-	const configPath = join(configDir, PERMISSION_SYSTEM_CONFIG_RELATIVE_PATH);
-	mkdirSync(dirname(configPath), { recursive: true });
-	writeFileSync(configPath, JSON.stringify(buildPermissionPolicy(mode), null, 2) + "\n", "utf-8");
-	logger.info({ configPath, mode }, "wrote pi-permission-system policy");
-}
-
-/** Non-blocking atomic write for HTTP request paths (`PUT /api/settings/permissions`). */
-export async function writePermissionPolicyConfigAsync(configDir: string, mode: PermissionPolicyMode): Promise<void> {
-	const configPath = join(configDir, PERMISSION_SYSTEM_CONFIG_RELATIVE_PATH);
-	await writeJsonAsync(configPath, buildPermissionPolicy(mode));
-	logger.info({ configPath, mode }, "wrote pi-permission-system policy");
+/** The settings UI explicitly replaces custom rules. Preserve their exact bytes until config commits. */
+export async function writePermissionPolicyConfigAsync(configDir: string, mode: PermissionPolicyMode): Promise<() => Promise<void>> {
+	const path = join(configDir, PERMISSION_SYSTEM_CONFIG_RELATIVE_PATH);
+	const prior = await readTextAsync(path);
+	await writeJsonAsync(path, buildPermissionPolicy(mode));
+	return () => prior
+		? withFileLockAsync(path, () => writeTextAsync(path, prior))
+		: writeJsonAsync(path, MANAGED_DEFAULT);
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -239,7 +263,7 @@ function ruleAction(value: unknown): unknown {
  * write denies; everything else in the file is preserved. Returns true when
  * the policy object was changed.
  */
-export function hardenPermissionPolicyAgainstGitExecution(policy: Record<string, unknown>): boolean {
+function hardenPermissionPolicyAgainstGitExecution(policy: Record<string, unknown>): boolean {
 	let changed = false;
 	if (!isRecord(policy.permission)) {
 		policy.permission = {};
@@ -274,46 +298,72 @@ export function hardenPermissionPolicyAgainstGitExecution(policy: Record<string,
 	return changed;
 }
 
-function migrateExistingPermissionConfig(configPath: string): void {
-	const markerPath = join(dirname(configPath), GIT_HARDENING_MARKER);
-	if (existsSync(markerPath)) return;
-	let parsed: unknown;
-	try {
-		parsed = JSON.parse(readFileSync(configPath, "utf-8"));
-	} catch (err) {
-		// Hand-edited JSONC or a corrupt file: never clobber it. The
-		// workspace path guard still blocks Git metadata writes.
-		logger.warn({ err, configPath }, "could not parse pi-permission-system config for the Git hardening migration; review git allow rules manually");
-		return;
+function hardenPermissionPolicyAgainstSecretConfigReads(policy: Record<string, unknown>): boolean {
+	let changed = false;
+	if (!isRecord(policy.permission)) {
+		policy.permission = {};
+		changed = true;
 	}
-	if (!isRecord(parsed)) return;
-	if (hardenPermissionPolicyAgainstGitExecution(parsed)) {
-		writeFileSync(configPath, JSON.stringify(parsed, null, 2) + "\n", "utf-8");
-		logger.warn({ configPath }, "migrated pi-permission-system policy: removed auto-allowed git commands and denied Git metadata writes");
+	const permission = policy.permission as Record<string, unknown>;
+	const existing = permission.path;
+	const pathRules: Record<string, unknown> = isRecord(existing)
+		? existing
+		: typeof existing === "string"
+			? { "*": existing }
+			: {};
+	if (pathRules !== existing) changed = true;
+	for (const [pattern, rule] of Object.entries(SECRET_CONFIG_PATH_DENIES)) {
+		if (ruleAction(pathRules[pattern]) !== "deny") {
+			pathRules[pattern] = rule;
+			changed = true;
+		}
 	}
-	writeFileSync(markerPath, "", "utf-8");
+	permission.path = pathRules;
+	return changed;
 }
 
-/**
- * Write the managed default config if the user has no
- * extensions/pi-permission-system/config.json yet. An existing file is left
- * alone except for the one-time Git hardening security migration.
- */
-export function ensurePermissionSystemConfig(configDir: string): void {
-	const configPath = join(configDir, PERMISSION_SYSTEM_CONFIG_RELATIVE_PATH);
+function managedMode(policy: unknown): PermissionPolicyMode | undefined {
+	return (["default", "auto", "yolo"] as const).find((mode) => isDeepStrictEqual(policy, buildPermissionPolicy(mode)));
+}
+
+/** A worker may start between the policy and primary config commits. Reject a mixed snapshot. */
+export async function assertManagedPermissionModeAsync(configDir: string, mode: PermissionPolicyMode): Promise<void> {
+	const path = join(configDir, PERMISSION_SYSTEM_CONFIG_RELATIVE_PATH);
+	const policy = await readJsonStrictAsync<unknown>(path, undefined);
+	if (!isRecord(policy)) throw new Error("Permission policy missing or invalid");
+	const actual = managedMode(policy);
+	if (actual && actual !== mode) throw new Error("Permission policy and runtime mode differ");
+}
+
+/** Reconcile interrupted mode changes only for exact managed templates. Preserve custom rules. */
+export async function ensurePermissionSystemConfigAsync(configDir: string, mode?: PermissionPolicyMode): Promise<void> {
+	const path = join(configDir, PERMISSION_SYSTEM_CONFIG_RELATIVE_PATH);
+	const dir = dirname(path);
+	const gitMarker = join(dir, GIT_HARDENING_MARKER);
+	const secretMarker = join(dir, SECRET_PATHS_HARDENING_MARKER);
+	let policy: unknown;
 	try {
-		if (existsSync(configPath)) {
-			migrateExistingPermissionConfig(configPath);
-			return;
-		}
-		mkdirSync(dirname(configPath), { recursive: true });
-		writeFileSync(configPath, JSON.stringify(MANAGED_DEFAULT, null, 2) + "\n", "utf-8");
-		writeFileSync(join(dirname(configPath), GIT_HARDENING_MARKER), "", "utf-8");
-		logger.info({ configPath }, "wrote managed pi-permission-system default config");
+		policy = await readJsonStrictAsync<unknown>(path, undefined);
 	} catch (err) {
-		// Non-fatal: the plugin still loads with its own (least-privilege)
-		// defaults; the inno-web authorizer just stays inactive without being
-		// named in authorizerChain.
-		logger.warn({ err, configPath }, "failed to write pi-permission-system default config");
+		// Hand-edited JSONC and corrupt files must survive for recovery. The Worker
+		// independently refuses unreadable policy before registering any authorizer.
+		logger.warn("Permission policy unreadable, leaving it untouched");
+		if (err instanceof InvalidJsonError) return;
+		throw err;
 	}
+	const actual = managedMode(policy);
+	if (policy === undefined || (mode && actual && mode !== actual)) {
+		await writeJsonAsync(path, buildPermissionPolicy(mode ?? "default"));
+	} else if (!isRecord(policy)) {
+		throw new Error("Invalid permission policy");
+	}
+	const [git, secret] = await Promise.all([getFileRevisionAsync(gitMarker), getFileRevisionAsync(secretMarker)]);
+	if (git !== "missing" && secret !== "missing") return;
+	if (!actual && isRecord(policy)) {
+		const gitChanged = git === "missing" && hardenPermissionPolicyAgainstGitExecution(policy);
+		const secretChanged = secret === "missing" && hardenPermissionPolicyAgainstSecretConfigReads(policy);
+		if (gitChanged || secretChanged) await writeJsonAsync(path, policy);
+	}
+	if (git === "missing") await writeTextAsync(gitMarker, "");
+	if (secret === "missing") await writeTextAsync(secretMarker, "");
 }

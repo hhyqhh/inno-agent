@@ -10,11 +10,11 @@ import {
 	Puzzle,
 	WandSparkles,
 } from "lucide-react";
-import type { AppPage } from "../../stores/app-store.js";
-import { appStore } from "../../stores/app-store.js";
+import { useAppStore, type AppPage } from "../../stores/app-store.js";
 import { prefetchPage } from "../page-prefetch.js";
 import { SegmentedControl, Tooltip } from "../ui/index.js";
 import { SidebarUserMenu } from "./SidebarChrome.js";
+import { SidebarUpdateButton } from "./SidebarUpdateButton.js";
 
 export type SidebarView = "messages" | "files";
 
@@ -23,6 +23,7 @@ export interface SidebarRailProps {
 	page: AppPage;
 	collapsed: boolean;
 	isHomePage: boolean;
+	hasWelcomeDraft?: boolean;
 	railExpanded: boolean;
 	visibleSidebarView: SidebarView;
 	chatPreviewOpen: boolean;
@@ -53,6 +54,7 @@ export function SidebarRail({
 	page,
 	collapsed,
 	isHomePage,
+	hasWelcomeDraft = false,
 	railExpanded,
 	visibleSidebarView,
 	chatPreviewOpen,
@@ -75,12 +77,13 @@ export function SidebarRail({
 	onNavigateTo,
 }: SidebarRailProps) {
 	const { t } = useTranslation();
+	const showWelcomeDraftDot = hasWelcomeDraft && !isHomePage;
 
 	const expandFromCollapsed = () => {
 		if (!collapsed) return;
 		onClosePreview();
 		if (onExpandSidebar) onExpandSidebar();
-		else appStore.setSidebarCollapsed(false);
+		else useAppStore.getState().setSidebarCollapsed(false);
 	};
 
 	return (
@@ -88,11 +91,12 @@ export function SidebarRail({
 			className="inno-desktop-sidebar-rail"
 			onPointerLeave={() => onHoldRailExpandedChange(false)}
 		>
-			<nav ref={railRef} className="inno-desktop-sidebar-rail-nav" aria-label={t("nav.primary")}>
+			<nav ref={railRef} className="inno-desktop-sidebar-rail-nav flex flex-col items-center gap-1.5" aria-label={t("nav.primary")}>
 				<div
-					className="inno-desktop-sidebar-segment"
+					className="inno-desktop-sidebar-segment flex [-webkit-app-region:no-drag]"
 					data-rail-active={page === "chat" ? "true" : undefined}
 					data-rail-preview={chatPreviewOpen ? "true" : undefined}
+					data-has-welcome-draft={showWelcomeDraftDot ? "true" : undefined}
 					onPointerEnter={onOpenChatPreview}
 					onPointerLeave={(event) => {
 						// Keep the chat/files segment expanded while the pointer moves
@@ -124,12 +128,17 @@ export function SidebarRail({
 						items={[
 							{
 								value: "messages",
-								label: <MessageSquareText size={18} strokeWidth={1.85} />,
+								label: (
+									<span className="inno-rail-icon-wrap relative inline-flex items-center justify-center">
+										<MessageSquareText size={18} strokeWidth={1.85} />
+										{showWelcomeDraftDot ? <span className="inno-rail-draft-dot pointer-events-none absolute -top-0.5 -right-[3px] h-[7px] w-[7px] rounded-full border-[1.5px] border-[var(--inno-sidebar-rail-bg,var(--inno-sidebar-bg))] bg-[var(--inno-session-draft)]" aria-hidden="true" /> : null}
+									</span>
+								),
 								longPressLabel: <Home size={18} strokeWidth={1.85} />,
 								showLongPressLabel: isHomePage,
 								title: isHomePage ? t("nav.chat") : t("nav.chatLongPressHome"),
 								longPressHintTitle: returnHomeHint,
-								ariaLabel: t("nav.chat"),
+								ariaLabel: showWelcomeDraftDot ? `${t("nav.chat")} · ${t("sidebar.statusDraft")}` : t("nav.chat"),
 								onLongPress: isHomePage ? undefined : onForceReturnHome,
 							},
 							{ value: "files", label: <Folder size={18} strokeWidth={1.85} />, title: t("nav.files"), ariaLabel: t("nav.files") },
@@ -152,7 +161,7 @@ export function SidebarRail({
 					>
 						<button
 							type="button"
-							className="inno-desktop-sidebar-rail-button"
+							className="inno-desktop-sidebar-rail-button inline-flex h-9 w-9 flex-[0_0_36px] items-center justify-center p-0 border-0 rounded-full bg-transparent text-inno-text-muted leading-[0] [-webkit-app-region:no-drag] touch-manipulation cursor-pointer transition-[background-color,color] duration-[120ms] ease hover:bg-inno-surface-muted hover:text-inno-text aria-[current=page]:bg-inno-accent-soft aria-[current=page]:text-inno-accent aria-[current=page]:hover:bg-inno-accent-soft aria-[current=page]:hover:text-inno-accent"
 							aria-label={label}
 							aria-current={page === destination ? "page" : undefined}
 							onPointerEnter={() => {
@@ -175,7 +184,8 @@ export function SidebarRail({
 					</Tooltip>
 				))}
 			</nav>
-			<div className="inno-desktop-sidebar-rail-account">
+			<div className="inno-desktop-sidebar-rail-account flex w-9 flex-col items-center gap-1.5 [-webkit-app-region:no-drag]">
+				<SidebarUpdateButton compact />
 				<SidebarUserMenu compact />
 			</div>
 		</div>

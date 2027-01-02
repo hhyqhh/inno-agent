@@ -1,6 +1,5 @@
 import { lazy, Suspense, useEffect, useState } from "react";
-import { themeStore } from "../stores/theme-store.js";
-import { useStoreSnapshot } from "./hooks.js";
+import { useThemeStore } from "../stores/theme-store.js";
 import { EditorContentSkeleton } from "./ui/index.js";
 
 interface LazyMarkdownEditorProps {
@@ -8,13 +7,30 @@ interface LazyMarkdownEditorProps {
 	onChange(value: string): void;
 }
 
+/**
+ * `@uiw/react-markdown-preview` enables `rehypeRaw` by default with NO built-in
+ * sanitizer. Load `rehype-sanitize` alongside the editor and pass it through
+ * `previewOptions.rehypePlugins` so editing untrusted workspace/notebook `.md`
+ * files cannot execute scripts or event handlers in the main app origin.
+ */
 const MarkdownEditor = lazy(async () => {
-	const [, , mod] = await Promise.all([
+	const [, , mod, sanitizeMod] = await Promise.all([
 		import("@uiw/react-md-editor/markdown-editor.css"),
 		import("@uiw/react-markdown-preview/markdown.css"),
 		import("@uiw/react-md-editor"),
+		import("rehype-sanitize"),
 	]);
-	return { default: mod.default };
+	const Editor = mod.default;
+	const rehypeSanitize = sanitizeMod.default;
+	const defaultSchema = sanitizeMod.defaultSchema;
+	const previewOptions = {
+		rehypePlugins: [[rehypeSanitize, defaultSchema]] as never,
+	};
+	return {
+		default: function SanitizedMarkdownEditor(props: Omit<React.ComponentProps<typeof Editor>, "previewOptions">) {
+			return <Editor {...props} previewOptions={previewOptions} />;
+		},
+	};
 });
 
 function MarkdownEditorFallback() {
@@ -22,7 +38,7 @@ function MarkdownEditorFallback() {
 }
 
 export function LazyMarkdownEditor({ value, onChange }: LazyMarkdownEditorProps) {
-	const colorMode = useStoreSnapshot(themeStore, () => themeStore.current);
+	const colorMode = useThemeStore((s) => s.current);
 	// The side-by-side "live" preview is unusable at phone widths; narrow
 	// screens default to the edit-only view (the toolbar can still toggle it).
 	const [narrow, setNarrow] = useState(

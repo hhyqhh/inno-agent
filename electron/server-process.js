@@ -1,19 +1,21 @@
-import { spawn as defaultSpawn } from "node:child_process";
+import { spawn as defaultSpawn, spawnSync as defaultSpawnSync } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import { createServer as createNetServer } from "node:net";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { redactDesktopText } from "./logger.js";
 
 export const DEFAULT_SERVER_PORT = 3000;
-export const SERVER_READY_POLL_MS = 500;
-export const SERVER_READY_TIMEOUT_MS = 30_000;
-export const SERVER_QUIT_FORCE_KILL_MS = 4_500;
+export const SERVER_READY_POLL_MS = 50;
+const SERVER_READY_TIMEOUT_MS = 30_000;
+const SERVER_QUIT_FORCE_KILL_MS = 4_500;
 
 /**
  * Probe a port using the same loopback bind (`127.0.0.1`) as the HTTP server.
  * The probe is closed before returning; the server child receives the selected
  * port and owns the real listener.
  */
-export function probePort(port) {
+function probePort(port) {
   return new Promise((resolve, reject) => {
     const probe = createNetServer();
     probe.once("error", reject);
@@ -63,25 +65,51 @@ export function createServerProcessManager({
   onFailureBeforeDialog,
   defaultPort = DEFAULT_SERVER_PORT,
   spawnImpl = defaultSpawn,
+  spawnSyncImpl = defaultSpawnSync,
   fetchImpl = (...args) => fetch(...args),
   selectPortImpl = () => selectServerPort(defaultPort),
   pollIntervalMs = SERVER_READY_POLL_MS,
   readyTimeoutMs = SERVER_READY_TIMEOUT_MS,
   forceKillTimeoutMs = SERVER_QUIT_FORCE_KILL_MS,
+  maxAutoRestarts = 3,
+  restartWindowMs = 60_000,
+  restartBackoffBaseMs = 1_000,
   envTarget = process.env,
   execPath = process.execPath,
   resourcesPath = process.resourcesPath,
   workspaceDir = join(homedir(), "Documents"),
+  platform = process.platform,
 }) {
   let serverProcess = null;
   let serverPort = defaultPort;
   let serverReady = false;
+  // Per-launch loopback API token: protects the local HTTP/WS server against
+  // cross-process / malicious-tab loopback requests on the same host.
+  const apiToken = typeof envTarget.INNO_API_TOKEN === "string" && envTarget.INNO_API_TOKEN.trim().length > 0
+    ? envTarget.INNO_API_TOKEN.trim()
+    : randomBytes(32).toString("hex");
+  // Main-process-only secret used to authorize directories selected via native
+  // Electron dialog.showOpenDialog; never exposed to renderer code.
+  const desktopGrantSecret = randomBytes(32).toString("hex");
+  // Per-launch handshake nonce echoed only on authenticated /health responses so
+  // Electron never attaches to an unrelated process squatting on the chosen port.
+  const bootNonce = randomBytes(16).toString("hex");
   let poll = null;
   let pollInFlight = false;
   let activeHealthController = null;
   let activeHealthTimer = null;
   let startupKillTimer = null;
+  let restartTimer = null;
   let quitServerWaitDone = false;
+  let draining = false;
+  const recentCrashTimestamps = [];
+
+  function clearRestartTimer() {
+    if (restartTimer) {
+      clearTimeout(restartTimer);
+      restartTimer = null;
+    }
+  }
 
   function clearPoll() {
     if (poll) {
@@ -106,6 +134,60 @@ export function createServerProcessManager({
     }
   }
 
+  function forceKillProcessTree(proc) {
+    if (!proc || proc.exitCode !== null) return;
+    if (typeof proc.pid === "number" && proc.pid > 0) {
+      if (platform === "win32") {
+        try {
+          // Run synchronously with a bounded timeout so `app.quit()` cannot exit
+          // before `taskkill /T /F` actually reaps the backend & worker process tree.
+          const res = spawnSyncImpl("taskkill", ["/T", "/F", "/PID", String(proc.pid)], {
+            stdio: "ignore",
+            windowsHide: true,
+            timeout: 2_000,
+          });
+          if (!res?.error && res?.status === 0) return;
+        } catch {
+          // Fall back to direct SIGKILL below.
+        }
+      } else {
+        try {
+          // Child is spawned as a process-group leader (`detached: true`), so
+          // negative PID kills the backend along with its worker-pool / PTY children.
+          process.kill(-proc.pid, "SIGKILL");
+          return;
+        } catch {
+          // Fall back to direct kill if the process group already exited or wasn't detached.
+        }
+      }
+    }
+    try {
+      proc.kill("SIGKILL");
+    } catch { /* process already exited */ }
+  }
+
+  function requestGracefulStop(proc) {
+    let sentViaStdin = false;
+    if (proc.stdin && !proc.stdin.destroyed && proc.stdin.writable) {
+      try {
+        proc.stdin.end("shutdown\n");
+        sentViaStdin = true;
+      } catch {
+        // Fall back to proc.kill() below.
+      }
+    }
+    // On Windows proc.kill() terminates abruptly without running SIGTERM
+    // handlers; rely on INNO_STDIN_SHUTDOWN when writable, with forceKillTimer
+    // escalating to `taskkill /T /F` if the backend hangs.
+    if (platform === "win32" && sentViaStdin) return true;
+    try {
+      if (!proc.killed) proc.kill();
+      return true;
+    } catch {
+      return sentViaStdin;
+    }
+  }
+
   async function start(onReady) {
     let serverOutput = "";
     let failureReported = false;
@@ -119,7 +201,7 @@ export function createServerProcessManager({
       failureReported = true;
       clearPoll();
       onFailureBeforeDialog?.();
-      const output = serverOutput.trim();
+      const output = redactDesktopText(serverOutput.trim());
       const detail = output
         ? `${message}\n\n后端输出：\n${output}\n\n日志目录：${join(innoHome, "data", "log")}`
         : `${message}\n\n日志目录：${join(innoHome, "data", "log")}`;
@@ -134,50 +216,95 @@ export function createServerProcessManager({
     }
     if (isQuitting()) return;
 
-    envTarget.INNO_HOME = innoHome;
-    envTarget.INNO_CONFIG_DIR = configDir;
-    envTarget.INNO_CONFIG_FILE = configPath;
-    envTarget.INNO_DATA_DIR = join(innoHome, "data");
-    envTarget.INNO_SKILLS_DIR = join(innoHome, "skills");
-    envTarget.INNO_WORKSPACE_DIR = workspaceDir;
-    envTarget.INNO_PORT = String(serverPort);
+    // Build an isolated child env instead of mutating caller's envTarget in place.
+    const childEnv = {
+      ...envTarget,
+      INNO_HOME: innoHome,
+      INNO_CONFIG_DIR: configDir,
+      INNO_CONFIG_FILE: configPath,
+      INNO_DATA_DIR: join(innoHome, "data"),
+      INNO_SKILLS_DIR: join(innoHome, "skills"),
+      INNO_WORKSPACE_DIR: workspaceDir,
+      INNO_PORT: String(serverPort),
+      INNO_API_TOKEN: apiToken,
+      INNO_DESKTOP_GRANT_SECRET: desktopGrantSecret,
+      INNO_DESKTOP_BOOT_NONCE: bootNonce,
+      ELECTRON_RUN_AS_NODE: "1",
+      INNO_DESKTOP: "1",
+      // Let the detached backend self-terminate if Electron crashes or is SIGKILLed.
+      INNO_PARENT_PID: String(process.pid),
+      // Gate stdin-based graceful shutdown explicitly (primarily for Windows where
+      // proc.kill() skips Node signal handlers) so ignore-stdin callers stay unaffected.
+      INNO_STDIN_SHUTDOWN: "1",
+      INNO_EAGER_BOOT: "1",
+      ...(envTarget.INNO_MAX_WORKERS ? { INNO_MAX_WORKERS: envTarget.INNO_MAX_WORKERS } : {}),
+      INNO_WARM_WORKERS: envTarget.INNO_WARM_WORKERS ?? "1",
+      ...(app.isPackaged ? { INNO_BUNDLED_TOOLS_DIR: resourcesPath } : {}),
+    };
 
-    serverProcess = spawnImpl(execPath, [serverScript, "--server", "--host", "127.0.0.1", "--port", String(serverPort)], {
+    const proc = spawnImpl(execPath, [serverScript, "--server", "--host", "127.0.0.1", "--port", String(serverPort)], {
       // INNO_DESKTOP marks the desktop (Electron) runtime: gates desktop-only
       // capabilities like computer-use (see plugins.computerUse in config.ts).
       // INNO_EAGER_BOOT ensures tray/background launches start cron jobs and
       // Feishu/WeChat channels immediately without waiting for the first UI request.
-      env: {
-        ...envTarget,
-        ELECTRON_RUN_AS_NODE: "1",
-        INNO_DESKTOP: "1",
-        INNO_EAGER_BOOT: "1",
-        ...(app.isPackaged ? { INNO_BUNDLED_TOOLS_DIR: resourcesPath } : {}),
-      },
-      stdio: ["ignore", "pipe", "pipe"],
+      env: childEnv,
+      // On POSIX, spawn in its own process group so force-kill can reap the
+      // entire worker-pool / PTY subtree via process.kill(-pid, "SIGKILL").
+      ...(platform !== "win32" ? { detached: true } : {}),
+      stdio: ["pipe", "pipe", "pipe"],
+    });
+    serverProcess = proc;
+    proc.stdin?.on?.("error", () => {});
+
+    proc.stdout?.on("data", (d) => {
+      appendServerOutput(d);
+      console.log("[server]", redactDesktopText(d.toString()));
+    });
+    proc.stderr?.on("data", (d) => {
+      appendServerOutput(d);
+      console.error("[server]", redactDesktopText(d.toString()));
     });
 
-    serverProcess.stdout?.on("data", (d) => {
-      appendServerOutput(d);
-      console.log("[server]", d.toString());
-    });
-    serverProcess.stderr?.on("data", (d) => {
-      appendServerOutput(d);
-      console.error("[server]", d.toString());
-    });
-
-    serverProcess.on("error", (error) => {
+    proc.on("error", (error) => {
       appendServerOutput(error.stack || error.message);
       reportFailure(`无法启动后端进程：${error.message}`);
     });
 
-    serverProcess.on("exit", (code, signal) => {
-      if (isQuitting()) return;
+    proc.on("exit", (code, signal) => {
+      const wasReady = serverReady;
+      serverReady = false;
+      if (serverProcess === proc) {
+        serverProcess = null;
+      }
+      if (isQuitting() || draining || quitServerWaitDone) return;
+      if (wasReady && maxAutoRestarts > 0) {
+        const now = Date.now();
+        while (recentCrashTimestamps.length > 0 && now - recentCrashTimestamps[0] > restartWindowMs) {
+          recentCrashTimestamps.shift();
+        }
+        if (recentCrashTimestamps.length < maxAutoRestarts) {
+          recentCrashTimestamps.push(now);
+          const attempt = recentCrashTimestamps.length;
+          const delayMs = restartBackoffBaseMs * 2 ** (attempt - 1);
+          console.warn(
+            `[server] backend exited unexpectedly (code=${code}, signal=${signal}); scheduling auto-restart ${attempt}/${maxAutoRestarts} in ${delayMs}ms`,
+          );
+          clearRestartTimer();
+          restartTimer = setTimeout(() => {
+            restartTimer = null;
+            if (!isQuitting() && !quitServerWaitDone) {
+              void start(onReady);
+            }
+          }, delayMs);
+          restartTimer.unref?.();
+          return;
+        }
+      }
       if (code !== 0 && code !== null) {
         reportFailure(`服务器进程以代码 ${code} 退出。`);
       } else if (signal) {
         reportFailure(`服务器进程被信号 ${signal} 终止。`);
-      } else if (!serverReady) {
+      } else if (!wasReady) {
         reportFailure("服务器进程在就绪前意外退出。");
       }
     });
@@ -194,16 +321,12 @@ export function createServerProcessManager({
       elapsed += pollIntervalMs;
       if (elapsed >= readyTimeoutMs) {
         const proc = serverProcess;
-        try {
-          proc?.kill();
-        } catch { /* ignore kill errors */ }
+        if (proc) requestGracefulStop(proc);
         if (proc && proc.exitCode === null) {
           clearStartupKillTimer();
           startupKillTimer = setTimeout(() => {
             startupKillTimer = null;
-            try {
-              if (proc.exitCode === null) proc.kill("SIGKILL");
-            } catch { /* already exited */ }
+            forceKillProcessTree(proc);
           }, forceKillTimeoutMs);
           startupKillTimer.unref?.();
         }
@@ -219,13 +342,23 @@ export function createServerProcessManager({
       timer.unref?.();
       activeHealthTimer = timer;
       try {
-        const r = await fetchImpl(`http://127.0.0.1:${serverPort}/health`, { signal: controller.signal });
+        const r = await fetchImpl(`http://127.0.0.1:${serverPort}/health`, {
+          headers: { Authorization: `Bearer ${apiToken}` },
+          signal: controller.signal,
+        });
         if (r.ok) {
-          clearPoll();
-          clearStartupKillTimer();
-          serverReady = true;
-          onReady?.();
-          return;
+          let nonceVerified = true;
+          if (typeof r.json === "function") {
+            const payload = await r.json().catch(() => null);
+            nonceVerified = Boolean(payload && payload.bootNonce === bootNonce);
+          }
+          if (nonceVerified) {
+            clearPoll();
+            clearStartupKillTimer();
+            serverReady = true;
+            onReady?.();
+            return;
+          }
         }
       } catch { /* not ready yet */ }
       finally {
@@ -238,42 +371,45 @@ export function createServerProcessManager({
   }
 
   /**
-   * Handle Electron's `before-quit` event: stop readiness polling immediately
+   * Handle Electron's `will-quit` event: stop readiness polling immediately
    * and delay exit briefly so the backend can finish graceful shutdown before
    * falling back to SIGKILL.
    */
-  function handleBeforeQuit(event) {
+  function handleWillQuit(event) {
+    if (draining) {
+      event.preventDefault();
+      return true;
+    }
     // Clear the /health poll timer unconditionally so quitting during startup
     // cannot leave an orphan interval running past app shutdown.
     clearPoll();
     clearStartupKillTimer();
+    clearRestartTimer();
     const proc = serverProcess;
     if (!proc || proc.exitCode !== null || quitServerWaitDone) return false;
 
     event?.preventDefault?.();
-    quitServerWaitDone = true;
+    draining = true;
     let settled = false;
     const finishQuit = () => {
       if (settled) return;
       settled = true;
+      draining = false;
+      quitServerWaitDone = true;
       clearTimeout(forceKillTimer);
-      // Use app.quit() rather than app.exit(0) so Electron emits will-quit/quit
-      // and autoUpdater.autoInstallOnAppQuit / quitAndInstall() can still run.
+      // Resume Electron quit so autoInstallOnAppQuit still runs.
       if (typeof app.quit === "function") app.quit();
       else if (typeof app.exit === "function") app.exit(0);
     };
     const forceKillTimer = setTimeout(() => {
-      try {
-        if (proc.exitCode === null) proc.kill("SIGKILL");
-      } catch { /* process already exited */ }
+      forceKillProcessTree(proc);
       finishQuit();
     }, forceKillTimeoutMs);
     forceKillTimer.unref?.();
 
     proc.once("exit", finishQuit);
-    try {
-      if (!proc.killed) proc.kill();
-    } catch {
+    if (!requestGracefulStop(proc)) {
+      forceKillProcessTree(proc);
       finishQuit();
     }
     return true;
@@ -281,9 +417,11 @@ export function createServerProcessManager({
 
   return {
     getPort: () => serverPort,
+    getApiToken: () => apiToken,
+    getDesktopGrantSecret: () => desktopGrantSecret,
     isReady: () => serverReady,
     getProcess: () => serverProcess,
     start,
-    handleBeforeQuit,
+    handleWillQuit,
   };
 }

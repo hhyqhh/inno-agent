@@ -3,7 +3,7 @@ import { createGracefulShutdownHandler } from "./process-fallback.js";
 
 function setup(shuttingDown = false, exitTimeoutMs?: number) {
 	const state = { shuttingDown };
-	const clients = [{ close: vi.fn() }, { close: vi.fn() }];
+	const clients = [{ close: vi.fn(), terminate: vi.fn() }, { close: vi.fn(), terminate: vi.fn() }];
 	const server = { close: vi.fn<(callback: () => void) => void>() };
 	const wss = { clients, close: vi.fn<(callback: () => void) => void>() };
 	const exit = vi.fn<(code: number) => void>();
@@ -32,20 +32,35 @@ describe("graceful shutdown handler", () => {
 		expect(wss.close).toHaveBeenCalledExactlyOnceWith(expect.any(Function));
 		expect(server.close.mock.invocationCallOrder[0]).toBeLessThan(wss.close.mock.invocationCallOrder[0]);
 		expect(exit).not.toHaveBeenCalled();
-		expect(vi.getTimerCount()).toBe(1);
+		expect(vi.getTimerCount()).toBe(2);
 	});
 
-	it("exits immediately on a second call without repeating cleanup", () => {
+	it("ignores a second call while shutdown is already in progress", () => {
 		const { clients, server, wss, exit, shutdown } = setup();
 
 		shutdown();
 		shutdown();
 
-		expect(exit).toHaveBeenCalledExactlyOnceWith(0);
+		expect(exit).not.toHaveBeenCalled();
 		for (const ws of clients) expect(ws.close).toHaveBeenCalledTimes(1);
 		expect(server.close).toHaveBeenCalledTimes(1);
 		expect(wss.close).toHaveBeenCalledTimes(1);
-		expect(vi.getTimerCount()).toBe(1);
+		expect(vi.getTimerCount()).toBe(2);
+	});
+
+	it("terminates only unresponsive WS clients inside the desktop budget", async () => {
+		const { clients, shutdown, exit, server, wss } = setup(false, 1_500);
+		shutdown();
+		const closed = clients.shift()!;
+		await vi.advanceTimersByTimeAsync(499);
+		expect(clients[0].terminate).not.toHaveBeenCalled();
+		await vi.advanceTimersByTimeAsync(1);
+		expect(closed.terminate).not.toHaveBeenCalled();
+		expect(clients[0].terminate).toHaveBeenCalledOnce();
+		server.close.mock.calls[0][0]();
+		wss.close.mock.calls[0][0]();
+		await vi.advanceTimersByTimeAsync(1_000);
+		expect(exit).toHaveBeenCalledExactlyOnceWith(0);
 	});
 
 	it("forces exit at eight seconds even when close callbacks never finish", async () => {
@@ -85,12 +100,12 @@ describe("graceful shutdown handler", () => {
 		expect(exit).toHaveBeenCalledExactlyOnceWith(0);
 	});
 
-	it("exits without cleanup when the shared shutdown state is already claimed", () => {
+	it("does not repeat cleanup or invoke exit when the shared shutdown state is already claimed", () => {
 		const { clients, server, wss, exit, shutdown } = setup(true);
 
 		shutdown();
 
-		expect(exit).toHaveBeenCalledExactlyOnceWith(0);
+		expect(exit).not.toHaveBeenCalled();
 		for (const ws of clients) expect(ws.close).not.toHaveBeenCalled();
 		expect(server.close).not.toHaveBeenCalled();
 		expect(wss.close).not.toHaveBeenCalled();

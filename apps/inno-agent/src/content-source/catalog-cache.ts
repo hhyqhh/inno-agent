@@ -1,13 +1,21 @@
 import { join } from "node:path";
-import { readJson, writeJson } from "../storage/file-store.js";
+import { createHash } from "node:crypto";
+import { readJsonAsync, writeJsonAsync } from "../storage/file-store.js";
 import type { ContentCategory } from "./types.js";
 
 type CatalogCacheEntry = {
 	items: unknown[];
 };
 
+// v3 retains the v2 item schema but replaces raw configuration keys with digests.
+const CATALOG_CACHE_VERSION = 3;
+
+export function catalogKey(serializedHub: string): string {
+	return createHash("sha256").update(serializedHub).digest("hex");
+}
+
 type CatalogCacheFile = {
-	version: 1;
+	version: number;
 	hubKey: string;
 	entries: Partial<Record<ContentCategory, CatalogCacheEntry>>;
 };
@@ -22,20 +30,21 @@ export class CatalogSnapshotCache {
 		this.cachePath = join(dataDir, "content-hub", "catalog.json");
 	}
 
-	getItems<T>(category: ContentCategory): T[] | null {
-		this.ensureLoaded();
+	async getItems<T>(category: ContentCategory): Promise<T[] | null> {
+		await this.ensureLoaded();
 		const entry = this.entries[category];
 		return entry ? entry.items as T[] : null;
 	}
 
-	save(category: ContentCategory, items: unknown[], key: string): void {
+	async save(category: ContentCategory, items: unknown[], key: string): Promise<void> {
 		if (this.getHubKey() !== key) return;
-		this.ensureLoaded(key);
+		await this.ensureLoaded();
+		if (this.getHubKey() !== key) return;
 		this.entries[category] = {
 			items,
 		};
-		writeJson<CatalogCacheFile>(this.cachePath, {
-			version: 1,
+		await writeJsonAsync<CatalogCacheFile>(this.cachePath, {
+			version: CATALOG_CACHE_VERSION,
 			hubKey: key,
 			entries: this.entries,
 		}, { mode: 0o600 });
@@ -46,12 +55,32 @@ export class CatalogSnapshotCache {
 		this.entries = {};
 	}
 
-	private ensureLoaded(key = this.getHubKey()): void {
+	private loading?: Promise<void>;
+
+	private async ensureLoaded(): Promise<void> {
+		while (this.cacheHubKey !== this.getHubKey()) {
+			this.loading ??= this.load().finally(() => { this.loading = undefined; });
+			await this.loading;
+		}
+	}
+
+	private async load(): Promise<void> {
+		const key = this.getHubKey();
 		if (this.cacheHubKey === key) return;
+		let persisted = await readJsonAsync<CatalogCacheFile | null>(this.cachePath, null);
+		// Scrub the old key even offline or after a token change, before serving a cached result.
+		if (persisted && persisted.version < CATALOG_CACHE_VERSION && typeof persisted.hubKey === "string") {
+			persisted = {
+				version: CATALOG_CACHE_VERSION,
+				hubKey: catalogKey(persisted.hubKey),
+				entries: persisted.version === 2 ? persisted.entries : {},
+			};
+			await writeJsonAsync(this.cachePath, persisted, { mode: 0o600 });
+		}
+		if (key !== this.getHubKey()) return;
 		this.cacheHubKey = key;
 		this.entries = {};
-		const persisted = readJson<CatalogCacheFile | null>(this.cachePath, null);
-		if (persisted?.version !== 1 || persisted.hubKey !== key || !persisted.entries) return;
+		if (persisted?.version !== CATALOG_CACHE_VERSION || persisted.hubKey !== key || !persisted.entries) return;
 		for (const category of ["skills", "presets"] as const) {
 			const entry = persisted.entries[category];
 			if (entry && Array.isArray(entry.items)) this.entries[category] = entry;

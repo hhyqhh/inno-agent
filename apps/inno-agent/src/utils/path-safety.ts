@@ -18,9 +18,10 @@
  * throws, which fails closed.
  */
 
-import { lstatSync, realpathSync } from "node:fs";
-import { lstat, realpath } from "node:fs/promises";
-import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
+import { randomUUID } from "node:crypto";
+import { constants, lstatSync, realpathSync, type Stats } from "node:fs";
+import { link, lstat, mkdir, open, realpath, rename, stat, unlink, type FileHandle } from "node:fs/promises";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
 export function isWithin(root: string, target: string): boolean {
 	const rel = relative(root, target);
@@ -93,8 +94,10 @@ export function resolveContainedPath(baseDir: string, userPath: string): string 
 	try {
 		const resolvedBase = resolve(baseDir);
 		const resolvedPath = resolve(resolvedBase, userPath);
-		// Fast lexical reject before touching the filesystem.
-		if (!isWithin(resolvedBase, resolvedPath)) return null;
+		// Fast lexical reject for relative paths before touching the filesystem.
+		// Absolute paths may differ lexically from `baseDir` when a root ancestor
+		// is a symlink (e.g. macOS `/tmp` -> `/private/tmp`), so verify after canonicalization.
+		if (!isAbsolute(userPath) && !isWithin(resolvedBase, resolvedPath)) return null;
 
 		// The base may not exist yet (e.g. the L2 dir before the first wiki
 		// page is written); canonicalize it through its own existing ancestor
@@ -132,7 +135,7 @@ export async function resolveContainedPathAsync(baseDir: string, userPath: strin
 	};
 	const base = resolve(baseDir);
 	const target = resolve(base, userPath);
-	if (!isWithin(base, target)) return null;
+	if (!isAbsolute(userPath) && !isWithin(base, target)) return null;
 	const [canonicalBase, canonicalTarget] = await Promise.all([canonicalize(base), canonicalize(target)]);
 	return canonicalBase && canonicalTarget && isWithin(canonicalBase, canonicalTarget) ? target : null;
 }
@@ -158,4 +161,261 @@ export async function resolveAllowedReadPathAsync(
 		if (resolved) return resolved;
 	}
 	return null;
+}
+
+export class ContainedFileEscapeError extends Error {
+	readonly code = "EPERM";
+	constructor(message = "Path escapes the allowed root directory") {
+		super(message);
+		this.name = "ContainedFileEscapeError";
+	}
+}
+
+export type ContainedFileOpenMode = "read" | "write" | "create" | "readwrite";
+
+export interface OpenContainedFileOptions {
+	/** Create missing intermediate directories inside `baseDir` (only for `"write"` / `"create"`). */
+	createParents?: boolean;
+	/** Applied only on creation, before any bytes are visible. */
+	createMode?: number;
+	signal?: AbortSignal;
+}
+
+export interface OpenedContainedFile {
+	handle: FileHandle;
+	/** Lexically resolved path inside `baseDir` (same semantics as `resolveContainedPathAsync`). */
+	resolvedPath: string;
+	/** Canonical symlink-resolved path verified after `open()`. */
+	realPath: string;
+}
+
+/**
+ * Open a file inside `baseDir` with TOCTOU protection against symlink swaps:
+ * 1. Canonical containment pre-check via `resolveContainedPathAsync`.
+ * 2. Resolve the target's canonical path (`realpath`) so legitimate in-root
+ *    symlinks resolve cleanly while outside escapes fail closed.
+ * 3. Open the resolved path with `O_NOFOLLOW` (and without `O_TRUNC`, so an
+ *    unverified target is never truncated).
+ * 4. Post-open verification comparing `handle.stat()` against a fresh
+ *    `realpath` + `stat` (`ino`/`dev` match and still inside canonical `baseDir`),
+ *    catching swapped parent directories during check/use races.
+ */
+export async function openContainedFileAsync(
+	baseDir: string,
+	userPath: string,
+	mode: ContainedFileOpenMode,
+	options: OpenContainedFileOptions = {},
+): Promise<OpenedContainedFile> {
+	options.signal?.throwIfAborted();
+	const contained = await resolveContainedPathAsync(baseDir, userPath);
+	if (!contained) {
+		throw new ContainedFileEscapeError();
+	}
+
+	const resolvedBase = resolve(baseDir);
+	let canonicalBase: string;
+	try {
+		canonicalBase = await realpath(resolvedBase);
+	} catch {
+		if (mode === "read" || mode === "readwrite" || !options.createParents) {
+			throw new ContainedFileEscapeError("Allowed root directory does not exist");
+		}
+		await mkdir(resolvedBase, { recursive: true });
+		canonicalBase = await realpath(resolvedBase);
+	}
+
+	const canCreate = mode === "write" || mode === "create";
+	let real: string;
+	try {
+		real = await realpath(contained);
+	} catch (err) {
+		const code = (err as NodeJS.ErrnoException).code;
+		if (!canCreate || code !== "ENOENT") throw err;
+		const parentDir = dirname(contained);
+		if (options.createParents) {
+			await mkdir(parentDir, { recursive: true });
+		}
+		const realParent = await realpath(parentDir);
+		if (!isWithin(canonicalBase, realParent)) {
+			throw new ContainedFileEscapeError();
+		}
+		real = join(realParent, basename(contained));
+	}
+
+	if (!isWithin(canonicalBase, real)) {
+		throw new ContainedFileEscapeError();
+	}
+
+	const noFollow = constants.O_NOFOLLOW ?? 0;
+	let flags: number;
+	switch (mode) {
+		case "read":
+			flags = constants.O_RDONLY | noFollow;
+			break;
+		case "readwrite":
+			flags = constants.O_RDWR | noFollow;
+			break;
+		case "create":
+			flags = constants.O_RDWR | constants.O_CREAT | constants.O_EXCL | noFollow;
+			break;
+		case "write":
+			flags = constants.O_WRONLY | constants.O_CREAT | noFollow;
+			break;
+	}
+
+	let handle: FileHandle;
+	try {
+		handle = await open(real, flags, options.createMode);
+	} catch (err) {
+		if ((err as NodeJS.ErrnoException).code === "ELOOP") {
+			throw new ContainedFileEscapeError("Refused to follow symlink during file open");
+		}
+		throw err;
+	}
+
+	try {
+		options.signal?.throwIfAborted();
+		const verifiedReal = await realpath(real);
+		if (!isWithin(canonicalBase, verifiedReal)) {
+			throw new ContainedFileEscapeError();
+		}
+		const [openedStat, resolvedStat] = await Promise.all([handle.stat(), stat(verifiedReal)]);
+		const hasInodeIdentity = openedStat.ino !== 0 || resolvedStat.ino !== 0;
+		if (hasInodeIdentity && (openedStat.ino !== resolvedStat.ino || openedStat.dev !== resolvedStat.dev)) {
+			throw new ContainedFileEscapeError("File identity changed during open verification");
+		}
+		return { handle, resolvedPath: contained, realPath: verifiedReal };
+	} catch (err) {
+		await handle.close().catch(() => {});
+		throw err;
+	}
+}
+
+/** Read a file inside `baseDir` using `openContainedFileAsync` TOCTOU protection. */
+export async function readContainedFileAsync(
+	baseDir: string,
+	userPath: string,
+	options?: { signal?: AbortSignal },
+): Promise<Buffer>;
+export async function readContainedFileAsync(
+	baseDir: string,
+	userPath: string,
+	options: { encoding: BufferEncoding; signal?: AbortSignal },
+): Promise<string>;
+export async function readContainedFileAsync(
+	baseDir: string,
+	userPath: string,
+	options?: { encoding?: BufferEncoding; signal?: AbortSignal },
+): Promise<Buffer | string> {
+	const opened = await openContainedFileAsync(baseDir, userPath, "read", { signal: options?.signal });
+	try {
+		return options?.encoding
+			? await opened.handle.readFile({ encoding: options.encoding })
+			: await opened.handle.readFile();
+	} finally {
+		await opened.handle.close();
+	}
+}
+
+export class ContainedFileChangedError extends Error {
+	readonly code = "FILE_CHANGED";
+	constructor() {
+		super("File changed during save");
+	}
+}
+
+interface ContainedWriteOptions extends OpenContainedFileOptions {
+	encoding?: BufferEncoding;
+	createOnly?: boolean;
+	requireExisting?: boolean;
+	beforeReplace?: (original: OpenedContainedFile, info: Stats) => Promise<void>;
+}
+
+function sameFile(a: Stats, b: Stats): boolean {
+	return a.dev === b.dev && a.ino === b.ino;
+}
+
+export function isContainedStagingName(name: string): boolean {
+	return /^\.inno-[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}\.tmp$/.test(name);
+}
+
+/** Stage all bytes beside the canonical target so a failed save never modifies the original. */
+export async function writeContainedFileAsync(
+	baseDir: string,
+	userPath: string,
+	data: string | Uint8Array | ((handle: FileHandle) => Promise<void>),
+	options: ContainedWriteOptions = {},
+): Promise<{ resolvedPath: string; size: number; mtime: Date }> {
+	options.signal?.throwIfAborted();
+	const resolvedPath = await resolveContainedPathAsync(baseDir, userPath);
+	if (!resolvedPath) throw new ContainedFileEscapeError();
+	if (options.createParents) await mkdir(dirname(resolvedPath), { recursive: true });
+	const base = await realpath(baseDir);
+	let destination: string;
+	let prior: Stats | undefined;
+	let original: OpenedContainedFile | undefined;
+	try {
+		if (options.createOnly) {
+			// A collision must be reported even if the existing file is read-only.
+			await lstat(resolvedPath);
+			throw Object.assign(new Error("File already exists"), { code: "EEXIST" });
+		}
+		original = await openContainedFileAsync(base, resolvedPath, "readwrite", options);
+	} catch (error) {
+		if (options.requireExisting || (error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+	}
+	if (original) {
+		try {
+			destination = original.realPath;
+			prior = await original.handle.stat();
+			if (!prior.isFile()) throw Object.assign(new Error("Expected a regular file"), { code: "EISDIR" });
+			await options.beforeReplace?.(original, prior);
+		} finally {
+			await original.handle.close();
+		}
+	} else {
+		destination = join(await realpath(dirname(resolvedPath)), basename(resolvedPath));
+	}
+	if (!isWithin(base, destination)) throw new ContainedFileEscapeError();
+	const temp = join(dirname(destination), `.inno-${randomUUID()}.tmp`);
+	const staged = await openContainedFileAsync(base, temp, "create", { createMode: 0o600 });
+	let publishedByRename = false;
+	try {
+		let info: Stats;
+		try {
+			if (typeof data === "function") await data(staged.handle);
+			else await staged.handle.writeFile(data, { encoding: options.encoding, signal: options.signal });
+			const mode = prior ? prior.mode & 0o777 : (options.createMode ?? 0o666) & ~process.umask();
+			await staged.handle.chmod(mode);
+			await staged.handle.sync();
+			info = await staged.handle.stat();
+		} finally {
+			await staged.handle.close();
+		}
+
+		// Recheck aliases and file identity after a potentially long streaming write.
+		const [realTemp, stagedInfo, parent] = await Promise.all([realpath(temp), lstat(temp), realpath(dirname(destination))]);
+		if (realTemp !== staged.realPath || parent !== dirname(destination) || !sameFile(stagedInfo, info)) {
+			throw new ContainedFileEscapeError();
+		}
+		options.signal?.throwIfAborted();
+		if (prior) {
+			const [current, target] = await Promise.all([lstat(destination), realpath(resolvedPath)]);
+			if (target !== destination || !sameFile(prior, current) || prior.size !== current.size
+				|| prior.mtimeMs !== current.mtimeMs || prior.ctimeMs !== current.ctimeMs) {
+				throw new ContainedFileChangedError();
+			}
+			await rename(temp, destination);
+			publishedByRename = true;
+		} else {
+			// Atomic no-replace, even if another writer created the destination during staging.
+			if (await realpath(dirname(resolvedPath)) !== parent) throw new ContainedFileEscapeError();
+			await link(temp, destination);
+		}
+		return { resolvedPath, size: info.size, mtime: info.mtime };
+	} finally {
+		if (!publishedByRename && await realpath(temp).catch(() => null) === staged.realPath) {
+			await unlink(temp).catch(() => { /* A successful hard-link commit is already visible. */ });
+		}
+	}
 }

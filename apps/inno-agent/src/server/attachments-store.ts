@@ -5,19 +5,28 @@ import {
 	readJson,
 	readJsonAsync,
 	scheduleJsonUpdate,
+	updateJsonLockedAsync,
 } from "../storage/file-store.js";
+import {
+	closeAllStateDbs,
+	closeStateDb,
+	getOpenStateDb,
+	getOrOpenStateDbSync,
+	openStateDb,
+	type SessionAttachmentStateRow,
+} from "../storage/state-db.js";
+import { collapseExpandedSkillMessage } from "../shared/inline-skills.js";
 import type { ChatAttachments } from "./attachments.js";
 import type { SessionMessageSummary } from "../shared/session-model.js";
 
 /**
- * Sidecar persistence for chat attachment metadata.
+ * Durable persistence for chat attachment metadata (primary `state.db` table
+ * `session_attachments`, with locked async JSON fallback when `node:sqlite` is
+ * unavailable).
  *
  * The PI SDK owns the session JSONL and only stores the user's raw prompt, so
- * bubble bindings / loose attachments are kept in a sidecar JSON keyed by
- * session file. Entries are recorded when a chat turn is accepted and merged
- * back into the message list served by GET /api/sessions/:id, matched FIFO by
- * prompt content (the SDK persists the prompt verbatim, so content equality is
- * a stable join key; repeated identical prompts consume entries in order).
+ * bubble bindings / loose attachments are keyed by session file, recorded when
+ * a chat turn is accepted, and merged FIFO into GET /api/sessions/:id.
  */
 
 export interface SessionAttachmentEntry {
@@ -36,10 +45,51 @@ interface AttachmentsCache {
 	metadata: SessionAttachmentsMetadata;
 }
 
-// In-memory cache with mtime+size invalidation across processes.
+// In-memory cache used only when `node:sqlite` is unavailable.
 let cache: AttachmentsCache | null = null;
 
+function attachmentsMetadataPath(dataDir: string): string {
+	return `${dataDir}/sessions/attachments.json`.replaceAll("\\", "/");
+}
+
+function fromStateRow(row: SessionAttachmentStateRow): SessionAttachmentEntry | null {
+	try {
+		const attachments = JSON.parse(row.attachmentsJson) as ChatAttachments;
+		if (!attachments || typeof attachments !== "object") return null;
+		return {
+			promptContent: row.promptContent,
+			attachments,
+			timestamp: row.timestamp,
+			...(row.workspaceId ? { workspaceId: row.workspaceId } : {}),
+		};
+	} catch {
+		return null;
+	}
+}
+
+function toStateRow(entry: SessionAttachmentEntry): SessionAttachmentStateRow {
+	return {
+		promptContent: entry.promptContent,
+		attachmentsJson: JSON.stringify(entry.attachments),
+		timestamp: entry.timestamp,
+		...(entry.workspaceId ? { workspaceId: entry.workspaceId } : {}),
+	};
+}
+
+function mapRowsMap(raw: Record<string, SessionAttachmentStateRow[]>): SessionAttachmentsMetadata {
+	const out: SessionAttachmentsMetadata = {};
+	for (const [sessionId, rows] of Object.entries(raw)) {
+		const entries = rows.map(fromStateRow).filter((item): item is SessionAttachmentEntry => item !== null);
+		if (entries.length > 0) out[sessionId] = entries;
+	}
+	return out;
+}
+
 export function readAttachmentsMetadata(dataDir: string): SessionAttachmentsMetadata {
+	const db = getOpenStateDb(dataDir) ?? getOrOpenStateDbSync(dataDir, { createIfMissing: false });
+	if (db) {
+		return mapRowsMap(db.sessionExtras.listAllAttachments());
+	}
 	const path = attachmentsMetadataPath(dataDir);
 	const diskRev = getFileRevision(path);
 	if (!cache || cache.dataDir !== dataDir || (!hasPendingJsonWrite(path) && diskRev !== cache.revision)) {
@@ -48,8 +98,8 @@ export function readAttachmentsMetadata(dataDir: string): SessionAttachmentsMeta
 	return cache.metadata;
 }
 
-/** Non-blocking variant for HTTP routes so cache cold-starts do not block the event loop. */
-export async function readAttachmentsMetadataAsync(dataDir: string): Promise<SessionAttachmentsMetadata> {
+/** Non-blocking fallback reader when `node:sqlite` is unavailable. */
+async function readAttachmentsMetadataFallbackAsync(dataDir: string): Promise<SessionAttachmentsMetadata> {
 	const path = attachmentsMetadataPath(dataDir);
 	const diskRev = await getFileRevisionAsync(path);
 	if (cache && cache.dataDir === dataDir && (hasPendingJsonWrite(path) || diskRev === cache.revision)) {
@@ -62,7 +112,7 @@ export async function readAttachmentsMetadataAsync(dataDir: string): Promise<Ses
 	return cache?.dataDir === dataDir ? cache.metadata : loaded;
 }
 
-function mutateAttachmentsMetadata(
+function mutateAttachmentsFallbackSync(
 	dataDir: string,
 	updater: (current: SessionAttachmentsMetadata) => SessionAttachmentsMetadata,
 ): void {
@@ -75,19 +125,22 @@ function mutateAttachmentsMetadata(
 		{},
 		(disk) => updater(disk),
 		(merged) => {
-			if (cache?.dataDir === dataDir) {
-				cache = { dataDir, revision: getFileRevision(path), metadata: merged };
-			}
+			void getFileRevisionAsync(path).then((revision) => {
+				if (cache?.dataDir === dataDir) {
+					cache = { dataDir, revision, metadata: merged };
+				}
+			});
 		},
 	);
 }
 
-export function attachmentsMetadataPath(dataDir: string): string {
-	return `${dataDir}/sessions/attachments.json`.replaceAll("\\", "/");
-}
-
-export function resetAttachmentsStoreForTests(): void {
+export function resetAttachmentsStoreForTests(dataDir?: string): void {
 	cache = null;
+	if (dataDir) {
+		closeStateDb(dataDir);
+	} else {
+		closeAllStateDbs();
+	}
 }
 
 /** Record the attachment metadata for one accepted chat turn. */
@@ -96,16 +149,52 @@ export function recordSessionAttachments(
 	sessionId: string,
 	entry: SessionAttachmentEntry,
 ): void {
-	mutateAttachmentsMetadata(dataDir, (current) => ({
+	if (!sessionId) return;
+	const db = getOpenStateDb(dataDir) ?? getOrOpenStateDbSync(dataDir, { createIfMissing: true });
+	if (db) {
+		db.sessionExtras.appendAttachment(sessionId, toStateRow(entry));
+		return;
+	}
+	mutateAttachmentsFallbackSync(dataDir, (current) => ({
 		...current,
 		[sessionId]: [...(current[sessionId] ?? []), entry],
 	}));
 }
 
+/** Non-blocking variant of `recordSessionAttachments` for HTTP request paths. */
+export async function recordSessionAttachmentsAsync(
+	dataDir: string,
+	sessionId: string,
+	entry: SessionAttachmentEntry,
+): Promise<void> {
+	if (!sessionId) return;
+	const db = getOpenStateDb(dataDir) ?? await openStateDb(dataDir);
+	if (db) {
+		db.sessionExtras.appendAttachment(sessionId, toStateRow(entry));
+		return;
+	}
+	const path = attachmentsMetadataPath(dataDir);
+	const saved = await updateJsonLockedAsync<SessionAttachmentsMetadata>(
+		path,
+		{},
+		(disk) => ({
+			...disk,
+			[sessionId]: [...(disk[sessionId] ?? []), entry],
+		}),
+	);
+	cache = { dataDir, revision: await getFileRevisionAsync(path), metadata: saved };
+}
+
 export function clearSessionAttachments(dataDir: string, sessionId: string): void {
+	if (!sessionId) return;
+	const db = getOpenStateDb(dataDir) ?? getOrOpenStateDbSync(dataDir, { createIfMissing: false });
+	if (db) {
+		db.sessionExtras.deleteAttachments(sessionId);
+		return;
+	}
 	const meta = readAttachmentsMetadata(dataDir);
 	if (!(sessionId in meta)) return;
-	mutateAttachmentsMetadata(dataDir, (current) => {
+	mutateAttachmentsFallbackSync(dataDir, (current) => {
 		if (!(sessionId in current)) return current;
 		const next = { ...current };
 		delete next[sessionId];
@@ -114,27 +203,36 @@ export function clearSessionAttachments(dataDir: string, sessionId: string): voi
 }
 
 export async function clearSessionAttachmentsAsync(dataDir: string, sessionId: string): Promise<void> {
-	const meta = await readAttachmentsMetadataAsync(dataDir);
-	if (!(sessionId in meta)) return;
+	if (!sessionId) return;
+	const db = getOpenStateDb(dataDir) ?? getOrOpenStateDbSync(dataDir, { createIfMissing: false });
+	if (db) {
+		db.sessionExtras.deleteAttachments(sessionId);
+		return;
+	}
 	const path = attachmentsMetadataPath(dataDir);
-	const next = { ...meta };
-	delete next[sessionId];
-	cache = { dataDir, revision: cache?.revision ?? await getFileRevisionAsync(path), metadata: next };
-	void scheduleJsonUpdate<SessionAttachmentsMetadata>(
+	if ((await getFileRevisionAsync(path)) === "missing" && !(cache?.dataDir === dataDir && sessionId in cache.metadata)) {
+		return;
+	}
+	const saved = await updateJsonLockedAsync<SessionAttachmentsMetadata>(
 		path,
 		{},
 		(disk) => {
 			if (!(sessionId in disk)) return disk;
-			const updated = { ...disk };
-			delete updated[sessionId];
-			return updated;
-		},
-		(merged) => {
-			if (cache?.dataDir === dataDir) {
-				cache = { dataDir, revision: getFileRevision(path), metadata: merged };
-			}
+			const next = { ...disk };
+			delete next[sessionId];
+			return next;
 		},
 	);
+	cache = { dataDir, revision: await getFileRevisionAsync(path), metadata: saved };
+}
+
+function matchesRecordedPrompt(recordedPrompt: string, messageContent: string): boolean {
+	if (recordedPrompt === messageContent) return true;
+	const collapsed = collapseExpandedSkillMessage(messageContent);
+	// PI SDK expands a leading `/skill:<name>` into `<skill …>…</skill>` before
+	// persisting the user turn, while the sidecar recorded the original compact
+	// prompt. Fold the envelope back so attachments survive session reloads.
+	return collapsed !== null && collapsed === recordedPrompt.trim();
 }
 
 function applyAttachmentEntries(
@@ -145,7 +243,7 @@ function applyAttachmentEntries(
 	const pending = [...entries];
 	return messages.map((message) => {
 		if (message.role !== "user" || pending.length === 0) return message;
-		const index = pending.findIndex((entry) => entry.promptContent === message.content);
+		const index = pending.findIndex((entry) => matchesRecordedPrompt(entry.promptContent, message.content));
 		if (index === -1) return message;
 		const [entry] = pending.splice(index, 1);
 		return { ...message, attachments: entry.attachments };
@@ -163,7 +261,23 @@ export function mergeSessionAttachments(
 	sessionId: string,
 	messages: SessionMessageSummary[],
 ): SessionMessageSummary[] {
-	return applyAttachmentEntries(readAttachmentsMetadata(dataDir)[sessionId], messages);
+	const db = getOpenStateDb(dataDir) ?? getOrOpenStateDbSync(dataDir, { createIfMissing: false });
+	const entries = db
+		? db.sessionExtras.listAttachments(sessionId).map(fromStateRow).filter((item): item is SessionAttachmentEntry => item !== null)
+		: readAttachmentsMetadata(dataDir)[sessionId];
+	return applyAttachmentEntries(entries, messages);
+}
+
+export async function readSessionAttachmentsAsync(
+	dataDir: string,
+	sessionId: string,
+): Promise<SessionAttachmentEntry[]> {
+	if (!sessionId) return [];
+	const db = getOpenStateDb(dataDir) ?? await openStateDb(dataDir);
+	if (db) {
+		return db.sessionExtras.listAttachments(sessionId).map(fromStateRow).filter((item): item is SessionAttachmentEntry => item !== null);
+	}
+	return (await readAttachmentsMetadataFallbackAsync(dataDir))[sessionId] ?? [];
 }
 
 export async function mergeSessionAttachmentsAsync(
@@ -171,5 +285,5 @@ export async function mergeSessionAttachmentsAsync(
 	sessionId: string,
 	messages: SessionMessageSummary[],
 ): Promise<SessionMessageSummary[]> {
-	return applyAttachmentEntries((await readAttachmentsMetadataAsync(dataDir))[sessionId], messages);
+	return applyAttachmentEntries(await readSessionAttachmentsAsync(dataDir, sessionId), messages);
 }

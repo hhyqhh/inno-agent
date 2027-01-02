@@ -5,7 +5,7 @@ import {
 } from "./prerequisite-resolver.js";
 import type { DerivedKnowledgeState } from "./types.js";
 
-export type TeachingRequestMode = "learning" | "direct_task" | "urgent";
+type TeachingRequestMode = "learning" | "direct_task" | "urgent";
 
 export interface TeachingEntryRequest {
 	target_concept_id: string;

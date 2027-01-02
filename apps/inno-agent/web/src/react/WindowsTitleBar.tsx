@@ -1,6 +1,7 @@
 import { useEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
-import { BrandLogo, Button } from "./ui/index.js";
+import { getDesktopBridge } from "../platform/desktop-bridge.js";
+import { hasOpenModalDialog, BrandLogo, Button } from "./ui/index.js";
 
 const MENUS = ["file", "edit", "view", "window"] as const;
 type DesktopMenuId = (typeof MENUS)[number];
@@ -13,12 +14,13 @@ export function WindowsTitleBar({ onNewChat }: { onNewChat: () => void }) {
 		const rect = trigger?.getBoundingClientRect();
 		const x = rect ? Math.round(rect.left) : 0;
 		const y = rect ? Math.round(rect.bottom) : 36;
-		window.innoDesktop?.openDesktopMenu?.(id, x, y);
+		getDesktopBridge()?.openDesktopMenu?.(id, x, y);
 	};
 
 	useEffect(() => {
 		const onKeyDown = (event: KeyboardEvent) => {
-			if (event.defaultPrevented || event.isComposing) return;
+			if (event.defaultPrevented || event.isComposing || hasOpenModalDialog()) return;
+			if (event.target instanceof Element && event.target.closest(".xterm, input, textarea, [contenteditable=true]")) return;
 			if (event.ctrlKey && !event.altKey && !event.shiftKey && event.key.toLowerCase() === "n") {
 				event.preventDefault();
 				onNewChat();
@@ -38,16 +40,16 @@ export function WindowsTitleBar({ onNewChat }: { onNewChat: () => void }) {
 	}, [onNewChat]);
 
 	return (
-		<div className="inno-windows-titlebar">
+		<div className="inno-windows-titlebar flex h-9 items-center gap-1.5 pl-3 pr-[150px] bg-[var(--inno-window-chrome-bg,var(--inno-chat-bg))] text-inno-text [-webkit-app-region:drag]">
 			<BrandLogo />
-			<nav className="inno-windows-titlebar-menus" aria-label={t("desktop.menu.navigation")}>
+			<nav className="inno-windows-titlebar-menus flex items-center min-w-0 [-webkit-app-region:no-drag]" aria-label={t("desktop.menu.navigation")}>
 				{MENUS.map((id, index) => (
 					<Button
 						key={id}
 						ref={(node) => { menuRefs.current[index] = node; }}
 						variant="ghost"
 						size="sm"
-						className="inno-windows-titlebar-menu"
+						className="inno-windows-titlebar-menu px-[9px]"
 						aria-haspopup="menu"
 						onMouseDown={(event) => {
 							// Keep focus in the active input/editor so native Edit menu roles act on it.

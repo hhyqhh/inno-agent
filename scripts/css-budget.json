@@ -1,0 +1,20 @@
+{
+	"maxTotalLines": 4696,
+	"ratchetReminderDelta": 200,
+	"allowedFiles": [
+		"app.css",
+		"styles/base.css",
+		"styles/composer.css",
+		"styles/home.css",
+		"styles/layout.css",
+		"styles/markdown.css",
+		"styles/office-preview.css",
+		"styles/session-sidebar.css",
+		"styles/skill-detail.css",
+		"styles/smart-input.css",
+		"styles/trace.css",
+		"styles/ui-controls.css",
+		"styles/ui-overlays.css",
+		"styles/workspace.css"
+	]
+}

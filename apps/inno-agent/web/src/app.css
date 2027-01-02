@@ -1,10 +1,5 @@
-/* Entry stylesheet for InnoAgent Web UI.
- * Keep this file as an import-only manifest: do not append feature rules here.
- * Styling rule: all feature/component stylesheets live under ./styles/ and are
- * imported here in explicit cascade order (with ./themes.css as the sole global
- * theme token sheet). Do not co-locate CSS files inside ./react/.
- */
-@import "@earendil-works/pi-web-ui/app.css";
+/* Import-only manifest in cascade order. Keep feature styles in ./styles/
+ * and global tokens in ./themes.css. */
 @import "streamdown/styles.css";
 @import "katex/dist/katex.min.css";
 @import "remark-github-blockquote-alert/alert.css";
@@ -13,23 +8,24 @@
 @import "./styles/base.css";
 @import "./styles/markdown.css";
 @import "./styles/layout.css";
-@import "./styles/chat-stage.css";
 @import "./styles/ui-controls.css";
 @import "./styles/trace.css";
 @import "./styles/composer.css";
 @import "./styles/ui-overlays.css";
-@import "./styles/notices.css";
 @import "./styles/workspace.css";
-@import "./styles/terminal.css";
+@import "./styles/session-sidebar.css";
 @import "./styles/smart-input.css";
-@import "./styles/search.css";
-@import "./styles/agent-command-bubbles.css";
-@import "./styles/context-usage.css";
 @import "./styles/home.css";
 @import "./styles/office-preview.css";
+@import "./styles/skill-detail.css";
 
 @source "../../../../node_modules/streamdown/dist/*.js";
 @source "../../../../node_modules/@streamdown/code/dist/*.js";
 @source "../../../../node_modules/@streamdown/math/dist/*.js";
 @source "../../../../node_modules/@streamdown/mermaid/dist/*.js";
 @source "../../../../node_modules/@streamdown/cjk/dist/*.js";
+
+/* Plain identifiers and negative test fixtures otherwise emit unused viewport
+ * breakpoints that invalidate the entire document during wide window drags.
+ * Panel layouts use @container queries, which are separate utilities. */
+@source not inline("container lg:flex");

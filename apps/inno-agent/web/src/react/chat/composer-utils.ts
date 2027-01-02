@@ -1,7 +1,8 @@
 import type { InlineImage } from "../../api/chat.js";
+import type { WorkspaceTreeNode } from "../../types/workspace.js";
 
-export const PASTE_COLLAPSE_LINES = 20;
-export const PASTE_COLLAPSE_CHARS = 2000;
+const PASTE_COLLAPSE_LINES = 20;
+const PASTE_COLLAPSE_CHARS = 2000;
 const COMPOSER_MIN_LINES = 2;
 const COMPOSER_MAX_LINES = 8;
 
@@ -54,21 +55,21 @@ export function pendingUploadId(): number {
 
 /** Flatten a workspace tree into file rows (depth-first, stable order). */
 export function flattenWorkspaceFiles(
-	node: { type: string; children?: Array<{ name: string; path: string; type: string; children?: unknown[] }> },
-	out: Array<{ name: string; path: string }> = [],
+	node: Pick<WorkspaceTreeNode, "type" | "children">,
+	out: Array<{ name: string; path: string; size?: number }> = [],
 	limit = 60,
-): Array<{ name: string; path: string }> {
+): Array<{ name: string; path: string; size?: number }> {
 	for (const child of node.children ?? []) {
 		if (out.length >= limit) return out;
-		if (child.type === "file") out.push({ name: child.name, path: child.path });
+		if (child.type === "file") out.push({ name: child.name, path: child.path, size: child.size });
 		else if (child.type === "directory" && child.children) {
-			flattenWorkspaceFiles(child as never, out, limit);
+			flattenWorkspaceFiles(child, out, limit);
 		}
 	}
 	return out;
 }
 
-export type PreparedInlineImage = InlineImage & { name: string; previewUrl: string };
+export type PreparedInlineImage = InlineImage & { id?: number; name: string; previewUrl: string };
 
 function parseCssPixels(value: string): number {
 	const parsed = Number.parseFloat(value);
@@ -209,9 +210,12 @@ export function resizeComposerTextarea(el: HTMLTextAreaElement): number {
 	return minHeight;
 }
 
+export function countTextLines(text: string): number {
+	return (text.match(/\r\n|\r|\n/g)?.length ?? 0) + 1;
+}
+
 export function isLargeTextPaste(text: string): boolean {
-	const lineCount = text.split(/\r\n|\r|\n/).length;
-	return lineCount > PASTE_COLLAPSE_LINES || text.length > PASTE_COLLAPSE_CHARS;
+	return text.length > PASTE_COLLAPSE_CHARS || countTextLines(text) > PASTE_COLLAPSE_LINES;
 }
 
 // Inline chat images are sent to the provider as base64 inside the JSON body.
@@ -225,6 +229,7 @@ function rawInlineImage(file: File, dataUrl: string): PreparedInlineImage {
 	const commaIdx = dataUrl.indexOf(",");
 	const header = dataUrl.slice(0, commaIdx);
 	return {
+		id: pendingUploadId(),
 		data: dataUrl.slice(commaIdx + 1),
 		mimeType: header.match(/:(.*?);/)?.[1] ?? file.type,
 		name: file.name || "image",
@@ -283,6 +288,7 @@ export async function prepareInlineImage(file: File): Promise<PreparedInlineImag
 		const outUrl = downscaleToFit(img);
 		if (!outUrl || outUrl.length >= dataUrl.length) return passthrough();
 		return {
+			id: pendingUploadId(),
 			data: outUrl.slice(outUrl.indexOf(",") + 1),
 			mimeType: "image/jpeg",
 			name: file.name || "image",

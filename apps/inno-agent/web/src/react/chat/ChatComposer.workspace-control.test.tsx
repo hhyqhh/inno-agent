@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { createRef } from "react";
-import { cleanup, screen } from "@testing-library/react";
+import { cleanup, fireEvent, screen } from "@testing-library/react";
 import { renderWithTooltipProvider as render } from "../test-utils.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -21,9 +21,7 @@ function baseProps(overrides: Partial<ChatComposerProps> = {}): ChatComposerProp
 		imageInputRef: createRef<HTMLInputElement>(),
 		placeholder: "输入消息",
 		defaultValue: "",
-		inlineImages: [],
-		pasteBlocks: [],
-		uploadChips: null,
+		attachments: null,
 		modelState: {
 			models: [],
 			defaultProvider: "p",
@@ -50,9 +48,6 @@ function baseProps(overrides: Partial<ChatComposerProps> = {}): ChatComposerProp
 		onPaste: () => undefined,
 		onFiles: () => undefined,
 		onImageFiles: () => undefined,
-		onRemoveInlineImage: () => undefined,
-		onShowPasteInTextField: () => undefined,
-		onRemovePasteBlock: () => undefined,
 		onToggleModelPicker: () => undefined,
 		onCloseModelPicker: () => undefined,
 		onModelSelect: () => undefined,
@@ -69,6 +64,13 @@ function baseProps(overrides: Partial<ChatComposerProps> = {}): ChatComposerProp
 }
 
 describe("ChatComposer workspace/permission controls", () => {
+	it("reports input immediately even when smart mirror rendering is deferred", () => {
+		const onInput = vi.fn();
+		render(<ChatComposer {...baseProps({ smartInputEnabled: true, onInput })} />);
+		fireEvent.input(screen.getByRole("textbox"), { target: { value: "draft" } });
+		expect(onInput).toHaveBeenCalledTimes(1);
+	});
+
 	it("does not render the workspace control inside an active conversation", () => {
 		render(
 			<ChatComposer

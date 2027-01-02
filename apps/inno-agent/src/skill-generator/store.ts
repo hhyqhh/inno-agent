@@ -1,4 +1,4 @@
-import { constants as FS_CONSTANTS, copyFileSync, existsSync, readFileSync } from "node:fs";
+import { constants as FS_CONSTANTS, copyFileSync, existsSync, readFileSync, unlinkSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { parse as parseYaml } from "yaml";
 import { ensureDir, readJson, writeJson, writeText } from "../storage/file-store.js";
@@ -8,7 +8,7 @@ import type { SkillGeneratorMethod } from "./methods.js";
 const SKILL_NAME_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const MAX_SKILL_CHARS = 64_000;
 
-export interface SkillGeneratorMetadata {
+interface SkillGeneratorMetadata {
 	generator: "inno-skill-generator";
 	version: number;
 	method: SkillGeneratorMethod;
@@ -46,7 +46,7 @@ export interface SaveGeneratedSkillResult {
 	metadata: SkillGeneratorMetadata;
 }
 
-export function validateSkillName(name: string): string {
+function validateSkillName(name: string): string {
 	const normalized = name.trim();
 	if (!SKILL_NAME_RE.test(normalized) || normalized.length > 64) {
 		throw new Error("技能名称必须是 1–64 位小写字母、数字或连字符，例如 research-summary。");
@@ -128,7 +128,19 @@ export function saveGeneratedSkill(input: SaveGeneratedSkillInput): SaveGenerate
 		...(input.feedback?.trim() ? { feedback: input.feedback.trim().slice(0, 2_000) } : {}),
 		...(input.changeSummary?.trim() ? { changeSummary: input.changeSummary.trim().slice(0, 1_000) } : {}),
 	};
+	const metadataPath = contained(input.rootDir, name, "generator.json");
+	const previousContent = exists ? readFileSync(filePath, "utf-8") : null;
 	writeText(filePath, content);
-	writeJson(contained(input.rootDir, name, "generator.json"), metadata);
+	try {
+		writeJson(metadataPath, metadata);
+	} catch (err) {
+		try {
+			if (previousContent !== null) writeText(filePath, previousContent);
+			else unlinkSync(filePath);
+		} catch {
+			// Best-effort rollback so the original metadata write failure surfaces.
+		}
+		throw err;
+	}
 	return { name, filePath, version, backupPath, metadata };
 }

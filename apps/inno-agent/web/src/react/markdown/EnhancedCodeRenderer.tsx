@@ -9,19 +9,25 @@ import {
 	Pencil,
 	Play,
 	RotateCcw,
-	Save,
 	WrapText,
 } from "lucide-react";
 import { code as codeHighlighter, type HighlightResult } from "@streamdown/code";
-import { Fragment, useContext, useEffect, useId, useMemo, useRef, useState, type CSSProperties } from "react";
+import { Fragment, memo, useContext, useEffect, useId, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { CodeBlockContainer, StreamdownContext, type CustomRendererProps } from "streamdown";
-import { appStore } from "../../stores/app-store.js";
-import { terminalStore } from "../../stores/terminal-store.js";
-import { workspaceStore } from "../../stores/workspace-store.js";
+import { Button, cn, useCopyText } from "../ui/index.js";
+import { isLiveLayoutResizing, subscribeLiveLayoutResizeEnd } from "../hooks.js";
+import { useAppStore } from "../../stores/app-store.js";
+import { useTerminalStore } from "../../stores/terminal-store.js";
+import { useWorkspaceStore } from "../../stores/workspace-store.js";
+import { CARD_SHEET_DURATION_MS, CARD_SHEET_EASE_CSS, CardCollapseBody, CardTitleToggle, ContentCardIcon } from "./CardHeader.js";
+import { formatContentCardTitle } from "./content-card-icons.js";
 import {
+	MARKDOWN_CONTENT_HEADER_CLASS,
+	MARKDOWN_CONTENT_STATUS_CLASS,
 	MarkdownFullscreenDialog,
 	MarkdownToolbar,
+	MarkdownToolbarDivider,
 	MarkdownToolbarGroup,
 	ToolbarIconButton,
 	ToolbarMenu,
@@ -31,6 +37,8 @@ import {
 	markdownToolbarEnabled,
 	downloadBlob,
 } from "./shared.js";
+
+const PRIMARY_PILL_CLASS = "h-[30px] gap-1.5 px-3.5 text-xs font-medium";
 
 const LANGUAGE_EXTENSIONS: Record<string, string> = {
 	bash: "sh", shell: "sh", sh: "sh", zsh: "sh",
@@ -50,13 +58,16 @@ function runPython(source: string): void {
 	// one-liner: the server rejects commands over 4096 chars, which any
 	// realistic snippet exceeds after base64 inflation. The server writes the
 	// file into the terminal's cwd before starting the run.
-	if (appStore.workspaceMode !== "collapsed") {
-		terminalStore.runCommand("python model_reply.py", "model_reply.py", source, "docked");
-		workspaceStore.setActiveSurface("terminal");
+	if (useAppStore.getState().workspaceMode !== "collapsed") {
+		useTerminalStore.getState().runCommand("python model_reply.py", "model_reply.py", source, "docked");
+		useWorkspaceStore.getState().setActiveSurface("terminal");
 	} else {
-		terminalStore.runCommand("python model_reply.py", "model_reply.py", source, "drawer");
+		useTerminalStore.getState().runCommand("python model_reply.py", "model_reply.py", source, "drawer");
 	}
 }
+
+const CODE_FOLD_THRESHOLD = 13;
+const CODE_FOLD_PREVIEW_LINES = 9;
 
 function trimTrailingNewlines(source: string): string {
 	let end = source.length;
@@ -111,9 +122,31 @@ const PLAIN_TEXT_CODE_LANGUAGES = new Set(["", "text", "txt", "plain", "plaintex
  * update only its token children so that the first highlight cannot cause a
  * one-frame code-block resize.
  */
-function StableCodeBlockBody({ code, language, isIncomplete = false, onOverflowChange }: { code: string; language: string; isIncomplete?: boolean; onOverflowChange?: (overflowing: boolean) => void }) {
+function StableCodeBlockBody({
+	code,
+	language,
+	isIncomplete = false,
+	isFullscreen = false,
+	expanded = false,
+	onToggleExpand,
+	onOverflowChange,
+	onFoldableChange,
+}: {
+	code: string;
+	language: string;
+	isIncomplete?: boolean;
+	isFullscreen?: boolean;
+	expanded?: boolean;
+	onToggleExpand?: () => void;
+	onOverflowChange?: (overflowing: boolean) => void;
+	onFoldableChange?: (foldable: boolean) => void;
+}) {
+	const { t } = useTranslation();
 	const streamdownContext = useContext(StreamdownContext);
 	const bodyRef = useRef<HTMLDivElement>(null);
+	const foldWrapRef = useRef<HTMLDivElement>(null);
+	const prevExpandedRef = useRef(expanded);
+	const foldAnimRef = useRef<Animation | null>(null);
 	const stickToBottomRef = useRef(true);
 	const normalizedCode = useMemo(() => trimTrailingNewlines(code), [code]);
 	const rawResult = useMemo(() => rawHighlightResult(normalizedCode), [normalizedCode]);
@@ -121,7 +154,8 @@ function StableCodeBlockBody({ code, language, isIncomplete = false, onOverflowC
 	const themeKey = streamdownContext.shikiTheme.map((theme) => typeof theme === "string" ? theme : theme.name ?? "").join("\u0000");
 	const requestKey = `${language}\u0000${themeKey}\u0000${normalizedCode}`;
 	const [highlighted, setHighlighted] = useState<{ key: string; result: HighlightResult } | null>(null);
-	const skipHighlight = isIncomplete || PLAIN_TEXT_CODE_LANGUAGES.has(language.trim().toLowerCase());
+	const isPlainText = PLAIN_TEXT_CODE_LANGUAGES.has(language.trim().toLowerCase());
+	const skipHighlight = isIncomplete || isPlainText;
 
 	// Skip Shiki tokenization while a fenced block is still streaming (ZCode
 	// pattern): re-highlighting the whole block every 40ms in useLayoutEffect
@@ -145,10 +179,46 @@ function StableCodeBlockBody({ code, language, isIncomplete = false, onOverflowC
 	}, [language, normalizedCode, requestKey, skipHighlight, streamdownContext.shikiTheme]);
 
 	const result = !skipHighlight && highlighted?.key === requestKey ? highlighted.result : rawResult;
-	const codeClassName = streamdownContext.lineNumbers ? "[counter-increment:line_0] [counter-reset:line]" : undefined;
-	const lineClassName = streamdownContext.lineNumbers
-		? "block before:content-[counter(line)] before:inline-block before:[counter-increment:line] before:w-6 before:mr-4 before:text-[13px] before:text-right before:text-muted-foreground/50 before:font-mono before:select-none"
-		: "block";
+	const totalLines = result.tokens.length;
+	const isFoldable = !isFullscreen && !isIncomplete && totalLines > CODE_FOLD_THRESHOLD;
+	const hiddenLines = isFoldable ? totalLines - CODE_FOLD_PREVIEW_LINES : 0;
+	const visibleTokens = isFoldable && !expanded ? result.tokens.slice(0, CODE_FOLD_PREVIEW_LINES) : result.tokens;
+
+	useEffect(() => {
+		onFoldableChange?.(isFoldable);
+	}, [isFoldable, onFoldableChange]);
+
+	// Glide height smoothly using QuestionCard's sheet curve when expanding or
+	// folding a long code block inline.
+	useEffect(() => {
+		const prev = prevExpandedRef.current;
+		prevExpandedRef.current = expanded;
+		if (prev === expanded || !isFoldable) return;
+		const el = foldWrapRef.current;
+		if (!el || typeof el.animate !== "function") return;
+		foldAnimRef.current?.cancel();
+		const targetHeight = el.scrollHeight;
+		if (targetHeight <= 0) return;
+		const startHeight = prev ? Math.max(targetHeight + 60, el.offsetHeight) : Math.min(targetHeight, 260);
+		if (!prev && el.offsetHeight === targetHeight) return;
+		const anim = el.animate(
+			[{ height: `${startHeight}px`, overflow: "hidden" }, { height: `${targetHeight}px`, overflow: "hidden" }],
+			{ duration: CARD_SHEET_DURATION_MS, easing: CARD_SHEET_EASE_CSS },
+		);
+		foldAnimRef.current = anim;
+		return () => {
+			anim.cancel();
+			if (foldAnimRef.current === anim) foldAnimRef.current = null;
+		};
+	}, [expanded, isFoldable]);
+
+	const showLineNumbers = streamdownContext.lineNumbers && !isPlainText;
+	const codeClassName = showLineNumbers ? "[counter-increment:line_0] [counter-reset:line]" : undefined;
+	const lineClassName = showLineNumbers
+		? "block px-4 transition-colors duration-[var(--inno-dur-fast)] hover:bg-inno-surface-muted/55 before:content-[counter(line)] before:inline-block before:[counter-increment:line] before:w-7 before:mr-4 before:text-xs before:text-right before:text-inno-text-subtle/60 before:font-mono before:select-none"
+		: isPlainText
+			? "block px-5"
+			: "block px-4 transition-colors duration-[var(--inno-dur-fast)] hover:bg-inno-surface-muted/55";
 
 	// Mount ResizeObserver once per maxHeight/callback and coalesce overflow
 	// checks to rAF instead of tearing down and synchronously reading
@@ -157,6 +227,7 @@ function StableCodeBlockBody({ code, language, isIncomplete = false, onOverflowC
 		const body = bodyRef.current;
 		if (!body || !maxHeight || !onOverflowChange) return;
 		let frame: number | null = null;
+		let deferred = false;
 		let lastOverflowing: boolean | null = null;
 		const measure = () => {
 			frame = null;
@@ -167,6 +238,15 @@ function StableCodeBlockBody({ code, language, isIncomplete = false, onOverflowC
 			}
 		};
 		const schedule = () => {
+			if (isLiveLayoutResizing()) {
+				deferred = true;
+				if (frame !== null) {
+					cancelAnimationFrame(frame);
+					frame = null;
+				}
+				return;
+			}
+			deferred = false;
 			if (frame !== null) return;
 			if (typeof requestAnimationFrame === "function") frame = requestAnimationFrame(measure);
 			else measure();
@@ -178,10 +258,16 @@ function StableCodeBlockBody({ code, language, isIncomplete = false, onOverflowC
 			};
 		}
 		const observer = new ResizeObserver(schedule);
+		const unsubResizeEnd = subscribeLiveLayoutResizeEnd(() => {
+			if (!deferred) return;
+			deferred = false;
+			schedule();
+		});
 		observer.observe(body);
 		const pre = body.firstElementChild;
 		if (pre) observer.observe(pre);
 		return () => {
+			unsubResizeEnd();
 			observer.disconnect();
 			if (frame !== null) cancelAnimationFrame(frame);
 		};
@@ -204,34 +290,53 @@ function StableCodeBlockBody({ code, language, isIncomplete = false, onOverflowC
 	}, [maxHeight, normalizedCode, result, streamdownContext.isAnimating]);
 
 	return (
-		<div
-			ref={bodyRef}
-			className={`overflow-x-auto rounded-md border border-border bg-background p-4 text-sm${maxHeight ? " overflow-y-auto" : ""}`}
-			data-streamdown="code-block-body"
-			data-language={language}
-			data-inno-code-body=""
-			style={maxHeight ? { maxHeight } : undefined}
-		>
-			<pre className="bg-[var(--sdm-bg,inherit)] dark:bg-[var(--shiki-dark-bg,var(--sdm-bg,inherit))]" style={rootStyle(result)}>
-				<code className={codeClassName}>
-					{result.tokens.map((line, lineIndex) => (
-						<span key={lineIndex} className={lineClassName}>
-							{line.length === 0 || line.length === 1 && line[0].content === ""
-								? "\n"
-								: line.map((token, tokenIndex) => (
-									<span
-										key={tokenIndex}
-										className={`text-[var(--sdm-c,inherit)] dark:text-[var(--shiki-dark,var(--sdm-c,inherit))]${token.bgColor ? " bg-[var(--sdm-tbg)] dark:bg-[var(--shiki-dark-bg,var(--sdm-tbg))]" : ""}`}
-										style={tokenStyle(token)}
-										{...token.htmlAttrs}
-									>
-										{token.content}
-									</span>
-								))}
-						</span>
-					))}
-				</code>
-			</pre>
+		<div ref={foldWrapRef} className="min-w-0">
+			<div
+				ref={bodyRef}
+				className={`overflow-x-auto bg-inno-surface ${isPlainText ? "py-4 font-sans text-sm leading-[1.9] text-inno-text" : "py-3.5 text-inno-caption"}${maxHeight ? " overflow-y-auto" : ""}`}
+				data-streamdown="code-block-body"
+				data-language={language}
+				data-inno-code-body=""
+				style={maxHeight ? { maxHeight } : undefined}
+			>
+				<pre className="bg-[var(--sdm-bg,inherit)] dark:bg-[var(--shiki-dark-bg,var(--sdm-bg,inherit))]" style={rootStyle(result)}>
+					<code className={codeClassName}>
+						{visibleTokens.map((line, lineIndex) => (
+							<span key={lineIndex} className={lineClassName}>
+								{line.length === 0 || line.length === 1 && line[0].content === ""
+									? "\n"
+									: line.map((token, tokenIndex) => (
+										<span
+											key={tokenIndex}
+											className={`text-[var(--sdm-c,inherit)] dark:text-[var(--shiki-dark,var(--sdm-c,inherit))]${token.bgColor ? " bg-[var(--sdm-tbg)] dark:bg-[var(--shiki-dark-bg,var(--sdm-tbg))]" : ""}`}
+											style={tokenStyle(token)}
+											{...token.htmlAttrs}
+										>
+											{token.content}
+										</span>
+									))}
+							</span>
+						))}
+					</code>
+				</pre>
+			</div>
+			{isFoldable && onToggleExpand ? (
+				<Button
+					type="button"
+					variant="ghost"
+					size="xs"
+					className="h-[38px] w-full rounded-none border-t border-inno-border/70 bg-[color-mix(in_srgb,var(--inno-surface-muted)_36%,var(--inno-surface))] text-xs font-medium text-inno-text-muted enabled:hover:bg-inno-surface-muted/70 enabled:hover:text-inno-accent"
+					onClick={onToggleExpand}
+					aria-expanded={expanded}
+				>
+					{expanded ? <ChevronUp size={14} aria-hidden="true" /> : <ChevronDown size={14} aria-hidden="true" />}
+					<span>
+						{expanded
+							? t("markdown.collapseLongCode", "收起长代码")
+							: t("markdown.expandRemainingLines", "展开剩余 {{count}} 行", { count: hiddenLines })}
+					</span>
+				</Button>
+			) : null}
 		</div>
 	);
 }
@@ -254,6 +359,7 @@ interface CodeToolbarProps {
 	onMoreOpenChange: (open: boolean) => void;
 	onRun: () => void;
 	onApply: () => void;
+	onCancel: () => void;
 	onEdit: () => void;
 	onRestore: () => void;
 	onWrap: () => void;
@@ -281,6 +387,7 @@ function CodeToolbar({
 	onMoreOpenChange,
 	onRun,
 	onApply,
+	onCancel,
 	onEdit,
 	onRestore,
 	onWrap,
@@ -290,48 +397,105 @@ function CodeToolbar({
 	onFullscreen,
 }: CodeToolbarProps) {
 	const { t } = useTranslation();
-	// Keep the header useful: copy, run, and editing are primary actions with
-	// labels. Wrapping, exporting, and fullscreen stay behind More.
-	const canEdit = !isIncomplete && !isFullscreen;
+	// Keep the inline header compact: copy, run, and editing are primary
+	// actions, while wrapping, exporting, and fullscreen stay behind More.
+	// In the fullscreen modal header there is ample room, so surface all
+	// remaining actions directly instead of hiding 2 items in a More menu.
+	const canEdit = !isIncomplete;
 	const canDownload = downloadEnabled && !isIncomplete;
 	const canFullscreen = fullscreenEnabled && !isFullscreen && !isIncomplete && !editing;
-	// Wrapping is always available in the More menu once the fence is complete.
-	const hasMoreActions = !isIncomplete;
-	const hasActions = copyEnabled || canRun || hasMoreActions;
+	const hasMoreActions = !isIncomplete && !isFullscreen;
+	const hasActions = copyEnabled || canRun || canEdit || canDownload || hasMoreActions;
 	if (!hasActions) return null;
+
+	if (editing) {
+		return (
+			<MarkdownToolbar label={t("markdown.codeTools", "代码工具")}>
+				<Button
+					variant="ghost"
+					size="compact"
+					shape="pill"
+					aria-label={t("common.cancel", "取消")}
+					className="h-[30px] px-3 text-xs text-inno-text-muted"
+					onClick={onCancel}
+				>
+					{t("common.cancel", "取消")}
+				</Button>
+				<Button
+					variant="brand"
+					size="compact"
+					shape="pill"
+					aria-label={t("markdown.applyChanges", "应用更改")}
+					className={PRIMARY_PILL_CLASS}
+					onClick={onApply}
+				>
+					<Check size={13} />
+					<span>{t("markdown.applyShort", "应用")}</span>
+				</Button>
+			</MarkdownToolbar>
+		);
+	}
 
 	return (
 		<MarkdownToolbar label={t("markdown.codeTools", "代码工具")}>
 			<MarkdownToolbarGroup>
-				{copyEnabled ? <ToolbarIconButton label={copied ? t("markdown.copied", "已复制") : t("markdown.copyCode", "复制代码")} showLabel onClick={onCopy}>
-					{copied ? <Check size={14} /> : <Copy size={14} />}
-				</ToolbarIconButton> : null}
-				{canRun ? <ToolbarIconButton label={t("markdown.runCode", "运行代码")} showLabel onClick={onRun}><Play size={14} /></ToolbarIconButton> : null}
-				{canEdit ? (
+				{copyEnabled ? (
 					<ToolbarIconButton
-						label={editing ? t("markdown.applyChanges", "应用更改") : t("markdown.editCopy", "编辑副本")}
-						showLabel
-						onClick={editing ? onApply : onEdit}
+						label={copied ? t("markdown.copied", "已复制") : t("markdown.copyCode", "复制代码")}
+						copied={copied}
+						onClick={onCopy}
 					>
-						{editing ? <Save size={14} /> : <Pencil size={14} />}
+						{copied ? <Check size={15} /> : <Copy size={15} />}
 					</ToolbarIconButton>
+				) : null}
+				{canEdit ? (
+					<ToolbarIconButton label={t("markdown.editCopy", "编辑副本")} onClick={onEdit}>
+						<Pencil size={15} />
+					</ToolbarIconButton>
+				) : null}
+				{canFullscreen ? (
+					<ToolbarIconButton label={t("markdown.fullscreen", "放大查看")} onClick={onFullscreen}>
+						<Maximize2 size={15} />
+					</ToolbarIconButton>
+				) : null}
+				{isFullscreen && !isIncomplete ? (
+					<Fragment>
+						{!editing ? (
+							<ToolbarIconButton
+								label={wrapped ? t("markdown.disableWrapText", "取消自动换行") : t("markdown.wrapText", "自动换行")}
+								active={wrapped}
+								onClick={onWrap}
+							>
+								<WrapText size={15} />
+							</ToolbarIconButton>
+						) : null}
+						{hasEditedSource ? (
+							<ToolbarIconButton label={t("markdown.restoreOriginal", "恢复模型原文")} onClick={onRestore}>
+								<RotateCcw size={15} />
+							</ToolbarIconButton>
+						) : null}
+						{canDownload ? (
+							<ToolbarIconButton label={t("markdown.downloadCode", "下载代码")} onClick={onDownload}>
+								<Download size={15} />
+							</ToolbarIconButton>
+						) : null}
+					</Fragment>
 				) : null}
 				{hasMoreActions ? <ToolbarMenu
 					trigger={<ToolbarIconButton
 						label={t("markdown.moreTools", "更多")}
-						showLabel
 						menu
 						expanded={moreOpen}
 						aria-controls={moreId}
 					>
-						<MoreHorizontal size={14} />
+						<MoreHorizontal size={15} />
 					</ToolbarIconButton>}
 					id={moreId}
 					open={moreOpen}
 					onOpenChange={onMoreOpenChange}
 					label={t("markdown.moreTools", "更多")}
 				>
-						{expandable && !isFullscreen ? (
+						{expandable ? (
 							<ToolbarMenuItem label={expanded ? t("markdown.collapseCode", "折叠代码") : t("markdown.expandCode", "展开代码")} onClick={onExpand}>
 								{expanded ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
 							</ToolbarMenuItem>
@@ -341,14 +505,30 @@ function CodeToolbar({
 						</ToolbarMenuItem>
 						{hasEditedSource ? <ToolbarMenuItem label={t("markdown.restoreOriginal", "恢复模型原文")} onClick={onRestore}><RotateCcw size={14} /></ToolbarMenuItem> : null}
 						{canDownload ? <ToolbarMenuItem label={t("markdown.downloadCode", "下载代码")} onClick={onDownload}><Download size={14} /></ToolbarMenuItem> : null}
-						{canFullscreen ? <ToolbarMenuItem label={t("markdown.fullscreen", "全屏查看")} onClick={onFullscreen}><Maximize2 size={14} /></ToolbarMenuItem> : null}
 				</ToolbarMenu> : null}
+				{canRun ? (
+					<Fragment>
+						<MarkdownToolbarDivider />
+						<Button
+							type="button"
+							variant="brand"
+							size="compact"
+							shape="pill"
+							aria-label={t("markdown.runCode", "运行代码")}
+							onClick={onRun}
+							className={PRIMARY_PILL_CLASS}
+						>
+							<Play size={11} className="fill-current" aria-hidden="true" />
+							<span>{t("markdown.runShort", "运行")}</span>
+						</Button>
+					</Fragment>
+				) : null}
 			</MarkdownToolbarGroup>
 		</MarkdownToolbar>
 	);
 }
 
-export function EnhancedCodeRenderer({ code, language, isIncomplete }: CustomRendererProps) {
+export const EnhancedCodeRenderer = memo(function EnhancedCodeRenderer({ code, language, isIncomplete }: CustomRendererProps) {
 	const { t } = useTranslation();
 	const streamdownContext = useContext(StreamdownContext);
 	const toolbarEnabled = markdownToolbarEnabled(streamdownContext.controls, "code");
@@ -356,6 +536,7 @@ export function EnhancedCodeRenderer({ code, language, isIncomplete }: CustomRen
 	const downloadEnabled = markdownControlEnabled(streamdownContext.controls, "code", "download");
 	const fullscreenEnabled = markdownControlEnabled(streamdownContext.controls, "code", "fullscreen");
 	const moreId = `inno-code-more-${useId().replace(/[^a-zA-Z0-9_-]/g, "")}`;
+	const bodyId = `${moreId}-body`;
 	const fullscreenMoreId = `${moreId}-fullscreen`;
 	// null = pristine: follow the streaming `code` prop directly. Storing the
 	// streamed source in state and re-syncing it in an effect leaves one
@@ -364,24 +545,22 @@ export function EnhancedCodeRenderer({ code, language, isIncomplete }: CustomRen
 	const [editedSource, setEditedSource] = useState<string | null>(null);
 	const [draft, setDraft] = useState(code);
 	const [editing, setEditing] = useState(false);
-	const [wrapped, setWrapped] = useState(false);
+	const [wrapped, setWrapped] = useState(() => /^(?:txt|text|plain|plaintext)$/i.test(language));
+	const [collapsed, setCollapsed] = useState(false);
 	const [expanded, setExpanded] = useState(false);
 	const [codeOverflowing, setCodeOverflowing] = useState(false);
+	const [isFoldable, setIsFoldable] = useState(false);
 	const [fullscreen, setFullscreen] = useState(false);
 	const [moreOpen, setMoreOpen] = useState(false);
-	const [copied, setCopied] = useState(false);
+	const { copied, copyText } = useCopyText();
 	// "Run code" feeds the practice terminal.
 	const canRun = /^(?:python|py)$/i.test(language) && !isIncomplete && !editing;
 	const source = editedSource ?? code;
-	const expandable = codeOverflowing;
+	const displayTitle = formatContentCardTitle(language, t("markdown.plainText", "纯文本"));
+	const expandable = codeOverflowing || isFoldable;
+	const hasEditedSource = editedSource !== null && editedSource !== code;
 
 	useEffect(() => setMoreOpen(false), [code, isIncomplete]);
-
-	const handleCopy = async () => {
-		await navigator.clipboard.writeText(editing ? draft : source);
-		setCopied(true);
-		setTimeout(() => setCopied(false), 1600);
-	};
 
 	const handleDownload = () => {
 		downloadBlob(codeFilename(language), new Blob([editing ? draft : source], { type: "text/plain;charset=utf-8" }));
@@ -389,12 +568,29 @@ export function EnhancedCodeRenderer({ code, language, isIncomplete }: CustomRen
 
 	const handleEdit = () => {
 		setDraft(source);
+		setCollapsed(false);
 		setEditing(true);
 	};
 
 	const handleApply = () => {
 		setEditedSource(draft);
 		setEditing(false);
+	};
+
+	const handleCancel = () => {
+		setDraft(source);
+		setEditing(false);
+	};
+
+	const handleEditorKeyDown = (event: ReactKeyboardEvent<HTMLTextAreaElement>) => {
+		if ((event.metaKey || event.ctrlKey) && event.key === "Enter") {
+			event.preventDefault();
+			handleApply();
+		} else if (event.key === "Escape") {
+			event.preventDefault();
+			event.stopPropagation();
+			handleCancel();
+		}
 	};
 
 	const handleRestore = () => {
@@ -405,6 +601,7 @@ export function EnhancedCodeRenderer({ code, language, isIncomplete }: CustomRen
 
 	const handleFullscreen = () => {
 		setMoreOpen(false);
+		setCollapsed(false);
 		setFullscreen(true);
 	};
 
@@ -426,16 +623,26 @@ export function EnhancedCodeRenderer({ code, language, isIncomplete }: CustomRen
 			copied={copied}
 			isFullscreen={isFullscreen}
 			onMoreOpenChange={setMoreOpen}
-			onRun={() => runPython(source)}
+			onRun={() => {
+				// Exit the fullscreen sheet before running so the user can see
+				// the terminal output in the main window immediately.
+				if (isFullscreen) setFullscreen(false);
+				setCollapsed(false);
+				runPython(source);
+			}}
 			onApply={handleApply}
+			onCancel={handleCancel}
 			onEdit={handleEdit}
 			onRestore={handleRestore}
 			onWrap={() => setWrapped((value) => !value)}
-			onExpand={() => setExpanded((value) => !value)}
-			onCopy={() => void handleCopy()}
+			onExpand={() => {
+				setCollapsed(false);
+				setExpanded((value) => !value);
+			}}
+			onCopy={() => void copyText(editing ? draft : source)}
 			onDownload={handleDownload}
 			onFullscreen={handleFullscreen}
-			hasEditedSource={editedSource !== null && editedSource !== code}
+			hasEditedSource={hasEditedSource}
 		/>
 	) : null;
 	const toolbar = renderToolbar(moreId);
@@ -444,18 +651,55 @@ export function EnhancedCodeRenderer({ code, language, isIncomplete }: CustomRen
 		...streamdownContext,
 		codeBlockMaxHeight: expanded ? Infinity : streamdownContext.codeBlockMaxHeight,
 	}), [expanded, streamdownContext]);
+	const fullscreenContext = useMemo(() => ({
+		...resolvedContext,
+		codeBlockMaxHeight: Infinity,
+	}), [resolvedContext]);
 
 	const renderedCode = (isFullscreen = false) => (
-		<StreamdownContext.Provider value={isFullscreen ? { ...resolvedContext, codeBlockMaxHeight: Infinity } : resolvedContext}>
-			<div data-inno-code-block="" data-inno-content-block="code" data-wrap={wrapped ? "true" : "false"} className={`${wrapped ? "inno-code-wrap" : ""}${isFullscreen ? " inno-code-fullscreen" : ""}`}>
-				<CodeBlockContainer dir="ltr" language={language || "text"} isIncomplete={isIncomplete}>
+		<StreamdownContext.Provider value={isFullscreen ? fullscreenContext : resolvedContext}>
+			<div data-inno-code-block="" data-inno-content-block="code" data-wrap={wrapped ? "true" : "false"} className={cn("@container/card my-4", wrapped && "inno-code-wrap", isFullscreen && "inno-code-fullscreen m-0 flex min-h-0 flex-col rounded-none border-0 bg-transparent shadow-none")}>
+				<CodeBlockContainer dir="ltr" language={language || "text"} isIncomplete={isIncomplete} className="my-0">
 					{/* The fullscreen dialog already owns the language and tools header. */}
-					{!isFullscreen ? <div data-streamdown="code-block-header" data-language={language || "text"} className="inno-markdown-content-header">
-						<span className="inno-markdown-content-title">{language || "text"}</span>
-						{isIncomplete ? <span className="inno-markdown-content-status"><span className="inno-markdown-content-status-dot" />{t("markdown.generating", "生成中")}</span> : null}
-						{renderToolbar(moreId)}
-					</div> : null}
-					<StableCodeBlockBody code={source} language={language || "text"} isIncomplete={isIncomplete} onOverflowChange={isFullscreen ? undefined : setCodeOverflowing} />
+					{!isFullscreen ? (
+						<div
+							data-streamdown="code-block-header"
+							data-language={language || "text"}
+							className={cn(MARKDOWN_CONTENT_HEADER_CLASS, collapsed && "border-b-transparent")}
+						>
+							<CardTitleToggle
+								language={language || "text"}
+								title={displayTitle}
+								collapsed={collapsed}
+								disabled={editing}
+								modified={hasEditedSource}
+								bodyId={bodyId}
+								onToggle={() => setCollapsed((prev) => !prev)}
+							/>
+							{isIncomplete ? <span className={MARKDOWN_CONTENT_STATUS_CLASS}>{t("markdown.generating", "生成中")}</span> : null}
+							{toolbar}
+						</div>
+					) : null}
+					{isFullscreen ? (
+						<StableCodeBlockBody
+							code={source}
+							language={language || "text"}
+							isIncomplete={isIncomplete}
+							isFullscreen
+						/>
+					) : (
+						<CardCollapseBody id={bodyId} open={!collapsed}>
+							<StableCodeBlockBody
+								code={source}
+								language={language || "text"}
+								isIncomplete={isIncomplete}
+								expanded={expanded}
+								onToggleExpand={() => setExpanded((value) => !value)}
+								onOverflowChange={setCodeOverflowing}
+								onFoldableChange={setIsFoldable}
+							/>
+						</CardCollapseBody>
+					)}
 				</CodeBlockContainer>
 			</div>
 		</StreamdownContext.Provider>
@@ -464,25 +708,41 @@ export function EnhancedCodeRenderer({ code, language, isIncomplete }: CustomRen
 	return (
 		<Fragment>
 			{editing ? (
-				<div data-inno-code-block="" data-inno-content-block="code" data-inno-content-editing="" className="inno-markdown-content-block inno-markdown-content-block--code">
-					<div className="inno-markdown-content-header">
-						<span className="inno-markdown-content-title">{language || "text"} · {t("markdown.editCopy", "编辑副本")}</span>
+				<div data-inno-code-block="" data-inno-content-block="code" data-inno-content-editing="" className="inno-markdown-content-block inno-markdown-content-block--code [background:var(--inno-content-muted-surface)] @container/card">
+					<div className={cn(MARKDOWN_CONTENT_HEADER_CLASS, "flex-nowrap")}>
+						<CardTitleToggle
+							language={language || "text"}
+							title={`${displayTitle} · ${t("markdown.editCopy", "编辑副本")}`}
+							collapsed={false}
+							disabled
+							modified={hasEditedSource}
+							bodyId={bodyId}
+							onToggle={() => {}}
+						/>
 						{toolbar}
 					</div>
-					<textarea value={draft} onChange={(event) => setDraft(event.target.value)} spellCheck={false} className="inno-markdown-code-editor" />
+					<textarea value={draft} onChange={(event) => setDraft(event.target.value)} onKeyDown={handleEditorKeyDown} spellCheck={false} className="inno-markdown-code-editor block box-border min-h-[16rem] w-full resize-y border-0 bg-[var(--inno-content-code-surface)] px-4 py-3 font-mono text-[length:var(--inno-font-size-body-xs)] leading-[1.6] text-[var(--inno-text)] outline-none" />
 				</div>
 			) : renderedCode()}
 
 			<MarkdownFullscreenDialog
-			open={fullscreen}
-			title={language || "text"}
-			ariaLabel={t("markdown.codeFullscreen", "代码全屏查看")}
+				open={fullscreen}
+				title={editing ? `${displayTitle} · ${t("markdown.editCopy", "编辑副本")}` : displayTitle}
+				titleLeading={<ContentCardIcon language={language} size={24} />}
+				ariaLabel={t("markdown.codeFullscreen", "代码放大查看")}
 				closeLabel={t("markdown.exitFullscreen", "退出全屏")}
+				size="content"
 				onClose={() => setFullscreen(false)}
-				actions={toolbarEnabled ? renderToolbar(fullscreenMoreId, true) : null}
+				actions={fullscreen && toolbarEnabled ? renderToolbar(fullscreenMoreId, true) : null}
 			>
-				{renderedCode(true)}
+				{fullscreen ? (
+					editing ? (
+						<div data-inno-code-block="" data-inno-content-block="code" data-inno-content-editing="" className="inno-code-fullscreen inno-code-fullscreen--editing m-0 flex h-full min-h-0 flex-col rounded-none border-0 bg-transparent shadow-none">
+							<textarea value={draft} onChange={(event) => setDraft(event.target.value)} onKeyDown={handleEditorKeyDown} spellCheck={false} className="inno-markdown-code-editor inno-markdown-code-editor--fullscreen block box-border h-full min-h-[18rem] w-full resize-none border-0 bg-[var(--inno-content-code-surface)] px-5 py-4 font-mono text-[length:var(--inno-font-size-body-xs)] leading-[1.6] text-[var(--inno-text)] outline-none" />
+						</div>
+					) : renderedCode(true)
+				) : null}
 			</MarkdownFullscreenDialog>
 		</Fragment>
 	);
-}
+});

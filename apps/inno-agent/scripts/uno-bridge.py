@@ -19,6 +19,8 @@
 # See OPS below for the atomic edit vocabulary (doc / sheet / slide).
 
 import argparse
+from html import escape as html_escape
+from html.parser import HTMLParser
 import json
 import os
 import re
@@ -72,6 +74,108 @@ def file_url(path):
     return uno.systemPathToFileUrl(os.path.abspath(path))
 
 
+_BLOCKED_HTML_TAGS = frozenset({
+    "script", "iframe", "object", "embed", "applet", "link", "meta", "base",
+    "form", "input", "button", "textarea", "select", "svg", "math", "frame",
+    "frameset", "noscript", "template",
+})
+_VOID_HTML_TAGS = frozenset({
+    "area", "base", "br", "col", "embed", "hr", "img", "input",
+    "link", "meta", "param", "source", "track", "wbr",
+})
+_URL_ATTRS = frozenset({
+    "src", "href", "data", "action", "formaction", "xlink:href",
+    "poster", "background", "cite", "codebase", "longdesc",
+})
+_SAFE_INLINE_DATA_IMAGE_RE = re.compile(
+    r"^data:image/(?:png|jpe?g|gif|webp);base64,[A-Za-z0-9+/=\s]+$",
+    re.IGNORECASE,
+)
+_DANGEROUS_CSS_RE = re.compile(
+    r"\\|@import|expression\s*\(|javascript\s*:|url\s*\(",
+    re.IGNORECASE,
+)
+
+
+class _SafeHtmlSanitizer(HTMLParser):
+    """Strip active content, external/file URLs, and CSS fetches before StarWriter HTML import."""
+
+    def __init__(self):
+        super().__init__(convert_charrefs=False)
+        self.out = []
+        self.skip_depth = 0
+        self.in_style = False
+
+    def handle_starttag(self, tag, attrs):
+        lower = tag.lower()
+        if lower in _BLOCKED_HTML_TAGS:
+            if lower not in _VOID_HTML_TAGS:
+                self.skip_depth += 1
+            return
+        if self.skip_depth > 0:
+            return
+        if lower == "style":
+            self.in_style = True
+            self.out.append("<style>")
+            return
+        cleaned = []
+        for name, value in attrs:
+            attr_name = name.lower()
+            if attr_name.startswith("on") or attr_name in ("srcdoc", "srcset", "xmlns"):
+                continue
+            attr_val = "" if value is None else value
+            trimmed = attr_val.strip()
+            if attr_name in _URL_ATTRS:
+                # Never allow file://, http(s)://, or javascript: fetches during
+                # headless StarWriter HTML import (prevents LFI and SSRF).
+                if not (trimmed.startswith("#") or _SAFE_INLINE_DATA_IMAGE_RE.match(trimmed)):
+                    continue
+            if attr_name == "style" and _DANGEROUS_CSS_RE.search(trimmed):
+                continue
+            cleaned.append(f' {attr_name}="{html_escape(attr_val, quote=True)}"')
+        self.out.append(f"<{lower}{''.join(cleaned)}>")
+
+    def handle_startendtag(self, tag, attrs):
+        lower = tag.lower()
+        if lower in _BLOCKED_HTML_TAGS or self.skip_depth > 0:
+            return
+        self.handle_starttag(tag, attrs)
+
+    def handle_endtag(self, tag):
+        lower = tag.lower()
+        if lower in _BLOCKED_HTML_TAGS:
+            if lower not in _VOID_HTML_TAGS and self.skip_depth > 0:
+                self.skip_depth -= 1
+            return
+        if self.skip_depth > 0:
+            return
+        if lower == "style":
+            self.in_style = False
+        self.out.append(f"</{lower}>")
+
+    def handle_data(self, data):
+        if self.skip_depth > 0:
+            return
+        if self.in_style and _DANGEROUS_CSS_RE.search(data):
+            return
+        self.out.append(data)
+
+    def handle_entityref(self, name):
+        if self.skip_depth == 0:
+            self.out.append(f"&{name};")
+
+    def handle_charref(self, name):
+        if self.skip_depth == 0:
+            self.out.append(f"&#{name};")
+
+
+def _sanitize_import_html(html):
+    parser = _SafeHtmlSanitizer()
+    parser.feed(html)
+    parser.close()
+    return "".join(parser.out)
+
+
 def parse_color(value, default):
     """'#RRGGBB' or 'RRGGBB' -> UNO color int."""
     if not value:
@@ -82,7 +186,117 @@ def parse_color(value, default):
     return int(m.group(1), 16)
 
 
-ASIAN_FONT = "Microsoft YaHei" if sys.platform.startswith("win") else "PingFang SC"
+if sys.platform.startswith("win"):
+    ASIAN_FONT = "Microsoft YaHei"
+    DOC_ASIAN_FONT = "Microsoft YaHei"
+    DOC_CJK_SERIF_CHAIN = "SimSun;Microsoft YaHei;Noto Serif CJK SC;Noto Sans CJK SC"
+    DOC_CJK_SANS_CHAIN = "Microsoft YaHei;SimHei;Noto Sans CJK SC;SimSun"
+elif sys.platform == "darwin":
+    # macOS 15+ moved PingFang into CoreText AssetsV2 outside /System/Library/Fonts,
+    # whereas Hiragino Sans GB and Songti SC live directly in system font dirs
+    # visible to fontconfig.
+    ASIAN_FONT = "Hiragino Sans GB"
+    DOC_ASIAN_FONT = "Songti SC"
+    DOC_CJK_SERIF_CHAIN = "Songti SC;Hiragino Sans GB;Source Han Serif SC;Noto Serif CJK SC;Noto Serif SC;SimSun;STHeiti"
+    DOC_CJK_SANS_CHAIN = "Hiragino Sans GB;Source Han Sans CN;Noto Sans CJK SC;STHeiti;Songti SC;Microsoft YaHei"
+else:
+    ASIAN_FONT = "Noto Sans CJK SC"
+    DOC_ASIAN_FONT = "Noto Serif CJK SC"
+    DOC_CJK_SERIF_CHAIN = "Noto Serif CJK SC;Noto Sans CJK SC;Source Han Serif SC;WenQuanYi Micro Hei;AR PL UMing CN;SimSun"
+    DOC_CJK_SANS_CHAIN = "Noto Sans CJK SC;Source Han Sans CN;WenQuanYi Micro Hei;Noto Serif CJK SC"
+
+_INVALID_CJK_FONTS = frozenset({"", "opensymbol"})
+
+_WRITER_CORE_PARAGRAPH_STYLES = (
+    "Standard",
+    "Text body",
+    "Heading",
+    "Heading 1",
+    "Heading 2",
+    "Heading 3",
+    "Heading 4",
+    "List",
+    "Table Contents",
+    "Table Heading",
+    "Quotations",
+    "Preformatted Text",
+)
+
+
+def _xml_escape(value):
+    return (
+        str(value)
+        .replace("&", "&amp;")
+        .replace("<", "&lt;")
+        .replace(">", "&gt;")
+        .replace('"', "&quot;")
+        .replace("'", "&apos;")
+    )
+
+
+def _build_cjk_registry_xcu():
+    # Writer/DefaultFontCJK is written directly into exported OOXML w:eastAsia,
+    # so it must be a single clean family name; VCL/DefaultFonts accepts a
+    # semicolon-delimited fallback chain.
+    writer_props = "".join(
+        f'<prop oor:name="{name}" oor:op="fuse"><value>{_xml_escape(DOC_ASIAN_FONT)}</value></prop>'
+        for name in ("Standard", "Heading", "List", "Caption", "Index")
+    )
+    vcl_items = "".join(
+        f'<item oor:path="/org.openoffice.VCL/DefaultFonts/{locale}">'
+        f'<prop oor:name="CJK_TEXT" oor:op="fuse"><value>{_xml_escape(DOC_CJK_SERIF_CHAIN)}</value></prop>'
+        f'<prop oor:name="CJK_HEADING" oor:op="fuse"><value>{_xml_escape(DOC_CJK_SANS_CHAIN)}</value></prop>'
+        f'<prop oor:name="CJK_DISPLAY" oor:op="fuse"><value>{_xml_escape(DOC_CJK_SANS_CHAIN)}</value></prop>'
+        f'<prop oor:name="CJK_PRESENTATION" oor:op="fuse"><value>{_xml_escape(DOC_CJK_SANS_CHAIN)}</value></prop>'
+        f'<prop oor:name="CJK_SPREADSHEET" oor:op="fuse"><value>{_xml_escape(DOC_CJK_SANS_CHAIN)}</value></prop>'
+        "</item>"
+        for locale in ("en", "zh-cn", "zh-sg")
+    )
+    return (
+        '<?xml version="1.0"?>'
+        '<oor:items xmlns:oor="http://openoffice.org/2001/registry">'
+        f'<item oor:path="/org.openoffice.Office.Writer/DefaultFontCJK">{writer_props}</item>'
+        f"{vcl_items}"
+        "</oor:items>"
+    )
+
+
+def _build_macos_fonts_conf(soffice_path, cache_dir):
+    bundled_fonts = os.path.join(
+        os.path.dirname(os.path.dirname(os.path.abspath(soffice_path))),
+        "Resources",
+        "fonts",
+    )
+    font_dirs = [
+        "/System/Library/Fonts",
+        "/Library/Fonts",
+        "/Applications/Microsoft Word.app/Contents/Resources/DFonts",
+        os.path.expanduser("~/Library/Fonts"),
+        bundled_fonts,
+    ]
+    dirs_xml = "".join(f"<dir>{_xml_escape(d)}</dir>" for d in font_dirs)
+    return (
+        '<?xml version="1.0"?>'
+        '<!DOCTYPE fontconfig SYSTEM "urn:fontconfig:fonts.dtd">'
+        f"<fontconfig>{dirs_xml}"
+        f"<cachedir>{_xml_escape(cache_dir)}</cachedir>"
+        "<alias><family>serif</family><prefer>"
+        "<family>Times New Roman</family><family>SimSun</family>"
+        "<family>Songti SC</family><family>Source Han Serif SC</family>"
+        "<family>Noto Serif CJK SC</family><family>Hiragino Sans GB</family>"
+        "</prefer></alias>"
+        "<alias><family>sans-serif</family><prefer>"
+        "<family>Arial</family><family>Microsoft YaHei</family>"
+        "<family>Hiragino Sans GB</family><family>Source Han Sans CN</family>"
+        "<family>Noto Sans CJK SC</family><family>STHeiti</family>"
+        "</prefer></alias>"
+        "<alias><family>monospace</family><prefer>"
+        "<family>Menlo</family><family>Consolas</family>"
+        "<family>Liberation Mono</family><family>Hiragino Sans GB</family>"
+        "</prefer></alias>"
+        "</fontconfig>"
+    )
+
 
 # 16:9 slide canvas in 1/100 mm.
 SLIDE_W = 33867
@@ -101,8 +315,29 @@ class OfficeEngine:
         self.desktop = None
         self.docs = {}  # docId -> {"component": ..., "kind": ..., "path": ...}
 
+    def _prepare_font_environment(self):
+        """Seed CJK default fonts and macOS fontconfig so bundled soffice never
+        falls back to symbol-only OpenSymbol during HTML import or PDF export."""
+        user_dir = os.path.join(self.profile_dir, "user")
+        os.makedirs(user_dir, exist_ok=True)
+        xcu_path = os.path.join(user_dir, "registrymodifications.xcu")
+        with open(xcu_path, "w", encoding="utf-8") as fh:
+            fh.write(_build_cjk_registry_xcu())
+
+        env = dict(os.environ)
+        if sys.platform == "darwin" and not env.get("FONTCONFIG_FILE"):
+            uid = os.getuid() if hasattr(os, "getuid") else "user"
+            cache_dir = os.path.join(tempfile.gettempdir(), f"inno-uno-font-cache-{uid}")
+            os.makedirs(cache_dir, mode=0o700, exist_ok=True)
+            conf_path = os.path.join(self.profile_dir, "fonts.conf")
+            with open(conf_path, "w", encoding="utf-8") as fh:
+                fh.write(_build_macos_fonts_conf(self.soffice_path, cache_dir))
+            env["FONTCONFIG_FILE"] = conf_path
+        return env
+
     # ── lifecycle ──────────────────────────────────────────────────────────
     def start(self):
+        env = self._prepare_font_environment()
         args = [
             self.soffice_path,
             "--headless", "--invisible", "--norestore", "--nologo", "--nofirststartwizard",
@@ -110,14 +345,15 @@ class OfficeEngine:
             f"--accept=socket,host=127.0.0.1,port={self.port};urp;",
         ]
         self.proc = subprocess.Popen(
-            args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            args, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         local_ctx = uno.getComponentContext()
         resolver = local_ctx.ServiceManager.createInstanceWithContext(
             "com.sun.star.bridge.UnoUrlResolver", local_ctx)
         url = (f"uno:socket,host=127.0.0.1,port={self.port};urp;"
                "StarOffice.ComponentContext")
         last_err = None
-        for _ in range(60):  # up to ~60s for cold start
+        deadline = time.monotonic() + 60.0
+        while time.monotonic() < deadline:  # up to ~60s for cold start
             if self.proc.poll() is not None:
                 raise RuntimeError(
                     f"soffice exited during startup (code {self.proc.returncode})")
@@ -126,7 +362,7 @@ class OfficeEngine:
                 break
             except Exception as err:  # NoConnectException while booting
                 last_err = err
-                time.sleep(1)
+                time.sleep(0.15)
         if self.ctx is None:
             raise RuntimeError(f"could not connect to soffice: {last_err}")
         smgr = self.ctx.ServiceManager
@@ -146,10 +382,10 @@ class OfficeEngine:
             pass
         if self.proc is not None:
             try:
-                self.proc.wait(timeout=10)
+                self.proc.wait(timeout=1.5)
             except Exception:
                 self.proc.kill()
-                self.proc.wait(timeout=5)
+                self.proc.wait(timeout=1)
         shutil.rmtree(self.profile_dir, ignore_errors=True)
 
     # ── documents ──────────────────────────────────────────────────────────
@@ -170,7 +406,13 @@ class OfficeEngine:
             raise ValueError("document already open; close its existing handle first")
         if not os.path.isfile(path):
             raise FileNotFoundError(path)
-        props = [prop("Hidden", True)]
+        # Disable macros (MacroExecutionMode=0 / NEVER_EXECUTE) and external
+        # link updates (UpdateDocMode=0 / NO_UPDATE) on every opened document.
+        props = [
+            prop("Hidden", True),
+            prop("MacroExecutionMode", 0),
+            prop("UpdateDocMode", 0),
+        ]
         if read_only:
             props.append(prop("ReadOnly", True))
         component = self.desktop.loadComponentFromURL(
@@ -271,22 +513,50 @@ class OfficeEngine:
     def _create_doc_from_html(self, html):
         if "<" not in html:
             raise ValueError("doc creation needs an HTML document in spec.html")
+        sanitized_html = _sanitize_import_html(html)
         fd, tmp_path = tempfile.mkstemp(suffix=".html", prefix="inno-create-")
         try:
             with os.fdopen(fd, "w", encoding="utf-8") as fh:
-                fh.write(html)
+                fh.write(sanitized_html)
             component = self.desktop.loadComponentFromURL(
                 file_url(tmp_path), "_blank", 0,
-                (prop("Hidden", True), prop("FilterName", "HTML (StarWriter)")))
+                (
+                    prop("Hidden", True),
+                    prop("FilterName", "HTML (StarWriter)"),
+                    prop("MacroExecutionMode", 0),
+                    prop("UpdateDocMode", 0),
+                ))
             if component is None or not component.supportsService(
                     "com.sun.star.text.TextDocument"):
                 raise RuntimeError("HTML import did not produce a text document")
+            self._ensure_doc_cjk_fonts(component)
             return component
         finally:
             try:
                 os.unlink(tmp_path)
             except OSError:
                 pass
+
+    @staticmethod
+    def _ensure_doc_cjk_fonts(component):
+        """Guard imported HTML documents against empty or OpenSymbol eastAsia styles."""
+        try:
+            families = component.getStyleFamilies()
+            if not families.hasByName("ParagraphStyles"):
+                return
+            para_styles = families.getByName("ParagraphStyles")
+        except Exception:
+            return
+        for style_name in _WRITER_CORE_PARAGRAPH_STYLES:
+            try:
+                if not para_styles.hasByName(style_name):
+                    continue
+                style = para_styles.getByName(style_name)
+                asian = str(getattr(style, "CharFontNameAsian", "") or "").strip()
+                if asian.lower() in _INVALID_CJK_FONTS or ";" in asian:
+                    style.CharFontNameAsian = DOC_ASIAN_FONT
+            except Exception:
+                continue
 
     def _create_sheet_book(self, spec):
         sheets_spec = spec.get("sheets") or []

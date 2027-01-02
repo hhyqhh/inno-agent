@@ -11,6 +11,8 @@ export interface ProviderPreset {
 	id: string;
 	/** Display name */
 	name: string;
+	/** Optional English display name used when the UI language is non-Chinese. */
+	nameEn?: string;
 	/** One-line description shown on the picker card */
 	description: string;
 	/** Brand color used for the icon tile */
@@ -19,6 +21,8 @@ export interface ProviderPreset {
 	iconSrc?: string;
 	/** Dark-theme twin of `iconSrc`, for marks that follow the text color. */
 	iconDarkSrc?: string;
+	/** Gateway presets show their own icon on the provider header/wizard card while letting models show their own brand mark. */
+	preferModelIcon?: boolean;
 	/** Short glyph rendered inside the icon tile (letter mark) */
 	glyph: string;
 	/** Pre-filled API base URL (OpenAI-compatible unless api says otherwise) */
@@ -36,7 +40,7 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
 	{
 		id: "deepseek",
 		name: "DeepSeek",
-		description: "深度求索 · DeepSeek V4",
+		description: "深度求索 · DeepSeek V4.1 / V4",
 		brandColor: "#4D6BFE",
 		iconSrc: PROVIDER_ICONS.deepseek.src,
 		iconDarkSrc: PROVIDER_ICONS.deepseek.darkSrc,
@@ -49,7 +53,7 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
 	{
 		id: "kimi",
 		name: "Kimi",
-		description: "月之暗面 · Kimi K3",
+		description: "月之暗面 · Kimi K3.2 / K3.1",
 		brandColor: "#6366F1",
 		iconSrc: PROVIDER_ICONS.kimi.src,
 		iconDarkSrc: PROVIDER_ICONS.kimi.darkSrc,
@@ -62,7 +66,7 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
 	{
 		id: "minimax",
 		name: "MiniMax",
-		description: "MiniMax-M3 系列",
+		description: "MiniMax-M4 / M3 系列",
 		brandColor: "#FF6B6B",
 		iconSrc: PROVIDER_ICONS.minimax.src,
 		iconDarkSrc: PROVIDER_ICONS.minimax.darkSrc,
@@ -102,7 +106,7 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
 	{
 		id: "bailian",
 		name: "阿里百炼",
-		description: "阿里云 · 通义千问 Qwen3.x",
+		description: "阿里云 · 通义千问 Qwen4 / Qwen3.x",
 		brandColor: "#624AFF",
 		iconSrc: PROVIDER_ICONS.bailian.src,
 		iconDarkSrc: PROVIDER_ICONS.bailian.darkSrc,
@@ -115,7 +119,7 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
 	{
 		id: "bigmodel",
 		name: "智谱 BigModel",
-		description: "智谱 · GLM-5.3",
+		description: "智谱 · GLM-5.4 / GLM-5.3",
 		brandColor: "#3859FF",
 		iconSrc: PROVIDER_ICONS.bigmodel.src,
 		iconDarkSrc: PROVIDER_ICONS.bigmodel.darkSrc,
@@ -141,7 +145,7 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
 	{
 		id: "tokenhub",
 		name: "腾讯云 TokenHub",
-		description: "腾讯云 · 混元 Hy4 / Kimi",
+		description: "腾讯云 · 混元 Hy4.1 / Kimi",
 		brandColor: "#2151D1",
 		iconSrc: PROVIDER_ICONS.tokenhub.src,
 		iconDarkSrc: PROVIDER_ICONS.tokenhub.darkSrc,
@@ -167,7 +171,7 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
 	{
 		id: "sensenova",
 		name: "商汤日日新",
-		description: "商汤 · SenseNova 6.8",
+		description: "商汤 · SenseNova 6.9 / 6.8",
 		brandColor: "#5B2AD8",
 		iconSrc: PROVIDER_ICONS.sensenova.src,
 		iconDarkSrc: PROVIDER_ICONS.sensenova.darkSrc,
@@ -180,7 +184,7 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
 	{
 		id: "bailing",
 		name: "蚂蚁百灵",
-		description: "蚂蚁集团 · Ling 3.2 Flash",
+		description: "蚂蚁集团 · Ling 3.3 / 3.2",
 		brandColor: "#144DFF",
 		iconSrc: PROVIDER_ICONS.bailing.src,
 		iconDarkSrc: PROVIDER_ICONS.bailing.darkSrc,
@@ -193,7 +197,7 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
 	{
 		id: "longcat",
 		name: "美团 LongCat",
-		description: "美团 · LongCat 2.5",
+		description: "美团 · LongCat 2.6 / 2.5",
 		brandColor: "#29E154",
 		iconSrc: PROVIDER_ICONS.longcat.src,
 		iconDarkSrc: PROVIDER_ICONS.longcat.darkSrc,
@@ -202,6 +206,21 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
 		api: "openai-completions",
 		consoleUrl: "https://longcat.chat/platform/api_keys",
 		docsUrl: "https://longcat.chat/platform/docs/",
+	},
+	{
+		id: "litellm.innospark.cn",
+		name: "上海智能教育研究院",
+		nameEn: "Shanghai Institute of AI for Education",
+		description: "iAIE · litellm.innospark.cn",
+		brandColor: "#294CA3",
+		iconSrc: PROVIDER_ICONS["litellm.innospark.cn"].src,
+		iconDarkSrc: PROVIDER_ICONS["litellm.innospark.cn"].darkSrc,
+		preferModelIcon: true,
+		glyph: "iA",
+		baseUrl: "https://litellm.innospark.cn/v1",
+		api: "openai-completions",
+		consoleUrl: "https://litellm.innospark.cn",
+		docsUrl: "",
 	},
 	{
 		id: "custom",
@@ -216,8 +235,26 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
 	},
 ];
 
-/** Look up a preset by provider id (used to brand existing providers). */
-export function findPreset(providerId: string): ProviderPreset | undefined {
+/** Localized display name for a provider preset. */
+export function presetDisplayName(preset: ProviderPreset, language: string): string {
+	return !language.toLowerCase().startsWith("zh") && preset.nameEn ? preset.nameEn : preset.name;
+}
+
+function hostnameOf(url: string | undefined): string | undefined {
+	if (!url) return undefined;
+	try {
+		return new URL(url).hostname.toLowerCase();
+	} catch {
+		return undefined;
+	}
+}
+
+/** Look up a preset by provider id or baseUrl hostname (used to brand existing providers). */
+export function findPreset(providerId: string, baseUrl?: string): ProviderPreset | undefined {
 	const lower = providerId.toLowerCase();
-	return PROVIDER_PRESETS.find((p) => p.id !== "custom" && (p.id === lower || lower.includes(p.id)));
+	const byId = PROVIDER_PRESETS.find((p) => p.id !== "custom" && (p.id === lower || lower.includes(p.id)));
+	if (byId) return byId;
+	const host = hostnameOf(baseUrl);
+	if (!host) return undefined;
+	return PROVIDER_PRESETS.find((p) => p.id !== "custom" && hostnameOf(p.baseUrl) === host);
 }

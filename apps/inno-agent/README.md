@@ -132,63 +132,57 @@ npm run server -- --sandbox
 
 ## 项目结构
 
-```
-src/                  # 后端 (Node.js)
+```text
+src/                  # 后端 (Node.js ESM)
 ├── cli.ts            # CLI 入口
-├── server.ts         # HTTP Server + SSE + REST API
+├── server.ts         # 进程入口与优雅退出调度
+├── server-app.ts     # ServerApp 组合根（Hono HTTP + WS + Bootstrap）
 ├── runtime.ts        # 运行时路径解析（CLI flag > env > 默认）
-├── agent/            # PI SDK AgentSession 封装 + inno 扩展
-├── channels/         # 飞书 / 微信等渠道
-├── scheduler/        # 定时任务
-├── memory/           # L1 学习者 + L2 Wiki + L3 跨对话检索记忆
-│   ├── learner/      # L1 学习者画像
-│   ├── l2/           # L2 Wiki 知识库
-│   └── l3/           # L3 会话记录的 sqlite 索引与阈值召回
+├── agent/            # AgentExecutor (worker-pool)、TurnOrchestrator、extensions/*、工具定义
+├── server/           # Hono 路由域（routes/*）、http-app.ts、StateDb 桥接与 sidecar 存储
+├── channels/         # 飞书 / 微信 / QQ 渠道与调度投递
+├── scheduler/        # 定时任务与延迟执行
+├── checkins/         # 今日学习计划与打卡记录
+├── mcp/              # MCP 配置与 Master 共享 PiMcpAdapterHub
+├── memory/           # L1 学习者画像 + L2 Wiki 知识库 + L3 会话 FTS5 索引
+├── office/           # LibreOffice UNO sidecar、Word PDF 预览与系统字体解析
 ├── terminal/         # Practice Lab WebSocket 终端与运行记录
-└── storage/          # 文件存储
+└── storage/          # file-store.ts（原子 JSON/JSONL）与 state-db.ts（统一 SQLite 状态库）
 
 <skillsDir>/          # 运行时 Skills 目录（默认 ~/.inno-agent/skills/，--home ./runtime 时为 runtime/skills/）
 
-web/                  # 前端 (React + Lit + Tailwind + Vite)
+web/                  # 前端 (React 19 + Tailwind 4 + Vite 8)
 ├── src/
 │   ├── api/          # 纯 TS fetch 封装（无框架依赖）
-│   ├── stores/       # EventEmitter 状态管理（无框架依赖）
-│   ├── react/        # React 组件
-│   ├── components/   # Lit Web Components
-│   ├── types/        # 共享类型
+│   ├── stores/       # Zustand v5 状态管理
+│   ├── react/        # React 组件（共享原语在 react/ui/index.ts）
+│   ├── platform/     # Electron 桌面桥接与分层守卫测试
+│   ├── i18n/         # zh-CN / en 国际化词条
+│   ├── styles/       # 受 CSS 预算门禁约束的样式分片
+│   ├── types/        # 共享类型（含 ChatStreamEvent 协议类型）
 │   └── utils/        # 工具函数
 └── index.html
 ```
 
-## API 端点
+> 并发执行说明：服务端统一采用 `worker-pool` 多进程并发模型（`WorkerPoolExecutor` + `TurnOrchestrator`）。完整开发约束见 [后端 AGENTS.md](./AGENTS.md) 与 [前端 AGENTS.md](./web/AGENTS.md)。
 
-| 方法 | 路径 | 说明 |
+## API 端点总览
+
+完整 SSE 事件信封、Worker IPC 与交互桥接语义见 [docs/architecture/protocol.md](../../docs/architecture/protocol.md)。以下列出按领域拆分的 HTTP / WebSocket 路由入口（`src/server/routes/`）：
+
+| 域 / 路由文件 | 代表路径 | 说明 |
 |------|------|------|
-| GET | `/health` | 健康检查 |
-| POST | `/api/chat` | 发送消息（完整响应） |
-| POST | `/api/chat/stream` | 发送消息（SSE 流式） |
-| GET | `/api/sessions` | 会话列表 |
-| GET | `/api/sessions/:id` | 会话详情 |
-| POST | `/api/sessions/:id/branch-before-message` | 在指定用户消息前创建活动分支，用于重新编辑并生成后续对话 |
-| GET | `/api/wiki/pages` | Wiki 页面列表 |
-| GET | `/api/wiki/page?path=` | 读取 Wiki 页面 |
-| PUT | `/api/wiki/page` | 保存 Wiki 页面 |
-| GET | `/api/wiki/graph` | 知识图谱数据 |
-| GET | `/api/wiki/stats` | Wiki 统计 |
-| GET | `/api/skills` | Skills 列表（读取 `<skillsDir>`） |
-| GET | `/api/commands` | 斜杠命令列表（extension 命令 / prompt 模板 / skills），供前端对话框命令面板使用 |
-| POST | `/api/skills/upload` | 上传 `<skill-name>.zip` 并解压到 `<skillsDir>/<name>/` |
-| PATCH | `/api/skills/:name` | 启用/关闭 Skill |
-| DELETE | `/api/skills/:name` | 删除 Skill |
-| POST | `/api/skills/reload` | 重新加载 PI 资源 |
-| GET | `/api/settings` | 配置信息（密钥脱敏） |
-| PUT | `/api/settings/literature-review` | 保存文献工具开关、PI 模型与远程 Embedding 配置，重启生效 |
-| POST | `/api/settings/literature-review/test` | 测试草稿中的聊天模型与 Embedding 连接，不保存配置 |
-| GET/POST/PATCH/DELETE | `/api/jobs[/:id]` | 定时任务 CRUD |
-| POST | `/api/jobs/:id/run` | 立即执行任务 |
-| GET | `/api/jobs/status` | 定时任务总览状态 |
-| GET | `/api/jobs/runs` | 最近任务执行记录 |
-| GET | `/api/jobs/:id/runs` | 指定任务执行记录 |
+| **探针与诊断** (`http-app.ts`) | `GET /health`、`/healthz`、`/readyz`、`GET /api/diagnostics`、`GET/POST /api/diagnostics/bundle` | 健康/就绪检查、Prometheus 指标与脱敏诊断包导出 |
+| **对话与流式** (`chat.ts`, `chat-stream.ts`) | `POST /api/chat`、`/api/chat/stream`、`GET /api/chat/events/:id`、`POST /api/chat/question-response`、`/api/chat/permission-response`、`POST /api/chat/:sessionId/:turnId/{steer,abort}` | 流式/非流式对话、断线重放、提问/审批回调、轮中插话与中止 |
+| **随便问问** (`btw.ts`) | `GET/PUT /api/btw/state/:sessionId`、`POST /api/btw/ask`、`/api/btw/ask/stream`、`/api/btw/bring-back` | 无状态侧边问答与显式回写主对话 |
+| **会话管理** (`sessions.ts`) | `GET/POST /api/sessions`、`GET/PATCH/DELETE /api/sessions/:id`、`GET /api/sessions/:id/context-usage`、`POST /api/sessions/:id/branch-before-message`、`POST /api/sessions/:id/showcase-export` | 会话 CRUD、上下文用量、分支编辑、标题生成与 Showcase 导出 |
+| **工作区与文件** (`workspaces.ts`, `workspace-files.ts`, `workspace-preview.ts`) | `GET/POST /api/workspaces`、`GET /api/workspace/{tree,file,office-preview,pptx-preview,download-folder}`、`PUT /api/workspace/file`、`POST /api/workspace/{upload,create,rename,delete,move}` | 工作区切换/授权、目录树、文件读写上传、Office 预览与目录打包 |
+| **L2 Wiki** (`wiki.ts`) | `GET /api/wiki/{pages,page,reviews,graph,stats}`、`PUT/DELETE /api/wiki/page`、`POST /api/l2/raw/upload` | Wiki 页面读写、知识图谱与原始材料上传 |
+| **L1 学习者画像** (`learner.ts`) | `GET/PATCH /api/learner/profile`、`POST/PATCH/DELETE /api/learner/profile/goals*`、`PATCH /api/learner/profile/{knowledge,misconceptions}/*`、`GET /api/learner/{state,review-queue,concepts/:id/evidence,prerequisites/:id}`、`POST /api/learner/{evidence,prerequisite-assessment,rebuild}` | 画像、目标、证据状态投影、复习队列、前置门控与误区管理 |
+| **技能与预设** (`skills.ts`, `presets.ts`, `commands.ts`) | `GET/POST/PATCH/DELETE /api/skills*`、`GET/POST /api/skill-library*`、`GET /api/presets`、`/api/preset-library`、`GET /api/commands` | 本地/工作区技能管理、Content Hub 发现导入、预设与斜杠命令 |
+| **插件、MCP 与设置** (`plugins.ts`, `mcp.ts`, `settings*.ts`, `fonts.ts`) | `GET/PUT /api/plugins*`、`GET/PUT/PATCH/DELETE /api/mcp*`、`GET/PUT/POST/DELETE /api/settings*` | 插件状态/LibreOffice 安装、MCP 服务管理、模型/渠道/主题/字体设置 |
+| **调度与打卡** (`jobs.ts`, `checkins.ts`) | `GET/POST/PATCH/DELETE /api/jobs*`、`POST /api/jobs/:id/run{/stream}`、`GET/POST /api/checkins*` | Cron 定时任务、流式执行、应用内提醒与今日打卡 |
+| **渠道、练习实验室与搜索** (`channels.ts`, `practice.ts`, `search.ts`, `terminal-ws.ts`) | `GET/POST /api/channels*`、`POST /api/bridge/messages`、`POST /api/terminal/sessions*`、`WS /api/terminal`、`GET /api/runs*`、`GET /api/search` | 飞书/微信/Bridge、WebSocket PTY 终端、运行记录与直读文件检索 |
 
 ## 定时任务运行时
 

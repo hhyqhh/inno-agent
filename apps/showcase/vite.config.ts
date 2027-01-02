@@ -1,43 +1,78 @@
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
-import { resolve } from "node:path";
+import { cpSync, existsSync, readFileSync, statSync } from "node:fs";
+import { extname, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
-import { defineConfig } from "vite";
-import { linkKatexFontsPlugin, patchMiniLitMarkedPlugin, stubLmStudioPlugin } from "../inno-agent/web/vite-shared-plugins.js";
+import { defineConfig, type Plugin } from "vite";
+import { createOfficeCompatPlugins, resolveBuildInfo, SHARED_OPTIMIZE_DEPS_EXCLUDE } from "../inno-agent/web/vite.shared.js";
+import { zodRootAliasPlugin } from "../inno-agent/web/vite.zod-alias.js";
 
 const __dirname = fileURLToPath(new URL(".", import.meta.url));
-const monoRoot = resolve(__dirname, "../..");
-const webSrc = resolve(__dirname, "../inno-agent/web/src");
+const repoRoot = resolve(__dirname, "..", "..");
+const webDir = resolve(__dirname, "../inno-agent/web");
+const webSrc = resolve(webDir, "src");
+const webPublicDir = resolve(webDir, "public");
+const SHARED_ICON_DIRS = ["provider-icons", "plugin-icons", "skill-icons", "tab-icons"] as const;
+const SHARED_ICON_PATH = new RegExp(`^/(${SHARED_ICON_DIRS.join("|")})/(.+)$`);
+const ICON_MIME_BY_EXT: Record<string, string> = {
+	".svg": "image/svg+xml; charset=utf-8",
+	".png": "image/png",
+	".webp": "image/webp",
+	".jpg": "image/jpeg",
+	".jpeg": "image/jpeg",
+};
+
+function shareProductIconsPlugin(): Plugin {
+	let outDir = resolve(__dirname, "dist");
+	return {
+		name: "showcase-share-product-icons",
+		configResolved(config) {
+			outDir = resolve(config.root, config.build.outDir);
+		},
+		configureServer(server) {
+			server.middlewares.use((req, res, next) => {
+				const rawUrl = req.url?.split("?")[0] ?? "";
+				const match = rawUrl.match(SHARED_ICON_PATH);
+				if (!match) {
+					next();
+					return;
+				}
+				const [, dirName, rawSubpath] = match;
+				const dirRoot = resolve(webPublicDir, dirName);
+				let decodedSubpath: string;
+				try {
+					decodedSubpath = decodeURIComponent(rawSubpath);
+				} catch {
+					next();
+					return;
+				}
+				const targetFile = resolve(dirRoot, decodedSubpath);
+				if (!targetFile.startsWith(`${dirRoot}${sep}`) || !existsSync(targetFile) || !statSync(targetFile).isFile()) {
+					next();
+					return;
+				}
+				const contentType = ICON_MIME_BY_EXT[extname(targetFile).toLowerCase()];
+				if (contentType) res.setHeader("Content-Type", contentType);
+				res.end(readFileSync(targetFile));
+			});
+		},
+		closeBundle() {
+			for (const dirName of SHARED_ICON_DIRS) {
+				const srcDir = resolve(webPublicDir, dirName);
+				if (!existsSync(srcDir)) continue;
+				cpSync(srcDir, resolve(outDir, dirName), { recursive: true });
+			}
+		},
+	};
+}
 
 export default defineConfig({
 	// Relative base so the site works under any sub-path (GitHub Pages project
 	// sites, S3 prefixes, etc.).
 	base: "./",
+	define: resolveBuildInfo(repoRoot),
 	optimizeDeps: {
-		// The main app's vite config discovers pi-web-ui statically (it lives
-		// inside that app's root), so highlight.js etc. get prebundled with
-		// CJS→ESM interop. Here pi-web-ui is only reached through the @inno-web
-		// source alias at runtime, which the dep scanner doesn't follow — raw
-		// mini-lit then imports raw highlight.js/lib (CJS) and crashes with
-		// "does not provide an export named 'default'". Force-prebundle it.
-		// mini-lit is served raw (excluded below, so the marked patch transform
-		// applies), and its CodeBlock.js deep-imports these CJS subpaths — they
-		// must each be prebundled with interop or dev mode crashes with
-		// "does not provide an export named 'default'".
-		include: [
-			"@earendil-works/pi-web-ui",
-			"highlight.js",
-			"highlight.js/lib/core",
-			"highlight.js/lib/languages/bash",
-			"highlight.js/lib/languages/css",
-			"highlight.js/lib/languages/javascript",
-			"highlight.js/lib/languages/json",
-			"highlight.js/lib/languages/python",
-			"highlight.js/lib/languages/sql",
-			"highlight.js/lib/languages/typescript",
-			"highlight.js/lib/languages/xml",
-		],
-		exclude: ["@mariozechner/mini-lit", "@silurus/ooxml"],
+		exclude: SHARED_OPTIMIZE_DEPS_EXCLUDE,
 	},
 	resolve: {
 		alias: {
@@ -47,11 +82,11 @@ export default defineConfig({
 		},
 	},
 	plugins: [
-		stubLmStudioPlugin,
-		patchMiniLitMarkedPlugin,
+		...createOfficeCompatPlugins(),
 		react(),
-		linkKatexFontsPlugin(monoRoot),
+		zodRootAliasPlugin(webDir),
 		tailwindcss(),
+		shareProductIconsPlugin(),
 	],
 	server: {
 		port: 5174,
@@ -73,9 +108,6 @@ export default defineConfig({
 						id.includes("/node_modules/scheduler/")
 					) {
 						return "react-vendor";
-					}
-					if (id.includes("/node_modules/@earendil-works/pi-web-ui/")) {
-						return "pi-web-ui";
 					}
 					if (id.includes("/node_modules/katex/")) {
 						return "katex";

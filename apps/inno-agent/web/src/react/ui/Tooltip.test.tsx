@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import { act, cleanup, fireEvent, render as rawRender, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { renderWithTooltipProvider as render } from "../test-utils.js";
@@ -23,6 +25,20 @@ describe("Tooltip focus restoration", () => {
 });
 
 describe("Tooltip portal", () => {
+	it("keeps body-portaled hints above the context panel and dialog overlays", () => {
+		const source = (file: string) => readFileSync(path.resolve(import.meta.dirname, file), "utf8");
+		const css = source("../../styles/ui-overlays.css");
+		const tooltipZ = Number(css.match(/\.inno-tooltip-content\s*\{[^}]*z-index:\s*(\d+)/)?.[1]);
+		const panelZ = Number(source("../chat/ContextUsage.tsx").match(/inno-context-panel[^"]*z-\[(\d+)\]/)?.[1]);
+		const dialogLayers = [...source("Dialog.tsx").matchAll(/inno-dialog-overlay[^"]*z-\[(\d+)\]/g)];
+		expect(dialogLayers.length).toBeGreaterThan(0);
+		expect(tooltipZ).toBeGreaterThan(Math.max(panelZ, ...dialogLayers.map((match) => Number(match[1]))));
+
+		render(<Tooltip label="Token count" open><span>5%</span></Tooltip>);
+		const content = screen.getByRole("tooltip").closest(".inno-tooltip-content");
+		expect(content?.className).not.toMatch(/\bz-(?:\[|\d|auto)/);
+	});
+
 	it.each(["light", "dark"])("renders at the dialog root in %s", (theme) => {
 		document.documentElement.dataset.theme = theme;
 		render(<dialog open aria-label="Workspace settings">
@@ -121,5 +137,52 @@ describe("Tooltip sensitivity tiers and truncation", () => {
 		} finally {
 			document.body.removeAttribute("data-window-layout-resizing");
 		}
+	});
+
+	it("resets open state when disabled toggles true while hoverable so it does not reopen on re-enable", async () => {
+		const { rerender } = render(
+			<Tooltip label="Preview" hoverable disabled={false}>
+				<button type="button">Session row</button>
+			</Tooltip>,
+		);
+		const trigger = screen.getByRole("button", { name: "Session row" });
+		fireEvent.keyDown(document, { key: "Tab" });
+		act(() => trigger.focus());
+		expect(await screen.findByRole("tooltip")).toBeTruthy();
+
+		// Leave while hoverable (open stays true until disabled resets it).
+		fireEvent.pointerLeave(trigger);
+		rerender(
+			<Tooltip label="Preview" hoverable disabled>
+				<button type="button">Session row</button>
+			</Tooltip>,
+		);
+		expect(screen.queryByRole("tooltip")).toBeNull();
+
+		// Re-enabling must keep the tooltip closed until the user interacts again.
+		rerender(
+			<Tooltip label="Preview" hoverable disabled={false}>
+				<button type="button">Session row</button>
+			</Tooltip>,
+		);
+		expect(screen.queryByRole("tooltip")).toBeNull();
+	});
+
+	it("keeps non-hoverable tooltips pointer-transparent while hoverable tooltips remain interactive", async () => {
+		const { rerender } = render(
+			<Tooltip label="Copy">
+				<button type="button">Copy</button>
+			</Tooltip>,
+		);
+		fireEvent.keyDown(document, { key: "Tab" });
+		act(() => screen.getByRole("button", { name: "Copy" }).focus());
+		expect((await screen.findByRole("tooltip")).className).toContain("pointer-events-none");
+
+		rerender(
+			<Tooltip label="Preview" hoverable>
+				<button type="button">Copy</button>
+			</Tooltip>,
+		);
+		expect((await screen.findByRole("tooltip")).className).not.toContain("pointer-events-none");
 	});
 });

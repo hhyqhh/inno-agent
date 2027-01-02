@@ -1,6 +1,9 @@
-import type { IncomingMessage as HttpReq, ServerResponse } from "node:http";
-import { getSupportedThinkingLevels } from "@earendil-works/pi-ai";
+import { clampThinkingLevel, getSupportedThinkingLevels } from "@earendil-works/pi-ai";
 import type { Model, ModelThinkingLevel } from "@earendil-works/pi-ai";
+import { honoJson, type HttpApp, parseHonoValidatedBody } from "../hono-helpers.js";
+import { JsonObjectSchema } from "../route-schemas.js";
+import { getAgentExecutor } from "../../agent/executor.js";
+import { DEFAULT_OCR_BASE_URL } from "../../agent/ocr-tools.js";
 import { getAvailableModels, getSessionIfInitialized } from "../../agent/pi-runner.js";
 import { writePermissionPolicyConfigAsync } from "../../agent/permission-system-config.js";
 import {
@@ -14,12 +17,16 @@ import {
 } from "../../agent/web-access-config.js";
 import {
 	isCodemodeEnabled,
+	isCodemodeReadOnly,
 	isComputerUseEnabled,
 	normalizeContentHubConfig,
+	normalizePromptAssistConfig,
 	normalizeSmartInputConfig,
 	type InnoConfig,
 	type InnoModelConfig,
+	type InnoPromptAssistConfig,
 	type InnoSmartInputConfig,
+	type PermissionPolicyMode,
 } from "../../config.js";
 import { logger } from "../../logger.js";
 import {
@@ -30,12 +37,9 @@ import {
 } from "../../agent/literature-review-config.js";
 import type { RuntimePaths } from "../../runtime.js";
 import { resolveThinkingSpec, thinkingLabel, type ThinkingLabel, type ThinkingLevel } from "../../shared/model-thinking-catalog.js";
-import { manualThinkingLevelMap } from "../../shared/thinking-settings.js";
+import { DEFAULT_CHAT_THINKING_LEVEL, manualThinkingLevelMapFor, resolveChatThinkingLevel } from "../../shared/thinking-settings.js";
+import { assertSafeProbeUrl, sameHttpOrigin } from "../../utils/network-safety.js";
 import type { ConfigStore } from "../config-store.js";
-import { json, readBody } from "../http-helpers.js";
-import { handleFontRoutes } from "./fonts.js";
-import { handleSettingsProviderRoutes } from "./settings-providers.js";
-import { handleSettingsUiRoutes } from "./settings-ui.js";
 
 /**
  * Server state the settings routes touch. All config reads and serialized writes
@@ -53,7 +57,9 @@ export interface SettingsRouteContext {
 }
 
 function maskSecret(value: string | undefined): string {
-	return value ? `****${value.slice(-4)}` : "";
+	if (!value) return "";
+	// Avoid echoing short secrets back verbatim after the mask prefix.
+	return value.length <= 4 ? "****" : `****${value.slice(-4)}`;
 }
 
 function providerModelToRuntimeModel(model: InnoModelConfig, provider: string, baseUrl: string, api?: string) {
@@ -81,12 +87,12 @@ function providerModelToRuntimeModel(model: InnoModelConfig, provider: string, b
  * display name differs from the level itself.
  */
 function describeThinkingLevels(
-	model: { id: string; reasoning: boolean; thinkingLevel?: ModelThinkingLevel },
+	model: { id: string; reasoning: boolean; thinkingLevel?: ModelThinkingLevel; chatThinkingLevel?: ModelThinkingLevel },
 	target: { baseUrl?: string; api?: string },
 	runtimeModel?: Model<any>,
 ): { thinkingLevels: ThinkingLevel[]; thinkingLabels: Partial<Record<ThinkingLevel, ThinkingLabel>> } {
 	const spec = resolveThinkingSpec(model.id, target);
-	const map = runtimeModel?.thinkingLevelMap ?? spec?.map ?? manualThinkingLevelMap(model.thinkingLevel);
+	const map = runtimeModel?.thinkingLevelMap ?? spec?.map ?? manualThinkingLevelMapFor(model);
 	const levels = getSupportedThinkingLevels(runtimeModel ?? ({ reasoning: model.reasoning, thinkingLevelMap: map } as Model<any>));
 	const thinkingLabels: Partial<Record<ThinkingLevel, ThinkingLabel>> = {};
 	for (const level of levels) {
@@ -100,10 +106,27 @@ export async function buildSafeSettings(config: InnoConfig) {
 	// Settings are available while Agent extensions are still initializing.
 	const session = getSessionIfInitialized();
 	const currentModel = session?.model;
-	const configuredModels = Object.entries(config.providers).flatMap(([providerId, providerConfig]) =>
+	const rawConfiguredModels = Object.entries(config.providers).flatMap(([providerId, providerConfig]) =>
 		providerConfig.models.map((model) => providerModelToRuntimeModel(model, providerId, providerConfig.baseUrl, providerConfig.api)),
 	);
-	// Pin configured models to their config.providers order so cold-start
+	const modelRank = new Map<string, number>();
+	config.ui?.modelOrder?.forEach((key, index) => {
+		if (!modelRank.has(key)) modelRank.set(key, index);
+	});
+	// Respect user-defined cross-provider modelOrder first, then fall back to
+	// config.providers insertion order so picker and settings stay aligned.
+	const configuredModels = modelRank.size > 0
+		? rawConfiguredModels
+			.map((model, index) => ({ model, index, rank: modelRank.get(`${model.provider}:${model.id}`) }))
+			.sort((a, b) => {
+				if (a.rank !== undefined && b.rank !== undefined) return a.rank - b.rank;
+				if (a.rank !== undefined) return -1;
+				if (b.rank !== undefined) return 1;
+				return a.index - b.index;
+			})
+			.map((entry) => entry.model)
+		: rawConfiguredModels;
+	// Pin configured models to configuredModels order so cold-start
 	// fallback (configuredModels) and post-init registry reads (getAvailableModels)
 	// never reorder the model picker mid-session.
 	const configuredOrder = new Map<string, number>();
@@ -125,7 +148,9 @@ export async function buildSafeSettings(config: InnoConfig) {
 		const configured = config.providers[model.provider]?.models.find((m) => m.id === model.id);
 		return {
 			id: model.id,
-			name: model.name,
+			// Prefer the configured display name from config.json so renamed models
+			// cannot appear stale in the composer if the runtime registry lags.
+			name: configured?.name || model.name,
 			provider: model.provider,
 			reasoning: model.reasoning,
 			thinkingLevel: configured?.thinkingLevel,
@@ -148,13 +173,43 @@ export async function buildSafeSettings(config: InnoConfig) {
 			currentModel &&
 			config.providers[currentModel.provider]?.models.some((m) => m.id === currentModel.id),
 	);
+	const effectiveDefaultProvider = hasConfigDefault ? (runtimeMatchesConfigured ? currentModel!.provider : config.defaultProvider) : "";
+	const effectiveDefaultModel = hasConfigDefault ? (runtimeMatchesConfigured ? currentModel!.id : config.defaultModel) : "";
+	let activeThinkingLevel: ModelThinkingLevel | undefined;
+	if (hasConfigDefault) {
+		if (session) {
+			activeThinkingLevel = session.thinkingLevel;
+		} else {
+			// In worker-pool mode Master has no local AgentSession; mirror the
+			// worker's effective startup/switch level (clamped DEFAULT_CHAT_THINKING_LEVEL)
+			// so unconfigured reasoning models match what the worker actually runs.
+			const defaultProviderConfig = config.providers[effectiveDefaultProvider];
+			const defaultModelConfig = defaultProviderConfig?.models.find((m) => m.id === effectiveDefaultModel);
+			if (defaultModelConfig?.reasoning) {
+				const configuredLevel = resolveChatThinkingLevel(config, {
+					provider: effectiveDefaultProvider,
+					id: effectiveDefaultModel,
+				});
+				if (configuredLevel !== undefined) {
+					activeThinkingLevel = configuredLevel;
+				} else {
+					const spec = resolveThinkingSpec(defaultModelConfig.id, defaultProviderConfig);
+					const map = spec?.map ?? manualThinkingLevelMapFor(defaultModelConfig);
+					activeThinkingLevel = clampThinkingLevel(
+						{ reasoning: true, thinkingLevelMap: map } as Model<any>,
+						DEFAULT_CHAT_THINKING_LEVEL,
+					);
+				}
+			}
+		}
+	}
 
 	return {
 		...config,
-		defaultProvider: hasConfigDefault ? (runtimeMatchesConfigured ? currentModel!.provider : config.defaultProvider) : "",
-		defaultModel: hasConfigDefault ? (runtimeMatchesConfigured ? currentModel!.id : config.defaultModel) : "",
-		// The level the running session is at, for display before any level is chosen.
-		activeThinkingLevel: hasConfigDefault ? session?.thinkingLevel : undefined,
+		defaultProvider: effectiveDefaultProvider,
+		defaultModel: effectiveDefaultModel,
+		// The level the running session (or worker-pool target) uses before a per-model level is chosen.
+		activeThinkingLevel,
 		configuredModels,
 		availableModels,
 		providers: Object.fromEntries(
@@ -198,42 +253,26 @@ export async function buildSafeSettings(config: InnoConfig) {
 		},
 		codemode: {
 			enabled: isCodemodeEnabled(config),
+			readOnly: isCodemodeReadOnly(config),
 		},
 		smartCompact: await getSmartCompactSettingsViewAsync(config),
 		// Overrides the raw config block so embedding/Semantic Scholar secrets
 		// are never exposed by the top-level spread above.
 		literatureReview: getLiteratureReviewSettingsView(config),
+		executionMode: getAgentExecutor().mode,
 	};
 }
 
-/**
- * /api/settings* and /api/version* route domain. Delegates fonts, provider/model
- * management, and UI preferences to dedicated sub-route modules while owning
- * general settings, channels, memory, plugins/permissions, and integrations.
- */
-export async function handleSettingsRoutes(
-	req: HttpReq,
-	res: ServerResponse,
-	method: string,
-	url: string,
-	ctx: SettingsRouteContext,
-): Promise<boolean> {
-	if (await handleFontRoutes(res, method, url)) return true;
-
+export function registerSettingsRoutes(app: HttpApp, ctx: SettingsRouteContext) {
 	const { paths, configStore } = ctx;
-	const subRouteDeps = { configStore, buildSafeSettings };
 
-	if (method === "GET" && url === "/api/settings") {
-		json(res, 200, await buildSafeSettings(configStore.get()));
-		return true;
-	}
-
-	if (await handleSettingsProviderRoutes(req, res, method, url, subRouteDeps)) return true;
-	if (await handleSettingsUiRoutes(req, res, method, url, subRouteDeps)) return true;
+	app.get("/api/settings", async (c) => {
+		return honoJson(c, 200, await buildSafeSettings(configStore.get()));
+	});
 
 	// --- Channels Settings ---
-	if (method === "PUT" && url === "/api/settings/channels") {
-		const body = (await readBody(req)) as Record<string, unknown>;
+	app.put("/api/settings/channels", async (c) => {
+		const body = await parseHonoValidatedBody(c, JsonObjectSchema);
 		let updatedConfig: InnoConfig;
 		try {
 			updatedConfig = await configStore.mutate((current) => {
@@ -251,6 +290,7 @@ export async function handleSettingsRoutes(
 						};
 					}
 				}
+				let sidecarOriginChanged = false;
 				if (body.channels && typeof body.channels === "object") {
 					const channels = body.channels as Record<string, unknown>;
 					const nextChannels: Record<string, unknown> = { ...(current.channels ?? {}) };
@@ -258,31 +298,44 @@ export async function handleSettingsRoutes(
 						const ch = channels[name];
 						if (ch && typeof ch === "object") {
 							const chObj = ch as Record<string, unknown>;
+							const prevSidecarUrl = (nextChannels[name] as { sidecarBaseUrl?: string } | undefined)?.sidecarBaseUrl?.trim() ?? "";
+							let nextSidecarUrl: string | undefined;
+							if (typeof chObj.sidecarBaseUrl === "string") {
+								const trimmed = chObj.sidecarBaseUrl.trim();
+								if (trimmed) assertSafeProbeUrl(trimmed, `${name}.sidecarBaseUrl`);
+								if (trimmed && (!prevSidecarUrl || !sameHttpOrigin(prevSidecarUrl, trimmed))) {
+									sidecarOriginChanged = true;
+								}
+								nextSidecarUrl = trimmed;
+							}
 							nextChannels[name] = {
 								...(nextChannels[name] as object ?? {}),
 								enabled: typeof chObj.enabled === "boolean" ? chObj.enabled : false,
 								...(typeof chObj.personalOnly === "boolean" ? { personalOnly: chObj.personalOnly } : {}),
 								...(Array.isArray(chObj.allowedUserIds) ? { allowedUserIds: chObj.allowedUserIds.filter((v: unknown) => typeof v === "string") } : {}),
 								...(typeof chObj.mode === "string" ? { mode: chObj.mode } : {}),
-								...(typeof chObj.sidecarBaseUrl === "string" ? { sidecarBaseUrl: chObj.sidecarBaseUrl.trim() } : {}),
+								...(nextSidecarUrl !== undefined ? { sidecarBaseUrl: nextSidecarUrl } : {}),
 							};
 						}
 					}
 					next.channels = nextChannels as InnoConfig["channels"];
 				}
-				if (body.bridge && typeof body.bridge === "object") {
-					const bridgeBody = body.bridge as Record<string, unknown>;
-					const token = typeof bridgeBody.token === "string" ? bridgeBody.token.trim() : "";
-					if (token && !token.startsWith("****")) {
-						next.bridge = { token };
-					}
+				const incomingBridgeToken = body.bridge && typeof body.bridge === "object"
+					&& typeof (body.bridge as Record<string, unknown>).token === "string"
+					? ((body.bridge as Record<string, unknown>).token as string).trim()
+					: "";
+				const hasFreshBridgeToken = Boolean(incomingBridgeToken && !incomingBridgeToken.startsWith("****"));
+				if (sidecarOriginChanged && current.bridge?.token && !hasFreshBridgeToken) {
+					throw new Error("修改 sidecarBaseUrl 目标地址时请重新填写 Bridge Token，防止既有凭据跨域泄露");
+				}
+				if (hasFreshBridgeToken) {
+					next.bridge = { token: incomingBridgeToken };
 				}
 				return next;
 			});
 		} catch (err) {
 			logger.warn({ err }, "failed to update channel settings");
-			json(res, 400, { error: err instanceof Error ? err.message : String(err) });
-			return true;
+			return honoJson(c, 400, { error: err instanceof Error ? err.message : String(err) });
 		}
 
 		// Hot-reload all channels (Feishu, QQ, WeChat, bridge token) so
@@ -297,22 +350,19 @@ export async function handleSettingsRoutes(
 			logger.warn({ err }, "channels hot-reload failed");
 		}
 
-		json(res, 200, await buildSafeSettings(updatedConfig));
-		return true;
-	}
+		return honoJson(c, 200, await buildSafeSettings(updatedConfig));
+	});
 
 	// --- Memory Settings (L3 cross-conversation recall toggle) ---
-	if (method === "PUT" && url === "/api/settings/memory") {
-		const body = (await readBody(req)) as Record<string, unknown>;
+	app.put("/api/settings/memory", async (c) => {
+		const body = await parseHonoValidatedBody(c, JsonObjectSchema);
 		const keys = ["l1Enabled", "l2Enabled", "l3Enabled"] as const;
 		if (keys.every((k) => typeof body[k] !== "boolean")) {
-			json(res, 400, { error: "Provide at least one of l1Enabled / l2Enabled / l3Enabled (boolean)" });
-			return true;
+			return honoJson(c, 400, { error: "Provide at least one of l1Enabled / l2Enabled / l3Enabled (boolean)" });
 		}
 		for (const k of keys) {
 			if (body[k] !== undefined && typeof body[k] !== "boolean") {
-				json(res, 400, { error: `${k} must be a boolean` });
-				return true;
+				return honoJson(c, 400, { error: `${k} must be a boolean` });
 			}
 		}
 		const updatedConfig = await configStore.mutate((current) => {
@@ -326,51 +376,71 @@ export async function handleSettingsRoutes(
 				},
 			};
 		});
-		json(res, 200, await buildSafeSettings(updatedConfig));
-		return true;
-	}
+		return honoJson(c, 200, await buildSafeSettings(updatedConfig));
+	});
 
-	if (method === "PUT" && url === "/api/settings/computer-use") {
-		const body = (await readBody(req)) as Record<string, unknown>;
+	app.put("/api/settings/computer-use", async (c) => {
+		const body = await parseHonoValidatedBody(c, JsonObjectSchema);
 		if (typeof body.enabled !== "boolean") {
-			json(res, 400, { error: "enabled must be a boolean" });
-			return true;
+			return honoJson(c, 400, { error: "enabled must be a boolean" });
 		}
 		const updatedConfig = await configStore.mutate((current) => ({
 			...current,
 			plugins: { ...current.plugins, computerUse: { enabled: body.enabled as boolean } },
 		}));
-		json(res, 200, await buildSafeSettings(updatedConfig));
-		return true;
-	}
+		return honoJson(c, 200, await buildSafeSettings(updatedConfig));
+	});
 
-	if (method === "PUT" && url === "/api/settings/codemode") {
-		const body = (await readBody(req)) as Record<string, unknown>;
+	app.put("/api/settings/subagents", async (c) => {
+		const body = await parseHonoValidatedBody(c, JsonObjectSchema);
 		if (typeof body.enabled !== "boolean") {
-			json(res, 400, { error: "enabled must be a boolean" });
-			return true;
+			return honoJson(c, 400, { error: "enabled must be a boolean" });
 		}
 		const updatedConfig = await configStore.mutate((current) => ({
 			...current,
-			plugins: { ...current.plugins, codemode: { enabled: body.enabled as boolean } },
+			subagents: { enabled: body.enabled as boolean },
 		}));
-		json(res, 200, await buildSafeSettings(updatedConfig));
-		return true;
-	}
+		return honoJson(c, 200, await buildSafeSettings(updatedConfig));
+	});
 
-	if (method === "PUT" && url === "/api/settings/smart-compact") {
-		const body = (await readBody(req)) as Record<string, unknown>;
+	app.put("/api/settings/codemode", async (c) => {
+		const body = await parseHonoValidatedBody(c, JsonObjectSchema);
+		const hasEnabled = body.enabled !== undefined;
+		const hasReadOnly = body.readOnly !== undefined;
+		if (!hasEnabled && !hasReadOnly) {
+			return honoJson(c, 400, { error: "Provide enabled (boolean) or readOnly (boolean)" });
+		}
+		if (hasEnabled && typeof body.enabled !== "boolean") {
+			return honoJson(c, 400, { error: "enabled must be a boolean" });
+		}
+		if (hasReadOnly && typeof body.readOnly !== "boolean") {
+			return honoJson(c, 400, { error: "readOnly must be a boolean" });
+		}
+		// Spread existing codemode settings so toggling enabled never wipes readOnly (and vice versa).
+		const updatedConfig = await configStore.mutate((current) => ({
+			...current,
+			plugins: {
+				...current.plugins,
+				codemode: {
+					...current.plugins?.codemode,
+					...(hasEnabled ? { enabled: body.enabled as boolean } : {}),
+					...(hasReadOnly ? { readOnly: body.readOnly as boolean } : {}),
+				},
+			},
+		}));
+		return honoJson(c, 200, await buildSafeSettings(updatedConfig));
+	});
+
+	app.put("/api/settings/smart-compact", async (c) => {
+		const body = await parseHonoValidatedBody(c, JsonObjectSchema);
 		if (body.enabled === undefined && body.preset === undefined) {
-			json(res, 400, { error: "Provide enabled (boolean) or preset (150k, 300k, 500k)" });
-			return true;
+			return honoJson(c, 400, { error: "Provide enabled (boolean) or preset (150k, 300k, 500k)" });
 		}
 		if (body.enabled !== undefined && typeof body.enabled !== "boolean") {
-			json(res, 400, { error: "enabled must be a boolean" });
-			return true;
+			return honoJson(c, 400, { error: "enabled must be a boolean" });
 		}
 		if (body.preset !== undefined && !isSmartCompactPreset(body.preset)) {
-			json(res, 400, { error: "preset must be one of: 150k, 300k, 500k" });
-			return true;
+			return honoJson(c, 400, { error: "preset must be one of: 150k, 300k, 500k" });
 		}
 		let updatedConfig = configStore.get();
 		try {
@@ -386,63 +456,74 @@ export async function handleSettingsRoutes(
 			}
 		} catch (err) {
 			logger.warn({ err }, "failed to update Smart Compact settings");
-			json(res, 500, { error: "Failed to update Smart Compact settings" });
-			return true;
+			return honoJson(c, 500, { error: "Failed to update Smart Compact settings" });
 		}
-		json(res, 200, await buildSafeSettings(updatedConfig));
-		return true;
-	}
+		return honoJson(c, 200, await buildSafeSettings(updatedConfig));
+	});
 
-	if (method === "PUT" && url === "/api/settings/permissions") {
-		const body = (await readBody(req)) as Record<string, unknown>;
+	app.put("/api/settings/permissions", async (c) => {
+		const body = await parseHonoValidatedBody(c, JsonObjectSchema);
+		const hasEnabled = body.enabled !== undefined;
+		const hasMode = body.mode !== undefined;
+		if (!hasEnabled && !hasMode) {
+			return honoJson(c, 400, { error: "Provide enabled (boolean) or mode (default, auto, yolo)" });
+		}
+		if (hasEnabled && typeof body.enabled !== "boolean") {
+			return honoJson(c, 400, { error: "enabled must be a boolean" });
+		}
 		const mode = body.mode;
-		if (mode !== "default" && mode !== "auto" && mode !== "yolo") {
-			json(res, 400, { error: "mode must be one of: default, auto, yolo" });
-			return true;
+		if (hasMode && mode !== "default" && mode !== "auto" && mode !== "yolo") {
+			return honoJson(c, 400, { error: "mode must be one of: default, auto, yolo" });
 		}
-		const updatedConfig = await configStore.mutate((current) => ({
-			...current,
-			plugins: {
-				...current.plugins,
-				permissionSystem: { ...current.plugins?.permissionSystem, mode },
-			},
-		}));
+		const selectedMode = hasMode ? mode as PermissionPolicyMode : undefined;
+		let updatedConfig: InnoConfig;
 		try {
-			await writePermissionPolicyConfigAsync(paths.configDir, mode);
-		} catch (err) {
-			logger.warn({ err }, "failed to write permission policy config");
-			json(res, 500, { error: "Failed to write permission policy config" });
-			return true;
+			updatedConfig = await configStore.mutate((current) => ({
+				...current,
+				plugins: {
+					...current.plugins,
+					permissionSystem: {
+						...current.plugins?.permissionSystem,
+						...(hasEnabled ? { enabled: body.enabled as boolean } : {}),
+						...(selectedMode ? { mode: selectedMode } : {}),
+					},
+				},
+			}), selectedMode ? () => writePermissionPolicyConfigAsync(paths.configDir, selectedMode) : undefined);
+		} catch {
+			logger.warn("Failed to commit permission settings");
+			return honoJson(c, 500, { error: "Failed to write permission policy config" });
 		}
-		ctx.scheduleSkillsReload();
-		json(res, 200, await buildSafeSettings(updatedConfig));
-		return true;
-	}
+		if (selectedMode) ctx.scheduleSkillsReload();
+		return honoJson(c, 200, await buildSafeSettings(updatedConfig));
+	});
 
-	if (method === "PUT" && url === "/api/settings/smart-input") {
-		const body = (await readBody(req)) as Record<string, unknown>;
+	app.put("/api/settings/smart-input", async (c) => {
+		const body = await parseHonoValidatedBody(c, JsonObjectSchema);
 		const next = normalizeSmartInputConfig(body as Partial<InnoSmartInputConfig>);
 		const updatedConfig = await configStore.mutate((current) => ({ ...current, smartInput: next }));
-		json(res, 200, await buildSafeSettings(updatedConfig));
-		return true;
-	}
+		return honoJson(c, 200, await buildSafeSettings(updatedConfig));
+	});
 
-	if (method === "PUT" && url === "/api/settings/mcp") {
-		const body = (await readBody(req)) as Record<string, unknown>;
+	app.put("/api/settings/prompt-assist", async (c) => {
+		const body = await parseHonoValidatedBody(c, JsonObjectSchema);
+		const next = normalizePromptAssistConfig(body as Partial<InnoPromptAssistConfig>);
+		const updatedConfig = await configStore.mutate((current) => ({ ...current, promptAssist: next }));
+		return honoJson(c, 200, await buildSafeSettings(updatedConfig));
+	});
+
+	app.put("/api/settings/mcp", async (c) => {
+		const body = await parseHonoValidatedBody(c, JsonObjectSchema);
 		if (typeof body.enabled !== "boolean") {
-			json(res, 400, { error: "enabled must be a boolean" });
-			return true;
+			return honoJson(c, 400, { error: "enabled must be a boolean" });
 		}
 		const updatedConfig = await configStore.mutate((current) => ({ ...current, mcp: { enabled: body.enabled as boolean } }));
-		json(res, 200, await buildSafeSettings(updatedConfig));
-		return true;
-	}
+		return honoJson(c, 200, await buildSafeSettings(updatedConfig));
+	});
 
-	if (method === "PUT" && url === "/api/settings/github") {
-		const body = (await readBody(req)) as Record<string, unknown>;
+	app.put("/api/settings/github", async (c) => {
+		const body = await parseHonoValidatedBody(c, JsonObjectSchema);
 		if (typeof body.token !== "string") {
-			json(res, 400, { error: "Missing token (string)" });
-			return true;
+			return honoJson(c, 400, { error: "Missing token (string)" });
 		}
 		const incoming = body.token.trim();
 		const updatedConfig = await configStore.mutate((current) => {
@@ -450,120 +531,142 @@ export async function handleSettingsRoutes(
 			return { ...current, github: token ? { token } : undefined };
 		});
 		ctx.invalidateContentSource();
-		json(res, 200, await buildSafeSettings(updatedConfig));
-		return true;
-	}
+		return honoJson(c, 200, await buildSafeSettings(updatedConfig));
+	});
 
-	if (method === "PUT" && url === "/api/settings/ocr") {
-		const body = (await readBody(req)) as Record<string, unknown>;
+	app.put("/api/settings/ocr", async (c) => {
+		const body = await parseHonoValidatedBody(c, JsonObjectSchema);
 		if (typeof body.token !== "string") {
-			json(res, 400, { error: "Missing token (string)" });
-			return true;
+			return honoJson(c, 400, { error: "Missing token (string)" });
 		}
 		const incoming = body.token.trim();
+		const submittedBaseUrl = typeof body.baseUrl === "string" ? body.baseUrl.trim() : undefined;
+		if (submittedBaseUrl) {
+			try {
+				assertSafeProbeUrl(submittedBaseUrl, "OCR Base URL");
+			} catch (err) {
+				return honoJson(c, 400, { error: err instanceof Error ? err.message : String(err) });
+			}
+		}
 		const updatedConfig = await configStore.mutate((current) => {
-			const token = incoming.startsWith("****") ? (current.ocrApi?.token ?? "") : incoming;
+			const prevBaseUrl = current.ocrApi?.baseUrl?.trim() || DEFAULT_OCR_BASE_URL;
+			const nextBaseUrl = (submittedBaseUrl !== undefined ? submittedBaseUrl : current.ocrApi?.baseUrl?.trim()) || DEFAULT_OCR_BASE_URL;
+			// Only preserve masked OCR token when the normalized endpoint origin is unchanged.
+			const canPreserveToken = sameHttpOrigin(prevBaseUrl, nextBaseUrl);
+			const token = incoming.startsWith("****")
+				? (canPreserveToken ? (current.ocrApi?.token ?? "") : "")
+				: incoming;
 			const model = typeof body.model === "string" ? body.model.trim() : current.ocrApi?.model;
-			const baseUrl = typeof body.baseUrl === "string" ? body.baseUrl.trim() : current.ocrApi?.baseUrl;
+			const storedBaseUrl = submittedBaseUrl !== undefined ? submittedBaseUrl : current.ocrApi?.baseUrl;
 			return {
 				...current,
 				ocrApi: !token
 					? undefined
-					: { token, model: model || undefined, baseUrl: baseUrl || undefined },
+					: { token, model: model || undefined, baseUrl: storedBaseUrl || undefined },
 			};
 		});
-		json(res, 200, await buildSafeSettings(updatedConfig));
-		return true;
-	}
+		return honoJson(c, 200, await buildSafeSettings(updatedConfig));
+	});
 
-	if (method === "PUT" && url === "/api/settings/tavily") {
-		const body = (await readBody(req)) as Record<string, unknown>;
+	app.put("/api/settings/tavily", async (c) => {
+		const body = await parseHonoValidatedBody(c, JsonObjectSchema);
 		if (typeof body.apiKey !== "string") {
-			json(res, 400, { error: "Missing apiKey (string)" });
-			return true;
+			return honoJson(c, 400, { error: "Missing apiKey (string)" });
 		}
 		const incoming = body.apiKey.trim();
 		const updatedConfig = await configStore.mutate((current) => {
 			const apiKey = incoming.startsWith("****") ? (current.tavily?.apiKey ?? "") : incoming;
 			return { ...current, tavily: apiKey ? { apiKey } : undefined };
 		});
-		json(res, 200, await buildSafeSettings(updatedConfig));
-		return true;
-	}
+		return honoJson(c, 200, await buildSafeSettings(updatedConfig));
+	});
 
-	// --- Literature review settings. Extension registration is restart-scoped;
-	// model and embedding changes therefore take effect on the next restart. ---
-	if (method === "POST" && url === "/api/settings/literature-review/test") {
-		const body = (await readBody(req)) as LiteratureReviewSettingsPatch;
+	// --- Literature review settings. Extension registration reloads on new
+	// worker sessions in `worker-pool` mode or after restart in `in-process` mode. ---
+	app.post("/api/settings/literature-review/test", async (c) => {
+		const body = await parseHonoValidatedBody(c, JsonObjectSchema) as LiteratureReviewSettingsPatch;
 		try {
-			json(res, 200, await probeLiteratureReviewConnections(configStore.get(), body));
+			return honoJson(c, 200, await probeLiteratureReviewConnections(configStore.get(), body));
 		} catch (err) {
-			json(res, 400, { error: err instanceof Error ? err.message : String(err) });
+			return honoJson(c, 400, { error: err instanceof Error ? err.message : String(err) });
 		}
-		return true;
-	}
+	});
 
-	if (method === "PUT" && url === "/api/settings/literature-review") {
-		const body = (await readBody(req)) as LiteratureReviewSettingsPatch;
+	app.put("/api/settings/literature-review", async (c) => {
+		const body = await parseHonoValidatedBody(c, JsonObjectSchema) as LiteratureReviewSettingsPatch;
 		try {
 			const updatedConfig = await configStore.mutate((current) => applyLiteratureReviewSettingsPatch(current, body));
-			json(res, 200, getLiteratureReviewSettingsView(updatedConfig));
+			return honoJson(c, 200, getLiteratureReviewSettingsView(updatedConfig));
 		} catch (err) {
-			json(res, 400, { error: err instanceof Error ? err.message : String(err) });
+			return honoJson(c, 400, { error: err instanceof Error ? err.message : String(err) });
 		}
-		return true;
-	}
+	});
 
 	// --- Web research settings (pi-web-access providers: web_research / source_check / fetch_content) ---
-	if (method === "GET" && url === "/api/settings/web-access") {
-		json(res, 200, await getWebAccessSettingsViewAsync(paths.configDir));
-		return true;
-	}
+	app.get("/api/settings/web-access", async (c) => {
+		return honoJson(c, 200, await getWebAccessSettingsViewAsync(paths.configDir));
+	});
 
-	if (method === "PUT" && url === "/api/settings/web-access") {
-		const body = (await readBody(req)) as Record<string, unknown>;
+	app.put("/api/settings/web-access", async (c) => {
+		const body = await parseHonoValidatedBody(c, JsonObjectSchema);
 		if (body.provider !== undefined && typeof body.provider !== "string") {
-			json(res, 400, { error: "provider must be a string" });
-			return true;
+			return honoJson(c, 400, { error: "provider must be a string" });
 		}
 		if (body.values !== undefined && (typeof body.values !== "object" || body.values === null || Array.isArray(body.values))) {
-			json(res, 400, { error: "values must be an object keyed by provider id" });
-			return true;
+			return honoJson(c, 400, { error: "values must be an object keyed by provider id" });
 		}
-		const view = await updateWebAccessSettingsAsync(paths.configDir, {
-			provider: body.provider as string | undefined,
-			values: body.values as Record<string, string> | undefined,
-		});
-		json(res, 200, view);
-		return true;
-	}
+		try {
+			const view = await updateWebAccessSettingsAsync(paths.configDir, {
+				provider: body.provider as string | undefined,
+				values: body.values as Record<string, string> | undefined,
+			});
+			return honoJson(c, 200, view);
+		} catch (err) {
+			return honoJson(c, 400, { error: err instanceof Error ? err.message : String(err) });
+		}
+	});
 
-	if (method === "PUT" && url === "/api/settings/content-hub") {
-		const body = (await readBody(req)) as Record<string, unknown>;
-		const updatedConfig = await configStore.mutate((current) => {
-			const prevHub = current.contentHub ?? normalizeContentHubConfig(undefined, current.github?.token);
-			const str = (key: string, fallback: string): string =>
-				typeof body[key] === "string" ? (body[key] as string).trim() : fallback;
-			const incomingToken = typeof body.token === "string" ? body.token.trim() : "";
-			const token = incomingToken.startsWith("****") ? prevHub.token : incomingToken;
-			return {
-				...current,
-				contentHub: normalizeContentHubConfig({
-					type: body.type === "bundle" ? "bundle" : "github",
-					owner: str("owner", prevHub.owner),
-					repo: str("repo", prevHub.repo),
-					ref: str("ref", prevHub.ref),
-					skillsPath: str("skillsPath", prevHub.skillsPath),
-					presetsPath: str("presetsPath", prevHub.presetsPath),
-					baseUrl: str("baseUrl", prevHub.baseUrl),
-					token,
-				}),
-			};
-		});
+	app.put("/api/settings/content-hub", async (c) => {
+		const body = await parseHonoValidatedBody(c, JsonObjectSchema);
+		let updatedConfig: InnoConfig;
+		try {
+			updatedConfig = await configStore.mutate((current) => {
+				const prevHub = current.contentHub ?? normalizeContentHubConfig(undefined, current.github?.token);
+				const str = (key: string, fallback: string): string =>
+					typeof body[key] === "string" ? (body[key] as string).trim() : fallback;
+				const nextType = body.type === "bundle" ? "bundle" : "github";
+				const nextBaseUrl = str("baseUrl", prevHub.baseUrl);
+				if (nextType === "bundle" && nextBaseUrl) {
+					assertSafeProbeUrl(nextBaseUrl, "contentHub.baseUrl");
+				}
+				const incomingToken = typeof body.token === "string" ? body.token.trim() : "";
+				// Only preserve a masked token when the transport type and target origin
+				// are unchanged; switching github -> bundle or changing bundle baseUrl
+				// origin must never carry over an existing PAT or hub token.
+				const canPreserveToken =
+					prevHub.type === nextType
+					&& (nextType === "github" || sameHttpOrigin(prevHub.baseUrl, nextBaseUrl));
+				const token = incomingToken.startsWith("****")
+					? (canPreserveToken ? prevHub.token : "")
+					: incomingToken;
+				return {
+					...current,
+					contentHub: normalizeContentHubConfig({
+						type: nextType,
+						owner: str("owner", prevHub.owner),
+						repo: str("repo", prevHub.repo),
+						ref: str("ref", prevHub.ref),
+						skillsPath: str("skillsPath", prevHub.skillsPath),
+						presetsPath: str("presetsPath", prevHub.presetsPath),
+						baseUrl: nextBaseUrl,
+						token,
+					}),
+				};
+			});
+		} catch (err) {
+			return honoJson(c, 400, { error: err instanceof Error ? err.message : String(err) });
+		}
 		ctx.invalidateContentSource();
-		json(res, 200, await buildSafeSettings(updatedConfig));
-		return true;
-	}
-
-	return false;
+		return honoJson(c, 200, await buildSafeSettings(updatedConfig));
+	});
 }

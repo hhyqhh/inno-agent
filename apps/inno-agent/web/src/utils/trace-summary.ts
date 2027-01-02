@@ -10,7 +10,7 @@ import type { ChatTraceStep } from "../types/chat.js";
  * names and arguments.
  */
 
-export type TraceGroup =
+type TraceGroup =
 	| "read"
 	| "search"
 	| "research"
@@ -71,7 +71,15 @@ const DESCRIPTORS: Record<string, ToolDescriptor> = {
 	parse_document: { group: "read", action: "read", icon: "read", objectFields: PATH_FIELDS },
 	ocr_image: { group: "read", action: "read", icon: "read", objectFields: PATH_FIELDS },
 	todo: { group: "plan", action: "todo", icon: "plan", objectFields: [] },
-	subagent: { group: "collab", action: "subtask", icon: "collab", objectFields: ["description", "agent", "task"] },
+	subagent: { group: "collab", action: "subtask", icon: "collab", objectFields: ["label", "description", "agent", "task"] },
+	subagent_agents: { group: "collab", action: "subtask", icon: "collab", objectFields: ["search", "agent"] },
+	subagent_status: { group: "collab", action: "subtask", icon: "collab", objectFields: ["id"] },
+	subagent_steer: { group: "collab", action: "subtask", icon: "collab", objectFields: ["id"] },
+	subagent_resume: { group: "collab", action: "subtask", icon: "collab", objectFields: ["id"] },
+	subagent_stop: { group: "collab", action: "subtask", icon: "collab", objectFields: ["childId"] },
+	subagent_wait: { group: "collab", action: "subtask", icon: "collab", objectFields: ["id"] },
+	subagent_reply: { group: "collab", action: "subtask", icon: "collab", objectFields: ["to"] },
+	subagent_workflow: { group: "collab", action: "subtask", icon: "collab", objectFields: ["name", "file"] },
 	office_create_document: { group: "modify", action: "create", icon: "modify", objectFields: PATH_FIELDS },
 	office_edit_document: { group: "modify", action: "edit", icon: "modify", objectFields: PATH_FIELDS },
 	office_open_document: { group: "read", action: "open", icon: "read", objectFields: PATH_FIELDS },
@@ -93,7 +101,7 @@ function descriptorFor(toolName: string | undefined): { descriptor: ToolDescript
 }
 
 /** Icon for a single step, shared by single rows and the merged line. */
-export function traceIconKind(step: ChatTraceStep): TraceIconKind {
+export function traceIconKind(step: Pick<ChatTraceStep, "kind" | "toolName">): TraceIconKind {
 	if (step.kind === "thinking") return "thinking";
 	if (step.kind === "skill") return "skill";
 	if (step.kind === "tool") return descriptorFor(step.toolName).descriptor.icon;
@@ -289,6 +297,113 @@ export function summarizeTraceRun(steps: ChatTraceStep[], t: TFunction): TraceRu
 	return { text: noTopicOf(ranked[0]), icon };
 }
 
+type ExpandedCountBucket = "explore" | "command" | "modify" | "record" | "other";
+
+const EXPANDED_BUCKET_ORDER: readonly ExpandedCountBucket[] = [
+	"explore",
+	"command",
+	"modify",
+	"record",
+	"other",
+];
+
+const EXPANDED_BUCKET_FALLBACKS: Record<"running" | "closed", Record<ExpandedCountBucket, string>> = {
+	running: {
+		explore: "查阅 {{count}} 项",
+		command: "执行 {{count}} 命令",
+		modify: "修改 {{count}} 文件",
+		record: "记录 {{count}} 项",
+		other: "处理 {{count}} 项",
+	},
+	closed: {
+		explore: "已查阅 {{count}} 项",
+		command: "已执行 {{count}} 命令",
+		modify: "已修改 {{count}} 文件",
+		record: "已记录 {{count}} 项",
+		other: "已处理 {{count}} 项",
+	},
+};
+
+function expandedBucketFor(atom: TraceAtom): ExpandedCountBucket {
+	switch (atom.group) {
+		case "read":
+		case "search":
+		case "research":
+		case "diagnostics":
+			return "explore";
+		case "command":
+			return "command";
+		case "modify":
+			return "modify";
+		case "record":
+			return "record";
+		default:
+			return "other";
+	}
+}
+
+function normalizedModifyPathKey(step: ChatTraceStep): string | undefined {
+	const args = parseArgs(step);
+	if (!args) return undefined;
+	for (const key of PATH_FIELDS) {
+		const value = args[key];
+		if (typeof value !== "string") continue;
+		const trimmed = value.trim();
+		if (!trimmed || trimmed.includes("\n")) continue;
+		return trimmed.replace(/\\/g, "/").replace(/\/+/g, "/").replace(/^\.\//, "");
+	}
+	return undefined;
+}
+
+/**
+ * Compact ZCode-aligned count summary for `TraceRunRow` headers, choosing tense
+ * strictly from structural closure (`closed: false` while the tail group is
+ * still live, `closed: true` once bounded by prose/another row or turn end):
+ * - running: `查阅 3 项, 执行 2 命令`
+ * - closed:  `已查阅 3 项, 已执行 2 命令`
+ * Deduplicates modified file paths when available; falls back to
+ * `summarizeTraceRun` when the run contains only thinking steps.
+ */
+export function summarizeExpandedTraceRun(
+	steps: ChatTraceStep[],
+	t: TFunction,
+	options: { closed?: boolean } = {},
+): TraceRunSummary {
+	const atoms: Array<{ atom: TraceAtom; step: ChatTraceStep }> = [];
+	for (const step of steps) {
+		const atom = atomFor(step);
+		if (atom) atoms.push({ atom, step });
+	}
+	if (!atoms.length) return summarizeTraceRun(steps, t);
+	const icon = dominantIcon(steps, atoms.map((entry) => entry.atom));
+	const counts = new Map<ExpandedCountBucket, number>();
+	const modifiedPaths = new Set<string>();
+	let unpathedModifyCount = 0;
+
+	for (const { atom, step } of atoms) {
+		const bucket = expandedBucketFor(atom);
+		if (bucket === "modify") {
+			const pathKey = normalizedModifyPathKey(step);
+			if (pathKey) modifiedPaths.add(pathKey);
+			else unpathedModifyCount += 1;
+			continue;
+		}
+		counts.set(bucket, (counts.get(bucket) ?? 0) + 1);
+	}
+	const modifyCount = modifiedPaths.size + unpathedModifyCount;
+	if (modifyCount > 0) counts.set("modify", modifyCount);
+
+	const tense = options.closed === false ? "running" : "closed";
+	const parts: string[] = [];
+	for (const bucket of EXPANDED_BUCKET_ORDER) {
+		const count = counts.get(bucket);
+		if (!count) continue;
+		parts.push(t(`chat.trace.summary.expanded.${tense}.${bucket}`, EXPANDED_BUCKET_FALLBACKS[tense][bucket], { count }));
+	}
+	const separator = t("chat.trace.summary.expanded.separator", ", ");
+	return { text: parts.join(separator), icon };
+}
+
 // --- Folding ----------------------------------------------------------------
 
 export interface IndexedTraceStep {
@@ -341,12 +456,18 @@ export function foldTraceFlow(flow: IndexedTraceStep[], isTurnRunning: boolean, 
 	return items;
 }
 
-/** `5m44s`, `1s`, `42s`, `1h5m`. Same in every locale, like WorkBuddy. */
-export function formatCompactDuration(durationMs: number): string {
+/** Format compact duration (`5m44s` / `42s` in English; `5 分 44 秒` / `42 秒` in Chinese). */
+export function formatCompactDuration(durationMs: number, locale?: string): string {
 	const totalSeconds = Math.max(1, Math.round(durationMs / 1_000));
 	const hours = Math.floor(totalSeconds / 3_600);
 	const minutes = Math.floor((totalSeconds % 3_600) / 60);
 	const seconds = totalSeconds % 60;
+	const isZh = typeof locale === "string" && locale.toLowerCase().startsWith("zh");
+	if (isZh) {
+		if (hours > 0) return minutes ? `${hours} 小时 ${minutes} 分` : `${hours} 小时`;
+		if (minutes > 0) return seconds ? `${minutes} 分 ${seconds} 秒` : `${minutes} 分`;
+		return `${seconds} 秒`;
+	}
 	if (hours > 0) return minutes ? `${hours}h${minutes}m` : `${hours}h`;
 	if (minutes > 0) return seconds ? `${minutes}m${seconds}s` : `${minutes}m`;
 	return `${seconds}s`;

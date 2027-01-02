@@ -62,7 +62,7 @@ export function SlashCommandPalette({ entries, activeIndex, query, side = "top",
 	let lastGroup: SlashPaletteEntry["group"] | null = null;
 	return (
 		<PopoverContent
-			className="inno-slash-palette"
+			className="inno-slash-palette flex w-[var(--radix-popover-trigger-width)] max-w-[var(--radix-popover-content-available-width)] max-h-[min(240px,var(--radix-popover-content-available-height))] flex-col overflow-hidden"
 			side={side}
 			avoidCollisions={false}
 			collisionPadding={{ top: 24, right: 8, bottom: 8, left: 8 }}
@@ -73,7 +73,7 @@ export function SlashCommandPalette({ entries, activeIndex, query, side = "top",
 			role="listbox"
 			aria-label={t("chat.slashPalette.ariaLabel")}
 		>
-			<div ref={listRef} className="inno-slash-palette-list py-1">
+			<div ref={listRef} className="inno-slash-palette-list min-h-0 flex-1 overflow-y-auto py-1">
 				{entries.length === 0 ? (
 					<div className="px-3 py-2 text-xs text-[var(--inno-text-muted)]">
 						{t("chat.slashPalette.empty", { query })}
@@ -85,7 +85,7 @@ export function SlashCommandPalette({ entries, activeIndex, query, side = "top",
 						return (
 							<div key={entry.key}>
 								{showGroupHeader ? (
-									<div className="px-3 pb-0.5 pt-1.5 text-[length:var(--inno-font-size-2xs)] font-medium uppercase tracking-wide text-[var(--inno-text-subtle)]">
+									<div className="px-3 pb-0.5 pt-1.5 text-[length:var(--inno-font-size-micro)] font-medium uppercase tracking-wide text-[var(--inno-text-subtle)]">
 										{entry.group === "app" ? t("chat.slashPalette.appGroup") : t("chat.slashPalette.agentGroup")}
 									</div>
 								) : null}
@@ -93,9 +93,9 @@ export function SlashCommandPalette({ entries, activeIndex, query, side = "top",
 									role="option"
 									aria-selected={index === activeIndex}
 									data-active={index === activeIndex}
-									className={`inno-slash-command-option ${
+									className={`inno-slash-command-option min-h-8 rounded-md px-2 py-[7px] text-xs ${
 										index === activeIndex
-										? "is-selected"
+											? "is-selected"
 											: ""
 									}`}
 									onMouseEnter={() => {

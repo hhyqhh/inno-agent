@@ -1,9 +1,10 @@
 import { useMemo } from "react";
+import { useTranslation } from "react-i18next";
 import type { CheckInHistoryDay } from "../../../../src/shared/checkin-contract.js";
 import { Tooltip } from "../ui/index.js";
 
 export type CheckInRange = "7d" | "30d" | "1y";
-export type CheckInFilterMode = "all" | "checkin";
+type CheckInFilterMode = "all" | "checkin";
 
 interface CheckInHeatmapProps {
 	today: string;
@@ -22,8 +23,7 @@ interface GridCell {
 	level: 0 | 1 | 2 | 3 | 4;
 }
 
-const WEEKDAY_LABELS = ["周一", "周二", "周三", "周四", "周五", "周六", "周日"];
-const SHORT_WEEKDAYS = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"];
+const WEEKDAY_ORDER = [1, 2, 3, 4, 5, 6, 0] as const;
 
 function parseDateKey(key: string): Date {
 	const [y, m, d] = key.split("-").map(Number);
@@ -98,6 +98,7 @@ export function CheckInHeatmap({
 	historyByDate,
 	onSelectDate,
 }: CheckInHeatmapProps) {
+	const { t } = useTranslation();
 	const todayDate = useMemo(() => parseDateKey(today), [today]);
 
 	const yearWeeks = useMemo(() => {
@@ -197,7 +198,7 @@ export function CheckInHeatmap({
 						>
 							<div className="flex w-full items-center justify-between">
 								<span className="text-xs font-medium text-[var(--inno-text)]">
-									{isToday ? "今天" : SHORT_WEEKDAYS[cell.date.getDay()]}
+									{isToday ? "今天" : t(`jobs.weekdays.${cell.date.getDay()}`)}
 								</span>
 								<span className={`h-2.5 w-2.5 rounded-[3px] ${cellLevelStyle(cell.level)}`} />
 							</div>
@@ -220,8 +221,8 @@ export function CheckInHeatmap({
 		return (
 			<div>
 				<div className="mb-1.5 grid grid-cols-7 gap-1.5 text-center text-xs text-[var(--inno-text-subtle)] select-none">
-					{WEEKDAY_LABELS.map((label) => (
-						<span key={label}>{label}</span>
+					{WEEKDAY_ORDER.map((day) => (
+						<span key={day}>{t(`jobs.weekdays.${day}`)}</span>
 					))}
 				</div>
 				<div className="grid grid-cols-7 gap-1.5">
@@ -256,6 +257,7 @@ export function CheckInHeatmap({
 	}
 
 	let lastMonth = -1;
+	let lastLabelIdx = -3;
 	const yearGridStyle = { gridTemplateColumns: "repeat(52, minmax(11px, 1fr))" } as const;
 	return (
 		<div className="overflow-x-auto pb-1">
@@ -298,8 +300,15 @@ export function CheckInHeatmap({
 					<div className="grid flex-1 gap-[3px] text-xs text-[var(--inno-text-subtle)] select-none" style={yearGridStyle}>
 						{yearWeeks.map((col, wIdx) => {
 							const m = col[0].date.getMonth();
-							const show = m !== lastMonth && wIdx < 50;
-							if (show) lastMonth = m;
+							const isMonthStart = m !== lastMonth;
+							if (isMonthStart) lastMonth = m;
+							// Skip a leading partial month label when the next month begins within
+							// 3 columns so wide labels like "12月" cannot overlap the adjacent "1月".
+							const crowdedLeadingMonth = wIdx === 0 && (
+								yearWeeks[1]?.[0].date.getMonth() !== m || yearWeeks[2]?.[0].date.getMonth() !== m
+							);
+							const show = isMonthStart && !crowdedLeadingMonth && wIdx < 50 && wIdx - lastLabelIdx >= 3;
+							if (show) lastLabelIdx = wIdx;
 							return (
 								<div key={wIdx} className="overflow-visible whitespace-nowrap">
 									{show ? `${m + 1}月` : ""}

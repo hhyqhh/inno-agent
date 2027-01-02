@@ -1,5 +1,5 @@
-import { appStore, type WorkspaceMode } from "./app-store.js";
-import { settingsStore } from "./settings-store.js";
+import { useAppStore, type WorkspaceMode } from "./app-store.js";
+import { useSettingsStore } from "./settings-store.js";
 import {
 	CHAT_BASELINE_WIDTH,
 	getEffectiveWorkspaceWidth,
@@ -138,25 +138,22 @@ export async function ensureWindowForPanel(
 		onExpansionStart?: (plan: WindowExpansionPlan) => void;
 	} = {},
 ): Promise<PanelSpaceResult> {
-	const currentSidebarCollapsed = appStore.sidebarCollapsed;
-	const currentWorkspaceMode = appStore.workspaceMode;
-	const workspaceWidth = requestedWorkspaceWidth ?? appStore.workspaceWidth;
+	const appState = useAppStore.getState();
+	const currentSidebarCollapsed = appState.sidebarCollapsed;
+	const currentWorkspaceMode = appState.workspaceMode;
+	const workspaceWidth = requestedWorkspaceWidth ?? appState.workspaceWidth;
 	const workspaceMode = requestedWorkspaceMode ?? currentWorkspaceMode;
 	const isDesktop = Boolean(typeof window !== "undefined" && window.innoDesktop);
 	const leftWidth = getSidebarLayoutWidth(
 		currentSidebarCollapsed && side !== "left",
 		isDesktop,
-		appStore.sidebarWidth,
+		appState.sidebarWidth,
 	);
-	// In desktop mode the merged workspace panel sits inside the chat shell
-	// (right: 3px), so its actual width is effectiveWorkspaceWidth - 3px.
-	// Subtracting the same 3px inset when expanding for the right panel avoids
-	// over-expanding the window and shifting the centered chat slightly right
-	// once data-window-expanding="right" is cleared.
-	const desktopWorkspaceInset = isDesktop && side === "right" ? 3 : 0;
+	// Full-bleed split-pane desktop shells have zero outer gutter, so the
+	// merged workspace panel renders at its full effectiveWorkspaceWidth.
 	const rightWidth = currentWorkspaceMode === "collapsed" && side !== "right"
 		? 0
-		: Math.max(0, getEffectiveWorkspaceWidth(workspaceWidth, workspaceMode === "collapsed" ? "half" : workspaceMode) - desktopWorkspaceInset);
+		: Math.max(0, getEffectiveWorkspaceWidth(workspaceWidth, workspaceMode === "collapsed" ? "half" : workspaceMode));
 	const requiredWidth = CHAT_BASELINE_WIDTH + leftWidth + rightWidth;
 	const viewportWidth = typeof window === "undefined" ? requiredWidth : window.innerWidth;
 	// When opening the right workspace panel from a window narrower than
@@ -171,7 +168,7 @@ export async function ensureWindowForPanel(
 
 	// When the user prefers opening panels directly in narrow desktop windows,
 	// skip native window expansion and let callers fall back to overlay/full-width modes.
-	if (isDesktop && settingsStore.settings?.ui?.narrowWindowPanelMode === "direct") {
+	if (isDesktop && useSettingsStore.getState().settings?.ui?.narrowWindowPanelMode === "direct") {
 		return "unavailable";
 	}
 

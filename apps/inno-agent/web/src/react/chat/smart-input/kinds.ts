@@ -57,7 +57,7 @@ export function extensionOf(name: string): string {
 	return index === -1 ? "" : name.slice(index).toLowerCase();
 }
 
-export function kindFromExtension(ext: string): AttachmentFileKind {
+function kindFromExtension(ext: string): AttachmentFileKind {
 	return EXTENSION_KINDS[ext] ?? "file";
 }
 
@@ -77,7 +77,7 @@ export function kindFromRule(rule: Pick<SmartInputRule, "allExtensions" | "exten
  * meaningful, and the all-formats flag applies to every rule. Exclusions are
  * part of the identity because they change which files a bubble can receive.
  */
-export function ruleFormatKey(
+function ruleFormatKey(
 	rule: Pick<SmartInputRule, "allExtensions" | "extensions" | "excludeExtensions">,
 ): string {
 	const normalize = (values: string[] | undefined): string => Array.from(new Set(
@@ -99,7 +99,7 @@ export function sameRuleFormat(
 }
 
 /** true when `name`'s extension is in `extensions` (literal, dot-prefixed). */
-export function nameMatchesExtensions(name: string, extensions: string[]): boolean {
+function nameMatchesExtensions(name: string, extensions: string[]): boolean {
 	const ext = extensionOf(name);
 	return extensions.some((candidate) => {
 		const normalized = candidate.startsWith(".") ? candidate.toLowerCase() : `.${candidate.toLowerCase()}`;

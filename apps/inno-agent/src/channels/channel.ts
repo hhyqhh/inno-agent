@@ -1,5 +1,15 @@
-import type { IncomingMessage, PushTarget } from "./types.js";
+import { dirname, join } from "node:path";
+import type { ChannelName, IncomingMessage, PushTarget } from "./types.js";
 import { readJson, scheduleJsonUpdate } from "../storage/file-store.js";
+
+/** Authorization callback for explicit outbound `chatId` overrides outside the channel allowlist. */
+export type OutboundTargetAuthorizer = (details: {
+	toolName: "send_file_to_channel" | "create_scheduled_job";
+	channel: ChannelName;
+	chatId: string;
+}) => Promise<{ allowed: boolean; reason?: string }>;
+
+const MAX_AUTHORIZED_TARGETS_PER_CHANNEL = 256;
 
 /** Thrown when a channel cannot send files (e.g. WeChat iLink). */
 export class FileSendNotSupportedError extends Error {
@@ -9,7 +19,7 @@ export class FileSendNotSupportedError extends Error {
 	}
 }
 
-export type ChannelNotificationTone = "accent" | "success" | "warning" | "danger";
+type ChannelNotificationTone = "accent" | "success" | "warning" | "danger";
 
 export interface ChannelNotificationCard {
 	tone: ChannelNotificationTone;
@@ -85,13 +95,36 @@ export interface RealtimeChatChannel extends ChatChannel {
 export class ChannelRegistry {
 	private _channels = new Map<string, ChatChannel>();
 	private _defaultTargets = new Map<string, PushTarget>();
+	private _authorizedTargets = new Map<string, Set<string>>();
+	private authorizedTargetsPath?: string;
 
 	constructor(private defaultTargetsPath?: string) {
 		if (!defaultTargetsPath) return;
+		this.authorizedTargetsPath = join(dirname(defaultTargetsPath), "authorized-targets.json");
 		const targets = readJson<PushTarget[]>(defaultTargetsPath, []);
 		for (const target of targets) {
 			this._defaultTargets.set(target.channel, target);
+			this.addAuthorizedInMemory(target);
 		}
+		const authorized = readJson<PushTarget[]>(this.authorizedTargetsPath, []);
+		for (const target of authorized) {
+			if (target?.channel && target?.chatId) this.addAuthorizedInMemory(target);
+		}
+	}
+
+	private addAuthorizedInMemory(target: PushTarget): boolean {
+		let bucket = this._authorizedTargets.get(target.channel);
+		if (!bucket) {
+			bucket = new Set<string>();
+			this._authorizedTargets.set(target.channel, bucket);
+		}
+		if (bucket.has(target.chatId)) return false;
+		if (bucket.size >= MAX_AUTHORIZED_TARGETS_PER_CHANNEL) {
+			const oldest = bucket.values().next().value;
+			if (oldest !== undefined) bucket.delete(oldest);
+		}
+		bucket.add(target.chatId);
+		return true;
 	}
 
 	register(channel: ChatChannel): void {
@@ -110,8 +143,35 @@ export class ChannelRegistry {
 		return [...this._channels.values()];
 	}
 
+	/** Persist a verified inbound chatId in the outbound target allowlist. */
+	recordAuthorizedTarget(target: PushTarget): void {
+		const added = this.addAuthorizedInMemory(target);
+		if (added && this.authorizedTargetsPath) {
+			void scheduleJsonUpdate<PushTarget[]>(this.authorizedTargetsPath, [], (disk) => {
+				const list = Array.isArray(disk) ? disk.filter((entry) => !(entry.channel === target.channel && entry.chatId === target.chatId)) : [];
+				list.push(target);
+				// Bound per-channel persisted history to match in-memory cap.
+				const sameChannel = list.filter((entry) => entry.channel === target.channel);
+				if (sameChannel.length > MAX_AUTHORIZED_TARGETS_PER_CHANNEL) {
+					const dropCount = sameChannel.length - MAX_AUTHORIZED_TARGETS_PER_CHANNEL;
+					const dropSet = new Set(sameChannel.slice(0, dropCount).map((entry) => entry.chatId));
+					return list.filter((entry) => entry.channel !== target.channel || !dropSet.has(entry.chatId));
+				}
+				return list;
+			});
+		}
+	}
+
+	isAuthorizedTarget(channelName: string, chatId: string): boolean {
+		const trimmed = chatId.trim();
+		if (!trimmed) return false;
+		if (this._defaultTargets.get(channelName)?.chatId === trimmed) return true;
+		return this._authorizedTargets.get(channelName)?.has(trimmed) === true;
+	}
+
 	setDefaultTarget(target: PushTarget): void {
 		this._defaultTargets.set(target.channel, target);
+		this.recordAuthorizedTarget(target);
 		if (this.defaultTargetsPath) {
 			void scheduleJsonUpdate<PushTarget[]>(this.defaultTargetsPath, [], (disk) => {
 				const filtered = Array.isArray(disk) ? disk.filter((entry) => entry.channel !== target.channel) : [];

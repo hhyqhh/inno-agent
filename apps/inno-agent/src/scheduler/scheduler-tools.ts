@@ -1,19 +1,15 @@
-import { defineTool, type ToolDefinition } from "@earendil-works/pi-coding-agent";
-import { Type } from "typebox";
-
-// pi-ai@1.7+ StringEnum returns @earendil-works/pi-schema Schema<T> instead of TypeBox TUnsafe<T>,
-// which breaks TypeBox Static<> inference inside Type.Object(). Keep a TypeBox-typed helper.
-const StringEnum = <T extends readonly string[]>(
-	values: T,
-	options?: { description?: string; default?: T[number] },
-) => Type.Unsafe<T[number]>({ type: "string", enum: [...values], ...options });
+import { StringEnum } from "@earendil-works/pi-ai";
+import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
+import { bool, opt, str } from "@earendil-works/pi-schema";
+import { defineInnoTool, toolObj } from "../shared/define-inno-tool.js";
 import { JobStore } from "./job-store.js";
 import type { ScheduledJob } from "./types.js";
-import type { ChannelRegistry } from "../channels/channel.js";
+import type { ChannelRegistry, OutboundTargetAuthorizer } from "../channels/channel.js";
+import type { ChannelName } from "../channels/types.js";
 import { validateCron } from "./cron-utils.js";
 import { isLearningJob, type CheckInStorePort } from "../shared/checkin-contract.js";
 
-export interface ScheduledJobRunOutcome {
+interface ScheduledJobRunOutcome {
 	jobId: string;
 	success: boolean;
 	output?: string;
@@ -56,19 +52,43 @@ export function registerDeferredRunHooks(hooks: DeferredRunHooks): void {
 	registeredDeferredHooks = hooks;
 }
 
+const SCHEDULER_NAMESPACE = {
+	name: "scheduler",
+	description: "Create, list, update, delete, and run scheduled learning jobs and reminders",
+} as const;
+const MAX_SCHEDULED_JOB_OUTPUT_CHARS = 16_000;
+
+export interface SchedulerToolsOptions {
+	/** Resolve the calling session's IM channel preference (e.g. from `StateDb.session_channels`). */
+	resolveSessionChannel?: () => ChannelName | undefined;
+	/** Optional interactive approval callback for explicit chatIds outside the verified allowlist. */
+	authorizeOutboundTarget?: OutboundTargetAuthorizer;
+}
+
 /**
  * Create scheduler tools that allow the agent to manage scheduled jobs.
  * Works in both CLI and server contexts.
  */
-export function createSchedulerTools(jobStore: JobStore, channelRegistry?: ChannelRegistry, checkInStore?: CheckInStorePort): ToolDefinition[] {
-	const createJobTool = defineTool({
+export function createSchedulerTools(
+	jobStore: JobStore,
+	channelRegistry?: ChannelRegistry,
+	checkInStore?: CheckInStorePort,
+	options?: SchedulerToolsOptions,
+): ToolDefinition[] {
+	const createJobTool = defineInnoTool({
 		name: "create_scheduled_job",
 		label: "Create Scheduled Job",
+		exposure: "deferred",
+		namespace: SCHEDULER_NAMESPACE,
+		annotations: { readOnly: false, idempotent: false },
 		description:
-			"创建一个定时任务。用户说「每天晚上9点提醒我复习」「每天提醒我打卡」或「设置一个每周总结」时调用。check_in_reminder 会在用户当天已完成全部学习计划后自动跳过提醒，学习打卡本身由今日学习任务的成功执行自动完成。cron 表达式示例：'0 21 * * *' 表示每天21:00，'0 9 * * 1' 表示每周一9:00。",
-		parameters: Type.Object({
-			name: Type.String({ description: "任务名称" }),
-			cron: Type.String({ description: "Cron 表达式，如 '0 21 * * *'" }),
+			"创建一个定时任务。用户说「每天晚上9点提醒我复习」「每天提醒我打卡」或「设置一个每周总结」时调用。" +
+			"channel 规则：push_reminder 必须指定 channel；check_in_reminder 会在今日学习计划全部完成后自动跳过提醒（打卡由学习任务完成自动记录），未指定 channel 时保留为站内提醒。" +
+			"渠道选择顺序：用户自然语言指定 > 消息带 `[消息来源渠道: ...]` > 来源为 web/cli 且未指定时调用 ask_user_question 询问已启用的渠道（支持 feishu/qq/wechat/wecom）。" +
+			"cron 表达式示例：'0 21 * * *' 表示每天21:00，'0 9 * * 1' 表示每周一9:00。",
+		parameters: toolObj({
+			name: str({ description: "任务名称" }),
+			cron: str({ description: "Cron 表达式，如 '0 21 * * *'" }),
 			taskType: StringEnum([
 				"daily_review",
 				"weekly_summary",
@@ -78,11 +98,11 @@ export function createSchedulerTools(jobStore: JobStore, channelRegistry?: Chann
 				"push_reminder",
 				"custom_prompt",
 			] as const, { description: "任务类型" }),
-			prompt: Type.String({ description: "执行时发送给 agent 的提示词" }),
-			channel: Type.Optional(StringEnum(["feishu", "qq", "wechat", "wecom"] as const, {
+			prompt: str({ description: "执行时发送给 agent 的提示词" }),
+			channel: opt(StringEnum(["feishu", "qq", "wechat", "wecom"] as const, {
 				description: "结果推送的频道（可选）",
 			})),
-			chatId: Type.Optional(Type.String({ description: "推送目标的 chat_id（可选）" })),
+			chatId: opt(str({ description: "推送目标的 chat_id（可选）" })),
 		}),
 		async execute(_toolCallId, params) {
 			const cronCheck = validateCron(params.cron);
@@ -95,16 +115,35 @@ export function createSchedulerTools(jobStore: JobStore, channelRegistry?: Chann
 					details: { error: "invalid_cron" } as Record<string, unknown>,
 				};
 			}
-			if (params.channel && !channelRegistry?.get(params.channel)) {
+			const inferredChannel = !params.channel && params.taskType === "push_reminder"
+				? options?.resolveSessionChannel?.()
+				: undefined;
+			const resolvedChannel = params.channel ?? (inferredChannel && channelRegistry?.get(inferredChannel) ? inferredChannel : undefined);
+			if (resolvedChannel && !channelRegistry?.get(resolvedChannel)) {
 				return {
 					content: [{
 						type: "text" as const,
-						text: `频道「${params.channel}」尚未注册（用户未启用该 channel）。请提示用户先在设置里启用并配置 ${params.channel}，或者把任务改为不指定 channel（仅站内提醒）。`,
+						text: `频道「${resolvedChannel}」尚未注册（用户未启用该 channel）。请提示用户先在设置里启用并配置 ${resolvedChannel}，或者把任务改为不指定 channel（仅站内提醒）。`,
 					}],
-					details: { error: "channel_not_registered", channel: params.channel } as Record<string, unknown>,
+					details: { error: "channel_not_registered", channel: resolvedChannel } as Record<string, unknown>,
 				};
 			}
-			const defaultTarget = params.channel ? channelRegistry?.getDefaultTarget(params.channel) : undefined;
+			const explicitChatId = params.chatId?.trim();
+			if (resolvedChannel && explicitChatId && !channelRegistry?.isAuthorizedTarget(resolvedChannel, explicitChatId)) {
+				const approval = options?.authorizeOutboundTarget
+					? await options.authorizeOutboundTarget({ toolName: "create_scheduled_job", channel: resolvedChannel, chatId: explicitChatId })
+					: { allowed: false, reason: "该 chatId 不在已验证的历史入站会话白名单中，且当前会话不支持交互审批。" };
+				if (!approval.allowed) {
+					return {
+						content: [{
+							type: "text" as const,
+							text: approval.reason || `目标会话「${explicitChatId}」不在「${resolvedChannel}」已授权白名单内，已拒绝创建推送任务。请先从该会话发送一条消息以完成授权，或在 Web 会话中审批。`,
+						}],
+						details: { error: "unauthorized_target", channel: resolvedChannel, chatId: explicitChatId } as Record<string, unknown>,
+					};
+				}
+			}
+			const defaultTarget = resolvedChannel ? channelRegistry?.getDefaultTarget(resolvedChannel) : undefined;
 			const job = await jobStore.createAsync({
 				name: params.name,
 				cron: params.cron,
@@ -112,9 +151,9 @@ export function createSchedulerTools(jobStore: JobStore, channelRegistry?: Chann
 				enabled: true,
 				taskType: params.taskType,
 				prompt: params.prompt,
-				channel: params.channel,
-				target: params.channel && params.chatId
-					? { channel: params.channel, chatId: params.chatId }
+				channel: resolvedChannel,
+				target: resolvedChannel && explicitChatId
+					? { channel: resolvedChannel, chatId: explicitChatId }
 					: defaultTarget,
 			});
 
@@ -128,11 +167,14 @@ export function createSchedulerTools(jobStore: JobStore, channelRegistry?: Chann
 		},
 	});
 
-	const listJobsTool = defineTool({
+	const listJobsTool = defineInnoTool({
 		name: "list_scheduled_jobs",
 		label: "List Scheduled Jobs",
+		exposure: "deferred",
+		namespace: SCHEDULER_NAMESPACE,
+		annotations: { readOnly: true, idempotent: true },
 		description: "列出所有定时任务。用户问「我有哪些定时任务」或「查看定时任务」时调用。",
-		parameters: Type.Object({}),
+		parameters: toolObj({}),
 		async execute() {
 			const jobs = await jobStore.listAsync();
 			if (jobs.length === 0) {
@@ -153,16 +195,19 @@ export function createSchedulerTools(jobStore: JobStore, channelRegistry?: Chann
 		},
 	});
 
-	const updateJobTool = defineTool({
+	const updateJobTool = defineInnoTool({
 		name: "update_scheduled_job",
 		label: "Update Scheduled Job",
+		exposure: "deferred",
+		namespace: SCHEDULER_NAMESPACE,
+		annotations: { readOnly: false, idempotent: true },
 		description: "更新或禁用一个定时任务。可以修改名称、cron、启用状态、提示词等。",
-		parameters: Type.Object({
-			id: Type.String({ description: "任务 ID" }),
-			name: Type.Optional(Type.String({ description: "新名称" })),
-			cron: Type.Optional(Type.String({ description: "新 Cron 表达式" })),
-			enabled: Type.Optional(Type.Boolean({ description: "是否启用" })),
-			prompt: Type.Optional(Type.String({ description: "新提示词" })),
+		parameters: toolObj({
+			id: str({ description: "任务 ID" }),
+			name: opt(str({ description: "新名称" })),
+			cron: opt(str({ description: "新 Cron 表达式" })),
+			enabled: opt(bool({ description: "是否启用" })),
+			prompt: opt(str({ description: "新提示词" })),
 		}),
 		async execute(_toolCallId, params) {
 			const { id, ...patch } = params;
@@ -195,12 +240,15 @@ export function createSchedulerTools(jobStore: JobStore, channelRegistry?: Chann
 		},
 	});
 
-	const deleteJobTool = defineTool({
+	const deleteJobTool = defineInnoTool({
 		name: "delete_scheduled_job",
 		label: "Delete Scheduled Job",
+		exposure: "deferred",
+		namespace: SCHEDULER_NAMESPACE,
+		annotations: { readOnly: false, idempotent: true, destructive: true },
 		description: "删除一个定时任务。",
-		parameters: Type.Object({
-			id: Type.String({ description: "要删除的任务 ID" }),
+		parameters: toolObj({
+			id: str({ description: "要删除的任务 ID" }),
 		}),
 		async execute(_toolCallId, params) {
 			const deleted = await jobStore.deleteAsync(params.id);
@@ -215,13 +263,16 @@ export function createSchedulerTools(jobStore: JobStore, channelRegistry?: Chann
 		},
 	});
 
-	const runJobTool = defineTool({
+	const runJobTool = defineInnoTool({
 		name: "run_scheduled_job",
 		label: "Run Scheduled Job",
+		exposure: "deferred",
+		namespace: SCHEDULER_NAMESPACE,
+		annotations: { readOnly: false, idempotent: false, external: true },
 		description:
 			"立即执行一个定时任务。当用户说「执行那个复习任务」或「现在就运行每日总结」时调用。执行 job 中定义的 prompt 并返回结果。",
-		parameters: Type.Object({
-			id: Type.String({ description: "要执行的任务 ID" }),
+		parameters: toolObj({
+			id: str({ description: "要执行的任务 ID" }),
 		}),
 		async execute(_toolCallId, params) {
 			const job = jobStore.get(params.id);
@@ -252,12 +303,21 @@ export function createSchedulerTools(jobStore: JobStore, channelRegistry?: Chann
 			}
 
 			const occurrenceId = isLearningJob(job) && checkInStore
-				? checkInStore.resolveOccurrence(job.id)?.occurrenceId
+				? (await (checkInStore.resolveOccurrenceAsync
+					? checkInStore.resolveOccurrenceAsync(job.id)
+					: Promise.resolve(checkInStore.resolveOccurrence(job.id))))?.occurrenceId
 				: undefined;
 			let claimed = false;
 			if (occurrenceId && checkInStore) {
 				registeredDeferredHooks?.cancelDeferredRun(occurrenceId);
-				if (registeredDeferredHooks?.isDeferredExecuting(occurrenceId) || !checkInStore.claimOccurrence(occurrenceId)) {
+				const ok = checkInStore.claimOccurrenceAsync
+					? await checkInStore.claimOccurrenceAsync(occurrenceId)
+					: checkInStore.claimOccurrence(occurrenceId);
+				if (registeredDeferredHooks?.isDeferredExecuting(occurrenceId) || !ok) {
+					if (ok) {
+						if (checkInStore.releaseOccurrenceClaimAsync) await checkInStore.releaseOccurrenceClaimAsync(occurrenceId);
+						else checkInStore.releaseOccurrenceClaim(occurrenceId);
+					}
 					return {
 						content: [{
 							type: "text" as const,
@@ -279,19 +339,30 @@ export function createSchedulerTools(jobStore: JobStore, channelRegistry?: Chann
 					checkInStore,
 					occurrenceId ? { occurrenceId } : undefined,
 				);
-				if (claimed && !result.success) checkInStore?.releaseOccurrenceClaim(occurrenceId!);
+				if (claimed && !result.success) {
+					if (checkInStore?.releaseOccurrenceClaimAsync) await checkInStore.releaseOccurrenceClaimAsync(occurrenceId!);
+					else checkInStore?.releaseOccurrenceClaim(occurrenceId!);
+				}
 			} catch (err) {
-				if (claimed) checkInStore?.releaseOccurrenceClaim(occurrenceId!);
+				if (claimed) {
+					if (checkInStore?.releaseOccurrenceClaimAsync) await checkInStore.releaseOccurrenceClaimAsync(occurrenceId!);
+					else checkInStore?.releaseOccurrenceClaim(occurrenceId!);
+				}
 				throw err;
 			}
+			const rawOutput = result.output ?? "";
+			const outputTruncated = rawOutput.length > MAX_SCHEDULED_JOB_OUTPUT_CHARS;
+			const displayedOutput = outputTruncated
+				? `${rawOutput.slice(0, MAX_SCHEDULED_JOB_OUTPUT_CHARS)}\n\n[定时任务输出已截断：原始 ${rawOutput.length} 字符，已保留前 ${MAX_SCHEDULED_JOB_OUTPUT_CHARS} 字符]`
+				: rawOutput;
 			return {
 				content: [{
 					type: "text" as const,
 					text: result.success
-						? `任务「${job.name}」已执行完成。\nRun: ${result.runId}\n${result.pushedToChannel ? `已推送到: ${result.pushedToChannel}\n` : ""}\n输出：\n${result.output ?? ""}`
+						? `任务「${job.name}」已执行完成。\nRun: ${result.runId}\n${result.pushedToChannel ? `已推送到: ${result.pushedToChannel}\n` : ""}\n输出：\n${displayedOutput}`
 						: `任务「${job.name}」执行失败。\nRun: ${result.runId}\n错误：${result.error}`,
 				}],
-				details: { ...result } as Record<string, unknown>,
+				details: { ...result, ...(outputTruncated ? { outputTruncated: true } : {}) } as Record<string, unknown>,
 			};
 		},
 	});

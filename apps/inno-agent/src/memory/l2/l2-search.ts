@@ -16,6 +16,7 @@
  * and keeps ranking logic out of SQL.
  */
 
+import { segmentForFts } from "../l3/sqlite-store.js";
 import { buildAliasIndex, extractOutgoingLinks, pageStem } from "./wiki-links.js";
 import { OVERVIEW_PATH } from "./wiki-graph.js";
 import type { L2IndexStore, L2PageMeta } from "./l2-index-store.js";
@@ -24,6 +25,27 @@ import type { L2IndexStore, L2PageMeta } from "./l2-index-store.js";
 const RANK_DECAY_K = 60;
 const LEX_CANDIDATES = 30;
 const GRAPH_SEEDS = 8;
+/**
+ * Minimum IDF-weighted query token coverage required for a lexical hit to enter
+ * ranking/graph expansion on multi-token queries. Blocks OR-matched false
+ * positives that only hit generic words (e.g. "基础"/"类型") while missing all
+ * domain-specific query terms.
+ * - 2-token queries require >= 0.50 so matching only the more-common token
+ *   (e.g. "基础" in "Python 基础") cannot pass when the rarer token misses.
+ * - 3-token queries require >= 0.35.
+ * - 4+ token queries allow >= 0.22 to accommodate CJK cross-word bigram artifacts.
+ */
+function minLexicalIdfCoverage(queryTokenCount: number): number {
+	if (queryTokenCount <= 1) return 0;
+	if (queryTokenCount === 2) return 0.5;
+	if (queryTokenCount === 3) return 0.35;
+	return 0.22;
+}
+/**
+ * Cap pure-graph (zero lexical hit) neighbors relative to the strongest lexical
+ * seed so high-degree hub pages can never outrank direct lexical matches.
+ */
+const PURE_GRAPH_SCORE_CAP_RATIO = 0.75;
 // NOTE: these graph-expansion weights are hand-picked, not calibrated against
 // a relevance dataset. Combined with the rank-decay base score (which drops
 // the raw BM25 magnitude), `score` in results is valid for ORDERING ONLY —
@@ -34,7 +56,11 @@ const WEIGHT_SOURCE_OVERLAP = 0.4;
 const WEIGHT_ADAMIC_ADAR = 0.3;
 const WEIGHT_TYPE_AFFINITY = 0.1;
 
-export type L2SearchSignal = "lexical" | "graph";
+function tokenizeDistinct(input: string): string[] {
+	return Array.from(new Set(segmentForFts(input).split(" ").filter((t) => t.length > 0)));
+}
+
+type L2SearchSignal = "lexical" | "graph";
 
 export interface L2SearchResult {
 	path: string;
@@ -53,6 +79,8 @@ interface CachedL2Graph {
 	byPath: Map<string, L2PageMeta>;
 	adj: Map<string, Set<string>>;
 	sourceIndex: Map<string, Set<string>>;
+	pageTokens: Map<string, Set<string>>;
+	docFreq: Map<string, number>;
 }
 
 const l2GraphCache = new WeakMap<L2IndexStore, CachedL2Graph>();
@@ -69,6 +97,8 @@ function getOrBuildL2Graph(store: L2IndexStore): CachedL2Graph | null {
 			byPath: new Map(),
 			adj: new Map(),
 			sourceIndex: new Map(),
+			pageTokens: new Map(),
+			docFreq: new Map(),
 		};
 		l2GraphCache.set(store, empty);
 		return null;
@@ -79,8 +109,15 @@ function getOrBuildL2Graph(store: L2IndexStore): CachedL2Graph | null {
 	const alias = buildAliasIndex(pages);
 	const adj = new Map<string, Set<string>>();
 	const sourceIndex = new Map<string, Set<string>>();
+	const pageTokens = new Map<string, Set<string>>();
+	const docFreq = new Map<string, number>();
 	for (const p of pages) {
 		adj.set(p.path, new Set());
+		const tokens = new Set(tokenizeDistinct([p.title, p.tags.join(" "), p.body].join(" ")));
+		pageTokens.set(p.path, tokens);
+		for (const token of tokens) {
+			docFreq.set(token, (docFreq.get(token) ?? 0) + 1);
+		}
 		for (const sourceId of p.sourceIds) {
 			let bucket = sourceIndex.get(sourceId);
 			if (!bucket) {
@@ -104,6 +141,8 @@ function getOrBuildL2Graph(store: L2IndexStore): CachedL2Graph | null {
 		byPath,
 		adj,
 		sourceIndex,
+		pageTokens,
+		docFreq,
 	};
 	l2GraphCache.set(store, built);
 	return built;
@@ -117,25 +156,53 @@ export async function searchL2(
 	const q = query.trim();
 	if (!q) return [];
 	const limit = opts.limit ?? 5;
+	const queryTokens = tokenizeDistinct(q);
+	if (queryTokens.length === 0) return [];
 
 	const graphData = getOrBuildL2Graph(store);
 	if (!graphData || graphData.byPath.size === 0) return [];
-	const { byPath, adj, sourceIndex } = graphData;
+	const { byPath, adj, sourceIndex, pageTokens, docFreq } = graphData;
+	const totalPages = byPath.size;
 	const degree = (path: string): number => adj.get(path)?.size ?? 0;
 
-	// ---- 1. lexical candidates → rank-decay base score ----
+	// IDF weights using max(1, df) so unseen terms do not outweigh unique matches,
+	// while high-frequency generic terms carry proportionally lower weight.
+	const tokenWeights = queryTokens.map((token) => ({
+		token,
+		weight: Math.log(1 + (totalPages + 1) / Math.max(1, docFreq.get(token) ?? 0)),
+	}));
+	const totalWeight = tokenWeights.reduce((sum, item) => sum + item.weight, 0);
+
+	// ---- 1. lexical candidates → relevance-gated base score ----
 	const base = new Map<string, number>();
 	const via = new Map<string, Set<L2SearchSignal>>();
 	const addVia = (path: string, sig: L2SearchSignal) =>
 		(via.get(path) ?? via.set(path, new Set()).get(path)!).add(sig);
 
 	store.searchLexical(q, LEX_CANDIDATES).forEach((hit, rank) => {
-		base.set(hit.path, (base.get(hit.path) ?? 0) + 1 / (RANK_DECAY_K + rank));
+		const tokens = pageTokens.get(hit.path);
+		if (!tokens) return;
+		let matchedWeight = 0;
+		let matchedCount = 0;
+		for (const item of tokenWeights) {
+			if (tokens.has(item.token)) {
+				matchedWeight += item.weight;
+				matchedCount += 1;
+			}
+		}
+		if (matchedCount === 0) return;
+		const idfCoverage = totalWeight > 0 ? matchedWeight / totalWeight : 0;
+		if (idfCoverage < minLexicalIdfCoverage(queryTokens.length)) return;
+		const rankScore = 1 / (RANK_DECAY_K + rank);
+		base.set(hit.path, (base.get(hit.path) ?? 0) + rankScore * (0.4 + 0.6 * idfCoverage));
 		addVia(hit.path, "lexical");
 	});
 
+	if (base.size === 0) return [];
+
 	// ---- 2. one-hop graph expansion from top lexical seeds ----
 	const seeds = [...base.entries()].sort((a, b) => b[1] - a[1]).slice(0, GRAPH_SEEDS);
+	const maxSeedBase = seeds[0]?.[1] ?? 0;
 	const graph = new Map<string, number>();
 	const bump = (path: string, amount: number) => {
 		graph.set(path, (graph.get(path) ?? 0) + amount);
@@ -146,13 +213,14 @@ export async function searchL2(
 		if (!seed) continue;
 		const seedNeighbors = adj.get(seedPath) ?? new Set();
 
-		// direct-link + type-affinity neighbors
+		// direct-link + type-affinity neighbors (dampened by target degree to curb hub hijacking)
 		for (const nb of seedNeighbors) {
 			const nbPage = byPath.get(nb);
 			if (!nbPage) continue;
 			let w = WEIGHT_DIRECT_LINK;
 			if (nbPage.type === seed.type) w += WEIGHT_TYPE_AFFINITY;
-			bump(nb, seedScore * w);
+			const hubDampening = 1 / Math.sqrt(Math.max(1, degree(nb)));
+			bump(nb, seedScore * w * hubDampening);
 		}
 
 		// Adamic-Adar: pages sharing neighbors with the seed, weighted toward
@@ -179,8 +247,9 @@ export async function searchL2(
 					if (otherPath !== seedPath) matchedOthers.add(otherPath);
 				}
 			}
+			const overlapDampening = 1 / Math.sqrt(Math.max(1, matchedOthers.size));
 			for (const otherPath of matchedOthers) {
-				bump(otherPath, seedScore * WEIGHT_SOURCE_OVERLAP);
+				bump(otherPath, seedScore * WEIGHT_SOURCE_OVERLAP * overlapDampening);
 			}
 		}
 	}
@@ -188,7 +257,11 @@ export async function searchL2(
 	// ---- 3. combine + rank ----
 	const finalScore = new Map<string, number>();
 	for (const [path, s] of base) finalScore.set(path, (finalScore.get(path) ?? 0) + s);
-	for (const [path, s] of graph) finalScore.set(path, (finalScore.get(path) ?? 0) + s);
+	const pureGraphCap = maxSeedBase * PURE_GRAPH_SCORE_CAP_RATIO;
+	for (const [path, s] of graph) {
+		const effective = base.has(path) ? s : Math.min(s, pureGraphCap);
+		finalScore.set(path, (finalScore.get(path) ?? 0) + effective);
+	}
 
 	return [...finalScore.entries()]
 		.map(([path, score]) => {

@@ -1,6 +1,6 @@
-export const DEFAULT_LOADING_TIMINGS = {
-  minAnimationMs: 1400,
-  exitDurationMs: 340,
+const DEFAULT_LOADING_TIMINGS = {
+  minAnimationMs: 200,
+  exitDurationMs: 180,
   fallbackTimeoutMs: 4500,
   showFallbackMs: 850,
 };
@@ -16,6 +16,7 @@ export function createLoadingOverlayController({
   getStartupTheme,
   isQuitting,
   blockUntrustedNavigation,
+  onExitStart,
   timings = DEFAULT_LOADING_TIMINGS,
 }) {
   const {
@@ -29,10 +30,19 @@ export function createLoadingOverlayController({
   let mainAppReady = false;
   let loadingAnimationReadyAt = 0;
   let loadingExitStarted = false;
+  let exitNotified = false;
   let loadingDelayTimer = null;
   let loadingExitTimer = null;
   let loadingFallbackTimer = null;
   let loadingShowFallbackTimer = null;
+
+  function notifyExitStart() {
+    if (exitNotified) return;
+    exitNotified = true;
+    try {
+      onExitStart?.();
+    } catch { /* ignore */ }
+  }
 
   function syncBounds() {
     const mainWindow = getMainWindow();
@@ -62,6 +72,7 @@ export function createLoadingOverlayController({
 
   function destroy() {
     clearTimers();
+    const hadView = Boolean(loadingView);
     const mainWindow = getMainWindow();
     if (mainWindow && !mainWindow.isDestroyed()) {
       mainWindow.removeListener("resize", syncBounds);
@@ -76,6 +87,9 @@ export function createLoadingOverlayController({
         loadingView.webContents?.close?.();
       } catch { /* ignore */ }
       loadingView = null;
+    }
+    if (hadView) {
+      notifyExitStart();
     }
     loadingAnimationReadyAt = 0;
     loadingExitStarted = false;
@@ -98,6 +112,9 @@ export function createLoadingOverlayController({
       clearTimeout(loadingFallbackTimer);
       loadingFallbackTimer = null;
     }
+    // Notify the renderer right before fading out the overlay so cold-start
+    // home intro animations start in sync with the reveal instead of finishing unseen.
+    notifyExitStart();
     try {
       void loadingView.webContents?.executeJavaScript?.("window.__innoStartExit?.()")?.catch?.(() => {});
     } catch { /* ignore */ }
@@ -123,6 +140,7 @@ export function createLoadingOverlayController({
     mainAppReady = false;
     loadingAnimationReadyAt = 0;
     loadingExitStarted = false;
+    exitNotified = false;
 
     loadingView = new WebContentsView({
       webPreferences: {

@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { writeText } from "../../storage/file-store.js";
-import { buildWikiGraph } from "./wiki-graph.js";
+import { buildWikiGraph, buildWikiGraphAsync, invalidateWikiGraphCache } from "./wiki-graph.js";
 import { ensureL2Directories, serializeFrontmatter } from "./wiki-maintainer.js";
 import { wikiPathJoin } from "./wiki-paths.js";
 
@@ -37,10 +37,10 @@ function writePage(root: string, name: string, title: string, sourceId: string, 
 }
 
 describe("L2 wiki graph visualization data", () => {
-	it("deduplicates reciprocal links and applies relevance only to explicit edges", () => {
+	it("deduplicates reciprocal links and applies relevance only to explicit edges", async () => {
 		const root = mkdtempSync(join(tmpdir(), "inno-l2-graph-"));
 		tempDirs.push(root);
-		ensureL2Directories(root);
+		await ensureL2Directories(root);
 
 		const alpha = writePage(root, "alpha", "Alpha", "source-1", "[[Beta]] and again [[Beta]], plus [[Gamma]].");
 		const beta = writePage(root, "beta", "Beta", "source-1", "[[Alpha]]");
@@ -58,10 +58,10 @@ describe("L2 wiki graph visualization data", () => {
 		expect(graph.nodes.every((node) => node.type !== "tag")).toBe(true);
 	});
 
-	it("skips query and unresolved synthetic nodes", () => {
+	it("skips query and unresolved synthetic nodes", async () => {
 		const root = mkdtempSync(join(tmpdir(), "inno-l2-graph-"));
 		tempDirs.push(root);
-		ensureL2Directories(root);
+		await ensureL2Directories(root);
 		writePage(root, "alpha", "Alpha", "source-1", "[[Missing Page]]");
 		writeText(
 			join(root, "wiki", "queries", "open-question.md"),
@@ -77,10 +77,10 @@ describe("L2 wiki graph visualization data", () => {
 		expect(graph.maintenance.missing).toContainEqual(expect.objectContaining({ link: "Missing Page" }));
 	});
 
-	it("uses query pages only as relevance neighbors, never visible graph nodes", () => {
+	it("uses query pages only as relevance neighbors, never visible graph nodes", async () => {
 		const root = mkdtempSync(join(tmpdir(), "inno-l2-graph-"));
 		tempDirs.push(root);
-		ensureL2Directories(root);
+		await ensureL2Directories(root);
 		const alpha = writePage(root, "alpha", "Alpha", "source-1", "[[Beta]]\n[[Question]]");
 		const beta = writePage(root, "beta", "Beta", "source-2", "[[Alpha]]\n[[Question]]");
 		writePage(root, "question", "Question", "source-1", "[[Alpha]]\n[[Beta]]", "query");
@@ -95,10 +95,10 @@ describe("L2 wiki graph visualization data", () => {
 		expect(edge?.weight).toBeCloseTo(6.8 + 1.5 / Math.log(4), 8);
 	});
 
-	it("includes schema-defined directories in the graph", () => {
+	it("includes schema-defined directories in the graph", async () => {
 		const root = mkdtempSync(join(tmpdir(), "inno-l2-graph-schema-"));
 		tempDirs.push(root);
-		ensureL2Directories(root);
+		await ensureL2Directories(root);
 		writeText(
 			join(root, "wiki/methods/custom.md"),
 			`${serializeFrontmatter({
@@ -109,6 +109,29 @@ describe("L2 wiki graph visualization data", () => {
 
 		const graph = buildWikiGraph(root);
 		expect(graph.nodes).toContainEqual(expect.objectContaining({ id: "wiki/methods/custom.md", type: "method" }));
+	});
+
+	it("caches buildWikiGraphAsync on unchanged stat fingerprint and invalidates when pages change (P5)", async () => {
+		const root = mkdtempSync(join(tmpdir(), "inno-l2-graph-async-"));
+		tempDirs.push(root);
+		await ensureL2Directories(root);
+		writePage(root, "alpha", "Alpha", "source-1", "Initial body");
+
+		const first = await buildWikiGraphAsync(root);
+		const second = await buildWikiGraphAsync(root);
+		expect(second).toBe(first);
+
+		// Adding a new page changes the directory stat fingerprint -> fresh graph built.
+		writePage(root, "beta", "Beta", "source-2", "Links to [[Alpha]]");
+		const third = await buildWikiGraphAsync(root);
+		expect(third).not.toBe(first);
+		expect(third.nodes).toHaveLength(2);
+		expect(third.edges).toHaveLength(1);
+
+		invalidateWikiGraphCache(root);
+		const fourth = await buildWikiGraphAsync(root);
+		expect(fourth).not.toBe(third);
+		expect(fourth.nodes).toHaveLength(2);
 	});
 
 });

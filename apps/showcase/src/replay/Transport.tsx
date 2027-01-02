@@ -1,5 +1,5 @@
+import { useSyncExternalStore } from "react";
 import { Pause, Play, RotateCcw, SkipForward } from "lucide-react";
-import { useStoreSnapshot } from "@inno-web/react/hooks.js";
 import { replayDriver } from "./driver.js";
 
 /**
@@ -8,15 +8,11 @@ import { replayDriver } from "./driver.js";
  * components.
  */
 export function ReplayTransport() {
-	const snap = useStoreSnapshot(replayDriver, () => ({
-		caseId: replayDriver.caseId,
-		ready: replayDriver.doc !== null,
-		step: replayDriver.step,
-		total: replayDriver.total,
-		playing: replayDriver.playing,
-		finished: replayDriver.finished,
-		speed: replayDriver.speed,
-	}));
+	const snap = useSyncExternalStore(
+		replayDriver.subscribe,
+		replayDriver.getSnapshot,
+		replayDriver.getSnapshot,
+	);
 
 	if (!snap.caseId) return null;
 

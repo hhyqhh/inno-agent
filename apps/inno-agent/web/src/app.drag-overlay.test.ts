@@ -36,13 +36,11 @@ describe("workspace drag overlay", () => {
 		const css = await readAppCss();
 		const raise = css.match(/\.workspace-resizing [^{]*\{([^}]*)\}/g) ?? [];
 		const topLayer = raise.find((block) => block.includes("z-index: 3")) ?? "";
-		// Any control left below the plate (the maximize and workspace-toggle
-		// buttons sit at z-index: 1) disappears under it.
+		// Raise the whole fixed action group so neither button falls under the plate.
 		for (const control of [
 			".inno-window-chrome-preview-tabs",
 			".inno-window-chrome-preview-terminal",
-			".inno-window-chrome-preview-fullscreen",
-			".inno-window-chrome-workspace-button",
+			".inno-window-chrome-preview-actions",
 			".inno-conversation-header-actions",
 		]) {
 			expect(topLayer).toContain(control);

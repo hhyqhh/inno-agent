@@ -9,7 +9,8 @@ import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:f
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { UnoSidecar, resetUnoSidecarForTests } from "./uno-sidecar.js";
+import { officeScriptPath } from "./office-script-path.js";
+import { UnoSidecar, getUnoSidecar, disposeSharedUnoSidecar, resetUnoSidecarForTests } from "./uno-sidecar.js";
 
 const FAKE_BRIDGE = `
 let buffer = "";
@@ -49,7 +50,7 @@ function stageFakeEngine(): void {
 	fakePythonDir = join(appDir, "Resources");
 	mkdirSync(join(appDir, "MacOS"), { recursive: true });
 	mkdirSync(fakePythonDir, { recursive: true });
-	writeFileSync(join(appDir, "MacOS", "soffice"), "#!/bin/sh\nexit 0\n");
+	writeFileSync(join(appDir, "MacOS", "soffice"), "#!/bin/sh\necho \"LibreOffice 26.8.1.0\"\nexit 0\n");
 	chmodSync(join(appDir, "MacOS", "soffice"), 0o755);
 	const bridgePath = join(workDir, "fake-bridge.mjs");
 	writeFileSync(bridgePath, FAKE_BRIDGE);
@@ -143,4 +144,64 @@ describe("UnoSidecar", () => {
 		expect(res.ok).toBe(false);
 		expect(res.error).toContain("LibreOffice");
 	});
+
+	it("opens the startup circuit breaker after repeated consecutive start failures", async () => {
+		const sidecar = new UnoSidecar({ circuitThreshold: 2, circuitCooldownMs: 30_000 });
+		let attempts = 0;
+		// Stub private start() to fail deterministically without depending on local LibreOffice.
+		(sidecar as unknown as { start: () => Promise<void> }).start = async () => {
+			attempts += 1;
+			throw new Error("simulated soffice crash");
+		};
+
+		const r1 = await sidecar.call("ping");
+		const r2 = await sidecar.call("ping");
+		const r3 = await sidecar.call("ping");
+		expect(r1.ok).toBe(false);
+		expect(r2.ok).toBe(false);
+		expect(r3.ok).toBe(false);
+		expect(r3.error).toContain("熔断");
+		expect(attempts).toBe(2);
+	});
+
+	it("does not respawn a bridge during dispose() when no process is running and closes reader via handleExit (B9)", async () => {
+		const sidecar = new UnoSidecar();
+		let startCalls = 0;
+		(sidecar as unknown as { start: () => Promise<void> }).start = async () => {
+			startCalls += 1;
+		};
+		await sidecar.dispose();
+		expect(startCalls).toBe(0);
+	});
+
+	itOnDarwin("cleans up reader on dispose() and allows clean respawn on the next call (B9)", async () => {
+		const sidecar = new UnoSidecar();
+		const first = await sidecar.call("ping");
+		expect(first.ok).toBe(true);
+		await sidecar.dispose();
+		expect((sidecar as unknown as { reader: unknown }).reader).toBeNull();
+		expect(sidecar.getDiagnostics().running).toBe(false);
+
+		const second = await sidecar.call("ping");
+		expect(second.ok).toBe(true);
+		await sidecar.dispose();
+	});
+});
+
+it("does not wait for a blocked RPC queue when shutting down the shared bridge", async () => {
+	const current = getUnoSidecar();
+	let killed = false;
+	const fake = { kill: () => { killed = true; } };
+	Object.assign(current, { proc: fake, ready: true, queue: new Promise<void>(() => {}) });
+	await Promise.race([
+		disposeSharedUnoSidecar(),
+		new Promise((_, reject) => setTimeout(() => reject(new Error("shutdown blocked")), 500)),
+	]);
+	expect(killed).toBe(true);
+});
+
+it("passes real unpacked paths to external Python", () => {
+	const root = join("app", "app.asar", "apps", "inno-agent");
+	expect(officeScriptPath(root, "uno-bridge.py")).toBe(join("app", "app.asar.unpacked", "apps", "inno-agent", "scripts", "uno-bridge.py"));
+	expect(officeScriptPath("dev", "uno-bridge.py")).toBe(join("dev", "scripts", "uno-bridge.py"));
 });

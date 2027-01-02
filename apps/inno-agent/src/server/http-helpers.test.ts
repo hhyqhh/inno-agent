@@ -1,7 +1,18 @@
+import { existsSync } from "node:fs";
+import { readFile } from "node:fs/promises";
 import { PassThrough } from "node:stream";
 import type { IncomingMessage as HttpReq } from "node:http";
 import { describe, expect, it } from "vitest";
-import { DEFAULT_MAX_BODY_BYTES, HttpError, matchRoute, readBody } from "./http-helpers.js";
+import { obj, str } from "@earendil-works/pi-schema";
+import {
+	DEFAULT_MAX_BODY_BYTES,
+	HttpError,
+	ifNoneMatchMatches,
+	isValidBase64,
+	readBody,
+	readValidatedBody,
+	streamBodyToTempFile,
+} from "./http-helpers.js";
 
 /**
  * Unit tests for the readBody size cap and HttpError plumbing
@@ -85,29 +96,88 @@ describe("readBody", () => {
 		req.emit("aborted");
 		await expectHttpError(body, 400);
 	});
+
+	it("validates parsed JSON against a pi-schema schema via readValidatedBody", async () => {
+		const schema = obj({
+			provider: str({ minLength: 1 }),
+			model: str({ minLength: 1 }),
+		});
+
+		const validReq = fakeReq();
+		const validPromise = readValidatedBody(validReq, schema);
+		validReq.end(JSON.stringify({ provider: "openai", model: "gpt-4o" }));
+		await expect(validPromise).resolves.toEqual({ provider: "openai", model: "gpt-4o" });
+
+		const invalidReq = fakeReq();
+		const invalidPromise = readValidatedBody(invalidReq, schema);
+		invalidReq.end(JSON.stringify({ provider: "openai", model: 123 }));
+		await expectHttpError(invalidPromise, 400);
+	});
 });
 
-describe("matchRoute", () => {
-	it("decodes parameters and ignores the query string", () => {
-		expect(matchRoute("GET", "GET", "/api/sessions/hello%20world%2F%25%3F?ignored=%", "/api/sessions/:id"))
-			.toEqual({ id: "hello world/%?" });
+describe("streamBodyToTempFile", () => {
+	it("streams chunks directly to a temp file, computes sha256, and cleans up idempotently", async () => {
+		const req = fakeReq({ "content-type": "application/octet-stream" });
+		const uploadPromise = streamBodyToTempFile(req, { computeSha256: true });
+		req.write(Buffer.from("hello "));
+		req.end(Buffer.from("streaming world"));
+
+		const result = await uploadPromise;
+		try {
+			expect(result.size).toBe(21);
+			expect(result.sha256).toMatch(/^[a-f0-9]{64}$/);
+			expect(existsSync(result.tempPath)).toBe(true);
+			expect((await readFile(result.tempPath)).toString("utf-8")).toBe("hello streaming world");
+		} finally {
+			await result.cleanup();
+			await result.cleanup(); // idempotent
+		}
+		expect(existsSync(result.tempPath)).toBe(false);
 	});
 
-	it.each(["%", "%GG", "%E0%A4%A", "%C3%28", "%ED%A0%80", "%F4%90%80%80"])(
-		"rejects malformed parameter encoding %s with HttpError 400",
-		(encoded) => {
-			const match = () => matchRoute("GET", "GET", `/api/sessions/${encoded}`, "/api/sessions/:id");
-			expect(match).toThrowError(HttpError);
-			expect(match).toThrowError(expect.objectContaining({
-				statusCode: 400,
-				message: "Malformed URL encoding",
-			}));
-		},
-	);
+	it("rejects with 413 when declared Content-Length exceeds maxBytes", async () => {
+		const req = fakeReq({ "content-type": "application/octet-stream", "content-length": "100" });
+		await expectHttpError(streamBodyToTempFile(req, { maxBytes: 50 }), 413);
+	});
 
-	it("returns null before decoding unrelated methods, lengths, or literal prefixes", () => {
-		expect(matchRoute("GET", "POST", "/api/sessions/%", "/api/sessions/:id")).toBeNull();
-		expect(matchRoute("GET", "GET", "/api/sessions/%/extra", "/api/sessions/:id")).toBeNull();
-		expect(matchRoute("GET", "GET", "/api/jobs/%", "/api/sessions/:id")).toBeNull();
+	it("rejects with 413 mid-stream and removes the temp file", async () => {
+		const req = fakeReq({ "content-type": "application/octet-stream" });
+		const promise = streamBodyToTempFile(req, { maxBytes: 10 });
+		req.write(Buffer.alloc(8, "a"));
+		req.write(Buffer.alloc(8, "b"));
+		req.end();
+		await expectHttpError(promise, 413);
+	});
+
+	it("rejects with 400 and cleans up when the request aborts mid-stream", async () => {
+		const req = fakeReq({ "content-type": "application/octet-stream" });
+		const promise = streamBodyToTempFile(req, { maxBytes: 1024 });
+		req.write(Buffer.from("partial"));
+		req.emit("aborted");
+		await expectHttpError(promise, 400);
+	});
+});
+
+describe("isValidBase64", () => {
+	it("accepts valid padded base64 and rejects malformed input", () => {
+		expect(isValidBase64("")).toBe(true);
+		expect(isValidBase64("AAAA")).toBe(true);
+		expect(isValidBase64("YQ==")).toBe(true);
+		expect(isValidBase64("YWI=")).toBe(true);
+		expect(isValidBase64("!!!@@@")).toBe(false);
+		expect(isValidBase64("AAA")).toBe(false);
+		expect(isValidBase64("A==A")).toBe(false);
+		expect(isValidBase64("====")).toBe(false);
+	});
+});
+
+describe("ifNoneMatchMatches", () => {
+	it("handles single, comma-separated, weak/strong, and wildcard ETags", () => {
+		expect(ifNoneMatchMatches(undefined, 'W/"abc"')).toBe(false);
+		expect(ifNoneMatchMatches('W/"abc"', 'W/"abc"')).toBe(true);
+		expect(ifNoneMatchMatches('"abc"', 'W/"abc"')).toBe(true);
+		expect(ifNoneMatchMatches('W/"other", W/"abc"', 'W/"abc"')).toBe(true);
+		expect(ifNoneMatchMatches("*", 'W/"abc"')).toBe(true);
+		expect(ifNoneMatchMatches('W/"other"', 'W/"abc"')).toBe(false);
 	});
 });

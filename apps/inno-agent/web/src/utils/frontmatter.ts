@@ -1,107 +1,89 @@
-import type { WikiPageFrontmatter, WikiPageType, WikiPageStatus, ConfidenceLevel } from "../types/wiki.js";
+import { parse as parseYaml, stringify as stringifyYaml } from "yaml";
+import type { ConfidenceLevel, WikiPageFrontmatter, WikiPageStatus, WikiPageType } from "../types/wiki.js";
+
+const FRONTMATTER_RE = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)([\s\S]*)$/;
+
+function toScalarString(value: unknown): string {
+	if (typeof value === "string") return value;
+	if (value instanceof Date) return value.toISOString();
+	if (typeof value === "number" || typeof value === "boolean") return String(value);
+	return "";
+}
+
+function toStringArray(value: unknown): string[] {
+	if (!Array.isArray(value)) return [];
+	return value.map((item) => toScalarString(item)).filter((item) => item.length > 0);
+}
+
+function toOptionalBoolean(value: unknown): boolean | undefined {
+	if (typeof value === "boolean") return value;
+	if (value === "true") return true;
+	if (value === "false") return false;
+	return undefined;
+}
 
 /**
- * Parse YAML frontmatter from markdown content.
- * Ported from backend src/memory/l2/wiki-maintainer.ts
+ * Parse YAML frontmatter from markdown content (supports LF and CRLF).
+ * Uses the `yaml` package to handle quoted colons, multiline strings, comments,
+ * and nested/flow arrays accurately.
  */
 export function parseFrontmatter(content: string): { frontmatter: WikiPageFrontmatter | null; body: string } {
-	const match = content.match(/^---\n([\s\S]*?)\n---\n?([\s\S]*)$/);
+	const match = content.match(FRONTMATTER_RE);
 	if (!match) return { frontmatter: null, body: content };
 
 	const yamlBlock = match[1];
 	const body = match[2];
-	const fm: Record<string, unknown> = {};
-	let currentKey = "";
-	let currentArray: string[] = [];
 
-	for (const line of yamlBlock.split("\n")) {
-		const kvMatch = line.match(/^(\w+):\s*(.*)$/);
-		if (kvMatch) {
-			if (currentKey && currentArray.length > 0) {
-				fm[currentKey] = currentArray;
-				currentArray = [];
-			}
-			currentKey = kvMatch[1];
-			const value = kvMatch[2].trim();
-			if (value.startsWith("[") && value.endsWith("]")) {
-				fm[currentKey] = value
-					.slice(1, -1)
-					.split(",")
-					.map((s) => s.trim())
-					.filter(Boolean);
-				currentKey = "";
-			} else if (value === "") {
-				// Array items follow
-			} else {
-				fm[currentKey] = value;
-				currentKey = "";
-			}
-		} else {
-			const itemMatch = line.match(/^\s+-\s+(.+)$/);
-			if (itemMatch) {
-				currentArray.push(itemMatch[1]);
-			}
-		}
-	}
-	if (currentKey && currentArray.length > 0) {
-		fm[currentKey] = currentArray;
+	let raw: unknown;
+	try {
+		raw = parseYaml(yamlBlock);
+	} catch {
+		return { frontmatter: null, body: content };
 	}
 
-	function parseScalar(value: unknown): string {
-		if (typeof value !== "string") return "";
-		if (!value.startsWith("\"")) return value;
-		try {
-			const parsed = JSON.parse(value) as unknown;
-			return typeof parsed === "string" ? parsed : value;
-		} catch {
-			return value;
-		}
+	if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+		return { frontmatter: null, body: content };
 	}
+
+	const fm = raw as Record<string, unknown>;
+	const updated = toScalarString(fm.updated);
+	const created = toScalarString(fm.created) || updated;
+	const related = Array.isArray(fm.related) ? toStringArray(fm.related) : undefined;
 
 	return {
 		frontmatter: {
-			title: parseScalar(fm.title),
-			created: (fm.created as string) ?? (fm.updated as string) ?? "",
-			type: (fm.type as WikiPageType) ?? "source-summary",
-			tags: (fm.tags as string[]) ?? [],
-			sources: (fm.sources as string[]) ?? [],
-			source_ids: (fm.source_ids as string[]) ?? [],
-			updated: (fm.updated as string) ?? "",
-			status: (fm.status as WikiPageStatus) ?? "draft",
-			confidence: (fm.confidence as ConfidenceLevel) ?? "medium",
-			contested: fm.contested === "true" ? true : fm.contested === "false" ? false : undefined,
-			contradictions: (fm.contradictions as string[]) ?? [],
+			title: toScalarString(fm.title),
+			created,
+			type: (toScalarString(fm.type) as WikiPageType) || "source-summary",
+			tags: toStringArray(fm.tags),
+			...(related ? { related } : {}),
+			sources: toStringArray(fm.sources),
+			source_ids: toStringArray(fm.source_ids),
+			updated,
+			status: (toScalarString(fm.status) as WikiPageStatus) || "draft",
+			confidence: (toScalarString(fm.confidence) as ConfidenceLevel) || "medium",
+			contested: toOptionalBoolean(fm.contested),
+			contradictions: toStringArray(fm.contradictions),
 		},
 		body,
 	};
 }
 
-function yamlQuote(v: string): string {
-	if (/[:\[\]{},#&*!|>'"%@`\n]/.test(v) || v.trim() !== v || v === "") {
-		return JSON.stringify(v);
-	}
-	return v;
-}
-
 export function serializeFrontmatter(fm: WikiPageFrontmatter): string {
-	const lines = [
-		"---",
-		`title: ${yamlQuote(fm.title)}`,
-		`created: ${fm.created || fm.updated}`,
-		`type: ${fm.type}`,
-		`tags: [${fm.tags.map((t) => yamlQuote(t)).join(", ")}]`,
-		"sources:",
-		...fm.sources.map((s) => `  - ${yamlQuote(s)}`),
-		"source_ids:",
-		...fm.source_ids.map((id) => `  - ${id}`),
-		`updated: ${fm.updated}`,
-		`status: ${fm.status}`,
-		`confidence: ${fm.confidence}`,
-		...(fm.contested !== undefined ? [`contested: ${fm.contested ? "true" : "false"}`] : []),
-		...(fm.contradictions && fm.contradictions.length > 0
-			? ["contradictions:", ...fm.contradictions.map((id) => `  - ${yamlQuote(id)}`)]
-			: []),
-		"---",
-	];
-	return lines.join("\n");
+	const payload: Record<string, unknown> = {
+		title: fm.title,
+		created: fm.created || fm.updated,
+		type: fm.type,
+		tags: fm.tags,
+		...(fm.related && fm.related.length > 0 ? { related: fm.related } : {}),
+		sources: fm.sources,
+		source_ids: fm.source_ids,
+		updated: fm.updated,
+		status: fm.status,
+		confidence: fm.confidence,
+		...(fm.contested !== undefined ? { contested: fm.contested } : {}),
+		...(fm.contradictions && fm.contradictions.length > 0 ? { contradictions: fm.contradictions } : {}),
+	};
+	const serialized = stringifyYaml(payload).trimEnd();
+	return `---\n${serialized}\n---`;
 }

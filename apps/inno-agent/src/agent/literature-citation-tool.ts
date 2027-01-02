@@ -1,7 +1,9 @@
-import { Type } from "typebox";
+import { StringEnum } from "@earendil-works/pi-ai";
 import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
+import { arr, opt, str } from "@earendil-works/pi-schema";
+import { defineInnoTool, toolObj } from "../shared/define-inno-tool.js";
 
-export const LITERATURE_CITATIONS_TOOL = "pi-literature-citations";
+const LITERATURE_CITATIONS_TOOL = "pi-literature-citations";
 
 type CitationDirection = "both" | "back" | "forward";
 type CitationPayload = { query?: string; generated: string };
@@ -21,27 +23,29 @@ export interface LiteratureCitationDeps {
 
 /** Headless citation snowballing over the same deterministic OpenAlex pipeline. */
 export function createLiteratureCitationTool(deps: LiteratureCitationDeps): ToolDefinition {
-	return {
+	return defineInnoTool({
 		name: LITERATURE_CITATIONS_TOOL,
 		label: "Literature Citations",
+		exposure: "deferred",
+		namespace: { name: "literature", description: "Academic literature search, download, citation snowballing, and PDF synthesis" },
+		annotations: { readOnly: false, idempotent: true, external: true },
 		description:
 			"Follow citation links from exact DOI/arXiv seed papers through OpenAlex: references (back), works citing them (forward), or both. " +
 			"Use for citation chasing and related-work discovery after a literature search. Requires a topical query because found papers pass the same relevance gates as search results. " +
 			"Runs one deterministic round without a terminal wizard or model-generated bibliographic data. Copy identifiers and result lines exactly; never invent citations.",
 		promptSnippet: "Follow references and citing papers from exact DOI/arXiv seeds through OpenAlex",
-		parameters: Type.Object({
-			identifiers: Type.Array(Type.String({ minLength: 1 }), {
+		parameters: toolObj({
+			identifiers: arr(str({ minLength: 1 }), {
 				minItems: 1,
 				maxItems: 25,
 				description: "Exact DOI and/or arXiv identifiers from search results or the user's message (at most 25).",
 			}),
-			query: Type.String({ minLength: 1, description: "Research topic used to filter citation results for relevance, in the user's wording." }),
-			direction: Type.Optional(Type.Union([
-				Type.Literal("both"), Type.Literal("back"), Type.Literal("forward"),
-			], { description: "back: references; forward: citing works; both (default)." })),
+			query: str({ minLength: 1, description: "Research topic used to filter citation results for relevance, in the user's wording." }),
+			direction: opt(StringEnum(["both", "back", "forward"] as const, {
+				description: "back: references; forward: citing works; both (default).",
+			})),
 		}),
 		async execute(_toolCallId, params, signal, onUpdate) {
-			const input = params as { identifiers: string[]; query: string; direction?: CitationDirection };
 			const diagnostics: string[] = [];
 			const onWarn = (message: string) => {
 				diagnostics.push(message);
@@ -49,10 +53,10 @@ export function createLiteratureCitationTool(deps: LiteratureCitationDeps): Tool
 			};
 			try {
 				const payload = await deps.runSearch({
-					query: input.query,
+					query: params.query,
 					snowball: {
-						seeds: input.identifiers.map((value) => value.trim()).filter(Boolean),
-						direction: input.direction ?? "both",
+						seeds: params.identifiers.map((value) => value.trim()).filter(Boolean),
+						direction: params.direction ?? "both",
 					},
 					snowballOnly: true,
 					onWarn,
@@ -77,7 +81,7 @@ export function createLiteratureCitationTool(deps: LiteratureCitationDeps): Tool
 				};
 			}
 		},
-	};
+	});
 }
 
 /** Load upstream's named exports through the same jiti instance as the extension. */

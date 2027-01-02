@@ -1,24 +1,27 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { renderWithTooltipProvider as render } from "../test-utils.js";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ChatTraceStep } from "../../types/chat.js";
 import { applyChatTraceEvent } from "../../utils/chat-trace.js";
 
 vi.mock("react-i18next", () => ({
 	useTranslation: () => ({
-		t: (_key: string, fallback: string, options?: Record<string, unknown>) => fallback.replace(/\{\{(\w+)\}\}/g, (_match, name: string) => String(options?.[name] ?? `{{${name}}}`)),
+		t: (key: string, fallback?: string | Record<string, unknown>, options?: Record<string, unknown>) => {
+			const template = typeof fallback === "string" ? fallback : key;
+			const params = typeof fallback === "object" && fallback !== null ? fallback : options;
+			return template.replace(/\{\{(\w+)\}\}/g, (_match, name: string) => String(params?.[name] ?? `{{${name}}}`));
+		},
 	}),
 }));
 
 import { AgentTraceTimeline } from "./AgentTraceTimeline.js";
-import { settingsStore } from "../../stores/settings-store.js";
+import * as subagentCards from "./SubagentCard.js";
+import { clearNotices, NoticeHost } from "../ui/NoticeHost.js";
 
-beforeEach(() => {
-	vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
-});
 afterEach(() => {
 	cleanup();
+	clearNotices();
 	vi.restoreAllMocks();
 	vi.unstubAllGlobals();
 });
@@ -90,7 +93,7 @@ describe("AgentTraceTimeline", () => {
 			expect(screen.getByRole("tabpanel").textContent).toContain('"slides"');
 			const argsTab = screen.getByRole("tab", { name: "参数" });
 			fireEvent.keyDown(argsTab, { key: "End" });
-			expect(screen.getByRole("tab", { name: "结果" }).getAttribute("aria-selected")).toBe("true");
+			await waitFor(() => expect(screen.getByRole("tab", { name: "结果" }).getAttribute("aria-selected")).toBe("true"));
 			expect(screen.getByRole("tabpanel").textContent).toContain('"details"');
 			expect(document.querySelectorAll(".inno-trace-payload")).toHaveLength(1);
 			fireEvent.click(screen.getByRole("button", { name: "原始数据" }));
@@ -116,6 +119,67 @@ describe("AgentTraceTimeline", () => {
 		await waitFor(() => expect(screen.getByRole("status").textContent).toContain("复制失败"));
 	});
 
+	it("shows 未完成 instead of 已完成 when a restored question or interrupted tool turn is incomplete", () => {
+		const { rerender } = render(
+			<AgentTraceTimeline
+				steps={[officeTool]}
+				terminalState={{ status: "completed" }}
+				interruptedAt="2026-12-15T12:23:00+08:00"
+				pendingQuestion={{ questionId: "q-restored", card: <div>questionnaire</div> }}
+			/>,
+		);
+		expect(screen.getByText("未完成")).toBeTruthy();
+		expect(screen.queryByText("已完成")).toBeNull();
+		expect(screen.getByText(/曾中断/)).toBeTruthy();
+
+		rerender(
+			<AgentTraceTimeline
+				steps={[officeTool]}
+				terminalState={{ status: "unknown" }}
+				interruptedAt="2026-12-15T12:25:00+08:00"
+			/>,
+		);
+		expect(screen.getByText("未完成")).toBeTruthy();
+		expect(screen.queryByText("已完成")).toBeNull();
+		expect(screen.getByText(/曾中断/)).toBeTruthy();
+	});
+
+	it("shows 已取消提问 instead of 已完成 when a cancelled cold questionnaire ended on toolUse with no reply", () => {
+		render(
+			<AgentTraceTimeline
+				steps={[officeTool]}
+				terminalState={{ status: "unknown" }}
+				questionCancelled
+			/>,
+		);
+		expect(screen.getByText("已取消提问")).toBeTruthy();
+		expect(screen.queryByText("已完成")).toBeNull();
+	});
+
+	it("shows 已取消提问 when a completed cancelled-question turn has no reply text, and 已完成 when it does", () => {
+		const view = render(
+			<AgentTraceTimeline
+				steps={[officeTool]}
+				terminalState={{ status: "completed" }}
+				questionCancelled
+			/>,
+		);
+		expect(screen.getByText("已取消提问")).toBeTruthy();
+		expect(screen.queryByText("已完成")).toBeNull();
+
+		view.rerender(
+			<AgentTraceTimeline
+				steps={[officeTool]}
+				terminalState={{ status: "completed" }}
+				questionCancelled
+				showText
+				fallbackText="好的，我们直接聊。"
+			/>,
+		);
+		expect(screen.getByText("已完成")).toBeTruthy();
+		expect(screen.queryByText("已取消提问")).toBeNull();
+	});
+
 	it("keeps structured results and question data accessible for unknown tools", () => {
 		render(<AgentTraceTimeline steps={[{ ...officeTool, toolName: "custom_tool", result: { records: [1, 2] }, questionParams: { questions: [{ header: "方向", question: "选择方向", options: [] }] } }]} />);
 		fireEvent.click(screen.getByRole("button", { name: "展开工作过程（1 个步骤）" }));
@@ -130,8 +194,8 @@ describe("AgentTraceTimeline", () => {
 
 	it("shows error text immediately and replaces partial output when the final result arrives", () => {
 		const view = render(<AgentTraceTimeline steps={[{ ...officeTool, status: "running", result: undefined }]} />);
-		fireEvent.click(screen.getByRole("button", { name: /展开执行中/ }));
-		expect(screen.getByText("正在创建")).toBeTruthy();
+		fireEvent.click(screen.getByRole("button", { name: /展开正在创建文档/ }));
+		expect(document.querySelector(".inno-trace-readable")?.textContent).toBe("正在创建");
 		view.rerender(<AgentTraceTimeline steps={[{ ...officeTool, status: "error", result: "文档保存失败" }]} />);
 		expect(screen.getByText("文档保存失败")).toBeTruthy();
 		expect(screen.getByText("错误")).toBeTruthy();
@@ -146,8 +210,8 @@ describe("AgentTraceTimeline", () => {
 		vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(190);
 		render(<AgentTraceTimeline isSending steps={[{ ...officeTool, result: "长结果\n".repeat(20) }, { ...thinking, durationMs: 100 }]} />);
 		// Live consecutive steps fold into a rolling group; expand it to inspect individual rows.
-		fireEvent.click(screen.getByRole("button", { name: /展开创建 我的妈妈.pptx/ }));
-		expect(screen.getByRole("button", { name: /展开思考完成/ }).textContent).toContain("持续了 1 秒");
+		fireEvent.click(screen.getByRole("button", { name: /展开修改 1 文件/ }));
+		expect(screen.getByRole("button", { name: /展开思考/ }).textContent).toContain("持续了 1 秒");
 		fireEvent.click(screen.getByRole("button", { name: /展开创建文档/ }));
 		fireEvent.click(screen.getByRole("button", { name: "展开全文" }));
 		expect(document.querySelector(".inno-trace-readable.is-expanded")).not.toBeNull();
@@ -171,7 +235,7 @@ describe("AgentTraceTimeline", () => {
 	it("does not hide structured error diagnostics behind raw data", () => {
 		render(<AgentTraceTimeline steps={[{ ...officeTool, status: "error", result: { error: "permission denied" } }]} />);
 		fireEvent.click(screen.getByRole("button", { name: "展开工作过程（1 个步骤）" }));
-		fireEvent.click(screen.getByRole("button", { name: /展开失败/ }));
+		fireEvent.click(screen.getByRole("button", { name: /展开创建文档失败/ }));
 		expect(screen.getByText(/permission denied/)).toBeTruthy();
 		expect(screen.queryByRole("tabpanel")).toBeNull();
 	});
@@ -185,7 +249,7 @@ describe("AgentTraceTimeline", () => {
 				{ ...officeTool, status: "error", result: "文档保存失败" },
 				{ ...officeTool, id: "next-tool", status: "running" },
 			]} />);
-			const failure = screen.getByRole("button", { name: /展开失败/ });
+			const failure = screen.getByRole("button", { name: /展开创建文档失败/ });
 			expect(failure.closest(".inno-trace-run")).toBeNull();
 			expect(failure.closest(".inno-trace-row.is-error")).not.toBeNull();
 			fireEvent.click(failure);
@@ -222,7 +286,7 @@ describe("AgentTraceTimeline", () => {
 
 		const row = screen.getByRole("button", { name: /展开思考/ });
 		expect(row).toBeTruthy();
-		expect(row.textContent).toContain("思考完成");
+		expect(row.textContent).toContain("思考");
 		expect(document.querySelector(".inno-trace-row-details")).toBeNull();
 
 		fireEvent.click(row);
@@ -233,7 +297,7 @@ describe("AgentTraceTimeline", () => {
 	it("retains Markdown paragraphs and code fences in expanded completed thinking", () => {
 		const step = { ...thinking, text: "先看 **输入**。\n\n```js\nconst count = 1;\n```" };
 		render(<AgentTraceTimeline isSending steps={[step]} />);
-		fireEvent.click(screen.getByRole("button", { name: /展开思考完成/ }));
+		fireEvent.click(screen.getByRole("button", { name: /展开思考/ }));
 
 		const details = document.querySelector(".inno-trace-thinking");
 		expect(details?.querySelector('p [data-streamdown="strong"]')?.textContent).toBe("输入");
@@ -287,6 +351,33 @@ describe("AgentTraceTimeline", () => {
 		expect(document.querySelector(".inno-trace-work-status")?.textContent).toContain("未完成 · 原因未知");
 	});
 
+	it("marks a turn with recovered auto_retry_end carrying error text as completed", () => {
+		const recoveredRetry: ChatTraceStep = {
+			id: "system:auto_retry:1",
+			kind: "system",
+			status: "completed",
+			title: "自动重试结束",
+			eventType: "auto_retry_end",
+			eventPhase: "end",
+			attempt: 1,
+			summary: "第 1 次自动重试成功（上次网络错误: fetch failed）",
+		};
+		const view = render(
+			<AgentTraceTimeline
+				steps={[recoveredRetry, { ...thinking, status: "completed" }]}
+			/>,
+		);
+		expect(document.querySelector(".inno-trace-work-status")?.textContent).toContain("已完成");
+		expect(document.querySelector(".inno-trace-work-status")?.textContent).not.toContain("因其他原因中断");
+
+		view.rerender(
+			<AgentTraceTimeline
+				steps={[{ ...recoveredRetry, status: "error", summary: "自动重试失败: provider timeout" }]}
+			/>,
+		);
+		expect(document.querySelector(".inno-trace-work-status")?.textContent).toContain("因其他原因中断");
+	});
+
 	it("expands only the clicked thinking row when trace ids are duplicated", () => {
 		render(
 			<AgentTraceTimeline
@@ -333,11 +424,12 @@ describe("AgentTraceTimeline", () => {
 
 		const flow = document.querySelector(".inno-trace-flow");
 		expect(flow).not.toBeNull();
+		expect(flow!.querySelectorAll(".inno-trace-row")).toHaveLength(2);
 		expect(Array.from(flow!.children).map((child) => {
 			if (child.classList.contains("inno-trace-body")) return "body";
 			if (child.classList.contains("inno-trace-questionnaire")) return "question";
 			return "trace";
-		})).toEqual(["trace", "trace", "question"]);
+		})).toEqual(["trace", "question"]);
 		expect(screen.getByTestId("pending-question-card").textContent).toBe("问题卡片");
 	});
 
@@ -370,9 +462,15 @@ describe("AgentTraceTimeline", () => {
 		);
 
 		const title = document.querySelector(".inno-trace-row-title.is-shimmering");
-		expect(title?.textContent).toContain("思考");
-		expect(title?.querySelector(".inno-trace-title-shimmer")?.textContent).toBe("思考中");
-		expect(title?.querySelector(".inno-trace-title-shimmer")?.getAttribute("aria-hidden")).toBe("true");
+		const shimmer = title?.querySelector(".inno-trace-title-shimmer");
+		expect(title?.textContent).toContain("正在思考");
+		expect(shimmer?.textContent).toBe("正在思考");
+		expect(shimmer?.getAttribute("aria-hidden")).toBe("true");
+		expect(shimmer?.querySelector(".inno-trace-title-shimmer-mask")).not.toBeNull();
+		expect(shimmer?.querySelector(".inno-trace-title-shimmer-text")?.textContent).toBe("正在思考");
+		const verbClasses = title?.querySelector(".inno-trace-row-verb")?.className.split(/\s+/) ?? [];
+		expect(verbClasses).toContain("text-inno-text-muted");
+		expect(verbClasses).not.toContain("text-inno-text");
 		expect(document.querySelector(".inno-trace-row-details")).toBeNull();
 	});
 
@@ -442,10 +540,19 @@ describe("AgentTraceTimeline", () => {
 
 		const shimmering = document.querySelector(".inno-trace-row-title.is-shimmering");
 		expect(document.querySelectorAll(".inno-trace-row-title.is-shimmering")).toHaveLength(1);
-		expect(shimmering?.textContent).toContain("bash");
-		expect(shimmering?.querySelector(".inno-trace-title-shimmer")?.textContent).toBe("执行中 · bash · printf hello");
-		expect(shimmering?.querySelector(".inno-trace-title-shimmer-target")?.classList.contains("is-full-line")).toBe(true);
+		expect(shimmering?.textContent).toContain("正在执行");
+		expect(shimmering?.textContent).toContain("printf hello");
+		expect(shimmering?.querySelector(".inno-trace-title-shimmer")?.textContent).toBe("正在执行");
 		expect(document.querySelectorAll(".inno-trace-row-title .inno-trace-title-shimmer")).toHaveLength(1);
+		// Run header live preview shimmers the running bash step in muted tone; expanding reveals completed read in subtle tone.
+		expect(shimmering?.querySelector(".inno-trace-row-verb")?.className.split(/\s+/)).toContain("text-inno-text-muted");
+		const toggle = document.querySelector<HTMLButtonElement>(".inno-trace-run .inno-trace-row-toggle");
+		if (toggle) {
+			fireEvent.click(toggle);
+			const memberVerbs = [...document.querySelectorAll(".inno-trace-run-members .inno-trace-row-verb")].map((el) => el.className.split(/\s+/));
+			expect(memberVerbs[0]).toContain("text-inno-text-subtle");
+			expect(memberVerbs[1]).toContain("text-inno-text-muted");
+		}
 	});
 
 	it("shimmers an open tool row even when the sending flag is unavailable", () => {
@@ -495,11 +602,14 @@ describe("AgentTraceTimeline", () => {
 			/>,
 		);
 
-		// Two live tools fold into a rolling run; expand to inspect both rows.
-		fireEvent.click(screen.getByRole("button", { name: /展开运行校验、查看文件：notes.md/ }));
+		// Two live tools fold into a run; keep ongoing tense while members are still running.
+		fireEvent.click(screen.getByRole("button", { name: /展开查阅 1 项, 执行 1 命令/ }));
 		const rows = document.querySelectorAll(".inno-trace-run-members .inno-trace-row");
-		expect(rows[0]?.textContent).toContain("执行中 · bash · printf hello · hello");
-		expect(rows[1]?.textContent).toContain("执行中 · read · notes.md");
+		expect(rows[0]?.textContent).toContain("正在执行");
+		expect(rows[0]?.textContent).toContain("printf hello");
+		expect(rows[0]?.textContent).toContain("hello");
+		expect(rows[1]?.textContent).toContain("正在读取");
+		expect(rows[1]?.textContent).toContain("notes.md");
 
 		fireEvent.click(rows[0]!.querySelector<HTMLButtonElement>(".inno-trace-row-toggle")!);
 		expect(document.querySelector(".inno-trace-row-details")?.textContent).toContain("实时结果");
@@ -687,7 +797,7 @@ describe("AgentTraceTimeline", () => {
 		fireEvent.click(header);
 		expect(document.querySelectorAll(".inno-trace-run")).toHaveLength(1);
 		expect(document.querySelectorAll(".inno-trace-row")).toHaveLength(0);
-		fireEvent.click(screen.getByRole("button", { name: "展开运行命令" }));
+		fireEvent.click(screen.getByRole("button", { name: "展开已执行 5 命令" }));
 		expect(document.querySelectorAll(".inno-trace-run-members .inno-trace-row")).toHaveLength(5);
 
 		fireEvent.click(screen.getByRole("button", { name: "收起工作过程（5 个步骤）" }));
@@ -720,9 +830,28 @@ describe("AgentTraceTimeline", () => {
 			tool("d", "bash", { command: "pwd" }),
 		];
 		render(<AgentTraceTimeline isSending showText steps={steps} />);
-		expect(screen.getByRole("button", { name: "展开运行校验、查看文件：2026-11.md" })).toBeTruthy();
+		expect(screen.getByRole("button", { name: "展开已查阅 1 项, 已执行 1 命令" })).toBeTruthy();
+		expect(screen.getByRole("button", { name: "展开执行 2 命令" })).toBeTruthy();
 		expect(document.querySelectorAll(".inno-trace-run[data-run-live='false']")).toHaveLength(1);
 		expect(document.querySelectorAll(".inno-trace-run[data-run-live='true']")).toHaveLength(1);
+	});
+
+	it("defers hidden run members until expansion and keeps them for the full close transition", () => {
+		const renderCard = vi.spyOn(subagentCards, "renderSubagentStepCard");
+		const tools: ChatTraceStep[] = Array.from({ length: 80 }, (_, index) => ({
+			id: `bash:${index}`, kind: "tool", status: "completed", title: "bash", toolName: "bash",
+		}));
+		const timeline = (text: string) => <AgentTraceTimeline isSending showText steps={[
+			...tools, { id: "reply", kind: "answer", status: "running", title: "回复", text },
+		]} />;
+		const view = render(timeline("A"));
+		view.rerender(timeline("AB"));
+		expect(renderCard.mock.calls.length).toBe(0);
+		const button = screen.getByRole("button", { name: "展开已执行 80 命令" });
+		fireEvent.click(button);
+		expect(view.container.querySelectorAll(".inno-trace-run-members .inno-trace-row")).toHaveLength(80);
+		fireEvent.click(button);
+		expect(view.container.querySelectorAll(".inno-trace-run-members .inno-trace-row")).toHaveLength(80);
 	});
 
 	it("shows a static summary before the trailing permission card", () => {
@@ -732,7 +861,47 @@ describe("AgentTraceTimeline", () => {
 
 		view.rerender(<AgentTraceTimeline isSending steps={[thinking, tool]} trailingCard={<div>需要授权</div>} />);
 		expect(document.querySelector(".inno-trace-run")?.getAttribute("data-run-live")).toBe("false");
+		const toggle = screen.getByRole("button", { name: "展开执行 1 命令" });
+		expect(toggle.textContent).toContain("执行 1 命令");
+		expect(toggle.querySelector(".inno-trace-row-title.is-shimmering")).toBeNull();
 		expect(screen.getByText("需要授权")).toBeTruthy();
+	});
+
+	it("keeps ongoing tense and live shimmer when a running bash precedes an approved permission row and pending steer", () => {
+		const stepsAfterApprove = [
+			{ type: "thinking_start" as const, contentIndex: 0 },
+			{ type: "thinking_delta" as const, contentIndex: 0, delta: "检查技能目录" },
+			{ type: "thinking_end" as const, contentIndex: 0 },
+			{ type: "tool_start" as const, toolCallId: "bash-1", toolName: "bash", args: { command: "grep -rl foo ~", description: "搜索技能目录" } },
+			{ type: "permission_request" as const, requestId: "perm-1", toolName: "bash", command: "grep -rl foo ~" },
+			{ type: "permission_resolved" as const, requestId: "perm-1", allowed: true },
+			{ type: "turn_steered" as const, steerId: "s-1", prompt: "请你继续" },
+		].reduce<ChatTraceStep[]>((acc, ev, idx) => applyChatTraceEvent(acc, ev, `2026-12-29T10:11:${String(10 + idx).padStart(2, "0")}.000Z`), []);
+
+		const view = render(<AgentTraceTimeline isSending showText steps={stepsAfterApprove} />);
+		const runToggle = screen.getByRole("button", { name: "展开执行 1 命令" });
+		expect(runToggle.textContent).toContain("执行 1 命令");
+		expect(runToggle.textContent).not.toContain("已执行");
+		expect(runToggle.querySelector(".inno-trace-row-title.is-shimmering")).not.toBeNull();
+
+		// Expanding hands shimmer to the running bash child row instead of duplicating on the group header.
+		fireEvent.click(runToggle);
+		const expandedToggle = screen.getByRole("button", { name: "收起执行 1 命令" });
+		expect(expandedToggle.querySelector(".inno-trace-row-title.is-shimmering")).toBeNull();
+		const memberRows = document.querySelectorAll(".inno-trace-run-members .inno-trace-row");
+		expect(memberRows[1]?.textContent).toContain("正在执行");
+		expect(memberRows[1]?.querySelector(".inno-trace-row-title.is-shimmering")).not.toBeNull();
+
+		// Once bash finishes, the run settles to past tense without shimmer.
+		const stepsAfterEnd = applyChatTraceEvent(
+			stepsAfterApprove,
+			{ type: "tool_end", toolCallId: "bash-1", toolName: "bash", result: "done", isError: false },
+			"2026-12-29T10:12:31.000Z",
+		);
+		view.rerender(<AgentTraceTimeline isSending showText steps={stepsAfterEnd} />);
+		const settledToggle = screen.getByRole("button", { name: "收起已执行 1 命令" });
+		expect(settledToggle.textContent).toContain("已执行 1 命令");
+		expect(settledToggle.querySelector(".inno-trace-row-title.is-shimmering")).toBeNull();
 	});
 
 	it("hides the bottom live footer when a pending question or permission card owns feedback", () => {
@@ -770,7 +939,7 @@ describe("AgentTraceTimeline", () => {
 				steps={[tool("t1", "ls"), tool("t2", "pwd")]}
 			/>,
 		);
-		fireEvent.click(screen.getByRole("button", { name: "展开运行命令" }));
+		fireEvent.click(screen.getByRole("button", { name: "展开执行 2 命令" }));
 		expect(document.querySelectorAll(".inno-trace-run-members .inno-trace-row")).toHaveLength(2);
 
 		view.rerender(
@@ -779,10 +948,12 @@ describe("AgentTraceTimeline", () => {
 				steps={[tool("t1", "ls"), tool("t2", "pwd"), { ...tool("t3", "git status"), status: "running" }]}
 			/>,
 		);
+		expect(screen.getByRole("button", { name: "收起执行 3 命令" })).toBeTruthy();
 		expect(document.querySelectorAll(".inno-trace-run-members .inno-trace-row")).toHaveLength(3);
 	});
 
-	it("hides the bottom live footer while prose is actively streaming and restores it for thinking/tools", () => {
+	it("keeps the bottom live footer visible across prose streaming, text completion, and thinking/tools", () => {
+		const startedAt = new Date(Date.now() - 4_000).toISOString();
 		const view = render(
 			<AgentTraceTimeline
 				isSending
@@ -791,10 +962,23 @@ describe("AgentTraceTimeline", () => {
 					{ ...thinking, status: "completed", text: "想好了" },
 					{ id: "answer:live", kind: "answer", status: "active", title: "回复", text: "正在逐字输出正文…" },
 				]}
-				startedAt={new Date(Date.now() - 4_000).toISOString()}
+				startedAt={startedAt}
 			/>,
 		);
-		expect(document.querySelector(".inno-trace-live-footer")).toBeNull();
+		expect(document.querySelector(".inno-trace-live-footer")).not.toBeNull();
+
+		view.rerender(
+			<AgentTraceTimeline
+				isSending
+				showText
+				steps={[
+					{ ...thinking, status: "completed", text: "想好了" },
+					{ id: "answer:done", kind: "answer", status: "completed", title: "回复", text: "先校验一下语法。" },
+				]}
+				startedAt={startedAt}
+			/>,
+		);
+		expect(document.querySelector(".inno-trace-live-footer")).not.toBeNull();
 
 		view.rerender(
 			<AgentTraceTimeline
@@ -816,14 +1000,14 @@ describe("AgentTraceTimeline", () => {
 		vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(200);
 		const view = render(<AgentTraceTimeline steps={[{ ...thinking, status: "completed", text: "第一段\n".repeat(40) }]} />);
 		fireEvent.click(screen.getByRole("button", { name: "展开工作过程（1 个步骤）" }));
-		fireEvent.click(screen.getByRole("button", { name: /展开思考完成/ }));
+		fireEvent.click(screen.getByRole("button", { name: /展开思考/ }));
 		const settledScroll = document.querySelector<HTMLDivElement>(".inno-trace-thinking-scroll");
 		expect(settledScroll).not.toBeNull();
 		expect(settledScroll?.scrollTop).toBe(0);
 
 		view.unmount();
 		render(<AgentTraceTimeline isSending steps={[{ ...thinking, status: "active", text: "实时思考\n".repeat(40) }]} />);
-		fireEvent.click(screen.getByRole("button", { name: /展开思考中/ }));
+		fireEvent.click(screen.getByRole("button", { name: /展开正在思考/ }));
 		const liveScroll = document.querySelector<HTMLDivElement>(".inno-trace-thinking-scroll");
 		expect(liveScroll).not.toBeNull();
 		expect(liveScroll?.scrollTop).toBe(600);
@@ -904,6 +1088,7 @@ describe("AgentTraceTimeline", () => {
 				/>,
 			);
 			const processCollapsible = document.querySelector<HTMLElement>(".inno-trace-flow > .inno-ui-collapsible");
+			expect(processCollapsible?.parentElement?.hasAttribute("data-reserve-header")).toBe(true);
 			const settledHeader = document.querySelector(".inno-trace-settled-header")?.closest(".inno-ui-collapsible");
 			expect(processCollapsible?.getAttribute("data-state")).toBe("open");
 			expect(settledHeader?.getAttribute("data-state")).toBe("closed");
@@ -919,6 +1104,8 @@ describe("AgentTraceTimeline", () => {
 			expect(settledHeader?.hasAttribute("inert")).toBe(false);
 			expect(screen.getByRole("button", { name: /展开工作过程/ })).toBeTruthy();
 			expect(screen.getByText("已完成")).toBeTruthy();
+			fireEvent.click(screen.getByRole("button", { name: /展开工作过程/ }));
+			expect(document.querySelector(".inno-trace-flow")?.hasAttribute("data-reserve-header")).toBe(false);
 		} finally {
 			vi.useRealTimers();
 		}
@@ -967,34 +1154,490 @@ describe("AgentTraceTimeline", () => {
 	});
 
 	it("keeps settled timeline expanded without auto-collapsing when taskProcessDisplay is expanded, while still allowing manual collapse", () => {
-		const previousSettings = settingsStore.settings;
-		settingsStore.settings = {
-			ui: { theme: "light", closeBehavior: "ask", mathSingleDollar: false, taskProcessDisplay: "expanded" },
-		} as typeof settingsStore.settings;
+		render(
+			<AgentTraceTimeline
+				showText
+				taskProcessDisplay="expanded"
+				steps={[
+					{ ...thinking, status: "completed", text: "详细思考正文" },
+					{ ...officeTool, status: "completed" },
+					{ id: "answer:done", kind: "answer", status: "completed", title: "回复", text: "最终答复" },
+				]}
+				startedAt="2026-04-06T00:00:00.000Z"
+				finishedAt="2026-04-06T00:00:05.000Z"
+			/>,
+		);
+		const toggle = screen.getByRole("button", { name: /收起工作过程/ });
+		expect(toggle.getAttribute("aria-expanded")).toBe("true");
+		// Process rows are visible, while individual step details stay collapsed on demand.
+		expect(screen.queryByText("详细思考正文")).toBeNull();
+		expect(document.querySelector(".inno-trace-run")).not.toBeNull();
+
+		// User can still manually collapse the settled timeline.
+		fireEvent.click(toggle);
+		expect(screen.getByRole("button", { name: /展开工作过程/ }).getAttribute("aria-expanded")).toBe("false");
+	});
+
+	it("keeps live and settled process steps collapsed until clicked when taskProcessDisplay is collapsed, while still showing errors and interactive cards", () => {
+		const { rerender } = render(
+			<AgentTraceTimeline
+				showText
+				isSending
+				taskProcessDisplay="collapsed"
+				steps={[
+					{ ...thinking, status: "active", text: "实时思考内容" },
+					{ id: "tool:fail", kind: "tool", status: "error", isError: true, title: "执行失败", toolName: "bash", text: "exit 1" },
+				]}
+				trailingCard={<div data-testid="permission-card">需要确认权限</div>}
+				startedAt="2026-04-06T00:00:00.000Z"
+			/>,
+		);
+		const liveToggle = screen.getByRole("button", { name: "展开工作过程（1 个步骤）" });
+		expect(liveToggle.getAttribute("aria-expanded")).toBe("false");
+		// Thinking process is hidden by default while errors and permission cards remain directly visible.
+		expect(screen.queryByText("实时思考内容")).toBeNull();
+		expect(screen.queryByText("正在思考")).toBeNull();
+		expect(screen.getByText("执行失败")).toBeTruthy();
+		expect(screen.getByTestId("permission-card")).toBeTruthy();
+
+		// Clicking the timeline header expands the hidden process steps during live execution.
+		fireEvent.click(liveToggle);
+		expect(screen.getByRole("button", { name: "收起工作过程（1 个步骤）" }).getAttribute("aria-expanded")).toBe("true");
+		expect(screen.getAllByText("正在思考").length).toBeGreaterThan(0);
+
+		// Once settled after manual expansion, keep the user's expanded choice intact.
+		rerender(
+			<AgentTraceTimeline
+				showText
+				isSending={false}
+				taskProcessDisplay="collapsed"
+				steps={[
+					{ ...thinking, status: "completed", text: "实时思考内容" },
+					{ id: "answer:done", kind: "answer", status: "completed", title: "回复", text: "最终答复" },
+				]}
+				startedAt="2026-04-06T00:00:00.000Z"
+				finishedAt="2026-04-06T00:00:05.000Z"
+			/>,
+		);
+		expect(screen.getByRole("button", { name: "收起工作过程（1 个步骤）" }).getAttribute("aria-expanded")).toBe("true");
+		expect(screen.getByText("最终答复")).toBeTruthy();
+	});
+
+	it("stays collapsed after settling when taskProcessDisplay is collapsed and user never expanded it", () => {
+		const { rerender } = render(
+			<AgentTraceTimeline
+				showText
+				isSending
+				taskProcessDisplay="collapsed"
+				steps={[{ ...thinking, status: "active", text: "实时思考内容" }]}
+				startedAt="2026-04-06T00:00:00.000Z"
+			/>,
+		);
+		expect(screen.getByRole("button", { name: "展开工作过程（1 个步骤）" }).getAttribute("aria-expanded")).toBe("false");
+
+		rerender(
+			<AgentTraceTimeline
+				showText
+				isSending={false}
+				taskProcessDisplay="collapsed"
+				steps={[
+					{ ...thinking, status: "completed", text: "实时思考内容" },
+					{ id: "answer:done", kind: "answer", status: "completed", title: "回复", text: "最终答复" },
+				]}
+				startedAt="2026-04-06T00:00:00.000Z"
+				finishedAt="2026-04-06T00:00:05.000Z"
+			/>,
+		);
+		const settledToggle = screen.getByRole("button", { name: "展开工作过程（1 个步骤）" });
+		expect(settledToggle.getAttribute("aria-expanded")).toBe("false");
+		expect(screen.getByText("最终答复")).toBeTruthy();
+	});
+
+	it("keeps multiple steer bubbles spaced for hover actions and tagged with matching FLIP ids across collapse/expand", () => {
+		const { container } = render(
+			<AgentTraceTimeline
+				showText
+				renderSettledSteers
+				steps={[
+					{ id: "skill:0", kind: "skill", status: "completed", title: "已预载 55 个技能" },
+					{ id: "steer:1", kind: "steer", status: "completed", title: "请你继续", text: "请你继续", startedAt: Date.now() },
+					{ id: "tool:2", kind: "tool", status: "completed", title: "创建文档", toolName: "write" },
+					{ id: "steer:3", kind: "steer", status: "completed", title: "你好", text: "你好", startedAt: Date.now() },
+					{ id: "ans:4", kind: "answer", status: "completed", title: "回复", text: "已完成文档。" },
+				]}
+			/>,
+		);
+
+		const collapsedSlot = container.querySelector<HTMLElement>('[data-steer-slot="collapsed-top"]');
+		expect(collapsedSlot).not.toBeNull();
+		expect(collapsedSlot!.className).toContain("gap-7");
+		expect(container.querySelectorAll('[data-flip-id^="steer:"]')).toHaveLength(2);
+		expect(container.querySelector('[data-flip-id="settled-header"]')).not.toBeNull();
+
+		fireEvent.click(screen.getByRole("button", { name: /^展开工作过程/ }));
+		expect(container.querySelector('[data-steer-slot="collapsed-top"]')).toBeNull();
+		expect(container.querySelectorAll('[data-flip-id^="steer:"]')).toHaveLength(2);
+		expect(container.querySelector('[data-flip-stage="stage:0"]')).not.toBeNull();
+		expect(container.querySelector('[data-flip-id^="body:"]')).toBeNull();
+		expect(container.textContent).toContain("已完成文档。");
+	});
+
+	it("splits interleaved prose + steer timelines into per-segment stages without moving prose into stages", () => {
+		const { container } = render(
+			<AgentTraceTimeline
+				showText
+				renderSettledSteers
+				steps={[
+					{ id: "tool:0", kind: "tool", status: "completed", title: "第一步", toolName: "read" },
+					{ id: "prog:1", kind: "progress", status: "completed", title: "中间回复", text: "先给你一份初稿。" },
+					{ id: "steer:2", kind: "steer", status: "completed", title: "请你继续", text: "请你继续", startedAt: Date.now() },
+					{ id: "tool:3", kind: "tool", status: "completed", title: "第二步", toolName: "write" },
+					{ id: "ans:4", kind: "answer", status: "completed", title: "回复", text: "最终版本已完成。" },
+				]}
+			/>,
+		);
+
+		// Collapsed: two stage wrappers exist (stage:0 at top, empty 0px stage:1 between bodies)
+		// while both prose bodies remain mounted directly in the flow.
+		const stagesCollapsed = container.querySelectorAll('[data-flip-stage]');
+		expect(stagesCollapsed).toHaveLength(2);
+		expect(container.querySelector('[data-flip-stage="stage:1"]')?.children).toHaveLength(0);
+		expect(container.textContent).toContain("先给你一份初稿。");
+		expect(container.textContent).toContain("最终版本已完成。");
+		const firstBodyBefore = container.querySelector(".inno-trace-body");
+
+		fireEvent.click(screen.getByRole("button", { name: /^展开工作过程/ }));
+		expect(container.querySelector('[data-flip-stage="stage:1"]')?.textContent).toContain("请你继续");
+		expect(container.querySelector('[data-flip-stage="stage:1"]')?.textContent).toContain("已写入");
+		// Prose DOM node is preserved in place (zero unmount/remount on toggle).
+		expect(container.querySelector(".inno-trace-body")).toBe(firstBodyBefore);
+	});
+
+	it("preserves fractional stage heights and accounts for opening collapsibles in WAAPI height keyframes", () => {
+		const animateCalls: Array<{ el: HTMLElement; keyframes: Keyframe[] }> = [];
+		const originalAnimate = HTMLElement.prototype.animate;
+		HTMLElement.prototype.animate = function mockAnimate(keyframes) {
+			animateCalls.push({ el: this, keyframes: Array.isArray(keyframes) ? keyframes : [] });
+			return { cancel: () => undefined } as unknown as Animation;
+		};
 		try {
-			render(
+			const { container } = render(
 				<AgentTraceTimeline
 					showText
+					renderSettledSteers
 					steps={[
-						{ ...thinking, status: "completed", text: "详细思考正文" },
-						{ ...officeTool, status: "completed" },
-						{ id: "answer:done", kind: "answer", status: "completed", title: "回复", text: "最终答复" },
+						{ id: "tool:0", kind: "tool", status: "completed", title: "第一步", toolName: "read" },
+						{ id: "steer:1", kind: "steer", status: "completed", title: "你好", text: "你好", startedAt: Date.now() },
+						{ id: "ans:2", kind: "answer", status: "completed", title: "回复", text: "已完成。" },
 					]}
-					startedAt="2026-04-06T00:00:00.000Z"
-					finishedAt="2026-04-06T00:00:05.000Z"
 				/>,
 			);
-			const toggle = screen.getByRole("button", { name: /收起工作过程/ });
-			expect(toggle.getAttribute("aria-expanded")).toBe("true");
-			// Process rows are visible, while individual step details stay collapsed on demand.
-			expect(screen.queryByText("详细思考正文")).toBeNull();
-			expect(document.querySelector(".inno-trace-run")).not.toBeNull();
+			const stage0 = container.querySelector<HTMLElement>('[data-flip-stage="stage:0"]')!;
+			const headerInner = stage0.querySelector<HTMLElement>(".inno-trace-collapsible-inner")!;
+			const measureSettled = vi.spyOn(headerInner, "scrollHeight", "get");
+			const rectSpy = vi.spyOn(stage0, "getBoundingClientRect");
+			rectSpy
+				.mockReturnValueOnce({
+					top: 0, bottom: 68.25, left: 0, right: 400, width: 400, height: 68.25, x: 0, y: 0, toJSON: () => ({}),
+				})
+				.mockReturnValue({
+					top: 0, bottom: 113.094, left: 0, right: 400, width: 400, height: 113.094, x: 0, y: 0, toJSON: () => ({}),
+				});
 
-			// User can still manually collapse the settled timeline.
-			fireEvent.click(toggle);
-			expect(screen.getByRole("button", { name: /展开工作过程/ }).getAttribute("aria-expanded")).toBe("false");
+			fireEvent.click(screen.getByRole("button", { name: /^展开工作过程/ }));
+			const heightAnim = animateCalls.find((call) => call.el === stage0 && "height" in (call.keyframes[0] ?? {}));
+			expect(heightAnim?.keyframes).toEqual([{ height: "68.25px" }, { height: "113.094px" }]);
+			expect(measureSettled).not.toHaveBeenCalled();
+			measureSettled.mockRestore();
+
+			// Simulate an opening pre-mounted collapsible inside stage:0 whose
+			// rendered height is still 0fr during useLayoutEffect while its inner
+			// flow-root height is 36px.
+			const headerCollapsible = stage0.querySelector<HTMLElement>('.inno-ui-collapsible[data-state="open"]')!;
+			headerCollapsible.removeAttribute("data-settled");
+			vi.spyOn(headerCollapsible, "getBoundingClientRect").mockReturnValue({
+				top: 0, bottom: 0, left: 0, right: 400, width: 400, height: 0, x: 0, y: 0, toJSON: () => ({}),
+			});
+			Object.defineProperty(headerInner, "scrollHeight", { configurable: true, value: 36 });
+
+			animateCalls.length = 0;
+			rectSpy
+				.mockReturnValueOnce({
+					top: 0, bottom: 113.094, left: 0, right: 400, width: 400, height: 113.094, x: 0, y: 0, toJSON: () => ({}),
+				})
+				.mockReturnValue({
+					top: 0, bottom: 32.5, left: 0, right: 400, width: 400, height: 32.5, x: 0, y: 0, toJSON: () => ({}),
+				});
+			fireEvent.click(screen.getByRole("button", { name: /^收起工作过程/ }));
+			const collapseHeightAnim = animateCalls.find((call) => call.el === stage0 && "height" in (call.keyframes[0] ?? {}));
+			expect(collapseHeightAnim?.keyframes).toEqual([{ height: "113.094px" }, { height: "68.5px" }]);
 		} finally {
-			settingsStore.settings = previousSettings;
+			HTMLElement.prototype.animate = originalAnimate;
 		}
+	});
+
+	it.each([false, true])("keeps later steer bubbles mounted when withdrawing the first one (process=%s)", (withProcess) => {
+		const first: ChatTraceStep = { id: "a", kind: "steer", status: "waiting", steerId: "1", title: "第一条" };
+		const second: ChatTraceStep = { id: "b", kind: "steer", status: "waiting", steerId: "2", title: "第二条" };
+		const prefix = withProcess ? [thinking] : [];
+		const view = render(<AgentTraceTimeline showText isSending steps={[...prefix, first, second]} />);
+		const bubble = view.container.querySelector('[data-flip-id="steer:1"]');
+		expect(bubble).toBeTruthy();
+		view.rerender(<AgentTraceTimeline showText isSending steps={[...prefix, second]} />);
+		expect(view.container.querySelector('[data-flip-id="steer:0"]')).toBe(bubble);
+		expect(screen.getAllByText("待当前步骤结束生效")).toHaveLength(1);
+	});
+
+	it("renders pending steer cancel buttons and moves the pending status label to the latest pending bubble only", () => {
+		const onCancel = vi.fn().mockResolvedValue(true);
+		const { container, rerender } = render(
+			<AgentTraceTimeline
+				showText
+				isSending
+				onCancelPendingSteer={onCancel}
+				steps={[
+					{ id: "steer:0", steerId: "s-1", kind: "steer", status: "waiting", title: "第一条待生效", text: "第一条待生效", startedAt: Date.now() },
+					{ id: "steer:1", steerId: "s-2", kind: "steer", status: "waiting", title: "第二条待生效", text: "第二条待生效", startedAt: Date.now() },
+				]}
+			/>,
+		);
+
+		// Consecutive pending steers show the pending label only once under the last bubble.
+		expect(screen.getAllByText("待当前步骤结束生效")).toHaveLength(1);
+		const cancelButtons = screen.getAllByLabelText("撤回未生效插话");
+		expect(cancelButtons).toHaveLength(2);
+		expect(container.querySelectorAll('[data-steer-status="waiting"]')).toHaveLength(2);
+
+		fireEvent.click(cancelButtons[0]!);
+		expect(onCancel).toHaveBeenCalledWith("s-1");
+
+		// Once settled, pending bars collapse and settled hover actions take over.
+		rerender(
+			<AgentTraceTimeline
+				showText
+				isSending
+				onCancelPendingSteer={onCancel}
+				steps={[
+					{ id: "steer:0", steerId: "s-1", kind: "steer", status: "completed", title: "第一条待生效", text: "第一条待生效", startedAt: Date.now() },
+					{ id: "steer:1", steerId: "s-2", kind: "steer", status: "completed", title: "第二条待生效", text: "第二条待生效", startedAt: Date.now() },
+				]}
+			/>,
+		);
+		expect(container.querySelectorAll(".inno-steer-message-actions")).toHaveLength(2);
+	});
+
+	it("omits pending steer withdraw buttons when onCancelPendingSteer is not provided and shows a notice when withdrawal returns false", async () => {
+		const steps: ChatTraceStep[] = [
+			{ id: "steer:0", steerId: "s-1", kind: "steer", status: "waiting", title: "待撤回", text: "待撤回", startedAt: Date.now() },
+		];
+		const onCancel = vi.fn().mockResolvedValue(false);
+		const { rerender } = render(
+			<>
+				<NoticeHost />
+				<AgentTraceTimeline showText isSending steps={steps} />
+			</>,
+		);
+
+		expect(screen.queryByLabelText("撤回未生效插话")).toBeNull();
+
+		rerender(
+			<>
+				<NoticeHost />
+				<AgentTraceTimeline showText isSending steps={steps} onCancelPendingSteer={onCancel} />
+			</>,
+		);
+		const cancelBtn = screen.getByLabelText("撤回未生效插话");
+		fireEvent.click(cancelBtn);
+		expect(onCancel).toHaveBeenCalledWith("s-1");
+		await waitFor(() => expect(screen.getByText("该指令已进入当前步骤，无法撤回")).toBeTruthy());
+	});
+
+	it("skips answered question receipt icon animation on settled or resumed conversations and enables it on live turns", () => {
+		const toolCallId = "call-q-receipt";
+		const questionStep: ChatTraceStep = {
+			id: "tool:q-receipt",
+			kind: "tool",
+			status: "completed",
+			title: "ask_user_question",
+			toolName: "ask_user_question",
+			toolCallId,
+		};
+		const answeredQuestionnaires = [{
+			tool: { toolCallId, toolName: "ask_user_question", args: {}, isError: false },
+			questionnaire: {
+				questions: [
+					{
+						header: "第一题",
+						question: "选哪个？",
+						options: [{ label: "选项 A", description: "" }, { label: "选项 B", description: "" }],
+					},
+					{
+						header: "第二题",
+						question: "再选哪个？",
+						options: [{ label: "选项 C", description: "" }, { label: "选项 D", description: "" }],
+					},
+				],
+				result: {
+					cancelled: false,
+					answers: [
+						{ questionIndex: 0, question: "选哪个？", kind: "option" as const, answer: "选项 A" },
+						{ questionIndex: 1, question: "再选哪个？", kind: "option" as const, answer: "选项 C" },
+					],
+				},
+			},
+		}];
+		const getMeterStyle = (container: HTMLElement) =>
+			container.querySelector(".inno-trace-questionnaire svg")?.parentElement?.getAttribute("style");
+
+		const settled = render(
+			<AgentTraceTimeline
+				showText
+				steps={[questionStep]}
+				answeredQuestionnaires={answeredQuestionnaires}
+				terminalState={{ status: "aborted", reason: "Stopped by user" }}
+			/>,
+		);
+		expect(getMeterStyle(settled.container)).toBeNull();
+		// Summary text keeps its original fade-in when switching to a settled conversation.
+		expect(
+			settled.container.querySelector(".inno-trace-questionnaire button > span")?.getAttribute("style"),
+		).toContain("opacity: 0");
+		settled.unmount();
+
+		const resumed = render(
+			<AgentTraceTimeline
+				showText
+				isSending
+				animateStreamingText={false}
+				steps={[questionStep]}
+				answeredQuestionnaires={answeredQuestionnaires}
+			/>,
+		);
+		expect(getMeterStyle(resumed.container)).toBeNull();
+		resumed.unmount();
+
+		const live = render(
+			<AgentTraceTimeline
+				showText
+				isSending
+				animateStreamingText
+				steps={[questionStep]}
+				answeredQuestionnaires={answeredQuestionnaires}
+			/>,
+		);
+		expect(getMeterStyle(live.container)).toContain("opacity: 0");
+	});
+
+	it.each(["light", "dark"])("shows natural count summaries on settled/expanded runs, pill skill button, localized rows with file badges, and standalone skill invocations in %s theme", (theme) => {
+		const before = document.documentElement.dataset.theme;
+		document.documentElement.dataset.theme = theme;
+		const onOpenSkill = vi.fn();
+		try {
+			const events = [
+				{ type: "tool_call_start" as const, toolCallId: "sk-1", toolName: "read" },
+				{ type: "tool_call_end" as const, toolCallId: "sk-1", toolName: "read", args: { path: "/runtime/skills/docx/SKILL.md" } },
+				{ type: "skill_invoked" as const, skillName: "docx", source: "global", path: "/runtime/skills/docx/SKILL.md", description: "Word docs", toolCallId: "sk-1" },
+				{ type: "tool_start" as const, toolCallId: "sk-1", toolName: "read", args: { path: "/runtime/skills/docx/SKILL.md" } },
+				{ type: "tool_end" as const, toolCallId: "sk-1", toolName: "read", result: "# docx", isError: false },
+				{ type: "tool_start" as const, toolCallId: "ask-1", toolName: "ask_user_question", args: { questions: [{ header: "选择文档", question: "选哪个文档？", options: [] }] } },
+				{ type: "tool_end" as const, toolCallId: "ask-1", toolName: "ask_user_question", result: "simple.docx", isError: false },
+				{ type: "tool_start" as const, toolCallId: "b-1", toolName: "bash", args: { command: "git status", description: "Show working tree status, diff summary and untracked files" } },
+				{ type: "tool_end" as const, toolCallId: "b-1", toolName: "bash", result: "ok", isError: false },
+				{ type: "thinking_start" as const, contentIndex: 0 },
+				{ type: "thinking_delta" as const, contentIndex: 0, delta: "Checking files" },
+				{ type: "thinking_end" as const, contentIndex: 0 },
+				{ type: "tool_start" as const, toolCallId: "b-2", toolName: "bash", args: { command: "git log -n 5", description: "Show branch commits" } },
+				{ type: "tool_end" as const, toolCallId: "b-2", toolName: "bash", result: "ok", isError: false },
+				{ type: "tool_start" as const, toolCallId: "r-1", toolName: "read", args: { path: "/runtime/skills/docx/references/create.md" } },
+				{ type: "tool_end" as const, toolCallId: "r-1", toolName: "read", result: "# create", isError: false },
+				{ type: "tool_start" as const, toolCallId: "r-2", toolName: "read", args: { path: "/runtime/skills/docx/references/design-system.md" } },
+				{ type: "tool_end" as const, toolCallId: "r-2", toolName: "read", result: "# design", isError: false },
+				{ type: "tool_start" as const, toolCallId: "r-3", toolName: "read", args: { path: "/runtime/skills/docx/references/common-rules.md" } },
+				{ type: "tool_end" as const, toolCallId: "r-3", toolName: "read", result: "# rules", isError: false },
+			];
+			const steps = events.reduce<ChatTraceStep[]>(
+				(acc, ev, idx) => applyChatTraceEvent(acc, ev, `2026-12-29T00:00:${String(idx * 2).padStart(2, "0")}.000Z`),
+				[],
+			);
+
+			render(<AgentTraceTimeline steps={steps} onOpenSkill={onOpenSkill} />);
+			fireEvent.click(screen.getByRole("button", { name: /^展开工作过程/ }));
+
+			// Skill invocation stays standalone outside the collapsed run group.
+			const skillBtn = screen.getByRole("button", { name: /展开已调用技能 Word 文档/ });
+			expect(skillBtn.closest(".inno-trace-run")).toBeNull();
+			expect(screen.queryByRole("button", { name: /SKILL\.md/ })).toBeNull();
+
+			// Completed ask_user_question row uses localized Chinese copy instead of raw tool name.
+			const askBtn = screen.getByRole("button", { name: /展开已向你提问 选择文档/ });
+			expect(askBtn.textContent).not.toContain("ask_user_question");
+
+			// Settled run directly shows compact closed count summary once the top timeline is opened.
+			const runToggle = screen.getByRole("button", { name: "展开已查阅 3 项, 已执行 2 命令" });
+			expect(runToggle.textContent).toContain("已查阅 3 项, 已执行 2 命令");
+
+			// Expanding keeps the same closed count summary and renders localized rows with file badges.
+			fireEvent.click(runToggle);
+			const expandedToggle = screen.getByRole("button", { name: "收起已查阅 3 项, 已执行 2 命令" });
+			expect(expandedToggle.textContent).toContain("已查阅 3 项, 已执行 2 命令");
+
+			const memberRows = Array.from(document.querySelectorAll(".inno-trace-run-members .inno-trace-row"));
+			expect(memberRows).toHaveLength(6);
+			expect(memberRows[0]?.textContent).toContain("已执行");
+			expect(memberRows[0]?.textContent).toContain("Show working tree status, diff summary and untracked files");
+			expect(memberRows[1]?.textContent).toContain("思考");
+			expect(memberRows[1]?.getAttribute("data-trace-kind")).toBe("thinking");
+			expect(memberRows[1]?.querySelector('[data-trace-leading-icon="true"]')).not.toBeNull();
+			expect(memberRows[3]?.textContent).toContain("已读取");
+			expect(memberRows[3]?.textContent).toContain("create.md");
+			expect(memberRows[3]?.textContent).not.toContain("/runtime/skills/docx/references/");
+			expect(memberRows[3]?.querySelector('img[data-file-icon-kind="md"]')).not.toBeNull();
+
+			// Clicking the standalone skill row reveals a pill-shaped "打开 Skills 面板" button.
+			fireEvent.click(skillBtn);
+			const openSkillBtn = screen.getByRole("button", { name: "打开 Skills 面板" });
+			expect(openSkillBtn.className).toContain("rounded-full");
+			fireEvent.click(openSkillBtn);
+			expect(onOpenSkill).toHaveBeenCalledWith("docx");
+		} finally {
+			if (before === undefined) delete document.documentElement.dataset.theme;
+			else document.documentElement.dataset.theme = before;
+		}
+	});
+
+	it("keeps the thinking label factual even if the model mentions an OpenUI program", () => {
+		const thinking: ChatTraceStep = {
+			id: "t-openui",
+			kind: "thinking",
+			status: "active",
+			title: "思考",
+			text: "I will use openui-lang to build an interactive slope diagram.",
+		};
+		const view = render(<AgentTraceTimeline isSending steps={[thinking]} />);
+		expect(view.container.querySelector(".inno-trace-row-verb")?.textContent).toContain("正在思考");
+		expect(view.container.textContent).not.toContain("构思交互界面");
+	});
+
+	it("renders localized labels for openui_guide and validate_openui tool steps", () => {
+		const liveSteps: ChatTraceStep[] = [
+			{ id: "g-1", kind: "tool", toolName: "openui_guide", status: "running", title: "openui_guide" },
+			{ id: "v-1", kind: "tool", toolName: "validate_openui", status: "running", title: "validate_openui" },
+		];
+		render(<AgentTraceTimeline isSending steps={liveSteps} />);
+		expect(document.body.textContent).toContain("正在查阅交互界面规范");
+		expect(document.body.textContent).toContain("正在校验交互界面");
+
+		cleanup();
+		render(
+			<AgentTraceTimeline
+				steps={[
+					{ ...liveSteps[0], status: "completed" },
+					{ ...liveSteps[1], status: "completed" },
+				]}
+			/>,
+		);
+		fireEvent.click(screen.getByRole("button", { name: "展开工作过程（2 个步骤）" }));
+		expect(document.body.textContent).toContain("查阅交互界面规范");
+		expect(document.body.textContent).toContain("校验交互界面");
 	});
 });

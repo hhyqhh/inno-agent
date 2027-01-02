@@ -1,4 +1,5 @@
-import { lazy, Suspense, useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import { Suspense, useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 import {
 	ArrowLeft,
@@ -15,19 +16,19 @@ import {
 	Trash2,
 	X,
 } from "lucide-react";
+import { useShallow } from "zustand/react/shallow";
 import { RunsPanel } from "./RunsPanel.js";
-import { terminalStore, type TerminalStatus, type TerminalTabSnapshot } from "../../stores/terminal-store.js";
-import { sessionsStore } from "../../stores/sessions-store.js";
-import { workspaceStore } from "../../stores/workspace-store.js";
+import { useTerminalStore, type TerminalStatus, type TerminalTabSnapshot } from "../../stores/terminal-store.js";
+import { useSessionsStore } from "../../stores/sessions-store.js";
+import { useWorkspaceStore } from "../../stores/workspace-store.js";
 import { reconcileWorkspaceAfterTabRemoved } from "../../stores/workspace-surface.js";
-import { appStore } from "../../stores/app-store.js";
-import { settingsStore } from "../../stores/settings-store.js";
-import { WORKSPACE_DEFAULT_WIDTH } from "../../stores/app-layout.js";
+import { useAppStore } from "../../stores/app-store.js";
+import { useSettingsStore } from "../../stores/settings-store.js";
+import { WORKSPACE_MIN_WIDTH } from "../../stores/app-layout.js";
 import { ensureWindowForPanel } from "../../stores/window-expansion.js";
-import { useStoreSnapshot } from "../hooks.js";
-import { Collapsible, IconButton, Tooltip } from "../ui/index.js";
+import { Collapsible, IconButton, PanelErrorBoundary, retryableLazy, Tooltip } from "../ui/index.js";
 
-const TerminalView = lazy(() => import("./TerminalView.js").then((module) => ({ default: module.TerminalView })));
+const TerminalView = retryableLazy(() => import("./TerminalView.js").then((module) => ({ default: module.TerminalView })));
 
 const DRAWER_HEIGHT_STORAGE_KEY = "inno.terminal.drawerHeight";
 const DEFAULT_DRAWER_HEIGHT = 240;
@@ -49,6 +50,17 @@ function saveDrawerHeight(height: number): void {
 			localStorage.setItem(DRAWER_HEIGHT_STORAGE_KEY, String(Math.round(height)));
 		}
 	} catch { /* ignore storage errors */ }
+}
+
+type Translate = TFunction | ((key: string, options?: Record<string, unknown>) => string);
+
+/** Omit the numeric suffix when only a single terminal tab exists; number 1..N for multiple tabs. */
+export function formatTerminalTabTitle(
+	tab: Pick<TerminalTabSnapshot, "number">,
+	totalTabCount: number,
+	t: Translate,
+): string {
+	return totalTabCount <= 1 ? t("terminal.title") : t("terminal.tabLabel", { number: tab.number });
 }
 
 /**
@@ -114,13 +126,17 @@ function TerminalCwdChip({ cwd }: { cwd: string }) {
 
 	return (
 		<Tooltip label={copied ? t("terminal.copiedPath") : `${cwd} · ${t("terminal.copyPath")}`}>
-			<button type="button" className="inno-terminal-cwd" onClick={copy}>
+			<button
+				type="button"
+				className="inno-terminal-cwd group/cwd inline-flex items-center gap-[5px] flex-[0_1_auto] min-w-0 max-w-full px-1.5 py-0.5 -ml-1.5 rounded-[5px] border-0 bg-transparent text-inno-text-subtle font-[ui-monospace,'SF_Mono',Menlo,Monaco,Consolas,monospace] text-inno-micro cursor-pointer transition-[background-color,color] duration-[var(--inno-dur-fast)] ease-inno-out hover:bg-[var(--inno-terminal-tab-hover-bg)] hover:text-inno-text"
+				onClick={copy}
+			>
 				<Folder size={12} className="shrink-0 opacity-70" />
 				<span className="truncate">{formatCompactCwd(cwd)}</span>
 				{copied ? (
 					<Check size={11} className="shrink-0 text-[var(--inno-success)]" />
 				) : (
-					<Copy size={11} className="inno-terminal-cwd-copy shrink-0" />
+					<Copy size={11} className="inno-terminal-cwd-copy shrink-0 opacity-0 transition-opacity duration-[var(--inno-dur-fast)] ease-inno-out group-hover/cwd:opacity-70" />
 				)}
 			</button>
 		</Tooltip>
@@ -136,7 +152,7 @@ function TerminalStatusFooter({
 }) {
 	if (!tab || (!tab.cwd && !tab.error)) return null;
 	return (
-		<div className="inno-terminal-footer">
+		<div className="inno-terminal-footer flex items-center gap-2.5 h-[26px] min-h-[26px] px-3 bg-[var(--inno-terminal-bg)] border-t border-[var(--inno-terminal-divider)] text-inno-micro text-inno-text-subtle select-none">
 			{tab.cwd ? <TerminalCwdChip cwd={tab.cwd} /> : <span />}
 			<div className="ml-auto flex shrink-0 items-center gap-2">
 				{tab.error ? (
@@ -152,13 +168,13 @@ function TerminalStatusFooter({
 function TouchKeyBar({ tabId }: { tabId: string }) {
 	const { t } = useTranslation();
 	return (
-		<div className="inno-terminal-keybar" role="toolbar" aria-label={t("terminal.title")}>
+		<div className="inno-terminal-keybar hidden items-center gap-1.5 overflow-x-auto pb-1.5 [@media(pointer:coarse)]:flex" role="toolbar" aria-label={t("terminal.title")}>
 			{TOUCH_KEY_BAR.map((key) => (
 				<Tooltip key={key.label} label={key.title}>
 					<button
 						type="button"
-						className="inno-terminal-key"
-						onClick={() => terminalStore.input(key.data, tabId)}
+						className="inno-terminal-key h-8 min-w-9 flex-none touch-manipulation rounded-md border border-inno-border bg-inno-surface px-2 font-[inherit] text-inno-caption text-inno-text-muted active:bg-inno-surface-muted active:text-inno-text"
+						onClick={() => useTerminalStore.getState().input(key.data, tabId)}
 					>
 						{key.label}
 					</button>
@@ -169,7 +185,7 @@ function TouchKeyBar({ tabId }: { tabId: string }) {
 }
 
 /** Restore the right workspace surface after the last docked terminal tab leaves. */
-export function fallbackWorkspaceAfterTerminalLeaves(sessionId: string | null): void {
+function fallbackWorkspaceAfterTerminalLeaves(sessionId: string | null): void {
 	reconcileWorkspaceAfterTabRemoved(sessionId);
 }
 
@@ -188,17 +204,18 @@ export function TerminalDrawer() {
 		disconnected: t("terminal.status.disconnected"),
 		error: t("terminal.status.error"),
 	};
-	const term = useStoreSnapshot(terminalStore, () => ({
-		isOpen: terminalStore.drawerOpen,
-		tabs: terminalStore.drawerTabs,
-		activeTab: terminalStore.activeDrawerTab,
-	}));
-	const sess = useStoreSnapshot(sessionsStore, () => ({
-		currentSessionId: sessionsStore.currentSessionId,
-	}));
-	const ws = useStoreSnapshot(workspaceStore, () => ({
-		activeWorkspaceId: workspaceStore.activeWorkspaceId,
-	}));
+	const term = useTerminalStore(
+		useShallow((s) => ({
+			isOpen: s.drawerOpen,
+			tabs: s.drawerTabs,
+			totalTabCount: s.tabs.length,
+			activeTab: s.activeDrawerTab,
+		})),
+	);
+	const currentSessionId = useSessionsStore((s) => s.currentSessionId);
+	const sess = { currentSessionId };
+	const activeWorkspaceId = useWorkspaceStore((s) => s.activeWorkspaceId);
+	const ws = { activeWorkspaceId };
 
 	const [showHistory, setShowHistory] = useState(false);
 	const [drawerHeight, setDrawerHeight] = useState<number>(readSavedDrawerHeight);
@@ -253,7 +270,7 @@ export function TerminalDrawer() {
 			}
 			window.removeEventListener("pointermove", onMove);
 			window.removeEventListener("pointerup", onUp);
-			window.removeEventListener("pointercancel", onUp);
+			window.removeEventListener("pointercancel", onCancel);
 			document.body.classList.remove("terminal-resizing");
 			dragCleanupRef.current = null;
 		};
@@ -264,10 +281,17 @@ export function TerminalDrawer() {
 			setDrawerHeight(finalHeight);
 			saveDrawerHeight(finalHeight);
 		};
+		// A cancelled pointer gesture (e.g. OS takeover or touch interrupt) must restore
+		// the pre-drag height instead of persisting an arbitrary interrupted coordinate.
+		const onCancel = () => {
+			cleanup();
+			setDragging(false);
+			if (bodyRef.current) bodyRef.current.style.height = `${startHeight}px`;
+		};
 		dragCleanupRef.current = cleanup;
 		window.addEventListener("pointermove", onMove);
 		window.addEventListener("pointerup", onUp);
-		window.addEventListener("pointercancel", onUp);
+		window.addEventListener("pointercancel", onCancel);
 	}, [clampHeight, drawerHeight]);
 
 	const toggleExpandHeight = useCallback(() => {
@@ -283,12 +307,12 @@ export function TerminalDrawer() {
 	}, [clampHeight, drawerHeight, isExpanded]);
 
 	const closeDrawer = useCallback(() => {
-		terminalStore.setOpen(false);
+		useTerminalStore.getState().setOpen(false);
 	}, []);
 
 	const createDrawerTab = useCallback(() => {
 		setShowHistory(false);
-		terminalStore.createTab("drawer");
+		useTerminalStore.getState().createTab("drawer");
 	}, []);
 
 	const dockActiveTab = useCallback(() => {
@@ -296,21 +320,21 @@ export function TerminalDrawer() {
 		const tabId = activeTab.id;
 		setShowHistory(false);
 		void (async () => {
-			if (appStore.workspaceMode === "collapsed") {
-				const requestedWidth = Math.max(appStore.workspaceWidth, WORKSPACE_DEFAULT_WIDTH);
+			if (useAppStore.getState().workspaceMode === "collapsed") {
+				const requestedWidth = Math.max(useAppStore.getState().workspaceWidth, WORKSPACE_MIN_WIDTH);
 				const result = await ensureWindowForPanel("right", requestedWidth, "half");
 				if (result === "busy") return;
-				if (appStore.workspaceWidth < requestedWidth) appStore.setWorkspaceWidth(requestedWidth);
-				terminalStore.dockTab(tabId);
-				workspaceStore.setActiveSurface("terminal");
-				appStore.setWorkspaceMode("half");
-				if (appStore.workspaceMode === "collapsed" && settingsStore.settings?.ui?.narrowWindowPanelMode === "direct") {
-					appStore.setWorkspaceMode("full");
+				if (useAppStore.getState().workspaceWidth < requestedWidth) useAppStore.getState().setWorkspaceWidth(requestedWidth, undefined, "none");
+				useTerminalStore.getState().dockTab(tabId);
+				useWorkspaceStore.getState().setActiveSurface("terminal");
+				useAppStore.getState().setWorkspaceMode("half");
+				if (useAppStore.getState().workspaceMode === "collapsed" && useSettingsStore.getState().settings?.ui?.narrowWindowPanelMode === "direct") {
+					useAppStore.getState().setWorkspaceMode("full");
 				}
 				return;
 			}
-			terminalStore.dockTab(tabId);
-			workspaceStore.setActiveSurface("terminal");
+			useTerminalStore.getState().dockTab(tabId);
+			useWorkspaceStore.getState().setActiveSurface("terminal");
 		})();
 	}, [activeTab]);
 
@@ -318,12 +342,12 @@ export function TerminalDrawer() {
 
 	const restartActive = useCallback(async () => {
 		if (!activeTab) return;
-		await terminalStore.restartTab(activeTab.id, effectiveSessionId, ws.activeWorkspaceId ?? undefined);
+		await useTerminalStore.getState().restartTab(activeTab.id, effectiveSessionId, ws.activeWorkspaceId ?? undefined);
 	}, [activeTab, effectiveSessionId, ws.activeWorkspaceId]);
 
 	const clearActive = useCallback(() => {
 		if (!activeTab) return;
-		terminalStore.clearTab(activeTab.id);
+		useTerminalStore.getState().clearTab(activeTab.id);
 	}, [activeTab]);
 
 	return (
@@ -331,18 +355,33 @@ export function TerminalDrawer() {
 			open={term.isOpen}
 			duration="modal"
 			className="shrink-0"
-			innerClassName="inno-terminal-shell"
+			innerClassName="inno-terminal-shell relative flex flex-col min-h-0 bg-[var(--inno-terminal-bg)] text-inno-text"
 		>
 			<div
-				className="inno-terminal-resize-handle"
+				className="inno-terminal-resize-handle absolute inset-x-0 -top-[3px] h-[7px] cursor-row-resize z-[5] touch-none after:content-[''] after:absolute after:inset-x-0 after:top-[3px] after:h-px after:bg-inno-border after:transition-[background-color,height] after:duration-[var(--inno-dur-fast)] after:ease-inno-out hover:after:h-[2px] hover:after:[background:linear-gradient(90deg,transparent_0%,var(--inno-accent)_18%,var(--inno-accent)_82%,transparent_100%)] data-[dragging=true]:after:h-[2px] data-[dragging=true]:after:[background:linear-gradient(90deg,transparent_0%,var(--inno-accent)_18%,var(--inno-accent)_82%,transparent_100%)]"
 				role="separator"
+				tabIndex={0}
 				aria-orientation="horizontal"
 				aria-label={t("terminal.resize")}
+				aria-valuemin={MIN_DRAWER_HEIGHT}
+				aria-valuemax={clampHeight(typeof window !== "undefined" ? window.innerHeight * MAX_DRAWER_HEIGHT_RATIO : 560)}
+				aria-valuenow={drawerHeight}
 				data-dragging={dragging ? "true" : undefined}
 				onPointerDown={onResizePointerDown}
 				onDoubleClick={toggleExpandHeight}
+				onKeyDown={(e) => {
+					const step = e.shiftKey ? 48 : 16;
+					let next: number | null = null;
+					if (e.key === "ArrowUp") next = clampHeight(drawerHeight + step);
+					else if (e.key === "ArrowDown") next = clampHeight(drawerHeight - step);
+					if (next === null) return;
+					e.preventDefault();
+					setIsExpanded(false);
+					setDrawerHeight(next);
+					saveDrawerHeight(next);
+				}}
 			/>
-			<div className="inno-terminal-header">
+			<div className="inno-terminal-header flex items-center gap-2 h-9 min-h-[36px] pl-3 pr-2.5 bg-[var(--inno-terminal-header-bg)] border-b border-[var(--inno-terminal-divider)] text-[length:var(--inno-font-size-body-xs)] text-inno-text-muted select-none">
 				{showHistory ? (
 					<>
 						<IconButton
@@ -357,23 +396,41 @@ export function TerminalDrawer() {
 					</>
 				) : (
 					<>
-						<div className="inno-terminal-tabs" role="tablist" aria-label={t("terminal.title")}>
+						<div className="inno-terminal-tabs flex items-center gap-0.5 min-w-0 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden" role="tablist" aria-label={t("terminal.title")}>
 							{term.tabs.map((tab) => {
 								const isActive = tab.id === activeTab?.id;
-								const label = t("terminal.tabLabel", { number: tab.number });
+								const label = formatTerminalTabTitle(tab, term.totalTabCount, t);
 								return (
 									<div
 										key={tab.id}
 										role="tab"
 										tabIndex={isActive ? 0 : -1}
 										aria-selected={isActive}
-										className={`inno-terminal-tab ${isActive ? "is-active" : ""}`}
-										onClick={() => terminalStore.selectTab(tab.id)}
+										className={`inno-terminal-tab group/tab inline-flex items-center gap-1.5 shrink-0 h-[26px] max-w-[156px] pl-[9px] pr-1.5 rounded-[6px] border text-[length:var(--inno-font-size-body-xs)] font-medium whitespace-nowrap cursor-pointer transition-[background-color,color,border-color,box-shadow] duration-[var(--inno-dur-fast)] ease-inno-out ${
+											isActive
+												? "is-active bg-[var(--inno-terminal-tab-active-bg)] border-inno-border-strong text-inno-text shadow-[0_1px_2px_rgba(15,23,42,0.06)]"
+												: "border-transparent bg-transparent text-inno-text-subtle hover:bg-[var(--inno-terminal-tab-hover-bg)] hover:text-inno-text"
+										}`}
+										onClick={() => useTerminalStore.getState().selectTab(tab.id)}
 										onKeyDown={(e) => {
 											if (e.key === "Enter" || e.key === " ") {
 												e.preventDefault();
-												terminalStore.selectTab(tab.id);
+												useTerminalStore.getState().selectTab(tab.id);
+												return;
 											}
+											const idx = term.tabs.findIndex((candidate) => candidate.id === tab.id);
+											if (idx < 0 || term.tabs.length <= 1) return;
+											let targetIdx: number | null = null;
+											if (e.key === "ArrowRight") targetIdx = (idx + 1) % term.tabs.length;
+											else if (e.key === "ArrowLeft") targetIdx = (idx - 1 + term.tabs.length) % term.tabs.length;
+											else if (e.key === "Home") targetIdx = 0;
+											else if (e.key === "End") targetIdx = term.tabs.length - 1;
+											if (targetIdx === null) return;
+											e.preventDefault();
+											const targetTab = term.tabs[targetIdx];
+											useTerminalStore.getState().selectTab(targetTab.id);
+											const tabNodes = e.currentTarget.parentElement?.querySelectorAll<HTMLElement>('[role="tab"]');
+											tabNodes?.[targetIdx]?.focus();
 										}}
 									>
 										<Tooltip label={STATUS_LABEL[tab.status]}>
@@ -385,11 +442,11 @@ export function TerminalDrawer() {
 										<span className="truncate">{label}</span>
 										<button
 											type="button"
-											className="inno-terminal-tab-close"
+											className={`inno-terminal-tab-close inline-flex items-center justify-center w-4 h-4 rounded-[4px] text-inno-text-subtle transition-[opacity,background-color,color] duration-[var(--inno-dur-fast)] ease-inno-out hover:opacity-100! hover:bg-[var(--inno-terminal-tab-hover-bg)] hover:text-inno-text ${isActive ? "opacity-75" : "opacity-0 group-hover/tab:opacity-75"}`}
 											aria-label={t("terminal.closeTab", { name: label })}
 											onClick={(e) => {
 												e.stopPropagation();
-												void terminalStore.closeTab(tab.id);
+												void useTerminalStore.getState().closeTab(tab.id);
 											}}
 										>
 											<X size={11} />
@@ -478,14 +535,16 @@ export function TerminalDrawer() {
 				) : activeTab ? (
 					<div className="flex min-h-0 flex-1 flex-col">
 						<TouchKeyBar tabId={activeTab.id} />
-						<Suspense fallback={<div className="flex-1 bg-[var(--inno-terminal-bg)]" aria-busy="true" />}>
-							<TerminalView
-								key={`${activeTab.id}:${effectiveSessionId}:${ws.activeWorkspaceId ?? "default"}`}
-								tabId={activeTab.id}
-								innoSessionId={effectiveSessionId}
-								workspaceId={ws.activeWorkspaceId ?? undefined}
-							/>
-						</Suspense>
+						<PanelErrorBoundary resetKey={`${activeTab.id}:${effectiveSessionId}`}>
+							<Suspense fallback={<div className="flex-1 bg-[var(--inno-terminal-bg)]" aria-busy="true" />}>
+								<TerminalView
+									key={`${activeTab.id}:${effectiveSessionId}:${ws.activeWorkspaceId ?? "default"}`}
+									tabId={activeTab.id}
+									innoSessionId={effectiveSessionId}
+									workspaceId={ws.activeWorkspaceId ?? undefined}
+								/>
+							</Suspense>
+						</PanelErrorBoundary>
 						<TerminalStatusFooter tab={activeTab} statusLabel={STATUS_LABEL[activeTab.status]} />
 					</div>
 				) : null}
@@ -508,26 +567,30 @@ export function TerminalDockedPanel() {
 		disconnected: t("terminal.status.disconnected"),
 		error: t("terminal.status.error"),
 	};
-	const activeTab = useStoreSnapshot(terminalStore, () => terminalStore.activeDockedTab);
-	const sess = useStoreSnapshot(sessionsStore, () => ({
-		currentSessionId: sessionsStore.currentSessionId,
-	}));
-	const ws = useStoreSnapshot(workspaceStore, () => ({
-		activeWorkspaceId: workspaceStore.activeWorkspaceId,
-	}));
+	const terminalState = useTerminalStore(
+		useShallow((s) => ({
+			activeTab: s.activeDockedTab,
+			totalTabCount: s.tabs.length,
+		})),
+	);
+	const activeTab = terminalState.activeTab;
+	const currentSessionId = useSessionsStore((s) => s.currentSessionId);
+	const sess = { currentSessionId };
+	const activeWorkspaceId = useWorkspaceStore((s) => s.activeWorkspaceId);
+	const ws = { activeWorkspaceId };
 
 	const [showHistory, setShowHistory] = useState(false);
 
 	const createDockedTab = useCallback(() => {
 		setShowHistory(false);
-		terminalStore.createTab("docked");
-		workspaceStore.setActiveSurface("terminal");
+		useTerminalStore.getState().createTab("docked");
+		useWorkspaceStore.getState().setActiveSurface("terminal");
 	}, []);
 
 	const undockActiveTab = useCallback(() => {
 		if (!activeTab) return;
 		setShowHistory(false);
-		terminalStore.undockTab(activeTab.id);
+		useTerminalStore.getState().undockTab(activeTab.id);
 		fallbackWorkspaceAfterTerminalLeaves(sess.currentSessionId);
 	}, [activeTab, sess.currentSessionId]);
 
@@ -535,17 +598,17 @@ export function TerminalDockedPanel() {
 
 	const restartActive = useCallback(async () => {
 		if (!activeTab) return;
-		await terminalStore.restartTab(activeTab.id, effectiveSessionId, ws.activeWorkspaceId ?? undefined);
+		await useTerminalStore.getState().restartTab(activeTab.id, effectiveSessionId, ws.activeWorkspaceId ?? undefined);
 	}, [activeTab, effectiveSessionId, ws.activeWorkspaceId]);
 
 	const clearActive = useCallback(() => {
 		if (!activeTab) return;
-		terminalStore.clearTab(activeTab.id);
+		useTerminalStore.getState().clearTab(activeTab.id);
 	}, [activeTab]);
 
 	return (
-		<div className="inno-terminal-shell h-full w-full">
-			<div className="inno-terminal-header">
+		<div className="inno-terminal-shell flex flex-col min-h-0 bg-[var(--inno-terminal-bg)] text-inno-text h-full w-full">
+			<div className="inno-terminal-header flex items-center gap-2 h-9 min-h-[36px] pl-3 pr-2.5 bg-[var(--inno-terminal-header-bg)] border-b border-[var(--inno-terminal-divider)] text-[length:var(--inno-font-size-body-xs)] text-inno-text-muted select-none">
 				{showHistory ? (
 					<>
 						<IconButton
@@ -569,7 +632,7 @@ export function TerminalDockedPanel() {
 							</Tooltip>
 						) : null}
 						<span className="font-medium text-[var(--inno-text)]">
-							{activeTab ? t("terminal.tabLabel", { number: activeTab.number }) : t("terminal.title")}
+							{activeTab ? formatTerminalTabTitle(activeTab, terminalState.totalTabCount, t) : t("terminal.title")}
 						</span>
 					</>
 				)}

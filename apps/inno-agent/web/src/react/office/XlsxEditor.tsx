@@ -4,8 +4,8 @@ import { useTranslation } from "react-i18next";
 import { darkThemeVariables, init as initWorkbookWasm, IronCalc } from "@ironcalc/workbook";
 import "@ironcalc/workbook/style.css";
 import initXlsxWasm, { Model as XlsxModel } from "@ironcalc/wasm-xlsx";
-import { themeStore } from "../../stores/theme-store.js";
-import { useStoreSnapshot } from "../hooks.js";
+import { apiRawFetch } from "../../api/client.js";
+import { useThemeStore } from "../../stores/theme-store.js";
 import type { OfficeEditorHandle, OfficeEditorProps } from "./office-editor-handle.js";
 
 let wasmReadyPromise: Promise<void> | null = null;
@@ -24,7 +24,7 @@ const XlsxEditor = memo(forwardRef<OfficeEditorHandle, OfficeEditorProps>(functi
 	const { t } = useTranslation();
 	const tRef = useRef(t);
 	tRef.current = t;
-	const theme = useStoreSnapshot(themeStore, () => themeStore.current);
+	const theme = useThemeStore((s) => s.current);
 	const hostRef = useRef<HTMLDivElement | null>(null);
 	const modelRef = useRef<XlsxModel | null>(null);
 	const sourceRef = useRef<Uint8Array | null>(null);
@@ -47,7 +47,7 @@ const XlsxEditor = memo(forwardRef<OfficeEditorHandle, OfficeEditorProps>(functi
 			try {
 				if (!file.url) throw new Error(tRef.current("officeEditor.workbookUrlMissing", "表格地址缺失"));
 				const [res] = await Promise.all([
-					fetch(file.url, { signal: abort.signal }),
+					apiRawFetch(file.url, { signal: abort.signal }),
 					ensureIronCalcReady(),
 				]);
 				if (!res.ok) throw new Error(`${tRef.current("officeEditor.workbookLoadFailed", "表格加载失败")} (${res.status})`);
@@ -79,7 +79,9 @@ const XlsxEditor = memo(forwardRef<OfficeEditorHandle, OfficeEditorProps>(functi
 			const active = modelRef.current;
 			modelRef.current = null;
 			sourceRef.current = null;
-			if (active) active.free();
+			// React runs parent effect cleanups before child cleanups; defer WASM free
+			// until after <IronCalc> finishes unmounting and detaching from the model.
+			if (active) queueMicrotask(() => active.free());
 		};
 	}, [file.url, file.name]);
 

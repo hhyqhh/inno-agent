@@ -1,34 +1,36 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { MessageCircleQuestion } from "lucide-react";
-import { chatStore } from "../stores/chat-store.js";
-import { sessionsStore } from "../stores/sessions-store.js";
-import { btwStore } from "../stores/btw-store.js";
-import { workspacesStore } from "../stores/workspaces-store.js";
-import { workspaceStore } from "../stores/workspace-store.js";
-import { appStore } from "../stores/app-store.js";
-import { skillsStore } from "../stores/skills-store.js";
-import { homeShortcutsStore } from "../stores/home-shortcuts-store.js";
+import { useChatStore } from "../stores/chat-store.js";
+import { useSessionsStore } from "../stores/sessions-store.js";
+import { useShallow } from "zustand/react/shallow";
+import { useWorkspacesStore } from "../stores/workspaces-store.js";
+import { useWorkspaceStore } from "../stores/workspace-store.js";
+import { WORKSPACE_PREVIEW_DEFAULT_WIDTH } from "../stores/app-layout.js";
+import { useAppStore } from "../stores/app-store.js";
+import { useSkillsStore } from "../stores/skills-store.js";
+import { useHomeShortcutsStore } from "../stores/home-shortcuts-store.js";
 import type { AttachmentRef, ChatMessage } from "../types/chat.js";
 import type { OfficeDeliverable } from "../utils/office-deliverables.js";
-import { useStoreSnapshot } from "./hooks.js";
 import { ChatConversation } from "./chat/ChatConversation.js";
-import { BusyBlocker, QuestionHint, QueuePanel } from "./chat/ChatStatusBanners.js";
+import { BusyBlocker, QueuePanel } from "./chat/ChatStatusBanners.js";
 import { ChatWelcome } from "./chat/ChatWelcome.js";
 import {
 	ChatComposerSection,
-	createComposerRuntime,
+	getComposerRuntime,
 	type ChatComposerSectionHandle,
-	type ComposerRuntime,
 } from "./chat/ChatComposerSection.js";
+import { activateComposerScope, composerScopeKey, releaseComposerScope } from "./chat/composer/composer-runtime.js";
 import { useChatScroll } from "./chat/useChatScroll.js";
 import { rememberWsChoice, useChatWorkspace } from "./chat/useChatWorkspace.js";
 import { WorkspaceSwitchConfirm } from "./chat/WorkspaceSwitchConfirm.js";
 import type { ConversationSearchTarget } from "./chat/chat-scroll.js";
-import { HomeShortcuts } from "./home/HomeShortcuts.js";
+import type { RefObject } from "react";
+import type { WorkspaceMeta } from "../api/workspaces.js";
+import { useHomeDashboard } from "./home/HomeShortcuts.js";
+import { SkillQuickBar } from "./home/SkillQuickBar.js";
 import { WorkspaceConfigurationDialog } from "./home/WorkspaceConfigurationDialog.js";
 import { WorkspaceSwitcher } from "./WorkspaceSwitcher.js";
-import { Tooltip } from "./ui/index.js";
+import { BtwHeaderControl } from "./chat/BtwHeaderControl.js";
 import { BtwPanel } from "./BtwPanel.js";
 
 interface ChatCenterProps {
@@ -41,8 +43,6 @@ interface ChatCenterProps {
 	terminalControl?: ReactNode;
 }
 
-const SMART_FILE_PREVIEW_WIDTH = 560;
-
 export const ChatCenter = memo(function ChatCenter({
 	onPreviewFile,
 	desktopHeaderHost,
@@ -52,55 +52,69 @@ export const ChatCenter = memo(function ChatCenter({
 }: ChatCenterProps) {
 	const { t } = useTranslation();
 	const composerRef = useRef<ChatComposerSectionHandle | null>(null);
-	const composerRuntimeRef = useRef<ComposerRuntime | null>(null);
-	if (!composerRuntimeRef.current) {
-		composerRuntimeRef.current = createComposerRuntime();
-	}
 	const [isUploading, setIsUploading] = useState(false);
 
-	const chat = useStoreSnapshot(chatStore, () => ({
-		messages: chatStore.messages,
-		isSending: chatStore.isSending,
-		isLoadingHistory: chatStore.isLoadingHistory || chatStore.isRestoringQuestionTurn,
-		isRestoringQuestionTurn: chatStore.isRestoringQuestionTurn,
-		jobStreaming: chatStore.jobStreaming,
-		jobStreamInCurrentSession: chatStore.jobStreamInCurrentSession,
-		canReconnect: chatStore.canReconnect,
-		lastUserPrompt: chatStore.lastUserPrompt,
-		pendingQuestion: chatStore.isRestoringQuestionTurn ? null : chatStore.pendingQuestion,
-		pendingPermission: chatStore.pendingPermission,
-		queueBlocker: chatStore.queueBlocker,
-		blockerResolved: chatStore.blockerResolved,
-		chatQueue: chatStore.chatQueue,
-	}));
-	const sessions = useStoreSnapshot(sessionsStore, () => ({
-		currentSessionId: sessionsStore.currentSessionId,
-		openingSessionId: sessionsStore.openingSessionId,
-		contextUsageRevision: sessionsStore.contextUsageRevision,
-		preselectedWorkspaceId: sessionsStore.preselectedWorkspaceId,
-		busyBlocker: sessionsStore.busyBlocker,
-		isWelcome: sessionsStore.isWelcomeView,
-		list: sessionsStore.sessions,
-	}));
-	const workspaces = useStoreSnapshot(workspacesStore, () => ({
-		list: workspacesStore.workspaces,
-		hasLoaded: workspacesStore.hasLoaded,
-	}));
-	const activeWorkspaceId = useStoreSnapshot(workspaceStore, () => workspaceStore.activeWorkspaceId);
-	const btwPanelOpen = useStoreSnapshot(btwStore, () => btwStore.isVisible);
-	const appLayout = useStoreSnapshot(appStore, () => ({
-		sidebarCollapsed: appStore.sidebarCollapsed,
-		workspaceMode: appStore.workspaceMode,
-	}));
+	const chat = useChatStore(
+		useShallow((s) => ({
+			messages: s.messages,
+			isSending: s.isSending,
+			isLoadingHistory: s.isLoadingHistory || s.isRestoringQuestionTurn,
+			isRestoringQuestionTurn: s.isRestoringQuestionTurn,
+			canReconnect: s.canReconnect,
+			lastUserPrompt: s.lastUserPrompt,
+			pendingQuestion: s.isRestoringQuestionTurn ? null : s.pendingQuestion,
+			pendingPermission: s.pendingPermission,
+			queueBlocker: s.queueBlocker,
+			blockerResolved: s.blockerResolved,
+			chatQueue: s.chatQueue,
+		})),
+	);
+	const sessions = useSessionsStore(
+		useShallow((s) => {
+			const currentMeta = s.currentSessionId
+				? s.sessions.find((item) => item.id === s.currentSessionId)
+				: undefined;
+			return {
+				currentSessionId: s.currentSessionId,
+				openingSessionId: s.openingSessionId,
+				contextUsageRevision: s.contextUsageRevision,
+				preselectedWorkspaceId: s.preselectedWorkspaceId,
+				busyBlocker: s.busyBlocker,
+				isWelcome: s.isWelcomeView(),
+				currentSessionName: currentMeta?.name,
+				currentSessionHasTopic: currentMeta?.hasTopic === true,
+				currentSessionOrigin: currentMeta?.origin,
+			};
+		}),
+	);
+	const workspaces = useWorkspacesStore(
+		useShallow((s) => ({
+			list: s.workspaces,
+			hasLoaded: s.hasLoaded,
+		})),
+	);
+	const activeWorkspaceId = useWorkspaceStore((s) => s.activeWorkspaceId);
+	const appLayout = useAppStore(
+		useShallow((s) => ({
+			sidebarCollapsed: s.sidebarCollapsed,
+			workspaceMode: s.workspaceMode,
+		})),
+	);
 
-	const [layoutShiftKey, setLayoutShiftKey] = useState(0);
-	useEffect(() => {
-		setLayoutShiftKey((value) => value + 1);
-	}, [appLayout.sidebarCollapsed, appLayout.workspaceMode]);
+	// Derive a deterministic layout key synchronously instead of bouncing through
+	// two cascading useEffect setState calls on every sidebar/workspace toggle.
+	const layoutShiftKey = (appLayout.sidebarCollapsed ? 4 : 0)
+		+ (appLayout.workspaceMode === "full" ? 2 : appLayout.workspaceMode === "half" ? 1 : appLayout.workspaceMode === "quarter" ? 3 : 0);
 
 	const isWelcome = sessions.isWelcome;
+	const composerKey = composerScopeKey(isWelcome, sessions.currentSessionId);
+	const composerRuntime = getComposerRuntime(composerKey);
 	useEffect(() => {
-		if (isWelcome) void chatStore.refreshQueue();
+		activateComposerScope(composerKey);
+		return () => releaseComposerScope(composerKey);
+	}, [composerKey]);
+	useEffect(() => {
+		if (isWelcome) void useChatStore.getState().refreshQueue();
 	}, [isWelcome]);
 
 	useLayoutEffect(() => {
@@ -120,12 +134,8 @@ export const ChatCenter = memo(function ChatCenter({
 			|| chat.pendingPermission
 			|| sessions.busyBlocker
 			|| chat.queueBlocker
-			|| chat.chatQueue.length > 1,
+			|| chat.chatQueue.some((item) => item.status === "queued"),
 	);
-
-	const clearEditTarget = useCallback(() => {
-		composerRef.current?.clearEditTarget();
-	}, []);
 
 	const {
 		scrollRef,
@@ -141,7 +151,6 @@ export const ChatCenter = memo(function ChatCenter({
 		isLoadingHistory: chat.isLoadingHistory,
 		messageCount: chat.messages.length,
 		pendingQuestion: chat.pendingQuestion,
-		onSessionChange: clearEditTarget,
 	});
 
 	const {
@@ -170,21 +179,30 @@ export const ChatCenter = memo(function ChatCenter({
 		preselectedWorkspaceId: sessions.preselectedWorkspaceId,
 		workspaces: workspaces.list,
 		activeWorkspaceId,
-		isBusy: chat.isSending || chat.jobStreaming || hasConversationStatus,
+		isBusy: chat.isSending || hasConversationStatus,
 		isUploading,
 	});
 
 	const openSkillPanel = useCallback((skillName: string) => {
-		void skillsStore.selectSkill(skillName);
-		// Skills graduated from a right-panel tab to a full workbench page.
-		appStore.setPage("skills");
+		// Land on the Skills Warehouse with the lightweight detail modal open
+		// instead of dropping straight into the file-tree source editor.
+		useSkillsStore.getState().openSkillPreview(skillName);
+		useAppStore.getState().setPage("skills");
 	}, []);
 
-	const openSmartFilePreview = useCallback((path: string, workspaceId = workspaceStore.activeWorkspaceId) => {
-		appStore.setRightPanelTab("preview");
-		workspaceStore.clearStreamingPreview();
-		void workspaceStore.selectFile(path, () => true, workspaceId);
-		void onPreviewFile(SMART_FILE_PREVIEW_WIDTH);
+	const openReferencedSession = useCallback((sessionId: string) => {
+		void useSessionsStore.getState().openSession(sessionId);
+	}, []);
+
+	const openMcpSettings = useCallback(() => {
+		useAppStore.getState().openSettings("mcp");
+	}, []);
+
+	const openSmartFilePreview = useCallback((path: string, workspaceId = useWorkspaceStore.getState().activeWorkspaceId) => {
+		useAppStore.getState().setRightPanelTab("preview");
+		useWorkspaceStore.getState().clearStreamingPreview();
+		void useWorkspaceStore.getState().selectFile(path, () => true, workspaceId);
+		void onPreviewFile(WORKSPACE_PREVIEW_DEFAULT_WIDTH);
 	}, [onPreviewFile]);
 
 	const openChatAttachmentPreview = useCallback((file: AttachmentRef) => {
@@ -201,29 +219,32 @@ export const ChatCenter = memo(function ChatCenter({
 
 	const handleRetry = useCallback(() => {
 		pinBottomForSend();
-		void chatStore.retry();
+		void useChatStore.getState().retry();
 	}, [pinBottomForSend]);
 
 	const selectedWorkspaceId = isWelcome ? (wsMode === "existing" ? wsExistingId : null) : activeWorkspaceId;
 	const selectedKind: "workspace" | "temp" | "new" = isWelcome ? (wsMode === "existing" ? "workspace" : wsMode) : "workspace";
-	const workspaceContext = (
-		<WorkspaceSwitcher
-			workspaces={workspaces.list}
-			selectedWorkspaceId={selectedWorkspaceId}
-			selectedKind={selectedKind}
-			onCreate={() => setConfigurationWorkspace("new")}
-			onEdit={setConfigurationWorkspace}
-			busy={isSwitchingWorkspace}
-			disabled={isUploading || Boolean(chat.pendingQuestion) || Boolean(chat.pendingPermission)}
-			onChange={handleWorkspaceChange}
-			onImport={handleWorkspaceImport}
-		/>
+	const openNewWorkspaceConfig = useCallback(
+		(initialName?: string) => setConfigurationWorkspace({ kind: "new", initialName }),
+		[setConfigurationWorkspace],
 	);
+	const workspaceContextDisabled = isUploading || Boolean(chat.pendingQuestion) || Boolean(chat.pendingPermission);
+	const workspaceContext = useMemo(() => (
+		isWelcome ? (
+			<WorkspaceSwitcher
+				workspaces={workspaces.list}
+				selectedWorkspaceId={selectedWorkspaceId}
+				selectedKind={selectedKind}
+				onCreate={openNewWorkspaceConfig}
+				onEdit={setConfigurationWorkspace}
+				busy={isSwitchingWorkspace}
+				disabled={workspaceContextDisabled}
+				onChange={handleWorkspaceChange}
+				onImport={handleWorkspaceImport}
+			/>
+		) : undefined
+	), [isWelcome, workspaces.list, selectedWorkspaceId, selectedKind, openNewWorkspaceConfig, setConfigurationWorkspace, isSwitchingWorkspace, workspaceContextDisabled, handleWorkspaceChange, handleWorkspaceImport]);
 
-	const questionHint = useMemo(
-		() => chat.pendingQuestion ? <QuestionHint scrollRef={scrollRef} pendingQuestionId={chat.pendingQuestion.questionId} /> : null,
-		[chat.pendingQuestion, scrollRef],
-	);
 	const busyBlocker = useMemo(
 		() => sessions.busyBlocker ? <BusyBlocker busyBlocker={sessions.busyBlocker} /> : null,
 		[sessions.busyBlocker],
@@ -235,15 +256,13 @@ export const ChatCenter = memo(function ChatCenter({
 			blockerResolved={chat.blockerResolved}
 			chatQueue={chat.chatQueue}
 			currentSessionId={sessions.currentSessionId}
-			sessions={sessions.list}
 		/>
-	), [isWelcome, chat.queueBlocker, chat.blockerResolved, chat.chatQueue, sessions.currentSessionId, sessions.list]);
+	), [isWelcome, chat.queueBlocker, chat.blockerResolved, chat.chatQueue, sessions.currentSessionId]);
 
-	const currentSessionMeta = sessions.list.find((session) => session.id === sessions.currentSessionId);
 	const headerWorkspaceId = activeWorkspaceId ?? tempWorkspaceId ?? null;
 	const headerWorkspace = workspaces.list.find((workspace) => workspace.id === headerWorkspaceId);
 	const headerWorkspaceBusy = isSwitchingWorkspace || Boolean(workspaceSwitchPreview);
-	const headerWorkspaceDisabled = chat.isSending || chat.jobStreaming || isUploading || Boolean(chat.pendingQuestion) || Boolean(chat.pendingPermission) || Boolean(sessions.busyBlocker);
+	const headerWorkspaceDisabled = chat.isSending || isUploading || Boolean(chat.pendingQuestion) || Boolean(chat.pendingPermission) || Boolean(sessions.busyBlocker);
 	const headerWorkspaceKind = headerWorkspace?.isTemp ? "temp" : "workspace";
 	const headerWorkspaceControl = useMemo(() => sessions.currentSessionId ? (
 		<WorkspaceSwitcher
@@ -271,46 +290,30 @@ export const ChatCenter = memo(function ChatCenter({
 		/>
 	) : null;
 
-	const btwControl = useMemo(() => !isWelcome && sessions.currentSessionId ? (
-		<div className="flex items-center gap-2">
-			<Tooltip label={t("btw.title")} side="bottom">
-				<button
-					type="button"
-					data-inno-btw-trigger=""
-					className={`inno-conversation-btw-control flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-[var(--inno-text-subtle)] transition-colors hover:bg-[var(--inno-surface-muted)] hover:text-[var(--inno-text)] disabled:opacity-50 ${btwPanelOpen ? "bg-[var(--inno-accent-soft)] text-[var(--inno-accent)]" : ""}`}
-					aria-label={t("btw.title")}
-					aria-expanded={btwPanelOpen}
-					onClick={() => {
-						const sid = sessions.currentSessionId;
-						if (!sid) return;
-						if (appStore.workspaceMode === "collapsed") {
-							void btwStore.openFloating(sid);
-						} else {
-							void btwStore.openInWorkspace(sid).then(() => {
-								workspaceStore.setActiveSurface("btw");
-							});
-						}
-					}}
-				>
-					<MessageCircleQuestion size={16} />
-				</button>
-			</Tooltip>
-			{terminalControl}
-		</div>
-	) : undefined, [isWelcome, sessions.currentSessionId, btwPanelOpen, terminalControl, t]);
+	// On desktop/workbench layouts, DesktopWindowChrome owns the btwControl slot
+	// inside its CSS Grid toolbar so title clearance tracks the split edge directly.
+	const btwControl = useMemo(
+		() => (desktopHeaderHost === undefined && !isWelcome && sessions.currentSessionId
+			? <BtwHeaderControl sessionId={sessions.currentSessionId} terminalControl={terminalControl} />
+			: undefined),
+		[desktopHeaderHost, isWelcome, sessions.currentSessionId, terminalControl],
+	);
 
 	const btwPanelNode = useMemo(() => <BtwPanel />, []);
 
-	const renderComposer = (placeholder: string) => (
+	const composerPlaceholder = isWelcome ? t("chat.welcomePlaceholder") : t("chat.composerPlaceholder");
+	const hasPendingQuestion = Boolean(chat.pendingQuestion);
+	const chatMessageCount = chat.messages.length;
+	const composerElement = useMemo(() => (
 		<ChatComposerSection
+			key={composerKey}
 			ref={composerRef}
-			runtime={composerRuntimeRef.current!}
-			placeholder={placeholder}
+			runtime={composerRuntime}
+			placeholder={composerPlaceholder}
 			isWelcome={isWelcome}
 			currentSessionId={sessions.currentSessionId}
 			openingSessionId={sessions.openingSessionId}
 			contextUsageRevision={sessions.contextUsageRevision}
-			sessionsList={sessions.list}
 			workspacesList={workspaces.list}
 			wsMode={wsMode}
 			wsExistingId={wsExistingId}
@@ -319,11 +322,10 @@ export const ChatCenter = memo(function ChatCenter({
 			hasConversationStatus={hasConversationStatus}
 			chatIsSending={chat.isSending}
 			chatIsLoadingHistory={chat.isLoadingHistory}
-			chatMessageCount={chat.messages.length}
-			jobStreaming={chat.jobStreaming}
+			chatMessageCount={chatMessageCount}
 			canReconnect={chat.canReconnect}
-			hasPendingQuestion={Boolean(chat.pendingQuestion)}
-			workspaceControl={isWelcome ? workspaceContext : undefined}
+			hasPendingQuestion={hasPendingQuestion}
+			workspaceControl={workspaceContext}
 			layoutShiftKey={layoutShiftKey}
 			buildSessionInput={buildSessionInput}
 			onWsError={setWsError}
@@ -333,43 +335,67 @@ export const ChatCenter = memo(function ChatCenter({
 			onOpenFilePreview={openSmartFilePreview}
 			onOpenSkillPanel={openSkillPanel}
 		/>
-	);
+	), [
+		composerKey,
+		composerRuntime,
+		composerPlaceholder,
+		isWelcome,
+		sessions.currentSessionId,
+		sessions.openingSessionId,
+		sessions.contextUsageRevision,
+		workspaces.list,
+		wsMode,
+		wsExistingId,
+		uploadWorkspaceId,
+		activeWorkspaceId,
+		hasConversationStatus,
+		chat.isSending,
+		chat.isLoadingHistory,
+		chatMessageCount,
+		chat.canReconnect,
+		hasPendingQuestion,
+		workspaceContext,
+		layoutShiftKey,
+		buildSessionInput,
+		setWsError,
+		pinBottomForSend,
+		syncComposerClearance,
+		openSmartFilePreview,
+		openSkillPanel,
+	]);
 
 	if (isWelcome) {
+		const selectedWorkspace = workspaces.list.find((ws) => ws.id === selectedWorkspaceId);
+		const welcomeDisabled = isUploading || Boolean(chat.pendingQuestion) || Boolean(chat.pendingPermission);
 		return (
 			<>
-				<ChatWelcome
+				<WelcomeChatStage
+					workspaces={workspaces.list}
+					workspacesLoading={!workspaces.hasLoaded}
+					selectedWorkspace={selectedWorkspace}
+					selectedWorkspaceId={selectedWorkspaceId}
+					disabled={welcomeDisabled}
+					composerRef={composerRef}
 					topOverlay={queuePanel}
-					questionHint={questionHint}
 					busyBlocker={busyBlocker}
-					composer={renderComposer(t("chat.welcomePlaceholder"))}
+					composer={composerElement}
 					wsError={wsError}
-					shortcuts={(
-						<HomeShortcuts
-							workspaces={workspaces.list}
-							workspacesLoading={!workspaces.hasLoaded}
-							selectedId={selectedWorkspaceId}
-							disabled={isUploading || Boolean(chat.pendingQuestion) || Boolean(chat.pendingPermission)}
-							onSelect={(workspaceId) => {
-								void handleWorkspaceChange({ kind: "workspace", workspaceId });
-								composerRef.current?.focusInput();
-							}}
-							onOpenSession={(sessionId) => {
-								void sessionsStore.openSession(sessionId);
-							}}
-							onCreate={() => setConfigurationWorkspace("new")}
-							onEdit={setConfigurationWorkspace}
-						/>
-					)}
+					onSelectWorkspace={(workspaceId) => {
+						void handleWorkspaceChange({ kind: "workspace", workspaceId });
+						composerRef.current?.focusInput();
+					}}
+					onCreateWorkspace={() => setConfigurationWorkspace({ kind: "new" })}
+					onEditWorkspace={setConfigurationWorkspace}
 				/>
 				{configurationWorkspace ? (
 					<WorkspaceConfigurationDialog
-						workspace={configurationWorkspace === "new" ? undefined : configurationWorkspace}
+						workspace={"kind" in configurationWorkspace ? undefined : configurationWorkspace}
+						initialName={"kind" in configurationWorkspace ? configurationWorkspace.initialName : undefined}
 						workspaces={workspaces.list}
 						onClose={() => setConfigurationWorkspace(null)}
 						onSaved={(workspace, pin) => {
-							if (pin) homeShortcutsStore.add(`workspace:${workspace.id}`);
-							if (configurationWorkspace === "new") {
+							if (pin) useHomeShortcutsStore.getState().add(`workspace:${workspace.id}`);
+							if ("kind" in configurationWorkspace) {
 								void handleWorkspaceChange({ kind: "workspace", workspaceId: workspace.id });
 								rememberWsChoice("existing", workspace.id);
 							}
@@ -392,26 +418,27 @@ export const ChatCenter = memo(function ChatCenter({
 				queuePanel={queuePanel}
 				// Job-run conversations carry the full job prompt as the user turn —
 				// collapse it to its first line so it doesn't drown the conversation.
-				collapseUserMessages={currentSessionMeta?.origin === "scheduler"}
+				collapseUserMessages={sessions.currentSessionOrigin === "scheduler"}
 				scrollRef={scrollRef}
 				onScroll={handleChatScroll}
 				onPauseAutoScroll={pauseAutoScroll}
 				showLatestButton={showLatestButton}
 				onJumpToLatest={jumpToLatest}
-				questionHint={questionHint}
 				busyBlocker={busyBlocker}
-				composer={renderComposer(t("chat.composerPlaceholder"))}
+				composer={composerElement}
 				btwControl={btwControl}
 				btwPanel={btwPanelNode}
 				onOpenAttachment={openChatAttachmentPreview}
 				onOpenDocument={openDocumentPreview}
 				onOpenSkill={openSkillPanel}
+				onOpenSession={openReferencedSession}
+				onOpenMcp={openMcpSettings}
 				onEditMessage={handleEditMessage}
 				canRetry={Boolean(chat.lastUserPrompt) && !chat.isSending && !chat.pendingQuestion && !chat.pendingPermission && !isUploading}
 				onRetry={handleRetry}
 				wsError={wsError}
-				sessionTitle={currentSessionMeta?.name}
-				sessionHasTopic={currentSessionMeta?.hasTopic === true}
+				sessionTitle={sessions.currentSessionName}
+				sessionHasTopic={sessions.currentSessionHasTopic}
 				sessionOpening={sessions.openingSessionId === sessions.currentSessionId}
 				workspaceControl={headerWorkspaceControl}
 				desktopHeaderHost={desktopHeaderHost}
@@ -421,3 +448,77 @@ export const ChatCenter = memo(function ChatCenter({
 		</>
 	);
 });
+
+function WelcomeChatStage({
+	workspaces,
+	workspacesLoading,
+	selectedWorkspace,
+	selectedWorkspaceId,
+	disabled,
+	composerRef,
+	topOverlay,
+	busyBlocker,
+	composer,
+	wsError,
+	onSelectWorkspace,
+	onCreateWorkspace,
+	onEditWorkspace,
+}: {
+	workspaces: WorkspaceMeta[];
+	workspacesLoading: boolean;
+	selectedWorkspace: WorkspaceMeta | undefined;
+	selectedWorkspaceId: string | null;
+	disabled: boolean;
+	composerRef: RefObject<ChatComposerSectionHandle | null>;
+	topOverlay: ReactNode;
+	busyBlocker: ReactNode;
+	composer: ReactNode;
+	wsError: string;
+	onSelectWorkspace: (workspaceId: string) => void;
+	onCreateWorkspace: () => void;
+	onEditWorkspace: (workspace: WorkspaceMeta) => void;
+}) {
+	const dashboard = useHomeDashboard({
+		workspaces,
+		workspacesLoading,
+		selectedId: selectedWorkspaceId,
+		disabled,
+		onSelect: onSelectWorkspace,
+		onOpenSession: (sessionId) => {
+			void useSessionsStore.getState().openSession(sessionId);
+		},
+		onPickSkill: (skillName, starterPrompt) => {
+			composerRef.current?.insertSkillPrompt(skillName, starterPrompt);
+		},
+		onUsePrompt: (promptText, workspaceId) => {
+			if (workspaceId) onSelectWorkspace(workspaceId);
+			composerRef.current?.fillPrompt(promptText);
+		},
+		onCreate: onCreateWorkspace,
+		onEdit: onEditWorkspace,
+	});
+
+	return (
+		<>
+			<ChatWelcome
+				topOverlay={topOverlay}
+				busyBlocker={busyBlocker}
+				composer={composer}
+				skillBar={(
+					<SkillQuickBar
+						workspace={selectedWorkspace}
+						disabled={disabled}
+						onPickSkill={(skillName, prompt) => composerRef.current?.insertSkillPrompt(skillName, prompt)}
+						onOpenSkillsPage={() => useAppStore.getState().setPage("skills")}
+					/>
+				)}
+				compactHome={dashboard.briefCollapsed}
+				organizerOpen={dashboard.organizerOpen}
+				organizer={dashboard.organizer}
+				shortcuts={dashboard.brief}
+				wsError={wsError}
+			/>
+			{dashboard.dialogs}
+		</>
+	);
+}

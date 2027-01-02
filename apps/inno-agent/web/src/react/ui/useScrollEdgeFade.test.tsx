@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render } from "@testing-library/react";
-import { useScrollEdgeFade } from "./useScrollEdgeFade.js";
+import { useScrollEdgeFade, type ScrollEdgeFadeRef } from "./useScrollEdgeFade.js";
 
 afterEach(cleanup);
 
@@ -12,6 +12,22 @@ function ScrollBox() {
 			<div>content</div>
 		</div>
 	);
+}
+
+function ToggleableScrollBox({
+	mounted,
+	onExposeRef,
+}: {
+	mounted: boolean;
+	onExposeRef?: (ref: ScrollEdgeFadeRef<HTMLDivElement>) => void;
+}) {
+	const ref = useScrollEdgeFade<HTMLDivElement>();
+	onExposeRef?.(ref);
+	return mounted ? (
+		<div ref={ref} data-testid="toggle-scroll-box">
+			<div>content</div>
+		</div>
+	) : null;
 }
 
 function setMetrics(el: HTMLElement, metrics: { scrollTop: number; clientHeight: number; scrollHeight: number }) {
@@ -100,5 +116,40 @@ describe("useScrollEdgeFade", () => {
 			delete document.body.dataset.windowLayoutResizing;
 			vi.unstubAllGlobals();
 		}
+	});
+
+	it("rebinds listeners and keeps .current synced when a scroll container mounts later or remounts", () => {
+		const holder: { ref: ScrollEdgeFadeRef<HTMLDivElement> | null } = { ref: null };
+		const captureRef = (ref: ScrollEdgeFadeRef<HTMLDivElement>) => {
+			holder.ref = ref;
+		};
+		const { queryByTestId, rerender } = render(<ToggleableScrollBox mounted={false} onExposeRef={captureRef} />);
+		expect(queryByTestId("toggle-scroll-box")).toBeNull();
+		expect(holder.ref?.current).toBeNull();
+
+		// Mount for the first time after initial render (e.g. modal opening or narrow drawer expanding).
+		rerender(<ToggleableScrollBox mounted onExposeRef={captureRef} />);
+		const firstEl = queryByTestId("toggle-scroll-box")!;
+		expect(holder.ref?.current).toBe(firstEl);
+		setMetrics(firstEl, { scrollTop: 24, clientHeight: 200, scrollHeight: 500 });
+		fireEvent.scroll(firstEl);
+		expect(firstEl.getAttribute("data-scroll-fade-top")).toBe("true");
+		expect(firstEl.getAttribute("data-scroll-fade-bottom")).toBe("true");
+
+		// Unmount cleans up and clears .current.
+		rerender(<ToggleableScrollBox mounted={false} onExposeRef={captureRef} />);
+		expect(holder.ref?.current).toBeNull();
+		expect(firstEl.getAttribute("data-scroll-fade-top")).toBeNull();
+		expect(firstEl.getAttribute("data-scroll-fade-bottom")).toBeNull();
+
+		// Remount binds cleanly to the new DOM node.
+		rerender(<ToggleableScrollBox mounted onExposeRef={captureRef} />);
+		const secondEl = queryByTestId("toggle-scroll-box")!;
+		expect(secondEl).not.toBe(firstEl);
+		expect(holder.ref?.current).toBe(secondEl);
+		setMetrics(secondEl, { scrollTop: 300, clientHeight: 200, scrollHeight: 500 });
+		fireEvent.scroll(secondEl);
+		expect(secondEl.getAttribute("data-scroll-fade-top")).toBe("true");
+		expect(secondEl.getAttribute("data-scroll-fade-bottom")).toBeNull();
 	});
 });

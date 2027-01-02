@@ -56,9 +56,10 @@ afterEach(() => {
 });
 
 describe("L2 structural lint", () => {
-	it("returns a clean report for a traceable indexed page", () => {
+	it.each(["\n", "\r\n"])("returns a clean report for a traceable indexed page with %j endings", (eol) => {
 		const root = makeTempDir();
 		writeCleanFixture(root);
+		writeText(join(root, "wiki/concepts/clean.md"), page().replaceAll("\n", eol));
 		expect(runL2Lint(root)).toMatchObject({ pagesChecked: 1, sourcesChecked: 1, errors: 0, warnings: 0, findings: [] });
 	});
 

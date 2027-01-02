@@ -20,6 +20,7 @@ export interface ClipboardHandlerHost {
 	nextFileId: () => number;
 	getActiveRules: () => SmartInputRule[];
 	getAllowAgentCommands: () => boolean;
+	getAllowMcpKeywords?: () => boolean;
 	buildToken: (slot: Slot) => { token: string; re: RegExp };
 	returnFilesToAttachments: (slot: Slot) => void;
 	deleteTokenSelection: (selectionStart: number, selectionEnd: number, touched: Array<[number, number, number]>) => void;
@@ -66,6 +67,7 @@ export class SmartClipboardHandler {
 		if (!raw) return;
 		const payload = parseClipboardPayload(raw, (rule, word) => this.resolveRule(rule, word), {
 			allowAgentBubbles: this.host.getAllowAgentCommands(),
+			allowMcpBubbles: this.host.getAllowMcpKeywords?.() !== false,
 		});
 		if (!payload || payload.bubbles.length === 0) return;
 		event.preventDefault();
@@ -140,6 +142,9 @@ export class SmartClipboardHandler {
 					: {}),
 				...(bubble.bubbleType === "session" && bubble.sessionRef
 					? { bubbleType: "session" as const, sessionRef: bubble.sessionRef }
+					: {}),
+				...(bubble.bubbleType === "mcp" && bubble.mcpRef
+					? { bubbleType: "mcp" as const, mcpRef: bubble.mcpRef }
 					: {}),
 			};
 			for (const file of bubble.files) {

@@ -34,12 +34,14 @@ describe("toSdkModel", () => {
 			off: { thinking: { type: "disabled" } },
 			high: { thinking: { type: "adaptive" } },
 		});
+		expect(toSdkModel({ ...base, id: "MiniMax-M4" }, { baseUrl: "https://api.minimaxi.com/v1" }).samplingParams).toEqual({ thinking: { type: "adaptive" } });
 		expect(toSdkModel({ ...base, id: "MiniMax-M3.1-Flash" }, { baseUrl: "https://api.minimax.cn/v1" }).samplingParams).toEqual({ thinking: { type: "adaptive" } });
 	});
 
 	it("keeps the legacy manual opt-in for a model outside the catalog", () => {
 		expect(toSdkModel({ ...base, id: "custom-model" }, { baseUrl: "https://example.invalid/v1" })).not.toHaveProperty("thinkingLevelMap");
 		expect(toSdkModel({ ...base, id: "custom-model", thinkingLevel: "max" }, { baseUrl: "https://example.invalid/v1" }).thinkingLevelMap).toEqual({ max: "max" });
+		expect(toSdkModel({ ...base, id: "custom-model", chatThinkingLevel: "xhigh" }, { baseUrl: "https://example.invalid/v1" }).thinkingLevelMap).toEqual({ xhigh: "xhigh" });
 	});
 
 	it("uses the native API shape where one is needed", () => {
@@ -76,6 +78,9 @@ describe("thinking levels on the wire", () => {
 		const minimax = sdk({ ...base, id: "MiniMax-M3" }, "https://api.minimax.cn/v1");
 		expect(await requestBody(minimax, "off")).toMatchObject({ thinking: { type: "disabled" } });
 		expect(await requestBody(minimax, "high")).toMatchObject({ thinking: { type: "adaptive" } });
+		const minimaxM4 = sdk({ ...base, id: "MiniMax-M4" }, "https://api.minimaxi.com/v1");
+		expect(await requestBody(minimaxM4, "high")).toMatchObject({ thinking: { type: "adaptive" }, reasoning_effort: "high" });
+		expect(await requestBody(minimaxM4, "off", true)).toMatchObject({ thinking: { type: "adaptive" }, reasoning_effort: "low" });
 		const mimo = sdk({ ...base, id: "mimo-v2.6-pro" }, "https://api.xiaomimimo.com/v1");
 		expect(await requestBody(mimo, "off")).toMatchObject({ thinking: { type: "disabled" } });
 		expect(await requestBody(mimo, "high")).toMatchObject({ thinking: { type: "enabled" } });

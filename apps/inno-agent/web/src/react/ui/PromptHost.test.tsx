@@ -19,7 +19,7 @@ describe("PromptHost", () => {
 			first = promptConfirm({ message: "Delete item?", confirmLabel: "Delete", danger: true });
 		});
 		expect(screen.getByRole("alertdialog")).toBeTruthy();
-		expect(screen.getByRole("alertdialog").tagName).toBe("DIALOG");
+		expect(screen.getByRole("alertdialog").getAttribute("data-inno-dialog")).toBe("true");
 		expect(screen.getByText("Delete item?")).toBeTruthy();
 		fireEvent.click(screen.getByRole("button", { name: "Delete" }));
 		await expect(first).resolves.toBe(true);
@@ -29,8 +29,9 @@ describe("PromptHost", () => {
 		act(() => {
 			second = promptConfirm({ message: "Replace draft?" });
 		});
-		expect(screen.getByRole("dialog")).toBeTruthy();
-		fireEvent.keyDown(window, { key: "Escape" });
+		const secondDialog = screen.getByRole("dialog");
+		expect(secondDialog).toBeTruthy();
+		fireEvent.keyDown(secondDialog, { key: "Escape" });
 		await expect(second).resolves.toBe(false);
 	});
 
@@ -48,8 +49,12 @@ describe("PromptHost", () => {
 		expect(screen.queryByRole("dialog")).toBeNull();
 	});
 
-	it("captures Escape before underlying dialogs and moves focus into the prompt", async () => {
-		const outerEsc = vi.fn();
+	it("handles Escape without leaking defaultPrevented=false to underlying listeners and focuses the primary button", async () => {
+		const outerEsc = vi.fn((event: KeyboardEvent) => {
+			if (event.defaultPrevented) return;
+			outerEscCalled();
+		});
+		const outerEscCalled = vi.fn();
 		window.addEventListener("keydown", outerEsc);
 		try {
 			render(<PromptHost />);
@@ -57,10 +62,10 @@ describe("PromptHost", () => {
 			act(() => {
 				pending = promptConfirm({ message: "Proceed?" });
 			});
-			expect(document.activeElement?.tagName).toBe("BUTTON");
-			fireEvent.keyDown(window, { key: "Escape" });
+			expect(document.activeElement).toBe(screen.getByRole("button", { name: "确认" }));
+			fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
 			await expect(pending).resolves.toBe(false);
-			expect(outerEsc).not.toHaveBeenCalled();
+			expect(outerEscCalled).not.toHaveBeenCalled();
 		} finally {
 			window.removeEventListener("keydown", outerEsc);
 		}

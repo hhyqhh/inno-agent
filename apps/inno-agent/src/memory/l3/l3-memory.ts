@@ -27,6 +27,7 @@ export class L3Memory {
 	private indexQueue: Promise<unknown> = Promise.resolve();
 	private backfilled = false;
 	private backfillPromise: Promise<void> | null = null;
+	private lifecycleGen = 0;
 
 	constructor(
 		private readonly l3DataDir: string,
@@ -34,17 +35,35 @@ export class L3Memory {
 	) {}
 
 	private async ensureStore(): Promise<L3Store | null> {
-		// Concurrent searches must await the same open, rather than observe a temporary null.
-		this.opening ??= openL3Store(this.l3DataDir).then((store) => {
-			this.store = store;
-			if (!store) logger.warn("[L3] node:sqlite unavailable; index-backed retrieval disabled.");
-			return store;
-		});
+		if (this.store) return this.store;
+		// Concurrent searches await the same open; clear `opening` on null/error
+		// so a transient SQLITE_BUSY does not permanently disable L3 for the process.
+		if (!this.opening) {
+			const openGen = this.lifecycleGen;
+			this.opening = openL3Store(this.l3DataDir).then(
+				(store) => {
+					if (openGen !== this.lifecycleGen) {
+						store?.close();
+						return null;
+					}
+					this.store = store;
+					if (!store) this.opening = null;
+					return store;
+				},
+				(err) => {
+					if (openGen === this.lifecycleGen) this.opening = null;
+					logger.warn({ err }, "[L3] unexpected error opening sqlite store");
+					return null;
+				},
+			);
+		}
 		return this.opening;
 	}
 
-	private enqueueIndex<T>(operation: () => Promise<T>): Promise<T> {
-		const result = this.indexQueue.then(operation);
+	private enqueueIndex<T>(expectedGen: number, operation: () => Promise<T>, fallback: T): Promise<T> {
+		const result = this.indexQueue.then(() =>
+			expectedGen === this.lifecycleGen ? operation() : fallback,
+		);
 		this.indexQueue = result.catch(() => {});
 		return result;
 	}
@@ -53,12 +72,17 @@ export class L3Memory {
 	async backfill(): Promise<void> {
 		if (this.backfilled) return;
 		if (this.backfillPromise) return this.backfillPromise;
+		const gen = this.lifecycleGen;
 		const run = (async () => {
 			const store = await this.ensureStore();
-			if (!store) return;
+			if (!store || gen !== this.lifecycleGen) return;
 			try {
-				const { sessions, chunks } = await this.enqueueIndex(() => indexAllSessions(store, this.sessionDir));
-				this.backfilled = true;
+				const { sessions, chunks } = await this.enqueueIndex(
+					gen,
+					() => indexAllSessions(store, this.sessionDir),
+					{ sessions: 0, chunks: 0 },
+				);
+				if (gen === this.lifecycleGen) this.backfilled = true;
 				if (sessions > 0) logger.info(`[L3] indexed ${chunks} chunks from ${sessions} session(s).`);
 			} catch (err) {
 				logger.warn({ err }, `[L3] backfill failed: ${err instanceof Error ? err.message : String(err)}`);
@@ -74,21 +98,39 @@ export class L3Memory {
 
 	/** Full-text UI search over the visible user/assistant conversation branch. */
 	async searchLexical(query: string, limit = 40): Promise<L3SearchHit[] | null> {
+		const generation = this.lifecycleGen;
 		await this.backfill();
+		if (generation !== this.lifecycleGen) return null;
 		const store = await this.ensureStore();
-		return store ? store.searchLexical(query, limit, 1) : null;
+		return store && generation === this.lifecycleGen ? store.searchLexical(query, limit, 1) : null;
 	}
 
 	/** Incrementally (re)index a single session file by id. */
 	async indexById(sessionId: string): Promise<void> {
 		if (!sessionId) return;
+		const gen = this.lifecycleGen;
 		const store = await this.ensureStore();
-		if (!store) return;
+		if (!store || gen !== this.lifecycleGen) return;
 		try {
 			const path = await resolveContainedPathAsync(this.sessionDir, sessionId);
-			if (path) await this.enqueueIndex(() => indexSession(store, path));
+			if (path && gen === this.lifecycleGen) {
+				await this.enqueueIndex(gen, () => indexSession(store, path), 0);
+			}
 		} catch (err) {
 			logger.warn({ err }, `[L3] index ${sessionId} failed: ${err instanceof Error ? err.message : String(err)}`);
+		}
+	}
+
+	/** Remove all indexed chunks and state for a deleted session. */
+	async deleteSession(sessionId: string): Promise<void> {
+		if (!sessionId) return;
+		const gen = this.lifecycleGen;
+		const store = await this.ensureStore();
+		if (!store || gen !== this.lifecycleGen) return;
+		try {
+			await this.enqueueIndex(gen, async () => store.deleteSession(sessionId), undefined);
+		} catch (err) {
+			logger.warn({ err }, `[L3] delete ${sessionId} failed: ${err instanceof Error ? err.message : String(err)}`);
 		}
 	}
 
@@ -109,12 +151,22 @@ export class L3Memory {
 	 * memory.db locked and temp-dir cleanup fails with EBUSY.
 	 */
 	close(): void {
+		this.lifecycleGen += 1;
 		this.store?.close();
 		this.store = null;
 		this.opening = null;
 		this.indexQueue = Promise.resolve();
 		this.backfilled = false;
 		this.backfillPromise = null;
+	}
+
+	/** Wait for any in-flight queued L3 writes to settle before closing SQLite. */
+	async closeAsync(): Promise<void> {
+		this.lifecycleGen += 1;
+		const pendingIndex = this.indexQueue;
+		const pendingOpen = this.opening;
+		await Promise.allSettled([pendingIndex, pendingOpen]);
+		this.close();
 	}
 }
 
@@ -140,4 +192,12 @@ export function closeL3Memory(l3DataDir: string): void {
 	if (!mem) return;
 	mem.close();
 	registry.delete(l3DataDir);
+}
+
+/** Gracefully drain pending L3 indexing work and close the per-dir singleton. */
+export async function closeL3MemoryAsync(l3DataDir: string): Promise<void> {
+	const mem = registry.get(l3DataDir);
+	if (!mem) return;
+	await mem.closeAsync();
+	if (registry.get(l3DataDir) === mem) registry.delete(l3DataDir);
 }

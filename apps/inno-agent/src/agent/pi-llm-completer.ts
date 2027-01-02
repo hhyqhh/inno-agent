@@ -15,7 +15,7 @@ type AnthropicPayload = {
  * PI adds a cache marker to the final user message by default; the target flow only
  * marks the system prompt and sends a single text user message.
  */
-export function normalizeWikiLlmPayload(payload: unknown, model: Model<any>): unknown {
+function normalizeWikiLlmPayload(payload: unknown, model: Model<any>): unknown {
 	if (model.api !== "anthropic-messages" || !payload || typeof payload !== "object") return payload;
 	const body = payload as AnthropicPayload;
 	if (!Array.isArray(body.messages) || body.messages.length === 0) return payload;
@@ -33,7 +33,7 @@ export function normalizeWikiLlmPayload(payload: unknown, model: Model<any>): un
 	return { ...body, messages };
 }
 
-export function withWikiLlmPayloadAlignment(options: ProviderStreamOptions): ProviderStreamOptions {
+function withWikiLlmPayloadAlignment(options: ProviderStreamOptions): ProviderStreamOptions {
 	const existingOnPayload = options.onPayload;
 	return {
 		...options,
@@ -54,7 +54,7 @@ export function withWikiLlmPayloadAlignment(options: ProviderStreamOptions): Pro
  * that exact transport condition as an error while retaining the streamed
  * content, so treat only that condition as a completed Wiki response.
  */
-export function isWikiLlmResponseAccepted(
+function isWikiLlmResponseAccepted(
 	response: Pick<AssistantMessage, "stopReason" | "errorMessage">,
 ): boolean {
 	return response.stopReason !== "error" || response.errorMessage === ANTHROPIC_CLEAN_EOF_ERROR;

@@ -7,6 +7,19 @@ import type {
 	ChatTraceStepStatus,
 	WorkspaceFileChange,
 } from "../types/chat.js";
+import {
+	ABORTED_STOP_REASONS,
+	safeJson,
+	traceTerminalState,
+	type ChatTraceTerminalState,
+} from "./chat-trace-terminal.js";
+import {
+	applySkillInvokedEvent,
+	legacyStepFromToolRecord,
+	maybePromoteReadStep,
+} from "./trace-skill-detection.js";
+
+export { safeJson, traceTerminalState, type ChatTraceTerminalState };
 
 type TraceTime = number | undefined;
 
@@ -19,16 +32,6 @@ export function parseTraceTime(value?: string | null): TraceTime {
 function durationFor(startedAt: TraceTime, endedAt: TraceTime): number | undefined {
 	if (startedAt === undefined || endedAt === undefined) return undefined;
 	return Math.max(0, endedAt - startedAt);
-}
-
-export function safeJson(value: unknown): string {
-	if (value === undefined) return "";
-	if (typeof value === "string") return value;
-	try {
-		return JSON.stringify(value, null, 2) ?? String(value);
-	} catch {
-		return String(value);
-	}
 }
 
 function parseJson(value: string | undefined): unknown {
@@ -49,6 +52,20 @@ export function isOpenStatus(status: ChatTraceStepStatus): boolean {
 }
 
 const ACTIONABLE_SYSTEM_EVENTS = new Set(["auto_retry_start", "auto_retry_end", "session_interrupted_resumed"]);
+const VISIBLE_SYSTEM_RE = /(abort|aborted|cancel|cancelled|canceled|fail|failed|error|错误|失败|中断|取消|停止)/i;
+const systemVisibilityCache = new WeakMap<ChatTraceStep, boolean>();
+
+function computeSystemStepVisibility(step: ChatTraceStep): boolean {
+	const eventType = step.eventType?.toLowerCase();
+	if (eventType === "agent_settled") return false;
+	if ((eventType === "compaction_start" || eventType === "compaction_end") && step.status !== "error") {
+		const detail = step.eventDetail && typeof step.eventDetail === "object" ? step.eventDetail as Record<string, unknown> : null;
+		if (detail?.aborted !== true && !detail?.errorMessage) return false;
+	}
+	if (step.workspaceChanges?.length || step.status === "error" || (eventType && ACTIONABLE_SYSTEM_EVENTS.has(eventType))) return true;
+	if (VISIBLE_SYSTEM_RE.test(`${step.title ?? ""} ${step.summary ?? ""} ${step.text ?? ""} ${step.eventType ?? ""}`)) return true;
+	return Boolean(step.eventDetail && VISIBLE_SYSTEM_RE.test(safeJson(step.eventDetail)));
+}
 
 /**
  * PI emits a useful event stream for recovery and debugging, but most of its
@@ -56,31 +73,49 @@ const ACTIONABLE_SYSTEM_EVENTS = new Set(["auto_retry_start", "auto_retry_end", 
  * events in the sidecar and filter only at presentation time so history can
  * still be reconstructed without turning the chat into an event log.
  */
-export function isTraceStepVisible(step: ChatTraceStep): boolean {
+function isTraceStepVisible(step: ChatTraceStep): boolean {
 	if (step.kind !== "system") return true;
-	// Settlement is internal bookkeeping, not a chat card. Its normal
-	// { aborted: false } detail otherwise matches the error keyword filter.
-	if (step.eventType?.toLowerCase() === "agent_settled") return false;
-	if (step.workspaceChanges?.length) return true;
-	if (step.status === "error") return true;
+	const cached = systemVisibilityCache.get(step);
+	if (cached !== undefined) return cached;
+	const visible = computeSystemStepVisibility(step);
+	systemVisibilityCache.set(step, visible);
+	return visible;
+}
+
+const REDUNDANT_ABORT_SYSTEM_FAMILIES = new Set(["message", "turn", "agent"]);
+
+/**
+ * Detect internal PI message/turn/agent lifecycle rows that turned visible only
+ * because aborting an active stream mutated the earlier `message_start` row to
+ * "Request was aborted". When an explicit terminal `aborted`/`error` step is
+ * already present in the trace, showing this out-of-order bookkeeping row above
+ * the interrupted thinking/tool block duplicates the termination notice.
+ */
+function isRedundantLifecycleAbortStep(step: ChatTraceStep): boolean {
+	if (step.kind !== "system") return false;
 	const eventType = step.eventType?.toLowerCase();
-	if (eventType && ACTIONABLE_SYSTEM_EVENTS.has(eventType)) return true;
-	const searchable = [
-		step.title,
-		step.summary,
-		step.text,
-		step.eventType,
-		step.eventDetail ? safeJson(step.eventDetail) : "",
-	].filter(Boolean).join(" ");
-	return /(abort|aborted|cancel|cancelled|canceled|fail|failed|error|错误|失败|中断|取消|停止)/i.test(searchable);
+	if (!eventType || !REDUNDANT_ABORT_SYSTEM_FAMILIES.has(systemFamily(eventType))) return false;
+	if (step.workspaceChanges?.length) return false;
+	const detail = step.eventDetail && typeof step.eventDetail === "object"
+		? step.eventDetail as Record<string, unknown>
+		: null;
+	const stopReason = typeof detail?.stopReason === "string" ? detail.stopReason.toLowerCase() : "";
+	if (ABORTED_STOP_REASONS.has(stopReason)) return true;
+	const searchable = [step.title, step.summary, step.text].filter(Boolean).join(" ");
+	return /(request was aborted|this operation was aborted|prompt aborted|stopped by user)/i.test(searchable);
 }
 
 export function visibleTraceSteps(steps: ChatTraceStep[]): ChatTraceStep[] {
-	return steps.filter(isTraceStepVisible);
+	const hasExplicitTerminalError = steps.some((step) => step.kind === "error");
+	return steps.filter((step) => {
+		if (!isTraceStepVisible(step)) return false;
+		if (hasExplicitTerminalError && isRedundantLifecycleAbortStep(step)) return false;
+		return true;
+	});
 }
 
 export function hasVisibleTraceSteps(steps: ChatTraceStep[]): boolean {
-	return steps.some((step) => step.kind !== "answer" && isTraceStepVisible(step));
+	return visibleTraceSteps(steps).some((step) => step.kind !== "answer");
 }
 
 function nextContentId(kind: "thinking" | "progress", steps: ChatTraceStep[]): string {
@@ -105,31 +140,15 @@ function findContentStepIndex(
 }
 
 function reclassifyTextSteps(steps: ChatTraceStep[]): ChatTraceStep[] {
-	let lastToolIndex = -1;
-	for (let index = steps.length - 1; index >= 0; index -= 1) {
-		if (steps[index]?.kind === "tool") {
-			lastToolIndex = index;
-			break;
-		}
+	// A tool separates earlier progress from the final answer. All callers
+	// pass a fresh array, but unchanged rows can still be shared by React.
+	let kind: "answer" | "progress" = "answer";
+	for (let index = steps.length - 1; index >= 0; index--) {
+		const step = steps[index];
+		if (step.kind === "tool" || step.toolCallId) kind = "progress";
+		if (isTextKind(step.kind) && step.kind !== kind) steps[index] = { ...step, kind };
 	}
-	// Avoid cloning every text step on every streaming delta when no step's
-	// classification actually changed.
-	let changed = false;
-	for (let index = 0; index < steps.length; index += 1) {
-		const step = steps[index]!;
-		if (!isTextKind(step.kind)) continue;
-		const nextKind: ChatTraceStepKind = lastToolIndex === -1 || index > lastToolIndex ? "answer" : "progress";
-		if (step.kind !== nextKind) {
-			changed = true;
-			break;
-		}
-	}
-	if (!changed) return steps;
-	return steps.map((step, index) => {
-		if (!isTextKind(step.kind)) return step;
-		const kind: ChatTraceStepKind = lastToolIndex === -1 || index > lastToolIndex ? "answer" : "progress";
-		return step.kind === kind ? step : { ...step, kind };
-	});
+	return steps;
 }
 
 function createContentStep(
@@ -162,7 +181,7 @@ function appendContent(
 	if (!delta) return steps;
 	const index = findContentStepIndex(steps, kind, contentIndex);
 	const next = steps.slice();
-		const current = index >= 0 ? next[index]! : createContentStep(next, kind, contentIndex, at, "update");
+	const current = index >= 0 ? next[index]! : createContentStep(next, kind, contentIndex, at, "update");
 	const targetIndex = index >= 0 ? index : next.length;
 	if (index < 0) next.push(current);
 	next[targetIndex] = {
@@ -202,11 +221,12 @@ function finishContent(
  * cannot continue while the assistant is already producing the answer.
  */
 function finishOpenThinking(steps: ChatTraceStep[], at?: TraceTime): ChatTraceStep[] {
-	let changed = false;
-	const next = steps.map((step) => {
-		if (step.kind !== "thinking" || !isOpenStatus(step.status)) return step;
-		changed = true;
-		return {
+	let next: ChatTraceStep[] | undefined;
+	for (let i = 0; i < steps.length; i++) {
+		const step = steps[i];
+		if (step.kind !== "thinking" || !isOpenStatus(step.status)) continue;
+		next ??= steps.slice();
+		next[i] = {
 			...step,
 			status: "completed" as const,
 			eventPhase: "end" as const,
@@ -215,13 +235,14 @@ function finishOpenThinking(steps: ChatTraceStep[], at?: TraceTime): ChatTraceSt
 				? { durationMs: durationFor(step.startedAt, at) }
 				: {}),
 		};
-	});
-	return changed ? next : steps;
+	}
+	return next ?? steps;
 }
 
 function findToolIndex(steps: ChatTraceStep[], toolCallId: string): number {
 	for (let index = steps.length - 1; index >= 0; index -= 1) {
-		if (steps[index]?.kind === "tool" && steps[index]?.toolCallId === toolCallId) return index;
+		const step = steps[index];
+		if ((step?.kind === "tool" || step?.kind === "skill") && step.toolCallId === toolCallId) return index;
 	}
 	return -1;
 }
@@ -234,6 +255,7 @@ function findOpenQuestionToolIndex(steps: ChatTraceStep[]): number {
 	return -1;
 }
 
+/** Always returns a fresh array so callers can finish the row in place. */
 function ensureTool(
 	steps: ChatTraceStep[],
 	toolCallId: string,
@@ -256,7 +278,7 @@ function ensureTool(
 		return { steps: next, index: existingIndex };
 	}
 	const previousAttempts = steps
-		.filter((step) => step.kind === "tool" && step.toolCallId === toolCallId)
+		.filter((step) => (step.kind === "tool" || step.kind === "skill") && step.toolCallId === toolCallId)
 		.map((step) => step.attempt ?? 1);
 	const attempt = previousAttempts.length > 0 ? Math.max(...previousAttempts) + 1 : undefined;
 	const step: ChatTraceStep = {
@@ -283,13 +305,9 @@ function updateToolArgs(
 	options?: { forceNew?: boolean; createNewIfClosed?: boolean },
 ): ChatTraceStep[] {
 	const ensured = ensureTool(steps, toolCallId, toolName, at, args, options);
-	const next = ensured.steps.slice();
+	const next = ensured.steps;
 	const current = next[ensured.index]!;
-	const argsText = args !== undefined
-		? safeJson(args)
-		: argsDelta
-			? `${current.argsText ?? ""}${argsDelta}`
-			: current.argsText;
+	const argsText = args === undefined && argsDelta ? `${current.argsText ?? ""}${argsDelta}` : current.argsText;
 	// Tool args are JSON objects, so a document can only be complete once the
 	// accumulated text ends with a closing brace. Gating the parse attempt on
 	// that cheap check avoids an O(n²) JSON.parse churn on every delta while
@@ -304,7 +322,7 @@ function updateToolArgs(
 		...(argsText !== undefined ? { argsText } : {}),
 		...(parsedArgs !== undefined ? { args: parsedArgs } : {}),
 	};
-	return next;
+	return maybePromoteReadStep(next, ensured.index);
 }
 
 function updateToolExecution(
@@ -313,16 +331,14 @@ function updateToolExecution(
 	at?: TraceTime,
 ): ChatTraceStep[] {
 	const ensured = ensureTool(steps, event.toolCallId, event.toolName, at, event.args, { createNewIfClosed: true });
-	const next = ensured.steps.slice();
+	const next = ensured.steps;
 	const current = next[ensured.index]!;
 	next[ensured.index] = {
 		...current,
 		status: "running",
-		toolName: event.toolName || current.toolName,
-		...(event.args !== undefined ? { args: event.args, argsText: safeJson(event.args) } : {}),
 		...(at !== undefined ? { startedAt: at } : {}),
 	};
-	return next;
+	return maybePromoteReadStep(next, ensured.index);
 }
 
 function updateToolPartial(
@@ -335,17 +351,15 @@ function updateToolPartial(
 	// A delayed update from a previous attempt must not reopen a completed row.
 	if (existing && (existing.status === "completed" || existing.status === "error")) return steps;
 	const ensured = ensureTool(steps, event.toolCallId, event.toolName, at, event.args);
-	const next = ensured.steps.slice();
+	const next = ensured.steps;
 	const current = next[ensured.index]!;
 	next[ensured.index] = {
 		...current,
 		status: "running",
-		toolName: event.toolName || current.toolName,
-		...(event.args !== undefined ? { args: event.args, argsText: safeJson(event.args) } : {}),
 		...(event.partialResult !== undefined ? { partialResult: event.partialResult } : {}),
 		...(current.startedAt === undefined && at !== undefined ? { startedAt: at } : {}),
 	};
-	return next;
+	return maybePromoteReadStep(next, ensured.index);
 }
 
 function finishTool(
@@ -354,7 +368,7 @@ function finishTool(
 	at?: TraceTime,
 ): ChatTraceStep[] {
 	const ensured = ensureTool(steps, event.toolCallId, event.toolName, undefined, undefined, { createNewIfClosed: true });
-	const next = ensured.steps.slice();
+	const next = ensured.steps;
 	const current = next[ensured.index]!;
 	next[ensured.index] = {
 		...current,
@@ -366,7 +380,7 @@ function finishTool(
 			? { durationMs: durationFor(current.startedAt, at) }
 			: {}),
 	};
-	return next;
+	return maybePromoteReadStep(next, ensured.index);
 }
 
 function addWorkspaceChanges(steps: ChatTraceStep[], changes: WorkspaceFileChange[], toolCallId?: string): ChatTraceStep[] {
@@ -446,19 +460,31 @@ function appendSystemEvent(
 	at?: TraceTime,
 ): ChatTraceStep[] {
 	const family = systemFamily(event.eventType);
+	const ended = event.phase === "end";
 	let existingIndex = -1;
+	// Closing events (e.g. auto_retry_end emitted on retried message_end) can be
+	// separated from their start row by intervening tool/lifecycle steps; scan full trace.
 	for (let index = steps.length - 1; index >= 0; index -= 1) {
 		const current = steps[index];
 		if (current?.kind !== "system" || !isOpenStatus(current.status)) continue;
-		if (current.eventType && systemFamily(current.eventType) === family && current.attempt === event.attempt) {
+		if (current.eventType && systemFamily(current.eventType) === family
+			&& (current.attempt === event.attempt || (ended && event.attempt === undefined))) {
 			existingIndex = index;
 			break;
 		}
-		if (index < steps.length - 4) break;
+		if (!ended && index < steps.length - 4) break;
 	}
-	const ended = event.phase === "end";
 	const status: ChatTraceStepStatus = event.success === false ? "error" : ended ? "completed" : "active";
 	const next = steps.slice();
+	if (family === "auto_retry") {
+		for (let index = 0; index < next.length; index += 1) {
+			if (index === existingIndex) continue;
+			const prior = next[index];
+			if (prior?.kind === "system" && isOpenStatus(prior.status) && prior.eventType && systemFamily(prior.eventType) === "auto_retry") {
+				next[index] = { ...prior, status: "completed", eventPhase: "end", ...(at !== undefined ? { endedAt: at } : {}) };
+			}
+		}
+	}
 	const current = existingIndex >= 0 ? next[existingIndex]! : undefined;
 	const step: ChatTraceStep = {
 		...(current ?? {
@@ -469,11 +495,11 @@ function appendSystemEvent(
 		}),
 		status,
 		title: systemTitle(event.eventType, event.summary) || current?.title || event.eventType,
-		titleKey: current?.titleKey ?? SYSTEM_TITLE_KEYS[event.eventType],
+		titleKey: SYSTEM_TITLE_KEYS[event.eventType] ?? current?.titleKey,
 		summary: event.summary ?? current?.summary,
 		eventType: current?.eventType ?? event.eventType,
 		eventPhase: event.phase,
-		eventDetail: event.detail,
+		eventDetail: event.detail ?? current?.eventDetail,
 		...(event.attempt !== undefined ? { attempt: event.attempt } : {}),
 		...(current?.startedAt === undefined && at !== undefined ? { startedAt: at } : {}),
 		...(ended && at !== undefined ? { endedAt: at } : {}),
@@ -486,6 +512,23 @@ function appendSystemEvent(
 	return next;
 }
 
+function markPendingSteersApplied(steps: ChatTraceStep[], at: number | undefined): ChatTraceStep[] {
+	let changed = false;
+	const next = steps.map((step) => {
+		if (step.kind === "steer" && step.status === "waiting") {
+			changed = true;
+			return {
+				...step,
+				status: "completed" as const,
+				endedAt: at,
+				durationMs: at !== undefined && step.startedAt !== undefined ? Math.max(0, at - step.startedAt) : undefined,
+			};
+		}
+		return step;
+	});
+	return changed ? next : steps;
+}
+
 /** Apply one normalized PI/SSE event to the visible logical timeline. */
 export function applyChatTraceEvent(
 	steps: ChatTraceStep[],
@@ -496,15 +539,32 @@ export function applyChatTraceEvent(
 	switch (event.type) {
 		case "stream_state":
 			return steps;
+		case "turn_steered": {
+			const prompt = event.prompt.trim();
+			return [...steps, {
+				id: `steer:${steps.length}:${at ?? Date.now()}`,
+				...(event.steerId ? { steerId: event.steerId } : {}),
+				kind: "steer",
+				status: "waiting",
+				title: prompt,
+				text: prompt,
+				startedAt: at,
+				eventType: "turn_steered",
+				...(event.attachments ? { attachments: event.attachments } : {}),
+			}];
+		}
+		case "turn_steer_cancelled":
+			return steps.filter((step) => !(step.kind === "steer" && step.steerId === event.steerId));
 		case "thinking_start": {
-			return [...steps, createContentStep(steps, "thinking", event.contentIndex, at)];
+			const settled = markPendingSteersApplied(steps, at);
+			return [...settled, createContentStep(settled, "thinking", event.contentIndex, at)];
 		}
 		case "thinking_delta":
 			return appendContent(steps, "thinking", event.delta, event.contentIndex, at);
 		case "thinking_end":
 			return finishContent(steps, "thinking", event.contentIndex, at);
 		case "text_start": {
-			const closed = finishOpenThinking(steps, at);
+			const closed = finishOpenThinking(markPendingSteersApplied(steps, at), at);
 			return reclassifyTextSteps([...closed, createContentStep(closed, "progress", event.contentIndex, at)]);
 		}
 		case "text_delta":
@@ -512,13 +572,13 @@ export function applyChatTraceEvent(
 		case "text_end":
 			return finishContent(steps, "progress", event.contentIndex, at);
 		case "tool_call_start":
-			return updateToolArgs(finishOpenThinking(steps, at), event.toolCallId, event.toolName, at, event.args, undefined, { forceNew: true });
+			return updateToolArgs(finishOpenThinking(markPendingSteersApplied(steps, at), at), event.toolCallId, event.toolName, at, event.args, undefined, { forceNew: true });
 		case "tool_call_delta":
 			return updateToolArgs(finishOpenThinking(steps, at), event.toolCallId, event.toolName, at, event.args, event.argsDelta);
 		case "tool_call_end":
 			return updateToolArgs(finishOpenThinking(steps, at), event.toolCallId, event.toolName, at, event.args);
 		case "tool_start":
-			return updateToolExecution(finishOpenThinking(steps, at), event, at);
+			return updateToolExecution(finishOpenThinking(markPendingSteersApplied(steps, at), at), event, at);
 		case "tool_update":
 			return updateToolPartial(finishOpenThinking(steps, at), event, at);
 		case "tool_end":
@@ -536,7 +596,7 @@ export function applyChatTraceEvent(
 				? steps[existingIndex]!.toolCallId ?? event.questionId
 				: event.toolCallId ?? event.questionId;
 			const ensured = ensureTool(steps, toolCallId, "ask_user_question", at, event.params, { createNewIfClosed: true });
-			const next = ensured.steps.slice();
+			const next = ensured.steps;
 			next[ensured.index] = {
 				...next[ensured.index]!,
 				status: "waiting",
@@ -607,23 +667,7 @@ export function applyChatTraceEvent(
 				},
 			];
 		case "skill_invoked":
-			return [
-				...steps,
-				{
-					id: `skill:${event.skillName}:${steps.length}`,
-					kind: "skill",
-					status: "completed",
-					title: `已载入技能 · ${event.skillName}`,
-					titleKey: "chat.trace.steps.skillLoaded",
-					titleParams: { skillName: event.skillName },
-					skillName: event.skillName,
-					skillArgs: event.args,
-					skillSource: event.source,
-					skillPath: event.path,
-					skillDescription: event.description,
-					skillState: "expanded",
-				},
-			];
+			return applySkillInvokedEvent(steps, event, at);
 		case "system_event":
 			return appendSystemEvent(steps, event, at);
 		case "error":
@@ -671,110 +715,27 @@ export function finalizeTraceSteps(steps: ChatTraceStep[]): ChatTraceStep[] {
 
 /** Rebuild logical rows from a persisted sidecar or a replayed SSE history. */
 export function traceStepsFromEvents(records: ChatTraceEventRecord[]): ChatTraceStep[] {
-	return records.reduce<ChatTraceStep[]>(
-		(steps, record) => applyChatTraceEvent(steps, record.event, record.occurredAt),
-		[],
-	);
-}
-
-export type ChatTraceTerminalStatus = "completed" | "aborted" | "error" | "unknown";
-
-export interface ChatTraceTerminalState {
-	status: ChatTraceTerminalStatus;
-	reason?: string;
-}
-
-const SUCCESSFUL_STOP_REASONS = new Set(["stop", "end", "end_turn", "complete", "completed"]);
-const ABORTED_STOP_REASONS = new Set(["abort", "aborted", "cancel", "cancelled", "canceled", "user_cancelled", "user_canceled"]);
-const FAILED_STOP_REASONS = new Set(["error", "failed", "failure", "length", "max_tokens", "content_filter"]);
-
-function normalizedStopReason(value?: string): string | undefined {
-	return value?.trim().toLowerCase().replace(/[\s-]+/g, "_");
-}
-
-function detailStopReason(detail: unknown): string | undefined {
-	if (!detail || typeof detail !== "object") return undefined;
-	const value = (detail as Record<string, unknown>).stopReason;
-	return typeof value === "string" ? value : undefined;
-}
-
-function systemEventText(event: Extract<ChatStreamEvent, { type: "system_event" }>): string {
-	return [
-		event.eventType,
-		event.summary,
-		typeof event.detail === "string" ? event.detail : event.detail ? safeJson(event.detail) : "",
-	].filter(Boolean).join(" ");
-}
-
-function systemEventStopReason(event: Extract<ChatStreamEvent, { type: "system_event" }>): string | undefined {
-	const direct = detailStopReason(event.detail);
-	if (direct) return direct;
-	const text = systemEventText(event);
-	const match = text.match(/(?:["']?stopReason["']?|stop reason)\s*[:=]\s*["']?([a-z][a-z0-9_-]*)/i);
-	return match?.[1];
-}
-
-function terminalStateFromStopReason(stopReason?: string, reason?: string): ChatTraceTerminalState | undefined {
-	const normalized = normalizedStopReason(stopReason);
-	if (!normalized) return undefined;
-	if (SUCCESSFUL_STOP_REASONS.has(normalized)) return { status: "completed" };
-	if (ABORTED_STOP_REASONS.has(normalized)) {
-		return { status: "aborted", reason: reason ?? `stopReason: ${stopReason}` };
-	}
-	if (FAILED_STOP_REASONS.has(normalized)) {
-		return { status: "error", reason: reason ?? `stopReason: ${stopReason}` };
-	}
-	return undefined;
-}
-
-/** Infer a terminal result from legacy PI lifecycle records. */
-function legacySystemTerminalState(
-	event: Extract<ChatStreamEvent, { type: "system_event" }>,
-): ChatTraceTerminalState | undefined {
-	const text = systemEventText(event);
-	const stopReason = systemEventStopReason(event);
-	const fromStopReason = terminalStateFromStopReason(stopReason, event.summary ?? text);
-	if (fromStopReason) return fromStopReason;
-
-	if (/(request was aborted|prompt aborted|stopped by user|cancel(?:led|ed)? by user|用户(?:主动)?(?:暂停|停止|取消)|主动(?:暂停|停止|取消))/i.test(text)) {
-		return { status: "aborted", reason: event.summary ?? text };
-	}
-	const isTurnBoundary = event.eventType === "message_end" || event.eventType === "turn_end";
-	if (
-		(event.success === false && isTurnBoundary)
-		|| /terminal event .*finishTurn|prompt failed|model request failed|llm api error/i.test(text)
-	) {
-		return { status: "error", reason: event.summary ?? text };
-	}
-	return undefined;
-}
-
-/** Return the terminal result for a live/new trace or a legacy persisted one.
- * Older sidecars predate terminal events, so the assistant message's PI
- * stopReason is accepted as a second source of truth during cold-start replay. */
-export function traceTerminalState(
-	records?: ChatTraceEventRecord[],
-	fallbackStopReason?: string,
-	fallbackReason?: string,
-): ChatTraceTerminalState | undefined {
-	if (records?.length) {
-		for (let index = records.length - 1; index >= 0; index -= 1) {
-			const event = records[index]?.event;
-			if (!event) continue;
-			if (event.type === "done") return { status: "completed" };
-			if (event.type === "error") return { status: "error", reason: event.message };
-			if (event.type === "aborted") return { status: "aborted", reason: event.message };
-			if (event.type === "system_event") {
-				const legacyState = legacySystemTerminalState(event);
-				if (legacyState) return legacyState;
+	let steps: ChatTraceStep[] = [];
+	for (let i = 0; i < records.length; i++) {
+		const { event, occurredAt } = records[i];
+		if ((event.type === "text_delta" || event.type === "thinking_delta") && event.delta) {
+			// Replay has no intermediate paints. Neighbouring chunks share the
+			// first timestamp, except when a later chunk supplies a missing start.
+			const hasTime = parseTraceTime(occurredAt) !== undefined;
+			let delta = event.delta;
+			while (i + 1 < records.length) {
+				const next = records[i + 1];
+				if (next.event.type !== event.type || next.event.contentIndex !== event.contentIndex
+					|| (!hasTime && next.occurredAt)) break;
+				delta += next.event.delta;
+				i++;
 			}
+			steps = applyChatTraceEvent(steps, { ...event, delta }, occurredAt);
+		} else {
+			steps = applyChatTraceEvent(steps, event, occurredAt);
 		}
 	}
-
-	const fromFallback = terminalStateFromStopReason(fallbackStopReason, fallbackReason);
-	if (fromFallback) return fromFallback;
-	if (records?.length || fallbackStopReason) return { status: "unknown" };
-	return undefined;
+	return steps;
 }
 
 /** Best-effort presentation fallback for sessions created before the trace
@@ -796,29 +757,29 @@ export function traceStepsFromLegacy(
 				text: thinking,
 		});
 	}
+	// JSONL keeps the character offset of each call. Preserve the placement
+	// of displayable cards even when a session has no trace sidecar.
+	let offset = 0;
+	const appendText = (end: number) => {
+		const text = content.slice(offset, end);
+		if (text.trim()) {
+			steps.push({
+				id: end === content.length ? "legacy:answer" : `legacy:progress:${offset}`,
+				kind: end === content.length ? "answer" : "progress",
+				status: "completed",
+				title: "回复",
+				titleKey: "chat.trace.steps.reply",
+				text,
+			});
+		}
+		offset = end;
+	};
 	for (const tool of tools ?? []) {
-		steps.push({
-			id: `legacy:tool:${tool.toolCallId}`,
-			kind: "tool",
-			status: tool.isError ? "error" : "completed",
-			title: tool.toolName,
-			toolCallId: tool.toolCallId,
-			toolName: tool.toolName,
-				args: tool.args,
-				partialResult: tool.partialResult,
-				result: tool.result,
-			isError: tool.isError,
-		});
+		if (tool.toolName === "render_openui" && tool.contentOffset !== undefined && tool.contentOffset > offset) {
+			appendText(Math.min(content.length, tool.contentOffset));
+		}
+		steps.push(legacyStepFromToolRecord(tool));
 	}
-	if (content.trim()) {
-		steps.push({
-			id: "legacy:answer",
-			kind: "answer",
-			status: "completed",
-			title: "回复",
-			titleKey: "chat.trace.steps.reply",
-			text: content,
-		});
-	}
+	appendText(content.length);
 	return steps;
 }

@@ -12,6 +12,7 @@ export interface BubblePointerReorderHost {
 	mergeSlots: (source: Slot, target: Slot) => boolean;
 	sync: () => void;
 	syncLayerLayout: () => void;
+	hideTooltip?: () => void;
 }
 
 /**
@@ -29,20 +30,96 @@ export class BubblePointerReorderController {
 		clientX: number;
 		clientY: number;
 		moved: boolean;
+		pendingMove: boolean;
 	} | null = null;
-	private autoScrollRaf: number | null = null;
+	private dragFrame: number | null = null;
 	private suppressedClickSlotId: number | null = null;
+	private pointerHoldActive = false;
+	private pendingHitHold: { pointerId: number; startX: number; startY: number } | null = null;
+	private attached = false;
 
 	constructor(host: BubblePointerReorderHost) {
 		this.host = host;
 	}
+
+	attach(): void {
+		if (this.attached) return;
+		this.attached = true;
+		document.addEventListener("pointerdown", this.handleGlobalPointerDown, true);
+		window.addEventListener("pointermove", this.handleGlobalPointerMove, true);
+		window.addEventListener("pointerup", this.handleGlobalPointerEnd, true);
+		window.addEventListener("pointercancel", this.handleGlobalPointerEnd, true);
+		window.addEventListener("dragstart", this.handleGlobalDragStart, true);
+		window.addEventListener("dragenter", this.handleGlobalDragStart, true);
+		window.addEventListener("blur", this.cancel);
+	}
+
+	detach(): void {
+		if (!this.attached) return;
+		this.attached = false;
+		document.removeEventListener("pointerdown", this.handleGlobalPointerDown, true);
+		window.removeEventListener("pointermove", this.handleGlobalPointerMove, true);
+		window.removeEventListener("pointerup", this.handleGlobalPointerEnd, true);
+		window.removeEventListener("pointercancel", this.handleGlobalPointerEnd, true);
+		window.removeEventListener("dragstart", this.handleGlobalDragStart, true);
+		window.removeEventListener("dragenter", this.handleGlobalDragStart, true);
+		window.removeEventListener("blur", this.cancel);
+		this.releasePointerHold();
+		this.clear();
+	}
+
+	private activatePointerHold(): void {
+		if (this.pointerHoldActive) return;
+		this.pointerHoldActive = true;
+		this.host.hitLayer.classList.add("is-pointer-down");
+		this.host.hideTooltip?.();
+	}
+
+	private releasePointerHold = (): void => {
+		this.pendingHitHold = null;
+		if (!this.pointerHoldActive) return;
+		this.pointerHoldActive = false;
+		this.host.hitLayer.classList.remove("is-pointer-down");
+	};
+
+	private handleGlobalPointerDown = (event: PointerEvent): void => {
+		if ((event.pointerType === "mouse" && event.button !== 0) || event.button > 0) return;
+		const target = event.target as Node | null;
+		if (target && this.host.hitLayer.contains(target)) {
+			// Defer hit-layer passthrough until drag threshold so normal clicks still fire.
+			this.pendingHitHold = { pointerId: event.pointerId, startX: event.clientX, startY: event.clientY };
+			return;
+		}
+		this.activatePointerHold();
+	};
+
+	private handleGlobalPointerMove = (event: PointerEvent): void => {
+		if (event.pointerType === "mouse" && event.buttons === 0) {
+			if (!this.drag || this.drag.pointerId === event.pointerId) this.cancel();
+			return;
+		}
+		const pending = this.pendingHitHold;
+		if (!pending || pending.pointerId !== event.pointerId) return;
+		if (Math.hypot(event.clientX - pending.startX, event.clientY - pending.startY) < 4) return;
+		this.pendingHitHold = null;
+		this.activatePointerHold();
+	};
+
+	private handleGlobalPointerEnd = (event: PointerEvent): void => {
+		if (this.drag && event.pointerId !== this.drag.pointerId) return;
+		this.releasePointerHold();
+	};
+
+	private handleGlobalDragStart = (): void => {
+		this.cancel();
+	};
 
 	begin(slot: Slot, event: PointerEvent): void {
 		// `allowDrag` controls dragging files onto bubbles. Reordering a bubble
 		// is an inline editing operation and must remain available independently.
 		if ((event.pointerType === "mouse" && event.button !== 0) || event.button > 0) return;
 		const target = event.target as HTMLElement | null;
-		if (target?.closest?.(".inno-smart-badge, .inno-smart-chip-x")) return;
+		if (target?.closest?.(".inno-smart-chip-x, .inno-smart-slot-cap")) return;
 		this.suppressedClickSlotId = null;
 		this.clear();
 		this.drag = {
@@ -53,6 +130,7 @@ export class BubblePointerReorderController {
 			clientX: event.clientX,
 			clientY: event.clientY,
 			moved: false,
+			pendingMove: false,
 		};
 		// Capture at the window rather than retargeting the pointer to the whole
 		// document. This keeps the eventual click targeted at the chip while the
@@ -62,9 +140,10 @@ export class BubblePointerReorderController {
 		window.addEventListener("pointercancel", this.handlePointerCancel, true);
 	}
 
-	cancel(): void {
-		this.clear();
-	}
+	cancel = (): void => {
+		this.releasePointerHold();
+		if (this.drag) this.clear();
+	};
 
 	consumeSuppressedClick(slotId: number, event: MouseEvent): boolean {
 		if (this.suppressedClickSlotId !== slotId) return false;
@@ -75,9 +154,9 @@ export class BubblePointerReorderController {
 	}
 
 	private clear(): void {
-		if (this.autoScrollRaf !== null) {
-			window.cancelAnimationFrame(this.autoScrollRaf);
-			this.autoScrollRaf = null;
+		if (this.dragFrame !== null) {
+			window.cancelAnimationFrame(this.dragFrame);
+			this.dragFrame = null;
 		}
 		window.removeEventListener("pointermove", this.handlePointerMove, true);
 		window.removeEventListener("pointerup", this.handlePointerUp, true);
@@ -95,15 +174,12 @@ export class BubblePointerReorderController {
 		if (!drag.moved && Math.hypot(event.clientX - drag.startX, event.clientY - drag.startY) < 4) return;
 		if (!drag.moved) {
 			drag.moved = true;
+			this.activatePointerHold();
 			document.body.classList.add("inno-smart-bubble-dragging");
 		}
 		event.preventDefault();
-		this.autoScroll();
-		if (!this.bubbleAtPoint(event.clientX, event.clientY, drag.slot.id)) {
-			this.moveBubbleToPoint(drag.slot, event.clientX, event.clientY);
-		}
-		this.updateMergeHint(drag.slot, event.clientX, event.clientY);
-		this.scheduleAutoScroll();
+		drag.pendingMove = true;
+		this.scheduleDragFrame();
 	};
 
 	private handlePointerUp = (event: PointerEvent): void => {
@@ -114,7 +190,12 @@ export class BubblePointerReorderController {
 			return;
 		}
 		event.preventDefault();
+		// A quick drop may precede the queued frame or land beyond the last move.
+		const placeAtRelease = drag.pendingMove || event.clientX !== drag.clientX || event.clientY !== drag.clientY;
+		drag.clientY = event.clientY;
+		if (drag.pendingMove) this.autoScroll();
 		const targetChip = this.bubbleAtPoint(event.clientX, event.clientY, drag.slot.id);
+		if (!targetChip && placeAtRelease) this.moveBubbleToPoint(drag.slot, event.clientX, event.clientY);
 		const targetSlot = targetChip
 			? this.host.getSlots().find((slot) => slot.id === Number(targetChip.dataset.slotId))
 			: undefined;
@@ -129,8 +210,8 @@ export class BubblePointerReorderController {
 		}, 0);
 	};
 
-	private handlePointerCancel = (): void => {
-		this.clear();
+	private handlePointerCancel = (event: PointerEvent): void => {
+		if (event.pointerId === this.drag?.pointerId) this.cancel();
 	};
 
 	private autoScroll(): boolean {
@@ -148,24 +229,33 @@ export class BubblePointerReorderController {
 		return true;
 	}
 
-	private scheduleAutoScroll(): void {
-		if (this.autoScrollRaf !== null || typeof window.requestAnimationFrame !== "function") return;
-		this.autoScrollRaf = window.requestAnimationFrame(() => {
-			this.autoScrollRaf = null;
-			const drag = this.drag;
-			if (!drag || !drag.moved) return;
-			if (!this.autoScroll()) return;
-			if (!this.bubbleAtPoint(drag.clientX, drag.clientY, drag.slot.id)) {
-				this.moveBubbleToPoint(drag.slot, drag.clientX, drag.clientY);
-			}
-			this.updateMergeHint(drag.slot, drag.clientX, drag.clientY);
-			this.scheduleAutoScroll();
-		});
+	// Pointer sampling can greatly exceed display refresh. A single frame owns
+	// both caret hit-testing and edge scrolling, including a stationary pointer.
+	private scheduleDragFrame(): void {
+		if (this.dragFrame !== null) return;
+		if (typeof window.requestAnimationFrame !== "function") this.applyDragFrame();
+		else this.dragFrame = window.requestAnimationFrame(this.applyDragFrame);
 	}
 
-	private updateMergeHint(source: Slot, clientX: number, clientY: number): void {
+	private applyDragFrame = (): void => {
+		this.dragFrame = null;
+		const drag = this.drag;
+		if (!drag?.moved) return;
+		const scrolled = this.autoScroll();
+		if (!drag.pendingMove && !scrolled) return;
+		drag.pendingMove = false;
+		const { clientX, clientY, slot } = drag;
+		let target = this.bubbleAtPoint(clientX, clientY, slot.id);
+		if (!target && this.moveBubbleToPoint(slot, clientX, clientY)) {
+			// Reordering can wrap a neighbouring chip onto the pointer's line.
+			target = this.bubbleAtPoint(clientX, clientY, slot.id);
+		}
+		this.updateMergeHint(slot, target);
+		if (scrolled && this.drag === drag && typeof window.requestAnimationFrame === "function") this.scheduleDragFrame();
+	};
+
+	private updateMergeHint(source: Slot, targetChip: HTMLElement | null): void {
 		this.host.hitLayer.querySelectorAll(".inno-smart-chip.is-merge-ok").forEach((el) => el.classList.remove("is-merge-ok", "is-merge-above"));
-		const targetChip = this.bubbleAtPoint(clientX, clientY, source.id);
 		const target = targetChip
 			? this.host.getSlots().find((slot) => slot.id === Number(targetChip.dataset.slotId))
 			: undefined;

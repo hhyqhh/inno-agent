@@ -7,8 +7,9 @@ import {
 	type CSSProperties,
 	type ReactNode,
 } from "react";
-import { AnimatePresence, motion, useReducedMotion } from "motion/react";
+import { AnimatePresence, motion, useReducedMotionConfig } from "motion/react";
 import { Collapsible, useUITransition } from "../ui/index.js";
+import { isLiveLayoutResizing, subscribeLiveLayoutResizeEnd } from "../hooks.js";
 
 /* ─── Collapsible height + opacity transition ─── */
 
@@ -41,9 +42,9 @@ export const TraceCollapsible = memo(function TraceCollapsible({
 
 /* ─── Vertical rolling summary queue (ZCode QueuedSummaryContent) ─── */
 
-export const SUMMARY_ROLL_TRANSITION_MS = 220;
-export const SUMMARY_ROLL_HOLD_MS = 480;
-export const SUMMARY_ROLL_TOTAL_MS = SUMMARY_ROLL_TRANSITION_MS + SUMMARY_ROLL_HOLD_MS;
+const SUMMARY_ROLL_TRANSITION_MS = 220;
+const SUMMARY_ROLL_HOLD_MS = 480;
+const SUMMARY_ROLL_TOTAL_MS = SUMMARY_ROLL_TRANSITION_MS + SUMMARY_ROLL_HOLD_MS;
 const SUMMARY_ROLL_TIMER_DRIFT_SKIP_MS = 250;
 const SUMMARY_ROLL_MAX_PENDING = 2;
 
@@ -56,7 +57,7 @@ function nowMs(): number {
 	return typeof performance !== "undefined" ? performance.now() : Date.now();
 }
 
-export function resolveQueuedSummaryPlaybackQueue<T>(
+function resolveQueuedSummaryPlaybackQueue<T>(
 	queued: readonly T[],
 	timerDriftMs: number,
 ): T[] {
@@ -80,7 +81,7 @@ export const QueuedSummaryRoll = memo(function QueuedSummaryRoll({
 	className?: string;
 	children: ReactNode;
 }) {
-	const reduced = useReducedMotion();
+	const reduced = useReducedMotionConfig();
 	if (!enabled || reduced) {
 		return (
 			<span className={className ? `inno-trace-roll-static ${className}` : "inno-trace-roll-static"}>
@@ -200,7 +201,7 @@ function AnimatedSummaryRoll({
 			<AnimatePresence initial={false} mode="popLayout">
 				<motion.span
 					key={displayedKey}
-					className="inno-trace-roll-item"
+					className="inno-trace-roll-item inline-flex items-center gap-2 min-w-0 max-w-full"
 					initial={{ y: "0.8em", opacity: 0 }}
 					animate={{ y: 0, opacity: 1 }}
 					exit={{ y: "-0.8em", opacity: 0 }}
@@ -235,7 +236,7 @@ export function resolveThinkingStreamingSummary(
 	return null;
 }
 
-export function getHorizontalMaskStyle(overflowing: boolean): CSSProperties | undefined {
+function getHorizontalMaskStyle(overflowing: boolean): CSSProperties | undefined {
 	if (!overflowing) return undefined;
 	return {
 		WebkitMaskImage: HORIZONTAL_SUMMARY_MASK,
@@ -302,10 +303,25 @@ export const StreamingSummaryLine = memo(function StreamingSummaryLine({
 	useEffect(() => {
 		const viewport = viewportRef.current;
 		if (!viewport || typeof ResizeObserver === "undefined") return;
-		const observer = new ResizeObserver(scheduleMeasure);
+		let deferred = false;
+		const onResize = () => {
+			if (isLiveLayoutResizing()) {
+				deferred = true;
+				return;
+			}
+			deferred = false;
+			scheduleMeasure();
+		};
+		const observer = new ResizeObserver(onResize);
+		const unsubResizeEnd = subscribeLiveLayoutResizeEnd(() => {
+			if (!deferred) return;
+			deferred = false;
+			scheduleMeasure();
+		});
 		observer.observe(viewport);
 		if (textRef.current) observer.observe(textRef.current);
 		return () => {
+			unsubResizeEnd();
 			observer.disconnect();
 			if (rafRef.current !== null) {
 				window.cancelAnimationFrame(rafRef.current);
@@ -331,7 +347,7 @@ export const StreamingSummaryLine = memo(function StreamingSummaryLine({
 				refreshVersion={summaryText}
 				enabled={enabled}
 			>
-				<span ref={textRef} className="inno-trace-streaming-text">
+				<span ref={textRef} className="inno-trace-streaming-text inline-block min-w-max">
 					{summaryText}
 				</span>
 			</QueuedSummaryRoll>
@@ -441,10 +457,25 @@ export function useBottomFollowingScroll(
 		syncNow();
 		const el = scrollRef.current;
 		if (!el || typeof ResizeObserver === "undefined") return;
-		const observer = new ResizeObserver(scheduleSync);
+		let deferred = false;
+		const onResize = () => {
+			if (isLiveLayoutResizing()) {
+				deferred = true;
+				return;
+			}
+			deferred = false;
+			scheduleSync();
+		};
+		const observer = new ResizeObserver(onResize);
+		const unsubResizeEnd = subscribeLiveLayoutResizeEnd(() => {
+			if (!deferred) return;
+			deferred = false;
+			scheduleSync();
+		});
 		observer.observe(el);
 		if (contentRef.current) observer.observe(contentRef.current);
 		return () => {
+			unsubResizeEnd();
 			observer.disconnect();
 			if (rafRef.current !== null) {
 				window.cancelAnimationFrame(rafRef.current);

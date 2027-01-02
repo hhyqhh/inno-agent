@@ -6,7 +6,7 @@
 export type RawSourceType = "text" | "markdown" | "conversation" | "pdf" | "word" | "image";
 
 /** Built-in wiki page types. Project schemas may add further string types. */
-export type BuiltInWikiPageType =
+type BuiltInWikiPageType =
 	| "source-summary"
 	| "source"
 	| "entity"
@@ -36,7 +36,7 @@ export interface WikiPrerequisite {
 }
 
 /** Processing status for manifest entries. */
-export type ManifestStatus = "pending" | "extracted" | "indexed" | "error";
+type ManifestStatus = "pending" | "extracted" | "indexed" | "error";
 
 /**
  * Manifest entry — one per ingested source.

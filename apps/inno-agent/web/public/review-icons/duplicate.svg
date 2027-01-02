@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32">
+  <defs>
+    <linearGradient id="inno-rev-duplicate" x1="0" y1="0" x2=".35" y2="1">
+      <stop stop-color="#ffcc62"/>
+      <stop offset="1" stop-color="#fc8626"/>
+    </linearGradient>
+  </defs>
+  <rect x="5" y="2" width="20" height="24" rx="5" fill="#ffdd91" transform="rotate(-12 15 14)"/>
+  <rect x="10" y="8" width="19" height="22" rx="4" fill="url(#inno-rev-duplicate)" stroke="#ffffff" stroke-width="1.6"/>
+  <path d="M15 15h9m-9 5h6" stroke="#ffffff" stroke-width="2.3" stroke-linecap="round"/>
+</svg>

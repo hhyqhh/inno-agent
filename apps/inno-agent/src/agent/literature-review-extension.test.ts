@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -170,7 +170,7 @@ describe("literature review extension adapter", () => {
 	});
 
 	it("writes isolated remote-only upstream configuration and normalizes embeddings URLs", async () => {
-		const configPath = prepareLiteratureReviewEnvironment(makeConfig(), {
+		const configPath = await prepareLiteratureReviewEnvironment(makeConfig(), {
 			configDir: join(home, "config"),
 			dataDir: join(home, "data"),
 			workspaceDir: join(home, "workspace"),
@@ -191,12 +191,33 @@ describe("literature review extension adapter", () => {
 		expect(upstreamEmbeddingBaseUrl("https://example.com/api/v1/")).toBe("https://example.com/api");
 	});
 
-	it("does not load anything when the integration is disabled", async () => {
+	it("only binds environment variables in a Worker, leaving config persistence to Master", async () => {
+		const paths = { configDir: join(home, "config"), dataDir: join(home, "data"), workspaceDir: home };
+		const configPath = await prepareLiteratureReviewEnvironment(makeConfig(), paths, { managedByHost: true });
+		expect(process.env.PI_LITERATURE_REVIEW_EMBED_URL).toBe("https://embed.example.com");
+		expect(existsSync(configPath)).toBe(false);
+	});
+
+	it("does not load anything and restores process env when the integration is disabled", async () => {
+		const prevXdg = process.env.XDG_CONFIG_HOME;
+		const prevKey = process.env.PI_LITERATURE_REVIEW_LLM_API_KEY;
+		const prevS2 = process.env.PI_LITERATURE_REVIEW_S2_API_KEY;
+		await prepareLiteratureReviewEnvironment(makeConfig(), {
+			configDir: join(home, "config"),
+			dataDir: join(home, "data"),
+			workspaceDir: home,
+		});
+		expect(process.env.XDG_CONFIG_HOME).toBe(join(home, "config"));
+		expect(process.env.PI_LITERATURE_REVIEW_LLM_API_KEY).toBe("embed-secret");
+
 		const { pi, tools } = fakePi();
 		expect(await loadLiteratureReviewExtension(pi, makeConfig(false), {
 			configDir: join(home, "config"), dataDir: join(home, "data"), workspaceDir: home,
 		})).toBe(false);
 		expect(tools.size).toBe(0);
+		expect(process.env.XDG_CONFIG_HOME).toBe(prevXdg);
+		expect(process.env.PI_LITERATURE_REVIEW_LLM_API_KEY).toBe(prevKey);
+		expect(process.env.PI_LITERATURE_REVIEW_S2_API_KEY).toBe(prevS2);
 	});
 
 	it("loads the real synthesis module with remote embeddings and no direct model parameter", async () => {

@@ -1,6 +1,6 @@
 import type { ChannelName, PushTarget } from "../channels/types.js";
 
-export type TaskType =
+type TaskType =
 	| "daily_review"
 	| "weekly_summary"
 	| "graphify_update"
@@ -10,7 +10,18 @@ export type TaskType =
 	| "push_reminder"
 	| "custom_prompt";
 
-export type JobRunStatus = "running" | "success" | "error" | "skipped";
+export type InAppReminderTaskType = "check_in_reminder" | "push_reminder";
+
+export interface InAppReminder {
+	id: string;
+	jobId: string;
+	jobName: string;
+	taskType: InAppReminderTaskType;
+	body: string;
+	createdAt: string;
+}
+
+type JobRunStatus = "running" | "success" | "error" | "skipped";
 
 export interface ScheduledJob {
 	id: string;
@@ -28,6 +39,8 @@ export interface ScheduledJob {
 	taskType: TaskType;
 	prompt: string;
 	lastRunAt?: string;
+	/** Start of the most recently delivered learning reminder cycle, independent of execution. */
+	reminderCycle?: { scheduledAt: string; startedAt: string };
 	nextRunAt?: string;
 	lastStatus?: JobRunStatus;
 	lastError?: string;

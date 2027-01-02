@@ -22,17 +22,17 @@
  * upgraded to the new coexistence default, since it was never user-edited.
  */
 
-import { existsSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { stat } from "node:fs/promises";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { join } from "node:path";
 import { logger } from "../logger.js";
 import { readJsonAsync, readTextAsync, updateJsonLockedAsync, withFileLockAsync, writeJson, writeTextAsync } from "../storage/file-store.js";
+import { assertSafeProbeUrl } from "../utils/network-safety.js";
 
 export const WEB_ACCESS_CONFIG_FILE = "web-search.json";
 
 /** Renamed search tool — avoids the silent last-wins collision with inno's Tavily web_search. */
-export const WEB_RESEARCH_TOOL_NAME = "web_research";
+const WEB_RESEARCH_TOOL_NAME = "web_research";
 
 const MANAGED_DEFAULT = {
 	tools: {
@@ -82,30 +82,7 @@ function writeWebAccessConfig(configDir: string, config: Record<string, unknown>
 	writeJson(configPath, config, { mode: 0o600 });
 }
 
-/**
- * Write the managed default config if the user has no web-search.json yet,
- * or upgrade a file that exactly matches the legacy managed default.
- */
-export function ensureWebAccessConfig(configDir: string): void {
-	const configPath = join(configDir, WEB_ACCESS_CONFIG_FILE);
-	try {
-		if (!existsSync(configPath)) {
-			writeWebAccessConfig(configDir, MANAGED_DEFAULT as unknown as Record<string, unknown>);
-			logger.info({ configPath }, "wrote managed pi-web-access default config");
-			return;
-		}
-		if (deepEqual(readWebAccessConfig(configDir), LEGACY_MANAGED_DEFAULT)) {
-			writeWebAccessConfig(configDir, MANAGED_DEFAULT as unknown as Record<string, unknown>);
-			logger.info({ configPath }, "upgraded legacy pi-web-access default config (search now enabled as web_research)");
-		}
-	} catch (err) {
-		// Non-fatal: pi-web-access still loads with its own defaults; without
-		// the rename its web_search would override inno's Tavily tool.
-		logger.warn({ err, configPath }, "failed to write pi-web-access default config");
-	}
-}
-
-/** Cross-process locked atomic variant for server/extension initialization. */
+/** Cross-process locked atomic initialization. */
 export async function ensureWebAccessConfigAsync(configDir: string): Promise<void> {
 	const configPath = join(configDir, WEB_ACCESS_CONFIG_FILE);
 	try {
@@ -137,7 +114,7 @@ export async function ensureWebAccessConfigAsync(configDir: string): Promise<voi
 // Provider settings surface for the web UI (/api/settings/web-access).
 // ---------------------------------------------------------------------------
 
-export type WebAccessProviderKind = "key" | "url" | "none";
+type WebAccessProviderKind = "key" | "url" | "none";
 
 export interface WebAccessProviderSpec {
 	id: string;
@@ -174,10 +151,12 @@ export const WEB_ACCESS_PROVIDERS: readonly WebAccessProviderSpec[] = [
 ];
 
 function maskSecret(value: string | undefined): string {
-	return value ? `****${value.slice(-4)}` : "";
+	if (!value) return "";
+	// Avoid echoing short secrets back verbatim after the mask prefix.
+	return value.length <= 4 ? "****" : `****${value.slice(-4)}`;
 }
 
-export interface WebAccessProviderView {
+interface WebAccessProviderView {
 	id: string;
 	kind: WebAccessProviderKind;
 	configured: boolean;
@@ -244,8 +223,14 @@ function applyWebAccessSettingsUpdate(
 		if (typeof incoming !== "string") continue;
 		const trimmed = incoming.trim();
 		if (trimmed.startsWith("****")) continue; // masked → keep existing
-		if (trimmed) next[spec.field] = trimmed;
-		else delete next[spec.field];
+		if (trimmed) {
+			if (spec.kind === "url") {
+				assertSafeProbeUrl(trimmed, `${spec.id} URL`);
+			}
+			next[spec.field] = trimmed;
+		} else {
+			delete next[spec.field];
+		}
 	}
 	return next;
 }
@@ -273,46 +258,4 @@ export async function updateWebAccessSettingsAsync(
 		{ mode: 0o600 },
 	);
 	return buildWebAccessSettingsView(persisted);
-}
-
-/**
- * Build jiti aliases that pin `@earendil-works/pi-ai` (and its `./compat`
- * subpath) to the copy in inno-agent's own dependency tree.
- *
- * Why: this monorepo's root node_modules hoists pi-ai 0.75.x (pinned by
- * pi-web-ui, used by the web frontend and showcase app), while the backend
- * runs on pi-ai 0.84.x. pi-web-access is hoisted to the root, so its bare
- * `@earendil-works/pi-ai/compat` import would resolve to the 0.75.x copy —
- * whose exports map has no `./compat` — and fail to load. jiti's alias does
- * literal path mapping (it does not consult the target package's exports
- * map), so both the package root and the `./compat` subpath are aliased to
- * their resolved dist files.
- *
- * Walks up from the extension module so it works from both `src/` (tsx) and
- * compiled `dist/`. Returns undefined when no suitable copy is found; the
- * caller then loads without aliases and lets the import fail loudly.
- */
-export function resolvePiAiJitiAliases(fromModuleUrl: string): Record<string, string> | undefined {
-	let dir = dirname(fileURLToPath(fromModuleUrl));
-	for (;;) {
-		const pkgDir = join(dir, "node_modules", "@earendil-works", "pi-ai");
-		try {
-			const pkg = JSON.parse(readFileSync(join(pkgDir, "package.json"), "utf-8")) as {
-				exports?: Record<string, { import?: unknown }>;
-			};
-			const compat = pkg.exports?.["./compat"]?.import;
-			const main = pkg.exports?.["."]?.import;
-			if (typeof compat === "string" && typeof main === "string") {
-				return {
-					"@earendil-works/pi-ai/compat": join(pkgDir, compat),
-					"@earendil-works/pi-ai": join(pkgDir, main),
-				};
-			}
-		} catch {
-			// No pi-ai here — keep walking up.
-		}
-		const parent = dirname(dir);
-		if (parent === dir) return undefined;
-		dir = parent;
-	}
 }

@@ -8,8 +8,9 @@ import { isProfileEmpty, loadProfileAsync, loadRecentEventsAsync } from "../memo
 import { buildContextPack, formatContextPackForPrompt } from "../memory/learner/context-pack.js";
 import { getL2Memory } from "../memory/l2/l2-memory.js";
 import { formatRecallForPrompt, getL3Memory } from "../memory/l3/l3-memory.js";
-import { createChannelTools } from "../channels/channel-tools.js";
+import { createChannelTools, createStateDbChannelOutbox } from "../channels/channel-tools.js";
 import { createSkillGeneratorTools } from "../skill-generator/tools.js";
+import { getOpenStateDb } from "../storage/state-db.js";
 import { logger } from "../logger.js";
 
 /**
@@ -51,12 +52,14 @@ export const createDefaultCapabilities: AgentCapabilityFactory = (
 				getCurrentSessionId: ctx.getCurrentSessionId,
 				workspaceDir: paths.workspaceDir,
 				recordChannelInteraction: ctx.recordChannelInteraction,
+				outbox: createStateDbChannelOutbox(() => getOpenStateDb(paths.dataDir)),
 			}),
 		);
 	}
 
 	// 3. L2 Wiki memory tools
-	const l2Memory = getL2Memory(paths.l2DataDir);
+	const host = ctx.workerHost;
+	const l2Memory = host ? { dataDir: paths.l2DataDir, ...host.l2 } : getL2Memory(paths.l2DataDir);
 	tools.push(
 		...createL2Tools(
 			paths.l2DataDir,
@@ -68,7 +71,7 @@ export const createDefaultCapabilities: AgentCapabilityFactory = (
 	);
 
 	// 4. L3 cross-conversation memory (sqlite-backed recall)
-	const l3Memory = getL3Memory(paths.l3DataDir, paths.sessionDir);
+	const l3Memory = host ? host.l3 : getL3Memory(paths.l3DataDir, paths.sessionDir);
 	tools.push(...createL3Tools(l3Memory, ctx.getCurrentSessionId, isL3Enabled));
 
 	// 5. Skill-generator tools
@@ -78,34 +81,99 @@ export const createDefaultCapabilities: AgentCapabilityFactory = (
 			sessionDir: paths.sessionDir,
 			skillsDir: paths.skillsDir,
 			l3Memory,
+			extractTrace: host?.extractSessionTrace,
 			isL3Enabled,
 			getWorkspaceDir: ctx.getActiveWorkspaceDir,
 			onSkillsChanged: ctx.onSkillsChanged,
 		}),
 	);
 
+	// Session-scoped L1 prompt snapshot (ZCode Prompt Snapshot pattern):
+	// Freeze the rendered L1 context pack on the first turn of each session so
+	// mid-session `recentEvents` updates and wall-clock `retrievability` decay
+	// do not churn the static system-prompt prefix and bust upstream KV caches.
+	// Refreshed automatically when onboarding completes (empty -> populated) or
+	// after `session_compact` via `invalidateSessionSnapshot`.
+	interface L1SessionSnapshot {
+		sections: string[];
+		isOnboarding: boolean;
+	}
+	const L1_SESSION_SNAPSHOT_MAX = 128;
+	const l1SessionSnapshots = new Map<string, L1SessionSnapshot>();
+
+	const storeL1Snapshot = (sessionKey: string, snapshot: L1SessionSnapshot): void => {
+		if (l1SessionSnapshots.has(sessionKey)) {
+			l1SessionSnapshots.delete(sessionKey);
+		} else if (l1SessionSnapshots.size >= L1_SESSION_SNAPSHOT_MAX) {
+			const oldestKey = l1SessionSnapshots.keys().next().value;
+			if (oldestKey !== undefined) l1SessionSnapshots.delete(oldestKey);
+		}
+		l1SessionSnapshots.set(sessionKey, snapshot);
+	};
+
+	const buildFreshL1Snapshot = async (
+		prefetchedProfile?: Awaited<ReturnType<typeof loadProfileAsync>>,
+	): Promise<L1SessionSnapshot> => {
+		const [profile, recentEvents] = await Promise.all([
+			prefetchedProfile !== undefined ? Promise.resolve(prefetchedProfile) : loadProfileAsync(paths.learnerDataDir),
+			loadRecentEventsAsync(paths.learnerDataDir, 8),
+		]);
+		const empty = isProfileEmpty(profile);
+		const sections: string[] = [];
+		if (empty) {
+			sections.push(ONBOARDING_GUIDE);
+		}
+		const contextPack = buildContextPack(profile, recentEvents);
+		sections.push(formatContextPackForPrompt(contextPack));
+		return { sections, isOnboarding: empty };
+	};
+
 	return {
 		tools,
-		onBoot() {
+		onBoot: host ? undefined : () => {
 			// Backfill retrieval indexes in the background; never block boot.
 			// Index sync runs even when L2/L3 is disabled so re-enabling has no gap.
-			void l2Memory.backfill();
-			void l3Memory.backfill();
+			void getL2Memory(paths.l2DataDir).backfill();
+			void getL3Memory(paths.l3DataDir, paths.sessionDir).backfill();
 		},
-		async getSystemContextSections() {
-			const sections: string[] = [];
-			if (isL1Enabled()) {
-				const [profile, recentEvents] = await Promise.all([
-					loadProfileAsync(paths.learnerDataDir),
-					loadRecentEventsAsync(paths.learnerDataDir, 8),
-				]);
-				if (isProfileEmpty(profile)) {
-					sections.push(ONBOARDING_GUIDE);
-				}
-				const contextPack = buildContextPack(profile, recentEvents);
-				sections.push(formatContextPackForPrompt(contextPack));
+		async getSystemContextSections(input) {
+			const sessionKey = input?.sessionId?.trim() || ctx.getCurrentSessionId?.()?.trim() || "";
+			if (!isL1Enabled()) {
+				if (sessionKey) l1SessionSnapshots.delete(sessionKey);
+				return [];
 			}
-			return sections;
+
+			if (sessionKey) {
+				const cached = l1SessionSnapshots.get(sessionKey);
+				if (cached) {
+					if (!cached.isOnboarding) {
+						storeL1Snapshot(sessionKey, cached);
+						return [...cached.sections];
+					}
+					const currentProfile = await loadProfileAsync(paths.learnerDataDir);
+					if (isProfileEmpty(currentProfile)) {
+						storeL1Snapshot(sessionKey, cached);
+						return [...cached.sections];
+					}
+					const refreshed = await buildFreshL1Snapshot(currentProfile);
+					storeL1Snapshot(sessionKey, refreshed);
+					return [...refreshed.sections];
+				}
+			}
+
+			const snapshot = await buildFreshL1Snapshot();
+			if (sessionKey) {
+				storeL1Snapshot(sessionKey, snapshot);
+			}
+			return [...snapshot.sections];
+		},
+		invalidateSessionSnapshot(sessionId?: string) {
+			const key = sessionId?.trim();
+			if (key) {
+				l1SessionSnapshots.delete(key);
+			} else {
+				l1SessionSnapshots.clear();
+			}
 		},
 		async getTurnRecallSections(input) {
 			if (!isL3Enabled() || !input.prompt) return [];
@@ -126,8 +194,8 @@ export const createDefaultCapabilities: AgentCapabilityFactory = (
 				return [];
 			}
 		},
-		async onAgentEnd(sessionId: string) {
-			if (sessionId) await l3Memory.indexById(sessionId);
+		onAgentEnd: host ? undefined : async (sessionId: string) => {
+			if (sessionId) await getL3Memory(paths.l3DataDir, paths.sessionDir).indexById(sessionId);
 		},
 	};
 };

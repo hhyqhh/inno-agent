@@ -83,7 +83,7 @@ export function buildChunkSystemPrompt(purpose: string, schema: string, index: s
 	].filter(Boolean).join("\n");
 }
 
-export function buildChunkUserPrompt(
+function buildChunkUserPrompt(
 	sourceIdentity: string,
 	chunk: ReturnType<typeof splitSourceIntoSemanticChunks>[number],
 	globalDigest: string,

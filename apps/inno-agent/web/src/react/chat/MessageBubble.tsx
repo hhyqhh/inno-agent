@@ -1,27 +1,26 @@
-import { Fragment, memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { createPortal } from "react-dom";
+import { Fragment, memo, useMemo, useState, type ReactNode } from "react";
 import { motion } from "motion/react";
 import { useTranslation } from "react-i18next";
-import { localizedRequestError } from "./trace-format.js";
+import { formatDuration, localizedRequestError } from "./trace-format.js";
 import type { TFunction } from "i18next";
-import { AlertTriangle, BellRing, ChevronRight, FileCode2, History, BookmarkPlus, BookOpen, Check, Copy, MessageCircleQuestion, Pencil, RotateCcw, TerminalSquare } from "lucide-react";
-import type { AttachmentBinding, AttachmentRef, CancelledQuestion, ChatMessage, ChatTraceStep } from "../../types/chat.js";
-import { splitContentByBindings } from "../../utils/attachment-render.js";
+import { AlertTriangle, ChevronRight, FileCode2, Check, Copy, MessageCircleQuestion, Pencil, RotateCcw } from "lucide-react";
+import type { CancelledQuestion, ChatMessage, ChatTraceStep } from "../../types/chat.js";
+import type { InnoModelInfo, TaskProcessDisplay } from "../../types/settings.js";
 import { answeredQuestionnaireFromTool, buildAnsweredQuestionnaireTimeline, readRestoredQuestionPrompt } from "../../utils/questionnaire.js";
 import type { AnsweredQuestionnaireView } from "../../utils/questionnaire.js";
-import { KIND_LABEL_KEYS } from "./smart-input/kinds.js";
-import { computeSmartPanelPosition } from "./smart-input/drag-utils.js";
+import { hasAnyAttachments } from "../../utils/user-message-segments.js";
 import { MarkdownArtifact } from "../MarkdownArtifact.js";
 import { MarkdownFullscreenDialog } from "../markdown/shared.js";
 import { AnsweredQuestionCard, CancelledQuestionCard } from "./AnsweredQuestionCard.js";
-import { FileName } from "../FileName.js";
-import { FileTypeIcon } from "../FileTypeIcon.js";
-import { skillMessageFromContent } from "./skill-message-collapse.js";
-import { parseAgentCommandMessage, type AgentCommandMessage } from "./agent-command-message.js";
-import { PopoverSurface } from "../ui/PopoverSurface.js";
-import { IconButton, Popover, PopoverContent, PopoverTrigger, Tooltip } from "../ui/index.js";
+import { IconButton, Popover, PopoverContent, PopoverTrigger, useCopyText } from "../ui/index.js";
 import { AgentTraceTimeline } from "./AgentTraceTimeline.js";
-import { finalizeTraceSteps, hasVisibleTraceSteps, traceStepsFromEvents, traceStepsFromLegacy, traceTerminalState } from "../../utils/chat-trace.js";
+import type { SubagentSessionOverview } from "../../types/subagent.js";
+import type { SubagentCardProps } from "./SubagentCard.js";
+import { ModelSwitchDivider } from "./ModelSwitchDivider.js";
+import { UserMessageContent, type AttachmentOpenHandler, type AttachmentUrlResolver } from "./UserMessageContent.js";
+import { finalizeTraceSteps, hasVisibleTraceSteps, parseTraceTime, traceStepsFromEvents, traceStepsFromLegacy, traceTerminalState } from "../../utils/chat-trace.js";
+
+export type { AttachmentOpenHandler, AttachmentUrlResolver };
 
 // Pure, props-driven chat rendering components. This module must NOT import
 // stores or the api/ layer — apps/showcase reuses it to replay recorded
@@ -29,6 +28,7 @@ import { finalizeTraceSteps, hasVisibleTraceSteps, traceStepsFromEvents, traceSt
 
 const LONG_ASSISTANT_CHARS = 6000;
 const LONG_ASSISTANT_LINES = 140;
+const UNKNOWN_TERMINAL_STATE = { status: "unknown" } as const;
 
 function parseBtwBroughtBackContent(content: string): { question: string; answer: string } | null {
 	if (!content.startsWith("📌 旁注问答")) return null;
@@ -138,8 +138,8 @@ const CHANNEL_BADGE_CLASS: Record<string, string> = {
 	web: "bg-[var(--inno-accent-soft)] text-[var(--inno-accent)]",
 	feishu: "bg-[var(--inno-success-bg)] text-[var(--inno-success)]",
 	scheduler: "bg-[var(--inno-warning-bg)] text-[var(--inno-warning)]",
-	qq: "bg-cyan-50 text-cyan-500",
-	wechat: "bg-lime-50 text-lime-500",
+	qq: "bg-[var(--inno-accent-soft)] text-[var(--inno-accent)]",
+	wechat: "bg-[var(--inno-success-bg)] text-[var(--inno-success)]",
 };
 
 const CHANNEL_LABEL: Record<string, string> = {
@@ -156,65 +156,8 @@ export function ChannelBadge({ channel }: { channel: string }) {
 	// resolve it through i18n like the rest of the UI.
 	const label = channel === "scheduler" ? t("sidebar.channelScheduler") : CHANNEL_LABEL[channel] ?? channel;
 	return (
-		<span className={`inline-block rounded px-1.5 py-0.5 text-[length:var(--inno-font-size-2xs)] font-medium leading-tight ring-1 ring-black/5 ${CHANNEL_BADGE_CLASS[channel] ?? "bg-[var(--inno-surface-muted)] text-[var(--inno-text-subtle)]"}`}>
+		<span className={`inline-block rounded px-1.5 py-0.5 text-[length:var(--inno-font-size-micro)] font-medium leading-tight ring-1 ring-black/5 ${CHANNEL_BADGE_CLASS[channel] ?? "bg-[var(--inno-surface-muted)] text-[var(--inno-text-subtle)]"}`}>
 			{label}
-		</span>
-	);
-}
-
-function AgentCommandIcon({ command }: { command: string }) {	if (command.startsWith("skill:")) {
-		return (
-			<svg className="inno-smart-agent-mark" viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-				<path d="m13 2-10 12h9l-1 8 10-12h-9z" />
-			</svg>
-		);
-	}
-	if (command === "recall") return <History size={12} aria-hidden="true" />;
-	if (command === "remember") return <BookmarkPlus size={12} aria-hidden="true" />;
-	if (command === "wiki") return <BookOpen size={12} aria-hidden="true" />;
-	return <TerminalSquare size={12} aria-hidden="true" />;
-}
-
-function AgentCommandMessageContent({ command, args, onOpenSkill }: AgentCommandMessage & { onOpenSkill?: (skillName: string) => void }) {
-	const { t } = useTranslation();
-	const displayName = command.startsWith("skill:")
-		? command.slice("skill:".length)
-		: command === "recall"
-			? t("chat.smartInput.agentCommandRecall", "回顾对话")
-				: command === "remember"
-					? t("chat.smartInput.agentCommandRemember", "记忆信息")
-					: command === "wiki"
-						? t("chat.smartInput.agentCommandWiki", "查阅知识库")
-						: command;
-	const hint = command === "recall"
-		? t("chat.smartInput.agentCommandRecallHint", "查找并回顾以前的对话")
-		: command === "remember"
-			? t("chat.smartInput.agentCommandRememberHint", "将关于你的信息保存到记忆中")
-			: command === "wiki"
-				? t("chat.smartInput.agentCommandWikiHint", "在知识库中查找相关资料")
-				: "";
-
-	const skillName = command.startsWith("skill:") ? command.slice("skill:".length) : "";
-	const bubbleClassName = "inno-smart-ref-word inno-smart-agent-ref-bubble inno-smart-agent-surface";
-	const chipContent = (
-		<>
-			<AgentCommandIcon command={command} />
-			<span className="inno-smart-agent-ref-name">{displayName}</span>
-		</>
-	);
-
-	return (
-		<span className="inno-smart-ref-inline inno-smart-agent-ref-content">
-			{skillName && onOpenSkill ? (
-				<button type="button" className={bubbleClassName} onClick={() => onOpenSkill(skillName)}>
-					{chipContent}
-				</button>
-			) : skillName ? (
-				<span className={bubbleClassName}>{chipContent}</span>
-			) : (
-				<Tooltip label={hint || displayName} tier="passive"><span className={bubbleClassName}>{chipContent}</span></Tooltip>
-			)}
-			{args ? <span className="inno-smart-agent-ref-args">{args}</span> : null}
 		</span>
 	);
 }
@@ -225,10 +168,11 @@ function ImageLightbox({ src, onClose }: { src: string; onClose: () => void }) {
 	// previous top-4 close button overlapped native macOS window chrome.
 	return (
 		<MarkdownFullscreenDialog open title={t("markdown.imagePreview", "图片预览")} closeLabel={t("markdown.exitFullscreen", "退出全屏")} onClose={onClose}>
-			<div className="inno-fullscreen-image" onClick={onClose}>
+			<div className="inno-fullscreen-image flex h-full min-h-0 items-center justify-center p-4" onClick={onClose}>
 				<img
 					src={src}
 					alt={t("markdown.imagePreview", "图片预览")}
+					className="max-h-full max-w-full object-contain"
 					onClick={(e) => e.stopPropagation()}
 				/>
 			</div>
@@ -236,215 +180,17 @@ function ImageLightbox({ src, onClose }: { src: string; onClose: () => void }) {
 	);
 }
 
-/**
- * Collapsible red-tinted block for surfacing backend / model API errors
- * (e.g. HTTP 413 when the context is too long). Shows a short headline by
- * default and reveals the full backend message when expanded, so users know
- * something failed instead of seeing a silent dead end.
- */
-export type AttachmentUrlResolver = (file: AttachmentRef) => string | undefined;
-export type AttachmentOpenHandler = (file: AttachmentRef) => void;
+// Reveal via instant `color` switch (duration-0, keeping 180ms leave grace)
+// instead of `opacity` or a 160ms color ramp: avoids both compositor-layer
+// prose flicker and multi-frame main-thread paint on first hover.
+const USER_MESSAGE_ACTIONS_CLASS =
+	"inno-message-actions absolute top-full right-0 flex min-h-7 items-center gap-0 pt-0.5 whitespace-nowrap text-[length:var(--inno-font-size-body-xs)] leading-[18px] tabular-nums text-transparent visible pointer-events-auto transition-[color] duration-0 delay-[180ms] group-hover/msg:text-inno-text-muted group-hover/msg:delay-0 has-[:focus-visible]:text-inno-text-muted has-[:focus-visible]:delay-0 [@media(pointer:coarse)]:min-h-8 [@media(pointer:coarse)]:text-inno-text-muted [@media(pointer:coarse)]:delay-0 motion-reduce:transition-none [&>time:first-child:not(:last-child)]:mr-1 [&>time:last-child:not(:first-child)]:ml-1";
 
-function AttachmentFileChip({ file, resolveUrl, onOpenFile }: {
-	file: AttachmentRef;
-	resolveUrl?: AttachmentUrlResolver;
-	onOpenFile?: AttachmentOpenHandler;
-}) {
-	const url = resolveUrl?.(file);
-	const inner = (
-		<>
-			<FileTypeIcon kind={file.kind} size={14} />
-			<FileName name={file.path} className="min-w-0 flex-1" />
-		</>
-	);
-	const className = "inno-smart-ref-chip";
-	if (onOpenFile) {
-		return <Tooltip label={file.path} tier="passive"><button type="button" className={className} onClick={() => onOpenFile(file)}>{inner}</button></Tooltip>;
-	}
-	return url
-		? <Tooltip label={file.path} tier="passive"><a className={className} href={url} target="_blank" rel="noreferrer">{inner}</a></Tooltip>
-		: <Tooltip label={file.path} tier="passive"><span className={className}>{inner}</span></Tooltip>;
-}
+const ASSISTANT_MESSAGE_ACTIONS_CLASS =
+	"inno-message-actions absolute top-[calc(100%-6px)] right-auto left-0 flex min-h-7 items-center gap-0 whitespace-nowrap text-[length:var(--inno-font-size-body-xs)] leading-[18px] tabular-nums text-transparent visible pointer-events-auto transition-[color] duration-0 delay-[180ms] group-hover/msg:text-inno-text-muted group-hover/msg:delay-0 has-[:focus-visible]:text-inno-text-muted has-[:focus-visible]:delay-0 [@media(pointer:coarse)]:min-h-8 [@media(pointer:coarse)]:text-inno-text-muted [@media(pointer:coarse)]:delay-0 motion-reduce:transition-none [&>time:first-child:not(:last-child)]:mr-1 [&>time:last-child:not(:first-child)]:ml-1";
 
-/** Read-only hover panel for a sent bubble: bound files with source + path.
- *  Mirrors the composer status panel's look, but every action is removed. */
-function SentBindingPanel({ binding, anchor, onOpenFile }: { binding: AttachmentBinding; anchor: HTMLElement | null; onOpenFile?: AttachmentOpenHandler }) {
-	const { t } = useTranslation();
-	const panelRef = useRef<HTMLDivElement | null>(null);
-
-	// Reposition on layout/scroll/resize events instead of spinning an idle
-	// 60fps requestAnimationFrame loop while the panel is stationary.
-	useLayoutEffect(() => {
-		if (!anchor) return;
-		const width = 260;
-		const position = () => {
-			const el = panelRef.current;
-			if (!el) return;
-			if (!anchor.isConnected) {
-				el.style.display = "none";
-				return;
-			}
-			const rect = anchor.getBoundingClientRect();
-			const pos = computeSmartPanelPosition(
-				rect,
-				{ width, height: el.offsetHeight },
-				{ width: window.innerWidth, height: window.innerHeight },
-				6,
-				8,
-			);
-			el.style.left = `${pos.left}px`;
-			el.style.top = `${pos.top}px`;
-		};
-		position();
-		const resizeObserver = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(position);
-		const observed = new Set<Element>();
-		const conversationContent = anchor.closest<HTMLElement>("[data-conversation-content]");
-		const scrollContainer = anchor.closest<HTMLElement>(".inno-chat-scroll");
-		for (const target of [panelRef.current, anchor, conversationContent, scrollContainer]) {
-			if (!target || observed.has(target)) continue;
-			observed.add(target);
-			resizeObserver?.observe(target);
-		}
-		window.addEventListener("resize", position);
-		document.addEventListener("scroll", position, true);
-		return () => {
-			resizeObserver?.disconnect();
-			window.removeEventListener("resize", position);
-			document.removeEventListener("scroll", position, true);
-		};
-	}, [anchor]);
-
-	if (!anchor) return null;
-	const initialRect = anchor.getBoundingClientRect();
-	const width = 260;
-	const initialPos = computeSmartPanelPosition(
-		initialRect,
-		{ width, height: 180 },
-		{ width: window.innerWidth, height: window.innerHeight },
-		6,
-		8,
-	);
-
-	return createPortal(
-		<PopoverSurface
-			ref={panelRef}
-			className="inno-smart-panel inno-smart-panel--readonly"
-			style={{
-				left: initialPos.left,
-				top: initialPos.top,
-				width,
-			}}
-			role="tooltip"
-		>
-			<div className="inno-smart-panel-title">
-				{t("chat.smartInput.boundFilesTitle", "「{{word}}」绑定的文件（{{count}}）", { word: binding.word, count: binding.files.length })}
-			</div>
-			<div className="inno-smart-panel-list">
-				{binding.files.map((file) => {
-					const row = (
-						<>
-							<FileTypeIcon kind={file.kind} size={14} />
-							<FileName name={file.path} className="inno-smart-panel-name" title={file.path} />
-							<span className="inno-smart-src-tag">
-								{file.source === "workspace" ? t("chat.smartInput.sourceWorkspace", "工作区") : t("chat.smartInput.sourceUpload", "本地")}
-							</span>
-						</>
-					);
-					return onOpenFile
-						? <button key={file.path} type="button" className="inno-smart-panel-row w-full text-left" onClick={() => onOpenFile(file)}>{row}</button>
-						: <div key={file.path} className="inno-smart-panel-row">{row}</div>;
-				})}
-			</div>
-			<div className="inno-smart-panel-caption">
-				{t("chat.smartInput.kindLabel", "类型")}: {t(KIND_LABEL_KEYS[binding.files[0]?.kind ?? "file"])}
-				{" · "}
-				{t("chat.smartInput.sentReadonly", "已随消息发送 · 只读")}
-			</div>
-		</PopoverSurface>,
-		document.body,
-	);
-}
-
-/**
- * Renders a sent user message with inline binding bubbles: the recorded word
- * occurrence is replaced by a word pill, loose attachments render as a chip
- * row, and bound files remain available from the read-only hover panel.
- */
-function UserAttachmentContent({ content, attachments, resolveUrl, onOpenFile }: {
-	content: string;
-	attachments: NonNullable<ChatMessage["attachments"]>;
-	resolveUrl?: AttachmentUrlResolver;
-	onOpenFile?: AttachmentOpenHandler;
-}) {
-	const { segments, unplaced } = useMemo(
-		() => splitContentByBindings(content, attachments.bindings),
-		[content, attachments.bindings],
-	);
-	const [hovered, setHovered] = useState<{ binding: AttachmentBinding; anchor: HTMLElement } | null>(null);
-	const openTimer = useRef<number | null>(null);
-	const closeTimer = useRef<number | null>(null);
-
-	useEffect(() => () => {
-		if (openTimer.current) window.clearTimeout(openTimer.current);
-		if (closeTimer.current) window.clearTimeout(closeTimer.current);
-	}, []);
-
-	const showBinding = (binding: AttachmentBinding, event: React.MouseEvent) => {
-		if (closeTimer.current) window.clearTimeout(closeTimer.current);
-		const anchor = event.currentTarget as HTMLElement;
-		if (hovered?.binding === binding) return;
-		if (openTimer.current) window.clearTimeout(openTimer.current);
-		openTimer.current = window.setTimeout(() => setHovered({ binding, anchor }), 300);
-	};
-	const scheduleHide = () => {
-		if (openTimer.current) window.clearTimeout(openTimer.current);
-		if (closeTimer.current) window.clearTimeout(closeTimer.current);
-		closeTimer.current = window.setTimeout(() => setHovered(null), 260);
-	};
-
-	const renderBinding = (binding: AttachmentBinding) => (
-		<span
-			key={`${binding.word}-${binding.wordIndex}`}
-			className="inno-smart-ref-inline"
-			onMouseEnter={(event) => showBinding(binding, event)}
-			onMouseLeave={scheduleHide}
-		>
-			<span className="inno-smart-ref-word inno-smart-file-ref-bubble">
-					<FileTypeIcon kind={binding.files[0]?.kind ?? "file"} size={13} />
-				{binding.word}
-			</span>
-		</span>
-	);
-
-	const looseRow = attachments.loose.length > 0 ? (
-		<div className="mt-1.5 flex flex-wrap gap-1.5">
-			{attachments.loose.map((file) => <AttachmentFileChip key={file.path} file={file} resolveUrl={resolveUrl} onOpenFile={onOpenFile} />)}
-		</div>
-	) : null;
-
-	const trailingBindings = unplaced.length > 0 ? (
-		<div className="mt-1.5 flex flex-wrap gap-1.5">
-			{unplaced.map(renderBinding)}
-		</div>
-	) : null;
-
-	return (
-		<>
-			{segments.map((segment, index) =>
-				segment.kind === "text"
-					? <Fragment key={index}>{segment.text}</Fragment>
-					: renderBinding(segment.binding),
-			)}
-			{looseRow}
-			{trailingBindings}
-			{hovered ? (
-				<span onMouseEnter={() => { if (closeTimer.current) window.clearTimeout(closeTimer.current); }} onMouseLeave={scheduleHide}>
-					<SentBindingPanel binding={hovered.binding} anchor={hovered.anchor} onOpenFile={onOpenFile} />
-				</span>
-			) : null}
-		</>
-	);
-}
+const MESSAGE_ACTION_BUTTON_CLASS =
+	"inno-message-action inline-flex h-7 w-7 items-center justify-center rounded border-0 bg-transparent p-0 text-inherit [touch-action:manipulation] transition-[background-color] duration-[var(--inno-dur-ui)] ease-[ease] enabled:hover:bg-inno-surface-muted enabled:hover:text-inherit focus-visible:outline-none focus-visible:shadow-[var(--inno-ring)] [@media(pointer:coarse)]:h-8 [@media(pointer:coarse)]:w-8";
 
 export function ErrorBlock({ error }: { error: string }) {
 	const { t } = useTranslation();
@@ -480,21 +226,24 @@ function formatMessageTime(timestamp: number, t: TFunction, language?: string): 
 	// Weeks start on Monday; anything from this week shows the weekday name.
 	const startOfWeek = new Date(startOfToday);
 	startOfWeek.setDate(startOfWeek.getDate() - ((startOfToday.getDay() + 6) % 7));
-	if (date >= startOfWeek) return `${formatWeekday(date, language)} ${time}`;
+	if (date >= startOfWeek) return `${formatHistoryDate(date, language, "weekday")} ${time}`;
 	const withYear = date.getFullYear() !== now.getFullYear();
-	return `${formatDayLabel(date, language, withYear)} ${time}`;
+	return `${formatHistoryDate(date, language, withYear ? "year" : "day")} ${time}`;
 }
 
-function formatWeekday(date: Date, language?: string): string {
-	return new Intl.DateTimeFormat(language || undefined, { weekday: "short" }).format(date);
-}
+// History mounts many old messages per batch. Keep at most three ICU
+// formatters for the current language instead of constructing one per row.
+type HistoryDateStyle = "weekday" | "day" | "year";
+let historyDates: { language?: string } & Partial<Record<HistoryDateStyle, Intl.DateTimeFormat>> = {};
 
-function formatDayLabel(date: Date, language: string | undefined, withYear: boolean): string {
-	return new Intl.DateTimeFormat(language || undefined, {
-		year: withYear ? "numeric" : undefined,
+function formatHistoryDate(date: Date, language: string | undefined, style: HistoryDateStyle): string {
+	if (historyDates.language !== language) historyDates = { language };
+	historyDates[style] ??= new Intl.DateTimeFormat(language || undefined, style === "weekday" ? { weekday: "short" } : {
+		year: style === "year" ? "numeric" : undefined,
 		month: (language ?? "").toLowerCase().startsWith("zh") ? "long" : "short",
 		day: "numeric",
-	}).format(date);
+	});
+	return historyDates[style].format(date);
 }
 
 function AssistantContent({ content }: { content: string }) {
@@ -559,12 +308,19 @@ const AssistantTimelineContent = memo(function AssistantTimelineContent({ conten
 	);
 });
 
-export const MessageBubble = memo(function MessageBubble({ message, showChannel, collapseUserToFirstLine = false, resolveAttachmentUrl, onOpenAttachment, onOpenSkill, onEdit, showRetry, showActions = true, restoredQuestionContext = false, resumedQuestionTurn = false, interruptedAt, prependedTraceSteps, cancelledQuestions, answeredQuestionnaires: suppliedQuestionnaires, animateEntry = true, animateStreamingText = true, liveBodies = false, isStreaming = false, isQueued = false, pendingQuestion, trailingCard, resultContent, onRetry }: {
+export const MessageBubble = memo(function MessageBubble({ message, showChannel, collapseUserToFirstLine = false, availableModels, taskProcessDisplay, onCancelPendingSteer, resolveAttachmentUrl, onOpenAttachment, onOpenSkill, resolveSkillLabel, onOpenSession, onOpenMcp, onInspectSubagent, subagentOverview, onEdit, showRetry, showActions = true, restoredQuestionContext = false, resumedQuestionTurn = false, hidePreloadedSkills = false, interruptedAt, prependedTraceSteps, cancelledQuestions, answeredQuestionnaires: suppliedQuestionnaires, animateEntry = true, animateStreamingText = true, liveBodies = false, animateSettleOnMount = false, renderSettledSteers = false, isStreaming = false, isQueued = false, pendingQuestion, trailingCard, resultContent, onRetry }: {
 	message: ChatMessage;
 	showChannel?: boolean;
 	/** Render user messages as their first line only (job-prompt turns in
 	 *  scheduler-born conversations). Full text stays on hover. */
 	collapseUserToFirstLine?: boolean;
+	/** Configured model list used to resolve display names and thinking labels
+	 *  for persisted modelSwitch dividers without coupling this module to stores. */
+	availableModels?: readonly InnoModelInfo[];
+	/** Controls whether settled process timelines default to summary collapse or stay expanded. */
+	taskProcessDisplay?: TaskProcessDisplay;
+	/** Callback for withdrawing an unconsumed mid-turn steer bubble. */
+	onCancelPendingSteer?: (steerId: string) => Promise<boolean> | boolean;
 	/** Optional URL resolver for attachment chips (workspace raw link). Kept as
 	 *  a prop so this module stays store/api-free for showcase replay. */
 	resolveAttachmentUrl?: AttachmentUrlResolver;
@@ -572,6 +328,13 @@ export const MessageBubble = memo(function MessageBubble({ message, showChannel,
 	onOpenAttachment?: AttachmentOpenHandler;
 	/** Open the right-side skill detail panel for a sent skill bubble. */
 	onOpenSkill?: (skillName: string) => void;
+	resolveSkillLabel?: (skillName: string) => string;
+	/** Switch to a referenced historical conversation when its bubble is clicked. */
+	onOpenSession?: (sessionId: string) => void;
+	/** Open MCP settings when a sent MCP bubble is clicked. */
+	onOpenMcp?: (serverName: string) => void;
+	onInspectSubagent?: SubagentCardProps["onInspect"];
+	subagentOverview?: SubagentSessionOverview | null;
 	/** Restore a persisted Web user message and branch from that turn. */
 	onEdit?: (message: ChatMessage) => void;
 	/** Show the retry action in this message's action row. */
@@ -580,6 +343,8 @@ export const MessageBubble = memo(function MessageBubble({ message, showChannel,
 	showActions?: boolean;
 	restoredQuestionContext?: boolean;
 	resumedQuestionTurn?: boolean;
+	/** Hide preloaded skill counts ("已预载 N 个技能") on non-first turns of a conversation. */
+	hidePreloadedSkills?: boolean;
 	/** Preceding interruption timestamp when merged from a cold-start question turn. */
 	interruptedAt?: string | number;
 	/** Preceding trace steps merged from an interrupted question turn. */
@@ -594,6 +359,10 @@ export const MessageBubble = memo(function MessageBubble({ message, showChannel,
 	/** Keep the live stream's markdown DOM shape for text bodies so the
 	 *  finalize swap does not relayout the content. */
 	liveBodies?: boolean;
+	/** Play the live-to-settled collapse animation when mounting directly into settled state. */
+	animateSettleOnMount?: boolean;
+	/** Render steered user bubbles inside AgentTraceTimeline for shared-element collapse/expand glide. */
+	renderSettledSteers?: boolean;
 	/** Active streaming turn rendered in place; settles into the canonical
 	 *  assistant bubble without unmounting the prose DOM tree. */
 	isStreaming?: boolean;
@@ -612,8 +381,7 @@ export const MessageBubble = memo(function MessageBubble({ message, showChannel,
 }) {
 	const { t, i18n } = useTranslation();
 	const [lightboxSrc, setLightboxSrc] = useState<string | null>(null);
-	const [copied, setCopied] = useState(false);
-	const copyResetTimerRef = useRef<number | null>(null);
+	const { copied, copyText } = useCopyText();
 	const answeredQuestionnaires = useMemo(() => {
 		if (suppliedQuestionnaires) return suppliedQuestionnaires;
 		if (!message.tools?.length) return EMPTY_QUESTIONNAIRES;
@@ -628,6 +396,7 @@ export const MessageBubble = memo(function MessageBubble({ message, showChannel,
 		[message.error, message.stopReason, message.traceEvents],
 	);
 	const traceSteps = useMemo(() => {
+		if (message.role === "user") return [];
 		let baseSteps: ChatTraceStep[];
 		if (message.trace?.length) baseSteps = message.trace;
 		else if (message.traceEvents?.length) {
@@ -639,46 +408,19 @@ export const MessageBubble = memo(function MessageBubble({ message, showChannel,
 				? recordedStream
 				: traceStepsFromLegacy(message.content, message.thinking, message.tools);
 		}
-		return prependedTraceSteps?.length ? [...prependedTraceSteps, ...baseSteps] : baseSteps;
-	}, [message.content, message.thinking, message.tools, message.trace, message.traceEvents, prependedTraceSteps, terminalState]);
-	// When process records exist, the trace renderer owns the whole assistant
-	// flow so text stays at its original position among thinking/tool rows.
-	const hasTraceTimeline = hasVisibleTraceSteps(traceSteps.filter((step) => step.kind !== "progress" && step.kind !== "answer"));
+		const combined = prependedTraceSteps?.length ? [...prependedTraceSteps, ...baseSteps] : baseSteps;
+		return hidePreloadedSkills
+			? combined.filter((step) => !(step.kind === "skill" && step.skillState === "loaded"))
+			: combined;
+	}, [hidePreloadedSkills, message.role, message.content, message.thinking, message.tools, message.trace, message.traceEvents, prependedTraceSteps, terminalState]);
 	const hasTraceError = traceSteps.some((step) => step.kind === "error");
 	const messageTime = formatMessageTime(message.timestamp, t, i18n?.language);
-
-	useEffect(() => () => {
-		if (copyResetTimerRef.current !== null) window.clearTimeout(copyResetTimerRef.current);
-	}, []);
-
-	const copyMessage = async () => {
-		if (typeof navigator === "undefined" || !navigator.clipboard?.writeText) return;
-		try {
-			await navigator.clipboard.writeText(message.content);
-			setCopied(true);
-			if (copyResetTimerRef.current !== null) window.clearTimeout(copyResetTimerRef.current);
-			copyResetTimerRef.current = window.setTimeout(() => {
-				copyResetTimerRef.current = null;
-				setCopied(false);
-			}, 1600);
-		} catch {
-			// Clipboard access can be denied by the browser; leave the action quiet.
-		}
-	};
 
 	if (message.role === "user") {
 		const restoredQuestion = readRestoredQuestionPrompt(message.content);
 		if (restoredQuestion) return <AnsweredQuestionCard questionnaire={restoredQuestion.questionnaire} restored createdAt={restoredQuestion.createdAt} collapsible />;
-		const skillMessage = skillMessageFromContent(message.content);
-		const agentCommandMessage = skillMessage
-			? { command: `skill:${skillMessage.skillName}`, args: skillMessage.args }
-			: parseAgentCommandMessage(message.content);
-		const hasAttachments = Boolean(message.attachments && (message.attachments.bindings.length > 0 || message.attachments.loose.length > 0));
-		const fullUserContent = message.content.trim();
-		const collapseContent = (collapseUserToFirstLine || message.channel === "scheduler") && !skillMessage && !agentCommandMessage && !hasAttachments;
-		const displayContent = collapseContent
-			? (fullUserContent.split("\n", 1)[0] ?? fullUserContent)
-			: fullUserContent;
+		const hasAttachments = hasAnyAttachments(message.attachments);
+		const collapseContent = collapseUserToFirstLine || message.channel === "scheduler";
 		const canEdit = Boolean(
 			onEdit
 			&& message.entryId
@@ -686,15 +428,15 @@ export const MessageBubble = memo(function MessageBubble({ message, showChannel,
 			&& !message.images?.length
 			&& (!message.channel || message.channel === "web"),
 		);
-		return (
+		const userBubble = (
 			<motion.div
 				className="flex justify-end"
 				initial={animateEntry ? { opacity: 0 } : false}
 				animate={{ opacity: 1 }}
 				transition={{ duration: 0.25, ease: "easeOut" }}
 			>
-				<div className="inno-message-wrap group relative w-fit max-w-[min(70%,38rem)] max-md:max-w-[88%]">
-					<div className="inno-message inno-user-message whitespace-pre-wrap break-words rounded-[20px_20px_6px_20px] bg-[var(--inno-user-bubble-bg)] px-[17px] py-[11px] text-sm leading-[1.65] text-[var(--inno-text)] shadow-none">
+				<div className="inno-message-wrap group/msg relative w-fit max-w-[min(70%,38rem)] @max-[42rem]/conversation-stage:max-w-[88%] [@media(pointer:coarse)]:mb-6">
+					<div className="inno-message inno-user-message whitespace-pre-wrap break-words rounded-[20px_20px_6px_20px] bg-[var(--inno-user-bubble-bg)] px-4 py-3 text-sm leading-[1.75] text-[var(--inno-text)] shadow-none">
 						{showChannel && message.channel ? (
 							<div className="mb-1 flex justify-end"><ChannelBadge channel={message.channel} /></div>
 						) : null}
@@ -712,27 +454,26 @@ export const MessageBubble = memo(function MessageBubble({ message, showChannel,
 							</div>
 						) : null}
 						{lightboxSrc ? <ImageLightbox src={lightboxSrc} onClose={() => setLightboxSrc(null)} /> : null}
-						{message.attachments && (message.attachments.bindings.length > 0 || message.attachments.loose.length > 0) ? (
-							<UserAttachmentContent
-								content={message.content.trim()}
-								attachments={message.attachments}
-								resolveUrl={resolveAttachmentUrl}
-								onOpenFile={onOpenAttachment}
-							/>
-						) : agentCommandMessage ? (
-							<AgentCommandMessageContent {...agentCommandMessage} onOpenSkill={onOpenSkill} />
-						) : (
-							<span title={displayContent !== fullUserContent ? message.content : undefined}>{displayContent}</span>
-						)}
+						<UserMessageContent
+							content={message.content}
+							attachments={message.attachments}
+							resolveUrl={resolveAttachmentUrl}
+							onOpenFile={onOpenAttachment}
+							onOpenSkill={onOpenSkill}
+							resolveSkillLabel={resolveSkillLabel}
+							onOpenSession={onOpenSession}
+							onOpenMcp={onOpenMcp}
+							collapseToFirstLine={collapseContent}
+						/>
 					</div>
-					<div className="inno-message-actions">
+					<div className={USER_MESSAGE_ACTIONS_CLASS}>
 						{messageTime ? (
 							<time dateTime={new Date(message.timestamp).toISOString()}>{messageTime}</time>
 						) : null}
 						{canEdit ? (
 							<IconButton
 								size="xs"
-								className="inno-message-action inno-message-action--edit"
+								className={`${MESSAGE_ACTION_BUTTON_CLASS} inno-message-action--edit [[data-edit-disabled=true]_&]:hidden`}
 								title={t("chat.editAndResend")}
 								aria-label={t("chat.editAndResend")}
 								onClick={() => onEdit?.(message)}
@@ -742,17 +483,17 @@ export const MessageBubble = memo(function MessageBubble({ message, showChannel,
 						) : null}
 						<IconButton
 							size="xs"
-							className="inno-message-action"
+							className={MESSAGE_ACTION_BUTTON_CLASS}
 							title={copied ? t("common.copied") : t("common.copy")}
 							aria-label={copied ? t("common.copied") : t("common.copy")}
-							onClick={() => { void copyMessage(); }}
+							onClick={() => { void copyText(message.content); }}
 						>
 							{copied ? <Check size={14} /> : <Copy size={14} />}
 						</IconButton>
 						{showRetry && onRetry ? (
 							<IconButton
 								size="xs"
-								className="inno-message-action"
+								className={MESSAGE_ACTION_BUTTON_CLASS}
 								title={t("chat.retryLast")}
 								aria-label={t("chat.retryLast")}
 								onClick={onRetry}
@@ -764,19 +505,44 @@ export const MessageBubble = memo(function MessageBubble({ message, showChannel,
 				</div>
 			</motion.div>
 		);
+		if (!message.modelSwitch) return userBubble;
+		return (
+			<div className="flex flex-col gap-3">
+				<ModelSwitchDivider notice={message.modelSwitch} models={availableModels} animateEntry={animateEntry} />
+				{userBubble}
+			</div>
+		);
 	}
 
 	// Let assistant messages span the full conversation lane (100% width) so
 	// plain-text replies match live streaming and trace-backed replies without
 	// width reflow on completion.
 	const hasCancelledQuestions = Boolean(cancelledQuestions?.length);
+	// A non-streaming turn that stopped at `stopReason: "toolUse"` with no explicit
+	// `done` event, no prose reply, and no steer/question continuation was interrupted
+	// mid-tool-call (e.g. server restart) rather than completed.
+	const normalizedStop = message.stopReason?.trim().toLowerCase().replace(/[\s-]+/g, "_");
+	const hasExplicitDone = Boolean(message.traceEvents?.some((record) => record.event?.type === "done"));
+	const isUnfinishedToolUseTurn = !isStreaming
+		&& (normalizedStop === "tool_use" || normalizedStop === "tooluse")
+		&& !hasExplicitDone
+		&& !message.content.trim()
+		&& !renderSettledSteers
+		&& !restoredQuestionContext;
+	const isInterruptedToolTurn = isUnfinishedToolUseTurn && !hasCancelledQuestions;
+	const effectiveTerminalState = isUnfinishedToolUseTurn
+		? UNKNOWN_TERMINAL_STATE
+		: terminalState;
 	const effectiveInterruptedAt = interruptedAt
-		?? (pendingQuestion?.restored ? (message.traceFinishedAt ?? message.timestamp) : undefined);
-	const foldOriginalQuestionStatus = !isStreaming && (!terminalState || terminalState.status === "unknown")
+		?? (pendingQuestion?.restored || isInterruptedToolTurn ? (message.traceFinishedAt ?? message.timestamp) : undefined);
+	const foldOriginalQuestionStatus = !isStreaming && (!effectiveTerminalState || effectiveTerminalState.status === "unknown")
 		&& (restoredQuestionContext || hasCancelledQuestions || Boolean(pendingQuestion?.restored));
-	const useTraceRenderer = hasTraceTimeline || isStreaming || liveBodies || resumedQuestionTurn
-		|| terminalState?.status === "aborted"
-		|| Boolean(pendingQuestion || foldOriginalQuestionStatus);
+	// Live messages always use the trace renderer, so only scan settled
+	// messages for interleaved process records.
+	const useTraceRenderer = isStreaming || liveBodies || resumedQuestionTurn
+		|| effectiveTerminalState?.status === "aborted"
+		|| Boolean(pendingQuestion || foldOriginalQuestionStatus || isInterruptedToolTurn)
+		|| hasVisibleTraceSteps(traceSteps.filter((step) => step.kind !== "progress" && step.kind !== "answer"));
 	// Live turns usually reserve room for the settled action row. A dismissed
 	// question leaves its trace step but no answer card, so keep the space
 	// collapsed while the reply continues, just as when the question was open.
@@ -789,10 +555,10 @@ export const MessageBubble = memo(function MessageBubble({ message, showChannel,
 			{(message.content.trim() || !hasCancelledQuestions) ? (
 				<IconButton
 					size="xs"
-					className="inno-message-action"
+					className={MESSAGE_ACTION_BUTTON_CLASS}
 					title={copied ? t("common.copied") : t("common.copy")}
 					aria-label={copied ? t("common.copied") : t("common.copy")}
-					onClick={() => { void copyMessage(); }}
+					onClick={() => { void copyText(message.content); }}
 				>
 					{copied ? <Check size={14} /> : <Copy size={14} />}
 				</IconButton>
@@ -800,7 +566,7 @@ export const MessageBubble = memo(function MessageBubble({ message, showChannel,
 			{showRetry && onRetry ? (
 				<IconButton
 					size="xs"
-					className="inno-message-action"
+					className={MESSAGE_ACTION_BUTTON_CLASS}
 					title={t("chat.retryLast")}
 					aria-label={t("chat.retryLast")}
 					onClick={onRetry}
@@ -813,7 +579,20 @@ export const MessageBubble = memo(function MessageBubble({ message, showChannel,
 	if (!isStreaming && !message.error && !hasCancelledQuestions && (message.notificationKind === "btw" || message.content.startsWith("📌 旁注问答"))) {
 		return <BtwBroughtBackRecord content={message.content} time={messageTime} animateEntry={animateEntry} />;
 	}
-	if (!isStreaming && !useTraceRenderer && !message.error && !hasCancelledQuestions && message.notificationKind === "compaction") {
+	// Render completed compaction receipts as a centered divider pill even when
+	// legacy traces.json still attaches a trace sidecar to the message (matching btw).
+	if (!isStreaming && !message.error && !hasCancelledQuestions && message.notificationKind === "compaction") {
+		let compactionText = message.content;
+		if (!compactionText.includes(" · ")) {
+			const startedMs = parseTraceTime(message.traceStartedAt);
+			const finishedMs = parseTraceTime(message.traceFinishedAt);
+			if (startedMs !== undefined && finishedMs !== undefined && finishedMs >= startedMs) {
+				const durationLabel = formatDuration(finishedMs - startedMs, t);
+				if (durationLabel) {
+					compactionText = `${compactionText.replace(/。$/, "")} · ${durationLabel}`;
+				}
+			}
+		}
 		return (
 			<motion.div
 				className="flex justify-center"
@@ -821,45 +600,16 @@ export const MessageBubble = memo(function MessageBubble({ message, showChannel,
 				animate={{ opacity: 1 }}
 				transition={{ duration: 0.22, ease: "easeOut" }}
 			>
-				<div className="inno-compaction-divider" role="status">
-					<span className="inno-compaction-pill">
-						<span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--inno-success)]" aria-hidden="true" />
-						<span>{message.content}</span>
-					</span>
+				<div className="inno-compaction-divider flex items-center gap-2.5 w-full my-1 text-xs text-inno-text-subtle before:content-[''] before:flex-1 before:h-px before:bg-inno-border after:content-[''] after:flex-1 after:h-px after:bg-inno-border" role="status">
+					<span className="text-center">{compactionText}</span>
 				</div>
 			</motion.div>
 		);
 	}
-	if (!isStreaming && !useTraceRenderer && !message.error && !hasCancelledQuestions && message.notificationKind === "scheduler") {
-		return (
-			<motion.div
-				className="flex justify-start"
-				initial={animateEntry ? { opacity: 0, y: 6 } : false}
-				animate={{ opacity: 1, y: 0 }}
-				transition={{ duration: 0.22, ease: "easeOut" }}
-			>
-				<div className="inno-reminder-card" role="status">
-					<div className="grid h-7 w-7 shrink-0 place-items-center rounded-lg bg-[var(--inno-accent-soft)] text-[var(--inno-accent)]">
-						<BellRing size={15} aria-hidden="true" />
-					</div>
-					<div className="min-w-0 flex-1">
-						<div className="flex items-center justify-between gap-2">
-							<span className="text-xs font-semibold text-[var(--inno-text)]">
-								{t("notice.scheduledReminderTitle", "站内定时提醒")}
-							</span>
-							{messageTime ? (
-								<time className="text-xs text-[var(--inno-text-subtle)]" dateTime={new Date(message.timestamp).toISOString()}>
-									{messageTime}
-								</time>
-							) : null}
-						</div>
-						<div className="mt-1 whitespace-pre-wrap text-sm leading-relaxed text-[var(--inno-text-muted)]">
-							{message.content}
-						</div>
-					</div>
-				</div>
-			</motion.div>
-		);
+	// In-app scheduled reminders now render exclusively in the global NoticeHost
+	// banner rather than inside chat transcripts; hide legacy persisted cards.
+	if (message.notificationKind === "scheduler") {
+		return null;
 	}
 	return (
 		<motion.div
@@ -868,12 +618,12 @@ export const MessageBubble = memo(function MessageBubble({ message, showChannel,
 			animate={{ opacity: 1 }}
 			transition={{ duration: 0.25, ease: "easeOut" }}
 		>
-			<div className={`inno-message inno-assistant-message group relative min-w-0 ${useTraceRenderer ? "inno-trace-assistant-message" : "w-full max-w-full"} max-md:max-w-full ${reserveAssistantActions ? "" : "inno-assistant-message--no-actions"} overflow-visible px-0 py-0 text-sm leading-[1.75] text-[var(--inno-text)]`}>
+			<div className={`inno-message inno-assistant-message group/msg relative min-w-0 [@media(pointer:coarse)]:mb-7 ${useTraceRenderer ? "inno-trace-assistant-message w-full max-w-none! p-0!" : "w-full max-w-full"} ${reserveAssistantActions ? "" : "inno-assistant-message--no-actions mb-0"} overflow-visible px-0 py-0 text-sm leading-[25px] text-[var(--inno-text)] [html[data-ui-scale=compact]_&]:leading-[23px]`}>
 				{showChannel && message.channel ? (
 					<div className="mb-1"><ChannelBadge channel={message.channel} /></div>
 				) : null}
 				{useTraceRenderer ? (
-					<div className="inno-trace-shell">
+					<div className="inno-trace-shell w-full min-w-0">
 						<AgentTraceTimeline
 							steps={traceSteps}
 							isSending={isStreaming}
@@ -881,19 +631,30 @@ export const MessageBubble = memo(function MessageBubble({ message, showChannel,
 							startedAt={message.traceStartedAt}
 							finishedAt={message.traceFinishedAt}
 							error={message.error}
-							terminalState={isStreaming ? undefined : terminalState ?? (foldOriginalQuestionStatus ? { status: "unknown" } : undefined)}
+							terminalState={isStreaming ? undefined : effectiveTerminalState ?? (foldOriginalQuestionStatus ? { status: "unknown" } : undefined)}
 							foldOriginalQuestionStatus={foldOriginalQuestionStatus}
 							resumedQuestionTurn={resumedQuestionTurn}
 							questionCancelled={hasCancelledQuestions}
 							interruptedAt={effectiveInterruptedAt}
 							showText
 							liveBodies={liveBodies}
+							animateSettleOnMount={animateSettleOnMount}
+							renderSettledSteers={renderSettledSteers}
 							animateStreamingText={animateStreamingText}
 							fallbackText={message.content}
 							answeredQuestionnaires={answeredQuestionnaires}
 							pendingQuestion={pendingQuestion}
 							trailingCard={trailingCard}
+							resolveAttachmentUrl={resolveAttachmentUrl}
+							onOpenAttachment={onOpenAttachment}
 							onOpenSkill={onOpenSkill}
+							resolveSkillLabel={resolveSkillLabel}
+							onOpenSession={onOpenSession}
+							onOpenMcp={onOpenMcp}
+							onInspectSubagent={onInspectSubagent}
+							subagentOverview={subagentOverview}
+							taskProcessDisplay={taskProcessDisplay}
+							onCancelPendingSteer={onCancelPendingSteer}
 						/>
 					</div>
 				) : (
@@ -912,7 +673,7 @@ export const MessageBubble = memo(function MessageBubble({ message, showChannel,
 				{/* The action row is positioned at this bubble's bottom; cards outside
 				    the bubble previously appeared below its time instead of above it. */}
 				{resultContent}
-				{showAssistantActions ? <div className="inno-message-actions">
+				{showAssistantActions ? <div className={ASSISTANT_MESSAGE_ACTIONS_CLASS}>
 					{assistantActions}
 					{messageTime ? (
 						<time dateTime={new Date(message.timestamp).toISOString()}>{messageTime}</time>

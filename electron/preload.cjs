@@ -31,6 +31,11 @@ function isSearchResult(value) {
   return typeof result.path === "string";
 }
 
+let startupRevealed = false;
+ipcRenderer.on("inno-startup-reveal", () => {
+  startupRevealed = true;
+});
+
 contextBridge.exposeInMainWorld("innoDesktop", {
   setDesktopMenuCopy(copy) { ipcRenderer.send("inno-desktop-menu-copy", copy); },
   openDesktopMenu(id, x, y) {
@@ -81,6 +86,26 @@ contextBridge.exposeInMainWorld("innoDesktop", {
   revealWorkspaceFile(path, workspaceId) {
     if (typeof path !== "string" || !path || (workspaceId != null && typeof workspaceId !== "string")) return Promise.resolve(false);
     return ipcRenderer.invoke("inno-reveal-workspace-file", { path, workspaceId });
+  },
+  getWorkspaceFileThumbnail(path, workspaceId, size) {
+    if (typeof path !== "string" || !path || (workspaceId != null && typeof workspaceId !== "string")) {
+      return Promise.resolve(null);
+    }
+    const safeSize = size && typeof size === "object"
+      && Number.isFinite(size.width) && Number.isFinite(size.height)
+      ? { width: size.width, height: size.height }
+      : undefined;
+    return ipcRenderer.invoke("inno-workspace-file-thumbnail", { path, workspaceId, size: safeSize });
+  },
+  pickWorkspaceDirectory(options) {
+    const safe = options && typeof options === "object" && typeof options.defaultPath === "string"
+      ? { defaultPath: options.defaultPath }
+      : {};
+    return ipcRenderer.invoke("inno-pick-workspace-directory", safe);
+  },
+  openWorkspaceFolder(workspaceId) {
+    if (typeof workspaceId !== "string" || !workspaceId.trim()) return Promise.resolve(false);
+    return ipcRenderer.invoke("inno-open-workspace-folder", workspaceId.trim());
   },
   openWorkspaceFile(path, workspaceId, applicationId) {
     if (typeof path !== "string" || !path || (workspaceId != null && typeof workspaceId !== "string")) {
@@ -145,13 +170,26 @@ contextBridge.exposeInMainWorld("innoDesktop", {
   notifyStartupReady() {
     ipcRenderer.send("inno-startup-ready");
   },
+  onStartupReveal(callback) {
+    if (typeof callback !== "function") return () => {};
+    if (startupRevealed) {
+      callback();
+      return () => {};
+    }
+    const listener = () => callback();
+    ipcRenderer.on("inno-startup-reveal", listener);
+    return () => ipcRenderer.removeListener("inno-startup-reveal", listener);
+  },
   getUpdateState() {
     return ipcRenderer.invoke("inno-update-get-state");
   },
   checkForUpdates(options) {
-    const safe = options && typeof options === "object" && typeof options.skipUpdateCheck === "boolean"
-      ? { skipUpdateCheck: options.skipUpdateCheck }
-      : {};
+    const safe = {};
+    if (options && typeof options === "object") {
+      if (typeof options.skipUpdateCheck === "boolean") safe.skipUpdateCheck = options.skipUpdateCheck;
+      if (typeof options.silent === "boolean") safe.silent = options.silent;
+      if (typeof options.respectCooldown === "boolean") safe.respectCooldown = options.respectCooldown;
+    }
     return ipcRenderer.invoke("inno-update-check", safe);
   },
   downloadUpdate() {

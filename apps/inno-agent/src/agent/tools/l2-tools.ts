@@ -1,25 +1,31 @@
 import { StringEnum } from "@earendil-works/pi-ai";
-import { defineTool, type ToolDefinition } from "@earendil-works/pi-coding-agent";
-import { Type } from "typebox";
+import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
+import { arr, bool, opt, str } from "@earendil-works/pi-schema";
 import { randomUUID, createHash } from "node:crypto";
 import { basename, join, resolve } from "node:path";
 import { unlinkSync } from "node:fs";
+import { defineInnoTool, toolObj } from "../../shared/define-inno-tool.js";
 
 import type { ManifestEntry, RawSourceType } from "../../memory/l2/types.js";
 import { saveRaw, saveRawFile } from "../../memory/l2/raw-store.js";
 import { convertToExtracted } from "../../memory/l2/source-converter.js";
-import { findManifestByHash, findManifestBySourceIdentity, upsertManifest } from "../../memory/l2/manifest-store.js";
+import {
+	readManifestAsync,
+	upsertManifestAsync,
+	upsertManifestUnlockedAsync,
+	withManifestLockAsync,
+} from "../../memory/l2/manifest-store.js";
 import {
 	createSourcePage,
-	getSourcePagePath,
-	updateIndexAfterIngest,
-	appendLog,
-	appendDeterministicIngestLog,
-	ensureL2Directories,
+	resolveSourcePage,
+	updateIndexAfterIngestAsync,
+	appendLogAsync,
+	appendDeterministicIngestLogAsync,
 	readMaintenanceContext,
 } from "../../memory/l2/wiki-maintainer.js";
 import { queryWikiHybridDetailed } from "../../memory/l2/wiki-query.js";
 import { summarizeContent } from "../../memory/l2/summarizer.js";
+import { snapshotWikiPageVersions } from "../../memory/l2/wiki-page-store.js";
 import { generateRichWikiPages } from "../../memory/l2/wiki-generator.js";
 import { maintainLinkedWikiPages } from "../../memory/l2/wiki-linker.js";
 import { fileExists, readText } from "../../storage/file-store.js";
@@ -58,6 +64,16 @@ function uniquePaths(paths: string[]): string[] {
 }
 
 /**
+ * Minimal write surface used by `l2_archive` to keep the L2 retrieval index in
+ * sync. In worker-pool mode, Workers inject a HostRpc proxy so Master remains
+ * the sole writer of `index.db` (preventing cross-process `SQLITE_BUSY` stalls).
+ */
+export interface L2IndexWriter {
+	indexPageByPath(wikiPath: string): Promise<void>;
+	reconcile(): Promise<boolean>;
+}
+
+/**
  * Create L2 Wiki memory tools for the Inno Agent.
  * When `isEnabled` is provided and returns false, the archive/query tools
  * short-circuit to a disabled notice without touching the knowledge base.
@@ -66,13 +82,16 @@ function uniquePaths(paths: string[]): string[] {
  * `getActiveWorkspaceDir` resolves relative file paths for the current
  * session; server callers must keep this dynamic because sessions can switch
  * workspaces without recreating the extension.
+ * `indexWriter` overrides index mutations (e.g. Master HostRpc proxy in workers)
+ * while `l2Memory` continues to serve read-only retrieval queries.
  */
 export function createL2Tools(
 	l2DataDir: string,
 	isEnabled?: () => boolean,
-	l2Memory: L2Memory = getL2Memory(l2DataDir),
-	getActiveWorkspaceDir?: () => string,
+	l2Memory: Pick<L2Memory, "dataDir" | "search"> & L2IndexWriter = getL2Memory(l2DataDir),
+	getActiveWorkspaceDir?: () => Promise<string> | string,
 	getAllowedReadDirs?: () => Promise<readonly string[]> | readonly string[],
+	indexWriter: L2IndexWriter = l2Memory,
 ): ToolDefinition[] {
 	const l2DisabledResult = () => ({
 		content: [{ type: "text" as const, text: "L2 Wiki 知识库已在设置中关闭，当前不归档也不检索知识库内容。" }],
@@ -80,31 +99,32 @@ export function createL2Tools(
 	});
 
 	// ---- Tool 1: l2_archive ----
-	const archiveTool = defineTool({
+	const archiveTool = defineInnoTool({
 		name: "l2_archive",
 		label: "归档到 L2 Wiki",
+		annotations: { readOnly: false, idempotent: true },
 		description:
 			"将学习资料归档到 L2 Wiki 知识库。用户说「归档」「保存到知识库」「帮我记下来」或上传资料要求学习/总结时调用。" +
 			"支持文本(text)、Markdown(markdown)、对话片段(conversation)、PDF(pdf)、Word 文档(word)、图片(image)。" +
-			"文本类内容传 content 参数；文件类内容传 filePath 参数。",
-		parameters: Type.Object({
-			title: Type.String({ description: "资料标题" }),
-			content: Type.Optional(Type.String({ description: "要归档的文本内容（与 filePath 二选一）" })),
-			filePath: Type.Optional(Type.String({ description: "要归档的文件路径（PDF/Word/Image），与 content 二选一" })),
-			sourceIdentity: Type.Optional(Type.String({ description: "原资料的稳定相对路径；默认从 filePath 文件名推导" })),
-			folderContext: Type.Optional(Type.String({ description: "资料所在目录的组织语义，例如 AI研究 > 论文" })),
+			"文本类内容传 content 参数；文件类内容传 filePath 和对应 sourceType（工具会自动解析提取文本）。",
+		parameters: toolObj({
+			title: str({ description: "资料标题" }),
+			content: opt(str({ description: "要归档的文本内容（与 filePath 二选一）" })),
+			filePath: opt(str({ description: "要归档的文件路径（PDF/Word/Image），与 content 二选一" })),
+			sourceIdentity: opt(str({ description: "原资料的稳定相对路径；默认从 filePath 文件名推导" })),
+			folderContext: opt(str({ description: "资料所在目录的组织语义，例如 AI研究 > 论文" })),
 			sourceType: StringEnum(["text", "markdown", "conversation", "pdf", "word", "image"] as const, {
 				description: "资料类型：text（纯文本）、markdown、conversation（对话片段）、pdf、word、image",
 			}),
-			tags: Type.Optional(Type.Array(Type.String(), { description: "标签列表，如 ['python', 'async']" })),
-			origin: Type.Optional(
+			tags: opt(arr(str(), { description: "标签列表，如 ['python', 'async']" })),
+			origin: opt(
 				StringEnum(["user_upload", "conversation", "web", "research", "agent_inferred"] as const, {
 					description: "来源类型，默认根据 sourceType 自动推断",
 				}),
 			),
-			url: Type.Optional(Type.String({ description: "来源 URL（网页、论文链接等）" })),
-			sessionId: Type.Optional(Type.String({ description: "关联的会话 ID" })),
-			force: Type.Optional(Type.Boolean({ description: "为 true 时跳过重复检查，强制归档" })),
+			url: opt(str({ description: "来源 URL（网页、论文链接等）" })),
+			sessionId: opt(str({ description: "关联的会话 ID" })),
+			force: opt(bool({ description: "为 true 时跳过重复检查，强制归档" })),
 		}),
 			async execute(_toolCallId, params, signal, onUpdate, ctx) {
 				if (isEnabled && !isEnabled()) return l2DisabledResult();
@@ -121,8 +141,7 @@ export function createL2Tools(
 				reportProgress("等待归档队列", "queued");
 				return enqueueArchive(l2DataDir, async () => {
 				throwIfAborted(signal);
-			ensureL2Directories(l2DataDir);
-			const maintenanceContext = readMaintenanceContext(l2DataDir);
+			const maintenanceContext = await readMaintenanceContext(l2DataDir);
 
 			const sourceType = params.sourceType as RawSourceType;
 			const isFileType = sourceType === "pdf" || sourceType === "word" || sourceType === "image";
@@ -134,7 +153,7 @@ export function createL2Tools(
 
 			if (isFileType && params.filePath) {
 				// File-based: parse with LiteParse
-				const workspaceDir = getActiveWorkspaceDir?.() || process.env.INNO_WORKSPACE_DIR || process.cwd();
+				const workspaceDir = (await getActiveWorkspaceDir?.()) || process.env.INNO_WORKSPACE_DIR || process.cwd();
 				const extraDirs = getAllowedReadDirs ? await getAllowedReadDirs() : [];
 				const containedPath = await resolveAllowedReadPathAsync(params.filePath, [workspaceDir, ...extraDirs]);
 				if (!containedPath) {
@@ -176,19 +195,77 @@ export function createL2Tools(
 				const promptSourceIdentity = params.sourceIdentity?.trim()
 					|| (resolvedFilePath ? basename(resolvedFilePath) : params.title.trim());
 
+				// Hold the cross-process manifest lock across hash lookup, raw/extracted
+				// staging, and initial `extracted` reservation so concurrent Workers
+				// archiving identical content reuse a single `l2src_*` record without
+				// serializing the slower LLM summarization/wiki-generation phase.
+				const reservation = await withManifestLockAsync(l2DataDir, async () => {
+					const manifest = await readManifestAsync(l2DataDir);
 					// Force reprocesses a stable source record; it must not manufacture a
 					// second provenance identity for the same source page.
-					const existing = findManifestByHash(l2DataDir, contentHash)
-						?? (params.force ? findManifestBySourceIdentity(l2DataDir, promptSourceIdentity) : undefined);
-				const completedArtifactsExist = Boolean(
-					existing?.rawPath
-					&& fileExists(join(l2DataDir, existing.rawPath))
-					&& existing.extractedPath
-					&& fileExists(join(l2DataDir, existing.extractedPath))
-					&& existing?.wikiPages.length
-					&& existing.wikiPages.every((pagePath) => fileExists(join(l2DataDir, pagePath))),
-				);
-				if (!params.force && existing?.status === "indexed" && completedArtifactsExist) {
+					const existing = manifest.find((item) => item.contentHash === contentHash)
+						?? (params.force
+							? manifest.find((item) => item.source.identity?.trim() === promptSourceIdentity)
+							: undefined);
+					const completedArtifactsExist = Boolean(
+						existing?.rawPath
+						&& fileExists(join(l2DataDir, existing.rawPath))
+						&& existing.extractedPath
+						&& fileExists(join(l2DataDir, existing.extractedPath))
+						&& existing?.wikiPages.length
+						&& existing.wikiPages.every((pagePath) => fileExists(join(l2DataDir, pagePath))),
+					);
+					if (!params.force && existing?.status === "indexed" && completedArtifactsExist) {
+						return { kind: "duplicate" as const, existing };
+					}
+
+					const retryingSameContent = existing?.contentHash === contentHash;
+					const existingRawPath = retryingSameContent && existing?.rawPath && fileExists(join(l2DataDir, existing.rawPath))
+						? existing.rawPath
+						: undefined;
+					const rawPath = existingRawPath ?? (resolvedFilePath
+						? saveRawFile(l2DataDir, params.title, resolvedFilePath, sourceType)
+						: saveRaw(l2DataDir, params.title, content, sourceType, params.url));
+
+					const id = existing?.id ?? `l2src_${randomUUID().slice(0, 8)}`;
+					const tags = params.tags ?? [];
+
+					// Convert to extracted markdown
+					const existingExtractedPath = retryingSameContent && existing?.extractedPath && fileExists(join(l2DataDir, existing.extractedPath))
+						? existing.extractedPath
+						: undefined;
+					const extractedPath = existingExtractedPath
+						?? convertToExtracted(l2DataDir, params.title, content, sourceType);
+
+					// Persist the recoverable source record before model/page work begins.
+					const inferredOrigin = sourceType === "conversation" ? "conversation" : "user_upload";
+					const entry: ManifestEntry = {
+						...existing,
+						id,
+						title: params.title,
+						sourceType,
+						rawPath,
+						extractedPath,
+						wikiPages: (existing?.wikiPages ?? []).filter((pagePath) => fileExists(join(l2DataDir, pagePath))),
+						tags,
+						contentHash,
+						status: "extracted",
+						source: {
+							...existing?.source,
+							origin: (params.origin ?? inferredOrigin) as ManifestEntry["source"]["origin"],
+							identity: promptSourceIdentity,
+							...(params.url && { url: params.url }),
+							...(params.sessionId && { sessionId: params.sessionId }),
+						},
+						createdAt: existing?.createdAt ?? new Date().toISOString(),
+						updatedAt: new Date().toISOString(),
+					};
+					await upsertManifestUnlockedAsync(l2DataDir, entry);
+					return { kind: "reserved" as const, id, rawPath, extractedPath, tags, entry };
+				});
+
+				if (reservation.kind === "duplicate") {
+					const { existing } = reservation;
 					reportProgress("内容已归档，正在返回结果", "completed");
 					return {
 						content: [
@@ -206,48 +283,7 @@ export function createL2Tools(
 					};
 				}
 
-					const retryingSameContent = existing?.contentHash === contentHash;
-					const existingRawPath = retryingSameContent && existing?.rawPath && fileExists(join(l2DataDir, existing.rawPath))
-					? existing.rawPath
-					: undefined;
-				const rawPath = existingRawPath ?? (resolvedFilePath
-					? saveRawFile(l2DataDir, params.title, resolvedFilePath, sourceType)
-					: saveRaw(l2DataDir, params.title, content, sourceType, params.url));
-
-				const id = existing?.id ?? `l2src_${randomUUID().slice(0, 8)}`;
-				const tags = params.tags ?? [];
-
-				// Convert to extracted markdown
-					const existingExtractedPath = retryingSameContent && existing?.extractedPath && fileExists(join(l2DataDir, existing.extractedPath))
-					? existing.extractedPath
-					: undefined;
-				const extractedPath = existingExtractedPath
-					?? convertToExtracted(l2DataDir, params.title, content, sourceType);
-
-				// Persist the recoverable source record before model/page work begins.
-				const inferredOrigin = sourceType === "conversation" ? "conversation" : "user_upload";
-					const entry: ManifestEntry = {
-					...existing,
-					id,
-				title: params.title,
-				sourceType,
-				rawPath,
-				extractedPath,
-					wikiPages: (existing?.wikiPages ?? []).filter((pagePath) => fileExists(join(l2DataDir, pagePath))),
-				tags,
-				contentHash,
-				status: "extracted",
-					source: {
-						...existing?.source,
-					origin: (params.origin ?? inferredOrigin) as ManifestEntry["source"]["origin"],
-					identity: promptSourceIdentity,
-					...(params.url && { url: params.url }),
-					...(params.sessionId && { sessionId: params.sessionId }),
-				},
-					createdAt: existing?.createdAt ?? new Date().toISOString(),
-					updatedAt: new Date().toISOString(),
-					};
-				upsertManifest(l2DataDir, entry);
+				const { id, rawPath, extractedPath, tags, entry } = reservation;
 
 				let wikiPagePath = "";
 				let ingestWarnings: string[] = [];
@@ -258,6 +294,10 @@ export function createL2Tools(
 				};
 				try {
 						throwIfAborted(signal);
+					const sourcePage = await resolveSourcePage(l2DataDir, entry, promptSourceIdentity);
+					wikiPagePath = sourcePage.path;
+					const pageVersions = await snapshotWikiPageVersions(l2DataDir, entry.wikiPages);
+					pageVersions.set(wikiPagePath, sourcePage.version);
 					// Create wiki source page (with LLM summary)
 					const extractedContent = readText(join(l2DataDir, extractedPath));
 						const wikiContext = [
@@ -290,7 +330,6 @@ export function createL2Tools(
 						summaryBody = summary.analysis;
 						generationSourceContext = summary.sourceContext;
 					}
-					wikiPagePath = getSourcePagePath(entry, promptSourceIdentity);
 					if (completer) reportProgress("正在生成 Wiki 页面", "generating");
 					const rich = completer
 						? await generateRichWikiPages(
@@ -299,6 +338,8 @@ export function createL2Tools(
 							summaryBody,
 							generationSourceContext,
 							{
+								pageVersions,
+								sourcePagePath: wikiPagePath,
 								schema: maintenanceContext.schema,
 								purpose: maintenanceContext.purpose,
 								index: maintenanceContext.index,
@@ -317,9 +358,6 @@ export function createL2Tools(
 						reviewCount = rich.reviews;
 					}
 					reportProgress("正在保存 Wiki 页面", "writing");
-					if (!rich) {
-						createSourcePage(l2DataDir, entry, summaryBody, extractedPath, promptSourceIdentity);
-					}
 					linkMaintenance = rich
 						? {
 							created: rich.created,
@@ -336,8 +374,8 @@ export function createL2Tools(
 							summaryBody,
 							completer,
 						);
-					if (!rich && linkMaintenance.sourcePageBody !== summaryBody) {
-						createSourcePage(l2DataDir, entry, linkMaintenance.sourcePageBody, extractedPath, promptSourceIdentity);
+					if (!rich) {
+						await createSourcePage(l2DataDir, entry, linkMaintenance.sourcePageBody, extractedPath, promptSourceIdentity, sourcePage.version, wikiPagePath);
 					}
 						throwIfAborted(signal);
 						entry.wikiPages = uniquePaths([
@@ -350,7 +388,7 @@ export function createL2Tools(
 					// otherwise-complete generated pages.
 					if (!rich) {
 						try {
-							appendLog(
+							await appendLogAsync(
 								l2DataDir,
 								"ingest",
 								params.title,
@@ -370,13 +408,13 @@ export function createL2Tools(
 				}
 				reportProgress("正在更新 Wiki 索引", "indexing");
 				try {
-					updateIndexAfterIngest(l2DataDir, entry.wikiPages);
+					await updateIndexAfterIngestAsync(l2DataDir, entry.wikiPages);
 				} catch (err) {
 					logger.warn({ err, source: params.title }, "l2_archive: deterministic index update failed");
 				}
 				if (rich && !rich.aggregateWrites?.some((path) => path.replaceAll("\\", "/").toLowerCase() === "wiki/log.md")) {
 					try {
-						appendDeterministicIngestLog(l2DataDir, promptSourceIdentity);
+						await appendDeterministicIngestLogAsync(l2DataDir, promptSourceIdentity);
 					} catch (err) {
 						const warning = `Deterministic log update failed: ${err instanceof Error ? err.message : String(err)}`;
 						ingestWarnings.push(warning);
@@ -396,7 +434,7 @@ export function createL2Tools(
 
 					entry.status = "indexed";
 					entry.updatedAt = new Date().toISOString();
-					upsertManifest(l2DataDir, entry);
+					await upsertManifestAsync(l2DataDir, entry);
 
 					// Retrieval is downstream of the same completeness gate as
 					// The reference flow does not index partial writes. A
@@ -406,14 +444,14 @@ export function createL2Tools(
 					let retrievalIndexFailed = false;
 						for (const wikiPath of entry.wikiPages) {
 							try {
-								await l2Memory.indexPageByPath(wikiPath);
+								await indexWriter.indexPageByPath(wikiPath);
 							} catch (err) {
 								retrievalIndexFailed = true;
 								logger.warn({ err, wikiPath, source: params.title }, "l2_archive: retrieval index update failed");
 							}
 						}
 						if (retrievalIndexFailed) {
-							const reconciled = typeof l2Memory.reconcile === "function" && await l2Memory.reconcile();
+							const reconciled = typeof indexWriter.reconcile === "function" && await indexWriter.reconcile();
 							if (!reconciled) logger.warn({ source: params.title }, "l2_archive: retrieval index remains out of sync");
 						}
 					try {
@@ -425,7 +463,7 @@ export function createL2Tools(
 				} catch (err) {
 					entry.status = "error";
 					entry.updatedAt = new Date().toISOString();
-					upsertManifest(l2DataDir, entry);
+					await upsertManifestAsync(l2DataDir, entry);
 					throw err;
 					}
 
@@ -463,16 +501,17 @@ export function createL2Tools(
 	});
 
 	// ---- Tool 2: l2_query ----
-	const queryTool = defineTool({
+	const queryTool = defineInnoTool({
 		name: "l2_query",
 		label: "查询 L2 Wiki",
+		annotations: { readOnly: true, idempotent: true },
 		description:
 			"查询 L2 Wiki 知识库。当需要回答与已归档学习资料相关的问题时调用。" +
 			"先读取索引，再定位和读取相关页面，综合回答。" +
 			"参数 query 可省略或留空字符串，此时返回 Wiki 索引概览（用于查看有哪些内容）。",
-		parameters: Type.Object({
-			query: Type.Optional(
-				Type.String({
+		parameters: toolObj({
+			query: opt(
+				str({
 					default: "",
 					description:
 						"查询关键词或问题，如「Python async」「上次读的论文」。留空或省略则返回 Wiki 索引概览。",
@@ -481,10 +520,8 @@ export function createL2Tools(
 		}),
 		async execute(_toolCallId, params) {
 			if (isEnabled && !isEnabled()) return l2DisabledResult();
-			ensureL2Directories(l2DataDir);
 			const query = params.query ?? "";
 			const result = await queryWikiHybridDetailed(l2Memory, query);
-			appendLog(l2DataDir, "query", query, "- L2 query executed through l2_query.");
 			return {
 				content: [{ type: "text" as const, text: result.text }],
 				details: { disabled: false, mode: result.mode, hits: result.hits },
@@ -493,11 +530,14 @@ export function createL2Tools(
 	});
 
 	// ---- Tool 3: l2_lint ----
-	const lintTool = defineTool({
+	const lintTool = defineInnoTool({
 		name: "l2_lint",
 		label: "检查 L2 Wiki",
+		exposure: "deferred",
+		namespace: { name: "wiki_maintenance", description: "L2 Wiki knowledge base diagnostics and linting" },
+		annotations: { readOnly: true, idempotent: true },
 		description: "只读检查 L2 Wiki 的 frontmatter、双链、来源追溯、manifest 和 index 一致性。不会修改或自动修复文件。",
-		parameters: Type.Object({}),
+		parameters: toolObj({}),
 		async execute() {
 			if (isEnabled && !isEnabled()) return l2DisabledResult();
 			const report = runL2Lint(l2DataDir);

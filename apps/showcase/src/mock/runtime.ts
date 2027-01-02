@@ -96,7 +96,7 @@ function sortTreeNodes(nodes: WorkspaceTreeNode[]): void {
 	}
 }
 
-export class MockBackend {
+class MockBackend {
 	cases: CaseMeta[] = [];
 	private docs = new Map<string, CaseDoc>();
 	currentCaseId: string | null = null;
@@ -278,9 +278,17 @@ export class MockBackend {
 		// Fixture assets (e.g. the paper PDF) are served as static files, so
 		// they keep their direct asset URL.
 		if (kind === "pdf" || kind === "image" || kind === "office") {
-			detail.url = state.asset
-				? `${import.meta.env.BASE_URL}${state.asset}`
-				: `/api/workspace/raw?path=${encodeURIComponent(path)}`;
+			if (state.asset) {
+				detail.url = `${import.meta.env.BASE_URL}${state.asset}`;
+			} else if (kind === "image" && state.content !== undefined) {
+				// <img> loads file.url natively without going through window.fetch, so
+				// inline text assets (e.g. generated SVGs) must avoid dead /api/workspace/raw URLs.
+				detail.url = state.content.startsWith("data:")
+					? state.content
+					: `data:${detail.mimeType};charset=utf-8,${encodeURIComponent(state.content)}`;
+			} else {
+				detail.url = `/api/workspace/raw?path=${encodeURIComponent(path)}`;
+			}
 			if (detail.format === "pptx") {
 				detail.previewUrl = `/api/workspace/pptx-preview?path=${encodeURIComponent(path)}`;
 			}
@@ -290,7 +298,11 @@ export class MockBackend {
 		return jsonResponse(detail);
 	}
 
-	private handleWorkspaceRaw(doc: CaseDoc, params: URLSearchParams): Response {
+	private handleWorkspaceRaw(
+		doc: CaseDoc,
+		params: URLSearchParams,
+		passthroughFetch?: typeof window.fetch,
+	): Response | Promise<Response> {
 		const rawPath = params.get("path") ?? "";
 		const candidates = [
 			rawPath,
@@ -310,7 +322,11 @@ export class MockBackend {
 		}
 		if (!state) return jsonResponse({ error: "File not found" }, 404);
 		if (state.asset) {
-			return Response.redirect(`${window.location.origin}${import.meta.env.BASE_URL}${state.asset}`, 302);
+			const assetUrl = `${window.location.origin}${import.meta.env.BASE_URL}${state.asset}`;
+			// Fetch static asset directly instead of returning synthetic Response.redirect,
+			// because window.fetch shims do not auto-follow manually constructed 302 responses.
+			if (passthroughFetch) return passthroughFetch(assetUrl);
+			return Response.redirect(assetUrl, 302);
 		}
 		if (state.content !== undefined) {
 			return new Response(state.content, {
@@ -334,7 +350,13 @@ export class MockBackend {
 		};
 	}
 
-	handle(pathname: string, params: URLSearchParams, method: string, init?: RequestInit): Response {
+	handle(
+		pathname: string,
+		params: URLSearchParams,
+		method: string,
+		init?: RequestInit,
+		passthroughFetch?: typeof window.fetch,
+	): Response | Promise<Response> {
 		const doc = this.currentDoc();
 
 		// --- sessions ---
@@ -362,6 +384,17 @@ export class MockBackend {
 			const sub = sessionMatch[2] ?? "";
 			const meta = this.cases.find((c) => c.id === id);
 			if (sub === "/activate") return jsonResponse({ id, active: true });
+			if (sub === "/context-usage") {
+				return jsonResponse({
+					sessionId: id,
+					status: "unavailable",
+					source: "estimated",
+					tokens: null,
+					contextWindow: null,
+					percent: null,
+					breakdown: [],
+				});
+			}
 			if (sub === "/workspace") {
 				const wsId = `ws-${id}`;
 				const wsDoc = this.docs.get(id);
@@ -416,14 +449,24 @@ export class MockBackend {
 				})),
 			);
 		}
-		if (pathname === "/api/workspace/tree" && doc) {
-			return jsonResponse(this.buildTree(doc));
+		if (pathname === "/api/workspace/activity" && method === "GET") {
+			return jsonResponse({ files: [], trackingIncomplete: true });
+		}
+		if (pathname === "/api/workspace/tree" && method === "GET") {
+			return jsonResponse(doc ? this.buildTree(doc) : { name: "", path: "", root: "", type: "directory", children: [] });
 		}
 		if (pathname === "/api/workspace/file" && doc) {
 			return this.handleWorkspaceFile(doc, params);
 		}
 		if (pathname === "/api/workspace/raw" && doc) {
-			return this.handleWorkspaceRaw(doc, params);
+			return this.handleWorkspaceRaw(doc, params, passthroughFetch);
+		}
+		if (pathname === "/api/workspace/pptx-preview") {
+			return jsonResponse({
+				name: params.get("path") ?? "slides.pptx",
+				slideCount: 0,
+				slides: [],
+			});
 		}
 
 		// --- wiki (L2) ---
@@ -471,6 +514,15 @@ export class MockBackend {
 		}
 
 	// --- learner profile (L1) ---
+		if (pathname === "/api/learner/state" && method === "GET") {
+			return jsonResponse({
+				learner_id: "demo-learner", version: 0, as_of: new Date().toISOString(), model_version: "replay",
+				stale: false, projection: null, states: [], review_due_count: 0, active_misconceptions: [],
+			});
+		}
+		if (pathname === "/api/learner/review-queue" && method === "GET") {
+			return jsonResponse({ as_of: new Date().toISOString(), model_version: "replay", total: 0, items: [] });
+		}
 		if (pathname === "/api/learner/profile" && doc) {
 			const panel = doc.panels.profile;
 			return jsonResponse(this.profileVisible() && panel.profile ? panel.profile : this.emptyProfile());
@@ -485,12 +537,29 @@ export class MockBackend {
 				configuredModels: [{ provider: "demo", id: "demo-model", input: ["text"] }],
 				simpleMode: { enabled: false },
 				memory: { l1Enabled: true, l2Enabled: true, l3Enabled: true },
-				ui: { theme: "innospark" },
+				ui: { theme: "light" },
 				channels: {},
 			});
 		}
 		if (pathname === "/api/jobs") return jsonResponse([]);
 		if (pathname === "/api/skills") return jsonResponse([]);
+		if (pathname === "/api/plugins") return jsonResponse({ plugins: [], platform: "web" });
+		if (pathname === "/api/commands") return jsonResponse({ commands: [] });
+		if (pathname === "/api/chat/queue") {
+			return jsonResponse({ active: [], completed: [], unfinished: [] });
+		}
+		if (pathname.startsWith("/api/btw/state/")) {
+			const sessionId = decodeURIComponent(pathname.slice("/api/btw/state/".length));
+			return jsonResponse({
+				session: { sessionId, exchanges: [], updatedAt: new Date().toISOString() },
+				window: { x: 0, y: 0, width: 420, height: 520 },
+				windowInitialized: false,
+				minimized: false,
+			});
+		}
+		if (pathname === "/api/btw/ask/stream") {
+			return jsonResponse({ error: "回放演示环境暂不支持侧边提问" }, 503);
+		}
 		if (pathname === "/api/presets" || pathname === "/api/preset-library" || pathname === "/api/skill-library") {
 			return jsonResponse([]);
 		}
@@ -558,6 +627,6 @@ export function installMockFetch(): void {
 			return original(input, init);
 		}
 		const method = (init?.method ?? (typeof input === "object" && "method" in input ? input.method : "GET") ?? "GET").toUpperCase();
-		return mockBackend.handle(parsed.pathname, parsed.searchParams, method, init);
+		return mockBackend.handle(parsed.pathname, parsed.searchParams, method, init, original);
 	}) as typeof window.fetch;
 }

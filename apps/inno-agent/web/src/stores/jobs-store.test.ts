@@ -6,7 +6,13 @@ const mocks = vi.hoisted(() => ({
 	createJob: vi.fn(),
 	updateJob: vi.fn(),
 	deleteJob: vi.fn(),
-	streamJobRun: vi.fn(),
+	getChatStatus: vi.fn(),
+	abortChat: vi.fn(),
+}));
+
+vi.mock("../api/chat.js", () => ({
+	getChatStatus: mocks.getChatStatus,
+	abortChat: mocks.abortChat,
 }));
 
 vi.mock("../api/jobs.js", () => ({
@@ -14,10 +20,9 @@ vi.mock("../api/jobs.js", () => ({
 	createJob: mocks.createJob,
 	updateJob: mocks.updateJob,
 	deleteJob: mocks.deleteJob,
-	streamJobRun: mocks.streamJobRun,
 }));
 
-import { jobsStore } from "./jobs-store.js";
+import { useJobsStore } from "./jobs-store.js";
 
 function job(id: string): ScheduledJob {
 	return {
@@ -33,14 +38,42 @@ function job(id: string): ScheduledJob {
 	};
 }
 
-describe("jobsStore", () => {
+describe("useJobsStore", () => {
 	beforeEach(() => {
-		jobsStore.jobs = [job("a"), job("b"), job("c")];
+		useJobsStore.setState(useJobsStore.getInitialState(), true);
+		useJobsStore.setState({ jobs: [job("a"), job("b"), job("c")] });
 		mocks.deleteJob.mockReset().mockResolvedValue(undefined);
 	});
 
 	it("remove drops the deleted job and keeps the rest", async () => {
-		await jobsStore.remove("b");
-		expect(jobsStore.jobs.map((j) => j.id)).toEqual(["a", "c"]);
+		await useJobsStore.getState().remove("b");
+		expect(useJobsStore.getState().jobs.map((j) => j.id)).toEqual(["a", "c"]);
+	});
+
+	it("tracks runningJobSessionId and aborts queued/running job sessions via abortChat", async () => {
+		mocks.getChatStatus.mockReset();
+		mocks.abortChat.mockReset().mockResolvedValue(undefined);
+
+		useJobsStore.getState().setRunningJob("a", "job-session.jsonl");
+		expect(useJobsStore.getState().runningJobId).toBe("a");
+		expect(useJobsStore.getState().runningJobSessionId).toBe("job-session.jsonl");
+
+		mocks.getChatStatus.mockResolvedValueOnce({
+			found: true,
+			stream: { turnId: "turn-99", status: "queued" },
+		});
+		await useJobsStore.getState().abortJobSession("job-session.jsonl");
+		expect(mocks.abortChat).toHaveBeenCalledWith("job-session.jsonl", "turn-99");
+
+		mocks.abortChat.mockClear();
+		mocks.getChatStatus.mockResolvedValueOnce({
+			found: true,
+			stream: { turnId: "turn-99", status: "completed" },
+		});
+		await useJobsStore.getState().abortJobSession("job-session.jsonl");
+		expect(mocks.abortChat).not.toHaveBeenCalled();
+
+		useJobsStore.getState().setRunningJob(null);
+		expect(useJobsStore.getState().runningJobSessionId).toBeNull();
 	});
 });

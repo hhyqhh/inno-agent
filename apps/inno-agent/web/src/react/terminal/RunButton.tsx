@@ -1,9 +1,9 @@
 import { Play } from "lucide-react";
 import { useCallback } from "react";
 import { useTranslation } from "react-i18next";
-import { appStore } from "../../stores/app-store.js";
-import { terminalStore } from "../../stores/terminal-store.js";
-import { workspaceStore } from "../../stores/workspace-store.js";
+import { useAppStore } from "../../stores/app-store.js";
+import { useTerminalStore } from "../../stores/terminal-store.js";
+import { useWorkspaceStore } from "../../stores/workspace-store.js";
 import { Tooltip } from "../ui/index.js";
 
 function defaultCommand(relPath: string): string | null {
@@ -26,12 +26,12 @@ export function RunButton({ filePath, className }: RunButtonProps) {
 	const command = defaultCommand(filePath);
 	const handleClick = useCallback(() => {
 		if (!command) return;
-		if (appStore.workspaceMode !== "collapsed") {
-			terminalStore.runCommand(command, filePath, undefined, "docked");
-			workspaceStore.setActiveSurface("terminal");
+		if (useAppStore.getState().workspaceMode !== "collapsed") {
+			useTerminalStore.getState().runCommand(command, filePath, undefined, "docked");
+			useWorkspaceStore.getState().setActiveSurface("terminal");
 		} else {
-			terminalStore.setOpen(true);
-			terminalStore.runCommand(command, filePath, undefined, "drawer");
+			useTerminalStore.getState().setOpen(true);
+			useTerminalStore.getState().runCommand(command, filePath, undefined, "drawer");
 		}
 	}, [command, filePath]);
 
@@ -44,7 +44,7 @@ export function RunButton({ filePath, className }: RunButtonProps) {
 				onClick={handleClick}
 				className={
 					className ??
-					"flex h-7 items-center gap-1 rounded-md border border-[var(--inno-border)] bg-[var(--inno-surface)] px-2 text-xs font-medium text-[var(--inno-text)] transition-colors hover:border-[var(--inno-success-border)] hover:bg-[var(--inno-success-bg)] hover:text-[var(--inno-success)]"
+					"flex h-7 items-center gap-1 rounded-full border border-[var(--inno-border)] bg-[var(--inno-surface)] px-3 text-xs font-medium text-[var(--inno-text)] transition-colors hover:border-[var(--inno-success-border)] hover:bg-[var(--inno-success-bg)] hover:text-[var(--inno-success)]"
 				}
 			>
 				<Play size={12} />

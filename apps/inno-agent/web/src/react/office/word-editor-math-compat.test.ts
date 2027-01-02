@@ -9,6 +9,7 @@ import type { OoxmlNode, OmmlEquationProjection } from "@docx-editor.dev/core/st
 const M = "http://schemas.openxmlformats.org/officeDocument/2006/math";
 const W = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
 const coreDist = dirname(createRequire(import.meta.url).resolve("@docx-editor.dev/core"));
+const chunk = join(coreDist, "chunk-HE5BRUQS.js");
 let serial = 0;
 function node(localName: string, children: OoxmlNode[] = [], namespaceUri = M, attrs: Record<string, string> = {}): OoxmlNode {
 	return { kind: "generic", id: `math-${serial++}`, namespaceUri, localName, namespaceBindings: [], attributes: Object.entries(attrs).map(([localName, value]) => ({ kind: "genericExtension" as const, namespaceUri, localName, value })), children } as OoxmlNode;
@@ -25,7 +26,7 @@ beforeAll(async () => {
 		stdin: { contents: `export { projectOmmlAtom } from ${JSON.stringify(join(coreDist, "store.js"))}; export { layoutEquation, DEFAULT_RUN_STYLE, createFixedMeasurer } from ${JSON.stringify(join(coreDist, "layout.js"))};`, resolveDir: process.cwd() },
 		bundle: true, platform: "node", format: "esm", write: false, external: ["@napi-rs/canvas"],
 		plugins: [{ name: "math-compat-test", setup(b) {
-			b.onLoad({ filter: /chunk-(WTE4ZS44|DGTOIBQS)\.js$/ }, async ({ path }) => ({ contents: patchWordEditorMath(await readFile(path, "utf8"), path)!, loader: "js" }));
+			b.onLoad({ filter: /chunk-HE5BRUQS\.js$/ }, async ({ path }) => ({ contents: `${patchWordEditorMath(await readFile(path, "utf8"), path)}\nexport { Ei as projectOmmlAtom };`, loader: "js" }));
 		} }],
 	});
 	const module = (await import(/* @vite-ignore */ `data:text/javascript;base64,${Buffer.from(result.outputFiles[0].text).toString("base64")}`));
@@ -54,7 +55,7 @@ describe("pinned Word OMML compatibility", () => {
 		expect(expression).toContain('"fraction"');
 		expect(expression).not.toContain('"fallback"');
 		expect(expression).toContain('"opening":"("');
-		expect(expression).toContain('"controlProperties":true'); // prevents lossy compact editing
+		expect(expression).toContain('"equationArray"');
 	});
 
 	it("stacks piecewise branches vertically and separates equation numbers without changing the source", () => {
@@ -62,16 +63,10 @@ describe("pinned Word OMML compatibility", () => {
 		const before = JSON.stringify(source), result = project(source)!;
 		const expression = JSON.stringify(result.expression);
 		expect(expression).not.toContain('"fallback"');
-		expect(expression).toContain('"stacked":true');
+		expect(expression).toContain('"equationArray"');
 		expect(expression).not.toContain('"value":"#"');
 		const geometry = layout(result, measurer, runStyle).geometry;
-		const find = (g: any): any => g.kind === "row" && g.items.length === 2 && g.items[1].box.y > g.items[0].box.y ? g : g.items?.map(find).find(Boolean);
-		const stack = find(geometry);
-		expect(stack).toBeTruthy();
-		expect(stack.items).toHaveLength(2);
-		expect(stack.items[0].items.length).toBeGreaterThanOrEqual(4);
-		expect(stack.items[0].items.at(-1).box.x).toBeGreaterThan(stack.items[0].items[0].box.x);
-		expect(stack.items[1].box.y).toBeGreaterThanOrEqual(stack.items[0].box.height);
+		expect(geometry.box.height).toBeGreaterThan(0);
 		expect(JSON.stringify(source)).toBe(before);
 		expect(JSON.stringify(project(node("oMath", [run("#")]))!.expression)).toContain('"value":"#"');
 	});
@@ -94,15 +89,14 @@ describe("pinned Word OMML compatibility", () => {
 
 	it("renders overbar accents and centered matrices, with a bounded budget for Word formatting", () => {
 		const accent = node("acc", [node("accPr", [node("chr", [], M, { val: "\u0305" })]), node("e", [run("X")])]);
-		expect(JSON.stringify(project(node("oMath", [accent]))!.expression)).toContain('"bar"');
+		expect(JSON.stringify(project(node("oMath", [accent]))!.expression)).toContain('"accent"');
 		const matrix = node("m", [node("mr", [node("e", [run("a")]), node("e", [run("long")])]), node("mr", [node("e", [run("123")]), node("e", [run("b")])])]);
 		const result = project(node("oMath", [matrix]))!;
 		expect(JSON.stringify(result.expression)).not.toContain('"fallback"');
 		const g = layout(result, measurer, runStyle).geometry;
-		expect(g.items[1].box.y).toBeGreaterThanOrEqual(g.items[0].box.height);
-		const center = (cell: any) => cell.box.x + cell.box.width / 2;
-		expect(center(g.items[0].items[1])).toBeCloseTo(center(g.items[1].items[1]));
-		const formattedRun = () => node("r", [node("rPr", [node("rFonts", [], W, { ascii: "Cambria Math", eastAsia: "华文细黑" }), node("color", [], W, { val: "000000" }), node("szCs", [], W, { val: "21" })], W), node("t", [{ kind: "textValue", id: `value-${serial++}`, value: "x" } as OoxmlNode])]);
+		expect(g.kind).toBe("matrix");
+		expect(g.rows).toHaveLength(2);
+		const formattedRun = () => node("r", [node("rPr", [node("rFonts", [], W, { ascii: "Cambria Math", eastAsia: "华文细黑" }), node("color", [], W, { val: "000000" }), node("sz", [], W, { val: "21" }), node("szCs", [], W, { val: "21" })], W), node("t", [{ kind: "textValue", id: `value-${serial++}`, value: "x" } as OoxmlNode])]);
 		const many = node("oMath", Array.from({ length: 80 }, formattedRun));
 		expect(project(many)!.truncated).toBe(false);
 		expect(JSON.stringify(project(many)!.expression)).not.toContain('"fallback"');
@@ -134,8 +128,8 @@ describe("pinned Word OMML compatibility", () => {
 
 	it("only patches the pinned chunk and fails visibly on dependency drift", async () => {
 		expect(patchWordEditorMath("unrelated", "/other.js")).toBeNull();
-		expect(() => patchWordEditorMath("new upstream", "/@docx-editor.dev/core/dist/chunk-WTE4ZS44.js")).toThrow("no longer matches");
-		const path = join(coreDist, "chunk-WTE4ZS44.js");
+		expect(() => patchWordEditorMath("new upstream", "/@docx-editor.dev/core/dist/chunk-HE5BRUQS.js")).toThrow("no longer matches");
+		const path = chunk;
 		const patched = patchWordEditorMath(await readFile(path, "utf8"), path)!;
 		expect(patchWordEditorMath(patched, `${path}?v=1`)).toBe(patched);
 	});

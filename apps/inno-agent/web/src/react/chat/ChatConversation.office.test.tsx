@@ -9,7 +9,6 @@ vi.mock("react-i18next", () => {
 	return { useTranslation: () => ({ t }) };
 });
 vi.mock("../MarkdownArtifact.js", () => ({ MarkdownArtifact: ({ content }: { content: string }) => <div>{content}</div> }));
-vi.mock("./JobStreamBubbles.js", () => ({ JobStreamBubbles: () => null }));
 vi.mock("../terminal/TerminalDrawer.js", () => ({ TerminalDrawer: () => null }));
 vi.mock("./TodoWidget.js", () => ({ TodoWidget: () => null, extractTodoTasks: () => null }));
 vi.mock("../ConversationMinimap.js", async (importOriginal) => ({
@@ -36,11 +35,11 @@ it.each(["light", "dark"])("places final cards above the time/actions in %s, aft
 				] },
 				{ role: "assistant", content: "已完成", timestamp: 3 },
 			],
-			isSending: true, isLoadingHistory: false, jobStreaming: false, jobStreamInCurrentSession: false,
+			isSending: true, isLoadingHistory: false,
 			activeTools: [], completedTools: [], pendingQuestion: null,
 		},
 		scrollRef: { current: null }, onScroll: vi.fn(), onPauseAutoScroll: vi.fn(), showLatestButton: false,
-		onJumpToLatest: vi.fn(), questionHint: null, busyBlocker: null, composer: null,
+		onJumpToLatest: vi.fn(), busyBlocker: null, composer: null,
 		onOpenAttachment: vi.fn(), onOpenDocument, onOpenSkill: vi.fn(), onEditMessage: vi.fn(),
 		canRetry: false, onRetry: vi.fn(), wsError: "",
 	};
@@ -64,4 +63,34 @@ it.each(["light", "dark"])("places final cards above the time/actions in %s, aft
 	render(<ChatConversation {...props} chat={{ ...props.chat, isSending: false }} />);
 	expect(screen.getAllByRole("button", { name: "report.docx" })).toHaveLength(1);
 	expectCardBeforeActions();
+});
+
+it("shows clickable file cards for non-Office generated files such as simple.svg", () => {
+	const onOpenDocument = vi.fn();
+	const props: ComponentProps<typeof ChatConversation> = {
+		chat: {
+			messages: [
+				{ role: "user", content: "生成一个简单的 svg", timestamp: 1 },
+				{
+					role: "assistant",
+					content: "已生成 `simple.svg`。",
+					timestamp: 2,
+					traceEvents: [
+						{ event: { type: "tool_start", toolCallId: "w-1", toolName: "write", args: { path: "simple.svg", content: "<svg/>" } } },
+						{ event: { type: "tool_end", toolCallId: "w-1", toolName: "write", result: { ok: true }, isError: false } },
+						{ event: { type: "workspace_change", workspaceId: "ws-svg", toolCallId: "w-1", toolName: "write", changes: [{ path: "simple.svg", change: "created" }] } },
+					],
+				},
+			],
+			isSending: false, isLoadingHistory: false,
+			activeTools: [], completedTools: [], pendingQuestion: null,
+		},
+		scrollRef: { current: null }, onScroll: vi.fn(), onPauseAutoScroll: vi.fn(), showLatestButton: false,
+		onJumpToLatest: vi.fn(), busyBlocker: null, composer: null,
+		onOpenAttachment: vi.fn(), onOpenDocument, onOpenSkill: vi.fn(), onEditMessage: vi.fn(),
+		canRetry: false, onRetry: vi.fn(), wsError: "",
+	};
+	render(<ChatConversation {...props} />);
+	fireEvent.click(screen.getByRole("button", { name: "simple.svg" }));
+	expect(onOpenDocument).toHaveBeenCalledExactlyOnceWith({ path: "simple.svg", workspaceId: "ws-svg", kind: "image", type: "SVG" });
 });

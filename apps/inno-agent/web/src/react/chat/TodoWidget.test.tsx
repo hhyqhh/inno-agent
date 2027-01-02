@@ -27,20 +27,35 @@ describe("TodoWidget", () => {
 			/>,
 		);
 
-		const toggle = screen.getByRole("button", { name: /第 1 \/ 2 步/ });
+		const toggle = screen.getByRole("button", { name: /任务.*进行中.*0\/2/ });
 		expect(toggle.getAttribute("aria-expanded")).toBe("false");
 
 		fireEvent.click(toggle);
 		expect(toggle.getAttribute("aria-expanded")).toBe("true");
-		const panelId = toggle.getAttribute("aria-controls")!;
-		const panel = document.getElementById(panelId)!;
-		expect(panel).not.toBeNull();
-		expect(panel.className).toContain("absolute");
-		expect(panel.className).toContain("bottom-full");
+		const panel = screen.getByRole("dialog", { name: "任务" });
+		expect(panel.className).toContain("w-[24rem]");
 		expect(panel.textContent).toContain("生成互动网页");
+		expect(panel.textContent).toContain("编写 index.html…");
+		expect(panel.textContent).toContain("待开始");
 
-		fireEvent.keyDown(window, { key: "Escape" });
-		await waitFor(() => expect(document.getElementById(panelId)).toBeNull());
+		fireEvent.keyDown(panel, { key: "Escape" });
+		await waitFor(() => expect(screen.queryByRole("dialog", { name: "任务" })).toBeNull());
 		expect(toggle.getAttribute("aria-expanded")).toBe("false");
+	});
+
+	it("shows completed summary and optional dismiss control aligned with SubagentStatusPill", () => {
+		const onDismissCompleted = vi.fn();
+		render(
+			<TodoWidget
+				onDismissCompleted={onDismissCompleted}
+				tasks={[
+					{ id: 1, subject: "统计顶层 Python 脚本清单", status: "completed" },
+					{ id: 2, subject: "核对注释行号", status: "completed" },
+				]}
+			/>,
+		);
+		expect(screen.getByRole("button", { name: /任务.*已完成 2/ })).toBeTruthy();
+		fireEvent.click(screen.getByRole("button", { name: "收起任务状态" }));
+		expect(onDismissCompleted).toHaveBeenCalledOnce();
 	});
 });

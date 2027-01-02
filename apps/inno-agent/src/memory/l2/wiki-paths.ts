@@ -22,3 +22,10 @@ export function wikiPathJoin(...segments: string[]): string {
 export function toWikiPath(osRelativePath: string): string {
 	return osRelativePath.replace(/\\/g, "/");
 }
+
+export function isWindowsSafePathSegment(segment: string): boolean {
+	if (!segment || /[<>:"|?*]/.test(segment) || /[ .]$/.test(segment)) return false;
+	const stem = segment.split(".")[0]?.toUpperCase();
+	return Boolean(stem) && !["CON", "PRN", "AUX", "NUL"].includes(stem!)
+		&& !/^COM[1-9]$/.test(stem!) && !/^LPT[1-9]$/.test(stem!);
+}

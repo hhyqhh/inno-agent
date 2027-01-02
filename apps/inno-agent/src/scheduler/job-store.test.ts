@@ -29,6 +29,15 @@ function createJob(overrides: Partial<Parameters<JobStore["create"]>[0]> = {}) {
 	});
 }
 
+describe("JobStore startup", () => {
+	it.each(["", "  ", '[{"id":"recoverable"},{"id":', "null", "{}"])("never overwrites damaged jobs: %j", async (raw) => {
+		const path = join(dir, "jobs.json");
+		writeFileSync(path, raw);
+		await expect(store.normalizePersistedJobsAsync()).rejects.toThrow();
+		expect(readFileSync(path, "utf8")).toBe(raw);
+	});
+});
+
 describe("JobStore.create", () => {
 	it("applies defaults: Asia/Shanghai timezone, counters, computed nextRunAt", () => {
 		const job = createJob();
@@ -174,6 +183,15 @@ describe("JobStore.normalizePersistedJobs", () => {
 		const jobs = store.normalizePersistedJobs();
 		expect(jobs[0].nextRunAt).toBeUndefined();
 	});
+
+	it("clears stale running status left behind by an abnormal exit on startup", async () => {
+		const running = [{ id: "job_stuck", name: "stuck", cron: "0 9 * * *", enabled: true, lastStatus: "running" }];
+		writeFileSync(join(dir, "jobs.json"), JSON.stringify(running), "utf-8");
+		const jobs = await store.normalizePersistedJobsAsync();
+		expect(jobs[0].lastStatus).toBe("error");
+		expect(jobs[0].lastError).toMatch(/restart/i);
+		expect((await store.getStatusAsync()).running).toBe(0);
+	});
 });
 
 describe("JobStore runs", () => {
@@ -241,5 +259,18 @@ describe("JobStore.listAsync", () => {
 		expect(await store.listAsync()).toHaveLength(3);
 		expect(await store.deleteAsync(b.id)).toBe(true);
 		expect((await store.listAsync()).map((j) => j.id).sort()).toEqual([a.id, c.id].sort());
+	});
+
+	it("cleans up settled mutationChains entries on success and rejection", async () => {
+		const created = createJob({ name: "chain-cleanup" });
+		await store.mutate(created.id, (cur) => ({ runCount: cur.runCount + 1 }));
+		await expect(
+			store.mutate(created.id, () => {
+				throw new Error("boom");
+			}),
+		).rejects.toThrow("boom");
+		// Allow tail.finally microtask to delete the settled entry.
+		await new Promise((resolve) => setTimeout(resolve, 10));
+		expect((store as unknown as { mutationChains: Map<string, Promise<void>> }).mutationChains.size).toBe(0);
 	});
 });

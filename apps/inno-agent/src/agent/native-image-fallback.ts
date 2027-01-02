@@ -1,11 +1,56 @@
-import type { AgentSession, AgentSessionEvent } from "@earendil-works/pi-coding-agent";
+import { AsyncLocalStorage } from "node:async_hooks";
+import type { AgentSession, AgentSessionEvent, ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import type { ImageContent } from "@earendil-works/pi-ai";
 import { logger } from "../logger.js";
 
 /**
- * Native image compatibility helpers, temporary context transforms, and
- * tiered image-payload retry/fallback logic extracted from `pi-runner.ts`.
+ * Native image compatibility helpers, AsyncLocalStorage-backed `pi.on("context")`
+ * turn overlays, and tiered image-payload retry/fallback logic.
  */
+
+interface TurnContextOverlay {
+	attachmentContext?: string;
+	getSteerContexts?: () => ReadonlyArray<SteerTurnContextEntry>;
+	imageFilter?: "history" | "all";
+}
+
+const turnContextStorage = new AsyncLocalStorage<TurnContextOverlay>();
+
+/**
+ * Apply the currently active turn context overlays (ephemeral attachment/steer
+ * context and tiered native-image stripping) to a model-bound message array.
+ */
+function applyTurnContextOverlay(
+	messages: AgentMessages,
+	overlay: TurnContextOverlay | undefined = turnContextStorage.getStore(),
+): AgentMessages {
+	if (!overlay) return messages;
+	let next = messages;
+	if (overlay.attachmentContext || overlay.getSteerContexts) {
+		const steerContexts = overlay.getSteerContexts ? overlay.getSteerContexts() : [];
+		next = applyTurnAndSteerContexts(next, overlay.attachmentContext, steerContexts);
+	}
+	if (overlay.imageFilter === "all") {
+		next = withoutNativeImageBlocks(next);
+	} else if (overlay.imageFilter === "history") {
+		next = withoutHistoryImageBlocks(next);
+	}
+	return next;
+}
+
+/**
+ * Register the official PI `context` extension hook so turn-scoped attachment
+ * contexts and native-image fallback transforms run cleanly through PI's
+ * documented extension pipeline instead of monkey-patching `agent.transformContext`.
+ */
+export function registerTurnContextHook(pi: ExtensionAPI): void {
+	pi.on("context", (event) => {
+		const overlay = turnContextStorage.getStore();
+		if (!overlay) return undefined;
+		const next = applyTurnContextOverlay(event.messages as AgentMessages, overlay);
+		return next === event.messages ? undefined : { messages: next };
+	});
+}
 
 const rejectedNativeImageModels = new WeakMap<AgentSession, Set<string>>();
 
@@ -27,7 +72,7 @@ function rememberNativeImageRejection(session: AgentSession): void {
 	rejectedNativeImageModels.set(session, rejected);
 }
 
-export function modelAllowsNativeImages(session: AgentSession): boolean {
+function modelAllowsNativeImages(session: AgentSession): boolean {
 	return Boolean(
 		session.model?.input.includes("image") &&
 		!hasRejectedNativeImages(session),
@@ -76,7 +121,7 @@ function lastUserMessageIndex(messages: AgentMessages): number {
 /**
  * Image blocks anywhere in the context except the current turn's user message.
  */
-export function hasHistoryImageBlocks(messages: AgentMessages): boolean {
+function hasHistoryImageBlocks(messages: AgentMessages): boolean {
 	const currentTurn = lastUserMessageIndex(messages);
 	return messages.some((message, index) => index !== currentTurn && messageHasImageBlock(message));
 }
@@ -130,65 +175,122 @@ async function promptWithoutNativeImages(
 	session: AgentSession,
 	prompt: string,
 ): Promise<void> {
-	const originalTransform = session.agent.transformContext;
-	session.agent.transformContext = async (messages, signal) => {
-		const transformed = originalTransform
-			? await originalTransform(messages, signal)
-			: messages;
-		return withoutNativeImageBlocks(transformed);
-	};
-	try {
-		await session.prompt(prompt);
-	} finally {
-		session.agent.transformContext = originalTransform;
+	const parent = turnContextStorage.getStore();
+	await turnContextStorage.run({ ...parent, imageFilter: "all" }, () => session.prompt(prompt));
+}
+
+export interface SteerTurnContextEntry {
+	prompt: string;
+	context: string;
+}
+
+function appendExtraToMessage(message: AgentMessages[number], extra: string): AgentMessages[number] | null {
+	const record = message as { role?: string; content?: unknown };
+	if (typeof record.content === "string") {
+		return { ...message, content: `${record.content}\n\n${extra}` } as AgentMessages[number];
 	}
+	if (Array.isArray(record.content)) {
+		return {
+			...message,
+			content: [...record.content, { type: "text" as const, text: extra }],
+		} as AgentMessages[number];
+	}
+	return null;
+}
+
+function userMessagePlainText(message: AgentMessages[number]): string {
+	const record = message as { content?: unknown };
+	if (typeof record.content === "string") return record.content;
+	if (Array.isArray(record.content)) {
+		return record.content
+			.filter((part): part is { type: "text"; text: string } =>
+				Boolean(part && typeof part === "object" && (part as { type?: unknown }).type === "text" && typeof (part as { text?: unknown }).text === "string"))
+			.map((part) => part.text)
+			.join("\n");
+	}
+	return "";
 }
 
 function appendToLastUserMessage(messages: AgentMessages, extra: string): AgentMessages {
 	for (let i = messages.length - 1; i >= 0; i--) {
 		const message = messages[i] as { role?: string; content?: unknown };
 		if (message.role !== "user") continue;
+		const updated = appendExtraToMessage(messages[i]!, extra);
+		if (!updated) continue;
 		const copy = [...messages];
-		if (typeof message.content === "string") {
-			copy[i] = { ...messages[i], content: `${message.content}\n\n${extra}` } as AgentMessages[number];
-		} else if (Array.isArray(message.content)) {
-			copy[i] = {
-				...messages[i],
-				content: [...message.content, { type: "text" as const, text: extra }],
-			} as AgentMessages[number];
-		} else {
-			continue;
-		}
+		copy[i] = updated;
 		return copy;
 	}
 	return messages;
 }
 
+function applyTurnAndSteerContexts(
+	messages: AgentMessages,
+	attachmentContext: string | undefined,
+	steerContexts: ReadonlyArray<SteerTurnContextEntry>,
+): AgentMessages {
+	if (!attachmentContext && steerContexts.length === 0) return messages;
+	if (steerContexts.length === 0) {
+		return attachmentContext ? appendToLastUserMessage(messages, attachmentContext) : messages;
+	}
+	const copy = [...messages];
+	const claimedIndexes = new Set<number>();
+	// Match steer contexts from newest to oldest against the user messages added
+	// during this turn so each steer carries its own attachment/skill context
+	// without leaking into the persisted session JSONL.
+	for (let s = steerContexts.length - 1; s >= 0; s--) {
+		const entry = steerContexts[s]!;
+		if (!entry.context) continue;
+		const needle = entry.prompt.trim();
+		for (let i = copy.length - 1; i >= 0; i--) {
+			if (claimedIndexes.has(i)) continue;
+			const msg = copy[i] as { role?: string };
+			if (msg.role !== "user") continue;
+			const text = userMessagePlainText(copy[i]!).trim();
+			if (needle && text !== needle) continue;
+			const updated = appendExtraToMessage(copy[i]!, entry.context);
+			if (updated) {
+				copy[i] = updated;
+				claimedIndexes.add(i);
+			}
+			break;
+		}
+	}
+	if (attachmentContext) {
+		for (let i = copy.length - 1; i >= 0; i--) {
+			if (claimedIndexes.has(i)) continue;
+			const msg = copy[i] as { role?: string };
+			if (msg.role !== "user") continue;
+			const updated = appendExtraToMessage(copy[i]!, attachmentContext);
+			if (updated) {
+				copy[i] = updated;
+				break;
+			}
+		}
+	}
+	return copy;
+}
+
 /**
  * Run `run` with a temporary transformContext that appends the attachment
- * context block to the last user message just before it reaches the model.
+ * context block (and any mid-turn steer attachment/skill contexts) to the
+ * corresponding user messages just before they reach the model.
  */
 export async function withAttachmentContext(
-	session: AgentSession,
+	_session: AgentSession,
 	attachmentContext: string | undefined,
 	run: () => Promise<void>,
+	getSteerContexts?: () => ReadonlyArray<SteerTurnContextEntry>,
 ): Promise<void> {
-	if (!attachmentContext) {
+	if (!attachmentContext && !getSteerContexts) {
 		await run();
 		return;
 	}
-	const originalTransform = session.agent.transformContext;
-	session.agent.transformContext = async (messages, signal) => {
-		const transformed = originalTransform
-			? await originalTransform(messages, signal)
-			: messages;
-		return appendToLastUserMessage(transformed, attachmentContext);
-	};
-	try {
-		await run();
-	} finally {
-		session.agent.transformContext = originalTransform;
-	}
+	const parent = turnContextStorage.getStore();
+	await turnContextStorage.run(
+		{ ...parent, attachmentContext, getSteerContexts },
+		run,
+	);
 }
 
 async function promptWithTrimmedHistoryImages(
@@ -196,18 +298,11 @@ async function promptWithTrimmedHistoryImages(
 	prompt: string,
 	nativeImages: ImageContent[] | undefined,
 ): Promise<void> {
-	const originalTransform = session.agent.transformContext;
-	session.agent.transformContext = async (messages, signal) => {
-		const transformed = originalTransform
-			? await originalTransform(messages, signal)
-			: messages;
-		return withoutHistoryImageBlocks(transformed);
-	};
-	try {
-		await session.prompt(prompt, nativeImages?.length ? { images: nativeImages } : undefined);
-	} finally {
-		session.agent.transformContext = originalTransform;
-	}
+	const parent = turnContextStorage.getStore();
+	await turnContextStorage.run(
+		{ ...parent, imageFilter: "history" },
+		() => session.prompt(prompt, nativeImages?.length ? { images: nativeImages } : undefined),
+	);
 }
 
 export function isNativeImagePayloadError(message: string | undefined): boolean {

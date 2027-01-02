@@ -1,13 +1,9 @@
 import type { SmartInputRule } from "../../../types/settings.js";
 import type { AttachmentBinding, AttachmentRef } from "../../../types/chat.js";
 import type { SlashCommandItem } from "../../../api/commands.js";
-import { isLiveLayoutResizing } from "../../hooks.js";
-import { activeRules, nameMatchesRule, sameRuleFormat } from "./kinds.js";
+import { activeRules, nameMatchesRule } from "./kinds.js";
 import {
 	analyzeKeywords,
-	agentRule,
-	normalizeAgentCommand,
-	sessionRule,
 	TOKEN_RE,
 	tokenRegexFor,
 	type KwRange,
@@ -16,29 +12,27 @@ import { SmartClipboardHandler } from "./clipboard-handler.js";
 import { DragFollowerController } from "./drag-follower.js";
 import {
 	agentDisplayName,
-	buildKwHitButton,
-	buildSlotChipElement,
-	measureKwHitGeometry,
-	measureSlotChipGeometry,
+	mcpDisplayName,
+	reconcileHitLayer,
 	sessionDisplayName,
 	type HitLayerHost,
-	type KwHitGeometry,
-	type SlotChipGeometry,
 } from "./hit-layer.js";
 import { BubblePointerReorderController } from "./pointer-reorder.js";
 import { SlotBindingsController } from "./slot-bindings.js";
 import { TokenAtomicityController, type TokRect } from "./token-atomicity.js";
 import {
-	buildMirrorHtml,
 	computeTokenLayout,
-	paintSelectionRects,
+	rebuildStaleSlotTokens,
+	rebuildTokensInTextarea,
 	repairBrokenTokensIn,
-	selectionBoundsOf,
+	tokenMetricKey,
 } from "./token-dom.js";
 import { SmartTooltipController } from "./tooltip-helper.js";
-import type { BoundFile, EngineAttachmentItem, Slot } from "./types.js";
+import type { EngineAttachmentItem, Slot } from "./types.js";
+import { MirrorLayoutController } from "./mirror-layout.js";
+import { SlotOperationsController } from "./slot-operations.js";
 
-export type { BoundFile, EngineAttachmentItem, Slot };
+export type { EngineAttachmentItem, Slot };
 
 /**
  * SmartInputEngine — imperative port of the v76 prototype's three-layer
@@ -66,23 +60,27 @@ export interface EngineCallbacks {
 	onOpenStatusPanel: (slot: Slot, anchor: HTMLElement) => void;
 	onOpenFillMenu: (slot: Slot, anchor: HTMLElement) => void;
 	onOpenAgentPicker?: (keyword: KwRange, anchor: HTMLElement) => void;
+	onOpenMcpPicker?: (keyword: KwRange, anchor: HTMLElement) => void;
 	onAgentBubbleClick?: (slot: Slot, anchor: HTMLElement) => void;
+	onMcpBubbleClick?: (slot: Slot, anchor: HTMLElement) => void;
 	onBubbleContextMenu: (event: MouseEvent, slot: Slot, anchor: HTMLElement) => void;
 	onBubbleClose?: (slot: Slot, anchor: HTMLElement) => void;
 	/** Filled-chip hover — drives the 250ms hover-open of the status panel. */
 	onChipHover?: (slot: Slot, anchor: HTMLElement, entering: boolean) => void;
+	/** Suppress smart tooltips while a floating smart-input panel or menu is open. */
+	isPanelOpen?: () => boolean;
 	onUploadLimitExceeded?: (count: number) => void;
 	onWorkspaceHighlight: (paths: string[] | null) => void;
 }
 
-export interface EngineData {
-	getSettings: () => { enabled: boolean; allowDrag: boolean; allowRightClick: boolean; allowAgentCommands: boolean };
+interface EngineData {
+	getSettings: () => { enabled: boolean; allowDrag: boolean; allowRightClick: boolean; allowAgentCommands: boolean; allowMcpKeywords?: boolean };
 	getRules: () => SmartInputRule[];
 	takeAttachment: (path: string) => EngineAttachmentItem | undefined;
 	returnAttachment: (item: EngineAttachmentItem) => void;
 }
 
-export interface EngineLabels {
+interface EngineLabels {
 	[key: string]: string;
 }
 
@@ -111,26 +109,23 @@ export class SmartInputEngine {
 	private tokRects: TokRect[] = [];
 	private renderedKeywords: KwRange[] = [];
 	private renderedSlots: Array<{ start: number; end: number; slotId: number }> = [];
-	private lastLayerWidth: number | null = null;
-	private lastScrollbarGutter: number | null = null;
-	private lastScrollTop: number | null = null;
-	private lastSelection: { start: number; end: number } | null | undefined = undefined;
-	private plainTextNode: Text | null = null;
-	private mirrorIsPlainText = false;
-	private lastMirrorHtml: string | null = null;
+	private lastTokenMetricKey: string | null = null;
 	private lastSlotSnapshot: { slotCount: number; boundFileCount: number } | null = null;
-	private selectionRenderScheduled = false;
+	private lastEmittedValue: string | null = null;
 	private syncFrame: number | null = null;
 	private resizeFrame: number | null = null;
 	private resizeDeferTimer: ReturnType<typeof setTimeout> | null = null;
+	private resizeObserver: ResizeObserver | null = null;
 	private composing = false;
 	private detached = false;
-	private readonly tooltip = new SmartTooltipController();
+	private readonly tooltip: SmartTooltipController;
 	private readonly dragFollowerCtrl: DragFollowerController;
 	private readonly pointerReorder: BubblePointerReorderController;
 	private readonly clipboard: SmartClipboardHandler;
 	private readonly atomicity: TokenAtomicityController;
 	private readonly bindings: SlotBindingsController;
+	private readonly mirrorLayout: MirrorLayoutController;
+	private readonly slotOperations: SlotOperationsController;
 	/** Set while an in-page file drag is live (workspace handle / attachment chip). */
 	dragMeta: {
 		raw: string;
@@ -143,20 +138,20 @@ export class SmartInputEngine {
 		this.ta = options.textarea;
 		this.mirror = options.mirror;
 		this.hit = options.hitLayer;
+		this.tooltip = new SmartTooltipController({
+			shouldSuppress: () => this.opts.callbacks.isPanelOpen?.() === true,
+		});
 		this.dragFollowerCtrl = new DragFollowerController({
 			getDragMeta: () => this.dragMeta,
 			getLabels: () => this.opts.labels(),
 			onFallbackCancel: () => this.cancelBubbleDrag(),
 		});
-		this.pointerReorder = new BubblePointerReorderController({
+		this.mirrorLayout = new MirrorLayoutController({
 			textarea: this.ta,
 			mirror: this.mirror,
 			hitLayer: this.hit,
+			isDetached: () => this.detached,
 			getSlots: () => this.slots,
-			canMergeSlots: (source, target) => this.canMergeSlots(source, target),
-			mergeSlots: (source, target) => this.mergeSlots(source, target),
-			sync: () => this.sync(),
-			syncLayerLayout: () => this.syncLayerLayout(),
 		});
 		this.bindings = new SlotBindingsController({
 			textarea: this.ta,
@@ -175,6 +170,28 @@ export class SmartInputEngine {
 			onPanelRefresh: () => this.opts.callbacks.onChange(),
 			sync: () => this.sync(),
 		});
+		this.slotOperations = new SlotOperationsController({
+			textarea: this.ta,
+			getSlots: () => this.slots,
+			setSlots: (slots) => { this.slots = slots; },
+			nextSlotId: () => this.nextSlotId++,
+			getSettings: () => this.opts.data.getSettings(),
+			buildToken: (slot) => this.buildToken(slot),
+			returnFilesToAttachments: (slot) => this.bindings.returnFilesToAttachments(slot),
+			restoreScrollTop: (scrollTop) => this.restoreScrollTop(scrollTop),
+			sync: () => this.sync(),
+		});
+		this.pointerReorder = new BubblePointerReorderController({
+			textarea: this.ta,
+			mirror: this.mirror,
+			hitLayer: this.hit,
+			getSlots: () => this.slots,
+			canMergeSlots: (source, target) => this.slotOperations.canMergeSlots(source, target),
+			mergeSlots: (source, target) => this.slotOperations.mergeSlots(source, target),
+			sync: () => this.sync(),
+			syncLayerLayout: () => this.syncLayerLayout(),
+			hideTooltip: () => this.tooltip.hide(true),
+		});
 		this.atomicity = new TokenAtomicityController({
 			textarea: this.ta,
 			mirror: this.mirror,
@@ -192,8 +209,9 @@ export class SmartInputEngine {
 			setSlots: (slots) => { this.slots = slots; },
 			nextSlotId: () => this.nextSlotId++,
 			nextFileId: () => this.nextFileId++,
-			getActiveRules: () => this.activeRules(),
+			getActiveRules: () => activeRules(this.opts.data.getRules()),
 			getAllowAgentCommands: () => this.opts.data.getSettings().allowAgentCommands,
+			getAllowMcpKeywords: () => this.opts.data.getSettings().allowMcpKeywords !== false,
 			buildToken: (slot) => this.buildToken(slot),
 			returnFilesToAttachments: (slot) => this.bindings.returnFilesToAttachments(slot),
 			deleteTokenSelection: (start, end, touched) => this.atomicity.deleteTokenSelection(start, end, touched),
@@ -218,8 +236,20 @@ export class SmartInputEngine {
 		ta.addEventListener("select", this.handleSelectionChange);
 		ta.addEventListener("mousedown", this.atomicity.handleMouseDown);
 		ta.addEventListener("scroll", this.handleScroll);
+		this.pointerReorder.attach();
 		document.addEventListener("selectionchange", this.handleDocumentSelectionChange);
 		window.addEventListener("resize", this.handleWindowResize);
+		if (typeof ResizeObserver === "function") {
+			this.resizeObserver = new ResizeObserver((entries) => {
+				const width = entries[0]?.contentRect.width;
+				if (width !== undefined && width === this.mirrorLayout.getLayerWidth()) return;
+				this.scheduleLayoutReposition();
+			});
+			this.resizeObserver.observe(ta);
+		}
+		this.lastTokenMetricKey = tokenMetricKey(ta);
+		// Recompute padding for slots whose rendered label changed while detached (e.g. locale switch).
+		if (!this.composing && this.opts.data.getSettings().enabled) rebuildStaleSlotTokens(ta, this.slots, (s) => this.chipLabel(s), (s) => this.buildToken(s));
 		this.sync();
 	}
 
@@ -247,47 +277,34 @@ export class SmartInputEngine {
 	}
 
 	private cancelPendingSync(): void {
-		if (this.syncFrame !== null) {
-			cancelAnimationFrame(this.syncFrame);
-			this.syncFrame = null;
-		}
-		if (this.resizeFrame !== null) {
-			cancelAnimationFrame(this.resizeFrame);
-			this.resizeFrame = null;
-		}
-		if (this.resizeDeferTimer !== null) {
-			clearTimeout(this.resizeDeferTimer);
-			this.resizeDeferTimer = null;
-		}
+		if (this.syncFrame !== null) { cancelAnimationFrame(this.syncFrame); this.syncFrame = null; }
+		if (this.resizeFrame !== null) { cancelAnimationFrame(this.resizeFrame); this.resizeFrame = null; }
+		if (this.resizeDeferTimer !== null) { clearTimeout(this.resizeDeferTimer); this.resizeDeferTimer = null; }
 	}
+
+	private scheduleLayoutReposition(): void {
+		if (this.detached || this.resizeFrame !== null) return;
+		const run = () => { this.resizeFrame = null; if (!this.detached) this.syncLayerLayout(); };
+		if (typeof requestAnimationFrame === "function") this.resizeFrame = requestAnimationFrame(run);
+		else run();
+	}
+
+	private runResizeSync = (): void => {
+		const nextKey = tokenMetricKey(this.ta);
+		if (nextKey !== this.lastTokenMetricKey) {
+			this.lastTokenMetricKey = nextKey;
+			if (!this.composing) rebuildTokensInTextarea(this.ta, this.slots, (slot) => this.buildToken(slot));
+			this.sync();
+			return;
+		}
+		this.syncLayerLayout();
+	};
 
 	private handleWindowResize = (): void => {
 		if (this.detached) return;
-		if (isLiveLayoutResizing()) {
-			if (this.resizeFrame !== null) {
-				cancelAnimationFrame(this.resizeFrame);
-				this.resizeFrame = null;
-			}
-			if (this.resizeDeferTimer !== null) clearTimeout(this.resizeDeferTimer);
-			this.resizeDeferTimer = setTimeout(() => {
-				this.resizeDeferTimer = null;
-				this.sync();
-			}, 150);
-			return;
-		}
-		if (this.resizeDeferTimer !== null) {
-			clearTimeout(this.resizeDeferTimer);
-			this.resizeDeferTimer = null;
-		}
-		if (this.resizeFrame !== null) return;
-		if (typeof requestAnimationFrame === "function") {
-			this.resizeFrame = requestAnimationFrame(() => {
-				this.resizeFrame = null;
-				this.sync();
-			});
-		} else {
-			this.sync();
-		}
+		this.scheduleLayoutReposition();
+		if (this.resizeDeferTimer !== null) clearTimeout(this.resizeDeferTimer);
+		this.resizeDeferTimer = setTimeout(() => { this.resizeDeferTimer = null; this.runResizeSync(); }, 150);
 	};
 
 	private scheduleFrameSync(): void {
@@ -298,7 +315,7 @@ export class SmartInputEngine {
 		}
 		this.syncFrame = requestAnimationFrame(() => {
 			this.syncFrame = null;
-			this.sync();
+			this.sync(true);
 		});
 	}
 
@@ -343,7 +360,8 @@ export class SmartInputEngine {
 		this.cancelPendingSync();
 		this.dragFollowerCtrl.stopDwellFollower();
 		this.dragFollowerCtrl.stopDropStatusFollower();
-		this.pointerReorder.cancel();
+		document.body.classList.remove("inno-smart-dragging", "inno-smart-drag-consumed");
+		this.pointerReorder.detach();
 		this.tooltip.destroy();
 		this.ta.removeEventListener("input", this.handleInput);
 		this.ta.removeEventListener("compositionstart", this.handleCompositionStart);
@@ -360,15 +378,12 @@ export class SmartInputEngine {
 		this.ta.removeEventListener("scroll", this.handleScroll);
 		document.removeEventListener("selectionchange", this.handleDocumentSelectionChange);
 		window.removeEventListener("resize", this.handleWindowResize);
-		this.mirror.innerHTML = "";
-		this.hit.innerHTML = "";
-		this.plainTextNode = null;
-		this.mirrorIsPlainText = false;
-		this.lastMirrorHtml = null;
-		this.lastSelection = undefined;
-		this.lastScrollbarGutter = null;
-		this.lastScrollTop = null;
+		this.resizeObserver?.disconnect();
+		this.resizeObserver = null;
+		this.mirrorLayout.reset();
+		this.lastTokenMetricKey = null;
 		this.lastSlotSnapshot = null;
+		this.lastEmittedValue = null;
 		this.renderedKeywords = [];
 		this.renderedSlots = [];
 		this.opts.callbacks.onWorkspaceHighlight(null);
@@ -385,7 +400,10 @@ export class SmartInputEngine {
 			this.lastSlotSnapshot = { slotCount, boundFileCount };
 			this.opts.callbacks.onSlotsSnapshot({ slotCount, boundFileCount });
 		}
-		this.opts.callbacks.onChange();
+		if (this.lastEmittedValue !== this.ta.value) {
+			this.lastEmittedValue = this.ta.value;
+			this.opts.callbacks.onChange();
+		}
 	}
 
 	// ── input / IME ─────────────────────────────────────────────────────────
@@ -414,12 +432,13 @@ export class SmartInputEngine {
 			this.renderMirror(value, [], []);
 			return;
 		}
+		const slotIds = new Set(this.slots.map((slot) => slot.id));
 		const slotRanges: Array<{ start: number; end: number; slotId: number }> = [];
 		TOKEN_RE.lastIndex = 0;
 		let match: RegExpExecArray | null;
 		while ((match = TOKEN_RE.exec(value))) {
 			const slotId = match[1].codePointAt(0)! - 0xE000;
-			if (this.slots.some((slot) => slot.id === slotId)) {
+			if (slotIds.has(slotId)) {
 				slotRanges.push({ start: match.index, end: match.index + match[0].length, slotId });
 			}
 		}
@@ -468,95 +487,37 @@ export class SmartInputEngine {
 
 	private handleDocumentSelectionChange = (): void => {
 		if (this.detached || document.activeElement !== this.ta) return;
+		if (!this.composing) this.atomicity.snapCaretOut();
 		this.renderSelectionState();
 	};
 
 	private renderSelectionState(immediate = false): void {
-		// selectionchange fires on every collapsed caret move (arrow keys, click)
-		// as well as while dragging a selection. Compare normalized non-empty
-		// selection bounds (null when collapsed) so moving a caret without an
-		// active selection skips rebuilding the mirror completely.
-		const next = this.selectionBounds(this.ta.value);
-		const sameSelection = (this.lastSelection === null && next === null)
-			|| (this.lastSelection != null && next !== null
-				&& this.lastSelection.start === next.start
-				&& this.lastSelection.end === next.end);
-		if (sameSelection) return;
-		this.lastSelection = next;
-		if (immediate) {
-			this.selectionRenderScheduled = false;
-			this.renderMirror(this.ta.value, this.renderedKeywords, this.renderedSlots);
-			this.syncChipSelection();
-			return;
-		}
-		if (this.selectionRenderScheduled) return;
-		this.selectionRenderScheduled = true;
-		const run = (): void => {
-			this.selectionRenderScheduled = false;
-			if (this.detached) return;
-			this.renderMirror(this.ta.value, this.renderedKeywords, this.renderedSlots);
-			this.syncChipSelection();
-		};
-		if (typeof window.requestAnimationFrame === "function") window.requestAnimationFrame(run);
-		else run();
-	}
-
-	private applyScrollOffset(): boolean {
-		const layerWidth = this.ta.clientWidth;
-		const scrollbarGutter = Math.max(0, this.ta.offsetWidth - this.ta.clientWidth);
-		const scrollTop = this.ta.scrollTop;
-		const layoutChanged = this.lastLayerWidth !== null && this.lastLayerWidth !== layerWidth;
-		this.lastLayerWidth = layerWidth;
-		// The mirror and the hit layer share the same coordinate system. Only
-		// mutate style properties when gutter or scrollTop actually changed.
-		if (this.lastScrollbarGutter !== scrollbarGutter) {
-			this.lastScrollbarGutter = scrollbarGutter;
-			const gutterPx = `${scrollbarGutter}px`;
-			this.mirror.style.right = gutterPx;
-			this.hit.style.right = gutterPx;
-		}
-		if (this.lastScrollTop !== scrollTop) {
-			this.lastScrollTop = scrollTop;
-			const transform = `translateY(${-scrollTop}px)`;
-			this.mirror.style.transform = transform;
-			this.hit.style.transform = transform;
-		}
-		return layoutChanged;
+		this.mirrorLayout.renderSelectionState(immediate, () => ({
+			keywords: this.renderedKeywords,
+			slots: this.renderedSlots,
+		}));
 	}
 
 	private syncLayerLayout(): void {
-		if (!this.applyScrollOffset()) return;
-		if (this.renderedKeywords.length === 0 && this.renderedSlots.length === 0) return;
-		this.renderHitLayer(this.renderedKeywords, this.renderedSlots);
+		this.mirrorLayout.syncLayerLayout(
+			this.renderedKeywords,
+			this.renderedSlots,
+			(rects) => { this.tokRects = rects; },
+			(keywords, slots) => this.renderHitLayer(keywords, slots),
+		);
 	}
 
 	private restoreScrollTop(scrollTop: number): void {
-		const restore = () => {
-			this.ta.scrollTop = scrollTop;
-			this.syncLayerLayout();
-		};
-		restore();
-		// Focusing and restoring the caret can trigger a browser-native scroll on
-		// the next frame. Restore once more after that happens so converting an
-		// earlier keyword does not jump a long draft to its last line.
-		if (typeof window.requestAnimationFrame === "function") window.requestAnimationFrame(restore);
+		this.mirrorLayout.restoreScrollTop(scrollTop, () => this.syncLayerLayout());
 	}
 
 	// ── analyze + render ────────────────────────────────────────────────────
-
-	private activeRules(): SmartInputRule[] {
-		return activeRules(this.opts.data.getRules());
-	}
-
-	private agentKeywords(): string[] {
-		return this.opts.data.getSettings().allowAgentCommands ? ["技能", "skill"] : [];
-	}
 
 	private repairBrokenTokens(): string {
 		return repairBrokenTokensIn(this.ta, this.slots);
 	}
 
-	sync = (): void => {
+	sync = (tailFastPath = false): void => {
 		if (this.detached) return;
 		const value = this.repairBrokenTokens();
 
@@ -568,13 +529,16 @@ export class SmartInputEngine {
 		while ((match = TOKEN_RE.exec(value))) {
 			alive.add(match[1].codePointAt(0)! - 0xE000);
 		}
+		let removedAnySlot = false;
 		this.slots = this.slots.filter((slot) => {
 			if (alive.has(slot.id)) return true;
+			removedAnySlot = true;
 			this.returnFilesToAttachments(slot);
 			return false;
 		});
 
-		if (!this.opts.data.getSettings().enabled) {
+		const settings = this.opts.data.getSettings();
+		if (!settings.enabled) {
 			this.renderedKeywords = [];
 			this.renderedSlots = [];
 			this.renderMirror(value, [], []);
@@ -583,7 +547,29 @@ export class SmartInputEngine {
 			return;
 		}
 
-		const { kws, slots } = analyzeKeywords(value, this.activeRules(), alive, this.agentKeywords());
+		const { kws, slots } = analyzeKeywords(
+			value,
+			activeRules(this.opts.data.getRules()),
+			alive,
+			settings.allowAgentCommands ? ["技能", "skill"] : [],
+			settings.allowMcpKeywords !== false ? ["mcp", "连接器"] : [],
+		);
+		if (this.mirrorLayout.tryTailFastPath(
+			value,
+			kws,
+			slots,
+			tailFastPath,
+			removedAnySlot,
+			this.renderedKeywords,
+			this.renderedSlots,
+			this.slots,
+			(rects) => { this.tokRects = rects; },
+			(keywords, nextSlots) => this.renderHitLayer(keywords, nextSlots),
+		)) {
+			this.emitSnapshot();
+			return;
+		}
+
 		this.renderedKeywords = kws;
 		this.renderedSlots = slots;
 		this.renderMirror(value, kws, slots);
@@ -591,137 +577,37 @@ export class SmartInputEngine {
 		this.emitSnapshot();
 	};
 
-	private selectionBounds(value: string): { start: number; end: number } | null {
-		return selectionBoundsOf(this.ta, value);
-	}
-
 	private renderMirror(value: string, kws: KwRange[], slots: Array<{ start: number; end: number; slotId: number }>): void {
-		const selection = this.selectionBounds(value);
-		this.lastSelection = selection;
-		// Fast path for ordinary plain-text typing (no keywords, slots, or active
-		// selection): update a single reused Text node instead of parsing/rebuilding
-		// innerHTML and scanning for selection rects on every keystroke.
-		if (kws.length === 0 && slots.length === 0 && selection === null) {
-			const nextText = `${value}\n`;
-			if (!this.mirrorIsPlainText || !this.plainTextNode || this.plainTextNode.parentNode !== this.mirror) {
-				this.mirror.classList.remove("has-selection-rects");
-				this.plainTextNode = this.mirror.ownerDocument.createTextNode(nextText);
-				this.mirror.replaceChildren(this.plainTextNode);
-				this.mirrorIsPlainText = true;
-				this.lastMirrorHtml = null;
-			} else if (this.plainTextNode.data !== nextText) {
-				this.plainTextNode.data = nextText;
-			}
-			this.applyScrollOffset();
-			return;
-		}
-		const html = buildMirrorHtml(value, kws, slots, this.slots, selection);
-		if (this.mirrorIsPlainText || html !== this.lastMirrorHtml) {
-			this.mirrorIsPlainText = false;
-			this.plainTextNode = null;
-			this.lastMirrorHtml = html;
-			this.mirror.innerHTML = html;
-			this.applyScrollOffset();
-			paintSelectionRects(this.mirror);
-			return;
-		}
-		this.applyScrollOffset();
+		this.mirrorLayout.renderMirror(value, kws, slots);
 	}
 
 	private renderHitLayer(kws: KwRange[], slots: Array<{ start: number; end: number; slotId: number }>): void {
-		if (kws.length === 0 && slots.length === 0) {
-			this.tokRects = [];
-			if (this.hit.childElementCount > 0) {
-				this.tooltip.hide();
-				this.hit.textContent = "";
-			}
-			return;
-		}
-		// Read-all then write-all: measure every mirror span BEFORE mutating
-		// this.hit, then build off-DOM in a DocumentFragment and commit once so
-		// multiple keywords/bubbles never interleave layout reads and writes.
-		const kwSpansByRange = new Map<string, HTMLElement[]>();
-		for (const span of Array.from(this.mirror.querySelectorAll<HTMLElement>("span.inno-smart-kw"))) {
-			const key = `${span.dataset.smartKwStart ?? ""}:${span.dataset.smartKwEnd ?? ""}`;
-			const list = kwSpansByRange.get(key);
-			if (list) list.push(span);
-			else kwSpansByRange.set(key, [span]);
-		}
-		const slotSpanById = new Map<number, HTMLElement>();
-		for (const span of Array.from(this.mirror.querySelectorAll<HTMLElement>("span.inno-smart-slot-tok"))) {
-			slotSpanById.set(Number(span.dataset.slotId), span);
-		}
-
-		const measuredKws: Array<{ kw: KwRange; spans: HTMLElement[]; geom: KwHitGeometry }> = [];
-		for (const kw of kws) {
-			const spans = kwSpansByRange.get(`${kw.start}:${kw.end}`);
-			if (spans && spans.length > 0) {
-				measuredKws.push({ kw, spans, geom: measureKwHitGeometry(spans) });
-			}
-		}
-
-		const selection = this.selectionBounds(this.ta.value);
-		const measuredSlots: Array<{
-			range: { start: number; end: number; slotId: number };
-			span: HTMLElement;
-			slot: Slot;
-			geom: SlotChipGeometry;
-			selected: boolean;
-		}> = [];
-		for (const slotRange of slots) {
-			const span = slotSpanById.get(slotRange.slotId);
-			const slot = this.slots.find((entry) => entry.id === slotRange.slotId);
-			if (!span || !slot) continue;
-			const geom = measureSlotChipGeometry(span);
-			const selected = selection !== null && selection.start < slotRange.end && selection.end > slotRange.start;
-			measuredSlots.push({ range: slotRange, span, slot, geom, selected });
-		}
-
-		const fragment = this.hit.ownerDocument.createDocumentFragment();
-		const host = this.hitLayerHost();
-		for (const entry of measuredKws) {
-			fragment.appendChild(this.makeKwHit(entry.spans, entry.kw, entry.geom, host));
-		}
-		this.tokRects = [];
-		for (const entry of measuredSlots) {
-			fragment.appendChild(this.makeSlotChip(entry.span, entry.slot, entry.selected, entry.geom, host));
-			this.tokRects.push({
-				start: entry.range.start,
-				end: entry.range.end,
-				x0: entry.geom.offsetLeft,
-				x1: entry.geom.offsetLeft + entry.geom.spanWidth,
-			});
-		}
-
-		this.tooltip.hide();
-		this.hit.replaceChildren(fragment);
-	}
-
-	private syncChipSelection(): void {
-		if (this.renderedSlots.length === 0) return;
-		const ranges = new Map(this.renderedSlots.map((entry) => [entry.slotId, entry]));
-		const selection = this.selectionBounds(this.ta.value);
-		for (const chip of this.hit.querySelectorAll<HTMLElement>(".inno-smart-chip[data-slot-id]")) {
-			const range = ranges.get(Number(chip.dataset.slotId));
-			const selected = range && selection !== null && selection.start < range.end && selection.end > range.start;
-			chip.classList.toggle("is-selected", Boolean(selected));
-		}
+		this.tokRects = reconcileHitLayer(
+			this.hitLayerHost(),
+			kws,
+			slots,
+			this.slots,
+			this.mirrorLayout.selectionBounds(this.ta.value),
+		);
 	}
 
 	// ── token construction (DOM-probe measurement) ──────────────────────────
 
-	private tokenLayout(slot: Slot): { token: string; width: number } {
-		const chipText = slot.bubbleType === "agent"
-			? this.agentDisplayName(slot)
-			: slot.bubbleType === "session"
-				? this.sessionDisplayName(slot)
-				: slot.word;
-		return computeTokenLayout(this.hit, slot, chipText, BUBBLE_SEAM_PX);
+	private chipLabel(slot: Slot): string {
+		if (slot.bubbleType === "agent") return agentDisplayName(slot, this.opts.agentCommandLabel);
+		if (slot.bubbleType === "mcp") return mcpDisplayName(slot);
+		return slot.bubbleType === "session" ? sessionDisplayName(slot) : slot.word;
+	}
+
+	private tokenLayout(slot: Slot): { token: string; width: number; chipText: string } {
+		const chipText = this.chipLabel(slot);
+		return { ...computeTokenLayout(this.hit, slot, chipText, BUBBLE_SEAM_PX), chipText };
 	}
 
 	buildToken(slot: Slot): { token: string; re: RegExp } {
 		const layout = this.tokenLayout(slot);
 		slot._w = layout.width;
+		slot._chipText = layout.chipText;
 		return { token: layout.token, re: tokenRegexFor(slot.id) };
 	}
 
@@ -748,38 +634,28 @@ export class SmartInputEngine {
 			beginBubblePointerDrag: (slot, event) => this.pointerReorder.begin(slot, event),
 			consumeSuppressedBubbleClick: (slotId, event) => this.pointerReorder.consumeSuppressedClick(slotId, event),
 			onOpenAgentPicker: this.opts.callbacks.onOpenAgentPicker,
+			onOpenMcpPicker: this.opts.callbacks.onOpenMcpPicker,
 			onOpenFillMenu: this.opts.callbacks.onOpenFillMenu,
 			onOpenStatusPanel: this.opts.callbacks.onOpenStatusPanel,
 			onAgentBubbleClick: this.opts.callbacks.onAgentBubbleClick,
+			onMcpBubbleClick: this.opts.callbacks.onMcpBubbleClick,
 			onBubbleContextMenu: this.opts.callbacks.onBubbleContextMenu,
 			onBubbleClose: this.opts.callbacks.onBubbleClose,
 			onChipHover: this.opts.callbacks.onChipHover,
 		};
 	}
 
-	private makeKwHit(spans: HTMLElement[], kw: KwRange, premeasured?: KwHitGeometry, host?: HitLayerHost): HTMLElement {
-		return buildKwHitButton(host ?? this.hitLayerHost(), spans, kw, premeasured);
-	}
-
 	stopDwellFollower(): void {
 		this.dragFollowerCtrl.stopDwellFollower();
 	}
 
+	/** Hide any active or pending smart-input tooltip (e.g. when a floating panel opens). */
+	hideTooltip(immediate = true): void {
+		this.tooltip.hide(immediate);
+	}
+
 	trackDragPosition(x: number, y: number): void {
 		this.dragFollowerCtrl.trackDragPosition(x, y);
-	}
-
-	// ── slot chips ──────────────────────────────────────────────────────────
-
-	private canMergeSlots(source: Slot, target: Slot): boolean {
-		return source.id !== target.id
-			&& (source.bubbleType ?? "file") === "file"
-			&& (target.bubbleType ?? "file") === "file"
-			&& sameRuleFormat(source.rule, target.rule);
-	}
-
-	private ruleAccepts(rule: SmartInputRule, name: string): boolean {
-		return nameMatchesRule(name, rule);
 	}
 
 	/**
@@ -788,23 +664,11 @@ export class SmartInputEngine {
 	 * they must win even when the user rule appears first in the settings list.
 	 */
 	private ruleForAttachment(name: string): SmartInputRule | undefined {
-		const matches = this.activeRules().filter((rule) => this.ruleAccepts(rule, name));
+		const matches = activeRules(this.opts.data.getRules()).filter((rule) => nameMatchesRule(name, rule));
 		return matches.find((rule) => rule.isPreset === true) ?? matches[0];
 	}
 
-	private makeSlotChip(span: HTMLElement, slot: Slot, selected: boolean, premeasured?: SlotChipGeometry, host?: HitLayerHost): HTMLElement {
-		return buildSlotChipElement(host ?? this.hitLayerHost(), span, slot, selected, premeasured);
-	}
-
 	// ── slot operations ─────────────────────────────────────────────────────
-
-	private agentDisplayName(slot: Slot): string {
-		return agentDisplayName(slot, this.opts.agentCommandLabel);
-	}
-
-	private sessionDisplayName(slot: Slot): string {
-		return sessionDisplayName(slot);
-	}
 
 	/** Insert a referenced-conversation smart bubble at `[start, end)`. */
 	insertSessionAsBubble(
@@ -813,254 +677,45 @@ export class SmartInputEngine {
 		start = this.ta.selectionStart ?? this.ta.value.length,
 		end = this.ta.selectionEnd ?? start,
 	): Slot | null {
-		if (!this.opts.data.getSettings().enabled) return null;
-		const trimmedWord = word.trim();
-		if (!session.id || !session.name.trim() || !trimmedWord) return null;
-		const value = this.ta.value;
-		const boundedStart = Math.max(0, Math.min(value.length, start));
-		const boundedEnd = Math.max(boundedStart, Math.min(value.length, end));
-		const nextChar = value[boundedEnd];
-		const suffixSpace = nextChar && /\s/.test(nextChar) ? "" : " ";
-		const slot: Slot = {
-			id: this.nextSlotId++,
-			word: trimmedWord,
-			rule: sessionRule(session.id, trimmedWord),
-			files: [],
-			bubbleType: "session",
-			sessionRef: { id: session.id, name: session.name.trim() },
-			_spawn: true,
-			_agentSpacer: suffixSpace.length > 0,
-		};
-		this.slots.push(slot);
-		const { token } = this.buildToken(slot);
-		const inserted = token + suffixSpace;
-		this.ta.value = value.slice(0, boundedStart) + inserted + value.slice(boundedEnd);
-		const caret = boundedStart + inserted.length;
-		this.ta.focus({ preventScroll: true });
-		this.ta.setSelectionRange(caret, caret);
-		this.sync();
-		return slot;
+		return this.slotOperations.insertSessionAsBubble(session, word, start, end);
 	}
 
-	private createAgentSlot(command: SlashCommandItem | string): Slot {
-		const agentCommand = normalizeAgentCommand(command);
-		return {
-			id: this.nextSlotId++,
-			word: `/${agentCommand}`,
-			rule: agentRule(agentCommand),
-			files: [],
-			bubbleType: "agent",
-			agentCommand,
-			_spawn: true,
-		};
-	}
-
-	/** Convert a `技能`/`skill` keyword after the user picks a live skill. */
 	convertAgentKeywordToBubble(kw: KwRange, command: SlashCommandItem | string): Slot | null {
-		if (kw.kind !== "agent" || !this.opts.data.getSettings().allowAgentCommands) return null;
-		const previousScrollTop = this.ta.scrollTop;
-		if (this.ta.value.slice(kw.start, kw.end) !== kw.word) return null;
-		const slot = this.createAgentSlot(command);
-		slot._agentSpacer = false;
-		this.slots.push(slot);
-		const { token } = this.buildToken(slot);
-		this.ta.value = this.ta.value.slice(0, kw.start) + token + this.ta.value.slice(kw.end);
-		this.ta.setSelectionRange(kw.start + token.length, kw.start + token.length);
-		this.ta.focus({ preventScroll: true });
-		this.sync();
-		this.restoreScrollTop(previousScrollTop);
-		return slot;
+		return this.slotOperations.convertAgentKeywordToBubble(kw, command);
 	}
 
-	/** Replace the current slash-palette draft with one Agent command bubble. */
 	insertAgentCommandAsBubble(command: SlashCommandItem | string, start = 0, end = this.ta.value.length): Slot | null {
-		if (!this.opts.data.getSettings().enabled || !this.opts.data.getSettings().allowAgentCommands) return null;
-		const value = this.ta.value;
-		const boundedStart = Math.max(0, Math.min(value.length, start));
-		const boundedEnd = Math.max(boundedStart, Math.min(value.length, end));
-		const suffixSpace = boundedEnd === value.length && !value.endsWith(" ") ? " " : "";
-		const slot = this.createAgentSlot(command);
-		slot._agentSpacer = suffixSpace.length > 0;
-		this.slots.push(slot);
-		const { token } = this.buildToken(slot);
-		const inserted = token + suffixSpace;
-		this.ta.value = value.slice(0, boundedStart) + inserted + value.slice(boundedEnd);
-		const caret = boundedStart + inserted.length;
-		this.ta.focus({ preventScroll: true });
-		this.ta.setSelectionRange(caret, caret);
-		this.sync();
-		return slot;
+		return this.slotOperations.insertAgentCommandAsBubble(command, start, end);
 	}
 
-	/** Replace an existing skill bubble while keeping its atomic slot identity. */
 	replaceAgentBubbleCommand(slotOrId: Slot | number, command: SlashCommandItem | string): Slot | null {
-		if (!this.opts.data.getSettings().enabled || !this.opts.data.getSettings().allowAgentCommands) return null;
-		const slot = typeof slotOrId === "number"
-			? this.slots.find((entry) => entry.id === slotOrId)
-			: slotOrId;
-		if (!slot || slot.bubbleType !== "agent") return null;
-		const agentCommand = normalizeAgentCommand(command);
-		if (!agentCommand) return null;
-		const match = tokenRegexFor(slot.id).exec(this.ta.value);
-		if (!match) return null;
-		const start = match.index;
-		const oldEnd = start + match[0].length;
-		const value = this.ta.value;
-		const selectionStart = this.ta.selectionStart ?? oldEnd;
-		const selectionEnd = this.ta.selectionEnd ?? selectionStart;
-		slot.agentCommand = agentCommand;
-		slot.word = `/${agentCommand}`;
-		slot.rule = agentRule(agentCommand);
-		const { token } = this.buildToken(slot);
-		this.ta.value = value.slice(0, start) + token + value.slice(oldEnd);
-		const mapPosition = (position: number): number => {
-			if (position <= start) return position;
-			if (position >= oldEnd) return position - (oldEnd - start) + token.length;
-			return start + token.length;
-		};
-		this.ta.focus({ preventScroll: true });
-		this.ta.setSelectionRange(mapPosition(selectionStart), mapPosition(selectionEnd));
-		this.sync();
-		return slot;
+		return this.slotOperations.replaceAgentBubbleCommand(slotOrId, command);
 	}
 
 	toBubble(kw: KwRange): Slot | null {
-		if (!this.opts.data.getSettings().enabled || kw.kind === "agent") return null;
-		const previousScrollTop = this.ta.scrollTop;
-		const slot: Slot = { id: this.nextSlotId++, word: kw.word, rule: kw.rule, files: [], _spawn: true };
-		this.slots.push(slot);
-		const { token } = this.buildToken(slot);
-		this.ta.value = this.ta.value.slice(0, kw.start) + token + this.ta.value.slice(kw.end);
-		this.ta.setSelectionRange(kw.start + token.length, kw.start + token.length);
-		this.ta.focus({ preventScroll: true });
-		this.sync();
-		this.restoreScrollTop(previousScrollTop);
-		return slot;
+		return this.slotOperations.toBubble(kw);
 	}
 
 	removeSlot(slot: Slot): void {
-		const { re } = this.buildToken(slot);
-		const value = this.ta.value;
-		const match = re.exec(value);
-		if (match) {
-			const start = match.index;
-			const end = start + match[0].length;
-			// Agent command and session reference bubbles are disposable tokens.
-			// Unlike file keyword bubbles, deleting one must not restore raw text.
-			const isDisposable = slot.bubbleType === "agent" || slot.bubbleType === "session";
-			const replacement = isDisposable ? "" : slot.word;
-			const removalEnd = isDisposable && slot._agentSpacer && value[end] === " " ? end + 1 : end;
-			const nextValue = value.slice(0, start) + replacement + value.slice(removalEnd);
-			const mapPosition = (position: number): number => {
-				if (position <= start) return position;
-				if (position >= removalEnd) return position - (removalEnd - start) + replacement.length;
-				return start + replacement.length;
-			};
-			const selectionStart = this.ta.selectionStart ?? removalEnd;
-			const selectionEnd = this.ta.selectionEnd ?? selectionStart;
-			this.ta.value = nextValue;
-			this.ta.focus({ preventScroll: true });
-			this.ta.setSelectionRange(mapPosition(selectionStart), mapPosition(selectionEnd));
-		}
-		this.returnFilesToAttachments(slot);
-		this.slots = this.slots.filter((entry) => entry.id !== slot.id);
-		this.ta.focus({ preventScroll: true });
-		this.sync();
+		this.slotOperations.removeSlot(slot);
 	}
 
-	/**
-	 * Fuse one bubble into another. The target keeps its position and keyword;
-	 * all unique source files move with it, and the source token is removed from
-	 * the draft. This is intentionally explicit (dragging onto a target), so
-	 * merely typing two same-format keywords never changes the user's text.
-	 */
 	mergeSlots(source: Slot, target: Slot): boolean {
-		if (!this.canMergeSlots(source, target)) return false;
-		const sourceMatch = tokenRegexFor(source.id).exec(this.ta.value);
-		const targetMatch = tokenRegexFor(target.id).exec(this.ta.value);
-		if (!sourceMatch || !targetMatch) return false;
-
-		const existing = new Set(target.files.map((file) => `${file.name}\u0000${file.path}`));
-		for (const file of source.files) {
-			const key = `${file.name}\u0000${file.path}`;
-			if (!existing.has(key)) {
-				target.files.push(file);
-				existing.add(key);
-			}
-		}
-		source.files = [];
-
-		const start = sourceMatch.index;
-		const end = start + sourceMatch[0].length;
-		const value = this.ta.value;
-		const selectionStart = this.ta.selectionStart ?? end;
-		const selectionEnd = this.ta.selectionEnd ?? selectionStart;
-		const mapPosition = (position: number): number => {
-			if (position <= start) return position;
-			if (position >= end) return position - (end - start);
-			return start;
-		};
-		this.ta.value = value.slice(0, start) + value.slice(end);
-		this.slots = this.slots.filter((slot) => slot.id !== source.id);
-		this.ta.focus({ preventScroll: true });
-		this.ta.setSelectionRange(
-			Math.max(0, Math.min(this.ta.value.length, mapPosition(selectionStart))),
-			Math.max(0, Math.min(this.ta.value.length, mapPosition(selectionEnd))),
-		);
-		this.sync();
-		return true;
+		return this.slotOperations.mergeSlots(source, target);
 	}
 
-	private returnFilesToAttachments(slot: Slot): void {
-		this.bindings.returnFilesToAttachments(slot);
-	}
-
-	unbindAll(slot: Slot): void {
-		this.bindings.unbindAll(slot);
-	}
-
-	/** Bind one file (workspace row item or staged OS file) to a slot. */
-	bindFileToSlot(slot: Slot, item: EngineAttachmentItem): void {
-		this.bindings.bindFileToSlot(slot, item);
-	}
-
-	/** Bind an existing workspace file by path (fill menu / linkage pick). */
-	bindWorkspaceFile(slot: Slot, path: string): void {
-		this.bindings.bindWorkspaceFile(slot, path);
-	}
-
-	/**
-	 * Bind every file from one native drop. Files that do not match the bubble
-	 * rule stay visible in the loose attachment row so a mixed-format drop never
-	 * loses the rejected files.
-	 */
-	bindLocalFiles(slot: Slot, files: File[]): void {
-		this.bindings.bindLocalFiles(slot, files);
-	}
-
-	private bindAttachmentFiles(slot: Slot, items: EngineAttachmentItem[]): { accepted: number; rejected: number } {
-		return this.bindings.bindAttachmentFiles(slot, items);
-	}
-
-	removeBinding(slot: Slot, uid: number): void {
-		this.bindings.removeBinding(slot, uid);
-	}
-
-	/**
-	 * Insert an attachment as a pre-bound bubble at the caret. The bubble's
-	 * word comes from a matching preset when one exists; otherwise it uses the
-	 * first enabled user rule whose extensions accept the file.
-	 */
-	insertAttachmentAsBubble(item: EngineAttachmentItem): void {
-		this.bindings.insertAttachmentAsBubble(item);
-	}
-
-	/**
-	 * Rehydrate persisted file bindings after a user message enters edit mode.
-	 */
-	restoreBindings(bindings: AttachmentBinding[]): AttachmentRef[] {
-		return this.bindings.restoreBindings(bindings);
-	}
+	insertMcpAsBubble(serverName: string, word: string, start?: number, end?: number): Slot | null { const s = this.opts.data.getSettings(); return this.bindings.insertMcpAsBubble(serverName, word, start, end, s.enabled && s.allowMcpKeywords !== false); }
+	convertMcpKeywordToBubble(kw: KwRange, serverName: string, word: string): Slot | null { const s = this.opts.data.getSettings(); return this.bindings.convertMcpKeywordToBubble(kw, serverName, word, s.enabled && s.allowMcpKeywords !== false); }
+	replaceMcpBubbleServer(slotOrId: Slot | number, serverName: string, word: string): Slot | null { const s = this.opts.data.getSettings(); return this.bindings.replaceMcpBubbleServer(slotOrId, serverName, word, s.enabled && s.allowMcpKeywords !== false); }
+	private returnFilesToAttachments(slot: Slot): void { this.bindings.returnFilesToAttachments(slot); }
+	unbindAll(slot: Slot): void { this.bindings.unbindAll(slot); }
+	bindFileToSlot(slot: Slot, item: EngineAttachmentItem): void { this.bindings.bindFileToSlot(slot, item); }
+	bindWorkspaceFile(slot: Slot, path: string): void { this.bindings.bindWorkspaceFile(slot, path); }
+	bindLocalFiles(slot: Slot, files: File[]): void { this.bindings.bindLocalFiles(slot, files); }
+	private bindAttachmentFiles(slot: Slot, items: EngineAttachmentItem[]): { accepted: number; rejected: number } { return this.bindings.bindAttachmentFiles(slot, items); }
+	removeBinding(slot: Slot, uid: number): void { this.bindings.removeBinding(slot, uid); }
+	insertAttachmentAsBubble(item: EngineAttachmentItem): void { this.bindings.insertAttachmentAsBubble(item); }
+	restoreBindings(bindings: AttachmentBinding[], options?: Parameters<SlotBindingsController["restoreBindings"]>[1]): AttachmentRef[] { return this.bindings.restoreBindings(bindings, options); }
 
 	removeSlotById(id: number): void {
 		const slot = this.slots.find((entry) => entry.id === id);
@@ -1082,12 +737,13 @@ export class SmartInputEngine {
 		this.dragMeta = { raw, files };
 		document.body.classList.remove("inno-smart-drag-consumed");
 		document.body.classList.add("inno-smart-dragging");
+		const slotById = new Map(this.slots.map((entry) => [entry.id, entry]));
 		for (const chip of Array.from(this.hit.querySelectorAll<HTMLElement>(".inno-smart-chip"))) {
-			const slot = this.slots.find((entry) => entry.id === Number(chip.dataset.slotId));
+			const slot = slotById.get(Number(chip.dataset.slotId));
 			// Agent bubbles are command selectors, not file-drop targets. Their
 			// synthetic all-format rule would otherwise make them look like a
 			// matching file bubble and trigger the drag breathing animation.
-			if ((slot?.bubbleType ?? "file") === "file" && slot && files.some((file) => this.ruleAccepts(slot.rule, file.name))) {
+			if ((slot?.bubbleType ?? "file") === "file" && slot && files.some((file) => nameMatchesRule(file.name, slot.rule))) {
 				chip.classList.add("is-drag-match");
 			}
 		}

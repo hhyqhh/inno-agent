@@ -6,7 +6,7 @@
  */
 import type { Api, Model, ThinkingLevelMap } from "@earendil-works/pi-ai";
 import { resolveThinkingSpec, type ThinkingLevel, type ThinkingSpec } from "../shared/model-thinking-catalog.js";
-import { manualThinkingLevelMap } from "../shared/thinking-settings.js";
+import { manualThinkingLevelMapFor } from "../shared/thinking-settings.js";
 import type { InnoModelConfig, InnoProviderConfig } from "../config.js";
 
 type SamplingParams = Record<string, unknown>;
@@ -76,8 +76,9 @@ function thinkingWireFields(spec: ThinkingSpec): WireFields {
 export function toSdkModel(model: InnoModelConfig, provider: Pick<InnoProviderConfig, "baseUrl" | "api">): SdkModelConfig {
 	const spec = resolveThinkingSpec(model.id, provider);
 	const { compat: wireCompat, samplingParams, samplingParamsByThinkingLevel } = spec ? thinkingWireFields(spec) : {};
-	// A model outside the catalog keeps the legacy manual opt-in.
-	const legacyMap = manualThinkingLevelMap(model.thinkingLevel);
+	// A model outside the catalog keeps the legacy manual opt-in for both its
+	// default and chat levels so selecting xhigh/max in chat stays available.
+	const legacyMap = manualThinkingLevelMapFor(model);
 	const thinkingLevelMap = spec ? spec.map : legacyMap;
 	return {
 		id: model.id,

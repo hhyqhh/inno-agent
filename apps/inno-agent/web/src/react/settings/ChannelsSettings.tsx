@@ -2,7 +2,7 @@ import { useEffect, useState, useRef, useCallback, type ReactNode } from "react"
 import { useTranslation } from "react-i18next";
 import { QrCode as QrCodeIcon, CheckCircle, Wifi, WifiOff } from "lucide-react";
 import { QRCodeSVG } from "qrcode.react";
-import { settingsStore } from "../../stores/settings-store.js";
+import { useSettingsStore } from "../../stores/settings-store.js";
 import { feishuQrRegister, feishuQrStatus, wechatQrLogin, wechatQrStatus, wechatStatus } from "../../api/settings.js";
 import type { InnoSettings, ChannelsSettingsPayload, PersonalBridgeChannelConfig } from "../../types/settings.js";
 import { Button, Checkbox, Input, Switch, Textarea } from "../ui/index.js";
@@ -176,47 +176,71 @@ function FeishuChannel({ settings, state, onStateChange }: {
 	const [qrUrl, setQrUrl] = useState<string | null>(null);
 	const [qrState, setQrState] = useState<string | null>(null); // scanning | waitingScan | confirmed | expired | denied
 	const [qrError, setQrError] = useState<string | null>(null);
-	const qrPollRef = useRef<ReturnType<typeof setInterval> | null>(null);
+	const qrPollRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+	const pollGenRef = useRef(0);
+	const mountedRef = useRef(true);
 
-	useEffect(() => {
-		return () => { if (qrPollRef.current) clearInterval(qrPollRef.current); };
+	const stopQrPoll = useCallback(() => {
+		pollGenRef.current += 1;
+		if (qrPollRef.current !== null) {
+			clearTimeout(qrPollRef.current);
+			qrPollRef.current = null;
+		}
 	}, []);
 
+	useEffect(() => {
+		mountedRef.current = true;
+		return () => {
+			mountedRef.current = false;
+			stopQrPoll();
+		};
+	}, [stopQrPoll]);
+
 	const startQrRegister = useCallback(async () => {
+		stopQrPoll();
+		const gen = pollGenRef.current;
 		setQrState("scanning");
 		setQrUrl(null);
 		setQrError(null);
-		if (qrPollRef.current) clearInterval(qrPollRef.current);
 		try {
 			const { deviceCode, qrUrl: url, interval } = await feishuQrRegister();
+			if (!mountedRef.current || pollGenRef.current !== gen) return;
 			setQrUrl(url);
 			setQrState("waitingScan");
-			// Poll status
-			qrPollRef.current = setInterval(async () => {
+			const delayMs = Math.max(1, interval || 5) * 1000;
+			const pollOnce = async () => {
+				if (!mountedRef.current || pollGenRef.current !== gen) return;
 				try {
 					const res = await feishuQrStatus(deviceCode);
+					if (!mountedRef.current || pollGenRef.current !== gen) return;
 					if (res.status === "confirmed") {
 						setQrState("confirmed");
 						onStateChange({ enabled: true });
-						if (qrPollRef.current) clearInterval(qrPollRef.current);
 						// Refresh settings to get new appId
-						settingsStore.load();
-					} else if (res.status === "expired") {
+						void useSettingsStore.getState().load();
+						return;
+					}
+					if (res.status === "expired") {
 						setQrState("expired");
-						if (qrPollRef.current) clearInterval(qrPollRef.current);
-					} else if (res.status === "denied") {
+						return;
+					}
+					if (res.status === "denied") {
 						setQrState("denied");
-						if (qrPollRef.current) clearInterval(qrPollRef.current);
+						return;
 					}
 				} catch {
-					// ignore poll errors
+					// ignore transient poll errors
 				}
-			}, (interval || 5) * 1000);
+				if (!mountedRef.current || pollGenRef.current !== gen) return;
+				qrPollRef.current = setTimeout(() => { void pollOnce(); }, delayMs);
+			};
+			qrPollRef.current = setTimeout(() => { void pollOnce(); }, delayMs);
 		} catch (err) {
+			if (!mountedRef.current || pollGenRef.current !== gen) return;
 			setQrState(null);
 			setQrError(err instanceof Error ? err.message : t("settings.channels.feishu.qrRegisterFailed", "扫码绑定发起失败"));
 		}
-	}, [onStateChange]);
+	}, [onStateChange, stopQrPoll, t]);
 
 	const configured = Boolean(settings.feishu?.appId) || qrState === "confirmed";
 
@@ -228,7 +252,7 @@ function FeishuChannel({ settings, state, onStateChange }: {
 			title={t("settings.channels.feishu.title")}
 			desc={t("settings.channels.feishu.desc")}
 			badge={
-				<SettingsStatusBadge tone={configured ? "success" : "neutral"} dot={configured}>
+				<SettingsStatusBadge tone={configured ? "success" : "neutral"}>
 					{configured ? t("settings.channels.feishu.configured", "已配置") : t("settings.channels.feishu.notConfigured", "未配置")}
 				</SettingsStatusBadge>
 			}
@@ -314,51 +338,76 @@ function WechatChannel({ state, onStateChange }: {
 	const [qrError, setQrError] = useState<string | null>(null);
 	const [wxConnected, setWxConnected] = useState(false);
 	const [wxBotId, setWxBotId] = useState<string | null>(null);
-	const qrPollRef = useRef<ReturnType<typeof setInterval> | null>(null);
+	const qrPollRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+	const pollGenRef = useRef(0);
+	const mountedRef = useRef(true);
+
+	const stopQrPoll = useCallback(() => {
+		pollGenRef.current += 1;
+		if (qrPollRef.current !== null) {
+			clearTimeout(qrPollRef.current);
+			qrPollRef.current = null;
+		}
+	}, []);
 
 	// Check WeChat connection status on mount
 	useEffect(() => {
+		mountedRef.current = true;
+		let cancelled = false;
 		if (state.enabled) {
 			wechatStatus().then((s) => {
+				if (cancelled || !mountedRef.current) return;
 				setWxConnected(s.connected);
 				if (s.botId) setWxBotId(s.botId);
 			}).catch(() => {});
 		}
-		return () => { if (qrPollRef.current) clearInterval(qrPollRef.current); };
-	}, [state.enabled]);
+		return () => {
+			cancelled = true;
+			mountedRef.current = false;
+			stopQrPoll();
+		};
+	}, [state.enabled, stopQrPoll]);
 
 	const startQrLogin = useCallback(async () => {
+		stopQrPoll();
+		const gen = pollGenRef.current;
 		setQrStatus("scanning");
 		setQrUrl(null);
 		setQrError(null);
-		if (qrPollRef.current) clearInterval(qrPollRef.current);
 		try {
 			const { qrId: id, qrUrl: url } = await wechatQrLogin();
+			if (!mountedRef.current || pollGenRef.current !== gen) return;
 			setQrUrl(url);
 			setQrStatus("waitingScan");
-			// Poll status every 2s
-			qrPollRef.current = setInterval(async () => {
+			const pollOnce = async () => {
+				if (!mountedRef.current || pollGenRef.current !== gen) return;
 				try {
 					const res = await wechatQrStatus(id);
-					if (res.status === "scanned") setQrStatus("scanned");
-					else if (res.status === "confirmed") {
+					if (!mountedRef.current || pollGenRef.current !== gen) return;
+					if (res.status === "scanned") {
+						setQrStatus("scanned");
+					} else if (res.status === "confirmed") {
 						setQrStatus("confirmed");
 						setWxConnected(true);
 						if (res.botId) setWxBotId(res.botId);
-						if (qrPollRef.current) clearInterval(qrPollRef.current);
+						return;
 					} else if (res.status === "expired") {
 						setQrStatus("expired");
-						if (qrPollRef.current) clearInterval(qrPollRef.current);
+						return;
 					}
 				} catch {
-					// ignore poll errors
+					// ignore transient poll errors
 				}
-			}, 2000);
+				if (!mountedRef.current || pollGenRef.current !== gen) return;
+				qrPollRef.current = setTimeout(() => { void pollOnce(); }, 2000);
+			};
+			qrPollRef.current = setTimeout(() => { void pollOnce(); }, 2000);
 		} catch (err) {
+			if (!mountedRef.current || pollGenRef.current !== gen) return;
 			setQrStatus(null);
 			setQrError(err instanceof Error ? err.message : t("settings.channels.wechat.qrLoginFailed", "微信扫码登录发起失败"));
 		}
-	}, []);
+	}, [stopQrPoll, t]);
 
 	const connected = wxConnected || qrStatus === "confirmed";
 
@@ -370,7 +419,7 @@ function WechatChannel({ state, onStateChange }: {
 			title={t("settings.channels.wechat.title")}
 			desc={t("settings.channels.wechat.desc")}
 			badge={
-				<SettingsStatusBadge tone={connected ? "success" : "neutral"} dot={connected}>
+				<SettingsStatusBadge tone={connected ? "success" : "neutral"}>
 					{connected ? t("settings.channels.wechat.connected") : t("settings.channels.wechat.disconnected")}
 				</SettingsStatusBadge>
 			}
@@ -511,7 +560,7 @@ export function ChannelsSettings({ settings }: { settings: InnoSettings }) {
 			if (bridgeToken.trim()) {
 				payload.bridge = { token: bridgeToken.trim() };
 			}
-			await settingsStore.saveChannels(payload);
+			await useSettingsStore.getState().saveChannels(payload);
 			setSaveMsg(t("settings.channels.saved"));
 			setTimeout(() => setSaveMsg(null), 3000);
 		} catch (err) {
@@ -562,17 +611,22 @@ export function ChannelsSettings({ settings }: { settings: InnoSettings }) {
 
 			{/* Bridge Token (used by QQ sidecar) */}
 			{QQ_CHANNEL_READY && qqEnabled && (
-				<div className="rounded-lg bg-[var(--inno-surface)] p-4">
-					<div className="text-xs font-medium text-[var(--inno-text)] mb-1">{t("settings.channels.bridgeToken")}</div>
-					<div className="text-xs text-[var(--inno-text-subtle)] mb-2">{t("settings.channels.bridgeTokenHint")}</div>
-					<Input
-						size="sm"
-						type="password"
-						placeholder={settings.bridge?.token ? t("settings.channels.bridgeTokenPlaceholder") ?? "" : ""}
-						value={bridgeToken}
-						onChange={(e) => setBridgeToken(e.target.value)}
-					/>
-					{settings.bridge?.token && <div className="mt-1 text-xs text-[var(--inno-text-subtle)]">({settings.bridge.token})</div>}
+				<div className="space-y-1.5">
+					<SettingsFieldTile label={t("settings.channels.bridgeToken")}>
+						<Input
+							size="sm"
+							variant="bare"
+							className="w-full"
+							type="password"
+							placeholder={settings.bridge?.token ? t("settings.channels.bridgeTokenPlaceholder") ?? "" : ""}
+							value={bridgeToken}
+							onChange={(e) => setBridgeToken(e.target.value)}
+						/>
+					</SettingsFieldTile>
+					<p className="text-xs text-inno-text-subtle">
+						{t("settings.channels.bridgeTokenHint")}
+						{settings.bridge?.token && ` (${settings.bridge.token})`}
+					</p>
 				</div>
 			)}
 

@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32">
+  <defs>
+    <linearGradient id="inno-rev-missing" x1="0" y1="0" x2=".35" y2="1">
+      <stop stop-color="#7cd3ff"/>
+      <stop offset="1" stop-color="#3a6bfd"/>
+    </linearGradient>
+  </defs>
+  <path d="M6 7Q6 3 10 3H21L28 10V25Q28 29 24 29H10Q6 29 6 25Z" fill="url(#inno-rev-missing)"/>
+  <path d="M20 3V8Q20 11 23 11H28" fill="#cdf2ff"/>
+  <path d="M12 18H22M17 13V23" stroke="#ffffff" stroke-width="2.6" stroke-linecap="round"/>
+</svg>

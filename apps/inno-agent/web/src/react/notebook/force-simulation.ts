@@ -58,7 +58,7 @@ export interface ForceSimulationOptions {
 	collideDamping: number;
 }
 
-export const DEFAULT_FORCE_OPTIONS: ForceSimulationOptions = {
+const DEFAULT_FORCE_OPTIONS: ForceSimulationOptions = {
 	repulsion: 6_600,
 	repulsionCutoff: 440,
 	// At 0.005 the layout cools before disconnected seed communities return:
@@ -81,6 +81,25 @@ const MAX_VELOCITY = 45;
 
 /** Largest node radius produced by the sizing formula in GraphView. */
 const MAX_NODE_RADIUS = 14.5;
+
+// Two numeric lookups avoid building a coordinate string for every neighbour
+// of every node, while keeping negative and arbitrarily distant cells distinct.
+function spatialBins(nodes: SimNode[], cell: number): Map<number, Map<number, number[]>> {
+	const columns = new Map<number, Map<number, number[]>>();
+	for (let i = 0; i < nodes.length; i++) {
+		const x = Math.floor(nodes[i].x / cell);
+		const y = Math.floor(nodes[i].y / cell);
+		let column = columns.get(x);
+		if (!column) {
+			column = new Map();
+			columns.set(x, column);
+		}
+		const bin = column.get(y);
+		if (bin) bin.push(i);
+		else column.set(y, [i]);
+	}
+	return columns;
+}
 
 export class ForceSimulation {
 	private nodes: SimNode[] = [];
@@ -179,34 +198,30 @@ export class ForceSimulation {
 			this.options;
 		if (collideIterations <= 0) return;
 		const cell = 2 * (MAX_NODE_RADIUS + collidePaddingX);
+		const aspect = (collidePaddingX + MAX_NODE_RADIUS) / (collidePaddingY + MAX_NODE_RADIUS);
 		for (let pass = 0; pass < collideIterations; pass++) {
-			const bins = new Map<string, number[]>();
-			for (let i = 0; i < this.nodes.length; i++) {
-				const node = this.nodes[i];
-				const key = `${Math.floor(node.x / cell)},${Math.floor(node.y / cell)}`;
-				const bin = bins.get(key);
-				if (bin) bin.push(i);
-				else bins.set(key, [i]);
-			}
+			const bins = spatialBins(this.nodes, cell);
 			for (let i = 0; i < this.nodes.length; i++) {
 				const a = this.nodes[i];
 				const bx = Math.floor(a.x / cell);
 				const by = Math.floor(a.y / cell);
 				for (let gx = bx - 1; gx <= bx + 1; gx++) {
+					const column = bins.get(gx);
+					if (!column) continue;
 					for (let gy = by - 1; gy <= by + 1; gy++) {
-						const bin = bins.get(`${gx},${gy}`);
+						const bin = column.get(gy);
 						if (!bin) continue;
 						for (const j of bin) {
 							if (j <= i) continue;
 							const b = this.nodes[j];
 							// Scale to an ellipse so a wide label clears sideways
 							// while stacked rows stay compact.
-							const aspect = (collidePaddingX + MAX_NODE_RADIUS) / (collidePaddingY + MAX_NODE_RADIUS);
 							const dx = (b.x - a.x) / aspect;
 							const dy = b.y - a.y;
 							const minDist = a.radius + b.radius + collidePaddingY;
-							let dist = Math.hypot(dx, dy);
-							if (dist >= minDist) continue;
+							const distSq = dx * dx + dy * dy;
+							if (distSq >= minDist * minDist) continue;
+							let dist = Math.sqrt(distSq);
 							let ux: number;
 							let uy: number;
 							if (dist < 0.001) {
@@ -253,22 +268,17 @@ export class ForceSimulation {
 		const { repulsion, repulsionCutoff } = this.options;
 		const cell = repulsionCutoff;
 		const cutoffSq = repulsionCutoff * repulsionCutoff;
-		const bins = new Map<string, number[]>();
-		for (let i = 0; i < this.nodes.length; i++) {
-			const node = this.nodes[i];
-			const key = `${Math.floor(node.x / cell)},${Math.floor(node.y / cell)}`;
-			const bin = bins.get(key);
-			if (bin) bin.push(i);
-			else bins.set(key, [i]);
-		}
+		const bins = spatialBins(this.nodes, cell);
 
 		for (let i = 0; i < this.nodes.length; i++) {
 			const a = this.nodes[i];
 			const bx = Math.floor(a.x / cell);
 			const by = Math.floor(a.y / cell);
 			for (let gx = bx - 1; gx <= bx + 1; gx++) {
+				const column = bins.get(gx);
+				if (!column) continue;
 				for (let gy = by - 1; gy <= by + 1; gy++) {
-					const bin = bins.get(`${gx},${gy}`);
+					const bin = column.get(gy);
 					if (!bin) continue;
 					for (const j of bin) {
 						if (j <= i) continue;

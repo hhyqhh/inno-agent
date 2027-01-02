@@ -1,10 +1,33 @@
 import { apiFetch } from "./client.js";
-import { arrayBufferToBase64 } from "./uploads.js";
 import type { SkillLibraryItem } from "../types/skills.js";
 
+export type WorkspaceSkillScope = "all" | "selected";
+
+export const WORKSPACE_ICONS = [
+	"spark",
+	"orbit",
+	"book",
+	"leaf",
+	"bloom",
+	"bolt",
+	"wave",
+	"cube",
+	"classic-calc",
+	"classic-spark",
+	"classic-plan",
+	"classic-lab",
+	"classic-read",
+	"classic-note",
+	"classic-folder",
+] as const;
+
+export type WorkspaceIconId = (typeof WORKSPACE_ICONS)[number];
+
 export interface WorkspaceConfiguration {
+	icon?: WorkspaceIconId;
 	purpose?: string;
 	skillNames?: string[];
+	skillScope?: WorkspaceSkillScope;
 	linkedWorkspaceIds?: string[];
 }
 
@@ -12,12 +35,27 @@ export interface WorkspaceMeta extends WorkspaceConfiguration {
 	id: string;
 	name: string;
 	relPath: string;
+	/** Present when this workspace is bound directly to a user-authorized local directory. */
+	externalPath?: string;
 	createdAt: string;
 	updatedAt: string;
 	isTemp: boolean;
 	sessionIds?: string[];
 	/** Read-only private skills installed under `<workspace>/.skills`. */
 	privateSkillNames?: string[];
+}
+
+export interface WorkspaceLocationInfo {
+	id: string;
+	absolutePath: string;
+	isExternal: boolean;
+	hasFiles: boolean;
+}
+
+export interface WorkspaceMigrationResult {
+	copied: number;
+	skippedConflicts: string[];
+	failed: number;
 }
 
 export type WorkspaceFileAccess = "read" | "write" | "read_write";
@@ -38,7 +76,7 @@ export interface WorkspaceSwitchPreview {
 
 export type WorkspaceSwitchFileAction = "move" | "copy" | "none";
 
-export type WorkspaceSwitchFileStatus = "moved" | "copied" | "conflict" | "missing" | "failed";
+type WorkspaceSwitchFileStatus = "moved" | "copied" | "conflict" | "missing" | "failed";
 
 export interface WorkspaceSwitchFileResult {
 	path: string;
@@ -68,6 +106,16 @@ export interface WorkspaceSwitchResult {
 export interface CreateWorkspaceInput extends WorkspaceConfiguration {
 	name?: string;
 	isTemp?: boolean;
+	externalPath?: string;
+	grantToken?: string;
+	copyFromExternal?: boolean;
+}
+
+export interface UpdateWorkspaceLocationInput {
+	externalPath: string | null;
+	grantToken?: string;
+	migrateFiles?: boolean;
+	copyFromExternal?: boolean;
 }
 
 export async function listWorkspaces(): Promise<WorkspaceMeta[]> {
@@ -83,10 +131,12 @@ export async function createWorkspace(input: CreateWorkspaceInput): Promise<Work
 
 /** Import a workspace from a .zip archive (e.g. an exported preset workspace bundle). */
 export async function importWorkspaceZip(file: File, name?: string): Promise<WorkspaceMeta> {
-	const dataBase64 = arrayBufferToBase64(await file.arrayBuffer());
-	return apiFetch<WorkspaceMeta>("/api/workspaces/import", {
+	const params = new URLSearchParams({ fileName: file.name });
+	if (name) params.set("name", name);
+	return apiFetch<WorkspaceMeta>(`/api/workspaces/import?${params.toString()}`, {
 		method: "POST",
-		body: JSON.stringify({ fileName: file.name, dataBase64, name }),
+		headers: { "Content-Type": "application/octet-stream" },
+		body: file,
 	});
 }
 
@@ -97,7 +147,24 @@ export async function updateWorkspace(id: string, input: WorkspaceConfiguration 
 	});
 }
 
-export async function generateWorkspaceDraft(description: string, workspaceId?: string, signal?: AbortSignal): Promise<Required<WorkspaceConfiguration> & {
+export async function getWorkspaceLocation(id: string): Promise<WorkspaceLocationInfo> {
+	return apiFetch<WorkspaceLocationInfo>(`/api/workspaces/${encodeURIComponent(id)}/location`);
+}
+
+export async function updateWorkspaceLocation(
+	id: string,
+	input: UpdateWorkspaceLocationInput,
+): Promise<{ workspace: WorkspaceMeta; migration?: WorkspaceMigrationResult }> {
+	return apiFetch<{ workspace: WorkspaceMeta; migration?: WorkspaceMigrationResult }>(
+		`/api/workspaces/${encodeURIComponent(id)}/location`,
+		{
+			method: "PATCH",
+			body: JSON.stringify(input),
+		},
+	);
+}
+
+export async function generateWorkspaceDraft(description: string, workspaceId?: string, signal?: AbortSignal): Promise<Pick<Required<WorkspaceConfiguration>, "purpose" | "skillNames" | "linkedWorkspaceIds"> & {
 	name: string;
 	librarySkills?: SkillLibraryItem[];
 	alternativeSkills?: SkillLibraryItem[];

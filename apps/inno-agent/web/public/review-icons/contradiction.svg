@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32">
+  <defs>
+    <linearGradient id="inno-rev-contradiction" x1="0" y1="0" x2=".35" y2="1">
+      <stop stop-color="#ffb28b"/>
+      <stop offset="1" stop-color="#ff5765"/>
+    </linearGradient>
+  </defs>
+  <rect x="3" y="3" width="19" height="24" rx="4.5" fill="#ffb4aa" transform="rotate(-12 12.5 15)"/>
+  <path d="M8 6Q8 2 12 2H21L27 8V23Q27 27 23 27H12Q8 27 8 23Z" fill="url(#inno-rev-contradiction)" stroke="#ffffff" stroke-width="1.3"/>
+  <path d="M21 2.8V6Q21 8.5 23.5 8.5H26.4" fill="#ffe8df"/>
+  <path d="M12.5 10.5H19M12.5 15H16" stroke="#ffffff" stroke-linecap="round" stroke-width="2"/>
+  <circle cx="22.6" cy="22.6" r="8" fill="#f43f52" stroke="#ffffff" stroke-width="1.6"/>
+  <path d="M22.6 18.4V22.8" stroke="#ffffff" stroke-width="2.4" stroke-linecap="round"/>
+  <circle cx="22.6" cy="26.1" r="1.3" fill="#ffffff"/>
+</svg>

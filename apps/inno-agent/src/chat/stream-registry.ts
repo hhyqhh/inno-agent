@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { logger } from "../logger.js";
 import type { ChatAttachments } from "../shared/attachments.js";
+import { incCounter } from "../telemetry/local-telemetry.js";
 
 export type StreamStatus = "queued" | "running" | "completed" | "error" | "aborted";
 
@@ -17,7 +18,7 @@ export interface StreamEventEnvelope {
 	event: ChatStreamEvent;
 }
 
-export interface StreamInputSnapshot {
+interface StreamInputSnapshot {
 	prompt: string;
 	submittedAt: string;
 	images: Array<{ mimeType: string; workspacePath: string; previewUrl?: string }>;
@@ -25,7 +26,7 @@ export interface StreamInputSnapshot {
 	attachments?: ChatAttachments;
 }
 
-export interface ActiveStreamTool {
+interface ActiveStreamTool {
 	toolCallId: string;
 	toolName: string;
 	args?: unknown;
@@ -34,7 +35,7 @@ export interface ActiveStreamTool {
 	startedAt: string;
 }
 
-export interface CompletedStreamTool extends ActiveStreamTool {
+interface CompletedStreamTool extends ActiveStreamTool {
 	result?: unknown;
 	isError: boolean;
 	finishedAt: string;
@@ -50,6 +51,37 @@ export interface StreamPersistence {
 	persisted: boolean;
 	finalMessageCount?: number;
 	finalSessionRevision?: string;
+}
+
+export interface TurnLedgerRecord {
+	turnId: string;
+	sessionId: string;
+	clientRequestId: string;
+	workspaceId: string;
+	status: StreamStatus | "interrupted";
+	createdAt: string;
+	startedAt?: string;
+	finishedAt?: string;
+	promptPreview: string;
+	pendingQuestionId?: string;
+	pendingQuestion?: PendingQuestionSnapshot;
+	terminalReason?: string;
+	persisted: boolean;
+	finalMessageCount?: number;
+	finalSessionRevision?: string;
+}
+
+/**
+ * Optional durable turn-ledger hook plugged into `StreamRegistry` by the server
+ * bootstrap (backed by `state.db`). All callbacks are best-effort so persistence
+ * errors never disrupt live SSE streaming.
+ */
+export interface TurnLedgerAdapter {
+	recordCreated(state: SessionStreamState): void;
+	recordRunning(state: SessionStreamState): void;
+	recordPendingQuestion(state: SessionStreamState): void;
+	recordFinished(state: SessionStreamState): void;
+	getLatestInterruptedForSession(sessionId: string): TurnLedgerRecord | null;
 }
 
 export function hasCompleteTurnAfterBaseline(
@@ -232,7 +264,14 @@ function reduceStreamState(state: SessionStreamState, event: ChatStreamEvent): v
 			isError: event.isError === true,
 			finishedAt: new Date().toISOString(),
 		};
-		state.completedTools = [...state.completedTools.filter((item) => item.toolCallId !== toolCallId), completed];
+		const existingIdx = state.completedTools.findIndex((item) => item.toolCallId === toolCallId);
+		if (existingIdx >= 0) {
+			state.completedTools.splice(existingIdx, 1);
+		}
+		state.completedTools.push(completed);
+		if (state.completedTools.length > MAX_COMPLETED_STREAM_TOOLS) {
+			state.completedTools.splice(0, state.completedTools.length - MAX_COMPLETED_STREAM_TOOLS);
+		}
 		return;
 	}
 	if (event.type === "question") {
@@ -253,8 +292,46 @@ function reduceStreamState(state: SessionStreamState, event: ChatStreamEvent): v
 export class StreamRegistry {
 	private readonly streamsByTurn = new Map<string, SessionStreamState>();
 	private readonly latestTurnBySession = new Map<string, string>();
-	/** Non-chat streaming runs (e.g. manual job SSE runs) holding a session. */
-	private readonly externalSessionRuns = new Map<string, string>();
+	private ledger: TurnLedgerAdapter | null = null;
+
+	setLedger(ledger: TurnLedgerAdapter | null): void {
+		this.ledger = ledger;
+	}
+
+	clearLedgerIf(expected: TurnLedgerAdapter | null): void {
+		if (expected && this.ledger === expected) {
+			this.ledger = null;
+		}
+	}
+
+	private notifyLedger(op: string, state: SessionStreamState, fn: (ledger: TurnLedgerAdapter) => void): void {
+		const ledger = this.ledger;
+		if (!ledger) return;
+		try {
+			fn(ledger);
+		} catch (error) {
+			try {
+				logger.warn({ error, op, sessionId: state.sessionId, turnId: state.turnId }, "turn ledger persistence failed");
+			} catch {
+				// Persistence telemetry must never break stream delivery.
+			}
+		}
+	}
+
+	getLatestInterrupted(sessionId: string): TurnLedgerRecord | null {
+		const ledger = this.ledger;
+		if (!ledger) return null;
+		try {
+			return ledger.getLatestInterruptedForSession(sessionId);
+		} catch (error) {
+			try {
+				logger.warn({ error, sessionId }, "turn ledger lookup failed");
+			} catch {
+				// Best effort.
+			}
+			return null;
+		}
+	}
 
 	createTurn(input: CreateTurnInput): SessionStreamState {
 		if (this.hasActiveSessionWork(input.sessionId)) throw new Error("active_turn_exists");
@@ -275,6 +352,8 @@ export class StreamRegistry {
 		};
 		this.streamsByTurn.set(state.turnId, state);
 		this.latestTurnBySession.set(state.sessionId, state.turnId);
+		incCounter("inno_turns_started_total");
+		this.notifyLedger("create", state, (ledger) => ledger.recordCreated(state));
 		return state;
 	}
 
@@ -290,22 +369,9 @@ export class StreamRegistry {
 		return state && ACTIVE_STATUSES.has(state.status) ? state : undefined;
 	}
 
-	/** True when either a chat stream turn or a manual job stream is active for this session. */
+	/** True when a tracked turn is active (queued or running) for this session. */
 	hasActiveSessionWork(sessionId: string): boolean {
-		return Boolean(this.getActiveForSession(sessionId)) || this.externalSessionRuns.has(sessionId);
-	}
-
-	/** Reserve a session for an external streaming run (e.g. POST /api/jobs/:id/run/stream). */
-	acquireSessionRun(sessionId: string, runId: string): boolean {
-		if (this.hasActiveSessionWork(sessionId)) return false;
-		this.externalSessionRuns.set(sessionId, runId);
-		return true;
-	}
-
-	releaseSessionRun(sessionId: string, runId: string): void {
-		if (this.externalSessionRuns.get(sessionId) === runId) {
-			this.externalSessionRuns.delete(sessionId);
-		}
+		return Boolean(this.getActiveForSession(sessionId));
 	}
 
 	getActiveForWorkspace(workspaceId: string): SessionStreamState | undefined {
@@ -331,6 +397,24 @@ export class StreamRegistry {
 		return completed;
 	}
 
+	/**
+	 * List sessions whose latest in-memory turn ended abnormally, excluding
+	 * explicit user cancellations where `cancelRequested` is true.
+	 */
+	listUnfinished(): Array<{ sessionId: string; turnId: string; status: "error" | "aborted" }> {
+		const unfinished: Array<{ sessionId: string; turnId: string; status: "error" | "aborted" }> = [];
+		for (const [sessionId, turnId] of this.latestTurnBySession) {
+			const state = this.streamsByTurn.get(turnId);
+			if (!state) continue;
+			if (state.status === "error") {
+				unfinished.push({ sessionId, turnId, status: "error" });
+			} else if (state.status === "aborted" && !state.cancelRequested) {
+				unfinished.push({ sessionId, turnId, status: "aborted" });
+			}
+		}
+		return unfinished;
+	}
+
 	publishStreamEvent(state: SessionStreamState, event: ChatStreamEvent): StreamEventEnvelope {
 		if (TERMINAL_TYPES.has(event.type)) throw new Error(`terminal event ${event.type} must use finishTurn()`);
 		if (state.terminalEventPublished) throw new Error("cannot publish after terminal event");
@@ -347,8 +431,16 @@ export class StreamRegistry {
 		} else if (state.status !== "running") {
 			throw new Error(`cannot publish ${event.type} while stream is ${state.status}`);
 		}
+		const prevStatus = state.status;
+		const prevQuestionId = state.pendingQuestion?.questionId;
 		const compacted = compactEvent(event);
 		reduceStreamState(state, compacted);
+		if (prevStatus !== "running" && state.status === "running") {
+			this.notifyLedger("running", state, (ledger) => ledger.recordRunning(state));
+		}
+		if (state.pendingQuestion?.questionId !== prevQuestionId) {
+			this.notifyLedger("pending_question", state, (ledger) => ledger.recordPendingQuestion(state));
+		}
 		const envelope: StreamEventEnvelope = {
 			eventId: ++state.lastEventId,
 			sessionId: state.sessionId,
@@ -396,6 +488,8 @@ export class StreamRegistry {
 			event: terminalEvent,
 		};
 		state.history.push(envelope);
+		incCounter(`inno_turns_${status}_total`);
+		this.notifyLedger("finish", state, (ledger) => ledger.recordFinished(state));
 		for (const subscriber of [...state.subscribers]) notifySubscriber(state, subscriber, envelope);
 		state.subscribers.clear();
 		this.scheduleExpiredTurnCleanup();
@@ -424,12 +518,16 @@ export class StreamRegistry {
 		// JS execution is single-threaded: replay and registration are atomic with
 		// respect to publishStreamEvent(), so no event can fall into a gap here.
 		let healthy = true;
+		let replayed = 0;
 		for (const event of state.history) {
-			if (event.eventId > after && !notifySubscriber(state, subscriber, event)) {
+			if (event.eventId <= after) continue;
+			if (!notifySubscriber(state, subscriber, unseenSuffix(event, after))) {
 				healthy = false;
 				break;
 			}
+			replayed += 1;
 		}
+		if (replayed > 0) incCounter("inno_stream_replay_events_total", replayed);
 		if (healthy && !state.terminalEventPublished) state.subscribers.add(subscriber);
 		return () => state.subscribers.delete(subscriber);
 	}
@@ -461,7 +559,10 @@ export class StreamRegistry {
 			const finishedAt = Date.parse(state.finishedAt ?? "");
 			if (!Number.isFinite(finishedAt) || now - finishedAt < ttlMs) continue;
 			this.streamsByTurn.delete(turnId);
-			if (this.latestTurnBySession.get(state.sessionId) === turnId) this.latestTurnBySession.delete(state.sessionId);
+			if (this.latestTurnBySession.get(state.sessionId) === turnId) {
+				this.latestTurnBySession.delete(state.sessionId);
+				disableGenerativeUiSessions.delete(state.sessionId);
+			}
 			removed++;
 		}
 		return removed;
@@ -469,6 +570,41 @@ export class StreamRegistry {
 }
 
 export const streamRegistry = new StreamRegistry();
+
+// Single-turn opt-out flags for automatic plain-Markdown fallback retries when
+// an OpenUI card fails fatally on the previous turn. Keyed by sessionId (which
+// is mutually exclusive per active turn in `chat-stream.ts`).
+const MAX_DISABLE_GENUI_SESSIONS = 256;
+const disableGenerativeUiSessions = new Set<string>();
+// Each entry stores the UTF-16 end offset for one consecutive original event.
+// Keep boundaries private so reconnects can slice a block without changing wire format.
+const mergedEnds = new WeakMap<StreamEventEnvelope, number[]>();
+
+function unseenSuffix(envelope: StreamEventEnvelope, after: number): StreamEventEnvelope {
+	const ends = mergedEnds.get(envelope);
+	if (!ends) return envelope;
+	const index = after - (envelope.eventId - ends.length + 1);
+	if (index < 0) return envelope;
+	const field = MERGEABLE_DELTA_FIELDS[envelope.event.type];
+	const value = envelope.event[field] as string;
+	return { ...envelope, event: { ...envelope.event, [field]: value.slice(ends[index]) } };
+}
+
+export function markDisableGenerativeUi(sessionId: string): void {
+	if (disableGenerativeUiSessions.size >= MAX_DISABLE_GENUI_SESSIONS) {
+		const oldest = disableGenerativeUiSessions.values().next().value;
+		if (oldest !== undefined) disableGenerativeUiSessions.delete(oldest);
+	}
+	disableGenerativeUiSessions.add(sessionId);
+}
+
+export function consumeDisableGenerativeUi(sessionId: string): boolean {
+	return disableGenerativeUiSessions.delete(sessionId);
+}
+
+export function clearDisableGenerativeUi(sessionId: string): void {
+	disableGenerativeUiSessions.delete(sessionId);
+}
 
 /**
  * Locate the final assistant message belonging to the turn that started after
@@ -492,20 +628,32 @@ export function resolveTurnAssistantIndex(
 	return safeBaseline + 1;
 }
 
+const MAX_COMPLETED_STREAM_TOOLS = 200;
 const MAX_STREAM_HISTORY_EVENTS = 8_000;
+// Hysteresis target gives 2,000 events of headroom after trimming so long streams
+// do not trigger an O(8,000) rescan on every subsequent event.
+const TRIM_TARGET_STREAM_HISTORY_EVENTS = 6_000;
 // Keep a raw tail window unmerged so recent reconnect cursors (`after`) never
 // land inside a coalesced delta block and replay already-applied text.
 const PRESERVE_RAW_TAIL_EVENTS = 1_000;
 const MERGEABLE_DELTA_FIELDS: Record<string, string> = {
 	text_delta: "delta",
 	thinking_delta: "delta",
+	tool_call_delta: "argsDelta",
 };
 
 /**
  * Keep per-turn event history bounded on very long streaming turns by
- * coalescing runs of consecutive same-contentIndex text/thinking deltas in the
- * older prefix (leaving a raw tail intact for `after` replay cursors) and
- * trimming oldest entries if needed.
+ * coalescing runs of consecutive same-contentIndex text/thinking deltas and
+ * same-toolCallId tool argument deltas in the older prefix (leaving a raw tail
+ * intact for `after` replay cursors) and trimming oldest entries if needed.
+ *
+ * Tool argument deltas matter most here: one large `office_create_document`
+ * call can stream tens of thousands of chunks, and without coalescing it
+ * pushes the head of the turn (including the `ask_user_question` step an
+ * answered question card anchors to) out of the bounded history. When the
+ * compacted history is still too large, drop old merged delta blocks before
+ * any structural envelope so those steps can never be evicted.
  */
 function trimStreamHistory(state: SessionStreamState): void {
 	if (state.history.length <= MAX_STREAM_HISTORY_EVENTS) return;
@@ -515,15 +663,24 @@ function trimStreamHistory(state: SessionStreamState): void {
 		const item = state.history[i];
 		const field = MERGEABLE_DELTA_FIELDS[item.event.type];
 		const prev = compacted[compacted.length - 1];
+		const prevField = prev ? MERGEABLE_DELTA_FIELDS[prev.event.type] : undefined;
 		if (
-			field && prev && prev.event.type === item.event.type
+			field && prev && prev.event.type === item.event.type && prevField === field
+			&& prev.eventId + 1 === item.eventId && !mergedEnds.has(item)
+			&& (mergedEnds.get(prev)?.length ?? 1) < MAX_STREAM_HISTORY_EVENTS
 			&& prev.event.contentIndex === item.event.contentIndex
-			&& typeof prev.event[field] === "string"
+			&& (item.event.type !== "tool_call_delta" || (prev.event as { toolCallId?: string }).toolCallId === (item.event as { toolCallId?: string }).toolCallId)
+			&& typeof prev.event[prevField] === "string"
 			&& typeof item.event[field] === "string"
 		) {
-			prev.eventId = item.eventId;
-			prev.occurredAt = item.occurredAt;
-			prev.event = { ...prev.event, [field]: (prev.event[field] as string) + (item.event[field] as string) };
+			const prefix = prev.event[prevField] as string;
+			const ends = mergedEnds.get(prev) ?? [prefix.length];
+			const value = prefix + (item.event[field] as string);
+			ends.push(value.length);
+			// A live subscriber may still hold the original envelope.
+			const merged = { ...item, event: { ...prev.event, [field]: value } };
+			mergedEnds.set(merged, ends);
+			compacted[compacted.length - 1] = merged;
 			continue;
 		}
 		compacted.push(item);
@@ -531,8 +688,18 @@ function trimStreamHistory(state: SessionStreamState): void {
 	for (let i = splitAt; i < state.history.length; i++) {
 		compacted.push(state.history[i]);
 	}
-	if (compacted.length > MAX_STREAM_HISTORY_EVENTS) {
-		state.history = compacted.slice(-MAX_STREAM_HISTORY_EVENTS);
+	if (compacted.length > TRIM_TARGET_STREAM_HISTORY_EVENTS) {
+		const overflow = compacted.length - TRIM_TARGET_STREAM_HISTORY_EVENTS;
+		const prefixEnd = Math.max(0, compacted.length - PRESERVE_RAW_TAIL_EVENTS);
+		const dropped = new Set<number>();
+		for (let i = 0; i < prefixEnd && dropped.size < overflow; i++) {
+			const type = compacted[i]!.event.type;
+			if (MERGEABLE_DELTA_FIELDS[type]) dropped.add(i);
+		}
+		const trimmed = dropped.size > 0 ? compacted.filter((_, index) => !dropped.has(index)) : compacted;
+		state.history = trimmed.length > TRIM_TARGET_STREAM_HISTORY_EVENTS
+			? trimmed.slice(-TRIM_TARGET_STREAM_HISTORY_EVENTS)
+			: trimmed;
 	} else {
 		state.history = compacted;
 	}

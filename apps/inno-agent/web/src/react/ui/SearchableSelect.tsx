@@ -1,5 +1,7 @@
+import { Command } from "cmdk";
 import { Check, Search, X } from "lucide-react";
-import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactElement, type ReactNode, type RefObject } from "react";
+import { useEffect, useRef, useState, type ReactElement, type ReactNode, type RefObject } from "react";
+import { cn } from "./cn.js";
 import { Popover, PopoverContent, PopoverTrigger } from "./Popover.js";
 import { MenuOption } from "./Menu.js";
 import { Separator } from "./Separator.js";
@@ -22,7 +24,7 @@ export interface SearchableSelectSection {
 	options: readonly SearchableSelectOption[];
 }
 
-export interface SearchableSelectAction {
+interface SearchableSelectAction {
 	id: string;
 	label: ReactNode;
 	icon?: ReactNode;
@@ -60,10 +62,18 @@ interface SearchableSelectProps {
 	collisionPadding?: number;
 }
 
+function filterOption(_value: string, search: string, keywords?: string[]): number {
+	const normalized = search.trim().toLocaleLowerCase();
+	if (!normalized) return 1;
+	const searchable = (keywords ?? []).join(" ").toLocaleLowerCase();
+	return searchable.includes(normalized) ? 1 : 0;
+}
+
 /**
- * Standard searchable single-choice panel. Search, filtering, listbox states,
- * keyboard movement, selected marks and footer actions stay consistent while
- * callers provide only the options and their product-specific actions.
+ * Standard searchable single-choice panel backed by `cmdk` inside a Radix
+ * Popover. Search filtering, listbox ARIA, keyboard movement, scroll-into-view,
+ * selected marks, and footer actions stay consistent while callers provide only
+ * options and product-specific actions.
  */
 export function SearchableSelect({
 	trigger,
@@ -91,59 +101,25 @@ export function SearchableSelect({
 	sideOffset = 6,
 	collisionPadding = 8,
 }: SearchableSelectProps) {
-	const generatedId = useId();
-	const searchId = `${generatedId}-search`;
-	const listboxId = `${generatedId}-listbox`;
 	const searchRef = useRef<HTMLInputElement>(null);
-	const listboxRef = useRef<HTMLDivElement>(null);
 	const [internalOpen, setInternalOpen] = useState(false);
 	const [query, setQuery] = useState("");
-	const [activeValue, setActiveValue] = useState<string | null>(null);
 	const isControlled = open !== undefined;
 	const isOpen = isControlled ? open : internalOpen;
-
-	const filteredSections = useMemo(() => {
-		const normalized = query.trim().toLocaleLowerCase();
-		return sections
-			.map((section) => ({
-				...section,
-				options: section.options.filter((option) => {
-					if (!normalized) return true;
-					const searchable = `${option.label} ${option.searchText ?? ""}`.toLocaleLowerCase();
-					return searchable.includes(normalized);
-				}),
-			}))
-			.filter((section) => section.options.length > 0);
-	}, [query, sections]);
-	const filteredOptions = useMemo(() => filteredSections.flatMap((section) => section.options), [filteredSections]);
-	const activeIndex = filteredOptions.findIndex((option) => option.value === activeValue);
-	const hasResults = filteredOptions.length > 0;
 	const hasCustomContent = customContent !== undefined && customContent !== null;
+	const nonEmptySections = sections.filter((section) => section.options.length > 0);
 
 	useEffect(() => {
 		if (isOpen && hasCustomContent) initialFocusRef?.current?.focus();
 	}, [hasCustomContent, initialFocusRef, isOpen]);
 
-	const keepOptionVisible = (index: number) => {
-		const listbox = listboxRef.current;
-		const option = document.getElementById(`${listboxId}-option-${index}`);
-		if (!listbox || !option) return;
-
-		const listboxRect = listbox.getBoundingClientRect();
-		const optionRect = option.getBoundingClientRect();
-		if (optionRect.top < listboxRect.top) {
-			listbox.scrollTop -= listboxRect.top - optionRect.top;
-		} else if (optionRect.bottom > listboxRect.bottom) {
-			listbox.scrollTop += optionRect.bottom - listboxRect.bottom;
-		}
-	};
+	useEffect(() => {
+		if (!isOpen) setQuery("");
+	}, [isOpen]);
 
 	const changeOpen = (nextOpen: boolean) => {
 		if (!isControlled) setInternalOpen(nextOpen);
-		if (!nextOpen) {
-			setQuery("");
-			setActiveValue(null);
-		}
+		if (!nextOpen) setQuery("");
 		onOpenChange?.(nextOpen);
 	};
 
@@ -151,37 +127,6 @@ export function SearchableSelect({
 		if (option.disabled) return;
 		onValueChange(option.value);
 		changeOpen(false);
-	};
-
-	const moveActive = (direction: 1 | -1) => {
-		if (filteredOptions.length === 0) return;
-		let candidate = activeIndex < 0
-			? (direction === 1 ? 0 : filteredOptions.length - 1)
-			: (activeIndex + direction + filteredOptions.length) % filteredOptions.length;
-		for (let count = 0; count < filteredOptions.length; count += 1) {
-			if (!filteredOptions[candidate]?.disabled) {
-				keepOptionVisible(candidate);
-				setActiveValue(filteredOptions[candidate].value);
-				return;
-			}
-			candidate = (candidate + direction + filteredOptions.length) % filteredOptions.length;
-		}
-	};
-
-	const handleSearchKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
-		if (event.key === "ArrowDown") {
-			event.preventDefault();
-			moveActive(1);
-		} else if (event.key === "ArrowUp") {
-			event.preventDefault();
-			moveActive(-1);
-		} else if (event.key === "Enter" && hasResults) {
-			event.preventDefault();
-			const option = activeIndex >= 0
-				? filteredOptions[activeIndex]
-				: filteredOptions.find((candidate) => !candidate.disabled);
-			if (option) choose(option);
-		}
 	};
 
 	return (
@@ -197,7 +142,12 @@ export function SearchableSelect({
 				sideOffset={sideOffset}
 				collisionPadding={collisionPadding}
 				aria-label={ariaLabel}
-				className={`inno-ui-searchable-select${contentClassName ? ` ${contentClassName}` : ""}`}
+				className={cn(
+					"inno-ui-searchable-select flex w-[min(320px,calc(100vw-16px))] min-w-[min(280px,calc(100vw-16px))]",
+					"max-h-[min(var(--radix-popover-content-available-height,420px),calc(100dvh-16px))] min-h-0",
+					"flex-col gap-1.5 overflow-hidden p-[7px] [transform-origin:var(--radix-popover-content-transform-origin,center)]",
+					contentClassName,
+				)}
 				onOpenAutoFocus={(event) => {
 					const target = initialFocusRef?.current ?? searchRef.current;
 					if (target) {
@@ -207,34 +157,36 @@ export function SearchableSelect({
 				}}
 			>
 				{customContent ?? (
-					<>
-						<div className={`inno-ui-searchable-select-search${searchClassName ? ` ${searchClassName}` : ""}`}>
+					<Command
+						label={ariaLabel}
+						loop
+						filter={filterOption}
+						className="inno-ui-searchable-select-command flex min-h-0 flex-auto flex-col gap-1.5"
+					>
+						<div
+							className={cn(
+								"inno-ui-searchable-select-search flex flex-none h-[32px] items-center gap-[7px] px-2",
+								"border border-transparent rounded-lg bg-inno-surface-muted text-inno-text-subtle",
+								"focus-within:border-inno-border-strong focus-within:shadow-none",
+								searchClassName,
+							)}
+						>
 							<Search size={14} aria-hidden="true" />
-							<input
+							<Command.Input
 								ref={searchRef}
-								id={searchId}
-								role="combobox"
-								aria-label={searchPlaceholder}
-								aria-autocomplete="list"
-								aria-expanded={isOpen}
-								aria-controls={listboxId}
-								aria-activedescendant={activeIndex >= 0 ? `${listboxId}-option-${activeIndex}` : undefined}
 								value={query}
+								onValueChange={setQuery}
 								placeholder={searchPlaceholder}
-								onChange={(event) => {
-									setQuery(event.target.value);
-									setActiveValue(null);
-								}}
-								onKeyDown={handleSearchKeyDown}
+								aria-label={searchPlaceholder}
+								className="w-full min-w-0 flex-auto border-0 outline-none bg-transparent text-inno-text text-xs placeholder:text-inno-text-subtle focus:outline-none focus:shadow-none focus-visible:outline-none focus-visible:shadow-none"
 							/>
 							{query ? (
 								<button
 									type="button"
-									className="inno-ui-searchable-select-clear"
+									className="inno-ui-searchable-select-clear inline-flex w-5 h-5 flex-none items-center justify-center p-0 border-0 rounded-md bg-transparent text-inno-text-subtle cursor-pointer hover:bg-inno-surface hover:text-inno-text"
 									aria-label={clearSearchLabel}
 									onClick={() => {
 										setQuery("");
-										setActiveValue(null);
 										searchRef.current?.focus();
 									}}
 								>
@@ -242,73 +194,88 @@ export function SearchableSelect({
 								</button>
 							) : null}
 						</div>
-						<div
-							id={listboxId}
-							role="listbox"
+						<Command.List
 							aria-label={ariaLabel}
-							ref={listboxRef}
-							className="inno-ui-searchable-select-list"
+							className="inno-ui-searchable-select-list inno-stable-scroll flex min-h-0 flex-auto flex-col gap-0.5 overflow-x-hidden overflow-y-auto [&>div]:w-full [&>div]:min-w-0"
 							style={{ maxHeight: maxListHeight }}
 						>
-							{filteredSections.length ? filteredSections.map((section, sectionIndex) => (
-								<div key={section.id} role={section.label ? "group" : undefined} aria-label={section.label}>
-									{sectionIndex > 0 ? <Separator decorative={false} className="inno-ui-searchable-select-separator" /> : null}
-									{section.label ? <div className="inno-ui-searchable-select-group-label">{section.label}</div> : null}
-									{section.options.map((option) => {
-										const optionIndex = filteredOptions.findIndex((candidate) => candidate.value === option.value);
-										const selected = option.value === value;
-										const active = option.value === activeValue;
-										const optionId = `${listboxId}-option-${optionIndex}`;
-										return (
-												<MenuOption
+							<Command.Empty className="inno-ui-searchable-select-empty px-2 py-[18px] text-inno-text-subtle text-xs text-center">{emptyMessage}</Command.Empty>
+							{nonEmptySections.map((section, sectionIndex) => (
+								<div key={section.id} className="inno-ui-searchable-select-section w-full min-w-0">
+									{sectionIndex > 0 ? <Command.Separator className="inno-ui-separator inno-ui-searchable-select-separator flex-none h-px w-full bg-inno-border mx-0.5 my-1" /> : null}
+									<Command.Group
+										heading={section.label}
+										className="inno-ui-searchable-select-group [&_[cmdk-group-items]]:w-full [&_[cmdk-group-items]]:min-w-0 [&_[cmdk-group-items]]:flex [&_[cmdk-group-items]]:flex-col [&_[cmdk-group-items]]:gap-0.5 [&_[cmdk-group-heading]]:px-2 [&_[cmdk-group-heading]]:pt-[5px] [&_[cmdk-group-heading]]:pb-[3px] [&_[cmdk-group-heading]]:text-inno-text-subtle [&_[cmdk-group-heading]]:text-inno-micro [&_[cmdk-group-heading]]:font-medium"
+									>
+										{section.options.map((option) => {
+											const selected = option.value === value;
+											const keywords = option.searchText ? [option.label, option.searchText] : [option.label];
+											return (
+												<Command.Item
 													key={option.value}
-													id={optionId}
-													tabIndex={-1}
-													role="option"
-													aria-selected={selected}
-													aria-disabled={option.disabled || undefined}
+													value={option.value}
+													keywords={keywords}
 													disabled={option.disabled}
-													data-active={active || undefined}
-													data-selected={selected || undefined}
-													className={`inno-ui-searchable-select-option${optionClassName ? ` ${optionClassName}` : ""}${option.className ? ` ${option.className}` : ""}`}
+													data-checked={selected || undefined}
+													className={cn(
+														"inno-menu-option inno-ui-searchable-select-option",
+														"flex w-full min-w-0 items-center gap-[9px] min-h-[34px] flex-none border-0 rounded-lg bg-transparent",
+														"px-2.5 py-1.5 text-inno-text text-inno-caption font-normal leading-[1.4] text-left cursor-pointer outline-none",
+														"transition-[background-color,color] duration-[var(--inno-dur-ui)] ease-inno-out",
+														"data-[disabled=true]:opacity-45 data-[disabled=true]:cursor-not-allowed",
+														"aria-[disabled=true]:opacity-45 aria-[disabled=true]:cursor-not-allowed",
+														"[&:hover:not([aria-disabled=true]):not([data-disabled=true])]:bg-inno-surface-muted",
+														"[&[data-selected=true]:not([aria-disabled=true]):not([data-disabled=true])]:bg-inno-surface-muted",
+														"data-[checked=true]:bg-transparent data-[checked=true]:text-inno-text",
+														"[&[data-checked=true]:hover:not([aria-disabled=true]):not([data-disabled=true])]:bg-inno-surface-muted",
+														"[&[data-checked=true][data-selected=true]:not([aria-disabled=true]):not([data-disabled=true])]:bg-inno-surface-muted",
+														optionClassName,
+														option.className,
+													)}
 													title={option.title ?? (typeof option.description === "string" ? option.description : undefined)}
-													onClick={() => choose(option)}
-											>
-												{option.icon ? <span className="inno-ui-searchable-select-icon" aria-hidden="true">{option.icon}</span> : null}
-												<span className="inno-ui-searchable-select-copy">
-													<span className="inno-ui-searchable-select-label">{option.label}</span>
-													{option.description ? <span className="inno-ui-searchable-select-description">{option.description}</span> : null}
-												</span>
-													{selected ? <Check size={15} className="inno-ui-searchable-select-check" aria-hidden="true" /> : null}
-												</MenuOption>
-										);
-									})}
+													onSelect={() => choose(option)}
+												>
+													{option.icon ? <span className="inno-ui-searchable-select-icon inline-flex w-4 h-[18px] flex-none items-center justify-center text-inno-text-subtle" aria-hidden="true">{option.icon}</span> : null}
+													<span className="inno-ui-searchable-select-copy flex min-w-0 flex-auto flex-col gap-px">
+														<span className="inno-ui-searchable-select-label min-w-0 overflow-hidden font-normal text-ellipsis whitespace-nowrap">{option.label}</span>
+														{option.description ? <span className="inno-ui-searchable-select-description min-w-0 overflow-hidden text-inno-text-subtle text-inno-micro leading-[1.35] text-ellipsis whitespace-nowrap">{option.description}</span> : null}
+													</span>
+													{selected ? <Check size={15} className="inno-ui-searchable-select-check flex-none text-inno-text-muted" aria-hidden="true" /> : null}
+												</Command.Item>
+											);
+										})}
+									</Command.Group>
 								</div>
-							)) : <div className="inno-ui-searchable-select-empty">{emptyMessage}</div>}
-						</div>
+							))}
+						</Command.List>
 						{actions.length ? (
-							<div className="inno-ui-searchable-select-actions">
-								<Separator decorative={false} className="inno-ui-searchable-select-actions-separator" />
+							<div className="inno-ui-searchable-select-actions flex flex-none flex-col gap-0.5 pt-0">
+								<Separator decorative={false} className="inno-ui-searchable-select-actions-separator mb-[3px]" />
 								{actions.map((action) => (
 									<MenuOption
 										key={action.id}
 										aria-pressed={action.selected}
 										data-selected={action.selected || undefined}
-										className={`inno-ui-searchable-select-action${actionClassName ? ` ${actionClassName}` : ""}`}
+										className={cn(
+											"inno-ui-searchable-select-action min-h-[34px] flex-none px-2.5 py-1.5 gap-[9px] text-inno-caption font-normal leading-[1.4]",
+											"enabled:hover:bg-inno-surface-muted",
+											"data-[selected=true]:bg-transparent data-[selected=true]:text-inno-text data-[selected=true]:enabled:hover:bg-inno-surface-muted",
+											actionClassName,
+										)}
 										disabled={action.disabled}
 										onClick={() => {
 											action.onSelect();
 											if (action.closeOnSelect !== false) changeOpen(false);
 										}}
 									>
-										{action.icon ? <span className="inno-ui-searchable-select-icon" aria-hidden="true">{action.icon}</span> : null}
-										<span className="inno-ui-searchable-select-label">{action.label}</span>
-										{action.selected ? <Check size={15} className="inno-ui-searchable-select-check" aria-hidden="true" /> : null}
+										{action.icon ? <span className="inno-ui-searchable-select-icon inline-flex w-4 h-[18px] flex-none items-center justify-center text-inno-text-subtle" aria-hidden="true">{action.icon}</span> : null}
+										<span className="inno-ui-searchable-select-label min-w-0 flex-auto overflow-hidden font-normal text-ellipsis whitespace-nowrap">{action.label}</span>
+										{action.selected ? <Check size={15} className="inno-ui-searchable-select-check flex-none text-inno-text-muted" aria-hidden="true" /> : null}
 									</MenuOption>
 								))}
 							</div>
 						) : null}
-					</>
+					</Command>
 				)}
 			</PopoverContent>
 		</Popover>

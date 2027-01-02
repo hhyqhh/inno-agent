@@ -1,7 +1,7 @@
-import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { appStore } from "../../stores/app-store.js";
-import { pluginsStore } from "../../stores/plugins-store.js";
+import { useAppStore } from "../../stores/app-store.js";
+import { usePluginsStore } from "../../stores/plugins-store.js";
 import type { PluginDescriptor } from "../../types/plugins.js";
 import type { WorkspaceFileDetail } from "../../types/workspace.js";
 import { renderWithTooltipProvider as render } from "../test-utils.js";
@@ -29,6 +29,7 @@ const singleInstances: Array<{
 	opts: Record<string, unknown>;
 }> = [];
 
+let initialZoom = 1;
 let nextScrollLoadImpl: ((url: string) => Promise<void>) | null = null;
 
 vi.mock("./ooxml-preview-utils.js", () => ({
@@ -55,7 +56,7 @@ vi.mock("@silurus/ooxml/pptx", () => ({
 			zoomOut: vi.fn(),
 			setScale: vi.fn(),
 			fitWidth: vi.fn(),
-			getScale: vi.fn(() => 1),
+			getScale: vi.fn(() => initialZoom),
 		};
 		scrollInstances.push(inst);
 		return inst;
@@ -86,7 +87,7 @@ vi.mock("@silurus/ooxml/pptx", () => ({
 			zoomIn: vi.fn().mockResolvedValue(undefined),
 			zoomOut: vi.fn().mockResolvedValue(undefined),
 			setScale: vi.fn().mockResolvedValue(undefined),
-			fitWidth: vi.fn().mockResolvedValue(undefined),
+			fitWidth: vi.fn(async () => { expect(opts.zoomMax).toBe(1); }),
 		};
 		singleInstances.push(inst);
 		return inst;
@@ -112,12 +113,13 @@ const pptxFile: WorkspaceFileDetail = {
 const pdfStreamUrl = "/api/workspace/word-preview?path=deck.pptx&v=v1";
 
 function setOfficePluginStatus(status: "available" | "missing") {
-	pluginsStore.hasLoaded = true;
-	pluginsStore.isLoading = false;
-	pluginsStore.officeInstallProgress = null;
-	pluginsStore.pendingFocusPluginId = null;
-	pluginsStore.pendingAutoInstallOffice = false;
-	pluginsStore.plugins = [
+	usePluginsStore.setState({
+		hasLoaded: true,
+		isLoading: false,
+		officeInstallProgress: null,
+		pendingFocusPluginId: null,
+		pendingAutoInstallOffice: false,
+		plugins: [
 		{
 			id: "office-engine",
 			category: "office",
@@ -134,14 +136,16 @@ function setOfficePluginStatus(status: "available" | "missing") {
 				},
 			},
 		} as unknown as PluginDescriptor,
-	];
+	],
+	});
 }
 
 beforeEach(() => {
 	scrollInstances.length = 0;
+	initialZoom = 1;
 	singleInstances.length = 0;
 	nextScrollLoadImpl = null;
-	appStore.setPage("chat", "none");
+	useAppStore.getState().setPage("chat", "none");
 	setOfficePluginStatus("available");
 	vi.stubGlobal("fetch", vi.fn((url: string) => {
 		if (String(url).includes("/api/workspace/word-preview")) {
@@ -173,6 +177,41 @@ describe("PPTX preview (@silurus/ooxml + legacy SVG fallback)", () => {
 		expect(scrollInstances[0].opts.progressiveLayout).toBe(false);
 		expect(scrollInstances[0].opts.overscan).toBe(4);
 		expect(fetch).not.toHaveBeenCalled();
+	});
+
+	it("caps the native 157% fit on wide presentations without a manual zoom limit", async () => {
+		initialZoom = 1.57;
+		const { container } = render(<PptxPreview file={pptxFile} />);
+		Object.defineProperty(container.querySelector(".inno-ooxml-host")!, "clientWidth", { value: 1600 });
+		await waitFor(() => expect(scrollInstances[0].setScale).toHaveBeenCalledWith(1));
+		expect(scrollInstances[0].opts.zoomMax).toBeUndefined();
+		expect(scrollInstances[0].opts.enableTextSelection).toBe(true);
+	});
+
+	it("refits a single slide opened in a narrow pane and preserves manual zoom", async () => {
+		let resize = () => {};
+		vi.stubGlobal("ResizeObserver", class {
+			constructor(private callback: () => void) {}
+			observe(el: Element) { if (el.classList.contains("inno-ooxml-single-stage")) resize = this.callback; }
+			unobserve() {}
+			disconnect() {}
+		});
+		const { container } = render(<PptxPreview file={pptxFile} />);
+		await screen.findByText("/ 12");
+		fireEvent.pointerDown(screen.getByRole("button", { name: "preview.pptxScrollView" }));
+		fireEvent.click(await screen.findByRole("menuitemradio", { name: /preview\.pptxSingleView/ }));
+		await waitFor(() => expect(singleInstances[0].fitWidth).toHaveBeenCalledOnce());
+		const single = singleInstances[0];
+		expect(single.opts.zoomMax).toBe(4);
+		const host = container.querySelector<HTMLElement>(".inno-ooxml-single-stage")!;
+		let width = 1500;
+		Object.defineProperty(host, "clientWidth", { get: () => width });
+		await act(async () => resize());
+		await waitFor(() => expect(single.fitWidth).toHaveBeenCalledTimes(2));
+		fireEvent.click(screen.getByRole("button", { name: "preview.zoomIn" }));
+		width = 900;
+		await act(async () => resize());
+		expect(single.fitWidth).toHaveBeenCalledTimes(2);
 	});
 
 	it("toggles between continuous scroll and single-slide mode (and back) without DOM removeChild errors", async () => {
@@ -213,9 +252,9 @@ describe("PPTX preview (@silurus/ooxml + legacy SVG fallback)", () => {
 		await waitFor(() => expect(screen.getByText("/ 12")).toBeTruthy());
 		fireEvent.pointerDown(screen.getByRole("button", { name: "preview.pptxScrollView" }));
 		fireEvent.click(await screen.findByRole("menuitemradio", { name: /preview\.wordPdfView/ }));
-		expect(appStore.page).toBe("plugins");
-		expect(pluginsStore.pendingFocusPluginId).toBe("office-engine");
-		expect(pluginsStore.pendingAutoInstallOffice).toBe(true);
+		expect(useAppStore.getState().page).toBe("plugins");
+		expect(usePluginsStore.getState().pendingFocusPluginId).toBe("office-engine");
+		expect(usePluginsStore.getState().pendingAutoInstallOffice).toBe(true);
 	});
 
 	it("falls back to legacy Python SVG endpoint on user action when Canvas rendering fails", async () => {
@@ -223,7 +262,7 @@ describe("PPTX preview (@silurus/ooxml + legacy SVG fallback)", () => {
 		render(<PptxPreview file={pptxFile} />);
 		expect((await screen.findByRole("alert")).textContent).toContain("unsupported slide");
 		fireEvent.click(screen.getByRole("button", { name: "preview.pptxUseLegacySvg" }));
-		await waitFor(() => expect(fetch).toHaveBeenCalledWith(pptxFile.previewUrl));
+		await waitFor(() => expect(fetch).toHaveBeenCalledWith(pptxFile.previewUrl, expect.objectContaining({ signal: expect.any(AbortSignal) })));
 		expect(await screen.findByText("preview.pptxSlide")).toBeTruthy();
 	});
 
@@ -244,8 +283,10 @@ describe("PPTX preview (@silurus/ooxml + legacy SVG fallback)", () => {
 		fireEvent.click(screen.getByRole("button", { name: "preview.pptxUseLegacySvg" }));
 		await screen.findByText("preview.pptxSlide");
 		const slideHost = container.querySelector(".pptx-slide")!;
-		expect(slideHost.innerHTML).toContain("<rect");
-		expect(slideHost.innerHTML).not.toContain("<script");
-		expect(slideHost.innerHTML).not.toContain("onload");
+		const renderedMarkup = slideHost.shadowRoot?.innerHTML ?? slideHost.innerHTML;
+		expect(slideHost.shadowRoot).not.toBeNull();
+		expect(renderedMarkup).toContain("<rect");
+		expect(renderedMarkup).not.toContain("<script");
+		expect(renderedMarkup).not.toContain("onload");
 	});
 });

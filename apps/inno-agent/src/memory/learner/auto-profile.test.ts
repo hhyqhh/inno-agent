@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { applyLearningEventToProfile, MASTERY_DELTAS } from "./auto-profile.js";
+import { applyLearningEventToProfile } from "./auto-profile.js";
 import { createDefaultProfile, createLearningEvent, type LearningGoal } from "./types.js";
 
 function makeGoal(title: string, overrides: Partial<LearningGoal> = {}): LearningGoal {
@@ -126,35 +126,48 @@ describe("goal archiving: generic topic matching", () => {
 	});
 });
 
-describe("mastery deltas", () => {
-	it("applies the documented fixed increments per event type", () => {
+describe("knowledge state projection boundary", () => {
+	it("creates concept shells on non-evidence events without mutating mastery heuristics", () => {
 		const profile = createDefaultProfile();
 		const ctx = { concept_ids: ["programming.python.decorators"] };
 
 		applyLearningEventToProfile(profile, createLearningEvent("default", "exercise_attempt", ctx, {}), { updateSummary: false });
-		const after = profile.knowledge_states[0].mastery;
-
-		// Initial mastery is 0.05 (ensureKnowledgeState), then +MASTERY_DELTAS.exercise_attempt.
-		expect(MASTERY_DELTAS.exercise_attempt).toBe(0.03);
-		expect(after).toBeCloseTo(0.05 + 0.03, 6);
-	});
-
-	it("prefers an explicit derived_signals.mastery_delta over the defaults", () => {
-		const profile = createDefaultProfile();
-		applyLearningEventToProfile(
-			profile,
-			createLearningEvent("default", "exercise_attempt", { concept_ids: ["a.b"] }, {}, { mastery_delta: -0.02 }),
-			{ updateSummary: false },
-		);
-		expect(profile.knowledge_states[0].mastery).toBeCloseTo(0.05 - 0.02, 6);
+		expect(profile.knowledge_states[0].concept_id).toBe("programming.python.decorators");
+		expect(profile.knowledge_states[0].mastery).toBe(0.05);
 	});
 
 	it("never counts the same event twice (evidence idempotency)", () => {
 		const profile = createDefaultProfile();
 		const event = createLearningEvent("default", "concept_explained", { concept_ids: ["a.b"] }, {});
 		applyLearningEventToProfile(profile, event, { updateSummary: false });
-		const once = profile.knowledge_states[0].mastery;
+		const once = profile.knowledge_states[0].evidence_ids.length;
 		applyLearningEventToProfile(profile, event, { updateSummary: false });
-		expect(profile.knowledge_states[0].mastery).toBe(once);
+		expect(profile.knowledge_states[0].evidence_ids.length).toBe(once);
+		expect(profile.knowledge_states[0].mastery).toBe(0.05);
+	});
+
+	it("does not let heuristic v1 events overwrite state-engine v2 projections", () => {
+		const profile = createDefaultProfile();
+		profile.knowledge_states.push({
+			concept_id: "bayes",
+			concept_name: "Bayes Theorem",
+			domain: "math",
+			mastery: 0.62,
+			confidence: 0.8,
+			stability: 0.7,
+			estimate_confidence: 0.75,
+			state_label: "learning",
+			last_evidence_at: "2027-01-01T10:00:00.000Z",
+			review_due_at: "2027-01-08T10:00:00.000Z",
+			evidence_ids: ["ev-1"],
+			diagnosis: "v2 diagnosis",
+			next_actions: ["v2 action"],
+		});
+		const v1 = createLearningEvent("default", "exercise_attempt", { concept_ids: ["bayes"] }, { topic: "Bayes" });
+		applyLearningEventToProfile(profile, v1, { updateSummary: false });
+		expect(profile.knowledge_states[0].review_due_at).toBe("2027-01-08T10:00:00.000Z");
+		expect(profile.knowledge_states[0].diagnosis).toBe("v2 diagnosis");
+		expect(profile.knowledge_states[0].next_actions).toEqual(["v2 action"]);
+		expect(profile.knowledge_states[0].evidence_ids).toContain(v1.event_id);
 	});
 });

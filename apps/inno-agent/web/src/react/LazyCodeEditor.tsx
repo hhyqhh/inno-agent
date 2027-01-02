@@ -1,5 +1,6 @@
 import { lazy, Suspense, useEffect, useMemo, useState } from "react";
 import type { Extension } from "@codemirror/state";
+import { useThemeStore } from "../stores/theme-store.js";
 import { EditorContentSkeleton } from "./ui/index.js";
 
 interface LazyCodeEditorProps {
@@ -15,7 +16,10 @@ const languageCache = new Map<string, Promise<Extension[]>>();
 async function loadLanguage(lang: string): Promise<Extension[]> {
 	const cached = languageCache.get(lang);
 	if (cached) return cached;
-	const promise = loadLanguageUncached(lang);
+	const promise = loadLanguageUncached(lang).catch((err) => {
+		languageCache.delete(lang);
+		throw err;
+	});
 	languageCache.set(lang, promise);
 	return promise;
 }
@@ -67,6 +71,7 @@ function CodeEditorFallback() {
 }
 
 export function LazyCodeEditor({ value, lang, readOnly = false, onChange }: LazyCodeEditorProps) {
+	const colorMode = useThemeStore((s) => s.current);
 	const [extensions, setExtensions] = useState<Extension[]>([]);
 	const basicSetup = useMemo(() => ({
 		foldGutter: true,
@@ -79,9 +84,13 @@ export function LazyCodeEditor({ value, lang, readOnly = false, onChange }: Lazy
 
 	useEffect(() => {
 		let cancelled = false;
-		void loadLanguage(lang).then((loaded) => {
-			if (!cancelled) setExtensions(loaded);
-		});
+		void loadLanguage(lang)
+			.then((loaded) => {
+				if (!cancelled) setExtensions(loaded);
+			})
+			.catch(() => {
+				if (!cancelled) setExtensions([]);
+			});
 		return () => {
 			cancelled = true;
 		};
@@ -93,6 +102,7 @@ export function LazyCodeEditor({ value, lang, readOnly = false, onChange }: Lazy
 				<CodeMirror
 					value={value}
 					height="100%"
+					theme={colorMode}
 					readOnly={readOnly}
 					editable={!readOnly}
 					extensions={extensions}

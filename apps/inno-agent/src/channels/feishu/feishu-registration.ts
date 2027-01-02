@@ -6,7 +6,7 @@
  * Same flow as larksuite/cli.
  */
 
-import { logger } from "../../logger.js";
+import { channelsLogger as logger } from "../../logger.js";
 
 const FEISHU_ACCOUNTS_URL =
   "https://accounts.feishu.cn/oauth/v1/app/registration";

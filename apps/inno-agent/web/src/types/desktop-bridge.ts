@@ -3,7 +3,7 @@ import type { FileApplications } from "../../../src/shared/desktop-files.js";
 import type { SearchResult } from "../../../src/shared/search.js";
 import type { AppUpdateState } from "./settings.js";
 
-export type CloseDialogCopy = {
+type CloseDialogCopy = {
 	title: string;
 	message: string;
 	detail: string;
@@ -15,13 +15,18 @@ export type CloseDialogCopy = {
 	remember: string;
 };
 
-export type DesktopMenuCopy = typeof zhCN.desktop.menu;
-export type DesktopMenuAction = "newChat" | "openWorkspace" | "sidebar" | "workspace" | "terminal";
+type DesktopMenuCopy = typeof zhCN.desktop.menu;
+type DesktopMenuAction = "newChat" | "openWorkspace" | "sidebar" | "workspace" | "terminal";
 
 /**
  * Single source of truth for the Electron preload bridge (`window.innoDesktop`),
  * shared by both the main Web app and `apps/showcase`.
  */
+type PickWorkspaceDirectoryResult =
+	| { canceled: true }
+	| { canceled: false; path: string; grantToken: string }
+	| { canceled: false; error: string };
+
 export type DesktopBridge = {
 	setDesktopMenuCopy?(copy: DesktopMenuCopy): void;
 	openDesktopMenu?(id: "file" | "edit" | "view" | "window", x: number, y: number): void;
@@ -38,6 +43,9 @@ export type DesktopBridge = {
 	openWorkspaceFile?(path: string, workspaceId: string | null, applicationId?: string): Promise<boolean>;
 	getWorkspaceFileApplications?(path: string, workspaceId: string | null): Promise<FileApplications | null>;
 	revealWorkspaceFile?(path: string, workspaceId: string | null): Promise<boolean>;
+	getWorkspaceFileThumbnail?(path: string, workspaceId: string | null, size?: { width: number; height: number }): Promise<string | null>;
+	pickWorkspaceDirectory?(options?: { defaultPath?: string }): Promise<PickWorkspaceDirectoryResult>;
+	openWorkspaceFolder?(workspaceId: string): Promise<boolean>;
 	openSearchWindow(theme: "light" | "dark"): Promise<boolean>;
 	closeSearchWindow(): void;
 	openSearchResult(result: SearchResult): void;
@@ -45,8 +53,9 @@ export type DesktopBridge = {
 	onCloseRequest?(callback: () => void): () => void;
 	respondCloseRequest?(action: "hide" | "quit" | "cancel", remember: boolean): Promise<void> | void;
 	notifyStartupReady?(): void;
+	onStartupReveal?(callback: () => void): () => void;
 	getUpdateState?(): Promise<AppUpdateState | null>;
-	checkForUpdates?(options?: { skipUpdateCheck?: boolean }): Promise<AppUpdateState | null>;
+	checkForUpdates?(options?: { skipUpdateCheck?: boolean; silent?: boolean; respectCooldown?: boolean }): Promise<AppUpdateState | null>;
 	downloadUpdate?(): Promise<AppUpdateState | null>;
 	installUpdate?(): Promise<boolean>;
 	onUpdateState?(callback: (state: AppUpdateState) => void): () => void;

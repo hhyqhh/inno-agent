@@ -1,25 +1,26 @@
-import { createHash } from "node:crypto";
-import { existsSync, readdirSync } from "node:fs";
-import { basename, extname, join } from "node:path";
+import { basename, extname } from "node:path";
 import { wikiPathJoin } from "./wiki-paths.js";
 
 import type { LlmCompleter } from "../../shared/llm-completer.js";
 
-import { ensureDir, readText, writeText } from "../../storage/file-store.js";
+import { listWikiPagePathsAsync } from "./wiki-page-files.js";
+import { commitWikiPage, readWikiPageSnapshot, wikiContentHash, wikiPageTarget } from "./wiki-page-store.js";
 import type { ManifestEntry, WikiPageFrontmatter } from "./types.js";
 import { parseFrontmatter, serializeFrontmatter } from "./wiki-maintainer.js";
 import { splitStructuralChunks } from "./structural-chunker.js";
 import { buildAliasIndex, normalizeWikiLink } from "./wiki-links.js";
+import {
+	cleanTitle,
+	fallbackItems,
+	isUsefulTitle,
+	MAX_LINKED_ITEMS,
+	parseLinkedItemsJson,
+	reconcileSummaryItems,
+	slugifyTitle,
+	type LinkablePageType,
+	type LinkedItem,
+} from "./wiki-linker-parse.js";
 import { logger } from "../../logger.js";
-
-type LinkablePageType = "entity" | "concept";
-
-interface LinkedItem {
-	title: string;
-	type: LinkablePageType;
-	description: string;
-	tags: string[];
-}
 
 export interface WikiLinkMaintenanceResult {
 	created: string[];
@@ -56,128 +57,8 @@ const LINK_MAINTAIN_PROMPT = `你是一个学习 Wiki 知识库维护助手。
 
 const MAX_LINK_PROMPT_LENGTH = 30000;
 const MAX_LINK_MODEL_CHUNKS = 12;
-const MAX_LINKED_ITEMS = 20;
 const MAX_RELATED_ITEMS = 5;
-const MAX_ITEM_TAGS = 3;
 const MAX_EXISTING_PAGE_TITLES = 200;
-
-function slugifyTitle(title: string): string {
-	const slug = title
-		.toLowerCase()
-		.replace(/[^a-z0-9\u4e00-\u9fff]+/g, "-")
-		.replace(/^-|-$/g, "")
-		.slice(0, 60);
-	if (slug) return slug;
-	return createHash("sha256").update(title).digest("hex").slice(0, 12);
-}
-
-function cleanTitle(title: string): string {
-	return title
-		.split("|")[0]
-		.trim()
-		.replace(/^#+\s*/, "")
-		.replace(/\s+/g, " ");
-}
-
-function cleanTag(tag: string): string {
-	return tag.trim().replace(/^#+/, "").replace(/\s+/g, "-").slice(0, 40);
-}
-
-function extractWikiLinks(content: string): string[] {
-	const seen = new Set<string>();
-	const titles: string[] = [];
-	const linkPattern = /\[\[([^\]]+)\]\]/g;
-	let match: RegExpExecArray | null;
-	while ((match = linkPattern.exec(content)) !== null) {
-		const title = cleanTitle(match[1]);
-		if (!isUsefulTitle(title) || seen.has(title)) continue;
-		seen.add(title);
-		titles.push(title);
-	}
-	return titles;
-}
-
-function isUsefulTitle(title: string): boolean {
-	if (title.length < 2 || title.length > 80) return false;
-	if (/^https?:\/\//i.test(title)) return false;
-	if (/[\\/*?:"<>|]/.test(title)) return false;
-	return true;
-}
-
-function looksLikeEntity(title: string): boolean {
-	if (/\b(et al\.?|Inc\.?|Corp\.?|Ltd\.?|LLC)\b/i.test(title)) return true;
-	if (/\b(IEEE|ACM|ISO)\b/.test(title)) return true;
-	if (/[A-Za-z]+\s+\d{4}/.test(title)) return true;
-	return false;
-}
-
-function fallbackItems(content: string): LinkedItem[] {
-	return extractWikiLinks(content).slice(0, MAX_LINKED_ITEMS).map((title) => ({
-		title,
-		type: looksLikeEntity(title) ? "entity" : "concept",
-		description: "由 L2 自动从资料摘要中的双链识别，待进一步完善。",
-		tags: [],
-	}));
-}
-
-/**
- * The source summary is the authority for which wikilinks must become pages.
- * LLM extraction may improve their types/descriptions, but it cannot silently
- * omit a link that is already present in the persisted summary.
- */
-function reconcileSummaryItems(summary: string, extracted: LinkedItem[]): LinkedItem[] {
-	const explicitTitles = extractWikiLinks(summary).slice(0, MAX_LINKED_ITEMS);
-	if (explicitTitles.length === 0) return extracted.slice(0, MAX_LINKED_ITEMS);
-
-	const extractedByTitle = new Map(extracted.map((item) => [normalizeWikiLink(item.title), item]));
-	return explicitTitles.map((title) => {
-		const item = extractedByTitle.get(normalizeWikiLink(title));
-		return item
-			? { ...item, title }
-			: {
-					title,
-					type: looksLikeEntity(title) ? "entity" : "concept",
-					description: "由 L2 自动从资料摘要中的双链识别，待进一步完善。",
-					tags: [],
-				};
-	});
-}
-
-function parseLinkedItemsJson(text: string): LinkedItem[] {
-	const trimmed = text.trim().replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/i, "");
-	const start = trimmed.indexOf("{");
-	const end = trimmed.lastIndexOf("}");
-	if (start < 0 || end < start) return [];
-	const parsed = JSON.parse(trimmed.slice(start, end + 1)) as { items?: unknown };
-	if (!Array.isArray(parsed.items)) return [];
-
-	const items: LinkedItem[] = [];
-	const seen = new Set<string>();
-	for (const raw of parsed.items) {
-		if (!raw || typeof raw !== "object") continue;
-		const record = raw as Record<string, unknown>;
-		const title = typeof record.title === "string" ? cleanTitle(record.title) : "";
-		const type = record.type === "entity" ? "entity" : record.type === "concept" ? "concept" : null;
-		if (!title || !type || !isUsefulTitle(title) || seen.has(title)) continue;
-		seen.add(title);
-		items.push({
-			title,
-			type,
-			description:
-				typeof record.description === "string" && record.description.trim()
-					? record.description.trim()
-					: "由 L2 自动识别，待进一步完善。",
-			tags: Array.isArray(record.tags)
-				? record.tags
-						.filter((value): value is string => typeof value === "string")
-						.map(cleanTag)
-						.filter(Boolean)
-						.slice(0, MAX_ITEM_TAGS)
-				: [],
-		});
-	}
-	return items;
-}
 
 async function extractLinkedItems(
 	completer: LlmCompleter | undefined,
@@ -250,43 +131,21 @@ function relativePagePath(type: LinkablePageType, filename: string): string {
 	return wikiPathJoin("wiki", pageDirForType(type), filename);
 }
 
-function findExistingPage(l2DataDir: string, item: LinkedItem): string {
-	const dir = join(l2DataDir, "wiki", pageDirForType(item.type));
-	const slugPath = relativePagePath(item.type, `${slugifyTitle(item.title)}.md`);
-	const slugAbsPath = join(l2DataDir, slugPath);
-	if (existsSync(slugAbsPath)) return slugPath;
-	if (!existsSync(dir)) return slugPath;
-
-	for (const file of readdirSync(dir)) {
-		if (!file.endsWith(".md")) continue;
-		const relativePath = relativePagePath(item.type, file);
-		const content = readText(join(l2DataDir, relativePath));
-		const { frontmatter } = parseFrontmatter(content);
-		const title = frontmatter?.title || basename(file, extname(file));
-		if (normalizeWikiLink(title) === normalizeWikiLink(item.title)) return relativePath;
-	}
-	return slugPath;
-}
-
 interface WikiPageReference {
 	title: string;
 	type: LinkablePageType;
 	path: string;
 }
 
-function readWikiPageReferences(l2DataDir: string): WikiPageReference[] {
-	const pages: WikiPageReference[] = [];
-	for (const type of ["entity", "concept"] as const) {
-		const dir = join(l2DataDir, "wiki", pageDirForType(type));
-		if (!existsSync(dir)) continue;
-		for (const file of readdirSync(dir)) {
-			if (!file.endsWith(".md")) continue;
-			const path = relativePagePath(type, file);
-			const { frontmatter } = parseFrontmatter(readText(join(l2DataDir, path)));
-			pages.push({ title: frontmatter?.title || basename(file, extname(file)), type, path });
-		}
+async function readPageAliases(l2DataDir: string): Promise<{ title: string; path: string }[]> {
+	const pages: { title: string; path: string }[] = [];
+	for (const path of await listWikiPagePathsAsync(l2DataDir)) {
+		const content = await readWikiPageSnapshot(await wikiPageTarget(l2DataDir, path));
+		if (content === null) continue;
+		const { frontmatter } = parseFrontmatter(content);
+		pages.push({ title: frontmatter?.title || basename(path, extname(path)), path });
 	}
-	return pages.sort((a, b) => a.title.localeCompare(b.title, "zh-CN"));
+	return pages;
 }
 
 function alignItemsWithExistingPages(items: LinkedItem[], existingPages: WikiPageReference[]): LinkedItem[] {
@@ -302,23 +161,8 @@ function alignItemsWithExistingPages(items: LinkedItem[], existingPages: WikiPag
 	});
 }
 
-function readAllWikiPageAliases(l2DataDir: string): { title: string; path: string }[] {
-	const pages: { title: string; path: string }[] = [];
-	for (const dirName of ["sources", "entities", "concepts", "queries", "comparisons", "synthesis", "analysis"] as const) {
-		const dir = join(l2DataDir, "wiki", dirName);
-		if (!existsSync(dir)) continue;
-		for (const file of readdirSync(dir)) {
-			if (!file.endsWith(".md")) continue;
-			const path = wikiPathJoin("wiki", dirName, file);
-			const { frontmatter } = parseFrontmatter(readText(join(l2DataDir, path)));
-			pages.push({ title: frontmatter?.title || basename(file, extname(file)), path });
-		}
-	}
-	return pages;
-}
-
-function downgradeUnresolvedWikilinks(l2DataDir: string, body: string): string {
-	const alias = buildAliasIndex(readAllWikiPageAliases(l2DataDir));
+async function downgradeUnresolvedWikilinks(l2DataDir: string, body: string): Promise<string> {
+	const alias = buildAliasIndex(await readPageAliases(l2DataDir));
 	return body.replace(/\[\[([^\]]+)\]\]/g, (full, inner: string) => {
 		const [target, display] = inner.split("|", 2).map((part) => part.trim());
 		return alias.resolve(target) ? full : display || target;
@@ -461,28 +305,6 @@ function addReferenceIfMissing(content: string, entry: ManifestEntry, sourcePage
 	return `${content.trimEnd()}\n\n## 相关资料\n\n${bullet}\n`;
 }
 
-function upsertLinkedPage(
-	l2DataDir: string,
-	item: LinkedItem,
-	entry: ManifestEntry,
-	sourcePagePath: string,
-): { path: string; status: "created" | "updated" | "unchanged" } {
-	const relativePath = findExistingPage(l2DataDir, item);
-	const absPath = join(l2DataDir, relativePath);
-	ensureDir(join(l2DataDir, "wiki", pageDirForType(item.type)));
-
-	if (!existsSync(absPath)) {
-		writeText(absPath, buildNewPage(item, entry, sourcePagePath));
-		return { path: relativePath, status: "created" };
-	}
-
-	const existing = readText(absPath);
-	const updated = addReferenceIfMissing(existing, entry, sourcePagePath);
-	if (!updated) return { path: relativePath, status: "unchanged" };
-	writeText(absPath, updated);
-	return { path: relativePath, status: "updated" };
-}
-
 /**
  * Maintain entity/concept pages after a source page is created.
  *
@@ -510,39 +332,53 @@ export async function maintainLinkedWikiPages(
 		pages: [],
 		sourcePageBody,
 	};
-	const existingPages = readWikiPageReferences(l2DataDir);
+	const existingPages: WikiPageReference[] = [];
+	for (const page of await readPageAliases(l2DataDir)) {
+		if (page.path.startsWith("wiki/concepts/")) existingPages.push({ ...page, type: "concept" });
+		if (page.path.startsWith("wiki/entities/")) existingPages.push({ ...page, type: "entity" });
+	}
 	const extracted = await extractLinkedItemsAcrossChunks(completer, entry.title, sourcePageBody);
 	const items = alignItemsWithExistingPages(reconcileSummaryItems(sourcePageBody, extracted), existingPages);
 
-	// Stage 1: read existing definitions for all candidates, build plan.
-	const candidates = items.map((it) => ({
-		title: it.title,
-		type: it.type,
-		description: it.description,
-		tags: it.tags,
-		existingDefinition: readExistingDefinition(l2DataDir, it),
+	// The model reasons about these exact definitions. Track each page through
+	// the plan so a concurrent edit or deletion cannot be silently overwritten.
+	const snapshots = await Promise.all(items.map(async (item) => {
+		const slugPath = relativePagePath(item.type, `${slugifyTitle(item.title)}.md`);
+		const match = existingPages.find((page) => page.path === slugPath)
+			?? existingPages.find((page) => page.type === item.type && normalizeWikiLink(page.title) === normalizeWikiLink(item.title));
+		const target = await wikiPageTarget(l2DataDir, match?.path ?? slugPath);
+		return { target, existing: await readWikiPageSnapshot(target) };
+	}));
+	const candidates = items.map((item, i) => ({
+		...item,
+		existingDefinition: readExistingDefinition(snapshots[i].existing),
 	}));
 	const rawPlan = await planLinkedItems(completer, entry.title, sourcePageBody, candidates, existingPages);
 	const plan = rawPlan ? reconcilePlanItems(rawPlan, candidates, existingPages) : null;
 
-	if (plan) {
-		// Stage 2: write/merge according to plan.
-		for (const p of plan) {
-			const page = upsertPlannedPage(l2DataDir, p, entry, sourcePagePath);
-			result.pages.push(page.path);
-			result[page.status].push(page.path);
-			if (page.contested) result.contested.push(page.path);
+	for (const [i, item] of items.entries()) {
+		const { target, existing } = snapshots[i];
+		const planned = plan?.[i];
+		const path = target.wikiPath;
+		result.pages.push(path);
+		if (existing === null) {
+			const linked = planned ? { ...item, description: planned.definition } : item;
+			await commitWikiPage(target, buildNewPage(linked, entry, sourcePagePath, planned?.relatedTitles), null);
+			result.created.push(path);
+			continue;
 		}
-	} else {
-		// Fallback: original non-destructive create-or-append-reference.
-		for (const item of items) {
-			const page = upsertLinkedPage(l2DataDir, item, entry, sourcePagePath);
-			result.pages.push(page.path);
-			result[page.status].push(page.path);
+		const merged = planned ? mergeIntoExistingPage(existing, planned, entry, sourcePagePath) : null;
+		const content = planned ? merged?.content : addReferenceIfMissing(existing, entry, sourcePagePath);
+		if (!content) {
+			result.unchanged.push(path);
+			continue;
 		}
+		await commitWikiPage(target, content, wikiContentHash(existing));
+		result.updated.push(path);
+		if (merged?.contested) result.contested.push(path);
 	}
 	result.pages = [...new Set(result.pages)];
-	result.sourcePageBody = downgradeUnresolvedWikilinks(l2DataDir, sourcePageBody);
+	result.sourcePageBody = await downgradeUnresolvedWikilinks(l2DataDir, sourcePageBody);
 	return result;
 }
 
@@ -673,11 +509,9 @@ function reconcilePlanItems(
 	});
 }
 
-function readExistingDefinition(l2DataDir: string, item: LinkedItem): string | undefined {
-	const rel = findExistingPage(l2DataDir, item);
-	const abs = join(l2DataDir, rel);
-	if (!existsSync(abs)) return undefined;
-	const { body } = parseFrontmatter(readText(abs));
+function readExistingDefinition(content: string | null): string | undefined {
+	if (content === null) return undefined;
+	const { body } = parseFrontmatter(content);
 	const idx = body.indexOf("## 定义");
 	if (idx < 0) return undefined;
 	const rest = body.slice(idx + "## 定义".length);
@@ -790,24 +624,4 @@ function mergeIntoExistingPage(
 		if (withContra) { next = withContra; changed = true; contested = true; }
 	}
 	return changed ? { content: next, contested } : null;
-}
-
-function upsertPlannedPage(
-	l2DataDir: string,
-	item: PlanItem,
-	entry: ManifestEntry,
-	sourcePagePath: string,
-): { path: string; status: "created" | "updated" | "unchanged"; contested: boolean } {
-	const linked: LinkedItem = { title: item.title, type: item.type, description: item.definition, tags: item.tags };
-	const relativePath = findExistingPage(l2DataDir, linked);
-	const absPath = join(l2DataDir, relativePath);
-	ensureDir(join(l2DataDir, "wiki", pageDirForType(item.type)));
-	if (!existsSync(absPath)) {
-		writeText(absPath, buildNewPage(linked, entry, sourcePagePath, item.relatedTitles));
-		return { path: relativePath, status: "created", contested: false };
-	}
-	const merged = mergeIntoExistingPage(readText(absPath), item, entry, sourcePagePath);
-	if (!merged) return { path: relativePath, status: "unchanged", contested: false };
-	writeText(absPath, merged.content);
-	return { path: relativePath, status: "updated", contested: merged.contested };
 }

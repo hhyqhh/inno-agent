@@ -22,6 +22,8 @@ it("places a direct open button to the right of the compact menu and defaults to
 	const menu = screen.getByRole("button", { name: "打开方式" });
 	const direct = screen.getByRole("button", { name: "打开" });
 	expect(menu.compareDocumentPosition(direct) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+	expect(direct.classList.contains("inno-ghost-button")).toBe(true);
+	expect(direct.classList.contains("inno-secondary-button")).toBe(false);
 	fireEvent.click(direct);
 	expect(onOpenPreview).toHaveBeenCalledOnce();
 	expect(desktop.getWorkspaceFileApplications).not.toHaveBeenCalled();

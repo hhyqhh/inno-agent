@@ -1,4 +1,4 @@
-import { memo, useEffect, useId, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useId, useMemo, useRef, useState, type ComponentProps } from "react";
 import { useTranslation } from "react-i18next";
 import { cjk } from "@streamdown/cjk";
 import { code } from "@streamdown/code";
@@ -14,10 +14,17 @@ import {
 } from "streamdown";
 import { ResilientCodeRenderer, SPECIAL_CODE_RENDERERS } from "./markdown/special-renderers.js";
 import { EnhancedTable } from "./markdown/EnhancedTable.js";
+import { createWebLogger } from "../utils/logger.js";
+import { isReducedMotionPreferred } from "../utils/reduce-motion.js";
+
+const runtimeLogger = createWebLogger("markdown-runtime");
 import { EnhancedLink } from "./markdown/EnhancedLink.js";
 import { STREAMDOWN_ICON_OVERRIDES } from "./markdown/shared.js";
-import { settingsStore } from "../stores/settings-store.js";
-import { useStoreSnapshot } from "./hooks.js";
+import { cn } from "./ui/index.js";
+import { useSettingsStore } from "../stores/settings-store.js";
+import { useThemeStore } from "../stores/theme-store.js";
+import { stabilizeOpenUiHeader } from "./markdown/openui/streaming-signal.js";
+import { MarkdownStreamingContext } from "./markdown/streaming-context.js";
 
 export interface MarkdownRuntimeProps {
 	content: string;
@@ -34,12 +41,11 @@ export interface MarkdownRuntimeProps {
 
 const BLOCKED_RAW_ELEMENTS = ["script", "iframe", "object", "embed", "form", "input", "button"];
 const REMARK_PLUGINS = [...Object.values(defaultRemarkPlugins), remarkAlert];
-// Streamdown switches token colors with Tailwind `dark:` classes, which follow
-// the OS prefers-color-scheme — but every inno theme is a light palette, so an
-// OS in dark mode ends up painting dark-theme (light) token colors on the
-// light code-block background and the code is unreadable. Pin both slots to
-// the light theme so highlight colors always match the app's light surfaces.
-const SHIKI_THEMES: NonNullable<React.ComponentProps<typeof Streamdown>["shikiTheme"]> = ["github-light", "github-light"];
+// Match Streamdown's Shiki palette to Inno's active theme (light or dark)
+// rather than OS prefers-color-scheme, avoiding unreadable dark-on-dark tokens
+// when `:root[data-theme="dark"]` is active.
+const SHIKI_LIGHT_THEMES: NonNullable<React.ComponentProps<typeof Streamdown>["shikiTheme"]> = ["github-light", "github-light"];
+const SHIKI_DARK_THEMES: NonNullable<React.ComponentProps<typeof Streamdown>["shikiTheme"]> = ["github-dark", "github-dark"];
 
 type SanitizeAttribute = string | [string, ...unknown[]];
 interface SanitizeSchema {
@@ -86,6 +92,43 @@ function createHeadingIds(prefix: string) {
 	};
 }
 
+function isSafeRelativeHref(href: string): boolean {
+	const trimmed = href.trim();
+	if (!trimmed || trimmed.startsWith("#") || trimmed.startsWith("//") || trimmed.startsWith("\\")) return false;
+	if (/[\u0000-\u001f\u007f]/.test(trimmed)) return false;
+	// Reject any URL scheme (http:, https:, javascript:, data:, file:, mailto:, etc.).
+	const head = trimmed.split(/[/?#]/, 1)[0] ?? "";
+	return !head.includes(":");
+}
+
+/**
+ * rehype-harden rejects bare relative paths like `references/input-schema.md`
+ * (appending `[blocked]`) because it only recognizes `/`, `./`, or `../` as
+ * path-relative URLs. Normalize safe relative hrefs before `harden` runs and
+ * keep the original path in `data-inno-relative-href` so EnhancedLink can
+ * either dispatch to a scoped handler (e.g. skill file tree) or render plain text.
+ */
+function preserveRelativeLinks() {
+	return (tree: HastNode) => {
+		const visit = (node: HastNode) => {
+			if (node.tagName === "a" && typeof node.properties?.href === "string") {
+				const rawHref = node.properties.href.trim();
+				if (isSafeRelativeHref(rawHref)) {
+					node.properties = {
+						...node.properties,
+						"data-inno-relative-href": rawHref,
+						href: rawHref.startsWith("/") || rawHref.startsWith("./") || rawHref.startsWith("../")
+							? rawHref
+							: `./${rawHref}`,
+					};
+				}
+			}
+			for (const child of node.children ?? []) visit(child);
+		};
+		visit(tree);
+	};
+}
+
 function createRehypePlugins(headingPrefix: string) {
 	const defaults = defaultRehypePlugins as Partial<Record<string, unknown>>;
 	const sanitize = defaults.sanitize;
@@ -95,7 +138,7 @@ function createRehypePlugins(headingPrefix: string) {
 		// A streamdown upgrade restructured the default pipeline. Degrade to the
 		// stock plugins (losing only the alert/svg schema extensions) instead of
 		// throwing during render and blanking every markdown surface.
-		console.warn("[inno] Unexpected Streamdown rehype plugin configuration; falling back to defaults");
+		runtimeLogger.warn("Unexpected Streamdown rehype plugin configuration; falling back to defaults");
 		return [...Object.values(defaults), headingIds] as NonNullable<React.ComponentProps<typeof Streamdown>["rehypePlugins"]>;
 	}
 
@@ -116,7 +159,7 @@ function createRehypePlugins(headingPrefix: string) {
 		},
 	};
 
-	return [defaults.raw, [sanitizePlugin, schema], [hardenPlugin, hardenOptions], createHeadingIds(headingPrefix)] as NonNullable<React.ComponentProps<typeof Streamdown>["rehypePlugins"]>;
+	return [defaults.raw, [sanitizePlugin, schema], preserveRelativeLinks, [hardenPlugin, hardenOptions], createHeadingIds(headingPrefix)] as NonNullable<React.ComponentProps<typeof Streamdown>["rehypePlugins"]>;
 }
 
 const SPECIAL_LANGUAGES = new Set(SPECIAL_CODE_RENDERERS.flatMap((renderer) => Array.isArray(renderer.language) ? renderer.language : [renderer.language]));
@@ -127,6 +170,7 @@ const ENHANCED_CODE_LANGUAGES = Array.from(new Set<string>([
 	...code.getSupportedLanguages(),
 	"",
 	"text",
+	"txt",
 	"plain",
 	"plaintext",
 	])).filter(isEnhancedCodeLanguage);
@@ -140,7 +184,30 @@ const FULL_CONTROLS = {
 	mermaid: { copy: true, download: { filename: "inno-diagram" }, fullscreen: true, panZoom: true },
 	image: { download: true },
 } as const;
-const MARKDOWN_COMPONENTS = { a: EnhancedLink, table: EnhancedTable };
+type HastNodeProp = { node?: unknown };
+const headingClass = "mt-6 mb-4";
+const MARKDOWN_COMPONENTS: Components = {
+	a: EnhancedLink,
+	table: EnhancedTable,
+	h1: ({ className, node: _node, ...props }: ComponentProps<"h1"> & HastNodeProp) => <h1 className={cn(headingClass, className)} data-streamdown="heading-1" {...props} />,
+	h2: ({ className, node: _node, ...props }: ComponentProps<"h2"> & HastNodeProp) => <h2 className={cn(headingClass, className)} data-streamdown="heading-2" {...props} />,
+	h3: ({ className, node: _node, ...props }: ComponentProps<"h3"> & HastNodeProp) => <h3 className={cn(headingClass, className)} data-streamdown="heading-3" {...props} />,
+	h4: ({ className, node: _node, ...props }: ComponentProps<"h4"> & HastNodeProp) => <h4 className={cn(headingClass, className)} data-streamdown="heading-4" {...props} />,
+	h5: ({ className, node: _node, ...props }: ComponentProps<"h5"> & HastNodeProp) => <h5 className={cn(headingClass, className)} data-streamdown="heading-5" {...props} />,
+	h6: ({ className, node: _node, ...props }: ComponentProps<"h6"> & HastNodeProp) => <h6 className={cn(headingClass, className)} data-streamdown="heading-6" {...props} />,
+	ul: ({ className, node: _node, ...props }: ComponentProps<"ul"> & HastNodeProp) => (
+		<ul className={cn("my-3 list-outside list-disc space-y-1.5 pl-5 marker:text-inno-text-faint [&_ul]:my-1.5 [&_ol]:my-1.5", className)} data-streamdown="unordered-list" {...props} />
+	),
+	ol: ({ className, node: _node, ...props }: ComponentProps<"ol"> & HastNodeProp) => (
+		<ol className={cn("my-3 list-inside list-decimal space-y-1.5 pl-0 marker:text-inno-text-faint [&_ul]:my-1.5 [&_ol]:my-1.5", className)} data-streamdown="ordered-list" {...props} />
+	),
+	li: ({ className, node: _node, ...props }: ComponentProps<"li"> & HastNodeProp) => (
+		<li className={cn("pl-1 [&>p]:my-0 [&>p]:inline", className)} data-streamdown="list-item" {...props} />
+	),
+	blockquote: ({ className, node: _node, ...props }: ComponentProps<"blockquote"> & HastNodeProp) => (
+		<blockquote className={cn("my-4 border-l-2 pl-3 text-inno-text-muted [&_p]:my-0 [&_p+p]:mt-2", className)} data-streamdown="blockquote" {...props} />
+	),
+};
 const PLAIN_CODE_COMPONENTS: Components = { ...MARKDOWN_COMPONENTS, pre: "pre", code: "code" };
 const STREAMING_ANIMATION = {
 	animation: "fadeIn",
@@ -172,15 +239,15 @@ const STREAM_ANIMATION_SETTLE_MS = 360;
 const RTL_CHAR_RE = /[\u0591-\u07FF\uFB1D-\uFDFD\uFE70-\uFEFC]/;
 
 function prefersReducedMotion(): boolean {
-	return typeof window !== "undefined"
-		&& typeof window.matchMedia === "function"
-		&& window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+	return isReducedMotionPreferred();
 }
 
 export const MarkdownRuntime = memo(function MarkdownRuntime({ content, streaming = false, animate, compact = false, plainCode = false, className, mermaidPlugin }: MarkdownRuntimeProps) {
 	const { t } = useTranslation();
 	const renderId = useId().replace(/[^a-zA-Z0-9_-]/g, "") || "md";
-	const mathSingleDollar = useStoreSnapshot(settingsStore, () => settingsStore.settings?.ui?.mathSingleDollar === true);
+	const colorMode = useThemeStore((s) => s.current);
+	const shikiTheme = colorMode === "dark" ? SHIKI_DARK_THEMES : SHIKI_LIGHT_THEMES;
+	const mathSingleDollar = useSettingsStore((s) => s.settings?.ui?.mathSingleDollar === true);
 	const math = useMemo(() => createMathPlugin({
 		singleDollarTextMath: mathSingleDollar,
 		errorColor: "var(--inno-danger)",
@@ -207,7 +274,7 @@ export const MarkdownRuntime = memo(function MarkdownRuntime({ content, streamin
 		downloadTable: t("markdown.downloadTable", "下载表格"),
 		openExternalLink: t("markdown.openExternalLink", "打开外部链接"),
 		openLink: t("markdown.openLink", "打开链接"),
-		viewFullscreen: t("markdown.fullscreen", "全屏查看"),
+		viewFullscreen: t("markdown.fullscreen", "放大查看"),
 		exitFullscreen: t("markdown.exitFullscreen", "退出全屏"),
 		zoomIn: t("markdown.zoomIn", "放大"),
 		zoomOut: t("markdown.zoomOut", "缩小"),
@@ -235,32 +302,40 @@ export const MarkdownRuntime = memo(function MarkdownRuntime({ content, streamin
 		return () => window.clearTimeout(timer);
 	}, [isSettling]);
 	const shouldAnimate = requestedAnimate || isSettling;
+	// Keep fence detection for the first commit after stop, even with reduced
+	// motion. Otherwise an unclosed fence looks complete on the very same tick.
+	const [wasStreaming, setWasStreaming] = useState(streaming);
+	useEffect(() => setWasStreaming(streaming), [streaming]);
 	const hasRtl = useMemo(() => RTL_CHAR_RE.test(content), [content]);
 	return (
-		<Streamdown
-			mode={everStreamedRef.current || shouldAnimate ? "streaming" : "static"}
-			parseIncompleteMarkdown={streaming}
-			normalizeHtmlIndentation
-			isAnimating={shouldAnimate}
-			animated={shouldAnimate ? STREAMING_ANIMATION : false}
-			dir={hasRtl ? "auto" : undefined}
-			plugins={plugins}
-			remarkPlugins={REMARK_PLUGINS}
-			rehypePlugins={rehypePlugins}
-			shikiTheme={SHIKI_THEMES}
-			disallowedElements={BLOCKED_RAW_ELEMENTS}
-			unwrapDisallowed
-			controls={compact ? false : FULL_CONTROLS}
-			components={plainCode ? PLAIN_CODE_COMPONENTS : MARKDOWN_COMPONENTS}
-			codeBlockMaxHeight={compact ? 260 : 480}
-			tableMaxHeight={420}
-			lineNumbers={!compact}
-			icons={STREAMDOWN_ICON_OVERRIDES}
-			translations={translations}
-			mermaid={MERMAID_OPTIONS}
-			className={`inno-markdown${streaming ? " inno-markdown--streaming" : ""}${compact ? " inno-markdown--compact" : ""}${className ? ` ${className}` : ""}`}
-		>
-			{content}
-		</Streamdown>
+		<MarkdownStreamingContext.Provider value={streaming}>
+			<Streamdown
+				mode={everStreamedRef.current || shouldAnimate ? "streaming" : "static"}
+				parseIncompleteMarkdown={streaming}
+				normalizeHtmlIndentation
+				// Streamdown gates its incomplete-fence signal on isAnimating.
+				// The animated prop independently controls character effects.
+				isAnimating={streaming || wasStreaming || shouldAnimate}
+				animated={shouldAnimate ? STREAMING_ANIMATION : false}
+				dir={hasRtl ? "auto" : undefined}
+				plugins={plugins}
+				remarkPlugins={REMARK_PLUGINS}
+				rehypePlugins={rehypePlugins}
+				shikiTheme={shikiTheme}
+				disallowedElements={BLOCKED_RAW_ELEMENTS}
+				unwrapDisallowed
+				controls={compact ? false : FULL_CONTROLS}
+				components={plainCode ? PLAIN_CODE_COMPONENTS : MARKDOWN_COMPONENTS}
+				codeBlockMaxHeight={compact ? 260 : 480}
+				tableMaxHeight={420}
+				lineNumbers={!compact}
+				icons={STREAMDOWN_ICON_OVERRIDES}
+				translations={translations}
+				mermaid={MERMAID_OPTIONS}
+				className={`inno-markdown${streaming ? " inno-markdown--streaming" : ""}${compact ? " inno-markdown--compact" : ""}${className ? ` ${className}` : ""}`}
+			>
+				{streaming && !plainCode ? stabilizeOpenUiHeader(content) : content}
+			</Streamdown>
+		</MarkdownStreamingContext.Provider>
 	);
 });

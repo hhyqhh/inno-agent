@@ -88,6 +88,18 @@ afterEach(() => {
 });
 
 describe("l2_archive", () => {
+	it("keeps different sources with the same title in separate summary pages", async () => {
+		const root = makeTempDir();
+		await archive(root, "第一份资料");
+		await archive(root, "第二份资料");
+		const entries = readManifest(root);
+		expect(entries).toHaveLength(2);
+		expect(new Set(entries.map((item) => item.wikiPages[0])).size).toBe(2);
+		for (const item of entries) {
+			expect(readFileSync(join(root, item.wikiPages[0]), "utf8")).toContain(item.id);
+		}
+	});
+
 	it("writes traceable raw, extracted, manifest, and wiki records", async () => {
 		const root = makeTempDir();
 		await archive(root, "正文包含 [[间隔重复]] 概念。");
@@ -465,5 +477,58 @@ describe("l2_archive", () => {
 		expect(absAttempt.details).toMatchObject({ error: "path_outside_workspace" });
 		expect(relAttempt.details).toMatchObject({ error: "path_outside_workspace" });
 		expect(parseDocumentMock).not.toHaveBeenCalled();
+	});
+
+	it("delegates indexPageByPath and reconcile to injected indexWriter without writing through l2Memory", async () => {
+		const root = makeTempDir();
+		const memory = {
+			...fakeMemory(root),
+			reconcile: vi.fn().mockResolvedValue(true),
+		} as unknown as L2Memory;
+		const indexWriter = {
+			indexPageByPath: vi.fn().mockRejectedValueOnce(new Error("rpc write failed")).mockResolvedValue(undefined),
+			reconcile: vi.fn().mockResolvedValue(true),
+		};
+
+		const tool = createL2Tools(root, undefined, memory, undefined, undefined, indexWriter)[0];
+		const result = await (tool.execute as (...args: any[]) => Promise<any>)(
+			"call-writer",
+			{ title: "代理写入测试", content: "正文内容", sourceType: "markdown" },
+			undefined,
+			undefined,
+			{ model: undefined, modelRegistry: undefined },
+		);
+
+		expect(result.details).toMatchObject({ wikiPagePath: expect.any(String) });
+		expect(indexWriter.indexPageByPath).toHaveBeenCalled();
+		expect(indexWriter.reconcile).toHaveBeenCalledTimes(1);
+		expect(memory.indexPageByPath).not.toHaveBeenCalled();
+		expect(memory.reconcile).not.toHaveBeenCalled();
+	});
+
+	it("deduplicates concurrent archives of identical content across separate tool instances", async () => {
+		const root = makeTempDir();
+		const firstTool = createL2Tools(root, undefined, fakeMemory(root))[0];
+		const secondTool = createL2Tools(root, undefined, fakeMemory(root))[0];
+		const content = "完全相同的跨实例并发归档资料";
+		const [resA, resB] = await Promise.all([
+			(firstTool.execute as (...args: any[]) => Promise<any>)(
+				"call-a",
+				{ title: "并发资料", content, sourceType: "markdown", tags: ["test"] },
+				undefined,
+				undefined,
+				{ model: undefined, modelRegistry: undefined },
+			),
+			(secondTool.execute as (...args: any[]) => Promise<any>)(
+				"call-b",
+				{ title: "并发资料", content, sourceType: "markdown", tags: ["test"] },
+				undefined,
+				undefined,
+				{ model: undefined, modelRegistry: undefined },
+			),
+		]);
+		const entries = readManifest(root);
+		expect(entries).toHaveLength(1);
+		expect([resA.details.duplicate, resB.details.duplicate].filter(Boolean)).toHaveLength(1);
 	});
 });

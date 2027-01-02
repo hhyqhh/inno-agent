@@ -1,5 +1,33 @@
 export const STICK_TO_BOTTOM_THRESHOLD_PX = 96;
 export const DISCLOSURE_TOP_GUTTER_PX = 16;
+const USER_SCROLL_GESTURE_WINDOW_MS = 1200;
+export const DISCLOSURE_ANIM_START_EVENT = "inno:disclosure-anim-start";
+export const DISCLOSURE_ANIM_END_EVENT = "inno:disclosure-anim-end";
+
+/**
+ * True while a user-initiated scroll gesture is still active. Gestures that
+ * began before clicking a disclosure toggle are invalidated by
+ * `disclosureGestureCutoffAt` so async scroll events from the disclosure's own
+ * expansion cannot reverse direction mid-animation or falsely re-pin after
+ * ceiling clamping; any gesture started after the click still takes effect.
+ */
+export function isUserScrollGestureActive({
+	now,
+	lastGestureAt,
+	disclosureGestureCutoffAt,
+	scrollbarDragging,
+	windowMs = USER_SCROLL_GESTURE_WINDOW_MS,
+}: {
+	now: number;
+	lastGestureAt: number;
+	disclosureGestureCutoffAt: number;
+	scrollbarDragging: boolean;
+	windowMs?: number;
+}): boolean {
+	if (scrollbarDragging) return true;
+	if (lastGestureAt <= 0 || lastGestureAt <= disclosureGestureCutoffAt) return false;
+	return now - lastGestureAt < windowMs;
+}
 
 export interface ConversationSearchTarget {
 	sessionId: string;
@@ -25,7 +53,9 @@ export function findConversationDisclosureAnchorTarget(target: EventTarget | nul
 	if (target.closest("[data-pending-question]")) return null;
 	const collapsedToggle = target.closest('button[aria-expanded="false"]');
 	if (collapsedToggle) {
-		return collapsedToggle.closest(".inno-question-card") ?? collapsedToggle;
+		// A user message grows above its footer toggle. Keep the beginning of
+		// the message in view even when the conversation follows the bottom.
+		return collapsedToggle.closest(".inno-question-card, .inno-user-message") ?? collapsedToggle;
 	}
 	const questionTab = target.closest('.inno-question-card [role="tab"]');
 	if (questionTab) {
@@ -62,6 +92,40 @@ export function clampPinToDisclosureAnchor({
 	};
 }
 
+/**
+ * Prefer expanding a questionnaire card downward in place. Keep `scrollTop`
+ * unchanged while the card fits above `visibleBottomOffset`; once it overflows
+ * the bottom, scroll up only by the overflow (clamped so the header stays at
+ * or below `minAnchorTopOffset`).
+ */
+export function computeExpandDownScrollTop({
+	scrollTop,
+	anchorTopOffset,
+	anchorBottomOffset,
+	minAnchorTopOffset,
+	visibleBottomOffset,
+}: {
+	scrollTop: number;
+	anchorTopOffset: number;
+	anchorBottomOffset: number;
+	minAnchorTopOffset: number;
+	visibleBottomOffset: number;
+}): { scrolled: boolean; nextScrollTop: number } {
+	const overflowBottom = anchorBottomOffset - visibleBottomOffset;
+	if (overflowBottom <= 0.5) {
+		return { scrolled: false, nextScrollTop: scrollTop };
+	}
+	const availableUp = Math.max(0, anchorTopOffset - minAnchorTopOffset);
+	const shift = Math.min(overflowBottom, availableUp);
+	if (shift <= 0.5) {
+		return { scrolled: false, nextScrollTop: scrollTop };
+	}
+	return {
+		scrolled: true,
+		nextScrollTop: scrollTop + shift,
+	};
+}
+
 export interface ChatScrollUpdate {
 	nextShouldStickToBottom: boolean;
 	showLatestButton: boolean;
@@ -78,14 +142,18 @@ export function resolveChatScrollUpdate({
 	distanceFromBottom,
 	shouldStickToBottom,
 	gestureActive,
+	movingUp = false,
 }: {
 	distanceFromBottom: number;
 	shouldStickToBottom: boolean;
 	gestureActive: boolean;
+	movingUp?: boolean;
 }): ChatScrollUpdate {
 	if (distanceFromBottom < STICK_TO_BOTTOM_THRESHOLD_PX) {
+		// The threshold lets a reader return to live output. Scrolling away
+		// must release it before the final message is added to history.
 		return {
-			nextShouldStickToBottom: shouldStickToBottom || gestureActive,
+			nextShouldStickToBottom: gestureActive ? !movingUp || distanceFromBottom <= 1 : shouldStickToBottom,
 			showLatestButton: false,
 			resnapToBottom: false,
 		};

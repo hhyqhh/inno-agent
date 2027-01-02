@@ -26,11 +26,18 @@
 import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { resolveContainedPathAsync } from "../utils/path-safety.js";
-import { defineTool, type ToolDefinition } from "@earendil-works/pi-coding-agent";
-import { Type } from "typebox";
+import { StringEnum } from "@earendil-works/pi-ai";
+import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
+import { arr, bool, map, num, opt, str, unknown } from "@earendil-works/pi-schema";
+import { defineInnoTool, toolObj } from "../shared/define-inno-tool.js";
 import { logger } from "../logger.js";
 import { getOfficeEngine, type OfficeEngine } from "../office/engine-locator.js";
 import { getUnoSidecar, type UnoCallResult } from "../office/uno-sidecar.js";
+
+/** Narrow RPC contract for LibreOffice UNO calls (local sidecar or Master HostRpc proxy). */
+export interface UnoCaller {
+	call<T = unknown>(method: string, params?: Record<string, unknown>): Promise<UnoCallResult<T>>;
+}
 
 const OP_VOCABULARY = [
 	"doc（Word）: replace_text{find,replace,all?}、set_paragraph{index,text}、",
@@ -72,32 +79,66 @@ function formatFailure(step: string, res: UnoCallResult): string {
 	return `Office 引擎调用失败（${step}）：${res.error ?? "未知错误"}`;
 }
 
-export function createOfficeTools(getWorkspaceDir: () => string): ToolDefinition[] {
+const OFFICE_NAMESPACE = {
+	name: "office",
+	description: "Create, open, edit, render, and close Office documents (docx, pptx, xlsx) via LibreOffice",
+} as const;
+const DEFAULT_OFFICE_OUTLINE_MAX_CHARS = 24_000;
+const HARD_MAX_OFFICE_OUTLINE_CHARS = 80_000;
+const MAX_OPEN_OFFICE_HANDLES = 32;
+const OFFICE_HANDLE_IDLE_TTL_MS = 30 * 60 * 1000;
+
+export function createOfficeTools(getWorkspaceDir: () => Promise<string> | string, unoCaller?: UnoCaller): ToolDefinition[] {
+	const getUno = (): UnoCaller => unoCaller ?? getUnoSidecar();
 	async function resolveWorkspacePath(filePath: string): Promise<{ path: string } | { error: string }> {
-		const resolvedPath = filePath.trim() ? await resolveContainedPathAsync(getWorkspaceDir(), filePath) : null;
+		const resolvedPath = filePath.trim() ? await resolveContainedPathAsync(await getWorkspaceDir(), filePath) : null;
 		if (!resolvedPath) return { error: `路径不在当前工作区内，已拒绝：${filePath}。请使用当前工作区内的路径。` };
 		return { path: resolvedPath };
 	}
 
 	// The process-wide sidecar is shared across sessions. A docId alone must
 	// never authorize edits/close after a session or workspace switch.
-	const owned = new Map<string, { workspace: string; path: string }>();
+	const owned = new Map<string, { workspace: string; path: string; lastUsedAt: number }>();
+	async function pruneOwnedHandles(sidecar: UnoCaller): Promise<void> {
+		const now = Date.now();
+		for (const [id, entry] of [...owned.entries()]) {
+			if (now - entry.lastUsedAt > OFFICE_HANDLE_IDLE_TTL_MS) {
+				owned.delete(id);
+				await sidecar.call("close", { docId: id }).catch(() => undefined);
+			}
+		}
+		while (owned.size >= MAX_OPEN_OFFICE_HANDLES) {
+			const oldestId = owned.keys().next().value;
+			if (!oldestId) break;
+			owned.delete(oldestId);
+			await sidecar.call("close", { docId: oldestId }).catch(() => undefined);
+		}
+	}
 	async function checkHandle(docId: string): Promise<boolean> {
 		const entry = owned.get(docId);
-		return !!entry && entry.workspace === getWorkspaceDir()
+		const valid = !!entry && entry.workspace === (await getWorkspaceDir())
 			&& !!(await resolveContainedPathAsync(entry.workspace, entry.path));
+		if (valid && entry) {
+			owned.delete(docId);
+			entry.lastUsedAt = Date.now();
+			owned.set(docId, entry);
+		}
+		return valid;
 	}
 	function handleRejected() {
 		return textResult("文档句柄不属于当前会话/工作区，请在当前工作区重新打开文档。", { error: "handle_rejected" });
 	}
 
-	const engineStatus = defineTool({
+	const engineStatus = defineInnoTool({
 		name: "office_engine_status",
 		label: "Office 引擎状态",
+		exposure: "deferred",
+		namespace: OFFICE_NAMESPACE,
+		annotations: { readOnly: true, idempotent: true },
 		description:
 			"检查 LibreOffice 文档引擎是否可用（随包内置或系统安装），返回版本与来源。" +
 			"在处理 Word/Excel/PPT 文档前可先调用以确认能力；不可用时会给出安装指引。",
-		parameters: Type.Object({}),
+		parameters: toolObj({}),
 		async execute() {
 			let engine: OfficeEngine;
 			try {
@@ -125,30 +166,30 @@ export function createOfficeTools(getWorkspaceDir: () => string): ToolDefinition
 		},
 	});
 
-	const createDocument = defineTool({
+	const createDocument = defineInnoTool({
 		name: "office_create_document",
 		label: "生成 Office 文档",
+		exposure: "deferred",
+		namespace: OFFICE_NAMESPACE,
+		annotations: { readOnly: false, idempotent: true, destructive: true },
 		description:
 			"从零生成一份新的 Word/PPT/Excel 文档到工作区。模型只写受限中间格式，OOXML 由引擎生成：\n" +
 			DOCX_HTML_CONTRACT + "\n" + PPTX_DSL_CONTRACT + "\n" +
 			'xlsx：sheets 数组 [{"name":"表名","rows":[[首行表头...],[数据行...]]}]，首行自动加粗。\n' +
 			"生成后用 office_render_document 的默认 check 模式检查排版，临时图片不落入工作区；完成后只交付目标文档卡片。",
-		parameters: Type.Object({
-			path: Type.String({ description: "目标文件（工作区内，扩展名决定类型：.docx/.pptx/.xlsx/.odt/.odp/.ods）" }),
-			html: Type.Optional(Type.String({ description: "docx：完整 HTML 文档（受限标签集）" })),
-			slides: Type.Optional(Type.Array(Type.Record(Type.String(), Type.Unknown()), {
+		parameters: toolObj({
+			path: str({ description: "目标文件（工作区内，扩展名决定类型：.docx/.pptx/.xlsx/.odt/.odp/.ods）" }),
+			html: opt(str({ description: "docx：完整 HTML 文档（受限标签集）" })),
+			slides: opt(arr(map(unknown()), {
 				description: "pptx：幻灯片 DSL 数组",
 			})),
-			accent: Type.Optional(Type.String({ description: "pptx：主题色 #RRGGBB（默认 #2563EB）" })),
-			sheets: Type.Optional(Type.Array(Type.Record(Type.String(), Type.Unknown()), {
+			accent: opt(str({ description: "pptx：主题色 #RRGGBB（默认 #2563EB）" })),
+			sheets: opt(arr(map(unknown()), {
 				description: "xlsx：[{name, rows}]",
 			})),
 		}),
 		async execute(_toolCallId, params) {
-			const { path: rawPath, html, slides, accent, sheets } = params as {
-				path: string; html?: string; slides?: Record<string, unknown>[];
-				accent?: string; sheets?: Record<string, unknown>[];
-			};
+			const { path: rawPath, html, slides, accent, sheets } = params;
 			const resolved = await resolveWorkspacePath(String(rawPath ?? ""));
 			if ("error" in resolved) return textResult(resolved.error, { error: "path_rejected" });
 			const ext = /\.([a-z]+)$/i.exec(resolved.path)?.[1]?.toLowerCase() ?? "";
@@ -171,7 +212,7 @@ export function createOfficeTools(getWorkspaceDir: () => string): ToolDefinition
 			} else {
 				return textResult(`不支持的目标格式 .${ext}（支持 docx/pptx/xlsx/odt/odp/ods）。`, { error: "bad_ext" });
 			}
-			const sidecar = getUnoSidecar();
+			const sidecar = getUno();
 			const created = await sidecar.call<{ created: string; kind: string }>(
 				"create", { path: resolved.path, spec });
 			if (!created.ok) return textResult(formatFailure("create", created), { error: created.error });
@@ -183,23 +224,29 @@ export function createOfficeTools(getWorkspaceDir: () => string): ToolDefinition
 		},
 	});
 
-	const openDocument = defineTool({
+	const openDocument = defineInnoTool({
 		name: "office_open_document",
 		label: "打开 Office 文档",
+		exposure: "deferred",
+		namespace: OFFICE_NAMESPACE,
+		annotations: { readOnly: true, idempotent: false },
 		description:
 			"用 LibreOffice 引擎打开工作区内的 docx/xlsx/pptx（也支持 odt/ods/odp）文档，" +
 			"返回 docId、文档类型和结构大纲（段落列表 / 工作表列表 / 幻灯片列表）。" +
 			"之后用 office_edit_document 基于 docId 做原子编辑，用 office_close_document 关闭。",
-		parameters: Type.Object({
-			path: Type.String({ description: "工作区内文档路径（相对或绝对）" }),
-			readOnly: Type.Optional(Type.Boolean({ description: "只读打开（默认 false）" })),
+		parameters: toolObj({
+			path: str({ description: "工作区内文档路径（相对或绝对）" }),
+			readOnly: opt(bool({ description: "只读打开（默认 false）" })),
+			maxOutlineChars: opt(num({
+				description: `大纲 JSON 文本字符上限（默认 ${DEFAULT_OFFICE_OUTLINE_MAX_CHARS}，上限 ${HARD_MAX_OFFICE_OUTLINE_CHARS}）`,
+			})),
 		}),
 		async execute(_toolCallId, params) {
-			const { path: rawPath, readOnly } = params as { path: string; readOnly?: boolean };
+			const { path: rawPath, readOnly, maxOutlineChars } = params;
 			const resolved = await resolveWorkspacePath(String(rawPath ?? ""));
 			if ("error" in resolved) return textResult(resolved.error, { error: "path_rejected" });
-			const sidecar = getUnoSidecar();
-			const workspace = getWorkspaceDir();
+			const sidecar = getUno();
+			const workspace = await getWorkspaceDir();
 			const opened = await sidecar.call<{ docId: string; kind: string; path: string }>(
 				"open", { path: resolved.path, readOnly: readOnly === true });
 			if (!opened.ok) return textResult(formatFailure("open", opened), { error: opened.error });
@@ -209,35 +256,52 @@ export function createOfficeTools(getWorkspaceDir: () => string): ToolDefinition
 				return textResult(formatFailure("inspect", outline), { error: outline.error });
 			}
 			const { docId, kind } = opened.result!;
-			owned.set(docId, { workspace, path: resolved.path });
+			await pruneOwnedHandles(sidecar);
+			owned.set(docId, { workspace, path: resolved.path, lastUsedAt: Date.now() });
 			logger.info({ docId, kind }, "office_open_document: opened");
+			const outlineJson = JSON.stringify(outline.result, null, 2);
+			const cap = maxOutlineChars && Number.isFinite(maxOutlineChars)
+				? Math.min(Math.max(1_000, Math.floor(maxOutlineChars)), HARD_MAX_OFFICE_OUTLINE_CHARS)
+				: DEFAULT_OFFICE_OUTLINE_MAX_CHARS;
+			const outlineTruncated = outlineJson.length > cap;
+			const displayedOutline = outlineTruncated
+				? `${outlineJson.slice(0, cap)}\n\n[大纲已截断：原始 ${outlineJson.length} 字符，已保留前 ${cap} 字符；如需定向查看请用 office_edit_document 的 list_paragraphs/list_sheets/get_range/list_slides]`
+				: outlineJson;
 			return textResult(
-				`已打开 ${kind} 文档（docId: ${docId}）。结构大纲：\n` +
-				JSON.stringify(outline.result, null, 2),
-				{ docId, kind, outline: outline.result },
+				`已打开 ${kind} 文档（docId: ${docId}）。结构大纲：\n` + displayedOutline,
+				{
+					docId,
+					kind,
+					outline: outlineTruncated
+						? { truncated: true, preview: outlineJson.slice(0, cap), totalChars: outlineJson.length }
+						: outline.result,
+					...(outlineTruncated ? { outlineTruncated: true, totalOutlineChars: outlineJson.length } : {}),
+				},
 			);
 		},
 	});
 
-	const editDocument = defineTool({
+	const editDocument = defineInnoTool({
 		name: "office_edit_document",
 		label: "编辑 Office 文档",
+		exposure: "deferred",
+		namespace: OFFICE_NAMESPACE,
+		annotations: { readOnly: false, idempotent: false, destructive: true },
 		description:
 			"对已打开的文档执行一批原子编辑操作（按顺序执行，单个失败不中断后续），" +
-			"可选择保存。先用 office_open_document 拿到 docId 和结构大纲再编辑。\n" +
+			"可选择保存。先用 office_open_document 拿到 docId 和结构大纲再编辑；" +
+			"编辑前先根据大纲定位索引（段落/单元格/幻灯片），插入较多时分批执行并重新 inspect。\n" +
 			"支持的操作：\n" + OP_VOCABULARY,
-		parameters: Type.Object({
-			docId: Type.String({ description: "office_open_document 返回的 docId" }),
-			ops: Type.Array(Type.Record(Type.String(), Type.Unknown()), {
+		parameters: toolObj({
+			docId: str({ description: "office_open_document 返回的 docId" }),
+			ops: arr(map(unknown()), {
 				description: "原子操作列表，如 [{\"op\":\"replace_text\",\"find\":\"旧\",\"replace\":\"新\"}]",
 			}),
-			save: Type.Optional(Type.Boolean({ description: "编辑后保存到原文件（默认 false）" })),
-			saveAs: Type.Optional(Type.String({ description: "另存为工作区内路径（优先于 save）" })),
+			save: opt(bool({ description: "编辑后保存到原文件（默认 false）" })),
+			saveAs: opt(str({ description: "另存为工作区内路径（优先于 save）" })),
 		}),
 		async execute(_toolCallId, params) {
-			const { docId, ops, save, saveAs } = params as {
-				docId: string; ops: Record<string, unknown>[]; save?: boolean; saveAs?: string;
-			};
+			const { docId, ops, save, saveAs } = params;
 			if (!docId) return textResult("缺少 docId。", { error: "missing_doc_id" });
 			if (!(await checkHandle(docId))) return handleRejected();
 			if (!Array.isArray(ops) || ops.length === 0) {
@@ -253,7 +317,7 @@ export function createOfficeTools(getWorkspaceDir: () => string): ToolDefinition
 				if ("error" in resolved) return textResult(resolved.error, { error: "path_rejected" });
 				target = resolved.path;
 			}
-			const sidecar = getUnoSidecar();
+			const sidecar = getUno();
 			const edited = await sidecar.call<{ results: { op: string; ok: boolean; error?: string }[] }>(
 				"exec", { docId, ops });
 			if (!edited.ok) return textResult(formatFailure("exec", edited), { error: edited.error });
@@ -282,27 +346,28 @@ export function createOfficeTools(getWorkspaceDir: () => string): ToolDefinition
 		},
 	});
 
-	const renderDocument = defineTool({
+	const renderDocument = defineInnoTool({
 		name: "office_render_document",
 		label: "渲染 Office 文档",
+		exposure: "deferred",
+		namespace: OFFICE_NAMESPACE,
+		annotations: { readOnly: false, idempotent: true },
 		description:
 			"生成或编辑 Office 文档后检查排版。默认 mode=check：在系统临时目录渲染，直接返回页面图片供模型检查，" +
 			"返回后自动清理 PDF/PNG，不在工作区留下预览文件，也无需 read。按 nextPage 分批检查到末页。" +
 			"只有用户明确要求导出 PDF 或页面图片文件时才用 mode=export，将文件保存到工作区。",
-		parameters: Type.Object({
-			path: Type.String({ description: "工作区内文档路径（相对或绝对）" }),
-			mode: Type.Optional(Type.Union([Type.Literal("check"), Type.Literal("export")], { description: "默认 check 临时排版检查；export 显式导出文件" })),
-			format: Type.Optional(Type.Union([Type.Literal("pdf"), Type.Literal("png")], {
+		parameters: toolObj({
+			path: str({ description: "工作区内文档路径（相对或绝对）" }),
+			mode: opt(StringEnum(["check", "export"] as const, { description: "默认 check 临时排版检查；export 显式导出文件" })),
+			format: opt(StringEnum(["pdf", "png"] as const, {
 				description: "export 模式的输出格式，默认 pdf；check 模式始终返回页面图片",
 			})),
-			maxPages: Type.Optional(Type.Number({ description: "每批最多渲染页数，默认 5，上限 20" })),
-			startPage: Type.Optional(Type.Number({ description: "起始页码，从 1 开始；按返回的 nextPage 继续检查" })),
-			outDir: Type.Optional(Type.String({ description: "仅 export 模式使用，工作区内输出目录，默认工作区根目录" })),
+			maxPages: opt(num({ description: "每批最多渲染页数，默认 5，上限 20" })),
+			startPage: opt(num({ description: "起始页码，从 1 开始；按返回的 nextPage 继续检查" })),
+			outDir: opt(str({ description: "仅 export 模式使用，工作区内输出目录，默认工作区根目录" })),
 		}),
 		async execute(_toolCallId, params) {
-			const { path: rawPath, mode, format, maxPages, startPage, outDir } = params as {
-				path: string; mode?: "check" | "export"; format?: "pdf" | "png"; maxPages?: number; startPage?: number; outDir?: string;
-			};
+			const { path: rawPath, mode, format, maxPages, startPage, outDir } = params;
 			const resolved = await resolveWorkspacePath(String(rawPath ?? ""));
 			if ("error" in resolved) return textResult(resolved.error, { error: "path_rejected" });
 			const checking = mode !== "export";
@@ -327,7 +392,7 @@ export function createOfficeTools(getWorkspaceDir: () => string): ToolDefinition
 					if (!prefix) throw new Error("无法创建页面转换临时目录");
 					temporaryDir = await mkdtemp(prefix);
 				}
-				const converted = await getUnoSidecar().call<{ output: string }>(
+				const converted = await getUno().call<{ output: string }>(
 					"convert", { path: resolved.path, to: "pdf", outDir: temporaryDir ?? outputDir });
 				if (!converted.ok) return textResult(formatFailure("convert", converted), { error: converted.error });
 				const pdfPath = await resolveContainedPathAsync(temporaryDir ?? outputDir, converted.result!.output);
@@ -359,20 +424,23 @@ export function createOfficeTools(getWorkspaceDir: () => string): ToolDefinition
 		},
 	});
 
-	const closeDocument = defineTool({
+	const closeDocument = defineInnoTool({
 		name: "office_close_document",
 		label: "关闭 Office 文档",
+		exposure: "deferred",
+		namespace: OFFICE_NAMESPACE,
+		annotations: { readOnly: false, idempotent: true },
 		description:
 			"关闭 office_open_document 打开的文档句柄，释放 LibreOffice 内存。" +
 			"编辑任务结束后调用；未保存的修改会丢失（需要保存请用 office_edit_document 的 save/saveAs）。",
-		parameters: Type.Object({
-			docId: Type.String({ description: "要关闭的 docId" }),
+		parameters: toolObj({
+			docId: str({ description: "要关闭的 docId" }),
 		}),
 		async execute(_toolCallId, params) {
-			const { docId } = params as { docId: string };
+			const { docId } = params;
 			if (!docId) return textResult("缺少 docId。", { error: "missing_doc_id" });
 			if (!(await checkHandle(docId))) return handleRejected();
-			const sidecar = getUnoSidecar();
+			const sidecar = getUno();
 			const closed = await sidecar.call("close", { docId });
 			if (!closed.ok) return textResult(formatFailure("close", closed), { error: closed.error });
 			owned.delete(docId);

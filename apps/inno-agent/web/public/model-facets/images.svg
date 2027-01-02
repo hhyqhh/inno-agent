@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 80 80" width="80" height="80">
+<defs>
+<linearGradient id="pearl" x1=".25" x2=".55" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset="0.5" stop-color="#f6fbff"/><stop offset="1" stop-color="#cce2ff"/></linearGradient>
+<linearGradient id="ice" x1=".25" x2=".55" y2="1"><stop offset="0" stop-color="#99edff"/><stop offset="0.5" stop-color="#5daaff"/><stop offset="1" stop-color="#3961ed"/></linearGradient>
+<linearGradient id="sun" x1=".25" x2=".55" y2="1"><stop offset="0" stop-color="#fff8bc"/><stop offset="0.5" stop-color="#ffd55e"/><stop offset="1" stop-color="#ff942e"/></linearGradient>
+<linearGradient id="blue" x1=".25" x2=".55" y2="1"><stop offset="0" stop-color="#afdcff"/><stop offset="0.5" stop-color="#588dff"/><stop offset="1" stop-color="#334be4"/></linearGradient>
+<linearGradient id="lake" x1=".25" x2=".55" y2="1"><stop offset="0" stop-color="#8eedff"/><stop offset="0.5" stop-color="#3bd0e9"/><stop offset="1" stop-color="#0ab1bb"/></linearGradient>
+<linearGradient id="mount" x1=".25" x2=".55" y2="1"><stop offset="0" stop-color="#83acff"/><stop offset="0.5" stop-color="#4b75f8"/><stop offset="1" stop-color="#5247df"/></linearGradient>
+<clipPath id="view"><rect x="11" y="25" width="54" height="39" rx="7"/></clipPath>
+</defs>
+<g transform="rotate(10 42 35)">
+<rect x="14" y="9" width="58" height="49" rx="10" fill="url(#blue)"/>
+<rect x="15" y="10" width="56" height="22" rx="9" fill="#c7ebff" opacity=".52"/>
+</g>
+<g transform="rotate(-8 38 45)">
+<rect x="6" y="20" width="64" height="52" rx="11" fill="#6f99ee"/>
+<rect x="6" y="19" width="64" height="51" rx="11" fill="url(#pearl)" stroke="#b5daff" stroke-width="1.4"/>
+<g clip-path="url(#view)">
+<rect x="11" y="25" width="54" height="39" fill="url(#ice)"/>
+<circle cx="26" cy="37" r="6.8" fill="url(#sun)" stroke="#fff4ca" stroke-width=".85"/>
+<path d="M5 64L21 49Q25 45 30 49L49 65H7" fill="url(#lake)"/>
+<path d="M22 65L46 40Q50 36 54 41L69 55V65Z" fill="url(#mount)"/>
+<path d="M40 46L46 40Q50 36 54 41L60 47L52 45L49 48L46 45Z" fill="#f1f9ff"/>
+<path d="M12 60Q34 65 68 51V67H11Z" fill="#2255dd" opacity=".27"/>
+</g>
+</g>
+</svg>

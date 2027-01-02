@@ -9,14 +9,18 @@ export function getCheckInHistory(): Promise<CheckInHistoryDay[]> {
 	return apiFetch<CheckInHistoryDay[]>("/api/checkins/history");
 }
 
-/** A fired-but-not-yet-started interactive scheduled slot. */
+/** A fired-but-not-yet-started interactive scheduled reminder slot. */
 export interface PendingRun {
 	jobId: string;
 	jobName: string;
 	occurrenceId: string;
 	scheduledAt: string;
-	/** ISO instant after which the server auto-executes the run. */
+	/** ISO instant when the current reminder countdown ends (never auto-executes). */
 	deadline: string;
+	/** Number of repeat reminders sent after the initial alert (0 = initial alert). */
+	followUpCount?: number;
+	/** True when no further follow-up reminder will fire after this countdown ends. */
+	isFinalReminder?: boolean;
 }
 
 export function getPendingRuns(): Promise<PendingRun[]> {

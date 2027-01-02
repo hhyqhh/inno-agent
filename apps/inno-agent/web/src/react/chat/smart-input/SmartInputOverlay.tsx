@@ -4,6 +4,8 @@ import { useTranslation } from "react-i18next";
 import { ArrowLeft, Check, ListChecks, Plus, RotateCcw, X, Zap } from "lucide-react";
 import type { EngineAttachmentItem, SmartInputEngine } from "./engine.js";
 import type { SlashCommandItem } from "../../../api/commands.js";
+import type { ComposerMcpItem } from "../composer-action-menu-utils.js";
+import { SmartMcpPickerPanel } from "./SmartMcpPickerPanel.js";
 import type { KwRange } from "./rules.js";
 import { computeSmartPanelPlacement, type SmartPanelSide } from "./drag-utils.js";
 import { KIND_LABEL_KEYS, kindFromName, kindFromRule, nameMatchesRule } from "./kinds.js";
@@ -11,13 +13,19 @@ import type { PendingUpload } from "../composer-utils.js";
 import { FileName } from "../../FileName.js";
 import { FileTypeIcon } from "../../FileTypeIcon.js";
 import {
+	Button,
 	ContextMenu,
 	type ContextMenuItem,
+	IconButton,
 	MenuOption,
 	PopoverSurface,
 	Tooltip,
 } from "../../ui/index.js";
-import { useTitleMarquee } from "../../hooks.js";
+import { observePanelPosition, useTitleMarquee } from "../../hooks.js";
+import { getFriendlySkillDescription, resolveSkillDisplayLabel } from "../../../i18n/skill-descriptions.js";
+import { useSkillsStore } from "../../../stores/skills-store.js";
+import { useWorkspaceStore } from "../../../stores/workspace-store.js";
+import { getWorkspacePrivateSkillLabel } from "../../../stores/workspace-store-helpers.js";
 
 /**
  * Floating panels for the smart-input composer: status panel (bound files,
@@ -28,11 +36,13 @@ import { useTitleMarquee } from "../../hooks.js";
  */
 
 export interface SmartPanelState {
-	kind: "status" | "fill" | "menu" | "agent";
+	kind: "status" | "fill" | "menu" | "agent" | "mcp";
 	slotId?: number;
 	anchor: { left: number; bottom: number };
 	/** Keyword range that opened an Agent/skill picker. */
 	agentKeyword?: KwRange;
+	/** Keyword range that opened an MCP server picker. */
+	mcpKeyword?: KwRange;
 	/** Context-menu coordinates (kind === "menu"). */
 	x?: number;
 	y?: number;
@@ -53,9 +63,9 @@ interface SmartInputOverlayProps {
 	/** Preferred vertical placement (conversation composers prefer above; welcome prefers below). */
 	preferredSide?: SmartPanelSide;
 	onOpenFilePreview: (path: string) => void;
-	agentCommands: SlashCommandItem[];
-	onSelectAgentCommand: (command: SlashCommandItem) => void;
-	onOpenSkillPanel: (skillName: string) => void;
+	agentCommands: SlashCommandItem[]; onSelectAgentCommand: (command: SlashCommandItem) => void; onOpenSkillPanel: (skillName: string) => void;
+	mcpServers?: ComposerMcpItem[]; mcpEnabled?: boolean; mcpLoading?: boolean;
+	onSelectMcpServer?: (serverName: string) => void; onOpenMcpSettings?: () => void;
 }
 
 const AUTO_CLOSE_MS = 260;
@@ -77,10 +87,10 @@ function SkillNameMarquee({ name, titleState }: { name: string; titleState: Skil
 		<Tooltip label={name}>
 		<span
 			ref={titleViewportRef}
-			className={`inno-smart-agent-skill-title${titleOverflowing ? (marqueeActive ? " inno-sidebar-title-fade--marquee" : " inno-sidebar-title-fade") : ""}`}
+			className={`inno-smart-agent-skill-title relative min-w-0 flex-[1_1_52%] overflow-hidden${titleOverflowing ? (marqueeActive ? " inno-sidebar-title-fade--marquee" : " inno-sidebar-title-fade") : ""}`}
 		>
 			<span
-				className={`inno-sidebar-title ${marqueeActive ? "inno-sidebar-title-marquee" : "block overflow-hidden whitespace-nowrap"} font-medium text-[var(--inno-text)]`}
+				className={`${marqueeActive ? "inno-sidebar-title-marquee" : "block overflow-hidden whitespace-nowrap"} text-[length:var(--inno-font-size-caption)] leading-[18px] font-medium text-[var(--inno-text)]`}
 				style={marqueeActive ? ({
 					"--inno-title-shift": `-${marqueeShift}px`,
 					"--inno-title-duration": `${titleMarqueeDuration}s`,
@@ -89,7 +99,7 @@ function SkillNameMarquee({ name, titleState }: { name: string; titleState: Skil
 				{name}
 				{titleOverflowing ? <span aria-hidden="true" className="inno-sidebar-title-marquee-tail" /> : null}
 			</span>
-			<span ref={titleMeasureRef} aria-hidden="true" className="inno-sidebar-title pointer-events-none invisible absolute left-0 top-0 -z-10 w-max whitespace-nowrap font-medium">
+			<span ref={titleMeasureRef} aria-hidden="true" className="pointer-events-none invisible absolute left-0 top-0 -z-10 w-max whitespace-nowrap text-[length:var(--inno-font-size-caption)] leading-[18px] font-medium">
 				{name}
 			</span>
 		</span>
@@ -97,21 +107,36 @@ function SkillNameMarquee({ name, titleState }: { name: string; titleState: Skil
 	);
 }
 
+const PANEL_BASE_CLASS =
+	"inno-smart-panel fixed z-[60] p-2 transition-[opacity,translate] duration-[var(--inno-dur-fast)] ease-inno-out motion-reduce:transition-none [&.is-closing]:pointer-events-none [&.is-closing]:translate-y-1 [&.is-closing]:opacity-0 [&[data-side=top].is-closing]:-translate-y-1";
+const PANEL_HEAD_CLASS = "inno-smart-fill-head mb-[9px] flex items-center justify-between gap-2 px-0.5";
+const PANEL_TITLE_CLASS = "inno-smart-panel-title p-0 text-xs font-semibold leading-[22px] text-inno-text";
+const PANEL_PLUS_BTN_CLASS =
+	"inno-smart-fill-plus h-[22px] w-[22px] min-h-[22px] [html[data-ui-scale=compact]_&]:min-h-[22px] rounded-md border-inno-border bg-inno-surface text-inno-text-muted enabled:hover:border-[color-mix(in_srgb,var(--inno-accent)_45%,transparent)] enabled:hover:bg-inno-accent-soft enabled:hover:text-inno-accent";
+const PANEL_PICK_CLASS =
+	"inno-smart-panel-row inno-smart-panel-pick box-border flex h-[30px] min-h-[30px] w-full min-w-0 items-center gap-1.5 overflow-hidden rounded-md border border-transparent bg-transparent px-1.5 py-1 text-left text-xs text-inno-text";
+
 function AgentSkillOption({ command, onSelect }: { command: SlashCommandItem; onSelect: (command: SlashCommandItem) => void }) {
+	const { i18n } = useTranslation();
 	const [hovered, setHovered] = useState(false);
 	const skillName = command.name.startsWith("skill:") ? command.name.slice("skill:".length) : command.name;
-	const titleState = useTitleMarquee<HTMLSpanElement>(skillName, hovered);
+	const displayCopy = useSkillsStore((s) => s.displayCopies[skillName]);
+	const activeWorkspaceId = useWorkspaceStore((s) => s.activeWorkspaceId);
+	const lang = i18n?.language ?? "zh-CN";
+	const displayName = resolveSkillDisplayLabel(skillName, getWorkspacePrivateSkillLabel(activeWorkspaceId, skillName), lang, displayCopy);
+	const description = getFriendlySkillDescription(skillName, lang, displayCopy) || command.description || "";
+	const titleState = useTitleMarquee<HTMLSpanElement>(displayName, hovered);
 
 	return (
 		<MenuOption
-			className="inno-smart-panel-row inno-smart-panel-pick"
+			className={PANEL_PICK_CLASS}
 			onMouseEnter={() => setHovered(true)}
 			onMouseLeave={() => setHovered(false)}
 			onClick={() => onSelect(command)}
 		>
 			<Zap size={14} className="shrink-0 text-[var(--inno-accent)]" aria-hidden="true" />
-			<SkillNameMarquee name={skillName} titleState={titleState} />
-			{command.description ? <Tooltip label={command.description}><span className="inno-smart-agent-description">{command.description}</span></Tooltip> : null}
+			<SkillNameMarquee name={displayName} titleState={titleState} />
+			{description ? <Tooltip label={description}><span className="inno-smart-agent-description min-w-0 flex-[0_1_48%] overflow-hidden text-ellipsis whitespace-nowrap text-inno-micro text-inno-text-subtle">{description}</span></Tooltip> : null}
 		</MenuOption>
 	);
 }
@@ -137,13 +162,12 @@ function agentKeywordFor(keyword: KwRange | undefined): HTMLElement | null {
 }
 
 function panelAnchor(panel: SmartPanelState): HTMLElement | null {
-	if (panel.kind === "agent") {
-		return panel.slotId !== undefined ? chipFor(panel.slotId) : agentKeywordFor(panel.agentKeyword);
-	}
+	if (panel.kind === "agent") return panel.slotId !== undefined ? chipFor(panel.slotId) : agentKeywordFor(panel.agentKeyword);
+	if (panel.kind === "mcp") return panel.slotId !== undefined ? chipFor(panel.slotId) : agentKeywordFor(panel.mcpKeyword);
 	return panel.slotId !== undefined ? chipFor(panel.slotId) : null;
 }
 
-export function SmartInputOverlay({ engine, panel, onClose, onOpenPanel, workspaceFiles, workspaceFilesLoading, attachments, takeAttachment, onWorkspaceHighlight, refreshKey, preferredSide = "bottom", onOpenFilePreview, agentCommands, onSelectAgentCommand, onOpenSkillPanel }: SmartInputOverlayProps) {
+export function SmartInputOverlay({ engine, panel, onClose, onOpenPanel, workspaceFiles, workspaceFilesLoading, attachments, takeAttachment, onWorkspaceHighlight, refreshKey, preferredSide = "bottom", onOpenFilePreview, agentCommands, onSelectAgentCommand, onOpenSkillPanel, mcpServers = [], mcpEnabled = false, mcpLoading = false, onSelectMcpServer, onOpenMcpSettings }: SmartInputOverlayProps) {
 	const { t } = useTranslation();
 	const panelRef = useRef<HTMLDivElement | null>(null);
 	const closeTimer = useRef<number | null>(null);
@@ -188,7 +212,7 @@ export function SmartInputOverlay({ engine, panel, onClose, onOpenPanel, workspa
 
 	const activePanel = panel ?? renderedPanel;
 	const panelIdentity = activePanel
-		? `${activePanel.kind}:${activePanel.slotId ?? ""}:${activePanel.agentKeyword?.start ?? ""}`
+		? `${activePanel.kind}:${activePanel.slotId ?? ""}:${activePanel.agentKeyword?.start ?? activePanel.mcpKeyword?.start ?? ""}`
 		: null;
 
 	// Reset locked placement direction only when switching to a different panel
@@ -197,10 +221,19 @@ export function SmartInputOverlay({ engine, panel, onClose, onOpenPanel, workspa
 		lockedSideRef.current = null;
 	}, [panelIdentity]);
 
-	const slot = activePanel && activePanel.kind !== "agent" && activePanel.slotId !== undefined
+	useEffect(() => {
+		if (activePanel?.kind === "agent" && !useSkillsStore.getState().hasLoaded) {
+			void useSkillsStore.getState().load();
+		}
+	}, [activePanel?.kind]);
+
+	const slot = activePanel && activePanel.kind !== "agent" && activePanel.kind !== "mcp" && activePanel.slotId !== undefined
 		? engine?.slots.find((entry) => entry.id === activePanel.slotId) ?? null
 		: null;
 	const boundFileCount = slot?.files.length ?? 0;
+
+	const onCloseRef = useRef(onClose);
+	onCloseRef.current = onClose;
 
 	const cancelClose = useCallback(() => {
 		if (closeTimer.current !== null) window.clearTimeout(closeTimer.current);
@@ -209,19 +242,19 @@ export function SmartInputOverlay({ engine, panel, onClose, onOpenPanel, workspa
 
 	const scheduleClose = useCallback(() => {
 		cancelClose();
+		if (pinned.current) return;
 		closeTimer.current = window.setTimeout(() => {
-			if (pinned.current) {
-				scheduleClose();
-				return;
-			}
+			closeTimer.current = null;
+			if (pinned.current) return;
 			const el = panelRef.current;
+			// Do not loop a 260ms timer while still hovered — onMouseLeave re-arms
+			// scheduleClose once the pointer actually exits the panel or chip.
 			if (el && (el.matches(":hover") || document.querySelector(".inno-smart-chip:hover"))) {
-				scheduleClose();
 				return;
 			}
-			onClose();
+			onCloseRef.current();
 		}, AUTO_CLOSE_MS);
-	}, [cancelClose, onClose]);
+	}, [cancelClose]);
 
 	const pin = useCallback((event: { clientX: number; clientY: number }) => {
 		pinned.current = true;
@@ -249,7 +282,7 @@ export function SmartInputOverlay({ engine, panel, onClose, onOpenPanel, workspa
 		el.dataset.side = placement.side;
 		el.style.left = `${placement.left}px`;
 		el.style.top = `${placement.top}px`;
-	}, [activePanel?.agentKeyword, activePanel?.kind, activePanel?.slotId, cancelClose, preferredSide]);
+	}, [activePanel?.agentKeyword, activePanel?.mcpKeyword, activePanel?.kind, activePanel?.slotId, cancelClose, preferredSide]);
 
 	// The attachment row can wrap to another line without changing the panel
 	// state. Observe the actual composer and chip geometry so the portal follows
@@ -262,18 +295,7 @@ export function SmartInputOverlay({ engine, panel, onClose, onOpenPanel, workspa
 		const composer = chip?.closest<HTMLElement>(".inno-composer")
 			?? document.querySelector<HTMLElement>(".inno-composer");
 		const attachments = composer?.querySelector<HTMLElement>(".inno-composer-attachments");
-		const resizeObserver = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(repositionPanel);
-		const observed = new Set<Element>();
-		for (const target of [panelRef.current, chip, composer, attachments]) {
-			if (!target || observed.has(target)) continue;
-			observed.add(target);
-			resizeObserver?.observe(target);
-		}
-		window.addEventListener("resize", repositionPanel);
-		return () => {
-			resizeObserver?.disconnect();
-			window.removeEventListener("resize", repositionPanel);
-		};
+		return observePanelPosition(repositionPanel, [panelRef.current, chip, composer, attachments]);
 	}, [activePanel, boundFileCount, engine, multiSelect, refreshKey, repositionPanel]);
 
 	// Reset transient state when the panel closes.
@@ -294,17 +316,17 @@ export function SmartInputOverlay({ engine, panel, onClose, onOpenPanel, workspa
 			if (target.isConnected === false) return;
 			if (panelRef.current?.contains(target)) return;
 			if ((target as HTMLElement).closest?.(".inno-smart-chip, .inno-smart-kw-hit")) return;
-			onClose();
+			onCloseRef.current();
 		};
 		const onScroll = (event: Event) => {
 			// Scrolling the file list is an in-panel interaction. Only scrolling
 			// the surrounding page should dismiss the floating panel.
 			if (panelRef.current?.contains(event.target as Node)) return;
-			onClose();
+			onCloseRef.current();
 		};
 		const onKey = (event: KeyboardEvent) => {
 			if (event.key === "Escape") {
-				onClose();
+				onCloseRef.current();
 				return;
 			}
 			if ((event.key === "ArrowDown" || event.key === "ArrowUp") && panelRef.current) {
@@ -337,7 +359,7 @@ export function SmartInputOverlay({ engine, panel, onClose, onOpenPanel, workspa
 			window.removeEventListener("keydown", onKey);
 			document.removeEventListener("mousemove", onMouseMove);
 		};
-	}, [panel, onClose, scheduleClose]);
+	}, [panel, scheduleClose]);
 
 	useEffect(() => () => {
 		if (closeTimer.current !== null) window.clearTimeout(closeTimer.current);
@@ -352,19 +374,19 @@ export function SmartInputOverlay({ engine, panel, onClose, onOpenPanel, workspa
 		return (
 			<PopoverSurface
 				ref={panelRef}
-				className={`inno-smart-panel inno-smart-panel--agent${closingClass}`}
+				className={`${PANEL_BASE_CLASS} inno-smart-panel--agent box-border w-[min(440px,calc(100vw-32px))]${closingClass}`}
 				onMouseEnter={cancelClose}
 				onMouseLeave={scheduleClose}
 			>
-				<div className="inno-smart-fill-head">
-					<div className="inno-smart-panel-title">
+				<div className={PANEL_HEAD_CLASS}>
+					<div className={PANEL_TITLE_CLASS}>
 						{t(activePanel.slotId !== undefined ? "chat.smartInput.switchSkillTitle" : "chat.smartInput.chooseSkillTitle", activePanel.slotId !== undefined ? "切换技能" : "选择技能")}
 					</div>
 				</div>
 				{skills.length === 0 ? (
-					<div className="inno-smart-panel-empty">{t("chat.smartInput.chooseSkillEmpty", "暂无已加载的技能")}</div>
+					<div className="inno-smart-panel-empty px-2.5 py-2 text-xs text-inno-text-subtle">{t("chat.smartInput.chooseSkillEmpty", "暂无已加载的技能")}</div>
 				) : (
-					<div className="inno-smart-panel-list inno-smart-agent-list">
+					<div className="inno-smart-panel-list inno-smart-agent-list inno-stable-scroll grid max-h-[212px] gap-0.5 overflow-y-auto overscroll-contain">
 						{skills.map((command) => (
 							<AgentSkillOption
 								key={command.name}
@@ -382,6 +404,12 @@ export function SmartInputOverlay({ engine, panel, onClose, onOpenPanel, workspa
 	};
 
 	if (activePanel.kind === "agent") return createPortal(renderAgentPicker(), document.body);
+	if (activePanel.kind === "mcp") {
+		return createPortal(
+			<SmartMcpPickerPanel panelRef={panelRef} className={`${PANEL_BASE_CLASS} inno-smart-panel--mcp box-border w-[min(360px,calc(100vw-32px))]${closingClass}`} headClassName={PANEL_HEAD_CLASS} titleClassName={PANEL_TITLE_CLASS} iconBtnClassName={PANEL_PLUS_BTN_CLASS} pickClassName={PANEL_PICK_CLASS} isSwitch={activePanel.slotId !== undefined} mcpServers={mcpServers} mcpEnabled={mcpEnabled} mcpLoading={mcpLoading} onMouseEnter={cancelClose} onMouseLeave={scheduleClose} onSelectServer={onSelectMcpServer} onOpenSettings={onOpenMcpSettings} onClose={onClose} />,
+			document.body,
+		);
+	}
 	if (!slot) return null;
 
 	const primaryKind = kindFromRule(slot.rule);
@@ -457,43 +485,48 @@ export function SmartInputOverlay({ engine, panel, onClose, onOpenPanel, workspa
 	const renderProgress = (file: SlotFile) => {
 		if (file.state !== "failed") return null;
 		return (
-			<Tooltip label={t("chat.smartInput.retryUpload", "重试上传")}>
-				<button type="button" className="inno-smart-retry-btn" onClick={(event) => { pin(event); engine.retryUpload(file.uid); }}>
-					<RotateCcw size={12} />
-				</button>
-			</Tooltip>
+			<IconButton
+				variant="danger"
+				size="compact"
+				title={t("chat.smartInput.retryUpload", "重试上传")}
+				aria-label={t("chat.smartInput.retryUpload", "重试上传")}
+				className="inno-smart-retry-btn h-5 rounded text-inno-danger"
+				onClick={(event) => { pin(event); engine.retryUpload(file.uid); }}
+			>
+				<RotateCcw size={12} />
+			</IconButton>
 		);
 	};
 
 	const renderStatusPanel = () => (
 		<PopoverSurface
 			ref={panelRef}
-			className={`inno-smart-panel inno-smart-panel--status ${statusColumnCount === 1 ? "is-single-column" : ""}${closingClass}`}
+			className={`${PANEL_BASE_CLASS} inno-smart-panel--status box-border ${statusColumnCount === 1 ? "is-single-column w-[min(280px,calc(100vw-16px))]" : "w-[min(360px,calc(100vw-16px))]"}${closingClass}`}
 			onMouseEnter={cancelClose}
 			onMouseLeave={scheduleClose}
 		>
-			<div className="inno-smart-fill-head">
-				<div className="inno-smart-panel-title">
+			<div className={PANEL_HEAD_CLASS}>
+				<div className={PANEL_TITLE_CLASS}>
 					{t("chat.smartInput.boundFilesTitle", "「{{word}}」绑定的文件（{{count}}）", { word: slot.word, count: slot.files.length })}
 				</div>
 				{fillCandidates.length > 0 && !workspaceFilesLoading ? (
-					<Tooltip label={t("chat.smartInput.addBinding", "继续添加文件")}>
-						<button
-							type="button"
-							className="inno-smart-fill-plus"
-							aria-label={t("chat.smartInput.addBinding", "继续添加文件")}
-							onClick={(event) => {
-								pin(event);
-								openFill();
-							}}
-						>
-							<Plus size={12} />
-						</button>
-					</Tooltip>
+					<IconButton
+						variant="secondary"
+						size="compact"
+						className={PANEL_PLUS_BTN_CLASS}
+						title={t("chat.smartInput.addBinding", "继续添加文件")}
+						aria-label={t("chat.smartInput.addBinding", "继续添加文件")}
+						onClick={(event) => {
+							pin(event);
+							openFill();
+						}}
+					>
+						<Plus size={12} />
+					</IconButton>
 				) : null}
 			</div>
 			<div
-				className="inno-smart-panel-list"
+				className="inno-smart-panel-list inno-stable-scroll grid max-h-[180px] gap-0.5 overflow-y-auto overscroll-contain"
 				onMouseEnter={() => onWorkspaceHighlight(slot.files.map((file) => file.path))}
 				onMouseLeave={() => onWorkspaceHighlight(null)}
 				style={{ gridTemplateColumns: `repeat(${statusColumnCount}, minmax(0, 1fr))` }}
@@ -501,7 +534,7 @@ export function SmartInputOverlay({ engine, panel, onClose, onOpenPanel, workspa
 				{slot.files.map((file) => (
 						<div
 							key={file.uid}
-							className={`inno-smart-panel-row ${file.state === "workspace" ? "cursor-pointer" : ""}`}
+							className={`inno-smart-panel-row flex min-w-0 items-center gap-1.5 rounded-md bg-inno-surface-muted px-1.5 py-1 text-xs text-inno-text hover:bg-[color-mix(in_srgb,var(--inno-accent-soft)_60%,var(--inno-surface-muted))] ${file.state === "workspace" ? "cursor-pointer" : ""}`}
 							onMouseEnter={() => onWorkspaceHighlight([file.path])}
 							onClick={(event) => {
 								if (file.state !== "workspace" || (event.target as HTMLElement).closest("button")) return;
@@ -510,30 +543,31 @@ export function SmartInputOverlay({ engine, panel, onClose, onOpenPanel, workspa
 							}}
 						>
 							<FileTypeIcon kind={kindFromName(file.name)} size={14} />
-						<FileName name={file.name} className="inno-smart-panel-name" title={file.path} />
-						<span className="inno-smart-src-tag">{sourceLabel(file)}</span>
+						<FileName name={file.name} className="inno-smart-panel-name min-w-0 flex-1 overflow-hidden whitespace-nowrap text-ellipsis" title={file.path} />
+						<span className="inno-smart-src-tag shrink-0 rounded bg-[color-mix(in_srgb,var(--inno-text-subtle)_12%,transparent)] px-1 text-inno-micro text-inno-text-muted">{sourceLabel(file)}</span>
 						{renderProgress(file)}
-						<Tooltip label={t("chat.smartInput.removeBinding", "移除绑定")}>
-							<button
-								type="button"
-								className="inno-smart-panel-remove"
-								onClick={(event) => {
-									pin(event);
-									const wasLast = slot.files.length <= 1;
-									engine.removeBinding(slot, file.uid);
-									if (wasLast) {
-										onClose();
-										openFill();
-									}
-								}}
-							>
-								<X size={12} />
-							</button>
-						</Tooltip>
+						<IconButton
+							variant="danger"
+							size="compact"
+							className="inno-smart-panel-remove h-5 rounded text-inno-text-subtle"
+							title={t("chat.smartInput.removeBinding", "移除绑定")}
+							aria-label={t("chat.smartInput.removeBinding", "移除绑定")}
+							onClick={(event) => {
+								pin(event);
+								const wasLast = slot.files.length <= 1;
+								engine.removeBinding(slot, file.uid);
+								if (wasLast) {
+									onClose();
+									openFill();
+								}
+							}}
+						>
+							<X size={12} />
+						</IconButton>
 					</div>
 				))}
 			</div>
-			<div className="inno-smart-panel-caption">{t("chat.smartInput.kindLabel", "类型")}: {acceptedTypeLabel}</div>
+			<div className="inno-smart-panel-caption mt-1.5 px-1 text-inno-micro leading-[1.45] text-inno-text-subtle [overflow-wrap:anywhere]">{t("chat.smartInput.kindLabel", "类型")}: {acceptedTypeLabel}</div>
 		</PopoverSurface>
 	);
 
@@ -542,47 +576,51 @@ export function SmartInputOverlay({ engine, panel, onClose, onOpenPanel, workspa
 	const renderFillMenu = () => (
 		<PopoverSurface
 			ref={panelRef}
-			className={`inno-smart-panel inno-smart-panel--fill ${fillCandidates.length === 0 ? "is-empty" : fillSingleColumn ? "is-single-column" : ""}${closingClass}`}
+			className={`${PANEL_BASE_CLASS} inno-smart-panel--fill box-border ${fillCandidates.length === 0 ? "is-empty w-[min(320px,calc(100vw-32px))]" : fillSingleColumn ? "is-single-column w-[min(320px,calc(100vw-32px))]" : "w-[min(440px,calc(100vw-32px))]"}${closingClass}`}
 			onMouseEnter={cancelClose}
 			onMouseLeave={scheduleClose}
 		>
-			<div className="inno-smart-fill-head">
+			<div className={PANEL_HEAD_CLASS}>
 				<div className="flex min-w-0 items-center gap-1.5">
 					{slot.files.length > 0 ? (
-						<Tooltip label={t("chat.smartInput.backToBound", "返回绑定列表")}>
-							<button
-								type="button"
-								className="inno-smart-fill-plus"
-								aria-label={t("chat.smartInput.backToBound", "返回绑定列表")}
-								onClick={(event) => {
-									pin(event);
-									openStatus();
-								}}
-							>
-								<ArrowLeft size={14} aria-hidden="true" />
-							</button>
-						</Tooltip>
+						<IconButton
+							variant="secondary"
+							size="compact"
+							className={PANEL_PLUS_BTN_CLASS}
+							title={t("chat.smartInput.backToBound", "返回绑定列表")}
+							aria-label={t("chat.smartInput.backToBound", "返回绑定列表")}
+							onClick={(event) => {
+								pin(event);
+								openStatus();
+							}}
+						>
+							<ArrowLeft size={14} aria-hidden="true" />
+						</IconButton>
 					) : null}
-					<div className="inno-smart-panel-title">
+					<div className={PANEL_TITLE_CLASS}>
 						{pickFileTitle}
 					</div>
 				</div>
 				{fillCandidates.length > 0 ? (
 					multiSelect ? (
-						<div className="inno-smart-fill-actions">
-							<button
+						<div className="inno-smart-fill-actions inline-flex flex-none items-center gap-1">
+							<Button
 								type="button"
-								className="inno-smart-fill-btn"
+								variant="secondary"
+								size="compact"
+								className="inno-smart-fill-btn h-[22px] min-h-[22px] gap-[3px] rounded-md px-2 text-inno-micro text-inno-text enabled:hover:border-[color-mix(in_srgb,var(--inno-accent)_40%,transparent)]"
 								onClick={() => {
 									setMultiSelect(false);
 									setPicked(new Map());
 								}}
 							>
 								{t("common.cancel", "取消")}
-							</button>
-							<button
+							</Button>
+							<Button
 								type="button"
-								className="inno-smart-fill-btn is-primary"
+								variant="primary"
+								size="compact"
+								className="inno-smart-fill-btn is-primary h-[22px] min-h-[22px] min-w-[34px] gap-[3px] rounded-md px-2 text-inno-micro"
 								disabled={picked.size === 0}
 								onClick={() => {
 									for (const [path, source] of picked) {
@@ -600,32 +638,32 @@ export function SmartInputOverlay({ engine, panel, onClose, onOpenPanel, workspa
 							>
 								<Check size={12} aria-hidden="true" />
 								{picked.size}
-							</button>
+							</Button>
 						</div>
 					) : (
-						<Tooltip label={t("chat.smartInput.batchAdd", "批量添加")}>
-							<button
-								type="button"
-								className="inno-smart-fill-plus"
-								aria-label={t("chat.smartInput.batchAdd", "批量添加")}
-								onClick={() => {
-									setMultiSelect(true);
-									setPicked(new Map());
-								}}
-							>
-								<ListChecks size={14} aria-hidden="true" />
-							</button>
-						</Tooltip>
+						<IconButton
+							variant="secondary"
+							size="compact"
+							className={PANEL_PLUS_BTN_CLASS}
+							title={t("chat.smartInput.batchAdd", "批量添加")}
+							aria-label={t("chat.smartInput.batchAdd", "批量添加")}
+							onClick={() => {
+								setMultiSelect(true);
+								setPicked(new Map());
+							}}
+						>
+							<ListChecks size={14} aria-hidden="true" />
+						</IconButton>
 					)
 				) : null}
 			</div>
 			{workspaceFilesLoading ? (
-				<div className="inno-smart-panel-empty is-loading">{t("chat.smartInput.workspaceLoading", "正在加载工作区文件…")}</div>
+				<div className="inno-smart-panel-empty is-loading px-2.5 py-2 text-xs text-inno-text-muted">{t("chat.smartInput.workspaceLoading", "正在加载工作区文件…")}</div>
 			) : fillCandidates.length === 0 ? (
-				<div className="inno-smart-panel-empty">{t("chat.smartInput.workspaceNoMatch", "工作区暂无匹配该规则的文件")}</div>
+				<div className="inno-smart-panel-empty px-2.5 py-2 text-xs text-inno-text-subtle">{t("chat.smartInput.workspaceNoMatch", "工作区暂无匹配该规则的文件")}</div>
 			) : (
 				<div
-					className={`inno-smart-panel-list inno-smart-panel-grid ${fillSingleColumn ? "is-single-column" : ""} ${multiSelect ? "is-multi" : ""}`}
+					className={`inno-smart-panel-list inno-smart-panel-grid inno-stable-scroll grid max-h-[212px] gap-0.5 overflow-y-auto overscroll-contain ${fillSingleColumn ? "is-single-column grid-cols-1" : "grid-cols-2 max-[480px]:grid-cols-1"} ${multiSelect ? "is-multi" : ""}`}
 					onMouseEnter={() => onWorkspaceHighlight(fillCandidates.filter((c) => c.source === "workspace").map((c) => c.path))}
 					onMouseLeave={() => onWorkspaceHighlight(null)}
 				>
@@ -634,7 +672,7 @@ export function SmartInputOverlay({ engine, panel, onClose, onOpenPanel, workspa
 						return (
 							<MenuOption
 								key={`${candidate.source}:${candidate.path}`}
-								className={`inno-smart-panel-row inno-smart-panel-pick ${active ? "is-on" : ""}`}
+								className={`${PANEL_PICK_CLASS} ${active ? "is-on border-[color-mix(in_srgb,var(--inno-accent)_45%,transparent)] bg-inno-accent-soft [&:hover:not(:disabled):not([data-disabled='']):not([data-disabled='true']):not([aria-disabled='true'])]:bg-inno-accent-soft" : ""}`}
 								title={candidate.path}
 								aria-pressed={active}
 								onMouseEnter={() => onWorkspaceHighlight(candidate.source === "workspace" ? [candidate.path] : null)}
@@ -654,8 +692,8 @@ export function SmartInputOverlay({ engine, panel, onClose, onOpenPanel, workspa
 								}}
 							>
 								<FileTypeIcon kind={kindFromName(candidate.name)} size={14} />
-								<FileName name={candidate.name} className="inno-smart-panel-name" />
-								{candidate.source === "attach" ? <span className="inno-smart-src-tag">{t("chat.smartInput.sourceAttach", "附件")}</span> : null}
+								<FileName name={candidate.name} className="inno-smart-panel-name min-w-0 flex-1 overflow-hidden whitespace-nowrap text-ellipsis" />
+								{candidate.source === "attach" ? <span className="inno-smart-src-tag shrink-0 rounded bg-[color-mix(in_srgb,var(--inno-text-subtle)_12%,transparent)] px-1 text-inno-micro text-inno-text-muted">{t("chat.smartInput.sourceAttach", "附件")}</span> : null}
 								{multiSelect && active ? <Check size={12} className="shrink-0 text-[var(--inno-accent)]" /> : null}
 							</MenuOption>
 						);
@@ -667,6 +705,12 @@ export function SmartInputOverlay({ engine, panel, onClose, onOpenPanel, workspa
 
 	const renderMenu = () => {
 		const items: ContextMenuItem[] = [];
+		if (slot.bubbleType === "mcp") {
+			items.push({ label: t("chat.smartInput.switchMcpTitle", "切换 MCP 服务"), onSelect: () => { const chip = chipFor(slot.id); if (chip) menuNextPanel.current = { kind: "mcp", slotId: slot.id, anchor: rectOf(chip) }; } });
+			if (onOpenMcpSettings) items.push({ label: t("chat.actionMenu.mcpManage", "管理 MCP 服务"), onSelect: onOpenMcpSettings });
+			items.push({ label: t("chat.smartInput.deleteMcpBubble", "删除 MCP 气泡"), danger: true, onSelect: () => engine.removeSlot(slot) });
+			return <ContextMenu x={activePanel.x ?? 0} y={activePanel.y ?? 0} items={items} onClose={() => { const next = menuNextPanel.current; menuNextPanel.current = null; if (next) onOpenPanel(next); else onClose(); }} />;
+		}
 		if (slot.bubbleType === "session") {
 			items.push({
 				label: t("chat.smartInput.deleteSessionBubble", "删除对话气泡"),

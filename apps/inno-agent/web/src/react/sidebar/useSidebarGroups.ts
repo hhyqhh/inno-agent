@@ -1,9 +1,11 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import type { DragEndEvent } from "@dnd-kit/react";
 import { isSortable } from "@dnd-kit/react/sortable";
 import { useTranslation } from "react-i18next";
 import type { SessionMeta } from "../../api/sessions.js";
 import type { WorkspaceMeta } from "../../api/workspaces.js";
+import { DEFAULT_FLAT_SESSION_ROW_HEIGHT, measureFlatSessionRow } from "./VirtualFlatSessionList.js";
+import { isReducedMotionPreferred } from "../../utils/reduce-motion.js";
 import {
 	escapeAttrValue,
 	PINNED_SESSIONS_STORAGE_KEY,
@@ -13,6 +15,9 @@ import {
 	readPinnedSessionIds,
 	readPinnedWorkspaceIds,
 	readSidebarListMode,
+	readSidebarRowMode,
+	SIDEBAR_ROW_MODE_CHANGED_EVENT,
+	writeSidebarRowMode,
 	readWorkspaceCustomOrder,
 	readWorkspaceSort,
 	SESSIONS_PAGE_SIZE,
@@ -67,7 +72,7 @@ export function useSidebarGroups({
 	const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(
 		() => savedCollapsedGroupsRef.current ?? new Set(["archived"]),
 	);
-	const groupExpansionInitialized = useRef(savedCollapsedGroupsRef.current !== null);
+	const [groupExpansionInitialized, setGroupExpansionInitialized] = useState(savedCollapsedGroupsRef.current !== null);
 	const collapsedGroupsBeforeCustomSort = useRef<Set<string> | null>(null);
 	const collapsedGroupsBeforePinnedDrag = useRef<Set<string> | null>(null);
 	const [workspaceSort, setWorkspaceSort] = useState<WorkspaceSort>(readWorkspaceSort);
@@ -81,26 +86,49 @@ export function useSidebarGroups({
 	const [customOrderDraft, setCustomOrderDraft] = useState<string[]>([]);
 	const [pinnedSessionIds, setPinnedSessionIds] = useState<Set<string>>(readPinnedSessionIds);
 	const [pinnedWorkspaceIds, setPinnedWorkspaceIds] = useState<string[]>(readPinnedWorkspaceIds);
+	const [rowMode, setRowMode] = useState(readSidebarRowMode);
+	const changeRowMode = (value: string) => {
+		if (value !== "single" && value !== "double") return;
+		setRowMode(value);
+		writeSidebarRowMode(value);
+	};
 	const [sidebarListMode, setSidebarListMode] = useState<SidebarListMode>(readSidebarListMode);
 	const [hasOpenedFlatSessions, setHasOpenedFlatSessions] = useState(() => readSidebarListMode() === "sessions");
+	const [flatCollapsed, setFlatCollapsed] = useState(false);
+	const [flatSortByName, setFlatSortByName] = useState(false);
 	const [recentVisibleCount, setRecentVisibleCount] = useState(SESSIONS_PAGE_SIZE);
 	const [visibleSessionCounts, setVisibleSessionCounts] = useState<Record<string, number>>({});
 	const lastRevealedKeyRef = useRef<string | null>(null);
+	const hydratedGroupsKeyRef = useRef<string | null>(null);
+	const hydratedSectionsKeyRef = useRef<string | null>(null);
+	const workspaceBadgeCacheRef = useRef<Map<string, SessionWorkspaceBadge>>(new Map());
+	const groupsKey = (ids: Set<string>) => [...ids].sort().join("\0");
+	const sectionsKey = (s: { pinned: boolean; projects: boolean; recent: boolean }) => `${s.pinned ? 1 : 0}:${s.projects ? 1 : 0}:${s.recent ? 1 : 0}`;
 
 	useEffect(() => {
 		const onHydrated = () => {
 			const groups = readCollapsedGroups();
 			if (groups !== null) {
-				groupExpansionInitialized.current = true;
+				setGroupExpansionInitialized(true);
+				hydratedGroupsKeyRef.current = groupsKey(groups);
 				setCollapsedGroups(groups);
 			}
 			const sections = readCollapsedSections();
+			hydratedSectionsKeyRef.current = sectionsKey(sections);
 			setPinnedSectionCollapsed(sections.pinned);
 			setProjectSectionCollapsed(sections.projects);
 			setRecentSectionCollapsed(sections.recent);
 		};
 		window.addEventListener(SIDEBAR_STATE_HYDRATED_EVENT, onHydrated);
-		return () => window.removeEventListener(SIDEBAR_STATE_HYDRATED_EVENT, onHydrated);
+		const onRowModeChanged = (event: Event) => {
+			const detail = (event as CustomEvent<unknown>).detail;
+			if (detail === "single" || detail === "double") setRowMode(detail);
+		};
+		window.addEventListener(SIDEBAR_ROW_MODE_CHANGED_EVENT, onRowModeChanged);
+		return () => {
+			window.removeEventListener(SIDEBAR_STATE_HYDRATED_EVENT, onHydrated);
+			window.removeEventListener(SIDEBAR_ROW_MODE_CHANGED_EVENT, onRowModeChanged);
+		};
 	}, []);
 
 	useEffect(() => {
@@ -112,14 +140,18 @@ export function useSidebarGroups({
 		return () => document.removeEventListener("keydown", closeOnEscape);
 	}, [sortMenuOpen]);
 
-	const { recentSessions, pinnedGroups, groups, flatSessions, sessionWorkspaceBadges } = useMemo(() => {
+	const tempLabel = t("sidebar.recent");
+	const archivedLabel = t("sidebar.archived");
+	const { recentSessions, activeFlat, sortRecentSessions, projects, otherGroups, sessionWorkspaceBadges } = useMemo(() => {
+		const updatedAt = new Map<SessionMeta, number>();
 		const sortSessions = (sessions: SessionMeta[]) => sessions.slice().sort((a, b) => (
 			Number(pinnedSessionIds.has(b.id)) - Number(pinnedSessionIds.has(a.id))
 		));
-		const sortRecentSessions = (sessions: SessionMeta[]) => sessions.slice().sort((a, b) => {
+		const sortRecentSessions = (sessions: SessionMeta[], byName = false) => sessions.slice().sort((a, b) => {
 			const pinnedOrder = Number(pinnedSessionIds.has(b.id)) - Number(pinnedSessionIds.has(a.id));
 			if (pinnedOrder !== 0) return pinnedOrder;
-			return (Date.parse(b.updatedAt) || 0) - (Date.parse(a.updatedAt) || 0);
+			if (byName) return a.name.localeCompare(b.name);
+			return (updatedAt.get(b) ?? 0) - (updatedAt.get(a) ?? 0);
 		});
 		const sessionToWs = new Map<string, WorkspaceMeta>();
 		for (const w of workspaces) {
@@ -130,21 +162,28 @@ export function useSidebarGroups({
 		const activeFlat: SessionMeta[] = [];
 		const badges = new Map<string, SessionWorkspaceBadge>();
 		const byWs = new Map<string, SessionMeta[]>();
-		const tempLabel = t("sidebar.recent");
+		const badgeCache = workspaceBadgeCacheRef.current;
+		const getStableBadge = (name: string, isTemp: boolean): SessionWorkspaceBadge => {
+			const cacheKey = `${isTemp ? "1" : "0"}:${name}`;
+			let cached = badgeCache.get(cacheKey);
+			if (!cached) {
+				cached = { name, isTemp };
+				badgeCache.set(cacheKey, cached);
+			}
+			return cached;
+		};
 		for (const s of filteredSessions) {
 			const fallbackName = s.id.replace(/\.jsonl$/, "");
 			if (!s.hasTopic && (s.name.trim() === s.id || s.name.trim() === fallbackName)) continue;
 			const w = sessionToWs.get(s.id);
-			badges.set(s.id, !w || w.isTemp ? { name: tempLabel, isTemp: true } : { name: w.name, isTemp: false });
+			badges.set(s.id, !w || w.isTemp ? getStableBadge(tempLabel, true) : getStableBadge(w.name, false));
 			if (s.archived) { archived.push(s); continue; }
+			updatedAt.set(s, Date.parse(s.updatedAt) || 0);
 			activeFlat.push(s);
 			if (!w || w.isTemp) { recent.push(s); continue; }
 			if (!byWs.has(w.id)) byWs.set(w.id, []);
 			byWs.get(w.id)!.push(s);
 		}
-		const visibleRecentSessions = sortRecentSessions(recent);
-		const visibleFlatSessions = sortRecentSessions(activeFlat);
-		const result: WsGroup[] = [];
 		const CHANNEL_WS_ORDER = ["channel-feishu", "channel-wechat", "channel-cli"];
 		const channelGroups = new Map<string, WsGroup>();
 		const sortableGroups: WsGroup[] = [];
@@ -153,10 +192,7 @@ export function useSidebarGroups({
 			const sessions = byWs.get(w.id) ?? [];
 			const isChannel = CHANNEL_WS_ORDER.includes(w.id);
 			if (sessions.length === 0 && (isChannel || workspaceFiltering)) continue;
-			const latestSessionAt = sessions.reduce((latest, session) => {
-				const timestamp = Date.parse(session.updatedAt);
-				return Number.isFinite(timestamp) ? Math.max(latest, timestamp) : latest;
-			}, 0);
+			const latestSessionAt = sessions.reduce((latest, session) => Math.max(latest, updatedAt.get(session) ?? 0), 0);
 			const g: WsGroup = {
 				id: w.id,
 				name: w.name,
@@ -170,6 +206,32 @@ export function useSidebarGroups({
 			if (isChannel) channelGroups.set(w.id, g);
 			else sortableGroups.push(g);
 		}
+		const otherGroups: WsGroup[] = [];
+		for (const id of CHANNEL_WS_ORDER) {
+			const group = channelGroups.get(id);
+			if (group) otherGroups.push(group);
+		}
+		if (archived.length > 0) {
+			otherGroups.push({ id: "archived", name: archivedLabel, section: "archived", activityAt: 0, manageable: false, sortable: false, canCreate: false, sessions: sortSessions(archived) });
+		}
+		return {
+			recentSessions: sortRecentSessions(recent),
+			activeFlat,
+			sortRecentSessions,
+			projects: sortableGroups,
+			otherGroups,
+			sessionWorkspaceBadges: badges,
+		};
+	}, [workspaces, filteredSessions, workspaceFiltering, tempLabel, archivedLabel, pinnedSessionIds]);
+
+	const flatSessions = useMemo(
+		() => sidebarListMode === "sessions" ? sortRecentSessions(activeFlat, flatSortByName) : [],
+		[sidebarListMode, sortRecentSessions, activeFlat, flatSortByName],
+	);
+
+	// Dragging and pinning workspaces only changes group order, not their sessions.
+	const { pinnedGroups, groups } = useMemo(() => {
+		const sortableGroups = projects.slice();
 		const activeCustomOrder = isCustomSorting ? customOrderDraft : customOrder;
 		if ((workspaceSort === "recent" || workspaceSort === "oldest") && !isCustomSorting) {
 			const direction = workspaceSort === "recent" ? -1 : 1;
@@ -198,22 +260,11 @@ export function useSidebarGroups({
 			const group = groupsById.get(id);
 			return group ? [group] : [];
 		});
-		result.push(...sortableGroups.filter((group) => !pinnedIdSet.has(group.id)));
-		for (const id of CHANNEL_WS_ORDER) {
-			const g = channelGroups.get(id);
-			if (g) result.push(g);
-		}
-		if (archived.length > 0) {
-			result.push({ id: "archived", name: t("sidebar.archived"), section: "archived", activityAt: 0, manageable: false, sortable: false, canCreate: false, sessions: sortSessions(archived) });
-		}
 		return {
-			recentSessions: visibleRecentSessions,
 			pinnedGroups: orderedPinnedGroups,
-			groups: result,
-			flatSessions: visibleFlatSessions,
-			sessionWorkspaceBadges: badges,
+			groups: [...sortableGroups.filter((group) => !pinnedIdSet.has(group.id)), ...otherGroups],
 		};
-	}, [workspaces, filteredSessions, workspaceFiltering, t, workspaceSort, customOrder, isCustomSorting, customOrderDraft, pinnedSessionIds, pinnedWorkspaceIds]);
+	}, [projects, otherGroups, workspaceSort, customOrder, isCustomSorting, customOrderDraft, pinnedWorkspaceIds]);
 
 	const allWorkspaceGroups = useMemo(() => [...pinnedGroups, ...groups], [pinnedGroups, groups]);
 	const hasExpandedConversations = (!recentSectionCollapsed && recentSessions.length > 0)
@@ -240,23 +291,38 @@ export function useSidebarGroups({
 		});
 	}, [allWorkspaceGroups, hasExpandedConversations]);
 
-	useLayoutEffect(() => {
-		if (groupExpansionInitialized.current || isLoading || workspaceFiltering || allWorkspaceGroups.length === 0) return;
-		groupExpansionInitialized.current = true;
+	// Resolve the initial expansion before children mount. Otherwise every group
+	// mounts its cards and measures their titles just to play a spurious collapse.
+	if (!groupExpansionInitialized && !isLoading && !workspaceFiltering && allWorkspaceGroups.length > 0) {
+		setGroupExpansionInitialized(true);
 		setCollapsedGroups(new Set(allWorkspaceGroups.filter((group) => group.id !== activeWorkspaceId).map((group) => group.id)));
-	}, [allWorkspaceGroups, isLoading, workspaceFiltering, activeWorkspaceId]);
+	}
 
 	useEffect(() => {
-		if (!groupExpansionInitialized.current || isCustomSorting || isDraggingPinned) return;
+		if (!groupExpansionInitialized || isCustomSorting || isDraggingPinned) return;
+		// Skip echoing freshly hydrated server state back to PUT /api/settings/sidebar-state.
+		const nextKey = groupsKey(collapsedGroups);
+		if (hydratedGroupsKeyRef.current === nextKey) {
+			hydratedGroupsKeyRef.current = null;
+			return;
+		}
+		hydratedGroupsKeyRef.current = null;
 		writeCollapsedGroups(collapsedGroups);
-	}, [collapsedGroups, isCustomSorting, isDraggingPinned]);
+	}, [collapsedGroups, groupExpansionInitialized, isCustomSorting, isDraggingPinned]);
 
 	useEffect(() => {
-		writeCollapsedSections({
+		const nextSections = {
 			pinned: pinnedSectionCollapsed,
 			projects: projectSectionCollapsed,
 			recent: recentSectionCollapsed,
-		});
+		};
+		const nextKey = sectionsKey(nextSections);
+		if (hydratedSectionsKeyRef.current === nextKey) {
+			hydratedSectionsKeyRef.current = null;
+			return;
+		}
+		hydratedSectionsKeyRef.current = null;
+		writeCollapsedSections(nextSections);
 	}, [pinnedSectionCollapsed, projectSectionCollapsed, recentSectionCollapsed]);
 
 	const latestRevealContextRef = useRef({
@@ -321,6 +387,7 @@ export function useSidebarGroups({
 						setVisibleSessionCounts((current) => ({ ...current, [archivedGroup.id]: Math.max(current[archivedGroup.id] ?? SESSIONS_PAGE_SIZE, nextVisible) }));
 					}
 				} else if (ctx.flatSessions.some((session) => session.id === sessionId)) {
+					setFlatCollapsed(false);
 					foundTarget = true;
 					targetSelector = `[data-session-id="${escapeAttrValue(sessionId)}"]`;
 				}
@@ -408,7 +475,28 @@ export function useSidebarGroups({
 			const container = sessionListScrollRef.current;
 			if (!container) return;
 			const target = container.querySelector<HTMLElement>(`[data-sidebar-list-view="${sidebarListMode}"] ${targetSelector}`);
-			if (!target) return;
+			if (!target) {
+				// In virtualized flat sessions view, an off-screen active session is not
+				// mounted yet; jump the scroll container near its estimated offset so the
+				// windowed list mounts it before the settled pass centers it.
+				if (sidebarListMode === "sessions" && sessionId) {
+					const flatIndex = ctx.flatSessions.findIndex((session) => session.id === sessionId);
+					if (flatIndex >= 0) {
+						const card = container.querySelector<HTMLElement>('[data-sidebar-list-view="sessions"] [data-session-id]');
+						const rowHeight = measureFlatSessionRow(card) ?? DEFAULT_FLAT_SESSION_ROW_HEIGHT;
+						const approxTop = Math.max(
+							0,
+							flatIndex * rowHeight - Math.max(0, (container.clientHeight - rowHeight) / 2),
+						);
+						if (typeof container.scrollTo === "function") {
+							container.scrollTo({ top: approxTop, behavior: "auto" });
+						} else {
+							container.scrollTop = approxTop;
+						}
+					}
+				}
+				return;
+			}
 			const containerRect = container.getBoundingClientRect();
 			const targetRect = target.getBoundingClientRect();
 			const bottomMargin = expanded && !sessionId ? Math.min(120, containerRect.height * 0.25) : 0;
@@ -418,10 +506,7 @@ export function useSidebarGroups({
 				&& targetRect.bottom <= containerRect.bottom - bottomMargin;
 			if (comfortablyVisible) return;
 
-			const reducedMotion = typeof window !== "undefined"
-				&& typeof window.matchMedia === "function"
-				&& window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-			const behavior: ScrollBehavior = reducedMotion ? "auto" : "smooth";
+			const behavior: ScrollBehavior = isReducedMotionPreferred() ? "auto" : "smooth";
 
 			if (containerRect.height > 0 && targetRect.height > 0 && typeof container.scrollTo === "function") {
 				const maxScrollTop = Math.max(0, container.scrollHeight - container.clientHeight);
@@ -609,11 +694,6 @@ export function useSidebarGroups({
 		} catch { /* ignore */ }
 	}, [cancelCustomSort, isCustomSorting]);
 
-	const recentVisibleSessions = useMemo(
-		() => recentSessions.slice(0, recentVisibleCount),
-		[recentSessions, recentVisibleCount],
-	);
-
 	return {
 		workspaceFiltering,
 		collapsedGroups,
@@ -632,13 +712,18 @@ export function useSidebarGroups({
 		pinnedSessionIds,
 		pinnedWorkspaceIds,
 		sidebarListMode,
+		rowMode,
+		changeRowMode,
+		flatCollapsed,
+		setFlatCollapsed,
+		flatSortByName,
+		setFlatSortByName,
 		hasOpenedFlatSessions,
 		recentVisibleCount,
 		setRecentVisibleCount,
 		visibleSessionCounts,
 		setVisibleSessionCounts,
 		recentSessions,
-		recentVisibleSessions,
 		pinnedGroups,
 		groups,
 		allWorkspaceGroups,

@@ -57,13 +57,18 @@ export function extractToolFilePath(args: unknown): string | undefined {
 
 export function extractToolContent(args: unknown): string | undefined {
 	if (typeof args === "string") {
-		const parsed = parseJsonObject(args);
-		if (parsed) return extractToolContent(parsed);
+		// Only try full JSON.parse once the object is closed; partial streaming
+		// strings otherwise throw SyntaxError on every frame.
+		const trimmed = args.trimEnd();
+		if (trimmed.endsWith("}")) {
+			const parsed = parseJsonObject(trimmed);
+			if (parsed) return extractToolContent(parsed);
+		}
 		return extractPartialJsonStringField(args, ["content", "text", "new_content", "file_content", "body", "newText"]);
 	}
 	if (!args || typeof args !== "object") return undefined;
 	const record = args as Record<string, unknown>;
-	for (const key of ["content", "text", "new_content", "file_content", "body"]) {
+	for (const key of ["content", "text", "new_content", "file_content", "body", "newText"]) {
 		if (typeof record[key] === "string") return record[key];
 	}
 	if (Array.isArray(record.files)) {
@@ -143,10 +148,20 @@ function parseJsonObject(value: string): Record<string, unknown> | undefined {
 	}
 }
 
-function extractPartialJsonStringField(source: string, fieldNames: string[]): string | undefined {
+const PARTIAL_FIELD_PATTERN_CACHE = new Map<string, RegExp>();
+
+function getPartialFieldPattern(fieldName: string): RegExp {
+	let pattern = PARTIAL_FIELD_PATTERN_CACHE.get(fieldName);
+	if (!pattern) {
+		pattern = new RegExp(`"${escapeRegExp(fieldName)}"\\s*:\\s*"`, "i");
+		PARTIAL_FIELD_PATTERN_CACHE.set(fieldName, pattern);
+	}
+	return pattern;
+}
+
+export function extractPartialJsonStringField(source: string, fieldNames: string[]): string | undefined {
 	for (const fieldName of fieldNames) {
-		const pattern = new RegExp(`"${escapeRegExp(fieldName)}"\\s*:\\s*"`, "i");
-		const match = pattern.exec(source);
+		const match = getPartialFieldPattern(fieldName).exec(source);
 		if (!match) continue;
 		const start = match.index + match[0].length;
 		const decoded = decodeJsonStringFragment(readJsonStringFragment(source, start));
@@ -156,38 +171,36 @@ function extractPartialJsonStringField(source: string, fieldNames: string[]): st
 }
 
 function readJsonStringFragment(source: string, start: number): string {
-	let result = "";
-	let escaped = false;
-	for (let i = start; i < source.length; i += 1) {
-		const char = source[i];
-		if (escaped) {
-			result += char;
-			escaped = false;
-			continue;
+	let cursor = start;
+	while (cursor < source.length) {
+		const quoteIdx = source.indexOf("\"", cursor);
+		if (quoteIdx === -1) return source.slice(start);
+		let backslashes = 0;
+		let pos = quoteIdx - 1;
+		while (pos >= start && source[pos] === "\\") {
+			backslashes += 1;
+			pos -= 1;
 		}
-		if (char === "\\") {
-			result += char;
-			escaped = true;
-			continue;
-		}
-		if (char === "\"") break;
-		result += char;
+		if (backslashes % 2 === 0) return source.slice(start, quoteIdx);
+		cursor = quoteIdx + 1;
 	}
-	return result;
+	return source.slice(start);
 }
 
 function decodeJsonStringFragment(raw: string): string | undefined {
 	if (!raw) return undefined;
-	const fragment = raw.endsWith("\\") ? raw.slice(0, -1) : raw;
+	// Only trim a trailing backslash when the run length is odd (an incomplete escape sequence).
+	const trailingSlashes = raw.match(/\\+$/)?.[0].length ?? 0;
+	const fragment = trailingSlashes % 2 === 1 ? raw.slice(0, -1) : raw;
 	try {
 		return JSON.parse(`"${fragment}"`) as string;
 	} catch {
-		return fragment
-			.replace(/\\n/g, "\n")
-			.replace(/\\r/g, "\r")
-			.replace(/\\t/g, "\t")
-			.replace(/\\"/g, "\"")
-			.replace(/\\\\/g, "\\");
+		return fragment.replace(/\\([nrt"\\])/g, (_, ch: string) => {
+			if (ch === "n") return "\n";
+			if (ch === "r") return "\r";
+			if (ch === "t") return "\t";
+			return ch;
+		});
 	}
 }
 

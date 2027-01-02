@@ -51,12 +51,33 @@ afterEach(() => {
 });
 
 describe("L2 wiki link maintenance", () => {
+	it("does not apply a stale plan over a concurrent concept edit", async () => {
+		const root = makeTempDir();
+		await ensureL2Directories(root);
+		const source = entry();
+		const summary = "## 关键概念\n\n- [[Alpha]]";
+		const sourcePath = await createSourcePage(root, source, summary);
+		const path = join(root, "wiki", "concepts", "alpha.md");
+		const page = "---\ntype: concept\ntitle: Alpha\n---\n# Alpha\n\n## 定义\n\n";
+		writeText(path, page + "base");
+		completeMock.mockResolvedValueOnce(modelResponse(JSON.stringify({
+			items: [{ title: "Alpha", type: "concept", description: "first" }],
+		}))).mockImplementationOnce(async () => {
+			writeText(path, page + "user edit");
+			return modelResponse(JSON.stringify({
+				items: [{ title: "Alpha", type: "concept", action: "update", definition: "stale" }],
+			}));
+		});
+		await expect(maintainLinkedWikiPages(root, source, sourcePath, summary, completer)).rejects.toMatchObject({ code: "FILE_CHANGED" });
+		expect(readFileSync(path, "utf8")).toBe(page + "user edit");
+	});
+
 	it("closes summary links when the planner omits candidates and adds only validated peer links", async () => {
 		const root = makeTempDir();
-		ensureL2Directories(root);
+		await ensureL2Directories(root);
 		const source = entry();
 		const summary = "## 关键概念\n\n- [[Alpha]]\n- [[Beta]]\n- [[Planner Omitted]]";
-		const sourcePath = createSourcePage(root, source, summary, source.extractedPath);
+		const sourcePath = await createSourcePage(root, source, summary, source.extractedPath);
 		writeText(
 			join(root, "wiki", "concepts", "existing.md"),
 			`${serializeFrontmatter({
@@ -133,10 +154,10 @@ describe("L2 wiki link maintenance", () => {
 
 	it("reuses an existing page type when extraction classifies a shared title differently", async () => {
 		const root = makeTempDir();
-		ensureL2Directories(root);
+		await ensureL2Directories(root);
 		const source = entry();
 		const summary = "## 关键概念\n\n- [[Shared Memory]]";
-		const sourcePath = createSourcePage(root, source, summary, source.extractedPath);
+		const sourcePath = await createSourcePage(root, source, summary, source.extractedPath);
 		writeText(
 			join(root, "wiki", "concepts", "shared-memory.md"),
 			`${serializeFrontmatter({

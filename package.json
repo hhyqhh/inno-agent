@@ -1,5 +1,5 @@
 {
-	"name": "inno-agent",
+	"name": "inno-agent-workspace",
 	"version": "0.9.0",
 	"private": true,
 	"description": "Personal learning agent built on PI SDK with three-layer memory system",
@@ -13,7 +13,15 @@
 	"main": "electron/main.js",
 	"scripts": {
 		"lint": "biome lint .",
+		"knip": "knip",
+		"verify": "node scripts/verify.mjs",
+		"check:translations": "node scripts/check-translations.mjs",
+		"check:css-budget": "node scripts/check-css-budget.mjs",
+		"check:file-size": "node scripts/check-file-size.mjs",
+		"check:skills-plugins": "node scripts/check-skills-plugins.mjs",
+		"check:docs": "node scripts/check-docs.mjs",
 		"test": "vitest run",
+		"test:integration": "vitest run --config vitest.integration.config.ts",
 		"eval:l2-retrieval": "tsx scripts/eval-l2-retrieval.ts",
 		"build": "concurrently -n backend,web \"npm --workspace inno-agent run build\" \"npm --workspace inno-agent-web run build\"",
 		"start": "npm --workspace inno-agent run start --",
@@ -37,7 +45,7 @@
 		"version:sync": "node scripts/sync-version.cjs",
 		"icons:generate": "node scripts/generate-icons.mjs",
 		"test:mac-signing": "node --test scripts/check-mac-signing.test.cjs",
-		"test:release": "node --test scripts/check-mac-signing.test.cjs scripts/sync-version.test.cjs"
+		"test:release": "node --test scripts/check-mac-signing.test.cjs scripts/sync-version.test.cjs scripts/verify-packaged-deps.test.cjs scripts/check-translations.test.mjs scripts/check-css-budget.test.mjs scripts/check-file-size.test.mjs scripts/check-skills-plugins.test.mjs scripts/check-docs.test.mjs scripts/verify.test.mjs"
 	},
 	"engines": {
 		"node": ">=22.19.0"
@@ -45,6 +53,9 @@
 	"build": {
 		"appId": "com.inno.agent",
 		"productName": "Inno Agent",
+		"extraMetadata": {
+			"name": "inno-agent"
+		},
 		"publish": [
 			{
 				"provider": "github",
@@ -52,6 +63,7 @@
 				"repo": "inno-agent"
 			}
 		],
+		"beforePack": "scripts/before-pack.cjs",
 		"afterPack": "scripts/after-pack.cjs",
 		"directories": {
 			"output": "dist-electron"
@@ -59,39 +71,38 @@
 		"files": [
 			"package.json",
 			"electron/**/*",
+			"!electron/**/*.test.*",
 			"apps/inno-agent/package.json",
 			"apps/inno-agent/dist/**/*",
 			"apps/inno-agent/web/dist/**/*",
 			"apps/inno-agent/presets/**/*",
 			"apps/inno-agent/scripts/**/*",
-			"node_modules/**/*",
-			"apps/inno-agent/node_modules/**/*",
+			"apps/inno-agent/node_modules",
+			"!apps/inno-agent/node_modules/?*",
+			"!apps/inno-agent/node_modules/?*/**/*",
+			"apps/inno-agent/node_modules/undici/**/*",
+			"apps/inno-agent/node_modules/yaml/**/*",
+			"!node_modules/inno-agent/{dist,src,web,eval,scripts,presets,node_modules}{,/**/*}",
+			"!node_modules/inno-agent/tsconfig*.json",
 			"!node_modules/.cache/**/*",
 			"!node_modules/.vite/**/*",
 			"!node_modules/.vite-temp/**/*",
 			"!node_modules/.vitest-cache/**/*",
-			"!node_modules/@biomejs{,/**/*}",
-			"!node_modules/electron{,/**/*}",
-			"!node_modules/electron-builder{,/**/*}",
-			"!node_modules/app-builder-lib{,/**/*}",
-			"!node_modules/builder-util{,/**/*}",
-			"!node_modules/typescript{,/**/*}",
-			"!node_modules/@typescript{,/**/*}",
-			"!node_modules/vitest{,/**/*}",
-			"!node_modules/@vitest{,/**/*}",
-			"!node_modules/vite{,/**/*}",
-			"!node_modules/@vitejs{,/**/*}",
-			"!node_modules/rolldown{,/**/*}",
-			"!node_modules/@rolldown{,/**/*}",
-			"!node_modules/jsdom{,/**/*}",
-			"!node_modules/@testing-library{,/**/*}",
-			"!node_modules/tailwindcss{,/**/*}",
-			"!node_modules/@tailwindcss{,/**/*}",
-			"!node_modules/tsx{,/**/*}",
-			"!node_modules/concurrently{,/**/*}",
-			"!node_modules/shx{,/**/*}",
 			"!node_modules/xlsx{,/**/*}",
-			"!apps/inno-agent/node_modules/.cache/**/*"
+			"!node_modules/**/*.map",
+			"!node_modules/**/*.d.{ts,mts,cts}",
+			"!node_modules/**/*.{c,cc,cpp,h,hpp,gyp,gypi}",
+			"!node_modules/**/{README,readme,CHANGELOG,ChangeLog,changelog,HISTORY,CONTRIBUTING,CHANGES}{,.md,.markdown,.txt,.rst,.adoc}",
+			"!node_modules/pi-web-access/{pi-web-fetch-demo.mp4,banner.png}",
+			"!node_modules/pi-mcp-adapter/banner.png",
+			"!node_modules/pi-sandbox/demo{,/**/*}",
+			"!node_modules/@earendil-works/pi-coding-agent/docs/images{,/**/*}",
+			"!node_modules/@earendil-works/pi-coding-agent/dist/modes/interactive/assets/clankolas.png",
+			"!node_modules/tree-sitter-bash/src/grammar.json",
+			"!node_modules/node-pty/{deps,src,scripts}{,/**/*}",
+			"!apps/inno-agent/node_modules/.cache/**/*",
+			"!apps/inno-agent/node_modules/**/*.map",
+			"!apps/inno-agent/node_modules/**/*.d.{ts,mts,cts}"
 		],
 		"asarUnpack": [
 			"**/node_modules/node-pty/**/*",
@@ -178,6 +189,7 @@
 	},
 	"devDependencies": {
 		"@biomejs/biome": "2.6.10",
+		"@electron/fuses": "^1.8.0",
 		"@tailwindcss/vite": "^4.1.7",
 		"@testing-library/dom": "^10.4.2",
 		"@testing-library/react": "^16.3.3",
@@ -186,6 +198,7 @@
 		"electron": "^45.5.0",
 		"electron-builder": "^26.18.0",
 		"jsdom": "^31.0.1",
+		"knip": "^6.58.0",
 		"shx": "^0.4.0",
 		"tailwindcss": "^4.1.7",
 		"tsx": "^4.23.15",
@@ -202,6 +215,16 @@
 		"@larksuiteoapi/node-sdk": {
 			"axios": "^1.16.1"
 		},
+		"@openuidev/devtools": {
+			"lucide-react": "^1.85.0"
+		},
+		"@openuidev/intelligent-ui-library": {
+			"lucide-react": "^1.85.0"
+		},
+		"@openuidev/react-components": {
+			"lucide-react": "^1.85.0",
+			"zustand": "^5.1.1"
+		},
 		"rimraf": "6.1.2",
 		"gaxios": {
 			"rimraf": "6.1.2"
@@ -210,6 +233,7 @@
 		"xlsx": "$xlsx"
 	},
 	"dependencies": {
-		"electron-updater": "^6.8.11"
+		"electron-updater": "^6.8.11",
+		"inno-agent": "*"
 	}
 }

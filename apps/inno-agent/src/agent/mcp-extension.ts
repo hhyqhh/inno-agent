@@ -26,6 +26,7 @@ import type { ExtensionAPI, ExtensionFactory } from "@earendil-works/pi-coding-a
 import type { InnoConfig } from "../config.js";
 import { logger } from "../logger.js";
 import type { RuntimePaths } from "../runtime.js";
+import { importTsPlugin } from "./plugin-loader.js";
 
 const mcpLogger = logger.child({ module: "mcp" });
 
@@ -35,7 +36,7 @@ export const MCP_STATUS_EVENT = "pi-mcp-adapter/status/v1";
 // Local mirror of pi-mcp-adapter's McpStatusSnapshot. Duplicated deliberately:
 // the adapter's type surface is TS-source-only and this file must compile with
 // the repo's plain tsc setup.
-export type McpServerRuntimeStatus =
+type McpServerRuntimeStatus =
 	| "connected"
 	| "cached"
 	| "failed"
@@ -69,9 +70,19 @@ export function getMcpStatusSnapshot(): McpStatusSnapshot | null {
 	return lastSnapshot;
 }
 
+/** Update the shared MCP status snapshot (used by Master `McpHub` in worker-pool mode). */
+export function setMcpStatusSnapshot(snapshot: McpStatusSnapshot | null): void {
+	lastSnapshot = snapshot;
+}
+
 /** Whether the adapter extension was successfully loaded at boot. */
 export function isMcpAdapterLoaded(): boolean {
 	return adapterLoaded;
+}
+
+/** Update the shared adapter-loaded flag (used by Master `McpHub` in worker-pool mode). */
+export function setMcpAdapterLoaded(loaded: boolean): void {
+	adapterLoaded = loaded;
 }
 
 /** Managed MCP config file the adapter is pointed at (`<configDir>/mcp-adapter.json`). */
@@ -110,9 +121,7 @@ export async function loadMcpAdapterExtension(
 	if (config.mcp?.enabled !== true) return null;
 	const configPath = getManagedMcpConfigPath(paths);
 	try {
-		const { createJiti } = await import("jiti/static");
-		const jiti = createJiti(import.meta.url, { moduleCache: false });
-		const mod = (await jiti.import("pi-mcp-adapter")) as { createMcpAdapter?: CreateMcpAdapter };
+		const mod = await importTsPlugin<{ createMcpAdapter?: CreateMcpAdapter }>("pi-mcp-adapter");
 		if (typeof mod.createMcpAdapter !== "function") {
 			throw new Error("createMcpAdapter export not found in pi-mcp-adapter");
 		}

@@ -1,93 +1,82 @@
-import { EventEmitter } from "./event-emitter.js";
-import { listJobs, createJob, updateJob, deleteJob, streamJobRun } from "../api/jobs.js";
-import type { CreateJobInput, JobRunResult, JobRunStreamEvent, ScheduledJob, UpdateJobInput } from "../types/jobs.js";
+import { create } from "zustand";
+import { abortChat, getChatStatus } from "../api/chat.js";
+import { listJobs, createJob, updateJob, deleteJob, completeReminder, undoCompleteReminder } from "../api/jobs.js";
+import type { CompleteReminderResult, CreateJobInput, ReminderCompleteSnapshot, ScheduledJob, UpdateJobInput } from "../types/jobs.js";
 
-interface JobsStoreEvents {
-	change: void;
+export interface JobsState {
+	jobs: ScheduledJob[];
+	isLoading: boolean;
+	hasLoaded: boolean;
+	runningJobId: string | null;
+	runningJobSessionId: string | null;
+	load: () => Promise<void>;
+	create: (input: CreateJobInput) => Promise<ScheduledJob>;
+	update: (id: string, patch: UpdateJobInput) => Promise<ScheduledJob>;
+	completeReminder: (id: string) => Promise<CompleteReminderResult>;
+	undoCompleteReminder: (id: string, snapshot: ReminderCompleteSnapshot) => Promise<ScheduledJob>;
+	remove: (id: string) => Promise<void>;
+	setRunningJob: (jobId: string | null, sessionId?: string | null) => void;
+	abortJobSession: (sessionId: string) => Promise<void>;
 }
 
-class JobsStoreImpl extends EventEmitter<JobsStoreEvents> {
-	jobs: ScheduledJob[] = [];
-	isLoading = false;
-	hasLoaded = false;
-	runningJobId: string | null = null;
-
-	private reminderEditor: { id: string | null } | undefined;
-
-	requestReminderEditor(id?: string | null) {
-		this.reminderEditor = id === undefined ? undefined : { id };
-	}
-
-	takeReminderEditor() {
-		const intent = this.reminderEditor;
-		this.reminderEditor = undefined;
-		return intent;
-	}
+export const useJobsStore = create<JobsState>()((set, get) => ({
+	jobs: [],
+	isLoading: false,
+	hasLoaded: false,
+	runningJobId: null,
+	runningJobSessionId: null,
 
 	async load(): Promise<void> {
-		if (this.isLoading) return;
-		this.isLoading = true;
-		this.emit("change", undefined);
+		if (get().isLoading) return;
+		set({ isLoading: true });
 		try {
-			this.jobs = await listJobs();
+			const jobs = await listJobs();
+			set({ jobs });
 		} catch {
 			// Retain the last successful list during transient failures.
 		} finally {
-			this.isLoading = false;
-			this.hasLoaded = true;
-			this.emit("change", undefined);
+			set({ isLoading: false, hasLoaded: true });
 		}
-	}
+	},
 
 	async create(input: CreateJobInput): Promise<ScheduledJob> {
 		const job = await createJob(input);
-		this.jobs = [...this.jobs, job];
-		this.emit("change", undefined);
+		set((state) => ({ jobs: [...state.jobs, job] }));
 		return job;
-	}
+	},
 
-	async update(id: string, patch: UpdateJobInput): Promise<void> {
+	async update(id: string, patch: UpdateJobInput): Promise<ScheduledJob> {
 		const updated = await updateJob(id, patch);
-		this.jobs = this.jobs.map((j) => (j.id === id ? updated : j));
-		this.emit("change", undefined);
-	}
+		set((state) => ({ jobs: state.jobs.map((j) => (j.id === id ? updated : j)) }));
+		return updated;
+	},
+
+	async completeReminder(id: string): Promise<CompleteReminderResult> {
+		const result = await completeReminder(id);
+		set((state) => ({ jobs: state.jobs.map((j) => (j.id === id ? result.job : j)) }));
+		return result;
+	},
+
+	async undoCompleteReminder(id: string, snapshot: ReminderCompleteSnapshot): Promise<ScheduledJob> {
+		const { job } = await undoCompleteReminder(id, snapshot);
+		set((state) => ({ jobs: state.jobs.map((j) => (j.id === id ? job : j)) }));
+		return job;
+	},
 
 	async remove(id: string): Promise<void> {
 		await deleteJob(id);
-		this.jobs = this.jobs.filter((j) => (j.id !== id));
-		this.emit("change", undefined);
-	}
+		set((state) => ({ jobs: state.jobs.filter((j) => j.id !== id) }));
+	},
 
-	async runStreaming(
-		id: string,
-		sessionId: string,
-		onEvent: (event: JobRunStreamEvent) => void,
-		signal?: AbortSignal,
-		occurrenceId?: string,
-	): Promise<JobRunResult> {
-		this.runningJobId = id;
-		this.emit("change", undefined);
-		try {
-			let result: JobRunResult | null = null;
-			for await (const event of streamJobRun(id, sessionId, signal, occurrenceId)) {
-				if (event.type === "job_result") result = event.result;
-				else onEvent(event);
-			}
-			if (!result) {
-				if (signal?.aborted) {
-					const stopped = new Error("任务已手动停止");
-					stopped.name = "AbortError";
-					throw stopped;
-				}
-				throw new Error("任务流提前结束，未收到执行结果");
-			}
-			await this.load();
-			return result;
-		} finally {
-			this.runningJobId = null;
-			this.emit("change", undefined);
+	setRunningJob(jobId: string | null, sessionId: string | null = null): void {
+		set({ runningJobId: jobId, runningJobSessionId: jobId ? sessionId : null });
+	},
+
+	async abortJobSession(sessionId: string): Promise<void> {
+		if (!sessionId) return;
+		const status = await getChatStatus(sessionId);
+		if (status.stream?.turnId && (status.stream.status === "queued" || status.stream.status === "running")) {
+			await abortChat(sessionId, status.stream.turnId);
 		}
-	}
-}
-
-export const jobsStore = new JobsStoreImpl();
+	},
+}));

@@ -1,4 +1,6 @@
-import type { WorkspaceConfiguration } from "./workspace-registry.js";
+import { WORKSPACE_ICONS, type WorkspaceConfiguration, type WorkspaceIconId } from "./workspace-registry-types.js";
+
+const WORKSPACE_ICON_SET = new Set<string>(WORKSPACE_ICONS);
 
 const MAX_PURPOSE_LENGTH = 2000;
 const MAX_REFERENCES = 100;
@@ -51,9 +53,21 @@ function extractDraftJson(response: string): Record<string, unknown> {
 
 export function readWorkspaceConfiguration(body: Record<string, unknown>): WorkspaceConfiguration {
 	const settings: WorkspaceConfiguration = {};
+	if (body.icon !== undefined) {
+		if (typeof body.icon !== "string" || !WORKSPACE_ICON_SET.has(body.icon)) {
+			throw new Error("Invalid workspace icon");
+		}
+		settings.icon = body.icon as WorkspaceIconId;
+	}
 	if (body.purpose !== undefined) {
 		if (typeof body.purpose !== "string" || body.purpose.length > MAX_PURPOSE_LENGTH) throw new Error("Invalid workspace purpose");
 		settings.purpose = body.purpose;
+	}
+	if (body.skillScope !== undefined) {
+		if (body.skillScope !== "all" && body.skillScope !== "selected") {
+			throw new Error("Invalid skillScope");
+		}
+		settings.skillScope = body.skillScope;
 	}
 	for (const key of ["skillNames", "linkedWorkspaceIds"] as const) {
 		const values = body[key];
@@ -72,7 +86,7 @@ export async function proposeWorkspaceDraft(
 	skills: ReadonlyArray<SkillCandidate>,
 	workspaces: ReadonlyArray<{ id: string; name: string; purpose?: string }>,
 	complete: (prompt: string, maxTokens: number, timeoutMs: number) => Promise<string>,
-): Promise<Required<WorkspaceConfiguration> & { name: string; alternativeSkills: SkillCandidate[] }> {
+): Promise<Pick<Required<WorkspaceConfiguration>, "purpose" | "skillNames" | "linkedWorkspaceIds"> & { name: string; alternativeSkills: SkillCandidate[] }> {
 	const shortlist = shortlistSkills(description, skills);
 	const detailedCandidates = skills.length <= SKILL_SHORTLIST_SIZE ? skills : shortlist;
 	const candidates = {

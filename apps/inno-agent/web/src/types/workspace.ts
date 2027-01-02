@@ -13,6 +13,26 @@ export interface WorkspaceTree extends WorkspaceTreeNode {
 	children: WorkspaceTreeNode[];
 }
 
+export type PrivateSkillIconId =
+	| "spark"
+	| "layers"
+	| "orbit"
+	| "block"
+	| "bloom"
+	| "bolt"
+	| "gem"
+	| "ripple";
+
+export interface WorkspacePrivateSkill {
+	key: string;
+	displayName: string;
+	description: string;
+	icon?: PrivateSkillIconId;
+	format: "dir" | "file";
+	path: string;
+	updatedAt: string;
+}
+
 export interface WorkspaceActivity {
 	files: Array<{ path: string; lastSeenAt: string; sessionId?: string }>;
 	trackingIncomplete: boolean;
@@ -33,6 +53,8 @@ export interface WorkspaceFileDetail {
 	size: number;
 	updatedAt: string;
 	content?: string;
+	/** SHA-256 of the original bytes, before text decoding. */
+	contentHash?: string;
 	url?: string;
 	/** Word: converted PDF bytes. PPTX: per-slide SVG JSON. */
 	previewUrl?: string;

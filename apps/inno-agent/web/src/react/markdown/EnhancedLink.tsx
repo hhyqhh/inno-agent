@@ -1,10 +1,21 @@
 import { ExternalLink, ShieldCheck, X } from "lucide-react";
-import { Children, type ComponentProps, type MouseEvent, useMemo, useState } from "react";
+import { Children, createContext, type ComponentProps, type MouseEvent, useContext, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { ExtraProps } from "streamdown";
 import { Button, Popover, PopoverContent, PopoverTrigger, Tooltip } from "../ui/index.js";
 
-type EnhancedLinkProps = ComponentProps<"a"> & ExtraProps;
+export interface MarkdownRelativeLinkHandler {
+	/** Resolve a relative href to a display/canonical target path, or null if non-navigable. */
+	resolve: (href: string) => string | null;
+	/** Open the resolved target (e.g. switch the active skill file). */
+	onOpen: (resolvedPath: string, rawHref: string) => void;
+}
+
+export const MarkdownRelativeLinkContext = createContext<MarkdownRelativeLinkHandler | null>(null);
+
+type EnhancedLinkProps = ComponentProps<"a"> & ExtraProps & {
+	"data-inno-relative-href"?: string;
+};
 
 function parseWebUrl(href: string | undefined): URL | null {
 	if (!href) return null;
@@ -36,8 +47,17 @@ function scrollToHeading(anchor: HTMLAnchorElement, href: string) {
 	}
 }
 
-export function EnhancedLink({ href, children, className, node: _node, onClick, ...props }: EnhancedLinkProps) {
+export function EnhancedLink({
+	href,
+	children,
+	className,
+	node: _node,
+	onClick,
+	"data-inno-relative-href": relativeHref,
+	...props
+}: EnhancedLinkProps) {
 	const { t } = useTranslation();
+	const relativeLinkHandler = useContext(MarkdownRelativeLinkContext);
 	const [confirming, setConfirming] = useState(false);
 	const url = useMemo(() => parseWebUrl(href), [href]);
 	const childText = Children.toArray(children).join("").trim();
@@ -52,7 +72,33 @@ export function EnhancedLink({ href, children, className, node: _node, onClick, 
 		}}>{children}</a>;
 	}
 
-	if (!url) return <span className={className}>{children}</span>;
+	if (!url) {
+		const rawRelative = typeof relativeHref === "string" && relativeHref ? relativeHref : undefined;
+		if (rawRelative && relativeLinkHandler) {
+			const resolved = relativeLinkHandler.resolve(rawRelative);
+			if (resolved) {
+				const { target: _target, rel: _rel, ...safeProps } = props;
+				return (
+					<Tooltip label={resolved} tier="passive">
+						<a
+							{...safeProps}
+							href={`#${encodeURIComponent(resolved)}`}
+							className={className}
+							onClick={(event) => {
+								onClick?.(event);
+								if (event.defaultPrevented) return;
+								event.preventDefault();
+								relativeLinkHandler.onOpen(resolved, rawRelative);
+							}}
+						>
+							{children}
+						</a>
+					</Tooltip>
+				);
+			}
+		}
+		return <span className={className}>{children}</span>;
+	}
 
 	const openExternal = () => {
 		setConfirming(false);
@@ -82,7 +128,7 @@ export function EnhancedLink({ href, children, className, node: _node, onClick, 
 							target="_blank"
 							rel="noopener noreferrer"
 							aria-label={isCitation ? t("markdown.citationAt", "引用 {{index}}：{{host}}", { index: childText, host: url.hostname }) : props["aria-label"]}
-							className={isCitation ? `mx-0.5 inline-flex min-w-5 items-center justify-center rounded-full bg-[var(--inno-accent-soft)] px-1.5 text-[length:var(--inno-font-size-2xs)] font-semibold leading-5 text-[var(--inno-accent)] no-underline ${className ?? ""}` : className}
+							className={isCitation ? `mx-0.5 inline-flex min-w-5 items-center justify-center rounded-full bg-[var(--inno-accent-soft)] px-1.5 text-[length:var(--inno-font-size-2xs)] font-medium leading-5 text-[var(--inno-accent)] no-underline ${className ?? ""}` : className}
 							onClick={handleClick}
 						>
 							{isCitation ? childText : children}
@@ -95,12 +141,12 @@ export function EnhancedLink({ href, children, className, node: _node, onClick, 
 				side="top"
 				sideOffset={6}
 				aria-label={t("markdown.externalLinkConfirm", "打开外部链接确认")}
-				className="inno-markdown-link-confirm"
+				className="inno-markdown-link-confirm w-[min(18rem,calc(100vw-16px))] p-[10px] text-[length:var(--inno-font-size-body-xs)] text-[var(--inno-text)]"
 			>
 				<span className="flex items-start gap-2"><ShieldCheck size={15} className="mt-0.5 shrink-0 text-[var(--inno-accent)]" /><span className="min-w-0"><span className="block font-medium">{t("markdown.externalLinkTitle", "即将打开外部网站")}</span><span className="mt-0.5 block truncate text-[length:var(--inno-font-size-micro)] text-[var(--inno-text-muted)]">{url.hostname}</span></span></span>
 				<span className="mt-2 flex justify-end gap-1.5">
-					<Button variant="ghost" size="xs" onClick={() => setConfirming(false)}><X size={12} />{t("common.cancel", "取消")}</Button>
-					<Button variant="primary" size="xs" onClick={openExternal}>{t("markdown.continueOpen", "继续打开")}</Button>
+					<Button variant="ghost" size="xs" shape="pill" onClick={() => setConfirming(false)}><X size={12} />{t("common.cancel", "取消")}</Button>
+					<Button variant="primary" size="xs" shape="pill" onClick={openExternal}>{t("markdown.continueOpen", "继续打开")}</Button>
 				</span>
 			</PopoverContent>
 		</Popover>

@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32">
+  <defs>
+    <linearGradient id="inno-rev-suggestion" x1="0" y1="0" x2=".35" y2="1">
+      <stop stop-color="#4aefd2"/>
+      <stop offset="1" stop-color="#08a480"/>
+    </linearGradient>
+  </defs>
+  <path d="M14.8 2Q15.8 14 27.5 16Q15.8 17 14.8 30Q12.8 18 2 16Q12.8 14 14.8 2ZM25.6 1.5Q25.6 6.2 31.2 7.2Q25.6 7.4 25.6 13Q24.6 7.4 19.8 7.2Q24.6 6.2 25.6 1.5Z" fill="url(#inno-rev-suggestion)"/>
+</svg>

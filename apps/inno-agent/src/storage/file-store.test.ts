@@ -1,9 +1,10 @@
-import { chmodSync, mkdtempSync, readdirSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
 	appendJsonl,
+	appendJsonlAsync,
 	flushAllJsonWrites,
 	flushJsonWrite,
 	getFileRevision,
@@ -178,6 +179,19 @@ describe("serialized async JSON writes", () => {
 		expect(readdirSync(dir)).toEqual(["concurrent.txt"]);
 	});
 
+	it("refuses to replace corrupt JSON during both queued and locked updates", async () => {
+		const file = join(dir, "broken.json");
+		const raw = '{"partial":"private marker"';
+		writeFileSync(file, raw);
+		let runs = 0;
+		const update = () => ({ count: ++runs });
+		await expect(updateJsonLockedAsync(file, { count: 0 }, update)).rejects.toThrow(/invalid JSON/i);
+		await scheduleJsonUpdate(file, { count: 0 }, update);
+		await flushJsonWrite(file);
+		expect(readFileSync(file, "utf8")).toBe(raw);
+		expect(runs).toBe(0);
+	});
+
 	it("merges scheduleJsonUpdate onto the latest on-disk JSON so external process writes are preserved", async () => {
 		const file = join(dir, "channels.json");
 		// Simulate another process having already written s1 and s2 to disk.
@@ -344,5 +358,78 @@ describe("cross-process file lock and locked updates", () => {
 		);
 		expect(maxConcurrent).toBe(1);
 		expect(readdirSync(dir)).toEqual([]);
+	});
+
+	it("writes compact single-line JSON when compact: true while keeping pretty default", async () => {
+		const prettyFile = join(dir, "pretty.json");
+		const compactSync = join(dir, "compact-sync.json");
+		const compactAsync = join(dir, "compact-async.json");
+		const compactSched = join(dir, "compact-sched.json");
+		const compactUpd = join(dir, "compact-upd.json");
+		const compactLocked = join(dir, "compact-locked.json");
+
+		writeJson(prettyFile, { a: 1, b: [2, 3] });
+		writeJson(compactSync, { a: 1, b: [2, 3] }, { compact: true });
+		await writeJsonAsync(compactAsync, { a: 1, b: [2, 3] }, { compact: true });
+		await scheduleJsonWrite(compactSched, { a: 1, b: [2, 3] }, { compact: true });
+		await scheduleJsonUpdate(compactUpd, { a: 0 }, (cur) => ({ ...cur, a: 1, b: [2, 3] }), undefined, { compact: true });
+		await updateJsonLockedAsync(compactLocked, { a: 0 }, (cur) => ({ ...cur, a: 1, b: [2, 3] }), { compact: true });
+
+		expect(readFileSync(prettyFile, "utf-8")).toContain("\n  \"a\": 1");
+		for (const file of [compactSync, compactAsync, compactSched, compactUpd, compactLocked]) {
+			const raw = readFileSync(file, "utf-8");
+			expect(raw.trim().includes("\n")).toBe(false);
+			expect(JSON.parse(raw)).toEqual({ a: 1, b: [2, 3] });
+		}
+	});
+
+	it("prunes rotated JSONL .archive siblings by maxArchives and maxArchiveAgeMs", async () => {
+		const syncLog = join(dir, "sync.jsonl");
+		for (let i = 0; i < 8; i++) {
+			appendJsonl(syncLog, { i, pad: "x".repeat(40) }, { maxBytes: 20, maxArchives: 2 });
+		}
+		const syncArchives = readdirSync(dir).filter((name) => name.startsWith("sync.jsonl.") && name.endsWith(".archive"));
+		expect(syncArchives).toHaveLength(2);
+
+		const asyncLog = join(dir, "async.jsonl");
+		const staleArchive = join(dir, "async.jsonl.2020-01-01T00-00-00-000Z-aaaaaa.archive");
+		writeFileSync(staleArchive, "{\"old\":true}\n", "utf-8");
+		const oldTime = new Date(Date.now() - 86_400_000 * 10);
+		utimesSync(staleArchive, oldTime, oldTime);
+
+		for (let i = 0; i < 7; i++) {
+			await appendJsonlAsync(asyncLog, { i, pad: "y".repeat(40) }, {
+				maxBytes: 20,
+				maxArchiveAgeMs: 86_400_000,
+			});
+		}
+		const asyncArchives = readdirSync(dir).filter((name) => name.startsWith("async.jsonl.") && name.endsWith(".archive"));
+		expect(asyncArchives).toHaveLength(5);
+		expect(asyncArchives.some((name) => name.includes("2020-01-01"))).toBe(false);
+	});
+
+	it("immediately reclaims a lock owned by a dead PID even before staleMs expires", async () => {
+		const file = join(dir, "dead-pid.json");
+		const lockFile = `${file}.lock`;
+		// PID 2147483647 is guaranteed non-existent; mtime is fresh (now).
+		writeFileSync(lockFile, JSON.stringify({ pid: 2147483647, token: "dead-proc", createdAt: Date.now() }), "utf-8");
+
+		const started = Date.now();
+		const value = await withFileLockAsync(file, async () => "reclaimed-fast", {
+			staleMs: 60_000,
+			timeoutMs: 3_000,
+			retryDelayMs: 5,
+		});
+		expect(value).toBe("reclaimed-fast");
+		expect(Date.now() - started).toBeLessThan(2_000);
+		expect(readdirSync(dir)).toEqual([]);
+	});
+
+	it("preserves FIFO ordering when scheduleJsonWrite is followed by scheduleJsonUpdate", async () => {
+		const file = join(dir, "fifo.json");
+		void scheduleJsonWrite(file, { a: 1 });
+		void scheduleJsonUpdate<Record<string, number>>(file, {}, (disk) => ({ ...disk, b: 2 }));
+		await flushJsonWrite(file);
+		expect(await readJsonAsync(file, {})).toEqual({ a: 1, b: 2 });
 	});
 });

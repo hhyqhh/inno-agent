@@ -1,4 +1,4 @@
-import type { ChatTraceStep } from "./chat.js";
+import type { ChatTraceStep, ModelSwitchNotice, TurnModelConfig } from "./chat.js";
 import type { InnoThinkingLevel } from "./settings.js";
 
 /** Side-question data lives beside the main conversation and never enters the
@@ -23,7 +23,7 @@ export interface BtwExchange extends BtwThreadTurn {
 	startedAt?: string;
 	finishedAt?: string;
 	status: "pending" | "done" | "error";
-	/** Set when status is "error" (network/completion failure). */
+	/** Last request failure. A failed regeneration keeps the previous completed answer. */
 	error?: string;
 	/** True once this exchange has been brought back into the main session. */
 	broughtBack?: boolean;
@@ -31,6 +31,10 @@ export interface BtwExchange extends BtwThreadTurn {
 	traceSteps?: ChatTraceStep[];
 	/** Clickable file/session references returned by read-only investigation. */
 	refs?: BtwReference[];
+	/** Active model/thinking configuration used when this question was sent. */
+	modelConfig?: TurnModelConfig;
+	/** Set on follow-up questions when model or thinking level changed since the previous exchange. */
+	modelSwitch?: ModelSwitchNotice;
 }
 
 export interface BtwTabState {
@@ -43,6 +47,8 @@ export interface BtwTabState {
 	investigate?: boolean;
 	modelOverride?: { provider: string; id: string } | null;
 	thinkingLevelOverride?: InnoThinkingLevel | null;
+	/** Per-model thinking-level overrides keyed by `provider:id` so switching models back and forth in a tab keeps each model's choice. */
+	thinkingLevelOverrides?: Record<string, InnoThinkingLevel>;
 }
 
 export interface BtwSessionState {

@@ -4,7 +4,7 @@ import { isAbsolute, relative, resolve } from "node:path";
 import { logger } from "../logger.js";
 import { WORKSPACE_IGNORES } from "../utils/file-helpers.js";
 
-export interface WorkspaceFileChange {
+interface WorkspaceFileChange {
 	path: string;
 	change: "created" | "modified" | "deleted";
 }

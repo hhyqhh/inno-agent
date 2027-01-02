@@ -3,14 +3,36 @@ import {
 	type AgentSessionRuntime,
 	type ModelRuntime,
 } from "@earendil-works/pi-coding-agent";
-import { getSupportedThinkingLevels } from "@earendil-works/pi-ai";
+import { clampThinkingLevel, getSupportedThinkingLevels } from "@earendil-works/pi-ai";
 import type { AssistantMessage, Model, ModelThinkingLevel, UserMessage } from "@earendil-works/pi-ai";
 import { complete, completeSimple, stream, streamSimple } from "@earendil-works/pi-ai/compat";
-import type { InnoConfig } from "../config.js";
+import { resolveModelRoute, type InnoConfig } from "../config.js";
 import { logger } from "../logger.js";
 import { resolveChatThinkingLevel, resolveDefaultThinkingLevel } from "../shared/thinking-settings.js";
+import type { ModelRuntimeSource } from "./model-runtime-provider.js";
 
 const ANTHROPIC_CLEAN_EOF_ERROR = "Anthropic stream ended before message_stop";
+
+function resolveSideModel(
+	sessionModel: Model<any> | undefined,
+	registry: ModelRegistry,
+	config: InnoConfig | null,
+	override?: { provider: string; id: string },
+): Model<any> | undefined {
+	if (override) {
+		return registry.find(override.provider, override.id) ?? sessionModel;
+	}
+	const fastSide = resolveModelRoute(config, "fastSide");
+	if (fastSide) {
+		const routed = registry.find(fastSide.provider, fastSide.model);
+		if (routed) return routed;
+		logger.debug(
+			{ provider: fastSide.provider, model: fastSide.model },
+			"modelRouting.fastSide model not found in registry; falling back to active session model",
+		);
+	}
+	return sessionModel;
+}
 
 /** Which thinking level a side-channel completion runs at. */
 export type SideThinking = "lowest" | "default";
@@ -31,6 +53,8 @@ export interface SideQuestionInput {
 	signal?: AbortSignal;
 	modelOverride?: { provider: string; id: string };
 	thinkingLevelOverride?: ModelThinkingLevel;
+	/** Optional automatic thinking mode when `thinkingLevelOverride` is unset (`"lowest"` picks the model's lowest supported level). */
+	thinkingMode?: SideThinking;
 	systemPromptOverride?: string;
 }
 
@@ -39,16 +63,46 @@ export interface SideQuestionStreamCallbacks {
 	onTextDelta?: (delta: string) => void;
 }
 
-export interface SideCompletionDeps {
-	getRuntime: () => AgentSessionRuntime | null;
-	getConfig: () => InnoConfig | null;
-}
+export type SideCompletionDeps =
+	| {
+		modelProvider: ModelRuntimeSource;
+		getRuntime?: () => AgentSessionRuntime | null;
+		getConfig?: () => InnoConfig | null;
+	}
+	| {
+		modelProvider?: undefined;
+		getRuntime: () => AgentSessionRuntime | null;
+		getConfig: () => InnoConfig | null;
+	};
 
 function registryOf(source: { modelRuntime: ModelRuntime }): ModelRegistry {
 	return new ModelRegistry(source.modelRuntime);
 }
 
-export function buildSideQuestionPayload(
+function resolveRuntimeHandles(deps: SideCompletionDeps): {
+	registry: ModelRegistry;
+	defaultModel: Model<any> | undefined;
+	config: InnoConfig | null;
+} | null {
+	if (deps.modelProvider) {
+		const registry = deps.modelProvider.getModelRegistry();
+		if (!registry) return null;
+		return {
+			registry,
+			defaultModel: deps.modelProvider.getDefaultModel(),
+			config: deps.getConfig ? deps.getConfig() : deps.modelProvider.getConfig(),
+		};
+	}
+	const runtime = deps.getRuntime?.();
+	if (!runtime) return null;
+	return {
+		registry: registryOf(runtime.session),
+		defaultModel: runtime.session.model,
+		config: deps.getConfig?.() ?? null,
+	};
+}
+
+function buildSideQuestionPayload(
 	input: SideQuestionInput,
 	model: Model<any>,
 	config: InnoConfig | null,
@@ -83,10 +137,18 @@ export function buildSideQuestionPayload(
 	});
 
 	// The side answer is conversation content, so it runs at the chat level
-	// unless this btw tab explicitly picked its own local thinking level.
-	const chatLevel = input.thinkingLevelOverride !== undefined
-		? input.thinkingLevelOverride
-		: resolveChatThinkingLevel(config ?? { providers: {} }, model);
+	// unless the caller explicitly pinned a thinking level or requested lowest effort.
+	const supportedLevels = getSupportedThinkingLevels(model);
+	let chatLevel: ModelThinkingLevel | undefined;
+	if (input.thinkingLevelOverride !== undefined) {
+		chatLevel = supportedLevels.length > 0
+			? clampThinkingLevel(model, input.thinkingLevelOverride)
+			: undefined;
+	} else if (input.thinkingMode === "lowest") {
+		chatLevel = supportedLevels[0];
+	} else {
+		chatLevel = resolveChatThinkingLevel(config ?? { providers: {} }, model);
+	}
 	const context = {
 		systemPrompt: input.systemPromptOverride ?? [
 			"你是学习对话的“旁注问答”通道。学生正在主线学习对话中,临时向你提了一个顺带的问题。",
@@ -99,7 +161,7 @@ export function buildSideQuestionPayload(
 	return { chatLevel, context };
 }
 
-export function extractSideQuestionParts(content: AssistantMessage["content"]): { answer: string; thinking: string } {
+function extractSideQuestionParts(content: AssistantMessage["content"]): { answer: string; thinking: string } {
 	const answer = content
 		.filter((item): item is { type: "text"; text: string } => item.type === "text")
 		.map((item) => item.text)
@@ -126,19 +188,19 @@ export function createSideCompletionRunner(deps: SideCompletionDeps) {
 		timeoutMs = 20_000,
 		thinking: SideThinking = "default",
 	): Promise<string> {
-		const runtime = deps.getRuntime();
-		if (!runtime) {
+		const handles = resolveRuntimeHandles(deps);
+		if (!handles) {
 			logger.warn("completePromptOnce skipped: runtime not initialized");
 			return "";
 		}
-		const session = runtime.session;
-		const model = session.model;
+		const { registry, defaultModel, config } = handles;
+		const model = resolveSideModel(defaultModel, registry, config);
 		if (!model) {
 			logger.warn("completePromptOnce skipped: no active model");
 			return "";
 		}
 
-		const auth = await registryOf(session).getApiKeyAndHeaders(model);
+		const auth = await registry.getApiKeyAndHeaders(model);
 		if (!auth.ok || !auth.apiKey) {
 			logger.warn({ modelId: model.id, provider: model.provider, authOk: auth.ok }, "completePromptOnce skipped: missing auth");
 			return "";
@@ -149,7 +211,7 @@ export function createSideCompletionRunner(deps: SideCompletionDeps) {
 		const promptStartTime = Date.now();
 		const level = thinking === "lowest"
 			? getSupportedThinkingLevels(model)[0]
-			: resolveDefaultThinkingLevel(deps.getConfig() ?? { providers: {} }, model);
+			: resolveDefaultThinkingLevel(config ?? { providers: {} }, model);
 		try {
 			const context = {
 				messages: [
@@ -219,14 +281,11 @@ export function createSideCompletionRunner(deps: SideCompletionDeps) {
 
 	async function completeSideQuestionDetailed(input: SideQuestionInput): Promise<SideQuestionResult> {
 		const startedAt = new Date().toISOString();
-		const runtime = deps.getRuntime();
-		if (!runtime) return { answer: "", startedAt, finishedAt: new Date().toISOString() };
+		const handles = resolveRuntimeHandles(deps);
+		if (!handles) return { answer: "", startedAt, finishedAt: new Date().toISOString() };
 		if (input.signal?.aborted) return { answer: "", startedAt, finishedAt: new Date().toISOString() };
-		const session = runtime.session;
-		const registry = registryOf(session);
-		const model = input.modelOverride
-			? (registry.find(input.modelOverride.provider, input.modelOverride.id) ?? session.model)
-			: session.model;
+		const { registry, defaultModel, config } = handles;
+		const model = resolveSideModel(defaultModel, registry, config, input.modelOverride);
 		if (!model) return { answer: "", startedAt, finishedAt: new Date().toISOString() };
 
 		const auth = await registry.getApiKeyAndHeaders(model);
@@ -240,7 +299,7 @@ export function createSideCompletionRunner(deps: SideCompletionDeps) {
 		if (input.signal?.aborted) controller.abort(input.signal.reason);
 		const promptStartTime = Date.now();
 		try {
-			const { chatLevel, context } = buildSideQuestionPayload(input, model, deps.getConfig());
+			const { chatLevel, context } = buildSideQuestionPayload(input, model, config);
 			const options = {
 				apiKey: auth.apiKey,
 				headers: auth.headers,
@@ -282,14 +341,11 @@ export function createSideCompletionRunner(deps: SideCompletionDeps) {
 		input: SideQuestionInput & SideQuestionStreamCallbacks,
 	): Promise<SideQuestionResult> {
 		const startedAt = new Date().toISOString();
-		const runtime = deps.getRuntime();
-		if (!runtime) return { answer: "", startedAt, finishedAt: new Date().toISOString() };
+		const handles = resolveRuntimeHandles(deps);
+		if (!handles) return { answer: "", startedAt, finishedAt: new Date().toISOString() };
 		if (input.signal?.aborted) return { answer: "", startedAt, finishedAt: new Date().toISOString() };
-		const session = runtime.session;
-		const registry = registryOf(session);
-		const model = input.modelOverride
-			? (registry.find(input.modelOverride.provider, input.modelOverride.id) ?? session.model)
-			: session.model;
+		const { registry, defaultModel, config } = handles;
+		const model = resolveSideModel(defaultModel, registry, config, input.modelOverride);
 		if (!model) return { answer: "", startedAt, finishedAt: new Date().toISOString() };
 
 		const auth = await registry.getApiKeyAndHeaders(model);
@@ -305,7 +361,7 @@ export function createSideCompletionRunner(deps: SideCompletionDeps) {
 		let streamedAnswer = "";
 		let streamedThinking = "";
 		try {
-			const { chatLevel, context } = buildSideQuestionPayload(input, model, deps.getConfig());
+			const { chatLevel, context } = buildSideQuestionPayload(input, model, config);
 			const options = {
 				apiKey: auth.apiKey,
 				headers: auth.headers,

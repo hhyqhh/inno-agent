@@ -1,18 +1,36 @@
-import { memo, useMemo, useRef } from "react";
-import { chatStore } from "../../stores/chat-store.js";
-import type { CancelledQuestion, ChatMessage, ChatTraceStep, PendingQuestion } from "../../types/chat.js";
+import { memo, useCallback, useMemo, useRef } from "react";
+import { useShallow } from "zustand/react/shallow";
+import { useChatStore } from "../../stores/chat-store.js";
+import { useSettingsStore } from "../../stores/settings-store.js";
+import type { CancelledQuestion, ChatMessage, ChatToolRecord, ChatTraceStep, PendingPermission, PendingQuestion } from "../../types/chat.js";
+import type { SubagentSessionOverview } from "../../types/subagent.js";
+import type { TaskProcessDisplay } from "../../types/settings.js";
 import type { OfficeDeliverable } from "../../utils/office-deliverables.js";
 import { answeredQuestionnaireFromTool, type AnsweredQuestionnaireView } from "../../utils/questionnaire.js";
-import { useStoreSnapshot } from "../hooks.js";
 import { PermissionDialog } from "../PermissionDialog.js";
 import { QuestionDialog } from "../QuestionDialog.js";
 import { MessageBubble, type AttachmentOpenHandler, type AttachmentUrlResolver } from "./MessageBubble.js";
 import { OfficeDocumentCards } from "./OfficeDocumentCards.js";
 
 const EMPTY_QUESTIONNAIRES: AnsweredQuestionnaireView[] = [];
+const IDLE_STREAM_SNAPSHOT = {
+	text: "",
+	trace: [] as ChatTraceStep[],
+	completedTools: [] as ChatToolRecord[],
+	isSending: false,
+	isQueued: false,
+	isResumedStream: false,
+	streamingError: "",
+	streamingStartedAt: null as string | null,
+	streamingFinishedAt: null as string | null,
+	pendingQuestion: null as PendingQuestion | null,
+	pendingPermission: null as PendingPermission | null,
+};
 
 export interface ActiveAssistantTurnProps {
 	isLive: boolean;
+	animateSettleOnMount?: boolean;
+	renderSettledSteers?: boolean;
 	message?: ChatMessage;
 	turnIndex?: number;
 	showChannel?: boolean;
@@ -20,9 +38,17 @@ export interface ActiveAssistantTurnProps {
 	resolveAttachmentUrl?: AttachmentUrlResolver;
 	onOpenAttachment?: AttachmentOpenHandler;
 	onOpenSkill?: (skillName: string) => void;
+	resolveSkillLabel?: (skillName: string) => string;
+	onOpenSession?: (sessionId: string) => void;
+	onOpenMcp?: (serverName: string) => void;
+	onInspectSubagent?: (target: { runId: string; childId?: string; index?: number; agent: string; label?: string }) => void;
+	subagentOverview?: SubagentSessionOverview | null;
+	taskProcessDisplay?: TaskProcessDisplay;
+	onCancelPendingSteer?: (steerId: string) => Promise<boolean> | boolean;
 	showRetry?: boolean;
 	showActions?: boolean;
 	resumedQuestionTurn?: boolean;
+	hidePreloadedSkills?: boolean;
 	interruptedAt?: string | number;
 	prependedTraceSteps?: ChatTraceStep[];
 	cancelledQuestions?: CancelledQuestion[];
@@ -49,6 +75,8 @@ export interface ActiveAssistantTurnProps {
  */
 export const ActiveAssistantTurn = memo(function ActiveAssistantTurn({
 	isLive,
+	animateSettleOnMount = false,
+	renderSettledSteers = false,
 	message: settledMessage,
 	turnIndex,
 	showChannel = false,
@@ -56,9 +84,17 @@ export const ActiveAssistantTurn = memo(function ActiveAssistantTurn({
 	resolveAttachmentUrl,
 	onOpenAttachment,
 	onOpenSkill,
+	resolveSkillLabel,
+	onOpenSession,
+	onOpenMcp,
+	onInspectSubagent,
+	subagentOverview,
+	taskProcessDisplay,
+	onCancelPendingSteer,
 	showRetry = false,
 	showActions = false,
 	resumedQuestionTurn,
+	hidePreloadedSkills = false,
 	interruptedAt,
 	prependedTraceSteps,
 	cancelledQuestions,
@@ -71,19 +107,33 @@ export const ActiveAssistantTurn = memo(function ActiveAssistantTurn({
 	livePrependedTraceSteps,
 	liveAnsweredQuestionnaires,
 }: ActiveAssistantTurnProps) {
-	const stream = useStoreSnapshot(chatStore, () => ({
-		text: chatStore.streamingText,
-		trace: chatStore.streamingTrace,
-		completedTools: chatStore.completedTools,
-		isSending: chatStore.isSending,
-		isQueued: chatStore.isCurrentTurnQueued,
-		isResumedStream: chatStore.isResumedStream,
-		streamingError: chatStore.streamingError,
-		streamingStartedAt: chatStore.streamingStartedAt,
-		streamingFinishedAt: chatStore.streamingFinishedAt,
-		pendingQuestion: chatStore.pendingQuestion,
-		pendingPermission: chatStore.pendingPermission,
-	}), isLive);
+	const resolvedTaskProcessDisplay = useSettingsStore(
+		(s) => taskProcessDisplay ?? s.settings?.ui?.taskProcessDisplay ?? "summary",
+	);
+	const defaultCancelPendingSteer = useCallback(
+		(steerId: string) => useChatStore.getState().cancelPendingSteer(steerId),
+		[],
+	);
+	const resolvedCancelPendingSteer = onCancelPendingSteer ?? defaultCancelPendingSteer;
+	const stream = useChatStore(
+		useShallow((s) =>
+			isLive
+				? {
+					text: s.streamingText,
+					trace: s.streamingTrace,
+					completedTools: s.completedTools,
+					isSending: s.isSending,
+					isQueued: s.isCurrentTurnQueued(),
+					isResumedStream: s.isResumedStream,
+					streamingError: s.streamingError,
+					streamingStartedAt: s.streamingStartedAt,
+					streamingFinishedAt: s.streamingFinishedAt,
+					pendingQuestion: s.pendingQuestion,
+					pendingPermission: s.pendingPermission,
+				}
+				: IDLE_STREAM_SNAPSHOT,
+		),
+	);
 
 	const hasLivePayload = Boolean(
 		isLive && (
@@ -166,7 +216,7 @@ export const ActiveAssistantTurn = memo(function ActiveAssistantTurn({
 	const animateStreamingText = !effectiveStream?.isResumedStream;
 	return (
 		<div
-			className="inno-active-assistant-turn"
+			className="inno-active-assistant-turn [contain:layout_style]"
 			data-conversation-turn={turnIndex}
 			data-entry-id={useLiveSource ? undefined : settledMessage?.entryId}
 		>
@@ -176,16 +226,26 @@ export const ActiveAssistantTurn = memo(function ActiveAssistantTurn({
 				animateEntry={useLiveSource}
 				animateStreamingText={animateStreamingText}
 				liveBodies
+				animateSettleOnMount={animateSettleOnMount}
+				renderSettledSteers={renderSettledSteers}
 				isStreaming={isLive}
 				isQueued={useLiveSource && effectiveStream?.isQueued}
 				showChannel={!isLive && showChannel}
 				resolveAttachmentUrl={resolveAttachmentUrl}
 				onOpenAttachment={onOpenAttachment}
 				onOpenSkill={onOpenSkill}
+				resolveSkillLabel={resolveSkillLabel}
+				onOpenSession={onOpenSession}
+				onOpenMcp={onOpenMcp}
+				onInspectSubagent={onInspectSubagent}
+				subagentOverview={subagentOverview}
+				taskProcessDisplay={resolvedTaskProcessDisplay}
+				onCancelPendingSteer={resolvedCancelPendingSteer}
 				showRetry={!isLive && showRetry}
 				showActions={!isLive && showActions}
 				restoredQuestionContext={!isLive && Boolean(cancelledQuestions?.length)}
 				resumedQuestionTurn={resumedQuestionTurn}
+				hidePreloadedSkills={hidePreloadedSkills}
 				interruptedAt={useLiveSource ? liveInterruptedAt : interruptedAt}
 				prependedTraceSteps={useLiveSource ? livePrependedTraceSteps : prependedTraceSteps}
 				cancelledQuestions={!isLive ? cancelledQuestions : undefined}

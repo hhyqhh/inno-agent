@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
+import { setWikiFrontmatterScalar } from "./wiki-page-model-view.js";
 import type { ManifestEntry, WikiPageFrontmatter } from "./types.js";
 import { readManifestAsync, upsertManifestAsync } from "./manifest-store.js";
 import { listWikiPagePathsAsync } from "./wiki-page-files.js";
@@ -102,6 +103,17 @@ describe("L2 wiki maintenance", () => {
 		expect(await readMaintenanceContext(root)).toMatchObject({
 			purpose: "custom PURPOSE.md", schema: "custom SCHEMA.md", index: "custom index.md", recentLog: "custom log.md",
 		});
+	});
+
+	it.each(["Lesson: summary?", "CON", "a\\b.pdf", "..\\notes.md", "NUL.txt"])("keeps source slug %s portable", (identity) => {
+		const path = getSourcePagePath(entry(), identity);
+		expect(path).toMatch(/^wiki\/sources\/[^\\/:*?"<>|]+\.md$/);
+		expect(path).not.toMatch(/\/(con|nul)\.md$/i);
+	});
+
+	it.each(["Source: Algebra", "Lesson #1", "Name\nstatus: altered", "true"])("quotes title %s as a YAML scalar", (title) => {
+		const page = setWikiFrontmatterScalar("---\ntitle: old\ntags: [keep]\n---\ncontent", "title", title);
+		expect(parseFrontmatter(page).frontmatter).toMatchObject({ title, tags: ["keep"] });
 	});
 
 	it("uses portable logical paths for source pages", () => {

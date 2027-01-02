@@ -38,23 +38,33 @@ export function createChatFollowUpSlice(ctx: ChatStoreRuntimeContext): {
 } {
 	let followUpSeq = 0;
 
-	const dispatchNextFollowUp = (sessionId: string): void => {
-		const state = ctx.get();
-		if (state.followUpPausedSessions.has(sessionId)) return;
-		const list = state.followUpQueues.get(sessionId);
-		if (!list || list.length === 0) return;
-		const [next, ...rest] = list;
-		const nextQueues = new Map(state.followUpQueues);
-		if (rest.length === 0) nextQueues.delete(sessionId);
-		else nextQueues.set(sessionId, rest);
-		ctx.set({ followUpQueues: nextQueues });
-		const pendingQuestion = state.pendingQuestion;
-		if (pendingQuestion && pendingQuestion.sessionId === sessionId) {
-			void ctx.get().dismissQuestion(pendingQuestion.questionId).finally(() => {
-				void ctx.get().send(next.prompt, next.images, sessionId, next.attachments);
-			});
-			return;
+	const dismissing = new Set<string>();
+	const dispatchNextFollowUp = async (sessionId: string): Promise<void> => {
+		const generation = ctx.getOwnerGeneration();
+		const canDispatch = () => {
+			const bridge = ctx.getSessionsBridge();
+			return !ctx.get().isSending && !ctx.getActiveOwner() && !ctx.get().followUpPausedSessions.has(sessionId)
+				&& ctx.getCurrentSessionContext() === sessionId && (!bridge || bridge.currentSessionId === sessionId)
+				&& ctx.getOwnerGeneration() === generation;
+		};
+		if (!canDispatch() || dismissing.has(sessionId)) return;
+		const next = ctx.get().followUpQueues.get(sessionId)?.[0];
+		if (!next) return;
+		const question = ctx.get().pendingQuestion;
+		if (question) {
+			if (question.sessionId !== sessionId) return;
+			dismissing.add(sessionId);
+			try {
+				if (!await ctx.get().dismissQuestion(question.questionId)) return;
+			} catch {
+				return;
+			} finally {
+				dismissing.delete(sessionId);
+			}
 		}
+		// Keep the item queued until the card is actually gone and the original session is still idle.
+		if (!canDispatch() || ctx.get().pendingQuestion || ctx.get().followUpQueues.get(sessionId)?.[0] !== next) return;
+		ctx.get().removeFollowUp(sessionId, next.id);
 		void ctx.get().send(next.prompt, next.images, sessionId, next.attachments);
 	};
 
@@ -191,9 +201,12 @@ export function createChatFollowUpSlice(ctx: ChatStoreRuntimeContext): {
 			}
 		},
 
-		steerCurrentTurn: async (prompt, images, attachments) => {
+		steerCurrentTurn: async (prompt, images, attachments, expectedSessionId) => {
 			const owner = ctx.getActiveOwner();
 			if (!owner || !owner.turnId || !ctx.get().isSending) return false;
+			if (expectedSessionId && owner.sessionId !== expectedSessionId) return false;
+			const bridge = ctx.getSessionsBridge();
+			if (bridge && owner.sessionId !== bridge.currentSessionId) return false;
 			const trimmed = prompt.trim();
 			if (!trimmed && !images?.length && !hasAttachmentFiles(attachments)) return false;
 			const pendingQuestion = ctx.read("pendingQuestion");
@@ -206,7 +219,7 @@ export function createChatFollowUpSlice(ctx: ChatStoreRuntimeContext): {
 				// Backend TurnOrchestrator.steerTurn atomically cancels any live pending
 				// question right after enqueueing the steer; clear it optimistically here
 				// so the card dismisses immediately without waiting for the SSE round-trip.
-				if (liveQuestionId && ctx.read("pendingQuestion")?.questionId === liveQuestionId) {
+				if (liveQuestionId && ctx.owns(owner) && ctx.read("pendingQuestion")?.questionId === liveQuestionId) {
 					addBoundedSet(ctx.answeredQuestionIds, liveQuestionId, CHAT_ANSWERED_IDS_LIMIT);
 					ctx.commit({ pendingQuestion: null });
 					ctx.getSessionsBridge()?.clearPendingQuestionFlag?.(owner.sessionId);
@@ -230,7 +243,7 @@ export function createChatFollowUpSlice(ctx: ChatStoreRuntimeContext): {
 			else nextQueues.set(sessionId, remaining);
 			ctx.set({ followUpQueues: nextQueues });
 
-			const ok = await ctx.get().steerCurrentTurn(item.prompt, item.images, item.attachments);
+			const ok = await ctx.get().steerCurrentTurn(item.prompt, item.images, item.attachments, sessionId);
 			if (!ok) {
 				// Restore the capsule at the front of the queue so user input is never lost.
 				const latestQueues = new Map(ctx.get().followUpQueues);

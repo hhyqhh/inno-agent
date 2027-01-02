@@ -566,7 +566,9 @@ export function createChatStreamController(host: ChatStreamControllerHost): {
 			const targetSessionId = sessionIdOverride === undefined
 				? (runtime.getSessionsBridge()?.currentSessionId ?? null)
 				: sessionIdOverride;
-			if (!targetSessionId || runtime.get().isSending) return;
+			const bridge = runtime.getSessionsBridge();
+			// A late upload or question dismissal must never replace another session's visible stream.
+			if (!targetSessionId || (bridge && bridge.currentSessionId !== targetSessionId)) return;
 			await runOwnedStream({
 				targetSessionId,
 				prompt,

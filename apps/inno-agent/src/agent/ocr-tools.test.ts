@@ -5,6 +5,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ConfigHolder } from "./config-holder.js";
 import { createOcrTools, MAX_OCR_IMAGE_BYTES } from "./ocr-tools.js";
 
+// Advance the polling interval without wall-clock delays. Native promise timers
+// do not follow Vitest's fake clock.
+vi.mock("node:timers/promises", async (original) => ({
+	...await original<typeof import("node:timers/promises")>(),
+	setTimeout: async (_ms: number, _value: unknown, options: { signal: AbortSignal }) => options.signal.throwIfAborted(),
+}));
+
 describe("ocr_image security", () => {
 	let tempRoot: string;
 	let workspaceDir: string;
@@ -36,6 +43,33 @@ describe("ocr_image security", () => {
 		} as unknown as ConfigHolder;
 		return createOcrTools(holder, () => [workspaceDir])[0];
 	}
+
+	it("cancels an in-flight poll when the total budget expires", async () => {
+		vi.useFakeTimers();
+		try {
+			let finish!: (response: Response) => void;
+			const gate = new Promise<Response>((resolve) => { finish = resolve; });
+			fetchSpy.mockResolvedValueOnce(Response.json({ data: { jobId: "fixture" } })).mockReturnValueOnce(gate);
+			const tool = createTool();
+			const work = tool.execute("poll", { filePath: "https://example.org/image.png" }, undefined, undefined, { cwd: workspaceDir } as never);
+			await vi.advanceTimersByTimeAsync(3000);
+			expect(fetchSpy).toHaveBeenCalledTimes(2);
+			const signal = fetchSpy.mock.calls[1][1].signal;
+			await vi.advanceTimersByTimeAsync(300_000);
+			finish(Response.json({ data: { state: "running" } }));
+			await vi.advanceTimersByTimeAsync(0);
+			expect(signal.aborted).toBe(true);
+			expect((await work).details).toMatchObject({ error: "ocr_failed" });
+			expect(fetchSpy).toHaveBeenCalledTimes(2);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it("does not submit a cancelled request", async () => {
+		await createTool().execute("cancel", { filePath: "https://example.org/image.png" }, AbortSignal.abort(), undefined, { cwd: workspaceDir } as never);
+		expect(fetchSpy).not.toHaveBeenCalled();
+	});
 
 	it("blocks loopback, link-local, and private metadata URLs (SSRF)", async () => {
 		const tool = createTool();

@@ -285,7 +285,7 @@ async function handleRepeatTick(entry: ReminderEntry): Promise<void> {
  * reminders have been sent if midnight arrives earlier. Unanswered slots stay
  * "pending" so check-in status treats them as incomplete.
  */
-export function deferScheduledRun(job: ScheduledJob, scheduledAt: string, occurrenceId: string): void {
+export function deferScheduledRun(job: ScheduledJob, scheduledAt: string, occurrenceId: string, startedAt?: number): void {
 	const cfg = wiring.current;
 	if (!cfg) return;
 	// Expire/cap stopped entries before checking `reminders.has(...)` so
@@ -318,7 +318,29 @@ export function deferScheduledRun(job: ScheduledJob, scheduledAt: string, occurr
 		timer: null,
 	};
 	reminders.set(occurrenceId, entry);
-	beginActiveWindow(cfg, entry);
+	if (startedAt === undefined || !Number.isFinite(startedAt)) {
+		beginActiveWindow(cfg, entry);
+		return;
+	}
+
+	// Reconstruct the original cadence. Restoring a window must never re-send its notification.
+	const now = Date.now();
+	const period = REMINDER_COUNTDOWN_MS + REMINDER_REPEAT_INTERVAL_MS;
+	const cycle = Math.max(0, Math.floor((now - startedAt) / period));
+	const deadline = startedAt + cycle * period + REMINDER_COUNTDOWN_MS;
+	const lastCycle = Math.max(MIN_FOLLOW_UP_REMINDERS, Math.ceil((endOfDayMs - startedAt) / period) - 1);
+	entry.followUpCount = cycle;
+	entry.deadline = new Date(deadline).toISOString();
+	entry.isFinalReminder = cycle >= lastCycle;
+	if (cycle > lastCycle || (entry.isFinalReminder && now >= deadline)) {
+		entry.phase = "stopped";
+		entry.stoppedAtMs = now;
+	} else if (now < deadline) {
+		entry.timer = setTimeout(() => void handleCountdownEnd(entry), deadline - now);
+	} else {
+		entry.phase = "waiting";
+		entry.timer = setTimeout(() => void handleRepeatTick(entry), deadline + REMINDER_REPEAT_INTERVAL_MS - now);
+	}
 }
 
 registerDeferredRunHooks({

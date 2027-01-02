@@ -14,6 +14,7 @@ import {
 } from "../agent/mcp-extension.js";
 import type { InnoConfig } from "../config.js";
 import { resolveRuntimePaths } from "../runtime.js";
+import { deleteManagedServer, setManagedServerDisabled, upsertManagedServer } from "./mcp-config-store.js";
 import { PiMcpAdapterHub } from "./mcp-hub.js";
 
 describe("PiMcpAdapterHub (Master shared MCP hub)", () => {
@@ -41,6 +42,50 @@ describe("PiMcpAdapterHub (Master shared MCP hub)", () => {
 		await mkdir(paths.workspaceDir, { recursive: true });
 		return paths;
 	}
+
+	it("rejects inherited names and validates the authority of templated URLs", async () => {
+		const paths = await createTestPaths();
+		expect(await deleteManagedServer(paths, "toString")).toBe(false);
+		expect(await setManagedServerDisabled(paths, "constructor", false)).toBe(false);
+		await expect(upsertManagedServer(paths, "valueOf", { command: "example" })).rejects.toThrow();
+		await expect(upsertManagedServer(paths, "bad", { url: "https://$env:HOST/service" })).rejects.toThrow();
+		await expect(upsertManagedServer(paths, "safe", { url: "https://example.org/service?key=$env:KEY" })).resolves.toBeDefined();
+	});
+
+	it("ignores a retired adapter's late status and interrupts startup on shutdown", async () => {
+		const paths = await createTestPaths();
+		const hosts: ExtensionAPI[] = [];
+		let entered!: () => void;
+		const enteredPromise = new Promise<void>((resolve) => { entered = resolve; });
+		let unblock!: () => void;
+		const unblockPromise = new Promise<void>((resolve) => { unblock = resolve; });
+		const hub = new PiMcpAdapterHub({
+			paths, getConfig: () => ({ providers: {}, defaultModel: "", defaultProvider: "", mcp: { enabled: true } }),
+			adapterFactoryLoader: async () => (pi) => {
+				hosts.push(pi);
+				pi.on("session_start", async () => {
+					if (hosts.length === 2) {
+						entered();
+						await unblockPromise;
+					}
+				});
+			},
+		});
+		await hub.start();
+		const reload = hub.reload();
+		await enteredPromise;
+		hosts[0].events.emit(MCP_STATUS_EVENT, { servers: [] });
+		try {
+			expect(hub.getStatusSnapshot()).toBeNull();
+			const shutdown = hub.shutdown();
+			await vi.waitFor(() => expect(isMcpAdapterLoaded()).toBe(false));
+			await Promise.race([shutdown, new Promise((_, reject) => setTimeout(() => reject(new Error("shutdown blocked")), 250))]);
+		} finally {
+			unblock();
+			await reload;
+			await hub.shutdown();
+		}
+	});
 
 	it("hosts an adapter, routes executeTool with AbortSignal, mirrors MCP_STATUS_EVENT, detects reload diffs, and shuts down cleanly", async () => {
 		const paths = await createTestPaths();

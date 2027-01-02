@@ -123,7 +123,9 @@ export function writeWikiFrontmatterArray(content: string, fieldName: string, va
 }
 
 export function setWikiFrontmatterScalar(content: string, fieldName: string, value: string): string {
-	return rewriteField(content, fieldName, `${fieldName}: ${value}`);
+	// A parsed title may contain YAML syntax, comments, or line breaks.
+	const scalar = fieldName === "title" || !/^[a-zA-Z0-9_-]+$/.test(value) ? JSON.stringify(value) : value;
+	return rewriteField(content, fieldName, `${fieldName}: ${scalar}`);
 }
 
 export function mergeWikiFrontmatterArrays(

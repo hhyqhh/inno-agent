@@ -17,6 +17,7 @@ import { hashOfficeBytes } from "./office-editor-handle.js";
 import type { WorkspaceFileDetail } from "../../types/workspace.js";
 import { useThemeStore } from "../../stores/theme-store.js";
 import {
+	hasOpenModalDialog,
 	Button,
 	ConfirmCard,
 	Dialog,
@@ -216,6 +217,7 @@ const WordEditor = memo(forwardRef<WordEditorHandle, WordEditorProps>(function W
 	useEffect(() => {
 		if (!active) return;
 		const onKey = (event: KeyboardEvent) => {
+			if (event.defaultPrevented || event.isComposing || hasOpenModalDialog()) return;
 			if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "s") {
 				event.preventDefault(); event.stopPropagation(); void save();
 			}

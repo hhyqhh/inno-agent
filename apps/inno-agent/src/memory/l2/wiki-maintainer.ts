@@ -1,6 +1,6 @@
 import { mkdir } from "node:fs/promises";
 import { basename } from "node:path";
-import { wikiPathJoin } from "./wiki-paths.js";
+import { isWindowsSafePathSegment, toWikiPath, wikiPathJoin } from "./wiki-paths.js";
 import { currentWikiDate } from "./wiki-date.js";
 import { parse as parseYaml, Document as YamlDocument } from "yaml";
 import type {
@@ -14,7 +14,7 @@ import type {
 import { logger } from "../../logger.js";
 import { ContainedFileEscapeError, resolveContainedPathAsync } from "../../utils/path-safety.js";
 import { readManifestAsync } from "./manifest-store.js";
-import { commitWikiPage, readWikiPageSnapshot, resolveWikiRootAsync, updateWikiPageAsync, wikiPageTarget } from "./wiki-page-store.js";
+import { commitWikiPage, readWikiPageSnapshot, resolveWikiRootAsync, updateWikiPageAsync, wikiContentHash, wikiPageTarget } from "./wiki-page-store.js";
 import { listWikiPagePathsAsync } from "./wiki-page-files.js";
 
 // ============================================================================
@@ -328,8 +328,10 @@ function stableSourceSlugHash(value: string): string {
 
 /** Derive a stable source-page slug from the source identity. */
 function sourceSummarySlugFromIdentity(sourceIdentity: string): string {
-	const parts = sourceIdentity.replace(/\.[^/.]+$/, "").split("/").map((part) => part.trim()).filter(Boolean);
-	if (parts.length <= 1) return parts[0] || "source";
+	const parts = toWikiPath(sourceIdentity).replace(/\.[^/.]+$/, "").split("/").map((part) => part.trim()).filter(Boolean);
+	if (parts.length === 1 && isWindowsSafePathSegment(parts[0]) && !/[\x00-\x1f]/.test(parts[0]) && parts[0].length <= 120) {
+		return parts[0];
+	}
 	const slug = parts.map((part) => {
 		const structural = part.normalize("NFKC").trim().replace(/\s+/g, "-")
 			.replace(/[^\p{L}\p{N}-]/gu, "").replace(/^-|-$/g, "").toLowerCase();
@@ -337,7 +339,7 @@ function sourceSummarySlugFromIdentity(sourceIdentity: string): string {
 		return `${Math.max(1, Array.from(structural || "source").length)}-${readable}`;
 	}).join("--");
 	const hash = stableSourceSlugHash(sourceIdentity);
-	const full = `${slug}--${hash}`;
+	const full = `${slug || "source"}--${hash}`;
 	if (full.length <= 120) return full;
 	const prefix = slug.slice(0, 120 - hash.length - 2).replace(/-+$/, "");
 	return `${prefix || "source"}--${hash}`;
@@ -348,6 +350,26 @@ export function getSourcePagePath(entry: Pick<ManifestEntry, "title" | "id">, so
 		? `${sourceSummarySlugFromIdentity(sourceIdentity)}.md`
 		: sourcePageFilename(entry.title, entry.id);
 	return wikiPathJoin("wiki", "sources", filename);
+}
+
+/** Choose a source page and its CAS baseline together. A matching filename
+ * alone never grants a new source permission to replace an existing note. */
+export async function resolveSourcePage(
+	l2DataDir: string, entry: ManifestEntry, identity: string,
+): Promise<{ path: string; version: string | null }> {
+	const base = getSourcePagePath(entry, identity);
+	const alternate = base.slice(0, -3) + "--" + stableSourceSlugHash(entry.id) + ".md";
+	const prior = entry.wikiPages.find((path) => path === base || path === alternate);
+	for (const path of new Set([prior ?? base, alternate])) {
+		const target = await wikiPageTarget(l2DataDir, path);
+		const existing = await readWikiPageSnapshot(target);
+		if (existing === null) return { path, version: null };
+		const ids = parseFrontmatter(existing).frontmatter?.source_ids ?? [];
+		if ((ids.length === 1 && ids[0] === entry.id) || (!ids.length && path === prior)) {
+			return { path, version: wikiContentHash(existing) };
+		}
+	}
+	throw new Error("Source summary path already belongs to another source");
 }
 
 /**
@@ -363,8 +385,9 @@ export async function createSourcePage(
 	extractedPath?: string,
 	sourceIdentity?: string,
 	expectedHash: string | null = null,
+	sourcePagePath = getSourcePagePath(entry, sourceIdentity),
 ): Promise<string> {
-	const target = await wikiPageTarget(l2DataDir, getSourcePagePath(entry, sourceIdentity));
+	const target = await wikiPageTarget(l2DataDir, sourcePagePath);
 	const fm: WikiPageFrontmatter = {
 		title: entry.title,
 		created: new Date().toISOString().slice(0, 10),

@@ -132,7 +132,7 @@ export function App() {
 
 	return (
 		<div
-			className={`relative app-layout app-layout--sidebar-${app.sidebarCollapsed ? "collapsed" : "expanded"} app-layout--workspace-${layoutWorkspaceMode}`}
+			className={`relative app-layout app-layout--browser app-layout--sidebar-${app.sidebarCollapsed ? "collapsed" : "expanded"} app-layout--workspace-${layoutWorkspaceMode}`}
 				style={{ "--inno-workspace-width": `${app.workspaceWidth}px` } as React.CSSProperties}
 			>
 				<SessionSidebar
@@ -140,12 +140,12 @@ export function App() {
 					isDesktopWindow={false}
 					onOpenSearch={noopSearch}
 					onPreviewFile={openPreviewFile}
-				/>
-				{chatVisible ? (
-					<>
-						<div className="relative h-full min-h-0 min-w-0">
-							<ChatCenter onPreviewFile={openPreviewFile} />
-						</div>
+					onExpandSidebar={() => {
+						userExpandedSidebar.current = true;
+						useAppStore.getState().setSidebarCollapsed(false);
+					}}
+					chatContent={<ChatCenter onPreviewFile={openPreviewFile} />}
+					workspaceContent={chatVisible ? (
 						<WorkspacePanel
 							mode={app.workspaceMode}
 							width={app.workspaceWidth}
@@ -153,10 +153,9 @@ export function App() {
 							onWidthChange={setWorkspaceWidth}
 							onPreviewFile={openPreviewFile}
 						/>
-					</>
-				) : (
-					<FeaturePage page={app.page as Exclude<AppPage, "chat">} isDesktopWindow={false} />
-				)}
+					) : undefined}
+				/>
+				{!chatVisible && <FeaturePage page={app.page as Exclude<AppPage, "chat">} isDesktopWindow={false} />}
 			<ReplayTransport />
 			<NoticeHost />
 			<PromptHost />

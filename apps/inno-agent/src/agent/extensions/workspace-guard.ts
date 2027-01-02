@@ -86,7 +86,7 @@ function extractWorkspaceMutationTargets(
 	return { kind: "none" };
 }
 
-function isPathInsideConfigDir(configDir: string | undefined, workspaceDir: string, requestedPath: string): boolean {
+function intersectsConfigDir(configDir: string | undefined, workspaceDir: string, requestedPath: string, recursive: boolean): boolean {
 	if (!configDir || !existsSync(configDir)) return false;
 	const trimmed = requestedPath.trim();
 	if (!trimmed || trimmed.includes("\0")) return false;
@@ -99,15 +99,17 @@ function isPathInsideConfigDir(configDir: string | undefined, workspaceDir: stri
 		} else if (/^file:\/\//.test(normalized)) {
 			normalized = fileURLToPath(normalized);
 		}
+		// Discovery tools authorize a root once, before walking its descendants.
+		const intersects = (root: string, target: string) => isWithin(root, target) || (recursive && isWithin(target, root));
 		const canonicalConfigDir = realpathSync(configDir);
 		const resolvedTarget = resolve(workspaceDir, normalized);
 		const existingAncestor = findExistingAncestor(resolvedTarget);
-		if (!existingAncestor) return isWithin(resolve(configDir), resolvedTarget);
+		if (!existingAncestor) return intersects(resolve(configDir), resolvedTarget);
 		const canonicalAncestor = realpathSync(existingAncestor);
 		const canonicalTarget = resolve(canonicalAncestor, relative(existingAncestor, resolvedTarget));
-		return isWithin(canonicalConfigDir, canonicalTarget) || isWithin(resolve(configDir), resolvedTarget);
+		return intersects(canonicalConfigDir, canonicalTarget) || intersects(resolve(configDir), resolvedTarget);
 	} catch {
-		return false;
+		return true;
 	}
 }
 
@@ -151,14 +153,16 @@ export function registerWorkspaceGuards(
 
 		// Protect secret-bearing runtime configuration files (`config.json`,
 		// `web-search.json`, `pi-literature-review/config.json`, `mcp-adapter.json`,
-		// `auth.json`, `models.json`) under any custom `INNO_CONFIG_DIR` from `read`.
-		if (event.toolName === "read" && typeof event.input?.path === "string") {
+		// `auth.json`, `models.json`) under any custom `INNO_CONFIG_DIR` from direct and recursive reads.
+		const recursive = event.toolName === "grep" || event.toolName === "find";
+		if (recursive || event.toolName === "read" || event.toolName === "ls") {
+			const path = typeof event.input?.path === "string" && event.input.path.trim() ? event.input.path : ".";
 			const workspaceDir = deps?.getTurnWorkspaceSnapshot?.()?.workspaceDir
 				?? (deps?.workspaceRegistry && deps?.getCurrentSessionId
 					? await resolveActiveWorkspaceDirAsync(paths, deps)
 					: paths.workspaceDir);
-			if (isPathInsideConfigDir(paths.configDir, workspaceDir, event.input.path)) {
-				logger.warn({ toolName: "read" }, "blocked direct read inside runtime configDir");
+			if (intersectsConfigDir(paths.configDir, workspaceDir, path, recursive)) {
+				logger.warn({ toolName: event.toolName }, "blocked access to runtime configDir");
 				return {
 					block: true,
 					reason: "为保护 API 密钥与运行凭据安全，禁止直接读取 Inno 运行时配置目录中的文件。",

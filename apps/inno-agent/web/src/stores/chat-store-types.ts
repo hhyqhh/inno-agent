@@ -146,7 +146,7 @@ export interface ChatState extends ChatStateFields {
 	popFollowUpForEdit: (sessionId: string, id: string) => FollowUpItem | null;
 	clearFollowUps: (sessionId: string) => void;
 	resumeFollowUps: (sessionId: string) => void;
-	steerCurrentTurn: (prompt: string, images?: InlineImage[], attachments?: ChatAttachments) => Promise<boolean>;
+	steerCurrentTurn: (prompt: string, images?: InlineImage[], attachments?: ChatAttachments, expectedSessionId?: string) => Promise<boolean>;
 	steerFollowUp: (sessionId: string, id: string) => Promise<boolean>;
 	cancelPendingSteer: (steerId: string) => Promise<boolean>;
 	bindSessionsBridge: (bridge: SessionsStoreBridge) => void;
@@ -182,8 +182,8 @@ export interface ChatState extends ChatStateFields {
 	retry: () => Promise<void>;
 	reconnect: () => Promise<void>;
 	handleAppResume: () => Promise<void>;
-	submitQuestionResponse: (questionId: string, result: QuestionnaireResult) => Promise<void>;
-	dismissQuestion: (questionId: string) => Promise<void>;
+	submitQuestionResponse: (questionId: string, result: QuestionnaireResult) => Promise<boolean>;
+	dismissQuestion: (questionId: string) => Promise<boolean>;
 	submitPermissionResponse: (requestId: string, decision: PermissionDecisionKind, reason?: string) => Promise<void>;
 	clear: () => void;
 	forgetSession: (sessionId: string) => void;

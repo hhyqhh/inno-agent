@@ -122,6 +122,15 @@ describe("validateApiToken", () => {
 		expect(validateApiToken({ headers: {}, url: "/api/sessions" }, "   ")).toEqual({ ok: true });
 	});
 
+	it.each(["/api/terminal/sessions/demo/ws", "/api/plugins/office-engine/install/stream", "/api/subagents/demo/stream"])(
+		"limits query authentication to the actual streaming GET endpoint %s", (path) => {
+			const url = path + "?token=test";
+			expect(validateApiToken({ headers: {}, url, method: "GET" }, "test")).toEqual({ ok: true });
+			expect(validateApiToken({ headers: {}, url, method: "POST" }, "test").ok).toBe(false);
+			expect(validateApiToken({ headers: {}, url: path + "/other?token=test", method: "GET" }, "test").ok).toBe(false);
+		},
+	);
+
 	it("accepts matching Bearer headers, restricts query tokens to SSE/WS/media/download GET routes, and rejects invalid tokens with 401", () => {
 		expect(validateApiToken({ headers: { authorization: "Bearer secret-123" }, url: "/api/sessions", method: "GET" }, "secret-123"))
 			.toEqual({ ok: true });
@@ -130,7 +139,7 @@ describe("validateApiToken", () => {
 		expect(validateApiToken({ headers: {}, url: "/api/workspace/raw?path=a.png&token=secret-123", method: "GET" }, "secret-123"))
 			.toEqual({ ok: true });
 		expect(validateApiToken({ headers: {}, url: "/api/terminal/ws?token=secret-123", method: "GET" }, "secret-123"))
-			.toEqual({ ok: true });
+			.toMatchObject({ ok: false, statusCode: 401 });
 		// Query tokens must be rejected on regular REST routes and mutating methods.
 		expect(validateApiToken({ headers: {}, url: "/api/sessions?token=secret-123", method: "GET" }, "secret-123"))
 			.toMatchObject({ ok: false, statusCode: 401 });

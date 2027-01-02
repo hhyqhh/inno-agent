@@ -12,7 +12,7 @@ import { convertToExtracted } from "../../memory/l2/source-converter.js";
 import { findManifestByHash, findManifestBySourceIdentity, upsertManifestAsync } from "../../memory/l2/manifest-store.js";
 import {
 	createSourcePage,
-	getSourcePagePath,
+	resolveSourcePage,
 	updateIndexAfterIngestAsync,
 	appendLogAsync,
 	appendDeterministicIngestLogAsync,
@@ -272,8 +272,10 @@ export function createL2Tools(
 				};
 				try {
 						throwIfAborted(signal);
-					wikiPagePath = getSourcePagePath(entry, promptSourceIdentity);
-					const pageVersions = await snapshotWikiPageVersions(l2DataDir, [wikiPagePath, ...entry.wikiPages]);
+					const sourcePage = await resolveSourcePage(l2DataDir, entry, promptSourceIdentity);
+					wikiPagePath = sourcePage.path;
+					const pageVersions = await snapshotWikiPageVersions(l2DataDir, entry.wikiPages);
+					pageVersions.set(wikiPagePath, sourcePage.version);
 					// Create wiki source page (with LLM summary)
 					const extractedContent = readText(join(l2DataDir, extractedPath));
 						const wikiContext = [
@@ -315,6 +317,7 @@ export function createL2Tools(
 							generationSourceContext,
 							{
 								pageVersions,
+								sourcePagePath: wikiPagePath,
 								schema: maintenanceContext.schema,
 								purpose: maintenanceContext.purpose,
 								index: maintenanceContext.index,
@@ -350,7 +353,7 @@ export function createL2Tools(
 							completer,
 						);
 					if (!rich) {
-						await createSourcePage(l2DataDir, entry, linkMaintenance.sourcePageBody, extractedPath, promptSourceIdentity, pageVersions.get(wikiPagePath));
+						await createSourcePage(l2DataDir, entry, linkMaintenance.sourcePageBody, extractedPath, promptSourceIdentity, sourcePage.version, wikiPagePath);
 					}
 						throwIfAborted(signal);
 						entry.wikiPages = uniquePaths([

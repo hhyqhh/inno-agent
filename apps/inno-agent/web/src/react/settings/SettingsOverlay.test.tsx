@@ -145,6 +145,16 @@ describe("SettingsOverlay", () => {
 		expect(header.className).toContain("max-[440px]:hidden");
 	});
 
+
+	it("blocks background shortcuts but handles its own Escape", () => {
+		prepareSettings();
+		useAppStore.getState().openSettings("general");
+		render(<SettingsOverlay />);
+		expect(screen.getByRole("dialog", { name: "settings.title" }).getAttribute("data-inno-dialog")).toBe("true");
+		fireEvent.keyDown(window, { key: "Escape" });
+		expect(useAppStore.getState().settingsOpen).toBe(false);
+	});
+
 	it("ignores backdrop clicks started inside the modal and Escape when a top-layer dialog is open", () => {
 		useSettingsStore.setState({ load: vi.fn(async () => undefined) });
 		useAppStore.getState().openSettings("general");

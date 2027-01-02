@@ -184,6 +184,14 @@ describe("ECharts preview lifecycle", () => {
 		});
 	});
 
+	it.each(["echarts", "json"])("rejects indirect image symbols before chart initialization (%s)", async (language) => {
+		const option = { series: [{ type: "line", symbol: "image:///api/example", data: [1] }] };
+		const content = ["```" + language, JSON.stringify(option), "```"].join("\n");
+		const { container } = render(<MarkdownArtifact content={content} />);
+		await waitFor(() => expect(container.textContent).toContain("图表配置包含不安全的外部资源地址"));
+		expect(echartsMock.init).not.toHaveBeenCalled();
+	});
+
 	it("hardens ECharts tooltips to richText, strips HTML formatter/extraCssText, and rejects deep or unsafe URL configs", async () => {
 		const xssFence = [
 			"```echarts",

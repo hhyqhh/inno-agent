@@ -15,6 +15,10 @@ import { kindFromName } from "../smart-input/kinds.js";
 import { rememberWsChoice, type WsMode } from "../useChatWorkspace.js";
 import { notifyRuntime, pendingUploadsFromRefs, syncComposerDraftState, type ComposerRuntime } from "./composer-runtime.js";
 
+function ownsComposer(sessionId: string): boolean {
+	return useSessionsStore.getState().currentSessionId === sessionId;
+}
+
 export interface UseComposerSubmissionOptions {
 	runtime: ComposerRuntime;
 	inputRef: RefObject<HTMLTextAreaElement | null>;
@@ -185,6 +189,7 @@ export function useComposerSubmission({
 	 * references are never dropped while a turn is streaming.
 	 */
 	const prepareOutgoingAttachments = useCallback(async (params: {
+		sessionId: string;
 		targetWorkspaceId: string | undefined;
 		pendingUploads: PendingUpload[];
 		outgoing: ReturnType<SmartInputEngine["buildOutgoing"]> | null;
@@ -195,6 +200,7 @@ export function useComposerSubmission({
 		skippedTotal: number;
 	}> => {
 		const { targetWorkspaceId, pendingUploads, outgoing, fallbackEngine } = params;
+		const initialWorkspaceId = useWorkspaceStore.getState().activeWorkspaceId;
 		const toUpload = pendingUploads.filter((item) => item.source === "local" && item.status !== "failed" && item.file);
 		const enginePending = outgoing?.pendingFiles ?? [];
 		if ((toUpload.length > 0 || enginePending.length > 0) && targetWorkspaceId === undefined) {
@@ -232,7 +238,7 @@ export function useComposerSubmission({
 
 		const uploadedForBindings: Array<{ word: string; wordIndex: number; uid: number; path: string }> = [];
 		let engineSkipped = 0;
-		const currentEngine = () => runtime.engine ?? engineRef.current ?? fallbackEngine;
+		const currentEngine = () => runtime.engine ?? (ownsComposer(params.sessionId) ? engineRef.current : null) ?? fallbackEngine;
 		if (currentEngine() && outgoing) {
 			for (const pending of outgoing.pendingFiles) {
 				const uid = pending.file.uid;
@@ -252,7 +258,8 @@ export function useComposerSubmission({
 			}
 		}
 
-		if (loose.length > 0 || pendingUploads.some((item) => item.source === "workspace") || uploadedForBindings.length > 0) {
+		if (ownsComposer(params.sessionId) && initialWorkspaceId === useWorkspaceStore.getState().activeWorkspaceId
+			&& (loose.length > 0 || uploadedForBindings.length > 0)) {
 			// Refresh the sidebar file tree for newly uploaded attachments without
 			// auto-opening the preview-only right workspace panel (which would render blank).
 			const normalizedWorkspaceId = targetWorkspaceId ?? null;
@@ -298,11 +305,13 @@ export function useComposerSubmission({
 			setIsUploading(true);
 			try {
 				const { attachments, hasFileAttachments, skippedTotal } = await prepareOutgoingAttachments({
+					sessionId: currentSessionId,
 					targetWorkspaceId,
 					pendingUploads,
 					outgoing,
 					fallbackEngine: engine,
 				});
+				if (!ownsComposer(currentSessionId)) return;
 				const imagesForSteer = pendingImages.length > 0
 					? pendingImages.map((img) => ({ data: img.data, mimeType: img.mimeType, previewUrl: img.previewUrl }))
 					: undefined;
@@ -319,7 +328,11 @@ export function useComposerSubmission({
 					? liveQuestion.questionId
 					: null;
 				if (liveQuestionId) markPendingQuestionDismiss(liveQuestionId);
-				const ok = await useChatStore.getState().steerCurrentTurn(messageContent, imagesForSteer, attachments);
+				const ok = await useChatStore.getState().steerCurrentTurn(messageContent, imagesForSteer, attachments, currentSessionId);
+				if (!ownsComposer(currentSessionId)) {
+					if (liveQuestionId) clearPendingQuestionDismiss(liveQuestionId);
+					return;
+				}
 				if (ok) {
 					clearComposerInput();
 					if (skippedTotal > 0) {
@@ -380,11 +393,13 @@ export function useComposerSubmission({
 				setIsUploading(true);
 				try {
 					const { attachments, hasFileAttachments, skippedTotal } = await prepareOutgoingAttachments({
+						sessionId: currentSessionId,
 						targetWorkspaceId,
 						pendingUploads,
 						outgoing,
 						fallbackEngine: engine,
 					});
+					if (!ownsComposer(currentSessionId)) return;
 					const imagesForFollowUp = pendingImages.length > 0
 						? pendingImages.map((img) => ({ data: img.data, mimeType: img.mimeType, previewUrl: img.previewUrl }))
 						: undefined;
@@ -437,15 +452,17 @@ export function useComposerSubmission({
 					targetSessionId = await useSessionsStore.getState().createSessionWith(wsInput);
 					if (!targetSessionId) return;
 				}
-				if (!targetSessionId) return;
+				if (!targetSessionId || !ownsComposer(targetSessionId)) return;
 
 				const targetWorkspaceId = useWorkspaceStore.getState().activeWorkspaceId ?? uploadWorkspaceId ?? undefined;
 				const { attachments, hasFileAttachments, skippedTotal } = await prepareOutgoingAttachments({
+					sessionId: targetSessionId,
 					targetWorkspaceId,
 					pendingUploads,
 					outgoing,
 					fallbackEngine: engine,
 				});
+				if (!ownsComposer(targetSessionId) || useChatStore.getState().isSending) return;
 
 				const imagesToSend = pendingImages.length > 0 ? pendingImages.map(({ data, mimeType }) => ({ data, mimeType })) : undefined;
 				const messageContent = input || (
@@ -462,12 +479,24 @@ export function useComposerSubmission({
 						throw new Error(t("chat.editTargetMissing"));
 					}
 					await branchSessionBeforeMessage(editTarget.sessionId, editTarget.entryId);
+					if (!ownsComposer(targetSessionId) || useChatStore.getState().isSending) return;
 					if (!useChatStore.getState().branchBefore(editTarget.entryId)) throw new Error(t("chat.editTargetMissing"));
 					editTargetRef.current = null;
 				} else if (editTarget) {
 					editTargetRef.current = null;
 				}
 
+				// Do not clear a draft until dismissal succeeds and the original view still owns it.
+				const question = useChatStore.getState().pendingQuestion;
+				if (question) {
+					if (question.sessionId !== targetSessionId) return;
+					markPendingQuestionDismiss(question.questionId);
+					const dismissed = await useChatStore.getState().dismissQuestion(question.questionId);
+					if (!dismissed || !ownsComposer(targetSessionId) || useChatStore.getState().isSending || useChatStore.getState().pendingQuestion) {
+						clearPendingQuestionDismiss(question.questionId);
+						return;
+					}
+				}
 				const activeEngine = runtime.engine ?? engineRef.current ?? engine;
 				activeEngine?.postSendCleanup();
 				resetComposer();
@@ -479,17 +508,6 @@ export function useComposerSubmission({
 				onWsError("");
 				if (skippedTotal > 0) {
 					showSmartToast(t("chat.smartInput.uploadSkippedCount", "有 {{count}} 个文件未上传成功，未随消息发送，已回到附件栏可重试", { count: skippedTotal }), true);
-				}
-				// When replying freely while a restored (offline) questionnaire card is
-				// still open on an idle session, archive it as cancelled before starting
-				// the new turn so the stale card does not linger above the new reply.
-				const pendingQuestion = useChatStore.getState().pendingQuestion;
-				if (pendingQuestion && pendingQuestion.sessionId === targetSessionId) {
-					markPendingQuestionDismiss(pendingQuestion.questionId);
-					await useChatStore.getState().dismissQuestion(pendingQuestion.questionId);
-					if (useChatStore.getState().pendingQuestion?.questionId === pendingQuestion.questionId) {
-						clearPendingQuestionDismiss(pendingQuestion.questionId);
-					}
 				}
 				useSessionsStore.getState().showPendingSession(targetSessionId, messageContent);
 				void useChatStore.getState().send(messageContent, imagesToSend, targetSessionId, attachments);

@@ -449,8 +449,11 @@ class MockBackend {
 				})),
 			);
 		}
-		if (pathname === "/api/workspace/tree" && doc) {
-			return jsonResponse(this.buildTree(doc));
+		if (pathname === "/api/workspace/activity" && method === "GET") {
+			return jsonResponse({ files: [], trackingIncomplete: true });
+		}
+		if (pathname === "/api/workspace/tree" && method === "GET") {
+			return jsonResponse(doc ? this.buildTree(doc) : { name: "", path: "", root: "", type: "directory", children: [] });
 		}
 		if (pathname === "/api/workspace/file" && doc) {
 			return this.handleWorkspaceFile(doc, params);
@@ -511,6 +514,15 @@ class MockBackend {
 		}
 
 	// --- learner profile (L1) ---
+		if (pathname === "/api/learner/state" && method === "GET") {
+			return jsonResponse({
+				learner_id: "demo-learner", version: 0, as_of: new Date().toISOString(), model_version: "replay",
+				stale: false, projection: null, states: [], review_due_count: 0, active_misconceptions: [],
+			});
+		}
+		if (pathname === "/api/learner/review-queue" && method === "GET") {
+			return jsonResponse({ as_of: new Date().toISOString(), model_version: "replay", total: 0, items: [] });
+		}
 		if (pathname === "/api/learner/profile" && doc) {
 			const panel = doc.panels.profile;
 			return jsonResponse(this.profileVisible() && panel.profile ? panel.profile : this.emptyProfile());

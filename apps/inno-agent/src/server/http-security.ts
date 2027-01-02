@@ -135,12 +135,12 @@ function constantTimeEquals(a: string, b: string): boolean {
  */
 const QUERY_TOKEN_ALLOWED_PATHS = [
 	/^\/api\/chat\/events\/[^/]+$/,
-	/^\/api\/btw\/[^/]+\/stream$/,
-	/^\/api\/terminal\/ws$/,
+	/^\/api\/terminal\/sessions\/[^/]+\/ws$/,
+	/^\/api\/plugins\/office-engine\/install\/stream$/,
+	/^\/api\/subagents\/[^/]+\/stream$/,
 	/^\/api\/workspace\/(?:raw|download-folder|word-preview|pptx-preview)$/,
 	/^\/api\/skills\/[^/]+\/raw$/,
 	/^\/api\/diagnostics\/bundle$/,
-	/^\/api\/(?:office|runtime|content-hub)\/.*\/stream$/,
 ];
 
 function isQueryTokenAllowedRequest(req: Pick<IncomingMessage, "url" | "method">): boolean {

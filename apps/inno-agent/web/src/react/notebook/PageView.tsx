@@ -7,7 +7,7 @@ import { hasNotebookUnsavedChanges, useNotebookStore } from "../../stores/notebo
 import type { WikiPageFrontmatter } from "../../types/wiki.js";
 import { parseFrontmatter } from "../../utils/frontmatter.js";
 import { MarkdownArtifact } from "../MarkdownArtifact.js";
-import { Button, NotebookPageBodySkeleton, promptConfirm, Spinner } from "../ui/index.js";
+import { hasOpenModalDialog, Button, NotebookPageBodySkeleton, promptConfirm, Spinner } from "../ui/index.js";
 import { LazyMarkdownEditor } from "../LazyMarkdownEditor.js";
 import { getTypeBadgeStyle, getTypeColor } from "./wiki-type-meta.js";
 
@@ -131,6 +131,7 @@ export function PageView({
 	useEffect(() => {
 		if (!state.isEditing) return;
 		const onKeyDown = (event: KeyboardEvent) => {
+			if (event.defaultPrevented || event.isComposing || hasOpenModalDialog()) return;
 			if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "s") {
 				event.preventDefault();
 				void useNotebookStore.getState().savePage();

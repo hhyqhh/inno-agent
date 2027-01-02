@@ -12,6 +12,7 @@
  * documents do not survive a restart and callers see a clear error.
  */
 
+import { officeScriptPath } from "./office-script-path.js";
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { createInterface, type Interface } from "node:readline";
 import { dirname, join } from "node:path";
@@ -20,17 +21,11 @@ import { logger } from "../logger.js";
 import { sanitizeSubprocessEnv } from "../utils/subprocess-env.js";
 import { findOfficePython, getOfficeEngine } from "./engine-locator.js";
 
-const BRIDGE_SCRIPT = join(
-	dirname(fileURLToPath(import.meta.url)),
-	"..",
-	"..",
-	"scripts",
-	"uno-bridge.py",
-);
+const BRIDGE_SCRIPT = officeScriptPath(join(dirname(fileURLToPath(import.meta.url)), "..", ".."), "uno-bridge.py");
 
 const START_TIMEOUT_MS = 90_000;
 const CALL_TIMEOUT_MS = 60_000;
-const DISPOSE_SHUTDOWN_TIMEOUT_MS = 5_000;
+const DISPOSE_SHUTDOWN_TIMEOUT_MS = 800;
 const MAX_PENDING = 32;
 const DEFAULT_IDLE_TTL_MS = 10 * 60_000;
 const DEFAULT_CIRCUIT_THRESHOLD = 3;
@@ -361,6 +356,16 @@ export class UnoSidecar {
 		return result as Promise<UnoCallResult<T>>;
 	}
 
+	/** Permanent server shutdown cannot wait behind a long-running conversion. */
+	async shutdown(): Promise<void> {
+		this.stopped = true;
+		if (this.pending.size || this.queued || !this.ready || !this.proc?.stdin) {
+			this.killSync();
+			return;
+		}
+		await this.dispose();
+	}
+
 	async dispose(): Promise<void> {
 		this.clearIdleTimer();
 		const targetProc = this.proc;
@@ -459,8 +464,17 @@ function killSidecarProcessTree(proc: ChildProcess): void {
 /** Graceful asynchronous teardown of the shared sidecar (shuts down soffice cleanly on Windows too). */
 export async function disposeSharedUnoSidecar(): Promise<void> {
 	const current = shared;
+	if (!current) return;
+	try {
+		await current.shutdown();
+	} finally {
+		if (shared === current) shared = null;
+	}
+}
+
+export function killSharedUnoSidecarSync(): void {
+	shared?.killSync();
 	shared = null;
-	if (current) await current.dispose();
 }
 
 /** Read-only diagnostics for the shared sidecar without lazily creating it. */

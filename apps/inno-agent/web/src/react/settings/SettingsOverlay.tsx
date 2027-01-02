@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { isMacDesktop } from "../../platform/desktop-bridge.js";
 import { Settings2, FlaskConical, Cpu, Brain, Plug, Radio, Blocks, Info, X } from "lucide-react";
@@ -74,6 +74,7 @@ export function SettingsOverlay() {
 	);
 
 	const contentRef = useViewMotion(activeSettingsTab, "tab");
+	const dialogRef = useRef<HTMLDivElement>(null);
 	const scrollRef = useRef<HTMLDivElement | null>(null);
 	const backdropPointerDownRef = useRef(false);
 	const [isScrolled, setIsScrolled] = useState(false);
@@ -84,6 +85,7 @@ export function SettingsOverlay() {
 		exit(next, drafts.size > 0, Array.from(drafts.values()).includes("saving"));
 	};
 	const close = () => leavePage(useAppStore.getState().closeSettings);
+	const closeFromShortcut = useEffectEvent(close);
 	const [headerHost, setHeaderHost] = useState<HTMLDivElement | null>(null);
 	const [footerHost, setFooterHost] = useState<HTMLDivElement | null>(null);
 
@@ -104,9 +106,10 @@ export function SettingsOverlay() {
 	useEffect(() => {
 		if (!settingsOpen) return;
 		const onKey = (e: KeyboardEvent) => {
-			if (e.key !== "Escape" || e.defaultPrevented) return;
-			if (hasOpenModalDialog()) return;
-			useAppStore.getState().closeSettings();
+			if (e.key !== "Escape" || e.defaultPrevented || e.isComposing || e.repeat) return;
+			if (hasOpenModalDialog(dialogRef.current)) return;
+			e.preventDefault();
+			closeFromShortcut();
 		};
 		window.addEventListener("keydown", onKey);
 		return () => window.removeEventListener("keydown", onKey);
@@ -143,6 +146,8 @@ export function SettingsOverlay() {
 				stay a floating rounded two-column modal with a fluid vertical sidebar.
 				Only tiny phone viewports (<=440px) switch to a full-screen horizontal tab strip. */}
 			<div
+				ref={dialogRef}
+				data-inno-dialog="true"
 				role="dialog"
 				aria-modal="true"
 				aria-label={t("settings.title")}

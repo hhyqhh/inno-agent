@@ -9,7 +9,8 @@ import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:f
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { UnoSidecar, resetUnoSidecarForTests } from "./uno-sidecar.js";
+import { officeScriptPath } from "./office-script-path.js";
+import { UnoSidecar, getUnoSidecar, disposeSharedUnoSidecar, resetUnoSidecarForTests } from "./uno-sidecar.js";
 
 const FAKE_BRIDGE = `
 let buffer = "";
@@ -185,4 +186,22 @@ describe("UnoSidecar", () => {
 		expect(second.ok).toBe(true);
 		await sidecar.dispose();
 	});
+});
+
+it("does not wait for a blocked RPC queue when shutting down the shared bridge", async () => {
+	const current = getUnoSidecar();
+	let killed = false;
+	const fake = { kill: () => { killed = true; } };
+	Object.assign(current, { proc: fake, ready: true, queue: new Promise<void>(() => {}) });
+	await Promise.race([
+		disposeSharedUnoSidecar(),
+		new Promise((_, reject) => setTimeout(() => reject(new Error("shutdown blocked")), 500)),
+	]);
+	expect(killed).toBe(true);
+});
+
+it("passes real unpacked paths to external Python", () => {
+	const root = join("app", "app.asar", "apps", "inno-agent");
+	expect(officeScriptPath(root, "uno-bridge.py")).toBe(join("app", "app.asar.unpacked", "apps", "inno-agent", "scripts", "uno-bridge.py"));
+	expect(officeScriptPath("dev", "uno-bridge.py")).toBe(join("dev", "scripts", "uno-bridge.py"));
 });

@@ -4,6 +4,7 @@
  * prompts describe the desired page behavior without exposing storage fields
  * to the model.
  */
+import { isWindowsSafePathSegment } from "./wiki-paths.js";
 import { basename, normalize } from "node:path";
 import { randomUUID } from "node:crypto";
 import { ContainedFileChangedError, resolveContainedPathAsync, writeContainedFileAsync } from "../../utils/path-safety.js";
@@ -39,13 +40,6 @@ const OPENER_LINE = /^---\s*FILE:\s*(.+?)\s*---\s*$/i;
 const CLOSER_LINE = /^---\s*END\s+FILE\s*---\s*$/i;
 const FENCE_LINE = /^\s{0,3}(```+|~~~+)/;
 const AGGREGATE_PATHS = new Set(["wiki/index.md", "wiki/overview.md", "wiki/log.md"]);
-
-function isWindowsSafePathSegment(segment: string): boolean {
-	if (!segment || /[<>:"|?*]/.test(segment) || /[ .]$/.test(segment)) return false;
-	const stem = segment.split(".")[0]?.toUpperCase();
-	return Boolean(stem) && !["CON", "PRN", "AUX", "NUL"].includes(stem!)
-		&& !/^COM[1-9]$/.test(stem!) && !/^LPT[1-9]$/.test(stem!);
-}
 
 /** Reject paths that cannot be safely written inside the wiki directory. */
 function isSafeIngestPath(path: string): boolean {
@@ -134,8 +128,10 @@ function throwIfAborted(signal?: AbortSignal): void {
 function safeRelativePath(raw: string, sourcePagePath: string): string | null {
 	const rel = normalize(raw.trim()).replaceAll("\\", "/").replace(/^\.\//, "");
 	if (!isSafeIngestPath(rel) || !rel.endsWith(".md")) return null;
-	if (rel.startsWith("wiki/sources/")) return sourcePagePath;
-	if (rel === "wiki/index.md" || rel === "wiki/overview.md") return null;
+	// Only the append-only log has a model-facing writer at the wiki root.
+	if (rel === "wiki/log.md") return rel;
+	if (rel.split("/").length < 3) return null;
+	if (rel.toLowerCase().startsWith("wiki/sources/")) return sourcePagePath;
 	return rel;
 }
 
@@ -568,7 +564,7 @@ export async function generateRichWikiPages(
 	entry: ManifestEntry,
 	analysis: string,
 	sourceContent: string,
-	context: { schema: string; purpose?: string; index: string; overview?: string; sourceIdentity?: string; pageVersions?: ReadonlyMap<string, string | null> },
+	context: { schema: string; purpose?: string; index: string; overview?: string; sourceIdentity?: string; sourcePagePath?: string; pageVersions?: ReadonlyMap<string, string | null> },
 	completer: LlmCompleter,
 	signal?: AbortSignal,
 ): Promise<RichGenerationResult | null> {
@@ -576,7 +572,7 @@ export async function generateRichWikiPages(
 		const maxContextSize = completer.contextWindow;
 		const maxTokens = computeWikiGenerationMaxTokens(maxContextSize);
 		const sourceIdentity = context.sourceIdentity ?? entry.rawPath;
-		const sourcePagePath = getSourcePagePath(entry, context.sourceIdentity);
+		const sourcePagePath = context.sourcePagePath ?? getSourcePagePath(entry, context.sourceIdentity);
 		const versions = context.pageVersions ?? await snapshotWikiPageVersions(l2DataDir, [sourcePagePath, ...entry.wikiPages]);
 		const routing = parseWikiSchemaRouting(context.schema);
 		const generationSourceContext = sourceContent;

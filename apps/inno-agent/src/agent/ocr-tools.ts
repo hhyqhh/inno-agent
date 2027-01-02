@@ -13,6 +13,7 @@
  * The auth header is `Authorization: bearer {token}`.
  */
 
+import { setTimeout as delay } from "node:timers/promises";
 import { readFile, stat } from "node:fs/promises";
 import { basename } from "node:path";
 import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
@@ -220,20 +221,6 @@ async function fetchResult(jsonUrl: string, signal: AbortSignal): Promise<string
 	return pages.join("\n\n---\n\n");
 }
 
-function sleep(ms: number, signal: AbortSignal): Promise<void> {
-	return new Promise((resolveSleep, reject) => {
-		const t = setTimeout(resolveSleep, ms);
-		signal.addEventListener(
-			"abort",
-			() => {
-				clearTimeout(t);
-				reject(new Error("aborted"));
-			},
-			{ once: true },
-		);
-	});
-}
-
 const DEFAULT_OCR_MAX_CHARS = 28_000;
 const HARD_MAX_OCR_CHARS = 100_000;
 
@@ -250,7 +237,7 @@ export interface OcrImageDeps {
 }
 
 /** Pure async domain kernel for `ocr_image`, decoupled from ConfigHolder and PI tool context. */
-export async function executeOcrImage(params: OcrImageParams, deps: OcrImageDeps) {
+export async function executeOcrImage(params: OcrImageParams, deps: OcrImageDeps, callerSignal?: AbortSignal) {
 	const filePath = String(params.filePath ?? "").trim();
 	if (!filePath) {
 		return {
@@ -272,13 +259,17 @@ export async function executeOcrImage(params: OcrImageParams, deps: OcrImageDeps
 
 	const controller = new AbortController();
 	const totalTimer = setTimeout(() => controller.abort(), MAX_TOTAL_TIMEOUT_MS);
-	const signal = controller.signal;
+	const signal = callerSignal ? AbortSignal.any([callerSignal, controller.signal]) : controller.signal;
+	const requestSignal = () => {
+		signal.throwIfAborted();
+		return AbortSignal.any([signal, AbortSignal.timeout(REQUEST_TIMEOUT_MS)]);
+	};
 
 	try {
 		let jobId: string;
 		const logTarget = isHttpUrl(filePath) ? "remote_url" : basename(filePath);
 		try {
-			jobId = await submitJob(cfg, filePath, [deps.workspaceDir, ...(deps.allowedReadDirs ?? [])], AbortSignal.timeout(REQUEST_TIMEOUT_MS));
+			jobId = await submitJob(cfg, filePath, [deps.workspaceDir, ...(deps.allowedReadDirs ?? [])], requestSignal());
 		} catch (err) {
 			logger.warn({ err, target: logTarget }, "ocr_image: submit failed");
 			const msg = err instanceof Error ? err.message : String(err);
@@ -291,10 +282,10 @@ export async function executeOcrImage(params: OcrImageParams, deps: OcrImageDeps
 
 		let status: JobStatus;
 		while (true) {
-			await sleep(POLL_INTERVAL_MS, signal).catch(() => {
+			await delay(POLL_INTERVAL_MS, undefined, { signal }).catch(() => {
 				throw new Error("OCR 轮询被中断（超时或取消）");
 			});
-			status = await pollJob(cfg, jobId, AbortSignal.timeout(REQUEST_TIMEOUT_MS));
+			status = await pollJob(cfg, jobId, requestSignal());
 			if (status.state === "done") break;
 			if (status.state === "failed") {
 				const msg = status.errorMsg || "OCR 任务失败（未提供错误详情）";
@@ -314,7 +305,7 @@ export async function executeOcrImage(params: OcrImageParams, deps: OcrImageDeps
 		}
 		assertSafeRemoteHttpUrl(jsonUrl, "OCR 结果");
 
-		const markdown = await fetchResult(jsonUrl, AbortSignal.timeout(REQUEST_TIMEOUT_MS));
+		const markdown = await fetchResult(jsonUrl, requestSignal());
 		if (!markdown.trim()) {
 			return {
 				content: [{ type: "text" as const, text: "OCR 完成，但未从图片中提取到任何文字。" }],
@@ -389,14 +380,14 @@ export function createOcrTools(
 				description: `单次最多返回的字符数（默认 ${DEFAULT_OCR_MAX_CHARS}，上限 ${HARD_MAX_OCR_CHARS}）`,
 			})),
 		}),
-		async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
+		async execute(_toolCallId, params, signal, _onUpdate, ctx) {
 			const workspaceDir = ctx.cwd || process.env.INNO_WORKSPACE_DIR || process.cwd();
 			const extraDirs = getAllowedReadDirs ? await getAllowedReadDirs() : [];
 			return executeOcrImage(params, {
 				ocrConfig: resolveOcrConfig(configHolder),
 				workspaceDir,
 				allowedReadDirs: extraDirs,
-			});
+			}, signal);
 		},
 	});
 

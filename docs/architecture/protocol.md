@@ -13,6 +13,7 @@
 3. **无 Token 就绪与状态探针**：`GET /readyz`（`?strict=1` 校验 `agentReady`）、`GET /api/health`。
 4. **认证与方法门禁（`/api/*`）**：
    - `createApiTokenGuard` 校验 `INNO_API_TOKEN`（默认要求 `Authorization: Bearer`；query `?token=` 仅限 `GET`/`HEAD` 且命中 SSE/WS/raw/download 白名单端点；桌面端由 `electron/server-process.js` 为每次启动生成随机回环密钥）；
+     浏览器原生终端连接使用 `/api/terminal/sessions/:id/ws`，安装进度使用 `/api/plugins/office-engine/install/stream`，子代理事件使用 `/api/subagents/:sessionId/stream`。这些具体路径接受查询令牌，普通 REST 请求和写操作仍需认证头。Electron 只为可信主框架的回环 HTTP、WS 请求注入认证头。
    - `apiHeadMethodGuard` 仅放行 `HEAD` 至 `/api/workspace/raw`、`/api/workspace/download-folder`、`/api/workspace/word-preview`，其余 `HEAD` 返回 `404`。
 5. **诊断端点（即使启动未完成也可达）**：
    - `GET /api/diagnostics`（支持 `?format=prometheus`）；

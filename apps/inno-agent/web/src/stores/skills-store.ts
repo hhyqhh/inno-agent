@@ -400,8 +400,8 @@ export function createSkillsStore() {
 
 			startEditing() {
 				const content = get().currentFile?.content;
-				if (!content) return;
-				set({ isEditing: true, editBuffer: content });
+				if (content == null) return;
+				set({ isEditing: true, editBuffer: content, error: null });
 			},
 
 			/** Re-fetch the current file forcing text mode (for binary files the user wants to edit). */
@@ -434,16 +434,17 @@ export function createSkillsStore() {
 
 			async saveFile() {
 				const { selectedSkill, currentFile, editBuffer } = get();
-				if (!selectedSkill || !currentFile) return;
-				set({ isSaving: true });
+				if (!selectedSkill || !currentFile || !get().isEditing || get().isSaving) return;
+				const requestId = fileRequestId;
+				const stillOpen = () => requestId === fileRequestId && get().selectedSkill === selectedSkill && get().currentFile === currentFile;
+				set({ isSaving: true, error: null });
 				try {
 					await saveSkillFile(selectedSkill, currentFile.path, editBuffer);
-					// Only update active editor state if the user is still viewing the same skill file.
-					set((state) => (
-						state.selectedSkill === selectedSkill && state.currentFile?.path === currentFile.path
-							? { currentFile: { ...state.currentFile, content: editBuffer }, isEditing: false }
-							: {}
-					));
+					if (!stillOpen()) return;
+					// Only the submitted snapshot is committed. Later edits still need a save.
+					set({ currentFile: { ...currentFile, content: editBuffer }, isEditing: get().isEditing && get().editBuffer !== editBuffer });
+				} catch (err) {
+					if (stillOpen()) set({ error: err instanceof Error ? err.message : String(err) });
 				} finally {
 					set({ isSaving: false });
 				}

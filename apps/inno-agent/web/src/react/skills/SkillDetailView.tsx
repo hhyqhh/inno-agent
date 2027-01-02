@@ -36,7 +36,7 @@ import {
 	formatSkillWorkspaceUsageLabel,
 	type SkillWorkspaceUsage,
 } from "../../utils/workspace-skills.js";
-import { Button, cn, DropdownMenu, DropdownMenuActionItem, DropdownMenuContent, DropdownMenuSeparator, DropdownMenuTrigger, IconButton, Spinner, Switch, WorkingLogo } from "../ui/index.js";
+import { hasOpenModalDialog, Button, cn, DropdownMenu, DropdownMenuActionItem, DropdownMenuContent, DropdownMenuSeparator, DropdownMenuTrigger, IconButton, Spinner, Switch, WorkingLogo } from "../ui/index.js";
 import { LazyCodeEditor } from "../LazyCodeEditor.js";
 import { LazyMarkdownEditor } from "../LazyMarkdownEditor.js";
 import { FileName } from "../FileName.js";
@@ -387,6 +387,7 @@ export function SkillDetailView({
 			isEditing: s.isEditing,
 			editBuffer: s.editBuffer,
 			isSaving: s.isSaving,
+			saveError: s.error,
 		})),
 	);
 
@@ -441,6 +442,7 @@ export function SkillDetailView({
 	useEffect(() => {
 		if (!state.isEditing) return;
 		const onKeyDown = (event: KeyboardEvent) => {
+			if (event.defaultPrevented || event.isComposing || hasOpenModalDialog()) return;
 			if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "s") {
 				event.preventDefault();
 				if (!useSkillsStore.getState().isSaving) void useSkillsStore.getState().saveFile();
@@ -710,6 +712,9 @@ export function SkillDetailView({
 							</div>
 						</div>
 
+						{state.isEditing && state.saveError ? (
+							<div role="alert" className="px-4 py-2 text-xs text-inno-danger">{state.saveError}</div>
+						) : null}
 						{state.isEditing && state.file ? (
 							<div className={SD_VIEWPORT}>
 								{state.file.kind === "markdown" ? (

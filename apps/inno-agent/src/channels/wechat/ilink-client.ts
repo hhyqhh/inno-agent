@@ -180,7 +180,7 @@ export class ILinkClient {
 		logger.info({ botId: this.botId }, "[wechat] QR login confirmed");
 	}
 
-	async getUpdates(timeout = 30, signal?: AbortSignal): Promise<ILinkMessage[]> {
+	async getUpdates(timeout = 30, signal?: AbortSignal): Promise<{ messages: ILinkMessage[]; cursor?: string }> {
 		let resp: Record<string, unknown>;
 		try {
 			resp = await this.post(
@@ -193,8 +193,8 @@ export class ILinkClient {
 				signal,
 			);
 		} catch (err) {
-			if (err instanceof Error && (err.name === "TimeoutError" || err.name === "AbortError")) return [];
-			if (signal?.aborted) return [];
+			if (err instanceof Error && (err.name === "TimeoutError" || err.name === "AbortError")) return { messages: [] };
+			if (signal?.aborted) return { messages: [] };
 			throw err;
 		}
 
@@ -207,17 +207,17 @@ export class ILinkClient {
 				await this.saveAsync();
 				throw new AuthExpiredError(String(resp.errmsg ?? ""));
 			}
-			logger.warn({ errcode, errmsg: resp.errmsg }, "[wechat] getUpdates error");
-			return [];
+			throw new Error(`iLink getUpdates failed (${errcode})`);
 		}
+		const messages = resp.msgs ?? [];
+		if (!Array.isArray(messages)) throw new Error("Invalid iLink update batch");
+		return { messages, cursor: typeof resp.get_updates_buf === "string" ? resp.get_updates_buf : undefined };
+	}
 
-		const newBuf = resp.get_updates_buf as string | undefined;
-		if (newBuf) {
-			this.updatesBuf = newBuf;
-			await this.saveAsync();
-		}
-
-		return (resp.msgs as ILinkMessage[] | undefined) ?? [];
+	async acknowledgeUpdates(cursor: string): Promise<void> {
+		if (!cursor || cursor === this.updatesBuf) return;
+		await this.saveAsync({ updates_buf: cursor });
+		this.updatesBuf = cursor;
 	}
 
 	async sendText(toUserId: string, text: string, contextToken?: string): Promise<void> {
@@ -231,10 +231,11 @@ export class ILinkClient {
 		};
 		if (contextToken) msg.context_token = contextToken;
 
-		await this.post("ilink/bot/sendmessage", {
+		const response = await this.post("ilink/bot/sendmessage", {
 			msg,
 			base_info: { channel_version: VER },
 		});
+		if (response.errcode) throw new Error(`iLink sendText failed (${response.errcode})`);
 	}
 
 	static extractText(msg: ILinkMessage): string {

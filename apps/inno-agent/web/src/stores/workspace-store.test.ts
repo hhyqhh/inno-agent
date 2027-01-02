@@ -73,6 +73,26 @@ describe("workspace preview tabs", () => {
 		vi.resetAllMocks();
 	});
 
+	it("never opens a same-named file in a workspace selected while creation was pending", async () => {
+		const store = createWorkspaceStore();
+		const pending = deferred<void>();
+		api.createWorkspaceItem.mockReturnValueOnce(pending.promise);
+		await store.getState().setActiveWorkspace("one");
+		const creating = store.getState().createItem("", "report.md", "file");
+		await store.getState().setActiveWorkspace("two");
+		pending.resolve();
+		await creating;
+		expect(api.createWorkspaceItem).toHaveBeenCalledWith("report.md", "file", "one");
+		expect(api.getWorkspaceFile).not.toHaveBeenCalled();
+		expect(store.getState().previewTabs).toEqual([]);
+	});
+
+	it("propagates a failed creation so callers cannot announce success", async () => {
+		api.createWorkspaceItem.mockRejectedValueOnce(new Error("already exists"));
+		await expect(useWorkspaceStore.getState().createItem("", "docs", "directory")).rejects.toThrow("already exists");
+		expect(useWorkspaceStore.getState().isMutating).toBe(false);
+	});
+
 	it("does not implicitly open a file when the tree loads", () => {
 		expect(useWorkspaceStore.getState().previewTabs).toEqual([]);
 		expect(useWorkspaceStore.getState().activePreviewPath).toBeNull();

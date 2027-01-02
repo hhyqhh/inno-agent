@@ -81,7 +81,8 @@ export class CronScheduler {
 
 				const scheduledAt = job.runAt
 					? (+new Date(job.runAt) <= +now ? job.runAt : undefined)
-					: getCronDueAt(job.cron, job.timezone, job.lastRunAt, now);
+					: getCronDueAt(job.cron, job.timezone, job.lastRunAt, now)
+						?? (isLearningJob(job) && !job.lastRunAt ? job.reminderCycle?.scheduledAt : undefined);
 				if (scheduledAt) {
 					// Interactive (learning) jobs never execute automatically: notify + start
 					// the reminder countdown, repeating every 15m until midnight (or 3 follow-ups).
@@ -91,7 +92,10 @@ export class CronScheduler {
 						// Slot already settled today (completed early or skipped)? Advance
 						// schedule bookkeeping silently without overwriting lastStatus or
 						// appending a duplicate "skipped" run record.
-						const slot = this.checkInStore.getOccurrence(job.id, occurrenceId, now);
+						const slotDate = new Date(scheduledAt);
+						const slot = this.checkInStore.getOccurrenceAsync
+							? await this.checkInStore.getOccurrenceAsync(job.id, occurrenceId, slotDate)
+							: this.checkInStore.getOccurrence(job.id, occurrenceId, slotDate);
 						if (slot && (slot.status === "success" || slot.status === "skipped")) {
 							const oneShot = Boolean(job.runAt) || isOneShotCron(job.cron);
 							const nextRunAt = oneShot ? undefined : computeNextRunAt(job.cron, job.timezone, new Date(scheduledAt));
@@ -113,8 +117,20 @@ export class CronScheduler {
 							logger.debug({ jobId: job.id, occurrenceId }, "scheduler skipping learning reminder: slot claimed");
 							continue;
 						}
-						logger.info({ jobId: job.id, jobName: job.name }, "scheduler deferring learning job for user start");
-						deferScheduledRun(job, scheduledAt, occurrenceId);
+						if (this.stopped) return;
+						if (job.reminderCycle?.scheduledAt === scheduledAt) {
+							deferScheduledRun(job, scheduledAt, occurrenceId, Date.parse(job.reminderCycle.startedAt));
+							continue;
+						}
+						// Persist the delivery claim before queuing any external notification.
+						let claimedHere = false;
+						const updated = await this.jobStore.mutate(job.id, (current) => {
+							if (!current.enabled || current.cron !== job.cron || current.runAt !== job.runAt
+								|| current.timezone !== job.timezone || current.reminderCycle?.scheduledAt === scheduledAt) return {};
+							claimedHere = true;
+							return { reminderCycle: { scheduledAt, startedAt: now.toISOString() } };
+						});
+						if (claimedHere && updated && !this.stopped) deferScheduledRun(updated, scheduledAt, occurrenceId);
 						continue;
 					}
 					if (this.running.size >= this.maxConcurrentJobs) {

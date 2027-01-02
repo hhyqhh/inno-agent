@@ -39,6 +39,8 @@ export interface ScheduledJob {
 	taskType: TaskType;
 	prompt: string;
 	lastRunAt?: string;
+	/** Start of the most recently delivered learning reminder cycle, independent of execution. */
+	reminderCycle?: { scheduledAt: string; startedAt: string };
 	nextRunAt?: string;
 	lastStatus?: JobRunStatus;
 	lastError?: string;

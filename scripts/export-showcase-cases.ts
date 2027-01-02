@@ -125,7 +125,7 @@ function listSessions(sessionsDir: string): void {
 	}
 }
 
-function main(): void {
+async function main(): Promise<void> {
 	const args = process.argv.slice(2);
 	const flag = (name: string, fallback: string): string => {
 		const idx = args.indexOf(`--${name}`);
@@ -180,7 +180,7 @@ function main(): void {
 	const exported: ShowcaseCaseIndexEntry[] = [];
 	for (const spec of specs) {
 		if (only.length > 0 && !only.includes(spec.id)) continue;
-		const entry = exportShowcaseCase(spec, { sessionsDir, dataDir, outDir }, rewrites);
+		const entry = await exportShowcaseCase(spec, { sessionsDir, dataDir, outDir }, rewrites);
 		if (!entry) {
 			console.warn(`[skip] ${spec.id}: session file not found: ${join(sessionsDir, spec.sessionFile)}`);
 			continue;
@@ -188,9 +188,9 @@ function main(): void {
 		exported.push(entry);
 		console.log(`[ok] ${spec.id}: ${entry.messageCount} messages -> ${spec.id}.json`);
 	}
-	upsertShowcaseIndex(outDir, exported);
+	await upsertShowcaseIndex(outDir, exported);
 	console.log(`[done] ${exported.length} case(s) exported to ${outDir}`);
 	console.log("REMINDER: review the exported JSON for sensitive content before publishing.");
 }
 
-main();
+await main();

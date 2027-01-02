@@ -20,14 +20,14 @@ export function createChatInteractionSlice(ctx: ChatStoreRuntimeContext): Intera
 	return {
 		submitQuestionResponse: async (questionId, result) => {
 			const pending = ctx.read("pendingQuestion");
-			if (pending?.questionId !== questionId || ctx.answeredQuestionIds.has(questionId)) return;
+			if (pending?.questionId !== questionId || ctx.answeredQuestionIds.has(questionId)) return false;
 			// Live cards take the scope from the active stream owner; restored cards
 			// (persisted across a restart) carry their own stale scope — the backend
 			// detects the dead turn and allows a continuation with the saved card.
 			const activeOwner = ctx.getActiveOwner();
 			const sessionId = activeOwner?.sessionId ?? pending.sessionId;
 			const turnId = activeOwner?.turnId ?? pending.turnId;
-			if (!sessionId || !turnId) return;
+			if (!sessionId || !turnId) return false;
 			addBoundedSet(ctx.answeredQuestionIds, questionId, CHAT_ANSWERED_IDS_LIMIT);
 			const currentActiveTools = ctx.read("activeTools");
 			const activeQuestionTool = currentActiveTools.find((tool) => tool.toolName === "ask_user_question");
@@ -67,10 +67,11 @@ export function createChatInteractionSlice(ctx: ChatStoreRuntimeContext): Intera
 				const response = anchorEntryId
 					? await submitChatQuestion(sessionId, turnId, questionId, result, anchorEntryId)
 					: await submitChatQuestion(sessionId, turnId, questionId, result);
+				if (!stillOwnsSubmitScope()) return false;
 				if (response.expired && !result.cancelled
 					&& (ctx.getCurrentSessionContext() !== sessionId || ctx.read("pendingQuestion")?.questionId !== questionId)) {
 					ctx.answeredQuestionIds.delete(questionId);
-					return;
+					return false;
 				}
 				if (ctx.read("pendingQuestion")?.questionId === questionId) {
 					const cancelled = response.cancelledQuestion;
@@ -95,10 +96,11 @@ export function createChatInteractionSlice(ctx: ChatStoreRuntimeContext): Intera
 				} else if (typeof bridge?.clearPendingQuestionFlag === "function") {
 					bridge.clearPendingQuestionFlag(sessionId);
 				}
+				return response.accepted;
 			} catch (err) {
 				if (restored && ctx.read("pendingQuestion")?.questionId !== questionId) {
 					ctx.answeredQuestionIds.delete(questionId);
-					return;
+					return false;
 				}
 				if (stillOwnsSubmitScope()) {
 					// If the server reports 404, the question turn already ended or
@@ -129,11 +131,12 @@ export function createChatInteractionSlice(ctx: ChatStoreRuntimeContext): Intera
 						: (err instanceof Error ? err.message : "提交回答失败");
 					ctx.commit(rollbackPatch);
 				}
+				return false;
 			}
 		},
 
 		dismissQuestion: async (questionId) => {
-			await ctx.get().submitQuestionResponse(questionId, { answers: [], cancelled: true });
+			return ctx.get().submitQuestionResponse(questionId, { answers: [], cancelled: true });
 		},
 
 		submitPermissionResponse: async (requestId, decision, reason) => {

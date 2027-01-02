@@ -21,6 +21,12 @@
 
 ## 未发布变更（Unreleased）
 
+### MCP 配置与历史轨迹
+
+通过设置保存 HTTP MCP 服务时，主机和端口必须固定。请将原来使用变量的地址改为明确的服务地址，路径和查询参数仍支持模板。服务名不能使用对象原型保留名。详见[插件架构](../architecture/agent-and-plugins.md)。
+
+关闭跨对话记忆后，指定历史会话 ID 也不能提取其他会话的技能轨迹。需要历史证据时请先开启跨对话记忆。详见[技能生成器](../features/skill-generator.md)。
+
 ### CLI 沙箱启动失败
 
 启用 `--sandbox` 时，CLI 在沙箱扩展缺失或导出无效时终止启动。依赖该参数的脚本应处理启动失败，恢复项目锁定的依赖后再试。详见[权限与沙箱](../features/permissions-and-sandbox.md)。

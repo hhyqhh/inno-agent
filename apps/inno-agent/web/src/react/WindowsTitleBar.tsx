@@ -1,7 +1,7 @@
 import { useEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { getDesktopBridge } from "../platform/desktop-bridge.js";
-import { BrandLogo, Button } from "./ui/index.js";
+import { hasOpenModalDialog, BrandLogo, Button } from "./ui/index.js";
 
 const MENUS = ["file", "edit", "view", "window"] as const;
 type DesktopMenuId = (typeof MENUS)[number];
@@ -19,7 +19,8 @@ export function WindowsTitleBar({ onNewChat }: { onNewChat: () => void }) {
 
 	useEffect(() => {
 		const onKeyDown = (event: KeyboardEvent) => {
-			if (event.defaultPrevented || event.isComposing) return;
+			if (event.defaultPrevented || event.isComposing || hasOpenModalDialog()) return;
+			if (event.target instanceof Element && event.target.closest(".xterm, input, textarea, [contenteditable=true]")) return;
 			if (event.ctrlKey && !event.altKey && !event.shiftKey && event.key.toLowerCase() === "n") {
 				event.preventDefault();
 				onNewChat();

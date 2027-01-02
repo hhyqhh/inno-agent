@@ -53,6 +53,17 @@ describe("generated page commits", () => {
 	const page = "---\ntype: entity\ntitle: Example\nsources: [old]\nsource_ids: [old]\n---\n";
 	const generated = `---FILE: ${path}---\n${page}generated text\n---END FILE---`;
 
+	it("reserves the wiki root for managed navigation and instruction pages", async () => {
+		const reserved = ["SCHEMA.md", "PURPOSE.md", "Index.md", "Log.md", "overview.md", "other.md"];
+		const blocks = reserved.map((name) => "---FILE: wiki/" + name + "---\n---\ntitle: Article\n---\n正文内容\n---END FILE---");
+		const result = await generateRichWikiPages(l2DataDir, entry, "analysis", "text", context, {
+			complete: async () => ({ accepted: true, text: [...blocks, generated].join("\n") }),
+		});
+		expect(result?.created).toContain(path);
+		expect(await readdir(join(l2DataDir, "wiki"))).not.toEqual(expect.arrayContaining(["SCHEMA.md"]));
+		for (const name of reserved) expect(result?.pages).not.toContain("wiki/" + name);
+	});
+
 	it("rejects a stale model merge after a concurrent Web save", async () => {
 		const app = routeTestApp((router) => registerWikiRoutes(router, { l2DataDir }));
 		await mkdir(join(l2DataDir, "wiki", "entities"));

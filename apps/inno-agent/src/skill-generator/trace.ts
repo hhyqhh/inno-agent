@@ -137,6 +137,11 @@ export function createSkillTrace(session: ParsedSession): SkillTrace {
 	};
 }
 
+export function isCurrentTraceSession(requested: string, current: string | undefined): boolean {
+	const normalized = (id: string) => id.endsWith(".jsonl") ? id : id + ".jsonl";
+	return !!current && normalized(requested.trim()) === normalized(current);
+}
+
 export async function extractSessionTrace(dataDir: string, sessionDir: string, sessionId: string): Promise<SkillTrace | null> {
 	const normalized = sessionId.trim();
 	if (!normalized || basename(normalized) !== normalized || !/^[A-Za-z0-9._-]+(?:\.jsonl)?$/.test(normalized)) return null;

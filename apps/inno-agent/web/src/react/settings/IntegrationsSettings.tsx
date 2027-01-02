@@ -4,6 +4,7 @@ import { ChevronRight, Info } from "lucide-react";
 import { getWebAccessSettings, saveWebAccessSettings } from "../../api/settings.js";
 import type { InnoSettings, WebAccessSettings } from "../../types/settings.js";
 import {
+	hasOpenModalDialog,
 	PAGE_BANNER,
 	Select,
 	SelectContent,
@@ -80,7 +81,8 @@ export function IntegrationsSettings({
 	useEffect(() => {
 		if (!page) return;
 		const onKeyDown = (event: KeyboardEvent) => {
-			if (event.key !== "Escape") return;
+			if (event.key !== "Escape" || event.defaultPrevented || event.isComposing) return;
+			if (hasOpenModalDialog(rootRef.current?.closest('[data-inno-dialog="true"]'))) return;
 			if (document.querySelector('[role="menu"][data-state="open"], [role="listbox"][data-state="open"]')) return;
 			event.preventDefault();
 			event.stopPropagation();

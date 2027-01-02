@@ -1,3 +1,4 @@
+import { officeScriptPath } from "./office-script-path.js";
 import { execFile } from "node:child_process";
 import { mkdir, readdir, readFile, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -19,14 +20,6 @@ interface PptxSvgSlide {
 export interface PptxConvertResult {
 	slides: PptxSvgSlide[];
 	canvasPx?: [number, number];
-}
-
-/** Absolute path to the vendored pptx_to_svg CLI (dev = repo, prod = bundled). */
-function pptxScriptPath(codeDir: string): string {
-	// In a packaged Electron app, codeDir points inside app.asar but the script
-	// is unpacked (asarUnpack) to app.asar.unpacked — Python can't read asar.
-	const base = codeDir.replace(/app\.asar([\\/])/, "app.asar.unpacked$1");
-	return join(base, "scripts", "pptx_to_svg.py");
 }
 
 /** Resolve a usable Python executable, caching the result. */
@@ -151,7 +144,7 @@ export async function convertPptxToSvg(codeDir: string, filePath: string): Promi
 	if (!python) {
 		throw new Error("Python is not available; set INNO_PYTHON or install python3");
 	}
-	const script = pptxScriptPath(codeDir);
+	const script = officeScriptPath(codeDir, "pptx_to_svg.py");
 	try {
 		await stat(script);
 	} catch {

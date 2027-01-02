@@ -9,7 +9,7 @@ import { WorkspaceStartPage } from "../WorkspaceStartPage.js";
 import { useUnsavedChangesGuard } from "../hooks.js";
 import { RunButton } from "../terminal/RunButton.js";
 import type { WorkspaceFileDetail } from "../../types/workspace.js";
-import { Button, promptConfirm, pushNotice, WorkingLogo } from "../ui/index.js";
+import { hasOpenModalDialog, Button, promptConfirm, pushNotice, WorkingLogo } from "../ui/index.js";
 import { WorkspaceOpenWithMenu } from "../WorkspaceOpenWithMenu.js";
 import { OfficeEditorLayer } from "../office/OfficeEditorLayer.js";
 import { WorkspaceFileBar, WorkspaceFileBarLeadingContext, type WorkspaceFileBarLeadingEntry } from "../WorkspaceFileBar.js";
@@ -114,6 +114,7 @@ export const FileContentPane = memo(function FileContentPane({
 	useEffect(() => {
 		if (!isEditorActive) return;
 		const onKeyDown = (event: KeyboardEvent) => {
+			if (event.defaultPrevented || event.isComposing || hasOpenModalDialog()) return;
 			if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "s") {
 				// Ignore hidden/backgrounded editors inside inert or aria-hidden surfaces.
 				if (editorRootRef.current?.closest("[inert], [aria-hidden='true']")) return;

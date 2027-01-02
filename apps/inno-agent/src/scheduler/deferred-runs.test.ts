@@ -15,6 +15,7 @@ import {
 	isDeferredExecuting,
 	listDeferredRuns,
 } from "./deferred-runs.js";
+import { CronScheduler } from "./cron-scheduler.js";
 import { JobStore } from "./job-store.js";
 
 let dir: string;
@@ -90,6 +91,21 @@ async function waitForCondition(predicate: () => boolean): Promise<void> {
 }
 
 describe("deferred scheduled reminders (no auto-execute)", () => {
+	it("restores the reminder window without repeating the initial delivery on restart", async () => {
+		vi.setSystemTime(new Date("2026-12-25T01:00:05.000Z"));
+		createLearningJob("0 9 * * *");
+		const tick = async () => {
+			const scheduler = new CronScheduler(jobStore, channelRegistry, checkInStore);
+			await (scheduler as unknown as { tick(): Promise<void> }).tick();
+		};
+		await tick();
+		expect(pushCalls).toHaveLength(1);
+		cancelAllDeferredRuns();
+		await tick();
+		expect(pushCalls).toHaveLength(1);
+		expect(listDeferredRuns()).toHaveLength(1);
+	});
+
 	it("arms a 60s reminder window and repeats every 15m without ever auto-executing", async () => {
 		// 2026-12-25 09:00:00+08:00
 		vi.setSystemTime(new Date("2026-12-25T01:00:00.000Z"));

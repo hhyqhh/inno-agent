@@ -679,14 +679,15 @@ export function createWorkspaceStore() {
 			},
 
 			createItem: async (parentPath, name, type) => {
+				const workspaceId = wsId();
 				set({ isMutating: true });
 				try {
 					const itemPath = parentPath ? `${parentPath}/${name}` : name;
-					await createWorkspaceItem(itemPath, type, wsId());
-					await get().loadTree();
-					if (type === "file") await get().selectFile(itemPath);
+					await createWorkspaceItem(itemPath, type, workspaceId);
+					if (workspaceId === wsId()) await get().loadTree();
 				} catch (err) {
-					set({ error: err instanceof Error ? err.message : "Failed to create item" });
+					if (workspaceId === wsId()) set({ error: err instanceof Error ? err.message : "Failed to create item" });
+					throw err;
 				} finally {
 					set({ isMutating: false });
 				}

@@ -6,6 +6,7 @@ import { getActivePreviewTab, previewTabKey, useWorkspaceStore } from "../stores
 import type { WorkspaceFileDetail } from "../types/workspace.js";
 import { useWorkspacesStore } from "../stores/workspaces-store.js";
 import { useSessionsStore } from "../stores/sessions-store.js";
+import { runWorkspaceBatch } from "./workspace/useWorkspaceSidebarActions.js";
 import { WorkspaceBrowser } from "./WorkspaceBrowser.js";
 import { renderWithTooltipProvider as render } from "./test-utils.js";
 import { PromptHost } from "./ui/index.js";
@@ -434,6 +435,33 @@ describe("Sidebar workspace browser", () => {
 		fireEvent.keyDown(fileRowAfter, { key: "Escape" });
 		expect(within(fileRowAfter).queryByRole("checkbox")).toBeNull();
 		expect(within(footer).getByText("files.fileAndFolderCount")).toBeTruthy();
+	});
+
+
+	it("stops a multi-file move before touching a same-named file in another workspace", async () => {
+		const move = vi.fn(async () => { useWorkspaceStore.setState({ activeWorkspaceId: "b" }); });
+		useWorkspaceStore.setState({ activeWorkspaceId: "a", moveItem: move });
+		await runWorkspaceBatch("a", ["file.md", "same.md"], (path) => useWorkspaceStore.getState().moveItem(path, "target"));
+		expect(move).toHaveBeenCalledExactlyOnceWith("file.md", "target");
+	});
+
+	it("stops the remaining deletes when navigation changes workspace during a batch", async () => {
+		const first = Promise.withResolvers<void>();
+		const deleteItem = vi.fn(async () => first.promise);
+		useWorkspaceStore.setState({ deleteItem, activeWorkspaceId: "a" });
+		const { container } = render(<Browser />);
+		fireEvent.click(screen.getByRole("button", { name: "Select multiple files" }));
+		for (const path of ["report.md", "photo.png"]) fireEvent.click(container.querySelector('[data-ws-path="' + path + '"]')!);
+		fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+		const dialog = await screen.findByRole("dialog", { name: "Delete?" });
+		fireEvent.click(within(dialog).getByRole("button", { name: "Delete" }));
+		expect(deleteItem).toHaveBeenCalledOnce();
+		await act(async () => {
+			useWorkspaceStore.setState({ activeWorkspaceId: "b" });
+			first.resolve();
+		});
+		expect(deleteItem).toHaveBeenCalledOnce();
+		expect(screen.queryByRole("dialog", { name: "Delete?" })).toBeNull();
 	});
 
 	it("confirms file deletion through a dialog portaled to the body top layer", async () => {

@@ -12,7 +12,8 @@ const repoRoot = resolve(__dirname, "..", "..");
 const webDir = resolve(__dirname, "../inno-agent/web");
 const webSrc = resolve(webDir, "src");
 const webPublicDir = resolve(webDir, "public");
-const SHARED_ICON_DIRS = ["provider-icons", "plugin-icons", "skill-icons"] as const;
+const SHARED_ICON_DIRS = ["provider-icons", "plugin-icons", "skill-icons", "tab-icons"] as const;
+const SHARED_ICON_PATH = new RegExp(`^/(${SHARED_ICON_DIRS.join("|")})/(.+)$`);
 const ICON_MIME_BY_EXT: Record<string, string> = {
 	".svg": "image/svg+xml; charset=utf-8",
 	".png": "image/png",
@@ -31,7 +32,7 @@ function shareProductIconsPlugin(): Plugin {
 		configureServer(server) {
 			server.middlewares.use((req, res, next) => {
 				const rawUrl = req.url?.split("?")[0] ?? "";
-				const match = rawUrl.match(/^\/(provider-icons|plugin-icons|skill-icons)\/(.+)$/);
+				const match = rawUrl.match(SHARED_ICON_PATH);
 				if (!match) {
 					next();
 					return;

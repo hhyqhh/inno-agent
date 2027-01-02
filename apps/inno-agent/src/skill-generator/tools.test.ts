@@ -60,6 +60,19 @@ describe("skill generator tools", () => {
 		expect(searchLexical).not.toHaveBeenCalled();
 	});
 
+
+	it("enforces L3 scope for explicit ids while accepting both current-session spellings", async () => {
+		const { tools } = setup({ isL3Enabled: () => false });
+		for (const current of ["here.jsonl", undefined]) {
+			const rejected = await execute(tools[1], { sessionId: "other" }, current);
+			expect(rejected.details).toMatchObject({ disabled: true });
+		}
+		for (const sessionId of ["here", "here.jsonl"]) {
+			const current = await execute(tools[1], { sessionId }, "here.jsonl");
+			expect(current.details).not.toHaveProperty("disabled");
+		}
+	});
+
 	it("extracts the active branch of the current session with tool evidence", async () => {
 		const { tools, sessionDir } = setup();
 		const { mkdirSync } = await import("node:fs");

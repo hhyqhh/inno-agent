@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
+	saveSkillFile: vi.fn(),
 	getSkillTree: vi.fn(),
 	getSkillFile: vi.fn(),
 	inlineSkillHtml: vi.fn(),
@@ -20,7 +21,7 @@ vi.mock("../api/skills.js", () => ({
 	reloadSkills: vi.fn(),
 	updateSkill: vi.fn(),
 	uploadSkill: vi.fn(),
-	saveSkillFile: vi.fn(),
+	saveSkillFile: mocks.saveSkillFile,
 	listSkillLibrary: vi.fn(),
 	importSkillFromLibrary: mocks.importSkillFromLibrary,
 }));
@@ -219,5 +220,36 @@ describe("SkillsStore batch updates", () => {
 		});
 		expect(store.getState().library.find((item) => item.name === "bad-skill")?.hasUpdate).toBe(true);
 		expect(store.getState().skills.find((item) => item.name === "canvas-design")?.category).toBe("内容创作");
+	});
+});
+
+describe("skill editor save ownership", () => {
+	it("keeps edits made during a save and allows retry after a failure", async () => {
+		const store = createSkillsStore();
+		const pending = deferred<void>();
+		mocks.saveSkillFile.mockReturnValueOnce(pending.promise);
+		store.setState({ selectedSkill: "demo", currentFile: file("notes.md"), isEditing: true, editBuffer: "v1" });
+		const saving = store.getState().saveFile();
+		store.getState().updateEditBuffer("v2");
+		pending.resolve();
+		await saving;
+		expect(store.getState()).toMatchObject({ isEditing: true, editBuffer: "v2", currentFile: { content: "v1" } });
+		mocks.saveSkillFile.mockRejectedValueOnce(new Error("disk full"));
+		await store.getState().saveFile();
+		expect(store.getState()).toMatchObject({ error: "disk full", isSaving: false, isEditing: true, editBuffer: "v2" });
+		await store.getState().saveFile();
+		expect(store.getState()).toMatchObject({ error: null, isEditing: false, currentFile: { content: "v2" } });
+	});
+
+	it("ignores a response from an older opening of the same file", async () => {
+		const store = createSkillsStore();
+		const pending = deferred<void>();
+		mocks.saveSkillFile.mockReturnValueOnce(pending.promise);
+		store.setState({ selectedSkill: "demo", currentFile: file("notes.md"), isEditing: true, editBuffer: "old" });
+		const saving = store.getState().saveFile();
+		store.setState({ currentFile: file("notes.md"), editBuffer: "fresh" });
+		pending.resolve();
+		await saving;
+		expect(store.getState()).toMatchObject({ isEditing: true, editBuffer: "fresh", currentFile: { content: "notes.md" } });
 	});
 });

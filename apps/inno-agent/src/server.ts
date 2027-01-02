@@ -4,6 +4,7 @@ import "source-map-support/register.js";
 
 import { EnvHttpProxyAgent, setGlobalDispatcher } from "undici";
 import { readConfiguredServerHost } from "./config.js";
+import { killSharedUnoSidecarSync } from "./office/uno-sidecar.js";
 import { stopWordPreviews } from "./office/word-preview.js";
 import { applyRuntimeEnvironment, isEagerBootEnabled, isUnauthenticatedNonLoopbackAllowed, parseRuntimeArgs, resolveRuntimePaths, resolveServerHost } from "./runtime.js";
 import { createServerApp } from "./server-app.js";
@@ -72,6 +73,7 @@ const app = createServerApp({
 installProcessFallbacks({
 	onFatal: () => {
 		clearParentWatchdog();
+		killSharedUnoSidecarSync();
 		try { app.cleanupSync(); } catch { /* best effort */ }
 		try { ownerLease.releaseSync(); } catch { /* best effort */ }
 		try { app.server.close(); } catch { /* best effort */ }
@@ -157,6 +159,7 @@ if (isDesktopShutdown && process.env.INNO_STDIN_SHUTDOWN === "1") {
 
 process.once("exit", () => {
 	clearParentWatchdog();
+	killSharedUnoSidecarSync();
 	stopWordPreviews();
 	ownerLease.releaseSync();
 });

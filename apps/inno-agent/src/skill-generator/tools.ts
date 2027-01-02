@@ -6,7 +6,7 @@ import { arr, bool, num, opt, str } from "@earendil-works/pi-schema";
 import type { L3Memory } from "../memory/l3/l3-memory.js";
 import { defineInnoTool, toolObj } from "../shared/define-inno-tool.js";
 import { formatSkillGeneratorMethods, isSkillGeneratorMethod } from "./methods.js";
-import { extractSessionTrace, formatSkillTraces, type SkillTrace } from "./trace.js";
+import { extractSessionTrace, formatSkillTraces, isCurrentTraceSession, type SkillTrace } from "./trace.js";
 import { inspectGeneratedSkill, saveGeneratedSkill } from "./store.js";
 
 type SkillScope = "global" | "workspace";
@@ -110,6 +110,9 @@ export function createSkillGeneratorTools(deps: SkillGeneratorToolDeps): ToolDef
 			let candidateIds: string[] = [];
 
 			if (params.sessionId?.trim()) {
+				if (!deps.isL3Enabled() && !isCurrentTraceSession(params.sessionId, currentId)) {
+					return textResult("跨对话记忆已关闭，只能分析当前会话。", { traces: [], disabled: true });
+				}
 				candidateIds = [params.sessionId.trim()];
 			} else if (params.query?.trim()) {
 				if (!deps.isL3Enabled()) return textResult("历史轨迹检索依赖 L3，当前已在设置中关闭。可以分析当前会话，或请用户开启 L3。", { traces: [], disabled: true });

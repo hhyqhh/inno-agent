@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { HttpError } from "../http-helpers.js";
 import { routeTestApp } from "../http-test-helpers.js";
 import { createEmptySessionFile, getCurrentSessionId } from "../../agent/pi-runner.js";
-import { readSessionCwd } from "../../showcase/case-exporter.js";
+import { exportShowcaseCase } from "../../showcase/case-exporter.js";
 import { parseHonoJsonBody } from "../hono-helpers.js";
 import { registerSessionsRoutes, type SessionsRouteContext } from "./sessions.js";
 
@@ -32,7 +32,7 @@ vi.mock("../../showcase/case-exporter.js", async (importOriginal) => {
 	const actual = await importOriginal<typeof import("../../showcase/case-exporter.js")>();
 	return {
 		...actual,
-		readSessionCwd: vi.fn(() => {
+		exportShowcaseCase: vi.fn(() => {
 			throw new Error("reached-after-body-parse");
 		}),
 	};
@@ -50,6 +50,7 @@ beforeEach(async () => {
 	await writeFile(join(dir, "sessions", "s1.jsonl"), "");
 	ctx = {
 		dataDir: dir,
+		parseSessionFile: vi.fn(() => null),
 		sessionFileFromId: (_sessionDir: string, id: string) => join(dir, "sessions", id),
 		recordCurrentSessionChannel: vi.fn(),
 		workspaceRegistry: {
@@ -89,18 +90,18 @@ describe("sessions body parse error handling", () => {
 		vi.mocked(parseHonoJsonBody).mockRejectedValueOnce(new HttpError(400, "Invalid JSON"));
 		const badJson = await app.request("/api/sessions/s1.jsonl/showcase-export", { method: "POST" });
 		expect(badJson.status).toBe(500);
-		expect(readSessionCwd).toHaveBeenCalledOnce();
+		expect(exportShowcaseCase).toHaveBeenCalledOnce();
 
-		vi.mocked(readSessionCwd).mockClear();
+		vi.mocked(exportShowcaseCase).mockClear();
 		vi.mocked(parseHonoJsonBody).mockRejectedValueOnce(new HttpError(413, "Payload too large"));
 		const tooLarge = await app.request("/api/sessions/s1.jsonl/showcase-export", { method: "POST" });
 		expect(tooLarge.status).toBe(413);
 		expect(tooLarge.headers.get("connection")).toBe("close");
-		expect(readSessionCwd).not.toHaveBeenCalled();
+		expect(exportShowcaseCase).not.toHaveBeenCalled();
 
 		vi.mocked(parseHonoJsonBody).mockRejectedValueOnce(new Error("stream boom"));
 		const unexpected = await app.request("/api/sessions/s1.jsonl/showcase-export", { method: "POST" });
 		expect(unexpected.status).toBe(500);
-		expect(readSessionCwd).not.toHaveBeenCalled();
+		expect(exportShowcaseCase).not.toHaveBeenCalled();
 	});
 });

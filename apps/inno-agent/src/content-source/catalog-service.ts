@@ -7,7 +7,7 @@ import { slugifySkillName } from "../utils/file-helpers.js";
 import { extractFrontmatterFields } from "../shared/skill-frontmatter.js";
 import { readJsonAsync } from "../storage/file-store.js";
 import type { RuntimePaths } from "../runtime.js";
-import { CatalogSnapshotCache } from "./catalog-cache.js";
+import { catalogKey, CatalogSnapshotCache } from "./catalog-cache.js";
 import { createContentSource, type RemoteContentSource } from "./index.js";
 import {
 	computeSkillContentHash,
@@ -59,8 +59,8 @@ export class ContentHubCatalog {
 	}
 
 	/** Return whether the last successful remote preset snapshot contains an id. */
-	getCachedPresetAvailability(id: string): boolean | null {
-		const cached = this.cachedItems<PresetMeta>("presets");
+	async getCachedPresetAvailability(id: string): Promise<boolean | null> {
+		const cached = await this.cache.getItems<PresetMeta>("presets");
 		if (!cached) return null;
 		return cached.some((preset) => preset.id === id);
 	}
@@ -101,8 +101,8 @@ export class ContentHubCatalog {
 			["presets", () => this.listPresetLibrary()] as const,
 			["skills", () => this.listSkillLibrary()] as const,
 		]) {
-			if (this.cachedItems(category)) continue;
 			try {
+				if (await this.cache.getItems(category)) continue;
 				await load();
 				logger.info({ category }, "content-source: catalog preloaded");
 			} catch (err) {
@@ -117,15 +117,7 @@ export class ContentHubCatalog {
 	}
 
 	private hubKey(hub: InnoContentHubConfig): string {
-		return JSON.stringify(hub);
-	}
-
-	private cachedItems<T>(category: ContentCategory): T[] | null {
-		return this.cache.getItems<T>(category);
-	}
-
-	private saveEntry(category: ContentCategory, items: unknown[], key: string): void {
-		this.cache.save(category, items, key);
+		return catalogKey(JSON.stringify(hub));
 	}
 
 	private async loadCatalog<T>(
@@ -133,7 +125,7 @@ export class ContentHubCatalog {
 		forceRefresh: boolean,
 		loader: () => Promise<T[]>,
 	): Promise<T[]> {
-		const cached = this.cachedItems<T>(category);
+		const cached = await this.cache.getItems<T>(category);
 		if (!forceRefresh && cached) return cached;
 
 		const existing = this.loads.get(category);
@@ -142,7 +134,7 @@ export class ContentHubCatalog {
 		const key = this.hubKey(this.currentHub());
 		const task = (async () => {
 			const items = await loader();
-			this.saveEntry(category, items, key);
+			await this.cache.save(category, items, key);
 			return items;
 		})();
 		this.loads.set(category, task);

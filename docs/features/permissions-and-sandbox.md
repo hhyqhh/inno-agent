@@ -26,6 +26,8 @@ Inno Agent 有两道相互独立的防线控制 agent 的工具执行。**权限
 | 自动审批 | `auto` | bash 不再弹卡(规则表 `"*": "allow"`) |
 | 完全权限 | `yolo` | 所有表面免询问(插件 `yoloMode: true`) |
 
+运行配置目录的读取限制覆盖 `read`、`ls`、`grep` 和 `find`。递归检索还会拒绝把配置目录的上级目录当作检索根。需要检索时，请选择不包含运行配置的资料子目录。
+
 **deny 底线在任何档位都生效**:`sudo *`、`rm -rf /`、`rm -rf ~`、`mkfs *`、`dd *`、`shutdown`、`reboot`,以及 `~/.ssh/*`、`~/.aws/*`、`*.env`、`*.pem`、`*.key`、`**/web-search.json`、`**/pi-literature-review/config.json`、`**/models.json` 等敏感路径与运行配置目录(`configDir`)读取,始终直接拒绝且不弹卡。Git 元数据(`.git/`、`.gitmodules`、`.gitattributes`)的**写入**同样在任何档位硬拒(读取不受影响),覆盖 `write`/`edit` 以及 `create_practice_lab`/`office_create_document`/`office_edit_document` 等自定义写入工具;`skill_generator_save` 在非 `yolo` 档下也强制经服务端审批。`yoloMode` 只把 ask 改写成 allow,改不了 deny。若 `pi-permission-system` 加载失败,启动时自动挂载 fail-closed 兜底守卫拦截高危工具。
 
 **自动审批与完全权限的差别**在于插件的防绕过机制:命令解析后"看不透"的写法(`eval …`、`bash -c "…"`、`xargs`、`find -exec`、解析失败的复杂命令)即使命中 allow 也会被降级为合成 ask(`<opaque-bash-wrapper>` 等)——自动审批档下这些仍会弹卡,完全权限档下也被放行。

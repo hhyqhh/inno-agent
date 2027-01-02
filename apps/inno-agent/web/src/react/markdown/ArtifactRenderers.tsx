@@ -568,7 +568,12 @@ const ECHARTS_MAX_DEPTH = 32;
  */
 function containsUnsafeUrl(value: unknown, depth = 0): boolean {
 	if (depth > ECHARTS_MAX_DEPTH) return true;
-	if (typeof value === "string") return UNSAFE_ECHARTS_URL_RE.test(value.trim());
+	if (typeof value === "string") {
+		const text = value.trim();
+		// ECharts unwraps image symbols before resolving the URL against the document.
+		if (/^image:\/\//i.test(text)) return !/^image:\/\/data:image\/(?:png|jpe?g|gif|webp);base64,[a-z0-9+/]+=*$/i.test(text);
+		return UNSAFE_ECHARTS_URL_RE.test(text);
+	}
 	if (Array.isArray(value)) return value.some((item) => containsUnsafeUrl(item, depth + 1));
 	if (value && typeof value === "object") {
 		return Object.values(value as Record<string, unknown>).some((item) => containsUnsafeUrl(item, depth + 1));

@@ -197,7 +197,7 @@ const LIFECYCLES = new Set(["keep-alive", "lazy", "lazy-keep-alive", "eager"]);
  * remains the final authority on the rest.
  */
 function validateServerEntry(name: string, entry: McpServerEntry): string | null {
-	if (!SERVER_NAME_RE.test(name)) {
+	if (Object.hasOwn(Object.prototype, name) || !SERVER_NAME_RE.test(name)) {
 		return "Server name must start with a letter or digit and contain only letters, digits, '.', '_' or '-' (max 64 chars)";
 	}
 	if (typeof entry !== "object" || entry === null || Array.isArray(entry)) {
@@ -219,19 +219,15 @@ function validateServerEntry(name: string, entry: McpServerEntry): string | null
 		if (typeof entry.url !== "string") return "url must be a string";
 		const trimmedUrl = entry.url.trim();
 		if (!trimmedUrl) return "url is not a valid URL";
-		// Allow ${VAR} / $env: interpolation templates in path/query, while still
-		// requiring http(s) scheme, rejecting embedded credentials, and validating
-		// non-templated URLs against cloud metadata / link-local ranges.
-		if (trimmedUrl.includes("${") || trimmedUrl.includes("$env:")) {
-			if (!/^https?:\/\//i.test(trimmedUrl)) return "url must use http(s)";
-			const authority = trimmedUrl.replace(/^https?:\/\//i, "").split(/[/?#]/, 1)[0] ?? "";
-			if (!authority || authority.includes("@")) return "url must not contain embedded credentials";
-		} else {
-			try {
-				assertSafeProbeUrl(trimmedUrl, "MCP url");
-			} catch (err) {
-				return err instanceof Error ? err.message : "url is not a valid URL";
-			}
+		// Adapter variables may supply path or query data, never the network authority.
+		if (isEnvTemplateRef(trimmedUrl) && (!/^https?:\/\/[^/?#\\]+/i.test(trimmedUrl)
+			|| isEnvTemplateRef(trimmedUrl.replace(/^https?:\/\//i, "").split(/[/?#]/, 1)[0] ?? ""))) {
+			return "MCP url requires a fixed host and port";
+		}
+		try {
+			assertSafeProbeUrl(trimmedUrl, "MCP url");
+		} catch (err) {
+			return err instanceof Error ? err.message : "url is not a valid URL";
 		}
 		if (entry.headers !== undefined && !isStringRecord(entry.headers)) return "headers must be an object of string values";
 	}
@@ -365,7 +361,7 @@ export async function upsertManagedServer(paths: RuntimePaths, name: string, ent
 /** Remove a server from the managed config. Returns false when it didn't exist. */
 export async function deleteManagedServer(paths: RuntimePaths, name: string): Promise<boolean> {
 	return mutateManagedConfigLocked(paths, (config) => {
-		if (!(name in config.mcpServers)) return { changed: false, result: false };
+		if (!Object.hasOwn(config.mcpServers, name)) return { changed: false, result: false };
 		delete config.mcpServers[name];
 		return { changed: true, result: true };
 	});
@@ -378,6 +374,7 @@ export async function deleteManagedServer(paths: RuntimePaths, name: string): Pr
  */
 export async function setManagedServerDisabled(paths: RuntimePaths, name: string, disabled: boolean): Promise<boolean> {
 	return mutateManagedConfigLocked(paths, (config) => {
+		if (!Object.hasOwn(config.mcpServers, name)) return { changed: false, result: false };
 		const entry = config.mcpServers[name];
 		if (!entry) return { changed: false, result: false };
 		if (disabled) entry.disabled = true;

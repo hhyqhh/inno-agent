@@ -36,7 +36,7 @@ describe("Skeleton & PageSkeletons", () => {
 		);
 
 		for (const layout of Object.values(PAGE_BANNER)) {
-			expect(layout.split(" ")).toEqual(expect.arrayContaining(["border", "border-inno-border", "rounded-2xl"]));
+			expect(layout.split(" ")).toEqual(expect.arrayContaining(["border", "border-inno-border", "inno-corner-card"]));
 			expect(layout).toMatch(/\bmin-h-\[(144|184)px\]/);
 		}
 		expect(container.getElementsByClassName(PAGE_BANNER.pack)).toHaveLength(3);

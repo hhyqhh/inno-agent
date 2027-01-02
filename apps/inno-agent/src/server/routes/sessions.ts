@@ -1,6 +1,6 @@
 import { RESPONSE_ALREADY_SENT } from "@hono/node-server/utils/response";
 import { readdir, rm } from "node:fs/promises";
-import { basename, dirname, join } from "node:path";
+import { basename, join } from "node:path";
 import { honoJson, type HttpApp, parseHonoJsonBody, parseHonoValidatedBody, requireAgent } from "../hono-helpers.js";
 import { HttpError } from "../http-helpers.js";
 import { unavailableContextUsage } from "../../agent/context-usage.js";
@@ -19,11 +19,9 @@ import {
 import type { RuntimePaths } from "../../runtime.js";
 import type { SessionContextUsage } from "../../shared/context-usage.js";
 import {
-	buildPathRewrites,
 	deriveCaseId,
 	exportShowcaseCase,
 	isValidShowcaseCaseId,
-	readSessionCwd,
 	upsertShowcaseIndex,
 	type CaseSpec,
 } from "../../showcase/case-exporter.js";
@@ -80,7 +78,7 @@ export interface SessionsRouteContext {
 	dataDir: string;
 	paths: RuntimePaths;
 	getContentSource: () => RemoteContentSource;
-	getCachedPresetAvailability?: (presetId: string) => boolean | null;
+	getCachedPresetAvailability?: (presetId: string) => Promise<boolean | null> | boolean | null;
 	parseSessionFile: (filePath: string) => { summary: SessionSummary; messages: SessionMessageSummary[] } | null;
 	parseSessionFileAsync?: (filePath: string) => Promise<{ summary: SessionSummary; messages: SessionMessageSummary[] } | null>;
 	parseSessionSummaryAsync?: (filePath: string) => Promise<CachedSessionSummary | null>;
@@ -323,7 +321,6 @@ export function registerSessionsRoutes(app: HttpApp, ctx: SessionsRouteContext) 
 			throw err;
 		}) as Record<string, unknown>;
 		const sessionFile = basename(sessionPath);
-		const sessionInfo = readSessionCwd(sessionPath);
 		const parsed = await resolveParsedSession(sessionPath);
 		const str = (v: unknown) => (typeof v === "string" ? v.trim() : "");
 		const requestedId = str(body.id) || deriveCaseId(sessionFile);
@@ -345,16 +342,13 @@ export function registerSessionsRoutes(app: HttpApp, ctx: SessionsRouteContext) 
 				? body.excludePaths.filter((p): p is string => typeof p === "string")
 				: undefined,
 		};
-		const rewrites = buildPathRewrites({
-			workspaceContainers: sessionInfo ? [dirname(sessionInfo.cwd)] : [],
-		});
 		const outDir = join(dataDir, "showcase-exports", "cases");
 		try {
-			const entry = exportShowcaseCase(spec, { sessionsDir, dataDir, outDir }, rewrites);
+			const entry = await exportShowcaseCase(spec, { sessionsDir, dataDir, outDir });
 			if (!entry) {
 				return honoJson(c, 422, { error: "Unable to export session" });
 			}
-			upsertShowcaseIndex(outDir, [entry]);
+			await upsertShowcaseIndex(outDir, [entry]);
 			return honoJson(c, 200, { ok: true, caseId: entry.id, title: entry.title, casesDir: outDir });
 		} catch (err) {
 			return honoJson(c, 500, { error: err instanceof Error ? err.message : String(err) });
@@ -520,7 +514,7 @@ export function registerSessionsRoutes(app: HttpApp, ctx: SessionsRouteContext) 
 					paths,
 					getContentSource(),
 					presetId,
-					getCachedPresetAvailability?.(presetId) ?? null,
+					await getCachedPresetAvailability?.(presetId) ?? null,
 				);
 			} catch (err) {
 				if (err instanceof PresetUnavailableError) {

@@ -7,6 +7,7 @@ import { useMcpStore } from "../../stores/mcp-store.js";
 import type { InnoSettings } from "../../types/settings.js";
 import type { McpServerEntry, McpServerRuntimeStatus, McpServerView } from "../../types/mcp.js";
 import {
+	hasOpenModalDialog,
 	Button,
 	IconButton,
 	Input,
@@ -604,7 +605,8 @@ export function McpSettings({
 	useEffect(() => {
 		if (!formOpen && !pendingDelete) return;
 		const onKeyDown = (event: KeyboardEvent) => {
-			if (event.key !== "Escape") return;
+			if (event.key !== "Escape" || event.defaultPrevented || event.isComposing) return;
+			if (hasOpenModalDialog(rootRef.current?.closest('[data-inno-dialog="true"]'))) return;
 			if (document.querySelector('[role="menu"][data-state="open"], [role="listbox"][data-state="open"]')) return;
 			event.preventDefault();
 			event.stopPropagation();

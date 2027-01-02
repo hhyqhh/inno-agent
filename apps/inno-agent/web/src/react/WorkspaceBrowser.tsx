@@ -39,7 +39,7 @@ import { DeleteConfirm, WordLeaveConfirmDialog, WorkspaceContextMenu, type CtxMe
 import { PrivateSkillDialogHost, type PrivateSkillDialogState } from "./workspace/PrivateSkillDialogs.js";
 import { SidebarFilesHeaderActions, SplitPaneTreeToolbarActions } from "./workspace/SidebarFilesMenus.js";
 import { useWorkspacePrivateSkills } from "./workspace/useWorkspacePrivateSkills.js";
-import { useWorkspaceSidebarActions } from "./workspace/useWorkspaceSidebarActions.js";
+import { runWorkspaceBatch, useWorkspaceSidebarActions } from "./workspace/useWorkspaceSidebarActions.js";
 import { useWorkspaceEditorSessions } from "./workspace/useWorkspaceEditorSessions.js";
 import { useWorkspaceTreeDragUpload } from "./workspace/useWorkspaceTreeDragUpload.js";
 import { WorkspaceBrowserTreePane } from "./workspace/WorkspaceBrowserTreePane.js";
@@ -68,7 +68,7 @@ export function WorkspaceBrowser({
 		() => typeof window === "undefined" || !window.matchMedia("(max-width: 767px)").matches,
 	);
 	const [ctxMenu, setCtxMenu] = useState<CtxMenuState | null>(null);
-	const [deleteConfirm, setDeleteConfirm] = useState<{ ids: string[] } | null>(null);
+	const [deleteConfirm, setDeleteConfirm] = useState<{ ids: string[]; workspaceId: string | null } | null>(null);
 	const [multiSelectMode, setMultiSelectMode] = useState(false);
 	const [selectedFileIds, setSelectedFileIds] = useState<string[]>([]);
 	const [typeFilter, setTypeFilter] = useState<ArtifactFilter>("all");
@@ -114,6 +114,12 @@ export function WorkspaceBrowser({
 			};
 		}),
 	);
+	useEffect(() => {
+		setDeleteConfirm(null);
+		setSelectedFileIds([]);
+		setMultiSelectMode(false);
+		setCtxMenu(null);
+	}, [state.activeWorkspaceId]);
 	const dirtyPathsRef = useRef<ReadonlySet<string>>(EMPTY_DIRTY_PATHS);
 	const dirtyPaths = useWorkspaceStore((s) => {
 		if (isPreview) return EMPTY_DIRTY_PATHS;
@@ -444,36 +450,34 @@ export function WorkspaceBrowser({
 		const itemPath = parentPath ? `${parentPath}/${defaultName}` : defaultName;
 		try {
 			await useWorkspaceStore.getState().createItem(parentPath, defaultName, isFile ? "file" : "directory");
+			if (useWorkspaceStore.getState().activeWorkspaceId !== state.activeWorkspaceId) return null;
+			if (isFile) await useWorkspaceStore.getState().selectFile(itemPath, undefined, state.activeWorkspaceId);
 			return { id: itemPath };
 		} catch {
 			return null;
 		}
-	}, []);
+	}, [state.activeWorkspaceId]);
 
 	const onRename: RenameHandler<ArboristNode> = useCallback(async ({ id, name }) => {
 		await useWorkspaceStore.getState().renameItem(id, name);
 	}, []);
 
 	const onDelete: DeleteHandler<ArboristNode> = useCallback(async ({ ids }) => {
-		setDeleteConfirm({ ids });
-	}, []);
+		setDeleteConfirm({ ids, workspaceId: state.activeWorkspaceId });
+	}, [state.activeWorkspaceId]);
 
 	const onMove: MoveHandler<ArboristNode> = useCallback(async ({ dragIds, parentId }) => {
 		const targetDir = normalizeArboristParentId(parentId);
-		for (const sourceId of dragIds) {
-			await useWorkspaceStore.getState().moveItem(sourceId, targetDir);
-		}
-	}, []);
+		await runWorkspaceBatch(state.activeWorkspaceId, dragIds, (path) => useWorkspaceStore.getState().moveItem(path, targetDir));
+	}, [state.activeWorkspaceId]);
 
 	const handleConfirmDelete = useCallback(async () => {
 		if (!deleteConfirm) return;
-		for (const id of deleteConfirm.ids) {
-			await useWorkspaceStore.getState().deleteItem(id);
-		}
+		setDeleteConfirm(null);
+		if (!await runWorkspaceBatch(deleteConfirm.workspaceId, deleteConfirm.ids, useWorkspaceStore.getState().deleteItem)) return;
 		treeRef.current?.deselectAll();
 		setSelectedFileIds([]);
 		setMultiSelectMode(false);
-		setDeleteConfirm(null);
 	}, [deleteConfirm]);
 
 	const toggleMultiSelectMode = useCallback(() => {
@@ -659,7 +663,7 @@ export function WorkspaceBrowser({
 					onOpenFileMenuWithKeyboard={openFileMenuWithKeyboard}
 					onOpenCtxMenu={setCtxMenu}
 					hasOpenOverlay={Boolean(ctxMenu || deleteConfirm || privateSkillDialog)}
-					onRequestDeleteSelected={() => setDeleteConfirm({ ids: selectedFileIds })}
+					onRequestDeleteSelected={() => setDeleteConfirm({ ids: selectedFileIds, workspaceId: state.activeWorkspaceId })}
 					onCreate={onCreate}
 					onRename={onRename}
 					onDelete={onDelete}

@@ -167,6 +167,8 @@ describe("FollowUpQueueBar", () => {
 describe("createChatStore follow-up queue", () => {
 	it("enqueues up to 5 items per session, supports popForEdit, remove, and resume", () => {
 		const store = createChatStore();
+		store.getState().bindSessionsBridge({ currentSessionId: "s1" });
+		store.getState().loadHistory([], "s1");
 		const sendSpy = vi.fn().mockResolvedValue(undefined);
 		store.setState({ send: sendSpy });
 
@@ -373,7 +375,7 @@ describe("createChatStore follow-up queue", () => {
 			owns: (candidate) => candidate === owner && candidate.generation === owner.generation,
 			getOwnerGeneration: () => owner.generation,
 			getCurrentSessionContext: () => "s1",
-			getSessionsBridge: () => ({ clearPendingQuestionFlag } as never),
+			getSessionsBridge: () => ({ currentSessionId: "s1", clearPendingQuestionFlag }),
 			pendingSendBySession: new Map(),
 			seenCompletedTurns: new Map(),
 			seenUnfinishedTurns: new Map(),
@@ -387,6 +389,8 @@ describe("createChatStore follow-up queue", () => {
 			.mockResolvedValueOnce(new Response(JSON.stringify({ error: "not_running" }), { status: 409 }))
 			.mockResolvedValueOnce(new Response(JSON.stringify({ ok: true, steered: true, steerId: "st-q" }), { status: 200 }));
 		try {
+			await expect(slice.actions.steerCurrentTurn("stale", undefined, undefined, "s2")).resolves.toBe(false);
+			expect(fetchSpy).not.toHaveBeenCalled();
 			await expect(slice.actions.steerCurrentTurn("try steer")).resolves.toBe(false);
 			expect(state.pendingQuestion?.questionId).toBe("q-steer-1");
 			expect(clearPendingQuestionFlag).not.toHaveBeenCalled();

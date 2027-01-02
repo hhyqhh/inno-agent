@@ -110,7 +110,7 @@ describe("useComposerSubmission attachment workspace behavior", () => {
 		});
 
 		sendSpy = vi.fn().mockResolvedValue(undefined);
-		dismissQuestionSpy = vi.fn().mockResolvedValue(undefined);
+		dismissQuestionSpy = vi.fn().mockResolvedValue(true);
 		enqueueFollowUpSpy = vi.fn().mockReturnValue(true);
 		steerCurrentTurnSpy = vi.fn().mockResolvedValue(true);
 		showPendingSessionSpy = vi.fn();
@@ -125,6 +125,7 @@ describe("useComposerSubmission attachment workspace behavior", () => {
 			steerCurrentTurn: steerCurrentTurnSpy as typeof originalSteerCurrentTurn,
 		});
 		useSessionsStore.setState({
+			currentSessionId: "s1",
 			showPendingSession: showPendingSessionSpy as typeof originalShowPendingSession,
 		});
 		useWorkspaceStore.setState({
@@ -144,6 +145,7 @@ describe("useComposerSubmission attachment workspace behavior", () => {
 			steerCurrentTurn: originalSteerCurrentTurn,
 		});
 		useSessionsStore.setState({
+			currentSessionId: null,
 			showPendingSession: originalShowPendingSession,
 		});
 		useWorkspaceStore.setState({
@@ -151,6 +153,30 @@ describe("useComposerSubmission attachment workspace behavior", () => {
 			loadTree: originalLoadTree,
 			setActiveWorkspace: originalSetActiveWorkspace,
 		});
+	});
+
+
+	it.each(["send", "steer", "queue"])("does not redirect a late upload after switching sessions (%s)", async (mode) => {
+		const pending = Promise.withResolvers<{ path: string }>();
+		mocks.uploadWorkspaceFileWithProgress.mockReturnValueOnce(pending.promise);
+		const { result, runtime } = setupSubmission({
+			uploads: [localPendingUpload(new File(["draft"], "demo.txt"))], chatIsSending: mode !== "send",
+		});
+		runtime.draftRef.current = "original";
+		await act(async () => {
+			if (mode === "steer") result.current.handleSteerFromComposer();
+			else result.current.handleSend();
+			useSessionsStore.setState({ currentSessionId: "s2" });
+			useWorkspaceStore.setState({ activeWorkspaceId: "ws-other" });
+			pending.resolve({ path: "demo.txt" });
+		});
+		expect(mocks.uploadWorkspaceFileWithProgress).toHaveBeenCalledOnce();
+		expect(setActiveWorkspaceSpy).not.toHaveBeenCalled();
+		expect(sendSpy).not.toHaveBeenCalled();
+		expect(steerCurrentTurnSpy).not.toHaveBeenCalled();
+		expect(enqueueFollowUpSpy).not.toHaveBeenCalled();
+		expect(showPendingSessionSpy).not.toHaveBeenCalled();
+		expect(runtime.draftRef.current).toBe("original");
 	});
 
 	it("keeps the right workspace panel collapsed when sending a workspace file attachment", async () => {
@@ -278,11 +304,31 @@ describe("useComposerSubmission attachment workspace behavior", () => {
 		expect(steerRun.showSmartToast).toHaveBeenCalledWith("已取消问卷，Agent 将按你的自由回复继续");
 	});
 
+	it.each(["failure", "navigation"])("preserves the draft when question dismissal cannot commit (%s)", async (mode) => {
+		const pending = Promise.withResolvers<boolean>();
+		dismissQuestionSpy.mockReturnValueOnce(pending.promise);
+		useChatStore.setState({ pendingQuestion: {
+			sessionId: "s1", turnId: "t1", questionId: "question", params: { questions: [] }, restored: true,
+		} });
+		const { runtime, result } = setupSubmission({ uploads: [] });
+		runtime.draftRef.current = "retain";
+		await act(async () => result.current.handleSend());
+		expect(dismissQuestionSpy).toHaveBeenCalledOnce();
+		await act(async () => {
+			if (mode === "navigation") useSessionsStore.setState({ currentSessionId: "s2" });
+			pending.resolve(mode !== "failure");
+		});
+		expect(runtime.draftRef.current).toBe("retain");
+		expect(sendSpy).not.toHaveBeenCalled();
+		expect(showPendingSessionSpy).not.toHaveBeenCalled();
+	});
+
 	it("auto-dismisses a restored offline pending question before sending a fresh message when idle", async () => {
 		const callOrder: string[] = [];
 		dismissQuestionSpy.mockImplementation(async () => {
 			callOrder.push("dismiss");
 			useChatStore.setState({ pendingQuestion: null });
+			return true;
 		});
 		sendSpy.mockImplementation(async () => {
 			callOrder.push("send");

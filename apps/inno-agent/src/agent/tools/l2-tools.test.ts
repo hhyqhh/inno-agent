@@ -88,6 +88,18 @@ afterEach(() => {
 });
 
 describe("l2_archive", () => {
+	it("keeps different sources with the same title in separate summary pages", async () => {
+		const root = makeTempDir();
+		await archive(root, "第一份资料");
+		await archive(root, "第二份资料");
+		const entries = readManifest(root);
+		expect(entries).toHaveLength(2);
+		expect(new Set(entries.map((item) => item.wikiPages[0])).size).toBe(2);
+		for (const item of entries) {
+			expect(readFileSync(join(root, item.wikiPages[0]), "utf8")).toContain(item.id);
+		}
+	});
+
 	it("writes traceable raw, extracted, manifest, and wiki records", async () => {
 		const root = makeTempDir();
 		await archive(root, "正文包含 [[间隔重复]] 概念。");

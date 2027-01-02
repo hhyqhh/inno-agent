@@ -13,10 +13,12 @@
  * secret shapes, but message CONTENT is preserved verbatim.
  */
 
-import { existsSync, mkdirSync, copyFileSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
+import { mkdir } from "node:fs/promises";
+import { readJsonAsync, readJsonlAsync, updateJsonLockedAsync, writeJsonAsync } from "../storage/file-store.js";
+import { exportableFiles, readExportFile, saveExportAsset } from "./workspace-snapshot.js";
 import { homedir, userInfo } from "node:os";
 import { basename, dirname, extname, join, relative, resolve } from "node:path";
-import { isWithin } from "../utils/path-safety.js";
+import { isWithin, resolveContainedPathAsync } from "../utils/path-safety.js";
 
 const SHOWCASE_CASE_ID_RE = /^[a-z0-9][a-z0-9._-]{0,95}$/i;
 
@@ -211,9 +213,9 @@ export function textFromContent(content: unknown): string {
 		.trim();
 }
 
-function parseSessionMessages(filePath: string): ShowcaseMessage[] {
-	const raw = readFileSync(filePath, "utf-8");
-	const lines = raw.split("\n").filter((line) => line.trim().length > 0);
+type SessionEntry = Record<string, unknown>;
+
+function parseSessionMessages(entries: SessionEntry[]): ShowcaseMessage[] {
 	const messages: ShowcaseMessage[] = [];
 
 	let pendingAssistant: ShowcaseMessage | null = null;
@@ -231,8 +233,7 @@ function parseSessionMessages(filePath: string): ShowcaseMessage[] {
 		return pendingAssistant;
 	};
 
-	for (const line of lines) {
-		const entry = JSON.parse(line) as Record<string, unknown>;
+	for (const entry of entries) {
 		if (entry.type !== "message" || !entry.message || typeof entry.message !== "object") continue;
 		const message = entry.message as Record<string, unknown>;
 		const role = message.role;
@@ -386,11 +387,8 @@ const TEXT_EXTENSIONS = new Set([
 	".html", ".css", ".sh", ".yaml", ".yml", ".xml", ".svg", ".tex", ".log", ".typ",
 ]);
 
-export function readSessionCwd(filePath: string): { cwd: string; startedAt: number } | null {
-	const raw = readFileSync(filePath, "utf-8");
-	for (const line of raw.split("\n")) {
-		if (!line.trim()) continue;
-		const entry = JSON.parse(line) as Record<string, unknown>;
+function readSessionCwd(entries: SessionEntry[]): { cwd: string; startedAt: number } | null {
+	for (const entry of entries) {
 		if (entry.type === "session" && typeof entry.cwd === "string") {
 			return { cwd: entry.cwd, startedAt: Date.parse(String(entry.timestamp ?? "")) || 0 };
 		}
@@ -405,12 +403,9 @@ interface ToolWindow {
 	endMs: number;
 }
 
-function readToolWindows(filePath: string): ToolWindow[] {
-	const raw = readFileSync(filePath, "utf-8");
+function readToolWindows(entries: SessionEntry[]): ToolWindow[] {
 	const windows = new Map<string, ToolWindow>();
-	for (const line of raw.split("\n")) {
-		if (!line.trim()) continue;
-		const entry = JSON.parse(line) as Record<string, unknown>;
+	for (const entry of entries) {
 		if (entry.type !== "message") continue;
 		const ts = Date.parse(String(entry.timestamp ?? "")) || 0;
 		const msg = entry.message as Record<string, unknown> | undefined;
@@ -430,22 +425,22 @@ function readToolWindows(filePath: string): ToolWindow[] {
 }
 
 /** Extract workspace write/edit keyframes from tool calls. */
-function extractWorkspaceKeyframes(
+async function extractWorkspaceKeyframes(
 	messages: ShowcaseMessage[],
 	cwd: string,
 	rewrites: Array<[RegExp, string]>,
-): WorkspaceKeyframe[] {
+): Promise<WorkspaceKeyframe[]> {
 	const keyframes: WorkspaceKeyframe[] = [];
 	const virtualFs = new Map<string, string>();
-	messages.forEach((message, atMessage) => {
-		if (message.role !== "assistant" || !message.tools) return;
+	for (const [atMessage, message] of messages.entries()) {
+		if (message.role !== "assistant" || !message.tools) continue;
 		for (const tool of message.tools) {
 			if (tool.isError) continue;
 			const args = tool.args as Record<string, unknown> | undefined;
 			if (!args || typeof args.path !== "string") continue;
 			const absPath = args.path;
-			if (!absPath.startsWith(cwd)) continue;
-			const relPath = absPath.slice(cwd.length).replace(/^[/\\]+/, "");
+			if (!isWithin(cwd, absPath)) continue;
+			const relPath = relative(cwd, absPath).split("\\").join("/");
 			if (!relPath) continue;
 
 			if (tool.toolName === "write" && typeof args.content === "string") {
@@ -462,9 +457,9 @@ function extractWorkspaceKeyframes(
 					// recorded edits typically no longer apply (their oldText
 					// is already gone), which degrades gracefully to "final
 					// state shown from the first edit".
-					const abs = join(cwd, relPath);
-					if (!existsSync(abs) || statSync(abs).size > MAX_KEYFRAME_CONTENT) continue;
-					prior = readFileSync(abs, "utf-8");
+					const data = await readExportFile(cwd, relPath, MAX_KEYFRAME_CONTENT);
+					if (!data) continue;
+					prior = data.toString("utf8");
 				}
 				let next = prior;
 				for (const edit of args.edits as Array<Record<string, unknown>>) {
@@ -477,12 +472,12 @@ function extractWorkspaceKeyframes(
 				virtualFs.set(relPath, content);
 			}
 		}
-	});
+	}
 	return keyframes;
 }
 
 /** Snapshot files that existed in the workspace BEFORE the session started. */
-function collectInitialFiles(
+async function collectInitialFiles(
 	cwd: string,
 	sessionStartMs: number,
 	keyframedPaths: Set<string>,
@@ -490,42 +485,28 @@ function collectInitialFiles(
 	caseId: string,
 	rewrites: Array<[RegExp, string]>,
 	excludePaths: Set<string> = new Set(),
-): WorkspaceInitFile[] {
-	if (!existsSync(cwd)) return [];
+): Promise<WorkspaceInitFile[]> {
 	const files: WorkspaceInitFile[] = [];
 	const cutoff = sessionStartMs - 30_000;
-	const walk = (dir: string) => {
-		for (const entry of readdirSync(dir, { withFileTypes: true })) {
-			if (entry.name.startsWith(".") || entry.name === "node_modules") continue;
-			const full = join(dir, entry.name);
-			if (entry.isDirectory()) {
-				walk(full);
-				continue;
-			}
-			const stat = statSync(full);
-			if (stat.mtimeMs > cutoff) continue; // created/modified during the session
-			const relPath = relative(cwd, full).split("\\").join("/");
-			if (keyframedPaths.has(relPath) || excludePaths.has(relPath)) continue;
-			const ext = extname(entry.name).toLowerCase();
-			const record: WorkspaceInitFile = {
-				path: relPath,
-				size: stat.size,
-				updatedAt: stat.mtime.toISOString(),
-			};
-			if (TEXT_EXTENSIONS.has(ext) && stat.size <= MAX_INLINE_TEXT_FILE) {
-				record.content = sanitizeText(readFileSync(full, "utf-8"), rewrites);
-			} else if (stat.size <= MAX_ASSET_FILE) {
-				const assetRel = join(caseAssetsDir, relPath);
-				mkdirSync(dirname(assetRel), { recursive: true });
-				copyFileSync(full, assetRel);
-				record.asset = `cases/${caseId}/assets/${relPath}`;
-			} else {
-				continue; // too large — skip entirely
-			}
-			files.push(record);
+	for await (const { relPath, stat } of exportableFiles(cwd)) {
+		if (keyframedPaths.has(relPath) || excludePaths.has(relPath)) continue;
+		if (stat.mtimeMs > cutoff) continue;
+		const ext = extname(relPath).toLowerCase();
+		const data = await readExportFile(cwd, relPath, MAX_ASSET_FILE);
+		if (!data) continue;
+		const record: WorkspaceInitFile = {
+			path: relPath,
+			size: data.length,
+			updatedAt: stat.mtime.toISOString(),
+		};
+		if (TEXT_EXTENSIONS.has(ext) && data.length <= MAX_INLINE_TEXT_FILE) {
+			record.content = sanitizeText(data.toString("utf8"), rewrites);
+		} else {
+			await saveExportAsset(caseAssetsDir, relPath, data);
+			record.asset = `cases/${caseId}/assets/${relPath}`;
 		}
-	};
-	walk(cwd);
+		files.push(record);
+	}
 	return files.sort((a, b) => a.path.localeCompare(b.path));
 }
 
@@ -541,7 +522,7 @@ function collectInitialFiles(
  * later session rewrote it, the replay shows the newer content (same
  * degradation as edit-keyframe seeding).
  */
-function sweepGeneratedFiles(
+async function sweepGeneratedFiles(
 	cwd: string,
 	sessionStartMs: number,
 	sessionEndMs: number,
@@ -552,60 +533,47 @@ function sweepGeneratedFiles(
 	caseId: string,
 	rewrites: Array<[RegExp, string]>,
 	excludePaths: Set<string> = new Set(),
-): WorkspaceKeyframe[] {
-	if (!existsSync(cwd) || sessionEndMs <= 0) return [];
+): Promise<WorkspaceKeyframe[]> {
+	if (sessionEndMs <= 0) return [];
 	const inSession = (t: number) => t >= sessionStartMs - 30_000 && t <= sessionEndMs + 120_000;
 	const swept: WorkspaceKeyframe[] = [];
-	const walk = (dir: string) => {
-		for (const entry of readdirSync(dir, { withFileTypes: true })) {
-			if (entry.name.startsWith(".") || entry.name === "node_modules") continue;
-			const full = join(dir, entry.name);
-			if (entry.isDirectory()) {
-				walk(full);
-				continue;
-			}
-			const relPath = relative(cwd, full).split("\\").join("/");
-			if (keyframedPaths.has(relPath) || excludePaths.has(relPath)) continue;
-			const stat = statSync(full);
-			const createdMs = stat.birthtimeMs > 0 ? stat.birthtimeMs : stat.mtimeMs;
-			const createdInSession = inSession(createdMs);
-			if (!createdInSession && !inSession(stat.mtimeMs)) continue;
-			const ts = createdInSession ? createdMs : stat.mtimeMs;
+	for await (const { relPath, stat } of exportableFiles(cwd)) {
+		if (keyframedPaths.has(relPath) || excludePaths.has(relPath)) continue;
+		const createdMs = stat.birthtimeMs > 0 ? stat.birthtimeMs : stat.mtimeMs;
+		const createdInSession = inSession(createdMs);
+		if (!createdInSession && !inSession(stat.mtimeMs)) continue;
+		const ts = createdInSession ? createdMs : stat.mtimeMs;
 
-			// Attribute to the tool call that was running when the file appeared;
-			// fall back to the most recent call that finished just before it.
-			let owner = windows.find((w) => ts >= w.startMs - 1_000 && ts <= w.endMs + 4_000);
-			if (!owner) {
-				const prior = windows.filter((w) => w.endMs <= ts + 1_000);
-				owner = prior[prior.length - 1];
-			}
-			if (!owner) continue;
-			const atMessage = toolMessageIndex.get(owner.toolCallId);
-			if (atMessage === undefined) continue; // tool call trimmed away (maxUserTurns)
-
-			const ext = extname(entry.name).toLowerCase();
-			const inlineCap = ext === ".html" || ext === ".htm" ? MAX_INLINE_HTML_FILE : MAX_INLINE_TEXT_FILE;
-			const keyframe: WorkspaceKeyframe = {
-				atMessage,
-				toolCallId: owner.toolCallId,
-				path: relPath,
-				size: stat.size,
-				change: createdInSession ? "created" : "modified",
-			};
-			if (TEXT_EXTENSIONS.has(ext) && stat.size <= inlineCap) {
-				keyframe.content = truncateText(sanitizeText(readFileSync(full, "utf-8"), rewrites), inlineCap);
-			} else if (stat.size <= MAX_ASSET_FILE) {
-				const assetRel = join(caseAssetsDir, relPath);
-				mkdirSync(dirname(assetRel), { recursive: true });
-				copyFileSync(full, assetRel);
-				keyframe.asset = `cases/${caseId}/assets/${relPath}`;
-			} else {
-				continue; // too large — skip entirely
-			}
-			swept.push(keyframe);
+		// Attribute to the tool call that was running when the file appeared;
+		// fall back to the most recent call that finished just before it.
+		let owner = windows.find((w) => ts >= w.startMs - 1_000 && ts <= w.endMs + 4_000);
+		if (!owner) {
+			const prior = windows.filter((w) => w.endMs <= ts + 1_000);
+			owner = prior[prior.length - 1];
 		}
-	};
-	walk(cwd);
+		if (!owner) continue;
+		const atMessage = toolMessageIndex.get(owner.toolCallId);
+		if (atMessage === undefined) continue; // tool call trimmed away (maxUserTurns)
+
+		const ext = extname(relPath).toLowerCase();
+		const inlineCap = ext === ".html" || ext === ".htm" ? MAX_INLINE_HTML_FILE : MAX_INLINE_TEXT_FILE;
+		const data = await readExportFile(cwd, relPath, MAX_ASSET_FILE);
+		if (!data) continue;
+		const keyframe: WorkspaceKeyframe = {
+			atMessage,
+			toolCallId: owner.toolCallId,
+			path: relPath,
+			size: data.length,
+			change: createdInSession ? "created" : "modified",
+		};
+		if (TEXT_EXTENSIONS.has(ext) && data.length <= inlineCap) {
+			keyframe.content = truncateText(sanitizeText(data.toString("utf8"), rewrites), inlineCap);
+		} else {
+			await saveExportAsset(caseAssetsDir, relPath, data);
+			keyframe.asset = `cases/${caseId}/assets/${relPath}`;
+		}
+		swept.push(keyframe);
+	}
 	// The streaming driver auto-selects the FIRST keyframe of a tool call when
 	// its tool_end lands — prefer viewer-friendly files so e.g. the generated
 	// handout HTML opens instead of a build intermediate.
@@ -646,11 +614,11 @@ function extractWikiKeyframes(messages: ShowcaseMessage[], rewrites: Array<[RegE
 }
 
 /** Profile events + a sanitized snapshot of the current learner profile. */
-function extractProfilePanel(
+async function extractProfilePanel(
 	messages: ShowcaseMessage[],
 	dataDir: string,
 	rewrites: Array<[RegExp, string]>,
-): CasePanels["profile"] {
+): Promise<CasePanels["profile"]> {
 	const events: ProfileEvent[] = [];
 	messages.forEach((message, atMessage) => {
 		if (message.role !== "assistant" || !message.tools) return;
@@ -667,8 +635,8 @@ function extractProfilePanel(
 	let profile: unknown | null = null;
 	if (events.length > 0) {
 		const profilePath = join(dataDir, "learner", "profile.json");
-		if (existsSync(profilePath)) {
-			const raw = JSON.parse(readFileSync(profilePath, "utf-8")) as Record<string, unknown>;
+		const raw = await readJsonAsync<Record<string, unknown> | null>(profilePath, null);
+		if (raw) {
 			raw.learner_id = "demo-learner";
 			profile = sanitizeValue(raw, rewrites);
 		}
@@ -762,11 +730,11 @@ function polishMessages(messages: ShowcaseMessage[], rewrites: Array<[RegExp, st
  * in messages/args collapse to /workspace even when the workspace lives
  * outside any configured container.
  */
-export function exportShowcaseCase(
+export async function exportShowcaseCase(
 	spec: CaseSpec,
 	paths: ShowcaseExportPaths,
-	baseRewrites: Array<[RegExp, string]>,
-): ShowcaseCaseIndexEntry | null {
+	baseRewrites?: Array<[RegExp, string]>,
+): Promise<ShowcaseCaseIndexEntry | null> {
 	if (!isValidShowcaseCaseId(spec.id)) {
 		throw new Error(`Invalid showcase case id: "${spec.id}"`);
 	}
@@ -776,14 +744,16 @@ export function exportShowcaseCase(
 	if (!isWithin(resolvedOutDir, outputJsonPath) || !isWithin(resolvedOutDir, assetsDir)) {
 		throw new Error(`Showcase case id escapes output directory: "${spec.id}"`);
 	}
-	const sessionPath = join(paths.sessionsDir, spec.sessionFile);
-	if (!existsSync(sessionPath)) return null;
-	mkdirSync(resolvedOutDir, { recursive: true });
+	const sessionPath = await resolveContainedPathAsync(paths.sessionsDir, spec.sessionFile);
+	if (!sessionPath) return null;
+	const entries = (await readJsonlAsync<SessionEntry>(sessionPath)).filter((entry) => entry && typeof entry === "object");
+	if (!entries.length) return null;
+	await mkdir(resolvedOutDir, { recursive: true });
 
-	const sessionInfo = readSessionCwd(sessionPath);
-	const rewrites = sessionInfo ? [workspaceCwdRewrite(sessionInfo.cwd), ...baseRewrites] : baseRewrites;
-
-	let rawMessages = parseSessionMessages(sessionPath);
+	const sessionInfo = readSessionCwd(entries);
+	const base = baseRewrites ?? buildPathRewrites({ workspaceContainers: sessionInfo ? [dirname(sessionInfo.cwd)] : [] });
+	const rewrites = sessionInfo ? [workspaceCwdRewrite(sessionInfo.cwd), ...base] : base;
+	let rawMessages = parseSessionMessages(entries);
 	if (spec.maxUserTurns) rawMessages = trimToUserTurns(rawMessages, spec.maxUserTurns);
 
 	// Panels first — keyframe indices must align with the trimmed message
@@ -791,7 +761,7 @@ export function exportShowcaseCase(
 	// truncates tool args.
 	let workspacePanel: CasePanels["workspace"] = null;
 	if (sessionInfo) {
-		const wsKeyframes = extractWorkspaceKeyframes(rawMessages, sessionInfo.cwd, rewrites);
+		const wsKeyframes = await extractWorkspaceKeyframes(rawMessages, sessionInfo.cwd, rewrites);
 		// Files produced via bash (generated HTML/PDF/PPTX, downloaded
 		// assets, …) leave no write/edit args — sweep them from disk and
 		// attribute each to the tool call running when it appeared. The
@@ -802,24 +772,24 @@ export function exportShowcaseCase(
 		const toolMessageIndex = new Map<string, number>();
 		rawMessages.forEach((m, i) => m.tools?.forEach((t) => toolMessageIndex.set(t.toolCallId, i)));
 		const lastMessageMs = rawMessages.reduce((max, m) => Math.max(max, m.timestamp || 0), 0);
-		const swept = sweepGeneratedFiles(
+		const swept = await sweepGeneratedFiles(
 			sessionInfo.cwd,
 			sessionInfo.startedAt,
 			lastMessageMs,
-			readToolWindows(sessionPath),
+			readToolWindows(entries),
 			toolMessageIndex,
 			new Set(wsKeyframes.map((k) => k.path)),
-			join(paths.outDir, spec.id, "assets"),
+			assetsDir,
 			spec.id,
 			rewrites,
 			new Set(spec.excludePaths ?? []),
 		);
 		const keyframes = [...wsKeyframes, ...swept];
-		const initial = collectInitialFiles(
+		const initial = await collectInitialFiles(
 			sessionInfo.cwd,
 			sessionInfo.startedAt,
 			new Set(keyframes.map((k) => k.path)),
-			join(paths.outDir, spec.id, "assets"),
+			assetsDir,
 			spec.id,
 			rewrites,
 			new Set(spec.excludePaths ?? []),
@@ -832,7 +802,7 @@ export function exportShowcaseCase(
 		};
 	}
 	const wikiPanel = { keyframes: extractWikiKeyframes(rawMessages, rewrites) };
-	const profilePanel = extractProfilePanel(rawMessages, paths.dataDir, rewrites);
+	const profilePanel = await extractProfilePanel(rawMessages, paths.dataDir, rewrites);
 
 	const messages = polishMessages(rawMessages, rewrites);
 
@@ -855,7 +825,7 @@ export function exportShowcaseCase(
 			profile: profilePanel,
 		},
 	};
-	writeFileSync(outputJsonPath, JSON.stringify(caseDoc));
+	await writeJsonAsync(outputJsonPath, caseDoc, { compact: true });
 	return {
 		id: spec.id,
 		title,
@@ -868,17 +838,10 @@ export function exportShowcaseCase(
 }
 
 /** Upsert entries into <outDir>/index.json (keyed by case id). */
-export function upsertShowcaseIndex(outDir: string, entries: ShowcaseCaseIndexEntry[]): void {
-	const indexPath = join(outDir, "index.json");
-	const byId = new Map<string, ShowcaseCaseIndexEntry>();
-	if (existsSync(indexPath)) {
-		try {
-			const prior = JSON.parse(readFileSync(indexPath, "utf-8")) as { cases?: ShowcaseCaseIndexEntry[] };
-			for (const entry of prior.cases ?? []) {
-				if (typeof entry.id === "string") byId.set(entry.id, entry);
-			}
-		} catch { /* unreadable index — start fresh */ }
-	}
-	for (const entry of entries) byId.set(entry.id, entry);
-	writeFileSync(indexPath, JSON.stringify({ cases: [...byId.values()] }, null, 2));
+export async function upsertShowcaseIndex(outDir: string, entries: ShowcaseCaseIndexEntry[]): Promise<void> {
+	await updateJsonLockedAsync<{ cases: ShowcaseCaseIndexEntry[] }>(join(outDir, "index.json"), { cases: [] }, (prior) => {
+		const byId = new Map(prior.cases.map((entry) => [entry.id, entry]));
+		for (const entry of entries) byId.set(entry.id, entry);
+		return { cases: [...byId.values()] };
+	});
 }

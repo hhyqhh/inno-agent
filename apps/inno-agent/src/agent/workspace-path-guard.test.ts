@@ -126,6 +126,17 @@ describe("workspace-path-guard & sensitive workspace mutation approval", () => {
 		const guard = handlers[0]!;
 
 		await expect(guard({ toolName: "read", input: { path: join(configDir, "web-search.json") } })).resolves.toMatchObject({ block: true });
+		const alias = join(workspaceDir, "config-link");
+		symlinkSync(configDir, alias, "junction");
+		for (const toolName of ["grep", "find", "ls"]) {
+			for (const path of [configDir, alias, join(configDir, "nested")]) {
+				await expect(guard({ toolName, input: { path } })).resolves.toMatchObject({ block: true });
+			}
+			await expect(guard({ toolName, input: { path: "notes" } })).resolves.toBeUndefined();
+		}
+		for (const toolName of ["grep", "find"]) {
+			await expect(guard({ toolName, input: { path: tempRoot } })).resolves.toMatchObject({ block: true });
+		}
 		await expect(guard({ toolName: "read", input: { path: join(configDir, "pi-literature-review", "config.json") } })).resolves.toMatchObject({ block: true });
 		await expect(guard({ toolName: "read", input: { path: "notes.md" } })).resolves.toBeUndefined();
 	});

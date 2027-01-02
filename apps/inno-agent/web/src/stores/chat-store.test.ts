@@ -70,8 +70,9 @@ import { ApiError } from "../api/client.js";
 import { createChatStore, registerSessionsStoreBridge } from "./chat-store.js";
 import { CHAT_RETRY_INPUT_CACHE_LIMIT } from "./chat-store-types.js";
 
+let visibleSession = "session.jsonl";
 registerSessionsStoreBridge({
-	currentSessionId: "session.jsonl",
+	get currentSessionId() { return visibleSession; },
 	refreshUntilTopic: mocks.refreshUntilTopic,
 });
 import { useWorkspaceStore } from "./workspace-store.js";
@@ -114,6 +115,7 @@ function activeSnapshot() {
 
 describe("ChatStore stream ownership", () => {
 	beforeEach(() => {
+		visibleSession = "session.jsonl";
 		vi.clearAllMocks();
 		vi.spyOn(globalThis.crypto, "randomUUID").mockReturnValue(CLIENT_REQUEST_ID);
 		mocks.abortChat.mockResolvedValue(undefined);
@@ -127,6 +129,42 @@ describe("ChatStore stream ownership", () => {
 		mocks.appStore.workspaceWidth = 640;
 		mocks.appStore.workspaceMode = "half";
 		useWorkspaceStore.getState().activeWorkspaceId = "workspace-1";
+	});
+
+
+	it("rejects a late send from a different session before appending an optimistic message", async () => {
+		const store = createChatStore();
+		store.getState().loadHistory([], "session.jsonl");
+		mocks.streamChat.mockImplementation(async function* () { yield envelope(1, { type: "aborted", persisted: false }); });
+		await store.getState().send("late", undefined, "other.jsonl");
+		expect(mocks.streamChat).not.toHaveBeenCalled();
+		expect(store.getState().messages).toEqual([]);
+		expect(store.getState().isSending).toBe(false);
+	});
+
+	it.each(["navigate", "failure", "busy", "success"])("claims a queued reply only after successful dismissal (%s)", async (mode) => {
+		const store = createChatStore();
+		const id = "session.jsonl";
+		store.getState().loadHistory([], id);
+		store.getState().restorePendingQuestion({
+			sessionId: id, turnId: "t", questionId: "q", params: { questions: [] }, restored: true,
+		});
+		const pending = Promise.withResolvers<{ accepted: boolean }>();
+		mocks.submitChatQuestion.mockReturnValueOnce(pending.promise);
+		const send = vi.fn(async () => {});
+		store.setState({ send });
+		store.getState().enqueueFollowUp(id, { prompt: "keep" });
+		store.getState().resumeFollowUps(id);
+		if (mode === "navigate") {
+			store.getState().detach();
+			store.getState().loadHistory([], "other.jsonl");
+		}
+		if (mode === "busy") store.setState({ isSending: true });
+		if (mode === "failure") pending.reject(new Error("offline"));
+		else pending.resolve({ accepted: true });
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		expect(send).toHaveBeenCalledTimes(mode === "success" ? 1 : 0);
+		expect(store.getState().getFollowUps(id)).toHaveLength(mode === "success" ? 0 : 1);
 	});
 
 	it("starts the processing clock at the running event after waiting in the queue", async () => {
@@ -883,6 +921,7 @@ describe("ChatStore stream ownership", () => {
 		});
 		const images = [{ data: "aW1hZ2U=", mimeType: "image/png" }];
 		const store = createChatStore();
+		visibleSession = "created-session.jsonl";
 		const sending = store.getState().send("describe", images, "created-session.jsonl");
 
 		await vi.waitFor(() => expect(mocks.streamChat).toHaveBeenCalled());
@@ -1095,6 +1134,7 @@ describe("ChatStore stream ownership", () => {
 		});
 
 		const store = createChatStore();
+		visibleSession = "new.jsonl";
 		await store.getState().send("hello from new chat", undefined, "new.jsonl");
 
 		expect(store.getState().queueBlocker).toEqual({ sessionId: "old.jsonl", turnId: "t-old", questionPending: true });
@@ -1410,6 +1450,7 @@ describe("ChatStore stream ownership", () => {
 		const pendingCancel = store.getState().cancelPendingSteer("steer-shared");
 
 		store.getState().detach();
+		visibleSession = "session-2.jsonl";
 		const sendB = store.getState().send("b", undefined, "session-2.jsonl");
 		await steerBReady;
 		await vi.waitFor(() => expect(store.getState().streamingTrace.some((step) => step.kind === "steer" && step.steerId === "steer-shared")).toBe(true));

@@ -171,6 +171,8 @@ export class PiMcpAdapterHub implements McpHub {
 	private busListeners = new Map<string, Set<(data: unknown) => void>>();
 	private ctxShim: Record<string, unknown> | null = null;
 	private lastSnapshot: McpStatusSnapshot | null = null;
+	private retiring: Promise<unknown> | null = null;
+	private shutdownGeneration = 0;
 	private lifecycleChain: Promise<unknown> = Promise.resolve();
 
 	constructor(options: PiMcpAdapterHubOptions) {
@@ -302,7 +304,7 @@ export class PiMcpAdapterHub implements McpHub {
 	}
 
 	private async startInternal(): Promise<void> {
-		if (this.started) return;
+		if (this.started || this.retiring) return;
 		const config = this.getConfig();
 		if (config.mcp?.enabled !== true) {
 			this.updateAdapterLoaded(false);
@@ -310,15 +312,23 @@ export class PiMcpAdapterHub implements McpHub {
 			return;
 		}
 
+		const controller = new AbortController();
+		this.lifetimeController = controller;
+		const timeout = setTimeout(() => controller.abort("mcp_start_timeout"), 30_000);
+		timeout.unref?.();
+		let interrupt!: () => void;
+		const cancelled = new Promise<never>((_, reject) => {
+			interrupt = () => reject(new Error("MCP startup interrupted"));
+			controller.signal.addEventListener("abort", interrupt, { once: true });
+		});
 		try {
-			const factory = await this.adapterFactoryLoader(config, this.paths);
+			const factory = await Promise.race([this.adapterFactoryLoader(config, this.paths), cancelled]);
 			if (!factory) {
 				this.updateAdapterLoaded(false);
 				this.updateSnapshot(null);
 				return;
 			}
 
-			this.lifetimeController = new AbortController();
 			this.toolsByName = new Map();
 			this.activeTools = new Set();
 			this.eventHandlers = new Map();
@@ -330,9 +340,11 @@ export class PiMcpAdapterHub implements McpHub {
 
 			const startHandlers = this.eventHandlers.get("session_start") ?? [];
 			for (const handler of startHandlers) {
-				await handler({ type: "session_start" }, ctx);
+				controller.signal.throwIfAborted();
+				await Promise.race([handler({ type: "session_start" }, ctx), cancelled]);
 			}
 
+			controller.signal.throwIfAborted();
 			this.started = true;
 			this.updateAdapterLoaded(true);
 			hubLogger.info(
@@ -342,6 +354,9 @@ export class PiMcpAdapterHub implements McpHub {
 		} catch (err) {
 			hubLogger.warn({ err }, "Master McpHub failed to start — continuing without shared MCP");
 			await this.shutdownInternal();
+		} finally {
+			clearTimeout(timeout);
+			controller.signal.removeEventListener("abort", interrupt);
 		}
 	}
 
@@ -356,6 +371,8 @@ export class PiMcpAdapterHub implements McpHub {
 		this.toolsByName = new Map();
 		this.activeTools = new Set();
 		this.eventHandlers = new Map();
+		// The retired adapter still holds the old event bus through its closure.
+		this.busListeners.clear();
 		this.busListeners = new Map();
 		this.ctxShim = null;
 
@@ -365,7 +382,7 @@ export class PiMcpAdapterHub implements McpHub {
 
 		if (shutdownHandlers.length > 0) {
 			const runHandlers = Promise.allSettled(
-				shutdownHandlers.map((handler) => Promise.resolve(handler({ type: "session_shutdown" }, ctx))),
+				shutdownHandlers.map((handler) => Promise.resolve().then(() => handler({ type: "session_shutdown" }, ctx))),
 			);
 			let timer: ReturnType<typeof setTimeout> | undefined;
 			const timeout = new Promise<void>((resolve) => {
@@ -373,6 +390,9 @@ export class PiMcpAdapterHub implements McpHub {
 				timer.unref?.();
 			});
 			await Promise.race([runHandlers, timeout]);
+			// A timeout bounds shutdown, but does not mean the old processes have stopped.
+			this.retiring = runHandlers;
+			void runHandlers.then(() => { if (this.retiring === runHandlers) this.retiring = null; });
 			if (timer) clearTimeout(timer);
 		}
 
@@ -383,16 +403,18 @@ export class PiMcpAdapterHub implements McpHub {
 	}
 
 	start(): Promise<void> {
-		const op = this.lifecycleChain.then(() => this.startInternal());
+		const generation = this.shutdownGeneration;
+		const op = this.lifecycleChain.then(() => generation === this.shutdownGeneration ? this.startInternal() : undefined);
 		this.lifecycleChain = op.catch(() => {});
 		return op;
 	}
 
 	reload(): Promise<boolean> {
+		const generation = this.shutdownGeneration;
 		const op = this.lifecycleChain.then(async () => {
 			const before = this.descriptorFingerprint();
 			await this.shutdownInternal();
-			await this.startInternal();
+			if (generation === this.shutdownGeneration) await this.startInternal();
 			const after = this.descriptorFingerprint();
 			return before !== after;
 		});
@@ -401,6 +423,8 @@ export class PiMcpAdapterHub implements McpHub {
 	}
 
 	shutdown(): Promise<void> {
+		this.shutdownGeneration++;
+		this.lifetimeController?.abort("mcp_hub_shutdown");
 		const op = this.lifecycleChain.then(() => this.shutdownInternal());
 		this.lifecycleChain = op.catch(() => {});
 		return op;

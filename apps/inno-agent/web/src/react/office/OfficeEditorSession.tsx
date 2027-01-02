@@ -9,6 +9,7 @@ import type { WorkspaceFileDetail } from "../../types/workspace.js";
 import { OfficeEditorLayer } from "./OfficeEditorLayer.js";
 import { WorkspaceFileBar } from "../WorkspaceFileBar.js";
 import {
+	hasOpenModalDialog,
 	Button,
 	ConfirmCard,
 	Dialog,
@@ -138,6 +139,7 @@ export const OfficeEditorSession = memo(forwardRef<OfficeSessionHandle, {
             if (busy.current || revision.current !== savedRevision.current) { event.preventDefault(); event.returnValue = ""; }
         };
         const shortcut = (event: KeyboardEvent) => {
+            if (event.defaultPrevented || event.isComposing || hasOpenModalDialog()) return;
             if (active && (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "s") {
                 event.preventDefault(); void save();
             }

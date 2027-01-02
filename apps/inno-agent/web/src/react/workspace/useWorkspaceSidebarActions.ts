@@ -10,6 +10,19 @@ import type { WorkspaceChoice } from "../WorkspaceSwitcher.js";
 import type { PrivateSkillDialogState } from "./PrivateSkillDialogs.js";
 import type { ArtifactFilter } from "./workspace-file-utils.js";
 
+/** Stop before the next destructive operation if navigation changed the tree owner. */
+export async function runWorkspaceBatch(
+	workspaceId: string | null,
+	paths: readonly string[],
+	operation: (path: string) => Promise<void>,
+): Promise<boolean> {
+	for (const path of paths) {
+		if (useWorkspaceStore.getState().activeWorkspaceId !== workspaceId) return false;
+		await operation(path);
+	}
+	return useWorkspaceStore.getState().activeWorkspaceId === workspaceId;
+}
+
 export function useWorkspaceSidebarActions({
 	t,
 	activeWorkspaceId,

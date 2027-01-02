@@ -380,7 +380,10 @@ export const WorkspaceStartPage = memo(function WorkspaceStartPage({ onToggleTre
 		const parentPath = scope === "current" && folderFilter ? folderFilter : "";
 		const targetPath = parentPath ? `${parentPath}/${name}` : name;
 		try {
+			const originalTab = useWorkspaceStore.getState().activePreviewPath;
 			await useWorkspaceStore.getState().createItem(parentPath, name, "file");
+			const active = useWorkspaceStore.getState();
+			if (active.activeWorkspaceId !== state.workspaceId || active.activePreviewPath !== originalTab) return;
 			await useWorkspaceStore.getState().selectFile(targetPath, undefined, state.workspaceId, { replaceStartTab: true });
 		} catch (err) {
 			pushNotice({
@@ -405,6 +408,7 @@ export const WorkspaceStartPage = memo(function WorkspaceStartPage({ onToggleTre
 		setCreateDirError("");
 		try {
 			await useWorkspaceStore.getState().createItem("", trimmed, "directory");
+			if (useWorkspaceStore.getState().activeWorkspaceId !== state.workspaceId) return;
 			setCreateDirOpen(false);
 			setQuery("");
 			setFolderFilter(trimmed);

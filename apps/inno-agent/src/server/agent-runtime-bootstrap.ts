@@ -47,7 +47,7 @@ import type {
 } from "../shared/subagent-protocol.js";
 import type { SessionContextUsage } from "../shared/context-usage.js";
 import type { SessionChannel, SessionChannelMetadata } from "../shared/session-model.js";
-import { extractSessionTrace } from "../skill-generator/trace.js";
+import { extractSessionTrace, isCurrentTraceSession } from "../skill-generator/trace.js";
 import type { StateDb } from "../storage/state-db.js";
 import type { RunRecordStore } from "../terminal/run-record-store.js";
 import { DEFAULT_WORKSPACE_ID, TEMP_WORKSPACE_ID, type WorkspaceRegistry } from "../workspace/workspace-registry.js";
@@ -273,9 +273,11 @@ export async function initializeAgentRuntime(
 					}
 					throw new Error(`Unknown config HostRpc method: ${method}`);
 				},
-				onSkillsCall: async (method, params) => {
+				onSkillsCall: async (method, params, meta) => {
 					if (method === "extractSessionTrace") {
 						if (typeof params?.sessionId !== "string") throw new Error("Missing sessionId");
+						// Recheck the live privacy setting even if a worker still has an older config.
+						if (configStore.get().memory?.l3Enabled === false && !isCurrentTraceSession(params.sessionId, meta?.sessionId)) return null;
 						// Presentation parsing resolves command sidecars from Master's StateDb.
 						return extractSessionTrace(dataDir, paths.sessionDir, params.sessionId);
 					}

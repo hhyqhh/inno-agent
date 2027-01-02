@@ -162,6 +162,9 @@ export class JobStore {
 				const current = jobs[idx];
 				const patch = mutator(current);
 				const merged = { ...current, ...patch, updatedAt: new Date().toISOString() };
+				if (merged.cron !== current.cron || merged.runAt !== current.runAt || merged.timezone !== current.timezone) {
+					merged.reminderCycle = undefined;
+				}
 				if (patch.enabled === false) {
 					merged.nextRunAt = undefined;
 				} else if ("nextRunAt" in patch) {
@@ -294,6 +297,7 @@ export class JobStore {
 			taskType: job.taskType ?? "custom_prompt",
 			prompt: job.prompt ?? "",
 			lastRunAt: job.lastRunAt,
+			reminderCycle: job.reminderCycle,
 			nextRunAt: enabled ? (job.runAt ?? job.nextRunAt ?? computeNextRunAt(job.cron ?? "0 9 * * *", timezone)) : undefined,
 			lastStatus: job.lastStatus,
 			lastError: job.lastError,

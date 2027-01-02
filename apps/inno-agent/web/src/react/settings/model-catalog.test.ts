@@ -38,19 +38,27 @@ describe("model catalog", () => {
 		expect(findCatalogModel("MiniMax-M4-Highspeed", "minimax")).toMatchObject({ contextWindow: 1000000, maxTokens: 131072, reasoning: true, supportsImages: true });
 		expect(findCatalogModel("kimi-k3.2-flash", "kimi")).toMatchObject({ contextWindow: 1048576, maxTokens: 131072, reasoning: true, supportsImages: true, recommended: true });
 		expect(findCatalogModel("doubao-seed-2-2-turbo-261215", "volcengine")).toMatchObject({ contextWindow: 1024000, maxTokens: 131072, reasoning: true, supportsImages: true, recommended: true });
+		expect(findCatalogModel("coze-2-2-turbo-261215", "volcengine")).toMatchObject({ contextWindow: 1024000, maxTokens: 131072, reasoning: true, supportsImages: true });
+		expect(findCatalogModel("kimi-k3-2-flash-261221", "volcengine")).toMatchObject({ contextWindow: 1048576, maxTokens: 131072, reasoning: true, supportsImages: true });
 		expect(findCatalogModel("deepseek-v4-1-flash-261214", "volcengine")).toMatchObject({ contextWindow: 1000000, maxTokens: 131072, reasoning: true, supportsImages: true });
 		expect(findCatalogModel("glm-5-4-261123", "volcengine")).toMatchObject({ contextWindow: 1048576, maxTokens: 131072, reasoning: true, supportsImages: true });
+		expect(findCatalogModel("qwen4-35b-a3b", "bailian")).toMatchObject({ contextWindow: 1000000, maxTokens: 131072, reasoning: true, supportsImages: true });
 		expect(findCatalogModel("qwen3.8-27b", "bailian")).toMatchObject({ contextWindow: 1000000, maxTokens: 131072, reasoning: true, supportsImages: true });
 		expect(findCatalogModel("glm-5.4", "bailian")).toMatchObject({ contextWindow: 1048576, maxTokens: 131072, reasoning: true, supportsImages: true });
 		expect(findCatalogModel("glm-5.4", "bigmodel")).toMatchObject({ contextWindow: 1000000, maxTokens: 131072, reasoning: true, supportsImages: true, recommended: true });
 		expect(findCatalogModel("glm-5.3-flash", "bigmodel")).toMatchObject({ contextWindow: 1000000, maxTokens: 131072, supportsImages: true });
+		expect(findCatalogModel("glm-5.3-flashx-legal", "bigmodel")).toMatchObject({ contextWindow: 1000000, maxTokens: 131072, reasoning: true, supportsImages: true });
 		// StepFun's step-3 is retired; step-5 GA is now available alongside step-5-preview.
 		expect(findCatalogModel("step-3", "stepfun")).toBeUndefined();
 		expect(findCatalogModel("step-5", "stepfun")).toMatchObject({ contextWindow: 1000000, maxTokens: 65536, reasoning: true, supportsImages: true, recommended: true });
 		expect(findCatalogModel("step-5-preview", "stepfun")).toMatchObject({ contextWindow: 1000000, maxTokens: 65536, reasoning: true });
 		expect(findCatalogModel("hy4-flash", "tokenhub")).toMatchObject({ name: "Hunyuan Hy4.1 Flash", contextWindow: 1048576, maxTokens: 65536, supportsImages: true });
 		expect(findCatalogModel("deepseek-v4.1-flash-1214", "tokenhub")?.contextWindow).toBe(1000000);
+		expect(findCatalogModel("kimi-k3.2-flash", "tokenhub")).toMatchObject({ contextWindow: 1048576, maxTokens: 131072, reasoning: true, supportsImages: true });
+		expect(findCatalogModel("glm-5.4", "tokenhub")).toMatchObject({ contextWindow: 1048576, maxTokens: 131072, reasoning: true, supportsImages: true });
+		expect(findCatalogModel("minimax-m4", "tokenhub")).toMatchObject({ contextWindow: 1000000, maxTokens: 131072, reasoning: true, supportsImages: true });
 		expect(findCatalogModel("minimax-m4-highspeed", "tokenhub")?.contextWindow).toBe(1000000);
+		expect(findCatalogModel("step-5", "tokenhub")).toMatchObject({ contextWindow: 1000000, maxTokens: 65536, reasoning: true, supportsImages: true });
 		// TokenHub's Kimi entry carries TokenHub's limits rather than Moonshot's.
 		expect(findCatalogModel("kimi-k3.1-pro", "tokenhub")?.contextWindow).toBe(1048576);
 		expect(findCatalogModel("ernie-5.1", "qianfan")).toMatchObject({ contextWindow: 131072, maxTokens: 65536, supportsImages: false });

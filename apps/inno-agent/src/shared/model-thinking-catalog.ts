@@ -8,7 +8,7 @@
  * app and is matched by model id, independent of which provider preset or
  * custom endpoint the model is reached through.
  *
- * Sources: vendor API docs, checked 2026-11-30 and refreshed 2026-12-27. Levels are the effective ones
+ * Sources: vendor API docs, checked 2026-11-30 and refreshed 2027-01-02. Levels are the effective ones
  * after each vendor's own request→actual mapping, so a slider stop always
  * means a different depth.
  */
@@ -150,19 +150,20 @@ const RULES: readonly CatalogRule[] = [
 	{ vendor: "mimo", wire: "thinking-toggle", match: /^mimo-v2\.6-(pro|flash|pro-ultraspeed)$/, spec: spec(["off", "high"], {}, ENABLED) },
 
 	// ---- Volcengine Ark: one unified thinking.type + reasoning_effort for every hosted model ----
-	// Seed 2.2 Turbo 261215 accepts off/low/high/max (minimal/medium are deprecated/remapped).
-	{ vendor: "ark", wire: "deepseek", match: /^doubao-seed-2-2-turbo-\d+$/, spec: DEEPSEEK_LEVELS() },
+	// Seed 2.2 Turbo and Coze 2.2 Turbo (261215) accept off/low/high/max (minimal/medium are deprecated/remapped).
+	{ vendor: "ark", wire: "deepseek", match: /^(doubao-seed|coze)-2-2-turbo-\d+$/, spec: DEEPSEEK_LEVELS() },
 	{ vendor: "ark", wire: "deepseek", match: /^doubao-seed-(2-1-(pro|lite|turbo)-\d+|evolving)$/, spec: spec(["off", "low", "medium", "high"]) },
 	{ vendor: "ark", wire: "deepseek", match: /^doubao-seed-(2-0-(lite|mini)-\d+|character-260628)$/, spec: spec(["off", "low", "medium", "high"]) },
 	{ vendor: "ark", wire: "deepseek", match: /^deepseek-v4-1-flash-(economy-)?\d{6}$/, spec: DEEPSEEK_LEVELS() },
 	{ vendor: "ark", wire: "deepseek", match: /^deepseek-v4-(pro|flash)-ga-\d{6}$/, spec: spec(["off", "low", "high"]) },
+	{ vendor: "ark", wire: "reasoning-effort", match: /^kimi-k3-2-flash-\d{6}$/, spec: spec(["low", "medium", "high", "xhigh", "max"]) },
 	{ vendor: "ark", wire: "reasoning-effort", match: /^kimi-k3-1-pro-\d{6}$/, spec: MAX_TOPPED() },
 	// GLM-5.4 and GLM-5.3-Flash on Ark always think; disabling is unsupported.
 	{ vendor: "ark", wire: "deepseek", match: /^glm-5-(4|3-flash)-\d{6}$/, spec: MAX_TOPPED() },
 	{ vendor: "ark", wire: "deepseek", match: /^glm-5-2-\d{6}$/, spec: spec(["off", "high", "xhigh"], { xhigh: "max" }) },
 
 	// ---- Alibaba Bailian, Qwen: enable_thinking; Qwen4 / 3.8 also take reasoning_effort ----
-	{ vendor: "qwen", wire: "qwen-effort", match: /^qwen4-max$/, spec: spec(["off", "low", "high", "xhigh"]) },
+	{ vendor: "qwen", wire: "qwen-effort", match: /^qwen4-(max|35b-a3b)$/, spec: spec(["off", "low", "high", "xhigh"]) },
 	{ vendor: "qwen", wire: "qwen-effort", match: /^qwen3\.8-(max(-\d+)?|flash|omni-flash|27b|2\.4t-a95b)$/, spec: spec(["off", "low", "medium", "xhigh"]) },
 	// Qwen3.7 Max is thinking-only.
 	{ vendor: "qwen", wire: "qwen", match: /^qwen3\.7-max(-preview|-\d{4}-\d{2}-\d{2})?$/, spec: spec(["high"], {}, ENABLED) },

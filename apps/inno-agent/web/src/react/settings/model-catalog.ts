@@ -4,7 +4,7 @@
  *
  * Source: models.dev aggregated catalog (derived from each vendor's official
  * docs), snapshot 2026-11-28; only non-deprecated chat models are listed.
- * Entries added on 2026-11-30 and refreshed on 2026-12-27 (Ark's DeepSeek
+ * Entries added on 2026-11-30 and refreshed on 2027-01-02 (Ark's DeepSeek
  * V4.1 Flash Economy, the matched-only vendors at the end, and the domestic
  * providers after Bailian) come from the vendors' own model pages.
  * `maxTokens` is capped at 131072 even where the vendor allows more output
@@ -51,6 +51,7 @@ export const MODEL_CATALOG: Record<string, CatalogModel[]> = {
 	],
 	volcengine: [
 		{ id: "doubao-seed-2-2-turbo-261215", name: "Seed 2.2 Turbo", contextWindow: 1024000, maxTokens: 131072, reasoning: true, supportsImages: true, recommended: true },
+		{ id: "coze-2-2-turbo-261215", name: "Coze 2.2 Turbo", contextWindow: 1024000, maxTokens: 131072, reasoning: true, supportsImages: true },
 		{ id: "doubao-seed-2-1-pro-260915", name: "Seed 2.1 Pro", contextWindow: 1024000, maxTokens: 131072, reasoning: true, supportsImages: true, recommended: true },
 		{ id: "doubao-seed-2-1-lite-260915", name: "Seed 2.1 Lite", contextWindow: 1024000, maxTokens: 131072, reasoning: true, supportsImages: true },
 		{ id: "doubao-seed-2-1-turbo-260628", name: "Seed 2.1 Turbo", contextWindow: 256000, maxTokens: 131072, reasoning: true, supportsImages: true },
@@ -66,6 +67,7 @@ export const MODEL_CATALOG: Record<string, CatalogModel[]> = {
 		{ id: "deepseek-v4-1-flash-economy-261017", name: "DeepSeek V4.1 Flash Economy", contextWindow: 1000000, maxTokens: 131072, reasoning: true, supportsImages: true },
 		{ id: "deepseek-v4-pro-ga-260813", name: "DeepSeek V4 Pro 0813", contextWindow: 1000000, maxTokens: 131072, reasoning: true, supportsImages: false },
 		{ id: "deepseek-v4-flash-ga-260731", name: "DeepSeek V4 Flash 0731", contextWindow: 1000000, maxTokens: 131072, reasoning: true, supportsImages: false },
+		{ id: "kimi-k3-2-flash-261221", name: "Kimi K3.2 Flash", contextWindow: 1048576, maxTokens: 131072, reasoning: true, supportsImages: true },
 		{ id: "kimi-k3-1-pro-261024", name: "Kimi K3.1 Pro", contextWindow: 1048576, maxTokens: 131072, reasoning: true, supportsImages: true },
 		{ id: "glm-5-4-261123", name: "GLM-5.4", contextWindow: 1048576, maxTokens: 131072, reasoning: true, supportsImages: true },
 		{ id: "glm-5-3-flash-260828", name: "GLM-5.3-Flash", contextWindow: 1000000, maxTokens: 131072, reasoning: true, supportsImages: true },
@@ -73,6 +75,7 @@ export const MODEL_CATALOG: Record<string, CatalogModel[]> = {
 	],
 	bailian: [
 		{ id: "qwen4-max", name: "Qwen4 Max", contextWindow: 1000000, maxTokens: 131072, reasoning: true, supportsImages: true },
+		{ id: "qwen4-35b-a3b", name: "Qwen4 35B-A3B", contextWindow: 1000000, maxTokens: 131072, reasoning: true, supportsImages: true },
 		{ id: "qwen3.8-max", name: "Qwen3.8 Max", contextWindow: 1000000, maxTokens: 131072, reasoning: true, supportsImages: true, recommended: true },
 		{ id: "qwen3.8-flash", name: "Qwen3.8 Flash", contextWindow: 1000000, maxTokens: 131072, reasoning: true, supportsImages: true },
 		{ id: "qwen3.8-omni-flash", name: "Qwen3.8 Omni Flash", contextWindow: 1000000, maxTokens: 131072, reasoning: true, supportsImages: true },
@@ -121,6 +124,7 @@ export const MODEL_CATALOG: Record<string, CatalogModel[]> = {
 		{ id: "glm-5.3", name: "GLM-5.3", contextWindow: 1000000, maxTokens: 131072, reasoning: true, supportsImages: false },
 		{ id: "glm-5.3-flash", name: "GLM-5.3 Flash", contextWindow: 1000000, maxTokens: 131072, reasoning: true, supportsImages: true, recommended: true },
 		{ id: "glm-5.3-flashx", name: "GLM-5.3 FlashX", contextWindow: 1000000, maxTokens: 131072, reasoning: true, supportsImages: true },
+		{ id: "glm-5.3-flashx-legal", name: "GLM-5.3 FlashX Legal", contextWindow: 1000000, maxTokens: 131072, reasoning: true, supportsImages: true },
 		{ id: "glm-5.2", name: "GLM-5.2", contextWindow: 1000000, maxTokens: 131072, reasoning: true, supportsImages: false },
 		{ id: "glm-5v-turbo", name: "GLM-5V Turbo", contextWindow: 200000, maxTokens: 131072, reasoning: true, supportsImages: true },
 		{ id: "glm-4.7", name: "GLM-4.7", contextWindow: 200000, maxTokens: 131072, reasoning: true, supportsImages: false },
@@ -146,10 +150,14 @@ export const MODEL_CATALOG: Record<string, CatalogModel[]> = {
 		{ id: "deepseek-v4.1-flash-1214", name: "DeepSeek V4.1 Flash 1214", contextWindow: 1000000, maxTokens: 131072, reasoning: true, supportsImages: true },
 		{ id: "deepseek-v4.1-flash-1017", name: "DeepSeek V4.1 Flash 1017", contextWindow: 1000000, maxTokens: 131072, reasoning: true, supportsImages: true },
 		{ id: "deepseek-v4-pro-0813", name: "DeepSeek V4 Pro 0813", contextWindow: 1000000, maxTokens: 131072, reasoning: true, supportsImages: false },
+		{ id: "kimi-k3.2-flash", name: "Kimi K3.2 Flash", contextWindow: 1048576, maxTokens: 131072, reasoning: true, supportsImages: true },
 		{ id: "kimi-k3.1-pro", name: "Kimi K3.1 Pro", contextWindow: 1048576, maxTokens: 131072, reasoning: true, supportsImages: true },
+		{ id: "glm-5.4", name: "GLM-5.4", contextWindow: 1048576, maxTokens: 131072, reasoning: true, supportsImages: true },
 		{ id: "glm-5.3", name: "GLM-5.3", contextWindow: 1000000, maxTokens: 131072, reasoning: true, supportsImages: false },
+		{ id: "minimax-m4", name: "MiniMax-M4", contextWindow: 1000000, maxTokens: 131072, reasoning: true, supportsImages: true },
 		{ id: "minimax-m4-highspeed", name: "MiniMax-M4 Highspeed", contextWindow: 1000000, maxTokens: 131072, reasoning: true, supportsImages: true },
 		{ id: "minimax-m3.1-flash", name: "MiniMax-M3.1-Flash", contextWindow: 1000000, maxTokens: 131072, reasoning: true, supportsImages: true },
+		{ id: "step-5", name: "Step 5", contextWindow: 1000000, maxTokens: 65536, reasoning: true, supportsImages: true },
 		{ id: "step-5-preview", name: "Step 5 Preview", contextWindow: 1000000, maxTokens: 65536, reasoning: true, supportsImages: true },
 	],
 	// Qianfan's list states no image input for ERNIE, so none is claimed.

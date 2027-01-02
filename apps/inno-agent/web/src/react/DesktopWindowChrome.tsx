@@ -137,10 +137,31 @@ export const DesktopWindowChrome = memo(function DesktopWindowChrome({
 
 	return (
 		<div className={`inno-window-chrome${showNewChatControl ? " has-new-chat-control" : ""}${hasOpenConversation ? " has-conversation-tabs" : ""}${isChatGrid ? " inno-window-chrome--chat-grid" : ""}`} aria-label="窗口工具栏">
+			{!isChatGrid && workbenchLayout && showPageDragHeader ? (
+				<div className="inno-window-chrome-page-header" aria-hidden="true" />
+			) : null}
+			{workbenchLayout || showSidebarToggle ? (
+				<div className="inno-window-chrome-bar">
+					{navControls}
+					{!isChatGrid && workbenchLayout && pageTitle ? (
+						<span className="inno-window-chrome-page-title ml-2 inline-flex items-center gap-1.5 text-sm font-semibold leading-[var(--inno-window-chrome-control-size)] text-inno-text whitespace-nowrap [-webkit-app-region:drag]">
+							<span>{pageTitle}</span>
+							{pageTitleCount && pageTitleCount > 0 ? (
+								<span className="inline-flex h-5 min-w-5 items-center justify-center rounded-full border border-[var(--inno-border)] bg-[var(--inno-surface)] px-1.5 text-[length:var(--inno-font-size-micro)] font-medium leading-none tabular-nums text-[var(--inno-text-muted)]">
+									{pageTitleCount}
+								</span>
+							) : null}
+						</span>
+					) : null}
+				</div>
+			) : null}
+			{/* Keep the portal host mounted across workbench pages. Detaching its
+			    ref schedules another synchronous App render before the first paint. */}
+			{workbenchLayout ? (
+				<div className="inno-window-chrome-chat-header" ref={onHeaderHostChange} hidden={!isChatGrid} inert={!isChatGrid} />
+			) : null}
 			{isChatGrid ? (
 				<>
-					<div className="inno-window-chrome-bar">{navControls}</div>
-					<div className="inno-window-chrome-chat-header" ref={onHeaderHostChange} />
 					<div className="inno-window-chrome-divider" aria-hidden="true" />
 					{/* A sibling plate can sit below every moving control; painting it
 					    on the tab track covered the earlier question/terminal buttons. */}
@@ -171,7 +192,7 @@ export const DesktopWindowChrome = memo(function DesktopWindowChrome({
 								{!workspaceCollapsed ? (
 									<IconButton
 										size="xs"
-										className="inno-window-chrome-preview-fullscreen w-[var(--inno-window-chrome-control-size)] min-h-[var(--inno-window-chrome-control-size)] shrink-0 basis-[var(--inno-window-chrome-control-size)] border-0 rounded-lg bg-transparent text-inno-text-subtle pointer-events-auto [-webkit-app-region:no-drag] enabled:hover:bg-inno-surface-muted enabled:hover:text-inno-text aria-[pressed=true]:bg-transparent aria-[pressed=true]:text-inno-text-subtle aria-[pressed=true]:enabled:hover:bg-inno-surface-muted aria-[pressed=true]:enabled:hover:text-inno-text"
+										className="inno-window-chrome-preview-fullscreen [.app-layout[data-workspace-drag-collapsed]_&]:hidden w-[var(--inno-window-chrome-control-size)] min-h-[var(--inno-window-chrome-control-size)] shrink-0 basis-[var(--inno-window-chrome-control-size)] border-0 rounded-lg bg-transparent text-inno-text-subtle pointer-events-auto [-webkit-app-region:no-drag] enabled:hover:bg-inno-surface-muted enabled:hover:text-inno-text aria-[pressed=true]:bg-transparent aria-[pressed=true]:text-inno-text-subtle aria-[pressed=true]:enabled:hover:bg-inno-surface-muted aria-[pressed=true]:enabled:hover:text-inno-text"
 										title={workspaceMode === "full" ? workspaceRestoreLabel ?? "Restore preview" : workspaceFullLabel ?? "Maximize preview"}
 										aria-label={workspaceMode === "full" ? workspaceRestoreLabel ?? "Restore preview" : workspaceFullLabel ?? "Maximize preview"}
 										aria-pressed={workspaceMode === "full"}
@@ -187,24 +208,6 @@ export const DesktopWindowChrome = memo(function DesktopWindowChrome({
 				</>
 			) : (
 				<>
-					{workbenchLayout && showPageDragHeader ? (
-						<div className="inno-window-chrome-page-header" aria-hidden="true" />
-					) : null}
-					{workbenchLayout || showSidebarToggle ? (
-						<div className="inno-window-chrome-bar">
-							{navControls}
-							{workbenchLayout && pageTitle ? (
-								<span className="inno-window-chrome-page-title ml-2 inline-flex items-center gap-1.5 text-sm font-semibold leading-[var(--inno-window-chrome-control-size)] text-inno-text whitespace-nowrap [-webkit-app-region:drag]">
-									<span>{pageTitle}</span>
-									{pageTitleCount && pageTitleCount > 0 ? (
-										<span className="inline-flex h-5 min-w-5 items-center justify-center rounded-full border border-[var(--inno-border)] bg-[var(--inno-surface)] px-1.5 text-[length:var(--inno-font-size-micro)] font-medium leading-none tabular-nums text-[var(--inno-text-muted)]">
-											{pageTitleCount}
-										</span>
-									) : null}
-								</span>
-							) : null}
-						</div>
-					) : null}
 					{btwControl ? (
 						<div className="inno-window-chrome-right-actions absolute top-[var(--inno-window-chrome-control-top)] right-[calc(16px+var(--inno-window-chrome-control-size)+8px)] z-[1] flex items-center gap-2 pointer-events-auto">
 							{btwControl}

@@ -462,7 +462,7 @@ describe("Desktop sidebar message/file navigation", () => {
 		expect(useAppStore.getState().sidebarCollapsed).toBe(false);
 	});
 
-	it("collapses the pinned sidebar immediately when dragged 100px past minimum width without flashing pre-drag width", () => {
+	it("previews collapse when dragged 100px past minimum width, commits on release without flashing pre-drag width, and lets the user drag back before release", () => {
 		vi.useFakeTimers();
 		useAppStore.setState({ sidebarWidth: 300, sidebarCollapsed: false });
 		const onResizingChange = vi.fn();
@@ -476,13 +476,23 @@ describe("Desktop sidebar message/file navigation", () => {
 		pointer(window, "pointermove", 173);
 		act(() => vi.advanceTimersByTime(32));
 		expect(useAppStore.getState().sidebarCollapsed).toBe(false);
+		expect(layoutEl.hasAttribute("data-sidebar-drag-collapsed")).toBe(false);
 		expect(layoutEl.style.getPropertyValue("--sidebar-content-w")).toContain("220px");
 
-		// 300 - (352 - 172) = 120px (<= 220 - 100): collapses immediately, keeping 220px during exit transition.
+		// 300 - (352 - 172) = 120px (<= 220 - 100): visually collapses while drag stays alive.
 		pointer(window, "pointermove", 172);
 		act(() => vi.advanceTimersByTime(32));
+		expect(useAppStore.getState().sidebarCollapsed).toBe(false);
+		expect(layoutEl.hasAttribute("data-sidebar-drag-collapsed")).toBe(true);
+		expect(chatTrack.classList.contains("is-drag-collapsed")).toBe(true);
+		expect(panel.getAttribute("data-drag-collapsed")).toBe("true");
+		expect(document.body.classList.contains("inno-ui-resizing-columns")).toBe(true);
+
+		// Releasing mid-slide commits collapse while keeping 220px until exit settles.
+		pointer(window, "pointerup", 172);
 		expect(useAppStore.getState().sidebarCollapsed).toBe(true);
 		expect(useAppStore.getState().sidebarWidth).toBe(300);
+		expect(layoutEl.hasAttribute("data-sidebar-drag-collapsed")).toBe(false);
 		expect(layoutEl.style.getPropertyValue("--sidebar-content-w")).toContain("220px");
 		expect(document.body.classList.contains("inno-ui-resizing-columns")).toBe(false);
 		expect(onResizingChange.mock.calls).toEqual([[true], [false]]);
@@ -490,14 +500,188 @@ describe("Desktop sidebar message/file navigation", () => {
 		// Once exit transitions finish, --sidebar-content-w silently restores to 300px while hidden.
 		fireEvent.transitionEnd(panel, { propertyName: "clip-path" });
 		fireEvent.transitionEnd(chatTrack, { propertyName: "grid-template-columns" });
+		expect(panel.hasAttribute("data-drag-collapsed")).toBe(false);
 		expect(layoutEl.style.getPropertyValue("--sidebar-content-w")).toContain("300px");
-
-		// Subsequent pointerup does not overwrite width.
-		pointer(window, "pointerup", 150);
-		expect(useAppStore.getState().sidebarWidth).toBe(300);
 	});
 
-	it("closes a hover preview sidebar immediately when dragged 100px past minimum width", () => {
+	it("does not toggle the whole session list inert and back at the start of a collapse", () => {
+		const { container } = render(<Layout />);
+		const panel = container.querySelector("#session-sidebar-panel")!;
+		const observer = new MutationObserver(() => {});
+		observer.observe(panel, { attributes: true, attributeFilter: ["inert"] });
+		act(() => useAppStore.getState().setSidebarCollapsed(true));
+		expect(panel.classList.contains("is-collapsing")).toBe(true);
+		expect(observer.takeRecords()).toHaveLength(0);
+		observer.disconnect();
+	});
+
+	it("restores a drag-collapsed pinned sidebar when dragged back outward before release", () => {
+		vi.useFakeTimers();
+		useAppStore.setState({ sidebarWidth: 300, sidebarCollapsed: false });
+		const { container } = render(<div className="app-layout"><Layout /></div>);
+		const layoutEl = container.querySelector(".app-layout") as HTMLElement;
+		const panel = container.querySelector("#session-sidebar-panel") as HTMLElement;
+		const chatTrack = container.querySelector(".inno-desktop-chat-shell") as HTMLElement;
+		const handle = screen.getByRole("separator", { name: "sidebar.resize" });
+		pointer(handle, "pointerdown", 352);
+		pointer(window, "pointermove", 172);
+		act(() => vi.advanceTimersByTime(32));
+		expect(layoutEl.hasAttribute("data-sidebar-drag-collapsed")).toBe(true);
+		expect(panel.getAttribute("data-drag-collapsed")).toBe("true");
+
+		// Micro-jitter within 20px hysteresis (rawValue = 139) keeps the sidebar hidden.
+		pointer(window, "pointermove", 191);
+		act(() => vi.advanceTimersByTime(32));
+		expect(layoutEl.hasAttribute("data-sidebar-drag-collapsed")).toBe(true);
+
+		// Dragging back past hysteresis (rawValue = 140) brings the sidebar back before release.
+		pointer(window, "pointermove", 192);
+		act(() => vi.advanceTimersByTime(32));
+		expect(layoutEl.hasAttribute("data-sidebar-drag-collapsed")).toBe(false);
+		expect(chatTrack.classList.contains("is-drag-collapsed")).toBe(false);
+		expect(panel.hasAttribute("data-drag-collapsed")).toBe(false);
+		expect(layoutEl.hasAttribute("data-sidebar-drag-restoring")).toBe(true);
+		act(() => vi.advanceTimersByTime(240));
+		expect(layoutEl.hasAttribute("data-sidebar-drag-restoring")).toBe(false);
+
+		// Continuing outward resizes normally and commits on release without collapsing.
+		pointer(window, "pointermove", 332);
+		act(() => vi.advanceTimersByTime(32));
+		pointer(window, "pointerup", 332);
+		expect(useAppStore.getState().sidebarCollapsed).toBe(false);
+		expect(useAppStore.getState().sidebarWidth).toBe(280);
+	});
+
+	it("advances the reveal on a fast reversal and hands the edge back to the pointer at minimum width", () => {
+		vi.useFakeTimers();
+		useAppStore.setState({ sidebarWidth: 300, sidebarCollapsed: false });
+		const { container } = render(<div className="app-layout"><Layout /></div>);
+		const layout = container.querySelector<HTMLElement>(".app-layout")!;
+		const track = container.querySelector(".inno-desktop-chat-shell")!;
+		const handle = screen.getByRole("separator", { name: "sidebar.resize" });
+		class Transition {
+			currentTime = 10;
+			effect = { getTiming: () => ({ duration: 220 }) };
+			constructor(public transitionProperty: string) {}
+		}
+		vi.stubGlobal("CSSTransition", Transition);
+		const grid = new Transition("grid-template-columns");
+		const color = new Transition("background-color");
+		const animations = vi.fn(() => [grid, color]);
+		Object.defineProperty(track, "getAnimations", { value: animations });
+		const move = (x: number) => {
+			pointer(window, "pointermove", x);
+			act(() => vi.advanceTimersByTime(20));
+		};
+		pointer(handle, "pointerdown", 352);
+		move(160);
+		move(192);
+		move(232);
+		expect(grid.currentTime).toBe(110);
+		expect(color.currentTime).toBe(10);
+		move(210);
+		expect(grid.currentTime).toBe(110);
+		expect(animations).toHaveBeenCalledOnce();
+		move(272);
+		expect(layout.hasAttribute("data-sidebar-drag-restoring")).toBe(false);
+		move(350);
+		expect(layout.style.getPropertyValue("--sidebar-content-w")).toContain("298px");
+		expect(useAppStore.getState().sidebarWidth).toBe(300);
+		move(155);
+		move(336);
+		expect(layout.hasAttribute("data-sidebar-drag-restoring")).toBe(false);
+		pointer(window, "pointerup", 336);
+		expect(useAppStore.getState().sidebarWidth).toBe(284);
+		expect(useAppStore.getState().sidebarCollapsed).toBe(false);
+	});
+
+	it("settles immediately without replaying collapse animation when released after drag-collapse already finished", () => {
+		vi.useFakeTimers();
+		useAppStore.setState({ sidebarWidth: 300, sidebarCollapsed: false });
+		const { container } = render(<div className="app-layout"><Layout /></div>);
+		const layoutEl = container.querySelector(".app-layout") as HTMLElement;
+		const panel = container.querySelector("#session-sidebar-panel") as HTMLElement;
+		pointer(screen.getByRole("separator", { name: "sidebar.resize" }), "pointerdown", 352);
+		pointer(window, "pointermove", 172);
+		act(() => vi.advanceTimersByTime(260));
+		expect(layoutEl.hasAttribute("data-sidebar-drag-collapsed")).toBe(true);
+		pointer(window, "pointerup", 172);
+		expect(useAppStore.getState().sidebarCollapsed).toBe(true);
+		expect(panel.classList.contains("is-collapsing")).toBe(false);
+		expect(panel.classList.contains("is-collapse-settled")).toBe(true);
+		expect(panel.getAttribute("aria-hidden")).toBe("true");
+		expect(layoutEl.style.getPropertyValue("--sidebar-content-w")).toContain("300px");
+	});
+
+	it("cancels a drag-collapsed pinned sidebar on Escape before release", () => {
+		vi.useFakeTimers();
+		useAppStore.setState({ sidebarWidth: 300, sidebarCollapsed: false });
+		const { container } = render(<div className="app-layout"><Layout /></div>);
+		const layoutEl = container.querySelector(".app-layout") as HTMLElement;
+		const panel = container.querySelector("#session-sidebar-panel") as HTMLElement;
+		pointer(screen.getByRole("separator", { name: "sidebar.resize" }), "pointerdown", 352);
+		pointer(window, "pointermove", 172);
+		act(() => vi.advanceTimersByTime(32));
+		expect(layoutEl.hasAttribute("data-sidebar-drag-collapsed")).toBe(true);
+		fireEvent.keyDown(window, { key: "Escape" });
+		expect(useAppStore.getState().sidebarCollapsed).toBe(false);
+		expect(useAppStore.getState().sidebarWidth).toBe(300);
+		expect(layoutEl.hasAttribute("data-sidebar-drag-collapsed")).toBe(false);
+		expect(panel.hasAttribute("data-drag-collapsed")).toBe(false);
+		expect(layoutEl.style.getPropertyValue("--sidebar-content-w")).toContain("300px");
+	});
+
+	it.each(["panel", "chatTrack", "both"])("settles a drag collapse when %s end events are missing", (missing) => {
+		vi.useFakeTimers();
+		useAppStore.setState({ sidebarWidth: 300 });
+		const { container } = render(<div className="app-layout"><Layout /></div>);
+		const layout = container.querySelector<HTMLElement>(".app-layout")!;
+		const panel = container.querySelector<HTMLElement>("#session-sidebar-panel")!;
+		const track = container.querySelector<HTMLElement>(".inno-desktop-chat-shell")!;
+		pointer(screen.getByRole("separator", { name: "sidebar.resize" }), "pointerdown", 352);
+		pointer(window, "pointermove", 173);
+		act(() => vi.advanceTimersByTime(32));
+		pointer(window, "pointermove", 172);
+		act(() => vi.advanceTimersByTime(32));
+		pointer(window, "pointerup", 172);
+		if (missing === "panel") fireEvent.transitionEnd(track, { propertyName: "grid-template-columns" });
+		if (missing === "chatTrack") fireEvent.transitionEnd(panel, { propertyName: "clip-path" });
+		act(() => vi.advanceTimersByTime(160));
+		expect(panel.classList.contains("is-collapsing")).toBe(true);
+		expect(layout.style.getPropertyValue("--sidebar-content-w")).toContain("220px");
+		act(() => vi.advanceTimersByTime(200));
+		expect(panel.classList.contains("is-collapse-settled")).toBe(true);
+		expect(panel.getAttribute("aria-hidden")).toBe("true");
+		expect(layout.style.getPropertyValue("--sidebar-content-w")).toContain("300px");
+	});
+
+	it("settles a reduced-motion collapse without waiting for a disabled CSS animation", () => {
+		vi.stubGlobal("matchMedia", vi.fn((query: string) => ({
+			matches: query === "(prefers-reduced-motion: reduce)", addEventListener: vi.fn(), removeEventListener: vi.fn(),
+		})));
+		const { container } = render(<Layout />);
+		act(() => useAppStore.getState().setSidebarCollapsed(true));
+		const panel = container.querySelector<HTMLElement>("#session-sidebar-panel")!;
+		expect(panel.getAttribute("aria-hidden")).toBe("true");
+		expect(panel.classList.contains("is-collapse-settled")).toBe(true);
+	});
+
+	it("plays the full first reveal and ignores a cancelled collapse's timeout", () => {
+		vi.useFakeTimers();
+		const { container } = render(<Layout />);
+		const panel = container.querySelector<HTMLElement>("#session-sidebar-panel")!;
+		act(() => useAppStore.getState().setSidebarCollapsed(true));
+		act(() => vi.advanceTimersByTime(100));
+		act(() => useAppStore.getState().setSidebarCollapsed(false));
+		expect(panel.classList.contains("is-expanding")).toBe(true);
+		act(() => vi.advanceTimersByTime(180));
+		expect(panel.classList.contains("is-expanding")).toBe(true);
+		act(() => vi.advanceTimersByTime(200));
+		expect(panel.getAttribute("aria-hidden")).toBe("false");
+		expect(panel.classList.contains("is-expanding")).toBe(false);
+	});
+
+	it("hides a hover preview sidebar when dragged 100px past minimum, restores on drag-back, and closes on release", () => {
 		vi.useFakeTimers();
 		useAppStore.setState({ page: "skills", sidebarWidth: 300, sidebarCollapsed: false });
 		const { container } = render(<Layout />);
@@ -508,6 +692,17 @@ describe("Desktop sidebar message/file navigation", () => {
 		pointer(handle, "pointerdown", 352);
 		pointer(window, "pointermove", 172);
 		act(() => vi.advanceTimersByTime(32));
+		expect(panel.getAttribute("data-drag-collapsed")).toBe("true");
+		expect(panel.getAttribute("aria-hidden")).toBe("false");
+		// Dragging back out restores the floating preview before release.
+		pointer(window, "pointermove", 192);
+		act(() => vi.advanceTimersByTime(32));
+		expect(panel.hasAttribute("data-drag-collapsed")).toBe(false);
+		// Dragging inward again and releasing commits the close without overwriting width.
+		pointer(window, "pointermove", 172);
+		act(() => vi.advanceTimersByTime(32));
+		pointer(window, "pointerup", 172);
+		expect(panel.hasAttribute("data-drag-collapsed")).toBe(false);
 		expect(panel.getAttribute("aria-hidden")).toBe("true");
 		expect(useAppStore.getState().sidebarWidth).toBe(300);
 		expect(useAppStore.getState().sidebarCollapsed).toBe(false);
@@ -1051,6 +1246,30 @@ describe("Session sidebar view classifier, temporary chats pagination, and auto-
 		expect(screen.queryByRole("button", { name: "sidebar.showMore" })).toBeNull();
 	});
 
+	it("mounts only the initial open workspace and keeps rows alive until their collapse finishes", () => {
+		vi.useFakeTimers();
+		const timestamp = "2026-12-01T10:00:00.000Z";
+		const groups = Array.from({ length: 20 }, (_, i) => ({
+			id: `ws-${i}`, name: `Workspace ${i}`, relPath: `ws-${i}`, isTemp: false,
+			sessionIds: Array.from({ length: 5 }, (_, j) => `s-${i}-${j}`),
+			createdAt: timestamp, updatedAt: timestamp,
+		}));
+		setTestWorkspaces(groups);
+		useWorkspaceStore.setState({ activeWorkspaceId: "ws-0" });
+		useSessionsStore.setState({ sessions: groups.flatMap((group) => group.sessionIds.map((id) => makeSession(id, `Chat ${id}`, timestamp))) });
+		const { container } = render(<Layout />);
+		const rows = () => container.querySelectorAll("[data-session-id]");
+		expect(rows()).toHaveLength(5);
+		const group = screen.getByRole("button", { name: "Workspace 1" });
+		fireEvent.click(group);
+		act(() => vi.advanceTimersByTime(300));
+		expect(rows()).toHaveLength(10);
+		fireEvent.click(group);
+		expect(rows()).toHaveLength(10);
+		act(() => vi.advanceTimersByTime(300));
+		expect(rows()).toHaveLength(5);
+	});
+
 	it("switches between workspace grouping and flat conversation list with workspace badges and bottom archived group", () => {
 		setTestWorkspaces([
 			{
@@ -1083,6 +1302,7 @@ describe("Session sidebar view classifier, temporary chats pagination, and auto-
 		const sessionsView = container.querySelector<HTMLElement>('[data-sidebar-list-view="sessions"]')!;
 		expect(workspacesView.hidden).toBe(true);
 		expect(sessionsView.hidden).toBe(false);
+		expect(workspacesView.querySelector("[data-session-id]")).toBeNull();
 
 		const cards = Array.from(sessionsView.querySelectorAll<HTMLElement>("[data-session-id]"));
 		expect(cards.map((el) => el.getAttribute("data-session-id"))).toEqual(["s-2", "s-1"]);
@@ -1100,6 +1320,7 @@ describe("Session sidebar view classifier, temporary chats pagination, and auto-
 		fireEvent.click(screen.getByRole("button", { name: "sidebar.switchToWorkspaces" }));
 		expect(workspacesView.hidden).toBe(false);
 		expect(sessionsView.hidden).toBe(true);
+		expect(sessionsView.querySelector("[data-session-id]")).toBeNull();
 		expect(localStorage.getItem("inno.sidebarListMode")).toBe("workspaces");
 	});
 
@@ -1602,6 +1823,10 @@ describe("Session sidebar view classifier, temporary chats pagination, and auto-
 		await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
 		expect(wsMore.getAttribute("aria-expanded")).toBe("false");
 
+		// With no active workspace, open this group before using its session menu.
+		const group = screen.getByRole("button", { name: "Teaching Webpage" });
+		expect(group.getAttribute("aria-expanded")).toBe("false");
+		fireEvent.click(group);
 		const sessionMore = screen.getByRole("button", { name: "sidebar.sessionActions" });
 		fireEvent.pointerDown(sessionMore);
 		fireEvent.click(sessionMore);

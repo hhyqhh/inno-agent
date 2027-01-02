@@ -24,7 +24,8 @@ const TITLE_MARQUEE_MIN_LEG_SECONDS = 1.2;
 // measurements into one animation frame so resizing a sidebar with hundreds
 // of session rows does not allocate hundreds of observers or thrash layout.
 type ResizeCallback = () => void;
-const sharedResizeListeners = new WeakMap<Element, Set<ResizeCallback>>();
+type ResizeListener = ResizeCallback | { onWidth: (width: number) => void };
+const sharedResizeListeners = new WeakMap<Element, Set<ResizeListener>>();
 const pendingResizeCallbacks = new Set<ResizeCallback>();
 const liveResizeEndListeners = new Set<ResizeCallback>();
 let sharedResizeObserver: ResizeObserver | null = null;
@@ -85,7 +86,12 @@ function getSharedResizeObserver(): ResizeObserver | null {
 			for (const entry of entries) {
 				const listeners = sharedResizeListeners.get(entry.target);
 				if (!listeners) continue;
-				for (const cb of listeners) pendingResizeCallbacks.add(cb);
+				for (const listener of listeners) {
+					// Browser-supplied widths are safe during dragging. Only callbacks
+					// that need to read layout themselves must wait until it settles.
+					if (typeof listener === "function") pendingResizeCallbacks.add(listener);
+					else listener.onWidth(entry.contentRect.width);
+				}
 			}
 			if (pendingResizeCallbacks.size === 0) return;
 			// Defer marquee overflow measurements while dragging a column splitter
@@ -114,7 +120,7 @@ function getSharedResizeObserver(): ResizeObserver | null {
 	return sharedResizeObserver;
 }
 
-export function observeSharedResize(el: Element, cb: ResizeCallback): () => void {
+export function observeSharedResize(el: Element, cb: ResizeListener): () => void {
 	const observer = getSharedResizeObserver();
 	if (!observer) return () => {};
 	let listeners = sharedResizeListeners.get(el);
@@ -125,7 +131,7 @@ export function observeSharedResize(el: Element, cb: ResizeCallback): () => void
 	}
 	listeners.add(cb);
 	return () => {
-		pendingResizeCallbacks.delete(cb);
+		if (typeof cb === "function") pendingResizeCallbacks.delete(cb);
 		const current = sharedResizeListeners.get(el);
 		if (!current) return;
 		current.delete(cb);
@@ -236,20 +242,50 @@ export function useTitleMarquee<T extends HTMLElement>(name: string, hovered: bo
 	};
 }
 
-export function useHorizontalOverflow<T extends HTMLElement>(text: string) {
+export function useHorizontalOverflow<T extends HTMLElement>(text: string, weightClass?: string) {
 	const ref = useRef<T>(null);
-	const [overflowing, setOverflowing] = useState(false);
+	const measureRef = useRef<HTMLSpanElement>(null);
+	const [overflowWidth, setOverflowWidth] = useState(0);
 
 	useEffect(() => {
 		const el = ref.current;
 		if (!el) return;
+		const measure = measureRef.current;
+		if (!measure) {
+			const update = () => setOverflowWidth(el.scrollWidth > el.clientWidth ? el.scrollWidth : 0);
+			update();
+			return observeSharedResize(el, update);
+		}
+
+		// Observe the natural width of one copy, even when the viewport is wider
+		// or a running marquee has appended its duplicate. No layout reads on drag.
+		let viewportWidth = el.getBoundingClientRect().width || el.clientWidth;
+		let contentWidth = measure.getBoundingClientRect().width || measure.scrollWidth;
+		let previous: number | undefined;
 		const update = () => {
-			const next = el.scrollWidth > el.clientWidth;
-			setOverflowing((prev) => (prev === next ? prev : next));
+			const next = contentWidth - viewportWidth > 0.5 ? contentWidth : 0;
+			if (next === previous) return;
+			previous = next;
+			setOverflowWidth(next);
 		};
 		update();
-		return observeSharedResize(el, update);
-	}, [text]);
+		const stopViewport = observeSharedResize(el, {
+			onWidth(width) {
+				viewportWidth = width;
+				update();
+			},
+		});
+		const stopMeasure = observeSharedResize(measure, {
+			onWidth(width) {
+				contentWidth = width;
+				update();
+			},
+		});
+		return () => {
+			stopViewport();
+			stopMeasure();
+		};
+	}, [text, weightClass]);
 
-	return { ref, overflowing };
+	return { ref, measureRef, overflowing: overflowWidth > 0, overflowWidth };
 }

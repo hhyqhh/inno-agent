@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useAppStore } from "../stores/app-store.js";
 import { CHAT_ONLY_BP } from "../stores/app-layout.js";
+import { flushSharedResizeCallbacks } from "./hooks.js";
 import { useAppShellResize } from "./use-app-shell-resize.js";
 
 const NARROW = CHAT_ONLY_BP - 300;
@@ -43,12 +44,13 @@ describe("useAppShellResize", () => {
 
 	afterEach(() => {
 		cleanup();
+		delete document.body.dataset.windowLayoutResizing;
 		vi.unstubAllGlobals();
 		document.body.innerHTML = "";
 	});
 
-	const mount = () => {
-		const view = renderHook(() => useAppShellResize({ page: "chat", isDesktopWindow: false, setWorkbenchLayout }));
+	const mount = (isDesktopWindow = false) => {
+		const view = renderHook(() => useAppShellResize({ page: "chat", isDesktopWindow, setWorkbenchLayout }));
 		setWorkbenchLayout.mockClear();
 		return view;
 	};
@@ -106,5 +108,32 @@ describe("useAppShellResize", () => {
 		resizeTo(WIDE);
 		expect(setWorkbenchLayout).toHaveBeenCalledExactlyOnceWith(true);
 		expect(pendingFrames()).toBe(0);
+	});
+
+	it("keeps native office window resizing out of the store until release", () => {
+		const setWorkspaceWidth = vi.fn();
+		useAppStore.setState({
+			workspaceMode: "half",
+			workspaceWidth: 480,
+			setWorkspaceWidth,
+		});
+		setViewportWidth(1000);
+		document.body.dataset.windowLayoutResizing = "";
+		document.body.innerHTML = '<div class="app-layout--desktop"><div class="workspace-panel--merged"></div><div class="inno-desktop-chat-content"></div><div class="inno-window-chrome"></div><div class="inno-pdf-scroll"></div></div>';
+		mount(true);
+		for (const width of [900, 735, 1000, 740, 900]) {
+			resizeTo(width);
+			flushFrame();
+			expect(document.querySelector(".workspace-panel--merged")?.getAttribute("style")).toContain(`--inno-workspace-live-width: ${Math.min(480, width - 480)}px`);
+		}
+
+		expect(useAppStore.getState().setWorkspaceMode).not.toHaveBeenCalled();
+		expect(setWorkspaceWidth).not.toHaveBeenCalled();
+		expect(document.querySelector(".workspace-panel--merged")?.getAttribute("style")).toContain("--inno-workspace-live-width: 420px");
+
+		delete document.body.dataset.windowLayoutResizing;
+		act(() => flushSharedResizeCallbacks());
+		expect(setWorkspaceWidth).toHaveBeenCalledExactlyOnceWith(420, undefined, false);
+		expect(document.querySelector(".workspace-panel--merged")?.getAttribute("style")).not.toContain("--inno-workspace-live-width");
 	});
 });

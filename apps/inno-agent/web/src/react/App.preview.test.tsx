@@ -19,10 +19,13 @@ vi.mock("../stores/window-expansion.js", () => ({
 vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
 vi.mock("./ChatCenter.js", async () => {
 	const { memo } = await import("react");
+	const { WelcomeIntroContext } = await import("./chat/ChatWelcome.js");
 	return {
-		ChatCenter: memo(({ searchTarget, introReady }: import("react").ComponentProps<typeof ChatCenter>) => {
+		ChatCenter: memo(({ searchTarget }: import("react").ComponentProps<typeof ChatCenter>) => {
 			mocks.chatRenders();
-			return <output data-testid="chat-search-target" data-intro={introReady}>{searchTarget?.entryId}</output>;
+			return <WelcomeIntroContext.Consumer>
+				{(ready) => <output data-testid="chat-search-target" data-intro={ready}>{searchTarget?.entryId}</output>}
+			</WelcomeIntroContext.Consumer>;
 		}),
 	};
 });
@@ -119,17 +122,32 @@ afterEach(() => {
 	vi.unstubAllGlobals();
 });
 
-it("keeps the home subtree and consumes the startup intro even when leaving immediately", () => {
+it("replays the welcome entrance on each return without remounting the chat", () => {
 	render(<App />);
 	const home = screen.getByTestId("chat-search-target");
+	mocks.chatRenders.mockClear();
 	expect(home.dataset.intro).toBe("true");
 	for (const page of ["notebook", "skills"] as const) {
 		act(() => useAppStore.getState().setPage(page, "none"));
 		expect(home.isConnected).toBe(true);
+		expect(home.dataset.intro).toBe("false");
 		act(() => useAppStore.getState().setPage("chat", "none"));
 		expect(screen.getByTestId("chat-search-target")).toBe(home);
-		expect(home.dataset.intro).toBe("false");
+		expect(home.dataset.intro).toBe("true");
 	}
+	expect(mocks.chatRenders).not.toHaveBeenCalled();
+});
+
+it("keeps the welcome trigger inactive when navigating back to a conversation", () => {
+	useSessionsStore.setState({ currentSessionId: "current.jsonl", pendingNewSession: false });
+	render(<App />);
+	const chat = screen.getByTestId("chat-search-target");
+	mocks.chatRenders.mockClear();
+	act(() => useAppStore.getState().setPage("skills", "none"));
+	act(() => useAppStore.getState().setPage("chat", "none"));
+	expect(screen.getByTestId("chat-search-target")).toBe(chat);
+	expect(chat.dataset.intro).toBe("false");
+	expect(mocks.chatRenders).not.toHaveBeenCalled();
 });
 
 it("routes a search hit to the open chat without reloading its session", () => {
@@ -451,6 +469,36 @@ describe("fitting an existing preview while the desktop window shrinks", () => {
 		} finally {
 			if (previousTheme === null) document.documentElement.removeAttribute("data-theme");
 			else document.documentElement.setAttribute("data-theme", previousTheme);
+		}
+	});
+
+	it("recovers the document width on fast reversals and commits the final narrow split once", () => {
+		vi.useFakeTimers();
+		try {
+			vi.stubGlobal("innoDesktop", { onSearchNavigation: () => () => {} });
+			vi.stubGlobal("innerWidth", 1200);
+			useWorkspaceStore.getState().openStartPage();
+			useAppStore.setState({ workspaceMode: "half", workspaceWidth: 520 });
+			const { container } = render(<App />);
+			const layout = container.querySelector<HTMLElement>(".app-layout")!;
+			const panel = container.querySelector<HTMLElement>(".workspace-panel--merged")!;
+			const pdf = document.createElement("div");
+			pdf.className = "inno-pdf-scroll";
+			panel.append(pdf);
+			for (const width of [735, 1200, 780, 960, 728]) {
+				act(() => {
+					vi.stubGlobal("innerWidth", width);
+					fireEvent.resize(window);
+				});
+				expect(panel.style.getPropertyValue("--inno-workspace-live-width")).toBe(`${Math.min(width - 480, 520)}px`);
+				expect(useAppStore.getState()).toMatchObject({ workspaceMode: "half", workspaceWidth: 520 });
+			}
+			act(() => { vi.advanceTimersByTime(100); });
+			expect(useAppStore.getState()).toMatchObject({ workspaceMode: "quarter", workspaceWidth: 248 });
+			expect(layout.style.getPropertyValue("--inno-workspace-width")).toBe("248px");
+			expect(panel.style.getPropertyValue("--inno-workspace-live-width")).toBe("");
+		} finally {
+			vi.useRealTimers();
 		}
 	});
 

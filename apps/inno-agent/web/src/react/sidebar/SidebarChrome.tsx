@@ -331,8 +331,8 @@ export function SidebarUserMenu({ compact = false }: { compact?: boolean }) {
 				aria-label={t("nav.settings")}
 				className={cn(userMenuSurface, "inno-sidebar-user-menu w-[236px] max-[580px]:w-[184px]")}
 			>
-				<div className="inno-sidebar-user-menu-header flex items-center gap-2 px-2.5 py-1.5">
-					<span className="inno-sidebar-user-menu-avatar -mx-1 flex size-6 shrink-0 items-center justify-center" aria-hidden="true">
+				<div className="inno-sidebar-user-menu-header flex items-center gap-2.5 px-2.5 py-1.5">
+					<span className="inno-sidebar-user-menu-avatar flex size-6 shrink-0 items-center justify-center" aria-hidden="true">
 						<BrandMark className="h-[19px] w-[22px]" />
 					</span>
 					<div className="inno-sidebar-user-menu-meta flex min-w-0 flex-col gap-px">

@@ -1,8 +1,143 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FocusEvent, type RefObject } from "react";
+import { isReducedMotionPreferred } from "../utils/reduce-motion.js";
 import type { SidebarView } from "./sidebar/SidebarRail.js";
+import { useDragRestore } from "./use-drag-restore.js";
 
 export const SIDEBAR_PREVIEW_OPEN_DELAY = 160;
 export const SIDEBAR_PREVIEW_CLOSE_DELAY = 220;
+const SIDEBAR_DRAG_COLLAPSE_MS = 220;
+
+/** Live drag-collapse preview and regret-restore state for desktop sidebars.
+ * Keeps the splitter mounted until release so dragging back outward restores
+ * the panel smoothly without mutating store collapse state mid-drag. */
+export function useSidebarDragCollapse(
+	desktopPanelRef: RefObject<HTMLElement | null>,
+	notebookPanelRef: RefObject<HTMLElement | null>,
+	desktopRailRef: RefObject<HTMLElement | null>,
+	chatShellRef: RefObject<HTMLDivElement | null>,
+) {
+	const getTargets = () => ({
+		layout: (desktopPanelRef.current ?? notebookPanelRef.current ?? desktopRailRef.current)?.closest<HTMLElement>(".app-layout") ?? null,
+		shell: chatShellRef.current,
+		panels: [desktopPanelRef.current, notebookPanelRef.current],
+	});
+	const activePanelRef = useRef<HTMLElement | null>(null);
+	const activePreviewRef = useRef(false);
+	const collapsedAtRef = useRef<number | null>(null);
+	const skipNextCollapseAnimationRef = useRef(false);
+	const { startRestore, advanceRestore, clearRestore: clearRestoringAttrs } = useDragRestore();
+
+	const clearDragCollapseAttrs = useCallback((keepPanelAttr = false) => {
+		clearRestoringAttrs();
+		const { layout, shell, panels } = getTargets();
+		layout?.removeAttribute("data-sidebar-drag-collapsed");
+		shell?.classList.remove("is-drag-collapsed");
+		if (!keepPanelAttr) {
+			for (const panel of panels) panel?.removeAttribute("data-drag-collapsed");
+		}
+		activePanelRef.current = null;
+		activePreviewRef.current = false;
+		collapsedAtRef.current = null;
+	}, [clearRestoringAttrs]);
+
+	const setDragCollapsed = useCallback((collapsed: boolean, panel: HTMLElement | null, isPreview: boolean) => {
+		const { layout, shell } = getTargets();
+		clearRestoringAttrs();
+		if (collapsed) {
+			activePanelRef.current = panel;
+			activePreviewRef.current = isPreview;
+			collapsedAtRef.current = performance.now();
+			panel?.setAttribute("data-drag-collapsed", "true");
+			if (!isPreview) {
+				layout?.setAttribute("data-sidebar-drag-collapsed", "");
+				shell?.classList.add("is-drag-collapsed");
+			}
+			return;
+		}
+		const wasPreview = activePreviewRef.current;
+		const prevPanel = activePanelRef.current ?? panel;
+		activePanelRef.current = null;
+		activePreviewRef.current = false;
+		collapsedAtRef.current = null;
+		prevPanel?.removeAttribute("data-drag-collapsed");
+		layout?.removeAttribute("data-sidebar-drag-collapsed");
+		shell?.classList.remove("is-drag-collapsed");
+		if (!isReducedMotionPreferred()) {
+			prevPanel?.setAttribute("data-drag-restoring", "true");
+			if (!wasPreview) layout?.setAttribute("data-sidebar-drag-restoring", "");
+			const targets = [prevPanel, prevPanel?.querySelector(":scope > .inno-sidebar-scope")];
+			if (!wasPreview) targets.push(shell, layout?.querySelector(":scope > .inno-window-chrome"));
+			startRestore(targets, () => {
+				prevPanel?.removeAttribute("data-drag-restoring");
+				layout?.removeAttribute("data-sidebar-drag-restoring");
+			});
+		}
+	}, [clearRestoringAttrs, startRestore]);
+
+	const prepareCommitCollapse = useCallback((isPreview: boolean) => {
+		const startedAt = collapsedAtRef.current;
+		const elapsed = startedAt === null ? 0 : performance.now() - startedAt;
+		if (isPreview || isReducedMotionPreferred()) {
+			clearDragCollapseAttrs(false);
+			return;
+		}
+		if (elapsed >= SIDEBAR_DRAG_COLLAPSE_MS) {
+			clearDragCollapseAttrs(false);
+			skipNextCollapseAnimationRef.current = true;
+			return;
+		}
+		// If the CSS drag-collapse transition already started (past first frame),
+		// keep data-drag-collapsed on the panel until finishCollapse() so CSS
+		// continues the in-flight transition instead of restarting @keyframes.
+		clearDragCollapseAttrs(elapsed >= 16);
+	}, [clearDragCollapseAttrs]);
+
+	const clearPanelCollapsedAttrs = useCallback(() => {
+		desktopPanelRef.current?.removeAttribute("data-drag-collapsed");
+		notebookPanelRef.current?.removeAttribute("data-drag-collapsed");
+	}, []);
+
+	const consumeSkipCollapseAnimation = useCallback(() => {
+		if (!skipNextCollapseAnimationRef.current) return false;
+		skipNextCollapseAnimationRef.current = false;
+		return true;
+	}, []);
+
+	useEffect(() => () => clearDragCollapseAttrs(false), [clearDragCollapseAttrs]);
+
+	return { setDragCollapsed, prepareCommitCollapse, clearPanelCollapsedAttrs, consumeSkipCollapseAnimation, clearRestoringAttrs, clearDragCollapseAttrs, advanceRestore };
+}
+
+/** Both the panel curtain and the shell's grid track must finish before the
+ * drag width can be restored. A cancelled transition may never emit its end
+ * event, so allow 100ms beyond the 220ms animation before settling it. */
+export function useSidebarCollapse(restoreWidth: () => void) {
+	const [isCollapsing, setIsCollapsing] = useState(false);
+	const ended = useRef({ panel: false, chatTrack: false });
+	const finishCollapse = useCallback(() => {
+		setIsCollapsing(false);
+		restoreWidth();
+	}, [restoreWidth]);
+	const startCollapse = useCallback(() => {
+		if (isReducedMotionPreferred()) {
+			finishCollapse();
+			return;
+		}
+		ended.current = { panel: false, chatTrack: false };
+		setIsCollapsing(true);
+	}, [finishCollapse]);
+	const handleCollapseTransitionEnd = useCallback((part: "panel" | "chatTrack") => {
+		if (!isCollapsing) return;
+		ended.current[part] = true;
+		if (ended.current.panel && ended.current.chatTrack) finishCollapse();
+	}, [finishCollapse, isCollapsing]);
+	useEffect(() => {
+		if (!isCollapsing) return;
+		const timer = window.setTimeout(finishCollapse, 320);
+		return () => window.clearTimeout(timer);
+	}, [finishCollapse, isCollapsing]);
+	return { isCollapsing, startCollapse, finishCollapse, handleCollapseTransitionEnd };
+}
 
 /** Delayed open/close shared by the collapsed rail preview and its panel. */
 export function useSidebarPreview(

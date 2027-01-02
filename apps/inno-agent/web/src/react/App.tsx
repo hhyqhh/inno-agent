@@ -21,6 +21,7 @@ import { hasNotebookUnsavedChanges, useNotebookStore } from "../stores/notebook-
 import { useUnsavedChangesGuard } from "./hooks.js";
 import type { SearchResult } from "../../../src/shared/search.js";
 import { ChatCenter } from "./ChatCenter.js";
+import { WelcomeIntroContext } from "./chat/ChatWelcome.js";
 import { DesktopBtwControl, DesktopTerminalControl } from "./DesktopWindowControls.js";
 import { ScheduledRunBanner } from "./chat/ScheduledRunBanner.js";
 import type { ConversationSearchTarget } from "./chat/chat-scroll.js";
@@ -607,13 +608,13 @@ function MainApp() {
 	const layoutWorkspaceMode = chatVisible ? app.workspaceMode : "collapsed";
 	const workspaceSurface = useWorkspaceStore((s) => (!isDesktopWindow ? s.activeSurface : "preview"));
 	const browserFullscreen = !workbenchLayout && layoutWorkspaceMode === "full";
-	// Leaving during startup consumes the one-shot intro. Keep this as a ref so
-	// the navigation itself does not add a cascading state update.
-	const initialChatRef = useRef(chatVisible);
-	if (!chatVisible) initialChatRef.current = false;
+	// Keep navigation out of ChatCenter's props. Only the mounted welcome
+	// screen consumes the visibility change, leaving the composer intact.
 	const chatElement = useMemo(() => (
-		<ChatCenter onPreviewFile={openFilePreview} desktopHeaderHost={workbenchLayout ? desktopHeaderHost : undefined} searchTarget={searchTarget} onSearchTargetHandled={clearSearchTarget} introReady={startupRevealed && initialChatRef.current} />
-	), [chatVisible, openFilePreview, workbenchLayout, desktopHeaderHost, searchTarget, clearSearchTarget, startupRevealed]);
+		<WelcomeIntroContext.Provider value={startupRevealed && chatVisible && !hasOpenConversation}>
+			<ChatCenter onPreviewFile={openFilePreview} desktopHeaderHost={workbenchLayout ? desktopHeaderHost : undefined} searchTarget={searchTarget} onSearchTargetHandled={clearSearchTarget} />
+		</WelcomeIntroContext.Provider>
+	), [openFilePreview, workbenchLayout, desktopHeaderHost, searchTarget, clearSearchTarget, startupRevealed, chatVisible, hasOpenConversation]);
 	const workspaceTabsElement = useMemo(() => (
 		workbenchLayout ? <WorkspacePreviewTabs resizing={workspaceResizing || sidebarResizing} /> : undefined
 	), [workbenchLayout, workspaceResizing, sidebarResizing]);

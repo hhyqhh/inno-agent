@@ -25,10 +25,10 @@ let idlePreloadScheduled = false;
  * Trigger a best-effort dynamic import for a lazy page/overlay chunk so that
  * switching to it later does not pause on Suspense.
  */
-function preloadModuleChunk(id: PreloadableModuleId): void {
+function preloadModuleChunk(id: PreloadableModuleId): Promise<unknown> | undefined {
 	if (preloadedModules.has(id)) return;
 	preloadedModules.add(id);
-	void MODULE_LOADERS[id]().catch(() => {
+	return MODULE_LOADERS[id]().catch(() => {
 		// Allow a future attempt to retry if the transient chunk fetch failed.
 		preloadedModules.delete(id);
 	});
@@ -39,7 +39,7 @@ function preloadModuleChunk(id: PreloadableModuleId): void {
  * hovers or focuses its navigation trigger.
  */
 export function prefetchPage(page: FeaturePageId): void {
-	preloadModuleChunk(page);
+	void preloadModuleChunk(page);
 	switch (page) {
 		case "notebook": {
 			const notebook = useNotebookStore.getState();
@@ -87,44 +87,54 @@ export function scheduleIdlePagePreload(): () => void {
 	if (idlePreloadScheduled || typeof window === "undefined") return () => {};
 	idlePreloadScheduled = true;
 
-	const targets: PreloadableModuleId[] = [
-		"notebook",
-		"skills",
-		"plugins",
-		"learner",
-		"jobs",
-		"settings",
-		"search",
-	];
+	const targets = Object.keys(MODULE_LOADERS) as PreloadableModuleId[];
 	let cancelled = false;
 	let idleHandle: number | null = null;
 	let timerHandle: number | null = null;
-
-	const run = () => {
-		if (cancelled) return;
-		for (const id of targets) {
-			preloadModuleChunk(id);
-		}
-	};
 
 	const win = window as Window & {
 		requestIdleCallback?: (cb: () => void, opts?: { timeout?: number }) => number;
 		cancelIdleCallback?: (id: number) => void;
 	};
 
-	if (typeof win.requestIdleCallback === "function") {
-		idleHandle = win.requestIdleCallback(run, { timeout: 2000 });
-	} else {
-		timerHandle = window.setTimeout(run, 400);
+	function scheduleNext() {
+		if (cancelled) return;
+		// Hover/focus may have warmed a later page while the previous import
+		// was in flight. Only queue pages that still need work.
+		while (targets.length && preloadedModules.has(targets[0]!)) targets.shift();
+		if (!targets.length) {
+			cancel();
+			return;
+		}
+		if (typeof win.requestIdleCallback === "function") {
+			idleHandle = win.requestIdleCallback(run, { timeout: 2000 });
+		} else {
+			timerHandle = window.setTimeout(run, 400);
+		}
 	}
 
-	return () => {
+	async function run() {
+		if (cancelled) return;
+		idleHandle = null;
+		timerHandle = null;
+		// Import also evaluates the module. Wait for it to finish before asking
+		// for a new idle slot so large chunks cannot all land in the same frame.
+		await preloadModuleChunk(targets.shift()!);
+		scheduleNext();
+	}
+
+	function cancel() {
+		if (cancelled) return;
 		cancelled = true;
+		idlePreloadScheduled = false;
 		if (idleHandle !== null && typeof win.cancelIdleCallback === "function") {
 			win.cancelIdleCallback(idleHandle);
 		}
 		if (timerHandle !== null) {
 			window.clearTimeout(timerHandle);
 		}
-	};
+	}
+
+	scheduleNext();
+	return cancel;
 }

@@ -2,6 +2,7 @@ import { act, cleanup, render, renderHook } from "@testing-library/react";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { flushSharedResizeCallbacks, isLiveLayoutResizing, subscribeLiveLayoutResizeEnd, observePanelPosition, useHorizontalOverflow, useTitleMarquee, useUnsavedChangesGuard } from "./hooks.js";
 import { hasNotebookUnsavedChanges, useNotebookStore } from "../stores/notebook-store.js";
+import { SessionTitleOverflowText } from "./sidebar/SessionTitleOverflowText.js";
 
 it("protects a Wiki draft or pending save across views and releases the guard on cleanup", () => {
 	const initial = useNotebookStore.getInitialState();
@@ -50,9 +51,9 @@ class MockResizeObserver {
 		this.observed.clear();
 	}
 
-	trigger(target: Element) {
+	trigger(target: Element, width = 0) {
 		if (!this.observed.has(target)) return;
-		this.cb([{ target } as ResizeObserverEntry], this as unknown as ResizeObserver);
+		this.cb([{ target, contentRect: { width } } as ResizeObserverEntry], this as unknown as ResizeObserver);
 	}
 }
 
@@ -182,6 +183,35 @@ describe("useTitleMarquee & useHorizontalOverflow", () => {
 			for (const observer of MockResizeObserver.instances) observer.trigger(preview);
 		});
 		expect(preview.getAttribute("data-overflowing")).toBe("true");
+	});
+
+	it("updates the session fade in both drag directions without remeasuring layout or waiting for release", () => {
+		const { container } = render(<SessionTitleOverflowText text="制作鸡兔同笼概念展示交互页面" weightClass="font-normal" />);
+		const title = container.querySelector<HTMLElement>(".inno-sidebar-title")!;
+		const original = container.querySelector<HTMLElement>('[data-session-title-copy="original"]')!;
+		const resize = (target: Element, width: number) => act(() => {
+			for (const observer of MockResizeObserver.instances) observer.trigger(target, width);
+		});
+		const viewportRead = vi.spyOn(title, "getBoundingClientRect");
+		const textRead = vi.spyOn(original, "getBoundingClientRect");
+		document.body.classList.add("inno-ui-resizing-columns");
+		try {
+			resize(title, 210);
+			resize(original, 180);
+			expect(title.classList.contains("inno-session-overflow-fade")).toBe(false);
+			resize(title, 179);
+			expect(title.classList.contains("inno-session-overflow-fade")).toBe(true);
+			resize(title, 179.5);
+			expect(title.classList.contains("inno-session-overflow-fade")).toBe(false);
+			resize(original, 190);
+			expect(title.classList.contains("inno-session-overflow-fade")).toBe(true);
+			expect(viewportRead).not.toHaveBeenCalled();
+			expect(textRead).not.toHaveBeenCalled();
+		} finally {
+			document.body.classList.remove("inno-ui-resizing-columns");
+			viewportRead.mockRestore();
+			textRead.mockRestore();
+		}
 	});
 
 	it("treats window resizing attributes as active live layout resizing", () => {

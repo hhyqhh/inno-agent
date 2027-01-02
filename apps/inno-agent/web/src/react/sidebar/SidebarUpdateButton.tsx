@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 import { ArrowDownToLine, ArrowUpCircle, RotateCw } from "lucide-react";
 import { useAppStore } from "../../stores/app-store.js";
 import { useUpdateStore } from "../../stores/update-store.js";
-import { Button, ConfirmCard, Dialog, IconButton, pushNotice, Tooltip } from "../ui/index.js";
+import { Button, ConfirmCard, Dialog, IconButton, PromptButton, pushNotice, Tooltip } from "../ui/index.js";
 
 const RING_RADIUS = 15;
 const RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS;
@@ -148,7 +148,6 @@ export function SidebarUpdateButton({ compact = false }: { compact?: boolean }) 
 					onClose={() => setConfirmOpen(false)}
 				>
 					<ConfirmCard
-						icon={<RotateCw size={18} className="shrink-0 text-inno-success" aria-hidden="true" />}
 						title={t("settings.update.installConfirmTitle", "重启并安装更新")}
 						description={t(
 							"settings.update.installConfirmDesc",
@@ -157,10 +156,8 @@ export function SidebarUpdateButton({ compact = false }: { compact?: boolean }) 
 						)}
 						actions={
 							<>
-								<Button
+								<PromptButton
 									variant="ghost"
-									size="sm"
-									shape="pill"
 									className="mr-auto"
 									onClick={() => {
 										setConfirmOpen(false);
@@ -168,13 +165,13 @@ export function SidebarUpdateButton({ compact = false }: { compact?: boolean }) 
 									}}
 								>
 									{t("settings.update.viewDetails", "查看详情")}
-								</Button>
-								<Button variant="secondary" size="sm" shape="pill" onClick={() => setConfirmOpen(false)}>
+								</PromptButton>
+								<PromptButton variant="secondary" onClick={() => setConfirmOpen(false)}>
 									{t("settings.update.later", "稍后")}
-								</Button>
-								<Button variant="primary" size="sm" shape="pill" onClick={() => void handleConfirmInstall()}>
+								</PromptButton>
+								<PromptButton variant="primary" onClick={() => void handleConfirmInstall()}>
 									{t("settings.update.installNow", "重启并安装")}
-								</Button>
+								</PromptButton>
 							</>
 						}
 					/>

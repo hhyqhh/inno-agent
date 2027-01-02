@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { observeSharedResize } from "../hooks.js";
+import { useHorizontalOverflow } from "../hooks.js";
 import { isReducedMotionPreferred, subscribeReducedMotionChange } from "../../utils/reduce-motion.js";
 
 // Reference ZCode's TaskTitleOverflowText: 24px right-edge fade when idle,
@@ -19,52 +19,15 @@ function createMaskKeyframe(maskImage: string, offset: number): Keyframe {
 }
 
 export function SessionTitleOverflowText({ text, weightClass }: { text: string; weightClass: string }) {
-	const textRef = useRef<HTMLDivElement>(null);
-	const originalTextRef = useRef<HTMLSpanElement>(null);
+	const { ref: textRef, measureRef: originalTextRef, overflowing: isOverflowing, overflowWidth } =
+		useHorizontalOverflow<HTMLDivElement>(text, weightClass);
 	const marqueeTrackRef = useRef<HTMLSpanElement>(null);
-	const [overflowState, setOverflowState] = useState({
-		distance: 0,
-		duration: TITLE_MARQUEE_MIN_DURATION_SECONDS,
-		isOverflowing: false,
-	});
+	const distance = overflowWidth + TITLE_MARQUEE_GAP_PX;
+	const duration = Math.max(TITLE_MARQUEE_MIN_DURATION_SECONDS, distance / TITLE_MARQUEE_PIXELS_PER_SECOND);
 	// Mount the duplicate track copy only while the marquee animation is running;
 	// keeping it mounted when idle exposes a repeated title whenever the sidebar
 	// widens before ResizeObserver clears isOverflowing (and adds needless DOM nodes).
 	const [isMarqueeActive, setIsMarqueeActive] = useState(false);
-	const { distance, duration, isOverflowing } = overflowState;
-
-	useEffect(() => {
-		const textElement = textRef.current;
-		const originalTextElement = originalTextRef.current;
-		if (!textElement || !originalTextElement) return;
-
-		const updateOverflow = () => {
-			// Measure the single original copy (subpixel with integer fallback for jsdom)
-			// so mounting the duplicate track copy never inflates scrollWidth.
-			const viewportWidth = textElement.getBoundingClientRect().width || textElement.clientWidth;
-			const contentWidth = originalTextElement.getBoundingClientRect().width || originalTextElement.scrollWidth;
-			const nextIsOverflowing = contentWidth - viewportWidth > 0.5;
-			const nextDistance = nextIsOverflowing ? contentWidth + TITLE_MARQUEE_GAP_PX : 0;
-			const nextDuration = nextIsOverflowing
-				? Math.max(TITLE_MARQUEE_MIN_DURATION_SECONDS, nextDistance / TITLE_MARQUEE_PIXELS_PER_SECOND)
-				: TITLE_MARQUEE_MIN_DURATION_SECONDS;
-			setOverflowState((current) =>
-				current.isOverflowing === nextIsOverflowing
-					&& current.distance === nextDistance
-					&& current.duration === nextDuration
-					? current
-					: { distance: nextDistance, duration: nextDuration, isOverflowing: nextIsOverflowing },
-			);
-		};
-
-		updateOverflow();
-		const unobserveViewport = observeSharedResize(textElement, updateOverflow);
-		const unobserveOriginal = observeSharedResize(originalTextElement, updateOverflow);
-		return () => {
-			unobserveViewport();
-			unobserveOriginal();
-		};
-	}, [text, weightClass]);
 
 	useEffect(() => {
 		const textElement = textRef.current;
@@ -151,7 +114,7 @@ export function SessionTitleOverflowText({ text, weightClass }: { text: string; 
 			unsubscribeMotion();
 			stopMarquee();
 		};
-	}, [distance, duration, isOverflowing]);
+	}, [distance, duration, isOverflowing, textRef]);
 
 	return (
 		<div

@@ -49,7 +49,7 @@ import { revealConversationForSession } from "../stores/workspace-surface.js";
 import type { WorkspaceMeta } from "../api/workspaces.js";
 import { triggerDownload } from "../api/workspace.js";
 import { exportSessionShowcase, type SessionMeta } from "../api/sessions.js";
-import { usePreviewExit, useSidebarPreview, useSidebarPreviewTriggers, type PreviewSource } from "./use-sidebar-preview.js";
+import { usePreviewExit, useSidebarCollapse, useSidebarDragCollapse, useSidebarPreview, useSidebarPreviewTriggers, type PreviewSource } from "./use-sidebar-preview.js";
 import { DesktopWorkbench } from "./DesktopWorkbench.js";
 import {
 	SESSIONS_PAGE_SIZE,
@@ -188,17 +188,25 @@ export const SessionSidebar = memo(function SessionSidebar({ collapsed, overlayO
 	const desktopRailRef = useRef<HTMLElement>(null);
 	const desktopPanelRef = useRef<HTMLElement>(null);
 	const notebookPanelRef = useRef<HTMLElement>(null);
+	const chatShellRef = useRef<HTMLDivElement>(null);
 	const sidebarResizingRef = useRef(false);
 	const needsSidebarWidthRestoreRef = useRef(false);
 	const previousCollapsed = useRef(collapsed);
 	const previousPage = useRef(page);
 	const previousWorkspaceMode = useRef(layout.workspaceMode);
 	const previousPreviewOpenRef = useRef(false);
-	const lastPreviewOpenAtRef = useRef(0);
+	const lastPreviewOpenAtRef = useRef(Number.NEGATIVE_INFINITY);
 	const sidebarGridTimerRef = useRef<number | null>(null);
-	const collapseTransitionEndsRef = useRef({ panel: false, chatTrack: false });
 	const hasPinnedSidebar = page === "chat" || page === "notebook";
-	const [isCollapsing, setIsCollapsing] = useState(false);
+	const dragCollapse = useSidebarDragCollapse(desktopPanelRef, notebookPanelRef, desktopRailRef, chatShellRef);
+	const previewSidebarWidth = useCallback((width: number) => { applySidebarContentWidth((desktopPanelRef.current ?? notebookPanelRef.current ?? desktopRailRef.current)?.closest<HTMLElement>(".app-layout"), width); }, []);
+	const restoreSidebarWidth = useCallback(() => {
+		dragCollapse.clearPanelCollapsedAttrs();
+		if (!needsSidebarWidthRestoreRef.current) return;
+		needsSidebarWidthRestoreRef.current = false;
+		previewSidebarWidth(useAppStore.getState().sidebarWidth);
+	}, [dragCollapse.clearPanelCollapsedAttrs, previewSidebarWidth]);
+	const { isCollapsing: collapseRunning, startCollapse, finishCollapse, handleCollapseTransitionEnd } = useSidebarCollapse(restoreSidebarWidth);
 	const [isExpanding, setIsExpanding] = useState(false);
 	const expandTimerRef = useRef<number | null>(null);
 	const [isSidebarGridTransitioning, setIsSidebarGridTransitioning] = useState(false);
@@ -207,6 +215,9 @@ export const SessionSidebar = memo(function SessionSidebar({ collapsed, overlayO
 		&& previousPage.current === page
 		&& collapsed !== previousCollapsed.current
 		&& layout.workspaceMode === previousWorkspaceMode.current;
+	// Keep the list visible on the commit before the collapse effect starts.
+	// Flipping inert off again before paint still invalidates every session row.
+	const isCollapsing = collapsed && (collapseRunning || startingSidebarGridTransition);
 	const [suppressSidebarFade, setSuppressSidebarFade] = useState(false);
 
 	useEffect(() => {
@@ -283,6 +294,7 @@ export const SessionSidebar = memo(function SessionSidebar({ collapsed, overlayO
 	}, [onResizingChange, preview.cancelClose]);
 	const finishSidebarResize = useCallback((point: ResizePoint | null) => {
 		sidebarResizingRef.current = false;
+		dragCollapse.clearRestoringAttrs();
 		onResizingChange?.(false);
 		if (!point) return;
 		const containsPointer = [desktopPanelRef.current, notebookPanelRef.current, desktopRailRef.current].some((element) => {
@@ -290,26 +302,17 @@ export const SessionSidebar = memo(function SessionSidebar({ collapsed, overlayO
 			return rect && point.clientX >= rect.left && point.clientX <= rect.right && point.clientY >= rect.top && point.clientY <= rect.bottom;
 		});
 		if (!containsPointer) preview.schedulePointerClose();
-	}, [onResizingChange, preview.schedulePointerClose]);
-	const previewSidebarWidth = useCallback((width: number) => { applySidebarContentWidth((desktopPanelRef.current ?? notebookPanelRef.current ?? desktopRailRef.current)?.closest<HTMLElement>(".app-layout"), width); }, []);
+	}, [dragCollapse.clearRestoringAttrs, onResizingChange, preview.schedulePointerClose]);
 	const commitSidebarWidth = useCallback((width: number) => { useAppStore.getState().setSidebarWidth(width); }, []);
 	const collapseSidebarFromResize = useCallback((isPreviewPanel: boolean) => {
 		needsSidebarWidthRestoreRef.current = true;
-		if (overlayOpen) onDismissOverlay?.(); else if (isPreviewPanel) preview.closePreview(); else useAppStore.getState().setSidebarCollapsed(true);
-	}, [onDismissOverlay, overlayOpen, preview.closePreview]);
+		dragCollapse.prepareCommitCollapse(overlayOpen || isPreviewPanel);
+		if (overlayOpen) { onDismissOverlay?.(); restoreSidebarWidth(); } else if (isPreviewPanel) preview.closePreview(); else useAppStore.getState().setSidebarCollapsed(true);
+	}, [dragCollapse.prepareCommitCollapse, onDismissOverlay, overlayOpen, preview.closePreview, restoreSidebarWidth]);
 	const handleExpandAnimationEnd = useCallback(() => {
 		if (expandTimerRef.current !== null) { window.clearTimeout(expandTimerRef.current); expandTimerRef.current = null; }
 		setIsExpanding(false);
 	}, []);
-	const handleCollapseTransitionEnd = useCallback((part: "panel" | "chatTrack") => {
-		if (!collapsed || !isCollapsing || !hasPinnedSidebar) return;
-		const ended = { ...collapseTransitionEndsRef.current, [part]: true };
-		collapseTransitionEndsRef.current = ended;
-		if (ended.panel && ended.chatTrack) {
-			setIsCollapsing(false);
-			if (needsSidebarWidthRestoreRef.current) { needsSidebarWidthRestoreRef.current = false; previewSidebarWidth(useAppStore.getState().sidebarWidth); }
-		}
-	}, [collapsed, hasPinnedSidebar, isCollapsing, previewSidebarWidth]);
 
 	useLayoutEffect(() => {
 		const wasCollapsed = previousCollapsed.current;
@@ -344,35 +347,27 @@ export const SessionSidebar = memo(function SessionSidebar({ collapsed, overlayO
 			setSuppressSidebarFade(collapsed && !preview.previewOpen);
 		}
 		if (workbenchSidebar && collapsed && !wasCollapsed && hasPinnedSidebar) {
-			collapseTransitionEndsRef.current = { panel: false, chatTrack: false };
-			setIsCollapsing(true);
+			if (dragCollapse.consumeSkipCollapseAnimation()) {
+				finishCollapse();
+				if (sidebarGridTimerRef.current !== null) { window.clearTimeout(sidebarGridTimerRef.current); sidebarGridTimerRef.current = null; }
+				setIsSidebarGridTransitioning(false);
+			} else startCollapse();
 			setIsExpanding(false);
-			if (expandTimerRef.current !== null) {
-				window.clearTimeout(expandTimerRef.current);
-				expandTimerRef.current = null;
-			}
+			if (expandTimerRef.current !== null) { window.clearTimeout(expandTimerRef.current); expandTimerRef.current = null; }
 			setSuppressSidebarFade(true);
 		} else {
-			collapseTransitionEndsRef.current = { panel: false, chatTrack: false };
-			setIsCollapsing(false);
+			finishCollapse();
 			if (!collapsed && wasCollapsed && samePinnedPage && workbenchSidebar && !wasPreviewOpen) {
 				if (expandTimerRef.current !== null) window.clearTimeout(expandTimerRef.current);
 				setIsExpanding(true);
-				expandTimerRef.current = window.setTimeout(() => {
-					expandTimerRef.current = null;
-					setIsExpanding(false);
-				}, 260);
+				expandTimerRef.current = window.setTimeout(() => { expandTimerRef.current = null; setIsExpanding(false); }, 260);
 			} else if (collapsed || !hasPinnedSidebar || wasPreviewOpen) {
-				if (expandTimerRef.current !== null) {
-					window.clearTimeout(expandTimerRef.current);
-					expandTimerRef.current = null;
-				}
+				if (expandTimerRef.current !== null) { window.clearTimeout(expandTimerRef.current); expandTimerRef.current = null; }
 				setIsExpanding(false);
 			}
 			if (!collapsed || !hasPinnedSidebar) setSuppressSidebarFade(false);
-			if (needsSidebarWidthRestoreRef.current) { needsSidebarWidthRestoreRef.current = false; previewSidebarWidth(useAppStore.getState().sidebarWidth); }
 		}
-	}, [collapsed, hasPinnedSidebar, layout.workspaceMode, page, preview.previewOpen, previewSidebarWidth, workbenchSidebar]);
+	}, [collapsed, dragCollapse.consumeSkipCollapseAnimation, hasPinnedSidebar, layout.workspaceMode, page, preview.previewOpen, startCollapse, finishCollapse, workbenchSidebar]);
 
 	useEffect(() => {
 		if (preview.previewOpen) setSuppressSidebarFade(false);
@@ -629,6 +624,7 @@ export const SessionSidebar = memo(function SessionSidebar({ collapsed, overlayO
 
 	const workbenchContent = chatContent || notebookContent ? (
 		<div
+			ref={chatShellRef}
 			hidden={page !== "chat" && !notebookContent}
 			className={`inno-desktop-chat-shell inno-desktop-panel-surface ${collapsed ? "is-collapsed" : "is-expanded"}${isSidebarGridTransitioning || startingSidebarGridTransition ? " is-sidebar-grid-transitioning" : ""}`}
 			onTransitionEnd={(event) => {
@@ -771,7 +767,6 @@ export const SessionSidebar = memo(function SessionSidebar({ collapsed, overlayO
 					groups={groupState.groups}
 					allWorkspaceGroups={groupState.allWorkspaceGroups}
 					recentSessions={groupState.recentSessions}
-					recentVisibleSessions={groupState.recentVisibleSessions}
 					recentVisibleCount={groupState.recentVisibleCount}
 					flatSessions={groupState.flatSessions}
 					flatCollapsed={groupState.flatCollapsed}
@@ -880,6 +875,8 @@ export const SessionSidebar = memo(function SessionSidebar({ collapsed, overlayO
 							max={getMaximumChatSidebarWidth}
 							onValueChange={previewSidebarWidth}
 							onValueCommit={commitSidebarWidth}
+							onCollapsePreviewChange={(next) => dragCollapse.setDragCollapsed(next, desktopPanelRef.current, chatPanelPreview)}
+							onRestoreMove={dragCollapse.advanceRestore}
 							onCollapse={() => collapseSidebarFromResize(chatPanelPreview)}
 							onResizeStart={startSidebarResize}
 							onResizeEnd={finishSidebarResize}
@@ -919,6 +916,8 @@ export const SessionSidebar = memo(function SessionSidebar({ collapsed, overlayO
 								max={maximumNotebookSidebarWidth}
 								onValueChange={previewSidebarWidth}
 								onValueCommit={commitSidebarWidth}
+								onCollapsePreviewChange={(next) => dragCollapse.setDragCollapsed(next, notebookPanelRef.current, notebookPanelPreview)}
+								onRestoreMove={dragCollapse.advanceRestore}
 								onCollapse={() => collapseSidebarFromResize(notebookPanelPreview)}
 								onResizeStart={startSidebarResize}
 								onResizeEnd={finishSidebarResize}

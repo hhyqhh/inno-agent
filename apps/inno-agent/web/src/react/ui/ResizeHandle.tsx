@@ -4,8 +4,30 @@ import { Separator } from "./Separator.js";
 
 export interface ResizePoint { clientX: number; clientY: number }
 
-/** Over-drag distance past a panel's minimum size that immediately collapses it. */
+/** Over-drag distance past a panel's minimum size that collapses it while dragging. */
 export const RESIZE_COLLAPSE_THRESHOLD = 100;
+
+/** Outward pull-back buffer required to un-collapse after snapping shut so
+ * minor pointer jitter on release does not accidentally undo a collapse. */
+export const RESIZE_COLLAPSE_HYSTERESIS = 20;
+
+/** Track the turning point for one gesture. After deep overshoot, requiring
+ * a return all the way to the original threshold creates a large dead zone.
+ * Move the hysteresis band with the pointer until it reaches that threshold. */
+export function createDragCollapseTracker() {
+	let edge = Infinity;
+	return (raw: number, min: number, armed: boolean, threshold = RESIZE_COLLAPSE_THRESHOLD) => {
+		const limit = min - threshold;
+		const buffer = Math.min(RESIZE_COLLAPSE_HYSTERESIS, Math.floor(threshold / 2));
+		edge = Math.min(edge, limit);
+		if (armed ? raw < edge + buffer : raw <= edge) {
+			edge = Math.min(edge, raw);
+			return true;
+		}
+		edge = Math.min(limit, Math.max(edge, raw - buffer));
+		return false;
+	};
+}
 
 interface ResizeHandleProps {
 	axis?: "x" | "y";
@@ -16,6 +38,9 @@ interface ResizeHandleProps {
 	onValueCommit?: (value: number) => void;
 	collapseThreshold?: number;
 	onCollapse?: () => void;
+	onCollapsePreviewChange?: (collapsed: boolean) => void;
+	/** A restoring panel needs the unclamped position below its minimum. */
+	onRestoreMove?: (requested: number, min: number) => void;
 	onResizeStart?: () => void;
 	onResizeEnd?: (point: ResizePoint | null) => void;
 	"aria-label": string;
@@ -29,7 +54,7 @@ export function ResizeHandle(props: ResizeHandleProps) {
 	const axis = props.axis ?? "x";
 	const current = useRef(props);
 	current.current = props;
-	const start = useRef<{ pointerId: number; coordinate: number; value: number; lastValue: number; element: HTMLElement } | null>(null);
+	const start = useRef<{ pointerId: number; coordinate: number; value: number; lastValue: number; collapseArmed: boolean; element: HTMLElement } | null>(null);
 	const [resizing, setResizing] = useState(false);
 	const clamp = (value: number) => Math.max(current.current.min, Math.min(resolveMax(current.current.max), Math.round(value)));
 
@@ -37,27 +62,31 @@ export function ResizeHandle(props: ResizeHandleProps) {
 		if (!resizing) return;
 		let frame = 0;
 		let latestCoordinate = 0;
+		const resolveDragCollapseArmed = createDragCollapseTracker();
 		const bodyClass = axis === "y" ? "inno-ui-resizing-rows" : "inno-ui-resizing-columns";
 		const coordinate = (point: ResizePoint) => axis === "y" ? point.clientY : point.clientX;
 		const applyMove = (position: number) => {
 			frame = 0;
 			if (!start.current) return;
 			const rawValue = start.current.value + position - start.current.coordinate;
-			const collapseThreshold = current.current.collapseThreshold ?? RESIZE_COLLAPSE_THRESHOLD;
-			if (current.current.onCollapse && rawValue <= current.current.min - collapseThreshold) {
-				const initial = start.current;
-				start.current = null;
-				if (initial.element.hasPointerCapture?.(initial.pointerId)) initial.element.releasePointerCapture(initial.pointerId);
-				// Remove the body resize class BEFORE triggering onCollapse so CSS
-				// collapse transitions are not swallowed by `transition: none !important`.
-				document.body.classList.remove(bodyClass);
-				// Keep the panel at its clamped minimum width while collapsing so it
-				// does not flash back to its pre-drag width during the exit transition;
-				// the owner restores the saved width once collapsed or on reopen.
-				setResizing(false);
-				current.current.onResizeEnd?.(null);
-				current.current.onCollapse();
-				return;
+			if (current.current.onCollapse) {
+				const collapseThreshold = current.current.collapseThreshold ?? RESIZE_COLLAPSE_THRESHOLD;
+				const nextCollapseArmed = resolveDragCollapseArmed(rawValue, current.current.min, start.current.collapseArmed, collapseThreshold);
+				if (nextCollapseArmed !== start.current.collapseArmed) {
+					start.current.collapseArmed = nextCollapseArmed;
+					if (nextCollapseArmed) {
+						// Clamp to minimum width before hiding so any collapse animation
+						// starts from the minimum boundary rather than a stale wide width.
+						const minValue = clamp(rawValue);
+						if (start.current.lastValue !== minValue) {
+							start.current.lastValue = minValue;
+							current.current.onValueChange(minValue);
+						}
+					}
+					current.current.onCollapsePreviewChange?.(nextCollapseArmed);
+				}
+				if (nextCollapseArmed) return;
+				current.current.onRestoreMove?.(rawValue, current.current.min);
 			}
 			const value = clamp(rawValue);
 			start.current.lastValue = value;
@@ -88,6 +117,19 @@ export function ResizeHandle(props: ResizeHandleProps) {
 			if (!initial) return;
 			start.current = null;
 			if (initial.element.hasPointerCapture?.(initial.pointerId)) initial.element.releasePointerCapture(initial.pointerId);
+			if (!cancel && initial.collapseArmed && current.current.onCollapse) {
+				// Remove the body resize class BEFORE triggering onCollapse so CSS
+				// collapse transitions are not swallowed by `transition: none !important`.
+				document.body.classList.remove(bodyClass);
+				// Keep the panel at its clamped minimum width while collapsing so it
+				// does not flash back to its pre-drag width during the exit transition;
+				// the owner restores the saved width once collapsed or on reopen.
+				setResizing(false);
+				current.current.onResizeEnd?.(null);
+				current.current.onCollapse();
+				return;
+			}
+			if (initial.collapseArmed) current.current.onCollapsePreviewChange?.(false);
 			if (cancel) current.current.onValueChange(initial.value);
 			else if (initial.lastValue !== initial.value) current.current.onValueCommit?.(initial.lastValue);
 			setResizing(false);
@@ -142,6 +184,7 @@ export function ResizeHandle(props: ResizeHandleProps) {
 			window.removeEventListener("blur", blur);
 			window.removeEventListener("keydown", key);
 			if (start.current) {
+				if (start.current.collapseArmed) current.current.onCollapsePreviewChange?.(false);
 				current.current.onValueChange(start.current.value);
 				start.current = null;
 				current.current.onResizeEnd?.(null);
@@ -179,6 +222,7 @@ export function ResizeHandle(props: ResizeHandleProps) {
 					coordinate: axis === "y" ? event.clientY : event.clientX,
 					value: props.value,
 					lastValue: props.value,
+					collapseArmed: false,
 					element: event.currentTarget,
 				};
 				event.currentTarget.setPointerCapture?.(event.pointerId);

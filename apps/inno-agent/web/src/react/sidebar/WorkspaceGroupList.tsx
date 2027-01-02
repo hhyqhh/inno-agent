@@ -51,7 +51,6 @@ export interface WorkspaceGroupListProps {
 	groups: WsGroup[];
 	allWorkspaceGroups: WsGroup[];
 	recentSessions: SessionMeta[];
-	recentVisibleSessions: SessionMeta[];
 	recentVisibleCount: number;
 	flatSessions: SessionMeta[];
 	flatCollapsed: boolean;
@@ -93,6 +92,17 @@ export interface WorkspaceGroupListProps {
 	onCancelCustomSort: () => void;
 }
 
+// Collapsible owns the exit animation and unmount timing. Resolve row status
+// inside it so closed groups don't build cards on every queue or draft update.
+function GroupSessionRows({ sessions, visibleCount, showWorkspaceBadges, renderSession }: {
+	sessions: SessionMeta[];
+	visibleCount: number;
+	showWorkspaceBadges: boolean;
+	renderSession: WorkspaceGroupListProps["renderSession"];
+}) {
+	return sessions.slice(0, visibleCount).map((session) => renderSession(session, showWorkspaceBadges));
+}
+
 /**
  * Renders the sidebar's scrollable workspace-grouped view (pinned, projects,
  * recent, channels, archived) and flat sessions view with drag-and-drop sorting.
@@ -112,7 +122,6 @@ export function WorkspaceGroupList(props: WorkspaceGroupListProps) {
 		groups,
 		allWorkspaceGroups,
 		recentSessions,
-		recentVisibleSessions,
 		recentVisibleCount,
 		flatSessions,
 		flatCollapsed,
@@ -207,7 +216,7 @@ export function WorkspaceGroupList(props: WorkspaceGroupListProps) {
 				/>
 				<Collapsible open={!isGroupCollapsed} duration="ui">
 					<div className="inno-sidebar-group-sessions relative mt-0.5">
-						{group.sessions.slice(0, visibleCount).map((session) => renderSession(session, showWorkspaceBadges))}
+						<GroupSessionRows sessions={group.sessions} visibleCount={visibleCount} showWorkspaceBadges={showWorkspaceBadges} renderSession={renderSession} />
 					</div>
 					{group.sessions.length > SESSIONS_PAGE_SIZE ? (
 						<Button
@@ -283,7 +292,8 @@ export function WorkspaceGroupList(props: WorkspaceGroupListProps) {
 		</DropdownMenu>
 	);
 
-	const projectGroups = groups.filter((group) => group.section === "projects");
+	const showWorkspaces = sidebarListMode === "workspaces";
+	const projectGroups = showWorkspaces ? groups.filter((group) => group.section === "projects") : [];
 	const projectGroupsSortable = sidebarDndVisible && isCustomSorting && !workspaceFiltering && projectGroups.length > 1;
 	const pinnedGroupsSortable = sidebarDndVisible && !workspaceFiltering && pinnedGroups.length > 1;
 
@@ -327,7 +337,7 @@ export function WorkspaceGroupList(props: WorkspaceGroupListProps) {
 	);
 
 	const workspaceSections: Array<{ id: string; node: ReactNode }> = [];
-	if (pinnedGroups.length > 0) {
+	if (showWorkspaces && pinnedGroups.length > 0) {
 		workspaceSections.push({
 			id: "pinned",
 			node: (
@@ -399,7 +409,9 @@ export function WorkspaceGroupList(props: WorkspaceGroupListProps) {
 					</IconButton>
 				</div>
 				<Collapsible open={!recentSectionCollapsed} duration="modal">
-					<div className="mt-0.5">{recentVisibleSessions.map((session) => renderSession(session))}</div>
+					<div className="mt-0.5">
+						<GroupSessionRows sessions={recentSessions} visibleCount={recentVisibleCount} showWorkspaceBadges={false} renderSession={renderSession} />
+					</div>
 					{recentSessions.length > recentVisibleCount ? (
 						<button
 							type="button"
@@ -413,7 +425,7 @@ export function WorkspaceGroupList(props: WorkspaceGroupListProps) {
 			</section>
 		),
 	});
-	if (groups.some((group) => group.section === "channels")) {
+	if (showWorkspaces && groups.some((group) => group.section === "channels")) {
 		workspaceSections.push({
 			id: "channels",
 			node: (
@@ -428,7 +440,7 @@ export function WorkspaceGroupList(props: WorkspaceGroupListProps) {
 			),
 		});
 	}
-	if (groups.some((group) => group.section === "archived")) {
+	if (showWorkspaces && groups.some((group) => group.section === "archived")) {
 		workspaceSections.push({
 			id: "archived",
 			node: (
@@ -441,8 +453,8 @@ export function WorkspaceGroupList(props: WorkspaceGroupListProps) {
 
 	return (
 		<>
-			<div data-sidebar-list-view="workspaces" hidden={sidebarListMode !== "workspaces"}>
-				{workspaceSections.map((section, index) => (
+			<div data-sidebar-list-view="workspaces" hidden={!showWorkspaces}>
+				{showWorkspaces && workspaceSections.map((section, index) => (
 					<Fragment key={section.id}>
 						{index > 0 ? (
 							<div
@@ -453,7 +465,7 @@ export function WorkspaceGroupList(props: WorkspaceGroupListProps) {
 						{section.node}
 					</Fragment>
 				))}
-				{allWorkspaceGroups.length === 0 && recentSessions.length === 0 ? (
+				{showWorkspaces && allWorkspaceGroups.length === 0 && recentSessions.length === 0 ? (
 					<div className="inno-sidebar-text px-2 py-8 text-center text-inno-micro leading-[1.35] text-[var(--inno-text-subtle)]">
 						{workspaceFiltering ? t("sidebar.noMatch") : t("sidebar.noSessions")}
 					</div>
@@ -461,7 +473,7 @@ export function WorkspaceGroupList(props: WorkspaceGroupListProps) {
 			</div>
 			{hasOpenedFlatSessions ? (
 				<div data-sidebar-list-view="sessions" hidden={sidebarListMode !== "sessions"}>
-					{flatSessions.length === 0 && !groups.some((group) => group.section === "archived") ? (
+					{showWorkspaces ? null : flatSessions.length === 0 && !groups.some((group) => group.section === "archived") ? (
 						<div className="inno-sidebar-text px-2 py-8 text-center text-inno-micro leading-[1.35] text-[var(--inno-text-subtle)]">
 							{workspaceFiltering ? t("sidebar.noMatch") : t("sidebar.noSessions")}
 						</div>

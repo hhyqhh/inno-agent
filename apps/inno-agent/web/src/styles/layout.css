@@ -108,19 +108,21 @@ body[data-window-resizing], body[data-window-resizing] * {
 	z-index: 1;
 }
 
-.app-layout > :nth-child(1) {
+/* A positional selector under a toggled layout class invalidates the entire
+   workbench in Chromium. Target the sidebar directly at the same specificity. */
+.app-layout > [id="session-sidebar"] {
 	left: 0;
 	width: var(--sidebar-w);
 	overflow: hidden;
 	transition: width 220ms cubic-bezier(0.4, 0, 0.2, 1);
 }
 
-.app-layout--sidebar-collapsed > :nth-child(1) {
+.app-layout--sidebar-collapsed > [id="session-sidebar"] {
 	overflow: visible;
 	z-index: 3;
 }
 
-.app-layout--desktop > :nth-child(1) {
+.app-layout--desktop > [id="session-sidebar"] {
 	overflow: visible;
 	z-index: 3;
 }
@@ -160,8 +162,7 @@ body[data-window-resizing], body[data-window-resizing] * {
 .app-layout--desktop:not(.app-layout--chat):not(.app-layout--notebook) .inno-feature-page-scroll {
 	min-height: 0;
 	flex: 1 1 auto;
-	overflow-y: auto;
-	scrollbar-gutter: stable;
+	/* The inner page owns scrolling. A second gutter shifts centered content left. */
 }
 
 /* Full-bleed split-pane shell: the full-width toolbar owns the top edge with
@@ -420,11 +421,17 @@ body[data-window-resizing], body[data-window-resizing] * {
 .app-layout--desktop.app-layout--notebook .inno-desktop-sidebar-panel.is-pinned.is-visible.is-expanding,
 .app-layout--desktop.app-layout--chat .inno-desktop-sidebar-panel.is-pinned.is-visible.is-expanding {
 	animation: inno-sidebar-expand-reveal 220ms cubic-bezier(0.4, 0, 0.2, 1) backwards;
+	/* Promote only for the short reveal. Without this, the animated clip-path
+	   invalidates the full desktop surface on every frame while the chat track
+	   is moving alongside it. */
+	contain: paint;
+	will-change: clip-path, opacity;
 }
 
 .app-layout--desktop.app-layout--notebook .inno-desktop-sidebar-panel.is-pinned.is-visible.is-expanding > .inno-sidebar-scope,
 .app-layout--desktop.app-layout--chat .inno-desktop-sidebar-panel.is-pinned.is-visible.is-expanding > .inno-sidebar-scope {
 	animation: inno-sidebar-content-in 220ms cubic-bezier(0.4, 0, 0.2, 1) backwards;
+	will-change: transform;
 }
 
 /* On collapse, clip the sidebar strictly behind the retreating vertical cut
@@ -554,8 +561,8 @@ body[data-window-resizing], body[data-window-resizing] * {
 	width: auto;
 }
 
-.app-layout--desktop.app-layout--notebook > .inno-desktop-chat-shell.is-collapsed,
-.app-layout--desktop.app-layout--chat > .inno-desktop-chat-shell.is-collapsed {
+.app-layout--desktop.app-layout--notebook > .inno-desktop-chat-shell:is(.is-collapsed, .is-drag-collapsed),
+.app-layout--desktop.app-layout--chat > .inno-desktop-chat-shell:is(.is-collapsed, .is-drag-collapsed) {
 	grid-template-columns: 0 minmax(0, 1fr);
 }
 
@@ -570,7 +577,8 @@ body[data-window-resizing], body[data-window-resizing] * {
 }
 
 .app-layout--desktop.app-layout--chat > .inno-desktop-chat-shell.is-collapsed:not(.is-sidebar-grid-transitioning) .inno-desktop-workbench,
-.app-layout--desktop.app-layout--notebook > .inno-desktop-chat-shell.is-collapsed:not(.is-sidebar-grid-transitioning) .inno-desktop-notebook-content {
+.app-layout--desktop.app-layout--notebook > .inno-desktop-chat-shell.is-collapsed:not(.is-sidebar-grid-transitioning) .inno-desktop-notebook-content,
+.app-layout--desktop[data-sidebar-drag-collapsed] :is(.inno-desktop-workbench, .inno-desktop-notebook-content) {
 	border-left-color: transparent;
 }
 
@@ -631,6 +639,12 @@ body[data-window-resizing], body[data-window-resizing] * {
 	transition: opacity var(--inno-dur-fast) ease, visibility 0s linear var(--inno-dur-fast);
 }
 
+/* Only the parent grid and sidebar panel consume the moving sidebar width. */
+.inno-desktop-workbench, .inno-sidebar-view {
+	--sidebar-content-w: initial;
+	--sidebar-w: initial;
+}
+
 /* The conversation and preview share one outer surface. Only this internal
    splitter moves; the frame remains fixed while expanding or maximizing. */
 .inno-desktop-workbench {
@@ -671,7 +685,8 @@ body[data-window-resizing], body[data-window-resizing] * {
 		opacity var(--inno-dur-fast) ease, visibility 0s;
 }
 
-.app-layout--workspace-collapsed .inno-desktop-workbench > .workspace-panel--merged {
+:is(.app-layout--workspace-collapsed, [data-workspace-drag-collapsed]) .inno-desktop-workbench > .workspace-panel--merged,
+[data-workspace-drag-collapsed] .workspace-panel {
 	width: 0;
 	overflow: hidden;
 	border-left-color: transparent;
@@ -836,7 +851,7 @@ body[data-window-resizing], body[data-window-resizing] * {
 	--sidebar-w: 0px;
 }
 
-.app-layout--desktop.app-layout--sidebar-collapsed {
+.app-layout--desktop:is(.app-layout--sidebar-collapsed, [data-sidebar-drag-collapsed]) {
 	--sidebar-w: var(--sidebar-rail-w);
 }
 
@@ -864,7 +879,7 @@ body[data-window-resizing], body[data-window-resizing] * {
 	--sidebar-w: 264px;
 }
 
-.app-layout--desktop.app-layout--workspace-full.app-layout--sidebar-expanded {
+.app-layout--desktop.app-layout--workspace-full.app-layout--sidebar-expanded:not([data-sidebar-drag-collapsed]) {
 	--sidebar-w: calc(var(--sidebar-rail-w) + var(--sidebar-content-w));
 }
 
@@ -967,7 +982,7 @@ body[data-window-resizing], body[data-window-resizing] * {
 }
 
 .inno-window-chrome--chat-grid.has-new-chat-control { --inno-window-chrome-navigation-count: 4; }
-.app-layout--sidebar-expanded > .inno-window-chrome--chat-grid { --inno-chrome-left-col: var(--sidebar-w); }
+.app-layout--sidebar-expanded:not([data-sidebar-drag-collapsed]) > .inno-window-chrome--chat-grid { --inno-chrome-left-col: var(--sidebar-w); }
 .app-layout--workspace-quarter > .inno-window-chrome--chat-grid,
 .app-layout--workspace-half > .inno-window-chrome--chat-grid { --inno-chrome-right-col: var(--workspace-w); }
 .app-layout--workspace-full > .inno-window-chrome--chat-grid {
@@ -1006,7 +1021,7 @@ body[data-window-resizing], body[data-window-resizing] * {
 	transition: opacity 120ms ease, visibility 0s linear 120ms;
 }
 
-.app-layout--desktop.app-layout--chat.app-layout--sidebar-expanded .inno-window-chrome-divider { margin-right: 0; }
+.app-layout--desktop.app-layout--chat.app-layout--sidebar-expanded:not([data-sidebar-drag-collapsed]) .inno-window-chrome-divider { margin-right: 0; }
 .app-layout--desktop.app-layout--chat .inno-window-chrome-chat-header[data-active-conversation="true"] + .inno-window-chrome-divider { opacity: 1; visibility: visible; transition-delay: 0s; }
 
 .app-layout--desktop.app-layout--chat .inno-window-chrome-chat-header {
@@ -1286,6 +1301,10 @@ body:not(.workspace-resizing)[data-window-layout-resizing] .app-layout--desktop.
 	--inno-chrome-right-col: calc(100% - var(--inno-workspace-drag-left));
 	transition: none;
 }
+.workspace-resizing .app-layout--desktop.app-layout--chat[data-workspace-drag-collapsed] > .inno-window-chrome.inno-window-chrome--chat-grid { --inno-chrome-right-col: 51px; }
+.workspace-resizing .app-layout--desktop.app-layout--chat:is([data-workspace-drag-collapsed], [data-workspace-drag-restoring]) > .inno-window-chrome.inno-window-chrome--chat-grid { transition: grid-template-columns 220ms cubic-bezier(0.4, 0, 0.2, 1); }
+.workspace-resizing .app-layout:is([data-workspace-drag-collapsed], [data-workspace-drag-restoring]) :is(.inno-desktop-workbench > .workspace-panel--merged, .app-layout--browser .inno-desktop-workbench > .workspace-panel, .workspace-panel, .inno-desktop-chat-content, .inno-conversation-header-actions),
+.workspace-resizing .app-layout--browser:not(.app-layout--desktop):is([data-workspace-drag-collapsed], [data-workspace-drag-restoring]) > :nth-child(2):not(.inno-window-chrome) { transition: width 220ms cubic-bezier(0.4, 0, 0.2, 1), right 220ms cubic-bezier(0.4, 0, 0.2, 1), border-left-color 220ms cubic-bezier(0.4, 0, 0.2, 1); }
 
 /* A deferred drag overlays the right controls above the chat title. */
 .workspace-resizing .app-layout--desktop.app-layout--chat[data-workspace-resize-overlay] .inno-window-chrome-chat-header {
@@ -1433,22 +1452,10 @@ body:not(.workspace-resizing)[data-window-layout-resizing] .app-layout--desktop.
 	left: calc(var(--sidebar-w) - var(--inno-workspace-full-tabs-left));
 }
 
-.app-layout--workspace-collapsed .inno-window-chrome-preview-tabs {
-	flex: 0 0 0;
-	margin-left: 0;
-	margin-right: 0;
-}
-
-.app-layout--workspace-collapsed .inno-window-chrome-preview-divider {
-	left: 0;
-}
-
-.app-layout--workspace-collapsed .inno-window-chrome-preview-tab-content {
-	opacity: 0;
-	visibility: hidden;
-	pointer-events: none;
-	transition: opacity var(--inno-dur-fast) ease, visibility 0s linear var(--inno-dur-fast);
-}
+.app-layout--desktop:not(.app-layout--windows).app-layout--workspace-full.app-layout--sidebar-expanded[data-sidebar-drag-collapsed] .inno-window-chrome-preview-divider { left: -11px; }
+:is(.app-layout--workspace-collapsed, [data-workspace-drag-collapsed]) .inno-window-chrome-preview-tabs { flex: 0 0 0; margin-left: 0; margin-right: 0; }
+:is(.app-layout--workspace-collapsed, [data-workspace-drag-collapsed]) .inno-window-chrome-preview-divider { left: 0; }
+:is(.app-layout--workspace-collapsed, [data-workspace-drag-collapsed]) .inno-window-chrome-preview-tab-content { opacity: 0; visibility: hidden; pointer-events: none; transition: opacity var(--inno-dur-fast) ease, visibility 0s linear var(--inno-dur-fast); }
 
 :root[data-effective-motion="reduce"] {
 	.app-layout--browser .inno-desktop-chat-content,
@@ -1591,7 +1598,7 @@ body:not(.workspace-resizing)[data-window-layout-resizing] .app-layout--desktop.
 		right: 0;
 	}
 
-	.app-layout--browser.app-layout--sidebar-expanded > :nth-child(1) {
+	.app-layout--browser.app-layout--sidebar-expanded > [id="session-sidebar"] {
 		width: min(300px, 85vw);
 		z-index: 30;
 		box-shadow: 0 8px 32px rgba(15, 23, 42, 0.18);

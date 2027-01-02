@@ -10,6 +10,20 @@ function getLiveResizeTargets(layout: HTMLElement): Array<HTMLElement | null> {
 	];
 }
 
+/** Apply a transient window-resize width without notifying React subscribers. */
+export function applyLiveWorkspaceWidth(layout: HTMLElement, width: number, mode: "half" | "quarter"): void {
+	const liveWidthPx = `${getEffectiveWorkspaceWidth(width, mode)}px`;
+	for (const target of getLiveResizeTargets(layout)) {
+		target?.style.setProperty("--inno-workspace-live-width", liveWidthPx);
+	}
+}
+
+export function clearLiveWorkspaceWidth(layout: HTMLElement): void {
+	for (const target of getLiveResizeTargets(layout)) {
+		target?.style.removeProperty("--inno-workspace-live-width");
+	}
+}
+
 /**
  * Sync workspace width CSS variables directly to DOM without re-rendering MainApp.
  * While native window-edge resizing is active on desktop split mode, route live
@@ -28,9 +42,7 @@ export function subscribeWorkspaceWidthVars(getLayout: () => HTMLElement | null)
 		if (!layout) return;
 		// Preserve --inno-workspace-live-width while an active splitter drag owns it.
 		if (!document.body.classList.contains("workspace-resizing")) {
-			for (const target of getLiveResizeTargets(layout)) {
-				target?.style.removeProperty("--inno-workspace-live-width");
-			}
+			clearLiveWorkspaceWidth(layout);
 		}
 		if (commitRoot) {
 			layout.style.setProperty("--inno-workspace-width", `${prevWidth}px`);
@@ -47,16 +59,14 @@ export function subscribeWorkspaceWidthVars(getLayout: () => HTMLElement | null)
 		prevWidth = state.workspaceWidth;
 		const layout = getLayout();
 		if (!layout) return;
+		const mode = state.workspaceMode;
 		const canScopeLiveResize = document.body.hasAttribute("data-window-layout-resizing")
 			&& !document.body.classList.contains("workspace-resizing")
 			&& layout.classList.contains("app-layout--desktop")
-			&& (state.workspaceMode === "half" || state.workspaceMode === "quarter");
+			&& (mode === "half" || mode === "quarter");
 		if (canScopeLiveResize) {
-			const liveWidthPx = `${getEffectiveWorkspaceWidth(prevWidth, state.workspaceMode)}px`;
 			deferredLiveWidth = true;
-			for (const target of getLiveResizeTargets(layout)) {
-				target?.style.setProperty("--inno-workspace-live-width", liveWidthPx);
-			}
+			applyLiveWorkspaceWidth(layout, prevWidth, mode);
 			return;
 		}
 		flushLiveWidth(false);

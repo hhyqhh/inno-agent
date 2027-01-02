@@ -1,6 +1,6 @@
 import { PanelDragHandle } from "../ui/PanelDrag.js";
 import { getDesktopBridge, isDesktopApp } from "../../platform/desktop-bridge.js";
-import { motion, useReducedMotion } from "motion/react";
+import { motion, useReducedMotionConfig } from "motion/react";
 import { memo, useRef, useState, type FocusEvent, type ReactNode, type RefObject } from "react";
 import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
@@ -90,7 +90,7 @@ export function DesktopSidebarPreview({
 	resizeHandle,
 	children,
 }: DesktopSidebarPreviewProps) {
-	const reducedMotion = Boolean(useReducedMotion());
+	const reducedMotion = Boolean(useReducedMotionConfig());
 	// Run Motion FLIP strictly when morphing geometry between floating preview and
 	// pinned column while visible. Disabling it during collapse/expand/resize avoids
 	// snapshot conflicts with the CSS clip-path curtain and grid track transitions.
@@ -407,14 +407,14 @@ function SessionPreview({ session, workspace, channel, status, waitingRestored, 
 }
 
 function SessionSubtitle({ text, isWorkspaceBadge }: { text: string; isWorkspaceBadge: boolean }) {
-	const { ref, overflowing } = useHorizontalOverflow<HTMLSpanElement>(text);
+	const { ref, measureRef, overflowing } = useHorizontalOverflow<HTMLSpanElement>(text);
 	return (
 		<span
 			ref={ref}
 			className={`min-w-0 flex-1 overflow-hidden whitespace-nowrap${overflowing ? " inno-session-overflow-fade [mask-image:linear-gradient(to_right,#000_0,#000_calc(100%-24px),transparent_100%)]" : ""}${isWorkspaceBadge ? " inno-sidebar-session-workspace-badge" : ""}`}
 			data-overflowing={overflowing ? "true" : undefined}
 		>
-			{text}
+			<span ref={measureRef} className="block w-max">{text}</span>
 		</span>
 	);
 }

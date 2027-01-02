@@ -158,22 +158,116 @@ describe("ResizeHandle", () => {
 		expect(onChange).not.toHaveBeenCalled();
 	});
 
-	it("removes the body resizing class synchronously before invoking onCollapse so exit transitions run", async () => {
+	it("previews collapse past threshold and removes the body resizing class synchronously before invoking onCollapse on release", async () => {
 		let resizingClassDuringCollapse: boolean | null = null;
 		const onCollapse = vi.fn(() => {
 			resizingClassDuringCollapse = document.body.classList.contains("inno-ui-resizing-columns");
 		});
+		const onCollapsePreviewChange = vi.fn();
+		const onCommit = vi.fn();
 		function CollapsibleSplitter() {
 			const [value, setValue] = useState(300);
-			return <ResizeHandle aria-label="Collapsible" value={value} min={220} max={480} onValueChange={setValue} onCollapse={onCollapse} />;
+			return (
+				<ResizeHandle
+					aria-label="Collapsible"
+					value={value}
+					min={220}
+					max={480}
+					onValueChange={setValue}
+					onValueCommit={onCommit}
+					onCollapse={onCollapse}
+					onCollapsePreviewChange={onCollapsePreviewChange}
+				/>
+			);
 		}
 		render(<CollapsibleSplitter />);
 		pointer(screen.getByRole("separator", { name: "Collapsible" }), "pointerdown", 300);
 		expect(document.body.classList.contains("inno-ui-resizing-columns")).toBe(true);
 		pointer(window, "pointermove", 120);
 		await flushFrame();
+		// Still holding pointer: visually collapsed via preview, but drag stays alive for regret.
+		expect(onCollapsePreviewChange).toHaveBeenCalledExactlyOnceWith(true);
+		expect(onCollapse).not.toHaveBeenCalled();
+		expect(document.body.classList.contains("inno-ui-resizing-columns")).toBe(true);
+		pointer(window, "pointerup", 120);
 		expect(onCollapse).toHaveBeenCalledTimes(1);
+		expect(onCommit).not.toHaveBeenCalled();
 		expect(resizingClassDuringCollapse).toBe(false);
+	});
+
+	it("lets the user drag back outward before release to cancel collapse (with hysteresis) and resume resizing", async () => {
+		const onCollapse = vi.fn();
+		const onCollapsePreviewChange = vi.fn();
+		const onCommit = vi.fn();
+		function CollapsibleSplitter() {
+			const [value, setValue] = useState(300);
+			return (
+				<ResizeHandle
+					aria-label="Collapsible"
+					value={value}
+					min={220}
+					max={480}
+					onValueChange={setValue}
+					onValueCommit={onCommit}
+					onCollapse={onCollapse}
+					onCollapsePreviewChange={onCollapsePreviewChange}
+				/>
+			);
+		}
+		render(<CollapsibleSplitter />);
+		const handle = screen.getByRole("separator", { name: "Collapsible" });
+		pointer(handle, "pointerdown", 300);
+		// Cross collapse edge: rawValue = 300 + (120 - 300) = 120 (<= 220 - 100).
+		pointer(window, "pointermove", 120);
+		await flushFrame();
+		expect(onCollapsePreviewChange).toHaveBeenLastCalledWith(true);
+		// Minor outward jitter inside 20px hysteresis (rawValue = 139) keeps collapse armed.
+		pointer(window, "pointermove", 139);
+		await flushFrame();
+		expect(onCollapsePreviewChange).toHaveBeenCalledTimes(1);
+		// Pulling back outward past hysteresis (rawValue = 140) cancels collapse preview.
+		pointer(window, "pointermove", 140);
+		await flushFrame();
+		expect(onCollapsePreviewChange).toHaveBeenLastCalledWith(false);
+		expect(handle.getAttribute("aria-valuenow")).toBe("220");
+		// Continuing outward resizes normally and commits on release without collapsing.
+		pointer(window, "pointermove", 280);
+		await flushFrame();
+		expect(handle.getAttribute("aria-valuenow")).toBe("280");
+		pointer(window, "pointerup", 280);
+		expect(onCollapse).not.toHaveBeenCalled();
+		expect(onCommit).toHaveBeenCalledExactlyOnceWith(280);
+	});
+
+	it.each(["Escape", "pointercancel"])("cancels an armed collapse on %s without invoking onCollapse", async (cancel) => {
+		const onCollapse = vi.fn();
+		const onCollapsePreviewChange = vi.fn();
+		function CollapsibleSplitter() {
+			const [value, setValue] = useState(300);
+			return (
+				<ResizeHandle
+					aria-label="Collapsible"
+					value={value}
+					min={220}
+					max={480}
+					onValueChange={setValue}
+					onCollapse={onCollapse}
+					onCollapsePreviewChange={onCollapsePreviewChange}
+				/>
+			);
+		}
+		render(<CollapsibleSplitter />);
+		const handle = screen.getByRole("separator", { name: "Collapsible" });
+		pointer(handle, "pointerdown", 300);
+		pointer(window, "pointermove", 120);
+		await flushFrame();
+		expect(onCollapsePreviewChange).toHaveBeenLastCalledWith(true);
+		if (cancel === "Escape") fireEvent.keyDown(handle, { key: "Escape" });
+		else pointer(window, cancel, 120);
+		expect(onCollapsePreviewChange).toHaveBeenLastCalledWith(false);
+		expect(onCollapse).not.toHaveBeenCalled();
+		expect(handle.getAttribute("aria-valuenow")).toBe("300");
+		expect(document.body.classList.contains("inno-ui-resizing-columns")).toBe(false);
 	});
 
 	it("evaluates functional max getters dynamically during resize and End key", () => {

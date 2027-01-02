@@ -2,7 +2,6 @@ import type { RefObject } from "react";
 import { useTranslation } from "react-i18next";
 import type { TreeApi } from "react-arborist";
 import {
-	AlertTriangle,
 	AppWindow,
 	Download,
 	FilePlus,
@@ -104,7 +103,6 @@ export function DeleteConfirm({ paths, onConfirm, onCancel }: { paths: string[];
 		<Dialog label={t("files.confirmDelete", "Delete?")} className="inno-prompt-dialog" onClose={onCancel}>
 			<ConfirmCard
 				className="w-[min(400px,88vw)]"
-				icon={<AlertTriangle size={20} className="shrink-0 text-[var(--inno-danger)]" />}
 				title={t("files.confirmDelete", "Delete?")}
 				description={names.length === 1 ? names[0] : t("files.selectedItemsCount", "{{count}} 个项目", { count: names.length })}
 				actions={
@@ -138,16 +136,15 @@ export function WordLeaveConfirmDialog({
 		<Dialog scoped label={t("wordEditor.closeTitle")} className="inno-word-confirm-dialog p-0" onClose={() => { if (!saving) onContinue(); }}>
 			<ConfirmCard
 				className="inno-word-confirm-card w-[min(480px,calc(100%-32px))]"
-				icon={<AlertTriangle size={20} className="shrink-0 text-[var(--inno-warning,var(--inno-accent))]" />}
 				title={t("wordEditor.closeTitle")}
 				description={t("wordEditor.closeMessage")}
 				actions={
 					<>
+						<PromptButton variant="ghost-danger" className="mr-auto" disabled={saving} onClick={onDiscard}>
+							{t("wordEditor.discard")}
+						</PromptButton>
 						<PromptButton variant="secondary" disabled={saving} onClick={onContinue}>
 							{t("wordEditor.continueEditing")}
-						</PromptButton>
-						<PromptButton variant="secondary" disabled={saving} onClick={onDiscard}>
-							{t("wordEditor.discard")}
 						</PromptButton>
 						<PromptButton variant="primary" disabled={saving} onClick={onSaveAndClose}>
 							{saving ? <Spinner size={14} /> : <Save size={14} />}

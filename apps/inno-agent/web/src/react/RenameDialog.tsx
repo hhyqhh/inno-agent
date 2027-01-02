@@ -49,17 +49,17 @@ export function RenameDialog({
 		<Dialog
 			label={title}
 			onClose={onClose}
-			className="w-[min(380px,90vw)] rounded-2xl border border-inno-border bg-inno-bg p-5 text-inno-text shadow-inno-panel"
+			className="w-[min(400px,90vw)] inno-corner-dialog border border-inno-border bg-inno-surface px-6 pt-5 pb-5 [html[data-ui-scale=compact]_&]:px-5 [html[data-ui-scale=compact]_&]:pt-4 [html[data-ui-scale=compact]_&]:pb-4 text-inno-text shadow-inno-panel"
 		>
 			<form
-				className="flex flex-col gap-3.5"
+				className="flex flex-col gap-4"
 				onSubmit={(event) => {
 					event.preventDefault();
 					void submit();
 				}}
 			>
 				<header className="flex items-center justify-between gap-2">
-					<h2 className="text-base font-semibold">{title}</h2>
+					<h2 className="text-base font-semibold tracking-[-0.015em]">{title}</h2>
 					<IconButton size="xs" shape="pill" aria-label={t("common.close")} onClick={onClose}>
 						<X size={16} />
 					</IconButton>
@@ -69,6 +69,7 @@ export function RenameDialog({
 					autoFocus
 					maxLength={maxLength}
 					value={name}
+					className="inno-corner-md"
 					onChange={(event) => setName(event.target.value)}
 					placeholder={placeholder}
 					aria-label={placeholder}

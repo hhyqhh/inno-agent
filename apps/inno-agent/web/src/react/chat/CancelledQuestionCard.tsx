@@ -1,6 +1,6 @@
 import { useTranslation } from "react-i18next";
 import { useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
-import { motion, useReducedMotion } from "motion/react";
+import { motion, useReducedMotionConfig } from "motion/react";
 import { ChevronDown, ChevronRight, MessageCircle } from "lucide-react";
 import { readQuestions } from "../../utils/questionnaire.js";
 import type { CancelledQuestion, QuestionData } from "../../types/chat.js";
@@ -24,7 +24,7 @@ function CancelledQuestionOptions({
 }: {
 	question: QuestionData;
 }) {
-	const reduced = useReducedMotion();
+	const reduced = useReducedMotionConfig();
 	return (
 		<motion.div
 			initial={reduced ? false : { opacity: 0, y: -5 }}
@@ -80,7 +80,7 @@ function CancelledQuestionOptions({
  *  a 52px header matching the collapsed strip and vertical collapsible entries. */
 export function CancelledQuestionCard({ question }: { question: CancelledQuestion }) {
 	const { t, i18n } = useTranslation();
-	const reduced = useReducedMotion();
+	const reduced = useReducedMotionConfig();
 	const cardIdPrefix = useId();
 	const cardRef = useRef<HTMLDivElement | null>(null);
 	const [open, setOpen] = useState(false);

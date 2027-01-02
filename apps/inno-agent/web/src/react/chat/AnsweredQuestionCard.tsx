@@ -1,6 +1,6 @@
 import { useTranslation } from "react-i18next";
 import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
-import { motion, useIsPresent, useReducedMotion } from "motion/react";
+import { motion, useIsPresent, useReducedMotionConfig } from "motion/react";
 import { ChevronDown, ChevronRight, MessageCircle, PencilLine } from "lucide-react";
 import type { AnsweredQuestionnaire } from "../../utils/questionnaire.js";
 import type { QuestionAnswer, QuestionData } from "../../types/chat.js";
@@ -46,7 +46,7 @@ export function OptionRow({
 	/** Tighter sizing matching prototype `.details .opt` inside expanded records. */
 	compact?: boolean;
 }) {
-	const reduced = useReducedMotion();
+	const reduced = useReducedMotionConfig();
 	const isPresent = useIsPresent();
 	const prevSelectedRef = useRef(selected);
 	const justSelected = !prevSelectedRef.current && selected && !readOnly && isPresent;
@@ -256,7 +256,7 @@ function ArchivedQuestionDetails({
 	answer: QuestionAnswer | undefined;
 	viaChatLabel: string;
 }) {
-	const reduced = useReducedMotion();
+	const reduced = useReducedMotionConfig();
 	const indexes = selectedOptionIndexes(question, answer);
 	const selectedSet = new Set(indexes);
 	const previewText = answer?.preview
@@ -334,7 +334,7 @@ export function AnsweredQuestionCard({
 	animateReceipt?: boolean;
 }) {
 	const { t, i18n } = useTranslation();
-	const reduced = useReducedMotion();
+	const reduced = useReducedMotionConfig();
 	const cardIdPrefix = useId();
 	const questionCount = questionnaire.questions.length;
 	const defaultExpandedWhileActive = questionCount === 2 || questionCount === 3;

@@ -271,12 +271,16 @@ export function PrivateSkillDetailModal({
 			label={displayLabel}
 			onClose={() => { if (!busy && !savingContent) onClose(); }}
 			className={`m-auto flex flex-col overflow-hidden rounded-2xl border border-[var(--inno-border)] bg-[var(--inno-background)] p-0 text-[var(--inno-text)] shadow-[var(--inno-shadow-panel)] ${
-				isContentTab ? "max-h-[min(86vh,100%)] w-[min(780px,calc(100vw-32px))]" : "max-h-[min(82vh,100%)] w-[min(600px,calc(100vw-32px))]"
+				isContentTab
+					? "max-h-[min(86vh,100%)] w-[min(780px,calc(100vw-32px))]"
+					: tab === "preview"
+						? "h-[min(82vh,640px)] w-[min(600px,calc(100vw-32px))]"
+						: "max-h-[min(82vh,100%)] w-[min(600px,calc(100vw-32px))]"
 			}`}
 		>
 			<div className="flex min-h-0 flex-1 flex-col">
 				{/* Header aligned with SkillDetailModal */}
-				<div className="flex items-start justify-between gap-3 px-6 pb-3.5 pt-5">
+				<div className="flex shrink-0 items-start justify-between gap-3 px-6 pb-3.5 pt-5">
 					<div className="flex min-w-0 items-center gap-3.5">
 						<button
 							type="button"
@@ -288,7 +292,7 @@ export function PrivateSkillDetailModal({
 							<img src={preset.src} alt="" className="h-9 w-9" />
 						</button>
 						<div className="min-w-0">
-							<h3 className="truncate text-base font-semibold leading-snug text-[var(--inno-text)]" title={skill.key}>
+							<h3 className="truncate text-base font-semibold text-[var(--inno-text)]" title={skill.key}>
 								{displayLabel}
 							</h3>
 							<div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-[var(--inno-text-subtle)]">
@@ -320,15 +324,15 @@ export function PrivateSkillDetailModal({
 				</div>
 
 				{/* Body */}
-				<div className="inno-stable-scroll flex-1 space-y-3.5 overflow-y-auto px-6 pb-2">
+				<div className={`inno-stable-scroll min-h-0 flex-1 overflow-y-auto px-6 pb-2 ${tab === "preview" ? "flex flex-col gap-3.5" : "space-y-3.5"}`}>
 					{tab === "preview" ? (
 						<>
-							<p className="text-sm leading-relaxed text-[var(--inno-text-muted)]">
+							<p className="shrink-0 text-sm leading-[22px] text-[var(--inno-text-muted)]">
 								{skill.description || t("files.privateSkills.defaultDesc", "仅在当前工作区可用。")}
 							</p>
 
 							{companionFiles.length > 1 ? (
-								<div className="flex flex-wrap items-center gap-1.5">
+								<div className="flex shrink-0 flex-wrap items-center gap-1.5">
 									<span className="inline-flex items-center gap-1 text-xs text-[var(--inno-text-subtle)]">
 										<Folder size={13} aria-hidden="true" />
 										<span>{t("skills.filesTitle", "技能文件")}</span>
@@ -353,7 +357,7 @@ export function PrivateSkillDetailModal({
 								</div>
 							) : null}
 
-							<div className="inno-stable-scroll max-h-[420px] overflow-y-auto rounded-xl bg-[var(--inno-surface-muted)] px-5 py-4">
+							<div className="inno-stable-scroll min-h-0 flex-1 overflow-y-auto rounded-xl bg-[var(--inno-surface-muted)] px-5 py-4">
 								<div className="mb-2.5 flex items-center justify-between gap-2 text-xs text-[var(--inno-text-subtle)]">
 									<span className="truncate">{t("skills.fromSkillMd", "以下内容来自技能 SKILL.md 原文")}</span>
 									<div className="flex shrink-0 items-center gap-1">

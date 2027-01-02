@@ -626,3 +626,180 @@ it("drives collapsible QuestionCard expand, accordion peek, and ghosted collapse
 		if (originalOffsetHeight) Object.defineProperty(HTMLElement.prototype, "offsetHeight", originalOffsetHeight);
 	}
 });
+
+it("widens 4-question cards selectively and prioritizes the active tab when narrow or overflowing", async () => {
+	const fourPending: PendingQuestion = {
+		questionId: "four-adaptive",
+		params: {
+			questions: [
+				{ header: "AI 用途", question: "最常用 AI 做什么？", options: [{ label: "学习", description: "" }, { label: "开发", description: "" }] },
+				{ header: "回答风格", question: "偏好哪种回答风格？", options: [{ label: "简洁", description: "" }, { label: "详细", description: "" }] },
+				{ header: "项目背景", question: "当前在做什么项目？", options: [{ label: "个人", description: "" }, { label: "团队", description: "" }] },
+				{ header: "想避开的", question: "最想避开什么？", options: [{ label: "啰嗦", description: "" }, { label: "编造", description: "" }] },
+			],
+		},
+	};
+
+	// 1–3 question cards without preview keep 28rem; 4-question cards widen selectively to 34rem (44rem when previewing).
+	const threePlain: PendingQuestion = {
+		questionId: "three-plain",
+		params: { questions: fourPending.params.questions.slice(0, 3) },
+	};
+	const threeView = render(<QuestionDialog pending={threePlain} />);
+	expect(document.querySelector(".inno-question-card")?.classList.contains("max-w-[28rem]")).toBe(true);
+	threeView.unmount();
+
+	const fourPreview: PendingQuestion = {
+		questionId: "four-preview",
+		params: {
+			questions: fourPending.params.questions.map((q, idx) => (
+				idx === 0 ? { ...q, options: [{ ...q.options[0]!, preview: "const x = 1;" }, q.options[1]!] } : q
+			)),
+		},
+	};
+	const previewView = render(<QuestionDialog pending={fourPreview} />);
+	expect(document.querySelector(".inno-question-card")?.classList.contains("max-w-[44rem]")).toBe(true);
+	previewView.unmount();
+
+	const fourArchived = render(
+		<AnsweredQuestionCard
+			collapsible
+			autoCollapse={false}
+			questionnaire={{
+				questions: fourPending.params.questions,
+				result: {
+					cancelled: false,
+					answers: fourPending.params.questions.map((q, questionIndex) => ({
+						questionIndex,
+						question: q.question,
+						kind: "option" as const,
+						answer: q.options[0]!.label,
+					})),
+				},
+			}}
+		/>,
+	);
+	expect(document.querySelector(".inno-question-card")?.classList.contains("max-w-[34rem]")).toBe(true);
+	fourArchived.unmount();
+
+	let currentStripWidth = 428;
+	const labelWidthsByText: Record<string, number> = {
+		"AI 用途": 42,
+		"回答风格": 52,
+		"项目背景": 52,
+		"想避开的": 52,
+		"超长维度标题一": 156,
+		"超长维度标题二": 156,
+		"超长维度标题三": 156,
+		"超长维度标题四": 156,
+	};
+	const observers: Array<{ target: Element; callback: ResizeObserverCallback }> = [];
+	vi.stubGlobal("ResizeObserver", class {
+		constructor(private readonly callback: ResizeObserverCallback) {}
+		observe(target: Element) { observers.push({ target, callback: this.callback }); }
+		disconnect() {}
+	});
+
+	const originalClientWidth = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "clientWidth");
+	const originalScrollWidth = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "scrollWidth");
+	const originalOffsetWidth = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "offsetWidth");
+	const originalOffsetLeft = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "offsetLeft");
+	Object.defineProperty(HTMLElement.prototype, "clientWidth", {
+		configurable: true,
+		get(this: HTMLElement) {
+			if (this.hasAttribute?.("data-book-tabs-compact")) return currentStripWidth;
+			return 0;
+		},
+	});
+	Object.defineProperty(HTMLElement.prototype, "scrollWidth", {
+		configurable: true,
+		get(this: HTMLElement) {
+			if (this.hasAttribute?.("data-book-tab-label")) {
+				return labelWidthsByText[this.textContent ?? ""] ?? 0;
+			}
+			return 0;
+		},
+	});
+	Object.defineProperty(HTMLElement.prototype, "offsetWidth", {
+		configurable: true,
+		get(this: HTMLElement) {
+			if (this.getAttribute?.("role") !== "tab") return 0;
+			const isCompact = this.closest?.("[data-book-tabs-compact]")?.getAttribute("data-book-tabs-compact") === "true";
+			if (isCompact) return this.getAttribute("aria-selected") === "true" ? currentStripWidth - 3 * 36 : 36;
+			return 100;
+		},
+	});
+	Object.defineProperty(HTMLElement.prototype, "offsetLeft", {
+		configurable: true,
+		get(this: HTMLElement) {
+			if (this.getAttribute?.("role") !== "tab") return 0;
+			const siblings = Array.from(this.parentElement?.querySelectorAll<HTMLElement>('[role="tab"]') ?? []);
+			const idx = siblings.indexOf(this);
+			const isCompact = this.closest?.("[data-book-tabs-compact]")?.getAttribute("data-book-tabs-compact") === "true";
+			if (isCompact) return idx * 36;
+			return idx * 100;
+		},
+	});
+
+	try {
+		const mainView = render(<QuestionDialog pending={fourPending} />);
+		expect(document.querySelector(".inno-question-card")?.classList.contains("max-w-[34rem]")).toBe(true);
+		const strip = document.querySelector<HTMLElement>("[data-book-tabs-compact]")!;
+		// Desktop 34rem width fits all four 4-char Chinese titles without compacting.
+		expect(strip.getAttribute("data-book-tabs-compact")).toBe("false");
+		const labels = Array.from(strip.querySelectorAll<HTMLElement>("[data-book-tab-label]"));
+		expect(labels).toHaveLength(4);
+		expect(labels.every((node) => node.getAttribute("aria-hidden") !== "true")).toBe(true);
+
+		// Narrowing into a split pane collapses inactive tabs to compact seals while keeping active tab expanded.
+		currentStripWidth = 304;
+		for (const entry of observers) {
+			if (entry.target === strip) entry.callback([], {} as ResizeObserver);
+		}
+		await waitFor(() => expect(strip.getAttribute("data-book-tabs-compact")).toBe("true"));
+		const tab0 = screen.getByRole("tab", { name: "AI 用途" });
+		const tab1 = screen.getByRole("tab", { name: "回答风格" });
+		expect(tab0.querySelector("[data-book-tab-label]")?.getAttribute("aria-hidden")).toBeNull();
+		expect(tab1.querySelector("[data-book-tab-label]")?.getAttribute("aria-hidden")).toBe("true");
+		expect(tab1.className).toContain("w-[36px]");
+
+		// Switching tabs in compact mode preserves trigger identity (no focus-dropping remount) and moves expansion.
+		fireEvent.click(tab1);
+		await waitFor(() => expect(screen.getByRole("tab", { name: "回答风格" })).toBe(tab1));
+		expect(tab1.querySelector("[data-book-tab-label]")?.getAttribute("aria-hidden")).toBeNull();
+		expect(tab0.querySelector("[data-book-tab-label]")?.getAttribute("aria-hidden")).toBe("true");
+		expect(tab0.className).toContain("w-[36px]");
+
+		// Widening back restores all four full tab labels cleanly.
+		currentStripWidth = 428;
+		for (const entry of observers) {
+			if (entry.target === strip) entry.callback([], {} as ResizeObserver);
+		}
+		await waitFor(() => expect(strip.getAttribute("data-book-tabs-compact")).toBe("false"));
+		expect(tab0.querySelector("[data-book-tab-label]")?.getAttribute("aria-hidden")).toBeNull();
+		expect(tab1.querySelector("[data-book-tab-label]")?.getAttribute("aria-hidden")).toBeNull();
+		mainView.unmount();
+
+		// Super-long headers still collapse inactive tabs on mount even at full 34rem width.
+		const longPending: PendingQuestion = {
+			questionId: "four-long-headers",
+			params: {
+				questions: ["超长维度标题一", "超长维度标题二", "超长维度标题三", "超长维度标题四"].map((header, idx) => ({
+					header,
+					question: `问题 ${idx + 1}？`,
+					options: [{ label: "选项A", description: "" }, { label: "选项B", description: "" }],
+				})),
+			},
+		};
+		render(<QuestionDialog pending={longPending} />);
+		const longStrip = document.querySelector<HTMLElement>("[data-book-tabs-compact]")!;
+		expect(longStrip.getAttribute("data-book-tabs-compact")).toBe("true");
+		expect(screen.getByRole("tab", { name: "超长维度标题一" }).querySelector("[data-book-tab-label]")?.getAttribute("aria-hidden")).toBeNull();
+		expect(screen.getByRole("tab", { name: "超长维度标题二" }).querySelector("[data-book-tab-label]")?.getAttribute("aria-hidden")).toBe("true");
+	} finally {
+		if (originalClientWidth) Object.defineProperty(HTMLElement.prototype, "clientWidth", originalClientWidth);
+		if (originalScrollWidth) Object.defineProperty(HTMLElement.prototype, "scrollWidth", originalScrollWidth);
+		if (originalOffsetWidth) Object.defineProperty(HTMLElement.prototype, "offsetWidth", originalOffsetWidth);
+		if (originalOffsetLeft) Object.defineProperty(HTMLElement.prototype, "offsetLeft", originalOffsetLeft);
+	}
+});

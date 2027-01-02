@@ -677,7 +677,11 @@
 		"closeDialog": {
 			"title": "Close Inno Agent",
 			"message": "How would you like to close Inno Agent?",
+			"subtitle": "Choose whether Inno Agent keeps running in the background.",
 			"detail": "Choose “Close window” to keep the app running in the background, or “Quit app” to stop the background service. Check “Remember my choice” to use it next time. You can change it later in Settings > General.",
+			"hideDesc": "Keep the background service running and reopen from the tray.",
+			"quitDesc": "Stop the background service. Running tasks may be interrupted.",
+			"rememberHint": "Change anytime in Settings › General",
 			"buttons": {
 				"hide": "Close window",
 				"quit": "Quit app",
@@ -1850,9 +1854,26 @@
 			"officeReadyTitle": "Enable LibreOffice engine?",
 			"officeReadyDesc": "Provides high-fidelity Word/Office preview and registers document creation, atomic edit, and layout inspection tools.",
 			"computerUseTitle": "Allow computer control?",
-			"computerUseDesc": "This lets the Agent view and operate your screen, mouse, and keyboard. On macOS, grant Accessibility and Screen Recording to pi-computer-use.app.",
+			"computerUseLead": "Once enabled, the AI can perform these actions on your machine:",
+			"computerUseItems": {
+				"screenTitle": "View your screen",
+				"screenDesc": "Capture and inspect the current desktop and window contents.",
+				"inputTitle": "Control mouse and keyboard",
+				"inputDesc": "Simulate clicks, scrolling, shortcuts, and text input.",
+				"permissionsTitle": "macOS system permissions",
+				"permissionsDesc": "On first use, grant Accessibility and Screen Recording to pi-computer-use.app in System Settings."
+			},
+			"computerUseFootnote": "You can disable this plugin anytime or revoke access in System Settings.",
 			"generativeUiTitle": "Enable Generative UI (OpenUI)?",
-			"generativeUiDesc": "Available for all models, though adherence to OpenUI syntax and component rules varies. Some models may fail to produce renderable interactive cards or show partial errors. High thinking effort (e.g. high / max) is recommended for complex cards. The guide is loaded on demand via local tools and validated locally before output, keeping regular text turns nearly token-neutral."
+			"generativeUiLead": "Once enabled, the AI can render interactive UI cards in chat. Good to know:",
+			"generativeUiItems": {
+				"modelsTitle": "Model compatibility varies",
+				"modelsDesc": "Works with all models, though some may fail to produce renderable interactive cards or show partial errors.",
+				"thinkingTitle": "High thinking effort recommended",
+				"thinkingDesc": "Use high or max thinking effort for complex interactive cards to improve first-try accuracy.",
+				"overheadTitle": "Loaded on demand, locally validated",
+				"overheadDesc": "The schema is loaded via local tools only when needed and validated before output, keeping regular text turns nearly token-neutral."
+			}
 		},
 		"uninstall": {
 			"officeTitle": "Uninstall or disable {{name}}",
@@ -2501,7 +2522,16 @@
 			"denyFloorNote": "Dangerous commands and sensitive files stay denied in every mode.",
 			"risk": {
 				"title": "Allow full access?",
-				"body": "With full access, the AI skips confirmation steps and can directly perform more operations, including sensitive actions, file modifications, or external commands.\nOnly enable this when you trust the current task.",
+				"body": "Once enabled, the AI can run these actions directly without asking each time.",
+				"items": {
+					"filesTitle": "Files and folders",
+					"filesDesc": "Read, create, edit, and delete accessible files.",
+					"terminalTitle": "Terminal commands",
+					"terminalDesc": "Run commands, install packages, or execute scripts.",
+					"networkTitle": "Network and external tools",
+					"networkDesc": "Access the network, send data, and invoke connected plugins or skills."
+				},
+				"footnote": "These actions can cause data loss or exposure. Enable only when you trust the current task—you can switch modes anytime. Dangerous commands and sensitive files stay denied in every mode.",
 				"checkbox": "I understand the risks and want to continue",
 				"confirm": "Allow full access"
 			}
@@ -4145,11 +4175,38 @@
 	"permission": {
 		"title": "Permission request",
 		"highRiskTitle": "High-risk action requires approval",
+		"titleTerminal": "Allow running this command?",
+		"titleComputer": "Allow controlling desktop or browser?",
+		"titleRead": "Allow reading this file?",
+		"titleSkill": "Allow invoking this skill?",
+		"titleOverwrite": "Allow modifying or overwriting this file?",
+		"titleDanger": "Allow running this high-risk action?",
+		"toolTerminal": "Terminal",
+		"toolComputer": "Computer use",
+		"toolRead": "File read",
+		"toolSkill": "Skill",
+		"toolOverwrite": "File write",
+		"toolDanger": "High risk",
+		"riskBadgeDanger": "May be irreversible",
+		"riskBadgeOverwrite": "Overwrite",
+		"hintComputer": "This will click, type, or run actions directly on screen or in the browser. Verify the target first.",
+		"hintOverwrite": "New content may replace the existing file. Verify the target path first.",
+		"hintDanger": "This action is destructive and may not be reversible. Carefully review the full command or path first.",
 		"fromSubagent": "from subagent {{name}}",
 		"shortcutHint": "Esc to deny · Enter to allow once",
 		"allowOnce": "Allow once",
 		"allowSession": "Allow for session",
-		"deny": "Deny"
+		"allowSessionTooltip": "Automatically allow this exact action for the current session only",
+		"deny": "Deny",
+		"continueDanger": "Continue",
+		"confirmDangerTitle": "Confirm this high-risk action?",
+		"confirmDangerDetail": "This approval applies once only and will not be remembered for the session.",
+		"confirmBack": "Back",
+		"confirmProceed": "Confirm",
+		"copyCommand": "Copy command",
+		"copyPath": "Copy path",
+		"copyContent": "Copy content",
+		"copied": "Copied"
 	},
 	"notice": {
 		"label": "Notification",

@@ -49,10 +49,11 @@ describe("DesktopCloseConfirmModal", () => {
 		expect(screen.queryByRole("dialog")).toBeNull();
 	});
 
-	it("submits quit and supports Escape cancellation", () => {
+	it("submits quit after selecting the quit option and supports Escape cancellation", () => {
 		render(<DesktopCloseConfirmModal />);
 
 		act(() => { closeListener?.(); });
+		fireEvent.click(screen.getByRole("radio", { name: /desktop\.closeDialog\.buttons\.quit/ }));
 		fireEvent.click(screen.getByRole("button", { name: "desktop.closeDialog.buttons.quit" }));
 		expect(respondCloseRequest).toHaveBeenCalledWith("quit", false);
 

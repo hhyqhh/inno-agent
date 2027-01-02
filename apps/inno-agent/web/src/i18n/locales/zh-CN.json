@@ -677,7 +677,11 @@
 		"closeDialog": {
 			"title": "关闭 Inno Agent",
 			"message": "要如何关闭 Inno Agent？",
+			"subtitle": "选择关闭窗口后，应用是否继续在后台运行。",
 			"detail": "选择“关闭窗口”会让应用继续在后台运行；选择“退出应用”会停止后台服务。勾选“记住我的选择”后，下次将直接使用该选择，也可以在设置 > 通用中修改。",
+			"hideDesc": "保留后台服务，稍后可从托盘重新打开。",
+			"quitDesc": "停止后台服务，正在运行的任务可能中断。",
+			"rememberHint": "可在「设置 › 通用」中修改",
 			"buttons": {
 				"hide": "关闭窗口",
 				"quit": "退出应用",
@@ -1848,9 +1852,26 @@
 			"officeReadyTitle": "启用 LibreOffice 文档引擎？",
 			"officeReadyDesc": "启用后将提供高保真 Word/Office 预览，并为 Agent 注册文档创建、原子编辑与排版渲染检查工具。",
 			"computerUseTitle": "允许控制电脑？",
-			"computerUseDesc": "此能力允许 Agent 查看并操作本机屏幕、鼠标和键盘。macOS 首次使用需在系统设置中为 pi-computer-use.app 授予「辅助功能」与「屏幕录制」权限。",
+			"computerUseLead": "启用后，AI 可以直接执行以下本机操作：",
+			"computerUseItems": {
+				"screenTitle": "查看当前屏幕",
+				"screenDesc": "读取屏幕截图与窗口内容以理解当前界面状态。",
+				"inputTitle": "操作鼠标与键盘",
+				"inputDesc": "模拟点击、滚动、快捷键与文本输入。",
+				"permissionsTitle": "macOS 系统授权",
+				"permissionsDesc": "首次使用需在系统设置中为 pi-computer-use.app 授予「辅助功能」与「屏幕录制」权限。"
+			},
+			"computerUseFootnote": "你可以随时在插件页停用该能力，或在系统设置中撤回授权。",
 			"generativeUiTitle": "启用生成式界面（OpenUI）？",
-			"generativeUiDesc": "对所有模型通用，但不同模型对 OpenUI 语法与组件规范的遵循程度差异较大；部分模型可能无法稳定生成可渲染的交互界面，或出现局部错误。建议开启高思考强度（如高 / 最高）以提升复杂卡片的成功率；规范会按需通过本地工具加载并在输出前本地校验，日常纯文本对话几乎不增加额外输入 Token。"
+			"generativeUiLead": "启用后，AI 可在对话中生成可交互的界面卡片。使用前请了解：",
+			"generativeUiItems": {
+				"modelsTitle": "模型遵循存在差异",
+				"modelsDesc": "对所有模型通用，但部分模型可能无法稳定生成可渲染的交互界面，或偶发局部错误。",
+				"thinkingTitle": "建议高思考强度",
+				"thinkingDesc": "生成复杂交互卡片时，开启高 / 最高思考强度可显著提升一次成功率。",
+				"overheadTitle": "按需加载与本地校验",
+				"overheadDesc": "规范仅在需要时通过本地工具加载并在输出前校验，日常纯文本对话几乎不增加 Token。"
+			}
 		},
 		"uninstall": {
 			"officeTitle": "卸载或停用 {{name}}",
@@ -2498,8 +2519,17 @@
 			},
 			"denyFloorNote": "危险命令与敏感文件在任何模式下都会被拒绝。",
 			"risk": {
-				"title": "确认允许完全权限？",
-				"body": "开启完全权限后，AI 将减少确认步骤，并可直接执行更多操作，包括敏感操作、文件修改或外部命令。\n仅建议在你信任当前任务时使用。",
+				"title": "要启用完全权限吗？",
+				"body": "启用后，AI 可以直接执行以下操作，无需逐次请求你确认。",
+				"items": {
+					"filesTitle": "文件和文件夹",
+					"filesDesc": "读取、创建、修改和删除工作区及可访问的文件。",
+					"terminalTitle": "终端命令",
+					"terminalDesc": "运行命令、安装依赖或执行脚本。",
+					"networkTitle": "网络与外部工具",
+					"networkDesc": "访问网络、发送数据，以及调用已连接的插件与技能。"
+				},
+				"footnote": "这些操作可能造成数据丢失或泄露。请仅在信任当前任务时启用，你可以随时切回其他权限模式；危险命令与敏感文件在任何模式下都会被拒绝。",
 				"checkbox": "我已了解风险，并愿意继续",
 				"confirm": "允许完全权限"
 			}
@@ -4131,11 +4161,38 @@
 	"permission": {
 		"title": "权限请求",
 		"highRiskTitle": "高危操作需要明确授权",
+		"titleTerminal": "允许执行这条命令吗？",
+		"titleComputer": "允许操作桌面或浏览器吗？",
+		"titleRead": "允许读取这个文件吗？",
+		"titleSkill": "允许调用这项技能吗？",
+		"titleOverwrite": "允许修改或覆盖这个文件吗？",
+		"titleDanger": "允许执行这项高危操作吗？",
+		"toolTerminal": "终端命令",
+		"toolComputer": "桌面操控",
+		"toolRead": "文件读取",
+		"toolSkill": "技能调用",
+		"toolOverwrite": "文件写入",
+		"toolDanger": "高危操作",
+		"riskBadgeDanger": "可能无法恢复",
+		"riskBadgeOverwrite": "写入覆盖",
+		"hintComputer": "将直接模拟点击、输入或执行页面操作，请先确认目标内容。",
+		"hintOverwrite": "新内容可能会覆盖现有文件，请先核对路径。",
+		"hintDanger": "该操作具有破坏性且可能无法恢复，请先仔细核对完整命令或目标路径。",
 		"fromSubagent": "来自子代理 {{name}}",
 		"shortcutHint": "Esc 拒绝 · Enter 允许一次",
 		"allowOnce": "允许一次",
 		"allowSession": "本会话允许",
-		"deny": "拒绝"
+		"allowSessionTooltip": "仅在当前会话内自动允许相同操作",
+		"deny": "拒绝",
+		"continueDanger": "继续执行",
+		"confirmDangerTitle": "确认执行这项高危操作？",
+		"confirmDangerDetail": "本次授权仅对当前请求生效，不会记住到整个会话。",
+		"confirmBack": "返回",
+		"confirmProceed": "确认执行",
+		"copyCommand": "复制命令",
+		"copyPath": "复制路径",
+		"copyContent": "复制内容",
+		"copied": "已复制"
 	},
 	"notice": {
 		"label": "通知",

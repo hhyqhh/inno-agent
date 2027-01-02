@@ -262,7 +262,7 @@ describe("SkillsPanel library enhancements", () => {
 		// The shared banner frame is stable across hover and keyboard focus.
 		const lessonPrepCard = getByRole("button", { name: /备好一堂课/ });
 		expect([...lessonPrepCard.classList]).toEqual(
-			expect.arrayContaining(["rounded-2xl", "border", "border-inno-border", "min-h-[144px]"]),
+			expect.arrayContaining(["inno-corner-card", "border", "border-inno-border", "min-h-[144px]"]),
 		);
 		expect(lessonPrepCard.className).not.toMatch(/(?:hover|focus-visible):border/);
 		fireEvent.click(getByRole("button", { name: /换一批/ }));

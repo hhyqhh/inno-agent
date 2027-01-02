@@ -145,7 +145,7 @@ function WikiPageBodyPane({
 					</span>
 				</div>
 				{showTitle ? (
-					<h3 className="mt-2 text-base font-semibold leading-snug text-[var(--inno-text)] [overflow-wrap:anywhere]">
+					<h3 className="mt-2 text-base font-semibold text-[var(--inno-text)] [overflow-wrap:anywhere]">
 						{displayTitle}
 					</h3>
 				) : null}
@@ -318,7 +318,7 @@ export function ReviewDialogs({
 			onClose={() => onChangeModal(null)}
 			className="w-[min(640px,94vw)]"
 		>
-			<div className="flex max-h-[84dvh] flex-col overflow-hidden rounded-2xl border border-[var(--inno-border)] bg-[var(--inno-surface)] shadow-[var(--inno-shadow-panel)]">
+			<div className="flex h-[min(84dvh,720px)] flex-col overflow-hidden rounded-2xl border border-[var(--inno-border)] bg-[var(--inno-surface)] shadow-[var(--inno-shadow-panel)]">
 				<header className="flex shrink-0 items-center justify-between gap-3 border-b border-[var(--inno-border)] px-5 py-3.5">
 					<div className="flex min-w-0 items-center gap-2.5">
 						<FileTypeIcon

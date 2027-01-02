@@ -10,7 +10,7 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { MAX_HOME_QUICK_SKILLS } from "../../stores/home-quick-skills-store.js";
-import { Button, ConfirmCard, Dialog, filterPillClass, IconButton, SearchInput, Tooltip } from "../ui/index.js";
+import { Button, ConfirmCard, Dialog, filterPillClass, IconButton, PromptButton, SearchInput, Tooltip } from "../ui/index.js";
 import { QuickSkillIcon, QuickSkillSlotDock } from "./QuickSkillSlotDock.js";
 import {
 	QUICK_SKILL_ALL_CATEGORY,
@@ -483,15 +483,15 @@ function HomeQuickSkillsDialogInner({
 							className="w-[min(420px,92%)]"
 							actions={(
 								<>
-									<Button variant="ghost" size="sm" shape="pill" onClick={() => setConfirmOpen(false)}>
-										{t("home.continueEditing", "继续编辑")}
-									</Button>
-									<Button variant="secondary" size="sm" shape="pill" onClick={onClose}>
+									<PromptButton variant="ghost-danger" className="mr-auto" onClick={onClose}>
 										{t("home.discardChanges", "放弃更改")}
-									</Button>
-									<Button variant="primary" size="sm" shape="pill" onClick={handleSave}>
+									</PromptButton>
+									<PromptButton variant="secondary" onClick={() => setConfirmOpen(false)}>
+										{t("home.continueEditing", "继续编辑")}
+									</PromptButton>
+									<PromptButton variant="primary" onClick={handleSave}>
 										{t("common.save", "保存")}
-									</Button>
+									</PromptButton>
 								</>
 							)}
 						/>

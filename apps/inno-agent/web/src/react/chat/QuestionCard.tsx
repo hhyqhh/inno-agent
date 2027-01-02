@@ -1,8 +1,9 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEventHandler, type MouseEventHandler, type ReactNode, type RefObject } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEventHandler, type MouseEventHandler, type ReactNode, type RefObject } from "react";
 import { useTranslation } from "react-i18next";
-import { motion, useReducedMotion } from "motion/react";
+import { motion, useReducedMotionConfig } from "motion/react";
 import { Check, ChevronDown, ChevronRight, Code2, FileText } from "lucide-react";
 import type { QuestionData } from "../../types/chat.js";
+import { isLiveLayoutResizing, subscribeLiveLayoutResizeEnd } from "../hooks.js";
 import { Button, cn, Collapsible, IconButton, Tabs, TabPanel, Tooltip } from "../ui/index.js";
 import { DISCLOSURE_ANIM_END_EVENT, DISCLOSURE_ANIM_START_EVENT } from "./chat-scroll.js";
 import { cloneCardGhost, DrawnCheck, MOTION_EASE, MOTION_LEAF_EASE, MOTION_SHEET_EASE_CSS, QUESTION_THEME_VARS, QuestionMeter, resolveQuestionHeader } from "./QuestionPrimitives.js";
@@ -19,6 +20,48 @@ const SHEET_GHOST_MS = 170;
 const SHEET_SUMMARY_MS = 245;
 const SHEET_SUMMARY_DELAY_MS = 110;
 
+const BOOK_TAB_CHROME_PX = 40;
+const BOOK_TAB_COMPACT_WIDTH_PX = 36;
+const BOOK_TAB_MIN_LEGIBLE_TEXT_PX = 44;
+const BOOK_TAB_HYSTERESIS_PX = 8;
+
+interface BookTabLeaf {
+	left: number;
+	width: number;
+	instant: boolean;
+	measured: boolean;
+}
+
+/** Collapse inactive book tabs to numbered seals when narrow panes or long titles
+ *  would otherwise crush sibling tabs into unreadable 1–2 character stubs.
+ *  Evaluated across every candidate active tab so switching tabs never flips modes. */
+function shouldCompactBookTabs(
+	stripWidth: number,
+	labelWidths: readonly number[],
+	currentlyCompact: boolean,
+): boolean {
+	if (stripWidth <= 0 || labelWidths.length <= 1) return false;
+	const fullWidths = labelWidths.map((w) => BOOK_TAB_CHROME_PX + w);
+	const totalFullWidth = fullWidths.reduce((sum, w) => sum + w, 0);
+	const thresholdWidth = currentlyCompact ? stripWidth - BOOK_TAB_HYSTERESIS_PX : stripWidth;
+	if (totalFullWidth <= thresholdWidth) return false;
+
+	for (let activeIdx = 0; activeIdx < fullWidths.length; activeIdx++) {
+		const activeWidth = fullWidths[activeIdx]!;
+		const remaining = thresholdWidth - activeWidth;
+		const inactiveTotal = totalFullWidth - activeWidth;
+		if (remaining <= 0 || inactiveTotal <= 0) return true;
+		const ratio = Math.min(1, remaining / inactiveTotal);
+		for (let j = 0; j < fullWidths.length; j++) {
+			if (j === activeIdx) continue;
+			const allocated = fullWidths[j]! * ratio;
+			const minLegible = BOOK_TAB_CHROME_PX + Math.min(labelWidths[j]!, BOOK_TAB_MIN_LEGIBLE_TEXT_PX);
+			if (allocated + 1 < minLegible) return true;
+		}
+	}
+	return false;
+}
+
 function TabNumberSeal({
 	index,
 	selected,
@@ -28,7 +71,7 @@ function TabNumberSeal({
 	selected: boolean;
 	answered: boolean;
 }) {
-	const reduced = useReducedMotion();
+	const reduced = useReducedMotionConfig();
 	const prevAnsweredRef = useRef(answered);
 	const justAnswered = !prevAnsweredRef.current && answered;
 	useEffect(() => {
@@ -51,6 +94,192 @@ function TabNumberSeal({
 		>
 			{answered ? <DrawnCheck size={12} strokeWidth={2.6} duration={justAnswered ? 0.31 : 0} /> : index + 1}
 		</motion.span>
+	);
+}
+
+function BookTabStrip({
+	tabsId,
+	labels,
+	activeTab,
+	isAnswered,
+	onTabSelect,
+	ariaLabel,
+	reduced,
+}: {
+	tabsId: string;
+	labels: readonly string[];
+	activeTab: number;
+	isAnswered: (index: number) => boolean;
+	onTabSelect: (value: string) => void;
+	ariaLabel: string;
+	reduced: boolean;
+}) {
+	const stripRef = useRef<HTMLDivElement | null>(null);
+	const prevActiveTabRef = useRef(activeTab);
+	const measureRef = useRef<(forceInstant: boolean) => void>(() => {});
+	const [compactInactive, setCompactInactive] = useState(false);
+	const [leaf, setLeaf] = useState<BookTabLeaf>({ left: 0, width: 0, instant: true, measured: false });
+	const labelsKey = labels.join("\u0000");
+
+	useLayoutEffect(() => {
+		const strip = stripRef.current;
+		if (!strip) return;
+		const expectedCount = labelsKey.split("\u0000").length;
+
+		const measure = (forceInstant: boolean) => {
+			const stripWidth = strip.clientWidth;
+			const triggers = Array.from(strip.querySelectorAll<HTMLElement>('[role="tab"]'));
+			if (triggers.length !== expectedCount) return;
+
+			if (stripWidth > 0) {
+				const labelWidths = triggers.map((trigger) => {
+					const labelNode = trigger.querySelector<HTMLElement>("[data-book-tab-label]");
+					return labelNode ? Math.ceil(labelNode.scrollWidth) : 0;
+				});
+				if (labelWidths.some((w) => w > 0)) {
+					const nextCompact = shouldCompactBookTabs(stripWidth, labelWidths, compactInactive);
+					if (nextCompact !== compactInactive) {
+						setCompactInactive(nextCompact);
+						// Re-measure leaf geometry once the updated tab layout commits.
+						return;
+					}
+				}
+			}
+
+			const activeEl = triggers[activeTab];
+			if (!activeEl) return;
+			const width = activeEl.offsetWidth;
+			const left = activeEl.offsetLeft;
+			const activeChanged = prevActiveTabRef.current !== activeTab;
+			prevActiveTabRef.current = activeTab;
+			if (width <= 0) return;
+
+			const instant = forceInstant || !activeChanged;
+			setLeaf((cur) => (
+				cur.measured && cur.left === left && cur.width === width
+					? cur
+					: { left, width, instant, measured: true }
+			));
+		};
+
+		measureRef.current = measure;
+		measure(false);
+	}, [activeTab, compactInactive, labelsKey]);
+
+	useEffect(() => {
+		const strip = stripRef.current;
+		if (!strip || typeof ResizeObserver === "undefined") return;
+		let settleTimer = 0;
+		let deferred = false;
+		const scheduleResizeMeasure = () => {
+			if (settleTimer) {
+				window.clearTimeout(settleTimer);
+				settleTimer = 0;
+			}
+			if (isLiveLayoutResizing() || strip.closest(".app-layout[data-window-expanding]")) {
+				deferred = true;
+				settleTimer = window.setTimeout(() => {
+					settleTimer = 0;
+					deferred = false;
+					measureRef.current(true);
+				}, 150);
+				return;
+			}
+			deferred = false;
+			measureRef.current(true);
+		};
+		const observer = new ResizeObserver(scheduleResizeMeasure);
+		observer.observe(strip);
+		const unsubResizeEnd = subscribeLiveLayoutResizeEnd(() => {
+			if (!deferred) return;
+			if (settleTimer) {
+				window.clearTimeout(settleTimer);
+				settleTimer = 0;
+			}
+			deferred = false;
+			measureRef.current(true);
+		});
+		return () => {
+			if (settleTimer) window.clearTimeout(settleTimer);
+			unsubResizeEnd();
+			observer.disconnect();
+		};
+	}, []);
+
+	const inactiveReserve = Math.max(0, labels.length - 1) * BOOK_TAB_COMPACT_WIDTH_PX;
+	const stripStyle = { "--q-book-inactive-reserve": `${inactiveReserve}px` } as CSSProperties;
+
+	return (
+		<div
+			ref={stripRef}
+			data-book-tabs-compact={compactInactive ? "true" : "false"}
+			style={stripStyle}
+			className="relative isolate h-[42px] [html[data-ui-scale=compact]_&]:h-9 min-w-0 flex-1"
+		>
+			{/* Keep the sliding leaf sibling outside Tabs so .inno-ui-tabs__label's
+			    relative/overflow-hidden never clips the full-height tab or concave fillets. */}
+			<motion.span
+				data-book-tab-leaf="true"
+				aria-hidden="true"
+				initial={false}
+				animate={leaf.measured ? { x: leaf.left, width: leaf.width } : { x: `${activeTab * 100}%` }}
+				transition={reduced || leaf.instant ? { duration: 0 } : { duration: 0.33, ease: MOTION_LEAF_EASE }}
+				style={leaf.measured ? undefined : { width: `calc(100% / ${labels.length})` }}
+				className="pointer-events-none absolute bottom-[-1px] left-0 top-0 z-0 rounded-t-[14px] bg-[var(--q-paper)] drop-shadow-[0_-1px_1px_rgba(58,89,160,0.04)] before:pointer-events-none before:absolute before:bottom-0 before:right-full before:h-[11px] before:w-[11px] before:content-[''] before:[background:radial-gradient(circle_at_0_0,transparent_10.4px,var(--q-paper)_11px)] after:pointer-events-none after:absolute after:bottom-0 after:left-full after:h-[11px] after:w-[11px] after:scale-x-[-1] after:content-[''] after:[background:radial-gradient(circle_at_0_0,transparent_10.4px,var(--q-paper)_11px)]"
+			/>
+			<Tabs
+				id={tabsId}
+				value={String(activeTab)}
+				onValueChange={onTabSelect}
+				ariaLabel={ariaLabel}
+				variant="pill"
+				size="compact"
+				spacing="compact"
+				className="inno-question-book-tabs relative z-10 flex h-full w-full items-stretch gap-0"
+				items={labels.map((label, index) => {
+					const answered = isAnswered(index);
+					const selected = index === activeTab;
+					const hideInactiveLabel = compactInactive && !selected;
+					return {
+						value: String(index),
+						ariaLabel: label,
+						className: cn(
+							"h-full min-h-0 rounded-none rounded-t-[14px] border-0 bg-transparent py-0 text-inno-caption font-medium tracking-[0.006em] text-[var(--q-second)] shadow-none transition-[background-color,color,transform,scale] duration-[170ms] ease-[cubic-bezier(0.2,0.78,0.19,1)] enabled:hover:bg-transparent enabled:hover:text-[var(--q-accent)] motion-safe:active:enabled:scale-[0.985] motion-reduce:transition-none aria-[selected=true]:bg-transparent aria-[selected=true]:text-[var(--q-dark)] aria-[selected=true]:font-medium aria-[selected=true]:enabled:hover:bg-transparent aria-[selected=true]:enabled:hover:text-[var(--q-dark)]",
+							hideInactiveLabel
+								? "flex-none w-[36px] min-w-[36px] justify-center gap-0 px-0 [&_.inno-ui-tabs__label]:h-full [&_.inno-ui-tabs__label]:w-full [&_.inno-ui-tabs__label]:justify-center [&_.inno-ui-tabs__label]:gap-0"
+								: compactInactive
+									? "flex-1 min-w-0 justify-start gap-[6px] px-[7px] [&_.inno-ui-tabs__label]:gap-[6px]"
+									: selected
+										? "flex-[1_0_auto] min-w-0 max-w-[calc(100%-var(--q-book-inactive-reserve))] justify-start gap-[6px] px-[7px] [&_.inno-ui-tabs__label]:gap-[6px]"
+										: "flex-[1_1_auto] min-w-0 justify-start gap-[6px] px-[7px] [&_.inno-ui-tabs__label]:gap-[6px]",
+						),
+						label: hideInactiveLabel ? (
+							<>
+								<Tooltip label={label} tier="info">
+									<span className="inline-flex h-full w-full items-center justify-center">
+										<TabNumberSeal index={index} selected={selected} answered={answered} />
+									</span>
+								</Tooltip>
+								<span
+									data-book-tab-label=""
+									aria-hidden="true"
+									className="pointer-events-none w-0 max-w-0 shrink-0 overflow-hidden whitespace-nowrap opacity-0"
+								>
+									{label}
+								</span>
+							</>
+						) : (
+							<>
+								<TabNumberSeal index={index} selected={selected} answered={answered} />
+								<Tooltip label={label} onlyWhenTruncated>
+									<span data-book-tab-label="" className="min-w-0 truncate">{label}</span>
+								</Tooltip>
+							</>
+						),
+					};
+				})}
+			/>
+		</div>
 	);
 }
 
@@ -108,7 +337,7 @@ export function QuestionCard({
 	footer?: ReactNode;
 }) {
 	const { t, i18n } = useTranslation();
-	const reduced = useReducedMotion();
+	const reduced = useReducedMotionConfig();
 	const tabsId = useId();
 	const collapseId = useId();
 	const overviewId = useId();
@@ -370,25 +599,25 @@ export function QuestionCard({
 					? "transition-[border-color,box-shadow,transform,scale] duration-[170ms] ease-[cubic-bezier(0.2,0.78,0.19,1)] motion-safe:has-[>button:enabled:active]:scale-[0.992] motion-safe:has-[>.inno-question-card-header>button:enabled:active]:scale-[0.992] motion-reduce:transition-none"
 					: !isCollapsedCompact && "transition-[border-color,box-shadow] duration-200",
 				QUESTION_THEME_VARS,
-				wide ? "max-w-[44rem]" : "max-w-[28rem]",
+				wide ? "max-w-[44rem]" : questions.length >= 4 ? "max-w-[34rem]" : "max-w-[28rem]",
 				isCollapsedCompact
-					? "rounded-[21px] border border-[var(--q-line)] shadow-[0_4px_14px_rgba(39,70,119,0.035)]"
+					? "inno-corner-card border border-[var(--q-line)] shadow-inno-card"
 					: isBookTabStrip
-						? "rounded-[21px] border border-[var(--q-line)] shadow-[0_0_0_1px_rgba(61,111,190,0.02),0_6px_26px_rgba(32,61,115,0.045),0_1px_4px_rgba(32,61,115,0.025)]"
-						: "rounded-[21px] border border-[color-mix(in_srgb,var(--q-line)_87%,var(--q-accent)_13%)] shadow-[0_13px_42px_rgba(39,70,119,0.04),0_2px_6px_rgba(39,70,119,0.025)]",
+						? "inno-corner-card border border-[var(--q-line)] shadow-inno-card"
+						: "inno-corner-card border border-[color-mix(in_srgb,var(--q-line)_87%,var(--q-accent)_13%)] shadow-inno-card",
 			)}
 		>
 			{showTopTint ? (
 				<div
 					aria-hidden="true"
-					className="pointer-events-none absolute inset-x-0 top-0 -z-10 h-[98px] [background:radial-gradient(ellipse_64%_100%_at_0%_0%,var(--q-glow),transparent),radial-gradient(ellipse_77%_95%_at_100%_0%,var(--q-soft),transparent)]"
+					className="pointer-events-none absolute inset-x-0 top-0 -z-10 h-24 [background:var(--inno-focus-card-wash)]"
 				/>
 			) : null}
 			{isCollapsedCompact ? (
 				<Button
 					variant="ghost"
 					size="sm"
-					className="min-h-[52px] [html[data-ui-scale=compact]_&]:min-h-10 w-full justify-start gap-2.5 rounded-[20px] px-4 py-[11px] text-[var(--q-dark)] transition-[background-color,border-color,color,box-shadow] duration-[170ms] ease-[cubic-bezier(0.2,0.78,0.19,1)] enabled:hover:bg-[var(--q-hover)] enabled:hover:text-[var(--q-dark)] enabled:active:bg-[color-mix(in_srgb,var(--q-dark)_6%,var(--q-paper))] motion-reduce:transition-none"
+					className="min-h-[52px] [html[data-ui-scale=compact]_&]:min-h-10 w-full justify-start gap-2.5 border-0 inno-corner-card px-4 py-[11px] text-[var(--q-dark)] transition-[background-color,border-color,color,box-shadow] duration-[170ms] ease-[cubic-bezier(0.2,0.78,0.19,1)] enabled:hover:bg-[var(--q-hover)] enabled:hover:text-[var(--q-dark)] enabled:active:bg-[color-mix(in_srgb,var(--q-dark)_6%,var(--q-paper))] motion-reduce:transition-none"
 					aria-expanded={false}
 					aria-controls={collapseId}
 					onClick={() => onOpenChange?.(true)}
@@ -398,15 +627,15 @@ export function QuestionCard({
 			) : null}
 			{showHeader ? (
 				isCollapsible && expandedHeader ? (
-					<div className="inno-question-card-header inno-question-card-header--collapsible min-h-[52px] [html[data-ui-scale=compact]_&]:min-h-10 rounded-t-[20px] border-b border-[var(--q-line)]">
+					<div className="inno-question-card-header inno-question-card-header--collapsible min-h-[52px] [html[data-ui-scale=compact]_&]:min-h-10 inno-corner-card-t border-b border-[var(--q-line)]">
 						{expandedHeader}
 					</div>
 				) : isCollapsible && questions.length === 1 && onOpenChange ? (
-					<div className="inno-question-card-header inno-question-card-header--collapsible min-h-9 [html[data-ui-scale=compact]_&]:min-h-8 rounded-t-[20px] border-b border-[var(--q-line)]">
+					<div className="inno-question-card-header inno-question-card-header--collapsible min-h-9 [html[data-ui-scale=compact]_&]:min-h-8 inno-corner-card-t border-b border-[var(--q-line)]">
 						<Button
 							variant="ghost"
 							size="sm"
-							className="w-full min-h-9 [html[data-ui-scale=compact]_&]:min-h-8 justify-start gap-2 rounded-none rounded-t-[20px] transition-[background-color,border-color,color,box-shadow] duration-[170ms] ease-[cubic-bezier(0.2,0.78,0.19,1)] enabled:hover:bg-[var(--q-hover)] enabled:active:bg-[color-mix(in_srgb,var(--q-dark)_6%,var(--q-paper))] motion-reduce:transition-none"
+							className="w-full min-h-9 [html[data-ui-scale=compact]_&]:min-h-8 justify-start gap-2 border-0 rounded-none inno-corner-card-t transition-[background-color,border-color,color,box-shadow] duration-[170ms] ease-[cubic-bezier(0.2,0.78,0.19,1)] enabled:hover:bg-[var(--q-hover)] enabled:active:bg-[color-mix(in_srgb,var(--q-dark)_6%,var(--q-paper))] motion-reduce:transition-none"
 							aria-expanded={true}
 							aria-controls={collapseId}
 							aria-label={t("question.collapse", "收起问卷")}
@@ -419,7 +648,7 @@ export function QuestionCard({
 					</div>
 				) : isCollapsible && onOpenChange ? (
 					<div
-						className="inno-question-card-header inno-question-card-header--collapsible flex min-h-9 [html[data-ui-scale=compact]_&]:min-h-8 min-w-0 cursor-pointer items-center gap-2 rounded-t-[20px] border-b border-[var(--q-line)] px-4 py-1.5 transition-colors hover:bg-[var(--q-wash)]"
+						className="inno-question-card-header inno-question-card-header--collapsible flex min-h-9 [html[data-ui-scale=compact]_&]:min-h-8 min-w-0 cursor-pointer items-center gap-2 inno-corner-card-t border-b border-[var(--q-line)] px-4 py-1.5 transition-colors hover:bg-[var(--q-wash)]"
 						onClick={(event) => {
 							if (event.target instanceof Element && event.target.closest('[role="tab"]')) return;
 							onOpenChange(false);
@@ -469,46 +698,15 @@ export function QuestionCard({
 						<div
 							className="flex min-w-0 items-end gap-1.5 pl-[11px] pr-[7px] pt-[7px] [background:linear-gradient(115deg,color-mix(in_srgb,var(--q-paper),#628cf0_10%),color-mix(in_srgb,var(--q-paper),#8c83e4_8%))]"
 						>
-							{/* Keep the sliding leaf sibling outside Tabs so .inno-ui-tabs__label's
-							    relative/overflow-hidden never clips the full-height tab or concave fillets. */}
-							<div className="relative isolate h-[42px] [html[data-ui-scale=compact]_&]:h-9 min-w-0 flex-1">
-								<motion.span
-									aria-hidden="true"
-									initial={false}
-									animate={{ x: `${activeTab * 100}%` }}
-									transition={reduced ? { duration: 0 } : { duration: 0.33, ease: MOTION_LEAF_EASE }}
-									style={{ width: `calc(100% / ${questions.length})` }}
-									className="pointer-events-none absolute bottom-[-1px] left-0 top-0 z-0 rounded-t-[14px] bg-[var(--q-paper)] drop-shadow-[0_-1px_1px_rgba(58,89,160,0.04)] before:pointer-events-none before:absolute before:bottom-0 before:right-full before:h-[11px] before:w-[11px] before:content-[''] before:[background:radial-gradient(circle_at_0_0,transparent_10.4px,var(--q-paper)_11px)] after:pointer-events-none after:absolute after:bottom-0 after:left-full after:h-[11px] after:w-[11px] after:scale-x-[-1] after:content-[''] after:[background:radial-gradient(circle_at_0_0,transparent_10.4px,var(--q-paper)_11px)]"
-								/>
-								<Tabs
-									id={tabsId}
-									value={String(activeTab)}
-									onValueChange={handleTabSelect}
-									ariaLabel={t("question.questions")}
-									variant="pill"
-									size="compact"
-									spacing="compact"
-									className="inno-question-book-tabs relative z-10 grid h-full w-full grid-flow-col auto-cols-[minmax(0,1fr)] items-stretch gap-0"
-									items={questions.map((_, index) => {
-										const label = headerLabel(index);
-										const answered = isAnswered(index);
-										const selected = index === activeTab;
-										return {
-											value: String(index),
-											ariaLabel: label,
-											className: "h-full min-h-0 w-full justify-start gap-[7px] rounded-none rounded-t-[14px] border-0 bg-transparent px-[7px] py-0 text-inno-caption font-medium tracking-[0.006em] text-[var(--q-second)] shadow-none transition-[background-color,color,transform,scale] duration-[170ms] ease-[cubic-bezier(0.2,0.78,0.19,1)] enabled:hover:bg-transparent enabled:hover:text-[var(--q-accent)] motion-safe:active:enabled:scale-[0.985] motion-reduce:transition-none aria-[selected=true]:bg-transparent aria-[selected=true]:text-[var(--q-dark)] aria-[selected=true]:font-medium aria-[selected=true]:enabled:hover:bg-transparent aria-[selected=true]:enabled:hover:text-[var(--q-dark)] [&_.inno-ui-tabs__label]:gap-[7px]",
-											label: (
-												<>
-													<TabNumberSeal index={index} selected={selected} answered={answered} />
-													<Tooltip label={label} onlyWhenTruncated>
-														<span className="min-w-0 truncate">{label}</span>
-													</Tooltip>
-												</>
-											),
-										};
-									})}
-								/>
-							</div>
+							<BookTabStrip
+								tabsId={tabsId}
+								labels={questions.map((_, index) => headerLabel(index))}
+								activeTab={activeTab}
+								isAnswered={isAnswered}
+								onTabSelect={handleTabSelect}
+								ariaLabel={t("question.questions")}
+								reduced={Boolean(reduced)}
+							/>
 							{overviewContent ? (
 								<Button
 									variant="ghost"

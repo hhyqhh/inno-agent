@@ -1,4 +1,4 @@
-import { motion, useReducedMotion } from "motion/react";
+import { motion, useReducedMotionConfig } from "motion/react";
 import { isReducedMotionPreferred } from "../../utils/reduce-motion.js";
 import { cn } from "../ui/index.js";
 
@@ -32,10 +32,10 @@ export function buildNextBlankIndex(
 	return -1;
 }
 
-/** Scoped light/dark palette tokens cloned 1:1 from Inno-Questions-Motion.html
- *  so the questionnaire card matches the prototype without altering global themes. */
+/** Scoped light/dark palette tokens anchored to neutral global surfaces
+ *  so questionnaire cards share surface temperature with sibling focus cards. */
 export const QUESTION_THEME_VARS =
-	"[--q-paper:#fff] [--q-line:#e6ecf5] [--q-dark:#18243c] [--q-second:#596984] [--q-muted:#74839b] [--q-accent:#366cf5] [--q-fill:#edf4ff] [--q-wash:#f6f8fc] [--q-hover:#f6f9fe] [--q-glow:#eef5ff] [--q-soft:#f5f3ff] [--q-sel:#e9f2ff] [--q-green:#098e72] [--q-green-bg:#e5f8ef] dark:[--q-paper:#1b202b] dark:[--q-line:#303949] dark:[--q-dark:#f3f6ff] dark:[--q-second:#bfcae0] dark:[--q-muted:#99aac4] dark:[--q-accent:#8baeff] dark:[--q-fill:#273958] dark:[--q-wash:#252d3c] dark:[--q-hover:#232d3e] dark:[--q-glow:#1e2c43] dark:[--q-soft:#262445] dark:[--q-sel:#293f65] dark:[--q-green:#69ddbb] dark:[--q-green-bg:#153c36]";
+	"[--q-paper:var(--inno-surface)] [--q-line:var(--inno-border)] [--q-dark:var(--inno-text)] [--q-second:var(--inno-text-muted)] [--q-muted:var(--inno-text-subtle)] [--q-accent:#366cf5] [--q-fill:var(--inno-accent-soft)] [--q-wash:var(--inno-surface-muted)] [--q-hover:color-mix(in_srgb,var(--inno-surface-muted)_68%,var(--inno-surface))] [--q-sel:#e9f2ff] [--q-green:#098e72] [--q-green-bg:#e5f8ef] dark:[--q-accent:#8baeff] dark:[--q-sel:color-mix(in_srgb,var(--inno-brand-1)_16%,var(--inno-surface))] dark:[--q-green:#69ddbb] dark:[--q-green-bg:#153c36]";
 
 /** Exact prototype ease curves from Inno-Questions-Motion.html / Inno-Questions-ABCD.html. */
 export const MOTION_EASE = [0.2, 0.78, 0.19, 1] as const;
@@ -48,7 +48,7 @@ const MOTION_FLIGHT_EASE = "cubic-bezier(0.3, 0.07, 0.18, 1)";
 /** Shared expanded header styling for single-/multi-question answered and cancelled
  *  cards; the gradient lives on background-image, so hover uses a ::before wash. */
 export const EXPANDED_HEADER_CLASS =
-	"relative isolate min-h-[52px] [html[data-ui-scale=compact]_&]:min-h-10 w-full justify-start gap-2.5 rounded-none rounded-t-[20px] px-4 py-[11px] transition-[background-color,border-color,color,box-shadow] duration-[170ms] ease-[cubic-bezier(0.2,0.78,0.19,1)] motion-reduce:transition-none before:pointer-events-none before:absolute before:inset-0 before:-z-10 before:rounded-[inherit] before:bg-[color-mix(in_srgb,var(--q-dark)_4%,transparent)] dark:before:bg-[color-mix(in_srgb,var(--q-dark)_7%,transparent)] before:opacity-0 before:transition-opacity before:duration-[170ms] before:ease-[cubic-bezier(0.2,0.78,0.19,1)] motion-reduce:before:transition-none enabled:hover:before:opacity-100 enabled:active:before:opacity-100 enabled:active:before:bg-[color-mix(in_srgb,var(--q-dark)_6%,transparent)]";
+	"relative isolate min-h-[52px] [html[data-ui-scale=compact]_&]:min-h-10 w-full justify-start gap-2.5 border-0 rounded-none inno-corner-card-t px-4 py-[11px] transition-[background-color,border-color,color,box-shadow] duration-[170ms] ease-[cubic-bezier(0.2,0.78,0.19,1)] motion-reduce:transition-none before:pointer-events-none before:absolute before:inset-0 before:-z-10 before:rounded-[inherit] before:[corner-shape:inherit] before:bg-[color-mix(in_srgb,var(--q-dark)_4%,transparent)] dark:before:bg-[color-mix(in_srgb,var(--q-dark)_7%,transparent)] before:opacity-0 before:transition-opacity before:duration-[170ms] before:ease-[cubic-bezier(0.2,0.78,0.19,1)] motion-reduce:before:transition-none enabled:hover:before:opacity-100 enabled:active:before:opacity-100 enabled:active:before:bg-[color-mix(in_srgb,var(--q-dark)_6%,transparent)]";
 
 // Explicit DESIGN.md local exception: bundled 3D gradient A–Z artwork copied
 // from Inno-Answer-Keys.zip into `public/answer-keys/`.
@@ -130,7 +130,7 @@ export function DrawnCheck({
 	duration?: number;
 	className?: string;
 }) {
-	const reduced = useReducedMotion();
+	const reduced = useReducedMotionConfig();
 	return (
 		<svg
 			width={size}
@@ -169,7 +169,7 @@ export function QuestionMeter({
 	animateReceipt?: boolean;
 	className?: string;
 }) {
-	const reduced = useReducedMotion();
+	const reduced = useReducedMotionConfig();
 	const safeTotal = Math.max(total, 1);
 	const clamped = Math.max(0, Math.min(count, safeTotal));
 	const ratio = clamped / safeTotal;

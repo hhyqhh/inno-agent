@@ -32,11 +32,13 @@ Inno Agent 有两道相互独立的防线控制 agent 的工具执行。**权限
 
 ### 审批卡片
 
-ask 命中的命令在 web UI 弹出审批卡片,三个选项:
+`ask` 命中的命令、Computer Use 副作用工具（`act_ui` / `launch_browser` / `navigate_browser` / `evaluate_browser`），以及非 `yolo` 模式下写入 `.skills/**` 等工作区敏感路径或 `skill_generator_save` 保存技能时，会在 Web UI 对话流底部弹出权限审批卡片（按场景展示对应多色盾牌 `AssetIcon` 与命令/路径复制按钮）：
 
-- **仅此次**(`allow_once`):只放行这一次
-- **本会话允许**(`allow_session`):仅在当前会话中按 `sessionId`、`surface` 和 `value` 缓存，重启后重新询问
-- **拒绝**(`deny`):拒绝并带教学性说明返回给 agent
+- **允许一次**（`allow_once`）：仅放行这一次（普通操作支持 `Enter` 快捷键）
+- **本会话允许**（`allow_session`）：仅在当前会话中按 `sessionId`、`surface` 和 `value` 缓存，重启后重新询问
+- **拒绝**（`deny`）：拒绝并带教学性说明返回给 agent（支持 `Esc` 快捷键，自动屏蔽输入框、菜单与打开的模态弹窗）
+
+对不可逆高危操作（如 `rm -rf`、`git reset --hard`、`git push --force`、`mkfs.`、`dd if=`、`drop table`、`chmod -R 777` 或删除类工具），卡片启用强防误触模式：**隐藏「本会话允许」并禁用 `Enter` 快捷键**，第一步点击「继续执行」后展开内联二次确认并默认聚焦「返回」（按 `Esc` 退回询问态），明确点击「确认执行」后才提交 `allow_once`。审批提交后卡片卸载，决策结果由 `AgentTraceTimeline` 的 `permission_resolved` 轨迹行接管展示。
 
 无头场景(定时任务、IM 渠道、非流式 API)没有卡片可弹,ask 一律 fail-closed 拒绝——要让它跑通,只能把对应命令加进 allow 规则或切换到自动审批档。
 

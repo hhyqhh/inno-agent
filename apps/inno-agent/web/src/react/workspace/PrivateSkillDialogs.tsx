@@ -1,9 +1,7 @@
 import { useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
 import {
-	AlertTriangle,
 	LockKeyhole,
-	Trash2,
 	X,
 } from "lucide-react";
 import type { PrivateSkillIconId, WorkspacePrivateSkill } from "../../types/workspace.js";
@@ -13,6 +11,7 @@ import {
 	Dialog,
 	IconButton,
 	Input,
+	PromptButton,
 	Textarea,
 } from "../ui/index.js";
 import {
@@ -85,7 +84,6 @@ export function PrivateSkillDialogHost({
 			>
 				<ConfirmCard
 					className="w-[min(420px,88vw)]"
-					icon={<AlertTriangle size={20} className="shrink-0 text-[var(--inno-danger)]" />}
 					title={t("files.privateSkills.deleteTitle", "删除私有技能？")}
 					description={t("files.privateSkills.deleteDesc", {
 						name: displayLabel,
@@ -94,20 +92,18 @@ export function PrivateSkillDialogHost({
 					})}
 					actions={
 						<>
-							<Button variant="secondary" shape="pill" disabled={busy} onClick={onClose}>
+							<PromptButton variant="secondary" disabled={busy} onClick={onClose}>
 								{t("common.cancel", "取消")}
-							</Button>
-							<Button
+							</PromptButton>
+							<PromptButton
 								variant="danger"
-								shape="pill"
 								disabled={busy}
 								onClick={() => {
 									void onDelete(dialog.skill.key).then(onClose).catch(() => {});
 								}}
 							>
-								<Trash2 size={14} />
-								<span>{t("common.delete", "删除")}</span>
-							</Button>
+								{t("common.delete", "删除")}
+							</PromptButton>
 						</>
 					}
 				/>
@@ -180,7 +176,7 @@ function PrivateSkillIconDialog({
 	return (
 		<Dialog
 			label={t("files.privateSkills.changeIcon", "更换图标")}
-			className="w-[min(420px,92vw)] rounded-2xl border border-inno-border bg-inno-surface p-5 text-inno-text shadow-inno-panel"
+			className="w-[min(420px,92vw)] inno-corner-dialog border border-inno-border bg-inno-surface px-6 pt-5 pb-5 [html[data-ui-scale=compact]_&]:px-5 [html[data-ui-scale=compact]_&]:pt-4 [html[data-ui-scale=compact]_&]:pb-4 text-inno-text shadow-inno-panel"
 			onClose={() => { if (!busy) onClose(); }}
 		>
 			<div className="mb-4 flex items-center gap-1.5 text-xs text-inno-text-subtle">
@@ -276,7 +272,7 @@ function PrivateSkillCreateDialog({
 	return (
 		<Dialog
 			label={t("files.privateSkills.createTitle", "新建私有技能")}
-			className="w-[min(460px,92vw)] rounded-2xl border border-inno-border bg-inno-surface p-5 text-inno-text shadow-inno-panel"
+			className="w-[min(460px,92vw)] inno-corner-dialog border border-inno-border bg-inno-surface px-6 pt-5 pb-5 [html[data-ui-scale=compact]_&]:px-5 [html[data-ui-scale=compact]_&]:pt-4 [html[data-ui-scale=compact]_&]:pb-4 text-inno-text shadow-inno-panel"
 			onClose={() => { if (!busy) onClose(); }}
 		>
 			<form onSubmit={(e) => { void handleSubmit(e); }} className="flex flex-col">
@@ -304,7 +300,7 @@ function PrivateSkillCreateDialog({
 					<Input
 						required
 						maxLength={60}
-						className="h-9 rounded-xl px-3 text-sm"
+						className="h-9 inno-corner-md px-3 text-sm"
 						value={displayName}
 						placeholder={t("files.privateSkills.namePlaceholder", "例如：五年级备课助手")}
 						onChange={(e) => { setDisplayName(e.target.value); setError(""); }}
@@ -316,7 +312,7 @@ function PrivateSkillCreateDialog({
 					<Input
 						required
 						maxLength={64}
-						className="h-9 rounded-xl px-3 text-sm"
+						className="h-9 inno-corner-md px-3 text-sm"
 						value={key}
 						placeholder="grade5-prep"
 						onChange={(e) => { setKey(e.target.value); setError(""); }}

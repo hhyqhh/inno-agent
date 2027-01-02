@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { AlertTriangle, Check, Globe2, Info, Plus, RotateCcw, X } from "lucide-react";
+import { Check, Globe2, Info, Plus, RotateCcw, X } from "lucide-react";
 import type { LearnerPreferences, LearningDirection } from "../../types/learner.js";
-import { Button, ConfirmCard, Dialog, IconButton, Input, Spinner, useScrollEdgeFade } from "../ui/index.js";
+import { Button, ConfirmCard, Dialog, IconButton, Input, PromptButton, Spinner, useScrollEdgeFade } from "../ui/index.js";
 import { getLearnerTheme } from "./learner-themes.js";
 import { PrefCategoryBadge } from "./PreferenceBadge.js";
 import {
@@ -550,39 +550,33 @@ export function PreferencesDialog({
 				>
 					<ConfirmCard
 						className="w-[min(420px,88vw)]"
-						icon={<AlertTriangle size={20} className="shrink-0 text-[var(--inno-warning,var(--inno-accent))]" />}
 						title={t("profile.bioEditor.discardConfirm")}
 						description={t("profile.bioEditor.discardDesc")}
 						actions={
 							<>
-								<Button
-									variant="ghost"
-									size="sm"
-									shape="pill"
-									disabled={saving}
-									onClick={() => setConfirmDiscard(false)}
-								>
-									{t("profile.bioEditor.keepEditing")}
-								</Button>
-								<Button
-									variant="danger"
-									size="sm"
-									shape="pill"
+								<PromptButton
+									variant="ghost-danger"
+									className="mr-auto"
 									disabled={saving}
 									onClick={onClose}
 								>
 									{t("profile.bioEditor.discard")}
-								</Button>
-								<Button
+								</PromptButton>
+								<PromptButton
+									variant="secondary"
+									disabled={saving}
+									onClick={() => setConfirmDiscard(false)}
+								>
+									{t("profile.bioEditor.keepEditing")}
+								</PromptButton>
+								<PromptButton
 									variant="primary"
-									size="sm"
-									shape="pill"
 									disabled={saving}
 									onClick={() => void handleSave()}
 								>
 									{saving ? <Spinner size={13} /> : null}
 									<span>{t("profile.bioEditor.saveAndClose")}</span>
-								</Button>
+								</PromptButton>
 							</>
 						}
 					/>

@@ -50,7 +50,7 @@ export function SkillDetailModal({
 	const { t, i18n } = useTranslation();
 	const target = skill ?? libraryItem;
 	const [rawMarkdown, setRawMarkdown] = useState<string | null>(null);
-	const [isLoadingContent, setIsLoadingContent] = useState(false);
+	const [isLoadingContent, setIsLoadingContent] = useState(() => Boolean(skill ?? libraryItem));
 	const [loadError, setLoadError] = useState<string | null>(null);
 	const [retryToken, setRetryToken] = useState(0);
 
@@ -107,15 +107,15 @@ export function SkillDetailModal({
 		<Dialog
 			label={friendlyName}
 			onClose={onClose}
-			className="m-auto flex max-h-[min(82vh,100%)] w-[min(600px,calc(100vw-32px))] flex-col overflow-hidden rounded-2xl border border-[var(--inno-border)] bg-[var(--inno-background)] p-0 text-[var(--inno-text)] shadow-[var(--inno-shadow-panel)]"
+			className="m-auto flex h-[min(82vh,620px)] w-[min(600px,calc(100vw-32px))] flex-col overflow-hidden rounded-2xl border border-[var(--inno-border)] bg-[var(--inno-background)] p-0 text-[var(--inno-text)] shadow-[var(--inno-shadow-panel)]"
 		>
 			<div className="flex min-h-0 flex-1 flex-col">
 				{/* Header */}
-				<div className="flex items-start justify-between gap-3 px-6 pb-3.5 pt-5">
+				<div className="flex shrink-0 items-start justify-between gap-3 px-6 pb-3.5 pt-5">
 					<div className="flex min-w-0 items-center gap-3.5">
 						<SkillBadge name={target.name} category={category} size="md" />
 						<div className="min-w-0">
-							<h3 className="truncate text-base font-semibold leading-snug text-[var(--inno-text)]" title={target.name}>
+							<h3 className="truncate text-base font-semibold text-[var(--inno-text)]" title={target.name}>
 								{friendlyName}
 							</h3>
 							<div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 text-xs text-[var(--inno-text-subtle)]">
@@ -154,18 +154,18 @@ export function SkillDetailModal({
 				</div>
 
 				{/* Body */}
-				<div className="inno-stable-scroll flex-1 space-y-4 overflow-y-auto px-6 pb-2">
-					<p className="text-sm leading-relaxed text-[var(--inno-text-muted)]">
+				<div className="inno-stable-scroll flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-6 pb-2">
+					<p className="shrink-0 text-sm leading-[22px] text-[var(--inno-text-muted)]">
 						{friendlyDescription}
 					</p>
 
 					{skill && skill.diagnostics.length > 0 ? (
-						<div className="rounded-lg bg-[var(--inno-warning-bg)] px-3 py-2 text-xs text-[var(--inno-warning)]">
+						<div className="shrink-0 rounded-lg bg-[var(--inno-warning-bg)] px-3 py-2 text-xs text-[var(--inno-warning)]">
 							{skill.diagnostics.join("；")}
 						</div>
 					) : null}
 
-					<div className="inno-stable-scroll max-h-[380px] overflow-y-auto rounded-xl bg-[var(--inno-surface-muted)] px-5 py-4">
+					<div className="inno-stable-scroll min-h-0 flex-1 overflow-y-auto rounded-xl bg-[var(--inno-surface-muted)] px-5 py-4">
 						<div className="mb-2 flex items-center justify-between gap-2 text-xs text-[var(--inno-text-subtle)]">
 							<span>{t("skills.fromSkillMd", "以下内容来自技能 SKILL.md 原文")}</span>
 							{skill && onOpenFiles ? (

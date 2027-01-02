@@ -1,5 +1,5 @@
 import { memo, useEffect, useRef, useState } from "react";
-import { useReducedMotion } from "motion/react";
+import { useReducedMotionConfig } from "motion/react";
 import { ArrowUpCircle, Check, Folder, MessageSquarePlus, Plus, Trash2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import type { SkillDisplayCopy, SkillInfo, SkillLibraryItem } from "../../types/skills.js";
@@ -17,7 +17,7 @@ type InstallPhase = "idle" | "installing" | "success";
  * installed state so hovering right after click never causes an abrupt swap.
  */
 function useInstallTransition(installed: boolean, isImporting: boolean) {
-	const reduced = useReducedMotion();
+	const reduced = useReducedMotionConfig();
 	const [phase, setPhase] = useState<InstallPhase>(() => (isImporting ? "installing" : "idle"));
 	const [progress, setProgress] = useState(() => (isImporting ? 16 : 0));
 	const [barFading, setBarFading] = useState(false);

@@ -1,7 +1,6 @@
 import { useEffect, useId, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
-	AlertTriangle,
 	ArrowLeft,
 	BookOpen,
 	Check,
@@ -25,6 +24,7 @@ import {
 	ConfirmCard,
 	Dialog,
 	IconButton,
+	PromptButton,
 	pushNotice,
 	Spinner,
 	Textarea,
@@ -72,7 +72,7 @@ export function ConceptDetailDialog({
 
 	const [evidence, setEvidence] = useState<ConceptEvidenceTimelineEntry[] | null>(null);
 	const [prereqs, setPrereqs] = useState<PrerequisiteEdgeView[]>([]);
-	const [loadingMeta, setLoadingMeta] = useState(false);
+	const [loadingMeta, setLoadingMeta] = useState(true);
 
 	const derived = dynamicStates?.[concept.concept_id];
 	const stateLabel = derived?.state_label ?? concept.state_label;
@@ -220,7 +220,7 @@ export function ConceptDetailDialog({
 								<span className="max-w-[260px] truncate">{backConcept.concept_name}</span>
 							</Button>
 						) : (
-							<span className="inline-flex items-center gap-1.5 text-inno-caption text-[var(--inno-text-subtle)]">
+							<span className="inline-flex items-center gap-1.5 text-inno-caption leading-5 text-[var(--inno-text-subtle)]">
 								<BookOpen size={15} aria-hidden="true" />
 								<span>{domainLabel || t("profile.knowledge.domain")}</span>
 							</span>
@@ -294,14 +294,16 @@ export function ConceptDetailDialog({
 						<ConceptTile icon={visual.Icon} hue={visual.theme.hue} size="lg" />
 					</div>
 
-					<h2 className="mt-2.5 max-w-full break-words text-xl font-semibold leading-snug text-[var(--inno-text)] sm:max-w-[65%]">
+					<h2 className="mt-2.5 max-w-full break-words text-xl font-semibold text-[var(--inno-text)] sm:max-w-[65%]">
 						{concept.concept_name}
 					</h2>
 
-					{/* Direct 1-click Mastery Bar + 4-step Tier Selector (zero extra expand/save steps) */}
+					{/* Direct 1-click Mastery Bar + 4-step Tier Selector (zero extra expand/save steps).
+					    Keep integer px line-heights and an even bar height so dialog entrance compositing
+					    never introduces a 0.5px subpixel snap when the modal animation finishes. */}
 					<div className="mt-3 max-w-full space-y-2.5 sm:max-w-[65%]">
-						<div className="flex items-center gap-2.5 text-inno-caption text-[var(--inno-text-muted)]">
-							<span className="h-[7px] w-[112px] overflow-hidden rounded-full bg-[color-mix(in_srgb,var(--inno-text)_12%,transparent)]">
+						<div className="flex items-center gap-2.5 text-inno-caption leading-5 text-[var(--inno-text-muted)]">
+							<span className="h-2 w-[112px] overflow-hidden rounded-full bg-[color-mix(in_srgb,var(--inno-text)_12%,transparent)]">
 								<span
 									className="block h-full rounded-full transition-[width] duration-[var(--inno-dur-modal)]"
 									style={{
@@ -333,7 +335,7 @@ export function ConceptDetailDialog({
 										aria-checked={active}
 										disabled={Boolean(savingTier)}
 										onClick={() => void handleSelectTier(lv.id)}
-										className={`h-6 px-2.5 text-xs ${
+										className={`h-6 px-2.5 text-xs leading-4 ${
 											active
 												? "bg-[var(--inno-surface)] font-medium text-[var(--inno-accent)] shadow-2xs enabled:hover:bg-[var(--inno-surface)] enabled:hover:text-[var(--inno-accent)]"
 												: "text-[var(--inno-text-muted)] enabled:hover:bg-[var(--inno-surface)]/70"
@@ -470,9 +472,17 @@ export function ConceptDetailDialog({
 							{t("profile.knowledge.trajectoryTitle")}
 						</h3>
 						{loadingMeta && evidence === null ? (
-							<p className="text-xs text-[var(--inno-text-subtle)]">
-								{t("profile.knowledge.evidenceLoading")}
-							</p>
+							<div
+								style={
+									concept.evidence_ids.length > 0
+										? { minHeight: `${Math.min(concept.evidence_ids.length, 8) * 58}px` }
+										: undefined
+								}
+							>
+								<p className="text-xs text-[var(--inno-text-subtle)]">
+									{t("profile.knowledge.evidenceLoading")}
+								</p>
+							</div>
 						) : !evidence || evidence.length === 0 ? (
 							<p className="text-xs text-[var(--inno-text-subtle)]">
 								{t("profile.knowledge.evidenceEmpty")}
@@ -595,33 +605,27 @@ export function ConceptDetailDialog({
 			>
 				<ConfirmCard
 					className="w-[min(420px,88vw)]"
-					icon={<AlertTriangle size={20} className="shrink-0 text-[var(--inno-warning,var(--inno-accent))]" />}
 					title={t("profile.bioEditor.discardConfirm")}
 					description={t("profile.bioEditor.discardDesc")}
 					actions={
 						<>
-							<Button
-								variant="ghost"
-								size="sm"
-								shape="pill"
-								disabled={savingNotes}
-								onClick={() => setConfirmDiscardNotes(false)}
-							>
-								{t("profile.bioEditor.keepEditing")}
-							</Button>
-							<Button
-								variant="danger"
-								size="sm"
-								shape="pill"
+							<PromptButton
+								variant="ghost-danger"
+								className="mr-auto"
 								disabled={savingNotes}
 								onClick={onClose}
 							>
 								{t("profile.bioEditor.discard")}
-							</Button>
-							<Button
+							</PromptButton>
+							<PromptButton
+								variant="secondary"
+								disabled={savingNotes}
+								onClick={() => setConfirmDiscardNotes(false)}
+							>
+								{t("profile.bioEditor.keepEditing")}
+							</PromptButton>
+							<PromptButton
 								variant="primary"
-								size="sm"
-								shape="pill"
 								disabled={savingNotes}
 								onClick={async () => {
 									await handleCommitNotes();
@@ -630,7 +634,7 @@ export function ConceptDetailDialog({
 							>
 								{savingNotes ? <Spinner size={13} /> : null}
 								<span>{t("profile.bioEditor.saveAndClose")}</span>
-							</Button>
+							</PromptButton>
 						</>
 					}
 				/>

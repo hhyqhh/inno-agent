@@ -1,6 +1,6 @@
 import { memo, useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { motion, useReducedMotion } from "motion/react";
+import { motion, useReducedMotionConfig } from "motion/react";
 import { Check, ChevronRight, Code2, MessageCircle, PencilLine } from "lucide-react";
 import type { PendingQuestion, QuestionAnswer, QuestionData, QuestionnaireResult } from "../types/chat.js";
 import { useChatStore } from "../stores/chat-store.js";
@@ -171,7 +171,7 @@ const QuestionOptionsList = memo(function QuestionOptionsList({
 									opacity: { duration: 0.16, ease: MOTION_EASE },
 								}
 					}
-					className="pointer-events-none absolute inset-x-0 top-0 z-0 rounded-[13px] [background:linear-gradient(108deg,var(--q-sel,var(--inno-accent-soft)),color-mix(in_srgb,var(--q-fill,var(--inno-accent-soft))_76%,var(--q-paper,var(--inno-surface))))]"
+					className="pointer-events-none absolute inset-x-0 top-0 z-0 inno-corner-md [background:linear-gradient(108deg,var(--q-sel,var(--inno-accent-soft)),color-mix(in_srgb,var(--q-fill,var(--inno-accent-soft))_76%,var(--q-paper,var(--inno-surface))))]"
 				/>
 			) : null}
 			<div
@@ -241,7 +241,7 @@ function QuestionTab({
 	isFirstMount: boolean;
 }) {
 	const { t } = useTranslation();
-	const reduced = Boolean(useReducedMotion());
+	const reduced = Boolean(useReducedMotionConfig());
 	const customId = useId();
 	const optionGroupId = useId();
 	const isMulti = q.multiSelect === true;
@@ -374,7 +374,7 @@ function QuestionTab({
 
 export function QuestionDialog({ pending }: { pending: PendingQuestion }) {
 	const { t } = useTranslation();
-	const reduceMotion = useReducedMotion();
+	const reduceMotion = useReducedMotionConfig();
 	const { questionId, params } = pending;
 	const questions = params.questions;
 	const rootRef = useRef<HTMLDivElement | null>(null);
@@ -669,12 +669,12 @@ export function QuestionDialog({ pending }: { pending: PendingQuestion }) {
 							) : null}
 							<Button
 								ref={primaryBtnRef}
-								variant="primary"
+								variant="brand"
 								size="sm"
 								shape="pill"
 								disabled={!canContinue || isDismissing}
 								onClick={handleClick}
-								className="h-[34px] gap-2 px-4 text-inno-caption font-medium transition-[background-color,box-shadow,color,filter,transform,scale,translate] duration-[170ms] ease-[cubic-bezier(0.2,0.78,0.19,1)] enabled:text-white enabled:shadow-[0_3px_8px_rgba(53,100,232,0.2)] enabled:[background:linear-gradient(125deg,#447fff,#3e66f6)] enabled:hover:brightness-[1.06] enabled:hover:shadow-[0_4px_12px_rgba(52,89,243,0.28)] enabled:[&:hover_svg]:translate-x-0.5 motion-safe:active:enabled:translate-y-px motion-safe:active:enabled:scale-[0.97] active:enabled:shadow-[0_1px_3px_rgba(53,100,232,0.2)] motion-reduce:transition-none disabled:opacity-100 disabled:text-[var(--q-muted)] disabled:shadow-[inset_0_0_0_1px_var(--q-line)] disabled:[background:var(--q-wash)]"
+								className="h-[34px] gap-2 px-4 text-inno-caption font-medium enabled:[&:hover_svg]:translate-x-0.5 disabled:opacity-100 disabled:text-[var(--q-muted)] disabled:shadow-[inset_0_0_0_1px_var(--q-line)] disabled:[background:var(--q-wash)]"
 							>
 								{primaryLabel}
 								{allAnswered

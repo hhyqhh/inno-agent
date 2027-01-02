@@ -1,6 +1,15 @@
+import { Cpu, Gauge, Monitor, MousePointerClick, ShieldCheck, Sparkles, type LucideIcon } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import type { PluginDescriptor } from "../../types/plugins.js";
-import { Button, Dialog, Spinner } from "../ui/index.js";
+import { ConfirmCard, Dialog, PromptButton, Spinner } from "../ui/index.js";
+
+interface HighlightItem {
+	key: string;
+	icon: LucideIcon;
+	iconClassName: string;
+	title: string;
+	desc: string;
+}
 
 export function EnablePluginDialog({
 	plugin,
@@ -48,55 +57,152 @@ export function EnablePluginDialog({
 			)
 			: isGenerativeUi
 				? t(
-					"plugins.enableConfirm.generativeUiDesc",
-					"对所有模型通用，但不同模型对 OpenUI 语法与组件规范的遵循程度差异较大；部分模型可能无法稳定生成可渲染的交互界面，或出现局部错误。建议开启高思考强度（如高 / 最高）以提升复杂卡片的成功率；规范会按需通过本地工具加载并在输出前本地校验，日常纯文本对话几乎不增加额外输入 Token。",
+					"plugins.enableConfirm.generativeUiLead",
+					"启用后，AI 可在对话中生成可交互的界面卡片。使用前请了解：",
 				)
 				: t(
-					"plugins.enableConfirm.computerUseDesc",
-					"此能力允许 Agent 查看并操作本机屏幕、鼠标和键盘。macOS 首次使用需在系统设置中为 pi-computer-use.app 授予「辅助功能」与「屏幕录制」权限。",
+					"plugins.enableConfirm.computerUseLead",
+					"启用后，AI 可以直接执行以下本机操作：",
 				);
+
+	const highlights: HighlightItem[] = isOfficeEngine
+		? []
+		: isGenerativeUi
+			? [
+				{
+					key: "models",
+					icon: Sparkles,
+					iconClassName: "text-inno-accent",
+					title: t("plugins.enableConfirm.generativeUiItems.modelsTitle", "模型遵循存在差异"),
+					desc: t(
+						"plugins.enableConfirm.generativeUiItems.modelsDesc",
+						"对所有模型通用，但部分模型可能无法稳定生成可渲染的交互界面，或偶发局部错误。",
+					),
+				},
+				{
+					key: "thinking",
+					icon: Cpu,
+					iconClassName: "text-inno-text-muted",
+					title: t("plugins.enableConfirm.generativeUiItems.thinkingTitle", "建议高思考强度"),
+					desc: t(
+						"plugins.enableConfirm.generativeUiItems.thinkingDesc",
+						"生成复杂交互卡片时，开启高 / 最高思考强度可显著提升一次成功率。",
+					),
+				},
+				{
+					key: "overhead",
+					icon: Gauge,
+					iconClassName: "text-inno-accent",
+					title: t("plugins.enableConfirm.generativeUiItems.overheadTitle", "按需加载与本地校验"),
+					desc: t(
+						"plugins.enableConfirm.generativeUiItems.overheadDesc",
+						"规范仅在需要时通过本地工具加载并在输出前校验，日常纯文本对话几乎不增加 Token。",
+					),
+				},
+			]
+			: [
+				{
+					key: "screen",
+					icon: Monitor,
+					iconClassName: "text-inno-accent",
+					title: t("plugins.enableConfirm.computerUseItems.screenTitle", "查看当前屏幕"),
+					desc: t(
+						"plugins.enableConfirm.computerUseItems.screenDesc",
+						"读取屏幕截图与窗口内容以理解当前界面状态。",
+					),
+				},
+				{
+					key: "input",
+					icon: MousePointerClick,
+					iconClassName: "text-inno-text-muted",
+					title: t("plugins.enableConfirm.computerUseItems.inputTitle", "操作鼠标与键盘"),
+					desc: t(
+						"plugins.enableConfirm.computerUseItems.inputDesc",
+						"模拟点击、滚动、快捷键与文本输入。",
+					),
+				},
+				{
+					key: "permissions",
+					icon: ShieldCheck,
+					iconClassName: "text-inno-accent",
+					title: t("plugins.enableConfirm.computerUseItems.permissionsTitle", "macOS 系统授权"),
+					desc: t(
+						"plugins.enableConfirm.computerUseItems.permissionsDesc",
+						"首次使用需在系统设置中为 pi-computer-use.app 授予「辅助功能」与「屏幕录制」权限。",
+					),
+				},
+			];
+
+	const footnote = !isOfficeEngine && !isGenerativeUi
+		? t(
+			"plugins.enableConfirm.computerUseFootnote",
+			"你可以随时在插件页停用该能力，或在系统设置中撤回授权。",
+		)
+		: null;
 
 	return (
 		<Dialog
 			label={title}
+			className="inno-prompt-dialog"
 			onClose={onClose}
-			className="m-auto w-[min(460px,calc(100vw-32px))] overflow-hidden rounded-xl border border-[var(--inno-border)] bg-[var(--inno-surface)] p-6 text-[var(--inno-text)] shadow-[var(--inno-shadow-panel)]"
 		>
-			<h3 className="text-base font-semibold text-[var(--inno-text)]">{title}</h3>
-			<p className="mt-2.5 text-sm leading-relaxed text-[var(--inno-text-muted)]">{description}</p>
-
-			<div className="mt-5 flex flex-wrap items-center justify-end gap-2">
-				<Button variant="secondary" size="sm" shape="pill" onClick={onClose}>
-					{t("common.cancel", "取消")}
-				</Button>
-				{needsOfficeSetup ? (
-					<Button
-						variant="primary"
-						size="sm"
-						shape="pill"
-						onClick={() => {
-							onClose();
-							onOpenSetup();
-						}}
-					>
-						{t("plugins.actions.goSetup", "前往安装配置")}
-					</Button>
-				) : (
-					<Button
-						variant="primary"
-						size="sm"
-						shape="pill"
-						disabled={isSaving}
-						onClick={async () => {
-							await onConfirmEnable();
-							onClose();
-						}}
-					>
-						{isSaving ? <Spinner size={12} /> : null}
-						{t("plugins.enableConfirm.confirm", "确认启用")}
-					</Button>
-				)}
-			</div>
+			<ConfirmCard
+				className="w-[min(460px,calc(100vw-32px))]"
+				title={title}
+				description={description}
+				actions={
+					<>
+						<PromptButton variant="secondary" onClick={onClose}>
+							{t("common.cancel", "取消")}
+						</PromptButton>
+						{needsOfficeSetup ? (
+							<PromptButton
+								variant="primary"
+								onClick={() => {
+									onClose();
+									onOpenSetup();
+								}}
+							>
+								{t("plugins.actions.goSetup", "前往安装配置")}
+							</PromptButton>
+						) : (
+							<PromptButton
+								variant="primary"
+								disabled={isSaving}
+								onClick={async () => {
+									await onConfirmEnable();
+									onClose();
+								}}
+							>
+								{isSaving ? <Spinner size={12} /> : null}
+								{t("plugins.enableConfirm.confirm", "确认启用")}
+							</PromptButton>
+						)}
+					</>
+				}
+			>
+				{highlights.length > 0 ? (
+					<div className="divide-y divide-inno-border/75 inno-corner-md bg-inno-surface-muted/85 px-4 py-1">
+						{highlights.map(({ key, icon: Icon, iconClassName, title: itemTitle, desc }) => (
+							<div key={key} className="flex items-center gap-3.5 py-3">
+								<Icon
+									size={19}
+									strokeWidth={1.75}
+									className={`shrink-0 ${iconClassName}`}
+									aria-hidden="true"
+								/>
+								<div className="min-w-0 flex-1">
+									<div className="text-sm font-semibold leading-snug text-inno-text">{itemTitle}</div>
+									<div className="mt-0.5 text-xs leading-relaxed text-inno-text-muted">{desc}</div>
+								</div>
+							</div>
+						))}
+					</div>
+				) : null}
+				{footnote ? (
+					<p className="mt-3.5 text-xs leading-relaxed text-inno-text-subtle">{footnote}</p>
+				) : null}
+			</ConfirmCard>
 		</Dialog>
 	);
 }

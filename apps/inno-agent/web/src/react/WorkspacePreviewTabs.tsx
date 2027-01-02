@@ -1,4 +1,4 @@
-import { motion, useReducedMotion } from "motion/react";
+import { motion, useReducedMotionConfig } from "motion/react";
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type MouseEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { FileCode2, FileText, FolderOpen, Image, LoaderCircle, MessageCircleQuestion, MessageSquare, Plus, Sparkles, Terminal as TerminalIcon } from "lucide-react";
@@ -154,7 +154,7 @@ function selectDockedBtwHeader(
 export const WorkspacePreviewTabs = memo(function WorkspacePreviewTabs({ resizing = false }: { resizing?: boolean }) {
 	const { t } = useTranslation();
 	const transition = useUITransition("layout");
-	const reducedMotion = useReducedMotion();
+	const reducedMotion = useReducedMotionConfig();
 	const root = useRef<HTMLDivElement>(null);
 	const projectPreviewTabMetas = useMemo(createPreviewTabMetasProjector, []);
 	const projectBtwTabSummaries = useMemo(createBtwTabSummariesProjector, []);

@@ -129,3 +129,30 @@ it("uses the same compositor slide while the native window edge is moving", asyn
 	expect(panel.dataset.animateWidth).toBeUndefined();
 	cleanup();
 });
+
+it("leaves a fixed-width Word split alone when resizing the session sidebar", async () => {
+	const { panel, editor, cleanup } = fixture();
+	panel.classList.add("app-layout--workspace-half");
+	document.body.classList.add("inno-ui-resizing-columns");
+	await Promise.resolve();
+	document.body.classList.remove("inno-ui-resizing-columns");
+	await Promise.resolve();
+	expect(editor.setZoomMode).not.toHaveBeenCalled();
+	cleanup();
+});
+
+it("keeps the auto-centred Word surface centred when the sidebar moves in full view", async () => {
+	const { panel, editor, surface, cleanup, resize } = fixture();
+	panel.classList.add("app-layout--workspace-full");
+	document.body.classList.add("inno-ui-resizing-columns");
+	await Promise.resolve();
+	expect(editor.setZoomMode).toHaveBeenCalledWith(fixed);
+	resize(500);
+	expect(surface.style.transform).toContain("scale(1.13");
+	expect(surface.style.transform).toMatch(/^translate\(0px[,)]/);
+	document.body.classList.remove("inno-ui-resizing-columns");
+	await Promise.resolve();
+	expect(editor.setZoomMode).toHaveBeenLastCalledWith(fit);
+	expect(surface.style.transform).toBe("");
+	cleanup();
+});

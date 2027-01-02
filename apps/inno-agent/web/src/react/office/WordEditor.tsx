@@ -2,7 +2,7 @@
  * package stays in the engine; the host owns workspace persistence and guards. */
 import { forwardRef, memo, useCallback, useEffect, useImperativeHandle, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { AlertTriangle, ArrowLeft, Check, Download, MoreHorizontal, Save } from "lucide-react";
+import { ArrowLeft, Check, Download, MoreHorizontal, Save } from "lucide-react";
 import { apiRawFetch } from "../../api/client.js";
 import { saveWorkspaceFileBinary } from "../../api/workspace.js";
 import { DocxEditor, type DocxEditorRef } from "@docx-editor.dev/react";
@@ -38,6 +38,8 @@ const DOCX_MIME = "application/vnd.openxmlformats-officedocument.wordprocessingm
 // default 16 MB shaping limit. Match our bounded local-font reader so layout
 // measures the same admitted face that the browser paints.
 const FONT_SHAPING = { maxFontBytes: 64 * 1024 * 1024 } as const;
+// The engine's default 50% floor clips a page in the narrow desktop split.
+const WORD_FIT = { type: "fit", fit: "pageWidth", minZoom: 0.1, maxZoom: 1 } as const;
 
 export interface WordEditorHandle {
 	isDirty(): boolean;
@@ -308,6 +310,7 @@ const WordEditor = memo(forwardRef<WordEditorHandle, WordEditorProps>(function W
 				document={documentBytes}
 				fonts={fonts}
 				fontShaping={FONT_SHAPING}
+				zoomMode={WORD_FIT}
 				mode="edit"
 				colorMode={theme}
 				i18n={i18n.language.startsWith("zh") ? zhCN : undefined}
@@ -323,16 +326,15 @@ const WordEditor = memo(forwardRef<WordEditorHandle, WordEditorProps>(function W
 				<Dialog scoped label={t("wordEditor.closeTitle")} className="inno-word-confirm-dialog p-0" onClose={() => setConfirmClose(false)}>
 					<ConfirmCard
 						className="inno-word-confirm-card w-[min(480px,calc(100%-32px))]"
-						icon={<AlertTriangle size={20} className="shrink-0 text-[var(--inno-warning,var(--inno-accent))]" />}
 						title={t("wordEditor.closeTitle")}
 						description={t("wordEditor.closeMessage")}
 						actions={
 							<>
+								<PromptButton variant="ghost-danger" className="mr-auto" disabled={saving} onClick={onClose}>
+									{t("wordEditor.discard")}
+								</PromptButton>
 								<PromptButton variant="secondary" disabled={saving} onClick={() => setConfirmClose(false)}>
 									{t("wordEditor.continueEditing")}
-								</PromptButton>
-								<PromptButton variant="secondary" disabled={saving} onClick={onClose}>
-									{t("wordEditor.discard")}
 								</PromptButton>
 								<PromptButton
 									variant="primary"

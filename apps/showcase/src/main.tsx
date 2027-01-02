@@ -15,6 +15,7 @@ document.documentElement.classList.remove("dark");
 
 import { Component, StrictMode, type ErrorInfo, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
+import { ReduceMotionProvider } from "@inno-web/react/ReduceMotionProvider.js";
 import { TooltipProvider } from "@inno-web/react/ui/Tooltip.js";
 import { App } from "./App.js";
 
@@ -64,9 +65,11 @@ if (!rootEl) throw new Error("Missing #root element");
 createRoot(rootEl).render(
 	<StrictMode>
 		<ShowcaseErrorBoundary>
-			<TooltipProvider delayDuration={450} skipDelayDuration={250}>
-				<App />
-			</TooltipProvider>
+			<ReduceMotionProvider>
+				<TooltipProvider delayDuration={450} skipDelayDuration={250}>
+					<App />
+				</TooltipProvider>
+			</ReduceMotionProvider>
 		</ShowcaseErrorBoundary>
 	</StrictMode>,
 );

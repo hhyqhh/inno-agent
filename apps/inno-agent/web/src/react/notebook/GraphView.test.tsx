@@ -78,6 +78,32 @@ function settle() {
 }
 
 describe("graph viewport interactions", () => {
+	it("tracks live positions without rediscovering the connected components on every frame", () => {
+		renderWithTooltipProvider(<GraphView />);
+		const cy = renderer.cy!;
+		const initial = { ...cy.pan() };
+		const elements = vi.spyOn(cy, "elements");
+		act(() => vi.advanceTimersByTime(160));
+		expect(cy.pan()).not.toEqual(initial);
+		expect(elements.mock.calls.filter(([selector]) => selector === ":visible")).toHaveLength(0);
+
+		act(() => useNotebookStore.getState().selectNode("isolate"));
+		act(() => vi.advanceTimersByTime(160));
+		expect(cy.getElementById("isolate").renderedPosition()).toEqual({ x: 213, y: 300 });
+		act(() => useNotebookStore.getState().selectNode(null));
+		act(() => vi.advanceTimersByTime(160));
+		expect(cy.getElementById("isolate").renderedPosition().x).not.toBeCloseTo(213);
+	});
+
+	it("restores graph selection when refreshed data replaces the canvas", () => {
+		useNotebookStore.setState({ selectedNodeId: "b" });
+		renderWithTooltipProvider(<GraphView />);
+		const initial = renderer.cy!;
+		act(() => useNotebookStore.setState((s) => ({ edges: s.edges.slice(1) })));
+		expect(renderer.cy).not.toBe(initial);
+		expect(renderer.cy!.getElementById("b").selected()).toBe(true);
+	});
+
 	it("recenters after the force layout settles and does so only once", () => {
 		renderWithTooltipProvider(<GraphView />);
 		const cy = renderer.cy!;

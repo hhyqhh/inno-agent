@@ -70,6 +70,7 @@ describe("EigenPal inline Word editor", () => {
 		const { ref } = await open();
 		expect(engine.props?.document).toEqual(new Uint8Array(bytes));
 		expect(engine.props?.menu).toBe(false);
+		expect(engine.props?.zoomMode).toEqual({ type: "fit", fit: "pageWidth", minZoom: 0.1, maxZoom: 1 });
 		expect(engine.props?.locale).toBe("zh-CN");
 		expect(engine.props?.i18n).toBeTruthy();
 		expect(ref.current?.isDirty()).toBe(false);

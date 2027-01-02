@@ -23,6 +23,7 @@ export default function PdfPreview({ url, name }: { url: string; name: string })
 	const { t } = useTranslation();
 	const containerRef = useRef<HTMLDivElement>(null);
 	const pagesRef = useRef<HTMLDivElement>(null);
+	const zoomLabelRef = useRef<HTMLSpanElement>(null);
 	const viewerRef = useRef<PDFViewer | null>(null);
 	const zoomRef = useRef<{ zoom: (factor: number) => void; reset: () => void; fit: () => void } | null>(null);
 	const linkRef = useRef<PDFLinkService | null>(null);
@@ -68,7 +69,7 @@ export default function PdfPreview({ url, name }: { url: string; name: string })
 		let settledWidth = 0;
 		let observedWidth = 0;
 		let displayScale = 1;
-		let previewTop: number | null = null;
+		let preview: { top: number; height: number; gutter: number } | null = null;
 		let pendingResize = false;
 
 		// Keep PDF.js at 100% in fit mode. Scaling the scrollport and its hit
@@ -85,9 +86,15 @@ export default function PdfPreview({ url, name }: { url: string; name: string })
 			scrollContainer.style.height = size;
 			scrollContainer.style.transform = ratio === 1 ? "" : `scale(${ratio})`;
 		};
+		const showPreviewScale = (value: number) => {
+			const label = zoomLabelRef.current;
+			const percent = `${Math.round(value * 100)}%`;
+			if (label && label.textContent !== percent) label.textContent = percent;
+		};
 		const clearPreview = () => {
-			if (previewTop === null) return;
-			previewTop = null;
+			if (!preview) return;
+			preview = null;
+			showPreviewScale(displayScale);
 			pagesHost.style.transform = "";
 			pagesHost.style.width = "";
 			pagesHost.style.willChange = "";
@@ -150,17 +157,22 @@ export default function PdfPreview({ url, name }: { url: string; name: string })
 		eventBus.on("pagechanging", pageChanged);
 		eventBus.on("scalechanging", scaleChanged);
 		eventBus.on("pagerendered", renderFailed);
-		const previewResize = (width: number) => {
+		const previewResize = (width: number, height: number) => {
 			if (!fitting || !settledWidth || !viewer.pagesCount) return;
-			if (previewTop === null) {
-				previewTop = scrollContainer.scrollTop;
+			if (!preview) {
+				preview = { top: scrollContainer.scrollTop, height: scrollContainer.scrollHeight, gutter: scrollContainer.clientLeft };
 				pagesHost.style.width = `${settledWidth / displayScale}px`;
 				pagesHost.style.willChange = "transform";
 				scrollContainer.style.overflowX = "hidden";
 			}
-			const ratio = fitScale(width) / displayScale;
-			const tx = (width - settledWidth * ratio) / (2 * displayScale);
-			const ty = previewTop * (1 - ratio);
+			const nextScale = fitScale(width);
+			showPreviewScale(nextScale);
+			const ratio = nextScale / displayScale;
+			// The frozen page stack starts after the left stable gutter. Near
+			// the last page the wider visible range must stop at the document end.
+			const tx = (width - settledWidth * ratio) / (2 * displayScale) - preview.gutter;
+			const maxTop = Math.max(0, preview.height - height / nextScale);
+			const ty = preview.top - Math.min(preview.top, maxTop) * ratio;
 			pagesHost.style.transform = `translate3d(${tx}px, ${ty}px, 0) scale(${ratio})`;
 		};
 		const commitResize = (width: number) => {
@@ -179,12 +191,15 @@ export default function PdfPreview({ url, name }: { url: string; name: string })
 			if (!disposed && pendingResize) commitResize(viewport.clientWidth);
 		});
 		const resize = new ResizeObserver((entries) => {
-			const width = entries?.at(-1)?.contentRect.width ?? viewport.clientWidth;
+			const bounds = entries?.at(-1)?.contentRect;
+			const width = bounds?.width ?? viewport.clientWidth;
 			if (width <= 0 || Math.abs(width - observedWidth) < 0.5) return;
 			observedWidth = width;
 			if (isLiveLayoutResizing() || viewport.closest("[data-animate-width]")) {
 				pendingResize = true;
-				previewResize(width);
+				// ResizeObserver already runs between layout and paint. Queuing another
+				// frame here clips the previous, wider page on every fast reversal.
+				previewResize(width, bounds?.height ?? viewport.clientHeight);
 			} else commitResize(width);
 		});
 		resize.observe(viewport);
@@ -268,7 +283,7 @@ export default function PdfPreview({ url, name }: { url: string; name: string })
 					<div ref={pagesRef} className="pdfViewer origin-top-left" />
 				</div>
 				{!failed ? (
-					<div className="inno-pdf-toolbar absolute bottom-4 left-1/2 -translate-x-1/2 z-20 inline-flex flex-nowrap items-center gap-1 max-w-[calc(100%-24px)] px-2 py-1 rounded-full border border-inno-border-strong bg-[color-mix(in_srgb,var(--inno-surface)_84%,transparent)] backdrop-blur-[16px] backdrop-saturate-150 shadow-[var(--inno-shadow-panel,var(--inno-shadow-soft))] text-xs @max-[461px]:px-1.5 @max-[461px]:py-[3px] @max-[461px]:gap-0.5" role="group" aria-label={t("preview.pdfControls")}>
+					<div className="inno-pdf-toolbar absolute bottom-4 left-1/2 -translate-x-1/2 z-20 inline-flex w-max flex-wrap justify-center items-center gap-1 max-w-[calc(100%-24px)] px-2 py-1 rounded-full @max-[340px]:rounded-2xl @max-[340px]:w-[182px] border border-inno-border-strong bg-[color-mix(in_srgb,var(--inno-surface)_84%,transparent)] backdrop-blur-[16px] backdrop-saturate-150 shadow-[var(--inno-shadow-panel,var(--inno-shadow-soft))] text-xs @max-[461px]:px-1.5 @max-[461px]:py-[3px] @max-[461px]:gap-0.5" role="group" aria-label={t("preview.pdfControls")}>
 						<div className="inno-pdf-control-group flex items-center gap-0.5">
 							<IconButton size="xs" shape="pill" aria-label={t("preview.documentNavigation")} title={t("preview.documentNavigation")} aria-expanded={navigationOpen} disabled={!ready || failed} onClick={() => setNavigationOpen(!navigationOpen)}><ListTree size={15} /></IconButton>
 						</div>
@@ -279,10 +294,12 @@ export default function PdfPreview({ url, name }: { url: string; name: string })
 							<span className="inno-pdf-page-count min-w-[24px] text-inno-text-subtle tabular-nums text-xs @max-[461px]:min-w-[22px]" aria-live="polite">/ {pageCount || "—"}</span>
 							<IconButton size="xs" shape="pill" aria-label={t("preview.nextPage")} title={t("preview.nextPage")} disabled={!ready || failed || page >= pageCount} onClick={() => goToPage(page + 1)}><ChevronDown size={15} /></IconButton>
 						</div>
-						<div className="inno-pdf-toolbar-divider w-px h-[14px] mx-0.5 bg-inno-border-strong shrink-0" aria-hidden="true" />
+						<div className="inno-pdf-toolbar-divider w-px h-[14px] mx-0.5 bg-inno-border-strong shrink-0 @max-[340px]:hidden" aria-hidden="true" />
 						<div className="inno-pdf-control-group flex items-center gap-0.5">
 							<IconButton size="xs" shape="pill" aria-label={t("preview.zoomOut")} title={`${t("preview.zoomOut")} (Ctrl/⌘ −)`} aria-keyshortcuts="Control+- Meta+-" disabled={!ready || failed || scale <= 0.25} onClick={() => zoom(1 / 1.2)}><Minus size={14} /></IconButton>
-							<Button variant="ghost" size="xs" shape="pill" className="inno-pdf-zoom min-w-[44px] text-center text-inno-text-muted tabular-nums @max-[461px]:min-w-[38px]" aria-label={t("preview.resetZoom")} title={`${t("preview.resetZoom")} (Ctrl/⌘ 0)`} aria-keyshortcuts="Control+0 Meta+0" disabled={!ready || failed} onClick={resetZoom}>{ready ? `${Math.round(scale * 100)}%` : "—"}</Button>
+							<Button variant="ghost" size="xs" shape="pill" className="inno-pdf-zoom w-[48px] px-0 text-center text-inno-text-muted tabular-nums" aria-label={t("preview.resetZoom")} title={`${t("preview.resetZoom")} (Ctrl/⌘ 0)`} aria-keyshortcuts="Control+0 Meta+0" disabled={!ready || failed} onClick={resetZoom}>
+								<span ref={zoomLabelRef}>{ready ? `${Math.round(scale * 100)}%` : "—"}</span>
+							</Button>
 							<IconButton size="xs" shape="pill" aria-label={t("preview.zoomIn")} title={`${t("preview.zoomIn")} (Ctrl/⌘ +)`} aria-keyshortcuts="Control+= Meta+=" disabled={!ready || failed || scale >= 4} onClick={() => zoom(1.2)}><Plus size={14} /></IconButton>
 							<IconButton size="xs" shape="pill" aria-label={t("preview.fitWidth")} title={t("preview.fitWidth")} aria-pressed={fitWidth} disabled={!ready || failed} onClick={() => zoomRef.current?.fit()}>
 								<Maximize size={14} />

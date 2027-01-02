@@ -35,6 +35,7 @@
 | 存量模块 / 依赖 | 当前状态说明 | 目标方向 | 迁移方式 | 台账状态 | 完成判据 |
 | --- | --- | --- | --- | --- | --- |
 | 传统手写 CSS 与豁免表（`scripts/css-budget.json`） | 受 `npm run check:css-budget` 14 个白名单文件及 `maxTotalLines: 4696` 约束 | 常规组件全部走 Tailwind v4 + `react/ui/index.ts` 语义变量 | 顺手渐进 | `棘轮锁定` | `styles/*.css` 总行数持续下降，禁止新增 `.css` 文件 |
+| 硬编码像素字号存量项（`WorkspaceSwitcher.tsx`、`PluginsPanel.tsx`、`PluginRowCard.tsx`、`QuestionDialog.tsx`、`AnsweredQuestionCard.tsx`、`CancelledQuestionCard.tsx`、`PermissionModeControl.tsx`、`OverviewView.tsx`） | 部分旧组件仍残留一次性 `text-[Npx]` / 小数像素字号，未全量联动两档界面密度 | 逐步替换为 `DESIGN.md` 规定的语义字号类（`text-inno-micro` / `caption` / `text-xs` / `text-sm`），禁止新增 | 顺手渐进 | `冻结受控` | 上述文件中硬编码像素字号清零并联动舒适/高效密度 |
 
 ---
 

@@ -153,7 +153,7 @@ describe("Notebook topbar layout", () => {
 		useAppStore.setState(useAppStore.getInitialState(), true);
 	});
 
-	it("collapses the standalone notebook sidebar immediately when dragged 100px past minimum width", async () => {
+	it("previews standalone notebook sidebar collapse past 100px, restores on drag-back, and commits on release", async () => {
 		vi.stubGlobal("innerWidth", 1440);
 		useAppStore.setState({ sidebarWidth: 300 });
 		const { container } = renderWithTooltipProvider(<Notebook />);
@@ -170,6 +170,24 @@ describe("Notebook topbar layout", () => {
 		await act(async () => {
 			await new Promise((resolve) => requestAnimationFrame(() => resolve(undefined)));
 		});
+		expect(grid.hasAttribute("data-sidebar-drag-collapsed")).toBe(true);
+		expect(grid.style.gridTemplateColumns).toMatch(/^0px minmax\(0(?:px)?, 1fr\)$/);
+		expect(document.body.classList.contains("inno-ui-resizing-columns")).toBe(true);
+
+		// Dragging back past hysteresis restores the sidebar before release.
+		pointer(window, "pointermove", 140);
+		await act(async () => {
+			await new Promise((resolve) => requestAnimationFrame(() => resolve(undefined)));
+		});
+		expect(grid.hasAttribute("data-sidebar-drag-collapsed")).toBe(false);
+		expect(grid.style.gridTemplateColumns).toBe("var(--notebook-sidebar-w) minmax(0, 1fr)");
+
+		// Dragging back past threshold and releasing commits collapse and restores saved width.
+		pointer(window, "pointermove", 120);
+		await act(async () => {
+			await new Promise((resolve) => requestAnimationFrame(() => resolve(undefined)));
+		});
+		pointer(window, "pointerup", 120);
 		expect(screen.queryByRole("separator")).toBeNull();
 		expect(useAppStore.getState().sidebarWidth).toBe(300);
 		expect(grid.style.getPropertyValue("--notebook-sidebar-w")).toBe("300px");

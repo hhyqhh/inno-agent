@@ -63,7 +63,7 @@ beforeEach(() => {
 	});
 	vi.stubGlobal("IntersectionObserver", class { observe() {} disconnect() {} });
 });
-afterEach(() => { cleanup(); vi.restoreAllMocks(); document.body.classList.remove("workspace-resizing", "inno-ui-resizing-columns"); vi.clearAllMocks(); vi.unstubAllGlobals(); delete document.documentElement.dataset.theme; });
+afterEach(() => { cleanup(); vi.restoreAllMocks(); document.body.classList.remove("workspace-resizing", "inno-ui-resizing-columns"); delete document.body.dataset.windowResizing; delete document.body.dataset.windowLayoutResizing; vi.clearAllMocks(); vi.unstubAllGlobals(); delete document.documentElement.dataset.theme; });
 
 async function open() {
 	const view = render(<PdfPreview url="/preview.pdf" name="report.docx" />);
@@ -277,6 +277,60 @@ it("cancels the live transform without re-rendering when width returns to its st
 	act(() => flushSharedResizeCallbacks());
 	expect(pages.style.transform).toBe("");
 	expect(viewer.update).not.toHaveBeenCalled();
+});
+
+it("fits each native resize before paint, including wide reversals, and commits once", async () => {
+	await open();
+	const viewer = state.viewers[0];
+	const pages = document.querySelector<HTMLElement>(".pdfViewer")!;
+	const viewport = screen.getByLabelText("preview.documentPages").parentElement!;
+	viewer.update.mockClear();
+	document.body.dataset.windowLayoutResizing = "";
+	// A frame queued by ResizeObserver only runs after this width has painted.
+	vi.stubGlobal("requestAnimationFrame", vi.fn(() => 1));
+	for (const width of [900, 255, 846, 280, 700]) {
+		Object.defineProperty(viewport, "clientWidth", { configurable: true, value: width });
+		act(() => state.resize?.([{ contentRect: { width } } as ResizeObserverEntry]));
+		const ratio = Number(pages.style.transform.match(/scale\(([^)]+)\)/)?.[1]);
+		expect(800 * 0.67 * ratio).toBeCloseTo(Math.min(width - 40, 800));
+		expect(screen.getByText(`${Math.round(Math.min(100, (width - 40) / 8))}%`)).toBeTruthy();
+	}
+	expect(viewer.update).not.toHaveBeenCalled();
+	delete document.body.dataset.windowLayoutResizing;
+	act(() => flushSharedResizeCallbacks());
+	expect(viewer.update).toHaveBeenCalledTimes(1);
+	expect(pages.style.transform).toBe("");
+	expect(screen.getByText("83%")).toBeTruthy();
+});
+
+it("centres the paper between stable scrollbar gutters and keeps the last page in view", async () => {
+	await open();
+	const scroll = screen.getByLabelText("preview.documentPages");
+	const pages = scroll.querySelector<HTMLElement>(".pdfViewer")!;
+	Object.defineProperties(scroll, { clientLeft: { value: 10 }, scrollHeight: { value: 6000 } });
+	scroll.scrollTop = 5000;
+	document.body.dataset.windowLayoutResizing = "";
+	act(() => state.resize?.([{ contentRect: { width: 308, height: 670 } } as ResizeObserverEntry]));
+	const transform = pages.style.transform.match(/translate3d\(([-.\d]+)px, ([-.\d]+)px,/);
+	expect(Number(transform?.[1])).toBeCloseTo(10 / 0.67 - 10);
+	expect(Number(transform?.[2])).toBeCloseTo(3000);
+});
+
+it("restores the percentage on reversal and leaves manual zoom alone during window resize", async () => {
+	await open();
+	const pages = document.querySelector<HTMLElement>(".pdfViewer")!;
+	const resize = () => act(() => state.resize?.([{ contentRect: { width: 280 } } as ResizeObserverEntry]));
+	document.body.dataset.windowLayoutResizing = "";
+	resize();
+	expect(screen.getByText("30%")).toBeTruthy();
+	delete document.body.dataset.windowLayoutResizing;
+	act(() => flushSharedResizeCallbacks());
+	expect(screen.getByText("67%")).toBeTruthy();
+	fireEvent.click(screen.getByRole("button", { name: "preview.resetZoom" }));
+	document.body.dataset.windowLayoutResizing = "";
+	resize();
+	expect(screen.getByText("100%")).toBeTruthy();
+	expect(pages.style.transform).toBe("");
 });
 
 it("restores the reading page first and prioritizes immediate cross-page selection", async () => {

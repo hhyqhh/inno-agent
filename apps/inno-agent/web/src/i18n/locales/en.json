@@ -244,14 +244,7 @@
 		"recent": "Recent files",
 		"fileCount": "{{count}} files",
 		"fileType": "File type",
-		"types": {
-			"all": "All",
-			"doc": "Documents",
-			"ppt": "Slides",
-			"xls": "Sheets",
-			"image": "Images",
-			"code": "Code"
-		},
+		"types": { "all": "All", "doc": "Documents", "ppt": "Slides", "xls": "Sheets", "image": "Images", "code": "Code" },
 		"newFolder": "New folder",
 		"folderNameLabel": "Folder name",
 		"folderNamePlaceholder": "Enter folder name…",
@@ -965,7 +958,8 @@
 		"streamingDone": "Generated",
 		"streamingError": "Interrupted",
 		"streamingLines": "lines",
-		"streamingHint": "Long output is rendering on the right; chat keeps a summary.",
+		"streamingWrap": "Wrap lines",
+		"streamingNoWrap": "Disable line wrap",
 		"streamingWaiting": "Waiting for output…",
 		"streamingClose": "Close generation preview"
 	},
@@ -2166,21 +2160,21 @@
 		"loaded": "Loaded"
 	},
 	"settings": {
-		"thinking": {
-			"level": "Reasoning effort (optional)",
-			"default": "Default (keep existing behavior)",
-			"hint": "Enable “Supports reasoning” to use this setting. The options come from the model capability table and list only what the model supports; models missing from it show the generic levels, and what works depends on the model, provider and API type. This is the model's default level: conversations use it until a chat level is set, and background tasks (skill selection, knowledge base) use it too. Some models do not allow effort control or disabling reasoning.",
-			"levels": {
-				"off": "Off",
-				"on": "On",
-				"minimal": "Minimal",
-				"low": "Low",
-				"medium": "Medium",
-				"high": "High",
-				"xhigh": "XHigh",
-				"max": "Max"
-			}
-		},
+    "thinking": {
+      "level": "Reasoning effort (optional)",
+      "default": "Default (keep existing behavior)",
+      "hint": "Enable “Supports reasoning” to use this setting. The options come from the model capability table and list only what the model supports; models missing from it show the generic levels, and what works depends on the model, provider and API type. This is the model's default level: conversations use it until a chat level is set, and background tasks (skill selection, knowledge base) use it too. Some models do not allow effort control or disabling reasoning.",
+      "levels": {
+        "off": "Off",
+        "on": "On",
+        "minimal": "Minimal",
+        "low": "Low",
+        "medium": "Medium",
+        "high": "High",
+        "xhigh": "XHigh",
+        "max": "Max"
+      }
+    },
 		"title": "Settings",
 		"aboutApp": "Development and diagnostics",
 		"aboutOverview": "Overview",

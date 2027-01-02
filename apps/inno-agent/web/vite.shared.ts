@@ -1,5 +1,6 @@
 import { execFileSync } from "node:child_process";
 import type { Plugin } from "vite";
+import { patchPdfViewerSelection } from "./src/react/office/pdf-viewer-compat.js";
 import { patchWordEditorMath } from "./src/react/office/word-editor-math-compat.js";
 import { patchWordEditorRendering } from "./src/react/office/word-editor-render-compat.js";
 
@@ -10,6 +11,7 @@ export const SHARED_OPTIMIZE_DEPS_EXCLUDE = [
 	"@docx-editor.dev/core",
 	"@docx-editor.dev/react",
 	"@silurus/ooxml",
+	"pdfjs-dist/web/pdf_viewer.mjs",
 ];
 
 function readGit(repoRoot: string, args: string[]): string {
@@ -47,9 +49,17 @@ export function resolveBuildInfo(repoRoot: string): Record<string, string> {
 	};
 }
 
-/** Compatibility transforms required by the bundled DOCX editor across web and showcase. */
-export function createWordEditorCompatPlugins(): Plugin[] {
+/** Keep the same document engines in the desktop app, web and showcase. */
+export function createOfficeCompatPlugins(): Plugin[] {
 	return [
+		{
+			name: "inno-pdf-selection-compat",
+			enforce: "pre",
+			transform: (code, id) => {
+				const patched = patchPdfViewerSelection(code, id);
+				return patched === null ? null : { code: patched, map: null };
+			},
+		},
 		{
 			name: "inno-docx-render-compat",
 			enforce: "pre",

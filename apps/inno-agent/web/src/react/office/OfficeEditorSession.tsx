@@ -1,5 +1,5 @@
 import { forwardRef, lazy, memo, Suspense, useCallback, useEffect, useImperativeHandle, useRef, useState } from "react";
-import { AlertTriangle, ArrowLeft, Check, Copy, Download, MoreHorizontal } from "lucide-react";
+import { ArrowLeft, Check, Copy, Download, MoreHorizontal } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { ApiError } from "../../api/client.js";
 import { saveWorkspaceFileBinary, triggerDownload, workspaceFileUrl } from "../../api/workspace.js";
@@ -214,13 +214,12 @@ export const OfficeEditorSession = memo(forwardRef<OfficeSessionHandle, {
             <Dialog scoped label={t("wordEditor.closeTitle")} className="inno-word-confirm-dialog p-0" onClose={() => { if (!saving) setLeave(null); }}>
                 <ConfirmCard
                     className="inno-word-confirm-card w-[min(480px,calc(100%-32px))]"
-                    icon={<AlertTriangle size={20} className="shrink-0 text-[var(--inno-warning,var(--inno-accent))]" />}
                     title={t("wordEditor.closeTitle")}
                     description={t("wordEditor.closeMessage")}
                     actions={
                         <>
+                            <PromptButton variant="ghost-danger" className="mr-auto" disabled={saving} onClick={() => void finishLeave(false)}>{t("wordEditor.discard")}</PromptButton>
                             <PromptButton variant="secondary" disabled={saving} onClick={() => setLeave(null)}>{t("wordEditor.continueEditing")}</PromptButton>
-                            <PromptButton variant="secondary" disabled={saving} onClick={() => void finishLeave(false)}>{t("wordEditor.discard")}</PromptButton>
                             <PromptButton variant="primary" disabled={!ready || saving} onClick={() => void finishLeave(true)}>{t("wordEditor.saveAndClose")}</PromptButton>
                         </>
                     }

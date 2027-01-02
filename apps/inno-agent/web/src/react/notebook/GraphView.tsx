@@ -70,7 +70,7 @@ export function GraphView({ active = true, headerActionsHost = null }: GraphView
 	if (!simRef.current) simRef.current = new ForceSimulation();
 	const simNodesRef = useRef<cytoscape.NodeSingular[]>([]);
 	const rafRef = useRef<number | null>(null);
-	const pendingDefaultViewRef = useRef(false);
+	const followViewRef = useRef<(() => void) | null>(null);
 	const activeRef = useRef(active);
 	activeRef.current = active;
 	const selectedNodeIdRef = useRef(state.selectedNodeId);
@@ -163,7 +163,7 @@ export function GraphView({ active = true, headerActionsHost = null }: GraphView
 		};
 
 		cy.on("dragpan scrollzoom pinchzoom tapstart grab", () => {
-			pendingDefaultViewRef.current = false;
+			followViewRef.current = null;
 		});
 
 		// Single click selects the node and keeps the user in the graph so they can
@@ -198,9 +198,9 @@ export function GraphView({ active = true, headerActionsHost = null }: GraphView
 			if (rafRef.current !== null || !activeRef.current) return;
 			const frame = () => {
 				if (!cyRef.current || !activeRef.current || !sim.running) {
-					if (cyRef.current && activeRef.current && pendingDefaultViewRef.current && !sim.running) {
-						pendingDefaultViewRef.current = false;
-						focusDefaultGraph(cy, selectedNodeIdRef.current);
+					if (cyRef.current && activeRef.current && followViewRef.current && !sim.running) {
+						followViewRef.current();
+						followViewRef.current = null;
 					}
 					rafRef.current = null;
 					return;
@@ -209,9 +209,7 @@ export function GraphView({ active = true, headerActionsHost = null }: GraphView
 				applySimPositions(cy, sim, simNodesRef.current);
 				// Keep the viewport gently following the settling subject so the
 				// final recenter on cooldown does not visibly teleport/jump.
-				if (pendingDefaultViewRef.current) {
-					focusDefaultGraph(cy, selectedNodeIdRef.current);
-				}
+				followViewRef.current?.();
 				rafRef.current = requestAnimationFrame(frame);
 			};
 			rafRef.current = requestAnimationFrame(frame);
@@ -262,7 +260,7 @@ export function GraphView({ active = true, headerActionsHost = null }: GraphView
 				rafRef.current = null;
 			}
 			sim.stop();
-			pendingDefaultViewRef.current = false;
+			followViewRef.current = null;
 			simNodesRef.current = [];
 			cy.destroy();
 			cyRef.current = null;
@@ -313,8 +311,7 @@ export function GraphView({ active = true, headerActionsHost = null }: GraphView
 			}
 		});
 		simNodesRef.current = syncSimulation(cy, sim, colorMode);
-		focusDefaultGraph(cy, selectedNodeIdRef.current);
-		pendingDefaultViewRef.current = true;
+		followViewRef.current = focusDefaultGraph(cy, selectedNodeIdRef.current);
 		sim.reheat(colorMode === "community" ? 0.35 : 0.6);
 		(cy.scratch("innoStartTicking") as (() => void) | undefined)?.();
 	}, [colorMode, elements, visibleCategories]);
@@ -322,42 +319,38 @@ export function GraphView({ active = true, headerActionsHost = null }: GraphView
 	useEffect(() => {
 		const cy = cyRef.current;
 		if (!cy) return;
-		cy.elements().unselect();
-		if (state.selectedNodeId) {
-			const ele = cy.getElementById(state.selectedNodeId);
-			if (ele.nonempty()) {
-				ele.select();
-				if (pendingDefaultViewRef.current) {
-					focusDefaultGraph(cy, state.selectedNodeId);
-				} else {
-					cy.animate({ center: { eles: ele }, duration: 250 });
-				}
-			}
+		cy.elements(":selected").unselect();
+		const selected = state.selectedNodeId ? cy.getElementById(state.selectedNodeId) : null;
+		if (selected?.nonempty()) selected.select();
+		if (followViewRef.current) {
+			followViewRef.current = focusDefaultGraph(cy, state.selectedNodeId);
+		} else if (selected?.nonempty()) {
+			cy.animate({ center: { eles: selected }, duration: 250 });
 		}
-	}, [state.selectedNodeId]);
+	}, [state.selectedNodeId, elements]);
 
 	useEffect(() => {
 		const cy = cyRef.current;
 		if (!cy) return;
 		applySearchHighlight(cy, state.searchQuery, highlight);
-	}, [state.searchQuery, highlight]);
+	}, [state.searchQuery, highlight, elements, visibleCategories]);
 
 	function fit() {
-		pendingDefaultViewRef.current = false;
+		followViewRef.current = null;
 		cyRef.current?.fit(cyRef.current.elements(":visible"), 32);
 	}
 
 	function resetView() {
 		const cy = cyRef.current;
 		if (!cy) return;
-		focusDefaultGraph(cy, state.selectedNodeId);
-		pendingDefaultViewRef.current = Boolean(simRef.current?.running);
+		const follow = focusDefaultGraph(cy, state.selectedNodeId);
+		followViewRef.current = simRef.current?.running ? follow : null;
 	}
 
 	function zoomBy(factor: number) {
 		const cy = cyRef.current;
 		if (!cy) return;
-		pendingDefaultViewRef.current = false;
+		followViewRef.current = null;
 		const nextZoom = Math.max(cy.minZoom(), Math.min(cy.maxZoom(), cy.zoom() * factor));
 		cy.zoom({
 			level: nextZoom,
@@ -377,8 +370,7 @@ export function GraphView({ active = true, headerActionsHost = null }: GraphView
 			});
 		}
 		simNodesRef.current = syncSimulation(cy, sim, colorMode);
-		focusDefaultGraph(cy, state.selectedNodeId);
-		pendingDefaultViewRef.current = true;
+		followViewRef.current = focusDefaultGraph(cy, state.selectedNodeId);
 		sim.reheat(0.8);
 		(cy.scratch("innoStartTicking") as (() => void) | undefined)?.();
 	}

@@ -24,9 +24,6 @@ import {
 } from "./review-meta.js";
 import { getTypeColor, graphCategory } from "./wiki-type-meta.js";
 
-const PRIMARY_ACTION_GRADIENT_CLASS =
-	"border-0 bg-[linear-gradient(112deg,#4285ff,#4465f9)] text-white shadow-[0_3px_10px_rgba(64,110,255,0.22)] enabled:hover:bg-[linear-gradient(112deg,#5191ff,#4f6eff)] enabled:hover:text-white enabled:hover:shadow-[0_4px_14px_rgba(64,110,255,0.34)]";
-
 /**
  * Motion shared with the Inno-Review prototype (`#motion`): one decelerating curve, a slower open
  * (≈310ms, kept under Collapsible's 320ms settle fallback) and a snappier close (235ms).
@@ -121,9 +118,9 @@ export function ReviewItemRow({
 				data-review-id={review.id}
 				data-expanded={expanded ? "true" : "false"}
 				className={cn(
-					"relative isolate my-1 overflow-hidden rounded-2xl border transition-[border-color,box-shadow] duration-[230ms] motion-reduce:transition-none",
+					"relative isolate my-1 overflow-hidden inno-corner-card border transition-[border-color,box-shadow] duration-[230ms] motion-reduce:transition-none",
 					expanded
-						? "border-[color-mix(in_srgb,var(--inno-accent)_26%,var(--inno-border))] shadow-[0_6px_22px_color-mix(in_srgb,var(--inno-accent)_6%,rgba(15,23,42,0.06))]"
+						? "border-[color-mix(in_srgb,var(--inno-accent)_26%,var(--inno-border))] bg-inno-surface shadow-inno-card"
 						: "border-transparent shadow-[0_6px_22px_transparent]",
 				)}
 			>
@@ -131,7 +128,7 @@ export function ReviewItemRow({
 				<span
 					aria-hidden="true"
 					className={cn(
-						"pointer-events-none absolute inset-0 -z-10 bg-[linear-gradient(170deg,color-mix(in_srgb,var(--inno-accent-soft)_62%,var(--inno-surface)),var(--inno-surface)_38%)] transition-opacity duration-[220ms] motion-reduce:transition-none",
+						"pointer-events-none absolute inset-x-0 top-0 -z-10 h-24 [background:var(--inno-focus-card-wash)] transition-opacity duration-[220ms] motion-reduce:transition-none",
 						expanded ? "opacity-100" : "opacity-0",
 					)}
 				/>
@@ -144,7 +141,7 @@ export function ReviewItemRow({
 					aria-controls={detailId}
 					onClick={onToggle}
 					className={cn(
-						"group/review-summary flex h-auto w-full items-start justify-start gap-3.5 rounded-none px-4 py-3.5 text-left whitespace-normal leading-[22px] @[640px]/review-stream:px-5",
+						"group/review-summary flex h-auto w-full items-start justify-start gap-3.5 border-0 rounded-none px-4 py-3.5 text-left whitespace-normal leading-[22px] @[640px]/review-stream:px-5",
 						expanded
 							? "enabled:hover:bg-transparent"
 							: "enabled:hover:bg-[var(--inno-surface-muted)]/60",
@@ -285,7 +282,7 @@ export function ReviewItemRow({
 														size="sm"
 														title={page.path}
 														onClick={() => onPreviewPage(page.path)}
-														className="flex h-auto min-h-[44px] w-full items-center justify-start gap-2.5 rounded-xl bg-[var(--inno-surface-muted)]/75 px-3 py-2 text-left whitespace-normal enabled:hover:bg-[var(--inno-accent-soft)]/70"
+														className="flex h-auto min-h-[44px] w-full items-center justify-start gap-2.5 inno-corner-md bg-[var(--inno-surface-muted)]/75 px-3 py-2 text-left whitespace-normal enabled:hover:bg-[var(--inno-accent-soft)]/70"
 													>
 														<FileTypeIcon
 															variant="badge"
@@ -360,11 +357,11 @@ export function ReviewItemRow({
 									{renderedOptions.map((option) => (
 										<Button
 											key={option.key}
-											variant={option.isPrimary ? "primary" : "secondary"}
+											variant={option.isPrimary ? "brand" : "secondary"}
 											size="sm"
 											shape="pill"
 											disabled={isBusy}
-											className={option.isPrimary ? cn("px-4", PRIMARY_ACTION_GRADIENT_CLASS) : "px-3.5"}
+											className={option.isPrimary ? "px-4" : "px-3.5"}
 											onClick={() => onResolve(option.rawLabel)}
 										>
 											{option.isPrimary ? (

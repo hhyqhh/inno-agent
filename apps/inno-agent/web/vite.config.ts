@@ -8,7 +8,7 @@ import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
 import { brotliCompress, constants as zlibConstants, gzip } from "node:zlib";
 import { defineConfig, type Plugin, type ResolvedConfig } from "vite";
-import { createWordEditorCompatPlugins, resolveBuildInfo, SHARED_OPTIMIZE_DEPS_EXCLUDE } from "./vite.shared.js";
+import { createOfficeCompatPlugins, resolveBuildInfo, SHARED_OPTIMIZE_DEPS_EXCLUDE } from "./vite.shared.js";
 import { zodRootAliasPlugin } from "./vite.zod-alias.js";
 
 const webDir = fileURLToPath(new URL(".", import.meta.url));
@@ -278,7 +278,7 @@ export default defineConfig({
 		exclude: SHARED_OPTIMIZE_DEPS_EXCLUDE,
 	},
 	plugins: [
-		...createWordEditorCompatPlugins(),
+		...createOfficeCompatPlugins(),
 		react(),
 		zodRootAliasPlugin(webDir),
 		atomicDistBuildPlugin(),

@@ -6,6 +6,7 @@ import { WebLinksAddon } from "@xterm/addon-web-links";
 import "@xterm/xterm/css/xterm.css";
 import { useTerminalStore } from "../../stores/terminal-store.js";
 import { useThemeStore, type ThemeId } from "../../stores/theme-store.js";
+import { isLiveLayoutResizing, subscribeLiveLayoutResizeEnd } from "../hooks.js";
 
 interface TerminalViewProps {
 	tabId: string;
@@ -141,30 +142,56 @@ export function TerminalView({ tabId, innoSessionId, workspaceId, className }: T
 		// Connect (idempotent if this tab is already wired to the same session).
 		void terminal.connectTab(tabId, innoSessionId, workspaceId, term.cols, term.rows);
 
+		// The socket drops sends during the handshake. Reconcile the current
+		// grid on ready, including after a reconnect or a drawer/dock switch.
+		let sent: { id: string; cols: number; rows: number } | undefined;
+		const syncGrid = () => {
+			const state = useTerminalStore.getState();
+			const tab = state.tabs.find((item) => item.id === tabId);
+			if (!tab?.terminalId || tab.innoSessionId !== innoSessionId || (tab.status !== "connected" && tab.status !== "running")) {
+				sent = undefined;
+				return;
+			}
+			const { cols, rows } = term;
+			if (sent?.id === tab.terminalId && sent.cols === cols && sent.rows === rows) return;
+			state.resize(cols, rows, tabId);
+			sent = { id: tab.terminalId, cols, rows };
+		};
+		const offConnection = useTerminalStore.subscribe((state, previous) => {
+			if (state.tabs !== previous.tabs) syncGrid();
+		});
+
 		// Resize tracking. A splitter drag resizes the host every frame; refitting
 		// xterm (DOM measure + canvas redraw + WS resize) at that rate drops
 		// frames, so refresh periodically mid-drag.
 		let resizeTimer = 0;
 		const refit = () => {
+			if (resizeTimer !== 0) window.clearTimeout(resizeTimer);
+			resizeTimer = 0;
 			try {
 				fit.fit();
-				useTerminalStore.getState().resize(term.cols, term.rows, tabId);
+				syncGrid();
 			} catch {
 				// ignore transient layout errors
 			}
 		};
-		const ro = new ResizeObserver(() => {
-			if (
-				document.body.classList.contains("workspace-resizing")
-				|| document.body.classList.contains("inno-ui-resizing-columns")
-				|| document.body.classList.contains("terminal-resizing")
-			) {
-				if (resizeTimer === 0) resizeTimer = window.setTimeout(() => { resizeTimer = 0; refit(); }, 150);
+		const offResizeEnd = subscribeLiveLayoutResizeEnd(() => {
+			if (resizeTimer !== 0) refit();
+		});
+		const ro = new ResizeObserver(([entry]) => {
+			if (entry && (!entry.contentRect.width || !entry.contentRect.height)) {
+				// Hidden hosts would otherwise shrink the PTY to a 2x1 grid.
+				window.clearTimeout(resizeTimer);
+				resizeTimer = 0;
 				return;
 			}
-			if (resizeTimer !== 0) {
-				clearTimeout(resizeTimer);
-				resizeTimer = 0;
+			if (
+				isLiveLayoutResizing()
+				|| document.body.classList.contains("terminal-resizing")
+				|| host.closest("[data-window-expanding], [data-animate-width]")
+			) {
+				if (resizeTimer === 0) resizeTimer = window.setTimeout(refit, 150);
+				return;
 			}
 			refit();
 		});
@@ -180,6 +207,8 @@ export function TerminalView({ tabId, innoSessionId, workspaceId, className }: T
 		return () => {
 			if (resizeTimer !== 0) clearTimeout(resizeTimer);
 			ro.disconnect();
+			offResizeEnd();
+			offConnection();
 			offOutput();
 			offClear();
 			offTheme();

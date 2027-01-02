@@ -1,10 +1,10 @@
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { motion, useReducedMotion } from "motion/react";
+import { motion, useReducedMotionConfig } from "motion/react";
 import { ChevronDown, ChevronUp, GraduationCap, PencilLine } from "lucide-react";
 import type { LearningDirection, LearningGoal } from "../../types/learner.js";
 import { AssetIcon, Button, PAGE_BANNER, PAGE_BANNER_WASH } from "../ui/index.js";
-import { getLearnerTheme } from "./learner-themes.js";
+import { getLearnerTheme, type LearnerTheme } from "./learner-themes.js";
 
 const DIRECTION_DOT_COLORS = [
 	"#5383fb",
@@ -61,7 +61,13 @@ export function computeSmartExcerpt(content: string, measure: HTMLElement, maxLi
 	return result;
 }
 
-function pickExtrasWithSeed(candidates: string[], maxCount: number, seed: number): string[] {
+interface StackedDirectionCard {
+	direction: LearningDirection;
+	theme: LearnerTheme;
+	dotColor: string;
+}
+
+function shuffleWithSeed<T>(candidates: readonly T[], seed: number): T[] {
 	const arr = [...candidates];
 	let state = seed >>> 0;
 	for (let i = arr.length - 1; i > 0; i -= 1) {
@@ -69,7 +75,46 @@ function pickExtrasWithSeed(candidates: string[], maxCount: number, seed: number
 		const j = state % (i + 1);
 		[arr[i], arr[j]] = [arr[j], arr[i]];
 	}
-	return arr.slice(0, maxCount);
+	return arr;
+}
+
+function renderStackedCardContent(
+	card: StackedDirectionCard,
+	align: "start" | "end" = "start",
+	isPrimary = false,
+) {
+	return (
+		<>
+			<span
+				aria-hidden="true"
+				className={`flex w-full shrink-0 items-center gap-1.5 px-2 pt-1.5 ${
+					align === "end" ? "justify-end" : "justify-start"
+				}`}
+			>
+				<span
+					className="h-1.5 w-1.5 shrink-0 rounded-full"
+					style={{ backgroundColor: card.dotColor }}
+				/>
+				<span
+					className={`min-w-0 truncate text-inno-micro font-medium leading-tight ${
+						isPrimary
+							? "text-[var(--inno-text)]"
+							: "text-[color-mix(in_srgb,var(--inno-text)_82%,var(--inno-text-muted))]"
+					}`}
+				>
+					{card.direction.name}
+				</span>
+			</span>
+			<span className="flex min-h-0 w-full flex-1 items-center justify-center px-1.5 pb-1.5 pt-0.5">
+				<img
+					src={card.theme.bannerSrc}
+					alt=""
+					aria-hidden="true"
+					className="h-full w-full object-contain"
+				/>
+			</span>
+		</>
+	);
 }
 
 /**
@@ -110,7 +155,7 @@ export function HeroBanner({
 	onNavigateGoals: () => void;
 }) {
 	const { t } = useTranslation();
-	const reducedMotion = useReducedMotion();
+	const reducedMotion = useReducedMotionConfig();
 	const [expanded, setExpanded] = useState(false);
 	// Fixed per mount so secondary cards randomize on each page visit without flickering on re-renders.
 	const [stackSeed] = useState(() => Math.floor(Math.random() * 0x7fffffff));
@@ -144,27 +189,48 @@ export function HeroBanner({
 		return t("profile.bioEditor.defaultHeadline");
 	}, [activeDirections, activeGoals, t]);
 
-	// Build up to 3 unique theme layers for auto-mode multi-direction stacking.
-	// Foreground theme (`heroThemeId`) is always first in DOM order so accessibility
-	// reading order and single-subject tests target the active spotlight art.
-	const stackedThemes = useMemo(() => {
-		const primary = getLearnerTheme(heroThemeId);
-		if (!isAutoHeroTheme) return [primary];
-		const uniqueIds = Array.from(
-			new Set(activeDirections.map((d) => d.theme_id).filter(Boolean)),
-		);
-		const specific = uniqueIds.filter((id) => id !== "general");
-		const pool = specific.length > 0 ? specific : uniqueIds;
-		if (pool.length <= 1) return [primary];
-		const extras = pickExtrasWithSeed(
-			pool.filter((id) => id !== primary.id),
-			2,
-			stackSeed,
-		).map((id) => getLearnerTheme(id));
-		return [primary, ...extras];
-	}, [activeDirections, heroThemeId, isAutoHeroTheme, stackSeed]);
+	const primaryTheme = useMemo(() => getLearnerTheme(heroThemeId), [heroThemeId]);
 
-	const isStacked = stackedThemes.length > 1;
+	// Build up to 3 direction cards for auto-mode multi-direction stacking.
+	// Stack by active directions rather than deduplicated theme_id so directions
+	// sharing the same artwork (e.g. Python + 前端 -> "code") still render distinct
+	// labeled cards, while preferring diverse non-general themes when 3+ exist.
+	const stackedCards = useMemo<StackedDirectionCard[]>(() => {
+		if (!isAutoHeroTheme || activeDirections.length <= 1) return [];
+		const indexed: StackedDirectionCard[] = activeDirections.map((direction, idx) => ({
+			direction,
+			theme: getLearnerTheme(direction.theme_id),
+			dotColor: DIRECTION_DOT_COLORS[idx % DIRECTION_DOT_COLORS.length],
+		}));
+		const primaryCard =
+			indexed.find((item) => item.theme.id === primaryTheme.id) ?? indexed[0];
+		const rest = shuffleWithSeed(
+			indexed.filter((item) => item.direction.direction_id !== primaryCard.direction.direction_id),
+			stackSeed,
+		);
+		const targetExtras = Math.min(2, rest.length);
+		const extras: StackedDirectionCard[] = [];
+		const pickedIds = new Set<string>([primaryCard.direction.direction_id]);
+		const usedThemeIds = new Set<string>([primaryCard.theme.id]);
+
+		const pickWhere = (predicate: (item: StackedDirectionCard) => boolean) => {
+			for (const item of rest) {
+				if (extras.length >= targetExtras) break;
+				if (pickedIds.has(item.direction.direction_id) || !predicate(item)) continue;
+				extras.push(item);
+				pickedIds.add(item.direction.direction_id);
+				usedThemeIds.add(item.theme.id);
+			}
+		};
+
+		pickWhere((item) => item.theme.id !== "general" && !usedThemeIds.has(item.theme.id));
+		pickWhere((item) => !usedThemeIds.has(item.theme.id));
+		pickWhere(() => true);
+
+		return [primaryCard, ...extras];
+	}, [activeDirections, isAutoHeroTheme, primaryTheme.id, stackSeed]);
+
+	const isStacked = stackedCards.length > 1;
 	const dirKey = activeDirections.map((d) => d.name).join("|");
 
 	useLayoutEffect(() => {
@@ -285,62 +351,50 @@ export function HeroBanner({
 
 				{isStacked ? (
 					<div
-						data-hero-stack={stackedThemes.length}
+						data-hero-stack={stackedCards.length}
 						className="relative flex h-full w-full items-center justify-center"
 					>
 						{/* Foreground primary spotlight card (index 0 first in DOM) */}
 						<motion.div
+							data-hero-stack-card={stackedCards[0].direction.direction_id}
 							animate={floatAnimate}
 							transition={floatTransition}
-							className={`relative z-[3] flex aspect-[12/7] items-center justify-center rounded-2xl border border-[color-mix(in_srgb,var(--inno-border)_58%,var(--inno-surface))] bg-[color-mix(in_srgb,var(--inno-surface)_95%,transparent)] p-1.5 shadow-[0_14px_30px_-14px_color-mix(in_srgb,var(--inno-accent)_34%,rgba(16,32,72,0.18))] transition-transform duration-[var(--inno-dur-modal)] group-hover:scale-[1.03] ${
-								stackedThemes[2]
-									? "w-[55%] max-w-[174px] translate-y-[12%]"
-									: "w-[58%] max-w-[184px] translate-x-[18%] translate-y-[10%] rotate-[3deg] group-hover:translate-x-[22%] group-hover:rotate-[5deg]"
+							className={`relative z-[3] flex aspect-[10/7] flex-col overflow-hidden inno-corner-md border border-[color-mix(in_srgb,var(--inno-border)_58%,var(--inno-surface))] bg-[color-mix(in_srgb,var(--inno-surface)_95%,transparent)] shadow-[0_14px_30px_-14px_color-mix(in_srgb,var(--inno-accent)_34%,rgba(16,32,72,0.18))] transition-transform duration-[var(--inno-dur-modal)] group-hover:scale-[1.03] ${
+								stackedCards[2]
+									? "w-[54%] max-w-[172px] translate-y-[15%]"
+									: "w-[58%] max-w-[184px] translate-x-[20%] translate-y-[12%] rotate-[3deg] group-hover:translate-x-[24%] group-hover:rotate-[5deg]"
 							}`}
 						>
-							<img
-								src={stackedThemes[0].bannerSrc}
-								alt=""
-								aria-hidden="true"
-								className="h-full w-full object-contain"
-							/>
+							{renderStackedCardContent(stackedCards[0], "start", true)}
 						</motion.div>
 
-						{/* Secondary back-left card (peeks clearly out to show its artwork) */}
+						{/* Secondary back-left card (peeks clearly out to show its label and artwork) */}
 						<span
 							aria-hidden="true"
-							className={`pointer-events-none absolute z-[2] flex aspect-[12/7] items-center justify-center rounded-2xl border border-[color-mix(in_srgb,var(--inno-border)_55%,var(--inno-surface))] bg-[color-mix(in_srgb,var(--inno-surface)_90%,transparent)] p-1 shadow-[0_10px_24px_-12px_rgba(16,32,72,0.22)] transition-transform duration-[var(--inno-dur-modal)] ${
-								stackedThemes[2]
-									? "w-[46%] max-w-[148px] -translate-x-[60%] -translate-y-[20%] -rotate-[12deg] opacity-95 group-hover:-translate-x-[69%] group-hover:-translate-y-[26%] group-hover:-rotate-[15deg]"
-									: "w-[52%] max-w-[164px] -translate-x-[40%] -translate-y-[18%] -rotate-[10deg] opacity-95 group-hover:-translate-x-[48%] group-hover:-translate-y-[24%] group-hover:-rotate-[13deg]"
+							data-hero-stack-card={stackedCards[1].direction.direction_id}
+							className={`pointer-events-none absolute z-[2] flex aspect-[10/7] flex-col overflow-hidden inno-corner-md border border-[color-mix(in_srgb,var(--inno-border)_55%,var(--inno-surface))] bg-[color-mix(in_srgb,var(--inno-surface)_90%,transparent)] shadow-[0_10px_24px_-12px_rgba(16,32,72,0.22)] transition-transform duration-[var(--inno-dur-modal)] ${
+								stackedCards[2]
+									? "w-[46%] max-w-[148px] -translate-x-[58%] -translate-y-[19%] -rotate-[10deg] opacity-95 group-hover:-translate-x-[66%] group-hover:-translate-y-[24%] group-hover:-rotate-[13deg]"
+									: "w-[52%] max-w-[164px] -translate-x-[38%] -translate-y-[16%] -rotate-[8deg] opacity-95 group-hover:-translate-x-[45%] group-hover:-translate-y-[22%] group-hover:-rotate-[11deg]"
 							}`}
 						>
-							<img
-								src={stackedThemes[1].bannerSrc}
-								alt=""
-								aria-hidden="true"
-								className="h-full w-full object-contain"
-							/>
+							{renderStackedCardContent(stackedCards[1], "start")}
 						</span>
 
 						{/* Optional third back-right card */}
-						{stackedThemes[2] ? (
+						{stackedCards[2] ? (
 							<span
 								aria-hidden="true"
-								className="pointer-events-none absolute z-[1] flex aspect-[12/7] w-[46%] max-w-[146px] translate-x-[58%] -translate-y-[22%] rotate-[12deg] items-center justify-center rounded-2xl border border-[color-mix(in_srgb,var(--inno-border)_50%,var(--inno-surface))] bg-[color-mix(in_srgb,var(--inno-surface)_88%,transparent)] p-1 opacity-92 shadow-[0_10px_24px_-12px_rgba(16,32,72,0.2)] transition-transform duration-[var(--inno-dur-modal)] group-hover:translate-x-[67%] group-hover:-translate-y-[28%] group-hover:rotate-[15deg]"
+								data-hero-stack-card={stackedCards[2].direction.direction_id}
+								className="pointer-events-none absolute z-[1] flex aspect-[10/7] w-[46%] max-w-[146px] translate-x-[56%] -translate-y-[20%] rotate-[10deg] flex-col overflow-hidden inno-corner-md border border-[color-mix(in_srgb,var(--inno-border)_50%,var(--inno-surface))] bg-[color-mix(in_srgb,var(--inno-surface)_88%,transparent)] opacity-92 shadow-[0_10px_24px_-12px_rgba(16,32,72,0.2)] transition-transform duration-[var(--inno-dur-modal)] group-hover:translate-x-[64%] group-hover:-translate-y-[25%] group-hover:rotate-[13deg]"
 							>
-								<img
-									src={stackedThemes[2].bannerSrc}
-									alt=""
-									aria-hidden="true"
-									className="h-full w-full object-contain"
-								/>
+								{renderStackedCardContent(stackedCards[2], "end")}
 							</span>
 						) : null}
 					</div>
 				) : (
 					<motion.img
-						src={stackedThemes[0].bannerSrc}
+						src={primaryTheme.bannerSrc}
 						alt=""
 						aria-hidden="true"
 						animate={floatAnimate}

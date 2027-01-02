@@ -36,6 +36,9 @@ export function Notebook({ desktopManagedSidebar = false }: NotebookProps = {}) 
 		() => typeof window === "undefined" || !window.matchMedia("(max-width: 767px)").matches,
 	);
 	const [sidebarResizing, setSidebarResizing] = useState(false);
+	const [sidebarDragCollapsed, setSidebarDragCollapsed] = useState(false);
+	const [sidebarDragRestoring, setSidebarDragRestoring] = useState(false);
+	const sidebarRestoreTimerRef = useRef<number | null>(null);
 	const [headerCenterHost, setHeaderCenterHost] = useState<HTMLDivElement | null>(null);
 	const [headerActionsHost, setHeaderActionsHost] = useState<HTMLDivElement | null>(null);
 	const gridRef = useRef<HTMLDivElement | null>(null);
@@ -55,6 +58,28 @@ export function Notebook({ desktopManagedSidebar = false }: NotebookProps = {}) 
 			gridRef.current?.style.setProperty("--notebook-sidebar-w", `${prevWidth}px`);
 		});
 	}, [desktopManagedSidebar]);
+
+	useEffect(() => () => {
+		if (sidebarRestoreTimerRef.current !== null) window.clearTimeout(sidebarRestoreTimerRef.current);
+	}, []);
+
+	const handleSidebarCollapsePreview = useCallback((collapsed: boolean) => {
+		if (sidebarRestoreTimerRef.current !== null) {
+			window.clearTimeout(sidebarRestoreTimerRef.current);
+			sidebarRestoreTimerRef.current = null;
+		}
+		if (collapsed) {
+			setSidebarDragRestoring(false);
+			setSidebarDragCollapsed(true);
+			return;
+		}
+		setSidebarDragCollapsed(false);
+		setSidebarDragRestoring(true);
+		sidebarRestoreTimerRef.current = window.setTimeout(() => {
+			sidebarRestoreTimerRef.current = null;
+			setSidebarDragRestoring(false);
+		}, 230);
+	}, []);
 
 	const previewNotebookSidebarWidth = useCallback((width: number) => {
 		notebookSidebarWidthRef.current = width;
@@ -228,19 +253,23 @@ export function Notebook({ desktopManagedSidebar = false }: NotebookProps = {}) 
 		return mainSection;
 	}
 
+	const sidebarVisuallyOpen = sidebarOpen && !sidebarDragCollapsed;
+	const freezeSidebarTransition = sidebarResizing && !sidebarDragCollapsed && !sidebarDragRestoring;
+
 	return (
 		<div
 			ref={gridRef}
-			className={`relative grid h-full min-h-0 overflow-hidden max-md:grid-cols-[minmax(0,1fr)] ${sidebarResizing ? "" : "transition-[grid-template-columns] duration-[220ms] ease-[cubic-bezier(0.4,0,0.2,1)]"}`}
+			data-sidebar-drag-collapsed={sidebarDragCollapsed ? "" : undefined}
+			className={`relative grid h-full min-h-0 overflow-hidden max-md:grid-cols-[minmax(0,1fr)] ${freezeSidebarTransition ? "" : "transition-[grid-template-columns] duration-[220ms] ease-[cubic-bezier(0.4,0,0.2,1)]"}`}
 			style={{
 				"--notebook-sidebar-w": `${notebookSidebarWidthRef.current}px`,
-				gridTemplateColumns: sidebarOpen ? "var(--notebook-sidebar-w) minmax(0, 1fr)" : "0px minmax(0, 1fr)",
+				gridTemplateColumns: sidebarVisuallyOpen ? "var(--notebook-sidebar-w) minmax(0, 1fr)" : "0px minmax(0, 1fr)",
 			} as CSSProperties}
 		>
 			<aside
 				aria-label={t("notebook.title")}
-				aria-hidden={!sidebarOpen}
-				className={`relative flex h-full min-h-0 flex-col border-r border-[var(--inno-border)] bg-[var(--inno-sidebar-bg)] max-md:absolute max-md:inset-y-0 max-md:left-0 max-md:z-20 max-md:w-[min(280px,82vw)] max-md:shadow-[var(--inno-shadow-soft)] ${sidebarOpen ? "overflow-visible opacity-100" : "pointer-events-none overflow-hidden border-r-0 opacity-0 max-md:hidden"}`}
+				aria-hidden={!sidebarVisuallyOpen}
+				className={`relative flex h-full min-h-0 flex-col border-r border-[var(--inno-border)] bg-[var(--inno-sidebar-bg)] max-md:absolute max-md:inset-y-0 max-md:left-0 max-md:z-20 max-md:w-[min(280px,82vw)] max-md:shadow-[var(--inno-shadow-soft)] ${sidebarVisuallyOpen ? "overflow-visible opacity-100" : "pointer-events-none overflow-hidden border-r-0 opacity-0 max-md:hidden"}`}
 			>
 				<div
 					className="h-full min-h-0 overflow-hidden"
@@ -248,7 +277,7 @@ export function Notebook({ desktopManagedSidebar = false }: NotebookProps = {}) 
 				>
 					<NotebookSidebar
 						showCollapseButton
-						visible={sidebarOpen}
+						visible={sidebarVisuallyOpen}
 						onCollapse={() => setSidebarOpen(false)}
 						onSelectPage={() => {
 							if (typeof window !== "undefined" && window.matchMedia("(max-width: 767px)").matches) {
@@ -264,12 +293,26 @@ export function Notebook({ desktopManagedSidebar = false }: NotebookProps = {}) 
 							max={getMaxNotebookSidebarWidth}
 							onValueChange={previewNotebookSidebarWidth}
 							onValueCommit={commitNotebookSidebarWidth}
+							onCollapsePreviewChange={handleSidebarCollapsePreview}
 							onCollapse={() => {
+								if (sidebarRestoreTimerRef.current !== null) {
+									window.clearTimeout(sidebarRestoreTimerRef.current);
+									sidebarRestoreTimerRef.current = null;
+								}
+								setSidebarDragCollapsed(false);
+								setSidebarDragRestoring(false);
 								setSidebarOpen(false);
 								previewNotebookSidebarWidth(useAppStore.getState().sidebarWidth);
 							}}
 							onResizeStart={() => setSidebarResizing(true)}
-							onResizeEnd={() => setSidebarResizing(false)}
+							onResizeEnd={() => {
+								if (sidebarRestoreTimerRef.current !== null) {
+									window.clearTimeout(sidebarRestoreTimerRef.current);
+									sidebarRestoreTimerRef.current = null;
+								}
+								setSidebarDragRestoring(false);
+								setSidebarResizing(false);
+							}}
 							aria-label={t("sidebar.resize")}
 						/>
 					</div>

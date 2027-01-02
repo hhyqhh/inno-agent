@@ -4,7 +4,7 @@ import { cpSync, existsSync, readFileSync, statSync } from "node:fs";
 import { extname, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { defineConfig, type Plugin } from "vite";
-import { createWordEditorCompatPlugins, resolveBuildInfo, SHARED_OPTIMIZE_DEPS_EXCLUDE } from "../inno-agent/web/vite.shared.js";
+import { createOfficeCompatPlugins, resolveBuildInfo, SHARED_OPTIMIZE_DEPS_EXCLUDE } from "../inno-agent/web/vite.shared.js";
 import { zodRootAliasPlugin } from "../inno-agent/web/vite.zod-alias.js";
 
 const __dirname = fileURLToPath(new URL(".", import.meta.url));
@@ -81,7 +81,7 @@ export default defineConfig({
 		},
 	},
 	plugins: [
-		...createWordEditorCompatPlugins(),
+		...createOfficeCompatPlugins(),
 		react(),
 		zodRootAliasPlugin(webDir),
 		tailwindcss(),

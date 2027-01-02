@@ -244,14 +244,7 @@
 		"recent": "最近文件",
 		"fileCount": "{{count}} 个文件",
 		"fileType": "文件类型",
-		"types": {
-			"all": "全部",
-			"doc": "文档",
-			"ppt": "演示",
-			"xls": "表格",
-			"image": "图片",
-			"code": "代码"
-		},
+		"types": { "all": "全部", "doc": "文档", "ppt": "演示", "xls": "表格", "image": "图片", "code": "代码" },
 		"newFolder": "新建文件夹",
 		"folderNameLabel": "文件夹名称",
 		"folderNamePlaceholder": "输入文件夹名称…",
@@ -965,7 +958,8 @@
 		"streamingDone": "生成完成",
 		"streamingError": "生成中断",
 		"streamingLines": "行",
-		"streamingHint": "长内容正在右侧生成，聊天区只保留摘要。",
+		"streamingWrap": "自动换行",
+		"streamingNoWrap": "取消自动换行",
 		"streamingWaiting": "等待模型开始输出…",
 		"streamingClose": "关闭生成预览"
 	},
@@ -2164,21 +2158,21 @@
 		"loaded": "已载入"
 	},
 	"settings": {
-		"thinking": {
-			"level": "思考强度（可选）",
-			"default": "默认（保留原有行为）",
-			"hint": "需先勾选“支持推理”。选项来自模型能力表，只列出该模型支持的档位；不在能力表里的模型显示通用档位，可用值取决于模型、提供方和 API 类型。这里是该模型的默认档位：对话没有单独设置时沿用，后台任务（选技能、知识库）也用它。部分模型不支持调节强度，或不允许关闭推理。",
-			"levels": {
-				"off": "关闭",
-				"on": "开启",
-				"minimal": "最低",
-				"low": "低",
-				"medium": "中",
-				"high": "高",
-				"xhigh": "超高",
-				"max": "最高"
-			}
-		},
+    "thinking": {
+      "level": "思考强度（可选）",
+      "default": "默认（保留原有行为）",
+      "hint": "需先勾选“支持推理”。选项来自模型能力表，只列出该模型支持的档位；不在能力表里的模型显示通用档位，可用值取决于模型、提供方和 API 类型。这里是该模型的默认档位：对话没有单独设置时沿用，后台任务（选技能、知识库）也用它。部分模型不支持调节强度，或不允许关闭推理。",
+      "levels": {
+        "off": "关闭",
+        "on": "开启",
+        "minimal": "最低",
+        "low": "低",
+        "medium": "中",
+        "high": "高",
+        "xhigh": "超高",
+        "max": "最高"
+      }
+    },
 		"title": "设置",
 		"aboutApp": "开发与诊断",
 		"aboutOverview": "运行概览",

@@ -1,6 +1,6 @@
 import { lazy, memo, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Check, ChevronDown, Copy, Download, FileCode2, PanelLeftClose, PanelLeftOpen, Play, Shield, Sparkles, X } from "lucide-react";
+import { Check, ChevronDown, Copy, Download, FileCode2, Play, Shield, WrapText, X } from "lucide-react";
 import { apiRawFetch } from "../../api/client.js";
 import { triggerDownload } from "../../api/workspace.js";
 import { useWorkspaceStore, type StreamingWorkspacePreview } from "../../stores/workspace-store.js";
@@ -18,10 +18,12 @@ import {
 	DropdownMenuLabel,
 	DropdownMenuRadioGroup,
 	DropdownMenuTrigger,
+	filterPillClass,
 	IconButton,
+	useScrollEdgeFade,
 	WorkingLogo,
 } from "../ui/index.js";
-import { useWorkspaceFileBarLeading } from "../WorkspaceFileBar.js";
+import { WorkspaceFileBar, useWorkspaceFileBarLeading } from "../WorkspaceFileBar.js";
 import { formatSize, isCsvName, langFromName, officeFormatFromName, parseDelimited } from "./workspace-file-utils.js";
 import { useVirtualListWindow } from "./useVirtualListWindow.js";
 
@@ -32,6 +34,17 @@ const PdfPreview = lazy(() => import("../office/PdfPreview.js"));
 
 const MAX_STREAMING_MARKDOWN_FORMAT_CHARS = 160_000;
 const PLAIN_STREAMING_INTERVAL_MS = 100;
+const AUTO_FOLLOW_THRESHOLD_PX = 36;
+const MAX_WRAPPED_GUTTER_LINES = 2000;
+
+function StreamCaret() {
+	return (
+		<span
+			className="inno-stream-cursor ml-0.5 inline-block h-[1.1em] w-[7px] align-[-0.18em] bg-inno-accent [animation:inno-stream-caret_1s_steps(1,end)_infinite] motion-reduce:animate-none"
+			aria-hidden="true"
+		/>
+	);
+}
 
 function streamingPreviewInterval(contentLength: number, isMarkdown: boolean): number {
 	if (!isMarkdown) return PLAIN_STREAMING_INTERVAL_MS;
@@ -91,15 +104,101 @@ function useStreamingPreviewSnapshot(content: string, enabled: boolean, isMarkdo
 
 const MarkdownStreamSnapshot = memo(function MarkdownStreamSnapshot({ content, showCursor }: { content: string; showCursor: boolean }) {
 	return (
-		<div className="px-4 py-3 text-[length:var(--inno-font-size-caption)] leading-relaxed text-[var(--inno-text)] [overflow-wrap:anywhere]">
+		<div className="px-6 pt-5 pb-6 text-[length:var(--inno-font-size-caption)] leading-relaxed text-[var(--inno-text)] [overflow-wrap:anywhere]">
 			<MarkdownArtifact content={content} streaming={showCursor} />
-			{showCursor ? <span className="inno-stream-cursor ml-0.5 inline-block h-[1.1em] w-[7px] align-[-0.18em] bg-inno-accent [animation:inno-stream-caret_1s_steps(1,end)_infinite] motion-reduce:animate-none" aria-hidden="true" /> : null}
+			{showCursor ? <StreamCaret /> : null}
+		</div>
+	);
+});
+
+const StreamingCodeSnapshot = memo(function StreamingCodeSnapshot({
+	content,
+	lineCount,
+	showCursor,
+	wrapLines,
+}: {
+	content: string;
+	lineCount: number;
+	showCursor: boolean;
+	wrapLines: boolean;
+}) {
+	const gutterWidthCh = Math.max(2, String(lineCount).length) + 2;
+	const gutterText = useMemo(() => {
+		if (wrapLines || lineCount <= 0) return "";
+		const nums = new Array<string>(lineCount);
+		for (let i = 0; i < lineCount; i += 1) nums[i] = String(i + 1);
+		return nums.join("\n");
+	}, [lineCount, wrapLines]);
+
+	const wrappedLines = useMemo(() => {
+		if (!wrapLines || lineCount > MAX_WRAPPED_GUTTER_LINES) return null;
+		return content.split(/\r\n|\r|\n/);
+	}, [content, lineCount, wrapLines]);
+
+	if (wrapLines) {
+		if (wrappedLines) {
+			return (
+				<div className="min-h-full font-mono text-xs leading-[1.65] text-[var(--inno-text)]">
+					{wrappedLines.map((line, index) => {
+						const rowPad = `${index === 0 ? "pt-3.5 " : ""}${index === wrappedLines.length - 1 ? "pb-6" : ""}`;
+						return (
+							<div key={index} className="flex items-stretch">
+								<span
+									aria-hidden="true"
+									className={`shrink-0 select-none border-r border-[var(--inno-border)] pl-3 pr-3 text-right text-[var(--inno-text-faint)] ${rowPad}`}
+									style={{ minWidth: `${gutterWidthCh}ch` }}
+								>
+									{index + 1}
+								</span>
+								<span className={`min-w-0 flex-1 whitespace-pre-wrap break-words pl-4 pr-5 [overflow-wrap:anywhere] ${rowPad}`}>
+									{line || (index < wrappedLines.length - 1 ? "\u200b" : "")}
+									{showCursor && index === wrappedLines.length - 1 ? <StreamCaret /> : null}
+								</span>
+							</div>
+						);
+					})}
+				</div>
+			);
+		}
+		return (
+			<pre className="m-0 min-h-full whitespace-pre-wrap break-words px-5 pt-3.5 pb-6 font-mono text-xs leading-[1.65] text-[var(--inno-text)] [overflow-wrap:anywhere]">
+				{content}
+				{showCursor ? <StreamCaret /> : null}
+			</pre>
+		);
+	}
+
+	return (
+		<div className="flex min-h-full min-w-max items-stretch font-mono text-xs leading-[1.65]">
+			<div
+				aria-hidden="true"
+				className="sticky left-0 z-[1] shrink-0 select-none border-r border-[var(--inno-border)] bg-[var(--inno-surface)] pl-3 pr-3 pt-3.5 pb-6 text-right text-[var(--inno-text-faint)]"
+				style={{ minWidth: `${gutterWidthCh}ch` }}
+			>
+				<pre className="m-0 font-mono text-xs leading-[1.65]">{gutterText}</pre>
+			</div>
+			<pre className="m-0 flex-1 whitespace-pre pl-4 pr-6 pt-3.5 pb-6 font-mono text-xs leading-[1.65] text-[var(--inno-text)]">
+				{content}
+				{showCursor ? <StreamCaret /> : null}
+			</pre>
 		</div>
 	);
 });
 
 const MAX_CSV_COLS = 100;
 const CSV_ROW_HEIGHT_PX = 28;
+
+const CsvRow = memo(function CsvRow({ cells, columns, index }: { cells: string[]; columns: number; index: number }) {
+	return (
+		<tr style={{ height: CSV_ROW_HEIGHT_PX }} className={index % 2 === 0 ? "bg-[var(--inno-surface)]" : "bg-[var(--inno-surface-muted)]"}>
+			{Array.from({ length: columns }, (_, ci) => (
+				<td key={ci} className="whitespace-nowrap border border-[var(--inno-border)] px-2 py-1 align-top text-[var(--inno-text-muted)]">
+					{cells[ci] ?? ""}
+				</td>
+			))}
+		</tr>
+	);
+});
 
 export function CsvPreview({ name, content }: { name: string; content: string }) {
 	const { t } = useTranslation();
@@ -113,10 +212,10 @@ export function CsvPreview({ name, content }: { name: string; content: string })
 	if (!rows.length) {
 		return <div className="flex h-full items-center justify-center text-sm text-[var(--inno-text-muted)]">{t("preview.emptyTable", "Empty table")}</div>;
 	}
-	const [rawHeader, ...body] = rows;
+	const rawHeader = rows[0];
 	const colsTruncated = rawHeader.length > MAX_CSV_COLS;
 	const header = colsTruncated ? rawHeader.slice(0, MAX_CSV_COLS) : rawHeader;
-	const visibleBody = body.slice(win.startIndex, win.endIndex);
+	const visibleBody = rows.slice(win.startIndex + 1, win.endIndex + 1);
 	return (
 		<div ref={win.scrollRef} className="workspace-scroll h-full overflow-auto bg-[var(--inno-surface)] p-3">
 			{colsTruncated ? (
@@ -142,15 +241,7 @@ export function CsvPreview({ name, content }: { name: string; content: string })
 					) : null}
 					{visibleBody.map((r, offset) => {
 						const ri = win.startIndex + offset;
-						return (
-							<tr key={ri} className={ri % 2 === 0 ? "bg-[var(--inno-surface)]" : "bg-[var(--inno-surface-muted)]"}>
-								{header.map((_, ci) => (
-									<td key={ci} className="border border-[var(--inno-border)] px-2 py-1 align-top text-[var(--inno-text-muted)]">
-										{r[ci] ?? ""}
-									</td>
-								))}
-							</tr>
-						);
+						return <CsvRow key={ri} index={ri} cells={r} columns={header.length} />;
 					})}
 					{win.bottomSpacerPx > 0 ? (
 						<tr aria-hidden="true">
@@ -159,7 +250,7 @@ export function CsvPreview({ name, content }: { name: string; content: string })
 					) : null}
 				</tbody>
 			</table>
-			<div className="mt-2 text-[length:var(--inno-font-size-micro)] text-[var(--inno-text-subtle)]">{t("preview.tableRows", "{{count}} rows", { count: body.length })}</div>
+			<div className="mt-2 text-[length:var(--inno-font-size-micro)] text-[var(--inno-text-subtle)]">{t("preview.tableRows", "{{count}} rows", { count: bodyCount })}</div>
 		</div>
 	);
 }
@@ -250,13 +341,15 @@ export function HtmlPreview({ file }: { file: WorkspaceFileDetail }) {
 	const { t } = useTranslation();
 	const raw = file.content ?? "";
 	const hasScripts = useMemo(() => HTML_SCRIPT_HINT_RE.test(raw), [raw]);
-	const [interactiveKey, setInteractiveKey] = useState<string | null>(null);
-	const currentKey = `${file.path}\0${raw.length}`;
-	const interactive = interactiveKey === currentKey;
+	// Consent belongs to this loaded file only. A replacement can have the
+	// same path and byte length, including across workspace tabs.
+	const [interactiveFile, setInteractiveFile] = useState<WorkspaceFileDetail | null>(null);
+	const interactive = interactiveFile === file;
+	if (interactiveFile && !interactive) setInteractiveFile(null);
 
 	const handleSelectMode = useCallback((mode: string) => {
-		setInteractiveKey(mode === "interactive" ? currentKey : null);
-	}, [currentKey]);
+		setInteractiveFile(mode === "interactive" ? file : null);
+	}, [file]);
 
 	const leadingControl = useMemo(() => {
 		if (!hasScripts) return null;
@@ -329,6 +422,7 @@ export function HtmlPreview({ file }: { file: WorkspaceFileDetail }) {
 			) : null}
 			<iframe
 				key={interactive ? "interactive" : "restricted"}
+				data-workspace-html=""
 				className="min-h-0 w-full flex-1 border-0 bg-[var(--inno-surface)]"
 				sandbox={interactive ? "allow-scripts" : ""}
 				srcDoc={html}
@@ -435,8 +529,11 @@ function isStreamingMarkdownPreview(preview: StreamingWorkspacePreview): boolean
 
 export function StreamingPreviewPane({ preview, onToggleSidebar, sidebarOpen }: { preview: StreamingWorkspacePreview; onToggleSidebar?: () => void; sidebarOpen: boolean }) {
 	const { t } = useTranslation();
-	const scrollRef = useRef<HTMLDivElement>(null);
+	const scrollElRef = useRef<HTMLDivElement>(null);
+	const scrollRef = useScrollEdgeFade<HTMLDivElement>(scrollElRef);
+	const autoFollowRef = useRef(true);
 	const [copied, setCopied] = useState(false);
+	const [wrapLines, setWrapLines] = useState(false);
 	const isStreaming = preview.status === "streaming";
 	const isMarkdownPreview = isStreamingMarkdownPreview(preview);
 	const shouldFormatMarkdown = isMarkdownPreview
@@ -455,9 +552,16 @@ export function StreamingPreviewPane({ preview, onToggleSidebar, sidebarOpen }: 
 			? t("preview.streamingError", "生成中断")
 			: t("preview.streamingDone", "生成完成");
 
+	const handleScroll = useCallback(() => {
+		const el = scrollElRef.current;
+		if (!el) return;
+		const distanceToBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+		autoFollowRef.current = distanceToBottom <= AUTO_FOLLOW_THRESHOLD_PX;
+	}, []);
+
 	useEffect(() => {
-		if (!isStreaming) return;
-		const el = scrollRef.current;
+		if (!isStreaming || !autoFollowRef.current) return;
+		const el = scrollElRef.current;
 		if (el) el.scrollTop = el.scrollHeight;
 	}, [visibleContent, isStreaming]);
 
@@ -469,67 +573,98 @@ export function StreamingPreviewPane({ preview, onToggleSidebar, sidebarOpen }: 
 		});
 	}, [preview.content]);
 
+	const statusDotClass = isStreaming
+		? "bg-[var(--inno-accent)] motion-safe:animate-pulse"
+		: preview.status === "error"
+			? "bg-[var(--inno-danger)]"
+			: "bg-[var(--inno-success)]";
+
+	const leadingStatus = (
+		<div className="flex min-w-0 items-center gap-2 text-xs">
+			<span className={`h-2 w-2 shrink-0 rounded-full ${statusDotClass}`} aria-hidden="true" />
+			{!preview.path ? (
+				<>
+					<span className="truncate font-medium text-[var(--inno-text)]">{preview.title}</span>
+					<span className="shrink-0 text-[var(--inno-text-faint)]" aria-hidden="true">·</span>
+				</>
+			) : null}
+			<span className={`shrink-0 font-medium ${preview.status === "error" ? "text-[var(--inno-danger)]" : "text-[var(--inno-text-muted)]"}`}>
+				{statusLabel}
+			</span>
+			{lineCount > 0 ? (
+				<>
+					<span className="shrink-0 text-[var(--inno-text-faint)]" aria-hidden="true">·</span>
+					<span className="shrink-0 text-[var(--inno-text-subtle)]">
+						{lineCount} {t("preview.streamingLines", "行")}
+					</span>
+				</>
+			) : null}
+		</div>
+	);
+
 	return (
 		<div className="flex h-full flex-col">
-			<div className="inno-workspace-content-toolbar flex h-10 shrink-0 items-center justify-between border-b border-[var(--inno-border)] bg-[var(--inno-surface)] px-3 [&_.inno-ui-icon-button]:leading-[0]">
-				<div className="flex min-w-0 flex-1 items-center gap-2">
-					{onToggleSidebar ? <IconButton
-						size="xs"
-						className="inno-workspace-pane-toggle shrink-0"
-						onClick={onToggleSidebar}
-						title={sidebarOpen ? t("common.collapseSidebar", "收起侧栏") : t("common.expandSidebar", "展开侧栏")}
-						aria-label={sidebarOpen ? t("common.collapseSidebar", "收起侧栏") : t("common.expandSidebar", "展开侧栏")}
-					>
-						{sidebarOpen ? <PanelLeftClose size={16} /> : <PanelLeftOpen size={16} />}
-					</IconButton> : null}
-					<div className="min-w-0">
-						<div className="truncate text-sm font-medium">{preview.title}</div>
-						<div className="truncate text-[length:var(--inno-font-size-micro)] text-[var(--inno-text-muted)]">
-							{statusLabel}
-							{preview.path ? ` · ${preview.path}` : ""}
-							{lineCount ? ` · ${lineCount} ${t("preview.streamingLines", "行")}` : ""}
-						</div>
-					</div>
-				</div>
-				<div className="flex items-center gap-1.5">
+			<WorkspaceFileBar
+				name={preview.path ?? preview.title}
+				path={preview.path}
+				leading={leadingStatus}
+				onToggleSidebar={onToggleSidebar}
+				sidebarOpen={sidebarOpen}
+			>
+				{!shouldFormatMarkdown ? (
 					<Button
-						variant="secondary"
+						variant="ghost"
 						size="xs"
 						shape="pill"
-						disabled={!preview.content}
-						onClick={copyContent}
+						aria-pressed={wrapLines}
+						className={filterPillClass(wrapLines)}
+						title={wrapLines ? t("preview.streamingNoWrap", "取消自动换行") : t("preview.streamingWrap", "自动换行")}
+						onClick={() => setWrapLines((v) => !v)}
 					>
-						{copied ? <Check size={12} /> : <Copy size={12} />}
-						{copied ? t("common.copied", "已复制") : t("common.copy", "复制")}
+						<WrapText size={12} />
+						<span className="inno-filebar-action-label">{t("preview.streamingWrap", "自动换行")}</span>
 					</Button>
-					{isStreaming ? null : (
-						<IconButton
-							size="xs"
-							title={t("preview.streamingClose", "关闭生成预览")}
-							aria-label={t("preview.streamingClose", "关闭生成预览")}
-							onClick={() => {
-								useWorkspaceStore.getState().clearStreamingPreview(preview.id);
-								reconcileWorkspaceAfterTabRemoved();
-							}}
-						>
-							<X size={14} />
-						</IconButton>
-					)}
-				</div>
-			</div>
-			<div ref={scrollRef} className="workspace-scroll min-h-0 flex-1 overflow-auto bg-[var(--inno-surface)]">
-				<div className="sticky top-0 z-10 flex items-center gap-2 border-b border-[var(--inno-border)] bg-[var(--inno-surface-muted)] px-4 py-2 text-[length:var(--inno-font-size-micro)] text-[var(--inno-text-muted)]">
-					<Sparkles size={12} className="shrink-0 text-[var(--inno-accent)]" />
-					<span className="truncate">{t("preview.streamingHint", "长内容正在右侧生成，聊天区只保留摘要。")}</span>
-				</div>
+				) : null}
+				<Button
+					variant="secondary"
+					size="xs"
+					shape="pill"
+					disabled={!preview.content}
+					onClick={copyContent}
+				>
+					{copied ? <Check size={12} /> : <Copy size={12} />}
+					<span className="inno-filebar-action-label">{copied ? t("common.copied", "已复制") : t("common.copy", "复制")}</span>
+				</Button>
+				{isStreaming ? null : (
+					<IconButton
+						size="xs"
+						shape="pill"
+						title={t("preview.streamingClose", "关闭生成预览")}
+						aria-label={t("preview.streamingClose", "关闭生成预览")}
+						onClick={() => {
+							useWorkspaceStore.getState().clearStreamingPreview(preview.id);
+							reconcileWorkspaceAfterTabRemoved();
+						}}
+					>
+						<X size={14} />
+					</IconButton>
+				)}
+			</WorkspaceFileBar>
+			<div
+				ref={scrollRef}
+				onScroll={handleScroll}
+				className="workspace-scroll inno-scroll-edge-fade min-h-0 flex-1 overflow-auto bg-[var(--inno-surface)]"
+			>
 				{preview.content ? (
 					shouldFormatMarkdown ? (
 						<MarkdownStreamSnapshot content={visibleContent} showCursor={isStreaming} />
 					) : (
-						<pre className="min-h-full whitespace-pre-wrap break-words px-4 py-3 font-mono text-xs leading-relaxed text-[var(--inno-text)] [overflow-wrap:anywhere]">
-							{visibleContent}
-							{isStreaming ? <span className="inno-stream-cursor ml-0.5 inline-block h-[1.1em] w-[7px] align-[-0.18em] bg-inno-accent [animation:inno-stream-caret_1s_steps(1,end)_infinite] motion-reduce:animate-none" aria-hidden="true" /> : null}
-						</pre>
+						<StreamingCodeSnapshot
+							content={visibleContent}
+							lineCount={lineCount}
+							showCursor={isStreaming}
+							wrapLines={wrapLines}
+						/>
 					)
 				) : (
 					<div className="flex h-full items-center justify-center px-4 text-sm text-[var(--inno-text-muted)]">

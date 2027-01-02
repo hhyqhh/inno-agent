@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { AnimatePresence, motion, useReducedMotion } from "motion/react";
+import { AnimatePresence, motion, useReducedMotionConfig } from "motion/react";
 import {
-	AlertTriangle, Archive, Check, ChevronRight, CircleCheck, CircleDot, CirclePause, Flag, Folder,
+	Archive, Check, ChevronRight, CircleCheck, CircleDot, CirclePause, Flag, Folder,
 	GraduationCap, Lightbulb, type LucideIcon, Plus, Repeat2, Target, Trash2, X, Zap,
 } from "lucide-react";
 import { GoalCriteriaEditor } from "./GoalCriteriaEditor.js";
@@ -15,6 +15,7 @@ import {
 	filterPillClass,
 	IconButton,
 	PAGE_BANNER_WASH,
+	PromptButton,
 	Select,
 	SelectContent,
 	SelectOption,
@@ -63,7 +64,7 @@ export function GoalRowItem({
 	onOpen: () => void;
 }) {
 	const { t } = useTranslation();
-	const reducedMotion = useReducedMotion();
+	const reducedMotion = useReducedMotionConfig();
 	const done = goal.status === "completed";
 	const priTier = priorityToTier(goal.priority);
 	const [pendingTarget, setPendingTarget] = useState<"completed" | "active" | null>(null);
@@ -234,7 +235,7 @@ export function GoalsTabView({
 	onCreateNew: () => void;
 }) {
 	const { t } = useTranslation();
-	const reducedMotion = useReducedMotion();
+	const reducedMotion = useReducedMotionConfig();
 	const layoutTransition = useUITransition("layout");
 
 	const visible = useMemo(
@@ -613,30 +614,25 @@ export function NewGoalDialog({
 			>
 				<ConfirmCard
 					className="w-[min(420px,88vw)]"
-					icon={<AlertTriangle size={20} className="shrink-0 text-[var(--inno-danger)]" />}
 					title={t("profile.goals.deleteConfirmTitle")}
 					description={t("profile.goals.deleteConfirmDesc", { title: initialGoal.title })}
 					actions={
 						<>
-							<Button
+							<PromptButton
 								variant="secondary"
-								size="sm"
-								shape="pill"
 								disabled={saving}
 								onClick={() => setConfirmDelete(false)}
 							>
 								{t("common.cancel")}
-							</Button>
-							<Button
+							</PromptButton>
+							<PromptButton
 								variant="danger"
-								size="sm"
-								shape="pill"
 								disabled={saving}
 								onClick={() => void handleDeleteConfirmed()}
 							>
 								{saving ? <Spinner size={13} /> : null}
 								<span>{t("common.delete")}</span>
-							</Button>
+							</PromptButton>
 						</>
 					}
 				/>
@@ -654,42 +650,53 @@ export function NewGoalDialog({
 			>
 				<ConfirmCard
 					className="w-[min(420px,88vw)]"
-					icon={<AlertTriangle size={20} className="shrink-0 text-[var(--inno-warning,var(--inno-accent))]" />}
 					title={t("profile.bioEditor.discardConfirm")}
 					description={t("profile.bioEditor.discardDesc")}
 					actions={
-						<>
-							<Button
-								variant="ghost"
-								size="sm"
-								shape="pill"
-								disabled={saving}
-								onClick={() => setConfirmDiscard(false)}
-							>
-								{t("profile.bioEditor.keepEditing")}
-							</Button>
-							<Button
-								variant="danger"
-								size="sm"
-								shape="pill"
-								disabled={saving}
-								onClick={onClose}
-							>
-								{t("profile.bioEditor.discard")}
-							</Button>
-							{title.trim() ? (
-								<Button
+						title.trim() ? (
+							<>
+								<PromptButton
+									variant="ghost-danger"
+									className="mr-auto"
+									disabled={saving}
+									onClick={onClose}
+								>
+									{t("profile.bioEditor.discard")}
+								</PromptButton>
+								<PromptButton
+									variant="secondary"
+									disabled={saving}
+									onClick={() => setConfirmDiscard(false)}
+								>
+									{t("profile.bioEditor.keepEditing")}
+								</PromptButton>
+								<PromptButton
 									variant="primary"
-									size="sm"
-									shape="pill"
 									disabled={saving}
 									onClick={() => void handleSave()}
 								>
 									{saving ? <Spinner size={13} /> : null}
 									<span>{t("profile.bioEditor.saveAndClose")}</span>
-								</Button>
-							) : null}
-						</>
+								</PromptButton>
+							</>
+						) : (
+							<>
+								<PromptButton
+									variant="secondary"
+									disabled={saving}
+									onClick={() => setConfirmDiscard(false)}
+								>
+									{t("profile.bioEditor.keepEditing")}
+								</PromptButton>
+								<PromptButton
+									variant="danger"
+									disabled={saving}
+									onClick={onClose}
+								>
+									{t("profile.bioEditor.discard")}
+								</PromptButton>
+							</>
+						)
 					}
 				/>
 			</Dialog>

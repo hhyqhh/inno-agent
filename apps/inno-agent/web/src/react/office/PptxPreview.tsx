@@ -420,7 +420,7 @@ const PptxPreview = memo(function PptxPreview({ file }: { file: WorkspaceFileDet
 			<div className="inno-pdf-body relative flex flex-1 min-h-0">
 				<div className="inno-pdf-main relative flex-1 min-w-0">
 					{fastViewMode === "scroll" ? (
-						<div key="scroll" ref={scrollHostRef} className="inno-ooxml-host workspace-scroll absolute inset-0 overflow-hidden focus-visible:outline-2 focus-visible:outline-inno-accent focus-visible:-outline-offset-2" tabIndex={0} aria-label={t("preview.documentPages")} />
+						<div key="scroll" ref={scrollHostRef} className="inno-ooxml-host absolute inset-0 overflow-hidden focus-visible:outline-2 focus-visible:outline-inno-accent focus-visible:-outline-offset-2" tabIndex={0} aria-label={t("preview.documentPages")} />
 					) : (
 						<div key="single" ref={singleHostRef} className="inno-ooxml-single-stage workspace-scroll absolute inset-0 flex items-center justify-center overflow-auto px-4 pt-4 pb-[68px] overscroll-contain focus-visible:outline-2 focus-visible:outline-inno-accent focus-visible:-outline-offset-2 [&_canvas]:block [&_canvas]:max-w-full [&_canvas]:shadow-inno-soft" tabIndex={0} aria-label={t("preview.documentPages")} />
 					)}

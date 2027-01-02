@@ -10,6 +10,29 @@ afterEach(() => {
 	vi.resetAllMocks();
 });
 
+describe("notebook graph refresh", () => {
+	it("preserves graph identity on a metadata refresh but detects degree and tag changes", async () => {
+		const node = { id: "a", title: "A", type: "entity", tags: ["a,b"], degree: 1 };
+		const communities = { count: 1, modularity: 0.7, lowCohesion: [] };
+		const first = { nodes: [node], edges: [], communities };
+		vi.mocked(apiFetch).mockResolvedValueOnce(first);
+		await store.getState().loadGraph();
+		const initial = store.getState();
+		const updated = { ...communities, modularity: 0.8 };
+		vi.mocked(apiFetch).mockResolvedValueOnce({ nodes: [{ ...node }], edges: [], communities: updated });
+		await store.getState().loadGraph();
+		expect(store.getState().communities).toEqual(updated);
+		expect(store.getState().nodes).toBe(initial.nodes);
+		expect(store.getState().edges).toBe(initial.edges);
+
+		for (const changed of [{ ...node, degree: 2 }, { ...node, degree: 2, tags: ["a", "b"] }]) {
+			vi.mocked(apiFetch).mockResolvedValueOnce({ nodes: [changed], edges: [], communities: updated });
+			await store.getState().loadGraph();
+			expect(store.getState().nodes).toEqual([changed]);
+		}
+	});
+});
+
 describe("notebook page save", () => {
 	it("uses the opening hash and keeps the draft after a conflict", async () => {
 		const path = "wiki/concepts/alpha.md";

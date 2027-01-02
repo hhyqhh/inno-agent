@@ -104,4 +104,18 @@ describe("HtmlPreview mode switcher", () => {
 		expect(standaloneBar).toBeTruthy();
 		expect(within(standaloneBar).getByRole("button", { name: "切换为交互预览" })).toBeTruthy();
 	});
+
+	it("revokes the script opt-in when the same path is replaced by equal-length content", async () => {
+		const before = makeHtmlFile("same.html", "<script>window.x=1</script>");
+		const after = makeHtmlFile("same.html", "<script>window.x=2</script>");
+		const { rerender } = render(<HostedHtmlPreview file={before} />);
+		fireEvent.pointerDown(screen.getByRole("button", { name: "切换为交互预览" }));
+		fireEvent.click(await screen.findByRole("menuitemradio", { name: /交互预览/ }));
+		expect(screen.getByTitle("same.html").getAttribute("sandbox")).toBe("allow-scripts");
+
+		rerender(<HostedHtmlPreview file={after} />);
+		expect(screen.getByTitle("same.html").getAttribute("sandbox")).toBe("");
+		rerender(<HostedHtmlPreview file={before} />);
+		expect(screen.getByTitle("same.html").getAttribute("sandbox")).toBe("");
+	});
 });

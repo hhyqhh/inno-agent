@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { AnimatePresence, motion, useReducedMotion } from "motion/react";
+import { AnimatePresence, motion, useReducedMotionConfig } from "motion/react";
 import {
 	ArrowRight,
 	ChevronRight,
@@ -83,7 +83,7 @@ export function OverviewView({
 	onNavigateGoals: (status?: "all" | "active") => void;
 }) {
 	const { t, i18n } = useTranslation();
-	const reducedMotion = useReducedMotion();
+	const reducedMotion = useReducedMotionConfig();
 	const layoutTransition = useUITransition("layout");
 	const [showAllMisconceptions, setShowAllMisconceptions] = useState(false);
 	const [previewPrefScopeId, setPreviewPrefScopeId] = useState<string>("");

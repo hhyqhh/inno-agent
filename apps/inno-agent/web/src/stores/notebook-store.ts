@@ -24,18 +24,23 @@ export type NotebookView = "graph" | "page" | "reviews";
 
 const STALE_MS = 30_000;
 
-function graphSignature(nodes: WikiGraphNode[], edges: WikiGraphEdge[], communities: WikiGraphCommunities | null): string {
-	// Fast structural fingerprint to avoid replacing array references when
-	// re-fetching identical graph data (which would otherwise destroy and
-	// rebuild Cytoscape and re-run the force simulation).
-	return JSON.stringify([
-		nodes.length,
-		edges.length,
-		communities?.count ?? 0,
-		communities?.modularity ?? 0,
-		nodes.map((n) => `${n.id}|${n.title}|${n.type}|${n.community ?? 0}|${n.tags.join(",")}`),
-		edges.map((e) => `${e.source}>${e.target}:${e.type}:${e.weight ?? 1}`),
-	]);
+// Keep the canvas and its viewport on metadata-only refreshes. Comparing the
+// fields directly also preserves tag boundaries and changes in node degree.
+function sameGraphNodes(previous: WikiGraphNode[], next: WikiGraphNode[]): boolean {
+	return previous.length === next.length && previous.every((node, index) => {
+		const other = next[index];
+		return node.id === other.id && node.title === other.title && node.type === other.type
+			&& node.degree === other.degree && node.community === other.community
+			&& node.tags.length === other.tags.length && node.tags.every((tag, i) => tag === other.tags[i]);
+	});
+}
+
+function sameGraphEdges(previous: WikiGraphEdge[], next: WikiGraphEdge[]): boolean {
+	return previous.length === next.length && previous.every((edge, index) => {
+		const other = next[index];
+		return edge.source === other.source && edge.target === other.target
+			&& edge.type === other.type && edge.weight === other.weight;
+	});
 }
 
 export interface NotebookState {
@@ -127,7 +132,6 @@ function createNotebookStore() {
 	let pagesLoadPromise: Promise<void> | null = null;
 	let graphLoadPromise: Promise<void> | null = null;
 	let lastLoadedAt = 0;
-	let lastGraphSignature = "";
 	let pageRequestSeq = 0;
 
 	return create<NotebookState>()((set, get) => ({
@@ -203,24 +207,14 @@ function createNotebookStore() {
 			graphLoadPromise = (async () => {
 				try {
 					const data = await getWikiGraph();
-					const nextCommunities = data.communities ?? null;
-					const nextSig = graphSignature(data.nodes, data.edges, nextCommunities);
-					if (!get().hasLoadedGraph || nextSig !== lastGraphSignature) {
-						lastGraphSignature = nextSig;
-						set({
-							nodes: data.nodes,
-							edges: data.edges,
-							communities: nextCommunities,
-							hasLoadedGraph: true,
-						});
-					} else {
-						set({ hasLoadedGraph: true });
-					}
+					set((previous) => ({
+						nodes: sameGraphNodes(previous.nodes, data.nodes) ? previous.nodes : data.nodes,
+						edges: sameGraphEdges(previous.edges, data.edges) ? previous.edges : data.edges,
+						communities: data.communities ?? null,
+						hasLoadedGraph: true,
+					}));
 				} catch {
-					if (!get().hasLoadedGraph) {
-						lastGraphSignature = "";
-						set({ nodes: [], edges: [], communities: null });
-					}
+					if (!get().hasLoadedGraph) set({ nodes: [], edges: [], communities: null });
 				} finally {
 					graphLoadPromise = null;
 					set({ isLoadingGraph: false });

@@ -25,7 +25,7 @@ export function useVirtualListWindow(
 ): VirtualListWindow {
 	const scrollRef = useRef<HTMLDivElement | null>(null);
 	const virtualized = itemCount > threshold;
-	const [viewport, setViewport] = useState({ scrollTop: 0, height: initialHeight });
+	const [viewport, setViewport] = useState(() => ({ first: 0, rows: Math.ceil(initialHeight / rowHeight) }));
 
 	useEffect(() => {
 		if (!virtualized) return;
@@ -33,11 +33,14 @@ export function useVirtualListWindow(
 		if (!el) return;
 
 		let rafId: number | null = null;
+		// Read height at mount and on resize only. Sub-row scrolls and horizontal
+		// panning leave the mounted range unchanged, even on a large spreadsheet.
+		let height = el.clientHeight || initialHeight;
 		const sync = () => {
 			rafId = null;
-			const nextTop = el.scrollTop;
-			const nextHeight = el.clientHeight > 0 ? el.clientHeight : initialHeight;
-			setViewport((prev) => (prev.scrollTop === nextTop && prev.height === nextHeight ? prev : { scrollTop: nextTop, height: nextHeight }));
+			const first = Math.floor(el.scrollTop / rowHeight);
+			const rows = Math.ceil(height / rowHeight);
+			setViewport((prev) => prev.first === first && prev.rows === rows ? prev : { first, rows });
 		};
 		const schedule = () => {
 			if (rafId !== null) return;
@@ -50,7 +53,10 @@ export function useVirtualListWindow(
 
 		sync();
 		el.addEventListener("scroll", schedule, { passive: true });
-		const ro = typeof ResizeObserver === "function" ? new ResizeObserver(schedule) : null;
+		const ro = typeof ResizeObserver === "function" ? new ResizeObserver(([entry]) => {
+			height = entry?.borderBoxSize?.[0]?.blockSize || el.clientHeight || initialHeight;
+			schedule();
+		}) : null;
 		ro?.observe(el);
 		return () => {
 			el.removeEventListener("scroll", schedule);
@@ -59,7 +65,7 @@ export function useVirtualListWindow(
 				cancelAnimationFrame(rafId);
 			}
 		};
-	}, [virtualized, initialHeight]);
+	}, [virtualized, initialHeight, rowHeight]);
 
 	if (!virtualized) {
 		return {
@@ -72,9 +78,9 @@ export function useVirtualListWindow(
 		};
 	}
 
-	const visibleCount = Math.ceil(viewport.height / rowHeight) + overscan * 2;
+	const visibleCount = viewport.rows + overscan * 2;
 	// A filtered list can shrink before the browser emits the clamped scroll position.
-	const startIndex = Math.max(0, Math.min(itemCount - visibleCount, Math.floor(viewport.scrollTop / rowHeight) - overscan));
+	const startIndex = Math.max(0, Math.min(itemCount - visibleCount, viewport.first - overscan));
 	const endIndex = Math.min(itemCount, startIndex + visibleCount);
 	return {
 		scrollRef,

@@ -32,9 +32,9 @@ export function OfficeDocumentCards({ files, onOpen }: { files: OfficeDeliverabl
 				return (
 					<div
 						key={JSON.stringify([file.workspaceId, file.path])}
-						className="flex min-w-0 items-center gap-3 rounded-2xl border border-[var(--inno-border)] bg-[var(--inno-surface)] px-3.5 py-2.5 shadow-[0_2px_8px_color-mix(in_srgb,var(--inno-text)_3%,transparent)]"
+						className="flex min-w-0 items-center gap-3 inno-corner-card border border-[var(--inno-border)] bg-[var(--inno-surface)] px-3.5 py-2.5 shadow-inno-card"
 					>
-						<div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[var(--inno-surface-muted)]">
+						<div className="flex h-10 w-10 shrink-0 items-center justify-center inno-corner-md bg-[var(--inno-surface-muted)]">
 							<FileTypeIcon variant="badge" kind={file.kind} ext={extensionOf(file.path)} size={28} />
 						</div>
 						<div className="min-w-0 flex-1">

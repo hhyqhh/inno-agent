@@ -392,6 +392,11 @@ it("opens ConceptDetailDialog with simplified evidence timeline, multi-prerequis
 	fireEvent.click(screen.getByText("cet4"));
 
 	const dialog = await screen.findByRole("dialog", { name: /cet4/ });
+	const titleHeading = within(dialog).getByRole("heading", { level: 2, name: "cet4" });
+	expect(titleHeading.className).not.toContain("leading-snug");
+	const tierRadios = within(dialog).getAllByRole("radio");
+	expect(tierRadios.every((radio) => radio.className.includes("leading-4"))).toBe(true);
+
 	await waitFor(() => {
 		expect(within(dialog).getByText("profile.knowledge.evidenceKinds.free_recall")).toBeTruthy();
 		expect(within(dialog).getByText("Python 基础语法")).toBeTruthy();
@@ -934,4 +939,60 @@ it("formats minimalist HeroBanner headlines, caps multi-direction stacks at 3, a
 		</TooltipProvider>,
 	);
 	expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("profile.overview.heroStudyingCount: 1");
+
+	// Two active directions sharing the same theme_id (e.g. Python + 前端 -> "code") still
+	// render 2 labeled direction cards in auto mode and keep the theme-picker click target.
+	const onOpenThemePicker = vi.fn();
+	const twoSameThemeDirs = [
+		{ direction_id: "d_py", name: "Python", theme_id: "code", active: true, updated_at: "2026-12-01T00:00:00.000Z" },
+		{ direction_id: "d_fe", name: "前端", theme_id: "code", active: true, updated_at: "2026-12-01T00:00:00.000Z" },
+	];
+	rerender(
+		<TooltipProvider>
+			<HeroBanner
+				bio="简短简介。"
+				heroThemeId="code"
+				isAutoHeroTheme={true}
+				activeDirections={twoSameThemeDirs}
+				activeGoals={[]}
+				dueCount={15}
+				openMisconceptionsCount={8}
+				onOpenBioEditor={vi.fn()}
+				onOpenThemePicker={onOpenThemePicker}
+				onSelectDirection={vi.fn()}
+				onNavigateDue={vi.fn()}
+				onScrollMisconceptions={vi.fn()}
+				onNavigateGoals={vi.fn()}
+			/>
+		</TooltipProvider>,
+	);
+	const sameThemeStack = container.querySelector<HTMLElement>("[data-hero-stack]");
+	expect(sameThemeStack?.getAttribute("data-hero-stack")).toBe("2");
+	const stackCards = Array.from(container.querySelectorAll<HTMLElement>("[data-hero-stack-card]"));
+	expect(stackCards.map((el) => el.getAttribute("data-hero-stack-card"))).toEqual(["d_py", "d_fe"]);
+	expect(stackCards.map((el) => el.textContent?.trim())).toEqual(["Python", "前端"]);
+	fireEvent.click(screen.getByRole("button", { name: "profile.themePicker.switchAction" }));
+	expect(onOpenThemePicker).toHaveBeenCalledTimes(1);
+
+	// Fixed theme mode never stacks even with 2 active directions.
+	rerender(
+		<TooltipProvider>
+			<HeroBanner
+				bio="简短简介。"
+				heroThemeId="code"
+				isAutoHeroTheme={false}
+				activeDirections={twoSameThemeDirs}
+				activeGoals={[]}
+				dueCount={15}
+				openMisconceptionsCount={8}
+				onOpenBioEditor={vi.fn()}
+				onOpenThemePicker={onOpenThemePicker}
+				onSelectDirection={vi.fn()}
+				onNavigateDue={vi.fn()}
+				onScrollMisconceptions={vi.fn()}
+				onNavigateGoals={vi.fn()}
+			/>
+		</TooltipProvider>,
+	);
+	expect(container.querySelector("[data-hero-stack]")).toBeNull();
 });

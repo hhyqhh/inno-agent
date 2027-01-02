@@ -221,7 +221,7 @@ async function tryOoxmlThumbnail(file: FileThumbnailTarget): Promise<string | nu
 	const ext = extensionOf(file.name);
 	const bytes = await fetchWorkspaceBytes(file);
 	if (!bytes) return null;
-	const { createOoxmlFontSources, normalizeDocxForOoxmlPreview } = await import("../office/ooxml-preview-utils.js");
+	const { createOoxmlFontSources } = await import("../office/ooxml-preview-utils.js");
 	const fonts = createOoxmlFontSources();
 
 	if (ext === ".docx") {
@@ -229,7 +229,7 @@ async function tryOoxmlThumbnail(file: FileThumbnailTarget): Promise<string | nu
 			import("@silurus/ooxml/docx"),
 			import("@silurus/ooxml/math"),
 		]);
-		const doc = await DocxDocument.load(normalizeDocxForOoxmlPreview(bytes), {
+		const doc = await DocxDocument.load(bytes, {
 			math,
 			fonts,
 			cjkFallback: "sc",

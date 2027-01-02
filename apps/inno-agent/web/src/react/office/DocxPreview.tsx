@@ -23,7 +23,7 @@ import {
 import { createScrollFit, PAGE_PADDING } from "./ooxml-fit.js";
 import { PreviewPageInput } from "./PreviewPageInput.js";
 import { useWorkspaceFileBarLeading } from "../WorkspaceFileBar.js";
-import { createOoxmlFontSources, normalizeDocxForOoxmlPreview } from "./ooxml-preview-utils.js";
+import { createOoxmlFontSources } from "./ooxml-preview-utils.js";
 
 const PdfPreview = lazy(() => import("./PdfPreview.js"));
 
@@ -279,8 +279,7 @@ function OoxmlDocxPreview({
 				if (!res.ok) throw new Error(res.statusText || "DOCX_FAILED");
 				const raw = await res.arrayBuffer();
 				if (disposed || controller.signal.aborted) return;
-				const normalized = normalizeDocxForOoxmlPreview(raw);
-				await viewer.load(normalized);
+				await viewer.load(raw);
 			})
 			.then(() => {
 				if (disposed || controller.signal.aborted) return;

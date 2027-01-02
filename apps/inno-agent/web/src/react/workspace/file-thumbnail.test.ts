@@ -42,7 +42,6 @@ vi.mock("@silurus/ooxml/math", () => ({
 
 vi.mock("../office/ooxml-preview-utils.js", () => ({
 	createOoxmlFontSources: () => [],
-	normalizeDocxForOoxmlPreview: (buf: ArrayBuffer) => buf,
 }));
 
 vi.mock("pdfjs-dist", () => ({

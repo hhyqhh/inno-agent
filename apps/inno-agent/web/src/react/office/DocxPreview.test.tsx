@@ -26,7 +26,6 @@ let nextLoadImpl: ((source: string | ArrayBuffer) => Promise<void>) | null = nul
 
 vi.mock("./ooxml-preview-utils.js", () => ({
 	createOoxmlFontSources: () => [{ __mockFonts: true }],
-	normalizeDocxForOoxmlPreview: (buf: ArrayBuffer) => buf,
 }));
 vi.mock("@silurus/ooxml/math", () => ({ math: { __mockMath: true } }));
 vi.mock("@silurus/ooxml/docx", () => ({

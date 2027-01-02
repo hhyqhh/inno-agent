@@ -47,6 +47,8 @@ export type ComposerActionGroup = "add" | "skills" | "mcp" | "files" | "sessions
 
 export type ComposerActionEntry =
 	| { key: "add:attachment"; group: "add"; kind: "attachment" }
+	| { key: "add:paste"; group: "add"; kind: "paste" }
+	| { key: "add:manage-attachments"; group: "add"; kind: "manage-attachments"; count: number }
 	| { key: string; group: "skills"; kind: "skill"; skill: ComposerSkillItem }
 	| { key: string; group: "mcp"; kind: "mcp"; server: ComposerMcpItem }
 	| { key: "mcp:manage"; group: "mcp"; kind: "mcp-settings" }
@@ -181,6 +183,7 @@ export function selectWorkspaceSessions(options: {
 
 /** Build ordered entries for the `+` action menu: Add -> Skills -> MCP -> Files -> Sessions. */
 export function buildPlusMenuEntries(options: {
+	attachmentCount?: number;
 	skills: ComposerSkillItem[];
 	mcpServers?: ComposerMcpItem[];
 	files: ComposerFileItem[];
@@ -200,7 +203,13 @@ export function buildPlusMenuEntries(options: {
 		fileLimit,
 		sessionLimit,
 	} = options;
-	const entries: ComposerActionEntry[] = [{ key: "add:attachment", group: "add", kind: "attachment" }];
+	const entries: ComposerActionEntry[] = [
+		{ key: "add:attachment", group: "add", kind: "attachment" },
+		{ key: "add:paste", group: "add", kind: "paste" },
+	];
+	if (options.attachmentCount && options.attachmentCount > 0) {
+		entries.push({ key: "add:manage-attachments", group: "add", kind: "manage-attachments", count: options.attachmentCount });
+	}
 	const skillItems: ComposerActionEntry[] = skills.map((skill) => ({
 		key: `skill:${skill.name}`,
 		group: "skills",

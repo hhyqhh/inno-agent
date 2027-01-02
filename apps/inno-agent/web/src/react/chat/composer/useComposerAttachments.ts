@@ -1,7 +1,8 @@
-import { useCallback, type ChangeEvent, type ClipboardEvent, type MutableRefObject, type RefObject, type SetStateAction } from "react";
+import { useCallback, useState, type ChangeEvent, type ClipboardEvent, type RefObject, type SetStateAction } from "react";
 import { useTranslation } from "react-i18next";
 import { DEFAULT_UPLOAD_MAX_BYTES, DEFAULT_UPLOAD_MAX_LABEL, getOversizedFiles } from "../../../utils/upload-limits.js";
 import {
+	countTextLines,
 	isLargeTextPaste,
 	localPendingUpload,
 	prepareInlineImage,
@@ -9,25 +10,34 @@ import {
 	type PendingUpload,
 	type PreparedInlineImage,
 } from "../composer-utils.js";
+import { pushNotice } from "../../ui/index.js";
 import type { SmartInputEngine } from "../smart-input/engine.js";
-import { syncComposerDraftState, type ComposerRuntime } from "./composer-runtime.js";
+import type { ComposerAttachmentItem } from "./attachment-strip-utils.js";
+import { notifyRuntime, type ComposerRuntime } from "./composer-runtime.js";
+
+function foldableStats(text: string) {
+	if (!isLargeTextPaste(text) || /[\uE000-\uF8FF]/.test(text)) return null;
+	return { chars: text.length, lines: countTextLines(text) };
+}
+
+function restoreAt<T>(items: T[], index: number, item: T) {
+	return [...items.slice(0, index), item, ...items.slice(index)];
+}
+
+function moveFirst<T>(items: T[], item: T) {
+	if (items[0] === item || !items.includes(item)) return items;
+	return [item, ...items.filter((candidate) => candidate !== item)];
+}
 
 export interface UseComposerAttachmentsOptions {
 	runtime: ComposerRuntime;
+	engineRef: RefObject<SmartInputEngine | null>;
 	inputRef: RefObject<HTMLTextAreaElement | null>;
-	engineRef: MutableRefObject<SmartInputEngine | null>;
-	draftRef: MutableRefObject<string>;
-	pasteBlockIdRef: MutableRefObject<number>;
-	pasteBlocks: PendingPasteBlock[];
 	setUploads: (action: SetStateAction<PendingUpload[]>) => void;
 	setInlineImages: (action: SetStateAction<PreparedInlineImage[]>) => void;
 	setPasteBlocks: (action: SetStateAction<PendingPasteBlock[]>) => void;
-	setDraftHasContent: (hasContent: boolean) => void;
-	syncSlashDraft: (next: string, caret?: number) => void;
-	resizeInput: () => void;
 	onWsError: (error: string) => void;
 	showSmartToast: (message: string, error?: boolean) => void;
-	onDraftMutated?: () => void;
 }
 
 /**
@@ -36,22 +46,21 @@ export interface UseComposerAttachmentsOptions {
  */
 export function useComposerAttachments({
 	runtime,
-	inputRef,
 	engineRef,
-	draftRef,
-	pasteBlockIdRef,
-	pasteBlocks,
+	inputRef,
 	setUploads,
 	setInlineImages,
 	setPasteBlocks,
-	setDraftHasContent,
-	syncSlashDraft,
-	resizeInput,
 	onWsError,
 	showSmartToast,
-	onDraftMutated,
 }: UseComposerAttachmentsOptions) {
 	const { t } = useTranslation();
+	const { pasteBlockIdRef } = runtime;
+	const [draftStats, setDraftStats] = useState(() => foldableStats(runtime.draftRef.current));
+	const updateDraftStats = useCallback((text: string) => {
+		const next = foldableStats(text);
+		setDraftStats((prev) => prev?.chars === next?.chars && prev?.lines === next?.lines ? prev : next);
+	}, []);
 
 	const notifyUploadLimitExceeded = useCallback((count: number) => {
 		showSmartToast(t("chat.uploadTooLarge", "有 {{count}} 个文件超过 {{limit}} 上限，未添加。", {
@@ -67,10 +76,13 @@ export function useComposerAttachments({
 	}, [notifyUploadLimitExceeded]);
 
 	const addImageFiles = useCallback((files: File[]) => {
+		const epoch = runtime.draftResetEpoch;
 		filterUploadFiles(files).forEach((file) => {
-			void prepareInlineImage(file).then((prepared) => setInlineImages((prev) => [...prev, prepared]));
+			void prepareInlineImage(file).then((prepared) => {
+				if (runtime.draftResetEpoch === epoch) setInlineImages((prev) => [...prev, prepared]);
+			});
 		});
-	}, [filterUploadFiles, setInlineImages]);
+	}, [filterUploadFiles, runtime, setInlineImages]);
 
 	const addLocalFiles = useCallback((files: File[]) => {
 		const accepted = filterUploadFiles(files);
@@ -78,25 +90,6 @@ export function useComposerAttachments({
 		onWsError("");
 		setUploads((current) => [...current, ...accepted.map(localPendingUpload)]);
 	}, [filterUploadFiles, onWsError, setUploads]);
-
-	const showPasteInTextField = useCallback((blockId: number) => {
-		const el = inputRef.current;
-		const block = pasteBlocks.find((item) => item.id === blockId);
-		if (!block || !el) return;
-		const start = Math.min(el.selectionStart, el.value.length);
-		const end = Math.min(el.selectionEnd, el.value.length);
-		el.focus({ preventScroll: true });
-		el.setRangeText(block.text, start, end, "end");
-		draftRef.current = el.value;
-		syncSlashDraft(el.value);
-		setDraftHasContent(el.value.trim().length > 0);
-		onDraftMutated?.();
-		syncComposerDraftState(runtime);
-		setPasteBlocks((prev) => prev.filter((item) => item.id !== blockId));
-		resizeInput();
-		engineRef.current?.syncNow();
-		el.dispatchEvent(new Event("scroll"));
-	}, [draftRef, engineRef, inputRef, onDraftMutated, pasteBlocks, resizeInput, runtime, setDraftHasContent, setPasteBlocks, syncSlashDraft]);
 
 	const handlePaste = useCallback((event: ClipboardEvent<HTMLTextAreaElement>) => {
 		if (event.defaultPrevented) return;
@@ -135,10 +128,6 @@ export function useComposerAttachments({
 		event.target.value = "";
 	}, [addImageFiles]);
 
-	const removeInlineImage = useCallback((index: number) => {
-		setInlineImages((prev) => prev.filter((_, currentIndex) => currentIndex !== index));
-	}, [setInlineImages]);
-
 	const handleFiles = useCallback((event: ChangeEvent<HTMLInputElement>) => {
 		const files = Array.from(event.target.files ?? []);
 		if (files.length === 0) return;
@@ -146,24 +135,151 @@ export function useComposerAttachments({
 		event.target.value = "";
 	}, [addLocalFiles]);
 
-	const retryUpload = useCallback((index: number) => {
-		setUploads((current) => current.map((item, currentIndex) =>
-			currentIndex === index && item.status === "failed" ? { ...item, status: "ready", pct: 0 } : item));
-	}, [setUploads]);
+	function offerUndo(title: string, undo: () => void) {
+		const epoch = runtime.draftResetEpoch;
+		const input = inputRef.current;
+		pushNotice({
+			title, scope: "chat", duration: 4000,
+			action: {
+				label: t("common.undo"),
+				onClick: () => {
+					// A notice can outlive the mounted session, or a send can replace its draft.
+					if (!input || input !== inputRef.current || runtime.draftResetEpoch !== epoch || runtime.isUploading) return;
+					undo();
+				},
+			},
+		});
+	}
 
-	const removeUpload = useCallback((index: number) => {
-		setUploads((current) => current.filter((_, currentIndex) => currentIndex !== index));
-	}, [setUploads]);
+	function retryUpload(id: number) {
+		if (!runtime.uploads.some((item) => item.id === id && item.status === "failed")) return;
+		setUploads((current) => current.map((item) => item.id === id ? { ...item, status: "ready", pct: 0 } : item));
+		showSmartToast(t("chat.attachments.retryQueued"));
+	}
+
+	function moveToFront(entry: ComposerAttachmentItem) {
+		if (entry.kind === "upload") setUploads((items) => moveFirst(items, entry.item));
+		else if (entry.kind === "inline-image") setInlineImages((items) => moveFirst(items, entry.item));
+		else setPasteBlocks((items) => moveFirst(items, entry.block));
+	}
+
+	function restoreBlock(block: PendingPasteBlock, index: number) {
+		setPasteBlocks((items) => items.some((b) => b.id === block.id) ? items : restoreAt(items, index, block));
+	}
+
+	function remove(entry: ComposerAttachmentItem) {
+		if (runtime.isUploading) return;
+		const title = t("chat.attachments.removed");
+		if (entry.kind === "upload") {
+			const { item, uploadIndex } = entry;
+			setUploads((items) => items.filter((other) => other.id !== item.id));
+			offerUndo(title, () => setUploads((items) => {
+				const exists = items.some((other) => other.id === item.id || sameFile(item, other));
+				return exists ? items : restoreAt(items, uploadIndex, item);
+			}));
+		} else if (entry.kind === "inline-image") {
+			const { item, imageIndex } = entry;
+			setInlineImages((items) => items.filter((other) => other !== item));
+			offerUndo(title, () => setInlineImages((items) => items.some((other) => sameImage(item, other))
+				? items : restoreAt(items, imageIndex, item)));
+		} else {
+			const index = runtime.pasteBlocks.indexOf(entry.block);
+			setPasteBlocks((items) => items.filter((block) => block.id !== entry.block.id));
+			offerUndo(title, () => restoreBlock(entry.block, index));
+		}
+	}
+
+	function clearAll() {
+		if (runtime.isUploading) return;
+		const { uploads, inlineImages, pasteBlocks } = runtime;
+		// Publish the three arrays atomically so the sidebar never sees a partial restore.
+		runtime.uploads = [];
+		runtime.inlineImages = [];
+		runtime.pasteBlocks = [];
+		notifyRuntime(runtime);
+		offerUndo(t("chat.attachments.cleared"), () => {
+			runtime.uploads = [...uploads.filter((item) => !runtime.uploads.some((other) => item.id === other.id || sameFile(item, other))), ...runtime.uploads];
+			runtime.inlineImages = [...inlineImages.filter((item) => !runtime.inlineImages.some((other) => sameImage(item, other))), ...runtime.inlineImages];
+			runtime.pasteBlocks = [...pasteBlocks.filter((block) => !runtime.pasteBlocks.some((other) => other.id === block.id)), ...runtime.pasteBlocks];
+			notifyRuntime(runtime);
+		});
+	}
+
+	function saveText(text: string, block?: PendingPasteBlock) {
+		if (!text.trim()) return;
+		if (block) {
+			setPasteBlocks((items) => items.map((item) => item.id === block.id ? { ...item, text } : item));
+		} else {
+			const id = pasteBlockIdRef.current++;
+			setPasteBlocks((items) => [...items, { id, text }]);
+		}
+	}
+
+	function syncInput(el: HTMLTextAreaElement) {
+		// Reuse the uncontrolled input pipeline for prompt assist, sizing and inline menus.
+		el.dispatchEvent(new Event("input", { bubbles: true }));
+		engineRef.current?.syncNow();
+		el.dispatchEvent(new Event("scroll"));
+	}
+
+	function insertText(text: string, block?: PendingPasteBlock) {
+		const el = inputRef.current;
+		if (!el || runtime.isUploading || !text.trim()) return;
+		const { selectionStart: start, selectionEnd: end, value: before } = el;
+		// Never replace a selected Smart Input token. Its binding cannot be rebuilt from raw text.
+		const replaceEnd = /[\uE000-\uF8FF]/.test(before.slice(start, end)) ? start : end;
+		const index = block ? runtime.pasteBlocks.indexOf(block) : -1;
+		if (block) setPasteBlocks((items) => items.filter((item) => item.id !== block.id));
+		el.setRangeText(text, start, replaceEnd, "end");
+		syncInput(el);
+		const after = el.value;
+		offerUndo(t("chat.attachments.inserted"), () => {
+			if (el.value !== after) return;
+			el.value = before;
+			el.setSelectionRange(start, end);
+			if (block) restoreBlock({ ...block, text }, index);
+			syncInput(el);
+		});
+	}
+
+	function foldDraft() {
+		const el = inputRef.current;
+		if (!el || runtime.isUploading || !draftStats || !foldableStats(el.value)) return;
+		const { selectionStart, selectionEnd, value: text } = el;
+		const block = { id: pasteBlockIdRef.current++, text };
+		setPasteBlocks((items) => [...items, block]);
+		el.value = "";
+		syncInput(el);
+		el.focus({ preventScroll: true });
+		offerUndo(t("chat.attachments.folded"), () => {
+			if (el.value || !runtime.pasteBlocks.includes(block)) return;
+			setPasteBlocks((items) => items.filter((item) => item !== block));
+			el.value = text;
+			el.setSelectionRange(selectionStart, selectionEnd);
+			syncInput(el);
+		});
+	}
+
+	function insertBubble(item: PendingUpload) {
+		const engine = engineRef.current;
+		if (!engine || item.status !== "ready" || runtime.isUploading) return;
+		setUploads((items) => items.filter((other) => other.id !== item.id));
+		engine.insertAttachmentAsBubble({ name: item.fileName, path: item.path, source: item.source, file: item.file });
+	}
 
 	return {
-		notifyUploadLimitExceeded,
-		addLocalFiles,
-		showPasteInTextField,
-		handlePaste,
-		handleImageFiles,
-		removeInlineImage,
-		handleFiles,
-		retryUpload,
-		removeUpload,
+		notifyUploadLimitExceeded, addLocalFiles, handlePaste, handleImageFiles, handleFiles,
+		draftStats, updateDraftStats, foldDraft,
+		actions: { remove, clearAll, moveToFront, retryUpload, saveText, insertText, insertBubble },
 	};
 }
+
+function sameFile(a: PendingUpload, b: PendingUpload) {
+	return a.source === b.source && a.path === b.path && (a.source === "workspace" || a.file === b.file);
+}
+
+function sameImage(a: PreparedInlineImage, b: PreparedInlineImage) {
+	return a === b || (a.id !== undefined && a.id === b.id);
+}
+
+export type AttachmentActions = ReturnType<typeof useComposerAttachments>["actions"];

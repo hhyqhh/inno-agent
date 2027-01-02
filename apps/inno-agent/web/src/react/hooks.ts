@@ -1,5 +1,20 @@
 import { useEffect, useRef, useState } from "react";
 
+export function useIsCompactUiScale(): boolean {
+	const [compact, setCompact] = useState(
+		() => typeof document !== "undefined" && document.documentElement.dataset.uiScale === "compact",
+	);
+	useEffect(() => {
+		if (typeof document === "undefined") return;
+		const root = document.documentElement;
+		const sync = () => setCompact(root.dataset.uiScale === "compact");
+		const observer = new MutationObserver(sync);
+		observer.observe(root, { attributes: true, attributeFilter: ["data-ui-scale"] });
+		return () => observer.disconnect();
+	}, []);
+	return compact;
+}
+
 /** The desktop main process keeps the backend alive when a renderer vetoes quit. */
 export function useUnsavedChangesGuard(active: boolean): void {
 	useEffect(() => {
@@ -120,7 +135,7 @@ function getSharedResizeObserver(): ResizeObserver | null {
 	return sharedResizeObserver;
 }
 
-function observeSharedResize(el: Element, cb: ResizeListener): () => void {
+export function observeSharedResize(el: Element, cb: ResizeListener): () => void {
 	const observer = getSharedResizeObserver();
 	if (!observer) return () => {};
 	let listeners = sharedResizeListeners.get(el);

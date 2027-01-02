@@ -3,13 +3,11 @@ import {
 	IconButton,
 	Popover,
 	PopoverAnchor,
-	Tooltip,
 } from "../ui/index.js";
 import { useState, type ChangeEvent, type ClipboardEvent, type CompositionEvent as ReactCompositionEvent, type DragEvent as ReactDragEvent, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject } from "react";
-import { X, ArrowUp, Square, RotateCcw, ScrollText, CornerDownLeft, Plus } from "lucide-react";
+import { ArrowUp, Square, RotateCcw, CornerDownLeft, Plus } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import type { InnoModelInfo, InnoThinkingLevel, InteractionBehavior } from "../../types/settings.js";
-import type { PreparedInlineImage, PendingPasteBlock } from "./composer-utils.js";
 import { ModelPicker } from "./ModelPicker.js";
 import { PromptOptimizeIcon, PromptUndoIcon } from "./PromptAssistIcons.js";
 
@@ -31,9 +29,8 @@ export interface ChatComposerProps {
 	imageInputRef: RefObject<HTMLInputElement | null>;
 	placeholder: string;
 	defaultValue: string;
-	inlineImages: PreparedInlineImage[];
-	pasteBlocks: PendingPasteBlock[];
-	uploadChips: ReactNode;
+	attachments?: ReactNode;
+	draftFoldBar?: ReactNode;
 	modelState: ChatComposerModelState;
 	modelOptions: InnoModelInfo[];
 	currentModel?: InnoModelInfo;
@@ -66,9 +63,6 @@ export interface ChatComposerProps {
 	onPaste: (event: ClipboardEvent<HTMLTextAreaElement>) => void;
 	onFiles: (event: ChangeEvent<HTMLInputElement>) => void;
 	onImageFiles: (event: ChangeEvent<HTMLInputElement>) => void;
-	onRemoveInlineImage: (index: number) => void;
-	onShowPasteInTextField: (blockId: number) => void;
-	onRemovePasteBlock: (blockId: number) => void;
 	onToggleModelPicker: () => void;
 	onCloseModelPicker: () => void;
 	onModelSelect: (model: InnoModelInfo) => void;
@@ -108,9 +102,8 @@ export function ChatComposer({
 	imageInputRef,
 	placeholder,
 	defaultValue,
-	inlineImages,
-	pasteBlocks,
-	uploadChips,
+	attachments,
+	draftFoldBar,
 	modelState,
 	modelOptions,
 	currentModel,
@@ -136,9 +129,6 @@ export function ChatComposer({
 	onPaste,
 	onFiles,
 	onImageFiles,
-	onRemoveInlineImage,
-	onShowPasteInTextField,
-	onRemovePasteBlock,
 	onToggleModelPicker,
 	onCloseModelPicker,
 	onModelSelect,
@@ -235,87 +225,6 @@ export function ChatComposer({
 		const files = Array.from(event.dataTransfer?.files ?? []);
 		if (files.length > 0) onDropFiles(files);
 	};
-
-	const renderInlineImagePreviews = () => (
-		inlineImages.length > 0 ? (
-			<div className="flex flex-wrap gap-1.5">
-				{inlineImages.map((img, index) => (
-					<span key={`${img.name}-${index}`} className="inno-inline-image-card group/img relative inline-flex h-[52px] w-[52px] items-center justify-center rounded-xl border border-inno-border bg-inno-surface-muted p-[3px] shadow-[0_1px_2px_rgba(31,35,40,0.06)]">
-						<span className="inno-inline-image-preview pointer-events-none invisible absolute bottom-[calc(100%+8px)] left-1/2 z-40 flex max-h-[280px] max-w-[min(280px,calc(100vw-32px))] origin-bottom items-center justify-center rounded-xl border border-inno-border bg-inno-surface p-[5px] opacity-0 shadow-[0_10px_30px_rgba(31,35,40,0.2),0_2px_6px_rgba(31,35,40,0.1)] [transform:translate(-50%,6px)_scale(0.96)] transition-[opacity,transform,visibility] duration-[var(--inno-dur-fast)] ease-inno-out group-hover/img:visible group-hover/img:opacity-100 group-hover/img:[transform:translate(-50%,0)_scale(1)] group-focus-within/img:visible group-focus-within/img:opacity-100 group-focus-within/img:[transform:translate(-50%,0)_scale(1)]" aria-hidden="true">
-							<img src={img.previewUrl} alt="" className="block max-h-[268px] max-w-[268px] rounded-md object-contain" />
-						</span>
-						<img src={img.previewUrl} alt={img.name} className="h-12 w-12 rounded object-cover" />
-						<Tooltip label={t("chat.removeImage")}>
-							<button
-								type="button"
-								className="absolute -right-1.5 -top-1.5 flex h-4 w-4 items-center justify-center rounded-full border border-[var(--inno-border)] bg-[var(--inno-surface)] text-[var(--inno-text-muted)] shadow-sm hover:bg-[var(--inno-accent-soft)] hover:text-[var(--inno-accent)]"
-								aria-label={t("chat.removeImage")}
-								onClick={() => onRemoveInlineImage(index)}
-							>
-								<X size={12} />
-							</button>
-						</Tooltip>
-					</span>
-				))}
-			</div>
-		) : null
-	);
-
-	const renderPasteBlock = (block: PendingPasteBlock) => {
-		const compactText = block.text.replace(/\s+/g, " ").trim();
-		const preview = Array.from(compactText).slice(0, 16).join("") || "…";
-		const hasMoreText = Array.from(compactText).length > 16;
-		const activate = () => onShowPasteInTextField(block.id);
-		return (
-			<div
-				key={block.id}
-				className="inno-paste-card flex min-h-[30px] w-[min(100%,240px)] cursor-pointer items-center gap-[5px] rounded-xl border-0 bg-inno-surface-muted px-1.5 py-1 shadow-none transition-[background,box-shadow] duration-[var(--inno-dur-fast)] ease-inno-out hover:bg-inno-surface-raised hover:shadow-[0_3px_10px_rgba(31,35,40,0.1)] focus-visible:bg-inno-surface-raised focus-visible:shadow-[0_3px_10px_rgba(31,35,40,0.1)] focus-visible:outline-none"
-				role="button"
-				tabIndex={0}
-				aria-label={`${preview}${hasMoreText ? "…" : ""} · ${t("common.pasteCardCharCount", "{{count}} 字", { count: block.text.length })}`}
-				onClick={activate}
-				onKeyDown={(event) => {
-					if (event.key === "Enter" || event.key === " ") {
-						event.preventDefault();
-						activate();
-					}
-				}}
-			>
-				<span className="inno-paste-card-icon inline-flex h-5 w-5 flex-none items-center justify-center rounded-[5px] bg-transparent text-inno-accent" aria-hidden="true">
-					<ScrollText size={14} />
-				</span>
-				<Tooltip label={compactText}>
-					<div className="inno-paste-card-copy flex min-w-0 flex-1 items-baseline gap-1 text-inno-micro leading-[1.2]">
-						<span className="inno-paste-card-preview min-w-0 overflow-hidden text-ellipsis whitespace-nowrap text-inno-text">{preview}{hasMoreText ? "…" : ""}</span>
-						<span className="inno-paste-card-count flex-none text-inno-text-subtle">· {t("common.pasteCardCharCount", "{{count}} 字", { count: block.text.length })}</span>
-					</div>
-				</Tooltip>
-				<Tooltip label={t("common.pasteCardRemove")}>
-					<button
-						type="button"
-						className="inno-paste-card-remove inline-flex h-[18px] w-[18px] flex-none cursor-pointer items-center justify-center rounded-full border-0 bg-transparent p-0 text-inno-text-muted hover:bg-inno-surface-muted hover:text-inno-text"
-						aria-label={t("common.pasteCardRemove")}
-						onClick={(event) => {
-							event.stopPropagation();
-							onRemovePasteBlock(block.id);
-						}}
-					>
-						<X size={12} />
-					</button>
-				</Tooltip>
-			</div>
-		);
-	};
-
-	const renderComposerAttachments = () => (
-		uploadChips || inlineImages.length > 0 || pasteBlocks.length > 0 ? (
-			<div className="inno-composer-attachments relative mb-0 flex min-w-0 flex-wrap items-start gap-2 overflow-visible px-1 pt-0.5">
-				{uploadChips}
-				{renderInlineImagePreviews()}
-				{pasteBlocks.map(renderPasteBlock)}
-			</div>
-		) : null
-	);
 
 	const renderAttachMenu = () => (
 		<IconButton
@@ -427,10 +336,13 @@ export function ChatComposer({
 		>
 			<Popover open={Boolean(slashPalette || actionMenu)}>
 			<PopoverAnchor asChild>
-			<div className={`inno-composer-card relative flex flex-col rounded-[24px] border bg-inno-surface transition-[border-color,box-shadow] duration-[var(--inno-dur-ui)] ease-inno-out ${conversationMode ? "px-2.5 py-2" : "inno-composer-card--welcome px-3.5 pt-[13px] pb-3"} ${osFileDragOver ? "is-osfile-over border-[color-mix(in_srgb,var(--inno-success)_45%,transparent)] shadow-[0_0_0_3px_color-mix(in_srgb,var(--inno-success)_12%,transparent)]" : conversationMode ? "border-inno-border shadow-[var(--inno-shadow-composer)] focus-within:border-inno-border-strong focus-within:shadow-[var(--inno-shadow-composer)]" : "border-transparent [background:linear-gradient(var(--inno-surface),var(--inno-surface))_padding-box,var(--inno-composer-accent-line)_border-box] shadow-[0_6px_26px_rgba(67,92,149,0.07),0_2px_5px_rgba(70,99,163,0.04)] dark:shadow-[0_6px_26px_rgba(0,0,0,0.28)] focus-within:border-inno-border-strong focus-within:[background:var(--inno-surface)]"}`}>
+			<div className={`inno-composer-card group/composer inno-corner-card relative isolate flex flex-col border border-transparent ${conversationMode ? "px-2.5 py-2" : "inno-composer-card--welcome px-3.5 pt-[13px] pb-3"}`}>
+				<div aria-hidden="true" className={`inno-composer-surface pointer-events-none absolute -inset-px -z-10 origin-top rounded-[inherit] border bg-inno-surface [corner-shape:inherit] transition-[border-color,box-shadow] duration-[var(--inno-dur-ui)] ease-inno-out ${osFileDragOver ? "is-osfile-over border-[color-mix(in_srgb,var(--inno-success)_45%,transparent)] shadow-[0_0_0_3px_color-mix(in_srgb,var(--inno-success)_12%,transparent)]" : conversationMode ? "border-inno-border shadow-[var(--inno-shadow-composer)] group-focus-within/composer:border-inno-border-strong group-focus-within/composer:shadow-[var(--inno-shadow-composer)]" : "border-transparent [background:linear-gradient(var(--inno-surface),var(--inno-surface))_padding-box,var(--inno-composer-accent-line)_border-box] shadow-[0_6px_26px_rgba(67,92,149,0.07),0_2px_5px_rgba(70,99,163,0.04)] dark:shadow-[0_6px_26px_rgba(0,0,0,0.28)] group-focus-within/composer:border-inno-border-strong group-focus-within/composer:[background:var(--inno-surface)]"}`}>
+					{!conversationMode ? <div className="inno-composer-rim-glow [corner-shape:inherit]" aria-hidden="true" /> : null}
+				</div>
 				<input ref={fileInputRef} id="file-input" type="file" className="hidden" multiple onChange={onFiles} />
 				<input ref={imageInputRef} id="image-input" type="file" className="hidden" multiple accept="image/*" onChange={onImageFiles} />
-				{renderComposerAttachments()}
+				{attachments}
 				<div className={`inno-smart-wrap ${smartInputEnabled ? "is-active" : ""}`}>
 					{smartInputEnabled ? <div ref={mirrorRef} className="inno-smart-mirror" aria-hidden="true" /> : null}
 					{ghostSuggestion ? (
@@ -461,6 +373,7 @@ export function ChatComposer({
 					/>
 					{smartInputEnabled ? <div ref={hitRef} className="inno-smart-hit" /> : null}
 				</div>
+				{draftFoldBar}
 				<div className="inno-composer-toolbar flex min-h-9 shrink-0 select-none items-center justify-between gap-2">
 					<div className="flex min-w-0 flex-1 items-center gap-1.5">
 						{renderAttachMenu()}
@@ -555,7 +468,6 @@ export function ChatComposer({
 						)}
 					</div>
 				</div>
-				{!conversationMode ? <div className="inno-composer-rim-glow" aria-hidden="true" /> : null}
 			</div>
 			</PopoverAnchor>
 			{slashPalette ?? actionMenu}

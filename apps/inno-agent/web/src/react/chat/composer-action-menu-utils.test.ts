@@ -96,6 +96,7 @@ describe("menu builders", () => {
 		const entries = buildPlusMenuEntries({ skills, mcpServers, files, sessions });
 		expect(entries.map((e) => e.key)).toEqual([
 			"add:attachment",
+			"add:paste",
 			"skill:pdf",
 			"skill:pptx",
 			"mcp:github",
@@ -108,7 +109,7 @@ describe("menu builders", () => {
 
 	it("keeps a manage entry in the mcp group when no MCP servers are available", () => {
 		const entries = buildPlusMenuEntries({ skills: [], mcpServers: [], files: [], sessions: [] });
-		expect(entries.map((e) => e.key)).toEqual(["add:attachment", "mcp:manage"]);
+		expect(entries.map((e) => e.key)).toEqual(["add:attachment", "add:paste", "mcp:manage"]);
 	});
 
 	it("filters # MCP entries by name or transport", () => {

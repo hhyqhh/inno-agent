@@ -11,6 +11,8 @@ import {
 	MessageSquare,
 	Palette,
 	Paperclip,
+	Files,
+	ScrollText,
 	Plug,
 	Settings,
 	Sparkles,
@@ -159,6 +161,8 @@ export function ComposerActionMenu({
 	const renderRow = (entry: ComposerActionEntry, index: number) => {
 		const isActive = index === activeIndex;
 		switch (entry.kind) {
+			case "paste":
+			case "manage-attachments":
 			case "attachment":
 				return (
 					<MenuOption
@@ -170,9 +174,14 @@ export function ComposerActionMenu({
 						onClick={() => onSelect(entry)}
 					>
 						<span className={iconClass} aria-hidden="true">
-							<Paperclip size={16} />
+							{entry.kind === "paste" ? <ScrollText size={16} /> : entry.kind === "manage-attachments" ? <Files size={16} /> : <Paperclip size={16} />}
 						</span>
-						<span className={titleClass}>{t("chat.actionMenu.attachment")}</span>
+						<span className="min-w-0 truncate font-medium text-inno-text">
+							{entry.kind === "paste" ? t("chat.attachments.addText")
+								: entry.kind === "manage-attachments" ? t("chat.attachments.manage")
+								: t("chat.actionMenu.attachment")}
+						</span>
+						{entry.kind === "manage-attachments" ? <span className={descClass}>{entry.count}</span> : null}
 					</MenuOption>
 				);
 			case "skill":

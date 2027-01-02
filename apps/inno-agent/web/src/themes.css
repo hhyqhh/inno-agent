@@ -57,6 +57,12 @@
 :root[data-theme="light"] {
 	--inno-background: #ffffff;
 	--inno-surface: #ffffff;
+	--inno-att-blue: #4285ee;
+	--inno-att-teal: #169e94;
+	--inno-att-purple: #8954df;
+	--inno-att-orange: #e58228;
+	--inno-att-pink: #e04b76;
+	--inno-att-neutral: #79859a;
 	--inno-surface-muted: #f1f4f9;
 	--inno-surface-raised: #fbfcfe;
 	--inno-sidebar-bg: #fcfdff;
@@ -231,6 +237,12 @@
 :root[data-theme="dark"] {
 	--inno-background: #161616;
 	--inno-surface: #303030;
+	--inno-att-blue: #78acff;
+	--inno-att-teal: #4cd5bc;
+	--inno-att-purple: #b790ff;
+	--inno-att-orange: #ffab60;
+	--inno-att-pink: #ff799f;
+	--inno-att-neutral: #a5b3c7;
 	--inno-surface-muted: #3a3a3a;
 	--inno-surface-raised: #383838;
 	--inno-sidebar-bg: #1c1c1c;

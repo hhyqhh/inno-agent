@@ -38,6 +38,8 @@ import type { SmartInputEngine } from "../smart-input/engine.js";
 
 export interface UseComposerMenusOptions {
 	inputRef: RefObject<HTMLTextAreaElement | null>;
+	attachmentCount?: number;
+	openAttachmentDialog?: (kind: "paste" | "manage-attachments") => void;
 	fileInputRef: RefObject<HTMLInputElement | null>;
 	engineRef: MutableRefObject<SmartInputEngine | null>;
 	draftRef: MutableRefObject<string>;
@@ -71,6 +73,8 @@ export interface UseComposerMenusOptions {
 export function useComposerMenus({
 	inputRef,
 	fileInputRef,
+	attachmentCount,
+	openAttachmentDialog,
 	engineRef,
 	draftRef,
 	draftValue,
@@ -216,6 +220,7 @@ export function useComposerMenus({
 	const actionMenuEntries = useMemo<ComposerActionEntry[]>(() => {
 		if (actionMenuMode === "plus") {
 			return buildPlusMenuEntries({
+				attachmentCount,
 				skills: enabledSkills,
 				mcpServers: availableMcpServers,
 				files: workspaceFiles,
@@ -246,7 +251,7 @@ export function useComposerMenus({
 			});
 		}
 		return [];
-	}, [actionMenuMode, enabledSkills, availableMcpServers, workspaceFiles, workspaceSessions, inlineTrigger?.query, expandedActionGroups]);
+	}, [actionMenuMode, attachmentCount, enabledSkills, availableMcpServers, workspaceFiles, workspaceSessions, inlineTrigger?.query, expandedActionGroups]);
 
 	useEffect(() => {
 		setActionMenuActiveIndex(0);
@@ -309,6 +314,10 @@ export function useComposerMenus({
 		setInlineTrigger(null);
 		setInlineDismissedKey(null);
 
+		if (entry.kind === "paste" || entry.kind === "manage-attachments") {
+			openAttachmentDialog?.(entry.kind);
+			return;
+		}
 		if (entry.kind === "attachment") {
 			fileInputRef.current?.click();
 			return;
@@ -348,7 +357,7 @@ export function useComposerMenus({
 			if (smartInputEnabled && engineRef.current?.insertSessionAsBubble(entry.session, refWord, range.start, range.end)) return;
 			applyRangeEdit(range.start, range.end, `${refWord} `);
 		}
-	}, [actionMenuEntries, actionMenuMode, allowAgentCommands, allowMcpKeywords, applyRangeEdit, draftRef, engineRef, fileInputRef, inlineMenuOpen, inlineTrigger, inputRef, openMcpSettings, pickWorkspaceFiles, setAttachMenuOpen, setInlineTrigger, smartInputEnabled, t]);
+	}, [actionMenuEntries, actionMenuMode, allowAgentCommands, allowMcpKeywords, applyRangeEdit, draftRef, engineRef, fileInputRef, inlineMenuOpen, inlineTrigger, inputRef, openAttachmentDialog, openMcpSettings, pickWorkspaceFiles, setAttachMenuOpen, setInlineTrigger, smartInputEnabled, t]);
 
 	const slashAppActions = useMemo(() => {
 		if (chatIsSending) return [];

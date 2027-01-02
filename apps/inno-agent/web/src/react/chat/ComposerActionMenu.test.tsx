@@ -18,6 +18,7 @@ afterEach(() => {
 describe("ComposerActionMenu", () => {
 	it("renders Add, Skills, MCP, Files, Sessions groups and footer hints in plus mode", () => {
 		const entries = buildPlusMenuEntries({
+			attachmentCount: 3,
 			skills: [{ name: "pdf", displayName: "PDF", description: "Read and edit PDFs" }],
 			mcpServers: [{ name: "github", transport: "stdio", status: "connected", toolCount: 3 }],
 			files: [{ name: "readme.md", path: "readme.md" }],
@@ -48,6 +49,10 @@ describe("ComposerActionMenu", () => {
 		expect(screen.getByText("chat.actionMenu.footerSkill")).toBeTruthy();
 		expect(screen.getByText("chat.actionMenu.footerMcp")).toBeTruthy();
 
+		fireEvent.click(screen.getByRole("option", { name: /addText/ }));
+		expect(onSelect).toHaveBeenLastCalledWith(expect.objectContaining({ key: "add:paste" }));
+		fireEvent.click(screen.getByRole("option", { name: /attachments.manage.*3/ }));
+		expect(onSelect).toHaveBeenLastCalledWith(expect.objectContaining({ key: "add:manage-attachments", count: 3 }));
 		fireEvent.click(screen.getByRole("option", { name: /github/ }));
 		expect(onSelect).toHaveBeenCalledWith(expect.objectContaining({ kind: "mcp" }));
 

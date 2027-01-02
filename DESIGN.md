@@ -65,6 +65,7 @@ Electron 桌面端与现代 Chromium 原生支持 CSS `corner-shape: superellips
 | 氛围光晕两类 | `PAGE_BANNER_WASH` / `PAGE_BANNER_TONE`（Banner 统一 `115deg` 线性洗色）；`--inno-focus-card-wash`（焦点卡顶部淡柔光） | 氛围仅停留在顶部浅层，不得影响正文可读性 |
 | 滑杆与开关 | `--inno-slider-*`、`--inno-thinking-max-gradient`、`--inno-switch-on` / `off` | 离散滑杆与 `Switch` 轨道 |
 
+- **待发送附件**：文件、内联图片和长文本共用单行等高卡片，外框用 `inno-corner-card`，卡片与「全部」入口用 `inno-corner-md`。允许在中性表面叠加 `--inno-att-*` 类型色渐变，亮色混入比例不超过 9%，暗色从 10% 渐淡至 5%。失败状态统一用危险色。
 - **模块局部装饰 Token**：`themes.css` 中 `--inno-welcome-*`、`--inno-terminal-*`、`--inno-reminder-*`、`--inno-ask-*`、`--inno-perm-*`、`--inno-cover-*`、`--inno-session-*`、`--inno-smart-*` 仅限所属模块作用域内维护，禁止跨语义借用。
 
 ### 静态多色 `AssetIcon` 资产目录（`apps/inno-agent/web/public/`）
@@ -78,6 +79,7 @@ Electron 桌面端与现代 Chromium 原生支持 CSS `corner-shape: superellips
 | `review-icons/` | 待审阅流 5 类审阅类型徽章 |
 | `content-card-icons/` | Markdown 代码与内容卡片类型图标 |
 | `job-icons/`、`learner-themes/`、`workspace-icons/`、`tab-icons/` | 定时任务、学习者画像主题插画、工作区与文件类型图标 |
+| `tab-icons/paste.svg` | 输入框长文本附件的紫色双页图标 |
 | `skill-icons/`、`skill-packs/`、`plugin-icons/`、`plugin-spotlight/`、`settings-icons/`、`model-facets/`、`provider-icons/` | 技能、插件、设置与模型提供方标识（`provider-icons/` 适配明暗主题单色标） |
 
 ### 字体、密度与排版

@@ -192,7 +192,7 @@ describe("useComposerMenus group-toggle behavior", () => {
 			);
 
 			const collapsedToggleIndex = result.current.actionMenuEntries.findIndex((e) => e.key === "toggle:skills");
-			expect(collapsedToggleIndex).toBe(4); // add(0), s0(1), s1(2), s2(3), toggle:skills(4)
+			expect(collapsedToggleIndex).toBe(5);
 
 			act(() => {
 				result.current.handleActionMenuSelect(result.current.actionMenuEntries[collapsedToggleIndex]);
@@ -202,7 +202,7 @@ describe("useComposerMenus group-toggle behavior", () => {
 			expect(result.current.actionMenuEntries.filter((e) => e.group === "skills").map((e) => e.key)).toEqual([
 				"skill:s0", "skill:s1", "skill:s2", "skill:s3", "skill:s4", "skill:s5", "toggle:skills",
 			]);
-			expect(result.current.actionMenuActiveIndex).toBe(4);
+			expect(result.current.actionMenuActiveIndex).toBe(5);
 
 			const expandedToggleIndex = result.current.actionMenuEntries.findIndex((e) => e.key === "toggle:skills");
 			act(() => {
@@ -211,7 +211,7 @@ describe("useComposerMenus group-toggle behavior", () => {
 			expect(result.current.actionMenuEntries.filter((e) => e.group === "skills").map((e) => e.key)).toEqual([
 				"skill:s0", "skill:s1", "skill:s2", "toggle:skills",
 			]);
-			expect(result.current.actionMenuActiveIndex).toBe(4);
+			expect(result.current.actionMenuActiveIndex).toBe(5);
 		} finally {
 			loadSkills.mockRestore();
 			loadMcp.mockRestore();
@@ -227,6 +227,7 @@ describe("useComposerMenus trigger precedence", () => {
 		const setInlineTrigger = vi.fn();
 
 		try {
+			const openAttachmentDialog = vi.fn();
 			const { result, rerender } = renderHook(
 				(props: { attachMenuOpen: boolean; draftValue: string; inlineTrigger: { trigger: "@" | "$" | "#"; query: string; start: number; end: number } | null }) =>
 					useComposerMenus({
@@ -245,6 +246,8 @@ describe("useComposerMenus trigger precedence", () => {
 						workspaceFiles: [],
 						slashCommands: [],
 						attachMenuOpen: props.attachMenuOpen,
+						attachmentCount: 2,
+						openAttachmentDialog,
 						setAttachMenuOpen,
 						inlineTrigger: props.inlineTrigger,
 						setInlineTrigger,
@@ -276,6 +279,13 @@ describe("useComposerMenus trigger precedence", () => {
 			rerender({ attachMenuOpen: true, draftValue: "/", inlineTrigger: null });
 			expect(result.current.slashPaletteOpen).toBe(false);
 			expect(result.current.actionMenuMode).toBe("plus");
+
+			const addEntries = result.current.actionMenuEntries.filter((entry) => entry.group === "add");
+			expect(addEntries.map((entry) => entry.key)).toEqual(["add:attachment", "add:paste", "add:manage-attachments"]);
+			act(() => result.current.handleActionMenuSelect(addEntries[1]));
+			expect(openAttachmentDialog).toHaveBeenCalledWith("paste");
+			act(() => result.current.handleActionMenuSelect(addEntries[2]));
+			expect(openAttachmentDialog).toHaveBeenLastCalledWith("manage-attachments");
 
 			// Closing + should not pop the previously dismissed / palette back open.
 			rerender({ attachMenuOpen: false, draftValue: "/", inlineTrigger: null });

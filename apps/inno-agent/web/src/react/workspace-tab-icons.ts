@@ -58,6 +58,8 @@ export const WORKSPACE_TAB_ICONS: Record<WorkspaceTabIconKind, string> = {
 	file: `${TAB_ICON_DIR}/file.svg`,
 };
 
+export const PASTE_ICON_SRC = `${TAB_ICON_DIR}/paste.svg`;
+
 export const SUBAGENT_MODE_ICONS = {
 	parallel: `${TAB_ICON_DIR}/subagent-parallel.svg`,
 	chain: `${TAB_ICON_DIR}/subagent-chain.svg`,

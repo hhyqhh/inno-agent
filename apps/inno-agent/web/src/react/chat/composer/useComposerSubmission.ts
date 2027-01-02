@@ -15,7 +15,7 @@ import {
 } from "../../../utils/user-message-segments.js";
 import { promptConfirm } from "../../ui/index.js";
 import { clearPendingQuestionDismiss, markPendingQuestionDismiss } from "../QuestionPrimitives.js";
-import type { PendingPasteBlock, PendingUpload, PreparedInlineImage } from "../composer-utils.js";
+import { pendingUploadId, type PendingPasteBlock, type PendingUpload, type PreparedInlineImage } from "../composer-utils.js";
 import type { SmartInputEngine } from "../smart-input/engine.js";
 import { kindFromName } from "../smart-input/kinds.js";
 import { rememberWsChoice, type WsMode } from "../useChatWorkspace.js";
@@ -53,6 +53,7 @@ export interface UseComposerSubmissionOptions {
 	setIsUploading: (action: SetStateAction<boolean>) => void;
 	setDraftValue: (value: string) => void;
 	setDraftHasContent?: (hasContent: boolean) => void;
+	onDraftMutated?: () => void;
 	resizeInput: () => void;
 	showSmartToast: (message: string, error?: boolean) => void;
 }
@@ -85,6 +86,7 @@ export function useComposerSubmission({
 	setIsUploading,
 	setDraftValue,
 	setDraftHasContent,
+	onDraftMutated,
 	resizeInput,
 	showSmartToast,
 }: UseComposerSubmissionOptions) {
@@ -124,6 +126,7 @@ export function useComposerSubmission({
 		notifyRuntime(runtime);
 		setInlineImages(
 			(item.images ?? []).map((img, idx) => ({
+				id: pendingUploadId(),
 				name: `image-${idx + 1}`,
 				data: img.data,
 				mimeType: img.mimeType,
@@ -587,6 +590,7 @@ export function useComposerSubmission({
 		draftRef.current = text;
 		setDraftValue(text);
 		setDraftHasContent?.(text.trim().length > 0);
+		onDraftMutated?.();
 		syncComposerDraftState(runtime);
 		const el = inputRef.current;
 		if (el) {
@@ -595,7 +599,7 @@ export function useComposerSubmission({
 			engineRef.current?.syncNow();
 			resizeInput();
 		}
-	}, [draftRef, engineRef, inputRef, resizeInput, runtime, setDraftHasContent, setDraftValue]);
+	}, [draftRef, engineRef, inputRef, onDraftMutated, resizeInput, runtime, setDraftHasContent, setDraftValue]);
 
 	const loadMessageForEdit = useCallback((message: ChatMessage) => {
 		if (useChatStore.getState().isSending || useChatStore.getState().pendingQuestion || isUploadingRef.current) return;
@@ -613,6 +617,7 @@ export function useComposerSubmission({
 		if (!normalizedContent && !hasAttachments) return;
 		const currentDraft = inputRef.current?.value ?? draftRef.current;
 		const applyEdit = () => {
+			runtime.draftResetEpoch += 1;
 			editTargetRef.current = { sessionId, entryId };
 			setInlineImages([]);
 			setPasteBlocks([]);
@@ -640,7 +645,7 @@ export function useComposerSubmission({
 			return;
 		}
 		applyEdit();
-	}, [allowAgentCommands, allowMcpKeywords, currentSessionId, draftRef, editTargetRef, engineRef, inputRef, isUploadingRef, setComposerText, setInlineImages, setPasteBlocks, setUploads, showSmartToast, smartInputEnabled, t]);
+	}, [allowAgentCommands, allowMcpKeywords, currentSessionId, draftRef, editTargetRef, engineRef, inputRef, isUploadingRef, runtime, setComposerText, setInlineImages, setPasteBlocks, setUploads, showSmartToast, smartInputEnabled, t]);
 
 	return {
 		clearComposerInput,

@@ -204,7 +204,6 @@ const RAW_BUTTON_CEILING: Readonly<Record<string, number>> = {
 	"react/chat/AgentTraceTimeline.tsx": 1,
 	"react/chat/AnsweredQuestionCard.tsx": 1,
 	"react/chat/CancelledQuestionCard.tsx": 1,
-	"react/chat/ChatComposer.tsx": 2,
 	"react/chat/ChatConversation.tsx": 1,
 	"react/chat/ContextUsage.tsx": 1,
 	"react/chat/MessageBubble.tsx": 2,
@@ -265,7 +264,6 @@ const RAW_BUTTON_CEILING: Readonly<Record<string, number>> = {
 
 /** Ratchet baseline for non-semantic `role="button"` elements outside `react/ui/`. */
 const RAW_ROLE_BUTTON_CEILING: Readonly<Record<string, number>> = {
-	"react/chat/ChatComposer.tsx": 1,
 	"react/sidebar/SidebarItems.tsx": 1,
 	"react/skills/SkillRow.tsx": 4,
 };

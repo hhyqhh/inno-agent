@@ -1,4 +1,5 @@
-import { memo, useEffect, useMemo, useRef, useState, type ChangeEvent, type DragEvent, type KeyboardEvent, type ReactNode, type RefObject } from "react";
+import { useIsCompactUiScale } from "../hooks.js";
+import { memo, useEffect, useMemo, useRef, type ChangeEvent, type DragEvent, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import { useTranslation } from "react-i18next";
 import {
 	Tree,
@@ -137,21 +138,6 @@ const SORT_OPTIONS: ReadonlyArray<{ mode: WorkspaceTreeSortMode; labelKey: strin
 	{ mode: "recent", labelKey: "files.sortRecent", fallback: "最近修改" },
 	{ mode: "name", labelKey: "files.sortName", fallback: "名称" },
 ];
-
-function useIsCompactUiScale(): boolean {
-	const [compact, setCompact] = useState(
-		() => typeof document !== "undefined" && document.documentElement.dataset.uiScale === "compact",
-	);
-	useEffect(() => {
-		if (typeof document === "undefined") return;
-		const root = document.documentElement;
-		const sync = () => setCompact(root.dataset.uiScale === "compact");
-		const observer = new MutationObserver(sync);
-		observer.observe(root, { attributes: true, attributeFilter: ["data-ui-scale"] });
-		return () => observer.disconnect();
-	}, []);
-	return compact;
-}
 
 const disableDirectorySelect = (node: ArboristNode) => !node.isLeaf;
 

@@ -17,6 +17,15 @@
 
 import { existsSync, mkdirSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
+import {
+	clearAllOpenBackoffs,
+	clearOpenBackoff,
+	isInOpenBackoff,
+	isSqliteCorruptionError,
+	quarantineCorruptStateDbAsync,
+	quarantineCorruptStateDbSync,
+	recordOpenFailureBackoff,
+} from "./state-db-recovery.js";
 import { createRequire } from "node:module";
 import { join, resolve } from "node:path";
 import {
@@ -655,18 +664,21 @@ export async function openStateDb(
 
 	const inflight = openingStateDbs.get(key);
 	if (inflight) return inflight;
+	if (isInOpenBackoff(key)) return null;
 
 	const startGen = currentGeneration(key);
 	let pending!: Promise<StateDb | null>;
 	pending = (async (): Promise<StateDb | null> => {
 		const DatabaseSync = await loadSqliteCtorAsync(options?.onWarn);
 		if (!DatabaseSync) return null;
+		const dbFile = stateDbPath(key);
 		let instance: StateDb | null = null;
+		let rawDb: SqliteDatabase | null = null;
 		try {
 			await mkdir(key, { recursive: true });
 			if (currentGeneration(key) !== startGen) return null;
-			const db = new DatabaseSync(stateDbPath(key));
-			instance = new StateDb(key, db);
+			rawDb = new DatabaseSync(dbFile);
+			instance = new StateDb(key, rawDb);
 			await instance.importLegacyJsonAsync(options?.onWarn);
 			// If closeStateDb/closeAllStateDbs ran while opening was in flight,
 			// close the newly opened handle instead of leaking it into the pool.
@@ -680,11 +692,21 @@ export async function openStateDb(
 				instance.close();
 				return alreadyOpen;
 			}
+			clearOpenBackoff(key);
 			openStateDbs.set(key, instance);
 			return instance;
 		} catch (err) {
-			instance?.close();
-			options?.onWarn?.(`[state-db] failed to open ${stateDbPath(key)}`, err);
+			try {
+				if (instance) instance.close();
+				else rawDb?.close();
+			} catch {
+				// Avoid masking the open failure when closing a corrupt handle.
+			}
+			if (isSqliteCorruptionError(err)) {
+				await quarantineCorruptStateDbAsync(dbFile, options?.onWarn);
+			}
+			recordOpenFailureBackoff(key);
+			options?.onWarn?.(`[state-db] failed to open ${dbFile}`, err);
 			return null;
 		} finally {
 			if (openingStateDbs.get(key) === pending) {
@@ -714,17 +736,31 @@ export function getOrOpenStateDbSync(
 	const createIfMissing = options?.createIfMissing !== false;
 	const dbFile = stateDbPath(key);
 	if (!createIfMissing && !existsSync(dbFile)) return null;
+	if (isInOpenBackoff(key)) return null;
 
 	const DatabaseSync = loadSqliteCtorSync(options?.onWarn);
 	if (!DatabaseSync) return null;
+	let instance: StateDb | null = null;
+	let rawDb: SqliteDatabase | null = null;
 	try {
 		mkdirSync(key, { recursive: true });
-		const db = new DatabaseSync(dbFile);
-		const instance = new StateDb(key, db);
+		rawDb = new DatabaseSync(dbFile);
+		instance = new StateDb(key, rawDb);
 		instance.importLegacyJsonSync(options?.onWarn);
+		clearOpenBackoff(key);
 		openStateDbs.set(key, instance);
 		return instance;
 	} catch (err) {
+		try {
+			if (instance) instance.close();
+			else rawDb?.close();
+		} catch {
+			// Avoid masking the open failure when closing a corrupt handle.
+		}
+		if (isSqliteCorruptionError(err)) {
+			quarantineCorruptStateDbSync(dbFile, options?.onWarn);
+		}
+		recordOpenFailureBackoff(key);
 		options?.onWarn?.(`[state-db] failed to open ${dbFile}`, err);
 		return null;
 	}
@@ -734,6 +770,7 @@ export function closeStateDb(dataDir: string): void {
 	const key = normalizeDataDir(dataDir);
 	dirCloseGeneration.set(key, (dirCloseGeneration.get(key) ?? 0) + 1);
 	openingStateDbs.delete(key);
+	clearOpenBackoff(key);
 	const existing = openStateDbs.get(key);
 	if (!existing) return;
 	openStateDbs.delete(key);
@@ -743,6 +780,7 @@ export function closeStateDb(dataDir: string): void {
 export function closeAllStateDbs(): void {
 	globalCloseGeneration++;
 	openingStateDbs.clear();
+	clearAllOpenBackoffs();
 	for (const [key, db] of [...openStateDbs.entries()]) {
 		openStateDbs.delete(key);
 		db.close();

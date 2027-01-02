@@ -145,13 +145,18 @@ function buildChunks(sessionId: string, messages: ExtractedMessage[], startOrdin
 
 /**
  * Attempt to read only newly appended JSONL lines starting at `offset`.
- * Returns parsed entries when the tail is a clean linear append (starts with
- * a user message boundary and contains no branch/compaction rewrite markers),
- * or `null` to fall back to a full re-index.
+ * Returns parsed entries and the new tip entry ID when the tail is a clean
+ * linear append linked directly onto `expectedPrevEntryId`, or `null` to fall
+ * back to a full re-index.
  */
-async function readLinearTailEntries(filePath: string, offset: number, fileSize: number): Promise<Record<string, unknown>[] | null> {
+async function readLinearTailEntries(
+	filePath: string,
+	offset: number,
+	fileSize: number,
+	expectedPrevEntryId: string,
+): Promise<{ entries: Record<string, unknown>[]; lastEntryId: string } | null> {
 	const byteLength = fileSize - offset;
-	if (byteLength <= 0) return [];
+	if (byteLength <= 0) return { entries: [], lastEntryId: expectedPrevEntryId };
 	const handle = await openFile(filePath, "r");
 	try {
 		const buf = Buffer.allocUnsafe(byteLength);
@@ -179,17 +184,17 @@ async function readLinearTailEntries(filePath: string, offset: number, fileSize:
 			}
 			entries.push(parsed);
 		}
-		if (entries.length === 0) return [];
-		// Verify linear parent chain within the tail and that the first message
-		// starts on a clean user turn boundary so it cannot merge with a previous
-		// assistant message already committed to SQLite.
+		if (entries.length === 0) return { entries: [], lastEntryId: expectedPrevEntryId };
+		// Verify linear parent chain across BOTH the previous tip and within the tail,
+		// and ensure the first message starts on a clean user turn boundary so it cannot
+		// merge with a previous assistant message or append onto an abandoned branch.
 		let firstMessageRole: unknown;
-		let prevId: string | undefined;
+		let prevId = expectedPrevEntryId || undefined;
 		for (const entry of entries) {
 			const id = typeof entry.id === "string" ? entry.id : undefined;
 			const parentId = typeof entry.parentId === "string" ? entry.parentId : undefined;
-			if (prevId && parentId && parentId !== prevId) {
-				// Non-linear branch inside tail -> fall back to full tree walk.
+			if (parentId !== undefined && prevId !== parentId) {
+				// Non-linear branch (including PI-native branch off an ancestor) -> full tree walk.
 				return null;
 			}
 			if (id) {
@@ -203,7 +208,7 @@ async function readLinearTailEntries(filePath: string, offset: number, fileSize:
 		if (firstMessageRole !== undefined && firstMessageRole !== "user") {
 			return null;
 		}
-		return entries;
+		return { entries, lastEntryId: prevId ?? "" };
 	} catch {
 		return null;
 	} finally {
@@ -270,16 +275,17 @@ export async function indexSession(store: L3Store, filePath: string): Promise<nu
 			&& prev.indexVersion === SESSION_INDEX_VERSION
 		) return 0; // unchanged
 
-		// Fast path: linear tail append on an already-indexed session.
+		// Fast path: linear tail append on an already-indexed session whose tip entryId is known.
 		if (
 			prev
 			&& prev.indexVersion === SESSION_INDEX_VERSION
+			&& prev.lastEntryId !== undefined
 			&& prev.lastOffset > 0
 			&& stat.size > prev.lastOffset
 		) {
-			const tailEntries = await readLinearTailEntries(filePath, prev.lastOffset, stat.size);
-			if (tailEntries !== null) {
-				const tailMessages = extractMessages(tailEntries);
+			const tail = await readLinearTailEntries(filePath, prev.lastOffset, stat.size, prev.lastEntryId);
+			if (tail !== null) {
+				const tailMessages = extractMessages(tail.entries);
 				const newChunks = buildChunks(sessionId, tailMessages, prev.chunkCount);
 				const status = await confirmFileUnchangedBeforeCommit(store, sessionId, filePath, stat.size, mtimeMs);
 				if (status === "deleted") return 0;
@@ -291,14 +297,24 @@ export async function indexSession(store: L3Store, filePath: string): Promise<nu
 					mtimeMs,
 					prev.chunkCount + newChunks.length,
 					SESSION_INDEX_VERSION,
+					tail.lastEntryId,
 				);
 				return newChunks.length;
 			}
 		}
 
 		let messages: ExtractedMessage[];
+		let lastEntryId = "";
 		try {
-			messages = extractMessages(await readJsonlAsync<Record<string, unknown>>(filePath));
+			const rawEntries = await readJsonlAsync<Record<string, unknown>>(filePath);
+			for (let i = rawEntries.length - 1; i >= 0; i -= 1) {
+				const id = rawEntries[i]?.id;
+				if (typeof id === "string" && id) {
+					lastEntryId = id;
+					break;
+				}
+			}
+			messages = extractMessages(rawEntries);
 		} catch (err) {
 			if ((err as NodeJS.ErrnoException)?.code === "ENOENT") {
 				store.deleteSession(sessionId);
@@ -314,7 +330,7 @@ export async function indexSession(store: L3Store, filePath: string): Promise<nu
 
 		const chunks = buildChunks(sessionId, messages);
 		// Full atomic re-index in a single transaction (delete + upsert + index_state).
-		store.replaceSessionAtomic(sessionId, chunks, stat.size, mtimeMs, SESSION_INDEX_VERSION);
+		store.replaceSessionAtomic(sessionId, chunks, stat.size, mtimeMs, SESSION_INDEX_VERSION, lastEntryId);
 		return chunks.length;
 	}
 

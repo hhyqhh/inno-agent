@@ -145,4 +145,29 @@ describe("knowledge state projection boundary", () => {
 		expect(profile.knowledge_states[0].evidence_ids.length).toBe(once);
 		expect(profile.knowledge_states[0].mastery).toBe(0.05);
 	});
+
+	it("does not let heuristic v1 events overwrite state-engine v2 projections", () => {
+		const profile = createDefaultProfile();
+		profile.knowledge_states.push({
+			concept_id: "bayes",
+			concept_name: "Bayes Theorem",
+			domain: "math",
+			mastery: 0.62,
+			confidence: 0.8,
+			stability: 0.7,
+			estimate_confidence: 0.75,
+			state_label: "learning",
+			last_evidence_at: "2027-01-01T10:00:00.000Z",
+			review_due_at: "2027-01-08T10:00:00.000Z",
+			evidence_ids: ["ev-1"],
+			diagnosis: "v2 diagnosis",
+			next_actions: ["v2 action"],
+		});
+		const v1 = createLearningEvent("default", "exercise_attempt", { concept_ids: ["bayes"] }, { topic: "Bayes" });
+		applyLearningEventToProfile(profile, v1, { updateSummary: false });
+		expect(profile.knowledge_states[0].review_due_at).toBe("2027-01-08T10:00:00.000Z");
+		expect(profile.knowledge_states[0].diagnosis).toBe("v2 diagnosis");
+		expect(profile.knowledge_states[0].next_actions).toEqual(["v2 action"]);
+		expect(profile.knowledge_states[0].evidence_ids).toContain(v1.event_id);
+	});
 });

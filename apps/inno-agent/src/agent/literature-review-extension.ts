@@ -82,7 +82,7 @@ function captureLiteratureEnvOnce(): void {
 }
 
 /** Restore process-wide env vars mutated for upstream `pi-literature-review` when disabled. */
-export function restoreLiteratureReviewEnvironment(): void {
+function restoreLiteratureReviewEnvironment(): void {
 	if (!savedLiteratureEnv) return;
 	for (const [key, value] of savedLiteratureEnv) {
 		if (value === undefined) delete process.env[key];

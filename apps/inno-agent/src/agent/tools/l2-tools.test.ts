@@ -505,4 +505,30 @@ describe("l2_archive", () => {
 		expect(memory.indexPageByPath).not.toHaveBeenCalled();
 		expect(memory.reconcile).not.toHaveBeenCalled();
 	});
+
+	it("deduplicates concurrent archives of identical content across separate tool instances", async () => {
+		const root = makeTempDir();
+		const firstTool = createL2Tools(root, undefined, fakeMemory(root))[0];
+		const secondTool = createL2Tools(root, undefined, fakeMemory(root))[0];
+		const content = "完全相同的跨实例并发归档资料";
+		const [resA, resB] = await Promise.all([
+			(firstTool.execute as (...args: any[]) => Promise<any>)(
+				"call-a",
+				{ title: "并发资料", content, sourceType: "markdown", tags: ["test"] },
+				undefined,
+				undefined,
+				{ model: undefined, modelRegistry: undefined },
+			),
+			(secondTool.execute as (...args: any[]) => Promise<any>)(
+				"call-b",
+				{ title: "并发资料", content, sourceType: "markdown", tags: ["test"] },
+				undefined,
+				undefined,
+				{ model: undefined, modelRegistry: undefined },
+			),
+		]);
+		const entries = readManifest(root);
+		expect(entries).toHaveLength(1);
+		expect([resA.details.duplicate, resB.details.duplicate].filter(Boolean)).toHaveLength(1);
+	});
 });

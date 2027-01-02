@@ -10,6 +10,7 @@ import {
 	loadRecentEvents,
 	recordEvent,
 	recordEventAndUpdateProfile,
+	recordEventAndUpdateProfileAsync,
 	recordEventAsync,
 	updateProfileLockedAsync,
 } from "./profile-store.js";
@@ -139,5 +140,21 @@ describe("learning evidence ledger", () => {
 		]);
 		const profile = await loadProfileAsync(dir);
 		expect(profile.goals.map((g) => g.goal_id).sort()).toEqual(["g1", "g2"]);
+	});
+
+	it("recovers missing profile projection when retrying a dedupe_key event after a crash", async () => {
+		const event = createLearningEvent("student", "exercise_attempt", { concept_ids: ["calculus"] }, {
+			topic: "Calculus",
+			summary: "committed before crash",
+		});
+		event.dedupe_key = "dk-crash-recovery";
+
+		// Simulate step 1 succeeding and crashing before profile projection.
+		await recordEventAsync(dir, event);
+		expect((await loadProfileAsync(dir)).knowledge_states).toHaveLength(0);
+
+		const retried = await recordEventAndUpdateProfileAsync(dir, event);
+		expect(await loadEventsAsync(dir)).toHaveLength(1);
+		expect(retried.knowledge_states.find((k) => k.concept_id === "calculus")).toBeDefined();
 	});
 });

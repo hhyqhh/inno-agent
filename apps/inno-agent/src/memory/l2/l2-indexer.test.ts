@@ -1,7 +1,8 @@
+import { createRequire } from "node:module";
 import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { indexAllPages } from "./l2-indexer.js";
 import { L2IndexStore } from "./l2-index-store.js";
 
@@ -40,6 +41,63 @@ describe("L2 indexAllPages nested transaction safety", () => {
 				"wiki/concepts/alpha.md",
 				"wiki/concepts/gamma.md",
 			]);
+		} finally {
+			store.close();
+		}
+	});
+
+	it("closes the raw SQLite handle when opening a corrupt index database fails", async () => {
+		tempDir = await mkdtemp(join(tmpdir(), "l2-corrupt-"));
+		await writeFile(join(tempDir, "index.db"), "NOT_A_SQLITE_DB");
+		const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite") as {
+			DatabaseSync: { prototype: { close: () => void } };
+		};
+		const closeSpy = vi.spyOn(DatabaseSync.prototype, "close");
+		try {
+			await expect(L2IndexStore.open(tempDir)).resolves.toBeNull();
+			expect(closeSpy).toHaveBeenCalledTimes(1);
+		} finally {
+			closeSpy.mockRestore();
+		}
+	});
+
+	it("keeps pages and pages_fts consistent when upsertPage fails mid-update", async () => {
+		tempDir = await mkdtemp(join(tmpdir(), "l2-upsert-tx-"));
+		const store = await L2IndexStore.open(tempDir);
+		expect(store).not.toBeNull();
+		if (!store) return;
+		try {
+			store.upsertPage({
+				path: "wiki/concepts/alpha.md",
+				title: "Original Title",
+				type: "concept",
+				tags: ["a"],
+				sourceIds: [],
+				body: "original body alpha",
+				contentHash: "h1",
+				mtimeMs: 1000,
+			});
+			const rawDb = (store as unknown as { db: { prepare: (sql: string) => unknown } }).db;
+			const origPrepare = rawDb.prepare.bind(rawDb);
+			rawDb.prepare = (sql: string) => {
+				if (sql.includes("INSERT INTO pages_fts")) {
+					return { run: () => { throw new Error("simulated_fts_fault"); } };
+				}
+				return origPrepare(sql);
+			};
+			expect(() => store.upsertPage({
+				path: "wiki/concepts/alpha.md",
+				title: "Updated Title",
+				type: "concept",
+				tags: ["a"],
+				sourceIds: [],
+				body: "updated body alpha",
+				contentHash: "h2",
+				mtimeMs: 2000,
+			})).toThrow("simulated_fts_fault");
+			rawDb.prepare = origPrepare;
+			expect(store.getAllPages()[0]?.title).toBe("Original Title");
+			expect(store.searchLexical("original")).toHaveLength(1);
 		} finally {
 			store.close();
 		}

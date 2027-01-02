@@ -457,7 +457,7 @@ export async function updateJsonLockedAsync<T>(
 	filePath: string,
 	defaultValue: T,
 	updater: (current: T) => T | Promise<T>,
-	options?: JsonWriteOptions & { lock?: FileLockOptions },
+	options?: JsonWriteOptions & { lock?: FileLockOptions; shouldWrite?: (current: T, next: T) => boolean },
 ): Promise<T> {
 	const previous = activeJsonWrites.get(filePath);
 	let result!: T;
@@ -473,7 +473,9 @@ export async function updateJsonLockedAsync<T>(
 		await withFileLockAsync(filePath, async () => {
 			const disk = await readJsonStrictAsync(filePath, defaultValue);
 			result = await updater(disk);
-			await writeJsonPayloadAtomic(filePath, serializeJsonPayload(result, options?.compact), options?.mode);
+			if (!options?.shouldWrite || options.shouldWrite(disk, result)) {
+				await writeJsonPayloadAtomic(filePath, serializeJsonPayload(result, options?.compact), options?.mode);
+			}
 		}, options?.lock);
 	})();
 	activeJsonWrites.set(filePath, current);

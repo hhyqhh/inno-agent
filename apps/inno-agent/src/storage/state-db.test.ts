@@ -1,10 +1,12 @@
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
 	closeAllStateDbs,
 	closeStateDb,
+	getOrOpenStateDbSync,
 	openStateDb,
 	STATE_DB_SCHEMA_VERSION,
 	stateDbPath,
@@ -488,5 +490,50 @@ describe("StateDb (node:sqlite)", () => {
 		expect(db.sessionExtras.listAgentCommands("s-keep.jsonl")).toHaveLength(1);
 		expect(db.sessionExtras.listAttachments("s-keep.jsonl")).toHaveLength(1);
 		expect(db.sessionExtras.getChatSession("feishu:chat-keep")).toBe("s-keep.jsonl");
+	});
+
+	it("closes, quarantines corrupt state.db (+ sidecars), backs off retries, and recovers after backoff", async () => {
+		const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite") as {
+			DatabaseSync: { prototype: { close: () => void } };
+		};
+		const asyncDir = join(dataDir, "corrupt-async");
+		const syncDir = join(dataDir, "corrupt-sync");
+		mkdirSync(asyncDir, { recursive: true });
+		mkdirSync(syncDir, { recursive: true });
+		writeFileSync(stateDbPath(asyncDir), "NOT_A_SQLITE_DB");
+		writeFileSync(`${stateDbPath(asyncDir)}-wal`, "CORRUPT_WAL");
+		writeFileSync(stateDbPath(syncDir), "NOT_A_SQLITE_DB");
+
+		let nowMs = Date.now();
+		const nowSpy = vi.spyOn(Date, "now").mockImplementation(() => nowMs);
+		const closeSpy = vi.spyOn(DatabaseSync.prototype, "close");
+		try {
+			// Async open closes raw handle, quarantines state.db (and cleans/quarantines -wal), and sets retry backoff.
+			await expect(openStateDb(asyncDir)).resolves.toBeNull();
+			expect(closeSpy).toHaveBeenCalledTimes(1);
+			expect(existsSync(stateDbPath(asyncDir))).toBe(false);
+			expect(existsSync(`${stateDbPath(asyncDir)}-wal`)).toBe(false);
+			const asyncFiles = readdirSync(asyncDir);
+			expect(asyncFiles.some((f) => f.startsWith("state.db.corrupt."))).toBe(true);
+
+			// Immediate retry stays in backoff without touching SQLite again.
+			await expect(openStateDb(asyncDir)).resolves.toBeNull();
+			expect(closeSpy).toHaveBeenCalledTimes(1);
+
+			// After backoff elapses, a fresh healthy database is created.
+			nowMs += 5_000;
+			const recovered = await openStateDb(asyncDir);
+			expect(recovered).not.toBeNull();
+			expect(existsSync(stateDbPath(asyncDir))).toBe(true);
+
+			// Sync open follows the exact same close + quarantine + backoff contract.
+			expect(getOrOpenStateDbSync(syncDir)).toBeNull();
+			expect(existsSync(stateDbPath(syncDir))).toBe(false);
+			expect(readdirSync(syncDir).some((f) => f.startsWith("state.db.corrupt."))).toBe(true);
+			expect(getOrOpenStateDbSync(syncDir)).toBeNull();
+		} finally {
+			nowSpy.mockRestore();
+			closeSpy.mockRestore();
+		}
 	});
 });

@@ -22,9 +22,10 @@ import {
 } from "../agent/pi-runner.js";
 import { piEventToChannelStreamEvent } from "../agent/turn-events.js";
 import { getTurnOrchestrator } from "../agent/turn-orchestrator.js";
+import { permissionBridge } from "../agent/permission-bridge.js";
 import { WorkerPoolExecutor } from "../agent/worker-pool.js";
 import type { RemoteToolDescriptor, TurnWorkspaceSnapshot } from "../agent/worker-protocol.js";
-import type { ChannelRegistry } from "../channels/channel.js";
+import type { ChannelRegistry, OutboundTargetAuthorizer } from "../channels/channel.js";
 import { createChannelTools, createStateDbChannelOutbox } from "../channels/channel-tools.js";
 import { PersonalChannelDispatcher } from "../channels/personal-dispatcher.js";
 import { consumeDisableGenerativeUi } from "../chat/stream-registry.js";
@@ -147,11 +148,33 @@ export async function initializeAgentRuntime(
 		await mcpHub.start();
 
 		const isDesktop = process.env.INNO_DESKTOP === "1";
-		// Bind the calling Worker turn's sessionId per async HostRpc execution so
-		// concurrent sessions invoking `send_file_to_channel` never cross-contaminate.
-		const hostToolSessionStorage = new AsyncLocalStorage<string>();
+		// Bind the calling Worker turn's (sessionId, turnId) per async HostRpc execution so
+		// concurrent sessions invoking Master host tools never cross-contaminate approval or outbox scope.
+		const hostToolTurnStorage = new AsyncLocalStorage<{ sessionId: string; turnId: string }>();
+		const authorizeOutboundTarget: OutboundTargetAuthorizer = async ({ toolName, channel, chatId }) => {
+			const scope = hostToolTurnStorage.getStore();
+			if (!scope?.sessionId || !scope?.turnId) {
+				return {
+					allowed: false,
+					reason: `目标会话「${chatId}」不在「${channel}」已授权白名单内，且当前非交互式 Web 回合，已拒绝执行。`,
+				};
+			}
+			const verdict = await permissionBridge.authorizeForTurn(
+				{ sessionId: scope.sessionId, turnId: scope.turnId },
+				{
+					toolName,
+					surface: "channel_target",
+					target: `${channel}:${chatId}`,
+					value: `${channel}:${chatId}`,
+					toolInputPreview: `${toolName} -> ${channel}:${chatId}`,
+				},
+			);
+			return verdict.kind === "allow"
+				? { allowed: true }
+				: { allowed: false, reason: verdict.kind === "deny" ? verdict.reason : undefined };
+		};
 		const resolveSchedulerSessionChannel = (): ChannelName | undefined => {
-			const sid = hostToolSessionStorage.getStore();
+			const sid = hostToolTurnStorage.getStore()?.sessionId;
 			if (!sid) return undefined;
 			const db = getStateDb();
 			const record = db && !db.isClosed()
@@ -170,17 +193,19 @@ export async function initializeAgentRuntime(
 		const masterHostTools = [
 			...createSchedulerTools(jobStore, channelRegistry, checkInStore, {
 				resolveSessionChannel: resolveSchedulerSessionChannel,
+				authorizeOutboundTarget,
 			}),
 			...createChannelTools({
 				channelRegistry,
 				workspaceRegistry,
-				getCurrentSessionId: () => hostToolSessionStorage.getStore() ?? "",
+				getCurrentSessionId: () => hostToolTurnStorage.getStore()?.sessionId ?? "",
 				workspaceDir: paths.workspaceDir,
 				recordChannelInteraction: (channel) => {
-					const sid = hostToolSessionStorage.getStore() || undefined;
+					const sid = hostToolTurnStorage.getStore()?.sessionId || undefined;
 					sessionMetaStore.recordCurrentSessionChannel(channel as SessionChannel, sid);
 				},
 				outbox: createStateDbChannelOutbox(getStateDb),
+				authorizeOutboundTarget,
 			}),
 		];
 		const masterHostToolByName = new Map(masterHostTools.map((tool) => [tool.name, tool]));
@@ -255,7 +280,7 @@ export async function initializeAgentRuntime(
 				onHostToolCall: async (toolName, params, meta) => {
 					const tool = masterHostToolByName.get(toolName);
 					if (!tool) throw new Error(`Unknown Master host tool: ${toolName}`);
-					return hostToolSessionStorage.run(meta?.sessionId ?? "", () =>
+					return hostToolTurnStorage.run({ sessionId: meta?.sessionId ?? "", turnId: meta?.turnId ?? "" }, () =>
 						tool.execute(randomUUID(), (params ?? {}) as never, meta?.signal, undefined, undefined as never),
 					);
 				},

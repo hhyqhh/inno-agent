@@ -252,12 +252,18 @@ function updateKnowledgeFromEvent(
 	let changed = false;
 	for (const conceptId of conceptIds) {
 		const state = ensureKnowledgeState(profile, conceptId);
-		const eventIsNewer =
-			!state.last_practiced_at || Date.parse(event.timestamp) >= Date.parse(state.last_practiced_at);
 		if (!state.evidence_ids.includes(event.event_id)) {
 			state.evidence_ids.push(event.event_id);
 			changed = true;
 		}
+		// Never let heuristic v1 events overwrite state-engine v2 projections
+		// (`review_due_at`, `diagnosis`, `next_actions`, `last_practiced_at`).
+		const isV2Projected = state.last_evidence_at !== undefined
+			|| state.estimate_confidence !== undefined
+			|| state.state_label !== undefined;
+		if (isV2Projected) continue;
+		const eventIsNewer =
+			!state.last_practiced_at || Date.parse(event.timestamp) >= Date.parse(state.last_practiced_at);
 
 		if (eventIsNewer && state.last_practiced_at !== event.timestamp) {
 			state.last_practiced_at = event.timestamp;

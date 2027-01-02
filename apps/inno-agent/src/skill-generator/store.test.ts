@@ -76,4 +76,34 @@ describe("generated skill store", () => {
 			rmSync(outside, { recursive: true, force: true });
 		}
 	});
+
+	it("rolls back SKILL.md when writing generator.json fails on create or revise", () => {
+		root = mkdtempSync(join(tmpdir(), "inno-skill-rollback-"));
+		const createDir = join(root, "orphan-skill");
+		mkdirSync(join(createDir, "generator.json"), { recursive: true });
+		expect(() => saveGeneratedSkill({
+			rootDir: root,
+			name: "orphan-skill",
+			content: document("orphan-skill", "Should not remain."),
+			method: "guided",
+			operation: "create",
+			confirmed: true,
+		})).toThrow();
+		expect(existsSync(join(createDir, "SKILL.md"))).toBe(false);
+
+		save();
+		const existingDir = join(root, "weekly-report");
+		rmSync(join(existingDir, "generator.json"));
+		mkdirSync(join(existingDir, "generator.json"), { recursive: true });
+		expect(() => saveGeneratedSkill({
+			rootDir: root,
+			name: "weekly-report",
+			content: document("weekly-report", "Broken v2 body."),
+			method: "evolution",
+			operation: "revise",
+			confirmed: true,
+		})).toThrow();
+		expect(readFileSync(join(existingDir, "SKILL.md"), "utf-8")).toContain("Follow the reusable procedure.");
+		expect(readFileSync(join(existingDir, "SKILL.md"), "utf-8")).not.toContain("Broken v2 body.");
+	});
 });

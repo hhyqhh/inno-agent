@@ -18,17 +18,25 @@ export function upsertManifest(l2DataDir: string, entry: ManifestEntry): void {
 	writeText(getManifestPath(l2DataDir), lines ? `${lines}\n` : "");
 }
 
+/** Acquire the cross-process manifest lock for multi-step archive reservation. */
+export async function withManifestLockAsync<T>(l2DataDir: string, task: () => Promise<T>): Promise<T> {
+	return withFileLockAsync(getManifestPath(l2DataDir), task);
+}
+
+/** Upsert a manifest entry when the caller already holds {@link withManifestLockAsync}. */
+export async function upsertManifestUnlockedAsync(l2DataDir: string, entry: ManifestEntry): Promise<void> {
+	const path = getManifestPath(l2DataDir);
+	const entries = await readJsonlAsync<ManifestEntry>(path);
+	const index = entries.findIndex((candidate) => candidate.id === entry.id);
+	if (index >= 0) entries[index] = entry;
+	else entries.push(entry);
+	const lines = entries.map((candidate) => JSON.stringify(candidate)).join("\n");
+	await writeTextAsync(path, lines ? `${lines}\n` : "");
+}
+
 /** Cross-process lock-protected async variant of manifest upsert for concurrent workers. */
 export async function upsertManifestAsync(l2DataDir: string, entry: ManifestEntry): Promise<void> {
-	const path = getManifestPath(l2DataDir);
-	await withFileLockAsync(path, async () => {
-		const entries = await readJsonlAsync<ManifestEntry>(path);
-		const index = entries.findIndex((candidate) => candidate.id === entry.id);
-		if (index >= 0) entries[index] = entry;
-		else entries.push(entry);
-		const lines = entries.map((candidate) => JSON.stringify(candidate)).join("\n");
-		await writeTextAsync(path, lines ? `${lines}\n` : "");
-	});
+	return withManifestLockAsync(l2DataDir, () => upsertManifestUnlockedAsync(l2DataDir, entry));
 }
 
 export function readManifest(l2DataDir: string): ManifestEntry[] {
@@ -57,14 +65,4 @@ export async function removeWikiPathFromManifestAsync(l2DataDir: string, wikiPat
 		}
 		return changed;
 	});
-}
-
-export function findManifestByHash(l2DataDir: string, contentHash: string): ManifestEntry | undefined {
-	return readManifest(l2DataDir).find((e) => e.contentHash === contentHash);
-}
-
-export function findManifestBySourceIdentity(l2DataDir: string, identity: string): ManifestEntry | undefined {
-	const normalized = identity.trim();
-	if (!normalized) return undefined;
-	return readManifest(l2DataDir).find((entry) => entry.source.identity?.trim() === normalized);
 }

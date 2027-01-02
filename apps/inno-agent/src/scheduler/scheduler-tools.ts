@@ -4,7 +4,7 @@ import { bool, opt, str } from "@earendil-works/pi-schema";
 import { defineInnoTool, toolObj } from "../shared/define-inno-tool.js";
 import { JobStore } from "./job-store.js";
 import type { ScheduledJob } from "./types.js";
-import type { ChannelRegistry } from "../channels/channel.js";
+import type { ChannelRegistry, OutboundTargetAuthorizer } from "../channels/channel.js";
 import type { ChannelName } from "../channels/types.js";
 import { validateCron } from "./cron-utils.js";
 import { isLearningJob, type CheckInStorePort } from "../shared/checkin-contract.js";
@@ -61,6 +61,8 @@ const MAX_SCHEDULED_JOB_OUTPUT_CHARS = 16_000;
 export interface SchedulerToolsOptions {
 	/** Resolve the calling session's IM channel preference (e.g. from `StateDb.session_channels`). */
 	resolveSessionChannel?: () => ChannelName | undefined;
+	/** Optional interactive approval callback for explicit chatIds outside the verified allowlist. */
+	authorizeOutboundTarget?: OutboundTargetAuthorizer;
 }
 
 /**
@@ -126,6 +128,21 @@ export function createSchedulerTools(
 					details: { error: "channel_not_registered", channel: resolvedChannel } as Record<string, unknown>,
 				};
 			}
+			const explicitChatId = params.chatId?.trim();
+			if (resolvedChannel && explicitChatId && !channelRegistry?.isAuthorizedTarget(resolvedChannel, explicitChatId)) {
+				const approval = options?.authorizeOutboundTarget
+					? await options.authorizeOutboundTarget({ toolName: "create_scheduled_job", channel: resolvedChannel, chatId: explicitChatId })
+					: { allowed: false, reason: "该 chatId 不在已验证的历史入站会话白名单中，且当前会话不支持交互审批。" };
+				if (!approval.allowed) {
+					return {
+						content: [{
+							type: "text" as const,
+							text: approval.reason || `目标会话「${explicitChatId}」不在「${resolvedChannel}」已授权白名单内，已拒绝创建推送任务。请先从该会话发送一条消息以完成授权，或在 Web 会话中审批。`,
+						}],
+						details: { error: "unauthorized_target", channel: resolvedChannel, chatId: explicitChatId } as Record<string, unknown>,
+					};
+				}
+			}
 			const defaultTarget = resolvedChannel ? channelRegistry?.getDefaultTarget(resolvedChannel) : undefined;
 			const job = await jobStore.createAsync({
 				name: params.name,
@@ -135,8 +152,8 @@ export function createSchedulerTools(
 				taskType: params.taskType,
 				prompt: params.prompt,
 				channel: resolvedChannel,
-				target: resolvedChannel && params.chatId
-					? { channel: resolvedChannel, chatId: params.chatId }
+				target: resolvedChannel && explicitChatId
+					? { channel: resolvedChannel, chatId: explicitChatId }
 					: defaultTarget,
 			});
 

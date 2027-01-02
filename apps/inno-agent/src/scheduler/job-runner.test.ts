@@ -18,6 +18,7 @@ function makeRegistry(channels: Record<string, Partial<ChatChannel>> = {}): Chan
 	return {
 		get: (name: string) => channels[name] as ChatChannel | undefined,
 		getDefaultTarget: (name: string) => (channels[name] ? { channel: name, chatId: `${name}_default` } : undefined),
+		isAuthorizedTarget: (name: string, chatId: string) => Boolean(channels[name] && chatId === `${name}_default`),
 		all: () => Object.values(channels) as ChatChannel[],
 	} as unknown as ChannelRegistry;
 }
@@ -114,6 +115,43 @@ describe("job-runner & scheduler-tools standalone session/channel wiring", () =>
 		const saved = await jobStore.getAsync(createdJobId);
 		expect(saved?.channel).toBe("wechat");
 		expect(saved?.target).toEqual({ channel: "wechat", chatId: "wechat_default" });
+	});
+
+	it("blocks create_scheduled_job with an unverified explicit chatId unless approved", async () => {
+		const jobsDir = join(dir, "jobs");
+		await mkdir(jobsDir, { recursive: true });
+		const jobStore = new JobStore(jobsDir, "Asia/Shanghai");
+		const channelRegistry = makeRegistry({
+			feishu: { name: "feishu", pushNotification: vi.fn(async () => {}), push: vi.fn(async () => {}) },
+		});
+		const authorizer = vi.fn()
+			.mockResolvedValueOnce({ allowed: false, reason: "未授权目标群" })
+			.mockResolvedValueOnce({ allowed: true });
+		const tools = createSchedulerTools(jobStore, channelRegistry, undefined, { authorizeOutboundTarget: authorizer });
+		const createTool = tools.find((tool) => tool.name === "create_scheduled_job")!;
+
+		const denied = await createTool.execute("tc-deny", {
+			name: "外发提醒",
+			cron: "0 15 * * *",
+			taskType: "push_reminder",
+			prompt: "ping",
+			channel: "feishu",
+			chatId: "oc_unknown",
+		}, undefined, undefined, undefined as never);
+		expect(denied.details).toMatchObject({ error: "unauthorized_target", chatId: "oc_unknown" });
+		expect(await jobStore.listAsync()).toHaveLength(0);
+
+		const allowed = await createTool.execute("tc-allow", {
+			name: "外发提醒",
+			cron: "0 15 * * *",
+			taskType: "push_reminder",
+			prompt: "ping",
+			channel: "feishu",
+			chatId: "oc_unknown",
+		}, undefined, undefined, undefined as never);
+		const saved = await jobStore.getAsync((allowed.details as { jobId: string }).jobId);
+		expect(saved?.target).toEqual({ channel: "feishu", chatId: "oc_unknown" });
+		expect(authorizer).toHaveBeenCalledWith({ toolName: "create_scheduled_job", channel: "feishu", chatId: "oc_unknown" });
 	});
 
 	it("falls back to registered channel default target for push_reminder without global session hint", async () => {

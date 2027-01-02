@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -6,7 +6,7 @@ import { occurrenceIdFor } from "../shared/checkin-contract.js";
 import { CheckInStore } from "./check-in-store.js";
 import { dateKeyForTimeZone } from "../scheduler/cron-utils.js";
 import { JobStore } from "../scheduler/job-store.js";
-import { writeJson } from "../storage/file-store.js";
+import { updateJsonLockedAsync, writeJson } from "../storage/file-store.js";
 
 let dir: string;
 let jobStore: JobStore;
@@ -434,5 +434,47 @@ describe("CheckInStore daily plan", () => {
 		// On the following day, the completed one-shot job is no longer in the plan.
 		const tomorrow = new Date("2026-09-11T02:00:00.000Z");
 		expect(checkInStore.getTodayPlan(tomorrow).jobs).toHaveLength(0);
+	});
+
+	it("re-reads occurrences inside the lock so a stale statusAsync plan cannot erase a completed check-in", async () => {
+		const job1 = createJob({ name: "job 1", cron: "0 9 * * *" });
+		const [occ1] = checkInStore.getTodayPlan(TODAY).jobs.find((j) => j.jobId === job1.id)!.occurrences;
+		completeOccurrence(occ1, "r-1");
+		const job2 = createJob({ name: "job 2", cron: "0 9 * * *" });
+		const [occ2] = checkInStore.getTodayPlan(TODAY).jobs.find((j) => j.jobId === job2.id)!.occurrences;
+
+		const checkinsPath = join(dir, "data", "checkins", "checkins.json");
+		let releaseLock!: () => void;
+		const lockHeld = new Promise<void>((resolve) => { releaseLock = resolve; });
+		let lockAcquired!: () => void;
+		const lockReady = new Promise<void>((resolve) => { lockAcquired = resolve; });
+		const holder = updateJsonLockedAsync(checkinsPath, [], async () => {
+			lockAcquired();
+			await lockHeld;
+			// Commit occ2 to occurrences while statusAsync is blocked on the checkins lock.
+			checkInStore.recordOccurrence({
+				occurrenceId: occ2.occurrenceId,
+				jobId: occ2.jobId,
+				scheduledAt: occ2.scheduledAt,
+				status: "success",
+				runId: "r-2",
+				finishedAt: TODAY.toISOString(),
+			});
+			return [{
+				date: dateKeyForTimeZone(TODAY, "Asia/Shanghai"),
+				checkedInAt: TODAY.toISOString(),
+				completedOccurrenceIds: [occ1.occurrenceId, occ2.occurrenceId].sort(),
+			}];
+		});
+		await lockReady;
+		const staleStatus = checkInStore.statusAsync(TODAY);
+		await new Promise((resolve) => setTimeout(resolve, 20));
+		releaseLock();
+		const [, status] = await Promise.all([holder, staleStatus]);
+
+		const persisted = JSON.parse(readFileSync(checkinsPath, "utf-8")) as Array<{ completedOccurrenceIds: string[] }>;
+		expect(status.dayStatus).toBe("completed");
+		expect(persisted).toHaveLength(1);
+		expect(persisted[0]?.completedOccurrenceIds).toEqual([occ1.occurrenceId, occ2.occurrenceId].sort());
 	});
 });

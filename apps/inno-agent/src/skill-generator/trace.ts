@@ -46,7 +46,7 @@ export function sanitizeTraceText(input: string, maxChars = MAX_TEXT_CHARS): str
 		)
 		// Redact JSON-quoted keys and inline key=value / key: value secrets, including quoted values with spaces.
 		.replace(
-			/(["']?)\b(api[-_]?key|access[-_]?token|refresh[-_]?token|password|passwd|secret|credential|authorization|cookie)\b\1(\s*[:=]\s*)(?:"(?:\\.|[^"\\\r\n])*"|'(?:\\.|[^'\\\r\n])*'|[^\s,"';}\]]+)/gi,
+			/(["']?)\b(api[-_]?key|access[-_]?token|refresh[-_]?token|password|passwd|secret|credential|authorization|cookie)\b\1(\s*[:=]\s*)(?!\[REDACTED\b)(?:"(?:\\.|[^"\\\r\n])*"|'(?:\\.|[^'\\\r\n])*'|[^\s,"';}\]]+)/gi,
 			"$1$2$1$3[REDACTED]",
 		);
 	if (redacted.length <= maxChars) return redacted.trim();

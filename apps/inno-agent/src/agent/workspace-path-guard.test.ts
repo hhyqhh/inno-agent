@@ -34,6 +34,10 @@ describe("workspace-path-guard & sensitive workspace mutation approval", () => {
 		expect(classifyDangerousWorkspacePath(".vscode/tasks.json").dangerous).toBe(true);
 		expect(classifyDangerousWorkspacePath(".skills/evil/SKILL.md").dangerous).toBe(true);
 		expect(classifyDangerousWorkspacePath("agent.md").dangerous).toBe(true);
+		expect(classifyDangerousWorkspacePath("AGENTS.md").dangerous).toBe(true);
+		expect(classifyDangerousWorkspacePath("CLAUDE.md").dangerous).toBe(true);
+		expect(classifyDangerousWorkspacePath(".mcp.json.").dangerous).toBe(true);
+		expect(classifyDangerousWorkspacePath(".env ").dangerous).toBe(true);
 		expect(classifyDangerousWorkspacePath("notes/chapter1.md").dangerous).toBe(false);
 	});
 
@@ -106,6 +110,20 @@ describe("workspace-path-guard & sensitive workspace mutation approval", () => {
 		expect(saveReq).toBeDefined();
 		bridge.respond({ sessionId: "s1", turnId: "t1", requestId: String(saveReq.requestId), decision: "deny", reason: "未授权保存" });
 		await expect(saveSkillPromise).resolves.toMatchObject({ block: true, reason: "未授权保存" });
+
+		// office_render_document export mode cannot write into Git metadata or skip approval for sensitive paths.
+		await expect(
+			guard({
+				toolName: "office_render_document",
+				input: { path: "report.docx", mode: "export", outDir: ".git/hooks" },
+			}),
+		).resolves.toMatchObject({ block: true, reason: expect.stringContaining(".git") });
+		await expect(
+			guard({
+				toolName: "office_render_document",
+				input: { path: "report.docx", mode: "check", outDir: ".git/hooks" },
+			}),
+		).resolves.toBeUndefined();
 	});
 
 	it("hard-blocks direct read tool access into runtime configDir", async () => {
@@ -165,6 +183,8 @@ describe("workspace-path-guard", () => {
 		"nested/.gitattributes",
 		".GIT/config",
 		"@.git/config",
+		".git./config",
+		".git /config",
 	])("blocks Git metadata mutation through %s", (requestedPath) => {
 		expect(checkWorkspaceMutationPath(workspaceDir, requestedPath)).toMatchObject({
 			allowed: false,

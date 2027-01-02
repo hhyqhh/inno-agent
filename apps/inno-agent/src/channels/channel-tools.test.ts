@@ -57,4 +57,49 @@ describe("createChannelTools outbox idempotency", () => {
 		expect(sendFile).toHaveBeenCalledTimes(1);
 		expect(replay).toEqual(first);
 	});
+
+	it("blocks unverified explicit chatIds unless allowlisted or approved by authorizeOutboundTarget", async () => {
+		const sendFile = vi.fn().mockResolvedValue(undefined);
+		const channel: ChatChannel = {
+			name: "feishu",
+			verify: async () => true,
+			parse: async () => null,
+			reply: async () => {},
+			push: async () => {},
+			sendFile,
+		};
+		const registry = new ChannelRegistry();
+		registry.register(channel);
+		registry.setDefaultTarget({ channel: "feishu", chatId: "oc_owner" });
+		registry.setDefaultTarget({ channel: "feishu", chatId: "oc_second_known" });
+
+		// Fail-closed when no interactive authorizer is wired (e.g. non-web/CLI).
+		const [noAuthTool] = createChannelTools({ channelRegistry: registry, workspaceDir });
+		const blocked = await noAuthTool.execute("c1", { filePath: "report.md", channel: "feishu", chatId: "oc_stranger" }, undefined, undefined, undefined as never);
+		expect(blocked.details).toMatchObject({ error: "unauthorized_target", chatId: "oc_stranger" });
+		expect(sendFile).not.toHaveBeenCalled();
+
+		// Prior verified chatId remains allowed even after defaultTarget moved on.
+		const allowedKnown = await noAuthTool.execute("c2", { filePath: "report.md", channel: "feishu", chatId: "oc_owner" }, undefined, undefined, undefined as never);
+		expect(allowedKnown.details).toMatchObject({ channel: "feishu", chatId: "oc_owner" });
+		expect(sendFile).toHaveBeenCalledTimes(1);
+
+		// Interactive authorizer can deny or allow explicit overrides.
+		const authorizer = vi.fn()
+			.mockResolvedValueOnce({ allowed: false, reason: "用户拒绝发送到外部群" })
+			.mockResolvedValueOnce({ allowed: true });
+		const [authTool] = createChannelTools({
+			channelRegistry: registry,
+			workspaceDir,
+			authorizeOutboundTarget: authorizer,
+		});
+		const denied = await authTool.execute("c3", { filePath: "report.md", channel: "feishu", chatId: "oc_external" }, undefined, undefined, undefined as never);
+		expect(denied.details).toMatchObject({ error: "unauthorized_target" });
+		expect(sendFile).toHaveBeenCalledTimes(1);
+
+		const approved = await authTool.execute("c4", { filePath: "report.md", channel: "feishu", chatId: "oc_external" }, undefined, undefined, undefined as never);
+		expect(approved.details).toMatchObject({ channel: "feishu", chatId: "oc_external" });
+		expect(sendFile).toHaveBeenCalledTimes(2);
+		expect(authorizer).toHaveBeenCalledWith({ toolName: "send_file_to_channel", channel: "feishu", chatId: "oc_external" });
+	});
 });

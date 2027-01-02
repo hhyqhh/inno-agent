@@ -83,6 +83,13 @@ describe("fail-closed security guards and sandbox bash wrapper", () => {
 		expect(await handlers[0]({ toolName: "bash" })).toMatchObject({ block: true });
 		expect(await handlers[0]({ toolName: "create_practice_lab" })).toMatchObject({ block: true });
 		expect(await handlers[0]({ toolName: "skill_generator_save" })).toMatchObject({ block: true });
+		expect(await handlers[0]({ toolName: "office_create_document" })).toMatchObject({ block: true });
+		expect(await handlers[0]({ toolName: "office_edit_document" })).toMatchObject({ block: true });
+		expect(await handlers[0]({ toolName: "office_render_document" })).toMatchObject({ block: true });
+		expect(await handlers[0]({ toolName: "send_file_to_channel" })).toMatchObject({ block: true });
+		expect(await handlers[0]({ toolName: "create_scheduled_job" })).toMatchObject({ block: true });
+		expect(await handlers[0]({ toolName: "web_fetch" })).toMatchObject({ block: true });
+		expect(await handlers[0]({ toolName: "mcp__demo__exec" })).toMatchObject({ block: true });
 		expect(await handlers[0]({ toolName: "read" })).toBeUndefined();
 	});
 

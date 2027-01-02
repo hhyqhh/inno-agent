@@ -62,6 +62,24 @@ describe("sanitizeSvgMarkup", () => {
 		expect(sanitizedBenign).not.toContain("<![CDATA[");
 		expect(sanitizedBenign).toContain("fill: red");
 	});
+
+	it("blocks CSS image-set, -webkit-image-set, image, and cross-fade functions while preserving benign CSS", () => {
+		const input = [
+			'<svg xmlns="http://www.w3.org/2000/svg">',
+			'<style>.a { background-image: image-set("http://127.0.0.1/api/secret" 1x); }</style>',
+			'<style>.b { background-image: -webkit-image-set("https://evil.test/x.png" 1x); }</style>',
+			'<rect style="background-image: image-set(\'http://127.0.0.1/r.png\' 1x)" width="10" height="10" />',
+			'<circle style="background: image(\'https://evil.test/i.png\')" r="5" />',
+			'<ellipse style="background: cross-fade(\'https://evil.test/c.png\', \'https://evil.test/d.png\', 50%)" rx="4" ry="2" />',
+			'<path style="background-image: none; fill: green;" d="M0 0h10" />',
+			"</svg>",
+		].join("");
+		const sanitized = sanitizeSvgMarkup(input)!;
+		expect(sanitized).not.toMatch(/image-set/i);
+		expect(sanitized).not.toContain("127.0.0.1");
+		expect(sanitized).not.toContain("evil.test");
+		expect(sanitized).toContain("background-image: none; fill: green;");
+	});
 });
 
 describe("injectRestrictedHead", () => {

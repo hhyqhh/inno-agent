@@ -198,12 +198,26 @@ describe("literature review extension adapter", () => {
 		expect(existsSync(configPath)).toBe(false);
 	});
 
-	it("does not load anything when the integration is disabled", async () => {
+	it("does not load anything and restores process env when the integration is disabled", async () => {
+		const prevXdg = process.env.XDG_CONFIG_HOME;
+		const prevKey = process.env.PI_LITERATURE_REVIEW_LLM_API_KEY;
+		const prevS2 = process.env.PI_LITERATURE_REVIEW_S2_API_KEY;
+		await prepareLiteratureReviewEnvironment(makeConfig(), {
+			configDir: join(home, "config"),
+			dataDir: join(home, "data"),
+			workspaceDir: home,
+		});
+		expect(process.env.XDG_CONFIG_HOME).toBe(join(home, "config"));
+		expect(process.env.PI_LITERATURE_REVIEW_LLM_API_KEY).toBe("embed-secret");
+
 		const { pi, tools } = fakePi();
 		expect(await loadLiteratureReviewExtension(pi, makeConfig(false), {
 			configDir: join(home, "config"), dataDir: join(home, "data"), workspaceDir: home,
 		})).toBe(false);
 		expect(tools.size).toBe(0);
+		expect(process.env.XDG_CONFIG_HOME).toBe(prevXdg);
+		expect(process.env.PI_LITERATURE_REVIEW_LLM_API_KEY).toBe(prevKey);
+		expect(process.env.PI_LITERATURE_REVIEW_S2_API_KEY).toBe(prevS2);
 	});
 
 	it("loads the real synthesis module with remote embeddings and no direct model parameter", async () => {

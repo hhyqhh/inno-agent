@@ -9,7 +9,12 @@ import { defineInnoTool, toolObj } from "../../shared/define-inno-tool.js";
 import type { ManifestEntry, RawSourceType } from "../../memory/l2/types.js";
 import { saveRaw, saveRawFile } from "../../memory/l2/raw-store.js";
 import { convertToExtracted } from "../../memory/l2/source-converter.js";
-import { findManifestByHash, findManifestBySourceIdentity, upsertManifestAsync } from "../../memory/l2/manifest-store.js";
+import {
+	readManifestAsync,
+	upsertManifestAsync,
+	upsertManifestUnlockedAsync,
+	withManifestLockAsync,
+} from "../../memory/l2/manifest-store.js";
 import {
 	createSourcePage,
 	resolveSourcePage,
@@ -190,19 +195,77 @@ export function createL2Tools(
 				const promptSourceIdentity = params.sourceIdentity?.trim()
 					|| (resolvedFilePath ? basename(resolvedFilePath) : params.title.trim());
 
+				// Hold the cross-process manifest lock across hash lookup, raw/extracted
+				// staging, and initial `extracted` reservation so concurrent Workers
+				// archiving identical content reuse a single `l2src_*` record without
+				// serializing the slower LLM summarization/wiki-generation phase.
+				const reservation = await withManifestLockAsync(l2DataDir, async () => {
+					const manifest = await readManifestAsync(l2DataDir);
 					// Force reprocesses a stable source record; it must not manufacture a
 					// second provenance identity for the same source page.
-					const existing = findManifestByHash(l2DataDir, contentHash)
-						?? (params.force ? findManifestBySourceIdentity(l2DataDir, promptSourceIdentity) : undefined);
-				const completedArtifactsExist = Boolean(
-					existing?.rawPath
-					&& fileExists(join(l2DataDir, existing.rawPath))
-					&& existing.extractedPath
-					&& fileExists(join(l2DataDir, existing.extractedPath))
-					&& existing?.wikiPages.length
-					&& existing.wikiPages.every((pagePath) => fileExists(join(l2DataDir, pagePath))),
-				);
-				if (!params.force && existing?.status === "indexed" && completedArtifactsExist) {
+					const existing = manifest.find((item) => item.contentHash === contentHash)
+						?? (params.force
+							? manifest.find((item) => item.source.identity?.trim() === promptSourceIdentity)
+							: undefined);
+					const completedArtifactsExist = Boolean(
+						existing?.rawPath
+						&& fileExists(join(l2DataDir, existing.rawPath))
+						&& existing.extractedPath
+						&& fileExists(join(l2DataDir, existing.extractedPath))
+						&& existing?.wikiPages.length
+						&& existing.wikiPages.every((pagePath) => fileExists(join(l2DataDir, pagePath))),
+					);
+					if (!params.force && existing?.status === "indexed" && completedArtifactsExist) {
+						return { kind: "duplicate" as const, existing };
+					}
+
+					const retryingSameContent = existing?.contentHash === contentHash;
+					const existingRawPath = retryingSameContent && existing?.rawPath && fileExists(join(l2DataDir, existing.rawPath))
+						? existing.rawPath
+						: undefined;
+					const rawPath = existingRawPath ?? (resolvedFilePath
+						? saveRawFile(l2DataDir, params.title, resolvedFilePath, sourceType)
+						: saveRaw(l2DataDir, params.title, content, sourceType, params.url));
+
+					const id = existing?.id ?? `l2src_${randomUUID().slice(0, 8)}`;
+					const tags = params.tags ?? [];
+
+					// Convert to extracted markdown
+					const existingExtractedPath = retryingSameContent && existing?.extractedPath && fileExists(join(l2DataDir, existing.extractedPath))
+						? existing.extractedPath
+						: undefined;
+					const extractedPath = existingExtractedPath
+						?? convertToExtracted(l2DataDir, params.title, content, sourceType);
+
+					// Persist the recoverable source record before model/page work begins.
+					const inferredOrigin = sourceType === "conversation" ? "conversation" : "user_upload";
+					const entry: ManifestEntry = {
+						...existing,
+						id,
+						title: params.title,
+						sourceType,
+						rawPath,
+						extractedPath,
+						wikiPages: (existing?.wikiPages ?? []).filter((pagePath) => fileExists(join(l2DataDir, pagePath))),
+						tags,
+						contentHash,
+						status: "extracted",
+						source: {
+							...existing?.source,
+							origin: (params.origin ?? inferredOrigin) as ManifestEntry["source"]["origin"],
+							identity: promptSourceIdentity,
+							...(params.url && { url: params.url }),
+							...(params.sessionId && { sessionId: params.sessionId }),
+						},
+						createdAt: existing?.createdAt ?? new Date().toISOString(),
+						updatedAt: new Date().toISOString(),
+					};
+					await upsertManifestUnlockedAsync(l2DataDir, entry);
+					return { kind: "reserved" as const, id, rawPath, extractedPath, tags, entry };
+				});
+
+				if (reservation.kind === "duplicate") {
+					const { existing } = reservation;
 					reportProgress("内容已归档，正在返回结果", "completed");
 					return {
 						content: [
@@ -220,48 +283,7 @@ export function createL2Tools(
 					};
 				}
 
-					const retryingSameContent = existing?.contentHash === contentHash;
-					const existingRawPath = retryingSameContent && existing?.rawPath && fileExists(join(l2DataDir, existing.rawPath))
-					? existing.rawPath
-					: undefined;
-				const rawPath = existingRawPath ?? (resolvedFilePath
-					? saveRawFile(l2DataDir, params.title, resolvedFilePath, sourceType)
-					: saveRaw(l2DataDir, params.title, content, sourceType, params.url));
-
-				const id = existing?.id ?? `l2src_${randomUUID().slice(0, 8)}`;
-				const tags = params.tags ?? [];
-
-				// Convert to extracted markdown
-					const existingExtractedPath = retryingSameContent && existing?.extractedPath && fileExists(join(l2DataDir, existing.extractedPath))
-					? existing.extractedPath
-					: undefined;
-				const extractedPath = existingExtractedPath
-					?? convertToExtracted(l2DataDir, params.title, content, sourceType);
-
-				// Persist the recoverable source record before model/page work begins.
-				const inferredOrigin = sourceType === "conversation" ? "conversation" : "user_upload";
-					const entry: ManifestEntry = {
-					...existing,
-					id,
-				title: params.title,
-				sourceType,
-				rawPath,
-				extractedPath,
-					wikiPages: (existing?.wikiPages ?? []).filter((pagePath) => fileExists(join(l2DataDir, pagePath))),
-				tags,
-				contentHash,
-				status: "extracted",
-					source: {
-						...existing?.source,
-					origin: (params.origin ?? inferredOrigin) as ManifestEntry["source"]["origin"],
-					identity: promptSourceIdentity,
-					...(params.url && { url: params.url }),
-					...(params.sessionId && { sessionId: params.sessionId }),
-				},
-					createdAt: existing?.createdAt ?? new Date().toISOString(),
-					updatedAt: new Date().toISOString(),
-					};
-				await upsertManifestAsync(l2DataDir, entry);
+				const { id, rawPath, extractedPath, tags, entry } = reservation;
 
 				let wikiPagePath = "";
 				let ingestWarnings: string[] = [];

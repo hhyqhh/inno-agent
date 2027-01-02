@@ -366,15 +366,30 @@ export class CheckInStore implements CheckInStorePort {
 		if (!preview.changed) {
 			return this.buildCheckInStatus(plan, preview, allJobs, occurrenceRecordsList);
 		}
+		// Re-read occurrences and jobs inside the lock so a stale precomputed plan
+		// can never erase a check-in completed while waiting for the lock.
+		let finalOccurrences = occurrenceRecordsList;
+		let finalJobs = allJobs;
+		let finalPlan = plan;
 		let finalResult!: ReturnType<CheckInStore["reconcileCheckInRecords"]>;
-		await updateJsonLockedAsync<unknown>(this.filePath, [], (diskRaw) => {
-			const diskRecords = Array.isArray(diskRaw)
-				? diskRaw.map(parseCheckInRecord).filter((r): r is CheckInRecord => r !== undefined)
-				: [];
-			finalResult = this.reconcileCheckInRecords(now, plan, diskRecords);
-			return finalResult.records;
-		});
-		return this.buildCheckInStatus(plan, finalResult, allJobs, occurrenceRecordsList);
+		await updateJsonLockedAsync<unknown>(
+			this.filePath,
+			[],
+			async (diskRaw) => {
+				const diskRecords = Array.isArray(diskRaw)
+					? diskRaw.map(parseCheckInRecord).filter((r): r is CheckInRecord => r !== undefined)
+					: [];
+				[finalOccurrences, finalJobs] = await Promise.all([
+					this.listOccurrenceRecordsAsync(),
+					this.jobStore.listAsync(),
+				]);
+				finalPlan = this.buildTodayPlan(now, finalOccurrences, finalJobs);
+				finalResult = this.reconcileCheckInRecords(now, finalPlan, diskRecords);
+				return finalResult.changed ? finalResult.records : diskRecords;
+			},
+			{ shouldWrite: () => finalResult.changed },
+		);
+		return this.buildCheckInStatus(finalPlan, finalResult, finalJobs, finalOccurrences);
 	}
 
 	isCheckedInToday(now: Date = new Date()): boolean {

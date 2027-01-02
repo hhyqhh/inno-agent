@@ -149,14 +149,20 @@ export class L2IndexStore {
 			l2SqliteModuleUnavailable = true;
 			return null;
 		}
+		let db: SqliteDatabase | null = null;
 		try {
 			await mkdir(l2DataDir, { recursive: true });
-			const db = new DatabaseSync(join(l2DataDir, "index.db"));
+			db = new DatabaseSync(join(l2DataDir, "index.db"));
 			// Set busy_timeout BEFORE journal_mode=WAL so concurrent openers wait
 			// instead of failing immediately with SQLITE_BUSY during WAL handshake.
 			db.exec("PRAGMA busy_timeout = 5000; PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA temp_store = MEMORY; PRAGMA cache_size = -16000; PRAGMA foreign_keys = ON;");
 			return new L2IndexStore(db);
 		} catch (err) {
+			try {
+				db?.close();
+			} catch {
+				// Avoid masking the open failure when closing a corrupt handle.
+			}
 			logger.warn({ err }, `[L2] failed to open sqlite index: ${err instanceof Error ? err.message : String(err)}`);
 			return null;
 		}
@@ -201,36 +207,38 @@ export class L2IndexStore {
 		}
 	}
 
-	/** Insert or replace a page and its FTS row. */
+	/** Insert or replace a page and its FTS row atomically. */
 	upsertPage(doc: L2PageDoc): void {
 		this._revision += 1;
-		const existing = this.db
-			.prepare("SELECT rowid FROM pages WHERE path = ?")
-			.get(doc.path) as { rowid?: number } | undefined;
+		this.runInTransaction(() => {
+			const existing = this.db
+				.prepare("SELECT rowid FROM pages WHERE path = ?")
+				.get(doc.path) as { rowid?: number } | undefined;
 
-		const tokens = segmentForFts([doc.title, doc.tags.join(" "), doc.body].join(" "));
-		const tagsJson = JSON.stringify(doc.tags);
-		const idsJson = JSON.stringify(doc.sourceIds);
-		const now = Date.now();
+			const tokens = segmentForFts([doc.title, doc.tags.join(" "), doc.body].join(" "));
+			const tagsJson = JSON.stringify(doc.tags);
+			const idsJson = JSON.stringify(doc.sourceIds);
+			const now = Date.now();
 
-		if (existing && typeof existing.rowid === "number") {
-			this.db
+			if (existing && typeof existing.rowid === "number") {
+				this.db
+					.prepare(
+						"UPDATE pages SET title=?, type=?, tags=?, source_ids=?, body=?, content_hash=?, mtime_ms=?, updated_at=? WHERE path=?",
+					)
+					.run(doc.title, doc.type, tagsJson, idsJson, doc.body, doc.contentHash, doc.mtimeMs, now, doc.path);
+				this.db.prepare("DELETE FROM pages_fts WHERE rowid = ?").run(existing.rowid);
+				this.db.prepare("INSERT INTO pages_fts(rowid, tokens) VALUES (?, ?)").run(existing.rowid, tokens);
+				return;
+			}
+
+			const info = this.db
 				.prepare(
-					"UPDATE pages SET title=?, type=?, tags=?, source_ids=?, body=?, content_hash=?, mtime_ms=?, updated_at=? WHERE path=?",
+					"INSERT INTO pages(path,title,type,tags,source_ids,body,content_hash,mtime_ms,updated_at) VALUES (?,?,?,?,?,?,?,?,?)",
 				)
-				.run(doc.title, doc.type, tagsJson, idsJson, doc.body, doc.contentHash, doc.mtimeMs, now, doc.path);
-			this.db.prepare("DELETE FROM pages_fts WHERE rowid = ?").run(existing.rowid);
-			this.db.prepare("INSERT INTO pages_fts(rowid, tokens) VALUES (?, ?)").run(existing.rowid, tokens);
-			return;
-		}
-
-		const info = this.db
-			.prepare(
-				"INSERT INTO pages(path,title,type,tags,source_ids,body,content_hash,mtime_ms,updated_at) VALUES (?,?,?,?,?,?,?,?,?)",
-			)
-			.run(doc.path, doc.title, doc.type, tagsJson, idsJson, doc.body, doc.contentHash, doc.mtimeMs, now);
-		const rowid = Number(info.lastInsertRowid);
-		this.db.prepare("INSERT INTO pages_fts(rowid, tokens) VALUES (?, ?)").run(rowid, tokens);
+				.run(doc.path, doc.title, doc.type, tagsJson, idsJson, doc.body, doc.contentHash, doc.mtimeMs, now);
+			const rowid = Number(info.lastInsertRowid);
+			this.db.prepare("INSERT INTO pages_fts(rowid, tokens) VALUES (?, ?)").run(rowid, tokens);
+		});
 	}
 
 	/** Insert many pages inside a single transaction. */

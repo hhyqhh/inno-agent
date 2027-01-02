@@ -3,7 +3,7 @@ import { basename } from "node:path";
 import { StringEnum } from "@earendil-works/pi-ai";
 import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { opt, str } from "@earendil-works/pi-schema";
-import { ChannelRegistry, FileSendNotSupportedError } from "./channel.js";
+import { ChannelRegistry, FileSendNotSupportedError, type OutboundTargetAuthorizer } from "./channel.js";
 import type { ChannelName } from "./types.js";
 import type { StateDb } from "../storage/state-db.js";
 import type { WorkspaceRegistry } from "../workspace/workspace-registry.js";
@@ -116,6 +116,8 @@ export interface ChannelToolsDeps {
 	recordChannelInteraction?: (channel: ChannelName) => void;
 	/** Optional durable outbox preventing duplicate sends for replayed toolCallIds. */
 	outbox?: ChannelOutboxStore;
+	/** Optional interactive approval callback for explicit chatIds outside the verified allowlist. */
+	authorizeOutboundTarget?: OutboundTargetAuthorizer;
 }
 
 /**
@@ -242,8 +244,9 @@ export function createChannelTools(deps: ChannelToolsDeps): ToolDefinition[] {
 				};
 			}
 
-			// Resolve the push target.
-			const chatId = params.chatId?.trim()
+			// Resolve the push target and guard explicit overrides outside the verified inbound allowlist.
+			const explicitChatId = params.chatId?.trim();
+			const chatId = explicitChatId
 				|| deps.channelRegistry.getDefaultTarget(channelName)?.chatId;
 			if (!chatId) {
 				return {
@@ -253,6 +256,20 @@ export function createChannelTools(deps: ChannelToolsDeps): ToolDefinition[] {
 					}],
 					details: { error: "no_target", channel: channelName } as Record<string, unknown>,
 				};
+			}
+			if (explicitChatId && !deps.channelRegistry.isAuthorizedTarget(channelName, explicitChatId)) {
+				const approval = deps.authorizeOutboundTarget
+					? await deps.authorizeOutboundTarget({ toolName: "send_file_to_channel", channel: channelName, chatId: explicitChatId })
+					: { allowed: false, reason: "该 chatId 不在已验证的历史入站会话白名单中，且当前会话不支持交互审批。" };
+				if (!approval.allowed) {
+					return {
+						content: [{
+							type: "text" as const,
+							text: approval.reason || `目标会话「${explicitChatId}」不在「${channelName}」已授权白名单内，已拒绝发送文件。请先从该会话发送一条消息以完成授权，或在 Web 会话中审批。`,
+						}],
+						details: { error: "unauthorized_target", channel: channelName, chatId: explicitChatId } as Record<string, unknown>,
+					};
+				}
 			}
 
 			// Resolve and validate the file path within the workspace (including symlink containment).

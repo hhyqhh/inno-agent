@@ -326,4 +326,62 @@ describe.skipIf(!nodeSqliteFts5Available())("L3 store + recall (node:sqlite + FT
 			spy.mockRestore();
 		}
 	});
+
+	it("closes the raw SQLite handle when opening a corrupt memory database fails", async () => {
+		const corruptDir = mkdtempSync(join(tmpdir(), "inno-l3-corrupt-"));
+		writeFileSync(join(corruptDir, "memory.db"), "NOT_A_SQLITE_DB");
+		const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite") as {
+			DatabaseSync: { prototype: { close: () => void } };
+		};
+		const closeSpy = vi.spyOn(DatabaseSync.prototype, "close");
+		try {
+			await expect(openL3Store(corruptDir)).resolves.toBeNull();
+			expect(closeSpy).toHaveBeenCalledTimes(1);
+		} finally {
+			closeSpy.mockRestore();
+			rmSync(corruptDir, { recursive: true, force: true });
+		}
+	});
+
+	it("reindexes fully and drops abandoned chunks on an unmarked PI-native branch", async () => {
+		const path = writeSession("native-branch.jsonl", [
+			{ type: "session", version: 3, id: "s1", timestamp: "2026-08-01T10:00:00Z", cwd: sessionDir },
+			{ ...messageEvent("user", "question root"), id: "e1", parentId: null },
+			{ ...messageEvent("assistant", "answer root", "stop"), id: "e2", parentId: "e1" },
+			{ ...messageEvent("user", "abandoned oldbranchxyz"), id: "e3", parentId: "e2" },
+			{ ...messageEvent("assistant", "abandoned oldbranchxyz", "stop"), id: "e4", parentId: "e3" },
+		]);
+		await indexSession(store!, path);
+		expect(store!.searchLexical("oldbranchxyz")).toHaveLength(2);
+
+		writeFileSync(
+			path,
+			[
+				{ type: "session", version: 3, id: "s1", timestamp: "2026-08-01T10:00:00Z", cwd: sessionDir },
+				{ ...messageEvent("user", "question root"), id: "e1", parentId: null },
+				{ ...messageEvent("assistant", "answer root", "stop"), id: "e2", parentId: "e1" },
+				{ ...messageEvent("user", "abandoned oldbranchxyz"), id: "e3", parentId: "e2" },
+				{ ...messageEvent("assistant", "abandoned oldbranchxyz", "stop"), id: "e4", parentId: "e3" },
+				{ ...messageEvent("user", "chosen newbranchabc"), id: "e5", parentId: "e2" },
+				{ ...messageEvent("assistant", "chosen newbranchabc", "stop"), id: "e6", parentId: "e5" },
+			].map((l) => JSON.stringify(l)).join("\n") + "\n",
+			"utf-8",
+		);
+		await indexSession(store!, path);
+		expect(store!.searchLexical("oldbranchxyz")).toHaveLength(0);
+		expect(store!.searchLexical("newbranchabc")).toHaveLength(2);
+	});
+
+	it("preserves the original error when SQLite auto-rolls back inside replaceSessionAtomic", () => {
+		const rawDb = (store as unknown as { db: { exec: (sql: string) => void } }).db;
+		rawDb.exec("CREATE TRIGGER auto_rb BEFORE INSERT ON chunks BEGIN SELECT RAISE(ROLLBACK, 'simulated_auto_rollback'); END;");
+		expect(() => store!.replaceSessionAtomic(
+			"rb.jsonl",
+			[{ id: "rb.jsonl:0", sessionId: "rb.jsonl", role: "user", text: "hello world", ts: 1 }],
+			10,
+			1,
+			3,
+			"e1",
+		)).toThrow("simulated_auto_rollback");
+	});
 });

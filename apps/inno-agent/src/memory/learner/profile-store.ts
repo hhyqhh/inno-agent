@@ -144,10 +144,13 @@ export async function recordEventAndUpdateProfileAsync(
 	dataDir: string,
 	event: LearningEvent,
 ): Promise<LearnerProfile> {
-	const recorded = await recordEventAsync(dataDir, event);
-	if (!recorded) return loadProfileAsync(dataDir);
+	// On a dedupe_key retry after a crash between event append and profile update,
+	// replay the committed event idempotently so profile projection is not skipped forever.
+	const committed = event.dedupe_key
+		? (await recordEventWithSnapshotAsync(dataDir, event)).event
+		: (await recordEventAsync(dataDir, event), event);
 	return updateProfileLockedAsync(dataDir, (profile) =>
-		applyLearningEventToProfile(profile, event) ? profile : null,
+		applyLearningEventToProfile(profile, committed) ? profile : null,
 	);
 }
 

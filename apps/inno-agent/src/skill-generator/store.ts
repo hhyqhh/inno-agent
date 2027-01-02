@@ -1,4 +1,4 @@
-import { constants as FS_CONSTANTS, copyFileSync, existsSync, readFileSync } from "node:fs";
+import { constants as FS_CONSTANTS, copyFileSync, existsSync, readFileSync, unlinkSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { parse as parseYaml } from "yaml";
 import { ensureDir, readJson, writeJson, writeText } from "../storage/file-store.js";
@@ -128,7 +128,19 @@ export function saveGeneratedSkill(input: SaveGeneratedSkillInput): SaveGenerate
 		...(input.feedback?.trim() ? { feedback: input.feedback.trim().slice(0, 2_000) } : {}),
 		...(input.changeSummary?.trim() ? { changeSummary: input.changeSummary.trim().slice(0, 1_000) } : {}),
 	};
+	const metadataPath = contained(input.rootDir, name, "generator.json");
+	const previousContent = exists ? readFileSync(filePath, "utf-8") : null;
 	writeText(filePath, content);
-	writeJson(contained(input.rootDir, name, "generator.json"), metadata);
+	try {
+		writeJson(metadataPath, metadata);
+	} catch (err) {
+		try {
+			if (previousContent !== null) writeText(filePath, previousContent);
+			else unlinkSync(filePath);
+		} catch {
+			// Best-effort rollback so the original metadata write failure surfaces.
+		}
+		throw err;
+	}
 	return { name, filePath, version, backupPath, metadata };
 }

@@ -13,7 +13,7 @@ describe("ModelRuntimeProvider (standalone & attached)", () => {
 	afterEach(async () => {
 		vi.unstubAllGlobals();
 		for (const dir of tempDirs.splice(0)) {
-			await rm(dir, { recursive: true, force: true });
+			await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 });
 		}
 	});
 
@@ -76,7 +76,11 @@ describe("ModelRuntimeProvider (standalone & attached)", () => {
 				headers: { "Content-Type": "text/event-stream" },
 			});
 		});
-		vi.stubGlobal("fetch", fetchStub);
+		vi.stubGlobal("fetch", async (input: unknown, init?: RequestInit) => {
+			// Model catalog discovery shares global fetch; keep its GETs out of completion assertions.
+			if (!init?.body) return new Response("not found", { status: 404 });
+			return fetchStub(input, init);
+		});
 
 		const provider = new ModelRuntimeProvider();
 		const config = normalizeConfig({

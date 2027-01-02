@@ -32,7 +32,11 @@ async function startSession(baseUrl: string, defaultThinking: boolean, model: Pa
 			headers: { "Content-Type": "text/event-stream" },
 		});
 	});
-	vi.stubGlobal("fetch", fetchStub);
+	vi.stubGlobal("fetch", async (input: unknown, init?: RequestInit) => {
+		// Model catalog discovery shares global fetch; keep its GETs out of completion assertions.
+		if (!init?.body) return new Response("not found", { status: 404 });
+		return fetchStub(input, init);
+	});
 	const session = await initSession(normalizeConfig({
 		providers: {
 			fixture: {
@@ -49,7 +53,7 @@ async function startSession(baseUrl: string, defaultThinking: boolean, model: Pa
 		session.dispose();
 		vi.unstubAllGlobals();
 		vi.unstubAllEnvs();
-		await rm(home, { recursive: true, force: true });
+		await rm(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 });
 	};
 	return { session, fetchStub, sentPayload, cleanup };
 }

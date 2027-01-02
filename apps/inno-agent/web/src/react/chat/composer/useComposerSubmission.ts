@@ -80,24 +80,23 @@ export function useComposerSubmission({
 	const draftRef = runtime.draftRef;
 	const editTargetRef = runtime.editTargetRef;
 
-	const followUpItems = useChatStore((s) => s.getFollowUps(currentSessionId));
-	const followUpPaused = useChatStore((s) => s.isFollowUpPaused(currentSessionId));
-
 	const clearComposerInput = useCallback(() => {
 		// Return failed uploads from live SmartInput slots before clearing them.
 		engineRef.current?.postSendCleanup();
 		runtime.draftRef.current = "";
-		runtime.pasteBlocks = [];
+		// Publish the cleared draft and remaining failed files together. The
+		// runtime listener measures the input once when the reset epoch changes.
+		if (runtime.pasteBlocks.length) runtime.pasteBlocks = [];
+		if (runtime.inlineImages.length) runtime.inlineImages = [];
+		if (runtime.uploads.length) runtime.uploads = runtime.uploads.filter((entry) => entry.status === "failed");
 		runtime.stashedSlotsRef.current = [];
 		runtime.draftResetEpoch += 1;
 		if (inputRef.current) inputRef.current.value = "";
 		// Repaint the mirror only after clearing ta.value so same-session clears
 		// never leave residual text or raw PUA slot tokens in the overlay.
 		engineRef.current?.syncNow();
-		setInlineImages([]);
 		notifyRuntime(runtime);
-		resizeInput();
-	}, [engineRef, inputRef, resizeInput, runtime, setInlineImages]);
+	}, [engineRef, inputRef, runtime]);
 
 	const handleEditFollowUp = useCallback((id: string) => {
 		if (!currentSessionId) return;
@@ -323,7 +322,6 @@ export function useComposerSubmission({
 				const ok = await useChatStore.getState().steerCurrentTurn(messageContent, imagesForSteer, attachments);
 				if (ok) {
 					clearComposerInput();
-					setUploads((current) => current.filter((entry) => entry.status === "failed"));
 					if (skippedTotal > 0) {
 						showSmartToast(t("chat.smartInput.uploadSkippedCount", "有 {{count}} 个文件未上传成功，未随消息发送，已回到附件栏可重试", { count: skippedTotal }), true);
 					} else {
@@ -343,7 +341,6 @@ export function useComposerSubmission({
 					});
 					if (queued) {
 						clearComposerInput();
-						setUploads((current) => current.filter((entry) => entry.status === "failed"));
 						showSmartToast(t("chat.followUp.steerFallbackQueued", "当前暂不可直接插话，已自动加入追问队列"));
 					}
 				}
@@ -353,7 +350,7 @@ export function useComposerSubmission({
 				setIsUploading(false);
 			}
 		})();
-	}, [chatIsSending, isWelcome, currentSessionId, isUploading, engineRef, inputRef, draftRef, pasteBlocks, uploads, inlineImages, uploadWorkspaceId, prepareOutgoingAttachments, clearComposerInput, setUploads, setIsUploading, showSmartToast, onWsError, t]);
+	}, [chatIsSending, isWelcome, currentSessionId, isUploading, engineRef, inputRef, draftRef, pasteBlocks, uploads, inlineImages, uploadWorkspaceId, prepareOutgoingAttachments, clearComposerInput, setIsUploading, showSmartToast, onWsError, t]);
 
 	const handleSend = useCallback(() => {
 		const engine = engineRef.current;
@@ -409,7 +406,6 @@ export function useComposerSubmission({
 						return;
 					}
 					clearComposerInput();
-					setUploads((current) => current.filter((entry) => entry.status === "failed"));
 					if (skippedTotal > 0) {
 						showSmartToast(t("chat.smartInput.uploadSkippedCount", "有 {{count}} 个文件未上传成功，未随消息发送，已回到附件栏可重试", { count: skippedTotal }), true);
 					}
@@ -589,8 +585,6 @@ export function useComposerSubmission({
 	}, [allowAgentCommands, allowMcpKeywords, currentSessionId, draftRef, editTargetRef, engineRef, inputRef, isUploadingRef, setComposerText, setInlineImages, setPasteBlocks, setUploads, showSmartToast, smartInputEnabled, t]);
 
 	return {
-		followUpItems,
-		followUpPaused,
 		clearComposerInput,
 		handleEditFollowUp,
 		handleRemoveFollowUp,

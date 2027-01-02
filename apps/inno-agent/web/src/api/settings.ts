@@ -1,5 +1,5 @@
 import { apiFetch } from "./client.js";
-import type { AppUpdateState, InnoSettings, InnoThinkingLevel, SmartInputSettings, UpsertProviderRequest, ChannelsSettingsPayload, WindowCloseBehavior, NarrowWindowPanelMode, UiScale, ReduceMotionPreference, TaskProcessDisplay, InteractionBehavior, SendKeyBehavior, MaxConcurrentSessions, WebAccessSettings, WebAccessSettingsPayload, PermissionPolicyMode, SmartCompactSettingsPatch, LiteratureReviewSettings, LiteratureReviewSettingsPatch, LiteratureReviewProbeResult } from "../types/settings.js";
+import type { AppUpdateState, InnoSettings, InnoThinkingLevel, PromptAssistSettings, SmartInputSettings, UpsertProviderRequest, ChannelsSettingsPayload, WindowCloseBehavior, NarrowWindowPanelMode, UiScale, ReduceMotionPreference, TaskProcessDisplay, InteractionBehavior, SendKeyBehavior, MaxConcurrentSessions, WebAccessSettings, WebAccessSettingsPayload, PermissionPolicyMode, SmartCompactSettingsPatch, LiteratureReviewSettings, LiteratureReviewSettingsPatch, LiteratureReviewProbeResult } from "../types/settings.js";
 
 export async function getSettings(): Promise<InnoSettings> {
 	return apiFetch<InnoSettings>("/api/settings");
@@ -154,6 +154,13 @@ export async function probeLiteratureReviewSettings(patch: LiteratureReviewSetti
 
 export async function saveSmartInputSettings(payload: SmartInputSettings): Promise<InnoSettings> {
 	return apiFetch<InnoSettings>("/api/settings/smart-input", {
+		method: "PUT",
+		body: JSON.stringify(payload),
+	});
+}
+
+export async function savePromptAssistSettings(payload: PromptAssistSettings): Promise<InnoSettings> {
+	return apiFetch<InnoSettings>("/api/settings/prompt-assist", {
 		method: "PUT",
 		body: JSON.stringify(payload),
 	});

@@ -28,6 +28,7 @@ function setupSubmission(options: {
 	uploadWorkspaceId?: string | null;
 }) {
 	const runtime = createComposerRuntime("session:s1");
+	runtime.uploads = options.uploads;
 	const setUploads = vi.fn();
 	const setIsUploading = vi.fn();
 	const showSmartToast = vi.fn();
@@ -64,10 +65,24 @@ function setupSubmission(options: {
 		}),
 	);
 
-	return { result, setUploads, setIsUploading, showSmartToast, onWsError };
+	return { result, runtime, setUploads, setIsUploading, showSmartToast, onWsError };
 }
 
 describe("useComposerSubmission attachment workspace behavior", () => {
+	it("does not rerender the composer submission hook on queue-only changes", () => {
+		const { result } = setupSubmission({ uploads: [], chatIsSending: true });
+		const before = result.current;
+		const previous = useChatStore.getState().followUpQueues;
+		try {
+			act(() => useChatStore.setState({
+				followUpQueues: new Map([["s1", [{ id: "queued", sessionId: "s1", prompt: "下一条", createdAt: 1 }]]]),
+			}));
+			expect(result.current === before).toBe(true);
+		} finally {
+			act(() => useChatStore.setState({ followUpQueues: previous }));
+		}
+	});
+
 	const originalInnerWidth = window.innerWidth;
 	const originalSend = useChatStore.getState().send;
 	const originalDismissQuestion = useChatStore.getState().dismissQuestion;
@@ -178,6 +193,28 @@ describe("useComposerSubmission attachment workspace behavior", () => {
 		expect(mocks.uploadWorkspaceFileWithProgress).toHaveBeenCalledOnce();
 		expect(setActiveWorkspaceSpy).toHaveBeenCalledWith("ws-teaching");
 		expect(useAppStore.getState().workspaceMode).toBe("collapsed");
+	});
+
+	it.each(["handleSend", "handleSteerFromComposer"] as const)("publishes the complete draft reset once after %s", async (submit) => {
+		const failed = { ...localPendingUpload(new File(["retry"], "retry.md")), status: "failed" as const };
+		const { result, runtime } = setupSubmission({ uploads: [workspacePendingUpload("sent.md"), failed], chatIsSending: true });
+		const snapshots: string[][] = [];
+		runtime.listeners.add(() => snapshots.push(runtime.uploads.map((item) => item.path)));
+		await act(async () => { result.current[submit](); });
+		expect(snapshots).toEqual([[failed.path]]);
+	});
+
+	it("keeps the draft and attachments when steering and the queue fallback both fail", async () => {
+		steerCurrentTurnSpy.mockResolvedValue(false);
+		enqueueFollowUpSpy.mockReturnValue(null);
+		const uploads = [workspacePendingUpload("retry.md")];
+		const { result, runtime } = setupSubmission({ uploads, chatIsSending: true });
+		runtime.draftRef.current = "保留草稿";
+		await act(async () => { result.current.handleSteerFromComposer(); });
+		expect(enqueueFollowUpSpy).toHaveBeenCalledOnce();
+		expect(runtime.draftRef.current).toBe("保留草稿");
+		expect(runtime.uploads).toBe(uploads);
+		expect(runtime.draftResetEpoch).toBe(0);
 	});
 
 	it("keeps the right workspace panel collapsed when queueing an attachment follow-up during streaming", async () => {

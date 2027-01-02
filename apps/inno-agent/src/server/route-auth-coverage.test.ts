@@ -97,6 +97,7 @@ function createStubRouteContexts(overrides?: {
 		jobs: {} as never,
 		plugins: {} as never,
 		btw: {} as never,
+		promptAssist: {} as never,
 		chat: {} as never,
 		skills: {} as never,
 		wiki: {} as never,

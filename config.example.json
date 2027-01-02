@@ -57,6 +57,10 @@
 		"l2Enabled": true,
 		"l3Enabled": true
 	},
+	"promptAssist": {
+		"predictEnabled": true,
+		"optimizeEnabled": true
+	},
 	"mcp": {
 		"enabled": false
 	},

@@ -3,7 +3,7 @@ import {
 	type AgentSessionRuntime,
 	type ModelRuntime,
 } from "@earendil-works/pi-coding-agent";
-import { getSupportedThinkingLevels } from "@earendil-works/pi-ai";
+import { clampThinkingLevel, getSupportedThinkingLevels } from "@earendil-works/pi-ai";
 import type { AssistantMessage, Model, ModelThinkingLevel, UserMessage } from "@earendil-works/pi-ai";
 import { complete, completeSimple, stream, streamSimple } from "@earendil-works/pi-ai/compat";
 import { resolveModelRoute, type InnoConfig } from "../config.js";
@@ -53,6 +53,8 @@ export interface SideQuestionInput {
 	signal?: AbortSignal;
 	modelOverride?: { provider: string; id: string };
 	thinkingLevelOverride?: ModelThinkingLevel;
+	/** Optional automatic thinking mode when `thinkingLevelOverride` is unset (`"lowest"` picks the model's lowest supported level). */
+	thinkingMode?: SideThinking;
 	systemPromptOverride?: string;
 }
 
@@ -135,10 +137,18 @@ function buildSideQuestionPayload(
 	});
 
 	// The side answer is conversation content, so it runs at the chat level
-	// unless this btw tab explicitly picked its own local thinking level.
-	const chatLevel = input.thinkingLevelOverride !== undefined
-		? input.thinkingLevelOverride
-		: resolveChatThinkingLevel(config ?? { providers: {} }, model);
+	// unless the caller explicitly pinned a thinking level or requested lowest effort.
+	const supportedLevels = getSupportedThinkingLevels(model);
+	let chatLevel: ModelThinkingLevel | undefined;
+	if (input.thinkingLevelOverride !== undefined) {
+		chatLevel = supportedLevels.length > 0
+			? clampThinkingLevel(model, input.thinkingLevelOverride)
+			: undefined;
+	} else if (input.thinkingMode === "lowest") {
+		chatLevel = supportedLevels[0];
+	} else {
+		chatLevel = resolveChatThinkingLevel(config ?? { providers: {} }, model);
+	}
 	const context = {
 		systemPrompt: input.systemPromptOverride ?? [
 			"你是学习对话的“旁注问答”通道。学生正在主线学习对话中,临时向你提了一个顺带的问题。",

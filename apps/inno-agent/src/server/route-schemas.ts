@@ -272,6 +272,18 @@ export const BtwBringBackSchema = openObj({
 	answer: opt(str()),
 });
 
+// --- Prompt assist routes ---
+
+export const PromptAssistPredictSchema = openObj({
+	sessionId: opt(str()),
+});
+
+export const PromptAssistOptimizeSchema = openObj({
+	draft: opt(str()),
+	sessionId: opt(nullable(str())),
+	placeholders: opt(arr(str())),
+});
+
 // --- Practice / terminal / wiki routes ---
 
 export const CreateTerminalSessionSchema = openObj({

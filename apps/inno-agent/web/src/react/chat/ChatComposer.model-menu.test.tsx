@@ -59,7 +59,7 @@ describe("ChatComposer portaled model panel", () => {
 	it("keeps the panel open after a pick so the thinking level can follow", () => {
 		const p = props();
 		render(<ChatComposer {...p} />);
-		const option = screen.getByRole("option", { name: "Test model" });
+		const option = screen.getByRole("option", { name: /Test model/ });
 		fireEvent.pointerDown(option);
 		expect(p.onCloseModelPicker).not.toHaveBeenCalled();
 		fireEvent.click(option);
@@ -116,7 +116,7 @@ describe("ChatComposer portaled model panel", () => {
 		const { rerender } = render(<ChatComposer {...p} modelOptions={[]} />);
 		expect(screen.queryByRole("listbox")).toBeNull();
 		rerender(<ChatComposer {...p} chatIsSending />);
-		fireEvent.click(screen.getByRole("option", { name: "Test model" }));
+		fireEvent.click(screen.getByRole("option", { name: /Test model/ }));
 		expect(p.onModelSelect).not.toHaveBeenCalled();
 	});
 });
@@ -210,7 +210,7 @@ describe("ChatComposer thinking-level slider", () => {
 			onModelSelect,
 			modelState: { ...props().modelState, models: [thinkingModel], defaultModel: thinkingModel.id, activeThinkingLevel: "xhigh", isSavingModel: true },
 		}));
-		const option = screen.getByRole("option", { name: "DeepSeek Flash" });
+		const option = screen.getByRole("option", { name: /DeepSeek Flash/ });
 		expect(option.getAttribute("aria-disabled")).toBeNull();
 		fireEvent.click(option);
 		expect(onModelSelect).not.toHaveBeenCalled();

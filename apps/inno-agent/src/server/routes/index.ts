@@ -12,6 +12,7 @@ import { registerMcpRoutes, type McpRouteContext } from "./mcp.js";
 import { registerPluginsRoutes, type PluginsRouteContext } from "./plugins.js";
 import { registerPracticeRoutes, type PracticeRouteContext } from "./practice.js";
 import { registerPresetsRoutes, type PresetsRouteContext } from "./presets.js";
+import { registerPromptAssistRoutes, type PromptAssistRouteContext } from "./prompt-assist.js";
 import { registerSearchRoutes, type SearchRouteContext } from "./search.js";
 import { registerSessionsRoutes, type SessionsRouteContext } from "./sessions.js";
 import { registerSettingsProviderRoutes, type SettingsProvidersDeps } from "./settings-providers.js";
@@ -45,6 +46,7 @@ export interface RouteContexts {
 	jobs: JobsRouteContext;
 	plugins: PluginsRouteContext;
 	btw: BtwRouteContext;
+	promptAssist?: PromptAssistRouteContext;
 	chat: ChatRouteContext;
 	skills: SkillsRouteContext;
 	subagents?: SubagentsRouteContext;
@@ -73,6 +75,13 @@ export function registerRoutes(app: HttpApp, ctx: RouteContexts): void {
 	registerJobsRoutes(app, ctx.jobs);
 	registerPluginsRoutes(app, ctx.plugins);
 	registerBtwRoutes(app, ctx.btw);
+	registerPromptAssistRoutes(app, ctx.promptAssist ?? {
+		configStore: ctx.settings.configStore,
+		paths: ctx.settings.paths,
+		sessionFileFromId: ctx.btw.sessionFileFromId,
+		parseSessionFile: ctx.btw.parseSessionFile,
+		parseSessionFileAsync: ctx.btw.parseSessionFileAsync,
+	});
 	registerChatRoutes(app, ctx.chat);
 	registerChatStreamRoutes(app, ctx.chat);
 	registerSkillsRoutes(app, ctx.skills);

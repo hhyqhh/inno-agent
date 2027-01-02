@@ -11,6 +11,7 @@ import { useTranslation } from "react-i18next";
 import type { InnoModelInfo, InnoThinkingLevel, InteractionBehavior } from "../../types/settings.js";
 import type { PreparedInlineImage, PendingPasteBlock } from "./composer-utils.js";
 import { ModelPicker } from "./ModelPicker.js";
+import { PromptOptimizeIcon, PromptUndoIcon } from "./PromptAssistIcons.js";
 
 interface ChatComposerModelState {
 	models: InnoModelInfo[];
@@ -87,6 +88,18 @@ export interface ChatComposerProps {
 	slashPalette?: ReactNode;
 	/** Full-width composer action menu (`+`, `@`, `$`) rendered above the composer. */
 	actionMenu?: ReactNode;
+	/** Claude Code style empty-box ghost suggestion for the user's likely next input. */
+	ghostSuggestion?: string;
+	/** Show the prompt-optimization button in the composer toolbar. */
+	showOptimizePrompt?: boolean;
+	/** True when the current draft has non-empty user text eligible for optimization. */
+	canOptimizePrompt?: boolean;
+	/** True while a prompt-optimization request is in flight. */
+	isOptimizingPrompt?: boolean;
+	/** True immediately after an optimization replacement until the user edits or undoes. */
+	canUndoOptimizePrompt?: boolean;
+	onOptimizePrompt?: () => void;
+	onUndoOptimizePrompt?: () => void;
 }
 
 export function ChatComposer({
@@ -140,6 +153,13 @@ export function ChatComposer({
 	attachTriggerRef,
 	slashPalette,
 	actionMenu,
+	ghostSuggestion,
+	showOptimizePrompt = false,
+	canOptimizePrompt = false,
+	isOptimizingPrompt = false,
+	canUndoOptimizePrompt = false,
+	onOptimizePrompt,
+	onUndoOptimizePrompt,
 }: ChatComposerProps) {
 	const { t } = useTranslation();
 	const [osFileDragOver, setOsFileDragOver] = useState(false);
@@ -338,6 +358,49 @@ export function ChatComposer({
 	const composerActionClass = conversationMode
 		? "inno-composer-action"
 		: "inno-composer-action border border-inno-border text-inno-text h-8 w-8 min-w-8 min-h-8";
+	const promptAssistVisible = Boolean(
+		showOptimizePrompt
+		&& onOptimizePrompt
+		&& (canOptimizePrompt || isOptimizingPrompt || canUndoOptimizePrompt),
+	);
+	const promptAssistButtonClass =
+		"inno-composer-prompt-assist h-7 w-7 min-h-7 min-w-7 shrink-0 border-0 bg-transparent p-0 text-inno-text-muted shadow-none transition-[background-color,color,transform] duration-[var(--inno-dur-fast)] ease-inno-out enabled:hover:bg-inno-surface-muted/80 enabled:hover:text-inno-text active:enabled:scale-[0.94]";
+	const renderPromptAssistControls = () => (
+		promptAssistVisible ? (
+			<span className="inno-composer-prompt-assist-group inline-flex shrink-0 items-center gap-0.5">
+				{canUndoOptimizePrompt && onUndoOptimizePrompt ? (
+					<IconButton
+						variant="ghost"
+						size="sm"
+						shape="pill"
+						className={promptAssistButtonClass}
+						title={t("chat.promptAssist.undoOptimize", "撤回提示词优化")}
+						aria-label={t("chat.promptAssist.undoOptimize", "撤回提示词优化")}
+						disabled={isOptimizingPrompt || isUploading}
+						onClick={onUndoOptimizePrompt}
+					>
+						<PromptUndoIcon size={15} />
+					</IconButton>
+				) : null}
+				<IconButton
+					variant="ghost"
+					size="sm"
+					shape="pill"
+					className={promptAssistButtonClass}
+					title={isOptimizingPrompt
+						? t("chat.promptAssist.cancelOptimize", "取消优化")
+						: t("chat.promptAssist.optimize", "优化提示词")}
+					aria-label={isOptimizingPrompt
+						? t("chat.promptAssist.cancelOptimize", "取消优化")
+						: t("chat.promptAssist.optimize", "优化提示词")}
+					disabled={(!canOptimizePrompt && !isOptimizingPrompt) || isUploading}
+					onClick={onOptimizePrompt}
+				>
+					{isOptimizingPrompt ? <Spinner size={15} /> : <PromptOptimizeIcon size={18} />}
+				</IconButton>
+			</span>
+		) : null
+	);
 	// Soft keyboards have no Shift+Enter, so touch users get an explicit
 	// newline button (hidden on fine-pointer devices via pointer: coarse CSS).
 	const insertNewline = () => {
@@ -370,12 +433,23 @@ export function ChatComposer({
 				{renderComposerAttachments()}
 				<div className={`inno-smart-wrap ${smartInputEnabled ? "is-active" : ""}`}>
 					{smartInputEnabled ? <div ref={mirrorRef} className="inno-smart-mirror" aria-hidden="true" /> : null}
+					{ghostSuggestion ? (
+						<div
+							aria-hidden="true"
+							className={`inno-ghost-suggestion pointer-events-none absolute inset-0 z-[1] select-none overflow-hidden whitespace-pre-wrap break-words text-[var(--inno-text-subtle)] ${conversationMode ? "px-2 py-2 text-sm leading-5" : "px-1.5 py-1.5 text-base leading-[1.6] @max-[620px]/welcome:text-sm"}`}
+						>
+							<span>{ghostSuggestion}</span>
+							<kbd className="ml-1.5 inline-flex items-center rounded border border-inno-border bg-inno-surface-muted/80 px-1 py-0 align-baseline font-sans text-[10px] font-medium leading-[15px] text-inno-text-subtle">
+								Tab
+							</kbd>
+						</div>
+					) : null}
 					<textarea
 						ref={inputRef}
 						id="chat-input"
 						defaultValue={defaultValue}
 						className={`inno-composer-textarea block max-h-none w-full flex-none resize-none overflow-hidden rounded-none border-0 bg-transparent align-top text-[var(--inno-text)] shadow-none outline-none placeholder:text-[var(--inno-text-subtle)] focus:border-0 focus:shadow-none focus:outline-none focus-visible:border-0 focus-visible:shadow-none focus-visible:outline-none disabled:opacity-60 ${conversationMode ? "min-h-16 px-2 py-2 text-sm leading-5" : "min-h-[clamp(64px,10.4vh,94px)] px-1.5 py-1.5 text-base leading-[1.6] @max-[620px]/welcome:text-sm"}`}
-						placeholder={placeholder}
+						placeholder={ghostSuggestion ? "" : placeholder}
 						rows={2}
 						spellCheck={!smartInputEnabled}
 						onKeyDown={onKeyDown}
@@ -396,6 +470,7 @@ export function ChatComposer({
 								{workspaceControl}
 								{permissionControl}
 								<span className="min-w-0 flex-1" aria-hidden="true" />
+								{renderPromptAssistControls()}
 								{renderModelPicker()}
 							</div>
 						)}
@@ -413,6 +488,7 @@ export function ChatComposer({
 						>
 							<CornerDownLeft size={16} />
 						</IconButton>
+						{conversationMode ? renderPromptAssistControls() : null}
 						{conversationMode ? contextUsageControl : null}
 						{conversationMode ? renderModelPicker() : null}
 						{chatIsSending ? (

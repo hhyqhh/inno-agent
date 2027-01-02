@@ -459,7 +459,7 @@ export function SmartInputContent() {
 		<>
 			<SettingsCard divided>
 				<SettingsRow
-					label={<span className="inline-flex items-center gap-1.5">{t("settings.smartInput.master", "便捷输入")} <span className="inno-smart-beta inno-smart-beta--settings ml-1.5 inline-flex select-none items-center rounded-full bg-[color-mix(in_srgb,var(--inno-accent)_9%,transparent)] px-[7px] py-0.5 align-[0.14em] text-inno-2xs font-semibold leading-none tracking-[0.04em] text-inno-accent uppercase -translate-y-[1.5px]">Beta</span></span>}
+					label={t("settings.smartInput.master", "便捷输入")}
 					description={t("settings.smartInput.masterDesc", "开启后输入 pdf / word 等关键词出现红色下划线，点击或拖入文件转为气泡")}
 					control={<Switch checked={draft.enabled} disabled={state.isSaving} onChange={(value) => patchConfig({ enabled: value })} />}
 				/>
@@ -533,7 +533,7 @@ export function SmartInputSettings() {
 	const { t } = useTranslation();
 	return (
 		<SettingsSection
-			title={<span className="inline-flex items-center gap-1.5">{t("settings.smartInput.title", "便捷输入")} <span className="inno-smart-beta inno-smart-beta--settings ml-1.5 inline-flex select-none items-center rounded-full bg-[color-mix(in_srgb,var(--inno-accent)_9%,transparent)] px-[7px] py-0.5 align-[0.14em] text-inno-2xs font-semibold leading-none tracking-[0.04em] text-inno-accent uppercase -translate-y-[1.5px]">Beta</span></span>}
+			title={t("settings.smartInput.title", "便捷输入")}
 			description={t("settings.smartInput.desc", "在输入框输入关键词即可转为文件气泡，把文件明确绑定到指代词")}
 		>
 			<SmartInputContent />

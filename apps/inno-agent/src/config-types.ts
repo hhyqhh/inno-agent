@@ -91,6 +91,26 @@ export interface InnoSmartInputConfig {
 	rules: InnoSmartInputRule[];
 }
 
+/**
+ * Prompt Assist (输入辅助): next-input prediction (Claude Code style empty-box
+ * ghost text) and one-click prompt optimization in the composer toolbar.
+ * Both default ON; only an explicit `false` opts out.
+ */
+export interface InnoPromptAssistConfig {
+	/** Predict the user's likely next message as empty-box ghost text. Default true. */
+	predictEnabled: boolean;
+	/** Explicit model for prediction; unset falls back to modelRouting.fastSide -> active chat model. */
+	predictModel?: ModelRouteRef;
+	/** Explicit thinking level for prediction; unset uses the target model's lowest supported level. */
+	predictThinkingLevel?: ModelThinkingLevel;
+	/** Show the prompt-optimization button in the composer toolbar. Default true. */
+	optimizeEnabled: boolean;
+	/** Explicit model for prompt optimization; unset falls back to the active chat model. */
+	optimizeModel?: ModelRouteRef;
+	/** Explicit thinking level for optimization; unset follows the target model's default chat level. */
+	optimizeThinkingLevel?: ModelThinkingLevel;
+}
+
 /** Default keyword rules — common document nouns mapped to real extensions. */
 export const DEFAULT_SMART_INPUT_RULES: InnoSmartInputRule[] = [
 	{ id: "smart-rule-pdf", isPreset: true, keyword: "pdf", extensions: [".pdf"], allExtensions: false, excludeExtensions: [], enabled: true },
@@ -340,6 +360,7 @@ export interface InnoConfig {
 	subagents?: InnoSubagentsConfig;
 	memory?: InnoMemoryConfig;
 	smartInput?: InnoSmartInputConfig;
+	promptAssist?: InnoPromptAssistConfig;
 	mcp?: InnoMcpConfig;
 	ui?: InnoUiConfig;
 	/** Max concurrent chat sessions in worker-pool mode (1, 3, 5, or "unlimited"; default 3). */

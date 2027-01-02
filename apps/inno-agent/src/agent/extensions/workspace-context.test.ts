@@ -181,6 +181,7 @@ describe("workspace-context prefix-cache ordering", () => {
 
 		const defaultOut = await handlers[0]({ type: "before_agent_start", prompt: "hi", systemPrompt: "<base>" }, hookCtx);
 		expect(defaultOut.systemPrompt).toContain(INNO_SYSTEM_PROMPT);
+		expect(defaultOut.systemPrompt).toContain("```svg");
 		expect(defaultOut.systemPrompt).toContain("区分讨论与执行");
 		expect(defaultOut.systemPrompt).toContain("优先使用 read / grep / find / ls");
 		expect(defaultOut.systemPrompt).toContain("不要忙等轮询或 sleep");

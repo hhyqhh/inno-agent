@@ -244,7 +244,14 @@
 		"recent": "最近文件",
 		"fileCount": "{{count}} 个文件",
 		"fileType": "文件类型",
-		"types": { "all": "全部", "doc": "文档", "ppt": "演示", "xls": "表格", "image": "图片", "code": "代码" },
+		"types": {
+			"all": "全部",
+			"doc": "文档",
+			"ppt": "演示",
+			"xls": "表格",
+			"image": "图片",
+			"code": "代码"
+		},
 		"newFolder": "新建文件夹",
 		"folderNameLabel": "文件夹名称",
 		"folderNamePlaceholder": "输入文件夹名称…",
@@ -2136,21 +2143,21 @@
 		"loaded": "已载入"
 	},
 	"settings": {
-    "thinking": {
-      "level": "思考强度（可选）",
-      "default": "默认（保留原有行为）",
-      "hint": "需先勾选“支持推理”。选项来自模型能力表，只列出该模型支持的档位；不在能力表里的模型显示通用档位，可用值取决于模型、提供方和 API 类型。这里是该模型的默认档位：对话没有单独设置时沿用，后台任务（选技能、知识库）也用它。部分模型不支持调节强度，或不允许关闭推理。",
-      "levels": {
-        "off": "关闭",
-        "on": "开启",
-        "minimal": "最低",
-        "low": "低",
-        "medium": "中",
-        "high": "高",
-        "xhigh": "超高",
-        "max": "最高"
-      }
-    },
+		"thinking": {
+			"level": "思考强度（可选）",
+			"default": "默认（保留原有行为）",
+			"hint": "需先勾选“支持推理”。选项来自模型能力表，只列出该模型支持的档位；不在能力表里的模型显示通用档位，可用值取决于模型、提供方和 API 类型。这里是该模型的默认档位：对话没有单独设置时沿用，后台任务（选技能、知识库）也用它。部分模型不支持调节强度，或不允许关闭推理。",
+			"levels": {
+				"off": "关闭",
+				"on": "开启",
+				"minimal": "最低",
+				"low": "低",
+				"medium": "中",
+				"high": "高",
+				"xhigh": "超高",
+				"max": "最高"
+			}
+		},
 		"title": "设置",
 		"aboutApp": "开发与诊断",
 		"aboutOverview": "运行概览",
@@ -2892,6 +2899,29 @@
 			"devSkipTitle": "开发者模式：不检查更新",
 			"devSkipDesc": "本地开发调试时开启此选项，将跳过所有远程版本检查请求"
 		},
+		"promptAssist": {
+			"title": "输入辅助",
+			"desc": "配置下一次输入预测与提示词优化按钮所使用的模型与思考强度",
+			"predictTitle": "预测下一次输入",
+			"predictDesc": "助手回复结束后，输入框为空时以灰字预测你的下一句话，按 Tab 或 → 采纳",
+			"predictModelTitle": "预测模型",
+			"predictModelDesc": "建议使用低延迟、低成本的轻量模型；留空将优先使用快模型路由并回退到当前对话模型",
+			"predictModelDefault": "跟随默认（快模型 / 当前对话模型）",
+			"predictModelDefaultFastSide": "跟随默认（快模型 {{model}}）",
+			"predictThinkingTitle": "预测思考强度",
+			"predictThinkingDesc": "默认采用最低思考强度以保证响应速度，也可按需自定义",
+			"predictThinkingAuto": "自动（最低强度）",
+			"optimizeTitle": "提示词优化按钮",
+			"optimizeDesc": "在输入框工具栏显示优化按钮，点击可将当前草稿原地改写得更清晰，并支持一键撤回",
+			"optimizeModelTitle": "优化模型",
+			"optimizeModelDesc": "点击优化按钮时使用的模型；留空将使用当前对话模型",
+			"optimizeModelDefault": "跟随当前对话模型",
+			"optimizeThinkingTitle": "优化思考强度",
+			"optimizeThinkingDesc": "默认跟随模型设置，也可为提示词优化单独指定思考强度",
+			"optimizeThinkingAuto": "跟随模型默认",
+			"thinkingUnsupported": "当前所选模型不支持调节思考强度",
+			"saveFailed": "保存失败，已恢复上次配置"
+		},
 		"smartInput": {
 			"title": "便捷输入",
 			"desc": "在输入框输入关键词即可转为文件气泡，把文件明确绑定到指代词",
@@ -3531,6 +3561,12 @@
 		},
 		"emptySessionTitle": "此会话暂无消息",
 		"emptySessionHint": "在下方输入消息，开始新的对话。",
+		"promptAssist": {
+			"optimize": "优化提示词",
+			"cancelOptimize": "取消优化",
+			"undoOptimize": "撤回提示词优化",
+			"optimizeFailed": "提示词优化失败，请稍后重试"
+		},
 		"uploadFiles": "上传文件到工作区",
 		"uploadHint": "请先选择已有工作区或开始对话后再上传文件",
 		"uploadTooLarge": "有 {{count}} 个文件超过 {{limit}} 上限，未添加。",

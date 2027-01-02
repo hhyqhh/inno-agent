@@ -22,6 +22,7 @@ import {
 	saveCodemodeReadOnlySettings,
 	saveSmartCompactSettings,
 	saveSmartInputSettings,
+	savePromptAssistSettings,
 	saveMcpSettings,
 	saveCloseBehavior,
 	saveNarrowWindowPanelMode,
@@ -55,6 +56,7 @@ import type {
 	MaxConcurrentSessions,
 	PermissionPolicyMode,
 	InnoSettings,
+	PromptAssistSettings,
 	SmartInputSettings,
 	SmartCompactSettingsPatch,
 	UpsertProviderRequest,
@@ -110,6 +112,7 @@ type SettingsSavingFlag =
 	| "isSavingCodemodeReadOnly"
 	| "isSavingSmartCompact"
 	| "isSavingSmartInput"
+	| "isSavingPromptAssist"
 	| "isSavingMcp"
 	| "isSavingCloseBehavior"
 	| "isSavingNarrowWindowPanelMode"
@@ -141,6 +144,7 @@ export interface SettingsState {
 	isSavingCodemodeReadOnly: boolean;
 	isSavingSmartCompact: boolean;
 	isSavingSmartInput: boolean;
+	isSavingPromptAssist: boolean;
 	isSavingMcp: boolean;
 	isSavingCloseBehavior: boolean;
 	isSavingNarrowWindowPanelMode: boolean;
@@ -172,6 +176,7 @@ export interface SettingsState {
 	savePermissionMode: (mode: PermissionPolicyMode) => Promise<void>;
 	savePermissionSettings: (patch: PermissionSettingsPatch) => Promise<void>;
 	saveSmartInput: (payload: SmartInputSettings) => Promise<void>;
+	savePromptAssist: (payload: PromptAssistSettings) => Promise<void>;
 	saveMcp: (enabled: boolean) => Promise<void>;
 	saveCloseBehavior: (closeBehavior: WindowCloseBehavior) => Promise<void>;
 	saveNarrowWindowPanelMode: (mode: NarrowWindowPanelMode) => Promise<void>;
@@ -232,6 +237,7 @@ export function createSettingsStore() {
 			isSavingCodemodeReadOnly: false,
 			isSavingSmartCompact: false,
 			isSavingSmartInput: false,
+			isSavingPromptAssist: false,
 			isSavingMcp: false,
 			isSavingCloseBehavior: false,
 			isSavingNarrowWindowPanelMode: false,
@@ -401,6 +407,10 @@ export function createSettingsStore() {
 
 			async saveSmartInput(payload: SmartInputSettings): Promise<void> {
 				await runSave("isSavingSmartInput", () => saveSmartInputSettings(payload), "Failed to save smart input settings");
+			},
+
+			async savePromptAssist(payload: PromptAssistSettings): Promise<void> {
+				await runSave("isSavingPromptAssist", () => savePromptAssistSettings(payload), "Failed to save prompt assist settings");
 			},
 
 			async saveMcp(enabled: boolean): Promise<void> {

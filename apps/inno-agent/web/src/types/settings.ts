@@ -234,6 +234,12 @@ export interface InnoSettings {
 	smartCompact?: SmartCompactSettings;
 	literatureReview?: LiteratureReviewSettings;
 	smartInput?: SmartInputSettings;
+	promptAssist?: PromptAssistSettings;
+	modelRouting?: {
+		fastSide?: ModelRouteRef;
+		compaction?: ModelRouteRef;
+		memory?: ModelRouteRef;
+	};
 	mcp?: { enabled: boolean };
 	maxConcurrentSessions?: MaxConcurrentSessions;
 	ui?: {
@@ -310,4 +316,18 @@ export interface SmartInputSettings {
 	allowAgentCommands: boolean;
 	allowMcpKeywords: boolean;
 	rules: SmartInputRule[];
+}
+
+export interface ModelRouteRef {
+	provider: string;
+	model: string;
+}
+
+export interface PromptAssistSettings {
+	predictEnabled: boolean;
+	predictModel?: ModelRouteRef;
+	predictThinkingLevel?: InnoThinkingLevel;
+	optimizeEnabled: boolean;
+	optimizeModel?: ModelRouteRef;
+	optimizeThinkingLevel?: InnoThinkingLevel;
 }

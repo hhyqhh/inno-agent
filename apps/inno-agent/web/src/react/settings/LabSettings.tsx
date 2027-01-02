@@ -4,6 +4,7 @@ import { useShallow } from "zustand/react/shallow";
 import { useSettingsStore } from "../../stores/settings-store.js";
 import { Switch } from "../ui/index.js";
 import { SettingsSection, SettingsGroup, SettingsCard, SettingsRow } from "./primitives.js";
+import { PromptAssistSettingsContent } from "./PromptAssistSettings.js";
 import { SmartInputContent } from "./SmartInputSettings.js";
 
 function AgentCapabilitiesCard() {
@@ -143,6 +144,13 @@ export function LabSettings() {
 		>
 			<SettingsGroup title={t("settings.groups.agentCapabilities", "Agent 能力")}>
 				<AgentCapabilitiesCard />
+			</SettingsGroup>
+
+			<SettingsGroup
+				title={t("settings.promptAssist.title", "输入辅助")}
+				description={t("settings.promptAssist.desc", "配置下一次输入预测与提示词优化按钮所使用的模型与思考强度")}
+			>
+				<PromptAssistSettingsContent />
 			</SettingsGroup>
 
 			<SettingsGroup

@@ -20,9 +20,11 @@ import {
 	isCodemodeReadOnly,
 	isComputerUseEnabled,
 	normalizeContentHubConfig,
+	normalizePromptAssistConfig,
 	normalizeSmartInputConfig,
 	type InnoConfig,
 	type InnoModelConfig,
+	type InnoPromptAssistConfig,
 	type InnoSmartInputConfig,
 	type PermissionPolicyMode,
 } from "../../config.js";
@@ -499,6 +501,13 @@ export function registerSettingsRoutes(app: HttpApp, ctx: SettingsRouteContext) 
 		const body = await parseHonoValidatedBody(c, JsonObjectSchema);
 		const next = normalizeSmartInputConfig(body as Partial<InnoSmartInputConfig>);
 		const updatedConfig = await configStore.mutate((current) => ({ ...current, smartInput: next }));
+		return honoJson(c, 200, await buildSafeSettings(updatedConfig));
+	});
+
+	app.put("/api/settings/prompt-assist", async (c) => {
+		const body = await parseHonoValidatedBody(c, JsonObjectSchema);
+		const next = normalizePromptAssistConfig(body as Partial<InnoPromptAssistConfig>);
+		const updatedConfig = await configStore.mutate((current) => ({ ...current, promptAssist: next }));
 		return honoJson(c, 200, await buildSafeSettings(updatedConfig));
 	});
 

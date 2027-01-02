@@ -8,8 +8,7 @@ import {
 	useMemo,
 	useRef,
 	useState,
-	type ChangeEvent,
-	type ClipboardEvent,
+	type KeyboardEvent as ReactKeyboardEvent,
 	type SetStateAction,
 } from "react";
 import { useTranslation } from "react-i18next";
@@ -22,20 +21,16 @@ import { useSessionsStore } from "../../stores/sessions-store.js";
 import { useSettingsStore } from "../../stores/settings-store.js";
 import { useWorkspaceStore } from "../../stores/workspace-store.js";
 import type { InnoModelInfo, InnoThinkingLevel } from "../../types/settings.js";
-import { DEFAULT_UPLOAD_MAX_BYTES, DEFAULT_UPLOAD_MAX_LABEL, getOversizedFiles } from "../../utils/upload-limits.js";
 import { isLiveLayoutResizing } from "../hooks.js";
 import { pushNotice } from "../ui/index.js";
 import { ChatComposer } from "./ChatComposer.js";
-import { FollowUpQueueBar } from "./FollowUpQueueBar.js";
+import { ComposerFollowUpQueue } from "./composer/ComposerFollowUpQueue.js";
 import { ChatUploadChips } from "./ChatUploadChips.js";
 import { detectInlineTrigger, type InlineComposerTrigger } from "./composer-action-menu-utils.js";
 import { ComposerActionMenu } from "./ComposerActionMenu.js";
 import {
 	flattenWorkspaceFiles,
-	isLargeTextPaste,
-	localPendingUpload,
 	pendingUploadId,
-	prepareInlineImage,
 	resizeComposerTextarea,
 	workspacePendingUpload,
 	type PendingPasteBlock,
@@ -52,8 +47,10 @@ import { SmartInputOverlay, type SmartPanelState } from "./smart-input/SmartInpu
 import { useSmartInput } from "./smart-input/useSmartInput.js";
 import { cacheSlashCommands, evictComposerRuntimeIfIdle, getComposerRuntime, notifyRuntime, syncComposerDraftState } from "./composer/composer-runtime.js";
 import type { ChatComposerSectionHandle, ChatComposerSectionProps } from "./composer/composer-types.js";
+import { useComposerAttachments } from "./composer/useComposerAttachments.js";
 import { useComposerMenus } from "./composer/useComposerMenus.js";
 import { useComposerSubmission } from "./composer/useComposerSubmission.js";
+import { hasOptimizableText, usePromptAssist } from "./composer/usePromptAssist.js";
 import { useSkillQuickPrompt } from "./composer/useSkillQuickPrompt.js";
 
 export { getComposerRuntime, type ChatComposerSectionHandle, type ChatComposerSectionProps };
@@ -131,6 +128,7 @@ export const ChatComposerSection = memo(forwardRef<ChatComposerSectionHandle, Ch
 		smartPanelRef.current = smartPanel;
 		const [inlineImages, setInlineImagesState] = useState<PreparedInlineImage[]>(() => runtime.inlineImages);
 		const [draftHasContent, setDraftHasContent] = useState(() => Boolean(draftRef.current.trim()));
+		const [canOptimizeDraft, setCanOptimizeDraft] = useState(() => hasOptimizableText(draftRef.current));
 		const [modelPickerOpen, setModelPickerOpen] = useState(false);
 		const [pasteBlocks, setPasteBlocksState] = useState<PendingPasteBlock[]>(() => runtime.pasteBlocks);
 		const [slashCommands, setSlashCommands] = useState<SlashCommandItem[]>(() => runtime.slashCommands ?? []);
@@ -201,6 +199,9 @@ export const ChatComposerSection = memo(forwardRef<ChatComposerSectionHandle, Ch
 
 		const smartSettings = useSettingsStore((s) => s.settings?.smartInput);
 		const smartInputEnabled = smartSettings?.enabled === true;
+		const promptAssistSettings = useSettingsStore((s) => s.settings?.promptAssist);
+		const predictEnabled = promptAssistSettings?.predictEnabled !== false;
+		const optimizeEnabled = promptAssistSettings?.optimizeEnabled !== false;
 		const interactionBehavior = useSettingsStore((s) => s.settings?.ui?.interactionBehavior ?? "queue");
 		const sendKeyBehavior = useSettingsStore((s) => s.settings?.ui?.sendKeyBehavior ?? "enter");
 
@@ -249,9 +250,10 @@ export const ChatComposerSection = memo(forwardRef<ChatComposerSectionHandle, Ch
 		const scheduleResizeInput = useCallback(() => {
 			const el = inputRef.current;
 			if (!el) return;
-			// Defer non-empty draft re-measurements while a window or splitter drag
-			// is active so auto-sizing does not thrash layout on every drag frame.
-			if (el.value !== "" && isLiveLayoutResizing()) {
+			// Defer textarea re-measurements while a window or splitter drag is
+			// active. Empty drafts still hit the same layout path when the composer
+			// width changes, so checking the value here does not avoid the thrash.
+			if (isLiveLayoutResizing()) {
 				if (resizeFrameRef.current !== null) {
 					cancelAnimationFrame(resizeFrameRef.current);
 					resizeFrameRef.current = null;
@@ -341,11 +343,16 @@ export const ChatComposerSection = memo(forwardRef<ChatComposerSectionHandle, Ch
 			if (nextInline || nextSlash) setAttachMenuOpen(false);
 		}, []);
 
+		const onDraftMutatedRef = useRef<() => void>(() => {});
+		const notifyUploadLimitExceededRef = useRef<(count: number) => void>(() => {});
+
 		const handleInput = useCallback(() => {
 			const el = inputRef.current;
 			if (!el) return;
 			draftRef.current = el.value;
 			setDraftHasContent(el.value.trim().length > 0);
+			setCanOptimizeDraft(hasOptimizableText(el.value));
+			onDraftMutatedRef.current();
 			syncComposerDraftState(runtime);
 			if (isComposingRef.current) return;
 			syncSlashDraft(el.value, el.selectionStart ?? el.value.length);
@@ -362,6 +369,8 @@ export const ChatComposerSection = memo(forwardRef<ChatComposerSectionHandle, Ch
 			if (el) {
 				draftRef.current = el.value;
 				setDraftHasContent(el.value.trim().length > 0);
+				setCanOptimizeDraft(hasOptimizableText(el.value));
+				onDraftMutatedRef.current();
 				syncComposerDraftState(runtime);
 				syncSlashDraft(el.value, el.selectionStart ?? el.value.length);
 			}
@@ -377,17 +386,6 @@ export const ChatComposerSection = memo(forwardRef<ChatComposerSectionHandle, Ch
 				duration: error ? 5000 : 2600,
 			});
 		}, []);
-		const notifyUploadLimitExceeded = useCallback((count: number) => {
-			showSmartToast(t("chat.uploadTooLarge", "有 {{count}} 个文件超过 {{limit}} 上限，未添加。", {
-				count,
-				limit: DEFAULT_UPLOAD_MAX_LABEL,
-			}), true);
-		}, [showSmartToast, t]);
-		const filterUploadFiles = useCallback((files: File[]): File[] => {
-			const oversized = getOversizedFiles(files);
-			if (oversized.length > 0) notifyUploadLimitExceeded(oversized.length);
-			return files.filter((file) => file.size <= DEFAULT_UPLOAD_MAX_BYTES);
-		}, [notifyUploadLimitExceeded]);
 
 		const takeAttachment = useCallback((path: string): EngineAttachmentItem | undefined => {
 			const item = uploadsRef.current.find((entry) => entry.path === path || entry.fileName === path);
@@ -410,6 +408,8 @@ export const ChatComposerSection = memo(forwardRef<ChatComposerSectionHandle, Ch
 			if (!el) return;
 			draftRef.current = el.value;
 			setDraftHasContent(el.value.trim().length > 0);
+			setCanOptimizeDraft(hasOptimizableText(el.value));
+			onDraftMutatedRef.current();
 			syncComposerDraftState(runtime);
 			if (isComposingRef.current) return;
 			syncSlashDraft(el.value);
@@ -522,7 +522,7 @@ export const ChatComposerSection = memo(forwardRef<ChatComposerSectionHandle, Ch
 			},
 			onChipHover: handleChipHover,
 			isPanelOpen: () => smartPanelRef.current !== null,
-			onUploadLimitExceeded: notifyUploadLimitExceeded,
+			onUploadLimitExceeded: (count) => notifyUploadLimitExceededRef.current(count),
 			onWorkspaceHighlight: highlightWorkspace,
 		});
 
@@ -540,6 +540,8 @@ export const ChatComposerSection = memo(forwardRef<ChatComposerSectionHandle, Ch
 					seenDraftResetEpochRef.current = runtime.draftResetEpoch;
 					setDraftValue(runtime.draftRef.current);
 					setDraftHasContent(Boolean(runtime.draftRef.current.trim()));
+					setCanOptimizeDraft(hasOptimizableText(runtime.draftRef.current));
+					onDraftMutatedRef.current();
 					if (inputRef.current) {
 						inputRef.current.value = runtime.draftRef.current;
 						resizeInput();
@@ -567,8 +569,6 @@ export const ChatComposerSection = memo(forwardRef<ChatComposerSectionHandle, Ch
 		}, [smartSettings]);
 
 		const {
-			followUpItems,
-			followUpPaused,
 			handleEditFollowUp,
 			handleRemoveFollowUp,
 			handleReorderFollowUps,
@@ -688,92 +688,81 @@ export const ChatComposerSection = memo(forwardRef<ChatComposerSectionHandle, Ch
 		}, []);
 		const handleReconnect = useCallback(() => void useChatStore.getState().reconnect(), []);
 
-		const addImageFiles = useCallback((files: File[]) => {
-			filterUploadFiles(files).forEach((file) => {
-				void prepareInlineImage(file).then((prepared) => setInlineImages((prev) => [...prev, prepared]));
-			});
-		}, [filterUploadFiles, setInlineImages]);
-
-		const addLocalFiles = useCallback((files: File[]) => {
-			const accepted = filterUploadFiles(files);
-			if (accepted.length === 0) return;
-			onWsError("");
-			setUploads((current) => [...current, ...accepted.map(localPendingUpload)]);
-		}, [filterUploadFiles, onWsError, setUploads]);
-
-		const showPasteInTextField = useCallback((blockId: number) => {
+		const applyPromptAssistText = useCallback((nextText: string, selection?: { start: number; end: number }) => {
 			const el = inputRef.current;
-			const block = pasteBlocks.find((item) => item.id === blockId);
-			if (!block || !el) return;
-			const start = Math.min(el.selectionStart, el.value.length);
-			const end = Math.min(el.selectionEnd, el.value.length);
-			el.focus({ preventScroll: true });
-			el.setRangeText(block.text, start, end, "end");
-			draftRef.current = el.value;
-			syncSlashDraft(el.value);
-			setDraftHasContent(el.value.trim().length > 0);
+			draftRef.current = nextText;
+			setDraftHasContent(nextText.trim().length > 0);
+			setCanOptimizeDraft(hasOptimizableText(nextText));
+			syncSlashDraft(nextText, selection?.end ?? nextText.length);
+			if (el) {
+				el.value = nextText;
+				el.focus({ preventScroll: true });
+				const start = Math.min(selection?.start ?? nextText.length, nextText.length);
+				const end = Math.min(selection?.end ?? nextText.length, nextText.length);
+				el.setSelectionRange(start, end);
+			}
 			syncComposerDraftState(runtime);
-			setPasteBlocks((prev) => prev.filter((item) => item.id !== blockId));
-			resizeInput();
 			engineRef.current?.syncNow();
-			el.dispatchEvent(new Event("scroll"));
-		}, [draftRef, engineRef, pasteBlocks, resizeInput, runtime, setPasteBlocks, syncSlashDraft]);
+			resizeInput();
+		}, [draftRef, engineRef, resizeInput, runtime, syncSlashDraft]);
 
-		const handlePaste = useCallback((event: ClipboardEvent<HTMLTextAreaElement>) => {
-			if (event.defaultPrevented) return;
-			const clipboardFiles = Array.from(event.clipboardData.files ?? []);
-			if (clipboardFiles.length === 0) {
-				for (const item of Array.from(event.clipboardData.items)) {
-					if (item.kind !== "file") continue;
-					const file = item.getAsFile();
-					if (file) clipboardFiles.push(file);
-				}
-			}
-			if (clipboardFiles.length > 0) {
-				event.preventDefault();
-				addLocalFiles(clipboardFiles);
-				return;
-			}
-			const imageItems = Array.from(event.clipboardData.items).filter((item) => item.type.startsWith("image/"));
-			if (imageItems.length > 0) {
-				event.preventDefault();
-				const files = imageItems.map((item) => item.getAsFile()).filter((file): file is File => file !== null);
-				addImageFiles(files);
-				return;
-			}
-			const text = event.clipboardData.getData("text/plain");
-			if (text && isLargeTextPaste(text)) {
-				event.preventDefault();
-				const id = pasteBlockIdRef.current++;
-				setPasteBlocks((prev) => [...prev, { id, text }]);
-			}
-		}, [addImageFiles, addLocalFiles, pasteBlockIdRef, setPasteBlocks]);
+		const {
+			ghostSuggestion,
+			isOptimizing: isOptimizingPrompt,
+			canUndoOptimize: canUndoOptimizePrompt,
+			handleGhostKeyDown,
+			handleOptimizePrompt,
+			handleUndoOptimize: handleUndoOptimizePrompt,
+			notifyUserDraftMutation,
+		} = usePromptAssist({
+			inputRef,
+			draftRef,
+			currentSessionId,
+			isWelcome,
+			chatIsSending,
+			chatMessageCount,
+			hasPendingQuestion,
+			pasteBlocksCount: pasteBlocks.length,
+			predictEnabled,
+			optimizeEnabled,
+			onApplyText: applyPromptAssistText,
+			showToast: showSmartToast,
+		});
+		onDraftMutatedRef.current = notifyUserDraftMutation;
 
-		const handleImageFiles = useCallback((event: ChangeEvent<HTMLInputElement>) => {
-			const files = Array.from(event.target.files ?? []).filter((file) => file.type.startsWith("image/"));
-			if (files.length === 0) return;
-			addImageFiles(files);
-			event.target.value = "";
-		}, [addImageFiles]);
-		const removeInlineImage = useCallback((index: number) => {
-			setInlineImages((prev) => prev.filter((_, currentIndex) => currentIndex !== index));
-		}, [setInlineImages]);
+		const {
+			notifyUploadLimitExceeded,
+			addLocalFiles,
+			showPasteInTextField,
+			handlePaste,
+			handleImageFiles,
+			removeInlineImage,
+			handleFiles,
+			retryUpload,
+			removeUpload,
+		} = useComposerAttachments({
+			runtime,
+			inputRef,
+			engineRef,
+			draftRef,
+			pasteBlockIdRef,
+			pasteBlocks,
+			setUploads,
+			setInlineImages,
+			setPasteBlocks,
+			setDraftHasContent,
+			syncSlashDraft,
+			resizeInput,
+			onWsError,
+			showSmartToast,
+			onDraftMutated: notifyUserDraftMutation,
+		});
+		notifyUploadLimitExceededRef.current = notifyUploadLimitExceeded;
 
-		const handleFiles = useCallback((event: ChangeEvent<HTMLInputElement>) => {
-			const files = Array.from(event.target.files ?? []);
-			if (files.length === 0) return;
-			addLocalFiles(files);
-			event.target.value = "";
-		}, [addLocalFiles]);
-
-		const retryUpload = useCallback((index: number) => {
-			setUploads((current) => current.map((item, currentIndex) =>
-				currentIndex === index && item.status === "failed" ? { ...item, status: "ready", pct: 0 } : item));
-		}, [setUploads]);
-
-		const removeUpload = useCallback((index: number) => {
-			setUploads((current) => current.filter((_, currentIndex) => currentIndex !== index));
-		}, [setUploads]);
+		const handleComposerKeyDown = useCallback((event: ReactKeyboardEvent<HTMLTextAreaElement>) => {
+			if (handleGhostKeyDown(event, Boolean(slashPaletteOpen || actionMenuMode))) return;
+			handleKeyDown(event);
+		}, [actionMenuMode, handleGhostKeyDown, handleKeyDown, slashPaletteOpen]);
 
 		const uploadChips = (
 			<ChatUploadChips
@@ -824,9 +813,9 @@ export const ChatComposerSection = memo(forwardRef<ChatComposerSectionHandle, Ch
 					/>
 				) : null}
 				{!isWelcome ? (
-					<FollowUpQueueBar
-						items={followUpItems}
-						paused={followUpPaused}
+					<ComposerFollowUpQueue
+						key={currentSessionId}
+						sessionId={currentSessionId}
 						isSending={chatIsSending}
 						interactionBehavior={interactionBehavior}
 						hasPendingQuestion={hasPendingQuestion}
@@ -878,8 +867,15 @@ export const ChatComposerSection = memo(forwardRef<ChatComposerSectionHandle, Ch
 					onInput={handleInput}
 					onCompositionStart={handleCompositionStart}
 					onCompositionEnd={handleCompositionEnd}
-					onKeyDown={handleKeyDown}
+					onKeyDown={handleComposerKeyDown}
 					onPaste={handlePaste}
+					ghostSuggestion={ghostSuggestion}
+					showOptimizePrompt={optimizeEnabled}
+					canOptimizePrompt={canOptimizeDraft}
+					isOptimizingPrompt={isOptimizingPrompt}
+					canUndoOptimizePrompt={canUndoOptimizePrompt}
+					onOptimizePrompt={handleOptimizePrompt}
+					onUndoOptimizePrompt={handleUndoOptimizePrompt}
 					onFiles={handleFiles}
 					onImageFiles={handleImageFiles}
 					onRemoveInlineImage={removeInlineImage}

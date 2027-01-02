@@ -12,6 +12,7 @@ import {
 	type InnoMemoryConfig,
 	type InnoModelConfig,
 	type InnoModelRoutingConfig,
+	type InnoPromptAssistConfig,
 	type InnoProviderConfig,
 	type InnoRecentWorkspaceFile,
 	type InnoSchedulerConfig,
@@ -417,6 +418,36 @@ function normalizeModelRoutingConfig(raw: unknown): InnoModelRoutingConfig | und
 	};
 }
 
+/**
+ * Normalize prompt-assist settings: prediction and optimization both default ON,
+ * and explicit model/thinking selections are validated and pruned when empty or invalid.
+ */
+function safeParseThinkingLevel(raw: unknown) {
+	if (raw === undefined || raw === null) return undefined;
+	try {
+		return parseThinkingLevel(raw);
+	} catch {
+		return undefined;
+	}
+}
+
+export function normalizePromptAssistConfig(
+	raw: Partial<InnoPromptAssistConfig> | undefined,
+): InnoPromptAssistConfig {
+	const predictModel = normalizeModelRouteRef(raw?.predictModel);
+	const optimizeModel = normalizeModelRouteRef(raw?.optimizeModel);
+	const predictThinkingLevel = safeParseThinkingLevel(raw?.predictThinkingLevel);
+	const optimizeThinkingLevel = safeParseThinkingLevel(raw?.optimizeThinkingLevel);
+	return {
+		predictEnabled: raw?.predictEnabled !== false,
+		...(predictModel ? { predictModel } : {}),
+		...(predictThinkingLevel !== undefined ? { predictThinkingLevel } : {}),
+		optimizeEnabled: raw?.optimizeEnabled !== false,
+		...(optimizeModel ? { optimizeModel } : {}),
+		...(optimizeThinkingLevel !== undefined ? { optimizeThinkingLevel } : {}),
+	};
+}
+
 /** Resolve the configured model ref for a given role, or undefined to fall back to active/default model. */
 export function resolveModelRoute(
 	config: Pick<InnoConfig, "modelRouting"> | null | undefined,
@@ -480,6 +511,7 @@ export function normalizeConfig(config: LegacyInnoConfig): InnoConfig {
 		subagents: config.subagents,
 		memory: normalizeMemoryConfig(config.memory),
 		smartInput: normalizeSmartInputConfig(config.smartInput),
+		promptAssist: normalizePromptAssistConfig(config.promptAssist),
 		mcp: normalizeMcpConfig(config.mcp),
 		ui,
 		maxConcurrentSessions: normalizeMaxConcurrentSessions(config.maxConcurrentSessions),

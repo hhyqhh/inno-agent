@@ -244,7 +244,14 @@
 		"recent": "Recent files",
 		"fileCount": "{{count}} files",
 		"fileType": "File type",
-		"types": { "all": "All", "doc": "Documents", "ppt": "Slides", "xls": "Sheets", "image": "Images", "code": "Code" },
+		"types": {
+			"all": "All",
+			"doc": "Documents",
+			"ppt": "Slides",
+			"xls": "Sheets",
+			"image": "Images",
+			"code": "Code"
+		},
 		"newFolder": "New folder",
 		"folderNameLabel": "Folder name",
 		"folderNamePlaceholder": "Enter folder name…",
@@ -2138,21 +2145,21 @@
 		"loaded": "Loaded"
 	},
 	"settings": {
-    "thinking": {
-      "level": "Reasoning effort (optional)",
-      "default": "Default (keep existing behavior)",
-      "hint": "Enable “Supports reasoning” to use this setting. The options come from the model capability table and list only what the model supports; models missing from it show the generic levels, and what works depends on the model, provider and API type. This is the model's default level: conversations use it until a chat level is set, and background tasks (skill selection, knowledge base) use it too. Some models do not allow effort control or disabling reasoning.",
-      "levels": {
-        "off": "Off",
-        "on": "On",
-        "minimal": "Minimal",
-        "low": "Low",
-        "medium": "Medium",
-        "high": "High",
-        "xhigh": "XHigh",
-        "max": "Max"
-      }
-    },
+		"thinking": {
+			"level": "Reasoning effort (optional)",
+			"default": "Default (keep existing behavior)",
+			"hint": "Enable “Supports reasoning” to use this setting. The options come from the model capability table and list only what the model supports; models missing from it show the generic levels, and what works depends on the model, provider and API type. This is the model's default level: conversations use it until a chat level is set, and background tasks (skill selection, knowledge base) use it too. Some models do not allow effort control or disabling reasoning.",
+			"levels": {
+				"off": "Off",
+				"on": "On",
+				"minimal": "Minimal",
+				"low": "Low",
+				"medium": "Medium",
+				"high": "High",
+				"xhigh": "XHigh",
+				"max": "Max"
+			}
+		},
 		"title": "Settings",
 		"aboutApp": "Development and diagnostics",
 		"aboutOverview": "Overview",
@@ -2894,6 +2901,29 @@
 			"devSkipTitle": "Developer mode: skip update checks",
 			"devSkipDesc": "Skip all remote release checks during local development"
 		},
+		"promptAssist": {
+			"title": "Prompt Assist",
+			"desc": "Configure models and thinking levels for next-input prediction and prompt optimization",
+			"predictTitle": "Predict next input",
+			"predictDesc": "Show a ghost-text prediction when the composer is empty after a reply; press Tab or → to accept",
+			"predictModelTitle": "Prediction model",
+			"predictModelDesc": "A fast, low-cost model is recommended; leave default to use the fast side route or active chat model",
+			"predictModelDefault": "Follow default (fast side / active model)",
+			"predictModelDefaultFastSide": "Follow default (fast model {{model}})",
+			"predictThinkingTitle": "Prediction thinking level",
+			"predictThinkingDesc": "Uses the lowest supported level by default for speed, or pick a custom level",
+			"predictThinkingAuto": "Auto (lowest)",
+			"optimizeTitle": "Prompt optimizer button",
+			"optimizeDesc": "Show an optimize button in the composer toolbar to rewrite your draft in place with one-click undo",
+			"optimizeModelTitle": "Optimization model",
+			"optimizeModelDesc": "Model used when clicking the optimize button; leave default to follow the active chat model",
+			"optimizeModelDefault": "Follow active chat model",
+			"optimizeThinkingTitle": "Optimization thinking level",
+			"optimizeThinkingDesc": "Follows the model default unless a custom thinking level is selected",
+			"optimizeThinkingAuto": "Follow model default",
+			"thinkingUnsupported": "Selected model does not support thinking level adjustment",
+			"saveFailed": "Save failed — restored previous settings"
+		},
 		"smartInput": {
 			"title": "Smart Input",
 			"desc": "Type a keyword in the composer to turn it into a file bubble that binds files explicitly",
@@ -3543,6 +3573,12 @@
 		},
 		"emptySessionTitle": "No messages in this conversation",
 		"emptySessionHint": "Type a message below to start the conversation.",
+		"promptAssist": {
+			"optimize": "Optimize prompt",
+			"cancelOptimize": "Cancel optimization",
+			"undoOptimize": "Undo prompt optimization",
+			"optimizeFailed": "Prompt optimization failed, please try again"
+		},
 		"uploadFiles": "Upload files to workspace",
 		"uploadHint": "Select an existing workspace or start a conversation before uploading files",
 		"uploadTooLarge": "{{count}} file(s) exceed the {{limit}} limit and were not added.",

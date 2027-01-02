@@ -1,13 +1,14 @@
 const RECOVERY_SESSION_KEY = "inno-web:dynamic-import-recovery";
 const RECOVERY_COOLDOWN_MS = 15_000;
 
+// Syntax errors such as "Unexpected token '<'" also come from ordinary JSON
+// parsing. Reload only for messages that identify a module or asset load.
 const DYNAMIC_IMPORT_ERROR_PATTERNS = [
 	/Failed to fetch dynamically imported module/i,
 	/Importing a module script failed/i,
 	/ChunkLoadError/i,
 	/Loading chunk .* failed/i,
 	/Unable to preload CSS/i,
-	/Unexpected token ['"<]/i,
 ];
 
 function errorMessage(error: unknown): string {
@@ -30,7 +31,7 @@ export function isDynamicImportError(error: unknown): boolean {
  * a cooldown prevents an unavailable asset from creating an infinite reload.
  */
 export function recoverFromDynamicImportError(error: unknown): boolean {
-	if (!isDynamicImportError(error) || typeof window === "undefined") return false;
+	if (!isDynamicImportError(error) || typeof window === "undefined" || window.navigator.onLine === false) return false;
 
 	try {
 		const previousAttempt = Number(window.sessionStorage.getItem(RECOVERY_SESSION_KEY));

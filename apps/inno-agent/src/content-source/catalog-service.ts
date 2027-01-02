@@ -6,7 +6,6 @@ import type { PresetMeta } from "../shared/preset-types.js";
 import { slugifySkillName } from "../utils/file-helpers.js";
 import { extractFrontmatterFields } from "../shared/skill-frontmatter.js";
 import { readJsonAsync } from "../storage/file-store.js";
-import type { RuntimePaths } from "../runtime.js";
 import { catalogKey, CatalogSnapshotCache } from "./catalog-cache.js";
 import { createContentSource, type RemoteContentSource } from "./index.js";
 import {
@@ -23,11 +22,9 @@ import {
 
 export interface ContentHubCatalogOptions {
 	dataDir: string;
-	paths: RuntimePaths;
 	skillsDir: string;
 	getConfig: () => InnoConfig;
-	/** Injected preset loaders so `content-source/` stays free of `presets/` imports. */
-	listBundledPresets: (paths: RuntimePaths) => Promise<PresetMeta[]>;
+	/** Injected preset loader so `content-source/` stays free of `presets/` imports. */
 	listRemotePresets: (source: RemoteContentSource, forceRefresh?: boolean) => Promise<PresetMeta[]>;
 }
 
@@ -83,17 +80,13 @@ export class ContentHubCatalog {
 	}
 
 	async listPresetLibrary(forceRefresh = false): Promise<PresetMeta[]> {
-		const remote = await this.loadCatalog(
+		// A successful snapshot, including an empty one, governs first use.
+		// The route supplies local templates only when no snapshot can be read.
+		return this.loadCatalog(
 			"presets",
 			forceRefresh,
 			() => this.options.listRemotePresets(this.getSource(), forceRefresh),
 		);
-		// A successful remote snapshot is authoritative. Only bundled presets are
-		// merged here; downloaded cache entries omitted by the hub must disappear
-		// from the online catalog instead of resurrecting as stale cards.
-		const merged = new Map((await this.options.listBundledPresets(this.options.paths)).map((preset) => [preset.id, preset]));
-		for (const preset of remote) merged.set(preset.id, preset);
-		return Array.from(merged.values()).sort((a, b) => a.name.localeCompare(b.name));
 	}
 
 	async warm(): Promise<void> {

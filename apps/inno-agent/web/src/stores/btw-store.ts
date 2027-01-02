@@ -40,7 +40,8 @@ export function createBtwStore() {
 	const hydratedSessions = new Set<string>();
 	const hydrationRequests = new Map<string, Promise<void>>();
 	const hydrationFailures = new Map<string, string>();
-	const requestControllers = new Map<string, AbortController>();
+	const activeRequests = new Map<string, { controller: AbortController; previous?: BtwExchange }>();
+	const bringingBack = new Set<string>();
 	const userStoppedExchanges = new Set<string>();
 	const exchangeWorkspaceIds = new Map<string, string | null | undefined>();
 	let dockedInitialized = false;
@@ -129,7 +130,7 @@ export function createBtwStore() {
 			hydratedSessions,
 			hydrationRequests,
 			hydrationFailures,
-			requestControllers,
+			activeRequests,
 			getActiveSessionId: () => activeSessionId,
 			sessionFor,
 			snapshotWindowState: () => ({ window: windowGeometry, windowInitialized, minimized, docked }),
@@ -220,10 +221,23 @@ export function createBtwStore() {
 			}
 		};
 
+		const restorePreviousAnswer = (sessionId: string, tabId: string, exchangeId: string, error?: string) => {
+			const previous = activeRequests.get(exchangeId)?.previous;
+			if (!previous) return false;
+			// Replace the whole row so a partial stream cannot leak its trace or refs.
+			clearStreamEmit();
+			updateTab(sessionId, tabId, (tab) => ({
+				...tab,
+				exchanges: tab.exchanges.map((item) => item.id === exchangeId ? { ...previous, error } : item),
+			}));
+			return true;
+		};
+
 		const finalizeStoppedExchange = (sessionId: string, tabId: string, exchangeId: string): void => {
 			userStoppedExchanges.delete(exchangeId);
 			const current = exchangeFor(sessionId, tabId, exchangeId);
 			if (!current || current.status !== "pending") return;
+			if (restorePreviousAnswer(sessionId, tabId, exchangeId)) return;
 			const hasAnswer = current.answer.trim().length > 0;
 			if (hasAnswer) {
 				updateExchange(sessionId, tabId, exchangeId, {
@@ -284,12 +298,11 @@ export function createBtwStore() {
 					return;
 				}
 				if (controller.signal.aborted || !exchangeFor(sessionId, tabId, exchangeId)) return;
-				updateExchange(sessionId, tabId, exchangeId, {
-					status: "error",
-					error: err instanceof Error ? err.message : "Request failed",
-				});
+				const error = err instanceof Error ? err.message : "Request failed";
+				if (restorePreviousAnswer(sessionId, tabId, exchangeId, error)) return;
+				updateExchange(sessionId, tabId, exchangeId, { status: "error", error });
 			} finally {
-				requestControllers.delete(exchangeId);
+				activeRequests.delete(exchangeId);
 				userStoppedExchanges.delete(exchangeId);
 			}
 		};
@@ -389,7 +402,7 @@ export function createBtwStore() {
 			publish();
 
 			const controller = new AbortController();
-			requestControllers.set(exchange.id, controller);
+			activeRequests.set(exchange.id, { controller });
 			if (activeWorkspaceId !== undefined) exchangeWorkspaceIds.set(exchange.id, activeWorkspaceId);
 			const hasAskOptions = Boolean(tab.investigate || tab.modelOverride || tab.thinkingLevelOverride || activeWorkspaceId !== undefined);
 			const askOptions: BtwAskOptions | undefined = hasAskOptions
@@ -626,15 +639,18 @@ export function createBtwStore() {
 				const tabId = maybeExchangeId ? tabIdOrExchangeId : activeTabFor(sessionId)?.id;
 				const exchangeId = maybeExchangeId ?? tabIdOrExchangeId;
 				if (!tabId) return;
-				if (requestControllers.has(exchangeId)) return;
+				if (activeRequests.has(exchangeId) || bringingBack.has(exchangeId)) return;
 				const tab = tabFor(sessionId, tabId);
 				if (!tab) return;
 				// Serialize retries per tab so concurrent clicks cannot overlap streams.
 				if (tab.exchanges.some((item) => item.status === "pending")) return;
 				const exchangeIndex = tab.exchanges.findIndex((item) => item.id === exchangeId);
 				const exchange = exchangeIndex >= 0 ? tab.exchanges[exchangeIndex] : undefined;
-				if (!exchange || exchange.status !== "error") return;
+				if (!exchange || (exchange.status !== "error" && exchange.status !== "done")) return;
 				const startedAt = new Date().toISOString();
+				const controller = new AbortController();
+				// Regenerate in place so prior bring-back and workspace ownership survive.
+				activeRequests.set(exchangeId, { controller, previous: exchange.status === "done" ? exchange : undefined });
 				updateExchange(sessionId, tabId, exchangeId, {
 					status: "pending",
 					answer: "",
@@ -645,8 +661,6 @@ export function createBtwStore() {
 					startedAt,
 					finishedAt: undefined,
 				});
-				const controller = new AbortController();
-				requestControllers.set(exchangeId, controller);
 				const savedWorkspaceId = exchangeWorkspaceIds.get(exchangeId);
 				const hasRetryOptions = Boolean(tab.investigate || tab.modelOverride || tab.thinkingLevelOverride || savedWorkspaceId !== undefined);
 				const askOptions: BtwAskOptions | undefined = hasRetryOptions
@@ -674,7 +688,7 @@ export function createBtwStore() {
 				const pendingExchange = tab.exchanges.find((exchange) => exchange.status === "pending");
 				if (!pendingExchange) return;
 				userStoppedExchanges.add(pendingExchange.id);
-				const controller = requestControllers.get(pendingExchange.id);
+				const controller = activeRequests.get(pendingExchange.id)?.controller;
 				if (controller) {
 					controller.abort();
 				} else {
@@ -687,9 +701,14 @@ export function createBtwStore() {
 				const exchangeId = maybeExchangeId ?? tabIdOrExchangeId;
 				if (!tabId) return;
 				const exchange = exchangeFor(sessionId, tabId, exchangeId);
-				if (!exchange || exchange.status !== "done" || exchange.broughtBack) return;
-				await bringBackBtw(sessionId, exchange.question, exchange.answer);
-				updateExchange(sessionId, tabId, exchangeId, { broughtBack: true });
+				if (!exchange || exchange.status !== "done" || exchange.broughtBack || bringingBack.has(exchangeId)) return;
+				bringingBack.add(exchangeId);
+				try {
+					await bringBackBtw(sessionId, exchange.question, exchange.answer);
+					updateExchange(sessionId, tabId, exchangeId, { broughtBack: true });
+				} finally {
+					bringingBack.delete(exchangeId);
+				}
 			},
 
 			closeTab: (sessionId, tabId) => {
@@ -699,7 +718,7 @@ export function createBtwStore() {
 				if (index < 0) return;
 				const tab = current.tabs[index];
 				for (const exchange of tab.exchanges) {
-					requestControllers.get(exchange.id)?.abort();
+					activeRequests.get(exchange.id)?.controller.abort();
 					userStoppedExchanges.delete(exchange.id);
 					exchangeWorkspaceIds.delete(exchange.id);
 				}
@@ -729,7 +748,7 @@ export function createBtwStore() {
 				if (current) {
 					for (const tab of current.tabs) {
 						for (const exchange of tab.exchanges) {
-							requestControllers.get(exchange.id)?.abort();
+							activeRequests.get(exchange.id)?.controller.abort();
 							userStoppedExchanges.delete(exchange.id);
 							exchangeWorkspaceIds.delete(exchange.id);
 						}

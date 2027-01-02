@@ -1,7 +1,9 @@
 // @vitest-environment jsdom
-import { cleanup, screen } from "@testing-library/react";
+import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { renderWithTooltipProvider as render } from "../test-utils.js";
+import { askBtwStream, getBtwState } from "../../api/btw.js";
+import { createBtwStore } from "../../stores/btw-store.js";
 import { useSettingsStore } from "../../stores/settings-store.js";
 import type { BtwExchange } from "../../types/btw.js";
 import { BtwExchangeItem } from "./BtwExchangeItem.js";
@@ -9,8 +11,14 @@ import { BtwExchangeItem } from "./BtwExchangeItem.js";
 vi.mock("react-i18next", () => ({
 	useTranslation: () => ({
 		t: (_key: string, fallback?: string, options?: Record<string, unknown>) =>
-			(fallback ?? _key).replace(/\{\{(\w+)\}\}/g, (match, name: string) => String(options?.[name] ?? match)),
+			(typeof fallback === "string" ? fallback : _key).replace(/\{\{(\w+)\}\}/g, (match, name: string) => String(options?.[name] ?? match)),
 	}),
+}));
+
+vi.mock("../../api/btw.js", () => ({
+	askBtwStream: vi.fn(),
+	getBtwState: vi.fn(),
+	saveBtwState: vi.fn(async () => undefined),
 }));
 
 vi.mock("../MarkdownArtifact.js", () => ({
@@ -28,9 +36,53 @@ afterEach(() => {
 	cleanup();
 	useSettingsStore.setState(useSettingsStore.getInitialState(), true);
 	vi.unstubAllGlobals();
+	vi.clearAllMocks();
 });
 
 describe("BtwExchangeItem", () => {
+	it.each([
+		["done", "重新生成"],
+		["error", "btw.retry"],
+	] as const)("requests a new answer once when clicking a restored %s exchange", async (status, label) => {
+		const store = createBtwStore();
+		const exchange = { id: "prior", question: "历史问题", answer: status === "done" ? "原回答" : "", status };
+		vi.mocked(getBtwState).mockResolvedValueOnce({
+			session: {
+				nextTabNumber: 2, activeTabId: "tab",
+				tabs: [{ id: "tab", number: 1, draft: "", scrollTop: 0, exchanges: [exchange] }],
+			},
+			window: { x: 0, y: 0, width: 520, height: 420 },
+			windowInitialized: true, minimized: false,
+		});
+		vi.mocked(askBtwStream).mockResolvedValue({ answer: "新回答" });
+		await store.getState().hydrateSession("s1");
+		render(
+			<BtwExchangeItem
+				exchange={store.getState().threadFor("s1")[0]}
+				isDocked={false}
+				pending={false}
+				copiedQuestion={false}
+				copiedAnswer={false}
+				canBringBack={false}
+				bringingBackBusy={false}
+				isBringingBack={false}
+				savingNoteBusy={false}
+				isSavingNote={false}
+				onCopy={vi.fn()}
+				onRetry={id => void store.getState().retry("s1", "tab", id)}
+				onBringBack={vi.fn()}
+				onSaveAsNote={vi.fn()}
+			/>,
+		);
+		const retry = screen.getByRole("button", { name: label });
+		fireEvent.click(retry);
+		fireEvent.click(retry);
+		expect(askBtwStream).toHaveBeenCalledOnce();
+		await waitFor(() => expect(store.getState().threadFor("s1")).toMatchObject([
+			{ id: "prior", question: "历史问题", answer: "新回答", status: "done" },
+		]));
+	});
+
 	it("passes taskProcessDisplay from useSettingsStore into AgentTraceTimeline", () => {
 		const previousSettings = useSettingsStore.getState().settings;
 		useSettingsStore.setState({

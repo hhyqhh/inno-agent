@@ -49,7 +49,12 @@ export const OfficeEditorSession = memo(forwardRef<OfficeSessionHandle, {
     const [leave, setLeave] = useState<"tab" | "preview" | null>(null);
     const justSavedTimer = useRef<number | null>(null);
     const key = previewTabKey({ path: file.path, workspaceId });
-    const markDirty = useCallback(() => { revision.current++; setDirty(true); setJustSaved(false); }, []);
+    const markDirty = useCallback(() => {
+        revision.current++;
+        setDirty(true);
+        setDownloadPath("");
+        setJustSaved(false);
+    }, []);
 
     useEffect(() => () => {
         if (justSavedTimer.current !== null) window.clearTimeout(justSavedTimer.current);
@@ -85,11 +90,17 @@ export const OfficeEditorSession = memo(forwardRef<OfficeSessionHandle, {
                     if (!(asCopy && number < 1000 && err instanceof ApiError && err.data?.code === "FILE_EXISTS")) throw err;
                 }
             }
-            if (asCopy) setCopyPath(result.path);
-            else { sourceContentHash.current = result.contentHash ?? await hashOfficeBytes(bytes); setCopyPath(""); }
-            setDownloadPath(result.path);
-            savedRevision.current = exportingRevision;
-            const clean = revision.current === exportingRevision;
+            // A backup can be downloaded immediately, but only an overwrite
+            // advances the original's version for saving and closing.
+            if (asCopy) {
+                setCopyPath(result.path);
+            } else {
+                sourceContentHash.current = result.contentHash ?? await hashOfficeBytes(bytes);
+                savedRevision.current = exportingRevision;
+                setCopyPath("");
+            }
+            setDownloadPath(revision.current === exportingRevision ? result.path : "");
+            const clean = revision.current === savedRevision.current;
             setDirty(!clean);
             setJustSaved(true);
             if (justSavedTimer.current !== null) window.clearTimeout(justSavedTimer.current);
@@ -200,7 +211,7 @@ export const OfficeEditorSession = memo(forwardRef<OfficeSessionHandle, {
                         <DropdownMenuActionItem
                             icon={<Download size={14} />}
                             label={t("wordEditor.downloadCopy")}
-                            disabled={!downloadPath || dirty || saving}
+                            disabled={!downloadPath || saving}
                             onSelect={() => triggerDownload(workspaceFileUrl(downloadPath, workspaceId ?? undefined, true))}
                         />
                     </DropdownMenuContent>

@@ -26,7 +26,7 @@ import { configureJobSessionCreator } from "./scheduler/job-runner.js";
 import { ChannelRegistry } from "./channels/channel.js";
 import { JobStore } from "./scheduler/job-store.js";
 import { CheckInStore } from "./checkins/check-in-store.js";
-import { listBundledPresets, listRemotePresets } from "./presets/preset-store.js";
+import { listRemotePresets } from "./presets/preset-store.js";
 import { seedManagedMcpConfig } from "./mcp/mcp-config-store.js";
 import type { McpHub } from "./mcp/mcp-hub.js";
 import type { CronScheduler } from "./scheduler/cron-scheduler.js";
@@ -206,10 +206,8 @@ export function createServerApp(options: ServerAppOptions): ServerApp {
 	);
 	const contentHubCatalog = new ContentHubCatalog({
 		dataDir,
-		paths,
 		skillsDir,
 		getConfig: () => configStore.get(),
-		listBundledPresets,
 		listRemotePresets,
 	});
 	const skillRegistry = createSkillRegistry({

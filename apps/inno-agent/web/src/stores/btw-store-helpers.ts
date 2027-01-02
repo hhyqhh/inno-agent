@@ -87,16 +87,16 @@ export function cloneExchange(exchange: BtwExchange): BtwExchange {
 	};
 }
 
-function cloneTab(tab: BtwTabState): BtwTabState {
+function cloneTab(tab: BtwTabState, copyExchange = cloneExchange): BtwTabState {
 	return {
 		...tab,
-		exchanges: tab.exchanges.map(cloneExchange),
+		exchanges: tab.exchanges.map(copyExchange),
 		...(tab.thinkingLevelOverrides ? { thinkingLevelOverrides: { ...tab.thinkingLevelOverrides } } : {}),
 	};
 }
 
-export function cloneSession(session: BtwSessionState): BtwSessionState {
-	return { ...session, tabs: session.tabs.map(cloneTab) };
+export function cloneSession(session: BtwSessionState, copyExchange = cloneExchange): BtwSessionState {
+	return { ...session, tabs: session.tabs.map(tab => cloneTab(tab, copyExchange)) };
 }
 
 export function compactTabNumbers(tabs: BtwTabState[]): BtwTabState[] {

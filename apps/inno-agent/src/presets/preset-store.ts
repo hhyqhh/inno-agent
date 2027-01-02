@@ -56,8 +56,7 @@ function presetsDir(paths: RuntimePaths): string {
 
 /**
  * Absolute path to the presets bundled with the app (shipped under the compiled
- * code root). Used as an offline fallback / seed when the remote hub has no
- * presets yet, so the app still shows its built-in templates.
+ * code root). These can seed the cache when the hub is unreachable.
  */
 function bundledPresetsDir(paths: RuntimePaths): string {
 	return join(paths.codeDir, "presets");
@@ -125,11 +124,6 @@ async function listPresetsFromRoots(roots: string[]): Promise<PresetMeta[]> {
 		}
 	}
 	return Array.from(byId.values()).sort((a, b) => a.name.localeCompare(b.name));
-}
-
-/** List only the presets shipped with the app. */
-export function listBundledPresets(paths: RuntimePaths): Promise<PresetMeta[]> {
-	return listPresetsFromRoots([bundledPresetsDir(paths)]);
 }
 
 /**
@@ -215,7 +209,7 @@ async function ensurePresetCached(
 		return cacheDir;
 	} catch (err) {
 		// Fall back to a preset bundled with the app, if one exists. Lets the
-		// shipped templates work offline / before the hub has them.
+		// shipped templates work offline after the availability check.
 		const bundledDir = join(bundledPresetsDir(paths), id);
 		if (await pathExistsAsync(join(bundledDir, "preset.json"))) {
 			await copyPresetContentsAsync(bundledDir, cacheDir);

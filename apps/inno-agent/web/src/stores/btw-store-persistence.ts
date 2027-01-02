@@ -1,7 +1,7 @@
 import { getBtwState, saveBtwState } from "../api/btw.js";
-import type { BtwSessionState, BtwStateResponse } from "../types/btw.js";
+import type { BtwExchange, BtwSessionState, BtwStateResponse } from "../types/btw.js";
 import { pruneLruMap, touchLruMap } from "../utils/bounded-cache.js";
-import { cloneSession, normalizeSession } from "./btw-store-helpers.js";
+import { cloneExchange, cloneSession, normalizeSession } from "./btw-store-helpers.js";
 
 export interface BtwPersistenceHost {
 	readonly globalSessionId: string;
@@ -10,7 +10,7 @@ export interface BtwPersistenceHost {
 	readonly hydratedSessions: Set<string>;
 	readonly hydrationRequests: Map<string, Promise<void>>;
 	readonly hydrationFailures: Map<string, string>;
-	readonly requestControllers: Map<string, AbortController>;
+	readonly activeRequests: ReadonlyMap<string, { previous?: BtwExchange }>;
 	getActiveSessionId: () => string | null;
 	sessionFor: (sessionId: string) => BtwSessionState;
 	snapshotWindowState: () => Pick<BtwStateResponse, "window" | "windowInitialized" | "minimized" | "docked">;
@@ -60,7 +60,7 @@ export function createBtwPersistenceController(host: BtwPersistenceHost) {
 	let persistQueue: Promise<void> = Promise.resolve();
 
 	const hasActiveExchange = (session: BtwSessionState): boolean =>
-		session.tabs.some((tab) => tab.exchanges.some((exchange) => host.requestControllers.has(exchange.id)));
+		session.tabs.some((tab) => tab.exchanges.some((exchange) => host.activeRequests.has(exchange.id)));
 
 	const canEvictSession = (sessionId: string, session: BtwSessionState): boolean =>
 		sessionId !== host.globalSessionId
@@ -86,8 +86,13 @@ export function createBtwPersistenceController(host: BtwPersistenceHost) {
 		if (host.hydrationFailures.has(sessionId) || !host.sessions.has(sessionId)) return;
 		const expectedGen = sessionGenerations.get(sessionId) ?? 0;
 		const winState = host.snapshotWindowState();
+		// An interrupted regeneration should reopen with the last complete answer.
+		const session = cloneSession(host.sessionFor(sessionId), exchange => {
+			const previous = exchange.status === "pending" ? host.activeRequests.get(exchange.id)?.previous : undefined;
+			return cloneExchange(previous ?? exchange);
+		});
 		const payload: BtwStateResponse = {
-			session: cloneSession(host.sessionFor(sessionId)),
+			session,
 			window: { ...winState.window },
 			windowInitialized: winState.windowInitialized,
 			minimized: winState.minimized,

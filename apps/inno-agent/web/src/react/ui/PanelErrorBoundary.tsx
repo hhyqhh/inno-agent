@@ -10,7 +10,7 @@ import {
 	type ReactNode,
 } from "react";
 import { useTranslation } from "react-i18next";
-import { isDynamicImportError, recoverFromDynamicImportError } from "../../utils/dynamic-import-recovery.js";
+import { recoverFromDynamicImportError } from "../../utils/dynamic-import-recovery.js";
 import { createWebLogger } from "../../utils/logger.js";
 import { Button } from "./Button.js";
 
@@ -132,10 +132,7 @@ export class PanelErrorBoundary extends Component<PanelErrorBoundaryProps, Panel
 	}
 
 	private readonly handleRetry = () => {
-		if (isDynamicImportError(this.state.error)) {
-			window.location.reload();
-			return;
-		}
+		if (recoverFromDynamicImportError(this.state.error)) return;
 		this.setState({ hasError: false, error: null, retryToken: ++nextRetryToken });
 		this.props.onRetry?.();
 	};

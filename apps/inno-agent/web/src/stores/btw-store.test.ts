@@ -332,12 +332,23 @@ describe("BtwStore", () => {
 		mocks.bringBackBtw.mockResolvedValue(undefined);
 		await store.getState().ask("s1", "问题");
 		const id = store.getState().threadFor("s1")[0].id;
-		await store.getState().bringBack("s1", id);
+		await Promise.all([store.getState().bringBack("s1", id), store.getState().bringBack("s1", id)]);
 		expect(mocks.bringBackBtw).toHaveBeenCalledWith("s1", "问题", "答");
 		expect(store.getState().threadFor("s1")[0].broughtBack).toBe(true);
-		// A second call is a no-op.
+		// A later click is a no-op too.
 		await store.getState().bringBack("s1", id);
 		expect(mocks.bringBackBtw).toHaveBeenCalledTimes(1);
+	});
+
+	it("allows bringing the answer back again after a failed request", async () => {
+		mocks.askBtwStream.mockResolvedValue({ answer: "答" });
+		mocks.bringBackBtw.mockRejectedValueOnce(new Error("offline")).mockResolvedValueOnce(undefined);
+		await store.getState().ask("s1", "问题");
+		const id = store.getState().threadFor("s1")[0].id;
+		await expect(store.getState().bringBack("s1", id)).rejects.toThrow("offline");
+		await store.getState().bringBack("s1", id);
+		expect(mocks.bringBackBtw).toHaveBeenCalledTimes(2);
+		expect(store.getState().threadFor("s1")[0].broughtBack).toBe(true);
 	});
 
 	it("refuses to bring back a pending or failed exchange", async () => {
@@ -586,11 +597,43 @@ describe("BtwStore", () => {
 		);
 	});
 
-	it("serializes retry per tab and slices history strictly before the retried exchange", async () => {
+	it.each(["failure", "stop"])("keeps the previous answer during regeneration and after %s", async (outcome) => {
+		mocks.askBtwStream.mockResolvedValueOnce({ answer: "原回答", thinking: "原思考" });
+		await store.getState().ask("s1", "原问题");
+		const original = store.getState().threadFor("s1")[0];
+		let rejectStream!: (err: Error) => void;
+		mocks.askBtwStream.mockImplementationOnce((_s, _q, _history, emit, signal) => {
+			emit({ type: "text_delta", delta: "未完成" });
+			emit({ type: "refs", refs: [{ type: "file", label: "临时引用" }] });
+			return new Promise((_resolve, reject) => {
+				rejectStream = reject;
+				signal.addEventListener("abort", () => reject(new Error("aborted")), { once: true });
+			});
+		});
+		const retry = store.getState().retry("s1", original.id);
+		expect(store.getState().threadFor("s1")[0]).toMatchObject({ status: "pending", answer: "未完成" });
+		store.getState().flushPersistence("s1");
+		const persisted = () => mocks.saveBtwState.mock.calls.find(([id, state]) =>
+			id === "s1" && state.session.tabs[0]?.exchanges[0]?.id === original.id,
+		)?.[1].session.tabs[0].exchanges;
+		await vi.waitFor(() => expect(persisted()).toBeDefined());
+		expect(persisted()).toEqual([original]);
+		if (outcome === "stop") store.getState().stopGeneration("s1");
+		else rejectStream(new Error("offline"));
+		await retry;
+		const restored = store.getState().threadFor("s1")[0];
+		expect(restored).toMatchObject(original);
+		expect(restored.refs).toBeUndefined();
+		expect(restored.error).toBe(outcome === "stop" ? undefined : "offline");
+		expect(mocks.bringBackBtw).not.toHaveBeenCalled();
+	});
+
+	it.each(["done", "error"])("serializes retries of a %s exchange and only sends earlier completed turns", async (status) => {
 		let resolveRetry!: (res: { answer: string }) => void;
+		mocks.askBtwStream.mockResolvedValueOnce({ answer: "第一答" });
+		if (status === "error") mocks.askBtwStream.mockRejectedValueOnce(new Error("second failed"));
+		else mocks.askBtwStream.mockResolvedValueOnce({ answer: "第二答", thinking: "旧思考", refs: [{ type: "file", label: "旧引用" }] });
 		mocks.askBtwStream
-			.mockResolvedValueOnce({ answer: "第一答" })
-			.mockRejectedValueOnce(new Error("second failed"))
 			.mockResolvedValueOnce({ answer: "第三答" })
 			.mockImplementationOnce(() => new Promise((resolve) => { resolveRetry = resolve; }));
 
@@ -600,13 +643,20 @@ describe("BtwStore", () => {
 		await store.getState().ask("s1", tabId, "问题三");
 
 		const exchanges = store.getState().tabFor("s1", tabId)!.exchanges;
-		expect(exchanges.map((e) => e.status)).toEqual(["done", "error", "done"]);
+		expect(exchanges.map((e) => e.status)).toEqual(["done", status, "done"]);
+		if (status === "done") await store.getState().bringBack("s1", tabId, exchanges[1].id);
 
 		// Overlapping retry clicks on the same tab must be ignored while pending.
 		const firstRetry = store.getState().retry("s1", tabId, exchanges[1].id);
 		const duplicateRetry = store.getState().retry("s1", tabId, exchanges[1].id);
 		await Promise.resolve();
+		await store.getState().retry("s1", tabId, exchanges[0].id);
 		expect(mocks.askBtwStream).toHaveBeenCalledTimes(4);
+		const pending = store.getState().threadFor("s1")[1];
+		expect(pending).toMatchObject({ status: "pending", answer: "" });
+		expect(pending.error).toBeUndefined();
+		expect(pending.refs).toBeUndefined();
+		expect(pending.thinking).toBeUndefined();
 		// History for retrying exchange #2 must contain only exchange #1, not #3.
 		expect(mocks.askBtwStream).toHaveBeenLastCalledWith(
 			"s1",
@@ -621,5 +671,8 @@ describe("BtwStore", () => {
 			status: "done",
 			answer: "第二答重试成功",
 		});
+		expect(store.getState().threadFor("s1").map(item => item.answer)).toEqual(["第一答", "第二答重试成功", "第三答"]);
+		if (status === "done") await store.getState().bringBack("s1", tabId, exchanges[1].id);
+		expect(mocks.bringBackBtw).toHaveBeenCalledTimes(status === "done" ? 1 : 0);
 	});
 });

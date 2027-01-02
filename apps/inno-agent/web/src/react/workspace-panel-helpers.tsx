@@ -10,7 +10,7 @@ import {
 	WORKSPACE_QUARTER_MIN_WIDTH,
 } from "../stores/app-layout.js";
 import { useAppStore, type WorkspaceMode } from "../stores/app-store.js";
-import { isDynamicImportError, recoverFromDynamicImportError } from "../utils/dynamic-import-recovery.js";
+import { recoverFromDynamicImportError } from "../utils/dynamic-import-recovery.js";
 import { createWebLogger } from "../utils/logger.js";
 import { Button } from "./ui/index.js";
 
@@ -255,6 +255,12 @@ export class WorkspaceContentErrorBoundary extends Component<
 		}
 	}
 
+	private readonly handleRetry = () => {
+		if (recoverFromDynamicImportError(this.state.error)) return;
+		this.setState({ error: null });
+		this.props.onRetry();
+	};
+
 	render() {
 		if (this.state.error) {
 			const { t, inline } = this.props;
@@ -266,14 +272,7 @@ export class WorkspaceContentErrorBoundary extends Component<
 							variant="ghost"
 							size="xs"
 							shape="pill"
-							onClick={() => {
-								if (isDynamicImportError(this.state.error)) {
-									window.location.reload();
-									return;
-								}
-								this.setState({ error: null });
-								this.props.onRetry();
-							}}
+							onClick={this.handleRetry}
 						>
 							{t("workspacePanel.retryPanel", "重试面板")}
 						</Button>
@@ -295,18 +294,7 @@ export class WorkspaceContentErrorBoundary extends Component<
 						variant="primary"
 						size="xs"
 						shape="pill"
-						onClick={() => {
-							// A failed dynamic import is cached by the browser for the
-							// current document. Re-mounting React.lazy with the same
-							// specifier only returns the same rejected module promise;
-							// reload the document so Vite can provide a fresh chunk graph.
-							if (isDynamicImportError(this.state.error)) {
-								window.location.reload();
-								return;
-							}
-							this.setState({ error: null });
-							this.props.onRetry();
-						}}
+						onClick={this.handleRetry}
 					>
 						{t("workspacePanel.retryPanel", "重试面板")}
 					</Button>

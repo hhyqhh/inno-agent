@@ -107,6 +107,7 @@ export const BtwExchangeItem = memo(function BtwExchangeItem({
 							size="compact"
 							shape="pill"
 							className="shrink-0"
+							disabled={pending}
 							onClick={() => onRetry(exchange.id)}
 						>
 							<RotateCcw size={12} aria-hidden="true" />
@@ -115,6 +116,9 @@ export const BtwExchangeItem = memo(function BtwExchangeItem({
 					</span>
 				) : (
 					<>
+						{exchange.error ? (
+							<div role="alert" className="mb-2 text-xs text-inno-danger">{t("btw.error", { message: exchange.error })}</div>
+						) : null}
 						{useTraceShell ? (
 							<div className="inno-trace-shell w-full min-w-0">
 								<AgentTraceTimeline
@@ -165,6 +169,7 @@ export const BtwExchangeItem = memo(function BtwExchangeItem({
 								<IconButton
 									size="xs"
 									className="inno-message-action inline-flex h-7 w-7 items-center justify-center rounded border-0 bg-transparent p-0 text-inherit [touch-action:manipulation] transition-[background-color] duration-[var(--inno-dur-ui)] ease-[ease] enabled:hover:bg-inno-surface-muted enabled:hover:text-inherit focus-visible:outline-none focus-visible:shadow-[var(--inno-ring)] [@media(pointer:coarse)]:h-8 [@media(pointer:coarse)]:w-8"
+									disabled={isBringingBack}
 									title={t("chat.retryLast", "重新生成")}
 									aria-label={t("chat.retryLast", "重新生成")}
 									onClick={() => onRetry(exchange.id)}

@@ -23,7 +23,7 @@ export interface BtwExchange extends BtwThreadTurn {
 	startedAt?: string;
 	finishedAt?: string;
 	status: "pending" | "done" | "error";
-	/** Set when status is "error" (network/completion failure). */
+	/** Last request failure. A failed regeneration keeps the previous completed answer. */
 	error?: string;
 	/** True once this exchange has been brought back into the main session. */
 	broughtBack?: boolean;

@@ -59,10 +59,42 @@ export async function syncLiteratureReviewConfigAsync(config: InnoConfig, paths:
 	await writeJsonAsync(configPath, managed, { mode: 0o600 });
 }
 
+const LITERATURE_ENV_KEYS = [
+	"XDG_CONFIG_HOME",
+	"APPDATA",
+	"PI_LITERATURE_REVIEW_HOME",
+	"PI_LITERATURE_REVIEW_PDF_FOLDERS",
+	"PI_LITERATURE_REVIEW_MAILTO",
+	"PI_LITERATURE_REVIEW_S2_API_KEY",
+	"PI_LITERATURE_REVIEW_LLM_API",
+	"PI_LITERATURE_REVIEW_LLM_URL",
+	"PI_LITERATURE_REVIEW_LLM_API_KEY",
+	"PI_LITERATURE_REVIEW_EMBED_API",
+	"PI_LITERATURE_REVIEW_EMBED_URL",
+	"PI_LITERATURE_REVIEW_EMBED_MODEL",
+] as const;
+
+let savedLiteratureEnv: Map<string, string | undefined> | null = null;
+
+function captureLiteratureEnvOnce(): void {
+	if (savedLiteratureEnv) return;
+	savedLiteratureEnv = new Map(LITERATURE_ENV_KEYS.map((key) => [key, process.env[key]]));
+}
+
+/** Restore process-wide env vars mutated for upstream `pi-literature-review` when disabled. */
+export function restoreLiteratureReviewEnvironment(): void {
+	if (!savedLiteratureEnv) return;
+	for (const [key, value] of savedLiteratureEnv) {
+		if (value === undefined) delete process.env[key];
+		else process.env[key] = value;
+	}
+	savedLiteratureEnv = null;
+}
+
 export async function prepareLiteratureReviewEnvironment(
 	config: InnoConfig,
 	paths: LiteraturePaths,
-	options?: { managedByHost: boolean },
+	options?: { managedByHost?: boolean },
 ): Promise<string> {
 	if (!options?.managedByHost) await syncLiteratureReviewConfigAsync(config, paths);
 	const literature = config.literatureReview;
@@ -71,6 +103,7 @@ export async function prepareLiteratureReviewEnvironment(
 
 	// Upstream resolves its config through these process-wide variables. This
 	// is intentional: tool execution reads them lazily, after registration.
+	captureLiteratureEnvOnce();
 	process.env.XDG_CONFIG_HOME = paths.configDir;
 	if (process.platform === "win32") process.env.APPDATA = paths.configDir;
 	process.env.PI_LITERATURE_REVIEW_HOME = join(paths.dataDir, "literature-review");
@@ -105,7 +138,7 @@ const SYNTHESIS_DESCRIPTION =
 	"pass exact filenames in papers, or library:true for all papers. Relay the grounded answer and [n] citations exactly. " +
 	"Do not pass a generator model override. This integration does not expose upstream terminal wizards or HTML report commands.";
 
-function toolWithoutGeneratorOverride(tool: ToolDefinition, config: InnoConfig): ToolDefinition {
+function toolWithoutGeneratorOverride(tool: ToolDefinition, getConfig: () => InnoConfig): ToolDefinition {
 	const properties = (tool.parameters as unknown as { properties?: Record<string, unknown> }).properties;
 	const parameters = properties
 		? {
@@ -119,6 +152,7 @@ function toolWithoutGeneratorOverride(tool: ToolDefinition, config: InnoConfig):
 		promptSnippet: "Ground local-PDF Q&A and cross-paper comparisons in page-level citations through the PI model",
 		parameters,
 		execute: async (toolCallId, params, signal, onUpdate, ctx) => {
+			const config = getConfig();
 			const explicitProvider = config.literatureReview?.chatProvider;
 			const explicitModel = config.literatureReview?.chatModel;
 			let model = ctx.model;
@@ -143,7 +177,7 @@ const LITERATURE_NAMESPACE = {
 	description: "Academic literature search, download, citation snowballing, and PDF synthesis",
 } as const;
 
-function adaptedExtensionApi(pi: ExtensionAPI, config: InnoConfig): ExtensionAPI {
+function adaptedExtensionApi(pi: ExtensionAPI, getConfig: () => InnoConfig): ExtensionAPI {
 	return new Proxy(pi, {
 		get(target, property, receiver) {
 			if (property === "registerCommand") return () => undefined;
@@ -151,8 +185,8 @@ function adaptedExtensionApi(pi: ExtensionAPI, config: InnoConfig): ExtensionAPI
 				return (tool: ToolDefinition) => {
 					const deferredMeta = { exposure: "deferred" as const, namespace: LITERATURE_NAMESPACE };
 					if (tool.name === LITERATURE_SYNTHESIS_TOOL) {
-						if (!hasLiteratureReviewEmbedding(config)) return;
-						target.registerTool({ ...toolWithoutGeneratorOverride(tool, config), ...deferredMeta });
+						if (!hasLiteratureReviewEmbedding(getConfig())) return;
+						target.registerTool({ ...toolWithoutGeneratorOverride(tool, getConfig), ...deferredMeta });
 						return;
 					}
 					if (tool.name === LITERATURE_SEARCH_TOOL) {
@@ -187,11 +221,12 @@ export async function registerLiteratureReviewModules(
 	pi: ExtensionAPI,
 	config: InnoConfig,
 	modules: LiteratureReviewModules,
+	getConfig: () => InnoConfig = () => config,
 ): Promise<void> {
-	const scoped = adaptedExtensionApi(pi, config);
+	const scoped = adaptedExtensionApi(pi, getConfig);
 	await modules.search(scoped);
 	await modules.selection(scoped);
-	if (modules.synthesis && hasLiteratureReviewEmbedding(config)) await modules.synthesis(scoped);
+	if (modules.synthesis && hasLiteratureReviewEmbedding(getConfig())) await modules.synthesis(scoped);
 }
 
 /** Load the pinned TS-only upstream package without its standalone browser app. */
@@ -199,9 +234,12 @@ export async function loadLiteratureReviewExtension(
 	pi: ExtensionAPI,
 	config: InnoConfig,
 	paths: LiteraturePaths,
-	options?: { managedByHost: boolean },
+	options?: { managedByHost?: boolean; getConfig?: () => InnoConfig },
 ): Promise<boolean> {
-	if (!isLiteratureReviewEnabled(config) || !isLiteratureReviewRuntimeSupported()) return false;
+	if (!isLiteratureReviewEnabled(config) || !isLiteratureReviewRuntimeSupported()) {
+		restoreLiteratureReviewEnvironment();
+		return false;
+	}
 	await prepareLiteratureReviewEnvironment(config, paths, options);
 	const jiti = await getSharedPluginLoader();
 	const load = async (subpath: string): Promise<LiteratureModule> => {
@@ -214,7 +252,7 @@ export async function loadLiteratureReviewExtension(
 		selection: await load("extensions/selection.ts"),
 		...(hasLiteratureReviewEmbedding(config) ? { synthesis: await load("extensions/synthesis.ts") } : {}),
 	};
-	await registerLiteratureReviewModules(pi, config, modules);
+	await registerLiteratureReviewModules(pi, config, modules, options?.getConfig ?? (() => config));
 	pi.registerTool(await loadLiteratureCitationTool((subpath) => jiti.import(`pi-literature-review/${subpath}`)));
 	logger.info({ synthesis: hasLiteratureReviewEmbedding(config) }, "pi-literature-review tools registered");
 	return true;

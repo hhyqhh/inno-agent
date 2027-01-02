@@ -83,6 +83,11 @@ function extractWorkspaceMutationTargets(
 		if (typeof input?.saveAs !== "string" || !input.saveAs.trim()) return { kind: "none" };
 		return { kind: "paths", paths: [input.saveAs] };
 	}
+	if (toolName === "office_render_document") {
+		if (input?.mode !== "export") return { kind: "none" };
+		const outDir = typeof input?.outDir === "string" && input.outDir.trim() ? input.outDir : ".";
+		return { kind: "paths", paths: [outDir] };
+	}
 	return { kind: "none" };
 }
 

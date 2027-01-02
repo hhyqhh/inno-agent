@@ -39,7 +39,16 @@ export function sanitizeTraceText(input: string, maxChars = MAX_TEXT_CHARS): str
 	const redacted = input
 		.replace(/-----BEGIN [^-]+-----[\s\S]*?-----END [^-]+-----/g, "[REDACTED_PRIVATE_KEY]")
 		.replace(/\bBearer\s+[A-Za-z0-9._~+/=-]+/gi, "Bearer [REDACTED]")
-		.replace(/\b(api[-_]?key|access[-_]?token|refresh[-_]?token|password|passwd|secret)(\s*[:=]\s*)(["']?)[^\s,"']+\3/gi, "$1$2[REDACTED]");
+		// Redact HTTP header-style Authorization / Cookie values (spaces and `;` allowed; stop at quotes/newlines).
+		.replace(
+			/\b((?:proxy-)?authorization|set-cookie|cookie)(\s*:\s*)(?:"(?:\\.|[^"\\\r\n])*"|'(?:\\.|[^'\\\r\n])*'|[^\r\n"']+)/gi,
+			"$1$2[REDACTED]",
+		)
+		// Redact JSON-quoted keys and inline key=value / key: value secrets, including quoted values with spaces.
+		.replace(
+			/(["']?)\b(api[-_]?key|access[-_]?token|refresh[-_]?token|password|passwd|secret|credential|authorization|cookie)\b\1(\s*[:=]\s*)(?:"(?:\\.|[^"\\\r\n])*"|'(?:\\.|[^'\\\r\n])*'|[^\s,"';}\]]+)/gi,
+			"$1$2$1$3[REDACTED]",
+		);
 	if (redacted.length <= maxChars) return redacted.trim();
 	return `${redacted.slice(0, maxChars).trim()}…[truncated]`;
 }

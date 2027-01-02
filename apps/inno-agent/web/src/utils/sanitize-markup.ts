@@ -32,8 +32,8 @@ export interface SanitizeSvgOptions {
 	allowForeignObject?: boolean;
 }
 
-/** Reject CSS escapes (`\75rl`), `@import`, IE `expression()`, `javascript:`, and external `url(...)`. */
-const DANGEROUS_CSS_RE = /\\|@import|expression\s*\(|javascript\s*:|url\s*\(\s*(?!['"]?#)/i;
+/** Reject CSS escapes (`\75rl`), `@import`, IE `expression()`, `javascript:`, external `url(...)`, and CSS image functions. */
+const DANGEROUS_CSS_RE = /\\|@import|expression\s*\(|javascript\s*:|url\s*\(\s*(?!['"]?#)|(?:^|[^\w-])(?:-webkit-)?image-set\s*\(|(?:^|[^\w-])(?:image|cross-fade)\s*\(/i;
 
 function hasForeignObjectAncestor(element: Element): boolean {
 	let current = element.parentElement;

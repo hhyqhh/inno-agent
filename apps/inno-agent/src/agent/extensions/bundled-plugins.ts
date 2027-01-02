@@ -246,6 +246,12 @@ const PERMISSION_FAIL_CLOSED_TOOLS = new Set([
 	"evaluate_browser",
 	"skill_generator_save",
 	"create_practice_lab",
+	"office_create_document",
+	"office_edit_document",
+	"office_render_document",
+	"send_file_to_channel",
+	"create_scheduled_job",
+	"web_fetch",
 	"write",
 	"edit",
 ]);
@@ -253,7 +259,7 @@ const PERMISSION_FAIL_CLOSED_TOOLS = new Set([
 /** Install a fail-closed fallback tool guard when pi-permission-system fails to load. */
 export function installPermissionFailClosedGuard(pi: ExtensionAPI): void {
 	pi.on("tool_call", async (event) => {
-		if (!PERMISSION_FAIL_CLOSED_TOOLS.has(event.toolName)) return undefined;
+		if (!PERMISSION_FAIL_CLOSED_TOOLS.has(event.toolName) && !event.toolName.startsWith("mcp__")) return undefined;
 		return {
 			block: true,
 			reason: "Permission system failed to load; high-risk tool execution is blocked fail-closed. Check server logs and restart.",
@@ -363,7 +369,10 @@ export async function registerBundledPlugins(
 	}
 
 	try {
-		await loadLiteratureReviewExtension(pi, config, paths, { managedByHost });
+		await loadLiteratureReviewExtension(pi, config, paths, {
+			managedByHost,
+			getConfig: () => configHolder.current,
+		});
 	} catch (err) {
 		logger.warn({ err }, "Failed to load pi-literature-review extension");
 	}

@@ -39,6 +39,8 @@ const DANGEROUS_WORKSPACE_FILES: ReadonlySet<string> = new Set([
 	".pgpass",
 	".dockercfg",
 	"agent.md",
+	"agents.md",
+	"claude.md",
 ]);
 
 /**
@@ -64,16 +66,23 @@ const UNICODE_SPACES = /[\u00A0\u2000-\u200A\u202F\u205F\u3000]/g;
 const UNC_PATH_RE = /^[/\\]{2}/;
 const GIT_METADATA_NAMES = new Set([".git", ".gitmodules", ".gitattributes"]);
 
+/** Strip Windows NTFS trailing dots/spaces so `.mcp.json.` or `.git.` cannot bypass checks. */
+function normalizeSegmentName(segment: string): string {
+	const lower = segment.toLowerCase();
+	if (lower === "." || lower === "..") return lower;
+	return lower.replace(/[. ]+$/, "");
+}
+
 /**
  * Git executes repository-controlled commands through config, hooks, external
  * diff drivers and related metadata. Check both lexical and canonical paths:
  * the former catches a `.git` symlink, the latter catches an alias into `.git`.
- * Case folding also protects case-insensitive filesystems (macOS/Windows).
+ * Case folding and trailing dot/space stripping also protect macOS/Windows.
  */
 function isGitMetadataPath(root: string, target: string): boolean {
 	const rel = relative(root, target);
 	if (!rel || rel === ".." || rel.startsWith(`..${sep}`)) return false;
-	return rel.split(sep).some((segment) => GIT_METADATA_NAMES.has(segment.toLowerCase()));
+	return rel.split(sep).some((segment) => GIT_METADATA_NAMES.has(normalizeSegmentName(segment)));
 }
 
 /** Match the normalization performed by PI's built-in file tools. */
@@ -100,13 +109,13 @@ export function classifyDangerousWorkspacePath(relativePath: string): DangerousW
 	if (segments.length === 0) return { dangerous: false };
 
 	for (const seg of segments) {
-		const lower = seg.toLowerCase();
+		const lower = normalizeSegmentName(seg);
 		if (DANGEROUS_WORKSPACE_DIRECTORIES.has(lower)) {
 			return { dangerous: true, reason: `sensitive directory "${seg}"` };
 		}
 	}
 
-	const fileName = segments[segments.length - 1]!.toLowerCase();
+	const fileName = normalizeSegmentName(segments[segments.length - 1]!);
 	if (DANGEROUS_WORKSPACE_FILES.has(fileName) || fileName.startsWith(".env.")) {
 		return { dangerous: true, reason: `sensitive file "${segments[segments.length - 1]}"` };
 	}

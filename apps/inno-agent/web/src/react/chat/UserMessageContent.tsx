@@ -1,8 +1,8 @@
-import { observePanelPosition } from "../hooks.js";
-import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { observePanelPosition, observeSharedResize } from "../hooks.js";
+import { Fragment, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
-import { BookmarkPlus, BookOpen, History, MessageSquare, Plug, TerminalSquare } from "lucide-react";
+import { BookmarkPlus, BookOpen, ChevronDown, History, MessageSquare, Plug, TerminalSquare } from "lucide-react";
 import type { AttachmentBinding, AttachmentRef, ChatAttachments, McpReference, SessionReference } from "../../types/chat.js";
 import { parseUserMessageSegments } from "../../utils/user-message-segments.js";
 import { FileName } from "../FileName.js";
@@ -268,6 +268,49 @@ function SentBindingPanel({ binding, anchor, onOpenFile }: { binding: Attachment
 	);
 }
 
+interface UserTextExpansion {
+	expanded: boolean;
+	onToggle: () => void;
+	expandLabel: string;
+}
+
+function UserTextPreview({ text, expansion, children }: {
+	text: string;
+	expansion?: UserTextExpansion;
+	children: ReactNode;
+}) {
+	const { t } = useTranslation();
+	const id = useId();
+	const body = useRef<HTMLDivElement>(null);
+	const [open, setOpen] = useState(false);
+	const expanded = expansion?.expanded ?? open;
+	// Start with the delegated-task estimate, then use actual line wrapping as
+	// the conversation changes width. A paste threshold misses long single lines.
+	const [overflowing, setOverflowing] = useState(() => text.length > 100 || text.split(/\r\n|\r|\n/, 4).length > 3);
+	useLayoutEffect(() => {
+		const el = body.current;
+		if (!el || expanded) return;
+		return observeSharedResize(el, () => {
+			if (el.clientHeight) setOverflowing(el.scrollHeight > el.clientHeight + 1);
+		});
+	}, [expanded, text]);
+
+	return (
+		<>
+			<div ref={body} id={id} className={expanded ? undefined : "line-clamp-3 max-h-[3lh]"}>
+				{children}
+			</div>
+			{(overflowing || expanded) && (
+				<Button variant="ghost" size="xs" aria-expanded={expanded} aria-controls={id}
+					className="ml-auto mt-1 flex px-0" onClick={expansion?.onToggle ?? (() => setOpen(!open))}>
+					{expanded ? t("common.collapse", "收起") : expansion?.expandLabel ?? t("common.more", "更多")}
+					<ChevronDown size={13} aria-hidden="true" className={expanded ? "rotate-180" : undefined} />
+				</Button>
+			)}
+		</>
+	);
+}
+
 /**
  * Unified user-message renderer supporting file binding bubbles, conversation
  * reference bubbles, leading/mid-sentence Agent/skill command bubbles, and
@@ -283,6 +326,7 @@ export function UserMessageContent({
 	onOpenSession,
 	onOpenMcp,
 	collapseToFirstLine = false,
+	expansion,
 }: {
 	content: string;
 	attachments?: ChatAttachments;
@@ -293,6 +337,7 @@ export function UserMessageContent({
 	onOpenSession?: (sessionId: string) => void;
 	onOpenMcp?: (serverName: string) => void;
 	collapseToFirstLine?: boolean;
+	expansion?: UserTextExpansion;
 }) {
 	const parsed = useMemo(
 		() => parseUserMessageSegments(content, attachments),
@@ -322,13 +367,16 @@ export function UserMessageContent({
 
 	const looseFiles = attachments?.loose ?? [];
 	const hasStructured = parsed.hasInlineBubbles || looseFiles.length > 0;
+	const previewText = (body: ReactNode) => collapseToFirstLine || !parsed.normalizedText
+		? body
+		: <UserTextPreview text={parsed.normalizedText} expansion={expansion}>{body}</UserTextPreview>;
 
 	if (!hasStructured) {
 		const fullContent = content.trim();
 		const displayContent = collapseToFirstLine
 			? (fullContent.split("\n", 1)[0] ?? fullContent)
 			: fullContent;
-		return <span title={displayContent !== fullContent ? content : undefined}>{displayContent}</span>;
+		return previewText(<span title={displayContent !== fullContent ? content : undefined}>{displayContent}</span>);
 	}
 
 	// Preserve the legacy `.inno-smart-agent-ref-content` + `.inno-smart-agent-ref-args`
@@ -344,7 +392,7 @@ export function UserMessageContent({
 
 	if (isPureLeadingAgentCommand && parsed.segments[0]?.kind === "agent") {
 		const args = parsed.segments[1]?.kind === "text" ? parsed.segments[1].text.trim() : "";
-		return (
+		return previewText(
 			<span className="inno-smart-ref-inline inno-smart-agent-ref-content inline-flex max-w-full items-center gap-1.5 flex-wrap align-middle whitespace-normal">
 				<AgentCommandBubbleChip command={parsed.segments[0].command} onOpenSkill={onOpenSkill} resolveSkillLabel={resolveSkillLabel} />
 				{args ? <span className="inno-smart-agent-ref-args min-w-0 max-w-full [overflow-wrap:anywhere] whitespace-pre-wrap">{args}</span> : null}
@@ -390,7 +438,7 @@ export function UserMessageContent({
 
 	return (
 		<>
-			{parsed.segments.map((segment, index) => {
+			{previewText(parsed.segments.map((segment, index) => {
 				if (segment.kind === "text") return <Fragment key={`text-${index}`}>{segment.text}</Fragment>;
 				if (segment.kind === "binding") return renderBinding(segment.binding);
 				if (segment.kind === "sessionRef") {
@@ -412,7 +460,7 @@ export function UserMessageContent({
 						<AgentCommandBubbleChip command={segment.command} onOpenSkill={onOpenSkill} resolveSkillLabel={resolveSkillLabel} />
 					</span>
 				);
-			})}
+			}))}
 			{looseRow}
 			{trailingBubbles}
 			{hovered ? (

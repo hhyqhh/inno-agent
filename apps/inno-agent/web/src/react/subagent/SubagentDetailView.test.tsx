@@ -6,6 +6,18 @@ import { SubagentDetailView } from "./SubagentDetailView.js";
 afterEach(cleanup);
 
 describe("SubagentDetailView", () => {
+	it("keeps the delegated task expanded after reopening its tab", () => {
+		const save = vi.fn();
+		const props = { runId: "test", agentFallback: "worker", loading: false, error: null, actionBusy: false,
+			onStop: vi.fn(), onRefresh: vi.fn(), detail: { runId: "test", status: "completed" as const, text: "", task: "一\n二\n三\n四" } };
+		const view = render(<SubagentDetailView {...props} onSaveView={save} />);
+		fireEvent.click(screen.getByRole("button", { name: "展开" }));
+		view.unmount();
+		expect(save.mock.calls[0][0].taskExpanded).toBe(true);
+		render(<SubagentDetailView {...props} initialView={save.mock.calls[0][0]} />);
+		expect(screen.getByRole("button", { name: "收起" }).getAttribute("aria-expanded")).toBe("true");
+	});
+
 	it("restores an unsent draft and reading position without restoring a destructive confirmation", () => {
 		const save = vi.fn();
 		const props = { runId: "run-1", agentFallback: "scout", loading: false, error: null, actionBusy: false,

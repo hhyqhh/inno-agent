@@ -53,7 +53,9 @@ export function findConversationDisclosureAnchorTarget(target: EventTarget | nul
 	if (target.closest("[data-pending-question]")) return null;
 	const collapsedToggle = target.closest('button[aria-expanded="false"]');
 	if (collapsedToggle) {
-		return collapsedToggle.closest(".inno-question-card") ?? collapsedToggle;
+		// A user message grows above its footer toggle. Keep the beginning of
+		// the message in view even when the conversation follows the bottom.
+		return collapsedToggle.closest(".inno-question-card, .inno-user-message") ?? collapsedToggle;
 	}
 	const questionTab = target.closest('.inno-question-card [role="tab"]');
 	if (questionTab) {

@@ -215,6 +215,12 @@ describe("composer attachment interactions", () => {
 		expect(preview).toHaveBeenCalledWith("a.pdf");
 		fireEvent.click(button("+1 全部"));
 		const list = within(screen.getByRole("dialog", { name: "待发送的附件" }));
+		const row = list.getByRole("button", { name: "a.pdf" }).parentElement!;
+		const frame = row.closest(".border")!;
+		expect(frame).toBe(row.parentElement);
+		expect(frame.classList.contains("inno-stable-scroll")).toBe(false);
+		expect(frame.closest(".overflow-y-auto")?.classList.contains("inno-stable-scroll")).toBe(true);
+		expect(row.classList.contains("hover:bg-inno-surface-muted")).toBe(true);
 		fireEvent.click(list.getByRole("button", { name: "移至同类最前 · e.csv" }));
 		expect(runtime.uploads[0].path).toBe("e.csv");
 		fireEvent.click(list.getByRole("button", { name: "移除全部" }));

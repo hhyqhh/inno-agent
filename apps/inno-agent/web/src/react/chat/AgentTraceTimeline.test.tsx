@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { renderWithTooltipProvider as render } from "../test-utils.js";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ChatTraceStep } from "../../types/chat.js";
 import { applyChatTraceEvent } from "../../utils/chat-trace.js";
 
@@ -19,9 +19,6 @@ import { AgentTraceTimeline } from "./AgentTraceTimeline.js";
 import * as subagentCards from "./SubagentCard.js";
 import { clearNotices, NoticeHost } from "../ui/NoticeHost.js";
 
-beforeEach(() => {
-	vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
-});
 afterEach(() => {
 	cleanup();
 	clearNotices();

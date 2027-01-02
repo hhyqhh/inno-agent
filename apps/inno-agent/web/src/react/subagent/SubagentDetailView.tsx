@@ -50,23 +50,16 @@ function ToolTranscriptRow({ entry }: { entry: SubagentTranscriptEntry }) {
 	);
 }
 
-function UserBubble({ text, task, expanded, onToggle }: {
+function UserBubble({ text, task }: {
 	text: string;
-	task?: boolean;
-	expanded?: boolean;
-	onToggle?: () => void;
+	task?: { expanded: boolean; onToggle: () => void };
 }) {
 	const { t } = useTranslation();
-	const long = task && (text.length > 100 || text.split("\n").length > 3);
 	return (
 		<div className="ml-auto w-fit max-w-[88%] @min-[680px]/agent:max-w-[70%]">
 			{task && <div className="mb-1.5 text-right text-xs text-inno-text-subtle">{t("subagent.pane.delegatedTask", "委派任务")}</div>}
 			<div className="inno-message inno-user-message whitespace-pre-wrap break-words rounded-2xl rounded-br-md bg-[var(--inno-user-bubble-bg)] px-4 py-3 text-sm leading-[1.75] text-inno-text shadow-none">
-				<div className={cn(long && !expanded && "line-clamp-3")}><UserMessageContent content={text} /></div>
-				{long && <Button variant="ghost" size="xs" aria-expanded={expanded} className="ml-auto mt-1 flex px-0" onClick={onToggle}>
-					{expanded ? t("workspace.collapse", "收起") : t("subagent.pane.expandTask", "展开")}
-					<ChevronDown size={13} className={cn(expanded && "rotate-180")} />
-				</Button>}
+				<UserMessageContent content={text} expansion={task && { ...task, expandLabel: t("subagent.pane.expandTask", "展开") }} />
 			</div>
 		</div>
 	);
@@ -176,7 +169,7 @@ export const SubagentDetailView = memo(function SubagentDetailView({
 					) : (
 						<>
 							{detail.task ? (
-								<UserBubble text={detail.task} task expanded={taskExpanded} onToggle={() => setTaskExpanded(!taskExpanded)} />
+								<UserBubble text={detail.task} task={{ expanded: taskExpanded, onToggle: () => setTaskExpanded(!taskExpanded) }} />
 							) : detail.context === "fork" && <p className="text-xs text-inno-text-subtle">{t("subagent.pane.taskUnavailable", "任务说明不可用或该子代理继承自主对话分支。")}</p>}
 							{detail.truncated && <p className="text-xs text-inno-text-subtle">{t("subagent.pane.truncatedNotice", "内容较长，仅显示最近的记录片段。")}</p>}
 							<div className="inno-message inno-assistant-message inno-trace-timeline">

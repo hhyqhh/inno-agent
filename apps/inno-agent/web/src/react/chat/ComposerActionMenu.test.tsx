@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { cleanup, fireEvent, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Popover, PopoverAnchor } from "../ui/index.js";
@@ -16,6 +17,39 @@ afterEach(() => {
 });
 
 describe("ComposerActionMenu", () => {
+	it("uses one active option for pointer movement, arrow keys and Enter without scrolling on hover", () => {
+		const entries = buildPlusMenuEntries({ skills: [], files: [], sessions: [] });
+		const onSelect = vi.fn();
+		function Menu() {
+			const [index, setIndex] = useState(0);
+			return (
+				<Popover open>
+					<PopoverAnchor asChild><div /></PopoverAnchor>
+					<ComposerActionMenu mode="plus" entries={entries} activeIndex={index}
+						onSelect={onSelect} onActiveChange={setIndex} onClose={vi.fn()} />
+				</Popover>
+			);
+		}
+		render(<Menu />);
+		const [file, paste] = screen.getAllByRole("option");
+		file.scrollIntoView = vi.fn();
+		paste.scrollIntoView = vi.fn();
+		fireEvent.pointerMove(paste, { pointerType: "mouse" });
+		expect(screen.getByRole("option", { selected: true })).toBe(paste);
+		expect(document.querySelectorAll('[role="option"][data-highlighted]')).toHaveLength(1);
+		expect(paste.hasAttribute("data-highlighted")).toBe(true);
+		expect(paste.scrollIntoView).not.toHaveBeenCalled();
+		fireEvent.keyDown(document, { key: "ArrowUp" });
+		expect(screen.getByRole("option", { selected: true })).toBe(file);
+		expect(paste.hasAttribute("data-highlighted")).toBe(false);
+		expect(file.scrollIntoView).toHaveBeenCalledTimes(1);
+		fireEvent.pointerMove(paste, { pointerType: "touch" });
+		expect(screen.getByRole("option", { selected: true })).toBe(file);
+		fireEvent.pointerMove(paste, { pointerType: "mouse" });
+		fireEvent.keyDown(document, { key: "Enter" });
+		expect(onSelect).toHaveBeenCalledWith(entries[1]);
+	});
+
 	it("renders Add, Skills, MCP, Files, Sessions groups and footer hints in plus mode", () => {
 		const entries = buildPlusMenuEntries({
 			attachmentCount: 3,

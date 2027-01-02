@@ -37,13 +37,16 @@ export function ComposerAttachmentDialogs({
 						</PromptButton>
 						{done}
 					</>}>
-					<div className="inno-corner-md inno-stable-scroll max-h-[min(52dvh,440px)] divide-y divide-inno-border overflow-y-auto border border-inno-border">
-						{items.map((entry) => (
-							<div key={entry.key} className="@container/att flex min-w-0 items-center gap-1 py-1 hover:bg-inno-surface-muted">
-								<ComposerAttachmentCard entry={entry} compact={compact} workspaceId={workspaceId} locked={locked}
-									onOpen={() => onOpen(entry)} onMoveFirst={() => actions.moveToFront(entry)} onRemove={() => actions.remove(entry)} />
-							</div>
-						))}
+					{/* Keep the reserved scrollbar outside the frame so rows and dividers reach both borders. */}
+					<div className="inno-stable-scroll max-h-[min(52dvh,440px)] overflow-y-auto">
+						<div className="inno-corner-md divide-y divide-inno-border overflow-hidden border border-inno-border">
+							{items.map((entry) => (
+								<div key={entry.key} className="@container/att flex min-w-0 items-center gap-1 py-1 hover:bg-inno-surface-muted">
+									<ComposerAttachmentCard entry={entry} compact={compact} workspaceId={workspaceId} locked={locked}
+										onOpen={() => onOpen(entry)} onMoveFirst={() => actions.moveToFront(entry)} onRemove={() => actions.remove(entry)} />
+								</div>
+							))}
+						</div>
 					</div>
 				</ConfirmCard>
 			</Dialog>

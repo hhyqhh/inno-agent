@@ -1,4 +1,4 @@
-import { useEffect, useRef, type ReactNode } from "react";
+import { useEffect, useRef, type PointerEvent, type ReactNode } from "react";
 import {
 	BookOpen,
 	ChevronDown,
@@ -93,11 +93,15 @@ export function ComposerActionMenu({
 }: ComposerActionMenuProps) {
 	const { t } = useTranslation();
 	const listRef = useRef<HTMLDivElement | null>(null);
+	const pointerIndex = useRef<number | null>(null);
 
 	// Keep the keyboard-active row in view inside the menu list only.
 	useEffect(() => {
-		const list = listRef.current;
-		const active = list?.querySelector<HTMLElement>('[data-active="true"]');
+		// Scrolling a partially visible row under the pointer would move its click target.
+		const fromPointer = pointerIndex.current === activeIndex;
+		pointerIndex.current = null;
+		if (fromPointer) return;
+		const active = listRef.current?.querySelector<HTMLElement>('[role="option"][aria-selected="true"]');
 		active?.scrollIntoView({ block: "nearest" });
 	}, [activeIndex]);
 
@@ -152,132 +156,63 @@ export function ComposerActionMenu({
 		renderedGroups.splice(addIdx + 1, 0, { group: "skills", items: [] });
 	}
 
-	const optionClass = (isActive: boolean) =>
-		`inno-composer-action-option min-h-9 gap-2.5 rounded-lg px-2.5 py-1.5 text-sm leading-5 ${isActive ? "is-selected" : ""}`;
+	const optionClass = "inno-composer-action-option min-h-9 gap-2.5 rounded-lg px-2.5 py-1.5 text-sm leading-5";
 	const iconClass = "inno-composer-action-icon inline-flex h-[18px] w-[18px] shrink-0 items-center justify-center text-inno-text-muted";
 	const titleClass = "inno-composer-action-title max-w-[55%] shrink-0 overflow-hidden text-ellipsis whitespace-nowrap font-medium text-inno-text";
 	const descClass = "inno-composer-action-desc min-w-0 flex-1 overflow-hidden text-ellipsis whitespace-nowrap text-xs text-inno-text-subtle";
 
 	const renderRow = (entry: ComposerActionEntry, index: number) => {
 		const isActive = index === activeIndex;
+		const optionProps = {
+			role: "option",
+			"aria-selected": isActive,
+			highlighted: isActive,
+			onPointerMove: (event: PointerEvent<HTMLButtonElement>) => {
+				if (isActive || event.pointerType === "touch") return;
+				pointerIndex.current = index;
+				onActiveChange(index);
+			},
+			onClick: () => onSelect(entry),
+		};
+		const option = (icon: ReactNode, title: ReactNode, description?: ReactNode) => (
+			<MenuOption key={entry.key} {...optionProps} className={optionClass}>
+				<span className={iconClass} aria-hidden="true">{icon}</span>
+				{typeof title === "string" ? (
+					<span className={entry.group === "add" ? "min-w-0 truncate font-medium text-inno-text" : titleClass}>{title}</span>
+				) : title}
+				{description != null && <span className={descClass}>{description}</span>}
+			</MenuOption>
+		);
 		switch (entry.kind) {
 			case "paste":
+				return option(<ScrollText size={16} />, t("chat.attachments.addText"));
 			case "manage-attachments":
+				return option(<Files size={16} />, t("chat.attachments.manage"), entry.count);
 			case "attachment":
-				return (
-					<MenuOption
-						key={entry.key}
-						role="option"
-						aria-selected={isActive}
-						data-active={isActive}
-						className={optionClass(isActive)}
-						onClick={() => onSelect(entry)}
-					>
-						<span className={iconClass} aria-hidden="true">
-							{entry.kind === "paste" ? <ScrollText size={16} /> : entry.kind === "manage-attachments" ? <Files size={16} /> : <Paperclip size={16} />}
-						</span>
-						<span className="min-w-0 truncate font-medium text-inno-text">
-							{entry.kind === "paste" ? t("chat.attachments.addText")
-								: entry.kind === "manage-attachments" ? t("chat.attachments.manage")
-								: t("chat.actionMenu.attachment")}
-						</span>
-						{entry.kind === "manage-attachments" ? <span className={descClass}>{entry.count}</span> : null}
-					</MenuOption>
-				);
+				return option(<Paperclip size={16} />, t("chat.actionMenu.attachment"));
 			case "skill":
-				return (
-					<MenuOption
-						key={entry.key}
-						role="option"
-						aria-selected={isActive}
-						data-active={isActive}
-						className={optionClass(isActive)}
-						onClick={() => onSelect(entry)}
-					>
-						<span className={iconClass} aria-hidden="true">
-							{renderSkillIcon(entry.skill.name)}
-						</span>
-						<span className={titleClass}>{entry.skill.displayName}</span>
-						{entry.skill.description ? (
-							<span className={descClass}>{entry.skill.description}</span>
-						) : null}
-					</MenuOption>
-				);
+				return option(renderSkillIcon(entry.skill.name), entry.skill.displayName, entry.skill.description || undefined);
 			case "mcp":
-				return (
-					<MenuOption
-						key={entry.key}
-						role="option"
-						aria-selected={isActive}
-						data-active={isActive}
-						className={optionClass(isActive)}
-						onClick={() => onSelect(entry)}
-					>
-						<span className="inno-composer-action-icon inline-flex h-[18px] w-[18px] shrink-0 items-center justify-center text-[var(--inno-smart-mcp-bc)]" aria-hidden="true">
-							<Plug size={16} />
-						</span>
-						<span className={titleClass}>{entry.server.name}</span>
-						<span className={descClass}>{formatMcpServerStatus(entry.server, t)}</span>
-					</MenuOption>
+				return option(
+					<Plug size={16} className="text-[var(--inno-smart-mcp-bc)]" />,
+					entry.server.name,
+					formatMcpServerStatus(entry.server, t),
 				);
 			case "mcp-settings":
-				return (
-					<MenuOption
-						key={entry.key}
-						role="option"
-						aria-selected={isActive}
-						data-active={isActive}
-						className={optionClass(isActive)}
-						onClick={() => onSelect(entry)}
-					>
-						<span className={iconClass} aria-hidden="true">
-							<Settings size={16} />
-						</span>
-						<span className={titleClass}>{t("chat.actionMenu.mcpManage")}</span>
-						<span className={descClass}>
-							{mcpLoading
-								? t("chat.actionMenu.mcpLoading")
-								: mcpEnabled
-									? t("chat.actionMenu.mcpEmpty")
-									: t("chat.actionMenu.mcpDisabled")}
-						</span>
-					</MenuOption>
+				return option(
+					<Settings size={16} />,
+					t("chat.actionMenu.mcpManage"),
+					mcpLoading ? t("chat.actionMenu.mcpLoading")
+						: mcpEnabled ? t("chat.actionMenu.mcpEmpty") : t("chat.actionMenu.mcpDisabled"),
 				);
 			case "file":
-				return (
-					<MenuOption
-						key={entry.key}
-						role="option"
-						aria-selected={isActive}
-						data-active={isActive}
-						className={optionClass(isActive)}
-						onClick={() => onSelect(entry)}
-					>
-						<span className={iconClass} aria-hidden="true">
-							<FileTypeIcon kind={kindFromName(entry.file.name)} size={16} />
-						</span>
-						<FileName name={entry.file.name} className={titleClass} />
-						{entry.file.path !== entry.file.name ? (
-							<span className={descClass}>{entry.file.path}</span>
-						) : null}
-					</MenuOption>
+				return option(
+					<FileTypeIcon kind={kindFromName(entry.file.name)} size={16} />,
+					<FileName name={entry.file.name} className={titleClass} />,
+					entry.file.path !== entry.file.name ? entry.file.path : undefined,
 				);
 			case "session":
-				return (
-					<MenuOption
-						key={entry.key}
-						role="option"
-						aria-selected={isActive}
-						data-active={isActive}
-						className={optionClass(isActive)}
-						onClick={() => onSelect(entry)}
-					>
-						<span className={iconClass} aria-hidden="true">
-							<MessageSquare size={16} />
-						</span>
-						<span className={titleClass}>{entry.session.name}</span>
-					</MenuOption>
-				);
+				return option(<MessageSquare size={16} />, entry.session.name);
 			case "group-toggle":
 				return (
 					<div
@@ -285,20 +220,17 @@ export function ComposerActionMenu({
 						className="inno-composer-action-toggle-row flex min-h-8 items-center justify-between gap-2 px-2.5 py-0.5"
 					>
 						<MenuOption
-							role="option"
-							aria-selected={isActive}
-							data-active={isActive}
-							className={`group inno-composer-action-option inno-composer-action-toggle -ml-1.5 w-fit shrink-0 min-h-6 gap-2.5 rounded-md pl-1.5 pr-2 py-1 text-xs leading-4 ${isActive ? "is-selected" : ""}`}
+							{...optionProps}
+							className="group inno-composer-action-option inno-composer-action-toggle -ml-1.5 w-fit shrink-0 min-h-6 gap-2.5 rounded-md pl-1.5 pr-2 py-1 text-xs leading-4"
 							onMouseDown={(event) => event.preventDefault()}
-							onClick={() => onSelect(entry)}
 						>
 							<span
-								className="inno-composer-action-icon inline-flex h-[18px] w-[18px] shrink-0 items-center justify-center text-inno-text-subtle transition-colors duration-[var(--inno-dur-ui)] group-hover:text-inno-text group-[.is-selected]:text-inno-text"
+								className="inno-composer-action-icon inline-flex h-[18px] w-[18px] shrink-0 items-center justify-center text-inno-text-subtle transition-colors duration-[var(--inno-dur-ui)] group-data-highlighted:text-inno-text"
 								aria-hidden="true"
 							>
 								{entry.expanded ? <ChevronUp size={15} /> : <ChevronDown size={15} />}
 							</span>
-							<span className="font-medium text-inno-text-muted transition-colors duration-[var(--inno-dur-ui)] group-hover:text-inno-text group-[.is-selected]:text-inno-text">
+							<span className="font-medium text-inno-text-muted transition-colors duration-[var(--inno-dur-ui)] group-data-highlighted:text-inno-text">
 								{entry.expanded ? t("chat.actionMenu.showLess") : t("chat.actionMenu.showMore")}
 							</span>
 						</MenuOption>

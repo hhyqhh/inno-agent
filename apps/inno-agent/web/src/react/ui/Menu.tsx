@@ -62,11 +62,14 @@ export const DropdownMenuTrigger = forwardRef<ComponentRef<typeof DropdownMenuPr
 	},
 );
 
-type MenuOptionProps = ComponentPropsWithoutRef<"button">;
+type MenuOptionProps = ComponentPropsWithoutRef<"button"> & {
+	/** Controlled lists share one highlight between pointer and keyboard navigation. */
+	highlighted?: boolean;
+};
 
 /** Plain button row for caller-controlled candidate and option lists. */
 export const MenuOption = forwardRef<HTMLButtonElement, MenuOptionProps>(function MenuOption(
-	{ className, type = "button", title, ...props },
+	{ className, type = "button", title, highlighted, ...props },
 	ref,
 ) {
 	const disabled = Boolean(props.disabled || props["aria-disabled"] === true || props["aria-disabled"] === "true");
@@ -74,7 +77,8 @@ export const MenuOption = forwardRef<HTMLButtonElement, MenuOptionProps>(functio
 		<button
 			ref={ref}
 			type={type}
-			className={cn(MENU_OPTION_BASE, MENU_OPTION_HOVER, className)}
+			data-highlighted={highlighted || undefined}
+			className={cn(MENU_OPTION_BASE, highlighted === undefined ? MENU_OPTION_HOVER : "transition-[color]", className)}
 			title={disabled ? title : undefined}
 			{...props}
 		/>

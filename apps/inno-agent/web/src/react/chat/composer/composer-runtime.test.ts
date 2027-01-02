@@ -84,9 +84,9 @@ describe("composer-runtime isolation", () => {
 		expect(hasComposerDraft(runtime)).toBe(true);
 		runtime.stashedSlotsRef.current = [];
 
-		runtime.engine = { slots: [{ id: 2 }] } as never;
+		runtime.engineRef.current = { slots: [{ id: 2 }] } as never;
 		expect(hasComposerDraft(runtime)).toBe(true);
-		runtime.engine = { slots: [] } as never;
+		runtime.engineRef.current = { slots: [] } as never;
 		expect(hasComposerDraft(runtime)).toBe(false);
 	});
 

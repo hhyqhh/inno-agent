@@ -40,7 +40,7 @@ export interface ComposerRuntime {
 	isUploading: boolean;
 	slashCommands: SlashCommandItem[] | null;
 	draftResetEpoch: number;
-	engine: SmartInputEngine | null;
+	engineRef: MutableRefObject<SmartInputEngine | null>;
 	listeners: Set<() => void>;
 }
 
@@ -71,7 +71,7 @@ export function hasComposerDraft(runtime: ComposerRuntime): boolean {
 	if (runtime.pasteBlocks.some((block) => block.text.trim().length > 0)) return true;
 	if (runtime.uploads.length > 0) return true;
 	if (runtime.inlineImages.length > 0) return true;
-	const slotCount = runtime.engine ? runtime.engine.slots.length : runtime.stashedSlotsRef.current.length;
+	const slotCount = runtime.engineRef.current ? runtime.engineRef.current.slots.length : runtime.stashedSlotsRef.current.length;
 	return slotCount > 0;
 }
 
@@ -134,7 +134,7 @@ export function createComposerRuntime(scopeKey = WELCOME_COMPOSER_SCOPE): Compos
 		isUploading: false,
 		slashCommands: cachedSlashCommands,
 		draftResetEpoch: 0,
-		engine: null,
+		engineRef: { current: null },
 		listeners: new Set(),
 	};
 }

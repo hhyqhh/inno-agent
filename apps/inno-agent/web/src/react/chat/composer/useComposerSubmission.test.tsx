@@ -358,6 +358,56 @@ describe("useComposerSubmission attachment workspace behavior", () => {
 		expect(callOrder).toEqual(["dismiss", "send"]);
 	});
 
+	it("updates optimizable state and notifies draft mutation in setComposerText even without a SmartInput engine", () => {
+		const runtime = createComposerRuntime("session:s1");
+		const setDraftHasContent = vi.fn();
+		const setCanOptimizeDraft = vi.fn();
+		const onDraftMutated = vi.fn();
+		const ta = document.createElement("textarea");
+		const { result } = renderHook(() =>
+			useComposerSubmission({
+				runtime,
+				inputRef: { current: ta },
+				engineRef: { current: null },
+				isUploadingRef: { current: false },
+				currentSessionId: "s1",
+				isWelcome: false,
+				chatIsSending: false,
+				isUploading: false,
+				uploadWorkspaceId: "ws-teaching",
+				wsMode: "existing",
+				wsExistingId: "ws-teaching",
+				uploads: [],
+				inlineImages: [],
+				pasteBlocks: [],
+				smartInputEnabled: false,
+				allowAgentCommands: false,
+				buildSessionInput: () => ({ workspaceId: "ws-teaching" }),
+				onWsError: vi.fn(),
+				onPinBottomForSend: vi.fn(),
+				setUploads: vi.fn(),
+				setInlineImages: vi.fn(),
+				setPasteBlocks: vi.fn(),
+				setIsUploading: vi.fn(),
+				setDraftValue: vi.fn(),
+				setDraftHasContent,
+				setCanOptimizeDraft,
+				onDraftMutated,
+				resizeInput: vi.fn(),
+				showSmartToast: vi.fn(),
+			}),
+		);
+
+		act(() => {
+			result.current.setComposerText("你好");
+		});
+
+		expect(ta.value).toBe("你好");
+		expect(setDraftHasContent).toHaveBeenCalledWith(true);
+		expect(setCanOptimizeDraft).toHaveBeenCalledWith(true);
+		expect(onDraftMutated).toHaveBeenCalledOnce();
+	});
+
 	it("records commandRefs only for real slash commands and ignores plain slash text and paths", async () => {
 		const slashCommands = [
 			{ name: "wiki", source: "extension" as const, webSafe: true },

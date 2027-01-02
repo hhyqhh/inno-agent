@@ -20,6 +20,7 @@ import type { SmartInputEngine } from "../smart-input/engine.js";
 import { kindFromName } from "../smart-input/kinds.js";
 import { rememberWsChoice, type WsMode } from "../useChatWorkspace.js";
 import { notifyRuntime, pendingUploadsFromRefs, syncComposerDraftState, type ComposerRuntime } from "./composer-runtime.js";
+import { hasOptimizableText } from "./usePromptAssist.js";
 
 function ownsComposer(sessionId: string): boolean {
 	return useSessionsStore.getState().currentSessionId === sessionId;
@@ -53,6 +54,7 @@ export interface UseComposerSubmissionOptions {
 	setIsUploading: (action: SetStateAction<boolean>) => void;
 	setDraftValue: (value: string) => void;
 	setDraftHasContent?: (hasContent: boolean) => void;
+	setCanOptimizeDraft?: (canOptimize: boolean) => void;
 	onDraftMutated?: () => void;
 	resizeInput: () => void;
 	showSmartToast: (message: string, error?: boolean) => void;
@@ -86,6 +88,7 @@ export function useComposerSubmission({
 	setIsUploading,
 	setDraftValue,
 	setDraftHasContent,
+	setCanOptimizeDraft,
 	onDraftMutated,
 	resizeInput,
 	showSmartToast,
@@ -252,7 +255,7 @@ export function useComposerSubmission({
 
 		const uploadedForBindings: Array<{ word: string; wordIndex: number; uid: number; path: string }> = [];
 		let engineSkipped = 0;
-		const currentEngine = () => runtime.engine ?? (ownsComposer(params.sessionId) ? engineRef.current : null) ?? fallbackEngine;
+		const currentEngine = () => runtime.engineRef.current ?? (ownsComposer(params.sessionId) ? engineRef.current : null) ?? fallbackEngine;
 		if (currentEngine() && outgoing) {
 			for (const pending of outgoing.pendingFiles) {
 				const uid = pending.file.uid;
@@ -538,7 +541,7 @@ export function useComposerSubmission({
 						return;
 					}
 				}
-				const activeEngine = runtime.engine ?? engineRef.current ?? engine;
+				const activeEngine = runtime.engineRef.current ?? engineRef.current ?? engine;
 				activeEngine?.postSendCleanup();
 				resetComposer();
 				// Re-sync after resetComposer() clears ta.value via syncFromRuntime;
@@ -590,6 +593,7 @@ export function useComposerSubmission({
 		draftRef.current = text;
 		setDraftValue(text);
 		setDraftHasContent?.(text.trim().length > 0);
+		setCanOptimizeDraft?.(hasOptimizableText(text));
 		onDraftMutated?.();
 		syncComposerDraftState(runtime);
 		const el = inputRef.current;
@@ -599,7 +603,7 @@ export function useComposerSubmission({
 			engineRef.current?.syncNow();
 			resizeInput();
 		}
-	}, [draftRef, engineRef, inputRef, onDraftMutated, resizeInput, runtime, setDraftHasContent, setDraftValue]);
+	}, [draftRef, engineRef, inputRef, onDraftMutated, resizeInput, runtime, setCanOptimizeDraft, setDraftHasContent, setDraftValue]);
 
 	const loadMessageForEdit = useCallback((message: ChatMessage) => {
 		if (useChatStore.getState().isSending || useChatStore.getState().pendingQuestion || isUploadingRef.current) return;

@@ -11,6 +11,8 @@ export interface UseSmartInputOptions {
 	enabled: boolean;
 	/** Changes when the composer DOM remounts (welcome ↔ conversation view). */
 	remountKey: string;
+	/** Optional external ref so the live engine pointer stays single-owned across hook lifecycles. */
+	engineRef?: MutableRefObject<SmartInputEngine | null>;
 	/** Optional external ref so stashed slots survive unmounting/remounting the hook owner. */
 	stashedSlotsRef?: MutableRefObject<SmartInputEngine["slots"]>;
 	textareaRef: RefObject<HTMLTextAreaElement | null>;
@@ -43,7 +45,8 @@ export interface UseSmartInputOptions {
  */
 export function useSmartInput(options: UseSmartInputOptions) {
 	const { t, i18n } = useTranslation();
-	const engineRef = useRef<SmartInputEngine | null>(null);
+	const internalEngineRef = useRef<SmartInputEngine | null>(null);
+	const engineRef = options.engineRef ?? internalEngineRef;
 	// Slot list survives composer remounts: tokens in the draft keep their PUA
 	// ids, so a fresh engine instance adopts the previous slots.
 	const internalStashedSlots = useRef<SmartInputEngine["slots"]>([]);
@@ -197,9 +200,9 @@ export function useSmartInput(options: UseSmartInputOptions) {
 				engine.detachForRemount();
 				stashedSlots.current = engine.slots;
 			}
-			engineRef.current = null;
+			if (engineRef.current === engine) engineRef.current = null;
 		};
-	}, [enabled, i18n?.language, remountKey, t]);
+	}, [enabled, engineRef, i18n?.language, remountKey, t]);
 
 	return engineRef;
 }

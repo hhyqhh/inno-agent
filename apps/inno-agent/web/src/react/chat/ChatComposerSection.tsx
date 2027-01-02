@@ -492,6 +492,7 @@ export const ChatComposerSection = memo(forwardRef<ChatComposerSectionHandle, Ch
 		const engineRef = useSmartInput({
 			enabled: smartInputEnabled,
 			remountKey: runtime.scopeKey,
+			engineRef: runtime.engineRef,
 			stashedSlotsRef: runtime.stashedSlotsRef,
 			textareaRef: inputRef,
 			mirrorRef,
@@ -560,16 +561,8 @@ export const ChatComposerSection = memo(forwardRef<ChatComposerSectionHandle, Ch
 		}, [runtime, resizeInput]);
 
 		useEffect(() => {
-			const current = engineRef.current;
-			runtime.engine = current;
-			return () => {
-				if (runtime.engine === current) runtime.engine = null;
-			};
-		}, [runtime, engineRef, smartInputEnabled, isWelcome]);
-
-		useEffect(() => {
 			engineRef.current?.syncNow();
-		}, [smartSettings]);
+		}, [engineRef, smartSettings]);
 
 		const {
 			handleEditFollowUp,
@@ -609,6 +602,7 @@ export const ChatComposerSection = memo(forwardRef<ChatComposerSectionHandle, Ch
 			setIsUploading,
 			setDraftValue,
 			setDraftHasContent,
+			setCanOptimizeDraft,
 			onDraftMutated: notifyDraftMutated,
 			resizeInput,
 			showSmartToast,

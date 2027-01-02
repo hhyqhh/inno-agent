@@ -257,11 +257,13 @@ export function createSessionsStore() {
 		async stopBusyBlockerAndRetry(): Promise<void> {
 			const blocker = get().busyBlocker;
 			if (!blocker) return;
+			const startOpenRequestId = openRequestId;
 			try {
 				await abortChat(blocker.sessionId, blocker.turnId);
 				// abortChat returns 202 before the turn finishes unwinding its queue
 				// slot; poll briefly so the retried op does not immediately hit 409.
 				for (let attempt = 0; attempt < 12; attempt++) {
+					if (openRequestId !== startOpenRequestId) return;
 					const status = await getChatStatus(blocker.sessionId).catch(() => null);
 					const state = status?.stream?.status;
 					if (!state || !["queued", "running"].includes(state)) break;
@@ -270,6 +272,7 @@ export function createSessionsStore() {
 			} catch {
 				// The turn may have ended on its own — proceed to retry regardless.
 			}
+			if (openRequestId !== startOpenRequestId) return;
 			const input = lastCreateInput;
 			lastCreateInput = null;
 			set({ busyBlocker: null });

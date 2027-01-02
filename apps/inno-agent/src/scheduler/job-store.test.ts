@@ -183,6 +183,15 @@ describe("JobStore.normalizePersistedJobs", () => {
 		const jobs = store.normalizePersistedJobs();
 		expect(jobs[0].nextRunAt).toBeUndefined();
 	});
+
+	it("clears stale running status left behind by an abnormal exit on startup", async () => {
+		const running = [{ id: "job_stuck", name: "stuck", cron: "0 9 * * *", enabled: true, lastStatus: "running" }];
+		writeFileSync(join(dir, "jobs.json"), JSON.stringify(running), "utf-8");
+		const jobs = await store.normalizePersistedJobsAsync();
+		expect(jobs[0].lastStatus).toBe("error");
+		expect(jobs[0].lastError).toMatch(/restart/i);
+		expect((await store.getStatusAsync()).running).toBe(0);
+	});
 });
 
 describe("JobStore runs", () => {

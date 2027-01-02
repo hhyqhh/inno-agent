@@ -1,11 +1,11 @@
 import * as Lark from "@larksuiteoapi/node-sdk";
 import { basename, join } from "node:path";
-import { mkdirSync } from "node:fs";
-import { readFile, stat } from "node:fs/promises";
+import { createWriteStream, mkdirSync } from "node:fs";
+import { readFile, stat, unlink } from "node:fs/promises";
 import type { RealtimeChatChannel, MessageHandler, StreamingReplyChannel, StreamingReplyHandle, ChannelStreamEvent } from "../channel.js";
 import type { IncomingMessage, PushTarget, MessageAttachment } from "../types.js";
 import type { PersonalChannelConfig } from "../../config.js";
-import { FeishuAPI, type FeishuConfig } from "./feishu-api.js";
+import { FeishuAPI, MAX_FEISHU_FILE_BYTES, type FeishuConfig } from "./feishu-api.js";
 import { createStreamingCardSession } from "./streaming-card.js";
 import { resolveContainedPathAsync } from "../../utils/path-safety.js";
 import { channelsLogger as logger } from "../../logger.js";
@@ -254,7 +254,46 @@ export class FeishuChannel implements RealtimeChatChannel, StreamingReplyChannel
 				logger.warn({ channel: "feishu" }, "rejected unsafe downloaded filename");
 				return null;
 			}
-			await resp.writeFile(filePath);
+			if (typeof resp.getReadableStream === "function") {
+				const stream = resp.getReadableStream();
+				const writer = createWriteStream(filePath);
+				let totalBytes = 0;
+				try {
+					for await (const chunk of stream) {
+						const buf = Buffer.from(chunk as Uint8Array);
+						totalBytes += buf.byteLength;
+						if (totalBytes > MAX_FEISHU_FILE_BYTES) {
+							(stream as { destroy?: () => void }).destroy?.();
+							writer.destroy();
+							await unlink(filePath).catch(() => undefined);
+							logger.warn({ channel: "feishu", fileKey, totalBytes }, "Feishu file exceeds size cap; skipping");
+							return null;
+						}
+						if (!writer.write(buf)) {
+							await new Promise<void>((resolve, reject) => {
+								writer.once("drain", resolve);
+								writer.once("error", reject);
+							});
+						}
+					}
+					await new Promise<void>((resolve, reject) => {
+						writer.end(() => resolve());
+						writer.once("error", reject);
+					});
+				} catch (streamErr) {
+					writer.destroy();
+					await unlink(filePath).catch(() => undefined);
+					throw streamErr;
+				}
+			} else {
+				await resp.writeFile(filePath);
+				const writtenInfo = await stat(filePath).catch(() => null);
+				if (writtenInfo && writtenInfo.size > MAX_FEISHU_FILE_BYTES) {
+					await unlink(filePath).catch(() => undefined);
+					logger.warn({ channel: "feishu", fileKey, totalBytes: writtenInfo.size }, "Feishu file exceeds size cap; skipping");
+					return null;
+				}
+			}
 
 			const ext = safeName.toLowerCase().split(".").pop() ?? "";
 			const imageExts = new Set(["png", "jpg", "jpeg", "gif", "webp", "bmp"]);

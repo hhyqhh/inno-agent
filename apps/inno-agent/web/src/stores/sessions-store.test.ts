@@ -315,6 +315,41 @@ describe("SessionsStore navigation", () => {
 		expect(store.getState().busyBlocker).toBeNull();
 	});
 
+	it("re-fetches session history when chatStatus reports completed with newer messages", async () => {
+		mocks.getSession
+			.mockResolvedValueOnce({
+				...session("race.jsonl"),
+				messages: [{ role: "user", content: "q", timestamp: 1 }],
+			})
+			.mockResolvedValueOnce({
+				...session("race.jsonl"),
+				messages: [
+					{ role: "user", content: "q", timestamp: 1 },
+					{ role: "assistant", content: "a", timestamp: 2 },
+				],
+			});
+		mocks.getChatStatus.mockResolvedValueOnce({
+			found: true,
+			stream: {
+				sessionId: "race.jsonl",
+				turnId: "t-race",
+				status: "completed",
+				persisted: true,
+				finalMessageCount: 2,
+			},
+		});
+		const store = createSessionsStore();
+		await store.getState().openSession("race.jsonl");
+		expect(mocks.getSession).toHaveBeenCalledTimes(2);
+		expect(mocks.chatLoadHistory).toHaveBeenLastCalledWith(
+			[
+				{ role: "user", content: "q", timestamp: 1 },
+				{ role: "assistant", content: "a", timestamp: 2 },
+			],
+			"race.jsonl",
+		);
+	});
+
 	it("does not resurrect a stale cached question card when returning to an aborted session", async () => {
 		const chatState = useChatStore.getState() as { pendingQuestion: unknown };
 		chatState.pendingQuestion = {

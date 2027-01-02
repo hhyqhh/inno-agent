@@ -71,6 +71,9 @@ it("loads xlsx via IronCalc WASM, tracks mutations via flushSendQueue, exports t
 	expect(await ref.current!.exportBytes()).toEqual(new Uint8Array([7, 8]));
 
 	mounted.unmount();
+	// Model disposal is deferred one microtask so <IronCalc> finishes unmounting first.
+	expect(mocks.free).not.toHaveBeenCalled();
+	await Promise.resolve();
 	expect(mocks.free).toHaveBeenCalledOnce();
 });
 

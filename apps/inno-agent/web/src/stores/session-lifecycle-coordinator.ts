@@ -149,24 +149,46 @@ export function createSessionLifecycleCoordinator(context: SessionLifecycleCoord
 			});
 
 		try {
-			const session = await withTimeout(getSession(id), 15_000, "加载会话超时，请重试");
+			let loadedSession = await withTimeout(getSession(id), 15_000, "加载会话超时，请重试");
 			if (!isCurrentOpenRequest(requestId)) return;
-			const mermaidRuntimeReady = waitForMermaidRuntime(session.messages);
+			let mermaidRuntimeReady = waitForMermaidRuntime(loadedSession.messages);
 			const chatStatus = await getChatStatusApi(id).catch((error) => {
 				sessionsLogger.warn(`failed to load chat status for ${id}`, error instanceof Error ? error.message : error);
 				return { found: false } as Awaited<ReturnType<typeof getChatStatusApi>>;
 			});
 			if (!isCurrentOpenRequest(requestId)) return;
+
+			// Close the TOCTOU window where the turn completes after getSession()
+			// returns stale history but before getChatStatus() reports `completed`.
+			const completedStream = chatStatus.stream?.status === "completed" ? chatStatus.stream : null;
+			if (
+				completedStream
+				&& typeof completedStream.finalMessageCount === "number"
+				&& completedStream.finalMessageCount > loadedSession.messages.length
+			) {
+				const refreshed = await withTimeout(getSession(id), 15_000, "加载会话超时，请重试").catch(() => null);
+				if (!isCurrentOpenRequest(requestId)) return;
+				if (refreshed && refreshed.messages.length >= loadedSession.messages.length) {
+					loadedSession = refreshed;
+					mermaidRuntimeReady = waitForMermaidRuntime(loadedSession.messages);
+				}
+			}
+
 			await mermaidRuntimeReady;
 			if (!isCurrentOpenRequest(requestId)) return;
 
-			if (chatStatus.stream?.status === "completed") {
-				useChatStore.getState().acknowledgeSessionCompletion(id, chatStatus.stream.turnId);
+			const isStaleCompletedHistory = Boolean(
+				completedStream
+				&& typeof completedStream.finalMessageCount === "number"
+				&& loadedSession.messages.length < completedStream.finalMessageCount,
+			);
+			if (completedStream && !isStaleCompletedHistory) {
+				useChatStore.getState().acknowledgeSessionCompletion(id, completedStream.turnId);
 			}
 
-			setLruMap(context.messageCache, id, session.messages, context.maxMessageCacheEntries);
+			setLruMap(context.messageCache, id, loadedSession.messages, context.maxMessageCacheEntries);
 			const isLiveStream = Boolean(chatStatus.stream && ["queued", "running"].includes(chatStatus.stream.status));
-			if (!isLiveStream) useChatStore.getState().loadHistory(session.messages, id);
+			if (!isLiveStream) useChatStore.getState().loadHistory(loadedSession.messages, id);
 
 			const activation = new AbortController();
 			context.setActivationController(activation);
@@ -182,22 +204,22 @@ export function createSessionLifecycleCoordinator(context: SessionLifecycleCoord
 				});
 
 			if (isLiveStream && chatStatus.stream) {
-				void useChatStore.getState().resumeStream(id, chatStatus.stream, session.messages);
-			} else if (session.pendingQuestion) {
+				void useChatStore.getState().resumeStream(id, chatStatus.stream, loadedSession.messages);
+			} else if (loadedSession.pendingQuestion) {
 				const cachedQuestion = touchLruMap(context.pendingQuestionCache, id);
-				if (cachedQuestion && cachedQuestion.questionId === session.pendingQuestion.questionId) {
+				if (cachedQuestion && cachedQuestion.questionId === loadedSession.pendingQuestion.questionId) {
 					useChatStore.getState().restorePendingQuestion({
 						...cachedQuestion,
-						createdAt: session.pendingQuestion.createdAt,
+						createdAt: loadedSession.pendingQuestion.createdAt,
 						restored: true,
 					});
 				} else {
 					useChatStore.getState().restorePendingQuestion({
-						questionId: session.pendingQuestion.questionId,
-						params: session.pendingQuestion.params as PendingQuestion["params"],
-						sessionId: session.pendingQuestion.sessionId,
-						turnId: session.pendingQuestion.turnId,
-						createdAt: session.pendingQuestion.createdAt,
+						questionId: loadedSession.pendingQuestion.questionId,
+						params: loadedSession.pendingQuestion.params as PendingQuestion["params"],
+						sessionId: loadedSession.pendingQuestion.sessionId,
+						turnId: loadedSession.pendingQuestion.turnId,
+						createdAt: loadedSession.pendingQuestion.createdAt,
 						restored: true,
 					});
 				}

@@ -7,6 +7,7 @@
  * - `domain-tools.ts`: L1/L2/L3 capabilities, slash commands, Document/OCR/Tavily/Office/Practice tools
  * - `bundled-plugins.ts`: shared-jiti loading of bundled third-party TS PI plugins
  */
+import { AsyncLocalStorage } from "node:async_hooks";
 import { createBashTool, type ExtensionAPI, type ExtensionFactory, type ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { num, opt, str } from "@earendil-works/pi-schema";
 import { toolObj } from "../shared/define-inno-tool.js";
@@ -52,6 +53,13 @@ import {
 	resolveAllowedReadDirs,
 } from "./extensions/workspace-context.js";
 import { registerWorkspaceGuards } from "./extensions/workspace-guard.js";
+
+const suppressDefaultModelPersistStorage = new AsyncLocalStorage<boolean>();
+
+/** Run a scoped per-turn model switch without overwriting the global default model config. */
+export function withSuppressedDefaultModelPersist<T>(fn: () => Promise<T>): Promise<T> {
+	return suppressDefaultModelPersistStorage.run(true, fn);
+}
 
 const INNO_VERSION = "0.0.1";
 
@@ -175,6 +183,8 @@ export function createInnoExtension(
 			const chatLevel = resolveChatThinkingLevel(configHolder.current, event.model)
 				?? (event.model.reasoning ? DEFAULT_CHAT_THINKING_LEVEL : undefined);
 			if (chatLevel !== undefined) pi.setThinkingLevel(chatLevel);
+			// Explicit per-turn targetModel overrides must never mutate global defaults.
+			if (suppressDefaultModelPersistStorage.getStore()) return;
 			const cfg = configHolder.current;
 			if (!cfg.providers[event.model.provider]) return;
 			// Skip echoing persistDefaultModel back to Master when config:sync or

@@ -766,16 +766,21 @@ export class WorkerProcess implements WorkerRecord {
 		if (reason === "master_shutdown") this.currentTurn?.abortController.abort("pool_shutdown");
 		if (this.stopping) return this.stopping;
 		this.stopping = new Promise<void>((resolve) => {
+			const ipcOpen = this.child.connected !== false;
+			// When IPC is already disconnected, `worker:shutdown` is a no-op; kill
+			// immediately with a brief reap cap instead of waiting full shutdownGraceMs.
+			const waitMs = ipcOpen ? this.shutdownGraceMs : Math.min(this.shutdownGraceMs, 250);
 			const timer = setTimeout(() => {
 				if (!this.exited) killWorkerProcessTree(this.child);
 				resolve();
-			}, this.shutdownGraceMs);
+			}, waitMs);
 			timer.unref?.();
 			this.finishStop = () => {
 				clearTimeout(timer);
 				resolve();
 			};
-			this.send({ type: "worker:shutdown", reason });
+			if (ipcOpen) this.send({ type: "worker:shutdown", reason });
+			else killWorkerProcessTree(this.child);
 		});
 		return this.stopping;
 	}

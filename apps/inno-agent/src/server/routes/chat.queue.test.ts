@@ -300,3 +300,88 @@ it("surfaces unfinished turns on /api/chat/queue and /api/sessions while excludi
 		await rm(dir, { recursive: true, force: true });
 	}
 });
+
+it("aborts an active turn and starts the replacement when POST /api/chat/stream receives takeover: true", async () => {
+	const dir = await mkdtemp(join(tmpdir(), "inno-chat-takeover-"));
+	const sessionDir = join(dir, "sessions");
+	await mkdir(sessionDir);
+	const sessionId = await createEmptySessionFile({ cwd: dir, sessionDir });
+	const activeTurns: Array<() => Promise<void>> = [];
+	const turnPrompts: string[] = [];
+	const prevExecutor = getAgentExecutor();
+	setAgentExecutor({
+		...createIdleAgentExecutor(),
+		runPromptStreamingInSession: (_file, prompt, _onEvent, _images, lifecycle) => {
+			turnPrompts.push(prompt);
+			return new Promise<string>((resolve) => {
+				const started = Promise.resolve(lifecycle?.onStart?.()).catch(() => undefined);
+				activeTurns.push(async () => {
+					await started;
+					try {
+						await lifecycle?.onFinish?.({ type: "aborted", reason: "cancelled" });
+					} finally {
+						resolve("");
+					}
+				});
+			});
+		},
+		abortPromptForTurnToken: async () => {
+			const stop = activeTurns.shift();
+			if (stop) void stop();
+			return true;
+		},
+		persistPendingUserTurn: async () => false,
+		persistCancelledQueuedTurn: async () => false,
+	});
+	const ctx = {
+		workspaceRegistry: {
+			getSessionWorkspaceIdAsync: async () => TEMP_WORKSPACE_ID,
+			isSessionBoundAsync: async () => false,
+			getSessionMapSnapshotAsync: async () => ({}),
+			resolveWorkspaceDirByIdAsync: async () => dir,
+		},
+		dataDir: dir,
+		sessionFileFromId: (_dir: string, id: string) => join(sessionDir, id),
+		parseSessionFile: (file: string) => parseSessionContent(file, readText(file), new Date().toISOString(), (messages) => messages),
+		sessionRevision: () => "initial",
+		readSessionChannelMetadata: () => ({}),
+		recordCurrentSessionChannel: vi.fn(),
+		readSessionTopicMetadata: () => ({}),
+		readSessionQuestionMetadata: async () => ({}),
+	} as unknown as ChatRouteContext;
+	const streamApp = routeTestApp((router) => registerChatStreamRoutes(router, ctx));
+	try {
+		const first = await streamApp.request("/api/chat/stream", {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({ sessionId, prompt: "first", clientRequestId: "req-1" }),
+		});
+		expect(first.status).toBe(200);
+		await first.body?.cancel();
+		await vi.waitFor(() => expect(turnPrompts).toEqual(["first"]));
+
+		const conflict = await streamApp.request("/api/chat/stream", {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({ sessionId, prompt: "blocked", clientRequestId: "req-2" }),
+		});
+		expect(conflict.status).toBe(409);
+
+		const takeover = await streamApp.request("/api/chat/stream", {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({ sessionId, prompt: "second", clientRequestId: "req-3", takeover: true }),
+		});
+		expect(takeover.status).toBe(200);
+		await takeover.body?.cancel();
+		await vi.waitFor(() => expect(turnPrompts).toEqual(["first", "second"]));
+	} finally {
+		await Promise.all(activeTurns.splice(0).map((stop) => stop()));
+		setAgentExecutor(prevExecutor);
+		const active = streamRegistry.getActiveForSession(sessionId);
+		if (active) {
+			streamRegistry.finishTurn(active, "aborted", { type: "aborted", message: "Test cleanup" }, { persisted: false });
+		}
+		await rm(dir, { recursive: true, force: true });
+	}
+});

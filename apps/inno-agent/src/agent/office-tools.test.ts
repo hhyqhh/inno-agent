@@ -138,6 +138,34 @@ describe("office tools", () => {
 		expect(callMock).toHaveBeenCalledTimes(2);
 	});
 
+	it("truncates both content text and details.outline when exceeding maxOutlineChars", async () => {
+		writeFileSync(join(workspace, "big.docx"), "fake");
+		const bigParagraphs = Array.from({ length: 300 }, (_, i) => ({ index: i, text: `P${i} ${"x".repeat(120)}` }));
+		callMock
+			.mockResolvedValueOnce({ ok: true, result: { docId: "big-1", kind: "doc", path: "big.docx" } })
+			.mockResolvedValueOnce({ ok: true, result: { paragraphs: bigParagraphs } });
+		const res = await run("office_open_document", { path: "big.docx", maxOutlineChars: 1200 });
+		expect(textOf(res)).toContain("大纲已截断");
+		const outlineDetail = (res.details as { outline: { truncated?: boolean; preview?: string } }).outline;
+		expect(outlineDetail.truncated).toBe(true);
+		expect(outlineDetail.preview!.length).toBeLessThanOrEqual(1200);
+		expect(JSON.stringify(outlineDetail).length).toBeLessThan(2000);
+	});
+
+	it("closes the oldest open document handle when exceeding the handle cap", async () => {
+		writeFileSync(join(workspace, "cap.docx"), "fake");
+		for (let i = 0; i < 33; i++) {
+			callMock
+				.mockResolvedValueOnce({ ok: true, result: { docId: `doc-${i}`, kind: "doc", path: "cap.docx" } })
+				.mockResolvedValueOnce({ ok: true, result: { paragraphs: [] } });
+			if (i === 32) {
+				callMock.mockResolvedValueOnce({ ok: true, result: { closed: "doc-0" } });
+			}
+			await run("office_open_document", { path: "cap.docx" });
+		}
+		expect(callMock).toHaveBeenCalledWith("close", { docId: "doc-0" });
+	});
+
 	it("rejects empty op batches", async () => {
 		await openOwned();
 		const res = await run("office_edit_document", { docId: "d1", ops: [] });

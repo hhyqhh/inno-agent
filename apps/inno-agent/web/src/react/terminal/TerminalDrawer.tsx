@@ -270,7 +270,7 @@ export function TerminalDrawer() {
 			}
 			window.removeEventListener("pointermove", onMove);
 			window.removeEventListener("pointerup", onUp);
-			window.removeEventListener("pointercancel", onUp);
+			window.removeEventListener("pointercancel", onCancel);
 			document.body.classList.remove("terminal-resizing");
 			dragCleanupRef.current = null;
 		};
@@ -281,10 +281,17 @@ export function TerminalDrawer() {
 			setDrawerHeight(finalHeight);
 			saveDrawerHeight(finalHeight);
 		};
+		// A cancelled pointer gesture (e.g. OS takeover or touch interrupt) must restore
+		// the pre-drag height instead of persisting an arbitrary interrupted coordinate.
+		const onCancel = () => {
+			cleanup();
+			setDragging(false);
+			if (bodyRef.current) bodyRef.current.style.height = `${startHeight}px`;
+		};
 		dragCleanupRef.current = cleanup;
 		window.addEventListener("pointermove", onMove);
 		window.addEventListener("pointerup", onUp);
-		window.addEventListener("pointercancel", onUp);
+		window.addEventListener("pointercancel", onCancel);
 	}, [clampHeight, drawerHeight]);
 
 	const toggleExpandHeight = useCallback(() => {
@@ -353,11 +360,26 @@ export function TerminalDrawer() {
 			<div
 				className="inno-terminal-resize-handle absolute inset-x-0 -top-[3px] h-[7px] cursor-row-resize z-[5] touch-none after:content-[''] after:absolute after:inset-x-0 after:top-[3px] after:h-px after:bg-inno-border after:transition-[background-color,height] after:duration-[var(--inno-dur-fast)] after:ease-inno-out hover:after:h-[2px] hover:after:[background:linear-gradient(90deg,transparent_0%,var(--inno-accent)_18%,var(--inno-accent)_82%,transparent_100%)] data-[dragging=true]:after:h-[2px] data-[dragging=true]:after:[background:linear-gradient(90deg,transparent_0%,var(--inno-accent)_18%,var(--inno-accent)_82%,transparent_100%)]"
 				role="separator"
+				tabIndex={0}
 				aria-orientation="horizontal"
 				aria-label={t("terminal.resize")}
+				aria-valuemin={MIN_DRAWER_HEIGHT}
+				aria-valuemax={clampHeight(typeof window !== "undefined" ? window.innerHeight * MAX_DRAWER_HEIGHT_RATIO : 560)}
+				aria-valuenow={drawerHeight}
 				data-dragging={dragging ? "true" : undefined}
 				onPointerDown={onResizePointerDown}
 				onDoubleClick={toggleExpandHeight}
+				onKeyDown={(e) => {
+					const step = e.shiftKey ? 48 : 16;
+					let next: number | null = null;
+					if (e.key === "ArrowUp") next = clampHeight(drawerHeight + step);
+					else if (e.key === "ArrowDown") next = clampHeight(drawerHeight - step);
+					if (next === null) return;
+					e.preventDefault();
+					setIsExpanded(false);
+					setDrawerHeight(next);
+					saveDrawerHeight(next);
+				}}
 			/>
 			<div className="inno-terminal-header flex items-center gap-2 h-9 min-h-[36px] pl-3 pr-2.5 bg-[var(--inno-terminal-header-bg)] border-b border-[var(--inno-terminal-divider)] text-[length:var(--inno-font-size-body-xs)] text-inno-text-muted select-none">
 				{showHistory ? (
@@ -394,7 +416,21 @@ export function TerminalDrawer() {
 											if (e.key === "Enter" || e.key === " ") {
 												e.preventDefault();
 												useTerminalStore.getState().selectTab(tab.id);
+												return;
 											}
+											const idx = term.tabs.findIndex((candidate) => candidate.id === tab.id);
+											if (idx < 0 || term.tabs.length <= 1) return;
+											let targetIdx: number | null = null;
+											if (e.key === "ArrowRight") targetIdx = (idx + 1) % term.tabs.length;
+											else if (e.key === "ArrowLeft") targetIdx = (idx - 1 + term.tabs.length) % term.tabs.length;
+											else if (e.key === "Home") targetIdx = 0;
+											else if (e.key === "End") targetIdx = term.tabs.length - 1;
+											if (targetIdx === null) return;
+											e.preventDefault();
+											const targetTab = term.tabs[targetIdx];
+											useTerminalStore.getState().selectTab(targetTab.id);
+											const tabNodes = e.currentTarget.parentElement?.querySelectorAll<HTMLElement>('[role="tab"]');
+											tabNodes?.[targetIdx]?.focus();
 										}}
 									>
 										<Tooltip label={STATUS_LABEL[tab.status]}>

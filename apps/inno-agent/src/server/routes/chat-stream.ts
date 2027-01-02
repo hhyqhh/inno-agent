@@ -77,7 +77,7 @@ async function startChatStream(c: HttpContext, ctx: ChatRouteContext) {
 	if (!prompt || !requestedSessionId || !clientRequestId) {
 		return honoJson(c, 400, { error: "Missing prompt, sessionId or clientRequestId" });
 	}
-	if (streamRegistry.hasActiveSessionWork(requestedSessionId)) {
+	if (body.takeover !== true && streamRegistry.hasActiveSessionWork(requestedSessionId)) {
 		return honoJson(c, 409, { error: "Session already has an active chat turn" });
 	}
 	const targetSessionPath = await sessionFileFromId(join(dataDir, "sessions"), requestedSessionId);
@@ -132,28 +132,53 @@ async function startChatStream(c: HttpContext, ctx: ChatRouteContext) {
 		return RESPONSE_ALREADY_SENT;
 	}
 	const orchestrator = getTurnOrchestrator();
+	const prepare = () => orchestrator.prepareTurn({
+		sessionId: requestedSessionId,
+		clientRequestId,
+		workspaceId: streamWorkspaceId,
+		workspaceRoot: streamWorkspaceRoot,
+		inputSnapshot: {
+			prompt,
+			submittedAt: new Date().toISOString(),
+			images: imagePaths.map((workspacePath, index) => ({ mimeType: images[index]?.mimeType ?? "image/png", workspacePath })),
+			attachments: streamAttachments ?? undefined,
+		},
+		baselineMessageCount: baseline.messageCount,
+		baselineSessionRevision: baseline.revision,
+	});
 	let state: SessionStreamState;
 	try {
-		state = orchestrator.prepareTurn({
-			sessionId: requestedSessionId,
-			clientRequestId,
-			workspaceId: streamWorkspaceId,
-			workspaceRoot: streamWorkspaceRoot,
-			inputSnapshot: {
-				prompt,
-				submittedAt: new Date().toISOString(),
-				images: imagePaths.map((workspacePath, index) => ({ mimeType: images[index]?.mimeType ?? "image/png", workspacePath })),
-				attachments: streamAttachments ?? undefined,
-			},
-			baselineMessageCount: baseline.messageCount,
-			baselineSessionRevision: baseline.revision,
-		});
+		state = prepare();
 	} catch (err) {
-		await cleanupOrphanImages();
-		if (err instanceof TurnConflictError) {
-			return honoJson(c, 409, { error: "Session already has an active chat turn" });
+		if (err instanceof TurnConflictError && body.takeover === true) {
+			const active = streamRegistry.getActiveForSession(requestedSessionId);
+			if (active) {
+				await orchestrator.abortTurn(requestedSessionId, active.turnId).catch(() => undefined);
+				for (let attempt = 0; attempt < 10; attempt++) {
+					if (c.req.raw.signal.aborted) {
+						await cleanupOrphanImages();
+						return RESPONSE_ALREADY_SENT;
+					}
+					if (!streamRegistry.getActiveForSession(requestedSessionId)) break;
+					await new Promise((resolve) => setTimeout(resolve, 100));
+				}
+			}
+			try {
+				state = prepare();
+			} catch (retryErr) {
+				await cleanupOrphanImages();
+				if (retryErr instanceof TurnConflictError) {
+					return honoJson(c, 409, { error: "Session already has an active chat turn" });
+				}
+				throw retryErr;
+			}
+		} else {
+			await cleanupOrphanImages();
+			if (err instanceof TurnConflictError) {
+				return honoJson(c, 409, { error: "Session already has an active chat turn" });
+			}
+			throw err;
 		}
-		throw err;
 	}
 	if (imagePaths.length > 0) {
 		recordWorkspaceFileAccess(dataDir, {

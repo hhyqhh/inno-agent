@@ -121,12 +121,11 @@ export function resolveWorkspaceResizeSnapshot(
 }
 
 /** Measure the toolbar drag plate bounds when a deferred preview crosses into chat. */
-function syncDeferredWorkspaceDragPlate(
+function measureDeferredWorkspaceDragPlate(
 	layout: HTMLElement,
-	chrome: HTMLElement,
 	edgeX: number,
 	layoutLeft: number,
-): void {
+): { left: number; width: number } {
 	let clusterLeft = edgeX - 4;
 	for (const el of layout.querySelectorAll<HTMLElement>(".inno-conversation-header-actions, .inno-window-chrome-preview-terminal")) {
 		const rect = el.getBoundingClientRect();
@@ -136,8 +135,7 @@ function syncDeferredWorkspaceDragPlate(
 	const newTab = track?.querySelector<HTMLElement>(".inno-workspace-tabs > .inno-workspace-tabs-add, .inno-workspace-tabs > button:last-of-type");
 	const trackRight = track?.getBoundingClientRect().right ?? edgeX + 11;
 	const clusterRight = Math.min(newTab?.getBoundingClientRect().right ?? trackRight, trackRight) + 4;
-	chrome.style.setProperty("--inno-drag-plate-left", `${clusterLeft - layoutLeft}px`);
-	chrome.style.setProperty("--inno-drag-plate-width", `${Math.max(0, clusterRight - clusterLeft)}px`);
+	return { left: clusterLeft - layoutLeft, width: Math.max(0, clusterRight - clusterLeft) };
 }
 
 /** Measure a positive inner TabPanel width so mounted editors never get a 0px viewport while collapsed. */
@@ -164,9 +162,15 @@ export function writeWorkspaceDragVars(options: {
 	const { layout, chrome, panel, chatPane, preview, handle, tooltipText, bounds, nextDragWidth, liveWidth, deferred, label } = options;
 	const displayWidth = nextDragWidth - bounds.widthOffset;
 	const edgeX = window.innerWidth - bounds.right - displayWidth;
+	// Read all layout geometry BEFORE mutating CSS vars to avoid write-read-write forced reflows.
 	const layoutLeft = deferred ? layout.getBoundingClientRect().left : bounds.layoutLeft;
+	const dragPlate = deferred ? measureDeferredWorkspaceDragPlate(layout, edgeX, layoutLeft) : null;
 	chrome.style.setProperty("--inno-workspace-drag-width", `${nextDragWidth}px`);
 	chrome.style.setProperty("--inno-workspace-drag-left", `${edgeX - layoutLeft}px`);
+	if (dragPlate) {
+		chrome.style.setProperty("--inno-drag-plate-left", `${dragPlate.left}px`);
+		chrome.style.setProperty("--inno-drag-plate-width", `${dragPlate.width}px`);
+	}
 	const liveWidthPx = `${liveWidth}px`;
 	panel?.style.setProperty("--inno-workspace-live-width", liveWidthPx);
 	chatPane?.style.setProperty("--inno-workspace-live-width", liveWidthPx);
@@ -177,7 +181,6 @@ export function writeWorkspaceDragVars(options: {
 	if (preview) preview.style.width = `${displayWidth}px`;
 	handle?.setAttribute("aria-valuenow", String(nextDragWidth));
 	if (tooltipText && tooltipText.textContent !== label) tooltipText.textContent = label;
-	if (deferred) syncDeferredWorkspaceDragPlate(layout, chrome, edgeX, layoutLeft);
 }
 
 /** Visually collapse the workspace panel during an active drag while keeping the gesture alive. */

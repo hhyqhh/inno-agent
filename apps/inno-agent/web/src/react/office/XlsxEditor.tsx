@@ -79,7 +79,9 @@ const XlsxEditor = memo(forwardRef<OfficeEditorHandle, OfficeEditorProps>(functi
 			const active = modelRef.current;
 			modelRef.current = null;
 			sourceRef.current = null;
-			if (active) active.free();
+			// React runs parent effect cleanups before child cleanups; defer WASM free
+			// until after <IronCalc> finishes unmounting and detaching from the model.
+			if (active) queueMicrotask(() => active.free());
 		};
 	}, [file.url, file.name]);
 

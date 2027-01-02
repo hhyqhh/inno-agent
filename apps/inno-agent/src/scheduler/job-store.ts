@@ -68,8 +68,17 @@ export class JobStore {
 		return normalized.map((job) => ({ ...job }));
 	}
 
+	private clearStaleRunningStatus(job: ScheduledJob): ScheduledJob {
+		if (job.lastStatus !== "running") return job;
+		return {
+			...job,
+			lastStatus: "error",
+			lastError: job.lastError ?? "Interrupted by server restart",
+		};
+	}
+
 	normalizePersistedJobs(): ScheduledJob[] {
-		const jobs = this.list();
+		const jobs = this.list().map((job) => this.clearStaleRunningStatus(job));
 		writeJson(this.filePath, jobs);
 		this.asyncListCache = null;
 		return jobs;
@@ -77,7 +86,7 @@ export class JobStore {
 
 	async normalizePersistedJobsAsync(): Promise<ScheduledJob[]> {
 		const normalized = await updateJsonLockedAsync<Partial<ScheduledJob>[]>(this.filePath, [], (rawJobs) =>
-			rawJobs.map((job) => this.normalizeJob(job)),
+			rawJobs.map((job) => this.clearStaleRunningStatus(this.normalizeJob(job))),
 		);
 		const jobs = normalized.map((job) => this.normalizeJob(job));
 		this.asyncListCache = null;

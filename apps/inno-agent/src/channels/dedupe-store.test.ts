@@ -121,4 +121,20 @@ describe("DedupeStore", () => {
 		const reloaded = new DedupeStore(file);
 		expect(reloaded.isDuplicate("feishu", "async-1")).toBe(true);
 	});
+
+	it("backs off compaction geometrically instead of rewriting on every markAsync past maxBytes", async () => {
+		const store = new DedupeStore(file, 24 * 60 * 60 * 1000, 1024);
+		let rewrites = 0;
+		const origCompact = (store as unknown as { compactAsync: () => Promise<void> }).compactAsync.bind(store);
+		(store as unknown as { compactAsync: () => Promise<void> }).compactAsync = async () => {
+			rewrites += 1;
+			return origCompact();
+		};
+		for (let i = 0; i < 60; i++) {
+			await store.markAsync("feishu", `live-${i}`);
+		}
+		expect(rewrites).toBeLessThan(6);
+		expect(store.isDuplicate("feishu", "live-0")).toBe(true);
+		expect(store.isDuplicate("feishu", "live-59")).toBe(true);
+	});
 });

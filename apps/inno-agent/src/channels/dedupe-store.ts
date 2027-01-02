@@ -21,12 +21,14 @@ const DEFAULT_MAX_BYTES = 1024 * 1024;
 export class DedupeStore {
 	private seen = new Map<string, number>();
 	private writeChain: Promise<void> = Promise.resolve();
+	private nextCompactAtBytes: number;
 
 	constructor(
 		private filePath: string,
 		private ttlMs = DEFAULT_TTL_MS,
 		private maxBytes = DEFAULT_MAX_BYTES,
 	) {
+		this.nextCompactAtBytes = maxBytes;
 		const now = Date.now();
 		let total = 0;
 		for (const entry of readJsonl<DedupeEntry>(filePath)) {
@@ -59,7 +61,7 @@ export class DedupeStore {
 			expiresAt: expiresAt.toISOString(),
 		});
 		// Long-running processes never reboot, so bound the file here too.
-		if (statSync(this.filePath).size > this.maxBytes) this.compact();
+		if (statSync(this.filePath).size > this.nextCompactAtBytes) this.compact();
 	}
 
 	/**
@@ -80,7 +82,7 @@ export class DedupeStore {
 		const task = this.writeChain.then(async () => {
 			await appendJsonlAsync(this.filePath, entry);
 			try {
-				if ((await stat(this.filePath)).size > this.maxBytes) {
+				if ((await stat(this.filePath)).size > this.nextCompactAtBytes) {
 					await this.compactAsync();
 				}
 			} catch (err) {
@@ -123,12 +125,17 @@ export class DedupeStore {
 
 	/** Rewrite the log with live entries only (atomic via writeJsonl). */
 	private compact(): void {
-		writeJsonl(this.filePath, this.collectLiveEntries());
+		const live = this.collectLiveEntries();
+		writeJsonl(this.filePath, live);
+		const payload = live.map((r) => JSON.stringify(r)).join("\n") + (live.length > 0 ? "\n" : "");
+		// Geometric backoff avoids O(N^2) rewrites when all entries remain live past maxBytes.
+		this.nextCompactAtBytes = Math.max(this.maxBytes, Buffer.byteLength(payload, "utf-8") * 2);
 	}
 
 	private async compactAsync(): Promise<void> {
 		const live = this.collectLiveEntries();
 		const payload = live.map((r) => JSON.stringify(r)).join("\n") + (live.length > 0 ? "\n" : "");
 		await writeTextAsync(this.filePath, payload);
+		this.nextCompactAtBytes = Math.max(this.maxBytes, Buffer.byteLength(payload, "utf-8") * 2);
 	}
 }

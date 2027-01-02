@@ -1,7 +1,10 @@
 import * as Lark from "@larksuiteoapi/node-sdk";
-import { readFileSync } from "node:fs";
+import { readFile, stat } from "node:fs/promises";
 import { basename, extname } from "node:path";
 import { channelsLogger as logger } from "../../logger.js";
+
+/** Feishu IM file upload/download limit (30 MB) to bound memory and event-loop impact. */
+export const MAX_FEISHU_FILE_BYTES = 30 * 1024 * 1024;
 
 export interface FeishuConfig {
 	appId: string;
@@ -134,7 +137,11 @@ export class FeishuAPI {
 	 */
 	async sendFile(chatId: string, filePath: string, fileName?: string): Promise<void> {
 		const name = fileName ?? basename(filePath);
-		const buffer = readFileSync(filePath);
+		const info = await stat(filePath);
+		if (info.size > MAX_FEISHU_FILE_BYTES) {
+			throw new Error(`Feishu file exceeds ${Math.round(MAX_FEISHU_FILE_BYTES / (1024 * 1024))} MB limit (${info.size} bytes)`);
+		}
+		const buffer = await readFile(filePath);
 
 		if (isImageFile(name)) {
 			const upload = await this.client.im.v1.image.create({

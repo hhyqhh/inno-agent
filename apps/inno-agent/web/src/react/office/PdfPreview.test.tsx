@@ -159,6 +159,15 @@ it.each(["ctrlKey", "metaKey"])("handles document zoom shortcuts with %s and pre
 	fireEvent.click(screen.getByRole("button", { name: "preview.resetZoom" }));
 	expect(viewer.currentScale).toBe(1);
 });
+
+it("calls viewer.update() when resetting zoom from fit mode while currentScale is already 1", async () => {
+	await open();
+	const viewer = state.viewers[0];
+	expect(viewer.currentScale).toBe(1);
+	viewer.update.mockClear();
+	fireEvent.click(screen.getByRole("button", { name: "preview.resetZoom" }));
+	expect(viewer.update).toHaveBeenCalledOnce();
+});
 it("keeps text editing, directory tab navigation and shortcuts outside the preview untouched", async () => {
 	await open();
 	const input = screen.getByRole("textbox", { name: "preview.currentPage" });
@@ -196,6 +205,7 @@ it("zooms the document with Ctrl+wheel, preserves normal scrolling and removes t
 	const modified = new WheelEvent("wheel", { deltaY: -100, ctrlKey: true, bubbles: true, cancelable: true });
 	fireEvent(viewport, modified);
 	expect(modified.defaultPrevented).toBe(true);
+	await new Promise<void>((resolve) => window.requestAnimationFrame(() => resolve()));
 	expect(state.viewers[0].currentScale).toBeCloseTo(0.67 * Math.exp(0.2));
 	view.unmount();
 	const afterUnmount = new WheelEvent("wheel", { deltaY: -100, ctrlKey: true, bubbles: true, cancelable: true });

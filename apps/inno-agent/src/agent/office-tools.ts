@@ -85,6 +85,8 @@ const OFFICE_NAMESPACE = {
 } as const;
 const DEFAULT_OFFICE_OUTLINE_MAX_CHARS = 24_000;
 const HARD_MAX_OFFICE_OUTLINE_CHARS = 80_000;
+const MAX_OPEN_OFFICE_HANDLES = 32;
+const OFFICE_HANDLE_IDLE_TTL_MS = 30 * 60 * 1000;
 
 export function createOfficeTools(getWorkspaceDir: () => Promise<string> | string, unoCaller?: UnoCaller): ToolDefinition[] {
 	const getUno = (): UnoCaller => unoCaller ?? getUnoSidecar();
@@ -96,11 +98,32 @@ export function createOfficeTools(getWorkspaceDir: () => Promise<string> | strin
 
 	// The process-wide sidecar is shared across sessions. A docId alone must
 	// never authorize edits/close after a session or workspace switch.
-	const owned = new Map<string, { workspace: string; path: string }>();
+	const owned = new Map<string, { workspace: string; path: string; lastUsedAt: number }>();
+	async function pruneOwnedHandles(sidecar: UnoCaller): Promise<void> {
+		const now = Date.now();
+		for (const [id, entry] of [...owned.entries()]) {
+			if (now - entry.lastUsedAt > OFFICE_HANDLE_IDLE_TTL_MS) {
+				owned.delete(id);
+				await sidecar.call("close", { docId: id }).catch(() => undefined);
+			}
+		}
+		while (owned.size >= MAX_OPEN_OFFICE_HANDLES) {
+			const oldestId = owned.keys().next().value;
+			if (!oldestId) break;
+			owned.delete(oldestId);
+			await sidecar.call("close", { docId: oldestId }).catch(() => undefined);
+		}
+	}
 	async function checkHandle(docId: string): Promise<boolean> {
 		const entry = owned.get(docId);
-		return !!entry && entry.workspace === (await getWorkspaceDir())
+		const valid = !!entry && entry.workspace === (await getWorkspaceDir())
 			&& !!(await resolveContainedPathAsync(entry.workspace, entry.path));
+		if (valid && entry) {
+			owned.delete(docId);
+			entry.lastUsedAt = Date.now();
+			owned.set(docId, entry);
+		}
+		return valid;
 	}
 	function handleRejected() {
 		return textResult("文档句柄不属于当前会话/工作区，请在当前工作区重新打开文档。", { error: "handle_rejected" });
@@ -233,7 +256,8 @@ export function createOfficeTools(getWorkspaceDir: () => Promise<string> | strin
 				return textResult(formatFailure("inspect", outline), { error: outline.error });
 			}
 			const { docId, kind } = opened.result!;
-			owned.set(docId, { workspace, path: resolved.path });
+			await pruneOwnedHandles(sidecar);
+			owned.set(docId, { workspace, path: resolved.path, lastUsedAt: Date.now() });
 			logger.info({ docId, kind }, "office_open_document: opened");
 			const outlineJson = JSON.stringify(outline.result, null, 2);
 			const cap = maxOutlineChars && Number.isFinite(maxOutlineChars)
@@ -248,7 +272,9 @@ export function createOfficeTools(getWorkspaceDir: () => Promise<string> | strin
 				{
 					docId,
 					kind,
-					outline: outline.result,
+					outline: outlineTruncated
+						? { truncated: true, preview: outlineJson.slice(0, cap), totalChars: outlineJson.length }
+						: outline.result,
 					...(outlineTruncated ? { outlineTruncated: true, totalOutlineChars: outlineJson.length } : {}),
 				},
 			);

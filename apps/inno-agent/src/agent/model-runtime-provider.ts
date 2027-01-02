@@ -9,6 +9,7 @@ import {
 import type { CredentialStore, Model } from "@earendil-works/pi-ai";
 import type { InnoConfig } from "../config.js";
 import { logger } from "../logger.js";
+import { withSuppressedDefaultModelPersist } from "./inno-extension.js";
 import { DEFAULT_CHAT_THINKING_LEVEL, resolveChatThinkingLevel } from "../shared/thinking-settings.js";
 import type { ConfigHolder } from "./config-holder.js";
 import { toSdkModel } from "./model-registration.js";
@@ -206,7 +207,13 @@ export class ModelRuntimeProvider implements ModelRuntimeSource {
 				await registry?.refresh();
 				target = registry?.find(provider, modelId);
 			}
-			if (target) await session.setModel(target);
+			if (target) {
+				if (targetModel?.provider && targetModel?.modelId) {
+					await withSuppressedDefaultModelPersist(() => session.setModel(target));
+				} else {
+					await session.setModel(target);
+				}
+			}
 		}
 		const effectiveModel = session.model;
 		if (targetModel?.thinkingLevel !== undefined) {

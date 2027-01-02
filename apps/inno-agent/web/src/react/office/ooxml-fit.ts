@@ -1,3 +1,5 @@
+import { isLiveLayoutResizing, subscribeLiveLayoutResizeEnd } from "../hooks.js";
+
 /** OOXML provides native fit and zoom, but its zoomMax also limits manual
  * magnification. Keep that range independent from the automatic fit ceiling. */
 interface ScrollViewer {
@@ -13,7 +15,19 @@ export function createScrollFit(host: HTMLElement) {
 	let naturalWidth = 0;
 	let automatic = true;
 	let fitting = false;
-	const resize = new ResizeObserver(() => fit());
+	let pendingResize = false;
+	const unsubscribeResizeEnd = subscribeLiveLayoutResizeEnd(() => {
+		if (!pendingResize) return;
+		pendingResize = false;
+		fit();
+	});
+	const resize = new ResizeObserver(() => {
+		if (isLiveLayoutResizing()) {
+			pendingResize = true;
+			return;
+		}
+		fit();
+	});
 
 	function fit() {
 		if (!viewer || !automatic) return;
@@ -49,6 +63,7 @@ export function createScrollFit(host: HTMLElement) {
 			fit();
 		},
 		disconnect() {
+			unsubscribeResizeEnd();
 			resize.disconnect();
 			viewer = undefined;
 		},

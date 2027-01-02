@@ -438,34 +438,47 @@ export async function executeJob(
 			);
 		}
 		const finishedAt = new Date();
-		jobStore.appendRun({
-			id: runId,
-			jobId: job.id,
-			jobName: job.name,
-			...checkInRunFields(checkInOccurrence),
-			status: "error",
-			startedAt: startedAt.toISOString(),
-			finishedAt: finishedAt.toISOString(),
-			durationMs: finishedAt.getTime() - startedAt.getTime(),
-			error,
-			trigger,
-		});
-		const checkInStatus = await reconcileCheckIn(
-			checkInStore,
-			checkInOccurrence,
-			runId,
-			"error",
-			finishedAt,
-			error,
-		);
-		await jobStore.mutate(job.id, (current) => ({
-			lastRunAt: finishedAt.toISOString(),
-			lastStatus: "error",
-			lastError: error,
-			enabled: disableOnFailure && current.runAt === job.runAt && current.cron === job.cron ? false : current.enabled,
-			runCount: current.runCount + 1,
-			failureCount: current.failureCount + 1,
-		}));
+		let finalizedJobStatus = false;
+		let checkInStatus: Awaited<ReturnType<typeof reconcileCheckIn>> | undefined;
+		try {
+			jobStore.appendRun({
+				id: runId,
+				jobId: job.id,
+				jobName: job.name,
+				...checkInRunFields(checkInOccurrence),
+				status: "error",
+				startedAt: startedAt.toISOString(),
+				finishedAt: finishedAt.toISOString(),
+				durationMs: finishedAt.getTime() - startedAt.getTime(),
+				error,
+				trigger,
+			});
+			checkInStatus = await reconcileCheckIn(
+				checkInStore,
+				checkInOccurrence,
+				runId,
+				"error",
+				finishedAt,
+				error,
+			);
+		} finally {
+			try {
+				await jobStore.mutate(job.id, (current) => ({
+					lastRunAt: finishedAt.toISOString(),
+					lastStatus: "error",
+					lastError: error,
+					enabled: disableOnFailure && current.runAt === job.runAt && current.cron === job.cron ? false : current.enabled,
+					runCount: current.runCount + 1,
+					failureCount: current.failureCount + 1,
+				}));
+				finalizedJobStatus = true;
+			} catch (mutateErr) {
+				logger.warn({ err: mutateErr, jobId: job.id, runId }, "Failed to clear running job status after error");
+			}
+		}
+		if (!finalizedJobStatus) {
+			logger.warn({ jobId: job.id, runId }, "Job status mutation did not complete cleanly after error");
+		}
 		return { jobId: job.id, runId, success: false, error, checkInStatus };
 	}
 		}),

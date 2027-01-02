@@ -308,4 +308,72 @@ describe("job-runner & scheduler-tools standalone session/channel wiring", () =>
 		expect(updatedJob?.runCount).toBe(1);
 		expect(updatedJob?.failureCount).toBe(1);
 	});
+
+	it("still clears lastStatus from running to error when appendRun throws in the failure path", async () => {
+		const jobsDir = join(dir, "jobs");
+		const sessionsDir = join(dir, "sessions");
+		await mkdir(jobsDir, { recursive: true });
+		await mkdir(sessionsDir, { recursive: true });
+
+		const jobStore = new JobStore(jobsDir, "Asia/Shanghai");
+		const job = await jobStore.createAsync({
+			name: "appendRun failure test",
+			cron: "0 21 * * *",
+			timezone: "Asia/Shanghai",
+			enabled: true,
+			taskType: "daily_review",
+			prompt: "fail hard",
+		});
+		await jobStore.mutate(job.id, () => ({ lastStatus: "running" }));
+		vi.spyOn(jobStore, "appendRun").mockImplementation(() => {
+			throw new Error("disk full");
+		});
+
+		const turns = new TurnController();
+		const worker = fakeWorker("err-worker", {
+			runTurn: async () => ({ status: "error" as const, errorMessage: "model boom", fullText: "" }),
+		});
+		const turnExecutor = new TurnExecutor({
+			turns,
+			acquireWorker: async () => ({ worker, release: () => {} }),
+			resolveTargetModel: () => undefined,
+		});
+		setAgentExecutor(Object.assign(createIdleAgentExecutor(), {
+			runPromptStreamingInSession: (
+				sessionPath: string,
+				prompt: string,
+				onEvent: Parameters<AgentExecutor["runPromptStreamingInSession"]>[2],
+				images: Parameters<AgentExecutor["runPromptStreamingInSession"]>[3],
+				lifecycle: Parameters<AgentExecutor["runPromptStreamingInSession"]>[4],
+				cwdOverride: Parameters<AgentExecutor["runPromptStreamingInSession"]>[5],
+				imageFallbackPrompt: Parameters<AgentExecutor["runPromptStreamingInSession"]>[6],
+				attachmentContext: Parameters<AgentExecutor["runPromptStreamingInSession"]>[7],
+			) =>
+				turnExecutor.run({
+					mode: "prompt",
+					sessionId: basename(sessionPath),
+					sessionPath,
+					prompt,
+					onEvent,
+					images,
+					lifecycle,
+					cwdOverride,
+					imageFallbackPrompt,
+					attachmentContext,
+				}),
+		}));
+
+		await expect(
+			executeJob(job, jobStore, makeRegistry({}), "api", undefined, {
+				sessionPath: resolve(join(sessionsDir, "err-job.jsonl")),
+				lane: "interactive",
+				conflictPolicy: "reject",
+			}),
+		).rejects.toThrow("disk full");
+
+		const updatedJob = await jobStore.getAsync(job.id);
+		expect(updatedJob?.lastStatus).toBe("error");
+		expect(updatedJob?.lastError).toBe("model boom");
+		expect(updatedJob?.failureCount).toBe(1);
+	});
 });

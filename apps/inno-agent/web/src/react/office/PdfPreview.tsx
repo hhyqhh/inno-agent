@@ -142,7 +142,11 @@ export default function PdfPreview({ url, name }: { url: string; name: string })
 		const zoom = (factor: number) => manualZoom(displayScale * factor);
 		zoomRef.current = {
 			zoom,
-			reset: () => manualZoom(1),
+			reset: () => {
+				const wasAtOne = viewer.currentScale === 1;
+				manualZoom(1);
+				if (wasAtOne) viewer.update();
+			},
 			fit: () => {
 				fitting = true;
 				setFitWidth(true);
@@ -203,6 +207,8 @@ export default function PdfPreview({ url, name }: { url: string; name: string })
 			} else commitResize(width);
 		});
 		resize.observe(viewport);
+		let wheelRaf = 0;
+		let pendingWheelFactor = 1;
 		// React wheel listeners are passive. A local non-passive listener keeps
 		// Ctrl+wheel/trackpad pinch inside the document rather than zooming app UI.
 		const wheelZoom = (event: WheelEvent) => {
@@ -210,7 +216,15 @@ export default function PdfPreview({ url, name }: { url: string; name: string })
 			event.preventDefault();
 			event.stopPropagation();
 			const delta = event.deltaY * (event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? scrollContainer.clientHeight : 1);
-			zoom(Math.exp(-delta * 0.002));
+			pendingWheelFactor *= Math.exp(-delta * 0.002);
+			if (!wheelRaf) {
+				wheelRaf = window.requestAnimationFrame(() => {
+					wheelRaf = 0;
+					const factor = pendingWheelFactor;
+					pendingWheelFactor = 1;
+					if (!disposed) zoom(factor);
+				});
+			}
 		};
 		scrollContainer.addEventListener("wheel", wheelZoom, { passive: false });
 		// Keep URL loading so PDF.js can range-fetch large converted documents.
@@ -233,6 +247,10 @@ export default function PdfPreview({ url, name }: { url: string; name: string })
 			clearPreview();
 			sizeScrollport(1);
 			resize.disconnect();
+			if (wheelRaf) {
+				window.cancelAnimationFrame(wheelRaf);
+				wheelRaf = 0;
+			}
 			scrollContainer.removeEventListener("wheel", wheelZoom);
 			eventBus.off("pagesinit", initialized);
 			eventBus.off("pagechanging", pageChanged);

@@ -1,4 +1,4 @@
-import { cleanup, screen } from "@testing-library/react";
+import { cleanup, fireEvent, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { useTerminalStore, type TerminalTabSnapshot } from "../../stores/terminal-store.js";
 import { flushSharedResizeCallbacks } from "../hooks.js";
@@ -28,6 +28,7 @@ afterEach(() => {
 	vi.useRealTimers();
 	delete document.body.dataset.windowResizing;
 	document.documentElement.style.cssText = "";
+	localStorage.clear();
 	useTerminalStore.setState(useTerminalStore.getInitialState(), true);
 });
 
@@ -114,5 +115,39 @@ describe("TerminalDrawer resize handle", () => {
 		expect(handle.className).toContain("absolute");
 		expect(handle.className).toContain("-top-[3px]");
 		expect(handle.className).toContain("after:top-[3px]");
+	});
+
+	it("supports keyboard resizing on the separator and restores pre-drag height on pointercancel", () => {
+		useTerminalStore.setState({ drawerOpen: true, drawerTabs: [], activeDrawerTab: null, tabs: [] });
+		render(<TerminalDrawer />);
+		const handle = screen.getByRole("separator", { name: "terminal.resize" });
+		const before = Number(handle.getAttribute("aria-valuenow"));
+		fireEvent.keyDown(handle, { key: "ArrowUp" });
+		const afterUp = Number(handle.getAttribute("aria-valuenow"));
+		expect(afterUp).toBeGreaterThan(before);
+		fireEvent.keyDown(handle, { key: "ArrowDown" });
+		expect(Number(handle.getAttribute("aria-valuenow"))).toBe(before);
+
+		fireEvent.pointerDown(handle, { button: 0, clientY: 500 });
+		fireEvent.pointerMove(window, { clientY: 200 });
+		fireEvent.pointerCancel(window);
+		expect(Number(handle.getAttribute("aria-valuenow"))).toBe(before);
+	});
+
+	it("supports ArrowRight, Home, and End navigation across terminal tabs", () => {
+		const store = useTerminalStore.getState();
+		const firstId = store.createTab("drawer");
+		const secondId = store.createTab("drawer");
+		expect(firstId).toBeTruthy();
+		expect(secondId).toBeTruthy();
+		store.selectTab(firstId!);
+		render(<TerminalDrawer />);
+		const tabButtons = screen.getAllByRole("tab");
+		fireEvent.keyDown(tabButtons[0], { key: "ArrowRight" });
+		expect(useTerminalStore.getState().activeDrawerTab?.id).toBe(secondId);
+		fireEvent.keyDown(tabButtons[1], { key: "Home" });
+		expect(useTerminalStore.getState().activeDrawerTab?.id).toBe(firstId);
+		fireEvent.keyDown(tabButtons[0], { key: "End" });
+		expect(useTerminalStore.getState().activeDrawerTab?.id).toBe(secondId);
 	});
 });

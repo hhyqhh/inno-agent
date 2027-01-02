@@ -121,3 +121,10 @@ it("keeps the editor ready after a correlated export error", async () => {
 	await message({ type: "pptist:exported", requestId: requestId + 1, buffer: new Uint8Array([2]).buffer });
 	expect(await retried).toEqual(new Uint8Array([2]));
 });
+
+it("surfaces post-import pptist:error messages without a requestId", async () => {
+	const { message } = await setup();
+	await message({ type: "pptist:loaded", slideCount: 1 });
+	await message({ type: "pptist:error", error: "runtime slide error" });
+	expect(screen.getByRole("alert").textContent).toBe("runtime slide error");
+});

@@ -83,7 +83,8 @@ const PptxEditor = memo(forwardRef<OfficeEditorHandle, OfficeEditorProps>(functi
                 const message = String(data.error || tRef.current("officeEditor.pptxFailed", "演示文稿编辑器异常"));
                 const call = pending.current;
                 if (data.requestId === undefined) {
-                    failImport(message);
+                    if (importComplete) setError(message);
+                    else failImport(message);
                 } else if (call && call.id === data.requestId) {
                     clearTimeout(call.timer);
                     pending.current = null;

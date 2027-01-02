@@ -1,6 +1,6 @@
 import { memo, useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { useReducedMotion } from "motion/react";
+import { useReducedMotionConfig } from "motion/react";
 import { ChevronRight } from "lucide-react";
 import type { ChatTraceStep } from "../../types/chat.js";
 import type { AnsweredQuestionnaireView } from "../../utils/questionnaire.js";
@@ -131,7 +131,7 @@ export const AgentTraceTimeline = memo(function AgentTraceTimeline({
 	taskProcessDisplay = "summary",
 	onCancelPendingSteer,
 }: AgentTraceTimelineProps) {
-	const reducedMotion = useReducedMotion();
+	const reducedMotion = useReducedMotionConfig();
 	const { t, i18n } = useTranslation();
 	const locale = i18n?.language;
 	const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
@@ -481,7 +481,7 @@ export const AgentTraceTimeline = memo(function AgentTraceTimeline({
 				<div className="inno-trace-process-stage relative flow-root min-w-0 [contain:style]" data-flip-stage="stage:0">
 					{!processExpanded ? (
 						<div className="mb-7 flex w-full flex-col items-end gap-7" data-steer-slot="collapsed-top">
-							{steerSteps.map((step, idx) => renderTraceSteerBubble(step, `collapsed-steer:${idx}:${step.id}`, steerContext, true))}
+							{steerSteps.map((step, idx) => renderTraceSteerBubble(step, step.steerId ?? `collapsed-steer:${idx}:${step.id}`, steerContext, true))}
 						</div>
 					) : null}
 					{settledHeaderNode}
@@ -503,7 +503,12 @@ export const AgentTraceTimeline = memo(function AgentTraceTimeline({
 					{group.nodes}
 				</div>
 			))}
-			<div id={processListId} className={showText ? "inno-trace-flow flex flex-col min-w-0" : "inno-trace-list flex flex-col min-w-0"} role="list">
+			<div
+				id={processListId}
+				className={showText ? "inno-trace-flow flex flex-col min-w-0" : "inno-trace-list flex flex-col min-w-0"}
+				data-reserve-header={wasLiveRef.current && taskProcessDisplay === "summary" && !steerSteps.length && processExpansionOverride === null ? "" : undefined}
+				role="list"
+			>
 				{renderedFlow}
 				{pendingQuestion && pendingQuestionIndex < 0 ? (
 					<>
@@ -552,7 +557,7 @@ export const AgentTraceTimeline = memo(function AgentTraceTimeline({
 					</div>
 				) : null}
 			</div>
-			<TraceCollapsible open={showLiveFooter}>
+			<TraceCollapsible open={showLiveFooter} className="inno-trace-live-footer-track">
 				<TraceLiveFooter
 					label={isQueued ? t("common.queueItemQueued", "排队中") : t("chat.trace.processed", "处理中")}
 					startedAtMs={isQueued ? undefined : started}

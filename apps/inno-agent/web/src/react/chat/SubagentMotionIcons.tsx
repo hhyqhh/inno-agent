@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef } from "react";
-import { motion, useReducedMotion } from "motion/react";
+import { motion, useReducedMotionConfig } from "motion/react";
 import { AssetIcon, cn, useUITransition } from "../ui/index.js";
 import type { TFunction } from "i18next";
 import type { SubagentRunStatus } from "../../types/subagent.js";
@@ -100,7 +100,7 @@ const segmentSurface: Record<SubagentRunStatus, string> = {
 
 /** Unclipped multi-segment capsule bar shared by subagent cards, status pill, and todo checklist. */
 export function StatusProgressBar({ items }: { items: ReadonlyArray<{ key: string | number; status: SubagentRunStatus }> }) {
-	const reduced = useReducedMotion();
+	const reduced = useReducedMotionConfig();
 	return (
 		<span aria-hidden="true" className={cn("flex h-1 w-full items-center", items.length > 8 ? "gap-1" : "gap-1.5")}>
 			{items.map((item) => (

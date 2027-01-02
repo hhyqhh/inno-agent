@@ -298,11 +298,12 @@ export function injectRestrictedHead(html: string, csp = RESTRICTED_PREVIEW_CSP)
  * Sanitize HTML table markup (such as SheetJS sheet_to_html output) so untrusted
  * spreadsheets cannot inject scripts, event handlers, or active content.
  */
-export function sanitizeTableHtml(html: string): string {
+export function sanitizeTableHtml(html: string, options?: { rowsOnly: boolean }): string {
 	if (!html || typeof DOMParser === "undefined") return "";
 	const doc = new DOMParser().parseFromString(html, "text/html");
 	for (const child of Array.from(doc.body.childNodes)) {
 		sanitizeTableNode(child);
 	}
+	if (options?.rowsOnly) return doc.body.querySelector("table > tbody")?.innerHTML ?? "";
 	return doc.body.innerHTML;
 }

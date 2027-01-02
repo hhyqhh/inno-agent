@@ -165,6 +165,86 @@ describe("observeConversationLayout", () => {
 		stop();
 	});
 
+	it("does not undo a wheel gesture when streamed content grows during the anchor throttle", () => {
+		vi.useFakeTimers();
+		try {
+			const callbacks = createMockResizeObserver();
+			const scroll = document.createElement("div");
+			const content = document.createElement("div");
+			const row = document.createElement("div");
+			document.body.append(scroll);
+			scroll.append(content);
+			content.append(row);
+			let rowTop = 200;
+			vi.spyOn(scroll, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 600, 400));
+			const laneRead = vi.spyOn(content, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 600, 3000));
+			vi.spyOn(row, "getBoundingClientRect").mockImplementation(() => new DOMRect(0, rowTop - scroll.scrollTop, 600, 800));
+			const stop = observeConversationLayout(scroll, content, () => false, vi.fn());
+			laneRead.mockClear();
+			for (let frame = 1; frame <= 4; frame++) {
+				scroll.scrollTop = frame * 50;
+				scroll.dispatchEvent(new Event("scroll"));
+				if (frame > 1) callbacks[0]!([], {} as ResizeObserver);
+				expect(scroll.scrollTop).toBe(frame * 50);
+				vi.advanceTimersByTime(16);
+			}
+			expect(laneRead).toHaveBeenCalledTimes(1);
+			vi.advanceTimersByTime(30);
+			expect(laneRead).toHaveBeenCalledTimes(2);
+			rowTop += 40;
+			callbacks[0]!([], {} as ResizeObserver);
+			expect(scroll.scrollTop).toBe(240);
+			stop();
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it("compensates late content above a gesture without counting its own corrections as wheel movement", () => {
+		vi.useFakeTimers();
+		try {
+			const callbacks = createMockResizeObserver();
+			const scroll = document.createElement("div");
+			const content = document.createElement("div");
+			const row = document.createElement("div");
+			document.body.append(scroll);
+			scroll.append(content);
+			content.append(row);
+			let rowTop = 200;
+			vi.spyOn(scroll, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 600, 400));
+			const laneRead = vi.spyOn(content, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 600, 3000));
+			vi.spyOn(row, "getBoundingClientRect").mockImplementation(() => new DOMRect(0, rowTop - scroll.scrollTop, 600, 800));
+			const stop = observeConversationLayout(scroll, content, () => false, vi.fn());
+			laneRead.mockClear();
+			const move = (top: number) => {
+				scroll.scrollTop = top;
+				scroll.dispatchEvent(new Event("scroll"));
+			};
+			move(50);
+			move(100);
+			rowTop += 160;
+			callbacks[0]!([], {} as ResizeObserver);
+			expect(scroll.scrollTop).toBe(260);
+			expect(row.getBoundingClientRect().top).toBe(100);
+			// A native scroll event can be coalesced with further user input.
+			move(280);
+			rowTop -= 30;
+			callbacks[0]!([], {} as ResizeObserver);
+			expect(scroll.scrollTop).toBe(250);
+			expect(row.getBoundingClientRect().top).toBe(80);
+			move(250);
+			move(230);
+			rowTop += 5;
+			callbacks[0]!([], {} as ResizeObserver);
+			expect(scroll.scrollTop).toBe(235);
+			expect(row.getBoundingClientRect().top).toBe(100);
+			expect(laneRead).toHaveBeenCalledTimes(1);
+			stop();
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
 	it("skips unpinned anchor compensation and capture while a disclosure animation is active", () => {
 		const callbacks = createMockResizeObserver();
 		const rafSpy = vi.fn((_cb: FrameRequestCallback) => 1);
@@ -244,6 +324,27 @@ describe("observeConversationLayout", () => {
 
 		callbacks[0]!([], {} as ResizeObserver);
 		expect(onReveal).toHaveBeenCalledTimes(1);
+
+		stop();
+	});
+
+	it("notifies onLayoutSettled on unpinned ResizeObserver updates including disclosure animations", () => {
+		const callbacks = createMockResizeObserver();
+		const scroll = document.createElement("div");
+		const content = document.createElement("div");
+		scroll.appendChild(content);
+		Object.defineProperty(scroll, "clientWidth", { value: 600, configurable: true });
+		Object.defineProperty(scroll, "clientHeight", { value: 400, configurable: true });
+
+		const onLayoutSettled = vi.fn();
+		const stop = observeConversationLayout(scroll, content, () => false, vi.fn(), undefined, onLayoutSettled);
+
+		callbacks[0]!([], {} as ResizeObserver);
+		expect(onLayoutSettled).toHaveBeenCalledTimes(1);
+
+		scroll.dataset.disclosureAnimating = "true";
+		callbacks[0]!([], {} as ResizeObserver);
+		expect(onLayoutSettled).toHaveBeenCalledTimes(2);
 
 		stop();
 	});

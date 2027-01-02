@@ -140,14 +140,18 @@ export function resolveChatScrollUpdate({
 	distanceFromBottom,
 	shouldStickToBottom,
 	gestureActive,
+	movingUp = false,
 }: {
 	distanceFromBottom: number;
 	shouldStickToBottom: boolean;
 	gestureActive: boolean;
+	movingUp?: boolean;
 }): ChatScrollUpdate {
 	if (distanceFromBottom < STICK_TO_BOTTOM_THRESHOLD_PX) {
+		// The threshold lets a reader return to live output. Scrolling away
+		// must release it before the final message is added to history.
 		return {
-			nextShouldStickToBottom: shouldStickToBottom || gestureActive,
+			nextShouldStickToBottom: gestureActive ? !movingUp || distanceFromBottom <= 1 : shouldStickToBottom,
 			showLatestButton: false,
 			resnapToBottom: false,
 		};

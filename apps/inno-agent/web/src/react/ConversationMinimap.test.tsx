@@ -95,6 +95,46 @@ describe("ConversationMinimap", () => {
 		expect(screen.queryAllByRole("button")).toHaveLength(0);
 	});
 
+	it("attaches to the track when a conversation grows from one turn, and reattaches after switching", () => {
+		const scrollRef = { current: document.createElement("div") };
+		const minimap = (count: number) => <ConversationMinimap turns={makeTurns(count)} firstVisibleTurn={0} scrollContainerRef={scrollRef} />;
+		const { rerender } = render(minimap(1));
+		expect(screen.queryByRole("navigation")).toBeNull();
+		rerender(minimap(2));
+		expect(screen.getAllByRole("button")).toHaveLength(2);
+		rerender(minimap(0));
+		trackHeightValue = 240;
+		rerender(minimap(3));
+		expect(screen.getAllByRole("button")[0]?.style.transform).toContain("translateY(110px)");
+	});
+
+	it("looks up the visible turn without measuring or observing every message on a long thread", () => {
+		const observe = vi.spyOn(ResizeObserver.prototype, "observe");
+		const scroll = document.createElement("div");
+		const content = document.createElement("div");
+		content.dataset.conversationContent = "";
+		scroll.append(content);
+		const turns = makeTurns(512);
+		const rect = vi.fn((index: number) => new DOMRect(0, index * 100 - scroll.scrollTop, 600, 100));
+		for (const turn of turns) {
+			const row = document.createElement("div");
+			row.dataset.conversationTurn = String(turn.index);
+			row.getBoundingClientRect = () => rect(turn.index);
+			content.append(row);
+		}
+		Object.defineProperty(scroll, "scrollHeight", { value: turns.length * 100 });
+		scroll.scrollTop = turns.length * 100 - 600;
+		render(<ConversationMinimap turns={turns} firstVisibleTurn={0} scrollContainerRef={{ current: scroll }} />);
+		expect(rect).not.toHaveBeenCalled();
+		expect(observe).toHaveBeenCalledWith(content);
+		expect(observe.mock.calls.length).toBeLessThanOrEqual(3);
+		expect(screen.getByRole("button", { current: "location" }).getAttribute("aria-label")).toBe("chat.minimap.jumpToTurn:512");
+		scroll.scrollTop = 23100;
+		fireEvent.scroll(scroll);
+		expect(screen.getByRole("button", { current: "location" }).getAttribute("aria-label")).toBe("chat.minimap.jumpToTurn:233");
+		expect(rect.mock.calls.length).toBeLessThanOrEqual(12);
+	});
+
 	it("initializes newly added turn markers at their computed markerY instead of top 0", () => {
 		const scrollEl = document.createElement("div");
 		const scrollRef = { current: scrollEl };
@@ -210,6 +250,17 @@ describe("ConversationMinimap", () => {
 		});
 	});
 
+	it("keeps ticks short at rest and tapers them around the hovered or focused turn", () => {
+		render(<ConversationMinimap turns={makeTurns(9)} firstVisibleTurn={0} scrollContainerRef={{ current: document.createElement("div") }} />);
+		const buttons = screen.getAllByRole("button");
+		const scales = () => buttons.map((button) => button.querySelector("span")?.style.transform);
+		expect(scales()).toEqual(Array(9).fill("scaleX(6)"));
+		fireEvent.mouseEnter(buttons[4]!);
+		expect(scales()).toEqual([6, 10, 14, 20, 26, 20, 14, 10, 6].map((width) => `scaleX(${width})`));
+		fireEvent.focus(buttons[0]!);
+		expect(scales().slice(0, 5)).toEqual([26, 20, 14, 10, 6].map((width) => `scaleX(${width})`));
+	});
+
 	it("closes the non-interactive preview promptly after leaving a marker", async () => {
 		vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
 		try {
@@ -304,7 +355,8 @@ describe("ConversationMinimap", () => {
 		);
 
 		const nav = container.querySelector(".conversation-minimap");
-		expect(nav?.getAttribute("data-minimap-visible")).toBe("true");
+		expect(nav?.classList.contains("absolute")).toBe(true);
+		expect(nav?.classList.contains("w-[var(--inno-conversation-inset)]")).toBe(true);
 		expect(nav?.getAttribute("aria-hidden")).toBeNull();
 		expect(nav?.className).toContain("@min-[800px]/conversation-stage:visible");
 		expect(nav?.className).not.toContain("42rem");
@@ -324,9 +376,8 @@ describe("ConversationMinimap", () => {
 		});
 
 		await waitFor(() => {
-			expect(nav?.getAttribute("data-minimap-visible")).toBeNull();
+			expect(nav?.getAttribute("aria-hidden")).toBe("true");
 		});
-		expect(nav?.getAttribute("aria-hidden")).toBe("true");
 		expect(nav?.className).not.toContain("@min-[800px]/conversation-stage:visible");
 	});
 });

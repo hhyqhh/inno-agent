@@ -155,7 +155,8 @@ export function useTraceSteerFlip(params: UseTraceSteerFlipParams) {
 			// 0fr -> 1fr CSS transition begins. Include its settled inner height
 			// (including child vertical margins trapped by flow-root) so stage:0
 			// animates to its true final height instead of snapping when WAAPI ends.
-			stageEl.querySelectorAll<HTMLElement>('.inno-ui-collapsible[data-state="open"]').forEach((collEl) => {
+			// Settled panels already contribute their full height to the stage.
+			stageEl.querySelectorAll<HTMLElement>('.inno-ui-collapsible[data-state="open"]:not([data-settled="true"])').forEach((collEl) => {
 				const innerEl = collEl.firstElementChild as HTMLElement | null;
 				if (!innerEl) return;
 				const currentCollH = collEl.getBoundingClientRect().height;

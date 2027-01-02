@@ -1,12 +1,13 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createChatFollowUpSlice } from "../../stores/chat-followup-slice.js";
-import { createChatStore, type FollowUpItem } from "../../stores/chat-store.js";
+import { createChatStore, useChatStore, type FollowUpItem } from "../../stores/chat-store.js";
 import type { ActiveStreamOwner, ChatState, ChatStateFields, ChatStoreRuntimeContext } from "../../stores/chat-store-types.js";
 import { applyChatTraceEvent } from "../../utils/chat-trace.js";
 import { TooltipProvider } from "../ui/index.js";
 import { FollowUpQueueBar } from "./FollowUpQueueBar.js";
+import { ComposerFollowUpQueue } from "./composer/ComposerFollowUpQueue.js";
 
 vi.mock("react-i18next", () => ({
 	useTranslation: () => ({
@@ -27,6 +28,25 @@ describe("FollowUpQueueBar", () => {
 		sessionId: "s1",
 		prompt,
 		createdAt: idx,
+	});
+
+	it("updates the connected queue independently and does not leak its closing snapshot to another session", () => {
+		const { followUpQueues, followUpPausedSessions } = useChatStore.getState();
+		const props = { isSending: true, onEdit: vi.fn(), onRemove: vi.fn(), onResume: vi.fn(), onClearAll: vi.fn() };
+		const queue = (sessionId: string) => (
+			<TooltipProvider><ComposerFollowUpQueue key={sessionId} sessionId={sessionId} {...props} /></TooltipProvider>
+		);
+		const view = render(queue("test-queue"));
+		try {
+			act(() => { useChatStore.getState().enqueueFollowUp("test-queue", { prompt: "继续测试" }); });
+			expect(screen.getByText("继续测试")).toBeTruthy();
+			act(() => useChatStore.getState().clearFollowUps("test-queue"));
+			view.rerender(queue("other-session"));
+			expect(screen.queryByText("继续测试")).toBeNull();
+		} finally {
+			view.unmount();
+			useChatStore.setState({ followUpQueues, followUpPausedSessions });
+		}
 	});
 
 	it("renders queued follow-up capsules and fires steer/edit/remove/clear callbacks", () => {

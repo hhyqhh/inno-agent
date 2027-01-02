@@ -180,11 +180,14 @@ function ImageLightbox({ src, onClose }: { src: string; onClose: () => void }) {
 	);
 }
 
+// Reveal via instant `color` switch (duration-0, keeping 180ms leave grace)
+// instead of `opacity` or a 160ms color ramp: avoids both compositor-layer
+// prose flicker and multi-frame main-thread paint on first hover.
 const USER_MESSAGE_ACTIONS_CLASS =
-	"inno-message-actions absolute top-full right-0 flex min-h-7 items-center gap-0 pt-0.5 whitespace-nowrap text-[length:var(--inno-font-size-body-xs)] leading-[18px] tabular-nums text-transparent visible pointer-events-auto transition-colors duration-[var(--inno-dur-ui)] ease-[ease] delay-[180ms] group-hover/msg:text-inno-text-muted group-hover/msg:delay-0 has-[:focus-visible]:text-inno-text-muted has-[:focus-visible]:delay-0 [@media(pointer:coarse)]:min-h-8 [@media(pointer:coarse)]:text-inno-text-muted [@media(pointer:coarse)]:delay-0 [&>time:first-child:not(:last-child)]:mr-1 [&>time:last-child:not(:first-child)]:ml-1";
+	"inno-message-actions absolute top-full right-0 flex min-h-7 items-center gap-0 pt-0.5 whitespace-nowrap text-[length:var(--inno-font-size-body-xs)] leading-[18px] tabular-nums text-transparent visible pointer-events-auto transition-[color] duration-0 delay-[180ms] group-hover/msg:text-inno-text-muted group-hover/msg:delay-0 has-[:focus-visible]:text-inno-text-muted has-[:focus-visible]:delay-0 [@media(pointer:coarse)]:min-h-8 [@media(pointer:coarse)]:text-inno-text-muted [@media(pointer:coarse)]:delay-0 motion-reduce:transition-none [&>time:first-child:not(:last-child)]:mr-1 [&>time:last-child:not(:first-child)]:ml-1";
 
 const ASSISTANT_MESSAGE_ACTIONS_CLASS =
-	"inno-message-actions absolute top-[calc(100%-6px)] right-auto left-0 flex min-h-7 items-center gap-0 whitespace-nowrap text-[length:var(--inno-font-size-body-xs)] leading-[18px] tabular-nums text-transparent visible pointer-events-auto transition-colors duration-[var(--inno-dur-ui)] ease-[ease] delay-[180ms] group-hover/msg:text-inno-text-muted group-hover/msg:delay-0 has-[:focus-visible]:text-inno-text-muted has-[:focus-visible]:delay-0 [@media(pointer:coarse)]:min-h-8 [@media(pointer:coarse)]:text-inno-text-muted [@media(pointer:coarse)]:delay-0 [&>time:first-child:not(:last-child)]:mr-1 [&>time:last-child:not(:first-child)]:ml-1";
+	"inno-message-actions absolute top-[calc(100%-6px)] right-auto left-0 flex min-h-7 items-center gap-0 whitespace-nowrap text-[length:var(--inno-font-size-body-xs)] leading-[18px] tabular-nums text-transparent visible pointer-events-auto transition-[color] duration-0 delay-[180ms] group-hover/msg:text-inno-text-muted group-hover/msg:delay-0 has-[:focus-visible]:text-inno-text-muted has-[:focus-visible]:delay-0 [@media(pointer:coarse)]:min-h-8 [@media(pointer:coarse)]:text-inno-text-muted [@media(pointer:coarse)]:delay-0 motion-reduce:transition-none [&>time:first-child:not(:last-child)]:mr-1 [&>time:last-child:not(:first-child)]:ml-1";
 
 const MESSAGE_ACTION_BUTTON_CLASS =
 	"inno-message-action inline-flex h-7 w-7 items-center justify-center rounded border-0 bg-transparent p-0 text-inherit [touch-action:manipulation] transition-[background-color] duration-[var(--inno-dur-ui)] ease-[ease] enabled:hover:bg-inno-surface-muted enabled:hover:text-inherit focus-visible:outline-none focus-visible:shadow-[var(--inno-ring)] [@media(pointer:coarse)]:h-8 [@media(pointer:coarse)]:w-8";
@@ -223,21 +226,24 @@ function formatMessageTime(timestamp: number, t: TFunction, language?: string): 
 	// Weeks start on Monday; anything from this week shows the weekday name.
 	const startOfWeek = new Date(startOfToday);
 	startOfWeek.setDate(startOfWeek.getDate() - ((startOfToday.getDay() + 6) % 7));
-	if (date >= startOfWeek) return `${formatWeekday(date, language)} ${time}`;
+	if (date >= startOfWeek) return `${formatHistoryDate(date, language, "weekday")} ${time}`;
 	const withYear = date.getFullYear() !== now.getFullYear();
-	return `${formatDayLabel(date, language, withYear)} ${time}`;
+	return `${formatHistoryDate(date, language, withYear ? "year" : "day")} ${time}`;
 }
 
-function formatWeekday(date: Date, language?: string): string {
-	return new Intl.DateTimeFormat(language || undefined, { weekday: "short" }).format(date);
-}
+// History mounts many old messages per batch. Keep at most three ICU
+// formatters for the current language instead of constructing one per row.
+type HistoryDateStyle = "weekday" | "day" | "year";
+let historyDates: { language?: string } & Partial<Record<HistoryDateStyle, Intl.DateTimeFormat>> = {};
 
-function formatDayLabel(date: Date, language: string | undefined, withYear: boolean): string {
-	return new Intl.DateTimeFormat(language || undefined, {
-		year: withYear ? "numeric" : undefined,
+function formatHistoryDate(date: Date, language: string | undefined, style: HistoryDateStyle): string {
+	if (historyDates.language !== language) historyDates = { language };
+	historyDates[style] ??= new Intl.DateTimeFormat(language || undefined, style === "weekday" ? { weekday: "short" } : {
+		year: style === "year" ? "numeric" : undefined,
 		month: (language ?? "").toLowerCase().startsWith("zh") ? "long" : "short",
 		day: "numeric",
-	}).format(date);
+	});
+	return historyDates[style].format(date);
 }
 
 function AssistantContent({ content }: { content: string }) {
@@ -390,6 +396,7 @@ export const MessageBubble = memo(function MessageBubble({ message, showChannel,
 		[message.error, message.stopReason, message.traceEvents],
 	);
 	const traceSteps = useMemo(() => {
+		if (message.role === "user") return [];
 		let baseSteps: ChatTraceStep[];
 		if (message.trace?.length) baseSteps = message.trace;
 		else if (message.traceEvents?.length) {
@@ -405,10 +412,7 @@ export const MessageBubble = memo(function MessageBubble({ message, showChannel,
 		return hidePreloadedSkills
 			? combined.filter((step) => !(step.kind === "skill" && step.skillState === "loaded"))
 			: combined;
-	}, [hidePreloadedSkills, message.content, message.thinking, message.tools, message.trace, message.traceEvents, prependedTraceSteps, terminalState]);
-	// When process records exist, the trace renderer owns the whole assistant
-	// flow so text stays at its original position among thinking/tool rows.
-	const hasTraceTimeline = hasVisibleTraceSteps(traceSteps.filter((step) => step.kind !== "progress" && step.kind !== "answer"));
+	}, [hidePreloadedSkills, message.role, message.content, message.thinking, message.tools, message.trace, message.traceEvents, prependedTraceSteps, terminalState]);
 	const hasTraceError = traceSteps.some((step) => step.kind === "error");
 	const messageTime = formatMessageTime(message.timestamp, t, i18n?.language);
 
@@ -431,7 +435,7 @@ export const MessageBubble = memo(function MessageBubble({ message, showChannel,
 				animate={{ opacity: 1 }}
 				transition={{ duration: 0.25, ease: "easeOut" }}
 			>
-				<div className="inno-message-wrap group group/msg relative w-fit max-w-[min(70%,38rem)] @max-[42rem]/conversation-stage:max-w-[88%] [@media(pointer:coarse)]:mb-6">
+				<div className="inno-message-wrap group/msg relative w-fit max-w-[min(70%,38rem)] @max-[42rem]/conversation-stage:max-w-[88%] [@media(pointer:coarse)]:mb-6">
 					<div className="inno-message inno-user-message whitespace-pre-wrap break-words rounded-[20px_20px_6px_20px] bg-[var(--inno-user-bubble-bg)] px-4 py-3 text-sm leading-[1.75] text-[var(--inno-text)] shadow-none">
 						{showChannel && message.channel ? (
 							<div className="mb-1 flex justify-end"><ChannelBadge channel={message.channel} /></div>
@@ -533,9 +537,12 @@ export const MessageBubble = memo(function MessageBubble({ message, showChannel,
 		?? (pendingQuestion?.restored || isInterruptedToolTurn ? (message.traceFinishedAt ?? message.timestamp) : undefined);
 	const foldOriginalQuestionStatus = !isStreaming && (!effectiveTerminalState || effectiveTerminalState.status === "unknown")
 		&& (restoredQuestionContext || hasCancelledQuestions || Boolean(pendingQuestion?.restored));
-	const useTraceRenderer = hasTraceTimeline || isStreaming || liveBodies || resumedQuestionTurn
+	// Live messages always use the trace renderer, so only scan settled
+	// messages for interleaved process records.
+	const useTraceRenderer = isStreaming || liveBodies || resumedQuestionTurn
 		|| effectiveTerminalState?.status === "aborted"
-		|| Boolean(pendingQuestion || foldOriginalQuestionStatus || isInterruptedToolTurn);
+		|| Boolean(pendingQuestion || foldOriginalQuestionStatus || isInterruptedToolTurn)
+		|| hasVisibleTraceSteps(traceSteps.filter((step) => step.kind !== "progress" && step.kind !== "answer"));
 	// Live turns usually reserve room for the settled action row. A dismissed
 	// question leaves its trace step but no answer card, so keep the space
 	// collapsed while the reply continues, just as when the question was open.
@@ -611,7 +618,7 @@ export const MessageBubble = memo(function MessageBubble({ message, showChannel,
 			animate={{ opacity: 1 }}
 			transition={{ duration: 0.25, ease: "easeOut" }}
 		>
-			<div className={`inno-message inno-assistant-message group group/msg relative min-w-0 [@media(pointer:coarse)]:mb-7 ${useTraceRenderer ? "inno-trace-assistant-message w-full max-w-none! p-0!" : "w-full max-w-full"} ${reserveAssistantActions ? "" : "inno-assistant-message--no-actions mb-0"} overflow-visible px-0 py-0 text-sm leading-[25px] text-[var(--inno-text)] [html[data-ui-scale=compact]_&]:leading-[23px]`}>
+			<div className={`inno-message inno-assistant-message group/msg relative min-w-0 [@media(pointer:coarse)]:mb-7 ${useTraceRenderer ? "inno-trace-assistant-message w-full max-w-none! p-0!" : "w-full max-w-full"} ${reserveAssistantActions ? "" : "inno-assistant-message--no-actions mb-0"} overflow-visible px-0 py-0 text-sm leading-[25px] text-[var(--inno-text)] [html[data-ui-scale=compact]_&]:leading-[23px]`}>
 				{showChannel && message.channel ? (
 					<div className="mb-1"><ChannelBadge channel={message.channel} /></div>
 				) : null}

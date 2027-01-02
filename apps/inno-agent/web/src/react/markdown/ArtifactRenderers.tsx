@@ -3,10 +3,12 @@ import { Play, RotateCcw } from "lucide-react";
 import {
 	Fragment,
 	type ReactNode,
+	type RefObject,
 	useCallback,
 	useContext,
 	useEffect,
 	useId,
+	useLayoutEffect,
 	useMemo,
 	useRef,
 	useState,
@@ -261,18 +263,40 @@ function useSvgArtifactControls(source: string) {
 	return { zoom, pan, onZoomChange, onPanChange, onReset, showZoomControls };
 }
 
-function HtmlPreview({ html, title, interactiveEnabled }: { html: string; title: string; interactiveEnabled: boolean }) {
-	const requiresInteraction = htmlRequiresInteraction(html);
+function HtmlPreview({ html, title, interactiveEnabled, fullscreen, inlineHost }: {
+	html: string;
+	title: string;
+	interactiveEnabled: boolean;
+	fullscreen: boolean;
+	inlineHost: RefObject<HTMLDivElement | null>;
+}) {
+	const dialogHost = useRef<HTMLDivElement>(null);
+	const reuseFrame = fullscreen && typeof Element !== "undefined" && typeof Element.prototype.moveBefore === "function";
+	useLayoutEffect(() => {
+		if (!reuseFrame) return;
+		const inline = inlineHost.current;
+		const dialog = dialogHost.current;
+		const frame = inline?.querySelector("iframe");
+		if (!inline || !dialog || !frame) return;
+		// A normal DOM insertion reloads srcdoc and reruns interactive scripts.
+		// Keep the same isolated browsing context, including its scroll and form
+		// state. Return it before the existing fullscreen portal is removed.
+		dialog.moveBefore(frame, null);
+		return () => {
+			if (inline.isConnected && frame.parentElement === dialog) inline.moveBefore(frame, null);
+		};
+	}, [reuseFrame, inlineHost]);
 
 	return (
-		<div className="inno-markdown-html-preview relative h-full min-h-[16rem]">
-			<RestrictedHtmlFrame html={html} title={title} allowScripts={requiresInteraction && interactiveEnabled} />
+		<div ref={fullscreen ? dialogHost : inlineHost} className="inno-markdown-html-preview relative h-full min-h-[16rem]">
+			{!reuseFrame ? <RestrictedHtmlFrame html={html} title={title} allowScripts={interactiveEnabled && htmlRequiresInteraction(html)} /> : null}
 		</div>
 	);
 }
 
 export function HtmlArtifactRenderer(props: CustomRendererProps) {
 	const { t } = useTranslation();
+	const inlineHost = useRef<HTMLDivElement>(null);
 	const title = extractHtmlTitle(props.code) || t("markdown.htmlPreview", "HTML 预览");
 	const [interactiveSource, setInteractiveSource] = useState<string | null>(null);
 	return (
@@ -298,7 +322,10 @@ export function HtmlArtifactRenderer(props: CustomRendererProps) {
 				</ToolbarIconButton>
 			);
 		}}
-			renderPreview={(source) => <HtmlPreview html={source} title={title} interactiveEnabled={interactiveSource === source} />}
+			renderPreview={(source, fullscreen) => (
+				<HtmlPreview html={source} title={title} interactiveEnabled={interactiveSource === source}
+					fullscreen={fullscreen} inlineHost={inlineHost} />
+			)}
 		/>
 	);
 }

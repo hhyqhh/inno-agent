@@ -24,10 +24,12 @@ export function observeConversationLayout(
 	shouldFollow: () => boolean,
 	followBottom: () => void,
 	onRevealDisclosure?: () => boolean,
+	onLayoutSettled?: () => void,
 ): () => void {
 	let width = scroll.clientWidth;
 	let height = scroll.clientHeight;
 	let anchor: { node: Node; rect: () => DOMRect | undefined; top: number } | null = null;
+	let anchorScrollTop = 0;
 	// Tracks the last scrollTop written by compensateAnchor so its async scroll
 	// event does not re-capture an anchor mid-expand or mid-resize.
 	let programmaticScrollTop: number | null = null;
@@ -42,6 +44,7 @@ export function observeConversationLayout(
 	};
 
 	const captureAnchor = () => {
+		anchorScrollTop = scroll.scrollTop;
 		const viewport = scroll.getBoundingClientRect();
 		const lane = content.getBoundingClientRect();
 		const x = Math.max(viewport.left + 1, Math.min(viewport.right - 1, (lane.left + lane.right) / 2));
@@ -79,6 +82,7 @@ export function observeConversationLayout(
 				const desiredScrollTop = prevScrollTop + delta;
 				scroll.scrollTop = desiredScrollTop;
 				const actualScrollTop = scroll.scrollTop;
+				anchorScrollTop = actualScrollTop;
 				if (actualScrollTop !== prevScrollTop) {
 					programmaticScrollTop = actualScrollTop;
 				}
@@ -120,6 +124,14 @@ export function observeConversationLayout(
 			captureAnchor();
 			return;
 		}
+		// Between expensive caret probes, move the expected screen position
+		// by the user's scroll delta. ResizeObserver can still compensate for
+		// images or previously skipped history rows changing height above it.
+		if (anchor) {
+			const top = scroll.scrollTop;
+			anchor.top -= top - anchorScrollTop;
+			anchorScrollTop = top;
+		}
 		if (scrollCaptureTimer === null) {
 			const remaining = Math.max(16, SCROLL_ANCHOR_THROTTLE_MS - (now - lastScrollCaptureAt));
 			scrollCaptureTimer = setTimeout(() => {
@@ -133,8 +145,6 @@ export function observeConversationLayout(
 		}
 	};
 	const observer = new ResizeObserver(() => {
-		clearPendingScrollCapture();
-		lastScrollCaptureAt = Number.NEGATIVE_INFINITY;
 		const viewportChanged = scroll.clientWidth !== width || scroll.clientHeight !== height;
 		width = scroll.clientWidth;
 		height = scroll.clientHeight;
@@ -145,6 +155,8 @@ export function observeConversationLayout(
 		// with overflow-anchor: none, causing visible vertical jitter/flashes on
 		// every rewrap frame. Writing scrollTop does not trigger re-layout.
 		if (shouldFollow()) {
+			clearPendingScrollCapture();
+			lastScrollCaptureAt = Number.NEGATIVE_INFINITY;
 			followBottom();
 			anchor = null;
 			programmaticScrollTop = null;
@@ -164,9 +176,11 @@ export function observeConversationLayout(
 		if (!viewportChanged && scroll.dataset.disclosureAnimating === "true") {
 			anchor = null;
 			programmaticScrollTop = null;
+			onLayoutSettled?.();
 			return;
 		}
 		compensateAnchor();
+		onLayoutSettled?.();
 	});
 	if (!shouldFollow()) captureAnchor();
 	observer.observe(scroll);

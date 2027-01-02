@@ -7,7 +7,7 @@ import {
 	type CSSProperties,
 	type ReactNode,
 } from "react";
-import { AnimatePresence, motion, useReducedMotion } from "motion/react";
+import { AnimatePresence, motion, useReducedMotionConfig } from "motion/react";
 import { Collapsible, useUITransition } from "../ui/index.js";
 import { isLiveLayoutResizing, subscribeLiveLayoutResizeEnd } from "../hooks.js";
 
@@ -81,7 +81,7 @@ export const QueuedSummaryRoll = memo(function QueuedSummaryRoll({
 	className?: string;
 	children: ReactNode;
 }) {
-	const reduced = useReducedMotion();
+	const reduced = useReducedMotionConfig();
 	if (!enabled || reduced) {
 		return (
 			<span className={className ? `inno-trace-roll-static ${className}` : "inno-trace-roll-static"}>

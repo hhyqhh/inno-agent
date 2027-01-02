@@ -89,6 +89,12 @@ describe("injectPreviewNavigationGuard", () => {
 });
 
 describe("sanitizeTableHtml", () => {
+	it("returns sanitized rows only for a table section, omitting wrappers and non-table content", () => {
+		const html = '<p>Extra</p><table><tr><td onclick="bad()"><img src="x">Value</td></tr></table>';
+		expect(sanitizeTableHtml(html, { rowsOnly: true })).toBe("<tr><td>Value</td></tr>");
+		expect(sanitizeTableHtml("<p>Extra</p>", { rowsOnly: true })).toBe("");
+	});
+
 	it("preserves safe table structure and colspan/rowspan while stripping XSS payloads", () => {
 		const input = '<table id="sheet-S1" onclick="alert(1)"><tr><td colspan="2" rowspan="1" style="background:red"><script>alert(1)</script><img src="x" onerror="alert(2)" /><a href="javascript:alert(3)" onmouseover="alert(4)">Total</a></td></tr></table>';
 		const sanitized = sanitizeTableHtml(input);

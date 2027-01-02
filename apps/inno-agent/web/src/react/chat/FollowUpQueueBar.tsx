@@ -1,6 +1,6 @@
-import { useId, useRef, useState } from "react";
+import { memo, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { AnimatePresence, Reorder, motion, useDragControls, useReducedMotion } from "motion/react";
+import { AnimatePresence, Reorder, useDragControls, useReducedMotionConfig } from "motion/react";
 import { ArrowUp, ChevronDown, GripVertical, Paperclip, Pencil, Play, X } from "lucide-react";
 import type { FollowUpItem } from "../../stores/chat-store.js";
 import type { InteractionBehavior } from "../../types/settings.js";
@@ -39,7 +39,7 @@ interface FollowUpQueueRowProps {
 	onRemove: (id: string) => void;
 }
 
-function FollowUpQueueRow({
+const FollowUpQueueRow = memo(function FollowUpQueueRow({
 	item,
 	canDrag,
 	canSteer,
@@ -58,6 +58,7 @@ function FollowUpQueueRow({
 	return (
 		<Reorder.Item
 			value={item}
+			layout="position"
 			dragListener={false}
 			dragControls={dragControls}
 			initial={reducedMotion ? false : { opacity: 0, height: 0 }}
@@ -146,7 +147,7 @@ function FollowUpQueueRow({
 			</div>
 		</Reorder.Item>
 	);
-}
+});
 
 export function FollowUpQueueBar({
 	items,
@@ -162,14 +163,13 @@ export function FollowUpQueueBar({
 	onClearAll,
 }: FollowUpQueueBarProps) {
 	const { t } = useTranslation();
-	const reducedMotion = Boolean(useReducedMotion());
+	const reducedMotion = Boolean(useReducedMotionConfig());
 	const [collapsed, setCollapsed] = useState(false);
 	const listId = useId();
 
 	// Hold the last non-empty list while the outer Collapsible animates 1 -> 0
 	// so the card closes as a solid unit instead of flashing an empty shell.
 	const lastNonEmptyRef = useRef<FollowUpItem[]>(items);
-	const skipInitialPopRef = useRef(items.length > 0);
 	const prevCountRef = useRef(items.length);
 	const directionRef = useRef<RollingLabelDirection>("up");
 	if (items.length !== prevCountRef.current && items.length > 0) {
@@ -177,7 +177,6 @@ export function FollowUpQueueBar({
 		prevCountRef.current = items.length;
 	} else if (items.length === 0) {
 		prevCountRef.current = 0;
-		skipInitialPopRef.current = false;
 	}
 	if (items.length > 0) {
 		lastNonEmptyRef.current = items;
@@ -192,9 +191,6 @@ export function FollowUpQueueBar({
 			? t("chat.followUp.steerNowNoShortcut", "立即插话转向")
 			: t("chat.followUp.steerNow", "立即插话转向");
 	const steerShortLabel = t("chat.followUp.steerShort", "调整");
-	const cardTransition = reducedMotion
-		? { duration: 0 }
-		: { type: "spring" as const, stiffness: 420, damping: 32, mass: 0.8 };
 
 	return (
 		<Collapsible
@@ -203,12 +199,8 @@ export function FollowUpQueueBar({
 			className="relative z-[1] -mx-6"
 			innerClassName="px-6 pt-1 pb-3"
 		>
-			<motion.div
-				initial={reducedMotion || skipInitialPopRef.current ? false : { opacity: 0, y: 10 }}
-				animate={isVisible
-					? { opacity: 1, y: 0 }
-					: { opacity: 0, y: 6 }}
-				transition={cardTransition}
+			{/* The outer track already fades and moves the card with the composer. */}
+			<div
 				className="rounded-[24px] border border-[var(--inno-border)] bg-[var(--inno-surface)] px-[22px] py-[14px] shadow-[var(--inno-shadow-soft)] transition-[border-color,background-color] duration-[var(--inno-dur-ui)] ease-[var(--inno-ease-out)]"
 				data-collapsed={collapsed ? "true" : "false"}
 				role="region"
@@ -308,7 +300,7 @@ export function FollowUpQueueBar({
 						</AnimatePresence>
 					</Reorder.Group>
 				</Collapsible>
-			</motion.div>
+			</div>
 		</Collapsible>
 	);
 }

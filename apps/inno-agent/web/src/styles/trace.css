@@ -10,7 +10,6 @@
 .inno-message {
 	min-width: 0;
 	max-width: 100%;
-	box-shadow: var(--inno-shadow-soft);
 }
 
 .inno-message details,
@@ -33,16 +32,15 @@
 }
 
 .inno-message-wrap {
-	/* Outer [data-conversation-content] already applies gap-3 (12px), so 16px
-	   margin gives 28px total clearance for the hover action row without leaving
-	   an oversized gap between adjacent messages. */
-	margin-bottom: 16px;
+	/* Outer [data-conversation-content] applies gap-3 (12px), so 18px margin gives
+	   30px total clearance for the 2px-padded 28px action row without overlapping
+	   the following assistant row's stacking context. */
+	margin-bottom: 18px;
 }
 
 .inno-message.inno-assistant-message {
 	border: 0;
 	background: transparent;
-	box-shadow: none;
 	margin-bottom: 20px;
 }
 
@@ -150,7 +148,6 @@
 /* Stagger opacity relative to grid-template-rows with gentle cubic-bezier
    (0.42, 0, 0.58, 1) so the collapsing edge never slices text mid-line. */
 .inno-trace-collapsible {
-	min-width: 0;
 	transition:
 		grid-template-rows var(--inno-dur-modal) cubic-bezier(0.42, 0, 0.58, 1),
 		opacity var(--inno-dur-fast) var(--inno-ease-out);
@@ -162,9 +159,12 @@
 		opacity var(--inno-dur-ui) var(--inno-ease-out) 60ms;
 }
 
-.inno-trace-collapsible-inner {
+/* Only a scroller at its bottom can cancel the fractional shift from end
+   alignment. In normal flow the shrinking footer must not move the prose. */
+.chat-scroll[data-bottom-pinned] [data-conversation-content] > :last-child .inno-trace-timeline {
 	display: flow-root;
-	min-width: 0;
+	height: calc-size(auto, round(up, size, 1px));
+	align-content: end;
 }
 
 /* Trace body prose and sibling/collapsible gap choreography (keeps trailing
@@ -197,6 +197,11 @@
 	content: "";
 	display: block;
 	height: 6px;
+}
+
+/* A lone process row is 6px shorter than the header replacing it in both densities. */
+.inno-trace-flow[data-reserve-header] > .inno-trace-collapsible:first-child > .inno-trace-collapsible-inner:has(> :only-child)::after {
+	height: 12px;
 }
 
 .inno-trace-flow > .inno-trace-body:not(:has(~ :not(.inno-trace-collapsible))) + .inno-trace-collapsible > .inno-trace-collapsible-inner::before {

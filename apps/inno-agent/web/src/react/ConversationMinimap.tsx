@@ -7,7 +7,7 @@ import {
 	useState,
 	type RefObject,
 } from "react";
-import { AnimatePresence, motion, useReducedMotion } from "motion/react";
+import { AnimatePresence, motion, useReducedMotionConfig } from "motion/react";
 import { Clock3, FileText, Image as ImageIcon, Wrench } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import type { ChatMessage, ChatToolRecord } from "../types/chat.js";
@@ -30,15 +30,12 @@ interface ConversationMinimapProps {
 	onNavigateStart?: () => void;
 }
 
-interface TurnPosition {
-	index: number;
-	contentTop: number;
-}
-
 const MIN_VISIBLE_SLOTS = 7;
 const MAX_VISIBLE_SLOTS = 25;
 const TRACK_VERTICAL_INSET = 72;
 const MARKER_GAP = 10;
+const RESTING_TICK_WIDTH = 6;
+const TICK_WIDTHS_BY_DISTANCE = [26, 20, 14, 10];
 const WHEEL_STEP_PX = 28;
 
 type MinimapSlot =
@@ -214,30 +211,28 @@ function formatTurnTime(timestamp: number): string {
 	});
 }
 
-function markerWidth(turn: ConversationTurn): number {
-	const userLength = turn.userMessage?.content.length ?? 0;
-	const assistantLength = turn.assistantMessages.reduce((sum, message) => sum + message.content.length, 0);
-	return Math.min(18, 8 + Math.round(Math.log2(Math.max(2, userLength + assistantLength)) * 1.2));
-}
+export const ConversationMinimap = memo(function ConversationMinimap(props: ConversationMinimapProps) {
+	// Mount the observer and its track together, including when a second
+	// turn arrives in a conversation that started without a minimap.
+	if (props.turns.length - props.firstVisibleTurn < 2) return null;
+	return <ConversationMinimapTrack {...props} />;
+});
 
-export const ConversationMinimap = memo(function ConversationMinimap({
+function ConversationMinimapTrack({
 	turns: allTurns,
 	firstVisibleTurn,
 	scrollContainerRef,
 	onNavigateStart,
 }: ConversationMinimapProps) {
 	const { t } = useTranslation();
-	const reduceMotion = useReducedMotion();
+	const reduceMotion = useReducedMotionConfig();
 	const trackRef = useRef<HTMLDivElement | null>(null);
-	const positionsRef = useRef<TurnPosition[]>([]);
+	const rowTopsRef = useRef(new WeakMap<Element, number>());
 	const frameRef = useRef<number | null>(null);
 	const scrollFrameRef = useRef<number | null>(null);
 	const hideTimerRef = useRef<number | null>(null);
 	const wheelDeltaRef = useRef(0);
 	const activeIndexRef = useRef(0);
-	const resizeObserverRef = useRef<ResizeObserver | null>(null);
-	const observedAnchorsRef = useRef<WeakSet<HTMLElement>>(new WeakSet());
-	const backfillMeasureTimerRef = useRef<number | null>(null);
 	const [trackHeight, setTrackHeight] = useState(0);
 	const [hasOverflow, setHasOverflow] = useState(false);
 	const [activeIndex, setActiveIndex] = useState(0);
@@ -267,57 +262,51 @@ export const ConversationMinimap = memo(function ConversationMinimap({
 	}, [slotYByKey, visibleSlots]);
 
 	const updateActiveTurn = useCallback(() => {
-		const scrollElement = scrollContainerRef.current;
-		const turnPositions = positionsRef.current;
-		if (!scrollElement || turnPositions.length === 0) return;
-
-		if (scrollElement.scrollHeight - scrollElement.scrollTop - scrollElement.clientHeight < 24) {
-			setActiveIndex(turnPositions.at(-1)?.index ?? 0);
+		const scroll = scrollContainerRef.current;
+		if (!scroll || !turns.length) return;
+		const scrollTop = scroll.scrollTop;
+		const viewportHeight = scroll.clientHeight;
+		// Streaming and history prepends are usually pinned. Nothing in the
+		// message tree needs to be measured in this case.
+		if (scroll.scrollHeight - scrollTop - viewportHeight < 24) {
+			setActiveIndex(turns.at(-1)!.index);
 			return;
 		}
 
-		const focusLine = scrollElement.scrollTop + scrollElement.clientHeight * 0.3;
-		let next = turnPositions[0].index;
-		for (const position of turnPositions) {
-			if (position.contentTop > focusLine) break;
-			next = position.index;
+		// Rows are in document order. Probe only the branch containing the
+		// focus line, caching content offsets until the lane next reflows.
+		const rows = scroll.querySelector("[data-conversation-content]")?.children;
+		const focusLine = scrollTop + viewportHeight * 0.3;
+		let viewportTop: number | undefined;
+		let lo = 0;
+		let hi = rows?.length ?? 0;
+		while (rows && lo < hi) {
+			const mid = (lo + hi) >>> 1;
+			const row = rows[mid]!;
+			let top = rowTopsRef.current.get(row);
+			if (top === undefined) {
+				viewportTop ??= scroll.getBoundingClientRect().top;
+				top = row.getBoundingClientRect().top - viewportTop + scrollTop;
+				rowTopsRef.current.set(row, top);
+			}
+			if (top <= focusLine) lo = mid + 1;
+			else hi = mid;
 		}
-		setActiveIndex(next);
-	}, [scrollContainerRef]);
+		// Only the first message in a turn carries its marker. Assistant
+		// replies and standalone notifications belong to the preceding turn.
+		let row = lo > 0 ? rows?.item(lo - 1) : null;
+		while (row && !row.hasAttribute("data-conversation-turn")) row = row.previousElementSibling;
+		setActiveIndex(row ? Number(row.getAttribute("data-conversation-turn")) : turns[0]!.index);
+	}, [scrollContainerRef, turns]);
 
 	const measure = useCallback(() => {
 		const scrollElement = scrollContainerRef.current;
 		const trackElement = trackRef.current;
-		if (!scrollElement || !trackElement || turns.length === 0) {
-			positionsRef.current = [];
-			setHasOverflow(false);
-			return;
-		}
-
-		const scrollRect = scrollElement.getBoundingClientRect();
-		const height = trackElement.clientHeight;
-		const contentHeight = Math.max(1, scrollElement.scrollHeight);
-		const anchorsByTurnIndex = new Map<number, HTMLElement>();
-		for (const anchor of scrollElement.querySelectorAll<HTMLElement>("[data-conversation-turn]")) {
-			const turnAttr = Number(anchor.dataset.conversationTurn);
-			if (Number.isFinite(turnAttr)) anchorsByTurnIndex.set(turnAttr, anchor);
-		}
-		const next = turns.map((turn, index) => {
-			const anchor = anchorsByTurnIndex.get(turn.index);
-			const contentTop = anchor
-				? anchor.getBoundingClientRect().top - scrollRect.top + scrollElement.scrollTop
-				: (index / Math.max(1, turns.length - 1)) * contentHeight;
-			return {
-				index: turn.index,
-				contentTop,
-			};
-		});
-
-		positionsRef.current = next;
-		setTrackHeight(height);
+		if (!scrollElement || !trackElement) return;
+		setTrackHeight(trackElement.clientHeight);
 		setHasOverflow(scrollElement.scrollHeight - scrollElement.clientHeight > 64);
 		updateActiveTurn();
-	}, [scrollContainerRef, turns, updateActiveTurn]);
+	}, [scrollContainerRef, updateActiveTurn]);
 
 	const scheduleMeasure = useCallback(() => {
 		if (frameRef.current !== null) cancelAnimationFrame(frameRef.current);
@@ -339,8 +328,8 @@ export const ConversationMinimap = memo(function ConversationMinimap({
 
 		let resizeDebounceTimer: number | null = null;
 		const scheduleResizeMeasure = () => {
-			// Debounce ResizeObserver re-measurements so rapid window dragging
-			// does not run a full getBoundingClientRect pass over all turns every frame.
+			rowTopsRef.current = new WeakMap();
+			// Keep marker movement stable during a resize or disclosure animation.
 			if (resizeDebounceTimer !== null) window.clearTimeout(resizeDebounceTimer);
 			resizeDebounceTimer = window.setTimeout(() => {
 				resizeDebounceTimer = null;
@@ -372,22 +361,20 @@ export const ConversationMinimap = memo(function ConversationMinimap({
 			});
 		};
 		const resizeObserver = new ResizeObserver(scheduleResizeMeasure);
-		resizeObserverRef.current = resizeObserver;
-		observedAnchorsRef.current = new WeakSet();
 		resizeObserver.observe(scrollElement);
 		resizeObserver.observe(trackElement);
+		// The lane also grows when an assistant streams below an unchanged
+		// user row. One observation covers that and every prepended batch.
+		const content = scrollElement.querySelector("[data-conversation-content]");
+		if (content) resizeObserver.observe(content);
 		scrollElement.addEventListener("scroll", handleScroll, { passive: true });
 
 		return () => {
 			scrollElement.removeEventListener("scroll", handleScroll);
 			resizeObserver.disconnect();
-			resizeObserverRef.current = null;
 			if (resizeDebounceTimer !== null) window.clearTimeout(resizeDebounceTimer);
-			if (backfillMeasureTimerRef.current !== null) {
-				window.clearTimeout(backfillMeasureTimerRef.current);
-				backfillMeasureTimerRef.current = null;
-			}
 			if (frameRef.current !== null) cancelAnimationFrame(frameRef.current);
+			frameRef.current = null;
 			if (scrollFrameRef.current !== null) {
 				cancelAnimationFrame(scrollFrameRef.current);
 				scrollFrameRef.current = null;
@@ -395,31 +382,10 @@ export const ConversationMinimap = memo(function ConversationMinimap({
 		};
 	}, [scrollContainerRef]);
 
-	// Incrementally observe newly mounted turn anchors without tearing down the
-	// persistent ResizeObserver, and debounce measurements during rapid backfill.
 	useEffect(() => {
-		const scrollElement = scrollContainerRef.current;
-		const resizeObserver = resizeObserverRef.current;
-		if (!scrollElement || !resizeObserver) return;
-		const observed = observedAnchorsRef.current;
-		for (const anchor of scrollElement.querySelectorAll<HTMLElement>("[data-conversation-turn]")) {
-			if (!observed.has(anchor)) {
-				observed.add(anchor);
-				resizeObserver.observe(anchor);
-			}
-		}
-		if (positionsRef.current.length === 0) {
-			scheduleMeasure();
-			return;
-		}
-		if (backfillMeasureTimerRef.current !== null) {
-			window.clearTimeout(backfillMeasureTimerRef.current);
-		}
-		backfillMeasureTimerRef.current = window.setTimeout(() => {
-			backfillMeasureTimerRef.current = null;
-			scheduleMeasure();
-		}, 80);
-	}, [scrollContainerRef, scheduleMeasure, turns.length]);
+		rowTopsRef.current = new WeakMap();
+		scheduleMeasure();
+	}, [scheduleMeasure]);
 
 	useEffect(() => () => {
 		if (hideTimerRef.current !== null) window.clearTimeout(hideTimerRef.current);
@@ -494,8 +460,6 @@ export const ConversationMinimap = memo(function ConversationMinimap({
 		wheelDeltaRef.current = 0;
 	}, [firstVisibleTurn, onNavigateStart, reduceMotion, scrollContainerRef]);
 
-	if (turns.length < 2) return null;
-
 	const hoveredTurn = hoveredIndex === null ? null : turns[hoveredIndex - firstVisibleTurn] ?? null;
 	const previewTools = hoveredTurn?.assistantMessages.flatMap((message) => message.tools ?? []) ?? [];
 	const toolNames = Array.from(new Set(previewTools.map((tool) => tool.toolName)));
@@ -525,12 +489,18 @@ export const ConversationMinimap = memo(function ConversationMinimap({
 
 	return (
 		<nav
-			className={`conversation-minimap pointer-events-none invisible absolute inset-y-4 left-0 z-20 w-10 -translate-x-2 opacity-0 transition-[opacity,transform,visibility] duration-150 ease-out motion-reduce:transition-none ${hasOverflow ? "@min-[800px]/conversation-stage:visible @min-[800px]/conversation-stage:translate-x-0 @min-[800px]/conversation-stage:opacity-100" : ""}`}
-			data-minimap-visible={hasOverflow ? "true" : undefined}
+			className={`conversation-minimap pointer-events-none invisible absolute inset-y-4 left-0 z-20 w-[var(--inno-conversation-inset)] -translate-x-2 opacity-0 transition-[opacity,transform,visibility] duration-150 ease-out motion-reduce:transition-none ${hasOverflow ? "@min-[800px]/conversation-stage:visible @min-[800px]/conversation-stage:translate-x-0 @min-[800px]/conversation-stage:opacity-100" : ""}`}
 			aria-label={t("chat.minimap.navigation")}
 			aria-hidden={hasOverflow ? undefined : true}
 		>
 			<div ref={trackRef} className="pointer-events-auto relative h-full w-full" onMouseLeave={schedulePreviewClose}>
+				{hoveredMarkerY !== null ? (
+					<div
+						aria-hidden="true"
+						className="pointer-events-none absolute left-0 top-0 h-32 w-16 -translate-y-1/2 bg-[radial-gradient(ellipse_100%_50%_at_left_center,var(--inno-chat-bg)_70%,transparent)]"
+						style={{ transform: `translateY(${hoveredMarkerY}px)` }}
+					/>
+				) : null}
 				<AnimatePresence initial={false}>
 				{trackHeight > 0 ? visibleSlots.map((slot) => {
 					const markerY = slotYByKey.get(slot.key) ?? trackHeight / 2;
@@ -540,7 +510,7 @@ export const ConversationMinimap = memo(function ConversationMinimap({
 								key={slot.key}
 								aria-hidden="true"
 								data-minimap-ellipsis={slot.key}
-								className="pointer-events-none absolute -top-[5px] left-1.5 flex h-2.5 w-5 items-center gap-[2px] pl-0.5"
+								className="pointer-events-none absolute -top-[5px] left-0 flex h-2.5 w-full items-center justify-center gap-px"
 								initial={reduceMotion ? false : { y: markerY, opacity: 0 }}
 								animate={{ y: markerY, opacity: 0.55 }}
 								exit={{ opacity: 0 }}
@@ -555,19 +525,15 @@ export const ConversationMinimap = memo(function ConversationMinimap({
 					const { turn } = slot;
 					const current = turn.index === activeIndex;
 					const hovered = turn.index === hoveredIndex;
-					const baseWidth = markerWidth(turn);
-					const tickWidth = hovered
-						? Math.min(20, baseWidth + 2)
-						: current
-							? Math.min(20, baseWidth + 1)
-							: baseWidth;
-					const tickColorClass = hovered || current ? "bg-[var(--inno-accent)]" : "bg-[var(--inno-border-strong)]";
-					const tickOpacity = hovered ? 1 : current ? 0.86 : 0.62;
+					// Use visible rows so collapsed turns do not leave gaps in the taper.
+					const distance = hoveredMarkerY === null ? Infinity : Math.abs(markerY - hoveredMarkerY) / MARKER_GAP;
+					const tickWidth = TICK_WIDTHS_BY_DISTANCE[distance] ?? RESTING_TICK_WIDTH;
+					const tickOpacity = hovered ? "opacity-100" : current ? "opacity-55" : "opacity-20";
 					return (
 						<motion.button
 							key={slot.key}
 							type="button"
-							className="group absolute -top-[5px] left-1.5 flex h-2.5 w-9 items-center rounded-sm outline-none"
+							className="absolute -top-[5px] left-0 flex h-2.5 w-full cursor-pointer items-center pl-[5px] outline-none"
 							// Animate compositor-only `y` (with static -top-[5px] centering for
 							// h-2.5 = 10px) instead of layout-triggering `top`, and include `y`
 							// in `initial` so newly mounted markers start at `markerY`.
@@ -583,13 +549,10 @@ export const ConversationMinimap = memo(function ConversationMinimap({
 							onBlur={schedulePreviewClose}
 							onClick={() => jumpToTurn(turn)}
 						>
-							<motion.span
-								className={`block h-[3px] w-[20px] origin-left rounded-full shadow-[0_0_0_1px_color-mix(in_srgb,var(--inno-chat-bg)_40%,transparent)] transition-colors duration-150 ${tickColorClass}`}
-								animate={{
-									scaleX: tickWidth / 20,
-									opacity: tickOpacity,
-								}}
-								transition={reduceMotion ? { duration: 0 } : { type: "spring", stiffness: 520, damping: 34, mass: 0.45 }}
+							{/* Only the paint extends past the inset. Text and composer controls stay clickable. */}
+							<span
+								className={`pointer-events-none block h-[2px] w-px origin-left bg-inno-text motion-safe:transition-[transform,opacity] motion-safe:duration-[var(--inno-dur-fast)] motion-safe:ease-inno-out ${tickOpacity}`}
+								style={{ transform: `scaleX(${tickWidth})` }}
 							/>
 						</motion.button>
 					);
@@ -602,18 +565,18 @@ export const ConversationMinimap = memo(function ConversationMinimap({
 							key={hoveredTurn.id}
 							// Preview is non-interactive; keep pointer-events-none so moving
 							// rightward off a tick into the chat closes it immediately instead
-							// of trapping the pointer across the 360px card.
+							// of trapping the pointer across the preview card.
 							className="pointer-events-none absolute left-10 z-30"
 							style={{
 								top: tooltipY,
-								width: "min(360px, calc(100cqw - 56px))",
+								width: "min(320px, calc(100cqw - 56px))",
 							}}
-							initial={reduceMotion ? { opacity: 0 } : { opacity: 0, x: -10, scale: 0.97 }}
-							animate={{ opacity: 1, x: 0, scale: 1 }}
-							exit={reduceMotion ? { opacity: 0, transition: { duration: 0 } } : { opacity: 0, x: -6, scale: 0.985, transition: { duration: 0.1, ease: [0.23, 1, 0.32, 1] } }}
+							initial={reduceMotion ? { opacity: 0 } : { opacity: 0, x: -10 }}
+							animate={{ opacity: 1, x: 0 }}
+							exit={reduceMotion ? { opacity: 0, transition: { duration: 0 } } : { opacity: 0, x: -6, transition: { duration: 0.1, ease: [0.23, 1, 0.32, 1] } }}
 							transition={reduceMotion ? { duration: 0 } : { type: "spring", stiffness: 420, damping: 32, mass: 0.55 }}
 						>
-							<div className="max-h-[216px] -translate-y-1/2 overflow-hidden rounded-xl border border-[var(--inno-border)] bg-[color-mix(in_srgb,var(--inno-surface)_94%,transparent)] p-3.5 text-left shadow-[0_16px_48px_rgba(0,0,0,0.18)] backdrop-blur-xl">
+							<div className="max-h-[216px] -translate-y-1/2 overflow-hidden rounded-xl border border-inno-border bg-inno-surface px-3 py-2 text-left shadow-inno-soft">
 							<div className="mb-2 flex items-center gap-2 text-[length:var(--inno-font-size-micro)] font-medium uppercase text-[var(--inno-text-subtle)]">
 								<span>{t("chat.minimap.turn", { count: hoveredTurn.index + 1 })}</span>
 								<span className="h-0.5 w-0.5 rounded-full bg-[var(--inno-border-strong)]" />
@@ -655,4 +618,4 @@ export const ConversationMinimap = memo(function ConversationMinimap({
 			</div>
 		</nav>
 	);
-});
+}

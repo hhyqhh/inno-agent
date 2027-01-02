@@ -13,16 +13,16 @@ vi.mock("../../stores/chat-store.js", () => ({
 	},
 }));
 
-function TestHarness({ sessionId = "s1" }: { sessionId?: string }) {
-	const { scrollRef, handleChatScroll } = useChatScroll({
+function TestHarness({ sessionId = "s1", messageCount = 1 }: { sessionId?: string; messageCount?: number }) {
+	const { scrollRef, showLatestButton, handleChatScroll } = useChatScroll({
 		currentSessionId: sessionId,
 		isWelcome: false,
 		isLoadingHistory: false,
-		messageCount: 1,
+		messageCount,
 		pendingQuestion: null,
 	});
 	return (
-		<div ref={scrollRef} onScroll={handleChatScroll} data-testid="scroll">
+		<div ref={scrollRef} onScroll={handleChatScroll} data-testid="scroll" data-show-latest={String(showLatestButton)}>
 			<div data-conversation-content>
 				<button
 					type="button"
@@ -33,6 +33,7 @@ function TestHarness({ sessionId = "s1" }: { sessionId?: string }) {
 					已完成
 				</button>
 				<div className="inno-trace-collapsible" data-testid="collapsible" />
+				<div className="inno-trace-collapsible inno-trace-live-footer-track" data-testid="live-footer-collapsible" />
 				<div className="inno-question-card" data-testid="question-card">
 					<button type="button" aria-expanded="false" data-testid="question-toggle">
 						反馈方式
@@ -400,6 +401,56 @@ describe("useChatScroll disclosure animation tracking and ceiling skip", () => {
 		}
 	});
 
+	it("only bottom-aligns timelines when there is a real scroll offset at the bottom", () => {
+		const view = render(<TestHarness />);
+		const scroll = view.getByTestId("scroll");
+		let height = 500;
+		Object.defineProperties(scroll, {
+			scrollHeight: { get: () => height },
+			clientHeight: { value: 500 },
+			scrollTop: { value: 0, writable: true },
+		});
+		fireEvent.scroll(scroll);
+		expect(scroll.hasAttribute("data-bottom-pinned")).toBe(false);
+		height = 1000;
+		scroll.scrollTop = 500;
+		fireEvent.scroll(scroll);
+		expect(scroll.hasAttribute("data-bottom-pinned")).toBe(true);
+		// Scroll events may precede ResizeObserver while a track grows.
+		height += 5;
+		fireEvent.scroll(scroll);
+		expect(scroll.hasAttribute("data-bottom-pinned")).toBe(true);
+		height -= 5;
+		vi.advanceTimersByTime(100);
+		fireEvent.wheel(scroll, { deltaY: -60 });
+		scroll.scrollTop = 440;
+		fireEvent.scroll(scroll);
+		expect(scroll.hasAttribute("data-bottom-pinned")).toBe(false);
+		view.rerender(<TestHarness messageCount={2} />);
+		expect(scroll.scrollTop).toBe(440);
+	});
+
+	it.each(["expand", "settle"])("preserves a reader's 60px gap at the start of trace %s", (action) => {
+		const view = render(<TestHarness />);
+		const scroll = view.getByTestId("scroll");
+		let height = 1000;
+		Object.defineProperties(scroll, {
+			scrollHeight: { get: () => height },
+			clientHeight: { value: 500 },
+			scrollTop: { value: 440, writable: true },
+		});
+		fireEvent.scroll(scroll);
+		if (action === "expand") fireEvent.click(view.getByTestId("toggle"));
+		else {
+			const track = view.getByTestId("collapsible");
+			track.dataset.state = "closed";
+			dispatchTransitionEvent(track, "transitionrun", "grid-template-rows");
+		}
+		height += action === "expand" ? 20 : -20;
+		act(() => roCallbacks[0]!([], {} as ResizeObserver));
+		expect(scroll.scrollTop).toBe(440);
+	});
+
 	it("follows trailing content until the reader scrolls up, then resumes at the bottom", () => {
 		const view = render(<TestHarness />);
 		const scroll = view.getByTestId("scroll");
@@ -432,5 +483,66 @@ describe("useChatScroll disclosure animation tracking and ceiling skip", () => {
 		fireEvent.scroll(scroll);
 		grow();
 		expect(top).toBe(1500);
+	});
+
+	it("keeps following the bottom when an approval/question card mounts while the live footer closes", () => {
+		const view = render(<TestHarness />);
+		const scroll = view.getByTestId("scroll");
+		const liveFooter = view.getByTestId("live-footer-collapsible");
+		let height = 1000;
+		let top = 500;
+		Object.defineProperties(scroll, {
+			scrollHeight: { get: () => height },
+			clientHeight: { value: 500 },
+			scrollTop: {
+				get: () => top,
+				set: (value: number) => { top = Math.min(value, height - 500); },
+			},
+		});
+		fireEvent.scroll(scroll);
+
+		// Same commit: card grows scrollHeight and TraceLiveFooter closes.
+		// Browser dispatches transitionrun before ResizeObserver runs.
+		height = 1280;
+		liveFooter.dataset.state = "closed";
+		dispatchTransitionEvent(liveFooter, "transitionrun", "grid-template-rows");
+
+		act(() => roCallbacks[0]!([], {} as ResizeObserver));
+		expect(top).toBe(780);
+		expect(scroll.dataset.showLatest).toBe("false");
+	});
+
+	it("shows the jump-to-latest button when unpinned content grows past threshold without a scroll event", () => {
+		const view = render(<TestHarness />);
+		const scroll = view.getByTestId("scroll");
+		const liveFooter = view.getByTestId("live-footer-collapsible");
+		let height = 1000;
+		let top = 500;
+		Object.defineProperties(scroll, {
+			scrollHeight: { get: () => height },
+			clientHeight: { value: 500 },
+			scrollTop: {
+				get: () => top,
+				set: (value: number) => { top = Math.min(value, height - 500); },
+			},
+		});
+		fireEvent.scroll(scroll);
+
+		// Reader scrolls up slightly (40px < 96px threshold): unpinned, button still hidden.
+		vi.advanceTimersByTime(100);
+		fireEvent.wheel(scroll, { deltaY: -40 });
+		top = 460;
+		fireEvent.scroll(scroll);
+		expect(scroll.dataset.showLatest).toBe("false");
+
+		// Approval/question card mounts and closes live footer; ResizeObserver runs
+		// while disclosure-animating without any new scroll event.
+		height = 1280;
+		liveFooter.dataset.state = "closed";
+		dispatchTransitionEvent(liveFooter, "transitionrun", "grid-template-rows");
+		act(() => roCallbacks[0]!([], {} as ResizeObserver));
+
+		expect(top).toBe(460);
+		expect(scroll.dataset.showLatest).toBe("true");
 	});
 });

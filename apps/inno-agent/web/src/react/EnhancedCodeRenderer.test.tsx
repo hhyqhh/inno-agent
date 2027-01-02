@@ -49,7 +49,8 @@ describe("code block header actions", () => {
 		expect(header?.textContent).toContain("Python");
 		const runButton = getByRole("button", { name: "运行代码" });
 		expect(runButton.className).toContain("rounded-full");
-		expect(runButton.className).toContain("linear-gradient(125deg,#518dff,#3d67f8)");
+		expect(runButton.className).toContain("inno-brand-button");
+		expect(runButton.className).toContain("--inno-brand-btn-bg");
 	});
 
 	it("does not expose completion-only actions while a fence is streaming", async () => {

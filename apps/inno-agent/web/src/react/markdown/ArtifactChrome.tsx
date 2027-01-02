@@ -16,8 +16,7 @@ import { MARKDOWN_ARTIFACT_SOURCE_CLASS, MarkdownToolbar, ToolbarIconButton, Too
 
 export type ArtifactViewMode = "preview" | "source" | "split";
 
-const ARTIFACT_PRIMARY_PILL_CLASS =
-	"h-[30px] gap-1.5 border-0 bg-[linear-gradient(125deg,#518dff,#3d67f8)] px-3.5 text-xs font-medium text-white shadow-[0_2px_6px_rgba(54,92,216,0.24)] enabled:hover:bg-[linear-gradient(125deg,#5c96ff,#4670ff)] enabled:hover:text-white enabled:hover:brightness-105";
+const ARTIFACT_PRIMARY_PILL_CLASS = "h-[30px] gap-1.5 px-3.5 text-xs font-medium";
 
 export function ArtifactSource({
 	source,
@@ -188,7 +187,7 @@ export function ArtifactToolbar({
 					{t("common.cancel", "取消")}
 				</Button>
 				<Button
-					variant="primary"
+					variant="brand"
 					size="compact"
 					shape="pill"
 					aria-label={t("markdown.applyChanges", "应用更改")}

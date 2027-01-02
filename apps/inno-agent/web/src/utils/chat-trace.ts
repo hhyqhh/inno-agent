@@ -140,31 +140,15 @@ function findContentStepIndex(
 }
 
 function reclassifyTextSteps(steps: ChatTraceStep[]): ChatTraceStep[] {
-	let lastToolIndex = -1;
-	for (let index = steps.length - 1; index >= 0; index -= 1) {
-		if (steps[index]?.kind === "tool" || Boolean(steps[index]?.toolCallId)) {
-			lastToolIndex = index;
-			break;
-		}
+	// A tool separates earlier progress from the final answer. All callers
+	// pass a fresh array, but unchanged rows can still be shared by React.
+	let kind: "answer" | "progress" = "answer";
+	for (let index = steps.length - 1; index >= 0; index--) {
+		const step = steps[index];
+		if (step.kind === "tool" || step.toolCallId) kind = "progress";
+		if (isTextKind(step.kind) && step.kind !== kind) steps[index] = { ...step, kind };
 	}
-	// Avoid cloning every text step on every streaming delta when no step's
-	// classification actually changed.
-	let changed = false;
-	for (let index = 0; index < steps.length; index += 1) {
-		const step = steps[index]!;
-		if (!isTextKind(step.kind)) continue;
-		const nextKind: ChatTraceStepKind = lastToolIndex === -1 || index > lastToolIndex ? "answer" : "progress";
-		if (step.kind !== nextKind) {
-			changed = true;
-			break;
-		}
-	}
-	if (!changed) return steps;
-	return steps.map((step, index) => {
-		if (!isTextKind(step.kind)) return step;
-		const kind: ChatTraceStepKind = lastToolIndex === -1 || index > lastToolIndex ? "answer" : "progress";
-		return step.kind === kind ? step : { ...step, kind };
-	});
+	return steps;
 }
 
 function createContentStep(
@@ -197,7 +181,7 @@ function appendContent(
 	if (!delta) return steps;
 	const index = findContentStepIndex(steps, kind, contentIndex);
 	const next = steps.slice();
-		const current = index >= 0 ? next[index]! : createContentStep(next, kind, contentIndex, at, "update");
+	const current = index >= 0 ? next[index]! : createContentStep(next, kind, contentIndex, at, "update");
 	const targetIndex = index >= 0 ? index : next.length;
 	if (index < 0) next.push(current);
 	next[targetIndex] = {
@@ -237,11 +221,12 @@ function finishContent(
  * cannot continue while the assistant is already producing the answer.
  */
 function finishOpenThinking(steps: ChatTraceStep[], at?: TraceTime): ChatTraceStep[] {
-	let changed = false;
-	const next = steps.map((step) => {
-		if (step.kind !== "thinking" || !isOpenStatus(step.status)) return step;
-		changed = true;
-		return {
+	let next: ChatTraceStep[] | undefined;
+	for (let i = 0; i < steps.length; i++) {
+		const step = steps[i];
+		if (step.kind !== "thinking" || !isOpenStatus(step.status)) continue;
+		next ??= steps.slice();
+		next[i] = {
 			...step,
 			status: "completed" as const,
 			eventPhase: "end" as const,
@@ -250,8 +235,8 @@ function finishOpenThinking(steps: ChatTraceStep[], at?: TraceTime): ChatTraceSt
 				? { durationMs: durationFor(step.startedAt, at) }
 				: {}),
 		};
-	});
-	return changed ? next : steps;
+	}
+	return next ?? steps;
 }
 
 function findToolIndex(steps: ChatTraceStep[], toolCallId: string): number {
@@ -270,6 +255,7 @@ function findOpenQuestionToolIndex(steps: ChatTraceStep[]): number {
 	return -1;
 }
 
+/** Always returns a fresh array so callers can finish the row in place. */
 function ensureTool(
 	steps: ChatTraceStep[],
 	toolCallId: string,
@@ -319,13 +305,9 @@ function updateToolArgs(
 	options?: { forceNew?: boolean; createNewIfClosed?: boolean },
 ): ChatTraceStep[] {
 	const ensured = ensureTool(steps, toolCallId, toolName, at, args, options);
-	const next = ensured.steps.slice();
+	const next = ensured.steps;
 	const current = next[ensured.index]!;
-	const argsText = args !== undefined
-		? safeJson(args)
-		: argsDelta
-			? `${current.argsText ?? ""}${argsDelta}`
-			: current.argsText;
+	const argsText = args === undefined && argsDelta ? `${current.argsText ?? ""}${argsDelta}` : current.argsText;
 	// Tool args are JSON objects, so a document can only be complete once the
 	// accumulated text ends with a closing brace. Gating the parse attempt on
 	// that cheap check avoids an O(n²) JSON.parse churn on every delta while
@@ -349,13 +331,11 @@ function updateToolExecution(
 	at?: TraceTime,
 ): ChatTraceStep[] {
 	const ensured = ensureTool(steps, event.toolCallId, event.toolName, at, event.args, { createNewIfClosed: true });
-	const next = ensured.steps.slice();
+	const next = ensured.steps;
 	const current = next[ensured.index]!;
 	next[ensured.index] = {
 		...current,
 		status: "running",
-		toolName: event.toolName || current.toolName,
-		...(event.args !== undefined ? { args: event.args, argsText: safeJson(event.args) } : {}),
 		...(at !== undefined ? { startedAt: at } : {}),
 	};
 	return maybePromoteReadStep(next, ensured.index);
@@ -371,13 +351,11 @@ function updateToolPartial(
 	// A delayed update from a previous attempt must not reopen a completed row.
 	if (existing && (existing.status === "completed" || existing.status === "error")) return steps;
 	const ensured = ensureTool(steps, event.toolCallId, event.toolName, at, event.args);
-	const next = ensured.steps.slice();
+	const next = ensured.steps;
 	const current = next[ensured.index]!;
 	next[ensured.index] = {
 		...current,
 		status: "running",
-		toolName: event.toolName || current.toolName,
-		...(event.args !== undefined ? { args: event.args, argsText: safeJson(event.args) } : {}),
 		...(event.partialResult !== undefined ? { partialResult: event.partialResult } : {}),
 		...(current.startedAt === undefined && at !== undefined ? { startedAt: at } : {}),
 	};
@@ -390,7 +368,7 @@ function finishTool(
 	at?: TraceTime,
 ): ChatTraceStep[] {
 	const ensured = ensureTool(steps, event.toolCallId, event.toolName, undefined, undefined, { createNewIfClosed: true });
-	const next = ensured.steps.slice();
+	const next = ensured.steps;
 	const current = next[ensured.index]!;
 	next[ensured.index] = {
 		...current,
@@ -618,7 +596,7 @@ export function applyChatTraceEvent(
 				? steps[existingIndex]!.toolCallId ?? event.questionId
 				: event.toolCallId ?? event.questionId;
 			const ensured = ensureTool(steps, toolCallId, "ask_user_question", at, event.params, { createNewIfClosed: true });
-			const next = ensured.steps.slice();
+			const next = ensured.steps;
 			next[ensured.index] = {
 				...next[ensured.index]!,
 				status: "waiting",
@@ -737,10 +715,27 @@ export function finalizeTraceSteps(steps: ChatTraceStep[]): ChatTraceStep[] {
 
 /** Rebuild logical rows from a persisted sidecar or a replayed SSE history. */
 export function traceStepsFromEvents(records: ChatTraceEventRecord[]): ChatTraceStep[] {
-	return records.reduce<ChatTraceStep[]>(
-		(steps, record) => applyChatTraceEvent(steps, record.event, record.occurredAt),
-		[],
-	);
+	let steps: ChatTraceStep[] = [];
+	for (let i = 0; i < records.length; i++) {
+		const { event, occurredAt } = records[i];
+		if ((event.type === "text_delta" || event.type === "thinking_delta") && event.delta) {
+			// Replay has no intermediate paints. Neighbouring chunks share the
+			// first timestamp, except when a later chunk supplies a missing start.
+			const hasTime = parseTraceTime(occurredAt) !== undefined;
+			let delta = event.delta;
+			while (i + 1 < records.length) {
+				const next = records[i + 1];
+				if (next.event.type !== event.type || next.event.contentIndex !== event.contentIndex
+					|| (!hasTime && next.occurredAt)) break;
+				delta += next.event.delta;
+				i++;
+			}
+			steps = applyChatTraceEvent(steps, { ...event, delta }, occurredAt);
+		} else {
+			steps = applyChatTraceEvent(steps, event, occurredAt);
+		}
+	}
+	return steps;
 }
 
 /** Best-effort presentation fallback for sessions created before the trace

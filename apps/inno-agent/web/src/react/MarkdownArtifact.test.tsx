@@ -257,6 +257,44 @@ describe("MarkdownArtifact", () => {
 		expect(container.textContent).toContain("安全内容");
 	});
 
+	it("reuses a live HTML document when enlarging a preview and returns it on close", async () => {
+		// jsdom has no state-preserving DOM move. Exercise the node lifecycle
+		// here and verify iframe browsing-context retention in Chromium.
+		const previous = Object.getOwnPropertyDescriptor(Element.prototype, "moveBefore");
+		Object.defineProperty(Element.prototype, "moveBefore", {
+			configurable: true,
+			value(this: Element, node: Node, before: Node | null) { this.insertBefore(node, before); },
+		});
+		try {
+			const source = ["```html", "<h1>Interactive</h1><script>window.n=1</script>", "```"].join("\n");
+			const { container, getByRole, findByRole } = render(<MarkdownArtifact content={source} />);
+			fireEvent.click(await findByRole("button", { name: "启用交互预览" }));
+			const frame = container.querySelector("iframe")!;
+			for (let i = 0; i < 2; i++) {
+				fireEvent.click(getByRole("button", { name: "放大查看" }));
+				const dialog = getByRole("dialog");
+				expect(dialog.querySelector("iframe")).toBe(frame);
+				expect(document.querySelectorAll("iframe")).toHaveLength(1);
+				expect(frame.getAttribute("sandbox")).toBe("allow-scripts");
+				fireEvent.keyDown(document, { key: "Escape" });
+				expect(container.querySelector("iframe")).toBe(frame);
+			}
+			fireEvent.click(getByRole("button", { name: "放大查看" }));
+			const dialog = getByRole("dialog");
+			fireEvent.click(dialog.querySelector<HTMLButtonElement>('button[aria-label="重置交互预览"]')!);
+			expect(dialog.querySelector("iframe")?.getAttribute("sandbox")).toBe("");
+			fireEvent.click(dialog.querySelector<HTMLButtonElement>('[aria-label="查看源码"]')!);
+			expect(document.querySelector("iframe")).toBeNull();
+			fireEvent.click(dialog.querySelector<HTMLButtonElement>('[aria-label="预览"]')!);
+			expect(dialog.querySelector("iframe")?.getAttribute("sandbox")).toBe("");
+			fireEvent.keyDown(document, { key: "Escape" });
+			expect(container.querySelector("iframe")?.getAttribute("sandbox")).toBe("");
+		} finally {
+			if (previous) Object.defineProperty(Element.prototype, "moveBefore", previous);
+			else Reflect.deleteProperty(Element.prototype, "moveBefore");
+		}
+	});
+
 	it("renders a completed HTML fence in a restricted artifact frame", async () => {
 		const html = [
 			"```html",

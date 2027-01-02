@@ -1,6 +1,6 @@
-import { memo, useEffect, useId, useRef, useState } from "react";
-import { Check, ChevronDown, Cpu, Settings2, Star } from "lucide-react";
-import { AnimatePresence, motion, type Transition } from "motion/react";
+import { memo, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { Check, ChevronDown, Cpu, Settings2 } from "lucide-react";
+import { AnimatePresence, motion, useReducedMotionConfig, type Transition } from "motion/react";
 import { useTranslation } from "react-i18next";
 import type { InnoModelInfo, InnoThinkingLevel } from "../../types/settings.js";
 import { findPreset } from "../settings/provider-presets.js";
@@ -12,6 +12,7 @@ import {
 	RollingLabel,
 	Separator,
 	Slider,
+	Tooltip,
 	sliderTierForIndex,
 	type RollingLabelDirection,
 	type SliderOption,
@@ -53,6 +54,7 @@ interface ModelOptionListProps {
 	isSavingModel: boolean;
 	onSelect: (model: InnoModelInfo) => void;
 	label: string;
+	customBadgeLabel: string;
 }
 
 const ModelOptionList = memo(function ModelOptionList({
@@ -62,29 +64,35 @@ const ModelOptionList = memo(function ModelOptionList({
 	isSavingModel,
 	onSelect,
 	label,
+	customBadgeLabel,
 }: ModelOptionListProps) {
 	return (
 		<div role="listbox" aria-label={label} className="inno-composer-model-list flex min-h-0 max-h-[264px] flex-col gap-0.5 overflow-x-hidden overflow-y-auto">
 			{models.map((model) => {
 				const selected = modelKey(model) === selectedKey;
 				const hasProviderBrand = Boolean(findPreset(model.provider)?.iconSrc);
+				const displayName = model.name || model.id;
 				return (
 					<MenuOption
 						key={modelKey(model)}
 						role="option"
 						aria-selected={selected}
 						aria-disabled={locked || undefined}
-						className="inno-composer-model-option min-h-9 gap-[9px] rounded-[9px] px-2.5 py-[5px] text-inno-caption font-normal leading-[1.4] text-inno-text"
+						className="inno-composer-model-option group/model-option min-h-9 gap-[9px] rounded-[9px] px-2.5 py-[5px] text-inno-caption font-normal leading-[1.4] text-inno-text"
 						onClick={() => {
 							if (isSavingModel || locked) return;
 							onSelect(model);
 						}}
 					>
 						<span className="inno-composer-model-option-icon inline-flex h-[18px] w-[18px] flex-none items-center justify-center text-inno-text-subtle" aria-hidden="true"><ModelProviderIcon provider={model.provider} modelId={model.id} size={18} /></span>
-						<span className="inno-composer-model-option-name-wrap inline-flex min-w-0 flex-1 items-center gap-[5px]">
-							<span className="inno-composer-model-option-name min-w-0 overflow-hidden text-ellipsis whitespace-nowrap">{model.name || model.id}</span>
+						<span className="inno-composer-model-option-name-wrap inline-flex min-w-0 flex-1 items-center gap-1.5">
+							<Tooltip label={displayName} tier="passive" onlyWhenTruncated>
+								<span className="inno-composer-model-option-name min-w-0 overflow-hidden text-ellipsis whitespace-nowrap">{displayName}</span>
+							</Tooltip>
 							{!hasProviderBrand ? (
-								<Star size={11} fill="currentColor" strokeWidth={1.5} className="inno-composer-model-option-custom-star flex-none text-[var(--inno-art-gold)]" aria-hidden="true" />
+								<span className="inno-composer-model-option-custom-badge inline-flex h-[18px] flex-none items-center rounded-full border border-inno-border bg-inno-surface-muted px-[7px] text-inno-micro font-medium leading-none text-inno-text-subtle whitespace-nowrap transition-[background-color,border-color,box-shadow] duration-[var(--inno-dur-ui)] ease-inno-out group-[:hover:not([aria-disabled='true'])]/model-option:border-inno-border-strong/80 group-[:hover:not([aria-disabled='true'])]/model-option:bg-inno-surface group-[:hover:not([aria-disabled='true'])]/model-option:shadow-[0_1px_1.5px_rgba(15,23,42,0.04)] dark:bg-[color-mix(in_srgb,var(--inno-surface)_72%,var(--inno-background))] dark:group-[:hover:not([aria-disabled='true'])]/model-option:bg-[color-mix(in_srgb,var(--inno-background)_42%,var(--inno-surface-muted))] dark:group-[:hover:not([aria-disabled='true'])]/model-option:shadow-none">
+									{customBadgeLabel}
+								</span>
 							) : null}
 						</span>
 						{selected ? <Check size={15} strokeWidth={2.2} className="inno-composer-model-option-check flex-none text-inno-text" aria-hidden="true" /> : null}
@@ -146,8 +154,60 @@ function ThinkingLevelSection({
 		});
 	}
 	const displayTier = locked ? "off" : sliderTierForIndex(displayIndex, thinkingOptions.length);
+	const reducedMotion = Boolean(useReducedMotionConfig());
 
 	const maxBadgeActive = isMaxThinking && !locked;
+	const displayLabel = thinkingLevelText(t, displayLevel, currentModel.thinkingLabels);
+	const badgeSizeKey = `${displayLabel}\u0000${maxBadgeActive ? "1" : "0"}`;
+	const valueBadgeRef = useRef<HTMLSpanElement>(null);
+	const lastBadgeRef = useRef<{ key: string; width: number } | null>(null);
+	const widthAnimationRef = useRef<Animation | null>(null);
+
+	useLayoutEffect(() => {
+		const el = valueBadgeRef.current;
+		if (!el) return;
+		const running = widthAnimationRef.current;
+		// Sample active mid-flight width only while WAAPI is still driving `width`
+		// (guarding against the frame where an animation finished before `onfinish`).
+		const activeWidth = running?.playState === "running" ? Number.parseFloat(getComputedStyle(el).width) : Number.NaN;
+		running?.cancel();
+		widthAnimationRef.current = null;
+
+		const nextWidth = Number.parseFloat(getComputedStyle(el).width);
+		if (!Number.isFinite(nextWidth) || nextWidth <= 0) return;
+
+		const previous = lastBadgeRef.current;
+		lastBadgeRef.current = { key: badgeSizeKey, width: nextWidth };
+
+		if (
+			reducedMotion
+			|| !previous
+			|| previous.key === badgeSizeKey
+			|| typeof el.animate !== "function"
+		) {
+			return;
+		}
+		const fromWidth = Number.isFinite(activeWidth) && activeWidth > 0 ? activeWidth : previous.width;
+		if (Math.abs(fromWidth - nextWidth) <= 0.5) return;
+		// Match RollingLabel's 220ms roll curve without forwards fill so width
+		// returns to natural CSS auto sizing once the transition settles.
+		const animation = el.animate(
+			[{ width: `${fromWidth}px` }, { width: `${nextWidth}px` }],
+			{ duration: 220, easing: "cubic-bezier(0.4, 0, 0.2, 1)" },
+		);
+		widthAnimationRef.current = animation;
+		const clearRef = () => {
+			if (widthAnimationRef.current === animation) widthAnimationRef.current = null;
+		};
+		animation.onfinish = clearRef;
+		animation.oncancel = clearRef;
+	}, [badgeSizeKey, reducedMotion]);
+
+	useEffect(() => () => {
+		widthAnimationRef.current?.cancel();
+		widthAnimationRef.current = null;
+	}, []);
+
 	const valueToneClass = maxBadgeActive
 		? "border-[color-mix(in_srgb,var(--inno-slider-fill-max)_28%,transparent)] bg-[linear-gradient(100deg,color-mix(in_srgb,var(--inno-slider-fill)_12%,var(--inno-surface))_0%,color-mix(in_srgb,var(--inno-slider-fill-max)_16%,var(--inno-surface))_100%)] shadow-[0_1px_6px_-1px_color-mix(in_srgb,var(--inno-slider-fill-max)_26%,transparent),inset_0_1px_0_rgba(255,255,255,0.45)] text-inno-text-subtle"
 		: displayTier === "low" || displayTier === "mid"
@@ -167,13 +227,14 @@ function ThinkingLevelSection({
 				<div className="inno-composer-thinking-heading mb-[7px] flex min-h-[22px] items-center justify-between gap-2">
 					<span className="inno-composer-thinking-title text-inno-caption font-semibold leading-[1.35] text-inno-text">{t("chat.thinkingLevel")}</span>
 					<span
+						ref={valueBadgeRef}
 						className={`inno-composer-thinking-value inline-grid h-[22px] min-w-[48px] place-items-center overflow-hidden rounded-full border px-2.5 text-xs font-medium transition-[background-color,color,border-color,box-shadow] duration-[var(--inno-dur-ui)] ease-inno-out ${valueToneClass}`}
 						data-testid="composer-thinking-value"
 						data-tier={displayTier}
 						data-max={maxBadgeActive ? "true" : undefined}
 					>
 						<RollingLabel
-							label={thinkingLevelText(t, displayLevel, currentModel.thinkingLabels)}
+							label={displayLabel}
 							direction={rollState.direction}
 							className="justify-items-center"
 							textClassName={maxBadgeActive ? `font-semibold ${MAX_THINKING_TEXT_GRADIENT}` : undefined}
@@ -312,7 +373,9 @@ export function ModelPicker({
 					disabled={triggerDisabled}
 				>
 					{currentModel ? <ModelProviderIcon provider={currentModel.provider} modelId={currentModel.id} /> : <Cpu size={15} aria-hidden="true" />}
-					<span className="inno-composer-model-label min-w-0 truncate whitespace-nowrap">{triggerLabel}</span>
+					<Tooltip label={triggerLabel} tier="passive" onlyWhenTruncated disabled={open}>
+						<span className="inno-composer-model-label min-w-0 truncate whitespace-nowrap">{triggerLabel}</span>
+					</Tooltip>
 					{triggerThinkingLabel ? (
 						<span
 							className={`inno-composer-model-thinking shrink-0 whitespace-nowrap text-inno-text-faint ${
@@ -347,6 +410,7 @@ export function ModelPicker({
 					isSavingModel={isSavingModel}
 					onSelect={onSelect}
 					label={t("chat.selectModel")}
+					customBadgeLabel={t("chat.customModelBadge")}
 				/>
 				<AnimatePresence initial={false}>
 					{currentModel && thinkingOptions && currentLevel && displayLevel ? (

@@ -853,6 +853,40 @@ describe("ChatConversation streaming-to-settled handoff", () => {
 
 		expect(view.container.querySelector(".inno-active-assistant-turn")).toBe(liveTurnNode);
 	});
+
+	it("omits content-visibility paint clipping on settled history rows that render steered user bubbles", () => {
+		const settledMessages: ChatMessage[] = [
+			{ role: "user", content: "生成doc", timestamp: 1000, entryId: "u-0" },
+			{ role: "assistant", content: "中间片段", timestamp: 1050, entryId: "a-1" },
+			{ role: "user", content: "给我一个审批卡片", timestamp: 1100, entryId: "u-2" },
+			{
+				role: "assistant",
+				content: "已生成审批卡片",
+				timestamp: 1200,
+				entryId: "a-3",
+				traceBaselineIndex: 0,
+				trace: [
+					{ id: "tool:0", kind: "tool", status: "completed", title: "创建卡片", toolName: "render_openui" },
+					{ id: "steer:1", kind: "steer", status: "completed", title: "给我一个审批卡片", text: "给我一个审批卡片", startedAt: 1100 },
+					{ id: "ans:2", kind: "answer", status: "completed", title: "回复", text: "已生成审批卡片" },
+				],
+			},
+			{ role: "user", content: "普通追问", timestamp: 2000, entryId: "u-4" },
+			{ role: "assistant", content: "普通回复", timestamp: 2100, entryId: "a-5" },
+		];
+		const view = renderWithTooltipProvider(
+			<ChatConversation
+				{...baseProps({ isSending: false, messages: settledMessages })}
+				sessionId="settled-steer-clip.jsonl"
+			/>,
+		);
+
+		const steeredRow = view.container.querySelector<HTMLElement>('.inno-history-message-row[data-entry-id="a-3"]');
+		const plainAssistantRow = view.container.querySelector<HTMLElement>('.inno-history-message-row[data-entry-id="a-5"]');
+		expect(steeredRow).not.toBeNull();
+		expect(steeredRow!.className).not.toContain("[content-visibility:auto]");
+		expect(plainAssistantRow?.className).toContain("[content-visibility:auto]");
+	});
 });
 
 it("shows a looping progress ring on the jump-to-latest button while streaming or waiting for user answer", () => {

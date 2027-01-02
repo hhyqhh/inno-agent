@@ -60,6 +60,10 @@ export function useChatScroll({
 	const prevPendingQuestionIdRef = useRef<string | null>(null);
 	const pendingQuestionAnchorRef = useRef<{ questionId: string; cardIndex: number; topOffset: number } | null>(null);
 	const lastUserScrollGestureRef = useRef(0);
+	const previousScrollTopRef = useRef(0);
+	const lastScrollHeightRef = useRef(0);
+	const isLoadingHistoryRef = useRef(isLoadingHistory);
+	isLoadingHistoryRef.current = isLoadingHistory;
 	const disclosureGestureCutoffRef = useRef(0);
 	const scrollbarDragRef = useRef(false);
 
@@ -107,6 +111,7 @@ export function useChatScroll({
 		if (scrollHeight - scroll.scrollTop - scroll.clientHeight > 0) {
 			scroll.scrollTop = scrollHeight;
 		}
+		lastScrollHeightRef.current = scrollHeight;
 		const anchor = disclosureAnchorRef.current;
 		if (!anchor || anchor.mode !== "pin-bottom" || !anchor.element.isConnected) return;
 		// Skip the two synchronous getBoundingClientRect() reads right after
@@ -166,9 +171,18 @@ export function useChatScroll({
 		if (next.scrolled) {
 			scroll.scrollTop = next.nextScrollTop;
 		}
+		lastScrollHeightRef.current = scroll.scrollHeight;
 		setShowLatestButton(distanceFromScrollBottom(scroll) >= STICK_TO_BOTTOM_THRESHOLD_PX);
 		return true;
 	}, []);
+
+	const syncLatestButton = useCallback(() => {
+		const scroll = scrollRef.current;
+		if (!scroll) return;
+		lastScrollHeightRef.current = scroll.scrollHeight;
+		if (isLoadingHistory || shouldStickToBottomRef.current) return;
+		setShowLatestButton(distanceFromScrollBottom(scroll) >= STICK_TO_BOTTOM_THRESHOLD_PX);
+	}, [isLoadingHistory]);
 
 	const handleFollowBottom = useCallback(() => {
 		capturePendingQuestionAnchor();
@@ -186,6 +200,7 @@ export function useChatScroll({
 			() => shouldStickToBottomRef.current,
 			handleFollowBottom,
 			reconcileExpandDownDisclosure,
+			syncLatestButton,
 		);
 		return () => {
 			stopObserving();
@@ -194,10 +209,13 @@ export function useChatScroll({
 				stickToBottomFrameRef.current = null;
 			}
 		};
-	}, [handleFollowBottom, reconcileExpandDownDisclosure, currentSessionId, isWelcome]);
+	}, [handleFollowBottom, reconcileExpandDownDisclosure, syncLatestButton, currentSessionId, isWelcome]);
 
 	useLayoutEffect(() => {
 		shouldStickToBottomRef.current = true;
+		scrollRef.current?.removeAttribute("data-bottom-pinned");
+		previousScrollTopRef.current = 0;
+		lastScrollHeightRef.current = 0;
 		setShowLatestButton(false);
 		clearDisclosureAnchor();
 		clearDisclosureAnimating();
@@ -229,9 +247,39 @@ export function useChatScroll({
 				clearDisclosureAnimating(el);
 			}
 		};
+		// Near the bottom, normal streaming can still follow. A disclosure
+		// must respect the reader's actual offset before its first resize,
+		// without confusing freshly mounted cards/prose (un-synced scrollHeight
+		// growth before ResizeObserver runs) for an upward reading gap.
+		const releaseIfReading = () => {
+			if (!shouldStickToBottomRef.current) return;
+			const currentDistance = distanceFromScrollBottom(el);
+			if (currentDistance <= 1) return;
+			const prevHeight = lastScrollHeightRef.current;
+			const preGrowthDistance = prevHeight > 0 && el.scrollHeight > prevHeight
+				? prevHeight - el.scrollTop - el.clientHeight
+				: currentDistance;
+			if (preGrowthDistance <= 1) return;
+			shouldStickToBottomRef.current = false;
+			el.removeAttribute("data-bottom-pinned");
+			clearDisclosureAnchor();
+			if (!isLoadingHistoryRef.current) {
+				setShowLatestButton(currentDistance >= STICK_TO_BOTTOM_THRESHOLD_PX);
+			}
+		};
 		const onTransitionRun = (event: TransitionEvent) => {
 			if (event.propertyName !== "grid-template-rows") return;
 			if (!(event.target instanceof Element) || (!event.target.classList.contains("inno-trace-collapsible") && !event.target.classList.contains("inno-ui-collapsible"))) return;
+			// Hiding the live footer placeholder when an approval/question card
+			// mounts or a turn finishes is not a process collapse and must not
+			// drop bottom-pinning before ResizeObserver follows the new card.
+			if (
+				event.target.classList.contains("inno-trace-collapsible")
+				&& !event.target.classList.contains("inno-trace-live-footer-track")
+				&& event.target.getAttribute("data-state") === "closed"
+			) {
+				releaseIfReading();
+			}
 			activeDisclosureTransitionsRef.current.add(event.target);
 			armDisclosureAnimating();
 		};
@@ -248,12 +296,7 @@ export function useChatScroll({
 			const collapsing = (event as CustomEvent<{ collapsing?: boolean }>).detail?.collapsing === true;
 			if (collapsing) {
 				clearDisclosureAnchor();
-				// If the user is slightly above the bottom (within the 96px stick
-				// threshold), release bottom-pinning before the shrink starts so
-				// ResizeObserver does not snap scrollTop downward on frame 1.
-				if (distanceFromScrollBottom(el) > 1) {
-					shouldStickToBottomRef.current = false;
-				}
+				releaseIfReading();
 			}
 		};
 		const onDisclosureAnimEnd = (event: Event) => {
@@ -308,12 +351,8 @@ export function useChatScroll({
 						|| activeQuestionToggle.classList.contains("inno-question-card-header--collapsible")
 					)),
 				);
-				if (isCollapsingToggle) {
-					clearDisclosureAnchor();
-					if (distanceFromScrollBottom(el) > 1) {
-						shouldStickToBottomRef.current = false;
-					}
-				}
+				if (isCollapsingToggle) clearDisclosureAnchor();
+				if (traceToggle || isCollapsingToggle) releaseIfReading();
 			}
 			const anchorEl = findConversationDisclosureAnchorTarget(event.target);
 			if (!anchorEl) return;
@@ -405,7 +444,8 @@ export function useChatScroll({
 		const el = scrollRef.current;
 		if (!el) return;
 		capturePendingQuestionAnchor();
-		const distanceFromBottom = distanceFromScrollBottom(el);
+		const scrollTop = el.scrollTop;
+		const distanceFromBottom = el.scrollHeight - el.clientHeight - scrollTop;
 		const gestureActive = isUserScrollGestureActive({
 			now: performance.now(),
 			lastGestureAt: lastUserScrollGestureRef.current,
@@ -416,8 +456,15 @@ export function useChatScroll({
 			distanceFromBottom,
 			shouldStickToBottom: shouldStickToBottomRef.current,
 			gestureActive,
+			movingUp: scrollTop < previousScrollTopRef.current,
 		});
+		previousScrollTopRef.current = scrollTop;
+		lastScrollHeightRef.current = el.scrollHeight;
 		shouldStickToBottomRef.current = next.nextShouldStickToBottom;
+		// A short chat has no scroll offset to cancel the shift from end alignment.
+		// Keep an existing pin through the gap before ResizeObserver catches up.
+		el.toggleAttribute("data-bottom-pinned", scrollTop > 0 && next.nextShouldStickToBottom
+			&& (distanceFromBottom <= 1 || el.hasAttribute("data-bottom-pinned")));
 		setShowLatestButton(next.showLatestButton);
 		if (next.resnapToBottom && !isLoadingHistory) {
 			pinBottomWithinDisclosureCeiling(el);
@@ -462,7 +509,11 @@ export function useChatScroll({
 	useLayoutEffect(() => {
 		if (isLoadingHistory || !shouldStickToBottomRef.current) return;
 		const el = scrollRef.current;
-		if (el && distanceFromScrollBottom(el) > 0) el.scrollTop = el.scrollHeight;
+		if (!el) return;
+		if (distanceFromScrollBottom(el) > 0) el.scrollTop = el.scrollHeight;
+		previousScrollTopRef.current = el.scrollTop;
+		lastScrollHeightRef.current = el.scrollHeight;
+		el.toggleAttribute("data-bottom-pinned", previousScrollTopRef.current > 0);
 	}, [isLoadingHistory, messageCount, currentSessionId]);
 
 	useLayoutEffect(() => {

@@ -16,6 +16,10 @@
 	:where(.inno-markdown > div[dir]:not([data-streamdown="code-block"]):not(:nth-last-child(1 of *)) > :last-child) {
 		margin-block-end: 1rem;
 	}
+
+	:where(.inno-markdown--compact) :is([data-inno-code-block], :where(:not([data-inno-code-block])) > [data-streamdown="code-block"]) {
+		margin-block: 0.55rem;
+	}
 }
 
 .inno-markdown > div[dir]:not([data-streamdown="code-block"]):nth-child(1 of *) > :first-child {
@@ -73,7 +77,6 @@
    that opt into its plugin. Keep only stable data-attribute selectors here;
    the chat renderer uses the shared custom surface below. */
 .inno-markdown [data-streamdown="mermaid-block"] {
-	margin-block: 0.75rem;
 	overflow: hidden;
 	border: 1px solid var(--inno-border);
 	border-radius: 0.72rem;
@@ -157,10 +160,6 @@
 	line-height: 23px;
 }
 
-.inno-markdown--compact [data-streamdown="code-block"] {
-	margin-block: 0.55rem;
-}
-
 /* Unified chat Markdown content surface. Custom renderers and Streamdown
    defaults intentionally consume the same small token set so code, tables,
    artifacts, and diagrams feel like one family across all four themes.
@@ -181,9 +180,19 @@
 	--inno-content-shadow: 0 3px 11px color-mix(in srgb, var(--inno-text) 3.5%, transparent), 0 1px 3px color-mix(in srgb, var(--inno-text) 2.5%, transparent);
 }
 
+/* Keep default card margins in @layer components so Streamdown's @layer utilities
+   [&>*:first-child]:mt-0 / [&>*:last-child]:mb-0 and fullscreen m-0 win cleanly. */
+@layer components {
+	.inno-markdown-content-block,
+	.inno-markdown [data-streamdown="mermaid-block"] {
+		margin-block: 1rem;
+	}
+}
+
 .inno-markdown-content-block,
 .inno-markdown [data-streamdown="code-block"] {
 	box-sizing: border-box;
+	min-width: 0;
 	/* Clip square header/body backgrounds to the rounded outer border;
 	   ToolbarMenu DropdownMenuContent portals to document.body. */
 	overflow: hidden;
@@ -191,11 +200,6 @@
 	border-radius: var(--inno-content-radius);
 	background: var(--inno-content-surface);
 	box-shadow: var(--inno-content-shadow);
-}
-
-.inno-markdown-content-block {
-	min-width: 0;
-	margin-block: 1rem;
 }
 
 /* Toolbar menus must be able to extend beyond rounded content surfaces. The
@@ -214,8 +218,12 @@
  * first paint shifts all prose below it. Use real layout size from frame 0.
  */
 .inno-markdown [data-streamdown="code-block"] {
-  content-visibility: visible !important;
-  contain-intrinsic-size: none !important;
+	position: relative;
+	gap: 0;
+	padding: 0;
+	background: var(--inno-content-muted-surface);
+	content-visibility: visible !important;
+	contain-intrinsic-size: none !important;
 }
 
 .inno-markdown [data-streamdown="code-block-header"]:not(.inno-markdown-content-header) {
@@ -229,15 +237,6 @@
 	border-bottom: 1px solid var(--inno-content-hairline);
 	background: var(--inno-content-muted-surface);
 	color: var(--inno-text-muted);
-}
-
-.inno-markdown [data-streamdown="code-block"] {
-	position: relative;
-	margin-block: 0.75rem;
-	gap: 0;
-	padding: 0;
-	border-radius: var(--inno-content-radius);
-	background: var(--inno-content-muted-surface);
 }
 
 /* Bare and unknown-language fences stay on Streamdown's stock renderer.

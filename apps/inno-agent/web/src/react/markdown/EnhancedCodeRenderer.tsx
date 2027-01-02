@@ -38,8 +38,7 @@ import {
 	downloadBlob,
 } from "./shared.js";
 
-const PRIMARY_PILL_CLASS =
-	"h-[30px] gap-1.5 border-0 bg-[linear-gradient(125deg,#518dff,#3d67f8)] px-3.5 text-xs font-medium text-white shadow-[0_2px_6px_rgba(54,92,216,0.24)] enabled:hover:bg-[linear-gradient(125deg,#5c96ff,#4670ff)] enabled:hover:text-white enabled:hover:brightness-105";
+const PRIMARY_PILL_CLASS = "h-[30px] gap-1.5 px-3.5 text-xs font-medium";
 
 const LANGUAGE_EXTENSIONS: Record<string, string> = {
 	bash: "sh", shell: "sh", sh: "sh", zsh: "sh",
@@ -423,7 +422,7 @@ function CodeToolbar({
 					{t("common.cancel", "取消")}
 				</Button>
 				<Button
-					variant="primary"
+					variant="brand"
 					size="compact"
 					shape="pill"
 					aria-label={t("markdown.applyChanges", "应用更改")}
@@ -512,7 +511,7 @@ function CodeToolbar({
 						<MarkdownToolbarDivider />
 						<Button
 							type="button"
-							variant="primary"
+							variant="brand"
 							size="compact"
 							shape="pill"
 							aria-label={t("markdown.runCode", "运行代码")}
@@ -659,8 +658,8 @@ export const EnhancedCodeRenderer = memo(function EnhancedCodeRenderer({ code, l
 
 	const renderedCode = (isFullscreen = false) => (
 		<StreamdownContext.Provider value={isFullscreen ? fullscreenContext : resolvedContext}>
-			<div data-inno-code-block="" data-inno-content-block="code" data-wrap={wrapped ? "true" : "false"} className={cn("@container/card", wrapped && "inno-code-wrap", isFullscreen && "inno-code-fullscreen m-0 flex min-h-0 flex-col rounded-none border-0 bg-transparent shadow-none")}>
-				<CodeBlockContainer dir="ltr" language={language || "text"} isIncomplete={isIncomplete}>
+			<div data-inno-code-block="" data-inno-content-block="code" data-wrap={wrapped ? "true" : "false"} className={cn("@container/card my-4", wrapped && "inno-code-wrap", isFullscreen && "inno-code-fullscreen m-0 flex min-h-0 flex-col rounded-none border-0 bg-transparent shadow-none")}>
+				<CodeBlockContainer dir="ltr" language={language || "text"} isIncomplete={isIncomplete} className="my-0">
 					{/* The fullscreen dialog already owns the language and tools header. */}
 					{!isFullscreen ? (
 						<div

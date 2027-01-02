@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { useViewMotion } from "../ui/index.js";
 import { useWelcomePointerGlow } from "../home/useWelcomePointerGlow.js";
@@ -6,6 +6,9 @@ import { TerminalDrawer } from "../terminal/TerminalDrawer.js";
 import { isReducedMotionPreferred } from "../../utils/reduce-motion.js";
 
 export type WelcomeGreetingPeriod = "morning" | "noon" | "afternoon" | "evening" | "lateNight";
+
+/** Standalone welcome screens have no navigation shell or startup overlay. */
+export const WelcomeIntroContext = createContext(true);
 
 export function getWelcomeGreetingPeriod(date: Date = new Date()): WelcomeGreetingPeriod {
 	const hour = date.getHours();
@@ -27,8 +30,6 @@ interface ChatWelcomeProps {
 	wsError: string;
 	/** Floating notice rendered over the welcome area. */
 	topOverlay?: ReactNode;
-	/** Delays the one-shot intro animation until any startup overlay begins exiting. */
-	introReady?: boolean;
 }
 
 export function ChatWelcome({
@@ -41,14 +42,12 @@ export function ChatWelcome({
 	compactHome = false,
 	wsError,
 	topOverlay,
-	introReady = true,
 }: ChatWelcomeProps) {
+	const introReady = useContext(WelcomeIntroContext);
 	const { t } = useTranslation();
 	const iaGradId = useId();
 	const accentGradId = useId();
 	const sectionRef = useRef<HTMLElement | null>(null);
-	const [introDone, setIntroDone] = useState(() => isReducedMotionPreferred());
-	const introActive = introReady && !introDone;
 	const [greetingPeriod, setGreetingPeriod] = useState<WelcomeGreetingPeriod>(() =>
 		getWelcomeGreetingPeriod(),
 	);
@@ -77,13 +76,16 @@ export function ChatWelcome({
 		};
 	}, []);
 
-	useEffect(() => {
-		if (!introActive) return;
+	useLayoutEffect(() => {
 		const section = sectionRef.current;
-		if (!section) return;
+		if (!section || !introReady || isReducedMotionPreferred()) return;
+		// Set the CSS trigger before the first visible paint. Ending or cancelling
+		// an entrance never needs to render the composer or dashboard again.
+		section.setAttribute("data-intro", "");
 		const controller = new AbortController();
 		const done = () => {
-			setIntroDone(true);
+			window.clearTimeout(timer);
+			section.removeAttribute("data-intro");
 			controller.abort();
 		};
 		const timer = window.setTimeout(done, 1500);
@@ -99,11 +101,8 @@ export function ChatWelcome({
 		for (const type of ["pointerdown", "keydown", "focusin"] as const) {
 			section.addEventListener(type, done, { capture: true, signal: controller.signal });
 		}
-		return () => {
-			window.clearTimeout(timer);
-			controller.abort();
-		};
-	}, [introActive]);
+		return done;
+	}, [introReady]);
 
 	const hasDashboard = Boolean(shortcuts) || Boolean(skillBar);
 	const greeting = t(`welcome.greeting.${greetingPeriod}`);
@@ -129,6 +128,7 @@ export function ChatWelcome({
 						</linearGradient>
 					</defs>
 					<path
+						className="inno-welcome-accent-stroke"
 						d="M2.5 9.6C38 2.4 82 2.2 117.5 8.2"
 						pathLength={100}
 						fill="none"
@@ -147,7 +147,6 @@ export function ChatWelcome({
 	return (
 		<section
 			ref={sectionRef}
-			data-intro={introActive ? "" : undefined}
 			className={`inno-chat-welcome-section relative isolate flex h-full min-h-0 min-w-0 flex-col overflow-hidden bg-[var(--inno-chat-bg)] ${compactHome ? "inno-welcome--compact" : ""}`}
 		>
 			{!organizerOpen ? <div className="inno-welcome-glide-orb" aria-hidden="true" /> : null}
@@ -174,6 +173,7 @@ export function ChatWelcome({
 												</linearGradient>
 											</defs>
 											<path
+												className="inno-welcome-mark-stroke"
 												d="M4.5 36.6 17.8 8.3M17 36.6 28.95 11.15Q30.65 7.55 32.35 11.15L44.3 36.6"
 												pathLength={100}
 												fill="none"
@@ -182,8 +182,8 @@ export function ChatWelcome({
 												strokeLinecap="round"
 												strokeLinejoin="round"
 											/>
-											<path fill="#5680ff" d="M29.18 27.9Q30.65 25.15 32.12 27.9L36.08 35.8Q37.15 38.05 34.58 38.05H26.72Q24.15 38.05 25.22 35.8Z" />
-											<path fill="#6b6bfa" d="M43.6 1.5Q44 .25 44.4 1.5Q45.45 6.3 50.35 7.55Q51.55 7.99 50.35 8.4Q45.45 9.65 44.4 14.45Q44 15.7 43.6 14.45Q42.4 9.65 37.65 8.4Q36.45 8 37.65 7.55Q42.4 6.3 43.6 1.5Z" />
+											<path className="inno-welcome-mark-facet" fill="#5680ff" d="M29.18 27.9Q30.65 25.15 32.12 27.9L36.08 35.8Q37.15 38.05 34.58 38.05H26.72Q24.15 38.05 25.22 35.8Z" />
+											<path className="inno-welcome-mark-star" fill="#6b6bfa" d="M43.6 1.5Q44 .25 44.4 1.5Q45.45 6.3 50.35 7.55Q51.55 7.99 50.35 8.4Q45.45 9.65 44.4 14.45Q44 15.7 43.6 14.45Q42.4 9.65 37.65 8.4Q36.45 8 37.65 7.55Q42.4 6.3 43.6 1.5Z" />
 										</svg>
 										<span>{greetingContent}</span>
 									</h1>

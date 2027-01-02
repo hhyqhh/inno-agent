@@ -4,7 +4,7 @@ import type { ChatTraceStep } from "../../types/chat.js";
 import type { SubagentSessionOverview } from "../../types/subagent.js";
 import { isOpenStatus, isTextKind } from "../../utils/chat-trace.js";
 import type { AnsweredQuestionnaireView } from "../../utils/questionnaire.js";
-import type { TraceFlowItem } from "../../utils/trace-summary.js";
+import type { IndexedTraceStep, TraceFlowItem } from "../../utils/trace-summary.js";
 import { OpenUiToolCard } from "../markdown/openui/OpenUiToolCard.js";
 import { AnsweredQuestionCard } from "./AnsweredQuestionCard.js";
 import { renderSubagentStepCard, type SubagentCardProps } from "./SubagentCard.js";
@@ -116,6 +116,15 @@ export function renderTraceSteerBubble(
 	);
 }
 
+// Build member JSX only while Collapsible mounts its children. Checking
+// `expanded` here would remove the rows before their closing transition.
+function TraceRunMembers({ members, renderStepRow }: {
+	members: readonly IndexedTraceStep[];
+	renderStepRow: (step: ChatTraceStep, index: number, insideRun: boolean) => ReactNode;
+}) {
+	return members.map(({ step, index }) => renderStepRow(step, index, true));
+}
+
 /**
  * Split steer timelines into independent process stages separated by prose
  * / questionnaire anchors (`stage:0` at top, `stage:1..n` between bodies).
@@ -171,7 +180,9 @@ export function buildTraceFlowStages({
 			return <TraceBody key={bodyKey} content={step.text ?? ""} />;
 		}
 		if (step.kind === "steer") {
-			const steerKey = `trace-steer:${index}:${step.id}`;
+			// Withdrawing an earlier steer shifts indexes. Keep the remaining
+			// bubbles mounted so their entry animation and focus do not restart.
+			const steerKey = step.steerId ? `steer:${step.steerId}` : `trace-steer:${index}:${step.id}`;
 			return renderTraceSteerBubble(step, steerKey, steerContext);
 		}
 		const rowId = `trace-row:${index}:${step.id}`;
@@ -296,7 +307,7 @@ export function buildTraceFlowStages({
 					onToggleId={onToggleId}
 					t={t}
 				>
-					{item.members.map(({ step, index }) => renderStepRow(step, index, true))}
+					<TraceRunMembers members={item.members} renderStepRow={renderStepRow} />
 				</TraceRunRow>
 			);
 			pushCollapsible(itemKey, runNode);
@@ -321,7 +332,8 @@ export function buildTraceFlowStages({
 					else activeStageNodes.push(steerNode);
 				}
 			} else {
-				pushCollapsible(`trace-steer:${index}:${step.id}`, renderStepRow(step, index));
+				// A group starting with steers belongs to its slot between prose blocks.
+				pushCollapsible(`steer-slot:${renderedFlow.length}`, renderStepRow(step, index));
 			}
 			return;
 		}

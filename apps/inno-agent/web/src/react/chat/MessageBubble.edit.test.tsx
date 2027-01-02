@@ -3,8 +3,10 @@ import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { renderWithTooltipProvider as render } from "../test-utils.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+const i18n = vi.hoisted(() => ({ language: undefined as string | undefined }));
 vi.mock("react-i18next", () => ({
 	useTranslation: () => ({
+		i18n,
 		t: (key: string) => key === "chat.editAndResend" ? "Edit and resend" : key,
 	}),
 }));
@@ -27,6 +29,27 @@ const plainUserMessage: ChatMessage = {
 };
 
 describe("MessageBubble edit and resend", () => {
+	it("shares the history date formatter across rows and refreshes it when language changes", () => {
+		const timestamp = new Date(2010, 6, 13, 22, 35).getTime();
+		const format = vi.spyOn(Intl, "DateTimeFormat");
+		const rows = () => Array.from({ length: 16 }, (_, index) => (
+			<MessageBubble key={index} message={{ ...plainUserMessage, timestamp: timestamp + index }} />
+		));
+		try {
+			i18n.language = "en-US";
+			const view = render(<>{rows()}</>);
+			expect(view.container.querySelector("time")?.textContent).toContain("Jul 13, 2010");
+			expect(format.mock.calls.length).toBe(1);
+			i18n.language = "zh-CN";
+			view.rerender(<>{rows()}</>);
+			expect(view.container.querySelector("time")?.textContent).toContain("2010年7月13日");
+			expect(format.mock.calls.length).toBe(2);
+		} finally {
+			format.mockRestore();
+			i18n.language = undefined;
+		}
+	});
+
 	it("opens attached images in the shared fullscreen viewer and closes with Escape", () => {
 		const { container } = render(<MessageBubble message={{ ...plainUserMessage, images: [{ previewUrl: "data:image/png;base64,AA==", mimeType: "image/png" }] }} />);
 		fireEvent.click(container.querySelector('img[alt="attached"]')!);

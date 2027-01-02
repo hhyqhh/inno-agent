@@ -56,6 +56,53 @@ describe("SearchPanel", () => {
 		expect(screen.queryByText("stale result")).toBeNull();
 	});
 
+	it("cannot open or paginate the previous results during a new query or category debounce", async () => {
+		mocks.search.mockResolvedValue({ results: [result("old")], total: 5, counts: { workspace: 5 }, nextOffset: 1 });
+		const navigate = vi.fn();
+		render(<SearchPanel onClose={vi.fn()} onNavigate={navigate} />);
+		const input = screen.getByRole("combobox");
+		type("old"); await flush();
+		expect(screen.getByText("old")).toBeTruthy();
+		type("new");
+		fireEvent.keyDown(input, { key: "Enter" });
+		expect(navigate).not.toHaveBeenCalled();
+		expect(screen.queryByRole("option")).toBeNull();
+		expect(screen.queryByText("globalSearch.loadMore")).toBeNull();
+		await flush();
+		fireEvent.click(screen.getByRole("tab", { name: "globalSearch.tabs.file" }));
+		fireEvent.keyDown(input, { key: "Enter" });
+		expect(navigate).not.toHaveBeenCalled();
+		expect(screen.queryByRole("option")).toBeNull();
+		expect(screen.queryByText("globalSearch.loadMore")).toBeNull();
+	});
+
+	it("resets the keyboard selection when opening the complete category", async () => {
+		mocks.search.mockResolvedValueOnce({ results: [result("first"), result("second")], total: 3, counts: { workspace: 3 } })
+			.mockResolvedValueOnce({ results: [result("only")], total: 1, counts: { workspace: 1 } });
+		const navigate = vi.fn();
+		render(<SearchPanel onClose={vi.fn()} onNavigate={navigate} />);
+		type("needle"); await flush();
+		const input = screen.getByRole("combobox");
+		fireEvent.keyDown(input, { key: "ArrowDown" });
+		fireEvent.click(screen.getByRole("button", { name: "globalSearch.viewAll" }));
+		await flush();
+		fireEvent.keyDown(input, { key: "Enter" });
+		expect(navigate).toHaveBeenCalledExactlyOnceWith(result("only"));
+	});
+
+	it("does not reformat unchanged conversation rows when moving the keyboard highlight", async () => {
+		const timestamp = "2026-10-01T12:00:00.000Z";
+		const results = Array.from({ length: 80 }, (_, i) => ({ ...result(String(i)), category: "conversation", subtitle: timestamp }));
+		mocks.search.mockResolvedValueOnce({ results, total: results.length, counts: { conversation: results.length } });
+		render(<SearchPanel onClose={vi.fn()} onNavigate={vi.fn()} />);
+		type("needle"); await flush();
+		const input = screen.getByRole("combobox");
+		const parse = vi.spyOn(Date, "parse");
+		fireEvent.keyDown(input, { key: "ArrowDown" });
+		expect(parse.mock.calls.filter(([value]) => value === timestamp).length).toBeLessThanOrEqual(2);
+		expect(screen.getAllByRole("option")[1].getAttribute("aria-selected")).toBe("true");
+	});
+
 	it("opens the keyboard selection without letting hover change it or IME Enter activate it", async () => {
 		const navigate = vi.fn();
 		render(<SearchPanel onClose={vi.fn()} onNavigate={navigate} />);

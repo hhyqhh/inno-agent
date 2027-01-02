@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { AlertTriangle, Minimize2, MoreHorizontal, PanelRight, PictureInPicture2, Plus, RotateCcw, X } from "lucide-react";
+import { Minimize2, MoreHorizontal, PanelRight, PictureInPicture2, Plus, RotateCcw, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { useShallow } from "zustand/react/shallow";
 import { useAppStore } from "../stores/app-store.js";
@@ -574,7 +574,6 @@ function BtwPanelContent({ mode }: { mode: "floating" | "docked" }) {
 				>
 					<ConfirmCard
 						className="w-full max-w-[360px]"
-						icon={<AlertTriangle size={20} className="shrink-0 text-[var(--inno-danger)]" />}
 						title={t("btw.closeConfirm", { name: confirmingTitle })}
 						titleId="btw-close-title"
 						description={t("btw.closeConfirmDetail")}
@@ -609,8 +608,8 @@ function BtwPanelContent({ mode }: { mode: "floating" | "docked" }) {
 			<motion.div
 				key={activeTab?.id ?? "btw-docked"}
 				className="inno-btw-docked relative flex h-full min-h-0 min-w-0 flex-col bg-[var(--inno-chat-bg)]"
-				initial={{ opacity: 0, y: -6, scale: 0.99 }}
-				animate={{ opacity: 1, y: 0, scale: 1 }}
+				initial={{ opacity: 0, y: -6 }}
+				animate={{ opacity: 1, y: 0 }}
 				transition={{ duration: 0.18, ease: [0.2, 0, 0, 1] }}
 			>
 				{bodyContent}
@@ -633,9 +632,9 @@ function BtwPanelContent({ mode }: { mode: "floating" | "docked" }) {
 						width: renderGeometry.width,
 						height: renderGeometry.height,
 					}}
-					initial={{ opacity: 0, scale: 0.98 }}
-					animate={{ opacity: 1, scale: 1, x: 0, y: 0 }}
-					exit={exitIntent === "dock" ? { opacity: 0, scale: 0.96, transition: { duration: 0.08 } } : { opacity: 0, y: -6, scale: 0.97, transition: { duration: 0.14, ease: [0.2, 0, 0, 1] } }}
+					initial={{ opacity: 0, y: 6 }}
+					animate={{ opacity: 1, x: 0, y: 0 }}
+					exit={exitIntent === "dock" ? { opacity: 0, transition: { duration: 0.08 } } : { opacity: 0, y: -6, transition: { duration: 0.14, ease: [0.2, 0, 0, 1] } }}
 					transition={{ duration: 0.14, ease: [0.2, 0, 0, 1] }}
 					onKeyDown={(event) => {
 						if (event.key === "Escape") {

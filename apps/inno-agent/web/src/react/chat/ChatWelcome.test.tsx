@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
-import { act, cleanup, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import zhCN from "../../i18n/locales/zh-CN.json";
-import { ChatWelcome, getWelcomeGreetingPeriod } from "./ChatWelcome.js";
+import { ChatWelcome, getWelcomeGreetingPeriod, WelcomeIntroContext } from "./ChatWelcome.js";
 
 vi.mock("react-i18next", () => {
 	const t = (key: string, fallback?: string) => {
@@ -101,7 +101,52 @@ describe("ChatWelcome time-based greeting", () => {
 });
 
 describe("ChatWelcome intro animation gating", () => {
-	it("waits for introReady before enabling data-intro and finishing the intro window", () => {
+	const welcome = (ready: boolean, compact = false) => (
+		<WelcomeIntroContext.Provider value={ready}>
+			<ChatWelcome busyBlocker={null} composer={<input />} wsError="" compactHome={compact} />
+		</WelcomeIntroContext.Provider>
+	);
+
+	it("cancels stale entrances and retains the draft through rapid returns and ordinary rerenders", () => {
+		vi.useFakeTimers();
+		const { container, rerender } = render(welcome(true));
+		const home = container.querySelector("section.inno-chat-welcome-section")!;
+		const input = screen.getByRole<HTMLInputElement>("textbox");
+		input.value = "draft";
+		act(() => { vi.advanceTimersByTime(1000); });
+		rerender(welcome(false));
+		expect(home.hasAttribute("data-intro")).toBe(false);
+		rerender(welcome(true));
+		act(() => { vi.advanceTimersByTime(600); });
+		expect(home.hasAttribute("data-intro")).toBe(true);
+		fireEvent.pointerDown(input);
+		rerender(welcome(true, true));
+		expect(home.hasAttribute("data-intro")).toBe(false);
+		rerender(welcome(false));
+		rerender(welcome(true));
+		expect(home.hasAttribute("data-intro")).toBe(true);
+		expect(screen.getByRole("textbox")).toBe(input);
+		expect(input.value).toBe("draft");
+	});
+
+	it("checks the current reduced motion preference on every return", () => {
+		const root = document.documentElement;
+		const original = root.dataset.reduceMotion;
+		try {
+			root.dataset.reduceMotion = "on";
+			const { container, rerender } = render(welcome(true));
+			expect(container.querySelector("[data-intro]")).toBeNull();
+			rerender(welcome(false));
+			root.dataset.reduceMotion = "off";
+			rerender(welcome(true));
+			expect(container.querySelector("[data-intro]")).not.toBeNull();
+		} finally {
+			if (original === undefined) delete root.dataset.reduceMotion;
+			else root.dataset.reduceMotion = original;
+		}
+	});
+
+	it("waits for startup reveal before enabling data-intro and finishing the intro window", () => {
 		vi.useFakeTimers();
 		const originalMatchMedia = window.matchMedia;
 		window.matchMedia = vi.fn().mockImplementation((query: string) => ({
@@ -116,9 +161,7 @@ describe("ChatWelcome intro animation gating", () => {
 		}));
 
 		try {
-			const { container, rerender } = render(
-				<ChatWelcome busyBlocker={null} composer={null} wsError="" introReady={false} />,
-			);
+			const { container, rerender } = render(welcome(false));
 			const section = container.querySelector("section.inno-chat-welcome-section");
 			expect(section?.hasAttribute("data-intro")).toBe(false);
 
@@ -128,7 +171,7 @@ describe("ChatWelcome intro animation gating", () => {
 			});
 			expect(section?.hasAttribute("data-intro")).toBe(false);
 
-			rerender(<ChatWelcome busyBlocker={null} composer={null} wsError="" introReady />);
+			rerender(welcome(true));
 			expect(section?.hasAttribute("data-intro")).toBe(true);
 
 			act(() => {
@@ -159,5 +202,17 @@ describe("ChatWelcome organizer container", () => {
 		const orb = container.querySelector(".inno-chat-welcome-section > .inno-welcome-glide-orb");
 		expect(orb).not.toBeNull();
 		expect(orb?.childElementCount).toBe(0);
+	});
+
+	it("renders intact IA mark and highlighted greeting underline parts without sheen overlays", () => {
+		const { container } = render(
+			<ChatWelcome busyBlocker={null} composer={null} wsError="" />,
+		);
+		expect(container.querySelector(".inno-welcome-mark-stroke")).not.toBeNull();
+		expect(container.querySelector(".inno-welcome-mark-facet")).not.toBeNull();
+		expect(container.querySelector(".inno-welcome-mark-star")).not.toBeNull();
+		expect(container.querySelector(".inno-welcome-accent-stroke")).not.toBeNull();
+		expect(container.querySelector(".inno-welcome-mark-sheen")).toBeNull();
+		expect(container.querySelector(".inno-welcome-accent-sheen")).toBeNull();
 	});
 });

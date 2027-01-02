@@ -3,6 +3,19 @@ import type { ChatMessage, ChatTraceStep } from "../../types/chat.js";
 import { finalizeTraceSteps, traceStepsFromEvents, traceStepsFromLegacy } from "../../utils/chat-trace.js";
 import { formatInterruptTime } from "./trace-format.js";
 
+/** `content-visibility: auto` implies paint containment (`overflow: clip`),
+ *  which clips user action bars, hover-lifted steer bubbles (`-translate-y-[6px]`
+ *  at `collapsed-top`), steer FLIP glides, and negative-margin btw notices. */
+export function canUseHistoryContentVisibility(
+	message: ChatMessage,
+	liveBodies: boolean,
+	hasPendingQuestion: boolean,
+	renderSettledSteers: boolean,
+): boolean {
+	if (liveBodies || hasPendingQuestion || message.role === "user" || renderSettledSteers) return false;
+	return message.notificationKind !== "btw" && !message.content.startsWith("📌 旁注问答");
+}
+
 export function traceContainsAssistantText(message: ChatMessage): boolean {
 	if (message.trace?.some((step) => (step.kind === "progress" || step.kind === "answer") && Boolean(step.text?.trim()))) return true;
 	return Boolean(message.traceEvents?.some((record) => (

@@ -41,8 +41,6 @@ interface ChatCenterProps {
 	desktopHeaderHost?: HTMLDivElement | null;
 	/** Terminal toggle placed beside the chat's "随便问问" control. */
 	terminalControl?: ReactNode;
-	/** Holds the welcome intro animation until any Electron startup overlay begins exiting. */
-	introReady?: boolean;
 }
 
 export const ChatCenter = memo(function ChatCenter({
@@ -51,7 +49,6 @@ export const ChatCenter = memo(function ChatCenter({
 	terminalControl,
 	searchTarget,
 	onSearchTargetHandled,
-	introReady = true,
 }: ChatCenterProps) {
 	const { t } = useTranslation();
 	const composerRef = useRef<ChatComposerSectionHandle | null>(null);
@@ -383,7 +380,6 @@ export const ChatCenter = memo(function ChatCenter({
 					busyBlocker={busyBlocker}
 					composer={composerElement}
 					wsError={wsError}
-					introReady={introReady}
 					onSelectWorkspace={(workspaceId) => {
 						void handleWorkspaceChange({ kind: "workspace", workspaceId });
 						composerRef.current?.focusInput();
@@ -464,7 +460,6 @@ function WelcomeChatStage({
 	busyBlocker,
 	composer,
 	wsError,
-	introReady,
 	onSelectWorkspace,
 	onCreateWorkspace,
 	onEditWorkspace,
@@ -479,7 +474,6 @@ function WelcomeChatStage({
 	busyBlocker: ReactNode;
 	composer: ReactNode;
 	wsError: string;
-	introReady: boolean;
 	onSelectWorkspace: (workspaceId: string) => void;
 	onCreateWorkspace: () => void;
 	onEditWorkspace: (workspace: WorkspaceMeta) => void;
@@ -523,7 +517,6 @@ function WelcomeChatStage({
 				organizer={dashboard.organizer}
 				shortcuts={dashboard.brief}
 				wsError={wsError}
-				introReady={introReady}
 			/>
 			{dashboard.dialogs}
 		</>

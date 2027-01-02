@@ -48,27 +48,27 @@
 .inno-chat-welcome-stage--brief { transition: transform .24s cubic-bezier(.2, .72, .2, 1); }
 .inno-welcome--compact .inno-chat-welcome-viewport::before,
 .inno-welcome--compact .inno-chat-welcome-stage--brief { transform: translateY(max(0px, calc(20cqh - 40px))); }
-.inno-welcome-mark path:first-of-type, .inno-welcome-accent-line path { stroke-dasharray: 104 108; stroke-dashoffset: 0; }
 @media (any-hover: hover) and (any-pointer: fine) {
-	:root[data-effective-motion="full"] .inno-chat-welcome-section:not([data-intro]) .inno-welcome-mark:hover path:first-of-type { animation: innoWelcomeStrokeRedraw 740ms cubic-bezier(.62, .02, .22, 1); }
-	:root[data-effective-motion="full"] .inno-chat-welcome-section:not([data-intro]) .inno-welcome-mark:hover path:nth-of-type(2) { transform-box: fill-box; transform-origin: center bottom; animation: innoWelcomeTriangleBreath 740ms cubic-bezier(.22, 1, .36, 1); }
-	:root[data-effective-motion="full"] .inno-chat-welcome-section:not([data-intro]) .inno-welcome-mark:hover path:last-of-type { transform-box: fill-box; transform-origin: center; animation: innoWelcomeTwinkle 620ms cubic-bezier(.22, 1, .36, 1) 180ms; }
-	:root[data-effective-motion="full"] .inno-chat-welcome-section:not([data-intro]) .inno-welcome-mark:hover + span .inno-welcome-accent-line path { animation: innoWelcomeStrokeRedraw 680ms cubic-bezier(.62, .02, .22, 1) 90ms; }
-	:root[data-effective-motion="full"] .inno-chat-welcome-section:not([data-intro]) .inno-welcome-accent:hover .inno-welcome-accent-line path { animation: innoWelcomeStrokeRedraw 680ms cubic-bezier(.62, .02, .22, 1); }
+	:root[data-effective-motion="full"] .inno-chat-welcome-section:not([data-intro]) :is(.inno-welcome-mark, .inno-welcome-accent-line) { transform-origin: center; transition: transform 280ms cubic-bezier(.22, 1, .36, 1); }
+	:root[data-effective-motion="full"] .inno-chat-welcome-section:not([data-intro]) :is(.inno-welcome-mark-stroke, .inno-welcome-accent-stroke) { transition: stroke-opacity 240ms ease-out, filter 240ms ease-out; }
+	:root[data-effective-motion="full"] .inno-chat-welcome-section:not([data-intro]) :is(.inno-welcome-mark-facet, .inno-welcome-mark-star) { transform-box: fill-box; transform-origin: center; transition: transform 280ms cubic-bezier(.22, 1, .36, 1), filter 220ms ease-out; }
+	:root[data-effective-motion="full"] .inno-chat-welcome-section:not([data-intro]) .inno-welcome-mark:hover { transform: translateY(-1px); }
+	:root[data-effective-motion="full"] .inno-chat-welcome-section:not([data-intro]) .inno-welcome-mark:hover .inno-welcome-mark-facet { transform: translateY(-1.5px) scale(1.035); filter: brightness(1.07) saturate(1.1); transition-delay: 35ms, 0ms; }
+	:root[data-effective-motion="full"] .inno-chat-welcome-section:not([data-intro]) .inno-welcome-mark:hover .inno-welcome-mark-star { transform: translate(1.2px, -1.4px) rotate(16deg) scale(1.12); filter: brightness(1.09) saturate(1.14); transition: transform 380ms cubic-bezier(.34, 1.38, .64, 1) 65ms, filter 260ms ease-out; }
+	:root[data-effective-motion="full"] .inno-chat-welcome-section:not([data-intro]) .inno-welcome-mark:hover + span .inno-welcome-accent-line { transform: translateY(-0.5px) scaleX(1.025); transition-delay: 70ms; }
+	:root[data-effective-motion="full"] .inno-chat-welcome-section:not([data-intro]) .inno-welcome-accent:hover .inno-welcome-accent-line { transform: translateY(-1px) scaleX(1.045) scaleY(1.08); }
+	:root[data-effective-motion="full"] .inno-chat-welcome-section:not([data-intro]) :is(.inno-welcome-mark:hover .inno-welcome-mark-stroke, .inno-welcome-mark:hover + span .inno-welcome-accent-stroke, .inno-welcome-accent:hover .inno-welcome-accent-stroke) { stroke-opacity: 1; filter: saturate(1.12) brightness(1.04); }
 }
 @keyframes innoWelcomeRise { from { opacity: 0; transform: translateY(var(--rise, 8px)); } to { opacity: 1; transform: translateY(0); } }
 @keyframes innoWelcomeStrokeIn { from { stroke-dashoffset: 108; } to { stroke-dashoffset: 0; } }
-@keyframes innoWelcomeStrokeRedraw { from { stroke-dashoffset: 0; } to { stroke-dashoffset: -212; } }
-@keyframes innoWelcomeTriangleBreath { 0%, 100% { transform: translateY(0) scale(1); opacity: 1; } 32%, 52% { transform: translateY(2.5px) scale(.45); opacity: 0; } }
 @keyframes innoWelcomeSpark { 0% { opacity: 0; transform: scale(.25) rotate(-25deg); } 58% { opacity: 1; transform: scale(1.13) rotate(4deg); } 100% { opacity: 1; transform: scale(1) rotate(0deg); } }
-@keyframes innoWelcomeTwinkle { 0% { transform: rotate(0) scale(1); } 34% { transform: rotate(28deg) scale(1.24); } 100% { transform: rotate(90deg) scale(1); } }
-@keyframes innoTaskDeckRise { from { opacity: .36; transform: translateY(7px) scale(.97); } to { opacity: 1; transform: none; } }
+@keyframes innoTaskDeckRise { from { opacity: .36; transform: translateY(7px); } to { opacity: 1; transform: translateY(0); } }
 @keyframes innoTaskTurn { from { opacity: .36; transform: translateX(var(--offset, 9px)); } to { opacity: 1; transform: none; } }
-:root[data-effective-motion="full"] [data-intro] .inno-welcome-mark path:first-of-type { animation: innoWelcomeStrokeIn 520ms cubic-bezier(.16, 1, .3, 1) backwards; }
-:root[data-effective-motion="full"] [data-intro] .inno-welcome-mark path:nth-of-type(2) { --rise: 2px; animation: innoWelcomeRise 280ms cubic-bezier(.2, .9, .3, 1) 185ms backwards; }
-:root[data-effective-motion="full"] [data-intro] .inno-welcome-mark path:last-of-type { transform-box: fill-box; transform-origin: center; animation: innoWelcomeSpark 440ms cubic-bezier(.16, 1, .3, 1) 270ms backwards; }
+:root[data-effective-motion="full"] [data-intro] .inno-welcome-mark-stroke { stroke-dasharray: 104 108; animation: innoWelcomeStrokeIn 520ms cubic-bezier(.16, 1, .3, 1) backwards; }
+:root[data-effective-motion="full"] [data-intro] .inno-welcome-mark-facet { --rise: 2px; animation: innoWelcomeRise 280ms cubic-bezier(.2, .9, .3, 1) 185ms backwards; }
+:root[data-effective-motion="full"] [data-intro] .inno-welcome-mark-star { transform-box: fill-box; transform-origin: center; animation: innoWelcomeSpark 440ms cubic-bezier(.16, 1, .3, 1) 270ms backwards; }
 :root[data-effective-motion="full"] [data-intro] .inno-welcome-title > span { --rise: 6px; animation: innoWelcomeRise 440ms cubic-bezier(.16, 1, .3, 1) 38ms backwards; }
-:root[data-effective-motion="full"] [data-intro] .inno-welcome-accent-line path { animation: innoWelcomeStrokeIn 520ms cubic-bezier(.16, 1, .3, 1) 230ms backwards; }
+:root[data-effective-motion="full"] [data-intro] .inno-welcome-accent-stroke { stroke-dasharray: 104 108; animation: innoWelcomeStrokeIn 520ms cubic-bezier(.16, 1, .3, 1) 230ms backwards; }
 :root[data-effective-motion="full"] [data-intro] .inno-chat-welcome-stage > .inno-composer { --rise: 10px; animation: innoWelcomeRise 455ms cubic-bezier(.21, .82, .26, 1) 110ms backwards; }
 :root[data-effective-motion="full"] [data-intro] .inno-skill-pill { --rise: 6px; animation: innoWelcomeRise 345ms cubic-bezier(.21, .82, .26, 1) 205ms backwards; }
 :root[data-effective-motion="full"] [data-intro] .inno-skill-pill:nth-child(2) { animation-delay: 230ms; }

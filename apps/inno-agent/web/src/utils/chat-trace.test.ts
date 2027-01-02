@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest";
-import type { ChatStreamEvent, ChatTraceStep } from "../types/chat.js";
+import { describe, expect, it, vi } from "vitest";
+import type { ChatStreamEvent, ChatTraceEventRecord, ChatTraceStep } from "../types/chat.js";
 import {
 	applyChatTraceEvent,
 	finalizeTraceSteps,
@@ -20,6 +20,33 @@ function apply(events: Array<[ChatStreamEvent, number]>): ChatTraceStep[] {
 }
 
 describe("PI chat trace reducer", () => {
+	it("replays a long reply in blocks without losing timestamps, boundaries or the original events", () => {
+		const records: ChatTraceEventRecord[] = [
+			{ event: { type: "thinking_start", contentIndex: 0 }, occurredAt: at(0) },
+			{ event: { type: "thinking_delta", contentIndex: 0, delta: "a" }, occurredAt: at(1) },
+			{ event: { type: "thinking_delta", contentIndex: 0, delta: "b" }, occurredAt: at(2) },
+			{ event: { type: "text_delta", delta: "" }, occurredAt: at(3) },
+			{ event: { type: "text_delta", delta: "first" } },
+			...Array.from({ length: 2_000 }, (_, i) => ({
+				event: { type: "text_delta" as const, delta: String(i) }, occurredAt: at(4 + i % 10),
+			})),
+			{ event: { type: "text_delta", contentIndex: 1, delta: "second" }, occurredAt: at(15) },
+			{ event: { type: "text_end", contentIndex: 1 }, occurredAt: at(16) },
+			{ event: { type: "text_delta", contentIndex: 1, delta: "third" }, occurredAt: at(17) },
+		];
+		const expected = records.reduce<ChatTraceStep[]>((steps, record) =>
+			applyChatTraceEvent(steps, record.event, record.occurredAt), []);
+		const parse = vi.spyOn(Date, "parse");
+		try {
+			const actual = traceStepsFromEvents(records);
+			expect(actual).toEqual(expected);
+			expect(parse.mock.calls.length).toBeLessThan(25);
+			expect(records[5].event).toEqual({ type: "text_delta", delta: "0" });
+		} finally {
+			parse.mockRestore();
+		}
+	});
+
 	it("keeps native thinking blocks separate and measures only native boundaries", () => {
 		const steps = apply([
 			[{ type: "thinking_start", contentIndex: 0 }, 0],

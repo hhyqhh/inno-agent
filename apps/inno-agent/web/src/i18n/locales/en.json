@@ -3623,6 +3623,7 @@
 		},
 		"modelUnavailable": "No models available",
 		"manageModels": "Manage models",
+		"customModelBadge": "Custom",
 		"stopGeneration": "Stop generation",
 		"followUp": {
 			"regionLabel": "Queued follow-ups",

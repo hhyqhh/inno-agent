@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { memo, useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { BookOpen, File, Folder, MessageSquareText, Search, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import type { SearchCategory, SearchResponse, SearchResult, SearchResultCategory } from "../../../src/shared/search.js";
@@ -19,40 +19,39 @@ function resultIcon(category: SearchResultCategory) {
 
 function useSearchResults(query: string, category: SearchCategory) {
 	const { t } = useTranslation();
-	const [state, setState] = useState<{
+	const trimmed = query.trim();
+	const search = useMemo(() => ({ query: trimmed, category }), [trimmed, category]);
+	const [page, setPage] = useState<{
+		search: typeof search;
 		response: SearchResponse;
-		loading: boolean;
 		loadingMore: boolean;
 		error: string;
-	}>({ response: EMPTY_RESULTS, loading: false, loadingMore: false, error: "" });
+	} | null>(null);
+	// The debounce delays only I/O. A previous page must never be selectable
+	// or supply a pagination offset for the new query, even before effects run.
+	const current = page?.search === search ? page : null;
 	const request = useRef<AbortController | null>(null);
 	useEffect(() => {
-		const trimmed = query.trim();
-		if (!trimmed) {
-			setState((prev) => (
-				prev.response === EMPTY_RESULTS && !prev.loading && !prev.loadingMore && !prev.error
-					? prev
-					: { response: EMPTY_RESULTS, loading: false, loadingMore: false, error: "" }
-			));
+		if (!search.query) {
+			setPage(null);
 			return;
 		}
 		const controller = new AbortController();
 		request.current = controller;
 		const timer = window.setTimeout(() => {
 			if (controller.signal.aborted) return;
-			setState({ response: EMPTY_RESULTS, loading: true, loadingMore: false, error: "" });
-			void searchInnoAgent(trimmed, category, controller.signal)
+			void searchInnoAgent(search.query, search.category, controller.signal)
 				.then((next) => {
 					// Cancellation can race with a resolved response; never restore stale results.
 					if (!controller.signal.aborted) {
-						setState({ response: next, loading: false, loadingMore: false, error: "" });
+						setPage({ search, response: next, loadingMore: false, error: "" });
 					}
 				})
 				.catch((reason: unknown) => {
 					if (!controller.signal.aborted) {
-						setState({
+						setPage({
+							search,
 							response: EMPTY_RESULTS,
-							loading: false,
 							loadingMore: false,
 							error: reason instanceof Error ? reason.message : t("globalSearch.failed"),
 						});
@@ -64,34 +63,30 @@ function useSearchResults(query: string, category: SearchCategory) {
 			controller.abort();
 			if (request.current === controller) request.current = null;
 		};
-	}, [query, category, t]);
+	}, [search, t]);
 	const loadMore = async () => {
 		const controller = request.current;
-		if (!controller || state.response.nextOffset === undefined || state.loading || state.loadingMore) return;
-		setState((prev) => ({ ...prev, loadingMore: true, error: "" }));
+		if (!controller || !current || current.response.nextOffset === undefined || current.loadingMore) return;
+		setPage({ ...current, loadingMore: true, error: "" });
 		try {
-			const next = await searchInnoAgent(query.trim(), category, controller.signal, state.response.nextOffset);
-			if (!controller.signal.aborted) {
-				setState((prev) => ({
-					...prev,
-					loadingMore: false,
-					response: {
-						...next,
-						results: [...new Map([...prev.response.results, ...next.results].map((result) => [result.id, result])).values()],
-					},
-				}));
-			}
+			const next = await searchInnoAgent(search.query, search.category, controller.signal, current.response.nextOffset);
+			if (controller.signal.aborted) return;
+			const merged = new Map(current.response.results.map((result) => [result.id, result]));
+			for (const result of next.results) merged.set(result.id, result);
+			setPage({ search, response: { ...next, results: [...merged.values()] }, loadingMore: false, error: "" });
 		} catch (reason) {
 			if (!controller.signal.aborted) {
-				setState((prev) => ({
-					...prev,
-					loadingMore: false,
-					error: reason instanceof Error ? reason.message : t("globalSearch.failed"),
-				}));
+				setPage({ ...current, error: reason instanceof Error ? reason.message : t("globalSearch.failed") });
 			}
 		}
 	};
-	return { ...state.response, loading: state.loading, loadingMore: state.loadingMore, error: state.error, loadMore };
+	return {
+		...(current?.response ?? EMPTY_RESULTS),
+		loading: Boolean(trimmed) && !current,
+		loadingMore: current?.loadingMore ?? false,
+		error: current?.error ?? "",
+		loadMore,
+	};
 }
 
 interface SearchPanelProps {
@@ -100,6 +95,49 @@ interface SearchPanelProps {
 	onClose: () => void;
 	onNavigate: (result: SearchResult) => void | Promise<void>;
 }
+
+const SearchResultRow = memo(function SearchResultRow({
+	id, result, dateFormatter, archivedLabel, active, highlighted, onPointerMove, onOpen,
+}: {
+	id: string;
+	result: SearchResult;
+	dateFormatter: Intl.DateTimeFormat;
+	archivedLabel: string;
+	active: boolean;
+	highlighted: boolean;
+	onPointerMove: () => void;
+	onOpen: (result: SearchResult) => void;
+}) {
+	const timestamp = result.category === "conversation" ? Date.parse(result.subtitle) : Number.NaN;
+	return (
+		<MenuOption
+			id={id}
+			className="inno-search-result items-center w-full min-w-0 min-h-[60px] [html[data-ui-scale=compact]_&]:min-h-[56px] p-2 text-left"
+			type="button"
+			role="option"
+			aria-selected={active}
+			tabIndex={-1}
+			data-active={highlighted}
+			data-highlighted={highlighted ? "" : undefined}
+			onPointerMove={onPointerMove}
+			onClick={() => onOpen(result)}
+		>
+			<span className="inno-search-result-icon inline-flex items-center justify-center w-7 h-7 shrink-0 rounded-lg bg-inno-surface-muted text-inno-text-subtle" aria-hidden="true">{resultIcon(result.category)}</span>
+			<span className="inno-search-result-copy flex flex-1 flex-col gap-1 min-w-0">
+				<span className="inno-search-result-heading flex items-center gap-2 min-w-0">
+					<span className="inno-search-result-title min-w-0 overflow-hidden text-ellipsis whitespace-nowrap text-sm leading-[22px] [html[data-ui-scale=compact]_&]:leading-[20px] font-medium">{result.title}</span>
+					{result.archived ? <span className="inno-search-result-badge shrink-0 px-1.5 py-0.5 rounded-full bg-inno-surface-muted text-inno-text-subtle text-xs leading-none font-normal">{archivedLabel}</span> : null}
+					{!Number.isNaN(timestamp) ? (
+						<time className="inno-search-result-time overflow-hidden text-xs leading-[18px] [html[data-ui-scale=compact]_&]:leading-[16px] text-ellipsis whitespace-nowrap shrink-0 ml-auto text-inno-text-subtle tabular-nums max-[641px]:hidden" dateTime={result.subtitle}>{dateFormatter.format(timestamp)}</time>
+					) : null}
+				</span>
+				{result.category === "file" || result.category === "workspace" ? (
+					<span className="inno-search-result-subtitle overflow-hidden text-inno-text-muted text-xs leading-[18px] [html[data-ui-scale=compact]_&]:leading-[16px] text-ellipsis whitespace-nowrap">{result.subtitle}</span>
+				) : result.snippet ? <span className="inno-search-result-snippet overflow-hidden text-inno-text-muted text-xs leading-[18px] [html[data-ui-scale=compact]_&]:leading-[16px] text-ellipsis whitespace-nowrap">{result.snippet}</span> : null}
+			</span>
+		</MenuOption>
+	);
+});
 
 export function SearchPanel({ standalone = false, macTitlebarInset = false, onClose, onNavigate }: SearchPanelProps) {
 	const { t, i18n } = useTranslation();
@@ -128,7 +166,12 @@ export function SearchPanel({ standalone = false, macTitlebarInset = false, onCl
 			.filter((group) => group.results.length > 0);
 	}, [category, results]);
 	const orderedResults = useMemo(() => resultGroups.flatMap((group) => group.results), [resultGroups]);
+	const archivedLabel = t("globalSearch.archived");
 
+	const handleResultPointerMove = useCallback(() => setKeyboardActive(false), []);
+	const openResult = useCallback((result: SearchResult) => {
+		void onNavigate(result.category === "conversation" ? { ...result, query: query.trim() } : result);
+	}, [onNavigate, query]);
 	const updateQuery = (next: string) => {
 		setQuery(next);
 		setActiveIndex(0);
@@ -144,8 +187,8 @@ export function SearchPanel({ standalone = false, macTitlebarInset = false, onCl
 		inputRef.current?.focus();
 	}, []);
 	useEffect(() => {
-		const active = listRef.current?.querySelector<HTMLElement>("[data-active='true']");
-		if (keyboardActive) active?.scrollIntoView({ block: "nearest" });
+		if (!keyboardActive) return;
+		listRef.current?.querySelector<HTMLElement>("[data-active='true']")?.scrollIntoView({ block: "nearest" });
 	}, [activeIndex, keyboardActive]);
 
 	const selectCategory = (delta: number) => {
@@ -199,7 +242,7 @@ export function SearchPanel({ standalone = false, macTitlebarInset = false, onCl
 		}
 		if (event.key === "Enter" && orderedResults[activeIndex]) {
 			event.preventDefault();
-			void onNavigate(orderedResults[activeIndex].category === "conversation" ? { ...orderedResults[activeIndex], query: query.trim() } : orderedResults[activeIndex]);
+			openResult(orderedResults[activeIndex]);
 		}
 	};
 
@@ -269,7 +312,7 @@ export function SearchPanel({ standalone = false, macTitlebarInset = false, onCl
 						<div className="inno-search-group-heading flex items-center justify-between gap-2 min-h-[28px] px-2">
 							<h2 className="inno-search-group-title m-0 text-inno-text-subtle text-xs font-medium leading-[18px] [html[data-ui-scale=compact]_&]:leading-[16px]">{categoryNames[group.category]} <span className="ml-1 font-normal tabular-nums">({counts?.[group.category] ?? group.results.length})</span></h2>
 							{category === "all" && (counts?.[group.category] ?? 0) > group.results.length ? (
-								<Button variant="ghost" size="xs" onClick={() => { setCategory(group.category); inputRef.current?.focus(); }}>
+								<Button variant="ghost" size="xs" onClick={() => { updateCategory(group.category); inputRef.current?.focus(); }}>
 									{t("globalSearch.viewAll")}
 								</Button>
 							) : null}
@@ -279,33 +322,17 @@ export function SearchPanel({ standalone = false, macTitlebarInset = false, onCl
 							const index = resultIndex;
 							const active = index === activeIndex;
 							return (
-								<MenuOption
+								<SearchResultRow
 									key={result.id}
 									id={`${id}-result-${index}`}
-									className="inno-search-result items-center w-full min-w-0 min-h-[60px] [html[data-ui-scale=compact]_&]:min-h-[56px] p-2 text-left"
-									type="button"
-									role="option"
-									aria-selected={active}
-									tabIndex={-1}
-									data-active={active && keyboardActive}
-									data-highlighted={active && keyboardActive ? "" : undefined}
-									onPointerMove={() => setKeyboardActive(false)}
-									onClick={() => void onNavigate(result.category === "conversation" ? { ...result, query: query.trim() } : result)}
-								>
-									<span className="inno-search-result-icon inline-flex items-center justify-center w-7 h-7 shrink-0 rounded-lg bg-inno-surface-muted text-inno-text-subtle" aria-hidden="true">{resultIcon(result.category)}</span>
-									<span className="inno-search-result-copy flex flex-1 flex-col gap-1 min-w-0">
-										<span className="inno-search-result-heading flex items-center gap-2 min-w-0">
-										<span className="inno-search-result-title min-w-0 overflow-hidden text-ellipsis whitespace-nowrap text-sm leading-[22px] [html[data-ui-scale=compact]_&]:leading-[20px] font-medium">{result.title}</span>
-											{result.archived ? <span className="inno-search-result-badge shrink-0 px-1.5 py-0.5 rounded-full bg-inno-surface-muted text-inno-text-subtle text-xs leading-none font-normal">{t("globalSearch.archived")}</span> : null}
-											{result.category === "conversation" && !Number.isNaN(Date.parse(result.subtitle)) ? (
-												<time className="inno-search-result-time overflow-hidden text-xs leading-[18px] [html[data-ui-scale=compact]_&]:leading-[16px] text-ellipsis whitespace-nowrap shrink-0 ml-auto text-inno-text-subtle tabular-nums max-[641px]:hidden" dateTime={result.subtitle}>{dateFormatter.format(new Date(result.subtitle))}</time>
-											) : null}
-										</span>
-										{result.category === "file" || result.category === "workspace" ? (
-											<span className="inno-search-result-subtitle overflow-hidden text-inno-text-muted text-xs leading-[18px] [html[data-ui-scale=compact]_&]:leading-[16px] text-ellipsis whitespace-nowrap">{result.subtitle}</span>
-										) : result.snippet ? <span className="inno-search-result-snippet overflow-hidden text-inno-text-muted text-xs leading-[18px] [html[data-ui-scale=compact]_&]:leading-[16px] text-ellipsis whitespace-nowrap">{result.snippet}</span> : null}
-									</span>
-								</MenuOption>
+									result={result}
+									dateFormatter={dateFormatter}
+									archivedLabel={archivedLabel}
+									active={active}
+									highlighted={active && keyboardActive}
+									onPointerMove={handleResultPointerMove}
+									onOpen={openResult}
+								/>
 							);
 						})}
 					</section>

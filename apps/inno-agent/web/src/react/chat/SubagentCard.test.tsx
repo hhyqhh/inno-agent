@@ -41,7 +41,7 @@ describe("SubagentCard", () => {
 		const card = trigger.closest(".inno-subagent-card")!;
 		expect(card.className).not.toContain("p-1");
 		expect(card.className).toContain("motion-safe:has-[>button:enabled:active]:scale-[0.992]");
-		expect(trigger.className).toContain("rounded-[11px]");
+		expect(trigger.className).toContain("inno-corner-card");
 		expect(trigger.className).not.toContain("bg-inno-accent-soft");
 		const body = document.getElementById(trigger.getAttribute("aria-controls")!);
 		expect(body?.hasAttribute("inert")).toBe(true);
@@ -49,7 +49,7 @@ describe("SubagentCard", () => {
 		expect(body?.className).toContain("motion-reduce:transition-none!");
 		fireEvent.click(trigger);
 		expect(body?.getAttribute("data-state")).toBe("open");
-		expect(trigger.className).toContain("rounded-t-[11px]");
+		expect(trigger.className).toContain("inno-corner-card-t");
 		const nestedRow = screen.getByRole("button", { name: /Task 1/ });
 		expect(nestedRow.className).toContain("motion-safe:active:enabled:scale-[0.985]");
 		fireEvent.click(trigger);

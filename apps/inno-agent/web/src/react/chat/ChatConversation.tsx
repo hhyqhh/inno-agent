@@ -29,7 +29,7 @@ import type { SubagentCardProps } from "./SubagentCard.js";
 import type { SubagentSessionOverview } from "../../types/subagent.js";
 import { answeredQuestionnaireFromTool, readRestoredQuestionPrompt } from "../../utils/questionnaire.js";
 import type { AnsweredQuestionnaireView } from "../../utils/questionnaire.js";
-import { extractMergedPrefixSteps, resolveTurnInterruptTime, traceContainsAssistantText } from "./chat-conversation-helpers.js";
+import { canUseHistoryContentVisibility, extractMergedPrefixSteps, resolveTurnInterruptTime, traceContainsAssistantText } from "./chat-conversation-helpers.js";
 import { formatInterruptTime } from "./trace-format.js";
 import { TerminalDrawer } from "../terminal/TerminalDrawer.js";
 import { turnDeliverables, type OfficeDeliverable } from "../../utils/office-deliverables.js";
@@ -98,12 +98,6 @@ const HISTORY_TURNS_PER_FRAME = 4;
 const LIVE_HISTORY_TURNS_PER_FRAME = 2;
 const LIVE_HISTORY_INITIAL_DELAY_MS = 120;
 const SEARCH_HIGHLIGHT_MS = 3000;
-// Keep the 48px gutter synced with ConversationMinimap (40px wide + 8px gap)
-// and interpolate only the non-inheriting length variable so resizing past
-// 800px matches ZCode's 150ms transition without lagging the whole chat tree.
-const CONVERSATION_INSET_CLASS =
-	"[--inno-conversation-inset:16px] @min-[800px]/conversation-stage:group-has-[>[data-minimap-visible]]/conversation-stage:[--inno-conversation-inset:48px] motion-safe:transition-[--inno-conversation-inset] motion-safe:duration-150 motion-safe:ease-out";
-
 const SettledMessageRow = memo(function SettledMessageRow({
 	turnIndex, message, collapseUserToFirstLine, availableModels, taskProcessDisplay, onCancelPendingSteer,
 	animateEntry, liveBodies, renderSettledSteers, showChannel, resolveAttachmentUrl, onOpenAttachment,
@@ -154,7 +148,7 @@ const SettledMessageRow = memo(function SettledMessageRow({
 		[pendingQuestion],
 	);
 	return (
-		<div className={`inno-history-message-row [contain:layout_style]${!liveBodies && !pendingQuestion && message.role !== "user" ? " [content-visibility:auto] [contain-intrinsic-size:auto_160px]" : ""}`} data-conversation-turn={turnIndex} data-entry-id={message.entryId}>
+		<div className={`inno-history-message-row [contain:layout_style]${canUseHistoryContentVisibility(message, liveBodies, Boolean(pendingQuestion), Boolean(renderSettledSteers)) ? " [content-visibility:auto] [contain-intrinsic-size:auto_160px]" : ""}`} data-conversation-turn={turnIndex} data-entry-id={message.entryId}>
 			<MessageBubble
 				message={message} collapseUserToFirstLine={collapseUserToFirstLine} availableModels={availableModels}
 				taskProcessDisplay={taskProcessDisplay} onCancelPendingSteer={onCancelPendingSteer}
@@ -706,12 +700,12 @@ export const ChatConversation = memo(function ChatConversation({
 		<section className="relative flex h-full min-h-0 min-w-0 flex-col overflow-clip bg-[var(--inno-chat-bg)]">
 			{topOverlay}
 			{renderedConversationHeader}
-			<div className="conversation-stage group/conversation-stage @container/conversation-stage relative flex-1 min-h-0 [--inno-conversation-composer-bottom:env(safe-area-inset-bottom,0px)]">
+			<div className="conversation-stage @container/conversation-stage [--inno-conversation-inset:16px] relative flex-1 min-h-0 [--inno-conversation-composer-bottom:env(safe-area-inset-bottom,0px)] after:content-none after:pointer-events-none after:absolute after:right-0 after:bottom-0 after:z-10 after:h-4 after:w-2.5 after:[background:linear-gradient(to_bottom,transparent,var(--inno-chat-bg))] [.app-layout--macos:not(.app-layout--macos-fullscreen):not(.app-layout--workspace-half):not(.app-layout--workspace-quarter)_&]:after:content-['']">
 				{queuePanel}
 				<div
 					ref={scrollRef}
 					onScroll={onScroll}
-					className={`chat-scroll inno-scroll-corner-fade h-full min-h-0 overflow-y-scroll px-[var(--inno-conversation-inset)] pt-4 ${CONVERSATION_INSET_CLASS}`}
+					className="chat-scroll h-full min-h-0 overflow-y-scroll px-[var(--inno-conversation-inset)] pt-4"
 				>
 					<div ref={historyContentRef} data-conversation-content data-edit-disabled={chat.isSending || chat.pendingQuestion ? "true" : undefined} className="mx-auto flex w-full min-w-0 max-w-6xl flex-col gap-3">
 						{showHistoryLoading && chat.isLoadingHistory && chat.messages.length === 0 ? (
@@ -896,7 +890,7 @@ export const ChatConversation = memo(function ChatConversation({
 					</div>
 				</div>
 				<ConversationMinimap turns={conversationTurns} firstVisibleTurn={firstVisibleTurn} scrollContainerRef={scrollRef} onNavigateStart={onPauseAutoScroll} />
-				<div className="inno-conversation-composer-layer group/composer-layer pointer-events-none absolute inset-x-0 bottom-[var(--inno-conversation-composer-bottom)] z-10">
+				<div className="inno-conversation-composer-layer group/composer-layer pointer-events-none absolute inset-x-0 px-[var(--inno-conversation-inset)] bottom-[var(--inno-conversation-composer-bottom)] z-10">
 					{/* Full-width bottom backdrop (leaving 10px on the right for the scrollbar)
 					    so scrolled card borders and outer drop shadows cannot leak around the
 					    dock bar, todo pill, or composer corners while keeping top arcs clear. */}
@@ -928,7 +922,7 @@ export const ChatConversation = memo(function ChatConversation({
 							</button>
 						</div>
 					) : null}
-					<div className={`inno-conversation-composer-content relative z-[4] pointer-events-none mx-auto w-[calc(100%_-_2_*_var(--inno-conversation-inset))] max-w-6xl [&>*]:pointer-events-auto ${CONVERSATION_INSET_CLASS}`}>
+					<div className="inno-conversation-composer-content relative z-[4] pointer-events-none mx-auto w-full max-w-6xl [&>*]:pointer-events-auto">
 						{busyBlocker ? (
 							<div className="inno-conversation-status flow-root">
 								{busyBlocker}

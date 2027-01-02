@@ -1,5 +1,5 @@
 import { memo, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { motion, useReducedMotion } from "motion/react";
+import { motion, useReducedMotionConfig } from "motion/react";
 import { ChevronDown, ChevronRight, GitBranch } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import type { ChatTraceStep } from "../../types/chat.js";
@@ -71,8 +71,8 @@ export function SubagentRow({ group, child, onInspect, directory = false }: Suba
 	const className = cn(
 		"flex min-w-0 items-center justify-start gap-2 whitespace-normal text-left font-normal leading-normal",
 		standalone
-			? "w-fit max-w-[min(100%,28rem)] min-h-12 rounded-xl border border-inno-border bg-inno-surface px-3 py-2"
-			: "w-full flex-1 rounded-lg px-2 py-2",
+			? "w-fit max-w-[min(100%,28rem)] min-h-12 inno-corner-md border border-inno-border bg-inno-surface px-3 py-2"
+			: "w-full flex-1 inno-corner-sm px-2 py-2",
 		inspectable && CARD_TITLE_FEEDBACK,
 		inspectable && SUBAGENT_PRESS_FEEDBACK,
 		inspectable && (standalone ? "motion-safe:active:enabled:scale-[0.992]" : "motion-safe:active:enabled:scale-[0.985]"),
@@ -126,7 +126,7 @@ export function SubagentRow({ group, child, onInspect, directory = false }: Suba
 
 export const SubagentCard = memo(function SubagentCard({ group, onInspect }: SubagentCardProps) {
 	const { t } = useTranslation();
-	const reduced = isMotionReduced(useReducedMotion());
+	const reduced = isMotionReduced(useReducedMotionConfig());
 	const [open, setOpen] = useState<boolean>();
 	const [showAll, setShowAll] = useState(false);
 	const bodyId = useId();
@@ -205,7 +205,7 @@ export const SubagentCard = memo(function SubagentCard({ group, onInspect }: Sub
 	const animateCollapse = morphDir === "collapse" && !reduced;
 	return (
 		<div ref={cardRef} className={cn("inno-subagent-card @container/subtasks min-w-0 text-inno-text",
-			total > 1 && `max-w-[32rem] rounded-xl border border-inno-border bg-inno-surface transition-[border-color,box-shadow,transform,scale] ${CARD_PRESS_CURVE} motion-safe:has-[>button:enabled:active]:scale-[0.992]`)} data-status={status}>
+			total > 1 && `max-w-[32rem] overflow-hidden inno-corner-card border border-inno-border bg-inno-surface shadow-inno-card transition-[border-color,box-shadow,transform,scale] ${CARD_PRESS_CURVE} motion-safe:has-[>button:enabled:active]:scale-[0.992]`)} data-status={status}>
 			{total === 1 ? (
 				<motion.div
 					key="single"
@@ -221,8 +221,8 @@ export const SubagentCard = memo(function SubagentCard({ group, onInspect }: Sub
 					    so pressing never opens a white gap between the tinted header and outer frame. */}
 					<Button variant="ghost" aria-controls={bodyId} aria-expanded={expanded} onClick={() => setOpen(!expanded)}
 						className={cn(
-							"group/card-title flex w-full flex-col items-stretch gap-2.5 whitespace-normal px-3 py-3 leading-normal text-inno-text",
-							expanded ? "rounded-none rounded-t-[11px]" : "rounded-[11px]",
+							"group/card-title flex w-full flex-col items-stretch gap-2.5 whitespace-normal border-0 px-3 py-3 leading-normal text-inno-text",
+							expanded ? "rounded-none inno-corner-card-t" : "inno-corner-card",
 							`transition-[background-color,border-color,color,box-shadow] ${CARD_PRESS_CURVE}`,
 							"enabled:hover:bg-inno-surface-muted enabled:hover:text-inno-text enabled:active:bg-[color-mix(in_srgb,var(--inno-text)_6%,var(--inno-surface))]",
 						)}>

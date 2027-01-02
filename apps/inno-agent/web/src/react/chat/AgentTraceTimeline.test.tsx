@@ -16,6 +16,7 @@ vi.mock("react-i18next", () => ({
 }));
 
 import { AgentTraceTimeline } from "./AgentTraceTimeline.js";
+import * as subagentCards from "./SubagentCard.js";
 import { clearNotices, NoticeHost } from "../ui/NoticeHost.js";
 
 beforeEach(() => {
@@ -838,6 +839,24 @@ describe("AgentTraceTimeline", () => {
 		expect(document.querySelectorAll(".inno-trace-run[data-run-live='true']")).toHaveLength(1);
 	});
 
+	it("defers hidden run members until expansion and keeps them for the full close transition", () => {
+		const renderCard = vi.spyOn(subagentCards, "renderSubagentStepCard");
+		const tools: ChatTraceStep[] = Array.from({ length: 80 }, (_, index) => ({
+			id: `bash:${index}`, kind: "tool", status: "completed", title: "bash", toolName: "bash",
+		}));
+		const timeline = (text: string) => <AgentTraceTimeline isSending showText steps={[
+			...tools, { id: "reply", kind: "answer", status: "running", title: "回复", text },
+		]} />;
+		const view = render(timeline("A"));
+		view.rerender(timeline("AB"));
+		expect(renderCard.mock.calls.length).toBe(0);
+		const button = screen.getByRole("button", { name: "展开已执行 80 命令" });
+		fireEvent.click(button);
+		expect(view.container.querySelectorAll(".inno-trace-run-members .inno-trace-row")).toHaveLength(80);
+		fireEvent.click(button);
+		expect(view.container.querySelectorAll(".inno-trace-run-members .inno-trace-row")).toHaveLength(80);
+	});
+
 	it("shows a static summary before the trailing permission card", () => {
 		const tool: ChatTraceStep = { ...officeTool, toolName: "bash", status: "running" };
 		const view = render(<AgentTraceTimeline isSending steps={[thinking, tool]} />);
@@ -1072,6 +1091,7 @@ describe("AgentTraceTimeline", () => {
 				/>,
 			);
 			const processCollapsible = document.querySelector<HTMLElement>(".inno-trace-flow > .inno-ui-collapsible");
+			expect(processCollapsible?.parentElement?.hasAttribute("data-reserve-header")).toBe(true);
 			const settledHeader = document.querySelector(".inno-trace-settled-header")?.closest(".inno-ui-collapsible");
 			expect(processCollapsible?.getAttribute("data-state")).toBe("open");
 			expect(settledHeader?.getAttribute("data-state")).toBe("closed");
@@ -1087,6 +1107,8 @@ describe("AgentTraceTimeline", () => {
 			expect(settledHeader?.hasAttribute("inert")).toBe(false);
 			expect(screen.getByRole("button", { name: /展开工作过程/ })).toBeTruthy();
 			expect(screen.getByText("已完成")).toBeTruthy();
+			fireEvent.click(screen.getByRole("button", { name: /展开工作过程/ }));
+			expect(document.querySelector(".inno-trace-flow")?.hasAttribute("data-reserve-header")).toBe(false);
 		} finally {
 			vi.useRealTimers();
 		}
@@ -1314,6 +1336,8 @@ describe("AgentTraceTimeline", () => {
 				/>,
 			);
 			const stage0 = container.querySelector<HTMLElement>('[data-flip-stage="stage:0"]')!;
+			const headerInner = stage0.querySelector<HTMLElement>(".inno-trace-collapsible-inner")!;
+			const measureSettled = vi.spyOn(headerInner, "scrollHeight", "get");
 			const rectSpy = vi.spyOn(stage0, "getBoundingClientRect");
 			rectSpy
 				.mockReturnValueOnce({
@@ -1326,12 +1350,14 @@ describe("AgentTraceTimeline", () => {
 			fireEvent.click(screen.getByRole("button", { name: /^展开工作过程/ }));
 			const heightAnim = animateCalls.find((call) => call.el === stage0 && "height" in (call.keyframes[0] ?? {}));
 			expect(heightAnim?.keyframes).toEqual([{ height: "68.25px" }, { height: "113.094px" }]);
+			expect(measureSettled).not.toHaveBeenCalled();
+			measureSettled.mockRestore();
 
 			// Simulate an opening pre-mounted collapsible inside stage:0 whose
 			// rendered height is still 0fr during useLayoutEffect while its inner
 			// flow-root height is 36px.
 			const headerCollapsible = stage0.querySelector<HTMLElement>('.inno-ui-collapsible[data-state="open"]')!;
-			const headerInner = headerCollapsible.firstElementChild as HTMLElement;
+			headerCollapsible.removeAttribute("data-settled");
 			vi.spyOn(headerCollapsible, "getBoundingClientRect").mockReturnValue({
 				top: 0, bottom: 0, left: 0, right: 400, width: 400, height: 0, x: 0, y: 0, toJSON: () => ({}),
 			});
@@ -1351,6 +1377,18 @@ describe("AgentTraceTimeline", () => {
 		} finally {
 			HTMLElement.prototype.animate = originalAnimate;
 		}
+	});
+
+	it.each([false, true])("keeps later steer bubbles mounted when withdrawing the first one (process=%s)", (withProcess) => {
+		const first: ChatTraceStep = { id: "a", kind: "steer", status: "waiting", steerId: "1", title: "第一条" };
+		const second: ChatTraceStep = { id: "b", kind: "steer", status: "waiting", steerId: "2", title: "第二条" };
+		const prefix = withProcess ? [thinking] : [];
+		const view = render(<AgentTraceTimeline showText isSending steps={[...prefix, first, second]} />);
+		const bubble = view.container.querySelector('[data-flip-id="steer:1"]');
+		expect(bubble).toBeTruthy();
+		view.rerender(<AgentTraceTimeline showText isSending steps={[...prefix, second]} />);
+		expect(view.container.querySelector('[data-flip-id="steer:0"]')).toBe(bubble);
+		expect(screen.getAllByText("待当前步骤结束生效")).toHaveLength(1);
 	});
 
 	it("renders pending steer cancel buttons and moves the pending status label to the latest pending bubble only", () => {

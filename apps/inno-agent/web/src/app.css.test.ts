@@ -802,8 +802,8 @@ describe("welcome vertical positioning", () => {
 		const layoutRule = css.match(/\.inno-chat-welcome-layout--brief\s*\{([^}]*)\}/)?.[1] ?? "";
 		const compactTransformRule = css.match(/\.inno-welcome--compact \.inno-chat-welcome-stage--brief\s*\{([^}]*)\}/)?.[1] ?? "";
 
-		expect(layoutRule).toContain("padding: max(24px, calc(30cqh - 140px)) 0 0;");
-		expect(compactTransformRule).toContain("transform: translateY(max(0px, calc(20cqh - 40px)));");
+		expect(layoutRule).toContain("padding: round(nearest, max(24px, calc(30cqh - 140px)), 1px) 0 0;");
+		expect(compactTransformRule).toContain("transform: translateY(round(nearest, max(0px, calc(20cqh - 40px)), 1px));");
 		expect(css).not.toMatch(/@media\s*\(max-height:\s*745px\)\s*\{\s*\.inno-chat-welcome-layout--brief/);
 		expect(css).not.toMatch(/@media\s*\(max-width:\s*730px\)\s*\{\s*\.inno-chat-welcome-layout--brief/);
 	});

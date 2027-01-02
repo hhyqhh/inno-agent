@@ -44,10 +44,10 @@
 	.inno-ws-dialog .inno-ui-tabs--steps .inno-ui-tabs__label { flex-direction: column; gap: 4px; }
 }
 /* Continuous cqh formula avoids breakpoint jumps and keeps the compact composer vertically centered across widths and tall screens. */
-.inno-chat-welcome-layout--brief { display: flex; flex-direction: column; height: 100%; min-height: 0; padding: max(24px, calc(30cqh - 140px)) 0 0; }
+.inno-chat-welcome-layout--brief { display: flex; flex-direction: column; height: 100%; min-height: 0; padding: round(nearest, max(24px, calc(30cqh - 140px)), 1px) 0 0; }
 .inno-chat-welcome-stage--brief { transition: transform .24s cubic-bezier(.2, .72, .2, 1); }
 .inno-welcome--compact .inno-chat-welcome-viewport::before,
-.inno-welcome--compact .inno-chat-welcome-stage--brief { transform: translateY(max(0px, calc(20cqh - 40px))); }
+.inno-welcome--compact .inno-chat-welcome-stage--brief { transform: translateY(round(nearest, max(0px, calc(20cqh - 40px)), 1px)); }
 @media (any-hover: hover) and (any-pointer: fine) {
 	:root[data-effective-motion="full"] .inno-chat-welcome-section:not([data-intro]) :is(.inno-welcome-mark, .inno-welcome-accent-line) { transform-origin: center; transition: transform 280ms cubic-bezier(.22, 1, .36, 1); }
 	:root[data-effective-motion="full"] .inno-chat-welcome-section:not([data-intro]) :is(.inno-welcome-mark-stroke, .inno-welcome-accent-stroke) { transition: stroke-opacity 240ms ease-out, filter 240ms ease-out; }

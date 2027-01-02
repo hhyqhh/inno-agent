@@ -166,7 +166,7 @@ export function SkillQuickBar({
 					Array.from({ length: 4 }, (_, index) => (
 						<Skeleton
 							key={index}
-							className="h-[35px] w-[104px] shrink-0 rounded-full @max-[640px]/welcome:h-8 @max-[500px]/welcome:w-8 [html[data-ui-scale=compact]_&]:h-[31px]"
+							className="h-[35px] w-[104px] shrink-0 rounded-full @max-[640px]/welcome:h-8 @max-[500px]/welcome:w-8 [html[data-ui-scale=compact]_&]:h-8"
 						/>
 					))
 				) : (
@@ -186,12 +186,12 @@ export function SkillQuickBar({
 										setMoreOpen(false);
 										setManageOpen(true);
 									}}
-									className="inno-skill-pill group/skill h-[35px] min-h-0 min-w-0 shrink gap-[7px] border border-inno-border bg-inno-surface px-3.5 text-inno-caption font-normal text-inno-text-muted shadow-[0_2px_4px_color-mix(in_srgb,var(--inno-text)_4%,transparent)] enabled:hover:border-[color-mix(in_srgb,var(--inno-accent)_32%,var(--inno-border))] enabled:hover:bg-inno-surface enabled:hover:text-inno-text enabled:hover:shadow-[0_6px_18px_color-mix(in_srgb,var(--inno-text)_8%,transparent)] @max-[640px]/welcome:h-8 @max-[640px]/welcome:px-2.5 @max-[640px]/welcome:text-xs @max-[500px]/welcome:w-8 @max-[500px]/welcome:shrink-0 @max-[500px]/welcome:px-0 [html[data-ui-scale=compact]_&]:h-[31px]"
+									className="inno-skill-pill group/skill h-[35px] min-h-0 min-w-0 shrink gap-[7px] border border-inno-border bg-inno-surface px-3.5 text-inno-caption font-normal text-inno-text-muted shadow-[0_2px_4px_color-mix(in_srgb,var(--inno-text)_4%,transparent)] enabled:hover:border-[color-mix(in_srgb,var(--inno-accent)_32%,var(--inno-border))] enabled:hover:bg-inno-surface enabled:hover:text-inno-text enabled:hover:shadow-[0_6px_18px_color-mix(in_srgb,var(--inno-text)_8%,transparent)] @max-[640px]/welcome:h-8 @max-[640px]/welcome:px-2.5 @max-[640px]/welcome:text-xs @max-[500px]/welcome:w-8 @max-[500px]/welcome:shrink-0 @max-[500px]/welcome:px-0 [html[data-ui-scale=compact]_&]:h-8"
 								>
 									<span className="inline-flex shrink-0 transition-transform duration-200 ease-inno-out motion-reduce:transition-none group-hover/skill:-translate-y-px group-hover/skill:scale-105 group-hover/skill:-rotate-6">
 										<QuickSkillIcon item={item} size={22} />
 									</span>
-									<span className="max-w-[160px] truncate @max-[500px]/welcome:hidden">
+									<span className="max-w-[160px] truncate leading-[18px] @max-[500px]/welcome:hidden [html[data-ui-scale=compact]_&]:leading-[16px]">
 										{item.shortLabel}
 									</span>
 								</Button>
@@ -199,7 +199,7 @@ export function SkillQuickBar({
 						))}
 
 						{/* Split "More | Manage" capsule */}
-						<div className="inno-skill-pill inno-skill-pill--joint inline-flex h-[35px] shrink-0 items-center rounded-full border border-inno-border bg-inno-surface px-[3px] shadow-[0_2px_4px_color-mix(in_srgb,var(--inno-text)_4%,transparent)] @max-[640px]/welcome:h-8 [html[data-ui-scale=compact]_&]:h-[31px]">
+						<div className="inno-skill-pill inno-skill-pill--joint inline-flex h-[35px] shrink-0 items-center rounded-full border border-inno-border bg-inno-surface px-[3px] shadow-[0_2px_4px_color-mix(in_srgb,var(--inno-text)_4%,transparent)] @max-[640px]/welcome:h-8 [html[data-ui-scale=compact]_&]:h-8">
 							<Popover
 								open={moreOpen}
 								onOpenChange={(next) => {
@@ -217,10 +217,10 @@ export function SkillQuickBar({
 										shape="pill"
 										disabled={disabled}
 										aria-label={t("home.moreSkills", "更多技能")}
-										className="h-[27px] min-h-0 gap-1.5 px-2.5 text-inno-caption font-normal text-inno-text enabled:hover:bg-inno-accent-soft enabled:hover:text-inno-accent aria-[expanded=true]:bg-inno-accent-soft aria-[expanded=true]:text-inno-accent @max-[640px]/welcome:h-6 @max-[640px]/welcome:px-2 @max-[640px]/welcome:text-xs @max-[500px]/welcome:w-6 @max-[500px]/welcome:px-0 [html[data-ui-scale=compact]_&]:h-[23px]"
+										className="h-[27px] min-h-0 gap-1.5 px-2.5 text-inno-caption font-normal text-inno-text enabled:hover:bg-inno-accent-soft enabled:hover:text-inno-accent aria-[expanded=true]:bg-inno-accent-soft aria-[expanded=true]:text-inno-accent @max-[640px]/welcome:h-6 @max-[640px]/welcome:px-2 @max-[640px]/welcome:text-xs @max-[500px]/welcome:w-6 @max-[500px]/welcome:px-0 [html[data-ui-scale=compact]_&]:h-6"
 									>
 										<LayoutGrid size={14} className="shrink-0 text-inno-text-subtle" aria-hidden="true" />
-										<span className="@max-[500px]/welcome:hidden">{t("common.more", "更多")}</span>
+										<span className="leading-[18px] @max-[500px]/welcome:hidden [html[data-ui-scale=compact]_&]:leading-[16px]">{t("common.more", "更多")}</span>
 									</Button>
 								</PopoverTrigger>
 
@@ -377,7 +377,7 @@ export function SkillQuickBar({
 									setMoreOpen(false);
 									setManageOpen(true);
 								}}
-								className="h-[27px] w-[30px] min-h-0 text-inno-text-subtle enabled:hover:bg-inno-accent-soft enabled:hover:text-inno-accent @max-[640px]/welcome:h-6 @max-[640px]/welcome:w-6 [html[data-ui-scale=compact]_&]:h-[23px] [html[data-ui-scale=compact]_&]:w-[26px]"
+								className="h-[27px] w-[30px] min-h-0 text-inno-text-subtle enabled:hover:bg-inno-accent-soft enabled:hover:text-inno-accent @max-[640px]/welcome:h-6 @max-[640px]/welcome:w-6 [html[data-ui-scale=compact]_&]:h-6 [html[data-ui-scale=compact]_&]:w-[26px]"
 							>
 								<SlidersHorizontal size={14} aria-hidden="true" />
 							</IconButton>
